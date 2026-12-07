@@ -62,8 +62,7 @@ public static class HistoryFile
             {
                 lock (_gate)
                 {
-                    File.WriteAllLines(path + ".tmp", snap, new UTF8Encoding(false));
-                    File.Move(path + ".tmp", path, overwrite: true);
+                    PrivateFile.WriteAllLinesAtomic(path, snap);
                 }
             }
             catch (Exception e) { log?.Info($"[chat] history: could not write {path} ({e.Message})"); }

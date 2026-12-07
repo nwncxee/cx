@@ -39,8 +39,10 @@ internal sealed class UpdateNotice
         k.Owner = this;
     }
 
+    private volatile UpdateManifest? _notice;
+
     /// <summary>The newer release this launch found, or null.</summary>
-    public UpdateManifest? Notice { get; private set; }
+    public UpdateManifest? Notice { get => _notice; private set => _notice = value; }
 
     /// <summary>The found release's zip for this install's OS and its SHA-256, or null when the notice names none.</summary>
     public (string Zip, string Sum)? Sum

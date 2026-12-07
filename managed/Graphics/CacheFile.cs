@@ -20,6 +20,7 @@ internal static class CacheFile
         internal Func<string, Stream>? Sink;
         internal readonly List<string> Damaged = new();
         internal long LastDamage;
+        internal int WriteSeq;
     }
 
     private static CacheFileState _st = new();
@@ -177,7 +178,8 @@ internal static class CacheFile
     /// did not land, and then nothing of it is left behind.</summary>
     internal static bool Write(string path, ReadOnlySpan<byte> payload)
     {
-        string tmp = $"{path}.{Environment.ProcessId}.tmp";
+        int seq = Interlocked.Increment(ref _st.WriteSeq);
+        string tmp = $"{path}.{Environment.ProcessId}.{seq}.tmp";
         Span<byte> head = stackalloc byte[HeaderBytes];
         BinaryPrimitives.WriteUInt32LittleEndian(head, Magic);
         BinaryPrimitives.WriteUInt32LittleEndian(head[4..], Format);
@@ -186,7 +188,7 @@ internal static class CacheFile
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            using (Stream s = _st.Sink?.Invoke(tmp) ?? new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (Stream s = _st.Sink?.Invoke(tmp) ?? new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 s.Write(head);
                 s.Write(payload);

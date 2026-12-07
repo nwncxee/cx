@@ -326,7 +326,7 @@ public static class FontRegistry
     internal const string FcListFormat = "%{file}\\n";
 
     /// <summary>What a fontconfig tool printed, or null when there is no fontconfig (Windows, Proton, a bare
-    /// Linux), it failed, or it had not exited <see cref="FcWaitMs"/> after its output closed. Cold, once per question.</summary>
+    /// Linux), it failed, exceeded <see cref="MaxFcChars"/>, or had not exited <see cref="FcWaitMs"/> after its output closed. Cold, once per question.</summary>
     private static string? Fontconfig(string tool, params string[] args)
     {
         if (OperatingSystem.IsWindows()) return null;
@@ -336,15 +336,24 @@ public static class FontRegistry
             foreach (string a in args) psi.ArgumentList.Add(a);
             using var p = System.Diagnostics.Process.Start(psi);
             if (p == null) return null;
-            string text = p.StandardOutput.ReadToEnd();   // before the wait: a long list fills the pipe and the tool would block
-            if (!p.WaitForExit(FcWaitMs)) { p.Kill(); return null; }
-            return p.ExitCode == 0 ? text : null;
+            var sb = new System.Text.StringBuilder();
+            char[] buf = new char[4096];
+            int n;
+            while ((n = p.StandardOutput.Read(buf, 0, buf.Length)) > 0)
+            {
+                if (sb.Length + n > MaxFcChars) { try { p.Kill(); } catch { } return null; }
+                sb.Append(buf, 0, n);
+            }
+            if (!p.WaitForExit(FcWaitMs)) { try { p.Kill(); } catch { } return null; }
+            return p.ExitCode == 0 ? sb.ToString() : null;
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return null; }   // no such tool
     }
 
     /// <summary>How long a fontconfig tool may linger after its output closed before CX walks the font folders itself.</summary>
     private const int FcWaitMs = 5000;
+    /// <summary>Generous upper bound on <c>fc-list</c>/<c>fc-match</c> stdout characters (4 MiB).</summary>
+    private const int MaxFcChars = 4 * 1024 * 1024;
 
     /// <summary>A rooted path as given; a relative one beside the extender (the process directory, where nwmain
     /// sits next to the proxy DLL or the <c>.so</c>) and then in the user directory beside <c>cx.cfg</c> -- the

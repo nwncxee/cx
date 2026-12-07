@@ -30,6 +30,7 @@ CX_EXPORT int cx_chart(const float* pos, const float* nrm, const float* uv, uint
     memset(out, 0, sizeof(*out));
     if (!pos || !idx || vertCount == 0 || idxCount < 3 || idxCount % 3 != 0) return 1;
     xatlas::Atlas* atlas = xatlas::Create();
+    if (!atlas) return 3;
     xatlas::MeshDecl decl;
     decl.vertexCount = vertCount;
     decl.vertexPositionData = pos; decl.vertexPositionStride = 12;
@@ -47,14 +48,16 @@ CX_EXPORT int cx_chart(const float* pos, const float* nrm, const float* uv, uint
     xatlas::Generate(atlas, co, po);
     if (atlas->meshCount != 1 || atlas->width == 0 || atlas->height == 0) { xatlas::Destroy(atlas); return 3; }
     const xatlas::Mesh& m = atlas->meshes[0];
+    if (m.vertexCount == 0) { xatlas::Destroy(atlas); return 3; }
     if (m.vertexCount > 65535) { xatlas::Destroy(atlas); return 4; }
     // a vertex in no chart is one no kept face references (loose or degenerate): it takes uv 0, the
     // mesh charts. The faces xatlas kept all have a chart; a whole mesh refused for a loose vertex was
     // the statue that never baked (#674 live).
     // malloc, not new: with XA_MULTITHREADED=0 xatlas needs no libstdc++ and neither does this file.
     uint32_t loose = 0;
-    float* uvs = (float*)malloc(sizeof(float) * m.vertexCount * 2);
-    uint32_t* xref = (uint32_t*)malloc(sizeof(uint32_t) * m.vertexCount);
+    float* uvs = (float*)malloc(sizeof(float) * (size_t)m.vertexCount * 2u);
+    uint32_t* xref = (uint32_t*)malloc(sizeof(uint32_t) * (size_t)m.vertexCount);
+    if (!uvs || !xref) { free(uvs); free(xref); xatlas::Destroy(atlas); return 3; }
     for (uint32_t i = 0; i < m.vertexCount; i++)
     {
         bool in = m.vertexArray[i].atlasIndex >= 0;

@@ -10,6 +10,8 @@ use crate::engine_gen::fns::HandleServerToPlayerMessageFn;
 use crate::service::{HostContext, RustService};
 
 const MAX_ARMED: usize = 256;
+/// Generous inbound `POLICY_MINOR` packet byte cap (2 MiB): accommodates large card/policy batches while preventing OOM.
+const MAX_POLICY_PACKET_BYTES: usize = 2 * 1024 * 1024;
 const FRAME_MARKER: u8 = b'P';
 const PORTAL_MAJOR: u8 = 0x2a;
 const PORTAL_ACTIVATE: u8 = 1;
@@ -114,6 +116,13 @@ unsafe extern "C" fn on_inbound(self_ptr: isize, data: *mut u8, size: u32) -> u3
                         return 1;
                     }
                     POLICY_MINOR => {
+                        if payload.len() > MAX_POLICY_PACKET_BYTES {
+                            crate::log::global_always(&format!(
+                                "ServerLink: refusing oversized policy packet ({} > {MAX_POLICY_PACKET_BYTES} bytes)",
+                                payload.len()
+                            ));
+                            return 1;
+                        }
                         if let Some(cb) =
                             unsafe { super::read_trampoline::<PolicyApplyCb>(&POLICY_APPLY_CB) }
                         {

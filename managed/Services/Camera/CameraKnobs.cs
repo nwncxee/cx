@@ -103,84 +103,84 @@ public sealed class CameraModeKnobs
         G.PanelStatus = () => ModeLine(mode, submenu);
         G.Status = () => CameraService.Mode == mode ? ModeLine(mode, submenu) + "\n" + MouseLookService.Report()
                                                    : ModeLine(mode, submenu);
-        Enabled = G.Master!;
+        Enabled = G.Master!.AllowServer();
         G.Section("View");
         PinYaw = G.Slider("pinyaw", "Pinned heading", -1f, 360f, 1f, -1f, "deg", Tier.ChatOnly,
-                          help: "Holds the view for a repeatable measurement. -1 = off.");
-        PinPitch = G.Slider("pinpitch", "Pinned tilt", -1f, 180f, 1f, -1f, "deg", Tier.ChatOnly, help: "-1 = off.");
-        PinDist = G.Slider("pindist", "Pinned distance", -1f, 100f, 0.5f, -1f, "m", Tier.ChatOnly, help: "-1 = off.");
+                          help: "Holds the view for a repeatable measurement. -1 = off.").AllowServer();
+        PinPitch = G.Slider("pinpitch", "Pinned tilt", -1f, 180f, 1f, -1f, "deg", Tier.ChatOnly, help: "-1 = off.").AllowServer();
+        PinDist = G.Slider("pindist", "Pinned distance", -1f, 100f, 0.5f, -1f, "m", Tier.ChatOnly, help: "-1 = off.").AllowServer();
         Fov = G.Slider("fov", "Field of view", CameraKnobs.FovMin, CameraKnobs.FovMax, 1f, 45f, "deg",
-                       help: "Vertical field of view. The game's own is 45.");
+                       help: "Vertical field of view. The game's own is 45.").AllowServer();
         PitchCurve = G.Slider("pitchcurve", "Tilt down when zoomed out", -10f, 10f, 0.5f, 0f, "deg/m", Tier.Advanced,
-                              help: "Degrees of extra tilt per metre of zoom past the reference distance. Negative lowers the angle instead. 0 leaves the tilt where you put it.");
-        PitchRef = G.Slider("pitchref", "Tilt reference distance", 1f, 60f, 1f, 10f, "m", Tier.ChatOnly);
+                              help: "Degrees of extra tilt per metre of zoom past the reference distance. Negative lowers the angle instead. 0 leaves the tilt where you put it.").AllowServer();
+        PitchRef = G.Slider("pitchref", "Tilt reference distance", 1f, 60f, 1f, 10f, "m", Tier.ChatOnly).AllowServer();
         G.Section("Feel");
         LagPos = Smooth = G.Slider("lagpos", "Smoothing", 0f, 2f, 0.05f, 0f, "s", changed: SmoothChanged,
-                          help: "How long the camera takes to catch up with your character and to settle after a turn. 0 is welded, as in the stock game.");
+                          help: "How long the camera takes to catch up with your character and to settle after a turn. 0 is welded, as in the stock game.").AllowServer();
         LagRot = G.Slider("lagrot", "Rotation smoothing", 0f, 2f, 0.05f, 0f, "s", Tier.ChatOnly,
-                          help: "How long a turn takes to settle. 0 is welded.");
+                          help: "How long a turn takes to settle. 0 is welded.").AllowServer();
         LagZoom = G.Slider("lagzoom", "Zoom smoothing", 0f, 2f, 0.01f, ZoomSmooth, "s", Tier.ChatOnly,
-                           help: "Smooths the mouse wheel's stepped zoom. 0 is the stock game's steps.");
+                           help: "Smooths the mouse wheel's stepped zoom. 0 is the stock game's steps.").AllowServer();
         G.Section("Offset");
         OffsetX = G.Slider("offsetx", "Sideways offset", -10f, 10f, 0.25f, 0f, "m",
-                           help: "Moves your character off centre; positive puts them on the left. 0 is the stock orbit.");
+                           help: "Moves your character off centre; positive puts them on the left. 0 is the stock orbit.").AllowServer();
         OffsetY = G.Slider("offsety", "Height offset", -10f, 10f, 0.25f, 0f, "m",
-                           help: "Raises the camera's focus above your character.");
+                           help: "Raises the camera's focus above your character.").AllowServer();
         G.Section("Movement");
         Drive = G.Toggle("drive", "Move relative to the camera", moveDefault,
-                         help: "Forward is where the camera looks, not where your character faces.");
+                         help: "Forward is where the camera looks, not where your character faces.").AllowServer();
         Face = G.Toggle("face", "Face where the camera looks", faceDefault,
-                        help: "Your character always faces the camera's direction. Forward runs that way, back walks backwards, the strafe keys sidestep, and the turn keys turn you and the camera together. After you look around with the mouse, your character turns to the new direction on the next step. Off: your character turns to face whichever way it moves, and the camera swings behind it.");
+                        help: "Your character always faces the camera's direction. Forward runs that way, back walks backwards, the strafe keys sidestep, and the turn keys turn you and the camera together. After you look around with the mouse, your character turns to the new direction on the next step. Off: your character turns to face whichever way it moves, and the camera swings behind it.").AllowServer();
         SideRun = G.Toggle("siderun", "Turn keys run sideways", false, Tier.Advanced,
-                           help: "With Face where the camera looks on: the turn keys run you sideways instead of turning you and the camera (your character faces where it runs, the camera stays). The mouse is the way to look around; back turns you to the camera at once. Locked on a target this is always so, for the strafe keys too.");
+                           help: "With Face where the camera looks on: the turn keys run you sideways instead of turning you and the camera (your character faces where it runs, the camera stays). The mouse is the way to look around; back turns you to the camera at once. Locked on a target this is always so, for the strafe keys too.").AllowServer();
         Recenter = G.Toggle("recenter", "Swing behind you as you move", moveDefault,
-                            help: "The camera turns to follow your movement direction instead of the stock chase.");
+                            help: "The camera turns to follow your movement direction instead of the stock chase.").AllowServer();
         Rate = G.Slider("rate", "Recenter speed", 1f, 720f, 5f, 360f, "deg/s", Tier.Advanced,
-                        help: "Fastest swing behind your movement; it eases in near the target.");
+                        help: "Fastest swing behind your movement; it eases in near the target.").AllowServer();
         DeadZone = G.Slider("deadzone", "Recenter dead zone", 0f, 180f, 5f, 0f, "deg", Tier.ChatOnly,
-                            help: "How far off your movement direction the camera may sit before it starts to swing.");
+                            help: "How far off your movement direction the camera may sit before it starts to swing.").AllowServer();
         Idle = G.Slider("idle", "Recenter after standing still", 0f, 60f, 0.5f, 0f, "s", Tier.ChatOnly,
-                        help: "Seconds of standing still before the camera drifts behind your character's facing. 0 never does.");
+                        help: "Seconds of standing still before the camera drifts behind your character's facing. 0 never does.").AllowServer();
         Grace = G.Slider("grace", "Orbit grace", 0f, 30f, 0.1f, 1.5f, "s", Tier.ChatOnly,
-                         help: "No recenter this long after you orbit by hand.");
-        IdleRate = G.Slider("idlerate", "Idle recenter speed", 1f, 720f, 5f, 30f, "deg/s", Tier.ChatOnly);
+                         help: "No recenter this long after you orbit by hand.").AllowServer();
+        IdleRate = G.Slider("idlerate", "Idle recenter speed", 1f, 720f, 5f, 30f, "deg/s", Tier.ChatOnly).AllowServer();
         KeyTurn = G.Slider("keyturn", "Turn-key speed", 10f, 720f, 10f, 180f, "deg/s", Tier.ChatOnly,
-                           help: "How fast the turn keys swing you and the camera when facing the camera.");
+                           help: "How fast the turn keys swing you and the camera when facing the camera.").AllowServer();
         Hz = G.Slider("hz", "Heading updates per second", 1f, 60f, 1f, 10f, "", Tier.ChatOnly,
-                      help: "Most heading packets sent per second; the stock game sends 2.");
-        Turn = G.Slider("turn", "Heading turn rate", 0f, 3600f, 30f, 540f, "deg/s", Tier.ChatOnly, help: "0 = snap.");
+                      help: "Most heading packets sent per second; the stock game sends 2.").AllowServer();
+        Turn = G.Slider("turn", "Heading turn rate", 0f, 3600f, 30f, 540f, "deg/s", Tier.ChatOnly, help: "0 = snap.").AllowServer();
         G.Section("Mouse-look");
         Look = G.Toggle("mouselook", "Enable CX mouse-look", true, changed: MouseLookService.MasterChanged,
-                        help: "CX handles the mouse-drag camera: the cursor stays put and the view never stalls at the screen edge. Off, the stock middle-drag orbit runs.");
+                        help: "CX handles the mouse-drag camera: the cursor stays put and the view never stalls at the screen edge. Off, the stock middle-drag orbit runs.").AllowServer();
         Right = G.Toggle("right", "Right-drag looks around", false,
-                         help: "Hold the right button and drag to orbit; a still right-click still opens the radial menu.");
-        Sens = G.Slider("sens", "Sensitivity", 0.05f, 20f, 0.05f, 1f, "x", help: "1 matches the stock middle-drag.");
-        Invert = G.Toggle("invert", "Invert vertical", false, help: "Dragging up tilts the view down.");
+                         help: "Hold the right button and drag to orbit; a still right-click still opens the radial menu.").AllowServer();
+        Sens = G.Slider("sens", "Sensitivity", 0.05f, 20f, 0.05f, 1f, "x", help: "1 matches the stock middle-drag.").AllowServer();
+        Invert = G.Toggle("invert", "Invert vertical", false, help: "Dragging up tilts the view down.").AllowServer();
         Threshold = G.Slider("threshold", "Click-to-drag threshold", 0, 100, 1, 4, "px", Tier.ChatOnly,
-                             help: "Pixels of movement before a right press becomes a look instead of a click.");
+                             help: "Pixels of movement before a right press becomes a look instead of a click.").AllowServer();
         G.Section("Action camera");
         Action = G.Toggle("action", "Action camera", false, changed: MouseLookService.ActionChanged,
-                          help: "Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click, so aiming replaces pointing. Left-click acts on it, a right-click opens its menu. Clicking the ground does not walk you there (use the movement keys) and the crosshair never picks your own character. The cursor key (Alt unless you change it) frees the cursor for the game's panels: held, or a tap with the toggle option below. The toggle key, under Controls » Camera, switches it on and off in whichever camera mode you are in.");
+                          help: "Hides the cursor and pins it to a crosshair in the centre of the screen. Moving the mouse turns the camera; whatever the crosshair points at is what you hover, tooltip and click, so aiming replaces pointing. Left-click acts on it, a right-click opens its menu. Clicking the ground does not walk you there (use the movement keys) and the crosshair never picks your own character. The cursor key (Alt unless you change it) frees the cursor for the game's panels: held, or a tap with the toggle option below. The toggle key, under Controls » Camera, switches it on and off in whichever camera mode you are in.").AllowServer();
         CursorKey = G.KeyBind("cursorkey", "Cursor key", changed: MouseLookService.CursorKeysChanged, def: "Alt",
-                              help: "Under the action camera, hold this key to free the cursor for the game's panels. Either Alt by default; press a key or thumb button on the row to change it, or clear it to bind nothing.");
+                              help: "Under the action camera, hold this key to free the cursor for the game's panels. Either Alt by default; press a key or thumb button on the row to change it, or clear it to bind nothing.").AllowServer();
         CursorKey.ShowIf = () => Action.V;
         CursorKey.KeyPeers = "cursorkey";
         AltToggle = G.Toggle("alttoggle", "Cursor key toggles", false, Tier.ChatOnly,
-                             help: "Under the action camera, tapping the cursor key frees the cursor until you tap it again, instead of holding it.");
+                             help: "Under the action camera, tapping the cursor key frees the cursor until you tap it again, instead of holding it.").AllowServer();
         Assist = G.Toggle("assist", "Aim assist", true, Tier.Advanced,
-                          help: "Under the action camera, the crosshair snaps its aim to the nearest creature, placeable or door within a few pixels of the centre, so you hover and click it without pixel-perfect aiming. The camera never moves; only what you point at changes. Brackets appear around the crosshair while a target is picked.");
+                          help: "Under the action camera, the crosshair snaps its aim to the nearest creature, placeable or door within a few pixels of the centre, so you hover and click it without pixel-perfect aiming. The camera never moves; only what you point at changes. Brackets appear around the crosshair while a target is picked.").AllowServer();
         AssistPx = G.Slider("assistpx", "Aim assist radius", 0, 200, 5, 80, "px", Tier.ChatOnly,
-                            help: "How far from the centre of the screen aim assist looks for a target. 0 turns it into the plain crosshair.");
+                            help: "How far from the centre of the screen aim assist looks for a target. 0 turns it into the plain crosshair.").AllowServer();
         AutoTarget = G.Toggle("autotarget", "Cast at the crosshair", true, Tier.Advanced,
-                              help: "Under the action camera, a spell, feat or item that asks you to pick a target fires straight away on whatever the crosshair is pointing at, with no second click. A ground-targeted spell still asks you to aim it.");
+                              help: "Under the action camera, a spell, feat or item that asks you to pick a target fires straight away on whatever the crosshair is pointing at, with no second click. A ground-targeted spell still asks you to aim it.").AllowServer();
         Feedback = G.Toggle("feedback", "Action feedback on the crosshair", true, Tier.ChatOnly,
-                            help: "Under the action camera, the crosshair answers what you did: a pulse when an order goes out, a red ring while you are attacking, and a dot underneath while an action is still waiting to happen.");
+                            help: "Under the action camera, the crosshair answers what you did: a pulse when an order goes out, a red ring while you are attacking, and a dot underneath while an action is still waiting to happen.").AllowServer();
         HeadTrack = G.Toggle("headtrack", "Head follows the crosshair", true, Tier.Advanced,
-                             help: "Under the action camera, your character turns their head toward whatever you are aiming at. The body still faces where it is walking. Only you see it -- other players see your character the way the game has always shown it.");
+                             help: "Under the action camera, your character turns their head toward whatever you are aiming at. The body still faces where it is walking. Only you see it -- other players see your character the way the game has always shown it.").AllowServer();
         HeadYaw = G.Slider("headyaw", "Head turn limit", 0f, 89f, 1f, 70f, "deg", Tier.ChatOnly,
-                           help: "How far the head turns to the side before it stops following the crosshair. 0 stops sideways turning.");
+                           help: "How far the head turns to the side before it stops following the crosshair. 0 stops sideways turning.").AllowServer();
         HeadPitch = G.Slider("headpitch", "Head tilt limit", 0f, 89f, 1f, 30f, "deg", Tier.ChatOnly,
-                             help: "How far the head tilts up or down before it stops following the crosshair. 0 keeps it level.");
+                             help: "How far the head tilts up or down before it stops following the crosshair. 0 keeps it level.").AllowServer();
     }
 
     /// <summary><see cref="LagZoom"/>'s floor under the merged row, and its declared default: Smoothing at 0 is
@@ -240,9 +240,9 @@ internal static class ActionCam
     {
         G = KnobGroup.Declare("actioncam", "Controls", "Camera", order: 513, title: "Action camera");
         Key = G.KeyBind("key", "Action camera toggle key", changed: MouseLookService.ActionKeyChanged,
-                        help: "Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. Unbound at first; Backspace while it waits clears it.");
+                        help: "Switches the action camera on and off in the camera mode you are in, when that mode's CX camera is on. Unbound at first; Backspace while it waits clears it.").AllowServer();
         HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor when HUD is hidden", true, changed: MouseLookService.SyncAction,
-                                 help: "Under the action camera, hides the crosshair and the mouse cursor while the HUD is toggled off with H (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally. To hide the cursor outside the action camera too, enable Interface » Windows & text » Hide cursor when HUD is hidden.");
+                                 help: "Under the action camera, hides the crosshair and the mouse cursor while the HUD is toggled off with H (including while holding the cursor key to free the cursor). Camera movement and clicking still work normally. To hide the cursor outside the action camera too, enable Interface » Windows & text » Hide cursor when HUD is hidden.").AllowServer();
         Migrated = G.Toggle("migrated", "migrated", false, Tier.Hidden);
         Migrate(Settings.Existed);
     }
@@ -283,19 +283,19 @@ internal static class FreeCam
             order: 512,
             title: "Free camera",
             header: "Entered from the button below (or /free enter) and left with Escape.");
-        Enabled = G.Master!;
+        Enabled = G.Master!.AllowServer();
         Enter = G.Button("enter", "Enter the free camera", FreeCameraService.Toggle,
                          help: "Fly the camera freely: move keys fly, Space/C up and down, Z/X roll, Shift is fast, the wheel sets speed, right-drag looks. Escape returns. Closes this panel.");
         Enter.Enabled = CanEnter;
         G.Section("Feel");
-        Speed = G.Slider("speed", "Fly speed", 0.1f, 200f, 0.5f, 8f, "m/s", help: "How fast the move keys fly the camera; Shift is four times this.");
+        Speed = G.Slider("speed", "Fly speed", 0.1f, 200f, 0.5f, 8f, "m/s", help: "How fast the move keys fly the camera; Shift is four times this.").AllowServer();
         Leash = G.Slider("leash", "Range from your character", 1f, LeashMax, 1f, LeashMax, "m",
-                         help: "The camera stops this far from your character. A server that sets its own camera limit overrides it.");
+                         help: "The camera stops this far from your character. A server that sets its own camera limit overrides it.").AllowServer();
         Fov = G.Slider("fov", "Field of view", 0f, CameraKnobs.FovMax, 1f, 0f, "deg", Tier.Advanced,
-                       help: "0 keeps the field of view of the mode you came from.", changed: FovChanged);
-        Sens = G.Slider("sens", "Look sensitivity", 0.05f, 20f, 0.05f, 1f, "x", Tier.Advanced, help: "On top of Mouse-look's sensitivity.");
-        Turn = G.Slider("turn", "Keyboard turn speed", 10f, 720f, 10f, 90f, "deg/s", Tier.Advanced);
-        Roll = G.Slider("roll", "Roll on entry", -180f, 180f, 5f, 0f, "deg", Tier.Advanced, changed: FreeCameraService.RollChanged);
+                       help: "0 keeps the field of view of the mode you came from.", changed: FovChanged).AllowServer();
+        Sens = G.Slider("sens", "Look sensitivity", 0.05f, 20f, 0.05f, 1f, "x", Tier.Advanced, help: "On top of Mouse-look's sensitivity.").AllowServer();
+        Turn = G.Slider("turn", "Keyboard turn speed", 10f, 720f, 10f, 90f, "deg/s", Tier.Advanced).AllowServer();
+        Roll = G.Slider("roll", "Roll on entry", -180f, 180f, 5f, 0f, "deg", Tier.Advanced, changed: FreeCameraService.RollChanged).AllowServer();
     }
 
     private static bool CanEnter() => Enabled.V;
@@ -351,28 +351,28 @@ internal static class TabTarget
             masterHelp: "MMO-style targeting: pick one target with Tab or a left-click, then quickbar spells, feats, items and the attack button fire at it with no second click. Off, Tab and clicks are the stock ones.",
             masterDefault: false, masterChanged: TabTargetService.MasterChanged,
             header: "Clicking a matching target picks it without sending its default action; under the Hostile filter friendly and neutral NPCs still open dialogue on a left-click (and under All creatures or Objects, a second click on the locked target acts on it). Empty ground keeps your target. The lock drops when the target dies, leaves the area or screen, stops matching the filter, or after you leave combat. With the action camera held, the crosshair wins and the lock waits.");
-        Enabled = G.Master!;
+        Enabled = G.Master!.AllowServer();
         Cast = G.Dropdown("cast", "Cast mode", new[] { 0, 1, 2 }, (int)TabTargetCore.CastMode.Quick, new[] { "Normal", "Quick", "Quick with preview" },
-                          help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-targeted spell, the normal targeting cursor stays up. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.");
+                          help: "Normal: press the button, then click a target, as the game always did. Quick: the button fires at once at your locked target; with no target, or for a ground-targeted spell, the normal targeting cursor stays up. Quick with preview: hold the button to see the game's own targeting preview, release to fire; right-click or Escape before release cancels.").AllowServer();
         CycleKey = G.KeyBind("cyclekey", "Cycle key", changed: TabTargetService.KeysChanged, def: "Tab", buttons: false,
-                             help: "Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back.");
+                             help: "Locks the candidate nearest the centre of the screen, then steps through the others. Shift with it steps back.").AllowServer();
         ClearKey = G.KeyBind("clearkey", "Clear key", changed: TabTargetService.KeysChanged, def: "Backspace", buttons: false,
-                             help: "Drops the lock.");
+                             help: "Drops the lock.").AllowServer();
         Camera = G.Dropdown("camera", "After picking a target", new[] { 0, 1, 2 }, 1, new[] { "Nothing", "Turn the camera to it", "Lock the camera on it" },
-                            help: "Turn: the camera swings once to look at the new target (in tilt too, when the target sits off the middle of the view). Lock on: it keeps looking at the target as you both move, until you press the lock key (or pick nothing); the mouse cannot pull it off, and the turn and strafe keys run you sideways around the target instead of orbiting or strafing.");
+                            help: "Turn: the camera swings once to look at the new target (in tilt too, when the target sits off the middle of the view). Lock on: it keeps looking at the target as you both move, until you press the lock key (or pick nothing); the mouse cannot pull it off, and the turn and strafe keys run you sideways around the target instead of orbiting or strafing.").AllowServer();
         LockKey = G.KeyBind("lockkey", "Lock-on key", changed: TabTargetService.KeysChanged, def: "F", buttons: false,
-                            help: "Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go.");
+                            help: "Locks the camera on the creature nearest the middle of the screen (it becomes your target); pressed while locked on, lets go.").AllowServer();
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
-                        help: "The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it the camera tilts just enough to bring it back -- flatter for a far or raised target, steeper for one below. 0 always puts the target dead centre.");
+                        help: "The camera keeps your own tilt while the target sits within this many degrees of the middle of the view; past it the camera tilts just enough to bring it back -- flatter for a far or raised target, steeper for one below. 0 always puts the target dead centre.").AllowServer();
         Filter = G.Dropdown("filter", "Target filter", new[] { 0, 1 }, 0, new[] { "Hostile creatures", "All creatures" },
-                            help: "Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; all creatures lets you lock an ally for a heal.");
+                            help: "Hostile only keeps allies and townsfolk out of a fight so left-clicking them still opens dialogue; all creatures lets you lock an ally for a heal.").AllowServer();
         Objects = G.Toggle("objects", "Include placeables and doors", false,
-                           help: "Tab and clicks can also lock a lever, chest or door.");
-        Range = G.Slider("range", "Maximum range", 5f, 80f, 1f, 30f, "m", help: "Tab ignores anything farther from you than this.");
+                           help: "Tab and clicks can also lock a lever, chest or door.").AllowServer();
+        Range = G.Slider("range", "Maximum range", 5f, 80f, 1f, 30f, "m", help: "Tab ignores anything farther from you than this.").AllowServer();
         ClearAfter = G.Slider("clearafter", "Drop lock out of combat", 0f, 60f, 1f, 5f, "s",
-                              help: "Seconds out of combat with no casts before the lock clears on its own, so the next encounter starts fresh. 0 keeps the lock until you clear it or the target leaves.");
+                              help: "Seconds out of combat with no casts before the lock clears on its own, so the next encounter starts fresh. 0 keeps the lock until you clear it or the target leaves.").AllowServer();
         Frame = G.Toggle("frame", "Show target frame", true,
-                         help: "Shows a movable frame with the locked target's portrait, name and condition while a target is locked. Drag it to move; click the close button to drop the lock.");
+                         help: "Shows a movable frame with the locked target's portrait, name and condition while a target is locked. Drag it to move; click the close button to drop the lock.").AllowServer();
         FrameX = G.Slider("framex", "framex", 0f, FrameRectMax, 1f, 0f, tier: Tier.Hidden);
         FrameY = G.Slider("framey", "framey", 0f, FrameRectMax, 1f, 0f, tier: Tier.Hidden);
         FramePlaced = G.Toggle("frameplaced", "frameplaced", false, Tier.Hidden);

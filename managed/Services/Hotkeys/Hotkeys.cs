@@ -23,7 +23,7 @@ internal static class Hotkeys
             masterHelp: "Lets a server bind keys to its own actions, after you approve each one. Off, no key is sent "
                       + "and no approval is asked; keys reach the game only.",
             masterChanged: OnMaster);
-        Enabled = G.Master!;
+        Enabled = G.Master!.AllowServerDisableOnly();
         G.Status = Status;
         G.PanelStatus = Status;
         Bind = G.Button("bind", "Bind keys on this server…", OpenServerUi,

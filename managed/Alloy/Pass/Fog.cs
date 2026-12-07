@@ -18,26 +18,26 @@ internal static class Fog
             masterHelp: "Fog that takes the sky's colour, glows toward the sun and thins with height. Off, every dial "
                       + "below reads 0 and the area author's own flat fog colour draws, as the stock game shows it.",
             order: 344, title: "Fog");
-        Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true));
+        Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
         G.Status = SceneFog.Describe;
 
         G.Section("Colour");
         Sky = G.Slider("sky", "Fog takes the sky colour", 0f, 1f, 0.05f, 0.75f,
-                       help: "How far the fog colour moves from the area's flat colour toward the sky. 0 is the stock look.");
-        Sun = G.Slider("sun", "Sun glow in fog", 0f, 2f, 0.05f, 0.35f, tier: Tier.Advanced, help: "Fog brightens toward the sun.");
+                       help: "How far the fog colour moves from the area's flat colour toward the sky. 0 is the stock look.").AllowServer();
+        Sun = G.Slider("sun", "Sun glow in fog", 0f, 2f, 0.05f, 0.35f, tier: Tier.Advanced, help: "Fog brightens toward the sun.").AllowServer();
         SunExp = G.Slider("sunexp", "Sun glow tightness", 1f, 64f, 1f, 8f, tier: Tier.Advanced,
-                          help: "Big = tight glow, small = half-sky wash.");
+                          help: "Big = tight glow, small = half-sky wash.").AllowServer();
         SkyBand = G.Slider("skyband", "Horizon band", 0f, 1f, 0.05f, 0.15f, tier: Tier.Advanced,
-                           help: "How far above the horizon the sky dome is fogged.");
+                           help: "How far above the horizon the sky dome is fogged.").AllowServer();
         G.Section("Density");
         Height = G.Slider("height", "Height falloff", 0f, 1f, 0.005f, 0f, tier: Tier.Advanced,
-                          help: "Fog thins with height above the floor; 0 = off.");
+                          help: "Fog thins with height above the floor; 0 = off.").AllowServer();
         Floor = G.Slider("floor", "Layer floor", 0f, 50f, 1f, 0f, "m", Tier.Advanced,
-                         help: "Offset above your feet where thinning starts.");
+                         help: "Offset above your feet where thinning starts.").AllowServer();
         G.Section("");
         Origin = G.Toggle("origin", "Measure from the player", true, Tier.ChatOnly,
-                          help: "Off = stock view-depth fog (zooming out pushes the fog).");
-        Cull = G.Toggle("cull", "Cull fully-fogged geometry", true, Tier.ChatOnly);
-        CullZ = G.Slider("cullz", "cullz", 0f, 500f, 1f, 30f, tier: Tier.ChatOnly);
+                          help: "Off = stock view-depth fog (zooming out pushes the fog).").AllowServer();
+        Cull = G.Toggle("cull", "Cull fully-fogged geometry", true, Tier.ChatOnly).AllowServer();
+        CullZ = G.Slider("cullz", "cullz", 0f, 500f, 1f, 30f, tier: Tier.ChatOnly).AllowServer();
     }
 }

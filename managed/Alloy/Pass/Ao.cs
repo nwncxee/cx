@@ -23,24 +23,24 @@ internal static class Ao
 
         Radius = G.Slider("radius", "Radius", 0.1f, 2f, 0.05f, 0.6f, "m",
                           help: "How far occlusion reaches: 0.6 darkens corners and feet; larger is a room-wide gloom.")
-                  .Ladder(Quality.Ao, 0.5f, 0.6f, 0.6f, 0.8f);
+                  .Ladder(Quality.Ao, 0.5f, 0.6f, 0.6f, 0.8f).AllowServer();
         Strength = G.Slider("strength", "Strength", 0.5f, 4f, 0.1f, 2.2f,
-                            help: "Multiplied by the game's AO intensity slider.");
+                            help: "Multiplied by the game's AO intensity slider.").AllowServer();
         Dirs = G.Slider("dirs", "Slices", 1, 8, 1, 1, tier: Tier.Advanced,
                         help: "Directions each pixel searches for nearby surfaces. More is smoother and slower.")
-                .Ladder(Quality.Ao, 1, 1, 1, 2);
+                .Ladder(Quality.Ao, 1, 1, 1, 2).AllowServer();
         Steps = G.Slider("steps", "Steps", 1, 8, 1, 3, tier: Tier.Advanced,
                          help: "Samples along each direction. More reaches further out accurately, and costs that much more.")
-                 .Ladder(Quality.Ao, 2, 2, 3, 4);
+                 .Ladder(Quality.Ao, 2, 2, 3, 4).AllowServer();
         Direct = G.Slider("direct", "Darken lit surfaces", 0f, 1f, 0.05f, 1f, tier: Tier.ChatOnly,
-                          help: "How much of the occlusion the sun, the lamps and the baked light take: 1 is all of it, and 0 leaves occlusion on ambient light alone.");
+                          help: "How much of the occlusion the sun, the lamps and the baked light take: 1 is all of it, and 0 leaves occlusion on ambient light alone.").AllowServer();
         Cutout = G.Slider("cutout", "On cutout surfaces", 0f, 1f, 0.05f, 1f, tier: Tier.ChatOnly,
-                          help: "How much occlusion leaf and grass cards take: 1 = full (a card stamps its silhouette on the card behind it).");
+                          help: "How much occlusion leaf and grass cards take: 1 = full (a card stamps its silhouette on the card behind it).").AllowServer();
         MaxPx = G.Slider("maxpx", "Screen radius cap", 16f, 256f, 8f, 130f, "px", Tier.ChatOnly)
-                 .Ladder(Quality.Ao, 48f, 64f, 130f, 130f);
-        Blur = G.Toggle("blur", "Blur", true, Tier.ChatOnly);
-        On = G.Toggle("on", "on", true, Tier.ChatOnly);
+                 .Ladder(Quality.Ao, 48f, 64f, 130f, 130f).AllowServer();
+        Blur = G.Toggle("blur", "Blur", true, Tier.ChatOnly).AllowServer();
+        On = G.Toggle("on", "on", true, Tier.ChatOnly).AllowServer();
         Map = G.Toggle("map", "AO maps", true, Tier.ChatOnly,
-                       help: "Darken ambient light with each material's AO map (texture11). Turn it off to compare a model without its map.");
+                       help: "Darken ambient light with each material's AO map (texture11). Turn it off to compare a model without its map.").AllowServer();
     }
 }

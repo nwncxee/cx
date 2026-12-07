@@ -55,7 +55,7 @@ internal static unsafe partial class Unseen
         order: 347, title: "Silhouettes");
 
     /// <summary>The feature's switch, <c>silhouette.enabled</c>.</summary>
-    internal static readonly Knob<bool> Enabled = G.Master!;
+    internal static readonly Knob<bool> Enabled = G.Master!.AllowServer();
 
     private static UnseenState _s = new();
 

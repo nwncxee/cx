@@ -23,27 +23,28 @@ internal static class Lightmap
             masterHelp: "Static geometry -- tiles and placeables that never move -- gets its lights baked into a "
                       + "lightmap as the area loads, and the frame stops re-shading them. Off is the live light loop.",
             masterDefault: true, masterTier: Tier.ChatOnly, order: 316, title: "Baked lighting");
+        G.Master!.AllowServer();
         G.Status = MeshChart.Describe;
         Density = G.Slider("density", "Lightmap density", 2, 32, 1, 8, "px/m", tier: Tier.Advanced,
                            help: "Lightmap texels per metre of world. Each instance's rectangle is capped at a quarter page; a change re-bakes the area.",
-                           changed: LightmapBake.RekeyAll);
+                           changed: LightmapBake.RekeyAll).AllowServer();
         Gi = G.Slider("gi", "Baked indirect bounce", 0f, 1f, 0.05f, 0.35f, tier: Tier.Advanced,
                       help: "Strength of baked 1-bounce indirect fill and static crevice occlusion in shadowed areas. 0 is direct static lighting only; a change re-bakes the area.",
-                      changed: LightmapBake.RekeyAll);
+                      changed: LightmapBake.RekeyAll).AllowServer();
         // one page is 48 MiB, so the range is whole pages: 2 to MaxPages
         Vram = G.Slider("vram", "Lightmap memory", 96, 1536, 48, 480, "MiB", tier: Tier.ChatOnly,
                         help: "Video memory the baked lighting holds, whatever the area's size: 4096x4096 pages of 48 MiB, allocated once. At most a quarter of the card is used. Pages farthest from the player make room first; only a window that still overflows bakes at a lower density.");
         Window = G.Slider("window", "Baked radius", 40, 640, 10, 160, "m", tier: Tier.ChatOnly,
-                          help: "Metres around the player whose surfaces are baked and kept. Past it a surface uses the live light loop until the player nears, so the memory stays the same however large the area.");
+                          help: "Metres around the player whose surfaces are baked and kept. Past it a surface uses the live light loop until the player nears, so the memory stays the same however large the area.").AllowServer();
         Near = G.Slider("near", "Full-density radius", 10, 200, 5, 40, "m", tier: Tier.ChatOnly,
-                        help: "Metres from the player baked at the full density; each tier out doubles the radius and halves the density. The last tier covers the whole area and bakes first.");
+                        help: "Metres from the player baked at the full density; each tier out doubles the radius and halves the density. The last tier covers the whole area and bakes first.").AllowServer();
         Tiers = G.Slider("tiers", "Density tiers", 1, LightmapBake.MaxTiers, 1, 3, tier: Tier.ChatOnly,
                          help: "Density steps between the player and the far area: 1 bakes everything at the full density, 3 is full / half / quarter. A change re-bakes the area.",
-                         changed: LightmapBake.RekeyAll);
+                         changed: LightmapBake.RekeyAll).AllowServer();
         HoldSeconds = G.Slider("hold", "Loading hold", 0, 40, 1, 20, "s", Tier.ChatOnly,
                                help: "Seconds the loading screen may wait for the area's baked lighting before Escape is offered to skip ahead; the bake then finishes in the background. 0 never waits.");
         Movers = G.Toggle("movers", "Creature shadows from baked lights", true, Tier.Advanced,
-                          help: "A creature standing under a baked light casts its shadow on the baked surface. Off is cheaper: baked surfaces take no shadow from creatures under static lights.");
+                          help: "A creature standing under a baked light casts its shadow on the baked surface. Off is cheaper: baked surfaces take no shadow from creatures under static lights.").AllowServer();
         MoverTaps = G.Toggle("movertaps", "movertaps", true, Tier.ChatOnly,
                              help: "Diagnostic: 0 keeps creature-hot baked lights in the light loop (the ray test) but skips their light body and shadow reads, so /alloy bench splits the creature-shadow cost.");
         // 2048: a smaller budget prunes the live files of the area being walked

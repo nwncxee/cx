@@ -18,20 +18,20 @@ internal static unsafe partial class Particles
             masterHelp: "Draw spell effects, smoke and fire. Off, no particles are drawn at all -- nothing else "
                       + "draws them any more -- so this is a cfg-only switch.",
             masterTier: Tier.ChatOnly, order: 354, title: "Particles");
-        Enabled = G.Master!;
+        Enabled = G.Master!.AllowServer();
         G.Status = Describe;
 
         Soft = G.Toggle("soft", "Soft edges", true,
                         help: "Particles fade where they meet geometry instead of cutting through it.")
-                .Ladder(Quality.Effects, false, true, true, true);
+                .Ladder(Quality.Effects, false, true, true, true).AllowServer();
         Lit = G.Toggle("lit", "Lit particles", true, help: "Smoke and dust take the scene's light.")
-               .Ladder(Quality.Effects, false, true, true, true);
+               .Ladder(Quality.Effects, false, true, true, true).AllowServer();
         Shadows = G.Toggle("shadows", "Shadowed particles", true, Tier.ChatOnly,
                            help: "Lit particles pay the point-light shadow taps.")
-                   .Ladder(Quality.Effects, false, false, true, true);
-        Sort = G.Toggle("sort", "GPU sort", true, Tier.ChatOnly);
-        Grid = G.Toggle("grid", "grid", true, Tier.ChatOnly);
-        Guard = G.Toggle("guard", "guard", true, Tier.ChatOnly);
+                   .Ladder(Quality.Effects, false, false, true, true).AllowServer();
+        Sort = G.Toggle("sort", "GPU sort", true, Tier.ChatOnly).AllowServer();
+        Grid = G.Toggle("grid", "grid", true, Tier.ChatOnly).AllowServer();
+        Guard = G.Toggle("guard", "guard", true, Tier.ChatOnly).AllowServer();
         Batch = G.Toggle("batch", "batch", true, Tier.ChatOnly, Effect.Restart);
         Sampler = G.Toggle("sampler", "sampler", false, Tier.ChatOnly, Effect.Restart);
         Diag = G.Toggle("diag", "diag", false, Tier.ChatOnly);

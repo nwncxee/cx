@@ -51,28 +51,28 @@ internal static unsafe partial class Weather
         G.Section("Precipitation");
         DensityScale = G.Slider("density", "Density", 0f, DensityMax, 0.1f, 1f,
                                 help: "How much rain or snow falls, on top of the weather the area asks for.")
-                        .Ladder(Quality.Weather, 0.5f, 0.8f, 1f, 1.5f);
+                        .Ladder(Quality.Weather, 0.5f, 0.8f, 1f, 1.5f).AllowServer();
         Drips = G.Slider("drips", "Roof drips", 0f, 1f, 0.05f, 0.25f, tier: Tier.Advanced,
-                         help: "Drops fall from roof edges and overhangs while the roofs are wet, and keep falling for the dry-out time after the rain stops. 0 = off.");
+                         help: "Drops fall from roof edges and overhangs while the roofs are wet, and keep falling for the dry-out time after the rain stops. 0 = off.").AllowServer();
         Blur = G.Slider("blur", "Rain motion blur", 0f, 2f, 0.05f, 1.5f, tier: Tier.Advanced,
-                        help: "How far each rain drop smears along its fall, the way a camera's shutter would draw it. 0 = round drops.");
+                        help: "How far each rain drop smears along its fall, the way a camera's shutter would draw it. 0 = round drops.").AllowServer();
         G.Section("");
-        FlakeSize = G.Slider("flake", "Snowflake size", 0.01f, 0.2f, 0.01f, 0.05f, "m", Tier.ChatOnly, help: "Diameter of one flake.");
-        Brightness = G.Slider("bright", "Brightness", 0f, 3f, 0.1f, 0.6f, tier: Tier.ChatOnly, help: "Drops and flakes take the light where they fall (sun, shadow, lamps); this scales it.");
+        FlakeSize = G.Slider("flake", "Snowflake size", 0.01f, 0.2f, 0.01f, 0.05f, "m", Tier.ChatOnly, help: "Diameter of one flake.").AllowServer();
+        Brightness = G.Slider("bright", "Brightness", 0f, 3f, 0.1f, 0.6f, tier: Tier.ChatOnly, help: "Drops and flakes take the light where they fall (sun, shadow, lamps); this scales it.").AllowServer();
         Opacity = G.Slider("opacity", "Rain opacity", 0.02f, 1f, 0.02f, 0.7f, tier: Tier.ChatOnly,
-                           help: "How strongly one drop shows: the share of the scene it hides, the sky seen through it and the light it throws.");
-        RainSpeed = G.Slider("rainspeed", "Rain speed", 2f, 30f, 0.5f, 12f, "m/s", Tier.ChatOnly);
-        SnowSpeed = G.Slider("snowspeed", "Snow speed", 0.2f, 6f, 0.1f, 1.2f, "m/s", Tier.ChatOnly);
+                           help: "How strongly one drop shows: the share of the scene it hides, the sky seen through it and the light it throws.").AllowServer();
+        RainSpeed = G.Slider("rainspeed", "Rain speed", 2f, 30f, 0.5f, 12f, "m/s", Tier.ChatOnly).AllowServer();
+        SnowSpeed = G.Slider("snowspeed", "Snow speed", 0.2f, 6f, 0.1f, 1.2f, "m/s", Tier.ChatOnly).AllowServer();
         WindLean = G.Slider("windlean", "Wind lean", 0f, 3f, 0.05f, 0.6f, tier: Tier.ChatOnly,
-                            help: "How far the area wind tilts the fall. 0 falls straight down.");
+                            help: "How far the area wind tilts the fall. 0 falls straight down.").AllowServer();
         SnowAngle = G.Slider("snowangle", "Snow settle angle", 0f, 45f, 1f, 3f, "°", Tier.ChatOnly,
-                             help: "Tilt of the settle direction from vertical, into the wind: how far snow reaches under an eave. Rain settles along its own fall.");
+                             help: "Tilt of the settle direction from vertical, into the wind: how far snow reaches under an eave. Rain settles along its own fall.").AllowServer();
         Backscatter = G.Slider("backscatter", "Flake glow", 0f, 2f, 0.1f, 0.5f, tier: Tier.ChatOnly,
-                               help: "A flake between you and a light glows, lit from behind. 0 = off.");
+                               help: "A flake between you and a light glows, lit from behind. 0 = off.").AllowServer();
         Soft = G.Slider("soft", "Contact fade", 0f, 20f, 0.5f, 6f, tier: Tier.ChatOnly,
-                        help: "How sharply a drop or flake fades where it meets geometry (1/m).");
+                        help: "How sharply a drop or flake fades where it meets geometry (1/m).").AllowServer();
         MaxCount = G.Slider("count", "count", 500, CountCap, 500, 200000, tier: Tier.ChatOnly)
-                    .Ladder(Quality.Weather, 60000, 120000, 200000, 280000);
+                    .Ladder(Quality.Weather, 60000, 120000, 200000, 280000).AllowServer();
         Viz = G.Slider("viz", "viz", 0, VizMax, 1, 0, tier: Tier.ChatOnly, help: "1 drop contact fade, 2 exposure on the world, 3 record class (red creature, green object, blue tileset), 4 the wetness map (red wet, green fill, blue standing water; black = not latched), 5 rain impacts by the water they land in (green bare ground, blue standing water), 6 every rain crown by what became of it (green drawn, blue no surface in the cover map, yellow not on a plane, orange too steep, red the frame shows the scene past it)");
     }
 

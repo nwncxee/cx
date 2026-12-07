@@ -432,6 +432,7 @@ struct Blob
 /// a quiet sound) and a content key (the same sound decodes to the same bytes every play). Null for anything else.
 static Blob* blob_make(ALenum fmt, const void* data, int size, int rate)
 {
+    static const int MaxBlobBytes = 128 * 1024 * 1024;   // 128 MiB PCM ceiling (~12 min of 48 kHz stereo 16-bit)
     int ch, bits;
     switch (fmt)
     {
@@ -441,43 +442,47 @@ static Blob* blob_make(ALenum fmt, const void* data, int size, int rate)
     case AL_FORMAT_STEREO16: ch = 2; bits = 16; break;
     default: return NULL;
     }
-    int frames = size / (ch * bits / 8);
-    if (!data || frames <= 0 || rate <= 0) return NULL;
+    if (!data || size <= 0 || size > MaxBlobBytes || rate <= 0) return NULL;
+    size_t frames = (size_t)size / (size_t)(ch * (bits / 8));
+    if (frames == 0 || frames > (size_t)INT32_MAX) return NULL;
     Blob* b = (Blob*)calloc(1, sizeof(Blob));
-    float* p = (float*)malloc(sizeof(float) * (size_t)frames);
+    float* p = (float*)malloc(sizeof(float) * frames);
     if (!b || !p) { free(b); free(p); return NULL; }
     const uint8_t* u8 = (const uint8_t*)data;
     const int16_t* s16 = (const int16_t*)data;
-    for (int i = 0; i < frames; i++)
+    for (size_t i = 0; i < frames; i++)
     {
         float acc = 0.0f;
         for (int c = 0; c < ch; c++)
-            acc += bits == 8 ? ((float)u8[i * ch + c] - 128.0f) / 128.0f : (float)s16[i * ch + c] / 32768.0f;
+            acc += bits == 8 ? ((float)u8[i * (size_t)ch + (size_t)c] - 128.0f) / 128.0f
+                             : (float)s16[i * (size_t)ch + (size_t)c] / 32768.0f;
         p[i] = acc / (float)ch;
     }
-    int block = rate / 20 > 0 ? rate / 20 : 1, nb = (frames + block - 1) / block;
+    size_t block = (rate / 20) > 0 ? (size_t)(rate / 20) : 1u;
+    size_t nb = (frames - 1u) / block + 1u;
     double peak = 0.0, sum = 0.0;
-    int kept = 0;
+    size_t kept = 0;
     for (int pass = 0; pass < 2; pass++)
-        for (int k = 0; k < nb; k++)
+        for (size_t k = 0; k < nb; k++)
         {
             double e = 0.0;
-            int end = (k + 1) * block < frames ? (k + 1) * block : frames;
-            for (int i = k * block; i < end; i++) e += (double)p[i] * p[i];
-            e /= (double)(end - k * block);
+            size_t start = k * block;
+            size_t end = frames - start < block ? frames : start + block;
+            for (size_t i = start; i < end; i++) e += (double)p[i] * p[i];
+            e /= (double)(end - start);
             if (pass == 0) { if (e > peak) peak = e; }
             else if (e >= peak * 0.001) { sum += e; kept++; }
         }
-    b->loudDb = kept && sum > 0.0 ? (float)(10.0 * log10(sum / kept)) : -120.0f;
+    b->loudDb = kept && sum > 0.0 ? (float)(10.0 * log10(sum / (double)kept)) : -120.0f;
     uint64_t h = 14695981039346656037ULL ^ (uint64_t)frames ^ ((uint64_t)rate << 32);
-    int step = frames / 64 > 0 ? frames / 64 : 1;
-    for (int i = 0; i < frames; i += step)
+    size_t step = frames / 64u > 0u ? frames / 64u : 1u;
+    for (size_t i = 0; i < frames; i += step)
     {
         uint32_t bitsv;
         memcpy(&bitsv, &p[i], 4);
         h = (h ^ bitsv) * 1099511628211ULL;
     }
-    b->pcm = p; b->frames = frames; b->rate = rate; b->key = h; b->refs = 1;
+    b->pcm = p; b->frames = (int)frames; b->rate = rate; b->key = h; b->refs = 1;
     return b;
 }
 /// Blobs no reference holds, waiting for blob_drain (under g_lk).
@@ -1279,7 +1284,10 @@ static AvRevertMmFn g_mmcssRevert;
 /// What OpenAL's own WASAPI mixer does, with its task name for a period of 10 ms or more (wasapi.cpp:1259-1276, 1.25.2).
 static int raise_mmcss(void)
 {
-    HMODULE avrt = LoadLibraryW(L"avrt.dll");
+#ifndef LOAD_LIBRARY_SEARCH_SYSTEM32
+#define LOAD_LIBRARY_SEARCH_SYSTEM32 0x00000800
+#endif
+    HMODULE avrt = LoadLibraryExW(L"avrt.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
     AvSetMmFn set = avrt ? (AvSetMmFn)GetProcAddress(avrt, "AvSetMmThreadCharacteristicsW") : NULL;
     DWORD index = 0;
     HANDLE h = set ? set(L"Audio", &index) : NULL;

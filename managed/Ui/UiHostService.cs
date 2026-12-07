@@ -518,7 +518,9 @@ public sealed unsafe class UiHostService : IExtenderService
         var sig = (win, opt, hud, menu, options);
         if (sig != _gateSig)
         {
+            bool leftModule = _gateSig.win != IntPtr.Zero && win == IntPtr.Zero;
             _gateSig = sig;
+            if (leftModule) ServerPolicy.Clear();
             bool reached = !intern.IsNull && intern.ReachedMainMenu != 0;
             _log?.Info($"[uigate] win=0x{win:x} opt={opt} hud={hud} menu={menu} options={options} reached={reached} -> inGame={show} inModule={win != IntPtr.Zero}");
         }

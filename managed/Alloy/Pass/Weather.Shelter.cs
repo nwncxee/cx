@@ -23,7 +23,7 @@ internal static unsafe partial class Weather
 
     private static void DeclareShelterKnobs()
         => ShelterCache = G.Toggle("shelcache", "Cached shelter", true, Tier.ChatOnly,
-                                   help: "Work out the shelter edge and the snow drift once per cover update instead of per pixel per frame. Off runs the per-pixel test everywhere (for comparing).");
+                                   help: "Work out the shelter edge and the snow drift once per cover update instead of per pixel per frame. Off runs the per-pixel test everywhere (for comparing).").AllowServer();
 
     /// <summary>The rain shelter bake's parameters now: uv per metre, the disk radius and the breakup (snow drift
     /// now evaluates smoothly off the bimodal snow field).</summary>

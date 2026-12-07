@@ -7,6 +7,14 @@
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <string.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 /// kiwi::impl::SolverImpl::optimize(Row const&) throws InternalSolverError("The objective is unbounded.").
 /// before: NuiSolver on Windows, where optimize inlines substitute. after: NuiLayoutErrors, which reads a failed
@@ -47,6 +55,25 @@ static char cx_report_buf[0x10000];
 
 /// Rewrites the report file as the banner followed by the engine's report. Gives up, leaving the file as it was,
 /// on anything unexpected: the engine's report matters more than the stamp.
+#ifndef _WIN32
+static int cx_write_all_fd(int fd, const char *buf, size_t len)
+{
+    size_t off = 0;
+    while (off < len)
+    {
+        ssize_t n = write(fd, buf + off, len - off);
+        if (n < 0)
+        {
+            if (errno == EINTR) continue;
+            return 0;
+        }
+        if (n == 0) return 0;
+        off += (size_t)n;
+    }
+    return 1;
+}
+#endif
+
 static void cx_report_stamp(const char *text)
 {
     static const char at[] = "- The error report file at ", ext[] = ".nwcrash.txt";
@@ -56,26 +83,55 @@ static void cx_report_stamp(const char *text)
     const char *end = strstr(p, ext);
     if (!end) return;
     size_t n = (size_t)(end - p) + sizeof ext - 1;
-    char path[4096], old[4096 + 8];
+    char path[4096], tmp[4096 + 16];
     if (n >= sizeof path) return;
     memcpy(path, p, n);
     path[n] = 0;
-    snprintf(old, sizeof old, "%s.orig", path);
-    if (rename(path, old) != 0) return;
-    FILE *in = fopen(old, "rb");
-    FILE *out = in ? fopen(path, "wb") : NULL;
-    if (!out)
+    static const char suffix[] = ".cxtmp";
+    if (n + sizeof suffix > sizeof tmp) return;
+    memcpy(tmp, path, n);
+    memcpy(tmp + n, suffix, sizeof suffix);
+#ifdef _WIN32
+    HANDLE in = CreateFileA(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (in == INVALID_HANDLE_VALUE) return;
+    if (GetFileType(in) != FILE_TYPE_DISK) { CloseHandle(in); return; }
+    HANDLE out = CreateFileA(tmp, GENERIC_WRITE, 0, NULL, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) { CloseHandle(in); return; }
+    static const char hdr[] = "=== NWNCX:EE\n";
+    static const char sep[] = "\n\n";
+    DWORD written = 0, got = 0;
+    BOOL ok = WriteFile(out, hdr, (DWORD)(sizeof hdr - 1), &written, NULL)
+           && WriteFile(out, cx_report_banner, (DWORD)strlen(cx_report_banner), &written, NULL)
+           && WriteFile(out, sep, (DWORD)(sizeof sep - 1), &written, NULL);
+    while (ok && ReadFile(in, cx_report_buf, (DWORD)sizeof cx_report_buf, &got, NULL) && got > 0)
+        ok = WriteFile(out, cx_report_buf, got, &written, NULL) && written == got;
+    CloseHandle(in);
+    CloseHandle(out);
+    if (!ok || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) DeleteFileA(tmp);
+#else
+    // Async-signal-safe POSIX rewrite: O_NOFOLLOW on source and O_CREAT|O_EXCL|O_NOFOLLOW (0600) on temp file.
+    int in = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0) return;
+    struct stat st;
+    if (fstat(in, &st) != 0 || !S_ISREG(st.st_mode)) { close(in); return; }
+    int out = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (out < 0) { close(in); return; }
+    static const char hdr[] = "=== NWNCX:EE\n";
+    static const char sep[] = "\n\n";
+    int ok = cx_write_all_fd(out, hdr, sizeof hdr - 1)
+          && cx_write_all_fd(out, cx_report_banner, strlen(cx_report_banner))
+          && cx_write_all_fd(out, sep, sizeof sep - 1);
+    while (ok)
     {
-        if (in) fclose(in);
-        rename(old, path);
-        return;
+        ssize_t k = read(in, cx_report_buf, sizeof cx_report_buf);
+        if (k < 0) { if (errno == EINTR) continue; ok = 0; break; }
+        if (k == 0) break;
+        ok = cx_write_all_fd(out, cx_report_buf, (size_t)k);
     }
-    fprintf(out, "=== NWNCX:EE\n%s\n\n", cx_report_banner);
-    size_t k;
-    while ((k = fread(cx_report_buf, 1, sizeof cx_report_buf, in)) > 0) fwrite(cx_report_buf, 1, k, out);
-    fclose(in);
-    fclose(out);
-    remove(old);
+    close(in);
+    if (close(out) != 0) ok = 0;
+    if (!ok || rename(tmp, path) != 0) unlink(tmp);
+#endif
 }
 
 static void cx_report(void *self, const char *title, const char *text)

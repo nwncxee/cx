@@ -99,6 +99,7 @@ pub fn stamp_count() -> usize {
 pub fn reset_props_and_epoch() {
     let mut g = host().lock();
     g.props.props.clear();
+    g.props.held_bytes = 0;
     g.props.epoch = 0;
     sync_atomics(&g);
 }

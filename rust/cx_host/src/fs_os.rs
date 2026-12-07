@@ -306,7 +306,9 @@ mod imp {
 
     const S_IFMT: u32 = 0o170000;
     const S_IFDIR: u32 = 0o040000;
+    const S_IFREG: u32 = 0o100000;
     const S_IFLNK: u32 = 0o120000;
+    const O_NONBLOCK: i32 = 0o4000;
 
     const DT_UNKNOWN: u8 = 0;
     const DT_LNK: u8 = 10;
@@ -428,11 +430,20 @@ mod imp {
 
     #[cfg(target_arch = "x86_64")]
     const SYS_STAT: i64 = 4;
+    #[cfg(target_arch = "x86_64")]
+    const SYS_FSTAT: i64 = 5;
+    #[cfg(target_arch = "x86_64")]
     const SYS_LSTAT: i64 = 6;
 
     fn linux_stat(path: &str) -> Option<StatBuf> {
         let mut st = StatBuf::zeroed();
         let rc = with_cstr(path, |p| unsafe { syscall(SYS_STAT, p, &mut st) as i32 })?;
+        if rc == 0 { Some(st) } else { None }
+    }
+
+    fn linux_fstat(fd: i32) -> Option<StatBuf> {
+        let mut st = StatBuf::zeroed();
+        let rc = unsafe { syscall(SYS_FSTAT, fd, &mut st) as i32 };
         if rc == 0 { Some(st) } else { None }
     }
 
@@ -457,11 +468,16 @@ mod imp {
     }
 
     pub fn read_file_range(path: &str, offset: u64, max_bytes: usize) -> Option<Vec<u8>> {
-        let fd = open_cloexec(path, O_RDONLY, 0)?;
+        // Open with O_NONBLOCK and verify S_IFREG on the opened fd so FIFOs/devices can never hang or block.
+        let fd = open_cloexec(path, O_RDONLY | O_NONBLOCK, 0)?;
         if fd < 0 {
             return None;
         }
         let _guard = Fd(fd);
+        let st = linux_fstat(fd)?;
+        if (st.st_mode() & S_IFMT) != S_IFREG {
+            return None;
+        }
         if offset > 0 {
             let off_i64 = i64::try_from(offset).ok()?;
             if unsafe { lseek(fd, off_i64, SEEK_SET) } < 0 {
@@ -1205,6 +1221,7 @@ mod imp {
             dw_move_method: u32,
         ) -> i32;
         fn CloseHandle(h_object: isize) -> i32;
+        fn GetFileType(h_file: isize) -> u32;
         fn DeleteFileW(lp_file_name: *const u16) -> i32;
         fn CreateDirectoryW(lp_path_name: *const u16, lp_security_attributes: *mut core::ffi::c_void) -> i32;
         fn MoveFileExW(
@@ -1389,6 +1406,8 @@ mod imp {
         read_file_range(path, 0, max_bytes)
     }
 
+    const FILE_TYPE_DISK: u32 = 1;
+
     pub fn read_file_range(path: &str, offset: u64, max_bytes: usize) -> Option<Vec<u8>> {
         let wide = to_wide_long_nul(path);
         let h = unsafe {
@@ -1406,6 +1425,9 @@ mod imp {
             return None;
         }
         let _guard = HandleGuard(h);
+        if unsafe { GetFileType(h) } != FILE_TYPE_DISK {
+            return None;
+        }
         if offset > 0 {
             let off_i64 = i64::try_from(offset).ok()?;
             if unsafe { SetFilePointerEx(h, off_i64, core::ptr::null_mut(), FILE_BEGIN) } == 0 {

@@ -133,35 +133,35 @@ internal static class Renderer
         G.PanelStatus = PanelStatus;
 
         Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline" }, "outline",
-                               help: "How a selected or hovered object is marked: an outline with a light fill, or a soft glow around the object.");
+                               help: "How a selected or hovered object is marked: an outline with a light fill, or a soft glow around the object.").AllowServer();
         Lod = G.Slider("lod", "Skip models smaller than", 0f, 8f, 0.5f, 1f, "px", Tier.Advanced,
                        help: "Distant models whose projected size is under this many pixels are not drawn at all.",
                        changed: AlloyRenderer.InvalidateRecords)
-               .Ladder(Quality.Detail, 2f, 1.5f, 1f, 0.5f);
+               .Ladder(Quality.Detail, 2f, 1.5f, 1f, 0.5f).AllowServer();
         A2c = G.Dropdown("a2c", "Alpha-to-coverage samples", new[] { 0, 2, 4, 8 }, 4, new[] { "off", "2x", "4x", "8x" }, tier: Tier.Advanced,
                          help: "Materials that ask for alpha-to-coverage (often hair) get soft, layered edges from this many "
-                             + "samples per pixel. Off draws them with the hard cutout edge every other leaf has.");
+                             + "samples per pixel. Off draws them with the hard cutout edge every other leaf has.").AllowServer();
         A2cMask = G.Toggle("a2cmask", "a2cmask", false, Tier.ChatOnly);
         Ghost = G.Slider("ghost", "See-through creature thickness", 1f, 3f, 0.1f, 1.2f, "×", Tier.Advanced,
                          help: "A creature an effect such as Invisibility makes see-through draws as this many layers of "
                              + "itself, so its shape still shows. 1 is the effect's own transparency. A fully invisible "
-                             + "creature stays invisible.");
+                             + "creature stays invisible.").AllowServer();
         TexPreview =G.Toggle("texpreview", "Low-resolution texture previews", true, Tier.Advanced, Effect.Live,
-                              help: "While an area streams in, every texture first shows a small blurred version of itself, then sharpens when the full one lands. Off: a texture shows white until it has fully loaded.");
+                              help: "While an area streams in, every texture first shows a small blurred version of itself, then sharpens when the full one lands. Off: a texture shows white until it has fully loaded.").AllowServer();
 
         G.Section("");
         Gui = G.Toggle("gui", "Draw the interface with Alloy", true, Tier.ChatOnly,
                        help: "Menus, panels, text, the minimap and the cursor are drawn by CX's renderer from what the game "
-                           + "lays out. Off, the game's own renderer draws them again.");
+                           + "lays out. Off, the game's own renderer draws them again.").AllowServer();
         Border = G.Slider("border", "Neighbouring-area ring", 5, 40, 5, 15, "tiles", Tier.ChatOnly, Effect.Restart,
                           help: "Tiles drawn past the area edge so the horizon is not empty; the stock game draws 5.");
         Oit = G.Dropdown("oit", "Transparency", new[] { 0, 1 }, 1, new[] { "sorted", "weighted" }, tier: Tier.ChatOnly,
-                         help: "How overlapping transparent surfaces are combined.", changed: AlloyRenderer.InvalidateRecords);
+                         help: "How overlapping transparent surfaces are combined.", changed: AlloyRenderer.InvalidateRecords).AllowServer();
         TexCache = G.Dropdown("texcache", "Texture memory budget", new[] { -1, 512, 1024, 2048, 4096, 8192 }, -1, tier: Tier.ChatOnly,
                               effect: Effect.Restart, format: AutoInt, parse: ParseAutoInt);
         Native = G.Toggle("native", "Native shader stages", true, Tier.ChatOnly, changed: () => Programs.State.SpliceStale = true,
                           help: "Run a content shader's native version (cx_<stage>) where the module ships one; off runs the "
-                              + "stage the engine runs.");
+                              + "stage the engine runs.").AllowServer();
         Bcn = G.Toggle("bcn", "Compress textures on load", true, Tier.ChatOnly, Effect.Restart,
                        help: "Re-encodes uncompressed textures as BC1/BC3: 3–4× less VRAM, a little load-time CPU.");
 
@@ -209,19 +209,19 @@ internal static class Renderer
         EngineZones = G.Toggle("enginezones", "enginezones", true, Tier.ChatOnly, Effect.Restart);
         // CX-99: 0 hands every movie frame back to the engine's own quad. Live, because a movie is the one
         // surface a player can be stuck staring at with no way to restart into a different config.
-        Movie = G.Toggle("movie", "movie", true, Tier.ChatOnly);
+        Movie = G.Toggle("movie", "movie", true, Tier.ChatOnly).AllowServer();
 
         // The world pass's live dials (the former /draw): a dial can change what a persistent record MEANS
         // (#242), and one dirty-all on a chat command is free, so every one of them invalidates.
-        Light = G.Toggle("light", "light", true, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
-        Prepass = G.Toggle("prepass", "prepass", true, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
+        Light = G.Toggle("light", "light", true, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords).AllowServer();
+        Prepass = G.Toggle("prepass", "prepass", true, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords).AllowServer();
         Viz = G.Slider("viz", "viz", 0, AlloyRenderer.LightVizMax, 1, 0, tier: Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
         Threads = G.Slider("threads", "threads", 0, StagePool.MaxChunks - 1, 1, AlloyRenderer.DefThreads, tier: Tier.ChatOnly,
                            changed: () => { StagePool.Rearm(); AlloyRenderer.InvalidateRecords(); });
-        Cull = G.Slider("cull", "cull", CullPass.ModeOff, CullPass.ModeHiZ, 1, CullPass.ModeHiZ, tier: Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
+        Cull = G.Slider("cull", "cull", CullPass.ModeOff, CullPass.ModeHiZ, 1, CullPass.ModeHiZ, tier: Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords).AllowServer();
         Retest = G.Toggle("retest", "retest", CullPass.DefRetest, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
         HlDiag = G.Toggle("hldiag", "hldiag", false, Tier.ChatOnly);
-        HlChan = G.Slider("hlchan", "hlchan", 0, 31, 1, CX.Alloy.Highlight.DefHlChannels, tier: Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
+        HlChan = G.Slider("hlchan", "hlchan", 0, 31, 1, CX.Alloy.Highlight.DefHlChannels, tier: Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords).AllowServer();
         Poll = G.Toggle("poll", "poll", false, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
         PrepassKey = G.Toggle("prepasskey", "prepasskey", true, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
         PrepassFeat = G.Toggle("prepassfeat", "prepassfeat", true, Tier.ChatOnly, changed: AlloyRenderer.InvalidateRecords);
@@ -236,12 +236,12 @@ internal static class Renderer
         // The flicker hunt's GPU half: every colour dispatch's kept total, read back fenced and never waited
         // on. Off by default -- a per-frame read of a GPU-written buffer is a real wait on Mesa.
         CullWatch = G.Toggle("cullwatch", "cullwatch", false, Tier.ChatOnly);
-        LodHyst = G.Slider("lodhyst", "lodhyst", 0f, 1f, 0.01f, 0.1f, tier: Tier.ChatOnly);
+        LodHyst = G.Slider("lodhyst", "lodhyst", 0f, 1f, 0.01f, 0.1f, tier: Tier.ChatOnly).AllowServer();
         AnimDist = G.Slider("animdist", "animdist", 0f, 160f, 5f, 30f, "m", tier: Tier.ChatOnly,
                             help: "Characters farther away than this move their limbs every second frame, and "
                                 + "past twice this every fourth, with their cloaks and hair held still. Where "
                                 + "they stand, what they do and when is unchanged. Anything out of view pauses its animation "
-                                + "until you look at it. 0 animates everything every frame.");
+                                + "until you look at it. 0 animates everything every frame.").AllowServer();
         AuthoredLod = G.Toggle("authoredlod", "authoredlod", true, Tier.Hidden);
 
         Consts = G.Button("consts", "consts", AlloyRenderer.LogScriptables, Tier.ChatOnly);

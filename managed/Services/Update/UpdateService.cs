@@ -12,6 +12,8 @@ public sealed class UpdateService : IExtenderService
 {
     /// <summary>The most a notice or its signature may weigh; a longer answer is dropped unread.</summary>
     private const int MaxBytes = 64 * 1024;
+    /// <summary>Maximum HTTPS redirects followed when fetching a release notice or signature.</summary>
+    private const int MaxRedirects = 5;
     /// <summary>How long one request may take before the session gives up on it.</summary>
     private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(15);
 
@@ -57,28 +59,46 @@ public sealed class UpdateService : IExtenderService
         return r.ReadToEnd();
     }
 
-    /// <summary>GET <paramref name="url"/>, following redirects; null on any failure or past <see cref="MaxBytes"/>.</summary>
+    /// <summary>GET <paramref name="url"/> over HTTPS only, following up to <see cref="MaxRedirects"/> HTTPS
+    /// redirects; null on any failure, scheme downgrade, or payload past <see cref="MaxBytes"/>.</summary>
     private static byte[]? Fetch(string url)
     {
         try
         {
-            using var http = new HttpClient { Timeout = RequestTimeout };
-            using var req = new HttpRequestMessage(HttpMethod.Get, url);
-            using HttpResponseMessage res = http.Send(req, HttpCompletionOption.ResponseHeadersRead);
-            if (!res.IsSuccessStatusCode || res.Content.Headers.ContentLength > MaxBytes) return null;
-            using Stream body = res.Content.ReadAsStream();
-            using var buf = new MemoryStream();
-            byte[] chunk = new byte[8192];
-            for (int n; (n = body.Read(chunk)) > 0;)
+            if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? current) || current.Scheme != Uri.UriSchemeHttps)
+                return null;
+            using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+            using var http = new HttpClient(handler) { Timeout = RequestTimeout };
+            for (int hop = 0; hop <= MaxRedirects; hop++)
             {
-                if (buf.Length + n > MaxBytes) return null;
-                buf.Write(chunk, 0, n);
+                using var req = new HttpRequestMessage(HttpMethod.Get, current);
+                using HttpResponseMessage res = http.Send(req, HttpCompletionOption.ResponseHeadersRead);
+                int status = (int)res.StatusCode;
+                if (status is 301 or 302 or 303 or 307 or 308)
+                {
+                    if (hop == MaxRedirects || res.Headers.Location is not { } loc) return null;
+                    Uri next = loc.IsAbsoluteUri ? loc : new Uri(current, loc);
+                    if (next.Scheme != Uri.UriSchemeHttps) return null;
+                    current = next;
+                    continue;
+                }
+                if (!res.IsSuccessStatusCode || res.Content.Headers.ContentLength > MaxBytes) return null;
+                using Stream body = res.Content.ReadAsStream();
+                using var buf = new MemoryStream();
+                byte[] chunk = new byte[8192];
+                for (int n; (n = body.Read(chunk)) > 0;)
+                {
+                    if (buf.Length + n > MaxBytes) return null;
+                    buf.Write(chunk, 0, n);
+                }
+                return buf.ToArray();
             }
-            return buf.ToArray();
+            return null;
         }
         catch (HttpRequestException) { return null; }
         catch (IOException) { return null; }
         catch (OperationCanceledException) { return null; }
+        catch (UriFormatException) { return null; }
     }
 }
 
