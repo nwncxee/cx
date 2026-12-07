@@ -167,6 +167,7 @@ pub enum LayoutId {
     RulesBaseItems,
     RulesSpellArray,
     TwoDimItemPropCastSpell,
+    TwoDimSpellSchools,
     SpellArrayCount,
     SpellArraySpells,
     SpellStride,
@@ -287,6 +288,7 @@ pub enum LayoutId {
     DomainStride,
     DomainName,
     DomainSpells,
+    FeatName,
     SpellName,
     SpellDesc,
     SpellSchool,
@@ -1028,7 +1030,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1000] = [
+pub const LAYOUT_META: [LayoutMeta; 1002] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1170,6 +1172,7 @@ pub const LAYOUT_META: [LayoutMeta; 1000] = [
     LayoutMeta { row: "RulesBaseItems", class_name: "CNWRules", field_name: "baseItems", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RulesSpellArray", class_name: "CNWRules", field_name: "spellArray", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimItemPropCastSpell", class_name: "CTwoDimArrays", field_name: "itemPropCastSpell", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimSpellSchools", class_name: "CTwoDimArrays", field_name: "spellSchools", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellArrayCount", class_name: "CNWSpellArray", field_name: "count", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellArraySpells", class_name: "CNWSpellArray", field_name: "spells", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellStride", class_name: "CNWSpell", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1290,6 +1293,7 @@ pub const LAYOUT_META: [LayoutMeta; 1000] = [
     LayoutMeta { row: "DomainStride", class_name: "CNWDomain", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "DomainName", class_name: "CNWDomain", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "DomainSpells", class_name: "CNWDomain", field_name: "spells", probe: ProbeKind::None, embedded: false, count: 10 },
+    LayoutMeta { row: "FeatName", class_name: "CNWFeat", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellName", class_name: "CNWSpell", field_name: "name", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellDesc", class_name: "CNWSpell", field_name: "desc", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SpellSchool", class_name: "CNWSpell", field_name: "school", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2032,7 +2036,7 @@ pub const LAYOUT_META: [LayoutMeta; 1000] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1000;
+    pub const COUNT: usize = 1002;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2180,6 +2184,7 @@ impl LayoutId {
             "RulesBaseItems" => Some(Self::RulesBaseItems),
             "RulesSpellArray" => Some(Self::RulesSpellArray),
             "TwoDimItemPropCastSpell" => Some(Self::TwoDimItemPropCastSpell),
+            "TwoDimSpellSchools" => Some(Self::TwoDimSpellSchools),
             "SpellArrayCount" => Some(Self::SpellArrayCount),
             "SpellArraySpells" => Some(Self::SpellArraySpells),
             "SpellStride" => Some(Self::SpellStride),
@@ -2300,6 +2305,7 @@ impl LayoutId {
             "DomainStride" => Some(Self::DomainStride),
             "DomainName" => Some(Self::DomainName),
             "DomainSpells" => Some(Self::DomainSpells),
+            "FeatName" => Some(Self::FeatName),
             "SpellName" => Some(Self::SpellName),
             "SpellDesc" => Some(Self::SpellDesc),
             "SpellSchool" => Some(Self::SpellSchool),
@@ -3581,8 +3587,10 @@ pub enum SymId {
     PerformCastSpell,
     PerformCastSla,
     RulesMetaMagicCost,
+    RulesGetFeat,
     SpellGetLevel,
     StatsSpellMinAbilityMet,
+    StatsSpellGainWithBonus,
     SpellActionTargetCtor,
     SpellActionTargetActivate,
     SpellInfoPanelCtor,
@@ -3742,7 +3750,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 676] = [
+pub const SYM_META: [SymMeta; 678] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4260,8 +4268,10 @@ pub const SYM_META: [SymMeta; 676] = [
     SymMeta { const_name: "PerformCastSpell", linux_name: "_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PerformCastSla", linux_name: "_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RulesMetaMagicCost", linux_name: "_ZN8CNWRules21GetMetaMagicLevelCostEh", win: WinSpec::Nm("?GetMetaMagicLevelCost@CNWRules@@QEAAEE@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "RulesGetFeat", linux_name: "_ZN8CNWRules7GetFeatEt", win: WinSpec::Nm("?GetFeat@CNWRules@@QEAAPEAVCNWFeat@@G@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellGetLevel", linux_name: "_ZN8CNWSpell13GetSpellLevelEh", win: WinSpec::Nm("?GetSpellLevel@CNWSpell@@QEAAEE@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StatsSpellMinAbilityMet", linux_name: "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "StatsSpellGainWithBonus", linux_name: "_ZN17CNWCCreatureStats21GetSpellGainWithBonusEhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellActionTargetCtor", linux_name: "_ZN21CGuiSpellActionTargetC2Ev", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellActionTargetActivate", linux_name: "_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SpellInfoPanelCtor", linux_name: "_ZN15CSpellInfoPanelC2Ej", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4422,7 +4432,7 @@ pub const SYM_META: [SymMeta; 676] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 676;
+    pub const COUNT: usize = 678;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4945,8 +4955,10 @@ impl SymId {
             "_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi" => Some(Self::PerformCastSpell),
             "_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector" => Some(Self::PerformCastSla),
             "_ZN8CNWRules21GetMetaMagicLevelCostEh" => Some(Self::RulesMetaMagicCost),
+            "_ZN8CNWRules7GetFeatEt" => Some(Self::RulesGetFeat),
             "_ZN8CNWSpell13GetSpellLevelEh" => Some(Self::SpellGetLevel),
             "_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh" => Some(Self::StatsSpellMinAbilityMet),
+            "_ZN17CNWCCreatureStats21GetSpellGainWithBonusEhh" => Some(Self::StatsSpellGainWithBonus),
             "_ZN21CGuiSpellActionTargetC2Ev" => Some(Self::SpellActionTargetCtor),
             "_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi" => Some(Self::SpellActionTargetActivate),
             "_ZN15CSpellInfoPanelC2Ej" => Some(Self::SpellInfoPanelCtor),
@@ -5625,8 +5637,10 @@ impl SymId {
             "PerformCastSpell" => Some(Self::PerformCastSpell),
             "PerformCastSla" => Some(Self::PerformCastSla),
             "RulesMetaMagicCost" => Some(Self::RulesMetaMagicCost),
+            "RulesGetFeat" => Some(Self::RulesGetFeat),
             "SpellGetLevel" => Some(Self::SpellGetLevel),
             "StatsSpellMinAbilityMet" => Some(Self::StatsSpellMinAbilityMet),
+            "StatsSpellGainWithBonus" => Some(Self::StatsSpellGainWithBonus),
             "SpellActionTargetCtor" => Some(Self::SpellActionTargetCtor),
             "SpellActionTargetActivate" => Some(Self::SpellActionTargetActivate),
             "SpellInfoPanelCtor" => Some(Self::SpellInfoPanelCtor),
@@ -11771,6 +11785,10 @@ pub mod views {
         pub unsafe fn stats_spell_min_ability_met(&self, multi_class: u8, level: u8) -> Option<u8> {
             super::fns::stats_spell_min_ability_met().map(|f| unsafe { f(self.ptr, multi_class, level) })
         }
+        #[inline]
+        pub unsafe fn stats_spell_gain_with_bonus(&self, multi_class: u8, level: u8) -> Option<u8> {
+            super::fns::stats_spell_gain_with_bonus().map(|f| unsafe { f(self.ptr, multi_class, level) })
+        }
     }
 
     #[repr(transparent)]
@@ -13242,6 +13260,30 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CNWFeat {
+        pub ptr: isize,
+    }
+    impl CNWFeat {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn name(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::FeatName)) as *const u32) }
+        }
+        #[inline]
+        pub fn name_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::FeatName)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_name(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::FeatName)) as *mut u32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CNWItemProperty {
         pub ptr: isize,
     }
@@ -13417,6 +13459,10 @@ pub mod views {
         #[inline]
         pub unsafe fn rules_meta_magic_cost(&self, meta: u8) -> Option<u8> {
             super::fns::rules_meta_magic_cost().map(|f| unsafe { f(self.ptr, meta) })
+        }
+        #[inline]
+        pub unsafe fn rules_get_feat(&self, feat_id: u16) -> Option<isize> {
+            super::fns::rules_get_feat().map(|f| unsafe { f(self.ptr, feat_id) })
         }
         #[inline]
         pub unsafe fn ruleset_int_entry(&self, key: u64, fallback: i32) -> Option<i32> {
@@ -14800,6 +14846,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_item_prop_cast_spell(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimItemPropCastSpell)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn spell_schools(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimSpellSchools)) as *const isize) }
+        }
+        #[inline]
+        pub fn spell_schools_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimSpellSchools)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_spell_schools(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimSpellSchools)) as *mut isize, val) };
         }
         #[inline]
         pub unsafe fn keymap(&self) -> isize {
@@ -21912,6 +21970,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::RulesMetaMagicCost);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), RulesMetaMagicCostFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type RulesGetFeatFn = unsafe extern "C" fn(isize, u16) -> isize;
+    #[inline]
+    pub fn rules_get_feat() -> Option<RulesGetFeatFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::RulesGetFeat);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), RulesGetFeatFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type SpellGetLevelFn = unsafe extern "C" fn(isize, u8) -> u8;
     #[inline]
     pub fn spell_get_level() -> Option<SpellGetLevelFn> {
@@ -21923,6 +21987,12 @@ pub mod fns {
     pub fn stats_spell_min_ability_met() -> Option<StatsSpellMinAbilityMetFn> {
         let p = crate::symbols::resolve_sym(super::SymId::StatsSpellMinAbilityMet);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StatsSpellMinAbilityMetFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type StatsSpellGainWithBonusFn = unsafe extern "C" fn(isize, u8, u8) -> u8;
+    #[inline]
+    pub fn stats_spell_gain_with_bonus() -> Option<StatsSpellGainWithBonusFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::StatsSpellGainWithBonus);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StatsSpellGainWithBonusFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
     pub type SpellActionTargetCtorFn = unsafe extern "C" fn(isize) -> isize;
     #[inline]
@@ -25451,6 +25521,13 @@ impl crate::hooks::HookManager {
     pub unsafe fn chain_rules_meta_magic_cost(&mut self, handler: fns::RulesMetaMagicCostFn, priority: i32) -> *mut fns::RulesMetaMagicCostFn {
         self.chain_sym(SymId::RulesMetaMagicCost, handler as *const () as usize as isize, priority) as *mut fns::RulesMetaMagicCostFn
     }
+    pub unsafe fn install_rules_get_feat(&mut self, handler: fns::RulesGetFeatFn) -> Option<fns::RulesGetFeatFn> {
+        let t = self.install_sym(SymId::RulesGetFeat, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::RulesGetFeatFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_rules_get_feat(&mut self, handler: fns::RulesGetFeatFn, priority: i32) -> *mut fns::RulesGetFeatFn {
+        self.chain_sym(SymId::RulesGetFeat, handler as *const () as usize as isize, priority) as *mut fns::RulesGetFeatFn
+    }
     pub unsafe fn install_spell_get_level(&mut self, handler: fns::SpellGetLevelFn) -> Option<fns::SpellGetLevelFn> {
         let t = self.install_sym(SymId::SpellGetLevel, handler as *const () as usize as isize);
         if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SpellGetLevelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
@@ -25464,6 +25541,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_stats_spell_min_ability_met(&mut self, handler: fns::StatsSpellMinAbilityMetFn, priority: i32) -> *mut fns::StatsSpellMinAbilityMetFn {
         self.chain_sym(SymId::StatsSpellMinAbilityMet, handler as *const () as usize as isize, priority) as *mut fns::StatsSpellMinAbilityMetFn
+    }
+    pub unsafe fn install_stats_spell_gain_with_bonus(&mut self, handler: fns::StatsSpellGainWithBonusFn) -> Option<fns::StatsSpellGainWithBonusFn> {
+        let t = self.install_sym(SymId::StatsSpellGainWithBonus, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::StatsSpellGainWithBonusFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_stats_spell_gain_with_bonus(&mut self, handler: fns::StatsSpellGainWithBonusFn, priority: i32) -> *mut fns::StatsSpellGainWithBonusFn {
+        self.chain_sym(SymId::StatsSpellGainWithBonus, handler as *const () as usize as isize, priority) as *mut fns::StatsSpellGainWithBonusFn
     }
     pub unsafe fn install_spell_action_target_ctor(&mut self, handler: fns::SpellActionTargetCtorFn) -> Option<fns::SpellActionTargetCtorFn> {
         let t = self.install_sym(SymId::SpellActionTargetCtor, handler as *const () as usize as isize);

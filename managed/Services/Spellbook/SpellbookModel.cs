@@ -43,7 +43,22 @@ internal static class QcVis
     public const byte Highlighted = 3;
 }
 
-/// <summary>Metamagic bit flags and NWN feat IDs.</summary>
+/// <summary>Hak-overridable GUI sound resrefs matching stock NWN client spellbook &amp; radial cues.</summary>
+internal static class SpellSounds
+{
+    public const string Button = "gui_button";
+    public const string Empty = "gui_empty";
+    public const string Cast = "gui_radial_slect";
+    public const string QuickAdd = "gui_quick_add";
+    public const string QuickErase = "gui_quick_erase";
+    public const string SpellMem = "gui_spell_mem";
+    public const string SpellErase = "gui_spell_erase";
+    public const string LearnSpell = "gui_learnspell";
+    public const string Scroll = "gui_scroll";
+    public const string Hilite = "gui_inv_hilite";
+}
+
+/// <summary>Metamagic bit flags, engine-fixed feat IDs, and data-driven TLK / 2DA label tables.</summary>
 internal static class MetaMagicDef
 {
     public const byte None = 0;
@@ -54,44 +69,253 @@ internal static class MetaMagicDef
     public const byte Silent = 16;
     public const byte Still = 32;
 
+    /// <summary>Engine-fixed metamagic bit flags (<c>CNWRules::GetMetaMagicLevelCost</c>).</summary>
     public static readonly byte[] Bits = { None, Empower, Extend, Maximize, Quicken, Silent, Still };
+    /// <summary>Engine-fixed metamagic feat IDs (<c>CPanelSpellbook</c>, <c>CClientSpellMenu</c>).</summary>
     public static readonly ushort[] FeatIds = { 0, 11, 12, 25, 29, 33, 37 };
-    public static readonly string[] Names = { "Normal", "Empower", "Extend", "Maximize", "Quicken", "Silent", "Still" };
-    public static readonly string[] ShortTags = { "", "Emp", "Ext", "Max", "Qck", "Sil", "Stl" };
+    /// <summary>Stock <c>CPanelSpellbook</c> TLK strrefs (0x104b2..0x104b7) for concise localized metamagic labels.</summary>
+    public static readonly uint[] MetaTlkStrRefs = { 66744u, 66738u, 66739u, 66740u, 66741u, 66742u, 66743u };
+    /// <summary>Stock <c>feat.2da</c> Name strrefs for the six metamagic feats; divergence signals a module <c>feat.2da</c> override.</summary>
+    public static readonly uint[] StockFeatStrRefs = { 0u, 209u, 293u, 413u, 216u, 218u, 220u };
+
+    private static readonly string[] FallbackNames = { "Normal", "Empower", "Extend", "Maximize", "Quicken", "Silent", "Still" };
+    private static readonly string[] FallbackSchools =
+    {
+        "Universal", "Abjuration", "Conjuration", "Divination", "Enchantment",
+        "Evocation", "Illusion", "Necromancy", "Transmutation",
+    };
+
+    private static readonly string[] CachedSignedCosts = BuildSignedCostCache();
+
+    /// <summary>Lifetime owner for live TLK / <c>feat.2da</c> / <c>SpellSchools.2DA</c> label caches.</summary>
+    private sealed class LabelState
+    {
+        public string[] Names = new string[7];
+        public string[] ShortTags = new string[7];
+        public string[] ShortLetters = new string[7];
+        public string[] PillLong = new string[7];
+        public string[] PillShort = new string[7];
+        public string[] SchoolNames = Array.Empty<string>();
+        public string[] SchoolShorts = Array.Empty<string>();
+        public int Version;
+
+        public LabelState()
+        {
+            ApplyMeta(FallbackNames);
+            ApplySchools(FallbackSchools, null);
+        }
+
+        public void ApplyMeta(string[] names)
+        {
+            var resolved = new string[7];
+            for (int i = 0; i < 7; i++)
+                resolved[i] = i < names.Length && !string.IsNullOrWhiteSpace(names[i]) ? names[i].Trim() : FallbackNames[i];
+
+            var shortTags = new string[7];
+            var shortLetters = new string[7];
+            var pillLong = new string[7];
+            var pillShort = new string[7];
+            shortTags[0] = "";
+            shortLetters[0] = "";
+            pillLong[0] = MakePrefixTag(resolved[0], 4);
+            pillShort[0] = FirstUpperLetter(resolved[0]);
+
+            var usedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var usedLetters = new HashSet<char>();
+            for (int i = 1; i < 7; i++)
+            {
+                string tag = DeriveUniqueTag(resolved[i], 3, usedTags);
+                char letter = DeriveUniqueLetter(resolved[i], usedLetters);
+                string letterStr = letter.ToString();
+                shortTags[i] = tag;
+                shortLetters[i] = letterStr;
+                pillLong[i] = tag;
+                pillShort[i] = letterStr;
+            }
+
+            Names = resolved;
+            ShortTags = shortTags;
+            ShortLetters = shortLetters;
+            PillLong = pillLong;
+            PillShort = pillShort;
+            Version++;
+        }
+
+        public void ApplySchools(string[] names, string[]? letters)
+        {
+            int count = Math.Max(names.Length, FallbackSchools.Length);
+            var resolved = new string[count];
+            var shorts = new string[count];
+            for (int i = 0; i < count; i++)
+            {
+                string n = i < names.Length && !string.IsNullOrWhiteSpace(names[i])
+                    ? names[i].Trim()
+                    : (i < FallbackSchools.Length ? FallbackSchools[i] : $"School {i}");
+                resolved[i] = n;
+                string ltr = letters != null && i < letters.Length && !string.IsNullOrWhiteSpace(letters[i])
+                    ? letters[i].Trim()
+                    : "";
+                shorts[i] = n.Length >= 3 ? MakePrefixTag(n, 3) : (ltr.Length > 0 ? ltr : n);
+            }
+            SchoolNames = resolved;
+            SchoolShorts = shorts;
+            Version++;
+        }
+    }
+
+    private static readonly LabelState _labels = new();
+
+    /// <summary>Monotonic revision bumped whenever live TLK / 2DA labels are reloaded.</summary>
+    public static int LabelVersion => _labels.Version;
+
+    /// <summary>Live metamagic display names indexed by <see cref="Bits"/> (0 = Normal, 1..6 = metamagic feats).</summary>
+    public static string[] Names => _labels.Names;
+    /// <summary>Derived short metamagic tags (empty for index 0).</summary>
+    public static string[] ShortTags => _labels.ShortTags;
+    /// <summary>Derived unique single-letter metamagic badges (empty for index 0).</summary>
+    public static string[] ShortLetters => _labels.ShortLetters;
+
+    /// <summary>Update metamagic names from live TLK / <c>feat.2da</c> entries and regenerate short tags/letters.</summary>
+    public static void SetMetaLabels(string[] names) => _labels.ApplyMeta(names);
+
+    /// <summary>Update spell school names from live <c>SpellSchools.2DA</c> + TLK entries.</summary>
+    public static void SetSchoolLabels(string[] names, string[]? letters = null) => _labels.ApplySchools(names, letters);
+
+    /// <summary>Reset cached metamagic and spell school labels to fallback defaults (e.g. on ruleset reload).</summary>
+    public static void ResetLabels()
+    {
+        _labels.ApplyMeta(FallbackNames);
+        _labels.ApplySchools(FallbackSchools, null);
+    }
+
+    /// <summary>True when <paramref name="meta"/> is 0 (normal) or a single NWN metamagic bit.</summary>
+    public static bool IsValidSingle(byte meta) => CX.Framework.RustHost.SpellMetaValidSingle(meta);
+
+    /// <summary>Compact pill label for index <paramref name="index"/> in <see cref="Bits"/> (including index 0 = Normal).</summary>
+    public static string PillLong(int index)
+        => (uint)index < (uint)_labels.PillLong.Length ? _labels.PillLong[index] : "";
+
+    /// <summary>Single-letter pill label for index <paramref name="index"/> in <see cref="Bits"/> (including index 0 = Normal).</summary>
+    public static string PillShort(int index)
+        => (uint)index < (uint)_labels.PillShort.Length ? _labels.PillShort[index] : "";
+
+    /// <summary>Format a signed metamagic slot cost (e.g. <c>"+2"</c>, <c>"+0"</c>, <c>"-1"</c>), zero-alloc for <c>-9..+9</c>.</summary>
+    public static string FormatCost(sbyte cost)
+    {
+        int idx = cost + 9;
+        if ((uint)idx < (uint)CachedSignedCosts.Length) return CachedSignedCosts[idx];
+        return cost >= 0 ? $"+{cost}" : cost.ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
 
     public static string ShortTag(byte meta)
     {
         if (meta == 0) return "";
+        string[] tags = _labels.ShortTags;
         for (int i = 1; i < Bits.Length; i++)
-            if (Bits[i] == meta) return ShortTags[i];
-        return "Meta";
+            if (Bits[i] == meta) return tags[i];
+        return "";
     }
 
-    public static string SchoolName(byte school) => school switch
+    /// <summary>Single-character metamagic badge derived from live metamagic names (stock: E/X/M/Q/S/T).</summary>
+    public static string ShortLetter(byte meta)
     {
-        1 => "Abjuration",
-        2 => "Conjuration",
-        3 => "Divination",
-        4 => "Enchantment",
-        5 => "Evocation",
-        6 => "Illusion",
-        7 => "Necromancy",
-        8 => "Transmutation",
-        _ => "Universal",
-    };
+        if (meta == 0) return "";
+        string[] letters = _labels.ShortLetters;
+        for (int i = 1; i < Bits.Length; i++)
+            if (Bits[i] == meta) return letters[i];
+        return "";
+    }
 
-    public static string SchoolShort(byte school) => school switch
+    /// <summary>Full metamagic name from TLK / <c>feat.2da</c>, or empty for normal/invalid masks.</summary>
+    public static string FullName(byte meta)
     {
-        1 => "Abj",
-        2 => "Con",
-        3 => "Div",
-        4 => "Enc",
-        5 => "Evo",
-        6 => "Ill",
-        7 => "Nec",
-        8 => "Trs",
-        _ => "Uni",
-    };
+        if (meta == 0) return "";
+        string[] names = _labels.Names;
+        for (int i = 1; i < Bits.Length; i++)
+            if (Bits[i] == meta) return names[i];
+        return "";
+    }
+
+    /// <summary>Append a short metamagic tag such as <c>" (Ext)"</c> when <paramref name="meta"/> is a valid metamagic bit.</summary>
+    public static string FormatSpellName(string name, byte meta)
+    {
+        if (meta == 0 || !IsValidSingle(meta)) return name;
+        string tag = ShortTag(meta);
+        return tag.Length > 0 ? $"{name} ({tag})" : name;
+    }
+
+    public static string SchoolName(byte school)
+    {
+        string[] schools = _labels.SchoolNames;
+        if (school < schools.Length) return schools[school];
+        return schools.Length > 0 ? schools[0] : "";
+    }
+
+    public static string SchoolShort(byte school)
+    {
+        string[] shorts = _labels.SchoolShorts;
+        if (school < shorts.Length) return shorts[school];
+        return shorts.Length > 0 ? shorts[0] : "";
+    }
+
+    private static string[] BuildSignedCostCache()
+    {
+        var arr = new string[19]; // -9..+9
+        for (int c = -9; c <= 9; c++)
+            arr[c + 9] = c >= 0 ? $"+{c}" : c.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        return arr;
+    }
+
+    private static string MakePrefixTag(string name, int maxLen)
+    {
+        Span<char> buf = stackalloc char[maxLen];
+        int w = 0;
+        for (int i = 0; i < name.Length && w < maxLen; i++)
+        {
+            char c = name[i];
+            if (char.IsLetterOrDigit(c)) buf[w++] = c;
+        }
+        return w > 0 ? new string(buf[..w]) : name;
+    }
+
+    private static string FirstUpperLetter(string name)
+    {
+        for (int i = 0; i < name.Length; i++)
+            if (char.IsLetterOrDigit(name[i])) return char.ToUpperInvariant(name[i]).ToString();
+        return "N";
+    }
+
+    private static string DeriveUniqueTag(string name, int maxLen, HashSet<string> used)
+    {
+        string baseTag = MakePrefixTag(name, maxLen);
+        if (used.Add(baseTag)) return baseTag;
+        if (baseTag.Length >= 2)
+        {
+            for (int i = maxLen; i < name.Length; i++)
+            {
+                char c = name[i];
+                if (!char.IsLetterOrDigit(c)) continue;
+                string alt = string.Concat(baseTag.AsSpan(0, baseTag.Length - 1), c.ToString());
+                if (used.Add(alt)) return alt;
+            }
+        }
+        used.Add(baseTag);
+        return baseTag;
+    }
+
+    private static char DeriveUniqueLetter(string name, HashSet<char> used)
+    {
+        char fallback = '?';
+        for (int i = 0; i < name.Length; i++)
+        {
+            char c = name[i];
+            if (!char.IsLetterOrDigit(c)) continue;
+            char up = char.ToUpperInvariant(c);
+            if (fallback == '?') fallback = up;
+            if (used.Add(up)) return up;
+        }
+        return fallback;
+    }
 
     public static (float R, float G, float B) SchoolColor(byte school) => school switch
     {
@@ -230,37 +454,116 @@ internal readonly record struct SpellContextRequest(
 /// <summary>One spell icon quad emitted by a pure window layout pass for <see cref="SpellbookService"/> to draw via <c>TextRig.DrawIcon</c>.</summary>
 internal readonly record struct SpellIconQuad(
     string ResRef, float X, float Y, float W, float H, float Alpha,
-    bool Clipped = false, float ClipX0 = 0f, float ClipY0 = 0f, float ClipX1 = 0f, float ClipY1 = 0f);
+    bool Clipped = false, float ClipX0 = 0f, float ClipY0 = 0f, float ClipX1 = 0f, float ClipY1 = 0f,
+    byte Meta = 0);
 
 /// <summary>Complete live snapshot of the player's spellbook, ready casts, metamagic feats, and target.</summary>
 internal sealed class SpellbookSnapshot
 {
     public const int MaxLevels = 10;
+    /// <summary>Engine <c>uint8</c> limit for memorized slots per spell level (<c>GetNumberMemorizedSpellSlots</c>).</summary>
+    public const int MaxLevelSlots = 255;
+
+    private readonly List<CasterClassView> _classPool = new(8);
+
     public readonly List<CasterClassView> Classes = new(8);
     public readonly List<ReadySpellEntry> ReadySpells = new(128);
     public byte OwnedMetaMask;
-    public readonly byte[] MetaCosts = { 0, 2, 1, 3, 4, 1, 1 };
+    /// <summary>Signed live <c>ruleset.2da</c> metamagic level adjustments populated from <c>CNWRules::GetMetaMagicLevelCost</c>.</summary>
+    public readonly sbyte[] MetaCosts = new sbyte[7];
     public TargetSnapshot Target = new(TargetSnapshot.Invalid, SpellTargetKind.None, "", Vector3.Zero);
     public uint PlayerOid = TargetSnapshot.Invalid;
     public Vector3 PlayerPos;
     public string CharacterKey = "";
 
-    public byte MetaCost(byte meta) => CX.Framework.RustHost.SpellMetaCost(
+    /// <summary>Acquire a pooled <see cref="CasterClassView"/> for the current frame without heap churn.</summary>
+    public CasterClassView AcquireClassView()
+    {
+        int idx = Classes.Count;
+        CasterClassView cv;
+        if (idx < _classPool.Count)
+        {
+            cv = _classPool[idx];
+        }
+        else
+        {
+            cv = new CasterClassView();
+            _classPool.Add(cv);
+        }
+        cv.ClearLevels();
+        Classes.Add(cv);
+        return cv;
+    }
+
+    public sbyte MetaCost(byte meta) => CX.Framework.RustHost.SpellMetaCost(
         meta, MetaCosts[1], MetaCosts[2], MetaCosts[3], MetaCosts[4], MetaCosts[5], MetaCosts[6]);
+
+    public bool HasSpontaneousCaster
+    {
+        get
+        {
+            for (int i = 0; i < Classes.Count; i++)
+                if (!Classes[i].MemorizesSpells) return true;
+            return false;
+        }
+    }
+
+    public CasterClassView? FindClass(byte multiClassIdx)
+    {
+        for (int i = 0; i < Classes.Count; i++)
+            if (Classes[i].MultiClassIdx == multiClassIdx) return Classes[i];
+        return null;
+    }
+
+    /// <summary>Effective spell slot level (0..9) for a spell at <paramref name="baseLevel"/> cast with
+    /// <paramref name="meta"/>, or <c>byte.MaxValue</c> if invalid, unowned, disallowed by
+    /// <paramref name="allowedMeta"/>, or above level 9.</summary>
+    public byte EffectiveSpellLevel(byte baseLevel, byte meta, byte allowedMeta)
+        => CX.Framework.RustHost.SpellEffectiveLevel(
+            baseLevel, meta, OwnedMetaMask, allowedMeta,
+            MetaCosts[1], MetaCosts[2], MetaCosts[3], MetaCosts[4], MetaCosts[5], MetaCosts[6]);
+
+    /// <summary>Find the base spell level at which class <paramref name="multiClassIdx"/> knows
+    /// <paramref name="spellId"/> matching <paramref name="domainLevel"/>.</summary>
+    public bool TryFindKnownLevel(byte multiClassIdx, uint spellId, byte domainLevel, out byte baseLevel)
+    {
+        CasterClassView? cv = FindClass(multiClassIdx);
+        if (cv != null)
+        {
+            for (byte lv = 0; lv < MaxLevels; lv++)
+            {
+                var known = cv.Known[lv];
+                for (int k = 0; k < known.Count; k++)
+                {
+                    if (known[k].SpellId != spellId) continue;
+                    byte dom = known[k].IsDomain ? lv : (byte)0;
+                    if (dom != domainLevel) continue;
+                    baseLevel = lv;
+                    return true;
+                }
+            }
+        }
+        baseLevel = byte.MaxValue;
+        return false;
+    }
 
     /// <summary>Look up live remaining casts for a configured radial wedge or spell entry, including
     /// metamagic-adjusted casts for spontaneous casters using live ruleset costs and master-spell fallback
     /// for directly assigned sub-radial spells.</summary>
-    public byte UsesLeftFor(uint spellId, byte multiClassIdx, byte domainLevel, byte meta, uint masterSpellId = uint.MaxValue)
+    public byte UsesLeftFor(
+        uint spellId, byte multiClassIdx, byte domainLevel, byte meta,
+        uint masterSpellId = uint.MaxValue, byte allowedMeta = 0)
     {
-        byte direct = UsesLeftDirect(spellId, multiClassIdx, domainLevel, meta);
+        if (!MetaMagicDef.IsValidSingle(meta)) return 0;
+        byte direct = UsesLeftDirect(spellId, multiClassIdx, domainLevel, meta, allowedMeta);
         if (direct > 0 || masterSpellId == uint.MaxValue || masterSpellId == spellId)
             return direct;
-        return UsesLeftDirect(masterSpellId, multiClassIdx, domainLevel, meta);
+        return UsesLeftDirect(masterSpellId, multiClassIdx, domainLevel, meta, allowedMeta);
     }
 
-    private byte UsesLeftDirect(uint spellId, byte multiClassIdx, byte domainLevel, byte meta)
+    private byte UsesLeftDirect(uint spellId, byte multiClassIdx, byte domainLevel, byte meta, byte allowedMeta)
     {
+        if (!MetaMagicDef.IsValidSingle(meta)) return 0;
         for (int i = 0; i < ReadySpells.Count; i++)
         {
             ReadySpellEntry e = ReadySpells[i];
@@ -268,23 +571,21 @@ internal sealed class SpellbookSnapshot
                 && e.DomainLevel == domainLevel && e.Meta == meta)
                 return e.UsesLeft;
         }
-        if (meta != 0 && (OwnedMetaMask & meta) == meta)
+        for (int c = 0; c < Classes.Count; c++)
         {
-            byte cost = MetaCost(meta);
-            for (int c = 0; c < Classes.Count; c++)
+            CasterClassView cv = Classes[c];
+            if (cv.MultiClassIdx != multiClassIdx || cv.MemorizesSpells) continue;
+            for (byte lv = 0; lv < MaxLevels; lv++)
             {
-                CasterClassView cv = Classes[c];
-                if (cv.MultiClassIdx != multiClassIdx || cv.MemorizesSpells) continue;
-                for (byte lv = 0; lv < MaxLevels; lv++)
+                var known = cv.Known[lv];
+                for (int k = 0; k < known.Count; k++)
                 {
-                    var known = cv.Known[lv];
-                    for (int k = 0; k < known.Count; k++)
-                    {
-                        if (known[k].SpellId != spellId) continue;
-                        int eff = lv + cost;
-                        if (eff < MaxLevels && cv.MinAbilityMet[eff])
-                            return cv.SpellsPerDayLeft[eff];
-                    }
+                    if (known[k].SpellId != spellId) continue;
+                    byte dom = known[k].IsDomain ? lv : (byte)0;
+                    if (dom != domainLevel) continue;
+                    byte eff = EffectiveSpellLevel(lv, meta, allowedMeta);
+                    if (eff < MaxLevels && cv.MinAbilityMet[eff])
+                        return cv.SpellsPerDayLeft[eff];
                 }
             }
         }

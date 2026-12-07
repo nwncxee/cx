@@ -464,6 +464,9 @@ public static unsafe partial class EngineLayout
     /// <summary>CTwoDimArrays -&gt; <c>iprp_spells.2da</c> (<c>+0x148</c> on both builds; read by
     /// <c>CNWCItem::GetActivePropertySpellID</c>, Linux nm @0x7cdaa0 / Windows rva 0x83d6d0).</summary>
     public static readonly int TwoDimItemPropCastSpell = Field<IntPtr>("CTwoDimArrays", "itemPropCastSpell");
+    /// <summary>CTwoDimArrays -&gt; <c>SpellSchools.2DA</c> (<c>+0x290</c> on both builds; stored by
+    /// <c>CTwoDimArrays::Load2DArrays</c>, Linux @0x12c2d81 / Windows @0x1402b5075).</summary>
+    public static readonly int TwoDimSpellSchools = Field<IntPtr>("CTwoDimArrays", "spellSchools");
     /// <summary>CNWSpellArray: spell count and contiguous <c>CNWSpell</c> record array (<c>+0x0</c> / <c>+0x8</c> on
     /// both builds; <c>CNWSpellArray::GetSpell</c>, Linux nm @0x11ba3c0 / Windows rva 0x2af4a0).</summary>
     public static readonly int SpellArrayCount = Field<int>("CNWSpellArray", "count");
@@ -810,6 +813,9 @@ public static unsafe partial class EngineLayout
     public static readonly int DomainName = Field<uint>("CNWDomain", "name");
     /// <inheritdoc cref="DomainStride"/>
     public static readonly int DomainSpells = Field<uint>("CNWDomain", "spells", count: 10);
+
+    /// <summary>CNWFeat: TLK name strref at <c>+0x0</c> on both builds (<c>CNWFeat::GetNameText</c>, Linux nm @0x11ad670 / Windows rva 0x2a12d0).</summary>
+    public static readonly int FeatName = Field<uint>("CNWFeat", "name");
 
     /// <summary>CNWSpell: TLK name/desc, school, target bitmask, innate level, master spell, allowed metamagic, hostile flag.</summary>
     public static readonly int SpellName = Field<uint>("CNWSpell", "name");

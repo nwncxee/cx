@@ -9,7 +9,7 @@ using CX.Ui;
 namespace CX.Services.Quickbar;
 
 /// <summary>What one engine quick button shows, read for the CX bar each frame.</summary>
-internal readonly record struct QuickSlot(byte Type, uint Item, uint Item2, int Param, bool Disabled, int Outline, string Icon, string Count);
+internal readonly record struct QuickSlot(byte Type, uint Item, uint Item2, int Param, bool Disabled, int Outline, string Icon, string Count, long Spell = 0);
 
 /// <summary>
 /// The engine side of the CX quickbar. The engine's <c>CPanelQuickBar</c> stays alive off-screen and keeps doing all of
@@ -46,6 +46,10 @@ internal static unsafe partial class QuickbarNative
     private const uint FlagDisabled = 1;
     /// <summary><see cref="QuickSlot.Type"/> of an item button (<c>HandleLeftButton</c>'s case 1).</summary>
     internal const byte TypeItem = 1;
+    /// <summary><see cref="QuickSlot.Type"/> of a spell button (<c>HandleLeftButton</c>'s case 2).</summary>
+    internal const byte TypeSpell = 2;
+    /// <summary><see cref="QuickSlot.Type"/> of a spell-like ability button (<c>HandleLeftButton</c>'s case 0x2c).</summary>
+    internal const byte TypeSla = 0x2c; // not-an-offset: CGuiQuickButton type enum
     /// <summary>Item property type id for Cast Spell (<c>ITEM_PROPERTY_CAST_SPELL</c>).</summary>
     private const ushort PropertyCastSpell = 15;
     /// <summary>Sentinel byte/low-byte for no assigned property index or no sub-radial spell index (<c>0xff</c>).</summary>
@@ -206,8 +210,9 @@ internal static unsafe partial class QuickbarNative
         byte type = qb.Type;
         uint item = qb.ItemOid, item2 = qb.ItemOid2;
         int param = qb.Param;
+        long spell = type == TypeSpell || type == TypeSla ? qb.Spell : 0;
         string icon = type == TypeItem ? ItemSpellIcon(item, item2, param, b) : DecodeIcon(qb.Icon, b);
-        return new QuickSlot(type, item, item2, param, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, icon, Count(qb, b));
+        return new QuickSlot(type, item, item2, param, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, icon, Count(qb, b), spell);
     }
 
     /// <summary>Button <paramref name="b"/>'s icon name, lower-case: the string last decoded while <paramref name="raw"/>

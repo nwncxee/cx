@@ -32,8 +32,16 @@ internal static unsafe class SpellbookNative
         public IntPtr LastSpellArrayPtr;
         public int LastSpellCount;
         public string LastServer = "";
+        public bool LabelsLoaded;
+        public uint CachedTargetOid = TargetSnapshot.Invalid;
+        public string CachedTargetName = "";
         public readonly Dictionary<uint, SpellInfo> SpellCache = new(512);
         public readonly Dictionary<byte, string> ClassNameCache = new(32);
+        public readonly Dictionary<byte, uint[][]> ClassSpellListCache = new(16);
+        public readonly Dictionary<(uint SpellId, byte Level, byte Meta, byte Dom), (byte Ready, byte Total)> ReadyCountScratch = new(64);
+        public readonly CxMemSlot[] MemSlotBuf = new CxMemSlot[SpellbookSnapshot.MaxLevelSlots];
+        public readonly CxDesiredSpell[] DesSpellBuf = new CxDesiredSpell[SpellbookSnapshot.MaxLevelSlots];
+        public readonly CxMemOp[] MemOpBuf = new CxMemOp[SpellbookSnapshot.MaxLevelSlots * 2];
     }
 
     private static readonly NativeState _s = new();
@@ -49,11 +57,12 @@ internal static unsafe class SpellbookNative
         if (!SymbolMap.Require(log, "CX spellbook",
                 SymbolMap.ToggleSpellBook, SymbolMap.Rules, SymbolMap.GetGameObject,
                 SymbolMap.TlkTable, SymbolMap.TlkGetSimpleString, SymbolMap.ExoStringDtor,
-                SymbolMap.RulesMetaMagicCost, SymbolMap.SpellGetLevel, SymbolMap.StatsSpellMinAbilityMet))
+                SymbolMap.RulesMetaMagicCost, SymbolMap.RulesGetFeat, SymbolMap.SpellGetLevel,
+                SymbolMap.StatsSpellMinAbilityMet, SymbolMap.StatsSpellGainWithBonus))
             return false;
 
         if (!EngineLayout.Require(log, "CX spellbook",
-                "CGuiInGame", "CNWRules", "CNWClass", "CNWDomain", "CNWSpellArray", "CNWSpell",
+                "CGuiInGame", "CNWRules", "CNWClass", "CNWDomain", "CNWFeat", "CNWSpellArray", "CNWSpell",
                 "CNWCCreature", "CNWCCreatureStats", "CNWCCreatureStats_ClassInfo",
                 "CExoArrayListUInt", "CExoArrayListPtr", "CNWCStats_Spell", "CNWCObject"))
             return false;
@@ -91,6 +100,11 @@ internal static unsafe class SpellbookNative
     {
         _s.SpellCache.Clear();
         _s.ClassNameCache.Clear();
+        _s.ClassSpellListCache.Clear();
+        _s.LabelsLoaded = false;
+        _s.CachedTargetOid = TargetSnapshot.Invalid;
+        _s.CachedTargetName = "";
+        MetaMagicDef.ResetLabels();
     }
 
     // ---- Rust hook callbacks ----
@@ -137,7 +151,102 @@ internal static unsafe class SpellbookNative
             _s.LastSpellCount = spCount;
             _s.LastServer = srv;
         }
+        if (!_s.LabelsLoaded && !rules.IsNull)
+        {
+            LoadDynamicLabels(rules);
+            _s.LabelsLoaded = true;
+        }
         return rules;
+    }
+
+    private static void LoadDynamicLabels(CNWRules rules)
+    {
+        // 1. Metamagic names from feat.2da (CNWFeat::Name) & dialog.tlk / custom TLK (CPanelSpellbook strrefs 66738..66743)
+        var metaNames = new string[MetaMagicDef.Bits.Length];
+        metaNames[0] = "Normal";
+        for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+        {
+            uint featStrRef = uint.MaxValue;
+            IntPtr featPtr = rules.RulesGetFeat(MetaMagicDef.FeatIds[i]);
+            if (featPtr != IntPtr.Zero)
+                featStrRef = new CNWFeat(featPtr).Name;
+
+            string resolved = "";
+            if (featStrRef != uint.MaxValue && featStrRef != MetaMagicDef.StockFeatStrRefs[i])
+                resolved = TryTlkText(featStrRef);
+            if (resolved.Length == 0)
+                resolved = TryTlkText(MetaMagicDef.MetaTlkStrRefs[i]);
+            if (resolved.Length == 0 && featStrRef != uint.MaxValue)
+                resolved = TryTlkText(featStrRef);
+            metaNames[i] = resolved;
+        }
+        MetaMagicDef.SetMetaLabels(metaNames);
+
+        // 2. Spell school names from SpellSchools.2DA (StringRef -> TLK, fallback Label) + Letter column
+        if (EngineLayout.RulesTwoDimArrays == 0 || EngineLayout.TwoDimSpellSchools == 0 || EngineLayout.TwoDaRows == 0
+            || EngineFn.ExoStringInit == null || EngineFn.ExoStringDtor == null)
+            return;
+
+        IntPtr twoDim = rules.TwoDimArrays;
+        IntPtr schools2da = twoDim != IntPtr.Zero ? new CTwoDimArrays(twoDim).SpellSchools : IntPtr.Zero;
+        if (schools2da == IntPtr.Zero) return;
+
+        int rows = Math.Clamp(new C2DA(schools2da).Rows, 0, 256);
+        if (rows == 0) return;
+
+        var schoolNames = new string[rows];
+        var schoolLetters = new string[rows];
+        for (int row = 0; row < rows; row++)
+        {
+            string name = "";
+            if (TryRead2daInt(schools2da, row, "StringRef\0"u8, out int strRef) && strRef >= 0)
+                name = TryTlkText((uint)strRef);
+            if (name.Length == 0)
+                name = Read2daString(schools2da, row, "Label\0"u8);
+            schoolNames[row] = name;
+            schoolLetters[row] = Read2daString(schools2da, row, "Letter\0"u8);
+        }
+        MetaMagicDef.SetSchoolLabels(schoolNames, schoolLetters);
+    }
+
+    private static string TryTlkText(uint strRef)
+    {
+        if (strRef == uint.MaxValue) return "";
+        string s = Native.TlkText(strRef).Trim();
+        if (s.Length == 0) return "";
+        // Native.TlkText returns the decimal strref when no TLK table is loaded
+        if (uint.TryParse(s, out uint parsed) && parsed == strRef) return "";
+        return s;
+    }
+
+    private static bool TryRead2daInt(IntPtr table, int row, ReadOnlySpan<byte> colNameNul, out int value)
+    {
+        value = -1;
+        if (table == IntPtr.Zero || EngineFn.C2DAGetINTEntry == null || EngineFn.ExoStringInit == null || EngineFn.ExoStringDtor == null)
+            return false;
+        ExoStringRec col = default;
+        fixed (byte* p = colNameNul) EngineFn.ExoStringInit((IntPtr)(&col), p, uint.MaxValue);
+        int tmp = -1;
+        int found = EngineFn.C2DAGetINTEntry(table, row, (IntPtr)(&col), &tmp);
+        EngineFn.ExoStringDtor((IntPtr)(&col));
+        if (found == 0) return false;
+        value = tmp;
+        return true;
+    }
+
+    private static string Read2daString(IntPtr table, int row, ReadOnlySpan<byte> colNameNul)
+    {
+        if (table == IntPtr.Zero || EngineFn.C2DAGetCExoStringEntry == null || EngineFn.ExoStringInit == null || EngineFn.ExoStringDtor == null)
+            return "";
+        ExoStringRec col = default;
+        fixed (byte* p = colNameNul) EngineFn.ExoStringInit((IntPtr)(&col), p, uint.MaxValue);
+        byte* outExo = stackalloc byte[Native.ExoScratch];
+        NativeMemory.Clear(outExo, Native.ExoScratch);
+        int found = EngineFn.C2DAGetCExoStringEntry(table, row, (IntPtr)(&col), (IntPtr)outExo);
+        EngineFn.ExoStringDtor((IntPtr)(&col));
+        string raw = found != 0 ? Native.ReadExo((IntPtr)outExo) : "";
+        EngineFn.ExoStringDtor((IntPtr)outExo);
+        return raw.Length > 0 ? Native.EngineText(raw).Trim() : "";
     }
 
     internal static SpellInfo? GetSpellInfo(uint spellId)
@@ -224,11 +333,12 @@ internal static unsafe class SpellbookNative
         CNWRules rules = Rules();
         if (stats.IsNull || rules.IsNull) return false;
 
-        // Metamagic feats & live ruleset costs
+        // Metamagic feats & live signed ruleset costs
+        snap.MetaCosts[0] = 0;
         for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
         {
             byte bit = MetaMagicDef.Bits[i];
-            snap.MetaCosts[i] = rules.RulesMetaMagicCost(bit);
+            snap.MetaCosts[i] = unchecked((sbyte)rules.RulesMetaMagicCost(bit));
             if (HasFeat(stats, MetaMagicDef.FeatIds[i]))
                 snap.OwnedMetaMask |= bit;
         }
@@ -248,23 +358,21 @@ internal static unsafe class SpellbookNative
             CNWClass cls = rules.Classes[cid];
             if (cls.IsSpellCaster == 0) continue;
 
-            var cv = new CasterClassView
-            {
-                MultiClassIdx = mc,
-                ClassId = cid,
-                ClassName = GetClassName(rules, cid),
-                ClassLevel = ci.Level,
-                MemorizesSpells = cls.MemorizesSpells != 0,
-                SpellbookRestricted = cls.SpellbookRestricted != 0,
-                PickDomains = cls.PickDomains != 0,
-                School = ci.School,
-                Domain1 = ci.Domain1,
-                Domain2 = ci.Domain2,
-            };
-            cv.ClearLevels();
+            CasterClassView cv = snap.AcquireClassView();
+            cv.MultiClassIdx = mc;
+            cv.ClassId = cid;
+            cv.ClassName = GetClassName(rules, cid);
+            cv.ClassLevel = ci.Level;
+            cv.MemorizesSpells = cls.MemorizesSpells != 0;
+            cv.SpellbookRestricted = cls.SpellbookRestricted != 0;
+            cv.PickDomains = cls.PickDomains != 0;
+            cv.School = ci.School;
+            cv.Domain1 = ci.Domain1;
+            cv.Domain2 = ci.Domain2;
 
+            uint[][]? classSpells = !cv.SpellbookRestricted ? GetClassSpellLists(spellArr, spellCount, cid) : null;
             Span<byte> spdLeft = ci.SpellsPerDayLeft;
-            for (byte lv = 0; lv < 10; lv++)
+            for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
             {
                 cv.SpellsPerDayLeft[lv] = spdLeft[lv];
                 cv.MinAbilityMet[lv] = stats.StatsSpellMinAbilityMet(mc, lv) != 0;
@@ -273,30 +381,31 @@ internal static unsafe class SpellbookNative
                 if (cv.MemorizesSpells)
                 {
                     CExoArrayListPtr memList = ci.MemorizedLists[lv];
-                    int memCount = Math.Clamp(memList.Count, 0, 32);
+                    int memCount = Math.Clamp(memList.Count, 0, SpellbookSnapshot.MaxLevelSlots);
                     IntPtr* ptrs = (IntPtr*)memList.Data;
-                    for (byte s = 0; s < memCount; s++)
+                    for (int s = 0; s < memCount; s++)
                     {
                         IntPtr spPtr = ptrs != null ? ptrs[s] : IntPtr.Zero;
                         if (spPtr == IntPtr.Zero)
                         {
-                            cv.Memorized[lv].Add(new MemSlotItem(s, uint.MaxValue, 0, false, false));
+                            cv.Memorized[lv].Add(new MemSlotItem((byte)s, uint.MaxValue, 0, false, false));
                         }
                         else
                         {
                             var ms = new CNWCStats_Spell(spPtr);
-                            cv.Memorized[lv].Add(new MemSlotItem(s, ms.SpellId, ms.MetaType, ms.IsDomain != 0, ms.Readied != 0));
+                            cv.Memorized[lv].Add(new MemSlotItem((byte)s, ms.SpellId, ms.MetaType, ms.IsDomain != 0, ms.Readied != 0));
                         }
                     }
                     if (memCount > 0 && cv.MinAbilityMet[lv]) cv.MaxDisplayLevel = lv;
                 }
 
                 // Known spells (supports all 4 custom-hak combinations of MemorizesSpells x SpellbookRestricted,
-                // plus prestige caster progression where slots exist even below base MinCastingLevel)
+                // using CNWCCreatureStats::GetSpellGainWithBonus for unrestricted classes so custom spontaneous
+                // classes and prestige caster progression match the engine exactly)
                 if (cv.SpellbookRestricted)
                 {
                     CExoArrayListUInt knownList = ci.KnownLists[lv];
-                    int kCount = Math.Clamp(knownList.Count, 0, 2048);
+                    int kCount = Math.Clamp(knownList.Count, 0, ushort.MaxValue);
                     uint* ids = (uint*)knownList.Data;
                     for (int k = 0; k < kCount && ids != null; k++)
                     {
@@ -305,21 +414,21 @@ internal static unsafe class SpellbookNative
                             cv.Known[lv].Add(new KnownSpellItem(sid, false, lv));
                     }
                 }
-                else if (cv.ClassLevel >= cls.MinCastingLevel
-                         || (cv.MemorizesSpells && cv.Memorized[lv].Count > 0)
-                         || spdLeft[lv] > 0)
+                else
                 {
-                    // Unrestricted caster (Cleric, Druid, Paladin, Ranger, or custom hak class): scan spell array + domains
-                    for (int sid = 0; sid < spellCount; sid++)
+                    bool hasUnrestrictedLevel = (cv.MemorizesSpells && cv.Memorized[lv].Count > 0)
+                        || stats.StatsSpellGainWithBonus(mc, lv) != 0;
+                    if (hasUnrestrictedLevel && classSpells != null)
                     {
-                        CNWSpell sp = spellArr.SpellAt(sid);
-                        if (sp.SpellGetLevel(cid) == lv)
-                            cv.Known[lv].Add(new KnownSpellItem((uint)sid, false, lv));
-                    }
-                    if (cv.PickDomains)
-                    {
-                        AddDomainSpell(rules, cv.Domain1, lv, spellCount, cv.Known[lv]);
-                        AddDomainSpell(rules, cv.Domain2, lv, spellCount, cv.Known[lv]);
+                        uint[] lvSpells = classSpells[lv];
+                        var knownDst = cv.Known[lv];
+                        for (int k = 0; k < lvSpells.Length; k++)
+                            knownDst.Add(new KnownSpellItem(lvSpells[k], false, lv));
+                        if (cv.PickDomains)
+                        {
+                            uint dom1Sid = AddDomainSpell(rules, cv.Domain1, lv, spellCount, knownDst, uint.MaxValue);
+                            AddDomainSpell(rules, cv.Domain2, lv, spellCount, knownDst, dom1Sid);
+                        }
                     }
                 }
 
@@ -327,38 +436,63 @@ internal static unsafe class SpellbookNative
                     cv.MaxDisplayLevel = lv;
             }
 
-            snap.Classes.Add(cv);
             AggregateReadySpells(cv, snap);
         }
 
         return true;
     }
 
-    private static void AddDomainSpell(CNWRules rules, byte domainId, byte lv, int spellCount, List<KnownSpellItem> dst)
+    private static uint[][] GetClassSpellLists(CNWSpellArray spellArr, int spellCount, byte classId)
     {
-        if (domainId == byte.MaxValue || domainId >= rules.NumDomains) return;
+        if (_s.ClassSpellListCache.TryGetValue(classId, out uint[][]? cached))
+            return cached;
+
+        var buckets = new List<uint>[SpellbookSnapshot.MaxLevels];
+        for (int lv = 0; lv < buckets.Length; lv++) buckets[lv] = new List<uint>();
+        for (int sid = 0; sid < spellCount; sid++)
+        {
+            CNWSpell sp = spellArr.SpellAt(sid);
+            byte lv = sp.SpellGetLevel(classId);
+            if (lv < SpellbookSnapshot.MaxLevels)
+                buckets[lv].Add((uint)sid);
+        }
+        var result = new uint[SpellbookSnapshot.MaxLevels][];
+        for (int lv = 0; lv < buckets.Length; lv++)
+            result[lv] = buckets[lv].ToArray();
+        _s.ClassSpellListCache[classId] = result;
+        return result;
+    }
+
+    private static uint AddDomainSpell(
+        CNWRules rules, byte domainId, byte lv, int spellCount, List<KnownSpellItem> dst, uint skipSpellId)
+    {
+        if (domainId == byte.MaxValue || domainId >= rules.NumDomains) return uint.MaxValue;
         uint sid = rules.Domains[domainId].Spells[lv];
-        if (sid != uint.MaxValue && sid < (uint)spellCount)
-            dst.Add(new KnownSpellItem(sid, true, lv));
+        if (sid == uint.MaxValue || sid >= (uint)spellCount || sid == skipSpellId) return uint.MaxValue;
+        dst.Add(new KnownSpellItem(sid, true, lv));
+        return sid;
     }
 
     private static void AggregateReadySpells(CasterClassView cv, SpellbookSnapshot snap)
     {
         if (cv.MemorizesSpells)
         {
-            // Group memorized slots by (spellId, level, meta, domainLevel) counting ready & total
-            var counts = new Dictionary<(uint SpellId, byte Level, byte Meta, byte Dom), (byte Ready, byte Total)>();
-            for (byte lv = 0; lv < 10; lv++)
+            // Group memorized slots by (spellId, level, meta, domainLevel) counting ready & total (reusing scratch map)
+            var counts = _s.ReadyCountScratch;
+            counts.Clear();
+            for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
             {
+                bool canCastLv = cv.MinAbilityMet[lv];
                 var slots = cv.Memorized[lv];
                 for (int i = 0; i < slots.Count; i++)
                 {
                     MemSlotItem m = slots[i];
                     if (m.IsEmpty) continue;
-                    byte dom = m.IsDomain ? (byte)Math.Max(0, lv - snap.MetaCost(m.Meta)) : (byte)0;
+                    int domBase = lv - snap.MetaCost(m.Meta);
+                    byte dom = m.IsDomain && domBase is >= 0 and < SpellbookSnapshot.MaxLevels ? (byte)domBase : (byte)0;
                     var key = (m.SpellId, lv, m.Meta, dom);
                     counts.TryGetValue(key, out var c);
-                    byte r = m.Readied && c.Ready < 255 ? (byte)(c.Ready + 1) : c.Ready;
+                    byte r = canCastLv && m.Readied && c.Ready < 255 ? (byte)(c.Ready + 1) : c.Ready;
                     byte t = c.Total < 255 ? (byte)(c.Total + 1) : c.Total;
                     counts[key] = (r, t);
                 }
@@ -374,18 +508,20 @@ internal static unsafe class SpellbookNative
         }
         else
         {
-            // Spontaneous caster (Sorcerer / Bard): each known spell has SpellsPerDayLeft[lv] uses
-            for (byte lv = 0; lv < 10; lv++)
+            // Spontaneous caster (Sorcerer / Bard / custom hak): each known spell has SpellsPerDayLeft[lv] uses when MinAbilityMet[lv].
+            // Keep base entries even at 0 uses so Quickcast can project metamagic variants into higher levels that still have slots.
+            for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
             {
-                byte left = cv.SpellsPerDayLeft[lv];
+                byte left = cv.MinAbilityMet[lv] ? cv.SpellsPerDayLeft[lv] : (byte)0;
                 var known = cv.Known[lv];
                 for (int i = 0; i < known.Count; i++)
                 {
                     SpellInfo? info = GetSpellInfo(known[i].SpellId);
                     if (info == null) continue;
+                    byte dom = known[i].IsDomain ? lv : (byte)0;
                     snap.ReadySpells.Add(new ReadySpellEntry(
                         known[i].SpellId, cv.MultiClassIdx, cv.ClassId, lv,
-                        0, 0, false, left, info));
+                        dom, 0, false, left, info));
                 }
             }
         }
@@ -401,7 +537,7 @@ internal static unsafe class SpellbookNative
         if (oid == 0 || oid == TargetSnapshot.Invalid)
             return new TargetSnapshot(TargetSnapshot.Invalid, SpellTargetKind.None, "", Vector3.Zero);
         if (oid == playerOid)
-            return new TargetSnapshot(playerOid, SpellTargetKind.Self, "Self", new CNWCObject(player.Ptr).Position);
+            return new TargetSnapshot(playerOid, SpellTargetKind.Self, CachedObjectName(playerOid, "Self"), new CNWCObject(player.Ptr).Position);
 
         IntPtr go = EngineFn.GetGameObject(app, oid);
         if (go == IntPtr.Zero && latchedTargetOid != TargetSnapshot.Invalid)
@@ -409,7 +545,7 @@ internal static unsafe class SpellbookNative
             oid = TabTargetService.Lock;
             if (oid == 0 || oid == TargetSnapshot.Invalid) oid = player.HoveredOid;
             if (oid == playerOid)
-                return new TargetSnapshot(playerOid, SpellTargetKind.Self, "Self", new CNWCObject(player.Ptr).Position);
+                return new TargetSnapshot(playerOid, SpellTargetKind.Self, CachedObjectName(playerOid, "Self"), new CNWCObject(player.Ptr).Position);
             go = oid == 0 || oid == TargetSnapshot.Invalid ? IntPtr.Zero : EngineFn.GetGameObject(app, oid);
         }
         if (go == IntPtr.Zero)
@@ -426,14 +562,19 @@ internal static unsafe class SpellbookNative
             10 => SpellTargetKind.Door,
             _ => SpellTargetKind.None,
         };
-        string name = objType == 5 ? ReadCreatureName(new CNWCCreature(go)) : kind switch
-        {
-            SpellTargetKind.Door => "Door",
-            SpellTargetKind.Placeable => "Placeable",
-            SpellTargetKind.Item => "Item",
-            _ => "Target",
-        };
+        string name = CachedObjectName(oid, "");
         return new TargetSnapshot(oid, kind, name, pos);
+    }
+
+    private static string CachedObjectName(uint oid, string fallback)
+    {
+        if (oid == _s.CachedTargetOid && _s.CachedTargetName.Length > 0)
+            return _s.CachedTargetName;
+        string raw = Native.ObjectName(oid);
+        string resolved = raw.Length > 0 ? Native.EngineText(raw) : fallback;
+        _s.CachedTargetOid = oid;
+        _s.CachedTargetName = resolved;
+        return resolved;
     }
 
     private static byte ClassifyCreatureAttitude(CNWCCreature c) => c.Attitude switch
@@ -442,18 +583,6 @@ internal static unsafe class SpellbookNative
         1 => SpellTargetKind.Friend,
         _ => SpellTargetKind.Hostile,
     };
-
-    private static string ReadCreatureName(CNWCCreature c)
-    {
-        CNWCCreatureStats st = c.Stats;
-        if (st.IsNull) return "Creature";
-        string ov = ReadSizedUtf8(st.OverrideName, st.OverrideNameLen);
-        if (ov.Length > 0) return ov;
-        string fn = ReadSizedUtf8(st.FirstName, st.FirstNameLen);
-        string ln = ReadSizedUtf8(st.LastName, st.LastNameLen);
-        if (fn.Length > 0 && ln.Length > 0) return $"{fn} {ln}";
-        return fn.Length > 0 ? fn : ln.Length > 0 ? ln : "Creature";
-    }
 
     private static bool HasFeat(CNWCCreatureStats stats, ushort featId)
     {
@@ -464,7 +593,7 @@ internal static unsafe class SpellbookNative
     private static bool ContainsFeat(IntPtr ptr, int count, ushort featId)
     {
         if (ptr == IntPtr.Zero || count <= 0) return false;
-        int n = Math.Min(count, 4096);
+        int n = Math.Min(count, ushort.MaxValue);
         ushort* arr = (ushort*)ptr;
         for (int i = 0; i < n; i++)
             if (arr[i] == featId) return true;
@@ -476,7 +605,7 @@ internal static unsafe class SpellbookNative
     /// <summary>Send memorize request (Major 0x06, Minor 0x10).</summary>
     internal static bool SendMemorize(byte multiClass, uint spellId, byte slotIndex, byte domainLevel, byte metaType)
     {
-        if (!_s.MemReady) return false;
+        if (!_s.MemReady || !MetaMagicDef.IsValidSingle(metaType)) return false;
         IntPtr app = PlayerIdentity.App();
         if (app == IntPtr.Zero) return false;
         IntPtr msg = EngineFn.GetNWCMessage(app);
@@ -503,17 +632,21 @@ internal static unsafe class SpellbookNative
     private const ushort TargetBitItem = 8;
     private const ushort TargetBitDoor = 16;
     private const ushort TargetBitPlaceable = 32;
+    private const ushort TargetBitsFallback = TargetBitSelf | TargetBitCreature | TargetBitGround;
 
     /// <summary>Smart cast: uses Verus-verified contextual dispatch to cast directly on self/target or enter
-    /// NWN's native targeting cursor/AoE decal. When <paramref name="directOnTarget"/> is true (Spell Radial
-    /// opened while highlighting a world object), any spell whose <c>TargetType</c> accepts that object casts
-    /// immediately without prompting for an area click (while still protecting against buffing hostile foes).</summary>
+    /// NWN's native targeting cursor/AoE decal. <paramref name="spontaneous"/> is NWN's Cleric/Druid spontaneous
+    /// conversion flag (bit 37 / wire flag 0x04), not spontaneous-caster classes such as Sorcerer or Bard.
+    /// When <paramref name="directOnTarget"/> is true (Spell Radial opened while highlighting a world object),
+    /// any spell whose <c>TargetType</c> accepts that object casts immediately without prompting for an area click
+    /// (while still protecting against buffing hostile foes).</summary>
     internal static void CastSpell(
         SpellbookSnapshot snap, uint spellId, byte classIdx, byte domainLevel, byte meta,
         bool spontaneous, bool forceSelf = false, bool forceCursor = false, bool directOnTarget = false)
     {
+        if (!MetaMagicDef.IsValidSingle(meta)) return;
         SpellInfo? info = GetSpellInfo(spellId);
-        ushort targetType = info?.TargetType ?? 7;
+        ushort targetType = info?.TargetType ?? TargetBitsFallback;
         bool hostile = info?.Hostile ?? false;
 
         byte dispatch;
@@ -631,14 +764,14 @@ internal static unsafe class SpellbookNative
     {
         if (!_s.MemReady || !cv.MemorizesSpells) return 0;
         int totalOps = 0;
-        Span<CxMemSlot> curBuf = stackalloc CxMemSlot[32];
-        Span<CxDesiredSpell> desBuf = stackalloc CxDesiredSpell[32];
-        Span<CxMemOp> opBuf = stackalloc CxMemOp[64];
+        Span<CxMemSlot> curBuf = _s.MemSlotBuf;
+        Span<CxDesiredSpell> desBuf = _s.DesSpellBuf;
+        Span<CxMemOp> opBuf = _s.MemOpBuf;
 
-        for (byte lv = 0; lv < 10; lv++)
+        for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
         {
             var slots = cv.Memorized[lv];
-            int nCur = Math.Min(slots.Count, 32);
+            int nCur = Math.Min(slots.Count, SpellbookSnapshot.MaxLevelSlots);
             if (nCur == 0) continue;
             for (int i = 0; i < nCur; i++)
             {
@@ -652,7 +785,7 @@ internal static unsafe class SpellbookNative
                 };
             }
             int nDes = 0;
-            for (int i = 0; i < entries.Length && nDes < 32; i++)
+            for (int i = 0; i < entries.Length && nDes < SpellbookSnapshot.MaxLevelSlots; i++)
             {
                 if (entries[i].Level != lv) continue;
                 if (GetSpellInfo(entries[i].SpellId) is not { Defined: true }) continue;
@@ -673,7 +806,8 @@ internal static unsafe class SpellbookNative
                 }
                 else
                 {
-                    byte domLv = op.IsDomain != 0 ? (byte)Math.Max(0, lv - snap.MetaCost(op.Meta)) : (byte)0;
+                    int domBase = lv - snap.MetaCost(op.Meta);
+                    byte domLv = op.IsDomain != 0 && domBase is >= 0 and < SpellbookSnapshot.MaxLevels ? (byte)domBase : (byte)0;
                     SendMemorize(cv.MultiClassIdx, op.SpellId, op.SlotIdx, domLv, op.Meta);
                 }
                 totalOps++;
@@ -719,12 +853,5 @@ internal static unsafe class SpellbookNative
         int n = 0;
         while (n < 64 && b[n] != 0) n++;
         return n == 0 ? "" : Encoding.UTF8.GetString(b, n);
-    }
-
-    private static string ReadSizedUtf8(IntPtr p, uint len)
-    {
-        if (p == IntPtr.Zero || len <= 1) return "";
-        int n = (int)Math.Min(len - 1, 128u);
-        return Encoding.UTF8.GetString((byte*)p, n).TrimEnd('\0');
     }
 }

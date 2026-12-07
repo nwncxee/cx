@@ -25,6 +25,12 @@ internal sealed class QuickcastWindow
     private const int MouseRight = 3;
 
     private static readonly string[] RomanLevels = { "0", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX" };
+    private static readonly string[] LevelHeaders = { "Level 0", "Level 1", "Level 2", "Level 3", "Level 4", "Level 5", "Level 6", "Level 7", "Level 8", "Level 9" };
+    private static readonly string[] UsesLabels = CreateUsesLabels(33, prefix: "");
+    private static readonly string[] ListUsesLabels = CreateUsesLabels(33, prefix: "x");
+
+    /// <summary>Sentinel for <see cref="ActiveMeta"/> showing both normal and all applicable metamagic variants.</summary>
+    public const byte MetaAll = byte.MaxValue;
 
     private readonly record struct Rect(float X0, float Y0, float X1, float Y1)
     {
@@ -35,12 +41,26 @@ internal sealed class QuickcastWindow
 
     private readonly record struct VisibleItem(ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
     private readonly record struct HitItem(Rect Box, ReadySpellEntry Entry, byte Relevance, byte Visibility, bool Excluded);
-    private readonly record struct TipKey(uint SpellId, byte Meta);
+    private readonly record struct MetaHitItem(Rect Box, byte Meta, sbyte Cost);
+    private readonly record struct TipKey(uint Id, byte Meta, bool IsMetaBar, int LabelVer);
 
     public bool Open { get; set; }
     public float X, Y, W, H;
     public bool WantsKeyboard => false;
     public bool ShowExcluded { get; set; }
+    public byte ActiveMeta
+    {
+        get => _activeMeta;
+        set
+        {
+            if (value == _activeMeta) return;
+            _activeMeta = value;
+            _scroll = 0f;
+            _targetScroll = 0f;
+            _tip.Cut();
+        }
+    }
+    public void CutTooltip() => _tip.Cut();
 
     public Func<uint, SpellInfo?>? LookupSpell;
     public Action? OnClose;
@@ -49,6 +69,7 @@ internal sealed class QuickcastWindow
     public Action<float, float, ReadySpellEntry, bool>? OnSubSpellMenu;
     public Action<float, float, ReadySpellEntry, bool>? OnSpellContextMenu;
     public Action<float, float>? OnWindowContextMenu;
+    public Func<float, float, long, bool>? OnDropQuickbar;
     public Action<float, float>? OnMoved;
     public Action<float, float>? OnResized;
 
@@ -59,6 +80,10 @@ internal sealed class QuickcastWindow
     private bool _resizingW, _resizingH;
     private float _resizeStartX, _resizeStartY, _resizeStartW, _resizeStartH;
     private float _mouseX = -1f, _mouseY = -1f;
+    private bool _spellDragArmed;
+    private bool _spellDragActive;
+    private float _spellDragStartX, _spellDragStartY;
+    private ReadySpellEntry _spellDragEntry;
 
     private float _scroll;
     private float _targetScroll;
@@ -69,17 +94,28 @@ internal sealed class QuickcastWindow
     private byte _flashMeta;
     private long _flashTick;
 
-    private Rect _titleRect, _closeRect, _bodyRect;
+    private Rect _titleRect, _closeRect, _metaBarRect, _bodyRect;
+    private float _lastMetaBarH;
+    private byte _activeMeta;
 
     private readonly List<VisibleItem>[] _byLevel = CreateLevelBuckets();
     private readonly List<HitItem> _hits = new(128);
+    private readonly List<MetaHitItem> _metaHits = new(8);
     private int _hoverHitIdx = -1;
+    private int _hoverMetaIdx = -1;
 
     private readonly Tooltip _tip = new();
     private TipKey _lastTipKey;
     private bool _hasTipKey;
     private object _tipKeyObj = new();
     private string _tipText = "";
+
+    private static string[] CreateUsesLabels(int count, string prefix)
+    {
+        var arr = new string[count];
+        for (int i = 0; i < count; i++) arr[i] = prefix.Length == 0 ? i.ToString() : $"{prefix}{i}";
+        return arr;
+    }
 
     private static List<VisibleItem>[] CreateLevelBuckets()
     {
@@ -134,6 +170,18 @@ internal sealed class QuickcastWindow
     public bool Contains(float px, float py)
         => Open && px >= X && px <= X + W && py >= Y && py <= Y + H;
 
+    public bool DragIcon(out SpellIconQuad quad)
+    {
+        if (Open && _spellDragActive && _spellDragEntry.Info != null && !string.IsNullOrEmpty(_spellDragEntry.Info.Icon))
+        {
+            float sz = 28f * _scale;
+            quad = new SpellIconQuad(_spellDragEntry.Info.Icon, _mouseX - sz * 0.5f, _mouseY - sz * 0.5f, sz, sz, 0.92f, Meta: _spellDragEntry.Meta);
+            return true;
+        }
+        quad = default;
+        return false;
+    }
+
     public bool MouseButton(bool down, int button, float x, float y, int mods)
     {
         if (!Open) return false;
@@ -144,6 +192,33 @@ internal sealed class QuickcastWindow
         {
             if (button == MouseLeft)
             {
+                if (_spellDragActive)
+                {
+                    _spellDragArmed = false;
+                    _spellDragActive = false;
+                    long packed = RustHost.SpellPackId(
+                        (ushort)_spellDragEntry.SpellId, _spellDragEntry.MultiClassIdx,
+                        _spellDragEntry.DomainLevel, _spellDragEntry.Meta, _spellDragEntry.Spontaneous);
+                    OnDropQuickbar?.Invoke(x, y, packed);
+                    return true;
+                }
+                if (_spellDragArmed)
+                {
+                    _spellDragArmed = false;
+                    ReadySpellEntry entry = _spellDragEntry;
+                    _tip.Cut();
+                    if (entry.Info.HasSubSpells)
+                    {
+                        OnSound?.Invoke(SpellSounds.Button);
+                        OnSubSpellMenu?.Invoke(x, y, entry, false);
+                    }
+                    else
+                    {
+                        FlashSpell(entry.SpellId, entry.Meta);
+                        OnCast?.Invoke(entry, false);
+                    }
+                    return true;
+                }
                 if (_resizingW || _resizingH)
                 {
                     _resizingW = false;
@@ -209,6 +284,28 @@ internal sealed class QuickcastWindow
             return true;
         }
 
+        if (_metaHits.Count > 0 && _metaBarRect.Contains(x, y))
+        {
+            if (button == MouseLeft)
+            {
+                for (int i = 0; i < _metaHits.Count; i++)
+                {
+                    MetaHitItem mh = _metaHits[i];
+                    if (!mh.Box.Contains(x, y)) continue;
+                    ActiveMeta = _activeMeta == mh.Meta ? (byte)0 : mh.Meta;
+                    OnSound?.Invoke(SpellSounds.Button);
+                    return true;
+                }
+            }
+            else if (button == MouseRight)
+            {
+                _tip.Cut();
+                OnWindowContextMenu?.Invoke(x, y);
+                return true;
+            }
+            return true;
+        }
+
         if (_bodyRect.Contains(x, y))
         {
             for (int i = 0; i < _hits.Count; i++)
@@ -219,18 +316,17 @@ internal sealed class QuickcastWindow
                 if (button == MouseLeft)
                 {
                     _tip.Cut();
-                    if (hit.Entry.Info.HasSubSpells)
-                    {
-                        OnSound?.Invoke("gui_button");
-                        OnSubSpellMenu?.Invoke(x, y, hit.Entry, false);
-                        return true;
-                    }
-                    FlashSpell(hit.Entry.SpellId, hit.Entry.Meta);
-                    OnCast?.Invoke(hit.Entry, false);
+                    _spellDragArmed = true;
+                    _spellDragActive = false;
+                    _spellDragStartX = x;
+                    _spellDragStartY = y;
+                    _spellDragEntry = hit.Entry;
                     return true;
                 }
                 if (button == MouseRight)
                 {
+                    _spellDragArmed = false;
+                    _spellDragActive = false;
                     _tip.Cut();
                     OnSpellContextMenu?.Invoke(x, y, hit.Entry, hit.Excluded);
                     return true;
@@ -259,6 +355,19 @@ internal sealed class QuickcastWindow
         if (!Open) return false;
         _mouseX = x;
         _mouseY = y;
+
+        if (_spellDragArmed && !_spellDragActive)
+        {
+            float dx = x - _spellDragStartX;
+            float dy = y - _spellDragStartY;
+            float thresh = 5f * _scale;
+            if (dx * dx + dy * dy > thresh * thresh)
+            {
+                _spellDragActive = true;
+                _tip.Cut();
+            }
+        }
+        if (_spellDragActive) return Contains(x, y);
 
         if (_resizingW || _resizingH)
         {
@@ -301,6 +410,7 @@ internal sealed class QuickcastWindow
         if (!Contains(x, y))
         {
             _hoverHitIdx = -1;
+            _hoverMetaIdx = -1;
             _tip.Leave();
             return false;
         }
@@ -321,7 +431,16 @@ internal sealed class QuickcastWindow
         return true;
     }
 
-    public bool Key(int sdlKey, int sdlMods) => false;
+    public bool Key(int sdlKey, int sdlMods)
+    {
+        if (sdlKey == 0x1B && (_spellDragActive || _spellDragArmed)) // not-an-offset: SDLK_ESCAPE
+        {
+            _spellDragArmed = false;
+            _spellDragActive = false;
+            return true;
+        }
+        return false;
+    }
 
     public void Type(string text) { }
 
@@ -385,9 +504,23 @@ internal sealed class QuickcastWindow
         float slideY = (1f - openT) * OpenSlidePx * _scale;
         float drawY = Y + slideY;
 
-        ComputeChromeRects(slideY);
+        bool showMetaBar = snap.HasSpontaneousCaster && snap.OwnedMetaMask != 0;
+        if (!showMetaBar)
+        {
+            _activeMeta = 0;
+        }
+        else if (_activeMeta != 0 && _activeMeta != MetaAll
+                 && (!MetaMagicDef.IsValidSingle(_activeMeta) || (snap.OwnedMetaMask & _activeMeta) == 0))
+        {
+            _activeMeta = 0;
+        }
+
         float s = _scale;
         float pad = 6f * s;
+        float metaBarH = showMetaBar ? MeasureMetaBarHeight(snap, small, MathF.Max(20f, W - pad * 2f), s) : 0f;
+        _lastMetaBarH = metaBarH;
+
+        ComputeChromeRects(slideY, metaBarH);
         bool locked = SpellbookKnobs.QuickcastLocked.V;
         float bgAlpha = Math.Clamp(SpellbookKnobs.QuickcastOpacity.V, 0f, 1f);
         float frameAlpha = bgAlpha * openAlpha;
@@ -410,10 +543,15 @@ internal sealed class QuickcastWindow
             }
         }
 
+        // Spontaneous metamagic selector bar (drawn before empty-list return so user can always switch back)
+        _metaHits.Clear();
+        if (showMetaBar && _metaBarRect.H > 0f)
+            DrawMetaBar(snap, skin, bg, fg, small, openAlpha, s);
+
         // Body background
         SpellChrome.DrawPanel(bg, skin, _bodyRect.X0, _bodyRect.Y0, _bodyRect.X1, _bodyRect.Y1, frameAlpha);
 
-        // Filter & bucket spells by level
+        // Filter & bucket spells by level (projecting spontaneous spells for the active metamagic filter)
         for (int lv = 0; lv < _byLevel.Length; lv++) _byLevel[lv].Clear();
         _hits.Clear();
 
@@ -431,12 +569,34 @@ internal sealed class QuickcastWindow
             ReadySpellEntry e = snap.ReadySpells[i];
             byte rel = SpellbookSnapshot.ClassifyRelevance(snap.Target.Kind, e.Info, LookupSpell);
             bool excluded = exclusions.Contains(e.SpellId);
-            byte vis = RustHost.SpellQuickcastVisible(e.UsesLeft, readyOnly, excluded, ShowExcluded, rel, ctxMode);
-            if (vis == QcVis.Hidden) continue;
+            CasterClassView? cv = snap.FindClass(e.MultiClassIdx);
+            bool isSpontBase = cv != null && !cv.MemorizesSpells && e.Meta == 0;
 
-            int lv = Math.Clamp((int)e.SpellLevel, 0, SpellbookSnapshot.MaxLevels - 1);
-            _byLevel[lv].Add(new VisibleItem(e, rel, vis, excluded));
-            totalVisible++;
+            if (!isSpontBase)
+            {
+                if (_activeMeta != 0 && _activeMeta != MetaAll && e.Meta != _activeMeta) continue;
+                totalVisible += TryAddVisible(e, rel, excluded, readyOnly, ctxMode);
+                continue;
+            }
+
+            if (_activeMeta == 0)
+            {
+                totalVisible += TryAddVisible(e, rel, excluded, readyOnly, ctxMode);
+            }
+            else if (_activeMeta == MetaAll)
+            {
+                totalVisible += TryAddVisible(e, rel, excluded, readyOnly, ctxMode);
+                for (int m = 1; m < MetaMagicDef.Bits.Length; m++)
+                {
+                    byte bit = MetaMagicDef.Bits[m];
+                    if ((snap.OwnedMetaMask & bit) == 0) continue;
+                    totalVisible += TryAddSpontaneousMeta(snap, cv!, e, bit, rel, excluded, readyOnly, ctxMode);
+                }
+            }
+            else
+            {
+                totalVisible += TryAddSpontaneousMeta(snap, cv!, e, _activeMeta, rel, excluded, readyOnly, ctxMode);
+            }
         }
 
         if (totalVisible == 0)
@@ -445,10 +605,10 @@ internal sealed class QuickcastWindow
             _scroll = 0f;
             _targetScroll = 0f;
             _hoverHitIdx = -1;
-            _tip.Leave();
             string emptyMsg = snap.ReadySpells.Count == 0 ? "No castable spells" : "No ready spells";
             DrawCentered(fg, small, emptyMsg, _bodyRect, Tx3, openAlpha);
             if (!locked) DrawResizeGrip(fg, slideY, openAlpha);
+            UpdateHoverTooltip();
             return;
         }
 
@@ -485,7 +645,7 @@ internal sealed class QuickcastWindow
                 {
                     Fill(bg, contentX0, curY, contentX1, curY + headerH, CatBg, openAlpha);
                     float hBase = curY + (headerH - small.LineHeight) * 0.5f + small.Ascent;
-                    string lvLabel = lv == 0 ? "Level 0" : $"Level {lv}";
+                    string lvLabel = (uint)lv < (uint)LevelHeaders.Length ? LevelHeaders[lv] : $"Level {lv}";
                     UiText.Draw(fg, small, lvLabel, contentX0 + 4f * s, hBase, Tx2, contentX1 - 4f * s, openAlpha);
                 }
                 curY += headerH + 2f * s;
@@ -582,7 +742,9 @@ internal sealed class QuickcastWindow
 
             float baseY = y0 + (rowH - small.LineHeight) * 0.5f + small.Ascent;
 
-            string usesStr = $"x{item.Entry.UsesLeft}";
+            string usesStr = item.Entry.UsesLeft < ListUsesLabels.Length
+                ? ListUsesLabels[item.Entry.UsesLeft]
+                : $"x{item.Entry.UsesLeft}";
             float usesW = UiText.Measure(small, usesStr);
             float usesX = x1 - usesW - 5f * s;
             ChromeCol usesCol = item.Entry.UsesLeft == 0 ? Tx3 : highlighted ? Accent : Tx;
@@ -729,7 +891,9 @@ internal sealed class QuickcastWindow
             else
                 Outline(fg, tx0, ty0, tx1, ty1, Border, openAlpha);
 
-            string usesStr = item.Entry.UsesLeft.ToString();
+            string usesStr = item.Entry.UsesLeft < UsesLabels.Length
+                ? UsesLabels[item.Entry.UsesLeft]
+                : item.Entry.UsesLeft.ToString();
             float uw = UiText.Measure(small, usesStr) + 4f * s;
             float uh = small.LineHeight * 0.9f;
             float ux0 = MathF.Max(tx0 + 1f, tx1 - uw - 1f);
@@ -747,6 +911,17 @@ internal sealed class QuickcastWindow
                 float sy1 = MathF.Min(ty1 - 1f, ty0 + 1f + sh);
                 Fill(fg, tx0 + 1f, ty0 + 1f, sx1, sy1, PanelBg, 0.85f * openAlpha);
                 UiText.Draw(fg, small, subMark, tx0 + 2.5f * s, ty0 + 1f + small.Ascent * 0.85f, Accent2, sx1, alpha);
+            }
+
+            string metaLetter = MetaMagicDef.ShortLetter(item.Entry.Meta);
+            if (metaLetter.Length > 0)
+            {
+                float mw = UiText.Measure(small, metaLetter) + 3.5f * s;
+                float mh = small.LineHeight * 0.85f;
+                float mx0 = MathF.Max(tx0 + 1f, tx1 - 1f - mw);
+                float my1 = MathF.Min(ty1 - 1f, ty0 + 1f + mh);
+                Fill(fg, mx0, ty0 + 1f, tx1 - 1f, my1, PanelBg, 0.88f * openAlpha);
+                UiText.Draw(fg, small, metaLetter, mx0 + 1.75f * s, ty0 + 1f + small.Ascent * 0.85f, Accent2, tx1 - 1f, alpha);
             }
 
             if (flashing)
@@ -783,14 +958,163 @@ internal sealed class QuickcastWindow
         _dragging = false;
         _resizingW = false;
         _resizingH = false;
+        _spellDragArmed = false;
+        _spellDragActive = false;
         _lastFrameTick = 0;
         _flashTick = 0;
         _tip.Cut();
         OnClose?.Invoke();
     }
 
+    private int TryAddVisible(ReadySpellEntry e, byte rel, bool excluded, bool readyOnly, byte ctxMode)
+    {
+        byte vis = RustHost.SpellQuickcastVisible(e.UsesLeft, readyOnly, excluded, ShowExcluded, rel, ctxMode);
+        if (vis == QcVis.Hidden) return 0;
+        int lv = Math.Clamp((int)e.SpellLevel, 0, SpellbookSnapshot.MaxLevels - 1);
+        _byLevel[lv].Add(new VisibleItem(e, rel, vis, excluded));
+        return 1;
+    }
+
+    private int TryAddSpontaneousMeta(
+        SpellbookSnapshot snap, CasterClassView cv, ReadySpellEntry baseEntry, byte metaBit,
+        byte rel, bool excluded, bool readyOnly, byte ctxMode)
+    {
+        byte eff = snap.EffectiveSpellLevel(baseEntry.SpellLevel, metaBit, baseEntry.Info.AllowedMeta);
+        if (eff >= SpellbookSnapshot.MaxLevels) return 0;
+        byte uses = cv.MinAbilityMet[eff] ? cv.SpellsPerDayLeft[eff] : (byte)0;
+        var projected = new ReadySpellEntry(
+            baseEntry.SpellId, baseEntry.MultiClassIdx, baseEntry.ClassId, eff,
+            baseEntry.DomainLevel, metaBit, Spontaneous: false, uses, baseEntry.Info);
+        return TryAddVisible(projected, rel, excluded, readyOnly, ctxMode);
+    }
+
+    private static bool UseShortMetaLabels(SpellbookSnapshot snap, GlyphAtlas small, float availW, float s)
+    {
+        float gap = 3f * s;
+        float padX = 8f * s;
+        float sum = UiText.Measure(small, MetaMagicDef.PillLong(0)) + padX + gap + UiText.Measure(small, "All") + padX;
+        for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+        {
+            if ((snap.OwnedMetaMask & MetaMagicDef.Bits[i]) == 0) continue;
+            sum += UiText.Measure(small, MetaMagicDef.PillLong(i)) + padX + gap;
+        }
+        return sum > availW;
+    }
+
+    private static float MeasureMetaBarHeight(SpellbookSnapshot snap, GlyphAtlas small, float availW, float s)
+    {
+        float rowH = 19f * s;
+        float gap = 3f * s;
+        bool useShort = UseShortMetaLabels(snap, small, availW, s);
+        float padX = (useShort ? 6f : 8f) * s;
+
+        int rows = 1;
+        float curX = 0f;
+        void Place(string lbl)
+        {
+            float pw = UiText.Measure(small, lbl) + padX;
+            if (curX > 0f && curX + pw > availW)
+            {
+                rows++;
+                curX = 0f;
+            }
+            curX += pw + gap;
+        }
+
+        Place(useShort ? MetaMagicDef.PillShort(0) : MetaMagicDef.PillLong(0));
+        for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+        {
+            if ((snap.OwnedMetaMask & MetaMagicDef.Bits[i]) == 0) continue;
+            Place(useShort ? MetaMagicDef.PillShort(i) : MetaMagicDef.PillLong(i));
+        }
+        Place("All");
+        return rows * rowH + (rows - 1) * gap;
+    }
+
+    private void DrawMetaBar(SpellbookSnapshot snap, Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small, float openAlpha, float s)
+    {
+        float availW = MathF.Max(20f, _metaBarRect.W);
+        float rowH = 19f * s;
+        float gap = 3f * s;
+        bool useShort = UseShortMetaLabels(snap, small, availW, s);
+        float padX = (useShort ? 6f : 8f) * s;
+
+        float x = _metaBarRect.X0;
+        float y = _metaBarRect.Y0;
+        float maxX = _metaBarRect.X1;
+
+        void DrawPill(string label, byte metaVal, sbyte cost)
+        {
+            float pw = MathF.Min(UiText.Measure(small, label) + padX, availW);
+            if (x > _metaBarRect.X0 && x + pw > maxX + 0.5f)
+            {
+                x = _metaBarRect.X0;
+                y += rowH + gap;
+            }
+            var box = new Rect(x, y, MathF.Min(x + pw, maxX), y + rowH);
+            bool sel = _activeMeta == metaVal;
+            bool hov = box.Contains(_mouseX, _mouseY);
+            SpellChrome.DrawTab(bg, skin, box.X0, box.Y0, box.X1, box.Y1, active: sel, hot: hov, alpha: (sel ? 1f : 0.85f) * openAlpha);
+            if (sel)
+                Outline(fg, box.X0, box.Y0, box.X1, box.Y1, Accent, 0.9f * openAlpha);
+            else if (hov)
+                Outline(fg, box.X0, box.Y0, box.X1, box.Y1, Accent2, 0.7f * openAlpha);
+            DrawCentered(fg, small, label, box, sel ? Hi : hov ? Tx : Tx2, openAlpha);
+            _metaHits.Add(new MetaHitItem(box, metaVal, cost));
+            x = box.X1 + gap;
+        }
+
+        DrawPill(useShort ? MetaMagicDef.PillShort(0) : MetaMagicDef.PillLong(0), 0, 0);
+        for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+        {
+            byte bit = MetaMagicDef.Bits[i];
+            if ((snap.OwnedMetaMask & bit) == 0) continue;
+            DrawPill(useShort ? MetaMagicDef.PillShort(i) : MetaMagicDef.PillLong(i), bit, snap.MetaCosts[i]);
+        }
+        DrawPill("All", MetaAll, 0);
+    }
+
     private void UpdateHoverTooltip()
     {
+        if (_spellDragActive)
+        {
+            _hoverHitIdx = -1;
+            _hoverMetaIdx = -1;
+            _tip.Leave();
+            return;
+        }
+        _hoverMetaIdx = -1;
+        if (_metaHits.Count > 0 && _metaBarRect.Contains(_mouseX, _mouseY))
+        {
+            for (int i = 0; i < _metaHits.Count; i++)
+            {
+                if (_metaHits[i].Box.Contains(_mouseX, _mouseY))
+                {
+                    _hoverMetaIdx = i;
+                    break;
+                }
+            }
+        }
+        if (_hoverMetaIdx >= 0)
+        {
+            _hoverHitIdx = -1;
+            MetaHitItem mh = _metaHits[_hoverMetaIdx];
+            var mkey = new TipKey(unchecked((byte)mh.Cost), mh.Meta, IsMetaBar: true, MetaMagicDef.LabelVersion);
+            if (!_hasTipKey || mkey != _lastTipKey)
+            {
+                _lastTipKey = mkey;
+                _hasTipKey = true;
+                _tipKeyObj = new object();
+                _tipText = mh.Meta == 0
+                    ? "Normal spells (no metamagic)"
+                    : mh.Meta == MetaAll
+                        ? "All spells (Normal + owned metamagic)"
+                        : $"{MetaMagicDef.FullName(mh.Meta)} ({MetaMagicDef.FormatCost(mh.Cost)} lv)";
+            }
+            _tip.Hover(_tipKeyObj, _tipText, mh.Box.X0, mh.Box.Y0, mh.Box.Y1);
+            return;
+        }
+
         _hoverHitIdx = -1;
         if (_bodyRect.Contains(_mouseX, _mouseY))
         {
@@ -812,14 +1136,13 @@ internal sealed class QuickcastWindow
 
         HitItem hit = _hits[_hoverHitIdx];
         ReadySpellEntry e = hit.Entry;
-        var key = new TipKey(e.SpellId, e.Meta);
+        var key = new TipKey(e.SpellId, e.Meta, IsMetaBar: false, MetaMagicDef.LabelVersion);
         if (!_hasTipKey || key != _lastTipKey)
         {
             _lastTipKey = key;
             _hasTipKey = true;
             _tipKeyObj = new object();
-            string meta = MetaMagicDef.ShortTag(e.Meta);
-            string baseName = meta.Length > 0 ? $"{e.Info.Name} ({meta})" : e.Info.Name;
+            string baseName = MetaMagicDef.FormatSpellName(e.Info.Name, e.Meta);
             _tipText = e.Info.HasSubSpells ? $"{baseName} ({e.Info.SubSpells.Length} sub-spells)" : baseName;
         }
         _tip.Hover(_tipKeyObj, _tipText, hit.Box.X0, hit.Box.Y0, hit.Box.Y1);
@@ -831,29 +1154,42 @@ internal sealed class QuickcastWindow
         Y = Math.Clamp(Y, 0f, MathF.Max(0f, _vh - H));
     }
 
-    private void ComputeChromeRects(float yOff = 0f)
+    private void ComputeChromeRects(float yOff = 0f, float metaBarH = -1f)
     {
         float s = _scale;
         float pad = 6f * s;
         float by = Y + yOff;
+        float mH = metaBarH >= 0f ? metaBarH : _lastMetaBarH;
 
+        float contentTop;
         if (SpellbookKnobs.QuickcastLocked.V)
         {
             _titleRect = default;
             _closeRect = default;
-            _bodyRect = new Rect(X + pad, by + pad, X + W - pad, by + H - pad);
-            return;
+            contentTop = by + pad;
+        }
+        else
+        {
+            float titleH = 24f * s;
+            float closeSz = 16f * s;
+
+            _titleRect = new Rect(X + 1f, by + 1f, X + W - 1f, by + 1f + titleH);
+            _closeRect = new Rect(X + W - pad - closeSz, by + 1f + (titleH - closeSz) * 0.5f,
+                                  X + W - pad, by + 1f + (titleH + closeSz) * 0.5f);
+            contentTop = _titleRect.Y1 + 5f * s;
         }
 
-        float titleH = 24f * s;
-        float closeSz = 16f * s;
+        if (mH > 0f)
+        {
+            _metaBarRect = new Rect(X + pad, contentTop, X + W - pad, contentTop + mH);
+            contentTop = _metaBarRect.Y1 + 4f * s;
+        }
+        else
+        {
+            _metaBarRect = default;
+        }
 
-        _titleRect = new Rect(X + 1f, by + 1f, X + W - 1f, by + 1f + titleH);
-        _closeRect = new Rect(X + W - pad - closeSz, by + 1f + (titleH - closeSz) * 0.5f,
-                              X + W - pad, by + 1f + (titleH + closeSz) * 0.5f);
-
-        float by0 = _titleRect.Y1 + 5f * s;
-        _bodyRect = new Rect(X + pad, by0, X + W - pad, by + H - pad);
+        _bodyRect = new Rect(X + pad, contentTop, X + W - pad, MathF.Max(contentTop, by + H - pad));
     }
 
     private static float BaselineIn(Rect r, GlyphAtlas atlas)

@@ -73,6 +73,7 @@ internal sealed class SpellRadialWindow
     public bool Open { get; private set; }
     public bool Renaming => _renameKind != RenameKind.None;
     public bool InSubMenu => _inSubMenu;
+    internal string SubParentName => _subParentName;
     public int ActiveWedgeCount => _inSubMenu
         ? Math.Min(WedgeCount, Math.Max(0, _subSpells.Length - _subPage * WedgeCount))
         : WedgeCount;
@@ -131,6 +132,10 @@ internal sealed class SpellRadialWindow
     private long _lastTick;
     private float _pagePulse;
     private SpellbookSnapshot? _lastSnap;
+    private uint _hoverLabelSpellId = uint.MaxValue;
+    private byte _hoverLabelMeta = byte.MaxValue;
+    private int _hoverLabelVer = -1;
+    private string _hoverLabelText = "";
 
     private static string[] CreateUsesLabels(int count)
     {
@@ -147,6 +152,7 @@ internal sealed class SpellRadialWindow
 
     public void AddSpellToPage(string charKey, byte page, uint spellId, byte classIdx, byte domainLevel, byte meta)
     {
+        if (!MetaMagicDef.IsValidSingle(meta)) meta = 0;
         EnsureLoaded(charKey);
         int p = page % PageCount;
 
@@ -178,6 +184,7 @@ internal sealed class SpellRadialWindow
 
     public void AssignWedge(string charKey, byte page, byte wedge, uint spellId, byte classIdx, byte domainLevel, byte meta)
     {
+        if (!MetaMagicDef.IsValidSingle(meta)) meta = 0;
         EnsureLoaded(charKey);
         int p = page % PageCount;
         int w = wedge % WedgeCount;
@@ -193,6 +200,43 @@ internal sealed class SpellRadialWindow
         };
         SaveProfile();
         OnFeedback?.Invoke($"Assigned slot {w + 1} on {_pageNames[p]}.");
+    }
+
+    public bool TryGetWedge(string charKey, byte page, byte wedge,
+                            out uint spellId, out byte classIdx, out byte domainLevel, out byte meta)
+    {
+        EnsureLoaded(charKey);
+        int p = page % PageCount;
+        int w = wedge % WedgeCount;
+        WedgeSlot s = _slots[p, w];
+        if (!s.Assigned)
+        {
+            spellId = 0;
+            classIdx = 0;
+            domainLevel = 0;
+            meta = 0;
+            return false;
+        }
+        spellId = s.SpellId;
+        classIdx = s.ClassIdx;
+        domainLevel = s.DomainLevel;
+        meta = s.Meta;
+        return true;
+    }
+
+    public void SetWedgeMeta(string charKey, byte page, byte wedge, byte meta)
+    {
+        if (!MetaMagicDef.IsValidSingle(meta)) return;
+        EnsureLoaded(charKey);
+        int p = page % PageCount;
+        int w = wedge % WedgeCount;
+        if (!_slots[p, w].Assigned) return;
+        _slots[p, w].Meta = meta;
+        _hoverLabelSpellId = uint.MaxValue;
+        _hoverLabelMeta = byte.MaxValue;
+        SaveProfile();
+        string tag = MetaMagicDef.FullName(meta);
+        OnFeedback?.Invoke($"Slot {w + 1} on {_pageNames[p]} set to {(tag.Length > 0 ? tag : "Normal")}.");
     }
 
     public void ClearWedge(string charKey, byte page, byte wedge)
@@ -304,7 +348,7 @@ internal sealed class SpellRadialWindow
         _renameInput.Set(ActiveProfile, selectAll: true);
         _renameKind = RenameKind.Profile;
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
-        OnSound?.Invoke("gui_button");
+        OnSound?.Invoke(SpellSounds.Button);
     }
 
     public bool RenameProfile(string charKey, string newName)
@@ -313,7 +357,7 @@ internal sealed class SpellRadialWindow
         string clean = SpellbookStore.SafeKey((newName ?? "").Trim(), 24);
         if (string.IsNullOrWhiteSpace(newName) || clean.Length == 0)
         {
-            OnSound?.Invoke("gui_empty");
+            OnSound?.Invoke(SpellSounds.Empty);
             return false;
         }
         if (string.Equals(clean, ActiveProfile, StringComparison.OrdinalIgnoreCase))
@@ -324,7 +368,7 @@ internal sealed class SpellRadialWindow
         {
             if (string.Equals(existing[i], clean, StringComparison.OrdinalIgnoreCase))
             {
-                OnSound?.Invoke("gui_empty");
+                OnSound?.Invoke(SpellSounds.Empty);
                 OnFeedback?.Invoke($"Radial profile '{clean}' already exists.");
                 return false;
             }
@@ -335,7 +379,7 @@ internal sealed class SpellRadialWindow
         if (CanPersist(_charKey))
             SpellbookStore.RenameRadialProfile(_charKey, ActiveProfile, clean, buf[..count], _pageNames);
         ActiveProfile = clean;
-        OnSound?.Invoke("gui_button");
+        OnSound?.Invoke(SpellSounds.Button);
         OnFeedback?.Invoke($"Radial profile renamed to '{ActiveProfile}'.");
         return true;
     }
@@ -355,7 +399,7 @@ internal sealed class SpellRadialWindow
         }
         if (next == null)
         {
-            OnSound?.Invoke("gui_empty");
+            OnSound?.Invoke(SpellSounds.Empty);
             OnFeedback?.Invoke("Cannot delete the only radial profile.");
             return false;
         }
@@ -364,7 +408,7 @@ internal sealed class SpellRadialWindow
         ActiveProfile = next;
         LoadProfile(_charKey, ActiveProfile);
         if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
-        OnSound?.Invoke("gui_quick_erase");
+        OnSound?.Invoke(SpellSounds.QuickErase);
         OnFeedback?.Invoke($"Deleted radial profile '{old}', switched to '{ActiveProfile}'.");
         return true;
     }
@@ -376,7 +420,7 @@ internal sealed class SpellRadialWindow
         ActiveProfile = candidate;
         SaveProfile();
         if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
-        OnSound?.Invoke("gui_learnspell");
+        OnSound?.Invoke(SpellSounds.LearnSpell);
         OnFeedback?.Invoke($"Duplicated radial profile as '{ActiveProfile}'.");
     }
 
@@ -436,7 +480,7 @@ internal sealed class SpellRadialWindow
         if (CanPersist(_charKey)) SpellbookStore.SaveActiveProfile(_charKey, ActiveProfile);
         _profileLoaded = true;
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
-        OnSound?.Invoke("gui_learnspell");
+        OnSound?.Invoke(SpellSounds.LearnSpell);
 
         string msg = $"Cloned '{sourceLabel}' -> '{ActiveProfile}': {copied} spell{(copied == 1 ? "" : "s")} copied";
         if (skippedMissing > 0) msg += $", {skippedMissing} missing in module";
@@ -466,25 +510,36 @@ internal sealed class SpellRadialWindow
         return false;
     }
 
-    private static bool TryRemapSpellForCharacter(SpellbookSnapshot snap, CxRadialSlotEntry e, SpellInfo info,
-                                                  out byte classIdx, out byte domainLevel, out byte meta)
+    private bool TryRemapSpellForCharacter(SpellbookSnapshot snap, CxRadialSlotEntry e, SpellInfo info,
+                                           out byte classIdx, out byte domainLevel, out byte meta)
     {
-        if (TryRemapSpellId(snap, e.SpellId, e.Meta, out classIdx, out domainLevel, out meta))
-            return true;
         uint masterId = info.EffectiveMasterId;
-        if (masterId != e.SpellId && TryRemapSpellId(snap, masterId, e.Meta, out classIdx, out domainLevel, out meta))
+        SpellInfo? masterInfo = masterId != info.SpellId ? ResolveSpellInfo(snap, masterId) : info;
+        byte allowedMeta = masterInfo?.AllowedMeta ?? info.AllowedMeta;
+
+        if (TryRemapSpellId(snap, e.SpellId, e.Meta, allowedMeta, out classIdx, out domainLevel, out meta))
+            return true;
+        if (masterId != e.SpellId && TryRemapSpellId(snap, masterId, e.Meta, allowedMeta, out classIdx, out domainLevel, out meta))
             return true;
         return false;
     }
 
-    private static bool TryRemapSpellId(SpellbookSnapshot snap, uint spellId, byte desiredMeta,
+    private static byte RemapMeta(SpellbookSnapshot snap, byte baseLevel, byte desiredMeta, byte allowedMeta)
+    {
+        if (desiredMeta == 0) return 0;
+        return snap.EffectiveSpellLevel(baseLevel, desiredMeta, allowedMeta) < SpellbookSnapshot.MaxLevels
+            ? desiredMeta
+            : (byte)0;
+    }
+
+    private static bool TryRemapSpellId(SpellbookSnapshot snap, uint spellId, byte desiredMeta, byte allowedMeta,
                                         out byte classIdx, out byte domainLevel, out byte meta)
     {
         // 1. Exact match in ready spells (preserving metamagic if already prepared/ready)
         for (int i = 0; i < snap.ReadySpells.Count; i++)
         {
             ReadySpellEntry r = snap.ReadySpells[i];
-            if (r.SpellId == spellId && r.Meta == desiredMeta)
+            if (r.SpellId == spellId && r.Meta == desiredMeta && MetaMagicDef.IsValidSingle(r.Meta))
             {
                 classIdx = r.MultiClassIdx;
                 domainLevel = r.DomainLevel;
@@ -492,15 +547,17 @@ internal sealed class SpellRadialWindow
                 return true;
             }
         }
-        // 2. Base spell match in ready spells (keep metamagic only if target character owns those feats)
+        // 2. Base spell match in ready spells (keep metamagic only if valid, owned, allowed, and <= level 9)
         for (int i = 0; i < snap.ReadySpells.Count; i++)
         {
             ReadySpellEntry r = snap.ReadySpells[i];
             if (r.SpellId == spellId)
             {
+                int baseInt = r.Meta == 0 ? r.SpellLevel : r.SpellLevel - snap.MetaCost(r.Meta);
+                byte baseLv = baseInt is >= 0 and < SpellbookSnapshot.MaxLevels ? (byte)baseInt : r.SpellLevel;
                 classIdx = r.MultiClassIdx;
                 domainLevel = r.DomainLevel;
-                meta = (snap.OwnedMetaMask & desiredMeta) == desiredMeta ? desiredMeta : (byte)0;
+                meta = RemapMeta(snap, baseLv, desiredMeta, allowedMeta);
                 return true;
             }
         }
@@ -516,7 +573,7 @@ internal sealed class SpellRadialWindow
                     if (known[k].SpellId != spellId) continue;
                     classIdx = cv.MultiClassIdx;
                     domainLevel = known[k].IsDomain ? lv : (byte)0;
-                    meta = (snap.OwnedMetaMask & desiredMeta) == desiredMeta ? desiredMeta : (byte)0;
+                    meta = RemapMeta(snap, lv, desiredMeta, allowedMeta);
                     return true;
                 }
             }
@@ -555,6 +612,8 @@ internal sealed class SpellRadialWindow
             _hoverAnim[_hoverHit] = 1f;
         _pagePulse = 0f;
         _lastSnap = null;
+        _hoverLabelSpellId = uint.MaxValue;
+        _hoverLabelMeta = byte.MaxValue;
         Open = true;
     }
 
@@ -568,7 +627,7 @@ internal sealed class SpellRadialWindow
         _renameInput.Set(_pageNames[p], selectAll: true);
         _renameKind = RenameKind.Page;
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
-        OnSound?.Invoke("gui_button");
+        OnSound?.Invoke(SpellSounds.Button);
     }
 
     public void RenamePage(string charKey, byte page, string name)
@@ -601,7 +660,7 @@ internal sealed class SpellRadialWindow
         if (clean.Length > MaxPageNameLen) clean = clean[..MaxPageNameLen];
         _pageNames[p] = clean.Length > 0 ? clean : SpellbookStore.DefaultPageNames[p];
         SaveProfile();
-        OnSound?.Invoke("gui_button");
+        OnSound?.Invoke(SpellSounds.Button);
         OnFeedback?.Invoke($"Radial page {p + 1} renamed to '{_pageNames[p]}'.");
     }
 
@@ -623,6 +682,8 @@ internal sealed class SpellRadialWindow
         Array.Clear(_hoverAnim);
         _pagePulse = 0f;
         _lastSnap = null;
+        _hoverLabelSpellId = uint.MaxValue;
+        _hoverLabelMeta = byte.MaxValue;
     }
 
     public void ExitSubMenu()
@@ -635,7 +696,7 @@ internal sealed class SpellRadialWindow
         _hoverHit = HitTest(_lastMouseX, _lastMouseY);
         if (!SpellbookKnobs.Anim.V && _hoverHit is >= 0 and < WedgeCount)
             _hoverAnim[_hoverHit] = 1f;
-        OnSound?.Invoke("gui_scroll");
+        OnSound?.Invoke(SpellSounds.Scroll);
     }
 
     private void ClearSubMenuState()
@@ -652,7 +713,8 @@ internal sealed class SpellRadialWindow
     {
         _inSubMenu = true;
         _subParent = parent;
-        _subParentName = parentInfo.Name.Length > 0 ? parentInfo.Name : $"Spell #{parent.SpellId}";
+        string baseName = parentInfo.Name.Length > 0 ? parentInfo.Name : $"Spell #{parent.SpellId}";
+        _subParentName = MetaMagicDef.FormatSpellName(baseName, parent.Meta);
         _subSpells = parentInfo.SubSpells;
         _subPage = 0;
         _subForceSelf = forceSelf;
@@ -664,7 +726,7 @@ internal sealed class SpellRadialWindow
         int activeCount = ActiveWedgeCount;
         if (!SpellbookKnobs.Anim.V && _hoverHit >= 0 && _hoverHit < activeCount)
             _hoverAnim[_hoverHit] = 1f;
-        OnSound?.Invoke("gui_button");
+        OnSound?.Invoke(SpellSounds.Button);
     }
 
     private void TriggerMainWedge(WedgeSlot slot, bool forceSelf)
@@ -672,7 +734,7 @@ internal sealed class SpellRadialWindow
         SpellInfo? info = _lastSnap != null ? ResolveSpellInfo(_lastSnap, slot.SpellId) : LookupSpell?.Invoke(slot.SpellId);
         if (_lastSnap != null && ResolveUsesLeft(_lastSnap, slot, info) == 0)
         {
-            OnSound?.Invoke("gui_empty");
+            OnSound?.Invoke(SpellSounds.Empty);
             return;
         }
         if (info != null && info.HasSubSpells)
@@ -694,7 +756,7 @@ internal sealed class SpellRadialWindow
             SpellInfo? parentInfo = ResolveSpellInfo(_lastSnap, _subParent.SpellId);
             if (ResolveUsesLeft(_lastSnap, _subParent, parentInfo) == 0)
             {
-                OnSound?.Invoke("gui_empty");
+                OnSound?.Invoke(SpellSounds.Empty);
                 return;
             }
         }
@@ -962,7 +1024,7 @@ internal sealed class SpellRadialWindow
             }
             else
             {
-                OnSound?.Invoke("gui_empty");
+                OnSound?.Invoke(SpellSounds.Empty);
                 float scale = CurrentScale();
                 (float ox, float oy) = RustHost.SpellRadialWedgeCenter((byte)wedge, WedgeCount, RingRadius(scale));
                 OnWedgeMenu?.Invoke(_cx + ox, _cy + oy, _activePage, (byte)wedge, false, 0);
@@ -1199,7 +1261,7 @@ internal sealed class SpellRadialWindow
         DrawCornerBadge(fg, small, KeyLabels[i], x0 + 2f * scale, y0 + 2f * scale,
             rightAlign: false, bottomAlign: false, x1, y1, hovered ? Accent : Tx2, 0.95f * openAlpha, scale);
 
-        string metaLetter = MetaLetter(meta);
+        string metaLetter = MetaMagicDef.ShortLetter(meta);
         if (metaLetter.Length > 0)
         {
             DrawCornerBadge(fg, small, metaLetter, x1 - 2f * scale, y0 + 2f * scale,
@@ -1217,7 +1279,21 @@ internal sealed class SpellRadialWindow
             rightAlign: true, bottomAlign: true, x1, y1, depleted ? Tx3 : Tx, (depleted ? 0.65f : 1f) * openAlpha, scale);
 
         if (hovered)
-            hoveredSpellName = info != null && info.Name.Length > 0 ? info.Name : $"Spell #{spellId}";
+            hoveredSpellName = FormatHoverLabel(spellId, meta, info);
+    }
+
+    private string FormatHoverLabel(uint spellId, byte meta, SpellInfo? info)
+    {
+        int ver = MetaMagicDef.LabelVersion;
+        if (_hoverLabelSpellId != spellId || _hoverLabelMeta != meta || _hoverLabelVer != ver)
+        {
+            _hoverLabelSpellId = spellId;
+            _hoverLabelMeta = meta;
+            _hoverLabelVer = ver;
+            string baseName = info != null && info.Name.Length > 0 ? info.Name : $"Spell #{spellId}";
+            _hoverLabelText = MetaMagicDef.FormatSpellName(baseName, meta);
+        }
+        return _hoverLabelText;
     }
 
     private void DrawCenterHub(Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas small,
@@ -1361,7 +1437,7 @@ internal sealed class SpellRadialWindow
     {
         _activePage = RustHost.SpellRadialCyclePage(_activePage, PageCount, delta);
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
-        OnSound?.Invoke("gui_scroll");
+        OnSound?.Invoke(SpellSounds.Scroll);
     }
 
     private void CycleSubPage(int delta)
@@ -1371,7 +1447,7 @@ internal sealed class SpellRadialWindow
         _subPage = RustHost.SpellRadialCyclePage(_subPage, (byte)subPages, delta);
         _pagePulse = SpellbookKnobs.Anim.V ? 1f : 0f;
         _hoverHit = HitTest(_lastMouseX, _lastMouseY);
-        OnSound?.Invoke("gui_scroll");
+        OnSound?.Invoke(SpellSounds.Scroll);
     }
 
     private void UpdateHover(float x, float y, bool playSound)
@@ -1381,7 +1457,7 @@ internal sealed class SpellRadialWindow
         {
             _hoverHit = next;
             if (playSound && next >= 0 && next < ActiveWedgeCount)
-                OnSound?.Invoke("gui_inv_hilite");
+                OnSound?.Invoke(SpellSounds.Hilite);
         }
     }
 
@@ -1444,7 +1520,7 @@ internal sealed class SpellRadialWindow
                     SpellId = e.SpellId,
                     ClassIdx = e.ClassIdx,
                     DomainLevel = e.DomainLevel,
-                    Meta = e.Meta,
+                    Meta = MetaMagicDef.IsValidSingle(e.Meta) ? e.Meta : (byte)0,
                     IsSla = e.IsSla,
                 };
             }
@@ -1512,19 +1588,17 @@ internal sealed class SpellRadialWindow
         return false;
     }
 
-    private static string MetaLetter(byte meta) => meta switch
+    private byte ResolveUsesLeft(SpellbookSnapshot snap, WedgeSlot slot, SpellInfo? info)
     {
-        MetaMagicDef.Empower => "E",
-        MetaMagicDef.Extend => "X",
-        MetaMagicDef.Maximize => "M",
-        MetaMagicDef.Quicken => "Q",
-        MetaMagicDef.Silent => "S",
-        MetaMagicDef.Still => "T",
-        _ => "",
-    };
-
-    private static byte ResolveUsesLeft(SpellbookSnapshot snap, WedgeSlot slot, SpellInfo? info)
-        => snap.UsesLeftFor(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta, info?.EffectiveMasterId ?? uint.MaxValue);
+        uint masterId = info?.EffectiveMasterId ?? uint.MaxValue;
+        byte allowedMeta = 0;
+        if (info != null)
+        {
+            SpellInfo? masterInfo = masterId != info.SpellId ? ResolveSpellInfo(snap, masterId) : info;
+            allowedMeta = masterInfo?.AllowedMeta ?? info.AllowedMeta;
+        }
+        return snap.UsesLeftFor(slot.SpellId, slot.ClassIdx, slot.DomainLevel, slot.Meta, masterId, allowedMeta);
+    }
 
     private SpellInfo? ResolveSpellInfo(SpellbookSnapshot snap, uint spellId)
     {

@@ -13,7 +13,7 @@ internal static class SpellbookStore
 {
     internal const int MaxRadialPages = 8;
     internal const int RadialWedges = 8;
-    internal const int MaxLoadoutEntries = 256;
+    internal const int MaxLoadoutEntries = SpellbookSnapshot.MaxLevels * SpellbookSnapshot.MaxLevelSlots;
     internal const int MaxRadialSlots = MaxRadialPages * RadialWedges;
     internal const int CodecBufSize = 4096;
 
@@ -129,9 +129,10 @@ internal static class SpellbookStore
     internal static void SaveMemLoadout(string charKey, byte classId, string name, ReadOnlySpan<CxLoadoutEntry> entries)
     {
         string key = $"{IdentityKey(charKey)}.c{classId}.{SafeKey(name)}";
-        Span<byte> buf = stackalloc byte[CodecBufSize];
+        int cap = Math.Max(CodecBufSize, entries.Length * 20);
+        byte[] buf = new byte[cap];
         int n = RustHost.SpellEncodeLoadout(entries, buf);
-        BagSet(SpellbookKnobs.MemLoadouts, key, Encoding.ASCII.GetString(buf[..n]));
+        BagSet(SpellbookKnobs.MemLoadouts, key, Encoding.ASCII.GetString(buf, 0, n));
     }
 
     internal static int LoadMemLoadout(string charKey, byte classId, string name, Span<CxLoadoutEntry> dst)

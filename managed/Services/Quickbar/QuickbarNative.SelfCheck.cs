@@ -25,6 +25,7 @@ internal static unsafe partial class QuickbarNative
             Counts(check, (IntPtr)mem.Pointer);
             PairedItems(check, (IntPtr)mem.Pointer);
             ItemSpellBackground(check, (IntPtr)mem.Pointer);
+            SpellMetamagic(check, (IntPtr)mem.Pointer);
             PressGate(check);
             DropSlotResolution(check, (IntPtr)mem.Pointer, mem.Span);
         }
@@ -272,6 +273,39 @@ internal static unsafe partial class QuickbarNative
         {
             itemBuf.Free(); propsBuf.Free(); arrBuf.Free(); spellsBuf.Free(); subsBuf.Free(); tableABuf.Free(); tableBBuf.Free();
         }
+    }
+
+    /// <summary>Oracle: spell quickbar slots read packed <see cref="QuickSlot.Spell"/>, map single metamagic bits
+    /// to stock corner letters (E/X/M/Q/S/T), and invalidate <see cref="QuickbarService.TipSignature"/> when metamagic changes.</summary>
+    private static void SpellMetamagic(Checker check, IntPtr panel)
+    {
+        const int b = 6;
+        var qb = new CGuiQuickButton(Button(panel, b));
+        qb.Type = TypeSpell;
+        qb.Spell = RustHost.SpellPackId(107, classIdx: 0, domainLevel: 0, meta: 0, spontaneous: false);
+        QuickSlot norm = Read(panel, b);
+        check.Expect(norm.Spell == qb.Spell && QuickbarService.SpellMetaBadge(norm) == "",
+            $"normal spell slot has empty metamagic badge (badge='{QuickbarService.SpellMetaBadge(norm)}')");
+
+        byte[] metas = { 1, 2, 4, 8, 16, 32 };
+        string[] badges = { "E", "X", "M", "Q", "S", "T" };
+        for (int i = 0; i < metas.Length; i++)
+        {
+            qb.Spell = RustHost.SpellPackId(107, classIdx: 0, domainLevel: 0, meta: metas[i], spontaneous: false);
+            QuickSlot slot = Read(panel, b);
+            check.Expect(QuickbarService.SpellMetaBadge(slot) == badges[i]
+                      && QuickbarService.TipSignature(slot) != QuickbarService.TipSignature(norm),
+                $"spell quickbar metamagic 0x{metas[i]:x2} shows badge '{badges[i]}' and invalidates TipSignature");
+        }
+
+        qb.Spell = RustHost.SpellPackId(107, classIdx: 0, domainLevel: 0, meta: 0x03, spontaneous: false);
+        check.Expect(QuickbarService.SpellMetaBadge(Read(panel, b)) == "",
+            "combined metamagic bits produce no quickbar badge");
+
+        qb.Type = TypeItem;
+        QuickSlot itemSlot = Read(panel, b);
+        check.Expect(itemSlot.Spell == 0 && QuickbarService.SpellMetaBadge(itemSlot) == "",
+            "non-spell quickbar slot ignores Spell field and shows no metamagic badge");
     }
 
     /// <summary>Oracle: <see cref="CanPress"/> matches <c>HandleInputEvent</c>'s quickbar hotkey gate (live button, Options shut,

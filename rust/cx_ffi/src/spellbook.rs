@@ -1,9 +1,9 @@
 use cx_core::spellbook::{
     DesiredSpell, LoadoutEntry, MemOp, MemSlot, QbSlotEntry, RadialSlotEntry, ascii_contains_ci,
-    classify_spell_for_target, decode_loadout, decode_qb_loadout, decode_radial, encode_loadout,
-    encode_qb_loadout, encode_radial, meta_level_cost, pack_spell_id, plan_level_diff,
-    quickcast_visibility, radial_cycle_page, radial_hit_test, radial_key_to_wedge,
-    radial_wedge_center, unpack_spell_id,
+    classify_spell_for_target, decode_loadout, decode_qb_loadout, decode_radial,
+    effective_spell_level, encode_loadout, encode_qb_loadout, encode_radial, is_valid_single_meta,
+    meta_level_cost, pack_spell_id, plan_level_diff, quickcast_visibility, radial_cycle_page,
+    radial_hit_test, radial_key_to_wedge, radial_wedge_center, unpack_spell_id,
 };
 
 use crate::{bytes_from_raw, bytes_from_raw_mut};
@@ -67,14 +67,46 @@ pub unsafe extern "C" fn cxrs_spell_unpack_id(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_spell_meta_cost(
     meta: u8,
-    c_emp: u8,
-    c_ext: u8,
-    c_max: u8,
-    c_qck: u8,
-    c_sil: u8,
-    c_stl: u8,
-) -> u8 {
+    c_emp: i8,
+    c_ext: i8,
+    c_max: i8,
+    c_qck: i8,
+    c_sil: i8,
+    c_stl: i8,
+) -> i8 {
     meta_level_cost(meta, c_emp, c_ext, c_max, c_qck, c_sil, c_stl)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_meta_valid_single(meta: u8) -> u8 {
+    if is_valid_single_meta(meta) { 1 } else { 0 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_effective_level(
+    base_level: u8,
+    meta: u8,
+    owned_mask: u8,
+    allowed_mask: u8,
+    c_emp: i8,
+    c_ext: i8,
+    c_max: i8,
+    c_qck: i8,
+    c_sil: i8,
+    c_stl: i8,
+) -> u8 {
+    effective_spell_level(
+        base_level,
+        meta,
+        owned_mask,
+        allowed_mask,
+        c_emp,
+        c_ext,
+        c_max,
+        c_qck,
+        c_sil,
+        c_stl,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -283,7 +315,15 @@ mod tests {
                 core::ptr::null_mut(),
                 core::ptr::null_mut(),
             );
-            assert_eq!(cxrs_spell_meta_cost(0x03, 2, 1, 3, 4, 1, 1), 3);
+            assert_eq!(cxrs_spell_meta_cost(0x01, 2, 1, 3, 4, 1, 1), 2);
+            assert_eq!(cxrs_spell_meta_cost(0x01, -1, 1, 3, 4, 1, 1), -1);
+            assert_eq!(cxrs_spell_meta_cost(0x03, 2, 1, 3, 4, 1, 1), 0);
+            assert_eq!(cxrs_spell_meta_valid_single(0x02), 1);
+            assert_eq!(cxrs_spell_meta_valid_single(0x03), 0);
+            assert_eq!(cxrs_spell_effective_level(3, 0x01, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), 5);
+            assert_eq!(cxrs_spell_effective_level(3, 0x01, 0x03, 0x3f, -1, 1, 3, 4, 1, 1), 2);
+            assert_eq!(cxrs_spell_effective_level(0, 0x01, 0x03, 0x3f, -1, 1, 3, 4, 1, 1), u8::MAX);
+            assert_eq!(cxrs_spell_effective_level(3, 0x03, 0x03, 0x3f, 2, 1, 3, 4, 1, 1), u8::MAX);
         }
     }
 

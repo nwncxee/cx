@@ -21,9 +21,12 @@ internal static class SpellbookSelfCheck
         check.Expect(sid == 58 && ci == 5 && dl == 3 && meta == MetaMagicDef.Maximize && sp,
             "SpellPackId/UnpackId roundtrips bit-38 class index, domain level, metamagic, and spontaneous flag");
 
-        // 2. Metamagic level cost
-        byte cost = RustHost.SpellMetaCost((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), 2, 1, 3, 4, 1, 1);
-        check.Expect(cost == 3, "SpellMetaCost sums Empower (2) + Extend (1) = 3");
+        // 2. Signed single-bit metamagic level cost (matches CNWRules::GetMetaMagicLevelCost)
+        sbyte empCost = RustHost.SpellMetaCost(MetaMagicDef.Empower, 2, 1, 3, 4, 1, 1);
+        sbyte negCost = RustHost.SpellMetaCost(MetaMagicDef.Empower, -1, 1, 3, 4, 0, 1);
+        sbyte multiCost = RustHost.SpellMetaCost((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), 2, 1, 3, 4, 1, 1);
+        check.Expect(empCost == 2 && negCost == -1 && multiCost == 0,
+            $"SpellMetaCost returns signed single-bit costs and 0 for combined masks (emp={empCost}, neg={negCost}, multi={multiCost})");
 
         // 3. Contextual target relevance (oracle: hostile spells never recommended on friend; buffs never on hostile)
         RustHost.SpellClassifyTarget(SpellTargetKind.Hostile, 2, hostileSetting: false, out byte relBuffOnHostile, out byte dispBuffOnHostile);
@@ -277,6 +280,7 @@ internal static class SpellbookSelfCheck
         }
 
         // 12. Data-driven spontaneous metamagic UsesLeftFor uses live ruleset MetaCosts (not hardcoded +2)
+        //     and defaults allowedMeta to 0 when omitted so unknown spells never pretend to allow metamagic
         {
             var snap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
             snap.MetaCosts[1] = 1; // custom server ruleset: Empower costs +1 instead of +2
@@ -286,8 +290,10 @@ internal static class SpellbookSelfCheck
             sc.MinAbilityMet[4] = true;
             sc.SpellsPerDayLeft[4] = 5;
             snap.Classes.Add(sc);
-            check.Expect(snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower) == 5,
-                $"UsesLeftFor computes spontaneous metamagic casts from live ruleset MetaCosts (got {snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower)})");
+            byte usesAllowed = snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower, 58, MetaMagicDef.Empower);
+            byte usesDefaultDenied = snap.UsesLeftFor(58, 0, 0, MetaMagicDef.Empower);
+            check.Expect(usesAllowed == 5 && usesDefaultDenied == 0,
+                $"UsesLeftFor uses live ruleset MetaCosts (got {usesAllowed}) and denies metamagic when allowedMeta is omitted (got {usesDefaultDenied})");
         }
 
         // 13. SpellbookService.SyncKeyboard never drops vanilla keyboard mode while idle, and keeps the gate up across internal handoffs
@@ -341,7 +347,7 @@ internal static class SpellbookSelfCheck
         // 14. SpellbookWindow drag-and-drop: passes motion outside the window (so native quickbar hovers cleanly without flicker),
         // packs base domain level for metamagic domain spells, and does not unmemorize when OnDropQuickbar accepts the drop
         {
-            var snap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            var snap = SnapWithCosts(MetaMagicDef.Empower);
             var cv = new CasterClassView { MultiClassIdx = 1, ClassId = 2, ClassName = "Cleric", MemorizesSpells = true };
             cv.ClearLevels();
             cv.MinAbilityMet[3] = true;
@@ -532,10 +538,12 @@ internal static class SpellbookSelfCheck
                 float parentRowY = qc.Y + 6f + 4f + 18f + 2f + 12f;
                 float normalRowY = parentRowY + 24f + 2f + 4f + 18f + 2f;
                 qc.MouseButton(true, 1, clickX, parentRowY, 0);
+                qc.MouseButton(false, 1, clickX, parentRowY, 0);
                 check.Expect(qcSubId == 358 && qcCastId == 0,
                     $"Quickcast left-click on sub-spell parent opens sub-menu instead of casting master (sub={qcSubId}, cast={qcCastId})");
                 qcSubId = 0;
                 qc.MouseButton(true, 1, clickX, normalRowY, 0);
+                qc.MouseButton(false, 1, clickX, normalRowY, 0);
                 check.Expect(qcCastId == 107 && qcSubId == 0,
                     $"Quickcast left-click on normal spell casts directly (cast={qcCastId}, sub={qcSubId})");
             }
@@ -689,5 +697,791 @@ internal static class SpellbookSelfCheck
             check.Expect(unmemCount == 1 && unmemLv == 1 && unmemSlot == 0,
                 $"second Clear Lv click unmemorizes slot 0 at level 1 (count={unmemCount}, lv={unmemLv}, slot={unmemSlot})");
         }
+
+        // 18. Across-the-board metamagic rules: single-bit validation, EffectiveSpellLevel, and UsesLeftFor
+        {
+            byte[] singles = { 0, MetaMagicDef.Empower, MetaMagicDef.Extend, MetaMagicDef.Maximize, MetaMagicDef.Quicken, MetaMagicDef.Silent, MetaMagicDef.Still };
+            string[] letters = { "", "E", "X", "M", "Q", "S", "T" };
+            for (int i = 0; i < singles.Length; i++)
+            {
+                check.Expect(MetaMagicDef.IsValidSingle(singles[i]) && MetaMagicDef.ShortLetter(singles[i]) == letters[i],
+                    $"single metamagic 0x{singles[i]:x2} is valid with badge '{letters[i]}'");
+            }
+            check.Expect(!MetaMagicDef.IsValidSingle((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend))
+                      && !MetaMagicDef.IsValidSingle(0x3f)
+                      && !MetaMagicDef.IsValidSingle(0x40)
+                      && MetaMagicDef.ShortLetter((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend)) == "",
+                "combined or out-of-range metamagic masks are rejected by IsValidSingle and ShortLetter");
+
+            var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend | MetaMagicDef.Silent));
+            snap.MetaCosts[5] = 0; // custom ruleset: Silent Spell costs +0
+            check.Expect(snap.EffectiveSpellLevel(0, MetaMagicDef.Extend, MetaMagicDef.Extend) == 1,
+                "cantrip (lv 0) + Extend (+1) computes effective level 1");
+            check.Expect(snap.EffectiveSpellLevel(8, MetaMagicDef.Empower, MetaMagicDef.Empower) == byte.MaxValue,
+                "level 8 + Empower (+2) overflows level 9 and is rejected");
+            check.Expect(snap.EffectiveSpellLevel(9, MetaMagicDef.Silent, MetaMagicDef.Silent) == 9,
+                "level 9 + custom +0 Silent stays valid at level 9");
+            check.Expect(snap.EffectiveSpellLevel(1, MetaMagicDef.Maximize, 0x3f) == byte.MaxValue,
+                "unowned Maximize feat is rejected");
+            check.Expect(snap.EffectiveSpellLevel(1, MetaMagicDef.Extend, MetaMagicDef.Silent) == byte.MaxValue,
+                "disallowed AllowedMeta bit is rejected");
+            check.Expect(snap.EffectiveSpellLevel(1, (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), 0x3f) == byte.MaxValue,
+                "combined Empower|Extend mask is rejected by EffectiveSpellLevel");
+            check.Expect(snap.EffectiveSpellLevel(3, 0, 0) == 3 && snap.EffectiveSpellLevel(10, 0, 0x3f) == byte.MaxValue,
+                "normal cast (meta=0) returns baseLevel in 0..9 and rejects >= 10");
+
+            var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
+            sorc.ClearLevels();
+            sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
+            sorc.Known[4].Add(new KnownSpellItem(358, false, 4));
+            sorc.MinAbilityMet[1] = true; sorc.SpellsPerDayLeft[1] = 0;
+            sorc.MinAbilityMet[2] = true; sorc.SpellsPerDayLeft[2] = 6;
+            sorc.MinAbilityMet[3] = false; sorc.SpellsPerDayLeft[3] = 4; // CHA drained below 13!
+            sorc.MinAbilityMet[5] = true; sorc.SpellsPerDayLeft[5] = 3;
+            snap.Classes.Add(sorc);
+
+            check.Expect(snap.UsesLeftFor(107, 0, 0, MetaMagicDef.Extend, 107, MetaMagicDef.Extend) == 6,
+                "UsesLeftFor resolves spontaneous Extend spell to level 2 slots even when base level 1 is exhausted");
+            check.Expect(snap.UsesLeftFor(107, 0, 0, MetaMagicDef.Empower, 107, MetaMagicDef.Empower) == 0,
+                "UsesLeftFor returns 0 when MinAbilityMet[eff] is false even if SpellsPerDayLeft[eff] > 0");
+            check.Expect(snap.UsesLeftFor(107, 0, 0, MetaMagicDef.Extend, 107, MetaMagicDef.Silent) == 0,
+                "UsesLeftFor returns 0 when spell AllowedMeta forbids the requested metamagic");
+            check.Expect(snap.UsesLeftFor(107, 0, 0, (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), 107, 0x3f) == 0,
+                "UsesLeftFor rejects multi-bit metamagic");
+            check.Expect(snap.UsesLeftFor(362, 0, 0, MetaMagicDef.Extend, masterSpellId: 358, allowedMeta: MetaMagicDef.Extend) == 3,
+                "UsesLeftFor resolves spontaneous sub-spell metamagic casts via master spell and master AllowedMeta");
+            check.Expect(snap.UsesLeftFor(362, 0, 0, MetaMagicDef.Extend, masterSpellId: 358, allowedMeta: MetaMagicDef.Empower) == 0,
+                "UsesLeftFor rejects spontaneous sub-spell metamagic disallowed by master AllowedMeta");
+        }
+
+        // 19. SpellbookWindow for spontaneous caster: spontaneous cast flag is false (never Cleric-conversion bit 37),
+        // metamagic click/drag/context-menu carry Meta, zero-uses click is blocked, and level/feat changes clear stale meta
+        {
+            var mmInfo = new SpellInfo
+            {
+                SpellId = 107,
+                MasterSpellId = 107,
+                Name = "Magic Missile",
+                Icon = "is_magmisl",
+                AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend),
+                Defined = true,
+            };
+            var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
+            var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
+            sorc.ClearLevels();
+            sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
+            sorc.MinAbilityMet[1] = true; sorc.SpellsPerDayLeft[1] = 0;
+            sorc.MinAbilityMet[2] = true; sorc.SpellsPerDayLeft[2] = 4;
+            sorc.MinAbilityMet[3] = true; sorc.SpellsPerDayLeft[3] = 2;
+            snap.Classes.Add(sorc);
+
+            var book = new SpellbookWindow
+            {
+                Open = true,
+                LookupSpell = id => id == 107 ? mmInfo : null,
+            };
+            book.Layout(1280, 720, 1f);
+            var bg = new VertexBatch(body.SolidU, body.SolidV);
+            var fg = new VertexBatch(small.SolidU, small.SolidV);
+            var icons = new List<SpellIconQuad>();
+            var excl = new HashSet<uint>();
+
+            uint castSid = 0; byte castMeta = 255; bool castSpont = true;
+            SpellContextRequest ctxReq = default; bool gotCtx = false;
+            long qbPacked = 0;
+            string lastSound = "";
+            book.OnCast = (sid, _, _, m, sp, _) => { castSid = sid; castMeta = m; castSpont = sp; };
+            book.OnContextMenu = (_, _, req) => { gotCtx = true; ctxReq = req; };
+            book.OnDropQuickbar = (_, _, p) => { qbPacked = p; return true; };
+            book.OnSound = s => lastSound = s;
+
+            // Select Level 2 pill
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            float lvPillY = book.Y + 84f + 15f;
+            float lvCellW = (book.W - 16f - 4f * 9f) / 10f;
+            float lv2X = book.X + 8f + 2f * (lvCellW + 4f) + lvCellW * 0.5f;
+            book.MouseButton(true, 1, lv2X, lvPillY);
+            book.MouseButton(false, 1, lv2X, lvPillY);
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+
+            // Click Extend (+1) pill in metamagic bar (row 5: title 26+4 + class 24+4 + search 22+4 + level 30+4 = +118px)
+            float metaY = book.Y + 118f + 11f;
+            float normW = UiText.Measure(small, "Normal") + 12f;
+            float empW = UiText.Measure(small, "Empower +2") + 12f;
+            float extW = UiText.Measure(small, "Extend +1") + 12f;
+            float extX = book.X + 8f + normW + 4f + empW + 4f + extW * 0.5f;
+            book.MouseButton(true, 1, extX, metaY);
+            book.MouseButton(false, 1, extX, metaY);
+            check.Expect(book.SelectedMeta == MetaMagicDef.Extend,
+                $"clicking Extend pill selects Extend metamagic (got 0x{book.SelectedMeta:x2})");
+
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+
+            // Click Magic Missile (Extended) row -> OnCast receives spontaneous=false and Meta=Extend
+            float rowX = book.X + book.W * 0.35f;
+            float rowY = book.Y + 26f + 4f + 24f + 4f + 22f + 4f + 30f + 4f + 22f + 6f + 22f + 14f;
+            book.MouseButton(true, 1, rowX, rowY);
+            book.MouseButton(false, 1, rowX, rowY);
+            check.Expect(castSid == 107 && castMeta == MetaMagicDef.Extend && !castSpont,
+                $"Sorcerer Spellbook click casts with Meta=Extend and spontaneous=false (sid={castSid}, meta={castMeta}, sp={castSpont})");
+
+            // Right-click Magic Missile (Extended) row -> context request also carries spontaneous=false and Meta=Extend
+            book.MouseButton(true, 3, rowX, rowY);
+            book.MouseButton(false, 3, rowX, rowY);
+            check.Expect(gotCtx && ctxReq.SpellId == 107 && ctxReq.Meta == MetaMagicDef.Extend && !ctxReq.Spontaneous,
+                $"Sorcerer Spellbook context menu carries Meta=Extend and spontaneous=false (got={gotCtx}, meta={ctxReq.Meta}, sp={ctxReq.Spontaneous})");
+
+            // Drag Magic Missile (Extended) row to quickbar -> packed ID has Meta=Extend and spontaneous=false
+            book.MouseButton(true, 1, rowX, rowY);
+            book.MouseMove(rowX + 20f, 700f);
+            book.MouseButton(false, 1, rowX + 20f, 700f);
+            RustHost.SpellUnpackId(qbPacked, out ushort qSid, out _, out _, out byte qMeta, out bool qSpont);
+            check.Expect(qSid == 107 && qMeta == MetaMagicDef.Extend && !qSpont,
+                $"Sorcerer Spellbook drag packs Meta=Extend and spontaneous=false (sid={qSid}, meta={qMeta}, sp={qSpont})");
+
+            // Select Level 3 + Empower (+2), then switch to Level 1 -> SelectedMeta resets to 0 because 1 < cost 2
+            float lv3X = book.X + 8f + 3f * (lvCellW + 4f) + lvCellW * 0.5f;
+            float empX = book.X + 8f + normW + 4f + empW * 0.5f;
+            float lv1X = book.X + 8f + 1f * (lvCellW + 4f) + lvCellW * 0.5f;
+            book.MouseButton(true, 1, lv3X, lvPillY);
+            book.MouseButton(false, 1, lv3X, lvPillY);
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            book.MouseButton(true, 1, empX, metaY);
+            book.MouseButton(false, 1, empX, metaY);
+            check.Expect(book.SelectedMeta == MetaMagicDef.Empower, "selected Empower at level 3");
+            book.MouseButton(true, 1, lv1X, lvPillY);
+            book.MouseButton(false, 1, lv1X, lvPillY);
+            check.Expect(book.SelectedMeta == 0, $"switching to level 1 (< Empower cost 2) clears SelectedMeta (got 0x{book.SelectedMeta:x2})");
+
+            // Level 1 has 0 casts left -> clicking Magic Missile plays gui_empty and does not invoke OnCast
+            castSid = 0; lastSound = "";
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            book.MouseButton(true, 1, rowX, rowY);
+            book.MouseButton(false, 1, rowX, rowY);
+            check.Expect(castSid == 0 && lastSound == "gui_empty",
+                $"clicking Sorcerer spell with 0 casts left plays gui_empty without casting (sid={castSid}, snd='{lastSound}')");
+
+            // Losing a metamagic feat resets stale SelectedMeta on Draw
+            book.MouseButton(true, 1, lv2X, lvPillY);
+            book.MouseButton(false, 1, lv2X, lvPillY);
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            book.MouseButton(true, 1, extX, metaY);
+            book.MouseButton(false, 1, extX, metaY);
+            check.Expect(book.SelectedMeta == MetaMagicDef.Extend, "re-selected Extend before feat removal");
+            snap.OwnedMetaMask = 0;
+            bg.Clear(); fg.Clear(); icons.Clear();
+            book.Draw(snap, excl, null, bg, fg, body, small, icons);
+            check.Expect(book.SelectedMeta == 0, "Draw clears SelectedMeta when the character no longer owns the feat");
+        }
+
+        // 20. QuickcastWindow spontaneous metamagic bar, effective-level projection, sub-spell+meta, compact badges,
+        // prepared-only bar hiding, and zero-alloc Draw
+        {
+            bool savedCompact = SpellbookKnobs.QuickcastCompact.V;
+            bool savedLocked = SpellbookKnobs.QuickcastLocked.V;
+            bool savedReadyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
+            string savedCtx = SpellbookKnobs.QuickcastContext.V;
+            try
+            {
+                SpellbookKnobs.QuickcastCompact.Set(false);
+                SpellbookKnobs.QuickcastLocked.Set(true);
+                SpellbookKnobs.QuickcastReadyOnly.Set(true);
+                SpellbookKnobs.QuickcastContext.Set(SpellbookKnobs.ContextOff);
+
+                var mmInfo = new SpellInfo
+                {
+                    SpellId = 107, MasterSpellId = 107, Name = "Magic Missile", Icon = "is_magmisl",
+                    TargetType = 2, Hostile = true, AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), Defined = true,
+                };
+                var subMissile = new SpellInfo
+                {
+                    SpellId = 362, MasterSpellId = 358, Name = "Shadow Conjuration: Magic Missile",
+                    TargetType = 2, Hostile = true, Defined = true,
+                };
+                var shadowInfo = new SpellInfo
+                {
+                    SpellId = 358, MasterSpellId = 358, Name = "Shadow Conjuration", Icon = "is_shadconj",
+                    TargetType = 1, Hostile = false, AllowedMeta = MetaMagicDef.Extend, Defined = true,
+                    SubSpells = new uint[] { 362 },
+                };
+                SpellInfo? QcLookup(uint id) => id switch { 107 => mmInfo, 358 => shadowInfo, 362 => subMissile, _ => null };
+
+                var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
+                var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
+                sorc.ClearLevels();
+                sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
+                sorc.Known[2].Add(new KnownSpellItem(358, false, 2));
+                sorc.MinAbilityMet[1] = true; sorc.SpellsPerDayLeft[1] = 0; // exhausted at lv 1!
+                sorc.MinAbilityMet[2] = true; sorc.SpellsPerDayLeft[2] = 5;
+                sorc.MinAbilityMet[3] = true; sorc.SpellsPerDayLeft[3] = 4;
+                snap.Classes.Add(sorc);
+                snap.ReadySpells.Add(new ReadySpellEntry(107, 0, 9, 1, 0, 0, false, 0, mmInfo));
+                snap.ReadySpells.Add(new ReadySpellEntry(358, 0, 9, 2, 0, 0, false, 5, shadowInfo));
+
+                var qc = new QuickcastWindow { Open = true, LookupSpell = QcLookup };
+                ReadySpellEntry castEntry = default; bool didCast = false;
+                ReadySpellEntry subEntry = default; bool didSub = false;
+                qc.OnCast = (e, _) => { didCast = true; castEntry = e; };
+                qc.OnSubSpellMenu = (_, _, e, _) => { didSub = true; subEntry = e; };
+                qc.Layout(1280, 720, 1f);
+                var qBg = new VertexBatch(body.SolidU, body.SolidV);
+                var qFg = new VertexBatch(small.SolidU, small.SolidV);
+                var qIcons = new List<SpellIconQuad>();
+                var excl = new HashSet<uint>();
+
+                // Initial draw at Norm (ActiveMeta=0): click Extend pill in metamagic bar (top of locked window at Y + 6px)
+                qc.Draw(snap, excl, null, qBg, qFg, body, small, qIcons);
+                bool useShort = UiText.Measure(small, "Norm") + 8f + 3f + UiText.Measure(small, "Emp") + 8f + 3f
+                              + UiText.Measure(small, "Ext") + 8f + 3f + UiText.Measure(small, "All") + 8f > qc.W - 12f;
+                float pillPad = useShort ? 6f : 8f;
+                float normW = UiText.Measure(small, useShort ? "N" : "Norm") + pillPad;
+                float empW = UiText.Measure(small, useShort ? "E" : "Emp") + pillPad;
+                float extW = UiText.Measure(small, useShort ? "X" : "Ext") + pillPad;
+                float barY = qc.Y + 6f + 9f;
+                float extX = qc.X + 6f + normW + 3f + empW + 3f + extW * 0.5f;
+                qc.MouseButton(true, 1, extX, barY, 0);
+                check.Expect(qc.ActiveMeta == MetaMagicDef.Extend,
+                    $"clicking Quickcast metamagic bar switches ActiveMeta to Extend (got 0x{qc.ActiveMeta:x2})");
+
+                // Redraw in Extend mode: Level 3 has Shadow Conjuration (Ext, 4 uses); Level 2 has Magic Missile (Ext, 5 uses)
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(snap, excl, null, qBg, qFg, body, small, qIcons);
+                float bodyTop = qc.Y + 6f + 19f + 4f; // pad + metaBarH + gap
+                float row1Y = bodyTop + 4f + 18f + 2f + 12f; // Lv 3 header + Shadow Conjuration (Ext)
+                float row2Y = row1Y + 24f + 2f + 4f + 18f + 2f; // Lv 2 header + Magic Missile (Ext)
+                qc.MouseButton(true, 1, qc.X + 40f, row1Y, 0);
+                qc.MouseButton(false, 1, qc.X + 40f, row1Y, 0);
+                check.Expect(didSub && !didCast && subEntry.SpellId == 358 && subEntry.Meta == MetaMagicDef.Extend
+                          && subEntry.SpellLevel == 3 && subEntry.UsesLeft == 4 && !subEntry.Spontaneous,
+                    $"Quickcast Extend mode opens sub-spell menu for Shadow Conjuration at Lv 3 with 4 uses (sub={didSub}, sid={subEntry.SpellId}, meta={subEntry.Meta}, lv={subEntry.SpellLevel}, uses={subEntry.UsesLeft})");
+
+                didSub = false; didCast = false;
+                qc.MouseButton(true, 1, qc.X + 40f, row2Y, 0);
+                qc.MouseButton(false, 1, qc.X + 40f, row2Y, 0);
+                check.Expect(didCast && !didSub && castEntry.SpellId == 107 && castEntry.Meta == MetaMagicDef.Extend
+                          && castEntry.SpellLevel == 2 && castEntry.UsesLeft == 5 && !castEntry.Spontaneous,
+                    $"Quickcast Extend mode projects Magic Missile (base lv1=0 uses) to Lv 2 with 5 uses and casts cleanly (cast={didCast}, sid={castEntry.SpellId}, meta={castEntry.Meta}, lv={castEntry.SpellLevel}, uses={castEntry.UsesLeft})");
+
+                // Empower mode: Shadow Conjuration disallowed (AllowedMeta=Extend only), Magic Missile appears at Lv 3 with 4 uses
+                didCast = false; didSub = false;
+                qc.ActiveMeta = MetaMagicDef.Empower;
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(snap, excl, null, qBg, qFg, body, small, qIcons);
+                qc.MouseButton(true, 1, qc.X + 40f, row1Y, 0);
+                qc.MouseButton(false, 1, qc.X + 40f, row1Y, 0);
+                check.Expect(didCast && castEntry.SpellId == 107 && castEntry.Meta == MetaMagicDef.Empower && castEntry.SpellLevel == 3 && castEntry.UsesLeft == 4,
+                    $"Quickcast Empower mode filters disallowed Shadow Conjuration and shows Empowered Magic Missile at Lv 3 (sid={castEntry.SpellId}, meta={castEntry.Meta}, lv={castEntry.SpellLevel})");
+
+                // Compact Icon Grid + MetaAll mode: zero-alloc steady-state Draw and renders badges without error
+                SpellbookKnobs.QuickcastCompact.Set(true);
+                qc.ActiveMeta = QuickcastWindow.MetaAll;
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(snap, excl, null, qBg, qFg, body, small, qIcons);
+                int iconCountAll = qIcons.Count; // Shadow(lv2) + MM Ext(lv2) + Shadow Ext(lv3) + MM Emp(lv3) = 4 icons
+                long b0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 64; i++)
+                {
+                    qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                    qc.Draw(snap, excl, null, qBg, qFg, body, small, qIcons);
+                }
+                long qcAlloc = GC.GetAllocatedBytesForCurrentThread() - b0;
+                check.Expect(iconCountAll == 4 && qcAlloc == 0,
+                    $"Quickcast Compact MetaAll emits all 4 valid variants (got {iconCountAll}) and allocates 0 bytes over 64 draws ({qcAlloc} bytes)");
+
+                // Prepared-only caster hides metamagic bar and resets ActiveMeta to 0
+                var wizSnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+                var wiz = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
+                wiz.ClearLevels();
+                wizSnap.Classes.Add(wiz);
+                wizSnap.ReadySpells.Add(new ReadySpellEntry(107, 0, 10, 3, 0, MetaMagicDef.Empower, false, 2, mmInfo));
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(wizSnap, excl, null, qBg, qFg, body, small, qIcons);
+                check.Expect(qc.ActiveMeta == 0 && qIcons.Count == 1,
+                    $"prepared-only caster resets Quickcast ActiveMeta to 0 and draws memorized Empower spell cleanly (meta={qc.ActiveMeta}, icons={qIcons.Count})");
+            }
+            finally
+            {
+                SpellbookKnobs.QuickcastCompact.Set(savedCompact);
+                SpellbookKnobs.QuickcastLocked.Set(savedLocked);
+                SpellbookKnobs.QuickcastReadyOnly.Set(savedReadyOnly);
+                SpellbookKnobs.QuickcastContext.Set(savedCtx);
+            }
+        }
+
+        // 21. SpellRadialWindow spontaneous metamagic: sub-menu header/cast, AllowedMeta guard, SetWedgeMeta,
+        // and CloneProfileFrom metamagic validation (keeps valid, strips overflowing/disallowed/multi-bit)
+        {
+            var savedProf3 = SpellbookKnobs.RadialProfiles.Pairs;
+            var savedPages3 = SpellbookKnobs.RadialPages.Pairs;
+            try
+            {
+                var mmInfo = new SpellInfo { SpellId = 107, MasterSpellId = 107, Name = "Magic Missile", AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), Defined = true };
+                var tsInfo = new SpellInfo { SpellId = 184, MasterSpellId = 184, Name = "Time Stop", AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), Defined = true };
+                var subMissile = new SpellInfo { SpellId = 362, MasterSpellId = 358, Name = "Shadow Conjuration: Magic Missile", Defined = true };
+                var shadowInfo = new SpellInfo
+                {
+                    SpellId = 358, MasterSpellId = 358, Name = "Shadow Conjuration", AllowedMeta = MetaMagicDef.Extend,
+                    Defined = true, SubSpells = new uint[] { 362 },
+                };
+                SpellInfo? RadLookup(uint id) => id switch { 107 => mmInfo, 184 => tsInfo, 358 => shadowInfo, 362 => subMissile, _ => null };
+
+                string charKey = "selfcheck_sorc_rad";
+                var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), charKey);
+                var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
+                sorc.ClearLevels();
+                sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
+                sorc.Known[4].Add(new KnownSpellItem(358, false, 4));
+                sorc.Known[9].Add(new KnownSpellItem(184, false, 9));
+                sorc.MinAbilityMet[1] = true; sorc.SpellsPerDayLeft[1] = 6;
+                sorc.MinAbilityMet[2] = true; sorc.SpellsPerDayLeft[2] = 5;
+                sorc.MinAbilityMet[4] = true; sorc.SpellsPerDayLeft[4] = 4;
+                sorc.MinAbilityMet[5] = true; sorc.SpellsPerDayLeft[5] = 3;
+                sorc.MinAbilityMet[9] = true; sorc.SpellsPerDayLeft[9] = 2;
+                snap.Classes.Add(sorc);
+
+                var rad = new SpellRadialWindow { LookupSpell = RadLookup };
+                uint castId = 0; byte castMeta = 255; string snd = "";
+                rad.OnCast = (sid, _, _, meta, _) => { castId = sid; castMeta = meta; };
+                rad.OnSound = s => snd = s;
+
+                rad.AssignWedge(charKey, 0, 0, 358, 0, 0, MetaMagicDef.Extend);  // valid Extend on Shadow Conjuration
+                rad.AssignWedge(charKey, 0, 1, 358, 0, 0, MetaMagicDef.Empower); // disallowed Empower on Shadow Conjuration
+                rad.OpenAt(640f, 360f, 1280, 720, charKey);
+                var rBg = new VertexBatch(body.SolidU, body.SolidV);
+                var rFg = new VertexBatch(small.SolidU, small.SolidV);
+                rad.Draw(snap, null, rBg, rFg, body, small, new List<SpellIconQuad>());
+
+                // Wedge 1 (disallowed Empower) has 0 uses and refuses to open sub-menu
+                rad.Key('2', 0);
+                check.Expect(rad.Open && !rad.InSubMenu && snd == "gui_empty",
+                    $"radial rejects disallowed spontaneous metamagic on wedge 1 (inSub={rad.InSubMenu}, snd='{snd}')");
+
+                // SetWedgeMeta fixes wedge 1 to Extend, TryGetWedge reflects it
+                rad.SetWedgeMeta(charKey, 0, 1, MetaMagicDef.Extend);
+                bool gotWedge = rad.TryGetWedge(charKey, 0, 1, out uint wSid, out _, out _, out byte wMeta);
+                check.Expect(gotWedge && wSid == 358 && wMeta == MetaMagicDef.Extend,
+                    $"SetWedgeMeta updates wedge meta in place (got={gotWedge}, sid={wSid}, meta={wMeta})");
+
+                // Wedge 0 (Extended Shadow Conjuration) enters sub-menu with '(Ext)' header and casts sub-spell 362 with Extend
+                rad.Key('1', 0);
+                check.Expect(rad.InSubMenu && rad.SubParentName == "Shadow Conjuration (Ext)",
+                    $"radial sub-menu header includes metamagic tag ('{rad.SubParentName}')");
+                rad.Key('1', 0);
+                check.Expect(!rad.Open && castId == 362 && castMeta == MetaMagicDef.Extend,
+                    $"radial sub-spell cast preserves spontaneous Extend metamagic (id={castId}, meta={castMeta})");
+
+                // CloneProfileFrom validates metamagic: keeps valid Extend, strips level-overflow, disallowed, and multi-bit
+                string cSrc = "selfcheck_meta_clone" + PlayerIdentity.Sep + "SrcSorc";
+                string cDst = "selfcheck_meta_clone" + PlayerIdentity.Sep + "DstSorc";
+                ReadOnlySpan<CxRadialSlotEntry> srcSlots = stackalloc CxRadialSlotEntry[]
+                {
+                    new() { Page = 0, Wedge = 0, SpellId = 107, ClassIdx = 1, Meta = MetaMagicDef.Extend }, // keep (1+1=2 <= 9)
+                    new() { Page = 0, Wedge = 1, SpellId = 184, ClassIdx = 1, Meta = MetaMagicDef.Empower }, // strip (9+2=11 > 9)
+                    new() { Page = 0, Wedge = 2, SpellId = 358, ClassIdx = 1, Meta = MetaMagicDef.Empower }, // strip (disallowed)
+                    new() { Page = 0, Wedge = 3, SpellId = 107, ClassIdx = 1, Meta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend) }, // strip (multi-bit)
+                };
+                SpellbookStore.SaveRadialProfile(cSrc, "sorc", srcSlots, SpellbookStore.DefaultPageNames);
+                snap.CharacterKey = cDst;
+                rad.CloneProfileFrom(cDst, SpellbookStore.IdentityKey(cSrc), "sorc", "SrcSorc", snap,
+                    out int copied, out int missing, out int unknown);
+                Span<CxRadialSlotEntry> cloned = stackalloc CxRadialSlotEntry[SpellbookStore.MaxRadialSlots];
+                int nCloned = SpellbookStore.LoadRadialProfile(cDst, rad.ActiveProfile, cloned, new string[SpellbookStore.MaxRadialPages]);
+                check.Expect(copied == 4 && missing == 0 && unknown == 0 && nCloned == 4
+                          && cloned[0].Meta == MetaMagicDef.Extend
+                          && cloned[1].Meta == 0
+                          && cloned[2].Meta == 0
+                          && cloned[3].Meta == 0,
+                    $"CloneProfileFrom keeps valid spontaneous metamagic and strips overflow/disallowed/multi-bit (copied={copied}, m0={cloned[0].Meta}, m1={cloned[1].Meta}, m2={cloned[2].Meta}, m3={cloned[3].Meta})");
+            }
+            finally
+            {
+                SpellbookKnobs.RadialProfiles.Replace(savedProf3);
+                SpellbookKnobs.RadialPages.Replace(savedPages3);
+            }
+        }
+
+        // 22. SpellbookService spontaneous metamagic menu builders (radial assignment, wedge metamagic, cast-with-metamagic)
+        {
+            var mmInfo = new SpellInfo { SpellId = 107, MasterSpellId = 107, Name = "Magic Missile", AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), Defined = true };
+            var subMissile = new SpellInfo { SpellId = 362, MasterSpellId = 358, Name = "Shadow Conjuration: Magic Missile", Defined = true };
+            var shadowInfo = new SpellInfo
+            {
+                SpellId = 358, MasterSpellId = 358, Name = "Shadow Conjuration", AllowedMeta = MetaMagicDef.Extend,
+                Defined = true, SubSpells = new uint[] { 362 },
+            };
+            SpellInfo? MenuLookup(uint id) => id switch { 107 => mmInfo, 358 => shadowInfo, 362 => subMissile, _ => null };
+
+            var snap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
+            var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
+            sorc.ClearLevels();
+            sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
+            sorc.Known[4].Add(new KnownSpellItem(358, false, 4));
+            sorc.MinAbilityMet[1] = true; sorc.SpellsPerDayLeft[1] = 6;
+            sorc.MinAbilityMet[2] = true; sorc.SpellsPerDayLeft[2] = 5;
+            sorc.MinAbilityMet[3] = true; sorc.SpellsPerDayLeft[3] = 4;
+            sorc.MinAbilityMet[4] = true; sorc.SpellsPerDayLeft[4] = 4;
+            sorc.MinAbilityMet[5] = true; sorc.SpellsPerDayLeft[5] = 3;
+            snap.Classes.Add(sorc);
+
+            CascadeItem[] roots = SpellbookService.BuildAssignLevelItems(snap, MenuLookup, 0, 0);
+            bool hasEmpRoot = false, hasExtRoot = false;
+            for (int i = 0; i < roots.Length; i++)
+            {
+                if (roots[i].Tag is SpellbookService.RadialMetaRootTag metaRoot)
+                {
+                    if (metaRoot.Meta == MetaMagicDef.Empower) hasEmpRoot = true;
+                    if (metaRoot.Meta == MetaMagicDef.Extend) hasExtRoot = true;
+                }
+            }
+            check.Expect(hasEmpRoot && hasExtRoot,
+                $"radial Assign Spell root lists spontaneous Empower and Extend menus (emp={hasEmpRoot}, ext={hasExtRoot})");
+
+            CascadeItem[] extLevels = SpellbookService.BuildAssignMetaLevelItems(snap, MenuLookup, 0, 0, MetaMagicDef.Extend);
+            check.Expect(extLevels.Length == 2
+                      && extLevels[0].Tag is SpellbookService.RadialMetaLevelTag ml0 && ml0.EffectiveLevel == 2 && extLevels[0].Count == "5"
+                      && extLevels[1].Tag is SpellbookService.RadialMetaLevelTag ml1 && ml1.EffectiveLevel == 5 && extLevels[1].Count == "3",
+                $"radial Extend level list maps base lv 1->2 (5 uses) and lv 4->5 (3 uses) (count={extLevels.Length})");
+
+            CascadeItem[] extLv5 = SpellbookService.BuildAssignMetaSpellsForLevel(snap, MenuLookup, 0, 0, MetaMagicDef.Extend, 5);
+            check.Expect(extLv5.Length == 1 && extLv5[0].Tag is SpellbookService.RadialAssignSubRootTag sr && sr.SpellId == 358 && sr.Meta == MetaMagicDef.Extend,
+                "radial Extend Level 5 lists Shadow Conjuration (Ext) with sub-spell cascade");
+            if (extLv5.Length == 1 && extLv5[0].Tag is SpellbookService.RadialAssignSubRootTag subRoot)
+            {
+                CascadeItem[] subItems = SpellbookService.BuildAssignSubSpells(MenuLookup, subRoot);
+                check.Expect(subItems.Length == 2
+                          && subItems[0].Tag is SpellbookService.RadialAssignTag parentTag && parentTag.SpellId == 358 && parentTag.Meta == MetaMagicDef.Extend
+                          && subItems[1].Tag is SpellbookService.RadialAssignTag childTag && childTag.SpellId == 362 && childTag.Meta == MetaMagicDef.Extend,
+                    "radial Extend sub-spell cascade assigns both parent sub-menu and individual sub-spell with Meta=Extend");
+            }
+
+            CascadeItem[] wedgeMeta = SpellbookService.BuildWedgeMetaItems(snap, MenuLookup, 0, 0, 358, 0, 0, MetaMagicDef.Extend);
+            check.Expect(wedgeMeta.Length == 2 && wedgeMeta[0].Label == "Normal" && wedgeMeta[1].Label.StartsWith("• Extend", StringComparison.Ordinal),
+                $"radial wedge Metamagic menu marks active Extend and excludes disallowed Empower (len={wedgeMeta.Length})");
+
+            CascadeItem[] castMetaShadow = SpellbookService.BuildSpontaneousMetaCastItems(snap, MenuLookup, shadowInfo, 0, 0, fromQuickcast: true);
+            CascadeItem[] castMetaMm = SpellbookService.BuildSpontaneousMetaCastItems(snap, MenuLookup, mmInfo, 0, 0, fromQuickcast: true);
+            check.Expect(castMetaShadow.Length == 1 && castMetaShadow[0].Tag is SpellbookService.MetaSubSpellCastRootTag msr && msr.Meta == MetaMagicDef.Extend && msr.UsesLeft == 3
+                      && castMetaMm.Length == 2 && castMetaMm[0].Tag is SpellbookService.MetaCastTag mc0 && mc0.Meta == MetaMagicDef.Empower
+                      && castMetaMm[1].Tag is SpellbookService.MetaCastTag mc1 && mc1.Meta == MetaMagicDef.Extend,
+                $"Cast with Metamagic builds sub-spell cascade for Shadow Conjuration and direct casts for Magic Missile (shadow={castMetaShadow.Length}, mm={castMetaMm.Length})");
+
+            // Prepared-only caster omits spontaneous metamagic roots in Assign Spell
+            var wizSnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            var wiz = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
+            wiz.ClearLevels();
+            wiz.Known[1].Add(new KnownSpellItem(107, false, 1));
+            wizSnap.Classes.Add(wiz);
+            CascadeItem[] wizRoots = SpellbookService.BuildAssignLevelItems(wizSnap, MenuLookup, 0, 0);
+            bool wizHasMetaRoot = false;
+            for (int i = 0; i < wizRoots.Length; i++)
+                if (wizRoots[i].Tag is SpellbookService.RadialMetaRootTag) wizHasMetaRoot = true;
+            check.Expect(!wizHasMetaRoot, "prepared-only caster omits spontaneous metamagic roots from radial Assign Spell");
+        }
+
+        // 23. Sub-spell & Quickcast drag-and-drop: Quickcast drag-to-quickbar, sub-spell parent drop picker routing,
+        // CtxMenu draggable tag extraction, and SpellbookWindow memorized sub-spell click + drop
+        {
+            var mmInfo = new SpellInfo
+            {
+                SpellId = 107, MasterSpellId = 107, Name = "Magic Missile", Icon = "is_magmisl",
+                AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), Defined = true,
+            };
+            var subDark = new SpellInfo { SpellId = 359, MasterSpellId = 358, Name = "Shadow Conjuration: Darkness", Icon = "is_darknes", Defined = true };
+            var subMm = new SpellInfo { SpellId = 362, MasterSpellId = 358, Name = "Shadow Conjuration: Magic Missile", Icon = "is_magmisl", Defined = true };
+            var shadowInfo = new SpellInfo
+            {
+                SpellId = 358, MasterSpellId = 358, Name = "Shadow Conjuration", Icon = "is_shadconj",
+                AllowedMeta = (byte)(MetaMagicDef.Empower | MetaMagicDef.Extend), Defined = true,
+                SubSpells = new uint[] { 359, 362 },
+            };
+            SpellInfo? DragLookup(uint id) => id switch { 107 => mmInfo, 358 => shadowInfo, 359 => subDark, 362 => subMm, _ => null };
+
+            // 23a. RouteQuickbarDrop assigns direct spells/sub-spells immediately and routes sub-spell parents to picker
+            long directPacked = 0; int directSlot = -1;
+            int pickSlot = -1; uint pickParent = 0; byte pickMeta = 0;
+            long packedNormal = RustHost.SpellPackId(107, 0, 0, MetaMagicDef.Extend, false);
+            long packedSub = RustHost.SpellPackId(362, 0, 0, MetaMagicDef.Extend, false);
+            long packedParent = RustHost.SpellPackId(358, 0, 0, MetaMagicDef.Extend, false);
+
+            bool okMiss = SpellbookService.RouteQuickbarDrop(DragLookup, -1, packedParent,
+                (s, p) => { directSlot = s; directPacked = p; },
+                (s, info, _, _, m) => { pickSlot = s; pickParent = info.SpellId; pickMeta = m; });
+            check.Expect(!okMiss && directSlot == -1 && pickSlot == -1,
+                "RouteQuickbarDrop returns false when dropped outside any quickbar slot");
+
+            bool okDirect = SpellbookService.RouteQuickbarDrop(DragLookup, 3, packedNormal,
+                (s, p) => { directSlot = s; directPacked = p; },
+                (s, info, _, _, m) => { pickSlot = s; pickParent = info.SpellId; pickMeta = m; });
+            check.Expect(okDirect && directSlot == 3 && directPacked == packedNormal && pickSlot == -1,
+                "RouteQuickbarDrop assigns normal metamagic spell directly to quickbar slot");
+
+            directSlot = -1; directPacked = 0;
+            bool okSubDirect = SpellbookService.RouteQuickbarDrop(DragLookup, 5, packedSub,
+                (s, p) => { directSlot = s; directPacked = p; },
+                (s, info, _, _, m) => { pickSlot = s; pickParent = info.SpellId; pickMeta = m; });
+            check.Expect(okSubDirect && directSlot == 5 && directPacked == packedSub && pickSlot == -1,
+                "RouteQuickbarDrop assigns concrete sub-spell directly to quickbar slot");
+
+            directSlot = -1;
+            bool okParent = SpellbookService.RouteQuickbarDrop(DragLookup, 7, packedParent,
+                (s, p) => { directSlot = s; directPacked = p; },
+                (s, info, _, _, m) => { pickSlot = s; pickParent = info.SpellId; pickMeta = m; });
+            check.Expect(okParent && directSlot == -1 && pickSlot == 7 && pickParent == 358 && pickMeta == MetaMagicDef.Extend,
+                $"RouteQuickbarDrop routes sub-spell parent to sub-spell picker instead of collapsing to sub-spell 0 (slot={pickSlot}, parent={pickParent}, meta={pickMeta})");
+
+            // 23b. BuildQuickbarSubSpellItems keeps all sub-spells enabled even at 0 casts left and carries metamagic
+            var emptySnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Extend };
+            CascadeItem[] qbSubs = SpellbookService.BuildQuickbarSubSpellItems(emptySnap, DragLookup, 7, shadowInfo, 0, 0, MetaMagicDef.Extend);
+            check.Expect(qbSubs.Length == 2
+                      && !qbSubs[0].Disabled && !qbSubs[1].Disabled
+                      && qbSubs[1].Label == "Shadow Conjuration: Magic Missile (Ext)"
+                      && qbSubs[1].Tag is SpellbookService.QuickbarSubAssignTag qat && qat.Slot == 7 && qat.SubSpellId == 362 && qat.Meta == MetaMagicDef.Extend,
+                $"BuildQuickbarSubSpellItems builds enabled metamagic sub-spell items for quickbar assignment (len={qbSubs.Length})");
+
+            // 23c. TryExtractDraggableSpell extracts sub-spells & metamagic spells from CtxMenu tags and ignores non-spells
+            bool exSub = SpellbookService.TryExtractDraggableSpell(
+                new SpellbookService.SubSpellCastTag(362, 358, 0, 0, MetaMagicDef.Extend, false, false, true),
+                DragLookup, out uint exSid, out _, out _, out byte exMeta, out string exIcon);
+            bool exMetaCast = SpellbookService.TryExtractDraggableSpell(
+                new SpellbookService.MetaCastTag(107, 0, 0, MetaMagicDef.Empower, true),
+                DragLookup, out uint exSid2, out _, out _, out byte exMeta2, out _);
+            bool exNonSpell = SpellbookService.TryExtractDraggableSpell("cast", DragLookup, out _, out _, out _, out _, out _);
+            check.Expect(exSub && exSid == 362 && exMeta == MetaMagicDef.Extend && exIcon == "is_magmisl"
+                      && exMetaCast && exSid2 == 107 && exMeta2 == MetaMagicDef.Empower
+                      && !exNonSpell,
+                "TryExtractDraggableSpell extracts sub-spell and metamagic cast rows from CtxMenu and rejects non-spell items");
+
+            // 23d. QuickcastWindow drag-to-quickbar drags spell/sub-spell with metamagic icon, passes motion outside, and drops without casting
+            bool savedCompact2 = SpellbookKnobs.QuickcastCompact.V;
+            bool savedLocked2 = SpellbookKnobs.QuickcastLocked.V;
+            bool savedReadyOnly2 = SpellbookKnobs.QuickcastReadyOnly.V;
+            string savedCtx2 = SpellbookKnobs.QuickcastContext.V;
+            try
+            {
+                SpellbookKnobs.QuickcastCompact.Set(false);
+                SpellbookKnobs.QuickcastLocked.Set(true);
+                SpellbookKnobs.QuickcastReadyOnly.Set(true);
+                SpellbookKnobs.QuickcastContext.Set(SpellbookKnobs.ContextOff);
+
+                var qSnap = SnapWithCosts(MetaMagicDef.Extend);
+                var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
+                sorc.ClearLevels();
+                sorc.Known[2].Add(new KnownSpellItem(358, false, 2));
+                sorc.MinAbilityMet[2] = true; sorc.SpellsPerDayLeft[2] = 4;
+                sorc.MinAbilityMet[3] = true; sorc.SpellsPerDayLeft[3] = 3;
+                qSnap.Classes.Add(sorc);
+                qSnap.ReadySpells.Add(new ReadySpellEntry(358, 0, 9, 2, 0, 0, false, 4, shadowInfo));
+
+                var qc = new QuickcastWindow { Open = true, LookupSpell = DragLookup, ActiveMeta = MetaMagicDef.Extend };
+                int castCount = 0, subCount = 0;
+                long qcDropped = 0;
+                qc.OnCast = (_, _) => castCount++;
+                qc.OnSubSpellMenu = (_, _, _, _) => subCount++;
+                qc.OnDropQuickbar = (_, _, p) => { qcDropped = p; return true; };
+                qc.Layout(1280, 720, 1f);
+                var qBg = new VertexBatch(body.SolidU, body.SolidV);
+                var qFg = new VertexBatch(small.SolidU, small.SolidV);
+                qc.Draw(qSnap, new HashSet<uint>(), null, qBg, qFg, body, small, new List<SpellIconQuad>());
+
+                float rowX = qc.X + 40f;
+                float rowY = qc.Y + 6f + 19f + 4f + 4f + 18f + 2f + 12f;
+                qc.MouseButton(true, 1, rowX, rowY, 0);
+                bool inMove = qc.MouseMove(rowX + 12f, rowY + 12f);
+                bool outMove = qc.MouseMove(100f, 700f);
+                bool hasQcDrag = qc.DragIcon(out SpellIconQuad qcQuad);
+                qc.MouseButton(false, 1, 100f, 700f, 0);
+                RustHost.SpellUnpackId(qcDropped, out ushort qcSid, out _, out _, out byte qcMeta, out bool qcSp);
+                check.Expect(inMove && !outMove && hasQcDrag && qcQuad.ResRef == "is_shadconj" && qcQuad.Meta == MetaMagicDef.Extend
+                          && qcSid == 358 && qcMeta == MetaMagicDef.Extend && !qcSp && castCount == 0 && subCount == 0,
+                    $"Quickcast drag tracks icon+meta outside window and drops onto quickbar without casting (in={inMove}, out={outMove}, drag={hasQcDrag}, sid={qcSid}, meta={qcMeta}, cast={castCount}, sub={subCount})");
+
+                // Escape cancels an active Quickcast spell drag
+                qcDropped = 0;
+                qc.MouseButton(true, 1, rowX, rowY, 0);
+                qc.MouseMove(100f, 700f);
+                bool escTook = qc.Key(0x1B, 0); // not-an-offset: SDLK_ESCAPE
+                qc.MouseButton(false, 1, 100f, 700f, 0);
+                check.Expect(escTook && !qc.DragIcon(out _) && qcDropped == 0 && subCount == 0,
+                    "Escape cancels an active Quickcast spell drag cleanly");
+            }
+            finally
+            {
+                SpellbookKnobs.QuickcastCompact.Set(savedCompact2);
+                SpellbookKnobs.QuickcastLocked.Set(savedLocked2);
+                SpellbookKnobs.QuickcastReadyOnly.Set(savedReadyOnly2);
+                SpellbookKnobs.QuickcastContext.Set(savedCtx2);
+            }
+
+            // 23e. SpellbookWindow memorized sub-spell slot: click opens sub-spell cast menu, drag-drop to quickbar does not unmemorize
+            var wizSnap = SnapWithCosts(MetaMagicDef.Empower);
+            var wiz = new CasterClassView { MultiClassIdx = 0, ClassId = 10, ClassName = "Wizard", MemorizesSpells = true };
+            wiz.ClearLevels();
+            wiz.MinAbilityMet[6] = true;
+            wiz.Memorized[6].Add(new MemSlotItem(0, 358, MetaMagicDef.Empower, IsDomain: false, Readied: true));
+            wizSnap.Classes.Add(wiz);
+
+            var book = new SpellbookWindow { Open = true, LookupSpell = DragLookup };
+            book.Layout(1280, 720, 1f);
+            var bBg = new VertexBatch(body.SolidU, body.SolidV);
+            var bFg = new VertexBatch(small.SolidU, small.SolidV);
+            book.Draw(wizSnap, new HashSet<uint>(), null, bBg, bFg, body, small, new List<SpellIconQuad>());
+            float lvPillY = book.Y + 84f + 15f;
+            float lvCellW = (book.W - 16f - 4f * 9f) / 10f;
+            float lv6X = book.X + 8f + 6f * (lvCellW + 4f) + lvCellW * 0.5f;
+            book.MouseButton(true, 1, lv6X, lvPillY);
+            book.MouseButton(false, 1, lv6X, lvPillY);
+            bBg.Clear(); bFg.Clear();
+            book.Draw(wizSnap, new HashSet<uint>(), null, bBg, bFg, body, small, new List<SpellIconQuad>());
+
+            uint memClickSid = 0; byte memClickMeta = 0;
+            int memUnmem = 0;
+            int memPickSlot = -1; uint memPickParent = 0; byte memPickMeta = 0;
+            book.OnCast = (sid, _, _, m, _, _) => { memClickSid = sid; memClickMeta = m; };
+            book.OnUnmemorize = (_, _, _) => memUnmem++;
+            book.OnDropQuickbar = (_, _, p) => SpellbookService.RouteQuickbarDrop(
+                DragLookup, 2, p, (_, _) => { }, (s, info, _, _, m) => { memPickSlot = s; memPickParent = info.SpellId; memPickMeta = m; });
+
+            float memX = book.X + book.W * 0.75f;
+            float memY = book.Y + 26f + 4f + 24f + 4f + 22f + 4f + 30f + 4f + 22f + 6f + 22f + 14f;
+            book.MouseButton(true, 1, memX, memY);
+            book.MouseButton(false, 1, memX, memY);
+            check.Expect(memClickSid == 358 && memClickMeta == MetaMagicDef.Empower,
+                $"clicking memorized sub-spell slot in Spellbook opens sub-spell cast menu with Meta=Empower (sid={memClickSid}, meta={memClickMeta})");
+
+            book.MouseButton(true, 1, memX, memY);
+            book.MouseMove(640f, 700f);
+            bool hasBookDrag = book.DragIcon(out SpellIconQuad bookQuad);
+            book.MouseButton(false, 1, 640f, 700f);
+            check.Expect(hasBookDrag && bookQuad.Meta == MetaMagicDef.Empower && memPickSlot == 2 && memPickParent == 358
+                      && memPickMeta == MetaMagicDef.Empower && memUnmem == 0,
+                $"dragging memorized sub-spell parent to quickbar opens sub-spell picker without unmemorizing (slot={memPickSlot}, parent={memPickParent}, unmem={memUnmem})");
+        }
+
+        // 24. Data-driven completeness: negative ruleset costs, dynamic TLK/2DA labels, class-level tooltip,
+        //     >32 memorized slots & >256 loadout entries, pooled snapshots, and zero-alloc SpellbookWindow.Draw
+        {
+            // 24a. Signed negative ruleset.2da metamagic cost (-1) across EffectiveSpellLevel & SpellbookService builders
+            var negSnap = new SpellbookSnapshot { OwnedMetaMask = MetaMagicDef.Empower };
+            negSnap.MetaCosts[1] = -1; // custom module reduces slot level by 1
+            var sp3 = new SpellInfo { SpellId = 58, MasterSpellId = 58, Name = "Fireball", AllowedMeta = MetaMagicDef.Empower, Defined = true, InnateLevel = 3 };
+            var sp0 = new SpellInfo { SpellId = 416, MasterSpellId = 416, Name = "Ray of Frost", AllowedMeta = MetaMagicDef.Empower, Defined = true, InnateLevel = 0 };
+            SpellInfo? NegLookup(uint id) => id switch { 58 => sp3, 416 => sp0, _ => null };
+            var customCv = negSnap.AcquireClassView();
+            customCv.MultiClassIdx = 0; customCv.ClassId = 42; customCv.ClassName = "Arcanist"; customCv.MemorizesSpells = false;
+            customCv.Known[0].Add(new KnownSpellItem(416, false, 0));
+            customCv.Known[3].Add(new KnownSpellItem(58, false, 3));
+            customCv.MinAbilityMet[2] = true; customCv.SpellsPerDayLeft[2] = 7;
+
+            byte negEff3 = negSnap.EffectiveSpellLevel(3, MetaMagicDef.Empower, MetaMagicDef.Empower);
+            byte negEff0 = negSnap.EffectiveSpellLevel(0, MetaMagicDef.Empower, MetaMagicDef.Empower);
+            CascadeItem[] negLevels = SpellbookService.BuildAssignMetaLevelItems(negSnap, NegLookup, 0, 0, MetaMagicDef.Empower);
+            CascadeItem[] negSpells = SpellbookService.BuildAssignMetaSpellsForLevel(negSnap, NegLookup, 0, 0, MetaMagicDef.Empower, 2);
+            check.Expect(negEff3 == 2 && negEff0 == byte.MaxValue
+                      && MetaMagicDef.FormatCost(-1) == "-1" && MetaMagicDef.FormatCost(0) == "+0" && MetaMagicDef.FormatCost(2) == "+2"
+                      && negLevels.Length == 1 && negLevels[0].Tag is SpellbookService.RadialMetaLevelTag nml && nml.EffectiveLevel == 2 && negLevels[0].Count == "7"
+                      && negSpells.Length == 1 && negSpells[0].Tag is SpellbookService.RadialAssignTag nat && nat.SpellId == 58,
+                $"negative ruleset metamagic cost (-1) projects base lv 3->2, rejects lv 0->-1, and populates radial assign menus (eff3={negEff3}, eff0={negEff0}, levels={negLevels.Length}, spells={negSpells.Length})");
+
+            // 24b. Dynamic TLK / feat.2da / SpellSchools.2DA label tables + class-level tooltip
+            try
+            {
+                MetaMagicDef.SetMetaLabels(new[] { "Base", "Verstaerken", "Verlaengern", "Maximieren", "Schnell", "Lautlos", "Bewegungslos" });
+                MetaMagicDef.SetSchoolLabels(new[] { "Allgemein", "Bannmagie", "Beschwoerung" }, new[] { "U", "A", "C" });
+                var uniqueLetters = new HashSet<string>();
+                for (int i = 1; i < MetaMagicDef.Bits.Length; i++)
+                    uniqueLetters.Add(MetaMagicDef.ShortLetter(MetaMagicDef.Bits[i]));
+                var customSchoolSpell = new SpellInfo { SpellId = 500, Name = "Custom Ward", School = 1, InnateLevel = 4, Defined = true };
+                string tipClassLv = SpellbookWindow.FormatTooltip(customSchoolSpell, MetaMagicDef.Empower, classSpellLevel: 2);
+                check.Expect(MetaMagicDef.FullName(MetaMagicDef.Empower) == "Verstaerken"
+                          && MetaMagicDef.SchoolName(1) == "Bannmagie"
+                          && uniqueLetters.Count == 6
+                          && tipClassLv.Contains("Bannmagie", StringComparison.Ordinal)
+                          && tipClassLv.Contains("Lv 2", StringComparison.Ordinal)
+                          && !tipClassLv.Contains("Lv 4", StringComparison.Ordinal),
+                    $"dynamic metamagic/school labels and class-level tooltip override stock English defaults (letters={uniqueLetters.Count}, tip='{tipClassLv}')");
+            }
+            finally
+            {
+                MetaMagicDef.ResetLabels();
+            }
+
+            // 24c. High-slot custom modules (>32 slots per level, >256 loadout entries)
+            var bigCur = new CxMemSlot[64];
+            for (int i = 0; i < bigCur.Length; i++)
+                bigCur[i] = new CxMemSlot { SpellId = uint.MaxValue };
+            bigCur[50] = new CxMemSlot { SpellId = 58, Meta = 0, IsDomain = 0, Readied = 1 };
+            var bigDes = new CxDesiredSpell[]
+            {
+                new() { SpellId = 58, Meta = 0, IsDomain = 0 },
+                new() { SpellId = 107, Meta = 0, IsDomain = 0 },
+            };
+            var bigOps = new CxMemOp[128];
+            int bigNOps = RustHost.SpellPlanLevelDiff(bigCur, bigDes, bigOps);
+            var bigLoadIn = new CxLoadoutEntry[300];
+            for (int i = 0; i < bigLoadIn.Length; i++)
+                bigLoadIn[i] = new CxLoadoutEntry { Level = (byte)(i % 10), SpellId = (uint)(100 + i), Meta = 0, IsDomain = 0 };
+            var bigWire = new byte[bigLoadIn.Length * 20];
+            int bigWLen = RustHost.SpellEncodeLoadout(bigLoadIn, bigWire);
+            var bigLoadOut = new CxLoadoutEntry[bigLoadIn.Length];
+            int bigDLen = RustHost.SpellDecodeLoadout(bigWire.AsSpan(0, bigWLen), bigLoadOut);
+            check.Expect(bigNOps == 1 && bigOps[0].Kind == 1 && bigOps[0].SlotIdx == 0 && bigOps[0].SpellId == 107
+                      && bigDLen == 300 && bigLoadOut[299].SpellId == 399,
+                $"supports >32 slots/level diff (nOps={bigNOps}) and >256 loadout entries (decoded={bigDLen})");
+
+            // 24d. Pooled CasterClassView reuse & zero-alloc SpellbookWindow.Draw in steady state
+            var poolSnap = SnapWithCosts((byte)(MetaMagicDef.Empower | MetaMagicDef.Extend));
+            CasterClassView firstCv = poolSnap.AcquireClassView();
+            firstCv.MultiClassIdx = 0; firstCv.ClassId = 10; firstCv.ClassName = "Wizard"; firstCv.ClassLevel = 7; firstCv.MemorizesSpells = true;
+            firstCv.MinAbilityMet[0] = true;
+            firstCv.Known[0].Add(new KnownSpellItem(58, false, 0));
+            firstCv.Memorized[0].Add(new MemSlotItem(0, 58, 0, false, true));
+            poolSnap.Classes.Clear();
+            CasterClassView reusedCv = poolSnap.AcquireClassView();
+            bool sameInstance = ReferenceEquals(firstCv, reusedCv);
+            reusedCv.MultiClassIdx = 0; reusedCv.ClassId = 10; reusedCv.ClassName = "Wizard"; reusedCv.ClassLevel = 7; reusedCv.MemorizesSpells = true;
+            reusedCv.MinAbilityMet[0] = true;
+            reusedCv.Known[0].Add(new KnownSpellItem(58, false, 0));
+            reusedCv.Memorized[0].Add(new MemSlotItem(0, 58, 0, false, true));
+
+            var perfBook = new SpellbookWindow
+            {
+                Open = true,
+                LookupSpell = id => id == 58 ? sp3 : null,
+            };
+            perfBook.Layout(1280, 720, 1f);
+            var pBg = new VertexBatch(body.SolidU, body.SolidV);
+            var pFg = new VertexBatch(small.SolidU, small.SolidV);
+            var pIcons = new List<SpellIconQuad>(32);
+            var pExcl = new HashSet<uint>();
+            perfBook.Draw(poolSnap, pExcl, null, pBg, pFg, body, small, pIcons);
+            long sb0 = GC.GetAllocatedBytesForCurrentThread();
+            for (int i = 0; i < 64; i++)
+            {
+                pBg.Clear(); pFg.Clear(); pIcons.Clear();
+                perfBook.Draw(poolSnap, pExcl, null, pBg, pFg, body, small, pIcons);
+            }
+            long bookAlloc = GC.GetAllocatedBytesForCurrentThread() - sb0;
+            check.Expect(sameInstance && bookAlloc == 0,
+                $"SpellbookSnapshot pools CasterClassView (reused={sameInstance}) and SpellbookWindow.Draw allocates 0 bytes over 64 draws ({bookAlloc} bytes)");
+        }
+
+        log.Info(check.Ok ? "Spellbook.SelfCheck: passed" : "Spellbook.SelfCheck: FAILED");
+    }
+
+    private static SpellbookSnapshot SnapWithCosts(byte ownedMetaMask, string charKey = "")
+    {
+        var snap = new SpellbookSnapshot { OwnedMetaMask = ownedMetaMask, CharacterKey = charKey };
+        snap.MetaCosts[1] = 2;
+        snap.MetaCosts[2] = 1;
+        snap.MetaCosts[3] = 3;
+        snap.MetaCosts[4] = 4;
+        snap.MetaCosts[5] = 1;
+        snap.MetaCosts[6] = 1;
+        return snap;
     }
 }

@@ -33,7 +33,7 @@ public sealed unsafe partial class QuickbarService
         public int SlotFrom = -1;
         public float PressX, PressY;
         public bool SlotDrag, WasDown;
-        public (byte Type, uint First, uint Second, int Param) TipSig;
+        public (byte Type, uint First, uint Second, int Param, long Spell) TipSig;
         /// <summary>One stable key per engine button: <see cref="Tooltip"/> compares keys by reference.</summary>
         public readonly object[] TipKeys = NewKeys();
         public readonly QuickbarLayout Layout = new();
@@ -351,12 +351,25 @@ public sealed unsafe partial class QuickbarService
             if (skin != null) skin.Draw(KSlot, x0, y0, x1, y1);
             else { FillRgba(under, x0, y0, x1, y1, Theme.Rgba(Role.ListBg)); OutlineRgba(under, x0, y0, x1, y1, Theme.Rgba(Role.Frame)); }
             QuickSlot q = QuickbarNative.Read(panel, b);
+            float labelClipX = x1 - 1f * s;
             if (q.Type != 0)
             {
                 if (q.Outline != QuickbarNative.OutlineNone)
                 {
                     uint c = q.Outline == QuickbarNative.OutlineEquip ? EquipLine : ModeLine;
                     Outline(over, x0, y0, x1, y1, c); Outline(over, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, c);
+                }
+                string metaBadge = SpellMetaBadge(q);
+                if (metaBadge.Length > 0)
+                {
+                    float mw = UiText.Measure(text, metaBadge) + 3f * s;
+                    float mh = text.LineHeight + 1f * s;
+                    float mx0 = Math.Max(x0 + 1f, x1 - 1f - mw);
+                    float my1 = Math.Min(y1 - 1f, y0 + 1f + mh);
+                    float alpha = q.Disabled ? GhostAlpha : 1f;
+                    Fill(over, mx0, y0 + 1f, x1 - 1f, my1, PanelBg, 0.82f * alpha);
+                    UiText.Draw(over, text, metaBadge, mx0 + 1.5f * s, y0 + 1f * s + text.Ascent, Accent2, x1 - 1f, alpha);
+                    labelClipX = Math.Min(labelClipX, mx0 - 1f * s);
                 }
                 if (q.Count.Length > 0)
                 {
@@ -367,7 +380,7 @@ public sealed unsafe partial class QuickbarService
             if (QuickbarKnobs.Labels.V || _cx.Binding)
             {
                 string label = _cx.Keys.Label(b);
-                if (label.Length > 0) UiText.Draw(over, text, label, x0 + 2f * s, y0 + 1f * s + text.Ascent, _cx.Binding ? Hi : labelCol, x1 - 1f * s);
+                if (label.Length > 0 && labelClipX > x0 + 2f * s) UiText.Draw(over, text, label, x0 + 2f * s, y0 + 1f * s + text.Ascent, _cx.Binding ? Hi : labelCol, labelClipX);
             }
             if (b == hover) { FillRgba(over, x0, y0, x1, y1, Theme.Rgba(Role.Hi, HoverAlpha)); hx0 = x0; hy0 = y0; hx1 = x1; hy1 = y1; }
             if (_cx.Binding && b == hover) { Outline(over, x0, y0, x1, y1, Accent2); Outline(over, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, Accent2); }
@@ -403,7 +416,7 @@ public sealed unsafe partial class QuickbarService
             _cx.HoverX = x0; _cx.HoverY = y0; _cx.HoverW = x1 - x0; _cx.HoverH = y1 - y0;
             if (Cards.CardService.CoversItem(q.Item)) { _cx.Tip.Cut(); return; }
         }
-        (byte Type, uint First, uint Second, int Param) sig = TipSignature(q);
+        (byte Type, uint First, uint Second, int Param, long Spell) sig = TipSignature(q);
         if (hover != _cx.TipButton || sig != _cx.TipSig)
         {
             _cx.TipButton = hover; _cx.TipSig = sig;
@@ -496,8 +509,16 @@ public sealed unsafe partial class QuickbarService
     }
 
     /// <summary>Content signature of a quickbar slot for tooltip cache invalidation.</summary>
-    internal static (byte Type, uint First, uint Second, int Param) TipSignature(in QuickSlot q) =>
-        (q.Type, q.Item, q.Item2, q.Param);
+    internal static (byte Type, uint First, uint Second, int Param, long Spell) TipSignature(in QuickSlot q) =>
+        (q.Type, q.Item, q.Item2, q.Param, q.Spell);
+
+    /// <summary>Single-letter metamagic corner badge (E/X/M/Q/S/T) for a spell quickbar slot, or empty when none.</summary>
+    internal static string SpellMetaBadge(in QuickSlot q)
+    {
+        if (q.Type != QuickbarNative.TypeSpell || q.Spell == 0) return "";
+        RustHost.SpellUnpackId(q.Spell, out _, out _, out _, out byte meta, out _);
+        return Spellbook.MetaMagicDef.ShortLetter(meta);
+    }
 
     /// <summary>Vertical draw bands for a paired item slot: weapon+shield stays centred, while two horizontally rotated
     /// weapons split slightly so the upper blade does not obscure the lower one.</summary>

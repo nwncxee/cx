@@ -1274,6 +1274,7 @@ rva	_ZN11CNWCMessage33SendPlayerToServerSpellUnMemorizeEhhh	0x7c3960	# SendSpell
 rva	_ZN12CNWCCreature16PerformCastSpellEjj6Vectorhhhi	0x804d00	# PerformCastSpell
 rva	_ZN12CNWCCreature27PerformCastSpellLikeAbilityEjhj6Vector	0x804e20	# PerformCastSla
 rva	_ZN17CNWCCreatureStats21GetSpellMinAbilityMetEhh	0x7f7130	# StatsSpellMinAbilityMet
+rva	_ZN17CNWCCreatureStats21GetSpellGainWithBonusEhh	0x7f6b20	# StatsSpellGainWithBonus
 rva	_ZN21CGuiSpellActionTargetC2Ev	0x704290	# SpellActionTargetCtor
 rva	_ZN21CGuiSpellActionTarget20ActivateActionTargetEl7CResRefi	0x704500	# SpellActionTargetActivate
 rva	_ZN15CSpellInfoPanelC2Ej	0x9c3680	# SpellInfoPanelCtor
@@ -1300,6 +1301,8 @@ offset	CNWClass	canCastSpontaneously	0x520	0x520	# ClassCanCastSpontaneously
 offset	CNWDomain	stride	0x50	0x50	# DomainStride
 offset	CNWDomain	name	0x0	0x0	# DomainName
 offset	CNWDomain	spells	0x1c	0x1c	# DomainSpells
+offset	CNWFeat	name	0x0	0x0	# FeatName
+offset	CTwoDimArrays	spellSchools	0x290	0x290	# TwoDimSpellSchools
 offset	CNWSpell	name	0x10	0x10	# SpellName
 offset	CNWSpell	desc	0x14	0x14	# SpellDesc
 offset	CNWSpell	school	0x29	0x29	# SpellSchool
