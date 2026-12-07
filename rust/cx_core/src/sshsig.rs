@@ -326,7 +326,7 @@ fn decode_base64_range(input: &[u8], start: usize, end: usize, out: &mut [u8]) -
                 return None;
             }
             if pad2 {
-                if out.len() - w < 1 {
+                if (b1 & 0x0f) != 0 || out.len() - w < 1 {
                     return None;
                 }
                 out[w] = (a << 2) | (b1 >> 4);
@@ -337,7 +337,7 @@ fn decode_base64_range(input: &[u8], start: usize, end: usize, out: &mut [u8]) -
                     Some(v) => v,
                     None => return None,
                 };
-                if out.len() - w < 2 {
+                if (c & 0x03) != 0 || out.len() - w < 2 {
                     return None;
                 }
                 out[w] = (a << 2) | (b1 >> 4);
@@ -634,7 +634,7 @@ fn parse_sshsig_blob_len(
         Some(v) => v,
         None => return Err((SshSigErr::NotEd25519Key, 0)),
     };
-    if pk_e - pk_s != 32 {
+    if pk_e - pk_s != 32 || !pub_r.is_done() {
         return Err((SshSigErr::NotEd25519Key, 0));
     }
 
@@ -676,7 +676,7 @@ fn parse_sshsig_blob_len(
         Some(v) => v,
         None => return Err((SshSigErr::MalformedSig, 0)),
     };
-    if sig_e - sig_s != 64 || !r.is_done() {
+    if sig_e - sig_s != 64 || !sig_r.is_done() || !r.is_done() {
         return Err((SshSigErr::MalformedSig, 0));
     }
 
@@ -969,6 +969,17 @@ mod tests {
         assert_eq!(flen, 101);
         assert_eq!(&framed[..6], b"SSHSIG");
         assert_eq!(&framed[flen - 64..flen], &digest);
+    }
+
+    #[test]
+    fn base64_rejects_noncanonical_padding_bits() {
+        let mut out = [0u8; 8];
+        // "AA==" is canonical (0x00), "AB==" has non-zero low 4 bits in 'B' (1).
+        assert_eq!(decode_base64(b"AA==", &mut out), Some(1));
+        assert_eq!(decode_base64(b"AB==", &mut out), None);
+        // "AAA=" is canonical (0x00, 0x00), "AAB=" has non-zero low 2 bits in 'B' (1).
+        assert_eq!(decode_base64(b"AAA=", &mut out), Some(2));
+        assert_eq!(decode_base64(b"AAB=", &mut out), None);
     }
 }
 

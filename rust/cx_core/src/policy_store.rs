@@ -17,6 +17,12 @@ pub const MAX_PROPS: usize = 4096;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_STAMPS: usize = 8192;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_PROP_KEY_BYTES: usize = 512;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_PROP_VALUE_BYTES: usize = 64 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_PROP_STORE_BYTES: usize = 4 * 1024 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_REFUSALS: usize = 64;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_REFUSAL_BYTES: usize = 8192;
@@ -89,10 +95,12 @@ pub struct StampEntry {
 pub struct PropStore {
     pub props: Vec<PropEntry>,
     pub stamps: Vec<StampEntry>,
+    pub held_bytes: usize,
     pub epoch: i32,
     pub session: i32,
     pub max_props: usize,
     pub max_stamps: usize,
+    pub max_bytes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,11 +200,36 @@ verus! {
             0 <= i < j < stamps.len() ==> spec_bytes_lt(stamps[i].key_lower@, stamps[j].key_lower@)
     }
 
+    pub open spec fn spec_prop_entry_bytes(e: PropEntry) -> nat {
+        e.key_orig@.len() + e.value@.len()
+    }
+
+    pub open spec fn spec_prop_sum_bytes(s: Seq<PropEntry>) -> nat
+        decreases s.len(),
+    {
+        if s.len() == 0 {
+            0nat
+        } else {
+            spec_prop_sum_bytes(s.drop_last()) + spec_prop_entry_bytes(s.last())
+        }
+    }
+
+    pub open spec fn prop_entry_bounded(e: PropEntry) -> bool {
+        e.key_lower@.len() == e.key_orig@.len()
+            && e.key_orig@.len() <= MAX_PROP_KEY_BYTES
+            && e.value@.len() <= MAX_PROP_VALUE_BYTES
+    }
+
     pub open spec fn prop_store_wf(s: &PropStore) -> bool {
         s.max_props <= s.max_stamps
             && s.max_stamps <= (usize::MAX / 2)
+            && s.max_bytes <= (usize::MAX / 2)
             && s.props@.len() <= s.max_props
             && s.stamps@.len() <= s.max_stamps
+            && (s.held_bytes as nat) <= (s.max_bytes as nat)
+            && (s.held_bytes as nat) == spec_prop_sum_bytes(s.props@)
+            && (forall|i: int| 0 <= i < s.props@.len() ==> prop_entry_bounded(s.props@[i]))
+            && (forall|i: int| 0 <= i < s.stamps@.len() ==> s.stamps@[i].key_lower@.len() <= MAX_PROP_KEY_BYTES)
             && props_sorted(s.props@)
             && stamps_sorted(s.stamps@)
             && s.epoch >= 0
@@ -275,6 +308,102 @@ verus! {
             spec_entry_bytes(s[idx]) <= spec_sum_bytes(s),
     {
         lemma_sum_bytes_remove(s, idx);
+    }
+
+    proof fn lemma_prop_sum_bytes_push(s: Seq<PropEntry>, e: PropEntry)
+        ensures
+            spec_prop_sum_bytes(s.push(e)) == spec_prop_sum_bytes(s) + spec_prop_entry_bytes(e),
+    {
+        let p = s.push(e);
+        assert(p.drop_last() =~= s);
+        assert(p.last() == e);
+    }
+
+    proof fn lemma_prop_sum_bytes_remove(s: Seq<PropEntry>, idx: int)
+        requires
+            0 <= idx < s.len(),
+        ensures
+            spec_prop_sum_bytes(s.remove(idx)) + spec_prop_entry_bytes(s[idx]) == spec_prop_sum_bytes(s),
+            spec_prop_sum_bytes(s.remove(idx)) <= spec_prop_sum_bytes(s),
+        decreases s.len(),
+    {
+        let rem = s.remove(idx);
+        if idx == s.len() - 1 {
+            assert(rem =~= s.drop_last());
+        } else {
+            let d = s.drop_last();
+            assert(rem.len() == s.len() - 1);
+            assert(rem.last() == s.last());
+            assert(rem.drop_last() =~= d.remove(idx));
+            lemma_prop_sum_bytes_remove(d, idx);
+        }
+    }
+
+    proof fn lemma_prop_sum_bytes_insert(s: Seq<PropEntry>, idx: int, e: PropEntry)
+        requires
+            0 <= idx <= s.len(),
+        ensures
+            spec_prop_sum_bytes(s.insert(idx, e)) == spec_prop_sum_bytes(s) + spec_prop_entry_bytes(e),
+        decreases s.len(),
+    {
+        let ins = s.insert(idx, e);
+        if idx == s.len() {
+            assert(ins =~= s.push(e));
+            lemma_prop_sum_bytes_push(s, e);
+        } else {
+            let d = s.drop_last();
+            assert(ins.len() == s.len() + 1);
+            assert(ins.last() == s.last());
+            assert(ins.drop_last() =~= d.insert(idx, e));
+            lemma_prop_sum_bytes_insert(d, idx, e);
+        }
+    }
+
+    proof fn lemma_prop_sum_bytes_update(s: Seq<PropEntry>, idx: int, e: PropEntry)
+        requires
+            0 <= idx < s.len(),
+        ensures
+            spec_prop_sum_bytes(s.update(idx, e)) + spec_prop_entry_bytes(s[idx])
+                == spec_prop_sum_bytes(s) + spec_prop_entry_bytes(e),
+        decreases s.len(),
+    {
+        let upd = s.update(idx, e);
+        if idx == s.len() - 1 {
+            assert(upd.drop_last() =~= s.drop_last());
+            assert(upd.last() == e);
+        } else {
+            let d = s.drop_last();
+            assert(upd.last() == s.last());
+            assert(upd.drop_last() =~= d.update(idx, e));
+            lemma_prop_sum_bytes_update(d, idx, e);
+        }
+    }
+
+    proof fn lemma_prop_sum_bytes_subrange_step(s: Seq<PropEntry>, i: int)
+        requires
+            0 <= i < s.len(),
+        ensures
+            spec_prop_sum_bytes(s.subrange(0, i + 1))
+                == spec_prop_sum_bytes(s.subrange(0, i)) + spec_prop_entry_bytes(s[i]),
+    {
+        let next = s.subrange(0, i + 1);
+        assert(next.drop_last() =~= s.subrange(0, i));
+        assert(next.last() == s[i]);
+    }
+
+    proof fn lemma_prop_sum_bytes_subrange_le(s: Seq<PropEntry>, i: int)
+        requires
+            0 <= i <= s.len(),
+        ensures
+            spec_prop_sum_bytes(s.subrange(0, i)) <= spec_prop_sum_bytes(s),
+        decreases s.len() - i,
+    {
+        if i == s.len() {
+            assert(s.subrange(0, i) =~= s);
+        } else {
+            lemma_prop_sum_bytes_subrange_step(s, i);
+            lemma_prop_sum_bytes_subrange_le(s, i + 1);
+        }
     }
 }
 
@@ -1033,20 +1162,36 @@ fn find_stamp_slot(stamps: &[StampEntry], key_lower: &[u8]) -> Result<usize, usi
     requires
         max_props <= max_stamps,
         max_stamps <= (usize::MAX / 2),
+        max_bytes <= (usize::MAX / 2),
+    ensures
+        prop_store_wf(&r),
+        r.props@.len() == 0,
+        r.stamps@.len() == 0,
+))]
+pub fn prop_store_with_byte_limit(max_props: usize, max_stamps: usize, max_bytes: usize) -> PropStore {
+    PropStore {
+        props: Vec::new(),
+        stamps: Vec::new(),
+        held_bytes: 0,
+        epoch: 0,
+        session: 0,
+        max_props,
+        max_stamps,
+        max_bytes,
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        max_props <= max_stamps,
+        max_stamps <= (usize::MAX / 2),
     ensures
         prop_store_wf(&r),
         r.props@.len() == 0,
         r.stamps@.len() == 0,
 ))]
 pub fn prop_store_with_limits(max_props: usize, max_stamps: usize) -> PropStore {
-    PropStore {
-        props: Vec::new(),
-        stamps: Vec::new(),
-        epoch: 0,
-        session: 0,
-        max_props,
-        max_stamps,
-    }
+    prop_store_with_byte_limit(max_props, max_stamps, MAX_PROP_STORE_BYTES)
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -1058,6 +1203,11 @@ pub fn prop_store_new() -> PropStore {
 }
 
 impl PropStore {
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn with_byte_limit(max_props: usize, max_stamps: usize, max_bytes: usize) -> Self {
+        prop_store_with_byte_limit(max_props, max_stamps, max_bytes)
+    }
+
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn with_limits(max_props: usize, max_stamps: usize) -> Self {
         prop_store_with_limits(max_props, max_stamps)
@@ -1097,13 +1247,7 @@ impl PropStore {
     /// Garbage-collect stamps whose keys are no longer held in `props` using sorted merge.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
         requires
-            props_sorted(old(self).props@),
-            stamps_sorted(old(self).stamps@),
-            old(self).props@.len() <= old(self).max_props,
-            old(self).max_props <= old(self).max_stamps,
-            old(self).max_stamps <= (usize::MAX / 2),
-            old(self).epoch >= 0,
-            old(self).session >= 0,
+            prop_store_wf(old(self)),
         ensures
             prop_store_wf(final(self)),
             final(self).stamps@.len() <= final(self).props@.len(),
@@ -1123,6 +1267,8 @@ impl PropStore {
                     stamps_sorted(self.stamps@),
                     props_sorted(self.props@),
                     stamps_sorted(kept@),
+                    forall|k: int| 0 <= k < self.stamps@.len() ==> self.stamps@[k].key_lower@.len() <= MAX_PROP_KEY_BYTES,
+                    forall|k: int| 0 <= k < kept@.len() ==> kept@[k].key_lower@.len() <= MAX_PROP_KEY_BYTES,
                     forall|k: int| 0 <= k < kept@.len() ==>
                         spec_bytes_lt(kept@[k].key_lower@, self.stamps@[si as int].key_lower@)
                             || (si == self.stamps.len()),
@@ -1176,7 +1322,7 @@ impl PropStore {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
         requires
             prop_store_wf(old(self)),
-            props_sorted(old(self).props@),
+            key_lower@.len() <= MAX_PROP_KEY_BYTES,
         ensures
             prop_store_wf(final(self)),
             final(self).props@ =~= old(self).props@,
@@ -1215,7 +1361,8 @@ impl PropStore {
         }
     }
 
-    /// Set or release (`value.is_empty()`) a property key. Returns `false` if at `max_props` for a new key.
+    /// Set or release (`value.is_empty()`) a property key. Returns `false` if key/value exceeds per-entry
+    /// byte ceilings, total stored bytes would exceed `max_bytes`, or `max_props` is full for a new key.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             prop_store_wf(old(self)),
@@ -1224,14 +1371,20 @@ impl PropStore {
             !r ==> final(self).props@ =~= old(self).props@,
     ))]
     pub fn set(&mut self, key: &[u8], value: &[u8]) -> bool {
+        if key.len() > MAX_PROP_KEY_BYTES || value.len() > MAX_PROP_VALUE_BYTES {
+            return false;
+        }
         let key_lower = ascii_to_lower(key);
         let slot = find_prop_slot(&self.props, &key_lower);
         if value.is_empty() {
             if let Ok(idx) = slot {
                 #[cfg(verus_keep_ghost)]
                 proof! {
+                    lemma_prop_sum_bytes_remove(self.props@, idx as int);
                     lemma_remove_keeps_props_sorted(self.props@, self.props@.remove(idx as int), idx as int);
                 }
+                let old_bytes = self.props[idx].key_orig.len() + self.props[idx].value.len();
+                self.held_bytes -= old_bytes;
                 self.props.remove(idx);
             }
             let e = self.bump_epoch();
@@ -1240,16 +1393,36 @@ impl PropStore {
         }
         match slot {
             Ok(idx) => {
+                let old_bytes = self.props[idx].key_orig.len() + self.props[idx].value.len();
+                let new_bytes = self.props[idx].key_orig.len() + value.len();
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    lemma_prop_sum_bytes_remove(self.props@, idx as int);
+                }
+                let base_bytes = self.held_bytes - old_bytes;
+                if new_bytes > self.max_bytes - base_bytes {
+                    return false;
+                }
                 let kl = clone_bytes(&self.props[idx].key_lower);
                 let ko = clone_bytes(&self.props[idx].key_orig);
-                self.props[idx] = PropEntry {
+                let entry = PropEntry {
                     key_lower: kl,
                     key_orig: ko,
                     value: clone_bytes(value),
                 };
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    lemma_prop_sum_bytes_update(self.props@, idx as int, entry);
+                }
+                self.held_bytes = base_bytes + new_bytes;
+                self.props[idx] = entry;
             }
             Err(ins) => {
                 if self.props.len() >= self.max_props {
+                    return false;
+                }
+                let new_bytes = key.len() + value.len();
+                if new_bytes > self.max_bytes - self.held_bytes {
                     return false;
                 }
                 let entry = PropEntry {
@@ -1259,8 +1432,10 @@ impl PropStore {
                 };
                 #[cfg(verus_keep_ghost)]
                 proof! {
+                    lemma_prop_sum_bytes_insert(self.props@, ins as int, entry);
                     lemma_insert_keeps_props_sorted(self.props@, self.props@.insert(ins as int, entry), ins as int, entry);
                 }
+                self.held_bytes += new_bytes;
                 self.props.insert(ins, entry);
             }
         }
@@ -1282,6 +1457,7 @@ impl PropStore {
         let stamp_epoch = if self.epoch < i32::MAX { self.epoch + 1 } else { 1 };
         let mut dropped: Vec<Vec<u8>> = Vec::new();
         let mut kept: Vec<PropEntry> = Vec::with_capacity(self.props.len());
+        let mut kept_bytes: usize = 0;
         let mut i: usize = 0;
         while i < self.props.len() {
             #[cfg(verus_keep_ghost)]
@@ -1291,15 +1467,22 @@ impl PropStore {
                     kept@.len() <= i,
                     props_sorted(self.props@),
                     props_sorted(kept@),
+                    prop_store_wf(self),
+                    (kept_bytes as nat) == spec_prop_sum_bytes(kept@),
+                    (kept_bytes as nat) <= spec_prop_sum_bytes(self.props@.subrange(0, i as int)),
+                    forall|k: int| 0 <= k < kept@.len() ==> prop_entry_bounded(kept@[k]),
+                    forall|k: int| 0 <= k < dropped@.len() ==> dropped@[k]@.len() <= MAX_PROP_KEY_BYTES,
                     forall|k: int| 0 <= k < kept@.len() ==>
                         spec_bytes_lt(kept@[k].key_lower@, self.props@[i as int].key_lower@)
                             || i == self.props.len(),
-                    p_lower@.len() == 0 ==> kept@.len() == 0,
+                    p_lower@.len() == 0 ==> kept@.len() == 0 && kept_bytes == 0,
                 ]);
                 verus_builtin::decreases(self.props.len() - i);
             });
             #[cfg(verus_keep_ghost)]
             proof! {
+                lemma_prop_sum_bytes_subrange_step(self.props@, i as int);
+                lemma_prop_sum_bytes_subrange_le(self.props@, (i + 1) as int);
                 if i + 1 < self.props.len() {
                     assert forall|k: int| 0 <= k < kept@.len()
                         implies spec_bytes_lt(kept@[k].key_lower@, self.props@[(i + 1) as int].key_lower@) by {
@@ -1314,16 +1497,27 @@ impl PropStore {
             if ascii_starts_with_ignore_case(&self.props[i].key_lower, &p_lower) {
                 dropped.push(clone_bytes(&self.props[i].key_lower));
             } else {
+                let entry_bytes = self.props[i].key_orig.len() + self.props[i].value.len();
                 let entry = PropEntry {
                     key_lower: clone_bytes(&self.props[i].key_lower),
                     key_orig: clone_bytes(&self.props[i].key_orig),
                     value: clone_bytes(&self.props[i].value),
                 };
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    lemma_prop_sum_bytes_push(kept@, entry);
+                }
+                kept_bytes += entry_bytes;
                 kept.push(entry);
             }
             i += 1;
         }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(self.props@.subrange(0, self.props@.len() as int) =~= self.props@);
+        }
         self.props = kept;
+        self.held_bytes = kept_bytes;
         let mut di: usize = 0;
         while di < dropped.len() {
             #[cfg(verus_keep_ghost)]
@@ -1331,6 +1525,7 @@ impl PropStore {
                 verus_builtin::invariant([
                     di <= dropped.len(),
                     prop_store_wf(self),
+                    forall|k: int| 0 <= k < dropped@.len() ==> dropped@[k]@.len() <= MAX_PROP_KEY_BYTES,
                     prefix@.len() == 0 ==> self.props@.len() == 0,
                 ]);
                 verus_builtin::decreases(dropped.len() - di);
@@ -1802,5 +1997,31 @@ mod tests {
         assert_eq!(m.find(b"A.B.c"), Some(2));
         assert_eq!(m.find(b"a.z"), Some(1));
         assert_eq!(m.find(b"exact"), None);
+    }
+
+    #[test]
+    fn prop_store_enforces_byte_ceilings() {
+        let mut s = PropStore::with_byte_limit(16, 32, 64);
+        let long_key = vec![b'k'; MAX_PROP_KEY_BYTES + 1];
+        assert!(!s.set(&long_key, b"v"));
+        let long_val = vec![b'v'; MAX_PROP_VALUE_BYTES + 1];
+        assert!(!s.set(b"a", &long_val));
+
+        // 4 + 28 = 32 bytes fits; second 32 bytes fits (64 total); third fails.
+        let v28 = vec![b'a'; 28];
+        assert!(s.set(b"key1", &v28));
+        assert_eq!(s.held_bytes, 32);
+        assert!(s.set(b"key2", &v28));
+        assert_eq!(s.held_bytes, 64);
+        assert!(!s.set(b"key3", b"x"));
+        // Updating key1 to a smaller value frees space for key3.
+        assert!(s.set(b"key1", b"ok"));
+        assert_eq!(s.held_bytes, 38);
+        assert!(s.set(b"key3", b"123456"));
+        assert_eq!(s.held_bytes, 48);
+        // Release prefix reclaims bytes accurately.
+        s.release_prefix(b"key");
+        assert_eq!(s.held_bytes, 0);
+        assert_eq!(s.props.len(), 0);
     }
 }

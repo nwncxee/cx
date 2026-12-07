@@ -177,8 +177,7 @@ public static class HotkeyStore
         if (!ConfigFile.Ready) return;
         try
         {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
-            File.WriteAllText(Path, RustHost.HotkeyFormatCfg());
+            PrivateFile.WriteAllTextAtomic(Path, RustHost.HotkeyFormatCfg());
         }
         catch (Exception e) { log.Info($"HotkeyStore: save failed: {e.Message}"); }
     }

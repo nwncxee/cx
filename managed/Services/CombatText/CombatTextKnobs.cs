@@ -21,19 +21,19 @@ internal static class CombatTextKnobs
             masterHelp: "Damage numbers and combat banners drawn by CX: stacked per target, outlined, animated. Needs CX nameplates, "
                       + "which anchor them. Off, the stock floating text draws.",
             order: 222, title: "Combat text");
-        Enabled = G.Master!;
+        Enabled = G.Master!.AllowServer();
         Max = G.Slider("max", "Numbers per target", 1, 16, 1, 6,
-                       help: "Damage numbers shown on one creature at once; older ones are dropped.");
-        Life = G.Slider("life", "Number lifetime", 200, 6000, 100, 1200, "ms", help: "How long a damage number stays.");
+                       help: "Damage numbers shown on one creature at once; older ones are dropped.").AllowServer();
+        Life = G.Slider("life", "Number lifetime", 200, 6000, 100, 1200, "ms", help: "How long a damage number stays.").AllowServer();
         BannerLife = G.Slider("bannerlife", "Banner lifetime", 200, 6000, 100, 1500, "ms", Tier.Advanced,
-                              help: "How long a banner (*Sneak Attack!*) stays.");
+                              help: "How long a banner (*Sneak Attack!*) stays.").AllowServer();
         BannerSize = G.Slider("bannersize", "Banner size", 1f, 4f, 0.1f, 1.3f, "×", Tier.Advanced,
-                              help: "Banner text relative to a damage number.", changed: CombatTextService.RequestPeakFace);
+                              help: "Banner text relative to a damage number.", changed: CombatTextService.RequestPeakFace).AllowServer();
         Rise = G.Slider("rise", "Rise distance", 0, 400, 4, 52, "px", Tier.ChatOnly,
-                        help: "How far a number floats up over its life.");
-        Stack = G.Slider("stack", "Stack spacing", 0, 120, 2, 20, "px", Tier.ChatOnly);
+                        help: "How far a number floats up over its life.").AllowServer();
+        Stack = G.Slider("stack", "Stack spacing", 0, 120, 2, 20, "px", Tier.ChatOnly).AllowServer();
         Lift = G.Slider("lift", "Banner lift", 0, 300, 2, 34, "px", Tier.ChatOnly,
-                        help: "Banners start this far above the damage column.");
+                        help: "Banners start this far above the damage column.").AllowServer();
         G.Section("Text");
         Text = new TextStyle(G, "damage numbers and banners", outline: 1, changed: CombatTextService.RequestPeakFace,
                              tier: Tier.Advanced);

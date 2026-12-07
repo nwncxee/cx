@@ -22,6 +22,35 @@ internal static class ShaderSource
     /// into a log line instead of a hang.</summary>
     private const int MaxDepth = 8;
 
+    /// <summary>Generous upper bound on total expanded shader length (4 MiB of chars): accommodates large
+    /// authored shaders while blocking exponential <c>#include</c> / library-override OOM bombs.</summary>
+    internal const int MaxExpandedChars = 4 * 1024 * 1024;
+
+    /// <summary>Generous upper bound on cumulative <c>#include</c> and library-override expansions per stage.</summary>
+    internal const int MaxExpansions = 256;
+
+    private struct ExpansionBudget
+    {
+        public int Expansions;
+        public int Chars;
+        public bool Exceeded;
+
+        public bool TakeExpansion()
+        {
+            if (Exceeded) return false;
+            if (++Expansions > MaxExpansions) { Exceeded = true; return false; }
+            return true;
+        }
+
+        public bool TakeChars(int count)
+        {
+            if (Exceeded) return false;
+            if (count < 0 || Chars > MaxExpandedChars - count) { Exceeded = true; return false; }
+            Chars += count;
+            return true;
+        }
+    }
+
     private sealed class SourceCache
     {
         public readonly ConcurrentDictionary<string, string> Expanded = new(StringComparer.Ordinal);
@@ -43,9 +72,45 @@ internal static class ShaderSource
 
     /// <summary>A content override's text with its includes spliced as an embedded stage's are: what
     /// <see cref="ShaderResource.Override"/> hands back, and what a golden standing one in hands over.</summary>
-    internal static string Expand(string src, string name) => Expand(src, name, 0);
+    internal static string Expand(string src, string name)
+    {
+        TryExpand(src, name, out string? expanded);
+        return expanded ?? "";
+    }
+
+    /// <summary>Expand a content override's <c>#include</c>s under <see cref="MaxExpandedChars"/> /
+    /// <see cref="MaxExpansions"/>. Returns false when untrusted input exceeds the budget.</summary>
+    internal static bool TryExpand(string src, string name, out string? expanded)
+    {
+        var budget = new ExpansionBudget();
+        string result = Expand(StripUntrustedMarks(src), name, 0, ref budget);
+        if (budget.Exceeded)
+        {
+            KnobGroup.Log?.Always($"ShaderSource: refused '{name}' -- exceeded expansion budget ({MaxExpansions} includes / {MaxExpandedChars} chars)");
+            expanded = null;
+            return false;
+        }
+        expanded = result;
+        return true;
+    }
+
+    /// <summary>Neutralize raw <see cref="LibMark"/> / <see cref="EndMark"/> directives from untrusted content
+    /// overrides so an override cannot forge library brackets; real <c>#include</c>s still emit brackets.</summary>
+    private static string StripUntrustedMarks(string src)
+    {
+        if (!src.Contains(LibMark, StringComparison.Ordinal) && !src.Contains(EndMark, StringComparison.Ordinal))
+            return src;
+        return src.Replace(LibMark, "// cx-lib ", StringComparison.Ordinal)
+                  .Replace(EndMark, "// cx-end ", StringComparison.Ordinal);
+    }
 
     private static string Get(string name, int depth)
+    {
+        var budget = new ExpansionBudget();
+        return Get(name, depth, ref budget);
+    }
+
+    private static string Get(string name, int depth, ref ExpansionBudget budget)
     {
         string? src = Read(name);
         if (src == null)
@@ -53,34 +118,47 @@ internal static class ShaderSource
             KnobGroup.Log?.Info($"ShaderSource: no embedded {name} -- whatever names it will not build");
             return "";
         }
-        return Expand(src, name, depth);
+        return Expand(src, name, depth, ref budget);
     }
 
-    private static string Expand(string src, string name, int depth)
+    private static string Expand(string src, string name, int depth, ref ExpansionBudget budget)
     {
+        if (budget.Exceeded) return "";
         if (depth >= MaxDepth)
         {
             KnobGroup.Log?.Info($"ShaderSource: {name} is {MaxDepth} includes deep -- a cycle? its own includes stand unexpanded");
-            return src;
+            budget.TakeChars(src.Length);
+            return budget.Exceeded ? "" : src;
         }
-        if (!src.Contains("#include \"")) return src;
+        if (!src.Contains("#include \""))
+        {
+            budget.TakeChars(src.Length);
+            return budget.Exceeded ? "" : src;
+        }
         string[] lines = src.Split('\n');
-        StringBuilder sb = new(src.Length * 2);
+        int initCap = Math.Min(Math.Max(src.Length, 256), MaxExpandedChars);
+        StringBuilder sb = new(initCap);
         for (int i = 0; i < lines.Length; i++)
         {
             string inc = Included(lines[i]);
             if (inc.Length > 0)
             {
-                string body = Get(inc, depth + 1);
+                if (!budget.TakeExpansion()) return "";
+                string body = Get(inc, depth + 1, ref budget);
+                if (budget.Exceeded) return "";
                 if (body.Length > 0)
                 {
                     string r = inc[..^5];
+                    int added = LibMark.Length + r.Length + 1 + body.Length + (body.EndsWith('\n') ? 0 : 1) + EndMark.Length + r.Length + 1;
+                    if (sb.Length > MaxExpandedChars - added) { budget.Exceeded = true; return ""; }
                     sb.Append(LibMark).Append(r).Append('\n').Append(body);
                     if (!body.EndsWith('\n')) sb.Append('\n');
                     sb.Append(EndMark).Append(r).Append('\n');
                     continue;
                 }
             }
+            int lineAdd = lines[i].Length + (i < lines.Length - 1 ? 1 : 0);
+            if (!budget.TakeChars(lineAdd) || sb.Length > MaxExpandedChars - lineAdd) { budget.Exceeded = true; return ""; }
             sb.Append(lines[i]);
             if (i < lines.Length - 1) sb.Append('\n');
         }
@@ -100,7 +178,19 @@ internal static class ShaderSource
     /// <summary><see cref="Content(string, ExtenderLog?)"/> with the resource chain stood in by <paramref name="lookup"/>.</summary>
     internal static string Content(string src, Func<string, string?> lookup, int depth = 0)
     {
-        if (depth >= MaxDepth) return src;
+        var budget = new ExpansionBudget();
+        string result = ContentCore(src, lookup, depth, ref budget);
+        if (budget.Exceeded)
+        {
+            KnobGroup.Log?.Always($"ShaderSource: content library override exceeded expansion budget ({MaxExpansions} expansions / {MaxExpandedChars} chars) -- keeping embedded stage");
+            return src;
+        }
+        return result;
+    }
+
+    private static string ContentCore(string src, Func<string, string?> lookup, int depth, ref ExpansionBudget budget)
+    {
+        if (depth >= MaxDepth || budget.Exceeded) return src;
         StringBuilder? sb = null;
         int copied = 0, pos = 0, at;
         while ((at = src.IndexOf(LibMark, pos, StringComparison.Ordinal)) >= 0)
@@ -114,17 +204,34 @@ internal static class ShaderSource
             int after = close + end.Length;
             string inner = src[(eol + 1)..close];
             string? over = lookup(r);
-            string body = Content(over != null ? Expand(over.Replace("\r\n", "\n"), r + ".shd", depth + 1) : inner,
-                                  lookup, depth + 1);
+            string candidate;
+            if (over != null)
+            {
+                if (!budget.TakeExpansion()) return src;
+                candidate = Expand(StripUntrustedMarks(over.Replace("\r\n", "\n")), r + ".shd", depth + 1, ref budget);
+                if (budget.Exceeded) return src;
+            }
+            else
+            {
+                candidate = inner;
+            }
+            string body = ContentCore(candidate, lookup, depth + 1, ref budget);
+            if (budget.Exceeded) return src;
             pos = after;
             if (over == null && ReferenceEquals(body, inner)) continue;
-            sb ??= new StringBuilder(src.Length + 1024);
-            sb.Append(src, copied, eol + 1 - copied).Append(body);
+            int prefixLen = eol + 1 - copied;
+            int addLen = prefixLen + body.Length + (body.EndsWith('\n') ? 0 : 1) + end.Length;
+            if ((sb?.Length ?? 0) > MaxExpandedChars - addLen) { budget.Exceeded = true; return src; }
+            sb ??= new StringBuilder(Math.Min(src.Length + 1024, MaxExpandedChars));
+            sb.Append(src, copied, prefixLen).Append(body);
             if (!body.EndsWith('\n')) sb.Append('\n');
             sb.Append(end);
             copied = after;
         }
-        return sb == null ? src : sb.Append(src, copied, src.Length - copied).ToString();
+        if (sb == null) return src;
+        int tail = src.Length - copied;
+        if (sb.Length > MaxExpandedChars - tail) { budget.Exceeded = true; return src; }
+        return sb.Append(src, copied, tail).ToString();
     }
 
     /// <summary>The resource an <c>#include</c> line names, or "" for any other line. The whole line has to
@@ -203,6 +310,17 @@ internal static class ShaderSource
             || !swapped.StartsWith(lit[..lit.IndexOf(LibMark + "cx_fogmix\n", StringComparison.Ordinal)], StringComparison.Ordinal)
             || !swapped.EndsWith(lit[(lit.IndexOf(EndMark + "cx_fogmix\n", StringComparison.Ordinal))..], StringComparison.Ordinal))
             bad.Add("the library swap (Content)");
+        // exponential include/library bomb hits the expansion budget and falls back cleanly
+        string bomb = string.Concat(System.Linq.Enumerable.Repeat("#include \"cx_fogmix.glsl\"\n", 8));
+        string bombRes = Content(lit, r => r == "cx_fogmix" ? bomb : null, 0);
+        if (!ReferenceEquals(bombRes, lit))
+            bad.Add("exponential library bomb did not fall back to embedded source");
+        // synthetic //@cx-lib markers inside an override cannot hijack another library lookup
+        bool hijacked = false;
+        string forged = LibMark + "cx_forged\n" + EndMark + "cx_forged\n";
+        _ = Content(lit, r => { if (r == "cx_forged") hijacked = true; return r == "cx_fogmix" ? forged : null; }, 0);
+        if (hijacked)
+            bad.Add("forged //@cx-lib marker inside an override triggered a lookup");
         bool ok = n > 0 && bad.Count == 0;
         log.Info(ok ? $"ShaderSource.SelfCheck: passed ({n} embedded .glsl, every include resolved)"
                     : $"ShaderSource.SelfCheck: FAILED -- {(n == 0 ? "no .glsl embedded at all" : "unresolved: " + string.Join(", ", bad))}");

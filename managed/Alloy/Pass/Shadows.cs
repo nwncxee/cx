@@ -30,7 +30,7 @@ internal static class Shadows
         Dist = G.Slider("dist", "Sun shadow distance", 20f, 400f, 10f, 120f, "m", Tier.Advanced,
                         help: "How far from you the sun casts shadows. Cost does not depend on area size.",
                         changed: CasterPass.ShadowInvalidate)
-                .Ladder(Quality.Shadows, 60f, 90f, 120f, 200f);
+                .Ladder(Quality.Shadows, 60f, 90f, 120f, 200f).AllowServer();
         Size = G.Dropdown("size", "Sun shadow resolution", new[] { 512, 1024, 2048, 4096 }, 2048, tier: Tier.Advanced,
                           effect: Effect.Restart, help: "Per-cascade map size. Larger is sharper and slower.")
                 .Ladder(Quality.Shadows, 512, 1024, 2048, 4096);
@@ -47,7 +47,7 @@ internal static class Shadows
                                 + "blocker search off and every sun shadow takes the fixed, cheapest edge.")
                    // The sun lights every outdoor fragment, so this is the costliest shadow dial there is:
                    // off below the top two rungs, where the fixed cross is what the card can afford.
-                   .Ladder(Quality.Shadows, 0f, 0f, 0.53f, 0.53f);
+                   .Ladder(Quality.Shadows, 0f, 0f, 0.53f, 0.53f).AllowServer();
         G.Section("Point lights");
         Cubes = G.Slider("cubes", "Shadow-casting lights", 0, CasterPass.MaxCubes, 4, 32, tier: Tier.Advanced,
                          effect: Effect.Restart,
@@ -61,33 +61,33 @@ internal static class Shadows
         CubeDist = G.Slider("cubedist", "Point-light shadow distance", 0f, 200f, 5f, 30f, "m", Tier.Advanced,
                             help: "A light farther than this from you casts no shadow, and no fragment farther than this from the camera "
                                 + "reads one; shadows fade out over the last quarter. 0 = every light in the budget, at any distance.")
-                    .Ladder(Quality.Shadows, 15f, 20f, 30f, 50f);
+                    .Ladder(Quality.Shadows, 15f, 20f, 30f, 50f).AllowServer();
         Soft = G.Slider("soft", "Shadow softness", 0f, 16f, 0.25f, 4f, tier: Tier.Advanced,
                         help: "Widest blur of point-light and sun shadows, in shadow-map texels; the blur narrows toward the "
                             + "caster's contact. 0 is hard-edged and cheapest.")
-                .Ladder(Quality.Shadows, 0f, 2f, 4f, 6f);
+                .Ladder(Quality.Shadows, 0f, 2f, 4f, 6f).AllowServer();
         Floor = G.Slider("floor", "Shadow floor", 0f, 1f, 0.05f, 0.35f, tier: Tier.ChatOnly,
-                         help: "How much of a point light still reaches its own shadow, tinted by the light. 0 = black cutouts.");
+                         help: "How much of a point light still reaches its own shadow, tinted by the light. 0 = black cutouts.").AllowServer();
         DynSize = G.Dropdown("dynsize", "Moving-caster resolution", new[] { 64, 128, 256, 512 }, 256, tier: Tier.ChatOnly, effect: Effect.Restart);
         DynCount = G.Slider("dyncount", "Moving-caster pool", 0, CasterPass.MaxCubes, 1, 32, tier: Tier.ChatOnly, effect: Effect.Restart,
                             help: "0 = no separate pool.");
         DynMin = G.Slider("dynmin", "Smallest moving caster", 0f, 3f, 0.1f, 0.5f, "m", Tier.ChatOnly,
-                          help: "A moving part smaller than this (a candle flame, a swinging lantern) claims no moving-caster page; creatures always do.");
+                          help: "A moving part smaller than this (a candle flame, a swinging lantern) claims no moving-caster page; creatures always do.").AllowServer();
         SunDyn = G.Toggle("sundyn", "Separate moving-caster sun layer", true, Tier.ChatOnly, Effect.Restart);
         DiscPx = G.Slider("discpx", "Softness cutoff", 0f, 16f, 0.5f, 1.25f, "px", Tier.ChatOnly,
-                          help: "Below this screen radius the blur stands down. 0 = never (consistent softness at every distance).");
+                          help: "Below this screen radius the blur stands down. 0 = never (consistent softness at every distance).").AllowServer();
         Taps = G.Slider("taps", "Shadow blur taps", 0, 16, 1, 8, tier: Tier.ChatOnly,
-                        help: "Disc taps per shadowing light, and per sun cascade. 0 = no blur.");
+                        help: "Disc taps per shadowing light, and per sun cascade. 0 = no blur.").AllowServer();
         // CX-49: the ring the blocker search spends before the disc -- the cost that buys the contact
         // hardening, on both receivers (the sun caps it at CX_SUN_SEARCH, which it pays per outdoor fragment).
         Search = G.Slider("search", "Blocker search taps", 1, 16, 1, 8, tier: Tier.ChatOnly,
                           help: "How many taps look for what is casting the shadow, which is what lets the blur narrow "
                               + "toward the caster. Fewer is cheaper and guesses the width off less of the map.")
-                  .Ladder(Quality.Shadows, 4, 8, 8, 16);
+                  .Ladder(Quality.Shadows, 4, 8, 8, 16).AllowServer();
         Cap = G.Slider("cap", "Softened shadows per pixel", 0, 2, 1, 2, tier: Tier.ChatOnly,
                        help: "How many of a pixel's shadowed lights get the soft, contact-hardened filter; the rest take a "
                            + "single hardware tap. 0 = every light one hardware tap, and it stands the per-pixel budget "
-                           + "and the deferred shadow record down with it.");
+                           + "and the deferred shadow record down with it.").AllowServer();
         // CX-188 budget: the per-pixel SHADOW BUDGET -- how many of a pixel's lights cast a shadow AT ALL. The
         // rest light it unshadowed, which is what the forward cap's evicted candidates already did; what this
         // ends is the deferred walk's hardware tap for a pixel's fifth-and-later shadowed light (measured ~1.1M
@@ -96,7 +96,7 @@ internal static class Shadows
         PerPixel = G.Slider("perpixel", "Shadowed lights per pixel", 0, DeferredShadows.RecordLights, 1,
                             DeferredShadows.RecordLights, tier: Tier.ChatOnly,
                             help: "How many lights may cast a shadow on one pixel. The strongest ones at that pixel win; the "
-                                + "rest light it without a shadow, which is far cheaper where many lamps overlap. 0 = no limit.");
+                                + "rest light it without a shadow, which is far cheaper where many lamps overlap. 0 = no limit.").AllowServer();
         // CX-188 step 3 (ADR 0029): the deferred path evaluates each pixel's shadows once into a visibility
         // record, so it -- and only it -- can take that record at half resolution and upsample it with a
         // depth- and normal-aware filter. Half by default: the record is the expensive half of the deferred
@@ -106,43 +106,43 @@ internal static class Shadows
                                  new[] { "full", "half" }, tier: Tier.ChatOnly,
                                  help: "Point-light shadows on solid surfaces are worked out once per pixel, or once per "
                                      + "2x2 block and blurred back up along surfaces. Half is much cheaper and slightly softer; "
-                                     + "full keeps every shadow edge exactly where the pixel puts it.");
+                                     + "full keeps every shadow edge exactly where the pixel puts it.").AllowServer();
         Near = G.Slider("near", "Self-shadow skip", 0f, 4f, 0.05f, 1f, tier: Tier.ChatOnly,
-                        help: "Carried lights don't shadow their bearer inside this radius.");
-        CsmBias = G.Slider("csmbias", "Sun depth bias", 0f, 0.5f, 0.01f, 0.03f, tier: Tier.ChatOnly);
-        Fade = G.Slider("fade", "Shadow fade-in", 0, 120, 1, 60, "frames", Tier.ChatOnly, help: "0 = pop.");
-        FadeSlots = G.Slider("fadeslots", "Fade reserve", 0, 16, 1, 4, tier: Tier.ChatOnly);
+                        help: "Carried lights don't shadow their bearer inside this radius.").AllowServer();
+        CsmBias = G.Slider("csmbias", "Sun depth bias", 0f, 0.5f, 0.01f, 0.03f, tier: Tier.ChatOnly).AllowServer();
+        Fade = G.Slider("fade", "Shadow fade-in", 0, 120, 1, 60, "frames", Tier.ChatOnly, help: "0 = pop.").AllowServer();
+        FadeSlots = G.Slider("fadeslots", "Fade reserve", 0, 16, 1, 4, tier: Tier.ChatOnly).AllowServer();
         Mask = G.Dropdown("mask", "Cut-out shadows", new[] { -1, 0, 1, 2 }, 2, new[] { "skip", "solid", "alpha-tested", "auto" },
                           tier: Tier.ChatOnly, help: "Auto = alpha-tested where the texture is mostly holes, solid elsewhere.",
-                          changed: CasterPass.ListChanged);
-        MaskHoles = G.Slider("maskholes", "Auto threshold", 0f, 1f, 0.05f, 0.65f, tier: Tier.ChatOnly, changed: CasterPass.ListChanged);
-        MaskGraded = G.Slider("maskgraded", "Glass threshold", 0f, 1f, 0.05f, 0.15f, tier: Tier.ChatOnly, changed: CasterPass.ListChanged);
+                          changed: CasterPass.ListChanged).AllowServer();
+        MaskHoles = G.Slider("maskholes", "Auto threshold", 0f, 1f, 0.05f, 0.65f, tier: Tier.ChatOnly, changed: CasterPass.ListChanged).AllowServer();
+        MaskGraded = G.Slider("maskgraded", "Glass threshold", 0f, 1f, 0.05f, 0.15f, tier: Tier.ChatOnly, changed: CasterPass.ListChanged).AllowServer();
         MaskDither = G.Slider("maskdither", "Translucent shadow dither", 0, CasterPass.MaskDitherMax, 1, 1, tier: Tier.ChatOnly,
-                              changed: () => { CasterPass.ListChanged(); CasterPass.ShadowInvalidate(); });
-        FocusDist = G.Slider("focusdist", "Cascade look-ahead", 0f, 100f, 1f, 24f, "m", Tier.ChatOnly);
-        StaticCap = G.Slider("staticcap", "Static re-bakes per frame", 0, 16, 1, 3, tier: Tier.ChatOnly, help: "0 = unbounded (hitches).");
-        DynHold = G.Slider("dynhold", "Mover hold", 0, 120, 1, 30, "frames", Tier.ChatOnly);
-        DynFull = G.Slider("dynfull", "Full-rate cube ranks", 0, CasterPass.MaxCubes, 1, 12, tier: Tier.ChatOnly, help: "Cube ranks past this re-bake movers every other frame.");
-        SunFull = G.Slider("sunfull", "Full-rate sun cascades", 0, CasterPass.MaxCascades, 1, 2, tier: Tier.ChatOnly, help: "Cascades past this re-bake movers every other frame.");
-        SunLatch = G.Slider("sunlatch", "Cascade re-latches per frame", 0, CasterPass.MaxCascades, 1, 0, tier: Tier.ChatOnly, help: "0 = every drifted cascade re-fits the same frame.");
+                              changed: () => { CasterPass.ListChanged(); CasterPass.ShadowInvalidate(); }).AllowServer();
+        FocusDist = G.Slider("focusdist", "Cascade look-ahead", 0f, 100f, 1f, 24f, "m", Tier.ChatOnly).AllowServer();
+        StaticCap = G.Slider("staticcap", "Static re-bakes per frame", 0, 16, 1, 3, tier: Tier.ChatOnly, help: "0 = unbounded (hitches).").AllowServer();
+        DynHold = G.Slider("dynhold", "Mover hold", 0, 120, 1, 30, "frames", Tier.ChatOnly).AllowServer();
+        DynFull = G.Slider("dynfull", "Full-rate cube ranks", 0, CasterPass.MaxCubes, 1, 12, tier: Tier.ChatOnly, help: "Cube ranks past this re-bake movers every other frame.").AllowServer();
+        SunFull = G.Slider("sunfull", "Full-rate sun cascades", 0, CasterPass.MaxCascades, 1, 2, tier: Tier.ChatOnly, help: "Cascades past this re-bake movers every other frame.").AllowServer();
+        SunLatch = G.Slider("sunlatch", "Cascade re-latches per frame", 0, CasterPass.MaxCascades, 1, 0, tier: Tier.ChatOnly, help: "0 = every drifted cascade re-fits the same frame.").AllowServer();
         DynRanks = G.Slider("dynranks", "Mover pages", 0, CasterPass.MaxCubes, 1, CasterPass.MaxCubes, tier: Tier.ChatOnly,
-                            changed: CasterPass.ShadowInvalidate);
+                            changed: CasterPass.ShadowInvalidate).AllowServer();
 
         G.Section("");
         Casters = G.Toggle("casters", "casters", true, Tier.ChatOnly, Effect.Restart);
         Stage = G.Slider("stage", "stage", 2, 4, 1, 4, tier: Tier.ChatOnly, effect: Effect.Restart);
-        Gather = G.Toggle("gather", "gather", true, Tier.ChatOnly);
-        Receiver = G.Toggle("receiver", "receiver", true, Tier.ChatOnly);
-        Rebake = G.Toggle("rebake", "rebake", true, Tier.ChatOnly);
-        Split = G.Toggle("split", "split", true, Tier.ChatOnly, changed: CasterPass.ShadowInvalidate);
-        RefreshAll = G.Toggle("refreshall", "refreshall", false, Tier.ChatOnly);
-        DynSrc = G.Toggle("dynsrc", "dynsrc", true, Tier.ChatOnly);
-        DynEvents = G.Toggle("dynevents", "dynevents", true, Tier.ChatOnly, changed: CasterPass.ShadowInvalidate);
-        FlipCollect = G.Toggle("flipcollect", "flipcollect", false, Tier.ChatOnly);
+        Gather = G.Toggle("gather", "gather", true, Tier.ChatOnly).AllowServer();
+        Receiver = G.Toggle("receiver", "receiver", true, Tier.ChatOnly).AllowServer();
+        Rebake = G.Toggle("rebake", "rebake", true, Tier.ChatOnly).AllowServer();
+        Split = G.Toggle("split", "split", true, Tier.ChatOnly, changed: CasterPass.ShadowInvalidate).AllowServer();
+        RefreshAll = G.Toggle("refreshall", "refreshall", false, Tier.ChatOnly).AllowServer();
+        DynSrc = G.Toggle("dynsrc", "dynsrc", true, Tier.ChatOnly).AllowServer();
+        DynEvents = G.Toggle("dynevents", "dynevents", true, Tier.ChatOnly, changed: CasterPass.ShadowInvalidate).AllowServer();
+        FlipCollect = G.Toggle("flipcollect", "flipcollect", false, Tier.ChatOnly).AllowServer();
         Trace = G.Toggle("trace", "trace", false, Tier.ChatOnly);
         // the thresholds are not in any bake's key, so a change has to invalidate the held static maps --
         // otherwise the A/B measures the detail the maps were already baked at
-        Detail = G.Toggle("detail", "detail", true, Tier.ChatOnly, changed: CasterPass.ShadowInvalidate);
+        Detail = G.Toggle("detail", "detail", true, Tier.ChatOnly, changed: CasterPass.ShadowInvalidate).AllowServer();
         Movers = G.Button("movers", "movers", CasterPass.DumpMoversNext, Tier.ChatOnly);
     }
 }

@@ -69,7 +69,7 @@ internal static unsafe partial class Weather
             masterHelp: "Rain and snow drawn by CX: wind-leaning drops and flakes that stop under cover, and ground "
                       + "that wets, puddles and snows over. Off, the game's own rain and snow sheets fall instead.",
             masterChanged: MasterChanged, order: 342, title: "Weather");
-        Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true));
+        Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
         G.Status = Describe;
         DeclareKnobs();
         DeclareCoverKnobs();
@@ -78,19 +78,19 @@ internal static unsafe partial class Weather
         G.Section("Surfaces");
         Puddles = G.Slider("puddles", "Puddles", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
                            help: "How much of level ground pools in the rain: low is a few small pools in the dips, high is broad sheets. "
-                               + "A server may set it for its own areas.");
+                               + "A server may set it for its own areas.").AllowServer();
         DeclareSplashKnobs();
         DeclareTrackKnobs();
         DeclareWetStepKnob();
         DeclareMapKnobs();
         G.Section("");
         RainRows = G.Text("rainrows", "Rain rows", "1,3,6,9", Tier.ChatOnly,
-                          help: "weathertypes.2da rows drawn as rain (stock: 1).", changed: ParseRows);
+                          help: "weathertypes.2da rows drawn as rain (stock: 1).", changed: ParseRows).AllowServer();
         SnowRows = G.Text("snowrows", "Snow rows", "2,4,5,10", Tier.ChatOnly,
-                          help: "weathertypes.2da rows drawn as snow (stock: 2).", changed: ParseRows);
+                          help: "weathertypes.2da rows drawn as snow (stock: 2).", changed: ParseRows).AllowServer();
         SnowSkip = G.Text("snowskip", "Tilesets without snow cover", "", Tier.ChatOnly,
                           help: "Comma-separated tileset resrefs whose own textures already carry snow: their tiles take no cover (objects and ground still do). Empty = none.",
-                          changed: RecheckTileset);
+                          changed: RecheckTileset).AllowServer();
         ParseRows();
     }
 

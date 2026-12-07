@@ -55,7 +55,7 @@ public sealed class TextStyle
     /// the size default (0 = as UI), <paramref name="sized"/> false leaves the size row out. <paramref name="tier"/>
     /// carries every row: Advanced for an element over the world, ChatOnly to follow the UI-wide rows.</summary>
     public TextStyle(KnobGroup g, string what, string prefix = "", int size = 0, int outline = 0, bool sized = true,
-                     Action? changed = null, Tier tier = Tier.User)
+                     Action? changed = null, Tier tier = Tier.User, bool allowServer = true)
     {
         _what = what;
         if (sized)
@@ -66,6 +66,7 @@ public sealed class TextStyle
             for (int i = 1; i < ladder.Length; i++) { ladder[i] = TextRig.MinFontPx + i - 1; names[i] = ladder[i].ToString(); }
             Size = g.Dropdown(prefix + "font", "Text size", ladder, size, names, layout: true, tier: tier, changed: changed,
                               help: $"Text size for {what}; as UI follows the UI text size.");
+            if (allowServer) Size.AllowServer();
         }
         FontRegistry.MigrateStored($"{g.Name}.{prefix}typeface", $"{g.Name}.{prefix}weight", $"{g.Name}.{prefix}style");
         Typeface = FontRegistry.Lists(g.Dropdown(prefix + "typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, layout: true, tier: tier,
@@ -77,11 +78,15 @@ public sealed class TextStyle
         Weight.ShowIf = Style.ShowIf = () => FontRegistry.IsFamily(FontRegistry.UiFamily(Typeface.V));   // one face takes no weight
         Outline = g.Dropdown(prefix + "outline", "Text outline", OutlineLevels, outline, OutlineNames, tier: tier, changed: changed,
                              help: $"A dark edge around the letters of {what}, so they read over a bright scene.");
-        if (g.Registered)
+        if (allowServer)
         {
-            lock (s_all) s_all.Add(this);
-            foreach (Knob k in new Knob[] { Typeface, Weight, Style }) ServerPolicy.AllowKnobs(k.Key);
+            Typeface.AllowServer();
+            Weight.AllowServer();
+            Style.AllowServer();
+            Outline.AllowServer();
         }
+        if (g.Registered)
+            lock (s_all) s_all.Add(this);
     }
 
     /// <summary>Every style a registered group declared: each sheet bake carries their faces, so no element's first

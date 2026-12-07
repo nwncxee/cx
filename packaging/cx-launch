@@ -101,18 +101,22 @@ mkdir -p "$__GL_SHADER_DISK_CACHE_PATH" 2>/dev/null || true
 unset DOTNET_gcServer DOTNET_GCHeapCount DOTNET_gcConcurrent DOTNET_GCgen0size
 
 # Leading dash options (e.g. -dmc) are the client's; what follows is the command.
-CLIENT_ARGS=""
-while [ "$#" -gt 0 ] && [ "${1#-}" != "$1" ]; do
-    CLIENT_ARGS="$CLIENT_ARGS $1"; shift
+# Rotate leading options to the end of "$@" without concatenating strings so spaces and globs stay intact.
+CLIENT_ARGC=0
+while [ "$#" -gt "$CLIENT_ARGC" ] && [ "${1#-}" != "$1" ]; do
+    opt="$1"
+    shift
+    set -- "$@" "$opt"
+    CLIENT_ARGC=$((CLIENT_ARGC + 1))
 done
 
-# Steam mode: it handed us the real command as our arguments.
-if [ "$#" -gt 0 ]; then
-    exec "$@" $CLIENT_ARGS
+# Steam mode: it handed us the real command as our remaining leading arguments.
+if [ "$#" -gt "$CLIENT_ARGC" ]; then
+    exec "$@"
 fi
 
 # Manual mode: launch the client ourselves. Unpacked in place, it is our neighbour.
 GAME_BIN="${NWN_BIN:-$DIR/nwmain-linux}"
 [ -f "$GAME_BIN" ] || { echo "client not found: $GAME_BIN (set NWN_BIN if it lives elsewhere)" >&2; exit 1; }
 cd "$(dirname "$GAME_BIN")"
-exec "./$(basename "$GAME_BIN")" $CLIENT_ARGS
+exec "./$(basename "$GAME_BIN")" "$@"

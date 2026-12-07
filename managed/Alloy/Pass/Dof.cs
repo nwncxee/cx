@@ -20,16 +20,16 @@ internal static class Dof
                               masterHelp: "Blurs what is nearer or farther than the focus, keeping the interface sharp.",
                               masterDefault: false, order: 332, title: "Depth of field");
         G.PanelStatus = DepthOfField.PanelLine;
-        Enabled = G.Master!;
+        Enabled = G.Master!.AllowServer();
         Amount = G.Slider("amount", "Amount", 0f, 5f, 0.05f, 1f,
-                          help: "How quickly the blur grows with distance from the focus.");
+                          help: "How quickly the blur grows with distance from the focus.").AllowServer();
         DeadZone = G.Slider("deadzone", "Dead zone", 0f, 10f, 0.1f, 3f, " m",
-                            help: "How deep the sharp band around the focus is.");
+                            help: "How deep the sharp band around the focus is.").AllowServer();
         Focus = G.Dropdown("focus", "Focus type", new[] { FocusPlayer, FocusPitch, FocusDynamic, FocusMouse }, FocusPitch,
                            new[] { "Player Character", "Camera Pitch", "Dynamic", "Mouse" },
                            help: "What the camera focuses on. Camera Pitch looks farther away the lower the camera sits. "
-                               + "Dynamic reads the distance ahead of the camera. Mouse focuses on what is under the mouse.");
+                               + "Dynamic reads the distance ahead of the camera. Mouse focuses on what is under the mouse.").AllowServer();
         NeverBlur = G.Toggle("neverblur", "Never blur the player", true,
-                             help: "Keeps your character inside the sharp band, wherever the focus is.");
+                             help: "Keeps your character inside the sharp band, wherever the focus is.").AllowServer();
     }
 }

@@ -1179,6 +1179,55 @@ fn read_package_manifest(pkg_dir: &str) -> (bool, Option<ModManifest>) {
     (false, None)
 }
 
+/// Reject UNC/network/device paths and arbitrary filesystem traversal in `.git` `gitdir:` pointers.
+/// Only relative paths staying inside `pkg_dir` (no `..` escape) or local `.git/worktrees/` / `.git/modules/`
+/// targets without UNC/device prefixes are accepted.
+fn resolve_safe_gitdir(pkg_dir: &str, target: &str, is_win: bool) -> Option<String> {
+    let t = target.trim();
+    if t.is_empty() || t.as_bytes().contains(&0) {
+        return None;
+    }
+    let bytes = t.as_bytes();
+    // Always reject UNC, NT device, and Windows root-relative prefixes on every OS so SMB/Net-NTLMv2 leaks cannot happen.
+    if (bytes.len() >= 2 && matches!((bytes[0], bytes[1]), (b'/', b'/') | (b'\\', b'\\') | (b'/', b'\\') | (b'\\', b'/')))
+        || t.starts_with(r"\??\")
+    {
+        return None;
+    }
+    let is_abs = if is_win {
+        if bytes[0] == b'/' || bytes[0] == b'\\' {
+            return None;
+        }
+        bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && (bytes[2] == b'\\' || bytes[2] == b'/')
+    } else {
+        bytes[0] == b'/'
+    };
+    let is_local_git_meta = |p: &str| {
+        let norm = p.replace('\\', "/");
+        norm.contains("/.git/worktrees/") || norm.contains("/.git/modules/")
+    };
+    if is_abs {
+        if !is_local_git_meta(t) {
+            return None;
+        }
+        return Some(String::from(t));
+    }
+    let has_parent_escape = t.split(['/', '\\']).any(|seg| seg == "..");
+    let joined = join_path(pkg_dir, t, is_win);
+    if !has_parent_escape {
+        return Some(joined);
+    }
+    // Allow relative `../.../.git/worktrees/...` or `../.../.git/modules/...` only for local dev worktrees/submodules.
+    if is_local_git_meta(&joined) {
+        Some(joined)
+    } else {
+        None
+    }
+}
+
 fn read_git_branch(pkg_dir: &str) -> String {
     let is_win = cfg!(target_os = "windows");
     let dot_git = join_path(pkg_dir, ".git", is_win);
@@ -1194,14 +1243,8 @@ fn read_git_branch(pkg_dir: &str) -> String {
         && let Some(ptr_bytes) = fs_os::read_file_bytes(&dot_git, 4096)
         && let Ok(ptr_str) = core::str::from_utf8(&ptr_bytes)
         && let Some(target_gitdir) = parse_gitdir_pointer(ptr_str)
+        && let Some(resolved) = resolve_safe_gitdir(pkg_dir, &target_gitdir, is_win)
     {
-        let resolved = if target_gitdir.starts_with('/')
-            || (is_win && target_gitdir.as_bytes().get(1) == Some(&b':'))
-        {
-            target_gitdir
-        } else {
-            join_path(pkg_dir, &target_gitdir, is_win)
-        };
         let head = join_path(&resolved, "HEAD", is_win);
         if let Some(bytes) = fs_os::read_file_bytes(&head, 4096)
             && let Ok(s) = core::str::from_utf8(&bytes)
@@ -1390,7 +1433,16 @@ fn scan_package_folder(
         .as_ref()
         .map(|m| m.ignore.clone())
         .unwrap_or_default();
-    let git_branch = read_git_branch(mod_dir);
+    let is_workshop = matches!(
+        source_kind,
+        ModSourceKind::WorkshopAcf | ModSourceKind::WorkshopScan | ModSourceKind::WorkshopOrphan
+    );
+    // Untrusted Steam Workshop packages never get `.git` inspection (prevents gitdir pointer abuse).
+    let git_branch = if is_workshop {
+        String::new()
+    } else {
+        read_git_branch(mod_dir)
+    };
 
     let mut files = Vec::new();
     let mut file_mtimes = BTreeMap::new();
@@ -1398,11 +1450,6 @@ fn scan_package_folder(
     let mut misplaced_root_files = 0u32;
     let mut local_description = String::new();
     let mut local_tags = String::new();
-
-    let is_workshop = matches!(
-        source_kind,
-        ModSourceKind::WorkshopAcf | ModSourceKind::WorkshopScan | ModSourceKind::WorkshopOrphan
-    );
 
     if let Some(top_entries) = fs_os::read_dir(mod_dir) {
         let mut visited_loose = BTreeSet::new();
@@ -6276,5 +6323,21 @@ mod tests {
         assert!(lines[1].contains("provides tno01.set (+1 tileset files)"));
         assert!(lines[2].starts_with("ASSET\tWS\tws:2222\t"));
         assert!(lines[2].contains("1 tileset file(s)"));
+    }
+
+    #[test]
+    fn safe_gitdir_rejects_unc_and_traversal_paths() {
+        // UNC / SMB / NT device prefixes must always be rejected on both OSes.
+        assert!(resolve_safe_gitdir("/mods/a", "//attacker/share", true).is_none());
+        assert!(resolve_safe_gitdir("/mods/a", r"\\attacker\share", true).is_none());
+        assert!(resolve_safe_gitdir("/mods/a", "//attacker/share", false).is_none());
+        assert!(resolve_safe_gitdir("/mods/a", r"\\?\C:\Windows\System32", true).is_none());
+        assert!(resolve_safe_gitdir("/mods/a", r"\??\C:\secret", true).is_none());
+        assert!(resolve_safe_gitdir("/mods/a", "/etc/passwd", false).is_none());
+        assert!(resolve_safe_gitdir("/mods/a", "../../../etc", false).is_none());
+        // Safe local worktree / submodule pointers and in-package dirs remain accepted.
+        assert!(resolve_safe_gitdir("/mods/a", "../.git/worktrees/a", false).is_some());
+        assert!(resolve_safe_gitdir("C:\\mods\\a", "C:\\repos\\cx\\.git\\worktrees\\a", true).is_some());
+        assert!(resolve_safe_gitdir("/mods/a", "subgit", false).is_some());
     }
 }

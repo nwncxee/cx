@@ -23,6 +23,7 @@ public sealed unsafe partial class ChatService
         if (ChatKnobs.HistSave.V) Edit.LoadHistory(HistoryFile.Load(_histPath, log));
         ChatKnobs.HistSave.Changed = () =>
         {
+            if (ChatKnobs.HistSave.Enforced) return;
             if (ChatKnobs.HistSave.V) HistoryFile.SaveAsync(_histPath, Edit.History, _log);
             else HistoryFile.Delete(_histPath, _log);
         };

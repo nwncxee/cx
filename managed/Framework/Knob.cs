@@ -19,6 +19,10 @@ public enum Tier { User, Advanced, ChatOnly, Hidden }
 /// <summary>Live = a set applies now; Restart = readers take <c>Boot</c>, the panel shows the badge.</summary>
 public enum Effect { Live, Restart }
 
+/// <summary>Whether a remote server or area (<see cref="ServerPolicy"/>) may hold a knob for a session.
+/// Every knob defaults to <see cref="Deny"/> and must opt in explicitly.</summary>
+public enum ServerHoldPolicy : byte { Deny, Allow, DisableOnly }
+
 /// <summary>
 /// One declared knob: the metadata every view -- the panel row, the <c>cx.cfg</c> key, the
 /// <c>/&lt;group&gt;</c> chat form and the <c>/knobs</c> line -- reads (spec §1). The typed half is
@@ -75,6 +79,8 @@ public abstract class Knob
     /// <summary>A server policy (<see cref="ServerPolicy"/>) holds this knob: <c>V</c> is the server's value, the
     /// player's own lives on underneath and is what the file keeps. The panel greys the row.</summary>
     public bool Enforced { get; private protected set; }
+    /// <summary>Explicit opt-in for <see cref="ServerPolicy"/>: defaults to <see cref="ServerHoldPolicy.Deny"/>.</summary>
+    public ServerHoldPolicy ServerHold { get; internal set; }
 
     private protected Knob(KnobGroup group, string name, string label, KnobKind kind, Tier tier, Effect effect,
                            string section, string help, bool layout)
@@ -123,16 +129,16 @@ public abstract class Knob
     /// moves each to the rung of the new choice. Null when nothing ladders on it.</summary>
     internal List<Knob>? Members;
     /// <summary>The driver picked choice <paramref name="i"/>: take that rung as the default, and set it.</summary>
-    internal virtual void Rung(int i) { }
+    internal virtual void Rung(int i, bool persist = true) { }
     /// <summary>A rung of a quality preset's ladder: its value tracks the player's hardware, not a look.</summary>
     internal virtual bool OnLadder => false;
 
     /// <summary>Move every ladder member to the rung of this knob's current choice (a set, an enforce, a release).</summary>
-    private protected void Cascade()
+    private protected void Cascade(bool persist = true)
     {
         if (Members == null) return;
         int ci = ChoiceIndex;
-        for (int i = 0; i < Members.Count; i++) Members[i].Rung(ci);
+        for (int i = 0; i < Members.Count; i++) Members[i].Rung(ci, persist);
     }
     /// <summary>The SelfCheck's witness that <c>Boot</c> never moved: it is a public field by the spec's
     /// shape, so "immutable after a set" is checked rather than enforced.</summary>
@@ -156,12 +162,12 @@ public abstract class Knob
         return s;
     }
 
-    /// <summary>Set from a set: Changed on the setter's thread, then the writer is armed. Never on a bind.</summary>
-    private protected void AfterSet()
+    /// <summary>Set from a set: Changed on the setter's thread, then the writer is armed when <paramref name="persist"/>. Never on a bind.</summary>
+    private protected void AfterSet(bool persist = true)
     {
         Changed?.Invoke();
-        if (!Enforced) Cascade();
-        if (Persisted && Group.Registered) KnobFile.Arm();
+        if (!Enforced) Cascade(persist);
+        if (persist && Persisted && Group.Registered) KnobFile.Arm();
     }
 }
 
@@ -265,11 +271,13 @@ public sealed class Knob<T> : Knob
 
     /// <summary>A set: clamp to the range, assign, run <see cref="Changed"/>, arm the writer. Under a server hold
     /// the player's value moves underneath and <c>V</c> stays the server's.</summary>
-    public void Set(T v)
+    public void Set(T v) => Set(v, persist: true);
+
+    private void Set(T v, bool persist)
     {
-        if (Enforced) { _user = Clamp(v); AfterSet(); return; }
+        if (Enforced) { _user = Clamp(v); AfterSet(persist); return; }
         V = Clamp(v);
-        AfterSet();
+        AfterSet(persist);
     }
 
     public override bool Enforce(string raw)
@@ -281,7 +289,7 @@ public sealed class Knob<T> : Knob
         Enforced = true;
         V = v;
         Changed?.Invoke();
-        Cascade();
+        Cascade(persist: false);
         return true;
     }
 
@@ -291,7 +299,7 @@ public sealed class Knob<T> : Knob
         Enforced = false;
         V = _user;
         Changed?.Invoke();
-        Cascade();
+        Cascade(persist: false);
     }
 
     public override string FormatStored() => _fmt(Own);
@@ -443,6 +451,20 @@ public sealed class Knob<T> : Knob
         return this;
     }
 
+    /// <summary>Opt this knob into <see cref="ServerPolicy"/> so a server or area may hold it for a session.</summary>
+    public Knob<T> AllowServer()
+    {
+        ServerHold = ServerHoldPolicy.Allow;
+        return this;
+    }
+
+    /// <summary>Opt this bool knob into <see cref="ServerPolicy"/> as disable-only: a server may hold it off or release it, never force it on.</summary>
+    public Knob<T> AllowServerDisableOnly()
+    {
+        ServerHold = ServerHoldPolicy.DisableOnly;
+        return this;
+    }
+
     private bool RungFits(T v)
     {
         if (Kind == KnobKind.Dropdown) return Array.IndexOf(Values, v) >= 0;
@@ -457,13 +479,13 @@ public sealed class Knob<T> : Knob
 
     internal override bool OnLadder => _rungs != null;
 
-    internal override void Rung(int i)
+    internal override void Rung(int i, bool persist = true)
     {
         if (_rungs == null || (uint)i >= (uint)_rungs.Length) return;
         Default = _rungs[i];
         // An unchanged value skips the set (and its Changed: a rebake per member), but its own members still re-rung.
-        if (!EqualityComparer<T>.Default.Equals(V, Default)) Set(Default);
-        else if (!Enforced) Cascade();
+        if (!EqualityComparer<T>.Default.Equals(V, Default)) Set(Default, persist);
+        else if (!Enforced) Cascade(persist);
     }
 
     public override string RangeText() => Kind switch

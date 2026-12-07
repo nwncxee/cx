@@ -62,13 +62,15 @@ unsafe extern "C" fn on_login(msg: isize, subcmd: u8) -> u32 {
     };
     if subcmd == 5 {
         crate::hotkey_store::begin_session();
-        crate::policy::clear();
+        let cb_p = ACCEPTED_CB.load(Ordering::Acquire);
+        if cb_p.is_null() {
+            crate::policy::clear();
+        }
         crate::client_api::advertise_device_property(
             core::ptr::with_exposed_provenance_mut(msg as usize),
             b"CX_ENABLED",
             1,
         );
-        let cb_p = ACCEPTED_CB.load(Ordering::Acquire);
         if !cb_p.is_null() {
             let cb: LoginAcceptedCb =
                 unsafe { core::mem::transmute::<*const (), LoginAcceptedCb>(cb_p as *const ()) };

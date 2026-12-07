@@ -107,7 +107,6 @@ public sealed class SpellbookService : IExtenderService
             return;
         }
 
-        ServerPolicy.AllowKnobs(SpellbookKnobs.G.Name + ".");
         WireCallbacks();
         CreateWindows();
         RefreshKeys();

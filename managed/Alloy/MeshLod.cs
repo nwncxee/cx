@@ -18,19 +18,20 @@ internal static class Lod
                       + "Off draws every model at full detail at every distance, which is what the game does.",
             masterTier: Tier.ChatOnly, order: 304, title: "Model detail",
             masterChanged: CasterPass.ShadowInvalidate);
+        G.Master!.AllowServer();
         G.Status = MeshLod.Describe;
         Px1 = G.Slider("px1", "Full detail above", 50f, 2000f, 10f, 500f, "px", Tier.Advanced,
                        help: "A mesh wider than this on screen is drawn exactly as authored.",
                        changed: CasterPass.ShadowInvalidate)
-               .Ladder(Quality.Detail, 800f, 650f, 500f, 300f);
+               .Ladder(Quality.Detail, 800f, 650f, 500f, 300f).AllowServer();
         Px2 = G.Slider("px2", "Lowest detail below", 10f, 1000f, 10f, 150f, "px", Tier.Advanced,
                        help: "Below this a mesh is drawn from its smallest copy. Between the two it takes the middle one.",
                        changed: CasterPass.ShadowInvalidate)
-               .Ladder(Quality.Detail, 300f, 220f, 150f, 80f);
+               .Ladder(Quality.Detail, 300f, 220f, 150f, 80f).AllowServer();
         // every row here feeds the SHADOW views' thresholds too, and no static bake is keyed on them
         Bias = G.Slider("bias", "Detail bias", 0.25f, 4f, 0.05f, 1f, tier: Tier.ChatOnly,
                         help: "Scales both thresholds' effect: above 1 keeps detail further away, below 1 drops it sooner.",
-                        changed: CasterPass.ShadowInvalidate);
+                        changed: CasterPass.ShadowInvalidate).AllowServer();
     }
 }
 
