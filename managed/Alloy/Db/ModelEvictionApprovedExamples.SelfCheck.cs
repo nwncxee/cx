@@ -34,7 +34,7 @@ internal static partial class DbSelfCheck
     /// table and texture registry. Oracles: hand-built models whose textures are landed at fixed MiB, budgets
     /// typed here, and which models and textures each budget must keep.</summary>
     internal static bool ModelEvictionApprovedExamplesSelfCheck(ExtenderLog log)
-        => EvictionSuite(log, "DbSelfCheck.ModelEvictionApprovedExamples.SelfCheck", EvictE3, EvictE4, OverClears, EvictE5, EvictE9, EvictE10);
+        => EvictionSuite(log, "DbSelfCheck.ModelEvictionApprovedExamples.SelfCheck", EvictE3, EvictE4, OverClears, EvictE5, EvictE9, EvictE10, EvictArenaOrder);
 
     /// <summary>Run <paramref name="examples"/> through the real model cache, recipe table and texture registry, with
     /// recipes retired by eviction and no byte budget, then give back every seam and table they borrowed.</summary>
@@ -45,12 +45,14 @@ internal static partial class DbSelfCheck
         IModelSource? hadSource = ModelCache.Source;
         long? hadBudget = ModelCache.BudgetOverride;
         Action<ModelDef>? hadEvict = ModelCache.Evicting;
+        Action<ModelDef>? hadEvictAfter = ModelCache.EvictingAfter;
         TexBudgetInputs hadInputs = TexBudget.Inputs;
         int texMark = TexRegistry.Watermark;
         PartTree.Log = null;
         MeshArena.Log = null;
         ModelCache.SetSource(null);
         ModelCache.Evicting = DrawRecipe.Forget;
+        ModelCache.EvictingAfter = MeshArena.Forget;
         ModelCache.BudgetOverride = long.MaxValue;
         try { foreach (Action<Checker> example in examples) example(check); }
         catch (Exception e) { check.Expect(false, $"threw -- {e}"); }
@@ -59,6 +61,7 @@ internal static partial class DbSelfCheck
             DrawRecipe.CapOverride = null;
             ModelCache.SetSource(null);
             ModelCache.Evicting = hadEvict;
+            ModelCache.EvictingAfter = hadEvictAfter;
             ModelCache.BudgetOverride = hadBudget;
             ModelCache.SetSource(hadSource);
             TexBudget.BeginPeriod(hadInputs);
@@ -268,5 +271,35 @@ internal static partial class DbSelfCheck
                          $"E10: the texture the area draws went with the idle model that shared it ({TexRegistry.StateOf(areaTex[1])})");
         }
         finally { EndEviction("cx_rsd10_shared", "cx_rsd10_own"); }
+    }
+
+    // Evicting an idle model whose recipes hold arena ranges -- including one whose geometry is content-shared
+    // with another live model -- must leave zero HELD PAST EVICTION warnings once DrawRecipe.Forget runs before
+    // MeshArena.Forget (Evicting -> EvictingAfter).
+    private static void EvictArenaOrder(Checker check)
+    {
+        var src = new ResidencySource();
+        Textured(src, "cx_evord_solo", "cx_evord_t1");
+        // Both models carry identical quad geometry at depth 0, so MeshArena deduplicates them into one range.
+        Textured(src, "cx_evord_share_a", "cx_evord_t2");
+        Textured(src, "cx_evord_share_b", "cx_evord_t3");
+        ModelCache.SetSource(src);
+        try
+        {
+            int before = MeshArena.HeldPastEvictionForCheck;
+            (ModelDef solo, _) = Hold("cx_evord_solo", 50);
+            (ModelDef shareA, _) = Hold("cx_evord_share_a", 50);
+            (ModelDef shareB, _) = Hold("cx_evord_share_b", 50);
+            ModelCache.Release(solo);
+            ModelCache.Release(shareA);
+            check.Expect(ModelCache.EvictLeastRecent() && ModelCache.EvictLeastRecent(),
+                         "EvictArenaOrder: could not evict both idle models");
+            check.Expect(MeshArena.HeldPastEvictionForCheck == before,
+                         $"EvictArenaOrder: evicting idle solo + content-shared models left {MeshArena.HeldPastEvictionForCheck - before} HELD PAST EVICTION");
+            ModelCache.Release(shareB);
+            check.Expect(ModelCache.EvictLeastRecent() && MeshArena.HeldPastEvictionForCheck == before,
+                         "EvictArenaOrder: evicting the last content-shared model left HELD PAST EVICTION");
+        }
+        finally { EndEviction("cx_evord_t1", "cx_evord_t2", "cx_evord_t3"); }
     }
 }

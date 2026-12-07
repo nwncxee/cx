@@ -350,7 +350,7 @@ public sealed unsafe partial class AlloyRenderer
     private const int ColourTargets = 8;
 
     /// <summary>Which attachment set a pipeline draws into.</summary>
-    private enum VkTargets : byte { Prepass, Colour, Forward, Decal, Mask, Velocity, ColourRefl, Probe, Oit, ForwardDepth, Cover, Glow, OitDepth, ColourDry, ColourReflDry }
+    private enum VkTargets : byte { Prepass, Colour, Forward, Decal, Mask, Velocity, ColourRefl, Probe, Oit, ForwardDepth, Cover, Glow, OitDepth, CoverDepth, ColourDry, ColourReflDry }
 
     /// <summary>The eight per-batch values, in <c>VkGlsl.Push</c>'s order; <see cref="Pull"/> is a wash batch's
     /// <see cref="WorldDepth.Pull"/> and zero for every other.</summary>
@@ -575,6 +575,7 @@ public sealed unsafe partial class AlloyRenderer
         AddDef(FogVolume.ShdLightCs, null, "vk vfog light");
         AddDef(FogVolume.ShdSumCs, null, "vk vfog integrate");
         AddDef(Weather.ShdWeatherCull, VkDefWaveOr(vk, null), "vk weather cull");
+        AddDef(Weather.ShdSplashCs, null, "vk weather splash prepass");
         AddDef("cx_wx_scat_c", null, "vk weather map scatter");
         AddDef("cx_wx_int_c", null, "vk weather map integrate");
         AddDef("cx_wx_shel_c", null, "vk weather shelter cache");
@@ -1470,6 +1471,11 @@ public sealed unsafe partial class AlloyRenderer
             d.Blend[0] = new AttachmentBlend(Masked: ColorMask.All);
         }
         else if (targets == VkTargets.OitDepth) d.Targets.ColorCount = 0;
+        else if (targets == VkTargets.CoverDepth)
+        {
+            d.Targets.ColorCount = 0;
+            d.Raster = new RasterState(CullMode.None, DepthClamp: s.Dev!.HasDepthClamp);
+        }
         // OitPass's pair, as its Begin sets the per-buffer blend: accumulation adds, revealage multiplies by 1 - a
         else if (targets == VkTargets.Oit)
         {
@@ -1541,6 +1547,121 @@ public sealed unsafe partial class AlloyRenderer
         0 => BlendFactor.SrcAlpha, 1 => BlendFactor.OneMinusSrcAlpha, 2 => BlendFactor.One, 3 => BlendFactor.Zero,
         4 => BlendFactor.DstColor, 5 => BlendFactor.SrcColor, 6 => BlendFactor.OneMinusDstAlpha, _ => BlendFactor.SrcAlpha,
     };
+
+    /// <summary>Stamp the area's static/tile water planes (360° unculled, excluding <c>sample_framebuffer 2</c>
+    /// transient VFX) into the freshly baked cover layer while it is still a depth attachment
+    /// (<c>weather.waterroof</c>), so pond and river beds stay clear of snow and rain impacts without polluting the
+    /// colour frame's draw counters or relying on the camera frustum.</summary>
+    internal static void VkWaterCover(VkBackend vk, CommandList cl, ImageId cascades, int layer, int size, in Matrix4x4 coverVp)
+    {
+        VkColourState s = _vkc;
+        if (s.Dev != vk || cascades.IsNull || MeshArena.VkEbo.IsNull || size <= 0) return;
+        if (s.Progs[(int)VkPrograms.Id.Depth] is not { } p) return;
+        int wFrom = _clsStart[(int)AlloyClass.Water], wTo = _clsEnd[(int)AlloyClass.Water];
+        if (wTo <= wFrom) return;
+        VkWaterState w = _vkWater;
+        if (w.Dev != vk) _vkWater = w = new VkWaterState { Dev = vk, View = w.View, Proj = w.Proj };
+        int n = 0;
+        Span<int> fmtCount = stackalloc int[MeshArena.Formats];
+        for (int k = wFrom; k < wTo; k++)
+        {
+            int slot = _order[k];
+            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            if (!VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
+            if (ContentPrograms.IsWaterWanted(DrawRecipe.Feat(_oDbRecipe[slot]))) continue;
+            if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f) continue;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            int o = obj.Index;
+            if (!SceneDb.ObjVisible[o] || (SceneDb.ObjFlags[o] & (ObjFlag.Static | ObjFlag.Tile)) == 0
+                || (SceneDb.ObjFlags[o] & ObjFlag.Sky) != 0)
+                continue;
+            DbId sc = SceneDb.ObjScene[o];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+            if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
+            int range = DrawRecipe.Range(_oDbRecipe[slot]);
+            if (range < 0 || !MeshArenaDraw.Draw(range, 0, out int idxCount, out nint off, out int baseVert) || idxCount <= 0) continue;
+            int fmt = (int)MeshArena.FormatOf(range);
+            if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) continue;
+            if (n >= w.CoverSlotList.Length)
+            {
+                int cap = Math.Max(64, w.CoverSlotList.Length * 2);
+                Array.Resize(ref w.CoverSlotList, cap);
+                Array.Resize(ref w.CoverFmt, cap);
+                Array.Resize(ref w.CoverCount, cap);
+                Array.Resize(ref w.CoverFirst, cap);
+                Array.Resize(ref w.CoverBase, cap);
+            }
+            w.CoverSlotList[n] = slot;
+            w.CoverFmt[n] = (byte)fmt;
+            w.CoverCount[n] = idxCount;
+            w.CoverFirst[n] = (int)((long)off / sizeof(ushort));
+            w.CoverBase[n] = baseVert;
+            fmtCount[fmt]++;
+            n++;
+        }
+        if (n == 0) return;
+        if (w.CoverOrderSlot.Length < n)
+        {
+            int cap = Math.Max(64, n);
+            w.CoverOrderSlot = new int[cap];
+            w.CoverOrderCount = new int[cap];
+            w.CoverOrderFirst = new int[cap];
+            w.CoverOrderBase = new int[cap];
+        }
+        Span<int> fmtStart = stackalloc int[MeshArena.Formats];
+        Span<int> fmtCursor = stackalloc int[MeshArena.Formats];
+        int total = 0;
+        for (int f = 0; f < MeshArena.Formats; f++) { fmtStart[f] = fmtCursor[f] = total; total += fmtCount[f]; }
+        for (int i = 0; i < n; i++)
+        {
+            int dst = fmtCursor[w.CoverFmt[i]]++;
+            w.CoverOrderSlot[dst] = w.CoverSlotList[i];
+            w.CoverOrderCount[dst] = w.CoverCount[i];
+            w.CoverOrderFirst[dst] = w.CoverFirst[i];
+            w.CoverOrderBase[dst] = w.CoverBase[i];
+        }
+        if (!HeldBuffer.Doubled(vk, ref w.CoverSlots, ref w.CoverSlotCap, (long)n * sizeof(int),
+                                BufferUse.Storage, MemoryKind.Upload, "vk water cover slots"))
+            return;
+        cl.UpdateBuffer(w.CoverSlots, 0, MemoryMarshal.AsBytes(w.CoverOrderSlot.AsSpan(0, n)));
+        CommandList side = s.Side!;
+        side.Reset();
+        int arena0 = s.ArenaUsed;
+        int* viewport = stackalloc int[4] { 0, 0, size, size };
+        Matrix4x4 vp = WorldDepth.FoldGl(coverVp);
+        var depth = new DepthState(true, true, GlDepth.NearerOrEqual);
+        var raster = new RasterState(CullMode.None, DepthClamp: vk.HasDepthClamp);
+        var push = new VkBatchPush { AlphaCut = -1f };
+        bool any = false, bound = false;
+        VkPassStart(side, size, size);
+        for (int f = 0; f < MeshArena.Formats; f++)
+        {
+            int len = fmtCount[f];
+            if (len == 0) continue;
+            PipelineId pipe = VkPipeline(p, f, VkTargets.CoverDepth, 0);
+            if (pipe.IsNull) continue;
+            if (!bound)
+            {
+                if (!VkBindProgram(side, p, vp, viewport, 0f, 0f, w.CoverSlots, 0)) return;
+                bound = true;
+            }
+            side.SetPipeline(pipe);
+            side.SetDepthState(depth);
+            side.SetRasterState(raster);
+            side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)f));
+            int start = fmtStart[f];
+            push.DrawBase = start;
+            side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
+            side.DrawIndexedMulti(w.CoverOrderCount.AsSpan(start, len), w.CoverOrderFirst.AsSpan(start, len),
+                                  w.CoverOrderBase.AsSpan(start, len));
+            any = true;
+        }
+        if (!any) return;
+        VkFlushPass(cl, side, arena0, new RenderPassDesc(default, new DepthAttachment(cascades, 0, layer, LoadOp.Load, StoreOp.Store, GlDepth.Clear)));
+    }
 
     /// <summary>The dirty list cannot take <paramref name="n"/> more slots, so the whole table goes instead.</summary>
     internal static bool DirtyFull(int used, int n, int cap) => used + n > cap;

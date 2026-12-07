@@ -47,10 +47,10 @@ internal static class ShaderFeatures
     internal static int WithPose(int feat, bool posed)
         => posed && !PosedToo(feat) ? (int)ShaderFeature.Skin : feat;
 
-    /// <summary>Must this batch stay OUT of the plain depth prepass? A content pair whose depth is its own
+    /// <summary>Must this batch stay OUT of the plain depth prepass? A deferred-hosted content pair whose depth is its own
     /// (<see cref="ContentPrograms.OwnDepth"/>): the plain prepass neither runs its vertex half nor its coverage, so it
     /// would write depth where the pair leaves a hole or has moved away. The prepass's depth twin takes it instead.</summary>
-    internal static bool OutOfPrepass(int feat) => ContentPrograms.OwnDepth(feat);
+    internal static bool OutOfPrepass(int feat) => ContentPrograms.HasDeferred(feat) && ContentPrograms.OwnDepth(feat);
 
     /// <summary>Does this feature switch keyholing OFF? Those parts keep their ownership when the camera would dissolve
     /// them, because their own fragment stage ignores the dissolve too (<c>#define KEYHOLING 0</c>).</summary>

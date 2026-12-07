@@ -93,14 +93,29 @@ internal static unsafe class Issue
     /// <summary>Aurora blend-mode indices (see <see cref="BlendGl"/>) of the one pair OIT accumulates.</summary>
     internal const byte AuroraSrcAlpha = 0, AuroraOneMinusSrcAlpha = 1, AuroraOne = 2;
 
-    /// <summary>Does a lit, non-water batch draw a content pair's program -- built, and so its halves running?</summary>
-    internal static bool HostedBody(bool lit, int feat) => lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat);
+    /// <summary>Does a lit, non-water batch draw a content pair's deferred program -- built with a deferred twin?
+    /// World batches never run custom shaders in the forward stage.</summary>
+    internal static bool HostedBody(bool lit, int feat)
+        => lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat) && ContentPrograms.HasDeferred(feat);
 
-    /// <summary>Does a blended batch sit the OIT accumulation out and draw after the resolve, the plain-blend way? A
-    /// content pair's program does -- its stage, not Alloy, decides the alpha it blends at -- and weighted blending
-    /// represents only the SrcAlpha / OneMinusSrcAlpha pair: a modulating veil would paint its colour.</summary>
-    internal static bool SitsOitOut(bool content, int src, int dst)
-        => content || src != AuroraSrcAlpha || dst != AuroraOneMinusSrcAlpha;
+    /// <summary>The content variant a world batch may bind in <c>VkIssue</c>: <see cref="ContentVariant.Deferred"/>
+    /// only inside the deferred G-buffer pass when the pair has a deferred twin; never <see cref="ContentVariant.Forward"/>.</summary>
+    internal static ContentVariant? WorldContentVariant(bool deferred, bool hostedDeferred)
+        => deferred && hostedDeferred ? ContentVariant.Deferred : null;
+
+    /// <summary>Should the blended OIT pass skip the plain <c>LitBlended</c> fallback for a deferred-hosted custom
+    /// shader? When Pass 1 already drew the custom shader's body into the G-buffer (<paramref name="splitRan"/>) and
+    /// the pair alters alpha or moves vertices, drawing the plain stage in OIT would paint raw diffuse alpha over
+    /// custom cutouts or render an undisplaced ghost copy.</summary>
+    internal static bool SkipPlainBlendedFallback(bool hostedDeferred, bool altersAlpha, bool mayMove, bool splitRan)
+        => hostedDeferred && splitRan && (altersAlpha || mayMove);
+
+    /// <summary>Does a blended batch sit the OIT accumulation out and draw after the resolve, the plain-blend way?
+    /// Weighted blending represents only the SrcAlpha / OneMinusSrcAlpha pair: a modulating veil would paint its
+    /// colour. Custom shaders never sit OIT out to run forward -- their solid interior runs deferred and their
+    /// transparent fringe blends in OIT on the plain lit stage.</summary>
+    internal static bool SitsOitOut(int src, int dst)
+        => src != AuroraSrcAlpha || dst != AuroraOneMinusSrcAlpha;
 
     /// <summary>Does a plain-blended batch draw its fully covered texels solid ahead of the rest? A wash marked to split does, as does a blended body (<see cref="AlloyRenderer.BodySplits"/>),
     /// and so does a part whose pair's deferred twin this frame can draw, which then pays the forward walk only at its edges.</summary>

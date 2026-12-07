@@ -23,8 +23,10 @@ public static partial class MeshArena
             Hop(check);
             check.Expect(ResetForCheck(), "V2 left a mesh held");
             Full(check);
+            check.Expect(ResetForCheck(), "V3 left a mesh held");
+            LiveUsageTracking(check);
         }
-        finally { check.Expect(ResetForCheck(), "V3 left a mesh held"); }
+        finally { check.Expect(ResetForCheck(), "LiveUsageTracking left a mesh held"); }
         log.Info(check.Ok ? "MeshArena.ArenaSelfCheck: passed" : "MeshArena.ArenaSelfCheck: FAILED");
     }
 
@@ -101,5 +103,55 @@ public static partial class MeshArena
         foreach (int r in held) if (r > 0 && r != held[17]) Release(r);
         foreach (int r in (int[])[over, fits]) if (r > 0) Release(r);
         FrameEdgeForCheck();
+    }
+
+    /// <summary>Live vertex/index tracking matches exact 0↔1 refcount transitions across acquire, dedup AddRef,
+    /// release to zero, and resurrection before DrainFrees.</summary>
+    private static void LiveUsageTracking(Checker check)
+    {
+        float[] v = Verts(1000);
+        int a = Mesh(0xD378_0001, 1000, v);
+        (long i1, long v1) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(a > 0 && i1 == 3 && v1 == 1000 && !Short(16) && !AboveShare(2),
+                     $"LiveUsageTracking: initial acquire recorded ({i1} indices, {v1} verts), expected (3, 1000)");
+        AddRef(a);
+        (long i2, long v2) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(i2 == 3 && v2 == 1000, "LiveUsageTracking: AddRef on a live range double-counted live elements");
+        Release(a);
+        (long i3, long v3) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(i3 == 3 && v3 == 1000, "LiveUsageTracking: releasing 2->1 subtracted live elements early");
+        Release(a);
+        (long i4, long v4) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(i4 == 0 && v4 == 0, "LiveUsageTracking: releasing 1->0 did not subtract live elements synchronously");
+        AddRef(a);
+        (long i5, long v5) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(i5 == 3 && v5 == 1000, "LiveUsageTracking: resurrecting 0->1 before DrainFrees did not restore live elements");
+        Release(a);
+        FrameEdgeForCheck();
+        (long i6, long v6) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(i6 == 0 && v6 == 0, "LiveUsageTracking: live usage did not stay zero after DrainFrees");
+
+        // Dynamic range resurrection (0->1 via AcquireDynamic before DrainFrees) must restore live counters too.
+        var dynMesh = new CX.Alloy.Mdl.MeshDef
+        {
+            Positions = [Vector3.Zero, Vector3.UnitX, Vector3.UnitY],
+            Indices = [0, 1, 2],
+        };
+        const ulong dynKey = 0xD378_9001; // not-an-offset: synthetic dynamic mesh content key
+        int d1 = AcquireDynamic(dynMesh, dynKey);
+        (long di1, long dv1) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(d1 > 0 && di1 == 3 && dv1 == 3,
+                     $"LiveUsageTracking: AcquireDynamic recorded ({di1}, {dv1}), expected (3, 3)");
+        Release(d1);
+        (long di2, long dv2) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(di2 == 0 && dv2 == 0, "LiveUsageTracking: dynamic release 1->0 did not subtract live elements");
+        int d2 = AcquireDynamic(dynMesh, dynKey);
+        (long di3, long dv3) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(d2 == d1 && di3 == 3 && dv3 == 3,
+                     "LiveUsageTracking: dynamic AcquireDynamic resurrection 0->1 did not restore live elements");
+        Release(d2);
+        FrameEdgeForCheck();
+        (long di4, long dv4) = LiveUsageForCheck(Fmt.Static);
+        check.Expect(di4 == 0 && dv4 == 0, "LiveUsageTracking: dynamic live usage did not return to zero after DrainFrees");
     }
 }

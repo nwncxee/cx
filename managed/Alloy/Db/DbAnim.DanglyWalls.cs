@@ -23,7 +23,7 @@ public static unsafe partial class DbAnim
     private const float WallPoseSlack = 1e-4f;
 
     /// <summary>Faces one mesh part may offer a gather: past it the part's mesh query is cut short and counted.</summary>
-    internal const int WallMeshFaces = 4096;
+    internal const int WallMeshFaces = 8192;
 
     /// <summary>One Swing part's faces and the schedule they are gathered on: the part's pose last frame, the
     /// timestamp the next gather is due at, and whether a gather has filled them for the pose it holds.</summary>
@@ -113,6 +113,7 @@ public static unsafe partial class DbAnim
                 }
                 for (int k = 0; k < n; k++)
                 {
+                    if (g.Full) { g.Dropped++; break; }
                     int o = d.WallCandidates[k];
                     if (!SceneDb.Objects.LiveAt(o) || SceneDb.ObjScene[o].Value != scene.Value || !WallSource(o)) continue;
                     GatherWallObject(g, part, o, d.WallScratch);
@@ -122,6 +123,7 @@ public static unsafe partial class DbAnim
             {
                 for (int k = 0; k < members.Count; k++)
                 {
+                    if (g.Full) { g.Dropped++; break; }
                     DbId id = members[k];
                     if (!SceneDb.Objects.Valid(id) || !WallSource(id.Index)) continue;
                     GatherWallObject(g, part, id.Index, d.WallScratch);
@@ -143,9 +145,12 @@ public static unsafe partial class DbAnim
     {
         Vector4 sph = SceneDb.ObjSphere[o];
         if (!(sph.W > 0f) || !SphereTouches(sph, g.Lo, g.Hi)) return;
-        int first = SceneDb.ObjPartFirst[o];
-        for (int p = first; p < first + SceneDb.ObjPartCount[o]; p++)
+        int first = SceneDb.ObjPartFirst[o], end = first + SceneDb.ObjPartCount[o];
+        for (int p = first; p < end; p++)
+        {
+            if (g.Full) { g.Dropped++; break; }
             if (p != part) WallFaces(g, p, scratch);
+        }
     }
 
     /// <summary>Is object <paramref name="o"/> geometry a hanging part can rest against: a visible model that
@@ -166,14 +171,35 @@ public static unsafe partial class DbAnim
         return Vector3.Dot(d, d) <= s.W * s.W;
     }
 
+    /// <summary>Fast conservative world-AABB test of model box <paramref name="bmin"/>..<paramref name="bmax"/>
+    /// placed by <paramref name="w"/> against <paramref name="lo"/>..<paramref name="hi"/> without matrix inversion.</summary>
+    internal static bool PartBoxTouches(Vector3 bmin, Vector3 bmax, in Matrix4x4 w, Vector3 lo, Vector3 hi)
+    {
+        Vector3 c = (bmin + bmax) * 0.5f;
+        Vector3 h = (bmax - bmin) * 0.5f;
+        Vector3 wc = Vector3.Transform(c, w);
+        float ex = MathF.Abs(w.M11) * h.X + MathF.Abs(w.M21) * h.Y + MathF.Abs(w.M31) * h.Z;
+        float ey = MathF.Abs(w.M12) * h.X + MathF.Abs(w.M22) * h.Y + MathF.Abs(w.M32) * h.Z;
+        float ez = MathF.Abs(w.M13) * h.X + MathF.Abs(w.M23) * h.Y + MathF.Abs(w.M33) * h.Z;
+        return wc.X - ex <= hi.X && wc.X + ex >= lo.X
+            && wc.Y - ey <= hi.Y && wc.Y + ey >= lo.Y
+            && wc.Z - ez <= hi.Z && wc.Z + ez >= lo.Z;
+    }
+
     /// <summary>Offer the gather the faces of part <paramref name="p"/>'s drawn mesh in its reach, in world space
     /// and wound front-face counter-clockwise.</summary>
     private static void WallFaces(DanglyGather g, int p, int[] scratch)
     {
-        if (!SceneDb.PartEnabled[p] || SceneDb.PartMerged[p] || SceneDb.PartKindOf[p] != PartKind.Mesh) return;
+        if (g.Full || !SceneDb.PartEnabled[p] || SceneDb.PartMerged[p] || SceneDb.PartKindOf[p] != PartKind.Mesh) return;
         MeshDef? m = SceneDb.PartMeshDef[p];
         if (m == null || !m.Render || m.Faces.Length == 0) return;
         Matrix4x4 w = SceneDb.PartWorld[p];
+        int rec = SceneDb.PartRecipe[p];
+        Vector3 bmin, bmax;
+        if (rec >= 0) { Box rb = DrawRecipe.ModelBox(rec); bmin = rb.Min; bmax = rb.Max; }
+        else { bmin = m.BMin; bmax = m.BMax; }
+        bool hasBox = bmin.X <= bmax.X && bmin.Y <= bmax.Y && bmin.Z <= bmax.Z && bmin != bmax;
+        if (hasBox && !PartBoxTouches(bmin, bmax, in w, g.Lo, g.Hi)) return;
         if (!Matrix4x4.Invert(w, out Matrix4x4 inv)) return;
         Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
         for (int c = 0; c < 8; c++)
@@ -183,12 +209,15 @@ public static unsafe partial class DbAnim
             lo = Vector3.Min(lo, v);
             hi = Vector3.Max(hi, v);
         }
+        if (hasBox && (hi.X < bmin.X || lo.X > bmax.X || hi.Y < bmin.Y || lo.Y > bmax.Y || hi.Z < bmin.Z || lo.Z > bmax.Z))
+            return;
         int n = MeshBvh.Overlap(m, lo, hi, scratch, out bool full);
         if (full) _dangly.WallTruncated++;
         bool mirrored = w.GetDeterminant() < 0f;
         int nv = m.Positions.Length;
         for (int i = 0; i < n; i++)
         {
+            if (g.Full) { g.Dropped += n - i; break; }
             ref FaceDef f = ref m.Faces[scratch[i]];
             if ((uint)f.V0 >= (uint)nv || (uint)f.V1 >= (uint)nv || (uint)f.V2 >= (uint)nv) continue;
             Vector3 a = Vector3.Transform(m.Positions[f.V0], w), b = Vector3.Transform(m.Positions[f.V1], w),

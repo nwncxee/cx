@@ -158,15 +158,16 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Does a blended body that is no wash or decal draw its fully covered texels solid, deferred-lit and writing
     /// depth? A palette part wearing a graded colour does, and so does a texture whose own alpha blends it (vanilla's
     /// <c>HasAlpha</c>): only its edges pay the blend. Never an env-mapped one, whose alpha is reflectivity, nor a
-    /// soft texture under a content stage, which owns its alpha.</summary>
-    internal static bool BodySplits(bool plt, bool softAlpha, bool env, bool content) => !env && (plt || softAlpha && !content);
+    /// soft texture under a content stage that alters coverage or alpha.</summary>
+    internal static bool BodySplits(bool plt, bool softAlpha, bool env, bool altersAlpha) => !env && (plt || softAlpha && !altersAlpha);
 
     /// <summary>Does the depth prepass lay a split's solid interior, so its G-buffer draw shades each pixel once where
-    /// leaves overlap? A blended body of the plain program does; a pulled wash, a content pair, and a batch drawn
-    /// in another class (a slot reclassified mid-frame keeps its wash for that frame) do not.</summary>
-    internal static bool BodyPrepasses(byte cls, byte wash, bool hosted, int src, int dst)
-        => cls == (byte)AlloyClass.Blended && !hosted && !WashPulls(wash)
-           && Issue.SplitsSolid(wash, twin: false, decal: false, src, dst);
+    /// leaves or snowdrifts overlap? Any blended split whose shader leaves alpha untouched does (plain or settled
+    /// content pair without own alpha/depth); a pulled wash, an alpha-altering content pair, and a batch drawn in
+    /// another class (a slot reclassified mid-frame keeps its wash for that frame) do not.</summary>
+    internal static bool BodyPrepasses(byte cls, byte wash, bool altersAlpha, int src, int dst, bool twin = false)
+        => cls == (byte)AlloyClass.Blended && !altersAlpha && !WashPulls(wash)
+           && Issue.SplitsSolid(wash, twin, decal: false, src, dst);
 
     /// <summary>The <c>_oWash</c> a slot takes: <see cref="DbWashMode"/>'s, or <see cref="WashBody"/> where
     /// <see cref="BodySplits"/> says so.</summary>
@@ -177,7 +178,7 @@ public sealed unsafe partial class AlloyRenderer
         TexId diffuse = DbTexOf(part, recipe, 0);
         bool soft = (DrawRecipe.Flags(recipe) & RecipeFlag.SoftAlpha) != 0;
         return BodySplits(TexRegistry.KindOf(diffuse) == TexKind.Plt, soft, DbEnvMapped(part, diffuse),
-                          ShaderFeatures.IsContent(DrawRecipe.Feat(recipe))) ? WashBody : w;
+                          ContentPrograms.MayAlterAlpha(DrawRecipe.Feat(recipe))) ? WashBody : w;
     }
 
     /// <summary>Derive the decal, class and wash routing for a DB part from its recipe and effective material flags.</summary>

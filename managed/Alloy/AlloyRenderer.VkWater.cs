@@ -41,6 +41,13 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The stage's own locations, past the ones a plain program's build resolves.</summary>
         public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, CubeCount = -1, Splash = -1;
         public int PrewarmMask;
+        /// <summary>Dedicated slot-index storage buffer and CPU scratch arrays for <c>VkWaterCover</c> so overhead
+        /// static water roofs draw 360° unculled without mutating the colour frame's slot buffer or draw tallies.</summary>
+        public BufferId CoverSlots;
+        public long CoverSlotCap;
+        public int[] CoverSlotList = [], CoverCount = [], CoverFirst = [], CoverBase = [];
+        public byte[] CoverFmt = [];
+        public int[] CoverOrderSlot = [], CoverOrderCount = [], CoverOrderFirst = [], CoverOrderBase = [];
     }
 
     private static VkWaterState _vkWater = new();
@@ -242,12 +249,13 @@ public sealed unsafe partial class AlloyRenderer
         BindPass(s.CubeCount, viewport, near, far);
     }
 
-    /// <summary>Is <paramref name="feat"/> a hosted custom content shader for <see cref="AlloyClass.Water"/>? True
-    /// whenever the material names a content pair that has not settled onto the plain stock path (regardless of
-    /// <c>RecipeFlag.Lit</c>, so unlit/additive/decal <c>sample_framebuffer 2</c> shaders still host); a pair whose
-    /// halves settled as plain or refused routes back to stock water instead of skipping permanently.</summary>
+    /// <summary>Is <paramref name="feat"/> a hosted <c>sample_framebuffer 2</c> custom content shader for
+    /// <see cref="AlloyClass.Water"/>? Only pairs explicitly flagged by a <c>sample_framebuffer 2</c> material
+    /// (<see cref="ContentPrograms.IsWaterWanted"/>) and not settled as plain/refused host here; regular
+    /// <c>renderhint water</c> / <c>bumpyshinytexture</c> planes always draw stock water and never run custom
+    /// shaders in forward stage.</summary>
     internal static bool VkWaterIsHostedContent(int feat)
-        => ShaderFeatures.IsContent(feat) && !ContentPrograms.IsPlain(feat);
+        => ShaderFeatures.IsContent(feat) && ContentPrograms.IsWaterWanted(feat) && !ContentPrograms.IsPlain(feat);
 
     /// <summary>Whether a hosted <c>sample_framebuffer 2</c> content batch writes depth: additive effects
     /// (<c>blending additive</c>, dst = <see cref="Issue.AuroraOne"/>) leave depth untouched; non-additive
@@ -312,6 +320,11 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>Does a water-class batch occlude overhead rain/snow in the cover map (<c>weather.waterroof</c>)?
+    /// Opaque/alpha water planes shed snow; additive distortion spells (<c>dst == AuroraOne</c>) do not.</summary>
+    internal static bool VkWaterShedsCover(byte cls, byte dst)
+        => cls == (byte)AlloyClass.Water && VkWaterContentDepthWrite(dst);
+
     /// <summary>The copy's readers and the class's draw are done: the snapshot is no longer bound.</summary>
     private static void VkWaterDone()
     {
@@ -354,8 +367,15 @@ public sealed unsafe partial class AlloyRenderer
             "stock water requires both the snapshot and solid_noise");
         check.Expect(!VkWaterContentDepthWrite(Issue.AuroraOne) && VkWaterContentDepthWrite(Issue.AuroraOneMinusSrcAlpha),
             "additive sample_framebuffer 2 content disables depth write while non-additive refraction/volume content writes depth");
+        check.Expect(VkWaterShedsCover((byte)AlloyClass.Water, Issue.AuroraOneMinusSrcAlpha)
+                  && !VkWaterShedsCover((byte)AlloyClass.Water, Issue.AuroraOne)
+                  && !VkWaterShedsCover((byte)AlloyClass.Blended, Issue.AuroraOneMinusSrcAlpha),
+            "water planes shed overhead snow/rain cover while additive distortion volumes and non-water batches do not");
         var waterMtr = MtrDef.Parse(System.Text.Encoding.ASCII.GetBytes("customshadervs cx_sc_vkwater_v\ncustomshaderfs cx_sc_vkwater_f\n"), "selfcheck");
         int wFeat = ContentPrograms.Register(waterMtr);
+        check.Expect(!VkWaterIsHostedContent(wFeat),
+            "a regular water/world content pair without sample_framebuffer 2 is never hosted in the forward water pass");
+        ContentPrograms.WantWater(wFeat);
         check.Expect(VkWaterIsHostedContent(wFeat) && !ContentPrograms.AskReady(wFeat)
                   && VkWaterRouteFor(VkWaterIsHostedContent(wFeat), false, snapshotReady: true, noiseReady: true) == VkWaterRoute.Skip,
             "unsettled sample_framebuffer 2 content pair treats batch as hosted and skips while compiling");

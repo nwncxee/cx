@@ -437,11 +437,11 @@ public sealed unsafe partial class AlloyRenderer
     /// surface would stamp solid depth over everything drawn after it. A WASH is in -- vanilla draws that part
     /// alpha-tested and depth-writing in bucket 1; a content pair whose depth is its own is out, its draw moves it.</summary>
     private static bool BlendLaysDepth(int g)
-        => !ContentPrograms.OwnDepth(_gFeat[g]) && _gLit[g];
+        => !ShaderFeatures.OutOfPrepass(_gFeat[g]) && _gLit[g];
 
-    /// <summary>Does the feature sweep of the prepass take this batch? The cutout class, and every content pair whose
-    /// depth is its own -- through the pair's depth twin, which runs its vertex half and its coverage, and only where the
-    /// handle table carries its maps to it.</summary>
+    /// <summary>Does the feature sweep of the prepass take this batch? The cutout class, and every deferred-hosted
+    /// content pair whose depth is its own -- through the pair's depth twin, which runs its vertex half and its
+    /// coverage, and only where the handle table carries its maps to it.</summary>
     private static bool FeatPrepassable(int g)
     {
         int f = _gFeat[g];
@@ -449,15 +449,24 @@ public sealed unsafe partial class AlloyRenderer
         if (AlloyClasses.Blends(_gCls[g])) return false;
         // CX-189: nor a coverage cutout -- a 0.2-cut depth laid first would hide the background its fringe blends over
         if (_gA2c[g]) return false;
-        if (ContentPrograms.OwnDepth(f)) return ContentPrograms.DepthProgram(f) != 0;
+        if (ShaderFeatures.OutOfPrepass(f))
+            return _vkc.GbufWritten && !_capturing && ContentPrograms.DepthProgram(f) != 0
+                   && VkContent(f, ContentVariant.Deferred) != null;
         return _gCls[g] == (byte)AlloyClass.Cutout;
     }
 
     /// <summary>Does the feature sweep lay batch <paramref name="g"/>'s solid interior (<see cref="BodyPrepasses"/>), cut at
     /// <see cref="AlloyClasses.SolidCut"/>, for its G-buffer draw to match?</summary>
     private static bool SolidPrepassable(int g)
-        => _gLit[g] && !ShaderFeatures.OutOfPrepass(_gFeat[g])
-           && BodyPrepasses(_gCls[g], _gWash[g], Issue.HostedBody(true, _gFeat[g]), _gSrc[g], _gDst[g]);
+    {
+        int f = _gFeat[g];
+        if (!_gLit[g] || ShaderFeatures.OutOfPrepass(f)) return false;
+        bool altersAlpha = ContentPrograms.MayAlterAlpha(f);
+        bool twin = _gWash[g] == 0 && !_gDecal[g] && _vkc.GbufWritten && !_capturing
+                    && !altersAlpha && Issue.HostedBody(true, f)
+                    && VkContent(f, ContentVariant.Deferred) != null;
+        return BodyPrepasses(_gCls[g], _gWash[g], altersAlpha, _gSrc[g], _gDst[g], twin);
+    }
 
     /// <summary>The viewport-space rectangle the coverage tail's bounding spheres project into, padded a pixel.
     /// A part with no cull sphere of its own (skinned, dangly, a displacing feature -- most hair) takes its

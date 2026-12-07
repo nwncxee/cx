@@ -971,5 +971,6 @@ public static partial class TileBuild
         _arenaAsks -= plan.Meshes.Length;
         foreach (int[] members in plan.Members) if (members.Length > 1) _mergedNodes -= members.Length - 1;
         foreach (int r in plan.Ranges) if (r >= 0) MeshArena.Release(r);
+        MeshArena.ForgetMeshes(plan.Meshes);
     }
 }

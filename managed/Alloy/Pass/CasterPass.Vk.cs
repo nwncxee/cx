@@ -57,6 +57,8 @@ public sealed unsafe partial class CasterPass
         /// <summary>A still caster reached the cover view since its last bake, and the frame that bake ran.</summary>
         public bool CoverArrived;
         public int CoverBakedAt;
+        /// <summary>The cover layer was freshly baked this frame and awaits its static water roof stamp.</summary>
+        public bool CoverWaterPending;
         /// <summary>The lightmap bake's scratch cubes: the count and face size it last asked for, and what the array was made at.</summary>
         public int BakeWant, BakeSizeWant, BakeSize, BakeCubes;
         /// <summary>The size and layer count each array was made at: a knob change remakes it.</summary>
@@ -126,10 +128,16 @@ public sealed unsafe partial class CasterPass
         // the hand-over runs whatever the queue held: a frame that only CLEARED a layer (the static faces of a
         // roaming light) still left that array in its write layout
         bool ok = n == 0 || VkFlushLayered(cl, n);
-        // the grass into the cascades the flush just re-baked, while they are still depth targets
+        // the grass and water roofs into the layers the flush just re-baked, while they are still depth targets
         if (ok && _vk.Dev is VkBackend vk)
         {
             AlloyRenderer.VkGrassShadows(vk, cl, _vk.Cascades, _vk.GrassStatic, _vk.SunDyn, _vk.GrassDyn, _mapSize);
+            if (_vk.CoverWaterPending)
+            {
+                _vk.CoverWaterPending = false;
+                if (Weather.WaterRoof.V && CoverVp.M44 != 0f)
+                    AlloyRenderer.VkWaterCover(vk, cl, _vk.Cascades, CoverLayer, _mapSize, CoverVp);
+            }
             if (_coverNew) CoverReadQueue(vk, cl);
         }
         _vk.GrassStatic = _vk.GrassDyn = 0;

@@ -82,10 +82,31 @@ public static unsafe partial class ModelCache
     /// <summary><see cref="Pump"/> calls, i.e. frames with a drip: the loader-reference clock.</summary>
     private static long _drip;
 
-    /// <summary>Fired just before a model leaves the cache, so whoever uploaded its meshes can let them go --
-    /// <c>MeshArena.Release</c> subscribes. Eviction, NOT refcount zero, is the edge (ADR 0028 section 3): a
-    /// model at zero references is still resident and still drawable.</summary>
+    /// <summary>Fired just before a model leaves the cache, so whoever holds arena or texture references on its
+    /// behalf (<c>TileBuild.Forget</c>, <c>DrawRecipe.Forget</c>, <c>MeshBvh.Evict</c>) can release them first.
+    /// Eviction, NOT refcount zero, is the edge (ADR 0028 section 3): a model at zero references is still resident
+    /// and still drawable.</summary>
     public static Action<ModelDef>? Evicting;
+
+    private sealed class EvictTailState { public Action<ModelDef>? After; }
+    private static readonly EvictTailState _evictTail = new();
+
+    /// <summary>Fired right AFTER <see cref="Evicting"/> has run for a leaving model, so <c>MeshArena.Forget</c>
+    /// always inspects refcounts and clears mesh shortcuts after <c>TileBuild</c> and <c>DrawRecipe</c> have
+    /// released their arena ranges.</summary>
+    public static Action<ModelDef>? EvictingAfter
+    {
+        get => _evictTail.After;
+        set => _evictTail.After = value;
+    }
+
+    private static void NotifyEvicting(ModelDef def)
+    {
+        try { Evicting?.Invoke(def); }
+        catch (Exception e) { Say("evict-hook", $"ModelCache: {def.Name}: the evict hook threw -- {e.Message}"); }
+        try { _evictTail.After?.Invoke(def); }
+        catch (Exception e) { Say("evict-hook", $"ModelCache: {def.Name}: the post-evict hook threw -- {e.Message}"); }
+    }
 
     private static long _hits, _misses, _parsed, _waitTicks, _evicted, _absent, _cycles, _missingSupers,
                         _overRelease, _timeouts, _nosource, _prefetched, _prefetchHits, _renamed, _stale,
@@ -154,8 +175,7 @@ public static unsafe partial class ModelCache
                 ModelDef d = defs[i];
                 NoteResidentMeshes(d, -1);
                 Forget(d);
-                try { Evicting?.Invoke(d); }
-                catch (Exception e) { Say("evict-hook", $"ModelCache: {d.Name}: the evict hook threw -- {e.Message}"); }
+                NotifyEvicting(d);
                 d.Super = null;
                 _evicted++;
             }
@@ -734,8 +754,7 @@ public static unsafe partial class ModelCache
             _bySlot.Remove(def);
             NoteResidentMeshes(def, -1);
             Forget(def);
-            try { Evicting?.Invoke(def); }
-            catch (Exception e) { Say("evict-hook", $"ModelCache: {def.Name}: the evict hook threw -- {e.Message}"); }
+            NotifyEvicting(def);
             def.Super = null;
         }
         if (ev.SuperSlot >= 0) DelRefSlot(ev.SuperSlot);

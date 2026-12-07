@@ -207,6 +207,7 @@ internal static partial class ContentStage
             sb.Append(vanillaDefs);
             if (!vanillaDefs.EndsWith('\n')) sb.Append('\n');
             sb.Append("#define CX_CONTENT_PROGRAM 1\n");
+            if (r.Cuts || r.SetsAlpha) sb.Append("#define CX_CONTENT_OWN_ALPHA 1\n");
             if (r.Post) sb.Append("#define CX_CONTENT_POST 1\n");
             if (r.AlphaPost) sb.Append("#define CX_CONTENT_ALPHA_POST 1\n");
             if (EnvStage.IsMatch(flat)) sb.Append("#define CX_CONTENT_ENVMAP 1\n");

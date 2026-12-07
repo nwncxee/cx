@@ -152,12 +152,12 @@ void main()
 #if defined(CX_BLENDED_LIT) || defined(CX_DEFERRED)
         earlyTex = texture(uTex, vUV, uLodBias);
         earlyA = earlyTex.a;
-#ifndef CX_CONTENT_PROGRAM
+#if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)
         if (CxCoverCut(earlyA, d.rot.w)) discard;
 #endif
 #else
         earlyA = texture(uTex, vUV, uLodBias).a;
-#ifndef CX_CONTENT_PROGRAM
+#if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)
         if (CxCoverCut(earlyA, d.rot.w)) discard;
 #endif
 #endif
@@ -383,7 +383,7 @@ void main()
     // #126: the cutout, on the FINAL diffuse alpha and ahead of every other branch -- a discarded
     // fragment must cost neither the material synthesis nor a probe sample, and the probe capture
     // has to punch the same holes the screen does or the cube reflects solid foliage.
-#ifndef CX_CONTENT_PROGRAM
+#ifndef CX_CONTENT_OWN_ALPHA
     if (CxCoverCut(coverage, d.rot.w)) discard;
 #endif
     // #121: the diffuse ALPHA is the reflectivity mask on env-mapped content (inc_standard.shd:248,

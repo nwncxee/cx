@@ -62,9 +62,10 @@ public static unsafe partial class MeshArena
     /// one area, because the area left behind gives its places back. ponytail: a refusal may be fragmentation
     /// rather than a full block -- it counts either way, and the upgrade is a second buffer per format.</summary>
     private const int MaxVerts = 1 << 23;
-    /// <summary>Indices the shared element arena may hold (16M x 2 B = 32 MiB): scaled with
-    /// <see cref="MaxVerts"/>.</summary>
-    private const int MaxIndices = 16 << 20;
+    /// <summary>Indices the shared element arena may hold (64M x 2 B = 128 MiB, grown on demand from 1 MiB):
+    /// sized so large persistent-world areas with LOD0/1/2 runs and charted copies do not exhaust the element
+    /// block before idle-model eviction reclaims room.</summary>
+    private const int MaxIndices = 64 << 20;
     /// <summary>A mesh past this cannot be addressed by a 16-bit index. The engine's own vertex count is a
     /// <c>ushort</c> (<c>MdlNodeTriMesh+0x284</c>), so no model file reaches it.</summary>
     private const int MaxMeshVerts = 65536;
@@ -77,7 +78,59 @@ public static unsafe partial class MeshArena
     internal enum Refusal : byte { None, Empty, TooManyVerts, Section, Elements, Table, Again, NoBlock }
     private static readonly string[] RefusalName = { "none", "empty", "verts-over-64k", "section-full", "element-full", "table-full", "again-unchanged", "no-virtual-block" };
 
-    private const byte ReleaseOver = 3;
+    private const byte ReleaseZero = 2, ReleaseOver = 3;
+
+    /// <summary>Live (refcount &gt; 0) vertex and index element counts across the arena, updated synchronously on
+    /// 0↔1 refcount transitions so <see cref="Short"/> and <see cref="AboveShare"/> react immediately when
+    /// <see cref="DrawRecipe"/> evicts idle models before GPU flight finishes.</summary>
+    private sealed class LiveUsageState
+    {
+        public long Indices;
+        public readonly long[] Verts = new long[Formats];
+    }
+
+    private static readonly LiveUsageState _live = new();
+
+    private static void LiveDelta(in Range rr, int sign)
+    {
+        _live.Verts[(int)rr.Format] += (long)sign * rr.NV;
+        _live.Indices += (long)sign * ((long)rr.Cnt0 + rr.Cnt1 + rr.Cnt2);
+    }
+
+    /// <summary>True when the shared element arena or any vertex section has less than a <paramref name="share"/>-th
+    /// of its virtual capacity free across live (refcount &gt; 0) ranges.</summary>
+    internal static bool Short(int share)
+    {
+        if (share <= 0) return false;
+        lock (_gate)
+        {
+            if (_live.Indices > _idx.Cap - _idx.Cap / share) return true;
+            for (int f = 0; f < Formats; f++)
+                if (_live.Verts[f] > _sect[f].Cap - _sect[f].Cap / share) return true;
+            return false;
+        }
+    }
+
+    /// <summary>True when live element or vertex occupancy exceeds <c>Cap / keepShare</c>, used at area edges to
+    /// trim idle models behind the loading screen.</summary>
+    internal static bool AboveShare(int keepShare)
+    {
+        if (keepShare <= 0) return false;
+        lock (_gate)
+        {
+            if (_live.Indices > _idx.Cap / keepShare) return true;
+            for (int f = 0; f < Formats; f++)
+                if (_live.Verts[f] > _sect[f].Cap / keepShare) return true;
+            return false;
+        }
+    }
+
+    internal static int HeldPastEvictionForCheck => _heldPastEviction;
+
+    internal static (long Indices, long Verts) LiveUsageForCheck(Fmt f)
+    {
+        lock (_gate) return (_live.Indices, _live.Verts[(int)f]);
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeParked
@@ -427,7 +480,9 @@ public static unsafe partial class MeshArena
     /// <summary>One more holder, and <paramref name="mesh"/> becomes one of the keys the free takes back.</summary>
     private static void Take(int range, MeshDef mesh)
     {
+        bool wasZero = cxrs_arena_book_refs(_book, range) == 0;
         if (cxrs_arena_book_add_ref(_book, range) == 0) return;
+        if (wasZero) LiveDelta(in _ranges[range], +1);
         _unsharedBytes += (long)_ranges[range].NV * StrideOf[(int)_ranges[range].Format] * 4;
         ref List<MeshDef>? keys = ref _ranges[range].Keys;
         keys ??= new List<MeshDef>(1);
@@ -440,7 +495,9 @@ public static unsafe partial class MeshArena
     {
         lock (_gate)
         {
+            bool wasZero = cxrs_arena_book_refs(_book, range) == 0;
             if (cxrs_arena_book_add_ref(_book, range) == 0) return;
+            if (wasZero) LiveDelta(in _ranges[range], +1);
             _unsharedBytes += (long)_ranges[range].NV * StrideOf[(int)_ranges[range].Format] * 4;
         }
     }
@@ -458,28 +515,47 @@ public static unsafe partial class MeshArena
                 if (_logLeft-- > 0) _log?.Info($"MeshArena: range {range} released more times than it was taken");
                 return;
             }
+            if (res == ReleaseZero) LiveDelta(in _ranges[range], -1);
             _unsharedBytes -= (long)_ranges[range].NV * StrideOf[(int)_ranges[range].Format] * 4;
         }
     }
 
     private static bool Alive(int r) => cxrs_arena_book_is_live(_book, r) != 0;
 
-    /// <summary>The model-cache eviction edge (<c>ModelCache.Evicting</c>): the model is leaving, so the
-    /// reference-identity shortcuts to its meshes go with it. It holds no arena REFERENCE -- those belong to
-    /// the parts, and <c>PartTree.Free</c> returns them when the objects die -- so nothing is released here; a
-    /// range still held is a part that outlived its model, named once and counted.</summary>
+    /// <summary>The model-cache post-eviction edge (<c>ModelCache.EvictingAfter</c>): runs after <c>TileBuild</c>
+    /// and <c>DrawRecipe</c> have released their arena refs for <paramref name="model"/>. Drops the leaving model's
+    /// reference-identity shortcuts and counts a leak only when no other live model shares the range yet refs remain.</summary>
     internal static void Forget(ModelDef model)
     {
         lock (_gate)
             foreach (NodeDef n in model.Nodes)
             {
                 if (n.Mesh == null || !_byMesh.Remove(n.Mesh, out (int Range, uint Gen) at)) continue;
-                int refs = Alive(at.Range) && cxrs_arena_book_gen(_book, at.Range) == at.Gen
-                    ? cxrs_arena_book_refs(_book, at.Range) : 0;
+                if (!Alive(at.Range) || cxrs_arena_book_gen(_book, at.Range) != at.Gen) continue;
+                List<MeshDef>? keys = _ranges[at.Range].Keys;
+                keys?.Remove(n.Mesh);
+                // Another live model's MeshDef still shares this content-deduplicated range.
+                if (keys is { Count: > 0 }) continue;
+                int refs = cxrs_arena_book_refs(_book, at.Range);
                 if (refs <= 0) continue;
                 _heldPastEviction++;
                 if (_logLeft-- > 0)
                     _log?.Info($"MeshArena: model '{model.Name}' was evicted while {refs} part(s) still draw its mesh");
+            }
+    }
+
+    /// <summary>Drop reference-identity shortcuts for synthesized merged meshes (e.g. <c>TileBuild</c> plans)
+    /// once their ranges have been released, preventing stale <c>MeshDef</c> references from lingering in
+    /// <see cref="_byMesh"/> or <see cref="Range.Keys"/>.</summary>
+    internal static void ForgetMeshes(ReadOnlySpan<MeshDef> meshes)
+    {
+        lock (_gate)
+            for (int i = 0; i < meshes.Length; i++)
+            {
+                MeshDef m = meshes[i];
+                if (m == null || !_byMesh.Remove(m, out (int Range, uint Gen) at)) continue;
+                if (Alive(at.Range) && cxrs_arena_book_gen(_book, at.Range) == at.Gen)
+                    _ranges[at.Range].Keys?.Remove(m);
             }
     }
 
@@ -626,6 +702,7 @@ public static unsafe partial class MeshArena
         if (n2 > 0 && i2 != null) PlaceRun(i2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
 
         cxrs_arena_book_commit_content(_book, id, content, content2, nv, mesh.Indices.Length);
+        LiveDelta(in rr, +1);
         _acquired++;
         _unsharedBytes += (long)nv * stride * 4;
         if (_logLeft-- > 0)
@@ -710,8 +787,10 @@ public static unsafe partial class MeshArena
             ref Range rr = ref _ranges[j.Id];
             if (rr.Cnt1 != 0 || rr.Cnt2 != 0) continue;
             bool any = false;
-            if (j.N1 > 0 && j.I1 != null) any |= PlaceRun(j.I1, j.N1, out rr.Off1, out rr.Cnt1, out rr.IA1);
-            if (j.N2 > 0 && j.I2 != null) any |= PlaceRun(j.I2, j.N2, out rr.Off2, out rr.Cnt2, out rr.IA2);
+            int added = 0;
+            if (j.N1 > 0 && j.I1 != null && PlaceRun(j.I1, j.N1, out rr.Off1, out rr.Cnt1, out rr.IA1)) { any = true; added += rr.Cnt1; }
+            if (j.N2 > 0 && j.I2 != null && PlaceRun(j.I2, j.N2, out rr.Off2, out rr.Cnt2, out rr.IA2)) { any = true; added += rr.Cnt2; }
+            if (added > 0 && cxrs_arena_book_refs(_book, j.Id) > 0) _live.Indices += added;
             if (any) PublishOne(j.Id);
         }
     }
@@ -750,8 +829,12 @@ public static unsafe partial class MeshArena
             int have = cxrs_arena_book_lookup_content(_book, key, content, nv, n0);
             if (have > 0)
             {
+                bool wasZero = cxrs_arena_book_refs(_book, have) == 0;
                 if (cxrs_arena_book_add_ref(_book, have) != 0)
+                {
+                    if (wasZero) LiveDelta(in _ranges[have], +1);
                     _unsharedBytes += (long)_ranges[have].NV * StrideOf[(int)_ranges[have].Format] * 4;
+                }
                 return have;
             }
             int stride = StrideOf[(int)fmt];
@@ -785,6 +868,7 @@ public static unsafe partial class MeshArena
             if (n2 > 0 && i2 != null) PlaceRun(i2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
 
             cxrs_arena_book_commit_content(_book, id, key, content, nv, n0);
+            LiveDelta(in rr, +1);
             _acquired++;
             _unsharedBytes += (long)nv * stride * 4;
             PublishOne(id);
@@ -1150,6 +1234,8 @@ public static unsafe partial class MeshArena
             DestroyBlocks();
             _sect = NewSections();
             _idx = new ElementState { Cap = MaxIndices };
+            _live.Indices = 0;
+            Array.Clear(_live.Verts);
             _acquired = _freed = _refused = _heldPastEviction = 0;
             _weldedFromParse = _noNormals = 0;
             _unsharedBytes = 0;

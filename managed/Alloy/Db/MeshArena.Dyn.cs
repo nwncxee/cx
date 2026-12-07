@@ -31,7 +31,12 @@ public static unsafe partial class MeshArena
             {
                 if (_ranges[have].Keys is { Count: > 0 } keys && ReferenceEquals(keys[0], mesh))
                 {
-                    cxrs_arena_book_add_ref(_book, have);
+                    bool wasZero = cxrs_arena_book_refs(_book, have) == 0;
+                    if (cxrs_arena_book_add_ref(_book, have) != 0)
+                    {
+                        if (wasZero) LiveDelta(in _ranges[have], +1);
+                        _unsharedBytes += (long)_ranges[have].NV * StrideOf[(int)_ranges[have].Format] * 4;
+                    }
                     return have;
                 }
                 _dynLedger.Stale++;

@@ -268,8 +268,10 @@ internal static partial class ContentStage
                      $"a stage that rebuilds its shine and sets its alpha after the lighting call routes as '{tint.RouteNote}' ({tint.Refused})");
         Result whole = Translate("cx_fixwhole", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
         check.Expect(whole.Refused == null && whole.Post && !whole.Cuts && !whole.SetsAlpha
+                     && !whole.Host.Contains("#define CX_CONTENT_OWN_ALPHA 1")
+                     && postAlpha.Host.Contains("#define CX_CONTENT_OWN_ALPHA 1")
                      && whole.Host.Contains("void CxContentMain()\n{\n}") && whole.Notes.Any(n => n.Contains("lights itself")),
-                     "a stage that never calls ApplyStandardShader is not all post body, sets alpha, or is not noted");
+                     "CX_CONTENT_OWN_ALPHA or whole-post routing drifted");
         Result mine = Translate("cx_fixown", true, FixtureText, AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs,
                                 "vec3 ApplyColorSpace(vec3 c) { return c; }\n", 8193, 37);
         check.Expect(mine.Refused == null && mine.Host.Contains("vec3 CxConOwn_ApplyColorSpace(vec3 c) { return c * c; }")

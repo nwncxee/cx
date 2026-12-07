@@ -78,8 +78,9 @@ public sealed class DanglyGather
 
     private readonly Vector3[] _joint = new Vector3[DanglyRig.MaxJoints], _root = new Vector3[DanglyRig.MaxJoints];
     private readonly float[] _reach = new float[DanglyRig.MaxJoints], _near = new float[DanglyRig.MaxJoints];
-    private readonly Vector3[] _vert = new Vector3[MaxVertexBones];
+    private readonly Vector3[] _vert = new Vector3[MaxVertexBones], _vertByJoint = new Vector3[MaxVertexBones];
     private readonly int[] _vertJoint = new int[MaxVertexBones];
+    private readonly int[] _jointVertStart = new int[DanglyRig.MaxJoints], _jointVertEnd = new int[DanglyRig.MaxJoints];
     private int _nj, _nv;
 
     private readonly Vector4[] _plane = new Vector4[MaxCandidates], _e0 = new Vector4[MaxCandidates],
@@ -99,6 +100,9 @@ public sealed class DanglyGather
 
     /// <summary>Faces, pairs and vertex-bone pairs the last gather could not keep.</summary>
     public int Dropped;
+
+    /// <summary>True once the candidate face or pair buffers are full so callers can stop offering triangles early.</summary>
+    public bool Full => _faces >= MaxCandidates || _pairs >= MaxCandidatePairs;
 
     /// <summary>Start a gather for <paramref name="rig"/> at <paramref name="world"/>, its mesh's rest vertices
     /// <paramref name="rest"/> in node space. False when the rig has nothing that moves.</summary>
@@ -125,6 +129,8 @@ public sealed class DanglyGather
         if (Lo.X > Hi.X) return false;
         _nj = nj;
         _nv = 0;
+        Array.Clear(_jointVertStart, 0, nj);
+        Array.Clear(_jointVertEnd, 0, nj);
         SkinDef? skin = rig.Skin;
         if (skin == null) return true;
         int nv = Math.Min(rest.Length, Math.Min(skin.Weights.Length, skin.BoneIndices.Length / 4));
@@ -142,7 +148,22 @@ public sealed class DanglyGather
                 if (_nv == MaxVertexBones) { Dropped++; continue; }
                 _vert[_nv] = at;
                 _vertJoint[_nv++] = j;
+                _jointVertEnd[j]++;
             }
+        }
+        // Group vertices by joint so Offer only scans vertices belonging to joints that passed the plane/reach test.
+        int cursor = 0;
+        for (int j = 0; j < nj; j++)
+        {
+            _jointVertStart[j] = cursor;
+            int cnt = _jointVertEnd[j];
+            _jointVertEnd[j] = cursor;
+            cursor += cnt;
+        }
+        for (int v = 0; v < _nv; v++)
+        {
+            int j = _vertJoint[v];
+            _vertByJoint[_jointVertEnd[j]++] = _vert[v];
         }
         return true;
     }
@@ -174,12 +195,16 @@ public sealed class DanglyGather
             any = true;
         }
         if (!any) return;
-        for (int v = 0; v < _nv; v++)
+        for (int j = 0; j < _nj; j++)
         {
-            int j = _vertJoint[v];
-            if ((uint)j >= (uint)_nj || float.IsNaN(_near[j])) continue;
-            float sv = Vector3.Dot(n, _vert[v]) + d;
-            if (sv >= -RestSlop) _near[j] = MathF.Min(_near[j], sv);
+            float near = _near[j];
+            if (float.IsNaN(near)) continue;
+            for (int v = _jointVertStart[j], end = _jointVertEnd[j]; v < end; v++)
+            {
+                float sv = Vector3.Dot(n, _vertByJoint[v]) + d;
+                if (sv >= -RestSlop && sv < near) near = sv;
+            }
+            _near[j] = near;
         }
 
         int f = -1;

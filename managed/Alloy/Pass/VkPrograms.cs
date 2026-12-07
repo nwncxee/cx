@@ -347,6 +347,16 @@ internal static class VkPrograms
         }
         ContentVariants(check, log);
         SkyVariants(check, log);
+        string splashSrc = ShaderResource.Tokens(ShaderSource.Content(ShaderStages.Source(Weather.ShdSplashCs), log));
+        VkProgramText splashCs = VkGlsl.TranslateCompute(splashSrc, Units);
+        check.Expect(splashCs.Error == null && splashCs.Loose.Exists(m => m.Name == "uWxViz"),
+                     $"cx_splash_cs translates as a Vulkan compute stage with uWxViz ({splashCs.Error ?? "missing uWxViz"})");
+        if (splashCs.Error == null)
+        {
+            byte[]? spv = VulkanToolchain.Compile(VkBackend.Translate(splashCs.Cs), "vk weather splash prepass check",
+                                                  ShaderKind.ComputeShader, out string err);
+            check.Expect(spv != null, $"cx_splash_cs compiles to SPIR-V ({err})");
+        }
         log.Info(check.Ok ? $"VkPrograms.SelfCheck: passed -- loose members {string.Join(", ", counts)}" : "VkPrograms.SelfCheck: FAILED");
     }
 

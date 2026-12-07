@@ -263,8 +263,8 @@ public sealed unsafe partial class AlloyRenderer
             arena0 = s.ArenaUsed;
             b = new VkBound { Fmt = -1, Tex = -1 };
             VkPassStart(side, w, h);
-            // what the accumulation stepped over, the plain-blend way with vanilla's depth write, then the class's depth
-            if (s.OitOut > 0) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd with { Oit = VkOitPart.Hosted }, vp, viewport, near, far, indirect);
+            // what the accumulation stepped over (non-SrcAlpha/OneMinusSrcAlpha blends), then the class's alpha-tested depth
+            if (s.OitOut > 0) ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd with { DepthMask = false, Oit = VkOitPart.Hosted }, vp, viewport, near, far, indirect);
             VkBlendDepth(side, ref b, vp, viewport, near, far, indirect);
         }
         else ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd, vp, viewport, near, far, indirect);
@@ -657,7 +657,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 bool solid = SolidPrepassable(g);
                 if (!(solid || FeatPrepassable(g)) || (_gDis[g] && !_prepassKey) || !_gLit[g]) continue;
-                VkProg? p = ContentPrograms.OwnDepth(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
+                VkProg? p = ShaderFeatures.OutOfPrepass(_gFeat[g]) ? VkContent(_gFeat[g], ContentVariant.Depth) : plain;
                 if (p == null) continue;
                 if (p.Feat != 0 && !s.Dev!.UnderHold)
                 {
@@ -666,6 +666,7 @@ public sealed unsafe partial class AlloyRenderer
                         || !VkTryPipeline(p, fmt, VkTargets.Prepass, 0, out _, asyncOnly: true))
                         continue;
                 }
+                push.Solid = solid ? 1 : 0;
                 push.AlphaCut = solid ? AlloyClasses.SolidCut : AlloyClasses.Discard(_gCls[g]);
                 if (!VkBatch(side, ref b, p, g, VkTargets.Prepass, 0, depth, VkRaster(g), slots, 0, ref push, vp,
                              viewport, near, far, phase, indirect)) continue;
@@ -710,19 +711,23 @@ public sealed unsafe partial class AlloyRenderer
             if (cls == (byte)AlloyClass.Water) { s.Skipped += _gLen[g]; continue; }
             bool lit = _gLit[g];
             bool content = Issue.HostedBody(lit, _gFeat[g]);
-            bool oitOut = Issue.SitsOitOut(content, _gSrc[g], _gDst[g]);
+            bool oitOut = Issue.SitsOitOut(_gSrc[g], _gDst[g]);
             if (r.Oit == VkOitPart.Accum && oitOut) { s.OitOut++; continue; }
             if (r.Oit == VkOitPart.Hosted && !oitOut) continue;
             bool twin = content && s.GbufWritten && !_capturing && g >= _gOpaqueEnd && _gWash[g] == 0
-                        && ContentPrograms.HasDeferred(_gFeat[g]) && VkContent(_gFeat[g], ContentVariant.Deferred) != null;
+                        && VkContent(_gFeat[g], ContentVariant.Deferred) != null;
             bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _gWash[g], twin, decal: _gDecal[g], _gSrc[g], _gDst[g]);
             if (r.Interior && !split) continue;
-            bool deferred = lit && r.Gbuf && (!content || ContentPrograms.HasDeferred(_gFeat[g])) && (viz == 0 || viz == VizLightFrom)
+            if (!r.Gbuf && !r.Interior && Issue.SkipPlainBlendedFallback(content, ContentPrograms.MayAlterAlpha(_gFeat[g]),
+                                                                         ContentPrograms.MayMove(_gFeat[g]), split && r.SplitRan))
+                continue;
+            bool deferred = lit && r.Gbuf && (viz == 0 || viz == VizLightFrom)
                             && !_capturing && (g < _gOpaqueEnd || r.Interior);
             bool blend = AlloyClasses.Blends(cls) && !r.Interior;
             // ponytail: a content pair's additive batch writes its linear colour into the glow layer; a glow variant of the pair is the upgrade
             int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
-            VkProg? contentProg = content ? VkContent(_gFeat[g], deferred ? ContentVariant.Deferred : ContentVariant.Forward) : null;
+            // World passes never run custom shaders in forward stage -- only the deferred G-buffer binds a content twin.
+            VkProg? contentProg = Issue.WorldContentVariant(deferred, content) is { } variant ? VkContent(_gFeat[g], variant) : null;
             if (contentProg != null && !s.Dev!.UnderHold)
             {
                 int fmt = _gVao[g] & ~DbArenaVaoBit;
@@ -732,7 +737,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             VkProg p = contentProg
                        ?? s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!;
-            bool equal = r.MatchDepth && _gPrepassed[g];
+            bool equal = r.MatchDepth && _gPrepassed[g] && !(ShaderFeatures.OutOfPrepass(_gFeat[g]) && contentProg == null);
             bool wash = WashPulls(_gWash[g]) && !equal;
             CompareOp func = equal ? CompareOp.Equal : split && r.SplitRan && !r.Interior ? WorldDepth.Nearer : WorldDepth.NearerOrEqual;
             bool test = !(blend && wash && !Renderer.WashTest.V);

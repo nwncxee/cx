@@ -312,6 +312,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         // once here -- FrameGraph decides the order of the two, and whichever ran second would otherwise miss it.
         _frameInvalidate = _invalidate || !_rebake;
         _sunRan = _cubeRan = false;
+        bool coverRan = false, skyRan = false;
         // #117: the shadow bracket's passes come off FrameGraph, not from the order these two lines sit in.
         foreach ((PassId id, Bracket bracket) in FrameGraph.Passes)
         {
@@ -329,10 +330,10 @@ public sealed unsafe partial class CasterPass : IExtenderService
                     if (onVk) CubePass(focus);
                     break;
                 case PassId.RainCover:
-                    CoverPass(focus, sun);
+                    coverRan = CoverPass(focus, sun);
                     break;
                 case PassId.SkyMap:
-                    SkyPass(sun);
+                    skyRan = SkyPass(sun);
                     break;
             }
         }
@@ -342,7 +343,8 @@ public sealed unsafe partial class CasterPass : IExtenderService
         // passes wrote above assumed the bakes land. A failed flush publishes nothing for the frame instead:
         // the receiver samples no maps (a one-frame blink, never a lie) and the blanket re-bakes from scratch.
         AlloyRenderer.Step("shadow bracket: the layered flush");
-        if (!FlushLayered())
+        bool flushed = FlushLayered();
+        if (!flushed)
         {
             _layerFlushFails++;
             CascadeCount = 0; CubeCount = 0; CoverRelease(); SkyRelease();
@@ -350,9 +352,19 @@ public sealed unsafe partial class CasterPass : IExtenderService
             _invalidate = true; _sunScanned = false; _cubeScanned = false;
         }
         // ...and only now may the frame's invalidation be consumed: every pass that ran reached every one of
-        // its views, so each of them recorded this frame's movers against its own slots.
-        if ((_sunRan || _cubeRan) && (!_sunRan || _sunScanned) && (!_cubeRan || _cubeScanned))
-        { _invalidate = false; _rxPending = false; }
+        // its views, and any skipped pass drops its baked stamps so it bakes fresh when it next wakes.
+        if (ShouldConsumeInvalidate(flushed, _sunRan, _sunScanned, _cubeRan, _cubeScanned, coverRan, skyRan))
+        {
+            if (_invalidate)
+            {
+                if (!_sunRan) { Array.Clear(_sunBaked); Array.Clear(_sunDynValid); Array.Clear(SunDynMask); }
+                if (!_cubeRan) { Array.Clear(_cubeBaked); Array.Clear(_cubeRoam); Array.Clear(_dynPageValid); Array.Clear(CubeDynPage); }
+                if (!coverRan) _coverBaked = false;
+                if (!skyRan) _sky.Baked = false;
+            }
+            _invalidate = false;
+            if (_sunRan && _sunScanned) _rxPending = false;
+        }
         // #303: the culled-vs-drawn sample -- a latent copy of the last view's survivor counts, read back
         // frames later, so the figure reaches the period line without a readback on the draw path.
         LastShadowMs = (System.Diagnostics.Stopwatch.GetTimestamp() - t0) * 1000f / System.Diagnostics.Stopwatch.Frequency;
