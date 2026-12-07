@@ -32,7 +32,7 @@ use crate::services::camera::{
     mode_assist_px, mode_auto_target, mode_enabled, mode_feedback, mode_invert, mode_mouse_look,
     mode_right_drag, mode_sens, mode_threshold, module, player_creature, read_camera_projector,
 };
-use crate::services::camera_bridge::{keyboard_free, ui_hit_test};
+use crate::services::camera_bridge::{action_camera_keyboard_free, keyboard_free, ui_hit_test};
 use crate::services::{free_cam, pointer_capture, read_slot, read_trampoline, store_opt_fn, tab_target};
 use crate::sync::SpinMutex;
 
@@ -154,6 +154,7 @@ static ACTIVATE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static GUI_HIT_NEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ACTION_UPDATE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SEND_MSG_NEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SET_DIALOG_CAM_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static COVER_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 #[repr(C)]
@@ -215,7 +216,7 @@ pub fn action_held() -> bool {
 
 #[inline]
 pub fn crosshair_visible() -> bool {
-    CROSSHAIR_VISIBLE.load(Ordering::Acquire) && !hud_cursor_hidden()
+    CROSSHAIR_VISIBLE.load(Ordering::Acquire) && !hud_crosshair_hidden()
 }
 
 #[inline]
@@ -316,7 +317,45 @@ fn action_gate_open() -> bool {
         gate_up(),
         free_cam::active(),
         crate::sdl::cutscene_mode(),
-        keyboard_free(),
+        action_camera_keyboard_free(),
+    )
+}
+
+#[inline]
+pub(crate) const fn should_suppress_dialog_camera(state: u8, action_allowed: bool) -> bool {
+    state == 1 && action_allowed
+}
+
+unsafe extern "C" fn on_set_dialog_camera(this_ptr: isize, state: u8, speaker: u32) {
+    if should_suppress_dialog_camera(state, mode_action_allowed(mode())) {
+        return;
+    }
+    if let Some(orig) = unsafe { read_trampoline::<fns::SetDialogCameraFn>(&SET_DIALOG_CAM_ORIG) } {
+        unsafe { orig(this_ptr, state, speaker) };
+    }
+}
+
+#[inline]
+pub(crate) const fn hud_crosshair_hidden_for(
+    enabled: bool,
+    in_game: bool,
+    in_world: bool,
+    options_open: bool,
+    cutscene: bool,
+    focused: bool,
+) -> bool {
+    enabled && in_world && !in_game && !options_open && !cutscene && focused
+}
+
+#[inline]
+pub fn hud_crosshair_hidden() -> bool {
+    hud_crosshair_hidden_for(
+        HIDE_HUD_CURSOR.bool_or(true),
+        game_gate::in_game(),
+        game_gate::in_world(),
+        game_gate::options_open(),
+        crate::sdl::cutscene_mode(),
+        crate::services::ui_input::focused(),
     )
 }
 
@@ -1281,6 +1320,19 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
         });
     }
 
+    if ctx.symbols.resolve(ctx.builds, SymId::SetDialogCamera) > 0 {
+        let sdc = ctx.hooks.install_sym(
+            SymId::SetDialogCamera,
+            on_set_dialog_camera as *const () as usize as isize,
+        );
+        SET_DIALOG_CAM_ORIG.store(core::ptr::with_exposed_provenance_mut(sdc as usize), Ordering::Release);
+        ctx.log.info(if sdc != 0 {
+            "MouseLook: hooked CNWCModule::SetDialogCamera -- action camera stays in player control during dialogue"
+        } else {
+            "MouseLook: CNWCModule::SetDialogCamera install refused -- dialogue will still switch camera mode"
+        });
+    }
+
     // AimAssist + cursor read
     let cursor_ok = ctx.builds.require_classes(&[
         "CClientExoApp",
@@ -1464,6 +1516,7 @@ pub fn reset_for_test() {
     GUI_HIT_NEXT.store(core::ptr::null_mut(), Ordering::Release);
     ACTION_UPDATE_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     SEND_MSG_NEXT.store(core::ptr::null_mut(), Ordering::Release);
+    SET_DIALOG_CAM_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     COVER_CB.store(core::ptr::null_mut(), Ordering::Release);
 }
 
@@ -1521,5 +1574,28 @@ mod tests {
         assert!(!hud_cursor_hidden_for(true, false, true, false, false, false, false, true));
         // Window unfocused: cursor must not be held hidden.
         assert!(!hud_cursor_hidden_for(true, false, true, false, false, false, true, false));
+    }
+
+    #[test]
+    fn dialog_camera_suppressed_only_when_entering_with_action_camera_allowed() {
+        // Entering dialog camera (state=1) while action camera is allowed is suppressed.
+        assert!(should_suppress_dialog_camera(1, true));
+        // Leaving/clearing dialog camera (state=2, state=0) always passes through so active dialog cameras still clean up.
+        assert!(!should_suppress_dialog_camera(2, true));
+        assert!(!should_suppress_dialog_camera(0, true));
+        // With action camera disabled, vanilla dialog camera runs untouched.
+        assert!(!should_suppress_dialog_camera(1, false));
+        assert!(!should_suppress_dialog_camera(2, false));
+    }
+
+    #[test]
+    fn hud_crosshair_stays_hidden_in_dialog_while_os_cursor_releases_for_alt_clicks() {
+        // HUD hidden during CX dialog (keyboard_free=false): crosshair stays hidden, OS cursor is NOT held hidden
+        // so unlocking with Alt shows the cursor to click dialogue options.
+        assert!(hud_crosshair_hidden_for(true, false, true, false, false, true));
+        assert!(!hud_cursor_hidden_for(true, false, true, false, false, false, false, true));
+        // HUD visible or knob off: crosshair is not hidden.
+        assert!(!hud_crosshair_hidden_for(false, false, true, false, false, true));
+        assert!(!hud_crosshair_hidden_for(true, true, true, false, false, true));
     }
 }

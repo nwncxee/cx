@@ -25,6 +25,9 @@ internal static unsafe class CameraBridge
     private static byte AnySuppress() => UiHost.AnySuppressChords ? (byte)1 : (byte)0;
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte AnyBlocksActionCam() => UiHost.AnyBlocksActionCamera ? (byte)1 : (byte)0;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte ChatWantsKey() => ChatService.WantsKey ? (byte)1 : (byte)0;
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -75,6 +78,7 @@ internal static unsafe class CameraBridge
             HitTestCb = (nuint)(delegate* unmanaged[Cdecl]<int, int, byte>)&HitTest,
             AnyKbOwnerCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&AnyKbOwner,
             AnySuppressCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&AnySuppress,
+            AnyBlocksActionCamCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&AnyBlocksActionCam,
             ChatWantsKeyCb = (nuint)(delegate* unmanaged[Cdecl]<byte>)&ChatWantsKey,
             CameraCutCb = (nuint)(delegate* unmanaged[Cdecl]<void>)&CameraCut,
             DbFacadeCb = (nuint)(delegate* unmanaged[Cdecl]<nint, uint*, byte>)&DbFacade,

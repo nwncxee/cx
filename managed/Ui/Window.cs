@@ -110,6 +110,10 @@ public sealed class Window
     /// engine keyboard gate); a chord-suppressing window still lets unconsumed keys reach gameplay.</summary>
     public bool SuppressChords;
 
+    /// <summary>When set alongside <see cref="SuppressChords"/>, the window still withholds hotkey chords and
+    /// consumes its own keys/clicks, but does not release the action camera (e.g. CX's conversation window).</summary>
+    public bool AllowsActionCamera;
+
     /// <summary>A press on this window's hit area is offered to it before any engine GUI object beneath (it is drawn on
     /// top); declined, the engine object takes it. With <see cref="SuppressChords"/> as well it is modal: it is asked
     /// first for every press and wheel notch, ahead of NUI too, as the radial cascade's click-away needs.</summary>

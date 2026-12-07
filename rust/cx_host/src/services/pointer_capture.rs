@@ -392,7 +392,7 @@ mod tests {
     fn hud_hidden_hold_survives_capture_toggle_and_engine_show_cursor() {
         reset_for_test();
         FAKE_CURSOR_SHOWN.store(1, Ordering::Release);
-        let mut slot: fns::SdlShowCursorFn = fake_show_cursor;
+        let mut slot: isize = (fake_show_cursor as *const () as usize) as isize;
         NEXT_SHOW_CURSOR.store((&raw mut slot).cast::<c_void>(), Ordering::Release);
 
         // Sequence A: HUD hidden -> engine tries to show cursor -> capture begin/end (Alt) -> HUD shown.

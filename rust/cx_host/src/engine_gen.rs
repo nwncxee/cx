@@ -3371,6 +3371,7 @@ pub enum SymId {
     CameraFollowCtor,
     TurnCamera,
     TiltCamera,
+    SetDialogCamera,
     UpdateDriveMode,
     WalkUpdateLocation,
     TestDirectLine,
@@ -3713,7 +3714,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 671] = [
+pub const SYM_META: [SymMeta; 672] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4045,6 +4046,7 @@ pub const SYM_META: [SymMeta; 671] = [
     SymMeta { const_name: "CameraFollowCtor", linux_name: "_ZN24CAurBehaviorCameraFollowC2EP10CAurObjectS1_", win: WinSpec::Nm("??0CAurBehaviorCameraFollow@@QEAA@PEAVCAurObject@@0@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TurnCamera", linux_name: "_ZN10CNWCModule10TurnCameraEfi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TiltCamera", linux_name: "_ZN10CNWCModule10TiltCameraEfi", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SetDialogCamera", linux_name: "_ZN10CNWCModule15SetDialogCameraEhj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "UpdateDriveMode", linux_name: "_ZN21CClientExoAppInternal15UpdateDriveModeEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WalkUpdateLocation", linux_name: "_ZN12CNWCCreature18WalkUpdateLocationEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TestDirectLine", linux_name: "_ZN8CNWCArea14TestDirectLineEP12CNWCCreature6VectorS2_ffi", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4388,7 +4390,7 @@ pub const SYM_META: [SymMeta; 671] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 671;
+    pub const COUNT: usize = 672;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4726,6 +4728,7 @@ impl SymId {
             "_ZN24CAurBehaviorCameraFollowC2EP10CAurObjectS1_" => Some(Self::CameraFollowCtor),
             "_ZN10CNWCModule10TurnCameraEfi" => Some(Self::TurnCamera),
             "_ZN10CNWCModule10TiltCameraEfi" => Some(Self::TiltCamera),
+            "_ZN10CNWCModule15SetDialogCameraEhj" => Some(Self::SetDialogCamera),
             "_ZN21CClientExoAppInternal15UpdateDriveModeEv" => Some(Self::UpdateDriveMode),
             "_ZN12CNWCCreature18WalkUpdateLocationEv" => Some(Self::WalkUpdateLocation),
             "_ZN8CNWCArea14TestDirectLineEP12CNWCCreature6VectorS2_ffi" => Some(Self::TestDirectLine),
@@ -5400,6 +5403,7 @@ impl SymId {
             "CameraFollowCtor" => Some(Self::CameraFollowCtor),
             "TurnCamera" => Some(Self::TurnCamera),
             "TiltCamera" => Some(Self::TiltCamera),
+            "SetDialogCamera" => Some(Self::SetDialogCamera),
             "UpdateDriveMode" => Some(Self::UpdateDriveMode),
             "WalkUpdateLocation" => Some(Self::WalkUpdateLocation),
             "TestDirectLine" => Some(Self::TestDirectLine),
@@ -12298,6 +12302,10 @@ pub mod views {
         #[inline]
         pub unsafe fn tilt_camera(&self, deg: f32, impulse: i32) {
             if let Some(f) = super::fns::tilt_camera() { unsafe { f(self.ptr, deg, impulse) } }
+        }
+        #[inline]
+        pub unsafe fn set_dialog_camera_2(&self, state: u8, speaker: u32) {
+            if let Some(f) = super::fns::set_dialog_camera() { unsafe { f(self.ptr, state, speaker) } }
         }
     }
 
@@ -20939,6 +20947,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::TiltCamera);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TiltCameraFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type SetDialogCameraFn = unsafe extern "C" fn(isize, u8, u32) -> ();
+    #[inline]
+    pub fn set_dialog_camera() -> Option<SetDialogCameraFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::SetDialogCamera);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SetDialogCameraFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type UpdateDriveModeFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn update_drive_mode() -> Option<UpdateDriveModeFn> {
@@ -24351,6 +24365,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_tilt_camera(&mut self, handler: fns::TiltCameraFn, priority: i32) -> *mut fns::TiltCameraFn {
         self.chain_sym(SymId::TiltCamera, handler as *const () as usize as isize, priority) as *mut fns::TiltCameraFn
+    }
+    pub unsafe fn install_set_dialog_camera(&mut self, handler: fns::SetDialogCameraFn) -> Option<fns::SetDialogCameraFn> {
+        let t = self.install_sym(SymId::SetDialogCamera, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SetDialogCameraFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_set_dialog_camera(&mut self, handler: fns::SetDialogCameraFn, priority: i32) -> *mut fns::SetDialogCameraFn {
+        self.chain_sym(SymId::SetDialogCamera, handler as *const () as usize as isize, priority) as *mut fns::SetDialogCameraFn
     }
     pub unsafe fn install_update_drive_mode(&mut self, handler: fns::UpdateDriveModeFn) -> Option<fns::UpdateDriveModeFn> {
         let t = self.install_sym(SymId::UpdateDriveMode, handler as *const () as usize as isize);

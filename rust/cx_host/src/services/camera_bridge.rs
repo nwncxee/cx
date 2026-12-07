@@ -17,6 +17,7 @@ pub type FreeCamSpeedSyncCb = unsafe extern "C" fn(speed: f32);
 static HIT_TEST_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ANY_KB_OWNER_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ANY_SUPPRESS_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ANY_BLOCKS_ACTION_CAM_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CHAT_WANTS_KEY_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ALLOY_ON: AtomicBool = AtomicBool::new(false);
 static CAMERA_CUT_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -32,6 +33,7 @@ pub struct CameraUiBridgeConfig {
     pub hit_test_cb: usize,
     pub any_kb_owner_cb: usize,
     pub any_suppress_cb: usize,
+    pub any_blocks_action_cam_cb: usize,
     pub chat_wants_key_cb: usize,
     pub camera_cut_cb: usize,
     pub db_facade_cb: usize,
@@ -56,6 +58,10 @@ pub unsafe fn configure(cfg: &CameraUiBridgeConfig) {
     super::store_opt_fn(&HIT_TEST_CB, unsafe { opt_fn::<UiHitTestCb>(cfg.hit_test_cb) });
     super::store_opt_fn(&ANY_KB_OWNER_CB, unsafe { opt_fn::<UiBoolCb>(cfg.any_kb_owner_cb) });
     super::store_opt_fn(&ANY_SUPPRESS_CB, unsafe { opt_fn::<UiBoolCb>(cfg.any_suppress_cb) });
+    super::store_opt_fn(
+        &ANY_BLOCKS_ACTION_CAM_CB,
+        unsafe { opt_fn::<UiBoolCb>(cfg.any_blocks_action_cam_cb) },
+    );
     super::store_opt_fn(&CHAT_WANTS_KEY_CB, unsafe { opt_fn::<UiBoolCb>(cfg.chat_wants_key_cb) });
     super::store_opt_fn(&CAMERA_CUT_CB, unsafe { opt_fn::<VoidCb>(cfg.camera_cut_cb) });
     super::store_opt_fn(&DB_FACADE_CB, unsafe { opt_fn::<DbCamFacadeCb>(cfg.db_facade_cb) });
@@ -96,6 +102,20 @@ pub fn ui_any_suppress_chords() -> bool {
 #[inline]
 pub fn keyboard_free() -> bool {
     !ui_any_keyboard_owner() && !ui_any_suppress_chords()
+}
+
+#[inline]
+pub fn ui_any_blocks_action_camera() -> bool {
+    if let Some(f) = unsafe { super::read_trampoline::<UiBoolCb>(&ANY_BLOCKS_ACTION_CAM_CB) } {
+        unsafe { f() != 0 }
+    } else {
+        ui_any_suppress_chords()
+    }
+}
+
+#[inline]
+pub fn action_camera_keyboard_free() -> bool {
+    !ui_any_keyboard_owner() && !ui_any_blocks_action_camera()
 }
 
 #[inline]
@@ -157,6 +177,7 @@ pub fn clear_for_test() {
     HIT_TEST_CB.store(core::ptr::null_mut(), Ordering::Release);
     ANY_KB_OWNER_CB.store(core::ptr::null_mut(), Ordering::Release);
     ANY_SUPPRESS_CB.store(core::ptr::null_mut(), Ordering::Release);
+    ANY_BLOCKS_ACTION_CAM_CB.store(core::ptr::null_mut(), Ordering::Release);
     CHAT_WANTS_KEY_CB.store(core::ptr::null_mut(), Ordering::Release);
     CAMERA_CUT_CB.store(core::ptr::null_mut(), Ordering::Release);
     DB_FACADE_CB.store(core::ptr::null_mut(), Ordering::Release);

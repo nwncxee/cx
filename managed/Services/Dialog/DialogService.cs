@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Camera;
 using CX.Services.Chat;
 using CX.Services.Chat.Core;
 using CX.Services.Chat.Render;
@@ -28,6 +29,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     internal static Window NewWindow() => new(0, 0, 0, 0)
     {
         Focusable = false,
+        AllowsActionCamera = true,
         CapturesPointer = true,
         RaiseAboveNui = static () => DialogKnobs.AboveNui.V,
         DrawContent = Draw,
@@ -325,6 +327,11 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         _lastMx = x; _lastMy = y;
         if (!_open) return false;
+        if (MouseLookService.ActionHeld)
+        {
+            if (_hover != -1) { _hover = -1; Rebuild(); }
+            return false;
+        }
         switch (_grab)
         {
             case Grab.Move:
@@ -411,6 +418,12 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// <see cref="_pressConsumed"/> so a matching up is never dropped; a finished move/resize is the rect's set.</summary>
     public static bool OnMouseButton(bool down, int button, int x, int y)
     {
+        if (MouseLookService.ActionHeld)
+        {
+            if (!down && _pressConsumed) { _pressConsumed = false; return true; }
+            if (down && button == 1 && _visible) { _pressConsumed = true; return true; }
+            return false;
+        }
         if (!_open || button != 1)
         {
             // Await-node gap (window still visible + opaque after a pick): swallow left clicks that land ON the
@@ -477,7 +490,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// panel and there is something to scroll.</summary>
     public static bool OnMouseWheel(int dy)
     {
-        if (!_open) return false;
+        if (!_open || MouseLookService.ActionHeld) return false;
         DialogFrame? f = _frame;
         if (f == null) return false;
         float bodyTop = f.PanelY + f.TitleH;
@@ -511,7 +524,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// so the framework cursor fold shows the UI pointer and click routing reaches us.</summary>
     public static bool MouseOverUi(int x, int y)
     {
-        if (!_visible) return false;   // modal gate incl. the await-node gap; false during fade-out
+        if (!_visible || MouseLookService.ActionHeld) return false;   // modal gate incl. the await-node gap; false during fade-out or action-cam look
         DialogFrame? f = _frame;
         if (f == null) return false;
         return In(f.PanelX, f.PanelY, f.PanelW, f.TitleH + _bodyHPub, x, y);
@@ -1322,6 +1335,24 @@ public sealed unsafe partial class DialogService : IExtenderService
         check.Expect(ShouldDraw(inGame: false, inWorld: true, optionsOpen: false), "still draws when HUD is hidden via H (inGame=false, inWorld=true)");
         check.Expect(!ShouldDraw(inGame: false, inWorld: false, optionsOpen: false), "hidden on main menu / loading screen");
         check.Expect(!ShouldDraw(inGame: false, inWorld: true, optionsOpen: true), "hidden while ESC/options panel is open");
+
+        // Dialog suppresses hotkey chords while still allowing Action Camera to stay active; other modals block both.
+        Window dlgWin = NewWindow();
+        Window modalWin = new(0, 0, 0, 0) { Focusable = false };
+        try
+        {
+            dlgWin.SuppressChords = true;
+            check.Expect(dlgWin.AllowsActionCamera && UiHost.AnySuppressChords && !UiHost.AnyBlocksActionCamera,
+                "dialog window suppresses chords without blocking action camera");
+            modalWin.SuppressChords = true;
+            check.Expect(UiHost.AnySuppressChords && UiHost.AnyBlocksActionCamera,
+                "ordinary modal window blocks both chords and action camera");
+        }
+        finally
+        {
+            UiHost.Unregister(modalWin);
+            UiHost.Unregister(dlgWin);
+        }
 
         Reply[] end = MakeReplies(System.Array.Empty<string>(), System.Array.Empty<uint>(), 0);
         check.Expect(end.Length == 1 && end[0].Selectable && end[0].Text == EndDialogLabel && end[0].ServerIndex == 0xffffffff,
