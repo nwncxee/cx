@@ -95,6 +95,9 @@ public static class TextQuads
             TextLine l = d.Lines[li];
             float ox = TextObjects.AlignToPixel((d.MaxWidth - l.Width) * d.AlignH + 0.0001f);
             oy -= l.Ascent;
+            // Snap each line's top edge to the physical pixel grid (matching ox), keeping oy exact for line
+            // accumulation and attached models so multi-line heights never drift across fractional UI scales.
+            float ly = TextObjects.AlignToPixel(oy + yTop) - yTop;
             if (!l.Model.IsNull)
             {
                 if (q.AttachedCount == q.Attached.Length) Array.Resize(ref q.Attached, q.AttachedCount * 2 + 2);
@@ -136,7 +139,7 @@ public static class TextQuads
                     xR = (u1 - u0) * tw + pen;
                     next = xR;
                 }
-                v = Quad(q.Quads, v, ox + xL, ox + xR, oy + yBottom + f.BotTrim[c], oy + yTop - f.TopTrim[c],
+                v = Quad(q.Quads, v, ox + xL, ox + xR, ly + yBottom + f.BotTrim[c], ly + yTop - f.TopTrim[c],
                          u0, v0, u1, v1);
                 pen = TextObjects.AlignToPixel(next + f.SpacingR);
             }
@@ -148,8 +151,8 @@ public static class TextQuads
                 if (_sel.Length < (selN + 1) * 4) Array.Resize(ref _sel, _sel.Length * 2);
                 _sel[selN * 4] = ox + TextObjects.PenAt(d, li, c0);
                 _sel[selN * 4 + 1] = ox + TextObjects.PenAt(d, li, c1);
-                _sel[selN * 4 + 2] = oy + yBottom;
-                _sel[selN * 4 + 3] = oy + yTop;
+                _sel[selN * 4 + 2] = ly + yBottom;
+                _sel[selN * 4 + 3] = ly + yTop;
                 selN++;
             }
             lineAt += l.Length;
@@ -161,7 +164,7 @@ public static class TextQuads
                 float cx = ox + f.CaretIndent + d.Caret.X;
                 float xL = f.Ttf ? cx + f.UlZ[c] * tw : cx;
                 float xR = (f.LrU[c] - f.UlU[c]) * tw + xL;
-                v = Quad(q.Quads, v, xL, xR, oy + yBottom + f.BotTrim[c], oy + yTop - f.TopTrim[c],
+                v = Quad(q.Quads, v, xL, xR, ly + yBottom + f.BotTrim[c], ly + yTop - f.TopTrim[c],
                          f.UlU[c], f.UlV[c], f.LrU[c], f.LrV[c]);
                 q.CaretRun = runs;
                 q.Runs[runs++] = (runFirst / VertFloats, VertsPerGlyph, d.CaretR, d.CaretG, d.CaretB, 1f);
@@ -184,7 +187,7 @@ public static class TextQuads
             float cx = f.CaretIndent + d.Caret.X;
             float xL = f.Ttf ? cx + f.UlZ[c] * tw : cx;
             float xR = (f.LrU[c] - f.UlU[c]) * tw + xL;
-            float y = oy - f.BaselineHeight;
+            float y = TextObjects.AlignToPixel(oy - f.BaselineHeight + yTop) - yTop;
             v = Quad(q.Quads, v, xL, xR, y + yBottom + f.BotTrim[c], y + yTop - f.TopTrim[c],
                      f.UlU[c], f.UlV[c], f.LrU[c], f.LrV[c]);
             q.CaretRun = runs;
@@ -237,6 +240,9 @@ public static class TextQuads
         // array, through unchecked pointer arithmetic.
         QuadList? list = d.PublishedQuads;
         if (list == null || list.QuadVerts == 0 || list.RunCount == 0) return 0;
+        Matrix4x4 snapped = GuiCapture.LayerN > 0
+            ? SnapOrtho(in mvp, GuiCapture.Layers[GuiCapture.LayerN - 1].W, GuiCapture.Layers[GuiCapture.LayerN - 1].H)
+            : mvp;
         int issued = 0;
         for (int i = 0; i < list.RunCount; i++)
             {
@@ -244,11 +250,34 @@ public static class TextQuads
                 if (run.Count <= 0) continue;
                 var rgba = new Vector4(run.R, run.G, run.B, i == list.CaretRun ? caretAlpha : run.A);
                 fixed (float* q = list.Quads.AsSpan(checked((int)((long)run.First * VertFloats))))
-                    GuiCapture.TextRun(q, run.Count, EngineTokens.TRIANGLES, mvp, i == list.SelRun ? 0 : (int)atlas,
+                    GuiCapture.TextRun(q, run.Count, EngineTokens.TRIANGLES, snapped, i == list.SelRun ? 0 : (int)atlas,
                                        rgba, EngineTokens.SRC_ALPHA, EngineTokens.ONE_MINUS_SRC_ALPHA, depthTest, depthWrite);
                 issued++;
             }
         return issued;
+    }
+
+    /// <summary>Snap an axis-aligned 2D ortho text transform's translation to the framebuffer pixel grid with a
+    /// quarter-pixel bias so every fragment pixel center samples 0.25 texels away from <c>VK_FILTER_NEAREST</c>
+    /// texel boundaries (and every quad edge sits 0.25 px away from pixel centers) for both TTF and bitmap fonts.
+    /// Without this, a fractional object Y (such as a resized chat window or centered label) can place
+    /// <c>v * atlasHeight</c> on an exact integer boundary, where per-glyph quad area rounding splits glyphs on
+    /// the same line across adjacent baseline rows (#524). Perspective and rotated transforms pass through untouched.</summary>
+    public static Matrix4x4 SnapOrtho(in Matrix4x4 mvp, int viewW, int viewH)
+    {
+        if (viewW <= 0 || viewH <= 0) return mvp;
+        if (mvp.M11 == 0f || mvp.M22 == 0f || mvp.M12 != 0f || mvp.M21 != 0f || mvp.M31 != 0f || mvp.M32 != 0f
+            || mvp.M14 != 0f || mvp.M24 != 0f || mvp.M34 != 0f || MathF.Abs(mvp.M44 - 1f) >= 1e-5f)
+            return mvp;
+        float xPx = (mvp.M41 * 0.5f + 0.5f) * viewW;
+        float yPx = (mvp.M42 * 0.5f + 0.5f) * viewH;
+        if (!float.IsFinite(xPx) || !float.IsFinite(yPx)) return mvp;
+        Matrix4x4 s = mvp;
+        float xSnap = MathF.Floor(xPx + 0.5f) + (s.M11 >= 0f ? -0.25f : 0.25f);
+        float ySnap = MathF.Floor(yPx + 0.5f) + (s.M22 >= 0f ? 0.25f : -0.25f);
+        s.M41 = xSnap * (2f / viewW) - 1f;
+        s.M42 = ySnap * (2f / viewH) - 1f;
+        return s;
     }
 
     /// <summary>One glyph: the engine's six vertices in its order and winding
