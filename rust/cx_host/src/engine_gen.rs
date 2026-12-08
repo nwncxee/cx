@@ -3173,6 +3173,8 @@ pub enum SymId {
     SdlCaptureMouse,
     SdlSetWindowSize,
     SdlGetWindowSize,
+    SdlGetWindowFlags,
+    MainWindow,
     ActivateTargetMode,
     ActionTargetLMouseDown,
     ActionTargetUpdate,
@@ -3764,7 +3766,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 683] = [
+pub const SYM_META: [SymMeta; 685] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3859,6 +3861,8 @@ pub const SYM_META: [SymMeta; 683] = [
     SymMeta { const_name: "SdlCaptureMouse", linux_name: "SDL_CaptureMouse", win: WinSpec::Nm("SDL_CaptureMouse"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlSetWindowSize", linux_name: "SDL_SetWindowSize", win: WinSpec::Nm("SDL_SetWindowSize"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetWindowSize", linux_name: "SDL_GetWindowSize", win: WinSpec::Nm("SDL_GetWindowSize"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "SdlGetWindowFlags", linux_name: "SDL_GetWindowFlags", win: WinSpec::Nm("SDL_GetWindowFlags"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "MainWindow", linux_name: "g_pWindow", win: WinSpec::Nm("?g_pWindow@@3PEAUSDL_Window@@EA"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ActivateTargetMode", linux_name: "_ZN13CActionTarget18ActivateTargetModeEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ActionTargetLMouseDown", linux_name: "_ZN13CActionTarget16HandleLMouseDownEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ActionTargetUpdate", linux_name: "_ZN13CActionTarget6UpdateEf", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4451,7 +4455,7 @@ pub const SYM_META: [SymMeta; 683] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 683;
+    pub const COUNT: usize = 685;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4552,6 +4556,8 @@ impl SymId {
             "SDL_CaptureMouse" => Some(Self::SdlCaptureMouse),
             "SDL_SetWindowSize" => Some(Self::SdlSetWindowSize),
             "SDL_GetWindowSize" => Some(Self::SdlGetWindowSize),
+            "SDL_GetWindowFlags" => Some(Self::SdlGetWindowFlags),
+            "g_pWindow" => Some(Self::MainWindow),
             "_ZN13CActionTarget18ActivateTargetModeEv" => Some(Self::ActivateTargetMode),
             "_ZN13CActionTarget16HandleLMouseDownEv" => Some(Self::ActionTargetLMouseDown),
             "_ZN13CActionTarget6UpdateEf" => Some(Self::ActionTargetUpdate),
@@ -5238,6 +5244,8 @@ impl SymId {
             "SdlCaptureMouse" => Some(Self::SdlCaptureMouse),
             "SdlSetWindowSize" => Some(Self::SdlSetWindowSize),
             "SdlGetWindowSize" => Some(Self::SdlGetWindowSize),
+            "SdlGetWindowFlags" => Some(Self::SdlGetWindowFlags),
+            "MainWindow" => Some(Self::MainWindow),
             "ActivateTargetMode" => Some(Self::ActivateTargetMode),
             "ActionTargetLMouseDown" => Some(Self::ActionTargetLMouseDown),
             "ActionTargetUpdate" => Some(Self::ActionTargetUpdate),
@@ -20259,6 +20267,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::SdlGetWindowSize);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SdlGetWindowSizeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type SdlGetWindowFlagsFn = unsafe extern "C" fn(isize) -> u32;
+    #[inline]
+    pub fn sdl_get_window_flags() -> Option<SdlGetWindowFlagsFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::SdlGetWindowFlags);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SdlGetWindowFlagsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type ActivateTargetModeFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn activate_target_mode() -> Option<ActivateTargetModeFn> {
@@ -23587,6 +23601,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_sdl_get_window_size(&mut self, handler: fns::SdlGetWindowSizeFn, priority: i32) -> *mut fns::SdlGetWindowSizeFn {
         self.chain_sym(SymId::SdlGetWindowSize, handler as *const () as usize as isize, priority) as *mut fns::SdlGetWindowSizeFn
+    }
+    pub unsafe fn install_sdl_get_window_flags(&mut self, handler: fns::SdlGetWindowFlagsFn) -> Option<fns::SdlGetWindowFlagsFn> {
+        let t = self.install_sym(SymId::SdlGetWindowFlags, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::SdlGetWindowFlagsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_sdl_get_window_flags(&mut self, handler: fns::SdlGetWindowFlagsFn, priority: i32) -> *mut fns::SdlGetWindowFlagsFn {
+        self.chain_sym(SymId::SdlGetWindowFlags, handler as *const () as usize as isize, priority) as *mut fns::SdlGetWindowFlagsFn
     }
     pub unsafe fn install_activate_target_mode(&mut self, handler: fns::ActivateTargetModeFn) -> Option<fns::ActivateTargetModeFn> {
         let t = self.install_sym(SymId::ActivateTargetMode, handler as *const () as usize as isize);

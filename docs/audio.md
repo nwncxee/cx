@@ -93,8 +93,9 @@ and says so on screen if not (CX-45). The first bus logs the device:
 `sound: OpenAL device '...', AL_VERSION '1.1 ALSOFT 1.25.2', ...` -- the step-1 acceptance line.
 
 The engine's `alcCreateContext(dev, NULL)` gets CX's attributes instead (HRTF per `sound.output`, the output
-limiter); `sound.master` is the listener gain the engine never sets; `sound.resampler` picks OpenAL's resampler
-for what it still plays.
+limiter); `sound.master` is the listener gain the engine never sets (and `sound.mutebg` drops it to `0` while
+the game window is unfocused or minimized, restoring `sound.master` on return); `sound.resampler` picks OpenAL's
+resampler for what it still plays.
 
 ## Exit
 

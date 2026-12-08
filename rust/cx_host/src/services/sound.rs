@@ -12,18 +12,18 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicPt
 
 use cx_core::frame_plan::PHASE_COUNT;
 use cx_core::sound_core::{
-    CATEGORY_TARGETS_DB, CxaConfig, CxaMeta, CxaStats, EMPTY_SECONDS, FADE_RAMP,
-    SCENE_SAMPLE_EVERY, STREAM_CH_BED, area_material, db_to_lin, device_hrtf,
-    device_layout, device_limiter, device_master, music_duck_level, rain_wet_scale, reverb_mode,
-    should_override_2d_loop, sound_scene_should_send, stream_channel, stream_should_crossfade,
-    voice_budget_bytes,
+    CATEGORY_TARGETS_DB, CxaConfig, CxaMeta, CxaStats, EMPTY_SECONDS, FADE_RAMP, MUTE_BG_OFF,
+    SCENE_SAMPLE_EVERY, STREAM_CH_BED, area_material, db_to_lin, device_hrtf, device_layout,
+    device_limiter, device_master, music_duck_level, rain_wet_scale, reverb_mode,
+    should_mute_background, should_override_2d_loop, sound_scene_should_send, step_window_state,
+    stream_channel, stream_should_crossfade, voice_budget_bytes, window_state_from_flags,
 };
 
 use crate::abi::VectorArg;
 use crate::clock;
 use crate::engine_gen::fns::{
     SoundInitializeFn, SoundPlayOn2DVoiceFn, SoundPlayOn3DVoiceFn, SoundSetEnvironmentFn,
-    SoundShutDownFn, SoundSourceSetPositionFn, StreamFadeAndStopFn,
+    SoundShutDownFn, SoundSourceSetPositionFn, StreamFadeAndStopFn, WinMessageHandlerFn,
 };
 use crate::engine_gen::views::{
     CExoSoundSourceInternal, CExoSoundStreamThread, CExoStreamingSoundSource, CNWCAmbientSound,
@@ -63,6 +63,7 @@ const REQUIRED_SOUND_CLASSES: [&str; 5] = [
 
 const POST_PRESENT_PHASE: usize = PHASE_COUNT - 1;
 const STREAM_THREAD_CYCLE_MS: u32 = 20;
+const WIN_MSG_CHAIN_PRIORITY: i32 = 200;
 
 /// C function pointer table into `native/cxaudio.cpp` supplied by managed `SoundCore`, keeping
 /// `libcxrs` free of a direct `libcxaudio` link dependency (for JIT selfchecks and standalone tests).
@@ -141,6 +142,7 @@ static K_SPELLS: KnobRef = KnobRef::new(b"sound.spells");
 static K_VOICES: KnobRef = KnobRef::new(b"sound.voices");
 static K_OTHER: KnobRef = KnobRef::new(b"sound.other");
 static K_MASTER: KnobRef = KnobRef::new(b"sound.master");
+static K_MUTE_BG: KnobRef = KnobRef::new(b"sound.mutebg");
 static K_COMPRESSOR: KnobRef = KnobRef::new(b"sound.compressor");
 static K_LIMITER: KnobRef = KnobRef::new(b"sound.limiter");
 static K_RAYS: KnobRef = KnobRef::new(b"sound.rays");
@@ -234,6 +236,13 @@ static STATS_AT_TICKS: AtomicI64 = AtomicI64::new(0);
 
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static STREAM_THREAD_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static MAIN_WINDOW_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+// Window focus/minimized state for `sound.mutebg` (main thread). Defaults to focused & visible so
+// audio is never muted blind when SDL cannot report window state.
+static WIN_FOCUSED: AtomicBool = AtomicBool::new(true);
+static WIN_MINIMIZED: AtomicBool = AtomicBool::new(false);
+static BG_MUTED: AtomicBool = AtomicBool::new(false);
 
 // Engine hook trampolines
 static PLAY_3D_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -243,6 +252,7 @@ static SET_ENV_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static INIT_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SHUTDOWN_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static FADE_STOP_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SLOT_WIN_MSG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 // Fast-path cached fn pointers mirrored from CxAudioApi on boot
 static CXA_BEGIN3D: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -633,6 +643,87 @@ unsafe extern "C" fn on_shut_down(sound: isize) {
     }
 }
 
+// ---- Background mute (WinMessageHandler observer + SDL flag sync) ----
+
+fn refresh_window_state() {
+    let kb_fn = crate::engine_gen::fns::sdl_get_keyboard_focus();
+    let flags_fn = crate::engine_gen::fns::sdl_get_window_flags();
+    let slot = MAIN_WINDOW_SYM.load(Ordering::Acquire) as usize;
+    if slot != 0 {
+        let win = unsafe { *(core::ptr::with_exposed_provenance::<isize>(slot)) };
+        if win == 0 {
+            return;
+        }
+        if let Some(get_flags) = flags_fn {
+            let (flag_focused, minimized) = window_state_from_flags(unsafe { get_flags(win) });
+            let focused = kb_fn.map_or(flag_focused, |f| unsafe { f() } != 0);
+            WIN_FOCUSED.store(focused, Ordering::Release);
+            WIN_MINIMIZED.store(minimized, Ordering::Release);
+            return;
+        }
+        if let Some(get_kb) = kb_fn {
+            let focused = unsafe { get_kb() } != 0;
+            WIN_FOCUSED.store(focused, Ordering::Release);
+            if focused {
+                WIN_MINIMIZED.store(false, Ordering::Release);
+            }
+        }
+        return;
+    }
+    if cxa_ready_now() == 0 {
+        return;
+    }
+    if let Some(get_kb) = kb_fn {
+        let kb_win = unsafe { get_kb() };
+        let focused = kb_win != 0;
+        WIN_FOCUSED.store(focused, Ordering::Release);
+        if kb_win != 0
+            && let Some(get_flags) = flags_fn
+        {
+            let (_, minimized) = window_state_from_flags(unsafe { get_flags(kb_win) });
+            WIN_MINIMIZED.store(minimized, Ordering::Release);
+        } else if focused {
+            WIN_MINIMIZED.store(false, Ordering::Release);
+        }
+    }
+}
+
+fn sync_bg_mute() {
+    if !ARMED.load(Ordering::Acquire) {
+        return;
+    }
+    let want = K_ENABLED.bool_or(true)
+        && should_mute_background(
+            K_MUTE_BG.i32_or(MUTE_BG_OFF),
+            WIN_FOCUSED.load(Ordering::Acquire),
+            WIN_MINIMIZED.load(Ordering::Acquire),
+        );
+    if want != BG_MUTED.load(Ordering::Acquire) {
+        push_device();
+    }
+}
+
+unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
+    if ev != 0 {
+        let raw = crate::sdl::SdlRawEvent::new(ev);
+        if unsafe { raw.ev_type() } == crate::sdl::SDL_WINDOWEVENT {
+            let (f, m) = step_window_state(
+                WIN_FOCUSED.load(Ordering::Acquire),
+                WIN_MINIMIZED.load(Ordering::Acquire),
+                unsafe { raw.window_kind() },
+            );
+            WIN_FOCUSED.store(f, Ordering::Release);
+            WIN_MINIMIZED.store(m, Ordering::Release);
+            sync_bg_mute();
+        }
+    }
+    if let Some(next) = unsafe { super::read_slot::<WinMessageHandlerFn>(&SLOT_WIN_MSG) } {
+        unsafe { next(ev) }
+    } else {
+        0
+    }
+}
+
 // ---- Knob pushes ----
 
 pub fn push() {
@@ -696,11 +787,18 @@ pub fn push_device() {
     let layout_boot = K_LAYOUT.boot_i32_or(0);
     let limiter = K_LIMITER.bool_or(true);
     let master = K_MASTER.f32_or(1.0);
+    let bg_muted = on
+        && should_mute_background(
+            K_MUTE_BG.i32_or(MUTE_BG_OFF),
+            WIN_FOCUSED.load(Ordering::Acquire),
+            WIN_MINIMIZED.load(Ordering::Acquire),
+        );
+    BG_MUTED.store(bg_muted, Ordering::Release);
     unsafe {
         f(
             device_hrtf(on, output_boot),
             device_limiter(on, limiter),
-            device_master(on, master),
+            device_master(on, master, bg_muted),
             device_layout(on, output_boot, layout_boot),
         );
     }
@@ -929,6 +1027,7 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
     if !ARMED.load(Ordering::Acquire) {
         return;
     }
+    refresh_window_state();
     if K_ENABLED.bool_or(true)
         && let Some(attach) = unsafe { super::read_trampoline::<unsafe extern "C" fn()>(&CXA_ATTACH) }
     {
@@ -954,6 +1053,7 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
             );
         }
     }
+    sync_bg_mute();
     if !RESAMPLER_PUSHED.load(Ordering::Acquire) {
         push_resampler_current();
     }
@@ -1043,6 +1143,11 @@ impl RustService for SoundBootService {
         let app_mgr = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
         APP_MANAGER_SYM.store(
             core::ptr::with_exposed_provenance_mut(app_mgr as usize),
+            Ordering::Release,
+        );
+        let main_win = ctx.symbols.resolve(ctx.builds, SymId::MainWindow);
+        MAIN_WINDOW_SYM.store(
+            core::ptr::with_exposed_provenance_mut(main_win as usize),
             Ordering::Release,
         );
         // SoundExit arms unconditionally when its symbols resolve so exit never floods AL errors.
@@ -1173,7 +1278,14 @@ pub fn arm(
         st.resampler_cstr.push(0);
     }
 
+    let win_slot = unsafe {
+        ctx.hooks
+            .chain_win_message_handler(on_win_message, WIN_MSG_CHAIN_PRIORITY)
+    };
+    SLOT_WIN_MSG.store(win_slot.cast(), Ordering::Release);
+
     ARMED.store(true, Ordering::Release);
+    refresh_window_state();
     push();
     push_device();
     ctx.log.info(
@@ -1194,6 +1306,10 @@ pub fn reset_for_test() {
     STATS_AT_TICKS.store(0, Ordering::Release);
     APP_MANAGER_SYM.store(core::ptr::null_mut(), Ordering::Release);
     STREAM_THREAD_SYM.store(core::ptr::null_mut(), Ordering::Release);
+    MAIN_WINDOW_SYM.store(core::ptr::null_mut(), Ordering::Release);
+    WIN_FOCUSED.store(true, Ordering::Release);
+    WIN_MINIMIZED.store(false, Ordering::Release);
+    BG_MUTED.store(false, Ordering::Release);
     PLAY_3D_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     PLAY_2D_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     SET_POS_ORIG.store(core::ptr::null_mut(), Ordering::Release);
@@ -1201,6 +1317,129 @@ pub fn reset_for_test() {
     INIT_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     SHUTDOWN_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     FADE_STOP_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    SLOT_WIN_MSG.store(core::ptr::null_mut(), Ordering::Release);
     cache_hot_api(&CxAudioApi::default());
     *STATE.lock() = SoundRuntimeState::new();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::knobs::{bind_bool, bind_f32, bind_i32};
+    use cx_core::sound_core::{
+        MUTE_BG_MINIMIZED, MUTE_BG_OFF, MUTE_BG_UNFOCUSED, SDL_WEV_FOCUS_GAINED,
+        SDL_WEV_FOCUS_LOST, SDL_WEV_HIDDEN, SDL_WEV_MAXIMIZED, SDL_WEV_MINIMIZED, SDL_WEV_RESTORED,
+        SDL_WEV_SHOWN,
+    };
+
+    static LAST_MASTER_BITS: AtomicU32 = AtomicU32::new(0);
+    static DEVICE_CALLS: AtomicU32 = AtomicU32::new(0);
+    static NEXT_WIN_CALLS: AtomicU32 = AtomicU32::new(0);
+
+    unsafe extern "C" fn fake_device(_hrtf: i32, _limiter: i32, master: f32, _channels: i32) {
+        LAST_MASTER_BITS.store(master.to_bits(), Ordering::Release);
+        DEVICE_CALLS.fetch_add(1, Ordering::AcqRel);
+    }
+
+    unsafe extern "C" fn fake_next_win(_ev: isize) -> i32 {
+        NEXT_WIN_CALLS.fetch_add(1, Ordering::AcqRel);
+        7
+    }
+
+    fn send_window_event(kind: u8) -> i32 {
+        let mut buf = [0u8; crate::sdl::SDL_EVENT_SIZE];
+        buf[0..4].copy_from_slice(&crate::sdl::SDL_WINDOWEVENT.to_ne_bytes());
+        buf[0x0C] = kind;
+        unsafe { on_win_message(buf.as_ptr() as isize) }
+    }
+
+    fn last_master() -> f32 {
+        f32::from_bits(LAST_MASTER_BITS.load(Ordering::Acquire))
+    }
+
+    #[test]
+    fn background_mute_responds_to_window_events_and_restores_master_gain() {
+        reset_for_test();
+        LAST_MASTER_BITS.store(0, Ordering::Release);
+        DEVICE_CALLS.store(0, Ordering::Release);
+        NEXT_WIN_CALLS.store(0, Ordering::Release);
+
+        let _ = bind_bool(b"sound.enabled", true, true);
+        let _ = bind_f32(b"sound.master", 0.75, 0.75);
+        let _ = bind_i32(b"sound.mutebg", MUTE_BG_OFF, MUTE_BG_OFF);
+
+        STATE.lock().api.device = Some(fake_device);
+        let mut next_slot: isize = fake_next_win as *const () as usize as isize;
+        SLOT_WIN_MSG.store((&mut next_slot as *mut isize).cast(), Ordering::Release);
+        ARMED.store(true, Ordering::Release);
+
+        push_device();
+        assert_eq!(last_master(), 0.75);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), 1);
+
+        // Mode Off: focus loss and minimization pass through without muting.
+        assert_eq!(send_window_event(SDL_WEV_FOCUS_LOST), 7);
+        assert_eq!(send_window_event(SDL_WEV_MINIMIZED), 7);
+        assert_eq!(NEXT_WIN_CALLS.load(Ordering::Acquire), 2);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(last_master(), 0.75);
+
+        // Switching to When unfocused while already backgrounded mutes immediately.
+        let _ = bind_i32(b"sound.mutebg", MUTE_BG_UNFOCUSED, MUTE_BG_UNFOCUSED);
+        push_device();
+        assert_eq!(last_master(), 0.0);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), 2);
+
+        // Restoring without focus stays muted under When unfocused; gaining focus restores 0.75.
+        assert_eq!(send_window_event(SDL_WEV_RESTORED), 7);
+        assert_eq!(last_master(), 0.0);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), 2);
+        assert_eq!(send_window_event(SDL_WEV_FOCUS_GAINED), 7);
+        assert_eq!(last_master(), 0.75);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), 3);
+
+        // Unrelated event (EXPOSED = 3) neither mutates gain nor blocks forwarding.
+        assert_eq!(send_window_event(3), 7);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), 3);
+
+        // Mode When minimized: losing focus alone stays audible; minimizing mutes; maximizing/restoring unmutes.
+        let _ = bind_i32(b"sound.mutebg", MUTE_BG_MINIMIZED, MUTE_BG_MINIMIZED);
+        push_device();
+        let calls_before = DEVICE_CALLS.load(Ordering::Acquire);
+        assert_eq!(send_window_event(SDL_WEV_FOCUS_LOST), 7);
+        assert_eq!(last_master(), 0.75);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), calls_before);
+
+        assert_eq!(send_window_event(SDL_WEV_MINIMIZED), 7);
+        assert_eq!(last_master(), 0.0);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), calls_before + 1);
+
+        assert_eq!(send_window_event(SDL_WEV_MAXIMIZED), 7);
+        assert_eq!(last_master(), 0.75);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), calls_before + 2);
+
+        // HIDDEN / SHOWN follow the same minimized path.
+        assert_eq!(send_window_event(SDL_WEV_HIDDEN), 7);
+        assert_eq!(last_master(), 0.0);
+        assert_eq!(send_window_event(SDL_WEV_SHOWN), 7);
+        assert_eq!(last_master(), 0.75);
+
+        // Master off restores stock gain (1.0) and stops muting on background events.
+        let _ = bind_bool(b"sound.enabled", false, false);
+        master();
+        assert_eq!(last_master(), 1.0);
+        let calls_off = DEVICE_CALLS.load(Ordering::Acquire);
+        assert_eq!(send_window_event(SDL_WEV_MINIMIZED), 7);
+        assert_eq!(last_master(), 1.0);
+        assert_eq!(DEVICE_CALLS.load(Ordering::Acquire), calls_off);
+
+        // Null event forwards cleanly without panicking.
+        assert_eq!(unsafe { on_win_message(0) }, 7);
+
+        // Restore defaults for other tests.
+        let _ = bind_bool(b"sound.enabled", true, true);
+        let _ = bind_f32(b"sound.master", 1.0, 1.0);
+        let _ = bind_i32(b"sound.mutebg", MUTE_BG_OFF, MUTE_BG_OFF);
+        reset_for_test();
+    }
 }

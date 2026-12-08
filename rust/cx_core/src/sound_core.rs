@@ -14,6 +14,35 @@ pub const OUT_HEADPHONES: i32 = 1;
 pub const OUT_SPEAKERS: i32 = 2;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MUTE_BG_OFF: i32 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MUTE_BG_UNFOCUSED: i32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MUTE_BG_MINIMIZED: i32 = 2;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WINDOW_HIDDEN_FLAG: u32 = 0x0000_0008;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WINDOW_MINIMIZED_FLAG: u32 = 0x0000_0040;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WINDOW_INPUT_FOCUS_FLAG: u32 = 0x0000_0200;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WEV_SHOWN: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WEV_HIDDEN: u8 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WEV_MINIMIZED: u8 = 7;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WEV_MAXIMIZED: u8 = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WEV_RESTORED: u8 = 9;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WEV_FOCUS_GAINED: u8 = 12;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WEV_FOCUS_LOST: u8 = 13;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const AREA_WIDE_LOOP: u8 = 2;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const STREAM_CH_MUSIC: i32 = 0;
@@ -197,6 +226,65 @@ pub fn device_limiter(enabled: bool, limiter: bool) -> i32 {
     if !enabled || limiter { 1 } else { 0 }
 }
 
+/// True when `sound.mutebg` wants game audio muted for the window's live `(focused, minimized)` state.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        mode == MUTE_BG_UNFOCUSED ==> (r <==> (!focused || minimized)),
+        mode == MUTE_BG_MINIMIZED ==> (r <==> minimized),
+        (mode != MUTE_BG_UNFOCUSED && mode != MUTE_BG_MINIMIZED) ==> !r,
+))]
+pub fn should_mute_background(mode: i32, focused: bool, minimized: bool) -> bool {
+    if mode == MUTE_BG_UNFOCUSED {
+        !focused || minimized
+    } else if mode == MUTE_BG_MINIMIZED {
+        minimized
+    } else {
+        false
+    }
+}
+
+/// Advance tracked `(focused, minimized)` window state on an `SDL_WINDOWEVENT` subtype byte.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        kind == SDL_WEV_FOCUS_GAINED ==> (r.0 && !r.1),
+        kind == SDL_WEV_FOCUS_LOST ==> (!r.0 && r.1 == minimized),
+        (kind == SDL_WEV_MINIMIZED || kind == SDL_WEV_HIDDEN) ==> (r.0 == focused && r.1),
+        (kind == SDL_WEV_RESTORED || kind == SDL_WEV_MAXIMIZED || kind == SDL_WEV_SHOWN)
+            ==> (r.0 == focused && !r.1),
+        (kind != SDL_WEV_SHOWN
+            && kind != SDL_WEV_HIDDEN
+            && kind != SDL_WEV_MINIMIZED
+            && kind != SDL_WEV_MAXIMIZED
+            && kind != SDL_WEV_RESTORED
+            && kind != SDL_WEV_FOCUS_GAINED
+            && kind != SDL_WEV_FOCUS_LOST) ==> (r.0 == focused && r.1 == minimized),
+))]
+pub fn step_window_state(focused: bool, minimized: bool, kind: u8) -> (bool, bool) {
+    match kind {
+        SDL_WEV_FOCUS_GAINED => (true, false),
+        SDL_WEV_FOCUS_LOST => (false, minimized),
+        SDL_WEV_MINIMIZED | SDL_WEV_HIDDEN => (focused, true),
+        SDL_WEV_RESTORED | SDL_WEV_MAXIMIZED | SDL_WEV_SHOWN => (focused, false),
+        _ => (focused, minimized),
+    }
+}
+
+/// Decode SDL2's `SDL_GetWindowFlags` bitmask into `(focused, minimized)`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r.0 <==> ((flags & SDL_WINDOW_INPUT_FOCUS_FLAG) != 0),
+        r.1 <==> ((flags & (SDL_WINDOW_MINIMIZED_FLAG | SDL_WINDOW_HIDDEN_FLAG)) != 0),
+))]
+pub fn window_state_from_flags(flags: u32) -> (bool, bool) {
+    (
+        (flags & SDL_WINDOW_INPUT_FOCUS_FLAG) != 0,
+        (flags & (SDL_WINDOW_MINIMIZED_FLAG | SDL_WINDOW_HIDDEN_FLAG)) != 0,
+    )
+}
+
 /// True when a 2D voice plays an area-wide placed loop and `sound.placeloops` wants it positional.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -362,11 +450,18 @@ pub fn db_to_lin(db: f32) -> f32 {
     pow10_f32(db / 20.0)
 }
 
-/// Scale master volume when master toggle is active.
+/// Effective listener master gain: `0.0` while background-muted (and enabled), `master` when enabled
+/// and audible, or `1.0` (stock default) when CX sound is disabled.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
-pub fn device_master(enabled: bool, master: f32) -> f32 {
-    if enabled { master } else { 1.0 }
+pub fn device_master(enabled: bool, master: f32, bg_muted: bool) -> f32 {
+    if !enabled {
+        1.0
+    } else if bg_muted {
+        0.0
+    } else {
+        master
+    }
 }
 
 /// Normalized music level `[0, 1]` fed to ambience ducking.
@@ -453,6 +548,58 @@ mod tests {
         assert!(!sound_scene_should_send(100, 105, 2.0, 12.0));
         assert!(!sound_scene_should_send(100, 120, 2.0, 5.0));
         assert!(sound_scene_should_send(100, 111, 2.0, 10.0));
+    }
+
+    #[test]
+    fn background_mute_modes_and_window_state_transitions() {
+        // Off mode never mutes regardless of focus or minimization.
+        for focused in [false, true] {
+            for minimized in [false, true] {
+                assert!(!should_mute_background(MUTE_BG_OFF, focused, minimized));
+                assert!(!should_mute_background(99, focused, minimized));
+                assert!(!should_mute_background(-1, focused, minimized));
+            }
+        }
+        // Unfocused mode mutes when unfocused or minimized; audible only when focused & not minimized.
+        assert!(!should_mute_background(MUTE_BG_UNFOCUSED, true, false));
+        assert!(should_mute_background(MUTE_BG_UNFOCUSED, false, false));
+        assert!(should_mute_background(MUTE_BG_UNFOCUSED, false, true));
+        assert!(should_mute_background(MUTE_BG_UNFOCUSED, true, true));
+
+        // Minimized mode mutes only when minimized/hidden.
+        assert!(!should_mute_background(MUTE_BG_MINIMIZED, true, false));
+        assert!(!should_mute_background(MUTE_BG_MINIMIZED, false, false));
+        assert!(should_mute_background(MUTE_BG_MINIMIZED, false, true));
+        assert!(should_mute_background(MUTE_BG_MINIMIZED, true, true));
+
+        // Device master gain respects enabled flag and background mute.
+        assert_eq!(device_master(true, 0.75, false), 0.75);
+        assert_eq!(device_master(true, 0.75, true), 0.0);
+        assert_eq!(device_master(true, 1.35, false), 1.35);
+        assert_eq!(device_master(false, 0.75, false), 1.0);
+        assert_eq!(device_master(false, 0.75, true), 1.0);
+
+        // SDL window event transitions.
+        assert_eq!(step_window_state(true, false, SDL_WEV_FOCUS_LOST), (false, false));
+        assert_eq!(step_window_state(false, false, SDL_WEV_MINIMIZED), (false, true));
+        assert_eq!(step_window_state(false, true, SDL_WEV_RESTORED), (false, false));
+        assert_eq!(step_window_state(false, false, SDL_WEV_FOCUS_GAINED), (true, false));
+        assert_eq!(step_window_state(false, true, SDL_WEV_FOCUS_GAINED), (true, false));
+        assert_eq!(step_window_state(true, false, SDL_WEV_HIDDEN), (true, true));
+        assert_eq!(step_window_state(true, true, SDL_WEV_SHOWN), (true, false));
+        assert_eq!(step_window_state(false, true, SDL_WEV_MAXIMIZED), (false, false));
+        assert_eq!(step_window_state(true, false, 3), (true, false)); // EXPOSED unchanged
+        assert_eq!(step_window_state(false, true, 5), (false, true)); // RESIZED unchanged
+
+        // SDL_GetWindowFlags decoding.
+        assert_eq!(window_state_from_flags(SDL_WINDOW_INPUT_FOCUS_FLAG), (true, false));
+        assert_eq!(window_state_from_flags(0), (false, false));
+        assert_eq!(window_state_from_flags(SDL_WINDOW_MINIMIZED_FLAG), (false, true));
+        assert_eq!(window_state_from_flags(SDL_WINDOW_HIDDEN_FLAG), (false, true));
+        assert_eq!(
+            window_state_from_flags(SDL_WINDOW_INPUT_FOCUS_FLAG | SDL_WINDOW_MINIMIZED_FLAG),
+            (true, true)
+        );
     }
 
     #[test]

@@ -973,6 +973,7 @@ surface. Their rows:
 | sound.reverb | Reverb | D | Off / Room / Every sound / Area preset · Room | U | L | Space | Echo from the area's walls, floors and ceilings. Room simulates it once around you; Every sound also gives the four nearest sounds their own echoes, which costs noticeably more CPU. Area preset is the area's authored reverb type instead. |
 | sound.ambient / footsteps / combat / spells / voices / other | Ambience / Footsteps / Combat / Spells / Creature voices / Everything else | S | −24…+12 dB step 1 · 0 | U | L | Mix | per-category loudness of positional sound |
 | sound.master | Master volume | S | 0–1.5 step 0.05 · 1 | U | L | Mix | Everything the game plays, music and interface included. The stock game has no master volume. |
+| sound.mutebg | Mute in background | D | Off / When unfocused / When minimized · Off | U | L | Mix | Automatically mutes all game audio when the window loses focus or is minimized. Pairs well with desktop chat notifications. |
 | sound.reverblevel | Reverb level | S | −24…+6 dB step 1 · 0 | A | L | Space | How loud the echoes are against the sound itself. |
 | sound.pathing | Sound around corners | T | off | A | L | Space | A sound behind a wall still reaches you through the nearest opening, from that direction. Each area is analysed in the background when you enter it. |
 | sound.copies | Same sound, at most | S | 0–8 · 2 | A | L | Repetition | How many copies of one sound play at once, nearest first. 0 plays every copy. |

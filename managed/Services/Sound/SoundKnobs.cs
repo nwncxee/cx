@@ -10,13 +10,16 @@ internal static class SoundKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Crossfade, Pathing, PitchVariance, RandomStart, Fix3d, Compressor, Limiter, PlaceLoops;
-    internal static readonly Knob<int> Output, Layout, Occlusion, Reverb, Curve, Rays, Bounces, Order, DupCap, Voices3d, Voices2d;
+    internal static readonly Knob<int> Output, Layout, Occlusion, Reverb, Curve, Rays, Bounces, Order, DupCap, Voices3d, Voices2d, MuteBackground;
     internal static readonly Knob<float> ReverbDb, RainDb, Duration, Rolloff, Taper, Air, Detune, DriftDb, Normalize, ShelfDb, DuckDb, Master;
     internal static readonly Knob<float> Ambient, Footsteps, Combat, Spells, Voices, Other;
     internal static readonly Knob<string> Resampler;
 
     /// <summary>Output: what the first bus fixes (Restart).</summary>
     internal const int OutAuto = 0, OutHeadphones = 1, OutSpeakers = 2;
+
+    /// <summary>MuteBackground: when to mute all game audio automatically.</summary>
+    internal const int MuteBgOff = 0, MuteBgUnfocused = 1, MuteBgMinimized = 2;
 
     /// <summary>Each category's loudness target (gated RMS, dBFS) for <see cref="Normalize"/>: ambient beds sit well
     /// under the one-shots that happen in front of them. In <see cref="SoundCore.Config.CatGainDb"/> order.
@@ -33,6 +36,10 @@ internal static class SoundKnobs
         G.Section("Volume mix");
         Master = G.Slider("master", "Master volume", 0f, 1.5f, 0.05f, 1f, changed: SoundService.PushDevice,
             help: "Overall volume for all game audio, including music and UI.");
+        MuteBackground = G.Dropdown("mutebg", "Mute in background",
+            new[] { MuteBgOff, MuteBgUnfocused, MuteBgMinimized }, MuteBgOff,
+            new[] { "Off", "When unfocused", "When minimized" }, changed: SoundService.PushDevice,
+            help: "Automatically mutes all game audio when the window loses focus or is minimized. Pairs well with desktop chat notifications.");
         Ambient = G.Slider("ambient", "Ambience", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
             help: "Volume adjustment for environmental loops like fires, water, and crowds.");
         Combat = G.Slider("combat", "Combat", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,

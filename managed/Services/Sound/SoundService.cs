@@ -127,6 +127,8 @@ public sealed unsafe class SoundService : IExtenderService
     internal static void TestTone() => _ = RustHost.SoundTestTone();
     internal static void PushResampler() => RustHost.SoundSetResampler(SoundKnobs.Resampler.V);
     internal static int ReverbMode(int knob, int envRow) => RustHost.SoundReverbMode(knob, envRow);
+    internal static bool ShouldMuteBackground(int mode, bool focused, bool minimized)
+        => RustHost.SoundShouldMuteBackground(mode, focused, minimized);
 
     /// <summary>Both loops end at the core's exit latch, so neither is inside Steam Audio while the process
     /// finalizes (<c>cxa_shutdown</c> waits them out).</summary>

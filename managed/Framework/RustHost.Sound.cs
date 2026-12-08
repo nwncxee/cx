@@ -73,6 +73,9 @@ public static unsafe partial class RustHost
     private static extern int cxrs_sound_reverb_mode(int knob, int envRow);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_sound_should_mute_background(int mode, byte focused, byte minimized);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_sound_area_material(nint areaPtr);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -121,6 +124,8 @@ public static unsafe partial class RustHost
     internal static void SoundMaster() => cxrs_sound_master();
     internal static bool SoundTestTone() => cxrs_sound_test_tone() != 0;
     internal static int SoundReverbMode(int knob, int envRow) => cxrs_sound_reverb_mode(knob, envRow);
+    internal static bool SoundShouldMuteBackground(int mode, bool focused, bool minimized)
+        => cxrs_sound_should_mute_background(mode, focused ? (byte)1 : (byte)0, minimized ? (byte)1 : (byte)0) != 0;
     internal static int SoundAreaMaterial(nint areaPtr) => cxrs_sound_area_material(areaPtr);
     internal static int SoundAreaMaterialFlags(uint flags) => cxrs_sound_area_material_flags(flags);
 
