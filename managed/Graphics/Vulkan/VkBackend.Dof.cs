@@ -13,7 +13,7 @@ internal sealed unsafe partial class VkBackend
     {
         public VkCommandBuffer Cmd;
         public FsrImage Color, Depth, Output;
-        public float CocScale, FocusNear, FocusFar, DepthA, DepthB, DepthMin, DepthMax;
+        public float CocScale, FocusNear, FocusFar, DepthA, DepthB, DepthMin, DepthMax, JitterUvX, JitterUvY;
     }
 
     [DllImport("cxfsr")] private static extern int cxdof_create(FsrDevice* dev, uint w, uint h, uint rings, float cocLimitFactor, nint* ctx);
@@ -107,7 +107,7 @@ internal sealed unsafe partial class VkBackend
         {
             Cmd = _cmd, Color = Image(color, 0), Depth = Image(depth, 0), Output = Image(output, 1),
             CocScale = c.CocScale, FocusNear = c.FocusNear, FocusFar = c.FocusFar, DepthA = c.DepthA, DepthB = c.DepthB,
-            DepthMin = c.DepthMin, DepthMax = c.DepthMax,
+            DepthMin = c.DepthMin, DepthMax = c.DepthMax, JitterUvX = c.JitterUvX, JitterUvY = c.JitterUvY,
         };
         int e = cxdof_dispatch(_dof.Ctx, &d);
         _dof.Ring[slot] = Next;

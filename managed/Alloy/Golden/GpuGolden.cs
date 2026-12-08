@@ -120,6 +120,7 @@ internal static partial class GpuGolden
         ReactiveApprovedSelfCheck(vk, check, log);
         DofApprovedSelfCheck(vk, check, log);
         DofRegressionSelfCheck(vk, check, log);
+        DofFogSelfCheck(vk, check, log);
         RainLookApprovedSelfCheck(vk, check, log);
         RainMotionApprovedSelfCheck(vk, check, log);
         RainLateApprovedSelfCheck(vk, check, log);

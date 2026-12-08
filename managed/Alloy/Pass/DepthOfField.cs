@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -117,37 +118,48 @@ internal static unsafe partial class DepthOfField
     /// <summary>The <c>dof</c> panel's line: why the effect is off for the session, or empty.</summary>
     internal static string PanelLine() => _s.Refused == null ? "" : $"Depth of field is off for this session: {_s.Refused}.";
 
-    /// <summary>One dispatch in AMD's terms from Alloy's.</summary>
-    internal static DofCmd Command(ImageId color, ImageId depth, ImageId output, in Band band, int height, float near, float far)
+    /// <summary>One dispatch in AMD's terms from Alloy's, with optional UV jitter offset when depth is jittered relative to colour.</summary>
+    internal static DofCmd Command(ImageId color, ImageId depth, ImageId output, in Band band, int height, float near, float far,
+                                   Vector2 jitterUv = default)
     {
         (float a, float b) = WorldDepth.Decode(near, far);
-        return new(color, depth, output, Dof.Amount.V / band.Reference * BlurFraction * height, band.Near, band.Far, a, b, MinDistance, MaxDistance);
+        return new(color, depth, output, Dof.Amount.V / band.Reference * BlurFraction * height, band.Near, band.Far,
+                   a, b, MinDistance, MaxDistance, jitterUv.X, jitterUv.Y);
     }
 
     /// <summary>The effect on this frame of <paramref name="w"/> x <paramref name="h"/>, when it is wanted:
-    /// <paramref name="hdr"/> becomes the image it wrote. A refusal stands it down for the session.</summary>
-    internal static void Record(VkBackend vk, CommandList cl, ref ImageId hdr, ImageId depth, int w, int h, in Scene s, float dt,
-                                float near, float far, ExtenderLog log)
+    /// <paramref name="hdr"/> becomes the image it wrote, and <paramref name="cmd"/> holds the dispatch's resolved terms.
+    /// A refusal stands it down for the session. True when DoF recorded a dispatch.</summary>
+    internal static bool Record(VkBackend vk, CommandList cl, ref ImageId hdr, ImageId depth, int w, int h, in Scene s, float dt,
+                                float near, float far, ExtenderLog log, out DofCmd cmd, Vector2 jitterUv = default)
     {
-        if (!Wanted) return;
+        cmd = default;
+        if (!Wanted) return false;
         DofState d = On(vk);
-        if (vk.DofReady(w, h) is string why) { if (why != VkBackend.Settling) Refuse(why, log); return; }
+        if (vk.DofReady(w, h) is string why) { if (why != VkBackend.Settling) Refuse(why, log); return false; }
         if (d.Out.IsNull || d.W != w || d.H != h)
         {
             vk.Destroy(d.Out);
             d.Out = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, w, h, 1, 1, 1, 1,
                                                  ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget | ImageUse.CopySrc, "vk dof output"));
             d.W = w; d.H = h;
-            if (d.Out.IsNull) { Refuse($"its {w}x{h} output image was refused (logged above)", log); return; }
+            if (d.Out.IsNull) { Refuse($"its {w}x{h} output image was refused (logged above)", log); return false; }
         }
         Band target = Focus(in s);
         d.Band = d.HasBand ? Ease(in d.Band, in target, dt) : target;
         d.HasBand = true;
+        cmd = Command(hdr, depth, d.Out, in d.Band, h, near, far, jitterUv);
         cl.BeginLabel("depth of field"u8);
-        cl.DepthOfField(Command(hdr, depth, d.Out, in d.Band, h, near, far));
+        cl.DepthOfField(cmd);
         cl.EndLabel();
         hdr = d.Out;
+        return true;
     }
+
+    /// <summary>Convenience overload when the caller does not need the recorded <see cref="DofCmd"/>.</summary>
+    internal static bool Record(VkBackend vk, CommandList cl, ref ImageId hdr, ImageId depth, int w, int h, in Scene s, float dt,
+                                float near, float far, ExtenderLog log, Vector2 jitterUv = default)
+        => Record(vk, cl, ref hdr, depth, w, h, in s, dt, near, far, log, out _, jitterUv);
 
     private static readonly Action<int, bool> ReadLanded = OnReadLanded;
 

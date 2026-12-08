@@ -104,7 +104,7 @@ struct CxDofDispatch
 {
     VkCommandBuffer cmd;
     CxFsrImage color, depth, output;
-    float cocScale, focusNear, focusFar, depthA, depthB, depthMin, depthMax;
+    float cocScale, focusNear, focusFar, depthA, depthB, depthMin, depthMax, jitterUvX, jitterUvY;
 };
 
 struct CxFsrDispatch
@@ -287,6 +287,8 @@ int cxdof_dispatch(CxDof* c, const CxDofDispatch* d)
     x.cocDepthB = d->depthB;
     x.cocDepthMin = d->depthMin;
     x.cocDepthMax = d->depthMax;
+    x.cocJitterX = d->jitterUvX;
+    x.cocJitterY = d->jitterUvY;
     return ffxDofContextDispatch(&c->ctx, &x);
 }
 

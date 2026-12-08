@@ -9,8 +9,9 @@ namespace CX.Alloy;
 
 /// <summary>
 /// The volumetric fog (<see cref="PassId.FogVolume"/>) on Vulkan: <see cref="FogVolume"/>'s two compute stages over
-/// the froxel grid, the sum bound wherever a stage declares <c>uVFogVol</c>. Built on the async queue with the froxel
-/// build it reads, beside the prepass through the G-buffer pass, which fogs through last frame's sum: the two sums take turns.
+/// the froxel grid, the sum bound wherever a stage declares <c>uVFogVol</c>. Synchronous builds run ahead of the
+/// prepass so every pass of the frame reads this frame's sum; under <see cref="VolumetricFog.Async"/> the build runs
+/// on the async queue beside the prepass through the sky, which fog through last frame's sum as the two sums take turns.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
@@ -53,7 +54,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>This frame's summed volume, or the null id where none was built.</summary>
     internal static ImageId VkFogVolume => _vkFog.Built ? _vkFog.Total : default;
 
-    /// <summary>The volume into <paramref name="cl"/>, the frame's async list: every stage recorded before it reads last
+    /// <summary>The volume into <paramref name="cl"/> (the graphics list ahead of the prepass when synchronous, or the
+    /// async list beside it when <see cref="VolumetricFog.Async"/> is on): every stage recorded before it reads last
     /// frame's sum, every one after it this one. Nothing (every reader on the ramp) when neither the mode nor the
     /// rain asks for it, the view is a capture, or a stage was refused.</summary>
     private static void VkFogPass(VkBackend vk, CommandList cl, in Matrix4x4 view, in Matrix4x4 vpClean, int* viewport,
