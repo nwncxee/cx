@@ -219,6 +219,7 @@ global using unsafe AreaSetWeatherFn = delegate* unmanaged<nint, byte, float, in
 global using unsafe AreaStartWeatherFn = delegate* unmanaged<nint, byte, void>;
 global using unsafe TileSetGetFn = delegate* unmanaged<nint, nint, nint>;
 global using unsafe AreaStopWeatherFn = delegate* unmanaged<nint, byte, void>;
+global using unsafe AmbientSoundThunderFn = delegate* unmanaged<nint, int, void>;
 global using unsafe ModuleSetTimeOfDayStateFn = delegate* unmanaged<nint, byte, uint, int, void>;
 global using unsafe AreaSetAsDawnFn = delegate* unmanaged<nint, void>;
 global using unsafe AreaSetAsDuskFn = delegate* unmanaged<nint, void>;
@@ -2051,6 +2052,8 @@ public readonly unsafe partial struct CNWCAmbientSound(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.AmbientBed"/>
     public ref CExoStreamingSoundSource Ambient => ref *(CExoStreamingSoundSource*)(Ptr + EngineLayout.AmbientBed);
+    /// <inheritdoc cref="SymbolMap.AmbientSoundThunder"/>
+    public void AmbientSoundThunder(int rolling) => EngineFn.AmbientSoundThunder(Ptr, rolling);
     /// <inheritdoc cref="EngineLayout.AmbientMusic"/>
     public ref CExoStreamingSoundSource Music => ref *(CExoStreamingSoundSource*)(Ptr + EngineLayout.AmbientMusic);
     /// <inheritdoc cref="EngineLayout.AmbientTruncated"/>
@@ -2121,6 +2124,8 @@ public readonly unsafe partial struct CNWCArea(IntPtr ptr)
     public void AreaUpdate(float dt) => EngineFn.AreaUpdate(Ptr, dt);
     /// <inheritdoc cref="SymbolMap.AreaUpdateDayNightCycle"/>
     public void AreaUpdateDayNightCycle(float dt) => EngineFn.AreaUpdateDayNightCycle(Ptr, dt);
+    /// <inheritdoc cref="EngineLayout.AreaChanceLightning"/>
+    public ref byte ChanceLightning => ref *(byte*)(Ptr + EngineLayout.AreaChanceLightning);
     /// <inheritdoc cref="SymbolMap.ClearLineOfSightOneWay"/>
     public int ClearLineOfSightOneWay(VectorArg from, VectorArg to, Vec3* hit) => EngineFn.ClearLineOfSightOneWay(Ptr, from, to, hit);
     /// <inheritdoc cref="EngineLayout.AreaDawnRunning"/>
@@ -3267,6 +3272,8 @@ public readonly unsafe partial struct CTwoDimArrays(IntPtr ptr)
     public ref IntPtr SpellSchools => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimSpellSchools);
     /// <inheritdoc cref="EngineLayout.TwoDimVisualEffects"/>
     public ref IntPtr VisualEffects => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimVisualEffects);
+    /// <inheritdoc cref="EngineLayout.TwoDimWeatherTypes"/>
+    public ref IntPtr WeatherTypes => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimWeatherTypes);
 }
 
 /// <summary>Typed view of an engine <c>CallBack*</c>.</summary>
@@ -5541,6 +5548,10 @@ public static unsafe class EngineFn
     private static bool _AreaStopWeatherDone;
     /// <inheritdoc cref="SymbolMap.AreaStopWeather"/>
     public static AreaStopWeatherFn AreaStopWeather => (AreaStopWeatherFn)(_AreaStopWeatherDone ? _AreaStopWeather : Resolve(ref _AreaStopWeather, ref _AreaStopWeatherDone, SymbolMap.AreaStopWeather));
+    private static IntPtr _AmbientSoundThunder;
+    private static bool _AmbientSoundThunderDone;
+    /// <inheritdoc cref="SymbolMap.AmbientSoundThunder"/>
+    public static AmbientSoundThunderFn AmbientSoundThunder => (AmbientSoundThunderFn)(_AmbientSoundThunderDone ? _AmbientSoundThunder : Resolve(ref _AmbientSoundThunder, ref _AmbientSoundThunderDone, SymbolMap.AmbientSoundThunder));
     private static IntPtr _ModuleSetTimeOfDayState;
     private static bool _ModuleSetTimeOfDayStateDone;
     /// <inheritdoc cref="SymbolMap.ModuleSetTimeOfDayState"/>
@@ -8140,6 +8151,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.AreaStopWeather"/>; returns the slot holding the next layer, or null.</summary>
     public static AreaStopWeatherFn* ChainAreaStopWeather(this HookService h, AreaStopWeatherFn handler, int priority) =>
         (AreaStopWeatherFn*)h.Chain(SymbolMap.AreaStopWeather, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AmbientSoundThunder"/>; returns the original, or null.</summary>
+    public static AmbientSoundThunderFn InstallAmbientSoundThunder(this HookService h, AmbientSoundThunderFn handler) =>
+        (AmbientSoundThunderFn)h.Install(SymbolMap.AmbientSoundThunder, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AmbientSoundThunder"/>; returns the slot holding the next layer, or null.</summary>
+    public static AmbientSoundThunderFn* ChainAmbientSoundThunder(this HookService h, AmbientSoundThunderFn handler, int priority) =>
+        (AmbientSoundThunderFn*)h.Chain(SymbolMap.AmbientSoundThunder, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ModuleSetTimeOfDayState"/>; returns the original, or null.</summary>
     public static ModuleSetTimeOfDayStateFn InstallModuleSetTimeOfDayState(this HookService h, ModuleSetTimeOfDayStateFn handler) =>
         (ModuleSetTimeOfDayStateFn)h.Install(SymbolMap.ModuleSetTimeOfDayState, (IntPtr)handler);

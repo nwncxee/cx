@@ -26,9 +26,11 @@ public sealed unsafe partial class AlloyRenderer
     private static void UploadFogColour(int loc)
     {
         Vector3 src = FrameInputs.FogColor;
-        LooseBlock.Set(loc, new Vector4(MathF.Pow(MathF.Max(src.X, 0f), AlloyLights.SrgbGamma),
-                                        MathF.Pow(MathF.Max(src.Y, 0f), AlloyLights.SrgbGamma),
-                                        MathF.Pow(MathF.Max(src.Z, 0f), AlloyLights.SrgbGamma), 1f));
+        Vector3 lin = new(MathF.Pow(MathF.Max(src.X, 0f), AlloyLights.SrgbGamma),
+                          MathF.Pow(MathF.Max(src.Y, 0f), AlloyLights.SrgbGamma),
+                          MathF.Pow(MathF.Max(src.Z, 0f), AlloyLights.SrgbGamma));
+        if (!_capturing) lin = lin * Weather.StormFogTint + Weather.StormFlashFog;
+        LooseBlock.Set(loc, new Vector4(lin, 1f));
     }
 
     /// <summary>This frame's fog, packed the way every Alloy stage reads it -- enable, start, end and
@@ -289,6 +291,11 @@ public sealed unsafe partial class AlloyRenderer
         }
         blk->Diffuse = FrameInputs.HasAreaDiffuse ? FrameInputs.AreaDiffuse * AlloyLights.SunScale : default;
         blk->Dir = FrameInputs.HasAreaDiffuse ? FrameInputs.AreaDiffuseDir : new Vector3(0f, 0f, 1f);
+        if (!_capturing)
+        {
+            blk->Ambient = blk->Ambient * Weather.StormAmbientTint + Weather.StormFlashAmbient;
+            blk->Diffuse = blk->Diffuse * Weather.StormSunDim + Weather.StormFlashDiffuse;
+        }
 
         if (CasterPass.CascadesFresh)
         {

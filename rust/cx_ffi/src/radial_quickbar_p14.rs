@@ -1124,8 +1124,9 @@ mod tests {
             assert_eq!(out, [9, 9]);
 
             // cxrs_radial_compose_positions: unaligned pointers rejected safely.
-            let raw = [0u8; 16];
-            let unaligned_src = raw.as_ptr().add(1).cast::<i32>();
+            // Backing buffer is u64-aligned so +1 byte is guaranteed misaligned for i32 even under Miri's stack layout.
+            let raw = [0u64; 2];
+            let unaligned_src = raw.as_ptr().cast::<u8>().add(1).cast::<i32>();
             assert_eq!(cxrs_radial_compose_positions(1, unaligned_src, 2, out.as_mut_ptr()), 0);
             assert_eq!(out, [9, 9]);
 
@@ -1148,8 +1149,9 @@ mod tests {
             assert_eq!(cxrs_cards_place(base.cast_const(), 1, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, ys.as_mut_ptr(), base.cast::<f32>()), 0);
 
             // cxrs_cards_place: unaligned pointer rejected safely.
-            let raw_sz = [0u8; 32];
-            let unaligned_sz = raw_sz.as_ptr().add(1).cast::<CardSize>();
+            // Backing buffer is u64-aligned so +1 byte is guaranteed misaligned for CardSize even under Miri's stack layout.
+            let raw_sz = [0u64; 4];
+            let unaligned_sz = raw_sz.as_ptr().cast::<u8>().add(1).cast::<CardSize>();
             let mut xs = [0.0f32; 1];
             assert_eq!(cxrs_cards_place(unaligned_sz, 1, 10.0, 20.0, 30.0, 40.0, 800.0, 600.0, 1.0, &st, xs.as_mut_ptr(), ys.as_mut_ptr()), 0);
         }

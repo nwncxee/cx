@@ -109,6 +109,8 @@ public static class FrameInputs
     /// <summary>The <c>CNWCArea*</c> <see cref="AreaExtent"/> and <see cref="Interior"/> were read from:
     /// compared for the area edge, never dereferenced by a consumer.</summary>
     public static IntPtr AreaPtr { get => _cur.AreaPtr; set => _cur.AreaPtr = value; }
+    /// <summary>The area's lightning chance (0..100) from <c>CNWCArea+0xe3</c>, hoisted on the game thread.</summary>
+    public static byte ChanceLightning { get => _cur.ChanceLightning; set => _cur.ChanceLightning = value; }
     /// <summary>True once <see cref="Focus"/> holds this frame's shadow focus (the player anchor).</summary>
     public static bool HasFocus { get => _cur.HasFocus; set => _cur.HasFocus = value; }
     /// <summary>The shadow focus (player position) -- the nearest-K key for overflow areas.</summary>
@@ -255,6 +257,7 @@ public static class FrameInputs
         public bool Night;
         public Vector2 AreaExtent;
         public IntPtr AreaPtr;
+        public byte ChanceLightning;
         public bool HasFocus;
         public Vector3 Focus;
         public int LightCount;

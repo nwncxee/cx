@@ -72,6 +72,8 @@ internal static unsafe partial class Weather
         Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
         G.Status = Describe;
         DeclareKnobs();
+        DeclareStormKnobs(out StormEnabled, out StormFlash, out StormBolts, out StormMood, out StormThunder, out StormChance);
+        DeclareStormColorKnob(out StormColor);
         DeclareCoverKnobs();
         DeclareShelterKnobs();
         DeclareSurfaceKnobs();
@@ -143,6 +145,7 @@ internal static unsafe partial class Weather
         if (SymbolMap.Require(log, "Weather", SymbolMap.TileSetGet))
             _tileSetSlot = hooks.ChainTileSetGet(&OnGetTileSet, TileSetPriority);
         InstallDraw(log);
+        InstallStorm(log, hooks);
         ArmWetStep(log);
         log.Info($"Weather: armed and {(Enabled.V ? "ON" : "IDLE")} -- rain rows {RainRows.V}, snow rows {SnowRows.V}");
     }
@@ -160,6 +163,7 @@ internal static unsafe partial class Weather
     {
         _area = area; Type = 0; Density = 0f; CurrentKind = Kind.None; _logged = 0f;
         ResetSurface();
+        ResetStorm();
         _arr.AwaitingPlacement = _arr.PlacedSlot != null;
         _arr.PlacedTicks = 0;
         int ok = _loadSlot != null ? (*_loadSlot)(area, camera, loadscreen) : 0;
@@ -199,12 +203,17 @@ internal static unsafe partial class Weather
             Type = type;
             Kind nextKind = KindOf(Type);
             ClearArrivalSurface();
+            ResetStorm();
             _log?.Info($"Weather: arrival {(type == 0 ? "stop" : $"switch to row {type} ({nextKind})")} cleared provisional row {wasType} ({wasKind}) "
                      + $"({(_arr.AwaitingPlacement ? "before placement" : $"{(now - _arr.PlacedTicks) / (float)Stopwatch.Frequency:F2} s after placement")})");
             Density = d; CurrentKind = nextKind; _logged = d; _sets++;
             return _origSet(area, type, Silence(nextKind) ? 0f : density);
         }
-        if (type != 0) Type = type;
+        if (type != 0)
+        {
+            if (type != Type) MarkStormColorDirty(modelsToo: true);
+            Type = type;
+        }
         else if (density <= 0f) Type = 0;
         Kind k = KindOf(Type);
         // The stop edge is density reaching 0 from above on row 0; an up-ramp's first 0% tick is not one.
@@ -390,5 +399,5 @@ internal static unsafe partial class Weather
     }
 
     internal static string Describe() => _off ? "UNAVAILABLE"
-        : $"{(Enabled.V ? "on" : "off")} row {Type} {CurrentKind} density {Density * 100f:F0}% ({_sets} sets){DescribeDraw()}{SurfaceStats()}";
+        : $"{(Enabled.V ? "on" : "off")} row {Type} {CurrentKind} density {Density * 100f:F0}% ({_sets} sets){DescribeDraw()}{SurfaceStats()}{StormStats()}";
 }

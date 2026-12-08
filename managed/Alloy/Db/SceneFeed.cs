@@ -284,6 +284,7 @@ public static class SceneFeed
         FrameInputs.Night = h.Night;
         FrameInputs.AreaPtr = h.Area;
         FrameInputs.AreaExtent = h.Extent;
+        FrameInputs.ChanceLightning = h.ChanceLightning;
     }
 
     private static IntPtr _areaPtr;

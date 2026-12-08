@@ -133,6 +133,9 @@ internal static class ShaderStages
         (Weather.ShdSplashFs,              Banner),
         (Weather.ShdWxTask,                Banner),
         (Weather.ShdWxMesh,                Banner),
+        (Weather.ShdStormVs,               Banner),
+        (Weather.ShdStormFs,               Banner),
+        (Weather.ShdStormSkyFs,            Banner),
     };
 
     /// <summary>The GLSL the extender compiles for one resref: the embedded <c>&lt;resref&gt;.glsl</c>
@@ -211,7 +214,7 @@ internal static class ShaderStages
     /// that declares it. A missing switch arm is otherwise invisible until a program builds from "".</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
-        bool ok = All.Length == 48 && BindlessRef.Length <= ShaderResource.ResRefBytes;
+        bool ok = All.Length == 51 && BindlessRef.Length <= ShaderResource.ResRefBytes;
         foreach ((string r, string header) in All)
         {
             string src = Source(r);

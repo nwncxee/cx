@@ -16,7 +16,9 @@ internal static unsafe partial class Weather
         snow = CurrentKind == Kind.Snow;
         _count = 0; _drips = 0; drips = 0;
         if (_off || _failed || !Enabled.V || FrameInputs.Interior) return -1;
-        int count = CurrentKind != Kind.None && Density > 0f ? (int)(MaxCount.V * Density * DensityScale.V * (snow ? 0.5f : 1f)) : 0;
+        int count = CurrentKind != Kind.None && Density > 0f
+            ? Math.Min((int)(MaxCount.V * Density * DensityScale.V * (snow ? 0.5f : 1f)), CountCap)
+            : 0;
         drips = !snow && Cover.V && CasterPass.CoverFresh ? (int)(MaxCount.V * Drips.V * _wet) : 0;
         if (count <= 0 && drips <= 0 && SplashCount() + FootLive(TrackNow) <= 0) return -1;
         Tick(wind);

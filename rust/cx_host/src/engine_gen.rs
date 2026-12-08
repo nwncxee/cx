@@ -43,6 +43,8 @@ pub enum LayoutId {
     AreaSunDirection,
     AreaMoonDirection,
     AreaLightningFlash,
+    AreaChanceLightning,
+    TwoDimWeatherTypes,
     ModuleTransitionElapsed,
     ModuleTransitionLength,
     CallbackObj,
@@ -1030,7 +1032,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1002] = [
+pub const LAYOUT_META: [LayoutMeta; 1004] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1048,6 +1050,8 @@ pub const LAYOUT_META: [LayoutMeta; 1002] = [
     LayoutMeta { row: "AreaSunDirection", class_name: "CNWCArea", field_name: "sunDirection", probe: ProbeKind::None, embedded: false, count: 3 },
     LayoutMeta { row: "AreaMoonDirection", class_name: "CNWCArea", field_name: "moonDirection", probe: ProbeKind::None, embedded: false, count: 3 },
     LayoutMeta { row: "AreaLightningFlash", class_name: "CNWCArea", field_name: "lightningFlash", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AreaChanceLightning", class_name: "CNWCArea", field_name: "chanceLightning", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimWeatherTypes", class_name: "CTwoDimArrays", field_name: "weatherTypes", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionElapsed", class_name: "CNWCModule", field_name: "transitionElapsed", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionLength", class_name: "CNWCModule", field_name: "transitionLength", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CallbackObj", class_name: "CGuiCallback", field_name: "obj", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2036,7 +2040,7 @@ pub const LAYOUT_META: [LayoutMeta; 1002] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1002;
+    pub const COUNT: usize = 1004;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2060,6 +2064,8 @@ impl LayoutId {
             "AreaSunDirection" => Some(Self::AreaSunDirection),
             "AreaMoonDirection" => Some(Self::AreaMoonDirection),
             "AreaLightningFlash" => Some(Self::AreaLightningFlash),
+            "AreaChanceLightning" => Some(Self::AreaChanceLightning),
+            "TwoDimWeatherTypes" => Some(Self::TwoDimWeatherTypes),
             "ModuleTransitionElapsed" => Some(Self::ModuleTransitionElapsed),
             "ModuleTransitionLength" => Some(Self::ModuleTransitionLength),
             "CallbackObj" => Some(Self::CallbackObj),
@@ -3344,6 +3350,7 @@ pub enum SymId {
     AreaStartWeather,
     TileSetGet,
     AreaStopWeather,
+    AmbientSoundThunder,
     ModuleSetTimeOfDayState,
     AreaSetAsDawn,
     AreaSetAsDusk,
@@ -3750,7 +3757,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 678] = [
+pub const SYM_META: [SymMeta; 679] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4025,6 +4032,7 @@ pub const SYM_META: [SymMeta; 678] = [
     SymMeta { const_name: "AreaStartWeather", linux_name: "_ZN8CNWCArea12StartWeatherEh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TileSetGet", linux_name: "_ZN17CNWTileSetManager10GetTileSetERK7CResRef", win: WinSpec::Nm("?GetTileSet@CNWTileSetManager@@QEAAPEAVCNWTileSet@@AEBVCResRef@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AreaStopWeather", linux_name: "_ZN8CNWCArea11StopWeatherEh", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "AmbientSoundThunder", linux_name: "_ZN16CNWCAmbientSound7ThunderEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ModuleSetTimeOfDayState", linux_name: "_ZN10CNWCModule17SetTimeOfDayStateEhji", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AreaSetAsDawn", linux_name: "_ZN8CNWCArea9SetAsDawnEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AreaSetAsDusk", linux_name: "_ZN8CNWCArea9SetAsDuskEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4432,7 +4440,7 @@ pub const SYM_META: [SymMeta; 678] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 678;
+    pub const COUNT: usize = 679;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4713,6 +4721,7 @@ impl SymId {
             "_ZN8CNWCArea12StartWeatherEh" => Some(Self::AreaStartWeather),
             "_ZN17CNWTileSetManager10GetTileSetERK7CResRef" => Some(Self::TileSetGet),
             "_ZN8CNWCArea11StopWeatherEh" => Some(Self::AreaStopWeather),
+            "_ZN16CNWCAmbientSound7ThunderEi" => Some(Self::AmbientSoundThunder),
             "_ZN10CNWCModule17SetTimeOfDayStateEhji" => Some(Self::ModuleSetTimeOfDayState),
             "_ZN8CNWCArea9SetAsDawnEv" => Some(Self::AreaSetAsDawn),
             "_ZN8CNWCArea9SetAsDuskEv" => Some(Self::AreaSetAsDusk),
@@ -5394,6 +5403,7 @@ impl SymId {
             "AreaStartWeather" => Some(Self::AreaStartWeather),
             "TileSetGet" => Some(Self::TileSetGet),
             "AreaStopWeather" => Some(Self::AreaStopWeather),
+            "AmbientSoundThunder" => Some(Self::AmbientSoundThunder),
             "ModuleSetTimeOfDayState" => Some(Self::ModuleSetTimeOfDayState),
             "AreaSetAsDawn" => Some(Self::AreaSetAsDawn),
             "AreaSetAsDusk" => Some(Self::AreaSetAsDusk),
@@ -10606,6 +10616,10 @@ pub mod views {
         pub unsafe fn set_truncated(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AmbientTruncated)) as *mut i32, val) };
         }
+        #[inline]
+        pub unsafe fn ambient_sound_thunder(&self, rolling: i32) {
+            if let Some(f) = super::fns::ambient_sound_thunder() { unsafe { f(self.ptr, rolling) } }
+        }
     }
 
     #[repr(transparent)]
@@ -10718,6 +10732,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_lightning_flash(&self, val: f32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaLightningFlash)) as *mut f32, val) };
+        }
+        #[inline]
+        pub unsafe fn chance_lightning(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaChanceLightning)) as *const u8) }
+        }
+        #[inline]
+        pub fn chance_lightning_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::AreaChanceLightning)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_chance_lightning(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaChanceLightning)) as *mut u8, val) };
         }
         #[inline]
         pub unsafe fn id(&self) -> u32 {
@@ -14823,6 +14849,18 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn weather_types(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimWeatherTypes)) as *const isize) }
+        }
+        #[inline]
+        pub fn weather_types_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimWeatherTypes)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_weather_types(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimWeatherTypes)) as *mut isize, val) };
+        }
         #[inline]
         pub unsafe fn damage_levels(&self) -> isize {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimDamageLevels)) as *const isize) }
@@ -20966,6 +21004,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::AreaStopWeather);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), AreaStopWeatherFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type AmbientSoundThunderFn = unsafe extern "C" fn(isize, i32) -> ();
+    #[inline]
+    pub fn ambient_sound_thunder() -> Option<AmbientSoundThunderFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::AmbientSoundThunder);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), AmbientSoundThunderFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type ModuleSetTimeOfDayStateFn = unsafe extern "C" fn(isize, u8, u32, i32) -> ();
     #[inline]
     pub fn module_set_time_of_day_state() -> Option<ModuleSetTimeOfDayStateFn> {
@@ -24386,6 +24430,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_area_stop_weather(&mut self, handler: fns::AreaStopWeatherFn, priority: i32) -> *mut fns::AreaStopWeatherFn {
         self.chain_sym(SymId::AreaStopWeather, handler as *const () as usize as isize, priority) as *mut fns::AreaStopWeatherFn
+    }
+    pub unsafe fn install_ambient_sound_thunder(&mut self, handler: fns::AmbientSoundThunderFn) -> Option<fns::AmbientSoundThunderFn> {
+        let t = self.install_sym(SymId::AmbientSoundThunder, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AmbientSoundThunderFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_ambient_sound_thunder(&mut self, handler: fns::AmbientSoundThunderFn, priority: i32) -> *mut fns::AmbientSoundThunderFn {
+        self.chain_sym(SymId::AmbientSoundThunder, handler as *const () as usize as isize, priority) as *mut fns::AmbientSoundThunderFn
     }
     pub unsafe fn install_module_set_time_of_day_state(&mut self, handler: fns::ModuleSetTimeOfDayStateFn) -> Option<fns::ModuleSetTimeOfDayStateFn> {
         let t = self.install_sym(SymId::ModuleSetTimeOfDayState, handler as *const () as usize as isize);

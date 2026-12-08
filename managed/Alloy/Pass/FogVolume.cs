@@ -91,6 +91,10 @@ internal static unsafe partial class FogVolume
         /// <summary>The world's dark tiles, as <see cref="DarkTiles"/> fills them each build.</summary>
         public readonly int[] Hidden = new int[MaskEdge];
         public Vector4 LastSun;
+        /// <summary>Last frame's lightning flash intensity and a brief post-flash flush decay so sudden flashes
+        /// neither lag on the rising edge nor linger trapped in froxel temporal history after a bolt dies.</summary>
+        public float PrevStormFlash;
+        public float FlashFlush;
     }
 
     private static FogVolumeBuildState _b = new();
@@ -230,11 +234,13 @@ internal static unsafe partial class FogVolume
         t.Ambient = Ambient(FrameInputs.FogOn, FrameInputs.FogColor, haveSky, sky,
                             (FrameInputs.HasAreaAmbient ? FrameInputs.AreaAmbient : default) * AlloyLights.AmbientScale,
                             VolumetricFog.Sky.V);
+        t.Ambient = t.Ambient * Weather.StormFogTint + Weather.StormFlashFog;
         float skyPull = haveSky && VolumetricFog.Sky.V > 0f ? Math.Clamp(VolumetricFog.Sky.V * 1.5f, 0f, 1f) : 0f;
-        t.SkyColor = skyPull > 0f ? new Vector4(sky, skyPull) : new Vector4(t.Ambient, 0f);
+        Vector3 skyLit = sky * Weather.StormFogTint + Weather.StormFlashFog;
+        t.SkyColor = skyPull > 0f ? new Vector4(skyLit, skyPull) : new Vector4(t.Ambient, 0f);
         _s.Day += ((FrameInputs.Night ? 0f : 1f) - _s.Day) * MathF.Min(dt / DayEase, 1f);
         t.Sun = SunShare(FrameInputs.Interior, FrameInputs.Blind, FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse,
-                         _s.Day, VolumetricFog.Sun.V);
+                         _s.Day, VolumetricFog.Sun.V * Weather.StormSunDim);
         _s.Last = t.M; _s.LastAmbient = t.Ambient; _s.LastSun = t.Sun;
         Vector2 wind = AlloyRenderer.AreaWind();
         Vector2 dir = wind.LengthSquared() > 1e-6f ? Vector2.Normalize(wind) : new Vector2(0.8f, 0.6f);
@@ -248,7 +254,14 @@ internal static unsafe partial class FogVolume
         t.Local = new Vector3(lightingOn && !t.Veil ? VolumetricFog.Lights.V : 0f, VolumetricFog.LightShadows.V ? 1f : 0f, VolumetricFog.Reach.V);
         t.Phase = VolumetricFog.Aniso.V;
         t.PrevVp = _b.PrevVp;
-        t.PrevZ = new Vector4(_b.NearZ, _b.PrevInvLog, VolumetricFog.Temporal.V,
+        // Drop temporal history weight on both rising and falling edges of a lightning flash (with a short post-flash
+        // flush window) so flashes light the air crisply and never linger trapped in froxel history after the stroke ends.
+        float flashNow = Weather.StormFlashNow;
+        float flashDelta = MathF.Abs(flashNow - _s.PrevStormFlash);
+        _s.PrevStormFlash = flashNow;
+        _s.FlashFlush = MathF.Max(MathF.Max(flashNow * 1.4f, flashDelta * 3.5f), MathF.Max(0f, _s.FlashFlush - dt * 5.5f));
+        float histWeight = VolumetricFog.Temporal.V * MathF.Max(0.12f, 1f - Math.Clamp(_s.FlashFlush, 0f, 1f));
+        t.PrevZ = new Vector4(_b.NearZ, _b.PrevInvLog, histWeight,
                               _b.History && temporal ? ((_b.Frame & 1) == 0 ? 1f : 2f) : 0f);
         return true;
     }

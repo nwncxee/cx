@@ -164,6 +164,7 @@ public sealed unsafe partial class AlloyRenderer
         VkSsrDropPrograms(vk);
         VkAirDropPrograms(vk);
         VkWxDropPrograms(vk);
+        VkStormDropPrograms(vk);
         VkSkyViewDropPrograms(vk);
         VkWxsDropPrograms(vk);
         VkProbeDropPrograms(vk);
@@ -613,6 +614,16 @@ public sealed unsafe partial class AlloyRenderer
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units, "vk SSAO blur");
         AddPair(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units, "vk SSAO accumulate");
+        // Thunderstorm sky & bolt stages (use WorldDepth.Translate so SPIR-V cache keys match BuildStorm*Prog).
+        void AddWorldPair(string vsGlsl, string fsGlsl, IReadOnlyDictionary<string, uint> units, string label)
+        {
+            VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(vsGlsl), ShaderResource.Tokens(fsGlsl), units);
+            if (t.Error != null) return;
+            batch.Add((VkBackend.Translate(t.Vs), $"{label} vs", ShaderKind.VertexShader));
+            batch.Add((VkBackend.Translate(t.Fs), $"{label} fs", ShaderKind.FragmentShader));
+        }
+        AddWorldPair(postVs, ShaderStages.Source(Weather.ShdStormSkyFs), VkPrograms.Units, "vk storm sky");
+        AddWorldPair(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs), VkPrograms.Units, "vk storm bolts");
         VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
         var compSpirvs = new List<byte[]>(32);
         for (int i = 0; i < batch.Count; i++)

@@ -182,6 +182,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("sky"u8);
         if (!VkRecordSky(vk, cl, s, vp, viewport, near, far, log)) return false;
         cl.EndLabel();
+        cl.BeginLabel("storm sky"u8);
+        if (!VkStormSkyPass(vk, cl, s, vp, proj, viewport, log)) return false;
+        cl.EndLabel();
         if (asyncFog)
         {
             // the fog volume on the async queue, beside the prepass through the sky recorded above: those fog through last
@@ -368,6 +371,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
         cl.BeginLabel("halos"u8);
         if (!VkHaloPass(vk, cl, s, view, proj, viewport, log)) return false;
+        cl.EndLabel();
+        cl.BeginLabel("storm effects"u8);
+        if (!VkStormEffectsPass(vk, cl, s, vp, view, proj, viewport, log)) return false;
         cl.EndLabel();
         cl.BeginLabel("weather"u8);
         if (!VkWeatherPass(vk, cl, s, view, proj, viewport, near, far, lightingOn, log)) return false;

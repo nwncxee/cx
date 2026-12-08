@@ -89,14 +89,15 @@ internal static unsafe class SceneFog
         // directional light indoors too and a cave does not have a sun in its fog.
         bool useSky = _haveSky && !capture && !FrameInputs.Blind;
         LooseBlock.Set(loc.FogSky, useSky ? SkyMix : 0f, HeightK, playerZ + FloorOffset);
-        LooseBlock.Set(loc.FogSkyColor, _sky);
+        Vector3 skyCol = !capture ? _sky * Weather.StormFogTint + Weather.StormFlashFog : _sky;
+        LooseBlock.Set(loc.FogSkyColor, skyCol);
 
         Vector3 dir = FrameInputs.AreaDiffuseDir;
         float len = dir.Length();
         LooseBlock.Set(loc.FogSun, new Vector4(len > 0f ? dir.X / len : 0f, len > 0f ? dir.Y / len : 0f,
                                                len > 0f ? dir.Z / len : 1f, MathF.Max(SunExp, 1f)));
         LooseBlock.Set(loc.FogSunColor, FrameInputs.HasAreaDiffuse && len > 0f && useSky
-            ? FrameInputs.AreaDiffuse * (AlloyLights.SunScale * SunAmount) : default);
+            ? FrameInputs.AreaDiffuse * (AlloyLights.SunScale * SunAmount * Weather.StormSunDim) : default);
     }
 
     /// <summary>The display-space colour the skyfade gob is painted in: what fully fogged geometry converges to at the
@@ -112,7 +113,12 @@ internal static unsafe class SceneFog
             Vector3 lin = new Vector3(Lin(c.X), Lin(c.Y), Lin(c.Z));
             // The shader's own horizon weight at dir.z == 0 is 1.0 (smoothstep(-0.35, 0.0, 0.0)), and the
             // in-scatter lobe is dropped with the azimuth it needs.
-            lin = Vector3.Lerp(lin, _sky, SkyMix);
+            lin = Vector3.Lerp(lin, _sky, SkyMix) * Weather.StormFogTint + Weather.StormFlashFog;
+            c = new Vector3(Disp(lin.X), Disp(lin.Y), Disp(lin.Z));
+        }
+        else if (Weather.StormStrength > 0f || Weather.StormFlashNow > 0f)
+        {
+            Vector3 lin = new Vector3(Lin(c.X), Lin(c.Y), Lin(c.Z)) * Weather.StormFogTint + Weather.StormFlashFog;
             c = new Vector3(Disp(lin.X), Disp(lin.Y), Disp(lin.Z));
         }
         rgb[0] = c.X; rgb[1] = c.Y; rgb[2] = c.Z;

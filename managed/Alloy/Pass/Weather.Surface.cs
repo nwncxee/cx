@@ -357,6 +357,7 @@ internal static unsafe partial class Weather
         AccumSec.V = accum; DrySec.V = dry; MeltSec.V = melt;
         MapSelfCheck(check, lit);
         SurfaceLookSelfCheck(check, lit);
+        StormSelfCheck(check);
         log.Info(check.Ok ? "Weather.SelfCheck: passed" : "Weather.SelfCheck: FAILED");
     }
 }
