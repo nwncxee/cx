@@ -89,6 +89,7 @@ global using unsafe SdlGetMouseStateFn = delegate* unmanaged<int*, int*, uint>;
 global using unsafe SdlCaptureMouseFn = delegate* unmanaged<int, int>;
 global using unsafe SdlSetWindowSizeFn = delegate* unmanaged<nint, int, int, void>;
 global using unsafe SdlGetWindowSizeFn = delegate* unmanaged<nint, int*, int*, void>;
+global using unsafe SdlGetWindowFlagsFn = delegate* unmanaged<nint, uint>;
 global using unsafe ActivateTargetModeFn = delegate* unmanaged<nint, void>;
 global using unsafe ActionTargetLMouseDownFn = delegate* unmanaged<nint, void>;
 global using unsafe ActionTargetUpdateFn = delegate* unmanaged<nint, float, int>;
@@ -5031,6 +5032,10 @@ public static unsafe class EngineFn
     private static bool _SdlGetWindowSizeDone;
     /// <inheritdoc cref="SymbolMap.SdlGetWindowSize"/>
     public static SdlGetWindowSizeFn SdlGetWindowSize => (SdlGetWindowSizeFn)(_SdlGetWindowSizeDone ? _SdlGetWindowSize : Resolve(ref _SdlGetWindowSize, ref _SdlGetWindowSizeDone, SymbolMap.SdlGetWindowSize));
+    private static IntPtr _SdlGetWindowFlags;
+    private static bool _SdlGetWindowFlagsDone;
+    /// <inheritdoc cref="SymbolMap.SdlGetWindowFlags"/>
+    public static SdlGetWindowFlagsFn SdlGetWindowFlags => (SdlGetWindowFlagsFn)(_SdlGetWindowFlagsDone ? _SdlGetWindowFlags : Resolve(ref _SdlGetWindowFlags, ref _SdlGetWindowFlagsDone, SymbolMap.SdlGetWindowFlags));
     private static IntPtr _ActivateTargetMode;
     private static bool _ActivateTargetModeDone;
     /// <inheritdoc cref="SymbolMap.ActivateTargetMode"/>
@@ -7399,6 +7404,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SdlGetWindowSize"/>; returns the slot holding the next layer, or null.</summary>
     public static SdlGetWindowSizeFn* ChainSdlGetWindowSize(this HookService h, SdlGetWindowSizeFn handler, int priority) =>
         (SdlGetWindowSizeFn*)h.Chain(SymbolMap.SdlGetWindowSize, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.SdlGetWindowFlags"/>; returns the original, or null.</summary>
+    public static SdlGetWindowFlagsFn InstallSdlGetWindowFlags(this HookService h, SdlGetWindowFlagsFn handler) =>
+        (SdlGetWindowFlagsFn)h.Install(SymbolMap.SdlGetWindowFlags, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.SdlGetWindowFlags"/>; returns the slot holding the next layer, or null.</summary>
+    public static SdlGetWindowFlagsFn* ChainSdlGetWindowFlags(this HookService h, SdlGetWindowFlagsFn handler, int priority) =>
+        (SdlGetWindowFlagsFn*)h.Chain(SymbolMap.SdlGetWindowFlags, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ActivateTargetMode"/>; returns the original, or null.</summary>
     public static ActivateTargetModeFn InstallActivateTargetMode(this HookService h, ActivateTargetModeFn handler) =>
         (ActivateTargetModeFn)h.Install(SymbolMap.ActivateTargetMode, (IntPtr)handler);

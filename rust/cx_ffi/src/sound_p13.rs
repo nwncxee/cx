@@ -1,7 +1,7 @@
 //! Phase 13 Slice 1 FFI exports: Sound vertical (`SoundService`, `SoundStreams`, `SoundExit`,
 //! `SoundScene`, `SoundCore` helpers) and `CrashReport`.
 
-use cx_core::sound_core::{area_material, reverb_mode};
+use cx_core::sound_core::{area_material, reverb_mode, should_mute_background};
 use cx_host::engine_gen::views::CNWCArea;
 use cx_host::frame::FrameHost;
 use cx_host::hooks::HookManager;
@@ -104,6 +104,11 @@ pub extern "C" fn cxrs_sound_reverb_mode(knob: i32, env_row: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_sound_should_mute_background(mode: i32, focused: u8, minimized: u8) -> u8 {
+    u8::from(should_mute_background(mode, focused != 0, minimized != 0))
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_sound_area_material(area_ptr: isize) -> i32 {
     if area_ptr == 0 {
         return area_material(0, true);
@@ -178,6 +183,11 @@ mod tests {
             assert_eq!(cxrs_sound_test_tone(), 0);
             assert_eq!(cxrs_sound_reverb_mode(1, 11), 3);
             assert_eq!(cxrs_sound_reverb_mode(2, 0), 2);
+            assert_eq!(cxrs_sound_should_mute_background(0, 0, 1), 0);
+            assert_eq!(cxrs_sound_should_mute_background(1, 0, 0), 1);
+            assert_eq!(cxrs_sound_should_mute_background(1, 1, 0), 0);
+            assert_eq!(cxrs_sound_should_mute_background(2, 0, 0), 0);
+            assert_eq!(cxrs_sound_should_mute_background(2, 0, 1), 1);
             assert_eq!(cxrs_sound_area_material(0), 0);
             assert_eq!(cxrs_sound_area_material_flags(0), 0);
             assert_eq!(cxrs_sound_area_material_flags(2), 1);

@@ -679,6 +679,7 @@ static ALCdevice* g_busDev;
 static unsigned g_busGen;
 static int g_envRow = -1;
 static ALint g_resampler = -1;   // AL_SOURCE_RESAMPLER_SOFT for the sources OpenAL still plays; -1 = its default
+static float g_devMaster = 1.0f; // AL_GAIN applied to the listener (saved so a recreated context inherits mute/master)
 
 static void set_err(const char* m) { snprintf(g_err, sizeof g_err, "%s", m); }
 
@@ -1558,6 +1559,7 @@ static void bus_open(ALCcontext* ctx)
     o_alSourcePlay(g_busSrc);
     int err = p_alGetError();
     g_busCtx = ctx; g_busDev = dev;
+    if (p_alListenerf) p_alListenerf(AL_GAIN, g_devMaster);
     ALCint hrtfOn = 0, mode = 0;
     p_alcGetIntegerv(dev, ALC_HRTF_SOFT, 1, &hrtfOn);
     p_alcGetIntegerv(dev, ALC_OUTPUT_MODE_SOFT, 1, &mode);
@@ -2285,6 +2287,7 @@ CX_EXPORT void cxa_device(int32_t hrtf, int32_t limiter, float master, int32_t c
     ALCint m = output_mode(channels);
     int changed = h != g_devHrtf || l != g_devLimiter || m != g_devMode;
     g_devHrtf = h; g_devLimiter = l; g_devMode = m;
+    g_devMaster = master;
     int live = p_alcGetCurrentContext && p_alcGetCurrentContext() != NULL;
     if (changed && live && g_busDev && p_alcResetDeviceSOFT)
     {
@@ -2292,7 +2295,7 @@ CX_EXPORT void cxa_device(int32_t hrtf, int32_t limiter, float master, int32_t c
         p_alcResetDeviceSOFT(g_busDev, a);
         ring_fit(g_busDev);
     }
-    if (live && g_busCtx && p_alListenerf) p_alListenerf(AL_GAIN, master);
+    if (live && p_alListenerf) p_alListenerf(AL_GAIN, g_devMaster);
 }
 
 /// The speaker test: a burst from ahead, right, behind and left of the listener. 0 when no bus plays it.
@@ -2635,15 +2638,20 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
     // cxa_bind, so nothing is loaded, no thread is up, and the latch is the selfcheck's own to set and clear.
     g_envRow = 7;
     g_music = 0.37f;
+    g_devMaster = 0.65f;
     cxa_st(&g_stop, 1);
     cxa_environment(42);
     cxa_music(1.0f);
-    CXA_EXPECT(cxa_stopped() && g_envRow == 7 && g_music == 0.37f && cxa_al_live() == 0 && cxa_ready() == 0
+    cxa_device(-1, 1, 0.0f, 0);
+    CXA_EXPECT(cxa_stopped() && g_envRow == 7 && g_music == 0.37f && g_devMaster == 0.65f && cxa_al_live() == 0 && cxa_ready() == 0
                && cxa_bake_tick() == 0 && cxa_test_tone() == 0, "the exit latch makes every entry point a no-op");
     cxa_st(&g_stop, 0);
     cxa_environment(-1);
     cxa_music(0.0f);
-    CXA_EXPECT(!cxa_stopped() && g_envRow == -1 && g_music == 0.0f, "unlatched, the same two calls land");
+    cxa_device(-1, 1, 0.0f, 0);
+    CXA_EXPECT(!cxa_stopped() && g_envRow == -1 && g_music == 0.0f && g_devMaster == 0.0f, "unlatched, the same calls land");
+    cxa_device(-1, 1, 1.0f, 0);
+    CXA_EXPECT(g_devMaster == 1.0f, "cxa_device restores saved master gain");
     // the lead: two mixer passes' worth of frames. Oracle: hand-worked literals
     CXA_EXPECT(ring_lead(512, 480) == 4 && ring_lead(512, 1024) == 4, "a period under one mix pass leads by two passes");
     CXA_EXPECT(ring_lead(512, 2048) == 8, "a long device period grows the lead");

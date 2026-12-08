@@ -354,6 +354,12 @@ internal static unsafe class SymbolMap
     /// <inheritdoc cref="SdlSetWindowSize"/>
     [Fn("void(IntPtr window, int* w, int* h)")]
     public const string SdlGetWindowSize = "SDL_GetWindowSize";
+    /// <summary><c>SDL_GetWindowFlags(SDL_Window*)</c>: live SDL2 window flag bitmask (<c>SDL_WINDOW_MINIMIZED</c>,
+    /// <c>SDL_WINDOW_HIDDEN</c>, <c>SDL_WINDOW_INPUT_FOCUS</c>), read by background audio muting on both OSes.</summary>
+    [Fn("uint(IntPtr window)")]
+    public const string SdlGetWindowFlags = "SDL_GetWindowFlags";
+    /// <summary><c>g_pWindow</c> (<c>SDL_Window*</c>): the game's main SDL window pointer, exported by name on both OSes.</summary>
+    public const string MainWindow = "g_pWindow";
     /// <summary><c>CActionTarget::ActivateTargetMode()</c> @0x9652b0 -- the one funnel every "pick a target" mode
     /// reaches (quickbar spell/feat/item, radial, DM tool, script <c>SetupScriptTargetMode</c>); the subclasses only
     /// build the mode and call this last. Takes <c>this</c> and nothing else, returns void, on both builds.</summary>
@@ -3124,6 +3130,8 @@ internal static unsafe class SymbolMap
         [SdlCaptureMouse]            = Nm("SDL_CaptureMouse"),
         [SdlSetWindowSize]           = Nm("SDL_SetWindowSize"),
         [SdlGetWindowSize]           = Nm("SDL_GetWindowSize"),
+        [SdlGetWindowFlags]          = Nm("SDL_GetWindowFlags"),
+        [MainWindow]                 = Nm("?g_pWindow@@3PEAUSDL_Window@@EA"),
         [SdlStartTextInput]          = Nm("SDL_StartTextInput"),
         [SdlGetClipboardText]        = Nm("SDL_GetClipboardText"),
         [SdlSetClipboardText]        = Nm("SDL_SetClipboardText"),

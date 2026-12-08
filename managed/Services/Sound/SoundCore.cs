@@ -125,6 +125,12 @@ internal static unsafe class SoundCore
         check.Expect(SoundService.ReverbMode(1, 11) == 3 && SoundService.ReverbMode(2, 11) == 3, "an authored EnvAudio overrides the simulated reverb");
         check.Expect(SoundService.ReverbMode(1, 0) == 1 && SoundService.ReverbMode(2, 0) == 2, "an unset EnvAudio keeps the simulation");
         check.Expect(SoundService.ReverbMode(0, 11) == 0 && SoundService.ReverbMode(3, 0) == 3, "Off and Area preset are the player's");
+        check.Expect(!SoundService.ShouldMuteBackground(SoundKnobs.MuteBgOff, focused: false, minimized: true), "Off never mutes in background");
+        check.Expect(!SoundService.ShouldMuteBackground(SoundKnobs.MuteBgUnfocused, focused: true, minimized: false), "When unfocused stays audible with focus");
+        check.Expect(SoundService.ShouldMuteBackground(SoundKnobs.MuteBgUnfocused, focused: false, minimized: false), "When unfocused mutes without focus");
+        check.Expect(SoundService.ShouldMuteBackground(SoundKnobs.MuteBgUnfocused, focused: false, minimized: true), "When unfocused mutes while minimized");
+        check.Expect(!SoundService.ShouldMuteBackground(SoundKnobs.MuteBgMinimized, focused: false, minimized: false), "When minimized stays audible when merely unfocused");
+        check.Expect(SoundService.ShouldMuteBackground(SoundKnobs.MuteBgMinimized, focused: false, minimized: true), "When minimized mutes while minimized");
         if (!check.Ok) ok = 0;
         log.Info(ok != 0 ? "SoundCore.SelfCheck: passed" : $"SoundCore.SelfCheck: FAILED -- {msg}");
     }
