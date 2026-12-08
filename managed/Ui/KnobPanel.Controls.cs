@@ -96,17 +96,65 @@ public sealed partial class KnobPanel
         if (unit.Length > 0) UiText.Draw(b, small, unit, vx1 + 0.3f * em, cy - small.LineHeight * 0.5f + small.Ascent, Tx3, vx1 + 0.3f * em + UnitW, alpha);
     }
 
-    /// <summary>One nav item: the selected one gets the filled band and the accent bar, a hovered one a faint band,
-    /// a submenu with an off-default row its dot after the name.</summary>
-    private void Nav(VertexBatch b, GlyphAtlas body, ScrollColumn col, int i, string text, bool on, bool hover, bool dot)
+    /// <summary>Right-aligned search match-count pill on a highlighted nav entry. Zero-alloc.</summary>
+    private float DrawNavBadge(VertexBatch b, GlyphAtlas small, float x1, float cy, string badge, bool on, float alpha)
+    {
+        if (badge.Length == 0) return 0f;
+        float tw = UiText.Measure(small, badge);
+        float bw = tw + 0.55f * Em;
+        float bx1 = x1 - 0.45f * Em, bx0 = bx1 - bw;
+        float bh = small.LineHeight + 0.08f * Em;
+        float by0 = cy - bh * 0.5f, by1 = cy + bh * 0.5f;
+        Fill(b, bx0, by0, bx1, by1, on ? Accent : NavOn, alpha);
+        Outline(b, bx0, by0, bx1, by1, Accent2, 0.9f * alpha);
+        UiText.Draw(b, small, badge, bx0 + (bw - tw) * 0.5f, cy - small.LineHeight * 0.5f + small.Ascent, on ? Hi : Accent2, bx1, alpha);
+        return bw + 0.75f * Em;
+    }
+
+    /// <summary>One nav item: the selected one gets the filled band and (optionally) the accent bar, a search-highlighted
+    /// one gets a subtle accent wash and right-aligned count pill, a hovered one a faint band, a submenu with an
+    /// off-default row its dot after the name.</summary>
+    private void Nav(VertexBatch b, GlyphAtlas body, GlyphAtlas small, ScrollColumn col, int i, string text, bool on, bool hover, bool dot,
+                     float alpha = 1f, bool drawBar = true, bool highlight = false, string badge = "")
     {
         float top = NavTop(col, i), x0 = col.X, x1 = col.X + col.W - (col.Overflows ? col.Width : 0f);
         if (top + NavH <= col.Y || top >= col.Y + col.H) return;
         // The band stays a fill: the column clips the batch, and the native palette carries nui_header's own blue.
-        if (on) { Fill(b, x0, top, x1, top + NavH, NavOn); Fill(b, x0, top, x0 + 3f, top + NavH, Accent2); }
-        else if (hover) Fill(b, x0, top, x1, top + NavH, 0xFFFFFF, 0.03f);
-        float clip = x1 - 0.3f * Em - (dot ? 0.5f * Em + 2f * DotR : 0f);
-        float pen = UiText.Draw(b, body, text, x0 + NavPadX, top + (NavH - body.LineHeight) * 0.5f + body.Ascent, on ? Hi : Tx2, clip);
-        if (dot) Dot(b, pen + 0.5f * Em + DotR, top + NavH * 0.5f);
+        if (on)
+        {
+            Fill(b, x0, top, x1, top + NavH, NavOn, alpha);
+            if (drawBar) Fill(b, x0, top, x0 + 3f, top + NavH, Accent2, alpha);
+        }
+        else if (highlight)
+        {
+            Fill(b, x0, top, x1, top + NavH, Accent, (hover ? 0.24f : 0.16f) * alpha);
+            Fill(b, x0, top + 0.25f * Em, x0 + 2f, top + NavH - 0.25f * Em, Accent2, 0.85f * alpha);
+        }
+        else if (hover) Fill(b, x0, top, x1, top + NavH, 0xFFFFFF, 0.035f * alpha);
+        float badgeSpan = DrawNavBadge(b, small, x1, top + NavH * 0.5f, badge, on, alpha);
+        float clip = x1 - 0.3f * Em - badgeSpan - (dot ? 0.5f * Em + 2f * DotR : 0f);
+        ChromeCol tc = on ? Hi : highlight ? Tx : Tx2;
+        float pen = UiText.Draw(b, body, text, x0 + NavPadX, top + (NavH - body.LineHeight) * 0.5f + body.Ascent, tc, clip, alpha);
+        if (dot) Dot(b, pen + 0.5f * Em + DotR, top + NavH * 0.5f, alpha);
+    }
+
+    /// <summary>One category nav item, using <see cref="CatTop"/> so the Alloy divider gap aligns with hit-testing.</summary>
+    private void NavCat(VertexBatch b, GlyphAtlas body, GlyphAtlas small, int i, string text, bool on, bool hover, bool alloyDot,
+                        float alpha = 1f, bool highlight = false, string badge = "")
+    {
+        float top = CatTop(i), x0 = Cats.X, x1 = Cats.X + Cats.W - (Cats.Overflows ? Cats.Width : 0f);
+        if (top + NavH <= Cats.Y || top >= Cats.Y + Cats.H) return;
+        if (on) Fill(b, x0, top, x1, top + NavH, NavOn, alpha);
+        else if (highlight)
+        {
+            Fill(b, x0, top, x1, top + NavH, Accent, (hover ? 0.24f : 0.16f) * alpha);
+            Fill(b, x0, top + 0.25f * Em, x0 + 2f, top + NavH - 0.25f * Em, Accent2, 0.85f * alpha);
+        }
+        else if (hover) Fill(b, x0, top, x1, top + NavH, 0xFFFFFF, 0.035f * alpha);
+        float badgeSpan = DrawNavBadge(b, small, x1, top + NavH * 0.5f, badge, on, alpha);
+        float clip = x1 - 0.3f * Em - badgeSpan - (alloyDot && HasAlloyDock ? 0.5f * Em + 2f * DotR : 0f);
+        ChromeCol tc = on ? Hi : highlight ? Tx : Tx2;
+        float pen = UiText.Draw(b, body, text, x0 + NavPadX, top + (NavH - body.LineHeight) * 0.5f + body.Ascent, tc, clip, alpha);
+        if (alloyDot) DrawAlloyCatDot(b, pen + 0.5f * Em + DotR, top + NavH * 0.5f);
     }
 }

@@ -14,26 +14,27 @@ internal static class Fog
 
     static Fog()
     {
-        G = KnobGroup.Declare("fog", "Graphics", "World", master: "Fog",
-            masterHelp: "Fog that takes the sky's colour, glows toward the sun and thins with height. Off, every dial "
-                      + "below reads 0 and the area author's own flat fog colour draws, as the stock game shows it.",
-            order: 344, title: "Fog");
+        G = KnobGroup.Declare("fog", "Graphics", "Environment", master: "Enhanced fog",
+            masterHelp: "Blends distance fog naturally with the sky color, sunlight glow, and height. "
+                      + "Turn off to use the original flat area fog.",
+            order: 642, title: "Fog", alloyOnly: true);
         Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
         G.Status = SceneFog.Describe;
 
-        G.Section("Colour");
-        Sky = G.Slider("sky", "Fog takes the sky colour", 0f, 1f, 0.05f, 0.75f,
-                       help: "How far the fog colour moves from the area's flat colour toward the sky. 0 is the stock look.").AllowServer();
-        Sun = G.Slider("sun", "Sun glow in fog", 0f, 2f, 0.05f, 0.35f, tier: Tier.Advanced, help: "Fog brightens toward the sun.").AllowServer();
-        SunExp = G.Slider("sunexp", "Sun glow tightness", 1f, 64f, 1f, 8f, tier: Tier.Advanced,
-                          help: "Big = tight glow, small = half-sky wash.").AllowServer();
-        SkyBand = G.Slider("skyband", "Horizon band", 0f, 1f, 0.05f, 0.15f, tier: Tier.Advanced,
-                           help: "How far above the horizon the sky dome is fogged.").AllowServer();
-        G.Section("Density");
-        Height = G.Slider("height", "Height falloff", 0f, 1f, 0.005f, 0f, tier: Tier.Advanced,
-                          help: "Fog thins with height above the floor; 0 = off.").AllowServer();
-        Floor = G.Slider("floor", "Layer floor", 0f, 50f, 1f, 0f, "m", Tier.Advanced,
-                         help: "Offset above your feet where thinning starts.").AllowServer();
+        Sky = G.Slider("sky", "Sky color blend", 0f, 1f, 0.05f, 0.75f,
+                       help: "How much distance fog picks up the color of the sky instead of staying flat. 0 keeps the area's original fog color.").AllowServer();
+        G.Section("Sun & horizon");
+        Sun = G.Slider("sun", "Sun glow in fog", 0f, 2f, 0.05f, 0.35f, tier: Tier.Advanced,
+                       help: "How strongly distance fog brightens when looking toward the sun. 0 disables the glow.").AllowServer();
+        SunExp = G.Slider("sunexp", "Sun glow focus", 1f, 64f, 1f, 8f, tier: Tier.Advanced,
+                          help: "How tightly the sunlight glow concentrates around the sun. Higher makes a focused halo; lower spreads across the sky.").AllowServer();
+        SkyBand = G.Slider("skyband", "Horizon blend height", 0f, 1f, 0.05f, 0.15f, tier: Tier.Advanced,
+                           help: "How high above the horizon distance fog blends into the sky.").AllowServer();
+        G.Section("Height");
+        Height = G.Slider("height", "Height thinning", 0f, 1f, 0.005f, 0f, tier: Tier.Advanced,
+                          help: "Makes fog thicker near the ground and clearer higher up. 0 keeps fog uniform at all heights.").AllowServer();
+        Floor = G.Slider("floor", "Thinning start height", 0f, 50f, 1f, 0f, "m", Tier.Advanced,
+                         help: "Height above your feet where fog begins to thin out when Height thinning is active.").AllowServer();
         G.Section("");
         Origin = G.Toggle("origin", "Measure from the player", true, Tier.ChatOnly,
                           help: "Off = stock view-depth fog (zooming out pushes the fog).").AllowServer();

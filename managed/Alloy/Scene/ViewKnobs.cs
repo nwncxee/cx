@@ -17,7 +17,7 @@ internal static class ViewKnobs
 
     static ViewKnobs()
     {
-        G = KnobGroup.Declare("view", "Graphics", "View, wind and reflections");
+        G = KnobGroup.Declare("view", "Graphics", "View, wind and reflections", alloyOnly: true);
         G.Status = static () => $"camera {AlloyCamera.Describe()} | wind {AlloyWind.Describe()} "
                              + $"| envmap {AlloyEnvMap.Describe()}";
 

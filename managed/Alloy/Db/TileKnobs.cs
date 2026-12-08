@@ -10,7 +10,7 @@ internal static class DbTiles
     internal static readonly KnobGroup G;
     static DbTiles()
     {
-        G = KnobGroup.Declare("dbtiles", "Graphics", "CX tile build");
+        G = KnobGroup.Declare("dbtiles", "Graphics", "CX tile build", alloyOnly: true);
         G.Status = Describe;
 
     }

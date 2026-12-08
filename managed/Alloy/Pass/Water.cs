@@ -15,7 +15,7 @@ internal static class Water
         G = KnobGroup.Declare("water", "Graphics", "World", master: "Water",
             masterHelp: "Draw water (the stock water shader, reflecting the finished frame). Off, no water is drawn "
                       + "at all: there is no stock water pass left behind it, so this is a cfg-only switch.",
-            masterTier: Tier.ChatOnly, order: 346, title: "Water");
+            masterTier: Tier.ChatOnly, order: 346, title: "Water", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
         G.Status = FrameSnapshot.Describe;
         Rect = G.Toggle("rect", "rect", true, Tier.ChatOnly).AllowServer();

@@ -22,45 +22,46 @@ internal static class Grass
 
     static Grass()
     {
-        G = KnobGroup.Declare("grass", "Graphics", "World", master: "Grass",
-            masterHelp: "Grass on the ground: denser than the stock game's, wind-swayed, lit and shadowed. Off, no "
-                      + "grass is drawn at all. The game's own Grass option still has to be on either way.",
-            order: 340, title: "Grass");
+        G = KnobGroup.Declare("grass", "Graphics", "Environment", master: "Grass",
+            masterHelp: "Draws lush, wind-swayed, shadowed grass on outdoor ground. Turn off to hide grass entirely. "
+                      + "Requires the game's Grass video setting to be enabled.",
+            order: 640, title: "Grass", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
         G.Status = GrassField.Describe;
 
-        G.Section("Field");
         Style = G.Dropdown("style", "Grass style", new[] { StyleBlades, StyleTextures }, StyleBlades,
                            new[] { "Procedural blades", "Game textures" }, changed: GrassField.Rebake,
-                           help: "Procedural blades: dense, individually shaded 3D blades coloured from the area's grass. "
-                               + "Game textures: the area's own grass pictures, as the stock game draws them. "
-                               + "Grass textures that look like flowers stay as pictures either way.")
+                           help: "Procedural blades draws dense 3D grass colored to match the area; Game textures uses the classic flat grass cards. "
+                               + "Flowers stay classic either way.")
                 .Ladder(Quality.Preset, Quality.Classic(StyleTextures, StyleBlades)).AllowServer();
-        Density = G.Slider("density", "Density", 0f, 4f, 0.25f, 2f, help: "Blades per patch relative to the stock game.",
+        Density = G.Slider("density", "Density", 0f, 4f, 0.25f, 2f,
+                           help: "Amount of grass per patch compared to the original game. Higher looks fuller; lower improves performance.",
                            changed: GrassField.Rebake)
                    .Ladder(Quality.Grass, 0.75f, 1.25f, 2f, 3f).AllowServer();
-        Far = G.Slider("far", "Distance", 0f, 1000f, 10f, 0f, "m",
-                       help: "How far grass draws. 0 follows the game's Grass Distance option (which stops at 173).").AllowServer();
-        Push = G.Slider("push", "Parts around characters", 0f, 1f, 0.05f, 0.15f,
-                        help: "Blades bend away from creatures walking through them. 0 is off.").AllowServer();
-        G.Section("Wind");
-        Wind = G.Slider("wind", "Wind strength", 0f, 4f, 0.1f, 1f, tier: Tier.Advanced, help: "How far the blades sway. 0 stands them still.").AllowServer();
-        G.Section("Detail");
-        BladeDensity = G.Slider("bladedensity", "Blade density", 1f, 32f, 1f, 8f, tier: Tier.Advanced, changed: GrassField.Rebake,
-                                help: "Procedural blades per stock grass tuft, on top of Density.")
-                        .Ladder(Quality.Grass, 3f, 5f, 8f, 12f).AllowServer();
-        Lod = G.Slider("lod", "Full-density radius", 5f, 200f, 1f, 40f, "m", Tier.Advanced, help: "Every blade draws inside this.")
-               .Ladder(Quality.Grass, 15f, 25f, 40f, 60f).AllowServer();
-        BladeLod = G.Slider("bladelod", "Full-detail blade radius", 5f, 200f, 1f, 18f, "m", Tier.Advanced,
-                            help: "Procedural blades inside this are smooth curves; past it each is a single triangle.")
-                    .Ladder(Quality.Grass, 8f, 14f, 18f, 28f).AllowServer();
-        Shade = G.Slider("shade", "Full-shading radius", 5f, 200f, 1f, 40f, "m", Tier.Advanced,
-                         help: "Past this blades skip light and shadow taps.")
-                 .Ladder(Quality.Grass, 15f, 25f, 40f, 60f).AllowServer();
-        Shadow = G.Dropdown("shadow", "Grass casts shadows", new[] { 0, 1, 2, 3, 4 }, 1, new[] { "none", "1", "2", "3", "4" },
+        Far = G.Slider("far", "Draw distance", 0f, 1000f, 10f, 0f, "m",
+                       help: "Maximum distance grass appears around you. 0 follows the game's built-in Grass Distance slider.").AllowServer();
+        Push = G.Slider("push", "Bend around creatures", 0f, 1f, 0.05f, 0.15f,
+                        help: "Bends grass blades aside as characters and creatures walk through them. 0 keeps grass upright.").AllowServer();
+        G.Section("Motion & shadows");
+        Wind = G.Slider("wind", "Wind sway", 0f, 4f, 0.1f, 1f, tier: Tier.Advanced,
+                        help: "How strongly grass sways in the breeze. Higher bends blades further; 0 holds grass still.").AllowServer();
+        Shadow = G.Dropdown("shadow", "Grass shadow distance", new[] { 0, 1, 2, 3, 4 }, 1, new[] { "none", "1", "2", "3", "4" },
                             tier: Tier.Advanced,
-                            help: "How many sun cascades the blades are drawn into. More is sharper far away and costlier.")
+                            help: "How many sun shadow ranges include grass blades. Higher casts grass shadows farther away at a higher GPU cost.")
                   .Ladder(Quality.Grass, 0, 1, 1, 2).AllowServer();
+        G.Section("Detail");
+        BladeDensity = G.Slider("bladedensity", "Blades per tuft", 1f, 32f, 1f, 8f, tier: Tier.Advanced, changed: GrassField.Rebake,
+                                help: "Number of 3D grass blades generated for each tuft, multiplied by Density. Higher looks thicker at a higher GPU cost.")
+                        .Ladder(Quality.Grass, 3f, 5f, 8f, 12f).AllowServer();
+        Lod = G.Slider("lod", "Full-density distance", 5f, 200f, 1f, 40f, "m", Tier.Advanced,
+                       help: "Distance within which every grass blade draws before thinning out smoothly in the distance.")
+               .Ladder(Quality.Grass, 15f, 25f, 40f, 60f).AllowServer();
+        BladeLod = G.Slider("bladelod", "Curved-blade distance", 5f, 200f, 1f, 18f, "m", Tier.Advanced,
+                            help: "Distance within which 3D grass uses smooth curved blades instead of simpler flat triangles.")
+                    .Ladder(Quality.Grass, 8f, 14f, 18f, 28f).AllowServer();
+        Shade = G.Slider("shade", "Full-shading distance", 5f, 200f, 1f, 40f, "m", Tier.Advanced,
+                         help: "Distance within which grass receives full dynamic lighting and shadows before switching to faster distant shading.")
+                 .Ladder(Quality.Grass, 15f, 25f, 40f, 60f).AllowServer();
         G.Section("");
         SnowThin = G.Slider("snowthin", "Thinning under snow", 0f, 1f, 0.05f, 0.85f, tier: Tier.ChatOnly,
                             help: "Share of the blades that vanish under full snow cover (the rest stand shorter). 0 keeps a summer meadow.").AllowServer();

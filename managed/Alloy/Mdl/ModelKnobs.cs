@@ -18,7 +18,7 @@ internal static class ModelKnobs
 
     static ModelKnobs()
     {
-        G = KnobGroup.Declare("models", "Graphics", "Model cache");
+        G = KnobGroup.Declare("models", "Graphics", "Model cache", alloyOnly: true);
         G.Status = Describe;
 
         Budget = G.Slider("budget", "Keep unused models (MiB)", 0, 2048, 32, 512, " MiB", Tier.ChatOnly,

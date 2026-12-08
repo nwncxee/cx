@@ -14,9 +14,9 @@ namespace CX.Ui;
 /// </summary>
 public sealed partial class KnobPanel
 {
-    public static readonly string[] KnobCategories = { "General", "Interface", "Graphics", "Audio", "Controls" };
-    /// <summary>The row-column head's action: <see cref="KnobGroup.ResetRows"/> over every group of the submenu.</summary>
-    public const string ResetText = "Reset to defaults";
+    public static readonly string[] KnobCategories = { "General", "Interface", "Camera", "Controls", "Audio", "Graphics" };
+    /// <summary>The footer's action: resets the active submenu's User and Advanced rows after a two-click confirm.</summary>
+    public const string ResetText = "Reset section";
     /// <summary>The disclosure row Advanced-tier rows sit behind, collapsed by default.</summary>
     public const string AdvancedClosed = "▸ Advanced", AdvancedOpen = "▾ Advanced";
     /// <summary>Worn by a Restart-tier row, amber once its value has left the one it booted with.</summary>
@@ -54,7 +54,7 @@ public sealed partial class KnobPanel
     internal Func<KnobGroup, Knob<bool>?> ResolveParent = g => g.Parent;
 
     // ---- rows ----
-    public enum RowKind { Note, Section, Knob, Status, Strip, Advanced, Channel, Item, Heading }
+    public enum RowKind { Note, Section, Knob, Status, Strip, Advanced, Accordion, Channel, Item, Heading }
 
     /// <summary>One laid-out line of the knob column: a section header, a note (the group's header text), the
     /// status line, the parent-off strip, the Advanced disclosure, a control row (a knob's, or a consumer's with
@@ -95,7 +95,19 @@ public sealed partial class KnobPanel
         public bool Adv;
         /// <summary>The <c>(?)</c> marker (an Advanced row with help) and the ↻ badge (a Restart row).</summary>
         public bool HasMark, Restart;
-        /// <summary>Width reserved after the label's first line for the marker and the badge.</summary>
+        /// <summary>Alloy dependency badge shown beside the label on cross-cutting and search-result rows.</summary>
+        public AlloyRequirement AlloyBadge;
+        /// <summary>True when an Advanced-tier knob is surfaced inline while searching (shows an Advanced tag).</summary>
+        public bool SearchAdv;
+        /// <summary>Identifier and open state on a <see cref="RowKind.Accordion"/> disclosure row.</summary>
+        public string? AccordionKey;
+        public bool AccordionOpen;
+        /// <summary>True on rows laid out inside an expanded inline accordion (indented with a left guide bar).</summary>
+        public bool InAccordion;
+        /// <summary>Smooth toggle pill animation progress (0 = off, 1 = on).</summary>
+        public float AnimT;
+        public bool AnimSeeded;
+        /// <summary>Width reserved after the label's first line for markers and badges.</summary>
         public float ExtraW;
         /// <summary>A swatch channel row: 0 R, 1 G, 2 B, 3 A; -1 otherwise.</summary>
         public int Channel = -1;
@@ -194,12 +206,53 @@ public sealed partial class KnobPanel
     /// <summary>The Advanced disclosure; closes when the submenu changes. Its rows draw compact, with the
     /// <c>(?)</c> marker and a <see cref="Tooltip"/> where they have help.</summary>
     public bool AdvOpen;
-    /// <summary>One submenu: every group of the category that names it, in <see cref="KnobGroup.Order"/>.</summary>
+    /// <summary>One group's slice of a submenu: either all of its knobs (default) or the subset placed here via
+    /// <see cref="KnobGroup.Place"/> / <see cref="KnobExtensions.InPanel{K}"/>.</summary>
+    public sealed class SubSlice
+    {
+        public readonly KnobGroup Group;
+        public readonly Knob[] Knobs;
+        public readonly string Title;
+        public readonly int Order;
+        /// <summary>True for the group's primary slice (owns its header note, panel status line and Viewed callback).</summary>
+        public readonly bool OwnsChrome;
+
+        public SubSlice(KnobGroup group, Knob[] knobs, string title, int order, bool ownsChrome)
+        {
+            Group = group; Knobs = knobs; Title = title; Order = order; OwnsChrome = ownsChrome;
+        }
+    }
+
+    /// <summary>One submenu: every slice placed under this submenu name, in <see cref="SubSlice.Order"/>.</summary>
     public sealed class SubMenu
     {
         public readonly string Name;
         public readonly KnobGroup[] Groups;
-        public SubMenu(params KnobGroup[] groups) { Groups = groups; Name = groups.Length > 0 ? groups[0].Submenu : ""; }
+        public readonly SubSlice[] Slices;
+
+        public SubMenu(params KnobGroup[] groups)
+        {
+            Groups = groups;
+            Name = groups.Length > 0 ? groups[0].Submenu : "";
+            Slices = new SubSlice[groups.Length];
+            for (int i = 0; i < groups.Length; i++)
+            {
+                KnobGroup g = groups[i];
+                var ks = new Knob[g.Knobs.Count];
+                for (int j = 0; j < ks.Length; j++) ks[j] = g.Knobs[j];
+                Slices[i] = new SubSlice(g, ks, g.Title, g.Order, ownsChrome: true);
+            }
+        }
+
+        internal SubMenu(string name, SubSlice[] slices)
+        {
+            Name = name;
+            Slices = slices;
+            var seen = new List<KnobGroup>(slices.Length);
+            for (int i = 0; i < slices.Length; i++)
+                if (!seen.Contains(slices[i].Group)) seen.Add(slices[i].Group);
+            Groups = seen.ToArray();
+        }
     }
     internal SubMenu[] _subs = Array.Empty<SubMenu>();
     /// <summary>The laid-out rows; the draw walks these, hit-testing reads them. A layout swaps in a fresh list
@@ -214,6 +267,7 @@ public sealed partial class KnobPanel
     private bool[] _stripWasOff = Array.Empty<bool>();
     private bool _resettable;
     private Knob? _expanded;
+    private readonly HashSet<string> _openAccordions = new(StringComparer.OrdinalIgnoreCase);
     private Row? _confirm; private long _confirmAt;
     private Row? _copied; private long _copiedAt;
     public IReadOnlyList<SubMenu> Subs => _subs;
@@ -239,6 +293,11 @@ public sealed partial class KnobPanel
 
     public readonly ScrollColumn Cats = new(), SubCol = new(), List = new();
     public readonly Tooltip Tip = new();
+
+    public KnobPanel()
+    {
+        Drop.Animate = true;
+    }
 
     private bool _moving; private float _mgx, _mgy;
     private Row? _grab;
@@ -271,10 +330,12 @@ public sealed partial class KnobPanel
     private float HeaderBtnW => (Body != null ? UiText.Measure(Body, HeaderAction) : 6f * Em) + 1.8f * Em;
     private float ToggleW => 2.6f * Em;
     private float ToggleH => 1.3f * Em;
-    private float TrackW => 8f * Em;
-    private float ValueW => 3.6f * Em;
+    private float TrackW => 6.9f * Em;
+    private float ValueW => 3.3f * Em;
     private float UnitW => 1.4f * Em;
-    private float TextW => 11f * Em;
+    /// <summary>Single fixed width for the right-hand control column (sliders, dropdowns, text, key binds, and the
+    /// wrap reserve for toggles and swatches), matching a slider with its unit slot so every row lines up vertically.</summary>
+    internal float ControlColW => TrackW + Gap + ValueW + 0.3f * Em + UnitW;
     private float SwatchW => 2.4f * Em;
     private float HexW => 5f * Em;
     private float CtlH => 1.6f * Em;
@@ -284,8 +345,8 @@ public sealed partial class KnobPanel
     private float MasterBottom => 0.6f * Em;
     private float DotR => 0.2f * Em;
     private float ChanIndent => 1.4f * Em;
+    private float AccIndent => 0.7f * Em;
     private float BadgeW => (Small != null ? UiText.Measure(Small, BadgeText) : 4f * Em) + 0.9f * Em;
-    private float ResetW => (Small != null ? UiText.Measure(Small, ResetText) : 7f * Em) + 1.4f * Em;
 
     // ---- open / close / place ----
 
@@ -294,12 +355,15 @@ public sealed partial class KnobPanel
     public void OpenAt(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
         Open = true; _pressed = Modal; _grab = null; _moving = false; ClearEdit(); Collapsed = false; _keyKnob = null;
-        _confirm = null; _copied = null;
+        _confirm = null; _copied = null; _openAccordions.Clear(); DisarmReset();
+        ResetSearchState();
+        _hoverAlloy = false; _hoverReset = false; _hoverSearchClear = false;
         Drop.Close(); Tip.Cut();
         Measure(vpW, vpH, em, body, small);
         X = MathF.Round((vpW - W) / 2f); Y = MathF.Round((vpH - H) / 2f);
         Place();
         Relayout();
+        ResetAnim();
     }
 
     /// <summary>Re-measure for a new viewport or face (the host calls it when either changed while open).</summary>
@@ -331,7 +395,8 @@ public sealed partial class KnobPanel
     private void Measure(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
         VpW = vpW; VpH = vpH; Em = em; Body = body; Small = small;
-        float baseW = MathF.Round(vpW * WFrac), baseH = MathF.Round(vpH * HFrac);
+        float maxWEm = SubFrac > 0f ? 68f : 50f;
+        float baseW = MathF.Round(MathF.Min(vpW * WFrac, em * maxWEm)), baseH = MathF.Round(vpH * HFrac);
         float listFrac = MathF.Max(0.2f, 1f - CatFrac - SubFrac);
         float minListEm = SubFrac > 0f ? 26f : 23f;
         float needW = em * MathF.Max(minListEm / listFrac, CatFrac > 0f ? 8f / CatFrac : 0f);
@@ -345,6 +410,7 @@ public sealed partial class KnobPanel
     {
         Open = false; _pressed = false; _grab = null; _moving = false; ClearEdit(); _keyKnob = null;
         _confirm = null; _copied = null; _hoverRow = null; _hoverDot = null; _hoverDotTip = "";
+        DisarmReset(); _searchFocused = false; _search.MouseUp(); _hoverAlloy = false; _hoverReset = false; _hoverSearchClear = false;
         Drop.Close(); Tip.Cut(); Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp();
     }
 
@@ -354,9 +420,9 @@ public sealed partial class KnobPanel
         SyncColumnLook();
         float top = Y + HeaderH, h = H - HeaderH;
         float cw = MathF.Round(W * CatFrac), sw = SubFrac > 0f ? MathF.Round(W * SubFrac) : 0f;
-        Cats.SetRect(X, top, cw, h);
+        Cats.SetRect(X, top, cw, MathF.Max(0f, h - AlloyDockH));
         SubCol.SetRect(X + cw, top, sw, h);
-        List.SetRect(X + cw + sw, top + KHeadH, W - cw - sw, h - KHeadH);
+        List.SetRect(X + cw + sw, top + KHeadH, W - cw - sw, MathF.Max(0f, h - KHeadH - FooterH));
     }
 
     public bool Contains(float mx, float my)
@@ -369,23 +435,63 @@ public sealed partial class KnobPanel
     public void Relayout()
     {
         if (Source != null) { Source(); return; }
-        var groups = new List<KnobGroup>();
+        RebuildSubs();
+        LayoutRows();
+    }
+
+    /// <summary>Rebuild <see cref="_subs"/> for the active <see cref="Category"/> and project any active search
+    /// match counts onto the resulting submenu array.</summary>
+    internal void RebuildSubs()
+    {
+        string cat = (uint)Category < (uint)Categories.Length ? Categories[Category] : "";
+        var sliceMap = new Dictionary<(KnobGroup Group, string Sub, string Title, int Order), List<Knob>>();
+        var sliceOrder = new List<(KnobGroup Group, string Sub, string Title, int Order, bool OwnsChrome, int Seq)>();
+        int seq = 0;
         foreach (KnobGroup g in KnobGroup.All)
-            if (string.Equals(g.Category, Categories[Category], StringComparison.OrdinalIgnoreCase) && Shown(g)) groups.Add(g);
-        var idx = new Dictionary<KnobGroup, int>();
-        for (int i = 0; i < groups.Count; i++) idx[groups[i]] = i;
-        groups.Sort((a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : idx[a].CompareTo(idx[b]));
-        var names = new List<string>();
-        var members = new Dictionary<string, List<KnobGroup>>(StringComparer.OrdinalIgnoreCase);
-        foreach (KnobGroup g in groups)
         {
-            if (!members.TryGetValue(g.Submenu, out var m)) { members[g.Submenu] = m = new(); names.Add(g.Submenu); }
-            m.Add(g);
+            if (g.OwnSurface) continue;
+            bool hadPrimary = false;
+            IReadOnlyList<Knob> ks = g.Knobs;
+            for (int i = 0; i < ks.Count; i++)
+            {
+                Knob k = ks[i];
+                if (k.Tier != Tier.User && k.Tier != Tier.Advanced) continue;
+                if (!string.Equals(k.EffectiveCategory, cat, StringComparison.OrdinalIgnoreCase)) continue;
+                bool owns = string.Equals(k.EffectiveCategory, g.Category, StringComparison.OrdinalIgnoreCase)
+                         && string.Equals(k.EffectiveSubmenu, g.Submenu, StringComparison.OrdinalIgnoreCase)
+                         && k.EffectiveOrder == g.Order;
+                if (owns) hadPrimary = true;
+                var key = (g, k.EffectiveSubmenu, k.EffectiveTitle, k.EffectiveOrder);
+                if (!sliceMap.TryGetValue(key, out List<Knob>? list))
+                {
+                    sliceMap[key] = list = new List<Knob>();
+                    sliceOrder.Add((g, k.EffectiveSubmenu, k.EffectiveTitle, k.EffectiveOrder, owns, seq++));
+                }
+                list.Add(k);
+            }
+            if (!hadPrimary && g.PanelStatus != null && string.Equals(g.Category, cat, StringComparison.OrdinalIgnoreCase))
+            {
+                var key = (g, g.Submenu, g.Title, g.Order);
+                if (!sliceMap.ContainsKey(key))
+                {
+                    sliceMap[key] = new List<Knob>();
+                    sliceOrder.Add((g, g.Submenu, g.Title, g.Order, true, seq++));
+                }
+            }
+        }
+        sliceOrder.Sort((a, b) => a.Order != b.Order ? a.Order.CompareTo(b.Order) : a.Seq.CompareTo(b.Seq));
+        var names = new List<string>();
+        var members = new Dictionary<string, List<SubSlice>>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < sliceOrder.Count; i++)
+        {
+            var e = sliceOrder[i];
+            if (!members.TryGetValue(e.Sub, out var m)) { members[e.Sub] = m = new(); names.Add(e.Sub); }
+            m.Add(new SubSlice(e.Group, sliceMap[(e.Group, e.Sub, e.Title, e.Order)].ToArray(), e.Title, e.Order, e.OwnsChrome));
         }
         var subs = new SubMenu[names.Count];
-        for (int i = 0; i < subs.Length; i++) subs[i] = new SubMenu(members[names[i]].ToArray());
+        for (int i = 0; i < subs.Length; i++) subs[i] = new SubMenu(names[i], members[names[i]].ToArray());
         _subs = subs;
-        LayoutRows();
+        SyncSubMatchCounts();
     }
 
     /// <summary>A group earns a place in the panel with a User or Advanced row or a player-facing status line;
@@ -398,51 +504,191 @@ public sealed partial class KnobPanel
         return false;
     }
 
-    /// <summary>A submenu change: the disclosure closes and the expanded swatch folds.</summary>
+    /// <summary>A submenu change: disclosures, accordions and any expanded swatch fold.</summary>
     private void SelectSub(int s)
     {
-        Sub = s; AdvOpen = false; _expanded = null; List.Reset();
+        Sub = s; AdvOpen = false; _openAccordions.Clear(); _expanded = null; List.Reset();
     }
 
-    /// <summary>Lay out the chosen submenu's rows for the current geometry and faces, then publish the list. Per
-    /// group (a shared submenu heads each with its title): the strip when an ancestor or its own chat-only master
-    /// is off, the header note, the panel status line, the User rows (master boxed first) with their sections and
-    /// any expanded swatch's channels; then one Advanced disclosure and, open, every group's Advanced rows.</summary>
+    /// <summary>Lay out the chosen submenu's rows for the current geometry and faces, then publish the list. While
+    /// <see cref="SearchActive"/>, emits only matching knobs in the active submenu (surfacing Advanced and accordion
+    /// matches inline). Otherwise lays out strips, header notes, status lines, User rows with sections and inline
+    /// accordions, and the collapsed Advanced disclosure.</summary>
     internal void LayoutRows()
     {
         SyncColumnLook();
         if (Source != null) { Source(); return; }
         if (Sub >= _subs.Length) Sub = _subs.Length - 1;
         if (Sub < 0 && _subs.Length > 0) Sub = 0;
-        Cats.ContentH = 0.4f * Em + Categories.Length * NavH;
+        Cats.ContentH = 0.4f * Em + Categories.Length * NavH + (HasAlloyDivider ? CatDividerH : 0f);
         SubCol.ContentH = 0.4f * Em + _subs.Length * NavH;
         Cats.Clamp(); SubCol.Clamp();
+        SyncSubMatchCounts();
 
         var rows = new List<Row>();
         float y = 0.4f * Em;
         float noteW = ListInnerW();
         SubMenu? sub = Sub >= 0 ? _subs[Sub] : null;
-        KnobGroup[] gs = sub?.Groups ?? Array.Empty<KnobGroup>();
-        bool shared = gs.Length > 1;
+        SubSlice[] slices = sub?.Slices ?? Array.Empty<SubSlice>();
+        bool shared = slices.Length > 1;
         _khTitle = sub?.Name ?? Categories[Category];
         _khPath = sub == null ? "" : Categories[Category] + " » " + sub.Name;
         _resettable = false; _statusText = "";
-        var gates = new Knob<bool>[gs.Length][];
+        var gates = new Knob<bool>[slices.Length][];
         var stripGates = new List<Knob<bool>>();
         var stripOff = new List<bool>();
-        if (gs.Length == 0)
-            AddNote(rows, ref y, "Nothing here yet.", noteW);
-        int adv = 0;
-        for (int slot = 0; slot < gs.Length; slot++)
+
+        if (SearchActive)
         {
-            KnobGroup g = gs[slot];
+            string q = _search.Text.Trim();
+            if (_searchMatchCount == 0)
+            {
+                _khTitle = q.Length > 0 ? $"Search: \"{q}\"" : _khTitle;
+                _khPath = "No matching settings";
+                AddNote(rows, ref y, "No settings match that search. Try a shorter keyword such as shadow, font, camera, chat, alloy, or audio.", noteW);
+                _gates = gates;
+                _stripGates = Array.Empty<Knob<bool>>();
+                _stripWasOff = Array.Empty<bool>();
+                Publish(rows, y);
+                RefreshRestartSummary();
+                return;
+            }
+
+            int subMatches = 0;
+            bool anyAlloyReqSearch = false;
+            int matchedSlices = 0;
+            for (int slot = 0; slot < slices.Length; slot++)
+            {
+                bool sliceHad = false;
+                Knob[] sk = slices[slot].Knobs;
+                for (int j = 0; j < sk.Length; j++)
+                {
+                    Knob k = sk[j];
+                    if ((k.Tier != Tier.User && k.Tier != Tier.Advanced) || Hides(k) || !_searchHits.Contains(k)) continue;
+                    subMatches++;
+                    sliceHad = true;
+                    if (k.AlloyDep == AlloyRequirement.Required) anyAlloyReqSearch = true;
+                }
+                if (sliceHad) matchedSlices++;
+            }
+
+            _khPath = (sub == null ? Categories[Category] : Categories[Category] + " » " + sub.Name)
+                    + $"  ·  {subMatches} match{(subMatches == 1 ? "" : "es")} ({_searchMatchCount} total)";
+
+            if (subMatches == 0)
+            {
+                AddNote(rows, ref y, "No matching settings in this section. Select a highlighted category or submenu on the left, or clear search.", noteW);
+                _gates = gates;
+                _stripGates = Array.Empty<Knob<bool>>();
+                _stripWasOff = Array.Empty<bool>();
+                Publish(rows, y);
+                RefreshRestartSummary();
+                return;
+            }
+
+            if (anyAlloyReqSearch)
+            {
+                Knob<bool>? ak = AlloyKnobSource();
+                if (ak != null) { stripGates.Add(ak); stripOff.Add(!ak.V); }
+                if (AlloyBannerText(out bool alloyClick) is { } alloyBanner)
+                {
+                    AddLines(rows, ref y, RowKind.Strip, alloyBanner, noteW - 1.6f * Em, 0.6f * Em + 1f * Em);
+                    Row st = rows[rows.Count - 1];
+                    if (alloyClick) st.K = ak;
+                }
+            }
+
+            bool showSliceHeading = matchedSlices > 1;
+            for (int slot = 0; slot < slices.Length; slot++)
+            {
+                SubSlice sl = slices[slot];
+                KnobGroup g = sl.Group;
+                bool hasHit = false;
+                for (int j = 0; j < sl.Knobs.Length; j++)
+                {
+                    Knob k = sl.Knobs[j];
+                    if ((k.Tier == Tier.User || k.Tier == Tier.Advanced) && !Hides(k) && _searchHits.Contains(k))
+                    { hasHit = true; break; }
+                }
+                if (!hasHit) continue;
+
+                var anc = new List<Knob<bool>>();
+                for (Knob<bool>? p = ResolveParent(g); p != null && anc.Count < 8; p = ResolveParent(p.Group)) anc.Add(p);
+                var gate = new List<Knob<bool>>(anc);
+                if (g.Master != null) gate.Insert(0, g.Master);
+                gates[slot] = gate.ToArray();
+                Knob<bool>? hidden = g.Master != null && g.Master.Tier != Tier.User && g.Master.Tier != Tier.Advanced ? g.Master : null;
+                Knob<bool>? off = null;
+                foreach (Knob<bool> a in anc) if (!a.V) { off = a; break; }
+                if (off == null && hidden != null && !hidden.V) off = hidden;
+                foreach (Knob<bool> sg in anc) { stripGates.Add(sg); stripOff.Add(!sg.V); }
+                if (hidden != null) { stripGates.Add(hidden); stripOff.Add(!hidden.V); }
+
+                if (showSliceHeading) AddHeading(rows, ref y, sl.Title);
+                if (off != null)
+                {
+                    string restart = off.Effect == Effect.Restart ? " (restart)" : "";
+                    string text = ReferenceEquals(off, hidden)
+                        ? $"{off.Label} is off ({off.Key}=0 in cx.cfg) — click here to turn it back on{restart}."
+                        : $"{off.Label} is off — these settings apply once it is enabled in {off.EffectiveCategory} » {off.EffectiveSubmenu}{restart}.";
+                    AddLines(rows, ref y, RowKind.Strip, text, noteW - 1.6f * Em, 0.6f * Em + 1f * Em);
+                    Row st = rows[rows.Count - 1];
+                    st.Slot = slot;
+                    if (ReferenceEquals(off, hidden)) st.K = hidden;
+                }
+                string section = "";
+                for (int j = 0; j < sl.Knobs.Length; j++)
+                {
+                    Knob k = sl.Knobs[j];
+                    if ((k.Tier != Tier.User && k.Tier != Tier.Advanced) || Hides(k) || !_searchHits.Contains(k)) continue;
+                    AddSection(rows, ref y, k, ref section);
+                    AddKnobRow(rows, ref y, k, k == g.Master, adv: false, slot, searchAdv: k.Tier == Tier.Advanced);
+                }
+            }
+
+            _stripGates = stripGates.ToArray();
+            _stripWasOff = stripOff.ToArray();
+            _gates = gates;
+            Publish(rows, y);
+            RefreshRestartSummary();
+            return;
+        }
+
+        if (slices.Length == 0)
+            AddNote(rows, ref y, "Nothing here yet.", noteW);
+
+        bool anyAlloyReq = false;
+        for (int slot = 0; slot < slices.Length && !anyAlloyReq; slot++)
+        {
+            Knob[] sk = slices[slot].Knobs;
+            for (int j = 0; j < sk.Length; j++)
+                if ((sk[j].Tier == Tier.User || sk[j].Tier == Tier.Advanced) && sk[j].AlloyDep == AlloyRequirement.Required)
+                { anyAlloyReq = true; break; }
+        }
+        if (anyAlloyReq)
+        {
+            Knob<bool>? ak = AlloyKnobSource();
+            if (ak != null) { stripGates.Add(ak); stripOff.Add(!ak.V); }
+            if (AlloyBannerText(out bool alloyClick) is { } alloyBanner)
+            {
+                AddLines(rows, ref y, RowKind.Strip, alloyBanner, noteW - 1.6f * Em, 0.6f * Em + 1f * Em);
+                Row st = rows[rows.Count - 1];
+                if (alloyClick) st.K = ak;
+            }
+        }
+
+        int adv = 0;
+        for (int slot = 0; slot < slices.Length; slot++)
+        {
+            SubSlice sl = slices[slot];
+            KnobGroup g = sl.Group;
             var anc = new List<Knob<bool>>();
             for (Knob<bool>? p = ResolveParent(g); p != null && anc.Count < 8; p = ResolveParent(p.Group)) anc.Add(p);
             var gate = new List<Knob<bool>>(anc);
             if (g.Master != null) gate.Insert(0, g.Master);
             gates[slot] = gate.ToArray();
             bool headed = !shared;
-            void Head(ref float yy) { if (!headed) { AddHeading(rows, ref yy, g.Title); headed = true; } }
+            void Head(ref float yy) { if (!headed) { AddHeading(rows, ref yy, sl.Title); headed = true; } }
             Knob<bool>? hidden = g.Master != null && g.Master.Tier != Tier.User && g.Master.Tier != Tier.Advanced ? g.Master : null;
             Knob<bool>? off = null;
             foreach (Knob<bool> a in anc) if (!a.V) { off = a; break; }
@@ -455,23 +701,75 @@ public sealed partial class KnobPanel
                 string restart = off.Effect == Effect.Restart ? " (restart)" : "";
                 string text = ReferenceEquals(off, hidden)
                     ? $"{off.Label} is off ({off.Key}=0 in cx.cfg) — click here to turn it back on{restart}."
-                    : $"{off.Label} is off — these settings apply once it is enabled in {off.Group.Category} » {off.Group.Submenu}{restart}.";
+                    : $"{off.Label} is off — these settings apply once it is enabled in {off.EffectiveCategory} » {off.EffectiveSubmenu}{restart}.";
                 AddLines(rows, ref y, RowKind.Strip, text, noteW - 1.6f * Em, 0.6f * Em + 1f * Em);
                 Row st = rows[rows.Count - 1];
                 st.Slot = slot;
                 if (ReferenceEquals(off, hidden)) st.K = hidden;
             }
-            g.Viewed?.Invoke(); string status = g.PanelStatus?.Invoke() ?? "";
+            string status = "";
+            if (sl.OwnsChrome)
+            {
+                g.Viewed?.Invoke();
+                status = g.PanelStatus?.Invoke() ?? "";
+            }
             _statusText += status + ShowSig(g) + "\u0001";
             bool userRows = false;
-            foreach (Knob k in g.Knobs) if (k.Tier == Tier.User) { userRows = true; break; }
-            if (g.Header.Length > 0 && (userRows || status.Length > 0 || !shared)) { Head(ref y); AddNote(rows, ref y, g.Header, noteW); }
+            foreach (Knob k in sl.Knobs) if (k.Tier == Tier.User) { userRows = true; break; }
+            if (sl.OwnsChrome && g.Header.Length > 0 && (userRows || status.Length > 0 || !shared)) { Head(ref y); AddNote(rows, ref y, g.Header, noteW); }
             if (status.Length > 0) { Head(ref y); AddLines(rows, ref y, RowKind.Status, status, noteW - 0.6f * Em, 0.8f * Em); }
             string section = "";
-            foreach (Knob k in g.Knobs)
+            Knob[] sk = sl.Knobs;
+            for (int ki = 0; ki < sk.Length; ki++)
             {
+                Knob k = sk[ki];
                 if (k.Tier == Tier.Advanced) { adv += Hides(k) ? 0 : 1; continue; }
                 if (k.Tier != Tier.User || Hides(k)) continue;
+                if (k.Accordion != null)
+                {
+                    string accName = k.Accordion;
+                    var accKnobs = new List<Knob>();
+                    bool anyOffDef = false;
+                    int j = ki;
+                    for (; j < sk.Length && string.Equals(sk[j].Accordion, accName, StringComparison.OrdinalIgnoreCase); j++)
+                    {
+                        Knob ak = sk[j];
+                        if (ak.Tier == Tier.Advanced) { adv += Hides(ak) ? 0 : 1; continue; }
+                        if (ak.Tier != Tier.User || Hides(ak)) continue;
+                        if (ak.Kind != KnobKind.Button && ak.Kind != KnobKind.Link) _resettable = true;
+                        if (!ak.IsDefault) anyOffDef = true;
+                        accKnobs.Add(ak);
+                    }
+                    ki = j - 1;
+                    if (accKnobs.Count == 0) continue;
+                    Head(ref y);
+                    AddSection(rows, ref y, k, ref section);
+                    bool accOpen = _openAccordions.Contains(accName);
+                    var hdr = new Row
+                    {
+                        Kind = RowKind.Accordion,
+                        AccordionKey = accName,
+                        AccordionOpen = accOpen,
+                        Text = (accOpen ? CollapseGlyph : ExpandGlyph) + " " + accName,
+                        Value = accKnobs.Count == 1 ? "1 setting" : $"{accKnobs.Count} settings",
+                        OffDefault = anyOffDef,
+                        Top = y,
+                        H = BodyLh + 1.2f * Em,
+                    };
+                    rows.Add(hdr);
+                    y += hdr.H;
+                    if (accOpen)
+                    {
+                        string accSec = section;
+                        for (int ai = 0; ai < accKnobs.Count; ai++)
+                        {
+                            Knob ak = accKnobs[ai];
+                            AddSection(rows, ref y, ak, ref accSec, inAccordion: true);
+                            AddKnobRow(rows, ref y, ak, false, ak.AccordionCompact, slot, searchAdv: false, inAccordion: true);
+                        }
+                    }
+                    continue;
+                }
                 if (k.Kind != KnobKind.Button && k.Kind != KnobKind.Link) _resettable = true;
                 Head(ref y);
                 AddSection(rows, ref y, k, ref section);
@@ -485,14 +783,15 @@ public sealed partial class KnobPanel
             rows.Add(new Row { Kind = RowKind.Advanced, Text = AdvOpen ? AdvancedOpen : AdvancedClosed, Top = y, H = 0.8f * Em + 1.2f * Em + SmallLh });
             y += rows[rows.Count - 1].H;
             if (AdvOpen)
-                for (int slot = 0; slot < gs.Length; slot++)
+                for (int slot = 0; slot < slices.Length; slot++)
                 {
+                    SubSlice sl = slices[slot];
                     string section = "";
                     bool headed = !shared;
-                    foreach (Knob k in gs[slot].Knobs)
+                    foreach (Knob k in sl.Knobs)
                     {
                         if (k.Tier != Tier.Advanced || Hides(k)) continue;
-                        if (!headed) { AddHeading(rows, ref y, gs[slot].Title); headed = true; }
+                        if (!headed) { AddHeading(rows, ref y, sl.Title); headed = true; }
                         AddSection(rows, ref y, k, ref section);
                         AddKnobRow(rows, ref y, k, false, true, slot);
                     }
@@ -500,6 +799,7 @@ public sealed partial class KnobPanel
         }
         _gates = gates;
         Publish(rows, y);
+        RefreshRestartSummary();
     }
 
     /// <summary>Lay a consumer's rows out top to bottom for the current faces (control widths, wrapped label
@@ -517,7 +817,7 @@ public sealed partial class KnobPanel
             Row r = rows[i];
             r.Top = y;
             if (r.Kind == RowKind.Section) r.H = SecH;
-            else if (r.Kind == RowKind.Channel) { r.Ctl = KnobKind.Slider; r.H = ChanH; r.CtlW = TrackW + Gap + ValueW; r.Value = FormatValue(r); }
+            else if (r.Kind == RowKind.Channel) { r.Ctl = KnobKind.Slider; r.H = ChanH; r.CtlW = ControlColW; r.Value = FormatValue(r); }
             else
             {
                 r.Kind = RowKind.Knob;
@@ -562,12 +862,13 @@ public sealed partial class KnobPanel
             : v.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    private void AddSection(List<Row> rows, ref float y, Knob k, ref string section)
+    private void AddSection(List<Row> rows, ref float y, Knob k, ref string section, bool inAccordion = false)
     {
-        if (k.Section == section) return;
-        section = k.Section;
+        string eff = k.EffectiveSection;
+        if (eff == section) return;
+        section = eff;
         if (section.Length == 0) return;
-        rows.Add(new Row { Kind = RowKind.Section, Text = section.ToUpperInvariant(), Top = y, H = SecH });
+        rows.Add(new Row { Kind = RowKind.Section, Text = section.ToUpperInvariant(), Top = y, H = SecH, InAccordion = inAccordion });
         y += SecH;
     }
 
@@ -578,13 +879,21 @@ public sealed partial class KnobPanel
         y += rows[rows.Count - 1].H;
     }
 
-    private void AddKnobRow(List<Row> rows, ref float y, Knob k, bool master, bool adv, int slot = 0)
+    private void AddKnobRow(List<Row> rows, ref float y, Knob k, bool master, bool adv, int slot = 0, bool searchAdv = false, bool inAccordion = false)
     {
-        var r = new Row { Kind = RowKind.Knob, K = k, Ctl = k.Kind, Text = k.Caption?.Invoke() ?? k.Label, Top = y, Master = master, Adv = adv, Slot = slot };
+        var r = new Row { Kind = RowKind.Knob, K = k, Ctl = k.Kind, Text = k.Caption?.Invoke() ?? k.Label, Top = y, Master = master, Adv = adv, Slot = slot, SearchAdv = searchAdv, InAccordion = inAccordion };
         r.HasMark = adv && k.Help.Length > 0;
         r.Restart = k.Effect == Effect.Restart && k.Kind != KnobKind.Button && k.Kind != KnobKind.Link;
+        bool inAlloyCat = (uint)Category < (uint)Categories.Length
+                       && string.Equals(Categories[Category], AlloyCategory, StringComparison.OrdinalIgnoreCase);
+        r.AlloyBadge = k.AlloyDep == AlloyRequirement.Partial ? AlloyRequirement.Partial
+                     : k.AlloyDep == AlloyRequirement.Required && !inAlloyCat ? AlloyRequirement.Required
+                     : AlloyRequirement.None;
         r.CtlW = ControlW(r);
-        r.ExtraW = (r.HasMark && Small != null ? 0.4f * Em + Tooltip.MarkerW(Small) : 0f) + (r.Restart ? 0.5f * Em + BadgeW : 0f);
+        r.ExtraW = (r.HasMark && Small != null ? 0.4f * Em + Tooltip.MarkerW(Small) : 0f)
+                 + AlloyRowBadgeSpan(r)
+                 + (searchAdv ? 0.45f * Em + AdvTagW : 0f)
+                 + (r.Restart ? 0.5f * Em + BadgeW : 0f);
         float labelW = LabelW(r);
         if (k.Kind != KnobKind.Button) r.Label = Wrap(Body, k.Label, labelW);
         if (k is KnobLink link) r.Help = Wrap(Small, link.Url, labelW + r.ExtraW);
@@ -592,12 +901,14 @@ public sealed partial class KnobPanel
         if (k.Kind == KnobKind.Key) KeyRowHelp(r, labelW + r.ExtraW);
         r.H = RowH(r, adv) + (master ? MasterTop + MasterBottom : 0f);
         r.Refresh();
+        r.AnimT = r.On ? 1f : 0f;
+        r.AnimSeeded = true;
         y += r.H;
         rows.Add(r);
         if (k.Kind == KnobKind.Swatch && ReferenceEquals(k, _expanded))
             for (int ch = 0; ch < 4; ch++)
             {
-                var c = new Row { Kind = RowKind.Channel, K = k, Ctl = KnobKind.Slider, Channel = ch, Slot = slot, Text = ChannelNames[ch], Top = y, H = ChanH, CtlW = TrackW + Gap + ValueW };
+                var c = new Row { Kind = RowKind.Channel, K = k, Ctl = KnobKind.Slider, Channel = ch, Slot = slot, Text = ChannelNames[ch], Top = y, H = ChanH, CtlW = ControlColW, InAccordion = inAccordion };
                 c.Refresh();
                 y += ChanH;
                 rows.Add(c);
@@ -608,17 +919,18 @@ public sealed partial class KnobPanel
             for (int i = 0; i <= items.Count; i++)
             {
                 bool adds = i == items.Count;
-                rows.Add(new Row { Kind = RowKind.Item, K = k, Slot = slot, Item = i, Adds = adds, Value = adds ? "" : items[i], Text = k.Hint, Top = y, H = ItemH });
+                rows.Add(new Row { Kind = RowKind.Item, K = k, Slot = slot, Item = i, Adds = adds, Value = adds ? "" : items[i], Text = k.Hint, Top = y, H = ItemH, InAccordion = inAccordion });
                 y += ItemH;
             }
         }
     }
 
-    /// <summary>The width a row's label wraps to: the column less the control, the gap, the master inset and the
-    /// marker / badge reserve.</summary>
+    /// <summary>The width a row's label wraps to: the column less the fixed control column (or wider button), the gap,
+    /// the master / accordion inset, and the marker / badge reserve.</summary>
     internal float LabelW(Row r)
     {
-        float w = ListInnerW() - r.CtlW - Gap - r.ExtraW - (r.Master ? 2f * MasterPadX : 0f);
+        float ctl = r.Ctl is KnobKind.List or KnobKind.Link ? r.CtlW : MathF.Max(ControlColW, r.CtlW);
+        float w = ListInnerW() - ctl - Gap - r.ExtraW - (r.Master ? 2f * MasterPadX : 0f) - (r.InAccordion ? AccIndent : 0f);
         return w < 4f * Em ? 4f * Em : w;
     }
 
@@ -646,7 +958,8 @@ public sealed partial class KnobPanel
     /// <summary>The knob column's inner width: side pads and the gutter off.</summary>
     private float ListInnerW() => List.W - 2f * Pad - List.Width;
 
-    /// <summary>Control width per kind, at layout: the label clip and the row's hit zones derive from it.</summary>
+    /// <summary>Fixed control width per kind, at layout: sliders (with or without a unit), dropdowns, text boxes and
+    /// key binds share <see cref="ControlColW"/> so controls and text columns align vertically across rows.</summary>
     private float ControlW(Row r)
     {
         Knob? k = r.K;
@@ -654,27 +967,21 @@ public sealed partial class KnobPanel
         {
             case KnobKind.Toggle: return ToggleW;
             case KnobKind.Slider:
-                return TrackW + Gap + ValueW + (UnitOf(k).Length > 0 ? 0.3f * Em + UnitW : 0f);
             case KnobKind.Dropdown:
-            {
-                float w = 0f;
-                string[] choices = ChoicesOf(r);
-                if (Body != null) for (int i = 0; i < choices.Length; i++) { float cw = UiText.Measure(Body, choices[i]); if (cw > w) w = cw; }
-                w += 2.6f * Em;
-                float min = 9f * Em, max = 14f * Em;
-                return w < min ? min : w > max ? max : w;
-            }
+            case KnobKind.Text:
+            case KnobKind.Key:
+                return ControlColW;
             // A consumer swatch is the colour box alone; a knob's carries the hex field beside it.
             case KnobKind.Swatch: return k != null ? SwatchW + 0.4f * Em + HexW : SwatchW;
             case KnobKind.Button:
             {
                 float w = Body != null ? UiText.Measure(Body, r.Text) : 6f * Em;
                 if (k is KnobButton { Confirm: true } && Body != null) { float cw = UiText.Measure(Body, ConfirmText); if (cw > w) w = cw; }
-                return w + 1.8f * Em;
+                return MathF.Max(ControlColW, w + 1.8f * Em);
             }
             case KnobKind.Link: return Small != null ? UiText.Measure(Small, CopiedText) + 0.6f * Em : 4f * Em;
             case KnobKind.List: return 0f;
-            default: return TextW;
+            default: return ControlColW;
         }
     }
 
@@ -735,10 +1042,12 @@ public sealed partial class KnobPanel
     }
 
     /// <summary>A row drawn at <see cref="OffAlpha"/> and ignoring presses: a <see cref="Knob.Disabled"/> or held row
-    /// always (the master only when held), a button whose own <see cref="KnobButton.Enabled"/> says no, else a value
-    /// row (never an action or a link) while its group's gate is off.</summary>
+    /// always (the master only when held), an Alloy-required knob while Alloy is disabled or unavailable, a button
+    /// whose own <see cref="KnobButton.Enabled"/> says no, else a value row (never an action or a link) while its
+    /// group's gate is off.</summary>
     public bool Greyed(Row r)
     {
+        if (r.K != null && r.K.AlloyDep == AlloyRequirement.Required && AlloyDisabledForRows) return true;
         if (r.Kind == RowKind.Channel) return SlotOff(r.Slot);
         if (r.Kind == RowKind.Item) return r.K is { Disabled: true } or { Enforced: true } || SlotOff(r.Slot);
         if (r.Kind != RowKind.Knob || r.K == null) return false;
@@ -749,10 +1058,18 @@ public sealed partial class KnobPanel
     }
 
     /// <summary>A submenu holding an off-default User or Advanced row (the nav dot). Per frame: a field compare
-    /// per knob, nothing allocated.</summary>
+    /// per knob in its slices, nothing allocated.</summary>
     public static bool SubDirty(SubMenu s)
     {
-        for (int i = 0; i < s.Groups.Length; i++) if (SubDirty(s.Groups[i])) return true;
+        for (int i = 0; i < s.Slices.Length; i++)
+        {
+            Knob[] ks = s.Slices[i].Knobs;
+            for (int j = 0; j < ks.Length; j++)
+            {
+                Knob k = ks[j];
+                if ((k.Tier == Tier.User || k.Tier == Tier.Advanced) && !k.IsDefault) return true;
+            }
+        }
         return false;
     }
 
@@ -797,8 +1114,9 @@ public sealed partial class KnobPanel
         return null;
     }
 
-    /// <summary>Left edge of a row's label: the master inset or the channel indent applied.</summary>
-    private float RowLeft(Row r) => List.X + Pad + (r.Master ? MasterPadX : r.Kind == RowKind.Channel ? ChanIndent : 0f);
+    /// <summary>Left edge of a row's label: the master inset, accordion indent, or channel indent applied.</summary>
+    private float RowLeft(Row r)
+        => List.X + Pad + (r.Master ? MasterPadX : (r.Kind == RowKind.Channel ? ChanIndent : 0f) + (r.InAccordion ? AccIndent : 0f));
 
     /// <summary>Right edge of a row's control span and its vertical centre (the label's first line, or the
     /// channel row's middle).</summary>
@@ -895,21 +1213,6 @@ public sealed partial class KnobPanel
 
     private bool In(float mx, float my, float x0, float x1, float y0, float y1) => mx >= x0 && mx < x1 && my >= y0 && my < y1;
 
-    /// <summary>The Reset to defaults box, top-right of the knob column head.</summary>
-    private void ResetRect(out float x0, out float x1, out float y0, out float y1)
-    {
-        x1 = List.X + List.W - Pad; x0 = x1 - ResetW;
-        float mid = List.Y - KHeadH + 0.6f * Em + BodyLh * 0.5f;
-        y0 = mid - 0.8f * Em; y1 = mid + 0.8f * Em;
-    }
-
-    private bool OverReset(float mx, float my)
-    {
-        if (!_resettable) return false;
-        ResetRect(out float x0, out float x1, out float y0, out float y1);
-        return In(mx, my, x0, x1, y0, y1);
-    }
-
     // ---- input (cold) ----
 
     /// <summary>Press. Consumed when it landed on the panel (or its open list); a press elsewhere is not ours --
@@ -934,6 +1237,7 @@ public sealed partial class KnobPanel
         }
         _pressed = true; _grab = null; _moving = false;
         Row? armed = _confirm; _confirm = null;
+        bool wasResetArmed = ResetConfirmArmed; DisarmReset();
         if (KeyDismissed()) return true;
         Tip.Cut();
         if (_editRow != null && ClickInEditBox(mx, my)) return true;
@@ -942,30 +1246,59 @@ public sealed partial class KnobPanel
         if (OverCollapse(mx, my)) { ToggleCollapse(); return true; }
         if (OverHeaderButton(mx, my)) { HeaderActionPressed?.Invoke(); return true; }
         if (OverHeaderChoice(mx, my)) { OpenHeaderChoice(); return true; }
+        if (ClickSearch(mx, my)) return true;
         if (my < Y + HeaderH) { _moving = true; _mgx = mx - X; _mgy = my - Y; return true; }
+        if (ClickAlloyDock(mx, my)) return true;
+        if (ClickFooter(mx, my, wasResetArmed)) return true;
         if (Cats.MouseDown(mx, my) || SubCol.MouseDown(mx, my) || List.MouseDown(mx, my)) return true;
-        int c = NavAt(Cats, Categories.Length, mx, my);
+        int c = CatAt(mx, my);
         if (c >= 0)
         {
             if (CategoryPicked != null) CategoryPicked(c);
             else if (c == Category) return true;
             else Category = c;
-            SelectSub(0); SubCol.Reset(); Relayout();
+            if (SearchActive)
+            {
+                _searchInteracted = true;
+                RebuildSubs();
+                int first = FirstMatchingSub();
+                SelectSub(first >= 0 ? first : 0);
+                SubCol.Reset();
+                LayoutRows();
+                TriggerContentAnim();
+                return true;
+            }
+            SelectSub(0); SubCol.Reset(); Relayout(); TriggerContentAnim();
             return true;
         }
         int s = NavAt(SubCol, _subs.Length, mx, my);
-        if (s >= 0) { if (s != Sub) { SelectSub(s); Relayout(); } return true; }
+        if (s >= 0)
+        {
+            if (s != Sub)
+            {
+                if (SearchActive) _searchInteracted = true;
+                SelectSub(s); LayoutRows(); TriggerContentAnim();
+            }
+            return true;
+        }
         SubMenu? g0 = Sub >= 0 && Sub < _subs.Length ? _subs[Sub] : null;
-        if (OverReset(mx, my)) { if (g0 != null) foreach (KnobGroup g in g0.Groups) g.ResetRows(); LayoutRows(); return true; }
         // A parent flipped from chat since the layout: the strip is stale, re-lay out before hit-testing.
-        if (g0 != null && StripsStale()) LayoutRows();
+        if (StripsStale()) LayoutRows();
         if (moved) return true;   // a list gained or lost an item: every row under it moved since the press was aimed
         Row? r = RowAt(mx, my, out float top);
         if (r == null) return true;
-        if (r.Kind == RowKind.Advanced) { AdvOpen = !AdvOpen; LayoutRows(); return true; }
-        if (r.Kind == RowKind.Strip && r.K is Knob<bool> sw) { sw.Set(true); LayoutRows(); return true; }
+        if (r.Kind == RowKind.Accordion && r.AccordionKey != null)
+        {
+            if (!_openAccordions.Add(r.AccordionKey)) _openAccordions.Remove(r.AccordionKey);
+            LayoutRows();
+            TriggerContentAnim();
+            return true;
+        }
+        if (r.Kind == RowKind.Advanced) { AdvOpen = !AdvOpen; LayoutRows(); TriggerContentAnim(); return true; }
+        if (r.Kind == RowKind.Strip && r.K is Knob<bool> sw) { sw.Set(true); RefreshRestartSummary(); LayoutRows(); return true; }
         if (r.Kind != RowKind.Knob && r.Kind != RowKind.Channel && r.Kind != RowKind.Item) return true;
         if (Greyed(r)) return true;
+        if (SearchActive) _searchInteracted = true;
         if (CanResetDot(r))
         {
             DotRect(r, top, out float dx0, out float dx1, out float dy0, out float dy1);
@@ -980,7 +1313,9 @@ public sealed partial class KnobPanel
         {
             case KnobKind.Toggle:
                 if (k is Knob<bool> kb) kb.Set(!kb.V); else { k.Parse(r.On ? "0" : "1"); r.Dirty = true; }
-                RefreshStatus(g0);
+                RefreshRestartSummary();
+                if (ReferenceEquals(k, AlloyKnobSource()) || StripsStale()) LayoutRows();
+                else RefreshStatus(g0);
                 break;
             case KnobKind.Text:
             {
@@ -1006,6 +1341,7 @@ public sealed partial class KnobPanel
                     break;
                 }
                 kb2.Press();
+                RefreshRestartSummary();
                 RefreshStatus(g0);
                 break;
             }
@@ -1075,7 +1411,11 @@ public sealed partial class KnobPanel
         r.Dirty = true;
         _hoverDot = null;
         _hoverDotTip = "";
-        if (k.Members != null || k.Kind == KnobKind.List || StripsStale()) LayoutRows();
+        RefreshRestartSummary();
+        if (k.Members != null || k.Kind == KnobKind.List || ReferenceEquals(k, AlloyKnobSource()) || StripsStale())
+        {
+            if (SearchActive) ApplySearch(autoNavigate: false); else LayoutRows();
+        }
         else
         {
             r.Refresh();
@@ -1087,6 +1427,7 @@ public sealed partial class KnobPanel
     private void RefreshStatus(SubMenu? g0)
     {
         if (g0 == null) return;
+        if (SearchActive) { ApplySearch(autoNavigate: false); return; }
         string now = "";
         foreach (KnobGroup g in g0.Groups) now += (g.PanelStatus?.Invoke() ?? "") + ShowSig(g) + "\u0001";
         if (now != _statusText) LayoutRows();
@@ -1106,11 +1447,14 @@ public sealed partial class KnobPanel
             return true;
         }
         if (Collapsed || Drop.Open) return !Collapsed && Drop.MouseMove(mx, my);
+        if (MoveSearch(mx, my) && _search.Dragging) return true;
         if (Cats.MouseMove(mx, my) || SubCol.MouseMove(mx, my) || List.MouseMove(mx, my)) return true;
         if (_grab != null) { SetSliderFromX(_grab, mx); return true; }
-        int hc = NavAt(Cats, Categories.Length, mx, my), hs = NavAt(SubCol, _subs.Length, mx, my);
+        int hc = CatAt(mx, my), hs = NavAt(SubCol, _subs.Length, mx, my);
         bool changed = hc != _hoverCat || hs != _hoverSub;
         _hoverCat = hc; _hoverSub = hs;
+        if (HoverAlloyDock(mx, my)) return true;
+        if (HoverFooter(mx, my)) changed = true;
         Row? r = RowAt(mx, my, out float top);
         if (!ReferenceEquals(r, _hoverRow)) { _hoverRow = r; changed = true; }
         Row? hd = null;
@@ -1136,6 +1480,10 @@ public sealed partial class KnobPanel
             float x0 = MarkX(r), x1 = x0 + Tooltip.MarkerW(Small);
             if (mx >= x0 && mx < x1) { Tip.Hover(r, r.K.Help, x0, top, top + r.H); return true; }
         }
+        if (r != null && HoverAlloyBadge(r, top, mx)) return true;
+        if (HasFooter && _restartPending > 0 && Small != null && mx >= List.X && my >= Y + H - FooterH
+            && mx < List.X + Pad + UiText.Measure(Small, _restartLabel))
+            return true;
         if (Tip.Leave()) changed = true;
         return changed && Contains(mx, my);
     }
@@ -1157,6 +1505,7 @@ public sealed partial class KnobPanel
     {
         bool c = _pressed;
         _pressed = false; _grab = null; _moving = false;
+        _search.MouseUp();
         Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp(); Drop.MouseUp();
         return c;
     }
@@ -1182,7 +1531,9 @@ public sealed partial class KnobPanel
             default: r.K!.Parse(choices[i]); r.Dirty = true; break;
         }
         // A ladder driver moved its members' defaults (and maybe a status line): every row's dot is stale.
-        if (r.K.Members != null) LayoutRows();
+        RefreshRestartSummary();
+        if (SearchActive) ApplySearch(autoNavigate: false);
+        else if (r.K.Members != null) LayoutRows();
         else RefreshStatus(Sub >= 0 && Sub < _subs.Length ? _subs[Sub] : null);
     }
 
@@ -1201,14 +1552,14 @@ public sealed partial class KnobPanel
             {
                 float v = kf.Min + norm * (kf.Max - kf.Min);
                 if (kf.Step > 0f) v = kf.Min + MathF.Round((v - kf.Min) / kf.Step) * kf.Step;
-                if (v != kf.V) kf.Set(v);
+                if (v != kf.V) { kf.Set(v); if (kf.Effect == Effect.Restart) RefreshRestartSummary(); }
                 break;
             }
             case Knob<int> ki:
             {
                 int v = ki.Min + (int)MathF.Round(norm * (ki.Max - ki.Min));
                 if (ki.Step > 1) v = ki.Min + (int)MathF.Round((v - ki.Min) / (float)ki.Step) * ki.Step;
-                if (v != ki.V) ki.Set(v);
+                if (v != ki.V) { ki.Set(v); if (ki.Effect == Effect.Restart) RefreshRestartSummary(); }
                 break;
             }
         }
@@ -1270,6 +1621,7 @@ public sealed partial class KnobPanel
     {
         GlyphAtlas body = Body!, small = Small!;
         float x = X, y = Y, w = W, h = ShownH, em = Em;
+        StepAnim();
         SyncColumnLook();
 
         if (!Art(skin, NativeChrome.Frame, x, y, x + w, y + h))
@@ -1281,7 +1633,7 @@ public sealed partial class KnobPanel
             }
             Outline(b, x, y, x + w, y + h, Border);
         }
-        // header: title, the close ×
+        // header: title, search box (registry mode), header controls, collapse, close ×
         if (!Art(skin, NativeChrome.Header, x + 1f, y + 1f, x + w - 1f, y + HeaderH))
         {
             Fill(b, x + 1f, y + 1f, x + w - 1f, y + HeaderH - 1f, HeaderBg);
@@ -1293,37 +1645,57 @@ public sealed partial class KnobPanel
             UiText.Draw(b, body, "×", closeX0 + (CloseW - UiText.Measure(body, "×")) * 0.5f, hbase, Grip, closeX1);
         DrawCollapse(b, body, closeX0, hbase);
         float titleClip1 = DrawHeaderChoice(b, body, hbase, DrawHeaderButton(b, body, skin, hbase, closeX0 - CollapseSpan - 0.6f * em));
+        titleClip1 = DrawSearchBox(b, skin, body, small, hbase, titleClip1);
         UiText.Draw(b, body, Title, x + Pad, hbase, Tx, titleClip1);
         if (Collapsed) return;
 
-        // categories
+        // categories (+ ALLOY ONLY divider & always-visible Alloy dock)
         ColumnBg(b, skin, Cats, CatBg, insetLeft: true);
         b.ClipY(Cats.Y, Cats.Y + Cats.H);
-        for (int i = 0; i < Categories.Length; i++) Nav(b, body, Cats, i, Categories[i], i == Category, i == _hoverCat, false);
+        DrawAlloyCatDivider(b, small);
+        int alloyIdx = AlloyCatIndex;
+        bool dimAlloyCat = AlloyDisabledForRows;
+        bool searching = SearchActive;
+        for (int i = 0; i < Categories.Length; i++)
+        {
+            bool isAlloy = i == alloyIdx;
+            bool sel = i == Category;
+            int mc = searching ? CatMatchCount(i) : 0;
+            bool hit = searching && mc > 0;
+            float a = searching
+                ? (hit ? (isAlloy && dimAlloyCat ? 0.72f : 1f) : (sel ? 0.65f : OffAlpha))
+                : (isAlloy && dimAlloyCat ? 0.6f : 1f);
+            NavCat(b, body, small, i, Categories[i], sel, i == _hoverCat, isAlloy, a, highlight: hit, badge: searching ? CatMatchBadge(i) : "");
+        }
+        if (!float.IsNaN(_catBarY) && (uint)Category < (uint)Categories.Length)
+            Fill(b, Cats.X, _catBarY, Cats.X + 3f, _catBarY + NavH, Accent2, searching && CatMatchCount(Category) == 0 ? 0.5f : 1f);
         b.ClearClip();
         Cats.Draw(b, C(Accent), skin);
+        DrawAlloyDock(b, skin, body, small);
 
-        // submenus, each with its dot when a row is off-default
+        // submenus, each with its dot when a row is off-default (and search highlight/count while searching)
         if (SubFrac > 0f)
         {
             ColumnBg(b, skin, SubCol, SubBg);
             b.ClipY(SubCol.Y, SubCol.Y + SubCol.H);
             var subs = _subs;
-            for (int i = 0; i < subs.Length; i++) Nav(b, body, SubCol, i, subs[i].Name, i == Sub, i == _hoverSub, SubDirty(subs[i]));
+            for (int i = 0; i < subs.Length; i++)
+            {
+                bool sel = i == Sub;
+                int mc = searching ? SubMatchCount(i) : 0;
+                bool hit = searching && mc > 0;
+                float a = searching ? (hit ? 1f : (sel ? 0.65f : OffAlpha)) : 1f;
+                Nav(b, body, small, SubCol, i, subs[i].Name, sel, i == _hoverSub, SubDirty(subs[i]), a, drawBar: false, highlight: hit, badge: searching ? SubMatchBadge(i) : "");
+            }
+            if (!float.IsNaN(_subBarY) && (uint)Sub < (uint)subs.Length)
+                Fill(b, SubCol.X, _subBarY, SubCol.X + 3f, _subBarY + NavH, Accent2, searching && SubMatchCount(Sub) == 0 ? 0.5f : 1f);
             b.ClearClip();
             SubCol.Draw(b, C(Accent), skin);
         }
 
-        // knob column head: submenu title + its path, the reset box at the right
+        // knob column head: submenu title + its path (reset moved safely to the bottom footer)
         float kx = List.X, khTop = List.Y - KHeadH;
         float titleClip = kx + List.W - Pad;
-        if (_resettable)
-        {
-            ResetRect(out float rx0, out float rx1, out float ry0, out float ry1);
-            if (!Art(skin, NativeChrome.Button, rx0, ry0, rx1, ry1)) Outline(b, rx0, ry0, rx1, ry1, Frame2);
-            UiText.Draw(b, small, ResetText, rx0 + 0.7f * em, (ry0 + ry1) * 0.5f - small.LineHeight * 0.5f + small.Ascent, Tx2, rx1);
-            titleClip = rx0 - 0.5f * em;
-        }
         UiText.Draw(b, body, _khTitle, kx + Pad, khTop + 0.6f * em + body.Ascent, Tx, titleClip);
         if (_khPath.Length > 0) UiText.Draw(b, small, _khPath, kx + Pad, khTop + 0.6f * em + body.LineHeight + small.Ascent, Tx3, titleClip);
         Fill(b, kx, List.Y - 1f, kx + List.W, List.Y, ColBorder);
@@ -1331,53 +1703,84 @@ public sealed partial class KnobPanel
         // rows
         float clip0 = List.Y, clip1 = List.Y + List.H;
         float colRight = kx + List.W - Pad - List.Width;
+        float ca = _contentAlpha, slideY = _contentSlideY;
         b.ClipY(clip0, clip1);
         var rows = _rows;
         for (int i = 0; i < rows.Count; i++)
         {
             Row r = rows[i];
-            float top = RowTop(r);
+            float top = RowTop(r) + slideY;
             if (top + r.H <= clip0 || top >= clip1) continue;
+            if (r.InAccordion)
+                Fill(b, kx + Pad + 0.15f * em, top, kx + Pad + 0.15f * em + 2f, top + r.H, ColBorder, ca);
             switch (r.Kind)
             {
                 case RowKind.Section:
-                    UiText.Draw(b, small, r.Text, kx + Pad, top + 1f * em + small.Ascent, Tx3, colRight);
+                    UiText.Draw(b, small, r.Text, kx + Pad + (r.InAccordion ? AccIndent : 0f), top + 1f * em + small.Ascent, Tx3, colRight, ca);
                     continue;
                 case RowKind.Heading:
-                    UiText.Draw(b, body, r.Text, kx + Pad, top + 1f * em + body.Ascent, Tx, colRight);
-                    Fill(b, kx + Pad, top + r.H - 0.2f * em - 1f, colRight, top + r.H - 0.2f * em, ColBorder);
+                {
+                    UiText.Draw(b, body, r.Text, kx + Pad, top + 1f * em + body.Ascent, Tx, colRight, ca);
+                    Fill(b, kx + Pad, top + r.H - 0.2f * em - 1f, colRight, top + r.H - 0.2f * em, ColBorder, ca);
                     continue;
+                }
+                case RowKind.Accordion:
+                {
+                    float ay0 = top + 0.25f * em, ay1 = top + r.H - 0.2f * em;
+                    bool ahot = ReferenceEquals(r, _hoverRow);
+                    if (!Art(rowArt, ahot ? NativeChrome.ButtonHot : NativeChrome.Frame, kx + Pad, ay0, colRight, ay1, ca))
+                    {
+                        Fill(b, kx + Pad, ay0, colRight, ay1, ahot ? NavOn : MasterBg, ca);
+                        Outline(b, kx + Pad, ay0, colRight, ay1, ahot || r.AccordionOpen ? Accent2 : ColBorder, ca);
+                    }
+                    if (r.AccordionOpen)
+                        Fill(b, kx + Pad, ay0, kx + Pad + 3f, ay1, Accent2, ca);
+                    float acy = (ay0 + ay1) * 0.5f;
+                    float countClip = colRight - 0.7f * em;
+                    if (r.Value.Length > 0)
+                    {
+                        float vw = UiText.Measure(small, r.Value);
+                        UiText.Draw(b, small, r.Value, colRight - 0.7f * em - vw, acy - small.LineHeight * 0.5f + small.Ascent, Tx3, colRight - 0.3f * em, ca);
+                        countClip = colRight - 1.2f * em - vw;
+                    }
+                    float penAcc = UiText.Draw(b, body, r.Text, kx + Pad + 0.7f * em, acy - body.LineHeight * 0.5f + body.Ascent,
+                                               ahot || r.AccordionOpen ? Hi : Tx, countClip, ca);
+                    if (r.OffDefault && !r.AccordionOpen && penAcc + 0.6f * em + 2f * DotR < countClip)
+                        Dot(b, penAcc + 0.55f * em + DotR, acy, ca);
+                    continue;
+                }
                 case RowKind.Note:
                     for (int l = 0; l < r.Help.Length; l++)
-                        UiText.Draw(b, small, r.Help[l], kx + Pad, top + 0.3f * em + l * small.LineHeight + small.Ascent, Tx2, colRight);
+                        UiText.Draw(b, small, r.Help[l], kx + Pad, top + 0.3f * em + l * small.LineHeight + small.Ascent, Tx2, colRight, ca);
                     continue;
                 case RowKind.Status:
                 {
-                    Fill(b, kx + Pad, top + 0.4f * em, colRight, top + r.H - 0.4f * em, 0xFFFFFF, 0.03f);
-                    Fill(b, kx + Pad, top + 0.4f * em, kx + Pad + 3f, top + r.H - 0.4f * em, Accent2);
+                    Fill(b, kx + Pad, top + 0.4f * em, colRight, top + r.H - 0.4f * em, 0xFFFFFF, 0.03f * ca);
+                    Fill(b, kx + Pad, top + 0.4f * em, kx + Pad + 3f, top + r.H - 0.4f * em, Accent2, ca);
                     for (int l = 0; l < r.Help.Length; l++)
-                        UiText.Draw(b, small, r.Help[l], kx + Pad + 0.6f * em, top + 0.4f * em + l * small.LineHeight + small.Ascent, Tx, colRight);
+                        UiText.Draw(b, small, r.Help[l], kx + Pad + 0.6f * em, top + 0.4f * em + l * small.LineHeight + small.Ascent, Tx, colRight, ca);
                     continue;
                 }
                 case RowKind.Strip:
                 {
                     float sy0 = top + 0.6f * em;
-                    Fill(b, kx + Pad, sy0, colRight, top + r.H, StripBg);
-                    Outline(b, kx + Pad, sy0, colRight, top + r.H, StripBorder);
+                    bool clickable = r.K != null && ReferenceEquals(r, _hoverRow);
+                    Fill(b, kx + Pad, sy0, colRight, top + r.H, StripBg, ca);
+                    Outline(b, kx + Pad, sy0, colRight, top + r.H, clickable ? Warn : StripBorder, ca);
                     for (int l = 0; l < r.Help.Length; l++)
-                        UiText.Draw(b, small, r.Help[l], kx + Pad + 0.8f * em, sy0 + 0.5f * em + l * small.LineHeight + small.Ascent, Warn, colRight - 0.8f * em);
+                        UiText.Draw(b, small, r.Help[l], kx + Pad + 0.8f * em, sy0 + 0.5f * em + l * small.LineHeight + small.Ascent, Warn, colRight - 0.8f * em, ca);
                     continue;
                 }
                 case RowKind.Advanced:
                 {
-                    Fill(b, kx + Pad, top + 0.8f * em, colRight, top + 0.8f * em + 1f, ColBorder);
-                    UiText.Draw(b, small, r.Text, kx + Pad, top + 1.4f * em + small.Ascent, ReferenceEquals(r, _hoverRow) ? Hi : Tx2, colRight);
+                    Fill(b, kx + Pad, top + 0.8f * em, colRight, top + 0.8f * em + 1f, ColBorder, ca);
+                    UiText.Draw(b, small, r.Text, kx + Pad, top + 1.4f * em + small.Ascent, ReferenceEquals(r, _hoverRow) ? Hi : Tx2, colRight, ca);
                     continue;
                 }
                 case RowKind.Channel:
                 {
                     r.Refresh();
-                    float a = Greyed(r) ? OffAlpha : 1f;
+                    float a = (Greyed(r) ? OffAlpha : 1f) * ca;
                     ControlAnchor(r, top, out _, out float ccy);
                     UiText.Draw(b, body, r.Text, RowLeft(r), ccy - body.LineHeight * 0.5f + body.Ascent, Tx2, colRight, a);
                     Slider(b, rowArt, body, small, r, top, ccy, "", a);
@@ -1390,17 +1793,22 @@ public sealed partial class KnobPanel
             Knob? k = r.K;
             r.Refresh();
             bool greyed = Greyed(r);
-            float alpha = greyed ? OffAlpha : 1f;
+            float alpha = (greyed ? OffAlpha : 1f) * ca;
             bool dotHot = r.OffDefault && !greyed && ReferenceEquals(r, _hoverDot);
+            bool rowHot = !greyed && ReferenceEquals(r, _hoverRow);
             float left = RowLeft(r);
             ControlAnchor(r, top, out float right, out float cy);
             float rowTop = top + (r.Master ? MasterTop : 0f);
             if (r.Master && !Art(rowArt, NativeChrome.Frame, kx + Pad, top + MasterTop, colRight, top + r.H - MasterBottom, alpha))
             {
-                Fill(b, kx + Pad, top + MasterTop, colRight, top + r.H - MasterBottom, MasterBg);
-                Outline(b, kx + Pad, top + MasterTop, colRight, top + r.H - MasterBottom, ColBorder);
+                Fill(b, kx + Pad, top + MasterTop, colRight, top + r.H - MasterBottom, MasterBg, ca);
+                Outline(b, kx + Pad, top + MasterTop, colRight, top + r.H - MasterBottom, rowHot ? Accent2 : ColBorder, ca);
             }
-            else if (r.Ctl != KnobKind.List) Fill(b, kx + Pad, top + r.H - 1f, colRight, top + r.H, 0xFFFFFF, 0.03f);
+            else if (r.Ctl != KnobKind.List)
+            {
+                if (rowHot && r.Ctl != KnobKind.Link) Fill(b, kx + Pad - 0.3f * em, top, colRight + 0.3f * em, top + r.H - 1f, 0xFFFFFF, 0.025f * ca);
+                Fill(b, kx + Pad, top + r.H - 1f, colRight, top + r.H, 0xFFFFFF, 0.03f * ca);
+            }
             if (r.OffDefault) RowDot(b, small, r, top, cy, alpha, dotHot);
             float ctlX0 = right - r.CtlW;
             float labelClip = r.Ctl == KnobKind.Button ? right : ctlX0 - Gap;
@@ -1420,6 +1828,14 @@ public sealed partial class KnobPanel
                 Tooltip.DrawMarker(b, small, pen, base0, ReferenceEquals(Tip.Key, r) ? Hi : Tx2);
                 pen += Tooltip.MarkerW(small);
             }
+            DrawAlloyBadge(b, small, r, cy, alpha, ref pen);
+            if (r.SearchAdv)
+            {
+                float ax0 = pen + 0.45f * em, ax1 = ax0 + AdvTagW, ay0 = cy - small.LineHeight * 0.5f, ay1 = cy + small.LineHeight * 0.5f;
+                Outline(b, ax0, ay0, ax1, ay1, BadgeFrame, alpha);
+                UiText.Draw(b, small, AdvTagText, ax0 + 0.35f * em, cy - small.LineHeight * 0.5f + small.Ascent, Tx3, ax1, alpha);
+                pen = ax1;
+            }
             if (r.Restart)
             {
                 float bx0 = pen + 0.5f * em, bx1 = bx0 + BadgeW, by0 = cy - small.LineHeight * 0.5f, by1 = cy + small.LineHeight * 0.5f;
@@ -1438,14 +1854,17 @@ public sealed partial class KnobPanel
                 {
                     float tx0 = right - ToggleW, ty0 = cy - ToggleH * 0.5f, ty1 = cy + ToggleH * 0.5f;
                     bool thot = ReferenceEquals(r, _hoverRow) && !dotHot;
+                    float tt = StepToggle(r);
                     if (!Art(rowArt, r.On ? thot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn
                                         : thot ? NativeChrome.ButtonHot : NativeChrome.Button, tx0, ty0, right, ty1, alpha))
                     {
-                        Fill(b, tx0, ty0, right, ty1, r.On ? Accent : ToggleOff, alpha);
-                        Outline(b, tx0, ty0, right, ty1, r.On ? Accent2 : Frame, alpha);
+                        FillLerp(b, tx0, ty0, right, ty1, ToggleOff, Accent, tt, alpha);
+                        OutlineLerp(b, tx0, ty0, right, ty1, Frame, Accent2, tt, alpha);
                     }
-                    float kd = ToggleH - 0.35f * em, kx0 = r.On ? right - 0.17f * em - kd : tx0 + 0.17f * em;
-                    Fill(b, kx0, cy - kd * 0.5f, kx0 + kd, cy + kd * 0.5f, r.On ? Hi : Grip, alpha);
+                    float kd = ToggleH - 0.35f * em;
+                    float offX = tx0 + 0.17f * em, onX = right - 0.17f * em - kd;
+                    float kx0 = offX + tt * (onX - offX);
+                    FillLerp(b, kx0, cy - kd * 0.5f, kx0 + kd, cy + kd * 0.5f, Grip, Hi, tt, alpha);
                     break;
                 }
                 case KnobKind.Slider:
@@ -1475,8 +1894,8 @@ public sealed partial class KnobPanel
                         {
                             // A consumer swatch: the colour box is the whole control; its press is the consumer's.
                             BoxRect(r, top, out float cx0, out float cx1, out float cy0, out float cy1);
-                            Fill(b, cx0, cy0, cx1, cy1, r.Rgba >> 8, (r.Rgba & 0xFF) / 255f);
-                            Outline(b, cx0, cy0, cx1, cy1, Frame);
+                            Fill(b, cx0, cy0, cx1, cy1, r.Rgba >> 8, (r.Rgba & 0xFF) / 255f * ca);
+                            Outline(b, cx0, cy0, cx1, cy1, Frame, ca);
                             break;
                         }
                         SwatchRect(r, top, out float swx0, out float swx1, out float swy0, out float swy1);
@@ -1504,21 +1923,25 @@ public sealed partial class KnobPanel
                         Fill(b, bx0, by0, bx1, by1, NavOn, alpha);
                         Outline(b, bx0, by0, bx1, by1, armed ? Warn : bhot ? Accent2 : Frame2, alpha);
                     }
-                    UiText.Draw(b, body, armed ? ConfirmText : r.Text, bx0 + 0.9f * em, cy - body.LineHeight * 0.5f + body.Ascent, armed ? Warn : Tx, bx1 - 0.4f * em, alpha);
+                    string bcap = armed ? ConfirmText : r.Text;
+                    float bw = UiText.Measure(body, bcap);
+                    float btx = MathF.Max(bx0 + 0.5f * em, (bx0 + bx1 - bw) * 0.5f);
+                    UiText.Draw(b, body, bcap, btx, cy - body.LineHeight * 0.5f + body.Ascent, armed ? Warn : Tx, bx1 - 0.4f * em, alpha);
                     break;
                 }
                 case KnobKind.Link:
                 {
                     if (CopiedShown(r))
-                        UiText.Draw(b, small, CopiedText, right - UiText.Measure(small, CopiedText), cy - small.LineHeight * 0.5f + small.Ascent, Ok, right);
+                        UiText.Draw(b, small, CopiedText, right - UiText.Measure(small, CopiedText), cy - small.LineHeight * 0.5f + small.Ascent, Ok, right, ca);
                     else if (ReferenceEquals(r, _hoverRow))
-                        Fill(b, kx + Pad, top, colRight, top + r.H, 0xFFFFFF, 0.03f);
+                        Fill(b, kx + Pad, top, colRight, top + r.H, 0xFFFFFF, 0.03f * ca);
                     break;
                 }
             }
         }
         b.ClearClip();
         List.Draw(b, C(Accent), skin);
+        DrawFooter(b, skin, small);
     }
 
 }

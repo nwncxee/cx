@@ -20,19 +20,20 @@ internal sealed class UpdateKnobs
     private UpdateKnobs(KnobGroup g)
     {
         Group = g;
-        Consent = g.Dropdown("updates", "Tell me about new CX releases", [Ask, Yes, No], Ask, ["Not answered yet", "Yes", "No"],
-                             help: "Once a session CX asks the CX releases page whether a newer release is out, and shows a badge on the main-menu gear. It never downloads or installs anything.");
+        g.Section("Updates");
+        Consent = g.Dropdown("updates", "Check for CX updates", [Ask, Yes, No], Ask, ["Not answered yet", "Yes", "No"],
+                             help: "Checks once per launch if a newer CX release is out and shows a badge on the main-menu gear icon. Never downloads or installs anything automatically.");
         Consent.Changed = () => Owner?.ConsentChanged();
         Found = g.Text("updatefound", "updatefound", "", Tier.Hidden);
         Seen = g.Text("updateseen", "updateseen", "", Tier.Hidden);
         Muted = g.Text("updatemute", "updatemute", "", Tier.Hidden);
-        Copy = g.Button("updatecopy", "Copy download link", () => Owner?.Copy(), help: "Copies the CX releases page's address.");
+        Copy = g.Button("updatecopy", "Copy download link", () => Owner?.Copy(), help: "Copies the CX releases page URL to your clipboard.");
         Copy.Note = () => Owner?.Notice is { } n ? n.Version + " is out." + Knob.NoteBreak + string.Join(Knob.NoteBreak, n.Changes) : null;
-        CopySum = g.Button("updatesum", "Copy checksum", () => Owner?.CopySum(), help: "Copies the SHA-256 of this release's zip for your OS.");
+        CopySum = g.Button("updatesum", "Copy checksum", () => Owner?.CopySum(), help: "Copies the SHA-256 checksum for this release's zip file.");
         CopySum.Note = () => Owner?.Sum is { } s ? s.Zip + Knob.NoteBreak + s.Sum : null;
         CopySum.ShowIf = () => Owner?.Sum != null;
         Mute = g.Button("updatemute1", "Don't tell me about this release", () => Owner?.Mute(),
-                        help: "Hides the badge and this release until a newer one is out.");
+                        help: "Hides the update badge and notice until a newer release comes out.");
         Mute.Caption = () => Owner?.Notice is { } n ? "Don't tell me about " + n.Version : Mute.Label;
         Copy.ShowIf = Mute.ShowIf = () => Owner?.Notice != null;
         g.Viewed = () => Owner?.Viewed();

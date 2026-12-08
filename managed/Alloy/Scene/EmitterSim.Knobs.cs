@@ -14,7 +14,7 @@ internal static unsafe partial class EmitterSim
             masterHelp: "CX moves, spawns and retires every particle. Off, nothing steps them: they freeze where "
                       + "they are. Since CX draws the whole scene there is no engine simulation left to hand the "
                       + "work back to, so this is a cfg-only switch.",
-            masterTier: Tier.ChatOnly, parent: "particles.enabled", order: 356, title: "Particle simulation");
+            masterTier: Tier.ChatOnly, parent: "particles.enabled", order: 356, title: "Particle simulation", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
         G.Status = Describe;
 

@@ -21,28 +21,34 @@ internal static class InventoryKnobs
 
     static InventoryKnobs()
     {
-        G = KnobGroup.Declare("inventory", "Interface", "Game windows", master: "Enable the CX inventory window",
-            masterHelp: "The inventory in CX's own window: the vanilla layout, sharp at any resolution, tabs or one view scrolling through every page, search. Off, the stock panel runs.",
-            masterDefault: false, masterChanged: InventoryService.MasterChanged, order: 242, title: "Inventory");
+        G = KnobGroup.Declare("inventory", "Interface", "Inventory", master: "Enable CX inventory window",
+            masterHelp: "Replaces the stock inventory with a sharp, scalable window featuring search and optional continuous scrolling. Off uses the stock inventory.",
+            masterDefault: false, masterChanged: InventoryService.MasterChanged, order: 242, title: "Inventory window");
         Enabled = G.Master!.AllowServer();
-        Size = G.Slider("size", "Size", 0.75f, 3f, 0.05f, 1f, "x",
-                        help: "Scale over the UI font scale. The window shrinks itself to fit the screen.", changed: InventoryService.Relayout).AllowServer();
-        Mode = G.Dropdown("mode", "Pages", new[] { ModeTabbed, ModeScrolled }, ModeScrolled, new[] { "Tabs", "Scroll" },
-                          help: "Tabs is the vanilla layout (a tab per page); Scroll replaces the tabs with a scrollbar that glides through every page, dividers marking where each begins.",
+
+        G.Section("Layout");
+        Size = G.Slider("size", "Window scale", 0.75f, 3f, 0.05f, 1f, "x",
+                        help: "Scales the inventory window relative to your UI size. Automatically shrinks to fit on screen.",
+                        changed: InventoryService.Relayout).AllowServer();
+        Mode = G.Dropdown("mode", "Page layout", new[] { ModeTabbed, ModeScrolled }, ModeScrolled, new[] { "Tabs", "Scroll" },
+                          help: "Tabs matches the classic page tabs. Scroll combines all pages into one continuous scrollable view with page dividers.",
                           changed: InventoryService.Relayout).AllowServer();
-        Search = G.Toggle("search", "Search box", true, help: "A box in the title bar that dims every item whose name doesn't match.",
-                          changed: InventoryService.Relayout).AllowServer();
-        DragScroll = G.Toggle("dragscroll", "Scroll while dragging", false,
-                              help: "In Scroll mode, holding a dragged item at the top or bottom edge of the backpack or a container scrolls it. Off, the view stays put while you drag; the mouse wheel still scrolls it.",
-                              changed: InventoryService.Relayout).AllowServer();
-        TakeAll = G.Toggle("takeall", "Take all button", true,
-                           help: "A Take all button in an open container's title bar: it takes every item into the backpack one at a time, each after the server confirms the last, no faster than a player clicking.",
-                           changed: InventoryService.Relayout).AllowServer();
-        Kilograms = G.Toggle("kilograms", "Kilograms tooltip", false,
-                             help: "Hovering the weight shows it in kilograms (1 lb = 0.4536 kg). The window itself keeps the game's pounds.").AllowServer();
-        DragDrop = G.Toggle("dropground", "Drag out to drop", true,
-                            help: "Releasing a dragged item over the world acts as the stock panel does: on the ground it drops there, on another creature it offers a trade, on you or your associate a potion is drunk. Off: quickbar, barter and store drops still work; world drops are ignored.").AllowServer();
         AboveNui = G.Toggle("abovenui", CX.Ui.Window.AboveNuiLabel, false, help: CX.Ui.Window.AboveNuiHelp).AllowServer();
+
+        G.Section("Convenience");
+        Search = G.Toggle("search", "Search box", true,
+                          help: "Adds a filter box in the title bar that dims items whose names don't match.",
+                          changed: InventoryService.Relayout).AllowServer();
+        TakeAll = G.Toggle("takeall", "Take all button", true,
+                           help: "Adds a Take all button to open containers that transfers items into your backpack one at a time.",
+                           changed: InventoryService.Relayout).AllowServer();
+        DragScroll = G.Toggle("dragscroll", "Auto-scroll while dragging", false,
+                              help: "In Scroll mode, holding a dragged item near the top or bottom edge scrolls the inventory automatically.",
+                              changed: InventoryService.Relayout).AllowServer();
+        DragDrop = G.Toggle("dropground", "Drag out to world", true,
+                            help: "Dropping a dragged item into the world drops it on the ground, trades it, or uses potions on characters. Off ignores world drops.").AllowServer();
+        Kilograms = G.Toggle("kilograms", "Weight in kilograms", false,
+                             help: "Shows item weight in kilograms in tooltips (1 lb = 0.45 kg) while keeping pounds on the main window.").AllowServer();
         G.Section("Text");
         Text = new TextStyle(G, "the inventory", sized: false, changed: InventoryService.Relayout, tier: Tier.ChatOnly);
         X = G.Slider("x", "x", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);

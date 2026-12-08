@@ -16,20 +16,19 @@ internal static class Dof
 
     static Dof()
     {
-        G = KnobGroup.Declare("dof", "Graphics", "Image", master: "Depth of field",
-                              masterHelp: "Blurs what is nearer or farther than the focus, keeping the interface sharp.",
-                              masterDefault: false, order: 332, title: "Depth of field");
+        G = KnobGroup.Declare("dof", "Graphics", "Post-Processing", master: "Depth of field",
+                              masterHelp: "Softly blurs objects nearer or farther than your focus point while keeping menus and text sharp.",
+                              masterDefault: false, order: 612, title: "Depth of field", alloyOnly: true);
         G.PanelStatus = DepthOfField.PanelLine;
         Enabled = G.Master!.AllowServer();
-        Amount = G.Slider("amount", "Amount", 0f, 5f, 0.05f, 1f,
-                          help: "How quickly the blur grows with distance from the focus.").AllowServer();
-        DeadZone = G.Slider("deadzone", "Dead zone", 0f, 10f, 0.1f, 3f, " m",
-                            help: "How deep the sharp band around the focus is.").AllowServer();
-        Focus = G.Dropdown("focus", "Focus type", new[] { FocusPlayer, FocusPitch, FocusDynamic, FocusMouse }, FocusPitch,
+        Focus = G.Dropdown("focus", "Focus target", new[] { FocusPlayer, FocusPitch, FocusDynamic, FocusMouse }, FocusPitch,
                            new[] { "Player Character", "Camera Pitch", "Dynamic", "Mouse" },
-                           help: "What the camera focuses on. Camera Pitch looks farther away the lower the camera sits. "
-                               + "Dynamic reads the distance ahead of the camera. Mouse focuses on what is under the mouse.").AllowServer();
-        NeverBlur = G.Toggle("neverblur", "Never blur the player", true,
-                             help: "Keeps your character inside the sharp band, wherever the focus is.").AllowServer();
+                           help: "Chooses what stays sharp: your character, a distance based on camera tilt, whatever is ahead of the camera, or under your cursor.").AllowServer();
+        Amount = G.Slider("amount", "Blur strength", 0f, 5f, 0.05f, 1f,
+                          help: "How strongly out-of-focus areas blur with distance. Higher creates a stronger camera-lens look.").AllowServer();
+        DeadZone = G.Slider("deadzone", "Focus range", 0f, 10f, 0.1f, 3f, " m",
+                            help: "Depth of the sharp area around your focus point before blurring begins. Larger keeps more of the scene crisp.").AllowServer();
+        NeverBlur = G.Toggle("neverblur", "Keep player sharp", true,
+                             help: "Ensures your character always stays in sharp focus regardless of where the camera is aimed.").AllowServer();
     }
 }

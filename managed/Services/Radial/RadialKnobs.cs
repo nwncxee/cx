@@ -22,24 +22,32 @@ internal static class RadialKnobs
 
     static RadialKnobs()
     {
-        G = KnobGroup.Declare("radial", "Interface", "HUD", master: "Enable the CX radial menu", masterDefault: true,
-            masterHelp: "Right-click menus as a nested dropdown drawn by CX. Off, the stock radial menu runs.",
-            order: 232, title: "Radial menu",
-            header: "Drag a row to reorder it, or drag a deep row onto the top list to keep it there; right-click a row for the same edits, Hide and Reset.");
+        G = KnobGroup.Declare("radial", "Interface", "Radial Menu", master: "Enable CX radial menu", masterDefault: true,
+            masterHelp: "Replaces the game's circular right-click menu with a fast, customizable dropdown menu. Off uses the stock radial menu.",
+            order: 235, title: "Radial menu",
+            header: "Drag items to reorder or promote them to the top menu; right-click any item to edit, hide, or reset it.");
         Enabled = G.Master!.AllowServer();
-        Lock = G.Toggle("lock", "Lock the layout", false, help: "Rows cannot be dragged and right-clicking one opens no edit popup. Turn off to rearrange again.").AllowServer();
-        Mode = G.Dropdown("mode", "Submenus", new[] { ModeCascade, ModeDrill }, ModeCascade, new[] { "Cascade beside the row", "Drill down in place" },
-            help: "Cascade: a submenu opens beside its row, on hover. Drill down: it replaces the list where it is, on click, with a Back row on top -- the pointer never travels.").AllowServer();
-        Dwell = G.Slider("dwell", "Submenu delay", 0, 600, 10, (int)CascadeMenu.DefaultDwellMs, "ms", Tier.Advanced, help: "Cascade only: how long the pointer rests on a row before its submenu opens; 0 opens it at once.").AllowServer();
-        G.Section("Look");
-        Opacity = G.Slider("opacity", "Opacity", 0.2f, 1f, 0.05f, 1f, help: "The whole menu's opacity. Its colours follow Interface > Look.").AllowServer();
-        MenuSize = G.Slider("size", "Size", 0.75f, 3f, 0.05f, 1f, "x",
-            help: "Scale over the UI scale for the whole menu: rows, icons, text and margins. The menu shrinks itself to fit the screen.").AllowServer();
+
+        G.Section("Behavior");
+        Mode = G.Dropdown("mode", "Submenu style", new[] { ModeCascade, ModeDrill }, ModeCascade, new[] { "Cascade beside the row", "Drill down in place" },
+            help: "Cascade opens submenus beside the hovered item. Drill down replaces the list in place with a Back item at the top.").AllowServer();
+        Lock = G.Toggle("lock", "Lock menu layout", false,
+            help: "Prevents accidentally dragging items or opening the right-click edit menu. Turn off to customize again.").AllowServer();
+        Dwell = G.Slider("dwell", "Submenu hover delay", 0, 600, 10, (int)CascadeMenu.DefaultDwellMs, "ms", Tier.Advanced,
+            help: "In Cascade mode, how long to hover an item before its submenu opens (0 opens immediately).").AllowServer();
+
+        G.Section("Appearance");
+        Opacity = G.Slider("opacity", "Menu opacity", 0.2f, 1f, 0.05f, 1f,
+            help: "Transparency of the radial menu. Menu colours follow Interface » Theme & Fonts.").AllowServer();
+        MenuSize = G.Slider("size", "Menu scale", 0.75f, 3f, 0.05f, 1f, "x",
+            help: "Scales rows, icons, and text relative to your UI size. Automatically shrinks if needed to fit on screen.").AllowServer();
+        Anim = G.Toggle("anim", "Open animation", true,
+            help: "Smoothly fades and slides menu lists in as they open.").AllowServer();
+        AnimMs = G.Slider("animms", "Animation duration", 40, 400, 10, 120, "ms", Tier.Advanced,
+            help: "How long menu lists take to animate open.").AllowServer();
+
         G.Section("Text");
         Font = new TextStyle(G, "the menu", tier: Tier.ChatOnly);
-        G.Section("Animation");
-        Anim = G.Toggle("anim", "Animate", true, help: "Lists fade and slide in as they open.").AllowServer();
-        AnimMs = G.Slider("animms", "Animation length", 40, 400, 10, 120, "ms", Tier.Advanced, help: "How long a list takes to appear.").AllowServer();
         Layout = G.Bag("p");
     }
 }

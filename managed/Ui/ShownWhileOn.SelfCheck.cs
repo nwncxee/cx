@@ -53,9 +53,9 @@ public sealed partial class KnobPanel
             {
                 int rows = 0;
                 foreach (KnobGroup sg in KnobGroup.All)
-                    if (sg.Category == g.Category && sg.Submenu == g.Submenu)
-                        foreach (Knob k in sg.Knobs)
-                            if (k.Tier == Tier.User && k.Kind != KnobKind.Link && k.ShowIf == null) rows++;
+                    foreach (Knob k in sg.Knobs)
+                        if (k.EffectiveCategory == g.Category && k.EffectiveSubmenu == g.Submenu
+                            && k.Tier == Tier.User && k.Kind != KnobKind.Link && k.ShowIf == null) rows++;
                 check.Expect(rows <= KnobGroup.MaxUserRows, $"{g.Category} » {g.Submenu} keeps its always-shown User rows within the cap: {rows} of {KnobGroup.MaxUserRows}");
             }
         }

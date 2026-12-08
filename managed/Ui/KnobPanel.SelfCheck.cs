@@ -271,16 +271,27 @@ public sealed partial class KnobPanel
             foreach (Row r in p.Rows) if (r.Adv) { Show(r); p.MouseMove(p.MarkX(r) + 2f, p.List.ToScreen(r.Top) + 0.6f * p.Em); check.Expect(p.Tip.Hovering == r.HasMark, "only a marked row hovers"); }
             p.MouseMove(1f, 1f);
             FitCheck("720p advanced");
-            // Reset to defaults: User + Advanced rows back, ChatOnly and Hidden untouched, the dots gone.
+            // Reset section (footer): far away from top-right Close ×, requires two-click confirmation,
+            // restores User + Advanced rows, leaves ChatOnly and Hidden untouched, and clears the dots.
             adv.Set(90f); chat.Set(false);
             Knob hidden = g.Get("hidden")!; hidden.Parse("deadbeef");
             check.Expect(SubDirty(g) && R(dens).OffDefault, "off-default rows before the reset");
             p.ResetRect(out float rx0, out float rx1, out float ry0, out float ry1);
+            check.Expect(ry0 > p.Y + p.H * 0.8f, $"Reset section sits in the bottom footer far from Close × ({ry0} vs top {p.Y})");
             Press((rx0 + rx1) * 0.5f, (ry0 + ry1) * 0.5f);
-            check.Expect(dens.IsDefault && far.IsDefault && shadow.IsDefault && tex.IsDefault && col.IsDefault && adv.IsDefault && size.IsDefault, "Reset restores every User and Advanced row");
+            check.Expect(p.ResetConfirmArmed && !dens.IsDefault, "first press on Reset section arms confirmation and changes nothing");
+            now += (long)((KnobButton.ConfirmSec + 0.1f) * Stopwatch.Frequency);
+            check.Expect(!p.ResetConfirmArmed, "Reset section confirmation expires after 3 s");
+            Press((rx0 + rx1) * 0.5f, (ry0 + ry1) * 0.5f);
+            check.Expect(p.ResetConfirmArmed, "re-arming after expiry arms again rather than resetting");
+            now += (long)(1f * Stopwatch.Frequency);
+            Press((rx0 + rx1) * 0.5f, (ry0 + ry1) * 0.5f);
+            check.Expect(!p.ResetConfirmArmed && dens.IsDefault && far.IsDefault && shadow.IsDefault && tex.IsDefault && col.IsDefault && adv.IsDefault && size.IsDefault, "second press within 3 s restores every User and Advanced row");
             check.Expect(!chat.V && hidden.Format() == "deadbeef", "Reset leaves ChatOnly and Hidden keys alone");
             foreach (Row r in p.Rows) if (r.Kind == RowKind.Knob) { r.Refresh(); check.Expect(!r.OffDefault, $"{r.K!.Key}: no dot after the reset"); }
             check.Expect(!SubDirty(g), "the submenu dot is gone after the reset");
+            Press((rx0 + rx1) * 0.5f, (ry0 + ry1) * 0.5f);
+            check.Expect(!p.ResetConfirmArmed, "Reset section does not arm when the submenu is already at defaults");
             chat.Set(true); hidden.Parse("00000000");
             check.Expect(p.Rows[1].Help[0] == "Running: check — 3", "the status line follows the presses");
 
@@ -338,9 +349,9 @@ public sealed partial class KnobPanel
             check.Expect(p.Cats.Offset == 0f && p.List.Offset > 0f, "a wheel over a column that fits moves nothing else");
             // Header drag moves the panel and its columns; a category press relayouts.
             float ox = p.X, oy = p.Y;
-            p.MouseDown(p.X + p.W * 0.5f, p.Y + 5f); p.MouseMove(p.X + p.W * 0.5f + 30f, p.Y + 5f + 20f); p.MouseUp();
+            p.MouseDown(p.X + p.Pad + 5f, p.Y + 5f); p.MouseMove(p.X + p.Pad + 35f, p.Y + 25f); p.MouseUp();
             check.Expect(MathF.Abs(p.X - ox - 30f) < 0.5f && MathF.Abs(p.Y - oy - 20f) < 0.5f && MathF.Abs(p.List.X - (p.X + p.Cats.W + p.SubCol.W)) < 0.5f, "the header drags the panel and the columns follow");
-            p.MouseDown(p.Cats.X + 10f, p.NavTop(p.Cats, 2) + 5f); p.MouseUp();
+            p.MouseDown(p.Cats.X + 10f, p.CatTop(2) + 5f); p.MouseUp();
             check.Expect(p.Category == 2 && p.Sub == (p.Subs.Count > 0 ? 0 : -1), "a category press selects it and its first submenu");
             check.Expect(!p.MouseDown(1f, 1f), "a press off the panel is not consumed");
             // 1080p: the same tree fits with nothing clipped, Advanced open.
@@ -685,6 +696,191 @@ public sealed partial class KnobPanel
                              $"clicking top preset dot resets to High and cascades ({qPreset.V}/{qArea.V}/{qDens.V}/{qFlag.V})");
                 p.Close();
             }
+
+            // Cross-category live search, Alloy dock/gating, slice-scoped reset, and mild zero-alloc animations.
+            {
+                Func<Knob<bool>?> realAlloySrc = AlloyKnobSource;
+                Func<(bool Active, bool Incapable, string Reason)>? realAlloyRt = AlloyRuntime;
+                try
+                {
+                    var ag = new KnobGroup("cx-alloycheck", "Graphics", "Renderer", "Enable Alloy renderer", "Toggle Alloy.", true,
+                                           Effect.Restart, null, null, "", register: false, alloyOnly: true);
+                    Knob<bool> fakeAlloy = ag.Master!;
+                    fakeAlloy.AlloyDep = AlloyRequirement.None;
+                    var alloyKnob = ag.Toggle("bloomcheck", "Bloom glow", true, help: "Alloy-only bloom.").NeedsAlloy();
+                    var sg = new KnobGroup("cx-stockcheck", "Interface", "Renderer", null, null, true,
+                                           Effect.Live, null, null, "", register: false);
+                    var partialKnob = sg.Toggle("reverbcheck", "Room reverb", true, help: "Uses Alloy geometry.").PartialAlloy();
+                    var stockKnob = sg.Toggle("stockcheck", "Stock option", true, help: "Works everywhere.");
+                    var crossAlloyKnob = sg.Toggle("crossalloy", "Behind walls", true, help: "Cross-cutting Alloy knob.").NeedsAlloy();
+
+                    bool rtActive = true, rtIncapable = false;
+                    string rtReason = "";
+                    AlloyKnobSource = () => fakeAlloy;
+                    AlloyRuntime = () => (rtActive, rtIncapable, rtReason);
+
+                    p.Category = Array.IndexOf(KnobCategories, "Interface");
+                    p.OpenAt(1280f, 720f, FacePx, body, small);
+                    p._subs = new[] { new SubMenu(ag, sg) }; p.Sub = 0; p.LayoutRows();
+                    check.Expect(p.HasAlloyDock && p.HasAlloyDivider, "registry mode shows the docked Alloy card and ALLOY ONLY divider");
+                    check.Expect(!p.Greyed(R(alloyKnob)) && !p.Greyed(R(crossAlloyKnob)) && !p.Greyed(R(partialKnob)) && !p.Greyed(R(stockKnob)), "with Alloy active, all rows are live");
+                    check.Expect(R(crossAlloyKnob).AlloyBadge == AlloyRequirement.Required && R(partialKnob).AlloyBadge == AlloyRequirement.Partial && R(stockKnob).AlloyBadge == AlloyRequirement.None,
+                                 "cross-cutting Alloy knobs carry their Alloy / Alloy 3D badges");
+
+                    // Click the docked Alloy card -> toggles fakeAlloy off -> Alloy-required rows grey while stock & partial stay live.
+                    p.AlloyDockRect(out float ax0, out float ax1, out float ay0, out float ay1);
+                    Press((ax0 + ax1) * 0.5f, (ay0 + ay1) * 0.5f);
+                    check.Expect(!fakeAlloy.V && p.AlloyDisabledForRows, "clicking the sidebar Alloy dock flips alloy.enabled off");
+                    p._subs = new[] { new SubMenu(ag, sg) }; p.Sub = 0; p.LayoutRows();
+                    Row? alloyStrip = Find(RowKind.Strip);
+                    check.Expect(alloyStrip != null && alloyStrip.K == fakeAlloy && p.Greyed(R(alloyKnob)) && p.Greyed(R(crossAlloyKnob))
+                                 && !p.Greyed(R(stockKnob)) && !p.Greyed(R(partialKnob)) && !p.Greyed(R(fakeAlloy)),
+                                 "with Alloy off, Alloy-required rows grey and a clickable strip appears; stock, partial and the Alloy master stay live");
+
+                    // Clicking the Alloy strip turns Alloy back on.
+                    Show(alloyStrip!);
+                    Press(p.List.X + p.Pad + 2f * p.Em, p.List.ToScreen(alloyStrip!.Top) + alloyStrip.H - 0.5f * p.Em);
+                    check.Expect(fakeAlloy.V && !p.AlloyDisabledForRows, "clicking the Alloy strip re-enables alloy.enabled");
+
+                    // Hardware incapable dims Alloy-required rows even when V is true.
+                    rtActive = false; rtIncapable = true; rtReason = "no Vulkan driver";
+                    p._subs = new[] { new SubMenu(ag, sg) }; p.Sub = 0; p.LayoutRows();
+                    check.Expect(p.AlloyDisabledForRows && p.Greyed(R(alloyKnob)) && p.Greyed(R(crossAlloyKnob)) && !p.Greyed(R(stockKnob)) && Find(RowKind.Strip) is { K: null },
+                                 "incapable hardware dims Alloy rows with a non-clickable refusal strip");
+                    rtActive = true; rtIncapable = false; rtReason = "";
+
+                    // Slice-scoped reset: splitting one group into two slices resets only the active slice's knobs.
+                    var splitG = new KnobGroup("cx-split", "Interface", "SliceA", null, null, true, Effect.Live, null, null, "", register: false);
+                    var kA = splitG.Toggle("a", "Knob A", true, help: "In slice A.");
+                    var kB = splitG.Toggle("b", "Knob B", true, help: "In slice B.").InPanel("Interface", "SliceB", 205, "Slice B");
+                    kA.Set(false); kB.Set(false);
+                    var subA = new SubMenu("SliceA", new[] { new SubSlice(splitG, new Knob[] { kA }, "SliceA", 200, true) });
+                    var subB = new SubMenu("SliceB", new[] { new SubSlice(splitG, new Knob[] { kB }, "SliceB", 205, false) });
+                    p._subs = new[] { subA, subB }; p.SelectSub(0); p.LayoutRows();
+                    p.ResetRect(out float srx0, out float srx1, out float sry0, out float sry1);
+                    Press((srx0 + srx1) * 0.5f, (sry0 + sry1) * 0.5f);
+                    Press((srx0 + srx1) * 0.5f, (sry0 + sry1) * 0.5f);
+                    check.Expect(kA.IsDefault && !kB.IsDefault, "Reset section resets only the active slice's knobs, leaving sibling slices intact");
+
+                    // Fixed widths: sliders with and without units align on identical TrackRect/ValueRect X coordinates;
+                    // dropdowns, text boxes, sliders, and toggles share the same fixed ControlColW wrap boundary.
+                    p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.AdvOpen = false; p.LayoutRows();
+                    Row rNoUnit = R(dens), rUnit = R(far), rDrop = R(shadow), rTxt = R(tex), rTog = R(g.Master!);
+                    p.TrackRect(rNoUnit, p.RowTop(rNoUnit), out float nt0, out float nt1, out _);
+                    p.TrackRect(rUnit, p.RowTop(rUnit), out float ut0, out float ut1, out _);
+                    p.ValueRect(rNoUnit, p.RowTop(rNoUnit), out float nv0, out float nv1, out _, out _);
+                    p.ValueRect(rUnit, p.RowTop(rUnit), out float uv0, out float uv1, out _, out _);
+                    check.Expect(MathF.Abs(nt0 - ut0) < 0.01f && MathF.Abs(nt1 - ut1) < 0.01f
+                                 && MathF.Abs(nv0 - uv0) < 0.01f && MathF.Abs(nv1 - uv1) < 0.01f,
+                                 "unitless and unit sliders share identical track and value box X alignment");
+                    check.Expect(MathF.Abs(rDrop.CtlW - p.ControlColW) < 0.01f && MathF.Abs(rTxt.CtlW - p.ControlColW) < 0.01f
+                                 && MathF.Abs(rNoUnit.CtlW - p.ControlColW) < 0.01f,
+                                 "sliders, dropdowns, and text boxes use one fixed ControlColW");
+                    check.Expect(MathF.Abs(p.LabelW(rDrop) - p.LabelW(rUnit)) < 0.01f && MathF.Abs(p.LabelW(rTxt) - p.LabelW(rUnit)) < 0.01f
+                                 && MathF.Abs((p.LabelW(rTog) + 2f * p.MasterPadX) - p.LabelW(rUnit)) < 0.01f,
+                                 "dropdowns, text boxes, sliders, and toggles share one fixed text wrap width");
+
+                    // Inline accordion: collapsed by default right in place, opens on click, shows compact & full rows,
+                    // expands swatch channels inside the accordion, and draws zero-alloc.
+                    var accG = new KnobGroup("cx-acccheck", "Interface", "AccCheck", null, null, true, Effect.Live, null, null, "", register: false);
+                    var accTop = accG.Dropdown("pal", "Colour palette", new[] { "slate", "custom" }, "slate", help: "Pick palette.");
+                    accG.Accordion("Custom palette");
+                    var accAct = accG.Text("name", "Palette file name", "mine", help: "Name to save under.");
+                    accG.Accordion("Custom palette", compact: true);
+                    accG.Section("Palette colours");
+                    var accSw = accG.Swatch("bg", "Window", 0x112233ffu, help: "Window colour.");
+                    accG.Accordion(null);
+                    accG.Section("Text");
+                    var accAfter = accG.Toggle("after", "After accordion", true, help: "Follows the accordion.");
+                    p._subs = new[] { new SubMenu(accG) }; p.SelectSub(0); p.LayoutRows();
+                    Row? accHdr = Find(RowKind.Accordion);
+                    int palIdx = p.Rows.IndexOf(R(accTop)), hdrIdx = accHdr != null ? p.Rows.IndexOf(accHdr) : -1;
+                    check.Expect(accHdr != null && hdrIdx == palIdx + 1 && !accHdr.AccordionOpen && !Has(accAct) && !Has(accSw) && Has(accAfter),
+                                 "accordion header sits directly below Colour palette and hides its members while closed");
+                    Show(accHdr!);
+                    Press(p.List.X + p.Pad + 10f, p.List.ToScreen(accHdr!.Top) + accHdr.H * 0.5f);
+                    accHdr = Find(RowKind.Accordion);
+                    check.Expect(accHdr != null && accHdr.AccordionOpen && Has(accAct) && Has(accSw) && R(accAct).InAccordion && !R(accAct).Adv && R(accSw).InAccordion && R(accSw).Adv,
+                                 "clicking accordion expands its tools and compact swatches inline with InAccordion set");
+                    var avb2 = new VertexBatch(body.SolidU, body.SolidV);
+                    p.Emit(avb2);
+                    long ab0 = GC.GetAllocatedBytesForCurrentThread();
+                    for (int i = 0; i < 60; i++) { avb2.Clear(); p.Emit(avb2); }
+                    check.Expect(GC.GetAllocatedBytesForCurrentThread() - ab0 == 0, "60 draws with open accordion allocate nothing");
+
+                    // Search: Ctrl+F focuses search, typing highlights matching categories & submenus with counts,
+                    // auto-navigates to a matching section, filters the knob list to ONLY found knobs, keeps search
+                    // active when switching categories/submenus, and Esc clears search before closing.
+                    p.Category = 0; p.Relayout();
+                    check.Expect(!p.SearchFocused && !p.SearchActive, "search starts inactive");
+                    p.Key('f', CX.Engine.SdlKeymod.Ctrl);
+                    check.Expect(p.SearchFocused && p.Editing, "Ctrl+F focuses the header search input");
+                    p.EditInsert("commands");
+                    check.Expect(p.SearchActive && p.SearchQuery == "commands" && p.SearchMatchCount >= 1
+                                 && p.CatMatchCount(0) >= 1 && p.SubMatchCount(0) >= 1
+                                 && p.Rows.Exists(r => r.K?.Key == "general.commands")
+                                 && !p.Rows.Exists(r => r.Kind == RowKind.Advanced || r.Kind == RowKind.Accordion),
+                                 $"typing 'commands' highlights General and filters knob list to matched knobs ({p.SearchMatchCount} matches)");
+                    // Searching a term in another category auto-jumps to that category/submenu and finds accordion knobs too.
+                    p.SetSearchQuery("palette");
+                    int ifaceCat = Array.IndexOf(KnobCategories, "Interface");
+                    check.Expect(p.SearchActive && p.Category == ifaceCat && p.CatMatchCount(ifaceCat) >= 5 && p.SubMatchCount(p.Sub) >= 5
+                                 && p.Rows.Exists(r => r.K?.Key == "ui.palette") && p.Rows.Exists(r => r.K?.Key == "ui.customfrom")
+                                 && !p.Rows.Exists(r => r.K?.Key == "ui.font"),
+                                 $"searching 'palette' jumps to Interface » Theme & Fonts, surfaces custom palette knobs, and hides non-matching knobs ({p.SearchMatchCount} matches)");
+                    // Clicking another category keeps search active (does not clear query).
+                    p.MouseDown(p.Cats.X + 10f, p.CatTop(0) + 5f); p.MouseUp();
+                    check.Expect(p.SearchActive && p.Category == 0 && p.SearchQuery == "palette",
+                                 "clicking another category keeps search active while switching view");
+                    // Zero-alloc draw while searching and animating.
+                    var svb = new VertexBatch(body.SolidU, body.SolidV);
+                    now += Stopwatch.Frequency / 60;
+                    p.Emit(svb);
+                    long sb0 = GC.GetAllocatedBytesForCurrentThread();
+                    for (int i = 0; i < 60; i++) { now += Stopwatch.Frequency / 60; svb.Clear(); p.Emit(svb); }
+                    long sd = GC.GetAllocatedBytesForCurrentThread() - sb0;
+                    check.Expect(sd == 0, $"60 animated search draws allocate nothing ({sd} bytes)");
+
+                    // Escape clears query first and keeps the panel open; second Escape closes.
+                    p.Key(KeyEscape);
+                    check.Expect(p.Open && !p.SearchActive && !p.SearchFocused, "first Escape clears search and keeps panel open");
+                    p.Key('/');
+                    check.Expect(p.SearchFocused, "'/' shortcut focuses search when idle");
+                    p.EditInsert("zzz_nomatch_xyz");
+                    check.Expect(p.SearchActive && p.SearchMatchCount == 0 && p.CatMatchCount(0) == 0, "unmatched query shows 0 results gracefully");
+                    p.ClearSearch();
+                    check.Expect(!p.SearchActive, "ClearSearch restores normal view");
+
+                    // Mild animation check: toggle thumb and smooth wheel scroll ease smoothly over frames without allocating.
+                    p._subs = new[] { new SubMenu(ag, sg) }; p.Sub = 0; p.LayoutRows();
+                    Row srow = R(stockKnob);
+                    Show(srow); p.List.SnapSmooth();
+                    p.Emit(svb);
+                    check.Expect(MathF.Abs(srow.AnimT - 1f) < 0.01f, "toggle starts settled at 1 when on");
+                    stockKnob.Set(false);
+                    now += Stopwatch.Frequency / 60; // 16.7ms
+                    svb.Clear(); p.Emit(svb);
+                    float midT = srow.AnimT;
+                    check.Expect(midT > 0.05f && midT < 0.95f && p.List.Smooth, $"toggle pill eases smoothly mid-transition ({midT:0.00}) and live frames activate smooth scroll");
+                    for (int i = 0; i < 30; i++) { now += Stopwatch.Frequency / 60; svb.Clear(); p.Emit(svb); }
+                    check.Expect(srow.AnimT == 0f, $"toggle pill settles cleanly at 0 ({srow.AnimT})");
+
+                    p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.LayoutRows();
+                    p.List.Reset();
+                    p.MouseMove(p.List.X + 10f, p.List.Y + 10f);
+                    p.MouseWheel(-1);
+                    float targetOff = p.List.Offset;
+                    check.Expect(targetOff > 0f && p.List.DisplayOffset < targetOff, $"smooth wheel updates Offset immediately ({targetOff}) while DisplayOffset glides ({p.List.DisplayOffset})");
+                    now += Stopwatch.Frequency / 60;
+                    svb.Clear(); p.Emit(svb);
+                    float midOff = p.List.DisplayOffset;
+                    check.Expect(midOff > 0f && midOff < targetOff, $"one frame later DisplayOffset moved partway toward Offset ({midOff} / {targetOff})");
+                    for (int i = 0; i < 40; i++) { now += Stopwatch.Frequency / 60; svb.Clear(); p.Emit(svb); }
+                    check.Expect(MathF.Abs(p.List.DisplayOffset - targetOff) < 0.01f, $"smooth scroll settles cleanly on Offset ({p.List.DisplayOffset} == {targetOff})");
+                    p.Close();
+                }
+                finally { AlloyKnobSource = realAlloySrc; AlloyRuntime = realAlloyRt; }
+            }
         }
         finally { Clock = realClock; Tooltip.Clock = realTipClock; Tooltip.Timing = realTiming; CopyText = realCopy; }
 
@@ -874,6 +1070,15 @@ public sealed partial class KnobPanel
                 check.Expect(FindQuad(ap.Cats.X + 1f, ap.Cats.Y, ap.Cats.X + ap.Cats.W - 1f, ap.Cats.Y + ap.Cats.H - 1f, out float cA) == 1
                              && MathF.Abs(cA - 96f / 255f) < 1e-4f,
                              "category column quad carries CatBg.A");
+                if (ap.HasAlloyDock)
+                {
+                    ap.AlloyDockRect(out float adx0, out float adx1, out float ady0, out float ady1);
+                    check.Expect(FindQuad(adx0 + 1f, ady0 - 1f, adx1 - 1f, ady1 - 1f, out float dA) == 1
+                                 && MathF.Abs(dA - 96f / 255f) < 1e-4f,
+                                 "Alloy dock CatBg quad abuts Cats at y0 - 1 with no 1px transparent seam");
+                    check.Expect(FindQuad(adx1 - 1f, ady0 - 1f, adx1, ady1 - 1f, out _) == 1,
+                                 "Alloy dock emits continuous right-edge ColBorder divider");
+                }
                 check.Expect(FindQuad(ap.SubCol.X, ap.SubCol.Y, ap.SubCol.X + ap.SubCol.W - 1f, ap.SubCol.Y + ap.SubCol.H - 1f, out float sA) == 1
                              && MathF.Abs(sA - 32f / 255f) < 1e-4f,
                              "submenu column quad carries SubBg.A");

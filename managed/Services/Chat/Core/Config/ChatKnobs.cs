@@ -25,65 +25,68 @@ internal static class ChatKnobs
 
     static ChatKnobs()
     {
-        G = KnobGroup.Declare("chat", "Interface", "Chat", master: "Enable the CX chatbox",
-            masterHelp: "CX's own chat: multiple windows, tabs, portraits, tells routing. Off, the stock chat window runs. Takes effect at the next launch.",
-            masterEffect: Effect.Restart, order: 210,
-            header: "Window animation, background opacity and shape, and tabs are on each window's own gear; the colours "
-                  + "come from the look under UI.");
+        G = KnobGroup.Declare("chat", "Interface", "Chat", master: "Enable CX chatbox",
+            masterHelp: "Replaces the stock chat with multi-window, tabbed chat, portraits, and tell routing. Off uses the stock chat window.",
+            masterEffect: Effect.Restart, order: 210, title: "Chatbox",
+            header: "Per-window size, opacity, tabs, and animations live on each chat window's gear icon.");
         Enabled = G.Master!;
+
+        G.Section("Messages & alerts");
         TellOpen = G.Dropdown("tellopen", "When a tell arrives", new[] { 0, 1, 2 }, 0,
                               new[] { "nothing", "open a tab", "open a window" },
-                              help: "Where a tell from someone new lands: nowhere special, a new tab in the main window, or its own window.").AllowServer();
-        Notify = G.Toggle("notify", "Desktop notification when a player speaks", false,
-                          help: "While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. At most three a second; lines past that raise none.");
-        Voice = G.Dropdown("voicemenu", "Voice command menu", new[] { VoiceOverlay, VoiceFloating }, VoiceOverlay,
-                           new[] { "over the chat window", "in its own window" },
-                           help: "Where the voice command menu shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on.").AllowServer();
-        VoiceGrow = G.Dropdown("voicegrow", "Voice command menu grows", new[] { VoiceDown, VoiceUp }, VoiceDown,
-                               new[] { "down", "up" },
-                               help: "In its own window, which way the menu grows when a longer list opens. Up keeps its bottom edge where you put it.").AllowServer();
+                              help: "Chooses whether a tell from a new player stays in the main chat, opens a new tab, or pops out its own window.").AllowServer();
+        Notify = G.Toggle("notify", "Desktop chat notifications", false,
+                          help: "Shows a desktop notification when another player speaks to you while the game is in the background. Ignores combat and server messages.");
+        HistSave = G.Toggle("histsave", "Save chat history", true,
+                            help: "Keeps your sent lines in Up-arrow history across restarts (saved in cx-chat-history.txt). Turning this off deletes the saved history.");
+        HistSearch = G.Toggle("histsearch", "Prefix-search history", true, Tier.Advanced,
+                              help: "Pressing Up with text already typed only recalls earlier messages starting with that text.").AllowServer();
 
-        G.Section("Typing");
-        Pairs = G.Toggle("pairs", "Close brackets and quotes", true, Tier.Advanced,
-                         help: "Typing ( [ \" or * adds the closing mark after the cursor, and typing it again steps over it. Backspace between an empty pair removes both. With text selected, the mark wraps it: select a few words, press * and they become *a few words*.").AllowServer();
-        Tab = G.Dropdown("tab", "Tab key", new[] { TabOff, TabComplete, TabChannel }, TabChannel,
+        G.Section("Typing & editing");
+        Tab = G.Dropdown("tab", "Tab key action", new[] { TabOff, TabComplete, TabChannel }, TabChannel,
                          new[] { "off", "complete names", "cycle chat channel" },
-                         help: "What Tab does while typing in chat: nothing, finish a name at the cursor (nearest people and creatures first, then everyone online; Shift+Tab steps back), or cycle the active chat channel (Shift+Tab goes backward).").AllowServer();
-        Markup = G.Toggle("markup", "Colour emotes, speech and OOC", false,
-                          help: "While you type, *emotes*, \"speech\" and ((out of character)) text take their own colours, so a missing closing * shows before you send.").AllowServer();
-        Counter = G.Toggle("counter", "Show a character count", false, Tier.Advanced,
-                           help: "A running count of the characters in the line, at the right end of the typing bar. A line holds up to 4000.").AllowServer();
-
-        G.Section("Editing");
-        DelWord = G.Toggle("delword", "Delete whole words with Ctrl", true, Tier.Advanced,
-                           help: "Ctrl+Backspace deletes the word before the cursor, Ctrl+Delete the word after it.").AllowServer();
+                         help: "What Tab does while typing: nothing, autocomplete nearby and online character names, or cycle chat channels. Shift+Tab goes backward.").AllowServer();
+        Mouse = G.Toggle("mouse", "Mouse cursor in chat input", true,
+                         help: "Click to place the typing cursor, drag to select text, double-click a word, or triple-click the whole line.").AllowServer();
+        Drafts = G.Toggle("drafts", "Keep unsent drafts", true,
+                          help: "Pressing Escape closes chat without losing what you typed. Each tab remembers its own draft.").AllowServer();
+        Markup = G.Toggle("markup", "Highlight emotes & speech", false,
+                          help: "Colours *emotes*, \"speech\", and ((OOC)) as you type so unclosed marks stand out before you send.").AllowServer();
+        Pairs = G.Toggle("pairs", "Auto-close brackets & quotes", true, Tier.Advanced,
+                         help: "Automatically inserts a matching closing ), ], \", or * and wraps selected text when you type one.").AllowServer();
+        Counter = G.Toggle("counter", "Show character count", false, Tier.Advanced,
+                           help: "Displays your current message length at the right end of the input bar (max 4000 characters).").AllowServer();
+        DelWord = G.Toggle("delword", "Delete words with Ctrl", true, Tier.Advanced,
+                           help: "Ctrl+Backspace deletes the word before the cursor; Ctrl+Delete deletes the word after it.").AllowServer();
         Undo = G.Toggle("undo", "Undo and redo", true, Tier.Advanced,
-                        help: "Ctrl+Z takes back the last change to the line, Ctrl+Y (or Ctrl+Shift+Z) puts it back.").AllowServer();
-        Mouse = G.Toggle("mouse", "Place the cursor with the mouse", true,
-                         help: "Click in the typing bar to move the cursor, drag to select, double-click to select a word, triple-click for the whole line. Shift+click extends the selection.").AllowServer();
-        Drafts = G.Toggle("drafts", "Keep unsent lines", true,
-                          help: "Escape closes the input without losing what you typed; it is back the next time you open chat. Each tab keeps its own unsent line, so you can answer a tell and come back to a half-written post.").AllowServer();
+                        help: "Ctrl+Z undoes your last typing change; Ctrl+Y or Ctrl+Shift+Z redoes it.").AllowServer();
+
+        G.Section("Markup colors");
+        EmoteCol = G.Swatch("emotecol", "Emote colour", 0xe0b872ff, Tier.Advanced,
+                            help: "Preview colour for *emote* text while typing when Highlight emotes & speech is enabled.").AllowServer();
+        SpeechCol = G.Swatch("speechcol", "Speech colour", 0xf2f2e6ff, Tier.Advanced,
+                             help: "Preview colour for \"quoted speech\" while typing when Highlight emotes & speech is enabled.").AllowServer();
+        OocCol = G.Swatch("ooccol", "OOC colour", 0x8c96a0ff, Tier.Advanced,
+                          help: "Preview colour for ((out-of-character)) text while typing when Highlight emotes & speech is enabled.").AllowServer();
 
         G.Section("Sticky channels");
-        StickyShout = G.Toggle("stickyshout", "Shout", false,
-                               help: "Stay on Shout after sending a message instead of returning to Talk (or the last sticky channel).").AllowServer();
         StickyWhisper = G.Toggle("stickywhisper", "Whisper", false,
-                                 help: "Stay on Whisper after sending a message instead of returning to Talk (or the last sticky channel).").AllowServer();
+                                 help: "Stay in Whisper after sending a message instead of switching back to Talk.").AllowServer();
         StickyParty = G.Toggle("stickyparty", "Party", false,
-                               help: "Stay on Party after sending a message instead of returning to Talk (or the last sticky channel).").AllowServer();
+                               help: "Stay in Party chat after sending a message instead of switching back to Talk.").AllowServer();
+        StickyShout = G.Toggle("stickyshout", "Shout", false,
+                               help: "Stay in Shout after sending a message instead of switching back to Talk.").AllowServer();
         StickyDM = G.Toggle("stickydm", "DM", false,
-                            help: "Stay on DM after sending a message instead of returning to Talk (or the last sticky channel).").AllowServer();
+                            help: "Stay in DM channel after sending a message instead of switching back to Talk.").AllowServer();
 
-        G.Section("History");
-        HistSearch = G.Toggle("histsearch", "Search history by what you typed", true, Tier.Advanced,
-                              help: "With text in the line, Up recalls only earlier lines that start with it. With an empty line, Up walks every line.").AllowServer();
-        HistSave = G.Toggle("histsave", "Remember sent lines between sessions", true,
-                            help: "Lines you sent stay in the Up-arrow history after a restart. They are kept in cx-chat-history.txt beside cx.cfg; turning this off deletes the file.");
-
-        G.Section("Markup colours");
-        EmoteCol = G.Swatch("emotecol", "Emote colour", 0xe0b872ff, Tier.Advanced).AllowServer();
-        SpeechCol = G.Swatch("speechcol", "Speech colour", 0xf2f2e6ff, Tier.Advanced).AllowServer();
-        OocCol = G.Swatch("ooccol", "OOC colour", 0x8c96a0ff, Tier.Advanced).AllowServer();
+        G.Section("Voice menu");
+        Voice = G.Dropdown("voicemenu", "Voice command menu", new[] { VoiceOverlay, VoiceFloating }, VoiceOverlay,
+                           new[] { "over the chat window", "in its own window" },
+                           help: "Shows the voice menu over the main chat window, or as a standalone draggable window.").AllowServer();
+        VoiceGrow = G.Dropdown("voicegrow", "Floating menu direction", new[] { VoiceDown, VoiceUp }, VoiceDown,
+                               new[] { "down", "up" },
+                               help: "Direction the standalone voice menu expands when a longer list opens. Up keeps the bottom edge anchored.").AllowServer();
+        VoiceGrow.ShowIf = () => Voice.V == VoiceFloating;
 
         VoiceX = G.Slider("voicex", "voicex", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
         VoiceY = G.Slider("voicey", "voicey", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
@@ -131,11 +134,11 @@ internal static class SnippetKnobs
 
     static SnippetKnobs()
     {
-        G = KnobGroup.Declare("snippets", "Interface", "Chat", master: "Expand chat shortcuts",
-            masterHelp: "Type a shortcut, then a space (or Enter), and it turns into its text. Ctrl+Z right after takes it back.",
-            parent: "chat.enabled", order: 212, title: "Shortcuts");
+        G = KnobGroup.Declare("snippets", "Interface", "Chat", master: "Enable text shortcuts",
+            masterHelp: "Automatically expands short abbreviations when you press Space or Enter (press Ctrl+Z right after to undo).",
+            parent: "chat.enabled", order: 212, title: "Text shortcuts");
         Enabled = G.Master!.AllowServerDisableOnly();
         List = G.List("list", "Shortcuts", hint: "Add one:  ;bow *bows deeply*",
-                      help: "Each entry is the word to type, a space, then what it becomes. Enter adds the next one; clear an entry or press × to remove it.");
+                      help: "Enter a trigger word, a space, and its replacement text. Press Enter to add another, or click × to remove one.");
     }
 }

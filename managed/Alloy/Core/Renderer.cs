@@ -114,7 +114,7 @@ internal static class Renderer
     /// same -- every Graphics setting silently inert either way. Idle is the main menu, which is neither.</summary>
     internal static string PanelStatus()
         => AlloyGate.Alloy || AlloyGate.Stand == AlloyStand.Idle ? ""
-         : "CX is not drawing the 3D world, so nothing in Graphics applies: "
+         : "Alloy is inactive this session: "
          + (AlloyGate.Failed ? AlloyGate.CapabilityReason : AlloyGate.Reason) + ".";
 
     private static string AutoInt(int v) => v < 0 ? "auto" : v.ToString(CultureInfo.InvariantCulture);
@@ -125,34 +125,36 @@ internal static class Renderer
     static Renderer()
     {
         Quality.Touch();
-        G = KnobGroup.Declare("alloy", "Graphics", "Quality", master: "Enable the Alloy renderer",
-            masterHelp: "Draw the 3D world with CX's own Vulkan renderer: real-time shadows, HDR, grass, post-processing. "
-                      + "Off, or on a machine Vulkan cannot run, the game's own renderer draws the world and nothing under Graphics applies. "
-                      + "Takes effect at the next launch.",
-            masterEffect: Effect.Restart, masterTier: Tier.ChatOnly, order: 302, title: "Display");
+        G = KnobGroup.Declare("alloy", "Graphics", "Renderer & Quality", master: "Enable Alloy renderer",
+            masterHelp: "Use CX's Vulkan renderer for modern lighting, shadows, grass, weather, and post-processing. "
+                      + "Turn off to use the game's original OpenGL renderer instead. Requires a restart.",
+            masterEffect: Effect.Restart, masterTier: Tier.User, order: 600, title: "Alloy renderer", alloyOnly: true);
         Enabled = G.Master!;
         G.Status = Status;
         G.PanelStatus = PanelStatus;
+        CX.Ui.KnobPanel.AlloyRuntime = static () => (
+            AlloyGate.Alloy || (On && AlloyGate.Stand == AlloyStand.Idle),
+            AlloyGate.Stand == AlloyStand.Incapable || AlloyGate.Failed,
+            AlloyGate.Failed ? AlloyGate.CapabilityReason : AlloyGate.Reason);
 
-        Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline" }, "outline",
-                               help: "How a selected or hovered object is marked: an outline with a light fill, or a soft glow around the object.").AllowServer();
-        BorderFade = G.Toggle("borderfade", "Smooth area border recession", true,
-                              help: "Blend tiles outside the playable area smoothly into darkness indoors or horizon haze outdoors. "
-                                  + "Off uses the stock game's flat border darkening.").AllowServer();
-        Lod = G.Slider("lod", "Skip models smaller than", 0f, 8f, 0.5f, 1f, "px", Tier.Advanced,
-                       help: "Distant models whose projected size is under this many pixels are not drawn at all.",
+        TexPreview = G.Toggle("texpreview", "Texture streaming previews", true, Tier.Advanced, Effect.Live,
+                              help: "Show quick blurry previews while area textures finish loading. Off shows blank white until ready.").AllowServer();
+        A2c = G.Dropdown("a2c", "Hair & foliage smoothing", new[] { 0, 2, 4, 8 }, 4, new[] { "off", "2x", "4x", "8x" }, tier: Tier.Advanced,
+                         help: "Softens jagged cutout edges on hair and leaves using multi-sample blending. Off uses sharp hard edges.").AllowServer();
+        A2cMask = G.Toggle("a2cmask", "a2cmask", false, Tier.ChatOnly);
+        Lod = G.Slider("lod", "Hide tiny distant models", 0f, 8f, 0.5f, 1f, "px", Tier.Advanced,
+                       help: "Skip drawing distant objects smaller than this size on screen. Higher improves performance; 0 draws everything.",
                        changed: AlloyRenderer.InvalidateRecords)
                .Ladder(Quality.Detail, 2f, 1.5f, 1f, 0.5f).AllowServer();
-        A2c = G.Dropdown("a2c", "Alpha-to-coverage samples", new[] { 0, 2, 4, 8 }, 4, new[] { "off", "2x", "4x", "8x" }, tier: Tier.Advanced,
-                         help: "Materials that ask for alpha-to-coverage (often hair) get soft, layered edges from this many "
-                             + "samples per pixel. Off draws them with the hard cutout edge every other leaf has.").AllowServer();
-        A2cMask = G.Toggle("a2cmask", "a2cmask", false, Tier.ChatOnly);
-        Ghost = G.Slider("ghost", "See-through creature thickness", 1f, 3f, 0.1f, 1.2f, "×", Tier.Advanced,
-                         help: "A creature an effect such as Invisibility makes see-through draws as this many layers of "
-                             + "itself, so its shape still shows. 1 is the effect's own transparency. A fully invisible "
-                             + "creature stays invisible.").AllowServer();
-        TexPreview =G.Toggle("texpreview", "Low-resolution texture previews", true, Tier.Advanced, Effect.Live,
-                              help: "While an area streams in, every texture first shows a small blurred version of itself, then sharpens when the full one lands. Off: a texture shows white until it has fully loaded.").AllowServer();
+
+        G.Place("Graphics", "Effects & Visuals", 660, "World & objects");
+        Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline" }, "outline",
+                               help: "How hovered and selected objects are marked: a crisp outline with a soft tint, or the classic glow.").AllowServer();
+        BorderFade = G.Toggle("borderfade", "Smooth area border fade", true,
+                              help: "Gently blend edge tiles beyond the playable area into darkness or horizon haze. Off uses flat darkening.").AllowServer();
+        Ghost = G.Slider("ghost", "See-through creature visibility", 1f, 3f, 0.1f, 1.2f, "×", Tier.Advanced,
+                         help: "Controls how solid translucent creatures such as invisible allies appear so their shape stays readable. Higher looks denser; 1 uses default transparency.").AllowServer();
+        G.Place();
 
         G.Section("");
         Gui = G.Toggle("gui", "Draw the interface with Alloy", true, Tier.ChatOnly,

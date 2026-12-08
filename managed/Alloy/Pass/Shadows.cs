@@ -20,52 +20,52 @@ internal static class Shadows
 
     static Shadows()
     {
-        G = KnobGroup.Declare("shadow", "Graphics", "Lighting", master: "Enable Alloy shadows",
+        G = KnobGroup.Declare("shadow", "Graphics", "Shadows & Reflections", master: "Enable Alloy shadows",
             masterHelp: "Real-time sun cascades and point-light shadow cubes, replacing the stock stencil shadows. "
                       + "Off, no surface takes a shadow from CX at all. Takes effect at the next launch.",
-            masterEffect: Effect.Restart, masterTier: Tier.ChatOnly, order: 312, title: "Shadows");
+            masterEffect: Effect.Restart, masterTier: Tier.ChatOnly, order: 630, title: "Shadows", alloyOnly: true);
         Enabled = G.Master!;
 
-        G.Section("Sun");
-        Dist = G.Slider("dist", "Sun shadow distance", 20f, 400f, 10f, 120f, "m", Tier.Advanced,
-                        help: "How far from you the sun casts shadows. Cost does not depend on area size.",
+        Dist = G.Slider("dist", "Sun shadow distance", 20f, 400f, 10f, 120f, "m", Tier.User,
+                        help: "How far around you outdoor sunlight and moonlight cast shadows. Higher reaches farther across large areas.",
                         changed: CasterPass.ShadowInvalidate)
                 .Ladder(Quality.Shadows, 60f, 90f, 120f, 200f).AllowServer();
+        Soft = G.Slider("soft", "Shadow softness", 0f, 16f, 0.25f, 4f, tier: Tier.User,
+                        help: "How softly shadow edges blur as they stretch away from objects. Higher looks softer; 0 draws sharp edges and runs fastest.")
+                .Ladder(Quality.Shadows, 0f, 2f, 4f, 6f).AllowServer();
+
+        G.Section("Sun");
         Size = G.Dropdown("size", "Sun shadow resolution", new[] { 512, 1024, 2048, 4096 }, 2048, tier: Tier.Advanced,
-                          effect: Effect.Restart, help: "Per-cascade map size. Larger is sharper and slower.")
+                          effect: Effect.Restart,
+                          help: "Detail of outdoor sun and moon shadow maps. Higher gives crisper shadows at a higher GPU cost. Requires a restart.")
                 .Ladder(Quality.Shadows, 512, 1024, 2048, 4096);
-        Cascades = G.Dropdown("cascades", "Sun shadow cascades", new[] { 1, 2, 3, 4 }, 4, tier: Tier.ChatOnly,
-                              effect: Effect.Restart,
-                              help: "More cascades = sharper shadows near you at the same distance.")
-                    .Ladder(Quality.Shadows, 2, 3, 4, 4);
         // CX-49: the sun's source size, which is what makes its shadows harden toward the caster. An angle,
         // where a point light's own source is a world-unit radius (light.radius) -- the one shadow term the
         // sun cannot share with the cubes. The texel ceiling and the tap budget it DOES share (soft, taps).
-        SunAngle = G.Slider("sunangle", "Sun angular size", 0f, 5f, 0.05f, 0.53f, "deg", Tier.Advanced,
-                            help: "How wide the sun looks in the sky, which is what sets how fast its shadows soften away "
-                                + "from whatever casts them: 0.53 is the real sun, larger is softer everywhere. 0 turns the "
-                                + "blocker search off and every sun shadow takes the fixed, cheapest edge.")
+        SunAngle = G.Slider("sunangle", "Sun shadow penumbra", 0f, 5f, 0.05f, 0.53f, "deg", Tier.Advanced,
+                            help: "How quickly sun shadows soften with distance from what casts them. Higher softens shadows more; 0 uses a fast fixed edge.")
                    // The sun lights every outdoor fragment, so this is the costliest shadow dial there is:
                    // off below the top two rungs, where the fixed cross is what the card can afford.
                    .Ladder(Quality.Shadows, 0f, 0f, 0.53f, 0.53f).AllowServer();
         G.Section("Point lights");
         Cubes = G.Slider("cubes", "Shadow-casting lights", 0, CasterPass.MaxCubes, 4, 32, tier: Tier.Advanced,
                          effect: Effect.Restart,
-                         help: "How many nearby lights cast shadows at once. Lower on a small card.")
+                         help: "Maximum nearby torches and lamps that cast real-time shadows at once. Lower saves video memory and GPU time. Requires a restart.")
                  .Ladder(Quality.Shadows, 8, 16, 32, 48);
         CubeSize = G.Dropdown("cubesize", "Point-light shadow resolution", new[] { 128, 256, 512, 1024, 2048 }, 512,
                               tier: Tier.Advanced, effect: Effect.Restart,
-                              help: "Per-face size of each light's shadow cube.")
+                              help: "Sharpness of shadows cast by torches and lamps. Higher looks crisper but uses more video memory. Requires a restart.")
                     .Ladder(Quality.Shadows, 128, 256, 512, 1024);
         CubeSize.Note = () => VramLadder.ShadowsLowered ? VramLadder.LoweredNote : null;
         CubeDist = G.Slider("cubedist", "Point-light shadow distance", 0f, 200f, 5f, 30f, "m", Tier.Advanced,
-                            help: "A light farther than this from you casts no shadow, and no fragment farther than this from the camera "
-                                + "reads one; shadows fade out over the last quarter. 0 = every light in the budget, at any distance.")
+                            help: "How far away torches and lamps cast shadows before smoothly fading out. 0 removes the distance limit.")
                     .Ladder(Quality.Shadows, 15f, 20f, 30f, 50f).AllowServer();
-        Soft = G.Slider("soft", "Shadow softness", 0f, 16f, 0.25f, 4f, tier: Tier.Advanced,
-                        help: "Widest blur of point-light and sun shadows, in shadow-map texels; the blur narrows toward the "
-                            + "caster's contact. 0 is hard-edged and cheapest.")
-                .Ladder(Quality.Shadows, 0f, 2f, 4f, 6f).AllowServer();
+
+        G.Section("");
+        Cascades = G.Dropdown("cascades", "Sun shadow cascades", new[] { 1, 2, 3, 4 }, 4, tier: Tier.ChatOnly,
+                              effect: Effect.Restart,
+                              help: "More cascades = sharper shadows near you at the same distance.")
+                    .Ladder(Quality.Shadows, 2, 3, 4, 4);
         Floor = G.Slider("floor", "Shadow floor", 0f, 1f, 0.05f, 0.35f, tier: Tier.ChatOnly,
                          help: "How much of a point light still reaches its own shadow, tinted by the light. 0 = black cutouts.").AllowServer();
         DynSize = G.Dropdown("dynsize", "Moving-caster resolution", new[] { 64, 128, 256, 512 }, 256, tier: Tier.ChatOnly, effect: Effect.Restart);

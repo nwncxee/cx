@@ -24,24 +24,22 @@ internal static class Quality
 
     static Quality()
     {
-        G = KnobGroup.Declare("quality", "Graphics", "Quality", order: 300, title: "Preset",
-            header: "Pick a preset, then adjust any area. A changed setting shows a blue dot — click the dot to "
-                  + "reset it to the preset, or pick a preset again.");
+        G = KnobGroup.Declare("quality", "Graphics", "Renderer & Quality", order: 602, title: "Quality presets",
+            header: "Choose an overall preset, then fine-tune individual areas below. Click any blue dot to reset a setting.",
+            alloyOnly: true);
         G.PanelStatus = Status;
-        Preset = G.Dropdown("preset", "Graphics quality", PresetLevels, "high", PresetNames,
-            help: "Sets every area below at once. Classic is closest to the stock game's look at Low's cost; Low is for "
-                + "integrated graphics; Ultra raises shadow and reflection detail past the defaults. Some changes take "
-                + "effect at the next launch.");
+        Preset = G.Dropdown("preset", "Graphics preset", PresetLevels, "high", PresetNames,
+            help: "Sets all quality areas at once. Classic matches the original game's look; Low favors older GPUs; "
+                + "Ultra maximizes shadows and reflections. Some changes need a restart.");
         G.Section("Areas");
-        Shadows = Area("shadows", "Shadows", "Shadow resolution, distance, softness and how many lights cast them.");
-        Lighting = Area("lighting", "Lighting", "How many lights reach each pixel and how far their light carries.");
-        Reflections = Area("reflections", "Reflections", "Reflections of the scene on glossy and wet surfaces.");
-        Ao = Area("ao", "Ambient occlusion", "Contact darkening in corners and under objects (the game's own "
-                                            + "Ambient Occlusion option still turns it on or off).");
-        Detail = Area("detail", "Model detail", "How far models keep full detail, and how small a model may get before it is skipped.");
-        Grass = Area("grass", "Grass", "How dense grass is and how far it draws.");
-        Weather = Area("weather", "Weather", "Rain and snow density, splashes, and the wet and snowed ground.");
-        Effects = Area("effects", "Effects", "Particles, light halos and other glows.");
+        Shadows = Area("shadows", "Shadows", "Shadow sharpness, draw distance, softness, and how many lights cast shadows.");
+        Lighting = Area("lighting", "Lighting", "How far lights reach and how many nearby lights illuminate each surface.");
+        Reflections = Area("reflections", "Reflections", "Quality of environment and screen-space reflections on wet and glossy surfaces.");
+        Ao = Area("ao", "Ambient occlusion", "Soft shadowing in corners and crevices. Controlled by the game's Ambient Occlusion option.");
+        Detail = Area("detail", "Model detail", "Distance at which models simplify or stop drawing to save performance.");
+        Grass = Area("grass", "Grass", "Grass blade density, shading distance, and shadow detail.");
+        Weather = Area("weather", "Weather", "Rain and snow density, splashes, puddles, and wet ground detail.");
+        Effects = Area("effects", "Effects", "Particles, light halos, volumetric fog, and airborne dust detail.");
     }
 
     private static Knob<string> Area(string key, string label, string help)

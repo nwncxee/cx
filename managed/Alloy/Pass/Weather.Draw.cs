@@ -46,16 +46,26 @@ internal static unsafe partial class Weather
     private static Vector3 _fall;
 
 
-    private static void DeclareKnobs()
+    private static void DeclareDrawUserKnobs()
     {
-        G.Section("Precipitation");
-        DensityScale = G.Slider("density", "Density", 0f, DensityMax, 0.1f, 1f,
-                                help: "How much rain or snow falls, on top of the weather the area asks for.")
+        G.Section("Precipitation & ground");
+        DensityScale = G.Slider("density", "Rain & snow density", 0f, DensityMax, 0.1f, 1f,
+                                help: "Multiplies how heavily rain or snow falls compared to the area's weather setting. Higher creates heavier downpours.")
                         .Ladder(Quality.Weather, 0.5f, 0.8f, 1f, 1.5f).AllowServer();
+    }
+
+    private static void DeclareBlurKnob()
+    {
+        G.Section("Rain & snow");
+        Blur = G.Slider("blur", "Rain streak length", 0f, 2f, 0.05f, 1.5f, tier: Tier.Advanced,
+                        help: "How much falling raindrops stretch into motion streaks. Higher looks more cinematic; 0 draws round drops.").AllowServer();
+    }
+
+    private static void DeclareDripAndDrawChatKnobs()
+    {
+        G.Section("Rain & snow");
         Drips = G.Slider("drips", "Roof drips", 0f, 1f, 0.05f, 0.25f, tier: Tier.Advanced,
-                         help: "Drops fall from roof edges and overhangs while the roofs are wet, and keep falling for the dry-out time after the rain stops. 0 = off.").AllowServer();
-        Blur = G.Slider("blur", "Rain motion blur", 0f, 2f, 0.05f, 1.5f, tier: Tier.Advanced,
-                        help: "How far each rain drop smears along its fall, the way a camera's shutter would draw it. 0 = round drops.").AllowServer();
+                         help: "Water dripping from roof edges and eaves during rain and while roofs dry out. 0 turns drips off.").AllowServer();
         G.Section("");
         FlakeSize = G.Slider("flake", "Snowflake size", 0.01f, 0.2f, 0.01f, 0.05f, "m", Tier.ChatOnly, help: "Diameter of one flake.").AllowServer();
         Brightness = G.Slider("bright", "Brightness", 0f, 3f, 0.1f, 0.6f, tier: Tier.ChatOnly, help: "Drops and flakes take the light where they fall (sun, shadow, lamps); this scales it.").AllowServer();

@@ -22,19 +22,24 @@ internal static class DialogKnobs
 
     static DialogKnobs()
     {
-        G = KnobGroup.Declare("dialog", "Interface", "Game windows", master: "Enable the CX dialog window",
-            masterHelp: "Conversations in CX's own window: resizable, scrollable, portrait, animated. Off -- or while the HUD is hidden, as in a cutscene -- the stock dialog panel runs.",
-            order: 240, title: "Dialog");
+        G = KnobGroup.Declare("dialog", "Interface", "Dialog", master: "Enable CX dialog window",
+            masterHelp: "Replaces the stock conversation box with a resizable, scrollable CX window. Falls back to stock while the HUD is hidden (such as in cutscenes).",
+            order: 240, title: "Dialog window");
         Enabled = G.Master!.AllowServer();
-        Lock = G.Toggle("lock", "Lock position and size", false, help: "The window can't be dragged or resized.").AllowServer();
-        MaxHeight = G.Slider("maxheight", "Height before scrolling", MaxHMin, MaxHMax, 10, 320, "px",
-                             help: "The window grows with the text up to this height, then scrolls. The resize grip sets it too.").AllowServer();
-        Justify = G.Toggle("justify", "Justify text", false, help: "Stretch lines to the window width. Off is ragged right.",
+        Lock = G.Toggle("lock", "Lock position & size", false,
+                        help: "Prevents moving or resizing the dialog window by accident.").AllowServer();
+        MaxHeight = G.Slider("maxheight", "Max height before scrolling", MaxHMin, MaxHMax, 10, 320, "px",
+                             help: "The window grows to fit dialog text up to this height, then adds a scrollbar.").AllowServer();
+        Justify = G.Toggle("justify", "Justify dialog text", false,
+                           help: "Aligns text evenly to both left and right edges instead of ragged right.",
                            changed: DialogService.Relayout).AllowServer();
+        Anim = G.Toggle("anim", "Fade animations", true,
+                        help: "Smoothly fades text in and out between dialog lines. Off switches lines immediately.").AllowServer();
         AboveNui = G.Toggle("abovenui", CX.Ui.Window.AboveNuiLabel, false, help: CX.Ui.Window.AboveNuiHelp).AllowServer();
-        Anim = G.Toggle("anim", "Animations", true, help: "Text fades in and out between nodes. Off, it snaps.").AllowServer();
-        FadeIn = G.Slider("fadein", "Fade in", 0, 500, 10, 180, "ms", Tier.Advanced).AllowServer();
-        FadeOut = G.Slider("fadeout", "Fade out", 0, 500, 10, 140, "ms", Tier.Advanced).AllowServer();
+        FadeIn = G.Slider("fadein", "Text fade-in time", 0, 500, 10, 180, "ms", Tier.Advanced,
+                          help: "How long new dialog text takes to fade in when a line appears (0 is instant).").AllowServer();
+        FadeOut = G.Slider("fadeout", "Text fade-out time", 0, 500, 10, 140, "ms", Tier.Advanced,
+                           help: "How long previous dialog text takes to fade out before the next line appears (0 is instant).").AllowServer();
         G.Section("Text");
         Text = new TextStyle(G, "the dialog window", changed: DialogService.Relayout, tier: Tier.Advanced);
         X = G.Slider("x", "x", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);

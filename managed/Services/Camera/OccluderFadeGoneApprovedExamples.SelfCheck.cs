@@ -47,7 +47,7 @@ internal static class OccluderFadeGoneApprovedExamples
         bool walls = false, free = false, enter = false;
         foreach (KnobGroup g in KnobGroup.All)
         {
-            if (g.Submenu != "Camera") continue;
+            if (g.Category != "Camera") continue;
             walls |= g.Name == "walls" || g.Title == "Walls";
             if (g.Name == "free" && g.Title == "Free camera")
             {

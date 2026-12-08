@@ -50,19 +50,24 @@ internal static unsafe partial class Weather
     /// <summary>The snow cover a footfall answers to (0 while the weather is off).</summary>
     internal static float SnowShown => !_off && Enabled.V ? _snow * SnowStrength.V : 0f;
 
-    private static void DeclareSurfaceKnobs()
+    private static void DeclareSurfaceUserKnobs()
     {
-        G.Section("Surfaces");
+        G.Section("Precipitation & ground");
         WetStrength = G.Slider("wet", "Wet surfaces", 0f, 1f, 0.05f, 1f,
-                               help: "Exposed ground and roofs darken and turn glossy in rain, reflecting the sky, and puddles pool in low ground. 0 = off.").AllowServer();
+                               help: "Darkens exposed ground and roofs into glossy, reflective rain-soaked surfaces with puddles. 0 disables wet surfaces.").AllowServer();
         SnowStrength = G.Slider("snow", "Snow cover", 0f, 1f, 0.05f, 1f,
-                                help: "Exposed up-facing surfaces whiten in snow, with drifts banked against walls. 0 = off.").AllowServer();
-        AccumSec = G.Slider("accum", "Soak / settle time", 5f, 600f, 5f, 60f, "s", Tier.Advanced,
-                            help: "Seconds of full-density weather to fully wet or snow the ground.").AllowServer();
-        DrySec = G.Slider("dry", "Dry-out time", 10f, 1800f, 10f, 180f, "s", Tier.Advanced,
-                          help: "Seconds for wet ground to dry after the rain stops.").AllowServer();
-        MeltSec = G.Slider("melt", "Melt time", 30f, 7200f, 30f, 900f, "s", Tier.Advanced,
-                           help: "Seconds for snow cover to melt after the snowfall ends.").AllowServer();
+                                help: "Coats exposed ground, roofs, and ledges with accumulating snow and drifts during snowfall. 0 disables snow buildup.").AllowServer();
+    }
+
+    private static void DeclareSurfaceAdvKnobs()
+    {
+        G.Section("Ground & puddles");
+        AccumSec = G.Slider("accum", "Soak & snow buildup time", 5f, 600f, 5f, 60f, "s", Tier.Advanced,
+                            help: "Seconds of heavy rain or snow needed for surfaces to become fully soaked or snow-covered.").AllowServer();
+        DrySec = G.Slider("dry", "Ground dry-out time", 10f, 1800f, 10f, 180f, "s", Tier.Advanced,
+                          help: "Seconds it takes for wet ground and puddles to dry after rain stops.").AllowServer();
+        MeltSec = G.Slider("melt", "Snow melt time", 30f, 7200f, 30f, 900f, "s", Tier.Advanced,
+                           help: "Seconds it takes for settled snow cover to melt away after snowfall ends.").AllowServer();
         G.Section("");
         Arrive = G.Toggle("arrive", "Arrive into settled weather", true, Tier.ChatOnly,
                           help: "Weather already running when you enter an area is fully soaked or snowed on arrival, instead of accumulating in front of you.").AllowServer();

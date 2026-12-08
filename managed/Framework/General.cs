@@ -30,11 +30,11 @@ public static partial class General
 
     static General()
     {
-        G = KnobGroup.Declare("general", "General", "General", order: 100,
-            header: "No master switch: every feature has its own, and \"no CX\" is an uninstall.");
+        G = KnobGroup.Declare("general", "General", "General", order: 100, title: "General",
+            header: "Core CX behavior. Every major feature can be toggled independently in its own section.");
         Commands = G.Toggle("commands", "Enable chat commands", false,
-            help: "Lets /grass, /shadow and the other CX commands work in chat. Off, they go to the server like any "
-                + "other text — some servers use the same names. /settings always works.");
+            help: "Lets you use /grass, /shadow, and other CX commands in chat. Off sends them to the server instead, "
+                + "in case your server uses the same names. /settings always works.");
         HookDebug = G.Toggle("hookdebug", "hookdebug", false, Tier.ChatOnly, Effect.Restart);
         FrameTimes = G.Toggle("frametimes", "frametimes", false, Tier.ChatOnly,
             help: "Debug: every few seconds, log p50, p95, p99 and max of the frame time and of the CPU model views took, and the GPU time of the GUI replay.");
@@ -47,16 +47,16 @@ public static partial class General
             help: "Debug: log the step guard's refusals and the player's position once a second.");
         CommandRegistry.Global.Gate = () => Commands.V;
 
-        About = KnobGroup.Declare("about", "General", "About", order: 110,
-            header: "What this build is and where to report a problem.");
+        About = KnobGroup.Declare("about", "General", "About", order: 110, title: "About",
+            header: "Version details, update notifications, and bug-reporting tools.");
         About.Status = Product.About;
         About.PanelStatus = Product.About;
         About.Link("releases", "Releases", Product.Url);
         About.Button("copy", "Copy my settings for a bug report", CopySurface,
-            help: "Copies every CX setting, and what CX found when it started, to the clipboard -- paste it into a bug report.");
+            help: "Copies your current CX settings and startup info to the clipboard so you can paste them into a bug report.");
         About.Button("savelog", "Save my log for a bug report", LogReport.Press,
-            help: "Saves cx-report.log next to cx.log and copies its path. Attach cx-report.log to your report, not cx.log: "
-                + "CX keeps writing cx.log while the game runs, and Discord or the browser refuses a file that changes while it uploads.");
+            help: "Saves a frozen cx-report.log snapshot next to cx.log and copies its path. Attach cx-report.log instead of "
+                + "cx.log so uploads don't fail while the game is running.");
 
         CommandRegistry.Global.Register("/settings", "open the CX settings panel", OpenSettings, exempt: true);
     }

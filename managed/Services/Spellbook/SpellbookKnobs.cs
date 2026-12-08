@@ -24,54 +24,55 @@ internal static class SpellbookKnobs
     static SpellbookKnobs()
     {
         G = KnobGroup.Declare("spellbook", "Interface", "Spellbook",
-            master: "Enable the Spellbook & casting tools",
-            masterHelp: "Replaces the stock spellbook with a sharp, globally searchable spellbook with memorization loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial.",
-            masterDefault: false, masterChanged: SpellbookService.MasterChanged, order: 244, title: "Spellbook");
+            master: "Enable CX spellbook & casting",
+            masterHelp: "Replaces the stock spellbook with a searchable spellbook and memorization loadouts, plus optional Quickcast widget and Spell Radial.",
+            masterDefault: false, masterChanged: SpellbookService.MasterChanged, order: 244, title: "Spellbook & casting");
         Enabled = G.Master!.AllowServer();
 
-        Size = G.Slider("size", "Size", 0.75f, 3f, 0.05f, 1f, "x",
-            help: "Scale over the UI font scale for the spellbook, quickcast, and spell radial.",
+        G.Section("General");
+        Size = G.Slider("size", "Window scale", 0.75f, 3f, 0.05f, 1f, "x",
+            help: "Scales the spellbook, Quickcast widget, and Spell Radial relative to your UI size.",
             changed: SpellbookService.Relayout).AllowServer();
-        AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp).AllowServer();
         Sounds = G.Toggle("sounds", "UI sound effects", true,
-            help: "Play crisp GUI audio cues on hover sweep, page switch, assignment, and cast.").AllowServer();
+            help: "Plays audio feedback when hovering wedges, switching pages, assigning slots, and casting.").AllowServer();
         Anim = G.Toggle("anim", "Smooth animations", true,
-            help: "Fast tactile command-center animations for radial bloom, hover spring, and cast pulse.").AllowServer();
+            help: "Animates radial opening, hover highlights, and cast pulses.").AllowServer();
+        AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp).AllowServer();
 
         G.Section("Quickcast widget");
         QuickcastEnabled = G.Toggle("quickcast", "Enable Quickcast widget", true,
-            help: "Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses. Right-click spells to examine, add to radial, or hide.",
+            help: "Shows a floating bar of ready spells grouped by level with remaining uses. Right-click spells to examine, assign, or hide.",
             changed: SpellbookService.Relayout).AllowServer();
-        QuickcastKey = G.KeyBind("qckey", "Toggle Quickcast",
-            help: "Key or modifier+mouse chord to show or hide the Quickcast widget (e.g. Shift+Q, Mouse4).",
+        QuickcastKey = G.KeyBind("qckey", "Toggle Quickcast key",
+            help: "Key or modifier+mouse chord to show or hide the Quickcast widget (for example, Shift+Q or Mouse4).",
             changed: SpellbookService.Relayout, chords: true).AllowServer();
-        QuickcastContext = G.Dropdown("qccontext", "Contextual target filter",
+        QuickcastContext = G.Dropdown("qccontext", "Target filter",
             new[] { ContextOff, ContextDim, ContextHide }, ContextOff,
             new[] { "Off", "Dim incompatible", "Hide incompatible" },
-            help: "Optional: dim or hide spells incompatible with your hovered or locked target.").AllowServer();
+            help: "Dims or hides spells that cannot be cast on your hovered or selected target.").AllowServer();
         QuickcastReadyOnly = G.Toggle("qcreadyonly", "Ready spells only", true,
-            help: "Hide spells with 0 casts remaining in the Quickcast widget.").AllowServer();
+            help: "Hides spells with zero casts remaining from the Quickcast widget.").AllowServer();
         QuickcastCompact = G.Toggle("qccompact", "Compact icon grid", true,
-            help: "Show spells as a dense icon grid instead of labelled rows.",
+            help: "Displays spells as a compact grid of icons instead of labelled rows.",
             changed: SpellbookService.Relayout).AllowServer();
-        QuickcastLocked = G.Toggle("qclock", "Lock Quickcast window", false,
-            help: "Prevents accidentally dragging or closing the Quickcast widget.").AllowServer();
+        QuickcastLocked = G.Toggle("qclock", "Lock Quickcast position", false,
+            help: "Prevents accidentally moving or closing the Quickcast widget.").AllowServer();
         QuickcastOpacity = G.Slider("qcopacity", "Background opacity", 0f, 1f, 0.05f, 0.90f, "",
-            help: "Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque).").AllowServer();
+            help: "Transparency of the Quickcast background (0 is fully transparent, 1 is solid).").AllowServer();
 
         G.Section("Spell radial");
         RadialEnabled = G.Toggle("radial", "Enable Spell Radial", true,
-            help: "Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting.",
+            help: "Adds a customizable multi-page casting wheel supporting mouse-flick selection and 1-8 hotkeys.",
             changed: SpellbookService.Relayout).AllowServer();
-        RadialKey = G.KeyBind("radkey", "Open Spell Radial",
-            help: "Key or modifier+mouse chord to open the Spell Radial at the cursor (e.g. Shift+Mouse1, Shift+Mouse3, Mouse4, R).",
+        RadialKey = G.KeyBind("radkey", "Open Spell Radial key",
+            help: "Key or modifier+mouse chord to open the Spell Radial at your cursor (for example, Shift+Mouse1 or R).",
             changed: SpellbookService.Relayout, chords: true).AllowServer();
-        RadialContext = G.Dropdown("radcontext", "Radial target awareness",
+        RadialContext = G.Dropdown("radcontext", "Target awareness",
             new[] { ContextOff, ContextDim, ContextHighlight }, ContextDim,
             new[] { "Off", "Dim incompatible", "Highlight recommended" },
-            help: "Dim incompatible wedges or highlight recommended ones based on your hovered/locked target.").AllowServer();
-        RadialRadius = G.Slider("radradius", "Radial radius", 90f, 220f, 5f, 135f, "px",
-            help: "Outer radius of the Spell Radial ring in design pixels.",
+            help: "Dims incompatible spells or highlights recommended ones based on your current target.").AllowServer();
+        RadialRadius = G.Slider("radradius", "Wheel radius", 90f, 220f, 5f, 135f, "px",
+            help: "Outer size of the Spell Radial wheel, in pixels.",
             changed: SpellbookService.Relayout).AllowServer();
 
         G.Section("Text");

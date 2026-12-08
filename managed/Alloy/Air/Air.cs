@@ -23,16 +23,16 @@ internal static class Air
 
     static Air()
     {
-        G = KnobGroup.Declare("air", "Graphics", "World", master: "Air", masterDefault: false,
-            masterHelp: "What hangs in an area's air and how it moves: dust in crypts, mist by night water, motes in lamplight, "
-                      + "pollen and leaves outdoors. It drifts on the wind, gusts when the wind changes and parts around walkers and blasts.",
-            order: 348, title: "Air");
+        G = KnobGroup.Declare("air", "Graphics", "Environment", master: "Air & dust effects", masterDefault: false,
+            masterHelp: "Adds floating dust in crypts, night mist near water, warm lamplight motes, and outdoor pollen or leaves that drift and react to movement.",
+            order: 646, title: "Air & dust", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
-        Quality = G.Dropdown("quality", "Air detail", Levels, "medium", new[] { "Low", "Medium", "High" },
-                             tier: Tier.Advanced, help: "How much of the air moves. At Low it drifts slowly, and gusts, blasts and walkers no longer stir it.")
+        Quality = G.Dropdown("quality", "Air motion detail", Levels, "medium", new[] { "Low", "Medium", "High" },
+                             tier: Tier.Advanced,
+                             help: "How lively airborne particles are. Low drifts gently without reacting to gusts, spells, or footsteps.")
                   .Ladder(CX.Alloy.Quality.Effects, "low", "low", "medium", "high").AllowServer();
-        Dust = G.Slider("dust", "Dust", 0f, 2f, 0.05f, 1f, tier: Tier.Advanced,
-                        help: "How much dust lies on the floor where an area lays it. 0 lays none.").AllowServer();
+        Dust = G.Slider("dust", "Floor dust", 0f, 2f, 0.05f, 1f, tier: Tier.Advanced,
+                        help: "Amount of settling floor dust in dusty indoor spaces such as crypts. 0 disables floor dust.").AllowServer();
         Place = G.Dropdown("place", "Place", Places, "auto",
                            new[] { "From the area", "None", "Crypt", "City", "Forest", "Meadow", "Desert", "Frost", "Ash", "Swamp", "Coastal" },
                            tier: Tier.ChatOnly, help: "Which place's air the area takes; From the area reads its tileset and tiles.").AllowServer();

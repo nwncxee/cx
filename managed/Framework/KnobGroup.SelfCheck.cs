@@ -7,7 +7,8 @@ namespace CX.Framework;
 public sealed partial class KnobGroup
 {
     /// <summary>User rows one submenu may hold, every group in it counted: past this it is a wall of dials. A
-    /// <see cref="Knob.ShowIf"/> row is its switch's detail, shown only while that asks for it, and is not counted.</summary>
+    /// <see cref="Knob.ShowIf"/> row or a collapsed <see cref="Knob.Accordion"/> member is hidden until asked for,
+    /// and is not counted.</summary>
     internal const int MaxUserRows = 17;
     /// <summary>Words that mark a row as a developer's (an engine-path comparison, a debug aid): such a knob is ChatOnly.</summary>
     internal static readonly string[] DevWords = { "A/B", "debug", "diagnostic", "bisect" };
@@ -108,6 +109,26 @@ public sealed partial class KnobGroup
         check.Expect(once.SessionOnly && !once.Persisted && !once.V && !once.Enforce("1") && once.Parse("1") && once.V,
                      "a session knob is never persisted nor held by a server, and chat still sets it");
 
+        // Panel placement overrides and Alloy dependency markers.
+        var pg = new KnobGroup("cx-selfcheck-place", "Test", "SubA", null, null, true, Effect.Live, null, null, "", register: false, order: 10, alloyOnly: true);
+        var pa = pg.Toggle("a", "A", true, help: "A help.");
+        pg.Place("Other", "SubB", 20, "Split");
+        var pb = pg.Toggle("b", "B", true, help: "B help.");
+        pg.Place();
+        var pc = pg.Toggle("c", "C", true, help: "C help.").PartialAlloy();
+        pg.Accordion("Custom", compact: true);
+        var pd = pg.Toggle("d", "D", true, help: "D help.");
+        pg.Accordion(null);
+        var pe = pg.Toggle("e", "E", true, help: "E help.");
+        check.Expect(pa.AlloyDep == AlloyRequirement.Required && pa.EffectiveCategory == "Test" && pa.EffectiveSubmenu == "SubA" && pa.EffectiveOrder == 10,
+                     "alloyOnly tags knobs and defaults to group placement");
+        check.Expect(pb.EffectiveCategory == "Other" && pb.EffectiveSubmenu == "SubB" && pb.EffectiveOrder == 20 && pb.EffectiveTitle == "Split",
+                     "Place() routes subsequent knobs to another panel category/submenu");
+        check.Expect(pc.EffectiveCategory == "Test" && pc.EffectiveSubmenu == "SubA" && pc.AlloyDep == AlloyRequirement.Partial,
+                     "Place() with no args restores group placement and PartialAlloy marks partial Alloy dependence");
+        check.Expect(pd.Accordion == "Custom" && pd.AccordionCompact && pe.Accordion == null && !pe.AccordionCompact,
+                     "Accordion() groups subsequent knobs until cleared with Accordion(null)");
+
         // Ladders: a preset driver moves every member to its rung; a deviation survives until the next pick.
         var lq = new KnobGroup("cx-selfcheck-ladder", "Test", "Ladder", null, null, true, Effect.Live, null, null, "", register: false);
         string[] tiers = { "low", "high" };
@@ -144,8 +165,8 @@ public sealed partial class KnobGroup
             foreach (Knob k in lg._knobs)
             {
                 if (k.Tier != Tier.User && k.Tier != Tier.Advanced) continue;
-                if (k.Tier == Tier.User && k.Kind != KnobKind.Link && k.ShowIf == null)
-                    userRows[lg.Category + " » " + lg.Submenu] = userRows.GetValueOrDefault(lg.Category + " » " + lg.Submenu) + 1;
+                if (k.Tier == Tier.User && k.Kind != KnobKind.Link && k.ShowIf == null && k.Accordion == null)
+                    userRows[k.EffectiveCategory + " » " + k.EffectiveSubmenu] = userRows.GetValueOrDefault(k.EffectiveCategory + " » " + k.EffectiveSubmenu) + 1;
                 foreach (string word in DevWords)
                     check.Expect(k.Label.IndexOf(word, StringComparison.OrdinalIgnoreCase) < 0 && k.Help.IndexOf(word, StringComparison.OrdinalIgnoreCase) < 0,
                                  $"{k.Key} is a panel row that reads as developer text ('{word}'): make it ChatOnly");

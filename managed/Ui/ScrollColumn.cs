@@ -1,3 +1,4 @@
+using System;
 using CX.Framework;
 
 namespace CX.Ui;
@@ -35,13 +36,32 @@ public sealed class ScrollColumn
     public float ContentH;
     /// <summary>Pixels scrolled from the content top, always within 0..<see cref="MaxOffset"/>.</summary>
     public float Offset;
+    /// <summary>When true, wheel notches glide smoothly toward <see cref="Offset"/> via <see cref="TickSmooth"/>.</summary>
+    public bool Smooth;
 
+    private float _residual;
     private bool _drag;
     private float _gy, _goff;   // thumb-grab anchor: pointer y + Offset at the grab
 
     public float MaxOffset => ContentH > H ? ContentH - H : 0f;
     public bool Overflows => H > 0f && ContentH > H;
     public bool Dragging => _drag;
+    /// <summary>Visual scroll offset used for drawing and hit-testing: equals <see cref="Offset"/> when settled or
+    /// when <see cref="Smooth"/> is off.</summary>
+    public float DisplayOffset => Smooth && _residual != 0f ? ClampVal(Offset + _residual) : Offset;
+
+    private float ClampVal(float v) { float max = MaxOffset; return v < 0f ? 0f : v > max ? max : v; }
+
+    /// <summary>Advance smooth wheel glide by <paramref name="dt"/> seconds. Zero-alloc.</summary>
+    public void TickSmooth(float dt)
+    {
+        if (!Smooth || _residual == 0f || dt <= 0f) return;
+        _residual *= MathF.Exp(-18f * dt);
+        if (MathF.Abs(_residual) < 0.5f) _residual = 0f;
+    }
+
+    /// <summary>Drop any remaining smooth-scroll residual so visual position matches <see cref="Offset"/> immediately.</summary>
+    public void SnapSmooth() => _residual = 0f;
 
     public void SetRect(float x, float y, float w, float h) { X = x; Y = y; W = w; H = h; Clamp(); }
 
@@ -52,9 +72,9 @@ public sealed class ScrollColumn
         => Overflows && mx >= X + W - Width && mx < X + W && my >= Y && my < Y + H;
 
     /// <summary>Content y under a pointer y (the owner hit-tests its rows against this).</summary>
-    public float ToContent(float screenY) => screenY - Y + Offset;
+    public float ToContent(float screenY) => screenY - Y + DisplayOffset;
     /// <summary>Screen y of a content y (the owner draws its rows at this).</summary>
-    public float ToScreen(float contentY) => contentY - Offset + Y;
+    public float ToScreen(float contentY) => contentY - DisplayOffset + Y;
 
     /// <summary>Thumb rect, or false when nothing scrolls. Proportional to the visible fraction, floored at
     /// <see cref="MinThumb"/>; top of the track at Offset 0, bottom at <see cref="MaxOffset"/>. A
@@ -67,7 +87,7 @@ public sealed class ScrollColumn
         if (Native)
         {
             float bw = Width;
-            if (!NativeChrome.ThumbRect(X + W - bw, Y, X + W, Y + H, Offset, H, ContentH, out _, out float ny0, out _, out float ny1))
+            if (!NativeChrome.ThumbRect(X + W - bw, Y, X + W, Y + H, DisplayOffset, H, ContentH, out _, out float ny0, out _, out float ny1))
                 return false;
             top = ny0; height = ny1 - ny0;
             return true;
@@ -77,7 +97,7 @@ public sealed class ScrollColumn
         if (height < minThumb) height = minThumb;
         if (height > H) height = H;
         float max = MaxOffset;
-        top = Y + (max > 0f ? Offset / max : 0f) * (H - height);
+        top = Y + (max > 0f ? DisplayOffset / max : 0f) * (H - height);
         return true;
     }
 
@@ -97,7 +117,7 @@ public sealed class ScrollColumn
     public bool MouseDown(float mx, float my)
     {
         if (!OverBar(mx, my)) return false;
-        if (OverThumb(mx, my)) { _drag = true; _gy = my; _goff = Offset; return true; }
+        if (OverThumb(mx, my)) { _residual = 0f; _drag = true; _gy = my; _goff = Offset; return true; }
         int arrow = Native ? NativeChrome.Arrow(Y, Y + H, Width, my) : 0;
         if (arrow != 0) { ScrollBy(arrow * H * NativeChrome.ArrowStep); return true; }
         ThumbRect(out float top, out float _);
@@ -131,15 +151,27 @@ public sealed class ScrollColumn
     }
 
     /// <summary>Wheel notch in SDL sign (positive = away from the user = toward the top).</summary>
-    public bool MouseWheel(int dy, float step) => ScrollBy(-dy * step);
+    public bool MouseWheel(int dy, float step)
+    {
+        float before = Offset;
+        if (!ScrollBy(-dy * step)) return false;
+        if (Smooth)
+        {
+            float moved = Offset - before;
+            float cap = step * 4f;
+            _residual = Math.Clamp(_residual - moved, -cap, cap);
+        }
+        return true;
+    }
 
     public void Clamp()
     {
         float max = MaxOffset;
         Offset = Offset < 0f ? 0f : Offset > max ? max : Offset;
+        if (!Overflows) _residual = 0f;
     }
 
-    public void Reset() { Offset = 0f; _drag = false; }
+    public void Reset() { Offset = 0f; _residual = 0f; _drag = false; }
 
     /// <summary>Draw the track + thumb in the gutter at the right edge (nothing when the content fits). Pure and
     /// zero-alloc, like every input here: pixels in, offset out.</summary>
@@ -154,7 +186,7 @@ public sealed class ScrollColumn
         float x0 = X + W - Width;
         if (Native && skin != null)
         {
-            NativeChrome.Scrollbar(skin, x0, Y, X + W, Y + H, Offset, H, ContentH, hot || _drag);
+            NativeChrome.Scrollbar(skin, x0, Y, X + W, Y + H, DisplayOffset, H, ContentH, hot || _drag);
             return;
         }
         if (!ThumbRect(out float top, out float h)) return;

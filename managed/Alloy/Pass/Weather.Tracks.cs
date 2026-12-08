@@ -82,9 +82,9 @@ internal static unsafe partial class Weather
     {
         G.Section("Footsteps");
         Tracks = G.Toggle("tracks", "Footprints in snow", true, Tier.Advanced,
-                          help: "Every step a creature takes presses a print into lying snow, which the snow slowly fills back in.").AllowServer();
+                          help: "Presses footprints into snow where creatures walk, which gradually fill back in over time.").AllowServer();
         FootSplash = G.Slider("footsplash", "Footstep splashes", 0f, 1f, 0.05f, 0.8f, tier: Tier.Advanced,
-                              help: "Water kicks up where a creature steps on rain-wet ground: a flick on damp stone, a sheet out of a puddle. Lasts until the ground dries. 0 = off.").AllowServer();
+                              help: "Kicks up water splashes when creatures step through rain-wet ground or puddles. 0 turns splashes off.").AllowServer();
         G.Section("");
         TrackFill = G.Slider("trackfill", "Footprint refill time", 10f, 1800f, 10f, 240f, "s", Tier.ChatOnly,
                              help: "Seconds a footprint takes to fill back in.").AllowServer();

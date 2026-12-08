@@ -32,52 +32,62 @@ internal static class QuickbarKnobs
 
     static QuickbarKnobs()
     {
-        G = KnobGroup.Declare("quickbar", "Interface", "Quickbar", master: "Quickbar and compass changes",
-            masterHelp: "Off, the game's own quickbar and compass are left exactly as they are and the CX quickbar is off.",
+        G = KnobGroup.Declare("quickbar", "Interface", "Quickbar", master: "Enable quickbar & compass tweaks",
+            masterHelp: "Enables the custom CX quickbar and layout tweaks for the stock quickbar and compass. Off leaves the stock HUD unchanged.",
             masterChanged: QuickbarService.LayoutChanged, order: 230, title: "Quickbar & compass",
-            header: "CX can draw its own quickbar: drag it anywhere, show the Shift and Ctrl sets beside or above the plain "
-                  + "one, drag buttons onto each other to swap them, and bind its keys by hovering a button and pressing a key. Turn on \"Use the CX quickbar\".");
+            header: "Turn on \"Use CX quickbar\" to drag the bar anywhere, show multiple rows at once, and bind keys by hovering slots.");
         Enabled = G.Master!.AllowServer();
+
         G.Section("CX quickbar");
-        Replace = G.Toggle("replace", "Use the CX quickbar", false, changed: QuickbarService.LayoutChanged,
-                           help: "CX draws the quickbar in place of the game's: drag it by its grip, show more sets at once, bind keys on it. Clicks, right-click menus and drag and drop stay the game's own.").AllowServer();
-        Hidden = G.Toggle("hidden", "Hide the quickbar", false, help: "Moves the quickbar off-screen, CX's or the game's. The CX quickbar's keys still work.",
-                          changed: QuickbarService.LayoutChanged).AllowServer();
-        Locked = G.Toggle("locked", "Lock its position", false, changed: QuickbarService.Relayout,
-                          help: "Hides the grip on the bar's left edge, so it cannot be dragged by accident.").AllowServer();
-        LockSlots = G.Toggle("lockslots", "Lock its buttons", false,
-                             help: "Stops dragging one button onto another, so the bar's contents cannot be rearranged by accident. Dropping from the inventory or a spellbook still works.").AllowServer();
-        G.Button("bind", "Bind keys on the bar", QuickbarService.StartBinding,
-                 help: "Hover a button on the CX quickbar and press a key (with Shift, Ctrl or Alt if you like) to bind it. Backspace clears a button; Esc or a click elsewhere finishes.");
-        Rows = G.Dropdown("rows", "Sets shown", new[] { 1, 2, 3 }, 1, new[] { "1 (as vanilla)", "2 (+ Shift)", "3 (+ Shift, Ctrl)" }, changed: QuickbarService.Relayout,
-                          help: "More sets show the Shift and Ctrl buttons all the time instead of on the modifier press. One set swaps while Shift or Ctrl is held, as the game's bar does.").AllowServer();
-        Arrange = G.Dropdown("arrange", "Arrange sets", new[] { Stacked, SideBySide }, Stacked, new[] { "Stacked", "Side by side" },
-                             changed: QuickbarService.Relayout, help: "Stacked puts Shift above plain and Ctrl above Shift; side by side lines them up plain, Shift, Ctrl from the left.").AllowServer();
-        Size = G.Slider("size", "Size", 0.5f, 3f, 0.05f, 1f, "x", help: "Scale over the UI font scale.", changed: QuickbarService.Relayout).AllowServer();
-        GapX = G.Slider("gapx", "Spacing across", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
-                        help: "Space between two buttons side by side, before Size scales it.").AllowServer();
-        GapY = G.Slider("gapy", "Spacing down", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
-                        help: "Space between two stacked rows of buttons, before Size scales it.").AllowServer();
-        Labels = G.Toggle("labels", "Show key labels", true, help: "Each button's key in its corner.").AllowServer();
-        AboveNui = G.Toggle("abovenui", CX.Ui.Window.AboveNuiLabel, false, help: "The CX quickbar draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers the CX quickbar.").AllowServer();
-        Text = new TextStyle(G, "the CX quickbar", sized: false, outline: 1, changed: QuickbarService.Relayout);
-        G.Section("CX quickbar keys");
+        Replace = G.Toggle("replace", "Use CX quickbar", false, changed: QuickbarService.LayoutChanged,
+                           help: "Replaces the game's quickbar with CX's draggable, multi-row bar with hover keybinding. Clicks, menus, and drag-and-drop work normally.").AllowServer();
+        Rows = G.Dropdown("rows", "Visible rows", new[] { 1, 2, 3 }, 1, new[] { "1 (as vanilla)", "2 (+ Shift)", "3 (+ Shift, Ctrl)" }, changed: QuickbarService.Relayout,
+                          help: "Shows 1, 2, or all 3 quickbar sets (Plain, Shift, Ctrl) at once. With 1 row, holding Shift or Ctrl swaps sets like the stock bar.").AllowServer();
+        Arrange = G.Dropdown("arrange", "Row layout", new[] { Stacked, SideBySide }, Stacked, new[] { "Stacked", "Side by side" },
+                             changed: QuickbarService.Relayout,
+                             help: "Places extra quickbar sets stacked vertically or lined up side by side.").AllowServer();
+        Size = G.Slider("size", "Bar scale", 0.5f, 3f, 0.05f, 1f, "x",
+                        help: "Scales the CX quickbar buttons relative to your UI size.", changed: QuickbarService.Relayout).AllowServer();
+        Labels = G.Toggle("labels", "Show key labels", true,
+                          help: "Displays each slot's bound key in the corner of the button.").AllowServer();
+        Locked = G.Toggle("locked", "Lock bar position", false, changed: QuickbarService.Relayout,
+                          help: "Hides the left drag handle so you don't move the bar by accident.").AllowServer();
+        LockSlots = G.Toggle("lockslots", "Lock slot order", false,
+                             help: "Prevents dragging buttons onto each other to swap them. Dragging items or spells onto the bar still works.").AllowServer();
+        AboveNui = G.Toggle("abovenui", CX.Ui.Window.AboveNuiLabel, false,
+                            help: "Draws the CX quickbar on top of server NUI windows so it stays clickable when overlapping. Off lets NUI windows cover it.").AllowServer();
+        G.Button("bind", "Bind keys by hovering", QuickbarService.StartBinding,
+                 help: "Enter quick-bind mode: hover any CX quickbar slot and press a key (or Shift/Ctrl/Alt chord). Backspace clears; Esc finishes.");
+        GapX = G.Slider("gapx", "Horizontal gap", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
+                        help: "Horizontal spacing between buttons before bar scaling.").AllowServer();
+        GapY = G.Slider("gapy", "Vertical gap", 0f, 24f, 1f, QuickbarLayout.GapPx, "px", Tier.Advanced, changed: QuickbarService.Relayout,
+                        help: "Vertical spacing between stacked rows before bar scaling.").AllowServer();
+        Text = new TextStyle(G, "the CX quickbar", sized: false, outline: 1, changed: QuickbarService.Relayout, tier: Tier.Advanced);
+
+        G.Section("Keybindings");
         Keys = new Knob<string>[QuickbarLayout.Sets];
         string[] keyNames = { "keys", "shiftkeys", "ctrlkeys" }, keyLabels = { "Plain keys", "Shift set keys", "Ctrl set keys" };
         for (int set = 0; set < Keys.Length; set++)
             Keys[set] = G.Text(keyNames[set], keyLabels[set], DefaultKeys[set], Tier.Advanced, changed: QuickbarService.KeysChanged,
                                keys: (row, code) => QuickbarKeys.Holds(row, code, KeyNames.Code),
-                               help: "Twelve keys, left to right, space-separated: SDL key names with Ctrl+, Shift+ or Alt+ in front, - for none. \"Bind keys on the bar\" writes these.").AllowServer();
+                               help: "Twelve space-separated key names from left to right (e.g. F1, Shift+Q, or - for unbound). Updated automatically by hover binding.").AllowServer();
         G.Button("resetkeys", "Reset keys to F1-F12", QuickbarService.ResetKeys, Tier.Advanced, confirm: true,
-                 help: "Plain F1..F12, then the same with Shift and with Ctrl, as the game's bar.");
-        G.Section("Game's quickbar");
-        Align = G.Dropdown("align", "Position", new[] { (int)QbarAlign.Left, (int)QbarAlign.Center, (int)QbarAlign.Right },
+                 help: "Restores all three rows to the default F1-F12, Shift+F1-F12, and Ctrl+F1-F12 bindings.");
+
+        G.Section("General");
+        Hidden = G.Toggle("hidden", "Hide quickbar", false,
+                          help: "Moves the quickbar off-screen. CX quickbar keybinds still work while hidden.",
+                          changed: QuickbarService.LayoutChanged).AllowServer();
+        Compass = G.Toggle("compass", "Show compass", true,
+                           help: "Shows or hides the stock HUD compass.").AllowServer();
+
+        G.Section("Stock quickbar");
+        Align = G.Dropdown("align", "Horizontal alignment", new[] { (int)QbarAlign.Left, (int)QbarAlign.Center, (int)QbarAlign.Right },
                            (int)QbarAlign.Center, new[] { "left", "centre", "right" }, tier: Tier.Advanced,
-                           help: "Where the game's quickbar sits along the bottom edge.", changed: QuickbarService.LayoutChanged).AllowServer();
-        Bars = G.Toggle("bars", "Black bars", true, Tier.Advanced, help: "Full-width bars beside the game's quickbar and under the chat.",
+                           help: "Aligns the stock quickbar to the left, centre, or right along the bottom edge.", changed: QuickbarService.LayoutChanged).AllowServer();
+        Bars = G.Toggle("bars", "Side background bars", true, Tier.Advanced,
+                        help: "Draws dark bars filling the space beside the stock quickbar and below chat.",
                         changed: QuickbarService.LayoutChanged).AllowServer();
-        G.Section("Compass");
-        Compass = G.Toggle("compass", "Show the compass", true, help: "The compass panel of the stock HUD.").AllowServer();
         X = G.Slider("x", "x", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
         Y = G.Slider("y", "y", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
         Placed = G.Toggle("placed", "placed", false, Tier.Hidden);

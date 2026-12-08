@@ -25,39 +25,59 @@ internal static class SoundKnobs
 
     static SoundKnobs()
     {
-        G = KnobGroup.Declare("sound", "Audio", "Sound", master: "Enable CX sound (Steam Audio)",
-            masterHelp: "Positional sounds are rendered by Steam Audio: heard from their real direction, muffled by walls, "
-                      + "echoing off the area's own geometry. Off, every sound plays as in the stock game.",
-            masterChanged: SoundService.Master, order: 400);
+        G = KnobGroup.Declare("sound", "Audio", "Sound", master: "Enable CX audio (Steam Audio)",
+            masterHelp: "Upgrades 3D positional audio with directional hearing, wall muffling, room reverb, and per-category volume sliders. Off uses stock game audio.",
+            masterChanged: SoundService.Master, order: 500, title: "Sound");
         Enabled = G.Master!;
-        Output = G.Dropdown("output", "Output", new[] { OutAuto, OutHeadphones, OutSpeakers }, OutAuto,
+
+        G.Section("Volume mix");
+        Master = G.Slider("master", "Master volume", 0f, 1.5f, 0.05f, 1f, changed: SoundService.PushDevice,
+            help: "Overall volume for all game audio, including music and UI.");
+        Ambient = G.Slider("ambient", "Ambience", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
+            help: "Volume adjustment for environmental loops like fires, water, and crowds.");
+        Combat = G.Slider("combat", "Combat", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
+            help: "Volume adjustment for weapon swings, hits, and projectiles.");
+        Spells = G.Slider("spells", "Spells", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
+            help: "Volume adjustment for spellcasting and magic effects in the world.");
+        Voices = G.Slider("voices", "Creature voices", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
+            help: "Volume adjustment for creature cries, battle calls, and 3D speech.");
+        Footsteps = G.Slider("footsteps", "Footsteps", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
+            help: "Volume adjustment for character and creature footsteps.");
+        Other = G.Slider("other", "Other world sounds", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
+            help: "Volume adjustment for doors, placeables, and other scripted world sounds.");
+
+        G.Section("Mix polish");
+        DupCap = G.Slider("copies", "Max identical sounds", 0, 8, 1, 2, tier: Tier.Advanced, changed: SoundService.Push,
+            help: "Limits how many copies of the same sound can play at once, keeping the nearest ones (0 = unlimited).");
+        Normalize = G.Slider("normalize", "Balance sound loudness", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced, changed: SoundService.Push,
+            help: "Gently evens out overly loud or quiet recordings so ambience stays under combat and speech. Set to 0 to leave original volumes.");
+        Crossfade = G.Toggle("crossfade", "Crossfade music & ambience", true, Tier.Advanced,
+            help: "Smoothly blends new music and area ambience in while the previous track fades out.");
+
+        G.Section("Output device");
+        Output = G.Dropdown("output", "Audio output", new[] { OutAuto, OutHeadphones, OutSpeakers }, OutAuto,
             new[] { "Automatic", "Headphones (HRTF)", "Speakers" }, effect: Effect.Restart,
-            help: "Headphones place every sound around your head (HRTF). Speakers pan across your speaker layout, stereo "
-                + "to 7.1. Automatic asks the system whether headphones are connected.");
+            help: "Headphones uses 3D binaural audio (HRTF) for pinpoint direction. Speakers pans across your speaker setup. Automatic detects headphones.");
         Layout = G.Dropdown("layout", "Speaker layout", new[] { 0, 2, 4, 6, 8 }, 0,
             new[] { "Automatic", "Stereo", "Quad", "5.1", "7.1" }, effect: Effect.Restart,
-            help: "The speakers to pan across when Output is Speakers. Automatic takes what the system reports; pick one "
-                + "only if the system reports it wrong. Play the speaker test after changing it.");
+            help: "Speaker channel setup used in Speakers mode. Leave on Automatic unless your system reports the wrong layout.");
         G.Button("test", "Play speaker test", SoundService.TestTone,
-            help: "A burst of noise from ahead, then right, behind and left of your character's view, one second each. "
-                + "If one comes from the wrong place, your output or speaker layout is set wrong.");
-        G.Section("Space");
-        Occlusion = G.Dropdown("occlusion", "Walls", new[] { 0, 1, 2 }, 2,
+            help: "Plays a short test sound ahead, right, behind, and left of your character so you can verify your output setup.");
+
+        G.Section("3D acoustics");
+        Occlusion = G.Dropdown("occlusion", "Wall muffling", new[] { 0, 1, 2 }, 2,
             new[] { "No effect", "Block sound", "Muffle sound" }, changed: SoundService.Push,
-            help: "What a wall between you and a sound does. Muffle lets some of it through, dull, as a real wall does.");
-        Reverb = G.Dropdown("reverb", "Reverb", new[] { 0, 1, 2, 3 }, 1,
+            help: "Controls how walls between you and a sound affect it. Muffle dampens treble realistically; Block silences it completely.").NeedsAlloy();
+        Reverb = G.Dropdown("reverb", "Environmental reverb", new[] { 0, 1, 2, 3 }, 1,
             new[] { "Off", "Room", "Every sound", "Area preset" }, changed: SoundService.Push,
-            help: "Echo from the area's walls, floors and ceilings. Room simulates it once around you; Every sound also "
-                + "gives the four nearest sounds their own echoes, which costs noticeably more CPU. An area whose builder "
-                + "chose its reverb type plays that one instead of either. Area preset plays the area's reverb type "
-                + "everywhere, guessing one where the builder chose none.");
+            help: "Adds realistic echoes off walls and ceilings. Room models the space around you; Every sound adds per-source echoes (higher CPU); Area preset uses classic zone presets.").PartialAlloy();
         ReverbDb = G.Slider("reverblevel", "Reverb level", -24f, 6f, 1f, 0f, "dB", Tier.Advanced, changed: SoundService.Push,
-            help: "How loud the echoes are against the sound itself.");
+            help: "Adjusts how loud echoes are compared to the dry sound.");
+        Pathing = G.Toggle("pathing", "Sound around corners", false, Tier.Advanced, changed: SoundService.Push,
+            help: "Routes sounds around walls through nearby doorways and corridors. Analyses each area in the background on entry (uses extra CPU on large areas).").NeedsAlloy();
+
         RainDb = G.Slider("rainreverb", "Reverb in rain", -24f, 0f, 1f, -9f, "dB", Tier.ChatOnly,
             help: "Rain soaks up echoes: the reverb drops by this much in a full downpour, less in light rain.");
-        Pathing = G.Toggle("pathing", "Sound around corners", false, Tier.Advanced, changed: SoundService.Push,
-            help: "A sound behind a wall still reaches you through the nearest opening, from that direction. Each area is "
-                + "analysed in the background when you enter it, which takes a CPU core for a while in large areas.");
         G.Section("Distance");
         Curve = G.Dropdown("curve", "Distance falloff", new[] { 1, 0 }, 1,
             new[] { "Natural", "Stock" }, tier: Tier.ChatOnly, changed: SoundService.Push,
@@ -83,34 +103,12 @@ internal static class SoundKnobs
             help: "Each looping sound plays slightly sharp or flat, so copies of one loop do not reinforce each other.");
         DriftDb = G.Slider("drift", "Loop drift", 0f, 3f, 0.25f, 1.5f, "dB", Tier.ChatOnly, changed: SoundService.Push,
             help: "Looping sounds drift slowly in level and brightness instead of repeating exactly.");
-        DupCap = G.Slider("copies", "Same sound, at most", 0, 8, 1, 2, tier: Tier.Advanced, changed: SoundService.Push,
-            help: "How many copies of one sound play at once, nearest first. 0 plays every copy.");
         G.Section("Mix");
-        Normalize = G.Slider("normalize", "Even out loudness", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced, changed: SoundService.Push,
-            help: "Moves each sound part of the way to a sensible level for its kind, so a hot recording does not stab and "
-                + "an ambient bed sits under the action. 0 leaves every sound as recorded.");
         ShelfDb = G.Slider("ambienttreble", "Ambient treble", -12f, 0f, 1f, -3f, "dB", Tier.ChatOnly, changed: SoundService.Push,
             help: "Takes the hiss and crackle off looping ambient sounds, fires especially.");
         DuckDb = G.Slider("duck", "Ambience ducking", -12f, 0f, 1f, -4f, "dB", Tier.ChatOnly, changed: SoundService.Push,
             help: "Positional ambient loops step back while fighting or speech is audible, and with the area music as "
                 + "loud as it plays.");
-        Crossfade = G.Toggle("crossfade", "Crossfade music and ambience", true, Tier.Advanced,
-            help: "A new music track or area ambience fades in while the old one fades out. The stock game fades the old "
-                + "one out completely first, then starts the new one from silence.");
-        Ambient = G.Slider("ambient", "Ambience", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
-            help: "Looping positional sounds: fires, water, crowds, placed ambience.");
-        Footsteps = G.Slider("footsteps", "Footsteps", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
-            help: "Every creature's footsteps.");
-        Combat = G.Slider("combat", "Combat", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
-            help: "Weapon hits, swings and projectiles.");
-        Spells = G.Slider("spells", "Spells", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
-            help: "Spell effects in the world.");
-        Voices = G.Slider("voices", "Creature voices", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
-            help: "Creature cries, battle calls and positional speech.");
-        Other = G.Slider("other", "Everything else", -24f, 12f, 1f, 0f, "dB", changed: SoundService.Push,
-            help: "Positional sounds that fit none of the above: scripted sounds, doors, placeables.");
-        Master = G.Slider("master", "Master volume", 0f, 1.5f, 0.05f, 1f, changed: SoundService.PushDevice,
-            help: "Everything the game plays, music and interface included. The stock game has no master volume.");
         G.Section("Simulation");
         Compressor = G.Toggle("compressor", "Soften peaks", true, Tier.ChatOnly, changed: SoundService.Push,
             help: "Gently compresses the positional mix so a loud moment does not jump out.");
