@@ -65,19 +65,19 @@ public sealed class TextStyle
             names[0] = "as UI";
             for (int i = 1; i < ladder.Length; i++) { ladder[i] = TextRig.MinFontPx + i - 1; names[i] = ladder[i].ToString(); }
             Size = g.Dropdown(prefix + "font", "Text size", ladder, size, names, layout: true, tier: tier, changed: changed,
-                              help: $"Text size for {what}; as UI follows the UI text size.");
+                              help: $"Font size for {what}. \"as UI\" matches the main UI text size.");
             if (allowServer) Size.AllowServer();
         }
         FontRegistry.MigrateStored($"{g.Name}.{prefix}typeface", $"{g.Name}.{prefix}weight", $"{g.Name}.{prefix}style");
         Typeface = FontRegistry.Lists(g.Dropdown(prefix + "typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, layout: true, tier: tier,
-                              changed: changed, open: true, help: $"Font for {what}; default follows the UI typeface. Type in the list to search."));
+                              changed: changed, open: true, help: $"Font for {what}. \"default\" matches the main UI typeface. Type to search."));
         Weight = g.Dropdown(prefix + "weight", "Default weight", RowWeights, 0, WeightNames, layout: true, tier: tier, changed: changed,
-                            help: $"How heavy the letters of {what} are, for text that asks for no weight of its own; as UI follows the UI's.");
+                            help: $"Font weight for {what} (400 regular, 700 bold). \"as UI\" matches the main UI.");
         Style = g.Dropdown(prefix + "style", "Default style", RowStyles, FontRegistry.StyleAsUi, StyleNames, layout: true, tier: tier, changed: changed,
-                           help: $"Upright or italic letters for {what}, for text that asks for no style of its own; as UI follows the UI's.");
+                           help: $"Upright or italic text for {what}. \"as UI\" matches the main UI.");
         Weight.ShowIf = Style.ShowIf = () => FontRegistry.IsFamily(FontRegistry.UiFamily(Typeface.V));   // one face takes no weight
         Outline = g.Dropdown(prefix + "outline", "Text outline", OutlineLevels, outline, OutlineNames, tier: tier, changed: changed,
-                             help: $"A dark edge around the letters of {what}, so they read over a bright scene.");
+                             help: $"Adds a dark outline around text for {what} so it stays readable over bright scenes.");
         if (allowServer)
         {
             Typeface.AllowServer();

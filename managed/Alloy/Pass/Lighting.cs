@@ -18,39 +18,53 @@ internal static class Lighting
 
     static Lighting()
     {
-        G = KnobGroup.Declare("light", "Graphics", "Lighting", order: 310, title: "Lights");
+        G = KnobGroup.Declare("light", "Graphics", "Lighting", order: 620, title: "Scene lighting", alloyOnly: true);
         G.Status = AlloyLights.DayStatus;
 
-        G.Section("Lights");
         Gain = G.Slider("gain", "Point-light brightness", 0f, 4f, 0.05f, 1f,
-                        help: "Scales every placed and carried light. 1 is the stock brightness.").AllowServer();
+                        help: "Adjusts the brightness of torches, lamps, and spell lights. 1 keeps each area's default brightness.").AllowServer();
         Ambient = G.Slider("ambient", "Ambient light", 0f, 4f, 0.05f, 1f,
-                           help: "Scales the area's ambient fill. 1 is the area author's value.").AllowServer();
-        Sun = G.Slider("sun", "Sun and moon", 0f, 4f, 0.05f, 1f,
-                       help: "Scales the area's directional light. 1 is the area author's value.").AllowServer();
+                           help: "Adjusts the base fill light across an area. Higher brightens shadowed areas; 1 keeps the area default.").AllowServer();
+        Sun = G.Slider("sun", "Sun & moonlight", 0f, 4f, 0.05f, 1f,
+                       help: "Adjusts the strength of outdoor sunlight and moonlight. 1 keeps the area default.").AllowServer();
         Sky = G.Slider("sky", "Shade under cover", 0f, 1f, 0.05f, 0.25f,
-                       help: "Outdoors, how much the ambient fill drops where little open sky reaches -- an alley, "
-                           + "an arcade, the space under a roof. A vanilla area has one ambient for the whole of it, "
-                           + "so 0 is that flat fill back and needs no content change either way. Interiors are "
-                           + "unaffected, and this needs Shadows switched on: it reads the same view of the area the "
-                           + "shadows are cast from. Water and effects keep the flat fill.").AllowServer();
-        Overbright = G.Slider("overbright", "Carried-light boost", 0f, 1f, 0.05f, 0f, tier: Tier.Advanced,
-                              help: "How much of a torch's extra intensity shows at its centre instead of only as reach. "
-                                  + "0 is the stock game; 0.5 makes carried lights stand out.").AllowServer();
+                       help: "Darkens outdoor ambient light under roofs, arches, and overhangs when shadows are enabled. 0 restores uniform outdoor lighting.").AllowServer();
         Flicker = G.Slider("flicker", "Fire flicker", 0f, 2f, 0.05f, 1f,
-                           help: "Animated lights (torches, braziers) keep a steady reach and flicker in brightness instead of pulsing in size. "
-                               + "1 flickers as deep as the pulse was made; 0 is the stock pulse.").AllowServer();
+                           help: "Makes torches and braziers flicker naturally in brightness instead of pulsing in size. 0 restores the classic pulse.").AllowServer();
         FlickerSpeed = G.Slider("flickerspeed", "Flicker speed", 0.1f, 4f, 0.05f, 1f, tier: Tier.Advanced,
-                                help: "Rate of the flicker; 1 is a fireplace.").AllowServer();
-        Daylight = G.Slider("daylight", "Daylight outshines lamps", 1f, 10f, 0.25f, 3f, tier: Tier.Advanced,
-                            help: "How much brighter full daylight is than a lamp. Lamps and their glow fade as the day brightens "
-                                + "and come back at dusk. 1 is the stock game: a torch looks the same at noon as at midnight.").AllowServer();
+                                help: "How quickly firelight flickers. Higher feels livelier; 1 matches a steady hearth fire.").AllowServer();
+        Overbright = G.Slider("overbright", "Carried-light punch", 0f, 1f, 0.05f, 0f, tier: Tier.Advanced,
+                              help: "Boosts brightness right around carried torches and lanterns instead of just extending their reach. 0 matches the classic look.").AllowServer();
+        Daylight = G.Slider("daylight", "Daylight lamp dimming", 1f, 10f, 0.25f, 3f, tier: Tier.Advanced,
+                            help: "Dims outdoor torches and lamps during bright daylight so they naturally stand out again at dusk. 1 keeps lamps equally bright all day.").AllowServer();
+        Sss = G.Slider("sss", "Soft character lighting", 0f, 1f, 0.05f, 0.25f, tier: Tier.Advanced,
+                       help: "Lets light gently wrap around character skin and faces for softer shading. 0 gives sharper shadow edges.").AllowServer();
+        AmbientDir = G.Slider("ambientdir", "Directional ambient", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
+                              help: "Shades ambient light softly from sky above and ground below for deeper depth. 0 restores flat classic shading.").AllowServer();
+
+        G.Place("Graphics", "Shadows & Reflections", 632, "Reflections");
+        Probe = G.Toggle("probe", "Environment reflections", true,
+                         help: "Reflects the actual surrounding area on shiny armor, water, and glossy materials instead of a generic placeholder.")
+                 .Ladder(Quality.Reflections, false, true, true, true).AllowServer();
+        Ssr = G.Toggle("ssr", "Screen-space reflections", true,
+                       help: "Adds detailed real-time reflections of nearby scenery, grass, and creatures on glossy and rain-wet surfaces.")
+               .Ladder(Quality.Reflections, false, true, true, true).AllowServer();
+        SsrPlanar = G.Toggle("ssrplanar", "Mirror wet ground", false,
+                             help: "Draws full mirrored reflections on flat wet ground without screen-edge gaps. Higher GPU cost and slightly darker under dynamic lights.").AllowServer();
+        ProbeSize = G.Dropdown("probesize", "Environment capture resolution", new[] { 64, 128, 256, 512 }, 64, tier: Tier.Advanced,
+                               effect: Effect.Restart,
+                               help: "Resolution used to capture surrounding reflections. Higher looks sharper on shiny surfaces at a higher GPU cost. Requires a restart.")
+                     .Ladder(Quality.Reflections, 64, 64, 64, 256);
+        SsrDetail = G.Dropdown("ssrdetail", "Screen-space reflection quality", new[] { 0, 1, 2 }, 1, new[] { "full", "half", "quarter" },
+                               tier: Tier.Advanced,
+                               help: "Resolution used to trace screen-space reflections. Higher looks cleaner and less grainy; lower improves frame rate.")
+                     .Ladder(Quality.Reflections, 2, 2, 1, 1).AllowServer();
+        G.Place();
+
         DayLow = G.Slider("daylow", "Daylight starts at", 0f, 1f, 0.01f, 0.1f, tier: Tier.ChatOnly,
                           help: "Sun brightness (linear) below which lamps are at full strength.").AllowServer();
         DayHigh = G.Slider("dayhigh", "Full daylight at", 0f, 2f, 0.01f, 0.6f, tier: Tier.ChatOnly,
                            help: "Sun brightness (linear) at which lamps are dimmed the full Daylight amount.").AllowServer();
-        Sss = G.Slider("sss", "Soft skin lighting", 0f, 1f, 0.05f, 0.25f, tier: Tier.Advanced,
-                       help: "Light wrapping past the shadow line on characters. 0 is flat; stock lighting has none outside water, content lighting forks use 0.38.").AllowServer();
         Wrap = G.Slider("wrap", "Sphere-light wrap", 0f, 4f, 0.05f, 1f, tier: Tier.ChatOnly,
                         help: "Near lights soften the shadow line on low-poly models; 0 = point lights.").AllowServer();
         WrapNdl = G.Slider("wrapndl", "Diffuse wrap", 0f, 2f, 0.05f, 0f, tier: Tier.ChatOnly,
@@ -85,30 +99,10 @@ internal static class Lighting
         // CX-188: the fallback light record's A/B -- allows unfurled ground decals to inherit the deferred pass's
         // surface lighting when the decal fold layer is unavailable; independent blended meshes always walk lights.
         LightRec = G.Toggle("lightrec", "lightrec", true, Tier.ChatOnly).AllowServer();
-        G.Section("Reflections");
-        Probe = G.Toggle("probe", "Reflections from the scene", true,
-                         help: "Materials with an environment map reflect a capture of the surroundings instead of the stock sphere map.")
-                 .Ladder(Quality.Reflections, false, true, true, true).AllowServer();
         ProbeGain = G.Slider("probegain", "Reflection strength", 0f, 4f, 0.05f, 1f, tier: Tier.ChatOnly,
                              help: "1 is the stock weighting. Fainter reflections are also cheaper: too faint a one traces no ray.").AllowServer();
-        ProbeSize = G.Dropdown("probesize", "Reflection capture size", new[] { 64, 128, 256, 512 }, 64, tier: Tier.Advanced,
-                               effect: Effect.Restart,
-                               help: "Resolution the surroundings are captured at for those reflections. Larger is sharper and slower.")
-                     .Ladder(Quality.Reflections, 64, 64, 64, 256);
-        Ssr = G.Toggle("ssr", "Screen-space reflections", true,
-                       help: "Glossy and rain-wet surfaces also reflect what is on screen -- grass, creatures, anything drawn -- "
-                           + "and keep the capture where a reflection leaves the screen.")
-               .Ladder(Quality.Reflections, false, true, true, true).AllowServer();
         SsrRough = G.Slider("ssrrough", "Screen-space reflection roughness", 0.05f, 1f, 0.05f, 0.5f, tier: Tier.ChatOnly,
                             help: "Surfaces rougher than this keep the capture alone. Lower is cheaper.").AllowServer();
-        SsrDetail = G.Dropdown("ssrdetail", "Screen-space reflection detail", new[] { 0, 1, 2 }, 1, new[] { "full", "half", "quarter" },
-                               tier: Tier.Advanced,
-                               help: "How many reflection rays are traced: one per pixel, per 2x2 or per 4x4 block. Lower is cheaper and noisier.")
-                     .Ladder(Quality.Reflections, 2, 2, 1, 1).AllowServer();
-        SsrPlanar = G.Toggle("ssrplanar", "Mirror reflections on flat ground", false,
-                             help: "Wet ground at the player's height reflects a second, mirrored draw of the scene: no holes behind "
-                                 + "figures, and undersides the camera never sees. Costs a low-resolution redraw of the opaque set, "
-                                 + "drawn without moving lights, so a street lit by them mirrors darker than it is.").AllowServer();
         SsrPlanarRes = G.Dropdown("ssrplanarres", "Mirror reflection detail", new[] { 2, 3, 4, 6, 8 }, 8,
                                   new[] { "half", "third", "quarter", "sixth", "eighth" },
                                   tier: Tier.ChatOnly,
@@ -116,14 +110,10 @@ internal static class Lighting
                         .Ladder(Quality.Reflections, 8, 8, 8, 4).AllowServer();
         HiddenLights = G.Toggle("hidden", "Hidden lights do not reflect", true, Tier.ChatOnly,
                                 help: "A wet or glossy surface mirrors a light only where that light's shadow lets it -- a lamp on a terrace reflects in the street from where the ground sees over the parapet, not from the wall's foot.").AllowServer();
-        G.Section("Materials");
         Brdf = G.Toggle("brdf", "Modern materials", true, Tier.ChatOnly,
                         help: "Energy-conserving highlights, reflections that brighten at grazing angles and fade in crevices, and the "
                             + "extra material layers (metal, clear coat, sheen, glow) a .mtr can declare for Alloy. Off is the stock shading exactly.")
                .Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
-        AmbientDir = G.Slider("ambientdir", "Directional ambient", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
-                              help: "Ambient light takes its direction from the surroundings (sky above, ground below) at the area's own "
-                                  + "brightness. 0 is the stock sun-facing shading.").AllowServer();
         Grazing = G.Toggle("grazing", "Grazing sheen on classic materials", true, Tier.ChatOnly,
                            help: "Surfaces without a glTF material brighten at low viewing angles the way the stock renderer does. "
                                + "Off holds them at their head-on specularity. Rain still wets them.").AllowServer();

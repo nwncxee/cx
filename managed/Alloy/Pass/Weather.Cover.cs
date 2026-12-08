@@ -16,9 +16,9 @@ internal static unsafe partial class Weather
 
     private static void DeclareCoverKnobs()
     {
-        G.Section("Cover");
-        Cover = G.Toggle("cover", "Shelter under roofs", true, Tier.Advanced,
-                         help: "Nothing falls under a roof, an awning or a doorway, and what they shelter stays dry. Off, it rains indoors.").AllowServer();
+        G.Section("Rain & snow");
+        Cover = G.Toggle("cover", "Roof shelter", true, Tier.Advanced,
+                         help: "Blocks rain, snow, wetness, and snow buildup under roofs, awnings, and doorways. Turn off to allow rain everywhere.").AllowServer();
         G.Section("");
         WaterRoof = G.Toggle("waterroof", "Water sheds snow", true, Tier.ChatOnly,
                              help: "Water surfaces count as a roof: nothing wets or snows the bed beneath them.").AllowServer();

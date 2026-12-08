@@ -19,21 +19,19 @@ internal static class Hotkeys
 
     static Hotkeys()
     {
-        G = KnobGroup.Declare("hotkeys", "Controls", "Hotkeys", order: 540, master: "Enable server hotkeys",
-            masterHelp: "Lets a server bind keys to its own actions, after you approve each one. Off, no key is sent "
-                      + "and no approval is asked; keys reach the game only.",
+        G = KnobGroup.Declare("hotkeys", "Controls", "Server Hotkeys", order: 410, title: "Server hotkeys", master: "Enable server hotkeys",
+            masterHelp: "Allows servers to bind keys to custom actions after you approve each key. Off blocks server key prompts and keeps all keys local to the game.",
             masterChanged: OnMaster);
         Enabled = G.Master!.AllowServerDisableOnly();
         G.Status = Status;
         G.PanelStatus = Status;
         Bind = G.Button("bind", "Bind keys on this server…", OpenServerUi,
-            help: "Opens the server's own key-binding window. Greyed outside a server session.");
+            help: "Opens the current server's key-binding menu. Available only while connected to a server or module.");
         Bind.Enabled = () => GameGate.InModule;
-        Revoke = G.Button("revoke", "Revoke every approved key", RevokeAll, confirm: true,
-            help: "Forgets every key you approved on this server and tells the server to unbind them. Click again to confirm.");
-        Forget = G.Button("forget", "Forget every server", ForgetAll, confirm: true,
-            help: "Wipes the approvals stored for every server you ever played on; the one you are on now is told to "
-                + "unbind too. Each server asks again the next time it binds a key. Click again to confirm.");
+        Revoke = G.Button("revoke", "Revoke keys on this server", RevokeAll, confirm: true,
+            help: "Removes all approved hotkeys for this server and tells it to unbind them. Click twice to confirm.");
+        Forget = G.Button("forget", "Forget all servers", ForgetAll, confirm: true,
+            help: "Clears saved hotkey approvals for every server you have visited; servers will ask permission again next time. Click twice to confirm.");
         KeyDiag = G.Toggle("keydiag", "keydiag", false, Tier.ChatOnly, changed: () => UiInputService.KeyDiag = KeyDiag!.V);
         UiInputService.KeyDiag = KeyDiag.V;
         Consent = G.Button("consent", "consent", () => _log?.Info(HotkeyConsent.Probe()), Tier.ChatOnly);

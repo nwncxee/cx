@@ -18,11 +18,11 @@ internal static class Effects
 
     static Effects()
     {
-        G = KnobGroup.Declare("effects", "Graphics", "Lighting", order: 318, title: "Effects");
+        G = KnobGroup.Declare("effects", "Graphics", "Lighting", order: 624, title: "Light halos", alloyOnly: true);
         G.Status = static () => $"{SkyBox.Stats()} | {CX.Alloy.Beams.Stats()} | halos {CX.Alloy.Halos.Describe()}";
 
         Halos = G.Slider("halos", "Light halos", 0f, 4f, 0.1f, 1f,
-                         help: "Brightness of the glow around the lights that flare in vanilla. 1 is vanilla's; 0 draws no halos.")
+                         help: "Brightness of soft glowing halos around torches and flaring lights. 1 matches the classic intensity; 0 turns halos off.")
                  .Ladder(Quality.Effects, 0f, 1f, 1f, 1f).AllowServer();
         G.Section("");
         Sky = G.Toggle("sky", "Alloy sky", true, Tier.ChatOnly,

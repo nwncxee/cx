@@ -214,17 +214,38 @@ Ceiling: the day two knobs must flip together, that pair becomes one `Knob<T>` w
 
 Pinned by the #560 prototype, Variant B (Roomy).
 
-- **Geometry:** one centred window ≈70 %×75 % of the screen, draggable, not resizable, Escape
-  closes, takes keyboard focus. Columns ≈ 18 / 22 / 60, each scrolling independently, scrollbar
-  in the chat window's chrome palette.
-- **Header:** title, a dashed *reserved* search slot (empty; future search spans all
-  categories), close.
-- **Categories:** **General · Interface · Graphics · Audio · Controls**
-  (`KnobPanel.KnobCategories`), in that order.
-- **Submenus are shared.** The middle column lists the category's submenu *names*; every group
-  that names one is content of it, in `Order`, and a shared submenu heads each group with its
-  `Title`. A group that has no User or Advanced row and no `PanelStatus` is not panel content at
-  all (`Shown`) -- it has no submenu and no heading, only its chat command and its `/knobs` lines.
+- **Geometry:** one centred window ≈70 %×75 % of the screen (width capped in `Em` on wide
+  monitors), draggable, not resizable, Escape closes, takes keyboard focus. Columns ≈ 18 / 22 / 60,
+  each scrolling independently, scrollbar in the chat window's chrome palette. Within the knob
+  column, controls share a fixed right-hand control column width (`ControlColW`) so sliders (with
+  or without units), dropdowns, text inputs, key binds, and label/help wrapping align vertically.
+- **Header:** title, live search input (`Ctrl+F` or `/`, multi-word matching across all visible
+  User and Advanced knobs; highlights matching categories and submenus in the sidebars with
+  match-count badges, dims non-matching entries, and filters the active submenu's knob list in
+  place to show only matched knobs; clear `×` button and `Esc` to exit search), collapse, close.
+- **Categories:** **General · Interface · Camera · Controls · Audio · Graphics**
+  (`KnobPanel.KnobCategories`), in that order. A visual `ALLOY ONLY` divider separates
+  stock-compatible categories from **Graphics**, and a compact always-visible **Alloy** toggle card
+  sits docked at the bottom of the category sidebar showing the renderer's live status (`Vulkan
+  active`, `Stock OpenGL`, `↻ Restart: off/on`, or `Unavailable`).
+- **Submenus are shared and sliceable.** The middle column lists the category's submenu *names*;
+  a group (or individual knobs routed via `KnobGroup.Place` / `InPanel`) joins any submenu by
+  `(EffectiveCategory, EffectiveSubmenu)` in `EffectiveOrder`, and a shared submenu heads each
+  slice with its `EffectiveTitle`. A group with no User or Advanced row and no `PanelStatus` is not
+  panel content (`Shown`).
+- **Alloy badges & gating:** Cross-cutting Alloy-only knobs (`AlloyRequirement.Required`) wear an
+  `Alloy` pill badge (and partially Alloy-dependent knobs such as Steam Audio raytraced acoustics
+  wear `Alloy 3D`). When `alloy.enabled` is off or Vulkan is unavailable, Alloy-required rows dim
+  to 42 % and a banner strip explains the state (with a one-click re-enable strip when turned off),
+  while all stock-compatible categories remain live and usable.
+- **Footer:** bottom bar across the content column (registry mode only), keeping **Reset section**
+  safely away from the top-right close `×`. The left side shows `"Changes save automatically"` or
+  an amber count of restart-pending settings (with a tooltip naming them). **Reset section** is
+  dimmed when the active submenu is already at defaults and requires a two-click confirmation (3 s
+  window) to reset only the active submenu's User + Advanced rows.
+- **Animations:** mild zero-alloc transitions driven from `KnobPanel.Clock` — smooth wheel
+  scrolling, sliding toggle pills with colour interpolation, gliding category/submenu accent bars,
+  subtle fade + vertical settle on section switches, and quick dropdown unfold.
 - **Row** = label with **one line of help beneath it**, control right-aligned; ≈3.3 em at 14 px
   base (a row without help, or an Advanced row, is compact at 2.4 em). The `(?)` tooltip marker
   appears only on Advanced rows that have help.
@@ -245,8 +266,8 @@ Pinned by the #560 prototype, Variant B (Roomy).
 - **Off-default marker** = blue dot at the row edge + a dot on the submenu name. Hovering a live
   row's dot turns it into a framed `↻` button with a tooltip naming its default (or current quality
   preset rung); clicking it resets that row alone (`Knob.Reset()`), cascading when the row is a
-  preset driver. **Reset to defaults** top-right of the knob column, per submenu: `ResetRows` on
-  every group in it, User + Advanced rows only.
+  preset driver. **Reset section** sits in the bottom-right footer (two-click confirm, slice-scoped
+  to the active submenu's User + Advanced rows).
 - **Restart badge** `↻ restart`, amber when `V != Boot`.
 - **Dropdown:** click opens a list; the list scrolls (font size has 27 entries); past 8 entries a
   search row sits above it and typed text filters by substring, Enter picks a lone match (CX-681). Replaces the
@@ -284,10 +305,16 @@ Pinned by the #560 prototype, Variant B (Roomy).
 
 ## 4. The tree
 
-Categories in order: **General · Interface · Graphics · Audio · Controls**
-(`KnobPanel.KnobCategories`). Every group declares an `order:`; submenus appear in the order of
-their lowest-ordered group, and a shared submenu heads each group with its `title`. The orders
-below are the declarations'.
+Categories in order: **General · Interface · Camera · Controls · Audio · Graphics**
+(`KnobPanel.KnobCategories`). Every group (and optional per-knob `Place()` slice) declares an
+`order:`; submenus appear in the order of their lowest-ordered slice, and a shared submenu heads
+each slice with its `title`. Stock-compatible categories come first, followed by the `ALLOY ONLY`
+divider and **Graphics**. The orders below reflect the reorganized tree (`General`: General +
+Character animations, About; `Interface`: Theme & Fonts, Windows & HUD, Chat, Nameplates & Combat,
+Quickbar, Radial Menu, Dialog, Inventory, Spellbook, Server Windows (NUI); `Camera`: Chase, Top-down,
+Driving, Free & Action; `Controls`: Targeting, Interact, Server Hotkeys; `Audio`: Sound;
+`Graphics`: Renderer & Quality, Post-Processing, Lighting, Shadows & Reflections, Environment,
+Weather & Storms, Effects & Visuals).
 
 Groups with no User or Advanced row and no `PanelStatus` have no submenu at all: `water`,
 `emitsim`, `view`, `models`, `mdl`, `dbtiles`, `knobs`. Their keys, their `/<group>` command and
@@ -367,9 +394,9 @@ copy.
 | ui.style | Default style | D | Normal / Italic · Normal | U | L | — | Shown while the Typeface is an installed family. Upright or italic letters, for text that asks for no style of its own. A family with no italic draws upright. |
 | ui.look | Look | D | Game art / Flat colour · Game art | U | L | Look | Every CX window, chat included: Game art wears NWN's own GUI textures and colours (a server may re-skin them or hold this choice); Flat colour draws plain panels in the palette below. Server-holdable. |
 | ui.palette | Palette | D (open) | Slate / Ember / Moss / Wine / Ash / Custom / every `cxpal_<id>` found · Slate | U | L | Look | The colours of every CX window in the Flat colour look: a built-in set, Custom, or a palette file (the player's in override/, or the server's content). An id not found yet is kept and draws Slate. Server-holdable. |
-| ui.custom_&lt;role&gt; | the role's label (Window, Accent, Text, ...) | Sw | slate's colour per role (opaque `ff`) | A | L | Custom palette | 28 rows, one per role (RGBA, including alpha); editable while Palette is Custom. Saved/copied palettes emit `#rrggbb` when opaque and `#rrggbbaa` when translucent. |
-| ui.customfrom / customsave / customcopy / custompaste | Start from the previous palette / Save to override folder / Copy palette to clipboard / Paste palette from clipboard | B | | A | | Custom palette | Seed Custom from the last palette; write `override/cxpal_<customname>.txt`; the palette as file text to the clipboard; read that text into Custom. |
-| ui.customname | Palette file name | X | mine | A | L | Custom palette | The id Custom saves under: 1-10 of a-z, 0-9, _. |
+| ui.custom_&lt;role&gt; | the role's label (Window, Accent, Text, ...) | Sw | slate's colour per role (opaque `ff`) | U | L | Custom palette (accordion) | 28 compact rows inside the Custom palette accordion directly under Colour palette (RGBA, including alpha); editable while Palette is Custom. Saved/copied palettes emit `#rrggbb` when opaque and `#rrggbbaa` when translucent. |
+| ui.customfrom / customsave / customcopy / custompaste | Copy from previous palette / Save to override folder / Copy palette to clipboard / Paste palette from clipboard | B | | U | | Custom palette (accordion) | Seed Custom from the last palette; write `override/cxpal_<customname>.txt`; copy the palette as file text; import palette text from the clipboard into Custom. |
+| ui.customname | Palette file name | X | mine | U | L | Custom palette (accordion) | The id Custom saves under: 1-10 of a-z, 0-9, _. |
 | ui.edgesnap | Snap to screen edges | T | on | U | L | — | Dragged windows stick to the screen edge and to each other. |
 | ui.textedit | Modern editing in game text boxes | T | on | U | L | — | The game's own text boxes get selection (mouse drag, double-click, Shift+arrows, Ctrl+A), Ctrl+C/X/V, and Ctrl+arrow/Backspace/Delete by word. Needs the Alloy renderer. |
 | ui.streaming | Show streaming progress | T | on | U | L | — | A thin bar at the top of the screen while the area is still arriving after the load screen: textures, geometry and light charts. You can play meanwhile; it hides once everything has landed. Needs the Alloy renderer. |
@@ -715,18 +742,19 @@ settings panel (and the chat gear, which is it), its tooltips and dropdowns, and
 lines draw with the UI face itself: `ui.font` / `ui.typeface` are their rows. The quickbar and the
 NUI windows draw no CX text.
 
-### 4.3 Graphics
+### 4.3 Graphics (Alloy Only)
 
-Nothing in Graphics is parented on `alloy.enabled` (ADR 0030 §6): the renderer's master is a
-ChatOnly escape hatch, so its off state lays the clickable strip over the group's own rows
-rather than greying every submenu.
+Every group under **Graphics** is declared with `alloyOnly: true` (and `anim` moved to
+`General » General` because procedural character animations work on Stock OpenGL too). `alloy.enabled`
+is promoted to a **User** restart toggle in **Graphics » Renderer & Quality** and mirrored on the
+always-visible sidebar **Alloy** dock card; when disabled or unavailable, Alloy-required rows dim
+with an explanatory banner while all stock-compatible categories stay live.
 
-**Quality** — groups `quality` (300, *Preset*), `alloy` (302, *Display*), `lod` (304, *Model
-detail*). `quality`'s header: "Pick a preset, then adjust any area. A changed setting shows a blue
-dot — click the dot to reset it to the preset, or pick a preset again."; its `PanelStatus` is "High, as
-set." / "High, 3 settings changed from it." (the ladder members, recursively, that left their
-rung). `alloy`'s `PanelStatus` is the renderer's own line ("Running: Alloy / Vanilla —
-`AlloyGate.Reason`"); bare `/alloy` prints the diagnostic `Status`.
+**Renderer & Quality** — groups `alloy` (600, *Alloy renderer*), `ui` console/streaming slice (601,
+*Game UI & console*), `quality` (602, *Quality presets*), `lod` (604, *Model detail*). `quality`'s
+`PanelStatus` is "High, as set." / "High, 3 settings changed from it." (the ladder members,
+recursively, that left their rung). `alloy`'s `PanelStatus` reports why Alloy is inactive when it
+is not drawing the world; bare `/alloy` prints the diagnostic `Status`.
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
@@ -739,7 +767,7 @@ rung). `alloy`'s `PanelStatus` is the renderer's own line ("Running: Alloy / Van
 | quality.grass | Grass | D | (the preset ladder) | U | L | Areas | How dense grass is and how far it draws. |
 | quality.weather | Weather | D | (the preset ladder) | U | L | Areas | Rain and snow density, splashes, and the wet and snowed ground. |
 | quality.effects | Effects | D | (the preset ladder) | U | L | Areas | Particles, light halos and other glows. |
-| alloy.enabled | Enable the Alloy renderer | T | on | **C** | R | — | cfg-only (ADR 0030 §6): the way to run without CX's renderer short of uninstalling, and the key `AlloyGate`'s failure notice names. Off, the game's own renderer draws the world and nothing under Graphics applies. |
+| alloy.enabled | Enable Alloy renderer | T | on | **U** | R | — | Use CX's Vulkan renderer for modern lighting, shadows, grass, weather, and post-processing. Turn off to use the game's original OpenGL renderer instead. Requires a restart. Also mirrored in the always-visible sidebar Alloy card. |
 | alloy.highlight | Selection highlight | D | glow / outline · **outline** | U | L | — | How a selected or hovered object is marked: an outline with a light fill, or a soft glow around the object. |
 | alloy.borderfade | Smooth area border recession | T | on | U | L | — | Blend tiles outside the playable area smoothly into darkness indoors or horizon haze outdoors. Off uses the stock game's flat border darkening. |
 | alloy.lod | Skip models smaller than | S | 0–8 px step 0.5 · 1.0 | A | L | — | Distant models whose projected size is under this many pixels are not drawn at all. Ladders on `quality.detail`. |
@@ -1151,7 +1179,7 @@ is not "the stock one draws", it is "nothing draws". The caveat is what the buil
 
 | Feature | Master | Tier · effect | What off must do |
 |---|---|---|---|
-| Alloy | alloy.enabled | C · restart | `AlloyGate` is frozen at boot; off = never install, the game's own renderer draws the world. The cfg-only escape hatch, and the key the failure notice names. No group is parented on it. |
+| Alloy | alloy.enabled | U · restart | `AlloyGate` is frozen at boot; off = never install, the game's own renderer draws the world. Exposed in `Graphics » Renderer & Quality` and on the always-visible sidebar Alloy card; turning it off dims Alloy-required rows and leaves every stock-compatible setting usable. |
 | Shadows | shadow.enabled | C · restart | caster pool + cascades are boot allocations; off = no surface takes a CX shadow. |
 | Water | water.enabled | C · live | off draws no water at all: there is no stock water pass behind it. |
 | Particles | particles.enabled | C · live | off draws no particles at all. |
@@ -1242,7 +1270,6 @@ Each step ships on its own and leaves the client working.
 
 ## 9. Not in this spec
 
-Search across categories (header slot reserved), installing a release (CX only tells the player
-one is out), chat's tab editor (#572), Path A-lite (#571), the hotkey
-binding UI (#422, server-side), colour picker redesign, resizable panel / remembered geometry /
-per-row reset, migration of `cx-*.cfg`.
+Installing a release (CX only tells the player one is out), chat's tab editor (#572), Path A-lite
+(#571), the hotkey binding UI (#422, server-side), colour picker redesign, resizable panel /
+remembered geometry, migration of `cx-*.cfg`.

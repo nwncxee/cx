@@ -10,8 +10,8 @@ namespace CX.Ui;
 /// key-row function keys), its commit, and the keys the panel takes while it owns the keyboard.</summary>
 public sealed partial class KnobPanel
 {
-    /// <summary>The panel wants typed text: a field edit, or an open searchable list.</summary>
-    public bool Editing => _editRow != null || Drop.Searching;
+    /// <summary>The panel wants typed text: a field edit, an open searchable list, or the header search box.</summary>
+    public bool Editing => _editRow != null || Drop.Searching || _searchFocused;
     public string EditText => _editText;
     public int EditCaret => _editCaret;
     public int EditAnchor => _editAnchor;
@@ -35,6 +35,7 @@ public sealed partial class KnobPanel
     public void EditInsert(string s)
     {
         if (Drop.Searching) { Drop.Type(s); return; }
+        if (_searchFocused) { if (_search.Insert(s)) OnSearchTextChanged(); return; }
         if (_editRow == null || string.IsNullOrEmpty(s)) return;
         int max = _editRow.Kind == RowKind.Item ? ItemMax : EditMax;
         Span<char> clean = s.Length <= 256 ? stackalloc char[s.Length] : new char[s.Length];
@@ -59,6 +60,7 @@ public sealed partial class KnobPanel
     public void EditBackspace()
     {
         if (Drop.Searching) { Drop.Backspace(); return; }
+        if (_searchFocused) { if (_search.Backspace()) OnSearchTextChanged(); return; }
         if (_editRow == null) return;
         if (DeleteSelection()) return;
         if (_editCaret <= 0) return;
@@ -201,7 +203,11 @@ public sealed partial class KnobPanel
             if (int.TryParse(t, NumberStyles.Integer, CultureInfo.InvariantCulture, out int v)) SetChannel(r, v);
             return false;
         }
-        if (r.K.Parse(t)) r.Dirty = true;
+        if (r.K.Parse(t))
+        {
+            r.Dirty = true;
+            if (r.K.Effect == Effect.Restart) RefreshRestartSummary();
+        }
         return false;
     }
 
@@ -247,9 +253,26 @@ public sealed partial class KnobPanel
     {
         if (!Open) return false;
         if (_keyKnob != null) { WaitingKey(sdlKey, sdlMods); return Open; }
+        bool altGr = (sdlMods & SdlKeymod.LCtrl) != 0 && (sdlMods & SdlKeymod.RAlt) != 0;
+        bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0 && !altGr;
+        bool shift = (sdlMods & SdlKeymod.Shift) != 0;
+        bool alt = (sdlMods & SdlKeymod.LAlt) != 0 && !altGr;
+        if (HasSearchBox && ((ctrl && !alt && sdlKey == KeyF)
+            || (!ctrl && !alt && !shift && sdlKey == KeySlash && _editRow == null && !Drop.Searching && !_searchFocused)))
+        {
+            FocusSearch();
+            return Open;
+        }
+        if (_searchFocused)
+        {
+            KeySearch(sdlKey, sdlMods);
+            return Open;
+        }
         if (sdlKey == KeyEscape)
         {
-            if (_editRow != null || Drop.Open) CancelEdit(); else Close();
+            if (_editRow != null || Drop.Open) CancelEdit();
+            else if (SearchActive) ClearSearch();
+            else Close();
             return Open;
         }
         if (sdlKey is KeyReturn or KeyKpEnter)
@@ -265,10 +288,6 @@ public sealed partial class KnobPanel
             return Open;
         }
         if (_editRow == null) return Open;
-        bool altGr = (sdlMods & SdlKeymod.LCtrl) != 0 && (sdlMods & SdlKeymod.RAlt) != 0;
-        bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0 && !altGr;
-        bool shift = (sdlMods & SdlKeymod.Shift) != 0;
-        bool alt = (sdlMods & SdlKeymod.LAlt) != 0 && !altGr;
         if (ctrl && !alt)
         {
             switch (sdlKey)

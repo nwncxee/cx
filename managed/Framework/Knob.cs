@@ -23,6 +23,11 @@ public enum Effect { Live, Restart }
 /// Every knob defaults to <see cref="Deny"/> and must opt in explicitly.</summary>
 public enum ServerHoldPolicy : byte { Deny, Allow, DisableOnly }
 
+/// <summary>Whether a setting depends on the Alloy Vulkan renderer to take effect. <see cref="Required"/> settings
+/// do nothing on the stock OpenGL renderer; <see cref="Partial"/> settings have Alloy-dependent features alongside
+/// stock-compatible behaviour (for example, Steam Audio raytraced walls and room reverb).</summary>
+public enum AlloyRequirement : byte { None, Required, Partial }
+
 /// <summary>
 /// One declared knob: the metadata every view -- the panel row, the <c>cx.cfg</c> key, the
 /// <c>/&lt;group&gt;</c> chat form and the <c>/knobs</c> line -- reads (spec §1). The typed half is
@@ -81,6 +86,24 @@ public abstract class Knob
     public bool Enforced { get; private protected set; }
     /// <summary>Explicit opt-in for <see cref="ServerPolicy"/>: defaults to <see cref="ServerHoldPolicy.Deny"/>.</summary>
     public ServerHoldPolicy ServerHold { get; internal set; }
+    /// <summary>Whether this setting needs the Alloy renderer to work.</summary>
+    public AlloyRequirement AlloyDep { get; internal set; }
+    /// <summary>Optional collapsible accordion name this knob sits inside in the settings panel, or null.</summary>
+    public string? Accordion { get; internal set; }
+    /// <summary>When true, an accordion member renders in compact single-line form with its help behind the <c>(?)</c> tooltip.</summary>
+    public bool AccordionCompact { get; internal set; }
+    /// <summary>Optional settings-panel placement overrides when a single cfg group spans multiple submenus.</summary>
+    public string? PanelCategory { get; internal set; }
+    public string? PanelSubmenu { get; internal set; }
+    public int? PanelOrder { get; internal set; }
+    public string? PanelTitle { get; internal set; }
+    public string? PanelSection { get; internal set; }
+    /// <summary>Effective category, submenu, sort order, heading title and section in the settings panel.</summary>
+    public string EffectiveCategory => PanelCategory ?? Group.Category;
+    public string EffectiveSubmenu => PanelSubmenu ?? Group.Submenu;
+    public int EffectiveOrder => PanelOrder ?? Group.Order;
+    public string EffectiveTitle => PanelTitle ?? Group.Title;
+    public string EffectiveSection => PanelSection ?? Section;
 
     private protected Knob(KnobGroup group, string name, string label, KnobKind kind, Tier tier, Effect effect,
                            string section, string help, bool layout)
@@ -589,6 +612,36 @@ public sealed class KnobLink : ValuelessKnob
         => Url = url;
 
     public override string Format() => Url;
+}
+
+/// <summary>Fluent metadata helpers shared across every <see cref="Knob"/> kind (values, buttons and links).</summary>
+public static class KnobExtensions
+{
+    /// <summary>Mark this knob as requiring the Alloy Vulkan renderer.</summary>
+    public static K NeedsAlloy<K>(this K knob) where K : Knob
+    {
+        knob.AlloyDep = AlloyRequirement.Required;
+        return knob;
+    }
+
+    /// <summary>Mark this knob as partially dependent on the Alloy renderer (core behaviour still works on stock GL).</summary>
+    public static K PartialAlloy<K>(this K knob) where K : Knob
+    {
+        knob.AlloyDep = AlloyRequirement.Partial;
+        return knob;
+    }
+
+    /// <summary>Override where this knob appears in the settings panel without changing its <c>cx.cfg</c> key or chat group.</summary>
+    public static K InPanel<K>(this K knob, string? category = null, string? submenu = null, int? order = null,
+                               string? title = null, string? section = null) where K : Knob
+    {
+        if (category != null) knob.PanelCategory = category;
+        if (submenu != null) knob.PanelSubmenu = submenu;
+        if (order != null) knob.PanelOrder = order;
+        if (title != null) knob.PanelTitle = title;
+        if (section != null) knob.PanelSection = section;
+        return knob;
+    }
 }
 
 internal static unsafe class KnobNative

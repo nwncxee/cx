@@ -42,10 +42,11 @@ internal static unsafe partial class Weather
 
     private static void DeclareWetStepKnob()
     {
+        G.Section("Footsteps");
         WetSteps = G.Toggle("wetsteps", "Wet footstep sounds", true, Tier.Advanced,
-                            help: "Steps on rain-wet ground make the game's own puddle sound for that creature, until the ground dries. Not under a roof.").AllowServer();
+                            help: "Plays puddle-splashing footstep sounds when walking on exposed rain-wet ground outdoors.").AllowServer();
         SnowFootsteps = G.Toggle("snowfootsteps", "Snow footstep sounds", true, Tier.Advanced,
-                                 help: "Steps on lying snow make the game's own snow sound for that creature, until the snow melts. Not under a roof.").AllowServer();
+                                 help: "Plays crunching snow footstep sounds when walking across exposed snow outdoors.").AllowServer();
     }
 
     /// <summary>Resolve what the wet step calls and build its column names once. Missing anything = the steps stay

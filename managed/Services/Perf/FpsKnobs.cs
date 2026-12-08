@@ -12,9 +12,9 @@ internal static class FpsKnobs
 
     static FpsKnobs()
     {
-        G = KnobGroup.Declare("fps", "Interface", "Windows & text", master: "Show FPS and ping", masterDefault: false,
-            masterHelp: "Frame rate, frame time and server round-trip in the top-right corner.",
-            masterChanged: FpsOverlayService.VisibilityChanged, order: 202, title: "FPS overlay");
+        G = KnobGroup.Declare("fps", "Interface", "Windows & HUD", master: "Show FPS and ping", masterDefault: false,
+            masterHelp: "Displays your frame rate, frame time, and server ping in the top-right corner.",
+            masterChanged: FpsOverlayService.VisibilityChanged, order: 207, title: "FPS & ping overlay");
         Enabled = G.Master!.AllowServer();
         G.Section("Text");
         Text = new CX.Ui.TextStyle(G, "the readout", size: 14, changed: FpsOverlayService.FaceChanged, tier: Tier.Advanced);

@@ -48,11 +48,10 @@ internal static unsafe partial class Unseen
     /// <summary>An object's silhouette: how far in it is, 0 to 1, and whether it is heading in.</summary>
     internal readonly record struct Dim(float Amount, bool In);
 
-    internal static readonly KnobGroup G = KnobGroup.Declare("silhouette", "Graphics", "World",
-        master: "Silhouettes for creatures out of sight", masterDefault: false,
-        masterHelp: "A creature your character hears but does not see draws as a solid dark shape, so it reads apart "
-                  + "from one under Invisibility. Off, the default, draws them see-through as the stock client does.",
-        order: 347, title: "Silhouettes");
+    internal static readonly KnobGroup G = KnobGroup.Declare("silhouette", "Graphics", "Effects & Visuals",
+        master: "Silhouettes for unseen creatures", masterDefault: false,
+        masterHelp: "Draws creatures your character hears but cannot see as solid dark silhouettes instead of translucent figures, making them easy to tell apart from invisible creatures.",
+        order: 662, title: "Unseen creatures", alloyOnly: true);
 
     /// <summary>The feature's switch, <c>silhouette.enabled</c>.</summary>
     internal static readonly Knob<bool> Enabled = G.Master!.AllowServer();

@@ -83,7 +83,8 @@ public sealed partial class KnobPanel
         _heldModMask = 0; _lastHeldModKey = 0;
         string? clash = KeyClash(ks, name);
         if (clash == null) { ks.Set(name); StopWaiting(); return; }
-        _keyPending = name; _keyWarning = clash; LayoutRows();
+        _keyPending = name; _keyWarning = clash;
+        LayoutRows();
     }
 
     /// <summary>Ends the wait and drops any warning; the row keeps the key it had.</summary>

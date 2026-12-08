@@ -17,22 +17,49 @@ internal static class NuiKnobs
 
     static NuiKnobs()
     {
-        G = KnobGroup.Declare("nui", "Interface", "Windows & text", master: "Enable CX NUI fixes",
-            masterHelp: "Speed and usability fixes for the windows servers build with NUI. Off, they behave exactly as in the stock client.",
-            order: 204, title: "NUI windows");
+        G = KnobGroup.Declare("nui", "Interface", "Server Windows (NUI)", master: "Improve server windows (NUI)",
+            masterHelp: "Enables smoother scrolling, faster list performance, and richer server-built UI features. Off uses stock NUI behavior.",
+            order: 250, title: "Server windows (NUI)");
         Enabled = G.Master!.AllowServer();
+
+        G.Section("Scrolling");
+        Smooth = G.Toggle("smooth", "Smooth scrolling", true,
+            help: "Mouse wheel glides smoothly through server window lists instead of jumping abruptly.").AllowServer();
+        AutoHide = G.Toggle("autohide", "Hide unused scrollbars", true,
+            help: "Hides scrollbars on lists whose content already fits without scrolling.").AllowServer();
+        HoverBars = G.Toggle("hoverbars", "Show scrollbars on hover", false, Tier.Advanced,
+            help: "Fades list scrollbars out until your pointer moves over the list. Text boxes keep their scrollbars.").AllowServer();
+        Thumb = G.Slider("thumb", "Minimum scrollbar handle", 0f, 4f, 0.5f, 2f, "\u00d7 its width", Tier.Advanced,
+            help: "Minimum length of a scrollbar handle on long lists so it stays easy to grab. Set to 0 for stock sizing.").AllowServer();
+
+        G.Section("Server features");
+        Cards = G.Toggle("cards", "Rich hover cards", true,
+            help: "Shows detailed pop-up cards (such as item info) when hovering elements on servers that support them. Off shows plain tooltips only.").AllowServer();
+        ItemIcons = G.Toggle("itemicons", "Item icons in server windows", true,
+            help: "Displays actual item icons with their true colours in server windows instead of placeholder graphics.").AllowServer();
+        HeldImage = G.Toggle("heldimage", "Held-item cursor image", true,
+            help: "Shows the icon of an item picked up in a server window attached to your cursor until you place it.").AllowServer();
+        ColorTokens = G.Toggle("colortokens", "Coloured text tokens", true, Tier.Advanced,
+            help: "Renders NWN colour codes inside server window text instead of showing raw symbols.").AllowServer();
+        Drag = G.Toggle("drag", "Drag-and-drop items", true, Tier.Advanced,
+            help: "Lets you click and drag items inside server windows. Off switches back to click-to-pick-up and click-to-place.").AllowServer();
+        ModelView = G.Toggle("modelview", "Live 3D character models", true, Tier.Advanced,
+            help: "Allows server windows to display live animated 3D character models, like on the character sheet.").AllowServer().NeedsAlloy();
+        CxJson = G.Toggle("cxjson", "Extended CX window features", true, Tier.Advanced,
+            help: "Allows servers to embed CX enhancements like cards, live models, and themed frames directly in their windows.").AllowServer();
+
+        G.Section("Layout tools");
+        Explain = G.Toggle("explain", "Explain layout errors", true, Tier.Advanced,
+            help: "When a server window has conflicting layout rules, lists the exact elements involved instead of a generic error.").AllowServer();
+        HitDebug = G.Toggle("hitdebug", "Log hovered UI element", false, Tier.Advanced,
+            help: "Logs the element ID, list row, and bounds to cx.log whenever your pointer moves over a server window. Helpful for UI builders.");
+
         Cull = G.Toggle("cull", "Skip widgets scrolled out of view", true, Tier.ChatOnly,
             help: "Rows of a NUI list that are outside its visible area are not processed each frame, so long lists stay smooth. Nothing on screen changes.").AllowServer();
         Solve = G.Toggle("solve", "Faster layout solving", true, Tier.ChatOnly,
             help: "Windows with long lists open and refresh much faster. Every element lands exactly where the stock client puts it.").AllowServer();
         SolveCheck = G.Toggle("solvecheck", "Check the fast layout solve", false, Tier.ChatOnly,
             help: "Solves the stock way as well and compares the fast path's bookkeeping at every step. A mismatch turns the fast solve off and says so. Slow.");
-        Explain = G.Toggle("explain", "Explain broken layouts", true, Tier.Advanced,
-            help: "When a server's window cannot lay out, it lists the rules that contradict each other and the elements they belong to, instead of only \"The constraint can not be satisfied.\"").AllowServer();
-        HitDebug = G.Toggle("hitdebug", "Log the NUI element under the pointer", false, Tier.Advanced,
-            help: "Writes a line to cx.log each time the pointer moves onto another element of a NUI window: its id, list row and rectangle. For people building windows.");
-        Cards = G.Toggle("cards", "Rich cards on NUI elements", true,
-            help: "A server can declare a card for a NUI element, such as an item's details, and it shows beside the element while the pointer rests on it. Off, the server's plain tooltip is all you get.").AllowServer();
         CardFile = G.Text("cardfile", "Card test file", "", Tier.ChatOnly,
             help: "For people building cards: a file of policy lines (card.<key>=...) read when the game starts, as if a server had sent them.");
         CardLateFile = G.Text("cardlatefile", "Card test file, late", "", Tier.ChatOnly,
@@ -41,28 +68,8 @@ internal static class NuiKnobs
             help: "For people building cards: seconds after the card file is read that the late file is applied.");
         CardForce = G.Text("cardforce", "Card test key", "", Tier.ChatOnly,
             help: "For people building cards: shows this key's cards as if the pointer rested on an element with that id, with no pointer needed.");
-        Smooth = G.Toggle("smooth", "Smooth scrolling", true,
-            help: "The mouse wheel glides a NUI list to its new position instead of jumping there.").AllowServer();
-        AutoHide = G.Toggle("autohide", "Hide scrollbars with nothing to scroll", true,
-            help: "A NUI list whose content fits shows no scrollbar, instead of a full-length one that does nothing.").AllowServer();
-        HoverBars = G.Toggle("hoverbars", "Show scrollbars only under the mouse", false, Tier.Advanced,
-            help: "A NUI list's scrollbar fades out while the pointer is elsewhere and back in when it is over the list. Text boxes keep theirs.").AllowServer();
-        Thumb = G.Slider("thumb", "Shortest scrollbar handle", 0f, 4f, 0.5f, 2f, "\u00d7 its width", Tier.Advanced,
-            help: "A long list's scrollbar handle never gets shorter than this, so it cannot shrink out of sight. 0 = stock.").AllowServer();
         PolicyProbe = G.Text("policyprobe", "policyprobe", "", Tier.ChatOnly,
             help: "Debug: window render properties as key=value;key=value (a window's id, then the property), read under whatever a server sends. For trying the keys without a server.");
-        ColorTokens = G.Toggle("colortokens", "Color tokens in NUI text", true, Tier.Advanced,
-            help: "A server's NUI text shows its colour tokens as colour, the way the game's own windows do. Off, the tokens show as the stock client shows them.").AllowServer();
-        ItemIcons = G.Toggle("itemicons", "Item icons in NUI windows", true,
-            help: "A server's NUI window can show an item's own icon in its real colours, as the inventory does. Off, those images show the stock error sprite.").AllowServer();
-        ModelView = G.Toggle("modelview", "Live models in NUI windows", true, Tier.Advanced,
-            help: "A server's NUI window can show a character as a live, animated model, as the character screen does. Off, those images stay empty.").AllowServer();
-        HeldImage = G.Toggle("heldimage", "Show what the server says you are holding", true,
-            help: "When a server's NUI window says you picked something up, its image follows the pointer until you place it. Off, nothing follows the pointer.").AllowServer();
-        Drag = G.Toggle("drag", "Drag items in server windows", true, Tier.Advanced,
-            help: "Hold the mouse button on an item in a server's window and drop it where you want it. Off, a press is a click: you click the item, then click where it goes.").AllowServer();
-        CxJson = G.Toggle("cxjson", "Settings inside a server's windows", true, Tier.Advanced,
-            help: "A server's NUI window can carry CX settings in its own JSON: a card, a live model, a themed frame. Off, those members are ignored and the window is the stock one.").AllowServer();
         HeldProbe = G.Text("heldprobe", "heldprobe", "", Tier.ChatOnly, Effect.Restart,
             help: "Debug: hold this image as if the server had sent it, at the first NUI draw 50 s after boot.");
     }

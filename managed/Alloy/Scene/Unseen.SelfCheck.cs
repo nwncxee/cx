@@ -128,8 +128,8 @@ internal static class UnseenSelfCheck
                      $"a creature that arrives out of sight fades up as a silhouette, never through its own colours: {Unseen.Amount(body.Index)}");
 
         Knob? row = KnobGroup.Find("silhouette.enabled");
-        check.Expect(row is { Tier: Tier.User } && row.Group.Category == "Graphics" && row.Group.Submenu == "World",
-                     "the silhouette's switch is a plain row under Graphics, World, not behind the Advanced rows");
+        check.Expect(row is { Tier: Tier.User } && row.EffectiveCategory == "Graphics" && row.EffectiveSubmenu == "Effects & Visuals",
+                     "the silhouette's switch is a plain row under Graphics, Effects & Visuals, not behind the Advanced rows");
 
         bool had = Unseen.Enabled.V;
         try

@@ -19,42 +19,43 @@ internal static class VolumetricFog
 
     static VolumetricFog()
     {
-        G = KnobGroup.Declare("vfog", "Graphics", "World", master: "Volumetric fog", masterDefault: false,
-            masterHelp: "Fog as a lit volume: sunlight falls through it in shafts, lamps glow in it and it drifts on the "
-                      + "wind, built from the area's own fog colour and distance. Replaces the fog above; costs GPU time. "
-                      + "Off, the same volume still carries far rain while it rains, and nothing else.",
-            order: 345, title: "Volumetric fog");
+        G = KnobGroup.Declare("vfog", "Graphics", "Environment", master: "Volumetric fog", masterDefault: false,
+            masterHelp: "Replaces standard fog with 3D drifting mist featuring sunlight shafts and glowing lamps. Higher GPU cost.",
+            order: 644, title: "Volumetric fog", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
         G.Status = FogVolume.Describe;
-        Quality = G.Dropdown("quality", "Fog detail", Levels, "medium", new[] { "Low", "Medium", "High", "Ultra" },
-                             tier: Tier.Advanced, help: "How finely the fog volume is divided. Higher shows sharper light shafts and costs more.")
+        Quality = G.Dropdown("quality", "Fog quality", Levels, "medium", new[] { "Low", "Medium", "High", "Ultra" },
+                             tier: Tier.Advanced,
+                             help: "Resolution of the 3D fog effect. Higher produces crisper light shafts and softer gradients at a higher GPU cost.")
                    .Ladder(CX.Alloy.Quality.Effects, "low", "low", "medium", "high").AllowServer();
 
         G.Section("Look");
-        Haze = G.Slider("haze", "Haze in the air", 0f, 0.9f, 0.01f, 0f, tier: Tier.Advanced,
-                        help: "How much of the area's fog hangs in the air close by. More shows stronger shafts and glows; 0 keeps the near air clear.").AllowServer();
-        Sun = G.Slider("sun", "Sun shafts", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
-                       help: "How much of the fog's light falls as sunbeams: more is brighter shafts and darker shade between them. 0 is even fog.").AllowServer();
-        Lights = G.Slider("lights", "Lamp glow", 0f, 4f, 0.05f, 0.15f, tier: Tier.Advanced, help: "How brightly torches and lamps glow in the fog.").AllowServer();
-        Reach = G.Slider("reach", "Lamp strength by reach", 0f, 1f, 0.05f, 0.1f, tier: Tier.Advanced,
-                         help: "How much brighter a lamp that reaches further glows, with a hotter core: 0 makes every lamp glow alike, 1 is twice the reach for four times the light.").AllowServer();
-        Sky = G.Slider("sky", "Fog takes the sky colour", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
-                       help: "How far the fog's own light moves from the area's fog colour toward the sky's. 0 is the area's colour.").AllowServer();
+        Haze = G.Slider("haze", "Nearby haze", 0f, 0.9f, 0.01f, 0f, tier: Tier.Advanced,
+                        help: "How much mist hangs in the air close to you. Higher makes sunbeams and lamp glows more visible; 0 keeps nearby air clear.").AllowServer();
+        Sun = G.Slider("sun", "Sunbeam strength", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
+                       help: "How strongly sunlight cuts bright beams and dark shadows through the fog. 0 keeps fog evenly lit.").AllowServer();
+        Lights = G.Slider("lights", "Lamp glow", 0f, 4f, 0.05f, 0.15f, tier: Tier.Advanced,
+                          help: "How brightly torches, lamps, and spell lights glow inside the fog.").AllowServer();
+        Reach = G.Slider("reach", "Large-lamp boost", 0f, 1f, 0.05f, 0.1f, tier: Tier.Advanced,
+                         help: "Makes wide-reaching lights glow more strongly in fog than small candles. 0 treats all lamps evenly.").AllowServer();
+        Sky = G.Slider("sky", "Sky color blend", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
+                       help: "How much the fog's glow shifts from the area's fog color toward the sky color. 0 uses the area color.").AllowServer();
 
         G.Section("Shape");
-        Aniso = G.Slider("aniso", "Forward scattering", 0f, 0.9f, 0.05f, 0.4f, tier: Tier.Advanced,
-                         help: "How much brighter the fog looks toward a light than away from it.").AllowServer();
-        Height = G.Slider("height", "Haze height falloff", 0f, 0.2f, 0.005f, 0.08f, "/m", Tier.Advanced,
-                          help: "How fast the haze thins above the ground you stand on; 0 = the same at every height.").AllowServer();
-        Floor = G.Slider("floor", "Haze floor", -20f, 50f, 1f, 0f, "m", Tier.Advanced,
-                         help: "Height above your feet where the haze starts to thin.").AllowServer();
-        Noise = G.Slider("noise", "Patchiness", 0f, 1f, 0.05f, 0.6f, tier: Tier.Advanced,
-                         help: "How uneven the haze is; 0 is even haze.").AllowServer();
-        NoiseSize = G.Slider("noisesize", "Patch size", 2f, 64f, 1f, 16f, "m", Tier.Advanced, help: "Size of the haze's patches.").AllowServer();
+        Aniso = G.Slider("aniso", "Light scatter direction", 0f, 0.9f, 0.05f, 0.4f, tier: Tier.Advanced,
+                         help: "Makes fog glow brighter when looking toward the sun or a lamp than away from it.").AllowServer();
+        Height = G.Slider("height", "Height thinning", 0f, 0.2f, 0.005f, 0.08f, "/m", Tier.Advanced,
+                          help: "How quickly nearby haze clears as it rises above the ground. 0 keeps haze uniform at all heights.").AllowServer();
+        Floor = G.Slider("floor", "Haze floor height", -20f, 50f, 1f, 0f, "m", Tier.Advanced,
+                         help: "Height relative to your feet where nearby haze starts thinning upward.").AllowServer();
+        Noise = G.Slider("noise", "Mist patchiness", 0f, 1f, 0.05f, 0.6f, tier: Tier.Advanced,
+                         help: "Adds swirling thick and thin patches to the haze. 0 makes smooth, uniform mist.").AllowServer();
+        NoiseSize = G.Slider("noisesize", "Patch size", 2f, 64f, 1f, 16f, "m", Tier.Advanced,
+                             help: "Size of the drifting mist clouds when Mist patchiness is enabled.").AllowServer();
         Wind = G.Slider("wind", "Drift speed", 0f, 8f, 0.1f, 1.5f, "m/s", Tier.Advanced,
-                        help: "How fast the patches drift, along the area's wind.").AllowServer();
-        Top = G.Slider("top", "Fog bank height", 2f, 100f, 1f, 15f, "m", Tier.Advanced,
-                       help: "How far above the ground the fog reaches before it thins away: the sky shows above it, and tall things rise out of it.").AllowServer();
+                        help: "How quickly mist patches drift across the area with the wind.").AllowServer();
+        Top = G.Slider("top", "Fog ceiling", 2f, 100f, 1f, 15f, "m", Tier.Advanced,
+                       help: "Height above the ground where volumetric fog tapers off so tall towers and sky remain clear.").AllowServer();
 
         G.Section("");
         Temporal = G.Slider("temporal", "temporal", 0f, 0.98f, 0.01f, 0.9f, tier: Tier.ChatOnly,

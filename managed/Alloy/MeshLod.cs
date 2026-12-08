@@ -12,20 +12,20 @@ internal static class Lod
 
     static Lod()
     {
-        G = KnobGroup.Declare("lod", "Graphics", "Quality", master: "Automatic mesh detail",
+        G = KnobGroup.Declare("lod", "Graphics", "Renderer & Quality", master: "Automatic mesh detail",
             masterHelp: "Distant walls and floors are drawn from a simplified copy of their own mesh. "
                       + "A model that ships its own detail levels keeps them and is never simplified. "
                       + "Off draws every model at full detail at every distance, which is what the game does.",
-            masterTier: Tier.ChatOnly, order: 304, title: "Model detail",
-            masterChanged: CasterPass.ShadowInvalidate);
+            masterTier: Tier.ChatOnly, order: 604, title: "Model detail",
+            masterChanged: CasterPass.ShadowInvalidate, alloyOnly: true);
         G.Master!.AllowServer();
         G.Status = MeshLod.Describe;
         Px1 = G.Slider("px1", "Full detail above", 50f, 2000f, 10f, 500f, "px", Tier.Advanced,
-                       help: "A mesh wider than this on screen is drawn exactly as authored.",
+                       help: "Models wider than this on screen stay at full geometric detail. Lower values simplify models sooner for better performance.",
                        changed: CasterPass.ShadowInvalidate)
                .Ladder(Quality.Detail, 800f, 650f, 500f, 300f).AllowServer();
         Px2 = G.Slider("px2", "Lowest detail below", 10f, 1000f, 10f, 150f, "px", Tier.Advanced,
-                       help: "Below this a mesh is drawn from its smallest copy. Between the two it takes the middle one.",
+                       help: "Models smaller than this on screen use the simplest version. Sizes in between use medium detail.",
                        changed: CasterPass.ShadowInvalidate)
                .Ladder(Quality.Detail, 300f, 220f, 150f, 80f).AllowServer();
         // every row here feeds the SHADOW views' thresholds too, and no static bake is keyed on them

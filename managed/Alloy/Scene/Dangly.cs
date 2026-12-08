@@ -18,39 +18,30 @@ internal static class Dangly
 
     static Dangly()
     {
-        G = KnobGroup.Declare("dangly", "Graphics", "Motion", master: "Swaying cloaks and hair",
+        G = KnobGroup.Declare("dangly", "Graphics", "Effects & Visuals", master: "Swaying cloaks and hair",
             masterHelp: "Cloaks, hair, banners and other swaying parts move with wind and their own weight. Off, "
                       + "they go rigid: nothing else sways them, so this is a cfg-only switch.",
-            masterTier: Tier.ChatOnly, order: 352, title: "Cloaks and hair");
+            masterTier: Tier.ChatOnly, order: 664, title: "Cloth & hair physics", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
 
-        Motion = G.Dropdown("motion", "Motion", new[] { MotionAuto, MotionVanilla }, MotionAuto,
+        Motion = G.Dropdown("motion", "Physics style", new[] { MotionAuto, MotionVanilla }, MotionAuto,
                             new[] { "automatic", "stock" },
-                            help: "Automatic moves each part the way its own model asks to be moved -- leaves and "
-                                + "cloth sway and ring, cloaks swing, hair jiggles. Stock moves every part the "
-                                + "way the unmodified game does.").AllowServer();
+                            help: "Automatic gives cloaks, hair, banners, and leaves natural swinging and swaying motion. "
+                                + "Stock uses the game's original simple sway.").AllowServer();
 
         G.Section("Forces");
-        WindGain = G.Slider("windgain", "Wind response", 0f, 3f, 0.05f, 1f,
-                            help: "How hard moving air pushes a part -- the wind, and the air a moving character "
-                                + "runs through. 0 = none.").AllowServer();
-        Tilt = G.Slider("tilt", "Gravity", 0f, 1f, 0.05f, 1f,
-                        help: "How fully a part on a tipped-over object falls toward the ground. 0 = it keeps "
-                            + "hanging the way its model authored it.").AllowServer();
-        Breeze = G.Slider("breeze", "Base breeze", 0f, 2f, 0.05f, 0.5f,
-                          help: "The least wind an outdoor area blows, so a still one is not frozen: 1 = an "
-                              + "area set to weak wind, 2 = strong. 0 = only what the area sets. Automatic motion "
-                              + "only.").AllowServer();
+        WindGain = G.Slider("windgain", "Wind strength", 0f, 3f, 0.05f, 1f,
+                            help: "How strongly wind and character movement push cloaks, banners, and hair. 0 removes wind push.").AllowServer();
+        Tilt = G.Slider("tilt", "Gravity pull", 0f, 1f, 0.05f, 1f,
+                        help: "How naturally hanging cloth and chains droop toward the ground when tilted. 0 keeps them stiff.").AllowServer();
+        Breeze = G.Slider("breeze", "Minimum outdoor breeze", 0f, 2f, 0.05f, 0.5f,
+                          help: "Adds a gentle baseline breeze outdoors so calm areas still show subtle motion. 0 uses only the area's wind. Automatic physics only.").AllowServer();
 
         G.Section("Movement");
-        Cage = G.Slider("cage", "Freedom of movement", 0.5f, 4f, 0.1f, 1.5f, tier: Tier.Advanced,
-                        help: "How far short hair, body parts, worn clothing and short plants may move from where "
-                            + "the model puts them: x the authored limit. Hanging cloth and tall plants swing "
-                            + "freely. Automatic motion only.").AllowServer();
-        Strand = G.Slider("strand", "Hair swing", 0f, 2f, 0.05f, 1f,
-                          help: "How freely long hair, braids and tails swing on a moving character, and they "
-                              + "rest against the body instead of passing through it. Higher is looser. 0 = held "
-                              + "like clothing. Automatic motion only.").AllowServer();
+        Strand = G.Slider("strand", "Long hair & tail swing", 0f, 2f, 0.05f, 1f,
+                          help: "How freely long hair, braids, and tails swing while moving without clipping through the body. 0 keeps them stiff. Automatic physics only.").AllowServer();
+        Cage = G.Slider("cage", "Short cloth & hair range", 0.5f, 4f, 0.1f, 1.5f, tier: Tier.Advanced,
+                        help: "How far short hair, worn clothing, and small plants may sway from their resting spot. Higher allows looser motion. Automatic physics only.").AllowServer();
 
         G.Section("");
         Sway = G.Toggle("sway", "sway", true, tier: Tier.ChatOnly,

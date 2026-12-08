@@ -24,39 +24,38 @@ internal static class InteractKnobs
 
     static InteractKnobs()
     {
-        G = KnobGroup.Declare("interact", "Controls", "Interact", order: 545, master: "Enable the Interact keys",
-            masterHelp: "One key acts on the nearest thing worth acting on: an exit, loot, an item, a door, someone to "
-                      + "talk to or an activatable, as clicking it would. Off, every Interact key reaches the game.");
+        G = KnobGroup.Declare("interact", "Controls", "Interact", order: 420, title: "Interact", master: "Enable Interact keys",
+            masterHelp: "Lets you bind a quick key to use the nearest exit, loot, item, door, NPC, or object. Off passes those keys directly to the game.");
         Enabled = G.Master!.AllowServer();
-        G.Section("Keys");
-        Key = G.KeyBind("key", "Interact", help: "Runs every rule below in order and acts on the first thing that qualifies.",
+        G.Section("Keybinds");
+        Key = G.KeyBind("key", "Interact", help: "Checks the enabled rules below from top to bottom and interacts with the first matching object in range.",
                        changed: InteractInput.KeysChanged).AllowServer();
-        TransitionKey = G.KeyBind("transitionkey", "Transition", help: $"Takes an area transition within {Near}.",
+        TransitionKey = G.KeyBind("transitionkey", "Transition", help: $"Uses the nearest area transition within {Near}.",
                                   changed: InteractInput.KeysChanged).AllowServer();
-        LootKey = G.KeyBind("lootkey", "Loot", help: "Opens the nearest corpse or body bag within range.", changed: InteractInput.KeysChanged).AllowServer();
-        PickUpKey = G.KeyBind("pickupkey", "Pick up", help: "Picks up the nearest item on the ground within range.",
+        LootKey = G.KeyBind("lootkey", "Loot", help: "Opens the nearest lootable corpse or body bag within range.", changed: InteractInput.KeysChanged).AllowServer();
+        PickUpKey = G.KeyBind("pickupkey", "Pick up", help: "Picks up the nearest item lying on the ground within range.",
                               changed: InteractInput.KeysChanged).AllowServer();
         DoorKey = G.KeyBind("doorkey", "Door", help: "Opens or closes the nearest door within range.", changed: InteractInput.KeysChanged).AllowServer();
-        TalkKey = G.KeyBind("talkkey", "Talk", help: "Talks to the nearest friendly or neutral creature within range.",
+        TalkKey = G.KeyBind("talkkey", "Talk", help: "Starts a conversation with the nearest friendly or neutral NPC within range.",
                            changed: InteractInput.KeysChanged).AllowServer();
-        ActivatableKey = G.KeyBind("activatablekey", "Activatable", help: "Activates the nearest usable placeable within range.",
+        ActivatableKey = G.KeyBind("activatablekey", "Activatable", help: "Uses the nearest usable object, chest, or lever within range.",
                                    changed: InteractInput.KeysChanged).AllowServer();
         Keys = new[] { Key, TransitionKey, LootKey, PickUpKey, DoorKey, TalkKey, ActivatableKey };
-        G.Section("The Interact key runs");
-        Transitions = G.Toggle("transition", "Area transitions", true, help: $"An exit within {Near} comes before everything else.").AllowServer();
-        Loot = G.Toggle("loot", "Loot", true, help: "A corpse or body bag you can loot, within range.").AllowServer();
-        PickUp = G.Toggle("pickup", "Pick up", true, help: "An item on the ground, within range.").AllowServer();
-        Doors = G.Toggle("door", "Doors", true, help: "A door to open or close, within range.").AllowServer();
-        Talk = G.Toggle("talk", "Talk", true, help: "A friendly or neutral creature outside your party, within range.").AllowServer();
-        Activatables = G.Toggle("activatable", "Activatables", true, help: "A usable, unlocked, untrapped placeable, within range.").AllowServer();
-        Range = G.Slider("range", "Range", 0f, InteractCore.Reach, 0.5f, InteractCore.Reach, "m",
-                         help: $"How far Interact and its single-rule keys reach, except Transition (always {Near}).").AllowServer();
-        Cycle = G.Toggle("cycle", "Cycle through nearby targets", false, Tier.Advanced,
-                         help: "Skips objects you already interacted with so repeated presses move through nearby loot or placeables. Off, always acts on the nearest qualifying target.").AllowServer();
-        G.Section("When nothing qualifies");
-        FeedbackText = G.Toggle("feedbacktext", "Show a line", true, help: "A short line at the top of the screen says why nothing happened.").AllowServer();
-        FeedbackSound = G.Toggle("feedbacksound", "Play a sound", true, help: "A quiet sound plays.").AllowServer();
-        Sound = G.Text("sound", "Sound", "gui_nowalk", help: "The sound's resref. The default is the one the game plays when it refuses a move.",
+        G.Section("Interact priority");
+        Transitions = G.Toggle("transition", "Area transitions", true, help: $"Includes nearby area exits (always within {Near}) as the highest priority for the Interact key.").AllowServer();
+        Loot = G.Toggle("loot", "Loot", true, help: "Includes lootable corpses and body bags within range for the Interact key.").AllowServer();
+        PickUp = G.Toggle("pickup", "Pick up", true, help: "Includes items lying on the ground within range for the Interact key.").AllowServer();
+        Doors = G.Toggle("door", "Doors", true, help: "Includes doors to open or close within range for the Interact key.").AllowServer();
+        Talk = G.Toggle("talk", "Talk", true, help: "Includes friendly or neutral NPCs outside your party within range for the Interact key.").AllowServer();
+        Activatables = G.Toggle("activatable", "Activatables", true, help: "Includes unlocked, untrapped usable objects within range for the Interact key.").AllowServer();
+        Range = G.Slider("range", "Interact range", 0f, InteractCore.Reach, 0.5f, InteractCore.Reach, "m",
+                         help: $"Maximum search distance in meters for Interact keys, except area transitions (always {Near}).").AllowServer();
+        Cycle = G.Toggle("cycle", "Cycle nearby targets", false, Tier.Advanced,
+                         help: "Skips objects you recently interacted with so repeated presses move to the next item or loot pile. Off always picks the closest target.").AllowServer();
+        G.Section("When nothing is in range");
+        FeedbackText = G.Toggle("feedbacktext", "Show feedback message", true, help: "Displays a short message at the top of the screen explaining why an Interact key did nothing.").AllowServer();
+        FeedbackSound = G.Toggle("feedbacksound", "Play feedback sound", true, help: "Plays a subtle sound when an Interact key finds nothing in range.").AllowServer();
+        Sound = G.Text("sound", "Sound effect", "gui_nowalk", help: "Game sound filename (without extension) to play when nothing is in range. Defaults to gui_nowalk, the blocked-move sound.",
                        changed: InteractInput.SoundChanged).AllowServer();
         Sound.Note = InteractInput.SoundNote;
         Sound.ShowIf = static () => FeedbackSound.V;

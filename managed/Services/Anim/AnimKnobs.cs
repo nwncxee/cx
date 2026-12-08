@@ -34,11 +34,10 @@ internal static class AnimKnobs
 
     static AnimKnobs()
     {
-        G = KnobGroup.Declare("anim", "Graphics", "Motion", master: "Procedural animations",
-            masterHelp: "Corrections on top of the game's own animation: feet that stand on the floor that is "
-                      + "drawn, strides that match the pace, leaning, body weight and hit reactions. Off, every "
-                      + "correction below reads off and characters animate exactly as the stock game plays them.",
-            header: "Client-side only.", order: 350, title: "Animation");
+        G = KnobGroup.Declare("anim", "General", "General", master: "Procedural character animations",
+            masterHelp: "Smooths movement transitions, plants feet on stairs and slopes, and adds natural leaning and "
+                      + "hit reactions. Client-side only; off uses stock animations.",
+            header: "", order: 102, title: "Character animations");
         Enabled = G.Master!.AllowServer();
         Distance = G.Slider("distance", "Detail distance", 10f, 80f, 5f, 30f, "m", tier: Tier.ChatOnly,
             help: "Characters farther than this from yours keep the engine's own animation: at that range the corrections cannot be seen, and a crowded area pays for every character in it. Cloaks stay in step at any distance.").AllowServer();

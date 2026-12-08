@@ -32,52 +32,54 @@ internal static class NameplateKnobs
 
     static NameplateKnobs()
     {
-        G = KnobGroup.Declare("nameplate", "Interface", "Names & combat text", master: "Enable CX nameplates and chat bubbles",
-            masterHelp: "Names, health and speech bubbles drawn by CX: sharper text, portraits, stacked lines. Off, the stock game's names and bubbles draw.",
-            order: 220, title: "Nameplates");
+        G = KnobGroup.Declare("nameplate", "Interface", "Nameplates & Combat", master: "Enable CX nameplates & chat bubbles",
+            masterHelp: "Draws sharper nameplates, portraits, and stacked speech bubbles over characters. Off uses the stock game's names and bubbles.",
+            order: 220, title: "Nameplates & chat bubbles");
         Enabled = G.Master!.AllowServer();
 
-        G.Section("Nameplates and bubbles");
-        Background = G.Toggle("background", "Background", true, help: "A box behind names and bubbles, as in the stock game.").AllowServer();
-        MaxDist = G.Slider("maxdist", "Visible distance", 0f, DistMax, 5f, 45f, "m",
-                           help: "Names and bubbles past this distance are not drawn. 0 draws them all.").AllowServer();
-        FadeDist = G.Slider("fadedist", "Fade band", 0f, DistMax, 1f, 10f, "m", Tier.Advanced,
-                            help: "They fade out over this distance before Visible distance.").AllowServer();
-        Width = G.Slider("width", "Text width", WidthMin, WidthMax, 10f, 300f, "px", Tier.Advanced,
-                         help: "The widest a name or a bubble gets before wrapping.").AllowServer();
-        Anim = G.Slider("anim", "Animation", 0, 1000, 10, 180, "ms", Tier.ChatOnly, help: "0 = they pop in.").AllowServer();
-        BehindWalls = G.Slider("behindwalls", "Behind walls", 0, 100, 5, 100, "%",
-                               help: "How much of a name or bubble still shows while a wall or the ground hides its creature from the camera. 100 % shows it fully, as in the stock game. Alloy only.").AllowServer();
-
         G.Section("Nameplates");
-        Portraits = G.Toggle("portraits", "Portrait", true, help: "A portrait beside the name.").AllowServer();
-        HealthBand = G.Toggle("healthband", "Health colour", true, help: "The name is tinted by the creature's health, as in the stock game.").AllowServer();
-        Apart = G.Toggle("apart", "Keep names apart", false,
-                         help: "Nameplates that would overlap move apart and stack. Off, each stays over its creature and they overlap, as in the stock game.").AllowServer();
-        Titles = G.Toggle("titles", "Titles on their own line", true, Tier.Advanced,
-                          help: "A long name's part in brackets, like [Wide-Eyed Machinist], goes on a line of its own.").AllowServer();
-        WhileTalking = G.Toggle("whiletalking", "Show while talking", false,
-                                help: "Hovering or Tab still shows the nameplate of someone talking, under their bubble. The stock game hides it until they finish.").AllowServer();
-        ClickToTell = G.Toggle("clicktotell", "Click a name to tell", false, Tier.Advanced,
-                               help: "Clicking the name starts a tell. Takes the click the world would have had.").AllowServer();
+        Portraits = G.Toggle("portraits", "Show portraits", true,
+                             help: "Displays each creature's portrait next to its nameplate.").AllowServer();
+        HealthBand = G.Toggle("healthband", "Health colour tint", true,
+                              help: "Tints creature names based on remaining health, matching the stock game.").AllowServer();
+        Apart = G.Toggle("apart", "Prevent overlapping names", false,
+                         help: "Spreads nearby nameplates apart so crowded names stay readable. Off lets them overlap like the stock game.").AllowServer();
+        WhileTalking = G.Toggle("whiletalking", "Show name while talking", false,
+                                help: "Keeps a character's nameplate visible under their chat bubble when hovered or holding Tab.").AllowServer();
+        Titles = G.Toggle("titles", "Separate bracketed titles", true, Tier.Advanced,
+                          help: "Moves bracketed titles like [Archmage] onto their own line below the name.").AllowServer();
+        ClickToTell = G.Toggle("clicktotell", "Click name to send tell", false, Tier.Advanced,
+                               help: "Clicking a player's nameplate opens a tell to them (consumes the click instead of targeting the world).").AllowServer();
         Plate = new TextStyle(G, "names", outline: 1, tier: Tier.Advanced);
 
         G.Section("Chat bubbles");
-        Speaker = G.Dropdown("speaker", "Speaker", new[] { SpeakerName | SpeakerPortrait, SpeakerName, SpeakerPortrait, 0 },
+        Speaker = G.Dropdown("speaker", "Bubble header", new[] { SpeakerName | SpeakerPortrait, SpeakerName, SpeakerPortrait, 0 },
                              SpeakerName | SpeakerPortrait, new[] { "Name and portrait", "Name only", "Portrait only", "Neither (stock)" },
-                             help: "Who is talking: their name above the bubble, their portrait beside it. "
-                                 + "A nameplate shown under the bubble takes over what it already shows.").AllowServer();
+                             help: "Shows the speaker's name and/or portrait on chat bubbles. Avoids duplicating what a visible nameplate already shows.").AllowServer();
+        Queue = G.Dropdown("queue", "Stacked messages", new[] { 1, 2, 3, 4 }, 2,
+                           help: "How many recent messages stay stacked in a character's chat bubble (stock keeps 1).").AllowServer();
+        ChannelStyle = G.Toggle("channelstyle", "Style by channel", true, Tier.Advanced,
+                                help: "Applies distinct colours and emphasis to shouts, whispers, and emotes.").AllowServer();
+        Bubble = new TextStyle(G, "chat bubbles", prefix: "bubble", outline: 1, tier: Tier.Advanced);
         // ponytail: 6 lines tops, as the portrait is the engine's MEDIUM (64x100) image; a bigger one needs the LARGE fetched
         PortraitLines = G.Dropdown("portraitsize", "Portrait size", new[] { 2, 3, 4, 5, 6 }, 3,
                                    new[] { "2 lines", "3 lines", "4 lines", "5 lines", "6 lines" }, tier: Tier.ChatOnly,
                                    help: "How tall the portrait beside a bubble is, in lines of bubble text.").AllowServer();
-        Queue = G.Dropdown("queue", "Messages kept", new[] { 1, 2, 3, 4 }, 2,
-                           help: "How many recent things someone said stack in their bubble. The stock game keeps 1.").AllowServer();
         Lines = G.Slider("lines", "Lines per message", 1, PlateTable.MaxWrapped, 1, PlateTable.MaxWrapped, tier: Tier.ChatOnly,
                          help: "A longer message is cut to this many wrapped lines.").AllowServer();
-        ChannelStyle = G.Toggle("channelstyle", "Colour by channel", true, Tier.Advanced,
-                                help: "Shouts, whispers and emotes get their own colour and emphasis.").AllowServer();
-        Bubble = new TextStyle(G, "chat bubbles", prefix: "bubble", outline: 1, tier: Tier.Advanced);
+
+        G.Section("Visibility & style");
+        Background = G.Toggle("background", "Show background box", true,
+                              help: "Draws a translucent panel behind names and chat bubbles for readability.").AllowServer();
+        MaxDist = G.Slider("maxdist", "Visible distance", 0f, DistMax, 5f, 45f, "m",
+                           help: "Maximum distance at which names and bubbles appear. Set to 0 to show at any range.").AllowServer();
+        BehindWalls = G.Slider("behindwalls", "Opacity behind walls", 0, 100, 5, 100, "%",
+                               help: "How visible names and bubbles stay when a wall or terrain blocks line of sight (100% is always opaque, 0% hides them).").AllowServer().NeedsAlloy();
+        FadeDist = G.Slider("fadedist", "Fade distance", 0f, DistMax, 1f, 10f, "m", Tier.Advanced,
+                            help: "Distance over which names and bubbles smoothly fade out before disappearing.").AllowServer();
+        Width = G.Slider("width", "Maximum text width", WidthMin, WidthMax, 10f, 300f, "px", Tier.Advanced,
+                         help: "Widest a nameplate or chat bubble grows before wrapping to a new line.").AllowServer();
+        Anim = G.Slider("anim", "Animation", 0, 1000, 10, 180, "ms", Tier.ChatOnly, help: "0 = they pop in.").AllowServer();
         Probe = G.Button("probe", "probe", NameplateService.ArmProbe, Tier.ChatOnly);
     }
 }

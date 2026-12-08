@@ -35,75 +35,89 @@ internal static class UiKnobs
 
     static UiKnobs()
     {
-        G = KnobGroup.Declare("ui", "Interface", "Windows & text", order: 200);
-        int[] ladder = new int[TextRig.MaxFontPx - TextRig.MinFontPx + 1];
-        for (int i = 0; i < ladder.Length; i++) ladder[i] = TextRig.MinFontPx + i;
-        Font = G.Dropdown("font", "Text size", ladder, (int)Metrics.DesignFontPx, layout: true,
-                          help: "Size of the text in every CX window and label. Each element may set its own in its Text rows; a chat window on its gear.",
-                          changed: UiHostService.ApplyFont).AllowServer();
-        FontRegistry.MigrateStored("ui.typeface", "ui.weight", "ui.style");
-        Typeface = FontRegistry.Lists(G.Dropdown("typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, layout: true, open: true,
-                              help: "The font every CX window draws with: the built-in DejaVu Sans, a font.<name> from cx.cfg, one installed on this machine, or one the server you are on supplies. Each element may pick its own in its Text rows. Type in the list to search.",
-                              changed: UiHostService.AskTypeface)).AllowServer();
-        FontWeight = G.Dropdown("weight", "Default weight", TextStyle.Weights, FontRegistry.Regular, layout: true,
-                            help: "How heavy the letters are, for text that asks for no weight of its own: 400 is regular, 700 bold. A family without that weight draws the nearest one it has.",
-                            changed: UiHostService.AskTypeface).AllowServer();
-        FontStyle = G.Dropdown("style", "Default style", TextStyle.RowStyles[1..], FontRegistry.StyleNormal,
-                           TextStyle.StyleNames[1..], layout: true,
-                           help: "Upright or italic letters, for text that asks for no style of its own. A family with no italic draws upright.",
-                           changed: UiHostService.AskTypeface).AllowServer();
-        FontWeight.ShowIf = FontStyle.ShowIf = static () => FontRegistry.IsFamily(Typeface.V);   // the built-in face and a declared font are one face
-        ConsoleScale = G.Slider("consolescale", "Console text size", 1f, 3f, 0.25f, 1.5f, "x", Tier.Advanced,
-                                help: "Size of the ~ console and the other text the game prints on screen, over the game's own 14px grid. Needs the Alloy renderer.").AllowServer();
-        ConsoleOutline = G.Dropdown("consoleoutline", "Console text outline", TextStyle.OutlineLevels, 1, TextStyle.OutlineNames, tier: Tier.Advanced,
-                                    help: "A dark edge around the letters of the ~ console and the other text the game prints on screen, so they read over a bright scene. Needs the Alloy renderer.").AllowServer();
-        HoverFocus = G.Toggle("hoverfocus", "Focus a window by hovering", false, Tier.Advanced,
-                              help: "A CX window takes the keyboard when the pointer rests on it, without a click.").AllowServer();
-        Snap = G.Toggle("snap", "Snap windows to a grid", false, Tier.Advanced,
-                        help: "Shows a grid while you move or resize a window, and the window lands on its points.").AllowServer();
-        GridPx = G.Dropdown("gridpx", "Grid size", new[] { 25, 50, 75, 100, 150, 200 }, 50, tier: Tier.Advanced,
-                            help: "Spacing of the grid points, in screen px.").AllowServer();
-        EdgeSnap = G.Toggle("edgesnap", "Snap to screen edges", true,
-                            help: "Dragged windows stick to the screen edge and to each other.").AllowServer();
-        TextEdit = G.Toggle("textedit", "Modern editing in game text boxes", true,
-                            help: "The game's own text boxes get selection (mouse drag, double-click, Shift+arrows, Ctrl+A), Ctrl+C/X/V, and Ctrl+arrow/Backspace/Delete by word. Needs the Alloy renderer.").AllowServer();
-        Streaming = G.Toggle("streaming", "Show streaming progress", true,
-                             help: "A thin bar at the top of the screen while the area is still arriving after the load screen: textures, geometry and light charts. You can play meanwhile; it hides once everything has landed. Needs the Alloy renderer.").AllowServer();
-        HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor when HUD is hidden", false, changed: RustHost.MouseLookSyncAction,
-                                 help: "Hides the mouse cursor while the HUD is toggled off with H in any camera mode. Camera movement and clicking still work normally; the cursor reappears for dialogs, menus, and when the window loses focus.").AllowServer();
-        G.Section("Look");
-        Look = G.Dropdown("look", "Look", new[] { Theme.LookNative, Theme.LookFlat }, Theme.LookNative, new[] { "Game art", "Flat colour" },
-                          help: "Every CX window, chat included: Game art wears NWN's own GUI textures and colours (a server may re-skin them or hold this choice); Flat colour draws plain panels in the palette below.",
+        G = KnobGroup.Declare("ui", "Interface", "Theme & Fonts", order: 200, title: "Theme & fonts");
+
+        G.Section("Theme");
+        Look = G.Dropdown("look", "Window style", new[] { Theme.LookNative, Theme.LookFlat }, Theme.LookNative, new[] { "Game art", "Flat colour" },
+                          help: "Visual style for all CX windows. Game art matches NWN's UI textures; Flat colour uses clean panels with the palette below.",
                           changed: Theme.Apply).AllowServer();
         string[] ids = new string[Theme.Palettes.Length], labels = new string[ids.Length];
         for (int i = 0; i < ids.Length; i++) { ids[i] = Theme.Palettes[i].Id; labels[i] = Theme.Palettes[i].Label; }
-        Palette = G.Dropdown("palette", "Palette", ids, ids[0], labels, open: true,
+        Palette = G.Dropdown("palette", "Colour palette", ids, ids[0], labels, open: true,
                              parse: v => (Theme.ValidId(v), v),
-                             help: "The colours of every CX window in the Flat colour look: a built-in set, Custom (edit it below), or one a palette file supplies -- yours in override/, or the server's. A server may hold this choice.",
+                             help: "Colour scheme used by the Flat colour style. Choose a built-in set, Custom to edit colours below, or a palette file from your override folder or server.",
                              changed: Theme.Apply).AllowServer();
-        G.Section("Custom palette");
+
+        G.Accordion("Custom palette");
+        G.Button("customfrom", "Copy from previous palette", PaletteShare.StartFromPrevious, Tier.User,
+                 help: "Copies your previously selected palette into the custom colours and switches to Custom.");
+        CustomName = G.Text("customname", "Palette file name", "mine", Tier.User,
+                            help: "Short name (1-10 letters, digits, or _) used when saving as cxpal_<name>.txt.");
+        G.Button("customsave", "Save to override folder", PaletteShare.Save, Tier.User,
+                 help: "Saves your custom palette to override/cxpal_<name>.txt so it appears in the palette list and can be shared.");
+        G.Button("customcopy", "Copy palette to clipboard", PaletteShare.Copy, Tier.User,
+                 help: "Copies the current palette as shareable text.");
+        G.Button("custompaste", "Paste palette from clipboard", PaletteShare.Paste, Tier.User,
+                 help: "Imports palette text from your clipboard into the custom colours and switches to Custom.");
+        G.Accordion("Custom palette", compact: true);
+        G.Section("Palette colours");
         CustomRgb = new Knob<uint>[PaletteText.Labels.Length];
         for (int i = 0; i < CustomRgb.Length; i++)
             CustomRgb[i] = G.Swatch("custom_" + ((Role)i).ToString().ToLowerInvariant(), PaletteText.Labels[i], Theme.Palettes[0].Rgba[i],
-                                    Tier.Advanced, help: "A colour of the Custom palette; pick Custom under Palette to edit it.", changed: Theme.Apply).AllowServer();
-        G.Button("customfrom", "Start from the previous palette", PaletteShare.StartFromPrevious, Tier.Advanced,
-                 help: "Copy the palette you used before Custom into the custom colours, to edit from there.");
-        CustomName = G.Text("customname", "Palette file name", "mine", Tier.Advanced,
-                            help: "The id the custom palette saves under: 1-10 of a-z, 0-9 and _. Saved as cxpal_<id>.txt.");
-        G.Button("customsave", "Save to override folder", PaletteShare.Save, Tier.Advanced,
-                 help: "Write the custom palette to override/cxpal_<id>.txt. It joins the Palette list; send the file to share it.");
-        G.Button("customcopy", "Copy palette to clipboard", PaletteShare.Copy, Tier.Advanced,
-                 help: "The current palette as palette-file text, ready to paste to someone.");
-        G.Button("custompaste", "Paste palette from clipboard", PaletteShare.Paste, Tier.Advanced,
-                 help: "Read palette-file text from the clipboard into the custom colours and switch to Custom.");
+                                    Tier.User, help: "Colour used when Colour palette is set to Custom.", changed: Theme.Apply).AllowServer();
+        G.Accordion(null);
+
+        G.Section("Text");
+        int[] ladder = new int[TextRig.MaxFontPx - TextRig.MinFontPx + 1];
+        for (int i = 0; i < ladder.Length; i++) ladder[i] = TextRig.MinFontPx + i;
+        Font = G.Dropdown("font", "Text size", ladder, (int)Metrics.DesignFontPx, layout: true,
+                          help: "Base text size for all CX windows and labels. Individual widgets can override this in their own settings.",
+                          changed: UiHostService.ApplyFont).AllowServer();
+        FontRegistry.MigrateStored("ui.typeface", "ui.weight", "ui.style");
+        Typeface = FontRegistry.Lists(G.Dropdown("typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, layout: true, open: true,
+                              help: "Default font used across CX windows. Choose the built-in font, a system font, or one provided by the server. Type in the list to search.",
+                              changed: UiHostService.AskTypeface)).AllowServer();
+        FontWeight = G.Dropdown("weight", "Default weight", TextStyle.Weights, FontRegistry.Regular, layout: true,
+                            help: "Font thickness for normal text (400 is regular, 700 is bold). Falls back to the nearest weight the font supports.",
+                            changed: UiHostService.AskTypeface).AllowServer();
+        FontStyle = G.Dropdown("style", "Default style", TextStyle.RowStyles[1..], FontRegistry.StyleNormal,
+                           TextStyle.StyleNames[1..], layout: true,
+                           help: "Upright or italic letters for normal text. Falls back to upright if the font has no italic style.",
+                           changed: UiHostService.AskTypeface).AllowServer();
+        FontWeight.ShowIf = FontStyle.ShowIf = static () => FontRegistry.IsFamily(Typeface.V);   // the built-in face and a declared font are one face
         Theme.SetFound(System.Array.Empty<Palette>());
+
+        G.Place("Interface", "Windows & HUD", 205, "Windows & tooltips");
+        G.Section("Windows");
+        EdgeSnap = G.Toggle("edgesnap", "Snap to screen edges", true,
+                            help: "Dragged CX windows snap cleanly to screen edges and to each other.").AllowServer();
+        HideHudCursor = G.Toggle("hidehudcursor", "Hide cursor with HUD", false, changed: RustHost.MouseLookSyncAction,
+                                 help: "Hides the mouse cursor when you toggle the HUD off with H. Reappears automatically in dialogs, menus, or when unfocused.").AllowServer();
+        TextEdit = G.Toggle("textedit", "Modern text box editing", true,
+                            help: "Adds text selection (drag, double-click, Shift+arrows, Ctrl+A), Ctrl+C/X/V, and word deletion to the game's built-in text boxes.").AllowServer().NeedsAlloy();
+        HoverFocus = G.Toggle("hoverfocus", "Focus window on hover", false, Tier.Advanced,
+                              help: "Moves keyboard focus to a CX window when your pointer rests on it, without needing to click.").AllowServer();
+        Snap = G.Toggle("snap", "Snap windows to grid", false, Tier.Advanced,
+                        help: "Shows an alignment grid while moving or resizing CX windows and snaps them to it.").AllowServer();
+        GridPx = G.Dropdown("gridpx", "Grid spacing", new[] { 25, 50, 75, 100, 150, 200 }, 50, tier: Tier.Advanced,
+                            help: "Distance between alignment grid lines, in pixels.").AllowServer();
         G.Section("Tooltips");
-        StockTips = G.Toggle("stocktips", "Use CX tooltips for game windows", false,
-                             help: "Draws tooltips on stock game windows (inventory, containers, stores, spellbook, character sheet, quickbar, HUD buttons) with CX's font, colours, look, and fade timings instead of the game's built-in bubble.").AllowServer();
+        StockTips = G.Toggle("stocktips", "CX tooltips on game windows", false,
+                             help: "Replaces the game's built-in tooltips (inventory, spellbook, stores, character sheet, HUD) with crisp CX-styled tooltips.").AllowServer();
         TipDelay = G.Slider("tipdelay", "Tooltip delay", 0f, 2f, 0.05f, Tooltip.DelaySec, "s", Tier.Advanced,
-                            help: "How long the pointer rests on something before its tooltip shows, in every CX window and on the CX quickbar. Moving to a neighbour while one shows skips the wait.").AllowServer();
-        TipFadeIn = G.Slider("tipfadein", "Tooltip fade in", 0f, 1f, 0.01f, Tooltip.FadeInSec, "s", Tier.Advanced, help: "How long a tooltip takes to fade in. 0 shows it at once.").AllowServer();
-        TipFadeOut = G.Slider("tipfadeout", "Tooltip fade out", 0f, 1f, 0.01f, Tooltip.FadeOutSec, "s", Tier.Advanced, help: "How long a tooltip takes to fade out after the pointer leaves. 0 hides it at once.").AllowServer();
+                            help: "How long to hover before a tooltip appears. Moving directly to a neighbouring item shows immediately.").AllowServer();
+        TipFadeIn = G.Slider("tipfadein", "Tooltip fade-in", 0f, 1f, 0.01f, Tooltip.FadeInSec, "s", Tier.Advanced,
+                             help: "How quickly a tooltip fades in. Set to 0 to appear instantly.").AllowServer();
+        TipFadeOut = G.Slider("tipfadeout", "Tooltip fade-out", 0f, 1f, 0.01f, Tooltip.FadeOutSec, "s", Tier.Advanced,
+                              help: "How quickly a tooltip fades out when the pointer leaves. Set to 0 to hide instantly.").AllowServer();
+
+        G.Place("Graphics", "Renderer & Quality", 601, "Game UI & console");
+        Streaming = G.Toggle("streaming", "Show loading progress bar", true,
+                             help: "Shows a slim progress bar at the top while area textures, meshes, and lighting finish loading after a load screen.").AllowServer().NeedsAlloy();
+        ConsoleScale = G.Slider("consolescale", "Console text size", 1f, 3f, 0.25f, 1.5f, "x", Tier.Advanced,
+                                help: "Scales text in the ~ console and on-screen game messages relative to the default size.").AllowServer().NeedsAlloy();
+        ConsoleOutline = G.Dropdown("consoleoutline", "Console text outline", TextStyle.OutlineLevels, 1, TextStyle.OutlineNames, tier: Tier.Advanced,
+                                    help: "Adds a dark outline around ~ console and on-screen text so it stays readable over bright scenes.").AllowServer().NeedsAlloy();
     }
 }
 

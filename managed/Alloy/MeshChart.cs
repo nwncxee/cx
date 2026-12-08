@@ -22,14 +22,14 @@ internal static class Lightmap
         G = KnobGroup.Declare("lightmap", "Graphics", "Lighting", master: "Baked static lighting",
             masterHelp: "Static geometry -- tiles and placeables that never move -- gets its lights baked into a "
                       + "lightmap as the area loads, and the frame stops re-shading them. Off is the live light loop.",
-            masterDefault: true, masterTier: Tier.ChatOnly, order: 316, title: "Baked lighting");
+            masterDefault: true, masterTier: Tier.ChatOnly, order: 626, title: "Baked lighting", alloyOnly: true);
         G.Master!.AllowServer();
         G.Status = MeshChart.Describe;
-        Density = G.Slider("density", "Lightmap density", 2, 32, 1, 8, "px/m", tier: Tier.Advanced,
-                           help: "Lightmap texels per metre of world. Each instance's rectangle is capped at a quarter page; a change re-bakes the area.",
+        Density = G.Slider("density", "Lightmap resolution", 2, 32, 1, 8, "px/m", tier: Tier.Advanced,
+                           help: "Detail of pre-calculated lighting on walls and floors. Higher makes static light and shadows sharper and re-bakes the area.",
                            changed: LightmapBake.RekeyAll).AllowServer();
-        Gi = G.Slider("gi", "Baked indirect bounce", 0f, 1f, 0.05f, 0.35f, tier: Tier.Advanced,
-                      help: "Strength of baked 1-bounce indirect fill and static crevice occlusion in shadowed areas. 0 is direct static lighting only; a change re-bakes the area.",
+        Gi = G.Slider("gi", "Indirect light bounce", 0f, 1f, 0.05f, 0.35f, tier: Tier.Advanced,
+                      help: "Strength of soft bounced light and crevice shading in static areas. 0 uses direct light only and re-bakes the area.",
                       changed: LightmapBake.RekeyAll).AllowServer();
         // one page is 48 MiB, so the range is whole pages: 2 to MaxPages
         Vram = G.Slider("vram", "Lightmap memory", 96, 1536, 48, 480, "MiB", tier: Tier.ChatOnly,
@@ -43,8 +43,8 @@ internal static class Lightmap
                          changed: LightmapBake.RekeyAll).AllowServer();
         HoldSeconds = G.Slider("hold", "Loading hold", 0, 40, 1, 20, "s", Tier.ChatOnly,
                                help: "Seconds the loading screen may wait for the area's baked lighting before Escape is offered to skip ahead; the bake then finishes in the background. 0 never waits.");
-        Movers = G.Toggle("movers", "Creature shadows from baked lights", true, Tier.Advanced,
-                          help: "A creature standing under a baked light casts its shadow on the baked surface. Off is cheaper: baked surfaces take no shadow from creatures under static lights.").AllowServer();
+        Movers = G.Toggle("movers", "Creature shadows on baked ground", true, Tier.Advanced,
+                          help: "Lets characters and creatures cast shadows from static lamps onto baked floors and walls. Turn off to improve frame rate.").AllowServer();
         MoverTaps = G.Toggle("movertaps", "movertaps", true, Tier.ChatOnly,
                              help: "Diagnostic: 0 keeps creature-hot baked lights in the light loop (the ray test) but skips their light body and shadow reads, so /alloy bench splits the creature-shadow cost.");
         // 2048: a smaller budget prunes the live files of the area being walked

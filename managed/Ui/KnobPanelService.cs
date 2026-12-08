@@ -201,7 +201,9 @@ public sealed unsafe class KnobPanelService : IExtenderService
     private static bool OnKey(KnobPanel panel, Window window, uint sdlKey, int sdlMods)
     {
         if (!panel.Open) return false;
+        bool wasEditing = panel.Editing;
         if (!panel.Key(sdlKey, sdlMods)) Close(panel, window);
+        else if (panel.Editing && !wasEditing && EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
         return true;
     }
 

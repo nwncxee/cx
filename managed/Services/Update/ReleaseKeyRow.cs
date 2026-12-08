@@ -10,7 +10,8 @@ internal sealed class ReleaseKeyRow
 
     private ReleaseKeyRow(KnobGroup g, string allowedSigners, Func<string, bool> copy)
     {
-        Copy = g.Button("releasekey", "Copy release key", () => copy(allowedSigners), help: "Copies the release key this install trusts.");
+        Copy = g.Button("releasekey", "Copy release key", () => copy(allowedSigners),
+                        help: "Copies the signing key this build trusts so you can verify downloads manually.");
         string fingerprints = string.Join(Knob.NoteBreak, ReleaseKeys.Parse(allowedSigners).Select(k => k.Fingerprint));
         Copy.Note = () => fingerprints;
     }

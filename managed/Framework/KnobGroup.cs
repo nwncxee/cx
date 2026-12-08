@@ -44,12 +44,19 @@ public sealed partial class KnobGroup
     public string Title { get; }
     /// <summary>True when this group has its own dedicated UI surface and stays hidden from the general settings panel.</summary>
     public bool OwnSurface { get; set; }
+    /// <summary>True when this group's features require the Alloy Vulkan renderer; its declared knobs inherit
+    /// <see cref="AlloyRequirement.Required"/> automatically (except <c>alloy.enabled</c> itself).</summary>
+    public bool AlloyOnly { get; }
     /// <summary>False for the SelfCheck's throwaway group: not enumerated, no command, sets arm no write.</summary>
     internal bool Registered { get; }
 
     private readonly List<Knob> _knobs = new();
     private readonly List<KnobBag> _bags = new();
     private string _section = "";
+    private string? _accordion;
+    private bool _accordionCompact;
+    private string? _placeCat, _placeSub, _placeTitle;
+    private int? _placeOrder;
 
     private static readonly List<KnobGroup> _all = new();
     private static readonly Dictionary<string, Knob> _byKey = new(StringComparer.OrdinalIgnoreCase);
@@ -71,16 +78,17 @@ public sealed partial class KnobGroup
                                     string? masterHelp = null, bool masterDefault = true,
                                     Effect masterEffect = Effect.Live, Action? masterChanged = null,
                                     string? parent = null, string header = "", Tier masterTier = Tier.User,
-                                    int order = 0, string? title = null)
+                                    int order = 0, string? title = null, bool alloyOnly = false)
         => new(name, category, submenu, master, masterHelp, masterDefault, masterEffect, masterChanged, parent, header,
-               register: true, masterTier, order, title);
+               register: true, masterTier, order, title, alloyOnly);
 
     internal KnobGroup(string name, string category, string submenu, string? master, string? masterHelp,
                        bool masterDefault, Effect masterEffect, Action? masterChanged, string? parent,
-                       string header, bool register, Tier masterTier = Tier.User, int order = 0, string? title = null)
+                       string header, bool register, Tier masterTier = Tier.User, int order = 0, string? title = null,
+                       bool alloyOnly = false)
     {
         Name = name.ToLowerInvariant(); Category = category; Submenu = submenu; ParentKey = parent; Header = header;
-        Registered = register; Order = order; Title = title ?? submenu;
+        Registered = register; Order = order; Title = title ?? submenu; AlloyOnly = alloyOnly;
         if (register)
             lock (_all) _all.Add(this);
         if (master != null)
@@ -92,6 +100,28 @@ public sealed partial class KnobGroup
 
     /// <summary>Knobs declared after this carry <paramref name="name"/> as their section header.</summary>
     public void Section(string name) => _section = name;
+
+    /// <summary>Knobs declared after this sit inside a collapsible inline accordion named <paramref name="name"/>
+    /// in the settings panel (null or empty ends the accordion). <paramref name="compact"/> renders members as
+    /// compact rows with their help behind a <c>(?)</c> tooltip.</summary>
+    public void Accordion(string? name, bool compact = false)
+    {
+        _accordion = string.IsNullOrEmpty(name) ? null : name;
+        _accordionCompact = _accordion != null && compact;
+    }
+
+    /// <summary>Knobs declared after this appear in the given panel category/submenu/order/title without changing their
+    /// cfg key or chat group. Call with no arguments to return to the group's own placement.</summary>
+    public void Place(string? category = null, string? submenu = null, int? order = null, string? title = null)
+    {
+        _placeCat = category;
+        _placeSub = submenu;
+        _placeOrder = order;
+        _placeTitle = title;
+        _section = "";
+        _accordion = null;
+        _accordionCompact = false;
+    }
 
     public Knob<bool> Toggle(string key, string label, bool def, Tier tier = Tier.User, Effect effect = Effect.Live,
                              string? help = null, Action? changed = null)
@@ -189,6 +219,13 @@ public sealed partial class KnobGroup
     private K Add<K>(K k, Action? changed) where K : Knob
     {
         k.Changed = changed ?? k.Changed;
+        if (AlloyOnly && !(Name == "alloy" && k.Name == "enabled"))
+            k.AlloyDep = AlloyRequirement.Required;
+        if (_placeCat != null) k.PanelCategory = _placeCat;
+        if (_placeSub != null) k.PanelSubmenu = _placeSub;
+        if (_placeOrder != null) k.PanelOrder = _placeOrder;
+        if (_placeTitle != null) k.PanelTitle = _placeTitle;
+        if (_accordion != null) { k.Accordion = _accordion; k.AccordionCompact = _accordionCompact; }
         if (k.Tier == Tier.User && k.Help.Length == 0 && k.Kind != KnobKind.Link)
         {
             Violation($"{k.Key} is User tier without help -- demoted to Advanced");

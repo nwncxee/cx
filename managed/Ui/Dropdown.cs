@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using CX.Framework;
 
 namespace CX.Ui;
@@ -14,6 +15,13 @@ public sealed class Dropdown
     /// <summary>Rows the open list shows at most before it scrolls.</summary>
     public const int MaxVisible = 8;
     private const float FrameA = 1f;
+    private const float OpenAnimSec = 0.085f;
+
+    /// <summary>Opt-in mild open fade &amp; slide animation; kept off by default so standalone checks stay exact.</summary>
+    public bool Animate;
+    internal static Func<long> Clock = Stopwatch.GetTimestamp;
+    private long _openedAt;
+    private bool _openedAbove;
 
     public bool Open { get; private set; }
     /// <summary>The choices shown; the caller's array, never copied.</summary>
@@ -76,6 +84,8 @@ public sealed class Dropdown
         List.SetRect(anchorX, y + sh, w, h);
         Refilter();
         if ((uint)selected < (uint)n) { List.Offset = selected * itemH - h * 0.5f + itemH * 0.5f; List.Clamp(); }
+        _openedAt = Clock();
+        _openedAbove = y < anchorTop;
         Open = true;
     }
 
@@ -205,37 +215,51 @@ public sealed class Dropdown
                       uint textRgb, float textAlpha, Skin? skin)
     {
         if (!Open) return;
+        float animT = 1f;
+        if (Animate)
+        {
+            long elapsed = Clock() - _openedAt;
+            if (elapsed > 0)
+            {
+                float u = Math.Clamp((float)elapsed / (OpenAnimSec * Stopwatch.Frequency), 0f, 1f);
+                animT = 1f - (1f - u) * (1f - u) * (1f - u);
+            }
+            else if (elapsed == 0) animT = 1f;
+        }
+        float slideY = Animate ? (_openedAbove ? 1f : -1f) * (1f - animT) * (ItemH * 0.2f) : 0f;
+        float animA = Animate ? 0.35f + 0.65f * animT : 1f;
         List.Native = skin != null;
-        float x0 = List.X, y0 = List.Y, x1 = List.X + List.W, y1 = List.Y + List.H;
-        if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, Y - 1f, x1 + 1f, y1 + 1f);
+        float x0 = List.X, y0 = List.Y + slideY, x1 = List.X + List.W, y1 = List.Y + List.H + slideY;
+        float topY = Y + slideY;
+        if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, topY - 1f, x1 + 1f, y1 + 1f, NativeChrome.White(animA));
         else
         {
-            PanelChrome.Outline(b, x0 - 1f, Y - 1f, x1 + 1f, y1 + 1f, PanelChrome.Tx2, FrameA);
-            b.Rect(x0, Y, x1, y1, bg.r, bg.g, bg.b, 0.98f * bg.a);
+            PanelChrome.Outline(b, x0 - 1f, topY - 1f, x1 + 1f, y1 + 1f, PanelChrome.Tx2, FrameA * animA);
+            b.Rect(x0, topY, x1, y1, bg.r, bg.g, bg.b, 0.98f * bg.a * animA);
         }
         float textClip = x1 - (List.Overflows ? List.Width : 0f) - 2f;
         float vpad = (ItemH - atlas.LineHeight) / 2f;
         if (Searching)
         {
-            if (skin != null) skin.Draw(NativeChrome.Edit, x0, Y, x1, y0);
-            else b.Rect(x0, Y, x1, y0, active.r, active.g, active.b, active.a * 0.25f);
-            PanelChrome.Fill(b, x0, y0 - 1f, x1, y0, PanelChrome.Tx2, FrameA);
+            if (skin != null) skin.Draw(NativeChrome.Edit, x0, topY, x1, y0, NativeChrome.White(animA));
+            else b.Rect(x0, topY, x1, y0, active.r, active.g, active.b, active.a * 0.25f * animA);
+            PanelChrome.Fill(b, x0, y0 - 1f, x1, y0, PanelChrome.Tx2, FrameA * animA);
             bool hint = Filter.Length == 0;
-            float pen = UiText.DrawTyped(b, atlas, hint ? SearchHint : Filter, 0, x0 + 4f, Y + baseDrop + vpad, textRgb, x1 - 4f, (hint ? 0.45f : 1f) * textAlpha);
-            if (!hint) UiText.Draw(b, atlas, "_", pen, Y + baseDrop + vpad, textRgb, x1 - 4f, textAlpha);
+            float pen = UiText.DrawTyped(b, atlas, hint ? SearchHint : Filter, 0, x0 + 4f, topY + baseDrop + vpad, textRgb, x1 - 4f, (hint ? 0.45f : 1f) * textAlpha * animA);
+            if (!hint) UiText.Draw(b, atlas, "_", pen, topY + baseDrop + vpad, textRgb, x1 - 4f, textAlpha * animA);
         }
         b.ClipY(y0, y1);
         for (int i = 0; i < _n; i++)
         {
-            float top = ItemTop(i);
+            float top = ItemTop(i) + slideY;
             if (top + ItemH <= y0 || top >= y1) continue;
             int c = _vis[i];
-            if (c == Selected) b.Rect(x0, top, textClip + 2f, top + ItemH, active.r, active.g, active.b, active.a);
-            else if (i == Hover) b.Rect(x0, top, textClip + 2f, top + ItemH, active.r, active.g, active.b, active.a * 0.55f);
-            UiText.Draw(b, atlas, Choices[c], x0 + 4f, top + baseDrop + vpad, textRgb, textClip, textAlpha);
+            if (c == Selected) b.Rect(x0, top, textClip + 2f, top + ItemH, active.r, active.g, active.b, active.a * animA);
+            else if (i == Hover) b.Rect(x0, top, textClip + 2f, top + ItemH, active.r, active.g, active.b, active.a * 0.55f * animA);
+            UiText.Draw(b, atlas, Choices[c], x0 + 4f, top + baseDrop + vpad, textRgb, textClip, textAlpha * animA);
         }
         b.ClearClip();
-        List.Draw(b, active, skin);
+        List.Draw(b, (active.r, active.g, active.b, active.a * animA), skin);
     }
 
     /// <summary>Off-device proof: a 27-entry list opens capped at <see cref="MaxVisible"/> rows, scrolls by wheel

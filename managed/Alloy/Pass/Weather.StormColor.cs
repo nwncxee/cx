@@ -68,8 +68,9 @@ internal static unsafe partial class Weather
 
     private static void DeclareStormColorKnob(out Knob<string> color)
     {
-        color = G.Text("stormcolor", "Lightning colour", "auto", Tier.Advanced,
-                       help: "Lightning tint: 'auto' reads vanilla gui_lightning / ModelLightning overrides (or electric blue-white by default), or set a hex (#ff3018), RGB (1,0.2,0.1) or name (red, green, violet, gold, cyan).",
+        G.Section("Thunderstorms");
+        color = G.Text("stormcolor", "Lightning color", "auto", Tier.Advanced,
+                       help: "Tint for lightning bolts and flashes. Leave as auto to match the area, or enter a hex color, RGB values, or a color name.",
                        changed: OnStormColorKnobChanged).AllowServer();
         ApplyStormColorKnob(color.V);
     }

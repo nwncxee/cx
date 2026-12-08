@@ -17,18 +17,18 @@ internal static class CombatTextKnobs
 
     static CombatTextKnobs()
     {
-        G = KnobGroup.Declare("combattext", "Interface", "Names & combat text", master: "Enable CX combat text",
-            masterHelp: "Damage numbers and combat banners drawn by CX: stacked per target, outlined, animated. Needs CX nameplates, "
-                      + "which anchor them. Off, the stock floating text draws.",
-            order: 222, title: "Combat text");
+        G = KnobGroup.Declare("combattext", "Interface", "Nameplates & Combat", master: "Enable CX combat text",
+            masterHelp: "Draws crisp, outlined damage numbers and combat banners stacked neatly above each target. Off uses stock floating text.",
+            parent: "nameplate.enabled", order: 222, title: "Combat text");
         Enabled = G.Master!.AllowServer();
-        Max = G.Slider("max", "Numbers per target", 1, 16, 1, 6,
-                       help: "Damage numbers shown on one creature at once; older ones are dropped.").AllowServer();
-        Life = G.Slider("life", "Number lifetime", 200, 6000, 100, 1200, "ms", help: "How long a damage number stays.").AllowServer();
-        BannerLife = G.Slider("bannerlife", "Banner lifetime", 200, 6000, 100, 1500, "ms", Tier.Advanced,
-                              help: "How long a banner (*Sneak Attack!*) stays.").AllowServer();
-        BannerSize = G.Slider("bannersize", "Banner size", 1f, 4f, 0.1f, 1.3f, "×", Tier.Advanced,
-                              help: "Banner text relative to a damage number.", changed: CombatTextService.RequestPeakFace).AllowServer();
+        Max = G.Slider("max", "Max numbers per target", 1, 16, 1, 6,
+                       help: "Maximum damage numbers shown on one creature at once before older ones disappear.").AllowServer();
+        Life = G.Slider("life", "Display duration", 200, 6000, 100, 1200, "ms",
+                        help: "How long each damage number remains on screen.").AllowServer();
+        BannerLife = G.Slider("bannerlife", "Banner duration", 200, 6000, 100, 1500, "ms", Tier.Advanced,
+                              help: "How long combat callouts like *Sneak Attack!* stay visible.").AllowServer();
+        BannerSize = G.Slider("bannersize", "Banner scale", 1f, 4f, 0.1f, 1.3f, "×", Tier.Advanced,
+                              help: "Size of combat banners relative to regular damage numbers.", changed: CombatTextService.RequestPeakFace).AllowServer();
         Rise = G.Slider("rise", "Rise distance", 0, 400, 4, 52, "px", Tier.ChatOnly,
                         help: "How far a number floats up over its life.").AllowServer();
         Stack = G.Slider("stack", "Stack spacing", 0, 120, 2, 20, "px", Tier.ChatOnly).AllowServer();

@@ -128,17 +128,17 @@ internal static unsafe partial class Weather
         out Knob<bool> enabled, out Knob<float> flash, out Knob<bool> bolts,
         out Knob<float> mood, out Knob<bool> thunder, out Knob<int> chance)
     {
-        G.Section("Storm");
+        G.Section("Thunderstorms");
         enabled = G.Toggle("storm", "Thunderstorms", true,
-                           help: "Atmospheric thunderstorms with forked lightning bolts, backlit storm clouds and distance-delayed thunder in areas with lightning.").AllowServer();
-        flash = G.Slider("stormflash", "Lightning flash", 0f, 2f, 0.05f, 1f, tier: Tier.Advanced,
-                         help: "How strongly lightning flashes illuminate the world, sky, fog and rain. Lower or set to 0 for gentler flashes.").AllowServer();
+                           help: "Adds forked lightning, flashing storm clouds, darkened skies, and distance-delayed thunder in stormy areas.").AllowServer();
+        mood = G.Slider("stormmood", "Storm sky & mood", 0f, 1f, 0.05f, 1f, tier: Tier.Advanced,
+                        help: "Darkens the atmosphere and rolls heavy storm clouds overhead during thunderstorms. 0 keeps regular rain lighting.").AllowServer();
         bolts = G.Toggle("stormbolts", "Lightning bolts", true, Tier.Advanced,
-                         help: "Draw 3D forked lightning bolts tearing from storm clouds to the horizon.").AllowServer();
-        mood = G.Slider("stormmood", "Storm atmosphere", 0f, 1f, 0.05f, 1f, tier: Tier.Advanced,
-                        help: "Brooding storm darkening and rolling overhead clouds during thunderstorms. 0 = plain rain lighting.").AllowServer();
+                         help: "Draws branching 3D lightning bolts flashing down from storm clouds toward the horizon.").AllowServer();
+        flash = G.Slider("stormflash", "Lightning flash brightness", 0f, 2f, 0.05f, 1f, tier: Tier.Advanced,
+                         help: "How brightly lightning illuminates the sky, fog, rain, and world. Lower or set to 0 for gentler flashes.").AllowServer();
         thunder = G.Toggle("stormthunder", "Thunder audio", true, Tier.Advanced,
-                           help: "Play close thunder cracks and distant rolling rumbles delayed by each lightning strike's distance.").AllowServer();
+                           help: "Plays thunder cracks and distant rumbles delayed naturally by how far away each lightning strike hit.").AllowServer();
         chance = G.Slider("stormchance", "Storm chance override", 0, 100, 5, 0, "%", Tier.ChatOnly,
                           help: "Override the area's lightning chance (0 = use the area's own setting). Useful for testing thunderstorms in any raining or snowing area.").AllowServer();
     }

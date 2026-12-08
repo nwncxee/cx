@@ -14,17 +14,18 @@ internal static unsafe partial class Particles
 
     static Particles()
     {
-        G = KnobGroup.Declare("particles", "Graphics", "Motion", master: "Particles",
+        G = KnobGroup.Declare("particles", "Graphics", "Effects & Visuals", master: "Particles",
             masterHelp: "Draw spell effects, smoke and fire. Off, no particles are drawn at all -- nothing else "
                       + "draws them any more -- so this is a cfg-only switch.",
-            masterTier: Tier.ChatOnly, order: 354, title: "Particles");
+            masterTier: Tier.ChatOnly, order: 666, title: "Particles", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
         G.Status = Describe;
 
-        Soft = G.Toggle("soft", "Soft edges", true,
-                        help: "Particles fade where they meet geometry instead of cutting through it.")
+        Soft = G.Toggle("soft", "Soft particle edges", true,
+                        help: "Smoothly fades smoke, fire, and spell effects where they meet walls and floors instead of cutting sharply through them.")
                 .Ladder(Quality.Effects, false, true, true, true).AllowServer();
-        Lit = G.Toggle("lit", "Lit particles", true, help: "Smoke and dust take the scene's light.")
+        Lit = G.Toggle("lit", "Lit particles", true,
+                       help: "Lets smoke, dust, and mist pick up nearby sunlight, torches, and spell lighting.")
                .Ladder(Quality.Effects, false, true, true, true).AllowServer();
         Shadows = G.Toggle("shadows", "Shadowed particles", true, Tier.ChatOnly,
                            help: "Lit particles pay the point-light shadow taps.")
