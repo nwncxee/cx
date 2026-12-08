@@ -679,10 +679,10 @@ internal sealed class QuickcastWindow
         UpdateHoverTooltip();
     }
 
-    public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh)
+    public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh, Skin? skin)
     {
         if (!Open) return;
-        _tip.Draw(batch, small, small.Ascent, C(PanelBg), Tx, vw, vh);
+        _tip.DrawThemed(batch, small, skin, vw, vh);
     }
 
     private float DrawListLevel(List<VisibleItem> list, float x0, float x1, float curY, float openAlpha, float flash,

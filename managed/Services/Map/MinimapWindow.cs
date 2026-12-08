@@ -348,7 +348,7 @@ internal sealed class MinimapWindow
                 bool active = i == 4 && MapKnobs.Rotate.V;
                 if (!circle && skin != null)
                 {
-                    MapChrome.DrawButton(bezel, skin, mb.Cx - mb.R, mb.Cy - mb.R, mb.Cx + mb.R, mb.Cy + mb.R, active, hot, false, ba);
+                    UiChrome.Button(bezel, skin, mb.Cx - mb.R, mb.Cy - mb.R, mb.Cx + mb.R, mb.Cy + mb.R, active, hot, false, ba);
                 }
                 else
                 {
@@ -369,7 +369,7 @@ internal sealed class MinimapWindow
         {
             float ga = _resizing ? opacity : _hoverReveal * opacity;
             GripCorner(out float gx, out float gy);
-            MapChrome.DrawResizeGrip(bezel, gx, gy, _hoverResize || _resizing, ga, _gripLeft, _gripTop);
+            UiChrome.ResizeGrip(bezel, gx, gy, _hoverResize || _resizing, ga, _gripLeft, _gripTop);
         }
 
         skin?.Flush();
@@ -448,7 +448,7 @@ internal sealed class MinimapWindow
         float px0 = IsCircle ? X + 4f * s : X;
         float px1 = IsCircle ? X + Size - 4f * s : X + Size;
 
-        MapChrome.DrawFrame(b, skin, px0, py0, px1, py1, opacity * (skin != null ? 1f : 0.92f));
+        UiChrome.Frame(b, skin, px0, py0, px1, py1, opacity * (skin != null ? 1f : 0.92f));
 
         float textBase = py0 + (_pillH - small.LineHeight) * 0.5f + small.Ascent;
         bool showCoords = !unavailable && MapKnobs.Coords.V && snap.Valid;
@@ -502,9 +502,9 @@ internal sealed class MinimapWindow
         return line;
     }
 
-    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh, Skin? skin = null)
+    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh, Skin? skin)
     {
-        _tip.Draw(tipBatch, small, small.Ascent, C(SubBg), Tx, vw - 8f, vh - 8f, skin);
+        _tip.DrawThemed(tipBatch, small, skin, vw - 8f, vh - 8f);
     }
 
     public bool MouseButton(MapModel model, bool down, int btn, int mx, int my, int mods, int clicks)

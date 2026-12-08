@@ -51,7 +51,8 @@ public sealed class MenuModsIcon
         float vpH,
         bool hasAttention,
         string tipText,
-        Tooltip tip)
+        Tooltip tip,
+        Skin? tipSkin)
     {
         float t = Bright;
         float scale = 1f + 0.08f * t;
@@ -82,7 +83,7 @@ public sealed class MenuModsIcon
             else
                 tip.Leave();
             if (tip.Alpha > 0f)
-                tip.Draw(b, tipFace, tipFace.Ascent, PanelChrome.C(PanelChrome.ListBg), PanelChrome.Tx, vpW, vpH);
+                tip.DrawThemed(b, tipFace, tipSkin, vpW, vpH);
         }
     }
 }

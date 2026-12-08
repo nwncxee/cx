@@ -290,13 +290,15 @@ internal sealed class MapRenderer
                 fg.Disc(px, py, r * 0.35f, 10, 1f, 0.96f, 0.92f, opacity * 0.85f);
             }
 
-            // 13. Player marker (camera view cone + crisp directional arrow on top)
+            // 13. Player marker (adaptive dual-contrast camera view cone + crisp directional arrow on top)
             {
                 xf.WorldToScreen(snap.PlayerX, snap.PlayerY, out float px, out float py);
                 // Camera view-cone wedge (angle 0 = right, -PI/2 = Up/North on y-down screen)
                 float coneScreenAng = -MathF.PI * 0.5f + snap.CameraConeRad + xf.RotRad;
-                float coneR = (isMinimap ? 26f : 22f) * s;
-                fg.Wedge(px, py, coneR, coneScreenAng - 0.52f, coneScreenAng + 0.52f, 14, 0.95f, 0.92f, 0.72f, opacity * 0.24f, 0.0f);
+                float coneR = (isMinimap ? 34f : 28f) * s;
+                AdaptiveConeStyle coneStyle = MapTileTone.AdaptiveCone(
+                    model.ConeBgR, model.ConeBgG, model.ConeBgB, model.ConeBgLuma, model.ConeDarkMode);
+                DrawCameraCone(fg, px, py, coneR, coneScreenAng, 0.54f, in coneStyle, s, opacity);
 
                 // Player directional chevron arrow
                 float ang = snap.PlayerFacingRad + xf.RotRad;
@@ -660,6 +662,52 @@ internal sealed class MapRenderer
     }
 
     // ---- vector symbol helpers ----
+
+    /// <summary>Adaptive dual-contrast camera FOV cone: opposite-polarity soft backing + luminance/hue-adapted
+    /// radial wedge + crisp dual-stroke FOV boundary rays and delicate outer sweep arc.</summary>
+    private static void DrawCameraCone(
+        VertexBatch b, float cx, float cy, float radius, float centerAng, float halfAng,
+        in AdaptiveConeStyle st, float scale, float opacity)
+    {
+        float a0 = centerAng - halfAng;
+        float a1 = centerAng + halfAng;
+        // 1. Soft opposite-polarity contrast backing lifts the cone cleanly off speckled terrain
+        b.Wedge(cx, cy, radius + 2.2f * scale, a0 - 0.035f, a1 + 0.035f, 16,
+                st.ContrastR, st.ContrastG, st.ContrastB,
+                opacity * st.BackAlpha, 0f);
+        // 2. Luminance- and hue-adapted main FOV wedge
+        b.Wedge(cx, cy, radius, a0, a1, 16,
+                st.FillR, st.FillG, st.FillB,
+                opacity * st.InnerAlpha, opacity * st.OuterAlpha);
+        // 3. Dual-stroke FOV boundary rays (contrast backing underneath, crisp adaptive stroke on top)
+        float rStart = 5.5f * scale;
+        float c0 = MathF.Cos(a0), s0 = MathF.Sin(a0);
+        float c1 = MathF.Cos(a1), s1 = MathF.Sin(a1);
+        float outW = 2.4f * scale, inW = 1.25f * scale;
+        b.Line(cx + c0 * rStart, cy + s0 * rStart, cx + c0 * radius, cy + s0 * radius, outW,
+               st.ContrastR, st.ContrastG, st.ContrastB, opacity * st.RayOuterAlpha);
+        b.Line(cx + c1 * rStart, cy + s1 * rStart, cx + c1 * radius, cy + s1 * radius, outW,
+               st.ContrastR, st.ContrastG, st.ContrastB, opacity * st.RayOuterAlpha);
+        b.Line(cx + c0 * rStart, cy + s0 * rStart, cx + c0 * radius, cy + s0 * radius, inW,
+               st.FillR, st.FillG, st.FillB, opacity * st.RayInnerAlpha);
+        b.Line(cx + c1 * rStart, cy + s1 * rStart, cx + c1 * radius, cy + s1 * radius, inW,
+               st.FillR, st.FillG, st.FillB, opacity * st.RayInnerAlpha);
+        // 4. Subtle forward arc closing the FOV frustum cleanly
+        const int arcSegs = 12;
+        float step = (a1 - a0) / arcSegs;
+        float px = cx + c0 * radius, py = cy + s0 * radius;
+        float arcOutA = opacity * st.RayOuterAlpha * 0.55f;
+        float arcInA = opacity * st.RayInnerAlpha * 0.62f;
+        for (int i = 1; i <= arcSegs; i++)
+        {
+            float ang = a0 + step * i;
+            float nx = cx + MathF.Cos(ang) * radius;
+            float ny = cy + MathF.Sin(ang) * radius;
+            b.Line(px, py, nx, ny, 2.0f * scale, st.ContrastR, st.ContrastG, st.ContrastB, arcOutA);
+            b.Line(px, py, nx, ny, 1.05f * scale, st.FillR, st.FillG, st.FillB, arcInA);
+            px = nx; py = ny;
+        }
+    }
 
     private static void DrawDirectionalArrow(VertexBatch b, float cx, float cy, float size, float cwFromUpRad, float alpha)
     {

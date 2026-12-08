@@ -251,7 +251,7 @@ public sealed partial class CascadeMenu
         check.Expect(m.DropLevel == -1, "drill: nowhere else is a target");
         m.MouseUp();
         var dst = CascadeStyle.Current;
-        m.Draw(b2 ??= new VertexBatch(atlas.SolidU, atlas.SolidV), atlas, 15f, in dst);
+        m.Draw(b2 ??= new VertexBatch(atlas.SolidU, atlas.SolidV), atlas, 15f, in dst, UiChrome.FlatOnly);
         check.Expect(m.Icons.Length == 0, "drill: the hidden root's icon is not reported");
         check.Expect(m.Key(KeyLeft).Kind == CascadeActionKind.None && m.Depth == 1 && m.Key(KeyEscape).Kind == CascadeActionKind.CloseAll, "drill: Left goes up, Esc at the root closes");
         m.Drill = false;
@@ -260,7 +260,7 @@ public sealed partial class CascadeMenu
         var b = b2 ?? new VertexBatch(atlas.SolidU, atlas.SolidV);
         var st = CascadeStyle.Current;
         m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
-        m.Draw(b, atlas, 15f, in st);
+        m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(m.Icons.Length == 1 && m.Icons[0].Resref == "ir_x" && m.Icons[0].X == l0.X + m.IconInset && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset
           && m.Icons[0].Size == ih - 2f * m.IconInset && m.Icons[0].Alpha == 1f, "one icon rect, on row 1, inset in its square");
         // Frame: the bg quad first, then four 1 px strips outside it -- nothing opaque paints under a translucent bg.
@@ -275,19 +275,19 @@ public sealed partial class CascadeMenu
         check.Expect(strips, "the frame is four strips outside the bg, drawn after it");
         m.OpenChild(0, 2, child); m.OpenChild(1, 0, grand);
         m.MouseMove(m.Level(2).X + 10f, m.Level(2).Y + 1f);
-        b.Clear(); m.Draw(b, atlas, 15f, in st);
+        b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(m.Icons.Length == 3 && m.Icons[1].Resref == "ir_g" && m.Icons[1].Handle == IntPtr.Zero && !m.Level(1).HasIcons, "icon rects across levels; a level without icons has no column");
         check.Expect(m.Icons[2].Handle == (IntPtr)0x7f01 && m.Icons[2].Resref == "" && m.Icons[2].Y == m.RowTop(2, 1) + m.IconInset, "a handle-only row is an icon row and its quad carries the handle");
         check.Expect(b.VertexCount > 0, "the draw emitted geometry");
         var wide = new[] { new CascadeItem("leaf", count: new string('x', 200)) };
         m.OpenAt(wide, 100f, 100f, atlas, vpW, vpH);
-        b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st);
+        b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         int withCount = b.VertexCount;
         m.OpenAt(new[] { new CascadeItem("leaf") }, 100f, 100f, atlas, vpW, vpH);
-        b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st);
+        b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(withCount == b.VertexCount, $"a count wider than the room beside the label is dropped, the label still draws ({withCount} vs {b.VertexCount}, w={m.Level(0).W})");
         long before = GC.GetAllocatedBytesForCurrentThread();
-        for (int i = 0; i < 100; i++) { b.Clear(); m.Draw(b, atlas, 15f, in st); m.Tick(7000 + i); }
+        for (int i = 0; i < 100; i++) { b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly); m.Tick(7000 + i); }
         long delta = GC.GetAllocatedBytesForCurrentThread() - before;
         check.Expect(delta == 0, $"100 three-level draws + ticks allocate nothing ({delta} bytes)");
         m.Close();
@@ -298,16 +298,16 @@ public sealed partial class CascadeMenu
         st.AnimMs = 100; st.NowMs = 5000;
         m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
         check.Expect(l0.OpenedMs == -1, "unstamped before the first draw");
-        b.Clear(); m.Draw(b, atlas, 15f, in st);
+        b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(l0.OpenedMs == 5000 && m.Icons.Length == 1 && m.Icons[0].Alpha == 0f && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset - m.SlidePx, "the first draw stamps the level: alpha 0, slid up by SlidePx");
         check.Expect(m.ItemAt(0, 110f, m.RowTop(0, 1) + 1f) == 1, "the hit rect does not slide");
-        st.NowMs = 5050; b.Clear(); m.Draw(b, atlas, 15f, in st);
+        st.NowMs = 5050; b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(m.Icons[0].Alpha > 0.7f && m.Icons[0].Alpha < 0.8f && m.Icons[0].Y > m.RowTop(0, 1) + m.IconInset - m.SlidePx && m.Icons[0].Y < m.RowTop(0, 1) + m.IconInset, "half-way: eased-out alpha, part-way slid");
-        st.NowMs = 5100; b.Clear(); m.Draw(b, atlas, 15f, in st);
+        st.NowMs = 5100; b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(m.Icons[0].Alpha == 1f && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset, "at AnimMs: settled");
         m.OpenChild(0, 2, child);
         check.Expect(l1.OpenedMs == -1, "a new child is unstamped");
-        st.NowMs = 5200; b.Clear(); m.Draw(b, atlas, 15f, in st);
+        st.NowMs = 5200; b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(l1.OpenedMs == 5200 && l0.OpenedMs == 5000, "the child stamps at its own first draw, the root keeps its stamp");
         m.OpenChild(0, 2, child);
         check.Expect(l1.OpenedMs == 5200, "re-opening the same child in place keeps its stamp");
@@ -316,7 +316,7 @@ public sealed partial class CascadeMenu
         m.OpenChild(0, 7, child);
         check.Expect(l1.OpenedMs == -1, "a sibling child is a fresh open");
         st.AnimMs = 0; m.Close(); m.OpenAt(root, 100f, 100f, atlas, vpW, vpH);
-        b.Clear(); m.Draw(b, atlas, 15f, in st);
+        b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(m.Icons[0].Alpha == 1f && m.Icons[0].Y == m.RowTop(0, 1) + m.IconInset, "AnimMs 0 draws settled at once");
         m.Close();
 

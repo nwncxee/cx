@@ -167,8 +167,8 @@ internal sealed class PinEditorModal
 
         // Card frame & header bar (native art or flat theme palette)
         float hdrH = 30f * s;
-        MapChrome.DrawFrame(b, skin, _x, _y, _x + _w, _y + _h);
-        MapChrome.DrawHeader(b, skin, _x, _y, _x + _w, _y + hdrH);
+        UiChrome.Frame(b, skin, _x, _y, _x + _w, _y + _h);
+        UiChrome.Header(b, skin, _x, _y, _x + _w, _y + hdrH);
 
         string title = IsEditing ? "Edit Map Pin" : "Add Map Pin";
         float titleBase = _y + (hdrH - text.LineHeight) * 0.5f + text.Ascent;
@@ -179,7 +179,7 @@ internal sealed class PinEditorModal
         UiText.Draw(b, small, _coordText, _x + 20f * s + tw, coordBase, Tx2, _closeX0 - 8f * s);
 
         // Close button
-        MapChrome.DrawClose(b, skin, small, _closeX0, _closeY0, _closeX1, _closeY1, _hoverBtn == 4);
+        UiChrome.Close(b, skin, small, _closeX0, _closeY0, _closeX1, _closeY1, _hoverBtn == 4);
 
         // Multiline text editor
         _editor.Draw(b, small, _edX, _edY, _edW, _edH, 6f * s, 1f, focused: true,
@@ -214,7 +214,7 @@ internal sealed class PinEditorModal
     private static void DrawButton(VertexBatch b, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1,
                                    string label, bool active, bool hot, ChromeCol fg, bool danger = false)
     {
-        MapChrome.DrawButton(b, skin, x0, y0, x1, y1, active, hot, danger);
+        UiChrome.Button(b, skin, x0, y0, x1, y1, active, hot, danger);
         float lw = UiText.Measure(font, label);
         float bx = x0 + (x1 - x0 - lw) * 0.5f;
         float by = y0 + (y1 - y0 - font.LineHeight) * 0.5f + font.Ascent;

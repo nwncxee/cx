@@ -560,8 +560,9 @@ public sealed partial class CascadeMenu
     /// <summary>Draw every open level, deepest last: body, frame, the owning-row and hover fills, icons noted for
     /// the owner, labels, counts, submenu marks and the scrollbar, each level fading and sliding in over
     /// <see cref="CascadeStyle.AnimMs"/>. With <paramref name="skin"/> a level is the game's own window art
-    /// instead of the body fill and frame. Zero-alloc.</summary>
-    public void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop, in CascadeStyle st, Skin? skin = null)
+    /// instead of the body fill and frame (<paramref name="skin"/> is required; pass <see cref="UiChrome.FlatOnly"/>
+    /// only when deliberately flat-only). Zero-alloc.</summary>
+    public void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop, in CascadeStyle st, Skin? skin)
     {
         _iconN = 0;
         if (!Open) return;
@@ -570,8 +571,9 @@ public sealed partial class CascadeMenu
     }
 
     /// <summary>Paint the menu through <paramref name="sink"/>, the owner's draw calls, one level at a time, deepest
-    /// last: each paint holds one whole level, so a deeper level hides what it overlaps. Zero-alloc.</summary>
-    public void Render<TSink>(ref TSink sink, VertexBatch b, GlyphAtlas atlas, float baseDrop, in CascadeStyle st, Skin? skin = null)
+    /// last: each paint holds one whole level, so a deeper level hides what it overlaps (<paramref name="skin"/> is
+    /// required; pass <see cref="UiChrome.FlatOnly"/> only when deliberately flat-only). Zero-alloc.</summary>
+    public void Render<TSink>(ref TSink sink, VertexBatch b, GlyphAtlas atlas, float baseDrop, in CascadeStyle st, Skin? skin)
         where TSink : struct, ICascadeSink
     {
         _iconN = 0;

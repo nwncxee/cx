@@ -222,8 +222,8 @@ internal sealed class MapWindow
         chrome.Clear();
 
         // Outer window chrome & header (native NUI art when ui.look=native, flat palette otherwise)
-        MapChrome.DrawFrame(chrome, skin, X, Y, X + W, Y + H);
-        MapChrome.DrawHeader(chrome, skin, X, Y, X + W, Y + _hdrH);
+        UiChrome.Frame(chrome, skin, X, Y, X + W, Y + H);
+        UiChrome.Header(chrome, skin, X, Y, X + W, Y + _hdrH);
 
         string titleOverride = MapPolicy.TitleOverride;
         string areaTitle = !string.IsNullOrEmpty(titleOverride) ? titleOverride
@@ -254,14 +254,14 @@ internal sealed class MapWindow
             bool hot = _hoverTool == i;
             if (i == 0)
             {
-                MapChrome.DrawClose(chrome, skin, small, tb.X0, tb.Y0, tb.X1, tb.Y1, hot);
+                UiChrome.Close(chrome, skin, small, tb.X0, tb.Y0, tb.X1, tb.Y1, hot);
                 continue;
             }
             bool active = (i == 1 && MapKnobs.Sidebar.V)
                           || (i == 2 && MapKnobs.Minimap.V)
                           || (i == 3 && MapKnobs.Grid.V)
                           || (i == 5 && model.FollowPlayer);
-            MapChrome.DrawButton(chrome, skin, tb.X0, tb.Y0, tb.X1, tb.Y1, active, hot);
+            UiChrome.Button(chrome, skin, tb.X0, tb.Y0, tb.X1, tb.Y1, active, hot);
             float lw = UiText.Measure(small, tb.Label);
             UiText.Draw(chrome, small, tb.Label, tb.X0 + (tb.X1 - tb.X0 - lw) * 0.5f,
                         tb.Y0 + (tb.Y1 - tb.Y0 - small.LineHeight) * 0.5f + small.Ascent,
@@ -305,7 +305,7 @@ internal sealed class MapWindow
 
         // Footer bar (themed NativeChrome.Header or flat CatBg + Border)
         float fy = Y + H - _ftrH;
-        MapChrome.DrawFooter(chrome, skin, X, fy, X + W, Y + H);
+        UiChrome.Footer(chrome, skin, X, fy, X + W, Y + H);
 
         float fBase = fy + (_ftrH - small.LineHeight) * 0.5f + small.Ascent;
         if (MapKnobs.Coords.V && snap.Valid)
@@ -336,7 +336,7 @@ internal sealed class MapWindow
             UiText.Draw(chrome, small, hint, X + W - 18f * s - hw, fBase, Tx3, X + W - 16f * s);
 
         // Resize corner grip (bottom-right, chatbox style)
-        MapChrome.DrawResizeGrip(chrome, X + W - 3f * s, Y + H - 3f * s, _hoverResize || _resizingWin);
+        UiChrome.ResizeGrip(chrome, X + W - 3f * s, Y + H - 3f * s, _hoverResize || _resizingWin);
 
         skin?.Flush();
         if (chrome.VertexCount > 0)
@@ -346,10 +346,10 @@ internal sealed class MapWindow
     private void DrawSidebar(MapModel model, VertexBatch b, GlyphAtlas small, Skin? skin)
     {
         float s = Metrics.Scale;
-        MapChrome.DrawPanel(b, skin, _sideX, _sideY, _sideX + _sideW, _sideY + _sideH);
+        UiChrome.Panel(b, skin, _sideX, _sideY, _sideX + _sideW, _sideY + _sideH);
 
         // Search box
-        MapChrome.DrawEdit(b, skin, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH, SearchFocused);
+        UiChrome.Edit(b, skin, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH, SearchFocused);
         float sBase = _searchY + (_searchH - small.LineHeight) * 0.5f + small.Ascent;
         _search.Draw(b, small, _searchX + 5f * s, _searchX + _searchW - 5f * s, _searchY, _searchY + _searchH, sBase, 1f, SearchFocused, "Search pins & markers...");
 
@@ -390,7 +390,7 @@ internal sealed class MapWindow
         _sideScroll.Draw(b, C(Grip, 0.9f), skin, _sideScroll.Contains(_lastMx, _lastMy));
 
         // Bottom "+ Pin at My Position" quick button (fast one-click entry for free-text pin prompts)
-        MapChrome.DrawButton(b, skin, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1, active: true, hot: _hoverAddAtMe);
+        UiChrome.Button(b, skin, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1, active: true, hot: _hoverAddAtMe);
         const string addLbl = "+ Pin at My Position";
         float aw = UiText.Measure(small, addLbl);
         UiText.Draw(b, small, addLbl, _addAtMeX0 + (_addAtMeX1 - _addAtMeX0 - aw) * 0.5f,
@@ -465,10 +465,10 @@ internal sealed class MapWindow
         }
     }
 
-    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh, Skin? skin = null)
+    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh, Skin? skin)
     {
         if (!Open) return;
-        _tip.Draw(tipBatch, small, small.Ascent, C(SubBg), Tx, vw - 8f, vh - 8f, skin);
+        _tip.DrawThemed(tipBatch, small, skin, vw - 8f, vh - 8f);
     }
 
     public bool MouseButton(MapModel model, bool down, int btn, int mx, int my, int mods, int clicks, GlyphAtlas? small)

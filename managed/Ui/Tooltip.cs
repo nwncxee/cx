@@ -113,19 +113,29 @@ public sealed class Tooltip
     internal static void DrawMarker(VertexBatch b, GlyphAtlas atlas, float x, float baseline, ChromeCol col)
         => UiText.Draw(b, atlas, Marker, x, baseline, col, float.MaxValue, MarkerAlpha);
 
+    /// <summary>Draw the text box using the active <see cref="Theme"/> (<see cref="PanelChrome.SubBg"/> and
+    /// <see cref="PanelChrome.Tx"/>) and required <paramref name="skin"/> (pass <see cref="UiChrome.FlatOnly"/>
+    /// only when deliberately flat-only). Zero-alloc.</summary>
+    public void DrawThemed(VertexBatch b, GlyphAtlas atlas, Skin? skin,
+                           float clampRight = float.MaxValue, float clampBottom = float.MaxValue,
+                           float maxW = 0f, bool centered = false)
+        => Draw(b, atlas, atlas.Ascent, PanelChrome.C(PanelChrome.SubBg), PanelChrome.Tx,
+                clampRight, clampBottom, skin, maxW, centered);
+
     /// <summary>Draw the text box under the anchor at <see cref="Alpha"/>: word-wrapped to <paramref name="maxW"/>
     /// (default <see cref="MaxW"/>), kept left of <paramref name="clampRight"/>, flipped above the row past
     /// <paramref name="clampBottom"/>; <paramref name="baseDrop"/> is the baseline offset from a line's top. With
-    /// <paramref name="skin"/> the box is the game's own window art over black -- NUI has no tooltip part. Zero-alloc.</summary>
+    /// <paramref name="skin"/> the box is the game's own window art over black -- NUI has no tooltip part.
+    /// <paramref name="skin"/> is required (pass <see cref="UiChrome.FlatOnly"/> to deliberately opt out). Zero-alloc.</summary>
     public void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
                      (float r, float g, float b, float a) bg, uint textRgb,
-                     float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null,
+                     float clampRight, float clampBottom, Skin? skin,
                      float maxW = 0f, bool centered = false)
         => Draw(b, atlas, baseDrop, bg, textRgb, 1f, clampRight, clampBottom, skin, maxW, centered);
 
     internal void Draw(VertexBatch b, GlyphAtlas atlas, float baseDrop,
                        (float r, float g, float b, float a) bg, ChromeCol text,
-                       float clampRight = float.MaxValue, float clampBottom = float.MaxValue, Skin? skin = null,
+                       float clampRight, float clampBottom, Skin? skin,
                        float maxW = 0f, bool centered = false)
         => Draw(b, atlas, baseDrop, bg, text.Rgb, text.A, clampRight, clampBottom, skin, maxW, centered);
 
@@ -288,25 +298,25 @@ public sealed class Tooltip
             int lines = 0; float widest = 0f;
             Wrap(atlas, help, MaxW, null, 0f, 0f, 0f, 0, ref lines, ref widest);
             check.Expect(lines >= 3 && widest <= MaxW, $"the help wraps into several lines within MaxW (lines={lines}, widest={widest})");
-            t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f);
+            t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, float.MaxValue, UiChrome.FlatOnly);
             check.Expect(vb.VertexCount >= 12, "the draw emitted the box");
             long before = GC.GetAllocatedBytesForCurrentThread();
-            for (int i = 0; i < 100; i++) { vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f); }
+            for (int i = 0; i < 100; i++) { vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, float.MaxValue, UiChrome.FlatOnly); }
             long deltaB = GC.GetAllocatedBytesForCurrentThread() - before;
             check.Expect(deltaB == 0, $"100 tooltip draws allocate nothing ({deltaB} bytes)");
             // Clamp: a box anchored at the right edge slides left to stay on-screen; one at the bottom flips above its row.
             t.Hover(bKey, "abc", 1990f, 10f, 30f); now += full;
-            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f);
+            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, float.MaxValue, UiChrome.FlatOnly);
             float[] v = vb.ToArray();
             check.Expect(vb.VertexCount > 0 && v[0] >= 0f && v[1 * VertexBatch.Floats] <= 2000f + 1.01f, "clamped draw stays left of the right edge");
             t.Hover(a, "abc", 100f, 980f, 1000f); now += full;
-            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f);
+            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, UiChrome.FlatOnly);
             v = vb.ToArray();
             check.Expect(vb.VertexCount > 0 && v[1] < 980f, "a box past the bottom clamp flips above its row");
 
             // Translucent bg: interior quad carries 0.98 * bg.a, and the frame uses 4 border strips rather than a full fill behind it.
             t.Hover(c, "abc", 100f, 10f, 30f); now += full;
-            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.2f, 0.3f, 0.5f), 0xFFFFFF, 2000f, 1000f);
+            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.2f, 0.3f, 0.5f), 0xFFFFFF, 2000f, 1000f, UiChrome.FlatOnly);
             float iw = 30f + 2f * Pad, ih = atlas.LineHeight + 2f * Pad;
             int bodyQuads = 0, outerFillQuads = 0; float bodyAlpha = -1f;
             foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(vb.AsSpan()))
@@ -325,7 +335,7 @@ public sealed class Tooltip
             // At scale 3x in a narrow viewport, wrap width and both axes clamp inside [0, clampRight] x [0, clampBottom].
             Metrics.Scale = 3f;
             t.Hover(c, help, 420f, 190f, 210f); now += full;
-            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 500f, 400f);
+            vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 500f, 400f, UiChrome.FlatOnly);
             v = vb.ToArray();
             bool inside = vb.VertexCount > 0;
             for (int i = 0; i < vb.VertexCount; i++)
@@ -349,7 +359,7 @@ public sealed class Tooltip
             string colText = "<c\u00ff\u0020\u0040>aa bb\ncc dd</c> ee";
             var colVb = new VertexBatch(boxAtlas.SolidU, boxAtlas.SolidV);
             t.Hover(a, colText, 100f, 10f, 30f); now += full;
-            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0x112233, 2000f, 1000f, maxW: 30f);
+            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0x112233, 2000f, 1000f, UiChrome.FlatOnly, maxW: 30f);
             int colouredGlyphs = 0, defaultGlyphs = 0;
             foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(colVb.AsSpan()))
             {
@@ -364,7 +374,7 @@ public sealed class Tooltip
             string cenText = "abcd\nef";
             t.Hover(bKey, cenText, 100f, 10f, 30f); now += full;
             colVb.Clear();
-            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, centered: true);
+            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, UiChrome.FlatOnly, centered: true);
             float line0X = -1f, line1X = -1f;
             foreach (QuadVerts q in System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(colVb.AsSpan()))
             {
@@ -378,12 +388,12 @@ public sealed class Tooltip
             string multiCol = "<c\u0081\u0090\u009d>long title line</c>\nshort\n\n<c\u0020\u00cc\u00ff>detail line wrapping across</c>";
             t.Hover(c, multiCol, 100f, 10f, 30f); now += full;
             colVb.Clear();
-            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, maxW: 120f, centered: true);
+            t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, UiChrome.FlatOnly, maxW: 120f, centered: true);
             long beforeMulti = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++)
             {
                 colVb.Clear();
-                t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, maxW: 120f, centered: true);
+                t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, UiChrome.FlatOnly, maxW: 120f, centered: true);
             }
             long deltaMulti = GC.GetAllocatedBytesForCurrentThread() - beforeMulti;
             check.Expect(deltaMulti == 0, $"100 multi-line coloured centered tooltip draws allocate nothing ({deltaMulti} bytes)");

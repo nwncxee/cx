@@ -197,12 +197,12 @@ public sealed unsafe partial class WorkshopService
             $"MenuModsIcon sits right of MenuGear without overlap ({modsIcon.X} >= {gear.X + gear.W})");
         var iconTip = new Tooltip();
         var ivb = new VertexBatch(body.SolidU, body.SolidV);
-        modsIcon.Emit(ivb, modGlyph, discGlyph, small, 1280f, 720f, true, "Mod Manager", iconTip);
+        modsIcon.Emit(ivb, modGlyph, discGlyph, small, 1280f, 720f, true, "Mod Manager", iconTip, UiChrome.FlatOnly);
         long iBefore = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++)
         {
             ivb.Reset(body.SolidU, body.SolidV);
-            modsIcon.Emit(ivb, modGlyph, discGlyph, small, 1280f, 720f, false, "Mod Manager", iconTip);
+            modsIcon.Emit(ivb, modGlyph, discGlyph, small, 1280f, 720f, false, "Mod Manager", iconTip, UiChrome.FlatOnly);
         }
         long iAlloc = GC.GetAllocatedBytesForCurrentThread() - iBefore;
         check.Expect(iAlloc == 0, $"100 consecutive MenuModsIcon.Emit frames allocate 0 bytes ({iAlloc})");
@@ -1179,13 +1179,13 @@ public sealed unsafe partial class WorkshopService
         {
             hoveredIcon.Tick(0.05f);
             vb.Reset(body.SolidU, body.SolidV);
-            hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip);
+            hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip, UiChrome.FlatOnly);
         }
         long iconBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
-            hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip);
+            hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip, UiChrome.FlatOnly);
         }
         long iconAllocDelta = GC.GetAllocatedBytesForCurrentThread() - iconBeforeAlloc;
         check.Expect(iconAllocDelta == 0, $"100 hovered MenuModsIcon.Emit frames allocate nothing ({iconAllocDelta} bytes)");

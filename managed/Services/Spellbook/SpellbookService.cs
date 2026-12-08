@@ -34,6 +34,7 @@ public sealed class SpellbookService : IExtenderService
         public readonly Skin BookSkin = NativeChrome.NewSkin();
         public readonly Skin BookOverSkin = NativeChrome.NewSkin();
         public readonly Skin QcSkin = NativeChrome.NewSkin();
+        public readonly Skin QcTipSkin = NativeChrome.NewSkin();
         public readonly Skin RadialSkin = NativeChrome.NewSkin();
         public readonly Skin CtxSkin = NativeChrome.NewSkin();
         public VertexBatch? Bg, Fg, Tip, CtxBatch;
@@ -1875,14 +1876,14 @@ public sealed class SpellbookService : IExtenderService
         bool hasDrag = _s.Book.DragIcon(out SpellIconQuad drag) && !string.IsNullOrEmpty(drag.ResRef);
         if (hasDrag)
             TextRig.DrawIcon(drag.ResRef, drag.X, drag.Y, drag.W, drag.H, drag.Alpha);
-        Skin? overSkin = _s.Book.HasOverlay ? BeginSkin(_s.BookOverSkin) : null;
+        Skin? overSkin = (_s.Book.HasOverlay || !_s.CtxMenu.Open) ? BeginSkin(_s.BookOverSkin) : null;
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
         if (hasDrag && drag.Meta != 0)
             DrawDraggedSpellBadge(_s.Tip, _s.Small, in drag);
         _s.Book.DrawOverlay(overSkin, _s.Tip, _s.Text, _s.Small, _s.Vw, _s.Vh);
         if (!_s.CtxMenu.Open)
-            _s.Book.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
+            _s.Book.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh, overSkin);
         overSkin?.Flush();
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
@@ -1914,12 +1915,14 @@ public sealed class SpellbookService : IExtenderService
         bool hasDrag = _s.Qc.DragIcon(out SpellIconQuad drag) && !string.IsNullOrEmpty(drag.ResRef);
         if (hasDrag)
             TextRig.DrawIcon(drag.ResRef, drag.X, drag.Y, drag.W, drag.H, drag.Alpha);
+        Skin? tipSkin = !_s.CtxMenu.Open ? BeginSkin(_s.QcTipSkin) : null;
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
         if (hasDrag && drag.Meta != 0)
             DrawDraggedSpellBadge(_s.Tip, _s.Small, in drag);
         if (!_s.CtxMenu.Open)
-            _s.Qc.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
+            _s.Qc.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh, tipSkin);
+        tipSkin?.Flush();
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
 

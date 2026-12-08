@@ -216,7 +216,7 @@ internal static class ItemMenuSelfCheck
         menu.OpenAt(new[] { new CX.Ui.CascadeItem("use", "ir_x") }, 100f, 100f, atlas, 1920f, 1080f);
         var look = new ItemMenuLook { Fill = 0x261C14FFu };
         CX.Ui.CascadeStyle st = ItemMenuService.Look(0, look);
-        menu.Draw(new CX.Ui.VertexBatch(0f, 0f), atlas, atlas.Ascent, in st);
+        menu.Draw(new CX.Ui.VertexBatch(0f, 0f), atlas, atlas.Ascent, in st, CX.Ui.UiChrome.FlatOnly);
         var icons = menu.Icons;
         check.Expect(icons.Length == 1 && icons[0].X == 115f && icons[0].Y == 104f && icons[0].Size == 20f,
             $"the icon sits past the stripe and inset, inset from the row's top and bottom ({(icons.Length == 0 ? "none" : $"{icons[0].X},{icons[0].Y} {icons[0].Size}")})");
@@ -231,7 +231,7 @@ internal static class ItemMenuSelfCheck
         };
         snapped.OpenAt(new[] { new CX.Ui.CascadeItem("use") }, 100f, 100f, odd, 1920f, 1080f);
         var batch = new CX.Ui.VertexBatch(0f, 0f);
-        snapped.Draw(batch, odd, odd.Ascent, in st);
+        snapped.Draw(batch, odd, odd.Ascent, in st, CX.Ui.UiChrome.FlatOnly);
         ReadOnlySpan<float> v = batch.AsSpan();
         bool whole = v.Length > 0;
         for (int i = 0; i < v.Length; i += CX.Ui.VertexBatch.Floats)

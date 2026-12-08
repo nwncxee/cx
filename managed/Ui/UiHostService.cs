@@ -40,6 +40,7 @@ public sealed unsafe class UiHostService : IExtenderService
             Tooltip.SelfCheck(log);
             CascadeMenu.SelfCheck(log);
             CascadeMenu.ScaleSelfCheck(log);
+            ContextMenu.SelfCheck(log);
             MenuGear.SelfCheck(log);
             UiDrawList.SelfCheck(log);
         });
@@ -232,18 +233,21 @@ public sealed unsafe class UiHostService : IExtenderService
                     + "the PNL_MAINMENU column's pixel origin (MapGuiSceneToScreen) is the owed live check");
         }
         _gear.Tick(dt);
+        Skin? tipSkin = _gearTipSkin.Begin(_log);
         VertexBatch b = _gearBatch ??= new VertexBatch(_gearFace.SolidU, _gearFace.SolidV);
         b.Reset(_gearFace.SolidU, _gearFace.SolidV);
         _gear.Emit(b, g);
-        EmitBadge(b);
+        EmitBadge(b, tipSkin);
+        tipSkin?.Flush();
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 
     private static readonly Tooltip _gearTip = new();
+    private static readonly ThemedSkin _gearTipSkin = new();
 
     /// <summary>The gear's badge and its tooltip, at the main menu while <see cref="GearAttention.Menu"/> has a reason: the
     /// disc from the gear's own face, the mark and the text from the default face on the same sheet. Hot, zero-alloc.</summary>
-    private static void EmitBadge(VertexBatch b)
+    private static void EmitBadge(VertexBatch b, Skin? skin)
     {
         GearAttention a = GearAttention.Menu;
         GlyphAtlas? text = TextRig.Atlas;
@@ -251,7 +255,7 @@ public sealed unsafe class UiHostService : IExtenderService
         if (_gearFace.TryGet(MenuGear.DiscCodepoint, out Glyph disc) && text.TryGet('!', out Glyph mark)) _gear.EmitBadge(b, disc, mark);
         if (_gear.Hovered && a.Tip is { } tip) _gearTip.Hover(tip, tip, _gear.X, _gear.Y, _gear.Y + _gear.H);
         else _gearTip.Leave();
-        _gearTip.Draw(b, text, text.Ascent, PanelChrome.C(PanelChrome.ListBg), PanelChrome.Tx, TextRig.ViewportW, TextRig.ViewportH);
+        _gearTip.DrawThemed(b, text, skin, TextRig.ViewportW, TextRig.ViewportH);
     }
 
     private static SwapBuffersFn _swapOrig;

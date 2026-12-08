@@ -39,7 +39,7 @@ public sealed unsafe partial class RadialService
                 int lv = 0;
                 if (child) { _menu.OpenChild(0, 1, CreatureRows()); lv = _menu.Depth - 1; }
                 var b = new VertexBatch(_atlas!.SolidU, _atlas.SolidV);
-                _menu.Draw(b, _atlas, 15f, CascadeStyle.Current);
+                _menu.Draw(b, _atlas, 15f, CascadeStyle.Current, UiChrome.FlatOnly);
                 float icon = _menu.Icons.Length > 0 ? _menu.Icons[0].Size : 0f;
                 bool on = true;
                 for (int i = 0; i < _menu.Depth; i++)

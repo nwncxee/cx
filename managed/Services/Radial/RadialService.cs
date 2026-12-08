@@ -103,6 +103,7 @@ public sealed unsafe partial class RadialService : IExtenderService
         _log = log;
         UiCategory.Declare();   // the UI groups (radial among them) declare in panel order whether or not the hook arms
         _ = RadialKnobs.G;
+        ContextMenu.RegisterThemeProvider(ConfigureCascade, BuildCascadeStyle);
         SelfCheckGuard.Run("RadialService", log, () =>
         {
             RadialTree.SelfCheck(log);

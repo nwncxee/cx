@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using System.Threading;
 using CX.Engine;
 using CX.Framework;
-using CX.Services.Radial;
 using CX.Ui;
 
 namespace CX.Services.Map;
@@ -13,7 +12,7 @@ namespace CX.Services.Map;
 /// <summary>
 /// Hosts the CX Area Map (<see cref="MapWindow"/>), MMO-style persistent circular/square HUD Minimap
 /// (<see cref="MinimapWindow"/>), full multiline Map Pin Editor (<see cref="PinEditorModal"/>), and
-/// right-click <see cref="CascadeMenu"/>. Maintains complete vanilla NWN:EE networking parity
+/// right-click <see cref="ContextMenu"/>. Maintains complete vanilla NWN:EE networking parity
 /// (including legacy pre-EE servers that use player map pins as long free-text input fields)
 /// while adding tile-discovery wavefront choreography and server-policy extensions (<c>cx_cap_map=1</c>).
 /// </summary>
@@ -21,7 +20,6 @@ public sealed unsafe class MapService : IExtenderService
 {
     private const string FaceOwner = "map";
     private const float TextPx = 15f, SmallPx = 12f;
-    private const uint KeyEscape = 0x1B;  // not-an-offset: SDLK_ESCAPE
 
     private sealed class ServiceState
     {
@@ -32,15 +30,14 @@ public sealed unsafe class MapService : IExtenderService
         public readonly MapWindow Full = new();
         public readonly MinimapWindow Minimap = new();
         public readonly PinEditorModal Editor = new();
-        public readonly CascadeMenu CtxMenu = new();
+        public readonly ContextMenu CtxMenu = new();
 
-        public readonly Skin FullSkin = NativeChrome.NewSkin();
-        public readonly Skin MinimapSkin = NativeChrome.NewSkin();
-        public readonly Skin EditorSkin = NativeChrome.NewSkin();
-        public readonly Skin CtxSkin = NativeChrome.NewSkin();
-        public readonly Skin TipSkin = NativeChrome.NewSkin();
+        public readonly ThemedSkin FullSkin = new();
+        public readonly ThemedSkin MinimapSkin = new();
+        public readonly ThemedSkin EditorSkin = new();
+        public readonly ThemedSkin TipSkin = new();
 
-        public VertexBatch? Chrome, MapBg, MapFg, Bezel, Tip, EditorBatch, CtxBatch;
+        public VertexBatch? Chrome, MapBg, MapFg, Bezel, Tip, EditorBatch;
         public GlyphAtlas? Text, Small;
         public float TextPxNow, SmallPxNow, AppliedScale = float.NaN;
         public string Typeface = FontRegistry.DefaultName;
@@ -53,7 +50,6 @@ public sealed unsafe class MapService : IExtenderService
         public bool FullOpenedByPopup;
         public bool WasInModule;
         public double LastSnapSec = -1.0;
-        public Action<object?>? CtxHandler;
     }
 
     private static readonly ServiceState _s = new();
@@ -73,23 +69,6 @@ public sealed unsafe class MapService : IExtenderService
     {
         r = (_s.Full.X, _s.Full.Y, _s.Full.W, _s.Full.H);
         return _s.Full.Open && GameGate.InGame;
-    }
-
-    private struct CascadePainter : ICascadeSink
-    {
-        public Skin? Skin;
-        public readonly void Begin() => Skin?.Begin();
-        public readonly void Paint(VertexBatch b, ReadOnlySpan<IconQuad> icons)
-        {
-            Skin?.Flush();
-            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
-            for (int i = 0; i < icons.Length; i++)
-            {
-                IconQuad q = icons[i];
-                if (!string.IsNullOrEmpty(q.Resref))
-                    TextRig.DrawIcon(q.Resref, q.X, q.Y, q.Size, q.Size, q.Alpha);
-            }
-        }
     }
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -375,10 +354,10 @@ public sealed unsafe class MapService : IExtenderService
             CapturesPointer = true,
             DropUnderGui = Native.ModalPanelUp,
             DrawContent = DrawCtxMenu,
-            OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && OnCtxMouseButton(down, btn, x, y),
+            OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && _s.CtxMenu.MouseButton(down, btn, x, y),
             OnMouseMotion = (x, y) => !Native.ModalPanelUp() && _s.CtxMenu.MouseMove(x, y),
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.CtxMenu.MouseWheel(dy),
-            OnKey = (k, m) => !Native.ModalPanelUp() && OnCtxKey(k),
+            OnKey = (k, m) => !Native.ModalPanelUp() && _s.CtxMenu.Key(k),
             HitTestOverride = (px, py) => _s.CtxMenu.Open && !Native.ModalPanelUp(),
         };
 
@@ -422,7 +401,7 @@ public sealed unsafe class MapService : IExtenderService
                 _s.FullSkin.Rearm();
                 _s.MinimapSkin.Rearm();
                 _s.EditorSkin.Rearm();
-                _s.CtxSkin.Rearm();
+                _s.CtxMenu.Rearm();
                 _s.TipSkin.Rearm();
             }
             return;
@@ -441,7 +420,7 @@ public sealed unsafe class MapService : IExtenderService
         if (!CanShowMinimap()) return;
         if (!EnsureFacesAndLayout()) return;
 
-        Skin? skin = BeginSkin(_s.MinimapSkin);
+        Skin? skin = _s.MinimapSkin.Begin(_s.Log);
         _s.MapBg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
         _s.MapFg!.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Bezel!.Reset(_s.Small.SolidU, _s.Small.SolidV);
@@ -452,7 +431,7 @@ public sealed unsafe class MapService : IExtenderService
     private static void DrawMinimapTip()
     {
         if (!CanShowMinimap() || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || _s.Small == null) return;
-        Skin? skin = BeginSkin(_s.TipSkin);
+        Skin? skin = _s.TipSkin.Begin(_s.Log);
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
         _s.Minimap.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh, skin);
@@ -478,7 +457,7 @@ public sealed unsafe class MapService : IExtenderService
             _s.Full.ClearSearchFocus();
         if (!EnsureFacesAndLayout()) return;
 
-        Skin? skin = BeginSkin(_s.FullSkin);
+        Skin? skin = _s.FullSkin.Begin(_s.Log);
         _s.Chrome!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
         _s.MapBg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
         _s.MapFg!.Reset(_s.Small.SolidU, _s.Small.SolidV);
@@ -489,7 +468,7 @@ public sealed unsafe class MapService : IExtenderService
     private static void DrawFullMapTip()
     {
         if (!_s.Full.Open || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || _s.Small == null) return;
-        Skin? skin = BeginSkin(_s.TipSkin);
+        Skin? skin = _s.TipSkin.Begin(_s.Log);
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
         _s.Full.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh, skin);
@@ -504,7 +483,7 @@ public sealed unsafe class MapService : IExtenderService
         if (!GameGate.InGame) return;
         if (!EnsureFacesAndLayout()) return;
 
-        Skin? skin = BeginSkin(_s.EditorSkin);
+        Skin? skin = _s.EditorSkin.Begin(_s.Log);
         _s.EditorBatch ??= new VertexBatch(_s.Text!.SolidU, _s.Text.SolidV);
 
         // Flush backdrop scrim BEFORE native skin chrome so the scrim sits behind the modal card.
@@ -596,8 +575,8 @@ public sealed unsafe class MapService : IExtenderService
 
         if (list.Count == 0) return;
 
-        _s.CtxMenu.OpenAt(list.ToArray(), sx, sy, _s.Text, _s.Vw, _s.Vh);
-        _s.CtxHandler = HandleCtxPick;
+        if (!_s.CtxMenu.OpenAt(list.ToArray(), sx, sy, _s.Vw, _s.Vh, HandleCtxPick, onClosed: OnCtxClosed))
+            return;
         if (_s.CtxWin != null)
         {
             _s.CtxWin.SuppressChords = true;
@@ -684,55 +663,18 @@ public sealed unsafe class MapService : IExtenderService
 
     private static void DrawCtxMenu()
     {
-        if (!_s.CtxMenu.Open || _s.Text == null) return;
-        CascadeAction tick = _s.CtxMenu.Tick(Environment.TickCount64);
-        if (tick.Kind != CascadeActionKind.None) HandleCtxAction(tick);
         if (!_s.CtxMenu.Open) return;
-
-        _s.CtxBatch ??= new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
-        _s.CtxBatch.Reset(_s.Text.SolidU, _s.Text.SolidV);
-        _s.CtxBatch.Outline = Halo;
-        CascadeStyle style = RadialService.BuildCascadeStyle();
-        var paint = new CascadePainter { Skin = Theme.IsNative && _s.CtxSkin.Arm(_s.Log, "") ? _s.CtxSkin : null };
-        _s.CtxMenu.Render(ref paint, _s.CtxBatch, _s.Text, _s.Text.Ascent, in style, paint.Skin);
+        _s.CtxMenu.Draw(_s.Log, _s.Vw, _s.Vh);
     }
 
-    private static bool OnCtxMouseButton(bool down, int btn, int x, int y)
+    private static void OnCtxClosed()
     {
-        if (!_s.CtxMenu.Open) return false;
-        CascadeAction act = down ? _s.CtxMenu.MouseDown(x, y, btn) : _s.CtxMenu.MouseUp();
-        HandleCtxAction(act);
-        return true;
-    }
-
-    private static bool OnCtxKey(uint key)
-    {
-        if (!_s.CtxMenu.Open) return false;
-        if (key == KeyEscape) { CloseCtxMenu(); return true; }
-        return false;
-    }
-
-    private static void HandleCtxAction(CascadeAction act)
-    {
-        if (act.Kind == CascadeActionKind.CloseAll)
-        {
-            CloseCtxMenu();
-            return;
-        }
-        if (act.Kind == CascadeActionKind.Activate)
-        {
-            CascadeItem item = _s.CtxMenu.Level(act.Level).Items[act.Row];
-            var handler = _s.CtxHandler;
-            CloseCtxMenu();
-            handler?.Invoke(item.Tag);
-        }
+        if (_s.CtxWin != null) _s.CtxWin.SuppressChords = false;
     }
 
     private static void CloseCtxMenu()
     {
-        if (!_s.CtxMenu.Open) return;
-        _s.CtxMenu.Close();
-        _s.CtxHandler = null;
+        if (_s.CtxMenu.Open) _s.CtxMenu.Close();
         if (_s.CtxWin != null) _s.CtxWin.SuppressChords = false;
     }
 
@@ -869,13 +811,6 @@ public sealed unsafe class MapService : IExtenderService
             _s.Tip ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
         }
         return _s.Chrome != null && _s.MapBg != null && _s.MapFg != null && _s.Bezel != null && _s.Tip != null;
-    }
-
-    private static Skin? BeginSkin(Skin skin)
-    {
-        if (!Theme.IsNative || !skin.Arm(_s.Log, "")) return null;
-        skin.Begin();
-        return skin;
     }
 
     private static float FacePx(float basePx, float scale) => Math.Clamp(MathF.Round(basePx * scale), 8f, 48f);

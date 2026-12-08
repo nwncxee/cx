@@ -309,6 +309,47 @@ internal static class MapSelfCheck
             }
         }
 
+        // 5e. Adaptive camera cone tone computation & luminance/hue polarity adaptation
+        {
+            byte[] warmDark = new byte[4 * 4 * 3];
+            byte[] coolDark = new byte[4 * 4 * 3];
+            byte[] brightSnow = new byte[4 * 4 * 4];
+            for (int i = 0, o3 = 0, o4 = 0; i < 16; i++, o3 += 3, o4 += 4)
+            {
+                warmDark[o3] = 95; warmDark[o3 + 1] = 70; warmDark[o3 + 2] = 35;
+                coolDark[o3] = 35; coolDark[o3 + 1] = 65; coolDark[o3 + 2] = 105;
+                // Half opaque snow, half transparent padding (alpha=0 must not darken mean!)
+                bool opaque = i < 8;
+                brightSnow[o4] = opaque ? (byte)230 : (byte)0;
+                brightSnow[o4 + 1] = opaque ? (byte)235 : (byte)0;
+                brightSnow[o4 + 2] = opaque ? (byte)245 : (byte)0;
+                brightSnow[o4 + 3] = opaque ? (byte)255 : (byte)0;
+            }
+            TileTone tWarm = MapTileTone.ComputeTone(warmDark, 4, 4, 3);
+            TileTone tCool = MapTileTone.ComputeTone(coolDark, 4, 4, 3);
+            TileTone tSnow = MapTileTone.ComputeTone(brightSnow, 4, 4, 4);
+            check.Expect(tWarm.Known && tWarm.Luma < 0.4f && tWarm.R > tWarm.B,
+                         "ComputeTone detects warm dark terrain RGB and luminance");
+            check.Expect(tCool.Known && tCool.Luma < 0.4f && tCool.B > tCool.R,
+                         "ComputeTone detects cool dark terrain RGB and luminance");
+            check.Expect(tSnow.Known && tSnow.Luma > 0.85f,
+                         "ComputeTone skips transparent RGBA padding and detects bright snow");
+
+            AdaptiveConeStyle cWarm = MapTileTone.AdaptiveCone(tWarm.R, tWarm.G, tWarm.B, tWarm.Luma, darkMode: false);
+            AdaptiveConeStyle cCool = MapTileTone.AdaptiveCone(tCool.R, tCool.G, tCool.B, tCool.Luma, darkMode: false);
+            AdaptiveConeStyle cSnow = MapTileTone.AdaptiveCone(tSnow.R, tSnow.G, tSnow.B, tSnow.Luma, darkMode: true);
+            check.Expect(MapTileTone.Luma(cWarm.FillR, cWarm.FillG, cWarm.FillB) > 0.85f
+                         && MapTileTone.Luma(cWarm.ContrastR, cWarm.ContrastG, cWarm.ContrastB) < 0.15f
+                         && cWarm.FillB > cWarm.FillR,
+                         "warm dark map selects luminous cool-shifted cone with dark contrast halo");
+            check.Expect(MapTileTone.Luma(cCool.FillR, cCool.FillG, cCool.FillB) > 0.85f
+                         && cCool.FillR > cCool.FillB,
+                         "cool dark map selects luminous warm-shifted ivory-gold cone");
+            check.Expect(MapTileTone.Luma(cSnow.FillR, cSnow.FillG, cSnow.FillB) < 0.20f
+                         && MapTileTone.Luma(cSnow.ContrastR, cSnow.ContrastG, cSnow.ContrastB) > 0.90f,
+                         "bright snow map flips polarity to deep ink cone with luminous white contrast halo");
+        }
+
         // 6. PinEditorModal multiline long-text contract (legacy server free-text pin parity)
         model.ReleaseNativeHandles();
         var modal = new PinEditorModal();

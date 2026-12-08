@@ -91,6 +91,11 @@ internal sealed class MapModel
     public int WaveRingCount;
     public int TrailCount;
 
+    // Smoothly damped background tone under the camera view cone (luminance + hue adaptation)
+    public float ConeBgR = 0.22f, ConeBgG = 0.22f, ConeBgB = 0.22f, ConeBgLuma = 0.22f;
+    public bool ConeDarkMode;
+    private bool _coneToneInit;
+
     // Rust handles
     private nint _animHandle;
     private nint _trailHandle;
@@ -151,6 +156,8 @@ internal sealed class MapModel
         ActiveAnimCount = 0;
         WaveRingCount = 0;
         TrailCount = 0;
+        _coneToneInit = false;
+        ConeDarkMode = false;
         Snap.Clear();
     }
 
@@ -224,6 +231,7 @@ internal sealed class MapModel
             FollowPlayer = true;
             CenterWx = Snap.PlayerX;
             CenterWy = Snap.PlayerY;
+            _coneToneInit = false;
         }
 
         // Sync explored tile grid -> Rust ExploreAnimator.
@@ -272,6 +280,32 @@ internal sealed class MapModel
             ActiveOverlay = MapPolicy.FindOverlayForArea(Snap.AreaResRef);
         }
         MapPolicy.CopyActivePings(Snap.AreaResRef, nowSec, AreaPings);
+
+        // Adaptive camera cone tone: sample local tiles under/ahead of the player and damp smoothly.
+        var fog = CX.Ui.PanelChrome.C(CX.Ui.PanelChrome.ListBg, 1f);
+        TileTone targetTone = MapTileTone.SampleUnderCone(
+            Snap, ActiveOverlay, Snap.PlayerX, Snap.PlayerY, Snap.CameraConeRad,
+            fog.r, fog.g, fog.b);
+        if (!_coneToneInit)
+        {
+            _coneToneInit = true;
+            ConeBgR = targetTone.R;
+            ConeBgG = targetTone.G;
+            ConeBgB = targetTone.B;
+            ConeBgLuma = targetTone.Luma;
+            ConeDarkMode = ConeBgLuma >= 0.50f;
+        }
+        else
+        {
+            float toneAlpha = 1f - MathF.Exp(-dt * 7f);
+            ConeBgR += (targetTone.R - ConeBgR) * toneAlpha;
+            ConeBgG += (targetTone.G - ConeBgG) * toneAlpha;
+            ConeBgB += (targetTone.B - ConeBgB) * toneAlpha;
+            ConeBgLuma = MapTileTone.Luma(ConeBgR, ConeBgG, ConeBgB);
+            // Hysteresis prevents mode chatter when standing near a 50% luminance tile.
+            if (!ConeDarkMode && ConeBgLuma >= 0.53f) ConeDarkMode = true;
+            else if (ConeDarkMode && ConeBgLuma <= 0.45f) ConeDarkMode = false;
+        }
     }
 
     /// <summary>Trigger a local preview discovery wavefront across currently explored tiles (<c>/minimap wave</c>).</summary>

@@ -710,10 +710,10 @@ internal sealed class SpellbookWindow
         }
     }
 
-    public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh)
+    public void DrawTooltip(VertexBatch batch, GlyphAtlas small, int vw, int vh, Skin? skin)
     {
         if (!Open || HasOverlay) return;
-        _tooltip.Draw(batch, small, small.Ascent, C(PanelBg, 0.96f), Tx, vw, vh);
+        _tooltip.DrawThemed(batch, small, skin, vw, vh);
     }
 
     // ---- Chrome & Strip Drawing ----
