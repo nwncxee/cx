@@ -558,6 +558,133 @@ public sealed partial class KnobPanel
                 p.CancelEdit(); p.Close();
             }
             finally { PasteText = realPaste; }
+
+            // Per-row off-default dot: clicking resets that knob to its default (or current quality preset rung);
+            // hovering shows the reset tooltip and draws zero-alloc; greyed / enforced rows ignore dot presses.
+            {
+                void HoverDot(Row r) { Show(r); p.DotRect(r, p.List.ToScreen(r.Top), out float x0, out float x1, out float y0, out float y1); p.MouseMove((x0 + x1) * 0.5f, (y0 + y1) * 0.5f); }
+                void PressDot(Row r) { Show(r); p.DotRect(r, p.List.ToScreen(r.Top), out float x0, out float x1, out float y0, out float y1); Press((x0 + x1) * 0.5f, (y0 + y1) * 0.5f); }
+
+                p.OpenAt(1280f, 720f, FacePx, body, small);
+                p._subs = new[] { new SubMenu(g) }; p.Sub = 0; p.AdvOpen = false; p.LayoutRows();
+                dens.Set(3.5f); shadow.Set(4); g.Master!.Set(true);
+                Row drDot = R(dens), shDot = R(shadow);
+                drDot.Refresh(); shDot.Refresh();
+
+                // Hover shows reset tooltip and zero-alloc draw renders the hover affordance.
+                HoverDot(drDot);
+                check.Expect(p.Tip.Hovering && p.Tip.Text == "Reset to default (2)", $"hovering slider dot shows reset tooltip ({p.Tip.Text})");
+                var dvb = new VertexBatch(body.SolidU, body.SolidV);
+                p.Emit(dvb);
+                long db0 = GC.GetAllocatedBytesForCurrentThread();
+                for (int i = 0; i < 100; i++) { dvb.Clear(); p.Emit(dvb); }
+                long dd = GC.GetAllocatedBytesForCurrentThread() - db0;
+                check.Expect(dd == 0, $"100 draws with hovered reset dot allocate nothing ({dd} bytes)");
+
+                // Clicking slider dot resets only that row; dropdown remains off-default.
+                PressDot(drDot);
+                check.Expect(dens.V == 2f && dens.IsDefault && !drDot.OffDefault && shadow.V == 4 && !p.Tip.Hovering,
+                             $"clicking slider dot resets only slider ({dens.V}, shadow={shadow.V})");
+
+                // Dropdown dot shows choice label in tooltip and resets dropdown.
+                HoverDot(shDot);
+                check.Expect(p.Tip.Text == "Reset to default (1)", $"dropdown dot tooltip names choice label ({p.Tip.Text})");
+                PressDot(shDot);
+                check.Expect(shadow.V == 1 && shadow.IsDefault && !shDot.OffDefault, $"clicking dropdown dot resets dropdown ({shadow.V})");
+
+                // Master toggle off-default: clicking dot resets master on (and un-greys value rows).
+                dens.Set(3.5f);
+                g.Master.Set(false);
+                check.Expect(p.Greyed(drDot), "value row greyed while master off");
+                // Greyed row's dot is inert on both hover and click.
+                HoverDot(drDot);
+                check.Expect(!p.Tip.Hovering, "hovering a greyed row's dot shows no reset tooltip");
+                PressDot(drDot);
+                check.Expect(dens.V == 3.5f, "clicking a greyed row's dot changes nothing");
+                // Master's own dot stays live and resets the master on.
+                Row mrDot = R(g.Master); mrDot.Refresh();
+                HoverDot(mrDot);
+                check.Expect(p.Tip.Text == "Reset to default (on)", $"toggle dot tooltip uses on/off ({p.Tip.Text})");
+                PressDot(mrDot);
+                check.Expect(g.Master.V && !p.Greyed(drDot), "clicking master dot resets master to default on");
+
+                // Enforced knob's dot is inert.
+                dens.Set(2f);
+                dens.Enforce("3.5");
+                drDot.Refresh();
+                PressDot(drDot);
+                check.Expect(dens.Enforced && dens.V == 3.5f, "clicking an enforced row's dot changes nothing");
+                dens.Release();
+                dens.Reset();
+
+                // List row dot resets list items and re-lays out Item rows.
+                lst.Set(new TextList(new[] { ";x one", ";y two" }));
+                p._subs = new[] { new SubMenu(lg) }; p.Sub = 0; p.LayoutRows();
+                check.Expect(Count(RowKind.Item) == 3 && !lst.IsDefault, "modified list has 2 items + add box");
+                PressDot(R(lst));
+                check.Expect(lst.IsDefault && lst.V.Count == 1 && Count(RowKind.Item) == 2,
+                             $"clicking list dot resets items and re-lays out ({lst.V.Count} items, {Count(RowKind.Item)} rows)");
+
+                // ShowIf driver dot resets driver and re-lays out dependent row away.
+                pick.Set("b");
+                p._subs = new[] { new SubMenu(cg) }; p.Sub = 0; p.LayoutRows();
+                check.Expect(Has(dep), "ShowIf row present while driver is b");
+                PressDot(R(pick));
+                check.Expect(pick.V == "a" && !Has(dep), "clicking ShowIf driver dot resets driver and hides dependent row");
+
+                // Quality preset ladder: clicking a laddered knob's dot resets it to its current preset rung,
+                // and clicking a driver's dot cascades to its members.
+                var qg = new KnobGroup("cx-panelqual", "Graphics", "QualityCheck", null, null, true, Effect.Live, null, null, "", register: false);
+                var qPreset = qg.Dropdown("preset", "Quality preset", new[] { "classic", "low", "medium", "high" }, "high",
+                                          new[] { "Classic", "Low", "Medium", "High" }, help: "Overall preset.");
+                var qArea = qg.Dropdown("area", "Area quality", new[] { "low", "medium", "high" }, "high",
+                                        new[] { "Low", "Medium", "High" }, help: "Area preset.")
+                              .Ladder(qPreset, "low", "low", "medium", "high");
+                var qDens = qg.Slider("density", "Blade density", 0f, 5f, 0.5f, 3f, "x", help: "Laddered slider.")
+                              .Ladder(qArea, 1f, 2f, 3f);
+                var qFlag = qg.Toggle("flag", "Extra effect", true, help: "Laddered toggle.")
+                              .Ladder(qPreset, false, true, true, true);
+                p._subs = new[] { new SubMenu(qg) }; p.Sub = 0; p.LayoutRows();
+
+                qPreset.Set("medium");
+                qDens.Set(4.5f);
+                p.LayoutRows();
+                HoverDot(R(qDens));
+                check.Expect(p.Tip.Text == "Reset to Medium preset (2 x)", $"laddered slider dot tooltip names preset & rung ({p.Tip.Text})");
+                PressDot(R(qDens));
+                check.Expect(qDens.V == 2f && qDens.IsDefault && qPreset.V == "medium",
+                             $"clicking laddered slider dot resets to current Medium rung, not High ({qDens.V})");
+
+                // Classic preset maps area to Low: tooltip names both Classic and Low; flag defaults off under Classic.
+                qPreset.Set("classic");
+                qArea.Set("high");
+                qFlag.Set(true);
+                p.LayoutRows();
+                HoverDot(R(qArea));
+                check.Expect(p.Tip.Text == "Reset to Classic preset (Low)", $"Classic area dot tooltip names Classic & Low ({p.Tip.Text})");
+                HoverDot(R(qFlag));
+                check.Expect(p.Tip.Text == "Reset to Classic preset (off)", $"Classic toggle dot tooltip names Classic & off ({p.Tip.Text})");
+                PressDot(R(qFlag));
+                check.Expect(!qFlag.V && qFlag.IsDefault, "clicking laddered toggle dot resets to Classic rung (off)");
+                PressDot(R(qArea));
+                check.Expect(qArea.V == "low" && qArea.IsDefault && qDens.V == 1f,
+                             $"clicking area driver dot resets area to Classic rung and cascades ({qArea.V}, dens={qDens.V})");
+
+                // Area under Medium matching preset label omits redundant "(Medium)".
+                qPreset.Set("medium");
+                qArea.Set("high");
+                p.LayoutRows();
+                HoverDot(R(qArea));
+                check.Expect(p.Tip.Text == "Reset to Medium preset", $"area dot tooltip avoids duplicate label ({p.Tip.Text})");
+
+                // Clicking top-level preset dot resets preset to High and cascades to all members.
+                HoverDot(R(qPreset));
+                check.Expect(p.Tip.Text == "Reset to default (High)", $"top preset dot tooltip names High ({p.Tip.Text})");
+                PressDot(R(qPreset));
+                check.Expect(qPreset.V == "high" && qArea.V == "high" && qDens.V == 3f && qFlag.V,
+                             $"clicking top preset dot resets to High and cascades ({qPreset.V}/{qArea.V}/{qDens.V}/{qFlag.V})");
+                p.Close();
+            }
         }
         finally { Clock = realClock; Tooltip.Clock = realTipClock; Tooltip.Timing = realTiming; CopyText = realCopy; }
 
