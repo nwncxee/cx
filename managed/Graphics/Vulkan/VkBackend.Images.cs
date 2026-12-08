@@ -809,13 +809,15 @@ internal sealed unsafe partial class VkBackend
         _vkd.vkUpdateDescriptorSets(1, &w, 0, null);
     }
 
-    /// <summary>Index 0's texel: a stage reading a handle nobody filled reads it rather than an unwritten descriptor,
-    /// which faults the device. Made with the device, uploaded at its first submit.</summary>
+    /// <summary>Index 0's texel: a stage reading a handle nobody filled reads <c>(0, 0, 0, 1)</c> rather than an
+    /// unwritten descriptor, matching OpenGL's unbound <c>GL_TEXTURE_2D</c> sample so custom shaders reading an
+    /// unloading or missing map's alpha (e.g. <c>fs_plt_hair</c>) do not discard the whole part.</summary>
     private void MakeBindlessZero()
     {
         ImageId zero = CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, 1, 1, 1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "bindless zero"));
         if (!_images.TryGet(zero.Value, out VkImg img)) throw new InvalidOperationException("the bindless zero texel was refused");
-        Upload(zero, 0, 0, stackalloc byte[4]);
+        ReadOnlySpan<byte> texel = [0, 0, 0, 255];
+        Upload(zero, 0, 0, texel);
         _bindless.Zero = img.View;
         WriteBindless(0, img.View, _nearest);
     }

@@ -226,6 +226,7 @@ public sealed unsafe partial class AlloyRenderer
         for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
         {
             if (!BlendLaysDepth(g)) continue;
+            if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g])) continue;
             push.AlphaCut = AlloyClasses.Discard(_gCls[g]);
             push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
             VkBatch(side, ref b, p, g, VkTargets.ForwardDepth, 0, depth, VkRaster(g), slots, 0, ref push, vp, viewport,
