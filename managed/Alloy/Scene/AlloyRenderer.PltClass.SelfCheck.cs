@@ -82,6 +82,10 @@ public sealed unsafe partial class AlloyRenderer
                      && Issue.SitsOitOut(blendedAlphaHost: true, SA, ISA)
                      && Issue.SitsOitOut(blendedAlphaHost: false, SA, Issue.AuroraOne),
                      "OIT sit-out did not match alpha-altering custom shaders and non-SrcAlpha/OneMinusSrcAlpha blends");
+        VkRange fwdRange = new(false, true, false, false, VkTargets.Forward, false, DecalLayer.ModeNone);
+        VkRange hostedRange = VkHostedRange(fwdRange);
+        check.Expect(hostedRange.DepthMask && hostedRange.Oit == VkOitPart.Hosted && hostedRange.Targets == VkTargets.Forward,
+                     "hosted blended pass dropped DepthMask, breaking depth self-occlusion on two-sided graded hair/heads");
         check.Expect(Issue.SkipPlainBlendedFallback(hostedDeferred: true, altersAlpha: true, mayMove: false, splitRan: true)
                   && Issue.SkipPlainBlendedFallback(hostedDeferred: true, altersAlpha: false, mayMove: true, splitRan: true)
                   && !Issue.SkipPlainBlendedFallback(hostedDeferred: true, altersAlpha: false, mayMove: false, splitRan: true)

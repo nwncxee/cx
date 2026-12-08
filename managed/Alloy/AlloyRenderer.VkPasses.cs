@@ -283,11 +283,13 @@ public sealed unsafe partial class AlloyRenderer
             b = new VkBound { Fmt = -1, Tex = -1 };
             VkPassStart(side, w, h);
             // what the accumulation stepped over (non-SrcAlpha/OneMinusSrcAlpha blends and alpha-altering custom
-            // shaders like fs_plt_hair), then the class's alpha-tested depth
+            // shaders like fs_plt_hair), then the class's alpha-tested depth. Hosted draws write depth like
+            // vanilla Material::SetBlendingMode (@0x5c5c50, glDepthMask(GL_TRUE) for non-additive blends) and
+            // alloy.oit=0 so two-sided graded-alpha heads/hair (e.g. fs_plt_hair < 0.99) self-occlude cleanly.
             if (s.OitOut > 0)
             {
                 s.DisplayBlend = disp;
-                ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, fwd with { DepthMask = false, Oit = VkOitPart.Hosted }, vp, viewport, near, far, indirect);
+                ok &= VkIssue(side, ref b, _gOpaqueEnd, _gBlendEnd, VkHostedRange(fwd), vp, viewport, near, far, indirect);
                 s.DisplayBlend = false;
                 b.Prog = null;
             }
@@ -468,6 +470,11 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkFallbackDecalRecord
         => _vkdef.Wrote && Lighting.LightRec.V && !_capturing && !_vkDecals.Live
            && _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd];
+
+    /// <summary>The <see cref="VkOitPart.Hosted"/> pass range derived from the forward blended range: keeps
+    /// <c>DepthMask = true</c> so non-additive OIT sit-outs (e.g. two-sided <c>fs_plt_hair</c> fringes below
+    /// <c>CX_SOLID_ALPHA</c>) write depth like vanilla <c>Material::SetBlendingMode</c> and <c>alloy.oit 0</c>.</summary>
+    private static VkRange VkHostedRange(VkRange fwd) => fwd with { Oit = VkOitPart.Hosted };
 
     /// <summary>Per-batch eligibility for sampling <c>uLightRec</c>: fallback ground-decal batches drawn blended
     /// through Alloy's plain lit stage, never hosted content shaders or independent transparent meshes.</summary>

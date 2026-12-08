@@ -510,6 +510,9 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly int[] _blend = new int[MaxOwned];
     private static readonly float[] _blendKey = new float[MaxOwned];
     private static readonly float[] _blendAlpha = new float[MaxOwned];
+    /// <summary>Equal-distance tie-breaker per blended candidate: <c>(TransparencyHint, part)</c> ascending, so
+    /// layered child meshes (e.g. face + stacked hair cards) keep model order even across free-list slot reuse.</summary>
+    private static readonly uint[] _blendTie = new uint[MaxOwned];
     internal static readonly int[] _gStart = new int[MaxOwned];
     internal static readonly int[] _gLen = new int[MaxOwned];
     internal static readonly int[] _gVao = new int[MaxOwned];

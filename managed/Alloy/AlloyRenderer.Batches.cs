@@ -87,6 +87,7 @@ public sealed unsafe partial class AlloyRenderer
             Counters._ownFade++;
             _blend[nb] = i; _blendAlpha[nb] = alpha;
             _blendKey[nb] = (!free || _oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
+            _blendTie[nb] = BlendTieFor(part);
             nb++;
             return false;
         }
@@ -107,6 +108,7 @@ public sealed unsafe partial class AlloyRenderer
             _blend[nb] = i;
             _blendAlpha[nb] = alpha;
             _blendKey[nb] = (!free || _oDecal[i] != 0 || SlotSitsOitOut(i)) ? BlendKeyFor(i, part, objIdx) : -1f;
+            _blendTie[nb] = BlendTieFor(part);
             nb++;
         }
         }
@@ -120,7 +122,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (!free)
             {
-                SortBlended(_blend, _blendKey, _blendAlpha, nb);
+                SortBlended(_blend, _blendKey, _blendAlpha, nb, _blendTie);
             }
             else
             {
@@ -131,7 +133,7 @@ public sealed unsafe partial class AlloyRenderer
                 {
                     if (!float.IsNegative(_blendKey[a]))
                     {
-                        _blend[ns] = _blend[a]; _blendKey[ns] = _blendKey[a]; _blendAlpha[ns] = _blendAlpha[a];
+                        _blend[ns] = _blend[a]; _blendKey[ns] = _blendKey[a]; _blendAlpha[ns] = _blendAlpha[a]; _blendTie[ns] = _blendTie[a];
                         ns++;
                     }
                     else
@@ -140,7 +142,7 @@ public sealed unsafe partial class AlloyRenderer
                         no++;
                     }
                 }
-                if (ns > 1) SortBlended(_blend, _blendKey, _blendAlpha, ns);
+                if (ns > 1) SortBlended(_blend, _blendKey, _blendAlpha, ns, _blendTie);
                 for (int a = 0; a < no; a++)
                 {
                     _blend[ns + a] = _orderTmp[a];
@@ -419,6 +421,23 @@ public sealed unsafe partial class AlloyRenderer
             int want = (4 - r / 8) + 5 * (r % 8);
             ok &= bi[r] == 100 + want && bk[r] == want % 5 && ba[r] == want * 0.01f;
         }
+        // Equal-distance sibling parts (e.g. face th=0 + hair layers th=1..9 on one head) order by ascending
+        // (TransparencyHint, part) even when free-list slot recycling hands them to the sort scrambled.
+        int[] ti = { 42, 103, 512, 200 };
+        float[] tk = { 9f, 9f, 9f, 9f }, ta = { 0.9f, 0.2f, 1.0f, 0.5f };
+        uint[] tt = { BlendTieOf(9, 19), BlendTieOf(1, 11), BlendTieOf(0, 10), BlendTieOf(1, 12) };
+        SortBlended(ti, tk, ta, 4, tt);
+        ok &= ti[0] == 512 && ti[1] == 103 && ti[2] == 200 && ti[3] == 42
+              && ta[0] == 1.0f && ta[1] == 0.2f && ta[2] == 0.5f && ta[3] == 0.9f;
+        uint[] bt = new uint[N];
+        for (int a = 0; a < N; a++)
+        {
+            bi[a] = 200 + a; bk[a] = a % 4; ba[a] = a * 0.01f;
+            bt[a] = BlendTieOf(9 - (a / 4), 100 - a);
+        }
+        SortBlended(bi, bk, ba, N, bt);
+        for (int r = 1; r < N; r++)
+            ok &= bk[r - 1] > bk[r] || (bk[r - 1] == bk[r] && bt[r - 1] <= bt[r]);
         if (!ok) log.Info("AlloyRenderer.SortSelfCheck: FAILED -- the blended order is not back-to-front");
         return ok;
     }
@@ -535,38 +554,90 @@ public sealed unsafe partial class AlloyRenderer
         => Math.Clamp(feat, 0, featCeiling) * PrimTypes + Math.Clamp(prim, 0, PrimTypes - 1);
 
     /// <summary>Order the blended run back to front -- the farthest key first, so nearer surfaces composite
-    /// over what is already behind them. Stable, which keeps parts at equal distance in their texture-grouped
-    /// enrollment order rather than shuffling them from pass to pass.</summary>
-    private static void SortBlended(int[] idx, float[] key, float[] alpha, int n)
+    /// over what is already behind them. When <paramref name="tie"/> is supplied, equal-distance entries (such
+    /// as sibling meshes of one head sharing a run root) order by ascending <c>(TransparencyHint, part)</c> to
+    /// match <c>MdlNode::ReorderChildren</c> regardless of owned-slot free-list order; ties stay stable.</summary>
+    private static void SortBlended(int[] idx, float[] key, float[] alpha, int n, uint[]? tie = null)
     {
         if (n <= InsertionMax)
         {
-            for (int a = 1; a < n; a++)
+            SortBlendedRun(idx, key, alpha, tie, 0, n);
+            return;
+        }
+        if (tie == null)
+        {
+            // One ulong per entry: the key's bits flipped so an ascending sort runs far to near, over the entry's
+            // position, which makes an unstable sort stable.
+            for (int a = 0; a < n; a++)
             {
-                int i = idx[a]; float k = key[a], al = alpha[a];
-                int b = a - 1;
-                for (; b >= 0 && key[b] < k; b--)
-                { idx[b + 1] = idx[b]; key[b + 1] = key[b]; alpha[b + 1] = alpha[b]; }
-                idx[b + 1] = i; key[b + 1] = k; alpha[b + 1] = al;
+                uint u = BitConverter.SingleToUInt32Bits(key[a]);
+                u = (u & 0x80000000u) != 0 ? u : ~u & 0x7FFFFFFFu;   // not-an-offset: float sign bit
+                _sortComp[a] = ((ulong)u << 32) | (uint)a;
+            }
+            _sortComp.AsSpan(0, n).Sort();
+            Array.Copy(idx, _sortIdx, n); Array.Copy(key, _sortKey, n); Array.Copy(alpha, _sortAlpha, n);
+            for (int a = 0; a < n; a++)
+            {
+                int from = (int)(uint)_sortComp[a];
+                idx[a] = _sortIdx[from]; key[a] = _sortKey[from]; alpha[a] = _sortAlpha[from];
             }
             return;
         }
-        // One ulong per entry: the key's bits flipped so an ascending sort runs far to near, over the entry's
-        // position, which makes an unstable sort stable.
-        for (int a = 0; a < n; a++)
+        for (int s = 0; s < n; s += InsertionMax)
+            SortBlendedRun(idx, key, alpha, tie, s, Math.Min(s + InsertionMax, n));
+        int[] sIdx = idx, dIdx = _sortIdx;
+        float[] sKey = key, dKey = _sortKey, sAlpha = alpha, dAlpha = _sortAlpha;
+        uint[] sTie = tie, dTie = _sortTie;
+        for (int width = InsertionMax; width < n; width <<= 1)
         {
-            uint u = BitConverter.SingleToUInt32Bits(key[a]);
-            u = (u & 0x80000000u) != 0 ? u : ~u & 0x7FFFFFFFu;   // not-an-offset: float sign bit
-            _sortComp[a] = ((ulong)u << 32) | (uint)a;
+            for (int lo = 0; lo < n; lo += width << 1)
+            {
+                int mid = Math.Min(lo + width, n), hi = Math.Min(lo + (width << 1), n);
+                int i = lo, j = mid, o = lo;
+                while (i < mid && j < hi)
+                {
+                    bool takeLeft = sKey[i] > sKey[j] || (sKey[i] == sKey[j] && sTie[i] <= sTie[j]);
+                    int p = takeLeft ? i++ : j++;
+                    dIdx[o] = sIdx[p]; dKey[o] = sKey[p]; dAlpha[o] = sAlpha[p]; dTie[o] = sTie[p];
+                    o++;
+                }
+                while (i < mid) { dIdx[o] = sIdx[i]; dKey[o] = sKey[i]; dAlpha[o] = sAlpha[i]; dTie[o] = sTie[i]; i++; o++; }
+                while (j < hi) { dIdx[o] = sIdx[j]; dKey[o] = sKey[j]; dAlpha[o] = sAlpha[j]; dTie[o] = sTie[j]; j++; o++; }
+            }
+            (sIdx, dIdx) = (dIdx, sIdx);
+            (sKey, dKey) = (dKey, sKey);
+            (sAlpha, dAlpha) = (dAlpha, sAlpha);
+            (sTie, dTie) = (dTie, sTie);
         }
-        _sortComp.AsSpan(0, n).Sort();
-        Array.Copy(idx, _sortIdx, n); Array.Copy(key, _sortKey, n); Array.Copy(alpha, _sortAlpha, n);
-        for (int a = 0; a < n; a++)
+        if (!ReferenceEquals(sIdx, idx))
         {
-            int from = (int)(uint)_sortComp[a];
-            idx[a] = _sortIdx[from]; key[a] = _sortKey[from]; alpha[a] = _sortAlpha[from];
+            Array.Copy(sIdx, idx, n); Array.Copy(sKey, key, n); Array.Copy(sAlpha, alpha, n); Array.Copy(sTie, tie, n);
         }
     }
+
+    private static void SortBlendedRun(int[] idx, float[] key, float[] alpha, uint[]? tie, int from, int to)
+    {
+        for (int a = from + 1; a < to; a++)
+        {
+            int i = idx[a]; float k = key[a], al = alpha[a]; uint t = tie != null ? tie[a] : 0u;
+            int b = a - 1;
+            for (; b >= from && (key[b] < k || (tie != null && key[b] == k && tie[b] > t)); b--)
+            {
+                idx[b + 1] = idx[b]; key[b + 1] = key[b]; alpha[b + 1] = alpha[b];
+                if (tie != null) tie[b + 1] = tie[b];
+            }
+            idx[b + 1] = i; key[b + 1] = k; alpha[b + 1] = al;
+            if (tie != null) tie[b + 1] = t;
+        }
+    }
+
+    /// <summary>Equal-distance blended tie-breaker: <c>TransparencyHint</c> ascending in the top 10 bits,
+    /// <c>PartTree</c> slot index ascending in the low 22 bits (<see cref="SceneDb.MaxParts"/> is <c>2^19</c>).</summary>
+    private static uint BlendTieOf(int transparencyHint, int part)
+        => ((uint)Math.Clamp(transparencyHint, 0, 1023) << 22) | ((uint)part & 0x3FFFFFu);
+
+    private static uint BlendTieFor(int part)
+        => (uint)part < (uint)SceneDb.MaxParts ? BlendTieOf(SceneDb.PartMtl[part].TransparencyHint, part) : 0u;
 
     /// <summary>Bits of an enrollment rank or a run position, both below <see cref="MaxOwned"/>; an object id
     /// (index + 1) takes 17 more, for <see cref="SceneDb.MaxObjects"/>.</summary>
@@ -622,6 +693,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly ulong[] _sortComp = new ulong[MaxOwned];
     private static readonly int[] _sortIdx = new int[MaxOwned];
     private static readonly float[] _sortKey = new float[MaxOwned], _sortAlpha = new float[MaxOwned];
+    private static readonly uint[] _sortTie = new uint[MaxOwned];
 
     /// <summary>The scene this pass is drawing. Set by the world pass before the route walk; a slot of any
     /// other scene is skipped, which is what keeps one view from drawing another's objects.</summary>
