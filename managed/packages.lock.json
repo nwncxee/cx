@@ -31,9 +31,9 @@
       },
       "Vortice.Vulkan": {
         "type": "Direct",
-        "requested": "[3.3.0, )",
-        "resolved": "3.3.0",
-        "contentHash": "IaI4AVOneoXpO71xhyJv47C96s7WeiLkbRj8DUP+aKdpSuqoWIDifHtpWSS18NNRjKepQkiV5m5OL1f8j3W05A=="
+        "requested": "[3.4.0, )",
+        "resolved": "3.4.0",
+        "contentHash": "/aX1E96uhDv0ObAPFiGEave3z7vDr11CTChdO1gQ14g/X8Nf+faF9vKwVGI9m7uXNqEIUqg6ktfgI8bwAjsQbA=="
       },
       "Vortice.VulkanMemoryAllocator": {
         "type": "Direct",
