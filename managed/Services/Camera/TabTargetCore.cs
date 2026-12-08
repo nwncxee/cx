@@ -90,8 +90,8 @@ internal static class TabTargetCore
     /// <summary>Whether a queued action targeting <paramref name="targetId"/> should be cancelled when
     /// <paramref name="invalidTargetId"/> dies or becomes invalid.</summary>
     internal static bool ShouldCancelQueuedAction(
-        ushort actionType, bool isSpecialAttack, ulong cancelMask, uint targetId, uint invalidTargetId)
-        => RustHost.TabTargetShouldCancelAction(actionType, isSpecialAttack, cancelMask, targetId, invalidTargetId);
+        ushort actionType, ulong cancelMask, uint targetId, uint invalidTargetId)
+        => RustHost.TabTargetShouldCancelAction(actionType, cancelMask, targetId, invalidTargetId);
 
     /// <summary>Fraction of the out-of-combat lock grace remaining (1 in combat or with auto-clear off, draining to 0).</summary>
     internal static float IdleRemaining(bool inCombat, long idleMs, float clearAfterSec)
@@ -275,7 +275,7 @@ internal static class TabTargetCore
         check.Expect(IdleRemaining(inCombat: false, idleMs: 2500, clearAfterSec: 5f) is > 0.49f and < 0.51f, "halfway through grace reports 0.5");
         check.Expect(IdleRemaining(inCombat: false, idleMs: 8000, clearAfterSec: 5f) == 0f, "past grace clamps to 0");
 
-        // Data-driven action queue cleanup: mask built from actions.2da LABEL entries + engine isSpecialAttack flag
+        // Data-driven action queue cleanup: mask built from actions.2da LABEL entries (AttackObject excluded)
         ulong cancelMask = 0;
         (ushort row, string label)[] actionRows =
         {
@@ -286,30 +286,30 @@ internal static class TabTargetCore
         };
         foreach ((ushort row, string label) in actionRows) cancelMask = CancelMaskAdd(cancelMask, row, label);
 
-        check.Expect(ShouldCancelQueuedAction(3, false, cancelMask, 42u, 42u)
-            && ShouldCancelQueuedAction(4, false, cancelMask, 42u, 42u)
-            && ShouldCancelQueuedAction(16, false, cancelMask, 42u, 42u)
-            && ShouldCancelQueuedAction(18, false, cancelMask, 42u, 42u)
-            && ShouldCancelQueuedAction(19, false, cancelMask, 42u, 42u)
-            && ShouldCancelQueuedAction(31, false, cancelMask, 42u, 42u)
-            && ShouldCancelQueuedAction(33, false, cancelMask, 42u, 42u)
-            && ShouldCancelQueuedAction(55, false, cancelMask, 42u, 42u),
-            "actions.2da combat/ability rows cancel by label regardless of row index");
-        check.Expect(ShouldCancelQueuedAction(20, true, 0ul, 42u, 42u)
-            && ShouldCancelQueuedAction(99, true, 0ul, 42u, 42u),
-            "engine isSpecialAttack flag cancels any special attack without hardcoded row numbers");
-        check.Expect(!ShouldCancelQueuedAction(4, false, cancelMask, 99u, 42u)
-            && !ShouldCancelQueuedAction(20, true, cancelMask, 99u, 42u)
-            && !ShouldCancelQueuedAction(4, false, cancelMask, ObjectInvalid, ObjectInvalid),
+        check.Expect(ShouldCancelQueuedAction(4, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(16, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(18, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(19, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(31, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(33, cancelMask, 42u, 42u)
+            && ShouldCancelQueuedAction(55, cancelMask, 42u, 42u),
+            "actions.2da spell/ability rows cancel by label regardless of row index");
+        check.Expect(!ShouldCancelQueuedAction(3, cancelMask, 42u, 42u),
+            "AttackObject is never cancelled so server Cleave, Circle Kick, and melee auto-retarget stay intact");
+        check.Expect(!ShouldCancelQueuedAction(20, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(99, cancelMask, 42u, 42u),
+            "unmasked and out-of-range action types are never cancelled");
+        check.Expect(!ShouldCancelQueuedAction(4, cancelMask, 99u, 42u)
+            && !ShouldCancelQueuedAction(4, cancelMask, ObjectInvalid, ObjectInvalid),
             "actions targeting another still-valid creature or ground location are preserved");
-        check.Expect(!ShouldCancelQueuedAction(0, false, cancelMask, 42u, 42u)
-            && !ShouldCancelQueuedAction(7, false, cancelMask, 42u, 42u)
-            && !ShouldCancelQueuedAction(15, false, cancelMask, 42u, 42u)
-            && !ShouldCancelQueuedAction(34, false, cancelMask, 42u, 42u)
-            && !ShouldCancelQueuedAction(35, false, cancelMask, 42u, 42u)
-            && !ShouldCancelQueuedAction(38, false, cancelMask, 42u, 42u)
-            && !ShouldCancelQueuedAction(42, false, cancelMask, 42u, 42u)
-            && !ShouldCancelQueuedAction(43, false, cancelMask, 42u, 42u),
+        check.Expect(!ShouldCancelQueuedAction(0, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(7, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(15, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(34, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(35, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(38, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(42, cancelMask, 42u, 42u)
+            && !ShouldCancelQueuedAction(43, cancelMask, 42u, 42u),
             "movement, dialogue, use-object, pickpocket, follow, barter, stance, and random-walk actions are never cancelled");
 
         // Target frame geometry: hand-calculated 1920x1080 at scale 1 (240x58 -> X = 840, Y = 24).

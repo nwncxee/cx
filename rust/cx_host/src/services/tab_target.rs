@@ -739,8 +739,8 @@ fn lock_on() {
     }
 }
 
-/// Lazily builds the bitmask of cancelable non-special-attack rows from the engine's live
-/// `actions.2da` `LABEL` column, cached by table pointer (and refreshed across area/table reloads).
+/// Lazily builds the bitmask of cancelable rows from the engine's live `actions.2da` `LABEL`
+/// column, cached by table pointer (and refreshed across area/table reloads).
 fn resolve_cancel_mask() -> u64 {
     let rules_sym = symbols::resolve_sym(SymId::Rules);
     if rules_sym <= 0 {
@@ -842,10 +842,9 @@ fn cancel_actions_for_target(app_ptr: isize, invalid_id: u32) {
         }
         let btn = CPanelActionQueueButton::new(btn_ptr);
         let tid = unsafe { btn.target_id() };
-        let is_special = unsafe { btn.is_special_attack() != 0 };
         let atype = unsafe { btn.action_type() };
         let group = unsafe { btn.group_id() };
-        if !tab_should_cancel_action(atype, is_special, cancel_mask, tid, invalid_id) {
+        if !tab_should_cancel_action(atype, cancel_mask, tid, invalid_id) {
             return;
         }
         let mut i = 0;

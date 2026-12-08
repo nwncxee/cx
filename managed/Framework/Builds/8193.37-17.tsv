@@ -417,7 +417,6 @@ offset	CPanelActionQueue	current	0x158	0x150	# ActionQueueCurrent
 offset	CPanelActionQueue	queuedItems	0xf8	0xf0	# ActionQueueQueued
 offset	CPanelActionQueue	queuedCount	0x100	0xf8	# ActionQueueCount
 offset	CPanelActionQueueButton	targetId	0x104	0xe4	# ActionQueueBtnTarget
-offset	CPanelActionQueueButton	isSpecialAttack	0x108	0xe8	# ActionQueueBtnSpecialAttack
 offset	CPanelActionQueueButton	actionType	0x10c	0xec	# ActionQueueBtnType
 offset	CPanelActionQueueButton	groupId	0x10e	0xee	# ActionQueueBtnGroup
 offset	CNWCCreature	aiState	0x39e	0x37e	# CreatureAiState

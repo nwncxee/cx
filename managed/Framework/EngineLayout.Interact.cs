@@ -80,9 +80,6 @@ public static unsafe partial class EngineLayout
     /// <summary>CPanelActionQueueButton -&gt; target object id (uint), written in <c>AddAction</c>
     /// (Linux +0x104, Windows +0xe4).</summary>
     public static readonly int ActionQueueBtnTarget = Field<uint>("CPanelActionQueueButton", "targetId");
-    /// <summary>CPanelActionQueueButton -&gt; nonzero when queued by <c>AddSpecialAttack</c> (int), zero-initialized
-    /// in the ctor (Linux +0x108, Windows +0xe8).</summary>
-    public static readonly int ActionQueueBtnSpecialAttack = Field<int>("CPanelActionQueueButton", "isSpecialAttack");
     /// <summary>CPanelActionQueueButton -&gt; action-queue type id (ushort), matched in <c>DeleteAction</c>
     /// and sent by <c>HandleActionClick</c> (Linux +0x10c, Windows +0xec).</summary>
     public static readonly int ActionQueueBtnType = Field<ushort>("CPanelActionQueueButton", "actionType");

@@ -354,7 +354,6 @@ pub enum LayoutId {
     TwoDimActions,
     ActionQueueQueued,
     ActionQueueBtnTarget,
-    ActionQueueBtnSpecialAttack,
     ActionQueueBtnType,
     ActionQueueBtnGroup,
     SizeOfCreature,
@@ -1033,7 +1032,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1005] = [
+pub const LAYOUT_META: [LayoutMeta; 1004] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1362,7 +1361,6 @@ pub const LAYOUT_META: [LayoutMeta; 1005] = [
     LayoutMeta { row: "TwoDimActions", class_name: "CTwoDimArrays", field_name: "actions", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ActionQueueQueued", class_name: "CPanelActionQueue", field_name: "queuedItems", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ActionQueueBtnTarget", class_name: "CPanelActionQueueButton", field_name: "targetId", probe: ProbeKind::None, embedded: false, count: 0 },
-    LayoutMeta { row: "ActionQueueBtnSpecialAttack", class_name: "CPanelActionQueueButton", field_name: "isSpecialAttack", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ActionQueueBtnType", class_name: "CPanelActionQueueButton", field_name: "actionType", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ActionQueueBtnGroup", class_name: "CPanelActionQueueButton", field_name: "groupId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SizeOfCreature", class_name: "CNWCCreature", field_name: "sizeof", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2042,7 +2040,7 @@ pub const LAYOUT_META: [LayoutMeta; 1005] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1005;
+    pub const COUNT: usize = 1004;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2377,7 +2375,6 @@ impl LayoutId {
             "TwoDimActions" => Some(Self::TwoDimActions),
             "ActionQueueQueued" => Some(Self::ActionQueueQueued),
             "ActionQueueBtnTarget" => Some(Self::ActionQueueBtnTarget),
-            "ActionQueueBtnSpecialAttack" => Some(Self::ActionQueueBtnSpecialAttack),
             "ActionQueueBtnType" => Some(Self::ActionQueueBtnType),
             "ActionQueueBtnGroup" => Some(Self::ActionQueueBtnGroup),
             "SizeOfCreature" => Some(Self::SizeOfCreature),
@@ -13986,18 +13983,6 @@ pub mod views {
         #[inline]
         pub unsafe fn set_target_id(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ActionQueueBtnTarget)) as *mut u32, val) };
-        }
-        #[inline]
-        pub unsafe fn is_special_attack(&self) -> i32 {
-            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ActionQueueBtnSpecialAttack)) as *const i32) }
-        }
-        #[inline]
-        pub fn is_special_attack_ptr(&self) -> *mut i32 {
-            (self.ptr + crate::builds::offset(super::LayoutId::ActionQueueBtnSpecialAttack)) as *mut i32
-        }
-        #[inline]
-        pub unsafe fn set_is_special_attack(&self, val: i32) {
-            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ActionQueueBtnSpecialAttack)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn action_type(&self) -> u16 {
