@@ -14,7 +14,10 @@ both=(
   'tools/ffx/*'
   tools/deps.json
   tools/deps.py
+  tools/nuget-native.sha256
   tools/rust-key.sh
+  global.json
+  nuget.config
   build-win-native.sh
   packaging/licenses.sh
   packaging/README-win.txt

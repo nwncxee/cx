@@ -6,6 +6,7 @@
 /build-win-native.sh @vickydotbat @xtul9
 /flake.nix @vickydotbat @xtul9
 /flake.lock @vickydotbat @xtul9
+/global.json @vickydotbat @xtul9
 /nuget.config @vickydotbat @xtul9
 /managed/cx_managed.csproj @vickydotbat @xtul9
 /managed/packages.lock.json @vickydotbat @xtul9

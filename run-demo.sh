@@ -109,12 +109,16 @@ wait "$pid_rot"
 wait "$pid_off"
 wait "$pid_cfg"
 
+mkdir -p "$PWD/build/demo"
+SAVED_LOG="$PWD/build/demo/cx.log"
+cp "$LOG" "$SAVED_LOG"
+
 echo
-echo ">> $LOG (written from C#):"
-cat "$LOG"
+echo ">> $SAVED_LOG (written from C#):"
+cat "$SAVED_LOG"
 
 # The verdict, shared with the fast self-check run (tools/selfcheck/run.sh) so the two end on the same lines.
-sh tools/selfcheck/verdict.sh "$LOG" || exit 1
+sh tools/selfcheck/verdict.sh "$SAVED_LOG" || exit 1
 
 echo
 echo ">> rot case ($ROTLOG):"
