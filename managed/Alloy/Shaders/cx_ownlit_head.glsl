@@ -73,6 +73,8 @@ float cxWxStand = 0.0;
 // CX-188: the deferred pass's light record, read by a forward fragment lying on a deferred surface (blended only)
 layout(binding = 26) uniform usampler2D uLightRec;
 uniform int uLightRecOn;
+// 1 while the scene HDR target is temporarily display-encoded for vanilla-parity alpha blending.
+uniform int uDisplayBlend;
 // 1 when mover debt is inactive on this deferred frame, so G-buffer writers skip sampling uLmC.
 uniform int uLmMoverOff;
 // CX-273: the deferred decal layer (DecalLayer). Before the opaque pass a ground decal over-blends its albedo,

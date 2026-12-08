@@ -57,7 +57,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool TexBound;
         public LitLoc L;
         public FeatLoc F;
-        public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1, LmMoverOff = -1, Capture = -1;
+        public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1, DisplayBlend = -1, LmMoverOff = -1, Capture = -1;
         /// <summary>The sky wrapper's terms: inverse view, globalColor, unit mask, noise bound, and <c>.mtr</c> param lanes.</summary>
         public int ViewInv = -1, Global = -1, SkyTexMask = -1, SkyNoiseBound = -1;
         public ContentStage.Param[] SkyParams = [];
@@ -81,7 +81,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Per-bind inputs that can change a world <see cref="VkProg"/>'s loose block within one frame.</summary>
     private readonly record struct VkLooseKey(
         Matrix4x4 Vp, int VpX, int VpY, int VpW, int VpH, float Near, float Far,
-        int Viz, bool Capturing, bool Planar, float MirrorZ, bool LightRec, bool Oit,
+        int Viz, bool Capturing, bool Planar, float MirrorZ, bool LightRec, bool DisplayBlend, bool Oit,
         bool GbufWritten, bool MoverDebt, bool FbBound, long PassStamp, long FogEpoch, Vector3 TwinColour);
 
     /// <summary>Changes of a loose block inside one frame named in the period line, per device.</summary>
@@ -218,6 +218,9 @@ public sealed unsafe partial class AlloyRenderer
         foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
         s.Content.Clear();
         s.ContentFailed.Clear();
+        vk.Destroy(s.HdrSpace);
+        s.HdrSpace = default;
+        s.HdrSpaceTried = false;
         int fallbacks = System.Threading.Volatile.Read(ref _vkReload.ReloadFallbacks);
         int gen = System.Threading.Interlocked.Increment(ref _vkReload.Gen);
         System.Threading.Volatile.Write(ref _vkReload.Outcome, new ReloadOutcome(gen, rebuilt, kept, fallbacks));
@@ -311,6 +314,12 @@ public sealed unsafe partial class AlloyRenderer
         public bool MoverDebt;
         /// <summary>The blended range is being issued and this frame's deferred walk wrote the light record it reads.</summary>
         public bool LightRec;
+        /// <summary>The scene HDR target is display-encoded for this pass, so blended shaders emit display-space colour.</summary>
+        public bool DisplayBlend;
+        /// <summary>In-place linear &lt;-&gt; display bracket compute pipeline for <see cref="Hdr"/>.</summary>
+        public PipelineId HdrSpace;
+        public int HdrSpaceGroup;
+        public bool HdrSpaceTried;
         /// <summary>The OIT accumulation is being issued: the lit and unlit stages write the weighted pair (<c>uOit</c> 1).</summary>
         public bool Oit;
         /// <summary>The blended batches this frame's accumulation stepped over, for the pass after the resolve.</summary>
@@ -775,6 +784,7 @@ public sealed unsafe partial class AlloyRenderer
                 p.Vp = LooseBlock.Loc("uVP"); p.Tex = LooseBlock.Loc("uTex"); p.Viz = LooseBlock.Loc("uViz");
                 p.Tint = LooseBlock.Loc("uTint");
                 p.SkyFog = LooseBlock.Loc("uSkyFog"); p.Oit = LooseBlock.Loc("uOit"); p.OitDim = LooseBlock.Loc("uOitDim");
+                p.DisplayBlend = LooseBlock.Loc("uDisplayBlend");
                 p.Capture = LooseBlock.Loc("uCapture");
                 p.ViewInv = LooseBlock.Loc("uViewInv"); p.Global = LooseBlock.Loc("globalColor");
                 p.SkyTexMask = LooseBlock.Loc("uSkyTexMask"); p.SkyNoiseBound = LooseBlock.Loc("uSkyNoiseBound");
@@ -811,7 +821,7 @@ public sealed unsafe partial class AlloyRenderer
         bool passed = lit || p.Id == VkPrograms.Id.Water;
         long stamp = passed ? _ps.Stamp : 0L;
         var key = new VkLooseKey(vp, viewport[0], viewport[1], viewport[2], viewport[3], near, far,
-                                 viz, _capturing, _planar, _mirrorZ, s.LightRec, s.Oit,
+                                 viz, _capturing, _planar, _mirrorZ, s.LightRec, s.DisplayBlend, s.Oit,
                                  s.GbufWritten, s.MoverDebt, _vkWater.Ready, stamp, FogVolume.Epoch,
                                  p.Variant == ContentVariant.Depth ? _vkHl.TwinColour : default);
         bool cacheable = p.Id != VkPrograms.Id.Water && p.StageA < 0 && p.StageB < 0 && (_frameSeq & 63) != 0;
@@ -893,6 +903,7 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(L.SsaoHalf, SsaoPassVk.Half ? 1 : 0);
                 LooseBlock.Set(L.MirrorZ, _mirrorZ);
                 LooseBlock.Set(L.LightRecOn, s.LightRec ? 1 : 0);
+                LooseBlock.Set(L.DisplayBlend, s.DisplayBlend ? 1 : 0);
                 LooseBlock.Set(L.FbBound, _vkWater.Ready ? 1 : 0);
                 LooseBlock.Set(L.Oit, s.Oit ? 1 : 0);
                 LooseBlock.Set(L.Capture, _capturing ? _planar ? 2 : 1 : 0);
@@ -918,6 +929,7 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(p.Viz, viz);
                 LooseBlock.Set(p.Tint, [1f, 1f, 1f]);
                 LooseBlock.Set(p.Oit, s.Oit ? 1 : 0);
+                LooseBlock.Set(p.DisplayBlend, s.DisplayBlend ? 1 : 0);
                 UploadFeatureTerms(p.F, viewport);
                 LooseBlock.Set(p.F.Now, VkFrameNow);
             }

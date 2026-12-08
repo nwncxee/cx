@@ -37,9 +37,11 @@ internal static unsafe class ContentPrograms
         public ProgramSet P = new();
         /// <summary>A batch asked for the pair and its programs are not built: the next frame starts them.</summary>
         public bool Wanted;
-        /// <summary>A <c>sample_framebuffer 2</c> water-class recipe asked for this pair (the only path that binds
-        /// <see cref="ContentVariant.Forward"/>).</summary>
+        /// <summary>A <c>sample_framebuffer 2</c> water-class recipe asked for this pair.</summary>
         public bool WaterWanted;
+        /// <summary>A lit blended material uses this pair; if it alters alpha (e.g. <c>fs_plt_hair</c>), its lean
+        /// <see cref="ContentVariant.Forward"/> program draws the soft <c>&lt; 0.99</c> fringe.</summary>
+        public bool BlendWanted;
         public string? VsSrc, FsSrc;
         /// <summary>The pair could not translate or build against this module. A fact about the source, kept until the
         /// module changes.</summary>
@@ -193,6 +195,22 @@ internal static unsafe class ContentPrograms
     /// <summary>True when a <c>sample_framebuffer 2</c> water-class material requested this pair.</summary>
     internal static bool IsWaterWanted(int feat) => Of(feat) is { WaterWanted: true };
 
+    /// <summary>Mark this pair as used by a lit blended material; if the settled deferred-hosted pair alters alpha
+    /// (e.g. <c>fs_plt_hair</c>), queue its lean forward SPIR-V compilation for soft <c>&lt; 0.99</c> fringes.</summary>
+    internal static void WantBlended(int feat)
+    {
+        if (Of(feat) is not { Failed: false, Plain: false } s) return;
+        bool was = s.BlendWanted;
+        s.BlendWanted = true;
+        if (!was && s.P.Fwd != 0 && s.P.Def != 0 && (s.Cuts || s.SetsAlpha) && Renderer.OnVulkan)
+            VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
+    }
+
+    /// <summary>True when this pair needs its lean <see cref="ContentVariant.Forward"/> program on Vulkan: either a
+    /// <c>sample_framebuffer 2</c> water-pass effect or a deferred-hosted alpha-altering blended shader.</summary>
+    internal static bool IsForwardWanted(int feat)
+        => Of(feat) is { } s && (s.WaterWanted || (s.BlendWanted && s.P.Def != 0 && (s.Cuts || s.SetsAlpha)));
+
     /// <summary>Splice the pair's halves into the lit pair and read their facts. False (logged, the stage failed) when a step refused.</summary>
     private static bool ReadHalves(Stage s)
     {
@@ -245,8 +263,9 @@ internal static unsafe class ContentPrograms
 
     /// <summary>The text a built pair's <paramref name="v"/> program compiled from, before the vanilla splice -- what a
     /// second backend translates -- or null when that variant is not built. <see cref="ContentVariant.Forward"/> is
-    /// restricted to <c>sample_framebuffer 2</c> water-pass effects and compiles with the lean blended-lit defines
-    /// (single-tap sun shadow, no hot-light raymarch or water-film loop).</summary>
+    /// restricted to <c>sample_framebuffer 2</c> water-pass effects and deferred-hosted alpha-altering blended pairs
+    /// (e.g. <c>fs_plt_hair</c>) and compiles with the lean blended-lit defines (single-tap sun shadow, no hot-light
+    /// raymarch or water-film loop).</summary>
     internal static (string Vs, string Fs)? Texts(int feat, ContentVariant v)
     {
         if (Of(feat) is not { VsSrc: { } vs, FsSrc: { } fs } s || ProgramOf(feat, v) == 0) return null;
@@ -369,7 +388,8 @@ internal static unsafe class ContentPrograms
         if (Renderer.OnVulkan)
         {
             if (p.Def != 0) VkContentCompile.Prequeue(feat, ContentVariant.Deferred, _reg.Log);
-            if (s.WaterWanted) VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
+            if (s.WaterWanted || (s.BlendWanted && p.Def != 0 && (s.Cuts || s.SetsAlpha)))
+                VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
         }
         // a recipe's class reads SetsAlpha, known only now
         if (s.SetsAlpha) Db.DrawRecipe.MaterialLanded();
@@ -514,7 +534,7 @@ internal static unsafe class ContentPrograms
     {
         bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
-        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.FactsRead = false;
+        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.BlendWanted = false; s.FactsRead = false;
         s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
         s.VsSrc = null; s.FsSrc = null;
         s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
@@ -584,9 +604,11 @@ internal static unsafe class ContentPrograms
                 if (byId[i] is not { } s) continue;
                 bool restoreWanted = keepWanted && (s.Wanted || s.P.Fwd != 0 || s.Failed || s.Plain);
                 bool restoreWater = keepWanted && s.WaterWanted;
+                bool restoreBlend = keepWanted && s.BlendWanted;
                 Drop(s);
                 if (restoreWanted) s.Wanted = true;
                 if (restoreWater) s.WaterWanted = true;
+                if (restoreBlend) s.BlendWanted = true;
             }
         }
         ClearStockZeroNames();
@@ -685,14 +707,22 @@ internal static unsafe class ContentPrograms
                          && !AskReady(lastId) && _reg.ById[199]!.Wanted,
                          $"registry did not grow seamlessly past initial 128 content pairs (count {Count}, last {lastId})");
             WantWater(lastId);
-            check.Expect(IsWaterWanted(lastId), "WantWater marks the pair as water-wanted");
+            check.Expect(IsWaterWanted(lastId) && IsForwardWanted(lastId), "WantWater marks the pair as water- and forward-wanted");
+            SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false);
+            WantBlended(a);
+            check.Expect(!IsForwardWanted(a), "a non-alpha-altering blended custom shader (e.g. fs_snowed01) never wants ContentVariant.Forward");
+            SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true);
+            WantBlended(a);
+            check.Expect(IsForwardWanted(a) && !IsWaterWanted(a), "an alpha-altering deferred blended custom shader (e.g. fs_plt_hair) wants lean ContentVariant.Forward without marking water");
             DropSpliced(keepWanted: true);
-            check.Expect(IsWaterWanted(lastId), "DropSpliced(keepWanted: true) preserves WaterWanted across shader hot-reload");
+            check.Expect(IsWaterWanted(lastId) && _reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
+                         "DropSpliced(keepWanted: true) preserves WaterWanted and BlendWanted across shader hot-reload");
             _reg.ByName["cx_sc_stock_v\ncx_sc_stock_f"] = 0;
             _reg.StockPairs = 1;
             DropSpliced();
-            check.Expect(_reg.StockPairs == 0 && !_reg.ByName.ContainsKey("cx_sc_stock_v\ncx_sc_stock_f") && !IsWaterWanted(lastId),
-                         "DropSpliced clears stock-0 ByName entries and WaterWanted on module change");
+            check.Expect(_reg.StockPairs == 0 && !_reg.ByName.ContainsKey("cx_sc_stock_v\ncx_sc_stock_f")
+                         && !IsWaterWanted(lastId) && !_reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
+                         "DropSpliced clears stock-0 ByName entries, WaterWanted, and BlendWanted on module change");
         }
         finally { _reg = saved; }
         log.Info(check.Ok ? "ContentPrograms.SelfCheck: passed" : "ContentPrograms.SelfCheck: FAILED");
