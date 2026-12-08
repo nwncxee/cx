@@ -226,7 +226,7 @@ public static partial class TileBuild
     /// (<c>SceneBSPAddPart</c> @0x47ca10 files every <c>AsPartAABB</c> part at the BSP cell's <c>+0x90</c>, and
     /// <c>HitPartOnBSPNode</c> @0x47b790 casts against that). The geometry is NOT in the tile's <c>.mdl</c> but
     /// a separate <c>.wok</c> (restype 2016); a model with an <c>aabb</c> node loads none, so there is one.</summary>
-    private static void Walkmesh(DbId scene, ModelDef tileDef, Vector3 pos, Quaternion rot, in Matrix4x4 place)
+    private static void Walkmesh(DbId scene, ModelDef tileDef, Vector3 pos, Quaternion rot, in Matrix4x4 place, bool border)
     {
         if (_wokSeen.Add(tileDef.Name) && _wokSeen.Count <= 12)
             _log?.Info($"TileBuild: walkmesh census: tile '{tileDef.Name}' modelAabb={Plan(tileDef).AabbNodes} "
@@ -250,7 +250,7 @@ public static partial class TileBuild
         bool any = false;
         foreach (NodeDef nd in wok.Nodes) if (nd.Kind == NodeKind.Aabb && nd.Aabb != null && nd.Aabb.Tree.Length > 0) { any = true; break; }
         if (!any) { _wokNoNode++; ModelCache.Release(wok); Said(tileDef.Name, "it parsed with no aabb node"); return; }
-        DbId obj = NewObject(scene, wok, pos, rot, place, tile: false, walkmesh: true);
+        DbId obj = NewObject(scene, wok, pos, rot, place, tile: false, walkmesh: true, border: border);
         if (obj.IsNull) { ModelCache.Release(wok); return; }
         // Filed with the cell's statics, so the tile's Drop (DeleteTile, SceneRevoke) frees it and releases the
         // .wok reference: a walkmesh lives exactly as long as its tile.

@@ -398,7 +398,7 @@ public static partial class TileBuild
                 else if (oldHasAabb && !newHasAabb)
                 {
                     int before = _statics.TryGetValue(cell, out List<DbId>? listBefore) ? listBefore.Count : 0;
-                    Walkmesh(SceneDb.TileScene[t], newDef, pos, q, place);
+                    Walkmesh(SceneDb.TileScene[t], newDef, pos, q, place, border);
                     if (_statics.TryGetValue(cell, out List<DbId>? listAfter) && listAfter.Count > before)
                     {
                         DbId newWok = listAfter[^1];
@@ -654,7 +654,7 @@ public static partial class TileBuild
         // SpawnPartsForTile's last act before it collapses the tree: the whole part tree's textures turn by
         // orient quarter turns. Recorded on the object because the recipe is shared across orientations.
         SceneDb.ObjTexRotate[obj.Index] = (byte)(orient & 3);
-        Walkmesh(scene, def, pos, q, place);
+        Walkmesh(scene, def, pos, q, place, border != 0);
         SceneDb.TileBlank[t] = BlankTile(def);
         Hold(def);
         Census(plan, SceneDb.ObjPartCount[obj.Index] == 0, add: true);
