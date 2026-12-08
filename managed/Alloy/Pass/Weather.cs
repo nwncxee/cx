@@ -52,10 +52,11 @@ internal static unsafe partial class Weather
     internal static Kind CurrentKind;
     internal static float Density;
     /// <summary>The share of one whole rain the far veil in the fog froxels carries: the area's density times the
-    /// density dial, halved for snow as the lattice's own instance count is, and 0 wherever Alloy draws nothing.</summary>
+    /// density dial (boosted during thunderstorm squalls), halved for snow as the lattice's own instance count is,
+    /// and 0 wherever Alloy draws nothing.</summary>
     internal static float VeilShare => _off || _failed || !Enabled.V || FrameInputs.Interior
                                     || CurrentKind == Kind.None || Density <= 0f
-        ? 0f : Math.Clamp(Density * DensityScale.V * (CurrentKind == Kind.Snow ? 0.5f : 1f), 0f, 1f);
+        ? 0f : Math.Clamp(Density * DensityScale.V * StormDensityBoost * (CurrentKind == Kind.Snow ? 0.5f : 1f), 0f, 1f);
 
     /// <summary>The area object the state belongs to, as of the last area load.</summary>
     private static IntPtr _area;
@@ -72,6 +73,7 @@ internal static unsafe partial class Weather
         Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
         G.Status = Describe;
         DeclareKnobs();
+        DeclareStormKnobs(out StormEnabled, out StormFlash, out StormBolts, out StormMood, out StormThunder, out StormChance);
         DeclareCoverKnobs();
         DeclareShelterKnobs();
         DeclareSurfaceKnobs();
@@ -143,6 +145,7 @@ internal static unsafe partial class Weather
         if (SymbolMap.Require(log, "Weather", SymbolMap.TileSetGet))
             _tileSetSlot = hooks.ChainTileSetGet(&OnGetTileSet, TileSetPriority);
         InstallDraw(log);
+        InstallStorm(log, hooks);
         ArmWetStep(log);
         log.Info($"Weather: armed and {(Enabled.V ? "ON" : "IDLE")} -- rain rows {RainRows.V}, snow rows {SnowRows.V}");
     }
@@ -160,6 +163,7 @@ internal static unsafe partial class Weather
     {
         _area = area; Type = 0; Density = 0f; CurrentKind = Kind.None; _logged = 0f;
         ResetSurface();
+        ResetStorm();
         _arr.AwaitingPlacement = _arr.PlacedSlot != null;
         _arr.PlacedTicks = 0;
         int ok = _loadSlot != null ? (*_loadSlot)(area, camera, loadscreen) : 0;
@@ -390,5 +394,5 @@ internal static unsafe partial class Weather
     }
 
     internal static string Describe() => _off ? "UNAVAILABLE"
-        : $"{(Enabled.V ? "on" : "off")} row {Type} {CurrentKind} density {Density * 100f:F0}% ({_sets} sets){DescribeDraw()}{SurfaceStats()}";
+        : $"{(Enabled.V ? "on" : "off")} row {Type} {CurrentKind} density {Density * 100f:F0}% ({_sets} sets){DescribeDraw()}{SurfaceStats()}{StormStats()}";
 }

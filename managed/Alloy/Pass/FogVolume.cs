@@ -230,8 +230,10 @@ internal static unsafe partial class FogVolume
         t.Ambient = Ambient(FrameInputs.FogOn, FrameInputs.FogColor, haveSky, sky,
                             (FrameInputs.HasAreaAmbient ? FrameInputs.AreaAmbient : default) * AlloyLights.AmbientScale,
                             VolumetricFog.Sky.V);
+        t.Ambient = t.Ambient * Weather.StormFogTint + Weather.StormFlashFog;
         float skyPull = haveSky && VolumetricFog.Sky.V > 0f ? Math.Clamp(VolumetricFog.Sky.V * 1.5f, 0f, 1f) : 0f;
-        t.SkyColor = skyPull > 0f ? new Vector4(sky, skyPull) : new Vector4(t.Ambient, 0f);
+        Vector3 skyLit = sky * Weather.StormFogTint + Weather.StormFlashFog;
+        t.SkyColor = skyPull > 0f ? new Vector4(skyLit, skyPull) : new Vector4(t.Ambient, 0f);
         _s.Day += ((FrameInputs.Night ? 0f : 1f) - _s.Day) * MathF.Min(dt / DayEase, 1f);
         t.Sun = SunShare(FrameInputs.Interior, FrameInputs.Blind, FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse,
                          _s.Day, VolumetricFog.Sun.V);
@@ -248,7 +250,9 @@ internal static unsafe partial class FogVolume
         t.Local = new Vector3(lightingOn && !t.Veil ? VolumetricFog.Lights.V : 0f, VolumetricFog.LightShadows.V ? 1f : 0f, VolumetricFog.Reach.V);
         t.Phase = VolumetricFog.Aniso.V;
         t.PrevVp = _b.PrevVp;
-        t.PrevZ = new Vector4(_b.NearZ, _b.PrevInvLog, VolumetricFog.Temporal.V,
+        // Drop temporal history weight during a sudden lightning flash so rain curtains and fog flash crisp and lag-free.
+        float histWeight = VolumetricFog.Temporal.V * MathF.Max(0.15f, 1f - Weather.StormFlashNow * 1.4f);
+        t.PrevZ = new Vector4(_b.NearZ, _b.PrevInvLog, histWeight,
                               _b.History && temporal ? ((_b.Frame & 1) == 0 ? 1f : 2f) : 0f);
         return true;
     }

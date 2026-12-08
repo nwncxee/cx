@@ -598,6 +598,8 @@ offset	CNWCArea	shadowOpacity	0x104	0x104	# AreaShadowOpacity
 offset	CNWCArea	sunDirection	0xcc	0xcc	# AreaSunDirection
 offset	CNWCArea	moonDirection	0xac	0xac	# AreaMoonDirection
 offset	CNWCArea	lightningFlash	0x2e4	0x2e4	# AreaLightningFlash
+offset	CNWCArea	chanceLightning	0xe3	0xe3	# AreaChanceLightning
+offset	CNWCArea	windPower	0xe4	0xe4	# AreaWindPower
 offset	CNWCModule	transitionElapsed	0x174	0x174	# ModuleTransitionElapsed
 offset	CNWCModule	transitionLength	0x178	0x178	# ModuleTransitionLength
 offset	CNWCAmbientSound	music	0x188	0x188	# AmbientMusic
@@ -883,6 +885,7 @@ rva	_ZN8CNWCArea12ReloadBorderEv	0x7e1e40	# AreaReloadBorder
 rva	_ZN8CNWCArea10SetWeatherEhf	0x7e63c0	# AreaSetWeather
 rva	_ZN8CNWCArea12StartWeatherEh	0x7e69a0	# AreaStartWeather
 rva	_ZN8CNWCArea11StopWeatherEh	0x7e69e0	# AreaStopWeather
+rva	_ZN16CNWCAmbientSound7ThunderEi	0x878150	# AmbientSoundThunder
 rva	_ZN10CNWCModule17SetTimeOfDayStateEhji	0x7cfbb0	# ModuleSetTimeOfDayState
 rva	_ZN8CNWCArea9SetAsDawnEv	0x7e5330	# AreaSetAsDawn
 rva	_ZN8CNWCArea9SetAsDuskEv	0x7e5580	# AreaSetAsDusk

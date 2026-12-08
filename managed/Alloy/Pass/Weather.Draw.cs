@@ -128,7 +128,7 @@ internal static unsafe partial class Weather
         _ticks = now;
         Vector3 f = new(wind.X * WindLean.V, wind.Y * WindLean.V, -1f);
         _fall = Vector3.Normalize(f);
-        float speed = CurrentKind == Kind.Snow ? SnowSpeed.V : RainSpeed.V;
+        float speed = (CurrentKind == Kind.Snow ? SnowSpeed.V : RainSpeed.V) * StormSpeedBoost;
         double wrap = PhaseWrap;
         _phase = (_phase + dt * speed) % wrap;
         _wobble = (_wobble + dt) % WobbleWrap;
@@ -159,7 +159,7 @@ internal static unsafe partial class Weather
     internal static void ContextLost() => MapLost();
     internal static void ResetPeriod() => _drawn = 0;
     internal static string Stats() => _off ? "weather unavailable" : !Enabled.V ? "weather off"
-        : $"weather {CurrentKind} {Density * 100f:F0}% {_count} lattice points{AlloyRenderer.VkWxKept()}, {_drips} drips{SplashStats()}{CoverStats()}{SurfaceStats()}{MapStats()}{ShelterStats()}, record writes since arming {AlloyRenderer.RecCreature} creature / {AlloyRenderer.RecObject} object / {AlloyRenderer.RecTile} tile";
+        : $"weather {CurrentKind} {Density * 100f:F0}% {_count} lattice points{AlloyRenderer.VkWxKept()}, {_drips} drips{SplashStats()}{CoverStats()}{SurfaceStats()}{MapStats()}{ShelterStats()}{StormStats()}, record writes since arming {AlloyRenderer.RecCreature} creature / {AlloyRenderer.RecObject} object / {AlloyRenderer.RecTile} tile";
     private static string DescribeDraw() => $" fall ({_fall.X:F2} {_fall.Y:F2} {_fall.Z:F2}) count {_count} drips {_drips}{SplashStats()}{CoverStats()}";
 
     /// <summary>One instanced quad per drop or flake the cull kept, read from its record by instance: the vertex

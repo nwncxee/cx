@@ -555,6 +555,7 @@ Seeds:
 | `CNWCArea::SetAreaLightDirection` | `0x704350` | `0x7e5250` | the handler's 2-slot direction callee; tail-calls `SetGlobalLightDirection` |
 | `CNWCArea::UpdateDayNightCycle` | `0x706a20` | `0x7e90b0` | `CNWCArea::Update`'s only float callee that reads module `+0x174/+0x178` and writes `projectionalpha` |
 | `CNWCArea::Update` | `0x707560` | `0x7e7da0` | `flash0%i` + `PNL_LIGHTNING`, both unique |
+| `CNWCAmbientSound::Thunder` | `0x6ffef0` | `0x878150` | sole callee of `CNWCArea::Update`'s lightning branch taking `ambientSound` (`+0x2d8`) and `0`/`1` |
 | `CNWCMessage::HandleServerToPlayerArea` | `0x7a79b0` | `0x76d910` | sole caller of `LoadArea` (rva `0x7dba70`), `SetAsDawn`, `SetAsDusk`, `SetAreaLightColor`, `SetFogColors` |
 | `shadowalpha` (data) | `0x18aa17c` | — | name-exported: `?shadowalpha@@3MA` |
 

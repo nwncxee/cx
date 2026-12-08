@@ -164,6 +164,7 @@ public sealed unsafe partial class AlloyRenderer
         VkSsrDropPrograms(vk);
         VkAirDropPrograms(vk);
         VkWxDropPrograms(vk);
+        VkStormDropPrograms(vk);
         VkSkyViewDropPrograms(vk);
         VkWxsDropPrograms(vk);
         VkProbeDropPrograms(vk);

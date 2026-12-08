@@ -1167,6 +1167,11 @@ internal static unsafe class SymbolMap
     /// <summary>CNWCArea::StopWeather(unsigned char). ABI: <c>(CNWCArea*, uchar)</c>; the byte is unused.</summary>
     [Fn("void(CNWCArea this, byte kind)")]
     public const string AreaStopWeather = "_ZN8CNWCArea11StopWeatherEh";
+    /// <summary>CNWCAmbientSound::Thunder(int rolling). ABI: <c>(CNWCAmbientSound*, int)</c>; 0 plays a close
+    /// thunder crack (<c>as_wt_thundercl1..4</c>), non-zero plays distant rolling thunder (<c>as_wt_thunderds1..4</c>).
+    /// Anchored on Windows as the sole callee of <c>CNWCArea::Update</c>'s lightning branch taking <c>ambientSound</c> + 0/1.</summary>
+    [Fn("void(CNWCAmbientSound this, int rolling)")]
+    public const string AmbientSoundThunder = "_ZN16CNWCAmbientSound7ThunderEi";
 
     // ---- the day/night machine. Three layers: CNWCModule::SetTimeOfDayState is the
     //      state machine (1 day, 2 night, 3 dawn, 4 dusk); the four CNWCArea::SetAs* switch the area between
@@ -3183,9 +3188,10 @@ internal static unsafe class SymbolMap
         //       Start/Stop are the two callees of HandleServerToPlayerArea's case 4 (ReadBOOL ? Start : Stop), bodies
         //       identical to Linux (+0x2f1, +0x2ec = 6000, CNWCAmbientSound::Rain). All field offsets Same.
         [TileSetGet]       = Nm("?GetTileSet@CNWTileSetManager@@QEAAPEAVCNWTileSet@@AEBVCResRef@@@Z"),
-        [AreaSetWeather]   = At(),
-        [AreaStartWeather] = At(),
-        [AreaStopWeather]  = At(),
+        [AreaSetWeather]      = At(),
+        [AreaStartWeather]    = At(),
+        [AreaStopWeather]     = At(),
+        [AmbientSoundThunder] = At(),
 
         // --- the day/night machine. Anchor chain, all confirmed body-for-body against the Linux originals
         //     and all field displacements identical: the two global-light setters by their unique

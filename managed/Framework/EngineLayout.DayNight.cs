@@ -32,6 +32,13 @@ public static unsafe partial class EngineLayout
     /// the end -- Linux @0x707560 and Windows rva 0x7e7da0, where MSVC inlined <c>SetLightningDone</c> into it.
     /// The next-flash delay sits beside it; the constructor zeroes the pair as one store.</summary>
     public static readonly int AreaLightningFlash = Field<float>("CNWCArea", "lightningFlash");
+    /// <summary>CNWCArea -&gt; area lightning chance, 0..100 (byte). <c>CNWCArea::LoadArea</c> reads it off the
+    /// server packet right after skybox; <c>SetWeather</c> and <c>Update</c> (Linux @0x702b10 / @0x707560,
+    /// Windows rva 0x7e63c0 / 0x7e7da0) both read <c>+0xe3</c>.</summary>
+    public static readonly int AreaChanceLightning = Field<byte>("CNWCArea", "chanceLightning");
+    /// <summary>CNWCArea -&gt; area wind power, 0 = none, 1 = weak, 2 = strong, 3 = custom (byte). Read right
+    /// after <see cref="AreaChanceLightning"/> in <c>LoadArea</c> and tested in <c>Update</c> at <c>+0xe4</c> on both builds.</summary>
+    public static readonly int AreaWindPower = Field<byte>("CNWCArea", "windPower");
 
     /// <summary>CNWCModule -&gt; seconds elapsed in the current dawn/dusk transition (float).
     /// <c>SetTimeOfDayState</c> seeds it from the packet's milliseconds and <c>Area_ChangeDayNight</c> zeroes

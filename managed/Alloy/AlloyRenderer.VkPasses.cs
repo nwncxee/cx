@@ -62,6 +62,8 @@ public sealed unsafe partial class AlloyRenderer
         VkArenaRewind();
         s.Drawn = s.Skipped = 0;
         s.Snapshot.BeginFrame();
+        // Step thunderstorm mood, squall gusts and multi-stroke lightning once before any pass reads CxPass or fog.
+        if (!_capturing) Weather.TickStorm(_frameSeq, _eyePos, FrameInputs.SceneCamFwd, FrameInputs.Focus, AreaWind());
         cl.BeginLabel("uploads"u8);
         if (!VkUploads(vk, cl)) return false;
         cl.EndLabel();
@@ -368,6 +370,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
         cl.BeginLabel("halos"u8);
         if (!VkHaloPass(vk, cl, s, view, proj, viewport, log)) return false;
+        cl.EndLabel();
+        cl.BeginLabel("storm"u8);
+        if (!VkStormPass(vk, cl, s, vp, view, proj, viewport, near, far, log)) return false;
         cl.EndLabel();
         cl.BeginLabel("weather"u8);
         if (!VkWeatherPass(vk, cl, s, view, proj, viewport, near, far, lightingOn, log)) return false;
