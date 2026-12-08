@@ -59,8 +59,6 @@
         pkgs.git
         # build.sh compiles FSR's shaders (tools/ffx/ffx_shaders.py).
         pkgs.glslang
-        # tools/approved-examples.sh (CI's examples job) runs the release-signing tests, which sign SHA256SUMS with a throwaway key.
-        pkgs.openssh
         # build.sh runs tools/gates/run.sh, and its workflows gate needs all three.
         pkgs.actionlint
         pkgs.shellcheck
@@ -73,8 +71,6 @@
         pkgs.alsa-lib
         pkgs.sqlite
         pkgs.zstd
-        # tools/ssl_namespace_regression.sh opens a real libssl.so.3.
-        pkgs.openssl
       ];
 
       # build-win.sh (clang-cl comes with llvm.clang), check-shaders.py, check-win-symbols.py, the release
@@ -89,7 +85,8 @@
         pkgs.file
         pkgs.sqlite
         pkgs.zstd
-        # tools/release/sign.sh checks version.dll's Authenticode signature.
+        # tools/release/sign.sh signs SHA256SUMS/cx-update with ssh-keygen and checks version.dll's Authenticode signature.
+        pkgs.openssh
         pkgs.osslsigncode
       ];
 

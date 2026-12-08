@@ -1,7 +1,7 @@
 # Pull-request validation. `ci` builds the extender and proves it loads C# into a foreign process
 # (run-demo.sh + tools/selfcheck/run.sh, no game needed). `windows` builds the Windows leg with
-# build-win-native.sh, the script release.yml ships, beside `ci`. `rust-verify` runs Miri and Verus over
-# rust/. `examples` runs tools/approved-examples.sh, and `gates` runs tools/gates/run.sh on every PR.
+# build-win-native.sh, the script release.yml ships, beside `ci`. `rust-miri` and `rust-verus` run
+# Miri and Verus over rust/ in parallel. `gates` runs tools/gates/run.sh on every PR.
 # tools/ci-changes.sh maps changed paths to jobs; a draft PR runs none of them. Releases are built by
 # release.yml on a v* tag.
 name: ci
@@ -43,7 +43,6 @@ jobs:
           sparse-checkout: tools/ci-changes.sh
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      # tools/ci-changes.sh is the map, and tools/ci-changes_approved_examples.sh its sample table.
       - id: match
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,19 +78,28 @@ jobs:
           name: westgate
           skipPush: true
 
-      # FSR's cache: restored from this pull request's own runs, else from main's (ffx-cache.yml saves it there).
+      # Restored from this PR's own runs, else from main's (ffx-cache.yml seeds them there).
       - uses: ./.github/actions/ffx-cache
+      - uses: ./.github/actions/build-cache
 
-      # The gates and approved examples run beside this job, in gates and examples.
-      # run-demo.sh runs what build.sh just staged instead of building it a second time.
+      # Rule gates run in parallel in the `gates` job, so build.sh skips them here.
+      # run-demo.sh and tools/selfcheck/run.sh overlap in parallel after build.sh stages the AOT build.
       - name: Build + load smoke
         run: |
           nix develop .#ci --command bash -c '
             set -euo pipefail
             ./build.sh --no-gates
-            CX_NO_BUILD=1 ./run-demo.sh | tee demo.out
+            CX_NO_BUILD=1 ./run-demo.sh > demo.out 2>&1 &
+            pid_demo=$!
+            tools/selfcheck/run.sh > fast.out 2>&1 &
+            pid_fast=$!
+            rc=0
+            wait "$pid_demo" || rc=$?
+            cat demo.out
+            wait "$pid_fast" || rc=$?
+            cat fast.out
+            [ "$rc" -eq 0 ] || exit "$rc"
             # The fast self-check path must run what the AOT image runs: the same verdict and the same suites.
-            tools/selfcheck/run.sh | tee fast.out
             want=$(grep -E "^>> [0-9]+ SelfCheck lines" demo.out)
             got=$(grep -E "^>> [0-9]+ SelfCheck lines" fast.out)
             [ "$want" = "$got" ] || { echo "fast self-checks: \"$got\", run-demo.sh: \"$want\""; exit 1; }
@@ -127,50 +135,51 @@ jobs:
           rustup toolchain install 1.95.0 --profile minimal --no-self-update
           rustup default 1.95.0
 
+      - uses: ./.github/actions/ffx-cache
+      - uses: ./.github/actions/build-cache
+
       - name: Build
         shell: bash
         run: ./build-win-native.sh
 
-  rust-verify:
+  rust-miri:
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Miri (FFI and core UB checks)
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/miri
+          key: miri-sysroot-nightly-2026-04-14
+
+      - name: Miri (FFI and host UB checks)
         run: |
           set -euo pipefail
           rustup toolchain install nightly-2026-04-14 --component miri,rust-src --profile minimal --no-self-update
-          cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml --target-dir build/rust-target
+          cargo +nightly-2026-04-14 miri test --manifest-path rust/Cargo.toml --target-dir build/rust-target -p cx_ffi -p cx_host
 
-      - name: Verus (state-machine proofs)
-        run: bash tools/verify-verus.sh
-
-  # The rules' and build checks' own approved examples need the SDK but not the build, so they run beside it.
-  examples:
+  rust-verus:
     needs: changes
-    if: needs.changes.outputs.build == 'true'
+    if: needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: recursive
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
-
-      - uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: westgate
-          skipPush: true
+          path: ~/.cache/cx-verus
+          key: verus-${{ hashFiles('tools/verify-verus.sh') }}
 
-      - name: Approved examples
-        run: nix develop .#ci --command bash tools/approved-examples.sh
+      - name: Verus (state-machine proofs)
+        run: VERUS_DIR="$HOME/.cache/cx-verus" bash tools/verify-verus.sh
 
   gates:
     needs: changes

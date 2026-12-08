@@ -1,6 +1,7 @@
-# Saves FSR's cache from main. A pull request's run may restore a cache its base branch saved, never one another
-# pull request saved, so without this every pull request's first run would build FSR from scratch.
-# It runs when an input of the cache key changes, and every third day restores it so the cache is not evicted.
+# Seeds the PR CI caches (FSR/deps, funchook/xatlas, Rust core, NuGet) from main for both Linux and Windows.
+# A PR may restore caches its base branch saved, never one another PR saved, so seeding on main gives every new PR
+# immediate cache hits. Runs when a cache input changes, and every third day to prevent cache eviction.
+# release.yml never reads any cache.
 name: ffx-cache
 
 on:
@@ -9,10 +10,21 @@ on:
     paths:
       - tools/deps.json
       - tools/deps.py
+      - tools/rust-key.sh
       - 'native/ffx/**'
+      - 'native/xatlas/**'
+      - native/cxatlas.cpp
+      - native/funchook-win-rel32.patch
       - 'tools/ffx/**'
+      - 'rust/**'
+      - .cargo/config.toml
+      - 'managed/Framework/Builds/**'
+      - managed/cx_managed.csproj
+      - tools/analyzers/cx_analyzers.csproj
+      - .gitmodules
       - flake.lock
       - .github/actions/ffx-cache/action.yml
+      - .github/actions/build-cache/action.yml
       - .github/workflows/ffx-cache.yml
   schedule:
     - cron: '23 4 */3 * *'
@@ -32,24 +44,173 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          submodules: recursive
           persist-credentials: false
 
       - id: ffx
         uses: ./.github/actions/ffx-cache
+      - id: build
+        uses: ./.github/actions/build-cache
 
-      # On a hit the restore is the whole job; on a miss the cache step saves what the last step builds and fetches
-      # when the job ends: the audio sources too, so the copy a pull request restores holds what build.sh reads there.
-      - if: steps.ffx.outputs.cache-hit != 'true'
+      # On a full hit the restore steps are the whole job; on any miss, build/fetch only what missed.
+      - if: >-
+          steps.ffx.outputs.cache-hit != 'true' ||
+          steps.build.outputs.native-hit != 'true' ||
+          steps.build.outputs.rust-hit != 'true' ||
+          steps.build.outputs.nuget-hit != 'true'
         uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
 
-      - if: steps.ffx.outputs.cache-hit != 'true'
+      - if: >-
+          steps.ffx.outputs.cache-hit != 'true' ||
+          steps.build.outputs.native-hit != 'true' ||
+          steps.build.outputs.rust-hit != 'true' ||
+          steps.build.outputs.nuget-hit != 'true'
         uses: cachix/cachix-action@38b082610b782e7e93e209c35fd730d399dee866 # v17
         with:
           name: westgate
           skipPush: true
 
-      - name: Build FSR and fetch the audio sources
+      - name: Seed Linux FSR and audio deps
         if: steps.ffx.outputs.cache-hit != 'true'
         run: >-
           nix develop .#ci --command bash -c 'bash tools/ffx/prepare.sh python3 glslang && bash tools/ffx/build-lib.sh
           && python3 tools/deps.py openal-src build/deps && python3 tools/deps.py steamaudio build/deps/sa'
+
+      - name: Seed Linux native static libs
+        if: steps.build.outputs.native-hit != 'true'
+        run: |
+          nix develop .#ci --command bash -c '
+            set -euo pipefail
+            mkdir -p build build/selfcheck-native
+            JOBS=$(nproc)
+            cmake -S third_party/funchook -B build/funchook \
+              -DFUNCHOOK_BUILD_SHARED=OFF -DFUNCHOOK_BUILD_STATIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+              -DFUNCHOOK_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release >/dev/null
+            cmake --build build/funchook -j"$JOBS" >/dev/null
+            cp -a build/funchook/libfunchook.a build/funchook/libdistorm.a build/
+            cmake -S third_party/funchook -B build/selfcheck-native/funchook-build \
+              -DFUNCHOOK_BUILD_SHARED=ON -DFUNCHOOK_BUILD_STATIC=OFF \
+              -DFUNCHOOK_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release >/dev/null
+            cmake --build build/selfcheck-native/funchook-build -j"$JOBS" >/dev/null
+            cp -L build/selfcheck-native/funchook-build/libfunchook.so build/selfcheck-native/
+            xatlas_key=$( { c++ --version | sed -n "1p"; sha256sum native/xatlas/xatlas.cpp native/xatlas/xatlas.h native/cxatlas.cpp; } | sha256sum | cut -d" " -f1 )
+            c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/xatlas/xatlas.cpp -o build/xatlas.o
+            c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/cxatlas.cpp -o build/cxatlas.o
+            rm -f build/libcxatlas.a build/libcxatlas.a.key && ar rcs build/libcxatlas.a build/xatlas.o build/cxatlas.o
+            echo "$xatlas_key" > build/libcxatlas.a.key
+          '
+
+      - name: Seed Linux Rust core
+        if: steps.build.outputs.rust-hit != 'true'
+        run: |
+          nix develop .#ci --command bash -c '
+            set -euo pipefail
+            mkdir -p build
+            rust_key=$(bash tools/rust-key.sh)
+            cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+            cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
+            cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
+            cp build/rust-target/release/libcx_rs.so build/libcxrs.so
+            echo "$rust_key" > build/libcx_rs.a.key
+            echo "$rust_key" > build/libcxrs.so.key
+          '
+
+      - name: Seed Linux NuGet packages
+        if: steps.build.outputs.nuget-hit != 'true'
+        run: nix develop .#ci --command dotnet restore managed/cx_managed.csproj -r linux-x64
+
+  windows-cache:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 20
+    steps:
+      - run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - id: ffx
+        uses: ./.github/actions/ffx-cache
+      - id: build
+        uses: ./.github/actions/build-cache
+
+      - if: steps.build.outputs.nuget-hit != 'true'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.401
+
+      - if: >-
+          steps.ffx.outputs.cache-hit != 'true' ||
+          steps.build.outputs.native-hit != 'true' ||
+          steps.build.outputs.rust-hit != 'true'
+        uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
+
+      - name: Pin Rust toolchain
+        if: steps.build.outputs.rust-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.95.0 --profile minimal --no-self-update
+          rustup default 1.95.0
+
+      - name: Seed Windows FSR and deps
+        if: steps.ffx.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          python tools/deps.py openal-src build/deps
+          python tools/deps.py openal-win build/deps/win
+          python tools/deps.py steamaudio build/deps/sa
+          python tools/deps.py glslang-win build/deps/win
+          bash tools/ffx/prepare.sh python build/deps/win/glslang.exe
+          fsr_key=$( { { cl 2>&1 || true; } | sed -n '1p'; sha256sum native/ffx/cxfsr.cpp native/ffx/compat.h tools/ffx/sources.txt build/ffx/shaders/.stamp; } | sha256sum | cut -d' ' -f1 )
+          F=build/ffx/sdk
+          FI="-Ibuild/deps/Vulkan-Headers-vulkan-sdk-1.4.363.0/include -I$F/include -I$F/include/FidelityFX/host -I$F/src/shared"
+          FI="$FI -I$F/src/backends/shared -I$F/src/components -Ibuild/ffx/shaders"
+          mkdir -p build/ffx/objw && rm -f build/ffx/objw/*.obj
+          for src in $(sed "s|^|$F/src/|" tools/ffx/sources.txt) native/ffx/cxfsr.cpp; do
+            cl -nologo -c -std:c++17 -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -D_HAS_EXCEPTIONS=0 -DFFX_FSR3UPSCALER -DFFX_DOF \
+              $FI "$src" -Fo"build/ffx/objw/$(basename "$src" .cpp).obj"
+          done
+          rm -f build/cxfsr.lib build/cxfsr.lib.key
+          lib -nologo -out:build/cxfsr.lib build/ffx/objw/*.obj
+          echo "$fsr_key" > build/cxfsr.lib.key
+
+      - name: Seed Windows native static libs
+        if: steps.build.outputs.native-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          if ! git -C third_party/funchook apply --reverse --check ../../native/funchook-win-rel32.patch 2>/dev/null; then
+            git -C third_party/funchook apply ../../native/funchook-win-rel32.patch
+          fi
+          cmake -S third_party/funchook -B build/funchook-win -A x64 \
+            -DCMAKE_POLICY_DEFAULT_CMP0091=NEW -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded \
+            -DFUNCHOOK_BUILD_SHARED=OFF -DFUNCHOOK_BUILD_STATIC=ON -DFUNCHOOK_BUILD_TESTS=OFF >/dev/null
+          cmake --build build/funchook-win --config Release >/dev/null
+          cp build/funchook-win/Release/funchook.lib build/funchook-win/Release/distorm.lib build/
+          xatlas_key=$( { { cl 2>&1 || true; } | sed -n '1p'; sha256sum native/xatlas/xatlas.cpp native/xatlas/xatlas.h native/cxatlas.cpp; } | sha256sum | cut -d' ' -f1 )
+          cl -nologo -c -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -DXA_MULTITHREADED=0 native/xatlas/xatlas.cpp -Fobuild/xatlas_win.obj
+          cl -nologo -c -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -DXA_MULTITHREADED=0 native/cxatlas.cpp -Fobuild/cxatlas_win.obj
+          rm -f build/cxatlas.lib build/cxatlas.lib.key
+          lib -nologo -out:build/cxatlas.lib build/xatlas_win.obj build/cxatlas_win.obj
+          echo "$xatlas_key" > build/cxatlas.lib.key
+
+      - name: Seed Windows Rust core
+        if: steps.build.outputs.rust-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          rust_key=$(bash tools/rust-key.sh)
+          RUSTFLAGS="-C target-feature=+crt-static" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+          cp build/rust-target/release/cx_rs.lib build/cx_rs.lib
+          echo "$rust_key" > build/cx_rs.lib.key
+
+      - name: Seed Windows NuGet packages
+        if: steps.build.outputs.nuget-hit != 'true'
+        shell: bash
+        run: dotnet restore managed/cx_managed.csproj -r win-x64

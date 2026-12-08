@@ -13,7 +13,7 @@ internal sealed unsafe partial class VkBackend
     internal static void CacheWriteSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "VkBackend.CacheWriteSelfCheck");
-        string dir = Path.Combine(Path.GetTempPath(), "cx-pipecache-check-" + Environment.TickCount64);
+        string dir = Path.Combine(Path.GetTempPath(), $"cx-pipecache-check-{Environment.ProcessId}-{Environment.TickCount64}");
         string path = Path.Combine(dir, "vk-pipelines-check.bin");
         try
         {

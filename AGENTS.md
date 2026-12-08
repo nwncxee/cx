@@ -21,7 +21,7 @@ Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Co
 
 ## Build, verify & run
 
-**Default verification loop:** iterate with fast targeted checks below, then run `./build.sh` **once at the very end** when code or shaders changed. **Do not run `tools/selfcheck/run.sh`, `./run-demo.sh`, or `./build-win.sh` by default** — CI (`ci.yml`) runs all of them (including native MSVC Windows builds, gates, approved examples, and Rust Miri/Verus) on every ready PR.
+**Default verification loop:** iterate with fast targeted checks below, then run `./build.sh` **once at the very end** when code or shaders changed. **Do not run `tools/selfcheck/run.sh`, `./run-demo.sh`, or `./build-win.sh` by default** — CI (`ci.yml`) runs all of them (including native MSVC Windows builds, gates, and Rust Miri/Verus) on every ready PR.
 
 | When | Command |
 | --- | --- |

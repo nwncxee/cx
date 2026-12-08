@@ -1,17 +1,17 @@
-# FidelityFX's SDK, its shaders and libcxfsr.a, keyed on everything they are built from. ci.yml and ffx-cache.yml
-# both use this step, so the two save and restore one cache: its key and its paths, which GitHub folds into the
-# cache's version, are written once. Each build step's stamp holds a hash of its inputs (tools/ffx/stamp.sh), so a
-# restored copy is reused whatever its file times.
+# FidelityFX's SDK, its shaders, audio deps, and libcxfsr.a / cxfsr.lib, keyed on everything they are built from.
+# ci.yml and ffx-cache.yml both use this action so they share one cache key and path set per OS.
+# Each build step's stamp holds a hash of its inputs, so a restored copy is reused regardless of checkout mtimes.
 name: ffx-cache
-description: Restore FSR's build, and save it at the end of the job on a miss.
+description: Restore FSR + pinned native deps cache, and save on a miss.
 outputs:
   cache-hit:
     description: true when the exact key was restored
-    value: ${{ steps.cache.outputs.cache-hit }}
+    value: ${{ runner.os == 'Windows' && steps.win.outputs.cache-hit || steps.linux.outputs.cache-hit }}
 runs:
   using: composite
   steps:
-    - id: cache
+    - id: linux
+      if: runner.os == 'Linux'
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
@@ -19,4 +19,15 @@ runs:
           build/ffx
           build/libcxfsr.a
           build/libcxfsr.a.key
-        key: ffx-${{ runner.os }}-${{ hashFiles('tools/deps.json', 'tools/deps.py', 'native/ffx/**', 'tools/ffx/**', 'flake.lock') }}
+        key: ffx-Linux-${{ hashFiles('tools/deps.json', 'tools/deps.py', 'native/ffx/**', 'tools/ffx/**', 'flake.lock') }}
+    - id: win
+      if: runner.os == 'Windows'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/deps
+          build/ffx
+          build/cxfsr.lib
+          build/cxfsr.lib.key
+        key: ffx-Windows-${{ hashFiles('tools/deps.json', 'tools/deps.py', 'native/ffx/**', 'tools/ffx/**') }}
+        restore-keys: ffx-Windows-

@@ -6,6 +6,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
 
     <PublishAot>true</PublishAot>
+    <!-- cx_managed is rooted whole (TrimmerRootAssembly) and ILC still validates AOT at publish time;
+         ILLink's Roslyn dataflow analyzer burns >95% of csc analyzer CPU time for zero diagnostics. -->
+    <EnableTrimAnalyzer>false</EnableTrimAnalyzer>
+    <EnableAotAnalyzer>false</EnableAotAnalyzer>
+    <EnableSingleFileAnalyzer>false</EnableSingleFileAnalyzer>
     <NativeLib>Shared</NativeLib>
     <AssemblyName>cx_managed</AssemblyName>
     <!-- The Windows version resource (Properties > Details): without these every field reads "cx_managed", and

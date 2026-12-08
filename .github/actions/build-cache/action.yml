@@ -1,0 +1,67 @@
+# Caches third-party static libs (funchook, xatlas), compiled Rust core (libcx_rs/cx_rs.lib), and NuGet packages
+# for PR CI jobs. Content-hash stamps (*.key) ensure restored binaries are reused across fresh checkout mtimes and
+# automatically rebuilt if any input changes. Never used by release.yml.
+name: build-cache
+description: Restore and save native static libs, Rust core, and NuGet caches for Linux and Windows CI.
+outputs:
+  native-hit:
+    description: true when the native static libs cache hit
+    value: ${{ runner.os == 'Windows' && steps.native-win.outputs.cache-hit || steps.native-linux.outputs.cache-hit }}
+  rust-hit:
+    description: true when the Rust core cache hit
+    value: ${{ runner.os == 'Windows' && steps.rust-win.outputs.cache-hit || steps.rust-linux.outputs.cache-hit }}
+  nuget-hit:
+    description: true when the NuGet cache hit
+    value: ${{ steps.nuget.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - id: native-linux
+      if: runner.os == 'Linux'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/libfunchook.a
+          build/libdistorm.a
+          build/libcxatlas.a
+          build/libcxatlas.a.key
+          build/selfcheck-native/libfunchook.so
+        key: native-Linux-${{ hashFiles('.gitmodules', 'third_party/funchook/CMakeLists.txt', 'native/xatlas/**', 'native/cxatlas.cpp', 'flake.lock') }}
+
+    - id: native-win
+      if: runner.os == 'Windows'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/funchook.lib
+          build/distorm.lib
+          build/cxatlas.lib
+          build/cxatlas.lib.key
+        key: native-Windows-${{ hashFiles('.gitmodules', 'third_party/funchook/CMakeLists.txt', 'native/funchook-win-rel32.patch', 'native/xatlas/**', 'native/cxatlas.cpp') }}
+
+    - id: rust-linux
+      if: runner.os == 'Linux'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/libcx_rs.a
+          build/libcx_rs.a.key
+          build/libcxrs.so
+          build/libcxrs.so.key
+        key: rust-Linux-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'tools/rust-key.sh', 'flake.lock') }}
+
+    - id: rust-win
+      if: runner.os == 'Windows'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: |
+          build/cx_rs.lib
+          build/cx_rs.lib.key
+        key: rust-Windows-1.95.0-${{ hashFiles('rust/**', '.cargo/config.toml', 'managed/Framework/Builds/**', 'tools/rust-key.sh') }}
+
+    - id: nuget
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.nuget/packages
+        key: nuget-${{ runner.os }}-${{ hashFiles('managed/cx_managed.csproj', 'tools/analyzers/cx_analyzers.csproj', 'flake.lock') }}
+        restore-keys: nuget-${{ runner.os }}-
