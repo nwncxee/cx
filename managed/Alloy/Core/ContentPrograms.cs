@@ -195,21 +195,21 @@ internal static unsafe class ContentPrograms
     /// <summary>True when a <c>sample_framebuffer 2</c> water-class material requested this pair.</summary>
     internal static bool IsWaterWanted(int feat) => Of(feat) is { WaterWanted: true };
 
-    /// <summary>Mark this pair as used by a lit blended material; if the settled deferred-hosted pair alters alpha
-    /// (e.g. <c>fs_plt_hair</c>), queue its lean forward SPIR-V compilation for soft <c>&lt; 0.99</c> fringes.</summary>
+    /// <summary>Mark this pair as used by a lit blended material; if the settled pair alters alpha (e.g.
+    /// <c>fs_plt_hair</c>, deferred-capable or forward-only), queue its lean forward SPIR-V compilation.</summary>
     internal static void WantBlended(int feat)
     {
         if (Of(feat) is not { Failed: false, Plain: false } s) return;
         bool was = s.BlendWanted;
         s.BlendWanted = true;
-        if (!was && s.P.Fwd != 0 && s.P.Def != 0 && (s.Cuts || s.SetsAlpha) && Renderer.OnVulkan)
+        if (!was && s.P.Fwd != 0 && (s.Cuts || s.SetsAlpha) && Renderer.OnVulkan)
             VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
     }
 
     /// <summary>True when this pair needs its lean <see cref="ContentVariant.Forward"/> program on Vulkan: either a
-    /// <c>sample_framebuffer 2</c> water-pass effect or a deferred-hosted alpha-altering blended shader.</summary>
+    /// <c>sample_framebuffer 2</c> water-pass effect or a blended alpha-altering shader.</summary>
     internal static bool IsForwardWanted(int feat)
-        => Of(feat) is { } s && (s.WaterWanted || (s.BlendWanted && s.P.Def != 0 && (s.Cuts || s.SetsAlpha)));
+        => Of(feat) is { } s && (s.WaterWanted || (s.BlendWanted && s.P.Fwd != 0 && (s.Cuts || s.SetsAlpha)));
 
     /// <summary>Splice the pair's halves into the lit pair and read their facts. False (logged, the stage failed) when a step refused.</summary>
     private static bool ReadHalves(Stage s)
@@ -263,8 +263,8 @@ internal static unsafe class ContentPrograms
 
     /// <summary>The text a built pair's <paramref name="v"/> program compiled from, before the vanilla splice -- what a
     /// second backend translates -- or null when that variant is not built. <see cref="ContentVariant.Forward"/> is
-    /// restricted to <c>sample_framebuffer 2</c> water-pass effects and deferred-hosted alpha-altering blended pairs
-    /// (e.g. <c>fs_plt_hair</c>) and compiles with the lean blended-lit defines (single-tap sun shadow, no hot-light
+    /// restricted to <c>sample_framebuffer 2</c> water-pass effects and alpha-altering blended pairs (e.g.
+    /// <c>fs_plt_hair</c>) and compiles with the lean blended-lit defines (single-tap sun shadow, no hot-light
     /// raymarch or water-film loop).</summary>
     internal static (string Vs, string Fs)? Texts(int feat, ContentVariant v)
     {
@@ -388,7 +388,7 @@ internal static unsafe class ContentPrograms
         if (Renderer.OnVulkan)
         {
             if (p.Def != 0) VkContentCompile.Prequeue(feat, ContentVariant.Deferred, _reg.Log);
-            if (s.WaterWanted || (s.BlendWanted && p.Def != 0 && (s.Cuts || s.SetsAlpha)))
+            if (s.WaterWanted || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))
                 VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
         }
         // a recipe's class reads SetsAlpha, known only now
@@ -500,7 +500,11 @@ internal static unsafe class ContentPrograms
                        + (f?.RouteNote ?? "")
                        + (s.NoKeyhole ? ", never dissolves" : "")
                        + (built.Count == 0 ? "" : "; " + string.Join(", ", built))
-                       + (p.Def == 0 && !s.WaterWanted ? "; world forward hosting disabled -- falls back to plain Alloy shading" : "")
+                       + (p.Def == 0 && !s.WaterWanted
+                          ? (s.Cuts || s.SetsAlpha
+                             ? "; world opaque forward hosting disabled -- blended draws use lean forward, opaque falls back to plain Alloy"
+                             : "; world forward hosting disabled -- falls back to plain Alloy shading")
+                          : "")
                        + (s.Cuts || s.Moves || s.WritesDepth ? (p.Depth == 0 ? "; NO depth twin, so its parts stay out of the prepass" : "")
                                               + (p.Cast == 0 ? "; NO caster twin, so its shadows cast off the diffuse alpha, unmoved" : "") : "")
                        + (notes.Count == 0 ? "" : "; it " + string.Join("; it ", notes)));
@@ -710,10 +714,21 @@ internal static unsafe class ContentPrograms
             check.Expect(IsWaterWanted(lastId) && IsForwardWanted(lastId), "WantWater marks the pair as water- and forward-wanted");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false);
             WantBlended(a);
-            check.Expect(!IsForwardWanted(a), "a non-alpha-altering blended custom shader (e.g. fs_snowed01) never wants ContentVariant.Forward");
+            check.Expect(!IsForwardWanted(a) && !Issue.BlendedAlphaHost(true, a),
+                         "a non-alpha-altering blended custom shader (e.g. fs_snowed01) never wants ContentVariant.Forward");
+            SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, forwardOnly: true);
+            WantBlended(a);
+            check.Expect(!IsForwardWanted(a) && !Issue.BlendedAlphaHost(true, a),
+                         "a forward-only non-alpha-altering shader (e.g. fslit_nm with ApplyAreaFlagShader) never wants ContentVariant.Forward");
+            SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true, forwardOnly: true);
+            WantBlended(a);
+            check.Expect(!HasDeferred(a) && !Issue.HostedBody(true, a) && Issue.BlendedAlphaHost(true, a)
+                         && IsForwardWanted(a) && !IsWaterWanted(a),
+                         "a forward-only alpha-altering blended shader (e.g. fs_plt_hair with ApplyAreaFlagShader) wants lean ContentVariant.Forward and hosts blended draws");
             SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true);
             WantBlended(a);
-            check.Expect(IsForwardWanted(a) && !IsWaterWanted(a), "an alpha-altering deferred blended custom shader (e.g. fs_plt_hair) wants lean ContentVariant.Forward without marking water");
+            check.Expect(IsForwardWanted(a) && !IsWaterWanted(a) && Issue.BlendedAlphaHost(true, a),
+                         "an alpha-altering deferred blended custom shader (e.g. fs_plt_hair) wants lean ContentVariant.Forward without marking water");
             DropSpliced(keepWanted: true);
             check.Expect(IsWaterWanted(lastId) && _reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
                          "DropSpliced(keepWanted: true) preserves WaterWanted and BlendWanted across shader hot-reload");
