@@ -165,19 +165,10 @@ internal sealed class PinEditorModal
         Layout(vw, vh);
         float s = Metrics.Scale;
 
-        // Card frame
-        if (skin != null)
-            skin.Draw(NativeChrome.Frame, _x, _y, _x + _w, _y + _h, NativeChrome.White(1f));
-        else
-        {
-            Fill(b, _x, _y, _x + _w, _y + _h, PanelBg);
-            Outline(b, _x, _y, _x + _w, _y + _h, Border);
-        }
-
-        // Header bar
+        // Card frame & header bar (native art or flat theme palette)
         float hdrH = 30f * s;
-        Fill(b, _x + 1f, _y + 1f, _x + _w - 1f, _y + hdrH, HeaderBg);
-        Fill(b, _x + 1f, _y + hdrH, _x + _w - 1f, _y + hdrH + 1f, Border);
+        MapChrome.DrawFrame(b, skin, _x, _y, _x + _w, _y + _h);
+        MapChrome.DrawHeader(b, skin, _x, _y, _x + _w, _y + hdrH);
 
         string title = IsEditing ? "Edit Map Pin" : "Add Map Pin";
         float titleBase = _y + (hdrH - text.LineHeight) * 0.5f + text.Ascent;
@@ -188,9 +179,7 @@ internal sealed class PinEditorModal
         UiText.Draw(b, small, _coordText, _x + 20f * s + tw, coordBase, Tx2, _closeX0 - 8f * s);
 
         // Close button
-        if (_hoverBtn == 4) Fill(b, _closeX0, _closeY0, _closeX1, _closeY1, Selected);
-        float xw = UiText.Measure(small, "x");
-        UiText.Draw(b, small, "x", _closeX0 + (_closeX1 - _closeX0 - xw) * 0.5f, _closeY0 + (_closeY1 - _closeY0 - small.LineHeight) * 0.5f + small.Ascent, Tx, _closeX1);
+        MapChrome.DrawClose(b, skin, small, _closeX0, _closeY0, _closeX1, _closeY1, _hoverBtn == 4);
 
         // Multiline text editor
         _editor.Draw(b, small, _edX, _edY, _edW, _edH, 6f * s, 1f, focused: true,
@@ -199,10 +188,11 @@ internal sealed class PinEditorModal
 
         // Footer status & buttons
         float ftrY = _y + _h - 38f * s;
-        Fill(b, _x + 1f, ftrY, _x + _w - 1f, ftrY + 1f, Border);
+        if (skin == null)
+            Fill(b, _x + 1f, ftrY, _x + _w - 1f, ftrY + 1f, Border);
 
         if (IsEditing)
-            DrawButton(b, small, _delX0, _delY0, _delX1, _delY1, "Delete", _hoverBtn == 3, Warn);
+            DrawButton(b, skin, small, _delX0, _delY0, _delX1, _delY1, "Delete", active: false, hot: _hoverBtn == 3, Warn, danger: true);
 
         // Character & line count (helpful for legacy free-text prompt limits)
         int chars = _editor.Length;
@@ -217,19 +207,18 @@ internal sealed class PinEditorModal
         float infoY = _saveY0 + (_saveY1 - _saveY0 - small.LineHeight) * 0.5f + small.Ascent;
         UiText.Draw(b, small, _cachedStatus, infoX, infoY, Tx3, _cancelX0 - 8f * s);
 
-        DrawButton(b, small, _cancelX0, _cancelY0, _cancelX1, _cancelY1, "Cancel", _hoverBtn == 2, Tx);
-        DrawButton(b, small, _saveX0, _saveY0, _saveX1, _saveY1, IsEditing ? "Save" : "Add Pin", _hoverBtn == 1, Hi, accent: true);
+        DrawButton(b, skin, small, _cancelX0, _cancelY0, _cancelX1, _cancelY1, "Cancel", active: false, hot: _hoverBtn == 2, Tx);
+        DrawButton(b, skin, small, _saveX0, _saveY0, _saveX1, _saveY1, IsEditing ? "Save" : "Add Pin", active: true, hot: _hoverBtn == 1, Hi);
     }
 
-    private static void DrawButton(VertexBatch b, GlyphAtlas font, float x0, float y0, float x1, float y1, string label, bool hot, ChromeCol fg, bool accent = false)
+    private static void DrawButton(VertexBatch b, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1,
+                                   string label, bool active, bool hot, ChromeCol fg, bool danger = false)
     {
-        if (accent) Fill(b, x0, y0, x1, y1, hot ? Accent2 : Accent, hot ? 0.95f : 0.78f);
-        else Fill(b, x0, y0, x1, y1, hot ? Selected : SubBg, 0.92f);
-        Outline(b, x0, y0, x1, y1, hot ? Hi : Border);
+        MapChrome.DrawButton(b, skin, x0, y0, x1, y1, active, hot, danger);
         float lw = UiText.Measure(font, label);
         float bx = x0 + (x1 - x0 - lw) * 0.5f;
         float by = y0 + (y1 - y0 - font.LineHeight) * 0.5f + font.Ascent;
-        UiText.Draw(b, font, label, bx, by, fg, x1 - 2f);
+        UiText.Draw(b, font, label, bx, by, hot ? Hi : fg, x1 - 2f);
     }
 
     public bool MouseButton(bool down, int btn, int mx, int my, int mods, int clicks, GlyphAtlas? small)

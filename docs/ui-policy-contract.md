@@ -957,7 +957,7 @@ networking contract (`0x20/0x02`, `0x20/0x05`, `0x20/0x03`, GUI events `7`, `8`,
 | `map.ping` | JSON object | Emits a transient animated sonar ping (`area` resref or `"*"`, numeric `x`/`y`, optional `label`, `color`, `duration` 1..15 s). |
 | `map.title` / `map.subtitle` | string | Overrides the map header title or adds a region/status subtitle beside the exploration percentage. |
 | `map.click.route` | `engine` \| `deny` \| `server` | When `server`, clicking the map emits `UiEvent` `map;click;<area_resref>;<x>;<y>`. |
-| `map.minimap`, `map.coords`, `map.transitions`, `map.trail`, `map.clickwalk` | `0` (disable-only) | Servers may hold exploration-assist knobs off (for example, hiding the persistent minimap or coordinates in a maze/hardcore dungeon) without forcing them on. |
+| `map.minimap`, `map.coords`, `map.transitions`, `map.trail`, `map.clickwalk` | `0` (disable-only) | Servers may hold exploration-assist knobs off (for example, hiding the persistent minimap or coordinates in a maze/hardcore dungeon) without forcing them on. When the server disables the area map via `SetGuiPanelDisabled(..., GUI_PANEL_MINIMAP, TRUE)` without holding `map.minimap=0`, the full map refuses to open (`GUIEVENT 14`) and the persistent minimap hides all map data behind a themed "No Map Data" state until re-enabled or leaving the area. |
 
 **Outbound `UiEvent`s (`0x36 / 0x48`):**
 

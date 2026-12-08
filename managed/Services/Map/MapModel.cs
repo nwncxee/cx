@@ -13,7 +13,6 @@ internal enum MapHitKind : byte
     ServerMarker = 3,
     PartyMember = 4,
     Transition = 5,
-    Waypoint = 6,
 }
 
 /// <summary>Result of hit-testing a map viewport.</summary>
@@ -72,8 +71,8 @@ internal readonly struct MapViewTransform
 
 /// <summary>
 /// Shared runtime state for CX Map: owns Rust <c>ExploreAnimator</c> and <c>TrailRing</c> handles,
-/// tracks server <c>DisableGuiPanel(2)</c> targets, full-map camera pan/zoom, local waypoint,
-/// active pings, and server-policy marker snapshots.
+/// tracks server <c>DisableGuiPanel(2)</c> targets, full-map camera pan/zoom, active pings,
+/// and server-policy marker snapshots.
 /// </summary>
 internal sealed class MapModel
 {
@@ -96,9 +95,10 @@ internal sealed class MapModel
     private nint _animHandle;
     private nint _trailHandle;
 
-    // Server DisableGuiPanel(2, target) tracking (reset whenever CGuiInGame* changes)
+    // Server DisableGuiPanel(2, target) tracking (reset on module unload or CGuiInGame* change)
     private readonly HashSet<uint> _disabledTargets = new();
     private IntPtr _disabledGuiPtr;
+    private bool _wasDisabled;
 
     // Full-map camera state
     public float CenterWx, CenterWy;
@@ -107,12 +107,6 @@ internal sealed class MapModel
     public bool FollowPlayer = true;
     public bool NeedsFit = true;
     public uint LastCameraAreaId;
-
-    // Local client-only waypoint (auto-clears on arrival)
-    public bool HasWaypoint;
-    public uint WaypointAreaId;
-    public float WaypointWx, WaypointWy;
-    public string WaypointLabel = "Waypoint";
 
     // Highlighted pin/marker from sidebar hover or click
     public MapHitKind HighlightKind;
@@ -151,7 +145,7 @@ internal sealed class MapModel
         if (_trailHandle != 0) RustHost.MapTrailClear(_trailHandle);
         _disabledTargets.Clear();
         _disabledGuiPtr = IntPtr.Zero;
-        HasWaypoint = false;
+        _wasDisabled = false;
         NeedsFit = true;
         LastCameraAreaId = 0;
         ActiveAnimCount = 0;
@@ -184,22 +178,11 @@ internal sealed class MapModel
         => _disabledTargets.Contains(MapSnapshot.ObjectInvalid)
            || (areaId != 0 && _disabledTargets.Contains(areaId));
 
-    public void SetWaypoint(uint areaId, float wx, float wy, string label = "Waypoint")
-    {
-        HasWaypoint = areaId != 0;
-        WaypointAreaId = areaId;
-        WaypointWx = wx;
-        WaypointWy = wy;
-        WaypointLabel = string.IsNullOrWhiteSpace(label) ? "Waypoint" : label;
-    }
+    /// <summary>True when the current area has no displayable map (server declined via DisableGuiPanel(2)
+    /// or area tile data is unavailable).</summary>
+    public bool IsMapUnavailable => !Snap.Valid || !Snap.HasTileData || IsMapDisabled(Snap.AreaId);
 
-    public void ClearWaypoint()
-    {
-        HasWaypoint = false;
-        WaypointAreaId = 0;
-    }
-
-    /// <summary>Advance animator, trail, smooth full-map zoom/follow, waypoint arrival, and policy cache.</summary>
+    /// <summary>Advance animator, trail, smooth full-map zoom/follow, and policy cache.</summary>
     public void Tick(double nowSec)
     {
         EnsureNativeHandles();
@@ -216,7 +199,24 @@ internal sealed class MapModel
 
         SyncGuiInstance(Snap.GuiPtr);
 
-        // Area transition camera & waypoint reset.
+        bool unavailable = !Snap.HasTileData || IsMapDisabled(Snap.AreaId);
+        if (unavailable)
+        {
+            _wasDisabled = true;
+            ActiveAnimCount = 0;
+            WaveRingCount = 0;
+            TrailCount = 0;
+            return;
+        }
+        if (_wasDisabled)
+        {
+            // Recover gracefully from a disabled/no-data period: re-establish clean tile baseline
+            // so returning to an allowed area does not trigger a spurious mass-discovery flash.
+            _wasDisabled = false;
+            if (_animHandle != 0) RustHost.MapAnimReset(_animHandle);
+        }
+
+        // Area transition camera reset.
         if (LastCameraAreaId != Snap.AreaId)
         {
             LastCameraAreaId = Snap.AreaId;
@@ -224,17 +224,6 @@ internal sealed class MapModel
             FollowPlayer = true;
             CenterWx = Snap.PlayerX;
             CenterWy = Snap.PlayerY;
-            if (HasWaypoint && WaypointAreaId != Snap.AreaId)
-                ClearWaypoint();
-        }
-
-        // Auto-clear local waypoint when player reaches it.
-        if (HasWaypoint && WaypointAreaId == Snap.AreaId)
-        {
-            float dx = Snap.PlayerX - WaypointWx;
-            float dy = Snap.PlayerY - WaypointWy;
-            if (dx * dx + dy * dy <= 16f) // within 4m
-                ClearWaypoint();
         }
 
         // Sync explored tile grid -> Rust ExploreAnimator.

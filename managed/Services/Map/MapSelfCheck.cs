@@ -24,8 +24,9 @@ internal static class MapSelfCheck
                      && MapKnobs.Trail.ServerHold == ServerHoldPolicy.DisableOnly
                      && MapKnobs.ClickWalk.ServerHold == ServerHoldPolicy.DisableOnly,
                      "gameplay-assist knobs (coords/transitions/trail/clickwalk) are server DisableOnly");
-        check.Expect(MapKnobs.Shape.Default == MapKnobs.ShapeCircle && MapKnobs.Anim.Default == MapKnobs.AnimWave,
-                     "minimap defaults to circle shape and wavefront animation");
+        check.Expect(MapKnobs.Shape.Default == MapKnobs.ShapeCircle && MapKnobs.Anim.Default == MapKnobs.AnimWave
+                     && MapKnobs.LabelPos.Default == MapKnobs.LabelBelow && MapKnobs.LabelPos.ServerHold == ServerHoldPolicy.Allow,
+                     "minimap defaults to circle shape, label below, and wavefront animation");
 
         // 2. MapPolicy: markers, overlays, pings, refusals, session clear
         MapPolicy.ClearAll();
@@ -122,8 +123,9 @@ internal static class MapSelfCheck
         model.SyncGuiInstance(guiB);
         check.Expect(!model.IsMapDisabled(101u), "new CGuiInGame instance clears prior session's disabled set");
 
-        // 5. Rust ExploreAnimator wavefront & fog-out integration via MapModel
+        // 5. Rust ExploreAnimator wavefront & graceful disabled-state recovery via MapModel
         model.Snap.Valid = true;
+        model.Snap.HasTileData = true;
         model.Snap.AreaId = 55;
         model.Snap.TileW = 6;
         model.Snap.TileH = 6;
@@ -131,7 +133,7 @@ internal static class MapSelfCheck
         model.Snap.PlayerY = 15f;
         Array.Clear(model.Snap.ExploredBits, 0, 36);
         model.Tick(1.0); // establish unexplored baseline
-        check.Expect(model.ActiveAnimCount == 0, "baseline area entry starts no animations");
+        check.Expect(model.ActiveAnimCount == 0 && !model.IsMapUnavailable, "baseline area entry starts no animations and map is available");
 
         Array.Fill(model.Snap.ExploredBits, (byte)1, 0, 36); // mass explore all 36 tiles
         model.Tick(2.0);
@@ -142,6 +144,38 @@ internal static class MapSelfCheck
         check.Expect(model.ActiveAnimCount == 0 && model.WaveRingCount == 0
                      && model.TileVisuals[35].Visible == 1 && MathF.Abs(model.TileVisuals[35].Alpha - 1f) < 1e-4f,
                      "wavefront settles cleanly to full opacity");
+
+        // 5b. Server declines map display -> unavailable state -> graceful recovery on re-enable
+        model.SetPanelDisabled(guiB, 55u, true);
+        model.Tick(6.0);
+        check.Expect(model.IsMapUnavailable && model.ActiveAnimCount == 0 && model.WaveRingCount == 0,
+                     "disabled area marks map unavailable and halts animations");
+        model.SetPanelDisabled(guiB, 55u, false);
+        model.Tick(7.0); // re-establishes clean baseline on recovery (no spurious wave on already-explored tiles)
+        check.Expect(!model.IsMapUnavailable && model.ActiveAnimCount == 0 && model.WaveRingCount == 0,
+                     "re-enabling map recovers cleanly with zero spurious discovery flash");
+
+        // 5c. Minimap default placement is bottom-right, and label-above flips pill above map
+        var mm = new MinimapWindow();
+        bool savedPlaced = MapKnobs.MmPlaced.V;
+        string savedLabel = MapKnobs.LabelPos.V;
+        try
+        {
+            MapKnobs.MmPlaced.V = false;
+            MapKnobs.LabelPos.V = MapKnobs.LabelBelow;
+            mm.EnsurePlaced(1920, 1080);
+            check.Expect(mm.X > 1920f * 0.5f && mm.Y > 1080f * 0.5f,
+                         "default minimap placement anchors to bottom-right");
+            MapKnobs.LabelPos.V = MapKnobs.LabelAbove;
+            mm.EnsurePlaced(1920, 1080);
+            check.Expect(mm.LabelAbove && mm.X > 1920f * 0.5f && mm.Y > 1080f * 0.5f,
+                         "label-above mode stays cleanly anchored in bottom-right");
+        }
+        finally
+        {
+            MapKnobs.MmPlaced.V = savedPlaced;
+            MapKnobs.LabelPos.V = savedLabel;
+        }
 
         // 6. PinEditorModal multiline long-text contract (legacy server free-text pin parity)
         model.ReleaseNativeHandles();

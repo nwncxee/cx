@@ -723,6 +723,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | map.enabled | Custom area map & minimap | T | **off** | U | L | — | Replaces the stock area map with a resizable, smooth-zooming map, a persistent MMO-style circular or square minimap, tile discovery animations, and a full multiline map-pin editor. |
 | map.minimap | Show persistent minimap | T | on | U | L | Minimap | Keeps a compact MMO-style minimap open on your HUD while in-game. |
 | map.shape | Minimap shape | D | Circle / Square · Circle | U | L | Minimap | Draws the persistent minimap as a circular compass bezel or a clean square frame. |
+| map.label | Minimap label position | D | Below / Above · Below | U | L | Minimap | Places the area name, coordinates, and clock bar below or above the persistent minimap. |
 | map.rotate | Rotate minimap with camera | T | off | U | L | Minimap | Rotates the minimap so the direction your camera faces is always up, with orbiting N/E/S/W compass markers. |
 | map.minimapsize | Minimap size | S | 140–360 px step 10 · 210 | U | L | Minimap | Diameter (circle) or width (square) of the persistent minimap, in design pixels. |
 | map.minimapzoom | Minimap zoom | S | 1–8 × step 0.25 · 3 | U | L | Minimap | Scale of the persistent minimap in pixels per metre. |
@@ -737,7 +738,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | map.transitions | Show explored transitions | T | on | U | L | Display & animations | Marks doors and triggers with area transitions once their tile has been explored. |
 | map.trail | Show breadcrumb trail | T | off | U | L | Display & animations | Draws a fading trail of your recent footsteps within the current area. |
 | map.grid | Show tile grid | T | off | A | L | Display & animations | Draws subtle 10-metre tile boundaries over explored tiles on the full map. |
-| map.edgeindicators | Off-screen rim indicators | T | on | A | L | Display & animations | Shows directional pips along the minimap border pointing toward off-screen party members, waypoints, and server markers. |
+| map.edgeindicators | Off-screen rim indicators | T | on | A | L | Display & animations | Shows directional pips along the minimap border pointing toward off-screen party members and server markers. |
 | map.clickwalk | Ctrl+Click to walk on map | T | on | A | L | Display & animations | Allows Ctrl+Clicking (or right-click Walk Here) on the map to walk toward that point. |
 | map.abovenui | Draw above NUI | T | off | U | L | Display & animations | Draws over the server's NUI windows and takes clicks where they overlap. |
 | map.typeface / outline | — | D | default · off | C | L | Text | the area map's element text rows |

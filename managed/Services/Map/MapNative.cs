@@ -49,6 +49,7 @@ internal sealed class MapSnapshot
     public const uint ObjectInvalid = 0x7F00_0000;  // not-an-offset: engine OBJECT_INVALID
 
     public bool Valid;
+    public bool HasTileData;
     public IntPtr GuiPtr;
     public IntPtr AreaPtr;
     public uint AreaId;
@@ -98,6 +99,7 @@ internal sealed class MapSnapshot
     public void Clear()
     {
         Valid = false;
+        HasTileData = false;
         AreaId = 0;
         AreaPtr = IntPtr.Zero;
         TileW = TileH = 0;
@@ -422,10 +424,12 @@ internal static unsafe class MapNative
         int exploredN = 0;
         if (tiles.IsNull)
         {
+            snap.HasTileData = false;
             snap.ExploredCount = 0;
             Array.Clear(snap.ExploredBits, 0, count);
             return;
         }
+        snap.HasTileData = true;
 
         for (int i = 0; i < count; i++)
         {

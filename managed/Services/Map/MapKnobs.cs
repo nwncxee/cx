@@ -8,13 +8,14 @@ namespace CX.Services.Map;
 internal static class MapKnobs
 {
     internal const string ShapeCircle = "circle", ShapeSquare = "square";
+    internal const string LabelBelow = "below", LabelAbove = "above";
     internal const string AnimWave = "wave", AnimFade = "fade", AnimOff = "off";
     private const float RectMax = 16384f;
 
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Minimap, Rotate, Lock, ClickThrough;
     internal static readonly Knob<bool> Coords, Clock, Transitions, Trail, Grid, EdgeIndicators, ClickWalk, AboveNui;
-    internal static readonly Knob<string> Shape, Anim, MinimapKey;
+    internal static readonly Knob<string> Shape, LabelPos, Anim, MinimapKey;
     internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade;
     internal static readonly TextStyle Text;
 
@@ -37,6 +38,11 @@ internal static class MapKnobs
             new[] { ShapeCircle, ShapeSquare }, ShapeCircle,
             new[] { "Circle", "Square" },
             help: "Draws the persistent minimap as a circular compass bezel or a clean square frame.").AllowServer();
+        LabelPos = G.Dropdown("label", "Minimap label position",
+            new[] { LabelBelow, LabelAbove }, LabelBelow,
+            new[] { "Below", "Above" },
+            help: "Places the area name, coordinates, and clock bar below or above the persistent minimap.",
+            changed: MapService.Relayout).AllowServer();
         Rotate = G.Toggle("rotate", "Rotate minimap with camera", false,
             help: "Rotates the minimap so the direction your camera faces is always up, with orbiting N/E/S/W compass markers.").AllowServer();
         MinimapSize = G.Slider("minimapsize", "Minimap size", 140f, 360f, 10f, 210f, "px",
@@ -72,7 +78,7 @@ internal static class MapKnobs
         Grid = G.Toggle("grid", "Show tile grid", false, Tier.Advanced,
             help: "Draws subtle 10-metre tile boundaries over explored tiles on the full map.").AllowServer();
         EdgeIndicators = G.Toggle("edgeindicators", "Off-screen rim indicators", true, Tier.Advanced,
-            help: "Shows directional pips along the minimap border pointing toward off-screen party members, waypoints, and server markers.").AllowServer();
+            help: "Shows directional pips along the minimap border pointing toward off-screen party members and server markers.").AllowServer();
         ClickWalk = G.Toggle("clickwalk", "Ctrl+Click to walk on map", true, Tier.Advanced,
             help: "Allows Ctrl+Clicking (or right-click Walk Here) on the map to walk toward that point.").AllowServerDisableOnly();
         AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp).AllowServer();

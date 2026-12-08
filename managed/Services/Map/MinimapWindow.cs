@@ -20,7 +20,7 @@ internal sealed class MinimapWindow
     private readonly object _tipKeyBtn = new();
 
     public float X, Y, Size = 210f;
-    private float _pillH;
+    private float _pillH, _pillY0, _mapTopY;
     private float _cx, _cy, _innerR, _outerR;
     private float _mapX, _mapY, _mapW, _mapH;
 
@@ -80,13 +80,14 @@ internal sealed class MinimapWindow
     public Action<float, float>? OnMoved;
 
     public bool IsCircle => MapKnobs.Shape.V != MapKnobs.ShapeSquare;
+    public bool LabelAbove => MapKnobs.LabelPos.V == MapKnobs.LabelAbove;
 
     public void EnsurePlaced(int vw, int vh)
     {
         float s = Metrics.Scale;
         Size = MapKnobs.MinimapSize.V * s;
         _pillH = 22f * s;
-        float totalH = Size + _pillH + 6f * s;
+        float totalH = Size + _pillH + 3f * s;
 
         if (MapKnobs.MmPlaced.V)
         {
@@ -95,9 +96,9 @@ internal sealed class MinimapWindow
         }
         else
         {
-            // Default MMO location: upper-right corner with clean breathing room
+            // Default location: bottom-right corner with clean breathing room
             X = MathF.Max(8f * s, vw - Size - 18f * s);
-            Y = 18f * s;
+            Y = MathF.Max(8f * s, vh - totalH - 18f * s);
         }
         ComputeGeometry(vw, vh);
     }
@@ -107,12 +108,17 @@ internal sealed class MinimapWindow
         float s = Metrics.Scale;
         Size = MapKnobs.MinimapSize.V * s;
         _pillH = 22f * s;
-        float totalH = Size + _pillH + 6f * s;
+        float gap = 3f * s;
+        float totalH = Size + _pillH + gap;
         X = Math.Clamp(X, 0f, MathF.Max(0f, vw - Size));
         Y = Math.Clamp(Y, 0f, MathF.Max(0f, vh - totalH));
 
+        bool above = LabelAbove;
+        _pillY0 = above ? Y : Y + Size + gap;
+        _mapTopY = above ? Y + _pillH + gap : Y;
+
         _cx = X + Size * 0.5f;
-        _cy = Y + Size * 0.5f;
+        _cy = _mapTopY + Size * 0.5f;
         _outerR = Size * 0.5f;
         _innerR = MathF.Max(20f, _outerR - 6f * s);
 
@@ -123,7 +129,7 @@ internal sealed class MinimapWindow
             _mapW = _innerR * 2f;
             _mapH = _innerR * 2f;
 
-            // Orbiting micro-buttons tucked neatly along bottom-left / bottom-right / top-right rim
+            // Orbiting micro-buttons tucked neatly along left/right rim
             float br = 10.5f * s;
             float orbit = _outerR - 1f * s;
             for (int i = 0; i < CircleMicroSpecs.Length; i++)
@@ -134,16 +140,16 @@ internal sealed class MinimapWindow
         }
         else
         {
-            float pad = 4f * s;
+            float pad = 3f * s;
             _mapX = X + pad;
-            _mapY = Y + pad;
+            _mapY = _mapTopY + pad;
             _mapW = MathF.Max(24f, Size - pad * 2f);
             _mapH = MathF.Max(24f, Size - pad * 2f);
 
             float br = 9.5f * s;
             float step = br * 2f + 4f * s;
             float bx = X + Size - pad - br - 2f * s;
-            float by = Y + pad + br + 2f * s;
+            float by = _mapTopY + pad + br + 2f * s;
             for (int i = 0; i < SquareMicroSpecs.Length; i++)
                 _microBtns[i] = (bx, by + i * step, br, SquareMicroSpecs[i].Label, SquareMicroSpecs[i].Tip);
         }
@@ -164,18 +170,18 @@ internal sealed class MinimapWindow
         if (MapKnobs.ClickThrough.V && (mods & SdlKeymod.LAlt) == 0)
             return false;
 
+        float s = Metrics.Scale;
         if (IsCircle)
         {
             float dx = px - _cx, dy = py - _cy;
-            float hitR = _outerR + (_hoverReveal > 0.1f ? 11f * Metrics.Scale : 2f);
+            float hitR = _outerR + (_hoverReveal > 0.1f ? 11f * s : 2f);
             if (dx * dx + dy * dy <= hitR * hitR) return true;
-            // Also hit-test the compact info pill below the circle
-            float pillY0 = Y + Size + 2f * Metrics.Scale;
-            return px >= X + 6f && px <= X + Size - 6f && py >= pillY0 && py <= pillY0 + _pillH;
+            // Also hit-test the compact info pill (above or below the circle)
+            return px >= X + 4f * s && px <= X + Size - 4f * s && py >= _pillY0 && py <= _pillY0 + _pillH;
         }
         else
         {
-            return px >= X && px <= X + Size && py >= Y && py <= Y + Size + _pillH + 4f * Metrics.Scale;
+            return px >= X && px <= X + Size && py >= Y && py <= Y + Size + _pillH + 3f * s;
         }
     }
 
@@ -185,8 +191,6 @@ internal sealed class MinimapWindow
         GlyphAtlas small, int vw, int vh, double nowSec)
     {
         MapSnapshot snap = model.Snap;
-        if (!snap.Valid) return;
-
         ComputeGeometry(vw, vh);
         float dt = _lastDrawSec > 0 ? Math.Clamp((float)(nowSec - _lastDrawSec), 0f, 0.25f) : 0.016f;
         _lastDrawSec = nowSec;
@@ -196,85 +200,113 @@ internal sealed class MinimapWindow
         _hoverReveal += (targetRev - _hoverReveal) * MathF.Min(1f, dt * 12f);
 
         float baseOp = Math.Clamp(MapKnobs.Opacity.V, 0.2f, 1f);
-        float moveMul = 1f - snap.MoveBlend * (1f - Math.Clamp(MapKnobs.MoveFade.V, 0.2f, 1f));
+        float moveBlend = snap.Valid ? snap.MoveBlend : 0f;
+        float moveMul = 1f - moveBlend * (1f - Math.Clamp(MapKnobs.MoveFade.V, 0.2f, 1f));
         float opacity = Math.Clamp(baseOp * (moveMul + (1f - moveMul) * _hoverReveal), 0.15f, 1f);
 
         bool circle = IsCircle;
         bool rotate = MapKnobs.Rotate.V;
-        float pxPerMeter = MapKnobs.MinimapZoom.V * Metrics.Scale;
-        var xf = model.BuildMinimapTransform(circle ? _cx : _mapX + _mapW * 0.5f, circle ? _cy : _mapY + _mapH * 0.5f, pxPerMeter, rotate);
-
-        // Draw map interior (circle-clipped or rect-clipped)
-        renderer.DrawMap(
-            model, in xf, bg, fg, small,
-            _mapX, _mapY, _mapW, _mapH,
-            isCircle: circle, _cx, _cy, _innerR,
-            opacity, nowSec,
-            isMinimap: true,
-            showGrid: false,
-            showEdgeIndicators: MapKnobs.EdgeIndicators.V,
-            hovered: in _hoveredHit,
-            draggingPin: false, 0, 0f, 0f);
-
-        // Draw bezel, compass ticks, info pill, and hover-reveal micro-buttons
+        bool unavailable = model.IsMapUnavailable;
         float s = Metrics.Scale;
-        bezel.Clear();
 
-        if (circle)
+        // Square frame under-layer (native 9-slice NUI frame draws cleanly around the inset map interior)
+        if (!circle && skin != null)
         {
-            // Outer drop shadow halo
-            bezel.Ring(_cx, _cy, _outerR - 1f, _outerR + 3.0f * s, 56, 0f, 0f, 0f, opacity * 0.45f);
-            // Main antique/slate metallic bezel
-            var bBg = C(HeaderBg, opacity);
-            bezel.Ring(_cx, _cy, _innerR, _outerR, 56, bBg.r * 0.85f, bBg.g * 0.85f, bBg.b * 0.90f, opacity * 0.96f);
-            // Outer rim highlight + inner hairline
-            var rim = C(Border, opacity);
-            bezel.Ring(_cx, _cy, _outerR - 1.5f * s, _outerR, 56, rim.r, rim.g, rim.b, opacity * 0.95f);
-            var acc = C(Accent, opacity);
-            bezel.Ring(_cx, _cy, _innerR - 0.8f * s, _innerR + 1.1f * s, 56, acc.r * 0.85f, acc.g * 0.85f, acc.b * 0.85f, opacity * 0.78f);
+            skin.Draw(NativeChrome.Frame, X, _mapTopY, X + Size, _mapTopY + Size, NativeChrome.White(opacity));
+            skin.Flush();
+            skin.Begin();
+        }
 
-            // Orbiting N / E / S / W compass markers along the bezel!
-            DrawCompassTicksCircle(bezel, small, _cx, _cy, _innerR + 3f * s, rotate ? snap.CameraRotRad : 0f, opacity);
+        if (unavailable)
+        {
+            renderer.DrawNoData(bg, small, _mapX, _mapY, _mapW, _mapH, circle, _cx, _cy, _innerR, opacity, "No Map Data");
         }
         else
         {
-            // Clean square themed frame
-            float pad = 4f * s;
-            var bBg = C(HeaderBg, opacity);
-            bezel.Rect(X, Y, X + Size, Y + pad, bBg.r, bBg.g, bBg.b, opacity * 0.96f);
-            bezel.Rect(X, Y + Size - pad, X + Size, Y + Size, bBg.r, bBg.g, bBg.b, opacity * 0.96f);
-            bezel.Rect(X, Y + pad, X + pad, Y + Size - pad, bBg.r, bBg.g, bBg.b, opacity * 0.96f);
-            bezel.Rect(X + Size - pad, Y + pad, X + Size, Y + Size - pad, bBg.r, bBg.g, bBg.b, opacity * 0.96f);
-            Outline(bezel, X, Y, X + Size, Y + Size, Border, opacity);
-            Outline(bezel, _mapX - 1f, _mapY - 1f, _mapX + _mapW + 1f, _mapY + _mapH + 1f, Accent, opacity * 0.55f);
-
-            // Compact N marker on square border (orbits along edge if rotating)
-            DrawNorthSquareBadge(bezel, small, X, Y, Size, rotate ? snap.CameraRotRad : 0f, opacity);
+            float pxPerMeter = MapKnobs.MinimapZoom.V * s;
+            var xf = model.BuildMinimapTransform(circle ? _cx : _mapX + _mapW * 0.5f, circle ? _cy : _mapY + _mapH * 0.5f, pxPerMeter, rotate);
+            renderer.DrawMap(
+                model, in xf, bg, fg, small,
+                _mapX, _mapY, _mapW, _mapH,
+                isCircle: circle, _cx, _cy, _innerR,
+                opacity, nowSec,
+                isMinimap: true,
+                showGrid: false,
+                showEdgeIndicators: MapKnobs.EdgeIndicators.V,
+                hovered: in _hoveredHit,
+                draggingPin: false, 0, 0f, 0f);
         }
 
-        // Info pill below minimap (Area name + clock + coords)
-        DrawInfoPill(bezel, small, snap, opacity);
+        // Phase 2 bezel, compass ticks, info pill, and hover-reveal micro-buttons (tightly themed)
+        bezel.Clear();
+        float compassRot = (!unavailable && rotate) ? snap.CameraRotRad : 0f;
 
-        // Hover-reveal micro-buttons
+        if (circle)
+        {
+            // Outer soft shadow
+            bezel.Ring(_cx, _cy, _outerR - 1f, _outerR + 3.0f * s, 56, 0f, 0f, 0f, opacity * 0.40f);
+            // Main circular bezel using Theme roles (Native uses NWN bronze Frame2; Flat uses user PanelBg, keeping palette alpha)
+            var bBg = C(Theme.IsNative ? Frame2 : PanelBg, opacity);
+            bezel.Ring(_cx, _cy, _innerR, _outerR, 56, bBg.r, bBg.g, bBg.b, bBg.a);
+            // Outer rim (Native = NWN gold Border; Flat = user Border)
+            var rim = C(Border, opacity);
+            bezel.Ring(_cx, _cy, _outerR - 1.5f * s, _outerR, 56, rim.r, rim.g, rim.b, rim.a);
+            // Inner hairline (Native = bright gold Frame; Flat = user Accent)
+            var acc = C(Theme.IsNative ? Frame : Accent, opacity * 0.85f);
+            bezel.Ring(_cx, _cy, _innerR - 0.8f * s, _innerR + 1.1f * s, 56, acc.r, acc.g, acc.b, acc.a);
+
+            DrawCompassTicksCircle(bezel, small, _cx, _cy, _innerR + 3f * s, compassRot, opacity);
+        }
+        else
+        {
+            if (skin == null)
+            {
+                float pad = 3f * s;
+                var bBg = C(PanelBg, opacity);
+                bezel.Rect(X, _mapTopY, X + Size, _mapTopY + pad, bBg.r, bBg.g, bBg.b, bBg.a);
+                bezel.Rect(X, _mapTopY + Size - pad, X + Size, _mapTopY + Size, bBg.r, bBg.g, bBg.b, bBg.a);
+                bezel.Rect(X, _mapTopY + pad, X + pad, _mapTopY + Size - pad, bBg.r, bBg.g, bBg.b, bBg.a);
+                bezel.Rect(X + Size - pad, _mapTopY + pad, X + Size, _mapTopY + Size - pad, bBg.r, bBg.g, bBg.b, bBg.a);
+                Outline(bezel, X, _mapTopY, X + Size, _mapTopY + Size, Border, opacity);
+                Outline(bezel, _mapX - 1f, _mapY - 1f, _mapX + _mapW + 1f, _mapY + _mapH + 1f, Frame, opacity * 0.70f);
+            }
+
+            if (!unavailable)
+                DrawNorthSquareBadge(bezel, small, X, _mapTopY, Size, compassRot, opacity);
+        }
+
+        // Info pill (above or below minimap — uses NativeChrome.Frame in Native look, flat PanelBg+Border in Flat look)
+        DrawInfoPill(bezel, skin, small, snap, unavailable, opacity);
+
+        // Hover-reveal micro-buttons (when unavailable, only show M so player can still test/trigger GUIEVENT 14)
         if (_hoverReveal > 0.04f)
         {
             float ba = _hoverReveal * opacity;
-            for (int i = 0; i < _microBtns.Length; i++)
+            int btnCount = unavailable ? 1 : _microBtns.Length;
+            for (int i = 0; i < btnCount; i++)
             {
                 var mb = _microBtns[i];
                 bool hot = _hoverMicro == i;
                 bool active = i == 4 && MapKnobs.Rotate.V;
-                var col = active ? C(Accent, ba) : hot ? C(Selected, ba) : C(HeaderBg, ba * 0.94f);
-                bezel.Disc(mb.Cx, mb.Cy, mb.R + 1.2f * s, 18, 0f, 0f, 0f, ba * 0.55f);
-                bezel.Disc(mb.Cx, mb.Cy, mb.R, 18, col.r, col.g, col.b, col.a);
-                var bc = C(hot ? Hi : Border, ba);
-                bezel.Ring(mb.Cx, mb.Cy, mb.R - 1.1f * s, mb.R, 18, bc.r, bc.g, bc.b, bc.a);
+                if (!circle && skin != null)
+                {
+                    MapChrome.DrawButton(bezel, skin, mb.Cx - mb.R, mb.Cy - mb.R, mb.Cx + mb.R, mb.Cy + mb.R, active, hot, false, ba);
+                }
+                else
+                {
+                    var col = active ? C(NavOn, ba) : hot ? C(Selected, ba) : C(CatBg, ba);
+                    bezel.Disc(mb.Cx, mb.Cy, mb.R + 1.2f * s, 18, 0f, 0f, 0f, ba * 0.45f);
+                    bezel.Disc(mb.Cx, mb.Cy, mb.R, 18, col.r, col.g, col.b, col.a);
+                    var bc = C(active ? Accent2 : hot ? Accent : Border, ba);
+                    bezel.Ring(mb.Cx, mb.Cy, mb.R - 1.1f * s, mb.R, 18, bc.r, bc.g, bc.b, bc.a);
+                }
                 float lw = UiText.Measure(small, mb.Label);
                 UiText.Draw(bezel, small, mb.Label, mb.Cx - lw * 0.5f, mb.Cy - small.LineHeight * 0.5f + small.Ascent,
                             hot || active ? Hi : Tx, mb.Cx + mb.R, ba);
             }
         }
 
+        skin?.Flush();
         if (bezel.VertexCount > 0)
             TextRig.DrawBatch(bezel.AsSpan(), bezel.VertexCount);
     }
@@ -290,14 +322,10 @@ internal sealed class MinimapWindow
             float px = cx + MathF.Cos(ang) * ringR;
             float py = cy + MathF.Sin(ang) * ringR;
             float badgeR = (d.IsNorth ? 7.8f : 6.2f) * s;
-            b.Disc(px, py, badgeR + 1f, 14, 0.04f, 0.05f, 0.07f, opacity * 0.92f);
-            if (d.IsNorth)
-                b.Disc(px, py, badgeR, 14, 0.72f, 0.20f, 0.18f, opacity * 0.96f);
-            else
-            {
-                var c = C(SubBg, opacity * 0.90f);
-                b.Disc(px, py, badgeR, 14, c.r, c.g, c.b, c.a);
-            }
+            var rim = C(d.IsNorth ? Accent2 : Border, opacity);
+            b.Disc(px, py, badgeR + 1f, 14, rim.r, rim.g, rim.b, rim.a);
+            var fill = C(d.IsNorth ? Accent : CatBg, opacity);
+            b.Disc(px, py, badgeR, 14, fill.r, fill.g, fill.b, fill.a);
             float lw = UiText.Measure(small, d.Label);
             UiText.Draw(b, small, d.Label, px - lw * 0.5f, py - small.LineHeight * 0.5f + small.Ascent,
                         d.IsNorth ? Hi : Tx2, px + badgeR, opacity);
@@ -314,30 +342,31 @@ internal sealed class MinimapWindow
         float px = ind.Clamped != 0 ? ind.X : cx;
         float py = ind.Clamped != 0 ? ind.Y : y + 2f * s;
         float r = 7.5f * s;
-        b.Disc(px, py, r + 1f, 14, 0.04f, 0.05f, 0.07f, opacity * 0.95f);
-        b.Disc(px, py, r, 14, 0.72f, 0.20f, 0.18f, opacity * 0.96f);
+        var rim = C(Accent2, opacity);
+        b.Disc(px, py, r + 1f, 14, rim.r, rim.g, rim.b, rim.a);
+        var fill = C(Accent, opacity);
+        b.Disc(px, py, r, 14, fill.r, fill.g, fill.b, fill.a);
         float lw = UiText.Measure(small, "N");
         UiText.Draw(b, small, "N", px - lw * 0.5f, py - small.LineHeight * 0.5f + small.Ascent, Hi, px + r, opacity);
     }
 
-    private void DrawInfoPill(VertexBatch b, GlyphAtlas small, MapSnapshot snap, float opacity)
+    private void DrawInfoPill(VertexBatch b, Skin? skin, GlyphAtlas small, MapSnapshot snap, bool unavailable, float opacity)
     {
         float s = Metrics.Scale;
-        float py0 = Y + Size + 3f * s;
+        float py0 = _pillY0;
         float py1 = py0 + _pillH;
-        float px0 = X + 4f * s;
-        float px1 = X + Size - 4f * s;
+        float px0 = IsCircle ? X + 4f * s : X;
+        float px1 = IsCircle ? X + Size - 4f * s : X + Size;
 
-        Fill(b, px0, py0, px1, py1, PanelBg, opacity * 0.86f);
-        Outline(b, px0, py0, px1, py1, Border, opacity * 0.72f);
+        MapChrome.DrawFrame(b, skin, px0, py0, px1, py1, opacity * (skin != null ? 1f : 0.92f));
 
         float textBase = py0 + (_pillH - small.LineHeight) * 0.5f + small.Ascent;
-        bool showCoords = MapKnobs.Coords.V;
-        bool showClock = MapKnobs.Clock.V;
+        bool showCoords = !unavailable && MapKnobs.Coords.V && snap.Valid;
+        bool showClock = MapKnobs.Clock.V && snap.Valid;
         int flags = (showCoords ? 1 : 0) | (showClock ? 2 : 0);
-        int ipx = (int)MathF.Round(snap.PlayerX);
-        int ipy = (int)MathF.Round(snap.PlayerY);
-        int hr = snap.Hour;
+        int ipx = showCoords ? (int)MathF.Round(snap.PlayerX) : 0;
+        int ipy = showCoords ? (int)MathF.Round(snap.PlayerY) : 0;
+        int hr = showClock ? snap.Hour : 0;
         if (flags != _pillFlags || (showCoords && (ipx != _pillPx || ipy != _pillPy)) || (showClock && hr != _pillHour))
         {
             _pillFlags = flags;
@@ -353,19 +382,21 @@ internal sealed class MinimapWindow
             UiText.Draw(b, small, _pillRightText, px1 - rw - 6f * s, textBase, Tx2, px1 - 4f * s, opacity);
 
         string titleOverride = MapPolicy.TitleOverride;
-        string name = !string.IsNullOrEmpty(titleOverride) ? titleOverride : snap.AreaName;
+        string name = !string.IsNullOrEmpty(titleOverride) ? titleOverride
+                    : (snap.Valid && !string.IsNullOrEmpty(snap.AreaName) ? snap.AreaName : "Map Unavailable");
         float nameRight = rw > 0f ? px1 - rw - 12f * s : px1 - 6f * s;
         if (nameRight > px0 + 18f * s)
-            UiText.Draw(b, small, name, px0 + 6f * s, textBase, Tx, nameRight, opacity);
+            UiText.Draw(b, small, name, px0 + 6f * s, textBase, unavailable ? Tx2 : Tx, nameRight, opacity);
     }
 
-    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh)
+    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh, Skin? skin = null)
     {
-        _tip.Draw(tipBatch, small, small.Ascent, C(PanelBg, 0.96f), Tx, vw - 8f, vh - 8f);
+        _tip.Draw(tipBatch, small, small.Ascent, C(SubBg), Tx, vw - 8f, vh - 8f, skin);
     }
 
     public bool MouseButton(MapModel model, bool down, int btn, int mx, int my, int mods, int clicks)
     {
+        bool unavailable = model.IsMapUnavailable;
         if (!down)
         {
             if (_dragging)
@@ -378,7 +409,16 @@ internal sealed class MinimapWindow
                 }
                 // Short click on minimap interior (no drag); ignore clicks on bezel/info pill
                 if (InMapViewport(mx, my))
-                    HandleMinimapClick(model, mx, my, mods, clicks);
+                {
+                    if (unavailable)
+                    {
+                        if (clicks >= 2) OnOpenFullMap?.Invoke(); // triggers vanilla GUIEVENT 14 when disabled
+                    }
+                    else
+                    {
+                        HandleMinimapClick(model, mx, my, mods, clicks);
+                    }
+                }
                 return true;
             }
             return Contains(mx, my, mods);
@@ -387,10 +427,10 @@ internal sealed class MinimapWindow
         if (!Contains(mx, my, mods)) return false;
         _tip.Cut();
 
-        // Micro-button click
+        // Micro-button click (when unavailable, only index 0 = Expand/M is active)
         if (btn == BtnLeft && _hoverReveal > 0.1f)
         {
-            int mb = HitMicroButton(mx, my);
+            int mb = HitMicroButton(mx, my, unavailable ? 1 : _microBtns.Length);
             if (mb >= 0)
             {
                 HandleMicroButton(mb);
@@ -399,10 +439,10 @@ internal sealed class MinimapWindow
         }
 
         bool inViewport = InMapViewport(mx, my);
-        float wx = model.Snap.Valid ? model.Snap.PlayerX : 0f;
-        float wy = model.Snap.Valid ? model.Snap.PlayerY : 0f;
+        float wx = (!unavailable && model.Snap.Valid) ? model.Snap.PlayerX : 0f;
+        float wy = (!unavailable && model.Snap.Valid) ? model.Snap.PlayerY : 0f;
         MapHit hit = default;
-        if (inViewport)
+        if (inViewport && !unavailable)
         {
             var xf = CurrentTransform(model);
             xf.ScreenToWorld(mx, my, out wx, out wy);
@@ -418,21 +458,24 @@ internal sealed class MinimapWindow
         if (btn == BtnLeft)
         {
             // Immediate pin/marker clicks (don't start window drag over interactive pins!)
-            if (hit.Kind == MapHitKind.AreaPin)
+            if (!unavailable)
             {
-                OnClickAreaPin?.Invoke(hit.Id);
-                return true;
-            }
-            if (hit.Kind == MapHitKind.PlayerPin && hit.Index < model.Snap.Pins.Count)
-            {
-                MapPinEntry pin = model.Snap.Pins[hit.Index];
-                OnClickPlayerPin?.Invoke(pin.PinId, pin.Wx, pin.Wy, pin.Wz, pin.DisplayNote);
-                return true;
-            }
-            if (hit.Kind == MapHitKind.ServerMarker && hit.Clickable)
-            {
-                OnClickServerMarker?.Invoke(hit.MarkerId);
-                return true;
+                if (hit.Kind == MapHitKind.AreaPin)
+                {
+                    OnClickAreaPin?.Invoke(hit.Id);
+                    return true;
+                }
+                if (hit.Kind == MapHitKind.PlayerPin && hit.Index < model.Snap.Pins.Count)
+                {
+                    MapPinEntry pin = model.Snap.Pins[hit.Index];
+                    OnClickPlayerPin?.Invoke(pin.PinId, pin.Wx, pin.Wy, pin.Wz, pin.DisplayNote);
+                    return true;
+                }
+                if (hit.Kind == MapHitKind.ServerMarker && hit.Clickable)
+                {
+                    OnClickServerMarker?.Invoke(hit.MarkerId);
+                    return true;
+                }
             }
 
             // Start drag candidate (if unlocked) or click candidate (if locked)
@@ -491,7 +534,7 @@ internal sealed class MinimapWindow
                 if (d2 > 25f) _dragMoved = true;
                 if (_dragMoved)
                 {
-                    float totalH = Size + _pillH + 6f * Metrics.Scale;
+                    float totalH = Size + _pillH + 3f * Metrics.Scale;
                     X = Math.Clamp(mx - _dragOffX, 0f, MathF.Max(0f, vw - Size));
                     Y = Math.Clamp(my - _dragOffY, 0f, MathF.Max(0f, vh - totalH));
                 }
@@ -509,7 +552,8 @@ internal sealed class MinimapWindow
             return false;
         }
 
-        int mb = _hoverReveal > 0.1f ? HitMicroButton(mx, my) : -1;
+        bool unavailable = model.IsMapUnavailable;
+        int mb = _hoverReveal > 0.1f ? HitMicroButton(mx, my, unavailable ? 1 : _microBtns.Length) : -1;
         _hoverMicro = mb;
         if (mb >= 0)
         {
@@ -519,7 +563,7 @@ internal sealed class MinimapWindow
             return true;
         }
 
-        if (model.Snap.Valid && InMapViewport(mx, my))
+        if (!unavailable && InMapViewport(mx, my))
         {
             var xf = CurrentTransform(model);
             MapHit hit = MapRenderer.HitTest(model, in xf, mx, my, _mapX, _mapY, _mapW, _mapH, IsCircle, _cx, _cy, _innerR);
@@ -528,7 +572,7 @@ internal sealed class MinimapWindow
             _hoveredHit = hit;
             if (hit.Kind != MapHitKind.None)
             {
-                if (changed || !_tip.Hovering || hit.Kind == MapHitKind.PartyMember || hit.Kind == MapHitKind.Waypoint)
+                if (changed || !_tip.Hovering || hit.Kind == MapHitKind.PartyMember)
                     _hoveredTip = MapWindow.FormatHitTooltip(in hit);
                 _tip.Hover(_tipKeyHit, _hoveredTip, mx + 12f, my - 4f, my + 12f);
             }
@@ -545,9 +589,9 @@ internal sealed class MinimapWindow
         return true;
     }
 
-    public bool MouseWheel(int dy)
+    public bool MouseWheel(MapModel model, int dy)
     {
-        if (dy == 0 || !_hoveredWidget) return false;
+        if (dy == 0 || !_hoveredWidget || model.IsMapUnavailable) return false;
         float step = dy > 0 ? 0.5f : -0.5f;
         MapKnobs.MinimapZoom.V = Math.Clamp(MapKnobs.MinimapZoom.V + step, 1.0f, 8.0f);
         return true;
@@ -572,9 +616,10 @@ internal sealed class MinimapWindow
             pxPerMeter, MapKnobs.Rotate.V);
     }
 
-    private int HitMicroButton(float px, float py)
+    private int HitMicroButton(float px, float py, int count)
     {
-        for (int i = 0; i < _microBtns.Length; i++)
+        int n = Math.Min(count, _microBtns.Length);
+        for (int i = 0; i < n; i++)
         {
             var mb = _microBtns[i];
             float dx = px - mb.Cx, dy = py - mb.Cy;

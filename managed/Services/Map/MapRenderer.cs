@@ -44,7 +44,7 @@ internal sealed class MapRenderer
         float dragPinWy)
     {
         MapSnapshot snap = model.Snap;
-        if (!snap.Valid || opacity <= 0.01f || vw <= 4f || vh <= 4f) return;
+        if (!snap.Valid || !snap.HasTileData || opacity <= 0.01f || vw <= 4f || vh <= 4f) return;
 
         float s = Metrics.Scale;
         int clipX = (int)MathF.Floor(vx);
@@ -57,23 +57,22 @@ internal sealed class MapRenderer
 
         try
         {
-            // ---- Pass 1: Fog-of-war backdrop ----
+            // ---- Pass 1: Fog-of-war backdrop (themed from active palette, preserving custom alpha) ----
             bg.Clear();
-            var fog = C(PanelBg, opacity);
-            // Slightly deeper cartographic slate backdrop inside the map viewport
-            float bgR = fog.r * 0.55f, bgG = fog.g * 0.58f, bgB = fog.b * 0.64f;
+            var fog = C(ListBg, opacity);
             if (isCircle)
-                bg.Disc(circleCx, circleCy, circleR + 2f, 48, bgR, bgG, bgB, opacity);
+                bg.Disc(circleCx, circleCy, circleR + 2f, 48, fog.r, fog.g, fog.b, fog.a);
             else
-                bg.Rect(vx, vy, vx + vw, vy + vh, bgR, bgG, bgB, opacity);
+                bg.Rect(vx, vy, vx + vw, vy + vh, fog.r, fog.g, fog.b, fog.a);
 
             // Subtle area boundary frame so players see the extent of the current area
             xf.WorldToScreen(0f, snap.AreaHeightM, out float a0x, out float a0y);
             xf.WorldToScreen(snap.AreaWidthM, snap.AreaHeightM, out float a1x, out float a1y);
             xf.WorldToScreen(snap.AreaWidthM, 0f, out float a2x, out float a2y);
             xf.WorldToScreen(0f, 0f, out float a3x, out float a3y);
-            bg.QuadSolid(a0x, a0y, a1x, a1y, a2x, a2y, a3x, a3y, bgR * 0.72f, bgG * 0.75f, bgB * 0.80f, opacity * 0.85f);
-            var bCol = C(Border, opacity * 0.45f);
+            var areaBg = C(Input, opacity * 0.85f);
+            bg.QuadSolid(a0x, a0y, a1x, a1y, a2x, a2y, a3x, a3y, areaBg.r, areaBg.g, areaBg.b, areaBg.a);
+            var bCol = C(Border, opacity * 0.50f);
             bg.Line(a0x, a0y, a1x, a1y, 1f, bCol.r, bCol.g, bCol.b, bCol.a);
             bg.Line(a1x, a1y, a2x, a2y, 1f, bCol.r, bCol.g, bCol.b, bCol.a);
             bg.Line(a2x, a2y, a3x, a3y, 1f, bCol.r, bCol.g, bCol.b, bCol.a);
@@ -89,7 +88,10 @@ internal sealed class MapRenderer
             fg.Clear();
             _markerIcons.Clear();
 
-            // 3a. Tile discovery warm golden shimmer glow
+            var waveCol = C(Accent2, 1f);
+            var waveHi = C(Hi, 1f);
+
+            // 3a. Tile discovery shimmer glow (follows active theme Accent2)
             int tw = snap.TileW, th = snap.TileH;
             int total = tw * th;
             for (int idx = 0; idx < total; idx++)
@@ -98,13 +100,13 @@ internal sealed class MapRenderer
                 if (vis.Visible == 0 || vis.Glow <= 0.005f) continue;
                 int tx = idx % tw, ty = idx / tw;
                 TileCorners(in xf, tx, ty, vis.Scale, out float x0, out float y0, out float x1, out float y1, out float x2, out float y2, out float x3, out float y3);
-                float ga = vis.Glow * opacity * 0.42f;
-                fg.QuadSolid(x0, y0, x1, y1, x2, y2, x3, y3, 1.0f, 0.86f, 0.48f, ga);
+                float ga = vis.Glow * opacity * 0.40f;
+                fg.QuadSolid(x0, y0, x1, y1, x2, y2, x3, y3, waveCol.r, waveCol.g, waveCol.b, ga);
                 float ea = vis.Glow * opacity * 0.78f;
-                fg.Line(x0, y0, x1, y1, 1.5f, 1.0f, 0.90f, 0.56f, ea);
-                fg.Line(x1, y1, x2, y2, 1.5f, 1.0f, 0.90f, 0.56f, ea);
-                fg.Line(x2, y2, x3, y3, 1.5f, 1.0f, 0.90f, 0.56f, ea);
-                fg.Line(x3, y3, x0, y0, 1.5f, 1.0f, 0.90f, 0.56f, ea);
+                fg.Line(x0, y0, x1, y1, 1.5f, waveHi.r, waveHi.g, waveHi.b, ea);
+                fg.Line(x1, y1, x2, y2, 1.5f, waveHi.r, waveHi.g, waveHi.b, ea);
+                fg.Line(x2, y2, x3, y3, 1.5f, waveHi.r, waveHi.g, waveHi.b, ea);
+                fg.Line(x3, y3, x0, y0, 1.5f, waveHi.r, waveHi.g, waveHi.b, ea);
             }
 
             // 3b. Expanding wavefront shockwave rings
@@ -117,26 +119,26 @@ internal sealed class MapRenderer
                 float innerR = MathF.Max(0f, outerR - ring.WidthM * xf.PxPerMeter);
                 if (outerR > 2f)
                 {
-                    fg.Ring(rx, ry, innerR, outerR, 48, 1.0f, 0.87f, 0.52f, ring.Alpha * opacity * 0.45f);
-                    fg.Ring(rx, ry, MathF.Max(0f, outerR - 2.2f * s), outerR, 48, 1.0f, 0.93f, 0.68f, ring.Alpha * opacity * 0.85f);
+                    fg.Ring(rx, ry, innerR, outerR, 48, waveCol.r, waveCol.g, waveCol.b, ring.Alpha * opacity * 0.45f);
+                    fg.Ring(rx, ry, MathF.Max(0f, outerR - 2.2f * s), outerR, 48, waveHi.r, waveHi.g, waveHi.b, ring.Alpha * opacity * 0.80f);
                 }
             }
 
             // 4. Optional 10m tile grid (full map)
             if (showGrid && xf.PxPerMeter >= 1.2f)
             {
-                float ga = opacity * 0.16f;
+                var gridCol = C(Border, opacity * 0.30f);
                 for (int x = 1; x < tw; x++)
                 {
                     xf.WorldToScreen(x * 10f, 0f, out float gx0, out float gy0);
                     xf.WorldToScreen(x * 10f, snap.AreaHeightM, out float gx1, out float gy1);
-                    fg.Line(gx0, gy0, gx1, gy1, 1f, 0.85f, 0.88f, 0.95f, ga);
+                    fg.Line(gx0, gy0, gx1, gy1, 1f, gridCol.r, gridCol.g, gridCol.b, gridCol.a);
                 }
                 for (int y = 1; y < th; y++)
                 {
                     xf.WorldToScreen(0f, y * 10f, out float gx0, out float gy0);
                     xf.WorldToScreen(snap.AreaWidthM, y * 10f, out float gx1, out float gy1);
-                    fg.Line(gx0, gy0, gx1, gy1, 1f, 0.85f, 0.88f, 0.95f, ga);
+                    fg.Line(gx0, gy0, gx1, gy1, 1f, gridCol.r, gridCol.g, gridCol.b, gridCol.a);
                 }
             }
 
@@ -156,6 +158,7 @@ internal sealed class MapRenderer
             // 6. Breadcrumb trail
             if (MapKnobs.Trail.V && model.TrailCount >= 2)
             {
+                var trailCol = C(Accent2, 1f);
                 float prevX = 0f, prevY = 0f;
                 for (int i = 0; i < model.TrailCount; i++)
                 {
@@ -165,26 +168,14 @@ internal sealed class MapRenderer
                     {
                         float ageT = (float)i / (model.TrailCount - 1);
                         float ta = (0.14f + 0.56f * ageT) * opacity;
-                        fg.Line(prevX, prevY, px, py, (1.5f + 0.8f * ageT) * s, 0.72f, 0.90f, 1.0f, ta);
+                        fg.Line(prevX, prevY, px, py, (1.5f + 0.8f * ageT) * s, trailCol.r, trailCol.g, trailCol.b, ta);
                     }
                     prevX = px;
                     prevY = py;
                 }
             }
 
-            // 7. Local waypoint guide line & beacon
-            if (model.HasWaypoint && model.WaypointAreaId == snap.AreaId)
-            {
-                xf.WorldToScreen(snap.PlayerX, snap.PlayerY, out float ppx, out float ppy);
-                xf.WorldToScreen(model.WaypointWx, model.WaypointWy, out float wpx, out float wpy);
-                fg.Line(ppx, ppy, wpx, wpy, 1.4f * s, 0.35f, 0.88f, 1.0f, opacity * 0.42f);
-                float pulse = 0.5f + 0.5f * MathF.Sin((float)nowSec * 4.5f);
-                fg.Ring(wpx, wpy, (5f + pulse * 4f) * s, (6.5f + pulse * 4f) * s, 20, 0.35f, 0.92f, 1.0f, (0.75f - pulse * 0.45f) * opacity);
-                fg.Diamond(wpx, wpy, 5.5f * s, 5.5f * s, 0.08f, 0.14f, 0.18f, opacity * 0.92f);
-                fg.Diamond(wpx, wpy, 4.0f * s, 4.0f * s, 0.35f, 0.92f, 1.0f, opacity);
-            }
-
-            // 8. Explored area transitions
+            // 7. Explored area transitions
             if (MapKnobs.Transitions.V)
             {
                 for (int i = 0; i < snap.Transitions.Count; i++)
@@ -202,10 +193,11 @@ internal sealed class MapRenderer
                 }
             }
 
-            // 9. Area & player map pins
+            // 8. Area & player map pins (area pins require explored tile, matching vanilla MakeMapPinVisibleIfItsTileIsExplored)
             for (int i = 0; i < snap.Pins.Count; i++)
             {
                 MapPinEntry pin = snap.Pins[i];
+                if (!pin.IsPlayer && !snap.IsTileExplored(pin.Wx, pin.Wy)) continue;
                 float pwx = (draggingPin && pin.IsPlayer && pin.PinId == draggingPinId) ? dragPinWx : pin.Wx;
                 float pwy = (draggingPin && pin.IsPlayer && pin.PinId == draggingPinId) ? dragPinWy : pin.Wy;
                 xf.WorldToScreen(pwx, pwy, out float px, out float py);
@@ -215,7 +207,7 @@ internal sealed class MapRenderer
                 float pr = (hot ? 6.8f : 5.2f) * s;
 
                 if (hot)
-                    fg.Ring(px, py, pr + 1.2f * s, pr + 2.8f * s, 18, 1.0f, 0.92f, 0.55f, opacity * 0.85f);
+                    fg.Ring(px, py, pr + 1.2f * s, pr + 2.8f * s, 18, waveCol.r, waveCol.g, waveCol.b, opacity * 0.90f);
 
                 if (pin.IsPlayer)
                 {
@@ -309,7 +301,7 @@ internal sealed class MapRenderer
                 DrawDirectionalArrow(fg, px, py, (isMinimap ? 7.8f : 7.2f) * s, ang, opacity);
             }
 
-            // 14. Minimap off-screen edge indicators (party, waypoint, edge=true server markers)
+            // 13. Minimap off-screen edge indicators (party and edge=true server markers)
             if (isMinimap && showEdgeIndicators)
             {
                 float ecx = isCircle ? circleCx : vx + vw * 0.5f;
@@ -330,14 +322,6 @@ internal sealed class MapRenderer
                         float b = pm.IsOwnAssociate ? 0.45f : 0.30f;
                         DrawRimPip(fg, ind.X, ind.Y, ind.Angle, 5.2f * s, r, g, b, opacity);
                     }
-                }
-
-                if (model.HasWaypoint && model.WaypointAreaId == snap.AreaId)
-                {
-                    xf.WorldToScreen(model.WaypointWx, model.WaypointWy, out float sx, out float sy);
-                    var ind = RustHost.MapEdgeIndicator(sx, sy, ecx, ecy, ehw, ehh, isCircle, inset);
-                    if (ind.Clamped != 0)
-                        DrawRimPip(fg, ind.X, ind.Y, ind.Angle, 5.8f * s, 0.35f, 0.92f, 1.0f, opacity);
                 }
 
                 for (int i = 0; i < model.AreaMarkers.Count; i++)
@@ -361,6 +345,63 @@ internal sealed class MapRenderer
                 var ic = _markerIcons[i];
                 TextRig.DrawIconTid(ic.Tid, ic.X, ic.Y, ic.Size, ic.Size, ic.Alpha, 1f, 0f, !isCircle, clipX, clipY, clipW, clipH);
             }
+        }
+        finally
+        {
+            if (isCircle)
+                TextRig.UnclipCircle();
+        }
+    }
+
+    /// <summary>Draw a themed "No Map Data" placeholder when the server declined map display
+    /// (via <c>DisableGuiPanel(2)</c>) or area tile data is unavailable.</summary>
+    public void DrawNoData(
+        VertexBatch bg,
+        GlyphAtlas small,
+        float vx, float vy, float vw, float vh,
+        bool isCircle,
+        float circleCx, float circleCy, float circleR,
+        float opacity,
+        string message = "No Map Data")
+    {
+        if (opacity <= 0.01f || vw <= 4f || vh <= 4f) return;
+
+        float s = Metrics.Scale;
+        int clipX = (int)MathF.Floor(vx);
+        int clipY = (int)MathF.Floor(vy);
+        int clipW = Math.Max(1, (int)MathF.Ceiling(vw));
+        int clipH = Math.Max(1, (int)MathF.Ceiling(vh));
+
+        if (isCircle)
+            TextRig.CircleClip(circleCx, circleCy, circleR);
+
+        try
+        {
+            bg.Clear();
+            var fog = C(ListBg, opacity);
+            if (isCircle)
+                bg.Disc(circleCx, circleCy, circleR + 2f, 48, fog.r, fog.g, fog.b, fog.a);
+            else
+                bg.Rect(vx, vy, vx + vw, vy + vh, fog.r, fog.g, fog.b, fog.a);
+
+            float cx = isCircle ? circleCx : vx + vw * 0.5f;
+            float cy = isCircle ? circleCy : vy + vh * 0.5f;
+
+            // Subtle crossed-compass emblem above the label
+            float emY = cy - 11f * s;
+            float emR = 11f * s;
+            var ringCol = C(Border, opacity * 0.55f);
+            bg.Ring(cx, emY, emR - 1.4f * s, emR, 28, ringCol.r, ringCol.g, ringCol.b, ringCol.a);
+            var slashCol = C(Tx3, opacity * 0.72f);
+            float d = emR * 0.68f;
+            bg.Line(cx - d, emY - d, cx + d, emY + d, 1.5f * s, slashCol.r, slashCol.g, slashCol.b, slashCol.a);
+
+            float tw = UiText.Measure(small, message);
+            float textBase = cy + 6f * s + small.Ascent;
+            UiText.Draw(bg, small, message, cx - tw * 0.5f, textBase, Tx2, vx + vw - 6f * s, opacity);
+
+            if (bg.VertexCount > 0)
+                TextRig.DrawBatch(bg.AsSpan(), bg.VertexCount, 1f, 0f, 0f, !isCircle, clipX, clipY, clipW, clipH);
         }
         finally
         {
@@ -488,7 +529,7 @@ internal sealed class MapRenderer
         }
     }
 
-    /// <summary>Hit-test markers, pins, party members, transitions, and waypoint at screen point (<paramref name="mx"/>, <paramref name="my"/>),
+    /// <summary>Hit-test markers, pins, party members, and transitions at screen point (<paramref name="mx"/>, <paramref name="my"/>),
     /// rejecting items clipped outside the visible viewport.</summary>
     public static MapHit HitTest(
         MapModel model, in MapViewTransform xf, float mx, float my,
@@ -512,7 +553,7 @@ internal sealed class MapRenderer
         float bestD2 = hitR * hitR;
         MapHit best = default;
 
-        // Priority: Player pins -> Server markers -> Area pins -> Party -> Transitions -> Waypoint
+        // Priority: Player pins -> Server markers -> Area pins -> Party -> Transitions
         for (int i = 0; i < snap.Pins.Count; i++)
         {
             MapPinEntry p = snap.Pins[i];
@@ -556,7 +597,7 @@ internal sealed class MapRenderer
         for (int i = 0; i < snap.Pins.Count; i++)
         {
             MapPinEntry p = snap.Pins[i];
-            if (p.IsPlayer) continue;
+            if (p.IsPlayer || !snap.IsTileExplored(p.Wx, p.Wy)) continue;
             xf.WorldToScreen(p.Wx, p.Wy, out float sx, out float sy);
             if (!InClip(sx, sy)) continue;
             float d2 = (mx - sx) * (mx - sx) + (my - sy) * (my - sy);
@@ -611,26 +652,6 @@ internal sealed class MapRenderer
                         Kind = MapHitKind.Transition, Index = i, Id = tr.ObjectId,
                         Wx = tr.Wx, Wy = tr.Wy, Wz = snap.PlayerZ,
                         Title = tr.Name, Detail = tr.IsDoor ? "Area Transition (Door)" : "Area Transition",
-                    };
-                }
-            }
-        }
-        if (best.Kind != MapHitKind.None) return best;
-
-        if (model.HasWaypoint && model.WaypointAreaId == snap.AreaId)
-        {
-            xf.WorldToScreen(model.WaypointWx, model.WaypointWy, out float sx, out float sy);
-            if (InClip(sx, sy))
-            {
-                float d2 = (mx - sx) * (mx - sx) + (my - sy) * (my - sy);
-                if (d2 <= bestD2)
-                {
-                    float dist = MathF.Sqrt((model.WaypointWx - snap.PlayerX) * (model.WaypointWx - snap.PlayerX)
-                                            + (model.WaypointWy - snap.PlayerY) * (model.WaypointWy - snap.PlayerY));
-                    best = new MapHit
-                    {
-                        Kind = MapHitKind.Waypoint, Wx = model.WaypointWx, Wy = model.WaypointWy, Wz = snap.PlayerZ,
-                        Title = model.WaypointLabel, Detail = $"{model.WaypointLabel} ({dist:F0}m)",
                     };
                 }
             }

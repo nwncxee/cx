@@ -96,7 +96,7 @@ internal sealed class MapWindow
     private string _metaSubtitle = "";
     private string _metaCache = "";
     private bool _coordCachedInCanvas;
-    private int _coordCachedCx10 = int.MinValue, _coordCachedCy10, _coordCachedTx, _coordCachedTy, _coordCachedWp = -2;
+    private int _coordCachedCx10 = int.MinValue, _coordCachedCy10, _coordCachedTx, _coordCachedTy;
     private string _coordCache = "";
     private string _hoveredTip = "";
 
@@ -219,18 +219,9 @@ internal sealed class MapWindow
         float s = Metrics.Scale;
         chrome.Clear();
 
-        // Outer window chrome
-        if (skin != null)
-            skin.Draw(NativeChrome.Frame, X, Y, X + W, Y + H, NativeChrome.White(1f));
-        else
-        {
-            Fill(chrome, X, Y, X + W, Y + H, PanelBg);
-            Outline(chrome, X, Y, X + W, Y + H, Border);
-        }
-
-        // Header bar
-        Fill(chrome, X + 1f, Y + 1f, X + W - 1f, Y + _hdrH, HeaderBg);
-        Fill(chrome, X + 1f, Y + _hdrH, X + W - 1f, Y + _hdrH + 1f, Border);
+        // Outer window chrome & header (native NUI art when ui.look=native, flat palette otherwise)
+        MapChrome.DrawFrame(chrome, skin, X, Y, X + W, Y + H);
+        MapChrome.DrawHeader(chrome, skin, X, Y, X + W, Y + _hdrH);
 
         string titleOverride = MapPolicy.TitleOverride;
         string areaTitle = !string.IsNullOrEmpty(titleOverride) ? titleOverride
@@ -254,18 +245,21 @@ internal sealed class MapWindow
         if (X + 18f * s + tw < leftLimit - 30f * s)
             UiText.Draw(chrome, small, _metaCache, X + 18f * s + tw, metaBase, Tx2, leftLimit);
 
-        // Toolbar buttons
+        // Toolbar buttons (index 0 = Close uses NativeChrome.Close; 1..6 use NativeChrome.Button*)
         for (int i = 0; i < _toolBtns.Length; i++)
         {
             var tb = _toolBtns[i];
+            bool hot = _hoverTool == i;
+            if (i == 0)
+            {
+                MapChrome.DrawClose(chrome, skin, small, tb.X0, tb.Y0, tb.X1, tb.Y1, hot);
+                continue;
+            }
             bool active = (i == 1 && MapKnobs.Sidebar.V)
                           || (i == 2 && MapKnobs.Minimap.V)
                           || (i == 3 && MapKnobs.Grid.V)
                           || (i == 5 && model.FollowPlayer);
-            bool hot = _hoverTool == i;
-            if (active) Fill(chrome, tb.X0, tb.Y0, tb.X1, tb.Y1, Accent, hot ? 0.92f : 0.65f);
-            else Fill(chrome, tb.X0, tb.Y0, tb.X1, tb.Y1, hot ? Selected : SubBg, 0.88f);
-            Outline(chrome, tb.X0, tb.Y0, tb.X1, tb.Y1, hot ? Hi : Border);
+            MapChrome.DrawButton(chrome, skin, tb.X0, tb.Y0, tb.X1, tb.Y1, active, hot);
             float lw = UiText.Measure(small, tb.Label);
             UiText.Draw(chrome, small, tb.Label, tb.X0 + (tb.X1 - tb.X0 - lw) * 0.5f,
                         tb.Y0 + (tb.Y1 - tb.Y0 - small.LineHeight) * 0.5f + small.Ascent,
@@ -278,30 +272,38 @@ internal sealed class MapWindow
             TextRig.DrawBatch(chrome.AsSpan(), chrome.VertexCount);
 
         // Map canvas
-        MapViewTransform xf = model.BuildFullTransform(_canvasX, _canvasY, _canvasW, _canvasH);
-        renderer.DrawMap(
-            model, in xf, mapBg, mapFg, small,
-            _canvasX, _canvasY, _canvasW, _canvasH,
-            isCircle: false, 0f, 0f, 0f,
-            opacity: 1f, nowSec,
-            isMinimap: false,
-            showGrid: MapKnobs.Grid.V,
-            showEdgeIndicators: false,
-            hovered: in _hovered,
-            draggingPin: _pinDragging && _pinDragMoved,
-            draggingPinId: _pinDragId,
-            dragPinWx: _pinDragWx,
-            dragPinWy: _pinDragWy);
+        if (snap.Valid && snap.HasTileData)
+        {
+            MapViewTransform xf = model.BuildFullTransform(_canvasX, _canvasY, _canvasW, _canvasH);
+            renderer.DrawMap(
+                model, in xf, mapBg, mapFg, small,
+                _canvasX, _canvasY, _canvasW, _canvasH,
+                isCircle: false, 0f, 0f, 0f,
+                opacity: 1f, nowSec,
+                isMinimap: false,
+                showGrid: MapKnobs.Grid.V,
+                showEdgeIndicators: false,
+                hovered: in _hovered,
+                draggingPin: _pinDragging && _pinDragMoved,
+                draggingPinId: _pinDragId,
+                dragPinWx: _pinDragWx,
+                dragPinWy: _pinDragWy);
+        }
+        else
+        {
+            renderer.DrawNoData(mapBg, small, _canvasX, _canvasY, _canvasW, _canvasH,
+                                isCircle: false, 0f, 0f, 0f, opacity: 1f);
+        }
 
-        // Foreground chrome: sidebar, footer, resize grip
+        // Phase 2 foreground chrome: sidebar, footer, resize grip (re-begin skin so sidebar/footer native art flushes!)
+        skin?.Begin();
         chrome.Clear();
         if (_sideW > 0f)
             DrawSidebar(model, chrome, small, skin);
 
-        // Footer bar
+        // Footer bar (themed NativeChrome.Header or flat CatBg + Border)
         float fy = Y + H - _ftrH;
-        Fill(chrome, X + 1f, fy, X + W - 1f, fy + 1f, Border);
-        Fill(chrome, X + 1f, fy + 1f, X + W - 1f, Y + H - 1f, StripBg);
+        MapChrome.DrawFooter(chrome, skin, X, fy, X + W, Y + H);
 
         float fBase = fy + (_ftrH - small.LineHeight) * 0.5f + small.Ascent;
         if (MapKnobs.Coords.V && snap.Valid)
@@ -312,24 +314,14 @@ internal sealed class MapWindow
             int cy10 = (int)MathF.Round(cy * 10f);
             int tx = (int)MathF.Floor(cx * 0.1f);
             int ty = (int)MathF.Floor(cy * 0.1f);
-            int wpDist = -1;
-            if (model.HasWaypoint && model.WaypointAreaId == snap.AreaId)
-            {
-                float d = MathF.Sqrt((model.WaypointWx - snap.PlayerX) * (model.WaypointWx - snap.PlayerX)
-                                     + (model.WaypointWy - snap.PlayerY) * (model.WaypointWy - snap.PlayerY));
-                wpDist = (int)MathF.Round(d);
-            }
             if (_cursorInCanvas != _coordCachedInCanvas || cx10 != _coordCachedCx10 || cy10 != _coordCachedCy10
-                || tx != _coordCachedTx || ty != _coordCachedTy || wpDist != _coordCachedWp)
+                || tx != _coordCachedTx || ty != _coordCachedTy)
             {
                 _coordCachedInCanvas = _cursorInCanvas;
                 _coordCachedCx10 = cx10; _coordCachedCy10 = cy10;
                 _coordCachedTx = tx; _coordCachedTy = ty;
-                _coordCachedWp = wpDist;
                 string tag = _cursorInCanvas ? "Cursor" : "You";
-                _coordCache = wpDist >= 0
-                    ? $"{tag}: ({cx:F1}, {cy:F1})  Tile ({tx}, {ty})  ·  WP {wpDist}m"
-                    : $"{tag}: ({cx:F1}, {cy:F1})  Tile ({tx}, {ty})";
+                _coordCache = $"{tag}: ({cx:F1}, {cy:F1})  Tile ({tx}, {ty})";
             }
             UiText.Draw(chrome, small, _coordCache, X + 10f * s, fBase, Tx2, X + W - 180f * s);
         }
@@ -349,6 +341,7 @@ internal sealed class MapWindow
             chrome.Line(X + W - o, Y + H - 2f, X + W - 2f, Y + H - o, 1.3f, gcol.r, gcol.g, gcol.b, gcol.a);
         }
 
+        skin?.Flush();
         if (chrome.VertexCount > 0)
             TextRig.DrawBatch(chrome.AsSpan(), chrome.VertexCount);
     }
@@ -356,12 +349,10 @@ internal sealed class MapWindow
     private void DrawSidebar(MapModel model, VertexBatch b, GlyphAtlas small, Skin? skin)
     {
         float s = Metrics.Scale;
-        Fill(b, _sideX, _sideY, _sideX + _sideW, _sideY + _sideH, SubBg, 0.92f);
-        Fill(b, _sideX, _sideY, _sideX + 1f, _sideY + _sideH, Border);
+        MapChrome.DrawPanel(b, skin, _sideX, _sideY, _sideX + _sideW, _sideY + _sideH);
 
         // Search box
-        Fill(b, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH, Input);
-        Outline(b, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH, SearchFocused ? Accent : Border);
+        MapChrome.DrawEdit(b, skin, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH, SearchFocused);
         float sBase = _searchY + (_searchH - small.LineHeight) * 0.5f + small.Ascent;
         _search.Draw(b, small, _searchX + 5f * s, _searchX + _searchW - 5f * s, _searchY, _searchY + _searchH, sBase, 1f, SearchFocused, "Search pins & markers...");
 
@@ -401,9 +392,8 @@ internal sealed class MapWindow
         b.ClearClip();
         _sideScroll.Draw(b, C(Grip, 0.9f), skin, _sideScroll.Contains(_lastMx, _lastMy));
 
-        // Bottom "+ Add Pin at My Position" quick button (fast one-click entry for free-text pin prompts)
-        Fill(b, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1, _hoverAddAtMe ? Accent2 : Accent, _hoverAddAtMe ? 0.92f : 0.72f);
-        Outline(b, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1, _hoverAddAtMe ? Hi : Border);
+        // Bottom "+ Pin at My Position" quick button (fast one-click entry for free-text pin prompts)
+        MapChrome.DrawButton(b, skin, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1, active: true, hot: _hoverAddAtMe);
         const string addLbl = "+ Pin at My Position";
         float aw = UiText.Measure(small, addLbl);
         UiText.Draw(b, small, addLbl, _addAtMeX0 + (_addAtMeX1 - _addAtMeX0 - aw) * 0.5f,
@@ -425,6 +415,7 @@ internal sealed class MapWindow
         for (int i = 0; i < snap.Pins.Count; i++)
         {
             MapPinEntry p = snap.Pins[i];
+            if (!p.IsPlayer && !snap.IsTileExplored(p.Wx, p.Wy)) continue;
             if (!Matches(p.DisplayNote, p.IsPlayer ? "pin" : "area")) continue;
             _sideEntries.Add(new MapSidebarEntry
             {
@@ -477,10 +468,10 @@ internal sealed class MapWindow
         }
     }
 
-    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh)
+    public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh, Skin? skin = null)
     {
         if (!Open) return;
-        _tip.Draw(tipBatch, small, small.Ascent, C(PanelBg, 0.96f), Tx, vw - 8f, vh - 8f);
+        _tip.Draw(tipBatch, small, small.Ascent, C(SubBg), Tx, vw - 8f, vh - 8f, skin);
     }
 
     public bool MouseButton(MapModel model, bool down, int btn, int mx, int my, int mods, int clicks, GlyphAtlas? small)
@@ -828,7 +819,7 @@ internal sealed class MapWindow
             _hovered = hit;
             if (hit.Kind != MapHitKind.None)
             {
-                if (changed || !_tip.Hovering || hit.Kind == MapHitKind.PartyMember || hit.Kind == MapHitKind.Waypoint)
+                if (changed || !_tip.Hovering || hit.Kind == MapHitKind.PartyMember)
                     _hoveredTip = FormatHitTooltip(in hit);
                 _tip.Hover(_tipKeyMap, _hoveredTip, mx + 12f, my - 4f, my + 12f);
             }
@@ -947,7 +938,6 @@ internal sealed class MapWindow
                 : $"{hit.Title}\n{TruncateTip(hit.Detail)}",
             MapHitKind.PartyMember => hit.Detail,
             MapHitKind.Transition => $"{hit.Title}\n{hit.Detail}",
-            MapHitKind.Waypoint => hit.Detail,
             _ => hit.Title ?? "",
         };
     }
