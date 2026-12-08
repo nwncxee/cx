@@ -60,7 +60,7 @@ public static class Settings
     }
 
     /// <summary>Keys an older CX wrote for a setting that is gone: dropped on read, so the next write leaves them out.</summary>
-    internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius", "vfog.mist", "chat.complete"];
+    internal static readonly string[] RetiredKeys = ["chase.actionkey", "topdown.actionkey", "driving.actionkey", "general.logs", "walls.margin", "walls.armin", "walls.armout", "walls.armradius", "walls.fade", "walls.floor", "walls.radius", "vfog.mist", "chat.complete", "water.rect"];
 
     /// <summary>Retired keys whose value carries on in a live key: an older cx.cfg's ground mist switch is the Air
     /// switch now, and <c>chat.complete</c> (0/1) maps into <c>chat.tab</c> (off/complete names). A file that also

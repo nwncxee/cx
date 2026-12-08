@@ -33,6 +33,9 @@ internal sealed unsafe partial class VkBackend
         int dw = sc == dc ? c.W : dc ? c.W * 4 : c.W / 4, dh = sc == dc ? c.H : dc ? c.H * 4 : c.H / 4;
         if (!Inside(src, c.From, c.W, c.H, c.D, out string why)) return Fault($"CopyImage: the source block is {why} of {src.Desc.Label}");
         if (!Inside(dst, c.To, dw, dh, c.D, out why)) return Fault($"CopyImage: the destination block is {why} of {dst.Desc.Label}");
+        if (NeedsFullAliasInit(dst) && !CoversWholeMip(dst, c.To, dw, dh, c.D))
+            return Fault($"CopyImage into aliased {dst.Desc.Label} ({dst.Group!.Name}): partial region ({c.To.X}, {c.To.Y}) {dw}x{dh} "
+                       + "leaves uninitialized aliased memory/metadata after UNDEFINED transition");
         Transition(src, VkImageLayout.TransferSrcOptimal);
         Transition(dst, VkImageLayout.TransferDstOptimal);
         Flush();
@@ -124,6 +127,9 @@ internal sealed unsafe partial class VkBackend
             return Fault($"BlitImage: the source rectangle is {why} of {src.Desc.Label}");
         if (!Inside(dst, new ImageRegion(0, c.To.X, c.To.Y, 0), c.To.W, c.To.H, 1, out why))
             return Fault($"BlitImage: the destination rectangle is {why} of {dst.Desc.Label}");
+        if (NeedsFullAliasInit(dst) && !CoversWholeMip(dst, new ImageRegion(0, c.To.X, c.To.Y, 0), c.To.W, c.To.H, 1))
+            return Fault($"BlitImage into aliased {dst.Desc.Label} ({dst.Group!.Name}): partial region ({c.To.X}, {c.To.Y}) {c.To.W}x{c.To.H} "
+                       + "leaves uninitialized aliased memory/metadata after UNDEFINED transition");
         Transition(src, VkImageLayout.TransferSrcOptimal);
         Transition(dst, VkImageLayout.TransferDstOptimal);
         Flush();
@@ -154,6 +160,20 @@ internal sealed unsafe partial class VkBackend
     /// <summary>One region's texel origin; a 3D image's <see cref="ImageRegion.Z"/> is its slice.</summary>
     private static VkOffset3D At(VkImg img, in ImageRegion r)
         => new() { x = r.X, y = r.Y, z = img.Desc.Kind == ImageKind.Tex3D ? r.Z : 0 };
+
+    /// <summary>True when <paramref name="dst"/> is an aliased image whose next transfer write transitions from
+    /// <c>VK_IMAGE_LAYOUT_UNDEFINED</c> (either claiming the lane for this frame or never initialized yet).</summary>
+    private static bool NeedsFullAliasInit(VkImg dst)
+        => dst.Group is AliasGroup g && (g.Owner != dst.AliasMemberId || dst.Layout == VkImageLayout.Undefined);
+
+    /// <summary>True when the destination region covers every texel of <paramref name="at"/>'s mip (and every slice for 3D).</summary>
+    private static bool CoversWholeMip(VkImg img, in ImageRegion at, int w, int h, int d)
+    {
+        int lw = Math.Max(img.Desc.W >> at.Mip, 1), lh = Math.Max(img.Desc.H >> at.Mip, 1);
+        int ld = img.Desc.Kind == ImageKind.Tex3D ? Math.Max(img.Desc.D >> at.Mip, 1) : 1;
+        return at.X == 0 && at.Y == 0 && w == lw && h == lh
+            && (img.Desc.Kind != ImageKind.Tex3D || (at.Z == 0 && d == ld));
+    }
 
     /// <summary>Does the block fit inside <paramref name="img"/>? Validation would say so too, but a named refusal
     /// points at the pass rather than at the driver.</summary>

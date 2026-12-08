@@ -22,6 +22,7 @@ internal static partial class GpuGolden
         AliasOneSubmit(vk, check, log);
         AliasTwoLive(vk, check, log);
         AliasStaleStorageRead(vk, check, log);
+        AliasPartialCopyRefused(vk, check, log);
         AliasUsedThroughGrow(vk, check, log, settle, handedOver: false);
         AliasUsedThroughGrow(vk, check, log, settle, handedOver: true);
         AliasFollowsLargest(vk, check, log, settle, 4, 64, dropLarger: false);
@@ -125,6 +126,75 @@ internal static partial class GpuGolden
                          $"a storage read of the member whose memory went logged {vk.Faults - faults} refusals, not 1");
         }
         finally { vk.Destroy(a); vk.Destroy(b); vk.Destroy(rb); }
+    }
+
+    /// <summary>Holds that a partial CopyImage or BlitImage claiming an aliased image (after another member or
+    /// <see cref="VkBackend.EndAliasFrame"/>) is refused loudly, while a full-mip copy succeeds and initializes
+    /// the image so subsequent same-frame sub-rect patches are accepted. Oracle: hand-written clear colours.</summary>
+    private static void AliasPartialCopyRefused(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int Side = 4, Bytes = Side * Side * 4;
+        ImageId src = Target(vk, Side, "golden partial src", null);
+        ImageId patchSrc = Target(vk, Side, "golden partial patch", null);
+        ImageId a = Target(vk, Side, "golden partial a", "golden partial copy");
+        ImageId b = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, Side, Side, 1, 1, 1, 1,
+                                                 ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc,
+                                                 "golden partial b", "golden partial copy"));
+        BufferId rb = vk.CreateBuffer(new BufferDesc(Bytes, BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden partial back"));
+        try
+        {
+            check.Expect(!src.IsNull && !patchSrc.IsNull && !a.IsNull && !b.IsNull && !rb.IsNull,
+                         "a partial-copy alias fixture target was refused (logged above)");
+            if (src.IsNull || patchSrc.IsNull || a.IsNull || b.IsNull || rb.IsNull) return;
+            vk.EndAliasFrame();
+            var setup = new CommandList("golden partial setup", 1 << 10, log);
+            ClearInto(setup, src, new Vector4(0, 1, 0, 1));
+            ClearInto(setup, patchSrc, new Vector4(0, 0, 1, 1));
+            ClearInto(setup, a, new Vector4(1, 0, 0, 1));
+            setup.CopyImageToBuffer(new CopyToBufferCmd(a, new ImageRegion(0, 0, 0, 0), Side, Side, rb, 0));
+            check.Expect(vk.Submit(setup), "the partial-copy fixture setup was refused (logged above)");
+
+            int faults = vk.Faults;
+            var partCopy = new CommandList("golden partial copy", 1 << 10, log);
+            partCopy.CopyImage(new CopyImageCmd(src, new ImageRegion(0, 0, 0, 0), b, new ImageRegion(0, 0, 0, 0), 2, 2, 1));
+            check.Expect(!vk.Submit(partCopy) && vk.Faults == faults + 1,
+                         $"a partial CopyImage claiming an aliased image logged {vk.Faults - faults} refusals, not 1");
+
+            faults = vk.Faults;
+            var partBlit = new CommandList("golden partial blit", 1 << 10, log);
+            partBlit.BlitImage(new BlitImageCmd(src, new Rect(0, 0, 2, 2), b, new Rect(0, 0, 2, 2), Filter.Nearest));
+            check.Expect(!vk.Submit(partBlit) && vk.Faults == faults + 1,
+                         $"a partial BlitImage claiming an aliased image logged {vk.Faults - faults} refusals, not 1");
+
+            faults = vk.Faults;
+            var full = new CommandList("golden full copy", 1 << 10, log);
+            full.CopyImage(new CopyImageCmd(src, new ImageRegion(0, 0, 0, 0), b, new ImageRegion(0, 0, 0, 0), Side, Side, 1));
+            full.CopyImageToBuffer(new CopyToBufferCmd(b, new ImageRegion(0, 0, 0, 0), Side, Side, rb, 0));
+            var got = new byte[Bytes];
+            check.Expect(vk.Submit(full) && vk.Faults == faults,
+                         $"a full-mip CopyImage claiming an aliased image logged {vk.Faults - faults} refusals, not none");
+            check.Expect(vk.ReadBack(rb, got) && Solid(got, 0, 255, 0, 255),
+                         "a full-mip CopyImage into an aliased image did not read back solid green");
+
+            faults = vk.Faults;
+            var patch = new CommandList("golden same-frame patch", 1 << 10, log);
+            patch.CopyImage(new CopyImageCmd(patchSrc, new ImageRegion(0, 0, 0, 0), b, new ImageRegion(0, 0, 0, 0), 2, 2, 1));
+            patch.CopyImageToBuffer(new CopyToBufferCmd(b, new ImageRegion(0, 0, 0, 0), Side, Side, rb, 0));
+            check.Expect(vk.Submit(patch) && vk.Faults == faults,
+                         $"a same-frame partial CopyImage after full init logged {vk.Faults - faults} refusals, not none");
+            check.Expect(vk.ReadBack(rb, got)
+                         && got[0] == 0 && got[1] == 0 && got[2] == 255 && got[3] == 255
+                         && got[60] == 0 && got[61] == 255 && got[62] == 0 && got[63] == 255,
+                         "a same-frame sub-rect patch over an initialized aliased image did not preserve untouched green pixels");
+
+            vk.EndAliasFrame();
+            faults = vk.Faults;
+            var nextFrame = new CommandList("golden next-frame partial", 1 << 10, log);
+            nextFrame.CopyImage(new CopyImageCmd(src, new ImageRegion(0, 0, 0, 0), b, new ImageRegion(0, 0, 0, 0), 2, 2, 1));
+            check.Expect(!vk.Submit(nextFrame) && vk.Faults == faults + 1,
+                         $"a partial CopyImage after EndAliasFrame logged {vk.Faults - faults} refusals, not 1");
+        }
+        finally { vk.Destroy(src); vk.Destroy(patchSrc); vk.Destroy(a); vk.Destroy(b); vk.Destroy(rb); }
     }
 
     /// <summary>Holds that a member a submit of this frame used keeps its bytes when a larger member grows its group

@@ -123,21 +123,12 @@ public sealed unsafe partial class AlloyRenderer
         if (!anyHosted && !s.NoiseReady) return false;
         if (!VkWaterTargetsEnsure(vk, s, w, h, log)) return false;
         VkColourState c = _vkc;
-        int x0 = 0, y0 = 0, cw = w, ch = h;
-        if (s.Proj.M11 > 0f && s.Proj.M22 > 0f)
-        {
-            int* vpRect = stackalloc int[4] { 0, 0, w, h };
-            Matrix4x4 vp = s.View * s.Proj;
-            if (WaterRect(&vp, vpRect, s.Proj.M11, s.Proj.M22, out int rx0, out int ry0, out int rx1, out int ry1))
-            {
-                rx0 = Math.Clamp(rx0, 0, w); rx1 = Math.Clamp(rx1, 0, w);
-                ry0 = Math.Clamp(ry0, 0, h); ry1 = Math.Clamp(ry1, 0, h);
-                if (rx1 > rx0 && ry1 > ry0) { x0 = rx0; y0 = ry0; cw = rx1 - rx0; ch = ry1 - ry0; }
-            }
-        }
-        var region = new ImageRegion(0, x0, y0, 0);
-        cl.CopyImage(new CopyImageCmd(c.Hdr, region, s.Col, region, cw, ch, 1));
-        cl.CopyImage(new CopyImageCmd(c.Depth, region, s.Dep, region, cw, ch, 1));
+        // s.Col (AliasLanes.Wide) and s.Dep (AliasLanes.Record) discard prior contents on Claim() via
+        // VK_IMAGE_LAYOUT_UNDEFINED, and CxReflectionCoords marches up to 30u across the whole screen.
+        // Always copy the full viewport so every pixel and AMD DCC/HTILE metadata block is initialized.
+        var region = new ImageRegion(0, 0, 0, 0);
+        cl.CopyImage(new CopyImageCmd(c.Hdr, region, s.Col, region, w, h, 1));
+        cl.CopyImage(new CopyImageCmd(c.Depth, region, s.Dep, region, w, h, 1));
         s.EnvLive = !VkTextures.Image(AlloyEnvMap.Tid()).IsNull;
         s.Ready = true;
         if (!s.Logged)

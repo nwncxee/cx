@@ -952,6 +952,11 @@ pub unsafe extern "C" fn cxrs_vk_alias_type_bits(g: *const AliasGroupFfi) -> u32
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_vk_alias_owner(g: *const AliasGroupFfi) -> u32 {
+    if g.is_null() { 0 } else { unsafe { (*g).state.owner } }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_vk_alias_behind_count(g: *const AliasGroupFfi) -> u32 {
     if g.is_null() { 0 } else { unsafe { (*g).state.behind.len() as u32 } }
 }
@@ -1217,13 +1222,18 @@ mod tests {
             cxrs_vk_alias_rehome_install(g, 900, 1024, 64, 7);
             cxrs_vk_alias_bind_member(g, m1);
             cxrs_vk_alias_bind_member(g, m2);
+            assert_eq!(cxrs_vk_alias_owner(g), 0);
             let mut cr = ClaimResult { claimed: 0, fault: 0, prev_owner: 0 };
             cxrs_vk_alias_claim(g, m1, LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1, &mut cr);
             assert_eq!(cr.claimed, 1);
+            assert_eq!(cxrs_vk_alias_owner(g), m1);
             cxrs_vk_alias_claim(g, m2, LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 1, &mut cr);
             assert_eq!(cr.fault, CLAIM_FAULT_DISCARD_UNREAD);
+            assert_eq!(cxrs_vk_alias_owner(g), m2);
             cxrs_vk_alias_claim(g, m1, LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0, &mut cr);
             assert_eq!(cr.fault, CLAIM_FAULT_READ_AFTER_LOST);
+            cxrs_vk_alias_end_frame(g);
+            assert_eq!(cxrs_vk_alias_owner(g), 0);
             assert_eq!(cxrs_vk_alias_leave_member(g, m1), 0);
             assert_eq!(cxrs_vk_alias_leave_member(g, m2), 1);
             let mut freed = 0u64;

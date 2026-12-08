@@ -8,7 +8,7 @@ namespace CX.Alloy;
 internal static class Water
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Rect;
+    internal static readonly Knob<bool> Enabled;
 
     static Water()
     {
@@ -18,6 +18,5 @@ internal static class Water
             masterTier: Tier.ChatOnly, order: 346, title: "Water", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
         G.Status = FrameSnapshot.Describe;
-        Rect = G.Toggle("rect", "rect", true, Tier.ChatOnly).AllowServer();
     }
 }

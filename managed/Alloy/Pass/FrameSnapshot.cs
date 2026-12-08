@@ -96,13 +96,7 @@ internal static unsafe partial class FrameSnapshot
     /// <inheritdoc cref="OwnNoise"/>
     private static bool _ownNoiseAsked;
     internal static string Describe()
-        => $"water {(On ? "on" : "off")} (vanilla fswater)  noise {NoiseStanding} on unit {NoiseUnit} "
-         + $"rect {(Rect ? 1 : 0)}";
-
-    /// <summary>Copy only the rows and columns the water can cover (<c>/water rect 0</c> = whole frame).</summary>
-    internal static bool Rect => Water.Rect.V;
-    /// <summary>Margin around the water's screen rectangle, as a fraction of the viewport height.</summary>
-    internal const float RectMargin = 0.05f;
+        => $"water {(On ? "on" : "off")} (vanilla fswater)  noise {NoiseStanding} on unit {NoiseUnit}";
 
 
     /// <summary>The periodic line. <c>tod</c> is the engine clock the whole wave field's ANIMATION runs on
@@ -135,6 +129,19 @@ internal static unsafe partial class FrameSnapshot
         {
             Water.Enabled.V = on;
         }
+        string? oldRect = Settings.Retired("water.rect");
+        try
+        {
+            Settings.Forget("water.rect");
+            Settings.Read("water.rect=1\n");
+            check.Expect(KnobGroup.Find("water.rect") == null && Settings.Raw("water.rect") == null && Settings.Retired("water.rect") == "1",
+                         "retired water.rect is no longer a live knob and is dropped from cx.cfg on read");
+        }
+        finally
+        {
+            Settings.Forget("water.rect");
+            if (oldRect != null) Settings.Read($"water.rect={oldRect}\n");
+        }
     }
 
     /// <summary>Off-device (run-demo.sh): the stage's own contracts, the ones a GPU would only report as a
@@ -162,6 +169,8 @@ internal static unsafe partial class FrameSnapshot
         // asserted rather than left to the next reader of the shader text.
         check.Expect(fs.Contains("return texture(uFbColor, uv).rgb;") && !fs.Contains("CxLinear(texture(uFbColor"),
           "the copy is sampled as LINEAR, with no decode");
+        check.Expect(fs.Contains("fRefractionTransparency > 0.0") && fs.Contains("pow(fRefractionTransparency, max(fSurfaceNdotV, 0.0))"),
+          "refraction attenuation guards pow(0, <=0) UB on grazing opaque-alpha water");
         // Ordering: FbCopy immediately precedes WaterOwned, and both sit between the blended class and
         // additive. That IS the ticket's "one copy, vanilla's placement" -- it is not an implementation
         // detail of the pass list, it is the design.
