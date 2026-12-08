@@ -98,18 +98,17 @@ internal static unsafe class Issue
         => lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat) && ContentPrograms.HasDeferred(feat);
 
     /// <summary>Does a lit blended batch need its lean forward content shader (<see cref="ContentVariant.Forward"/>)?
-    /// Only when the pair alters alpha (e.g. <c>fs_plt_hair</c> reading hair transparency from the normal map's alpha):
-    /// Pass 1 draws its <c>&gt;= 0.99</c> solid interior in the deferred G-buffer, and Pass 2 blends its soft
-    /// <c>&lt; 0.99</c> fringe back-to-front through the lean forward variant. Non-alpha-altering shaders stay deferred.</summary>
+    /// True for any ready alpha-altering pair (e.g. <c>fs_plt_hair</c>): deferred-capable pairs draw <c>&gt;= 0.99</c>
+    /// in Pass 1 and blend fringes in Pass 2, while forward-only pairs run whole in Pass 2 with depth writes instead
+    /// of falling back to plain OIT. Non-alpha-altering shaders stay deferred and blend in OIT.</summary>
     internal static bool BlendedAlphaHost(bool lit, int feat)
-        => HostedBody(lit, feat) && ContentPrograms.MayAlterAlpha(feat);
+        => lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat) && ContentPrograms.MayAlterAlpha(feat);
 
     /// <summary>The content variant a world batch may bind in <c>VkIssue</c>: <see cref="ContentVariant.Deferred"/>
-    /// inside the deferred G-buffer pass, or lean <see cref="ContentVariant.Forward"/> strictly for a blended
-    /// alpha-altering pair whose soft fringe plain <c>LitBlended</c> cannot reproduce.</summary>
+    /// inside the deferred G-buffer pass when the pair has a deferred twin, or lean <see cref="ContentVariant.Forward"/>
+    /// strictly for a blended alpha-altering pair whose coverage/alpha plain <c>LitBlended</c> cannot reproduce.</summary>
     internal static ContentVariant? WorldContentVariant(bool deferred, bool hostedDeferred, bool blendForward = false, bool altersAlpha = false)
-        => !hostedDeferred ? null
-         : deferred ? ContentVariant.Deferred
+        => deferred ? (hostedDeferred ? ContentVariant.Deferred : null)
          : blendForward && altersAlpha ? ContentVariant.Forward
          : null;
 
@@ -128,9 +127,11 @@ internal static unsafe class Issue
         => blendedAlphaHost || src != AuroraSrcAlpha || dst != AuroraOneMinusSrcAlpha;
 
     /// <summary>Does a plain-blended batch draw its fully covered texels solid ahead of the rest? A wash marked to split does, as does a blended body (<see cref="AlloyRenderer.BodySplits"/>),
-    /// and so does a part whose pair's deferred twin this frame can draw, which then pays the forward walk only at its edges.</summary>
-    internal static bool SplitsSolid(byte wash, bool twin, bool decal, int src, int dst)
-        => src == AuroraSrcAlpha && dst == AuroraOneMinusSrcAlpha && (AlloyRenderer.WashSplits(wash) || wash == 0 && twin && !decal);
+    /// and so does a part whose pair's deferred twin this frame can draw, which then pays the forward walk only at its edges.
+    /// A forward-only alpha-altering content pair (<paramref name="unhostedAlpha"/>) has no deferred twin, so Pass 1 must
+    /// not split it on raw diffuse alpha.</summary>
+    internal static bool SplitsSolid(byte wash, bool twin, bool decal, int src, int dst, bool unhostedAlpha = false)
+        => !unhostedAlpha && src == AuroraSrcAlpha && dst == AuroraOneMinusSrcAlpha && (AlloyRenderer.WashSplits(wash) || wash == 0 && twin && !decal);
 
     /// <summary>One <c>Aurora::AuroraBlendModes</c> value as its GL blend factor -- the engine's own
     /// translation table at 0x12f5040, which <c>GLRender::SetBlendFunc</c> @0x4cb0c0 indexes. Out-of-range

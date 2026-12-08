@@ -824,13 +824,14 @@ public sealed unsafe partial class AlloyRenderer
             if (cls == (byte)AlloyClass.Water) { s.Skipped += _gLen[g]; continue; }
             bool lit = _gLit[g];
             bool content = Issue.HostedBody(lit, _gFeat[g]);
-            bool altersAlpha = content && ContentPrograms.MayAlterAlpha(_gFeat[g]);
+            bool altersAlpha = Issue.BlendedAlphaHost(lit, _gFeat[g]);
             bool oitOut = Issue.SitsOitOut(altersAlpha, _gSrc[g], _gDst[g]);
             if (r.Oit == VkOitPart.Accum && oitOut) { s.OitOut++; continue; }
             if (r.Oit == VkOitPart.Hosted && !oitOut) continue;
             bool twin = content && s.GbufWritten && !_capturing && g >= _gOpaqueEnd && _gWash[g] == 0
                         && VkContent(_gFeat[g], ContentVariant.Deferred) != null;
-            bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _gWash[g], twin, decal: _gDecal[g], _gSrc[g], _gDst[g]);
+            bool split = lit && g >= _gOpaqueEnd && Issue.SplitsSolid(wash: _gWash[g], twin, decal: _gDecal[g], _gSrc[g], _gDst[g],
+                                                                     unhostedAlpha: !content && altersAlpha);
             if (r.Interior && !split) continue;
             bool deferred = lit && r.Gbuf && (viz == 0 || viz == VizLightFrom)
                             && !_capturing && (g < _gOpaqueEnd || r.Interior);
@@ -866,7 +867,7 @@ public sealed unsafe partial class AlloyRenderer
             push.AoDirect = push.SsaoOn > 0 ? SsaoPass.Direct : 0f;
             // CX-273: fold the layer (a surface pass), or drop a decal batch's fragments it already took
             push.Decal = r.Decal == DecalLayer.ModeSkip && !_gDecal[g] ? DecalLayer.ModeNone : r.Decal;
-            bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content, g >= _gOpaqueEnd && g < _gBlendEnd);
+            bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
             if (s.LightRec != inherit) { s.LightRec = inherit; b.Prog = null; }
             push.Pull = wash ? pull : 0f;
             if (!VkBatch(side, ref b, p, g, r.Targets, blendKey, depth, VkRaster(g), slots, p.TexBound ? _gTex[g] : 0, ref push,
