@@ -242,9 +242,11 @@ Pinned by the #560 prototype, Variant B (Roomy).
   group's own **ChatOnly master** reads "<Label> is off (<key>=0 in cx.cfg) — click here to turn
   it back on" and **pressing it sets the master on** and re-lays out. A gate flipped from chat
   since the layout re-lays out before the next hit test (`StripsStale`).
-- **Off-default marker** = blue dot at the row edge + a dot on the submenu name. **Reset to
-  defaults** top-right of the knob column, per submenu: `ResetRows` on every group in it, User +
-  Advanced rows only.
+- **Off-default marker** = blue dot at the row edge + a dot on the submenu name. Hovering a live
+  row's dot turns it into a framed `↻` button with a tooltip naming its default (or current quality
+  preset rung); clicking it resets that row alone (`Knob.Reset()`), cascading when the row is a
+  preset driver. **Reset to defaults** top-right of the knob column, per submenu: `ResetRows` on
+  every group in it, User + Advanced rows only.
 - **Restart badge** `↻ restart`, amber when `V != Boot`.
 - **Dropdown:** click opens a list; the list scrolls (font size has 27 entries); past 8 entries a
   search row sits above it and typed text filters by substring, Enter picks a lone match (CX-681). Replaces the
@@ -720,8 +722,8 @@ ChatOnly escape hatch, so its off state lays the clickable strip over the group'
 rather than greying every submenu.
 
 **Quality** — groups `quality` (300, *Preset*), `alloy` (302, *Display*), `lod` (304, *Model
-detail*). `quality`'s header: "Pick a preset, then adjust any area. A changed setting elsewhere
-in Graphics keeps a blue dot until you pick a preset again."; its `PanelStatus` is "High, as
+detail*). `quality`'s header: "Pick a preset, then adjust any area. A changed setting shows a blue
+dot — click the dot to reset it to the preset, or pick a preset again."; its `PanelStatus` is "High, as
 set." / "High, 3 settings changed from it." (the ladder members, recursively, that left their
 rung). `alloy`'s `PanelStatus` is the renderer's own line ("Running: Alloy / Vanilla —
 `AlloyGate.Reason`"); bare `/alloy` prints the diagnostic `Status`.

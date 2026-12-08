@@ -21,6 +21,8 @@ public sealed partial class KnobPanel
     public const string AdvancedClosed = "▸ Advanced", AdvancedOpen = "▾ Advanced";
     /// <summary>Worn by a Restart-tier row, amber once its value has left the one it booted with.</summary>
     public const string BadgeText = "↻ restart";
+    /// <summary>Drawn in place of a row's off-default dot while hovered, signalling click-to-reset.</summary>
+    public const string ResetGlyph = "↻";
     /// <summary>A confirming button's caption after its first press; it fires on a second press within
     /// <see cref="KnobButton.ConfirmSec"/>.</summary>
     public const string ConfirmText = "Click again to confirm";
@@ -243,7 +245,8 @@ public sealed partial class KnobPanel
     private Row? _editRow; private string _editText = "";
     private int _editCaret, _editAnchor, _editScroll;
     private int _hoverCat = -1, _hoverSub = -1;
-    private Row? _hoverRow;
+    private Row? _hoverRow, _hoverDot;
+    private string _hoverDotTip = "";
     private float _lastMx, _lastMy;
     private bool _pressed;
 
@@ -341,7 +344,7 @@ public sealed partial class KnobPanel
     public void Close()
     {
         Open = false; _pressed = false; _grab = null; _moving = false; ClearEdit(); _keyKnob = null;
-        _confirm = null; _copied = null; _hoverRow = null;
+        _confirm = null; _copied = null; _hoverRow = null; _hoverDot = null; _hoverDotTip = "";
         Drop.Close(); Tip.Cut(); Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp();
     }
 
@@ -536,7 +539,7 @@ public sealed partial class KnobPanel
         List.ContentH = contentY + 1.5f * Em;
         List.Clamp();
         _rows = rows;
-        _grab = null; ClearEdit(); _hoverRow = null; _confirm = null;
+        _grab = null; ClearEdit(); _hoverRow = null; _hoverDot = null; _hoverDotTip = ""; _confirm = null;
         Tip.Cut();
     }
 
@@ -855,6 +858,37 @@ public sealed partial class KnobPanel
         y0 = cy - CtlH * 0.5f; y1 = cy + CtlH * 0.5f;
     }
 
+    /// <summary>Hit box for a row's off-default dot in the left margin gutter, centred on the dot.</summary>
+    internal void DotRect(Row r, float top, out float x0, out float x1, out float y0, out float y1)
+    {
+        ControlAnchor(r, top, out _, out float cy);
+        x0 = List.X + 0.05f * Em;
+        x1 = List.X + 0.95f * Em;
+        float hy = 0.52f * Em;
+        y0 = cy - hy;
+        y1 = cy + hy;
+    }
+
+    private bool CanResetDot(Row r) => r.Kind == RowKind.Knob && r.K != null && !r.K.IsDefault && !Greyed(r);
+
+    /// <summary>Tooltip for an off-default row's reset dot: names the preset rung when the knob ladders on a
+    /// quality driver, else the knob's declared default.</summary>
+    internal static string ResetTip(Knob k)
+    {
+        string def = k.FormatDefaultDisplay();
+        if (k.Kind == KnobKind.Key && def.Length == 0) def = UnboundText;
+        if (k.Driver != null)
+        {
+            string preset = k.Driver.FormatChoice();
+            if (preset.Length > 0)
+                return def.Length > 0 && !string.Equals(preset, def, StringComparison.OrdinalIgnoreCase)
+                    ? $"Reset to {preset} preset ({def})"
+                    : $"Reset to {preset} preset";
+            return def.Length > 0 ? $"Reset to preset default ({def})" : "Reset to preset default";
+        }
+        return def.Length > 0 ? $"Reset to default ({def})" : "Reset to default";
+    }
+
     /// <summary>The <c>(?)</c> marker's left edge on an Advanced row (after the label's first line).</summary>
     private float MarkX(Row r)
         => RowLeft(r) + (Body != null && r.Label.Length > 0 ? UiText.Measure(Body, r.Label[0]) : 0f) + 0.4f * Em;
@@ -932,6 +966,11 @@ public sealed partial class KnobPanel
         if (r.Kind == RowKind.Strip && r.K is Knob<bool> sw) { sw.Set(true); LayoutRows(); return true; }
         if (r.Kind != RowKind.Knob && r.Kind != RowKind.Channel && r.Kind != RowKind.Item) return true;
         if (Greyed(r)) return true;
+        if (CanResetDot(r))
+        {
+            DotRect(r, top, out float dx0, out float dx1, out float dy0, out float dy1);
+            if (In(mx, my, dx0, dx1, dy0, dy1)) { ResetRow(r, g0); return true; }
+        }
         if (r.Kind == RowKind.Item) { ItemPress(r, top, mx, my); return true; }
         if (r.Ctl == KnobKind.Slider) { SliderPress(r, top, mx, my); return true; }
         if (r.Ctl == KnobKind.Dropdown) { DropPress(r, top, mx, my); return true; }
@@ -1026,6 +1065,24 @@ public sealed partial class KnobPanel
         Relayout();
     }
 
+    /// <summary>Reset one knob row back to its default (or current preset rung), re-laying out when it owns
+    /// child rows or ladder members, or when a status line / strip / ShowIf predicate changed.</summary>
+    private void ResetRow(Row r, SubMenu? g0)
+    {
+        if (r.K == null) return;
+        Knob k = r.K;
+        k.Reset();
+        r.Dirty = true;
+        _hoverDot = null;
+        _hoverDotTip = "";
+        if (k.Members != null || k.Kind == KnobKind.List || StripsStale()) LayoutRows();
+        else
+        {
+            r.Refresh();
+            RefreshStatus(g0);
+        }
+    }
+
     /// <summary>After a press that may have changed the group's status line: re-lay out when it did.</summary>
     private void RefreshStatus(SubMenu? g0)
     {
@@ -1056,6 +1113,24 @@ public sealed partial class KnobPanel
         _hoverCat = hc; _hoverSub = hs;
         Row? r = RowAt(mx, my, out float top);
         if (!ReferenceEquals(r, _hoverRow)) { _hoverRow = r; changed = true; }
+        Row? hd = null;
+        if (r != null && CanResetDot(r))
+        {
+            DotRect(r, top, out float dx0, out float dx1, out float dy0, out float dy1);
+            if (In(mx, my, dx0, dx1, dy0, dy1)) hd = r;
+        }
+        if (!ReferenceEquals(hd, _hoverDot))
+        {
+            _hoverDot = hd;
+            _hoverDotTip = hd?.K != null ? ResetTip(hd.K) : "";
+            changed = true;
+        }
+        if (hd != null && hd.K != null)
+        {
+            DotRect(hd, top, out float dx0, out _, out float dy0, out float dy1);
+            Tip.Hover(hd.K, _hoverDotTip, dx0, dy0, dy1);
+            return true;
+        }
         if (r != null && r.HasMark && Small != null && r.K != null)
         {
             float x0 = MarkX(r), x1 = x0 + Tooltip.MarkerW(Small);
@@ -1073,7 +1148,7 @@ public sealed partial class KnobPanel
         float step = WheelEm * Em;
         if (Cats.Contains(_lastMx, _lastMy)) { Cats.MouseWheel(dy, step); return true; }
         if (SubCol.Contains(_lastMx, _lastMy)) { SubCol.MouseWheel(dy, step); return true; }
-        if (List.Contains(_lastMx, _lastMy) || Contains(_lastMx, _lastMy)) { List.MouseWheel(dy, step); Tip.Cut(); return true; }
+        if (List.Contains(_lastMx, _lastMy) || Contains(_lastMx, _lastMy)) { List.MouseWheel(dy, step); _hoverDot = null; _hoverDotTip = ""; Tip.Cut(); return true; }
         return false;
     }
 
@@ -1314,7 +1389,9 @@ public sealed partial class KnobPanel
             }
             Knob? k = r.K;
             r.Refresh();
-            float alpha = Greyed(r) ? OffAlpha : 1f;
+            bool greyed = Greyed(r);
+            float alpha = greyed ? OffAlpha : 1f;
+            bool dotHot = r.OffDefault && !greyed && ReferenceEquals(r, _hoverDot);
             float left = RowLeft(r);
             ControlAnchor(r, top, out float right, out float cy);
             float rowTop = top + (r.Master ? MasterTop : 0f);
@@ -1324,7 +1401,7 @@ public sealed partial class KnobPanel
                 Outline(b, kx + Pad, top + MasterTop, colRight, top + r.H - MasterBottom, ColBorder);
             }
             else if (r.Ctl != KnobKind.List) Fill(b, kx + Pad, top + r.H - 1f, colRight, top + r.H, 0xFFFFFF, 0.03f);
-            if (r.OffDefault) Dot(b, kx + 0.45f * em, cy);
+            if (r.OffDefault) RowDot(b, small, r, top, cy, alpha, dotHot);
             float ctlX0 = right - r.CtlW;
             float labelClip = r.Ctl == KnobKind.Button ? right : ctlX0 - Gap;
             ChromeCol labelRgb = r.OffDefault ? Hi : Tx;
@@ -1360,7 +1437,7 @@ public sealed partial class KnobPanel
                 case KnobKind.Toggle:
                 {
                     float tx0 = right - ToggleW, ty0 = cy - ToggleH * 0.5f, ty1 = cy + ToggleH * 0.5f;
-                    bool thot = ReferenceEquals(r, _hoverRow);
+                    bool thot = ReferenceEquals(r, _hoverRow) && !dotHot;
                     if (!Art(rowArt, r.On ? thot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn
                                         : thot ? NativeChrome.ButtonHot : NativeChrome.Button, tx0, ty0, right, ty1, alpha))
                     {

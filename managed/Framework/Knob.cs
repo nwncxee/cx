@@ -93,6 +93,11 @@ public abstract class Knob
     public abstract string Format();
     /// <summary>The default in the same form.</summary>
     public abstract string FormatDefault();
+    /// <summary>The default in player-facing form: <c>on</c>/<c>off</c> for a toggle, the choice label for a dropdown,
+    /// the unit appended for a slider, else <see cref="FormatDefault"/>.</summary>
+    public virtual string FormatDefaultDisplay() => FormatDefault();
+    /// <summary>The current choice's player-facing label for a dropdown, else <see cref="Format"/>.</summary>
+    public virtual string FormatChoice() => Format();
     /// <summary>The boot value in the same form.</summary>
     public abstract string FormatBoot();
     /// <summary>Parse <paramref name="s"/> and set the live value (a set: runs <see cref="Changed"/>, arms the
@@ -128,6 +133,8 @@ public abstract class Knob
     /// <summary>The knobs whose default is a rung of this one's ladder (<see cref="Knob{T}.Ladder"/>): a set
     /// moves each to the rung of the new choice. Null when nothing ladders on it.</summary>
     internal List<Knob>? Members;
+    /// <summary>The driver whose choice sets this knob's default rung (<see cref="Knob{T}.Ladder"/>), or null.</summary>
+    public Knob? Driver { get; private protected set; }
     /// <summary>The driver picked choice <paramref name="i"/>: take that rung as the default, and set it.</summary>
     internal virtual void Rung(int i, bool persist = true) { }
     /// <summary>A rung of a quality preset's ladder: its value tracks the player's hardware, not a look.</summary>
@@ -366,6 +373,23 @@ public sealed class Knob<T> : Knob
 
     public override string Format() => _fmt(V);
     public override string FormatDefault() => _fmt(Default);
+    public override string FormatDefaultDisplay()
+    {
+        if (Kind == KnobKind.Toggle && Default is bool b) return b ? "on" : "off";
+        if (Kind == KnobKind.Dropdown)
+        {
+            int ix = Array.IndexOf(Values, Default);
+            if ((uint)ix < (uint)Choices.Length) return Choices[ix];
+        }
+        string s = _fmt(Default);
+        if (Kind == KnobKind.Slider && Unit.Length > 0) return s + " " + Unit;
+        return s;
+    }
+    public override string FormatChoice()
+    {
+        int ci = ChoiceIndex;
+        return (uint)ci < (uint)Choices.Length ? Choices[ci] : Format();
+    }
     public override string FormatBoot() => _fmt(Boot);
     public override bool IsDefault => EqualityComparer<T>.Default.Equals(V, Default);
     public override bool BootMoved => !EqualityComparer<T>.Default.Equals(V, Boot);
@@ -432,6 +456,7 @@ public sealed class Knob<T> : Knob
         for (int i = 0; i < rungs.Length; i++)
             if (!RungFits(rungs[i])) { Group.Refuse($"{Key}: rung {i} ({_fmt(rungs[i])}) is not a value of this knob"); return this; }
         _rungs = rungs;
+        Driver = driver;
         (driver.Members ??= new()).Add(this);
         int ix = driver.ChoiceIndex;
         if ((uint)ix < (uint)rungs.Length)

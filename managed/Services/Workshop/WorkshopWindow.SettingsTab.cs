@@ -288,6 +288,17 @@ public sealed partial class WorkshopWindow
         y1 = y0 + hr;
     }
 
+    internal void SettingsDotRect(int rowIdx, out float x0, out float x1, out float y0, out float y1)
+    {
+        SettingsRowBounds(rowIdx, out float sy0, out _);
+        float ascent = Body != null ? Body.Ascent : Em * 0.8f;
+        float cy = sy0 + 0.38f * Em + ascent * 0.55f;
+        x0 = FullCol.X + 0.04f * Em;
+        x1 = FullCol.X + 0.60f * Em;
+        y0 = cy - 0.38f * Em;
+        y1 = cy + 0.38f * Em;
+    }
+
     internal void SettingsRowToggleRect(int rowIdx, out float x0, out float x1, out float y0, out float y1)
     {
         SettingsRowBounds(rowIdx, out float ry0, out float ry1);
@@ -396,10 +407,21 @@ public sealed partial class WorkshopWindow
 
             if (k != null && !k.IsDefault)
             {
-                float dotX = FullCol.X + 0.22f * Em;
-                float dotY = sy0 + 0.38f * Em + body.Ascent * 0.55f;
-                float dotS = 0.28f * Em;
-                Fill(b, dotX, dotY - dotS * 0.5f, dotX + dotS, dotY + dotS * 0.5f, Role.Accent2, alpha);
+                SettingsDotRect(i, out float dx0, out float dx1, out float dy0, out float dy1);
+                if (!disabled && _hoverSettingsBtn == 200 + i)
+                {
+                    Fill(b, dx0, dy0, dx1, dy1, Role.NavOn, alpha);
+                    Outline(b, dx0, dy0, dx1, dy1, Role.Accent2, alpha);
+                    float gw = UiText.Measure(small, KnobPanel.ResetGlyph);
+                    DrawText(b, small, KnobPanel.ResetGlyph, (dx0 + dx1 - gw) * 0.5f, (dy0 + dy1 - SmallLh) * 0.5f + small.Ascent, Role.Hi, dx1, alpha);
+                }
+                else
+                {
+                    float dotS = 0.28f * Em;
+                    float cx = (dx0 + dx1) * 0.5f;
+                    float cy = (dy0 + dy1) * 0.5f;
+                    Fill(b, cx - dotS * 0.5f, cy - dotS * 0.5f, cx + dotS * 0.5f, cy + dotS * 0.5f, Role.Accent2, alpha);
+                }
             }
 
             float titleClip = right - 12f * Em;
@@ -578,6 +600,19 @@ public sealed partial class WorkshopWindow
 
         for (int i = 0; i < SettingsRows.Length; i++)
         {
+            Knob? k = SettingsKnob(i);
+            if (k == null || k.IsDefault) continue;
+            SettingsDotRect(i, out float dx0, out float dx1, out float dy0, out float dy1);
+            if (!In(mx, my, dx0, dx1, dy0, dy1)) continue;
+            if (SettingsRowState(i, out _, out _)) return;
+            k.Reset();
+            if (i == RowPath) _settingsPathInput = WorkshopKnobs.UiPath();
+            Relayout();
+            return;
+        }
+
+        for (int i = 0; i < SettingsRows.Length; i++)
+        {
             SettingsRowDef row = SettingsRows[i];
             if (row.Kind == SettingsItemKind.Toggle || row.Kind == SettingsItemKind.ToggleWithTest)
             {
@@ -699,7 +734,18 @@ public sealed partial class WorkshopWindow
         {
             SettingsRowDef row = SettingsRows[i];
             bool disabled = SettingsRowState(i, out _, out string? reason);
-            object tipKey = (object?)SettingsKnob(i) ?? row.Title;
+            Knob? k = SettingsKnob(i);
+            if (!disabled && k != null && !k.IsDefault)
+            {
+                SettingsDotRect(i, out float dx0, out float dx1, out float dy0, out float dy1);
+                if (In(mx, my, dx0, dx1, dy0, dy1))
+                {
+                    _hoverSettingsBtn = 200 + i;
+                    Tip.Hover(k, ReferenceEquals(Tip.Key, k) ? Tip.Text : KnobPanel.ResetTip(k), dx0, dy0, dy1);
+                    return;
+                }
+            }
+            object tipKey = (object?)k ?? row.Title;
             if (row.Kind == SettingsItemKind.Toggle || row.Kind == SettingsItemKind.ToggleWithTest)
             {
                 if (row.Kind == SettingsItemKind.ToggleWithTest)

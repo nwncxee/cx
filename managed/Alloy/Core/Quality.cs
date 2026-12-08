@@ -25,8 +25,8 @@ internal static class Quality
     static Quality()
     {
         G = KnobGroup.Declare("quality", "Graphics", "Quality", order: 300, title: "Preset",
-            header: "Pick a preset, then adjust any area. A changed setting elsewhere in Graphics keeps a blue dot "
-                  + "until you pick a preset again.");
+            header: "Pick a preset, then adjust any area. A changed setting shows a blue dot — click the dot to "
+                  + "reset it to the preset, or pick a preset again.");
         G.PanelStatus = Status;
         Preset = G.Dropdown("preset", "Graphics quality", PresetLevels, "high", PresetNames,
             help: "Sets every area below at once. Classic is closest to the stock game's look at Low's cost; Low is for "

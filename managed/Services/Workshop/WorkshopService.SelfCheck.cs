@@ -1230,6 +1230,27 @@ public sealed unsafe partial class WorkshopService
                 "Settings row 2 toggle is inside FullCol when scrolled to top");
             win.MouseDown((r2x0 + r2x1) * 0.5f, (r2y0 + r2y1) * 0.5f); win.MouseUp();
             check.Expect(win.Open && WorkshopKnobs.Recursive.V, "clicking gated setting row while manager off is rejected");
+
+            // Off-default dot reset: gated row's dot is inert while manager is off; master row's dot resets it on;
+            // live row's dot shows reset tooltip and resets that row alone.
+            WorkshopKnobs.Recursive.Set(false);
+            win.Relayout();
+            win.SettingsDotRect(2, out float d2x0, out float d2x1, out float d2y0, out float d2y1);
+            win.MouseDown((d2x0 + d2x1) * 0.5f, (d2y0 + d2y1) * 0.5f); win.MouseUp();
+            check.Expect(!WorkshopKnobs.Recursive.V, "clicking off-default dot on gated Workshop setting does nothing");
+
+            win.SettingsDotRect(1, out float d1x0, out float d1x1, out float d1y0, out float d1y1);
+            win.MouseDown((d1x0 + d1x1) * 0.5f, (d1y0 + d1y1) * 0.5f); win.MouseUp();
+            check.Expect(WorkshopKnobs.Enabled.V && !WorkshopKnobs.Recursive.V,
+                "clicking off-default dot on Workshop master resets only master to default on");
+
+            win.SettingsDotRect(2, out d2x0, out d2x1, out d2y0, out d2y1);
+            win.MouseMove((d2x0 + d2x1) * 0.5f, (d2y0 + d2y1) * 0.5f);
+            check.Expect(win.Tip.Hovering && win.Tip.Text == "Reset to default (on)",
+                $"hovering Workshop off-default dot shows reset tooltip ({win.Tip.Text})");
+            win.MouseDown((d2x0 + d2x1) * 0.5f, (d2y0 + d2y1) * 0.5f); win.MouseUp();
+            check.Expect(WorkshopKnobs.Recursive.V && WorkshopKnobs.Recursive.IsDefault,
+                "clicking Workshop off-default dot resets setting to default");
         }
         finally
         {

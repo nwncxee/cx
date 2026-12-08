@@ -113,7 +113,7 @@ public sealed partial class KnobPanel
     public void ToggleCollapse()
     {
         Collapsed = !Collapsed;
-        Drop.Close(); Tip.Cut(); _grab = null; _hoverRow = null;
+        Drop.Close(); Tip.Cut(); _grab = null; _hoverRow = null; _hoverDot = null; _hoverDotTip = "";
         if (!Collapsed) { Y = Window.ClampAxis(Y, H, VpH); Place(); }
     }
 

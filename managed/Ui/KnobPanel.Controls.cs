@@ -14,6 +14,17 @@ public sealed partial class KnobPanel
     private void Dot(VertexBatch b, float cx, float cy, float a = 1f)
         => Fill(b, cx - DotR, cy - DotR, cx + DotR, cy + DotR, Accent2, a);
 
+    /// <summary>A row's off-default indicator: the blue dot at rest, or a framed ↻ reset affordance while hovered.</summary>
+    private void RowDot(VertexBatch b, GlyphAtlas small, Row r, float top, float cy, float alpha, bool hot)
+    {
+        DotRect(r, top, out float dx0, out float dx1, out float dy0, out float dy1);
+        if (!hot) { Dot(b, (dx0 + dx1) * 0.5f, cy, alpha); return; }
+        Fill(b, dx0, dy0, dx1, dy1, NavOn, alpha);
+        Outline(b, dx0, dy0, dx1, dy1, Accent2, alpha);
+        float gw = UiText.Measure(small, ResetGlyph);
+        UiText.Draw(b, small, ResetGlyph, (dx0 + dx1 - gw) * 0.5f, (dy0 + dy1 - small.LineHeight) * 0.5f + small.Ascent, Hi, dx1, alpha);
+    }
+
     /// <summary>A list item row: its text box (the edit text, tail in view, while editing; the placeholder on an empty
     /// add box) and the remove ×; the add box closes the list with the row separator.</summary>
     private void Item(VertexBatch b, Skin? skin, GlyphAtlas body, Row r, float top, float colRight)
