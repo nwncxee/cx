@@ -56,7 +56,7 @@
        than linking in: shaderc alone is 9 MB with notices of its own (packaging/licenses.sh). -->
   <ItemGroup>
     <PackageReference Include="Vortice.Vulkan" Version="3.3.0" />
-    <PackageReference Include="Vortice.ShaderCompiler" Version="1.9.0" />
+    <PackageReference Include="Vortice.ShaderCompiler" Version="1.10.0" />
     <PackageReference Include="Vortice.VulkanMemoryAllocator" Version="1.8.0" />
   </ItemGroup>
 
