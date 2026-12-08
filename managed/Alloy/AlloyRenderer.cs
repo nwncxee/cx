@@ -103,6 +103,10 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
     internal const int NoWetBit = 1 << 22;
     /// <summary>Material slot-mask bits opting a surface out of Alloy weather effects.</summary>
     internal const int WeatherOptOutBits = NoSnowBit | NoWetBit;
+    /// <summary>The record belongs to an area border ring tile (<c>CX_SLOT_BORDER</c>, bit 23): set from
+    /// <see cref="Db.ObjFlag.Border"/> so lit and water stages apply border shading strictly to <c>_Edge.2da</c>
+    /// tiles. Binds nothing; bits 0..23 stay exact in float32.</summary>
+    internal const int BorderBit = 1 << 23;
     /// <summary>Mask bit of palette slot <paramref name="k"/> (<c>texture7</c> is 0).</summary>
     internal static int PalSlotBit(int k) => PalBit0 << k;
     /// <summary>Texture unit slot 1 binds on; the rest follow it. Units 0/1/2 are diffuse, sun cascades and

@@ -45,8 +45,11 @@ void main()
     float ao = mix(1.0 - uRootAo, 1.0, sqrt(vRoot));
     float skyView = CxSkyView(vWorld, CX_SKY_UP);
     vec3 lit = albedo * (CxLitFloor(uAreaAmbient * vMatAmb * skyView + point * vMatDif) * ao
-                        + (sun * ao + uAreaDiffuse * sh * back) * vMatDif)
-             + uAreaDiffuse * sh * sheen;
+                        + (sun * ao + uAreaDiffuse * sh * back) * vMatDif);
+    vec3 bMul = vec3(1.0);
+    float bSpec = 1.0, bHaze = 0.0;
+    if (uBorderBox.z > 0.5 && CxBorderDist(vWorld) > 0.0) CxBorderTerms(vWorld, bMul, bSpec, bHaze);
+    lit = lit * bMul + uAreaDiffuse * sh * (sheen * bSpec);
     // CX-51: a blade reflects as the ground around it does -- the probe, under the split-sum
     // weight at the roughness the wet splice gives that ground (the generated 0.55, wetted toward 0.35). Without
     // it a lit or reflective patch of ground shows around blades that ignore it, as if glued on.
@@ -59,8 +62,9 @@ void main()
         float gW = min((CX_DIELECTRIC_F0 * gAb.x + gAb.y) * uProbeGain, 1.0);
         vec3 gEnv = CxProbeFetch(uProbe, vWorld, R, sqrt(gRough) * (uProbeMips - 1.0));
         float gShade = CxReflShade(uAreaAmbient * skyView + sun, uAreaAmbient + uAreaDiffuse);
-        lit += gEnv * (gW * gShade * ao);
+        lit += gEnv * (gW * gShade * ao * bSpec);
     }
+    if (bHaze > 0.0) lit = CxBorderHaze(lit, bHaze);
     CxReflNone();   // the trace leaves a blade alone: the record under it is the ground it covers
     vec3 col = CxFog(lit, vWorld, vDepth);
     if (uGroundOn != 0)

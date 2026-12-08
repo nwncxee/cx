@@ -58,6 +58,8 @@ internal static class Renderer
     /// <summary>How many layers of itself a see-through creature draws as, under the list resolve that composites it once.</summary>
     internal static readonly Knob<float> Ghost;
     internal static readonly Knob<string> Highlight, DrawHooks, DumpTex;
+    /// <summary>Smooth context-aware recession on area border tiles (default) versus vanilla's flat darkening.</summary>
+    internal static readonly Knob<bool> BorderFade;
     /// <summary>The alpha-to-coverage layer's sample count (<see cref="CoverageLayer"/>), and whether it
     /// shapes the mask itself (per-primitive rotation, so stacked equal-alpha cards both show).</summary>
     internal static readonly Knob<int> A2c;
@@ -134,6 +136,9 @@ internal static class Renderer
 
         Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline" }, "outline",
                                help: "How a selected or hovered object is marked: an outline with a light fill, or a soft glow around the object.").AllowServer();
+        BorderFade = G.Toggle("borderfade", "Smooth area border recession", true,
+                              help: "Blend tiles outside the playable area smoothly into darkness indoors or horizon haze outdoors. "
+                                  + "Off uses the stock game's flat border darkening.").AllowServer();
         Lod = G.Slider("lod", "Skip models smaller than", 0f, 8f, 0.5f, 1f, "px", Tier.Advanced,
                        help: "Distant models whose projected size is under this many pixels are not drawn at all.",
                        changed: AlloyRenderer.InvalidateRecords)
@@ -153,8 +158,8 @@ internal static class Renderer
         Gui = G.Toggle("gui", "Draw the interface with Alloy", true, Tier.ChatOnly,
                        help: "Menus, panels, text, the minimap and the cursor are drawn by CX's renderer from what the game "
                            + "lays out. Off, the game's own renderer draws them again.").AllowServer();
-        Border = G.Slider("border", "Neighbouring-area ring", 5, 40, 5, 15, "tiles", Tier.ChatOnly, Effect.Restart,
-                          help: "Tiles drawn past the area edge so the horizon is not empty; the stock game draws 5.");
+        Border = G.Slider("border", "Neighbouring-area ring", 0, AreaBorder.EngineRing, 1, AreaBorder.EngineRing, "tiles", Tier.ChatOnly, Effect.Restart,
+                          help: "Tiles drawn past the area edge (capped at the stock game's 5).");
         Oit = G.Dropdown("oit", "Transparency", new[] { 0, 1 }, 1, new[] { "sorted", "weighted" }, tier: Tier.ChatOnly,
                          help: "How overlapping transparent surfaces are combined.", changed: AlloyRenderer.InvalidateRecords).AllowServer();
         TexCache = G.Dropdown("texcache", "Texture memory budget", new[] { -1, 512, 1024, 2048, 4096, 8192 }, -1, tier: Tier.ChatOnly,

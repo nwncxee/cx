@@ -22,6 +22,7 @@ uniform float uShade;                   // #355: past this, no shadow or per-fra
 uniform sampler2D uFlowTex;
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"
+#include "cx_border.glsl"
 #include "cx_skyview.glsl"
 uniform samplerCube uProbe;               // CX-51: the reflection probe, on the lit stage's unit
 #include "cx_ssr.glsl"

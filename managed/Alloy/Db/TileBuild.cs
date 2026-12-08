@@ -56,6 +56,19 @@ public static partial class TileBuild
 
     /// <summary>Tile placements the DB holds, and the models they came from.</summary>
     public static int Placements => _spawned - _deleted;
+    /// <summary>True while at least one area border ring tile is live in <see cref="SceneDb.Tiles"/>
+    /// (<c>false</c> in <c>SetAreaNoBorder</c> areas or when client border tiles are off). Scans from the top
+    /// down because <c>CNWCArea::LoadBorder</c> spawns border tiles after playable ones, so a normal area hits
+    /// on the first live slot, and tally resets (<see cref="SceneRevoke"/> on a GUI scene) cannot clear it.</summary>
+    public static bool HasBorder
+    {
+        get
+        {
+            for (int t = SceneDb.Tiles.High - 1; t >= 1; t--)
+                if (SceneDb.Tiles.LiveAt(t) && SceneDb.TileIsBorder[t]) return true;
+            return false;
+        }
+    }
     /// <summary>Merged meshes offered to the arena: one per distinct tile mesh, never one per placement. The
     /// mesh census and <c>MeshChart</c>'s <c>built</c> count are held to this number.</summary>
     public static int ArenaAsks => _arenaAsks;
@@ -71,8 +84,8 @@ public static partial class TileBuild
     {
         _gridW = w;
         _gridH = h;
-        _ring = border > 0 && border < AreaBorder.Ring ? AreaBorder.Ring : border;
-        if (border > 0 && Math.Max(w, h) >= LargeArea) _ring = LargeRing;
+        _ring = border > 0 ? Math.Min(AreaBorder.Ring, EngineRing) : 0;
+        if (border > 0 && Math.Max(w, h) >= LargeArea) _ring = Math.Min(_ring, LargeRing);
     }
 
     /// <summary>An area this many tiles along its longer side keeps only <see cref="LargeRing"/> tiles of
@@ -466,12 +479,15 @@ public static partial class TileBuild
         MergePlan plan = Plan(def);
         Matrix4x4 place = Matrix4x4.CreateFromQuaternion(rot);
         place.Translation = pos;
-        DbId obj = NewObject(scene, def, pos, rot, place, tile: false);
+        Cell(pos, out int gx, out int gy);
+        int cellTile = At(scene, gx, gy);
+        bool outsideGrid = _gridW > 0 && _gridH > 0 && (gx < 0 || gy < 0 || gx >= _gridW || gy >= _gridH);
+        bool border = (cellTile >= 0 && SceneDb.TileIsBorder[cellTile]) || (outsideGrid && HasBorder);
+        DbId obj = NewObject(scene, def, pos, rot, place, tile: false, border: border);
         if (obj.IsNull) return default;
         Hold(def);
         Census(plan, SceneDb.ObjPartCount[obj.Index] == 0, add: true);
         RegisterLights(default, obj, plan, place, null);
-        Cell(pos, out int gx, out int gy);
         var key = CellKey(scene, gx, gy);
         if (!_statics.TryGetValue(key, out List<DbId>? list)) _statics[key] = list = new List<DbId>(2);
         list.Add(obj);
@@ -486,7 +502,7 @@ public static partial class TileBuild
 
     /// <summary>One object record for a placed model: the columns every placement shares.</summary>
     private static DbId NewObject(DbId scene, ModelDef def, Vector3 pos, Quaternion rot, in Matrix4x4 place,
-                                 bool tile, bool walkmesh = false)
+                                 bool tile, bool walkmesh = false, bool border = false)
     {
         DbId obj = SceneDb.Objects.Alloc();
         if (obj.IsNull) { _refusedTable++; Refuse("the object table is full -- a placement has no object record"); return default; }
@@ -507,7 +523,9 @@ public static partial class TileBuild
         // Never moves once placed, so a visible-set entry rather than a per-frame route. ObjFlag.Tile is
         // receiver class 1 and the LOD/weld skip, which is right for tileset geometry and WRONG for a Static
         // placeable, so the caller says which this is (seam-feed's ObjFlag contract).
-        SceneDb.ObjFlags[o] = (tile ? ObjFlag.Tile : ObjFlag.None) | ObjFlag.Static;
+        SceneDb.ObjFlags[o] = (tile ? ObjFlag.Tile : ObjFlag.None)
+                            | (border ? ObjFlag.Border : ObjFlag.None)
+                            | ObjFlag.Static;
         MergePlan plan = Plan(def);
         Vector3 c = Vector3.Transform((plan.BMin + plan.BMax) * 0.5f, place);
         SceneDb.ObjSphere[o] = new Vector4(c, (plan.BMax - plan.BMin).Length() * 0.5f);
@@ -618,7 +636,7 @@ public static partial class TileBuild
                    out SceneDb.TileFadeBoxLo[t * SceneDb.TileFadeBoxStride + f],
                    out SceneDb.TileFadeBoxHi[t * SceneDb.TileFadeBoxStride + f]);
 
-        DbId obj = NewObject(scene, def, pos, q, place, tile: true);
+        DbId obj = NewObject(scene, def, pos, q, place, tile: true, border: border != 0);
         if (obj.IsNull)
         {
             // The object table refused: unwind rather than leaving a tile record with no geometry, no
