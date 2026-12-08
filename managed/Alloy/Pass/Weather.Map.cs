@@ -79,7 +79,8 @@ internal static unsafe partial class Weather
     internal static void UploadMap(int locXf, int locP, bool capturing)
     {
         bool on = MapLive && !capturing && Enabled.V;
-        if (locXf >= 0) LooseBlock.Set(locXf, 0f, 0f, on ? _mapTpm : 0f, WetStrength.V);
+        float ox = -_vks.MapPad, oy = -_vks.MapPad;
+        if (locXf >= 0) LooseBlock.Set(locXf, ox, oy, on ? _mapTpm : 0f, WetStrength.V);
         if (locP >= 0) LooseBlock.Set(locP, PuddleDepth.V, MathF.Max(PuddleEdge.V * PuddleDepth.V, 1e-4f), MapShelterM, Puddles.V);
     }
 

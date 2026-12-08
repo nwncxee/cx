@@ -185,6 +185,7 @@ internal static unsafe partial class GrassField
         // Spatial query parity: with DbGrid populated, WalkPushers accepts the exact same near static + creature
         // pushers as the full scan while skipping far-away static objects.
         PushGridParitySelfCheck(check);
+        BorderGrassSelfCheck(check);
 
         // ---- the toggle (#180). _off is the resolution latch and Grass.Enabled is the player's dial; they are
         // two flags on purpose, because /grass enabled 1 on a client whose grass globals never came up would

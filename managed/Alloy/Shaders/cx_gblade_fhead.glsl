@@ -25,6 +25,7 @@ uniform float uShade;                   // past this, no cascade taps
 uniform int uViz;                       // /alloy viz: 3 = the sun's visibility, as the lit stage's own 3
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"
+#include "cx_border.glsl"
 #include "cx_skyview.glsl"
 uniform samplerCube uProbe;               // CX-51: the reflection probe, on the lit stage's unit
 #include "cx_ssr.glsl"

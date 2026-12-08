@@ -365,6 +365,12 @@ void main()
     float sunWrap = max(dot(vSurfaceNormalWorld, uAreaDir) + CX_SSS_WRAP, 0.0) / (1.0 + CX_SSS_WRAP);
     vec3 SubsurfaceLight = (uAreaDiffuse * (sunWrap * sunBodyVis) + pointDiffuse + uAreaAmbient)
                          * CX_SSS_ENERGY;
+    bool waterBorder = uBorderBox.z > 0.5
+        && ((int(d.pbr.w) & CX_SLOT_BORDER) != 0
+            || (d.emi.w >= 0.0
+                && (uBorderBox.z >= 1.5 ? CxBorderDist(vWorld) > 0.0
+                                        : (d.emi.w < 0.5 && CxBorderDist(d.model[3].xyz) > 0.0))));
+    if (waterBorder && uBorderBox.z < 1.5) SubsurfaceLight *= uBorderColor.rgb;
 
     // ---- reflection: the same march, out to the horizon --------------------------------------
     vec3 ColorReflection = ShadedColor;
@@ -395,6 +401,12 @@ void main()
     // ---- composite ---------------------------------------------------------------------------
     ColorLiquid = mix(ColorLiquid, ColorRefraction, fRefractionTransparency);
     vec3 lit = CxLitFloor(ColorLiquid + ColorReflection * fFresnelSpecularity);
+    if (waterBorder && uBorderBox.z >= 1.5)
+    {
+        float wDim, wHaze;
+        CxBorderWaterTerms(vWorld, wDim, wHaze);
+        lit = CxBorderHaze(lit * wDim, wHaze);
+    }
 
     // #129's term views, kept: water composites four things that can each be wrong on their own and
     // look identical in the sum. 9 = what is seen THROUGH the surface, 10 = the reflection,

@@ -76,6 +76,9 @@
         }
         wxTransmit = 1.0 - max(max(reflW.r, max(reflW.g, reflW.b)), reflFilm.r) * wxFilm;
     }
+    specLight *= cxBorderSpec;
+    reflW *= cxBorderSpec;
+    reflFilm *= cxBorderSpec;
     // 6 = the specular lobe alone: exactly what #120 adds. A part that reads flat in the composite is
     //     either black here (no lobe at all) or washed out by the diffuse, and nothing else tells the
     //     two apart.
@@ -112,6 +115,8 @@
     float ownLook;
     lit = CxSilhouetteApply(CxSilhouetteSurface(lit, albedo, N, V, vWorld, CxSilhouetteAmount(slots), CxClock() * 0.001), ownLook);
     reflW *= ownLook; reflFilm *= ownLook;
+    float cxBorderThru = 1.0 - cxBorderHaze;
+    if (cxBorderHaze > 0.0) lit = CxBorderHaze(lit, cxBorderHaze);
     // #132: everything from here down stays LINEAR -- the screen and the probe want the same values
     // now, and PostChain's resolve does the frame's one encode. The probe never wanted anything else
     // (#121: glGenerateMipmap filters what is STORED, and filtering display-space values darkens
@@ -147,7 +152,7 @@
     // the screen march must trace the mirror the film is, not the matte bed the base roughness describes.
     CxVFogPrime(vWorld);
 #ifndef CX_BLENDED_LIT
-    CxReflOut(N, mix(rough, cxCoatRough, wxFilm), max(reflW * ((1.0 - envMix) * reflShade), reflFilm) * (kh * (1.0 - CxFogFactor(vWorld, vDepth))));
+    CxReflOut(N, mix(rough, cxCoatRough, wxFilm), max(reflW * ((1.0 - envMix) * reflShade), reflFilm) * (kh * cxBorderThru * (1.0 - CxFogFactor(vWorld, vDepth))));
 #endif
 #ifdef CX_DEFERRED
     // CX-188 (ADR 0029): the record the deferred compute pass lights from, written on the uCapture == 0 path
@@ -173,15 +178,15 @@
         // the fog mixes in display space, so (1 - factor) is its linear transmittance only approximately
         // (the spec's Known deviations, and the approximation CxReflOut above already takes). The REVEAL
         // factor, not the plain one: on an unexplored tile that ramp is the one the pixel actually took.
-        float thru = kh * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w));
+        float thru = kh * cxBorderThru * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w));
         // P: pointSpec and the film statics both enter specLight times dirOcc, and specLight reaches the
         // pixel through the ghost divide and nothing else.
-        g.specT = dirOcc * thru / ghost;
+        g.specT = dirOcc * thru * cxBorderSpec / ghost;
         // Wd: `point` enters `diffuse` times dirOcc, and `diffuse` reaches the pixel three ways -- through
         // the albedo multiply (`total`'s matDiffuse x kd x coatT x wxTransmit), and as ARRIVING light in the
         // two terms that read it so: the coat's probe reflection and the legacy env pattern, both of which
         // land in specLight and therefore take the ghost divide too.
-        vec3 couple = (gCoatProbe + reflW * (CX_ENV_GREY_LIN * (gEnvPat * envMix))) / ghost;
+        vec3 couple = (gCoatProbe * cxBorderSpec + reflW * (CX_ENV_GREY_LIN * (gEnvPat * envMix))) / ghost;
         g.diffT = dirOcc * thru * (albedo * (matDiffuse * (kd * coatT * wxTransmit)) + couple);
         // Wa: an ambient-class light joins `ambient` before matAmbient and the occlusion, so it reaches the pixel
         // the way `diffuse` does but through those two instead of matDiffuse and dirOcc

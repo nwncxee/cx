@@ -148,7 +148,8 @@ internal static class RendererContract
             ("uWrapN", AlloyRenderer.PbWrapN), ("uDayDim", AlloyRenderer.PbDayDim), ("uRelevance", AlloyRenderer.PbRelevance),
             ("uBounds", AlloyRenderer.PbBounds), ("uShBudget", AlloyRenderer.PbShBudget),
             ("uLightFloor", AlloyRenderer.PbLightFloor), ("uFullModel", AlloyRenderer.PbFullModel),
-            ("uSunPenum", AlloyRenderer.PbSunPenum), ("uSearchTaps", AlloyRenderer.PbSearchTaps) };
+            ("uSunPenum", AlloyRenderer.PbSunPenum), ("uSearchTaps", AlloyRenderer.PbSearchTaps),
+            ("uBorderBox", AlloyRenderer.PbBorderBox), ("uBorderColor", AlloyRenderer.PbBorderColor) };
         int end = PinnedEnd(members, pinned, bad);
         if (end > AlloyRenderer.PassBytes || members.Split(';').Length - 1 != pinned.Length) bad.Add($"the block is {end}B / has a member C# does not stage");
         foreach (string res in typeof(RendererContract).Assembly.GetManifestResourceNames())
@@ -281,6 +282,9 @@ internal static class RendererContract
                   && OwnedLitFsHead.Contains($"CX_SLOT_ENV = {EnvSlot};")
                   && OwnedLitFsHead.Contains($"CX_SLOT_NOSNOW = {NoSnowBit};")
                   && OwnedLitFsHead.Contains($"CX_SLOT_NOWET = {NoWetBit};")
+                  && OwnedLitFsHead.Contains($"CX_SLOT_BORDER = {BorderBit};")
+                  && OwnedLitFsMain.Contains("CxBorderTerms(vWorld, cxBorderMul, cxBorderSpec, cxBorderHaze);")
+                  && OwnedLitFsMain.Contains("CxBorderHaze(lit, cxBorderHaze)")
                   && OwnedLitFsMain.Contains("vec3 orm = CxMapOrm(slots, uv, tapDx, tapDy, uAoMapOff, occl);")
                   && OwnedLitFsMain.Contains("occl *= mix(orm.r, 1.0, off);")
                   && OwnedLitFsMain.Contains("float ambDir = mix(0.15, 1.0, sunRaw);")

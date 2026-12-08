@@ -80,13 +80,16 @@ void main()
     // field; the ground tint is what grounds a blade now. A root ramp on everything.
     if (uViz == 9) { frag = vec4(ambient + sunpoint * uMatDiffuse, 1.0); return; }
     float rootAo = mix(1.0 - uRootAo, 1.0, vRoot);
-    vec3 lit = albedo * CxLitFloor(ambient + sunpoint * uMatDiffuse) * rootAo;
+    vec3 bMul = vec3(1.0);
+    float bSpec = 1.0, bHaze = 0.0;
+    if (uBorderBox.z > 0.5 && CxBorderDist(vWorld) > 0.0) CxBorderTerms(vWorld, bMul, bSpec, bHaze);
+    vec3 lit = albedo * CxLitFloor(ambient + sunpoint * uMatDiffuse) * (rootAo * bMul);
     // CX-24: the sun behind the field shines THROUGH it, tinted by the blade and strongest toward the tips,
     // and a faint glint rides the rounded normal.
     vec3 V = normalize(uEyePos - vWorld);
     float back = pow(clamp(dot(-V, uAreaDir), 0.0, 1.0), 4.0) * uLook.x * (0.35 + 0.65 * vRoot);
     float sheen = pow(clamp(dot(N, normalize(uAreaDir + V)), 0.0, 1.0), 40.0) * uLook.y * vRoot;
-    lit += uAreaDiffuse * sh * (albedo * uMatDiffuse * back + sheen);
+    lit += uAreaDiffuse * sh * (albedo * uMatDiffuse * (back * bMul) + sheen * bSpec);
 
     // CX-51: a blade reflects as the ground around it does -- the probe, under the split-sum
     // weight at the roughness the wet splice gives that ground (the generated 0.55, wetted toward 0.35). Without
@@ -100,8 +103,9 @@ void main()
         float gW = min((CX_DIELECTRIC_F0 * gAb.x + gAb.y) * uProbeGain, 1.0);
         vec3 gEnv = CxProbeFetch(uProbe, vWorld, R, sqrt(gRough) * (uProbeMips - 1.0));
         float gShade = CxReflShade(uAreaAmbient * skyView + uAreaDiffuse * ndl * sh, uAreaAmbient + uAreaDiffuse);
-        lit += gEnv * (gW * gShade * rootAo);
+        lit += gEnv * (gW * gShade * rootAo * bSpec);
     }
+    if (bHaze > 0.0) lit = CxBorderHaze(lit, bHaze);
     if (uViz != 0)
     {
         kh = CxKeyhole(1.0, vWorld, vDepth);

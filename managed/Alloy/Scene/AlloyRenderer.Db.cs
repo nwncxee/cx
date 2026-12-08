@@ -382,7 +382,7 @@ public sealed unsafe partial class AlloyRenderer
         // pass for the life of the area. Correct either way, needlessly expensive one way.
         DbWriteWorldBox(i, recipe, SceneDb.PartWorld[part]);
         _oBx[i] = c.X; _oBy[i] = c.Y; _oBz[i] = c.Z; _oBr[i] = _oR[i];
-        _oSlots[i] = DrawRecipe.Slots(recipe) | (env ? EnvSlot : 0);
+        _oSlots[i] = DrawRecipe.Slots(recipe) | (env ? EnvSlot : 0) | ((of & ObjFlag.Border) != 0 ? BorderBit : 0);
         if (env) _dbEnv++;
         UnstampRecord(i);
     }

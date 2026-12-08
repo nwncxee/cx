@@ -142,8 +142,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The <c>CxPass</c> block's binding point, pinned by <see cref="UboSlots.Pass"/> against
     /// <c>cx_pass.glsl</c>'s own <c>layout(std140, binding = 0)</c>.</summary>
     internal const uint PassBinding = UboSlots.Pass;
-    /// <summary>The block's std140 size, 3620 by glslang reflection, rounded to a vec4.</summary>
-    internal const int PassBytes = 3632;
+    /// <summary>The block's std140 size, 3664 by glslang reflection, rounded to a vec4.</summary>
+    internal const int PassBytes = 3664;
     /// <summary>Member byte offsets in <c>CxPass</c>, read off glslang's std140 reflection of
     /// <c>cx_pass.glsl</c>. The declaration is pinned by <see cref="RendererContract.SelfCheck"/>; reorder a
     /// member and these move with it. The two float arrays are std140's 16-byte stride.</summary>
@@ -154,7 +154,7 @@ public sealed unsafe partial class AlloyRenderer
                        PbTile = 3504, PbGrid = 3520, PbReach = 3532, PbFalloff = 3536, PbWrap = 3548, PbZ = 3552,
                        PbAtten = 3560, PbHot = 3568, PbSss = 3576, PbWrapN = 3584, PbDayDim = 3588, PbRelevance = 3592,
                        PbBounds = 3600, PbShBudget = 3604, PbLightFloor = 3608, PbFullModel = 3612,
-                       PbSunPenum = 3616, PbSearchTaps = 3620;
+                       PbSunPenum = 3616, PbSearchTaps = 3620, PbBorderBox = 3632, PbBorderColor = 3648;
     /// <summary>The sun terms the last staged pass block carried -- the cascade count, the fourth column of
     /// <c>uSunVp[0]</c> and the live focus. The receiver's own witness, for the <c>[sunrx]</c> clause on
     /// <c>CasterPass</c>'s period line.</summary>
@@ -191,6 +191,7 @@ public sealed unsafe partial class AlloyRenderer
                                            bool Capturing, bool Planar, bool ProbeReady, bool SceneEnv,
                                            bool Cascades, bool Cubes, int CascadeCount, int CubeCount,
                                            bool HasAmbient, Vector3 Ambient, bool HasDiffuse, Vector3 Diffuse, Vector3 Dir,
+                                           bool HasBorder, bool BorderFade, Vector2 AreaExtent, bool BorderIndoors,
                                            AlloyLights.TableKey Table);
 
     /// <summary>One frame in this many, a bind that would reuse the block refills it anyway and compares. Power of two.</summary>
@@ -222,11 +223,14 @@ public sealed unsafe partial class AlloyRenderer
     {
         PassBinds++;
         PassStageState ps = _ps;
+        bool hasBorder = Db.TileBuild.HasBorder;
+        bool borderIndoors = FrameInputs.Interior || !SceneFog.TrySky(out _) || FrameInputs.Blind;
         var key = new PassKey(_frameSeq, viewport[0], viewport[1], viewport[2], viewport[3], near, far, _lodScale,
                               _capturing, _planar, EnvProbe.Ready, _sceneEnv,
                               CasterPass.CascadesFresh, CasterPass.CubesFresh, CasterPass.CascadeCount, CasterPass.CubeCount,
                               FrameInputs.HasAreaAmbient, FrameInputs.AreaAmbient, FrameInputs.HasAreaDiffuse,
-                              FrameInputs.AreaDiffuse, FrameInputs.AreaDiffuseDir, AlloyLights.Table);
+                              FrameInputs.AreaDiffuse, FrameInputs.AreaDiffuseDir,
+                              hasBorder, Renderer.BorderFade.V, FrameInputs.AreaExtent, borderIndoors, AlloyLights.Table);
         if (!ps.Valid || key != ps.Key)
         {
             ps.Borrowed = !FillPass(viewport, near, far);
@@ -357,6 +361,25 @@ public sealed unsafe partial class AlloyRenderer
         blk->ProbeMips = ProbeLive ? EnvProbe.Mips : 0f;
         blk->ProbeGain = EnvProbe.Gain;
         blk->SceneEnv = _sceneEnv ? 1 : 0;
+
+        bool hasBorder = Db.TileBuild.HasBorder;
+        bool borderIndoors = FrameInputs.Interior || !SceneFog.TrySky(out _) || FrameInputs.Blind;
+        blk->BorderBox = new Vector4(FrameInputs.AreaExtent.X, FrameInputs.AreaExtent.Y,
+                                     hasBorder ? (Renderer.BorderFade.V ? 2f : 1f) : 0f, borderIndoors ? 1f : 0f);
+        // Vanilla AurSetTileColor (CNWCArea::SetGlobalLightDiffuse @0x802510 / UpdateTimeOfDay) sets tilecolor
+        // to half the display-space area diffuse; default before any diffuse arrives is white (1, 1, 1).
+        blk->BorderColor = new Vector4(VanillaBorderColor(FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse), 0f);
+    }
+
+    /// <summary>Vanilla's <c>AurGetTileColor()</c> multiplier: half the display-space area directional diffuse
+    /// (<c>CNWCArea::SetGlobalLightDiffuse</c> @0x802510), or white before an area diffuse has been read.</summary>
+    internal static Vector3 VanillaBorderColor(bool hasDiffuse, Vector3 linearDiffuse)
+    {
+        if (!hasDiffuse) return Vector3.One;
+        float invGamma = 1f / AlloyLights.SrgbGamma;
+        return new Vector3(MathF.Pow(MathF.Max(linearDiffuse.X, 0f), invGamma) * 0.5f,
+                           MathF.Pow(MathF.Max(linearDiffuse.Y, 0f), invGamma) * 0.5f,
+                           MathF.Pow(MathF.Max(linearDiffuse.Z, 0f), invGamma) * 0.5f);
     }
 
     /// <summary>May this pass sample the IBL probe? Never during a capture: sampling an image that is an

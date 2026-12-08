@@ -505,4 +505,20 @@ void main()
     if (uViz == 32) { frag = vec4(N * 0.5 + 0.5, 1.0); return; }
     if (uViz == 33) { frag = vec4(pbr, 1.0); return; }
     float spec = pbr.x, rough = pbr.y, metal = pbr.z;
+    // Area border treatment (alloy.borderfade): border tiles (CX_SLOT_BORDER) plus placeables placed past the
+    // playable boundary (d.emi.w >= 0 excludes creatures & VFX). Vanilla mode tests placement origin so playable
+    // overhanging canopies aren't hard-sliced; smooth mode evaluates continuous world distance across the edge.
+    vec3 cxBorderMul = vec3(1.0);
+    float cxBorderSpec = 1.0, cxBorderHaze = 0.0;
+    bool cxBorder = uBorderBox.z > 0.5
+        && ((slots & CX_SLOT_BORDER) != 0
+            || (d.emi.w >= 0.0
+                && (uBorderBox.z >= 1.5 ? CxBorderDist(vWorld) > 0.0
+                                        : (d.emi.w < 0.5 && CxBorderDist(d.model[3].xyz) > 0.0))));
+    if (cxBorder)
+    {
+        CxBorderTerms(vWorld, cxBorderMul, cxBorderSpec, cxBorderHaze);
+        matAmbient *= cxBorderMul;
+        matDiffuse *= cxBorderMul;
+    }
 

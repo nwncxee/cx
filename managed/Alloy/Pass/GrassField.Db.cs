@@ -116,20 +116,20 @@ internal static unsafe partial class GrassField
     {
         take = false;
         CX.Alloy.Mdl.MeshDef? m = SceneDb.PartMeshDef[p];
-        if (m == null || m.Faces.Length == 0 || m.Positions.Length == 0) return;
-        // The WALKMESH, and only the walkmesh. Measured against the engine's own binning in the same area: the faces the
-        // engine bins are the tile's walkable surface -- sub-metre triangles carrying the surface material
-        // ids the grass table is indexed by (`[face] area=0.9 blades=1` against the drawn ground's
-        // `area=50 blades=99`). The drawn ground is two coarse quads per tile, so scattering on it put
-        // blades anywhere inside the quad, buildings included, which is what grew grass up walls and roofs.
-        if (SceneDb.PartKindOf[p] != PartKind.Aabb) return;
+        if (m == null || m.Positions.Length == 0) return;
         DbId obj = SceneDb.PartObj[p];
         if (!SceneDb.Objects.Valid(obj)) return;
         int o = obj.Index;
-        // Grass is tileset geometry: the engine's own source is the faces the tile parts hand InitBins.
-        if ((SceneDb.ObjFlags[o] & ObjFlag.Tile) == 0) return;
-        if (SceneDb.ObjScene[o].Value != scene.Value) return;
-        take = true;
+        if (SceneDb.PartKindOf[p] == PartKind.Aabb)
+        {
+            if (m.Faces.Length == 0) return;
+            // Tile walkmeshes (inline AABB on ObjFlag.Tile or separate .wok on ObjFlag.Static).
+            if ((SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) == 0) return;
+            if (SceneDb.ObjScene[o].Value != scene.Value) return;
+            take = true;
+            return;
+        }
+        take = BorderMeshEligible(p, o, scene, m);
     }
 
     /// <summary>Bake one part's grass faces -- one patch per grass material on it -- into the resident face
@@ -137,6 +137,7 @@ internal static unsafe partial class GrassField
     /// unbaked), which is what keeps the budget moving down the list.</summary>
     private static void BakeDbPart(int k, int part)
     {
+        if (SceneDb.PartKindOf[part] != PartKind.Aabb) { BakeBorderMeshPart(k, part); return; }
         CX.Alloy.Mdl.MeshDef? m = SceneDb.PartMeshDef[part];
 
         _dbFirst[k] = _patchCount; _dbCount[k] = 0;
@@ -234,5 +235,6 @@ internal static unsafe partial class GrassField
         _dbListN = 0; _dbWalked = 0; _dbScene = 0;
         _dbBakedParts = 0; _dbGrassFaces = 0; _dbEnrolled = 0; _dbOverflow = 0;
         _dbFacesTested = 0; _dbMaxSurface = -1; _dbNamed = 0;
+        ForgetBorderGrass();
     }
 }

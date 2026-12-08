@@ -1127,4 +1127,8 @@ public enum ObjFlag : ushort
     /// and <c>PartTriMesh::Mat</c> @0x450960 reads. It is what makes vanilla's horizon band darken at
     /// night.</summary>
     FogTint = 1 << 8,
+    /// <summary>Area border ring tile (<c>TileData+0x54 != 0</c>, spawned by <c>CNWCArea::LoadBorder</c> from
+    /// <c>_Edge.2da</c> or replayed outward by <see cref="AreaBorder"/>). Playable tiles and static placeables
+    /// leave this clear.</summary>
+    Border = 1 << 9,
 }

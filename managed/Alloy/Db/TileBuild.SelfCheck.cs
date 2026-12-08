@@ -509,6 +509,8 @@ public static partial class TileBuildCheck
         TileBuild.InitGrid(default, w, h, 1, Height);
         TileBuild.BorderWindow(true);
         int ring = AreaBorder.Ring;
+        check.Expect(ring <= TileBuild.EngineRing,
+            $"border ring never exceeds the engine's {TileBuild.EngineRing} tiles (got {ring})");
         int placed = 0;
         for (int ix = -TileBuild.EngineRing; ix < w + TileBuild.EngineRing; ix++)
             for (int iy = -TileBuild.EngineRing; iy < h + TileBuild.EngineRing; iy++)
@@ -522,8 +524,23 @@ public static partial class TileBuildCheck
             $"the engine's own ring is spawned cell by cell ({placed} tiles)");
         check.Expect(SceneDb.Tiles.Live == want,
             $"a ring of {ring} covers every outer cell exactly once ({SceneDb.Tiles.Live} tiles, want {want})");
-        check.Expect(TileBuild.At(default, TileBuild.CellPos(-ring, -ring, 0)) >= 0,
+        int corner = TileBuild.At(default, TileBuild.CellPos(-ring, -ring, 0));
+        check.Expect(corner >= 0,
             "the outermost corner cell of the widened ring holds a tile");
+        check.Expect(corner >= 0 && (SceneDb.ObjFlags[SceneDb.TileObj[corner].Index] & ObjFlag.Border) != 0,
+            "a replayed border tile carries ObjFlag.Border on its object record");
+        check.Expect(TileBuild.HasBorder, "HasBorder is true while border tiles are live");
+        TileBuild.SceneRevoke(new DbId(999));
+        check.Expect(TileBuild.HasBorder, "closing an unrelated GUI scene (which resets tallies) does not clear HasBorder");
+        int playable = TileBuild.Place(default, def, TileBuild.CellPos(0, 0, 0), 0, 0);
+        check.Expect(playable >= 0 && (SceneDb.ObjFlags[SceneDb.TileObj[playable].Index] & ObjFlag.Border) == 0,
+            "a playable tile leaves ObjFlag.Border clear");
+        DbId borderStatic = TileBuild.PlaceStatic(default, def, TileBuild.CellPos(-1, 0, 0), Quaternion.Identity);
+        check.Expect(!borderStatic.IsNull && (SceneDb.ObjFlags[borderStatic.Index] & ObjFlag.Border) != 0,
+            "a static placeable placed past the border carries ObjFlag.Border");
+        DbId playStatic = TileBuild.PlaceStatic(default, def, TileBuild.CellPos(0, 0, 0), Quaternion.Identity);
+        check.Expect(!playStatic.IsNull && (SceneDb.ObjFlags[playStatic.Index] & ObjFlag.Border) == 0,
+            "a static placeable placed on a playable tile leaves ObjFlag.Border clear");
         check.Expect(TileBuild.At(default, TileBuild.CellPos(-ring - 1, 0, 0)) < 0,
             "nothing is placed past the ring");
 
@@ -546,6 +563,7 @@ public static partial class TileBuildCheck
                      && TileBuild.At(default, TileBuild.CellPos(big + r, 0, 0)) < 0,
             "the trimmed ring stops at the same distance on the near and the far side");
         TileBuild.ResetAll();
+        check.Expect(!TileBuild.HasBorder, "HasBorder clears once all border tiles are dropped");
     }
 
     private static bool Near(Vector3 a, Vector3 b) => (a - b).Length() < 1e-3f;
