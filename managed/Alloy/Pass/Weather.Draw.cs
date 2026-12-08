@@ -128,7 +128,7 @@ internal static unsafe partial class Weather
         _ticks = now;
         Vector3 f = new(wind.X * WindLean.V, wind.Y * WindLean.V, -1f);
         _fall = Vector3.Normalize(f);
-        float speed = (CurrentKind == Kind.Snow ? SnowSpeed.V : RainSpeed.V) * StormSpeedBoost;
+        float speed = CurrentKind == Kind.Snow ? SnowSpeed.V : RainSpeed.V;
         double wrap = PhaseWrap;
         _phase = (_phase + dt * speed) % wrap;
         _wobble = (_wobble + dt) % WobbleWrap;

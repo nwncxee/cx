@@ -279,7 +279,7 @@ public sealed unsafe partial class AlloyRenderer
         // The MAIN view's render size and unjittered camera, noted before anything stages: every native stage's pass,
         // and every program a probe face or a reflection draws, reads this one camera (the cx* frame uniforms).
         if (!_capturing) StageResources.NoteView(viewport, &vpClean, _eyePos);
-        // Step thunderstorm mood, squall gusts and multi-stroke lightning before StageSky reads SkyfadeTint, CxPass or fog.
+        // Step thunderstorm mood and multi-stroke lightning before StageSky reads SkyfadeTint, CxPass or fog.
         if (!_capturing) Weather.TickStorm(_frameSeq, _eyePos, FrameInputs.SceneCamFwd, FrameInputs.Focus, AreaWind());
         StageSky();
         Issue.UploadDraws();

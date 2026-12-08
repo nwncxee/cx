@@ -845,10 +845,10 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | weather.density | Density | S | 0–3 step 0.1 · 1 | U | L | Precipitation | How much rain or snow falls, on top of the weather the area asks for. Ladders on `quality.weather`. |
 | weather.wet | Wet surfaces | S | 0–1 step 0.05 · 1 | U | L | Surfaces | Exposed ground and roofs darken and turn glossy in rain, reflecting the sky, and puddles pool in low ground. 0 = off. |
 | weather.snow | Snow cover | S | 0–1 step 0.05 · 1 | U | L | Surfaces | Exposed up-facing surfaces whiten in snow, with drifts banked against walls. 0 = off. |
-| weather.storm | Thunderstorms | T | on | U | L | Storm | Atmospheric thunderstorms with forked lightning bolts, backlit storm clouds, squall wind gusts and distance-delayed thunder in areas with lightning. |
+| weather.storm | Thunderstorms | T | on | U | L | Storm | Atmospheric thunderstorms with forked lightning bolts, backlit storm clouds and distance-delayed thunder in areas with lightning. |
 | weather.stormflash | Lightning flash | S | 0–2 step 0.05 · 1 | A | L | Storm | How strongly lightning flashes illuminate the world, sky, fog and rain. Lower or set to 0 for gentler flashes. |
 | weather.stormbolts | Lightning bolts | T | on | A | L | Storm | Draw 3D forked lightning bolts tearing from storm clouds to the horizon. |
-| weather.stormmood | Storm atmosphere | S | 0–1 step 0.05 · 1 | A | L | Storm | Brooding storm darkening, rolling clouds and gusting squall wind waves during thunderstorms. 0 = plain rain lighting. |
+| weather.stormmood | Storm atmosphere | S | 0–1 step 0.05 · 1 | A | L | Storm | Brooding storm darkening and rolling overhead clouds during thunderstorms. 0 = plain rain lighting. |
 | weather.stormthunder | Thunder audio | T | on | A | L | Storm | Play close thunder cracks and distant rolling rumbles delayed by each lightning strike's distance. |
 | weather.stormcolor | Lightning colour | X | auto | A | L | Storm | Lightning tint: 'auto' reads vanilla gui_lightning / ModelLightning overrides (or electric blue-white by default), or set a hex (#ff3018), RGB (1,0.2,0.1) or name (red, green, violet, gold, cyan). |
 | weather.blur | Rain motion blur | S | 0–2 step 0.05 · 1.5 | A | L | Precipitation | How far each rain drop smears along its fall, the way a camera's shutter would draw it. 0 = round drops. |

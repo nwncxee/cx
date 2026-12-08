@@ -111,8 +111,6 @@ public static class FrameInputs
     public static IntPtr AreaPtr { get => _cur.AreaPtr; set => _cur.AreaPtr = value; }
     /// <summary>The area's lightning chance (0..100) from <c>CNWCArea+0xe3</c>, hoisted on the game thread.</summary>
     public static byte ChanceLightning { get => _cur.ChanceLightning; set => _cur.ChanceLightning = value; }
-    /// <summary>The area's wind power (0 none, 1 weak, 2 strong, 3 custom) from <c>CNWCArea+0xe4</c>, hoisted on the game thread.</summary>
-    public static byte WindPower { get => _cur.WindPower; set => _cur.WindPower = value; }
     /// <summary>True once <see cref="Focus"/> holds this frame's shadow focus (the player anchor).</summary>
     public static bool HasFocus { get => _cur.HasFocus; set => _cur.HasFocus = value; }
     /// <summary>The shadow focus (player position) -- the nearest-K key for overflow areas.</summary>
@@ -260,7 +258,6 @@ public static class FrameInputs
         public Vector2 AreaExtent;
         public IntPtr AreaPtr;
         public byte ChanceLightning;
-        public byte WindPower;
         public bool HasFocus;
         public Vector3 Focus;
         public int LightCount;

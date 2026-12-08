@@ -52,11 +52,10 @@ internal static unsafe partial class Weather
     internal static Kind CurrentKind;
     internal static float Density;
     /// <summary>The share of one whole rain the far veil in the fog froxels carries: the area's density times the
-    /// density dial (boosted during thunderstorm squalls), halved for snow as the lattice's own instance count is,
-    /// and 0 wherever Alloy draws nothing.</summary>
+    /// density dial, halved for snow as the lattice's own instance count is, and 0 wherever Alloy draws nothing.</summary>
     internal static float VeilShare => _off || _failed || !Enabled.V || FrameInputs.Interior
                                     || CurrentKind == Kind.None || Density <= 0f
-        ? 0f : Math.Clamp(Density * DensityScale.V * StormDensityBoost * (CurrentKind == Kind.Snow ? 0.5f : 1f), 0f, 1f);
+        ? 0f : Math.Clamp(Density * DensityScale.V * (CurrentKind == Kind.Snow ? 0.5f : 1f), 0f, 1f);
 
     /// <summary>The area object the state belongs to, as of the last area load.</summary>
     private static IntPtr _area;

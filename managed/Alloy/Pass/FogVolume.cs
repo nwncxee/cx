@@ -242,9 +242,9 @@ internal static unsafe partial class FogVolume
         t.Sun = SunShare(FrameInputs.Interior, FrameInputs.Blind, FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse,
                          _s.Day, VolumetricFog.Sun.V * Weather.StormSunDim);
         _s.Last = t.M; _s.LastAmbient = t.Ambient; _s.LastSun = t.Sun;
-        Vector2 wind = Weather.ApplyStormWind(AlloyRenderer.AreaWind());
+        Vector2 wind = AlloyRenderer.AreaWind();
         Vector2 dir = wind.LengthSquared() > 1e-6f ? Vector2.Normalize(wind) : new Vector2(0.8f, 0.6f);
-        float step = VolumetricFog.Wind.V * (1f + 0.45f * Weather.StormStrength * Weather.StormMood.V * Weather.StormSquall) * dt;
+        float step = VolumetricFog.Wind.V * dt;
         _s.DriftX += dir.X * step; _s.DriftY += dir.Y * step; _s.DriftZ += Rise * step;
         t.Drift = new Vector3((float)_s.DriftX, (float)_s.DriftY, (float)_s.DriftZ);
         bool temporal = VolumetricFog.Temporal.V > 0f;

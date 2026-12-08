@@ -44,7 +44,6 @@ pub enum LayoutId {
     AreaMoonDirection,
     AreaLightningFlash,
     AreaChanceLightning,
-    AreaWindPower,
     TwoDimWeatherTypes,
     ModuleTransitionElapsed,
     ModuleTransitionLength,
@@ -1033,7 +1032,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1005] = [
+pub const LAYOUT_META: [LayoutMeta; 1004] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1052,7 +1051,6 @@ pub const LAYOUT_META: [LayoutMeta; 1005] = [
     LayoutMeta { row: "AreaMoonDirection", class_name: "CNWCArea", field_name: "moonDirection", probe: ProbeKind::None, embedded: false, count: 3 },
     LayoutMeta { row: "AreaLightningFlash", class_name: "CNWCArea", field_name: "lightningFlash", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AreaChanceLightning", class_name: "CNWCArea", field_name: "chanceLightning", probe: ProbeKind::None, embedded: false, count: 0 },
-    LayoutMeta { row: "AreaWindPower", class_name: "CNWCArea", field_name: "windPower", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimWeatherTypes", class_name: "CTwoDimArrays", field_name: "weatherTypes", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionElapsed", class_name: "CNWCModule", field_name: "transitionElapsed", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionLength", class_name: "CNWCModule", field_name: "transitionLength", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2042,7 +2040,7 @@ pub const LAYOUT_META: [LayoutMeta; 1005] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1005;
+    pub const COUNT: usize = 1004;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2067,7 +2065,6 @@ impl LayoutId {
             "AreaMoonDirection" => Some(Self::AreaMoonDirection),
             "AreaLightningFlash" => Some(Self::AreaLightningFlash),
             "AreaChanceLightning" => Some(Self::AreaChanceLightning),
-            "AreaWindPower" => Some(Self::AreaWindPower),
             "TwoDimWeatherTypes" => Some(Self::TwoDimWeatherTypes),
             "ModuleTransitionElapsed" => Some(Self::ModuleTransitionElapsed),
             "ModuleTransitionLength" => Some(Self::ModuleTransitionLength),
@@ -10747,18 +10744,6 @@ pub mod views {
         #[inline]
         pub unsafe fn set_chance_lightning(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaChanceLightning)) as *mut u8, val) };
-        }
-        #[inline]
-        pub unsafe fn wind_power(&self) -> u8 {
-            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaWindPower)) as *const u8) }
-        }
-        #[inline]
-        pub fn wind_power_ptr(&self) -> *mut u8 {
-            (self.ptr + crate::builds::offset(super::LayoutId::AreaWindPower)) as *mut u8
-        }
-        #[inline]
-        pub unsafe fn set_wind_power(&self, val: u8) {
-            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AreaWindPower)) as *mut u8, val) };
         }
         #[inline]
         pub unsafe fn id(&self) -> u32 {

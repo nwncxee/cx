@@ -2188,8 +2188,6 @@ public readonly unsafe partial struct CNWCArea(IntPtr ptr)
     public ref CNWTile Tiles => ref *(CNWTile*)(Ptr + EngineLayout.AreaTiles);
     /// <inheritdoc cref="EngineLayout.AreaUsesDayNightCycle"/>
     public ref int UsesDayNightCycle => ref *(int*)(Ptr + EngineLayout.AreaUsesDayNightCycle);
-    /// <inheritdoc cref="EngineLayout.AreaWindPower"/>
-    public ref byte WindPower => ref *(byte*)(Ptr + EngineLayout.AreaWindPower);
 }
 
 /// <summary>Typed view of an engine <c>CNWCCombatAttackData*</c>.</summary>

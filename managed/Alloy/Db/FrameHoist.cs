@@ -45,8 +45,8 @@ public struct FrameHoist
     /// <summary>The engine's placeable-light registry count. The lightmap bake compares it to decide whether
     /// to re-walk the registry, and that walk is the game thread's.</summary>
     public int PlaceableLights;
-    /// <summary>The area's lightning chance (0..100) and wind power (0..3), read off <c>CNWCArea</c> on the game thread.</summary>
-    public byte ChanceLightning, WindPower;
+    /// <summary>The area's lightning chance (0..100), read off <c>CNWCArea</c> on the game thread.</summary>
+    public byte ChanceLightning;
 
     /// <summary>Read every term above off the engine, on the GAME thread. Hot (once per frame), allocates
     /// nothing, and every deref is guarded exactly as the engine guards it -- the area pointer is null at the
@@ -64,7 +64,7 @@ public struct FrameHoist
             h.Ambient = default; h.Diffuse = default; h.FogColour = default; h.FogAmount = 0;
             h.HaveAreaScene = false; h.AreaFogStart = 0f; h.AreaFogEnd = 0f;
             h.PlaceableLights = 0;
-            h.ChanceLightning = 0; h.WindPower = 0;
+            h.ChanceLightning = 0;
         }
         else
         {
@@ -78,7 +78,6 @@ public struct FrameHoist
             h.FogAmount = a.FogAmount;
             h.PlaceableLights = a.PlaceableLightCount;
             h.ChanceLightning = a.ChanceLightning;
-            h.WindPower = a.WindPower;
             Scene sc = a.Scene;
             h.HaveAreaScene = !sc.IsNull;
             h.AreaFogStart = sc.IsNull ? 0f : sc.FogStart;

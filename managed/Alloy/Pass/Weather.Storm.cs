@@ -18,7 +18,7 @@ internal struct StormSegRec
     public Vector4 Meta;
 }
 
-/// <summary>Atmospheric thunderstorms: brooding storm mood, rolling squall wind surges, multi-stroke cloud-to-ground
+/// <summary>Atmospheric thunderstorms: brooding storm mood, rolling storm anvil clouds, multi-stroke cloud-to-ground
 /// forked lightning bolts, cloud-deck sheet lightning, world/fog flash illumination, and distance-delayed thunder audio
 /// driven by the area's <c>ChanceLightning</c> (<c>CNWCArea+0xe3</c>) while precipitation falls.</summary>
 internal static unsafe partial class Weather
@@ -69,8 +69,6 @@ internal static unsafe partial class Weather
         public long LastTicks;
         public double Clock;
         public float Strength;
-        public float SquallGust;
-        public Vector2 SquallWindOffset;
         public float NextCheckSec = 3.5f;
         public uint Rng = 0x5A3C91E7u;
 
@@ -132,13 +130,13 @@ internal static unsafe partial class Weather
     {
         G.Section("Storm");
         enabled = G.Toggle("storm", "Thunderstorms", true,
-                           help: "Atmospheric thunderstorms with forked lightning bolts, backlit storm clouds, squall wind gusts and distance-delayed thunder in areas with lightning.").AllowServer();
+                           help: "Atmospheric thunderstorms with forked lightning bolts, backlit storm clouds and distance-delayed thunder in areas with lightning.").AllowServer();
         flash = G.Slider("stormflash", "Lightning flash", 0f, 2f, 0.05f, 1f, tier: Tier.Advanced,
                          help: "How strongly lightning flashes illuminate the world, sky, fog and rain. Lower or set to 0 for gentler flashes.").AllowServer();
         bolts = G.Toggle("stormbolts", "Lightning bolts", true, Tier.Advanced,
                          help: "Draw 3D forked lightning bolts tearing from storm clouds to the horizon.").AllowServer();
         mood = G.Slider("stormmood", "Storm atmosphere", 0f, 1f, 0.05f, 1f, tier: Tier.Advanced,
-                        help: "Brooding storm darkening, rolling clouds and gusting squall wind waves during thunderstorms. 0 = plain rain lighting.").AllowServer();
+                        help: "Brooding storm darkening and rolling overhead clouds during thunderstorms. 0 = plain rain lighting.").AllowServer();
         thunder = G.Toggle("stormthunder", "Thunder audio", true, Tier.Advanced,
                            help: "Play close thunder cracks and distant rolling rumbles delayed by each lightning strike's distance.").AllowServer();
         chance = G.Slider("stormchance", "Storm chance override", 0, 100, 5, 0, "%", Tier.ChatOnly,
@@ -232,8 +230,6 @@ internal static unsafe partial class Weather
     private static void ResetRenderState(StormState s)
     {
         s.Strength = 0f;
-        s.SquallGust = 0f;
-        s.SquallWindOffset = default;
         s.StrikeActive = false;
         s.StrikeAge = 0f;
         s.StrikeDuration = 0f;
@@ -245,15 +241,6 @@ internal static unsafe partial class Weather
     internal static int EffectiveStormChance
         => StormChance.V > 0 ? StormChance.V : FrameInputs.ChanceLightning;
 
-    /// <summary>Scales squall gust energy by the area's <c>WindPower</c> (<c>CNWCArea+0xe4</c>: 0=none, 1=weak, 2=strong).</summary>
-    internal static float StormWindScale => FrameInputs.WindPower switch
-    {
-        0 => 0.55f,
-        1 => 0.85f,
-        2 => 1.30f,
-        _ => 1.05f,
-    };
-
     private static bool StormBaseActive
         => !_off && Enabled.V && StormEnabled.V && !FrameInputs.Interior && !_arr.AwaitingPlacement;
 
@@ -263,8 +250,6 @@ internal static unsafe partial class Weather
 
     /// <summary>Smoothed storm strength 0..1 (remains non-zero briefly while fading out after rain stops).</summary>
     internal static float StormStrength => _storm.Strength;
-    /// <summary>Instantaneous squall wind gust envelope 0..1.</summary>
-    internal static float StormSquall => _storm.SquallGust;
     /// <summary>Instantaneous lightning flash intensity (already scaled by <see cref="StormFlash"/>).</summary>
     internal static float StormFlashNow => _storm.FlashIntensity;
     /// <summary>Instantaneous bolt core brightness 0..1+.</summary>
@@ -309,24 +294,6 @@ internal static unsafe partial class Weather
     internal static Vector3 StormFlashDiffuse => _storm.FlashDiffuse;
     internal static Vector3 StormFlashFog => _storm.FlashFog;
 
-    /// <summary>Modulates the area wind vector with organic rolling squall gusts during thunderstorms.</summary>
-    internal static Vector2 ApplyStormWind(Vector2 wind)
-    {
-        StormState s = _storm;
-        if (s.Strength <= 0.001f || StormMood.V <= 0f) return wind;
-        float mood = s.Strength * StormMood.V;
-        float boost = 1f + 0.55f * mood * s.SquallGust * StormWindScale;
-        return wind * boost + s.SquallWindOffset * mood;
-    }
-
-    /// <summary>Precipitation density multiplier during thunderstorm squalls (1.0 outside storms).</summary>
-    internal static float StormDensityBoost
-        => 1f + 0.24f * _storm.Strength * StormMood.V * (0.4f + 0.6f * _storm.SquallGust);
-
-    /// <summary>Rain fall speed multiplier during squall peaks (1.0 outside storms).</summary>
-    internal static float StormSpeedBoost
-        => 1f + 0.28f * _storm.Strength * StormMood.V * _storm.SquallGust;
-
     /// <summary>Applies any pending game-thread area reset on the render thread before stepping or reading storm state.</summary>
     internal static void SyncStormReset(StormState s)
     {
@@ -360,8 +327,6 @@ internal static unsafe partial class Weather
         if (!StormBaseActive)
         {
             s.Strength = 0f;
-            s.SquallGust = 0f;
-            s.SquallWindOffset = default;
             s.StrikeActive = false;
             ClearFlashOutputs(s);
             return;
@@ -378,22 +343,6 @@ internal static unsafe partial class Weather
             s.Strength += (target - s.Strength) * alpha;
             if (s.Strength < 0.001f && target == 0f) s.Strength = 0f;
         }
-
-        // Rolling multi-harmonic squall gust envelope scaled by area WindPower
-        double t = s.Clock;
-        float wave = 0.50f
-                   + 0.26f * MathF.Sin((float)(t * 0.23))
-                   + 0.15f * MathF.Sin((float)(t * 0.61 + 1.3))
-                   + 0.09f * MathF.Sin((float)(t * 1.37 + 2.7));
-        float gust = Math.Clamp(wave, 0f, 1f);
-        s.SquallGust = gust * gust;
-
-        Vector2 baseDir = wind.LengthSquared() > 1e-4f ? Vector2.Normalize(wind) : new Vector2(0.78f, 0.62f);
-        float sway = 0.24f * MathF.Sin((float)(t * 0.31 + 0.5));
-        float cs = MathF.Cos(sway), sn = MathF.Sin(sway);
-        Vector2 gustDir = new(baseDir.X * cs - baseDir.Y * sn, baseDir.X * sn + baseDir.Y * cs);
-        float basePush = (1.6f + 2.2f * s.SquallGust) * StormWindScale;
-        s.SquallWindOffset = gustDir * basePush;
 
         // Lightning scheduling while actively storming
         if (active && dt > 0f)
@@ -784,9 +733,8 @@ internal static unsafe partial class Weather
         float strength = Volatile.Read(ref _storm.Strength);
         int strikes = Volatile.Read(ref _storm.StrikesTotal);
         if (strength <= 0.001f && strikes <= 0) return "";
-        float gust = Volatile.Read(ref _storm.SquallGust);
         StormTintSnapshot tint = CurrentStormTint;
-        return $", storm {strength * 100f:F0}% (chance {EffectiveStormChance}%, gust {gust * 100f:F0}%, {strikes} strikes{(tint.Valid ? $", colour {tint.Source}" : "")})";
+        return $", storm {strength * 100f:F0}% (chance {EffectiveStormChance}%, {strikes} strikes{(tint.Valid ? $", colour {tint.Source}" : "")})";
     }
 
     /// <summary>Off-device verification of thunderstorm simulation, fractal bolt tree geometry, multi-stroke return
@@ -797,7 +745,7 @@ internal static unsafe partial class Weather
         var st = new StormState { Rng = 0x12345678u };
         bool prevEn = Enabled.V, prevStorm = StormEnabled.V, prevBolts = StormBolts.V, prevThunder = StormThunder.V;
         bool prevInterior = FrameInputs.Interior, prevAwait = _arr.AwaitingPlacement;
-        byte prevChance = FrameInputs.ChanceLightning, prevWind = FrameInputs.WindPower;
+        byte prevChance = FrameInputs.ChanceLightning;
         Kind prevKind = CurrentKind;
         float prevDens = Density, prevFlash = StormFlash.V, prevMood = StormMood.V;
         int prevOverride = StormChance.V;
@@ -812,7 +760,6 @@ internal static unsafe partial class Weather
             Volatile.Write(ref _stormColor.Published, DefaultStormTint);
             FrameInputs.Interior = false;
             FrameInputs.ChanceLightning = 0;
-            FrameInputs.WindPower = 1;
             _arr.AwaitingPlacement = false;
             CurrentKind = Kind.Rain; Density = 1f;
 
@@ -825,16 +772,6 @@ internal static unsafe partial class Weather
                 StepStorm(st, 0.1f, new Vector3(0f, 0f, 5f), Vector3.UnitY, Vector3.Zero, new Vector2(1f, 0f), 1000 + i * 100);
             check.Expect(st.Strength > 0.5f && st.SunDim < 0.9f && st.AmbientTint.X < st.AmbientTint.Z,
                 $"rain with ChanceLightning=80 ramps into a brooding storm (strength {st.Strength:F2}, sunDim {st.SunDim:F2})");
-
-            // WindPower scales storm squall push
-            FrameInputs.WindPower = 0;
-            StepStorm(st, 0.01f, new Vector3(0f, 0f, 5f), Vector3.UnitY, Vector3.Zero, new Vector2(1f, 0f), 8000);
-            float calmPush = st.SquallWindOffset.Length();
-            FrameInputs.WindPower = 2;
-            StepStorm(st, 0.01f, new Vector3(0f, 0f, 5f), Vector3.UnitY, Vector3.Zero, new Vector2(1f, 0f), 8100);
-            float strongPush = st.SquallWindOffset.Length();
-            check.Expect(strongPush > calmPush * 1.8f,
-                $"WindPower=2 produces stronger squall gusts than WindPower=0 ({strongPush:F2} vs {calmPush:F2})");
 
             // Fresh state for deterministic single-strike verification
             var strikeSt = new StormState { Rng = 0x12345678u, Strength = 1f };
@@ -911,7 +848,7 @@ internal static unsafe partial class Weather
         finally
         {
             Enabled.V = prevEn; StormEnabled.V = prevStorm; StormBolts.V = prevBolts; StormThunder.V = prevThunder;
-            FrameInputs.Interior = prevInterior; FrameInputs.ChanceLightning = prevChance; FrameInputs.WindPower = prevWind;
+            FrameInputs.Interior = prevInterior; FrameInputs.ChanceLightning = prevChance;
             _arr.AwaitingPlacement = prevAwait;
             CurrentKind = prevKind; Density = prevDens; StormFlash.V = prevFlash; StormMood.V = prevMood;
             StormChance.V = prevOverride;

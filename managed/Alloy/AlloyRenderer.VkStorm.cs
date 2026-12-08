@@ -73,9 +73,9 @@ public sealed unsafe partial class AlloyRenderer
         float now = Weather.StormTime;
         float dt = now >= s.LastTime ? MathF.Min(now - s.LastTime, 0.1f) : 0f;
         s.LastTime = now;
-        Vector2 w = Weather.ApplyStormWind(AreaWind());
+        Vector2 w = AreaWind();
         Vector2 wDir = w.LengthSquared() > 1e-4f ? Vector2.Normalize(w) : new Vector2(0.8f, 0.6f);
-        float speed = 0.014f + 0.018f * Weather.StormSquall;
+        float speed = 0.012f + 0.004f * MathF.Min(w.Length(), 6f);
         s.DriftX = (s.DriftX - wDir.X * speed * dt) % 256.0;
         s.DriftY = (s.DriftY - wDir.Y * speed * dt) % 256.0;
 

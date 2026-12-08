@@ -17,11 +17,11 @@ internal static unsafe partial class Weather
         _count = 0; _drips = 0; drips = 0;
         if (_off || _failed || !Enabled.V || FrameInputs.Interior) return -1;
         int count = CurrentKind != Kind.None && Density > 0f
-            ? Math.Min((int)(MaxCount.V * Density * DensityScale.V * StormDensityBoost * (snow ? 0.5f : 1f)), CountCap)
+            ? Math.Min((int)(MaxCount.V * Density * DensityScale.V * (snow ? 0.5f : 1f)), CountCap)
             : 0;
         drips = !snow && Cover.V && CasterPass.CoverFresh ? (int)(MaxCount.V * Drips.V * _wet) : 0;
         if (count <= 0 && drips <= 0 && SplashCount() + FootLive(TrackNow) <= 0) return -1;
-        Tick(ApplyStormWind(wind));
+        Tick(wind);
         _count = count; _drips = drips; _drawn += count + drips;
         return count;
     }
@@ -93,7 +93,7 @@ internal static unsafe partial class Weather
     internal static void WriteVk(in Loc l, int kind, Matrix4x4* view, Matrix4x4* proj, Vector3 eye, bool lit, float screenH)
     {
         bool snow = kind == 2;
-        LooseBlock.Set(l.Speed, (snow ? SnowSpeed.V : RainSpeed.V) * StormSpeedBoost);
+        LooseBlock.Set(l.Speed, snow ? SnowSpeed.V : RainSpeed.V);
         LooseBlock.Set(l.Blur, Blur.V);
         LooseBlock.Set(l.PxScale, MathF.Abs(proj->M22) * screenH * 0.5f);
         LooseBlock.Set(l.View, *view);
