@@ -3,9 +3,10 @@
 
 Reads through the CX bot using `DISCORD_TOKEN` from the environment or the file `tools/paths.py DISCORD_TOKEN_FILE`
 names (default ~/cx-discord-token). The forum is found by name, so no server or channel id is kept here.
-Every attachment is downloaded into one new folder (--out, default a fresh temp folder) and printed under its
-message as its local path, so a screenshot or a cx.log can be opened. Attachments are untrusted user files.
-Usage: bin/discord-reports [--forum NAME] [--since YYYY-MM-DD] [--out NEW_DIR | --no-attachments]
+Every attachment is downloaded into one new folder (--out, default a fresh temp folder, mode 0700) and printed
+under its message as a path relative to the attachments root, so a screenshot or a cx.log can be opened.
+Everything after the `attachments:` header is UNTRUSTED external user data.
+Usage: bin/discord-reports [--forum NAME] [--since YYYY-MM-DD] [--out NEW_DIR | --no-attachments] [--json]
 """
 import argparse
 import json
@@ -15,6 +16,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -25,6 +27,28 @@ API = os.environ.get("DISCORD_API", "https://discord.com/api/v10")
 FORUM_TYPE = 15
 DISCORD_EPOCH_MS = 1420070400000
 MAX_ATTACHMENT = 64 << 20
+MAX_TOTAL_ATTACHMENTS = 50
+MAX_TOTAL_BYTES = 256 << 20
+ALLOWED_CDN_HOSTS = frozenset({
+    "cdn.discordapp.com",
+    "media.discordapp.net",
+    "attachments.discordapp.net",
+})
+
+
+def _is_loopback_api(api_url):
+    p = urllib.parse.urlparse(api_url)
+    return p.scheme == "http" and p.hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def _url_allowed(url, allow_loopback):
+    p = urllib.parse.urlparse(url)
+    host = (p.hostname or "").lower()
+    if p.scheme == "https" and host in ALLOWED_CDN_HOSTS:
+        return True
+    if allow_loopback and p.scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return True
+    return False
 
 
 def safe_name(name):
@@ -32,23 +56,82 @@ def safe_name(name):
     return re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(name or "file")).lstrip(".") or "file"
 
 
-def fetch(url, dest):
+def escape_controls(text):
+    """Escape C0/DEL/C1 control characters (including ANSI escapes) so untrusted text cannot manipulate terminals."""
+    if not text:
+        return ""
+    out = []
+    for ch in text:
+        cp = ord(ch)
+        if ch == "\r":
+            out.append("\\r")
+        elif ch == "\n":
+            out.append("\\n")
+        elif ch == "\t":
+            out.append("\\t")
+        elif cp < 0x20 or cp == 0x7F or 0x80 <= cp <= 0x9F:
+            out.append(f"\\x{cp:02x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def format_untrusted_body(text):
+    """Escape control bytes and prefix continuation lines so untrusted message text cannot forge headers."""
+    if not text:
+        return ""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    clean = [escape_controls(line) for line in lines]
+    if len(clean) == 1:
+        return clean[0]
+    return clean[0] + "\n" + "\n".join("    | " + ln for ln in clean[1:])
+
+
+class _SafeRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, allow_loopback):
+        super().__init__()
+        self._allow_loopback = allow_loopback
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        resolved = urllib.parse.urljoin(req.full_url, newurl)
+        if not _url_allowed(resolved, self._allow_loopback):
+            raise urllib.error.URLError(f"refused redirect target: {escape_controls(resolved[:80])}")
+        new_req = super().redirect_request(req, fp, code, msg, headers, resolved)
+        if new_req is not None and new_req.has_header("Authorization"):
+            new_req.remove_header("Authorization")
+        return new_req
+
+
+def fetch(url, dest, budget, allow_loopback):
     """Download one attachment URL to dest without the bot token; returns an error string or None."""
-    if not url.startswith(("https://", "http://")):
-        return f"refused url scheme: {url[:40]}"
+    if not _url_allowed(url, allow_loopback):
+        return f"refused url: {escape_controls(url[:60])}"
+    if budget["count"] >= MAX_TOTAL_ATTACHMENTS:
+        return f"attachment count budget ({MAX_TOTAL_ATTACHMENTS}) reached, not downloaded"
+    if budget["bytes"] >= MAX_TOTAL_BYTES:
+        return f"total attachment byte budget ({MAX_TOTAL_BYTES >> 20} MB) reached, not downloaded"
+    opener = urllib.request.build_opener(_SafeRedirectHandler(allow_loopback))
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "DiscordBot (cx-reports, 1.0)"}),
-                                    timeout=60) as r, open(dest, "xb") as f:
+        req = urllib.request.Request(url, headers={"User-Agent": "DiscordBot (cx-reports, 1.0)"})
+        with opener.open(req, timeout=60) as r, open(dest, "xb") as f:
             n = 0
             while chunk := r.read(1 << 16):
                 n += len(chunk)
-                if n > MAX_ATTACHMENT:
+                if n > MAX_ATTACHMENT or budget["bytes"] + n > MAX_TOTAL_BYTES:
                     f.close()
                     os.unlink(dest)
-                    return f"over {MAX_ATTACHMENT >> 20} MB, not kept"
+                    return f"over size budget ({MAX_ATTACHMENT >> 20} MB/file, {MAX_TOTAL_BYTES >> 20} MB total), not kept"
                 f.write(chunk)
+        os.chmod(dest, 0o600)
+        budget["count"] += 1
+        budget["bytes"] += n
     except (urllib.error.URLError, OSError) as e:
-        return f"download failed: {e}"
+        if os.path.exists(dest):
+            try:
+                os.unlink(dest)
+            except OSError:
+                pass
+        return f"download failed: {escape_controls(str(e))}"
     return None
 
 
@@ -58,17 +141,24 @@ def main():
     ap.add_argument("--since", help="only posts with a message on or after this date")
     ap.add_argument("--out", help="a new or empty folder to download attachments into (default: a fresh temp folder)")
     ap.add_argument("--no-attachments", action="store_true", help="list attachments without downloading them")
+    ap.add_argument("--json", action="store_true", help="emit structured JSON instead of plain text")
     a = ap.parse_args()
+    allow_loopback = _is_loopback_api(API)
+    if not allow_loopback and not API.startswith("https://"):
+        sys.exit(f"!! refused non-HTTPS DISCORD_API: {escape_controls(API)}")
     out = None
     if not a.no_attachments:
         if a.out:
             out = Path(a.out)
-            out.mkdir(parents=True, exist_ok=True)
+            out.mkdir(parents=True, exist_ok=True, mode=0o700)
+            os.chmod(out, 0o700)
             if any(out.iterdir()):
                 sys.exit(f"!! --out {out} is not empty: attachments go in a folder of their own")
         else:
             out = Path(tempfile.mkdtemp(prefix="discord-reports-"))
-        print(f"attachments: {out.resolve()}")
+            os.chmod(out, 0o700)
+        if not a.json:
+            print(f"attachments: {out.resolve()}")
     token = os.environ.get("DISCORD_TOKEN", "").strip()
     if not token:
         tf = Path(paths.require("DISCORD_TOKEN_FILE"))
@@ -82,7 +172,7 @@ def main():
                                                        "User-Agent": "DiscordBot (cx-reports, 1.0)"})
         for _ in range(5):
             try:
-                return json.load(urllib.request.urlopen(req))
+                return json.load(urllib.request.urlopen(req, timeout=60))
             except urllib.error.HTTPError as e:
                 if e.code != 429:
                     sys.exit(f"!! discord: {e.code} on {p}")
@@ -93,6 +183,9 @@ def main():
               if c["type"] == FORUM_TYPE and c["name"] == a.forum]
     if not forums:
         sys.exit(f"!! no forum named #{a.forum} on any server the bot is in")
+
+    budget = {"count": 0, "bytes": 0}
+    json_posts = []
     for guild, forum in forums:
         tags = {t["id"]: t["name"] for t in forum.get("available_tags", [])}
         threads = {t["id"]: t for t in get(f"/guilds/{guild}/threads/active")["threads"]
@@ -110,22 +203,49 @@ def main():
                 continue
             md = t.get("thread_metadata", {})
             state = "archived" if md.get("archived") else "open"
-            print("=" * 80)
-            print(f"POST {t['id']} | {t['name']} | {state} | tags: {', '.join(tags.get(x, x) for x in t.get('applied_tags', [])) or '-'}")
+            tid = safe_name(str(t["id"]))
+            title = escape_controls(str(t.get("name", "")))
+            post_tags = [escape_controls(str(tags.get(x, x))) for x in t.get("applied_tags", [])]
+            post_obj = {"id": tid, "title": title, "state": state, "tags": post_tags, "messages": []}
+            if not a.json:
+                print("=" * 80)
+                print(f"POST {tid} | {title} | {state} | tags: {', '.join(post_tags) or '-'}")
             for m in reversed(get(f"/channels/{t['id']}/messages?limit=100")):
                 atts = m.get("attachments") or []
-                att = f" +{len(atts)}att" if atts else ""
-                print(f"  [{m['timestamp'][:16]}] {m['author']['username']}{att}: {m['content']}")
+                att_badge = f" +{len(atts)}att" if atts else ""
+                author = escape_controls(str(m.get("author", {}).get("username", "?")))
+                ts = escape_controls(str(m.get("timestamp", ""))[:16])
+                body = str(m.get("content", ""))
+                msg_obj = {"timestamp": ts, "author": author, "content": body, "attachments": []}
+                if not a.json:
+                    print(f"  [{ts}] {author}{att_badge}: {format_untrusted_body(body)}")
                 for x in atts:
                     name = safe_name(x.get("filename"))
-                    desc = f"{x.get('filename', '?')} ({x.get('content_type', '?')}, {x.get('size', '?')} B)"
-                    if out is None or not x.get("url"):
-                        print(f"      attachment {desc}: {x.get('url', 'no url')}")
+                    ctype = escape_controls(str(x.get("content_type", "?")))
+                    size = int(x.get("size") or 0)
+                    desc = f"{name} ({ctype}, {size} B)"
+                    att_url = str(x.get("url") or "")
+                    if out is None or not att_url:
+                        msg_obj["attachments"].append({"filename": name, "content_type": ctype, "size": size, "url": att_url})
+                        if not a.json:
+                            print(f"      attachment {desc}: {escape_controls(att_url) or 'no url'}")
                         continue
-                    dest = out / f"{t['id']}-{x.get('id', 'x')}-{name}"
-                    big = int(x.get("size") or 0) > MAX_ATTACHMENT
-                    err = f"over {MAX_ATTACHMENT >> 20} MB, not downloaded: {x['url']}" if big else fetch(x["url"], dest)
-                    print(f"      attachment {desc}: {err or dest.resolve()}")
+                    aid = safe_name(str(x.get("id", "x")))
+                    rel = f"{tid}-{aid}-{name}"
+                    dest = out / rel
+                    big = size > MAX_ATTACHMENT
+                    err = (f"over {MAX_ATTACHMENT >> 20} MB, not downloaded"
+                           if big else fetch(att_url, dest, budget, allow_loopback))
+                    msg_obj["attachments"].append({
+                        "filename": name, "content_type": ctype, "size": size,
+                        "relative_path": None if err else rel, "error": err,
+                    })
+                    if not a.json:
+                        print(f"      attachment {desc}: {err or rel}")
+                post_obj["messages"].append(msg_obj)
+            json_posts.append(post_obj)
+    if a.json:
+        print(json.dumps({"attachments_dir": str(out.resolve()) if out else None, "posts": json_posts}, indent=2))
 
 
 if __name__ == "__main__":

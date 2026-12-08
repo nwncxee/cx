@@ -557,10 +557,12 @@ pub fn parse_dds_with_len(hdr: &[u8], total_len: usize) -> DdsInfo {
     }
 
     if info.w <= 0 || info.h <= 0 || info.w > MAX_SIDE || info.h > MAX_SIDE {
+        info.engine_reads = 0;
         info.err = ERR_BAD_SIZE;
         return info;
     }
     if info.faces == 6 && info.w != info.h {
+        info.engine_reads = 0;
         info.err = ERR_NON_SQUARE_CUBE;
         return info;
     }
@@ -631,6 +633,7 @@ pub fn parse_dds_with_len(hdr: &[u8], total_len: usize) -> DdsInfo {
     info.chain_bytes = off as i64;
 
     if info.present == 0 {
+        info.engine_reads = 0;
         info.err = ERR_TRUNCATED_LEVEL0;
         info.err_avail = avail as i64;
         info.err_detail = l0_sz;
@@ -639,6 +642,7 @@ pub fn parse_dds_with_len(hdr: &[u8], total_len: usize) -> DdsInfo {
     if info.faces == 6 {
         let need = face_stride * 5u64 + l0_sz;
         if avail < need {
+            info.engine_reads = 0;
             info.err = ERR_TRUNCATED_CUBE;
             info.err_avail = avail as i64;
             info.err_detail = need;

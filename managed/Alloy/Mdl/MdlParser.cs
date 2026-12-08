@@ -21,6 +21,9 @@ public static class MdlParser
     /// and both are counted -- a refusal of our own mechanism is never a quiet hole.</summary>
     public static int MaterialHintMisses;
 
+    /// <summary>Maximum raw model payload accepted by <see cref="Parse"/> (64 MiB).</summary>
+    internal const int MaxModelBytes = 64 * 1024 * 1024;
+
     /// <summary>Parse <paramref name="data"/> as the model <paramref name="name"/>; null with
     /// <paramref name="error"/> set when the file is not a model this parser accepts. Optional
     /// <paramref name="beforePost"/> runs on the parsed tree right before <see cref="MdlPost.Run"/> so a worker
@@ -29,6 +32,7 @@ public static class MdlParser
     {
         error = null;
         if (data.Length < 12) { error = "shorter than a model header"; return null; }
+        if (data.Length > MaxModelBytes) { error = $"model exceeds {MaxModelBytes} byte ceiling ({data.Length} bytes)"; return null; }
         // The engine's discriminator: a binary MDL opens with a zero dword (the wrapper's first word), an
         // ASCII one with its first keyword. ModelLoad.cs documents the same test on ReadSync's side.
         bool binary = BinaryPrimitives.ReadUInt32LittleEndian(data) == 0;

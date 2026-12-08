@@ -75,7 +75,51 @@ public static unsafe partial class VulkanToolchain
             ShaderKind.ComputeShader, out string why);
         check.Expect(refused == null, "source that is not GLSL is refused rather than compiled");
         check.Expect(why.Length > 0, "a refusal carries shaderc's own diagnostic");
+
+        CheckIncludeRefusal(check);
         CheckCache(check);
+    }
+
+    /// <summary>Oracles: any unresolved <c>#include</c> directive is refused without opening a file on disk,
+    /// shaderc itself has no filesystem include resolver installed, and a block-commented <c>#include</c> still compiles.</summary>
+    private static void CheckIncludeRefusal(Checker check)
+    {
+        string probe = System.IO.Path.Combine(System.IO.Path.GetTempPath(), $"cx-inc-probe-{Environment.ProcessId}.txt");
+        const string sentinel = "CX_INCLUDE_PROBE_SECRET_TOKEN_98765";
+        try
+        {
+            System.IO.File.WriteAllText(probe, sentinel);
+            string[] vectors =
+            [
+                $"#version 450\n#include \"{probe}\"\nvoid main() {{}}",
+                $"#version 450\n#include\"{probe}\"\nvoid main() {{}}",
+                $"#version 450\n  #  include <{probe}>\nvoid main() {{}}",
+                $"#version 450\n/*\n*/ #include \"{probe}\"\nvoid main() {{}}",
+            ];
+            for (int i = 0; i < vectors.Length; i++)
+            {
+                byte[]? spv = Compile(vectors[i], $"cx_vk_inc_{i}.comp", ShaderKind.ComputeShader, out string err);
+                check.Expect(spv == null && !err.Contains(sentinel, StringComparison.Ordinal),
+                    $"unresolved #include vector {i} is refused without reading disk ({err})");
+            }
+            if (ResolveShaderc() is { } api)
+            {
+                IntPtr comp = api.CompilerInitialize();
+                if (comp != IntPtr.Zero)
+                {
+                    try
+                    {
+                        byte[]? raw = CompileRawNoIncludes(api, comp, vectors[0], "cx_vk_raw_inc.comp", ShaderKind.ComputeShader, out string rawErr);
+                        check.Expect(raw == null && !rawErr.Contains(sentinel, StringComparison.Ordinal),
+                            $"callback-free shaderc refuses #include without reading disk ({rawErr})");
+                    }
+                    finally { api.CompilerRelease(comp); }
+                }
+            }
+            byte[]? commented = Compile("/*\n * #include \"SMAA.h\"\n */\n" + ProbeSource, "cx_vk_comment_inc.comp", ShaderKind.ComputeShader, out string cErr);
+            check.Expect(commented != null, $"a #include inside a block comment still compiles ({cErr})");
+        }
+        finally { try { System.IO.File.Delete(probe); } catch (System.IO.IOException) { } }
     }
 
     /// <summary>The module cache under a corrupt entry and a good one. Oracle: SPIR-V's magic word -- a word the corrupt
@@ -83,7 +127,7 @@ public static unsafe partial class VulkanToolchain
     private static void CheckCache(Checker check)
     {
         string src = ProbeSource + $"// cache probe {Environment.ProcessId}\n";
-        string path = System.IO.Path.Combine(ShaderCache.Dir, $"vk-{CacheKey(src, ShaderKind.ComputeShader):x16}.spv");
+        string path = System.IO.Path.Combine(ShaderCache.Dir, $"vk-{CacheKey(src, ShaderKind.ComputeShader)}.spv");
         try
         {
             System.IO.Directory.CreateDirectory(ShaderCache.Dir);

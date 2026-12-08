@@ -27,6 +27,7 @@ internal static unsafe partial class DdsReader
     private static delegate* unmanaged<byte*, int, int, int, int, int, void> _engRelease;
     private static IntPtr* _getSlot, _releaseSlot;
     private static bool _armed;
+    internal static bool Armed => _armed;
     private static ExtenderLog? _log;
     private static long _agreed, _padded, _refused, _mismatched, _swaps;
     private const int LogCap = 8;

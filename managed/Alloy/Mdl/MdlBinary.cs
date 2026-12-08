@@ -100,10 +100,13 @@ internal static unsafe class MdlBinary
     private const uint TDummy = 1, TLight = 3, TEmitter = 5, TCamera = 9, TReference = 0x11, TTriMesh = 0x21,   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
                        TSkin = 0x61, TAnimMesh = 0xa1, TDangly = 0x121, TAabb = 0x221, TTrigger = 0x421;
 
-    /// <summary>Refusal counters shared across the model and animation tree walks.</summary>
+    /// <summary>Refusal counters and decode budgets shared across the model and animation tree walks.</summary>
     internal sealed class Ctx
     {
         internal int Cycles, Clamped;
+        internal long ControllerFloatsRemaining;
+        internal int EventsRemaining;
+        internal readonly HashSet<int> SeenAnims = new();
     }
 
     internal static ModelDef? Read(ReadOnlySpan<byte> data, string name, out string? error)
@@ -122,7 +125,12 @@ internal static unsafe class MdlBinary
 
         ReadOnlySpan<byte> model = data.Slice(MWrapper, wrap.ModelSize);
         ReadOnlySpan<byte> raw = data.Slice(MWrapper + wrap.ModelSize, wrap.RawSize);
-        var ctx = new Ctx { Clamped = wrap.Clamped };
+        var ctx = new Ctx
+        {
+            Clamped = wrap.Clamped,
+            ControllerFloatsRemaining = Math.Max(4096L, (long)model.Length),
+            EventsRemaining = Math.Max(1024, model.Length / EventBytes),
+        };
 
         var m = new ModelDef
         {
@@ -149,10 +157,18 @@ internal static unsafe class MdlBinary
 
             if (wrap.AnimCount > 0)
             {
-                var anims = new AnimDef[wrap.AnimCount];
+                var anims = new List<AnimDef>(Math.Min(wrap.AnimCount, 1024));
                 for (int i = 0; i < wrap.AnimCount; i++)
-                    anims[i] = ReadAnim(model, raw, I(model, wrap.AnimAt + i * 4), seen, ctx);
-                m.Anims = anims;
+                {
+                    int animAt = I(model, wrap.AnimAt + i * 4);
+                    if (!ctx.SeenAnims.Add(animAt))
+                    {
+                        ctx.Cycles++;
+                        continue;
+                    }
+                    anims.Add(ReadAnim(model, raw, animAt, seen, ctx));
+                }
+                m.Anims = anims.ToArray();
             }
         }
         finally
@@ -184,13 +200,19 @@ internal static unsafe class MdlBinary
         };
         if (plan.EventCount > 0)
         {
-            var ev = new AnimEvent[plan.EventCount];
-            for (int i = 0; i < plan.EventCount; i++)
+            int take = Math.Min(plan.EventCount, ctx.EventsRemaining);
+            if (take < plan.EventCount) ctx.Clamped++;
+            ctx.EventsRemaining -= take;
+            if (take > 0)
             {
-                int r = plan.EventOff + i * EventBytes;
-                ev[i] = new AnimEvent { Time = F(model, r), Name = Resref(model.Slice(r + 4, EventNameChars)) };
+                var ev = new AnimEvent[take];
+                for (int i = 0; i < take; i++)
+                {
+                    int r = plan.EventOff + i * EventBytes;
+                    ev[i] = new AnimEvent { Time = F(model, r), Name = Resref(model.Slice(r + 4, EventNameChars)) };
+                }
+                a.Events = ev;
             }
-            a.Events = ev;
         }
 
         if (plan.RootAt > 0)
@@ -307,10 +329,19 @@ internal static unsafe class MdlBinary
                 };
                 if (rec.HasData != 0)
                 {
-                    t.Times = new float[rec.Keys];
-                    t.Values = new float[rec.Keys * rec.Per];
-                    for (int k = 0; k < rec.Keys; k++) t.Times[k] = F(model, rec.TimeByteOff + k * 4);
-                    for (int k = 0; k < rec.Keys * rec.Per; k++) t.Values[k] = F(model, rec.ValByteOff + k * 4);
+                    long need = (long)rec.Keys + (long)rec.Keys * rec.Per;
+                    if (need <= ctx.ControllerFloatsRemaining)
+                    {
+                        ctx.ControllerFloatsRemaining -= need;
+                        t.Times = new float[rec.Keys];
+                        t.Values = new float[rec.Keys * rec.Per];
+                        for (int k = 0; k < rec.Keys; k++) t.Times[k] = F(model, rec.TimeByteOff + k * 4);
+                        for (int k = 0; k < rec.Keys * rec.Per; k++) t.Values[k] = F(model, rec.ValByteOff + k * 4);
+                    }
+                    else
+                    {
+                        ctx.Clamped++;
+                    }
                 }
                 outp[i] = t;
             }

@@ -120,18 +120,18 @@ public sealed unsafe partial class RasterReader
     }
 
     /// <summary>Decode a <see cref="Verdict.Pixels"/> TGA into <paramref name="dst"/> (<see cref="Tga.Bytes"/> long),
-    /// routing in-place uncompressed buffers through a dedicated entry point so Rust never sees aliasing slices.</summary>
-    internal static void DecodeTga(ReadOnlySpan<byte> raw, in Tga t, Span<byte> dst)
+    /// routing in-place uncompressed buffers through a dedicated entry point so Rust never sees aliasing slices.
+    /// Returns false if the native decoder refused the buffer.</summary>
+    internal static bool DecodeTga(ReadOnlySpan<byte> raw, in Tga t, Span<byte> dst)
     {
         NativeTgaInfo nt = ToNative(in t);
         if (!t.Rle && t.Cmap == 0 && t.Offset <= raw.Length && !dst.IsEmpty
             && Unsafe.AreSame(ref MemoryMarshal.GetReference(raw[t.Offset..]), ref MemoryMarshal.GetReference(dst)))
         {
-            fixed (byte* dp = dst) cxrs_tga_decode_inplace(dp, (nuint)dst.Length, &nt);
-            return;
+            fixed (byte* dp = dst) return cxrs_tga_decode_inplace(dp, (nuint)dst.Length, &nt) != 0;
         }
         fixed (byte* rp = raw, dp = dst)
-            cxrs_tga_decode(rp, (nuint)raw.Length, &nt, dp, (nuint)dst.Length);
+            return cxrs_tga_decode(rp, (nuint)raw.Length, &nt, dp, (nuint)dst.Length) != 0;
     }
 
     /// <summary>The first of the <paramref name="px"/> pairs whose layer has no cached row, or -1.</summary>

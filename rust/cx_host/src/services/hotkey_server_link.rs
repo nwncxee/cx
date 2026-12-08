@@ -10,6 +10,8 @@ use crate::engine_gen::fns::HandleServerToPlayerMessageFn;
 use crate::service::{HostContext, RustService};
 
 const MAX_ARMED: usize = 256;
+/// Inbound `ARM_SET_MINOR` packet byte cap (16 KiB): holds well over `MAX_ARMED` integer keycodes.
+const MAX_ARM_SET_PACKET_BYTES: usize = 16 * 1024;
 /// Generous inbound `POLICY_MINOR` packet byte cap (2 MiB): accommodates large card/policy batches while preventing OOM.
 const MAX_POLICY_PACKET_BYTES: usize = 2 * 1024 * 1024;
 const FRAME_MARKER: u8 = b'P';
@@ -112,6 +114,13 @@ unsafe extern "C" fn on_inbound(self_ptr: isize, data: *mut u8, size: u32) -> u3
                         return 1;
                     }
                     ARM_SET_MINOR => {
+                        if payload.len() > MAX_ARM_SET_PACKET_BYTES {
+                            crate::log::global_always(&format!(
+                                "ServerLink: refusing oversized arm set packet ({} > {MAX_ARM_SET_PACKET_BYTES} bytes)",
+                                payload.len()
+                            ));
+                            return 1;
+                        }
                         handle_arm_set(payload);
                         return 1;
                     }

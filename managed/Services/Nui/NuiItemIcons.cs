@@ -344,10 +344,12 @@ internal static unsafe partial class NuiItemIcons
     {
         why = "";
         if (*(IntPtr*)_rules == IntPtr.Zero) return true;
-        if (BaseItemOf((int)look->BaseItem).IsNull) { why = $"base item {look->BaseItem} is not in the client's baseitems.2da"; return false; }
+        CNWBaseItem b = BaseItemOf((int)look->BaseItem);
+        if (b.IsNull) { why = $"base item {look->BaseItem} is not in the client's baseitems.2da"; return false; }
         if (look->VisualEffect != 0 && !NuiModelGuard.RowInTable(look->VisualEffect - 1, NuiModelTarget.ItemVisualEffectRows()))
         { why = $"item visual effect {look->VisualEffect} is past the rows the client's item visual effects table has"; return false; }
-        if (look->BaseItem != NuiModelGuard.CloakBaseItem || NuiModelGuard.RowInTable(look->Models[0], NuiModelTarget.CloakModelRows())) return true;
+        bool isCloak = look->BaseItem == NuiModelGuard.CloakBaseItem || NuiModelGear.BodyOf(b.EquipSlots) == NuiModelGear.CloakSlot;
+        if (!isCloak || NuiModelGuard.RowInTable(look->Models[0], NuiModelTarget.CloakModelRows())) return true;
         why = $"cloak model {look->Models[0]} is past the rows the client's cloakmodel.2da has";
         return false;
     }

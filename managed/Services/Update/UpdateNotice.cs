@@ -58,22 +58,29 @@ internal sealed class UpdateNotice
     /// <summary>Ask the source, judge what it returns, and publish the badge. Blocking: off the game thread.</summary>
     public void Check()
     {
-        ConsentChanged();
-        if (_k.Consent.V != UpdateKnobs.Yes) return;
-        byte[]? text = _fetch(ManifestUrl), sig = _fetch(SignatureUrl);
-        if (text == null || sig == null) return;
-        if (SshSig.Verify(text, System.Text.Encoding.UTF8.GetString(sig), _keys, out string why) == null)
+        try
         {
-            _log.Info("UpdateNotice: the update notice was refused: " + why);
-            return;
+            ConsentChanged();
+            if (_k.Consent.V != UpdateKnobs.Yes) return;
+            byte[]? text = _fetch(ManifestUrl), sig = _fetch(SignatureUrl);
+            if (text == null || sig == null) return;
+            if (SshSig.Verify(text, System.Text.Encoding.UTF8.GetString(sig), _keys, out string why) == null)
+            {
+                _log.Info("UpdateNotice: the update notice was refused: " + PlayerIdentity.SanitizePart(why));
+                return;
+            }
+            UpdateManifest? m = UpdateManifest.Parse(System.Text.Encoding.UTF8.GetString(text));
+            if (m == null) { _log.Info("UpdateNotice: the update notice was refused: not a cx-update notice"); return; }
+            if (!Newer(m.Version, _running)) return;
+            if (_k.Found.V != m.Version) _k.Found.Set(m.Version);
+            if (!Beyond(m.Version, _k.Muted.V)) return;
+            Notice = m;
+            if (Beyond(m.Version, _k.Seen.V)) _gear.Raise(this, NewTip(m.Version), _k.Group);
         }
-        UpdateManifest? m = UpdateManifest.Parse(System.Text.Encoding.UTF8.GetString(text));
-        if (m == null) { _log.Info("UpdateNotice: the update notice was refused: not a cx-update notice"); return; }
-        if (!Newer(m.Version, _running)) return;
-        if (_k.Found.V != m.Version) _k.Found.Set(m.Version);
-        if (!Beyond(m.Version, _k.Muted.V)) return;
-        Notice = m;
-        if (Beyond(m.Version, _k.Seen.V)) _gear.Raise(this, NewTip(m.Version), _k.Group);
+        catch (Exception e)
+        {
+            _log.Info("UpdateNotice: update check failed safely: " + PlayerIdentity.SanitizePart(e.Message));
+        }
     }
 
     /// <summary>The player answered the question: an unanswered one asks on the gear, any answer takes it down.</summary>

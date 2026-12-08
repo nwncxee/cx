@@ -19,6 +19,7 @@
 # --showcase NAME hosts tools/live/showcase/NAME.{nss,policy} instead, so a scene the saves do not hold -- a
 # grass area, say -- is measurable: the script walks the PC and settles the scene itself, and no save is needed.
 set -uo pipefail
+umask 077
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 SAVES=""; SHOW=""; SOAK=90; LABEL="run"; OVERRIDES=(); EXTRA=""; OVR=""; LIVE=(); PASSTIME=0; CONNECT=""; LOGIN=""
 while [ $# -gt 0 ]; do
@@ -53,7 +54,9 @@ if [ -f "$USER_CFG" ]; then
 fi
 for o in ${OVERRIDES+"${OVERRIDES[@]}"}; do args+=(--cfg "$o"); done
 
-OUT="${TMPDIR:-/tmp}/cx-perf-$LABEL-$(date +%H%M%S)"
+SAFE_LABEL=$(printf '%s' "$LABEL" | tr -c 'A-Za-z0-9._-' '_')
+OUT="$(mktemp -d "${TMPDIR:-/tmp}/cx-perf-${SAFE_LABEL}-XXXXXX")"
+chmod 700 "$OUT"
 half=$(( SOAK * 500 ))
 if [ "$PASSTIME" = 1 ]; then
     "$ROOT/tools/gpu-passtime/build.sh" >/dev/null || { echo "perf-save: the passtime layer did not build" >&2; exit 2; }

@@ -60,6 +60,7 @@ public sealed unsafe class UiHostService : IExtenderService
         _getGuiScale = EngineFn.GetGuiScale;
         _resetStates = EngineFn.RiResetRenderStates;
         _bindBuffer = EngineFn.RiBindBuffer;
+        EngineTtfGuard.Install(log, hooks);
         _swapOrig = hooks.InstallSwapBuffers(&OnSwap);
         log.Info(_swapOrig != null
             ? "UiHostService: frame present owned (SwapBuffers) -- driving the window registry"

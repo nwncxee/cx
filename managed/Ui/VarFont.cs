@@ -20,20 +20,29 @@ internal static unsafe class VarFont
     /// <summary>gvar's tuple flags.</summary>
     private const int EmbeddedPeak = 0x8000, Intermediate = 0x4000, PrivatePoints = 0x2000, TupleIndexMask = 0x0FFF, SharedPoints = 0x8000, CountMask = 0x0FFF;   // not-an-offset: gvar tuple flags
 
+    /// <summary>Safety ceilings on variable-font instancing so a hostile <c>fvar</c>/<c>gvar</c> cannot burn unbounded CPU.</summary>
+    private const int MaxAxes = 64;
+    private const int MaxTuplesPerGlyph = 4096;
+    private const long MaxTupleAxisSteps = 8_000_000;
+
     /// <summary>The font at <paramref name="index"/> of <paramref name="font"/> at weight <paramref name="weight"/>, every
     /// other axis at its default, as a static font; null when it is not a variable TrueType font.</summary>
     public static byte[]? Instance(byte[] font, int index, int weight)
     {
         try
         {
+            if (font == null || font.Length < 12 || font.Length > Sfnt.MaxFontBytes) return null;
             var f = new Reader(font, index);
-            if (!f.Has("fvar") || !f.Has("gvar") || !f.Has("glyf") || !f.Has("loca") || !f.Has("hmtx")) return null;
+            if (!f.Has("fvar") || !f.Has("gvar") || !f.Has("glyf") || !f.Has("loca") || !f.Has("hmtx")
+                || !f.Has("head") || !f.Has("hhea") || !f.Has("maxp"))
+                return null;
             double[] at = Normalize(f, weight);
+            if (at.Length == 0 || at.Length > MaxAxes) return null;
             Glyph[] glyphs = Glyphs(f);
             ApplyVariations(f, glyphs, at);
             return Write(f, glyphs);
         }
-        catch (ArgumentOutOfRangeException) { return null; }   // a table pointing past the file
+        catch (Exception) { return null; }
     }
 
     /// <summary>One glyph as read and varied: an outline's points (or a composite's component offsets) followed by the
@@ -178,6 +187,7 @@ internal static unsafe class VarFont
     {
         int gvar = f.Table("gvar");
         int axes = f.U16(gvar + 4), sharedAt = gvar + (int)f.U32(gvar + 8);
+        if (axes <= 0 || axes > MaxAxes || axes != at.Length) throw new ArgumentOutOfRangeException(nameof(at));
         int count = Math.Min(f.U16(gvar + 12), glyphs.Length);
         bool longOffsets = (f.U16(gvar + 14) & 1) != 0;
         int data = gvar + (int)f.U32(gvar + 16);
@@ -185,6 +195,7 @@ internal static unsafe class VarFont
         var peak = new double[axes];
         var start = new double[axes];
         var end = new double[axes];
+        long budget = 0;
         for (int g = 0; g < count; g++)
         {
             int from = Off(g), to = Off(g + 1);
@@ -193,6 +204,9 @@ internal static unsafe class VarFont
             int gv = data + from;
             int header = f.U16(gv);
             int tuples = header & CountMask;
+            if (tuples > MaxTuplesPerGlyph) throw new ArgumentOutOfRangeException(nameof(tuples));
+            budget += (long)tuples * axes;
+            if (budget > MaxTupleAxisSteps) throw new ArgumentOutOfRangeException(nameof(tuples));
             int serial = gv + f.U16(gv + 2);
             int[]? sharedPoints = null;
             if ((header & SharedPoints) != 0) sharedPoints = f.Points(ref serial);
@@ -259,8 +273,10 @@ internal static unsafe class VarFont
         if (gl.Parts == null && gl.Contours > 0)
             for (int c = 0, first = 0; c < gl.Contours; first = gl.Ends[c] + 1, c++)
             {
-                Interpolate(gl.X, tx, touched, first, gl.Ends[c]);
-                Interpolate(gl.Y, ty, touched, first, gl.Ends[c]);
+                int last = gl.Ends[c];
+                if (first < 0 || last < first || last >= n) throw new ArgumentOutOfRangeException(nameof(gl));
+                Interpolate(gl.X, tx, touched, first, last);
+                Interpolate(gl.Y, ty, touched, first, last);
             }
         for (int i = 0; i < n; i++) { gl.Dx[i] += tx[i] * scalar; gl.Dy[i] += ty[i] * scalar; }
     }

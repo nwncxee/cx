@@ -152,7 +152,7 @@ public sealed unsafe partial class ChatService : IExtenderService
             // Tells are rare + this path is cold: log every one unconditionally (throttle covers the rest). Never the text:
             // cx.log is what a bug report attaches, and a player's private messages are not ours to post.
             if ((channel & InboundChannel.Tell) != 0)
-                _log?.Info($"[chat] tell ingest: pid={playerId} local={_playerResolver?.LocalIngestId()} recip=\"{tellRecip}\" chars={raw.Length}");
+                _log?.Info($"[chat] tell ingest: pid={playerId} local={_playerResolver?.LocalIngestId()} recip=#{PlayerIdentity.LogTag(tellRecip)} chars={raw.Length}");
             _store.Append(line);
             if (ChatKnobs.Notify.V
                 && SpeechNotify.ShouldNotify(channel, playerId, _playerResolver?.LocalIngestId(), DesktopNotify.Background))

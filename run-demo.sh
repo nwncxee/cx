@@ -23,7 +23,10 @@ fi
 # lives too -- a headless run there would push the last game session's log along its parts. Give the demo its
 # own HOME and XDG_DATA_HOME so the two can never collide: the settings file and the logs folder sit in the
 # client's user directory under it, and a player's cx.cfg moves the defaults the SelfCheck suites assert.
-DEMOHOME="${TMPDIR:-/tmp}/cx-demo"
+DEMO_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/cx-demo.XXXXXX")"
+chmod 700 "$DEMO_ROOT"
+trap 'rm -rf "$DEMO_ROOT"' EXIT
+DEMOHOME="$DEMO_ROOT/demo"
 mkdir -p "$DEMOHOME"
 # The logs folder of the user directory under a demo home: no engine reads nwn.ini here, so no alias moves it.
 logs_of() { printf '%s' "$1/.local/share/Neverwinter Nights/logs"; }
@@ -45,13 +48,13 @@ rm -rf "$DEMOHOME/.local"
 
 # 2. Rot case (#457): a copy of sh is an unknown host build-id, so the extender must stand down whole.
 # (sh, not env: a multi-call coreutils dispatches on argv[0] and refuses the name nwmain-rot; #633 needs it.)
-ROTHOME="${TMPDIR:-/tmp}/cx-demo-rot"
+ROTHOME="$DEMO_ROOT/rot"
 rm -rf "$ROTHOME"; mkdir -p "$ROTHOME"
 cp "$(readlink -f "$(command -v sh)")" "$ROTHOME/nwmain-rot"
 ROTLOG="$(logs_of "$ROTHOME")/cx.log"
 
 # 3. Old general.logs=0: the launch must still write cx.log and rotate the last launch into cx.1.log.
-OFFHOME="${TMPDIR:-/tmp}/cx-demo-logs-off"
+OFFHOME="$DEMO_ROOT/logs-off"
 rm -rf "$OFFHOME"; mkdir -p "$OFFHOME/.local/share/Neverwinter Nights"
 echo "general.logs=0" > "$OFFHOME/.local/share/Neverwinter Nights/cx.cfg"
 OFFLOGS="$(logs_of "$OFFHOME")"
@@ -59,7 +62,7 @@ mkdir -p "$OFFLOGS"
 echo "the last launch" > "$OFFLOGS/cx.log"
 
 # 4. Populated cx.cfg: every self-check passes under SelfCheckGuard and cx.cfg survives unchanged.
-CFGHOME="${TMPDIR:-/tmp}/cx-demo-cfg"
+CFGHOME="$DEMO_ROOT/cfg"
 rm -rf "$CFGHOME"; mkdir -p "$CFGHOME/.local/share/Neverwinter Nights"
 CFGFILE="$CFGHOME/.local/share/Neverwinter Nights/cx.cfg"
 cat > "$CFGFILE" <<'EOF'

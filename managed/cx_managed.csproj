@@ -21,7 +21,9 @@
     <Copyright>Copyright (c) 2026 Michał Piasecki</Copyright>
     <!-- `dotnet publish -r win-x64` cross-compiles the .dll on Linux (unsupported by
          Microsoft, works): see the win-x64 block below and build-win.sh. -->
+    <RuntimeIdentifiers>linux-x64;win-x64</RuntimeIdentifiers>
     <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">linux-x64</RuntimeIdentifier>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <!-- Packs come from nuget.org, as in the release build, never from the SDK's own packs/ folder: a distro's
          SDK may patch the OpenSSL shim there to open libssl at one fixed path (tools/ssl-by-name.sh refuses it). -->
     <PrunePackageTargetingPackRoots>$(NetCoreTargetingPackRoot)</PrunePackageTargetingPackRoots>

@@ -63,15 +63,17 @@ public sealed unsafe class SelectableText
         return start + count;
     }
 
+    private const int StackClipboardBytes = 1024;
+
     /// <summary>Copy plain text to the system clipboard (SDL_SetClipboardText). No-op (false) for empty text or an
     /// unresolved symbol (run-demo / non-Linux). Callers pass already color-stripped prose.</summary>
     public static bool Copy(string text)
     {
         if (EngineFn.SdlSetClipboardText == null || text.Length == 0) return false;
-        byte[] u = Encoding.UTF8.GetBytes(text);
-        Span<byte> buf = stackalloc byte[u.Length + 1];
-        u.CopyTo(buf);
-        buf[u.Length] = 0;
+        int n = Encoding.UTF8.GetByteCount(text);
+        Span<byte> buf = n < StackClipboardBytes ? stackalloc byte[n + 1] : new byte[n + 1];
+        Encoding.UTF8.GetBytes(text, buf);
+        buf[n] = 0;
         fixed (byte* b = buf) EngineFn.SdlSetClipboardText(b);
         return true;
     }

@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Microsoft.CodeAnalysis.BannedApiAnalyzers": {
+        "type": "Direct",
+        "requested": "[4.14.0, )",
+        "resolved": "4.14.0",
+        "contentHash": "gSWJlDWwmDhtbrEJGiHqvEjz9KthIiFD0qYB8zZ6a7z+xpMSPEtM9yTYELSa58iFWYlzSRqP9FXO6KoT3+ZMtg=="
+      },
+      "Microsoft.DotNet.ILCompiler": {
+        "type": "Direct",
+        "requested": "[10.0.12, )",
+        "resolved": "10.0.12",
+        "contentHash": "ot5bJPvapMvlpv4vCE3aG8VjXkzeFTd1Qvlu7t+4Qt6h2PmQq3fB4KbsfOwxe9NIM0Ljy+ahJpZ6YpoZjyIZrg=="
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[10.0.12, )",
+        "resolved": "10.0.12",
+        "contentHash": "MX0cVGrwTZ/sXD8rdsbA3NcQSslKoSQOoj4mphqQP4inzI58pABXgECofeMT4zE5L4e3IMGGwZv9E9No/ZwH2Q=="
+      },
+      "Vortice.ShaderCompiler": {
+        "type": "Direct",
+        "requested": "[1.9.0, )",
+        "resolved": "1.9.0",
+        "contentHash": "GiziEzWAkKSGlSJsWfe5Ofo/ES9utgva2h3ojdBV+6JnMAW0PQ0vW1BF7w7eemacq+7LV6+qOp/uM3SdSXZWqQ==",
+        "dependencies": {
+          "Silk.NET.Shaderc.Native": "2.23.0"
+        }
+      },
+      "Vortice.Vulkan": {
+        "type": "Direct",
+        "requested": "[3.3.0, )",
+        "resolved": "3.3.0",
+        "contentHash": "IaI4AVOneoXpO71xhyJv47C96s7WeiLkbRj8DUP+aKdpSuqoWIDifHtpWSS18NNRjKepQkiV5m5OL1f8j3W05A=="
+      },
+      "Vortice.VulkanMemoryAllocator": {
+        "type": "Direct",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "QOXgJJNbcMO4WX1vvS27Rk2ZU5JS64k/xeM53gVj+TiyYmXvupdBYRCD0umHSEH/rT9RxdTc4StVwGYxqsvMwg==",
+        "dependencies": {
+          "Vortice.Vulkan": "3.3.0"
+        }
+      },
+      "Silk.NET.Shaderc.Native": {
+        "type": "Transitive",
+        "resolved": "2.23.0",
+        "contentHash": "H6OMLIWdh2HITvkmj+ALs8LTIdQvQ2/JTtkDXinVbJ3xxrQIBXhVmc9jnuTQ67YDybGlENSMrgthzhLwK0rjnQ=="
+      }
+    },
+    "net10.0/linux-x64": {
+      "Vortice.VulkanMemoryAllocator": {
+        "type": "Direct",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "QOXgJJNbcMO4WX1vvS27Rk2ZU5JS64k/xeM53gVj+TiyYmXvupdBYRCD0umHSEH/rT9RxdTc4StVwGYxqsvMwg==",
+        "dependencies": {
+          "Vortice.Vulkan": "3.3.0"
+        }
+      },
+      "Silk.NET.Shaderc.Native": {
+        "type": "Transitive",
+        "resolved": "2.23.0",
+        "contentHash": "H6OMLIWdh2HITvkmj+ALs8LTIdQvQ2/JTtkDXinVbJ3xxrQIBXhVmc9jnuTQ67YDybGlENSMrgthzhLwK0rjnQ=="
+      }
+    },
+    "net10.0/win-x64": {
+      "Vortice.VulkanMemoryAllocator": {
+        "type": "Direct",
+        "requested": "[1.8.0, )",
+        "resolved": "1.8.0",
+        "contentHash": "QOXgJJNbcMO4WX1vvS27Rk2ZU5JS64k/xeM53gVj+TiyYmXvupdBYRCD0umHSEH/rT9RxdTc4StVwGYxqsvMwg==",
+        "dependencies": {
+          "Vortice.Vulkan": "3.3.0"
+        }
+      },
+      "Silk.NET.Shaderc.Native": {
+        "type": "Transitive",
+        "resolved": "2.23.0",
+        "contentHash": "H6OMLIWdh2HITvkmj+ALs8LTIdQvQ2/JTtkDXinVbJ3xxrQIBXhVmc9jnuTQ67YDybGlENSMrgthzhLwK0rjnQ=="
+      }
+    }
+  }
+}

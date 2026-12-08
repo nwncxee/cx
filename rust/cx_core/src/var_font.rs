@@ -25,6 +25,27 @@ pub const TAG_TTCF: u32 = 0x7474_6366;
 pub const MAX_TTC_FONTS: usize = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_COMPONENTS: usize = 4096;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_FONT_BYTES: usize = 16 * 1024 * 1024;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_SFNT_TABLES: usize = 256;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_HEAD: u32 = 0x6865_6164;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_HHEA: u32 = 0x6868_6561;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_MAXP: u32 = 0x6D61_7870;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_HMTX: u32 = 0x686D_7478;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_CMAP: u32 = 0x636D_6170;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_LOCA: u32 = 0x6C6F_6361;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_GLYF: u32 = 0x676C_7966;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+const TAG_CFF: u32 = 0x4346_4620;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 const ARG_WORDS: u16 = 0x0001;
@@ -412,6 +433,7 @@ pub fn decode_simple_glyph(b: &[u8], at: usize, contours: i32) -> Option<SimpleG
     }
     let mut ends: Vec<i32> = Vec::new();
     let mut ci: usize = 0;
+    let mut prev_end: i32 = -1;
     while ci < c_u {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
@@ -423,6 +445,10 @@ pub fn decode_simple_glyph(b: &[u8], at: usize, contours: i32) -> Option<SimpleG
             verus_builtin::decreases(c_u - ci);
         });
         let e = read_u16_be(b, ends_start + ci * 2) as i32;
+        if ci > 0 && e <= prev_end {
+            return None;
+        }
+        prev_end = e;
         ends.push(e);
         ci = ci + 1;
     }
@@ -747,6 +773,423 @@ pub fn sfnt_header_params(num_tables: u16) -> SfntHeaderParams {
     }
 }
 
+#[allow(unused_variables)]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        forall|k: int| 0 <= k < tables.len() as int ==> (
+            0 <= tables[k].off
+            && 0 <= tables[k].len
+            && (tables[k].off as usize) + (tables[k].len as usize) <= b_len
+        ),
+    ensures
+        r.is_some() ==> (r.unwrap().0 + r.unwrap().1 <= b_len),
+))]
+fn find_sfnt_table(tables: &[SfntTableRec], tag: u32, b_len: usize) -> Option<(usize, usize)> {
+    let mut i: usize = 0;
+    while i < tables.len() {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= tables.len(),
+                forall|k: int| 0 <= k < tables.len() as int ==> (
+                    0 <= tables[k].off
+                    && 0 <= tables[k].len
+                    && (tables[k].off as usize) + (tables[k].len as usize) <= b_len
+                ),
+            ]);
+            verus_builtin::decreases(tables.len() - i);
+        });
+        if tables[i].tag == tag {
+            return Some((tables[i].off as usize, tables[i].len as usize));
+        }
+        i = i + 1;
+    }
+    None
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        start <= end && end <= b.len(),
+    ensures
+        true,
+))]
+fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: usize) -> bool {
+    if contours == 0 {
+        return end - start >= 10;
+    }
+    if end - start < 10 {
+        return false;
+    }
+    let ends_start = start + 10;
+    if contours > (end - ends_start) / 2 {
+        return false;
+    }
+    let mut ci: usize = 0;
+    let mut prev_end: i32 = -1;
+    while ci < contours {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                ci <= contours,
+                ends_start + contours * 2 <= end,
+                end <= b.len(),
+                prev_end <= 65535,
+            ]);
+            verus_builtin::decreases(contours - ci);
+        });
+        let e = read_u16_be(b, ends_start + ci * 2) as i32;
+        if ci > 0 && e <= prev_end {
+            return false;
+        }
+        prev_end = e;
+        ci = ci + 1;
+    }
+    if prev_end < 0 {
+        return false;
+    }
+    let count = (prev_end as usize) + 1;
+    let mut p = ends_start + contours * 2;
+    if end - p < 2 {
+        return false;
+    }
+    let instr_len = read_u16_be(b, p) as usize;
+    p = p + 2;
+    if instr_len > end - p {
+        return false;
+    }
+    p = p + instr_len;
+
+    let mut x_bytes: usize = 0;
+    let mut y_bytes: usize = 0;
+    let mut i: usize = 0;
+    while i < count {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= count,
+                p <= end,
+                end <= b.len(),
+                x_bytes <= i * 2,
+                y_bytes <= i * 2,
+                count <= 65536,
+            ]);
+            verus_builtin::decreases(count - i);
+        });
+        if p >= end {
+            return false;
+        }
+        let fb = b[p];
+        p = p + 1;
+        let x_step: usize = if (fb & 2) != 0 { 1 } else if (fb & 16) == 0 { 2 } else { 0 };
+        let y_step: usize = if (fb & 4) != 0 { 1 } else if (fb & 32) == 0 { 2 } else { 0 };
+        let mut run: usize = 1;
+        if (fb & 8) != 0 {
+            if p >= end {
+                return false;
+            }
+            let rep = b[p] as usize;
+            p = p + 1;
+            if rep > count - i - 1 {
+                return false;
+            }
+            run = run + rep;
+        }
+        x_bytes = x_bytes + run * x_step;
+        y_bytes = y_bytes + run * y_step;
+        i = i + run;
+    }
+    x_bytes <= end - p && y_bytes <= (end - p) - x_bytes
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        start <= end && end <= b.len(),
+    ensures
+        true,
+))]
+fn validate_composite_glyph_bounds(b: &[u8], start: usize, end: usize, num_glyphs: usize) -> bool {
+    let mut p = start;
+    let mut iter: usize = 0;
+    while iter < MAX_COMPONENTS {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                iter <= MAX_COMPONENTS,
+                p <= end,
+                end <= b.len(),
+            ]);
+            verus_builtin::decreases(MAX_COMPONENTS - iter);
+        });
+        if end - p < 4 {
+            return false;
+        }
+        let flags = read_u16_be(b, p);
+        let glyph = read_u16_be(b, p + 2) as usize;
+        p = p + 4;
+        if glyph >= num_glyphs {
+            return false;
+        }
+        let arg_bytes: usize = if (flags & ARG_WORDS) != 0 { 4 } else { 2 };
+        if arg_bytes > end - p {
+            return false;
+        }
+        p = p + arg_bytes;
+        let tlen: usize = if (flags & SCALE) != 0 {
+            2
+        } else if (flags & XY_SCALE) != 0 {
+            4
+        } else if (flags & TWO_BY_TWO) != 0 {
+            8
+        } else {
+            0
+        };
+        if tlen > end - p {
+            return false;
+        }
+        p = p + tlen;
+        iter = iter + 1;
+        if (flags & MORE) == 0 {
+            return true;
+        }
+    }
+    false
+}
+
+/// Validate an untrusted SFNT/TTF/TTC font buffer before passing it to `stb_truetype` (which takes no
+/// length parameter and performs unchecked pointer reads and 32-bit `w * h` allocations).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
+))]
+pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
+    if b.len() < 12 || b.len() > MAX_FONT_BYTES {
+        return false;
+    }
+    let at = match sfnt_font_offset(b, index) {
+        Some(v) => v,
+        None => return false,
+    };
+    let sfnt_tag = read_u32_be(b, at);
+    if sfnt_tag != TAG_TRUETYPE && sfnt_tag != TAG_TRUEMAC && sfnt_tag != TAG_OTTO {
+        return false;
+    }
+    let tables = match sfnt_table_dir(b, index) {
+        Some(v) => v,
+        None => return false,
+    };
+    if tables.is_empty() || tables.len() > MAX_SFNT_TABLES {
+        return false;
+    }
+
+    let (head_off, head_len) = match find_sfnt_table(&tables, TAG_HEAD, b.len()) {
+        Some(v) => v,
+        None => return false,
+    };
+    if head_len < 54 {
+        return false;
+    }
+    let units_per_em = read_u16_be(b, head_off + 18);
+    if units_per_em < 16 || units_per_em > 16384 {
+        return false;
+    }
+    let hx0 = read_i16_be(b, head_off + 36);
+    let hy0 = read_i16_be(b, head_off + 38);
+    let hx1 = read_i16_be(b, head_off + 40);
+    let hy1 = read_i16_be(b, head_off + 42);
+    if hx0 > hx1 || hy0 > hy1 {
+        return false;
+    }
+    let loca_fmt = read_i16_be(b, head_off + 50);
+    if loca_fmt != 0 && loca_fmt != 1 {
+        return false;
+    }
+
+    let (hhea_off, hhea_len) = match find_sfnt_table(&tables, TAG_HHEA, b.len()) {
+        Some(v) => v,
+        None => return false,
+    };
+    if hhea_len < 36 {
+        return false;
+    }
+    let ascent = read_i16_be(b, hhea_off + 4) as i32;
+    let descent = read_i16_be(b, hhea_off + 6) as i32;
+    if ascent - descent <= 0 {
+        return false;
+    }
+    let num_hmetrics = read_u16_be(b, hhea_off + 34) as usize;
+    if num_hmetrics == 0 {
+        return false;
+    }
+
+    let (maxp_off, maxp_len) = match find_sfnt_table(&tables, TAG_MAXP, b.len()) {
+        Some(v) => v,
+        None => return false,
+    };
+    if maxp_len < 6 {
+        return false;
+    }
+    let num_glyphs = read_u16_be(b, maxp_off + 4) as usize;
+    if num_glyphs == 0 || num_hmetrics > num_glyphs {
+        return false;
+    }
+
+    let (_hmtx_off, hmtx_len) = match find_sfnt_table(&tables, TAG_HMTX, b.len()) {
+        Some(v) => v,
+        None => return false,
+    };
+    let need_hmtx = num_hmetrics * 4 + (num_glyphs - num_hmetrics) * 2;
+    if hmtx_len < need_hmtx {
+        return false;
+    }
+
+    let (cmap_off, cmap_len) = match find_sfnt_table(&tables, TAG_CMAP, b.len()) {
+        Some(v) => v,
+        None => return false,
+    };
+    if cmap_len < 4 {
+        return false;
+    }
+    let cmap_tables = read_u16_be(b, cmap_off + 2) as usize;
+    if cmap_tables > (cmap_len - 4) / 8 {
+        return false;
+    }
+    let mut ci: usize = 0;
+    while ci < cmap_tables {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                ci <= cmap_tables,
+                cmap_off + cmap_len <= b.len(),
+                cmap_len >= 4,
+                cmap_tables <= (cmap_len - 4) / 8,
+            ]);
+            verus_builtin::decreases(cmap_tables - ci);
+        });
+        let rec = cmap_off + 4 + ci * 8;
+        let sub_rel = read_u32_be(b, rec + 4) as usize;
+        if sub_rel > cmap_len || cmap_len - sub_rel < 2 {
+            return false;
+        }
+        let sub_rem = cmap_len - sub_rel;
+        let sub_at = cmap_off + sub_rel;
+        let fmt = read_u16_be(b, sub_at);
+        if fmt == 0 {
+            if sub_rem < 262 {
+                return false;
+            }
+        } else if fmt == 4 {
+            if sub_rem < 16 {
+                return false;
+            }
+            let seg_x2 = read_u16_be(b, sub_at + 6) as usize;
+            if seg_x2 < 2 || (seg_x2 & 1) != 0 || seg_x2 > (sub_rem - 16) / 4 {
+                return false;
+            }
+        } else if fmt == 6 {
+            if sub_rem < 10 {
+                return false;
+            }
+            let entry_cnt = read_u16_be(b, sub_at + 8) as usize;
+            if entry_cnt > (sub_rem - 10) / 2 {
+                return false;
+            }
+        } else if fmt == 12 || fmt == 13 {
+            if sub_rem < 16 {
+                return false;
+            }
+            let n_groups = read_u32_be(b, sub_at + 12) as usize;
+            if n_groups > (sub_rem - 16) / 12 {
+                return false;
+            }
+        }
+        ci = ci + 1;
+    }
+
+    if sfnt_tag == TAG_OTTO {
+        let (cff_off, cff_len) = match find_sfnt_table(&tables, TAG_CFF, b.len()) {
+            Some(v) => v,
+            None => return false,
+        };
+        if cff_len < 4 {
+            return false;
+        }
+        let hdr_size = b[cff_off + 2] as usize;
+        return hdr_size >= 4 && hdr_size <= cff_len;
+    }
+
+    let (loca_off, loca_len) = match find_sfnt_table(&tables, TAG_LOCA, b.len()) {
+        Some(v) => v,
+        None => return false,
+    };
+    let (glyf_off, glyf_len) = match find_sfnt_table(&tables, TAG_GLYF, b.len()) {
+        Some(v) => v,
+        None => return false,
+    };
+    let entry_size: usize = if loca_fmt == 1 { 4 } else { 2 };
+    let loca_entries = num_glyphs + 1;
+    if loca_entries > loca_len / entry_size {
+        return false;
+    }
+
+    let mut g: usize = 0;
+    while g < num_glyphs {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                g <= num_glyphs,
+                loca_off + loca_len <= b.len(),
+                glyf_off + glyf_len <= b.len(),
+                loca_fmt == 1 ==> entry_size == 4,
+                loca_fmt != 1 ==> entry_size == 2,
+                (num_glyphs + 1) * entry_size <= loca_len,
+                num_glyphs <= 65535,
+            ]);
+            verus_builtin::decreases(num_glyphs - g);
+        });
+        let off0: usize = if loca_fmt == 1 {
+            read_u32_be(b, loca_off + g * 4) as usize
+        } else {
+            (read_u16_be(b, loca_off + g * 2) as usize) * 2
+        };
+        let off1: usize = if loca_fmt == 1 {
+            read_u32_be(b, loca_off + (g + 1) * 4) as usize
+        } else {
+            (read_u16_be(b, loca_off + (g + 1) * 2) as usize) * 2
+        };
+        if off0 > off1 || off1 > glyf_len {
+            return false;
+        }
+        if off1 > off0 {
+            let g_start = glyf_off + off0;
+            let g_end = glyf_off + off1;
+            if g_end - g_start < 10 {
+                return false;
+            }
+            let contours = read_i16_be(b, g_start);
+            let gx0 = read_i16_be(b, g_start + 2);
+            let gy0 = read_i16_be(b, g_start + 4);
+            let gx1 = read_i16_be(b, g_start + 6);
+            let gy1 = read_i16_be(b, g_start + 8);
+            if gx0 > gx1 || gy0 > gy1 {
+                return false;
+            }
+            if contours >= 0 {
+                if !validate_simple_glyph_bounds(b, g_start, g_end, contours as usize) {
+                    return false;
+                }
+            } else if contours == -1 {
+                if !validate_composite_glyph_bounds(b, g_start + 10, g_end, num_glyphs) {
+                    return false;
+                }
+            } else {
+                return false;
+            }
+        }
+        g = g + 1;
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -783,5 +1226,63 @@ mod tests {
         assert_eq!(p.search_range, 8 * 16);
         assert_eq!(p.entry_selector, 3);
         assert_eq!(p.range_shift, 4 * 16);
+    }
+
+    #[test]
+    fn decode_simple_glyph_rejects_non_monotonic_ends() {
+        // 10-byte glyph header + 2 contours with ends [5, 2] (non-monotonic)
+        let mut g = vec![0u8; 20];
+        g[10..12].copy_from_slice(&5u16.to_be_bytes());
+        g[12..14].copy_from_slice(&2u16.to_be_bytes());
+        assert!(decode_simple_glyph(&g, 0, 2).is_none());
+    }
+
+    #[test]
+    fn sfnt_validate_for_stb_accepts_minimal_valid_and_rejects_corrupt() {
+        fn build_minimal_ttf(units_per_em: u16, ascent: i16, descent: i16, loca_end_override: Option<u32>) -> Vec<u8> {
+            let mut head = vec![0u8; 54];
+            head[18..20].copy_from_slice(&units_per_em.to_be_bytes());
+            head[50..52].copy_from_slice(&1i16.to_be_bytes()); // long loca
+            let mut hhea = vec![0u8; 36];
+            hhea[4..6].copy_from_slice(&ascent.to_be_bytes());
+            hhea[6..8].copy_from_slice(&descent.to_be_bytes());
+            hhea[34..36].copy_from_slice(&1u16.to_be_bytes()); // 1 hmetric
+            let mut maxp = vec![0u8; 6];
+            maxp[4..6].copy_from_slice(&1u16.to_be_bytes()); // 1 glyph
+            let hmtx = vec![0u8; 4];
+            let cmap = vec![0u8; 4]; // 0 subtables
+            let glyf = vec![0u8; 16];
+            let mut loca = vec![0u8; 8];
+            let end = loca_end_override.unwrap_or(0);
+            loca[4..8].copy_from_slice(&end.to_be_bytes());
+            let tables: &[(u32, &[u8])] = &[
+                (TAG_CMAP, &cmap),
+                (TAG_GLYF, &glyf),
+                (TAG_HEAD, &head),
+                (TAG_HHEA, &hhea),
+                (TAG_HMTX, &hmtx),
+                (TAG_LOCA, &loca),
+                (TAG_MAXP, &maxp),
+            ];
+            let n = tables.len();
+            let mut out = vec![0u8; 12 + n * 16];
+            out[0..4].copy_from_slice(&TAG_TRUETYPE.to_be_bytes());
+            out[4..6].copy_from_slice(&(n as u16).to_be_bytes());
+            for (i, &(tag, data)) in tables.iter().enumerate() {
+                let off = out.len() as u32;
+                let rec = 12 + i * 16;
+                out[rec..rec + 4].copy_from_slice(&tag.to_be_bytes());
+                out[rec + 8..rec + 12].copy_from_slice(&off.to_be_bytes());
+                out[rec + 12..rec + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
+                out.extend_from_slice(data);
+            }
+            out
+        }
+
+        assert!(sfnt_validate_for_stb(&build_minimal_ttf(1000, 800, -200, None), 0));
+        assert!(!sfnt_validate_for_stb(&build_minimal_ttf(0, 800, -200, None), 0));
+        assert!(!sfnt_validate_for_stb(&build_minimal_ttf(1000, 100, 100, None), 0));
+        assert!(!sfnt_validate_for_stb(&build_minimal_ttf(1000, 800, -200, Some(999)), 0));
+        assert!(!sfnt_validate_for_stb(&[], 0));
     }
 }

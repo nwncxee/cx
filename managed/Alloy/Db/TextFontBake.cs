@@ -176,6 +176,8 @@ public static unsafe class TextFontBake
 
         byte[]? ttf = Res(n.Resref, TextFontLoad.ResTtf);
         if (ttf == null) return Refuse(key, $"{n.Resref}.ttf is not in the resource chain");
+        if (!CX.Ui.Sfnt.ValidateForStb(ttf, 0))
+            return Refuse(key, $"{n.Resref}.ttf failed SFNT validation");
 
         var f = new TextFont { Name = key, Ttf = true, NumChars = TextFontLoad.TtfGlyphs };
         f.FontHeight = n.PointSize * 0.01f;

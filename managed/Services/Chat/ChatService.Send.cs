@@ -101,6 +101,18 @@ public sealed unsafe partial class ChatService
         }
     }
 
+    /// <summary>Maximum auto-opened tell tabs kept across chat windows so a hostile server cannot spawn unbounded tabs.</summary>
+    private const int MaxAutoTellTabs = 32;
+
+    private static int CountPinnedTellTabs(ChatWindow[] wins)
+    {
+        int total = 0;
+        for (int w = 0; w < wins.Length; w++)
+            for (int t = 0; t < wins[w].Tabs.Count; t++)
+                if (!string.IsNullOrEmpty(wins[w].Tabs[t].PinnedName)) total++;
+        return total;
+    }
+
     /// <summary>Auto-open routing for an incoming Tell. Creates a tab or window per the config;
     /// never steals keyboard focus (no FocusedIndex change on ingest).</summary>
     private static void RouteIncomingTell(ChatLine line)
@@ -117,7 +129,8 @@ public sealed unsafe partial class ChatService
 
         TellAutoOpen mode = ChatKnobs.TellMode;
         var decision = TellRouter.Route(mode, _layout.Windows, _layout.FocusedIndex, name);
-        _log?.Info($"[chat] tell route: name=\"{name}\" mode={mode} -> {decision.Action} w={decision.WindowIndex} t={decision.TabIndex}");
+        string nameTag = PlayerIdentity.LogTag(name);
+        _log?.Info($"[chat] tell route: peer=#{nameTag} mode={mode} -> {decision.Action} w={decision.WindowIndex} t={decision.TabIndex}");
         switch (decision.Action)
         {
             case TellRoute.Exists:
@@ -135,29 +148,39 @@ public sealed unsafe partial class ChatService
             case TellRoute.NewTab:
             {
                 ChatWindow[] wins = _layout.Windows;
+                if (CountPinnedTellTabs(wins) >= MaxAutoTellTabs)
+                {
+                    _log?.Info($"[chat] tell auto-open: pinned tell tab cap ({MaxAutoTellTabs}) reached for peer=#{nameTag}");
+                    break;
+                }
                 if ((uint)decision.WindowIndex < (uint)wins.Length)
                 {
                     var tab = new Tab($"T:{Native.EngineText(name)}", 0x002, line.PlayerId) { PinnedName = name };
                     wins[decision.WindowIndex].AddTab(tab);
                     wins[decision.WindowIndex].Dirty = true;
-                    _log?.Info($"[chat] tell auto-open: new tab '{name}' (pid={line.PlayerId}) in window {decision.WindowIndex}");
+                    _log?.Info($"[chat] tell auto-open: new tab peer=#{nameTag} (pid={line.PlayerId}) in window {decision.WindowIndex}");
                 }
                 break;
             }
             case TellRoute.NewWindow:
             {
+                ChatWindow[] wins = _layout.Windows;
+                if (CountPinnedTellTabs(wins) >= MaxAutoTellTabs)
+                {
+                    _log?.Info($"[chat] tell auto-open: pinned tell tab cap ({MaxAutoTellTabs}) reached for peer=#{nameTag}");
+                    break;
+                }
                 ChatWindow main = _layout.Main;
                 float offset = _layout.Count * 30f;
                 var tab = new Tab($"T:{Native.EngineText(name)}", 0x002, line.PlayerId) { PinnedName = name };
                 var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
                 if (_layout.AddWindow(win) != null)
-                    _log?.Info($"[chat] tell auto-open: new window for '{name}' (pid={line.PlayerId})");
+                    _log?.Info($"[chat] tell auto-open: new window for peer=#{nameTag} (pid={line.PlayerId})");
                 else
                 {
-                    ChatWindow[] wins = _layout.Windows;
                     int fi = _layout.FocusedIndex;
                     if ((uint)fi < (uint)wins.Length) { wins[fi].AddTab(tab); wins[fi].Dirty = true; }
-                    _log?.Info($"[chat] tell auto-open: window cap, tab fallback for '{name}'");
+                    _log?.Info($"[chat] tell auto-open: window cap, tab fallback for peer=#{nameTag}");
                 }
                 break;
             }
@@ -279,14 +302,14 @@ public sealed unsafe partial class ChatService
                     // only, so full character names always miss -- keep it only as a fallback.
                     if (_playerResolver?.Resolve(tellName) is uint pid && EngineFn.SendChatTellId != null)
                     {
-                        _log?.Info($"[chat] tell SENDING via id: name=\"{tellName}\" pid={pid}");
+                        _log?.Info($"[chat] tell SENDING via id: peer=#{PlayerIdentity.LogTag(tellName)} pid={pid}");
                         TellTarget.Sent(_playerResolver.NameOf(pid) ?? tellName, wire);   // canonical pin name
                         EngineFn.SendChatTellId(msg, pid, exo);
                     }
                     else if (EngineFn.SendChatTell != null)
                     {
                         IntPtr nameExo = Native.NewExoString(tellName);
-                        _log?.Info($"[chat] tell SENDING via TellName fallback: name=\"{tellName}\"");
+                        _log?.Info($"[chat] tell SENDING via TellName fallback: peer=#{PlayerIdentity.LogTag(tellName)}");
                         TellTarget.Sent(tellName, wire);
                         try { EngineFn.SendChatTell(msg, nameExo, exo); }
                         finally { Native.FreeExoString(nameExo); }

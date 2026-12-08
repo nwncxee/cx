@@ -23,16 +23,22 @@ ensure_toolchain() {
 
 verus_bin="${VERUS_BIN:-}"
 if [ -z "$verus_bin" ]; then
-  verus_dir="${VERUS_DIR:-${TMPDIR:-/tmp}/cx-verus-${VERUS_VERSION}}"
+  cache_root="${XDG_CACHE_HOME:-$HOME/.cache}"
+  mkdir -p -m 700 "$cache_root"
+  verus_dir="${VERUS_DIR:-${cache_root}/cx-verus-${VERUS_VERSION}}"
   verus_bin="${verus_dir}/verus-x86-linux/verus"
-  if [ ! -x "$verus_bin" ]; then
-    mkdir -p "$verus_dir"
+  verus_stamp="${verus_dir}/.verus-bin.sha256"
+  if [ ! -x "$verus_bin" ] || [ ! -f "$verus_stamp" ] || ! sha256sum -c "$verus_stamp" >/dev/null 2>&1; then
+    rm -rf "$verus_dir"
+    mkdir -p -m 700 "$verus_dir"
+    chmod 700 "$verus_dir"
     zip_path="${verus_dir}/verus.zip"
     echo ">> verify-verus: fetching Verus ${VERUS_VERSION}..."
     curl -fsSL -o "$zip_path" "$VERUS_URL"
     printf '%s  %s\n' "$VERUS_ZIP_SHA256" "$zip_path" | sha256sum -c - >/dev/null
     unzip -q -o "$zip_path" -d "$verus_dir"
     rm -f "$zip_path"
+    sha256sum "$verus_bin" > "$verus_stamp"
   fi
 fi
 

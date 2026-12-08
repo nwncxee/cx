@@ -189,6 +189,7 @@ internal static unsafe class VarFontNative
     internal struct HeaderParams { public ushort NumTables, SearchRange, EntrySelector, RangeShift; }
 
     [DllImport("cxrs")] internal static extern int cxrs_sfnt_count(byte* b, nuint len);
+    [DllImport("cxrs")] internal static extern byte cxrs_sfnt_validate_for_stb(byte* b, nuint len, int index);
     [DllImport("cxrs")] internal static extern long cxrs_sfnt_font_offset(byte* b, nuint len, int index);
     [DllImport("cxrs")] internal static extern IntPtr cxrs_sfnt_tables_new(byte* b, nuint len, int index, out nuint count);
     [DllImport("cxrs")] internal static extern TableRec* cxrs_sfnt_tables_ptr(IntPtr v);
@@ -223,12 +224,29 @@ internal static unsafe class Sfnt
     /// <summary>OS/2 fsSelection's italic and oblique bits.</summary>
     private const int ItalicBit = 1, ObliqueBit = 1 << 9;
 
+    /// <summary>Maximum font file size accepted before passing to <c>stb_truetype</c> (16 MiB).</summary>
+    internal const int MaxFontBytes = 16 * 1024 * 1024;
+
     /// <summary>The fonts in <paramref name="b"/>: a collection's count, 1 for a single font, 0 for anything else.</summary>
     internal static int Count(byte[] b)
     {
         fixed (byte* p = b)
             return VarFontNative.cxrs_sfnt_count(p, (nuint)b.Length);
     }
+
+    /// <summary>Structural SFNT/TTF validation via the Verus-verified Rust reader before handing bytes to
+    /// <c>stb_truetype</c> (which takes no buffer length).</summary>
+    internal static bool ValidateForStb(byte[]? b, int index = 0)
+    {
+        if (b == null || b.Length < 12 || b.Length > MaxFontBytes) return false;
+        fixed (byte* p = b)
+            return VarFontNative.cxrs_sfnt_validate_for_stb(p, (nuint)b.Length, index) != 0;
+    }
+
+    /// <summary>Native-buffer overload of <see cref="ValidateForStb(byte[], int)"/> for engine font hooks.</summary>
+    internal static bool ValidateForStb(byte* b, int len, int index = 0)
+        => b != null && len >= 12 && len <= MaxFontBytes
+        && VarFontNative.cxrs_sfnt_validate_for_stb(b, (nuint)len, index) != 0;
 
     /// <summary>Where font <paramref name="index"/> of <paramref name="b"/> starts: its offset table's position.</summary>
     internal static int Offset(byte[] b, int index)

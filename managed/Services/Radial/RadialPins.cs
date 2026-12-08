@@ -85,6 +85,7 @@ internal static unsafe partial class RadialPins
     /// first identity that loads and take its key at the next save.</summary>
     public static void Load(ExtenderLog? log, string who)
     {
+        who = PlayerIdentity.SanitizePart(who);
         if (_who == who) return;
         if (_who == null)
         {
@@ -93,7 +94,7 @@ internal static unsafe partial class RadialPins
             log?.Info($"[radial] pins loaded n={rows.Count} bad={bad}");
         }
         if (Split(who)) Save(log, "adopted");   // the first opener owns the old file for good, not just this session
-        log?.Info($"[radial] pins for \"{who}\": n={_rows.Count} other={_other.Count}");
+        log?.Info($"[radial] pins for #{PlayerIdentity.LogTag(who)}: n={_rows.Count} other={_other.Count}");
     }
 
     /// <summary>Make <paramref name="who"/>'s rows the live set. True when key-less rows were adopted.</summary>
@@ -443,17 +444,17 @@ internal static unsafe partial class RadialPins
             o.Add(new(k + "root", p.Root.ToString()));
             if (p.Path.Length > 0) o.Add(new(k + "path", PathText(p.Path)));
             o.Add(new(k + "at", p.At.ToString()));
-            if (p.IsFolder) o.Add(new(k + "folder", p.Folder));
-            if (p.In.Length > 0) o.Add(new(k + "in", p.In));
+            if (p.IsFolder) o.Add(new(k + "folder", PlayerIdentity.SanitizePart(p.Folder)));
+            if (p.In.Length > 0) o.Add(new(k + "in", PlayerIdentity.SanitizePart(p.In)));
             if (p.IsHoist)
             {
-                o.Add(new(k + "fn", p.Fn));
+                o.Add(new(k + "fn", PlayerIdentity.SanitizePart(p.Fn)));
                 o.Add(new(k + "param", "0x" + ((ulong)p.Param).ToString("x")));
             }
             if (p.Hidden) o.Add(new(k + "hide", "1"));
-            if (p.Label.Length > 0) o.Add(new(k + "label", p.Label));
-            if (p.Icon.Length > 0) o.Add(new(k + "icon", p.Icon));
-            if (p.Who.Length > 0) o.Add(new(k + "who", p.Who));
+            if (p.Label.Length > 0) o.Add(new(k + "label", PlayerIdentity.SanitizePart(p.Label)));
+            if (p.Icon.Length > 0) o.Add(new(k + "icon", PlayerIdentity.SanitizePart(p.Icon)));
+            if (p.Who.Length > 0) o.Add(new(k + "who", PlayerIdentity.SanitizePart(p.Who)));
         }
         return o;
     }

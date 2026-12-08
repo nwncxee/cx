@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Runtime.InteropServices;
 
 namespace CX.Framework;
 
@@ -10,9 +9,6 @@ public static class HostEnv
 {
     private sealed class FallbackState { public string? Dir; }
     private static readonly FallbackState _fallback = new();
-
-    [DllImport("libc")]
-    private static extern uint getuid();
 
     /// <summary>The user's home directory, falling back to the OS user profile or a private per-UID <c>0700</c>
     /// temp directory when <c>HOME</c> is unset (never bare world-writable <c>/tmp</c>).</summary>
@@ -30,17 +26,18 @@ public static class HostEnv
     private static string FallbackHome()
     {
         if (_fallback.Dir is { } cached) return cached;
-        string dir = OperatingSystem.IsWindows()
-            ? Path.Combine(Path.GetTempPath(), $"cx-home-{Environment.ProcessId}")
-            : Path.Combine(Path.GetTempPath(), $"cx-home-{getuid()}");
         try
         {
-            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(dir);
-            else Directory.CreateDirectory(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            // Directory.CreateTempSubdirectory uses atomic mkdtemp with mode 0700 on Unix (owner-only,
+            // never follows symlinks or trusts a pre-existing predictable /tmp/cx-home-<uid> path).
+            string created = Directory.CreateTempSubdirectory("cx-home-").FullName;
+            _fallback.Dir = created;
+            return created;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        _fallback.Dir = dir;
-        return dir;
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return AppContext.BaseDirectory;
+        }
     }
 
     /// <summary>The XDG data directory: <c>XDG_DATA_HOME</c> when set, else <c>~/.local/share</c>.</summary>

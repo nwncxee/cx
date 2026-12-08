@@ -17,7 +17,20 @@ case "$1 $2" in
   "release view")
     case "$*" in
       *isDraft*) echo true ;;
-      *assets*) (cd "$CASE/draft" && ls | LC_ALL=C sort | paste -sd' ') ;;
+      *assets*--jq*) (cd "$CASE/draft" && ls | LC_ALL=C sort | paste -sd' ') ;;
+      *assets*)
+        python3 - "$CASE/draft" <<'PY'
+import hashlib, json, os, sys
+d = sys.argv[1]
+assets = []
+for name in sorted(os.listdir(d)):
+    p = os.path.join(d, name)
+    if os.path.isfile(p):
+        h = hashlib.sha256(open(p, "rb").read()).hexdigest()
+        assets.append({"name": name, "digest": f"sha256:{h}"})
+print(json.dumps({"assets": assets}))
+PY
+        ;;
       *body*) cat "$CASE/notes" 2> /dev/null ;;
     esac ;;
   "release download")

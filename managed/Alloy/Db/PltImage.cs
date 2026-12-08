@@ -97,8 +97,15 @@ internal static unsafe class PltImage
         if (layers > Layers) FilesOverLayers++;
         levels = TexRegistry.Levels(w, h);
         long bytes = ChainBytes(w, h, levels);
-        byte* dst = (byte*)NativeMemory.Alloc((nuint)bytes);
         long want = (long)w * h * BytesPerPixel;
+        if (bytes <= 0 || want <= 0 || want > bytes)
+        {
+            why = "invalid PLT mip chain dimensions";
+            return null;
+        }
+        if (rle && !ValidateRleStream(raw[HeaderBytes..], want, out why))
+            return null;
+        byte* dst = (byte*)NativeMemory.Alloc((nuint)bytes);
         if (rle)
         {
             long a = 0, b = 0;
@@ -120,8 +127,42 @@ internal static unsafe class PltImage
         byte top = 0;
         layerMask = cxrs_plt_layer_mask(dst, (nuint)want, &top);
         if (top >= Layers) PixelsOverLayers++;
-        cxrs_plt_build_mips(dst, (nuint)bytes, w, h, levels);
+        if (cxrs_plt_build_mips(dst, (nuint)bytes, w, h, levels) == 0)
+        {
+            why = "PLT mip chain build failed";
+            NativeMemory.Free(dst);
+            return null;
+        }
         return dst;
+    }
+
+    /// <summary>Zero-allocation pre-validation of an RLE PLT stream so malformed headers cannot trigger a full
+    /// multi-level mip-chain allocation before failing.</summary>
+    private static bool ValidateRleStream(ReadOnlySpan<byte> src, long want, out string? why)
+    {
+        int p = 0;
+        long produced = 0;
+        while (produced < want)
+        {
+            if (p >= src.Length) { why = UnrleError(6, produced, want); return false; }
+            byte ctl = src[p++];
+            long remain = want - produced;
+            int rawCount = (ctl & 0x7f) + 1;   // not-an-offset: RLE packet count mask
+            int count = rawCount < remain ? rawCount : (int)remain;
+            if ((ctl & 0x80) != 0)   // not-an-offset: RLE repeat packet flag
+            {
+                if (p >= src.Length) { why = UnrleError(7, produced, want); return false; }
+                p++;
+            }
+            else
+            {
+                if (count > src.Length - p) { why = UnrleError(8, count, want); return false; }
+                p += count;
+            }
+            produced += count;
+        }
+        why = null;
+        return true;
     }
 
     /// <summary><c>CResPLT::ReadRLEPLT</c>, byte for byte: control byte with low 7 bits as <c>count - 1</c>

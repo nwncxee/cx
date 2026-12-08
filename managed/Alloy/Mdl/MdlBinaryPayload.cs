@@ -140,9 +140,14 @@ internal static unsafe class MdlBinaryPayload
 
         int verts = U16(model, at + TVertexCount);
         int uvSets = U16(model, at + TUvSets);
-        if (verts <= 0) return;
+        if (verts <= 0)
+        {
+            if (m.Faces.Length > 0) m.Faces = Array.Empty<FaceDef>();
+            return;
+        }
 
         m.Positions = Vec3Stream(raw, U(model, at + TPositions), verts);
+        if (m.Faces.Length > 0) SanitizeFaces(m);
         m.Normals = Vec3Stream(raw, U(model, at + TNormals), verts);
         m.Tangents = TangentStream(raw, U(model, at + TTangents), U(model, at + THandedness), verts);
         Span<int> uvAt = [TUv0, TUv1, TUv2, TUv3];
@@ -455,6 +460,32 @@ internal static unsafe class MdlBinaryPayload
         var o = new uint[n];
         for (int i = 0; i < n; i++) o[i] = (uint)U16(s, at + i * 2);
         return o;
+    }
+
+    /// <summary>Drop any face whose vertex indices fall outside <see cref="MeshDef.Positions"/> so downstream CPU
+    /// hit-tests and BVH builders can index <c>Positions</c> safely without throwing.</summary>
+    internal static bool SanitizeFaces(MeshDef m)
+    {
+        int posCount = m.Positions.Length;
+        if (m.Faces.Length == 0) return false;
+        if (posCount == 0) { m.Faces = Array.Empty<FaceDef>(); return true; }
+        int bad = 0;
+        for (int i = 0; i < m.Faces.Length; i++)
+        {
+            FaceDef f = m.Faces[i];
+            if (f.V0 >= posCount || f.V1 >= posCount || f.V2 >= posCount) bad++;
+        }
+        if (bad == 0) return false;
+        if (bad == m.Faces.Length) { m.Faces = Array.Empty<FaceDef>(); return true; }
+        var kept = new FaceDef[m.Faces.Length - bad];
+        int w = 0;
+        for (int i = 0; i < m.Faces.Length; i++)
+        {
+            FaceDef f = m.Faces[i];
+            if (f.V0 < posCount && f.V1 < posCount && f.V2 < posCount) kept[w++] = f;
+        }
+        m.Faces = kept;
+        return true;
     }
 
     private static int I(ReadOnlySpan<byte> s, int at) => BinaryPrimitives.ReadInt32LittleEndian(s[at..]);

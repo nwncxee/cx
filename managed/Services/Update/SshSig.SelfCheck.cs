@@ -44,6 +44,14 @@ internal static class SshSigSelfCheck
                      $"each key's fingerprint is the text ssh-keygen -lf prints for it ({string.Join(", ", prints)})");
         check.Expect(SshSig.Verify(Fixture("url.txt"), "", keys, out why) == null && why == "not an SSH signature", $"no armor is refused ({why})");
 
+        // Oversized (300-byte) reserved field must return a clean refusal without throwing ArgumentOutOfRangeException
+        byte[] bigReserved = BuildSshSigBlob("cx-update", new byte[300], "sha512");
+        check.Expect(SshSig.Verify(Fixture("url.txt"), Armor(bigReserved), keys, out why) == null && why == "malformed signature",
+            $"an oversized 300-byte reserved field is refused cleanly ({why})");
+        byte[] ctrlNs = BuildSshSigBlob("bad\nns\x1b[31m", Array.Empty<byte>(), "sha512");
+        check.Expect(SshSig.Verify(Fixture("url.txt"), Armor(ctrlNs), keys, out why) == null && !why.Contains('\n') && !why.Contains('\x1b'),
+            $"control bytes in namespace diagnostic are stripped ({why})");
+
         UpdateManifest? m = UpdateManifest.Parse(Encoding.UTF8.GetString(Fixture("v0140.txt")));
         check.Expect(m != null && m.Version == "v0.14.0" && m.Changes.SequenceEqual(new[] { "Shadows soften at dusk.", "The chat window remembers its size." }),
                      $"v0140.txt reads as its version and two lines ({m?.Version}, {m?.Changes.Length})");
@@ -65,4 +73,31 @@ internal static class SshSigSelfCheck
 
     /// <summary>A blob armored the way ssh-keygen writes it.</summary>
     private static string Armor(byte[] blob) => "-----BEGIN SSH SIGNATURE-----\n" + Convert.ToBase64String(blob) + "\n-----END SSH SIGNATURE-----\n";
+
+    /// <summary>Build a synthetic SSHSIG v1 blob with custom namespace, reserved bytes, and hash algorithm.</summary>
+    private static byte[] BuildSshSigBlob(string ns, byte[] reserved, string hashAlg)
+    {
+        static void WriteStr(MemoryStream ms, ReadOnlySpan<byte> b)
+        {
+            Span<byte> len = stackalloc byte[4];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(len, (uint)b.Length);
+            ms.Write(len);
+            ms.Write(b);
+        }
+        using var pk = new MemoryStream();
+        WriteStr(pk, "ssh-ed25519"u8);
+        WriteStr(pk, new byte[32]);
+        using var sig = new MemoryStream();
+        WriteStr(sig, "ssh-ed25519"u8);
+        WriteStr(sig, new byte[64]);
+        using var blob = new MemoryStream();
+        blob.Write("SSHSIG"u8);
+        blob.Write([0, 0, 0, 1]);
+        WriteStr(blob, pk.ToArray());
+        WriteStr(blob, Encoding.UTF8.GetBytes(ns));
+        WriteStr(blob, reserved);
+        WriteStr(blob, Encoding.UTF8.GetBytes(hashAlg));
+        WriteStr(blob, sig.ToArray());
+        return blob.ToArray();
+    }
 }

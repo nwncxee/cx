@@ -79,7 +79,10 @@ if [ -z "$LINK" ]; then
 fi
 [ -n "$LINK" ] || LINK="$DIR"
 case "$LINK" in
-    *[[:space:]]*) echo "cx-launch: warning: preload path contains whitespace ($LINK); LD_PRELOAD may fail" >&2 ;;
+    ""|*[[:space:]]*)
+        echo "cx-launch: refusing to set LD_PRELOAD with whitespace in path ($LINK); could not create a space-free symlink" >&2
+        exit 1
+        ;;
 esac
 
 # CX-57: the pinned OpenAL Soft rides the same preload. nwmain-linux names libopenal.so.1 as a plain NEEDED,

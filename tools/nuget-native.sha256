@@ -1,0 +1,6 @@
+# Pinned SHA-256 digests of the native libraries extracted from NuGet packages and shipped beside CX.
+# Updated together with managed/cx_managed.csproj and managed/packages.lock.json.
+9f2d5c6f53c191e59376251c614043019c6a7e325809703cad186da9b9dce6d3  libshaderc_shared.so
+ead2690b379ff8dba0856ccabdf807a5e8b4dffe77378d66c260a8bc28f1d6dc  libvma.so
+8e13592eac48b94755e4aa4c41552b210b41ca906d0bfe35b0a6d47a97d0b7c6  shaderc_shared.dll
+504da73d9a8bb5acca40d8b563d8898c536329de07a1638f8cd9dbe1126d661e  vma.dll

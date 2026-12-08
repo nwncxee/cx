@@ -1127,6 +1127,9 @@ public static unsafe partial class EngineLayout
     /// stride between slots is <see cref="MatSlotStride"/>, measured on the Material array.</summary>
     public static readonly int SharedSlot0 = Field("SharedMaterial", "slot0");
 
+    /// <summary><c>CAuroraTTFTexture</c>: underlying <c>CResTTF*</c> (inherited from <c>CResHelper</c> at +0x8 on both builds).</summary>
+    public static readonly int AuroraTtfRes = Field<CX.Engine.CRes>("CAuroraTTFTexture", "res");
+
     /// <summary><c>sizeof(CRes)</c> -- what <c>CExoResMan::Get</c> passes to operator new. Both
     /// constructors' highest write is <c>0x58:8</c>, so the object is 0x60 on both.</summary>
     public static readonly int SizeOfCRes = Field("CRes", "sizeof");

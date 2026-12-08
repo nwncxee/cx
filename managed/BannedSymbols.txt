@@ -63,3 +63,4 @@ M:Vortice.Vulkan.Vulkan.vkShutdown;Unloads the Vulkan loader the backend holds e
 T:System.Security.Cryptography.SHA256;.NET hashes through OpenSSL on Linux and aborts where no libssl loads: use CX.Framework.Sha256
 P:CX.Engine.EngineFn.SdlGetKeyFromName;Read a stored key name through CX.Framework.KeyNames.Code, the one key-name parser
 P:CX.Engine.EngineFn.SdlGetKeyName;Name a press code through CX.Framework.KeyNames.Name, the one key-name writer
+T:Vortice.ShaderCompiler.Compiler;Compile shaders through VulkanToolchain (Vortice.ShaderCompiler.Compiler installs a live filesystem #include resolver)

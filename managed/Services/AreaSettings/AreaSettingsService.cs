@@ -33,7 +33,9 @@ public sealed unsafe class AreaSettingsService : IExtenderService
         string readWhy = why ?? "not in the resource chain";
         if (bytes != null)
         {
-            if (Gff.TryParse(bytes, out why) is Gff git)
+            if (bytes.Length > 16 * 1024 * 1024)
+                RustHost.LogAlways($"AreaSettings: {resref}.git exceeds 16 MiB ceiling ({bytes.Length} bytes) -- it holds nothing");
+            else if (Gff.TryParse(bytes, out why) is Gff git)
                 try { holds = Framework.AreaSettings.Holds(Framework.AreaSettings.Read(git), KnobGroup.Find); }
                 catch (FormatException e) { RustHost.LogAlways($"AreaSettings: {resref}.git is malformed ({e.Message}) -- it holds nothing"); }
             else RustHost.LogAlways($"AreaSettings: {resref}.git is no GFF ({why}) -- it holds nothing");

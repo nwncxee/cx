@@ -47,7 +47,7 @@ public static unsafe class PlayerIdentity
         byte* exo = stackalloc byte[16];
         for (int i = 0; i < 16; i++) exo[i] = 0;   // the dtor below frees whatever buffer lands here
         net.GetServerNetworkAddress(exo);
-        string s = Text(*(byte**)exo, *(uint*)(exo + 8));
+        string s = SanitizePart(Text(*(byte**)exo, *(uint*)(exo + 8)));
         Native.DestroyExoString((IntPtr)exo);
         return s;
     }
@@ -108,9 +108,39 @@ public static unsafe class PlayerIdentity
         IntPtr obj = Creature();
         if (obj == IntPtr.Zero) return "";
         CNWCCreatureStats stats = new CNWCCreature(obj).Stats;
-        string first = Text((byte*)stats.FirstName, stats.FirstNameLen).Trim();
-        string last = Text((byte*)stats.LastName, stats.LastNameLen).Trim();
+        string first = SanitizePart(Text((byte*)stats.FirstName, stats.FirstNameLen)).Trim();
+        string last = SanitizePart(Text((byte*)stats.LastName, stats.LastNameLen)).Trim();
         return first.Length == 0 ? last : last.Length == 0 ? first : first + " " + last;
+    }
+
+    /// <summary>Strip CR/LF and C0/DEL/C1 control characters from an engine identity component so neither
+    /// <c>cx.cfg</c> values nor log lines can carry injected control bytes while preserving existing printable keys.</summary>
+    public static string SanitizePart(string? raw)
+    {
+        if (string.IsNullOrEmpty(raw)) return "";
+        bool clean = true;
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (c < ' ' || c == '\u007F' || (c >= '\u0080' && c <= '\u009F')) { clean = false; break; }
+        }
+        if (clean) return raw;
+        var sb = new StringBuilder(raw.Length);
+        for (int i = 0; i < raw.Length; i++)
+        {
+            char c = raw[i];
+            if (c >= ' ' && c != '\u007F' && !(c >= '\u0080' && c <= '\u009F')) sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>Short non-reversible hash tag for logging an identity or player handle without exposing server
+    /// IP/port or character names in public <c>cx.log</c> attachments.</summary>
+    public static string LogTag(string? value)
+    {
+        if (string.IsNullOrEmpty(value)) return "none";
+        byte[] digest = Sha256.HashData(Encoding.UTF8.GetBytes(value));
+        return Convert.ToHexString(digest.AsSpan(0, 4)).ToLowerInvariant();
     }
 
     /// <summary>Both halves as one key, <c>server|character</c>; the character half may be empty before the roster fills.</summary>

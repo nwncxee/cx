@@ -133,7 +133,7 @@ echo ">> building cx_managed.dll (NativeAOT win-x64, lld-link)..."
 CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 # CppLinker must be a global property: the ILCompiler targets reset it to `link` otherwise.
 if ! dotnet publish managed/cx_managed.csproj -c Release -r win-x64 -o build/win \
-     -p:CppLinker=lld-link -p:CppLibCreator=llvm-lib -p:WinLib="$WABS/lib" \
+     -p:RestoreLockedMode=true -p:CppLinker=lld-link -p:CppLibCreator=llvm-lib -p:WinLib="$WABS/lib" \
      -p:InformationalVersion="$CX_VERSION" > build-managed-win.log 2>&1; then
   echo ">> managed win build FAILED:"; grep -E "error" build-managed-win.log | head -20; exit 1
 fi
@@ -151,6 +151,9 @@ cp build/deps/sa/phonon.dll "$OUT/phonon.dll"
 # globbed: a publish that stops copying one has to fail here rather than ship an install missing it.
 for lib in shaderc_shared.dll vma.dll; do
   [ -f "build/win/$lib" ] || { echo "!! build/win/$lib is missing -- the Vulkan toolchain packages did not restore" >&2; exit 1; }
+  want=$(awk -v f="$lib" '$2 == f { print $1; exit }' tools/nuget-native.sha256)
+  [ -n "$want" ] || { echo "!! tools/nuget-native.sha256 has no entry for $lib" >&2; exit 1; }
+  printf '%s  %s\n' "$want" "build/win/$lib" | sha256sum -c - >/dev/null || { echo "!! build/win/$lib SHA-256 mismatch against tools/nuget-native.sha256" >&2; exit 1; }
   cp "build/win/$lib" "$OUT/"
 done
 BUILDS=$(awk -F'\t' '$1 == "name" { printf "%s%s", sep, $2; sep = ", " }' managed/Framework/Builds/*.tsv)

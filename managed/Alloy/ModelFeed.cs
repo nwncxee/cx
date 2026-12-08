@@ -250,6 +250,7 @@ internal static unsafe class ModelFeed
         {
             why = null;
             if (raw.Length == 0) { why = "no bytes"; return null; }
+            if (raw.Length > MdlParser.MaxModelBytes) { why = $"model exceeds {MdlParser.MaxModelBytes} byte ceiling ({raw.Length} bytes)"; return null; }
             System.Threading.Interlocked.Add(ref _bytes, raw.Length);
             if (Ascii(raw)) System.Threading.Interlocked.Increment(ref _ascii);
             // The name is NOT set here: the cache files the model under the resref it was asked for and

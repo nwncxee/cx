@@ -507,9 +507,11 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// armed once) and the window counts as placed from now on.</summary>
     private static void CommitRect()
     {
-        DialogKnobs.X.Set(DialogKnobs.X.V); DialogKnobs.Y.Set(DialogKnobs.Y.V); DialogKnobs.W.Set(DialogKnobs.W.V);
-        DialogKnobs.MaxHeight.Set(DialogKnobs.MaxHeight.V);
-        DialogKnobs.Placed.Set(true);
+        if (!DialogKnobs.X.Enforced) DialogKnobs.X.Set(DialogKnobs.X.V);
+        if (!DialogKnobs.Y.Enforced) DialogKnobs.Y.Set(DialogKnobs.Y.V);
+        if (!DialogKnobs.W.Enforced) DialogKnobs.W.Set(DialogKnobs.W.V);
+        if (!DialogKnobs.MaxHeight.Enforced) DialogKnobs.MaxHeight.Set(DialogKnobs.MaxHeight.V);
+        if (!DialogKnobs.Placed.Enforced) DialogKnobs.Placed.Set(true);
     }
 
     private static bool In(float x, float y, float w, float h, float px, float py)
