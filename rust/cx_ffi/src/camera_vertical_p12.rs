@@ -754,6 +754,11 @@ pub extern "C" fn cxrs_tab_target_on_activate(self_ptr: isize) -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tab_target_consume_select_hold() -> u8 {
+    u8::from(tab_target::consume_select_hold())
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tab_target_vanilla_default_action(self_ptr: isize, obj_ptr: isize) -> i32 {
     tab_target::vanilla_default_action(self_ptr, obj_ptr)
 }

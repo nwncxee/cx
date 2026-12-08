@@ -10,7 +10,8 @@ use cx_core::pointer_track::{
 };
 use cx_core::tab_target::{
     Candidate, CastEvent, CastMode, FrameRects, TargetFilter, cancel_mask_add_label, click, cycle,
-    decide, idle_remaining, layout_frame, passes, should_cancel_queued_action, should_drop,
+    decide, effective_cast_mode, idle_remaining, is_double_click_hit, layout_frame, passes,
+    should_cancel_queued_action, should_cycle_on_release, should_drop,
 };
 use cx_host::sync::{LazyGlobal, SpinMutex};
 
@@ -194,6 +195,7 @@ pub extern "C" fn cxrs_tab_target_click(
     filter: u8,
     objects: u8,
     already_locked: u8,
+    double_click: u8,
     action_held: u8,
     click_attack: u8,
 ) -> u8 {
@@ -205,9 +207,43 @@ pub extern "C" fn cxrs_tab_target_click(
         TargetFilter::from_u8(filter),
         objects != 0,
         already_locked != 0,
+        double_click != 0,
         action_held != 0,
         click_attack != 0,
     ) as u8
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tab_target_effective_cast_mode(mode: u8, select_key_held: u8) -> u8 {
+    let m = match mode {
+        1 => CastMode::Quick,
+        2 => CastMode::Preview,
+        _ => CastMode::Normal,
+    };
+    effective_cast_mode(m, select_key_held != 0) as u8
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tab_target_should_cycle_on_release(
+    used_as_modifier: u8,
+    held_ms: u64,
+    hold_threshold_ms: u64,
+) -> u8 {
+    u8::from(should_cycle_on_release(
+        used_as_modifier != 0,
+        held_ms,
+        hold_threshold_ms,
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tab_target_is_double_click_hit(
+    last_id: u32,
+    id: u32,
+    elapsed_ms: u64,
+    window_ms: u64,
+) -> u8 {
+    u8::from(is_double_click_hit(last_id, id, elapsed_ms, window_ms))
 }
 
 #[unsafe(no_mangle)]
@@ -555,8 +591,16 @@ mod tests {
             cxrs_cursor_key_reset(&mut ck);
             assert_eq!(cxrs_cursor_key_freed(&ck, 1, 1), 0);
 
-            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 1, 0), 2);
-            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 0, 1), 2);
+            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 0, 1, 0), 2);
+            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 0, 0, 1), 2);
+            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 1, 1, 0, 0), 2);
+            assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 1, 0, 0, 0), 1);
+            assert_eq!(cxrs_tab_target_effective_cast_mode(1, 1), 0);
+            assert_eq!(cxrs_tab_target_effective_cast_mode(0, 1), 1);
+            assert_eq!(cxrs_tab_target_should_cycle_on_release(0, 100, 300), 1);
+            assert_eq!(cxrs_tab_target_should_cycle_on_release(1, 100, 300), 0);
+            assert_eq!(cxrs_tab_target_is_double_click_hit(42, 42, 200, 500), 1);
+            assert_eq!(cxrs_tab_target_is_double_click_hit(42, 42, 501, 500), 0);
             assert_eq!(cxrs_tab_target_should_drop(TYPE_CREATURE, 1, 1, 0, 0, 1, 0, 1, 0, 5.0), 1);
             let mut cmask = cxrs_tab_target_cancel_mask_add(0, 3, b"AttackObject".as_ptr(), 12);
             cmask = cxrs_tab_target_cancel_mask_add(cmask, 4, b"CastSpell".as_ptr(), 9);

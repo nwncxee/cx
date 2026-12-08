@@ -43,6 +43,8 @@ public sealed unsafe partial class TabTargetService : IExtenderService
 
     internal static bool OnActivate(IntPtr self) => RustHost.TabTargetOnActivate(self);
 
+    internal static bool ConsumeSelectHold() => RustHost.TabTargetConsumeSelectHold();
+
     internal static void KeysChanged()
     {
         static int Code(string? name)

@@ -407,6 +407,9 @@ public static unsafe partial class RustHost
     private static extern void cxrs_tab_target_set_keys(int cycle, int ally, int attack, int clear, int lockCode);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_tab_target_consume_select_hold();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_tab_target_master_changed();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -745,6 +748,7 @@ public static unsafe partial class RustHost
 
     internal static bool TabTargetDead(nint obj) => cxrs_tab_target_dead(obj) != 0;
     internal static bool TabTargetOnActivate(nint selfPtr) => cxrs_tab_target_on_activate(selfPtr) != 0;
+    internal static bool TabTargetConsumeSelectHold() => cxrs_tab_target_consume_select_hold() != 0;
     internal static int TabTargetVanillaDefaultAction(nint selfPtr, nint objPtr) => cxrs_tab_target_vanilla_default_action(selfPtr, objPtr);
     internal static void TabTargetSetKeys(int cycle, int ally, int attack, int clear, int lockCode)
         => cxrs_tab_target_set_keys(cycle, ally, attack, clear, lockCode);

@@ -10,11 +10,13 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicPtr, AtomicU3
 
 use cx_core::camera_solve::{OBJECT_INVALID, sqrt_f32};
 use cx_core::tab_target::{
-    CANCEL_MASK_BITS, Candidate, CastEvent, CastMode, CastVerdict, ClickVerdict, DropReason,
-    MAX_CANDIDATES, TYPE_CREATURE, TYPE_DOOR, TYPE_PLACEABLE, TargetFilter, cancel_mask_add_label,
-    click as tab_click, cycle as tab_cycle, decide as tab_decide,
-    idle_remaining as tab_idle_remaining, passes_kind as tab_passes_kind,
-    should_cancel_queued_action as tab_should_cancel_action, should_drop as tab_should_drop,
+    CANCEL_MASK_BITS, Candidate, CastEvent, CastMode, CastVerdict, ClickVerdict, DOUBLE_CLICK_MS,
+    DropReason, MAX_CANDIDATES, SELECT_HOLD_MS, TYPE_CREATURE, TYPE_DOOR, TYPE_PLACEABLE,
+    TargetFilter, cancel_mask_add_label, click as tab_click, cycle as tab_cycle,
+    decide as tab_decide, effective_cast_mode as tab_effective_cast_mode,
+    idle_remaining as tab_idle_remaining, is_double_click_hit as tab_is_double_click_hit,
+    passes_kind as tab_passes_kind, should_cancel_queued_action as tab_should_cancel_action,
+    should_cycle_on_release as tab_should_cycle_on_release, should_drop as tab_should_drop,
 };
 
 use crate::abi::{Vec3, VectorArg};
@@ -100,6 +102,16 @@ struct TabTargetState {
     pending_key: i32,
     last_key_down: i32,
     last_key_down_ms: u64,
+    cycle_held_sc: i32,
+    cycle_down_ms: u64,
+    cycle_reverse: bool,
+    cycle_used_mod: bool,
+    ally_held_sc: i32,
+    ally_down_ms: u64,
+    ally_reverse: bool,
+    ally_used_mod: bool,
+    last_click_id: u32,
+    last_click_ms: u64,
     cycle_code: i32,
     ally_code: i32,
     attack_code: i32,
@@ -150,6 +162,16 @@ impl TabTargetState {
             pending_key: 0,
             last_key_down: 0,
             last_key_down_ms: 0,
+            cycle_held_sc: 0,
+            cycle_down_ms: 0,
+            cycle_reverse: false,
+            cycle_used_mod: false,
+            ally_held_sc: 0,
+            ally_down_ms: 0,
+            ally_reverse: false,
+            ally_used_mod: false,
+            last_click_id: 0,
+            last_click_ms: 0,
             cycle_code: 0,
             ally_code: 0,
             attack_code: 0,
@@ -305,6 +327,10 @@ pub fn set_keys(cycle_code: i32, ally_code: i32, attack_code: i32, clear_code: i
     s.attack_code = attack_code;
     s.clear_code = clear_code;
     s.lock_code = lock_code;
+    s.cycle_held_sc = 0;
+    s.cycle_used_mod = false;
+    s.ally_held_sc = 0;
+    s.ally_used_mod = false;
 }
 
 #[inline]
@@ -433,6 +459,7 @@ fn set_lock_with(
         s.ring_count = 0;
         s.remaining = 1.0;
         s.in_combat = false;
+        s.last_click_id = 0;
         return;
     }
     let cam_pref = CAMERA_KNOB.i32_or(0);
@@ -444,6 +471,9 @@ fn set_lock_with(
     AIM_MODE.store(next_aim as i32, Ordering::Release);
     let now = clock::monotonic_ms();
     let mut s = STATE.lock();
+    if cur != id {
+        s.last_click_id = 0;
+    }
     s.lock_area = area;
     s.explicit_filter = explicit_filter;
     s.last_active_ms = now;
@@ -473,7 +503,15 @@ pub fn master_changed() {
     if ENABLED_KNOB.bool_or(false) || !READY.load(Ordering::Acquire) {
         return;
     }
-    STATE.lock().clear_tracked();
+    {
+        let mut s = STATE.lock();
+        s.clear_tracked();
+        s.cycle_held_sc = 0;
+        s.cycle_used_mod = false;
+        s.ally_held_sc = 0;
+        s.ally_used_mod = false;
+        s.last_click_id = 0;
+    }
     clear();
 }
 
@@ -1119,6 +1157,43 @@ fn resolve_pending() {
     }
 }
 
+#[inline]
+fn is_scancode_down(state: *const u8, len: i32, sc: i32) -> bool {
+    if state.is_null() {
+        return sc > 0;
+    }
+    sc > 0 && sc < len && unsafe { *state.add(sc as usize) != 0 }
+}
+
+/// Returns true when a target-selection key (`CycleKey` or `AllyKey`) is currently held down,
+/// marking the active hold as consumed so releasing it does not cycle targets. Self-heals stale
+/// scancode state against `SDL_GetKeyboardState` if a key-up was lost across focus changes.
+pub fn consume_select_hold() -> bool {
+    let mut n = 0i32;
+    let state = fns::sdl_get_keyboard_state().map_or(core::ptr::null(), |f| unsafe { f(&mut n) as *const u8 });
+    let mut s = STATE.lock();
+    let mut held = false;
+    if s.cycle_held_sc > 0 {
+        if is_scancode_down(state, n, s.cycle_held_sc) {
+            s.cycle_used_mod = true;
+            held = true;
+        } else {
+            s.cycle_held_sc = 0;
+            s.cycle_used_mod = false;
+        }
+    }
+    if s.ally_held_sc > 0 {
+        if is_scancode_down(state, n, s.ally_held_sc) {
+            s.ally_used_mod = true;
+            held = true;
+        } else {
+            s.ally_held_sc = 0;
+            s.ally_used_mod = false;
+        }
+    }
+    held
+}
+
 pub fn on_activate(self_ptr: isize) -> bool {
     if !on() {
         return false;
@@ -1137,16 +1212,18 @@ pub fn on_activate(self_ptr: isize) -> bool {
         return false;
     }
     let has_lock = lock() != 0 && !mouse_look::action_held();
+    let select_held = has_lock && consume_select_hold();
+    let eff_mode = tab_effective_cast_mode(mode_val, select_held);
     let takes_obj = mouse_look::takes_an_object(self_ptr);
     let allows_gnd = mouse_look::allows_ground(self_ptr);
     let manual_area = MANUAL_AREA_KNOB.bool_or(false);
-    match tab_decide(mode_val, has_lock, takes_obj, allows_gnd, manual_area, CastEvent::Open) {
+    match tab_decide(eff_mode, has_lock, takes_obj, allows_gnd, manual_area, CastEvent::Open) {
         CastVerdict::FireAtLock => fire_at_lock(self_ptr),
         CastVerdict::FireAtCursor => {
             STATE.lock().cursor_fires += 1;
             mouse_look::aim_assist_resolve(self_ptr);
         }
-        CastVerdict::LeaveUp if mode_val == CastMode::Preview => arm(self_ptr),
+        CastVerdict::LeaveUp if eff_mode == CastMode::Preview => arm(self_ptr),
         _ => {}
     }
     true
@@ -1190,6 +1267,12 @@ unsafe extern "C" fn on_default_action(self_ptr: isize, obj_ptr: isize) -> i32 {
     let hostile = is_cre && hostile_of(obj_ptr);
     let party = is_cre && is_party_member(id);
     let filter = live_filter();
+    let now = clock::monotonic_ms();
+    let already_locked = id == lock();
+    let double_click = {
+        let s = STATE.lock();
+        tab_is_double_click_hit(s.last_click_id, id, now.saturating_sub(s.last_click_ms), DOUBLE_CLICK_MS)
+    };
     let verdict = tab_click(
         kind,
         dead,
@@ -1197,11 +1280,13 @@ unsafe extern "C" fn on_default_action(self_ptr: isize, obj_ptr: isize) -> i32 {
         party,
         filter,
         OBJECTS_KNOB.bool_or(false),
-        id == lock(),
+        already_locked,
+        double_click,
         mouse_look::action_held(),
         CLICK_ATTACK_KNOB.bool_or(true),
     );
     if verdict == ClickVerdict::Vanilla {
+        STATE.lock().last_click_id = 0;
         return call_orig(self_ptr, obj_ptr);
     }
     let mod_ptr = module();
@@ -1216,7 +1301,16 @@ unsafe extern "C" fn on_default_action(self_ptr: isize, obj_ptr: isize) -> i32 {
         None
     };
     set_lock_with(id, area, None, track);
-    STATE.lock().clicks += 1;
+    {
+        let mut s = STATE.lock();
+        s.clicks += 1;
+        if already_locked && double_click {
+            s.last_click_id = 0;
+        } else {
+            s.last_click_id = id;
+            s.last_click_ms = now;
+        }
+    }
     if verdict == ClickVerdict::LockAndVanilla {
         call_orig(self_ptr, obj_ptr)
     } else {
@@ -1299,23 +1393,73 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
     let ty = unsafe { raw.ev_type() };
     if ty == SDL_KEYUP {
         let sc = unsafe { raw.scancode() };
-        let should_resolve = {
+        let now = clock::monotonic_ms();
+        let (should_resolve, cycle_on_up, ally_on_up) = {
             let mut s = STATE.lock();
             if s.last_key_down == sc {
                 s.last_key_down = 0;
             }
-            s.pending != 0 && s.pending_key != 0 && sc == s.pending_key
+            let resolve = s.pending != 0 && s.pending_key != 0 && sc == s.pending_key;
+            let cyc = if s.cycle_held_sc != 0 && sc == s.cycle_held_sc {
+                let used = s.cycle_used_mod;
+                let down_ms = s.cycle_down_ms;
+                let rev = s.cycle_reverse;
+                s.cycle_held_sc = 0;
+                s.cycle_used_mod = false;
+                if tab_should_cycle_on_release(used, now.saturating_sub(down_ms), SELECT_HOLD_MS) {
+                    Some(rev)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            let ally = if s.ally_held_sc != 0 && sc == s.ally_held_sc {
+                let used = s.ally_used_mod;
+                let down_ms = s.ally_down_ms;
+                let rev = s.ally_reverse;
+                s.ally_held_sc = 0;
+                s.ally_used_mod = false;
+                if tab_should_cycle_on_release(used, now.saturating_sub(down_ms), SELECT_HOLD_MS) {
+                    Some(rev)
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+            (resolve, cyc, ally)
         };
         if should_resolve {
             resolve_pending();
         }
+        if (cycle_on_up.is_some() || ally_on_up.is_some()) && ui_input::chord_gate_clear(false, !keyboard_free()) {
+            if let Some(rev) = cycle_on_up {
+                cycle(rev);
+            }
+            if let Some(rev) = ally_on_up {
+                cycle_ally(rev);
+            }
+        }
         return unsafe { forward_win(ev) };
     }
-    if ty != SDL_KEYDOWN || unsafe { raw.repeat() != 0 } {
+    if ty != SDL_KEYDOWN {
         return unsafe { forward_win(ev) };
     }
     let sc = unsafe { raw.scancode() };
     let sym = unsafe { raw.sym() };
+    if unsafe { raw.repeat() != 0 } {
+        let swallow_repeat = {
+            let s = STATE.lock();
+            should_swallow_cycle_key(sym)
+                && ((s.cycle_held_sc != 0 && sc == s.cycle_held_sc)
+                    || (s.ally_held_sc != 0 && sc == s.ally_held_sc))
+        };
+        if swallow_repeat {
+            return 0;
+        }
+        return unsafe { forward_win(ev) };
+    }
     let (cycle_code, ally_code, attack_code, clear_code, lock_code) = {
         let mut s = STATE.lock();
         let is_tab_key = (s.cycle_code != 0 && sym == s.cycle_code)
@@ -1333,16 +1477,30 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
         return unsafe { forward_win(ev) };
     }
     if cycle_code != 0 && sym == cycle_code {
-        let mods = crate::sdl::raw_mods();
-        cycle((mods & SDL_MOD_SHIFT) != 0);
+        let reverse = (crate::sdl::raw_mods() & SDL_MOD_SHIFT) != 0;
+        let now = clock::monotonic_ms();
+        {
+            let mut s = STATE.lock();
+            s.cycle_held_sc = sc;
+            s.cycle_down_ms = now;
+            s.cycle_reverse = reverse;
+            s.cycle_used_mod = false;
+        }
         if should_swallow_cycle_key(sym) {
             return 0;
         }
         return unsafe { forward_win(ev) };
     }
     if ally_code != 0 && sym == ally_code {
-        let mods = crate::sdl::raw_mods();
-        cycle_ally((mods & SDL_MOD_SHIFT) != 0);
+        let reverse = (crate::sdl::raw_mods() & SDL_MOD_SHIFT) != 0;
+        let now = clock::monotonic_ms();
+        {
+            let mut s = STATE.lock();
+            s.ally_held_sc = sc;
+            s.ally_down_ms = now;
+            s.ally_reverse = reverse;
+            s.ally_used_mod = false;
+        }
         if should_swallow_cycle_key(sym) {
             return 0;
         }
@@ -1555,5 +1713,29 @@ mod tests {
         s.track_living(30, 0x200, true);
         assert_eq!(s.tracked[0].id, 30);
         assert_eq!(s.tracked[1].id, 0);
+    }
+
+    #[test]
+    fn consume_select_hold_marks_both_hostile_and_ally_holds_and_clears_on_set_keys() {
+        reset_for_test();
+        assert!(!consume_select_hold());
+        {
+            let mut s = STATE.lock();
+            s.cycle_held_sc = 43;
+            s.cycle_used_mod = false;
+        }
+        assert!(consume_select_hold());
+        assert!(STATE.lock().cycle_used_mod);
+
+        set_keys(SDL_TAB, b'v' as i32, 0, 0, 0);
+        assert!(!consume_select_hold());
+        {
+            let mut s = STATE.lock();
+            s.ally_held_sc = 25;
+            s.ally_used_mod = false;
+        }
+        assert!(consume_select_hold());
+        assert!(STATE.lock().ally_used_mod);
+        reset_for_test();
     }
 }
