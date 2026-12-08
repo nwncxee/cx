@@ -69,6 +69,19 @@ internal static partial class GpuGolden
         log.Info($"GpuGolden: still frame, at TAA's settings with the game's post-effects off: {StillSteps(bare)}");
         string bareBad = StillVerdict(bare, smaa, StillTol);
         check.Expect(bareBad.Length == 0, $"with the game's post-effects off at TAA's settings, every kind holds still as it does with SMAA ({(bareBad.Length == 0 ? "it does" : bareBad)})");
+
+        // Thunderstorm sky cloud stage (cx_stormsky_f, mode 0): steady brooding clouds unprojected through the jittered
+        // projection must hold still under FSR 3.1 and TAA with no flicker beyond SMAA, and must not disturb foreground classes.
+        StillRun? stormSmaa = StillDraw(vk, check, log, Post.AaSmaa, 1f, stormSky: true);
+        StillRun? stormFsr = StillDraw(vk, check, log, Post.AaFsr, 0.9f, stormSky: true);
+        StillRun? stormTaa = StillDraw(vk, check, log, Post.AaFsr, StillTaaScale, stormSky: true);
+        if (stormSmaa == null || stormFsr == null || stormTaa == null) return;
+        string stormFsrBad = StillVerdict(stormFsr, stormSmaa, StillTol);
+        string stormTaaBad = StillVerdict(stormTaa, stormSmaa, StillTol);
+        check.Expect(stormFsrBad.Length == 0,
+                     $"storm sky clouds hold still under FSR 3.1 as they do with SMAA ({(stormFsrBad.Length == 0 ? "they do" : stormFsrBad)})");
+        check.Expect(stormTaaBad.Length == 0,
+                     $"storm sky clouds hold still under TAA as they do with SMAA ({(stormTaaBad.Length == 0 ? "they do" : stormTaaBad)})");
     }
 
     /// <summary>The mean difference between two runs' last frames along the fireball's trail: the wall it crossed, behind it.</summary>

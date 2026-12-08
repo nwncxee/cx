@@ -173,9 +173,11 @@ internal static partial class GpuGolden
     /// <summary>The view drawn <see cref="StillSettle"/> + <see cref="StillMeasure"/> frames through the frame's post tail under
     /// anti-aliasing <paramref name="aa"/> at render scale <paramref name="scale"/>, the camera still. <paramref name="rawSparks"/>
     /// lays the sparks over the finished frame at render size with their jitter, as a new pass would; <paramref name="fireStep"/>
-    /// moves the fireball that many display pixels a frame once settled, and NaN leaves it out. Null when refused (logged).</summary>
+    /// moves the fireball that many display pixels a frame once settled, and NaN leaves it out; <paramref name="stormSky"/>
+    /// runs the thunderstorm sky cloud stage (<c>cx_stormsky_f</c>) depth-tested onto bare sky with the jittered projection.
+    /// Null when refused (logged).</summary>
     private static unsafe StillRun? StillDraw(VkBackend vk, Checker check, ExtenderLog log, string aa, float scale,
-                                              bool rawSparks = false, float fireStep = 0f)
+                                              bool rawSparks = false, float fireStep = 0f, bool stormSky = false)
     {
         string keepAa = Post.Aa.V;
         float keepScale = Post.Scale.V, keepJx = PostChain.JitterX, keepJy = PostChain.JitterY;
@@ -283,6 +285,8 @@ internal static partial class GpuGolden
                 cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<StillFbPush>(in fbPush)));
                 cl.Draw(6);
                 cl.EndRenderPass();
+                if (stormSky && !AlloyRenderer.VkStormSkyFixture(vk, cl, hdr, depth, projJ, viewport, log))
+                { check.Expect(false, "still frame: the storm sky stage was refused (logged above)"); return null; }
                 cl.ReadImages([hdr, depth]);
                 if (!AlloyRenderer.VkPostTail(vk, cl, hdr, depth, vk.Screen(), &vpJ, &vpC, view, projJ, viewport, display, 0.5f, 200f, log)
                     || !vk.Submit(cl)) { check.Expect(false, "still frame: the post tail was refused (logged above)"); return null; }

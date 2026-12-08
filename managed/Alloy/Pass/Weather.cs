@@ -204,6 +204,7 @@ internal static unsafe partial class Weather
             Type = type;
             Kind nextKind = KindOf(Type);
             ClearArrivalSurface();
+            ResetStorm();
             _log?.Info($"Weather: arrival {(type == 0 ? "stop" : $"switch to row {type} ({nextKind})")} cleared provisional row {wasType} ({wasKind}) "
                      + $"({(_arr.AwaitingPlacement ? "before placement" : $"{(now - _arr.PlacedTicks) / (float)Stopwatch.Frequency:F2} s after placement")})");
             Density = d; CurrentKind = nextKind; _logged = d; _sets++;

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Engine;
@@ -26,6 +27,14 @@ internal static unsafe partial class Weather
 
     internal static readonly Knob<string> StormColor;
 
+    /// <summary>Immutable cross-thread snapshot of the active lightning tint published by the game/knob thread
+    /// and read atomically by <see cref="EvaluateLighting"/> on the render thread.</summary>
+    internal sealed record StormTintSnapshot(bool Valid, Vector3 Linear, string Source);
+    private sealed record KnobColorParsed(bool Valid, Vector3 Linear);
+
+    private static readonly StormTintSnapshot DefaultStormTint = new(false, default, "default");
+    private static readonly KnobColorParsed NoKnobColor = new(false, default);
+
     private sealed class StormColorState
     {
         public IntPtr ColModelLightning;
@@ -39,24 +48,23 @@ internal static unsafe partial class Weather
         public bool PanelTexPending;
         public bool EmitterTexPending;
         public int LastTexSerial = -1;
-        public bool Dirty = true;
-        public bool ModelsDirty = true;
+        public int Dirty = 1;
+        public int ModelsDirty = 1;
 
-        public bool KnobValid;
-        public Vector3 KnobLinear;
+        public KnobColorParsed Knob = NoKnobColor;
         public bool ModelTintValid;
         public Vector3 ModelTintLinear;
         public bool PanelMatTintValid;
         public Vector3 PanelMatTintLinear;
 
-        // Published snapshot read by Weather.Storm on the render thread
-        public volatile bool EffectiveValid;
-        public Vector3 EffectiveLinear;
-        public string SourceLabel = "default";
-        public string LastLogged = "";
+        // Immutable published snapshot read atomically by Weather.Storm on the render thread
+        public StormTintSnapshot Published = DefaultStormTint;
     }
 
     private static StormColorState _stormColor = new();
+
+    /// <summary>Atomically reads the latest published lightning tint snapshot.</summary>
+    internal static StormTintSnapshot CurrentStormTint => Volatile.Read(ref _stormColor.Published);
 
     private static void DeclareStormColorKnob(out Knob<string> color)
     {
@@ -68,15 +76,23 @@ internal static unsafe partial class Weather
 
     private static void OnStormColorKnobChanged() => ApplyStormColorKnob(StormColor?.V);
 
+    /// <summary>Knob callback (may run on UI/chat/network thread): publishes the parsed knob atomically without
+    /// touching game-thread texture or model state, and flags the game thread to recompute when returning to <c>auto</c>.</summary>
     private static void ApplyStormColorKnob(string? value)
     {
         StormColorState c = _stormColor;
-        c.KnobValid = TryParseStormColor(value, out c.KnobLinear);
-        c.Dirty = true;
-        if (c.KnobValid)
-            PublishStormTint(c, true, c.KnobLinear, "knob");
-        else if (!c.ModelsDirty && !c.PanelTexPending && !c.EmitterTexPending)
-            RecomputePublishedTint(c);
+        bool valid = TryParseStormColor(value, out Vector3 linear);
+        Volatile.Write(ref c.Knob, valid ? new KnobColorParsed(true, linear) : NoKnobColor);
+        Volatile.Write(ref c.Dirty, 1);
+        if (valid)
+        {
+            PublishStormTint(c, true, linear, "knob");
+        }
+        else if (string.Equals(Volatile.Read(ref c.Published).Source, "knob", StringComparison.Ordinal))
+        {
+            // Clear knob override immediately; the game thread will re-apply any vanilla asset tint on next tick.
+            PublishStormTint(c, false, default, "default");
+        }
     }
 
     private static void InstallStormColor(ExtenderLog log)
@@ -92,8 +108,8 @@ internal static unsafe partial class Weather
         fixed (byte* p = name) EngineFn.ExoStringInit(col, p, uint.MaxValue);
         c.ColModelLightning = col;
         c.TableReady = true;
-        c.Dirty = true;
-        c.ModelsDirty = true;
+        Volatile.Write(ref c.Dirty, 1);
+        Volatile.Write(ref c.ModelsDirty, 1);
     }
 
     /// <summary>Notifies storm color resolution when <c>TexStream.OnResetTexture</c> observes a runtime
@@ -105,7 +121,7 @@ internal static unsafe partial class Weather
             || string.Equals(resref, c.PanelTexName, StringComparison.OrdinalIgnoreCase)
             || (c.EmitterTexName.Length > 0 && string.Equals(resref, c.EmitterTexName, StringComparison.OrdinalIgnoreCase)))
         {
-            c.Dirty = true;
+            Volatile.Write(ref c.Dirty, 1);
         }
     }
 
@@ -113,38 +129,97 @@ internal static unsafe partial class Weather
     private static void MarkStormColorDirty(bool modelsToo)
     {
         StormColorState c = _stormColor;
-        c.Dirty = true;
-        if (modelsToo) c.ModelsDirty = true;
+        Volatile.Write(ref c.Dirty, 1);
+        if (modelsToo) Volatile.Write(ref c.ModelsDirty, 1);
+    }
+
+    /// <summary>Releases any watched textures held by the storm colour tracker on the game thread.</summary>
+    private static void ReleaseWatchedStormTextures(StormColorState c)
+    {
+        if (!c.PanelTexId.IsNull) { TexRegistry.Release(c.PanelTexId); c.PanelTexId = default; }
+        if (!c.EmitterTexId.IsNull) { TexRegistry.Release(c.EmitterTexId); c.EmitterTexId = default; }
+        c.PanelTexPending = false;
+        c.EmitterTexPending = false;
+    }
+
+    /// <summary>Replaces a watched texture handle cleanly on the game thread: releases when emptied, and reacquires
+    /// before releasing the old handle when the name changes, invalidates, or after a module/area edge.</summary>
+    private static void SwapWatchedTex(ref TexId id, string name, bool forceReacquire)
+    {
+        if (name.Length == 0)
+        {
+            if (!id.IsNull)
+            {
+                TexRegistry.Release(id);
+                id = default;
+            }
+            return;
+        }
+        bool needAcquire = forceReacquire
+            || id.IsNull
+            || !TexRegistry.Valid(id)
+            || !string.Equals(TexRegistry.ResrefOf(id), name, StringComparison.OrdinalIgnoreCase);
+        if (!needAcquire) return;
+        TexId old = id;
+        id = TexRegistry.Acquire(name, TexKind.Auto, priority: false);
+        if (!old.IsNull) TexRegistry.Release(old);
     }
 
     /// <summary>Game-thread refresh (called from <c>OnStormAreaUpdate</c>, cold — does nothing unless dirty,
-    /// <see cref="TexRegistry.InvalidateSerial"/> moved, or a watched lightning texture just landed).</summary>
-    private static void RefreshStormColorGameThread()
+    /// <see cref="TexRegistry.InvalidateSerial"/> moved, or a watched lightning texture just landed). Skips synchronous
+    /// model/texture I/O in interiors and in areas with no lightning chance or active weather.</summary>
+    private static void RefreshStormColorGameThread(IntPtr area)
     {
         StormColorState c = _stormColor;
-        int texSerial = TexRegistry.InvalidateSerial;
+        KnobColorParsed knob = Volatile.Read(ref c.Knob);
+        if (knob.Valid)
+        {
+            c.PanelTexPending = false;
+            c.EmitterTexPending = false;
+            Volatile.Write(ref c.Dirty, 0);
+            PublishStormTint(c, true, knob.Linear, "knob");
+            return;
+        }
+
+        CNWCArea a = new(area);
+        bool interior = (a.Flags & 1) != 0;
         byte wType = Type;
-        bool typeChanged = wType != 0 && wType != c.ResolvedType;
-        if (!c.Dirty && !typeChanged && texSerial == c.LastTexSerial && !c.PanelTexPending && !c.EmitterTexPending)
+        bool canStorm = !interior && wType != 0 && (a.ChanceLightning > 0 || StormChance.V > 0);
+        if (!canStorm)
+        {
+            // Defer synchronous MDL/texture inspection until an outdoor area actually precipitates with lightning enabled.
+            if (interior)
+            {
+                ReleaseWatchedStormTextures(c);
+                PublishStormTint(c, false, default, "default");
+            }
+            return;
+        }
+
+        int texSerial = TexRegistry.InvalidateSerial;
+        bool texSerialChanged = texSerial != c.LastTexSerial;
+        bool typeChanged = wType != c.ResolvedType;
+        bool dirty = Volatile.Read(ref c.Dirty) != 0;
+        bool modelsDirty = Volatile.Read(ref c.ModelsDirty) != 0;
+        if (!dirty && !modelsDirty && !typeChanged && !texSerialChanged && !c.PanelTexPending && !c.EmitterTexPending)
             return;
 
         c.LastTexSerial = texSerial;
-        if (typeChanged) { c.ResolvedType = wType; c.ModelsDirty = true; }
-        c.Dirty = false;
+        if (typeChanged) { c.ResolvedType = wType; modelsDirty = true; }
+        Volatile.Write(ref c.Dirty, 0);
 
-        if (c.ModelsDirty)
+        if (modelsDirty)
         {
-            c.ModelsDirty = false;
+            Volatile.Write(ref c.ModelsDirty, 0);
             InspectLightningModels(c, wType);
         }
 
-        // Ensure watched textures are acquired so TexRegistry decodes their mean color (and reloads them on SetTextureOverride).
-        if (c.PanelTexName.Length > 0 && (c.PanelTexId.IsNull || !string.Equals(TexRegistry.ResrefOf(c.PanelTexId), c.PanelTexName, StringComparison.OrdinalIgnoreCase)))
-            c.PanelTexId = TexRegistry.Acquire(c.PanelTexName, TexKind.Auto, priority: false);
-        if (c.EmitterTexName.Length > 0 && (c.EmitterTexId.IsNull || !string.Equals(TexRegistry.ResrefOf(c.EmitterTexId), c.EmitterTexName, StringComparison.OrdinalIgnoreCase)))
-            c.EmitterTexId = TexRegistry.Acquire(c.EmitterTexName, TexKind.Auto, priority: false);
+        // Reacquire on name change, invalidation, or area/module edge so detached slots are retired and refcounts stay balanced.
+        bool forceReacquire = modelsDirty || texSerialChanged;
+        SwapWatchedTex(ref c.PanelTexId, c.PanelTexName, forceReacquire);
+        SwapWatchedTex(ref c.EmitterTexId, c.EmitterTexName, forceReacquire);
 
-        RecomputePublishedTint(c);
+        RecomputePublishedTint(c, knob);
     }
 
     private static void InspectLightningModels(StormColorState c, byte weatherType)
@@ -183,14 +258,14 @@ internal static unsafe partial class Weather
         }
     }
 
-    private static void RecomputePublishedTint(StormColorState c)
+    private static void RecomputePublishedTint(StormColorState c, KnobColorParsed knob)
     {
         // Priority 1: explicit weather.stormcolor knob (server policy or user setting)
-        if (c.KnobValid)
+        if (knob.Valid)
         {
             c.PanelTexPending = false;
             c.EmitterTexPending = false;
-            PublishStormTint(c, true, c.KnobLinear, "knob");
+            PublishStormTint(c, true, knob.Linear, "knob");
             return;
         }
 
@@ -250,17 +325,17 @@ internal static unsafe partial class Weather
 
     private static void PublishStormTint(StormColorState c, bool valid, Vector3 linear, string source)
     {
-        c.EffectiveLinear = linear;
-        c.SourceLabel = source;
-        c.EffectiveValid = valid;
-        string summary = valid
-            ? $"{source} ({linear.X:F2},{linear.Y:F2},{linear.Z:F2})"
-            : "default";
-        if (!string.Equals(summary, c.LastLogged, StringComparison.Ordinal))
+        StormTintSnapshot cur = Volatile.Read(ref c.Published);
+        if (cur.Valid == valid && cur.Linear == linear && string.Equals(cur.Source, source, StringComparison.Ordinal))
+            return;
+        StormTintSnapshot next = valid ? new StormTintSnapshot(true, linear, source) : DefaultStormTint;
+        Volatile.Write(ref c.Published, next);
+        if (valid || cur.Valid)
         {
-            c.LastLogged = summary;
-            if (valid || _storm.StrikesTotal > 0 || Storming)
-                _log?.Info($"Weather.Storm: lightning colour -> {summary}");
+            string summary = valid
+                ? $"{source} ({linear.X:F2},{linear.Y:F2},{linear.Z:F2})"
+                : "default";
+            _log?.Info($"Weather.Storm: lightning colour -> {summary}");
         }
     }
 

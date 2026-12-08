@@ -1,12 +1,14 @@
 #version 460 core
-// Fullscreen thunderstorm sky & aerial scatter pass:
-//  - On bare sky pixels: rolling cumulonimbus anvil cloud shading during storms, and dramatic backlit cloud-rim
-//    plus internal sheet-lightning illumination when a strike fires.
-//  - On world pixels during a flash: subtle distance-weighted atmospheric flash in-scatter toward the strike.
-// Blended premultiplied-alpha over the HDR scene target (Blend: One, OneMinusSrcAlpha).
+// Fullscreen thunderstorm sky & aerial scatter pass (two pipelines over one program via uStormMode):
+//  - Mode 0 (sky-only, hardware depth-tested right after VkRecordSky before SkyFog/blended/water/particles):
+//    rolling cumulonimbus anvil cloud shading and backlit sheet-lightning illumination on bare sky pixels so
+//    water reflections capture storm clouds and foreground particles/halos/SkyFog draw cleanly in front.
+//  - Mode 1 (post-effects, after halos with reactive target): distant aerial flash scatter on world pixels
+//    plus reactive-mask writes for both sky and world flashes so FSR/TAA never ghosts sudden lightning flashes.
 #include "cx_scenedepth.glsl"
 #include "cx_noise.glsl"
 #include "cx_reactive.glsl"
+#include "cx_tonemap.glsl"
 
 in vec2 vUV;
 
@@ -17,8 +19,11 @@ uniform vec4 uFlashDir;    // xyz = unit ray toward cloud strike origin, w = ang
 uniform vec3 uFlashColor;  // linear lightning peak colour
 uniform vec3 uFlashTail;   // linear saturated deep-cloud scatter colour
 uniform vec2 uWindDrift;   // accumulated cloud-deck UV drift
+uniform vec4 uSkyGrade;    // (skyRaw01, exposure, tmKnee, acesMix)
+uniform int uSkyTone;      // Post.Tonemap mode for bare-sky flash compression under Post.SkyRaw
+uniform int uStormMode;    // 0 = sky clouds + backlit flash (after sky dome), 1 = aerial scatter + reactive (after halos)
 
-/// Four-octave billowing storm-cloud density (0..1) and ridge structure on the curved sky canopy.
+/// Three-octave billowing storm-cloud density (0..1) and ridge structure on the curved sky canopy.
 vec2 CxStormClouds(vec2 uv, float t)
 {
     vec3 p = vec3(uv, t * 0.018);
@@ -41,25 +46,35 @@ void main()
 
     vec4 clip = vec4(vUV * 2.0 - 1.0, 0.0, 1.0);
     vec4 wp = uStormInvVp * clip;
-    vec3 ray = normalize(wp.xyz / max(wp.w, 1e-4) - uEyePos);
+    float safeW = wp.w >= 0.0 ? max(wp.w, 1e-7) : min(wp.w, -1e-7);
+    vec3 ray = normalize(wp.xyz / safeW - uEyePos);
 
-    float rawD = texture(uSceneDepth, vUV).r;
-    if (rawD > 0.0)
+    if (uStormMode != 0)
     {
-        // World geometry: subtle distance-weighted aerial scatter during a flash so distant silhouettes haze blue-white.
+        // Post-effects mode: only active during flashes. Adds aerial scatter over distant world geometry and
+        // reports reactive weight for both world scatter and bare-sky flashes without disturbing HDR on sky pixels.
         if (flash <= 0.005) discard;
-        float viewZ = CxSceneViewZ(vUV);
-        float distShare = smoothstep(14.0, 95.0, viewZ);
-        if (distShare <= 0.001) discard;
-        float cosAng = clamp(dot(ray, uFlashDir.xyz), -1.0, 1.0);
-        float phase = 0.32 + 0.68 * pow(max(cosAng, 0.0), 2.5);
-        vec3 aerial = uFlashColor * (flash * distShare * phase * 0.13);
-        frag = vec4(aerial, 0.0);
-        fragReact = CxReactive(clamp(flash * distShare * 0.45, 0.0, 0.7));
+        float rawD = texture(uSceneDepth, vUV).r;
+        if (rawD > 0.0)
+        {
+            float viewZ = CxSceneViewZ(vUV);
+            float distShare = smoothstep(14.0, 95.0, viewZ);
+            if (distShare <= 0.001) discard;
+            float cosAng = clamp(dot(ray, uFlashDir.xyz), -1.0, 1.0);
+            float phase = 0.32 + 0.68 * pow(max(cosAng, 0.0), 2.5);
+            vec3 aerial = uFlashColor * (flash * distShare * phase * 0.13);
+            frag = vec4(aerial, 0.0);
+            fragReact = CxReactive(clamp(flash * distShare * 0.45, 0.0, 0.7));
+            return;
+        }
+        float elevSky = smoothstep(-0.01, 0.18, ray.z);
+        if (elevSky <= 0.001) discard;
+        frag = vec4(0.0);
+        fragReact = CxReactive(clamp(flash * elevSky * 0.85, 0.0, 1.0));
         return;
     }
 
-    // Bare sky pixel: fade cleanly right at the horizon so fog blending stays seamless.
+    // Mode 0 (sky-only pass, hardware depth-tested at WorldDepth.Clear): fade cleanly right at the horizon.
     float elev = smoothstep(-0.01, 0.18, ray.z);
     if (elev <= 0.001) discard;
 
@@ -83,7 +98,7 @@ void main()
         float wideGlow = exp(-angDist * 1.45) * 0.32;
         float coreBurst = exp(-(angDist * angDist) / 0.022) * (1.0 - 0.55 * uStormParams.z);
 
-        // Dense cloud bellies stay moody silhouettes while thin pockets & rims ignite with electric blue-white scatter.
+        // Dense cloud bellies stay moody silhouettes while thin pockets & rims ignite with backlit scatter.
         float thinScatter = exp(-dens * 2.15);
         float rimGlow = smoothstep(0.32, 0.68, dens) * (1.0 - smoothstep(0.66, 0.96, dens));
         float sheetVeins = uStormParams.z * ridge * smoothstep(0.35, 0.85, radial) * 0.85;
@@ -93,6 +108,8 @@ void main()
 
         vec3 tint = mix(uFlashColor, uFlashTail, dens * 0.55);
         flashAdd = tint * (flash * cloudLight * elev * 1.45);
+        if (uSkyGrade.x > 0.5)
+            flashAdd = CxTonemap(flashAdd * uSkyGrade.y, uSkyTone, uSkyGrade.z, uSkyGrade.w);
     }
 
     vec3 outRgb = overcastCol * overcastAlpha + flashAdd;
@@ -100,6 +117,4 @@ void main()
     if (outA <= 0.001 && max(outRgb.r, max(outRgb.g, outRgb.b)) <= 0.0005) discard;
 
     frag = vec4(outRgb, outA);
-    float reactAmt = clamp(flash * elev * 0.85, 0.0, 1.0);
-    fragReact = CxReactive(reactAmt);
 }

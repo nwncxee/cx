@@ -8,10 +8,12 @@ uniform mat4 uProj;
 uniform vec3 uEyePos;
 uniform vec2 uScreen;
 
-out vec2 vLocal;     // capsule coordinates: x along segment [-halfLen, +halfLen], y across [-1, 1]
-out float vHalfBody; // half-length of segment core in halo-width units
+out vec2 vLocal;       // capsule coordinates: x along segment [-(halfBody+cap), +(halfBody+cap)], y across [-1, 1]
+out float vHalfBody;   // half-length of segment core in halo-width units
+out float vCapUnits;   // clamped axial endpoint cap length in halo-width units (prevents multi-segment additive pileup)
+out float vHaloScale;  // overlap-compensated halo gain for dense short fractal segments
 out float vViewZ;
-out vec4 vMeta;      // (brightness, branchOrder, along01, seed)
+out vec4 vMeta;        // (brightness, branchOrder, along01, seed)
 
 // Halo quad expands this many times past the core radius so plasma core, corona and atmospheric glow never clip.
 const float CX_STORM_HALO_MULT = 7.0;
@@ -45,16 +47,20 @@ void main()
     float rl = length(right);
     right = rl > 1e-4 ? right / rl : vec3(1.0, 0.0, 0.0);
 
-    // Extend past both endpoints by one halo radius so adjacent angled segments share a round plasma cap.
-    float ext = (endU * 2.0 - 1.0) * haloW;
+    // Clamp axial endpoint extension so adjacent angled segments share a smooth round cap without piling 4-6 additive quads per kink.
+    float capExt = min(haloW, max(coreW * 2.6, segLen * 0.42));
+    float ext = (endU * 2.0 - 1.0) * capExt;
     vec3 world = P + segDir * ext + right * (side * haloW);
 
     vec4 vp = uView * vec4(world, 1.0);
     gl_Position = uProj * vp;
 
     float halfBody = (segLen * 0.5) / max(haloW, 1e-4);
-    vLocal = vec2((endU * 2.0 - 1.0) * (halfBody + 1.0), side);
+    float capUnits = clamp(capExt / max(haloW, 1e-4), 0.12, 1.0);
+    vLocal = vec2((endU * 2.0 - 1.0) * (halfBody + capUnits), side);
     vHalfBody = halfBody;
+    vCapUnits = capUnits;
+    vHaloScale = clamp(segLen / max(haloW * 1.10, 1e-3), 0.35, 1.0);
     vViewZ = max(-vp.z, 1e-3);
     vMeta = meta;
 }

@@ -59,6 +59,7 @@ internal static unsafe partial class Weather
     {
         public long DueTicks;
         public int Rolling;
+        public int Epoch;
         public int Active;
     }
 
@@ -72,6 +73,11 @@ internal static unsafe partial class Weather
         public Vector2 SquallWindOffset;
         public float NextCheckSec = 3.5f;
         public uint Rng = 0x5A3C91E7u;
+
+        // Cross-thread area reset signal: game thread bumps ResetGen/AreaEpoch; render thread clears its own fields.
+        public int ResetGen;
+        public int SeenResetGen;
+        public int AreaEpoch;
 
         // Active lightning strike state
         public bool StrikeActive;
@@ -162,63 +168,98 @@ internal static unsafe partial class Weather
         StormState s = _storm;
         if (s.UpdateSlot != null) (*s.UpdateSlot)(area, dt);
         if (area == IntPtr.Zero || !Enabled.V || !StormEnabled.V || _off)
+        {
+            DrainThunders(s);
             return;
-        RefreshStormColorGameThread();
-        if (s.ThunderFn == null || !StormThunder.V)
+        }
+        RefreshStormColorGameThread(area);
+        CNWCArea a = new(area);
+        if (s.ThunderFn == null || !StormThunder.V || (a.Flags & 1) != 0)
+        {
+            DrainThunders(s);
             return;
+        }
         if (Volatile.Read(ref s.ThunderCount) <= 0) return;
         long now = Stopwatch.GetTimestamp();
-        CNWCAmbientSound amb = new CNWCArea(area).AmbientSound;
+        int curEpoch = Volatile.Read(ref s.AreaEpoch);
+        CNWCAmbientSound amb = a.AmbientSound;
         if (amb.IsNull) return;
         for (int i = 0; i < ThunderQueueCap; i++)
         {
             if (Volatile.Read(ref s.Thunders[i].Active) == 0) continue;
-            if (now < Volatile.Read(ref s.Thunders[i].DueTicks)) continue;
+            long due = Volatile.Read(ref s.Thunders[i].DueTicks);
+            int epoch = Volatile.Read(ref s.Thunders[i].Epoch);
+            int rolling = Volatile.Read(ref s.Thunders[i].Rolling);
+            if (epoch != curEpoch)
+            {
+                if (Interlocked.Exchange(ref s.Thunders[i].Active, 0) == 1)
+                    Interlocked.Decrement(ref s.ThunderCount);
+                continue;
+            }
+            if (now < due) continue;
+            // Read payload fields (rolling, epoch) BEFORE releasing Active back to 0 so the render thread cannot reuse the slot first.
             if (Interlocked.Exchange(ref s.Thunders[i].Active, 0) == 1)
             {
                 Interlocked.Decrement(ref s.ThunderCount);
-                s.ThunderFn(amb.Ptr, s.Thunders[i].Rolling);
+                if (epoch == Volatile.Read(ref s.AreaEpoch))
+                    s.ThunderFn(amb.Ptr, rolling);
             }
         }
     }
 
+    private static void DrainThunders(StormState s)
+    {
+        if (Volatile.Read(ref s.ThunderCount) <= 0) return;
+        for (int i = 0; i < ThunderQueueCap; i++)
+        {
+            if (Interlocked.Exchange(ref s.Thunders[i].Active, 0) == 1)
+                Interlocked.Decrement(ref s.ThunderCount);
+        }
+    }
+
+    /// <summary>Game-thread area edge reset: signals the render thread to clear its simulation state on the next
+    /// frame without racing on render-thread fields, advances <see cref="StormState.AreaEpoch"/>, and drains queued thunder.</summary>
     private static void ResetStorm()
     {
         StormState s = _storm;
+        Interlocked.Increment(ref s.AreaEpoch);
+        Interlocked.Increment(ref s.ResetGen);
+        DrainThunders(s);
+        MarkStormColorDirty(modelsToo: true);
+    }
+
+    /// <summary>Render-thread counterpart of <see cref="ResetStorm"/>: clears simulation/output fields exclusively on the render thread.</summary>
+    private static void ResetRenderState(StormState s)
+    {
         s.Strength = 0f;
         s.SquallGust = 0f;
         s.SquallWindOffset = default;
         s.StrikeActive = false;
         s.StrikeAge = 0f;
         s.StrikeDuration = 0f;
-        s.FlashIntensity = 0f;
-        s.BoltIntensity = 0f;
-        s.SkyFlashIntensity = 0f;
-        s.AfterglowShare = 0f;
-        s.FlashAmbient = default;
-        s.FlashDiffuse = default;
-        s.FlashFog = default;
-        s.SunDim = 1f;
-        s.AmbientTint = Vector3.One;
-        s.FogTint = Vector3.One;
-        s.SegCount = 0;
+        ClearFlashOutputs(s);
         s.NextCheckSec = 2.5f + NextFloat(s) * 3.0f;
-        for (int i = 0; i < ThunderQueueCap; i++)
-        {
-            if (Interlocked.Exchange(ref s.Thunders[i].Active, 0) == 1)
-                Interlocked.Decrement(ref s.ThunderCount);
-        }
-        MarkStormColorDirty(modelsToo: true);
     }
 
     /// <summary>Effective lightning chance (0..100) for the current area: override knob if non-zero, else area's own.</summary>
     internal static int EffectiveStormChance
         => StormChance.V > 0 ? StormChance.V : FrameInputs.ChanceLightning;
 
+    /// <summary>Scales squall gust energy by the area's <c>WindPower</c> (<c>CNWCArea+0xe4</c>: 0=none, 1=weak, 2=strong).</summary>
+    internal static float StormWindScale => FrameInputs.WindPower switch
+    {
+        0 => 0.55f,
+        1 => 0.85f,
+        2 => 1.30f,
+        _ => 1.05f,
+    };
+
+    private static bool StormBaseActive
+        => !_off && Enabled.V && StormEnabled.V && !FrameInputs.Interior && !_arr.AwaitingPlacement;
+
     /// <summary>True when a thunderstorm is currently active (precipitating outdoor area with lightning chance).</summary>
     internal static bool Storming
-        => !_off && Enabled.V && StormEnabled.V && !FrameInputs.Interior
-           && CurrentKind != Kind.None && Density > 0f && EffectiveStormChance > 0;
+        => StormBaseActive && CurrentKind != Kind.None && Density > 0f && EffectiveStormChance > 0;
 
     /// <summary>Smoothed storm strength 0..1 (remains non-zero briefly while fading out after rain stops).</summary>
     internal static float StormStrength => _storm.Strength;
@@ -232,13 +273,17 @@ internal static unsafe partial class Weather
     internal static float StormSkyFlashNow => _storm.SkyFlashIntensity;
     /// <summary>Share of cooling afterglow phase 0..1 (drives plasma beading on fading bolts).</summary>
     internal static float StormAfterglow => _storm.AfterglowShare;
-    /// <summary>Whether the storm sky overlay or 3D bolts have anything to render this frame.</summary>
-    internal static bool StormVisualActive
-        => !_off && Enabled.V && StormEnabled.V && !FrameInputs.Interior
-           && (_storm.Strength > 0.002f || _storm.SkyFlashIntensity > 0.002f || (_storm.BoltIntensity > 0.002f && _storm.SegCount > 0));
+    /// <summary>Whether the sky-dome storm cloud / sheet-lightning pass has anything to draw this frame.</summary>
+    internal static bool StormSkyActive
+        => StormBaseActive && (_storm.Strength * StormMood.V > 0.002f || _storm.SkyFlashIntensity > 0.002f);
+    /// <summary>Whether the post-effects distant aerial flash scatter pass has anything to draw this frame.</summary>
+    internal static bool StormAerialActive
+        => StormBaseActive && _storm.SkyFlashIntensity > 0.005f;
     /// <summary>True when 3D bolt segments are active and enabled this frame.</summary>
     internal static bool StormBoltsActive
-        => StormBolts.V && _storm.BoltIntensity > 0.002f && _storm.SegCount > 0;
+        => StormBaseActive && StormBolts.V && _storm.BoltIntensity > 0.002f && _storm.SegCount > 0;
+    /// <summary>Whether any storm visual pass (sky clouds, aerial scatter, or 3D bolts) is active this frame.</summary>
+    internal static bool StormVisualActive => StormSkyActive || StormAerialActive || StormBoltsActive;
     /// <summary>Active bolt segments buffer and count.</summary>
     internal static ReadOnlySpan<StormSegRec> StormSegments => _storm.Segs.AsSpan(0, _storm.SegCount);
     /// <summary>Generation bumped whenever a new bolt tree is generated.</summary>
@@ -270,7 +315,7 @@ internal static unsafe partial class Weather
         StormState s = _storm;
         if (s.Strength <= 0.001f || StormMood.V <= 0f) return wind;
         float mood = s.Strength * StormMood.V;
-        float boost = 1f + 0.55f * mood * s.SquallGust;
+        float boost = 1f + 0.55f * mood * s.SquallGust * StormWindScale;
         return wind * boost + s.SquallWindOffset * mood;
     }
 
@@ -282,12 +327,24 @@ internal static unsafe partial class Weather
     internal static float StormSpeedBoost
         => 1f + 0.28f * _storm.Strength * StormMood.V * _storm.SquallGust;
 
-    /// <summary>Advances the thunderstorm state ONCE per frame before any pass reads <c>CxPass</c> or fog.</summary>
+    /// <summary>Applies any pending game-thread area reset on the render thread before stepping or reading storm state.</summary>
+    internal static void SyncStormReset(StormState s)
+    {
+        int rg = Volatile.Read(ref s.ResetGen);
+        if (s.SeenResetGen != rg)
+        {
+            s.SeenResetGen = rg;
+            ResetRenderState(s);
+        }
+    }
+
+    /// <summary>Advances the thunderstorm state ONCE per frame before any pass reads <c>StageSky</c>, <c>CxPass</c> or fog.</summary>
     internal static void TickStorm(int frameSeq, Vector3 eye, Vector3 camFwd, Vector3 focus, Vector2 wind)
     {
         StormState s = _storm;
         if (s.Frame == frameSeq) return;
         s.Frame = frameSeq;
+        SyncStormReset(s);
         long now = Stopwatch.GetTimestamp();
         float dt = s.LastTicks == 0 ? 0f : MathF.Min((float)(now - s.LastTicks) / Stopwatch.Frequency, 0.1f);
         s.LastTicks = now;
@@ -297,9 +354,10 @@ internal static unsafe partial class Weather
     /// <summary>Pure simulation step (split out so self-checks can drive deterministic ticks without wall clock).</summary>
     internal static void StepStorm(StormState s, float dt, Vector3 eye, Vector3 camFwd, Vector3 focus, Vector2 wind, long nowTicks)
     {
+        SyncStormReset(s);
         bool active = Storming;
         int chance = EffectiveStormChance;
-        if (_off || !Enabled.V || !StormEnabled.V || FrameInputs.Interior)
+        if (!StormBaseActive)
         {
             s.Strength = 0f;
             s.SquallGust = 0f;
@@ -321,7 +379,7 @@ internal static unsafe partial class Weather
             if (s.Strength < 0.001f && target == 0f) s.Strength = 0f;
         }
 
-        // Rolling multi-harmonic squall gust envelope
+        // Rolling multi-harmonic squall gust envelope scaled by area WindPower
         double t = s.Clock;
         float wave = 0.50f
                    + 0.26f * MathF.Sin((float)(t * 0.23))
@@ -334,7 +392,7 @@ internal static unsafe partial class Weather
         float sway = 0.24f * MathF.Sin((float)(t * 0.31 + 0.5));
         float cs = MathF.Cos(sway), sn = MathF.Sin(sway);
         Vector2 gustDir = new(baseDir.X * cs - baseDir.Y * sn, baseDir.X * sn + baseDir.Y * cs);
-        float basePush = 1.6f + 2.2f * s.SquallGust;
+        float basePush = (1.6f + 2.2f * s.SquallGust) * StormWindScale;
         s.SquallWindOffset = gustDir * basePush;
 
         // Lightning scheduling while actively storming
@@ -371,7 +429,7 @@ internal static unsafe partial class Weather
         s.StrikeActive = true;
         s.StrikeAge = 0f;
         s.StrikeSeed = NextU32(s);
-        s.StrikesTotal++;
+        Interlocked.Increment(ref s.StrikesTotal);
 
         bool wantBolt = forceBolt || (StormBolts.V && NextFloat(s) < 0.54f);
         s.StrikeIsSheet = !wantBolt;
@@ -453,11 +511,13 @@ internal static unsafe partial class Weather
 
     private static void EnqueueThunder(StormState s, long dueTicks, bool rolling)
     {
+        int epoch = Volatile.Read(ref s.AreaEpoch);
         for (int i = 0; i < ThunderQueueCap; i++)
         {
             if (Volatile.Read(ref s.Thunders[i].Active) != 0) continue;
             s.Thunders[i].DueTicks = dueTicks;
             s.Thunders[i].Rolling = rolling ? 1 : 0;
+            s.Thunders[i].Epoch = epoch;
             if (Interlocked.Exchange(ref s.Thunders[i].Active, 1) == 0)
             {
                 Interlocked.Increment(ref s.ThunderCount);
@@ -475,7 +535,8 @@ internal static unsafe partial class Weather
         s.FogTint = Vector3.Lerp(Vector3.One, new Vector3(0.72f, 0.80f, 0.93f), 0.28f * mood);
 
         bool snow = CurrentKind == Kind.Snow;
-        DeriveLightningPalette(_stormColor.EffectiveValid, _stormColor.EffectiveLinear, snow, out Vector3 peakCol, out Vector3 tailCol);
+        StormTintSnapshot tint = CurrentStormTint;
+        DeriveLightningPalette(tint.Valid, tint.Linear, snow, out Vector3 peakCol, out Vector3 tailCol);
         s.FlashTailColor = tailCol;
 
         if (!s.StrikeActive)
@@ -718,9 +779,15 @@ internal static unsafe partial class Weather
     }
 
     private static string StormStats()
-        => !StormEnabled.V ? "" : _storm.Strength > 0.001f || _storm.StrikesTotal > 0
-            ? $", storm {_storm.Strength * 100f:F0}% (chance {EffectiveStormChance}%, gust {_storm.SquallGust * 100f:F0}%, {_storm.StrikesTotal} strikes{(_stormColor.EffectiveValid ? $", colour {_stormColor.SourceLabel}" : "")})"
-            : "";
+    {
+        if (!StormEnabled.V) return "";
+        float strength = Volatile.Read(ref _storm.Strength);
+        int strikes = Volatile.Read(ref _storm.StrikesTotal);
+        if (strength <= 0.001f && strikes <= 0) return "";
+        float gust = Volatile.Read(ref _storm.SquallGust);
+        StormTintSnapshot tint = CurrentStormTint;
+        return $", storm {strength * 100f:F0}% (chance {EffectiveStormChance}%, gust {gust * 100f:F0}%, {strikes} strikes{(tint.Valid ? $", colour {tint.Source}" : "")})";
+    }
 
     /// <summary>Off-device verification of thunderstorm simulation, fractal bolt tree geometry, multi-stroke return
     /// envelope, distance-delayed thunder scheduling, and storm shader contracts. Oracle: hand-written physical
@@ -729,18 +796,24 @@ internal static unsafe partial class Weather
     {
         var st = new StormState { Rng = 0x12345678u };
         bool prevEn = Enabled.V, prevStorm = StormEnabled.V, prevBolts = StormBolts.V, prevThunder = StormThunder.V;
-        bool prevInterior = FrameInputs.Interior;
-        byte prevChance = FrameInputs.ChanceLightning;
+        bool prevInterior = FrameInputs.Interior, prevAwait = _arr.AwaitingPlacement;
+        byte prevChance = FrameInputs.ChanceLightning, prevWind = FrameInputs.WindPower;
         Kind prevKind = CurrentKind;
         float prevDens = Density, prevFlash = StormFlash.V, prevMood = StormMood.V;
         int prevOverride = StormChance.V;
+        string prevColor = StormColor.V;
+        StormTintSnapshot prevPublished = CurrentStormTint;
 
         try
         {
             Enabled.V = true; StormEnabled.V = true; StormBolts.V = true; StormThunder.V = true;
             StormFlash.V = 1f; StormMood.V = 1f; StormChance.V = 0;
+            StormColor.V = "auto";
+            Volatile.Write(ref _stormColor.Published, DefaultStormTint);
             FrameInputs.Interior = false;
             FrameInputs.ChanceLightning = 0;
+            FrameInputs.WindPower = 1;
+            _arr.AwaitingPlacement = false;
             CurrentKind = Kind.Rain; Density = 1f;
 
             StepStorm(st, 0.5f, new Vector3(0f, 0f, 5f), Vector3.UnitY, Vector3.Zero, new Vector2(1f, 0f), 1000);
@@ -753,6 +826,16 @@ internal static unsafe partial class Weather
             check.Expect(st.Strength > 0.5f && st.SunDim < 0.9f && st.AmbientTint.X < st.AmbientTint.Z,
                 $"rain with ChanceLightning=80 ramps into a brooding storm (strength {st.Strength:F2}, sunDim {st.SunDim:F2})");
 
+            // WindPower scales storm squall push
+            FrameInputs.WindPower = 0;
+            StepStorm(st, 0.01f, new Vector3(0f, 0f, 5f), Vector3.UnitY, Vector3.Zero, new Vector2(1f, 0f), 8000);
+            float calmPush = st.SquallWindOffset.Length();
+            FrameInputs.WindPower = 2;
+            StepStorm(st, 0.01f, new Vector3(0f, 0f, 5f), Vector3.UnitY, Vector3.Zero, new Vector2(1f, 0f), 8100);
+            float strongPush = st.SquallWindOffset.Length();
+            check.Expect(strongPush > calmPush * 1.8f,
+                $"WindPower=2 produces stronger squall gusts than WindPower=0 ({strongPush:F2} vs {calmPush:F2})");
+
             // Fresh state for deterministic single-strike verification
             var strikeSt = new StormState { Rng = 0x12345678u, Strength = 1f };
             long t0 = Stopwatch.Frequency * 10;
@@ -763,7 +846,15 @@ internal static unsafe partial class Weather
                 $"bolt schedules multi-stroke flicker ({strikeSt.StrokeCount} strokes) and delayed thunder ({strikeSt.ThunderCount} queued)");
             check.Expect(strikeSt.Thunders[0].DueTicks > t0, "thunder audio is delayed behind the lightning flash");
 
-            // Sample return stroke near peak and near end
+            // Deferred reset via ResetGen clears render-thread state on next sync
+            Interlocked.Increment(ref strikeSt.ResetGen);
+            SyncStormReset(strikeSt);
+            check.Expect(strikeSt.Strength == 0f && !strikeSt.StrikeActive && strikeSt.SegCount == 0,
+                "deferred area reset clears render-thread storm state cleanly on next sync");
+
+            // Re-trigger for peak/tail evaluation
+            strikeSt.Strength = 1f;
+            TriggerStrike(strikeSt, new Vector3(10f, 10f, 6f), new Vector3(0f, 1f, 0f), new Vector3(10f, 10f, 0f), new Vector2(2f, 0f), t0, forceBolt: true);
             strikeSt.StrikeAge = strikeSt.Strokes[0].Start + 0.008f;
             EvaluateLighting(strikeSt);
             float peakFlash = strikeSt.FlashIntensity, peakBolt = strikeSt.BoltIntensity;
@@ -778,6 +869,12 @@ internal static unsafe partial class Weather
                 "weather.stormflash=0 silences world flash illumination");
             StormFlash.V = 1f;
 
+            // Awaiting placement suppresses provisional storms during loading holds
+            _arr.AwaitingPlacement = true;
+            check.Expect(!Storming && !StormSkyActive,
+                "pre-placement loading hold suppresses provisional thunderstorms");
+            _arr.AwaitingPlacement = false;
+
             // Interior immediately suppresses storm
             FrameInputs.Interior = true;
             StepStorm(strikeSt, 0.1f, Vector3.Zero, Vector3.UnitY, Vector3.Zero, Vector2.Zero, t0);
@@ -788,6 +885,17 @@ internal static unsafe partial class Weather
             FrameInputs.Interior = false; FrameInputs.ChanceLightning = 0; StormChance.V = 60;
             check.Expect(Storming && EffectiveStormChance == 60,
                 "weather.stormchance overrides area lightning chance while precipitating");
+
+            // StormMood == 0 between strikes disables sky cloud pass
+            StormState prevGlobal = _storm;
+            try
+            {
+                _storm = new StormState { Strength = 0.8f, SkyFlashIntensity = 0f };
+                StormMood.V = 0f;
+                check.Expect(!StormSkyActive && !StormAerialActive,
+                    "weather.stormmood=0 between strikes skips the storm sky pass completely");
+            }
+            finally { _storm = prevGlobal; StormMood.V = 1f; }
 
             // Shader contract checks (independent oracle: embedded GLSL source)
             string bv = ShaderSource.Get(ShdStormVs + ".glsl");
@@ -803,9 +911,12 @@ internal static unsafe partial class Weather
         finally
         {
             Enabled.V = prevEn; StormEnabled.V = prevStorm; StormBolts.V = prevBolts; StormThunder.V = prevThunder;
-            FrameInputs.Interior = prevInterior; FrameInputs.ChanceLightning = prevChance;
+            FrameInputs.Interior = prevInterior; FrameInputs.ChanceLightning = prevChance; FrameInputs.WindPower = prevWind;
+            _arr.AwaitingPlacement = prevAwait;
             CurrentKind = prevKind; Density = prevDens; StormFlash.V = prevFlash; StormMood.V = prevMood;
             StormChance.V = prevOverride;
+            StormColor.V = prevColor;
+            Volatile.Write(ref _stormColor.Published, prevPublished);
         }
     }
 }
