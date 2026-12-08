@@ -19,7 +19,7 @@ public static unsafe partial class TextRig
     }
 
     /// <summary>One linked program and its uniform locations (-1 where its stages have no such uniform).</summary>
-    private sealed class Prog { public uint Id; public int Proj, Tex, Alpha, Offset, Pal, Rows, Crop, Occl, Anchor, Scene; }
+    private sealed class Prog { public uint Id; public int Proj, Tex, Offset, Pal, Rows, Crop, Occl, Anchor, Scene, CircleClip; }
 
     private const int KindCount = (int)UiDrawKind.IconPlt + 1;
     /// <summary>An occlusion opacity past 1: the command is anchored to nothing and the scene test returns 1.</summary>
@@ -56,10 +56,10 @@ public static unsafe partial class TextRig
             ref UiCmd c = ref l.Cmds[i];
             Prog p = g.Progs[(int)c.Kind];
             if (p != cur) { Gl.UseProgram(p.Id); cur = p; }
-            Gl.Uniform1f(p.Alpha, c.Alpha);
             Gl.Uniform2f(p.Offset, c.OffX, c.OffY);
             Gl.Uniform4f(p.Occl, c.Wx, c.Wy, c.Wz, c.Occl ? c.Hidden : NoTest);
             Gl.Uniform2f(p.Anchor, c.Ax, c.Ay);
+            Gl.Uniform4f(p.CircleClip, c.CircleX, c.CircleY, c.CircleClip ? c.CircleR : 0f, c.Alpha);
             if (c.Kind == UiDrawKind.IconPlt)
             {
                 Gl.Uniform2f(p.Crop, c.U1, c.V0);
@@ -139,10 +139,10 @@ public static unsafe partial class TextRig
         if (ok == 0) { _log?.Info($"TextRig: {name} program link failed"); return null; }
         return new Prog
         {
-            Id = id, Proj = Gl.Loc(id, "uProj"), Tex = Gl.Loc(id, "uTex"), Alpha = Gl.Loc(id, "uAlpha"),
+            Id = id, Proj = Gl.Loc(id, "uProj"), Tex = Gl.Loc(id, "uTex"),
             Offset = Gl.Loc(id, "uOffset"), Pal = Gl.Loc(id, "uPal"), Rows = Gl.Loc(id, "uRows[0]"),
             Crop = Gl.Loc(id, "uCrop"), Occl = Gl.Loc(id, "uOccl"), Anchor = Gl.Loc(id, "uAnchor"),
-            Scene = Gl.Loc(id, "uScene"),
+            Scene = Gl.Loc(id, "uScene"), CircleClip = Gl.Loc(id, "uCircleClip"),
         };
     }
 
@@ -277,21 +277,24 @@ public static unsafe partial class TextRig
         "#version 330 core\nlayout(location=0) in vec2 aPos;\nlayout(location=1) in vec2 aUV;\n" +
         "layout(location=2) in vec3 aCol;\nlayout(location=3) in float aA;\nuniform mat4 uProj;\nuniform vec2 uOffset;\n" +
         "uniform vec4 uOccl;\nuniform vec2 uAnchor;\n" + OcclLib +
-        "out vec2 vUV;\nout vec3 vCol;\nout float vA;\nflat out float vFade;\n" +
-        "void main(){ gl_Position = uProj*vec4(aPos + uOffset,0.0,1.0); vUV = aUV; vCol = aCol; vA = aA; vFade = CxOccl(uOccl, uAnchor); }\n";
-    private const string FsHead = "#version 330 core\nin vec2 vUV;\nin vec3 vCol;\nin float vA;\nflat in float vFade;\nuniform sampler2D uTex;\nout vec4 o;\n";
+        "out vec2 vPos;\nout vec2 vUV;\nout vec3 vCol;\nout float vA;\nflat out float vFade;\n" +
+        "void main(){ vec2 p = aPos + uOffset; gl_Position = uProj*vec4(p,0.0,1.0); vPos = p; vUV = aUV; vCol = aCol; vA = aA; vFade = CxOccl(uOccl, uAnchor); }\n";
+    private const string FsHead =
+        "#version 330 core\nin vec2 vPos;\nin vec2 vUV;\nin vec3 vCol;\nin float vA;\nflat in float vFade;\n" +
+        "uniform sampler2D uTex;\nuniform vec4 uCircleClip;\nout vec4 o;\n" +
+        "float CxCircle(){ if (uCircleClip.z <= 0.0) return 1.0; return 1.0 - smoothstep(uCircleClip.z - 1.0, uCircleClip.z + 1.0, length(vPos - uCircleClip.xy)); }\n";
     private static readonly string FSrc =
-        FsHead + "uniform float uAlpha;\n" + SdfLib +
-        "void main(){ float a = CxText(texture(uTex, vUV).rg, vUV, vec2(textureSize(uTex, 0))) * vA * uAlpha * vFade; o = vec4(vCol, a); }\n";
+        FsHead + SdfLib +
+        "void main(){ float a = CxText(texture(uTex, vUV).rg, vUV, vec2(textureSize(uTex, 0))) * vA * uCircleClip.w * vFade * CxCircle(); o = vec4(vCol, a); }\n";
     private const string FSrcRgb =
-        FsHead + "void main(){ o = vec4(texture(uTex, vUV).rgb, vA * vFade); }\n";
+        FsHead + "void main(){ o = vec4(texture(uTex, vUV).rgb, vA * vFade * CxCircle()); }\n";
     /// <summary>The portrait program discards texture alpha and icons carry theirs.</summary>
     private const string FSrcIcon =
-        FsHead + "void main(){ o = texture(uTex, vUV) * vec4(1.0, 1.0, 1.0, vA * vFade); }\n";
+        FsHead + "void main(){ o = texture(uTex, vUV) * vec4(1.0, 1.0, 1.0, vA * vFade * CxCircle()); }\n";
     /// <summary>The icon program drops the vertex colour, so it cannot tint; this one multiplies both, and the batch alpha.</summary>
     private const string FSrcSkin =
-        FsHead + "uniform float uAlpha;\n" +
-        "void main(){ o = texture(uTex, vUV) * vec4(vCol, vA * uAlpha * vFade); }\n";
+        FsHead +
+        "void main(){ o = texture(uTex, vUV) * vec4(vCol, vA * uCircleClip.w * vFade * CxCircle()); }\n";
 
     /// <summary>A PLT layer: a PAIR texture (intensity R, layer G) resolved to <c>master[rows[layer]][intensity]</c>, the
     /// engine's composite lookup. texelFetch, because the mean of two layer indices is a third layer; bilinear runs over
@@ -311,5 +314,5 @@ public static unsafe partial class TextRig
         "  vec2 t = vUV * vec2(d) - 0.5; vec2 f = fract(t); ivec2 p = ivec2(floor(t));\n" +
         "  vec4 c = mix(mix(tap(p), tap(p + ivec2(1,0)), f.x),\n" +
         "               mix(tap(p + ivec2(0,1)), tap(p + ivec2(1,1)), f.x), f.y);\n" +
-        "  o = vec4(c.rgb / max(c.a, 0.0001), c.a * vA * vFade);\n}\n";
+        "  o = vec4(c.rgb / max(c.a, 0.0001), c.a * vA * vFade * CxCircle());\n}\n";
 }

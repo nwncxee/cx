@@ -27,6 +27,7 @@ pub mod hotkey_server_link;
 pub mod interact;
 pub mod light_trace;
 pub mod load_bar;
+pub mod map;
 pub mod model_zones;
 pub mod mouse_look;
 pub mod nui_color;

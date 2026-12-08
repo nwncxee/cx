@@ -39,6 +39,7 @@ pub mod legs_core;
 pub mod light_trace;
 pub mod lightmap_pack;
 pub mod load_bar;
+pub mod map_core;
 pub mod mdl_binary;
 pub mod mesh_arena;
 pub mod mesh_bvh;

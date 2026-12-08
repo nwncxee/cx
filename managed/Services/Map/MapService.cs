@@ -1,0 +1,835 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.InteropServices;
+using CX.Engine;
+using CX.Framework;
+using CX.Services.Radial;
+using CX.Ui;
+
+namespace CX.Services.Map;
+
+/// <summary>
+/// Hosts the CX Area Map (<see cref="MapWindow"/>), MMO-style persistent circular/square HUD Minimap
+/// (<see cref="MinimapWindow"/>), full multiline Map Pin Editor (<see cref="PinEditorModal"/>), and
+/// right-click <see cref="CascadeMenu"/>. Maintains complete vanilla NWN:EE networking parity
+/// (including legacy pre-EE servers that use player map pins as long free-text input fields)
+/// while adding tile-discovery wavefront choreography and server-policy extensions (<c>cx_cap_map=1</c>).
+/// </summary>
+public sealed unsafe class MapService : IExtenderService
+{
+    private const string FaceOwner = "map";
+    private const float TextPx = 14f, SmallPx = 11.5f;
+    private const uint KeyEscape = 0x1B;  // not-an-offset: SDLK_ESCAPE
+
+    private sealed class ServiceState
+    {
+        public ExtenderLog? Log;
+        public Window? MinimapWin, FullWin, CtxWin, EditorWin;
+        public readonly MapModel Model = new();
+        public readonly MapRenderer Renderer = new();
+        public readonly MapWindow Full = new();
+        public readonly MinimapWindow Minimap = new();
+        public readonly PinEditorModal Editor = new();
+        public readonly CascadeMenu CtxMenu = new();
+
+        public readonly Skin FullSkin = NativeChrome.NewSkin();
+        public readonly Skin MinimapSkin = NativeChrome.NewSkin();
+        public readonly Skin EditorSkin = NativeChrome.NewSkin();
+        public readonly Skin CtxSkin = NativeChrome.NewSkin();
+
+        public VertexBatch? Chrome, MapBg, MapFg, Bezel, Tip, EditorBatch, CtxBatch;
+        public GlyphAtlas? Text, Small;
+        public float TextPxNow, SmallPxNow, AppliedScale = float.NaN;
+        public string Typeface = FontRegistry.DefaultName;
+        public int AtlasEpoch = -1, Vw, Vh;
+
+        public int MinimapKeyCode, MinimapKeyMods;
+        public bool LayoutDirty = true;
+        public bool Ready, Hooked;
+        public bool PendingMasterSync;
+        public bool FullOpenedByPopup;
+        public double LastSnapSec = -1.0;
+        public Action<object?>? CtxHandler;
+    }
+
+    private static readonly ServiceState _s = new();
+    private static readonly IChordConsumer _chord = new MapChord();
+
+    internal static bool IsCapabilityLive => _s.Hooked && MapKnobs.Enabled.V;
+
+    private struct CascadePainter : ICascadeSink
+    {
+        public Skin? Skin;
+        public readonly void Begin() => Skin?.Begin();
+        public readonly void Paint(VertexBatch b, ReadOnlySpan<IconQuad> icons)
+        {
+            Skin?.Flush();
+            TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
+            for (int i = 0; i < icons.Length; i++)
+            {
+                IconQuad q = icons[i];
+                if (!string.IsNullOrEmpty(q.Resref))
+                    TextRig.DrawIcon(q.Resref, q.X, q.Y, q.Size, q.Size, q.Alpha);
+            }
+        }
+    }
+
+    public void Initialize(ExtenderLog log, HookService hooks)
+    {
+        _s.Log = log;
+        UiCategory.Declare();
+        MapPolicy.Register(static () => IsCapabilityLive);
+        SelfCheckGuard.Run("MapService", log, () => MapSelfCheck.Run(log));
+
+        if (!MapNative.Attach(log, hooks))
+        {
+            log.Info("MapService: stood down -- the stock area map runs");
+            return;
+        }
+
+        _s.Hooked = true;
+        _s.Model.EnsureNativeHandles();
+        WireCallbacks();
+        CreateWindows();
+        RefreshKeys();
+        UiHost.AddChordConsumer(_chord);
+        RegisterCommands();
+
+        if (MapKnobs.Enabled.V)
+        {
+            float s = Metrics.Scale;
+            string face = MapKnobs.Text.Typeface.V;
+            float tp = FacePx(TextPx, s), sp = FacePx(SmallPx, s);
+            TextRig.DeferFace(face, tp, FaceOwner);
+            TextRig.DeferFace(face, sp, FaceOwner);
+            _s.TextPxNow = tp;
+            _s.SmallPxNow = sp;
+            _s.Typeface = face;
+        }
+
+        _s.Ready = true;
+        log.Info($"MapService: armed ({(MapKnobs.Enabled.V ? "active" : "off -- map.enabled")})");
+    }
+
+    // ---- Knob callbacks ----
+
+    internal static void MasterChanged()
+    {
+        _s.PendingMasterSync = true;
+        _s.LayoutDirty = true;
+        Capabilities.Refresh();
+    }
+
+    internal static void Relayout() => _s.LayoutDirty = true;
+
+    internal static void RefreshKeys()
+    {
+        KeyNames.ParseChord(MapKnobs.MinimapKey.V, out _s.MinimapKeyCode, out _s.MinimapKeyMods);
+    }
+
+    // ---- Engine hook callbacks ----
+
+    internal static void OnEngineToggleMap()
+    {
+        if (!_s.Ready || !MapKnobs.Enabled.V) return;
+        EnsureFreshSnapshot(NowSec());
+        if (_s.Full.Open)
+        {
+            CloseFullMap(notify: true);
+            return;
+        }
+        if (_s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
+        {
+            MapNative.NotifyDisabledOpenAttempt(_s.Model.Snap.GuiPtr);
+            return;
+        }
+        OpenFullMap(notify: true);
+    }
+
+    internal static void LogCallbackError(string name, Exception ex)
+        => _s.Log?.AlwaysNow($"MapService.{name}: {ex}");
+
+    internal static void OnEnginePopupMap()
+    {
+        if (!_s.Ready || !MapKnobs.Enabled.V) return;
+        EnsureFreshSnapshot(NowSec());
+        _s.FullOpenedByPopup = true;
+        if (!_s.Full.Open)
+            OpenFullMap(notify: true);
+    }
+
+    internal static void OnEnginePanelDisabled(nint gui, uint target, bool disabled)
+    {
+        _s.Model.SetPanelDisabled(gui, target, disabled);
+        if (disabled && _s.Full.Open && _s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
+        {
+            _s.FullOpenedByPopup = false;
+            CloseFullMap(notify: false);
+        }
+    }
+
+    internal static void OnCloseModals()
+    {
+        CloseCtxMenu();
+        if (_s.Editor.Open) _s.Editor.Close();
+        if (_s.Full.Open) CloseFullMap(notify: true);
+    }
+
+    internal static void OnAreaTransition()
+    {
+        CloseCtxMenu();
+        if (_s.Editor.Open) _s.Editor.Close();
+        _s.FullOpenedByPopup = false;
+        _s.Full.CancelDrags();
+        _s.Minimap.CancelDrags();
+        _s.Model.NeedsFit = true;
+        _s.Model.FollowPlayer = true;
+    }
+
+    // ---- Open / Close full map & editor ----
+
+    private static void OpenFullMap(bool notify)
+    {
+        _s.Full.Open = true;
+        if (_s.FullWin != null) UiHost.BringToFront(_s.FullWin);
+        if (notify) MapNative.NotifyMapOpen(_s.Model.Snap.GuiPtr);
+        SyncKeyboard();
+    }
+
+    private static void CloseFullMap(bool notify)
+    {
+        if (!_s.Full.Open) return;
+        _s.Full.Open = false;
+        _s.FullOpenedByPopup = false;
+        _s.Full.CancelDrags();
+        CloseCtxMenu();
+        if (notify) MapNative.NotifyMapClose(_s.Model.Snap.GuiPtr);
+        SyncKeyboard();
+    }
+
+    private static void OpenPinAdd(float wx, float wy, float wz)
+    {
+        CloseCtxMenu();
+        _s.Editor.OpenAdd(wx, wy, wz);
+        if (_s.EditorWin != null)
+        {
+            _s.EditorWin.SuppressChords = true;
+            UiHost.BringToFront(_s.EditorWin);
+        }
+        SyncKeyboard();
+    }
+
+    private static void OpenPinEdit(uint pinId, float wx, float wy, float wz, string currentText)
+    {
+        CloseCtxMenu();
+        _s.Editor.OpenEdit(pinId, wx, wy, wz, currentText);
+        if (_s.EditorWin != null)
+        {
+            _s.EditorWin.SuppressChords = true;
+            UiHost.BringToFront(_s.EditorWin);
+        }
+        SyncKeyboard();
+    }
+
+    private static void SyncKeyboard()
+    {
+        if (_s.EditorWin != null && _s.Editor.Open)
+        {
+            UiHost.RequestKeyboard(_s.EditorWin, true);
+            if (EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
+            return;
+        }
+        if (_s.EditorWin != null)
+            UiHost.RequestKeyboard(_s.EditorWin, false);
+
+        if (_s.FullWin != null)
+        {
+            bool want = _s.Full.Open && _s.Full.SearchFocused;
+            UiHost.RequestKeyboard(_s.FullWin, want);
+            if (want && EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
+        }
+    }
+
+    // ---- Window setup & wiring ----
+
+    private static void WireCallbacks()
+    {
+        _s.Full.OnClose = () => CloseFullMap(notify: true);
+        _s.Full.OnRequestAddPin = OpenPinAdd;
+        _s.Full.OnRequestEditPin = OpenPinEdit;
+        _s.Full.OnCommitMovePin = (id, wx, wy, wz, note) =>
+        {
+            MapNative.SendPinEdit(_s.Model.Snap, id, wx, wy, wz, note);
+        };
+        _s.Full.OnClickAreaPin = pinId => MapNative.NotifyPinClick(_s.Model.Snap.GuiPtr, pinId);
+        _s.Full.OnClickServerMarker = markerId => MapPolicy.EmitMarkerClick(markerId);
+        _s.Full.OnDmJump = (wx, wy, wz) => MapNative.DmJump(_s.Model.Snap.AreaId, wx, wy, wz, allPlayers: false);
+        _s.Full.OnWalkTo = (wx, wy, wz) => MapNative.WalkTo(wx, wy, wz);
+        _s.Full.OnPingAt = (wx, wy) => MapPolicy.EmitPing(_s.Model.Snap.AreaResRef, wx, wy);
+        _s.Full.OnContextMenu = (sx, sy, wx, wy, hit) => OpenContextMenu(sx, sy, wx, wy, hit, fromMinimap: false);
+        _s.Full.OnMoved = (x, y) => { MapKnobs.X.V = x; MapKnobs.Y.V = y; MapKnobs.Placed.V = true; };
+        _s.Full.OnResized = (w, h) => { MapKnobs.W.V = w; MapKnobs.H.V = h; MapKnobs.Placed.V = true; };
+        _s.Full.OnKeyboardFocusChanged = SyncKeyboard;
+
+        _s.Minimap.OnOpenFullMap = OnEngineToggleMap;
+        _s.Minimap.OnRequestQuickPin = (_, _, _) =>
+        {
+            if (_s.Model.Snap.Valid)
+                OpenPinAdd(_s.Model.Snap.PlayerX, _s.Model.Snap.PlayerY, _s.Model.Snap.PlayerZ);
+        };
+        _s.Minimap.OnClickAreaPin = pinId => MapNative.NotifyPinClick(_s.Model.Snap.GuiPtr, pinId);
+        _s.Minimap.OnClickPlayerPin = OpenPinEdit;
+        _s.Minimap.OnClickServerMarker = markerId => MapPolicy.EmitMarkerClick(markerId);
+        _s.Minimap.OnDmJump = (wx, wy, wz) => MapNative.DmJump(_s.Model.Snap.AreaId, wx, wy, wz, allPlayers: false);
+        _s.Minimap.OnWalkTo = (wx, wy, wz) => MapNative.WalkTo(wx, wy, wz);
+        _s.Minimap.OnPingAt = (wx, wy) => MapPolicy.EmitPing(_s.Model.Snap.AreaResRef, wx, wy);
+        _s.Minimap.OnContextMenu = (sx, sy, wx, wy, hit) => OpenContextMenu(sx, sy, wx, wy, hit, fromMinimap: true);
+        _s.Minimap.OnMoved = (x, y) => { MapKnobs.MmX.V = x; MapKnobs.MmY.V = y; MapKnobs.MmPlaced.V = true; };
+
+        _s.Editor.OnSave = (isEdit, id, wx, wy, wz, text) =>
+        {
+            if (isEdit)
+                MapNative.SendPinEdit(_s.Model.Snap, id, wx, wy, wz, text);
+            else
+                MapNative.SendPinAdd(wx, wy, wz, text);
+        };
+        _s.Editor.OnDelete = pinId =>
+        {
+            if (_s.Model.Snap.Valid)
+                MapNative.SendPinDelete(_s.Model.Snap.AreaPtr, pinId);
+        };
+        _s.Editor.OnClose = () =>
+        {
+            if (_s.EditorWin != null) _s.EditorWin.SuppressChords = false;
+            SyncKeyboard();
+        };
+    }
+
+    private static void CreateWindows()
+    {
+        _s.MinimapWin = new Window(0, 0, 0, 0)
+        {
+            Focusable = false,
+            CapturesPointer = true,
+            DropUnderGui = Native.ModalPanelUp,
+            RaiseAboveNui = static () => MapKnobs.AboveNui.V,
+            DrawContent = DrawMinimap,
+            DrawOver = DrawMinimapTip,
+            OnMouseButton = (down, btn, x, y) => CanInteractMinimap() && _s.Minimap.MouseButton(_s.Model, down, btn, x, y, GetModState(), UiHost.Clicks),
+            OnMouseMotion = (x, y) => CanInteractMinimap() && _s.Minimap.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, GetModState()),
+            OnMouseWheel = dy => CanInteractMinimap() && _s.Minimap.MouseWheel(dy),
+            HitTestOverride = (px, py) => CanInteractMinimap() && _s.Minimap.Contains(px, py, GetModState()),
+        };
+        UiHost.SendToBack(_s.MinimapWin);
+
+        _s.FullWin = new Window(0, 0, 0, 0)
+        {
+            Focusable = false,
+            CapturesPointer = true,
+            DropUnderGui = Native.ModalPanelUp,
+            RaiseAboveNui = static () => MapKnobs.AboveNui.V,
+            DrawContent = DrawFullMap,
+            DrawOver = DrawFullMapTip,
+            OnMouseButton = (down, btn, x, y) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseButton(_s.Model, down, btn, x, y, GetModState(), UiHost.Clicks, _s.Small),
+            OnMouseMotion = (x, y) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, _s.Small),
+            OnMouseWheel = dy => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseWheel(_s.Model, dy),
+            OnKey = (k, m) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.Key(_s.Model, k, m),
+            OnText = p => { _s.Full.Type(Marshal.PtrToStringUTF8(p) ?? ""); },
+            HitTestOverride = (px, py) => _s.Full.Contains(px, py) && !Native.ModalPanelUp(),
+            EscArea = () => _s.Full.Open ? (_s.Full.X, _s.Full.Y, _s.Full.W, _s.Full.H) : null,
+        };
+
+        _s.CtxWin = new Window(0, 0, 0, 0)
+        {
+            Layer = UiLayer.Popup,
+            Focusable = false,
+            CapturesPointer = true,
+            DropUnderGui = Native.ModalPanelUp,
+            DrawContent = DrawCtxMenu,
+            OnMouseButton = (down, btn, x, y) => !Native.ModalPanelUp() && OnCtxMouseButton(down, btn, x, y),
+            OnMouseMotion = (x, y) => !Native.ModalPanelUp() && _s.CtxMenu.MouseMove(x, y),
+            OnMouseWheel = dy => !Native.ModalPanelUp() && _s.CtxMenu.MouseWheel(dy),
+            OnKey = (k, m) => !Native.ModalPanelUp() && OnCtxKey(k),
+            HitTestOverride = (px, py) => _s.CtxMenu.Open && !Native.ModalPanelUp(),
+        };
+
+        _s.EditorWin = new Window(0, 0, 0, 0)
+        {
+            Layer = UiLayer.Popup,
+            Focusable = true,
+            CapturesPointer = true,
+            DropUnderGui = Native.ModalPanelUp,
+            DrawContent = DrawPinEditor,
+            OnMouseButton = (down, btn, x, y) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseButton(down, btn, x, y, GetModState(), UiHost.Clicks, _s.Small),
+            OnMouseMotion = (x, y) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseMove(x, y, _s.Small),
+            OnMouseWheel = dy => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseWheel(dy, _s.Small),
+            OnKey = (k, m) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.Key(k, m, _s.Small),
+            OnText = p => { _s.Editor.Type(Marshal.PtrToStringUTF8(p) ?? ""); },
+            HitTestOverride = (px, py) => _s.Editor.Contains(px, py) && !Native.ModalPanelUp(),
+        };
+    }
+
+    // ---- Draw passes ----
+
+    private static bool CanShowMinimap()
+        => _s.Ready && MapKnobs.Enabled.V && MapKnobs.Minimap.V
+           && GameGate.InGame && !Native.ModalPanelUp()
+           && _s.Model.Snap.Valid && !_s.Model.Snap.HudToggledOff
+           && !_s.Model.IsMapDisabled(_s.Model.Snap.AreaId);
+
+    private static bool CanInteractMinimap()
+        => CanShowMinimap() && !_s.Editor.Open && !_s.CtxMenu.Open;
+
+    private static void DrawMinimap()
+    {
+        ProcessPendingMasterSync();
+        if (!_s.Ready || !MapKnobs.Enabled.V) return;
+        if (!GameGate.InGame)
+        {
+            if (_s.Full.Open) CloseFullMap(notify: false);
+            if (_s.Editor.Open) _s.Editor.Close();
+            CloseCtxMenu();
+            _s.Model.ResetSession();
+            return;
+        }
+        double nowSec = NowSec();
+        EnsureFreshSnapshot(nowSec);
+        if (!CanShowMinimap()) return;
+        if (!EnsureFacesAndLayout()) return;
+
+        Skin? skin = BeginSkin(_s.MinimapSkin);
+        _s.MapBg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
+        _s.MapFg!.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Bezel!.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Bezel.Outline = Halo;
+        _s.Minimap.Draw(_s.Model, _s.Renderer, skin, _s.MapBg, _s.MapFg, _s.Bezel, _s.Small, _s.Vw, _s.Vh, nowSec);
+    }
+
+    private static void DrawMinimapTip()
+    {
+        if (!CanShowMinimap() || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || _s.Small == null) return;
+        _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Tip.Outline = Halo;
+        _s.Minimap.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
+        if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
+    }
+
+    private static void DrawFullMap()
+    {
+        ProcessPendingMasterSync();
+        if (!_s.Full.Open || !MapKnobs.Enabled.V) return;
+        if (!GameGate.InGame || Native.ModalPanelUp())
+        {
+            if (!GameGate.InGame) CloseFullMap(notify: false);
+            return;
+        }
+        double nowSec = NowSec();
+        EnsureFreshSnapshot(nowSec);
+        if (!_s.FullOpenedByPopup && _s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
+        {
+            CloseFullMap(notify: false);
+            return;
+        }
+        if (_s.Full.SearchFocused && UiHost.Focused != null && UiHost.Focused != _s.FullWin)
+            _s.Full.ClearSearchFocus();
+        if (!EnsureFacesAndLayout()) return;
+
+        Skin? skin = BeginSkin(_s.FullSkin);
+        _s.Chrome!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
+        _s.MapBg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
+        _s.MapFg!.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Chrome.Outline = _s.MapFg.Outline = Halo;
+        _s.Full.Draw(_s.Model, _s.Renderer, skin, _s.Chrome, _s.MapBg, _s.MapFg, _s.Text, _s.Small, _s.Vw, _s.Vh, nowSec);
+    }
+
+    private static void DrawFullMapTip()
+    {
+        if (!_s.Full.Open || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || _s.Small == null) return;
+        _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
+        _s.Tip.Outline = Halo;
+        _s.Full.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh);
+        if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
+    }
+
+    private static void DrawPinEditor()
+    {
+        if (!_s.Editor.Open || !MapKnobs.Enabled.V) return;
+        if (!GameGate.InGame) { _s.Editor.Close(); return; }
+        if (!EnsureFacesAndLayout()) return;
+
+        Skin? skin = BeginSkin(_s.EditorSkin);
+        _s.EditorBatch ??= new VertexBatch(_s.Text!.SolidU, _s.Text.SolidV);
+
+        // Flush backdrop scrim BEFORE native skin chrome so the scrim sits behind the modal card.
+        _s.EditorBatch.Reset(_s.Text!.SolidU, _s.Text.SolidV);
+        _s.Editor.DrawScrim(_s.EditorBatch, _s.Vw, _s.Vh);
+        if (_s.EditorBatch.VertexCount > 0)
+            TextRig.DrawBatch(_s.EditorBatch.AsSpan(), _s.EditorBatch.VertexCount);
+
+        _s.EditorBatch.Reset(_s.Text.SolidU, _s.Text.SolidV);
+        _s.EditorBatch.Outline = Halo;
+        _s.Editor.Draw(skin, _s.EditorBatch, _s.Text, _s.Small!, _s.Vw, _s.Vh);
+        skin?.Flush();
+        if (_s.EditorBatch.VertexCount > 0)
+            TextRig.DrawBatch(_s.EditorBatch.AsSpan(), _s.EditorBatch.VertexCount);
+    }
+
+    // ---- Context Menu (shared CascadeMenu) ----
+
+    private sealed record CtxAction(string Kind, float Wx, float Wy, float Wz, MapHit Hit);
+
+    private static void OpenContextMenu(float sx, float sy, float wx, float wy, MapHit hit, bool fromMinimap)
+    {
+        if (!EnsureFacesAndLayout() || _s.Text == null) return;
+        MapSnapshot snap = _s.Model.Snap;
+        float wz = snap.Valid ? snap.PlayerZ : 0f;
+        var list = new List<CascadeItem>(12);
+
+        if (hit.Kind == MapHitKind.PlayerPin)
+        {
+            list.Add(new("Edit Map Pin...", tag: new CtxAction("edit_pin", hit.Wx, hit.Wy, hit.Wz, hit)));
+            list.Add(new("Delete Map Pin", tag: new CtxAction("del_pin", hit.Wx, hit.Wy, hit.Wz, hit)));
+        }
+        else if (hit.Kind == MapHitKind.AreaPin)
+        {
+            list.Add(new("Activate Area Pin", tag: new CtxAction("area_pin", hit.Wx, hit.Wy, hit.Wz, hit)));
+        }
+        else if (hit.Kind == MapHitKind.ServerMarker && hit.Clickable)
+        {
+            list.Add(new($"Interact: {hit.Title}", tag: new CtxAction("marker_click", hit.Wx, hit.Wy, hit.Wz, hit)));
+        }
+
+        list.Add(new("Add Map Pin Here...", tag: new CtxAction("add_pin", wx, wy, wz, hit)));
+        if (snap.Valid)
+            list.Add(new("Quick Pin at My Position...", tag: new CtxAction("add_pin_me", snap.PlayerX, snap.PlayerY, snap.PlayerZ, hit)));
+
+        float targetX = hit.Kind != MapHitKind.None ? hit.Wx : wx;
+        float targetY = hit.Kind != MapHitKind.None ? hit.Wy : wy;
+        string wpName = hit.Kind != MapHitKind.None && !string.IsNullOrEmpty(hit.Title) ? hit.Title : $"({targetX:F0}, {targetY:F0})";
+        list.Add(new("Set Waypoint Here", tag: new CtxAction("set_wp", targetX, targetY, wz, hit with { Title = wpName })));
+        if (_s.Model.HasWaypoint)
+            list.Add(new("Clear Waypoint", tag: new CtxAction("clear_wp", wx, wy, wz, hit)));
+
+        if (MapKnobs.ClickWalk.V)
+            list.Add(new("Walk Here", tag: new CtxAction("walk", targetX, targetY, wz, hit)));
+
+        list.Add(new("Ping Location", tag: new CtxAction("ping", targetX, targetY, wz, hit)));
+        if (MapKnobs.Coords.V)
+            list.Add(new($"Copy Coords ({targetX:F1}, {targetY:F1})", tag: new CtxAction("copy_coords", targetX, targetY, wz, hit)));
+
+        if (snap.Valid && snap.CanDmJump)
+        {
+            list.Add(new("DM: Jump Here", tag: new CtxAction("dm_jump", targetX, targetY, wz, hit)));
+            list.Add(new("DM: Jump All Players Here", tag: new CtxAction("dm_jump_all", targetX, targetY, wz, hit)));
+        }
+
+        if (fromMinimap)
+        {
+            list.Add(new("Open Full Area Map", tag: new CtxAction("open_full", wx, wy, wz, hit)));
+            list.Add(new(MapKnobs.Shape.V == MapKnobs.ShapeSquare ? "Switch to Circle Shape" : "Switch to Square Shape",
+                         tag: new CtxAction("toggle_shape", wx, wy, wz, hit)));
+            list.Add(new(MapKnobs.Rotate.V ? "North-Up Orientation" : "Rotate with Camera",
+                         tag: new CtxAction("toggle_rotate", wx, wy, wz, hit)));
+            list.Add(new(MapKnobs.Lock.V ? "Unlock Minimap Position" : "Lock Minimap Position",
+                         tag: new CtxAction("toggle_lock", wx, wy, wz, hit)));
+        }
+
+        _s.CtxMenu.OpenAt(list.ToArray(), sx, sy, _s.Text, _s.Vw, _s.Vh);
+        _s.CtxHandler = HandleCtxPick;
+        if (_s.CtxWin != null)
+        {
+            _s.CtxWin.SuppressChords = true;
+            UiHost.BringToFront(_s.CtxWin);
+        }
+    }
+
+    private static void HandleCtxPick(object? tag)
+    {
+        if (tag is not CtxAction act) return;
+        MapSnapshot snap = _s.Model.Snap;
+        switch (act.Kind)
+        {
+            case "add_pin":
+            case "add_pin_me":
+                OpenPinAdd(act.Wx, act.Wy, act.Wz);
+                break;
+            case "edit_pin":
+                for (int i = 0; i < snap.Pins.Count; i++)
+                {
+                    MapPinEntry pin = snap.Pins[i];
+                    if (pin.IsPlayer && pin.PinId == act.Hit.Id)
+                    {
+                        OpenPinEdit(pin.PinId, pin.Wx, pin.Wy, pin.Wz, pin.DisplayNote);
+                        break;
+                    }
+                }
+                break;
+            case "del_pin":
+                if (snap.Valid) MapNative.SendPinDelete(snap.AreaPtr, act.Hit.Id);
+                break;
+            case "area_pin":
+                MapNative.NotifyPinClick(snap.GuiPtr, act.Hit.Id);
+                break;
+            case "marker_click":
+                MapPolicy.EmitMarkerClick(act.Hit.MarkerId);
+                break;
+            case "set_wp":
+                if (snap.Valid) _s.Model.SetWaypoint(snap.AreaId, act.Wx, act.Wy, act.Hit.Title);
+                break;
+            case "clear_wp":
+                _s.Model.ClearWaypoint();
+                break;
+            case "walk":
+                MapNative.WalkTo(act.Wx, act.Wy, act.Wz);
+                break;
+            case "ping":
+                if (snap.Valid) MapPolicy.EmitPing(snap.AreaResRef, act.Wx, act.Wy);
+                break;
+            case "copy_coords":
+                string txt = $"{snap.AreaResRef} ({act.Wx:F1}, {act.Wy:F1})";
+                SelectableText.Copy(txt);
+                Notice.Show(_s.Log, $"Copied: {txt}");
+                break;
+            case "dm_jump":
+                if (snap.Valid) MapNative.DmJump(snap.AreaId, act.Wx, act.Wy, act.Wz, allPlayers: false);
+                break;
+            case "dm_jump_all":
+                if (snap.Valid) MapNative.DmJump(snap.AreaId, act.Wx, act.Wy, act.Wz, allPlayers: true);
+                break;
+            case "open_full":
+                OnEngineToggleMap();
+                break;
+            case "toggle_shape":
+                MapKnobs.Shape.V = MapKnobs.Shape.V == MapKnobs.ShapeSquare ? MapKnobs.ShapeCircle : MapKnobs.ShapeSquare;
+                break;
+            case "toggle_rotate":
+                MapKnobs.Rotate.V = !MapKnobs.Rotate.V;
+                break;
+            case "toggle_lock":
+                MapKnobs.Lock.V = !MapKnobs.Lock.V;
+                break;
+        }
+    }
+
+    private static void DrawCtxMenu()
+    {
+        if (!_s.CtxMenu.Open || _s.Text == null) return;
+        CascadeAction tick = _s.CtxMenu.Tick(Environment.TickCount64);
+        if (tick.Kind != CascadeActionKind.None) HandleCtxAction(tick);
+        if (!_s.CtxMenu.Open) return;
+
+        _s.CtxBatch ??= new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
+        _s.CtxBatch.Reset(_s.Text.SolidU, _s.Text.SolidV);
+        _s.CtxBatch.Outline = Halo;
+        CascadeStyle style = RadialService.BuildCascadeStyle();
+        var paint = new CascadePainter { Skin = Theme.IsNative && _s.CtxSkin.Arm(_s.Log, "") ? _s.CtxSkin : null };
+        _s.CtxMenu.Render(ref paint, _s.CtxBatch, _s.Text, _s.Text.Ascent, in style, paint.Skin);
+    }
+
+    private static bool OnCtxMouseButton(bool down, int btn, int x, int y)
+    {
+        if (!_s.CtxMenu.Open) return false;
+        CascadeAction act = down ? _s.CtxMenu.MouseDown(x, y, btn) : _s.CtxMenu.MouseUp();
+        HandleCtxAction(act);
+        return true;
+    }
+
+    private static bool OnCtxKey(uint key)
+    {
+        if (!_s.CtxMenu.Open) return false;
+        if (key == KeyEscape) { CloseCtxMenu(); return true; }
+        return false;
+    }
+
+    private static void HandleCtxAction(CascadeAction act)
+    {
+        if (act.Kind == CascadeActionKind.CloseAll)
+        {
+            CloseCtxMenu();
+            return;
+        }
+        if (act.Kind == CascadeActionKind.Activate)
+        {
+            CascadeItem item = _s.CtxMenu.Level(act.Level).Items[act.Row];
+            var handler = _s.CtxHandler;
+            CloseCtxMenu();
+            handler?.Invoke(item.Tag);
+        }
+    }
+
+    private static void CloseCtxMenu()
+    {
+        if (!_s.CtxMenu.Open) return;
+        _s.CtxMenu.Close();
+        _s.CtxHandler = null;
+        if (_s.CtxWin != null) _s.CtxWin.SuppressChords = false;
+    }
+
+    // ---- Chat commands ----
+
+    private static void RegisterCommands()
+    {
+        CommandRegistry.Global.Register("/minimap", "Toggle the persistent HUD minimap, or /minimap circle | square | rotate | lock | wave", args =>
+        {
+            if (!MapKnobs.Enabled.V) return "Enable map.enabled first (/map enabled on).";
+            string t = args.Trim().ToLowerInvariant();
+            switch (t)
+            {
+                case "":
+                    MapKnobs.Minimap.V = !MapKnobs.Minimap.V;
+                    return MapKnobs.Minimap.V ? "Minimap shown." : "Minimap hidden.";
+                case "circle":
+                    MapKnobs.Shape.V = MapKnobs.ShapeCircle;
+                    return "Minimap shape: circle.";
+                case "square":
+                    MapKnobs.Shape.V = MapKnobs.ShapeSquare;
+                    return "Minimap shape: square.";
+                case "rotate":
+                    MapKnobs.Rotate.V = !MapKnobs.Rotate.V;
+                    return MapKnobs.Rotate.V ? "Minimap rotation: camera-follow." : "Minimap rotation: north-up.";
+                case "lock":
+                    MapKnobs.Lock.V = !MapKnobs.Lock.V;
+                    return MapKnobs.Lock.V ? "Minimap locked." : "Minimap unlocked.";
+                case "wave":
+                    _s.Model.PreviewWave(NowSec());
+                    return "Playing tile discovery wavefront preview.";
+                default:
+                    return "Usage: /minimap [circle | square | rotate | lock | wave]";
+            }
+        });
+
+        CommandRegistry.Global.Register("/mappin", "Drop a map pin at your current location (or open the multiline pin editor with no text)", args =>
+        {
+            if (!MapKnobs.Enabled.V) return "Enable map.enabled first (/map enabled on).";
+            EnsureFreshSnapshot(NowSec());
+            if (!_s.Model.Snap.Valid) return "Not in an area.";
+            string text = args.Trim();
+            if (text.Length == 0)
+            {
+                OpenPinAdd(_s.Model.Snap.PlayerX, _s.Model.Snap.PlayerY, _s.Model.Snap.PlayerZ);
+                return "";
+            }
+            MapNative.SendPinAdd(_s.Model.Snap.PlayerX, _s.Model.Snap.PlayerY, _s.Model.Snap.PlayerZ, text);
+            return "Map pin sent.";
+        });
+
+        CommandRegistry.Global.Register("/mapwp", "Set a local map waypoint: /mapwp <x> <y> [label], or /mapwp clear", args =>
+        {
+            if (!MapKnobs.Enabled.V) return "Enable map.enabled first (/map enabled on).";
+            string t = args.Trim();
+            if (t.Equals("clear", StringComparison.OrdinalIgnoreCase) || t.Length == 0)
+            {
+                _s.Model.ClearWaypoint();
+                return "Map waypoint cleared.";
+            }
+            string[] parts = t.Split(' ', 3, StringSplitOptions.RemoveEmptyEntries);
+            if (parts.Length < 2
+                || !float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float wx)
+                || !float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float wy))
+                return "Usage: /mapwp <x> <y> [label] | /mapwp clear";
+            EnsureFreshSnapshot(NowSec());
+            if (!_s.Model.Snap.Valid) return "Not in an area.";
+            string label = parts.Length >= 3 ? parts[2] : $"({wx:F0}, {wy:F0})";
+            _s.Model.SetWaypoint(_s.Model.Snap.AreaId, wx, wy, label);
+            return $"Waypoint set at ({wx:F1}, {wy:F1}).";
+        });
+    }
+
+    // ---- Helpers ----
+
+    private static void ProcessPendingMasterSync()
+    {
+        if (!_s.PendingMasterSync) return;
+        _s.PendingMasterSync = false;
+        if (MapKnobs.Enabled.V)
+        {
+            // Close vanilla stock map if it was open before enabling CX Map
+            EnsureFreshSnapshot(NowSec());
+            MapNative.CloseStockMapIfOpen(_s.Model.Snap.GuiPtr);
+        }
+        else
+        {
+            if (_s.Full.Open) CloseFullMap(notify: true);
+            if (_s.Editor.Open) _s.Editor.Close();
+            CloseCtxMenu();
+        }
+    }
+
+    private static void EnsureFreshSnapshot(double nowSec)
+    {
+        if (_s.LastSnapSec >= 0.0 && nowSec - _s.LastSnapSec < 0.001) return;
+        _s.LastSnapSec = nowSec;
+        MapNative.FillSnapshot(_s.Model.Snap, nowSec, scanTransitions: MapKnobs.Transitions.V);
+        _s.Model.Tick(nowSec);
+    }
+
+    private static bool EnsureFacesAndLayout()
+    {
+        int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
+        if (vw <= 0 || vh <= 0) return false;
+        float scale = Metrics.Scale;
+        string face = MapKnobs.Text.Typeface.V;
+        if (vw != _s.Vw || vh != _s.Vh || _s.LayoutDirty || scale != _s.AppliedScale || face != _s.Typeface)
+        {
+            bool faceChanged = face != _s.Typeface;
+            _s.Vw = vw; _s.Vh = vh; _s.AppliedScale = scale; _s.Typeface = face; _s.LayoutDirty = false;
+            _s.Full.EnsurePlaced(vw, vh);
+            _s.Minimap.EnsurePlaced(vw, vh);
+            float tp = FacePx(TextPx, scale), sp = FacePx(SmallPx, scale);
+            if (faceChanged || tp != _s.TextPxNow || sp != _s.SmallPxNow)
+            {
+                _s.TextPxNow = tp; _s.SmallPxNow = sp;
+                TextRig.DeferFace(face, tp, FaceOwner);
+                TextRig.DeferFace(face, sp, FaceOwner);
+                _s.AtlasEpoch = -1;
+            }
+        }
+        if (_s.AtlasEpoch != TextRig.AtlasEpoch || _s.Text == null || _s.Small == null)
+        {
+            _s.AtlasEpoch = TextRig.AtlasEpoch;
+            _s.Text = TextRig.BakedFace(_s.Typeface, _s.TextPxNow) ?? TextRig.Atlas;
+            _s.Small = TextRig.BakedFace(_s.Typeface, _s.SmallPxNow) ?? _s.Text;
+            if (_s.Text == null || _s.Small == null) return false;
+            _s.Chrome ??= new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
+            _s.MapBg ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
+            _s.MapFg ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
+            _s.Bezel ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
+            _s.Tip ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
+        }
+        return _s.Chrome != null && _s.MapBg != null && _s.MapFg != null && _s.Bezel != null && _s.Tip != null;
+    }
+
+    private static Skin? BeginSkin(Skin skin)
+    {
+        if (!Theme.IsNative || !skin.Arm(_s.Log, "")) return null;
+        skin.Begin();
+        return skin;
+    }
+
+    private static float FacePx(float basePx, float scale) => Math.Clamp(MathF.Round(basePx * scale), 8f, 48f);
+    private static float Halo => TextStyle.HaloOf(MapKnobs.Text.Outline.V, _s.SmallPxNow > 0f ? _s.SmallPxNow : SmallPx);
+    private static int GetModState() => EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
+    private static double NowSec() => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+
+    private sealed class MapChord : IChordConsumer
+    {
+        public int Priority => 35;
+        public bool WantsKey(int key)
+            => _s.Ready && MapKnobs.Enabled.V && GameGate.InGame && !Native.ModalPanelUp()
+               && _s.MinimapKeyCode != 0 && _s.MinimapKeyCode == key;
+
+        public void Fire(uint key, int sdlMods)
+        {
+            if (_s.MinimapKeyCode > 0 && key == (uint)_s.MinimapKeyCode && KeyNames.ModsMatch(sdlMods, _s.MinimapKeyMods))
+                MapKnobs.Minimap.V = !MapKnobs.Minimap.V;
+        }
+
+        public void FireMouse(int button, int sdlMods)
+        {
+            if (_s.MinimapKeyCode < 0 && -button == _s.MinimapKeyCode && KeyNames.ModsMatch(sdlMods, _s.MinimapKeyMods))
+                MapKnobs.Minimap.V = !MapKnobs.Minimap.V;
+        }
+    }
+}

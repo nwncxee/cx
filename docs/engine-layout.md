@@ -896,3 +896,18 @@ every `SolverImpl` field after `m_cns` moves, and so does `Row`'s constant (`+0x
 | `Nui::Layout::LayoutGroup.scaleConstraints` | `0x668` / `0x7a0` | SetChildren's vector holding its one `guiScale == nk_get_gui_scale()` constraint |
 | `Nui::JSON::JsonWindow.idsHead` | `0x418` / `0x468` | Linux: the id map's `_M_before_begin._M_nxt` (the hashtable `clear()` HandleError calls); Windows: the MSVC list head sentinel (`GetElementById`'s `end()` compare) |
 | `Nui::JSON::IdNode.key` / `.element` | `0x8`, `0x28` / `0x10`, `0x30` | the node's key `std::string` and its `weak_ptr<Layoutable>` element pointer (`GetElementById` on both) |
+
+### Area map & party-pin rows (`EngineLayout.Map.cs`)
+
+Measured side by side on Linux (`nwmain-linux`) and Windows (`nwmain.exe`) for build `8193.37-17`.
+
+| row | Linux / Windows | read off |
+|---|---|---|
+| `CNWCArea.name` | `0x238` / `0x238` | `CNWCArea::LoadArea` (Linux `@0x70e010`, Windows rva `0x7dba70`) `CExoString` move-assign |
+| `CNWCArea.mapPins` / `.mapPinCount` | `0x2b8`, `0x2c0` / `0x2b8`, `0x2c0` | `CPanelAreaMap::RefreshDisplay` map-pin loop on both builds |
+| `CNWTile.orientation` / `.explored` / `.tileData` | `0x24`, `0x30`, `0x40` / same | `CNWTile::RotateRealToCanonical`, `CNWCTile::GetTileData`, and `CPanelAreaMap::RefreshDisplay` on both builds |
+| `CNWTileData.mapIcon` | `0x21` / `0x21` | `CNWTileData::GetMapIcon` (Linux `@0x633620`, Windows rva `0x2c5e80`), 16-byte `CResRef` |
+| `CNWCMapPin.asObject` / `.enabled` / `.note` / `.id` / `.isPlayer` | `0x0`, `0x190`, `0x198`, `0x1a8`, `0x1ac` / `0x0`, `0x170`, `0x178`, `0x188`, `0x18c` | `CNWCArea::LoadArea` pin loader and `CPanelAreaMap::RefreshDisplay` / `HandlePinTextPanelClose` (standard `-0x20` MSVC `CNWCObject` subclass shift) |
+| `CGuiInGame.areaMap` | `0xb8` / `0xb8` | `CGuiInGame::ToggleMap` and `DisableGuiPanel` case 2 on both builds |
+| `CPanelPartyMember.name` / `.hp` / `.maxHp` | `0x200`, `0x210`, `0x214` / `0x1f0`, `0x200`, `0x204` | `CPanelPartyMember` ctor + `CCustomCreaturePortrait` tooltip formatter (`"%s %d/%d"` at Windows rva `0x8525c0`, embedded portrait base `0x88` + `0x168`/`0x178`/`0x17c`) |
+| `CPanelPartyMember.masterId` / `.areaId` / `.pos` | `0x340`, `0x364`, `0x368` / `0x338`, `0x35c`, `0x360` | `CPanelPartyMember` ctor (Windows rva `0x8509c0`), `GetMapPinControl` (Windows rva `0x851ed0`), and `CPanelAreaMap::Update` |

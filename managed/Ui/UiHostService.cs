@@ -32,6 +32,7 @@ public sealed unsafe class UiHostService : IExtenderService
             GuiFrameSelfCheck.SelfCheck(log);
             FrameZones.SelfCheck(log);
             ScrollColumn.SelfCheck(log);
+            MultilineTextInput.SelfCheck(log);
             EngineModifiers.SelfCheck(log);
             Dropdown.SelfCheck(log);
             UiText.SelfCheck(log);

@@ -45,6 +45,12 @@ deriving anything — required, or the RVAs point into a different build.
 | `CExoConfig::Get<bool>(std::string const&, bool)` | `??$Get@_N@CExoConfig@@QEAA_NAEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@_N@Z` (#571; scalar return, no sret; the `std::string const&` is a pointer to a header `StockConfig` forges per ABI) |
 | `CExoConfig::Get<long>(std::string const&, bool)` | `??$Get@_J@CExoConfig@@QEAA_JAEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@_N@Z` (#571; `_J` = `__int64`, the same 64-bit instantiation) |
 | `CExoConfig::Get<double>(std::string const&, bool)` | `??$Get@N@CExoConfig@@QEAANAEBV?$basic_string@DU?$char_traits@D@std@@V?$allocator@D@2@@std@@_N@Z` (#571) |
+| `CNetLayer::GetGameMasterPermision()` | `?GetGameMasterPermision@CNetLayer@@QEBAHXZ` (CX Map DM click-to-jump permission check) |
+| `CNWMessage::CreateWriteMessage(uint,uint,int)` | `?CreateWriteMessage@CNWMessage@@QEAAXIIH@Z` (CX Map pin & DM jump packing) |
+| `CNWMessage::WriteFLOAT(float,float,int)` | `?WriteFLOAT@CNWMessage@@QEAAXMMH@Z` (CX Map) |
+| `CNWMessage::WriteINT(int,int)` | `?WriteINT@CNWMessage@@QEAAXHH@Z` (CX Map) |
+| `CNWMessage::WriteCExoString(CExoString,int)` | `?WriteCExoString@CNWMessage@@QEAAXVCExoString@@H@Z` (CX Map; **Win64 callee destroys its by-value `CExoString`**, Linux caller owns it) |
+| `CNWMessage::GetWriteMessage(byte**,uint*)` | `?GetWriteMessage@CNWMessage@@QEAAHPEAPEAEPEAI@Z` (CX Map) |
 
 **By RVA (not exported; build `0x68e408bc`):**
 
@@ -98,6 +104,12 @@ deriving anything — required, or the RVAs point into a different build.
 | `CNWCMessage::SendPlayerToServerDialog_Reply` | `0x7bbc50` | caller of SendPlayerToServerMessage with major `0x14` minor `3`; `CreateWriteMessage(9)`, OBJECTID + DWORD + BYTE + DWORD |
 | `CClientExoApp::GetGameObject` | `0x6abb60` | forwarder to `Internal::GetGameObject` `0x6d81f0`; the Dialog handler calls it with `GetPlayerCreature()+0xdc` exactly like Linux |
 | `CNWCCreature::SpawnHitVisuals` | `0x80bb10` | its own log tag `"SpawnHitVisuals"` @`0x140e47eb8`, 5 refs all inside it; by-value `Vector` and `CExoString` arrive as pointers (CX-158 §3.1, §6) |
+| `CGuiInGame::ToggleMap` | `0x6fc5a0` | CX Map: callee of `HandleMapButton` (`0x6f8640`) and `PopUpGuiPanel` case 2 (`0x6f9c40`); checks `GetGuiPanelIsDisabled(2, 0x7f000000)`, manages `this+0xb8`, sends `NotifyServerAboutGuiEvent(8)` |
+| `CGuiInGame::DisableGuiPanel` | `0x6f7160` | CX Map: inserts target into panel tree, switches panel `0..22` (case 2 deactivates `this+0xb8`, case 3 hides compass, case 4 hides inventory) |
+| `CGuiInGame::EnableGuiPanel` | `0x6f75d0` | CX Map: erases target from panel tree when `clear != 0`; case 3 calls `ShowCompass` |
+| `CGuiInGame::PopUpGuiPanel` | `0x6f9c40` | CX Map: sets override flag, switches panel `2..8` (case 2 invokes `ToggleMap` when panel inactive) |
+| `CNWCArea::RemoveMapPin` | `0x7e4b00` | CX Map: scans `CNWCArea+0x2b8`/`+0x2c0` for matching pin id (`pin+0x188` on Win), deletes and compacts entry |
+| `CNWCMessage::WriteOBJECTIDClient` | `0x9737f0` | CX Map: called by `SendPlayerToServerDungeonMaster_GotoPoint` (`0x1f/0x50`) and `GotoPointAllPlayers` (`0x1f/0x83`) before writing the 3 coordinate floats |
 | `CClientExoApp::GetObjectName` | `0x6abfc0` | forwarder to `Internal::GetObjectName` `0x6d83f0` = the one `Internal` caller of `C2DA::GetINTEntry(int, CExoString const&, int*)` (exported, `0x1a7010`) with the `"StrRef"` column; out-param order `(this, id, CExoString*)` unchanged |
 | `CGuiInGamePopUpBubble::SetChatBubbleMode(int)` | `0x6e90e0` | callee of the console wrapper anchored by `"SetChatBubbleMode 0/1/2: Off, text-only, or full background"` (`0x6e9060`); walks the bubble list writing `+0x114` / `+0x148` (Linux `+0x11c` / `+0x150`) |
 | `CNWCObject::SetPopUpBubbleText(CExoString, int, float, float)` | `0x766450` | the common callee of the three ShowFeedbackBubbleText bodies and the chat handler; checks `this+0x104 == 1` (retired) first; **frees its by-value `CExoString`** (forwarded, never skipped) |

@@ -18,7 +18,7 @@ internal static unsafe partial class GuiPassVk
     private sealed class WinProg
     {
         public GuiVkProg P = null!;
-        public int Proj = -1, Alpha = -1, Offset = -1, Occl = -1, Anchor = -1, Crop = -1, Rows = -1, Vp = -1, DepthK = -1, View = -1, Scene = -1;
+        public int Proj = -1, Offset = -1, Occl = -1, Anchor = -1, Crop = -1, Rows = -1, Vp = -1, DepthK = -1, View = -1, Scene = -1, CircleClip = -1;
     }
 
     /// <summary>CX's window replay on the device: a program per kind (null until built, refused for the session when
@@ -91,10 +91,10 @@ internal static unsafe partial class GuiPassVk
         {
             ref UiCmd c = ref L.Cmds[Cmd];
             LooseBlock.Set(W.Proj, Ortho);
-            LooseBlock.Set(W.Alpha, c.Alpha);
             LooseBlock.Set(W.Offset, [c.OffX, c.OffY]);
             LooseBlock.Set(W.Occl, [c.Wx, c.Wy, c.Wz, c.Occl ? c.Hidden : TextRig.NoSceneTest]);
             LooseBlock.Set(W.Anchor, [c.Ax, c.Ay]);
+            LooseBlock.Set(W.CircleClip, [c.CircleX, c.CircleY, c.CircleClip ? c.CircleR : 0f, c.Alpha]);
             LooseBlock.Set(W.Scene, Scene ? 1 : 0);
             if (c.Kind == UiDrawKind.IconPlt)
             {
@@ -219,6 +219,7 @@ internal static unsafe partial class GuiPassVk
         && a.Wx == b.Wx && a.Wy == b.Wy && a.Wz == b.Wz
         && a.Ax == b.Ax && a.Ay == b.Ay
         && (a.Occl ? a.Hidden : TextRig.NoSceneTest) == (b.Occl ? b.Hidden : TextRig.NoSceneTest)
+        && a.CircleClip == b.CircleClip && (!a.CircleClip || (a.CircleX == b.CircleX && a.CircleY == b.CircleY && a.CircleR == b.CircleR))
         && (a.Kind != UiDrawKind.IconPlt || (a.U1 == b.U1 && a.V0 == b.V0
             && l.Rows.AsSpan(a.RowsAt, TextRig.PltRows).SequenceEqual(l.Rows.AsSpan(b.RowsAt, TextRig.PltRows))));
 
@@ -272,9 +273,9 @@ internal static unsafe partial class GuiPassVk
             var wp = new WinProg();
             wp.P = GuiVkProg.Build(vk, vs, Vk460(TextRig.FragmentText((UiDrawKind)k)), units, $"{PipeFeatures.CxWindowProgram}{(UiDrawKind)k}", p =>
             {
-                wp.Proj = p.Loc("uProj"); wp.Alpha = p.Loc("uAlpha"); wp.Offset = p.Loc("uOffset"); wp.Occl = p.Loc("uOccl");
+                wp.Proj = p.Loc("uProj"); wp.Offset = p.Loc("uOffset"); wp.Occl = p.Loc("uOccl");
                 wp.Anchor = p.Loc("uAnchor"); wp.Crop = p.Loc("uCrop"); wp.Rows = p.Loc("uRows"); wp.Vp = p.Loc("uVp");
-                wp.DepthK = p.Loc("uDepthK"); wp.View = p.Loc("uView"); wp.Scene = p.Loc("uScene");
+                wp.DepthK = p.Loc("uDepthK"); wp.View = p.Loc("uView"); wp.Scene = p.Loc("uScene"); wp.CircleClip = p.Loc("uCircleClip");
             }, log)!;
             if (wp.P == null) break;
             w.Progs[k] = wp;

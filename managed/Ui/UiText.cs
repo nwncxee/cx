@@ -22,10 +22,15 @@ public static class UiText
     /// shows it: a text box draws the tail it is typing into.</summary>
     public static float DrawTyped(VertexBatch b, GlyphAtlas atlas, string s, int from, float startX, float baseline,
                                   uint rgb, float clipX, float alpha = 1f)
+        => DrawTyped(b, atlas, s.AsSpan(from), startX, baseline, rgb, clipX, alpha);
+
+    /// <summary>Typed span draw (zero-alloc for wrapped multiline rows).</summary>
+    public static float DrawTyped(VertexBatch b, GlyphAtlas atlas, ReadOnlySpan<char> s, float startX, float baseline,
+                                  uint rgb, float clipX, float alpha = 1f)
     {
         float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
         float penX = startX;
-        foreach (Rune ru in s.AsSpan(from).EnumerateRunes())
+        foreach (Rune ru in s.EnumerateRunes())
         {
             if (penX >= clipX) break;
             if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, penX, baseline, r, g, bl, alpha); penX += gl.Advance; }
@@ -33,6 +38,10 @@ public static class UiText
         }
         return penX;
     }
+
+    internal static float DrawTyped(VertexBatch b, GlyphAtlas atlas, ReadOnlySpan<char> s, float startX, float baseline,
+                                    ChromeCol col, float clipX, float alpha = 1f)
+        => DrawTyped(b, atlas, s, startX, baseline, col.Rgb, clipX, alpha * col.A);
 
     internal static float DrawTyped(VertexBatch b, GlyphAtlas atlas, string s, int from, float startX, float baseline,
                                     ChromeCol col, float clipX, float alpha = 1f)

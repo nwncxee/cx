@@ -530,7 +530,7 @@ public static unsafe partial class TextRig
 
     /// <summary>Send every draw below into <paramref name="into"/> until the next call; null draws each at once.
     /// The roll-call's thread only.</summary>
-    public static void Record(UiDrawList? into) { _record.Into = into; _record.Stamp.Occl = false; }
+    public static void Record(UiDrawList? into) { _record.Into = into; _record.Stamp.Occl = false; _record.Stamp.CircleClip = false; }
 
     /// <summary>Anchor every draw below to world point <paramref name="world"/>, shown at UI pixel (<paramref name="ax"/>,
     /// <paramref name="ay"/>): where the world frame covers it, the draws fade to <paramref name="hidden"/> of their alpha.
@@ -545,6 +545,19 @@ public static unsafe partial class TextRig
     /// <summary>The draws below are anchored to nothing.</summary>
     public static void Unanchor() => _record.Stamp.Occl = false;
 
+    /// <summary>Clip every draw below to the circle centred at (<paramref name="cx"/>, <paramref name="cy"/>) with radius
+    /// <paramref name="radius"/> (top-left screen px; 1 px smooth antialiased edge). Non-positive radius or
+    /// <see cref="UnclipCircle"/> turns it off. Works on both Vulkan (Alloy) and OpenGL (vanilla).</summary>
+    public static void CircleClip(float cx, float cy, float radius)
+    {
+        ref UiCmd s = ref _record.Stamp;
+        s.CircleClip = radius > 0f;
+        s.CircleX = cx; s.CircleY = cy; s.CircleR = radius > 0f ? radius : 0f;
+    }
+
+    /// <summary>End the active circular clip.</summary>
+    public static void UnclipCircle() => _record.Stamp.CircleClip = false;
+
     /// <summary>Record one draw, or with no list open replay it now. Hot, zero-alloc.</summary>
     private static void Add(in UiCmd c, ReadOnlySpan<float> verts, int count, ReadOnlySpan<int> rows = default)
     {
@@ -554,6 +567,10 @@ public static unsafe partial class TextRig
         {
             cmd.Occl = true; cmd.Hidden = r.Stamp.Hidden;
             cmd.Wx = r.Stamp.Wx; cmd.Wy = r.Stamp.Wy; cmd.Wz = r.Stamp.Wz; cmd.Ax = r.Stamp.Ax; cmd.Ay = r.Stamp.Ay;
+        }
+        if (r.Stamp.CircleClip)
+        {
+            cmd.CircleClip = true; cmd.CircleX = r.Stamp.CircleX; cmd.CircleY = r.Stamp.CircleY; cmd.CircleR = r.Stamp.CircleR;
         }
         if (r.Into != null) { r.Into.Add(cmd, verts, count, rows); return; }
         r.Now.Reset(ViewportW, ViewportH);

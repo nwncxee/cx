@@ -716,6 +716,33 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | `spellbook.rn<key>.*` | — | radial page names (`KnobBag "rn"`) | | H | | — | per-(server, character) custom page names for each radial profile |
 | `spellbook.ex<key>.*` | — | quickcast exclusions (`KnobBag "ex"`) | | H | | — | per-(server, character) excluded spell IDs for Quickcast |
 
+#### Map (`map`)
+
+| Key | Label | Kind | Values / default | Tier | Live | Section | Help |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| map.enabled | Custom area map & minimap | T | **off** | U | L | — | Replaces the stock area map with a resizable, smooth-zooming map, a persistent MMO-style circular or square minimap, tile discovery animations, and a full multiline map-pin editor. |
+| map.minimap | Show persistent minimap | T | on | U | L | Minimap | Keeps a compact MMO-style minimap open on your HUD while in-game. |
+| map.shape | Minimap shape | D | Circle / Square · Circle | U | L | Minimap | Draws the persistent minimap as a circular compass bezel or a clean square frame. |
+| map.rotate | Rotate minimap with camera | T | off | U | L | Minimap | Rotates the minimap so the direction your camera faces is always up, with orbiting N/E/S/W compass markers. |
+| map.minimapsize | Minimap size | S | 140–360 px step 10 · 210 | U | L | Minimap | Diameter (circle) or width (square) of the persistent minimap, in design pixels. |
+| map.minimapzoom | Minimap zoom | S | 1–8 × step 0.25 · 3 | U | L | Minimap | Scale of the persistent minimap in pixels per metre. |
+| map.opacity | Minimap opacity | S | 0.25–1 step 0.05 · 0.92 | U | L | Minimap | Overall opacity of the persistent minimap when idle. |
+| map.movefade | Opacity while moving | S | 0.25–1 step 0.05 · 0.85 | A | L | Minimap | Multiplier applied to minimap opacity while your character is moving. |
+| map.lock | Lock minimap position | T | off | U | L | Minimap | Prevents accidentally dragging the persistent minimap. |
+| map.clickthrough | Click-through minimap | T | off | A | L | Minimap | Lets mouse clicks pass through the minimap to the 3D world (hold Alt to interact). |
+| map.minimapkey | Toggle minimap key | K | unbound | U | L | Minimap | Optional key or modifier+mouse chord to show or hide the persistent minimap. |
+| map.anim | Tile discovery animation | D | Wavefront / Soft fade / Off · Wavefront | U | L | Display & animations | Animates newly discovered tiles with an organic radial wavefront and golden shimmer, a gentle fade, or instant reveal. |
+| map.coords | Show coordinates | T | on | U | L | Display & animations | Displays player and cursor world coordinates and tile indices on the map and minimap. |
+| map.clock | Show in-game clock | T | on | U | L | Display & animations | Displays the current in-game hour on the minimap. |
+| map.transitions | Show explored transitions | T | on | U | L | Display & animations | Marks doors and triggers with area transitions once their tile has been explored. |
+| map.trail | Show breadcrumb trail | T | off | U | L | Display & animations | Draws a fading trail of your recent footsteps within the current area. |
+| map.grid | Show tile grid | T | off | A | L | Display & animations | Draws subtle 10-metre tile boundaries over explored tiles on the full map. |
+| map.edgeindicators | Off-screen rim indicators | T | on | A | L | Display & animations | Shows directional pips along the minimap border pointing toward off-screen party members, waypoints, and server markers. |
+| map.clickwalk | Ctrl+Click to walk on map | T | on | A | L | Display & animations | Allows Ctrl+Clicking (or right-click Walk Here) on the map to walk toward that point. |
+| map.abovenui | Draw above NUI | T | off | U | L | Display & animations | Draws over the server's NUI windows and takes clicks where they overlap. |
+| map.typeface / outline | — | D | default · off | C | L | Text | the area map's element text rows |
+| map.x / y / w / h / placed / mm_x / mm_y / mm_placed / sidebar / zoom | — | S, T | window state | H | | — | |
+
 **Units:** "pt" = 1 design px before GUI scale, no DPI maths; the ladder is 6–32 pt everywhere
 (`TextRig.MinFontPx` 6 … `MaxFontPx` 32; the atlas ceiling is 96 px effective). Box sizes and
 distances stay design px.
@@ -1196,6 +1223,7 @@ is not "the stock one draws", it is "nothing draws". The caveat is what the buil
 | Chat shortcuts | snippets.enabled | U · live | parented on `chat.enabled`. |
 | Dialog | dialog.enabled | U · live | ownership flips per node at `ShowDialogEntry` (engine no-ops replies on null `+0x70`); the other hooks follow; forward while the engine panel is open; 4 trampolines kept. |
 | Inventory | inventory.enabled | U · live | off (the default) leaves the stock panel; `MasterChanged` closes the CX window. |
+| Map | map.enabled | U · live | off (the default) leaves `CPanelAreaMap` untouched and hides the CX map and HUD minimap; `MasterChanged` closes the CX map, pin editor, and context menu (or closes the stock area map on the on edge). |
 | Nameplates | nameplate.enabled | U · live | restore the engine bubble mode via the `_pendingMode` shape, forward the real mode while off, stop the `+0x14c` clear, `Suppressing` is live (combat text reads it). |
 | Combat text | combattext.enabled | U · live | `!V` forwards to the stock floating text; needs nameplates, which anchor it. |
 | Quickbar | quickbar.enabled | U · live | keep replacing `Reposition` with the stock centre formula. |

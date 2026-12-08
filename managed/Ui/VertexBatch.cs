@@ -134,6 +134,113 @@ public sealed class VertexBatch
         Quad(_v, x0, y0, x1, y1, u0, v0, u1, v1, r, g, b, a);
     }
 
+    /// <summary>A single solid-colour triangle (ignores the clip band).</summary>
+    public void Tri(float x0, float y0, float x1, float y1, float x2, float y2,
+                    float r, float g, float b, float a)
+    {
+        Flush();
+        V(x0, y0, _su, _sv, r, g, b, a);
+        V(x1, y1, _su, _sv, r, g, b, a);
+        V(x2, y2, _su, _sv, r, g, b, a);
+    }
+
+    /// <summary>A solid-colour quad with arbitrary corner positions (TL, TR, BR, BL; ignores the clip band).</summary>
+    public void QuadSolid(float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+                          float r, float g, float b, float a)
+    {
+        Flush();
+        V(x0, y0, _su, _sv, r, g, b, a); V(x1, y1, _su, _sv, r, g, b, a); V(x2, y2, _su, _sv, r, g, b, a);
+        V(x0, y0, _su, _sv, r, g, b, a); V(x2, y2, _su, _sv, r, g, b, a); V(x3, y3, _su, _sv, r, g, b, a);
+    }
+
+    /// <summary>A textured quad with arbitrary corner positions and explicit UVs (TL, TR, BR, BL; ignores the clip band).
+    /// Used for arbitrarily rotated map tiles and sprites drawn through <see cref="TextRig.DrawSkin"/>.</summary>
+    public void TexQuad4(float x0, float y0, float u0, float v0,
+                         float x1, float y1, float u1, float v1,
+                         float x2, float y2, float u2, float v2,
+                         float x3, float y3, float u3, float v3,
+                         float r, float g, float b, float a)
+    {
+        Flush();
+        V(x0, y0, u0, v0, r, g, b, a); V(x1, y1, u1, v1, r, g, b, a); V(x2, y2, u2, v2, r, g, b, a);
+        V(x0, y0, u0, v0, r, g, b, a); V(x2, y2, u2, v2, r, g, b, a); V(x3, y3, u3, v3, r, g, b, a);
+    }
+
+    /// <summary>A solid-colour line segment of thickness <paramref name="thickness"/> px.</summary>
+    public void Line(float x0, float y0, float x1, float y1, float thickness,
+                     float r, float g, float b, float a)
+    {
+        float dx = x1 - x0, dy = y1 - y0;
+        float len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len <= 1e-4f || thickness <= 0f) return;
+        float h = thickness * 0.5f / len;
+        float nx = -dy * h, ny = dx * h;
+        QuadSolid(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, r, g, b, a);
+    }
+
+    /// <summary>A solid-colour filled disc centred at (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
+    public void Disc(float cx, float cy, float radius, int segs, float r, float g, float b, float a)
+    {
+        if (radius <= 0f || segs < 3) return;
+        Flush();
+        float step = MathF.Tau / segs;
+        float px = cx + radius, py = cy;
+        for (int i = 1; i <= segs; i++)
+        {
+            float ang = i * step;
+            float nx = cx + MathF.Cos(ang) * radius, ny = cy + MathF.Sin(ang) * radius;
+            V(cx, cy, _su, _sv, r, g, b, a);
+            V(px, py, _su, _sv, r, g, b, a);
+            V(nx, ny, _su, _sv, r, g, b, a);
+            px = nx; py = ny;
+        }
+    }
+
+    /// <summary>A solid-colour annulus (ring) between <paramref name="innerR"/> and <paramref name="outerR"/>.</summary>
+    public void Ring(float cx, float cy, float innerR, float outerR, int segs, float r, float g, float b, float a)
+    {
+        if (outerR <= 0f || outerR <= innerR || segs < 3) return;
+        if (innerR <= 0f) { Disc(cx, cy, outerR, segs, r, g, b, a); return; }
+        Flush();
+        float step = MathF.Tau / segs;
+        float icx = cx + innerR, icy = cy, ocx = cx + outerR, ocy = cy;
+        for (int i = 1; i <= segs; i++)
+        {
+            float ang = i * step;
+            float c = MathF.Cos(ang), s = MathF.Sin(ang);
+            float nix = cx + c * innerR, niy = cy + s * innerR;
+            float nox = cx + c * outerR, noy = cy + s * outerR;
+            V(icx, icy, _su, _sv, r, g, b, a); V(ocx, ocy, _su, _sv, r, g, b, a); V(nox, noy, _su, _sv, r, g, b, a);
+            V(icx, icy, _su, _sv, r, g, b, a); V(nox, noy, _su, _sv, r, g, b, a); V(nix, niy, _su, _sv, r, g, b, a);
+            icx = nix; icy = niy; ocx = nox; ocy = noy;
+        }
+    }
+
+    /// <summary>A radial fan wedge centred at (<paramref name="cx"/>, <paramref name="cy"/>) spanning
+    /// [<paramref name="startAngle"/>, <paramref name="endAngle"/>] (radians, 0 = right, CW on y-down screen),
+    /// fading from <paramref name="innerA"/> at the centre to <paramref name="outerA"/> at the rim.</summary>
+    public void Wedge(float cx, float cy, float radius, float startAngle, float endAngle, int segs,
+                      float r, float g, float b, float innerA, float outerA)
+    {
+        if (radius <= 0f || segs < 1) return;
+        Flush();
+        float span = endAngle - startAngle;
+        float px = cx + MathF.Cos(startAngle) * radius, py = cy + MathF.Sin(startAngle) * radius;
+        for (int i = 1; i <= segs; i++)
+        {
+            float ang = startAngle + span * i / segs;
+            float nx = cx + MathF.Cos(ang) * radius, ny = cy + MathF.Sin(ang) * radius;
+            V(cx, cy, _su, _sv, r, g, b, innerA);
+            V(px, py, _su, _sv, r, g, b, outerA);
+            V(nx, ny, _su, _sv, r, g, b, outerA);
+            px = nx; py = ny;
+        }
+    }
+
+    /// <summary>A solid-colour rotated diamond centred at (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
+    public void Diamond(float cx, float cy, float halfW, float halfH, float r, float g, float b, float a)
+        => QuadSolid(cx, cy - halfH, cx + halfW, cy, cx, cy + halfH, cx - halfW, cy, r, g, b, a);
+
     /// <summary>Nine-slice: the texture's <paramref name="l"/>/<paramref name="t"/>/<paramref name="r"/>/
     /// <paramref name="bt"/> texel border keeps its size × <paramref name="scale"/> on screen, the edges stretch
     /// along one axis, the centre along both. Engine textures are bottom-up (v = 1 is the top row). A rect narrower
