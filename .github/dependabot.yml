@@ -11,3 +11,9 @@ updates:
     groups:
       actions:
         patterns: ['*']
+  - package-ecosystem: nuget
+    directory: /managed
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 7

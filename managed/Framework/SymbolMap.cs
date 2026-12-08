@@ -657,6 +657,10 @@ internal static unsafe class SymbolMap
     public const string StbttPackSetOversampling   = "stbtt_PackSetOversampling";
     [Fn("int(byte* spc, byte* fontdata, int fontIndex, byte* ranges, int numRanges)")]
     public const string StbttPackFontRanges        = "stbtt_PackFontRanges";
+    /// <summary><c>CAuroraTTFTexture::Load</c>: engine TTF rasteriser entry point, hooked so untrusted server/hak
+    /// <c>.ttf</c> resources are validated with the Rust SFNT reader before reaching <c>stb_truetype</c>.</summary>
+    [Fn("void(CAuroraTTFTexture this, float height, int* codepoints, int count, float contrast, float outlineBright, float outlineOpacity, IntPtr outData)")]
+    public const string AuroraTtfLoad              = "_ZN17CAuroraTTFTexture4LoadEfPiifffP10AurTTFData";
     /// <summary><c>Encoding::SingleCharToUTF8(char, Encoding::Locale)</c> @0x5fcef0 -- one codepage byte to its
     /// Unicode codepoint, honouring the client's locale and a module's <c>encoding.2da</c> override. Returns
     /// <c>int</c>, which the MSVC export name carries and the Itanium one does not.</summary>
@@ -3124,6 +3128,7 @@ internal static unsafe class SymbolMap
         [StbttPackEnd]               = Nm("stbtt_PackEnd"),
         [StbttPackSetOversampling]   = Nm("stbtt_PackSetOversampling"),
         [StbttPackFontRanges]        = Nm("stbtt_PackFontRanges"),
+        [AuroraTtfLoad]              = Nm("?Load@CAuroraTTFTexture@@QEAAXMPEAHHMMMPEAUAurTTFData@@@Z"),
         [EncodingSingleCharToUtf8]   = Nm("?SingleCharToUTF8@Encoding@@YAHDW4Locale@1@@Z"),
         [SdlGlGetProcAddress]        = Nm("SDL_GL_GetProcAddress"),
         [SdlGetMouseState]           = Nm("SDL_GetMouseState"),

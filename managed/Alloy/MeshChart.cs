@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
@@ -342,20 +343,29 @@ internal static unsafe partial class MeshChart
         }
     }
 
-    /// <summary>FNV-1a over the dense mesh: counts, rebased positions, normals, UVs, indices. The disk identity.</summary>
+    /// <summary>SHA-256 truncated to 64 bits over the dense mesh: counts, rebased positions, normals, UVs, indices. The disk identity.</summary>
     internal static ulong ContentKey(Job j)
     {
         Rebase(j);
-        ulong h = 14695981039346656037UL;
-        void Mix(ReadOnlySpan<byte> b) { foreach (byte x in b) { h ^= x; h *= 1099511628211UL; } }
         Span<int> hdr = stackalloc int[4] { j.VertCount, j.IdxCount, j.HasNrm ? 1 : 0, j.HasUv ? 1 : 0 };
-        Mix(MemoryMarshal.AsBytes(hdr));
-        Mix(MemoryMarshal.AsBytes(j.Local.AsSpan(0, j.VertCount * 3)));
-        if (j.HasNrm) Mix(MemoryMarshal.AsBytes(j.Nrm.AsSpan(0, j.VertCount * 3)));
-        if (j.HasUv) Mix(MemoryMarshal.AsBytes(j.Uv.AsSpan(0, j.VertCount * 2)));
-        if (CX.Alloy.Db.MeshArena.CarriesUvSets(j.Format)) Mix(MemoryMarshal.AsBytes(j.UvSets.AsSpan(0, j.VertCount * 6)));
-        Mix(MemoryMarshal.AsBytes(j.Idx.AsSpan(0, j.IdxCount)));
-        return h;
+        bool hasUvSets = CX.Alloy.Db.MeshArena.CarriesUvSets(j.Format);
+        int total = hdr.Length * sizeof(int)
+                  + j.VertCount * 3 * sizeof(float)
+                  + (j.HasNrm ? j.VertCount * 3 * sizeof(float) : 0)
+                  + (j.HasUv ? j.VertCount * 2 * sizeof(float) : 0)
+                  + (hasUvSets ? j.VertCount * 6 * sizeof(float) : 0)
+                  + j.IdxCount * sizeof(ushort);
+        byte[] buf = new byte[total];
+        int at = 0;
+        void Put(ReadOnlySpan<byte> b) { b.CopyTo(buf.AsSpan(at)); at += b.Length; }
+        Put(MemoryMarshal.AsBytes(hdr));
+        Put(MemoryMarshal.AsBytes(j.Local.AsSpan(0, j.VertCount * 3)));
+        if (j.HasNrm) Put(MemoryMarshal.AsBytes(j.Nrm.AsSpan(0, j.VertCount * 3)));
+        if (j.HasUv) Put(MemoryMarshal.AsBytes(j.Uv.AsSpan(0, j.VertCount * 2)));
+        if (hasUvSets) Put(MemoryMarshal.AsBytes(j.UvSets.AsSpan(0, j.VertCount * 6)));
+        Put(MemoryMarshal.AsBytes(j.Idx.AsSpan(0, j.IdxCount)));
+        byte[] digest = Sha256.HashData(buf);
+        return BinaryPrimitives.ReadUInt64LittleEndian(digest);
     }
 
     /// <summary>The ARENA identity of a charted mesh: <see cref="ContentKey"/> is translation-invariant (the

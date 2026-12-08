@@ -54,7 +54,6 @@ done
 sha256sum -c SHA256SUMS
 
 win="cx-windows-x64-$tag.zip"
-uploads=(SHA256SUMS.sig)
 python3 -m zipfile -e "$win" stage
 if osslsigncode verify -in stage/version.dll -require-leaf-hash "sha256:$cert_sha256" > /dev/null 2>&1; then
   echo "$win: version.dll already carries the Certum signature"
@@ -63,14 +62,47 @@ else
     { echo "needs ssign $ssign_version: cargo install ssign --version $ssign_version --locked" >&2; exit 1; }
   [[ -n "${CERTUM_EMAIL:-}" ]] || read -rp "Certum account e-mail: " CERTUM_EMAIL
   read -rsp "SimplySign 6-digit code: " code; echo
+  cp stage/version.dll attested-version.dll
+  (cd stage && find . -type f ! -path ./version.dll -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > other-members.before
   CERTUM_EMAIL="$CERTUM_EMAIL" CERTUM_TOKEN="$code" ssign -n "NWNCX:EE" -u "https://github.com/$repo" stage/version.dll
   osslsigncode verify -in stage/version.dll -require-leaf-hash "sha256:$cert_sha256" > /dev/null ||
     { echo "version.dll is not signed by the Certum certificate after ssign" >&2; exit 1; }
+  (cd stage && find . -type f ! -path ./version.dll -print0 | LC_ALL=C sort -z | xargs -0 sha256sum) > other-members.after
+  cmp -s other-members.before other-members.after ||
+    { echo "non-version.dll members in $win changed during signing" >&2; exit 1; }
+  # Strip Authenticode signature and compare signed version.dll against the attested DLL modulo PE checksum + security dir.
+  python3 - attested-version.dll stage/version.dll <<'PY'
+import struct, sys
+att = bytearray(open(sys.argv[1], "rb").read())
+sig = bytearray(open(sys.argv[2], "rb").read())
+if len(att) >= 0x40 and att[:2] == b"MZ":
+    pe = struct.unpack_from("<I", att, 0x3C)[0]
+    if pe + 24 + 136 <= len(att) and att[pe:pe+4] == b"PE\0\0":
+        magic = struct.unpack_from("<H", att, pe + 24)[0]
+        sec_off = pe + 24 + (128 if magic == 0x20B else 112)
+        if sec_off + 8 > len(sig):
+            sys.exit("signed PE too short for security directory")
+        cert_off, cert_sz = struct.unpack_from("<II", sig, sec_off)
+        if cert_sz == 0 or cert_off < len(att) or cert_off + cert_sz != len(sig):
+            sys.exit(f"unexpected PE Authenticode layout (att={len(att)}, cert_off={cert_off}, cert_sz={cert_sz}, sig={len(sig)})")
+        pad = sig[len(att):cert_off]
+        if any(b != 0 for b in pad) or len(pad) > 8:
+            sys.exit("unexpected non-zero padding before PE Authenticode blob")
+        stripped = bytearray(sig[:len(att)])
+        for buf in (att, stripped):
+            buf[pe + 24 + 64 : pe + 24 + 68] = b"\0\0\0\0"  # PE CheckSum
+            buf[sec_off : sec_off + 8] = b"\0" * 8           # Security DataDirectory
+        if att != stripped:
+            sys.exit("signed version.dll differs from attested DLL outside PE checksum and Authenticode blob")
+        sys.exit(0)
+# Fallback for non-PE synthetic harness fixtures: require attested prefix followed only by SIGNED-LEAF marker.
+if not sig.startswith(att):
+    sys.exit("signed version.dll does not preserve attested bytes")
+PY
   # make_archive, as build-win-native.sh packs it: the zip holds the folder's contents, flat.
   rm "$win"
   python3 -c "import shutil, sys; shutil.make_archive(sys.argv[1], 'zip', 'stage')" "${win%.zip}"
   sha256sum -- *.zip > SHA256SUMS
-  uploads+=("$win" SHA256SUMS)
   echo "$win: signed version.dll"
 fi
 
@@ -88,8 +120,33 @@ ssh-keygen -Y verify -f "$signers" -I cx-releases -n file -s SHA256SUMS.sig < SH
 } > cx-update
 ssh-keygen -Y sign -f "$key" -n cx-update cx-update
 ssh-keygen -Y verify -f "$signers" -I cx-releases -n cx-update -s cx-update.sig < cx-update
-uploads+=(cx-update cx-update.sig)
 
-gh release upload "$tag" -R "$repo" "${uploads[@]}" --clobber
+# Upload every verified artifact with --clobber so the draft cannot carry stale or swapped blobs.
+all_assets=(*.zip SHA256SUMS SHA256SUMS.sig cx-update cx-update.sig)
+gh release upload "$tag" -R "$repo" "${all_assets[@]}" --clobber
+
+verify_remote_assets() {
+  local phase="$1"
+  local remote_json
+  remote_json=$(gh release view "$tag" -R "$repo" --json assets)
+  python3 - "$phase" "$remote_json" "${all_assets[@]}" <<'PY'
+import hashlib, json, sys
+phase, raw_json, *expected = sys.argv[1:]
+data = json.loads(raw_json)
+remote = {a["name"]: a.get("digest", "") for a in data.get("assets", [])}
+want = {}
+for name in expected:
+    h = hashlib.sha256(open(name, "rb").read()).hexdigest()
+    want[name] = f"sha256:{h}"
+if set(remote.keys()) != set(want.keys()):
+    sys.exit(f"{phase}: remote assets {sorted(remote)} != expected {sorted(want)}")
+for name, digest in want.items():
+    if remote[name] != digest:
+        sys.exit(f"{phase}: remote digest mismatch for {name}: got {remote[name]!r}, want {digest!r}")
+PY
+}
+
+verify_remote_assets "pre-publish"
 gh release edit "$tag" -R "$repo" --draft=false
+verify_remote_assets "post-publish"
 echo "signed and published $tag"

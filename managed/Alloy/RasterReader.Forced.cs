@@ -91,8 +91,15 @@ public sealed unsafe partial class RasterReader
         byte* data = get(name, &c, &dw, &dh, &ch, &sz, &am);
         DdsReader.ForUnpack = false;
         if (data == null) return IntPtr.Zero;   // no DDS either: the engine's own fallback stands
-        // Parsed by DdsReader when it is armed; the engine's own answer otherwise, which names only DXT1/DXT5 here.
+        // Parsed by DdsReader when it is armed; if DdsReader is armed and refused the file (e.g. truncated),
+        // never trust the engine's unvalidated dw/dh/ch or read past the buffer.
         bool parsed = DdsReader.Lookup(data, out DdsReader.Info i);
+        if (DdsReader.Armed && !parsed)
+        {
+            release(data, dw, dh, ch, sz, c);
+            if (++_ddsRefused <= LogCap) _log?.Always($"RasterReader: {Marshal.PtrToStringAnsi(name)} was refused by DdsReader -- refusing forced DDS unpack");
+            return IntPtr.Zero;
+        }
         var f = parsed ? i.Format : ch == 4 ? DdsReader.Fmt.Bc3 : ch == 3 ? DdsReader.Fmt.Bc1 : DdsReader.Fmt.None;
         int faces = parsed && cube ? i.Faces : 1;
         int px = BcnDecode.PixelBytes(f);

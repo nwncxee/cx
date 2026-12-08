@@ -31,11 +31,38 @@ public sealed class ExtenderLog
     /// <summary>One line to cx.log; the same write as <see cref="Always"/>.</summary>
     public void Info(string message) => Always(message);
 
+    /// <summary>Escape CR, LF, and C0/DEL/C1 control characters so untrusted server strings cannot forge log lines
+    /// or inject terminal escape sequences into <c>cx.log</c> or stderr.</summary>
+    public static string SanitizeLine(string message)
+    {
+        if (string.IsNullOrEmpty(message)) return "";
+        bool clean = true;
+        for (int i = 0; i < message.Length; i++)
+        {
+            char c = message[i];
+            if (c < ' ' || c == '\u007F' || (c >= '\u0080' && c <= '\u009F')) { clean = false; break; }
+        }
+        if (clean) return message;
+        var sb = new System.Text.StringBuilder(message.Length + 8);
+        for (int i = 0; i < message.Length; i++)
+        {
+            char c = message[i];
+            if (c == '\r') sb.Append("\\r");
+            else if (c == '\n') sb.Append("\\n");
+            else if (c == '\t') sb.Append("\\t");
+            else if (c < ' ' || c == '\u007F' || (c >= '\u0080' && c <= '\u009F'))
+                sb.Append("\\x").Append(((int)c).ToString("x2"));
+            else sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
     /// <summary>One line to cx.log, queued for the writer thread (or the tap).</summary>
     public void Always(string message)
     {
-        if (Tap != null) { Tap(message); return; }
-        _queue.Enqueue($"{DateTime.Now:O} [cx] {message}");
+        string safe = SanitizeLine(message);
+        if (Tap != null) { Tap(safe); return; }
+        _queue.Enqueue($"{DateTime.Now:O} [cx] {safe}");
         Interlocked.Increment(ref _queued);
         if (_writer == null)
         {

@@ -28,6 +28,7 @@ internal static class MdlPost
             // InternalPostProcess's early-out still calls CalculateTangentSpaceBasis (MdlNodeTriMesh.c:1015),
             // so a compiled mesh that arrived without a tangent pool gets one here as well.
             else if (n.Mesh is { Positions.Length: > 0 }) Tangents(n.Mesh, n);
+            if (n.Mesh != null) MdlBinaryPayload.SanitizeFaces(n.Mesh);
             MdlBinary.RestPose(n);
             emitter |= n.Kind == NodeKind.Emitter;
         }

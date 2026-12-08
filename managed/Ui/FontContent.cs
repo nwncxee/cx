@@ -26,7 +26,9 @@ internal static class FontContent
         var found = new List<(string, FontSource, byte[])>();
         int left = 0;
         foreach (string resref in CX.Alloy.ResLocate.OfType(NuiSkinFontLoad.TtfResType))
-            if (NuiSkinFontLoad.Read(resref, NuiSkinFontLoad.TtfResType, out byte[]? b, out _, out FontSource source)) found.Add((resref, source, b!));
+            if (NuiSkinFontLoad.Read(resref, NuiSkinFontLoad.TtfResType, out byte[]? b, out _, out FontSource source)
+                && Sfnt.ValidateForStb(b!, 0))
+                found.Add((resref, source, b!));
             else left++;
         FontCatalog content = FontCatalog.FromContent(found);
         FontRegistry.UseContent(content);

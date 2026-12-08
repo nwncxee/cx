@@ -1,0 +1,86 @@
+using System;
+using System.Numerics;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Framework;
+using CX.Ui;
+
+namespace CX.Alloy;
+
+/// <summary>Off-device self-checks for untrusted-input hardening across logging, identities, SFNT/VarFont
+/// validation, MDL face bounds, and PLT RLE pre-validation.</summary>
+internal static unsafe class InputHardeningSelfCheck
+{
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static bool SelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "InputHardening.SelfCheck");
+
+        // Log line forging defense (#19)
+        string escaped = ExtenderLog.SanitizeLine("ok\nforged\r\t\x1b[31m\u0085end");
+        check.Expect(escaped == @"ok\nforged\r\t\x1b[31m\x85end", $"ExtenderLog.SanitizeLine escapes CR/LF/C0/C1 ({escaped})");
+        var heard = new System.Collections.Generic.List<string>();
+        var tapLog = new ExtenderLog { Tap = heard.Add };
+        tapLog.Always("line1\nline2");
+        check.Expect(heard.Count == 1 && !heard[0].Contains('\n'), "ExtenderLog.Always sanitizes before emitting");
+
+        // Identity sanitization and privacy tag (#2, #18)
+        check.Expect(PlayerIdentity.SanitizePart("1.2.3.4:5121|Hero\r\nabout.updates=0\x1b") == "1.2.3.4:5121|Heroabout.updates=0",
+            "PlayerIdentity.SanitizePart strips control characters");
+        string tag = PlayerIdentity.LogTag("1.2.3.4:5121|Hero");
+        check.Expect(tag.Length == 8 && !tag.Contains("Hero", StringComparison.Ordinal) && tag == PlayerIdentity.LogTag("1.2.3.4:5121|Hero"),
+            $"PlayerIdentity.LogTag emits stable 8-hex digest ({tag})");
+
+        // SFNT validation & VarFont exception containment (#3, #6)
+        check.Expect(!Sfnt.ValidateForStb(Array.Empty<byte>()), "Sfnt.ValidateForStb rejects empty bytes");
+        check.Expect(!Sfnt.ValidateForStb(new byte[32]), "Sfnt.ValidateForStb rejects zeroed header");
+        // Variable font stub with fvar/gvar/glyf/loca/hmtx but missing head/hhea/maxp must return null, not throw KeyNotFoundException
+        byte[] missingTablesVarFont = BuildStubSfnt("fvar", "gvar", "glyf", "loca", "hmtx");
+        check.Expect(VarFont.Instance(missingTablesVarFont, 0, 700) == null,
+            "VarFont.Instance returns null cleanly when required tables are missing");
+
+        // MDL face index bounds check (#17)
+        var mesh = new MeshDef
+        {
+            Positions = [new Vector3(0, 0, 0), new Vector3(1, 0, 0), new Vector3(0, 1, 0)],
+            Faces =
+            [
+                new FaceDef { V0 = 0, V1 = 1, V2 = 2 },
+                new FaceDef { V0 = 0, V1 = 1, V2 = 99 },
+            ],
+        };
+        check.Expect(MdlBinaryPayload.SanitizeFaces(mesh) && mesh.Faces.Length == 1 && mesh.Faces[0].V2 == 2,
+            "MdlBinaryPayload.SanitizeFaces drops out-of-range face indices");
+
+        // PLT RLE pre-validation before allocating full mip chain (#23)
+        byte[] badPlt = new byte[PltImage.HeaderBytes + 2];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badPlt.AsSpan(0, 4), PltImage.Magic);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badPlt.AsSpan(PltImage.OffLayers, 4), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badPlt.AsSpan(PltImage.OffCompressed, 4), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badPlt.AsSpan(PltImage.OffWidth, 4), 256);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badPlt.AsSpan(PltImage.OffHeight, 4), 256);
+        badPlt[PltImage.HeaderBytes] = 0x7f; // not-an-offset: 128-byte literal run with only 1 byte available
+        byte* pltPtr = PltImage.Decode(badPlt, out _, out _, out _, out string? pltWhy);
+        check.Expect(pltPtr == null && pltWhy != null, $"PltImage.Decode refuses truncated RLE cleanly ({pltWhy})");
+
+        log.Info(check.Ok ? "InputHardening.SelfCheck: passed" : "InputHardening.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    private static byte[] BuildStubSfnt(params string[] tags)
+    {
+        int n = tags.Length;
+        byte[] buf = new byte[12 + n * 16 + n * 8];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(0, 4), 0x00010000u); // not-an-offset: TrueType tag
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(buf.AsSpan(4, 2), (ushort)n);
+        int dataAt = 12 + n * 16;
+        for (int i = 0; i < n; i++)
+        {
+            int rec = 12 + i * 16;
+            for (int c = 0; c < 4; c++) buf[rec + c] = (byte)tags[i][c];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(rec + 8, 4), (uint)(dataAt + i * 8));
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(buf.AsSpan(rec + 12, 4), 8u);
+        }
+        return buf;
+    }
+}

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using CX.Engine;
 using CX.Framework;
 
@@ -65,15 +66,22 @@ internal static unsafe partial class ModelLoad
     private static ulong FoldPlaceables(ReadOnlySpan<byte> b, uint rec0, uint count, uint stride, uint at)
     {
         uint type = at - PlainAppearanceAt, first = 6 + 2 * type, step = 4 + type;
-        ulong h = FoldSeed;
+        byte[] buf = new byte[4 + (int)count * (2 + 6 * 8)];
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(0, 4), count);
+        int pos = 4;
         for (uint k = 0; k < count; k++)
         {
             long rec = rec0 + k * stride;
-            h = Fold(h, U16(b, rec + at));
+            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(pos, 2), U16(b, rec + at));
+            pos += 2;
             for (uint j = 0; j < 6; j++)
-                h = FoldQ(h, F32(b, rec + first + j * step), j < 3 ? PosQuantum : OrientQuantum);
+            {
+                long q = (long)MathF.Round(F32(b, rec + first + j * step) / (j < 3 ? PosQuantum : OrientQuantum));
+                BinaryPrimitives.WriteInt64LittleEndian(buf.AsSpan(pos, 8), q);
+                pos += 8;
+            }
         }
-        return h;
+        return BinaryPrimitives.ReadUInt64LittleEndian(Sha256.HashData(buf));
     }
 
     /// <summary><c>LoadArea</c> has returned, so every peek has run and the area object now carries the
@@ -102,12 +110,18 @@ internal static unsafe partial class ModelLoad
             LightmapBake.OnAreaKey(0);
             return;
         }
-        ulong h = Fold(FoldSeed, (long)_tilesetFold);
-        h = Fold(h, a.TileWidth); h = Fold(h, a.TileHeight);
-        h = Fold(h, (long)_tileFold);
-        h = Fold(h, (long)_objFold); h = Fold(h, _objFoldN);
-        h = Fold(h, a.Flags);
-        ulong settings = LightmapBake.AreaSettingsHash(), key = Fold(h, (long)settings);
+        ulong settings = LightmapBake.AreaSettingsHash();
+        Span<byte> keyBuf = stackalloc byte[52];
+        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(0, 8), _tilesetFold);
+        BinaryPrimitives.WriteInt32LittleEndian(keyBuf.Slice(8, 4), a.TileWidth);
+        BinaryPrimitives.WriteInt32LittleEndian(keyBuf.Slice(12, 4), a.TileHeight);
+        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(16, 8), _tileFold);
+        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(24, 8), _objFold);
+        BinaryPrimitives.WriteInt32LittleEndian(keyBuf.Slice(32, 4), _objFoldN);
+        BinaryPrimitives.WriteUInt32LittleEndian(keyBuf.Slice(36, 4), a.Flags);
+        BinaryPrimitives.WriteUInt64LittleEndian(keyBuf.Slice(40, 8), settings);
+        BinaryPrimitives.WriteUInt32LittleEndian(keyBuf.Slice(48, 4), 2u);
+        ulong key = BinaryPrimitives.ReadUInt64LittleEndian(Sha256.HashData(keyBuf));
         _log?.Info($"ModelLoad: area key {key:x16} -- tileset {_tilesetFold:x16}, grid {a.TileWidth}x{a.TileHeight}, tiles {_tileFold:x16}, "
                  + $"{_objFoldN} static placeable(s) {_objFold:x16}, flags {a.Flags:x}, settings {settings:x16}");
         LightmapBake.OnAreaKey(key);

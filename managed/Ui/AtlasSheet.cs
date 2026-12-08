@@ -190,6 +190,11 @@ public sealed unsafe class AtlasSheet
         }
     }
 
+    /// <summary>Maximum font pixel height and maximum padded glyph SDF dimension accepted by <see cref="MeasureFaces"/>;
+    /// keeps <c>w * h</c> well below 32-bit overflow inside the engine's <c>stbtt_GetGlyphSDF</c>.</summary>
+    private const float MaxFontPx = 512f;
+    private const int MaxGlyphDim = 1024;
+
     /// <summary>Measure glyphs for each request in <paramref name="reqs"/> using native <c>stbtt_fontinfo</c> buffers.</summary>
     private static bool MeasureFaces(IReadOnlyList<FaceRequest> reqs, (int lo, int hi, string name, bool icon)[] ranges,
                                      string iconTypeface, ExtenderLog? log, IntPtr[] infos, IntPtr[] fonts,
@@ -199,13 +204,27 @@ public sealed unsafe class AtlasSheet
         for (int f = 0; f < reqs.Count; f++)
         {
             FaceRequest r = reqs[f];
+            if (!float.IsFinite(r.Px) || r.Px <= 0f || r.Px > MaxFontPx || !Sfnt.ValidateForStb(r.Font, r.Index))
+            {
+                log?.Always($"AtlasSheet: refused invalid font '{r.Typeface}' (index {r.Index}, {r.Font.Length} bytes, {r.Px} px)");
+                return false;
+            }
             byte* fi = (byte*)(infos[f] = Marshal.AllocHGlobal(FontInfoBytes));
             NativeMemory.Clear(fi, (nuint)FontInfoBytes);   // InitFont fills what it uses; zero the rest to be version-proof
             byte* fn = (byte*)(fonts[f] = Marshal.AllocHGlobal(r.Font.Length));   // stbtt keeps a pointer into this
             Marshal.Copy(r.Font, 0, fonts[f], r.Font.Length);
             int offset = r.Index == 0 ? 0 : EngineFn.StbttGetFontOffsetForIndex == null ? -1 : EngineFn.StbttGetFontOffsetForIndex(fn, r.Index);
-            if (offset < 0 || EngineFn.StbttInitFont(fi, fn, offset) == 0) { log?.Info($"AtlasSheet: stbtt_InitFont failed for {r.Typeface} (font {r.Index} of its file)"); return false; }
+            if (offset < 0 || offset > r.Font.Length - 12 || EngineFn.StbttInitFont(fi, fn, offset) == 0)
+            {
+                log?.Info($"AtlasSheet: stbtt_InitFont failed for {r.Typeface} (font {r.Index} of its file)");
+                return false;
+            }
             float scale = EngineFn.StbttScaleForPixelHeight(fi, r.Px);
+            if (!float.IsFinite(scale) || scale <= 0f)
+            {
+                log?.Always($"AtlasSheet: refused non-positive scale for '{r.Typeface}'");
+                return false;
+            }
 
             var face = faces[f] = new GlyphAtlas();
             int asc = 0, desc = 0, gap = 0;
@@ -240,11 +259,19 @@ public sealed unsafe class AtlasSheet
         {
             var item = work[idx];
             byte* fi = (byte*)infos[item.Face];
+            int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
+            EngineFn.StbttGetCodepointBitmapBox(fi, item.Cp, item.Scale, item.Scale, &cx0, &cy0, &cx1, &cy1);
+            long boxW = (long)cx1 - cx0;
+            long boxH = (long)cy1 - cy0;
+            if (boxW <= 0 || boxH <= 0 || boxW + 2L * SdfPad > MaxGlyphDim || boxH + 2L * SdfPad > MaxGlyphDim) return;
             int gw = 0, gh = 0, x0 = 0, y0 = 0;
             byte* field = EngineFn.StbttGetCodepointSDF(fi, item.Scale, item.Cp, SdfPad, SdfEdge, SdfEdge / (float)SdfPad, &gw, &gh, &x0, &y0);
             if (field == null) return;
-            int cx0 = 0, cy0 = 0, cx1 = 0, cy1 = 0;
-            EngineFn.StbttGetCodepointBitmapBox(fi, item.Cp, item.Scale, item.Scale, &cx0, &cy0, &cx1, &cy1);
+            if (gw <= 0 || gh <= 0 || gw > MaxGlyphDim || gh > MaxGlyphDim)
+            {
+                EngineFn.StbttFreeSDF(field, null);
+                return;
+            }
             results[idx] = new Box
             {
                 Face = item.Face, Cp = item.Cp, W = gw, H = gh, X0 = x0, Y0 = y0,

@@ -885,6 +885,14 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
     let cn_u = cn as usize;
     let dn_u = dn as usize;
     let dof_u = if dof > 0 { dof as usize } else { 0usize };
+    // Per-node controller float budget: cap total decoded floats at max(4096, dn_u * 4) so aliased
+    // controller headers cannot amplify a small float pool into gigabytes of allocations.
+    let node_float_cap: usize = if dn_u > 1024 {
+        if dn_u <= usize::MAX / 4 { dn_u * 4 } else { usize::MAX }
+    } else {
+        4096
+    };
+    let mut float_used: usize = 0;
     let mut out: Vec<MdlControllerPlan> = Vec::new();
     let mut i: usize = 0;
     while i < cn_u {
@@ -895,6 +903,7 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
                 co_u + cn_u * CTL_BYTES <= model.len(),
                 dn_u > 0 ==> dof_u + dn_u * 4 <= model.len(),
                 model.len() <= i32::MAX as usize,
+                float_used <= node_float_cap,
                 forall|k: int| 0 <= k < out.len() as int ==> (
                     out[k].has_data == 1u8 ==> (
                         out[k].keys > 0
@@ -925,6 +934,7 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
                 requires keys <= 65535, per <= 45;
         }
         let val_floats = keys * per;
+        let need_floats = keys + val_floats;
         let has_data = keys > 0
             && cols > 0
             && dof > 0
@@ -932,7 +942,8 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
             && keys <= dn_u - tk
             && vk <= dn_u
             && val_floats <= dn_u - vk;
-        if has_data {
+        if has_data && need_floats <= node_float_cap - float_used {
+            float_used = float_used + need_floats;
             let time_off = dof_u + tk * 4;
             let val_off = dof_u + vk * 4;
             out.push(MdlControllerPlan {
@@ -948,6 +959,9 @@ pub fn validate_controllers(model: &[u8], at: usize, clamped: &mut i32) -> Vec<M
                 val_byte_off: val_off as i32,
             });
         } else {
+            if has_data && *clamped < i32::MAX {
+                *clamped = *clamped + 1;
+            }
             out.push(MdlControllerPlan {
                 ctl_type,
                 columns: cols as i32,
@@ -1160,5 +1174,33 @@ mod tests {
         assert_eq!(walk.nodes.len(), 1);
         assert_eq!(walk.nodes[0].payload_mask & PAYLOAD_MESH, 0);
         assert_eq!(clamped, 1);
+    }
+
+    #[test]
+    fn aliased_controllers_capped_by_float_budget() {
+        let mut model = vec![0u8; 4096];
+        let at = 0usize;
+        let ctl_off = 0x100usize;
+        let ctl_cnt = 100usize;
+        let data_off = 0x800usize;
+        let data_cnt = 400usize; // 400 floats -> per-node cap = 4096 floats
+        w32(&mut model, at + N_CTL_OFFSET, ctl_off as u32);
+        w32(&mut model, at + N_CTL_COUNT, ctl_cnt as u32);
+        w32(&mut model, at + N_CTL_DATA_OFFSET, data_off as u32);
+        w32(&mut model, at + N_CTL_DATA_COUNT, data_cnt as u32);
+        for i in 0..ctl_cnt {
+            let r = ctl_off + i * CTL_BYTES;
+            w32(&mut model, r, 8);
+            model[r + 4..r + 6].copy_from_slice(&100u16.to_le_bytes()); // keys = 100
+            model[r + 6..r + 8].copy_from_slice(&0u16.to_le_bytes()); // tk = 0
+            model[r + 8..r + 10].copy_from_slice(&0u16.to_le_bytes()); // vk = 0
+            model[r + 10] = 3; // cols = 3 -> 400 floats each -> 100 * 400 = 40,000 floats if uncapped
+        }
+        let mut clamped = 0;
+        let plans = validate_controllers(&model, at, &mut clamped);
+        assert_eq!(plans.len(), ctl_cnt);
+        let with_data = plans.iter().filter(|p| p.has_data != 0).count();
+        assert_eq!(with_data, 10); // 10 * 400 = 4000 <= 4096
+        assert_eq!(clamped, 90);
     }
 }

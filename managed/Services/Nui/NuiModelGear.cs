@@ -14,7 +14,7 @@ namespace CX.Services.Nui;
 internal static unsafe class NuiModelGear
 {
     internal const uint RightHand = 0x10, LeftHand = 0x20;   // not-an-offset: INVENTORY_SLOT_RIGHTHAND / LEFTHAND
-    private const uint HeadSlot = 0x1, ChestSlot = 0x2, CloakSlot = 0x40;   // not-an-offset: INVENTORY_SLOT_HEAD / CHEST / CLOAK
+    internal const uint HeadSlot = 0x1, ChestSlot = 0x2, CloakSlot = 0x40;   // not-an-offset: INVENTORY_SLOT_HEAD / CHEST / CLOAK
     private const int Parts = 19, Colors = 6, PartColors = Parts * Colors;
     /// <summary>How long a wear item the client does not know yet waits before it is looked up again, and how long it is looked for in all.</summary>
     private const int RetryMs = 500, GiveUpMs = 10_000;
@@ -158,11 +158,19 @@ internal static unsafe class NuiModelGear
             }
             else if (body == CloakSlot)
             {
-                cloak = tok;
-                dress.Cloak = true;
                 var v = new CNWCItem(it);
-                dress.CloakModel = v.Models[0];
-                for (int i = 0; i < Colors; i++) dress.CloakColors[i] = v.Colors[i];
+                int cloakRow = v.Models[0];
+                if (!NuiModelGuard.RowInTable(cloakRow, NuiModelTarget.CloakModelRows()))
+                {
+                    Refuse(g, tok, $"cloak model {cloakRow} is past the rows the client's cloakmodel.2da has");
+                }
+                else
+                {
+                    cloak = tok;
+                    dress.Cloak = true;
+                    dress.CloakModel = (ushort)cloakRow;
+                    for (int i = 0; i < Colors; i++) dress.CloakColors[i] = v.Colors[i];
+                }
             }
             else if (body == HeadSlot) helm = tok;
             else

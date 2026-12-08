@@ -815,6 +815,7 @@ pub enum LayoutId {
     RtCamFocus,
     MatSlotStride,
     SharedSlot0,
+    AuroraTtfRes,
     SizeOfCRes,
     CResData,
     CResSize,
@@ -1032,7 +1033,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1004] = [
+pub const LAYOUT_META: [LayoutMeta; 1005] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1822,6 +1823,7 @@ pub const LAYOUT_META: [LayoutMeta; 1004] = [
     LayoutMeta { row: "RtCamFocus", class_name: "ShaderExposedRuntimeData", field_name: "camFocus", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "MatSlotStride", class_name: "Material", field_name: "slotStride", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SharedSlot0", class_name: "SharedMaterial", field_name: "slot0", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "AuroraTtfRes", class_name: "CAuroraTTFTexture", field_name: "res", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "SizeOfCRes", class_name: "CRes", field_name: "sizeof", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CResData", class_name: "CRes", field_name: "data", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CResSize", class_name: "CRes", field_name: "size", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2040,7 +2042,7 @@ pub const LAYOUT_META: [LayoutMeta; 1004] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1004;
+    pub const COUNT: usize = 1005;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2836,6 +2838,7 @@ impl LayoutId {
             "RtCamFocus" => Some(Self::RtCamFocus),
             "MatSlotStride" => Some(Self::MatSlotStride),
             "SharedSlot0" => Some(Self::SharedSlot0),
+            "AuroraTtfRes" => Some(Self::AuroraTtfRes),
             "SizeOfCRes" => Some(Self::SizeOfCRes),
             "CResData" => Some(Self::CResData),
             "CResSize" => Some(Self::CResSize),
@@ -3247,6 +3250,7 @@ pub enum SymId {
     StbttPackEnd,
     StbttPackSetOversampling,
     StbttPackFontRanges,
+    AuroraTtfLoad,
     EncodingSingleCharToUtf8,
     SdlGlGetProcAddress,
     RiEnable,
@@ -3763,7 +3767,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 685] = [
+pub const SYM_META: [SymMeta; 686] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3935,6 +3939,7 @@ pub const SYM_META: [SymMeta; 685] = [
     SymMeta { const_name: "StbttPackEnd", linux_name: "stbtt_PackEnd", win: WinSpec::Nm("stbtt_PackEnd"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StbttPackSetOversampling", linux_name: "stbtt_PackSetOversampling", win: WinSpec::Nm("stbtt_PackSetOversampling"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StbttPackFontRanges", linux_name: "stbtt_PackFontRanges", win: WinSpec::Nm("stbtt_PackFontRanges"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "AuroraTtfLoad", linux_name: "_ZN17CAuroraTTFTexture4LoadEfPiifffP10AurTTFData", win: WinSpec::Nm("?Load@CAuroraTTFTexture@@QEAAXMPEAHHMMMPEAUAurTTFData@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "EncodingSingleCharToUtf8", linux_name: "_ZN8Encoding16SingleCharToUTF8EcNS_6LocaleE", win: WinSpec::Nm("?SingleCharToUTF8@Encoding@@YAHDW4Locale@1@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGlGetProcAddress", linux_name: "SDL_GL_GetProcAddress", win: WinSpec::Nm("SDL_GL_GetProcAddress"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RiEnable", linux_name: "_ZN15RenderInterface6EnableEN6Aurora17AuroraEnableEnumsE", win: WinSpec::Nm("?Enable@RenderInterface@@SAXW4AuroraEnableEnums@Aurora@@@Z"), linux_anchored: false, unique_key: true },
@@ -4452,7 +4457,7 @@ pub const SYM_META: [SymMeta; 685] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 685;
+    pub const COUNT: usize = 686;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4630,6 +4635,7 @@ impl SymId {
             "stbtt_PackEnd" => Some(Self::StbttPackEnd),
             "stbtt_PackSetOversampling" => Some(Self::StbttPackSetOversampling),
             "stbtt_PackFontRanges" => Some(Self::StbttPackFontRanges),
+            "_ZN17CAuroraTTFTexture4LoadEfPiifffP10AurTTFData" => Some(Self::AuroraTtfLoad),
             "_ZN8Encoding16SingleCharToUTF8EcNS_6LocaleE" => Some(Self::EncodingSingleCharToUtf8),
             "SDL_GL_GetProcAddress" => Some(Self::SdlGlGetProcAddress),
             "_ZN15RenderInterface6EnableEN6Aurora17AuroraEnableEnumsE" => Some(Self::RiEnable),
@@ -5318,6 +5324,7 @@ impl SymId {
             "StbttPackEnd" => Some(Self::StbttPackEnd),
             "StbttPackSetOversampling" => Some(Self::StbttPackSetOversampling),
             "StbttPackFontRanges" => Some(Self::StbttPackFontRanges),
+            "AuroraTtfLoad" => Some(Self::AuroraTtfLoad),
             "EncodingSingleCharToUtf8" => Some(Self::EncodingSingleCharToUtf8),
             "SdlGlGetProcAddress" => Some(Self::SdlGlGetProcAddress),
             "RiEnable" => Some(Self::RiEnable),
@@ -7507,6 +7514,31 @@ pub mod views {
         #[inline]
         pub unsafe fn set_res(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::DdsHelperRes)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CAuroraTTFTexture {
+        pub ptr: isize,
+    }
+    impl CAuroraTTFTexture {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn res(&self) -> CRes {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AuroraTtfRes)) as *const isize) };
+            CRes::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_res(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::AuroraTtfRes)) as *mut isize, val_ptr) };
+        }
+        #[inline]
+        pub unsafe fn aurora_ttf_load(&self, height: f32, codepoints: *mut i32, count: i32, contrast: f32, outline_bright: f32, outline_opacity: f32, out_data: isize) {
+            if let Some(f) = super::fns::aurora_ttf_load() { unsafe { f(self.ptr, height, codepoints, count, contrast, outline_bright, outline_opacity, out_data) } }
         }
     }
 
@@ -20608,6 +20640,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::StbttPackFontRanges);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StbttPackFontRangesFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type AuroraTtfLoadFn = unsafe extern "C" fn(isize, f32, *mut i32, i32, f32, f32, f32, isize) -> ();
+    #[inline]
+    pub fn aurora_ttf_load() -> Option<AuroraTtfLoadFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::AuroraTtfLoad);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), AuroraTtfLoadFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type EncodingSingleCharToUtf8Fn = unsafe extern "C" fn(u8, i32) -> i32;
     #[inline]
     pub fn encoding_single_char_to_utf8() -> Option<EncodingSingleCharToUtf8Fn> {
@@ -23992,6 +24030,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_stbtt_pack_font_ranges(&mut self, handler: fns::StbttPackFontRangesFn, priority: i32) -> *mut fns::StbttPackFontRangesFn {
         self.chain_sym(SymId::StbttPackFontRanges, handler as *const () as usize as isize, priority) as *mut fns::StbttPackFontRangesFn
+    }
+    pub unsafe fn install_aurora_ttf_load(&mut self, handler: fns::AuroraTtfLoadFn) -> Option<fns::AuroraTtfLoadFn> {
+        let t = self.install_sym(SymId::AuroraTtfLoad, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AuroraTtfLoadFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_aurora_ttf_load(&mut self, handler: fns::AuroraTtfLoadFn, priority: i32) -> *mut fns::AuroraTtfLoadFn {
+        self.chain_sym(SymId::AuroraTtfLoad, handler as *const () as usize as isize, priority) as *mut fns::AuroraTtfLoadFn
     }
     pub unsafe fn install_encoding_single_char_to_utf8(&mut self, handler: fns::EncodingSingleCharToUtf8Fn) -> Option<fns::EncodingSingleCharToUtf8Fn> {
         let t = self.install_sym(SymId::EncodingSingleCharToUtf8, handler as *const () as usize as isize);

@@ -31,6 +31,7 @@
 # run a conversation, pick a fight and cross two area transitions on a timer, and each rung writes a
 # CXLADDER marker the run grades. The module is derived from the installed stock content at run time.
 set -uo pipefail
+umask 077
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # shellcheck source=tools/live/isolate.sh
@@ -167,6 +168,7 @@ fi
 
 [ -n "$OUT" ] || OUT="$ROOT/.scratch/live/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$OUT" || exit 2
+chmod 700 "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 RUN_TAG="run-live:$$:$OUT"
 
@@ -410,6 +412,10 @@ cleanup() {
         kill -KILL "$pid" 2>/dev/null
     done
     live_sweep "$RUN_TAG"
+    # Never leave copied CD keys or player credentials in run directories, even with --keep.
+    if [ -n "${USER_DIR:-}" ]; then
+        rm -f "$USER_DIR/cdkey.ini" "$USER_DIR/nwnplayer.ini" 2>/dev/null
+    fi
 }
 trap cleanup EXIT INT TERM
 

@@ -147,6 +147,7 @@ global using unsafe StbttPackBeginFn = delegate* unmanaged<byte*, byte*, int, in
 global using unsafe StbttPackEndFn = delegate* unmanaged<byte*, void>;
 global using unsafe StbttPackSetOversamplingFn = delegate* unmanaged<byte*, int, int, void>;
 global using unsafe StbttPackFontRangesFn = delegate* unmanaged<byte*, byte*, int, byte*, int, int>;
+global using unsafe AuroraTtfLoadFn = delegate* unmanaged<nint, float, int*, int, float, float, float, nint, void>;
 global using unsafe EncodingSingleCharToUtf8Fn = delegate* unmanaged<byte, int, int>;
 global using unsafe RiEnableFn = delegate* unmanaged<int, void>;
 global using unsafe RiDisableFn = delegate* unmanaged<int, void>;
@@ -1013,6 +1014,19 @@ public readonly unsafe partial struct CAuroraCompressedTextureDDS(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.DdsHelperRes"/>
     public ref IntPtr Res => ref *(IntPtr*)(Ptr + EngineLayout.DdsHelperRes);
+}
+
+/// <summary>Typed view of an engine <c>CAuroraTTFTexture*</c>.</summary>
+public readonly unsafe partial struct CAuroraTTFTexture(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="SymbolMap.AuroraTtfLoad"/>
+    public void AuroraTtfLoad(float height, int* codepoints, int count, float contrast, float outlineBright, float outlineOpacity, IntPtr outData) => EngineFn.AuroraTtfLoad(Ptr, height, codepoints, count, contrast, outlineBright, outlineOpacity, outData);
+    /// <inheritdoc cref="EngineLayout.AuroraTtfRes"/>
+    public ref CRes Res => ref *(CRes*)(Ptr + EngineLayout.AuroraTtfRes);
 }
 
 /// <summary>Typed view of an engine <c>CCAppearanceInfo*</c>.</summary>
@@ -5271,6 +5285,10 @@ public static unsafe class EngineFn
     private static bool _StbttPackFontRangesDone;
     /// <inheritdoc cref="SymbolMap.StbttPackFontRanges"/>
     public static StbttPackFontRangesFn StbttPackFontRanges => (StbttPackFontRangesFn)(_StbttPackFontRangesDone ? _StbttPackFontRanges : Resolve(ref _StbttPackFontRanges, ref _StbttPackFontRangesDone, SymbolMap.StbttPackFontRanges));
+    private static IntPtr _AuroraTtfLoad;
+    private static bool _AuroraTtfLoadDone;
+    /// <inheritdoc cref="SymbolMap.AuroraTtfLoad"/>
+    public static AuroraTtfLoadFn AuroraTtfLoad => (AuroraTtfLoadFn)(_AuroraTtfLoadDone ? _AuroraTtfLoad : Resolve(ref _AuroraTtfLoad, ref _AuroraTtfLoadDone, SymbolMap.AuroraTtfLoad));
     private static IntPtr _EncodingSingleCharToUtf8;
     private static bool _EncodingSingleCharToUtf8Done;
     /// <inheritdoc cref="SymbolMap.EncodingSingleCharToUtf8"/>
@@ -7750,6 +7768,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.StbttPackFontRanges"/>; returns the slot holding the next layer, or null.</summary>
     public static StbttPackFontRangesFn* ChainStbttPackFontRanges(this HookService h, StbttPackFontRangesFn handler, int priority) =>
         (StbttPackFontRangesFn*)h.Chain(SymbolMap.StbttPackFontRanges, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AuroraTtfLoad"/>; returns the original, or null.</summary>
+    public static AuroraTtfLoadFn InstallAuroraTtfLoad(this HookService h, AuroraTtfLoadFn handler) =>
+        (AuroraTtfLoadFn)h.Install(SymbolMap.AuroraTtfLoad, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AuroraTtfLoad"/>; returns the slot holding the next layer, or null.</summary>
+    public static AuroraTtfLoadFn* ChainAuroraTtfLoad(this HookService h, AuroraTtfLoadFn handler, int priority) =>
+        (AuroraTtfLoadFn*)h.Chain(SymbolMap.AuroraTtfLoad, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.EncodingSingleCharToUtf8"/>; returns the original, or null.</summary>
     public static EncodingSingleCharToUtf8Fn InstallEncodingSingleCharToUtf8(this HookService h, EncodingSingleCharToUtf8Fn handler) =>
         (EncodingSingleCharToUtf8Fn)h.Install(SymbolMap.EncodingSingleCharToUtf8, (IntPtr)handler);

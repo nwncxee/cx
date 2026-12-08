@@ -70,6 +70,11 @@ internal static unsafe class NuiSkinFontLoad
             log?.Always($"NuiSkinFont: the skin's default font {resref} could not be read ({why}) -- the item menu keeps the UI font");
             return 0f;
         }
+        if (!Sfnt.ValidateForStb(ttf!, 0))
+        {
+            log?.Always($"NuiSkinFont: the skin's default font {resref} failed SFNT validation -- the item menu keeps the UI font");
+            return 0f;
+        }
         FontRegistry.Declare(FaceName, ttf!, $"{resref}.ttf, the NUI skin's default font");
         if (_s.Gen > 0) TextRig.Refont();
         _s.Px = px;

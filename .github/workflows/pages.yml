@@ -36,7 +36,7 @@ jobs:
           python-version: '3.12'
 
       - name: Install Zensical
-        run: python -m pip install --no-cache-dir zensical==0.1.5
+        run: python -m pip install --no-cache-dir --require-hashes -r wiki/requirements.txt
 
       - name: Build wiki
         working-directory: wiki

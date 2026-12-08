@@ -97,12 +97,16 @@ pub unsafe extern "C" fn cxrs_sshsig_parse(
             1
         }
         Err((err, diag_len)) => {
+            let safe_diag = match err {
+                SshSigErr::BadNamespace | SshSigErr::BadHash => diag_len.min(diag_buf.len()),
+                _ => 0,
+            };
             unsafe {
                 out.write(NativeSshSig {
                     pubkey: [0u8; 32],
                     sig: [0u8; 64],
                     reserved_len: 0,
-                    diag_len,
+                    diag_len: safe_diag,
                     err: err as u8,
                 });
             }

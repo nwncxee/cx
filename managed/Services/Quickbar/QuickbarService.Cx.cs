@@ -256,7 +256,8 @@ public sealed unsafe partial class QuickbarService
         // Every row first: a row's write re-parses all three from their knobs, so the later rows must already hold the edit.
         string[] rows = new string[QuickbarLayout.Sets];
         for (int set = 0; set < rows.Length; set++) rows[set] = _cx.Keys.Row(set);
-        for (int set = 0; set < rows.Length; set++) QuickbarKnobs.Keys[set].Set(rows[set]);
+        for (int set = 0; set < rows.Length; set++)
+            if (!QuickbarKnobs.Keys[set].Enforced) QuickbarKnobs.Keys[set].Set(rows[set]);
         return true;
     }
 

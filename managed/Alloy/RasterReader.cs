@@ -139,7 +139,12 @@ public sealed unsafe partial class RasterReader : IExtenderService
         if (fresh) tga.Owned = 1;
         if (t.Type == 9 || t.Rle) { tga.SrcSize = bytes.Length - t.Offset; tga.Compressed = 1; }
         if (t.Cmap != 0) tga.ColorMapped = 1;
-        DecodeTga(bytes, t, pixels[..t.Bytes]);
+        if (!DecodeTga(bytes, t, pixels[..t.Bytes]))
+        {
+            if (fresh) { NativeMemory.Clear(px, (nuint)t.Bytes); }
+            if (++_tgaEngine <= LogCap) _log?.Always($"RasterReader: TGA {Name(res)}: cxrs_tga_decode failed -- falling back to engine decode");
+            return _serviced(res);
+        }
         // GetTGAAttrib reads the depth off the header: the engine must see the RGB(A) this is, not the 8-bit indices.
         if (t.Cmap != 0) ((TgaHeader*)raw)->PixelBits = (byte)(t.Px * 8);
         tga.Header = (IntPtr)raw;
@@ -170,7 +175,12 @@ public sealed unsafe partial class RasterReader : IExtenderService
         if (t.Px != 1 && t.Px != 3 && t.Px != 4) { why = $"{t.Px} bytes/pixel"; return null; }
         r = new Raster(t.W, t.H, t.Px);
         byte* px = (byte*)NativeMemory.Alloc((nuint)(r.Bytes + TgaTagTail));
-        DecodeTga(raw, t, new Span<byte>(px, r.Bytes));
+        if (!DecodeTga(raw, t, new Span<byte>(px, r.Bytes)))
+        {
+            NativeMemory.Free(px);
+            why = "cxrs_tga_decode failed";
+            return null;
+        }
         return px;
     }
 

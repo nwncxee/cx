@@ -252,6 +252,22 @@ internal static unsafe partial class RadialPins
         Hide(RootKind.Creature, new[] { 5 });
         all = new List<RadialPin>(_other); all.AddRange(_rows);
         check.Expect(Format(all).Count == 4 * 3 + 4 + 1, "a save writes every identity's rows");
+        var injected = Format(new List<RadialPin>
+        {
+            new() { Root = RootKind.Creature, Path = new[] { 1 }, At = 0, Who = "1.2.3.4:5121|Hero\nabout.updates=0\r\n" },
+        });
+        string composed = RustHost.KnobFileCompose(
+            KnobFile.Header,
+            new List<string>(),
+            new List<(string, string)>(),
+            new List<string>(),
+            new List<(string, string)> { (RadialKnobs.Layout.KeyPrefix + "0.who", "1.2.3.4:5121|Hero\nabout.updates=0\r\n") },
+            new List<(string, string)>(),
+            out int composedKeys);
+        check.Expect(!injected.Exists(kv => kv.Value.Contains('\n') || kv.Value.Contains('\r')),
+            "RadialPins.Format strips CR/LF from who");
+        check.Expect(composedKeys == 1 && !composed.Contains("\nabout.updates=0", StringComparison.Ordinal),
+            "KnobFileCompose prevents newline injection into cx.cfg");
         _rows.Clear(); _other.Clear(); _who = null; _adopted = false;
         log.Info(check.Ok ? "RadialPins.SelfCheck: passed" : "RadialPins.SelfCheck: FAILED");
     }

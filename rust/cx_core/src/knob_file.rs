@@ -345,19 +345,61 @@ fn append_bytes(dst: &mut Vec<u8>, src: &[u8]) {
     }
 }
 
+#[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        (k@.len() <= usize::MAX / 4 && v@.len() <= usize::MAX / 4) ==>
-            (r@ =~= k@.push(b'=') + v@),
+        r == (b >= 0x20 && b != 0x7F && (!strip_eq || b != b'=')),
+))]
+fn is_safe_cfg_byte(b: u8, strip_eq: bool) -> bool {
+    b >= 0x20 && b != 0x7F && (!strip_eq || b != b'=')
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    requires
+        old(dst)@.len() + src@.len() <= usize::MAX,
+        forall|j: int| 0 <= j < old(dst)@.len() ==> (old(dst)@[j] >= 0x20 && old(dst)@[j] != 0x7F),
+    ensures
+        final(dst)@.len() <= old(dst)@.len() + src@.len(),
+        final(dst)@.len() >= old(dst)@.len(),
+        forall|j: int| 0 <= j < final(dst)@.len() ==> (final(dst)@[j] >= 0x20 && final(dst)@[j] != 0x7F),
+))]
+fn append_sanitized(dst: &mut Vec<u8>, src: &[u8], strip_eq: bool) {
+    let mut i: usize = 0;
+    while i < src.len() {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= src.len(),
+                dst@.len() >= old(dst)@.len(),
+                dst@.len() <= old(dst)@.len() + i,
+                old(dst)@.len() + src@.len() <= usize::MAX,
+                forall|j: int| 0 <= j < dst@.len() ==> (dst@[j] >= 0x20 && dst@[j] != 0x7F),
+            ]);
+            verus_builtin::decreases(src.len() - i);
+        });
+        let b = src[i];
+        if is_safe_cfg_byte(b, strip_eq) {
+            dst.push(b);
+        }
+        i += 1;
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        forall|j: int| 0 <= j < r@.len() ==> (r@[j] >= 0x20 && r@[j] != 0x7F),
 ))]
 fn build_kv_line(k: &[u8], v: &[u8]) -> Vec<u8> {
     if k.len() > usize::MAX / 4 || v.len() > usize::MAX / 4 {
         return Vec::new();
     }
     let mut line: Vec<u8> = Vec::with_capacity(k.len() + 1 + v.len());
-    append_bytes(&mut line, k);
+    append_sanitized(&mut line, k, true);
+    if line.is_empty() {
+        return Vec::new();
+    }
     line.push(b'=');
-    append_bytes(&mut line, v);
+    append_sanitized(&mut line, v, false);
     line
 }
 
@@ -382,11 +424,14 @@ pub fn compose(
         verus_builtin_macros::verus_proof_expr!({
             verus_builtin::invariant([
                 i <= off_default.len(),
-                lines.len() == i,
+                lines.len() <= i,
             ]);
             verus_builtin::decreases(off_default.len() - i);
         });
-        lines.push(build_kv_line(&off_default[i].0, &off_default[i].1));
+        let line = build_kv_line(&off_default[i].0, &off_default[i].1);
+        if !line.is_empty() {
+            lines.push(line);
+        }
         i += 1;
     }
 
@@ -400,7 +445,10 @@ pub fn compose(
             ]);
             verus_builtin::decreases(bag_pairs.len() - j);
         });
-        lines.push(build_kv_line(&bag_pairs[j].0, &bag_pairs[j].1));
+        let line = build_kv_line(&bag_pairs[j].0, &bag_pairs[j].1);
+        if !line.is_empty() {
+            lines.push(line);
+        }
         j += 1;
     }
 
@@ -415,7 +463,10 @@ pub fn compose(
             verus_builtin::decreases(settings.len() - s_idx);
         });
         if should_preserve_setting(&settings[s_idx].0, declared, bag_prefixes) {
-            lines.push(build_kv_line(&settings[s_idx].0, &settings[s_idx].1));
+            let line = build_kv_line(&settings[s_idx].0, &settings[s_idx].1);
+            if !line.is_empty() {
+                lines.push(line);
+            }
         }
         s_idx += 1;
     }
@@ -504,6 +555,30 @@ mod tests {
                 b"a=2".to_vec(),
                 b"ab=1".to_vec(),
             ]
+        );
+    }
+
+    #[test]
+    fn compose_strips_newlines_and_control_bytes_from_keys_and_values() {
+        let header = b"# cx.cfg";
+        let bag_pairs = alloc::vec![
+            (
+                b"radial.p0.who".to_vec(),
+                b"1.2.3.4:5121|Hero\nabout.updates=0\r\nnui.cardfile=/etc/passwd\x00\x1b[31m".to_vec(),
+            ),
+            (b"bad\nkey=x".to_vec(), b"val".to_vec()),
+            (b"\r\n=".to_vec(), b"dropped".to_vec()),
+        ];
+        let (bytes, count) = compose(header, &[], &[], &[], &bag_pairs, &[]);
+        assert_eq!(count, 2);
+        let text = core::str::from_utf8(&bytes).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[0], "# cx.cfg");
+        assert_eq!(lines[1], "badkeyx=val");
+        assert_eq!(
+            lines[2],
+            "radial.p0.who=1.2.3.4:5121|Heroabout.updates=0nui.cardfile=/etc/passwd[31m"
         );
     }
 }

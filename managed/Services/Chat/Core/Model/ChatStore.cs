@@ -16,6 +16,8 @@ public sealed class ChatStore
 
     /// <summary>Room for tells before the list first doubles.</summary>
     private const int FirstTellRoom = 64;
+    /// <summary>Session cap on retained tells so a tell flood cannot exhaust memory.</summary>
+    public const int MaxTells = 4096;
 
     /// <summary>A kept tell, and how many lines the ring had taken when it arrived, which orders it among them.</summary>
     private readonly record struct Kept(ChatLine Line, long Mark);
@@ -48,13 +50,23 @@ public sealed class ChatStore
         for (int i = 0; i < _observers.Count; i++) _observers[i](line);
     }
 
-    /// <summary>Append a tell to the session's list, growing it by doubling; the count is published last, so a
-    /// concurrent <see cref="View(uint,uint?,ChatLine[],int,string?)"/> never reads a slot not yet written.</summary>
+    /// <summary>Append a tell to the session's list, growing up to <see cref="MaxTells"/> and dropping the oldest
+    /// once full; the array reference is published after writing so concurrent <see cref="View(uint,uint?,ChatLine[],int,string?)"/>
+    /// never reads an uninitialized slot.</summary>
     private void KeepTell(ChatLine line)
     {
         int slot = (int)_state.TellCount;
         Kept[] tells = _tells;
-        if (slot == tells.Length) Array.Resize(ref tells, tells.Length * 2);
+        if (slot >= MaxTells)
+        {
+            var shifted = new Kept[MaxTells];
+            Array.Copy(tells, 1, shifted, 0, MaxTells - 1);
+            shifted[MaxTells - 1] = new Kept(line, _state.Written);
+            _tells = shifted;
+            _state.Version++;
+            return;
+        }
+        if (slot == tells.Length) Array.Resize(ref tells, Math.Min(tells.Length * 2, MaxTells));
         tells[slot] = new Kept(line, _state.Written);
         _tells = tells;
         _ = RustHost.ChatStoreAddTell(ref _state);
@@ -183,6 +195,14 @@ public sealed class ChatStore
         // Bob's outbound echo doesn't leak into Alice's view.
         int nt3 = s3.View(0x002, 42u, buf, "Alice");
         ok &= nt3 == 2;  // still only 2 (from-alice + to-alice), not to-bob
+
+        // Tell backlog caps cleanly at MaxTells, retaining the newest tells.
+        var s4 = new ChatStore();
+        for (int k = 0; k < MaxTells + 10; k++)
+            s4.Append(Line(0x002, 7, "tell" + k));
+        var tbuf = new ChatLine[4];
+        int tn = s4.View(0x002, null, tbuf);
+        ok &= s4.Count == MaxTells && tn == 4 && tbuf[0].RawText == "tell" + (MaxTells + 9);
 
         log.Info(ok ? "ChatStore.SelfCheck: passed" : "ChatStore.SelfCheck: FAILED");
     }

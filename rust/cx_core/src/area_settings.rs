@@ -361,36 +361,20 @@ fn field_as_value(
     }
 }
 
-#[cfg_attr(verus_keep_ghost, verifier::external_body)]
-fn read_struct_fields(
-    raw: &[u8],
-    hdr: &crate::gff::GffHeader,
-    struct_idx: u32,
-) -> Result<Vec<(Vec<u8>, u32, u32)>, String> {
-    use alloc::format;
-    let st = gff_struct(raw, hdr, struct_idx);
-    if st.ok == 0 {
-        return Err(format!("struct {struct_idx} past {}", hdr.struct_count));
-    }
-    let mut fields = Vec::with_capacity((st.field_count as usize).min(4096));
-    for k in 0..st.field_count {
-        let fi = gff_struct_field(raw, hdr, st.data_or_offset, st.field_count, k);
-        if fi.ok == 0 {
-            return Err(match fi.err_code {
-                1 => format!("field {} past {}", fi.bad_index, hdr.field_count),
-                2 => format!("label {} past {}", fi.bad_index, hdr.label_count),
-                _ => String::from("field index past its block"),
-            });
-        }
-        fields.push((fixed_label(raw, fi.label_off).to_vec(), fi.field_type, fi.data_or_offset));
-    }
-    Ok(fields)
-}
+/// Hard caps on untrusted `.git` VarTable decoding so hostile/corrupt GFFs cannot stall the game thread.
+pub const MAX_GIT_BYTES: usize = 16 * 1024 * 1024;
+const MAX_TOP_FIELDS: u32 = 4096;
+const MAX_VARTABLE_ITEMS: u32 = 8192;
+const MAX_ITEM_FIELDS: u32 = 64;
+const MAX_OUTPUT_BYTES: usize = 512 * 1024;
 
 /// Extract every `cx.<knob>` variable pair in a GFF `.git`'s top-level `VarTable`, in file order.
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn read_git_vars(raw: &[u8]) -> Result<Vec<HoldPair>, String> {
     use alloc::format;
+    if raw.len() > MAX_GIT_BYTES {
+        return Err(format!("GFF size {} exceeds {} byte ceiling", raw.len(), MAX_GIT_BYTES));
+    }
     let hdr = parse_gff_header(raw);
     if hdr.err != ERR_OK {
         return Err(match hdr.err {
@@ -399,8 +383,27 @@ pub fn read_git_vars(raw: &[u8]) -> Result<Vec<HoldPair>, String> {
             _ => format!("block {}+{} past the file", hdr.err_val, hdr.err_len),
         });
     }
-    let top_fields = read_struct_fields(raw, &hdr, 0)?;
-    let Some((_, vt_type, vt_data)) = top_fields.into_iter().find(|(lbl, _, _)| lbl.as_slice() == b"VarTable") else {
+    let top_st = gff_struct(raw, &hdr, 0);
+    if top_st.ok == 0 {
+        return Err(format!("struct 0 past {}", hdr.struct_count));
+    }
+    let top_limit = top_st.field_count.min(MAX_TOP_FIELDS);
+    let mut vt_loc: Option<(u32, u32)> = None;
+    for k in 0..top_limit {
+        let fi = gff_struct_field(raw, &hdr, top_st.data_or_offset, top_st.field_count, k);
+        if fi.ok == 0 {
+            return Err(match fi.err_code {
+                1 => format!("field {} past {}", fi.bad_index, hdr.field_count),
+                2 => format!("label {} past {}", fi.bad_index, hdr.label_count),
+                _ => String::from("field index past its block"),
+            });
+        }
+        if fixed_label(raw, fi.label_off) == b"VarTable" {
+            vt_loc = Some((fi.field_type, fi.data_or_offset));
+            break;
+        }
+    }
+    let Some((vt_type, vt_data)) = vt_loc else {
         return Ok(Vec::new());
     };
     if vt_type != FIELD_TYPE_LIST {
@@ -410,7 +413,11 @@ pub fn read_git_vars(raw: &[u8]) -> Result<Vec<HoldPair>, String> {
     if li.ok == 0 {
         return Err(String::from("list index past its block"));
     }
+    if li.count > MAX_VARTABLE_ITEMS {
+        return Err(format!("VarTable has {} items (ceiling {MAX_VARTABLE_ITEMS})", li.count));
+    }
     let mut out = Vec::new();
+    let mut total_bytes: usize = 0;
     for k in 0..li.count {
         let item = gff_list_item(raw, &hdr, vt_data, k);
         if item.ok == 0 {
@@ -420,22 +427,47 @@ pub fn read_git_vars(raw: &[u8]) -> Result<Vec<HoldPair>, String> {
                 String::from("list index past its block")
             });
         }
-        let item_fields = read_struct_fields(raw, &hdr, item.struct_index)?;
+        let st = gff_struct(raw, &hdr, item.struct_index);
+        if st.ok == 0 {
+            return Err(format!("struct {} past {}", item.struct_index, hdr.struct_count));
+        }
+        if st.field_count > MAX_ITEM_FIELDS {
+            return Err(format!(
+                "VarTable entry struct {} has {} fields (ceiling {MAX_ITEM_FIELDS})",
+                item.struct_index, st.field_count
+            ));
+        }
         let mut var_name: Option<Vec<u8>> = None;
         let mut val_field: Option<(u32, u32)> = None;
-        for (lbl, ft, doff) in item_fields {
-            if lbl.as_slice() == b"Name" && var_name.is_none() {
-                if ft == FIELD_TYPE_EXO_STRING || ft == FIELD_TYPE_RESREF {
-                    var_name = field_as_value(raw, &hdr, ft, doff)?;
+        for f_idx in 0..st.field_count {
+            let fi = gff_struct_field(raw, &hdr, st.data_or_offset, st.field_count, f_idx);
+            if fi.ok == 0 {
+                return Err(match fi.err_code {
+                    1 => format!("field {} past {}", fi.bad_index, hdr.field_count),
+                    2 => format!("label {} past {}", fi.bad_index, hdr.label_count),
+                    _ => String::from("field index past its block"),
+                });
+            }
+            let lbl = fixed_label(raw, fi.label_off);
+            if lbl == b"Name" && var_name.is_none() {
+                if fi.field_type == FIELD_TYPE_EXO_STRING || fi.field_type == FIELD_TYPE_RESREF {
+                    var_name = field_as_value(raw, &hdr, fi.field_type, fi.data_or_offset)?;
                 }
-            } else if lbl.as_slice() == b"Value" && val_field.is_none() {
-                val_field = Some((ft, doff));
+            } else if lbl == b"Value" && val_field.is_none() {
+                val_field = Some((fi.field_type, fi.data_or_offset));
+            }
+            if var_name.is_some() && val_field.is_some() {
+                break;
             }
         }
         let Some(raw_name) = var_name else { continue };
         let Some(key) = strip_cx_prefix(&raw_name) else { continue };
         let Some((ft, doff)) = val_field else { continue };
         if let Some(val) = field_as_value(raw, &hdr, ft, doff)? {
+            total_bytes = total_bytes.saturating_add(key.len()).saturating_add(val.len());
+            if total_bytes > MAX_OUTPUT_BYTES {
+                return Err(format!("VarTable output exceeds {MAX_OUTPUT_BYTES} byte ceiling"));
+            }
             out.push(HoldPair { key, value: val });
         }
     }
@@ -515,5 +547,11 @@ mod tests {
         );
         let rel = diff_area_holds(&[b"a".to_vec(), b"b".to_vec()], &[b"b".to_vec(), b"c".to_vec()]);
         assert_eq!(rel, alloc::vec![b"a".to_vec()]);
+    }
+
+    #[test]
+    fn read_git_vars_rejects_oversized_input() {
+        let huge = alloc::vec![0u8; MAX_GIT_BYTES + 1];
+        assert!(read_git_vars(&huge).is_err());
     }
 }

@@ -89,7 +89,12 @@ internal static unsafe class SshSig
                                    rp, (nuint)reserved.Length, dp, (nuint)diag.Length, &parsed);
         if (ok == 0)
         {
-            string bad = Encoding.UTF8.GetString(diag[..(int)parsed.DiagLen]);
+            string bad = "";
+            if (parsed.Err is 4 or 5)
+            {
+                int diagLen = (int)Math.Min(parsed.DiagLen, (nuint)diag.Length);
+                bad = PlayerIdentity.SanitizePart(Encoding.UTF8.GetString(diag[..diagLen]));
+            }
             why = parsed.Err switch
             {
                 1 => "not an SSH signature",

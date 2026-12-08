@@ -789,15 +789,20 @@ impl HotkeySessionStore {
 }
 
 /// Parse delimiter-separated ASCII keycode integers (excludes delimiter `, ; SP CR LF TAB`).
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r => ensures true))]
+/// Stops once more than `MAX_ARMED` distinct keys are parsed so hostile payloads cannot trigger
+/// quadratic deduplication while still allowing callers to detect an oversized arm set.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r.len() <= MAX_ARMED + 1,
+))]
 pub fn parse_arm_set_payload(payload: &[u8]) -> Vec<i32> {
     let mut out: Vec<i32> = Vec::new();
     let n = payload.len();
     let mut i: usize = 0;
-    while i < n {
+    while i < n && out.len() <= MAX_ARMED {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([i <= n, n == payload.len()]);
+            verus_builtin::invariant([i <= n, n == payload.len(), out.len() <= MAX_ARMED + 1]);
             verus_builtin::decreases(n - i);
         });
         let _iter_start = i;
@@ -940,5 +945,13 @@ mod tests {
         assert!(!p1.rejected && p1.capture == alloc::vec![1, 2, 3] && p1.additions == alloc::vec![4]);
         let p_over = plan_arm_set(&[1, 2, 3], &[1, 2, 3, 4, 5], 4);
         assert!(p_over.rejected && p_over.capture.is_empty() && p_over.additions.is_empty());
+
+        let mut big = Vec::new();
+        for k in 0..1000 {
+            if k > 0 { big.push(b','); }
+            big.extend_from_slice(alloc::format!("{k}").as_bytes());
+        }
+        let parsed_big = parse_arm_set_payload(&big);
+        assert_eq!(parsed_big.len(), MAX_ARMED + 1);
     }
 }

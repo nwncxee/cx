@@ -220,6 +220,40 @@ unsafe extern "C" fn on_nk_load_img(ret: isize, resref: *mut u8, res_type: u16) 
     result
 }
 
+const RES_TYPE_TTF: u16 = 2074;
+
+/// If `CExoResMan::Get` returned a `shared_ptr<DataBlock>` for a `.ttf` resource whose bytes fail
+/// SFNT structural validation, clear the returned `DataBlock*` slot (leaving the `shared_ptr` control
+/// block intact so the caller's destructor frees it cleanly) before `stb_truetype` can touch it.
+unsafe fn guard_ttf_datablock(ret: isize, res_type: u16) {
+    if res_type != RES_TYPE_TTF || ret == 0 {
+        return;
+    }
+    let db_slot = ret as *mut *const *const usize;
+    let db = unsafe { *db_slot };
+    if db.is_null() {
+        return;
+    }
+    let impl_ptr = unsafe { *db };
+    if impl_ptr.is_null() {
+        return;
+    }
+    let data_ptr = unsafe { *impl_ptr } as *const u8;
+    let used = unsafe { *impl_ptr.add(1) };
+    let alloc = unsafe { *impl_ptr.add(2) };
+    let valid = !data_ptr.is_null()
+        && used >= 12
+        && used <= alloc
+        && used <= cx_core::var_font::MAX_FONT_BYTES
+        && cx_core::var_font::sfnt_validate_for_stb(
+            unsafe { core::slice::from_raw_parts(data_ptr, used) },
+            0,
+        );
+    if !valid {
+        unsafe { *db_slot = core::ptr::null(); }
+    }
+}
+
 #[cfg(not(target_os = "windows"))]
 unsafe extern "C" fn on_exo_resman_get_itanium(
     ret: isize,
@@ -230,11 +264,13 @@ unsafe extern "C" fn on_exo_resman_get_itanium(
     if let Some(b64) = take_matching_b64(resref, res_type) {
         return unsafe { answer_from_base64(ret, &b64) };
     }
-    if let Some(orig) = unsafe { read_trampoline::<ExoResManGetFn>(&EXO_RESMAN_GET_ORIG) } {
+    let out = if let Some(orig) = unsafe { read_trampoline::<ExoResManGetFn>(&EXO_RESMAN_GET_ORIG) } {
         unsafe { orig(ret, self_ptr, resref, res_type) }
     } else {
         ret
-    }
+    };
+    unsafe { guard_ttf_datablock(out, res_type) };
+    out
 }
 
 #[cfg(target_os = "windows")]
@@ -247,11 +283,13 @@ unsafe extern "C" fn on_exo_resman_get_win64(
     if let Some(b64) = take_matching_b64(resref, res_type) {
         return unsafe { answer_from_base64(ret, &b64) };
     }
-    if let Some(orig) = unsafe { read_trampoline::<ExoResManGetFn>(&EXO_RESMAN_GET_ORIG) } {
+    let out = if let Some(orig) = unsafe { read_trampoline::<ExoResManGetFn>(&EXO_RESMAN_GET_ORIG) } {
         unsafe { orig(self_ptr, ret, resref, res_type) }
     } else {
         ret
-    }
+    };
+    unsafe { guard_ttf_datablock(out, res_type) };
+    out
 }
 
 // ---------------------------------------------------------------------------

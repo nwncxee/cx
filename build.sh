@@ -181,7 +181,7 @@ CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 # stale staged .so, and run-demo.sh happily booted the old build.
 # No build server: VBCSCompiler outlives the compile and holds its memory while ILC runs.
 if ! dotnet publish managed/cx_managed.csproj -c Release -o build --disable-build-servers -p:UseSharedCompilation=false \
-     -p:InformationalVersion="$CX_VERSION" -p:IlcMaxParallelism="$IlcMaxParallelism" > build-managed.log 2>&1; then
+     -p:RestoreLockedMode=true -p:InformationalVersion="$CX_VERSION" -p:IlcMaxParallelism="$IlcMaxParallelism" > build-managed.log 2>&1; then
   echo ">> managed build FAILED:"; grep -E "error|rror" build-managed.log | head -20; exit 1
 fi
 bash tools/ssl-by-name.sh build/cx_managed.so || exit 1
@@ -205,6 +205,9 @@ cp build/openal/libopenal.so.1 build/deps/sa/libphonon.so "$OUT/"
 # stops copying one of them has to fail here rather than ship an install that is missing it.
 for lib in libshaderc_shared.so libvma.so; do
   [ -f "build/$lib" ] || { echo "!! build/$lib is missing -- the Vulkan toolchain packages did not restore" >&2; exit 1; }
+  want=$(awk -v f="$lib" '$2 == f { print $1; exit }' tools/nuget-native.sha256)
+  [ -n "$want" ] || { echo "!! tools/nuget-native.sha256 has no entry for $lib" >&2; exit 1; }
+  printf '%s  %s\n' "$want" "build/$lib" | sha256sum -c - >/dev/null || { echo "!! build/$lib SHA-256 mismatch against tools/nuget-native.sha256" >&2; exit 1; }
   cp "build/$lib" "$OUT/"
 done
 cp packaging/cx-launch "$OUT/cx-launch"

@@ -352,12 +352,8 @@ public sealed unsafe partial class ChatService
 
     private static void Copy()
     {
-        if (EngineFn.SdlSetClipboardText == null || !Edit.HasSelection) return;
-        byte[] u = Encoding.UTF8.GetBytes(Edit.SelectedText);
-        Span<byte> buf = stackalloc byte[u.Length + 1];
-        u.CopyTo(buf);
-        buf[u.Length] = 0;
-        fixed (byte* b = buf) EngineFn.SdlSetClipboardText(b);
+        if (!Edit.HasSelection) return;
+        SelectableText.Copy(Edit.SelectedText);
     }
 
     /// <summary>Ctrl+X: copy the selection to the clipboard, then delete it (Backspace removes a selection).</summary>

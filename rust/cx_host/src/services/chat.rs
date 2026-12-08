@@ -22,8 +22,8 @@ use crate::service::HostContext;
 use crate::services::{read_slot, read_trampoline, store_opt_fn, store_trampoline};
 use crate::sync::SpinMutex;
 
-/// Maximum bytes copied out of an engine `CExoString` (matches `Native.MaxExoLen` = 10 MiB).
-const MAX_EXO_LEN: usize = 10 * 1024 * 1024;
+/// Maximum bytes copied out of an engine chat `CExoString` (64 KiB; prevents multi-MiB chat line DoS).
+const MAX_EXO_LEN: usize = 64 * 1024;
 
 /// Chain priority for `HandleServerToPlayerChat` (below nameplate latch; read-only).
 pub const SERVER_CHAT_PRIORITY: i32 = 10;

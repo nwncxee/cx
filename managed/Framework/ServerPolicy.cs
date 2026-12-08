@@ -28,6 +28,8 @@ public static class ServerPolicy
     public const int MaxLines = 512;
     /// <summary>Generous upper bound on one policy message's UTF-8 byte length (2 MiB).</summary>
     public const int MaxPayloadBytes = 2 * 1024 * 1024;
+    /// <summary>Maximum UTF-8 byte length for any single policy value (64 KiB), enforced before prefix dispatch.</summary>
+    public const int MaxValueBytes = 64 * 1024;
     /// <summary>The most component properties held at once; a new key past it is refused.</summary>
     public const int MaxProps = 4096;
 
@@ -109,8 +111,34 @@ public static class ServerPolicy
             reason = $"{k.Key} can only be held off by a server";
             return false;
         }
+        if (k.Kind == KnobKind.Key && value is { Length: > 0 } && IsReservedServerKey(value))
+        {
+            reason = $"{k.Key} cannot be bound to Escape or Mouse1-3 by a server";
+            return false;
+        }
         reason = "";
         return true;
+    }
+
+    /// <summary>True when <paramref name="spec"/> binds Escape or Mouse1-Mouse3 (LMB/MMB/RMB), which a server
+    /// must not hijack via a KeyBind policy hold.</summary>
+    internal static bool IsReservedServerKey(string spec)
+    {
+        string trimmed = spec.Trim();
+        if (trimmed.Length == 0) return false;
+        int plus = trimmed.LastIndexOf('+');
+        string tail = (plus >= 0 ? trimmed[(plus + 1)..] : trimmed).Trim();
+        if (tail.Equals("Escape", StringComparison.OrdinalIgnoreCase)
+            || tail.Equals("Esc", StringComparison.OrdinalIgnoreCase)
+            || tail.Equals("Mouse1", StringComparison.OrdinalIgnoreCase)
+            || tail.Equals("Mouse2", StringComparison.OrdinalIgnoreCase)
+            || tail.Equals("Mouse3", StringComparison.OrdinalIgnoreCase)
+            || tail.Equals("LMB", StringComparison.OrdinalIgnoreCase)
+            || tail.Equals("MMB", StringComparison.OrdinalIgnoreCase)
+            || tail.Equals("RMB", StringComparison.OrdinalIgnoreCase))
+            return true;
+        KeyNames.ParseChord(trimmed, out int code, out _);
+        return code is 27 or -1 or -2 or -3;
     }
 
     /// <summary>Apply one policy message: lines of <c>key=value</c>. An empty value releases the key, <c>prefix.*=</c>
@@ -148,6 +176,8 @@ public static class ServerPolicy
     /// <summary>One key. False when a knob refused the value.</summary>
     public static bool Set(string key, string value)
     {
+        if (Encoding.UTF8.GetByteCount(value) > MaxValueBytes)
+            return Refuse(RefusalKind.Property, key, $"{value.Length} chars", $"value exceeds {MaxValueBytes} byte ceiling");
         if (key == "*" || key.EndsWith(".*", StringComparison.Ordinal))
         {
             ReleasePrefix(key == "*" ? "" : key[..^1]);
@@ -358,11 +388,20 @@ public static class ServerPolicy
         // Clear() releases held knobs, calls handler Release(""), and fires OnClear callbacks.
         string? releasedPrefix = null;
         int clearCalls = 0;
+        bool handlerSawOversized = false;
         Action onClearCb = () => clearCalls++;
-        Handle("cx-sc-h.", (_, _) => true, p => releasedPrefix = p, () => "");
+        Handle("cx-sc-h.", (_, v) => { if (v.Length > MaxValueBytes) handlerSawOversized = true; return true; }, p => releasedPrefix = p, () => "");
         OnClear(onClearCb);
         try
         {
+            check.Expect(!Set("cx-sc-h.big", new string('a', MaxValueBytes + 1)) && !handlerSawOversized,
+                "ServerPolicy.Set enforces 64 KiB value cap before prefix handler dispatch");
+            var bindKnob = ctrlG.KeyBind("actkey", "actkey", help: "x").AllowServer();
+            check.Expect(Holdable(bindKnob, "F", out _) && Holdable(bindKnob, "", out _)
+                && !Holdable(bindKnob, "Escape", out _) && !Holdable(bindKnob, "Ctrl+Escape", out _)
+                && !Holdable(bindKnob, "Mouse1", out _) && !Holdable(bindKnob, "Shift+Mouse2", out _)
+                && !Holdable(bindKnob, "Mouse3", out _) && !Holdable(bindKnob, "RMB", out _),
+                "KeyBind server holds refuse Escape and Mouse1-3 while allowing normal keys");
             Set("ui.look", "flat");
             check.Expect(KnobGroup.Find("ui.look")!.Enforced, "ui.look held before Clear");
             Clear();

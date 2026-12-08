@@ -501,7 +501,7 @@ internal static partial class ContentStage
     }
 
     private static readonly Regex MainFn = new(@"\bvoid\s+main\s*\(\s*(?:void)?\s*\)", RegexOptions.Compiled);
-    private static readonly Regex Include = new(@"^\s*#\s*include\s+""([^""]+)""", RegexOptions.Compiled);
+    private static readonly Regex Include = new(@"^\s*#\s*include\s*""([^""]+)""", RegexOptions.Compiled);
     /// <summary><c>#version</c> and <c>#extension</c> lines: the engine prepends its own version, and an extension
     /// directive is illegal past the first declaration, which is where the region sits.</summary>
     private static readonly Regex Directive = new(@"(?m)^[ \t]*#[ \t]*(?:version|extension)\b[^\n]*", RegexOptions.Compiled);

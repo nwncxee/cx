@@ -235,29 +235,7 @@ internal static class VkContentCompile
 
     /// <summary>Matches <see cref="VulkanToolchain.Compile"/> without invoking UI <c>CompileNotice</c> off the render thread.</summary>
     private static byte[]? CompileStageOffThread(string source, string name, ShaderKind kind, out string error)
-    {
-        ulong hash = MdlParser.ContentHash(MemoryMarshal.AsBytes(source.AsSpan())) ^ ((ulong)kind + 1) * 0x9E3779B97F4A7C15UL ^ 1UL;
-        string cached = Path.Combine(ShaderCache.Dir, $"vk-{hash:x16}.spv");
-        if (CacheFile.Read(cached) is { } hit) { error = ""; return hit; }
-
-        string ascii = System.Text.Ascii.IsValid(source) ? source
-            : string.Create(source.Length, source, static (d, src) => { for (int i = 0; i < d.Length; i++) d[i] = char.IsAscii(src[i]) ? src[i] : ' '; });
-        using var compiler = new Compiler();
-        var options = new CompilerOptions { ShaderStage = kind, TargetEnv = TargetEnvironmentVersion.Vulkan_1_3, AutoMapLocations = true };
-        options.Bindings.Add(new BindingBase(UniformKind.Buffer, VulkanToolchain.UniformBase));
-        options.Bindings.Add(new BindingBase(UniformKind.StorageBuffer, VulkanToolchain.StorageBase));
-        options.Bindings.Add(new BindingBase(UniformKind.Image, VulkanToolchain.ImageBase));
-        CompileResult result = compiler.Compile(ascii, name, options);
-        if (result.Status == CompilationStatus.Success)
-        {
-            error = "";
-            byte[] spirv = result.Bytecode;
-            CacheFile.Write(cached, spirv);
-            return spirv;
-        }
-        error = string.IsNullOrEmpty(result.ErrorMessage) ? result.Status.ToString() : result.ErrorMessage;
-        return null;
-    }
+        => VulkanToolchain.CompileOffThread(source, name, kind, out error);
 
     private static CompiledContent FinalizeCompiled(int feat, ContentVariant cv, int epoch, int na, int nb, string label,
                                                     VkProgramText t, byte[]? vs, byte[]? fs, string ve, string fe)

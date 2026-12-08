@@ -595,7 +595,7 @@ fn copy_diag_range(src: &[u8], start: usize, end: usize, dst: &mut [u8]) -> usiz
         blob_len <= blob.len(),
     ensures
         r.is_ok() ==> r.unwrap().reserved_len <= old(reserved_out).len(),
-        r.is_err() ==> (r.unwrap_err().0 != SshSigErr::BufferTooSmall ==> r.unwrap_err().1 <= old(diag_out).len()),
+        r.is_err() ==> r.unwrap_err().1 <= old(diag_out).len(),
 ))]
 fn parse_sshsig_blob_len(
     blob: &[u8],
@@ -686,7 +686,7 @@ fn parse_sshsig_blob_len(
     };
     let res_len = res_e - res_s;
     if res_len > reserved_out.len() {
-        return Err((SshSigErr::BufferTooSmall, res_len));
+        return Err((SshSigErr::BufferTooSmall, 0));
     }
     let mut k: usize = 0;
     while k < res_len {
@@ -750,6 +750,7 @@ fn parse_sshsig_blob_len(
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.is_ok() ==> r.unwrap().reserved_len <= old(reserved_out).len(),
+        r.is_err() ==> r.unwrap_err().1 <= old(diag_out).len(),
 ))]
 pub fn parse_sshsig_blob(
     blob: &[u8],
@@ -764,6 +765,7 @@ pub fn parse_sshsig_blob(
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.is_ok() ==> r.unwrap().reserved_len <= old(reserved_out).len(),
+        r.is_err() ==> r.unwrap_err().1 <= old(diag_out).len(),
 ))]
 pub fn parse_sshsig_armored(
     armored: &[u8],
@@ -980,6 +982,34 @@ mod tests {
         // "AAA=" is canonical (0x00, 0x00), "AAB=" has non-zero low 2 bits in 'B' (1).
         assert_eq!(decode_base64(b"AAA=", &mut out), Some(2));
         assert_eq!(decode_base64(b"AAB=", &mut out), None);
+    }
+
+    #[test]
+    fn oversized_reserved_returns_zero_diag_len() {
+        let mut blob = Vec::new();
+        let push_str = |dst: &mut Vec<u8>, s: &[u8]| {
+            dst.extend_from_slice(&(s.len() as u32).to_be_bytes());
+            dst.extend_from_slice(s);
+        };
+        let mut pk_blob = Vec::new();
+        push_str(&mut pk_blob, b"ssh-ed25519");
+        push_str(&mut pk_blob, &[0x11u8; 32]);
+        let mut sig_blob = Vec::new();
+        push_str(&mut sig_blob, b"ssh-ed25519");
+        push_str(&mut sig_blob, &[0x22u8; 64]);
+
+        blob.extend_from_slice(b"SSHSIG");
+        blob.extend_from_slice(&1u32.to_be_bytes());
+        push_str(&mut blob, &pk_blob);
+        push_str(&mut blob, b"cx-update");
+        push_str(&mut blob, &[0x41u8; 300]); // 300-byte reserved > 256-byte buffer
+        push_str(&mut blob, b"sha512");
+        push_str(&mut blob, &sig_blob);
+
+        let mut res = [0u8; 256];
+        let mut diag = [0u8; 128];
+        let err = parse_sshsig_blob(&blob, b"cx-update", &mut res, &mut diag).unwrap_err();
+        assert_eq!(err, (SshSigErr::BufferTooSmall, 0));
     }
 }
 

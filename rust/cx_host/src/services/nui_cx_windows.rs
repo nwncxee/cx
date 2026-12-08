@@ -197,6 +197,8 @@ fn record_refusals(refused: &[CxRefusal], outbox: &mut Vec<CxRefusal>) {
     }
 }
 
+const MAX_OWNER_KEYS: usize = 8192;
+
 fn register_owner_keys(
     owner: &mut BTreeMap<String, isize>,
     sets: &[cx_core::nui_cx::CxSet],
@@ -204,7 +206,10 @@ fn register_owner_keys(
 ) {
     for s in sets {
         if !is_wildcard_key(&s.key) {
-            owner.insert(ascii_lower(&s.key), self_ptr);
+            let low = ascii_lower(&s.key);
+            if owner.contains_key(&low) || owner.len() < MAX_OWNER_KEYS {
+                owner.insert(low, self_ptr);
+            }
         }
     }
 }
@@ -959,7 +964,12 @@ impl CxEventArena {
     }
 
     pub fn new_string(&mut self, text: &[u8], abi: StdAbiLayout) -> isize {
-        let n = text.len().min(CX_EVENT_MAX_TEXT);
+        let mut n = text.len().min(CX_EVENT_MAX_TEXT);
+        if n < text.len() {
+            while n > 0 && (text[n] & 0xC0) == 0x80 {
+                n -= 1;
+            }
+        }
         let s = self.alloc_zeroed(STD_STRING_BYTES);
         let chars = if n <= STD_STRING_INLINE_MAX {
             s + abi.str_inline_at as isize

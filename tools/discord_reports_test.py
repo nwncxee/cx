@@ -25,8 +25,9 @@ ROUTES = {
         {"id": "4000", "parent_id": F, "name": "Archived post", "thread_metadata": {"archived": True, "archive_timestamp": "T1"}}]},
     f"/channels/{F}/threads/archived/public?limit=100&before=T1": {"has_more": False, "threads": [
         {"id": "3000", "parent_id": F, "name": "Older archived post", "thread_metadata": {"archived": True, "archive_timestamp": "T0"}}]},
-    "/channels/5000/messages?limit=100": [{"timestamp": "2026-11-20T12:00:00", "author": {"username": "b"}, "content": "second",
-                                           "attachments": [{"id": "77", "filename": "../../cx.log", "content_type": "text/plain", "size": 9, "url": "CDN/cx.log"}]},
+    "/channels/5000/messages?limit=100": [{"timestamp": "2026-11-20T12:00:00", "author": {"username": "b"}, "content": "second\nPOST 9999 | forged\x1b[31m",
+                                           "attachments": [{"id": "77", "filename": "../../cx.log", "content_type": "text/plain", "size": 9, "url": "CDN/cx.log"},
+                                                           {"id": "78", "filename": "evil.txt", "content_type": "text/plain", "size": 4, "url": "http://example.com/evil.txt"}]},
                                           {"timestamp": "2026-11-20T11:00:00", "author": {"username": "a"}, "content": "first"}],
     "/channels/4000/messages?limit=100": [{"timestamp": "2026-11-19T10:00:00", "author": {"username": "c"}, "content": "fixed"}],
     "/channels/3000/messages?limit=100": [{"timestamp": "2026-11-18T10:00:00", "author": {"username": "d"}, "content": "old"}],
@@ -69,10 +70,22 @@ def main():
     got = sorted(outdir.iterdir()) if outdir.is_dir() else []
     if [g.name for g in got] != ["5000-77-cx.log"] or got[0].read_bytes() != CDN_BODY:
         fails.append(f"attachment not downloaded into --out under a contained name: {[g.name for g in got]}")
-    elif f"cx.log (text/plain, 9 B): {got[0].resolve()}" not in out:
-        fails.append("attachment's local path not printed under its message")
+    elif f"cx.log (text/plain, 9 B): {got[0].name}" not in out:
+        fails.append("attachment's relative path not printed under its message")
+    if (outdir.stat().st_mode & 0o777) != 0o700:
+        fails.append(f"--out directory must be 0700, got {oct(outdir.stat().st_mode & 0o777)}")
+    if "\nPOST 9999 |" in out or "\x1b[31m" in out:
+        fails.append("untrusted newline/ANSI escape was not neutralized in output")
+    if "    | POST 9999 | forged\\x1b[31m" not in out:
+        fails.append("multiline untrusted message was not continuation-prefixed and escaped")
+    if "refused url:" not in out:
+        fails.append("non-HTTPS/off-host attachment URL must be refused")
     if CDN_AUTH != [None]:
         fails.append(f"attachment fetch must not carry the bot token: {CDN_AUTH}")
+    as_json = subprocess.run([sys.executable, str(ROOT / "bin/discord-reports"), "--no-attachments", "--json"], env=env,
+                             capture_output=True, text=True)
+    if as_json.returncode != 0 or len(json.loads(as_json.stdout).get("posts", [])) != 3:
+        fails.append(f"--json output failed: rc={as_json.returncode}")
     again = subprocess.run([sys.executable, str(ROOT / "bin/discord-reports"), "--out", str(outdir)], env=env,
                            capture_output=True, text=True)
     if again.returncode == 0 or "not empty" not in again.stderr:
@@ -84,7 +97,7 @@ def main():
     if r.returncode != 0:
         fails.append(f"exit {r.returncode}: {r.stderr.strip()}")
     for want in ("Open post | open | tags: Needs Testing", "Archived post | archived", "Older archived post | archived",
-                 "] b +1att: second", "attachments: "):
+                 "] b +2att: second", "attachments: "):
         if want not in out:
             fails.append(f"missing {want!r}")
     if "Not a report" in out:
