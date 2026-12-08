@@ -30,7 +30,9 @@ internal static unsafe partial class GrassField
     {
         public uint Scene;
         public int TilesHigh = -1;
+        public int PartsHigh = -1;
         public readonly Dictionary<string, int> TexMat = new(StringComparer.OrdinalIgnoreCase);
+        public readonly HashSet<(int X, int Y)> BorderAabbCells = new();
     }
 
     private static readonly BorderGrassState _bg = new();
@@ -39,8 +41,13 @@ internal static unsafe partial class GrassField
     {
         _bg.Scene = 0;
         _bg.TilesHigh = -1;
+        _bg.PartsHigh = -1;
         _bg.TexMat.Clear();
+        _bg.BorderAabbCells.Clear();
     }
+
+    private static bool IsBlackVoid(int p)
+        => SceneDb.PartMtl[p].Diffuse == Vector3.Zero && SceneDb.PartMtl[p].Ambient == Vector3.Zero;
 
     /// <summary>True when object <paramref name="o"/> already carries at least one live <see cref="PartKind.Aabb"/>
     /// walkmesh part, so its grass comes from the walkmesh and visual meshes should not double-bake it.</summary>
@@ -57,10 +64,12 @@ internal static unsafe partial class GrassField
     private static bool BorderMeshEligible(int p, int o, DbId scene, MeshDef? m)
     {
         if (SceneDb.PartKindOf[p] != PartKind.Mesh || SceneDb.PartMerged[p]) return false;
-        if (!SceneDb.PartMtl[p].Render || SceneDb.PartMtl[p].Beaming || SceneDb.PartMtl[p].TileFade != 0) return false;
+        if (!SceneDb.PartMtl[p].Render || SceneDb.PartMtl[p].Beaming || SceneDb.PartMtl[p].TileFade != 0 || IsBlackVoid(p)) return false;
         if (!SceneDb.ObjVisible[o] || SceneDb.ObjScene[o].Value != scene.Value) return false;
         if ((SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Border)) != (ObjFlag.Tile | ObjFlag.Border)) return false;
         if (m == null || m.Positions.Length == 0 || (m.Faces.Length == 0 && m.Indices.Length < 3)) return false;
+        string tex0 = m.Textures.Length > 0 ? m.Textures[0] : "";
+        if (string.IsNullOrEmpty(tex0) || tex0.Equals("null", StringComparison.OrdinalIgnoreCase)) return false;
         return !BorderObjHasAabb(o);
     }
 
@@ -72,19 +81,29 @@ internal static unsafe partial class GrassField
         return false;
     }
 
+    private static readonly Func<int, bool> LiveMatInUse = MaterialInUse;
+
     /// <summary>Lazily learn which tile diffuse textures lie on grass walkmesh faces across this area's playable
-    /// tiles. Cold: runs at most once per area (or if new tiles spawn).</summary>
+    /// tiles. Cold: runs at most once per area (or if new tiles/parts spawn).</summary>
     private static void EnsureBorderTexMap(DbId scene)
     {
         int tilesHigh = SceneDb.Tiles.High;
-        if (_bg.Scene == scene.Value && _bg.TilesHigh == tilesHigh) return;
+        int partHigh = SceneDb.Parts.High;
+        if (_bg.Scene == scene.Value && _bg.TilesHigh == tilesHigh && _bg.PartsHigh == partHigh) return;
         _bg.Scene = scene.Value;
         _bg.TilesHigh = tilesHigh;
+        _bg.PartsHigh = partHigh;
         _bg.TexMat.Clear();
+        _bg.BorderAabbCells.Clear();
         if (scene.IsNull || !AnyGrassMaterialInUse()) return;
+        BuildBorderTexMap(scene, LiveMatInUse);
+    }
 
-        var aabbByCell = new Dictionary<(int X, int Y), List<GrassAabbTri>>();
+    private static void BuildBorderTexMap(DbId scene, Func<int, bool> matInUse)
+    {
+        int tilesHigh = SceneDb.Tiles.High;
         int partHigh = SceneDb.Parts.High;
+        var aabbByCell = new Dictionary<(int X, int Y), List<GrassAabbTri>>();
         for (int p = 1; p < partHigh; p++)
         {
             if (!SceneDb.Parts.LiveAt(p) || !SceneDb.PartEnabled[p] || SceneDb.PartKindOf[p] != PartKind.Aabb) continue;
@@ -92,16 +111,22 @@ internal static unsafe partial class GrassField
             if (!SceneDb.Objects.Valid(obj)) continue;
             int o = obj.Index;
             if (SceneDb.ObjScene[o].Value != scene.Value || (SceneDb.ObjFlags[o] & (ObjFlag.Tile | ObjFlag.Static)) == 0) continue;
-            if ((SceneDb.ObjFlags[o] & ObjFlag.Border) != 0) continue;
             MeshDef? m = SceneDb.PartMeshDef[p];
             if (m == null || m.Faces.Length == 0 || m.Positions.Length == 0) continue;
             Matrix4x4 world = SceneDb.PartWorld[p];
-            TileBuild.Cell(world.Translation, out int gx, out int gy);
+            TileBuild.Cell(SceneDb.ObjPos[o], out int gx, out int gy);
+            bool isBorder = (SceneDb.ObjFlags[o] & ObjFlag.Border) != 0
+                || (TileBuild.At(scene, gx, gy) is int bt && bt >= 0 && SceneDb.TileIsBorder[bt]);
+            if (isBorder)
+            {
+                _bg.BorderAabbCells.Add((gx, gy));
+                continue;
+            }
             List<GrassAabbTri>? list = null;
             for (int f = 0; f < m.Faces.Length; f++)
             {
                 ref FaceDef fd = ref m.Faces[f];
-                if (!MaterialInUse(fd.Surface)) continue;
+                if (!matInUse(fd.Surface)) continue;
                 if ((uint)fd.V0 >= (uint)m.Positions.Length || (uint)fd.V1 >= (uint)m.Positions.Length
                     || (uint)fd.V2 >= (uint)m.Positions.Length) continue;
                 list ??= GetOrAdd(aabbByCell, (gx, gy));
@@ -119,7 +144,9 @@ internal static unsafe partial class GrassField
         for (int t = 1; t < tilesHigh; t++)
         {
             if (!SceneDb.Tiles.LiveAt(t) || SceneDb.TileScene[t].Value != scene.Value || SceneDb.TileIsBorder[t]) continue;
-            if (!aabbByCell.TryGetValue((SceneDb.TileGridX[t], SceneDb.TileGridY[t]), out List<GrassAabbTri>? tris)) continue;
+            // Walk every playable tile (even those with no grass AABB) so totalArea reflects the texture's full
+            // playable footprint and does not inflate grass share for mostly non-grass surfaces.
+            aabbByCell.TryGetValue((SceneDb.TileGridX[t], SceneDb.TileGridY[t]), out List<GrassAabbTri>? tris);
             DbId obj = SceneDb.TileObj[t];
             if (!SceneDb.Objects.Valid(obj)) continue;
             int o = obj.Index;
@@ -127,7 +154,7 @@ internal static unsafe partial class GrassField
             for (int p = first; p < first + count; p++)
             {
                 if (!SceneDb.Parts.LiveAt(p) || SceneDb.PartKindOf[p] != PartKind.Mesh || SceneDb.PartMerged[p]) continue;
-                if (!SceneDb.PartMtl[p].Render || SceneDb.PartMtl[p].Beaming) continue;
+                if (!SceneDb.PartMtl[p].Render || SceneDb.PartMtl[p].Beaming || IsBlackVoid(p)) continue;
                 MeshDef? m = SceneDb.PartMeshDef[p];
                 if (m == null || m.Positions.Length == 0) continue;
                 string tex0 = m.Textures.Length > 0 ? m.Textures[0] : "";
@@ -160,7 +187,7 @@ internal static unsafe partial class GrassField
         return list;
     }
 
-    private static void AccumulatePlayableMesh(MeshDef m, in Matrix4x4 world, string tex0, List<GrassAabbTri> aabbTris,
+    private static void AccumulatePlayableMesh(MeshDef m, in Matrix4x4 world, string tex0, List<GrassAabbTri>? aabbTris,
                                                Dictionary<string, float> totalArea, Dictionary<string, float> grassArea,
                                                Dictionary<(string Tex, int Mat), float> matVotes)
     {
@@ -168,7 +195,7 @@ internal static unsafe partial class GrassField
         bool useFaces = m.Faces.Length > 0;
         for (int f = 0; f < triCount; f++)
         {
-            if (!TryTri(m, useFaces, f, out int i0, out int i1, out int i2, out _)) continue;
+            if (!TryTri(m, useFaces, f, out int i0, out int i1, out int i2)) continue;
             Vector3 a = Vector3.Transform(m.Positions[i0], world);
             Vector3 b = Vector3.Transform(m.Positions[i1], world);
             Vector3 c = Vector3.Transform(m.Positions[i2], world);
@@ -177,6 +204,7 @@ internal static unsafe partial class GrassField
             if (len < 2e-4f || cr.Z / len < BorderUpNormalMin) continue;
             float area = len * 0.5f;
             totalArea[tex0] = totalArea.GetValueOrDefault(tex0) + area;
+            if (aabbTris == null) continue;
             Vector3 ctr = (a + b + c) * (1f / 3f);
             int hitMat = MatchGrassAabb(ctr, aabbTris);
             if (hitMat < 0) continue;
@@ -186,17 +214,17 @@ internal static unsafe partial class GrassField
         }
     }
 
-    private static bool TryTri(MeshDef m, bool useFaces, int index, out int i0, out int i1, out int i2, out int surface)
+    private static bool TryTri(MeshDef m, bool useFaces, int index, out int i0, out int i1, out int i2)
     {
         if (useFaces)
         {
             ref FaceDef fd = ref m.Faces[index];
-            i0 = fd.V0; i1 = fd.V1; i2 = fd.V2; surface = fd.Surface;
+            i0 = fd.V0; i1 = fd.V1; i2 = fd.V2;
         }
         else
         {
             int b = index * 3;
-            i0 = (int)m.Indices[b]; i1 = (int)m.Indices[b + 1]; i2 = (int)m.Indices[b + 2]; surface = -1;
+            i0 = (int)m.Indices[b]; i1 = (int)m.Indices[b + 1]; i2 = (int)m.Indices[b + 2];
         }
         return (uint)i0 < (uint)m.Positions.Length && (uint)i1 < (uint)m.Positions.Length && (uint)i2 < (uint)m.Positions.Length;
     }
@@ -236,11 +264,20 @@ internal static unsafe partial class GrassField
         return true;
     }
 
-    private static int TryTexGrassMat(string? tex0)
-        => !string.IsNullOrEmpty(tex0) && _bg.TexMat.TryGetValue(tex0, out int mat) && MaterialInUse(mat) ? mat : -1;
+    /// <summary>Return the learned grass material for border visual mesh <paramref name="m"/> on object
+    /// <paramref name="o"/>, or -1 when the cell already has a walkmesh or the texture is not a learned grass
+    /// surface. Visual trimesh <see cref="FaceDef.Surface"/> values are 3ds Max sub-material IDs (not
+    /// <c>surfacemat.2da</c> walkmesh IDs) and are ignored.</summary>
+    private static int BorderMeshGrassMat(int o, MeshDef m)
+    {
+        string? tex0 = m.Textures.Length > 0 ? m.Textures[0] : null;
+        if (string.IsNullOrEmpty(tex0) || !_bg.TexMat.TryGetValue(tex0, out int mat)) return -1;
+        TileBuild.Cell(SceneDb.ObjPos[o], out int gx, out int gy);
+        return _bg.BorderAabbCells.Contains((gx, gy)) ? -1 : mat;
+    }
 
-    /// <summary>Bake grass onto a border tile's rendered visual mesh using explicit face surface IDs or the grass
-    /// texture mapping learned from this area's playable tiles.</summary>
+    /// <summary>Bake grass onto a border tile's rendered visual mesh using only the grass texture mapping learned
+    /// from this area's playable walkmeshes.</summary>
     private static void BakeBorderMeshPart(int k, int part)
     {
         _dbFirst[k] = _patchCount; _dbCount[k] = 0;
@@ -248,66 +285,41 @@ internal static unsafe partial class GrassField
         if (m == null) return;
         DbId obj = SceneDb.PartObj[part];
         if (!SceneDb.Objects.Valid(obj)) return;
-        DbId scene = SceneDb.ObjScene[obj.Index];
+        int o = obj.Index;
+        DbId scene = SceneDb.ObjScene[o];
         EnsureBorderTexMap(scene);
 
-        int texMat = TryTexGrassMat(m.Textures.Length > 0 ? m.Textures[0] : null);
+        int mat = BorderMeshGrassMat(o, m);
+        if (mat < 0 || !MaterialInUse(mat)) return;
+
         bool useFaces = m.Faces.Length > 0;
         int triCount = useFaces ? m.Faces.Length : m.Indices.Length / 3;
-        if (triCount == 0 || (!useFaces && texMat < 0)) return;
-
-        int* mats = stackalloc int[MaxPartMats];
-        int matN = 0;
-        if (useFaces)
-        {
-            for (int f = 0; f < triCount; f++)
-            {
-                int s = m.Faces[f].Surface;
-                int mat = MaterialInUse(s) ? s : texMat;
-                if (mat < 0) continue;
-                int at = 0;
-                while (at < matN && mats[at] != mat) at++;
-                if (at == matN && matN < MaxPartMats) mats[matN++] = mat;
-            }
-        }
-        else if (texMat >= 0)
-        {
-            mats[matN++] = texMat;
-        }
-        if (matN == 0) return;
+        if (triCount == 0) return;
 
         if (_dbVerts.Length < triCount) { _dbVerts = new GrassTriRec[triCount]; _dbBlades = new int[triCount]; }
         Matrix4x4 world = SceneDb.PartWorld[part];
+        float density = GrassInfo(mat).Density;
         int firstPatch = _patchCount;
-        for (int i = 0; i < matN; i++)
+        int n = 0;
+        fixed (GrassTriRec* verts = _dbVerts)
+        fixed (int* blades = _dbBlades)
         {
-            int mat = mats[i];
-            float density = GrassInfo(mat).Density;
-            int n = 0;
-            fixed (GrassTriRec* verts = _dbVerts)
-            fixed (int* blades = _dbBlades)
+            for (int f = 0; f < triCount; f++)
             {
-                for (int f = 0; f < triCount; f++)
-                {
-                    if (!TryTri(m, useFaces, f, out int i0, out int i1, out int i2, out int s)) continue;
-                    int faceMat = useFaces && MaterialInUse(s) ? s : texMat;
-                    if (faceMat != mat) continue;
-                    Vector3 a = Vector3.Transform(m.Positions[i0], world);
-                    Vector3 b = Vector3.Transform(m.Positions[i1], world);
-                    Vector3 c = Vector3.Transform(m.Positions[i2], world);
-                    Vector3 cr = Vector3.Cross(b - a, c - a);
-                    float len = cr.Length();
-                    if (len < 2e-4f || cr.Z / len < BorderUpNormalMin) continue;
-                    int count = (int)(len * 0.5f * density);
-                    if (count <= 0) continue;
-                    verts[n] = new GrassTriRec { A = a, B = b, C = c };
-                    blades[n] = count;
-                    n++;
-                }
-                if (n == 0) continue;
-                if (BakeFaces(verts, blades, n, mat) < 0) break;
+                if (!TryTri(m, useFaces, f, out int i0, out int i1, out int i2)) continue;
+                Vector3 a = Vector3.Transform(m.Positions[i0], world);
+                Vector3 b = Vector3.Transform(m.Positions[i1], world);
+                Vector3 c = Vector3.Transform(m.Positions[i2], world);
+                Vector3 cr = Vector3.Cross(b - a, c - a);
+                float len = cr.Length();
+                if (len < 2e-4f || cr.Z / len < BorderUpNormalMin) continue;
+                int count = (int)(len * 0.5f * density);
+                if (count <= 0) continue;
+                verts[n] = new GrassTriRec { A = a, B = b, C = c };
+                blades[n] = count;
+                n++;
             }
-            _dbGrassFaces += n;
+            if (n > 0 && BakeFaces(verts, blades, n, mat) >= 0) _dbGrassFaces += n;
         }
         _dbCount[k] = _patchCount - firstPatch;
         if (_dbCount[k] > 0) _dbBakedParts++;
@@ -323,27 +335,166 @@ internal static unsafe partial class GrassField
         check.Expect(!PointInTri2D(8f, 8f, a, b, c, out _),
             "PointInTri2D rejects a point outside the triangle");
 
-        // Verify texture-share accumulation accepts pure grass textures and rejects non-grass road textures.
-        var aabb = new List<GrassAabbTri> { new(new(0f, 0f, 0f), new(5f, 0f, 0f), new(0f, 5f, 0f), 3) };
-        var grassMesh = new MeshDef
+        // End-to-end SceneDb test:
+        // - Playable tile (0,0) has grass walkmesh (surface 3) under ttr01_grass02 and ttd01_splotch04.
+        // - Playable tiles (1,0) and (2,0) have NO grass walkmesh and carry large ttd01_splotch04 meshes,
+        //   pulling ttd01_splotch04's area-wide grass share down to 1/3 (< BorderGrassShareMin).
+        // - Border tile (-1,0) has no walkmesh: ttr01_grass02 (3ds Max FaceDef.Surface=1) gets mat 3,
+        //   while ttd01_cliff02 (FaceDef.Surface=3) and Black void (Diffuse=Ambient=0, FaceDef.Surface=3) get none.
+        // - Border tile (-2,0) has a separate .wok AABB object (ObjFlag.Static | ObjFlag.Border), so visual-mesh
+        //   grass inference is suppressed for that cell even for ttr01_grass02.
+        const int GrassMat = 3;
+        DbId sc = SceneDb.Scenes.Alloc();
+        var tiles = new List<DbId>();
+        var objs = new List<DbId>();
+        var partRanges = new List<(int First, int Count)>();
+        try
         {
-            Positions = [new(0f, 0f, 0f), new(5f, 0f, 0f), new(0f, 5f, 0f)],
-            Indices = [0, 1, 2],
-            Textures = ["tno01_grass01", "", "", ""],
-        };
-        var roadMesh = new MeshDef
+            static MeshDef Quad(string tex, int surface) => new()
+            {
+                Positions = [new(-5f, -5f, 0f), new(5f, -5f, 0f), new(5f, 5f, 0f), new(-5f, 5f, 0f)],
+                Faces =
+                [
+                    new FaceDef { V0 = 0, V1 = 1, V2 = 2, Surface = surface },
+                    new FaceDef { V0 = 0, V1 = 2, V2 = 3, Surface = surface },
+                ],
+                Textures = [tex, "", "", ""],
+            };
+
+            DbId AddPartObj(Vector3 pos, ObjFlag flags, bool visible, (PartKind Kind, MeshDef Mesh, Vector3 Diff, Vector3 Amb)[] specs)
+            {
+                DbId o = SceneDb.Objects.Alloc();
+                objs.Add(o);
+                int oi = o.Index;
+                SceneDb.ObjScene[oi] = sc;
+                SceneDb.ObjKindOf[oi] = ObjKind.Model;
+                SceneDb.ObjVisible[oi] = visible;
+                SceneDb.ObjFlags[oi] = flags;
+                SceneDb.ObjPos[oi] = pos;
+                Matrix4x4 world = Matrix4x4.CreateTranslation(pos);
+                SceneDb.ObjWorld[oi] = world;
+                if (!SceneDb.Parts.AllocRange(specs.Length, out int first))
+                    throw new InvalidOperationException("SceneDb.Parts.AllocRange failed in BorderGrassSelfCheck");
+                partRanges.Add((first, specs.Length));
+                for (int i = 0; i < specs.Length; i++)
+                {
+                    int pi = first + i;
+                    SceneDb.PartObj[pi] = o;
+                    SceneDb.PartEnabled[pi] = true;
+                    SceneDb.PartKindOf[pi] = specs[i].Kind;
+                    SceneDb.PartMerged[pi] = false;
+                    SceneDb.PartMeshDef[pi] = specs[i].Mesh;
+                    SceneDb.PartWorld[pi] = world;
+                    SceneDb.PartMtl[pi] = new PartMaterial
+                    {
+                        Render = specs[i].Kind == PartKind.Mesh,
+                        Diffuse = specs[i].Diff,
+                        Ambient = specs[i].Amb,
+                    };
+                }
+                SceneDb.ObjPartFirst[oi] = first;
+                SceneDb.ObjPartCount[oi] = specs.Length;
+                return o;
+            }
+
+            void AddTile(int gx, int gy, bool border, DbId obj)
+            {
+                DbId t = SceneDb.Tiles.Alloc();
+                tiles.Add(t);
+                int ti = t.Index;
+                SceneDb.TileScene[ti] = sc;
+                SceneDb.TileGridX[ti] = gx;
+                SceneDb.TileGridY[ti] = gy;
+                SceneDb.TileIsBorder[ti] = border;
+                SceneDb.TileObj[ti] = obj;
+            }
+
+            Vector3 lit = Vector3.One;
+            // Playable (0,0): grass walkmesh + ttr01_grass02 + ttd01_splotch04
+            AddTile(0, 0, false, AddPartObj(TileBuild.CellPos(0, 0, 0), ObjFlag.Tile | ObjFlag.Static, true,
+            [
+                (PartKind.Aabb, Quad("null", GrassMat), lit, lit),
+                (PartKind.Mesh, Quad("ttr01_grass02", 1), lit, lit),
+                (PartKind.Mesh, Quad("ttd01_splotch04", 1), lit, lit),
+            ]));
+            // Playable (1,0) and (2,0): stone walkmesh (surface 1, no grass) + ttd01_splotch04
+            for (int gx = 1; gx <= 2; gx++)
+                AddTile(gx, 0, false, AddPartObj(TileBuild.CellPos(gx, 0, 0), ObjFlag.Tile | ObjFlag.Static, true,
+                [
+                    (PartKind.Aabb, Quad("null", 1), lit, lit),
+                    (PartKind.Mesh, Quad("ttd01_splotch04", 1), lit, lit),
+                ]));
+
+            // Border (-1,0): walkmesh-less tile with grass mesh (FaceDef.Surface=1), cliff (Surface=3), and black void (Surface=3)
+            MeshDef borderGrass = Quad("ttr01_grass02", 1);
+            MeshDef borderCliff = Quad("ttd01_cliff02", GrassMat);
+            MeshDef borderBlack = Quad("black", GrassMat);
+            DbId borderOpenObj = AddPartObj(TileBuild.CellPos(-1, 0, 0), ObjFlag.Tile | ObjFlag.Static | ObjFlag.Border, true,
+            [
+                (PartKind.Mesh, borderGrass, lit, lit),
+                (PartKind.Mesh, borderCliff, lit, lit),
+                (PartKind.Mesh, borderBlack, Vector3.Zero, Vector3.Zero),
+            ]);
+            AddTile(-1, 0, true, borderOpenObj);
+            int pGrass = SceneDb.ObjPartFirst[borderOpenObj.Index];
+            int pCliff = pGrass + 1;
+            int pBlack = pGrass + 2;
+
+            // Border (-2,0): visual tile + separate .wok walkmesh (ObjFlag.Static | ObjFlag.Border) with stone surface 1
+            DbId borderWokTileObj = AddPartObj(TileBuild.CellPos(-2, 0, 0), ObjFlag.Tile | ObjFlag.Static | ObjFlag.Border, true,
+            [
+                (PartKind.Mesh, borderGrass, lit, lit),
+            ]);
+            AddTile(-2, 0, true, borderWokTileObj);
+            AddPartObj(TileBuild.CellPos(-2, 0, 0), ObjFlag.Static | ObjFlag.Border, false,
+            [
+                (PartKind.Aabb, Quad("null", 1), lit, lit),
+            ]);
+
+            ForgetBorderGrass();
+            BuildBorderTexMap(sc, static m => m == GrassMat);
+
+            check.Expect(_bg.TexMat.TryGetValue("ttr01_grass02", out int learned) && learned == GrassMat,
+                "border grass inference learns textures predominantly over grass walkmesh");
+            check.Expect(!_bg.TexMat.ContainsKey("ttd01_splotch04"),
+                "playable tiles without grass still count in totalArea, rejecting mostly non-grass textures");
+            check.Expect(BorderMeshEligible(pGrass, borderOpenObj.Index, sc, borderGrass)
+                         && BorderMeshGrassMat(borderOpenObj.Index, borderGrass) == GrassMat,
+                "walkmesh-less border grass mesh resolves to the learned grass material even when FaceDef.Surface != 3");
+            check.Expect(BorderMeshGrassMat(borderOpenObj.Index, borderCliff) < 0,
+                "visual trimesh FaceDef.Surface matching an active grass material never triggers grass on non-grass border meshes");
+            check.Expect(!BorderMeshEligible(pBlack, borderOpenObj.Index, sc, borderBlack)
+                         && BorderMeshGrassMat(borderOpenObj.Index, borderBlack) < 0,
+                "pure-black void border meshes are rejected even when FaceDef.Surface matches a grass material");
+            check.Expect(BorderMeshGrassMat(borderWokTileObj.Index, borderGrass) < 0,
+                "a border tile with a separate .wok AABB walkmesh suppresses visual-mesh border grass inference");
+        }
+        finally
         {
-            Positions = [new(5f, 5f, 0f), new(10f, 5f, 0f), new(5f, 10f, 0f)],
-            Indices = [0, 1, 2],
-            Textures = ["tno01_road01", "", "", ""],
-        };
-        var total = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
-        var grass = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
-        var votes = new Dictionary<(string Tex, int Mat), float>();
-        AccumulatePlayableMesh(grassMesh, Matrix4x4.Identity, "tno01_grass01", aabb, total, grass, votes);
-        AccumulatePlayableMesh(roadMesh, Matrix4x4.Identity, "tno01_road01", aabb, total, grass, votes);
-        check.Expect(grass.GetValueOrDefault("tno01_grass01") >= BorderGrassShareMin * total.GetValueOrDefault("tno01_grass01")
-                     && grass.GetValueOrDefault("tno01_road01") == 0f,
-            "border grass inference accepts textures over grass walkmesh and rejects road textures");
+            ForgetBorderGrass();
+            foreach ((int first, int count) in partRanges)
+            {
+                for (int pi = first; pi < first + count; pi++)
+                {
+                    SceneDb.PartObj[pi] = default;
+                    SceneDb.PartEnabled[pi] = false;
+                    SceneDb.PartKindOf[pi] = default;
+                    SceneDb.PartMeshDef[pi] = null;
+                }
+                SceneDb.Parts.FreeRange(first, count);
+            }
+            foreach (DbId o in objs)
+            {
+                SceneDb.ObjPartFirst[o.Index] = 0;
+                SceneDb.ObjPartCount[o.Index] = 0;
+                SceneDb.Objects.Free(o);
+            }
+            foreach (DbId t in tiles)
+            {
+                SceneDb.TileIsBorder[t.Index] = false;
+                SceneDb.Tiles.Free(t);
+            }
+            if (!sc.IsNull) SceneDb.Scenes.Free(sc);
+        }
     }
 }
