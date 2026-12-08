@@ -54,6 +54,10 @@ the cleanup that earned it.
   `SelfCheckGuard.Isolate`.
 - `server-neutral.sh`: `managed/` naming a specific server or its content (SoW, Westgate, Arelith) fails;
   describe it generically. `Framework/Product.cs` (the hosting URLs) is exempt.
+- `ui-theme.sh`: enforces standardized CX UI theming and context menus under `managed/Services/`. Services must
+  use `CX.Ui.ContextMenu` (which automatically inherits `radial.*` context-menu settings and `Theme` / `NativeChrome`)
+  rather than constructing raw `CascadeMenu` instances (except the explicit engine allowlist), and must pass a live
+  `Skin?` (or deliberate `UiChrome.FlatOnly` opt-out) rather than literal `null` into `UiChrome.*` / `Tooltip.DrawThemed`.
 - `media-size.sh`: a file under `media/` over 300 KB fails; compress it to WebP (a clip to animated WebP: GitHub cannot show a WebM).
 - `workflows.sh`: a workflow under `.github/workflows/` that actionlint or zizmor (offline) refuses, or a composite action under `.github/actions/` that zizmor refuses, fails --
   bad YAML or expressions, an unknown runner label, a shellcheck warning in a `run:`, a cache that feeds a

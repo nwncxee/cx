@@ -54,7 +54,7 @@ internal static class CascadeMenuLayersSelfCheck
         m.OpenChild(1, 0, grand);
         var b = new VertexBatch(atlas.SolidU, atlas.SolidV);
         var rec = new Recorder { Paints = new List<Paint>() };
-        m.Render(ref rec, b, atlas, 15f, in st);
+        m.Render(ref rec, b, atlas, 15f, in st, UiChrome.FlatOnly);
         bool overlap = m.Level(2).X < m.Level(0).X + m.Level(0).W;
         bool whole = rec.Paints.Count == 3 && rec.Begins == 3;
         for (int i = 0; whole && i < 3; i++)
@@ -76,7 +76,7 @@ internal static class CascadeMenuLayersSelfCheck
         // Then every level's paint keeps that halo
         rec.Paints.Clear();
         b.Outline = 2f;
-        m.Render(ref rec, b, atlas, 15f, in st);
+        m.Render(ref rec, b, atlas, 15f, in st, UiChrome.FlatOnly);
         bool halo = rec.Paints.Count == 3;
         foreach (Paint p in rec.Paints) halo &= p.Halo == 2f;
         check.Expect(halo, $"every level keeps the owner's halo: {string.Join(",", rec.Paints.ConvertAll(p => p.Halo))}");
@@ -91,7 +91,7 @@ internal static class CascadeMenuLayersSelfCheck
         m.MouseMove(gx, gy);
         rec.Paints.Clear();
         b.Outline = 0f;
-        m.Render(ref rec, b, atlas, 15f, in st);
+        m.Render(ref rec, b, atlas, 15f, in st, UiChrome.FlatOnly);
         bool ghost = m.RowDrag && rec.Paints.Count == 3 && rec.Paints[2].Y1 > deep.Y + deep.H + 100f;
         for (int i = 0; ghost && i < 2; i++) ghost = rec.Paints[i].Y1 <= m.Level(i).Y + m.Level(i).H + 1f;
         check.Expect(ghost, $"the dragged label draws last, over every level: drag {m.RowDrag}, {rec.Paints.Count} paints, bottoms {string.Join(",", rec.Paints.ConvertAll(p => p.Y1))}");

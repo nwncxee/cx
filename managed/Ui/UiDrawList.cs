@@ -21,6 +21,10 @@ public struct UiCmd
     /// at UI pixel (Ax, Ay): the scene test of a draw anchored to something in the world.</summary>
     public bool Occl;
     public float Hidden, Wx, Wy, Wz, Ax, Ay;
+    /// <summary>Soft circular clip in top-left screen pixels: fragments outside radius <see cref="CircleR"/> from
+    /// (<see cref="CircleX"/>, <see cref="CircleY"/>) fade smoothly to zero over a 1 px feather.</summary>
+    public bool CircleClip;
+    public float CircleX, CircleY, CircleR;
 }
 
 /// <summary>A frame's UI draws as data: vertices in one stream, commands over ranges of it, PLT rows beside them.
@@ -116,7 +120,8 @@ public sealed class UiDrawList
         && a.Alpha == b.Alpha && a.OffX == b.OffX && a.OffY == b.OffY && a.U1 == b.U1 && a.V0 == b.V0
         && a.Clip == b.Clip && (!a.Clip || (a.Cx == b.Cx && a.Cy == b.Cy && a.Cw == b.Cw && a.Ch == b.Ch))
         && a.Occl == b.Occl && (!a.Occl || (a.Hidden == b.Hidden && a.Wx == b.Wx && a.Wy == b.Wy && a.Wz == b.Wz
-                                            && a.Ax == b.Ax && a.Ay == b.Ay));
+                                            && a.Ax == b.Ax && a.Ay == b.Ay))
+        && a.CircleClip == b.CircleClip && (!a.CircleClip || (a.CircleX == b.CircleX && a.CircleY == b.CircleY && a.CircleR == b.CircleR));
 
     /// <summary>Merging, ranges, clamping, rows and growth, off-device. Oracle: hand-written vertex counts and
     /// offsets for a known sequence of appends.</summary>
@@ -191,6 +196,16 @@ public sealed class UiDrawList
         l.Add(plate with { Wx = 11f }, quad, 6);
         l.Add(plate with { Wx = 12f }, quad, 6);
         check.Expect(l.DirtyFull, "growing past the prior frame's vertex count did not set DirtyFull");
+
+        l.Reset(800, 600);
+        var ccA = text with { CircleClip = true, CircleX = 100f, CircleY = 120f, CircleR = 80f };
+        var ccB = text with { CircleClip = true, CircleX = 100f, CircleY = 120f, CircleR = 90f };
+        l.Add(text, quad, 6);
+        l.Add(ccA, quad, 6);
+        l.Add(ccA, quad, 6);
+        l.Add(ccB, quad, 6);
+        check.Expect(l.CmdN == 3 && l.Cmds[1].Count == 12 && l.Cmds[2].Count == 6,
+                     "circle-clip batches merged across distinct circles or failed to merge identical circles");
 
         log.Info(check.Ok ? "UiDrawList.SelfCheck: passed" : "UiDrawList.SelfCheck: FAILED");
     }

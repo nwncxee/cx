@@ -14,6 +14,9 @@ public static unsafe partial class TextRig
                         Clip = clip, Cx = cx, Cy = cy, Cw = cw, Ch = ch }, verts, count);
     }
 
+    /// <summary>The texture a UI draw of resref <paramref name="resref"/> samples (<see cref="ResolveTid"/>), or 0.</summary>
+    public static int ResolveTextureTid(string resref) => ResolveTid(resref);
+
     /// <summary>The texture a UI draw of resref <paramref name="resref"/> samples (<see cref="ResolveTid"/>) and its
     /// level-0 size, read off the engine's texture object -- the size every upload of it is made at. 0 when unresolved.</summary>
     public static int ResolveSized(string resref, out int w, out int h)

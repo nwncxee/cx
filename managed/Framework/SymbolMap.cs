@@ -2761,6 +2761,55 @@ internal static unsafe class SymbolMap
     [Fn("void(CPanelPartyMember this)")]
     public const string PartyMemberPortraitClick = "_ZN17CPanelPartyMember19HandlePortraitClickEv";
 
+    // ---- area map & map-pin messaging ----
+    /// <summary><c>CGuiInGame::ToggleMap()</c> (Linux nm @0x671880, Windows rva 0x6fc5a0): opens or closes the stock
+    /// area map panel. Hooked directly by <c>MapService</c> so the M key, HUD map button, and radial open CX Map.</summary>
+    [Fn("void(CGuiInGame this)")]
+    public const string GuiInGameToggleMap = "_ZN10CGuiInGame9ToggleMapEv";
+    /// <summary><c>CGuiInGame::DisableGuiPanel(int panel, uint target)</c> (Linux nm @0x6709f0, Windows rva 0x6f7160):
+    /// server-sent GUI panel disable (panel 2 = minimap/area map, target = area OID or 0x7f000000 for global).</summary>
+    [Fn("void(CGuiInGame this, int panel, uint target)")]
+    public const string GuiInGameDisableGuiPanel = "_ZN10CGuiInGame15DisableGuiPanelEij";
+    /// <summary><c>CGuiInGame::EnableGuiPanel(int panel, int clear, uint target)</c> (Linux nm @0x672c40, Windows
+    /// rva 0x6f75d0): clears a server-sent GUI panel disable when <c>clear != 0</c>.</summary>
+    [Fn("void(CGuiInGame this, int panel, int clear, uint target)")]
+    public const string GuiInGameEnableGuiPanel = "_ZN10CGuiInGame14EnableGuiPanelEiij";
+    /// <summary><c>CGuiInGame::PopUpGuiPanel(int panel)</c> (Linux nm @0x6723b0, Windows rva 0x6f9c40): server-driven
+    /// popup of a GUI panel (panel 2 = area map), bypassing the disabled gate without toggling an open map closed.</summary>
+    [Fn("void(CGuiInGame this, int panel)")]
+    public const string GuiInGamePopUpGuiPanel = "_ZN10CGuiInGame13PopUpGuiPanelEi";
+    /// <summary><c>CNWCArea::RemoveMapPin(uint pinId)</c> (Linux nm @0x704c10, Windows rva 0x7e4b00): removes a
+    /// client-side player map pin locally after sending the removal packet.</summary>
+    [Fn("void(CNWCArea this, uint pinId)")]
+    public const string AreaRemoveMapPin = "_ZN8CNWCArea12RemoveMapPinEj";
+    /// <summary><c>CNetLayer::GetGameMasterPermision()</c> (exported on both OSes): non-zero when the connected
+    /// client holds Dungeon Master permissions (gates DM map click-to-jump).</summary>
+    [Fn("int(CNetLayer this)")]
+    public const string NetLayerGetGameMasterPermision = "_ZNK9CNetLayer22GetGameMasterPermisionEv";
+    /// <summary><c>CNWMessage::CreateWriteMessage(uint len, uint recipient, int clear)</c> (exported both OSes):
+    /// prepares the engine message writer before packing map-pin or DM-jump payloads.</summary>
+    [Fn("void(IntPtr msg, uint len, uint recipient, int clear)")]
+    public const string MsgCreateWriteMessage = "_ZN10CNWMessage18CreateWriteMessageEjji";
+    /// <summary><c>CNWMessage::WriteFLOAT(float val, float scale, int bits)</c> (exported both OSes).</summary>
+    [Fn("void(IntPtr msg, float val, float scale, int bits)")]
+    public const string MsgWriteFloat = "_ZN10CNWMessage10WriteFLOATEffi";
+    /// <summary><c>CNWMessage::WriteINT(int val, int bits)</c> (exported both OSes).</summary>
+    [Fn("void(IntPtr msg, int val, int bits)")]
+    public const string MsgWriteInt = "_ZN10CNWMessage8WriteINTEii";
+    /// <summary><c>CNWMessage::WriteCExoString(CExoString text, int bits)</c> (exported both OSes). Note ABI:
+    /// by-value <c>CExoString</c> is passed by pointer on both SysV and Win64, but Win64 callee frees the buffer
+    /// while Linux caller owns and destroys it.</summary>
+    [Fn("void(IntPtr msg, IntPtr text, int bits)")]
+    public const string MsgWriteCExoString = "_ZN10CNWMessage15WriteCExoStringE10CExoStringi";
+    /// <summary><c>CNWMessage::GetWriteMessage(byte** dataOut, uint* sizeOut)</c> (exported both OSes): returns
+    /// non-zero and yields the packed message buffer for <see cref="SendPlayerToServerMessage"/>.</summary>
+    [Fn("int(IntPtr msg, IntPtr dataOut, IntPtr sizeOut)")]
+    public const string MsgGetWriteMessage = "_ZN10CNWMessage15GetWriteMessageEPPhPj";
+    /// <summary><c>CNWCMessage::WriteOBJECTIDClient(uint oid)</c> (Linux nm @0x7d78a0, Windows rva 0x9737f0):
+    /// writes a raw 4-byte object ID for DM GotoPoint messages.</summary>
+    [Fn("void(IntPtr msg, uint oid)")]
+    public const string MsgWriteObjectIdClient = "_ZN11CNWCMessage19WriteOBJECTIDClientEj";
+
     // ---- the engine's debug string layer ----
     /// <summary><c>AurPrintString(const char* text, int col, int row, float r, float g, float b, float a, const char*
     /// font)</c> @0x435f30 -- the ONE draw primitive of the <c>AurPostString</c> / <c>AurPrintString</c> layer: the
@@ -3745,6 +3794,20 @@ internal static unsafe class SymbolMap
         [SendInputCancelAction]  = At(),   // 6 / 20
         [SendInputAttack]        = At(),   // 6 / 2
         [PartyMemberPortraitClick] = At(), // PB_PNL_MEMBER ctor +0x120 callback; member oid at +0x328
+
+        // ---- area map & map-pin messaging ----
+        [GuiInGameToggleMap]       = At(), // HandleMapButton & PopUpGuiPanel case 2 target (not inlined on Win)
+        [GuiInGameDisableGuiPanel] = At(), // panel 2 = area map, inserts target into disabled tree + deactivates +0xb8
+        [GuiInGameEnableGuiPanel]  = At(), // panel 2 clear != 0 erases target from disabled tree
+        [GuiInGamePopUpGuiPanel]   = At(), // sets disable override, dispatches panel switch (case 2 -> ToggleMap)
+        [AreaRemoveMapPin]         = At(), // removes pin by id from CNWCArea +0x2b8/+0x2c0 list
+        [NetLayerGetGameMasterPermision] = Nm("?GetGameMasterPermision@CNetLayer@@QEBAHXZ"),
+        [MsgCreateWriteMessage]    = Nm("?CreateWriteMessage@CNWMessage@@QEAAXIIH@Z"),
+        [MsgWriteFloat]            = Nm("?WriteFLOAT@CNWMessage@@QEAAXMMH@Z"),
+        [MsgWriteInt]              = Nm("?WriteINT@CNWMessage@@QEAAXHH@Z"),
+        [MsgWriteCExoString]       = Nm("?WriteCExoString@CNWMessage@@QEAAXVCExoString@@H@Z"),
+        [MsgGetWriteMessage]       = Nm("?GetWriteMessage@CNWMessage@@QEAAHPEAPEAEPEAI@Z"),
+        [MsgWriteObjectIdClient]   = At(), // writes raw 4-byte OID (no WriteType tag) for DM GotoPoint 0x1f/0x50 & 0x83
 
         // ---- the camera seam ---- both name-exported (Camera and CNWTileSet are in nwmain.exe's export table,
         // confirmed against it: ?RenderScene@Camera@@UEAAXXZ and ?GetEnvMapResRef@CNWTileSet@@QEAA?AVCResRef@@XZ).

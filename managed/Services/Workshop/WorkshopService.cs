@@ -47,6 +47,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         public VertexBatch? ToastBatch;
         public readonly MenuModsIcon ModsIcon = new();
         public readonly Tooltip ModsIconTip = new();
+        public readonly ThemedSkin ModsIconTipSkin = new();
         public WorkshopSnapshotData? CachedSnapshot;
         public int SnapshotWantedGen = 1;
         public int SnapshotBuiltGen;
@@ -741,9 +742,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         bool pending = _s.PendingApply;
         string tipText = pending ? "Mod Manager (pending changes)" : "Mod Manager";
 
+        Skin? tipSkin = _s.ModsIconTipSkin.Begin(_s.Log);
         VertexBatch b = _s.IconBatch ??= new VertexBatch(_s.IconFace.SolidU, _s.IconFace.SolidV);
         b.Reset(_s.IconFace.SolidU, _s.IconFace.SolidV);
-        _s.ModsIcon.Emit(b, in g, in disc, TextRig.Atlas, TextRig.ViewportW, TextRig.ViewportH, pending, tipText, _s.ModsIconTip);
+        _s.ModsIcon.Emit(b, in g, in disc, TextRig.Atlas, TextRig.ViewportW, TextRig.ViewportH, pending, tipText, _s.ModsIconTip, tipSkin);
+        tipSkin?.Flush();
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 

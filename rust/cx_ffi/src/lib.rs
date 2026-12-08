@@ -19,6 +19,7 @@ pub mod hit_grid;
 pub mod host;
 pub mod knobs_zones_p12;
 pub mod lightmap_pack;
+pub mod map;
 pub mod mdl_binary;
 pub mod mesh_arena;
 pub mod mesh_bvh;

@@ -1346,3 +1346,28 @@ offset	CNWCStats_Spell	spellId	0x0	0x0	# MemSpellId
 offset	CNWCStats_Spell	readied	0x4	0x4	# MemSpellReadied
 offset	CNWCStats_Spell	metaType	0x8	0x8	# MemSpellMetaType
 offset	CNWCStats_Spell	isDomain	0x10	0x10	# MemSpellIsDomain
+offset	CNWCArea	name	0x238	0x238	# AreaName
+offset	CNWCArea	mapPins	0x2b8	0x2b8	# AreaMapPins
+offset	CNWCArea	mapPinCount	0x2c0	0x2c0	# AreaMapPinCount
+offset	CNWTile	orientation	0x24	0x24	# TileOrientation
+offset	CNWTile	explored	0x30	0x30	# TileExplored
+offset	CNWTile	tileData	0x40	0x40	# TileData
+offset	CNWTileData	mapIcon	0x21	0x21	# TileDataMapIcon
+offset	CNWCMapPin	asObject	0x0	0x0	# MapPinAsObject
+offset	CNWCMapPin	enabled	0x190	0x170	# MapPinEnabled
+offset	CNWCMapPin	note	0x198	0x178	# MapPinNote
+offset	CNWCMapPin	id	0x1a8	0x188	# MapPinId
+offset	CNWCMapPin	isPlayer	0x1ac	0x18c	# MapPinIsPlayer
+offset	CGuiInGame	areaMap	0xb8	0xb8	# GuiInGameAreaMap
+offset	CPanelPartyMember	name	0x200	0x1f0	# PartyMemberName
+offset	CPanelPartyMember	hp	0x210	0x200	# PartyMemberHp
+offset	CPanelPartyMember	maxHp	0x214	0x204	# PartyMemberMaxHp
+offset	CPanelPartyMember	masterId	0x340	0x338	# PartyMemberMasterId
+offset	CPanelPartyMember	areaId	0x364	0x35c	# PartyMemberAreaId
+offset	CPanelPartyMember	pos	0x368	0x360	# PartyMemberPos
+rva	_ZN10CGuiInGame9ToggleMapEv	0x6fc5a0	# GuiInGameToggleMap
+rva	_ZN10CGuiInGame15DisableGuiPanelEij	0x6f7160	# GuiInGameDisableGuiPanel
+rva	_ZN10CGuiInGame14EnableGuiPanelEiij	0x6f75d0	# GuiInGameEnableGuiPanel
+rva	_ZN10CGuiInGame13PopUpGuiPanelEi	0x6f9c40	# GuiInGamePopUpGuiPanel
+rva	_ZN8CNWCArea12RemoveMapPinEj	0x7e4b00	# AreaRemoveMapPin
+rva	_ZN11CNWCMessage19WriteOBJECTIDClientEj	0x9737f0	# MsgWriteObjectIdClient

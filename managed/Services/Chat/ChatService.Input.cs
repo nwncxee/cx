@@ -31,15 +31,19 @@ public sealed unsafe partial class ChatService
     /// Called once at drag-start on the input thread; only one window drags at a time (one mouse), so a single
     /// snapshot is sufficient. <paramref name="excludeChat"/> drops the dragged chat window by identity; the dragged
     /// dialog or quickbar passes false for its own flag.</summary>
-    public static (float X, float Y, float W, float H)[] GatherSnapRects(ChatWindow? excludeChat, bool includeDialog, bool includeQuickbar = true)
+    public static (float X, float Y, float W, float H)[] GatherSnapRects(
+        ChatWindow? excludeChat, bool includeDialog, bool includeQuickbar = true,
+        bool includeMinimap = true, bool includeFullMap = true)
     {
-        var list = new System.Collections.Generic.List<(float, float, float, float)>(6);
+        var list = new System.Collections.Generic.List<(float, float, float, float)>(8);
         ChatWindow[] wins = _layout?.Windows ?? System.Array.Empty<ChatWindow>();
         foreach (ChatWindow w in wins)
             if (!ReferenceEquals(w, excludeChat)) list.Add((w.X, w.Y, w.W, w.H));
         if (includeQuickbar && Quickbar.QuickbarService.SnapRectOut(out var q)) list.Add(q);
         if (Inventory.InventoryService.SnapRectOut(out var inv)) list.Add(inv);
         if (includeDialog && Dialog.DialogService.SnapRectOut(out var d)) list.Add(d);
+        if (includeMinimap && Map.MapService.MinimapSnapRectOut(out var mm)) list.Add(mm);
+        if (includeFullMap && Map.MapService.FullSnapRectOut(out var fm)) list.Add(fm);
         return list.ToArray();
     }
 

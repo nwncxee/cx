@@ -114,7 +114,7 @@ static DRAG_MOVE_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_VISIBLE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_TOGGLE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_KEY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static ORIG_LEVELUP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SLOT_LEVELUP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_POSSESS: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SLOT_ADD: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SLOT_MULTI_ADD: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -319,8 +319,8 @@ pub fn attach(ctx: &mut HostContext<'_>, cbs: &InventoryCallbacks) -> bool {
     store_opt_fn(&ORIG_TOGGLE, tog);
     let key = unsafe { ctx.hooks.install_inv_handle_inv_button(on_inv_button) };
     store_opt_fn(&ORIG_KEY, key);
-    let lvl = unsafe { ctx.hooks.install_inv_close_for_levelup(on_close_for_levelup) };
-    store_opt_fn(&ORIG_LEVELUP, lvl);
+    let lvl_slot = unsafe { ctx.hooks.chain_inv_close_for_levelup(on_close_for_levelup, 50) };
+    SLOT_LEVELUP.store(lvl_slot.cast::<c_void>(), Ordering::Release);
     let pos = unsafe { ctx.hooks.install_send_possess_familiar(on_possess_familiar) };
     store_opt_fn(&ORIG_POSSESS, pos);
 
@@ -340,7 +340,7 @@ pub fn attach(ctx: &mut HostContext<'_>, cbs: &InventoryCallbacks) -> bool {
     let ok = vis.is_some()
         && tog.is_some()
         && key.is_some()
-        && lvl.is_some()
+        && !lvl_slot.is_null()
         && pos.is_some()
         && !add_slot.is_null()
         && pagenum.is_some()
@@ -436,8 +436,8 @@ unsafe extern "C" fn on_toggle_display(panel: isize) {
 unsafe extern "C" fn on_close_for_levelup(gui: isize) {
     close_for("[inv] level-up begins");
     LEVELING_UP.store(true, Ordering::Release);
-    if let Some(orig) = unsafe { read_trampoline::<InvCloseForLevelupFn>(&ORIG_LEVELUP) } {
-        unsafe { orig(gui) };
+    if let Some(next) = unsafe { read_slot::<InvCloseForLevelupFn>(&SLOT_LEVELUP) } {
+        unsafe { next(gui) };
     }
     LEVELING_UP.store(false, Ordering::Release);
 }

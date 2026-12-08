@@ -24,7 +24,7 @@ public sealed partial class CascadeMenu
             var st = CascadeStyle.Current;
             st.AnimMs = 100; st.NowMs = 5000;
             m.OpenAt(rows, 100f, 100f, atlas, 1920f, 1080f);
-            b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st);
+            b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
             float slide = m.RowTop(0, 0) + m.IconInset - m.Icons[0].Y;
 
             st.AnimMs = 0;
@@ -33,7 +33,7 @@ public sealed partial class CascadeMenu
             m.MouseMove(119f, r2); bool at9 = m.RowDrag;
             float px = 1500f;
             m.MouseMove(115f, m.RowTop(0, 1));
-            b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st);
+            b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
             float line = 0f;
             ReadOnlySpan<float> v = b.AsSpan();
             float x0 = m.Level(0).X;
@@ -43,7 +43,7 @@ public sealed partial class CascadeMenu
                 if (qx0 == x0 && MathF.Abs(qy0 - (m.RowTop(0, 1) - 0.5f * MathF.Abs(qy1 - qy0))) < 0.01f) line = MathF.Abs(qy1 - qy0);
             }
             m.MouseMove(px, 900f);
-            b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st);
+            b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
             float ghost = float.MaxValue;
             v = b.AsSpan();
             for (int i = 0; i < v.Length; i += VertexBatch.Floats) if (v[i] > px - 1f && v[i] < ghost) ghost = v[i];

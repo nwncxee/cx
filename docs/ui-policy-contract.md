@@ -110,6 +110,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_menu` | `1`: the client draws the rows of `menu.open` and `menu.row.<n>` at the point you name and answers with `menu;<row id>` (see [Item menu](#item-menu)). Live while `nui.enabled` is on |
 | `cx_cap_drag` | `1`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>` (see [Drag and drop](#drag-and-drop)). Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
 | `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
+| `cx_cap_map` | `1`: the CX area map & persistent minimap is active (`map.enabled` on and hooks resolved), supporting custom markers (`map.marker.<id>`), custom illustrated map overlays (`map.overlay` / `map.overlay.<area_resref>`), transient pings (`map.ping`), zero-polling server clock sync (`map.time`), header overrides (`map.title` / `map.subtitle`), and click/marker/ping `UiEvent`s (see [Area map & minimap](#area-map--minimap)) |
 
 A property is sent only while the capability is live: its hooks resolved and its knob (`nui.enabled`,
 `nui.itemicons`, `nui.cards`) is on. **Absent or `0` means the client does not draw it**; send the vanilla version (a plain
@@ -942,6 +943,28 @@ it). Holding `vfog.quality` overrides that call; hold the switch and the look, a
 
 In single player an area can carry its own fog as `cx.vfog.*` local variables (`docs/area-settings.md`). A server
 wanting fog per area sends the lines above from its extender when a player enters the area.
+
+## Area map & minimap
+
+When a client advertises `cx_cap_map=1` (`map.enabled` on and hooks resolved), servers can customize the player's
+area map and persistent HUD minimap through `PolicySet` or `cx_policy` without altering the stock NWN:EE map-pin
+networking contract (`0x20/0x02`, `0x20/0x05`, `0x20/0x03`, GUI events `7`, `8`, `9`, and `14`, and `DisableGuiPanel(2)`):
+
+| key | value | meaning |
+|---|---|---|
+| `map.marker.<id>` | JSON object | Places a custom server marker (`area` resref or `"*"`, numeric `x`/`y`, optional `label`, `note`, `icon` resref, `shape`: `diamond`/`circle`/`star`/`triangle`/`flag`/`skull`, `color` `#RRGGBB`/`#RRGGBBAA`, `radius` world-metre zone circle, `pulse`, `reveal` default `true`, `edge` default `true`, `clickable`). Up to 128 markers; empty value removes one, `map.marker.*=` clears all. |
+| `map.overlay` / `map.overlay.<area_resref>` | resref or JSON object | Renders a custom illustrated map texture over the area bounds. JSON form accepts `{"resref": "...", "alpha": 0.1..1.0, "fog": true\|false}`. When `fog` is `true` (default), the custom artwork reveals tile-by-tile under the player's fog-of-war discovery animation. Up to 32 overlays. |
+| `map.ping` | JSON object | Emits a transient animated sonar ping (`area` resref or `"*"`, numeric `x`/`y`, optional `label`, `color`, `duration` 1..15 s). |
+| `map.time` | JSON object or `HH:MM[:SS][@scale]` | Anchors a server clock so the minimap clock (`map.clock=server`) advances locally without polling. JSON accepts `time` (`"HH:MM"` or `"HH:MM:SS"`), `hour` + optional `minute`/`second`, or `unix` + optional `tz` (UTC offset in minutes, `-840..840`), plus optional `scale` / `timescale` (`0..3600`, default `1.0`, `0` freezes the clock; e.g. `30` for 2 real minutes per in-game hour) and `label` (up to 20 chars, e.g. `"UTC"` or `"IC"`). Shorthand accepts `"14:30"` or `"14:30@30"`. Send once on login (and on time jumps); empty value clears. Servers can also hold `map.clock=server` to display server time by default while still letting players see Local, Server, and Module time on pill hover. |
+| `map.title` / `map.subtitle` | string | Overrides the map header title or adds a region/status subtitle beside the exploration percentage. |
+| `map.click.route` | `engine` \| `deny` \| `server` | When `server`, clicking the map emits `UiEvent` `map;click;<area_resref>;<x>;<y>`. |
+| `map.minimap`, `map.coords`, `map.transitions`, `map.trail`, `map.clickwalk` | `0` (disable-only) | Servers may hold exploration-assist knobs off (for example, hiding the persistent minimap or coordinates in a maze/hardcore dungeon) without forcing them on. When the server disables the area map via `SetGuiPanelDisabled(..., GUI_PANEL_MINIMAP, TRUE)` without holding `map.minimap=0`, the full map refuses to open (`GUIEVENT 14`) and the persistent minimap hides all map data behind a themed "No Map Data" state until re-enabled or leaving the area. |
+
+**Outbound `UiEvent`s (`0x36 / 0x48`):**
+
+- `map;marker;<id>` — emitted when the player clicks a `clickable: true` custom marker.
+- `map;ping;<area_resref>;<x>;<y>` — emitted when the player pings a location (Alt+Click or right-click *Ping Location*), letting servers relay party pings back via `map.ping`.
+- `map;click;<area_resref>;<x>;<y>` — emitted when `map.click.route=server` and the player clicks the map.
 
 ## Example
 

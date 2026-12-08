@@ -90,7 +90,7 @@ internal static class ItemMenuService
         b.Reset(atlas.SolidU, atlas.SolidV);
         _s.Style = Look(Environment.TickCount64, m.Look);
         var paint = new LevelPainter();
-        Menu.Render(ref paint, b, atlas, atlas.Ascent, in _s.Style);
+        Menu.Render(ref paint, b, atlas, atlas.Ascent, in _s.Style, UiChrome.FlatOnly);
     }
 
     /// <summary>One cascade level onto the screen: its fills and text, then its icons.</summary>

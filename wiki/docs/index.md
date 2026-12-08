@@ -9,13 +9,13 @@ You don't need to know how CX is built to use it. Pick the path that matches wha
 ## Choose a path
 
 **I want to play with CX**
-:   Start with [What CX Does](getting-started/what-cx-does.md), then follow [Install and Set Up](getting-started/install.md) and [Settings and First Tour](getting-started/settings.md). If you play a spellcaster, check out [Spellbook, Quickcast & Spell Radial](getting-started/spellbook.md).
+:   Start with [What CX Does](getting-started/what-cx-does.md), then follow [Install and Set Up](getting-started/install.md) and [Settings and First Tour](getting-started/settings.md). Also check out the [Area Map & Minimap](getting-started/map.md) and, for spellcasters, [Spellbook, Quickcast & Spell Radial](getting-started/spellbook.md).
 
 **I install mods, build modules, or work with game assets**
 :   Start with the [Mod & Asset Manager](assets/mod-manager.md). If you create textures, models, or area atmosphere, continue with [Live Hot-Reload & Manifests](assets/live-hot-reload.md), [Air and Ground Mist](assets/air-and-ground-mist.md), and [MTR Additions](assets/mtr-additions.md).
 
 **I build server interfaces or manage a server**
-:   Start with [Server NUI Primitives](server/nui-primitives.md), then [Using CX From Your Server](server/using-from-your-server.md). From there, jump into [Rich Tooltips](server/rich-tooltips.md), [Model Views & Paperdolls](server/model-views.md), or [Server Settings (NWScript)](server/server-settings-nwscript.md).
+:   Start with [Server NUI Primitives](server/nui-primitives.md), then [Using CX From Your Server](server/using-from-your-server.md). From there, jump into [Rich Tooltips](server/rich-tooltips.md), [Model Views & Paperdolls](server/model-views.md), [Area Map & Minimap](server/map-and-minimap.md), or [Server Settings (NWScript)](server/server-settings-nwscript.md).
 
 **I write shaders or graphics mods**
 :   Read [Alloy and Vulkan](assets/alloy-and-vulkan.md) and [MTR Additions](assets/mtr-additions.md) first, then move on to [Custom Shaders](shaders/index.md).

@@ -79,6 +79,7 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 | `cx_cap_heldimage` | `3` | `held.image` |
 | `cx_cap_heldpick` | `2` | `held.pick.*` and `held.confirm` |
 | `cx_cap_policy` | `1` | Headless `{"cx_policy": ...}` session settings via `NuiCreate` |
+| `cx_cap_map` | `1` | [Area Map & Minimap](map-and-minimap.md): custom markers (`map.marker.*`), illustrated overlays (`map.overlay`), sonar pings (`map.ping`), zero-polling server clock sync (`map.time`), title overrides, and click/marker/ping events |
 
 ## One window for both CX and vanilla players
 
@@ -180,4 +181,4 @@ Policy lines sent over `PolicySet` are fire-and-forget. To see why a line didn't
 
 The `refused:` block at the bottom lists up to 64 rejected entries with the exact key, value, and reason (for example an unparseable hex color, a malformed `zoom` range, or a non-holdable setting). Once you send a valid value for that key, the refusal disappears. Note that model and card settings are parsed when a window actually reads them, so bad model lines appear after the image loads.
 
-Next: dive into [Rich Tooltips](rich-tooltips.md), [Replacing Game Tooltips](replacing-game-tooltips.md), or [Model Views & Paperdolls](model-views.md).
+Next: dive into [Rich Tooltips](rich-tooltips.md), [Replacing Game Tooltips](replacing-game-tooltips.md), [Model Views & Paperdolls](model-views.md), or [Area Map & Minimap](map-and-minimap.md).

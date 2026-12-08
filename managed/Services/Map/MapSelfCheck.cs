@@ -1,0 +1,375 @@
+using System;
+using System.Collections.Generic;
+using CX.Framework;
+
+namespace CX.Services.Map;
+
+/// <summary>Off-device self-check suite for CX Map knobs, server policy, model transforms,
+/// Rust tile discovery wavefront choreography, disabled panel tracking, and multiline pin editor.</summary>
+internal static class MapSelfCheck
+{
+    internal static void Run(ExtenderLog log)
+    {
+        var check = new Checker(log, "MapSelfCheck");
+
+        // 1. Knobs bind with expected defaults and server-hold policies (DisableOnly vs AllowServer)
+        check.Expect(KnobGroup.Find("map.enabled") == MapKnobs.Enabled && !MapKnobs.Enabled.Default,
+                     "map.enabled ships off by default");
+        check.Expect(MapKnobs.Enabled.ServerHold == ServerHoldPolicy.Allow,
+                     "map.enabled is server-holdable");
+        check.Expect(MapKnobs.Minimap.Default && MapKnobs.Minimap.ServerHold == ServerHoldPolicy.DisableOnly,
+                     "map.minimap defaults on and is DisableOnly for servers");
+        check.Expect(MapKnobs.Coords.ServerHold == ServerHoldPolicy.DisableOnly
+                     && MapKnobs.Transitions.ServerHold == ServerHoldPolicy.DisableOnly
+                     && MapKnobs.Trail.ServerHold == ServerHoldPolicy.DisableOnly
+                     && MapKnobs.ClickWalk.ServerHold == ServerHoldPolicy.DisableOnly,
+                     "gameplay-assist knobs (coords/transitions/trail/clickwalk) are server DisableOnly");
+        check.Expect(MapKnobs.Shape.Default == MapKnobs.ShapeCircle && MapKnobs.Anim.Default == MapKnobs.AnimWave
+                     && MapKnobs.LabelPos.Default == MapKnobs.LabelBelow && MapKnobs.LabelPos.ServerHold == ServerHoldPolicy.Allow,
+                     "minimap defaults to circle shape, label below, and wavefront animation");
+        check.Expect(MapKnobs.Clock.Default == MapKnobs.ClockLocal && MapKnobs.Clock.ServerHold == ServerHoldPolicy.Allow
+                     && MapKnobs.ParseClock("1") == (true, MapKnobs.ClockLocal)
+                     && MapKnobs.ParseClock("0") == (true, MapKnobs.ClockOff)
+                     && MapKnobs.ParseClock("server") == (true, MapKnobs.ClockServer)
+                     && MapKnobs.ParseClock("module") == (true, MapKnobs.ClockModule),
+                     "map.clock defaults to local time, is server-holdable, and parses legacy/named forms");
+
+        // 2. MapPolicy: markers, overlays, pings, refusals, session clear
+        MapPolicy.ClearAll();
+        check.Expect(MapPolicy.SetMarker("boss1", "{\"area\":\"ar_crypt\",\"x\":42.5,\"y\":18.0,\"label\":\"Lich\",\"shape\":\"skull\",\"color\":\"#FF3344\",\"radius\":15,\"pulse\":true,\"clickable\":true}"),
+                     "valid JSON marker parses cleanly");
+        check.Expect(!MapPolicy.SetMarker("bad1", "{\"x\":10}"),
+                     "marker missing y is refused");
+        check.Expect(!MapPolicy.SetMarker("bad2", "not-json"),
+                     "malformed marker JSON is refused");
+
+        var list = new List<ServerMapMarker>();
+        MapPolicy.CopyMarkersForArea("ar_crypt", list);
+        check.Expect(list.Count == 1 && list[0].Id == "boss1" && list[0].Shape == MapMarkerShape.Skull
+                     && list[0].Radius == 15f && list[0].Pulse && list[0].Clickable,
+                     "marker lookup matches area resref with parsed fields");
+        MapPolicy.CopyMarkersForArea("other_area", list);
+        check.Expect(list.Count == 0, "area-scoped marker does not leak into other areas");
+
+        check.Expect(MapPolicy.SetOverlay(".ar_crypt", "{\"resref\":\"map_crypt_art\",\"alpha\":0.85,\"fog\":true}"),
+                     "JSON area overlay parses cleanly");
+        ServerMapOverlay? ov = MapPolicy.FindOverlayForArea("ar_crypt");
+        check.Expect(ov != null && ov.ResRef == "map_crypt_art" && MathF.Abs(ov.Alpha - 0.85f) < 1e-4f && ov.Fog,
+                     "area overlay resolves for matching area");
+        check.Expect(MapPolicy.FindOverlayForArea("other_area") == null,
+                     "area overlay does not apply to unmatched area");
+
+        check.Expect(MapPolicy.SetPing("", "{\"area\":\"ar_crypt\",\"x\":20,\"y\":30,\"label\":\"Regroup\",\"duration\":5}"),
+                     "valid ping JSON parses cleanly");
+        var pings = new List<MapPing>();
+        MapPolicy.CopyActivePings("ar_crypt", (double)System.Diagnostics.Stopwatch.GetTimestamp() / System.Diagnostics.Stopwatch.Frequency, pings);
+        check.Expect(pings.Count == 1 && pings[0].Label == "Regroup", "active ping appears for target area");
+
+        MapPolicy.ClearAll();
+        MapPolicy.CopyMarkersForArea("ar_crypt", list);
+        check.Expect(list.Count == 0 && MapPolicy.FindOverlayForArea("ar_crypt") == null,
+                     "session clear wipes all server map markers and overlays");
+
+        // 2a. Server clock sync (map.time) with zero-polling timescale progression
+        check.Expect(MapPolicy.SetTimeAt("", "{\"time\":\"23:50\",\"scale\":60,\"label\":\"IC\"}", 100.0),
+                     "valid server time JSON with timescale and label parses cleanly");
+        check.Expect(MapPolicy.TryGetServerTime(115.0, out int sh, out int sm, out string stag)
+                     && sh == 0 && sm == 5 && stag == "IC",
+                     "server clock infers midnight wraparound at 60x timescale without polling");
+        check.Expect(MapPolicy.SetTimeAt("", "{\"hour\":12,\"minute\":30,\"scale\":0}", 50.0)
+                     && MapPolicy.TryGetServerTime(1050.0, out sh, out sm, out stag) && sh == 12 && sm == 30,
+                     "server clock with scale=0 stays frozen");
+        check.Expect(MapPolicy.SetTimeAt("", "{\"unix\":1700000000,\"tz\":-300,\"scale\":1}", 200.0)
+                     && MapPolicy.TryGetServerTime(200.0, out sh, out sm, out _) && sh == 17 && sm == 13,
+                     "server clock unix + timezone offset parses cleanly");
+        check.Expect(MapPolicy.SetTimeAt("", "08:15@30", 0.0)
+                     && MapPolicy.TryGetServerTime(120.0, out sh, out sm, out _) && sh == 9 && sm == 15,
+                     "server clock shorthand HH:MM@scale advances cleanly");
+        check.Expect(!MapPolicy.SetTimeAt("", "{\"hour\":25}", 0.0) && !MapPolicy.SetTimeAt("", "12:00@-5", 0.0),
+                     "invalid server clock payloads are refused");
+        MapPolicy.ClearAll();
+        check.Expect(!MapPolicy.TryGetServerTime(200.0, out _, out _, out _),
+                     "session clear wipes server clock anchor");
+
+        // 2b. End-to-end ServerPolicy dispatch & DisableOnly enforcement
+        int applied = ServerPolicy.Apply("map.minimap=0\nmap.marker.q1={\"area\":\"ar_town\",\"x\":10,\"y\":20,\"label\":\"Inn\"}\n");
+        check.Expect(applied == 2 && !MapKnobs.Minimap.V, "ServerPolicy holds map.minimap off and routes marker prefix");
+        check.Expect(!ServerPolicy.Set("map.minimap", "1"), "ServerPolicy refuses to force map.minimap on (DisableOnly)");
+        MapPolicy.CopyMarkersForArea("ar_town", list);
+        check.Expect(list.Count == 1 && list[0].Label == "Inn", "ServerPolicy.Apply populates MapPolicy marker");
+        ServerPolicy.Clear();
+        check.Expect(MapKnobs.Minimap.V, "ServerPolicy.Clear releases map.minimap back to player default");
+
+        // 2c. Wire-format UiEvent emission via ServerPolicy.Send hook
+        var emitted = new List<string>();
+        var prevSend = ServerPolicy.Send;
+        try
+        {
+            ServerPolicy.Send = (minor, ev) => { if (minor == ServerPolicy.EventMinor) emitted.Add(ev); };
+            ServerPolicy.Set("map.click.route", "server");
+            check.Expect(MapPolicy.EmitClick("ar_crypt", 12.5f, 34.25f) && emitted.Count == 1
+                         && emitted[0] == "map;click;ar_crypt;12.50;34.25",
+                         "MapPolicy.EmitClick emits exact map;click wire string");
+            check.Expect(MapPolicy.EmitMarkerClick("boss1") && emitted.Count == 2
+                         && emitted[1] == "map;marker;boss1",
+                         "MapPolicy.EmitMarkerClick emits exact map;marker wire string");
+            MapPolicy.EmitPing("ar_crypt", 10f, 20f);
+            check.Expect(emitted.Count == 3 && emitted[2] == "map;ping;ar_crypt;10.00;20.00",
+                         "MapPolicy.EmitPing emits exact map;ping wire string");
+        }
+        finally
+        {
+            ServerPolicy.Send = prevSend;
+            ServerPolicy.Clear();
+            MapPolicy.ClearAll();
+        }
+
+        // 3. MapViewTransform roundtrip (North-Up and rotated minimap)
+        foreach (float rot in new[] { 0f, MathF.PI * 0.5f, -MathF.PI * 0.5f, 1.15f })
+        {
+            var xf = new MapViewTransform(35f, 48f, 200f, 150f, 3.5f, rot);
+            xf.WorldToScreen(52.3f, 21.7f, out float sx, out float sy);
+            xf.ScreenToWorld(sx, sy, out float rx, out float ry);
+            check.Expect(MathF.Abs(rx - 52.3f) < 1e-3f && MathF.Abs(ry - 21.7f) < 1e-3f,
+                         $"MapViewTransform roundtrip matches at rot={rot:F2}");
+        }
+
+        // 4. Disabled panel tracking (global vs area-specific + CGuiInGame reset)
+        var model = new MapModel();
+        model.EnsureNativeHandles();
+        IntPtr guiA = new(4096);
+        IntPtr guiB = new(8192);
+        model.SetPanelDisabled(guiA, 101u, true);
+        check.Expect(model.IsMapDisabled(101u) && !model.IsMapDisabled(102u),
+                     "area-specific DisableGuiPanel disables only target area");
+        model.SetPanelDisabled(guiA, MapSnapshot.ObjectInvalid, true);
+        check.Expect(model.IsMapDisabled(102u), "global DisableGuiPanel disables all areas");
+        model.SetPanelDisabled(guiA, MapSnapshot.ObjectInvalid, false);
+        check.Expect(!model.IsMapDisabled(102u) && model.IsMapDisabled(101u),
+                     "clearing global disable preserves area-specific disable");
+        model.SyncGuiInstance(guiB);
+        check.Expect(!model.IsMapDisabled(101u), "new CGuiInGame instance clears prior session's disabled set");
+
+        // 5. Rust ExploreAnimator wavefront & graceful disabled-state recovery via MapModel
+        model.Snap.Valid = true;
+        model.Snap.HasTileData = true;
+        model.Snap.AreaId = 55;
+        model.Snap.TileW = 6;
+        model.Snap.TileH = 6;
+        model.Snap.PlayerX = 15f;
+        model.Snap.PlayerY = 15f;
+        Array.Clear(model.Snap.ExploredBits, 0, 36);
+        model.Tick(1.0); // establish unexplored baseline
+        check.Expect(model.ActiveAnimCount == 0 && !model.IsMapUnavailable, "baseline area entry starts no animations and map is available");
+
+        Array.Fill(model.Snap.ExploredBits, (byte)1, 0, 36); // mass explore all 36 tiles
+        model.Tick(2.0);
+        model.Tick(2.18);
+        check.Expect(model.ActiveAnimCount > 0 && model.WaveRingCount == 1,
+                     "mass tile discovery triggers radial wavefront and shockwave ring");
+        model.Tick(5.0);
+        check.Expect(model.ActiveAnimCount == 0 && model.WaveRingCount == 0
+                     && model.TileVisuals[35].Visible == 1 && MathF.Abs(model.TileVisuals[35].Alpha - 1f) < 1e-4f,
+                     "wavefront settles cleanly to full opacity");
+
+        // 5b. Server declines map display -> unavailable state -> graceful recovery on re-enable
+        model.SetPanelDisabled(guiB, 55u, true);
+        model.Tick(6.0);
+        check.Expect(model.IsMapUnavailable && model.ActiveAnimCount == 0 && model.WaveRingCount == 0,
+                     "disabled area marks map unavailable and halts animations");
+        model.SetPanelDisabled(guiB, 55u, false);
+        model.Tick(7.0); // re-establishes clean baseline on recovery (no spurious wave on already-explored tiles)
+        check.Expect(!model.IsMapUnavailable && model.ActiveAnimCount == 0 && model.WaveRingCount == 0,
+                     "re-enabling map recovers cleanly with zero spurious discovery flash");
+
+        // 5c. Minimap default placement, label-above, inner-corner resize grabber, and edge/neighbour snapping
+        var mm = new MinimapWindow();
+        bool savedPlaced = MapKnobs.MmPlaced.V;
+        bool savedLock = MapKnobs.Lock.V;
+        string savedLabel = MapKnobs.LabelPos.V;
+        float savedSize = MapKnobs.MinimapSize.V;
+        float savedEdge = Chat.Core.ChatWindow.EdgeThresh;
+        float savedVpW = Chat.Core.ChatWindow.EdgeVpW;
+        float savedVpH = Chat.Core.ChatWindow.EdgeVpH;
+        try
+        {
+            MapKnobs.MmPlaced.V = false;
+            MapKnobs.Lock.V = false;
+            MapKnobs.MinimapSize.V = 210f;
+            MapKnobs.LabelPos.V = MapKnobs.LabelBelow;
+            mm.EnsurePlaced(1920, 1080);
+            check.Expect(mm.X > 1920f * 0.5f && mm.Y > 1080f * 0.5f && mm.GripLeft && mm.GripTop,
+                         "default minimap placement anchors to bottom-right with inner top-left resize grip");
+            MapKnobs.LabelPos.V = MapKnobs.LabelAbove;
+            mm.EnsurePlaced(1920, 1080);
+            check.Expect(mm.LabelAbove && mm.X > 1920f * 0.5f && mm.Y > 1080f * 0.5f,
+                         "label-above mode stays cleanly anchored in bottom-right");
+
+            // Resize from inner top-left corner while anchored bottom-right: dragging up-left grows size
+            // and keeps the bottom-right corner pinned.
+            MapKnobs.LabelPos.V = MapKnobs.LabelBelow;
+            mm.EnsurePlaced(1920, 1080);
+            float origRight = mm.X + mm.Size;
+            float origBot = mm.Y + mm.TotalH;
+            float origSize = mm.Size;
+            float resizedTo = 0f;
+            mm.OnResized = sz => resizedTo = sz;
+            int gx = (int)MathF.Round(mm.X + 4f);
+            int gy = (int)MathF.Round(mm.Y + 4f);
+            check.Expect(mm.MouseButton(model, true, 1, gx, gy, 0, 1), "pressing top-left resize grip starts resize");
+            mm.MouseMove(model, gx - 50, gy - 50, 1920, 1080, 0, 8.0);
+            mm.MouseButton(model, false, 1, gx - 50, gy - 50, 0, 1);
+            check.Expect(mm.Size > origSize + 40f && resizedTo > 240f
+                         && MathF.Abs((mm.X + mm.Size) - origRight) < 1.5f
+                         && MathF.Abs((mm.Y + mm.TotalH) - origBot) < 1.5f,
+                         "dragging inner resize grip grows minimap while keeping bottom-right corner pinned");
+
+            // Locked minimap ignores resize grabber
+            MapKnobs.MinimapSize.V = 210f;
+            mm.EnsurePlaced(1920, 1080);
+            MapKnobs.Lock.V = true;
+            resizedTo = 0f;
+            gx = (int)MathF.Round(mm.X + 4f);
+            gy = (int)MathF.Round(mm.Y + 4f);
+            mm.MouseButton(model, true, 1, gx, gy, 0, 1);
+            mm.MouseMove(model, gx - 60, gy - 60, 1920, 1080, 0, 9.0);
+            mm.MouseButton(model, false, 1, gx - 60, gy - 60, 0, 1);
+            check.Expect(resizedTo == 0f && MathF.Abs(mm.Size - 210f * CX.Ui.Metrics.Scale) < 1f,
+                         "locked minimap refuses resize-grip drag");
+
+            // Drag-move snaps to screen edges and neighbour windows
+            MapKnobs.Lock.V = false;
+            Chat.Core.ChatWindow.EdgeThresh = 12;
+            Chat.Core.ChatWindow.EdgeVpW = 1920;
+            Chat.Core.ChatWindow.EdgeVpH = 1080;
+            mm.X = 300f; mm.Y = 300f;
+            mm.ComputeGeometry(1920, 1080);
+            check.Expect(!mm.GripLeft && !mm.GripTop, "top-left minimap places resize grip in bottom-right");
+            mm.GatherSnapRects = () => new[] { (500f, 300f, 200f, 200f) };
+            int dragX = (int)MathF.Round(mm.X + mm.Size * 0.5f);
+            int dragY = (int)MathF.Round(mm.Y + mm.Size * 0.5f);
+            mm.MouseButton(model, true, 1, dragX, dragY, 0, 1);
+            // Drag so right edge is 5 px left of neighbour at x=500 -> snaps flush to 500 - Size
+            float wantX = 500f - mm.Size - 5f;
+            int targetMx = (int)MathF.Round(dragX + (wantX - 300f));
+            mm.MouseMove(model, targetMx, dragY, 1920, 1080, 0, 10.0);
+            mm.MouseButton(model, false, 1, targetMx, dragY, 0, 1);
+            check.Expect(MathF.Abs((mm.X + mm.Size) - 500f) < 1f,
+                         "minimap drag-move snaps flush against neighbour window");
+        }
+        finally
+        {
+            MapKnobs.MmPlaced.V = savedPlaced;
+            MapKnobs.Lock.V = savedLock;
+            MapKnobs.LabelPos.V = savedLabel;
+            MapKnobs.MinimapSize.V = savedSize;
+            Chat.Core.ChatWindow.EdgeThresh = savedEdge;
+            Chat.Core.ChatWindow.EdgeVpW = savedVpW;
+            Chat.Core.ChatWindow.EdgeVpH = savedVpH;
+        }
+
+        // 5d. Rich custom tileset with >128 distinct minimap tile textures batches all textures without dropping rows
+        {
+            var richModel = new MapModel();
+            richModel.EnsureNativeHandles();
+            try
+            {
+                MapSnapshot rs = richModel.Snap;
+                rs.Valid = true;
+                rs.HasTileData = true;
+                rs.AreaId = 999;
+                rs.TileW = 16;
+                rs.TileH = 16;
+                rs.UniqueIcons.Clear();
+                rs.UniqueIconTids = new int[200];
+                for (int i = 0; i < 200; i++)
+                {
+                    rs.UniqueIcons.Add($"tile_{i:D3}");
+                    rs.UniqueIconTids[i] = 1000 + i;
+                }
+                for (int i = 0; i < 256; i++)
+                {
+                    rs.ExploredBits[i] = 1;
+                    rs.TileIconIdx[i] = (short)(i % 200);
+                    rs.TileOrient[i] = (byte)(i & 3);
+                }
+                richModel.Tick(1.0);
+                var renderer = new MapRenderer();
+                var bg = new CX.Ui.VertexBatch(0f, 0f);
+                var fg = new CX.Ui.VertexBatch(0f, 0f);
+                var xf = new MapViewTransform(80f, 80f, 200f, 200f, 2f, 0f);
+                renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
+                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: false, false, false, default, false, 0, 0f, 0f);
+                int fullFgVerts = fg.VertexCount;
+                check.Expect(renderer.LastTileBucketCount == 200,
+                             $"renderer batches all 200 distinct tile textures (got {renderer.LastTileBucketCount}, no 128 cap)");
+                renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
+                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: true, false, false, default, false, 0, 0f, 0f);
+                int mmFgVerts = fg.VertexCount;
+                check.Expect(fullFgVerts > mmFgVerts && mmFgVerts == 12,
+                             $"camera FOV cone draws on regular map only (full={fullFgVerts}, minimap={mmFgVerts})");
+            }
+            finally
+            {
+                richModel.ReleaseNativeHandles();
+            }
+        }
+
+        // 5e. Adaptive camera cone tone computation & luminance/hue polarity adaptation
+        {
+            byte[] warmDark = new byte[4 * 4 * 3];
+            byte[] coolDark = new byte[4 * 4 * 3];
+            byte[] brightSnow = new byte[4 * 4 * 4];
+            for (int i = 0, o3 = 0, o4 = 0; i < 16; i++, o3 += 3, o4 += 4)
+            {
+                warmDark[o3] = 95; warmDark[o3 + 1] = 70; warmDark[o3 + 2] = 35;
+                coolDark[o3] = 35; coolDark[o3 + 1] = 65; coolDark[o3 + 2] = 105;
+                // Half opaque snow, half transparent padding (alpha=0 must not darken mean!)
+                bool opaque = i < 8;
+                brightSnow[o4] = opaque ? (byte)230 : (byte)0;
+                brightSnow[o4 + 1] = opaque ? (byte)235 : (byte)0;
+                brightSnow[o4 + 2] = opaque ? (byte)245 : (byte)0;
+                brightSnow[o4 + 3] = opaque ? (byte)255 : (byte)0;
+            }
+            TileTone tWarm = MapTileTone.ComputeTone(warmDark, 4, 4, 3);
+            TileTone tCool = MapTileTone.ComputeTone(coolDark, 4, 4, 3);
+            TileTone tSnow = MapTileTone.ComputeTone(brightSnow, 4, 4, 4);
+            check.Expect(tWarm.Known && tWarm.Luma < 0.4f && tWarm.R > tWarm.B,
+                         "ComputeTone detects warm dark terrain RGB and luminance");
+            check.Expect(tCool.Known && tCool.Luma < 0.4f && tCool.B > tCool.R,
+                         "ComputeTone detects cool dark terrain RGB and luminance");
+            check.Expect(tSnow.Known && tSnow.Luma > 0.85f,
+                         "ComputeTone skips transparent RGBA padding and detects bright snow");
+
+            AdaptiveConeStyle cWarm = MapTileTone.AdaptiveCone(tWarm.R, tWarm.G, tWarm.B, tWarm.Luma, darkMode: false);
+            AdaptiveConeStyle cCool = MapTileTone.AdaptiveCone(tCool.R, tCool.G, tCool.B, tCool.Luma, darkMode: false);
+            AdaptiveConeStyle cSnow = MapTileTone.AdaptiveCone(tSnow.R, tSnow.G, tSnow.B, tSnow.Luma, darkMode: true);
+            check.Expect(MapTileTone.Luma(cWarm.FillR, cWarm.FillG, cWarm.FillB) > 0.85f
+                         && MapTileTone.Luma(cWarm.ContrastR, cWarm.ContrastG, cWarm.ContrastB) < 0.15f
+                         && cWarm.FillB > cWarm.FillR,
+                         "warm dark map selects luminous cool-shifted cone with dark contrast halo");
+            check.Expect(MapTileTone.Luma(cCool.FillR, cCool.FillG, cCool.FillB) > 0.85f
+                         && cCool.FillR > cCool.FillB,
+                         "cool dark map selects luminous warm-shifted ivory-gold cone");
+            check.Expect(MapTileTone.Luma(cSnow.FillR, cSnow.FillG, cSnow.FillB) < 0.20f
+                         && MapTileTone.Luma(cSnow.ContrastR, cSnow.ContrastG, cSnow.ContrastB) > 0.90f,
+                         "bright snow map flips polarity to deep ink cone with luminous white contrast halo");
+        }
+
+        // 6. PinEditorModal multiline long-text contract (legacy server free-text pin parity)
+        model.ReleaseNativeHandles();
+        var modal = new PinEditorModal();
+        string? savedText = null;
+        bool? savedIsEdit = null;
+        modal.OnSave = (isEdit, _, _, _, _, text) => { savedIsEdit = isEdit; savedText = text; };
+        string bigBio = new string('X', 5000) + "\nLine 2\n" + new string('Y', 3000);
+        modal.OpenAdd(12f, 34f, 0f, bigBio);
+        check.Expect(modal.Open && modal.Text.Length == bigBio.Length,
+                     "PinEditorModal preserves 8KB multiline note verbatim");
+        modal.Commit();
+        check.Expect(!modal.Open && savedIsEdit == false && savedText == bigBio,
+                     "PinEditorModal commits full untruncated multiline text cleanly");
+
+        log.Info(check.Ok ? "MapSelfCheck: passed" : "MapSelfCheck: FAILED");
+    }
+}

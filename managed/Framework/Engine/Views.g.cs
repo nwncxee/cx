@@ -505,6 +505,18 @@ global using unsafe SendInputMergeItemFn = delegate* unmanaged<nint, uint, uint,
 global using unsafe SendInputCancelActionFn = delegate* unmanaged<nint, ushort, ushort, void>;
 global using unsafe SendInputAttackFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe PartyMemberPortraitClickFn = delegate* unmanaged<nint, void>;
+global using unsafe GuiInGameToggleMapFn = delegate* unmanaged<nint, void>;
+global using unsafe GuiInGameDisableGuiPanelFn = delegate* unmanaged<nint, int, uint, void>;
+global using unsafe GuiInGameEnableGuiPanelFn = delegate* unmanaged<nint, int, int, uint, void>;
+global using unsafe GuiInGamePopUpGuiPanelFn = delegate* unmanaged<nint, int, void>;
+global using unsafe AreaRemoveMapPinFn = delegate* unmanaged<nint, uint, void>;
+global using unsafe NetLayerGetGameMasterPermisionFn = delegate* unmanaged<nint, int>;
+global using unsafe MsgCreateWriteMessageFn = delegate* unmanaged<nint, uint, uint, int, void>;
+global using unsafe MsgWriteFloatFn = delegate* unmanaged<nint, float, float, int, void>;
+global using unsafe MsgWriteIntFn = delegate* unmanaged<nint, int, int, void>;
+global using unsafe MsgWriteCExoStringFn = delegate* unmanaged<nint, nint, int, void>;
+global using unsafe MsgGetWriteMessageFn = delegate* unmanaged<nint, nint, nint, int>;
+global using unsafe MsgWriteObjectIdClientFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe AurPrintStringFn = delegate* unmanaged<byte*, int, int, float, float, float, float, byte*, void>;
 global using unsafe CameraRenderSceneFn = delegate* unmanaged<nint, void>;
 global using unsafe CameraUpscaleViewportFn = delegate* unmanaged<nint, float*, float*, float*, byte>;
@@ -1677,12 +1689,22 @@ public readonly unsafe partial struct CGuiInGame(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.GuiInGameActionQueue"/>
     public ref CPanelActionQueue ActionQueuePanel => ref *(CPanelActionQueue*)(Ptr + EngineLayout.GuiInGameActionQueue);
+    /// <inheritdoc cref="EngineLayout.GuiInGameAreaMap"/>
+    public ref CGuiPanel AreaMap => ref *(CGuiPanel*)(Ptr + EngineLayout.GuiInGameAreaMap);
     /// <inheritdoc cref="EngineLayout.InGameGuiChatWindow"/>
     public ref IntPtr ChatWindow => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiChatWindow);
     /// <inheritdoc cref="SymbolMap.CloseDialog"/>
     public void CloseDialog() => EngineFn.CloseDialog(Ptr);
     /// <inheritdoc cref="EngineLayout.InGameGuiDialog"/>
     public ref IntPtr Dialog => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiDialog);
+    /// <inheritdoc cref="SymbolMap.GuiInGameDisableGuiPanel"/>
+    public void GuiInGameDisableGuiPanel(int panel, uint target) => EngineFn.GuiInGameDisableGuiPanel(Ptr, panel, target);
+    /// <inheritdoc cref="SymbolMap.GuiInGameEnableGuiPanel"/>
+    public void GuiInGameEnableGuiPanel(int panel, int clear, uint target) => EngineFn.GuiInGameEnableGuiPanel(Ptr, panel, clear, target);
+    /// <inheritdoc cref="SymbolMap.GuiInGamePopUpGuiPanel"/>
+    public void GuiInGamePopUpGuiPanel(int panel) => EngineFn.GuiInGamePopUpGuiPanel(Ptr, panel);
+    /// <inheritdoc cref="SymbolMap.GuiInGameToggleMap"/>
+    public void GuiInGameToggleMap() => EngineFn.GuiInGameToggleMap(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiInGameToggleOff"/>
     public void GuiInGameToggleOff() => EngineFn.GuiInGameToggleOff(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiInGameUnToggleOff"/>
@@ -2109,6 +2131,8 @@ public readonly unsafe partial struct CNWCArea(IntPtr ptr)
     public int AreaNoNonWalkPolysInDoors(float x1, float y1, float x2, float y2, float zMin, float zMax, float radius, uint callerOid, uint* blockingOid, int checkOpen, IntPtr excludeList, int transparent) => EngineFn.AreaNoNonWalkPolysInDoors(Ptr, x1, y1, x2, y2, zMin, zMax, radius, callerOid, blockingOid, checkOpen, excludeList, transparent);
     /// <inheritdoc cref="SymbolMap.AreaReloadBorder"/>
     public void AreaReloadBorder() => EngineFn.AreaReloadBorder(Ptr);
+    /// <inheritdoc cref="SymbolMap.AreaRemoveMapPin"/>
+    public void AreaRemoveMapPin(uint pinId) => EngineFn.AreaRemoveMapPin(Ptr, pinId);
     /// <inheritdoc cref="SymbolMap.AreaSetAreaLightColor"/>
     public void AreaSetAreaLightColor(uint slot, VectorArg colour, float fade) => EngineFn.AreaSetAreaLightColor(Ptr, slot, colour, fade);
     /// <inheritdoc cref="SymbolMap.AreaSetAreaLightDirection"/>
@@ -2171,8 +2195,14 @@ public readonly unsafe partial struct CNWCArea(IntPtr ptr)
     public ref int IsNight => ref *(int*)(Ptr + EngineLayout.AreaIsNight);
     /// <inheritdoc cref="EngineLayout.AreaLightningFlash"/>
     public ref float LightningFlash => ref *(float*)(Ptr + EngineLayout.AreaLightningFlash);
+    /// <inheritdoc cref="EngineLayout.AreaMapPinCount"/>
+    public ref int MapPinCount => ref *(int*)(Ptr + EngineLayout.AreaMapPinCount);
+    /// <inheritdoc cref="EngineLayout.AreaMapPins"/>
+    public ref IntPtr MapPins => ref *(IntPtr*)(Ptr + EngineLayout.AreaMapPins);
     /// <inheritdoc cref="EngineLayout.AreaMoonDirection"/>
     public Span<float> MoonDirection { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AreaMoonDirection), 3); }
+    /// <inheritdoc cref="EngineLayout.AreaName"/>
+    public ref ExoStringRec Name => ref *(ExoStringRec*)(Ptr + EngineLayout.AreaName);
     /// <inheritdoc cref="EngineLayout.AreaNightAmbient"/>
     public Span<float> NightAmbient { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.AreaNightAmbient), 3); }
     /// <inheritdoc cref="EngineLayout.AreaNightDiffuse"/>
@@ -2483,6 +2513,25 @@ public readonly unsafe partial struct CNWCItem(IntPtr ptr)
     public ref int StackSize => ref *(int*)(Ptr + EngineLayout.ItemStackSize);
     /// <inheritdoc cref="EngineLayout.ItemUsable"/>
     public ref int Usable => ref *(int*)(Ptr + EngineLayout.ItemUsable);
+}
+
+/// <summary>Typed view of an engine <c>CNWCMapPin*</c>.</summary>
+public readonly unsafe partial struct CNWCMapPin(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.MapPinAsObject"/>
+    public CNWCObject AsObject => new(Ptr + EngineLayout.MapPinAsObject);
+    /// <inheritdoc cref="EngineLayout.MapPinEnabled"/>
+    public ref int Enabled => ref *(int*)(Ptr + EngineLayout.MapPinEnabled);
+    /// <inheritdoc cref="EngineLayout.MapPinId"/>
+    public ref uint Id => ref *(uint*)(Ptr + EngineLayout.MapPinId);
+    /// <inheritdoc cref="EngineLayout.MapPinIsPlayer"/>
+    public ref int IsPlayer => ref *(int*)(Ptr + EngineLayout.MapPinIsPlayer);
+    /// <inheritdoc cref="EngineLayout.MapPinNote"/>
+    public ref ExoStringRec Note => ref *(ExoStringRec*)(Ptr + EngineLayout.MapPinNote);
 }
 
 /// <summary>Typed view of an engine <c>CNWCModule*</c>.</summary>
@@ -2892,8 +2941,14 @@ public readonly unsafe partial struct CNWTile(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.TileExplored"/>
+    public ref int Explored => ref *(int*)(Ptr + EngineLayout.TileExplored);
     /// <inheritdoc cref="EngineLayout.TileId"/>
     public ref int Id => ref *(int*)(Ptr + EngineLayout.TileId);
+    /// <inheritdoc cref="EngineLayout.TileOrientation"/>
+    public ref int Orientation => ref *(int*)(Ptr + EngineLayout.TileOrientation);
+    /// <inheritdoc cref="EngineLayout.TileData"/>
+    public ref CNWTileData TileData => ref *(CNWTileData*)(Ptr + EngineLayout.TileData);
     /// <inheritdoc cref="EngineLayout.TileStride"/>
     public CNWTile this[int i] => new(Ptr + i * EngineLayout.TileStride);
 }
@@ -2909,6 +2964,8 @@ public readonly unsafe partial struct CNWTileData(IntPtr ptr)
     public Span<ExoStringRec> Corners { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.TileDataCorners), 4); }
     /// <inheritdoc cref="EngineLayout.TileDataEdges"/>
     public Span<ExoStringRec> Edges { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.TileDataEdges), 4); }
+    /// <inheritdoc cref="EngineLayout.TileDataMapIcon"/>
+    public Span<byte> MapIcon { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.TileDataMapIcon), 16); }
     /// <inheritdoc cref="SymbolMap.TileDataGetModelResRef"/>
     public void TileDataGetModelResRef(void* ret) => EngineFn.TileDataGetModelResRef(ret, Ptr);
 }
@@ -2952,6 +3009,8 @@ public readonly unsafe partial struct CNetLayer(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="SymbolMap.GetServerNetworkAddress"/>
     public void GetServerNetworkAddress(void* ret) => EngineFn.GetServerNetworkAddress(ret, Ptr);
+    /// <inheritdoc cref="SymbolMap.NetLayerGetGameMasterPermision"/>
+    public int NetLayerGetGameMasterPermision() => EngineFn.NetLayerGetGameMasterPermision(Ptr);
     /// <inheritdoc cref="SymbolMap.NetProcessReceivedFrames"/>
     public long NetProcessReceivedFrames(int frames) => EngineFn.NetProcessReceivedFrames(Ptr, frames);
 }
@@ -3062,10 +3121,22 @@ public readonly unsafe partial struct CPanelPartyMember(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.PartyMemberAreaId"/>
+    public ref uint AreaId => ref *(uint*)(Ptr + EngineLayout.PartyMemberAreaId);
+    /// <inheritdoc cref="EngineLayout.PartyMemberHp"/>
+    public ref int Hp => ref *(int*)(Ptr + EngineLayout.PartyMemberHp);
+    /// <inheritdoc cref="EngineLayout.PartyMemberMasterId"/>
+    public ref uint MasterId => ref *(uint*)(Ptr + EngineLayout.PartyMemberMasterId);
+    /// <inheritdoc cref="EngineLayout.PartyMemberMaxHp"/>
+    public ref int MaxHp => ref *(int*)(Ptr + EngineLayout.PartyMemberMaxHp);
+    /// <inheritdoc cref="EngineLayout.PartyMemberName"/>
+    public ref ExoStringRec Name => ref *(ExoStringRec*)(Ptr + EngineLayout.PartyMemberName);
     /// <inheritdoc cref="EngineLayout.PartyMemberObjectId"/>
     public ref uint ObjectId => ref *(uint*)(Ptr + EngineLayout.PartyMemberObjectId);
     /// <inheritdoc cref="SymbolMap.PartyMemberPortraitClick"/>
     public void PartyMemberPortraitClick() => EngineFn.PartyMemberPortraitClick(Ptr);
+    /// <inheritdoc cref="EngineLayout.PartyMemberPos"/>
+    public ref System.Numerics.Vector3 Pos => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.PartyMemberPos);
 }
 
 /// <summary>Typed view of an engine <c>CPanelQuickBar*</c>.</summary>
@@ -6762,6 +6833,54 @@ public static unsafe class EngineFn
     private static bool _PartyMemberPortraitClickDone;
     /// <inheritdoc cref="SymbolMap.PartyMemberPortraitClick"/>
     public static PartyMemberPortraitClickFn PartyMemberPortraitClick => (PartyMemberPortraitClickFn)(_PartyMemberPortraitClickDone ? _PartyMemberPortraitClick : Resolve(ref _PartyMemberPortraitClick, ref _PartyMemberPortraitClickDone, SymbolMap.PartyMemberPortraitClick));
+    private static IntPtr _GuiInGameToggleMap;
+    private static bool _GuiInGameToggleMapDone;
+    /// <inheritdoc cref="SymbolMap.GuiInGameToggleMap"/>
+    public static GuiInGameToggleMapFn GuiInGameToggleMap => (GuiInGameToggleMapFn)(_GuiInGameToggleMapDone ? _GuiInGameToggleMap : Resolve(ref _GuiInGameToggleMap, ref _GuiInGameToggleMapDone, SymbolMap.GuiInGameToggleMap));
+    private static IntPtr _GuiInGameDisableGuiPanel;
+    private static bool _GuiInGameDisableGuiPanelDone;
+    /// <inheritdoc cref="SymbolMap.GuiInGameDisableGuiPanel"/>
+    public static GuiInGameDisableGuiPanelFn GuiInGameDisableGuiPanel => (GuiInGameDisableGuiPanelFn)(_GuiInGameDisableGuiPanelDone ? _GuiInGameDisableGuiPanel : Resolve(ref _GuiInGameDisableGuiPanel, ref _GuiInGameDisableGuiPanelDone, SymbolMap.GuiInGameDisableGuiPanel));
+    private static IntPtr _GuiInGameEnableGuiPanel;
+    private static bool _GuiInGameEnableGuiPanelDone;
+    /// <inheritdoc cref="SymbolMap.GuiInGameEnableGuiPanel"/>
+    public static GuiInGameEnableGuiPanelFn GuiInGameEnableGuiPanel => (GuiInGameEnableGuiPanelFn)(_GuiInGameEnableGuiPanelDone ? _GuiInGameEnableGuiPanel : Resolve(ref _GuiInGameEnableGuiPanel, ref _GuiInGameEnableGuiPanelDone, SymbolMap.GuiInGameEnableGuiPanel));
+    private static IntPtr _GuiInGamePopUpGuiPanel;
+    private static bool _GuiInGamePopUpGuiPanelDone;
+    /// <inheritdoc cref="SymbolMap.GuiInGamePopUpGuiPanel"/>
+    public static GuiInGamePopUpGuiPanelFn GuiInGamePopUpGuiPanel => (GuiInGamePopUpGuiPanelFn)(_GuiInGamePopUpGuiPanelDone ? _GuiInGamePopUpGuiPanel : Resolve(ref _GuiInGamePopUpGuiPanel, ref _GuiInGamePopUpGuiPanelDone, SymbolMap.GuiInGamePopUpGuiPanel));
+    private static IntPtr _AreaRemoveMapPin;
+    private static bool _AreaRemoveMapPinDone;
+    /// <inheritdoc cref="SymbolMap.AreaRemoveMapPin"/>
+    public static AreaRemoveMapPinFn AreaRemoveMapPin => (AreaRemoveMapPinFn)(_AreaRemoveMapPinDone ? _AreaRemoveMapPin : Resolve(ref _AreaRemoveMapPin, ref _AreaRemoveMapPinDone, SymbolMap.AreaRemoveMapPin));
+    private static IntPtr _NetLayerGetGameMasterPermision;
+    private static bool _NetLayerGetGameMasterPermisionDone;
+    /// <inheritdoc cref="SymbolMap.NetLayerGetGameMasterPermision"/>
+    public static NetLayerGetGameMasterPermisionFn NetLayerGetGameMasterPermision => (NetLayerGetGameMasterPermisionFn)(_NetLayerGetGameMasterPermisionDone ? _NetLayerGetGameMasterPermision : Resolve(ref _NetLayerGetGameMasterPermision, ref _NetLayerGetGameMasterPermisionDone, SymbolMap.NetLayerGetGameMasterPermision));
+    private static IntPtr _MsgCreateWriteMessage;
+    private static bool _MsgCreateWriteMessageDone;
+    /// <inheritdoc cref="SymbolMap.MsgCreateWriteMessage"/>
+    public static MsgCreateWriteMessageFn MsgCreateWriteMessage => (MsgCreateWriteMessageFn)(_MsgCreateWriteMessageDone ? _MsgCreateWriteMessage : Resolve(ref _MsgCreateWriteMessage, ref _MsgCreateWriteMessageDone, SymbolMap.MsgCreateWriteMessage));
+    private static IntPtr _MsgWriteFloat;
+    private static bool _MsgWriteFloatDone;
+    /// <inheritdoc cref="SymbolMap.MsgWriteFloat"/>
+    public static MsgWriteFloatFn MsgWriteFloat => (MsgWriteFloatFn)(_MsgWriteFloatDone ? _MsgWriteFloat : Resolve(ref _MsgWriteFloat, ref _MsgWriteFloatDone, SymbolMap.MsgWriteFloat));
+    private static IntPtr _MsgWriteInt;
+    private static bool _MsgWriteIntDone;
+    /// <inheritdoc cref="SymbolMap.MsgWriteInt"/>
+    public static MsgWriteIntFn MsgWriteInt => (MsgWriteIntFn)(_MsgWriteIntDone ? _MsgWriteInt : Resolve(ref _MsgWriteInt, ref _MsgWriteIntDone, SymbolMap.MsgWriteInt));
+    private static IntPtr _MsgWriteCExoString;
+    private static bool _MsgWriteCExoStringDone;
+    /// <inheritdoc cref="SymbolMap.MsgWriteCExoString"/>
+    public static MsgWriteCExoStringFn MsgWriteCExoString => (MsgWriteCExoStringFn)(_MsgWriteCExoStringDone ? _MsgWriteCExoString : Resolve(ref _MsgWriteCExoString, ref _MsgWriteCExoStringDone, SymbolMap.MsgWriteCExoString));
+    private static IntPtr _MsgGetWriteMessage;
+    private static bool _MsgGetWriteMessageDone;
+    /// <inheritdoc cref="SymbolMap.MsgGetWriteMessage"/>
+    public static MsgGetWriteMessageFn MsgGetWriteMessage => (MsgGetWriteMessageFn)(_MsgGetWriteMessageDone ? _MsgGetWriteMessage : Resolve(ref _MsgGetWriteMessage, ref _MsgGetWriteMessageDone, SymbolMap.MsgGetWriteMessage));
+    private static IntPtr _MsgWriteObjectIdClient;
+    private static bool _MsgWriteObjectIdClientDone;
+    /// <inheritdoc cref="SymbolMap.MsgWriteObjectIdClient"/>
+    public static MsgWriteObjectIdClientFn MsgWriteObjectIdClient => (MsgWriteObjectIdClientFn)(_MsgWriteObjectIdClientDone ? _MsgWriteObjectIdClient : Resolve(ref _MsgWriteObjectIdClient, ref _MsgWriteObjectIdClientDone, SymbolMap.MsgWriteObjectIdClient));
     private static IntPtr _AurPrintString;
     private static bool _AurPrintStringDone;
     /// <inheritdoc cref="SymbolMap.AurPrintString"/>
@@ -9916,6 +10035,78 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.PartyMemberPortraitClick"/>; returns the slot holding the next layer, or null.</summary>
     public static PartyMemberPortraitClickFn* ChainPartyMemberPortraitClick(this HookService h, PartyMemberPortraitClickFn handler, int priority) =>
         (PartyMemberPortraitClickFn*)h.Chain(SymbolMap.PartyMemberPortraitClick, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiInGameToggleMap"/>; returns the original, or null.</summary>
+    public static GuiInGameToggleMapFn InstallGuiInGameToggleMap(this HookService h, GuiInGameToggleMapFn handler) =>
+        (GuiInGameToggleMapFn)h.Install(SymbolMap.GuiInGameToggleMap, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiInGameToggleMap"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiInGameToggleMapFn* ChainGuiInGameToggleMap(this HookService h, GuiInGameToggleMapFn handler, int priority) =>
+        (GuiInGameToggleMapFn*)h.Chain(SymbolMap.GuiInGameToggleMap, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiInGameDisableGuiPanel"/>; returns the original, or null.</summary>
+    public static GuiInGameDisableGuiPanelFn InstallGuiInGameDisableGuiPanel(this HookService h, GuiInGameDisableGuiPanelFn handler) =>
+        (GuiInGameDisableGuiPanelFn)h.Install(SymbolMap.GuiInGameDisableGuiPanel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiInGameDisableGuiPanel"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiInGameDisableGuiPanelFn* ChainGuiInGameDisableGuiPanel(this HookService h, GuiInGameDisableGuiPanelFn handler, int priority) =>
+        (GuiInGameDisableGuiPanelFn*)h.Chain(SymbolMap.GuiInGameDisableGuiPanel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiInGameEnableGuiPanel"/>; returns the original, or null.</summary>
+    public static GuiInGameEnableGuiPanelFn InstallGuiInGameEnableGuiPanel(this HookService h, GuiInGameEnableGuiPanelFn handler) =>
+        (GuiInGameEnableGuiPanelFn)h.Install(SymbolMap.GuiInGameEnableGuiPanel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiInGameEnableGuiPanel"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiInGameEnableGuiPanelFn* ChainGuiInGameEnableGuiPanel(this HookService h, GuiInGameEnableGuiPanelFn handler, int priority) =>
+        (GuiInGameEnableGuiPanelFn*)h.Chain(SymbolMap.GuiInGameEnableGuiPanel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiInGamePopUpGuiPanel"/>; returns the original, or null.</summary>
+    public static GuiInGamePopUpGuiPanelFn InstallGuiInGamePopUpGuiPanel(this HookService h, GuiInGamePopUpGuiPanelFn handler) =>
+        (GuiInGamePopUpGuiPanelFn)h.Install(SymbolMap.GuiInGamePopUpGuiPanel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiInGamePopUpGuiPanel"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiInGamePopUpGuiPanelFn* ChainGuiInGamePopUpGuiPanel(this HookService h, GuiInGamePopUpGuiPanelFn handler, int priority) =>
+        (GuiInGamePopUpGuiPanelFn*)h.Chain(SymbolMap.GuiInGamePopUpGuiPanel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AreaRemoveMapPin"/>; returns the original, or null.</summary>
+    public static AreaRemoveMapPinFn InstallAreaRemoveMapPin(this HookService h, AreaRemoveMapPinFn handler) =>
+        (AreaRemoveMapPinFn)h.Install(SymbolMap.AreaRemoveMapPin, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AreaRemoveMapPin"/>; returns the slot holding the next layer, or null.</summary>
+    public static AreaRemoveMapPinFn* ChainAreaRemoveMapPin(this HookService h, AreaRemoveMapPinFn handler, int priority) =>
+        (AreaRemoveMapPinFn*)h.Chain(SymbolMap.AreaRemoveMapPin, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.NetLayerGetGameMasterPermision"/>; returns the original, or null.</summary>
+    public static NetLayerGetGameMasterPermisionFn InstallNetLayerGetGameMasterPermision(this HookService h, NetLayerGetGameMasterPermisionFn handler) =>
+        (NetLayerGetGameMasterPermisionFn)h.Install(SymbolMap.NetLayerGetGameMasterPermision, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.NetLayerGetGameMasterPermision"/>; returns the slot holding the next layer, or null.</summary>
+    public static NetLayerGetGameMasterPermisionFn* ChainNetLayerGetGameMasterPermision(this HookService h, NetLayerGetGameMasterPermisionFn handler, int priority) =>
+        (NetLayerGetGameMasterPermisionFn*)h.Chain(SymbolMap.NetLayerGetGameMasterPermision, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.MsgCreateWriteMessage"/>; returns the original, or null.</summary>
+    public static MsgCreateWriteMessageFn InstallMsgCreateWriteMessage(this HookService h, MsgCreateWriteMessageFn handler) =>
+        (MsgCreateWriteMessageFn)h.Install(SymbolMap.MsgCreateWriteMessage, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.MsgCreateWriteMessage"/>; returns the slot holding the next layer, or null.</summary>
+    public static MsgCreateWriteMessageFn* ChainMsgCreateWriteMessage(this HookService h, MsgCreateWriteMessageFn handler, int priority) =>
+        (MsgCreateWriteMessageFn*)h.Chain(SymbolMap.MsgCreateWriteMessage, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.MsgWriteFloat"/>; returns the original, or null.</summary>
+    public static MsgWriteFloatFn InstallMsgWriteFloat(this HookService h, MsgWriteFloatFn handler) =>
+        (MsgWriteFloatFn)h.Install(SymbolMap.MsgWriteFloat, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.MsgWriteFloat"/>; returns the slot holding the next layer, or null.</summary>
+    public static MsgWriteFloatFn* ChainMsgWriteFloat(this HookService h, MsgWriteFloatFn handler, int priority) =>
+        (MsgWriteFloatFn*)h.Chain(SymbolMap.MsgWriteFloat, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.MsgWriteInt"/>; returns the original, or null.</summary>
+    public static MsgWriteIntFn InstallMsgWriteInt(this HookService h, MsgWriteIntFn handler) =>
+        (MsgWriteIntFn)h.Install(SymbolMap.MsgWriteInt, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.MsgWriteInt"/>; returns the slot holding the next layer, or null.</summary>
+    public static MsgWriteIntFn* ChainMsgWriteInt(this HookService h, MsgWriteIntFn handler, int priority) =>
+        (MsgWriteIntFn*)h.Chain(SymbolMap.MsgWriteInt, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.MsgWriteCExoString"/>; returns the original, or null.</summary>
+    public static MsgWriteCExoStringFn InstallMsgWriteCExoString(this HookService h, MsgWriteCExoStringFn handler) =>
+        (MsgWriteCExoStringFn)h.Install(SymbolMap.MsgWriteCExoString, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.MsgWriteCExoString"/>; returns the slot holding the next layer, or null.</summary>
+    public static MsgWriteCExoStringFn* ChainMsgWriteCExoString(this HookService h, MsgWriteCExoStringFn handler, int priority) =>
+        (MsgWriteCExoStringFn*)h.Chain(SymbolMap.MsgWriteCExoString, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.MsgGetWriteMessage"/>; returns the original, or null.</summary>
+    public static MsgGetWriteMessageFn InstallMsgGetWriteMessage(this HookService h, MsgGetWriteMessageFn handler) =>
+        (MsgGetWriteMessageFn)h.Install(SymbolMap.MsgGetWriteMessage, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.MsgGetWriteMessage"/>; returns the slot holding the next layer, or null.</summary>
+    public static MsgGetWriteMessageFn* ChainMsgGetWriteMessage(this HookService h, MsgGetWriteMessageFn handler, int priority) =>
+        (MsgGetWriteMessageFn*)h.Chain(SymbolMap.MsgGetWriteMessage, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.MsgWriteObjectIdClient"/>; returns the original, or null.</summary>
+    public static MsgWriteObjectIdClientFn InstallMsgWriteObjectIdClient(this HookService h, MsgWriteObjectIdClientFn handler) =>
+        (MsgWriteObjectIdClientFn)h.Install(SymbolMap.MsgWriteObjectIdClient, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.MsgWriteObjectIdClient"/>; returns the slot holding the next layer, or null.</summary>
+    public static MsgWriteObjectIdClientFn* ChainMsgWriteObjectIdClient(this HookService h, MsgWriteObjectIdClientFn handler, int priority) =>
+        (MsgWriteObjectIdClientFn*)h.Chain(SymbolMap.MsgWriteObjectIdClient, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AurPrintString"/>; returns the original, or null.</summary>
     public static AurPrintStringFn InstallAurPrintString(this HookService h, AurPrintStringFn handler) =>
         (AurPrintStringFn)h.Install(SymbolMap.AurPrintString, (IntPtr)handler);

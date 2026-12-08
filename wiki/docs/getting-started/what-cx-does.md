@@ -24,6 +24,7 @@ CX faithfully keeps the stock interface working while adding quality-of-life imp
 - Conversation window
 - Inventory window
 - [Spellbook replacer, NWN2-style Quickcast widget, and multi-page Spell Radial](spellbook.md)
+- [Area map replacer & persistent MMO-style minimap](map.md)
 - Radial menu & dedicated panels for CX settings and mod management
 
 Camera upgrades include smoothing, field-of-view and anchor controls for true third-person play, an Action Camera mode, and a Free Camera mode for screenshots.
