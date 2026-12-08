@@ -21,6 +21,9 @@ internal static unsafe partial class Weather
     private const float GradeMax = 1f;
     /// <summary>Metres along the heading a foot must sit off the centre to set the ground's grade.</summary>
     private const float GradeRunMin = 0.05f;
+    /// <summary>Maximum vertical drift between the creature's origin and its lowest foot for the level fallback plane:
+    /// covers walking animations whose feet dip below or hover above the origin while refusing floating upper-body meshes.</summary>
+    private const float GroundDriftMax = 0.25f;
     /// <summary>The smallest half-size a pad is pressed at, so a leg tip still shows at the field's texel.</summary>
     private const float PadMinHalf = 0.03f;
     /// <summary>A mounted body's hoof nodes, front left, front right, hind left, hind right: its horse's feet.</summary>
@@ -67,16 +70,15 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>Presses a print under each planted foot of <paramref name="s"/>'s body and throws one splash at the first;
-    /// false when the body gives no foot geometry, so the caller presses the stand-in stamp.</summary>
+    /// false when the body gives no foot geometry near the ground, so the caller presses the stand-in stamp.</summary>
     private static bool OwnFeet(in StepFacts s, float now)
     {
         if (s.Body.IsNull || !float.IsFinite(s.At.X) || !float.IsFinite(s.At.Y) || !float.IsFinite(s.At.Z)) return false;
         Vector2 h = Heading(s.Facing);
         Span<Foot> feet = stackalloc Foot[FeetMax];
         int n = ReadFeet(s.Body, h, feet);
-        if (n == 0) return false;
+        if (n == 0 || !Plant(feet[..n], Vector2.Dot(new Vector2(s.At.X, s.At.Y), h), s.At.Z)) return false;
         if (!Footfall(s.Id, now, out _)) return true;
-        Plant(feet[..n], Vector2.Dot(new Vector2(s.At.X, s.At.Y), h), s.At.Z);
         bool pressed = false, splashed = false;
         foreach (ref readonly Foot f in feet[..n])
         {
@@ -227,10 +229,12 @@ internal static unsafe partial class Weather
         return true;
     }
 
-    /// <summary>Marks the planted feet. The ground is a line through the creature's centre along its heading, at a grade
-    /// no foot sinks below: of the grades flat and through each foot, the flattest that plants as many as any, up to two.
+    /// <summary>Marks the planted feet. Prefers the flattest ground line through the creature's centre that no foot
+    /// sinks below, planting up to two feet; when no centre-pinned line plants any, falls back to a level plane at the
+    /// lowest foot if it sits within <see cref="GroundDriftMax"/> of <paramref name="ground"/>. Returns true when at
+    /// least one foot was planted.
     /// ponytail: no slope across the heading is read; read the walkmesh's normal under the creature if one shows.</summary>
-    private static void Plant(Span<Foot> feet, float centre, float ground)
+    private static bool Plant(Span<Foot> feet, float centre, float ground)
     {
         int most = 0;
         for (int c = -1; c < feet.Length; c++)
@@ -241,8 +245,21 @@ internal static unsafe partial class Weather
         for (int c = -1; c < feet.Length && need > 0; c++)
             if (Grade(feet, c, centre, ground, out float g) && PlantedCount(feet, centre, ground, g) >= need
                 && (!found || MathF.Abs(g) < MathF.Abs(grade))) { found = true; grade = g; }
-        for (int i = 0; i < feet.Length; i++)
-            feet[i].Down = found && feet[i].Low - ground - grade * (feet[i].Along - centre) < PlantedTol;
+        if (found)
+        {
+            for (int i = 0; i < feet.Length; i++)
+                feet[i].Down = feet[i].Low - ground - grade * (feet[i].Along - centre) < PlantedTol;
+            return true;
+        }
+        float low = float.MaxValue;
+        for (int i = 0; i < feet.Length; i++) low = MathF.Min(low, feet[i].Low);
+        if (!float.IsFinite(low) || MathF.Abs(low - ground) > GroundDriftMax)
+        {
+            for (int i = 0; i < feet.Length; i++) feet[i].Down = false;
+            return false;
+        }
+        for (int i = 0; i < feet.Length; i++) feet[i].Down = feet[i].Low - low < PlantedTol;
+        return true;
     }
 
     /// <summary>The grade the ground line takes through foot <paramref name="c"/>, flat for -1; false for a foot too near

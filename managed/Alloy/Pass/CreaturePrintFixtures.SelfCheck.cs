@@ -280,6 +280,14 @@ internal static unsafe partial class Weather
         return b.Model("cx_pr_bare");
     }
 
+    /// <summary>A body whose only mesh hangs 1.5 m above the origin: past the level fallback plane's drift limit.</summary>
+    private static ModelDef FloatingTorso()
+    {
+        var b = new FixBody();
+        b.Node("torso", 0, new Vector3(0f, 0f, 1.5f), new FixMesh().Box(Vector3.Zero, 0.5f, 0.5f, 0.5f).Mesh());
+        return b.Model("cx_pr_floating");
+    }
+
     /// <summary>A red dragon's nodes: root, skin, spine, paws front-left, front-right, back-left, back-right, three tail bones.</summary>
     private const int DragonNodes = 10, DragonFirstPaw = 3, DragonFirstTail = 7;
     /// <summary>Each dragon node's rest place, the skin's bind pose.</summary>
