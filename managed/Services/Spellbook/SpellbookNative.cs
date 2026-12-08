@@ -650,6 +650,9 @@ internal static unsafe class SpellbookNative
         bool hostile = info?.Hostile ?? false;
 
         byte dispatch;
+        if (!forceSelf && !forceCursor && TabTargetService.Active && TabTargetService.Lock != 0
+            && TabTarget.Cast.V != (int)TabTargetCore.CastMode.Normal && TabTargetService.ConsumeSelectHold())
+            forceCursor = true;
         if (forceSelf) dispatch = SpellDispatch.OnSelf;
         else if (forceCursor) dispatch = SpellDispatch.Cursor;
         else

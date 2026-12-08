@@ -25,6 +25,16 @@ pub const TYPE_DOOR: u8 = 10;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CANCEL_MASK_BITS: u16 = 64;
 
+/// Maximum gap (ms) between two clicks on the same hostile target to count as a double-click attack
+/// while `tabtarget.clickattack` is off.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const DOUBLE_CLICK_MS: u64 = 500;
+
+/// Hold duration (ms) at or above which releasing a target-selection key without casting does not
+/// cycle targets (prevents accidental cycling when holding Tab to highlight objects).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SELECT_HOLD_MS: u64 = 300;
+
 pub const FRAME_BASE_W: f32 = 240.0;
 pub const FRAME_BASE_H: f32 = 58.0;
 pub const FRAME_DEFAULT_TOP: f32 = 24.0;
@@ -186,12 +196,53 @@ pub const fn passes_creature_filter(hostile: bool, party: bool, filter: TargetFi
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
+        r <==> (last_id != 0 && last_id == id && elapsed_ms <= window_ms),
+))]
+pub const fn is_double_click_hit(last_id: u32, id: u32, elapsed_ms: u64, window_ms: u64) -> bool {
+    last_id != 0 && last_id == id && elapsed_ms <= window_ms
+}
+
+/// Temporary cast-mode flip while holding a target-selection key (`CycleKey` or `AllyKey`):
+/// automatic modes (`Quick`, `Preview`) drop to `Normal` (manual targeting without breaking lock),
+/// and `Normal` promotes to `Quick` (auto-cast at lock).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        !select_key_held ==> r == mode,
+        select_key_held && mode == CastMode::Normal ==> r == CastMode::Quick,
+        select_key_held && (mode == CastMode::Quick || mode == CastMode::Preview) ==> r == CastMode::Normal,
+))]
+pub const fn effective_cast_mode(mode: CastMode, select_key_held: bool) -> CastMode {
+    if !select_key_held {
+        return mode;
+    }
+    match mode {
+        CastMode::Normal => CastMode::Quick,
+        CastMode::Quick | CastMode::Preview => CastMode::Normal,
+    }
+}
+
+/// Whether releasing a target-selection key should cycle targets: only short taps that were not
+/// consumed as a manual/auto cast modifier while held.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (!used_as_modifier && held_ms < hold_threshold_ms),
+))]
+pub const fn should_cycle_on_release(
+    used_as_modifier: bool,
+    held_ms: u64,
+    hold_threshold_ms: u64,
+) -> bool {
+    !used_as_modifier && held_ms < hold_threshold_ms
+}
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
         kind == TYPE_CREATURE && dead ==> r == ClickVerdict::Vanilla,
         kind == TYPE_CREATURE && !dead && filter == TargetFilter::Hostile && !hostile ==> r == ClickVerdict::Vanilla,
         kind == TYPE_CREATURE && !dead && filter == TargetFilter::Party && (!party || hostile) ==> r == ClickVerdict::Vanilla,
         kind == TYPE_CREATURE && !dead && filter == TargetFilter::Friendly && hostile ==> r == ClickVerdict::Vanilla,
         kind == TYPE_CREATURE && !dead && hostile && (filter == TargetFilter::Hostile || filter == TargetFilter::All) ==> (
-            r == if action_held || click_attack { ClickVerdict::LockAndVanilla } else { ClickVerdict::LockOnly }
+            r == if action_held || click_attack || (already_locked && double_click) { ClickVerdict::LockAndVanilla } else { ClickVerdict::LockOnly }
         ),
         kind == TYPE_CREATURE && !dead && !hostile && (filter == TargetFilter::All || filter == TargetFilter::Friendly || (filter == TargetFilter::Party && party)) ==> (
             r == if already_locked {
@@ -221,6 +272,7 @@ pub const fn click(
     filter: TargetFilter,
     objects: bool,
     already_locked: bool,
+    double_click: bool,
     action_held: bool,
     click_attack: bool,
 ) -> ClickVerdict {
@@ -229,7 +281,7 @@ pub const fn click(
             return ClickVerdict::Vanilla;
         }
         if hostile {
-            return if action_held || click_attack {
+            return if action_held || click_attack || (already_locked && double_click) {
                 ClickVerdict::LockAndVanilla
             } else {
                 ClickVerdict::LockOnly
@@ -727,18 +779,36 @@ mod tests {
         assert_eq!(decide(CastMode::Preview, true, true, false, true, CastEvent::Release), CastVerdict::FireAtLock);
         assert_eq!(decide(CastMode::Preview, true, true, false, false, CastEvent::Cancel), CastVerdict::Cancel);
 
-        // Click verdicts: click-attack native parity vs pure-caster lock-only
-        assert_eq!(click(TYPE_CREATURE, false, false, false, TargetFilter::Hostile, false, false, false, true), ClickVerdict::Vanilla);
-        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, false, true), ClickVerdict::LockAndVanilla);
-        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, true, false, true), ClickVerdict::LockAndVanilla);
-        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, false, false), ClickVerdict::LockOnly);
-        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, true, false, false), ClickVerdict::LockOnly);
-        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, true, false), ClickVerdict::LockAndVanilla);
-        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Party, false, false, false, true), ClickVerdict::Vanilla);
-        assert_eq!(click(TYPE_CREATURE, false, false, true, TargetFilter::Party, false, false, false, true), ClickVerdict::LockOnly);
-        assert_eq!(click(TYPE_CREATURE, false, false, true, TargetFilter::Party, false, true, false, true), ClickVerdict::Vanilla);
-        assert_eq!(click(TYPE_DOOR, false, false, false, TargetFilter::Hostile, true, false, false, true), ClickVerdict::LockOnly);
-        assert_eq!(click(TYPE_DOOR, false, false, false, TargetFilter::Hostile, true, true, false, true), ClickVerdict::Vanilla);
+        // Cast-mode temporary override while holding a target-selection key, plus tap-vs-hold cycle gate
+        assert_eq!(effective_cast_mode(CastMode::Normal, false), CastMode::Normal);
+        assert_eq!(effective_cast_mode(CastMode::Quick, false), CastMode::Quick);
+        assert_eq!(effective_cast_mode(CastMode::Preview, false), CastMode::Preview);
+        assert_eq!(effective_cast_mode(CastMode::Normal, true), CastMode::Quick);
+        assert_eq!(effective_cast_mode(CastMode::Quick, true), CastMode::Normal);
+        assert_eq!(effective_cast_mode(CastMode::Preview, true), CastMode::Normal);
+        assert!(should_cycle_on_release(false, 80, SELECT_HOLD_MS));
+        assert!(!should_cycle_on_release(false, SELECT_HOLD_MS, SELECT_HOLD_MS));
+        assert!(!should_cycle_on_release(true, 40, SELECT_HOLD_MS));
+        assert!(is_double_click_hit(42, 42, 180, DOUBLE_CLICK_MS));
+        assert!(is_double_click_hit(42, 42, DOUBLE_CLICK_MS, DOUBLE_CLICK_MS));
+        assert!(!is_double_click_hit(42, 42, DOUBLE_CLICK_MS + 1, DOUBLE_CLICK_MS));
+        assert!(!is_double_click_hit(42, 43, 100, DOUBLE_CLICK_MS));
+        assert!(!is_double_click_hit(0, 0, 100, DOUBLE_CLICK_MS));
+
+        // Click verdicts: click-attack native parity vs pure-caster lock-only + double-click attack
+        assert_eq!(click(TYPE_CREATURE, false, false, false, TargetFilter::Hostile, false, false, false, false, true), ClickVerdict::Vanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, false, false, true), ClickVerdict::LockAndVanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, true, false, false, true), ClickVerdict::LockAndVanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, false, false, false), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, true, false, false, false), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, true, true, false, false), ClickVerdict::LockAndVanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, true, false, false), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, false, false, false, true, false), ClickVerdict::LockAndVanilla);
+        assert_eq!(click(TYPE_CREATURE, false, true, false, TargetFilter::Party, false, false, false, false, true), ClickVerdict::Vanilla);
+        assert_eq!(click(TYPE_CREATURE, false, false, true, TargetFilter::Party, false, false, false, false, true), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_CREATURE, false, false, true, TargetFilter::Party, false, true, false, false, true), ClickVerdict::Vanilla);
+        assert_eq!(click(TYPE_DOOR, false, false, false, TargetFilter::Hostile, true, false, false, false, true), ClickVerdict::LockOnly);
+        assert_eq!(click(TYPE_DOOR, false, false, false, TargetFilter::Hostile, true, true, false, false, true), ClickVerdict::Vanilla);
 
         // Drop reasons including off-screen allowance for locked allies
         assert_eq!(should_drop(TYPE_CREATURE, true, true, false, TargetFilter::Hostile, true, false, true, 0, 5.0), DropReason::Dead);

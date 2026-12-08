@@ -363,14 +363,14 @@ internal static class TabTarget
         Cast = G.Dropdown("cast", "Cast mode", new[] { 0, 1, 2 }, (int)TabTargetCore.CastMode.Quick, new[] { "Normal", "Quick", "Quick with preview" },
                           help: "Normal waits for a click. Quick fires immediately at your locked target. Quick with preview shows the aim reticle while held and casts on release.").AllowServer();
         ClickAttack = G.Toggle("clickattack", "Left-click attacks enemy", true,
-                               help: "Left-clicking an enemy locks them and starts attacking, just like the default game. Turn off for casters so clicking only locks without running into melee.").AllowServer();
+                               help: "Left-clicking an enemy locks them and starts attacking, just like the default game. Turn off for casters so single-clicking only locks and double-left-clicking attacks.").AllowServer();
         ManualArea = G.Toggle("manualarea", "Manual aim for area spells", false,
                               help: "Keeps manual ground targeting for area spells like Fireball or Web so you can aim around allies. Single-target abilities still quick-cast at your locked target.").AllowServer();
         G.Section("Keybinds");
         CycleKey = G.KeyBind("cyclekey", "Cycle target key", changed: TabTargetService.KeysChanged, def: "Tab", buttons: false,
-                             help: "Locks the closest matching target near the center of the screen, then cycles through others. Hold Shift with it to cycle backward.").AllowServer();
+                             help: "Tap to lock or cycle matching targets near the screen center (Shift cycles backward). Hold while casting to temporarily flip between automatic and manual targeting without breaking your lock.").AllowServer();
         AllyKey = G.KeyBind("allykey", "Cycle ally key", changed: TabTargetService.KeysChanged, def: "", buttons: false,
-                            help: "Cycles through party members (or friendly NPCs when solo) without changing your target filter. Hold Shift to cycle backward.").AllowServer();
+                            help: "Tap to cycle party members (or friendly NPCs when solo; Shift cycles backward). Hold while casting to temporarily flip between automatic and manual targeting without breaking your lock.").AllowServer();
         AttackKey = G.KeyBind("attackkey", "Attack target key", changed: TabTargetService.KeysChanged, def: "", buttons: false,
                               help: "Attacks your locked enemy or bashable object without clicking. If nothing is locked, locks and attacks the nearest enemy.").AllowServer();
         LockKey = G.KeyBind("lockkey", "Lock-on key", changed: TabTargetService.KeysChanged, def: "F", buttons: false,

@@ -65,12 +65,27 @@ internal static class TabTargetCore
     internal const float FrameBaseW = 240f, FrameBaseH = 58f, FrameDefaultTop = 24f;
     internal const float FramePad = 7f, FrameAccentW = 3f, FrameCloseBase = 18f, FramePortraitBaseH = 44f;
 
-    /// <summary>What a left-click on an object does: hostile creatures lock-and-attack when <paramref name="clickAttack"/>
-    /// or <paramref name="actionHeld"/> is set, non-matching creatures keep vanilla actions, and a second click on an
-    /// already-locked ally or object acts on it so nothing is permanently blocked.</summary>
+    /// <summary>What a left-click on an object does: hostile creatures lock-and-attack when <paramref name="clickAttack"/>,
+    /// <paramref name="actionHeld"/>, or a double-click on the already-locked hostile (<paramref name="doubleClick"/>) is set;
+    /// non-matching creatures keep vanilla actions, and a second click on an already-locked ally or object acts on it so nothing
+    /// is permanently blocked.</summary>
     internal static ClickVerdict Click(byte kind, bool dead, bool hostile, bool party, TargetFilter filter, bool objects,
-                                       bool alreadyLocked, bool actionHeld, bool clickAttack)
-        => (ClickVerdict)RustHost.TabTargetClick(kind, dead, hostile, party, (byte)filter, objects, alreadyLocked, actionHeld, clickAttack);
+                                       bool alreadyLocked, bool doubleClick, bool actionHeld, bool clickAttack)
+        => (ClickVerdict)RustHost.TabTargetClick(kind, dead, hostile, party, (byte)filter, objects, alreadyLocked, doubleClick, actionHeld, clickAttack);
+
+    /// <summary>Temporary cast-mode flip while holding a target-selection key: automatic modes drop to Normal (manual
+    /// targeting without breaking lock), and Normal promotes to Quick (auto-cast at lock).</summary>
+    internal static CastMode EffectiveCastMode(CastMode mode, bool selectKeyHeld)
+        => (CastMode)RustHost.TabTargetEffectiveCastMode((byte)mode, selectKeyHeld);
+
+    /// <summary>Whether releasing a target-selection key should cycle targets: only short taps not consumed as a cast modifier.</summary>
+    internal static bool ShouldCycleOnRelease(bool usedAsModifier, ulong heldMs, ulong holdThresholdMs)
+        => RustHost.TabTargetShouldCycleOnRelease(usedAsModifier, heldMs, holdThresholdMs);
+
+    /// <summary>Whether a click on <paramref name="id"/> counts as a double-click of <paramref name="lastId"/> within
+    /// <paramref name="windowMs"/>.</summary>
+    internal static bool IsDoubleClickHit(uint lastId, uint id, ulong elapsedMs, ulong windowMs)
+        => RustHost.TabTargetIsDoubleClickHit(lastId, id, elapsedMs, windowMs);
 
     /// <summary>Whether the held lock should drop on this tick: dead creature, creature no longer matching its filter,
     /// off-screen target (unless <paramref name="allowOffscreen"/> is set for locked allies), or idle out of combat
@@ -222,36 +237,58 @@ internal static class TabTargetCore
         check.Expect(Decide(CastMode.Preview, true, true, false, false, CastEvent.Cancel) == CastVerdict.Cancel, "a cancel before release cancels");
         check.Expect(Decide(CastMode.Quick, true, true, false, false, CastEvent.Release) == CastVerdict.LeaveUp, "a stray release under Quick does nothing");
 
-        // Click-to-lock + click-attack parity: independent oracle for native parity vs pure-caster lock-only
-        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+        // Temporary manual/automatic cast-mode flip while holding CycleKey / AllyKey, plus tap-vs-hold cycle gate
+        check.Expect(EffectiveCastMode(CastMode.Normal, false) == CastMode.Normal
+          && EffectiveCastMode(CastMode.Quick, false) == CastMode.Quick
+          && EffectiveCastMode(CastMode.Preview, false) == CastMode.Preview,
+            "without a held target-selection key, the cast mode stays as configured");
+        check.Expect(EffectiveCastMode(CastMode.Quick, true) == CastMode.Normal
+          && EffectiveCastMode(CastMode.Preview, true) == CastMode.Normal
+          && EffectiveCastMode(CastMode.Normal, true) == CastMode.Quick,
+            "holding a target-selection key flips automatic modes to manual and Normal to Quick");
+        check.Expect(ShouldCycleOnRelease(usedAsModifier: false, heldMs: 80, holdThresholdMs: 300)
+          && !ShouldCycleOnRelease(usedAsModifier: false, heldMs: 300, holdThresholdMs: 300)
+          && !ShouldCycleOnRelease(usedAsModifier: true, heldMs: 40, holdThresholdMs: 300),
+            "only short unconsumed taps cycle on release; holds and modifier-consumed presses preserve the lock");
+        check.Expect(IsDoubleClickHit(42u, 42u, 180, 500) && IsDoubleClickHit(42u, 42u, 500, 500)
+          && !IsDoubleClickHit(42u, 42u, 501, 500) && !IsDoubleClickHit(42u, 43u, 100, 500)
+          && !IsDoubleClickHit(0u, 0u, 100, 500),
+            "double-click hit requires a non-zero matching target id within the double-click window");
+
+        // Click-to-lock + click-attack parity: independent oracle for native parity vs pure-caster lock-only + double-click attack
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "Hostile filter leaves friendly NPC clicks to vanilla dialogue");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockAndVanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockAndVanilla,
             "clickAttack on locks a living hostile creature AND runs vanilla attack (native parity)");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: true, actionHeld: false, clickAttack: true) == ClickVerdict.LockAndVanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: true, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockAndVanilla,
             "re-clicking an already-locked hostile with clickAttack on still attacks");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: false) == ClickVerdict.LockOnly,
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: false) == ClickVerdict.LockOnly,
             "clickAttack off (pure caster) locks a living hostile creature without attacking");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: true, actionHeld: false, clickAttack: false) == ClickVerdict.LockOnly,
-            "re-clicking an already-locked hostile with clickAttack off still does not send a melee attack");
-        check.Expect(Click(TypeCreature, dead: true, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: true, doubleClick: false, actionHeld: false, clickAttack: false) == ClickVerdict.LockOnly,
+            "a slow single re-click on an already-locked hostile with clickAttack off still does not send a melee attack");
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: true, doubleClick: true, actionHeld: false, clickAttack: false) == ClickVerdict.LockAndVanilla,
+            "double-left-clicking a hostile with clickAttack off selectively attacks it");
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, doubleClick: true, actionHeld: false, clickAttack: false) == ClickVerdict.LockOnly,
+            "an unlocked hostile does not attack on a stray double-click flag");
+        check.Expect(Click(TypeCreature, dead: true, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "a dead creature is loot, never click-locked");
-        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.All, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.All, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
             "All-creatures filter locks a friendly creature on first click");
-        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.All, objects: false, alreadyLocked: true, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: false, TargetFilter.All, objects: false, alreadyLocked: true, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "All-creatures filter lets a second click on an already-locked friendly open dialogue");
-        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: true, TargetFilter.Party, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
+        check.Expect(Click(TypeCreature, dead: false, hostile: false, party: true, TargetFilter.Party, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
             "Party filter locks a party member on first click");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Party, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Party, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "Party filter leaves hostile clicks to vanilla attack without clobbering the party lock");
-        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: true, clickAttack: false) == ClickVerdict.LockAndVanilla,
+        check.Expect(Click(TypeCreature, dead: false, hostile: true, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: true, clickAttack: false) == ClickVerdict.LockAndVanilla,
             "action camera held keeps the vanilla click alongside the lock");
-        check.Expect(Click(TypePlaceable, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypePlaceable, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: false, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "placeables keep vanilla click when Objects is off");
-        check.Expect(Click(TypeDoor, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: true, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
+        check.Expect(Click(TypeDoor, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: true, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.LockOnly,
             "doors lock on first click when Objects is on");
-        check.Expect(Click(TypeDoor, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: true, alreadyLocked: true, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeDoor, dead: false, hostile: false, party: false, TargetFilter.Hostile, objects: true, alreadyLocked: true, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "a second click on an already-locked door opens it");
-        check.Expect(Click(TypeItem, dead: false, hostile: false, party: false, TargetFilter.All, objects: true, alreadyLocked: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
+        check.Expect(Click(TypeItem, dead: false, hostile: false, party: false, TargetFilter.All, objects: true, alreadyLocked: false, doubleClick: false, actionHeld: false, clickAttack: true) == ClickVerdict.Vanilla,
             "loose items never click-lock");
 
         // Lock drop + off-camera ally retention + out-of-combat countdown

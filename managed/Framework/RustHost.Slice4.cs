@@ -130,7 +130,16 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_click(
-        byte kind, byte dead, byte hostile, byte party, byte filter, byte objects, byte alreadyLocked, byte actionHeld, byte clickAttack);
+        byte kind, byte dead, byte hostile, byte party, byte filter, byte objects, byte alreadyLocked, byte doubleClick, byte actionHeld, byte clickAttack);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_tab_target_effective_cast_mode(byte mode, byte selectKeyHeld);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_tab_target_should_cycle_on_release(byte usedAsModifier, ulong heldMs, ulong holdThresholdMs);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_tab_target_is_double_click_hit(uint lastId, uint id, ulong elapsedMs, ulong windowMs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_should_drop(
@@ -289,12 +298,21 @@ public static unsafe partial class RustHost
     }
 
     internal static byte TabTargetClick(
-        byte kind, bool dead, bool hostile, bool party, byte filter, bool objects, bool alreadyLocked, bool actionHeld, bool clickAttack)
+        byte kind, bool dead, bool hostile, bool party, byte filter, bool objects, bool alreadyLocked, bool doubleClick, bool actionHeld, bool clickAttack)
         => cxrs_tab_target_click(
                kind, dead ? (byte)1 : (byte)0, hostile ? (byte)1 : (byte)0,
                party ? (byte)1 : (byte)0, filter, objects ? (byte)1 : (byte)0,
-               alreadyLocked ? (byte)1 : (byte)0, actionHeld ? (byte)1 : (byte)0,
-               clickAttack ? (byte)1 : (byte)0);
+               alreadyLocked ? (byte)1 : (byte)0, doubleClick ? (byte)1 : (byte)0,
+               actionHeld ? (byte)1 : (byte)0, clickAttack ? (byte)1 : (byte)0);
+
+    internal static byte TabTargetEffectiveCastMode(byte mode, bool selectKeyHeld)
+        => cxrs_tab_target_effective_cast_mode(mode, selectKeyHeld ? (byte)1 : (byte)0);
+
+    internal static bool TabTargetShouldCycleOnRelease(bool usedAsModifier, ulong heldMs, ulong holdThresholdMs)
+        => cxrs_tab_target_should_cycle_on_release(usedAsModifier ? (byte)1 : (byte)0, heldMs, holdThresholdMs) != 0;
+
+    internal static bool TabTargetIsDoubleClickHit(uint lastId, uint id, ulong elapsedMs, ulong windowMs)
+        => cxrs_tab_target_is_double_click_hit(lastId, id, elapsedMs, windowMs) != 0;
 
     internal static byte TabTargetShouldDrop(
         byte kind, bool dead, bool hostile, bool party, byte filter, bool inView, bool allowOffscreen, bool inCombat, long idleMs, float clearAfterSec)
