@@ -315,7 +315,9 @@ void main()
                * CX_WATER_TRANSPARENCY_FACTOR * WaterBaseColor.a / (1.0 - WaterBaseColor.a))
         : 0.0;
     float fRefractionTransparency = rawTr;
-    ColorRefraction *= pow(fRefractionTransparency, fSurfaceNdotV);
+    ColorRefraction *= fRefractionTransparency > 0.0
+        ? pow(fRefractionTransparency, max(fSurfaceNdotV, 0.0))
+        : 0.0;
     // under the volumetric fog the bed fades with the surface's own transmittance, as the colour does
     fRefractionTransparency *= 1.0 - (CxVFogWhole() ? CxFogFactor(vWorld, vDepth) : CxFogAlpha(vDepth));
 

@@ -20,6 +20,7 @@ internal sealed unsafe partial class VkBackend
         public VmaAllocation Alloc => new((nint)cxrs_vk_alias_alloc(State));
         public ulong Size => cxrs_vk_alias_size(State);
         public uint TypeBits => cxrs_vk_alias_type_bits(State);
+        public uint Owner => cxrs_vk_alias_owner(State);
         public bool Shrink => cxrs_vk_alias_shrink(State) != 0;
         public uint BehindCount => cxrs_vk_alias_behind_count(State);
         public bool MoveBack

@@ -192,6 +192,7 @@ internal sealed unsafe partial class VkBackend
     [DllImport("cxrs"), SuppressGCTransition] private static extern ulong cxrs_vk_alias_alloc(IntPtr g);
     [DllImport("cxrs"), SuppressGCTransition] private static extern ulong cxrs_vk_alias_size(IntPtr g);
     [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_vk_alias_type_bits(IntPtr g);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_vk_alias_owner(IntPtr g);
     [DllImport("cxrs"), SuppressGCTransition] private static extern uint cxrs_vk_alias_behind_count(IntPtr g);
     [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_vk_alias_shrink(IntPtr g);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_alias_clear_shrink(IntPtr g);

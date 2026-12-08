@@ -1193,6 +1193,7 @@ mod tests {
             assert_eq!(cxrs_hex_colour_parse(b"#112233".as_ptr(), 7, &mut rgba), 1);
             assert_eq!(rgba, 0x112233FF);
             assert_eq!(cxrs_settings_is_retired_key(b"Walls.Radius".as_ptr(), 12), 1);
+            assert_eq!(cxrs_settings_is_retired_key(b"Water.Rect".as_ptr(), 10), 1);
             assert_eq!(cxrs_knob_clamp_i32(5, 0, 3), 3);
             assert_eq!(cxrs_knob_clamp_f32(-1.0, 0.0, 2.0), 0.0);
 
