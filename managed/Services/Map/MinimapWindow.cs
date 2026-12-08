@@ -14,12 +14,16 @@ namespace CX.Services.Map;
 internal sealed class MinimapWindow
 {
     private const byte BtnLeft = 1, BtnRight = 3;
+    private const float MinDesignSize = 140f, MaxDesignSize = 360f;
 
     private readonly Tooltip _tip = new();
     private readonly object _tipKeyHit = new();
     private readonly object _tipKeyBtn = new();
+    private readonly object _tipKeyGrip = new();
+    private readonly object _tipKeyPill = new();
 
     public float X, Y, Size = 210f;
+    public float TotalH => Size + _pillH + 3f * Metrics.Scale;
     private float _pillH, _pillY0, _mapTopY;
     private float _cx, _cy, _innerR, _outerR;
     private float _mapX, _mapY, _mapW, _mapH;
@@ -59,14 +63,21 @@ internal sealed class MinimapWindow
     private string _hoveredTip = "";
     private double _lastDrawSec;
 
-    // Cached info-pill right text so steady frames allocate nothing.
-    private int _pillPx = int.MinValue, _pillPy, _pillHour = -1, _pillFlags = -1;
+    // Cached info-pill right text & tooltip so steady frames allocate nothing.
+    private int _pillPx = int.MinValue, _pillPy, _pillHour = -1, _pillMin = -1, _pillFlags = -1;
+    private string _pillTag = "";
     private string _pillRightText = "";
 
     private bool _dragging;
     private float _dragOffX, _dragOffY;
     private bool _dragMoved;
     private float _dragStartMx, _dragStartMy;
+
+    private bool _resizing, _hoverResize;
+    private bool _gripLeft, _gripTop;
+    private float _resizeStartMx, _resizeStartMy, _resizeStartSize;
+    private float _resizeAnchorX, _resizeAnchorY;
+    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
 
     public Action? OnOpenFullMap;
     public Action<float, float, float>? OnRequestQuickPin;
@@ -78,9 +89,13 @@ internal sealed class MinimapWindow
     public Action<float, float>? OnPingAt;
     public Action<float, float, float, float, MapHit>? OnContextMenu;
     public Action<float, float>? OnMoved;
+    public Action<float>? OnResized;
+    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
 
     public bool IsCircle => MapKnobs.Shape.V != MapKnobs.ShapeSquare;
     public bool LabelAbove => MapKnobs.LabelPos.V == MapKnobs.LabelAbove;
+    public bool GripLeft => _gripLeft;
+    public bool GripTop => _gripTop;
 
     public void EnsurePlaced(int vw, int vh)
     {
@@ -106,12 +121,21 @@ internal sealed class MinimapWindow
     public void ComputeGeometry(int vw, int vh)
     {
         float s = Metrics.Scale;
-        Size = MapKnobs.MinimapSize.V * s;
+        if (!_resizing)
+            Size = MapKnobs.MinimapSize.V * s;
         _pillH = 22f * s;
         float gap = 3f * s;
         float totalH = Size + _pillH + gap;
         X = Math.Clamp(X, 0f, MathF.Max(0f, vw - Size));
         Y = Math.Clamp(Y, 0f, MathF.Max(0f, vh - totalH));
+
+        if (!_resizing && vw > 0 && vh > 0)
+        {
+            // Place the resize grabber on the inner corner facing the open screen so a minimap
+            // docked in any corner (including the default bottom-right) can grow cleanly into the screen.
+            _gripLeft = X + Size * 0.5f > vw * 0.5f;
+            _gripTop = Y + totalH * 0.5f > vh * 0.5f;
+        }
 
         bool above = LabelAbove;
         _pillY0 = above ? Y : Y + Size + gap;
@@ -148,7 +172,9 @@ internal sealed class MinimapWindow
 
             float br = 9.5f * s;
             float step = br * 2f + 4f * s;
-            float bx = X + Size - pad - br - 2f * s;
+            // Keep square micro-buttons clear of a top-right resize grabber when docked bottom-left
+            bool gripTopRight = !_gripLeft && _gripTop && !above;
+            float bx = gripTopRight ? X + pad + br + 2f * s : X + Size - pad - br - 2f * s;
             float by = _mapTopY + pad + br + 2f * s;
             for (int i = 0; i < SquareMicroSpecs.Length; i++)
                 _microBtns[i] = (bx, by + i * step, br, SquareMicroSpecs[i].Label, SquareMicroSpecs[i].Tip);
@@ -165,23 +191,55 @@ internal sealed class MinimapWindow
         return px >= _mapX && px <= _mapX + _mapW && py >= _mapY && py <= _mapY + _mapH;
     }
 
+    private bool InInfoPill(float px, float py)
+    {
+        float s = Metrics.Scale;
+        float px0 = IsCircle ? X + 4f * s : X;
+        float px1 = IsCircle ? X + Size - 4f * s : X + Size;
+        return px >= px0 && px <= px1 && py >= _pillY0 && py <= _pillY0 + _pillH;
+    }
+
+    private void GripCorner(out float cx, out float cy)
+    {
+        float s = Metrics.Scale;
+        bool inPill = _gripTop == LabelAbove;
+        float x0 = (IsCircle && inPill) ? X + 4f * s : X;
+        float x1 = (IsCircle && inPill) ? X + Size - 4f * s : X + Size;
+        cx = _gripLeft ? x0 + 3f * s : x1 - 3f * s;
+        cy = _gripTop ? Y + 3f * s : Y + TotalH - 3f * s;
+    }
+
+    private bool InResizeGrip(float px, float py)
+    {
+        if (MapKnobs.Lock.V) return false;
+        float s = Metrics.Scale;
+        float g = 16f * s;
+        GripCorner(out float cx, out float cy);
+        float rx0 = _gripLeft ? cx - 4f * s : cx - g;
+        float rx1 = _gripLeft ? cx + g : cx + 4f * s;
+        float ry0 = _gripTop ? cy - 4f * s : cy - g;
+        float ry1 = _gripTop ? cy + g : cy + 4f * s;
+        return px >= rx0 && px <= rx1 && py >= ry0 && py <= ry1;
+    }
+
     public bool Contains(float px, float py, int mods)
     {
         if (MapKnobs.ClickThrough.V && (mods & SdlKeymod.LAlt) == 0)
             return false;
 
         float s = Metrics.Scale;
+        if (_resizing || InResizeGrip(px, py))
+            return true;
         if (IsCircle)
         {
             float dx = px - _cx, dy = py - _cy;
             float hitR = _outerR + (_hoverReveal > 0.1f ? 11f * s : 2f);
             if (dx * dx + dy * dy <= hitR * hitR) return true;
-            // Also hit-test the compact info pill (above or below the circle)
-            return px >= X + 4f * s && px <= X + Size - 4f * s && py >= _pillY0 && py <= _pillY0 + _pillH;
+            return InInfoPill(px, py);
         }
         else
         {
-            return px >= X && px <= X + Size && py >= Y && py <= Y + Size + _pillH + 3f * s;
+            return px >= X && px <= X + Size && py >= Y && py <= Y + TotalH;
         }
     }
 
@@ -195,8 +253,8 @@ internal sealed class MinimapWindow
         float dt = _lastDrawSec > 0 ? Math.Clamp((float)(nowSec - _lastDrawSec), 0f, 0.25f) : 0.016f;
         _lastDrawSec = nowSec;
 
-        // Smooth hover reveal for rim micro-buttons & full opacity on hover
-        float targetRev = (_hoveredWidget || _dragging) ? 1f : 0f;
+        // Smooth hover reveal for rim micro-buttons, resize grabber & full opacity on hover
+        float targetRev = (_hoveredWidget || _dragging || _resizing) ? 1f : 0f;
         _hoverReveal += (targetRev - _hoverReveal) * MathF.Min(1f, dt * 12f);
 
         float baseOp = Math.Clamp(MapKnobs.Opacity.V, 0.2f, 1f);
@@ -276,7 +334,7 @@ internal sealed class MinimapWindow
         }
 
         // Info pill (above or below minimap — uses NativeChrome.Frame in Native look, flat PanelBg+Border in Flat look)
-        DrawInfoPill(bezel, skin, small, snap, unavailable, opacity);
+        DrawInfoPill(bezel, skin, small, snap, unavailable, opacity, nowSec);
 
         // Hover-reveal micro-buttons (when unavailable, only show M so player can still test/trigger GUIEVENT 14)
         if (_hoverReveal > 0.04f)
@@ -304,6 +362,14 @@ internal sealed class MinimapWindow
                 UiText.Draw(bezel, small, mb.Label, mb.Cx - lw * 0.5f, mb.Cy - small.LineHeight * 0.5f + small.Ascent,
                             hot || active ? Hi : Tx, mb.Cx + mb.R, ba);
             }
+        }
+
+        // Chatbox-style inner-corner resize grabber when unlocked and hovered/resizing
+        if (!MapKnobs.Lock.V && (_hoverReveal > 0.04f || _resizing))
+        {
+            float ga = _resizing ? opacity : _hoverReveal * opacity;
+            GripCorner(out float gx, out float gy);
+            MapChrome.DrawResizeGrip(bezel, gx, gy, _hoverResize || _resizing, ga, _gripLeft, _gripTop);
         }
 
         skin?.Flush();
@@ -350,7 +416,31 @@ internal sealed class MinimapWindow
         UiText.Draw(b, small, "N", px - lw * 0.5f, py - small.LineHeight * 0.5f + small.Ascent, Hi, px + r, opacity);
     }
 
-    private void DrawInfoPill(VertexBatch b, Skin? skin, GlyphAtlas small, MapSnapshot snap, bool unavailable, float opacity)
+    private static bool ResolveClock(MapSnapshot snap, double nowSec, out int hr, out int min, out string tag)
+    {
+        hr = 0; min = 0; tag = "";
+        switch (MapKnobs.Clock.V)
+        {
+            case MapKnobs.ClockOff:
+                return false;
+            case MapKnobs.ClockServer:
+                if (MapPolicy.TryGetServerTime(nowSec, out hr, out min, out tag))
+                    return true;
+                if (!snap.Valid) return false;
+                hr = snap.Hour; min = 0;
+                return true;
+            case MapKnobs.ClockModule:
+                if (!snap.Valid) return false;
+                hr = snap.Hour; min = 0;
+                return true;
+            default: // ClockLocal (default)
+                DateTime local = DateTime.Now;
+                hr = local.Hour; min = local.Minute;
+                return true;
+        }
+    }
+
+    private void DrawInfoPill(VertexBatch b, Skin? skin, GlyphAtlas small, MapSnapshot snap, bool unavailable, float opacity, double nowSec)
     {
         float s = Metrics.Scale;
         float py0 = _pillY0;
@@ -362,31 +452,54 @@ internal sealed class MinimapWindow
 
         float textBase = py0 + (_pillH - small.LineHeight) * 0.5f + small.Ascent;
         bool showCoords = !unavailable && MapKnobs.Coords.V && snap.Valid;
-        bool showClock = MapKnobs.Clock.V && snap.Valid;
+        bool showClock = ResolveClock(snap, nowSec, out int hr, out int min, out string tag);
         int flags = (showCoords ? 1 : 0) | (showClock ? 2 : 0);
         int ipx = showCoords ? (int)MathF.Round(snap.PlayerX) : 0;
         int ipy = showCoords ? (int)MathF.Round(snap.PlayerY) : 0;
-        int hr = showClock ? snap.Hour : 0;
-        if (flags != _pillFlags || (showCoords && (ipx != _pillPx || ipy != _pillPy)) || (showClock && hr != _pillHour))
+        if (flags != _pillFlags
+            || (showCoords && (ipx != _pillPx || ipy != _pillPy))
+            || (showClock && (hr != _pillHour || min != _pillMin || !string.Equals(tag, _pillTag, StringComparison.Ordinal))))
         {
             _pillFlags = flags;
-            _pillPx = ipx; _pillPy = ipy; _pillHour = hr;
-            if (showCoords && showClock) _pillRightText = $"{ipx},{ipy} · {hr:D2}:00";
+            _pillPx = ipx; _pillPy = ipy; _pillHour = hr; _pillMin = min; _pillTag = tag;
+            string clockStr = tag.Length > 0 ? $"{hr:D2}:{min:D2} {tag}" : $"{hr:D2}:{min:D2}";
+            if (showCoords && showClock) _pillRightText = $"{ipx},{ipy} · {clockStr}";
             else if (showCoords) _pillRightText = $"{ipx}, {ipy}";
-            else if (showClock) _pillRightText = $"{hr:D2}:00";
+            else if (showClock) _pillRightText = clockStr;
             else _pillRightText = "";
         }
 
+        // Leave corner clearance only when the resize grabber occupies this end of the info pill
+        bool showGrip = !MapKnobs.Lock.V && (_hoverReveal > 0.04f || _resizing);
+        bool gripInPill = showGrip && (_gripTop == LabelAbove);
+        float leftPad = (gripInPill && _gripLeft) ? 14f * s : 0f;
+        float rightPad = (gripInPill && !_gripLeft) ? 14f * s : 0f;
+        float leftEdge = px0 + 6f * s + leftPad;
+        float rightEdge = px1 - 6f * s - rightPad;
         float rw = _pillRightText.Length > 0 ? UiText.Measure(small, _pillRightText) : 0f;
-        if (rw > 0f)
-            UiText.Draw(b, small, _pillRightText, px1 - rw - 6f * s, textBase, Tx2, px1 - 4f * s, opacity);
+        if (rw > 0f && rightEdge - rw > leftEdge + 12f * s)
+            UiText.Draw(b, small, _pillRightText, rightEdge - rw, textBase, Tx2, rightEdge + 2f * s, opacity);
 
         string titleOverride = MapPolicy.TitleOverride;
         string name = !string.IsNullOrEmpty(titleOverride) ? titleOverride
                     : (snap.Valid && !string.IsNullOrEmpty(snap.AreaName) ? snap.AreaName : "Map Unavailable");
-        float nameRight = rw > 0f ? px1 - rw - 12f * s : px1 - 6f * s;
-        if (nameRight > px0 + 18f * s)
-            UiText.Draw(b, small, name, px0 + 6f * s, textBase, unavailable ? Tx2 : Tx, nameRight, opacity);
+        float nameRight = (rw > 0f && rightEdge - rw > leftEdge + 12f * s) ? rightEdge - rw - 6f * s : rightEdge;
+        if (nameRight > leftEdge + 12f * s)
+            UiText.Draw(b, small, name, leftEdge, textBase, unavailable ? Tx2 : Tx, nameRight, opacity);
+    }
+
+    private string FormatPillTooltip(MapSnapshot snap, bool unavailable, double nowSec)
+    {
+        string titleOverride = MapPolicy.TitleOverride;
+        string name = !string.IsNullOrEmpty(titleOverride) ? titleOverride
+                    : (snap.Valid && !string.IsNullOrEmpty(snap.AreaName) ? snap.AreaName : "Map Unavailable");
+        DateTime local = DateTime.Now;
+        string line = $"{name}\nLocal: {local.Hour:D2}:{local.Minute:D2}";
+        if (MapPolicy.TryGetServerTime(nowSec, out int sh, out int sm, out string stag))
+            line += string.IsNullOrEmpty(stag) ? $"  ·  Server: {sh:D2}:{sm:D2}" : $"  ·  Server ({stag}): {sh:D2}:{sm:D2}";
+        if (snap.Valid && !unavailable)
+            line += $"  ·  Module: {snap.Hour:D2}:00";
+        return line;
     }
 
     public void DrawTooltip(VertexBatch tipBatch, GlyphAtlas small, int vw, int vh, Skin? skin = null)
@@ -399,6 +512,13 @@ internal sealed class MinimapWindow
         bool unavailable = model.IsMapUnavailable;
         if (!down)
         {
+            if (_resizing)
+            {
+                _resizing = false;
+                float designSize = Math.Clamp(MathF.Round(Size / Metrics.Scale), MinDesignSize, MaxDesignSize);
+                OnResized?.Invoke(designSize);
+                return true;
+            }
             if (_dragging)
             {
                 _dragging = false;
@@ -426,6 +546,19 @@ internal sealed class MinimapWindow
 
         if (!Contains(mx, my, mods)) return false;
         _tip.Cut();
+
+        // Inner-corner resize grabber when unlocked
+        if (btn == BtnLeft && InResizeGrip(mx, my))
+        {
+            _resizing = true;
+            _resizeStartMx = mx;
+            _resizeStartMy = my;
+            _resizeStartSize = Size;
+            _resizeAnchorX = _gripLeft ? X + Size : X;
+            _resizeAnchorY = _gripTop ? Y + TotalH : Y;
+            _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
+            return true;
+        }
 
         // Micro-button click (when unavailable, only index 0 = Expand/M is active)
         if (btn == BtnLeft && _hoverReveal > 0.1f)
@@ -483,6 +616,8 @@ internal sealed class MinimapWindow
             _dragMoved = false;
             _dragStartMx = mx; _dragStartMy = my;
             _dragOffX = mx - X; _dragOffY = my - Y;
+            if (!MapKnobs.Lock.V)
+                _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
             return true;
         }
 
@@ -524,8 +659,49 @@ internal sealed class MinimapWindow
         }
     }
 
-    public bool MouseMove(MapModel model, int mx, int my, int vw, int vh, int mods)
+    public bool MouseMove(MapModel model, int mx, int my, int vw, int vh, int mods, double nowSec)
     {
+        float s = Metrics.Scale;
+        if (_resizing)
+        {
+            float sx = _gripLeft ? (_resizeStartMx - mx) : (mx - _resizeStartMx);
+            float sy = _gripTop ? (_resizeStartMy - my) : (my - _resizeStartMy);
+            float delta = MathF.Abs(sx) >= MathF.Abs(sy) ? sx : sy;
+            float pillExtra = _pillH + 3f * s;
+            float minPx = MinDesignSize * s;
+            float availW = _gripLeft ? _resizeAnchorX : (vw - _resizeAnchorX);
+            float availH = (_gripTop ? _resizeAnchorY : (vh - _resizeAnchorY)) - pillExtra;
+            float maxPx = MathF.Max(minPx, MathF.Min(MaxDesignSize * s, MathF.Min(availW, availH)));
+            float next = Math.Clamp(_resizeStartSize + delta, minPx, maxPx);
+            if (Chat.Core.ChatWindow.EdgeThresh > 0)
+            {
+                float edgeT = Chat.Core.ChatWindow.EdgeThresh;
+                if (_gripLeft)
+                {
+                    if (MathF.Abs(_resizeAnchorX - next) < edgeT)
+                        next = Math.Clamp(_resizeAnchorX, minPx, maxPx);
+                }
+                else if (MathF.Abs(_resizeAnchorX + next - Chat.Core.ChatWindow.EdgeVpW) < edgeT)
+                {
+                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpW - _resizeAnchorX, minPx, maxPx);
+                }
+                if (_gripTop)
+                {
+                    if (MathF.Abs(_resizeAnchorY - (next + pillExtra)) < edgeT)
+                        next = Math.Clamp(_resizeAnchorY - pillExtra, minPx, maxPx);
+                }
+                else if (MathF.Abs(_resizeAnchorY + next + pillExtra - Chat.Core.ChatWindow.EdgeVpH) < edgeT)
+                {
+                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpH - _resizeAnchorY - pillExtra, minPx, maxPx);
+                }
+            }
+            Size = next;
+            if (_gripLeft) X = _resizeAnchorX - Size;
+            if (_gripTop) Y = _resizeAnchorY - (Size + pillExtra);
+            ComputeGeometry(vw, vh);
+            return true;
+        }
+
         if (_dragging)
         {
             if (!MapKnobs.Lock.V)
@@ -534,9 +710,14 @@ internal sealed class MinimapWindow
                 if (d2 > 25f) _dragMoved = true;
                 if (_dragMoved)
                 {
-                    float totalH = Size + _pillH + 3f * Metrics.Scale;
-                    X = Math.Clamp(mx - _dragOffX, 0f, MathF.Max(0f, vw - Size));
-                    Y = Math.Clamp(my - _dragOffY, 0f, MathF.Max(0f, vh - totalH));
+                    float totalH = TotalH;
+                    float nx = mx - _dragOffX;
+                    float ny = my - _dragOffY;
+                    Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, Size, totalH);
+                    if (Chat.Core.ChatWindow.EdgeThresh > 0)
+                        Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, Size, totalH, _snapRects);
+                    X = Math.Clamp(nx, 0f, MathF.Max(0f, vw - Size));
+                    Y = Math.Clamp(ny, 0f, MathF.Max(0f, vh - totalH));
                 }
             }
             return true;
@@ -547,9 +728,20 @@ internal sealed class MinimapWindow
         if (!inside)
         {
             _hoverMicro = -1;
+            _hoverResize = false;
             _hoveredHit = default;
             _tip.Leave();
             return false;
+        }
+
+        _hoverResize = InResizeGrip(mx, my);
+        if (_hoverResize)
+        {
+            _hoverMicro = -1;
+            _hoveredHit = default;
+            GripCorner(out float gx, out float gy);
+            _tip.Hover(_tipKeyGrip, "Drag to resize minimap", gx, gy - 8f * s, gy + 8f * s);
+            return true;
         }
 
         bool unavailable = model.IsMapUnavailable;
@@ -560,6 +752,13 @@ internal sealed class MinimapWindow
             _hoveredHit = default;
             var b = _microBtns[mb];
             _tip.Hover(_tipKeyBtn, b.Tip, b.Cx - b.R, b.Cy - b.R, b.Cy + b.R);
+            return true;
+        }
+
+        if (InInfoPill(mx, my))
+        {
+            _hoveredHit = default;
+            _tip.Hover(_tipKeyPill, FormatPillTooltip(model.Snap, unavailable, nowSec), X + 4f * s, _pillY0, _pillY0 + _pillH);
             return true;
         }
 
@@ -600,6 +799,8 @@ internal sealed class MinimapWindow
     public void CancelDrags()
     {
         _dragging = false;
+        _resizing = false;
+        _hoverResize = false;
         _hoveredWidget = false;
         _hoverMicro = -1;
         _hoveredHit = default;

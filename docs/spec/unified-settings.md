@@ -729,12 +729,12 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | map.minimapzoom | Minimap zoom | S | 1–8 × step 0.25 · 3 | U | L | Minimap | Scale of the persistent minimap in pixels per metre. |
 | map.opacity | Minimap opacity | S | 0.25–1 step 0.05 · 0.92 | U | L | Minimap | Overall opacity of the persistent minimap when idle. |
 | map.movefade | Opacity while moving | S | 0.25–1 step 0.05 · 0.85 | A | L | Minimap | Multiplier applied to minimap opacity while your character is moving. |
-| map.lock | Lock minimap position | T | off | U | L | Minimap | Prevents accidentally dragging the persistent minimap. |
+| map.lock | Lock minimap position | T | off | U | L | Minimap | Prevents accidentally dragging or resizing the persistent minimap. |
 | map.clickthrough | Click-through minimap | T | off | A | L | Minimap | Lets mouse clicks pass through the minimap to the 3D world (hold Alt to interact). |
 | map.minimapkey | Toggle minimap key | K | unbound | U | L | Minimap | Optional key or modifier+mouse chord to show or hide the persistent minimap. |
 | map.anim | Tile discovery animation | D | Wavefront / Soft fade / Off · Wavefront | U | L | Display & animations | Animates newly discovered tiles with an organic radial wavefront and golden shimmer, a gentle fade, or instant reveal. |
 | map.coords | Show coordinates | T | on | U | L | Display & animations | Displays player and cursor world coordinates and tile indices on the map and minimap. |
-| map.clock | Show in-game clock | T | on | U | L | Display & animations | Displays the current in-game hour on the minimap. |
+| map.clock | Minimap clock | D | Local time / Server time / Module time / Off · Local time | U | L | Display & animations | Clock shown on the minimap: your local system time (default), server-pushed time with automatic timescale progression (falls back to module time), NWN module time, or off. |
 | map.transitions | Show explored transitions | T | on | U | L | Display & animations | Marks doors and triggers with area transitions once their tile has been explored. |
 | map.trail | Show breadcrumb trail | T | off | U | L | Display & animations | Draws a fading trail of your recent footsteps within the current area. |
 | map.grid | Show tile grid | T | off | A | L | Display & animations | Draws subtle 10-metre tile boundaries over explored tiles on the full map. |

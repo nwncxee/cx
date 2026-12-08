@@ -114,4 +114,34 @@ internal static class MapChrome
         float by = y0 + (y1 - y0 - font.LineHeight) * 0.5f + font.Ascent;
         UiText.Draw(b, font, "x", x0 + (x1 - x0 - xw) * 0.5f, by, hot ? Hi : Tx, x1, alpha);
     }
+
+    /// <summary>Chatbox-style corner resize grabber: three nested parallel diagonal grip lines.
+    /// <paramref name="left"/> and <paramref name="top"/> orient the diagonal into any of the four corners
+    /// (default <c>false, false</c> = bottom-right, matching the chatbox).</summary>
+    public static void DrawResizeGrip(VertexBatch b, float cornerX, float cornerY, bool hot, float alpha = 1f,
+                                      bool left = false, bool top = false)
+    {
+        if (alpha <= 0.005f) return;
+        float s = Metrics.Scale;
+        var g = C(hot ? Hi : Grip, (hot ? 0.92f : 0.60f) * alpha);
+        float step = MathF.Max(1.5f, 2f * s);
+        GripLine(b, cornerX, cornerY, 6f * s, step, left, top, g.r, g.g, g.b, g.a);
+        GripLine(b, cornerX, cornerY, 11f * s, step, left, top, g.r, g.g, g.b, g.a);
+        GripLine(b, cornerX, cornerY, 16f * s, step, left, top, g.r, g.g, g.b, g.a);
+    }
+
+    private static void GripLine(VertexBatch b, float cx, float cy, float len, float dot, bool left, bool top,
+                                 float r, float g, float bl, float a)
+    {
+        float sx = left ? 1f : -1f;
+        float sy = top ? 1f : -1f;
+        for (float t = 0f; t <= len; t += dot)
+        {
+            float px = cx + sx * (len - t);
+            float py = cy + sy * t;
+            float x0 = left ? px : px - dot;
+            float y0 = top ? py : py - dot;
+            b.Rect(x0, y0, x0 + dot, y0 + dot, r, g, bl, a);
+        }
+    }
 }

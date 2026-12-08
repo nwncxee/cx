@@ -9,13 +9,14 @@ internal static class MapKnobs
 {
     internal const string ShapeCircle = "circle", ShapeSquare = "square";
     internal const string LabelBelow = "below", LabelAbove = "above";
+    internal const string ClockLocal = "local", ClockServer = "server", ClockModule = "module", ClockOff = "off";
     internal const string AnimWave = "wave", AnimFade = "fade", AnimOff = "off";
     private const float RectMax = 16384f;
 
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Minimap, Rotate, Lock, ClickThrough;
-    internal static readonly Knob<bool> Coords, Clock, Transitions, Trail, Grid, EdgeIndicators, ClickWalk, AboveNui;
-    internal static readonly Knob<string> Shape, LabelPos, Anim, MinimapKey;
+    internal static readonly Knob<bool> Coords, Transitions, Trail, Grid, EdgeIndicators, ClickWalk, AboveNui;
+    internal static readonly Knob<string> Shape, LabelPos, Clock, Anim, MinimapKey;
     internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade;
     internal static readonly TextStyle Text;
 
@@ -55,7 +56,7 @@ internal static class MapKnobs
         MoveFade = G.Slider("movefade", "Opacity while moving", 0.25f, 1.0f, 0.05f, 0.85f, "", Tier.Advanced,
             help: "Multiplier applied to minimap opacity while your character is moving, returning to full opacity when hovered.").AllowServer();
         Lock = G.Toggle("lock", "Lock minimap position", false,
-            help: "Prevents accidentally dragging the persistent minimap.");
+            help: "Prevents accidentally dragging or resizing the persistent minimap.");
         ClickThrough = G.Toggle("clickthrough", "Click-through minimap", false, Tier.Advanced,
             help: "Lets mouse clicks pass through the minimap to the 3D world. Hold Alt to temporarily interact with the minimap.");
         MinimapKey = G.KeyBind("minimapkey", "Toggle minimap key",
@@ -69,8 +70,11 @@ internal static class MapKnobs
             help: "Animates newly discovered tiles with an organic radial wavefront and golden shimmer, a gentle fade, or instant reveal.").AllowServer();
         Coords = G.Toggle("coords", "Show coordinates", true,
             help: "Displays player and cursor world coordinates and tile indices on the map and minimap.").AllowServerDisableOnly();
-        Clock = G.Toggle("clock", "Show in-game clock", true,
-            help: "Displays the current in-game hour on the minimap.").AllowServer();
+        Clock = G.Dropdown("clock", "Minimap clock",
+            new[] { ClockLocal, ClockServer, ClockModule, ClockOff }, ClockLocal,
+            new[] { "Local time", "Server time", "Module time", "Off" },
+            parse: ParseClock,
+            help: "Clock shown on the minimap: your local system time (default), server-pushed time with automatic timescale progression (falls back to module time), NWN module time, or off.").AllowServer();
         Transitions = G.Toggle("transitions", "Show explored transitions", true,
             help: "Marks doors and triggers with area transitions once their tile has been explored.").AllowServerDisableOnly();
         Trail = G.Toggle("trail", "Show breadcrumb trail", false,
@@ -96,6 +100,19 @@ internal static class MapKnobs
         MmPlaced = G.Toggle("mm_placed", "mm_placed", false, Tier.Hidden);
         Sidebar = G.Toggle("sidebar", "sidebar", false, Tier.Hidden);
         FullZoom = G.Slider("zoom", "zoom", 0f, 16f, 0.1f, 0f, tier: Tier.Hidden);
+    }
+
+    internal static (bool Ok, string Value) ParseClock(string raw)
+    {
+        string s = (raw ?? "").Trim().ToLowerInvariant();
+        return s switch
+        {
+            ClockLocal or "local time" or "1" or "true" or "on" or "yes" => (true, ClockLocal),
+            ClockServer or "server time" => (true, ClockServer),
+            ClockModule or "module time" or "game" or "in-game" => (true, ClockModule),
+            ClockOff or "0" or "false" or "no" or "none" => (true, ClockOff),
+            _ => (false, ClockLocal),
+        };
     }
 
     internal static byte AnimStyleByte => Anim.V switch

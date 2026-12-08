@@ -15,12 +15,14 @@ namespace CX.Services.Map;
 /// </summary>
 internal sealed class MapRenderer
 {
-    private const int MaxIconBuckets = 128;
-
-    private readonly List<VertexBatch> _tileBuckets = new(32);
-    private readonly int[] _bucketTids = new int[MaxIconBuckets];
+    private readonly List<VertexBatch> _tileBuckets = new(64);
+    private readonly List<int> _bucketTids = new(64);
+    private readonly Dictionary<int, int> _tidToBucket = new(64);
     private readonly List<(int Tid, float X, float Y, float Size, float Alpha)> _markerIcons = new(16);
     private VertexBatch? _overlayBatch;
+
+    /// <summary>Distinct tile texture buckets assembled on the most recent tile draw (for self-checks).</summary>
+    internal int LastTileBucketCount => _bucketTids.Count;
 
     /// <summary>Draw the map content inside a rectangular or circular clip region.</summary>
     public void DrawMap(
@@ -461,7 +463,9 @@ internal sealed class MapRenderer
         }
 
         // Standard NWN tileset minimap tiles: batch by distinct resolved tid (seam-free lattice corners!).
-        int bucketCount = 0;
+        // Unbounded per-tid bucket table handles rich custom tilesets with >128 distinct minimap textures.
+        _tidToBucket.Clear();
+        _bucketTids.Clear();
         for (int idx = 0; idx < total; idx++)
         {
             CxMapTileVisual vis = model.TileVisuals[idx];
@@ -471,16 +475,11 @@ internal sealed class MapRenderer
             int tid = snap.UniqueIconTids[iconIdx];
             if (tid == 0) continue;
 
-            int bIdx = -1;
-            for (int k = 0; k < bucketCount; k++)
+            if (!_tidToBucket.TryGetValue(tid, out int bIdx))
             {
-                if (_bucketTids[k] == tid) { bIdx = k; break; }
-            }
-            if (bIdx < 0)
-            {
-                if (bucketCount >= MaxIconBuckets) continue;
-                bIdx = bucketCount++;
-                _bucketTids[bIdx] = tid;
+                bIdx = _bucketTids.Count;
+                _tidToBucket[tid] = bIdx;
+                _bucketTids.Add(tid);
                 while (_tileBuckets.Count <= bIdx)
                     _tileBuckets.Add(new VertexBatch(0f, 0f));
                 _tileBuckets[bIdx].Clear();
@@ -497,6 +496,7 @@ internal sealed class MapRenderer
                 1f, 1f, 1f, vis.Alpha * opacity);
         }
 
+        int bucketCount = _bucketTids.Count;
         for (int k = 0; k < bucketCount; k++)
         {
             VertexBatch tb = _tileBuckets[k];

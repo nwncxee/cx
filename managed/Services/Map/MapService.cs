@@ -61,6 +61,20 @@ public sealed unsafe class MapService : IExtenderService
 
     internal static bool IsCapabilityLive => _s.Hooked && MapKnobs.Enabled.V;
 
+    /// <summary>Live minimap bounding rect for window-to-window snapping (<see cref="Chat.ChatService.GatherSnapRects"/>).</summary>
+    internal static bool MinimapSnapRectOut(out (float X, float Y, float W, float H) r)
+    {
+        r = (_s.Minimap.X, _s.Minimap.Y, _s.Minimap.Size, _s.Minimap.TotalH);
+        return CanShowMinimap() && _s.Minimap.Size > 0f;
+    }
+
+    /// <summary>Live full-map bounding rect for window-to-window snapping (<see cref="Chat.ChatService.GatherSnapRects"/>).</summary>
+    internal static bool FullSnapRectOut(out (float X, float Y, float W, float H) r)
+    {
+        r = (_s.Full.X, _s.Full.Y, _s.Full.W, _s.Full.H);
+        return _s.Full.Open && GameGate.InGame;
+    }
+
     private struct CascadePainter : ICascadeSink
     {
         public Skin? Skin;
@@ -276,6 +290,7 @@ public sealed unsafe class MapService : IExtenderService
         _s.Full.OnMoved = (x, y) => { MapKnobs.X.V = x; MapKnobs.Y.V = y; MapKnobs.Placed.V = true; };
         _s.Full.OnResized = (w, h) => { MapKnobs.W.V = w; MapKnobs.H.V = h; MapKnobs.Placed.V = true; };
         _s.Full.OnKeyboardFocusChanged = SyncKeyboard;
+        _s.Full.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, includeDialog: true, includeQuickbar: true, includeMinimap: true, includeFullMap: false);
 
         _s.Minimap.OnOpenFullMap = OnEngineToggleMap;
         _s.Minimap.OnRequestQuickPin = (_, _, _) =>
@@ -291,6 +306,14 @@ public sealed unsafe class MapService : IExtenderService
         _s.Minimap.OnPingAt = (wx, wy) => MapPolicy.EmitPing(_s.Model.Snap.AreaResRef, wx, wy);
         _s.Minimap.OnContextMenu = (sx, sy, wx, wy, hit) => OpenContextMenu(sx, sy, wx, wy, hit, fromMinimap: true);
         _s.Minimap.OnMoved = (x, y) => { MapKnobs.MmX.V = x; MapKnobs.MmY.V = y; MapKnobs.MmPlaced.V = true; };
+        _s.Minimap.OnResized = designSize =>
+        {
+            MapKnobs.MmX.V = _s.Minimap.X;
+            MapKnobs.MmY.V = _s.Minimap.Y;
+            MapKnobs.MmPlaced.V = true;
+            MapKnobs.MinimapSize.V = designSize;
+        };
+        _s.Minimap.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, includeDialog: true, includeQuickbar: true, includeMinimap: false, includeFullMap: true);
 
         _s.Editor.OnSave = (isEdit, id, wx, wy, wz, text) =>
         {
@@ -322,7 +345,7 @@ public sealed unsafe class MapService : IExtenderService
             DrawContent = DrawMinimap,
             DrawOver = DrawMinimapTip,
             OnMouseButton = (down, btn, x, y) => CanInteractMinimap() && _s.Minimap.MouseButton(_s.Model, down, btn, x, y, GetModState(), UiHost.Clicks),
-            OnMouseMotion = (x, y) => CanInteractMinimap() && _s.Minimap.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, GetModState()),
+            OnMouseMotion = (x, y) => CanInteractMinimap() && _s.Minimap.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, GetModState(), NowSec()),
             OnMouseWheel = dy => CanInteractMinimap() && _s.Minimap.MouseWheel(_s.Model, dy),
             HitTestOverride = (px, py) => CanInteractMinimap() && _s.Minimap.Contains(px, py, GetModState()),
         };
@@ -555,6 +578,14 @@ public sealed unsafe class MapService : IExtenderService
                          tag: new CtxAction("toggle_shape", wx, wy, wz, hit)));
             list.Add(new(MapKnobs.LabelPos.V == MapKnobs.LabelAbove ? "Move Label Below Minimap" : "Move Label Above Minimap",
                          tag: new CtxAction("toggle_label", wx, wy, wz, hit)));
+            string clkLabel = MapKnobs.Clock.V switch
+            {
+                MapKnobs.ClockLocal => "Clock: Local (switch to Server)",
+                MapKnobs.ClockServer => "Clock: Server (switch to Module)",
+                MapKnobs.ClockModule => "Clock: Module (turn Off)",
+                _ => "Clock: Off (switch to Local)",
+            };
+            list.Add(new(clkLabel, tag: new CtxAction("cycle_clock", wx, wy, wz, hit)));
             if (!unavailable)
                 list.Add(new(MapKnobs.Rotate.V ? "North-Up Orientation" : "Rotate with Camera",
                              tag: new CtxAction("toggle_rotate", wx, wy, wz, hit)));
@@ -630,6 +661,15 @@ public sealed unsafe class MapService : IExtenderService
             case "toggle_label":
                 MapKnobs.LabelPos.V = MapKnobs.LabelPos.V == MapKnobs.LabelAbove ? MapKnobs.LabelBelow : MapKnobs.LabelAbove;
                 break;
+            case "cycle_clock":
+                MapKnobs.Clock.V = MapKnobs.Clock.V switch
+                {
+                    MapKnobs.ClockLocal => MapKnobs.ClockServer,
+                    MapKnobs.ClockServer => MapKnobs.ClockModule,
+                    MapKnobs.ClockModule => MapKnobs.ClockOff,
+                    _ => MapKnobs.ClockLocal,
+                };
+                break;
             case "toggle_rotate":
                 MapKnobs.Rotate.V = !MapKnobs.Rotate.V;
                 break;
@@ -700,10 +740,17 @@ public sealed unsafe class MapService : IExtenderService
 
     private static void RegisterCommands()
     {
-        CommandRegistry.Global.Register("/minimap", "Toggle the persistent HUD minimap, or /minimap circle | square | above | below | rotate | lock | wave", args =>
+        CommandRegistry.Global.Register("/minimap", "Toggle the persistent HUD minimap, or /minimap circle | square | above | below | clock <local|server|module|off> | rotate | lock | wave", args =>
         {
             if (!MapKnobs.Enabled.V) return "Enable map.enabled first (/map enabled on).";
             string t = args.Trim().ToLowerInvariant();
+            if (t.StartsWith("clock ", StringComparison.Ordinal))
+            {
+                var (ok, val) = MapKnobs.ParseClock(t[6..]);
+                if (!ok) return "Usage: /minimap clock [local | server | module | off]";
+                MapKnobs.Clock.V = val;
+                return $"Minimap clock: {val}.";
+            }
             switch (t)
             {
                 case "":
@@ -731,7 +778,7 @@ public sealed unsafe class MapService : IExtenderService
                     _s.Model.PreviewWave(NowSec());
                     return "Playing tile discovery wavefront preview.";
                 default:
-                    return "Usage: /minimap [circle | square | above | below | rotate | lock | wave]";
+                    return "Usage: /minimap [circle | square | above | below | clock <local|server|module|off> | rotate | lock | wave]";
             }
         });
 

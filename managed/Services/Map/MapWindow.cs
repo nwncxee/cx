@@ -79,6 +79,7 @@ internal sealed class MapWindow
     private float _dragWinOffX, _dragWinOffY;
     private bool _resizingWin;
     private float _resizeStartMx, _resizeStartMy, _resizeStartW, _resizeStartH;
+    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
 
     private bool _panning;
     private float _panStartMx, _panStartMy, _panLastMx, _panLastMy;
@@ -114,6 +115,7 @@ internal sealed class MapWindow
     public Action<float, float>? OnMoved;
     public Action<float, float>? OnResized;
     public Action? OnKeyboardFocusChanged;
+    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
 
     public bool Contains(float px, float py)
         => Open && px >= X && px <= X + W && py >= Y && py <= Y + H;
@@ -333,13 +335,8 @@ internal sealed class MapWindow
         if (hw < W - 260f * s)
             UiText.Draw(chrome, small, hint, X + W - 18f * s - hw, fBase, Tx3, X + W - 16f * s);
 
-        // Resize corner grip (bottom-right)
-        var gcol = C(_hoverResize || _resizingWin ? Hi : Grip, 0.85f);
-        for (int k = 0; k < 3; k++)
-        {
-            float o = (4f + k * 4f) * s;
-            chrome.Line(X + W - o, Y + H - 2f, X + W - 2f, Y + H - o, 1.3f, gcol.r, gcol.g, gcol.b, gcol.a);
-        }
+        // Resize corner grip (bottom-right, chatbox style)
+        MapChrome.DrawResizeGrip(chrome, X + W - 3f * s, Y + H - 3f * s, _hoverResize || _resizingWin);
 
         skin?.Flush();
         if (chrome.VertexCount > 0)
@@ -594,6 +591,7 @@ internal sealed class MapWindow
             _draggingWin = true;
             _dragWinOffX = mx - X;
             _dragWinOffY = my - Y;
+            _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
             return true;
         }
 
@@ -705,8 +703,13 @@ internal sealed class MapWindow
 
         if (_draggingWin)
         {
-            X = Math.Clamp(mx - _dragWinOffX, 0f, MathF.Max(0f, vw - W));
-            Y = Math.Clamp(my - _dragWinOffY, 0f, MathF.Max(0f, vh - H));
+            float nx = mx - _dragWinOffX;
+            float ny = my - _dragWinOffY;
+            Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, W, H);
+            if (Chat.Core.ChatWindow.EdgeThresh > 0)
+                Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, W, H, _snapRects);
+            X = Math.Clamp(nx, 0f, MathF.Max(0f, vw - W));
+            Y = Math.Clamp(ny, 0f, MathF.Max(0f, vh - H));
             return true;
         }
         if (_resizingWin)

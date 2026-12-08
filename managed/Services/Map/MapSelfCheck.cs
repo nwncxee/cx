@@ -27,6 +27,12 @@ internal static class MapSelfCheck
         check.Expect(MapKnobs.Shape.Default == MapKnobs.ShapeCircle && MapKnobs.Anim.Default == MapKnobs.AnimWave
                      && MapKnobs.LabelPos.Default == MapKnobs.LabelBelow && MapKnobs.LabelPos.ServerHold == ServerHoldPolicy.Allow,
                      "minimap defaults to circle shape, label below, and wavefront animation");
+        check.Expect(MapKnobs.Clock.Default == MapKnobs.ClockLocal && MapKnobs.Clock.ServerHold == ServerHoldPolicy.Allow
+                     && MapKnobs.ParseClock("1") == (true, MapKnobs.ClockLocal)
+                     && MapKnobs.ParseClock("0") == (true, MapKnobs.ClockOff)
+                     && MapKnobs.ParseClock("server") == (true, MapKnobs.ClockServer)
+                     && MapKnobs.ParseClock("module") == (true, MapKnobs.ClockModule),
+                     "map.clock defaults to local time, is server-holdable, and parses legacy/named forms");
 
         // 2. MapPolicy: markers, overlays, pings, refusals, session clear
         MapPolicy.ClearAll();
@@ -63,6 +69,27 @@ internal static class MapSelfCheck
         MapPolicy.CopyMarkersForArea("ar_crypt", list);
         check.Expect(list.Count == 0 && MapPolicy.FindOverlayForArea("ar_crypt") == null,
                      "session clear wipes all server map markers and overlays");
+
+        // 2a. Server clock sync (map.time) with zero-polling timescale progression
+        check.Expect(MapPolicy.SetTimeAt("", "{\"time\":\"23:50\",\"scale\":60,\"label\":\"IC\"}", 100.0),
+                     "valid server time JSON with timescale and label parses cleanly");
+        check.Expect(MapPolicy.TryGetServerTime(115.0, out int sh, out int sm, out string stag)
+                     && sh == 0 && sm == 5 && stag == "IC",
+                     "server clock infers midnight wraparound at 60x timescale without polling");
+        check.Expect(MapPolicy.SetTimeAt("", "{\"hour\":12,\"minute\":30,\"scale\":0}", 50.0)
+                     && MapPolicy.TryGetServerTime(1050.0, out sh, out sm, out stag) && sh == 12 && sm == 30,
+                     "server clock with scale=0 stays frozen");
+        check.Expect(MapPolicy.SetTimeAt("", "{\"unix\":1700000000,\"tz\":-300,\"scale\":1}", 200.0)
+                     && MapPolicy.TryGetServerTime(200.0, out sh, out sm, out _) && sh == 17 && sm == 13,
+                     "server clock unix + timezone offset parses cleanly");
+        check.Expect(MapPolicy.SetTimeAt("", "08:15@30", 0.0)
+                     && MapPolicy.TryGetServerTime(120.0, out sh, out sm, out _) && sh == 9 && sm == 15,
+                     "server clock shorthand HH:MM@scale advances cleanly");
+        check.Expect(!MapPolicy.SetTimeAt("", "{\"hour\":25}", 0.0) && !MapPolicy.SetTimeAt("", "12:00@-5", 0.0),
+                     "invalid server clock payloads are refused");
+        MapPolicy.ClearAll();
+        check.Expect(!MapPolicy.TryGetServerTime(200.0, out _, out _, out _),
+                     "session clear wipes server clock anchor");
 
         // 2b. End-to-end ServerPolicy dispatch & DisableOnly enforcement
         int applied = ServerPolicy.Apply("map.minimap=0\nmap.marker.q1={\"area\":\"ar_town\",\"x\":10,\"y\":20,\"label\":\"Inn\"}\n");
@@ -155,26 +182,131 @@ internal static class MapSelfCheck
         check.Expect(!model.IsMapUnavailable && model.ActiveAnimCount == 0 && model.WaveRingCount == 0,
                      "re-enabling map recovers cleanly with zero spurious discovery flash");
 
-        // 5c. Minimap default placement is bottom-right, and label-above flips pill above map
+        // 5c. Minimap default placement, label-above, inner-corner resize grabber, and edge/neighbour snapping
         var mm = new MinimapWindow();
         bool savedPlaced = MapKnobs.MmPlaced.V;
+        bool savedLock = MapKnobs.Lock.V;
         string savedLabel = MapKnobs.LabelPos.V;
+        float savedSize = MapKnobs.MinimapSize.V;
+        float savedEdge = Chat.Core.ChatWindow.EdgeThresh;
+        float savedVpW = Chat.Core.ChatWindow.EdgeVpW;
+        float savedVpH = Chat.Core.ChatWindow.EdgeVpH;
         try
         {
             MapKnobs.MmPlaced.V = false;
+            MapKnobs.Lock.V = false;
+            MapKnobs.MinimapSize.V = 210f;
             MapKnobs.LabelPos.V = MapKnobs.LabelBelow;
             mm.EnsurePlaced(1920, 1080);
-            check.Expect(mm.X > 1920f * 0.5f && mm.Y > 1080f * 0.5f,
-                         "default minimap placement anchors to bottom-right");
+            check.Expect(mm.X > 1920f * 0.5f && mm.Y > 1080f * 0.5f && mm.GripLeft && mm.GripTop,
+                         "default minimap placement anchors to bottom-right with inner top-left resize grip");
             MapKnobs.LabelPos.V = MapKnobs.LabelAbove;
             mm.EnsurePlaced(1920, 1080);
             check.Expect(mm.LabelAbove && mm.X > 1920f * 0.5f && mm.Y > 1080f * 0.5f,
                          "label-above mode stays cleanly anchored in bottom-right");
+
+            // Resize from inner top-left corner while anchored bottom-right: dragging up-left grows size
+            // and keeps the bottom-right corner pinned.
+            MapKnobs.LabelPos.V = MapKnobs.LabelBelow;
+            mm.EnsurePlaced(1920, 1080);
+            float origRight = mm.X + mm.Size;
+            float origBot = mm.Y + mm.TotalH;
+            float origSize = mm.Size;
+            float resizedTo = 0f;
+            mm.OnResized = sz => resizedTo = sz;
+            int gx = (int)MathF.Round(mm.X + 4f);
+            int gy = (int)MathF.Round(mm.Y + 4f);
+            check.Expect(mm.MouseButton(model, true, 1, gx, gy, 0, 1), "pressing top-left resize grip starts resize");
+            mm.MouseMove(model, gx - 50, gy - 50, 1920, 1080, 0, 8.0);
+            mm.MouseButton(model, false, 1, gx - 50, gy - 50, 0, 1);
+            check.Expect(mm.Size > origSize + 40f && resizedTo > 240f
+                         && MathF.Abs((mm.X + mm.Size) - origRight) < 1.5f
+                         && MathF.Abs((mm.Y + mm.TotalH) - origBot) < 1.5f,
+                         "dragging inner resize grip grows minimap while keeping bottom-right corner pinned");
+
+            // Locked minimap ignores resize grabber
+            MapKnobs.MinimapSize.V = 210f;
+            mm.EnsurePlaced(1920, 1080);
+            MapKnobs.Lock.V = true;
+            resizedTo = 0f;
+            gx = (int)MathF.Round(mm.X + 4f);
+            gy = (int)MathF.Round(mm.Y + 4f);
+            mm.MouseButton(model, true, 1, gx, gy, 0, 1);
+            mm.MouseMove(model, gx - 60, gy - 60, 1920, 1080, 0, 9.0);
+            mm.MouseButton(model, false, 1, gx - 60, gy - 60, 0, 1);
+            check.Expect(resizedTo == 0f && MathF.Abs(mm.Size - 210f * CX.Ui.Metrics.Scale) < 1f,
+                         "locked minimap refuses resize-grip drag");
+
+            // Drag-move snaps to screen edges and neighbour windows
+            MapKnobs.Lock.V = false;
+            Chat.Core.ChatWindow.EdgeThresh = 12;
+            Chat.Core.ChatWindow.EdgeVpW = 1920;
+            Chat.Core.ChatWindow.EdgeVpH = 1080;
+            mm.X = 300f; mm.Y = 300f;
+            mm.ComputeGeometry(1920, 1080);
+            check.Expect(!mm.GripLeft && !mm.GripTop, "top-left minimap places resize grip in bottom-right");
+            mm.GatherSnapRects = () => new[] { (500f, 300f, 200f, 200f) };
+            int dragX = (int)MathF.Round(mm.X + mm.Size * 0.5f);
+            int dragY = (int)MathF.Round(mm.Y + mm.Size * 0.5f);
+            mm.MouseButton(model, true, 1, dragX, dragY, 0, 1);
+            // Drag so right edge is 5 px left of neighbour at x=500 -> snaps flush to 500 - Size
+            float wantX = 500f - mm.Size - 5f;
+            int targetMx = (int)MathF.Round(dragX + (wantX - 300f));
+            mm.MouseMove(model, targetMx, dragY, 1920, 1080, 0, 10.0);
+            mm.MouseButton(model, false, 1, targetMx, dragY, 0, 1);
+            check.Expect(MathF.Abs((mm.X + mm.Size) - 500f) < 1f,
+                         "minimap drag-move snaps flush against neighbour window");
         }
         finally
         {
             MapKnobs.MmPlaced.V = savedPlaced;
+            MapKnobs.Lock.V = savedLock;
             MapKnobs.LabelPos.V = savedLabel;
+            MapKnobs.MinimapSize.V = savedSize;
+            Chat.Core.ChatWindow.EdgeThresh = savedEdge;
+            Chat.Core.ChatWindow.EdgeVpW = savedVpW;
+            Chat.Core.ChatWindow.EdgeVpH = savedVpH;
+        }
+
+        // 5d. Rich custom tileset with >128 distinct minimap tile textures batches all textures without dropping rows
+        {
+            var richModel = new MapModel();
+            richModel.EnsureNativeHandles();
+            try
+            {
+                MapSnapshot rs = richModel.Snap;
+                rs.Valid = true;
+                rs.HasTileData = true;
+                rs.AreaId = 999;
+                rs.TileW = 16;
+                rs.TileH = 16;
+                rs.UniqueIcons.Clear();
+                rs.UniqueIconTids = new int[200];
+                for (int i = 0; i < 200; i++)
+                {
+                    rs.UniqueIcons.Add($"tile_{i:D3}");
+                    rs.UniqueIconTids[i] = 1000 + i;
+                }
+                for (int i = 0; i < 256; i++)
+                {
+                    rs.ExploredBits[i] = 1;
+                    rs.TileIconIdx[i] = (short)(i % 200);
+                    rs.TileOrient[i] = (byte)(i & 3);
+                }
+                richModel.Tick(1.0);
+                var renderer = new MapRenderer();
+                var bg = new CX.Ui.VertexBatch(0f, 0f);
+                var fg = new CX.Ui.VertexBatch(0f, 0f);
+                var xf = new MapViewTransform(80f, 80f, 200f, 200f, 2f, 0f);
+                renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
+                                 false, 0f, 0f, 0f, 1f, 1.0, false, false, false, default, false, 0, 0f, 0f);
+                check.Expect(renderer.LastTileBucketCount == 200,
+                             $"renderer batches all 200 distinct tile textures (got {renderer.LastTileBucketCount}, no 128 cap)");
+            }
+            finally
+            {
+                richModel.ReleaseNativeHandles();
+            }
         }
 
         // 6. PinEditorModal multiline long-text contract (legacy server free-text pin parity)

@@ -56,9 +56,16 @@ internal struct MapPing
     public float DurationSec;
 }
 
+/// <summary>Server-pushed clock anchor for zero-polling time inference (<c>map.time</c>).</summary>
+internal readonly record struct ServerClockSync(
+    double BaseSecondsOfDay,
+    double AnchorMonoSec,
+    double Timescale,
+    string Label);
+
 /// <summary>
 /// Server policy integration for CX Map: registers <c>cx_cap_map=1</c> and parses session-scoped
-/// <c>map.marker.&lt;id&gt;</c>, <c>map.overlay[.&lt;resref&gt;]</c>, and <c>map.ping</c> lines.
+/// <c>map.marker.&lt;id&gt;</c>, <c>map.overlay[.&lt;resref&gt;]</c>, <c>map.ping</c>, and <c>map.time</c> lines.
 /// Built-in <c>map.title</c>, <c>map.subtitle</c>, <c>map.click.route</c>, and <c>map.&lt;knob&gt;</c>
 /// flow directly through <see cref="ServerPolicy"/>.
 /// </summary>
@@ -74,6 +81,7 @@ internal static class MapPolicy
     private const string OverlayPrefix = PolicyGroup + ".overlay";
     private const string OverlayDotPrefix = PolicyGroup + ".overlay.";
     private const string PingKey = PolicyGroup + ".ping";
+    private const string TimeKey = PolicyGroup + ".time";
 
     private sealed class PolicyState
     {
@@ -81,6 +89,8 @@ internal static class MapPolicy
         public readonly Dictionary<string, ServerMapMarker> Markers = new(StringComparer.OrdinalIgnoreCase);
         public readonly Dictionary<string, ServerMapOverlay> Overlays = new(StringComparer.OrdinalIgnoreCase);
         public readonly List<MapPing> Pings = new(MaxPings);
+        public bool HasServerTime;
+        public ServerClockSync ServerTime;
         public int Version;
         public bool Registered;
     }
@@ -94,9 +104,10 @@ internal static class MapPolicy
         if (_s.Registered) return;
         _s.Registered = true;
         Capabilities.Register("map", 1, capabilityLive);
-        ServerPolicy.Handle("map.marker.", SetMarker, ReleaseMarkers, ReportMarkers);
-        ServerPolicy.Handle("map.overlay", SetOverlay, ReleaseOverlays, ReportOverlays);
-        ServerPolicy.Handle("map.ping", SetPing, ReleasePings, ReportPings);
+        ServerPolicy.Handle(MarkerPrefix, SetMarker, ReleaseMarkers, ReportMarkers);
+        ServerPolicy.Handle(OverlayPrefix, SetOverlay, ReleaseOverlays, ReportOverlays);
+        ServerPolicy.Handle(PingKey, SetPing, ReleasePings, ReportPings);
+        ServerPolicy.Handle(TimeKey, SetTime, ReleaseTime, ReportTime);
         ServerPolicy.OnClear(ClearAll);
     }
 
@@ -379,6 +390,157 @@ internal static class MapPolicy
         }
     }
 
+    /// <summary>Infer current server clock time from the server's anchored <c>map.time</c> push and timescale
+    /// without polling. Returns false if the server has not pushed a clock anchor.</summary>
+    internal static bool TryGetServerTime(double nowMonoSec, out int hour, out int minute, out string label)
+    {
+        ServerClockSync sync;
+        lock (_s.Lock)
+        {
+            if (!_s.HasServerTime)
+            {
+                hour = 0; minute = 0; label = "";
+                return false;
+            }
+            sync = _s.ServerTime;
+        }
+        double elapsed = Math.Max(0.0, nowMonoSec - sync.AnchorMonoSec);
+        double total = (sync.BaseSecondsOfDay + elapsed * sync.Timescale) % 86400.0;
+        if (total < 0.0) total += 86400.0;
+        int secInt = (int)Math.Floor(total);
+        hour = (secInt / 3600) % 24;
+        minute = (secInt / 60) % 60;
+        label = sync.Label;
+        return true;
+    }
+
+    internal static bool SetTime(string suffix, string value) => SetTimeAt(suffix, value, NowSec());
+
+    internal static bool SetTimeAt(string suffix, string value, double anchorMonoSec)
+    {
+        if (!string.IsNullOrEmpty(suffix))
+            return Refuse(TimeKey + suffix, value, "time key takes no suffix");
+        string trimmed = value.Trim();
+        if (trimmed.Length == 0)
+        {
+            lock (_s.Lock) { _s.HasServerTime = false; _s.Version++; }
+            return true;
+        }
+
+        double baseSec;
+        double scale = 1.0;
+        string label = "";
+
+        if (trimmed[0] == '{')
+        {
+            try
+            {
+                using JsonDocument doc = JsonDocument.Parse(trimmed);
+                if (doc.RootElement.ValueKind != JsonValueKind.Object)
+                    return Refuse(TimeKey, value, "time value must be a JSON object or HH:MM[@scale]");
+                JsonElement root = doc.RootElement;
+
+                if (TryGetString(root, "time", out string? timeStr) && !string.IsNullOrWhiteSpace(timeStr))
+                {
+                    if (!TryParseClockHms(timeStr, out baseSec))
+                        return Refuse(TimeKey, value, "invalid 'time' (expected HH:MM or HH:MM:SS)");
+                }
+                else if (TryGetDouble(root, "unix", out double unixSec))
+                {
+                    double tzMin = TryGetDouble(root, "tz", out double tz) ? Math.Clamp(tz, -840.0, 840.0) : 0.0;
+                    double shifted = (unixSec + tzMin * 60.0) % 86400.0;
+                    if (shifted < 0.0) shifted += 86400.0;
+                    baseSec = shifted;
+                }
+                else if (TryGetDouble(root, "hour", out double hVal))
+                {
+                    if (hVal < 0.0 || hVal >= 24.0)
+                        return Refuse(TimeKey, value, "hour must be in 0..23");
+                    double mVal = TryGetDouble(root, "minute", out double mv) ? mv : 0.0;
+                    double sVal = TryGetDouble(root, "second", out double sv) ? sv : 0.0;
+                    if (mVal < 0.0 || mVal >= 60.0 || sVal < 0.0 || sVal >= 60.0)
+                        return Refuse(TimeKey, value, "minute/second must be in 0..59");
+                    baseSec = hVal * 3600.0 + mVal * 60.0 + sVal;
+                }
+                else
+                {
+                    return Refuse(TimeKey, value, "time JSON requires 'time', 'hour', or 'unix'");
+                }
+
+                if (TryGetDouble(root, "scale", out double sc) || TryGetDouble(root, "timescale", out sc))
+                {
+                    if (sc < 0.0 || sc > 3600.0)
+                        return Refuse(TimeKey, value, "scale must be in 0..3600");
+                    scale = sc;
+                }
+                if (TryGetString(root, "label", out string? lbl) && lbl != null)
+                    label = Truncate(lbl.Trim(), 20);
+            }
+            catch (JsonException)
+            {
+                return Refuse(TimeKey, value, "invalid JSON");
+            }
+        }
+        else
+        {
+            // Shorthand: "HH:MM", "HH:MM:SS", or "HH:MM@scale"
+            int at = trimmed.IndexOf('@');
+            string tPart = at >= 0 ? trimmed[..at].Trim() : trimmed;
+            if (!TryParseClockHms(tPart, out baseSec))
+                return Refuse(TimeKey, value, "expected JSON object or HH:MM[:SS][@scale]");
+            if (at >= 0)
+            {
+                if (!double.TryParse(trimmed[(at + 1)..].Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double sc)
+                    || !double.IsFinite(sc) || sc < 0.0 || sc > 3600.0)
+                    return Refuse(TimeKey, value, "invalid @scale (expected 0..3600)");
+                scale = sc;
+            }
+        }
+
+        lock (_s.Lock)
+        {
+            _s.HasServerTime = true;
+            _s.ServerTime = new ServerClockSync(baseSec, anchorMonoSec, scale, label);
+            _s.Version++;
+        }
+        return true;
+    }
+
+    private static bool TryParseClockHms(string s, out double secondsOfDay)
+    {
+        secondsOfDay = 0.0;
+        string[] parts = s.Trim().Split(':');
+        if (parts.Length is < 2 or > 3) return false;
+        if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int h) || h < 0 || h > 23)
+            return false;
+        if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m) || m < 0 || m > 59)
+            return false;
+        int sec = 0;
+        if (parts.Length == 3 && (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out sec) || sec < 0 || sec > 59))
+            return false;
+        secondsOfDay = h * 3600.0 + m * 60.0 + sec;
+        return true;
+    }
+
+    private static void ReleaseTime(string prefix)
+    {
+        if (prefix.Length == 0 || TimeKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            lock (_s.Lock) { _s.HasServerTime = false; _s.Version++; }
+        }
+    }
+
+    private static string ReportTime()
+    {
+        lock (_s.Lock)
+        {
+            if (!_s.HasServerTime) return $"{TimeKey}: unset";
+            int sec = (int)Math.Floor(_s.ServerTime.BaseSecondsOfDay);
+            return $"{TimeKey}: anchor {(sec / 3600) % 24:D2}:{(sec / 60) % 60:D2} @ {_s.ServerTime.Timescale:G}x"
+                 + (string.IsNullOrEmpty(_s.ServerTime.Label) ? "" : $" ({_s.ServerTime.Label})");
+        }
+    }
+
     private static void ReleasePings(string prefix)
     {
         if (prefix.Length == 0 || PingKey.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
@@ -394,6 +556,7 @@ internal static class MapPolicy
             _s.Markers.Clear();
             _s.Overlays.Clear();
             _s.Pings.Clear();
+            _s.HasServerTime = false;
             _s.Version++;
         }
     }
@@ -423,6 +586,18 @@ internal static class MapPolicy
     // ---- parsing helpers ----
 
     private static double NowSec() => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
+
+    private static bool TryGetDouble(JsonElement obj, string name, out double value)
+    {
+        value = 0.0;
+        if (!obj.TryGetProperty(name, out JsonElement el)) return false;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out double d) && double.IsFinite(d))
+        {
+            value = d;
+            return true;
+        }
+        return false;
+    }
 
     private static bool TryGetFloat(JsonElement obj, string name, out float value)
     {
