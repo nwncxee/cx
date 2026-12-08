@@ -44,7 +44,7 @@
   <!-- Compiler rules (ADR 0031). A call listed in BannedSymbols.txt is RS0030 and the repository's own analyzers
        (tools/analyzers/) refuse what names no symbol, such as a pointer plus an offset; .editorconfig makes both errors. -->
   <ItemGroup>
-    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="4.14.0" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" Version="5.6.0" PrivateAssets="all" />
     <AdditionalFiles Include="BannedSymbols.txt" />
     <ProjectReference Include="../tools/analyzers/cx_analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
