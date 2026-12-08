@@ -74,6 +74,7 @@ internal static unsafe partial class Weather
         G.Status = Describe;
         DeclareKnobs();
         DeclareStormKnobs(out StormEnabled, out StormFlash, out StormBolts, out StormMood, out StormThunder, out StormChance);
+        DeclareStormColorKnob(out StormColor);
         DeclareCoverKnobs();
         DeclareShelterKnobs();
         DeclareSurfaceKnobs();
@@ -208,7 +209,11 @@ internal static unsafe partial class Weather
             Density = d; CurrentKind = nextKind; _logged = d; _sets++;
             return _origSet(area, type, Silence(nextKind) ? 0f : density);
         }
-        if (type != 0) Type = type;
+        if (type != 0)
+        {
+            if (type != Type) MarkStormColorDirty(modelsToo: true);
+            Type = type;
+        }
         else if (density <= 0f) Type = 0;
         Kind k = KindOf(Type);
         // The stop edge is density reaching 0 from above on row 0; an up-ramp's first 0% tick is not one.

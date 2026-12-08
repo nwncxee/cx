@@ -45,6 +45,7 @@ pub enum LayoutId {
     AreaLightningFlash,
     AreaChanceLightning,
     AreaWindPower,
+    TwoDimWeatherTypes,
     ModuleTransitionElapsed,
     ModuleTransitionLength,
     CallbackObj,
@@ -1032,7 +1033,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1004] = [
+pub const LAYOUT_META: [LayoutMeta; 1005] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1052,6 +1053,7 @@ pub const LAYOUT_META: [LayoutMeta; 1004] = [
     LayoutMeta { row: "AreaLightningFlash", class_name: "CNWCArea", field_name: "lightningFlash", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AreaChanceLightning", class_name: "CNWCArea", field_name: "chanceLightning", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AreaWindPower", class_name: "CNWCArea", field_name: "windPower", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimWeatherTypes", class_name: "CTwoDimArrays", field_name: "weatherTypes", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionElapsed", class_name: "CNWCModule", field_name: "transitionElapsed", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleTransitionLength", class_name: "CNWCModule", field_name: "transitionLength", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CallbackObj", class_name: "CGuiCallback", field_name: "obj", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2040,7 +2042,7 @@ pub const LAYOUT_META: [LayoutMeta; 1004] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1004;
+    pub const COUNT: usize = 1005;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2066,6 +2068,7 @@ impl LayoutId {
             "AreaLightningFlash" => Some(Self::AreaLightningFlash),
             "AreaChanceLightning" => Some(Self::AreaChanceLightning),
             "AreaWindPower" => Some(Self::AreaWindPower),
+            "TwoDimWeatherTypes" => Some(Self::TwoDimWeatherTypes),
             "ModuleTransitionElapsed" => Some(Self::ModuleTransitionElapsed),
             "ModuleTransitionLength" => Some(Self::ModuleTransitionLength),
             "CallbackObj" => Some(Self::CallbackObj),
@@ -14861,6 +14864,18 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn weather_types(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimWeatherTypes)) as *const isize) }
+        }
+        #[inline]
+        pub fn weather_types_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimWeatherTypes)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_weather_types(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimWeatherTypes)) as *mut isize, val) };
+        }
         #[inline]
         pub unsafe fn damage_levels(&self) -> isize {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimDamageLevels)) as *const isize) }

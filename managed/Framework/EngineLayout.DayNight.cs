@@ -39,6 +39,9 @@ public static unsafe partial class EngineLayout
     /// <summary>CNWCArea -&gt; area wind power, 0 = none, 1 = weak, 2 = strong, 3 = custom (byte). Read right
     /// after <see cref="AreaChanceLightning"/> in <c>LoadArea</c> and tested in <c>Update</c> at <c>+0xe4</c> on both builds.</summary>
     public static readonly int AreaWindPower = Field<byte>("CNWCArea", "windPower");
+    /// <summary>CTwoDimArrays -&gt; <c>weathertypes.2da</c> (<c>C2DA*</c>). Read in <c>CNWCArea::SetWeather</c> and
+    /// <c>CNWCArea::Update</c> at <c>+0x268</c> on both builds (Linux @0x702b10, Windows rva 0x7e63c0).</summary>
+    public static readonly int TwoDimWeatherTypes = Field<IntPtr>("CTwoDimArrays", "weatherTypes");
 
     /// <summary>CNWCModule -&gt; seconds elapsed in the current dawn/dusk transition (float).
     /// <c>SetTimeOfDayState</c> seeds it from the packet's milliseconds and <c>Area_ChangeDayNight</c> zeroes

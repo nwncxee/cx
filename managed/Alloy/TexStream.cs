@@ -58,6 +58,7 @@ internal static unsafe class TexStream
         _reset.Orig(name);
         if (string.IsNullOrEmpty(source)) return;
         Db.TexRegistry.QueueReset(source);
+        Weather.NotifyStormTextureReset(source);
         _log?.Info($"TexStream: AurResetTexture(\"{source}\") -- the registry reloads it");
     }
 

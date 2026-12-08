@@ -850,6 +850,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | weather.stormbolts | Lightning bolts | T | on | A | L | Storm | Draw 3D forked lightning bolts tearing from storm clouds to the horizon. |
 | weather.stormmood | Storm atmosphere | S | 0–1 step 0.05 · 1 | A | L | Storm | Brooding storm darkening, rolling clouds and gusting squall wind waves during thunderstorms. 0 = plain rain lighting. |
 | weather.stormthunder | Thunder audio | T | on | A | L | Storm | Play close thunder cracks and distant rolling rumbles delayed by each lightning strike's distance. |
+| weather.stormcolor | Lightning colour | X | auto | A | L | Storm | Lightning tint: 'auto' reads vanilla gui_lightning / ModelLightning overrides (or electric blue-white by default), or set a hex (#ff3018), RGB (1,0.2,0.1) or name (red, green, violet, gold, cyan). |
 | weather.blur | Rain motion blur | S | 0–2 step 0.05 · 1.5 | A | L | Precipitation | How far each rain drop smears along its fall, the way a camera's shutter would draw it. 0 = round drops. |
 | weather.drips | Roof drips | S | 0–1 step 0.05 · 0.25 | A | L | Precipitation | Drops fall from roof edges and overhangs while the roofs are wet, and keep falling for the dry-out time after the rain stops. 0 = off. |
 | weather.cover | Shelter under roofs | T | on | A | L | Cover | Nothing falls under a roof, an awning or a doorway, and what they shelter stays dry. Off, it rains indoors. |

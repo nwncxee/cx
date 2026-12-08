@@ -3274,6 +3274,8 @@ public readonly unsafe partial struct CTwoDimArrays(IntPtr ptr)
     public ref IntPtr SpellSchools => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimSpellSchools);
     /// <inheritdoc cref="EngineLayout.TwoDimVisualEffects"/>
     public ref IntPtr VisualEffects => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimVisualEffects);
+    /// <inheritdoc cref="EngineLayout.TwoDimWeatherTypes"/>
+    public ref IntPtr WeatherTypes => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimWeatherTypes);
 }
 
 /// <summary>Typed view of an engine <c>CallBack*</c>.</summary>

@@ -5,7 +5,8 @@
 #include "cx_reactive.glsl"
 
 uniform vec4 uStormBolt;   // (boltIntensity, afterglowShare, stormTime, stormStrength)
-uniform vec3 uFlashColor;  // linear electric lightning colour temperature
+uniform vec3 uFlashColor;  // linear lightning peak/sheath colour
+uniform vec3 uFlashTail;   // linear deep saturated outer-halo colour
 uniform vec2 uScreen;
 
 in vec2 vLocal;
@@ -39,9 +40,9 @@ void main()
     float sheath = exp(-d2 * 9.5);
     float halo = exp(-d * 3.4) * edgeFade;
 
-    vec3 coreCol = mix(uFlashColor, vec3(1.0, 0.99, 1.0), 0.78);
+    vec3 coreCol = mix(uFlashColor, vec3(1.0, 0.99, 1.0), 0.72);
     vec3 sheathCol = uFlashColor;
-    vec3 haloCol = mix(uFlashColor, vec3(0.32, 0.46, 1.0), 0.55);
+    vec3 haloCol = mix(uFlashColor, uFlashTail, 0.65);
 
     vec3 rgb = (coreCol * (core * 15.0) + sheathCol * (sheath * 3.6) + haloCol * (halo * 0.65))
              * branchEnv * bead;

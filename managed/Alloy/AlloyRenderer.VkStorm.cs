@@ -27,11 +27,11 @@ public sealed unsafe partial class AlloyRenderer
 
         // Sky stage loose uniform locations
         public int SkyInvVp = -1, SkyProj = -1, SkyEye = -1, SkyParams = -1, SkyFlashDir = -1,
-                   SkyFlashCol = -1, SkyWindDrift = -1, SkyViz = -1;
+                   SkyFlashCol = -1, SkyFlashTail = -1, SkyWindDrift = -1, SkyViz = -1;
 
         // Bolt stage loose uniform locations
         public int BoltView = -1, BoltProj = -1, BoltEye = -1, BoltScreen = -1, BoltParams = -1,
-                   BoltFlashCol = -1, BoltViz = -1;
+                   BoltFlashCol = -1, BoltFlashTail = -1, BoltViz = -1;
 
         public double DriftX, DriftY;
         public float LastTime;
@@ -127,6 +127,7 @@ public sealed unsafe partial class AlloyRenderer
             Vector3 fd = Weather.StormFlashDir;
             LooseBlock.Set(s.SkyFlashDir, fd.X, fd.Y, fd.Z, Weather.StormFlashSpread);
             LooseBlock.Set(s.SkyFlashCol, Weather.StormFlashColor);
+            LooseBlock.Set(s.SkyFlashTail, Weather.StormFlashTailColor);
             LooseBlock.Set(s.SkyWindDrift, (float)s.DriftX, (float)s.DriftY);
             LooseBlock.Set(s.SkyViz, 0);
         }
@@ -155,6 +156,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(s.BoltParams, Weather.StormBoltNow, Weather.StormAfterglow,
                            Weather.StormTime, Weather.StormStrength);
             LooseBlock.Set(s.BoltFlashCol, Weather.StormFlashColor);
+            LooseBlock.Set(s.BoltFlashTail, Weather.StormFlashTailColor);
             LooseBlock.Set(s.BoltViz, 0);
         }
         finally { LooseBlock.EndCapture(); }
@@ -201,6 +203,7 @@ public sealed unsafe partial class AlloyRenderer
             s.SkyParams = LooseBlock.Loc("uStormParams");
             s.SkyFlashDir = LooseBlock.Loc("uFlashDir");
             s.SkyFlashCol = LooseBlock.Loc("uFlashColor");
+            s.SkyFlashTail = LooseBlock.Loc("uFlashTail");
             s.SkyWindDrift = LooseBlock.Loc("uWindDrift");
             s.SkyViz = LooseBlock.Loc("uViz");
         });
@@ -265,6 +268,7 @@ public sealed unsafe partial class AlloyRenderer
             s.BoltScreen = LooseBlock.Loc("uScreen");
             s.BoltParams = LooseBlock.Loc("uStormBolt");
             s.BoltFlashCol = LooseBlock.Loc("uFlashColor");
+            s.BoltFlashTail = LooseBlock.Loc("uFlashTail");
             s.BoltViz = LooseBlock.Loc("uViz");
         });
         var d = new PipelineDesc

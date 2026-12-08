@@ -91,7 +91,8 @@ internal static unsafe partial class Weather
         public float BoltIntensity;
         public float SkyFlashIntensity;
         public float AfterglowShare;
-        public Vector3 FlashColor;
+        public Vector3 FlashColor = new(0.88f, 0.93f, 1.0f);
+        public Vector3 FlashTailColor = new(0.40f, 0.56f, 1.0f);
         public Vector3 FlashAmbient;
         public Vector3 FlashDiffuse;
         public Vector3 FlashFog;
@@ -134,7 +135,6 @@ internal static unsafe partial class Weather
                         help: "Brooding storm darkening, rolling clouds and gusting squall wind waves during thunderstorms. 0 = plain rain lighting.").AllowServer();
         thunder = G.Toggle("stormthunder", "Thunder audio", true, Tier.Advanced,
                            help: "Play close thunder cracks and distant rolling rumbles delayed by each lightning strike's distance.").AllowServer();
-        G.Section("");
         chance = G.Slider("stormchance", "Storm chance override", 0, 100, 5, 0, "%", Tier.ChatOnly,
                           help: "Override the area's lightning chance (0 = use the area's own setting). Useful for testing thunderstorms in any raining or snowing area.").AllowServer();
     }
@@ -151,16 +151,20 @@ internal static unsafe partial class Weather
         }
         if (s.ThunderFn == null)
             log.Info("Weather.Storm: CNWCAmbientSound::Thunder unresolved -- thunder audio will stay silent");
+        InstallStormColor(log);
     }
 
-    /// <summary>Game-thread hook on <c>CNWCArea::Update</c>: fires any distance-delayed thunder whose clock arrived.
-    /// Hot and allocation-free.</summary>
+    /// <summary>Game-thread hook on <c>CNWCArea::Update</c>: refreshes colored lightning overrides when dirty
+    /// and fires any distance-delayed thunder whose clock arrived. Hot and allocation-free in the steady state.</summary>
     [UnmanagedCallersOnly]
     private static void OnStormAreaUpdate(IntPtr area, float dt)
     {
         StormState s = _storm;
         if (s.UpdateSlot != null) (*s.UpdateSlot)(area, dt);
-        if (area == IntPtr.Zero || s.ThunderFn == null || !StormThunder.V || !Enabled.V || !StormEnabled.V || _off)
+        if (area == IntPtr.Zero || !Enabled.V || !StormEnabled.V || _off)
+            return;
+        RefreshStormColorGameThread();
+        if (s.ThunderFn == null || !StormThunder.V)
             return;
         if (Volatile.Read(ref s.ThunderCount) <= 0) return;
         long now = Stopwatch.GetTimestamp();
@@ -204,6 +208,7 @@ internal static unsafe partial class Weather
             if (Interlocked.Exchange(ref s.Thunders[i].Active, 0) == 1)
                 Interlocked.Decrement(ref s.ThunderCount);
         }
+        MarkStormColorDirty(modelsToo: true);
     }
 
     /// <summary>Effective lightning chance (0..100) for the current area: override knob if non-zero, else area's own.</summary>
@@ -242,8 +247,10 @@ internal static unsafe partial class Weather
     internal static Vector3 StormFlashDir => _storm.StrikeDir;
     /// <summary>Current strike angular spread (wider for sheet lightning, tighter around CG bolt emergence).</summary>
     internal static float StormFlashSpread => _storm.StrikeSpread;
-    /// <summary>Current lightning colour temperature (electric blue-white at peak, deeper indigo in afterglow).</summary>
+    /// <summary>Current lightning colour temperature (incandescent peak shifting toward tail hue in afterglow).</summary>
     internal static Vector3 StormFlashColor => _storm.FlashColor;
+    /// <summary>Deep saturated outer-halo and backlit-cloud hue matching the active lightning colour.</summary>
+    internal static Vector3 StormFlashTailColor => _storm.FlashTailColor;
     /// <summary>Whether the current strike is an intra-cloud sheet discharge.</summary>
     internal static bool StormStrikeIsSheet => _storm.StrikeIsSheet;
     /// <summary>Storm clock in seconds for cloud drift and plasma shimmer.</summary>
@@ -467,13 +474,17 @@ internal static unsafe partial class Weather
         s.AmbientTint = Vector3.Lerp(Vector3.One, new Vector3(0.76f, 0.84f, 0.96f), 0.34f * mood);
         s.FogTint = Vector3.Lerp(Vector3.One, new Vector3(0.72f, 0.80f, 0.93f), 0.28f * mood);
 
+        bool snow = CurrentKind == Kind.Snow;
+        DeriveLightningPalette(_stormColor.EffectiveValid, _stormColor.EffectiveLinear, snow, out Vector3 peakCol, out Vector3 tailCol);
+        s.FlashTailColor = tailCol;
+
         if (!s.StrikeActive)
         {
             s.FlashIntensity = 0f;
             s.BoltIntensity = 0f;
             s.SkyFlashIntensity = 0f;
             s.AfterglowShare = 0f;
-            s.FlashColor = new Vector3(0.78f, 0.88f, 1.0f);
+            s.FlashColor = peakCol;
             s.FlashAmbient = default;
             s.FlashDiffuse = default;
             s.FlashFog = default;
@@ -507,11 +518,8 @@ internal static unsafe partial class Weather
         float sheetWorldScale = s.StrikeIsSheet ? 0.58f : 1.0f;
         float flashDial = StormFlash.V;
 
-        // Color temperature shifts from crisp white-blue at return-stroke peak to cool electric indigo in afterglow
+        // Color temperature shifts from incandescent peak hue to rich saturated tail hue during cooling afterglow
         float coolT = 1f - Math.Clamp(flash * 1.25f, 0f, 1f);
-        bool snow = CurrentKind == Kind.Snow;
-        Vector3 peakCol = snow ? new Vector3(0.84f, 0.94f, 1.0f) : new Vector3(0.88f, 0.93f, 1.0f);
-        Vector3 tailCol = snow ? new Vector3(0.50f, 0.72f, 1.0f) : new Vector3(0.52f, 0.64f, 1.0f);
         s.FlashColor = Vector3.Lerp(peakCol, tailCol, coolT);
         s.AfterglowShare = coolT;
 
@@ -711,7 +719,7 @@ internal static unsafe partial class Weather
 
     private static string StormStats()
         => !StormEnabled.V ? "" : _storm.Strength > 0.001f || _storm.StrikesTotal > 0
-            ? $", storm {_storm.Strength * 100f:F0}% (chance {EffectiveStormChance}%, gust {_storm.SquallGust * 100f:F0}%, {_storm.StrikesTotal} strikes)"
+            ? $", storm {_storm.Strength * 100f:F0}% (chance {EffectiveStormChance}%, gust {_storm.SquallGust * 100f:F0}%, {_storm.StrikesTotal} strikes{(_stormColor.EffectiveValid ? $", colour {_stormColor.SourceLabel}" : "")})"
             : "";
 
     /// <summary>Off-device verification of thunderstorm simulation, fractal bolt tree geometry, multi-stroke return
@@ -790,6 +798,7 @@ internal static unsafe partial class Weather
             check.Expect(ShaderContract.LinearSafe(bf) && ShaderContract.LinearSafe(sf)
                       && bf.Contains("fragReact") && sf.Contains("fragReact"),
                 "storm bolt and storm sky fragment shaders stay linear and write reactive mask");
+            StormColorSelfCheck(check);
         }
         finally
         {

@@ -14,7 +14,8 @@ uniform mat4 uStormInvVp;
 uniform vec3 uEyePos;
 uniform vec4 uStormParams; // (stormMoodStrength, skyFlashIntensity, isSheet01, stormTime)
 uniform vec4 uFlashDir;    // xyz = unit ray toward cloud strike origin, w = angular spread
-uniform vec3 uFlashColor;  // linear electric lightning colour
+uniform vec3 uFlashColor;  // linear lightning peak colour
+uniform vec3 uFlashTail;   // linear saturated deep-cloud scatter colour
 uniform vec2 uWindDrift;   // accumulated cloud-deck UV drift
 
 /// Four-octave billowing storm-cloud density (0..1) and ridge structure on the curved sky canopy.
@@ -90,7 +91,7 @@ void main()
         float cloudLight = (thinScatter * 0.95 + rimGlow * 1.35 + sheetVeins) * (radial + wideGlow)
                          + coreBurst * (0.85 + 0.55 * thinScatter);
 
-        vec3 tint = mix(uFlashColor, vec3(0.45, 0.62, 1.0), dens * 0.45);
+        vec3 tint = mix(uFlashColor, uFlashTail, dens * 0.55);
         flashAdd = tint * (flash * cloudLight * elev * 1.45);
     }
 
