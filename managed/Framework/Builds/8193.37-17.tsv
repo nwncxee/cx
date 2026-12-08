@@ -423,6 +423,7 @@ offset	CPanelActionQueueButton	groupId	0x10e	0xee	# ActionQueueBtnGroup
 offset	CNWCCreature	aiState	0x39e	0x37e	# CreatureAiState
 offset	CNWCCreature	aiTarget	0x3a4	0x384	# CreatureAiTarget
 offset	CNWCObject	animation	0x5c	0x5c	# ObjAnimation
+offset	CNWCObject	loopingAnimation	0x64	0x64	# ObjLoopingAnimation
 offset	CNWCCreature	aiFlags	0x39c	0x37c	# CreatureAiFlags
 offset	CNWCCreature	driveEnabled	0x43c	0x41c	# CreatureDriveEnabled
 offset	CNWCCreature	facingTarget	0x2c8	0x2a8	# CreatureFacingTarget
@@ -908,6 +909,9 @@ rva	_ZN10CNWCModule15SetDialogCameraEhj	0x7cfa90	# SetDialogCamera
 rva	_ZN21CClientExoAppInternal15UpdateDriveModeEv	0x6f1e40	# UpdateDriveMode
 rva	_ZN12CNWCCreature18WalkUpdateLocationEv	0x8114d0	# WalkUpdateLocation
 rva	_ZN8CNWCArea14TestDirectLineEP12CNWCCreature6VectorS2_ffi	0x7e6a20	# TestDirectLine
+rva	_ZN12CNWCCreature12SetWayPointsEtP6Vector	0x80b0d0	# CreatureSetWayPoints
+rva	_ZN10CNWCObject12SetAnimationEt	0x764300	# ObjSetAnimation
+rva	_ZN11CNWCMessage41HandleServerToPlayerCreatureUpdate_UpdateEjj	0x781e80	# HandleServerToPlayerCreatureUpdate_Update
 rva	_ZN8CNWCArea22ClearLineOfSightOneWayE6VectorS0_PS0_	0x7da6d0	# ClearLineOfSightOneWay
 rva	_ZN10CGuiInGame9ToggleOffEv	0x6fc6f0	# GuiInGameToggleOff
 rva	_ZN10CGuiInGame11UnToggleOffEv	0x6fc900	# GuiInGameUnToggleOff

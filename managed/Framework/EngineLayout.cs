@@ -1488,6 +1488,9 @@ public static unsafe partial class EngineLayout
     /// both builds (Linux @0x7e3f70, Windows rva 0x7630d0, the chase driver's own callee). Locomotion = 2, 3, 4,
     /// 0x4e, 0x4f, 0x54..0x57 (the chase drivers' test).</summary>
     public static readonly int ObjAnimation = Field<short>("CNWCObject", "animation");
+    /// <summary>CNWCObject -&gt; looping idle animation (ushort): <c>GetLoopingAnimation</c> reads <c>*(ushort*)(this+0x64)</c>
+    /// on both builds (Linux @0x8e4110, Windows rva 0x763220). Restored by <c>WalkUpdateLocation</c> when a walk ends.</summary>
+    public static readonly int ObjLoopingAnimation = Field<ushort>("CNWCObject", "loopingAnimation");
     /// <summary>CNWCCreature -&gt; the server's <c>m_nAIState</c> WORD: UpdateDriveMode and DrivePlayer both
     /// refuse unless bit 2 is set. <b>0 = inert</b> -- the update handler puts such a creature on the
     /// hit-check ignore list and the click default treats it as a corpse to loot, so the tab-target lock reads

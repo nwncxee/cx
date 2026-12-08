@@ -7,9 +7,10 @@ using CX.Framework;
 namespace CX.Services.Camera;
 
 /// <summary>
-/// Client step guard: chains <c>CNWCCreature::WalkUpdateLocation</c> in <c>StepGuardRustService</c> via
-/// <see cref="RustHost"/>, re-running each player step through <c>CNWCArea::TestDirectLine</c> so no packet claims
-/// the far side of a closed door.
+/// Client step guard: chains <c>CNWCCreature::WalkUpdateLocation</c> and
+/// <c>CNWCMessage::HandleServerToPlayerCreatureUpdate_Update</c> in <c>StepGuardRustService</c> via
+/// <see cref="RustHost"/>, testing each player walk polyline against closed doors (and full walkability on WASD
+/// drives), ending refused walks cleanly, and clearing stale drive state when no drive key is held.
 /// </summary>
 public sealed unsafe class StepGuardService : IExtenderService
 {

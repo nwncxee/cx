@@ -260,6 +260,10 @@ global using unsafe SetDialogCameraFn = delegate* unmanaged<nint, byte, uint, vo
 global using unsafe UpdateDriveModeFn = delegate* unmanaged<nint, void>;
 global using unsafe WalkUpdateLocationFn = delegate* unmanaged<nint, int>;
 global using unsafe TestDirectLineFn = delegate* unmanaged<nint, nint, CX.Engine.VectorArg, CX.Engine.VectorArg, float, float, int, int>;
+global using unsafe AreaNoNonWalkPolysInDoorsFn = delegate* unmanaged<nint, float, float, float, float, float, float, float, uint, uint*, int, nint, int, int>;
+global using unsafe CreatureSetWayPointsFn = delegate* unmanaged<nint, ushort, nint, void>;
+global using unsafe ObjSetAnimationFn = delegate* unmanaged<nint, ushort, int>;
+global using unsafe HandleServerToPlayerCreatureUpdate_UpdateFn = delegate* unmanaged<nint, uint, uint, int>;
 global using unsafe ClearLineOfSightOneWayFn = delegate* unmanaged<nint, CX.Engine.VectorArg, CX.Engine.VectorArg, CX.Engine.Vec3*, int>;
 global using unsafe SdlSetRelativeMouseModeFn = delegate* unmanaged<int, int>;
 global using unsafe SdlWarpMouseInWindowFn = delegate* unmanaged<nint, int, int, void>;
@@ -2086,6 +2090,8 @@ public readonly unsafe partial struct CNWCArea(IntPtr ptr)
     public ref CNWCAmbientSound AmbientSound => ref *(CNWCAmbientSound*)(Ptr + EngineLayout.AreaAmbientSound);
     /// <inheritdoc cref="SymbolMap.AreaLoadBorder"/>
     public int AreaLoadBorder(IntPtr loadscreen, float progress) => EngineFn.AreaLoadBorder(Ptr, loadscreen, progress);
+    /// <inheritdoc cref="SymbolMap.AreaNoNonWalkPolysInDoors"/>
+    public int AreaNoNonWalkPolysInDoors(float x1, float y1, float x2, float y2, float zMin, float zMax, float radius, uint callerOid, uint* blockingOid, int checkOpen, IntPtr excludeList, int transparent) => EngineFn.AreaNoNonWalkPolysInDoors(Ptr, x1, y1, x2, y2, zMin, zMax, radius, callerOid, blockingOid, checkOpen, excludeList, transparent);
     /// <inheritdoc cref="SymbolMap.AreaReloadBorder"/>
     public void AreaReloadBorder() => EngineFn.AreaReloadBorder(Ptr);
     /// <inheritdoc cref="SymbolMap.AreaSetAreaLightColor"/>
@@ -2228,6 +2234,8 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public ref int CombatState => ref *(int*)(Ptr + EngineLayout.CreatureCombatState);
     /// <inheritdoc cref="EngineLayout.CreatureCorrectionMs"/>
     public ref uint CorrectionMs => ref *(uint*)(Ptr + EngineLayout.CreatureCorrectionMs);
+    /// <inheritdoc cref="SymbolMap.CreatureSetWayPoints"/>
+    public void CreatureSetWayPoints(ushort count, IntPtr points) => EngineFn.CreatureSetWayPoints(Ptr, count, points);
     /// <inheritdoc cref="SymbolMap.CreatureShowFeedbackBubbleText"/>
     public void CreatureShowFeedbackBubbleText() => EngineFn.CreatureShowFeedbackBubbleText(Ptr);
     /// <inheritdoc cref="EngineLayout.CreatureDeleteSlot"/>
@@ -2557,6 +2565,8 @@ public readonly unsafe partial struct CNWCObject(IntPtr ptr)
     public ref uint Id => ref *(uint*)(Ptr + EngineLayout.ObjId);
     /// <inheritdoc cref="EngineLayout.ObjItemPlated"/>
     public ref int ItemPlated => ref *(int*)(Ptr + EngineLayout.ObjItemPlated);
+    /// <inheritdoc cref="EngineLayout.ObjLoopingAnimation"/>
+    public ref ushort LoopingAnimation => ref *(ushort*)(Ptr + EngineLayout.ObjLoopingAnimation);
     /// <inheritdoc cref="EngineLayout.ObjMaterialParams"/>
     public ref ExoArrayRec MaterialParams => ref *(ExoArrayRec*)(Ptr + EngineLayout.ObjMaterialParams);
     /// <inheritdoc cref="EngineLayout.ObjMouseOffSlot"/>
@@ -2567,6 +2577,8 @@ public readonly unsafe partial struct CNWCObject(IntPtr ptr)
     public void MouseOver(int on) => ((delegate* unmanaged<IntPtr, int, void>)MouseOverFn)(Ptr, on);
     /// <inheritdoc cref="EngineLayout.ObjMouseOverSlot"/>
     public IntPtr MouseOverFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.ObjMouseOverSlot);
+    /// <inheritdoc cref="SymbolMap.ObjSetAnimation"/>
+    public int ObjSetAnimation(ushort anim) => EngineFn.ObjSetAnimation(Ptr, anim);
     /// <inheritdoc cref="EngineLayout.ObjOrientation"/>
     public ref System.Numerics.Vector3 Orientation => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.ObjOrientation);
     /// <inheritdoc cref="EngineLayout.ObjOverrideLen"/>
@@ -5712,6 +5724,22 @@ public static unsafe class EngineFn
     private static bool _TestDirectLineDone;
     /// <inheritdoc cref="SymbolMap.TestDirectLine"/>
     public static TestDirectLineFn TestDirectLine => (TestDirectLineFn)(_TestDirectLineDone ? _TestDirectLine : Resolve(ref _TestDirectLine, ref _TestDirectLineDone, SymbolMap.TestDirectLine));
+    private static IntPtr _AreaNoNonWalkPolysInDoors;
+    private static bool _AreaNoNonWalkPolysInDoorsDone;
+    /// <inheritdoc cref="SymbolMap.AreaNoNonWalkPolysInDoors"/>
+    public static AreaNoNonWalkPolysInDoorsFn AreaNoNonWalkPolysInDoors => (AreaNoNonWalkPolysInDoorsFn)(_AreaNoNonWalkPolysInDoorsDone ? _AreaNoNonWalkPolysInDoors : Resolve(ref _AreaNoNonWalkPolysInDoors, ref _AreaNoNonWalkPolysInDoorsDone, SymbolMap.AreaNoNonWalkPolysInDoors));
+    private static IntPtr _CreatureSetWayPoints;
+    private static bool _CreatureSetWayPointsDone;
+    /// <inheritdoc cref="SymbolMap.CreatureSetWayPoints"/>
+    public static CreatureSetWayPointsFn CreatureSetWayPoints => (CreatureSetWayPointsFn)(_CreatureSetWayPointsDone ? _CreatureSetWayPoints : Resolve(ref _CreatureSetWayPoints, ref _CreatureSetWayPointsDone, SymbolMap.CreatureSetWayPoints));
+    private static IntPtr _ObjSetAnimation;
+    private static bool _ObjSetAnimationDone;
+    /// <inheritdoc cref="SymbolMap.ObjSetAnimation"/>
+    public static ObjSetAnimationFn ObjSetAnimation => (ObjSetAnimationFn)(_ObjSetAnimationDone ? _ObjSetAnimation : Resolve(ref _ObjSetAnimation, ref _ObjSetAnimationDone, SymbolMap.ObjSetAnimation));
+    private static IntPtr _HandleServerToPlayerCreatureUpdate_Update;
+    private static bool _HandleServerToPlayerCreatureUpdate_UpdateDone;
+    /// <inheritdoc cref="SymbolMap.HandleServerToPlayerCreatureUpdate_Update"/>
+    public static HandleServerToPlayerCreatureUpdate_UpdateFn HandleServerToPlayerCreatureUpdate_Update => (HandleServerToPlayerCreatureUpdate_UpdateFn)(_HandleServerToPlayerCreatureUpdate_UpdateDone ? _HandleServerToPlayerCreatureUpdate_Update : Resolve(ref _HandleServerToPlayerCreatureUpdate_Update, ref _HandleServerToPlayerCreatureUpdate_UpdateDone, SymbolMap.HandleServerToPlayerCreatureUpdate_Update));
     private static IntPtr _ClearLineOfSightOneWay;
     private static bool _ClearLineOfSightOneWayDone;
     /// <inheritdoc cref="SymbolMap.ClearLineOfSightOneWay"/>
@@ -8397,6 +8425,30 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.TestDirectLine"/>; returns the slot holding the next layer, or null.</summary>
     public static TestDirectLineFn* ChainTestDirectLine(this HookService h, TestDirectLineFn handler, int priority) =>
         (TestDirectLineFn*)h.Chain(SymbolMap.TestDirectLine, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AreaNoNonWalkPolysInDoors"/>; returns the original, or null.</summary>
+    public static AreaNoNonWalkPolysInDoorsFn InstallAreaNoNonWalkPolysInDoors(this HookService h, AreaNoNonWalkPolysInDoorsFn handler) =>
+        (AreaNoNonWalkPolysInDoorsFn)h.Install(SymbolMap.AreaNoNonWalkPolysInDoors, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AreaNoNonWalkPolysInDoors"/>; returns the slot holding the next layer, or null.</summary>
+    public static AreaNoNonWalkPolysInDoorsFn* ChainAreaNoNonWalkPolysInDoors(this HookService h, AreaNoNonWalkPolysInDoorsFn handler, int priority) =>
+        (AreaNoNonWalkPolysInDoorsFn*)h.Chain(SymbolMap.AreaNoNonWalkPolysInDoors, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.CreatureSetWayPoints"/>; returns the original, or null.</summary>
+    public static CreatureSetWayPointsFn InstallCreatureSetWayPoints(this HookService h, CreatureSetWayPointsFn handler) =>
+        (CreatureSetWayPointsFn)h.Install(SymbolMap.CreatureSetWayPoints, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.CreatureSetWayPoints"/>; returns the slot holding the next layer, or null.</summary>
+    public static CreatureSetWayPointsFn* ChainCreatureSetWayPoints(this HookService h, CreatureSetWayPointsFn handler, int priority) =>
+        (CreatureSetWayPointsFn*)h.Chain(SymbolMap.CreatureSetWayPoints, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ObjSetAnimation"/>; returns the original, or null.</summary>
+    public static ObjSetAnimationFn InstallObjSetAnimation(this HookService h, ObjSetAnimationFn handler) =>
+        (ObjSetAnimationFn)h.Install(SymbolMap.ObjSetAnimation, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ObjSetAnimation"/>; returns the slot holding the next layer, or null.</summary>
+    public static ObjSetAnimationFn* ChainObjSetAnimation(this HookService h, ObjSetAnimationFn handler, int priority) =>
+        (ObjSetAnimationFn*)h.Chain(SymbolMap.ObjSetAnimation, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.HandleServerToPlayerCreatureUpdate_Update"/>; returns the original, or null.</summary>
+    public static HandleServerToPlayerCreatureUpdate_UpdateFn InstallHandleServerToPlayerCreatureUpdate_Update(this HookService h, HandleServerToPlayerCreatureUpdate_UpdateFn handler) =>
+        (HandleServerToPlayerCreatureUpdate_UpdateFn)h.Install(SymbolMap.HandleServerToPlayerCreatureUpdate_Update, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.HandleServerToPlayerCreatureUpdate_Update"/>; returns the slot holding the next layer, or null.</summary>
+    public static HandleServerToPlayerCreatureUpdate_UpdateFn* ChainHandleServerToPlayerCreatureUpdate_Update(this HookService h, HandleServerToPlayerCreatureUpdate_UpdateFn handler, int priority) =>
+        (HandleServerToPlayerCreatureUpdate_UpdateFn*)h.Chain(SymbolMap.HandleServerToPlayerCreatureUpdate_Update, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ClearLineOfSightOneWay"/>; returns the original, or null.</summary>
     public static ClearLineOfSightOneWayFn InstallClearLineOfSightOneWay(this HookService h, ClearLineOfSightOneWayFn handler) =>
         (ClearLineOfSightOneWayFn)h.Install(SymbolMap.ClearLineOfSightOneWay, (IntPtr)handler);

@@ -917,6 +917,7 @@ pub enum LayoutId {
     CreatureAiState,
     CreatureAiTarget,
     ObjAnimation,
+    ObjLoopingAnimation,
     CreatureAiFlags,
     CreatureDriveEnabled,
     CreatureFacingTarget,
@@ -1032,7 +1033,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1004] = [
+pub const LAYOUT_META: [LayoutMeta; 1005] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1924,6 +1925,7 @@ pub const LAYOUT_META: [LayoutMeta; 1004] = [
     LayoutMeta { row: "CreatureAiState", class_name: "CNWCCreature", field_name: "aiState", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureAiTarget", class_name: "CNWCCreature", field_name: "aiTarget", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ObjAnimation", class_name: "CNWCObject", field_name: "animation", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ObjLoopingAnimation", class_name: "CNWCObject", field_name: "loopingAnimation", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureAiFlags", class_name: "CNWCCreature", field_name: "aiFlags", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureDriveEnabled", class_name: "CNWCCreature", field_name: "driveEnabled", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureFacingTarget", class_name: "CNWCCreature", field_name: "facingTarget", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2040,7 +2042,7 @@ pub const LAYOUT_META: [LayoutMeta; 1004] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1004;
+    pub const COUNT: usize = 1005;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2938,6 +2940,7 @@ impl LayoutId {
             "CreatureAiState" => Some(Self::CreatureAiState),
             "CreatureAiTarget" => Some(Self::CreatureAiTarget),
             "ObjAnimation" => Some(Self::ObjAnimation),
+            "ObjLoopingAnimation" => Some(Self::ObjLoopingAnimation),
             "CreatureAiFlags" => Some(Self::CreatureAiFlags),
             "CreatureDriveEnabled" => Some(Self::CreatureDriveEnabled),
             "CreatureFacingTarget" => Some(Self::CreatureFacingTarget),
@@ -3414,6 +3417,10 @@ pub enum SymId {
     UpdateDriveMode,
     WalkUpdateLocation,
     TestDirectLine,
+    AreaNoNonWalkPolysInDoors,
+    CreatureSetWayPoints,
+    ObjSetAnimation,
+    HandleServerToPlayerCreatureUpdate_Update,
     ClearLineOfSightOneWay,
     SdlSetRelativeMouseMode,
     SdlWarpMouseInWindow,
@@ -3757,7 +3764,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 679] = [
+pub const SYM_META: [SymMeta; 683] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4096,6 +4103,10 @@ pub const SYM_META: [SymMeta; 679] = [
     SymMeta { const_name: "UpdateDriveMode", linux_name: "_ZN21CClientExoAppInternal15UpdateDriveModeEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WalkUpdateLocation", linux_name: "_ZN12CNWCCreature18WalkUpdateLocationEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TestDirectLine", linux_name: "_ZN8CNWCArea14TestDirectLineEP12CNWCCreature6VectorS2_ffi", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "AreaNoNonWalkPolysInDoors", linux_name: "_ZN7CNWArea21NoNonWalkPolysInDoorsEfffffffjRjiP13CExoArrayListIP11CGameObjectEi", win: WinSpec::Nm("?NoNonWalkPolysInDoors@CNWArea@@QEAAHMMMMMMMIAEAIHPEAV?$CExoArrayList@PEAVCGameObject@@@@H@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "CreatureSetWayPoints", linux_name: "_ZN12CNWCCreature12SetWayPointsEtP6Vector", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ObjSetAnimation", linux_name: "_ZN10CNWCObject12SetAnimationEt", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "HandleServerToPlayerCreatureUpdate_Update", linux_name: "_ZN11CNWCMessage41HandleServerToPlayerCreatureUpdate_UpdateEjj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ClearLineOfSightOneWay", linux_name: "_ZN8CNWCArea22ClearLineOfSightOneWayE6VectorS0_PS0_", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlSetRelativeMouseMode", linux_name: "SDL_SetRelativeMouseMode", win: WinSpec::Nm("SDL_SetRelativeMouseMode"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlWarpMouseInWindow", linux_name: "SDL_WarpMouseInWindow", win: WinSpec::Nm("SDL_WarpMouseInWindow"), linux_anchored: false, unique_key: true },
@@ -4440,7 +4451,7 @@ pub const SYM_META: [SymMeta; 679] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 679;
+    pub const COUNT: usize = 683;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4785,6 +4796,10 @@ impl SymId {
             "_ZN21CClientExoAppInternal15UpdateDriveModeEv" => Some(Self::UpdateDriveMode),
             "_ZN12CNWCCreature18WalkUpdateLocationEv" => Some(Self::WalkUpdateLocation),
             "_ZN8CNWCArea14TestDirectLineEP12CNWCCreature6VectorS2_ffi" => Some(Self::TestDirectLine),
+            "_ZN7CNWArea21NoNonWalkPolysInDoorsEfffffffjRjiP13CExoArrayListIP11CGameObjectEi" => Some(Self::AreaNoNonWalkPolysInDoors),
+            "_ZN12CNWCCreature12SetWayPointsEtP6Vector" => Some(Self::CreatureSetWayPoints),
+            "_ZN10CNWCObject12SetAnimationEt" => Some(Self::ObjSetAnimation),
+            "_ZN11CNWCMessage41HandleServerToPlayerCreatureUpdate_UpdateEjj" => Some(Self::HandleServerToPlayerCreatureUpdate_Update),
             "_ZN8CNWCArea22ClearLineOfSightOneWayE6VectorS0_PS0_" => Some(Self::ClearLineOfSightOneWay),
             "SDL_SetRelativeMouseMode" => Some(Self::SdlSetRelativeMouseMode),
             "SDL_WarpMouseInWindow" => Some(Self::SdlWarpMouseInWindow),
@@ -5467,6 +5482,10 @@ impl SymId {
             "UpdateDriveMode" => Some(Self::UpdateDriveMode),
             "WalkUpdateLocation" => Some(Self::WalkUpdateLocation),
             "TestDirectLine" => Some(Self::TestDirectLine),
+            "AreaNoNonWalkPolysInDoors" => Some(Self::AreaNoNonWalkPolysInDoors),
+            "CreatureSetWayPoints" => Some(Self::CreatureSetWayPoints),
+            "ObjSetAnimation" => Some(Self::ObjSetAnimation),
+            "HandleServerToPlayerCreatureUpdate_Update" => Some(Self::HandleServerToPlayerCreatureUpdate_Update),
             "ClearLineOfSightOneWay" => Some(Self::ClearLineOfSightOneWay),
             "SdlSetRelativeMouseMode" => Some(Self::SdlSetRelativeMouseMode),
             "SdlWarpMouseInWindow" => Some(Self::SdlWarpMouseInWindow),
@@ -11045,6 +11064,10 @@ pub mod views {
             super::fns::test_direct_line().map(|f| unsafe { f(self.ptr, creature, from, to, space, height, check_creatures) })
         }
         #[inline]
+        pub unsafe fn area_no_non_walk_polys_in_doors(&self, x1: f32, y1: f32, x2: f32, y2: f32, z_min: f32, z_max: f32, radius: f32, caller_oid: u32, blocking_oid: *mut u32, check_open: i32, exclude_list: isize, transparent: i32) -> Option<i32> {
+            super::fns::area_no_non_walk_polys_in_doors().map(|f| unsafe { f(self.ptr, x1, y1, x2, y2, z_min, z_max, radius, caller_oid, blocking_oid, check_open, exclude_list, transparent) })
+        }
+        #[inline]
         pub unsafe fn clear_line_of_sight_one_way(&self, from: crate::abi::VectorArg, to: crate::abi::VectorArg, hit: *mut crate::abi::Vec3) -> Option<i32> {
             super::fns::clear_line_of_sight_one_way().map(|f| unsafe { f(self.ptr, from, to, hit) })
         }
@@ -11602,6 +11625,10 @@ pub mod views {
         #[inline]
         pub unsafe fn walk_update_location(&self) -> Option<i32> {
             super::fns::walk_update_location().map(|f| unsafe { f(self.ptr) })
+        }
+        #[inline]
+        pub unsafe fn creature_set_way_points(&self, count: u16, points: isize) {
+            if let Some(f) = super::fns::creature_set_way_points() { unsafe { f(self.ptr, count, points) } }
         }
         #[inline]
         pub unsafe fn update_look_at(&self) {
@@ -12722,6 +12749,18 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjAnimation)) as *mut i16, val) };
         }
         #[inline]
+        pub unsafe fn looping_animation(&self) -> u16 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjLoopingAnimation)) as *const u16) }
+        }
+        #[inline]
+        pub fn looping_animation_ptr(&self) -> *mut u16 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ObjLoopingAnimation)) as *mut u16
+        }
+        #[inline]
+        pub unsafe fn set_looping_animation(&self, val: u16) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjLoopingAnimation)) as *mut u16, val) };
+        }
+        #[inline]
         pub unsafe fn step_ms(&self) -> u32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjStepMs)) as *const u32) }
         }
@@ -12777,6 +12816,10 @@ pub mod views {
         #[inline]
         pub unsafe fn show_floaty_text(&self, text: isize, colour: crate::abi::VectorArg, font: isize, background: i32) {
             if let Some(f) = super::fns::show_floaty_text() { unsafe { f(self.ptr, text, colour, font, background) } }
+        }
+        #[inline]
+        pub unsafe fn obj_set_animation(&self, anim: u16) -> Option<i32> {
+            super::fns::obj_set_animation().map(|f| unsafe { f(self.ptr, anim) })
         }
     }
 
@@ -21250,6 +21293,30 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::TestDirectLine);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TestDirectLineFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type AreaNoNonWalkPolysInDoorsFn = unsafe extern "C" fn(isize, f32, f32, f32, f32, f32, f32, f32, u32, *mut u32, i32, isize, i32) -> i32;
+    #[inline]
+    pub fn area_no_non_walk_polys_in_doors() -> Option<AreaNoNonWalkPolysInDoorsFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::AreaNoNonWalkPolysInDoors);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), AreaNoNonWalkPolysInDoorsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type CreatureSetWayPointsFn = unsafe extern "C" fn(isize, u16, isize) -> ();
+    #[inline]
+    pub fn creature_set_way_points() -> Option<CreatureSetWayPointsFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::CreatureSetWayPoints);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), CreatureSetWayPointsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ObjSetAnimationFn = unsafe extern "C" fn(isize, u16) -> i32;
+    #[inline]
+    pub fn obj_set_animation() -> Option<ObjSetAnimationFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ObjSetAnimation);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ObjSetAnimationFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type HandleServerToPlayerCreatureUpdate_UpdateFn = unsafe extern "C" fn(isize, u32, u32) -> i32;
+    #[inline]
+    pub fn handle_server_to_player_creature_update_update() -> Option<HandleServerToPlayerCreatureUpdate_UpdateFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::HandleServerToPlayerCreatureUpdate_Update);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), HandleServerToPlayerCreatureUpdate_UpdateFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type ClearLineOfSightOneWayFn = unsafe extern "C" fn(isize, crate::abi::VectorArg, crate::abi::VectorArg, *mut crate::abi::Vec3) -> i32;
     #[inline]
     pub fn clear_line_of_sight_one_way() -> Option<ClearLineOfSightOneWayFn> {
@@ -24717,6 +24784,34 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_test_direct_line(&mut self, handler: fns::TestDirectLineFn, priority: i32) -> *mut fns::TestDirectLineFn {
         self.chain_sym(SymId::TestDirectLine, handler as *const () as usize as isize, priority) as *mut fns::TestDirectLineFn
+    }
+    pub unsafe fn install_area_no_non_walk_polys_in_doors(&mut self, handler: fns::AreaNoNonWalkPolysInDoorsFn) -> Option<fns::AreaNoNonWalkPolysInDoorsFn> {
+        let t = self.install_sym(SymId::AreaNoNonWalkPolysInDoors, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AreaNoNonWalkPolysInDoorsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_area_no_non_walk_polys_in_doors(&mut self, handler: fns::AreaNoNonWalkPolysInDoorsFn, priority: i32) -> *mut fns::AreaNoNonWalkPolysInDoorsFn {
+        self.chain_sym(SymId::AreaNoNonWalkPolysInDoors, handler as *const () as usize as isize, priority) as *mut fns::AreaNoNonWalkPolysInDoorsFn
+    }
+    pub unsafe fn install_creature_set_way_points(&mut self, handler: fns::CreatureSetWayPointsFn) -> Option<fns::CreatureSetWayPointsFn> {
+        let t = self.install_sym(SymId::CreatureSetWayPoints, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CreatureSetWayPointsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_creature_set_way_points(&mut self, handler: fns::CreatureSetWayPointsFn, priority: i32) -> *mut fns::CreatureSetWayPointsFn {
+        self.chain_sym(SymId::CreatureSetWayPoints, handler as *const () as usize as isize, priority) as *mut fns::CreatureSetWayPointsFn
+    }
+    pub unsafe fn install_obj_set_animation(&mut self, handler: fns::ObjSetAnimationFn) -> Option<fns::ObjSetAnimationFn> {
+        let t = self.install_sym(SymId::ObjSetAnimation, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjSetAnimationFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_obj_set_animation(&mut self, handler: fns::ObjSetAnimationFn, priority: i32) -> *mut fns::ObjSetAnimationFn {
+        self.chain_sym(SymId::ObjSetAnimation, handler as *const () as usize as isize, priority) as *mut fns::ObjSetAnimationFn
+    }
+    pub unsafe fn install_handle_server_to_player_creature_update_update(&mut self, handler: fns::HandleServerToPlayerCreatureUpdate_UpdateFn) -> Option<fns::HandleServerToPlayerCreatureUpdate_UpdateFn> {
+        let t = self.install_sym(SymId::HandleServerToPlayerCreatureUpdate_Update, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleServerToPlayerCreatureUpdate_UpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_handle_server_to_player_creature_update_update(&mut self, handler: fns::HandleServerToPlayerCreatureUpdate_UpdateFn, priority: i32) -> *mut fns::HandleServerToPlayerCreatureUpdate_UpdateFn {
+        self.chain_sym(SymId::HandleServerToPlayerCreatureUpdate_Update, handler as *const () as usize as isize, priority) as *mut fns::HandleServerToPlayerCreatureUpdate_UpdateFn
     }
     pub unsafe fn install_clear_line_of_sight_one_way(&mut self, handler: fns::ClearLineOfSightOneWayFn) -> Option<fns::ClearLineOfSightOneWayFn> {
         let t = self.install_sym(SymId::ClearLineOfSightOneWay, handler as *const () as usize as isize);
