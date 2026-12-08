@@ -462,6 +462,45 @@ internal static unsafe partial class Weather
         StepDown(in ds, PrintNow);
         check.Expect(!descent.IsNull && FeetRead(PrintAt, DescentPaws, [false, false, true, false]),
                      "a wolf walking downhill: its planted hind paw prints, not the forepaws lifted beside its centre");
+
+        // Given a walking biped whose trailing foot dips 3 cm below the origin while its leading foot sits 1.5 cm below
+        // When a footstep event fires
+        // Then both planted soles still press into the snow instead of dropping the step
+        var sunkenTrail = new Vector3(0.1f, -0.33f, -0.03f);
+        var sunkenLead = new Vector3(-0.1f, 0.31f, -0.015f);
+        DbId sunkenWalk = Keep(placed, Place(Biped("cx_pr_sunkwalk", StockLegs, sunkenTrail, sunkenLead), PrintAt));
+        FreshGround(snow: true, wet: false);
+        StepFacts sw = OpenStep(sunkenWalk, -1, TypeNormal, SizeMedium, PrintAt, 906);
+        StepDown(in sw, PrintNow);
+        check.Expect(!sunkenWalk.IsNull && SoleUnder(PrintAt, new Vector2(sunkenTrail.X, sunkenTrail.Y))
+                     && SoleUnder(PrintAt, new Vector2(sunkenLead.X, sunkenLead.Y)),
+                     "a walking biped whose feet dip 3 cm below its origin: both planted soles press");
+
+        // Given a biped whose planted foot sits 3 cm below the origin beside its centre while its other foot is lifted 10 cm
+        // When a footstep event fires
+        // Then only the planted foot prints and not the lifted one
+        var sunkNear = new Vector3(0.1f, 0.02f, -0.03f);
+        var liftedHigh = new Vector3(-0.1f, 0.25f, 0.10f);
+        DbId sunkStep = Keep(placed, Place(Biped("cx_pr_sunkstep", StockLegs, sunkNear, liftedHigh), PrintAt));
+        FreshGround(snow: true, wet: false);
+        StepFacts ss = OpenStep(sunkStep, -1, TypeNormal, SizeMedium, PrintAt, 907);
+        StepDown(in ss, PrintNow);
+        check.Expect(!sunkStep.IsNull && SoleUnder(PrintAt, new Vector2(sunkNear.X, sunkNear.Y))
+                     && !Pressed(PrintAt, new Vector2(liftedHigh.X, liftedHigh.Y)),
+                     "a biped with a sunken planted foot beside its centre: only the planted foot prints, not the lifted one");
+
+        // Given a biped whose lower foot hovers 4 cm above the origin beside its centre while its other foot is lifted 14 cm
+        // When a footstep event fires
+        // Then only the lower foot prints
+        var hoverLow = new Vector3(0.1f, 0.02f, 0.04f);
+        var hoverHigh = new Vector3(-0.1f, -0.10f, 0.14f);
+        DbId hovered = Keep(placed, Place(Biped("cx_pr_hover", StockLegs, hoverLow, hoverHigh), PrintAt));
+        FreshGround(snow: true, wet: false);
+        StepFacts hv = OpenStep(hovered, -1, TypeNormal, SizeMedium, PrintAt, 908);
+        StepDown(in hv, PrintNow);
+        check.Expect(!hovered.IsNull && SoleUnder(PrintAt, new Vector2(hoverLow.X, hoverLow.Y))
+                     && !Pressed(PrintAt, new Vector2(hoverHigh.X, hoverHigh.Y)),
+                     "a biped whose lower foot hovers 4 cm above its origin: only the lower foot prints");
     }
 
     /// <summary>Whether a sole-sized print lies under the foot at <paramref name="rel"/>: pressed there, as long as a
@@ -643,6 +682,16 @@ internal static unsafe partial class Weather
         check.Expect(Pressed(PrintAt, new Vector2(FootSide, FootAhead + ToeAt), PrintNow + 0.5f)
                      && Pressed(PrintAt, new Vector2(-FootSide, FootAhead + ToeAt), PrintNow + 0.5f),
                      "no foot geometry: the stamp ahead of the centre, on alternate sides");
+
+        // Given a grounded creature whose only mesh hangs 1.5 m above its origin (no geometry near the ground)
+        // When it steps
+        // Then it falls back to the stand-in stamp instead of stamping its floating torso or dropping the step
+        DbId floating = Keep(placed, Place(FloatingTorso(), PrintAt));
+        FreshGround(snow: true, wet: false);
+        StepFacts fl = OpenStep(floating, -1, TypeNormal, SizeMedium, PrintAt, 909);
+        StepDown(in fl, PrintNow);
+        check.Expect(!floating.IsNull && SoleAhead(PrintAt) && !Pressed(PrintAt, Vector2.Zero),
+                     "a creature whose only mesh floats far above the ground: falls back to the stand-in stamp");
     }
 
     private static void RiderExamples(Checker check, List<DbId> placed)
