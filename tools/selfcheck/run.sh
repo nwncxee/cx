@@ -96,10 +96,14 @@ shim cxthunk libcxthunk.a
 shim cxsig libcxsig.a
 shim cxaudio libcxaudio.a
 if [ "$build" = 1 ]; then
-  cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib \
-    || { echo ">> FAIL: could not build libcxrs.so" >&2; exit 1; }
-  if ! cmp -s build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so" 2>/dev/null; then
-    cp build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so"
+  rust_key=$(bash tools/rust-key.sh) || { echo ">> FAIL: could not hash Rust inputs" >&2; exit 1; }
+  if [ ! -f "$repo/build/libcxrs.so" ] || [ "$(cat "$repo/build/libcxrs.so.key" 2>/dev/null)" != "$rust_key" ]; then
+    cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib \
+      || { echo ">> FAIL: could not build libcxrs.so" >&2; exit 1; }
+    if ! cmp -s build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so" 2>/dev/null; then
+      cp build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so"
+    fi
+    echo "$rust_key" > "$repo/build/libcxrs.so.key"
   fi
 fi
 [ -f "$repo/build/libcxrs.so" ] || { echo ">> no build/libcxrs.so: run without --no-build (or ./build.sh) first" >&2; exit 2; }

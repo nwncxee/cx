@@ -37,57 +37,28 @@ LOG="$(logs_of "$DEMOHOME")/cx.log"
 STUB="$DEMOHOME/nwmain-demo"
 bash tools/stub-host.sh "$STUB" || exit 1
 
-echo ">> launching the demo host with the extender preloaded..."
-HOME="$DEMOHOME" XDG_DATA_HOME="$DEMOHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
+# Prepare all four isolated stub-host homes up front, then boot them in parallel: each home has its own
+# HOME/XDG_DATA_HOME so the four processes share nothing mutable, cutting wall time ~3x.
 
-echo
-echo ">> $LOG (written from C#):"
-cat "$LOG"
+# 1. Clean demo home: runs every SelfCheck suite in the staged NativeAOT image.
+rm -rf "$DEMOHOME/.local"
 
-# The verdict, shared with the fast self-check run (tools/selfcheck/run.sh) so the two end on the same lines.
-sh tools/selfcheck/verdict.sh "$LOG" || exit 1
-
-# Given a game build CX does not support
-# When the player starts the game
-# Then cx.log, in the logs folder beside nwn.ini, says why CX stood down
-# The other half of #457: the refusal itself, run for real rather than asserted in a unit. A copy of sh IS
-# the rot case -- a host the offsets were never measured against -- so the gate must discover nothing.
+# 2. Rot case (#457): a copy of sh is an unknown host build-id, so the extender must stand down whole.
 # (sh, not env: a multi-call coreutils dispatches on argv[0] and refuses the name nwmain-rot; #633 needs it.)
 ROTHOME="${TMPDIR:-/tmp}/cx-demo-rot"
 rm -rf "$ROTHOME"; mkdir -p "$ROTHOME"
 cp "$(readlink -f "$(command -v sh)")" "$ROTHOME/nwmain-rot"
-HOME="$ROTHOME" XDG_DATA_HOME="$ROTHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$ROTHOME/nwmain-rot" -c true >/dev/null
-echo
 ROTLOG="$(logs_of "$ROTHOME")/cx.log"
-echo ">> rot case ($ROTLOG):"
-grep 'host:' "$ROTLOG" || true
-if ! grep -q 'standing down WHOLE' "$ROTLOG"; then
-  echo ">> FAIL: rot gate did not stand the extender down in a foreign host"; exit 1
-fi
-if ! grep -q '0 service(s) discovered, 0 hook(s) installed' "$ROTLOG"; then
-  echo ">> FAIL: the rot line did not report zero services and zero hooks"; exit 1
-fi
-echo ">> rot: extender stood down whole, nothing discovered."
 
-# Given cx.cfg still holds general.logs=0 from an older CX, and a cx.log from the last launch
-# When the client launches
-# Then cx.log holds this launch's lines and cx.1.log holds the last launch's
+# 3. Old general.logs=0: the launch must still write cx.log and rotate the last launch into cx.1.log.
 OFFHOME="${TMPDIR:-/tmp}/cx-demo-logs-off"
 rm -rf "$OFFHOME"; mkdir -p "$OFFHOME/.local/share/Neverwinter Nights"
 echo "general.logs=0" > "$OFFHOME/.local/share/Neverwinter Nights/cx.cfg"
 OFFLOGS="$(logs_of "$OFFHOME")"
 mkdir -p "$OFFLOGS"
 echo "the last launch" > "$OFFLOGS/cx.log"
-HOME="$OFFHOME" XDG_DATA_HOME="$OFFHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
-echo
-if [ "$(cat "$OFFLOGS/cx.1.log" 2>/dev/null)" != "the last launch" ] || grep -q 'the last launch' "$OFFLOGS/cx.log" || ! grep -q 'KnobFile.SelfCheck: passed' "$OFFLOGS/cx.log"; then
-  echo ">> FAIL: with an old general.logs=0, a launch did not write cx.log and rotate the last one into cx.1.log ($OFFLOGS)"; exit 1
-fi
-echo ">> old general.logs=0: the launch wrote cx.log and rotated the last one."
 
-# Given a player's cx.cfg with non-default settings, hidden layout state, KnobBag pairs and an unknown key
-# When every self-check boots under SelfCheckGuard
-# Then every self-check passes with no leaked configuration and cx.cfg on disk is byte-for-byte unchanged
+# 4. Populated cx.cfg: every self-check passes under SelfCheckGuard and cx.cfg survives unchanged.
 CFGHOME="${TMPDIR:-/tmp}/cx-demo-cfg"
 rm -rf "$CFGHOME"; mkdir -p "$CFGHOME/.local/share/Neverwinter Nights"
 CFGFILE="$CFGHOME/.local/share/Neverwinter Nights/cx.cfg"
@@ -118,8 +89,47 @@ interact.lootkey=H
 radial.p0=custom_pin
 EOF
 cp "$CFGFILE" "$CFGHOME/cx.cfg.before"
-HOME="$CFGHOME" XDG_DATA_HOME="$CFGHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null
 CFGLOG="$(logs_of "$CFGHOME")/cx.log"
+
+echo ">> launching the demo hosts with the extender preloaded (4 cases in parallel)..."
+HOME="$DEMOHOME" XDG_DATA_HOME="$DEMOHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null &
+pid_demo=$!
+HOME="$ROTHOME" XDG_DATA_HOME="$ROTHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$ROTHOME/nwmain-rot" -c true >/dev/null &
+pid_rot=$!
+HOME="$OFFHOME" XDG_DATA_HOME="$OFFHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null &
+pid_off=$!
+HOME="$CFGHOME" XDG_DATA_HOME="$CFGHOME/.local/share" CX_MANAGED="$B/cx_managed.so" LD_LIBRARY_PATH="$LIBS" LD_PRELOAD="$B/libcx.so" "$STUB" >/dev/null &
+pid_cfg=$!
+
+wait "$pid_demo"
+wait "$pid_rot"
+wait "$pid_off"
+wait "$pid_cfg"
+
+echo
+echo ">> $LOG (written from C#):"
+cat "$LOG"
+
+# The verdict, shared with the fast self-check run (tools/selfcheck/run.sh) so the two end on the same lines.
+sh tools/selfcheck/verdict.sh "$LOG" || exit 1
+
+echo
+echo ">> rot case ($ROTLOG):"
+grep 'host:' "$ROTLOG" || true
+if ! grep -q 'standing down WHOLE' "$ROTLOG"; then
+  echo ">> FAIL: rot gate did not stand the extender down in a foreign host"; exit 1
+fi
+if ! grep -q '0 service(s) discovered, 0 hook(s) installed' "$ROTLOG"; then
+  echo ">> FAIL: the rot line did not report zero services and zero hooks"; exit 1
+fi
+echo ">> rot: extender stood down whole, nothing discovered."
+
+echo
+if [ "$(cat "$OFFLOGS/cx.1.log" 2>/dev/null)" != "the last launch" ] || grep -q 'the last launch' "$OFFLOGS/cx.log" || ! grep -q 'KnobFile.SelfCheck: passed' "$OFFLOGS/cx.log"; then
+  echo ">> FAIL: with an old general.logs=0, a launch did not write cx.log and rotate the last one into cx.1.log ($OFFLOGS)"; exit 1
+fi
+echo ">> old general.logs=0: the launch wrote cx.log and rotated the last one."
+
 if ! diff -u "$CFGHOME/cx.cfg.before" "$CFGFILE"; then
   echo ">> FAIL: self-checks modified cx.cfg on disk ($CFGFILE)"; exit 1
 fi

@@ -414,8 +414,7 @@ otherwise run nothing and exit 0. What it compares is id sets, so a mutant whose
 dirty baseline already holds reads NOT CAUGHT; run it on a baseline that validates clean.
 
 A sweep cut short puts its mutant back on the way out, so Ctrl-C does not leave a mutated file for the next
-build to stage. `tools/vk_mutants_regression.sh`, which `tools/approved-examples.sh` runs, holds the sweep to those four guards
-against a fixture tree with a stub build and a stub pass.
+build to stage.
 
 What the sweep measured on an RTX 3070 under layer 1.4.341: sync validation catches the dropped acquire, the
 dropped timeline wait and the dropped release barrier, and for the acquire and the release it is the only

@@ -30,15 +30,22 @@ cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monoc
 cl -nologo -c -O2 -MT -GS- -Ithird_party/monocypher third_party/monocypher/monocypher-ed25519.c -Fobuild/monocypher-ed25519_win.obj
 lib -nologo -out:build/cxsig.lib build/monocypher_win.obj build/monocypher-ed25519_win.obj
 # Verified Rust worker core (rust/cx_ffi): static CRT (/MT) to match NativeAOT.
-echo ">> building Rust core (cx_rs.lib, MSVC)..."
-RUSTFLAGS="-C target-feature=+crt-static" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
-cp build/rust-target/release/cx_rs.lib build/cx_rs.lib
+rust_key=$(bash tools/rust-key.sh)
+if [ ! -f build/cx_rs.lib ] || [ "$(cat build/cx_rs.lib.key 2>/dev/null)" != "$rust_key" ]; then
+  echo ">> building Rust core (cx_rs.lib, MSVC)..."
+  RUSTFLAGS="-C target-feature=+crt-static" cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+  cp build/rust-target/release/cx_rs.lib build/cx_rs.lib
+  echo "$rust_key" > build/cx_rs.lib.key
+fi
 # #673: xatlas for version.dll (see build.sh for the flags' reasons); /MT to match NativeAOT's static CRT.
-if [ ! -f build/cxatlas.lib ] || [ native/xatlas/xatlas.cpp -nt build/cxatlas.lib ] || [ native/cxatlas.cpp -nt build/cxatlas.lib ]; then
+xatlas_key=$( { { cl 2>&1 || true; } | sed -n '1p'; sha256sum native/xatlas/xatlas.cpp native/xatlas/xatlas.h native/cxatlas.cpp; } | sha256sum | cut -d' ' -f1 )
+if [ ! -f build/cxatlas.lib ] || [ "$(cat build/cxatlas.lib.key 2>/dev/null)" != "$xatlas_key" ]; then
   echo ">> building xatlas (cxatlas.lib, MSVC)..."
   cl -nologo -c -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -DXA_MULTITHREADED=0 native/xatlas/xatlas.cpp -Fobuild/xatlas_win.obj
   cl -nologo -c -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -DXA_MULTITHREADED=0 native/cxatlas.cpp -Fobuild/cxatlas_win.obj
+  rm -f build/cxatlas.lib build/cxatlas.lib.key
   lib -nologo -out:build/cxatlas.lib build/xatlas_win.obj build/cxatlas_win.obj
+  echo "$xatlas_key" > build/cxatlas.lib.key
 fi
 
 # CX-57: the pinned audio runtime and the mixer (see build-win.sh).
@@ -56,7 +63,8 @@ fi
 # CX-394: FSR 3.1 (see build.sh), its shaders compiled by Khronos' pinned glslang.exe.
 python tools/deps.py glslang-win build/deps/win
 bash tools/ffx/prepare.sh python build/deps/win/glslang.exe
-if [ ! -f build/cxfsr.lib ] || [ native/ffx/cxfsr.cpp -nt build/cxfsr.lib ] || [ build/ffx/shaders/.stamp -nt build/cxfsr.lib ]; then
+fsr_key=$( { { cl 2>&1 || true; } | sed -n '1p'; sha256sum native/ffx/cxfsr.cpp native/ffx/compat.h tools/ffx/sources.txt build/ffx/shaders/.stamp; } | sha256sum | cut -d' ' -f1 )
+if [ ! -f build/cxfsr.lib ] || [ "$(cat build/cxfsr.lib.key 2>/dev/null)" != "$fsr_key" ]; then
   echo ">> building FSR 3.1 (cxfsr.lib, MSVC)..."
   F=build/ffx/sdk
   FI="-Ibuild/deps/Vulkan-Headers-vulkan-sdk-1.4.363.0/include -I$F/include -I$F/include/FidelityFX/host -I$F/src/shared"
@@ -66,7 +74,9 @@ if [ ! -f build/cxfsr.lib ] || [ native/ffx/cxfsr.cpp -nt build/cxfsr.lib ] || [
     cl -nologo -c -std:c++17 -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -D_HAS_EXCEPTIONS=0 -DFFX_FSR3UPSCALER -DFFX_DOF \
       $FI "$src" -Fo"build/ffx/objw/$(basename "$src" .cpp).obj"
   done
+  rm -f build/cxfsr.lib build/cxfsr.lib.key
   lib -nologo -out:build/cxfsr.lib build/ffx/objw/*.obj
+  echo "$fsr_key" > build/cxfsr.lib.key
 fi
 
 # tools/abi/check-win-symbols.py needs llvm-undname and a real nwmain.exe; a CI runner has neither.
@@ -74,8 +84,8 @@ echo ">> skipping the symbol check (no nwmain.exe here; build-win.sh runs it on 
 
 echo ">> building cx_managed.dll (NativeAOT win-x64, MSVC link)..."
 CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
-if ! dotnet publish managed/cx_managed.csproj -c Release -r win-x64 -o build/win \
-     -p:InformationalVersion="$CX_VERSION" > build-managed-win.log 2>&1; then
+if ! dotnet publish managed/cx_managed.csproj -c Release -r win-x64 -o build/win --disable-build-servers \
+     -p:UseSharedCompilation=false -p:InformationalVersion="$CX_VERSION" > build-managed-win.log 2>&1; then
   echo ">> managed win build FAILED:"; grep -E "error" build-managed-win.log | head -20; exit 1
 fi
 

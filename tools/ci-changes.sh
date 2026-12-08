@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The CI path map: reads a pull request's changed paths on stdin, one per line, and prints which jobs they reach.
-# build: build.sh and run-demo.sh, the Linux build and its checks. windows: build-win-native.sh, the Windows build.
+# build: build.sh, run-demo.sh, and tools/selfcheck/run.sh (Linux build and checks). windows: build-win-native.sh.
 # A path no list names reaches neither job; it is docs, media or a tool no build reads. When build.sh or a
 # script it calls reads a new file, add it to linux; when build-win-native.sh does, add it to windows too.
 set -euo pipefail
@@ -14,6 +14,7 @@ both=(
   'tools/ffx/*'
   tools/deps.json
   tools/deps.py
+  tools/rust-key.sh
   build-win-native.sh
   packaging/licenses.sh
   packaging/README-win.txt
@@ -21,22 +22,20 @@ both=(
   LICENSE
   .gitmodules
   .github/workflows/ci.yml
+  .github/actions/ffx-cache/action.yml
+  .github/actions/build-cache/action.yml
   .cargo/config.toml
   tools/ci-changes.sh
 )
-# Read only by the Linux build. LICENSE and third_party/ are above because licenses.sh copies their notices;
-# README.md is here for notice_approved_examples.sh's verify lines, and bin/discord-reports for discord_reports_test.py.
+# Read only by the Linux build. LICENSE and third_party/ are above because licenses.sh copies their notices.
 linux=(
   build.sh
-  .github/actions/ffx-cache/action.yml
   run-demo.sh
   flake.nix
   flake.lock
   'tools/engine/*'
-  'tools/anim/*'
   'tools/gates/*'
   tools/build-openal.sh
-  tools/approved-examples.sh
   tools/no-loaded-runtime.sh
   tools/codehash.py
   tools/keep-staged.sh
@@ -44,28 +43,8 @@ linux=(
   tools/stub-host.sh
   tools/where.sh
   'tools/selfcheck/*'
-  tools/live/session-log.sh
-  tools/live/docks_run.sh
-  tools/live/keymap.py
-  tools/live/keymap_test.py
-  tools/live/harness-lib.sh
-  tools/live/xtool.py
-  tools/live/run-live.sh
-  tools/live/revisit.py
-  tools/live/step_guard_grade.py
-  'tools/live/step_guard_fixtures/*'
-  tools/vk/report.py
-  tools/vk/mutants.sh
-  tools/vk/mutate.py
-  'tools/*_approved_examples*'
-  'tools/*_regression*'
-  'tools/release/*'
-  tools/paths.py
-  bin/discord-reports
-  tools/discord_reports_test.py
   packaging/cx-launch
   packaging/README.txt
-  README.md
 )
 matches() { # <path> <pattern>...
   local f=$1 p; shift

@@ -68,13 +68,15 @@ if [ -n "$missing" ]; then
 fi
 
 # #673: the vendored xatlas + its C shim, static and PIC like funchook (DirectPInvoke "cxatlas"). Rebuilt
-# only when a source is newer. XA_MULTITHREADED=0 keeps a mesh's chart byte-identical across runs and keeps
-# libstdc++ out of the link; -fno-exceptions/-fno-rtti for the same reason.
-if [ ! -f build/libcxatlas.a ] || [ native/xatlas/xatlas.cpp -nt build/libcxatlas.a ] || [ native/cxatlas.cpp -nt build/libcxatlas.a ]; then
+# only when its source content or compiler changes. XA_MULTITHREADED=0 keeps a mesh's chart byte-identical
+# across runs and keeps libstdc++ out of the link; -fno-exceptions/-fno-rtti for the same reason.
+xatlas_key=$( { c++ --version | sed -n '1p'; sha256sum native/xatlas/xatlas.cpp native/xatlas/xatlas.h native/cxatlas.cpp; } | sha256sum | cut -d' ' -f1 )
+if [ ! -f build/libcxatlas.a ] || [ "$(cat build/libcxatlas.a.key 2>/dev/null)" != "$xatlas_key" ]; then
   echo ">> building xatlas (libcxatlas.a)..."
   c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/xatlas/xatlas.cpp -o build/xatlas.o
   c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/cxatlas.cpp -o build/cxatlas.o
-  rm -f build/libcxatlas.a && ar rcs build/libcxatlas.a build/xatlas.o build/cxatlas.o
+  rm -f build/libcxatlas.a build/libcxatlas.a.key && ar rcs build/libcxatlas.a build/xatlas.o build/cxatlas.o
+  echo "$xatlas_key" > build/libcxatlas.a.key
 fi
 
 # The C wrappers for engine functions that throw (native/cxthunk.c, DirectPInvoke "cxthunk"). Unwind tables are
@@ -98,12 +100,17 @@ python3 tools/engine/views.py
 
 # Verified Rust worker decoders and compute cores (rust/, DirectPInvoke "cxrs"). Cargo targets live under build/
 # so tools/codehash.py never hashes build outputs; cdylib feeds tools/selfcheck/run.sh and tools/rastercheck.
-echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
-cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target --offline --quiet
-cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
-cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
-cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
-cp build/rust-target/release/libcx_rs.so build/libcxrs.so
+rust_key=$(bash tools/rust-key.sh)
+if [ ! -f build/libcx_rs.a ] || [ ! -f build/libcxrs.so ] || [ "$(cat build/libcx_rs.a.key 2>/dev/null)" != "$rust_key" ]; then
+  echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
+  cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target --offline --quiet
+  cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+  cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
+  cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
+  cp build/rust-target/release/libcx_rs.so build/libcxrs.so
+  echo "$rust_key" > build/libcx_rs.a.key
+  echo "$rust_key" > build/libcxrs.so.key
+fi
 
 # CX-57: the pinned audio runtime (tools/deps.json, fetched by tools/deps.py: sha256-checked, cached in
 # ~/.cache/cx-deps). OpenAL Soft is built from its release source into its own shared object -- LGPL-2.1, so it

@@ -51,14 +51,13 @@ the cleanup that earned it.
 - `selfcheck-isolation.sh`: an unguarded `*SelfCheck*`, `*ApprovedExamples*`, `*Regressions*` or `*Check.Run` call inside an
   `IExtenderService`'s `Initialize`/`Init*` method fails; every test runs through `[SelfCheckSuite]` or `SelfCheckGuard.Run`
   (skipped on real player launches unless `CX_SELFCHECK=1`, isolated by a config snapshot) and boot safety gates through
-  `SelfCheckGuard.Isolate`. Proven by: `tools/selfcheck_isolation_regression.sh`.
+  `SelfCheckGuard.Isolate`.
 - `server-neutral.sh`: `managed/` naming a specific server or its content (SoW, Westgate, Arelith) fails;
   describe it generically. `Framework/Product.cs` (the hosting URLs) is exempt.
 - `media-size.sh`: a file under `media/` over 300 KB fails; compress it to WebP (a clip to animated WebP: GitHub cannot show a WebM).
 - `workflows.sh`: a workflow under `.github/workflows/` that actionlint or zizmor (offline) refuses, or a composite action under `.github/actions/` that zizmor refuses, fails --
   bad YAML or expressions, an unknown runner label, a shellcheck warning in a `run:`, a cache that feeds a
   release, a checkout that keeps its token.
-  Proven by: tools/workflows_regression.sh
 - `ssbo-bindings.sh`: an `std430` or `scalar` STORAGE block's binding, a `SsboSlots` constant at or past `SsboSlots.Budget` (16, the
   storage-buffer descriptors `VkBackend` allocates per set -- it reads the budget, so the two are one number),
   or a numeric SSBO index passed straight to `BindBufferBase`/`BindBufferRange` under `managed/` fails.
@@ -115,11 +114,10 @@ the cleanup that earned it.
 - `world-depth.sh`: a world depth read decoded as GL's (`d * 2.0 - 1.0`) or tested against GL's far plane (1.0) fails --
   in a `.glsl` under `managed/Alloy/Shaders/`, in a helper a world depth reaches through a parameter, or in a GLSL string
   in C# -- and so does a `.glsl` linearisation written anywhere but `cx_depthlin.glsl`'s `CxDepthViewZ`, or C# working the decode's
-  terms from the planes anywhere but `WorldDepth.Decode`. The world depth samplers are a list in `world-depth.py`; a new one goes on it. Its approved examples are
-  `world_depth_approved_examples.sh` beside it, which `tools/approved-examples.sh` (CI's `examples` job) runs.
+  terms from the planes anywhere but `WorldDepth.Decode`. The world depth samplers are a list in `world-depth.py`; a new one goes on it.
 - `depth-confined.sh`: a file named in CX0006's `Allowed` that is not in the tree fails. The RULE -- GL's depth test and
   clear only in the files that keep GL depth (casters, shadow cascades, the GUI), and no depth test without its
-  comparison -- is CX0006 (`tools/analyzers/DepthConvention.cs`); its approved examples need the SDK, so `tools/approved-examples.sh` (CI's `examples` job) runs them.
+  comparison -- is CX0006 (`tools/analyzers/DepthConvention.cs`).
 - `sdl-keymod.sh`: a `Kmod` constant declared outside `SdlKeymod` fails; the SDL modifier masks live once (#398).
 - `sampler-regex.sh`: a file named in CX0008's `Allowed` that is not in the tree fails. The RULE -- no regex reads
   a GLSL sampler or image declaration -- is CX0008 (`tools/analyzers/SamplerRegex.cs`), which the compiler checks
@@ -143,7 +141,7 @@ the cleanup that earned it.
 - `air-mains.sh`: an air main (a `cx_air*.glsl` with a `main` under `managed/Alloy/Shaders/`) that does not include
   `cx_air.glsl` or call each look `MAINS` in `air-mains.py` names for it, outside a comment, fails, and so does one that
   defines such a look itself (a macro or an overload), a main the list does not name, or one it names that is gone. The looks are `cx_air.glsl`'s, which the air goldens run on the device; a
-  main that composes its own compiles fine and answers to nothing. Its approved examples are `air_mains_approved_examples.sh` beside it.
+  main that composes its own compiles fine and answers to nothing.
 - `golden-glsl.sh`: a golden under `managed/Alloy/Golden/`, or in any file under `managed/Alloy/` that extends `GpuGolden`, declaring a `CX_*` constant a shipped shader declares (splice it
   with `GpuGolden.Declaration`), indexing `uIn`/`uOut` with a literal stride (use `CX_GOLD_IN`/`CX_GOLD_OUT`), or a shader
   comparing a light record's `w` with 128 (ask `CxLightIsStatic`) counts against `golden-glsl.baseline`, which may only shrink.

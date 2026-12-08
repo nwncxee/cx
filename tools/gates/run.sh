@@ -27,7 +27,7 @@ reaches() { # <gate> <path>: whether the gate's "# reaches:" globs take the path
 }
 gates=()
 for g in tools/gates/*.sh; do
-  case "$g" in */run.sh|*/ratchet.sh|*_approved_examples*) continue ;; esac
+  case "$g" in */run.sh|*/ratchet.sh) continue ;; esac
   [ -z "$for" ] || reaches "$g" "$for" || continue
   gates+=("$g")
 done

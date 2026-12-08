@@ -69,7 +69,7 @@ internal static partial class MeshChart
             }
         }
 
-        string dir = Path.Combine(Path.GetTempPath(), "cx-chart-selfcheck");
+        string dir = Path.Combine(Path.GetTempPath(), $"cx-chart-selfcheck-{Environment.ProcessId}");
         try
         {
             Directory.CreateDirectory(dir);
