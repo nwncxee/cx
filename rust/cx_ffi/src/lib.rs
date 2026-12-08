@@ -146,3 +146,62 @@ pub(crate) unsafe fn bytes_from_raw_mut<'a>(ptr: *mut u8, len: usize) -> &'a mut
         unsafe { core::slice::from_raw_parts_mut(ptr, len) }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod test_util {
+    /// 16-byte-aligned backing buffer for testing FFI alignment guards deterministically under Miri.
+    ///
+    /// Never manufacture an unaligned pointer from `[0u8; N].as_ptr().add(1)`: `[u8; N]` has
+    /// alignment 1, so under Miri's stack randomization `base + 1` can land on a 4- or 8-byte
+    /// boundary and silently pass `ptr.is_aligned()`.
+    #[repr(align(16))]
+    pub(crate) struct MisalignedBuf<const N: usize>([u8; N]);
+
+    impl<const N: usize> MisalignedBuf<N> {
+        pub(crate) const fn zeroed() -> Self {
+            Self([0u8; N])
+        }
+
+        /// Returns a pointer offset by +1 byte from the 16-byte-aligned base, guaranteed in-bounds
+        /// for `size_of::<T>()` bytes and misaligned for any `T` with `align_of::<T>() > 1`.
+        pub(crate) fn ptr<T>(&self) -> *const T {
+            assert!(
+                core::mem::align_of::<T>() > 1,
+                "type has alignment 1 and cannot be misaligned"
+            );
+            assert!(
+                N > core::mem::size_of::<T>(),
+                "backing buffer too small for +1 byte offset"
+            );
+            let p = unsafe { self.0.as_ptr().add(1).cast::<T>() };
+            assert!(!p.is_aligned());
+            p
+        }
+
+        /// Mutable counterpart of [`Self::ptr`].
+        pub(crate) fn mut_ptr<T>(&mut self) -> *mut T {
+            assert!(
+                core::mem::align_of::<T>() > 1,
+                "type has alignment 1 and cannot be misaligned"
+            );
+            assert!(
+                N > core::mem::size_of::<T>(),
+                "backing buffer too small for +1 byte offset"
+            );
+            let p = unsafe { self.0.as_mut_ptr().add(1).cast::<T>() };
+            assert!(!p.is_aligned());
+            p
+        }
+    }
+
+    #[test]
+    fn misaligned_buf_guarantees_unaligned_pointers() {
+        let mut buf = MisalignedBuf::<32>::zeroed();
+        assert!(!buf.ptr::<u16>().is_aligned());
+        assert!(!buf.ptr::<i32>().is_aligned());
+        assert!(!buf.ptr::<u64>().is_aligned());
+        assert!(!buf.ptr::<u128>().is_aligned());
+        assert!(!buf.mut_ptr::<i32>().is_aligned());
+        assert!(!buf.mut_ptr::<u64>().is_aligned());
+    }
+}

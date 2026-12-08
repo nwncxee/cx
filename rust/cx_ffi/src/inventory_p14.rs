@@ -967,9 +967,8 @@ mod tests {
             w: 1001,
             h: 1,
         }];
-        let aligned_words = [0u32; 16];
-        let unaligned_ptr = aligned_words.as_ptr().cast::<u8>().wrapping_add(1).cast::<InvRect>();
-        assert!(!unaligned_ptr.is_aligned());
+        let raw_inv = crate::test_util::MisalignedBuf::<64>::zeroed();
+        let unaligned_ptr = raw_inv.ptr::<InvRect>();
         let huge_count = (isize::MAX as usize) / size_of::<InvRect>() + 1;
         unsafe {
             assert_eq!(cxrs_inv_fits_grid(ptr::null(), 0, 0, 0, 1, 1, INVALID_OID, 65, 6, 6), 0);
