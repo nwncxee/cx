@@ -9,7 +9,7 @@ In-game, `/knobs` prints every key with its type, `[restart]` status, and allowe
 Servers can lock or override almost any **live** setting in **Graphics**, **Interface**, or **Controls**:
 
 - **Graphics:** volumetric fog (`vfog.*`), air & ground mist (`air.*`), fog (`fog.*`), grass (`grass.*`), live weather settings (`weather.*`), shadows (`shadow.*`), lighting (`light.*`), post-processing (`post.*`), ambient occlusion (`ao.*`), depth of field (`dof.*`), particles (`particles.*`), water (`water.*`), animations (`anim.*`), selection highlight & invisibility thickness (`alloy.highlight`, `alloy.ghost`, `alloy.lod`, etc.), and out-of-sight silhouettes (`silhouette.enabled`).
-- **Interface:** look, palette, fonts, and tooltips (`ui.look`, `ui.palette`, `ui.typeface`, `ui.weight`, `ui.style`, `ui.stocktips`, `ui.tipdelay`, `ui.tipfadein`, `ui.tipfadeout`, `<group>.typeface` / `weight` / `style`), inventory (`inventory.*`), spellbook (`spellbook.*`), dialog (`dialog.*`), chat/snippets (`chat.*`, `snippets.*`), quickbar (`quickbar.*`), nameplates (`nameplate.*`), combat text (`combattext.*`), radial menu (`radial.*`), FPS readout (`fps.*`), NUI (`nui.*`), plus component policy keys (`*.skin.*`, `daynight.server`).
+- **Interface:** look, palette, fonts, and tooltips (`ui.look`, `ui.palette`, `ui.typeface`, `ui.weight`, `ui.style`, `ui.stocktips`, `ui.tipdelay`, `ui.tipfadein`, `ui.tipfadeout`, `<group>.typeface` / `weight` / `style`), inventory (`inventory.*`), spellbook (`spellbook.*`), area map & minimap (`map.*`), dialog (`dialog.*`), chat/snippets (`chat.*`, `snippets.*`), quickbar (`quickbar.*`), nameplates (`nameplate.*`), combat text (`combattext.*`), radial menu (`radial.*`), FPS readout (`fps.*`), NUI (`nui.*`), plus component policy keys (`*.skin.*`, `map.marker.*`, `map.overlay`, `map.ping`, `map.time`, `daynight.server`).
 - **Controls:** server hotkeys (`hotkeys.enabled=0` only — see below), free camera (`free.enabled=0` / `free.*`), Interact (`interact.*`), Tab-target (`tabtarget.*`), camera modes (`chase.*`, `topdown.*`, `driving.*`), and `actioncam.*`.
 
 ## What stays the player's own
@@ -18,7 +18,7 @@ Servers cannot override:
 
 - **General** and **Audio** settings (`general.*`, `sound.*`).
 - **Restart-only (`[restart]`)** settings, hardware quality ladders (`quality.*`, `mdl.*`, `models.*`, `dbtiles.*`), saved window coordinates/state (`*.x`, `*.y`, `*.placed`), and local diagnostic keys (`nui.cardfile`, `ui.customname`, `hotkeys.keydiag`, etc.).
-- **Forcing hotkeys on (`hotkeys.enabled=1`):** A server can turn `hotkeys.enabled` **off (`0`)** or release it, never force player hotkey consent on.
+- **Forcing hotkeys or map exploration assists on:** A server can turn `hotkeys.enabled` and exploration-assist map knobs (`map.minimap`, `map.coords`, `map.transitions`, `map.trail`, `map.clickwalk`) **off (`0`)** or release them, never force them on against a player's preference. `map.lock`, `map.clickthrough`, and `map.minimapkey` stay strictly the player's own.
 
 ## Volumetric fog (`vfog.*`)
 
@@ -64,6 +64,6 @@ Servers cannot override:
 
 ## Component properties
 
-Alongside knobs, both `cx_policy` and `PolicySet` accept UI component properties such as `inventory.gold.visible=0`, `inventory.readonly=1`, `card.<key>=...`, custom component skins (`*.skin.*`), and `daynight.server`.
+Alongside knobs, both `cx_policy` and `PolicySet` accept UI component properties such as `inventory.gold.visible=0`, `inventory.readonly=1`, `card.<key>=...`, custom component skins (`*.skin.*`), `daynight.server`, and [Area Map & Minimap](map-and-minimap.md) properties (`map.time`, `map.marker.<id>`, `map.overlay`, `map.ping`, `map.title`, `map.subtitle`, `map.click.route`).
 
 For the exhaustive protocol spec and every component property, see [`docs/ui-policy-contract.md`](https://github.com/nwncxee/cx/blob/main/docs/ui-policy-contract.md).

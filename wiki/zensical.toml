@@ -17,6 +17,7 @@ nav = [
     { "Install and Set Up" = "getting-started/install.md" },
     { "Settings and First Tour" = "getting-started/settings.md" },
     { "Spellbook, Quickcast & Spell Radial" = "getting-started/spellbook.md" },
+    { "Area Map & Minimap" = "getting-started/map.md" },
   ] },
   { "Mods, Assets & Graphics" = [
     { "Mod & Asset Manager" = "assets/mod-manager.md" },
@@ -31,6 +32,7 @@ nav = [
     { "Rich Tooltips" = "server/rich-tooltips.md" },
     { "Replacing Game Tooltips" = "server/replacing-game-tooltips.md" },
     { "Model Views & Paperdolls" = "server/model-views.md" },
+    { "Area Map & Minimap" = "server/map-and-minimap.md" },
     { "Example: Character Creator" = "server/character-creator-example.md" },
     { "Server Settings (NWScript)" = "server/server-settings-nwscript.md" },
     { "Server Settings (C# / Anvil)" = "server/server-settings-anvil.md" },
