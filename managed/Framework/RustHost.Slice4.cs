@@ -141,7 +141,7 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_tab_target_should_cancel_action(
-        ushort actionType, byte isSpecialAttack, ulong cancelMask, uint targetId, uint invalidTargetId);
+        ushort actionType, ulong cancelMask, uint targetId, uint invalidTargetId);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern float cxrs_tab_target_idle_remaining(byte inCombat, long idleMs, float clearAfterSec);
@@ -311,9 +311,9 @@ public static unsafe partial class RustHost
     }
 
     internal static bool TabTargetShouldCancelAction(
-        ushort actionType, bool isSpecialAttack, ulong cancelMask, uint targetId, uint invalidTargetId)
+        ushort actionType, ulong cancelMask, uint targetId, uint invalidTargetId)
         => cxrs_tab_target_should_cancel_action(
-               actionType, isSpecialAttack ? (byte)1 : (byte)0, cancelMask, targetId, invalidTargetId) != 0;
+               actionType, cancelMask, targetId, invalidTargetId) != 0;
 
     internal static float TabTargetIdleRemaining(bool inCombat, long idleMs, float clearAfterSec)
         => cxrs_tab_target_idle_remaining(inCombat ? (byte)1 : (byte)0, idleMs, clearAfterSec);

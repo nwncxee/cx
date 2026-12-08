@@ -21,8 +21,7 @@ pub const TYPE_PLACEABLE: u8 = 9;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TYPE_DOOR: u8 = 10;
 
-/// Bitmask width covering `actions.2da` rows `0..64` (stock table has 44 rows; special attacks
-/// bypass the mask via `CPanelActionQueueButton::isSpecialAttack`).
+/// Bitmask width covering `actions.2da` rows `0..64` (stock table has 44 rows).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CANCEL_MASK_BITS: u16 = 64;
 
@@ -366,13 +365,19 @@ pub fn should_drop(
     should_drop_with_timeout(kind, dead, hostile, party, filter, in_view, allow_offscreen, timed_out)
 }
 
-/// Data-driven classification of `actions.2da` `LABEL` entries for non-special-attack rows.
-/// Special attacks (Disarm, Knockdown, Sap, Smite, etc.) are flagged directly by the engine on
-/// `CPanelActionQueueButton::isSpecialAttack` and do not depend on row numbers or labels.
+/// Data-driven classification of `actions.2da` `LABEL` entries whose queued actions should cancel
+/// when their locked target dies or becomes invalid.
+///
+/// `AttackObject` is intentionally excluded: the server updates `ACTION_ATTACKOBJECT` targets
+/// in-place via `ChangeAttackTarget` for Cleave, Great Cleave, Circle Kick, and melee auto-retarget
+/// without refreshing the client action-queue button's `targetId`, and cancelling `AttackObject`
+/// calls `CNWSCombatRound::RemoveAllActions`/`ClearAllAttacks`. Server `AIActionAttackObject`
+/// already validates target death and visibility before moving or swinging. Special-attack queue
+/// buttons are likewise server-owned (`UpdateSpecialAttacks` leaves `targetId` as `OBJECT_INVALID`,
+/// and `ChangeAttackTarget(OBJECT_INVALID)` clears them when combat ends).
 #[cfg_attr(verus_keep_ghost, verifier::external_body)]
 pub fn is_cancelable_action_label(label: &[u8]) -> bool {
-    const CANCELABLE_LABELS: [&[u8]; 7] = [
-        b"AttackObject",
+    const CANCELABLE_LABELS: [&[u8]; 6] = [
         b"CastSpell",
         b"AnimalEmpathy",
         b"Taunt",
@@ -414,15 +419,11 @@ pub fn cancel_mask_add_label(mask: u64, row: u16, label: &[u8]) -> u64 {
         invalid_target_id == 0 || invalid_target_id == OBJECT_INVALID ==> !r,
         target_id != invalid_target_id ==> !r,
         (invalid_target_id != 0 && invalid_target_id != OBJECT_INVALID && target_id == invalid_target_id) ==> (
-            r <==> (
-                is_special_attack
-                    || (action_type < CANCEL_MASK_BITS && ((cancel_mask >> (action_type as u64)) & 1u64) != 0)
-            )
+            r <==> (action_type < CANCEL_MASK_BITS && ((cancel_mask >> (action_type as u64)) & 1u64) != 0)
         ),
 ))]
 pub const fn should_cancel_queued_action(
     action_type: u16,
-    is_special_attack: bool,
     cancel_mask: u64,
     target_id: u32,
     invalid_target_id: u32,
@@ -430,8 +431,7 @@ pub const fn should_cancel_queued_action(
     if invalid_target_id == 0 || invalid_target_id == OBJECT_INVALID || target_id != invalid_target_id {
         return false;
     }
-    is_special_attack
-        || (action_type < CANCEL_MASK_BITS && ((cancel_mask >> (action_type as u64)) & 1u64) != 0)
+    action_type < CANCEL_MASK_BITS && ((cancel_mask >> (action_type as u64)) & 1u64) != 0
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -748,7 +748,7 @@ mod tests {
         assert_eq!(should_drop(TYPE_CREATURE, false, true, false, TargetFilter::Hostile, true, false, false, 5000, 5.0), DropReason::OutOfCombat);
         assert!((idle_remaining(false, 2500, 5.0) - 0.5).abs() < 1e-5);
 
-        // Data-driven action queue cleanup: mask derived from actions.2da labels + isSpecialAttack flag
+        // Data-driven action queue cleanup: mask derived from actions.2da labels (AttackObject excluded)
         let mut mask = 0u64;
         for &(row, label) in &[
             (0u16, b"MoveToPoint" as &[u8]),
@@ -770,28 +770,30 @@ mod tests {
         ] {
             mask = cancel_mask_add_label(mask, row, label);
         }
-        assert!(should_cancel_queued_action(3, false, mask, 42, 42));
-        assert!(should_cancel_queued_action(4, false, mask, 42, 42));
-        assert!(should_cancel_queued_action(19, false, mask, 42, 42));
-        assert!(should_cancel_queued_action(31, false, mask, 42, 42));
-        assert!(should_cancel_queued_action(33, false, mask, 42, 42));
-        assert!(should_cancel_queued_action(55, false, mask, 42, 42));
-        // Any special attack cancels via engine isSpecialAttack flag regardless of row id or mask
-        assert!(should_cancel_queued_action(20, true, 0, 42, 42));
-        assert!(should_cancel_queued_action(99, true, 0, 42, 42));
-        // Different target or ground target preserved even for special attack
-        assert!(!should_cancel_queued_action(4, false, mask, 43, 42));
-        assert!(!should_cancel_queued_action(20, true, mask, 43, 42));
-        assert!(!should_cancel_queued_action(4, false, mask, OBJECT_INVALID, OBJECT_INVALID));
+        assert!(should_cancel_queued_action(4, mask, 42, 42));
+        assert!(should_cancel_queued_action(16, mask, 42, 42));
+        assert!(should_cancel_queued_action(18, mask, 42, 42));
+        assert!(should_cancel_queued_action(19, mask, 42, 42));
+        assert!(should_cancel_queued_action(31, mask, 42, 42));
+        assert!(should_cancel_queued_action(33, mask, 42, 42));
+        assert!(should_cancel_queued_action(55, mask, 42, 42));
+        // AttackObject is never cancelled so server Cleave / Circle Kick / melee auto-retarget stay intact
+        assert!(!should_cancel_queued_action(3, mask, 42, 42));
+        // Unmasked and out-of-range action types are never cancelled
+        assert!(!should_cancel_queued_action(20, mask, 42, 42));
+        assert!(!should_cancel_queued_action(99, mask, 42, 42));
+        // Different target or ground target preserved
+        assert!(!should_cancel_queued_action(4, mask, 43, 42));
+        assert!(!should_cancel_queued_action(4, mask, OBJECT_INVALID, OBJECT_INVALID));
         // Non-combat actions from actions.2da are never cancelled
-        assert!(!should_cancel_queued_action(0, false, mask, 42, 42));
-        assert!(!should_cancel_queued_action(7, false, mask, 42, 42));
-        assert!(!should_cancel_queued_action(15, false, mask, 42, 42));
-        assert!(!should_cancel_queued_action(34, false, mask, 42, 42));
-        assert!(!should_cancel_queued_action(35, false, mask, 42, 42));
-        assert!(!should_cancel_queued_action(38, false, mask, 42, 42));
-        assert!(!should_cancel_queued_action(42, false, mask, 42, 42));
-        assert!(!should_cancel_queued_action(43, false, mask, 42, 42));
+        assert!(!should_cancel_queued_action(0, mask, 42, 42));
+        assert!(!should_cancel_queued_action(7, mask, 42, 42));
+        assert!(!should_cancel_queued_action(15, mask, 42, 42));
+        assert!(!should_cancel_queued_action(34, mask, 42, 42));
+        assert!(!should_cancel_queued_action(35, mask, 42, 42));
+        assert!(!should_cancel_queued_action(38, mask, 42, 42));
+        assert!(!should_cancel_queued_action(42, mask, 42, 42));
+        assert!(!should_cancel_queued_action(43, mask, 42, 42));
 
         let def = layout_frame(1920.0, 1080.0, 1.0, false, 0.0, 0.0, true, 0.64);
         assert_eq!((def.x, def.y, def.w, def.h, def.portrait_w, def.portrait_h), (840.0, 24.0, 240.0, 58.0, 28.0, 44.0));

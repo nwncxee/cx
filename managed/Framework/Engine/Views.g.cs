@@ -2968,8 +2968,6 @@ public readonly unsafe partial struct CPanelActionQueueButton(IntPtr ptr)
     public ref ushort ActionType => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnType);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnGroup"/>
     public ref ushort GroupId => ref *(ushort*)(Ptr + EngineLayout.ActionQueueBtnGroup);
-    /// <inheritdoc cref="EngineLayout.ActionQueueBtnSpecialAttack"/>
-    public ref int IsSpecialAttack => ref *(int*)(Ptr + EngineLayout.ActionQueueBtnSpecialAttack);
     /// <inheritdoc cref="EngineLayout.ActionQueueBtnTarget"/>
     public ref uint TargetId => ref *(uint*)(Ptr + EngineLayout.ActionQueueBtnTarget);
 }

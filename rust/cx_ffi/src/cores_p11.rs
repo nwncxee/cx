@@ -250,14 +250,12 @@ pub unsafe extern "C" fn cxrs_tab_target_cancel_mask_add(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_tab_target_should_cancel_action(
     action_type: u16,
-    is_special_attack: u8,
     cancel_mask: u64,
     target_id: u32,
     invalid_target_id: u32,
 ) -> u8 {
     u8::from(should_cancel_queued_action(
         action_type,
-        is_special_attack != 0,
         cancel_mask,
         target_id,
         invalid_target_id,
@@ -560,12 +558,13 @@ mod tests {
             assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 1, 0), 2);
             assert_eq!(cxrs_tab_target_click(TYPE_CREATURE, 0, 1, 0, 0, 0, 0, 0, 1), 2);
             assert_eq!(cxrs_tab_target_should_drop(TYPE_CREATURE, 1, 1, 0, 0, 1, 0, 1, 0, 5.0), 1);
-            let mut cmask = cxrs_tab_target_cancel_mask_add(0, 4, b"CastSpell".as_ptr(), 9);
+            let mut cmask = cxrs_tab_target_cancel_mask_add(0, 3, b"AttackObject".as_ptr(), 12);
+            cmask = cxrs_tab_target_cancel_mask_add(cmask, 4, b"CastSpell".as_ptr(), 9);
             cmask = cxrs_tab_target_cancel_mask_add(cmask, 35, b"Follow".as_ptr(), 6);
             assert_eq!(cxrs_tab_target_cancel_mask_add(cmask, 0, core::ptr::null(), 0), cmask);
-            assert_eq!(cxrs_tab_target_should_cancel_action(4, 0, cmask, 42, 42), 1);
-            assert_eq!(cxrs_tab_target_should_cancel_action(20, 1, 0, 42, 42), 1);
-            assert_eq!(cxrs_tab_target_should_cancel_action(35, 0, cmask, 42, 42), 0);
+            assert_eq!(cxrs_tab_target_should_cancel_action(3, cmask, 42, 42), 0);
+            assert_eq!(cxrs_tab_target_should_cancel_action(4, cmask, 42, 42), 1);
+            assert_eq!(cxrs_tab_target_should_cancel_action(35, cmask, 42, 42), 0);
             assert!((cxrs_tab_target_idle_remaining(0, 2500, 5.0) - 0.5).abs() < 1e-5);
             cxrs_tab_target_layout_frame(1920.0, 1080.0, 1.0, 0, 0.0, 0.0, 1, 0.64, core::ptr::null_mut());
             let mut fr = FrameRects::default();
