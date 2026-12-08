@@ -1,15 +1,33 @@
 //! Pure-Rust step-guard service (`managed/Services/Camera/StepGuardService.cs`).
+//!
+//! 1. Chains `CNWCCreature::WalkUpdateLocation` to test every sub-segment of the player's walked polyline
+//!    (`before -> crossed waypoints -> after`) — closed/closing doors only via `CNWArea::NoNonWalkPolysInDoors`
+//!    for normal click/server walks (eliminating corner-chord clipping and tile/placeable edge false positives)
+//!    and `CNWCArea::TestDirectLine` at radius 0 for WASD drives. On refusal, rolls back position and ends the
+//!    walk cleanly (`SetWayPoints(0)`, `driving = 0`, `speedFactor = 0`, stationary idle animation) so neither
+//!    the waypoint cursor nor the server-stop skip branch can pin the player.
+//! 2. Chains `CNWCMessage::HandleServerToPlayerCreatureUpdate_Update` for the player creature to clear stale
+//!    `CNWCCreature::driving` before and after server updates whenever no drive key is held (or free camera is
+//!    active), preventing the vanilla drive sequence-echo gate and late in-flight drive packets from dropping
+//!    server stops or new click-to-move paths.
 
 use alloc::format;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
-use cx_core::step_guard::{StepLedger, is_step_2d};
+use cx_core::step_guard::{
+    StepLedger, StepTestMode, WAYPOINT_STRIDE, crossed_waypoint_range, is_animation_stationary,
+    is_step_2d, is_substep_2d, should_clear_stale_driving, step_test_mode, stop_animation,
+};
 
 use crate::abi::{Vec3, VectorArg};
 use crate::engine_gen::SymId;
-use crate::engine_gen::fns::{TestDirectLineFn, WalkUpdateLocationFn};
-use crate::engine_gen::views::{CNWCCreature, CNWCObject};
+use crate::engine_gen::fns::{
+    AreaNoNonWalkPolysInDoorsFn, CreatureSetWayPointsFn,
+    HandleServerToPlayerCreatureUpdate_UpdateFn, ObjSetAnimationFn, TestDirectLineFn,
+    WalkUpdateLocationFn,
+};
+use crate::engine_gen::views::{CClientExoApp, CClientExoAppInternal, CNWCCreature, CNWCObject};
 use crate::service::{HostContext, RustService};
 
 const CHAIN_PRIORITY: i32 = 50;
@@ -17,30 +35,43 @@ const TRACE_FRAME_PHASE: usize = 2; // PostPresent
 const TRACE_FRAME_PRIORITY: i32 = 52;
 const SAMPLE_PERIOD_MS: u64 = 1000;
 const OBJECT_TYPE_CREATURE: u8 = 5;
+const DRIVE_KEY_COUNT: usize = 6;
+const INVALID_OID: u32 = 0x7f00_0000;
 const LINE_RADIUS: f32 = 0.0;
 const NO_CREATURES: i32 = 0;
 
 static SLOT_WALK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SLOT_CREATURE_UPDATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static TEST_LINE_FN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static DOORS_LINE_FN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SET_WAYPOINTS_FN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SET_ANIM_FN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static LIVE: AtomicBool = AtomicBool::new(false);
+static PROBED: AtomicBool = AtomicBool::new(false);
 static PROBE_OK: AtomicBool = AtomicBool::new(false);
 static STEPS: AtomicU64 = AtomicU64::new(0);
 static WALK_REFUSALS: AtomicU64 = AtomicU64::new(0);
 static DRIVE_REFUSALS: AtomicU64 = AtomicU64::new(0);
 static NEXT_SAMPLE_MS: AtomicU64 = AtomicU64::new(0);
 
-const REQUIRED_SYMS: [SymId; 4] = [
+const REQUIRED_SYMS: [SymId; 9] = [
     SymId::WalkUpdateLocation,
     SymId::TestDirectLine,
+    SymId::AreaNoNonWalkPolysInDoors,
+    SymId::CreatureSetWayPoints,
+    SymId::ObjSetAnimation,
+    SymId::HandleServerToPlayerCreatureUpdate_Update,
     SymId::AppManager,
     SymId::GetModule,
+    SymId::GetGameObject,
 ];
 
-const REQUIRED_CLASSES: [&str; 6] = [
+const REQUIRED_CLASSES: [&str; 7] = [
     "CClientExoApp",
     "CClientExoAppInternal",
+    "CGameObject",
     "CNWCObject",
     "CNWCCreature",
     "CNWCModule",
@@ -59,11 +90,228 @@ pub fn ledger() -> StepLedger {
 }
 
 #[inline]
+unsafe fn ensure_probe(cre: isize, intern_ptr: isize) -> bool {
+    if !PROBED.swap(true, Ordering::AcqRel) {
+        let ok = unsafe {
+            crate::builds::global().probe_class("CNWCCreature", cre as usize)
+                && crate::builds::global().probe_class("CClientExoAppInternal", intern_ptr as usize)
+        };
+        PROBE_OK.store(ok, Ordering::Release);
+        ok
+    } else {
+        PROBE_OK.load(Ordering::Acquire)
+    }
+}
+
+#[inline]
 unsafe fn call_next_walk(cre: isize) -> i32 {
     if let Some(next) = unsafe { super::read_slot::<WalkUpdateLocationFn>(&SLOT_WALK) } {
         unsafe { next(cre) }
     } else {
         0
+    }
+}
+
+#[inline]
+unsafe fn call_next_creature_update(msg: isize, object_id: u32, flags: u32) -> i32 {
+    if let Some(next) =
+        unsafe { super::read_slot::<HandleServerToPlayerCreatureUpdate_UpdateFn>(&SLOT_CREATURE_UPDATE) }
+    {
+        unsafe { next(msg, object_id, flags) }
+    } else {
+        0
+    }
+}
+
+#[inline]
+unsafe fn has_drive_input(intern: CClientExoAppInternal) -> bool {
+    if unsafe { intern.drive_walk() != 0 } {
+        return true;
+    }
+    let keys = intern.drive_keys_ptr();
+    for i in 0..DRIVE_KEY_COUNT {
+        if unsafe { *keys.add(i) != 0 } {
+            return true;
+        }
+    }
+    false
+}
+
+#[inline]
+unsafe fn player_creature_by_id(exo: isize, object_id: u32) -> Option<CNWCCreature> {
+    let go = unsafe { CClientExoApp::new(exo).get_game_object(object_id) }?;
+    if go.is_null() {
+        return None;
+    }
+    let obj = unsafe { go.as_nwc_object() };
+    if obj.is_null() || unsafe { obj.r#type() != OBJECT_TYPE_CREATURE } {
+        return None;
+    }
+    Some(CNWCCreature::new(obj.ptr))
+}
+
+#[inline]
+unsafe fn read_waypoint(wp_base: usize, idx: usize) -> Vec3 {
+    let ptr = core::ptr::with_exposed_provenance::<Vec3>(wp_base + idx * WAYPOINT_STRIDE);
+    unsafe { core::ptr::read_unaligned(ptr) }
+}
+
+/// Tests every non-degenerate sub-segment of `before -> waypoints[start_idx..start_idx+crossed_len] -> after`
+/// with zero heap allocation.
+#[inline]
+unsafe fn test_walk_polyline(
+    mode: StepTestMode,
+    area_ptr: isize,
+    cre: isize,
+    before: Vec3,
+    after: Vec3,
+    wp_base: usize,
+    start_idx: usize,
+    crossed_len: usize,
+    height: f32,
+) -> bool {
+    match mode {
+        StepTestMode::DoorsOnly => {
+            let Some(doors_fn) =
+                (unsafe { super::read_trampoline::<AreaNoNonWalkPolysInDoorsFn>(&DOORS_LINE_FN) })
+            else {
+                return true;
+            };
+            let z_min = before.z.min(after.z) - 0.1;
+            let z_max = before.z.max(after.z) + height + 0.1;
+            let mut blocking_oid: u32 = INVALID_OID;
+            let mut px = before.x;
+            let mut py = before.y;
+            for i in 0..crossed_len {
+                let wp = unsafe { read_waypoint(wp_base, start_idx + i) };
+                if is_substep_2d(px, py, wp.x, wp.y) {
+                    let ok = unsafe {
+                        doors_fn(
+                            area_ptr,
+                            px,
+                            py,
+                            wp.x,
+                            wp.y,
+                            z_min,
+                            z_max,
+                            LINE_RADIUS,
+                            INVALID_OID,
+                            &mut blocking_oid,
+                            0,
+                            0,
+                            0,
+                        )
+                    };
+                    if ok != 1 {
+                        return false;
+                    }
+                }
+                px = wp.x;
+                py = wp.y;
+            }
+            if is_substep_2d(px, py, after.x, after.y) {
+                let ok = unsafe {
+                    doors_fn(
+                        area_ptr,
+                        px,
+                        py,
+                        after.x,
+                        after.y,
+                        z_min,
+                        z_max,
+                        LINE_RADIUS,
+                        INVALID_OID,
+                        &mut blocking_oid,
+                        0,
+                        0,
+                        0,
+                    )
+                };
+                if ok != 1 {
+                    return false;
+                }
+            }
+            true
+        }
+        StepTestMode::FullLine => {
+            let Some(test_line) =
+                (unsafe { super::read_trampoline::<TestDirectLineFn>(&TEST_LINE_FN) })
+            else {
+                return true;
+            };
+            let n_segs = (crossed_len + 1) as f32;
+            let dz = after.z - before.z;
+            let mut prev = before;
+            for i in 0..crossed_len {
+                let wp = unsafe { read_waypoint(wp_base, start_idx + i) };
+                let t = ((i + 1) as f32) / n_segs;
+                let next = Vec3 {
+                    x: wp.x,
+                    y: wp.y,
+                    z: before.z + dz * t,
+                };
+                if is_substep_2d(prev.x, prev.y, next.x, next.y) {
+                    let ok = unsafe {
+                        test_line(
+                            area_ptr,
+                            cre,
+                            VectorArg::of(&prev),
+                            VectorArg::of(&next),
+                            LINE_RADIUS,
+                            height,
+                            NO_CREATURES,
+                        )
+                    };
+                    if ok != 1 {
+                        return false;
+                    }
+                }
+                prev = next;
+            }
+            if is_substep_2d(prev.x, prev.y, after.x, after.y) {
+                let ok = unsafe {
+                    test_line(
+                        area_ptr,
+                        cre,
+                        VectorArg::of(&prev),
+                        VectorArg::of(&after),
+                        LINE_RADIUS,
+                        height,
+                        NO_CREATURES,
+                    )
+                };
+                if ok != 1 {
+                    return false;
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Ends an active client walk after a refusal so the waypoint cursor cannot remain past a corner and the
+/// server-stop skip branch cannot drop the server's next stationary update.
+#[inline]
+unsafe fn end_walk(cre: isize, creature: CNWCCreature, obj: CNWCObject) {
+    if unsafe { creature.waypoint_count() != 0 } {
+        if let Some(set_wps) =
+            unsafe { super::read_trampoline::<CreatureSetWayPointsFn>(&SET_WAYPOINTS_FN) }
+        {
+            unsafe { set_wps(cre, 0, 0) };
+        }
+    }
+    unsafe {
+        creature.set_driving(0);
+        creature.set_speed_factor(0.0);
+    }
+    let cur_anim = unsafe { obj.animation() } as u16;
+    if !is_animation_stationary(cur_anim) {
+        if let Some(set_anim) =
+            unsafe { super::read_trampoline::<ObjSetAnimationFn>(&SET_ANIM_FN) }
+        {
+            let stop = stop_animation(unsafe { obj.looping_animation() });
+            unsafe { set_anim(cre, stop) };
+        }
     }
 }
 
@@ -77,9 +325,8 @@ unsafe extern "C" fn on_walk_update_location(cre: isize) -> i32 {
         return unsafe { call_next_walk(cre) };
     }
 
+    let ok = unsafe { ensure_probe(cre, intern.ptr) };
     if !LIVE.swap(true, Ordering::AcqRel) {
-        let ok = unsafe { crate::builds::global().probe_class("CNWCCreature", cre as usize) };
-        PROBE_OK.store(ok, Ordering::Release);
         crate::log::global_info(if ok {
             "StepGuard: first player step -- hook is LIVE"
         } else {
@@ -95,12 +342,18 @@ unsafe extern "C" fn on_walk_update_location(cre: isize) -> i32 {
     };
     let creature = CNWCCreature::new(cre);
     let pathfind = unsafe { creature.pathfind() };
-    if !PROBE_OK.load(Ordering::Acquire) || area.is_null() || pathfind.is_null() {
+    if !ok || area.is_null() || pathfind.is_null() {
         return unsafe { call_next_walk(cre) };
     }
 
     let before: Vec3 = unsafe { creature.desired_pos() };
+    let wp_base_before = unsafe { creature.waypoints() } as usize;
+    let wp_cursor_before = unsafe { creature.waypoint_cursor() } as usize;
+    let wp_count_before = unsafe { creature.waypoint_count() };
+    let driving_before = unsafe { creature.driving() != 0 };
+
     let r = unsafe { call_next_walk(cre) };
+
     let after: Vec3 = unsafe { creature.desired_pos() };
     if !is_step_2d(before.x, before.y, after.x, after.y)
         || unsafe { module.current_area().ptr != area.ptr }
@@ -108,14 +361,34 @@ unsafe extern "C" fn on_walk_update_location(cre: isize) -> i32 {
         return r;
     }
 
-    let Some(test_line) = (unsafe { super::read_trampoline::<TestDirectLineFn>(&TEST_LINE_FN) }) else {
-        return r;
+    let wp_base_after = unsafe { creature.waypoints() } as usize;
+    let wp_cursor_after = unsafe { creature.waypoint_cursor() } as usize;
+    let wp_count_after = unsafe { creature.waypoint_count() };
+    let (start_idx, crossed_len) = crossed_waypoint_range(
+        wp_base_before,
+        wp_count_before,
+        wp_cursor_before,
+        wp_base_after,
+        wp_count_after,
+        wp_cursor_after,
+    );
+
+    let height = unsafe { *pathfind.space_args_ptr().add(1) };
+    let mode = step_test_mode(driving_before);
+    let clear = unsafe {
+        test_walk_polyline(
+            mode,
+            area.ptr,
+            cre,
+            before,
+            after,
+            wp_base_after,
+            start_idx,
+            crossed_len,
+            height,
+        )
     };
-    let space_arg = unsafe { *pathfind.space_args_ptr().add(1) };
-    let from = unsafe { VectorArg::of(&before) };
-    let to = unsafe { VectorArg::of(&after) };
-    let clear = unsafe { test_line(area.ptr, cre, from, to, LINE_RADIUS, space_arg, NO_CREATURES) };
-    if clear == 1 {
+    if clear {
         STEPS.fetch_add(1, Ordering::Relaxed);
         return r;
     }
@@ -123,11 +396,50 @@ unsafe extern "C" fn on_walk_update_location(cre: isize) -> i32 {
     unsafe {
         creature.set_desired_pos(before);
         creature.set_position(VectorArg::of(&before));
+        end_walk(cre, creature, obj);
     }
-    if unsafe { creature.driving() != 0 } {
+    if driving_before {
         DRIVE_REFUSALS.fetch_add(1, Ordering::Relaxed);
     } else {
         WALK_REFUSALS.fetch_add(1, Ordering::Relaxed);
+    }
+    r
+}
+
+unsafe extern "C" fn on_creature_update(msg: isize, object_id: u32, flags: u32) -> i32 {
+    let exo = unsafe { super::live_exo_app(&APP_MANAGER_SYM) };
+    if exo == 0 {
+        return unsafe { call_next_creature_update(msg, object_id, flags) };
+    }
+    let intern = unsafe { CClientExoApp::new(exo).internal() };
+    if intern.is_null() || unsafe { object_id != intern.player_creature_id() } {
+        return unsafe { call_next_creature_update(msg, object_id, flags) };
+    }
+
+    if let Some(creature) = unsafe { player_creature_by_id(exo, object_id) } {
+        if unsafe { ensure_probe(creature.ptr, intern.ptr) }
+            && should_clear_stale_driving(
+                unsafe { creature.driving() != 0 },
+                unsafe { has_drive_input(intern) },
+                super::free_cam::active(),
+            )
+        {
+            unsafe { creature.set_driving(0) };
+        }
+    }
+
+    let r = unsafe { call_next_creature_update(msg, object_id, flags) };
+
+    if PROBE_OK.load(Ordering::Acquire) {
+        if let Some(creature) = unsafe { player_creature_by_id(exo, object_id) } {
+            if should_clear_stale_driving(
+                unsafe { creature.driving() != 0 },
+                unsafe { has_drive_input(intern) },
+                super::free_cam::active(),
+            ) {
+                unsafe { creature.set_driving(0) };
+            }
+        }
     }
     r
 }
@@ -148,7 +460,7 @@ unsafe extern "C" fn on_trace_frame(_ctx: usize) {
     if app == 0 {
         return;
     }
-    let exo = crate::engine_gen::views::CClientExoApp::new(app);
+    let exo = CClientExoApp::new(app);
     let intern = unsafe { exo.internal() };
     if intern.is_null() {
         return;
@@ -181,7 +493,8 @@ impl RustService for StepGuardRustService {
 
     fn initialize(&mut self, ctx: &mut HostContext<'_>) -> Result<(), &'static str> {
         if !ctx.builds.require_classes(&REQUIRED_CLASSES) {
-            ctx.log.always("StepGuard: standing down as a unit -- required engine layout offset missing");
+            ctx.log
+                .always("StepGuard: standing down as a unit -- required engine layout offset missing");
             return Err("missing StepGuard layout offset");
         }
         if !super::require_syms(ctx, &REQUIRED_SYMS, "StepGuard") {
@@ -189,6 +502,11 @@ impl RustService for StepGuardRustService {
         }
         let app_mgr = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
         let test_line = ctx.symbols.resolve(ctx.builds, SymId::TestDirectLine);
+        let doors_line = ctx
+            .symbols
+            .resolve(ctx.builds, SymId::AreaNoNonWalkPolysInDoors);
+        let set_wps = ctx.symbols.resolve(ctx.builds, SymId::CreatureSetWayPoints);
+        let set_anim = ctx.symbols.resolve(ctx.builds, SymId::ObjSetAnimation);
         APP_MANAGER_SYM.store(
             core::ptr::with_exposed_provenance_mut(app_mgr as usize),
             Ordering::Release,
@@ -197,13 +515,45 @@ impl RustService for StepGuardRustService {
             core::ptr::with_exposed_provenance_mut(test_line as usize),
             Ordering::Release,
         );
+        DOORS_LINE_FN.store(
+            core::ptr::with_exposed_provenance_mut(doors_line as usize),
+            Ordering::Release,
+        );
+        SET_WAYPOINTS_FN.store(
+            core::ptr::with_exposed_provenance_mut(set_wps as usize),
+            Ordering::Release,
+        );
+        SET_ANIM_FN.store(
+            core::ptr::with_exposed_provenance_mut(set_anim as usize),
+            Ordering::Release,
+        );
 
-        let slot = unsafe { ctx.hooks.chain_walk_update_location(on_walk_update_location, CHAIN_PRIORITY) };
+        let slot = unsafe {
+            ctx.hooks
+                .chain_walk_update_location(on_walk_update_location, CHAIN_PRIORITY)
+        };
         if slot.is_null() {
-            ctx.log.info("StepGuard: standing down (WalkUpdateLocation chain refused)");
+            ctx.log
+                .info("StepGuard: standing down (WalkUpdateLocation chain refused)");
             return Err("WalkUpdateLocation chain refused");
         }
         SLOT_WALK.store(slot.cast(), Ordering::Release);
+
+        let update_slot = unsafe {
+            ctx.hooks
+                .chain_handle_server_to_player_creature_update_update(
+                    on_creature_update,
+                    CHAIN_PRIORITY,
+                )
+        };
+        if update_slot.is_null() {
+            ctx.log.info(
+                "StepGuard: HandleServerToPlayerCreatureUpdate_Update chain refused (continuing with walk guard)",
+            );
+        } else {
+            SLOT_CREATURE_UPDATE.store(update_slot.cast(), Ordering::Release);
+        }
+
         let _ = ctx.frames.register_native(
             TRACE_FRAME_PHASE,
             TRACE_FRAME_PRIORITY,
@@ -211,7 +561,8 @@ impl RustService for StepGuardRustService {
             0,
             "StepGuard.trace",
         );
-        ctx.log.info("StepGuard: chained CNWCCreature::WalkUpdateLocation");
+        ctx.log
+            .info("StepGuard: chained CNWCCreature::WalkUpdateLocation + HandleServerToPlayerCreatureUpdate_Update");
         Ok(())
     }
 }

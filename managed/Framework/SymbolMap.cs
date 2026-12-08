@@ -1524,6 +1524,26 @@ internal static unsafe class SymbolMap
     /// <see cref="EngineLayout.PathfindSpaceArgs"/>; both Vectors by value, so SysV xmm pairs and Win64 pointers.</summary>
     [Fn("int(CNWCArea this, CNWCCreature creature, VectorArg from, VectorArg to, float space, float height, int checkCreatures)")]
     public const string TestDirectLine = "_ZN8CNWCArea14TestDirectLineEP12CNWCCreature6VectorS2_ffi";
+    /// <summary><c>CNWArea::NoNonWalkPolysInDoors(float x1, y1, x2, y2, zMin, zMax, radius, uint callerOid, uint&amp; blockingOid, int checkOpen, CExoArrayList&lt;CGameObject*&gt;* exclude, int transparent)</c>
+    /// @0x734a70 (Windows name-exported @rva 0x298700) -- the door-only leg of <see cref="TestDirectLine"/> (<c>CNWCArea</c>
+    /// inherits <c>CNWArea</c> at offset 0 on both builds). Returns 1 = clear of closed/closing doors, 0 = blocked;
+    /// zero heap allocation when <c>transparent == 0</c>.</summary>
+    [Fn("int(CNWCArea this, float x1, float y1, float x2, float y2, float zMin, float zMax, float radius, uint callerOid, uint* blockingOid, int checkOpen, IntPtr excludeList, int transparent)")]
+    public const string AreaNoNonWalkPolysInDoors = "_ZN7CNWArea21NoNonWalkPolysInDoorsEfffffffjRjiP13CExoArrayListIP11CGameObjectEi";
+    /// <summary><c>CNWCCreature::SetWayPoints(ushort count, Vector* points)</c> @0x81ff30 (Windows rva 0x80b0d0) --
+    /// replaces or frees the client walk waypoint array and resets <see cref="EngineLayout.CreatureWaypointCursor"/>.
+    /// Guard with <c>waypointCount != 0</c> before calling <c>(0, null)</c>.</summary>
+    [Fn("void(CNWCCreature this, ushort count, IntPtr points)")]
+    public const string CreatureSetWayPoints = "_ZN12CNWCCreature12SetWayPointsEtP6Vector";
+    /// <summary><c>CNWCObject::SetAnimation(ushort anim)</c> @0x8e4bc0 (Windows rva 0x764300) -- switches the object's
+    /// active animation and plays it on its anim base. Called at the tail of <c>WalkUpdateLocation</c> when a walk ends.</summary>
+    [Fn("int(CNWCObject this, ushort anim)")]
+    public const string ObjSetAnimation = "_ZN10CNWCObject12SetAnimationEt";
+    /// <summary><c>CNWCMessage::HandleServerToPlayerCreatureUpdate_Update(uint objectId, uint flags)</c> @0x8a1550
+    /// (Windows rva 0x781e80) -- applies server creature position, animation, waypoint, and driving updates. Chained by
+    /// <c>StepGuardRustService</c> to clear stale <see cref="EngineLayout.CreatureDriving"/> when no drive key is held.</summary>
+    [Fn("int(IntPtr msg, uint objectId, uint flags)")]
+    public const string HandleServerToPlayerCreatureUpdate_Update = "_ZN11CNWCMessage41HandleServerToPlayerCreatureUpdate_UpdateEjj";
     /// <summary><c>CNWCArea::ClearLineOfSightOneWay(Vector from, Vector to, Vector* hit)</c> @0x704620 -- the area's
     /// walkmesh sight test, objects never blocking it: 1 = clear, 0 = blocked with the blocking point written to the
     /// non-null <c>hit</c>. A point off every tile reads clear. Interact's sight test, raised 1m as the server's
@@ -3275,6 +3295,10 @@ internal static unsafe class SymbolMap
         [UpdateDriveMode] = At(),   // the one function carrying both 499999 and 250000 (ScanOffsets)
         [WalkUpdateLocation] = At(),   // the one function with both "RUNDIST" and "WALKDIST" (StringRefs)
         [TestDirectLine] = At(),       // WalkPlayerToPoint's 7-slot line-test callee (docs/windows-symbols.md)
+        [AreaNoNonWalkPolysInDoors] = Nm("?NoNonWalkPolysInDoors@CNWArea@@QEAAHMMMMMMMIAEAIHPEAV?$CExoArrayList@PEAVCGameObject@@@@H@Z"),
+        [CreatureSetWayPoints] = At(), // EvaluateNewWayPoints's and CreatureUpdate_Update's waypoint array writer (+0x298/+0x2a0/+0x2d0)
+        [ObjSetAnimation] = At(),      // WalkUpdateLocation arrival tail callee (writes CNWCObject+0x5c and calls animBase+0x80)
+        [HandleServerToPlayerCreatureUpdate_Update] = At(), // creature update message handler citing "HandleServerToPlayerCreatureUpdate_Update"
         [ClearLineOfSightOneWay] = At(),   // the client area's (from*, to*, hit*) sight test; body matched to Linux's
         [SdlSetRelativeMouseMode] = Nm("SDL_SetRelativeMouseMode"),
         [SdlWarpMouseInWindow] = Nm("SDL_WarpMouseInWindow"),
