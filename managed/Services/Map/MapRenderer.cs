@@ -290,15 +290,18 @@ internal sealed class MapRenderer
                 fg.Disc(px, py, r * 0.35f, 10, 1f, 0.96f, 0.92f, opacity * 0.85f);
             }
 
-            // 13. Player marker (adaptive dual-contrast camera view cone + crisp directional arrow on top)
+            // 13. Player marker (adaptive camera view cone on regular map + crisp directional arrow on top)
             {
                 xf.WorldToScreen(snap.PlayerX, snap.PlayerY, out float px, out float py);
-                // Camera view-cone wedge (angle 0 = right, -PI/2 = Up/North on y-down screen)
-                float coneScreenAng = -MathF.PI * 0.5f + snap.CameraConeRad + xf.RotRad;
-                float coneR = (isMinimap ? 34f : 28f) * s;
-                AdaptiveConeStyle coneStyle = MapTileTone.AdaptiveCone(
-                    model.ConeBgR, model.ConeBgG, model.ConeBgB, model.ConeBgLuma, model.ConeDarkMode);
-                DrawCameraCone(fg, px, py, coneR, coneScreenAng, 0.54f, in coneStyle, s, opacity);
+                if (!isMinimap)
+                {
+                    // Camera view-cone wedge (angle 0 = right, -PI/2 = Up/North on y-down screen)
+                    float coneScreenAng = -MathF.PI * 0.5f + snap.CameraConeRad + xf.RotRad;
+                    float coneR = Math.Clamp(12f * xf.PxPerMeter, 28f * s, 54f * s);
+                    AdaptiveConeStyle coneStyle = MapTileTone.AdaptiveCone(
+                        model.ConeBgR, model.ConeBgG, model.ConeBgB, model.ConeBgLuma, model.ConeDarkMode);
+                    DrawCameraCone(fg, px, py, coneR, coneScreenAng, 0.54f, in coneStyle, s, opacity);
+                }
 
                 // Player directional chevron arrow
                 float ang = snap.PlayerFacingRad + xf.RotRad;

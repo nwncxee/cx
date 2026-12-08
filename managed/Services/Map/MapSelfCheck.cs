@@ -299,9 +299,15 @@ internal static class MapSelfCheck
                 var fg = new CX.Ui.VertexBatch(0f, 0f);
                 var xf = new MapViewTransform(80f, 80f, 200f, 200f, 2f, 0f);
                 renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
-                                 false, 0f, 0f, 0f, 1f, 1.0, false, false, false, default, false, 0, 0f, 0f);
+                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: false, false, false, default, false, 0, 0f, 0f);
+                int fullFgVerts = fg.VertexCount;
                 check.Expect(renderer.LastTileBucketCount == 200,
                              $"renderer batches all 200 distinct tile textures (got {renderer.LastTileBucketCount}, no 128 cap)");
+                renderer.DrawMap(richModel, in xf, bg, fg, null!, 0f, 0f, 400f, 400f,
+                                 false, 0f, 0f, 0f, 1f, 1.0, isMinimap: true, false, false, default, false, 0, 0f, 0f);
+                int mmFgVerts = fg.VertexCount;
+                check.Expect(fullFgVerts > mmFgVerts && mmFgVerts == 12,
+                             $"camera FOV cone draws on regular map only (full={fullFgVerts}, minimap={mmFgVerts})");
             }
             finally
             {
