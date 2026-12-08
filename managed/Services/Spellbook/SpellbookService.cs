@@ -1383,15 +1383,23 @@ public sealed class SpellbookService : IExtenderService
     }
 
     private static bool OnCtxKey(int sdlKey)
+        => DispatchCtxKey(_s.CtxMenu, _s.CtxDragActive || _s.CtxDragArmed, sdlKey, ClearCtxDrag, HandleCtxAction);
+
+    /// <summary>Route a key while a Spellbook/Quickcast/Radial context menu is open: keeps Escape (including drag cancel)
+    /// and Enter, passing every other key through to the game so keyboard movement stays live.</summary>
+    internal static bool DispatchCtxKey(
+        CascadeMenu menu, bool dragActiveOrArmed, int sdlKey,
+        Action clearDrag, Action<CascadeAction> handleAction)
     {
-        if (!_s.CtxMenu.Open) return false;
-        if (sdlKey == 0x1B && (_s.CtxDragActive || _s.CtxDragArmed)) // not-an-offset: SDLK_ESCAPE
+        if (!menu.Open) return false;
+        if (sdlKey == 0x1B && dragActiveOrArmed) // not-an-offset: SDLK_ESCAPE
         {
-            ClearCtxDrag();
+            clearDrag();
             return true;
         }
-        CascadeAction a = _s.CtxMenu.Key((uint)sdlKey);
-        HandleCtxAction(a);
+        if (!CascadeMenu.Takes((uint)sdlKey)) return false;
+        CascadeAction a = menu.Key((uint)sdlKey);
+        handleAction(a);
         return true;
     }
 
@@ -1418,6 +1426,7 @@ public sealed class SpellbookService : IExtenderService
                     Action<object?>? handler = _s.CtxHandler;
                     CloseCtxMenu();
                     handler?.Invoke(tag);
+                    SyncKeyboard();
                 }
                 break;
         }
@@ -1684,18 +1693,28 @@ public sealed class SpellbookService : IExtenderService
     }
 
     private static bool OnRadialKey(uint key, int mods)
+        => DispatchRadialKey(_s.Radial, _s.CtxMenu.Open, _s.RadialKeyCode, _s.RadialKeyMods, key, mods,
+            static () => OpenRadialAt(0, 0), HandleRadialInput);
+
+    /// <summary>Route a key while the Spell Radial is open: yields while a context menu is over it, handles the radial's
+    /// own toggle hotkey and wedge/page/rename keys, and leaves movement and other keys to the game.</summary>
+    internal static bool DispatchRadialKey(
+        SpellRadialWindow radial, bool ctxOpen, int radialKeyCode, int radialKeyMods,
+        uint key, int mods, Action toggleClose, Func<bool, bool> handleInput)
     {
-        if (_s.Radial.Open && !_s.Radial.Renaming
-            && _s.RadialKeyCode > 0 && key == (uint)_s.RadialKeyCode && KeyNames.ModsMatch(mods, _s.RadialKeyMods))
+        if (!radial.Open || ctxOpen) return false;
+        if (!radial.Renaming
+            && radialKeyCode > 0 && key == (uint)radialKeyCode && KeyNames.ModsMatch(mods, radialKeyMods))
         {
-            OpenRadialAt(0, 0);
+            toggleClose();
             return true;
         }
-        return HandleRadialInput(_s.Radial.Key((int)key, mods));
+        return handleInput(radial.Key((int)key, mods));
     }
 
     private static bool HandleRadialInput(bool handled)
     {
+        if (!handled) return false;
         if (!_s.Radial.Open)
         {
             _s.RadialTargetOid = TargetSnapshot.Invalid;
@@ -1703,7 +1722,7 @@ public sealed class SpellbookService : IExtenderService
         }
         if (_s.Radial.Open && _s.Radial.Renaming) SpellbookNative.StartTextInput();
         SyncKeyboard();
-        return handled;
+        return true;
     }
 
     private static void SetKeyboard(Window? w, bool want)
@@ -1712,22 +1731,27 @@ public sealed class SpellbookService : IExtenderService
     }
 
     private static void SyncKeyboard()
-        => SyncKeyboard(_s.CtxWin, _s.CtxMenu.Open, _s.RadialWin, _s.Radial.Open, _s.BookWin, _s.Book.Open && _s.Book.WantsKeyboard, _s.QcWin);
+        => SyncKeyboard(_s.CtxWin, _s.CtxMenu.Open, _s.RadialWin, _s.Radial.Open, _s.Radial.Open && _s.Radial.Renaming,
+            _s.BookWin, _s.Book.Open && _s.Book.WantsKeyboard, _s.QcWin);
 
-    /// <summary>Reconcile Spellbook window keyboard claims on edges only, acquiring any new owner before releasing a
-    /// prior one so the engine gate neither drops on idle input nor flickers across internal handoffs.</summary>
-    internal static void SyncKeyboard(Window? ctxWin, bool ctxOpen, Window? radialWin, bool radialOpen, Window? bookWin, bool bookWant, Window? qcWin)
+    /// <summary>Reconcile Spellbook window keyboard claims on edges only: only active text inputs (radial inline rename
+    /// and Spellbook search/loadout) claim the engine keyboard gate, so Spell Radial and context menus never disable
+    /// WASD/keyboard movement. Acquires any new owner before releasing a prior one so the gate never drops on idle
+    /// input or flickers across internal handoffs.</summary>
+    internal static void SyncKeyboard(
+        Window? ctxWin, bool ctxOpen,
+        Window? radialWin, bool radialOpen, bool radialRenaming,
+        Window? bookWin, bool bookWant,
+        Window? qcWin)
     {
-        bool ctxWant = ctxOpen;
-        bool radialWant = !ctxWant && radialOpen;
-        bool bookOwn = !ctxWant && !radialWant && bookWant;
+        bool radialOwn = !ctxOpen && radialOpen && radialRenaming;
+        bool bookOwn = !ctxOpen && !radialOpen && bookWant;
 
-        if (ctxWant) SetKeyboard(ctxWin, true);
-        if (radialWant) SetKeyboard(radialWin, true);
+        if (radialOwn) SetKeyboard(radialWin, true);
         if (bookOwn) SetKeyboard(bookWin, true);
 
-        if (!ctxWant) SetKeyboard(ctxWin, false);
-        if (!radialWant) SetKeyboard(radialWin, false);
+        SetKeyboard(ctxWin, false);
+        if (!radialOwn) SetKeyboard(radialWin, false);
         if (!bookOwn) SetKeyboard(bookWin, false);
         SetKeyboard(qcWin, false);
     }

@@ -10,7 +10,7 @@ namespace CX.Services.Spellbook;
 
 /// <summary>
 /// Pure C# Pie/Ring Spell Radial: 8 icon-first wedges arranged on a ring with a compact center hub,
-/// infinite-sector mouse flick casting, 1-8 / Numpad 1-8 instant casting, wheel / Q / E / Tab page cycling,
+/// infinite-sector mouse flick casting, 1-8 / Numpad 1-8 instant casting, wheel / Tab page cycling,
 /// contextual target awareness, and per-character multi-profile persistence.
 /// </summary>
 internal sealed class SpellRadialWindow
@@ -48,11 +48,8 @@ internal sealed class SpellRadialWindow
     private const int SdlKTab = 9;
     private const int SdlKReturn = 13;
     private const int SdlKEscape = 27;
-    private const int SdlKLeft = 0x40000050;    // not-an-offset: SDLK_LEFT
     private const int SdlKKpEnter = 0x40000058; // not-an-offset: SDLK_KP_ENTER
     private const int SdlKF2 = 0x4000003B;      // not-an-offset: SDLK_F2
-    private const int SdlKE = 'e';
-    private const int SdlKQ = 'q';
     private const int MaxPageNameLen = 18;
 
     private static readonly string[] KeyLabels = { "1", "2", "3", "4", "5", "6", "7", "8" };
@@ -966,43 +963,33 @@ internal sealed class SpellRadialWindow
 
         if (_inSubMenu)
         {
-            if (sdlKey is SdlKBackspace or SdlKLeft)
+            if (sdlKey == SdlKBackspace)
             {
                 ExitSubMenu();
                 return true;
             }
-            if (sdlKey == SdlKQ) { CycleSubPage(-1); return true; }
-            if (sdlKey == SdlKE) { CycleSubPage(1); return true; }
             if (sdlKey == SdlKTab)
             {
                 CycleSubPage((sdlMods & SdlKeymod.Shift) != 0 ? -1 : 1);
                 return true;
             }
             int activeCount = ActiveWedgeCount;
-            int subWedge = RustHost.SpellRadialKeyToWedge(sdlKey, (byte)activeCount);
-            if (subWedge >= 0 && subWedge < activeCount)
+            int subWedge = RustHost.SpellRadialKeyToWedge(sdlKey, WedgeCount);
+            if (subWedge >= 0)
             {
-                bool forceSelf = (sdlMods & SdlKeymod.Shift) != 0;
-                TriggerSubWedge(subWedge, forceSelf);
+                if (subWedge < activeCount)
+                {
+                    bool forceSelf = (sdlMods & SdlKeymod.Shift) != 0;
+                    TriggerSubWedge(subWedge, forceSelf);
+                }
+                return true;
             }
-            return true;
+            return false;
         }
 
         if (sdlKey == SdlKF2)
         {
             StartRename(_charKey, _activePage);
-            return true;
-        }
-
-        if (sdlKey == SdlKQ)
-        {
-            CyclePage(-1);
-            return true;
-        }
-
-        if (sdlKey == SdlKE)
-        {
-            CyclePage(1);
             return true;
         }
 
@@ -1032,7 +1019,7 @@ internal sealed class SpellRadialWindow
             return true;
         }
 
-        return true;
+        return false;
     }
 
     public void Type(string text)

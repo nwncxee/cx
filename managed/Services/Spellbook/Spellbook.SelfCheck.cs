@@ -267,6 +267,7 @@ internal static class SpellbookSelfCheck
                 ti.Key('a', SdlKeymod.Ctrl, out _);
                 var vb = new VertexBatch(body.SolidU, body.SolidV);
                 ti.Draw(vb, body, 100f, 300f, 10f, 34f, 26f, 1f, focused: true);
+                FlushAllocContext();
                 long b0 = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 64; i++) { vb.Clear(); ti.Draw(vb, body, 100f, 300f, 10f, 34f, 26f, 1f, focused: true); }
                 long alloc = GC.GetAllocatedBytesForCurrentThread() - b0;
@@ -296,7 +297,8 @@ internal static class SpellbookSelfCheck
                 $"UsesLeftFor uses live ruleset MetaCosts (got {usesAllowed}) and denies metamagic when allowedMeta is omitted (got {usesDefaultDenied})");
         }
 
-        // 13. SpellbookService.SyncKeyboard never drops vanilla keyboard mode while idle, and keeps the gate up across internal handoffs
+        // 13. SpellbookService.SyncKeyboard only claims the engine keyboard gate for active text inputs (book search/loadout
+        //     and radial inline rename), never for plain Spell Radial or context menus, and never drops vanilla text input while idle
         {
             Action<bool>? savedGate = UiHost.KeyboardGate;
             var bookWin = new Window(0, 0, 10, 10) { Focusable = false };
@@ -308,29 +310,53 @@ internal static class SpellbookSelfCheck
             try
             {
                 // Idle sync (e.g. every key/click while typing in vanilla chatbox): zero gate calls.
-                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
-                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, false, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, false, qcWin);
                 check.Expect(gateOn == 0 && gateOff == 0,
                     $"idle SyncKeyboard never touches the engine keyboard gate (on={gateOn}, off={gateOff})");
 
-                // Book search claims keyboard once; repeated syncs do not re-fire; handoff to CtxMenu and back never drops the gate.
-                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, true, qcWin);
-                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, true, qcWin);
-                check.Expect(gateOn == 1 && gateOff == 0 && bookWin.WantsKeyboard,
+                // Opening Spell Radial (without inline rename) or a context menu never claims full keyboard ownership.
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, true, false, bookWin, false, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, true, radialWin, true, false, bookWin, false, qcWin);
+                check.Expect(gateOn == 0 && gateOff == 0 && !radialWin.WantsKeyboard && !ctxWin.WantsKeyboard,
+                    $"open Spell Radial and CtxMenu leave engine keyboard gate off for movement (on={gateOn}, off={gateOff})");
+
+                // Starting inline rename on Spell Radial claims keyboard once; ending rename drops it once.
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, true, true, bookWin, false, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, true, true, bookWin, false, qcWin);
+                check.Expect(gateOn == 1 && gateOff == 0 && radialWin.WantsKeyboard,
+                    $"Spell Radial inline rename acquires keyboard once (on={gateOn}, off={gateOff})");
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, true, false, bookWin, false, qcWin);
+                check.Expect(gateOn == 1 && gateOff == 1 && !radialWin.WantsKeyboard,
+                    $"ending Spell Radial rename releases keyboard once while radial stays open (on={gateOn}, off={gateOff})");
+
+                // Book search claims keyboard once; a popup yields it so movement/Esc work, and restores on close;
+                // direct handoff from book search to radial rename keeps the gate up without flickering.
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, true, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, true, qcWin);
+                check.Expect(gateOn == 2 && gateOff == 1 && bookWin.WantsKeyboard,
                     $"book search acquires keyboard once (on={gateOn}, off={gateOff})");
 
-                SpellbookService.SyncKeyboard(ctxWin, true, radialWin, false, bookWin, true, qcWin);
-                check.Expect(gateOff == 0 && ctxWin.WantsKeyboard && !bookWin.WantsKeyboard,
-                    $"handoff from book to context menu keeps engine keyboard gate up (off={gateOff})");
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, true, true, bookWin, true, qcWin);
+                check.Expect(gateOff == 1 && radialWin.WantsKeyboard && !bookWin.WantsKeyboard,
+                    $"handoff from book search to radial rename keeps engine keyboard gate up (off={gateOff})");
 
-                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, true, qcWin);
-                check.Expect(gateOff == 0 && bookWin.WantsKeyboard && !ctxWin.WantsKeyboard,
-                    $"handoff from context menu back to book keeps engine keyboard gate up (off={gateOff})");
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, true, qcWin);
+                check.Expect(gateOff == 1 && bookWin.WantsKeyboard && !radialWin.WantsKeyboard,
+                    $"handoff from radial rename back to book search keeps engine keyboard gate up (off={gateOff})");
+
+                SpellbookService.SyncKeyboard(ctxWin, true, radialWin, false, false, bookWin, true, qcWin);
+                check.Expect(gateOff == 2 && !ctxWin.WantsKeyboard && !bookWin.WantsKeyboard,
+                    $"context menu over book search releases engine keyboard gate so WASD works (off={gateOff})");
+
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, true, qcWin);
+                check.Expect(gateOn == 5 && gateOff == 2 && bookWin.WantsKeyboard,
+                    $"closing context menu restores focused book search keyboard ownership (on={gateOn}, off={gateOff})");
 
                 // Releasing the last owner drops the gate once; further idle syncs stay silent.
-                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
-                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, bookWin, false, qcWin);
-                check.Expect(gateOff == 1 && !bookWin.WantsKeyboard && !ctxWin.WantsKeyboard && !radialWin.WantsKeyboard && !qcWin.WantsKeyboard,
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, false, qcWin);
+                SpellbookService.SyncKeyboard(ctxWin, false, radialWin, false, false, bookWin, false, qcWin);
+                check.Expect(gateOff == 3 && !bookWin.WantsKeyboard && !ctxWin.WantsKeyboard && !radialWin.WantsKeyboard && !qcWin.WantsKeyboard,
                     $"closing the last Spellbook keyboard owner drops the gate once (off={gateOff})");
             }
             finally
@@ -601,7 +627,7 @@ internal static class SpellbookSelfCheck
                 rad.Draw(snap, null, rBg, rFg, body, small, new List<SpellIconQuad>());
                 rad.Key('2', 0);
                 check.Expect(rad.InSubMenu && rad.ActiveWedgeCount == 8, $"10-sub spell page 0 shows 8 wedges (got {rad.ActiveWedgeCount})");
-                rad.Key('e', 0);
+                rad.Key(9, 0); // Tab cycles sub-page (Q/E pass through for strafing)
                 check.Expect(rad.InSubMenu && rad.ActiveWedgeCount == 2, $"10-sub spell page 1 shows 2 wedges (got {rad.ActiveWedgeCount})");
                 rad.Key('2', 0);
                 check.Expect(!rad.Open && castId == 910, $"key '2' on sub-page 1 casts 10th sub-spell 910 (got {castId})");
@@ -983,6 +1009,7 @@ internal static class SpellbookSelfCheck
                 qBg.Clear(); qFg.Clear(); qIcons.Clear();
                 qc.Draw(snap, excl, null, qBg, qFg, body, small, qIcons);
                 int iconCountAll = qIcons.Count; // Shadow(lv2) + MM Ext(lv2) + Shadow Ext(lv3) + MM Emp(lv3) = 4 icons
+                FlushAllocContext();
                 long b0 = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 64; i++)
                 {
@@ -1459,6 +1486,7 @@ internal static class SpellbookSelfCheck
             var pIcons = new List<SpellIconQuad>(32);
             var pExcl = new HashSet<uint>();
             perfBook.Draw(poolSnap, pExcl, null, pBg, pFg, body, small, pIcons);
+            FlushAllocContext();
             long sb0 = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 64; i++)
             {
@@ -1470,8 +1498,202 @@ internal static class SpellbookSelfCheck
                 $"SpellbookSnapshot pools CasterClassView (reused={sameInstance}) and SpellbookWindow.Draw allocates 0 bytes over 64 draws ({bookAlloc} bytes)");
         }
 
+        // 25. Spell Radial & context menu keyboard movement passthrough: WASD, Q/E strafe, and arrows reach the game
+        //     at both pump and key-down stages while radial controls (1-8, Tab, Backspace, F2, Esc, radkey) stay ours,
+        //     and inline rename claims the keyboard gate only while typing.
+        {
+            const uint KeyEsc = 0x1B;         // not-an-offset: SDLK_ESCAPE
+            const uint KeyTab = 0x09;         // not-an-offset: SDLK_TAB
+            const uint KeyBack = 0x08;        // not-an-offset: SDLK_BACKSPACE
+            const uint KeyReturn = 0x0D;      // not-an-offset: SDLK_RETURN
+            const uint KeyF2 = 0x4000003B;    // not-an-offset: SDLK_F2
+            const uint KeyRight = 0x4000004F; // not-an-offset: SDLK_RIGHT
+            const uint KeyLeft = 0x40000050;  // not-an-offset: SDLK_LEFT
+            const uint KeyDown = 0x40000051;  // not-an-offset: SDLK_DOWN
+            const uint KeyUp = 0x40000052;    // not-an-offset: SDLK_UP
+
+            var savedProf4 = SpellbookKnobs.RadialProfiles.Pairs;
+            var savedPages4 = SpellbookKnobs.RadialPages.Pairs;
+            Action<bool>? savedGate = UiHost.KeyboardGate;
+            try
+            {
+                var subA = new SpellInfo { SpellId = 359, MasterSpellId = 358, Name = "Sub A", Defined = true };
+                var subB = new SpellInfo { SpellId = 360, MasterSpellId = 358, Name = "Sub B", Defined = true };
+                var parentSp = new SpellInfo
+                {
+                    SpellId = 358, MasterSpellId = 358, Name = "Shadow Conjuration", Defined = true,
+                    SubSpells = new uint[] { 359, 360 },
+                };
+                var directSp = new SpellInfo { SpellId = 107, MasterSpellId = 107, Name = "Magic Missile", Defined = true };
+                SpellInfo? MoveLookup(uint id) => id switch { 107 => directSp, 358 => parentSp, 359 => subA, 360 => subB, _ => null };
+
+                string moveChar = "selfcheck_move_rad";
+                var snap = new SpellbookSnapshot { CharacterKey = moveChar };
+                snap.ReadySpells.Add(new ReadySpellEntry(107, 0, 10, 1, 0, 0, false, 3, directSp));
+                snap.ReadySpells.Add(new ReadySpellEntry(358, 0, 10, 4, 0, 0, false, 2, parentSp));
+
+                var rad = new SpellRadialWindow { LookupSpell = MoveLookup };
+                uint castId = 0;
+                rad.OnCast = (sid, _, _, _, _) => castId = sid;
+                rad.AssignWedge(moveChar, 0, 0, 107, 0, 0, 0);
+                rad.AssignWedge(moveChar, 0, 1, 358, 0, 0, 0);
+
+                var ctx = new CascadeMenu { DragEnabled = false };
+                var bare = new UiInputService.EscUnder(false, false, IntPtr.Zero);
+                int gateOn = 0, gateOff = 0;
+                UiHost.KeyboardGate = on => { if (on) gateOn++; else gateOff++; };
+
+                UiHost.Alone(() =>
+                {
+                    Window? radialWin = null;
+                    Window? ctxWin = null;
+
+                    void Sync() => SpellbookService.SyncKeyboard(ctxWin, ctx.Open, radialWin, rad.Open, rad.Open && rad.Renaming, null, false, null);
+
+                    bool HandleRad(bool handled)
+                    {
+                        if (!handled) return false;
+                        if (!rad.Open && radialWin != null) radialWin.SuppressChords = false;
+                        Sync();
+                        return true;
+                    }
+
+                    void ToggleClose()
+                    {
+                        rad.Close();
+                        if (radialWin != null) radialWin.SuppressChords = false;
+                        Sync();
+                    }
+
+                    void HandleCtx(CascadeAction a)
+                    {
+                        if (a.Kind == CascadeActionKind.CloseAll)
+                        {
+                            ctx.Close();
+                            if (ctxWin != null) ctxWin.SuppressChords = false;
+                            Sync();
+                        }
+                    }
+
+                    radialWin = new Window(0, 0, 0, 0)
+                    {
+                        Layer = UiLayer.Popup,
+                        Focusable = false,
+                        CapturesPointer = true,
+                        OnKey = (k, m) => SpellbookService.DispatchRadialKey(rad, ctx.Open, 'r', 0, k, m, ToggleClose, HandleRad),
+                        OnText = p => { rad.Type(System.Runtime.InteropServices.Marshal.PtrToStringUTF8(p) ?? ""); Sync(); },
+                    };
+                    ctxWin = new Window(0, 0, 0, 0)
+                    {
+                        Layer = UiLayer.Popup,
+                        Focusable = false,
+                        CapturesPointer = true,
+                        OnKey = (k, _) => SpellbookService.DispatchCtxKey(ctx, false, (int)k, static () => { }, HandleCtx),
+                    };
+
+                    void OpenRad()
+                    {
+                        rad.OpenAt(640f, 360f, 1280, 720, moveChar);
+                        var rBg = new VertexBatch(body.SolidU, body.SolidV);
+                        var rFg = new VertexBatch(small.SolidU, small.SolidV);
+                        rad.Draw(snap, null, rBg, rFg, body, small, new List<SpellIconQuad>());
+                        radialWin.SuppressChords = true;
+                        UiHost.BringToFront(radialWin);
+                        Sync();
+                    }
+
+                    bool GameGetsKey(uint k, int m = 0)
+                        => !UiInputService.PumpKeyDown(k, m, bare) && !UiInputService.RouteKeyDown(k, m, false, bare);
+
+                    uint[] moveKeys = { 'w', 'a', 's', 'd', 'q', 'e', KeyUp, KeyDown, KeyLeft, KeyRight };
+
+                    // 25a. Main ring open: all WASD / Q / E / arrow movement keys pass to game, no KeyboardGate, action cam paused
+                    OpenRad();
+                    bool allMoveMain = true;
+                    for (int i = 0; i < moveKeys.Length; i++)
+                        if (!GameGetsKey(moveKeys[i])) allMoveMain = false;
+                    check.Expect(allMoveMain && rad.Open && rad.ActivePage == 0 && gateOn == 0 && !UiHost.AnyKeyboardOwner && UiHost.AnyBlocksActionCamera,
+                        $"Spell Radial main ring passes WASD/Q/E/arrows to game without raising keyboard gate (allMove={allMoveMain}, page={rad.ActivePage}, gateOn={gateOn})");
+
+                    // Tab / Shift+Tab cycle pages and are consumed; 'r' toggle hotkey closes radial and is consumed
+                    bool tabPump = UiInputService.PumpKeyDown(KeyTab, 0, bare);
+                    byte pageAfterTab = rad.ActivePage;
+                    bool shiftTabPump = UiInputService.PumpKeyDown(KeyTab, SdlKeymod.Shift, bare);
+                    byte pageAfterShiftTab = rad.ActivePage;
+                    bool togglePump = UiInputService.PumpKeyDown('r', 0, bare);
+                    check.Expect(tabPump && pageAfterTab == 1 && shiftTabPump && pageAfterShiftTab == 0 && togglePump && !rad.Open && !radialWin.SuppressChords,
+                        $"Tab/Shift+Tab cycle pages and radkey closes radial at pump (tab={tabPump}/{pageAfterTab}, stab={shiftTabPump}/{pageAfterShiftTab}, toggle={togglePump}, open={rad.Open})");
+
+                    // '1' casts wedge 0 and is swallowed; Esc closes radial and is swallowed
+                    OpenRad();
+                    bool castPump = UiInputService.PumpKeyDown('1', 0, bare);
+                    check.Expect(castPump && !rad.Open && castId == 107,
+                        $"key '1' casts wedge 0 and is swallowed at pump (pump={castPump}, cast={castId}, open={rad.Open})");
+                    OpenRad();
+                    bool escPump = UiInputService.PumpKeyDown(KeyEsc, 0, bare);
+                    check.Expect(escPump && !rad.Open && !radialWin.SuppressChords,
+                        $"Escape closes Spell Radial and is swallowed at pump (pump={escPump}, open={rad.Open})");
+
+                    // 25b. Sub-spell ring open: WASD / Q / E / arrows (including Left Arrow) pass to game; out-of-range '6' & Backspace stay ours
+                    OpenRad();
+                    bool enterSub = UiInputService.PumpKeyDown('2', 0, bare);
+                    bool allMoveSub = true;
+                    for (int i = 0; i < moveKeys.Length; i++)
+                        if (!GameGetsKey(moveKeys[i])) allMoveSub = false;
+                    bool outOfRangeTaken = UiInputService.PumpKeyDown('6', 0, bare);
+                    bool backTaken = UiInputService.PumpKeyDown(KeyBack, 0, bare);
+                    check.Expect(enterSub && allMoveSub && outOfRangeTaken && backTaken && rad.Open && !rad.InSubMenu && gateOn == 0,
+                        $"Spell Radial sub-menu passes WASD/Q/E/arrows to game while keeping 1-8 and Backspace (sub={enterSub}, move={allMoveSub}, oor={outOfRangeTaken}, back={backTaken}, gateOn={gateOn})");
+
+                    // 25c. Inline rename (F2): acquires KeyboardGate and eats WASD until Enter commits, then restores movement
+                    bool f2Taken = UiInputService.PumpKeyDown(KeyF2, 0, bare);
+                    bool wPumpRename = UiInputService.PumpKeyDown('w', 0, bare);
+                    bool wRouteRename = UiInputService.RouteKeyDown('w', 0, false, bare);
+                    unsafe
+                    {
+                        byte* txt = stackalloc byte[] { (byte)'w', (byte)'a', (byte)'l', (byte)'k', 0 };
+                        UiHost.DispatchText((IntPtr)txt);
+                    }
+                    bool commitRename = UiInputService.RouteKeyDown(KeyReturn, 0, false, bare);
+                    bool wAfterRename = GameGetsKey('w');
+                    check.Expect(f2Taken && !wPumpRename && wRouteRename && commitRename
+                              && gateOn == 1 && gateOff == 1 && !rad.Renaming && rad.Open
+                              && rad.GetPageNames(moveChar)[0] == "walk" && wAfterRename,
+                        $"inline rename claims keyboard gate only while typing and restores WASD after commit (f2={f2Taken}, routeW={wRouteRename}, gate={gateOn}/{gateOff}, name='{rad.GetPageNames(moveChar)[0]}', afterW={wAfterRename})");
+
+                    // 25d. Context menu open over Spell Radial: passes movement keys, blocks radial 1-8 behind it, Esc closes only ctx menu
+                    castId = 0;
+                    ctx.OpenAt(new[] { new CascadeItem("Assign Spell", tag: "assign") }, 640f, 360f, body, 1280f, 720f);
+                    ctxWin.SuppressChords = true;
+                    UiHost.BringToFront(ctxWin);
+                    Sync();
+                    bool allMoveCtx = true;
+                    for (int i = 0; i < moveKeys.Length; i++)
+                        if (!GameGetsKey(moveKeys[i])) allMoveCtx = false;
+                    bool digitBehindCtx = UiInputService.PumpKeyDown('1', 0, bare);
+                    bool escCtx = UiInputService.PumpKeyDown(KeyEsc, 0, bare);
+                    check.Expect(allMoveCtx && !digitBehindCtx && castId == 0 && escCtx && !ctx.Open && rad.Open && gateOn == 1,
+                        $"CtxMenu over Spell Radial passes WASD/Q/E/arrows, prevents radial cast behind it, and closes on Esc (move={allMoveCtx}, digit={digitBehindCtx}, cast={castId}, esc={escCtx}, ctxOpen={ctx.Open}, radOpen={rad.Open})");
+
+                    ToggleClose();
+                });
+            }
+            finally
+            {
+                UiHost.KeyboardGate = savedGate;
+                SpellbookKnobs.RadialProfiles.Replace(savedProf4);
+                SpellbookKnobs.RadialPages.Replace(savedPages4);
+            }
+        }
+
         log.Info(check.Ok ? "Spellbook.SelfCheck: passed" : "Spellbook.SelfCheck: FAILED");
     }
+
+    /// <summary>Drain any in-flight background Gen 2 GC and empty this thread's SOH allocation context before
+    /// measuring <see cref="GC.GetAllocatedBytesForCurrentThread"/>. Without this, a concurrent BGC finishing its
+    /// mark phase mid-loop voids the active allocation quantum without refunding its unused tail (up to 8 KiB),
+    /// reporting spurious positive deltas for a zero-alloc loop (dotnet/runtime#134724).</summary>
+    private static void FlushAllocContext() => GC.Collect(0, GCCollectionMode.Forced, blocking: true);
 
     private static SpellbookSnapshot SnapWithCosts(byte ownedMetaMask, string charKey = "")
     {
