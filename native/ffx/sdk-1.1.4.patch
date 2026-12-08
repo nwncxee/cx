@@ -21,6 +21,8 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
     bands eight pixels tall along every edge.
 14. ffx_dof_composite.h: the far field keeps its colour, with no median. The median took a small bright lamp for noise
     and dimmed its blur.
+15. ffx_dof.h, ffx_dof_private.h, ffx_dof.cpp, ffx_dof_callbacks_glsl.h: depth reads take an optional UV jitter offset
+    so DoF on FSR's unjittered colour aligns with the jittered render-size depth buffer.
 1 to 4 follow the fixes JonathanOrr/xplane-fsr3 found (MIT; its notice is in LICENSES.txt).
 
 --- a/sdk/include/FidelityFX/gpu/fsr3upscaler/ffx_fsr3upscaler_callbacks_glsl.h
@@ -203,7 +205,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
  
  #if defined(__cplusplus)
  extern "C" {
-@@ -115,8 +115,13 @@
+@@ -115,8 +115,15 @@
      FfxResource                 color;              ///< The <c><i>FfxResource</i></c> containing color information
      FfxResource                 depth;              ///< The <c><i>FfxResource</i></c> containing depth information
      FfxResource                 output;             ///< The <c><i>FfxResource</i></c> to output into. Can be the same as the color input.
@@ -216,10 +218,12 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
 +    float                       cocDepthB;          ///< CX: as cocDepthA.
 +    float                       cocDepthMin;        ///< CX: nearer than this blurs as this distance does.
 +    float                       cocDepthMax;        ///< CX: farther than this blurs as this distance does.
++    float                       cocJitterX;         ///< CX: UV jitter X added when sampling jittered depth against unjittered colour (FSR).
++    float                       cocJitterY;         ///< CX: UV jitter Y added when sampling jittered depth against unjittered colour (FSR).
  } FfxDofDispatchDescription;
  
  /// A structure encapsulating the FidelityFX Depth of Field context.
-@@ -208,56 +213,3 @@
+@@ -208,56 +215,3 @@
  #endif // #if defined(__cplusplus)
  
  
@@ -278,7 +282,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
 -}
 --- a/sdk/src/components/dof/ffx_dof_private.h
 +++ b/sdk/src/components/dof/ffx_dof_private.h
-@@ -44,12 +44,17 @@
+@@ -44,12 +44,19 @@
  typedef struct DofConstants
  {
      float       cocScale;
@@ -294,6 +298,8 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
 +    float       cocDepthB;
 +    float       cocDepthMin;
 +    float       cocDepthMax;
++    float       cocJitterX;
++    float       cocJitterY;
  } DofConstants;
  
  struct FfxDofContextDescription;
@@ -307,7 +313,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
  
  #define FFX_CPU
  #include <FidelityFX/host/ffx_dof.h>
-@@ -297,7 +298,12 @@
+@@ -297,7 +298,14 @@
      // Constant buffer
      DofConstants cbuffer = {};
      cbuffer.cocScale = params->cocScale;
@@ -318,10 +324,12 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
 +    cbuffer.cocDepthB = params->cocDepthB;
 +    cbuffer.cocDepthMin = params->cocDepthMin;
 +    cbuffer.cocDepthMax = params->cocDepthMax;
++    cbuffer.cocJitterX = params->cocJitterX;
++    cbuffer.cocJitterY = params->cocJitterY;
      cbuffer.inputSize[0] = context->contextDescription.resolution.width;
      cbuffer.inputSize[1] = context->contextDescription.resolution.height;
      cbuffer.inputSizeHalf[0] = (cbuffer.inputSize[0] + 1) / 2;
-@@ -357,7 +363,8 @@
+@@ -357,7 +365,8 @@
      uint32_t halfHeight = (contextDescription->resolution.height + 1) / 2;
      uint32_t tileWidth = (halfWidth + 3) / 4;
      uint32_t tileHeight = (halfHeight + 4) / 4;
@@ -333,7 +341,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
           L"DOF_InternalBilatColor",
 --- a/sdk/include/FidelityFX/gpu/dof/ffx_dof_callbacks_glsl.h
 +++ b/sdk/include/FidelityFX/gpu/dof/ffx_dof_callbacks_glsl.h
-@@ -32,13 +32,18 @@
+@@ -32,13 +32,20 @@
      layout (set = 0, binding = FFX_DOF_BIND_CB_DOF, std140) uniform cbDOF_t
      {
          FfxFloat32   cocScale;
@@ -350,11 +358,13 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
 +        FfxFloat32   cocDepthB;
 +        FfxFloat32   cocDepthMin;
 +        FfxFloat32   cocDepthMax;
-+    #define FFX_DOF_CONSTANT_BUFFER_1_SIZE 15  // Number of 32-bit values. This must be kept in sync with the cbDOF size.
++        FfxFloat32   cocJitterX;
++        FfxFloat32   cocJitterY;
++    #define FFX_DOF_CONSTANT_BUFFER_1_SIZE 17  // Number of 32-bit values. This must be kept in sync with the cbDOF size.
      } cbDOF;
  #endif
  
-@@ -47,11 +52,6 @@
+@@ -47,11 +54,6 @@
      return cbDOF.cocScale;
  }
  
@@ -366,7 +376,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
  FfxUInt32x2 InputSizeHalf()
  {
      return cbDOF.inputSizeHalf;
-@@ -82,11 +82,8 @@
+@@ -82,11 +84,8 @@
  layout (set = 0, binding = 1001)
  uniform sampler PointSampler;
  
@@ -379,7 +389,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
  
  // SRVs
  #if defined(FFX_DOF_BIND_SRV_INPUT_DEPTH)
-@@ -112,11 +109,11 @@
+@@ -112,11 +111,11 @@
      uniform image2D rw_internal_bilat_color[4];
  #endif
  #if defined(FFX_DOF_BIND_UAV_INTERNAL_RADIUS)
@@ -393,7 +403,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
      uniform image2D rw_internal_dilated_radius;
  #endif
  #if defined(FFX_DOF_BIND_UAV_INTERNAL_NEAR)
-@@ -128,7 +125,7 @@
+@@ -128,7 +127,7 @@
      uniform image2D rw_internal_far;
  #endif
  #if defined(FFX_DOF_BIND_UAV_OUTPUT_COLOR)
@@ -402,7 +412,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
      uniform image2D rw_output_color;
  #endif
  #if defined(FFX_DOF_BIND_UAV_INTERNAL_GLOBALS)
-@@ -155,8 +152,11 @@
+@@ -155,8 +154,11 @@
  #if defined(FFX_DOF_BIND_CB_DOF)
  FfxFloat32 FfxDofGetCoc(FfxFloat32 depth)
  {
@@ -415,7 +425,7 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
  }
  #endif // #if defined(FFX_DOF_BIND_CB_DOF)
  
-@@ -190,7 +190,11 @@
+@@ -190,7 +192,11 @@
  #if defined(FFX_DOF_BIND_CB_DOF)
  FfxHalfOpt4 FfxDofSampleInput(FfxFloat32x2 coord, FfxUInt32 mip)
  {
@@ -428,15 +438,24 @@ AMD FidelityFX SDK 1.1.4 as CX builds FSR 3.1 and FidelityFX DoF: `patch -p1` in
  }
  #endif // #if defined(FFX_DOF_BIND_CB_DOF)
  #endif // #if defined(FFX_DOF_BIND_SRV_INTERNAL_BILAT_COLOR)
-@@ -203,7 +207,10 @@
+@@ -198,12 +204,18 @@
+ #if defined(FFX_DOF_BIND_SRV_INPUT_DEPTH)
+ FfxFloat32x4 FfxDofGatherDepth(FfxFloat32x2 coord)
+ {
+-    return textureGather(sampler2D(r_input_depth, LinearSampler), coord);
++    return textureGather(sampler2D(r_input_depth, LinearSampler), clamp(coord + FfxFloat32x2(cbDOF.cocJitterX, cbDOF.cocJitterY), FfxFloat32x2(0.0), FfxFloat32x2(1.0)));
+ }
  
  FfxFloat32 FfxDofLoadFullDepth(FfxUInt32x2 coord)
  {
 -    return texelFetch(sampler2D(r_input_depth, LinearSampler), ivec2(coord), 0).r;
-+    // CX: coord is a colour pixel, and under FSR depth stays at the render size. Filtered, so a silhouette has no stairs.
-+    if (textureSize(r_input_depth, 0) == ivec2(InputSize()))
++    // CX: coord is a colour pixel; under FSR depth stays at the render size and keeps this frame's jitter.
++    // Filtered, so a silhouette has no stairs.
++    FfxFloat32x2 jitter = FfxFloat32x2(cbDOF.cocJitterX, cbDOF.cocJitterY);
++    if (textureSize(r_input_depth, 0) == ivec2(InputSize()) && jitter.x == 0.0 && jitter.y == 0.0)
 +        return texelFetch(sampler2D(r_input_depth, LinearSampler), ivec2(coord), 0).r;
-+    return textureLod(sampler2D(r_input_depth, LinearSampler), (FfxFloat32x2(coord) + 0.5) / FfxFloat32x2(InputSize()), 0).r;
++    FfxFloat32x2 uv = clamp((FfxFloat32x2(coord) + 0.5) / FfxFloat32x2(InputSize()) + jitter, FfxFloat32x2(0.0), FfxFloat32x2(1.0));
++    return textureLod(sampler2D(r_input_depth, LinearSampler), uv, 0).r;
  }
  #endif // #if defined(FFX_DOF_BIND_SRV_INPUT_DEPTH)
  

@@ -54,6 +54,12 @@ internal static unsafe partial class PostStack
         public GuiVkProg? SkyFog;
         public bool SkyFogTried, SkyFogSaid;
         public int FJitter = -1, FVFog = -1, FVFogVp = -1;
+        /// <summary>The DoF-blurred sky coverage: its program, target on <see cref="AliasLanes.Narrow"/>, and loose terms.</summary>
+        public GuiVkProg? DofSky;
+        public bool DofSkyTried, DofSkySaid;
+        public ImageId DofSkyImg;
+        public int DofSkyW, DofSkyH;
+        public int DSize = -1, DJitter = -1, DDepthLin = -1, DFocus = -1, DCoc = -1;
         /// <summary>The sky coverage under FSR: its program, its two display-size images taking turns, and whether
         /// the one last written holds a history.</summary>
         public GuiVkProg? Cover;
@@ -135,6 +141,7 @@ internal static unsafe partial class PostStack
         _vk.SharpVib.P?.Destroy(vk);
         _vk.SharpVib = new StageVk();
         _vk.SkyFog?.Destroy(vk); _vk.SkyFog = null; _vk.SkyFogTried = false; _vk.SkyFogSaid = false;
+        _vk.DofSky?.Destroy(vk); _vk.DofSky = null; _vk.DofSkyTried = false; _vk.DofSkySaid = false;
         _vk.Cover?.Destroy(vk); _vk.Cover = null; _vk.CoverTried = false; _vk.CoverSaid = false;
         _vk.Motion?.Destroy(vk); _vk.Motion = null; _vk.MotionTried = false;
         _vk.Taa?.Destroy(vk); _vk.Taa = null; _vk.TaaTried = false;
@@ -173,7 +180,8 @@ internal static unsafe partial class PostStack
         int* full = stackalloc int[4] { 0, 0, dw, dh };
         int depthW = viewport[2], depthH = viewport[3];
         bool fsr = FsrVk(vk, s, cl, ref hdr, depth, vp, vpClean, ref viewport, full, near, far, fovY, log);
-        DofVk(vk, cl, ref hdr, depth, viewport, dw, dh, depthW, depthH, near, far, fovY, log);
+        bool dofRan = DofVk(vk, cl, ref hdr, depth, viewport, dw, dh, depthW, depthH, near, far, fovY,
+                            fsr ? PostChain.JitterUv : default, log, out DofCmd dofCmd);
         if (!s.FoldChecked || s.FoldChainUp != ShaderResource.ChainUp)
         {
             s.FoldChecked = true;
@@ -265,12 +273,14 @@ internal static unsafe partial class PostStack
             : default;
         PostChainVk.GlowInput glow = !held.IsNull ? PostChainVk.GlowInput.Resolved(held)
                                    : taa ? PostChainVk.GlowInput.Resolved(layer) : PostChainVk.GlowInput.Shifted(layer);
-        bool skyCover = fsr && !FrameInputs.Interior
-                        && ((AlloyRenderer.SkyInvVp != default && Post.SkyRaw.V)
-                            || (AlloyRenderer.SkyInvVp == default && !s.SkyFogged && FogVolume.Built));
+        bool skyNeed = (AlloyRenderer.SkyInvVp != default && Post.SkyRaw.V)
+                       || (AlloyRenderer.SkyInvVp == default && !s.SkyFogged && FogVolume.Built);
+        bool skyCover = fsr && !FrameInputs.Interior && skyNeed;
         if (!skyCover) s.CoverValid = false;
         PostChainVk.SkyInput sky = (skyCover ? FsrSkyVk(vk, cl, depth, s.Vel, depthW, depthH, dw, dh, s.FsrReset, log)
                                              : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
+        if (dofRan && skyNeed)
+            sky = DofSkyVk(vk, cl, depth, sky, in dofCmd, viewport[2], viewport[3], log);
         if (live == 0)
         {
             if (fsr) MotionVectors.RollHistory();
@@ -609,9 +619,9 @@ internal static unsafe partial class PostStack
     }
 
     /// <summary>The volumetric fog laid over <paramref name="hdr"/>'s bare-sky texels at <paramref name="rw"/> x <paramref name="rh"/>,
-    /// ahead of every pass that writes no depth, where no <paramref name="dome"/> drew and the volume is built: an effect
-    /// in front of open fog draws over it, FSR's history carries it, and the resolve fogs nothing again. False when it
-    /// laid none (a refusal logged once), which the frame's resolve reads to fog bare sky itself.</summary>
+    /// ahead of the coverage layer, grass, reflections and blended passes, where no <paramref name="dome"/> drew and the
+    /// volume is built: A2C seeds from it, grass and blended passes draw over it, FSR's history carries it, and the resolve
+    /// fogs nothing again. False when it laid none (a refusal logged once), which the frame's resolve reads to fog bare sky itself.</summary>
     internal static bool SkyFogVk(VkBackend vk, CommandList cl, ImageId hdr, ImageId depth, int rw, int rh, bool dome, ExtenderLog log)
     {
         if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
@@ -643,6 +653,58 @@ internal static unsafe partial class PostStack
                      + "fogs bare sky after the effects, so an effect in front of open fog is hidden");
         s.SkyFogSaid |= !drew;
         return s.SkyFogged = drew;
+    }
+
+    /// <summary>The sky coverage after FidelityFX Depth of Field, at <paramref name="w"/> x <paramref name="h"/> (the
+    /// size DoF ran at): blurs <paramref name="sky"/> by <paramref name="cmd"/>'s circle of confusion so
+    /// <c>cx_resolve_f</c>'s <c>Post.SkyRaw</c> transition follows a blurred silhouette instead of cutting a sharp
+    /// seam along <c>depth == 0</c>. Returns <paramref name="sky"/> unchanged when refused (logged once).</summary>
+    internal static PostChainVk.SkyInput DofSkyVk(VkBackend vk, CommandList cl, ImageId depth, PostChainVk.SkyInput sky,
+                                                  in DofCmd cmd, int w, int h, ExtenderLog log)
+    {
+        if (_vk.Dev != vk) _vk = new StackVkState { Dev = vk };
+        StackVkState s = _vk;
+        if (!PostChainVk.Ensure(vk, log)) return sky;
+        if (!s.DofSkyTried)
+        {
+            s.DofSkyTried = true;
+            s.DofSky = PostChainVk.Program(vk, PostChain.FullscreenVs, ShaderSource.Get(DofSkyFs), "dof sky coverage", p =>
+            {
+                s.DSize = p.Loc("uSize"); s.DJitter = p.Loc("uJitterUv"); s.DDepthLin = p.Loc("uDepthLin");
+                s.DFocus = p.Loc("uFocus"); s.DCoc = p.Loc("uCoc");
+            }, log);
+        }
+        if (s.DofSkyImg.IsNull || s.DofSkyW != w || s.DofSkyH != h)
+        {
+            vk.Destroy(s.DofSkyImg);
+            s.DofSkyImg = PostChainVk.Target(vk, w, h, Format.R16F, "vk dof sky coverage", alias: AliasLanes.Narrow);
+            s.DofSkyW = w; s.DofSkyH = h;
+        }
+        bool drew = false;
+        if (s.DofSky != null && !s.DofSkyImg.IsNull)
+        {
+            cl.BeginLabel("dof sky coverage"u8);
+            PostChainVk.Open(s.DofSky);
+            LooseBlock.Set(s.DSize, new Vector2(w, h));
+            LooseBlock.Set(s.DJitter, new Vector2(cmd.JitterUvX, cmd.JitterUvY));
+            LooseBlock.Set(s.DDepthLin, new Vector2(cmd.DepthB, cmd.DepthA));
+            LooseBlock.Set(s.DFocus, new Vector4(cmd.FocusNear, cmd.FocusFar, cmd.DepthMin, cmd.DepthMax));
+            LooseBlock.Set(s.DCoc, new Vector4(cmd.CocScale, 0.5f * DepthOfField.CocLimitFactor * h, sky.Cover ? 1f : 0f, 0f));
+            int at = PostChainVk.Close(cl, s.DofSky);
+            drew = PostChainVk.Draw(cl, s.DofSky, Format.R16F, PostChainVk.Blend.None, s.DofSkyImg, LoadOp.DontCare,
+                                    new Rect(0, 0, w, h), at,
+                                    new PostChainVk.Inputs(default, default, depth, sky.Cover ? sky.Image : default, HistLinear: true), log);
+            cl.EndLabel();
+        }
+        if (!drew)
+        {
+            if (!s.DofSkySaid)
+                log.Always("PostStack: the DoF sky coverage is OFF -- its program, target or pipeline was refused (logged above). "
+                         + "The resolve tells sky by the unblurred mask, so distant silhouettes against a sky dome may show a seam");
+            s.DofSkySaid = true;
+            return sky;
+        }
+        return sky with { Image = s.DofSkyImg, Cover = true };
     }
 
     /// <summary>The coverage pair at <paramref name="w"/> x <paramref name="h"/>, made anew with no history when the size
@@ -694,20 +756,26 @@ internal static unsafe partial class PostStack
     /// <summary>The bare-sky fog's fragment stage.</summary>
     internal const string SkyFogFs = "cx_skyfog_f.glsl";
 
+    /// <summary>The DoF-blurred sky coverage's fragment stage.</summary>
+    internal const string DofSkyFs = "cx_dofsky_f.glsl";
+
     /// <summary>The share of this frame's sky coverage a still pixel takes, about twenty frames to settle: at FSR's own
     /// pace of 0.1 the coverage still ripples with the jitter where the sky and the scene grade far apart.</summary>
     private const float SkyCoverBlend = 0.05f;
 
     /// <summary>Depth of field on this frame's full-window perspective view, on the colour FSR left when it drew. Depth stays at
-    /// <paramref name="depthW"/> x <paramref name="depthH"/>, the render size.</summary>
-    private static void DofVk(VkBackend vk, CommandList cl, ref ImageId hdr, ImageId depth, int* viewport, int dw, int dh, int depthW, int depthH,
-                              float near, float far, float fovY, ExtenderLog log)
+    /// <paramref name="depthW"/> x <paramref name="depthH"/>, the render size, and carries <paramref name="jitterUv"/> under FSR.</summary>
+    private static bool DofVk(VkBackend vk, CommandList cl, ref ImageId hdr, ImageId depth, int* viewport, int dw, int dh, int depthW, int depthH,
+                              float near, float far, float fovY, Vector2 jitterUv, ExtenderLog log, out DofCmd cmd)
     {
-        if (!DepthOfField.Wanted || fovY <= 0f || vk.FrameSize != (dw, dh)) return;
+        cmd = default;
+        if (!DepthOfField.Wanted || fovY <= 0f || vk.FrameSize != (dw, dh)) return false;
         DepthOfField.Scene scene = DepthOfField.EngineScene();
-        DepthOfField.Record(vk, cl, ref hdr, depth, viewport[2], viewport[3], in scene, Fsr.FrameMs() / 1000f, near, far, log);
+        bool ran = DepthOfField.Record(vk, cl, ref hdr, depth, viewport[2], viewport[3], in scene, Fsr.FrameMs() / 1000f,
+                                       near, far, log, out cmd, jitterUv);
         ShaderExposedRuntimeData rt = AlloyRenderer.Rt;
         DepthOfField.AskDepths(vk, cl, depth, dw, dh, depthW, depthH, in scene, rt.MouseX, rt.MouseY, near, far, log);
+        return ran;
     }
 
     /// <summary>The accumulator: this frame against the reprojected, clipped history into the other history image,

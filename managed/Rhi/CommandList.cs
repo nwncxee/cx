@@ -82,10 +82,12 @@ public readonly record struct UpscaleCmd(ImageId Color, ImageId Depth, ImageId M
                                          int RenderW, int RenderH, float FrameMs, float Near, float Far, float FovY, bool Reset);
 
 /// <summary><see cref="Op.DepthOfField"/>: one FidelityFX DoF dispatch from <see cref="Color"/> and <see cref="Depth"/>,
-/// which may be smaller than the colour, into <see cref="Output"/>. The terms are the circle of confusion's: half-size pixels per metre past the sharp band,
+/// which may be smaller than the colour and carry a sub-pixel jitter offset (<see cref="JitterUvX"/>, <see cref="JitterUvY"/>)
+/// under FSR, into <see cref="Output"/>. The terms are the circle of confusion's: half-size pixels per metre past the sharp band,
 /// the band in metres, the depth decode (<c>A / (d + B)</c>) and the distances the decode clamps to.</summary>
 public readonly record struct DofCmd(ImageId Color, ImageId Depth, ImageId Output, float CocScale, float FocusNear, float FocusFar,
-                                     float DepthA, float DepthB, float DepthMin, float DepthMax);
+                                     float DepthA, float DepthB, float DepthMin, float DepthMax,
+                                     float JitterUvX = 0f, float JitterUvY = 0f);
 
 /// <summary>CPU work waiting on a list's submit: <see cref="Fn"/> gets <see cref="Arg"/> and whether the GPU ran the
 /// submit (false: it was refused, or the device went away first).</summary>

@@ -735,6 +735,7 @@ def programs(g):
         "motion vectors": (g["cx_fullscreen_v"], g["cx_motioncam_f"]),
         "fsr sky coverage": (g["cx_fullscreen_v"], g["cx_skycov_f"]),
         "fsr bare-sky fog": (g["cx_fullscreen_v"], g["cx_skyfog_f"]),
+        "dof sky coverage": (g["cx_fullscreen_v"], g["cx_dofsky_f"]),
         "mover motion": (g["cx_motion_v"], g["cx_motion_f"]),
         "taa resolve": (g["cx_fullscreen_v"], g["cx_taa_f"]),
         "mip chain (hi-Z)": (define(g["cx_spd_c"], "CX_SPD_HIZ 1"),),

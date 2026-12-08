@@ -84,11 +84,26 @@ public sealed unsafe partial class AlloyRenderer
         VkClusterBuild(vk, cl, log);
         cl.EndLabel();
         // the submit the async fog waits on: the bake, the froxel table and the uploads it reads are in it, and the
-        // prepass through the sky run beside it
+        // prepass through the sky run beside it. On the default synchronous path the volume builds right here, ahead of
+        // the G-buffer and the sky, so every pass of this frame reads this frame's sum instead of splitting across two.
         VkHandOverStandIns(cl);
         bool fogRuns = FogVolume.Runs(Weather.VeilShare > 0f, VolumetricFog.Enabled.V);
         bool asyncFog = vk.HasAsync && VolumetricFog.Async.V && fogRuns && perspective && lightingOn && !_capturing;
-        if (asyncFog && !vk.Submit(cl)) return false;
+        if (asyncFog)
+        {
+            if (!vk.Submit(cl)) return false;
+        }
+        else if (fogRuns && perspective && lightingOn && !_capturing)
+        {
+            cl.BeginLabel("fog volume"u8);
+            VkFogPass(vk, cl, view, vpClean, viewport, near, far, perspective, lightingOn, log);
+            cl.EndLabel();
+        }
+        else
+        {
+            // Keep retired-resource cleanup and FogVolume.NotBuilt() updated without emitting empty async/graphics submits.
+            VkFogPass(vk, cl, view, vpClean, viewport, near, far, perspective, lightingOn, log);
+        }
         bool indirect = CullPassVk.Ran;
         int viz = _capturing ? 0 : _lightViz;
         bool gbuf = lightingOn && perspective && Lighting.Deferred.V && (viz == 0 || viz == VizLightFrom);
@@ -196,17 +211,6 @@ public sealed unsafe partial class AlloyRenderer
             al.EndLabel();
             if (!vk.Submit(al) || !vk.SubmitAlongside(cl)) return false;
         }
-        else if (fogRuns && perspective && lightingOn && !_capturing)
-        {
-            cl.BeginLabel("fog volume"u8);
-            VkFogPass(vk, cl, view, vpClean, viewport, near, far, perspective, lightingOn, log);
-            cl.EndLabel();
-        }
-        else
-        {
-            // Keep retired-resource cleanup and FogVolume.NotBuilt() updated without emitting empty async/graphics submits.
-            VkFogPass(vk, cl, view, vpClean, viewport, near, far, perspective, lightingOn, log);
-        }
         // ...and then ADR 0029's two dispatches, at the graph's own place: after the cutout pass and the sky,
         // before the blended one. A sky pixel has no G-buffer record, so the walk leaves it alone.
         cl.BeginLabel("deferred lights"u8);
@@ -216,6 +220,10 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("reactive clear"u8);
         VkReactiveBegin(cl, s, log);
         cl.EndLabel();
+        // the fog over bare sky ahead of the coverage layer, grass, reflections and blended passes: A2C seeds its MSAA
+        // samples from s.Hdr, grass blits it and blends soft fringes over it, and fogging later leaves dark silhouettes
+        // on partial coverage or double-fogs fragments that kept depth 0
+        PostStack.SkyFogVk(vk, cl, s.Hdr, s.Depth, w, h, SkyDomeDrew || _capturing, log);
         // the coverage layer at the graph's own place: seeded from the frame the deferred walk just lit
         cl.BeginLabel("coverage"u8);
         if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect, log)) return false;
@@ -228,9 +236,6 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("reflections"u8);
         VkSsrRun(vk, cl, vp, view, proj, viewport, near, far, lightingOn && perspective, log);
         cl.EndLabel();
-
-        // the fog over bare sky before the first pass that writes no depth: laid later it would cover what they drew there
-        PostStack.SkyFogVk(vk, cl, s.Hdr, s.Depth, w, h, SkyDomeDrew || _capturing, log);
 
         cl.BeginLabel("blended"u8);
         bool oit = VkOitArm(vk, w, h, log);
