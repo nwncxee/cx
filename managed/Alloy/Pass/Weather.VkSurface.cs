@@ -20,6 +20,8 @@ internal static unsafe partial class Weather
         public bool EsmValid, ShelValid, NoiseDone, MapFailed, MapWetted;
         /// <summary>The wetness map's side as made; 0 = none.</summary>
         public int MapSize;
+        /// <summary>World-space border padding in metres on each side of the playable area (origin is (-MapPad, -MapPad)).</summary>
+        public float MapPad;
         /// <summary>The cover bake the filtered copy holds, and the edge knob it was filtered at.</summary>
         public int FilteredBake = -1;
         public float FilteredSoft = float.NaN, FilteredRange = float.NaN;
@@ -147,12 +149,15 @@ internal static unsafe partial class Weather
         if (rainActive) _vks.MapWetted = true;
         if (_vks.MapSize == 0 && !rainActive) return 0;
         if (!_vks.MapWetted && !rainActive) return 0;
-        size = MapFit(FrameInputs.AreaExtent, MapRes.V, out float tpm);
+        float pad = Db.TileBuild.BorderPadM;
+        Vector2 ext = FrameInputs.AreaExtent;
+        Vector2 span = ext.X > 0f && ext.Y > 0f ? new Vector2(ext.X + 2f * pad, ext.Y + 2f * pad) : default;
+        size = MapFit(span, MapRes.V, out float tpm);
         if (size <= 0) return 0;
-        if (_vks.MapSize != size)
+        if (_vks.MapSize != size || _vks.MapPad != pad)
         {
-            _vks.MapSize = size; _mapClear = true;
-            _log?.Info($"Weather: wetness map {size}x{size} RGBA32F on Vulkan over {FrameInputs.AreaExtent.X:F0}x{FrameInputs.AreaExtent.Y:F0} m ({tpm:F2} texels/m)");
+            _vks.MapSize = size; _vks.MapPad = pad; _mapClear = true;
+            _log?.Info($"Weather: wetness map {size}x{size} RGBA32F on Vulkan over {span.X:F0}x{span.Y:F0} m (pad {pad:F0} m, {tpm:F2} texels/m)");
         }
         _mapTpm = tpm;
         if (_mapArea != FrameInputs.AreaPtr) _mapClear = true;
@@ -200,13 +205,14 @@ internal static unsafe partial class Weather
         Vector2 c = new(CasterPass.CoverCentre.X, CasterPass.CoverCentre.Y);
         float reach = CoverRange.V * MapRectSlack;
         int size = _vks.MapSize;
-        x0 = Math.Max((int)MathF.Floor((c.X - reach) * _mapTpm), 0); y0 = Math.Max((int)MathF.Floor((c.Y - reach) * _mapTpm), 0);
-        int x1 = Math.Min((int)MathF.Ceiling((c.X + reach) * _mapTpm), size), y1 = Math.Min((int)MathF.Ceiling((c.Y + reach) * _mapTpm), size);
+        float ox = -_vks.MapPad, oy = -_vks.MapPad;
+        x0 = Math.Max((int)MathF.Floor((c.X - reach - ox) * _mapTpm), 0); y0 = Math.Max((int)MathF.Floor((c.Y - reach - oy) * _mapTpm), 0);
+        int x1 = Math.Min((int)MathF.Ceiling((c.X + reach - ox) * _mapTpm), size), y1 = Math.Min((int)MathF.Ceiling((c.Y + reach - oy) * _mapTpm), size);
         w = x1 - x0; h = y1 - y0;
         if (w <= 0 || h <= 0) return false;
         LooseBlock.Set(Member(n, "uCoverVp"), CasterPass.CoverVp);
         LooseBlock.Set(Member(n, "uCoverVpInv"), inv);
-        LooseBlock.Set(Member(n, "uMapXf"), [0f, 0f, _mapTpm, CasterPass.CoverCentre.Z]);
+        LooseBlock.Set(Member(n, "uMapXf"), [ox, oy, _mapTpm, CasterPass.CoverCentre.Z]);
         LooseBlock.Set(Member(n, "uMapSize"), [size, size]);
         LooseBlock.Set(Member(n, "uRectMin"), [x0, y0]);
         LooseBlock.Set(Member(n, "uBasin"), [Basin.V, MathF.Max(PuddleDepth.V * 4f, 0.05f)]);

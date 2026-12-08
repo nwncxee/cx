@@ -48,7 +48,7 @@ public sealed unsafe partial class CasterPass
         // Every early-out here LEAVES the held map alone; SkyFresh is what decides whether the lit stage may
         // read it, so nothing below can cost a frame its term.
         if (!sun || !SkyView.Wanted) return false;
-        SkyFit fit = SkyMath.Fit(FrameInputs.AreaExtent, SkyView.MapSize);
+        SkyFit fit = SkyMath.Fit(FrameInputs.AreaExtent, SkyView.MapSize, Db.TileBuild.BorderPadM);
         if (fit.IsNone) return false;
         // The static set grows as parts enrol, so the caster generation IS "the geometry changed" -- and the
         // settle is what keeps an area load to one render instead of one per enrolment.

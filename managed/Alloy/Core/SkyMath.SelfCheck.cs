@@ -105,5 +105,9 @@ internal static partial class SkyMath
                      "a 40 m area takes the fit's floor radius, so its depth range clears a pit or a tower");
         check.Expect(Fit(Vector2.Zero, 1024).IsNone && Fit(new Vector2(320f, 320f), 0).IsNone,
                      "no extent and no map are both 'no fit'");
+        SkyFit padded = Fit(new Vector2(120f, 120f), 1024, 50f);
+        Vector2 borderUv = Uv(padded, new Vector3(-25f, 60f, 0f));
+        check.Expect(MathF.Abs(padded.Radius - 110f) < 1e-3f && borderUv.X > 0f && borderUv.X < 1f && borderUv.Y > 0f && borderUv.Y < 1f,
+                     "a border-padded sky fit keeps border ring points inside [0,1] uv");
     }
 }

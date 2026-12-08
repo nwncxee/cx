@@ -69,6 +69,12 @@ public static partial class TileBuild
             return false;
         }
     }
+
+    /// <summary>World-space width in metres of the active border ring on each side of the playable area
+    /// (0 when the area has no border tiles; 30 m on large areas, up to 50 m on normal areas). Used by
+    /// area-fitted maps (<see cref="Weather"/> wetness, <see cref="SkyView"/>) so they do not cut off at the
+    /// playable edge.</summary>
+    public static float BorderPadM => HasBorder ? Math.Clamp(_ring, 0, EngineRing) * TileSize : 0f;
     /// <summary>Merged meshes offered to the arena: one per distinct tile mesh, never one per placement. The
     /// mesh census and <c>MeshChart</c>'s <c>built</c> count are held to this number.</summary>
     public static int ArenaAsks => _arenaAsks;

@@ -96,12 +96,13 @@ internal static partial class SkyMath
     private static float Saturate(float v) => v < 0f ? 0f : v > 1f ? 1f : v;
 
     /// <summary>The overhead fit for an area of <paramref name="extent"/> metres whose tile (0,0) starts at
-    /// the world origin, rendered into a <paramref name="mapSize"/>-texel square map. Zero extent gives
+    /// the world origin, optionally padded by <paramref name="padM"/> metres on each side to cover the border
+    /// ring, rendered into a <paramref name="mapSize"/>-texel square map. Zero extent gives
     /// <see cref="SkyFit.IsNone"/>.</summary>
-    internal static SkyFit Fit(Vector2 extent, int mapSize)
+    internal static SkyFit Fit(Vector2 extent, int mapSize, float padM = 0f)
     {
         if (!(extent.X > 0f) || !(extent.Y > 0f) || mapSize <= 0) return default;
-        float radius = MathF.Max(MathF.Max(extent.X, extent.Y) * 0.5f, MinRadiusM);
+        float radius = MathF.Max(MathF.Max(extent.X, extent.Y) * 0.5f + MathF.Max(padM, 0f), MinRadiusM);
         var centre = new Vector3(extent.X * 0.5f, extent.Y * 0.5f, 0f);
         // upX: the view looks straight down, so the light basis takes world +X as its up -- passed rather
         // than latched, since this direction never moves.
