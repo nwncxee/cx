@@ -59,15 +59,20 @@ internal static partial class ContentStage
         public bool Post;
         /// <summary>Does the post body only set the alpha and cut on it, so the deferred twin can run it ahead of the lights?</summary>
         public bool AlphaPost;
+        /// <summary>Does the post body unconditionally overwrite <c>FragmentColor</c> without reading the lit colour,
+        /// so the deferred twin can run it directly and bypass the deferred light walk?</summary>
+        public bool UnlitPost;
         /// <summary>Does the post body write the fragment's alpha (whether alpha-only or alongside colour edits), so a
         /// <c>Transparency 1</c> material blends off what the stage writes?</summary>
         public bool SetsAlpha;
         /// <summary>Does the fragment half write <c>gl_FragDepth</c> (in OpenGL <c>[0, 1]</c> window depth)?</summary>
         public bool WritesDepth;
         /// <summary>Does the pair have to draw forward, with no deferred twin?</summary>
-        public bool ForwardOnly => Post && !AlphaPost || ReadsLights || WritesDepth;
+        public bool ForwardOnly => Post && !AlphaPost && !UnlitPost || ReadsLights || WritesDepth;
         /// <summary>What the pair's log line says about its route.</summary>
-        public string RouteNote => (!Post ? "" : AlphaPost ? ", sets its alpha after the lighting call" : ", edits on the lit colour (forward only)")
+        public string RouteNote => (!Post ? "" : AlphaPost ? ", sets its alpha after the lighting call"
+                                    : UnlitPost ? ", replaces colour after the lighting call (unlit deferred)"
+                                    : ", edits on the lit colour (forward only)")
                                  + (ReadsLights ? ", lights itself (forward only)" : "")
                                  + (WritesDepth ? ", writes its own depth (forward only)" : "");
         /// <summary>Does the fragment half name <see cref="ContentStage.SelfIllumName"/>? Only then does its program zero and add it,
@@ -210,6 +215,7 @@ internal static partial class ContentStage
             if (r.Cuts || r.SetsAlpha) sb.Append("#define CX_CONTENT_OWN_ALPHA 1\n");
             if (r.Post) sb.Append("#define CX_CONTENT_POST 1\n");
             if (r.AlphaPost) sb.Append("#define CX_CONTENT_ALPHA_POST 1\n");
+            if (r.UnlitPost) sb.Append("#define CX_CONTENT_UNLIT_POST 1\n");
             if (EnvStage.IsMatch(flat)) sb.Append("#define CX_CONTENT_ENVMAP 1\n");
             if (r.SelfIllum) sb.Append("#define CX_CONTENT_SELFILLUM 1\n");
             if (r.WritesDepth) sb.Append("#define CX_CONTENT_FRAGDEPTH 1\n");

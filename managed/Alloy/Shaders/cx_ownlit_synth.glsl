@@ -452,6 +452,10 @@ void main()
         SpecularColor = sc;
     }
     CxHostMat = vec4(specTexel, roughTexel, envLevel, physical ? 1.0 : 0.0);
+#if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
+    vec4 cxUnlitPost = vec4(0.0);
+    bool cxHasUnlitPost = false;
+#endif
     // 30 = the hosted body BYPASSED: the plain lit path for every hosted material, the A/B for
     //      "the look is wrong" vs "the handoff is wrong".
     if (uViz != 30 && CxHostSurface(feat))
@@ -471,6 +475,12 @@ void main()
         if (uSolid != 0)
 #endif
             coverage = CxHostPost(FragmentColor).a;
+#elif defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
+        // this post body replaces FragmentColor without reading the lit colour, so the deferred twin runs it
+        // here for both its final radiance and its coverage, and clears the G-buffer so the light walk skips it
+        cxUnlitPost = CxHostPost(FragmentColor);
+        cxHasUnlitPost = true;
+        coverage = cxUnlitPost.a;
 #endif
         if (CxSolidCut(coverage, d.rot.w)) discard;
         if (uOit != 0 && coverage * d.rot.w <= 0.0) discard;

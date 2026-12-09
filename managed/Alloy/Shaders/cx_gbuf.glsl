@@ -109,6 +109,7 @@ layout(location = 6) out uvec2 oGb2;   // the geometric normal + the surface fad
 layout(location = 7) out float oGb3;   // the standing water a rain splash landing here reads
 
 void CxGbufWrite(CxGbuf g) { CxGbufPack(g, oGb0, oGb1, oGb2); oGb3 = clamp(g.water, 0.0, 1.0); }
+void CxGbufClear() { oGb0 = uvec4(0u); oGb1 = uvec4(0u); oGb2 = uvec2(0u); oGb3 = 0.0; }
 #endif
 
 /// <see cref="CxDepthStepSlack"/> at pixel <paramref name="p"/> off the frame depth buffer, linearised by

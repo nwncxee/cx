@@ -152,6 +152,10 @@
     // the screen march must trace the mirror the film is, not the matte bed the base roughness describes.
     CxVFogPrime(vWorld);
 #ifndef CX_BLENDED_LIT
+#if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
+    if (cxHasUnlitPost) CxReflOut(N, 1.0, vec3(0.0));
+    else
+#endif
     CxReflOut(N, mix(rough, cxCoatRough, wxFilm), max(reflW * ((1.0 - envMix) * reflShade), reflFilm) * (kh * cxBorderThru * (1.0 - CxFogFactor(vWorld, vDepth))));
 #endif
 #ifdef CX_DEFERRED
@@ -159,6 +163,10 @@
     // alone (the capture and the mirror returned above). It goes LAST because the transfer weights carry the
     // whole rest of the composition -- everything the walk's two results would have been multiplied by on
     // their way to this pixel. docs/spec/deferred-lighting.md's Lane semantics table is the contract.
+#ifdef CX_CONTENT_UNLIT_POST
+    if (cxHasUnlitPost) CxGbufClear();
+    else
+#endif
     {
         CxGbuf g;
         g.flags = CX_GB_DEFERRED
@@ -211,7 +219,9 @@
     if (uViz == 52) lit = cxLightFrom * 0.5;   // through the blend/OIT tail, so a decal shows at its own coverage
 #endif
     vec4 outC = vec4(CxDisplayOverlays(CxFogReveal(lit * kh, vWorld, vDepth, d.ext2.w)), coverage * d.rot.w);
-#if defined(CX_CONTENT_POST) && !defined(CX_DEFERRED)
+#if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
+    if (cxHasUnlitPost) outC = vec4(max(cxUnlitPost.rgb, vec3(0.0)), cxUnlitPost.a);
+#elif defined(CX_CONTENT_POST) && !defined(CX_DEFERRED)
     // CX-303: what a content stage does after its ApplyStandardShader, on the colour that call hands back in the
     // engine: lit, dissolved and fogged, in display space (CxHostPost converts both ways)
     outC = CxHostPost(outC);

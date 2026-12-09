@@ -145,6 +145,30 @@ internal static partial class ContentStage
                       + "    vec3 nW = mat3(m_view_inv) * vFragmentNormal;\n"
                       + "    FragmentColor = vec4(bg * max(nW.z, 0.0) + vRayOrigin * 0.0, 1.0);\n"
                       + "    gl_FragDepth = d;\n    gl_FragColor = FragmentColor;\n}\n",
+        ["cx_fixunlitinc"] = "void mainImage(inout vec4 fragColor)\n{\n"
+                           + "    float t = float(worldtimerTimeOfDay) / 1000.0;\n"
+                           + "    vec2 uv = 20.0 * vPosWorld.xy / (vPosWorld.z + 100.0);\n"
+                           + "    vec3 c = cos(vec3(t * 0.1) + vec3(uv, 0.0)) * 0.5 + 0.5;\n"
+                           + "    fragColor = vec4(c, 1.0);\n}\n",
+        ["cx_fixunlit"] = "#define SHADER_TYPE 2\n#define POSITION_WORLD 1\n#include \"inc_standard\"\n"
+                        + "#include \"cx_fixunlitinc\"\nuniform lowp vec4 globalColor;\nvoid main()\n{\n"
+                        + "    FragmentColor = globalColor;\n    SetupStandardShaderInputs();\n"
+                        + "    ApplyStandardShader();\n    mainImage(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n",
+        ["cx_fixunlitdir"] = "#define SHADER_TYPE 2\n#define LIGHTING 0\n#include \"inc_standard\"\n"
+                           + "vec3 ProcCol(vec2 p) { return vec3(sin(p.x), cos(p.y), 0.5) * 0.5 + 0.5; }\nvoid main()\n{\n"
+                           + "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n"
+                           + "    vec3 col = ProcCol(vPosWorld.xy);\n    gl_FragColor = vec4(col, 1.0);\n}\n",
+        ["cx_fixunlitread"] = "#define SHADER_TYPE 2\n#include \"inc_standard\"\n"
+                            + "void Tint(inout vec4 fragColor) { fragColor = vec4(fragColor.rgb * 0.5, 1.0); }\nvoid main()\n{\n"
+                            + "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n"
+                            + "    Tint(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n",
+        ["cx_fixunlitcond"] = "#define SHADER_TYPE 2\n#include \"inc_standard\"\nuniform float fGlow;\nvoid main()\n{\n"
+                            + "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n"
+                            + "    if (fGlow > 0.5) { FragmentColor = vec4(1.0, 0.8, 0.2, 1.0); }\n    gl_FragColor = FragmentColor;\n}\n",
+        ["cx_fixunlitcut"] = "#define SHADER_TYPE 2\n#include \"inc_standard\"\nuniform float fFade;\n"
+                           + "void Paint(out vec4 fragColor) { fragColor = vec4(1.0, 0.2, 0.8, fFade); }\nvoid main()\n{\n"
+                           + "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n"
+                           + "    Paint(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n",
     };
 
     /// <summary>CX_ALLOY conditionals nested in a dead branch, an <c>#else</c>, an <c>#elif</c> that opens a plain
@@ -407,6 +431,29 @@ internal static partial class ContentStage
                      && synth.Contains("clamp(1.0 - cxContentFragDepth, 0.0, 1.0)")
                      && tail.Contains("clamp(1.0 - cxContentFragDepth, 0.0, 1.0)"),
                      "CX_CONTENT_FRAGDEPTH must initialize gl_FragDepth before early returns and clamp custom depth writes to [0, 1]");
+        (_, string litFs) = VkPrograms.LitPair(log);
+        Result unlit = Plain("cx_fixunlit");
+        check.Expect(unlit.Refused == null && unlit.Post && unlit.UnlitPost && !unlit.AlphaPost && !unlit.ForwardOnly
+                     && unlit.SetsAlpha && !unlit.Cuts && ContentPrograms.GetsDeferredTwin(unlit, litFs)
+                     && unlit.Host.Contains("#define CX_CONTENT_UNLIT_POST 1")
+                     && unlit.Host.Contains("#define CX_CONTENT_OWN_ALPHA 1"),
+                     $"an inout helper that overwrites FragmentColor without reading it routes as '{unlit.RouteNote}' ({unlit.Refused})");
+        Result unlitDir = Plain("cx_fixunlitdir");
+        check.Expect(unlitDir.Refused == null && unlitDir.Post && unlitDir.UnlitPost && !unlitDir.ForwardOnly
+                     && unlitDir.SetsAlpha && !unlitDir.Cuts && ContentPrograms.GetsDeferredTwin(unlitDir, litFs),
+                     $"a direct post overwrite of gl_FragColor without reading FragmentColor routes as '{unlitDir.RouteNote}' ({unlitDir.Refused})");
+        Result unlitRead = Plain("cx_fixunlitread");
+        check.Expect(unlitRead.Refused == null && unlitRead.Post && !unlitRead.UnlitPost && unlitRead.ForwardOnly
+                     && !unlitRead.Host.Contains("CX_CONTENT_UNLIT_POST"),
+                     $"an inout helper that reads fragColor before writing it must stay forward-only ({unlitRead.RouteNote})");
+        Result unlitCond = Plain("cx_fixunlitcond");
+        check.Expect(unlitCond.Refused == null && unlitCond.Post && !unlitCond.UnlitPost && unlitCond.ForwardOnly
+                     && !unlitCond.Host.Contains("CX_CONTENT_UNLIT_POST"),
+                     $"a conditional post overwrite must stay forward-only ({unlitCond.RouteNote})");
+        Result unlitCut = Plain("cx_fixunlitcut");
+        check.Expect(unlitCut.Refused == null && unlitCut.Post && unlitCut.UnlitPost && !unlitCut.ForwardOnly
+                     && unlitCut.SetsAlpha && unlitCut.Cuts,
+                     $"an unlit post overwrite with non-1.0 alpha must mark Cuts as well as SetsAlpha ({unlitCut.RouteNote})");
         log.Info(check.Ok ? "ContentStage.SelfCheck: passed" : "ContentStage.SelfCheck: FAILED");
         return check.Ok;
     }

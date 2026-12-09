@@ -182,13 +182,13 @@ KEYWORD = re.compile(r"^(?:return|else|if|for|while|do|switch|case|discard|break
 class Result:
     def __init__(self):
         self.host, self.params, self.notes, self.refused = "", [], [], None
-        self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.sets_alpha = self.no_keyhole = False
+        self.cuts = self.reads_plt = self.reads_lights = self.post = self.alpha_post = self.unlit_post = self.sets_alpha = self.no_keyhole = False
         self.self_illum = self.writes_depth = False
         self.outputs = set()
 
     def forward_only(self):
         """Mirrors ContentStage.Result.ForwardOnly."""
-        return self.post and not self.alpha_post or self.reads_lights or self.writes_depth
+        return self.post and not self.alpha_post and not self.unlit_post or self.reads_lights or self.writes_depth
 
 
 def resolve(text, chain, std_text, stack, depth, count, optional=False):
@@ -725,6 +725,191 @@ def alpha_only(post):
         and all(n in PURE_CALLS for n in re.findall(r"([A-Za-z_]\w*)\s*\(", held))
 
 
+FRAG_COLOR_USE = re.compile(r"(?<!\.)\b" + SHADOWED + r"\b")
+FN_DEF_HEADER = re.compile(r"^[ \t]*(?:(?:lowp|mediump|highp)\s+)?[A-Za-z_]\w*\s+([A-Za-z_]\w*)\s*\(([^)]*)\)\s*\{", re.M)
+COND_DIRECTIVE = re.compile(r"^[ \t]*#[ \t]*(?:if|ifdef|ifndef|elif|else|endif)\b", re.M)
+TOP_CALL_OPEN = re.compile(r"^([A-Za-z_]\w*)\s*\(")
+OUT_VEC4_PARAM = re.compile(r"^\s*(?:in)?out\s+(?:(?:lowp|mediump|highp)\s+)?vec4\s+([A-Za-z_]\w*)\s*$")
+VEC4_OPEN = re.compile(r"^vec4\s*\(")
+RETURN_WORD = re.compile(r"\breturn\b")
+CALL_NAME = re.compile(r"([A-Za-z_]\w*)\s*\(")
+
+
+def split_top_commas(text):
+    out, depth, start = [], 0, 0
+    for i, c in enumerate(text):
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        elif c == "," and depth == 0:
+            out.append(text[start:i].strip())
+            start = i + 1
+    out.append(text[start:].strip())
+    return out
+
+
+def top_level_functions(b):
+    depths, depth = [0] * len(b), 0
+    for i, c in enumerate(b):
+        depths[i] = depth
+        if c == "{":
+            depth += 1
+        elif c == "}" and depth > 0:
+            depth -= 1
+    fns = {}
+    for m in FN_DEF_HEADER.finditer(b):
+        if depths[m.start()] != 0:
+            continue
+        name = m.group(1)
+        if name == PRE_FN or KEYWORD.match(name):
+            continue
+        op = m.end() - 1
+        close = matching(b, op)
+        if close < 0:
+            continue
+        ps = split_top_commas(m.group(2))
+        if len(ps) == 1 and (not ps[0] or ps[0] == "void"):
+            ps = []
+        fns.setdefault(name, []).append((ps, b[op + 1:close]))
+    return fns
+
+
+def reads_global_fc(fn_name, fns, seen):
+    if fn_name in ("ApplyStandardShader", "SetupStandardShaderInputs"):
+        return True
+    if fn_name in seen:
+        return False
+    seen.add(fn_name)
+    for _, body in fns.get(fn_name, ()):
+        if FRAG_COLOR_USE.search(body):
+            return True
+        for m in CALL_NAME.finditer(body):
+            callee = m.group(1)
+            if not KEYWORD.match(callee) and reads_global_fc(callee, fns, seen):
+                return True
+    return False
+
+
+def calls_fragment_reader(span, fns):
+    seen = set()
+    for m in CALL_NAME.finditer(span):
+        name = m.group(1)
+        if not KEYWORD.match(name) and reads_global_fc(name, fns, seen):
+            return True
+    return False
+
+
+def top_call(st):
+    m = TOP_CALL_OPEN.match(st)
+    if not m:
+        return None
+    fn_name = m.group(1)
+    if KEYWORD.match(fn_name):
+        return None
+    op = m.end() - 1
+    depth, i = 1, op + 1
+    while i < len(st) and depth > 0:
+        depth += 1 if st[i] == "(" else -1 if st[i] == ")" else 0
+        i += 1
+    if depth != 0 or st[i:].strip() != ";":
+        return None
+    inside = st[op + 1:i - 1].strip()
+    return fn_name, ([] if not inside else split_top_commas(inside))
+
+
+def is_opaque_vec4_rhs(rhs):
+    m = VEC4_OPEN.match(rhs)
+    if not m:
+        return False
+    op = m.end() - 1
+    depth, i = 1, op + 1
+    while i < len(rhs) and depth > 0:
+        depth += 1 if rhs[i] == "(" else -1 if rhs[i] == ")" else 0
+        i += 1
+    if depth != 0 or i != len(rhs):
+        return False
+    return bool(OPENER_RHS.match(rhs, op + 1) or keeps_alpha(rhs, op + 1))
+
+
+def alters_target_alpha(st, target):
+    esc = re.escape(target)
+    if re.search(rf"(?<!\.)\b{esc}\s*\.\s*[rgbaxyzw]*[aw][rgbaxyzw]*\s*[-+*/]?=(?!=)", st):
+        return True
+    am = re.search(rf"(?<!\.)\b{esc}\s*=(?!=)\s*(.+);\s*$", st, re.S)
+    return bool(am and not is_opaque_vec4_rhs(am.group(1).strip()))
+
+
+def overwrites_target(body, target, fns, is_global_fc):
+    if COND_DIRECTIVE.search(body):
+        return False, False
+    code = HAND_OFF.sub("", body) if is_global_fc else body
+    stmts = statements(code, 0, len(code))
+    target_use = FRAG_COLOR_USE if is_global_fc else re.compile(r"(?<!\.)\b" + re.escape(target) + r"\b")
+    target_assign = re.compile(r"^" + re.escape(target) + r"\s*=(?!=)\s*(.+);\s*$", re.S)
+    written = cuts_alpha = False
+    for s, e in stmts:
+        st = code[s:e].strip()
+        if not st or st == ";":
+            continue
+        if not written:
+            am = target_assign.match(st)
+            if am:
+                rhs = am.group(1).strip()
+                if target_use.search(rhs) or (not is_global_fc and FRAG_COLOR_USE.search(rhs)) or calls_fragment_reader(rhs, fns):
+                    return False, False
+                cuts_alpha = not is_opaque_vec4_rhs(rhs)
+                written = True
+                continue
+            if is_global_fc:
+                tc = top_call(st)
+                if tc is not None:
+                    fn_name, args = tc
+                    fc_idx, arg_bad = -1, False
+                    for idx, a in enumerate(args):
+                        at = a.strip()
+                        if at == SHADOWED:
+                            if fc_idx >= 0:
+                                arg_bad = True
+                                break
+                            fc_idx = idx
+                        elif FRAG_COLOR_USE.search(at) or calls_fragment_reader(at, fns):
+                            arg_bad = True
+                            break
+                    if fc_idx >= 0:
+                        if arg_bad or fn_name not in fns:
+                            return False, False
+                        matched, any_cuts = 0, False
+                        for ps, ov_body in fns[fn_name]:
+                            if len(ps) != len(args):
+                                continue
+                            matched += 1
+                            pm = OUT_VEC4_PARAM.match(ps[fc_idx])
+                            if not pm or FRAG_COLOR_USE.search(ov_body) or calls_fragment_reader(ov_body, fns):
+                                return False, False
+                            ov_ok, ov_cuts = overwrites_target(ov_body, pm.group(1), fns, False)
+                            if not ov_ok:
+                                return False, False
+                            any_cuts = any_cuts or ov_cuts
+                        if matched == 0:
+                            return False, False
+                        cuts_alpha = any_cuts
+                        written = True
+                        continue
+            if (RETURN_WORD.search(st) or target_use.search(st)
+                    or (not is_global_fc and FRAG_COLOR_USE.search(st))
+                    or calls_fragment_reader(st, fns)):
+                return False, False
+        elif alters_target_alpha(st, target):
+            cuts_alpha = True
+    return written, cuts_alpha
+
+
+def overwrites_colour(post, whole_blank):
+    """Mirrors ContentStage.OverwritesColour."""
+    return overwrites_target(post, SHADOWED, top_level_functions(whole_blank), True)
+
+
 def split_main(text, r):
     """Mirrors ContentStage.SplitMain."""
     head = re.search(r"\bvoid\s+" + PRE_FN + r"\s*\(\s*\)", text)
@@ -756,7 +941,12 @@ def split_main(text, r):
     pre_to = apply if apply >= 0 else b0
     r.post = True
     r.alpha_post = apply >= 0 and alpha_only(b[post_from:close])
-    r.sets_alpha = r.alpha_post or writes_alpha(b[post_from:close])
+    unlit_cuts = False
+    if apply >= 0 and not r.alpha_post and not r.reads_lights and not r.writes_depth:
+        r.unlit_post, unlit_cuts = overwrites_colour(b[post_from:close], b)
+    r.sets_alpha = r.alpha_post or r.unlit_post or writes_alpha(b[post_from:close])
+    if unlit_cuts:
+        r.cuts = True
     if apply < 0:
         r.notes.append("never calls ApplyStandardShader(), so it lights itself: its colour is drawn as it leaves it")
     hoist, used = [], set(re.findall(r"(?<![.\w])[A-Za-z_]\w*", b[post_from:close]))
@@ -989,6 +1179,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
                  + ("#define CX_CONTENT_OWN_ALPHA 1\n" if (r.cuts or r.sets_alpha) else "")
                  + ("#define CX_CONTENT_POST 1\n" if r.post else "")
                  + ("#define CX_CONTENT_ALPHA_POST 1\n" if r.alpha_post else "")
+                 + ("#define CX_CONTENT_UNLIT_POST 1\n" if r.unlit_post else "")
                  + ("#define CX_CONTENT_ENVMAP 1\n" if ENV_STAGE.search(flat) else "")
                  + ("#define CX_CONTENT_SELFILLUM 1\n" if r.self_illum else "")
                  + ("#define CX_CONTENT_FRAGDEPTH 1\n" if r.writes_depth else "")
@@ -1150,6 +1341,30 @@ FIXTURE = {
                   '    vec3 nW = mat3(m_view_inv) * vFragmentNormal;\n'
                   '    FragmentColor = vec4(bg * max(nW.z, 0.0) + vRayOrigin * 0.0, 1.0);\n'
                   '    gl_FragDepth = d;\n    gl_FragColor = FragmentColor;\n}\n'),
+    "cx_fixunlitinc": ('void mainImage(inout vec4 fragColor)\n{\n'
+                       '    float t = float(worldtimerTimeOfDay) / 1000.0;\n'
+                       '    vec2 uv = 20.0 * vPosWorld.xy / (vPosWorld.z + 100.0);\n'
+                       '    vec3 c = cos(vec3(t * 0.1) + vec3(uv, 0.0)) * 0.5 + 0.5;\n'
+                       '    fragColor = vec4(c, 1.0);\n}\n'),
+    "cx_fixunlit": ('#define SHADER_TYPE 2\n#define POSITION_WORLD 1\n#include "inc_standard"\n'
+                    '#include "cx_fixunlitinc"\nuniform lowp vec4 globalColor;\nvoid main()\n{\n'
+                    '    FragmentColor = globalColor;\n    SetupStandardShaderInputs();\n'
+                    '    ApplyStandardShader();\n    mainImage(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n'),
+    "cx_fixunlitdir": ('#define SHADER_TYPE 2\n#define LIGHTING 0\n#include "inc_standard"\n'
+                       'vec3 ProcCol(vec2 p) { return vec3(sin(p.x), cos(p.y), 0.5) * 0.5 + 0.5; }\nvoid main()\n{\n'
+                       '    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n'
+                       '    vec3 col = ProcCol(vPosWorld.xy);\n    gl_FragColor = vec4(col, 1.0);\n}\n'),
+    "cx_fixunlitread": ('#define SHADER_TYPE 2\n#include "inc_standard"\n'
+                        'void Tint(inout vec4 fragColor) { fragColor = vec4(fragColor.rgb * 0.5, 1.0); }\nvoid main()\n{\n'
+                        '    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n'
+                        '    Tint(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n'),
+    "cx_fixunlitcond": ('#define SHADER_TYPE 2\n#include "inc_standard"\nuniform float fGlow;\nvoid main()\n{\n'
+                        '    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n'
+                        '    if (fGlow > 0.5) { FragmentColor = vec4(1.0, 0.8, 0.2, 1.0); }\n    gl_FragColor = FragmentColor;\n}\n'),
+    "cx_fixunlitcut": ('#define SHADER_TYPE 2\n#include "inc_standard"\nuniform float fFade;\n'
+                       'void Paint(out vec4 fragColor) { fragColor = vec4(1.0, 0.2, 0.8, fFade); }\nvoid main()\n{\n'
+                       '    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n'
+                       '    Paint(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n'),
 }
 # Content inc_target copies, each with the inc_standard it runs under and the entry points Alloy's adapter must call, in
 # order: the engine's own on the working colour (a comment naming the split must not pick it), and the split pair, with
@@ -1421,4 +1636,24 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
                 bad.append(f"framebuffer/depth fixture missing {needle!r}")
         if "gl_FragDepth" in fb_f.host:
             bad.append("framebuffer/depth fixture left raw gl_FragDepth")
+    unlit = translate("cx_fixunlit", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if (unlit.refused or not unlit.post or not unlit.unlit_post or unlit.alpha_post or unlit.forward_only()
+            or not unlit.sets_alpha or unlit.cuts
+            or "#define CX_CONTENT_UNLIT_POST 1" not in unlit.host
+            or "#define CX_CONTENT_OWN_ALPHA 1" not in unlit.host):
+        bad.append(f"unlit inout post fixture failed: {unlit.refused}")
+    unlit_dir = translate("cx_fixunlitdir", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if (unlit_dir.refused or not unlit_dir.post or not unlit_dir.unlit_post or unlit_dir.forward_only()
+            or not unlit_dir.sets_alpha or unlit_dir.cuts):
+        bad.append(f"unlit direct post fixture failed: {unlit_dir.refused}")
+    unlit_read = translate("cx_fixunlitread", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if unlit_read.refused or not unlit_read.post or unlit_read.unlit_post or not unlit_read.forward_only():
+        bad.append("inout helper reading fragColor was misclassified as unlit_post")
+    unlit_cond = translate("cx_fixunlitcond", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if unlit_cond.refused or not unlit_cond.post or unlit_cond.unlit_post or not unlit_cond.forward_only():
+        bad.append("conditional post overwrite was misclassified as unlit_post")
+    unlit_cut = translate("cx_fixunlitcut", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if (unlit_cut.refused or not unlit_cut.post or not unlit_cut.unlit_post or unlit_cut.forward_only()
+            or not unlit_cut.sets_alpha or not unlit_cut.cuts):
+        bad.append("unlit post writing non-1.0 alpha did not mark cuts + sets_alpha")
     return bad
