@@ -13,7 +13,7 @@ internal struct RustIconFrame
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustQuickbarLayoutState
 {
-    public float X, Y, W, H, S, Grip, GapX, GapY;
+    public float X, Y, W, H, S, Grip, GapX, GapY, CellW;
     public int Strips;
     public byte SideBySide;
     private byte _p0, _p1, _p2;
@@ -293,7 +293,7 @@ public static unsafe partial class RustHost
     private static extern void cxrs_quickbar_screen_rect(int vpW, int vpH, float guiScale, byte enabled, int align, float* outX, float* outY, float* outW, float* outH);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_quickbar_layout(RustQuickbarLayoutState* st, float s, int strips, byte sideBySide, byte grip, float gapX, float gapY, float maxW, float maxH);
+    private static extern void cxrs_quickbar_layout(RustQuickbarLayoutState* st, float s, int strips, byte sideBySide, byte grip, float gapX, float gapY, float cellWidth, float maxW, float maxH);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_quickbar_set_of_strip(int k, int strips, byte sideBySide, int held);
@@ -314,7 +314,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_quickbar_grip_at(RustQuickbarLayoutState* st, float px, float py);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern void cxrs_quickbar_dual_slot_bands(float y0, float y1, byte rot1, byte rot2, float* outA0, float* outA1, float* outB0, float* outB1);
+    private static extern void cxrs_quickbar_dual_slot_bands(float y0, float y1, float bw, byte rot1, byte rot2, float* outA0, float* outA1, float* outB0, float* outB1);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_quickbar_movable(byte slotType);
@@ -373,10 +373,10 @@ public static unsafe partial class RustHost
         return (x, y, w, h);
     }
 
-    internal static void QuickbarLayoutCompute(ref RustQuickbarLayoutState st, float s, int strips, bool sideBySide, bool grip, float gapX, float gapY, float maxW, float maxH)
+    internal static void QuickbarLayoutCompute(ref RustQuickbarLayoutState st, float s, int strips, bool sideBySide, bool grip, float gapX, float gapY, float cellWidth, float maxW, float maxH)
     {
         fixed (RustQuickbarLayoutState* p = &st)
-            cxrs_quickbar_layout(p, s, strips, sideBySide ? (byte)1 : (byte)0, grip ? (byte)1 : (byte)0, gapX, gapY, maxW, maxH);
+            cxrs_quickbar_layout(p, s, strips, sideBySide ? (byte)1 : (byte)0, grip ? (byte)1 : (byte)0, gapX, gapY, cellWidth, maxW, maxH);
     }
 
     internal static int QuickbarSetOfStrip(int k, int strips, bool sideBySide, int held)
@@ -411,10 +411,10 @@ public static unsafe partial class RustHost
         return cxrs_quickbar_grip_at(&copy, px, py) != 0;
     }
 
-    internal static void QuickbarDualSlotBands(float y0, float y1, bool rot1, bool rot2, out float a0, out float a1, out float b0, out float b1)
+    internal static void QuickbarDualSlotBands(float y0, float y1, float bw, bool rot1, bool rot2, out float a0, out float a1, out float b0, out float b1)
     {
         float la0 = 0, la1 = 0, lb0 = 0, lb1 = 0;
-        cxrs_quickbar_dual_slot_bands(y0, y1, rot1 ? (byte)1 : (byte)0, rot2 ? (byte)1 : (byte)0, &la0, &la1, &lb0, &lb1);
+        cxrs_quickbar_dual_slot_bands(y0, y1, bw, rot1 ? (byte)1 : (byte)0, rot2 ? (byte)1 : (byte)0, &la0, &la1, &lb0, &lb1);
         a0 = la0; a1 = la1; b0 = lb0; b1 = lb1;
     }
 
