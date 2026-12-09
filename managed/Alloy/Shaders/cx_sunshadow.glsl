@@ -237,6 +237,17 @@ float CxSunFilter(int i, vec3 ndc, vec3 worldPos, float slope, vec2 texel, float
     return CxSunTaps(i, ndc, slope, texel);
 }
 
+// Shadow-sampling gate for the sun: positive whenever the wrapped diffuse, the subsurface wrap or snow scatter
+// can add sun light at this fragment, so a shadowed surface never short-circuits CxSunShadow to 1.0 inside
+// a wrap band (notably normal-mapped faces, where CxWrap cuts at 0 while uSss still reaches -uSss.x).
+float CxSunShadowGate(float sunNdl, float sunDot, vec2 sss, float snowWrap)
+{
+    float g = sunNdl;
+    if (sss.y > 0.0) g = max(g, max(sunDot + sss.x, 0.0));
+    if (snowWrap > 0.0) g = max(g, max(sunDot + snowWrap, 0.0));
+    return g;
+}
+
 // Sun visibility at a world point, 0 (fully shadowed) .. 1 (lit). Four hardware-PCF fetches on a
 // half-texel cross: each fetch is itself a bilinear 2x2 comparison, so the kernel is a 4x4 filter for
 // the price of four samples and the edge is soft without any per-pixel loop.

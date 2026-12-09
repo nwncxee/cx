@@ -252,6 +252,10 @@ internal static unsafe class AlloyLights
           && AlloyRenderer.OwnedLitFsMain.Contains("float lmLobe = CxSpecLobe(N, V, lmDir, rough, spec);"),
           "a glossy lobe carries its light's shadow whatever the cap says, in the pages' place too");
         check.Expect(AlloyRenderer.OwnedLitFsMain.Contains("max(dot(N, uAreaDir) + uSss.x, 0.0) * uSss.y"), "...and so does the sun");
+        check.Expect(SunShadowLib.Contains("float CxSunShadowGate(")
+          && AlloyRenderer.OwnedLitFsMain.Contains("float sunGate = CxSunShadowGate(sunNdl, sunDot, uSss, uWeather.y > 0.0 ? uSnowLight.x : 0.0);")
+          && AlloyRenderer.OwnedLitFsMain.Contains("CxSunShadow(vWorld, N, sunGate, sunRaw)"),
+          "the sun shadow gate covers sunSss and snow scatter past CxWrap's cutoff so normal-mapped faces do not glow in shadow");
 
         // R5: the sphere-light normalisation. A punctual GGX peak is 1/alpha^2, which on a water film's
         // 0.02 is fifteen hundred times the irradiance -- the "solar flare". The properties that make the

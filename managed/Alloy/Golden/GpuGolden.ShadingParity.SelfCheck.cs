@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using CX.Framework;
 using CX.Graphics.Rhi;
+using CX.Rhi;
 
 namespace CX.Alloy;
 
@@ -48,5 +49,66 @@ internal static partial class GpuGolden
         // stock shifts the start by the unscaled reach, then scales the march
         check.Expect(DisplacedTo(got, 1, both),
                      FormattableString.Invariant($"CX-450: offset 0.5 with multiplier 2 lands on ({got[2]:F5}, {got[3]:F5}), stock ({both.U:F5}, {both.V:F5})"));
+
+        SunShadowGateSelfCheck(vk, check, log);
+    }
+
+    /// <summary>Regression golden for the normal-mapped terminator sun-shadow leak: <c>CxWrap</c> cuts at 0 on a
+    /// normal-mapped surface while <c>sunSss</c> still reaches <c>-uSss.x</c> (and snow scatter <c>-uSnowLight.x</c>).
+    /// <c>CxSunShadowGate</c> must keep the cascade test active across the union of those bands and drop to 0 past it.</summary>
+    private static void SunShadowGateSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        string lf = ShaderSource.Get("cx_lightfrag.glsl");
+        string ss = ShaderSource.Get("cx_sunshadow.glsl");
+        string wrap = Function(lf, "float CxWrap(");
+        string gate = Function(ss, "float CxSunShadowGate(");
+        check.Expect(wrap.Length > 0 && gate.Length > 0, "cx_lightfrag declares CxWrap and cx_sunshadow declares CxSunShadowGate");
+        if (wrap.Length == 0 || gate.Length == 0) return;
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n" + CaseBlocks(6, 2) + Declaration(lf, "CX_SOFTEN")
+            + "bool cxFragNormal = false;\n" + wrap + gate + """
+            void main()
+            {
+                uint i = gl_WorkGroupID.x;
+                uint b = i * uint(CX_GOLD_IN);
+                float sunDot = uIn[b];
+                float wrapN = uIn[b + 1u];
+                cxFragNormal = uIn[b + 2u] > 0.5;
+                vec2 sss = vec2(uIn[b + 3u], uIn[b + 4u]);
+                float snowWrap = uIn[b + 5u];
+                float sunNdl = CxWrap(sunDot, wrapN);
+                uOut[i * uint(CX_GOLD_OUT)] = sunNdl;
+                uOut[i * uint(CX_GOLD_OUT) + 1u] = CxSunShadowGate(sunNdl, sunDot, sss, snowWrap);
+            }
+            """, "golden sun shadow gate");
+        float sssK = AlloyLights.SssK(0.25f);
+        float sssKWide = AlloyLights.SssK(0.5f);
+        // (sunDot, wrapN, normalMapped, sssWrap, sssEnergy, snowWrap):
+        // 0: normal-mapped at -0.10 with default sss 0.25 -> CxWrap=0, gate=0.15 > 0 (must sample shadow)
+        // 1: normal-mapped at -0.10 with sss off & snow off -> CxWrap=0, gate=0 (skip shadow)
+        // 2: normal-mapped at -0.30 past sss 0.25 & snow off -> CxWrap=0, gate=0 (skip shadow)
+        // 3: non-normal-mapped at -0.35 with raised sss 0.5 -> CxWrap=0, gate=0.15 > 0 (must sample shadow)
+        // 4: normal-mapped at -0.30 with sss off & snow scatter 0.4 -> CxWrap=0, gate=0.10 > 0 (must sample shadow)
+        float[] cases =
+        [
+            -0.10f, 0f, 1f, 0.25f, sssK,     0f,
+            -0.10f, 0f, 1f, 0.25f, 0f,       0f,
+            -0.30f, 0f, 1f, 0.25f, sssK,     0f,
+            -0.35f, 0f, 0f, 0.50f, sssKWide, 0f,
+            -0.30f, 0f, 1f, 0.25f, 0f,       0.40f,
+        ];
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, 5, cases, 10, "golden sun shadow gate");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "the CxSunShadowGate stage was refused (logged above)");
+        if (got == null) return;
+        check.Expect(got[0] == 0f && MathF.Abs(got[1] - 0.15f) < 1e-4f,
+                     FormattableString.Invariant($"sun shadow gate normal-mapped SSS band: wrap={got[0]:F4} gate={got[1]:F4} (expected 0 / 0.15)"));
+        check.Expect(got[2] == 0f && got[3] == 0f,
+                     FormattableString.Invariant($"sun shadow gate with SSS off: wrap={got[2]:F4} gate={got[3]:F4} (expected 0 / 0)"));
+        check.Expect(got[4] == 0f && got[5] == 0f,
+                     FormattableString.Invariant($"sun shadow gate past SSS band: wrap={got[4]:F4} gate={got[5]:F4} (expected 0 / 0)"));
+        check.Expect(got[6] == 0f && MathF.Abs(got[7] - 0.15f) < 1e-4f,
+                     FormattableString.Invariant($"sun shadow gate non-NM wide SSS: wrap={got[6]:F4} gate={got[7]:F4} (expected 0 / 0.15)"));
+        check.Expect(got[8] == 0f && MathF.Abs(got[9] - 0.10f) < 1e-4f,
+                     FormattableString.Invariant($"sun shadow gate snow scatter band: wrap={got[8]:F4} gate={got[9]:F4} (expected 0 / 0.10)"));
     }
 }
