@@ -217,14 +217,9 @@ internal static partial class AirScene
         }
     }
 
-    /// <summary>A blast at <paramref name="at"/> of <paramref name="radius"/> metres throws the motes, the pollen and the
-    /// leaves in it outward, the nearest fastest, and clears a forest's haze, which rolls back as a parting closes; at
-    /// Low and with the air off it throws none.</summary>
-    internal static void Blast(Vector3 at, float radius) => Blast(at, radius, default, 0.25f);
-
-    /// <summary>A blast at <paramref name="at"/> of <paramref name="radius"/> metres with elemental <paramref name="tintSrgb"/>
-    /// throws nearby air particles outward, clears haze, and launches a GPU shockwave into the ring buffer.</summary>
-    internal static void Blast(Vector3 at, float radius, Vector3 tintSrgb, float glowScale = 1f)
+    /// <summary>Air-local response to a blast at <paramref name="at"/> of <paramref name="radius"/> metres: throws
+    /// nearby air grains outward, clears forest haze, and deflects wind ribbons and spindrift when Air is live.</summary>
+    internal static void OnBlast(Vector3 at, float radius)
     {
         AirSceneState s = _s;
         AirMotes m = s.Motes;
@@ -236,7 +231,19 @@ internal static partial class AirScene
         if (s.Columns == AirLayer.Haze) Clear(s, at, radius);
         DeflectRibbonsBlast(s, at, radius);
         DeflectDriftBlast(s, at, radius);
-        AddShockwave(s, at, radius, tintSrgb, glowScale);
+    }
+
+    /// <summary>A blast at <paramref name="at"/> of <paramref name="radius"/> metres throws the motes, the pollen and the
+    /// leaves in it outward, the nearest fastest, and clears a forest's haze, which rolls back as a parting closes; at
+    /// Low and with the air off it throws none.</summary>
+    internal static void Blast(Vector3 at, float radius) => Blast(at, radius, default, 0.25f);
+
+    /// <summary>A blast at <paramref name="at"/> of <paramref name="radius"/> metres with elemental <paramref name="tintSrgb"/>
+    /// throws nearby air particles outward, clears haze, and launches a global shockwave.</summary>
+    internal static void Blast(Vector3 at, float radius, Vector3 tintSrgb, float glowScale = 1f)
+    {
+        WorldImpulses.Blast(at, radius, tintSrgb, glowScale);
+        OnBlast(at, radius);
     }
 
     /// <summary>Clear the haze of each column within <paramref name="radius"/> of <paramref name="at"/>, most at its heart.</summary>

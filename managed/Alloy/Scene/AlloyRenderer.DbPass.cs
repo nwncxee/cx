@@ -140,8 +140,9 @@ public sealed unsafe partial class AlloyRenderer
         // before the frame anchor so this frame's draw gets this frame's particles (#261), the beams from the
         // database's own `beaming` parts rather than the engine's bucket 15. Both are pure database reads, so
         // neither needs the engine's GL and both are pure database reads.
-        EmitterSim.StepDb(scene, DbFeed.FrameSeq);
         float dt = FrameDelta.Delta(0f);
+        WorldImpulses.Frame(scene, DbFeed.FrameSeq, dt);
+        EmitterSim.StepDb(scene, DbFeed.FrameSeq);
         var wind = new Vector2(AlloyWind.Base.X, AlloyWind.Base.Y);
         long tMist = FrameZones.Now;
         GroundMist.Frame(scene, DbFeed.FrameSeq, PlayerPos, FrameInputs.FogOn && h.HaveArea, h.FogAmount, dt, wind, h.Interior);

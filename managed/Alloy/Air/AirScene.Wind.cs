@@ -87,21 +87,26 @@ internal static partial class AirScene
     /// <summary>Last stepped wind speed in metres a second.</summary>
     internal static float WindSpeed => _s.Speed;
 
-    /// <summary>Coherent wave crest surge (0..~1.25) at world (<paramref name="xy"/>), in phase with grass bend.</summary>
+    /// <summary>Coherent wave crest surge (0..~1.25) at world (<paramref name="xy"/>), in phase with grass bend,
+    /// suppressed inside active <see cref="WorldImpulses"/> zones.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static float WaveSurgeAt(Vector2 xy)
     {
         AirWindWave w = _s.Wave;
         if (w.Amp <= 0f) return 0f;
+        float mask = WorldImpulses.GustMaskAt(xy);
+        if (mask <= 0f) return 0f;
         float u = 0.5f + 0.5f * MathF.Sin(Vector2.Dot(xy, w.Dir) * WaveFreq - w.Phase);
-        return w.Amp * (u * u);
+        return w.Amp * (u * u) * mask;
     }
 
     /// <summary>Hot-loop crest surge using pre-hoisted <see cref="AirWindWave"/> terms (<paramref name="step"/> = <c>Dir * WaveFreq</c>).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static float WaveSurgeAt(float amp, Vector2 step, float phase, float x, float y)
     {
+        float mask = WorldImpulses.GustMaskAt(new Vector2(x, y));
+        if (mask <= 0f) return 0f;
         float u = 0.5f + 0.5f * MathF.Sin(x * step.X + y * step.Y - phase);
-        return amp * (u * u);
+        return amp * (u * u) * mask;
     }
 }

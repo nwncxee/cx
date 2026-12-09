@@ -352,12 +352,14 @@ public static unsafe partial class DbAnim
         return far * (before - k);
     }
 
-    /// <summary>The wind the stock solve reads at a part: the engine's own, finite-checked. Zero in a GUI scene,
-    /// which has no wind at all.</summary>
+    /// <summary>The wind the stock solve reads at a part: the engine's own plus global world impulses, finite-checked.
+    /// Zero in a GUI scene, which has no wind at all.</summary>
     private static Vector3 DanglyWind(in Matrix4x4 world, float dt, bool windy)
     {
-        if (!windy || !AlloyWind.Owned) return Vector3.Zero;
-        Vector3 w = AlloyWind.Wind(new Vector3(world.M41, world.M42, world.M43), Math.Clamp(dt, MinDt, MaxDt));
+        if (!windy) return Vector3.Zero;
+        var pos = new Vector3(world.M41, world.M42, world.M43);
+        Vector3 w = AlloyWind.Owned ? AlloyWind.Wind(pos, Math.Clamp(dt, MinDt, MaxDt)) : Vector3.Zero;
+        if (WorldImpulses.HasActive) w += WorldImpulses.SampleClothVelocity(pos) * (1f / DanglyAir.PointSpeed);
         return float.IsFinite(w.X) && float.IsFinite(w.Y) && float.IsFinite(w.Z) ? w : Vector3.Zero;
     }
 
@@ -392,12 +394,14 @@ public static unsafe partial class DbAnim
         return (_dangly.WindClock, windy ? _dangly.WindMean : Vector3.Zero);
     }
 
-    /// <summary>The point-source push at the part's origin, world metres per second -- sampled where the stock
-    /// solve samples, so a bush feels the creature walking through its base.</summary>
+    /// <summary>The point-source push plus global world impulses at the part's origin, world metres per second --
+    /// sampled where the stock solve samples, so cloth, banners, hair, and bushes react to walkers, spells, and combat.</summary>
     private static Vector3 DanglyPoint(in Matrix4x4 world, bool windy)
     {
-        if (!windy || !AlloyWind.Owned) return Vector3.Zero;
-        Vector3 p = AlloyWind.Point(new Vector3(world.M41, world.M42, world.M43)) * DanglyAir.PointSpeed;
+        if (!windy) return Vector3.Zero;
+        var pos = new Vector3(world.M41, world.M42, world.M43);
+        Vector3 p = AlloyWind.Owned ? AlloyWind.Point(pos) * DanglyAir.PointSpeed : Vector3.Zero;
+        if (WorldImpulses.HasActive) p += WorldImpulses.SampleClothVelocity(pos);
         return float.IsFinite(p.X) && float.IsFinite(p.Y) && float.IsFinite(p.Z) ? p : Vector3.Zero;
     }
 

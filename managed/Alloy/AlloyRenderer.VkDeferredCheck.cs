@@ -14,7 +14,7 @@ public sealed unsafe partial class AlloyRenderer
     /// stage that decorates one not listed here is a descriptor the host leaves unwritten.</summary>
     private static readonly (VkBindKind Kind, uint[] Bindings)[] VkDefContract =
     [
-        (VkBindKind.UniformBlock, [UboSlots.Pass, UboSlots.ProbeSh, UboSlots.Deferred, VkGlsl.LooseBinding]),
+        (VkBindKind.UniformBlock, [UboSlots.Pass, UboSlots.ProbeSh, UboSlots.Deferred, VkGlsl.LooseBinding, UboSlots.Impulses]),
         (VkBindKind.StorageBlock, [SsboSlots.Draw, SsboSlots.DrawIdx, SsboSlots.Lights, SsboSlots.ClusterCount,
                                    SsboSlots.ClusterIdx, SsboSlots.Movers, SsboSlots.Chart,
                                    SsboSlots.DeferredStats, SsboSlots.Air]),

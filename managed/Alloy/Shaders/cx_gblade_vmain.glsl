@@ -73,16 +73,21 @@ void main()
     // the gust this blade takes, and the same scale last frame's sway takes
     float gust = clamp(iParam.w * mag * uWindGain, 0.0, 1.0) * 0.45 * h;
     float sway = CxGrassSway(tw, phase);
-    vec2 gCur = CxAirGrassGust(root.xy, uAirGust) * (0.42 * h * iParam.w);
+    float impGustMask = CxImpGustMask(root);
+    vec2 gCur = CxAirGrassGust(root.xy, uAirGust) * (0.42 * h * iParam.w * impGustMask);
     lean += dir * sway * gust + gCur;
     vec2 puv = (root.xy - uPushWindow.xy) * uPushWindow.z;
-    float press = 0.0;
+    float pushPress = 0.0;
     if (uPushGain > 0.0 && puv.x > 0.0 && puv.y > 0.0 && puv.x < 1.0 && puv.y < 1.0)
     {
         vec4 field = texture(uPushTex, puv);
         lean += (field.rg * 2.0 - 1.0) * uPushGain * h;
-        press = min(field.b * uPushGain, 0.9);
+        pushPress = min(field.b * uPushGain, 0.9);
     }
+    float impFlat = 0.0;
+    vec2 impCur = CxImpGrassPush(root, false, impFlat);
+    lean += impCur * h;
+    float press = max(pushPress, impFlat);
     vec3 T;
     vec3 P = CxBladeCurve(root, lean, h, press, t, T);
     float u = 1.0 - t;
@@ -107,8 +112,11 @@ void main()
 #ifdef CX_MOTION
     // CX-48: last frame's blade -- the same sway at last frame's clock through the same curve, over this
     // frame's width and this frame's push field (which is not kept from frame to frame).
-    vec2 gPrev = CxAirGrassGust(root.xy, uAirGustPrev) * (0.42 * h * iParam.w);
-    vec2 leanPrev = lean + dir * (CxGrassSway(CxPrevClock() * uWindSpeed, phase) - sway) * gust + (gPrev - gCur);
+    vec2 gPrev = CxAirGrassGust(root.xy, uAirGustPrev) * (0.42 * h * iParam.w * impGustMask);
+    float impFlatPrev = 0.0;
+    vec2 impPrev = CxImpGrassPush(root, true, impFlatPrev);
+    vec2 leanPrev = lean + dir * (CxGrassSway(CxPrevClock() * uWindSpeed, phase) - sway) * gust
+                  + (gPrev - gCur) + (impPrev - impCur) * h;
     vec3 Tprev;
     vec3 Pprev = CxBladeCurve(root, leanPrev, h, press, t, Tprev) + across * side * width * 0.5;
     vCur = gl_Position;

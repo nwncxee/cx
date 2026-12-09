@@ -1002,6 +1002,14 @@ ChatOnly master alone, so it has no submenu.
 | particles.lit | Lit particles | T | on | U | L | — | Smoke and dust take the scene's light. Ladders on `quality.effects`. |
 | particles.shadows / sort / grid / guard / batch / sampler / diag / viz | — | T, S | as declared | C | batch / sampler R, rest L | — | shadowed particles (ladders on `quality.effects`), the GPU sort, the batch and sampler paths, the visualiser |
 | emitsim.enabled | Simulate particles in CX | T | on | **C** | L | — | cfg-only: CX moves, spawns and retires every particle. Off, nothing steps them -- they freeze where they are. |
+| impulses.enabled | World impulses | T | on | U | L | — | Spell blasts, projectiles, and combat impacts send physical shockwaves and wakes through grass, cloth, water, particles, weather, fog, and mist. |
+| impulses.strength | Impulse strength | S | 0–2 step 0.05 · 1 | U | L | — | Overall intensity of physical world reactions to spell blasts, projectiles, and combat impacts. |
+| impulses.grass | Grass & foliage | S | 0–2 step 0.05 · 1 | A | L | Per-system response | How strongly grass blades bend and flatten under spell shockwaves, projectiles, and swings. |
+| impulses.cloth | Cloaks, banners & hair | S | 0–2 step 0.05 · 1 | A | L | Per-system response | How strongly cloaks, banners, hair, and swaying plants billow under nearby blasts and impacts. |
+| impulses.water | Water ripples | S | 0–2 step 0.05 · 1 | A | L | Per-system response | Strength of expanding surface ripple rings on water from blasts, projectiles, and wading. |
+| impulses.particles | Particles & embers | S | 0–2 step 0.05 · 1 | A | L | Per-system response | How strongly nearby fire, smoke, and ambient emitter particles scatter when a shockwave sweeps past. |
+| impulses.weather | Rain, snow & fog | S | 0–2 step 0.05 · 1 | A | L | Per-system response | How strongly falling rain, snow, and volumetric fog part and swirl around spell blasts and wakes. |
+| impulses.combat | Combat hit & swing impulses | T | on | A | L | Per-system response | Melee blows, critical hits, and weapon swings emit localized gusts into nearby grass, cloth, particles, and mist. |
 
 **Not panel content.** `view`, `models`, `mdl` and `dbtiles` declare ChatOnly knobs and a
 diagnostic `Status` only: `/view`, `/models`, `/mdl`, `/dbtiles` and `/knobs` are their whole
@@ -1239,6 +1247,7 @@ is not "the stock one draws", it is "nothing draws". The caveat is what the buil
 | Water | water.enabled | C · live | off draws no water at all: there is no stock water pass behind it. |
 | Particles | particles.enabled | C · live | off draws no particles at all. |
 | Particle simulation | emitsim.enabled | C · live | off steps nothing: every particle freezes. Parented on `particles.enabled`. |
+| World impulses | impulses.enabled | U · live | off clears and halts global shockwaves and wakes across grass, cloth, water, particles, weather, fog, and air. |
 | Cloaks and hair | dangly.enabled | C · live | off leaves the parts rigid; nothing else sways them. |
 | Baked lighting | lightmap.enabled | C · live | off is the live light loop (the four DB-mode edges, ADR 0028, still own the tables). |
 | Model detail | lod.enabled | C · live | off draws every model at full detail at every distance. |

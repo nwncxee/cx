@@ -243,7 +243,9 @@ internal static unsafe partial class EmitterSim
 
         if (e.WindStrength > 0f && step2 > 1e-4f && IsProjectileBlast(in e, out ModelDef? pModel))
         {
-            AirScene.ProjectileWake(e.M.PrevPos, e.M.Pos, BlastTint(pModel, in e, out _));
+            Vector3 pTint = BlastTint(pModel, in e, out _);
+            WorldImpulses.ProjectileWake(e.M.PrevPos, e.M.Pos, pTint);
+            AirScene.OnProjectileWake(e.M.PrevPos, e.M.Pos);
         }
 
         int n = (int)e.BirthRate;
@@ -275,7 +277,11 @@ internal static unsafe partial class EmitterSim
                     if (!IsProjectileBlast(in e, out ModelDef? bModel))
                     {
                         GroundMist.Blast(e.M.Pos, gust);
-                        AirScene.Blast(e.M.Pos, gust, BlastTint(bModel, in e, out float glowScale), glowScale);
+                        Vector3 bTint = BlastTint(bModel, in e, out float glowScale);
+                        uint srcObj = (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartObj[e.Part].Value : 0u;
+                        uint srcModel = WorldImpulses.ModelHash(bModel?.Name);
+                        WorldImpulses.Blast(e.M.Pos, gust, bTint, glowScale, strength: 1f, sourceObj: srcObj, sourceModel: srcModel);
+                        AirScene.OnBlast(e.M.Pos, gust);
                     }
                 }
                 n = Room(ref slot, n);

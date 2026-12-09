@@ -18,6 +18,8 @@ uniform mat4 uInvVP;      // the main view's inverse view-projection: this pixel
 // like the fogged geometry beside it, and the band stands down
 #include "cx_fogdecl.glsl"
 #include "cx_vfog.glsl"
+#define CX_IMP_AIR_RIP 1
+#include "cx_impulses.glsl"
 uniform float uStrength;
 uniform int uMode;
 uniform float uKnee;
@@ -88,8 +90,25 @@ void main()
     // geometry and standing still paints flat grey.
     if (uViz == 4) { frag = vec4(0.5 + textureLod(uBloom, vUV, 0.0).rg / 64.0, 0.5, 1.0); return; }
 
-    vec4 hdr = texture(uHdr, vUV);
-    vec3 c = hdr.rgb;
+    vec2 ripUv = vec2(0.0);
+    float ripSheen = 0.0;
+    if (uImpCounts.x > 0 && uImpScale.x > 0.0)
+    {
+        float sceneDist = 0.0;
+        if (uSkyCover == 0)
+        {
+            float d = texture(uDepth, vUV).r;
+            if (d > 0.0)
+            {
+                vec4 wp = uInvVP * vec4(vUV * 2.0 - 1.0, d, 1.0);
+                if (abs(wp.w) > 1e-6) sceneDist = length(wp.xyz / wp.w - uEyePos);
+            }
+        }
+        CxImpAirRip(vUV, uEyePos, uInvVP, sceneDist, ripUv, ripSheen);
+    }
+    vec2 sampleUv = clamp(vUV + ripUv, vec2(0.001), vec2(0.999));
+    vec4 hdr = texture(uHdr, sampleUv);
+    vec3 c = hdr.rgb + vec3(0.88, 0.94, 1.0) * ripSheen;
     float sky = CxSky();
     if (uSkyBare != 0 && uSkyFogged == 0 && CxVFogOn() && sky > 0.0) { vec4 v = CxVFogSkyUv(vUV); c = mix(c, c * v.a + v.rgb, sky); }
     vec3 b = uStrength > 0.0 ? textureLod(uBloom, vUV, 0.0).rgb * uStrength : vec3(0.0);

@@ -506,7 +506,7 @@ public sealed unsafe partial class AlloyRenderer
         return loose >= 0 && pass >= 0;
     }
 
-    private enum VkDefUboKind : byte { Zero, Loose, Pass, Deferred }
+    private enum VkDefUboKind : byte { Zero, Loose, Pass, Deferred, Impulses }
     private enum VkDefSsboKind : byte { Zero, Draw, DrawIdx, Lights, DeferredStats, ClusterCount, ClusterIdx, Movers, Chart }
     private enum VkDefSampledKind : byte { Colour, MoverOcc, Gbuf0, Gbuf1, Gbuf2, GbufDepth, ShadowVis, ShadowKey, VfHist }
 
@@ -566,6 +566,7 @@ public sealed unsafe partial class AlloyRenderer
             UboSlots.Loose => VkDefUboKind.Loose,
             UboSlots.Pass => VkDefUboKind.Pass,
             UboSlots.Deferred => VkDefUboKind.Deferred,
+            UboSlots.Impulses => VkDefUboKind.Impulses,
             _ => VkDefUboKind.Zero,
         };
 
@@ -623,6 +624,7 @@ public sealed unsafe partial class AlloyRenderer
                 VkDefUboKind.Loose => new BufferBinding(e.Binding, s.Arena, loose, st.Block.Length),
                 VkDefUboKind.Pass => new BufferBinding(e.Binding, s.Arena, pass, PassBytes),
                 VkDefUboKind.Deferred => new BufferBinding(e.Binding, d.Block),
+                VkDefUboKind.Impulses => new BufferBinding(e.Binding, !s.Impulses.IsNull ? s.Impulses : s.ZeroUbo),
                 _ => new BufferBinding(e.Binding, s.ZeroUbo),
             };
         }

@@ -193,6 +193,13 @@ internal static unsafe partial class EmitterSim
     {
         Quat rebase = QMul(e.M.Orient, Conj(e.M.PrevRot));
         bool wind = (e.Flags & FWind) != 0;
+        // Never displace solid 3D chunks (e.g. Ice Storm shards, boulders), locally-inherited effects, or heavy
+        // ballistic/bouncing projectiles; wind-affected emitters take full push, light ambient smoke/embers take a mild one.
+        bool lightAmbient = !wind && (e.Flags & FBounce) == 0 && e.Gravity <= 0.05f && e.Velocity <= 3.5f;
+        bool imp = WorldImpulses.HasActive && !slot.Chunk && !e.Chunk && (e.Flags & FInherit) == 0 && (wind || lightAmbient);
+        float impScale = wind ? 1f : 0.45f;
+        uint impObj = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartObj[e.Part].Value : 0u;
+        uint impModel = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? WorldImpulses.ModelHash(SceneDb.PartModel[e.Part]?.Name) : 0u;
         bool bounce = (e.Flags & FBounce) != 0 && !e.Scene.IsNull;
         float grav = e.Gravity * Gravity * dt;
         for (int i = 0; i < slot.Live; i++)
@@ -204,6 +211,7 @@ internal static unsafe partial class EmitterSim
             float decay = p.InhDecay;
             Vector3 pos = start + p.Vel * dt + p.InhVel * (decay * dt);
             if (wind) pos += Wind(in e, scene, pos, dt);
+            if (imp) pos += WorldImpulses.SampleParticleDisplacement(pos, dt, impObj, impModel) * impScale;
             Vector3 v = p.Vel;
             p.Vel = new Vector3(v.X, v.Y, v.Z + grav);
             p.InhDecay = MathF.Abs((1f - dt) * decay);
@@ -226,6 +234,9 @@ internal static unsafe partial class EmitterSim
 
         Quat rebase = QMul(e.M.Orient, Conj(e.M.PrevRot));
         bool wind = (e.Flags & FWind) != 0;
+        bool imp = wind && !slot.Chunk && !e.Chunk && WorldImpulses.HasActive;
+        uint impObj = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartObj[e.Part].Value : 0u;
+        uint impModel = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? WorldImpulses.ModelHash(SceneDb.PartModel[e.Part]?.Name) : 0u;
         bool bounce = (e.Flags & FBounce) != 0 && !e.Scene.IsNull;
         float life = e.Life, comb = e.CombineTime;
         float grav = e.Gravity * Gravity * dt;
@@ -237,6 +248,7 @@ internal static unsafe partial class EmitterSim
             Vector3 start = Carry(ref e, p, rebase);
             Vector3 ball = start + p.Vel * dt;
             if (wind) ball += Wind(in e, scene, ball, dt);
+            if (imp) ball += WorldImpulses.SampleParticleDisplacement(ball, dt, impObj, impModel);
 
             float t = life > 0f ? MathF.Min(1f, p.Age / life) : 1f;
             float u = 1f - t, tt = t * t;
@@ -261,6 +273,9 @@ internal static unsafe partial class EmitterSim
 
         Quat rebase = QMul(e.M.Orient, Conj(e.M.PrevRot));
         bool wind = (e.Flags & FWind) != 0;
+        bool imp = wind && !slot.Chunk && !e.Chunk && WorldImpulses.HasActive;
+        uint impObj = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartObj[e.Part].Value : 0u;
+        uint impModel = imp && (uint)e.Part < (uint)SceneDb.MaxParts ? WorldImpulses.ModelHash(SceneDb.PartModel[e.Part]?.Name) : 0u;
         bool bounce = (e.Flags & FBounce) != 0 && !e.Scene.IsNull;
         float dead = e.DeadSpace, dead2 = dead * dead;
         float keep = MathF.Pow(e.P2pDrag, dt), accel = e.P2pGrav;
@@ -273,6 +288,7 @@ internal static unsafe partial class EmitterSim
             Vector3 start = Carry(ref e, p, rebase);
             Vector3 ball = start + p.Vel * dt;
             if (wind) ball += Wind(in e, scene, ball, dt);
+            if (imp) ball += WorldImpulses.SampleParticleDisplacement(ball, dt, impObj, impModel);
             if ((tip - start).LengthSquared() <= dead2) { p.Age = life; continue; }
 
             p.Vel *= keep;

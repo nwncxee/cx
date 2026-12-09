@@ -28,6 +28,7 @@ uniform int uLit;
 uniform int uGroundOn;         // 1 = the fade goes out through the ground blend; 0 = the blade shrinks instead
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"
+#include "cx_impulses.glsl"
 out vec3 vLight;
 out vec3 vWorld;
 out vec3 vNrm;

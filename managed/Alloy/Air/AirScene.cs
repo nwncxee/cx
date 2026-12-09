@@ -122,6 +122,7 @@ internal static partial class AirScene
     {
         var s = new AirSceneState { Look = look, Night = night, Indoors = indoors, Fresh = true, Gen = _s.Gen + 1, ColumnGen = _s.ColumnGen + 1, Held = Air.Enabled.Enforced, HeldOn = Air.Enabled.V, Dial = Air.Dust.V };
         _s = s;
+        WorldImpulses.ResetIfStandalone();
         if (!GroundMist.Corner(out s.Ox, out s.Oy, out s.Feet)) return;
         s.Laid = true;
         s.Lays = GroundMist.Lays;
@@ -361,7 +362,6 @@ internal static partial class AirScene
             s.Stepped = s.Fresh = false;
             s.Front = default;
             s.Wave.Reset();
-            s.Waves.Reset();
             s.Spindrift.Reset();
             s.Ribbons.Reset();
             return;
@@ -377,7 +377,7 @@ internal static partial class AirScene
         if (speed > 0f) s.Dir = wind / speed;
         s.Drift = wind * DriftShare;
         StepWindWave(s, dt, wind);
-        StepWaves(s, dt);
+        WorldImpulses.StepIfStandalone(dt);
         StepMotes(s, dt);
         StepPollen(s, dt);
         StepLeaves(s, dt);
@@ -534,9 +534,9 @@ internal static partial class AirScene
         }
     }
 
-    /// <summary>A creature that stepped from <paramref name="was"/> to <paramref name="now"/> clears the dust at its feet,
-    /// which closes back over its path, and swirls the motes it passes through. Hot: allocates nothing; at Low and with the air off it parts nothing.</summary>
-    internal static void Part(Vector3 was, Vector3 now)
+    /// <summary>Air-local response to a walker stepping from <paramref name="was"/> to <paramref name="now"/>: clears
+    /// dust columns at its feet and swirls nearby grains and ribbons when Air is live.</summary>
+    internal static void OnPart(Vector3 was, Vector3 now)
     {
         AirSceneState s = _s;
         if (!s.Laid || !On(s) || Air.Still) return;
@@ -561,7 +561,14 @@ internal static partial class AirScene
         s.ColumnGen++;
         Stir(s, was, now);
         DeflectRibbonsWalker(s, now);
-        AddWake(s, was, now, radius: 0.90f, life: 1.85f, tintSrgb: default, crestBoost: 0.35f, isProjectile: false);
+    }
+
+    /// <summary>A creature that stepped from <paramref name="was"/> to <paramref name="now"/> clears the dust at its feet,
+    /// records a global walker wake, and swirls the motes it passes through. Hot: allocates nothing.</summary>
+    internal static void Part(Vector3 was, Vector3 now)
+    {
+        WorldImpulses.WalkerWake(was, now);
+        OnPart(was, now);
     }
 
     /// <summary>Send a front along <paramref name="dir"/> for a change of <paramref name="change"/> metres a second.</summary>
@@ -593,10 +600,13 @@ internal static partial class AirScene
                 int c = row + x;
                 bool dust = s.Dust[c] > 0f, mist = s.Mist[c] > 0f;
                 if (!dust && !mist) continue;
-                Vector2 at = new Vector2(s.Ox + x + 0.5f, s.Oy + y + 0.5f) - s.Feet;
+                Vector2 world = new(s.Ox + x + 0.5f, s.Oy + y + 0.5f);
+                Vector2 at = world - s.Feet;
                 float along = Vector2.Dot(at, f.Dir);
                 if (along <= from || along > to) continue;
-                float torn = MathF.Min(tear * (1f + Streak * Uneven(Vector2.Dot(at, across))), 1f);
+                float gustMask = WorldImpulses.GustMaskAt(world);
+                if (gustMask <= 0.05f) continue;
+                float torn = MathF.Min(tear * (1f + Streak * Uneven(Vector2.Dot(at, across))), 1f) * gustMask;
                 if (dust)
                 {
                     s.Dust[c] *= 1f - torn;
@@ -799,7 +809,11 @@ internal static partial class AirScene
     internal static Vector2 Motion(float x, float y) => _s.Drift;
 
     /// <summary>Drop the area's air.</summary>
-    internal static void Reset() => _s = new AirSceneState { Gen = _s.Gen + 1, ColumnGen = _s.ColumnGen + 1 };
+    internal static void Reset()
+    {
+        _s = new AirSceneState { Gen = _s.Gen + 1, ColumnGen = _s.ColumnGen + 1 };
+        WorldImpulses.ResetIfStandalone();
+    }
 }
 
 /// <summary>Everything the air holds for one area: its look, its columns over the mist grid and the front crossing it.</summary>
@@ -809,7 +823,6 @@ internal sealed class AirSceneState
     public AirLook Look;
     public bool Night;
     public readonly AirWindWave Wave = new();
-    public readonly AirWaves Waves = new();
     public readonly AirMotes Motes = new();
     public readonly AirSpindrift Spindrift = new();
     public readonly AirRibbons Ribbons = new();

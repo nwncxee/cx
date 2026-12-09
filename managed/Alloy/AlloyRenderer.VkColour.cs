@@ -275,11 +275,13 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>Render passes flushed over <see cref="Depth"/> on this device: the count the air's place in the frame is read against.</summary>
         public int WorldPasses;
         public int W, H;
-        public BufferId Records, Slots, BonesA, BonesB, TexH, Arena, ZeroUbo, ZeroSsbo, Plt;
+        public BufferId Records, Slots, BonesA, BonesB, TexH, Arena, ZeroUbo, ZeroSsbo, Plt, Impulses;
         public long RecCap, SlotCap, BoneCapA, BoneCapB, TexHCap, PltCap;
         public int BonesParity, BoneSeedAllFrames = 2;
         /// <summary>Frame clock latched once at the head of <see cref="VkRecordFrame"/>, shared by every program's <c>uNow</c>.</summary>
         public float FrameNow;
+        /// <summary>Inverse view-projection of the main view regardless of whether a sky dome drew (used by resolve air-rip in interiors).</summary>
+        public Matrix4x4 MainInvVp;
         /// <summary>The PLT rows' and master palette's send counts last mirrored; -1 = never.</summary>
         public long PltSends = -1, PaletteSends = -1;
         public ImageId Palette;
@@ -465,6 +467,12 @@ public sealed unsafe partial class AlloyRenderer
         s.ZeroUbo = vk.CreateBuffer(new BufferDesc(ZeroUboBytes, BufferUse.Uniform, MemoryKind.Device, "vk zero block"));
         s.ZeroSsbo = vk.CreateBuffer(new BufferDesc(ZeroSsboBytes, BufferUse.Storage, MemoryKind.Device, "vk zero storage"));
         s.Arena = vk.CreateBuffer(new BufferDesc(ArenaCap, BufferUse.Uniform, MemoryKind.Upload, "vk uniform arena"));
+        s.Impulses = vk.CreateBuffer(new BufferDesc(Std140.BlockBytes<ImpulseBlock>(), BufferUse.Uniform, MemoryKind.Upload, "vk world impulses"));
+        if (!s.Impulses.IsNull)
+        {
+            ImpulseBlock emptyImp = default;
+            vk.Upload(s.Impulses, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<ImpulseBlock>(in emptyImp)));
+        }
         s.Linear = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
         s.Shadow = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp, GlDepth.NearerOrEqual));
         s.Raw = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.None, Wrap.Clamp));
@@ -483,7 +491,7 @@ public sealed unsafe partial class AlloyRenderer
         s.SsrRecW = PackedColour.Or16F(vk, SsrAttach, SsrRecWLabel, log, SsrRecUnneeded);
         s.Side = new CommandList("vulkan colour pass", 1 << 20, log);
         s.Async = new CommandList("vulkan async", 64 << 10, log) { Async = true };
-        if (s.ZeroUbo.IsNull || s.ZeroSsbo.IsNull || s.Arena.IsNull || s.Tex2D.IsNull || s.TexU2D.IsNull || s.Tex2DArray.IsNull
+        if (s.ZeroUbo.IsNull || s.ZeroSsbo.IsNull || s.Arena.IsNull || s.Impulses.IsNull || s.Tex2D.IsNull || s.TexU2D.IsNull || s.Tex2DArray.IsNull
             || s.Tex3D.IsNull || s.TexCube.IsNull || s.TexCubeArray.IsNull || s.Depth2DArray.IsNull || s.DepthCubeArray.IsNull
             || s.DecalLayer.IsNull || s.DecalSurf.IsNull || s.Linear.IsNull || s.Shadow.IsNull || s.Raw.IsNull)
         {
@@ -828,6 +836,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 VkUboKind.Loose when looseAt >= 0 => new BufferBinding(e.Binding, s.Arena, looseAt, p.Block.Length),
                 VkUboKind.Engine when engAt >= 0 => new BufferBinding(e.Binding, s.Arena, engAt, EngineBytes),
+                VkUboKind.Impulses when !s.Impulses.IsNull => new BufferBinding(e.Binding, s.Impulses),
                 _ => new BufferBinding(e.Binding, s.ZeroUbo),
             };
         }
@@ -1207,7 +1216,7 @@ public sealed unsafe partial class AlloyRenderer
         FrameTap.TakeVk(vk, s.Hdr, s.W, s.H);
     }
 
-    private enum VkUboKind : byte { Zero, Loose, Pass, Engine, ProbeSh }
+    private enum VkUboKind : byte { Zero, Loose, Pass, Engine, ProbeSh, Impulses }
     private enum VkSsboKind : byte { Zero, Lights, ClusterCount, ClusterIdx, Movers, Content, Draw, DrawIdx, Bones, TexH, Plt, Chart }
     private enum VkStandInKind : byte { Tex2D, TexU2D, Tex2DArray, Depth2DArrayShadow, TexCube, DepthCubeArray, DepthCubeArrayShadow, Tex3D }
     private enum VkSampledKind : byte
@@ -1286,6 +1295,7 @@ public sealed unsafe partial class AlloyRenderer
              : b == UboSlots.Loose ? VkUboKind.Loose
              : b == UboSlots.Pass ? VkUboKind.Pass
              : b == UboSlots.Engine ? VkUboKind.Engine
+             : b == UboSlots.Impulses ? VkUboKind.Impulses
              : VkUboKind.Zero;
 
         private static VkSsboKind ResolveSsbo(uint b) => b switch
@@ -1389,6 +1399,9 @@ public sealed unsafe partial class AlloyRenderer
                     int eng = VkEngine();
                     ubo[nu++] = eng >= 0 ? new BufferBinding(e.Binding, s.Arena, eng, EngineBytes)
                                          : new BufferBinding(e.Binding, s.ZeroUbo);
+                    break;
+                case VkUboKind.Impulses:
+                    ubo[nu++] = new BufferBinding(e.Binding, !s.Impulses.IsNull ? s.Impulses : s.ZeroUbo);
                     break;
                 default:
                     ubo[nu++] = new BufferBinding(e.Binding, s.ZeroUbo);

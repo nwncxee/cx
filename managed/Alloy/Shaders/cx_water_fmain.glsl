@@ -94,8 +94,7 @@ float CxMainWaveSampleNoise(vec2 xy)
 
 float CxMainWaveWithNoise(inout vec3 vPos, float fMainWaveNoise)
 {
-    // ponytail: stock calls SetupLocalWind(vPos) here for the windPointSources splash rings. No feed
-    // for that array yet (#340); the offset it would add is zero.
+    float impRipple = CxImpWaterRipple(vPos);
     vPos -= vAreaWindDirection * (fMainWaveNoise * fMainWaveAmplitude * 2.0 - 5.0 * fArealVariation);
     float fNoise = texture(uNoise, -vPos.xy * fMainWaveNoiseFrequency).r * fMainWaveNoiseModifier;
 
@@ -106,7 +105,7 @@ float CxMainWaveWithNoise(inout vec3 vPos, float fMainWaveNoise)
     fWave *= fWave;
     fWave = 2.0 * fWave - CxSqr(fWave);
     fWave += CxSqr(fWave);
-    return fMainWaveAmplitude * CxSqr(fMainWaveNoise) * (fWave - 1.0);
+    return fMainWaveAmplitude * CxSqr(fMainWaveNoise) * (fWave - 1.0) + impRipple;
 }
 
 float CxMainWaveOffset(inout vec3 vPos)

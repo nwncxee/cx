@@ -675,11 +675,10 @@ internal static class AirWindCraftApprovedExamples
                 $"Air.Quality=low resets waves/wakes (waves={AirScene.ActiveWaveCount}, wakes={AirScene.ActiveWakeCount})");
 
             string cs = ShaderSource.Get(AirScene.ShdCs + ".glsl");
-            check.Expect(cs.Contains("uAirWaveCount", StringComparison.Ordinal)
-                      && cs.Contains("uAirWavePos[8]", StringComparison.Ordinal)
-                      && cs.Contains("uAirWakeCount", StringComparison.Ordinal)
+            check.Expect(cs.Contains("uniform CxImpulses", StringComparison.Ordinal)
+                      && cs.Contains("CxAirWaveCount()", StringComparison.Ordinal)
                       && cs.Contains("vec2 CxAirLayer(", StringComparison.Ordinal),
-                "cx_airdust_cs.glsl declares shockwave/wake uniforms and preserves CxAirLayer");
+                "cx_airdust_cs.glsl reads global CxImpulses shockwave/wake block and preserves CxAirLayer");
         }
         finally
         {

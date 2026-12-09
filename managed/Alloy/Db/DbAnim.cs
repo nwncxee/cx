@@ -596,7 +596,8 @@ public static unsafe partial class DbAnim
         SceneDb.ObjMistPrev[i] = now;
         if (was == now) return;
         CX.Alloy.GroundMist.Part(was, now);
-        CX.Alloy.AirScene.Part(was, now);
+        CX.Alloy.WorldImpulses.WalkerWake(was, now);
+        CX.Alloy.AirScene.OnPart(was, now);
     }
 
     /// <summary>The radius <c>Gob::Animate</c>'s gust call site passes.</summary>
