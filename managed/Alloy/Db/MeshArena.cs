@@ -666,7 +666,7 @@ public static unsafe partial class MeshArena
             s.Mirror[o + tanWord] = BitConverter.UInt32BitsToSingle(
                 i < mesh.Tangents.Length ? PackTangent(mesh.Tangents[i]) : 0u);
             s.Mirror[o + paintWord] = BitConverter.UInt32BitsToSingle(
-                i < mesh.Colors.Length ? mesh.Colors[i] : PaintWhite);
+                i < mesh.Colors.Length ? mesh.Colors[i] : PaintDefault);
             for (int k = 1; setWord >= 0 && k <= 3; k++)
             {
                 Vector2 t = i < mesh.Uv[k].Length ? mesh.Uv[k][i] : default;

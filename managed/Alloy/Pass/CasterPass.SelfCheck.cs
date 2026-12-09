@@ -5,6 +5,7 @@ using CX.Engine;
 using CX.Framework;
 using CX.Alloy;
 using CX.Graphics;
+using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
@@ -153,21 +154,32 @@ public sealed unsafe partial class CasterPass
                   && CastMaskVs.Contains("if (bb >= 0) gl_Position = uVP * d.model * (CxSkinMat(bb) * vec4(aPos, 1.0));")
                   && CastLayerMaskVs.Contains("if (bb >= 0) gl_Position = uVP * d.model * (CxSkinMat(bb) * vec4(aPos, 1.0));")
                   && CastVs.Contains("if (bb >= 0) gl_Position = uVP * d.model * (CxSkinMat(bb) * vec4(aPos, 1.0));")
-                  // ...and the three threshold kinds pick the three numbers, each written out by hand: the
-                  // layer's own cut for a declared coverage material (so the shadow drops the texels the
-                  // draw drops), the env-alpha floor where the diffuse alpha is reflectivity, 0.2 otherwise.
+                  // ...and the threshold kinds pick the numbers, each written out by hand: the layer's own cut for a
+                  // declared coverage material, the env-alpha floor where the diffuse alpha is reflectivity, -1 for
+                  // opaque content twins, 0.2 otherwise.
                   && CutFor(coverage: true, envAlpha: false) == CasterCut.Coverage
                   && CutFor(coverage: true, envAlpha: true) == CasterCut.Coverage
                   && CutFor(coverage: false, envAlpha: true) == CasterCut.EnvAlpha
                   && CutFor(coverage: false, envAlpha: false) == CasterCut.Cutout
+                  && ContentCutFor(opaque: false, faded: false, coverage: false, envAlpha: true, ownAlpha: true) == CasterCut.Cutout
+                  && ContentCutFor(opaque: false, faded: false, coverage: false, envAlpha: true, ownAlpha: false) == CasterCut.EnvAlpha
+                  && ContentCutFor(opaque: true, faded: false, coverage: false, envAlpha: false, ownAlpha: false) == CasterCut.Opaque
+                  && ContentCutFor(opaque: true, faded: true, coverage: false, envAlpha: false, ownAlpha: false) == CasterCut.OpaqueFade
                   && Threshold(CasterCut.Coverage) == 0.01f
                   && Threshold(CasterCut.EnvAlpha) == 0.02f
                   && Threshold(CasterCut.Cutout) == 0.2f
+                  && Threshold(CasterCut.Opaque) == -1f
+                  && Threshold(CasterCut.OpaqueFade) == -1f
                   && Threshold(CasterCut.Coverage) == CoverageLayer.Cut
-                  // the kind is a 2-bit key field at 60, so the three must fit under it and leave 62 alone
-                  && (int)CasterCut.Coverage <= 3
+                  && DitherFor(CasterCut.Opaque) == 0
+                  // the kind is a 3-bit key field at KeyCut (0..7)
+                  && (int)CasterCut.OpaqueFade <= 7
                   // ...and a coverage batch always dithers: at 0 its cut would stamp a near-solid silhouette
                   && DitherFor(CasterCut.Coverage) >= 1
+                  // Content caster twin shader contract: captures post-body alpha and runs ordered Bayer dither on CX_CAST.
+                  && AlloyRenderer.OwnedLitFsMain.Contains("coverage = CxHostPost(FragmentColor).a;")
+                  && AlloyRenderer.OwnedLitFsMain.Contains("CxCastHash(uvec2(gl_FragCoord.xy) / uCastDither) > castA")
+                  && sizeof(VkContentPush) == VkGlsl.PushTailAt
                   // the coverage source is ONE answer for the draw and the caster: the diffuse alpha, except under a
                   // content pair that makes its own, which casts through its own caster twin instead
                   && CoverageLayer.HasCoverageSource((int)ShaderFeature.None)
@@ -578,19 +590,26 @@ public sealed unsafe partial class CasterPass
     /// list into batches identical to draw, and one read there and never written is a stage no frame reaches.</summary>
     private static bool KeySafe(ExtenderLog log)
     {
-        const int tex = 4660, vao = 7, prim = 4;   // tex is a GL texture name, any non-zero one
+        const int tex = 4660, vao = 7, prim = 4, feat = (int)ShaderFeature.Content0 + 5;
         long solid = BatchKey(0, (int)CasterCut.Cutout, vao, prim);
         long cut = BatchKey(tex, (int)CasterCut.Cutout, vao, prim);
-        // the window between the mask name and the (VAO, prim) pair: no field lives there, so no key may set it
+        long content = BatchKey(StageContent, (int)CasterCut.Opaque, vao, prim, feat);
+        long contentBlend = BatchKey(StageContentBlend, (int)CasterCut.Cutout, vao, prim, feat);
+        // the window between the 32-bit payload and the (VAO, prim) pair: no field lives there, so no key may set it
         long spare = ((1L << KeyPrim) - 1) & ~0xffffffffL;
         bool ok = (solid & 0xffffffffL) == 0 && (cut & 0xffffffffL) == tex
-                  && (solid & spare) == 0 && (cut & spare) == 0
-                  && StageForTex((int)(solid & 0xffffffffL)) == 0
-                  && StageForTex((int)(cut & 0xffffffffL)) == 1
-                  // ...and the masked bit sorts every cutout batch above every solid one of the same kind
-                  && cut > solid
+                  && (content & 0xffffffffL) == feat && (contentBlend & 0xffffffffL) == feat
+                  && (solid & spare) == 0 && (cut & spare) == 0 && (content & spare) == 0 && (contentBlend & spare) == 0
+                  && StageOfKey(solid) == StageSolid && StageForTex((int)(solid & 0xffffffffL)) == StageSolid
+                  && StageOfKey(cut) == StageMask && StageForTex((int)(cut & 0xffffffffL)) == StageMask
+                  && StageOfKey(content) == StageContent && IsContentStage(StageOfKey(content))
+                  && StageOfKey(contentBlend) == StageContentBlend && IsContentStage(StageOfKey(contentBlend))
+                  // stage ordering: solid < mask < content < contentBlend
+                  && cut > solid && content > cut && contentBlend > content
                   && ((solid >> KeyVao) & 0xffff) == vao && ((solid >> KeyPrim) & 0xff) == prim
-                  && ((solid >> KeyCut) & 3) == (long)CasterCut.Cutout;
+                  && ((solid >> KeyCut) & 7) == (long)CasterCut.Cutout
+                  && ((content >> KeyCut) & 7) == (long)CasterCut.Opaque
+                  && ((contentBlend >> KeyCut) & 7) == (long)CasterCut.Cutout;
         if (!ok) log.Info("CasterPass.SelfCheck FAIL: a caster batch key field is written and not decoded, or decoded "
                         + "and not written -- the draw loop would pick a stage no key can name");
         return ok;
@@ -631,7 +650,7 @@ public sealed unsafe partial class CasterPass
             }
             _gN = 1; _gGroups = 1; _gMasked = 0; _gCreatures = 0;
             _gStart[0] = 0; _gLen[0] = 1; _gDynN[0] = 0;
-            _gVao[0] = AlloyRenderer.DbVaoBase; _gPrim[0] = 0; _gTex[0] = 0; _gTexId[0] = default;
+            _gVao[0] = AlloyRenderer.DbVaoBase; _gPrim[0] = 0; _gStage[0] = StageSolid; _gContent[0] = 0; _gTex[0] = 0; _gTexId[0] = default;
             _gCut[0] = CasterCut.Cutout; _gInc.GroupKey[0] = keyA;
             _gLive[0] = 0; _gKey[0] = keyA; _gAt[0] = 0;
             StageOne(recs, 0, 0, 0, 0);
@@ -671,7 +690,7 @@ public sealed unsafe partial class CasterPass
             for (int i = 0; i < 4; i++)
             {
                 _gAt[i] = 0; _gLive[i] = 0; _gKey[i] = 0; _gLen[i] = 0; _gStart[i] = 0; _gDynN[i] = 0;
-                _gTex[i] = 0; _gTexId[i] = default; _liveDyn[i] = false; _liveSkinned[i] = false; _liveOff[i] = false;
+                _gStage[i] = 0; _gContent[i] = 0; _gTex[i] = 0; _gTexId[i] = default; _liveDyn[i] = false; _liveSkinned[i] = false; _liveOff[i] = false;
             }
             _gInc.ResetFull();
             _liveCount = prevLive; _gN = prevGN; _gGroups = prevGroups; _gMasked = prevMasked; _gCreatures = prevCreatures;

@@ -247,6 +247,8 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The material's diffuse alpha is REFLECTIVITY rather than coverage (env-mapped), so its
         /// cutout runs at the threshold that only drops empty texels.</summary>
         public bool EnvAlpha;
+        /// <summary>An opaque part -- its content caster twin runs without alpha cutout unless faded.</summary>
+        public bool Opaque;
         /// <summary>A blended part -- it casts at its record alpha (<c>rot.w</c>), so it takes the masked
         /// stage whatever its diffuse says.</summary>
         public bool Blended;
@@ -284,6 +286,20 @@ public sealed unsafe partial class AlloyRenderer
         if (!_castOk[slot]) { CasterNoRecord++; return false; }
         return TryCasterGeom(slot, out f);
     }
+
+    /// <summary>The content feature with caster twins available for this slot, or 0.</summary>
+    internal static int CasterContentFeature(int slot, bool blended)
+    {
+        int feat = ShaderFeatures.WithPose((int)_oFeat[slot * 4], _oBone[slot] >= 0);
+        // Both caster twins exist together; Vulkan dispatches the layered variant.
+        return (ContentPrograms.HasDeferred(feat)
+                || (!blended && ContentPrograms.IsForwardOnly(feat))
+                || (blended && (ContentPrograms.Cuts(feat) || ContentPrograms.SetsAlpha(feat))))
+               && ContentPrograms.OwnDepth(feat)
+               && ContentPrograms.CastProgram(feat, false) != 0
+               && ContentPrograms.CastProgram(feat, true) != 0 ? feat : 0;
+    }
+
     /// <summary><see cref="TryCaster"/> without the admission gate: the geometry facts of a freshly seated
     /// slot whose record has not landed yet, so the standing caster list can take it as an OFF entry that the
     /// stage's admission turns on.</summary>
@@ -291,6 +307,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         f = default;
         if (_oTri[slot] == IntPtr.Zero || _oCls[slot] > (byte)AlloyClass.Blended) return false;
+        f.Opaque = _oCls[slot] == (byte)AlloyClass.Opaque;
         f.Blended = _oCls[slot] == (byte)AlloyClass.Blended;
         f.Faded = !f.Blended && _castFaded[slot];
         f.Slot = slot;
@@ -299,14 +316,7 @@ public sealed unsafe partial class AlloyRenderer
         // range-tests it first.
         f.Item = _oItem[slot]; f.Prim = _oPrim[slot]; f.Vao = CasterVaoId(slot);
         f.EnvAlpha = (_oSlots[slot] & EnvSlot) != 0;
-        int feat = ShaderFeatures.WithPose((int)_oFeat[slot * 4], _oBone[slot] >= 0);
-        // both caster twins, because one list stages for the single views and the layered ones alike
-        f.Content = (ContentPrograms.HasDeferred(feat)
-                     || (!f.Blended && ContentPrograms.IsForwardOnly(feat))
-                     || (f.Blended && (ContentPrograms.Cuts(feat) || ContentPrograms.SetsAlpha(feat))))
-                    && ContentPrograms.OwnDepth(feat)
-                    && ContentPrograms.CastProgram(feat, false) != 0
-                    && ContentPrograms.CastProgram(feat, true) != 0 ? feat : 0;
+        f.Content = CasterContentFeature(slot, f.Blended);
         if (f.Blended && _oBone[slot] >= 0 && f.Content == 0) return false;   // posed: no mask stage, see SetCastOk
         f.Skinned = _oBone[slot] >= 0;
         // CX-227: a part whose coverage source the depth stage can also sample; one whose cannot keeps the

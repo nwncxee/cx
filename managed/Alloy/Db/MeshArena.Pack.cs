@@ -8,9 +8,10 @@ namespace CX.Alloy.Db;
 /// the whole contract between <c>MeshDef</c> and the GLSL -- there is no intermediate float form.</summary>
 public static unsafe partial class MeshArena
 {
-    /// <summary>What the paint word holds for a mesh with no colour stream: opaque white, the identity for a
-    /// multiply, so a consumer needs no "does this mesh carry paint" branch.</summary>
-    internal const uint PaintWhite = 0xFFFFFFFFu;   // not-an-offset: four RGBA8 channels at full scale
+    /// <summary>What the paint word holds for a mesh with no <c>.mdl</c> <c>colors</c> stream: opaque black
+    /// <c>(0, 0, 0, 1)</c>, matching OpenGL's disabled generic vertex attribute default when
+    /// <c>VertexPrimitiveFlat::SetupArrays</c> clears VDO bit <c>0x80</c> (<c>vCustomColor</c>).</summary>
+    internal const uint PaintDefault = 0xFF000000u;   // not-an-offset: RGBA8 (0, 0, 0, 1) disabled-attrib default
 
     /// <summary>One tangent frame as <c>GL_INT_2_10_10_10_REV</c>: the unit tangent's xyz in three
     /// signed-normalized 10-bit lanes and its handedness in the 2-bit lane (+1 as 1, -1 as 3, two's

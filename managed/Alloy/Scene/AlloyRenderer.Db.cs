@@ -615,11 +615,23 @@ public sealed unsafe partial class AlloyRenderer
         bool a2c = (rf & RecipeFlag.Coverage) != 0;
         if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, slotFlags);
         if (_oCls[i] == cls && _oDecal[i] == decal && _oWash[i] == wash && _oCos[i] == wasCos && _oSin[i] == wasSin
-            && _oDst[i] == DrawRecipe.Dst(recipe) && _oLit[i] == lit && _oA2c[i] == a2c) return false;
+            && _oDst[i] == DrawRecipe.Dst(recipe) && _oLit[i] == lit && _oA2c[i] == a2c)
+        {
+            if (ShaderFeatures.IsContent(DrawRecipe.Feat(recipe)))
+            {
+                bool wasOk = _castOk[i];
+                DbSyncCastOk(i);
+                int wantContent = CasterContentFeature(i, _oCls[i] == (byte)AlloyClass.Blended);
+                if (_castOk[i] != wasOk || (_castOk[i] && CasterPass.SlotContent(i) != wantContent))
+                    castListDirty = true;
+            }
+            return false;
+        }
         byte oldCls = _oCls[i];
         bool oldA2c = _oA2c[i];
         bool oldLit = _oLit[i];
-        bool casterFactsMoved = oldCls != cls || oldA2c != a2c || oldLit != lit;
+        bool isContent = ShaderFeatures.IsContent(DrawRecipe.Feat(recipe));
+        bool casterFactsMoved = oldCls != cls || oldA2c != a2c || oldLit != lit || isContent;
         bool oldCastOk = _castOk[i], oldCastFaded = _castFaded[i];
         bool oldCover = oldCls == (byte)AlloyClass.Cutout && oldA2c;
         bool newCover = cls == (byte)AlloyClass.Cutout && a2c;
@@ -631,8 +643,10 @@ public sealed unsafe partial class AlloyRenderer
         if (casterFactsMoved)
         {
             DbSyncCastOk(i);
+            int wantContent = isContent ? CasterContentFeature(i, _oCls[i] == (byte)AlloyClass.Blended) : 0;
             if (_castOk[i] != oldCastOk || _castFaded[i] != oldCastFaded
-                || oldCover != newCover || oldBlended != newBlended)
+                || oldCover != newCover || oldBlended != newBlended
+                || (_castOk[i] && CasterPass.SlotContent(i) != wantContent))
                 castListDirty = true;
         }
         // The slot moves between passes, so its staged record and batch row are both stale.
@@ -929,7 +943,8 @@ public sealed unsafe partial class AlloyRenderer
             | ((castAlpha <= 0f ? 0 : castAlpha < 1f ? 1 : 2) << 7)
             | (!SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o]) ? (1 << 9) : 0)
             | ((_oCls[i] & 7) << 10)
-            | (_oBone[i] >= 0 ? (1 << 13) : 0));
+            | (_oBone[i] >= 0 ? (1 << 13) : 0)
+            | (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] >= 0 && CasterContentFeature(i, blended: true) != 0 ? (1 << 15) : 0));
         bool castChanged = fresh || _sphDirty.CastKey[i] != castKey;
 
         if (fresh) DbWriteStable(ref r, i);
@@ -974,7 +989,8 @@ public sealed unsafe partial class AlloyRenderer
         faded = castAlpha < 1f && _oCls[i] <= (byte)AlloyClass.Cutout;
         if (fading || tint.W <= 0f || castAlpha <= 0f) return false;
         if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) return false;
-        return _oCls[i] <= (byte)AlloyClass.Cutout || (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] < 0);
+        return _oCls[i] <= (byte)AlloyClass.Cutout
+            || (_oCls[i] == (byte)AlloyClass.Blended && (_oBone[i] < 0 || CasterContentFeature(i, blended: true) != 0));
     }
 
     /// <summary>Synchronise cast admission on the main thread from live DB columns.</summary>

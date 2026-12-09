@@ -50,11 +50,16 @@ public sealed unsafe partial class CasterPass
         /// <summary>A declared coverage material: the layer's own cut, so the shadow drops exactly the texels
         /// the draw does rather than cutting a hard 0.2 hole out of geometry that draws nearly solid.</summary>
         Coverage = 2,
+        /// <summary>An opaque content caster: no alpha cutout and no dither.</summary>
+        Opaque = 3,
+        /// <summary>An opaque content caster whose object is faded under 1: no alpha cutout, dithered on record alpha.</summary>
+        OpaqueFade = 4,
     }
 
     /// <summary>The threshold each kind tests at -- the one place a kind becomes a number.</summary>
     internal static float Threshold(CasterCut kind) => kind switch
     {
+        CasterCut.Opaque or CasterCut.OpaqueFade => -1f,
         CasterCut.Coverage => CoverageLayer.Cut,
         CasterCut.EnvAlpha => EnvAlphaDiscard,
         _ => CutoutDiscard,
@@ -65,11 +70,23 @@ public sealed unsafe partial class CasterPass
     internal static CasterCut CutFor(bool coverage, bool envAlpha)
         => coverage ? CasterCut.Coverage : envAlpha ? CasterCut.EnvAlpha : CasterCut.Cutout;
 
+    /// <summary>Threshold kind for a content caster twin. An own-alpha content shader ignores material env-alpha
+    /// downgrades because its computed <c>FragmentColor.a</c> is coverage rather than reflectivity.</summary>
+    internal static CasterCut ContentCutFor(bool opaque, bool faded, bool coverage, bool envAlpha, bool ownAlpha)
+        => opaque ? (faded ? CasterCut.OpaqueFade : CasterCut.Opaque)
+         : coverage ? CasterCut.Coverage
+         : (!ownAlpha && envAlpha) ? CasterCut.EnvAlpha
+         : CasterCut.Cutout;
+
     /// <summary>The ordered-dither block for a batch of this kind. A coverage batch always dithers: the
     /// dither IS how the shadow map carries fractional coverage, so at 0 its cut would stamp a near-solid
     /// silhouette -- strictly worse than the 0.2 one it replaced.</summary>
-    internal static int DitherFor(CasterCut kind)
-        => kind == CasterCut.Coverage ? Math.Max(_maskDither, 1) : _maskDither;
+    internal static int DitherFor(CasterCut kind) => kind switch
+    {
+        CasterCut.Opaque => 0,
+        CasterCut.Coverage => Math.Max(_maskDither, 1),
+        _ => _maskDither,
+    };
 
     /// <summary>Does this texture carry coverage? Answered once by a level-0 readback, because
     /// <c>Material::GetIsOpaque</c> @0x4c6190 short-circuits on an env map, the gob alpha and its own memo,

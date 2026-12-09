@@ -10,7 +10,7 @@ layout(location = 2) in vec3 aNrm;
 layout(location = 3) in vec2 aChart;
 // CX-221: the mesh arena's two packed words. aTangent is INT_2_10_10_10_REV -- xyz the model-space tangent,
 // w the handedness -- and a ZERO w is "this mesh carries no frame", which is what sends the fragment stage
-// back to its derivative frame. aPaint is the mesh's normalized RGBA8 vertex paint, white where it has none.
+// back to its derivative frame. aPaint is the mesh's normalized RGBA8 vertex paint, opaque black where it has none.
 layout(location = 4) in vec4 aTangent;
 layout(location = 5) in vec4 aPaint;
 #include "cx_drawbuf.glsl"

@@ -513,10 +513,10 @@ internal static unsafe partial class MeshChart
             _stage[o + 8] = j.ChartUv[i * 2]; _stage[o + 9] = j.ChartUv[i * 2 + 1];
             // ...and the arena's two packed words, straight off the source vertex the chart split this one
             // from. A job that never carried them (no packed source) writes the zero tangent -- the lit
-            // stage's derivative fallback -- and neutral white paint.
+            // stage's derivative fallback -- and GL's disabled-attrib black (0, 0, 0, 1) paint default.
             _stage[o + tanWord] = BitConverter.UInt32BitsToSingle(j.HasPacked ? j.Tan[src] : 0u);
             _stage[o + tanWord + 1] = BitConverter.UInt32BitsToSingle(
-                j.HasPacked ? j.Paint[src] : CX.Alloy.Db.MeshArena.PaintWhite);
+                j.HasPacked ? j.Paint[src] : CX.Alloy.Db.MeshArena.PaintDefault);
             if (setWord >= 0) j.UvSets.AsSpan(src * 6, 6).CopyTo(_stage.AsSpan(o + setWord, 6));
         }
         return CX.Alloy.Db.MeshArena.AcquireRaw(PlacedKey(j.Content, j.Bmin), j.Format, n,

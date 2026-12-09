@@ -30,6 +30,7 @@ public static unsafe partial class DbFeed
             DrawOrder(check, log);
             RecipeReuse(check);
             ContentDecalPromotion(check);
+            ContentBlendedSkinnedCasterSettle(check);
         }
         finally
         {
@@ -714,6 +715,103 @@ public static unsafe partial class DbFeed
             MtrDef.Bytes = savedBytes;
             MeshArena.FrameEdgeForCheck();
             AlloyRenderer.DbTableRestore(snap);
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
+    }
+
+    /// <summary>A blended skinned part with an alpha-altering custom shader stays excluded before its content pair
+    /// settles, admits to shadows through <see cref="FoldFrame"/> once settled (even though its class stayed Blended),
+    /// and revokes again if settled without own depth.</summary>
+    private static void ContentBlendedSkinnedCasterSettle(Checker check)
+    {
+        bool wasSkinning = AlloyRenderer.SelfCheckSkinning(true);
+        AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
+        Func<string, byte[]?>? savedBytes = MtrDef.Bytes;
+        DbId sc = SceneDb.Scenes.Alloc(), o = SceneDb.Objects.Alloc(), h = SceneDb.Parts.Alloc();
+        ModelDef? m = null;
+        try
+        {
+            SceneDb.SceneIsWorld[sc.Index] = true;
+            MtrDef.Forget();
+            MtrDef.Bytes = n => n == "cx_sc_cast_con"
+                ? System.Text.Encoding.ASCII.GetBytes("transparency 1\ncustomShaderVS cx_sc_cast_vs\ncustomShaderFS cx_sc_cast_fs\n")
+                : null;
+            var mesh = new MeshDef
+            {
+                Positions = new[] { Vector3.Zero, Vector3.UnitX, new Vector3(1f, 1f, 0f), Vector3.UnitY },
+                Normals = new[] { Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ },
+                Indices = new uint[] { 0, 1, 2, 0, 2, 3 },
+                BMin = Vector3.Zero,
+                BMax = new Vector3(1f, 1f, 0.1f),
+                Radius = 1f,
+                TransparencyHint = 1,
+                MaterialName = "cx_sc_cast_con",
+                Textures = new[] { "cx_selfcheck_cast_dif", "", "", "" },
+            };
+            mesh.Uv[0] = new[] { Vector2.Zero, Vector2.UnitX, Vector2.One, Vector2.UnitY };
+            var skin = new SkinDef
+            {
+                Bones = new uint[] { 0u, 0u, 0u, 0u },
+                Weights = new[] { Vector4.UnitX, Vector4.UnitX, Vector4.UnitX, Vector4.UnitX },
+            };
+            m = new ModelDef { Name = "cx_sc_cast_skin_mdl", ContentHash = 0xCA57_5B12UL };
+            m.Nodes = new[]
+            {
+                new NodeDef { Name = "root", Index = 0, Kind = NodeKind.Dummy },
+                new NodeDef { Name = "hair", Index = 1, Parent = 0, Kind = NodeKind.Skin, Mesh = mesh, Skin = skin },
+            };
+            SetUp(o, h, m, 1);
+            SceneDb.ObjScene[o.Index] = sc;
+            SceneDb.ObjTint[o.Index] = Vector4.One;
+            SceneDb.ObjVisible[o.Index] = true;
+            SceneDb.PartEnabled[h.Index] = true;
+            SceneDb.PartAlpha[h.Index] = 1f;
+            SceneDb.PartFade[h.Index] = 1f;
+            SceneDb.PartBoneBase[h.Index] = 16;
+            TakeFrame();
+            int recipe = SceneDb.PartRecipe[h.Index];
+            if (recipe >= 0) TexRegistry.Land(DrawRecipe.Tex(recipe, 0), 9991u, 16, 1ul, TexCoverage.Blended);
+            AlloyRenderer.DbOrder();
+            AlloyRenderer.PoseSkinned();
+            SceneDb.Parts.Mark(h.Index, Dirty.Anim);
+            FoldFrame();
+
+            int slot = SceneDb.PartSlot[h.Index];
+            int feat = recipe >= 0 ? DrawRecipe.Feat(recipe) : 0;
+            check.Expect(slot >= 0 && ShaderFeatures.IsContent(feat)
+                         && AlloyRenderer.ClsOfForSelfCheck(slot) == (int)AlloyClass.Blended
+                         && AlloyRenderer.SlotSkinned(slot) && !AlloyRenderer.CastOk(slot),
+                         $"an unsettled blended skinned content part stays excluded from shadow casting (slot={slot} feat={feat} cls={(slot >= 0 ? AlloyRenderer.ClsOfForSelfCheck(slot) : -1)} skin={(slot >= 0 && AlloyRenderer.SlotSkinned(slot))} castOk={(slot >= 0 && AlloyRenderer.CastOk(slot))})");
+
+            ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: true, setsAlpha: true, forwardOnly: true);
+            FoldFrame();
+            bool admitted = slot >= 0 && AlloyRenderer.CastOk(slot)
+                            && AlloyRenderer.TryCaster(slot, out AlloyRenderer.CasterFacts f)
+                            && f.Blended && f.Skinned && f.Content == feat;
+            check.Expect(admitted,
+                         "settling a forward-only alpha-altering content pair admits the blended skinned caster through FoldFrame");
+
+            ContentPrograms.SelfCheckSettle(feat, vsStock: true, cuts: false, setsAlpha: false, forwardOnly: false);
+            FoldFrame();
+            check.Expect(slot >= 0 && !AlloyRenderer.CastOk(slot),
+                         "settling a content pair without own depth revokes blended skinned shadow admission");
+        }
+        finally
+        {
+            DrawRecipe.Assign(h.Index, -1);
+            SceneDb.Parts.Free(h);
+            SceneDb.Objects.Free(o);
+            SceneDb.Scenes.Free(sc);
+            TakeFrame();
+            if (m != null) DrawRecipe.Forget(m);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MtrDef.Forget();
+            MtrDef.Bytes = savedBytes;
+            MeshArena.FrameEdgeForCheck();
+            AlloyRenderer.DbTableRestore(snap);
+            AlloyRenderer.SelfCheckSkinning(wasSkinning);
             SceneDb.Objects.TakeDirty();
             SceneDb.Parts.TakeDirty();
         }

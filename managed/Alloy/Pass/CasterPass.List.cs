@@ -73,6 +73,9 @@ public sealed unsafe partial class CasterPass
            && (uint)_liveIdx[slot] < (uint)_liveCount
            && _liveGenOf[_liveIdx[slot]] == AlloyRenderer.SlotEnrollGen(slot);
 
+    /// <summary>The content feature <paramref name="slot"/> was last collected under, or 0 if not in the standing list.</summary>
+    internal static int SlotContent(int slot) => InList(slot) ? _liveContent[_liveIdx[slot]] : 0;
+
     /// <summary>Slots whose admission went off outside the stage (a freed slot, an inactive LOD): the refresh
     /// visits them so their entries turn off. Main thread only. Past the cap the next refresh re-collects.</summary>
     private static readonly int[] _offQ = new int[4096];
@@ -205,6 +208,8 @@ public sealed unsafe partial class CasterPass
     private static readonly CasterCut[] _liveCut = new CasterCut[MaxCasters];
     /// <summary>The content pair each caster casts through (<see cref="AlloyRenderer.CasterFacts.Content"/>), or 0.</summary>
     private static readonly int[] _liveContent = new int[MaxCasters];
+    /// <summary>An opaque-class caster; content twins skip cutout and dither unless faded.</summary>
+    private static readonly bool[] _liveOpaque = new bool[MaxCasters];
     /// <summary>A blended-class caster; routed to the masked stage so its record alpha dithers.</summary>
     private static readonly bool[] _liveBlend = new bool[MaxCasters];
     /// <summary>A depth-writing caster its object's fade has taken under 1 (<see cref="AlloyRenderer.CasterFacts.Faded"/>);
@@ -354,7 +359,7 @@ public sealed unsafe partial class CasterPass
         _liveTex[live] = maskable && AlloyRenderer.VdoHasUv(f.Vao) ? MaskTid(in f) : 0;
         // Review: only a blended caster lacking diffuse casts nothing when masked fails; solid non-blended meshes cast solid.
         if (_liveTex[live] == 0 && f.Blended && maskable && AlloyRenderer.VdoHasUv(f.Vao)) _maskNoTex++;
-        _liveCut[live] = CutFor(f.Coverage, f.EnvAlpha); _liveBlend[live] = f.Blended; _liveFade[live] = f.Faded; _liveContent[live] = f.Content;
+        _liveCut[live] = CutFor(f.Coverage, f.EnvAlpha); _liveOpaque[live] = f.Opaque; _liveBlend[live] = f.Blended; _liveFade[live] = f.Faded; _liveContent[live] = f.Content;
         _liveIdx[slot] = live; _liveIdxSeq[slot] = seq;
         _liveOff[live] = false; _liveGenOf[live] = AlloyRenderer.SlotEnrollGen(slot);
     }
@@ -451,8 +456,8 @@ public sealed unsafe partial class CasterPass
             CasterCut newCut = CutFor(f.Coverage, f.EnvAlpha);
             bool geomMoved = first != _liveFirst[i] || baseVert != _liveBaseVert[i]
                              || f.Vao != _liveVao[i] || f.Prim != _livePrim[i] || f.Item != _liveItem[i];
-            bool attrMoved = newTex != _liveTex[i] || newCut != _liveCut[i] || f.Blended != _liveBlend[i]
-                             || f.Faded != _liveFade[i] || f.Content != _liveContent[i];
+            bool attrMoved = newTex != _liveTex[i] || newCut != _liveCut[i] || f.Opaque != _liveOpaque[i]
+                             || f.Blended != _liveBlend[i] || f.Faded != _liveFade[i] || f.Content != _liveContent[i];
             if (geomMoved || attrMoved || idxCount != _liveIdxCount[i])
             {
                 long oldKey = 0;
@@ -460,7 +465,7 @@ public sealed unsafe partial class CasterPass
                 if (!geomMoved && attrMoved) StageEntryKey(i, tally: false, out oldKey, out _, out oldSkip);
                 _liveIdxCount[i] = idxCount; _liveFirst[i] = first; _liveBaseVert[i] = baseVert;
                 _liveVao[i] = f.Vao; _livePrim[i] = f.Prim; _liveItem[i] = f.Item;
-                _liveTex[i] = newTex; _liveCut[i] = newCut; _liveBlend[i] = f.Blended;
+                _liveTex[i] = newTex; _liveCut[i] = newCut; _liveOpaque[i] = f.Opaque; _liveBlend[i] = f.Blended;
                 _liveFade[i] = f.Faded; _liveContent[i] = f.Content;
                 _liveObj[i] = AlloyRenderer.SlotCreatureObj(slot);
                 _liveSkinned[i] = f.Skinned;

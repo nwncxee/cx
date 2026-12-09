@@ -1,24 +1,22 @@
 namespace CX.Alloy;
 
-/// <summary>The caster pass's CONTENT stand-down: a content pair whose depth is its own (it moves its vertices or cuts
-/// its own coverage) has a caster twin the pass does not run, so its parts cast through the plain stages instead.</summary>
+/// <summary>Caster batch stages: plain solid, plain bound-texture mask, and bindless content caster twins
+/// (<see cref="ContentVariant.CasterLayer"/>), split by blended vs non-blended fallback policy.</summary>
 public sealed unsafe partial class CasterPass
 {
-    /// <summary>Said once a session, from the staging walk, for the first content pair's caster that the pass admits:
-    /// its twin is not run, so the part casts off its diffuse, unmoved. The twins exist in
-    /// <see cref="ContentPrograms"/>; nothing here reaches them yet.</summary>
-    private static void NoteContentTwin()
-    {
-        if (_vk.ContentSaid) return;
-        _vk.ContentSaid = true;
-        _log?.Always("CasterPass: a content pair's caster twin is NOT RUN -- its parts cast through the plain "
-                   + "stages, so a stage that moves its vertices or cuts its own coverage casts them unmoved");
-    }
+    /// <summary>Caster draw stage kinds encoded in <see cref="KeyStage"/>.</summary>
+    internal const int StageSolid = 0, StageMask = 1, StageContent = 2, StageContentBlend = 3;
 
-    /// <summary>The stage batch <paramref name="g"/> draws through, as the draw loop numbers them: 0 the solid
-    /// stage, 1 the bound-texture mask.</summary>
-    private static int StageOf(int g) => StageForTex(_gTex[g]);
+    /// <summary>True when <paramref name="stage"/> draws through a content pair's layered caster twin.</summary>
+    internal static bool IsContentStage(int stage) => stage >= StageContent;
 
-    /// <summary>...for a mask name read straight out of a batch key.</summary>
-    private static int StageForTex(int tex) => tex != 0 ? 1 : 0;
+    /// <summary>The stage batch <paramref name="g"/> draws through: solid (0), bound-texture mask (1),
+    /// non-blended content twin (2), or blended content twin (3).</summary>
+    private static int StageOf(int g) => _gStage[g];
+
+    /// <summary>The stage encoded in batch key <paramref name="key"/>.</summary>
+    internal static int StageOfKey(long key) => (int)((key >> KeyStage) & 3L);
+
+    /// <summary>...for a plain mask name (0 = solid, non-zero = bound-texture mask).</summary>
+    private static int StageForTex(int tex) => tex != 0 ? StageMask : StageSolid;
 }
