@@ -1051,7 +1051,8 @@ def content_programs(g):
     # block's reads are compiled -- the wind arrays no corpus stage happens to read.
     vt, ft, vr, fr = content_pair(g, "cx_fixengv", "cx_fixeng", fix)
     progs.update(pair_programs("content pair cx_fixengv/cx_fixeng", vt, ft, fr, vr))
-    for f in ("cx_fixpost", "cx_fixwhole", "cx_fixcutpre", "cx_fixselfillum", "cx_fixglowelse"):
+    for f in ("cx_fixpost", "cx_fixwhole", "cx_fixcutpre", "cx_fixselfillum", "cx_fixglowelse",
+              "cx_fixunlit", "cx_fixunlitdir", "cx_fixunlitcut"):
         vt, ft, vr, fr = content_pair(g, None, f, fix)
         progs.update(pair_programs(f"content pair stock/{f}", vt, ft, fr, vr))
     for svs, sfs, label in (("cx_fixskyv", "cx_fixskyf", "sky pair cx_fixskyv/cx_fixskyf"),
