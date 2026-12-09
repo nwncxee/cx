@@ -155,7 +155,7 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    private static void PoseSkinned()
+    internal static void PoseSkinned()
     {
         // Nothing to pose for if the pass cannot draw: DrawOwned bails on this without stamping a single
         // part, so the engine walks every one of them itself -- and would then solve each pose a second

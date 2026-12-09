@@ -177,7 +177,7 @@ internal static class VkPrograms
 
     /// <summary>A content pair's <paramref name="v"/> texts, as <see cref="ContentPrograms"/> spliced them, through the
     /// library swaps and the hosted splice and translated for Vulkan: a caster twin keeps GL's depth, the rest are pulled.</summary>
-    private static VkProgramText ContentTranslate(string rawVs, string rawFs, ContentVariant v, int nativeVs, int nativeFs, string what, ExtenderLog? log)
+    internal static VkProgramText ContentTranslate(string rawVs, string rawFs, ContentVariant v, int nativeVs, int nativeFs, string what, ExtenderLog? log)
     {
         string vs = Final(ShaderTexts.Lib(rawVs, log, what), log, what, true), fs = Final(ShaderTexts.Lib(rawFs, log, what), log, what, true);
         if (StageResources.VkUnits(Units, vs + "\n" + fs, nativeVs, nativeFs, StageResources.DrawImgUnits, out string why) is not { } units)

@@ -57,7 +57,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool TexBound;
         public LitLoc L;
         public FeatLoc F;
-        public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1, DisplayBlend = -1, LmMoverOff = -1, Capture = -1;
+        public int Vp = -1, Tex = -1, Viz = -1, Tint = -1, SkyFog = -1, Oit = -1, OitDim = -1, DisplayBlend = -1, LmMoverOff = -1, Capture = -1, CastDither = -1;
         /// <summary>The sky wrapper's terms: inverse view, globalColor, unit mask, noise bound, and <c>.mtr</c> param lanes.</summary>
         public int ViewInv = -1, Global = -1, SkyTexMask = -1, SkyNoiseBound = -1;
         public ContentStage.Param[] SkyParams = [];
@@ -710,8 +710,11 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program on this device, built the first time a
     /// batch asks and rebuilt when GL rebuilds the pair; null when GL has no such program or Vulkan refused it (logged
     /// once per build: its parts then draw the plain lit or depth program, as GL's do when a pair is not run).</summary>
-    private static VkProg? VkContent(int feat, ContentVariant v)
+    private static VkProg? VkContent(int feat, ContentVariant v) => VkContent(feat, v, out _);
+
+    private static VkProg? VkContent(int feat, ContentVariant v, out bool compiling)
     {
+        compiling = false;
         VkColourState s = _vkc;
         int key = VkContentKey(feat, v), epoch = ContentPrograms.Epoch(feat);
         if (s.Content.TryGetValue(key, out VkProg? p) && (p == null ? s.ContentFailed.GetValueOrDefault(key) == epoch : p.Epoch == epoch))
@@ -719,7 +722,10 @@ public sealed unsafe partial class AlloyRenderer
         if (_log == null || s.Dev == null) return null;
         bool sync = s.Dev.UnderHold;
         if (!VkContentCompile.TryGetOrQueue(feat, (int)v, sync, out VkContentCompile.CompiledContent? c, _log))
+        {
+            compiling = true;
             return null;   // compiling asynchronously on cx-shaders; do NOT cache failure so next frame retries
+        }
         if (c == null) p = null;
         else if (!c.Ok)
         {
@@ -744,7 +750,12 @@ public sealed unsafe partial class AlloyRenderer
             }
             else
             {
-                LooseBlock.Resolve(p.Names, () => { p.L = Programs.LitLocs(); p.LmMoverOff = LooseBlock.Loc("uLmMoverOff"); });
+                LooseBlock.Resolve(p.Names, () =>
+                {
+                    p.L = Programs.LitLocs();
+                    p.LmMoverOff = LooseBlock.Loc("uLmMoverOff");
+                    p.CastDither = LooseBlock.Loc("uCastDither");
+                });
                 if (c.NativeVs >= 0 || c.NativeFs >= 0) VkStageAttach(p, c.NativeVs, c.NativeFs);
                 p.Plan = VkBindPlan.Build(p.Opaques);
             }
@@ -757,6 +768,117 @@ public sealed unsafe partial class AlloyRenderer
         else s.ContentFailed[key] = epoch;
         s.Content[key] = p;
         return p;
+    }
+
+    /// <summary>Prepare content pair <paramref name="feat"/>'s layered caster twin for this shadow flush, staging its
+    /// loose block and <c>CxEngine</c> UBO outside any render pass. False when still compiling or unavailable.</summary>
+    internal static bool VkContentCasterPrepare(CommandList cl, int feat, int dither, int mapSize,
+                                                out ShaderId vs, out ShaderId fs, out int epoch, out string label,
+                                                out int looseAt, out int engAt, out bool compiling)
+    {
+        vs = default; fs = default; epoch = 0; label = ""; looseAt = -1; engAt = -1;
+        VkProg? p = VkContent(feat, ContentVariant.CasterLayer, out compiling);
+        if (p == null) return false;
+        if (p.ReadsEngine)
+        {
+            engAt = VkStageEngine(cl, out _, out _);
+            if (engAt < 0) return false;
+        }
+        if (p.Block.Length > 0)
+        {
+            Array.Clear(p.Block);
+            int* vp = stackalloc int[4];
+            vp[0] = 0; vp[1] = 0; vp[2] = mapSize; vp[3] = mapSize;
+            LooseBlock.Capture(p.Members, p.Block);
+            try
+            {
+                UploadFeatureTerms(p.L.Feat, vp);
+                LooseBlock.Set(p.L.Feat.LodBias, 0f);
+                LooseBlock.Set(p.L.Feat.Now, VkFrameNow);
+                LooseBlock.Set(p.CastDither, dither);
+                VkStageFrame(p);
+            }
+            finally { LooseBlock.EndCapture(); }
+            looseAt = VkStageUniforms(cl, p.Block, out _, out _);
+            if (looseAt < 0) return false;
+        }
+        vs = p.Vs; fs = p.Fs; epoch = p.Epoch; label = p.Label;
+        return true;
+    }
+
+    /// <summary>Bind set 0 for a prepared content caster twin inside the shadow render pass, routing scene/shadow
+    /// samplers to type-matched stand-ins so the active depth target is never read while written.</summary>
+    internal static void VkBindContentCaster(CommandList cl, int feat, int looseAt, int engAt, BufferId viewTbl)
+    {
+        VkColourState s = _vkc;
+        if (!s.Content.TryGetValue(VkContentKey(feat, ContentVariant.CasterLayer), out VkProg? p) || p == null) return;
+        VkBindTally.Count(VkBindBy.Casters);
+        VkBindPlan plan = p.Plan ??= VkBindPlan.Build(p.Opaques);
+        Span<BufferBinding> ubo = stackalloc BufferBinding[(int)UboSlots.Budget];
+        Span<BufferBinding> ssbo = stackalloc BufferBinding[(int)SsboSlots.Budget];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[(int)VkBackend.SampledSlots];
+        Span<ImageBinding> images = stackalloc ImageBinding[(int)VkBackend.ImageSlots];
+        int nu = 0, ns = 0, nt = 0, ni = 0;
+
+        VkUboEntry[] ubos = plan.Ubos;
+        for (int i = 0; i < ubos.Length; i++)
+        {
+            ref readonly VkUboEntry e = ref ubos[i];
+            ubo[nu++] = e.Kind switch
+            {
+                VkUboKind.Loose when looseAt >= 0 => new BufferBinding(e.Binding, s.Arena, looseAt, p.Block.Length),
+                VkUboKind.Engine when engAt >= 0 => new BufferBinding(e.Binding, s.Arena, engAt, EngineBytes),
+                _ => new BufferBinding(e.Binding, s.ZeroUbo),
+            };
+        }
+
+        VkSsboEntry[] ssbos = plan.Ssbos;
+        for (int i = 0; i < ssbos.Length; i++)
+        {
+            ref readonly VkSsboEntry e = ref ssbos[i];
+            if (e.Binding == SsboSlots.ViewTbl) { ssbo[ns++] = new BufferBinding(e.Binding, viewTbl); continue; }
+            if (e.Kind == VkSsboKind.Content && !s.ContentRows.IsNull)
+            {
+                ssbo[ns++] = new BufferBinding(e.Binding, s.ContentRows, 0, s.ContentSentN);
+                continue;
+            }
+            BufferId buf = e.Kind switch
+            {
+                VkSsboKind.Draw => s.Records,
+                VkSsboKind.Bones => VkBones,
+                VkSsboKind.TexH => s.TexH,
+                VkSsboKind.Plt when !s.Plt.IsNull => s.Plt,
+                _ => s.ZeroSsbo,
+            };
+            ssbo[ns++] = new BufferBinding(e.Binding, buf);
+        }
+
+        bool hasStage = p.StageBinds.Length > 0;
+        VkStorageImageEntry[] imgs = plan.Images;
+        for (int i = 0; i < imgs.Length; i++)
+        {
+            ref readonly VkStorageImageEntry e = ref imgs[i];
+            images[ni++] = hasStage && StageResources.VkImageFor(p.StageBinds, e.Binding, true) is { } stImg
+                         ? stImg : new ImageBinding(e.Binding, VkDecalImage(e.IsDecalSurf, s), default, 0);
+        }
+
+        VkSampledEntry[] samp = plan.Sampled;
+        for (int i = 0; i < samp.Length; i++)
+        {
+            ref readonly VkSampledEntry e = ref samp[i];
+            if (hasStage && StageResources.VkImageFor(p.StageBinds, e.Binding, false) is { } stImg)
+                sampled[nt++] = stImg;
+            else if (e.Kind == VkSampledKind.PltPal && !s.Palette.IsNull)
+                sampled[nt++] = new ImageBinding(e.Binding, s.Palette);
+            else if (e.Kind == VkSampledKind.TexUnitNoise && FrameSnapshot.Noise != 0
+                     && !VkTextures.Image(FrameSnapshot.Noise).IsNull)
+                sampled[nt++] = new ImageBinding(e.Binding, VkTextures.Image(FrameSnapshot.Noise),
+                                                 VkTextures.SamplerId(FrameSnapshot.Noise));
+            else
+                sampled[nt++] = VkStandInOf(e.StandIn, e.Binding, s);
+        }
+
+        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
     }
 
     /// <summary>One program: translated, compiled once to SPIR-V for both its module and its reflection, its loose

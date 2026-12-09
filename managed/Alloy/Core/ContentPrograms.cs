@@ -308,7 +308,9 @@ internal static unsafe class ContentPrograms
                                          bool writesDepth = false, bool forwardOnly = false)
     {
         if (Of(feat) is not { } s) return;
+        bool wasSetsAlpha = s.SetsAlpha;
         bool noDef = forwardOnly || writesDepth;
+        bool ownDepth = cuts || setsAlpha || !vsStock || writesDepth;
         s.VsStock = vsStock;
         s.Moves = !vsStock;
         s.Plain = plain;
@@ -321,15 +323,18 @@ internal static unsafe class ContentPrograms
         {
             Fwd = VkReady,
             Def = noDef ? 0 : VkReady,
-            Depth = (cuts || !vsStock || writesDepth) ? VkReady : 0,
+            Depth = ownDepth ? VkReady : 0,
+            Cast = ownDepth ? VkReady : 0,
+            CastLayer = ownDepth ? VkReady : 0,
         };
         s.Epoch++;
         NoteSettled();
+        if (wasSetsAlpha != setsAlpha) Db.DrawRecipe.MaterialLanded();
     }
 
     /// <summary>Is the depth this pair's parts write its OWN -- its vertex half places them, or its fragment half cuts
     /// them or writes <c>gl_FragDepth</c> -- so the plain prepass and casters cannot stand in for it?</summary>
-    internal static bool OwnDepth(int feat) => Of(feat) is { P.Fwd: not 0 } s && (s.Cuts || s.Moves || s.WritesDepth);
+    internal static bool OwnDepth(int feat) => Of(feat) is { P.Fwd: not 0 } s && (s.Cuts || s.SetsAlpha || s.Moves || s.WritesDepth);
 
     /// <summary>Does the pair read the engine's PLT scheme feed? Its records then carry the wearer's palette rows.</summary>
     internal static bool ReadsPlt(int feat) => Of(feat) is { FactsRead: true, ReadsPlt: true };
@@ -394,6 +399,7 @@ internal static unsafe class ContentPrograms
             if (p.Def != 0) VkContentCompile.Prequeue(feat, ContentVariant.Deferred, _reg.Log);
             if (p.Def == 0 || s.WaterWanted || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))
                 VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
+            if (p.CastLayer != 0) VkContentCompile.Prequeue(feat, ContentVariant.CasterLayer, _reg.Log);
         }
         // a recipe's class reads SetsAlpha, known only now
         if (s.SetsAlpha) Db.DrawRecipe.MaterialLanded();
@@ -466,7 +472,7 @@ internal static unsafe class ContentPrograms
     /// <summary>The twins the pair's facts call for, beside its forward program: the deferred one unless it must draw forward
     /// (<see cref="ContentStage.Result.ForwardOnly"/>), and the depth and caster ones when its parts' depth is its own.</summary>
     private static List<(string What, string Vs, string Fs, int Slot)> Twins(Stage s)
-        => Twins(s.VsSrc!, s.FsSrc!, s.ForwardOnly, s.Cuts || s.Moves || s.WritesDepth);
+        => Twins(s.VsSrc!, s.FsSrc!, s.ForwardOnly, s.Cuts || s.SetsAlpha || s.Moves || s.WritesDepth);
 
     /// <summary>The twins of forward texts <paramref name="vs"/>/<paramref name="fs"/>, by slot: 1 deferred, 2 depth,
     /// 3 caster, 4 layered caster; the last three only when the pair's depth is its own.</summary>

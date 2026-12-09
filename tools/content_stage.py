@@ -1280,6 +1280,14 @@ FIXTURE = {
     "cx_fixplain": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#define NO_TEXTURE 1\n#include "inc_standard"\n'
                     "uniform vec4 vDye;\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
                     "    FragmentColor.rgb *= vDye.rgb;\n    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n"),
+    "cx_fixcasttex2b": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\n'
+                        "void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+                        "    float a = texture2D(texUnit2, vTexCoords.xy).b;\n    ApplyStandardShader();\n"
+                        "    gl_FragColor = vec4(FragmentColor.rgb, a);\n}\n"),
+    "cx_fixcastpre": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\n'
+                      "void main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+                      "    FragmentColor.a = texture2D(texUnit2, vTexCoords.xy).b;\n    ApplyStandardShader();\n"
+                      "    gl_FragColor = FragmentColor;\n}\n"),
     # an RGB-slot part's glow: its own self-illumination under CX_SELFILLUM ahead of the call, the stock add after it
     "cx_fixselfillum": ('#define SHADER_TYPE 2\n#define LIGHTING 1\n#include "inc_standard"\nuniform vec4 slotM;\nvoid main()\n{\n'
                         "    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"

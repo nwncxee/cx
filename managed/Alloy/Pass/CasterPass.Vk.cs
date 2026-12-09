@@ -37,12 +37,20 @@ public sealed unsafe partial class CasterPass
         public readonly Dictionary<int, PipelineId> Pipes = new();
     }
 
+    private sealed class ContentPipeSet
+    {
+        public int Epoch;
+        public readonly Dictionary<int, PipelineId> Pipes = new();
+    }
+
+    private readonly record struct PreparedContent(ShaderId Vs, ShaderId Fs, int Epoch, string Label, int LooseAt, int EngAt);
+
     /// <summary>Everything the Vulkan device owns for the bake, replaced whole when the device is.</summary>
     private sealed class CasterVkState
     {
         public VkBackend? Dev;
         /// <summary>A program or target was refused: the bake stands down for the session, loudly.</summary>
-        public bool Failed, Live, ContentSaid, OverflowSaid;
+        public bool Failed, Live, OverflowSaid;
         /// <summary>The bracket's uploads, appended by the colour frame ahead of its own passes.</summary>
         public CommandList? Cmds;
         /// <summary>Views the bracket queued for the colour frame to flush; 0 = nothing to bake.</summary>
@@ -64,6 +72,9 @@ public sealed unsafe partial class CasterPass
         /// <summary>The size and layer count each array was made at: a knob change remakes it.</summary>
         public int SunSize, SunLayers, DynSize, DynLayers, CubeSize, CubePages, CubeDynSize, CubeDynPages, SkySize, SkyLayers;
         public VkCastProg? Plain, Mask;
+        public readonly Dictionary<int, ContentPipeSet> ContentPipes = new();
+        public readonly Dictionary<(int Feat, int Dither), PreparedContent> PreparedContent = new();
+        public readonly HashSet<int> PendingContent = new();
         /// <summary>The three cut kinds' loose blocks, one after another at the device's alignment.</summary>
         public BufferId Cuts;
         public long CutCap;
@@ -176,7 +187,10 @@ public sealed unsafe partial class CasterPass
     internal static void VkResetForCheck()
     {
         if (_vk.Dev is VkBackend vk)
+        {
+            VkFreeContentPipes(vk, _vk);
             foreach (ImageId i in (ReadOnlySpan<ImageId>)[_vk.Cascades, _vk.SunDyn, _vk.Cubes, _vk.CubeDyn, _vk.Sky, _vk.Bake]) vk.Destroy(i);
+        }
         _vk = new CasterVkState();
     }
 
@@ -217,6 +231,15 @@ public sealed unsafe partial class CasterPass
         if (!CasterGatherVk.Ensure(vk, log)) { s.Failed = true; return false; }
         int moves = VkMoves(vk, s);
         if (moves != s.Moves) { s.Moves = moves; _invalidate = true; }
+        if (s.PendingContent.Count > 0)
+        {
+            Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
+            int nd = 0;
+            foreach (int feat in s.PendingContent)
+                if (VkContentCompile.IsSettled(feat, ContentVariant.CasterLayer) && nd < done.Length) done[nd++] = feat;
+            for (int i = 0; i < nd; i++) s.PendingContent.Remove(done[i]);
+            if (nd > 0) _invalidate = true;
+        }
         // the bounds FIRST: sizing them here keeps every dispatch below naming a live id
         AlloyRenderer.VkRecordCasterBounds(vk, s.Cmds);
         long n = CasterGatherVk.BoundsStanding ? 0L : CasterGatherVk.NoteNoBounds();
@@ -273,6 +296,8 @@ public sealed unsafe partial class CasterPass
         CasterVkState s = _vk;
         if (s.Dev != vk) return;
         s.Failed = false;
+        VkFreeContentPipes(vk, s);
+        s.PendingContent.Clear();
         // Caster stages are embedded-only (never splice content overrides), so intact pipelines stay live.
         if (s.Plain != null && s.Mask != null && !s.Cuts.IsNull) return;
         if (log != null && !s.Layouts[0].IsNull)
@@ -322,6 +347,13 @@ public sealed unsafe partial class CasterPass
         vk.Destroy(p.Vs);
         vk.Destroy(p.Fs);
         p = null;
+    }
+
+    private static void VkFreeContentPipes(VkBackend vk, CasterVkState s)
+    {
+        foreach (ContentPipeSet set in s.ContentPipes.Values)
+            foreach (PipelineId pipe in set.Pipes.Values) vk.Destroy(pipe);
+        s.ContentPipes.Clear();
     }
 
     /// <summary>The three plain depth programs, the vertex layouts and the cut blocks, once per device.</summary>
@@ -410,6 +442,7 @@ public sealed unsafe partial class CasterPass
         var s = _vk;
         if (!VkArmed || _vk.Dev is not VkBackend vk) return false;
         VkCutBlocks(cl);
+        VkPrepareContentCasters(cl);
         // one chunk ceiling for the frame, so every chunk's dispatch sizes the layered buffers alike
         int chunk = Math.Min(Math.Max(1, MaxLayerCmds / Math.Max(_gDrawN, 1)), MaxBakeViews);
         Span<CasterMap> seen = stackalloc CasterMap[8];
@@ -519,6 +552,26 @@ public sealed unsafe partial class CasterPass
         return _gTex[g];
     }
 
+    /// <summary>Stage loose and <c>CxEngine</c> UBO slices for every content caster twin in the current staging,
+    /// ahead of the layered render passes.</summary>
+    private static void VkPrepareContentCasters(CommandList cl)
+    {
+        CasterVkState s = _vk;
+        s.PreparedContent.Clear();
+        for (int g = 0; g < _gGroups; g++)
+        {
+            if (!IsContentStage(_gStage[g])) continue;
+            int feat = _gContent[g], dither = DitherFor(_gCut[g]);
+            var key = (feat, dither);
+            if (s.PreparedContent.ContainsKey(key)) continue;
+            if (AlloyRenderer.VkContentCasterPrepare(cl, feat, dither, _mapSize, out ShaderId vs, out ShaderId fs,
+                                                     out int epoch, out string label, out int looseAt, out int engAt, out bool compiling))
+                s.PreparedContent[key] = new PreparedContent(vs, fs, epoch, label, looseAt, engAt);
+            else if (compiling)
+                s.PendingContent.Add(feat);
+        }
+    }
+
     /// <summary>The layered pass's batch loop: the program, its cut block and the
     /// batch's mask bound only where they changed, then one indirect-count draw per batch for all the chunk's views.</summary>
     private static void VkDrawLayered(CommandList cl, int vn, int sets, bool clamp)
@@ -532,24 +585,65 @@ public sealed unsafe partial class CasterPass
             int fmt = _gVao[g] - AlloyRenderer.DbVaoBase;
             if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) { _mdiSkipped++; continue; }
             int mode = StageOf(g);
-            VkCastProg p = mode == 1 ? s.Mask! : s.Plain!;
+            if (IsContentStage(mode))
+            {
+                int feat = _gContent[g];
+                int cut = (int)_gCut[g];
+                int dither = DitherFor((CasterCut)cut);
+                if (s.PreparedContent.TryGetValue((feat, dither), out PreparedContent pc))
+                {
+                    PipelineId cPipe = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp);
+                    if (cPipe.IsNull) { _mdiSkipped++; continue; }
+                    if (mode != boundMode || cut != boundCut || feat != boundTex)
+                    {
+                        AlloyRenderer.VkBindContentCaster(cl, feat, pc.LooseAt, pc.EngAt, CasterGatherVk.Views);
+                        boundMode = mode; boundCut = cut; boundTex = feat;
+                    }
+                    if (cPipe != pipe) { cl.SetPipeline(cPipe); pipe = cPipe; }
+                    if (fmt != boundFmt) { cl.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)fmt)); boundFmt = fmt; }
+                    var cPush = new VkContentPush { AlphaCut = Threshold((CasterCut)cut) };
+                    cl.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkContentPush>(in cPush)));
+                    cl.DrawIndexedIndirect(CasterGatherVk.LayerCommands, (long)_gStart[g] * vn * CasterGather.CmdBytes,
+                                           _gLen[g] * vn, CasterGatherVk.LayerCounts, (long)g * sizeof(uint));
+                    _mdiCalls++;
+                    continue;
+                }
+                if (mode == StageContentBlend) { _mdiSkipped++; continue; }
+                mode = StageSolid;
+            }
+            VkCastProg p = mode == StageMask ? s.Mask! : s.Plain!;
             PipelineId want = VkCastPipeline(p, fmt, clamp);
             if (want.IsNull) { _mdiSkipped++; continue; }
-            int tex = mode == 1 ? ResolveBatchTex(g) : 0;
-            int cut = mode == 0 ? 0 : (int)_gCut[g];
-            if (mode != boundMode || cut != boundCut || tex != boundTex)
+            int tex = mode == StageMask ? ResolveBatchTex(g) : 0;
+            int cutPlain = mode == StageSolid ? 0 : (int)_gCut[g];
+            if (mode != boundMode || cutPlain != boundCut || tex != boundTex)
             {
-                VkCastBind(cl, p, cut, tex);
-                boundMode = mode; boundCut = cut; boundTex = tex;
+                VkCastBind(cl, p, cutPlain, tex);
+                boundMode = mode; boundCut = cutPlain; boundTex = tex;
             }
             if (want != pipe) { cl.SetPipeline(want); pipe = want; }
             if (fmt != boundFmt) { cl.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)fmt)); boundFmt = fmt; }
-            var push = new VkCutPush { AlphaCut = mode == 0 ? -1f : Threshold((CasterCut)cut) };
+            var push = new VkCutPush { AlphaCut = mode == StageSolid ? -1f : Threshold((CasterCut)cutPlain) };
             cl.PushConstants(CutPushAt, MemoryMarshal.AsBytes(new ReadOnlySpan<VkCutPush>(in push)));
             cl.DrawIndexedIndirect(CasterGatherVk.LayerCommands, (long)_gStart[g] * vn * CasterGather.CmdBytes,
                                    _gLen[g] * vn, CasterGatherVk.LayerCounts, (long)g * sizeof(uint));
             _mdiCalls++;
         }
+    }
+
+    /// <summary>Full fixed push block (<see cref="VkGlsl.Push"/>) for content caster twins so unused fields
+    /// (<c>uSolid</c>, <c>uDecal</c>) are always zeroed rather than inheriting prior command-buffer state.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct VkContentPush
+    {
+        public int DrawBase;
+        public float AlphaCut;
+        public int SsaoOn;
+        public float AoDirect;
+        public int Decal;
+        public int Solid;
+        public int OitGob;
+        public float Pull;
     }
 
     /// <summary>The slice of the translated push block a caster depth stage writes, staged at
@@ -647,6 +741,57 @@ public sealed unsafe partial class CasterPass
         p.Pipes[key] = id;
         return id;
     }
+
+    /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin.</summary>
+    private static PipelineId VkCastContentPipeline(int feat, int epoch, ShaderId vs, ShaderId fs, string label, int fmt, bool clamp)
+    {
+        CasterVkState s = _vk;
+        if (!s.ContentPipes.TryGetValue(feat, out ContentPipeSet? set))
+            s.ContentPipes[feat] = set = new ContentPipeSet { Epoch = epoch };
+        else if (set.Epoch != epoch)
+        {
+            foreach (PipelineId old in set.Pipes.Values) s.Dev!.Destroy(old);
+            set.Pipes.Clear();
+            set.Epoch = epoch;
+        }
+        int key = fmt | (clamp ? 1 << 8 : 0);
+        if (set.Pipes.TryGetValue(key, out PipelineId id)) return id;
+        var d = new PipelineDesc
+        {
+            Vs = vs, Fs = fs, Layout = s.Layouts[fmt], Topo = Topology.Triangles,
+            Raster = new RasterState(CullMode.None, DepthClamp: clamp),
+            Depth = new DepthState(true, true, GlDepth.NearerOrEqual),
+            Label = $"vk {label} {(MeshArena.Fmt)fmt}{(clamp ? " clamped" : "")}",
+        };
+        d.Targets.Depth = Format.D32F;
+        d.Targets.Samples = 1;
+        id = s.Dev!.CreatePipeline(in d);
+        set.Pipes[key] = id;
+        return id;
+    }
+
+    /// <summary>Off-device GPU golden helper: builds a depth-only content caster pipeline with GL depth state.</summary>
+    internal static PipelineId VkCreateContentCasterPipeForCheck(VkBackend vk, ShaderId vs, ShaderId fs, VertexLayoutId layout, string label)
+    {
+        var d = new PipelineDesc
+        {
+            Vs = vs, Fs = fs, Layout = layout, Topo = Topology.Triangles,
+            Raster = new RasterState(CullMode.None, DepthClamp: false),
+            Depth = new DepthState(true, true, GlDepth.NearerOrEqual),
+            Label = label,
+        };
+        d.Targets.Depth = Format.D32F;
+        d.Targets.Samples = 1;
+        return vk.CreatePipeline(in d);
+    }
+
+    /// <summary>Off-device GPU golden helper: depth clear attachment using GL shadow depth.</summary>
+    internal static DepthAttachment VkDepthClearForCheck(ImageId img, int layer)
+        => new(img, 0, layer, LoadOp.Clear, StoreOp.Store, GlDepth.Clear);
+
+    /// <summary>Off-device GPU golden helper: comparison sampler for shadow stand-in declarations.</summary>
+    internal static SamplerId VkShadowSamplerForCheck(VkBackend vk)
+        => vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp, GlDepth.NearerOrEqual));
 
     /// <summary>The lightmap bake's scratch cubes on Vulkan, as the last flush left them; null before the first.</summary>
     internal static ImageId VkBakeCubes => _vk.Bake;

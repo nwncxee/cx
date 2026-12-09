@@ -491,7 +491,15 @@ void main()
     // the stage's own, the stand-in's stock cut, the keyhole -- and nothing lit. A post body cuts too, on the
     // surface colour standing in for the lit one it reads in the colour pass: its alpha, the coverage, is the same.
 #ifdef CX_CONTENT_POST
-    CxHostPost(FragmentColor);
+    coverage = CxHostPost(FragmentColor).a;
+#endif
+#ifdef CX_CAST
+    float castA = coverage * d.rot.w;
+    if (uCastDither > 0)
+    {
+        if (castA <= 0.0 || CxCastHash(uvec2(gl_FragCoord.xy) / uCastDither) > castA) discard;
+    }
+    else if (uAlphaCut >= 0.0 && castA <= uAlphaCut) discard;
 #endif
 #ifdef CX_CONTENT_FRAGDEPTH
     if (cxContentFragDepth >= 0.0)
@@ -501,7 +509,9 @@ void main()
         gl_FragDepth = clamp(1.0 - cxContentFragDepth, 0.0, 1.0);
 #endif
 #endif
+#ifndef CX_CAST
     oVisId = CxVisId(vDraw, gl_PrimitiveID);
+#endif
 #ifndef CX_CAST
     frag = vec4(uHlColor, 1.0);
 #endif

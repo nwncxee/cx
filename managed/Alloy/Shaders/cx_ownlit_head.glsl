@@ -61,6 +61,16 @@ layout(location = 0) out vec4 frag;
 // there, and nothing in the prepass, whose draw buffer 0 is NONE or masked off
 uniform vec3 uHlColor;
 #endif
+#ifdef CX_CAST
+// Shadow caster twins run the same ordered 4x4 Bayer dither as the plain masked stage on the
+// stage's own computed coverage x d.rot.w, so soft-alpha blended custom shaders cast proportional shadows.
+uniform int uCastDither;
+float CxCastHash(uvec2 p)
+{
+    const float m[16] = float[16](0., 8., 2., 10., 12., 4., 14., 6., 3., 11., 1., 9., 15., 7., 13., 5.);
+    return (m[(p.y & 3u) * 4u + (p.x & 3u)] + 0.5) / 16.0;
+}
+#endif
 #include "cx_ssr.glsl"
 #include "cx_depthlin.glsl"
 #include "cx_reflrec.glsl"
