@@ -92,7 +92,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The define giving both dust stages the block size the pass allocates the dust image at.</summary>
-    private static readonly string VkAirDiv = $"CX_AIR_DIV {AirScene.DustDiv}";
+    internal static readonly string VkAirDiv = $"CX_AIR_DIV {AirScene.DustDiv}";
 
     /// <summary>Run the complete air pass into <paramref name="cl"/> after the world passes finish.</summary>
     private static bool VkAirPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp,
@@ -378,12 +378,14 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static VkProg? VkAirBuildGfx(VkBackend vk, string vs, string fs, string label, ExtenderLog log, string? fsDefine = null)
+        => VkBuild(vk, VkAirGfxText(vs, fs, fsDefine), label, false, log);
+
+    /// <summary>An air graphics program's stages (<paramref name="fsDefine"/> on the fragment stage) translated for Vulkan.</summary>
+    internal static VkProgramText VkAirGfxText(string vs, string fs, string? fsDefine = null)
     {
         string fsSrc = ShaderSource.Get(fs + ".glsl");
         if (fsDefine != null) fsSrc = ShaderStages.WithDefine(fsSrc, fsDefine);
-        VkProgramText t = WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(vs + ".glsl")),
-                                               ShaderResource.Tokens(fsSrc), VkPrograms.Units);
-        return VkBuild(vk, t, label, false, log);
+        return WorldDepth.Translate(ShaderResource.Tokens(ShaderSource.Get(vs + ".glsl")), ShaderResource.Tokens(fsSrc), VkPrograms.Units);
     }
 
     /// <summary>Device check helper for golden verification: builds an air graphics program and destroys it cleanly.</summary>

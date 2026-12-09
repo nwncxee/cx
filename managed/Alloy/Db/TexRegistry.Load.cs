@@ -46,7 +46,7 @@ internal static unsafe partial class TexRegistry
     private const long OutByteCap = 32L << 20;
     private const long HoldOutByteCap = 128L << 20;
 
-    private sealed class Job
+    private sealed partial class Job
     {
         public int Slot;
         public uint Gen;
@@ -130,7 +130,7 @@ internal static unsafe partial class TexRegistry
     private readonly record struct Landed(TexId Id, uint Revision, uint Name, ulong Handle, long Bytes,
                                          TexCoverage Cov, bool BumpyShiny, bool EnvMap, string? Why,
                                          bool Preview = false, string? CovWhy = null, bool Retry = false, ushort PltLayers = 0,
-                                         byte Holes = 0, byte Graded = 0, bool AutoRetry = false);
+                                         byte Holes = 0, byte Graded = 0, bool Upgrade = false, bool AutoRetry = false);
 
     private static readonly Queue<Job> _in = new(), _out = new();
     /// <summary>The fast queue: every new load's first pass, ahead of every full one (<see cref="Job.Fast"/>).
@@ -233,6 +233,7 @@ internal static unsafe partial class TexRegistry
         j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = _kind[i];
         j.Data = null; j.Chained = false; j.Cuts = _cuts[i]; j.Why = null; j.Retry = false; j.AutoRetry = false; j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0; j.Fast = fast; j.Tail = false;
         j.TxiLoc = default; j.RawLoc = default;
+        OfferUp(j, i);
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
         j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Arturo = default;
         j.Compressed = false; j.GenMips = false; j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.MeanOk = false;
@@ -303,7 +304,7 @@ internal static unsafe partial class TexRegistry
         {
             if (fast) { _fastPending++; _inFast.Enqueue(j); }
             else { _pending++; _in.Enqueue(j); }
-            Monitor.Pulse(_gate);
+            Monitor.PulseAll(_gate);
         }
     }
 
@@ -470,7 +471,7 @@ internal static unsafe partial class TexRegistry
         if (j.Data != null)
         {
             if (j.Tail) NativeMemory.Free(j.Data);
-            else if (j.Kind == TexKind.Plain && j.Compressed) DdsReader.FreePrepared(j.Data);
+            else if (j.Kind == TexKind.Plain && j.Compressed && !j.Native) DdsReader.FreePrepared(j.Data);
             else NativeMemory.Free(j.Data);
             j.Data = null;
         }
@@ -514,6 +515,7 @@ internal static unsafe partial class TexRegistry
                     }
                 }
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = w == 0 ? "cx-tex" : $"cx-tex-{w}" }.Start();
+        StartUpWorker();
     }
 
     /// <summary>The worker: read and decode. No GL, no engine memory -- everything it reads was copied for it
@@ -634,6 +636,7 @@ internal static unsafe partial class TexRegistry
     {
         // Never slice a preview tail for NWSync: SQLite + zstd already read and decompressed the entire file,
         // so discarding mip 0..N-1 forces a second SQLite fetch + zstd decompress after entering the area.
+        if (j.Normal) { DecodeNormal(j, raw); return; }
         if (j.Fast && j.Kind != TexKind.Plt && j.Loc.ResType != TgaResType && j.Loc.Kind != KindNwSync && j.GridX * j.GridY <= 1 && TryTail(j, raw)) return;
         if (j.Kind == TexKind.Plt)
         {
@@ -665,6 +668,7 @@ internal static unsafe partial class TexRegistry
             j.CovHoles = 0; j.CovGraded = 0;
             j.CovWhy = "PLT -> Opaque where its gob is env-mapped (palette alpha = reflectivity); a cutout on the "
                      + "palette alpha where it is not, blended where it wears a graded colour";
+            UpscalePlt(j, raw);
             return;
         }
         if (j.Loc.ResType == TgaResType)
@@ -683,6 +687,7 @@ internal static unsafe partial class TexRegistry
                 j.CovWhy = TexCoverageOf.Why($"TGA, {r.Px} channel(s)", j.Cov);
             }
             j.MeanOk = TexScan.MeanOfRaster(px, r.W, r.H, r.Px, out j.Mean);
+            if (UpscaleTga(j, sheet, r.Px)) return;
             if (j.Cuts && !j.EnvMap && !j.DataTexture && r.Px == 4 && j.GridX * j.GridY <= 1 && MipChain.RasterNative(sheet, r.W, r.H, out long chainBytes) is var built && built != null)
             {
                 NativeMemory.Free(px);
@@ -753,7 +758,9 @@ internal static unsafe partial class TexRegistry
         }
         if (info.Format is DdsReader.Fmt.Bc1 or DdsReader.Fmt.Bc3)
             j.MeanOk = TexScan.MeanOfDxt(chain, info.W, info.H, info.Format == DdsReader.Fmt.Bc3, out j.Mean);
-        if (j.Cuts && !j.EnvMap && !j.DataTexture) MipChain.Dds(stored, info.W, info.H, info.Present, info.Format);
+        if (!UpscaleDds(j, info.Format, stored) && j.Cuts && !j.EnvMap && !j.DataTexture)
+            MipChain.Dds(stored, info.W, info.H, info.Present, info.Format);
+        QueueUpgrade(j, info.Format, stored);
     }
 
     /// <summary>A data texture's coverage, answered without a scan: its alpha holds values, so nothing in it cuts.</summary>
@@ -970,6 +977,7 @@ internal static unsafe partial class TexRegistry
                 lock (_gate) _async.Count = _async.Pending.Count;
             }
         }
+        DrainUpgrade();
         ApplySamplerWishes();
         StepCycles();
         StepRipples();
@@ -1142,7 +1150,7 @@ internal static unsafe partial class TexRegistry
         ulong handle = MintHandle(name, j.Resref);
         if (FramePump.Debug)
             _log?.Always($"TexRegistry: [gpudebug] minted \"{j.Resref}\" tex {name} fmt 0x{j.GlFmt:x} {j.W}x{j.H} levels {j.Levels} handle 0x{handle:x}");
-        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
+        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded, Upgrade: j.Upgrade));
     }
 
     private static void Publish(in Landed l) { lock (_gate) _landed.Enqueue(l); }
@@ -1155,13 +1163,15 @@ internal static unsafe partial class TexRegistry
         if ((uint)id.Index >= MaxSlots) return;
         lock (_lock)
         {
-            if (cxrs_tex_check_arrival(_tbl, id.Value, l.Revision) == 0)
+            // an upgrade leaves the slot's pending state alone: a reload may be waiting on it
+            if ((l.Upgrade ? cxrs_tex_current_image(_tbl, id.Value, l.Revision) : cxrs_tex_check_arrival(_tbl, id.Value, l.Revision)) == 0)
             {
                 DropValue(l.Handle);
                 if (l.Name != 0) _graveyard.Enqueue(l.Name);
                 return;
             }
         }
+        if (l.Upgrade) { Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers, upgrade: true); return; }
         if (l.Why != null)
         {
             if (l.AutoRetry && ScheduleBusyRetry(id, l.Revision)) return;
@@ -1219,6 +1229,7 @@ internal static unsafe partial class TexRegistry
     internal static void Tick()
     {
         ApplyResets();
+        ApplyUpscaleReload();
         // The seven palettes, read where a resource read belongs: needed the first time a PLT record draws.
         // PltVerify loads them itself when Alloy is off, which is why this does not force it.
         if (Renderer.On && !PltPalettes.Loaded) PltPalettes.LoadDefaults();
@@ -1283,11 +1294,12 @@ internal static unsafe partial class TexRegistry
     internal static void Land(TexId id, uint name, long bytes, ulong handle = 0,
                               TexCoverage cov = TexCoverage.Unknown, bool bumpyShiny = false,
                               bool envMap = false, string? covWhy = null, ushort pltLayers = 0,
-                              byte holes = 0, byte graded = 0)
+                              byte holes = 0, byte graded = 0, bool upgrade = false)
     {
-        TexNote(id, cov, envMap, covWhy);
+        if (!upgrade) TexNote(id, cov, envMap, covWhy);
         lock (_lock)
         {
+            if (upgrade && !TakeUpgradeSlotLocked(id, name, handle)) return;
             NativeLand o = default;
             cxrs_tex_land(_tbl, id.Value, bytes, handle != 0 ? 1 : 0, &o);
             if (o.RejectDup != 0) { _graveyard.Enqueue(name); DropValue(handle); return; }   // a second upload for one slot: keep the first
@@ -1301,8 +1313,8 @@ internal static unsafe partial class TexRegistry
             MaskSettled(i);
             StreamMaskLandedLocked(i, id, o.ReplacedPreview != 0, cov, envMap);
             bool covMoved = _cov[i] != cov || _bumpyShiny[i] != bumpyShiny || _envMap[i] != envMap || _pltLayers[i] != pltLayers;
-            _holes[i] = holes;
-            _graded[i] = graded;
+            // an upscale keeps the alpha it rebuilt from, so the hole and graded fractions stay
+            if (!upgrade) { _holes[i] = holes; _graded[i] = graded; }
             _cov[i] = cov;
             _pltLayers[i] = pltLayers;
             _bumpyShiny[i] = bumpyShiny;

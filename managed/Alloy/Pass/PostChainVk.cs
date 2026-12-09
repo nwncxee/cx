@@ -32,10 +32,11 @@ internal static unsafe partial class PostChainVk
         public float Dither;
         public int Viz, OverlayOn, GlowOn;
         public float Gamma, Vibrance;
+        public System.Numerics.Vector4 PlugGrade;   // cx.grade: the grade slot's vector
     }
 
     /// <summary><c>cx_resolve_f</c>'s own push members, each beside the field that fills it.</summary>
-    private static VkPushTail ResolveTail()
+    internal static VkPushTail ResolveTail()
     {
         var p = new ResolvePush();
         return VkPushTail.Of<ResolvePush>(
@@ -53,7 +54,11 @@ internal static unsafe partial class PostChainVk
             VkPush.Of("int", "uOverlayOn", ref p, ref p.OverlayOn),
             VkPush.Of("int", "uGlowOn", ref p, ref p.GlowOn),
             VkPush.Of("float", "uGamma", ref p, ref p.Gamma),
-            VkPush.Of("float", "uVibrance", ref p, ref p.Vibrance));
+            VkPush.Of("float", "uVibrance", ref p, ref p.Vibrance),
+            VkPush.Of("float", "uCxGradeX", ref p, ref p.PlugGrade.X),
+            VkPush.Of("float", "uCxGradeY", ref p, ref p.PlugGrade.Y),
+            VkPush.Of("float", "uCxGradeZ", ref p, ref p.PlugGrade.Z),
+            VkPush.Of("float", "uCxGradeW", ref p, ref p.PlugGrade.W));
     }
 
     /// <summary>The bloom stages' loose terms.</summary>
@@ -230,6 +235,7 @@ internal static unsafe partial class PostChainVk
             Dither = last ? PostChain.DitherLsb : 0f,
             Gamma = gamma,
             Vibrance = vibrance,
+            PlugGrade = CX.Services.Plugins.Host.GradeHost.Value,
         };
         bool motion = Post.Viz.V == PostChain.VizMotion;
         if (motion && vel.IsNull && !s.VizSaid)
@@ -753,4 +759,24 @@ internal static unsafe partial class PostChainVk
     internal static ImageId Target(VkBackend vk, int w, int h, Format f, string label, ImageUse extra = ImageUse.None, string? alias = null)
         => vk.CreateImage(new ImageDesc(ImageKind.Tex2D, f, w, h, 1, 1, 1, 1,
                                        ImageUse.Sampled | ImageUse.ColorTarget | extra, label, alias));
+
+    /// <summary><see cref="Program"/>'s translation of a pair with no native stage, without a device; its
+    /// <see cref="VkProgramText.Error"/> says why not.</summary>
+    internal static VkProgramText PostText(string vs, string fs, VkPushTail pushTail = default)
+    {
+        vs = ShaderResource.Tokens(vs);
+        fs = ShaderResource.Tokens(fs);
+        if (StageResources.VkUnits(UnitsFor(fs), fs, -1, -1, StageResources.DrawImgUnits, out string why) is not { } units)
+            return new VkProgramText { Error = why };
+        return VkGlsl.Translate(vs, fs, units, pushTail: pushTail);
+    }
+
+    /// <summary>Off-device: <see cref="Program"/>'s translation and SPIR-V compile of a pair, without a device; why it fails, or null.</summary>
+    internal static string? CompileCheck(string vs, string fs)
+    {
+        VkProgramText t = PostText(vs, fs);
+        if (t.Error != null) return t.Error;
+        if (VulkanToolchain.Compile(VkBackend.Translate(t.Vs), "check vs", Vortice.ShaderCompiler.ShaderKind.VertexShader, out string ve) == null) return ve;
+        return VulkanToolchain.Compile(VkBackend.Translate(t.Fs), "check fs", Vortice.ShaderCompiler.ShaderKind.FragmentShader, out string fe) == null ? fe : null;
+    }
 }

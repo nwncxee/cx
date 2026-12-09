@@ -29,6 +29,10 @@ internal struct CubeFloats { private PackedFloat _e; }
 [InlineArray(64)]
 internal struct CubeLights { private CubeCaster _e; }
 
+/// <summary>cx.shader's plugin parameters, the <c>uCxPlug</c> vec4 array.</summary>
+[InlineArray(CX.Services.Plugins.Host.ShaderHost.MaxParams)]
+internal struct PlugParams { private Vector4 _e; }
+
 /// <summary>The members of the <c>CxPass</c> uniform block the renderer's own fill touches, at the std140 offsets
 /// <c>AlloyRenderer.Pb*</c> pin against the shader. The rest of the block belongs to the light fill.</summary>
 [StructLayout(LayoutKind.Explicit, Size = AlloyRenderer.PassBytes)]
@@ -61,6 +65,7 @@ internal struct PassBlock
     [FieldOffset(AlloyRenderer.PbSearchTaps)] public float SearchTaps;
     [FieldOffset(AlloyRenderer.PbBorderBox)] public Vector4 BorderBox;
     [FieldOffset(AlloyRenderer.PbBorderColor)] public Vector4 BorderColor;
+    [FieldOffset(AlloyRenderer.PbCxPlug)] public PlugParams CxPlug;
     [FieldOffset(AlloyRenderer.PbTile)] public Vector4 Tile;
     [FieldOffset(AlloyRenderer.PbGrid)] public int GridX;
     [FieldOffset(AlloyRenderer.PbGrid + 4)] public int GridY;

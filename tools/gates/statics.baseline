@@ -149,7 +149,6 @@
 4 managed/Alloy/Pass/SsaoPass.cs
 4 managed/Alloy/Pass/TextAtlas.cs
 5 managed/Alloy/Pass/ToonStage.cs
-4 managed/Alloy/Pass/TriggerHighlight.cs
 4 managed/Alloy/Pass/Weather.Cover.cs
 13 managed/Alloy/Pass/Weather.cs
 22 managed/Alloy/Pass/Weather.Draw.cs

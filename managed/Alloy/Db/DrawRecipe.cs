@@ -495,6 +495,7 @@ internal static unsafe partial class DrawRecipe
         _own.MtrOverridden[r] = false;
         _own.MtrOverrideName[r] = "";
         _flags[r] = flags;
+        ResetLook(r);
         return r;
     }
 
@@ -862,10 +863,11 @@ internal static unsafe partial class DrawRecipe
         }
         bool additive = _idx.HintAdditive[r];
         byte wasCls = _cls[r], wasDst = _dst[r];
+        ulong wasLook = LookKey(r);
         RecipeFlag wasFlags = _flags[r];
         TxiWords(r, additive, mesh.TransparencyHint > 0);
         if (TexRegistry.BumpyShiny(new TexId(_texId[r * TexSlots]))) _flags[r] |= RecipeFlag.RotateTexture;
-        if (_cls[r] == wasCls && _flags[r] == wasFlags && _dst[r] == wasDst) return false;
+        if (_cls[r] == wasCls && _flags[r] == wasFlags && _dst[r] == wasDst && LookKey(r) == wasLook) return false;
         if (_cls[r] != wasCls) _own.Counts.Reclassified++;
         // ...and a content recipe whose state moved names pipeline keys the prewarm has not seen
         if (ShaderFeatures.IsContent(_feat[r])) System.Threading.Interlocked.Increment(ref _own.ContentSerial);
@@ -911,6 +913,7 @@ internal static unsafe partial class DrawRecipe
         // ponytail: volumetric's back-then-front is drawn as cull-off, exact under weighted OIT; alloy.oit 0 needs a front-culled draw first
         if (DrawsBackFaces(_own.FaceTerms[r], additive, (AlloyClass)_cls[r])) _flags[r] |= RecipeFlag.TwoSided;
         else _flags[r] &= ~RecipeFlag.TwoSided;
+        ClassifyLook(r);
     }
 
     private static int _classSerial = -1;
@@ -1062,6 +1065,7 @@ internal static unsafe partial class DrawRecipe
             int o = r * TexSlots + s;
             _tex[o] = name;
             TexId id = string.IsNullOrEmpty(name) ? default : TexRegistry.Acquire(name, cuts: s == 0 && !additive, priority: s == 0);
+            id = DerivedMap(r, s, id, nd, feat, additive, mtr, mesh, ref mask);
             _texId[o] = id.Value;
             bool wait = !id.IsNull && !TexRegistry.Resident(id);
             if (wait) AddTexWait(o);

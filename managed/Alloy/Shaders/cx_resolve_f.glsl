@@ -41,6 +41,13 @@ uniform vec2 uGlowUv;
 #include "cx_glow.glsl"
 #include "cx_postdither.glsl"
 #include "cx_tonemap.glsl"
+// cx.grade's vector for the grade slot: push members, since the post chain binds no pass block (no uCxPlug here)
+uniform float uCxGradeX;
+uniform float uCxGradeY;
+uniform float uCxGradeZ;
+uniform float uCxGradeW;
+#define CX_GRADE vec4(uCxGradeX, uCxGradeY, uCxGradeZ, uCxGradeW)
+#include "cx_plug_grade.glsl"
 
 // How much of this pixel is sky: the depth's answer, or the coverage FSR's frame came with.
 float CxSky()
@@ -122,6 +129,7 @@ void main()
     c += b;
     c *= uExposure;
     c = CxTonemap(c, uMode, uKnee, uAcesMix);
+    c = CxPlugGrade(c);   // splice slot: a plugin's grade on the tonemapped colour; the default returns it as is
     c += overlay;
     vec3 outc = CxEncode(c);
     outc = CxGlowOver(outc, glow);

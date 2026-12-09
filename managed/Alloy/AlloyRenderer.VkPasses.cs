@@ -83,6 +83,8 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("light clusters"u8);
         VkClusterBuild(vk, cl, log);
         cl.EndLabel();
+        // cx.pass frame.compute: a plugin's own compute steps, ahead of every stage that samples what they publish
+        VkPluginComputes(vk, cl, viewport, near, far, log);
         // the submit the async fog waits on: the bake, the froxel table and the uploads it reads are in it, and the
         // prepass through the sky run beside it. On the default synchronous path the volume builds right here, ahead of
         // the G-buffer and the sky, so every pass of this frame reads this frame's sum instead of splitting across two.
@@ -228,6 +230,9 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("coverage"u8);
         if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect, log)) return false;
         cl.EndLabel();
+        // the plugin passes ahead of the grass (cx.pass after.deferred_lights): a blade stands in a snow layer, and the
+        // grass's ground copy holds it
+        if (!VkPluginPasses(CX.Services.Plugins.Host.PassHost.AfterDeferredLights, vk, cl, s, vp, viewport, near, far, lightingOn, log)) return false;
         // the grass class where GL's graph has it: after the deferred lights it is lit beside, before the blended one
         cl.BeginLabel("grass"u8);
         if (!VkGrassPass(vk, cl, s, vp, viewport, near, far, lightingOn, log)) return false;

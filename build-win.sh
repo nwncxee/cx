@@ -159,6 +159,9 @@ done
 BUILDS=$(awk -F'\t' '$1 == "name" { printf "%s%s", sep, $2; sep = ", " }' managed/Framework/Builds/*.tsv)
 sed "s/@VERSION@/$CX_VERSION/g; s/@BUILDS@/$BUILDS/g" packaging/README-win.txt > "$OUT/README.txt"
 packaging/licenses.sh "$OUT/LICENSES.txt"
+# ADR 0900: every plugin in plugins-src/, built as its own library with its helpers, in the plugins folder the
+# player drops beside cx.cfg. Each still starts off; unsigned ones load only in developer mode.
+tools/plugins/build-win.sh "$OUT/plugins"
 # Contents, not the folder: the README says "unpack here" and that has to be true.
 python3 -c "import shutil; shutil.make_archive('$OUT', 'zip', '$OUT')"
 echo ">> artifacts ($OUT/, $OUT.zip):"; ls -1 "$OUT"

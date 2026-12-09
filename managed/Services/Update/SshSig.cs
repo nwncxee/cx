@@ -77,9 +77,13 @@ internal static unsafe class SshSig
     /// <summary>The name of the key in <paramref name="keys"/> that signed <paramref name="message"/> under
     /// <see cref="Namespace"/>, or null with <paramref name="why"/> saying what failed.</summary>
     public static string? Verify(ReadOnlySpan<byte> message, string armored, ReleaseKey[] keys, out string why)
+        => Verify(message, armored, keys, Namespace, out why);
+
+    /// <summary>As <see cref="Verify(ReadOnlySpan{byte}, string, ReleaseKey[], out string)"/>, signed under <paramref name="space"/>.</summary>
+    public static string? Verify(ReadOnlySpan<byte> message, string armored, ReleaseKey[] keys, string space, out string why)
     {
         byte[] armBytes = Encoding.UTF8.GetBytes(armored);
-        ReadOnlySpan<byte> nsBytes = "cx-update"u8;
+        byte[] nsBytes = Encoding.UTF8.GetBytes(space);
         Span<byte> reserved = stackalloc byte[256];
         Span<byte> diag = stackalloc byte[128];
         NativeSshSig parsed = default;
@@ -100,7 +104,7 @@ internal static unsafe class SshSig
                 1 => "not an SSH signature",
                 2 => "not an SSHSIG v1 blob",
                 3 => "not an Ed25519 signature",
-                4 => $"signed for '{bad}', not '{Namespace}'",
+                4 => $"signed for '{bad}', not '{space}'",
                 5 => $"hash '{bad}' is not sha512",
                 _ => "malformed signature",
             };
@@ -124,5 +128,13 @@ internal static unsafe class SshSig
             { why = "the signature does not match"; return null; }
         why = "";
         return key.Value.Name;
+    }
+
+    /// <summary>The SHA-512 of <paramref name="message"/>: what a plugin index vouches a file by.</summary>
+    public static byte[] Sha512(ReadOnlySpan<byte> message)
+    {
+        byte[] digest = new byte[64];
+        fixed (byte* d = digest, m = message) crypto_sha512(d, m, (nuint)message.Length);
+        return digest;
     }
 }

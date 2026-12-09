@@ -1,0 +1,8 @@
+{
+  "id": "snow",
+  "version": "1.0.0",
+  "kind": "native",
+  "name": "Snow you stand in",
+  "license": "MIT",
+  "library": "cx_snow.dll"
+}

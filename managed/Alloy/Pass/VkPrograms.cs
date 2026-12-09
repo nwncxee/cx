@@ -78,6 +78,32 @@ internal static class VkPrograms
         return u;
     }
 
+    /// <summary>The unit a plugin pass's data image sits on (cx.pass): past the weather's track unit 27.</summary>
+    internal const uint PluginPassUnit = 28;
+
+    /// <summary>A plugin pass's two stages (cx.pass), their CX includes spliced as an embedded stage's are, through the
+    /// same sizing tokens and vanilla splices, translated with <see cref="Units"/> plus its data image's sampler.</summary>
+    internal static VkProgramText PluginPassText(string vs, string fs, string? imageSampler, string name, ExtenderLog? log)
+    {
+        string what = $"VkPrograms plugin pass {name}";
+        if (!ShaderSource.TryExpand(vs, name + " vs", out string? v) || !ShaderSource.TryExpand(fs, name + " fs", out string? f) || v == null || f == null)
+            return new VkProgramText { Error = "its text is over the include budget" };
+        var units = new Dictionary<string, uint>(Units, StringComparer.Ordinal);
+        if (!string.IsNullOrEmpty(imageSampler)) units[imageSampler] = PluginPassUnit;
+        return WorldDepth.Translate(Final(v, log, what, true), Final(f, log, what, true), units, pull: false);
+    }
+
+    /// <summary>A plugin's compute step (cx.pass v2) as the compute stages GL would build: its CX includes spliced, the
+    /// sizing tokens expanded, translated with <see cref="Units"/>. <paramref name="src"/> is the text it came from.</summary>
+    internal static VkProgramText PluginComputeText(string cs, string name, out string src)
+    {
+        src = "";
+        if (!ShaderSource.TryExpand(cs, name + " cs", out string? c) || c == null)
+            return new VkProgramText { Error = "its text is over the include budget" };
+        src = ShaderResource.Tokens(c);
+        return VkGlsl.TranslateCompute(src, Units);
+    }
+
     /// <summary>Is <paramref name="id"/> one of the grass pass's programs, which bind the grass sampler table?</summary>
     private static bool IsGrass(Id id) => id is Id.Grass or Id.GrassBlade or Id.GrassDepth or Id.GrassBladeDepth or Id.GrassMotion or Id.GrassBladeMotion;
 
@@ -362,7 +388,7 @@ internal static class VkPrograms
 
     /// <summary>A content pair with both halves its own, spliced from the lit pair as the pair build splices it, compiles
     /// in all five variants, and every vertex stage but the casters' is pulled. Oracles: shaderc; the table written here.</summary>
-    private static void ContentVariants(Checker check, ExtenderLog log)
+    internal static void ContentVariants(Checker check, ExtenderLog log)
     {
         (string litVs, string litFs) = LitPair(log);
         string? vs = ContentPrograms.WithRegion(litVs, ContentPrograms.VsLib, VanillaShader.ContentVsMark, "cx_fixvs", "cx_fixture", ContentPrograms.VsStub);
@@ -393,7 +419,7 @@ internal static class VkPrograms
     /// <c>cx_image</c> -- translate through <see cref="ContentStage"/>, compile to valid SPIR-V, match custom
     /// varyings by location, bind <c>CxPass</c>/<c>CxEngine</c>/<c>CxLoose</c>, and keep all <c>cxSkyP*</c>/<c>cxSkyOn*</c>
     /// members in the compiled loose layout.</summary>
-    private static void SkyVariants(Checker check, ExtenderLog log)
+    internal static void SkyVariants(Checker check, ExtenderLog log)
     {
         string litVs = ShaderStages.Source(AlloyRenderer.ShdLitVs);
         string? skyVsHost = ContentPrograms.WithRegion(litVs, ContentPrograms.VsLib, VanillaShader.SkyVsMark,

@@ -1,4 +1,6 @@
 #include "cx_fogmix.glsl"
+// splice slot: CxHaze and CxHazeT, clear air unless a plugin fills it
+#include "cx_plug_haze.glsl"
 /// The area author's own ramp, times the height layer: how fogged this fragment is with no volume to read.
 float CxFogRamp(vec3 world, float depth)
 {
@@ -24,6 +26,7 @@ float CxFogFactor(vec3 world, float depth)
 }
 vec3 CxFog(vec3 lin, vec3 world, float depth)
 {
+    lin = CxHaze(lin, world);   // the air first; the author's fog lies over it
     if (!CxVFogOn()) return CxFogMix(lin, world, CxFogFactor(world, depth));
     vec4 v = CxVFogAt(world);
     // the whole fog, or the rain veil over what the area's own ramp already did here
@@ -56,6 +59,7 @@ float CxFogRevealFactor(vec3 world, float depth, float hidden)
 vec3 CxFogReveal(vec3 lin, vec3 world, float depth, float hidden)
 {
     if (hidden <= 0.0 && CxVFogOn()) return CxFog(lin, world, depth);
+    if (hidden <= 0.0) lin = CxHaze(lin, world);   // explored only: an unseen tile stays the author's black
     float reveal = 1.0 - hidden;
     float f = CxFogRevealFactor(world, depth, hidden);
     if (f <= 0.0) return lin;

@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../sdk/dotnet/CxPlugin.props" />
+  <PropertyGroup>
+    <AssemblyName>cx_aitex</AssemblyName>
+    <RootNamespace>CX.Plugins.Aitex</RootNamespace>
+  </PropertyGroup>
+  <!-- The ONNX Runtime loader is a helper of its own (native/cxai.cpp -> cxai.dll, native/build-cxai.sh), loaded at
+       runtime from beside cx_aitex.dll: nothing native is linked in. -->
+  <ItemGroup>
+    <!-- the slot text, handed to cx.shader as text; CX's plugin shader check reads the same file -->
+    <EmbeddedResource Include="glsl/*.glsl" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

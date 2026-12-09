@@ -912,6 +912,11 @@ public sealed unsafe partial class AlloyRenderer
                 LooseBlock.Set(L.AoCutout, Ao.Cutout.V);
                 LooseBlock.Set(L.AoMapOff, Ao.Map.V ? 0f : 1f);
                 LooseBlock.Set(L.SsaoHalf, SsaoPassVk.Half ? 1 : 0);
+                // the march reads the prepass depth at full-frame texels: none without a prepass, or off a corner viewport
+                bool contact = Shadows.Enabled.V && _depthPrepass && !_capturing && viewport[0] == 0 && viewport[1] == 0;
+                LooseBlock.Set(L.ContactOk, contact ? 1 : 0);
+                // cx.water's ice (set by a plugin) is the shown freeze the wlook slot reads
+                LooseBlock.Set(L.WxIce, _capturing ? 0f : CX.Services.Plugins.Host.WaterHost.Ice);
                 LooseBlock.Set(L.MirrorZ, _mirrorZ);
                 LooseBlock.Set(L.LightRecOn, s.LightRec ? 1 : 0);
                 LooseBlock.Set(L.DisplayBlend, s.DisplayBlend ? 1 : 0);
@@ -1436,6 +1441,8 @@ public sealed unsafe partial class AlloyRenderer
                     return new ImageBinding(e.Binding, lm, lms);
                 if (VkWxSampled(e.Name, out ImageId wx, out SamplerId wxs))
                     return new ImageBinding(e.Binding, wx, wxs);
+                if (VkPluginImage(e.Name, out ImageId pim, out SamplerId pis))   // cx.pass v2's published image
+                    return new ImageBinding(e.Binding, pim, pis);
                 break;
         }
         return VkStandInOf(e.StandIn, e.Binding, s);

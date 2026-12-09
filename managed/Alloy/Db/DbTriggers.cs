@@ -32,6 +32,8 @@ internal static unsafe class DbTriggers
         public bool Highlighted, Half;
         public float Height;
         public Vector4 Colour;
+        /// <summary>An area transition (1), another trigger (-1) or not yet known (0): TriggerHighlight.Transition.</summary>
+        public sbyte Transition;
     }
 
     private static readonly List<Entry> _live = new();
@@ -146,6 +148,7 @@ internal static unsafe class DbTriggers
     }
 
     private static ExtenderLog? _log;
+    internal static ExtenderLog? Log => _log;
     private static int _saidCreate;
     private static long _created, _asked, _askedWithBit, _hits;
 

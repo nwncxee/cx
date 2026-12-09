@@ -1,4 +1,5 @@
 using CX.Framework;
+using CX.Services.Plugins.Host;
 
 namespace CX.Alloy;
 
@@ -16,8 +17,11 @@ internal static class Post
     /// <summary>Anisotropic samples a linear mipmapped texture's sampler asks for; clamped to the device's
     /// ceiling at sampler creation. Samplers are minted with the texture, so this is read as <c>Boot</c>.</summary>
     internal static readonly Knob<int> Aniso;
-    /// <summary><see cref="Aa"/>'s values: the anti-aliaser that draws. TAA is none of them: it draws only where FSR cannot.</summary>
+    /// <summary><see cref="Aa"/>'s built-in values: the anti-aliaser that draws. TAA is none of them: it draws only where
+    /// FSR cannot. Plugin upscalers (cx.upscale) join them by id.</summary>
     internal const string AaFsr = "fsr", AaSmaa = "smaa", AaOff = "off";
+    /// <summary>A temporal upscaler is picked: FSR 3.1, or a plugin's (FSR draws wherever it is refused or not loaded).</summary>
+    internal static bool Upscaler => Aa.V != AaSmaa && Aa.V != AaOff;
 
     static Post()
     {
@@ -26,13 +30,16 @@ internal static class Post
         G.PanelStatus = CX.Alloy.Fsr.PanelLine;
 
         G.Section("Anti-aliasing & scaling");
-        Aa = G.Dropdown("aa", "Anti-aliasing", new[] { AaFsr, AaSmaa, AaOff }, AaFsr, new[] { "FSR 3.1", "SMAA", "Off" },
-                        help: "Smooths jagged edges. FSR 3.1 blends multiple frames and supports render scaling; SMAA smooths each frame cleanly; Off disables smoothing.",
+        string[] aaValues = [AaFsr, AaSmaa, AaOff], aaLabels = ["FSR 3.1", "SMAA", "Off"];
+        // open: a plugin upscaler's id saved in cx.cfg holds before its plugin registers it
+        Aa = G.Dropdown("aa", "Anti-aliasing", aaValues, AaFsr, aaLabels, open: true, parse: v => (UpscaleHost.MayName(v), v),
+                        help: "Smooths jagged edges. FSR 3.1 blends multiple frames and supports render scaling; an upscaler a plugin adds does the same (where it cannot, FSR draws instead); SMAA smooths each frame cleanly; Off disables smoothing.",
                         changed: OnAa)
              .Ladder(Quality.Preset, Quality.Classic(AaSmaa, AaFsr)).AllowServer();
+        UpscaleHost.Bind(Aa, aaValues, aaLabels);
         Scale = G.Slider("scale", "Render scale", 0.25f, 2f, 0.05f, 0.9f,
                          help: "3D resolution relative to your screen. Below 1 boosts frame rate using FSR 3.1 upscaling; above 1 sharpens the image. Menus stay full resolution.").AllowServer();
-        Scale.ShowIf = static () => Aa.V == AaFsr;
+        Scale.ShowIf = static () => Upscaler;
         Smaa = G.Dropdown("smaa", "SMAA quality", new[] { 1, 2, 3 }, 2, new[] { "medium", "high", "ultra" },
                           help: "How carefully SMAA smooths jagged edges. Higher looks cleaner on long edges at a small GPU cost.").AllowServer();
         Smaa.ShowIf = static () => Aa.V == AaSmaa;

@@ -256,6 +256,15 @@ internal static unsafe class ModelFeed
             // The name is NOT set here: the cache files the model under the resref it was asked for and
             // counts a file whose internal name disagrees (its Publish), so overwriting it here would hide
             // exactly the case the engine logs as "Model Names Differ".
+            ModelDef? m = ParseWithMtrs(t, raw, out why);
+            // cx.model's model.parsed: plugins may rewrite the meshes before the cache files the model
+            if (m == null || CX.Services.Plugins.Host.ModelHost.Parsed(m, t.Name, out string? refused)) return m;
+            why = refused;
+            return null;
+        }
+
+        private ModelDef? ParseWithMtrs(Token t, ReadOnlySpan<byte> raw, out string? why)
+        {
             bool specMtr = t.Type == MdlResType && MtrFeed.Armed && NwSyncReader.Armed;
             if (!specMtr)
                 return MdlParser.Parse(raw, t.Name, out why);
@@ -358,6 +367,8 @@ internal static unsafe class ModelFeed
     {
         string s = $"feed {_bytes >> 20} MiB read";
         if (_ascii != 0) s += $", {_ascii} ASCII sources parsed directly";
+        long dropped = CX.Services.Plugins.Host.ModelHost.Tally.Dropped;
+        if (dropped != 0) s += $", {dropped} refused after model.parsed";
         if (_resident != 0) s += $", {_resident} resident (engine-held)";
         if (_nwsyncOff != 0) s += $", {_nwsyncOff} nwsync-off";
         if (_refused != 0) s += $", {_refused} unlocatable";

@@ -11,6 +11,14 @@ uniform sampler2D uHist;     // last frame's history
 uniform sampler2D uDepth;    // the frame depth
 uniform mat4 uInvProj, uPrevVpView;
 uniform int uHistOn;         // 1 when uHist holds last frame's
+// cx.shader slot "tblend": the frame's colour chain (half size), this frame's view-projection and inverse view, and
+// whether this is a capture. This pass binds no pass block: cx.shader parameters arrive as loose uCxPlug.
+uniform sampler2D uColor;
+uniform mat4 uCurVp, uInvView;
+uniform int uCapture;
+#define CX_PLUG_LOOSE 1
+uniform vec4 uCxPlug[16];   // the loose parameters: a CX_PLUG_LOOSE stage declares them, cx_plug_params.glsl only names them
+#include "cx_plug_tblend.glsl"
 /// The share of this frame's resolve in the blend: an eighth-ish converges the trace's noise in a few frames.
 const float CX_SSR_BLEND = 0.15;
 void main()
@@ -56,4 +64,6 @@ void main()
     hist = vec4(res, 0.0);
     if (any(isnan(hist)) || any(isinf(hist)) || hist.rgb == vec3(0.0)) discard;
     frag = hist;
+    vec3 add = uCapture != 0 ? vec3(0.0) : CxPlugTileBlend(px, vec2(lim + 1));
+    if (!any(isnan(add)) && !any(isinf(add))) frag.rgb += add;
 }

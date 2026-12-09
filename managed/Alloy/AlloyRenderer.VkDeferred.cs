@@ -678,7 +678,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Stage <paramref name="resref"/>'s text as GL would compile it -- its override, the library swaps inside
     /// it -- with <paramref name="define"/> on top, translated for Vulkan; the embedded stage, logged, for an override the
     /// block or record contract refuses. Null when the embedded stage itself is refused (logged).</summary>
-    private static (VkProgramText Text, string Src)? VkDefText(string resref, string? define, string label, ExtenderLog log,
+    internal static (VkProgramText Text, string Src)? VkDefText(string resref, string? define, string label, ExtenderLog log,
                                                               VkPushTail pushTail = default)
         => VkDefText(resref, define, label, log, ShaderResource.Override(resref, log), out _, pushTail);
 

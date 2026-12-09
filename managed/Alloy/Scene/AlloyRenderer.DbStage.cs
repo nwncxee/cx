@@ -360,6 +360,7 @@ public sealed unsafe partial class AlloyRenderer
         r.Ext.Ext2.W = hidden;
         bool stale = _gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen;
         if (stale) DbWriteStable(ref r, i);
+        bool leafMoved = DbWriteLeaf(ref r, i);
         // #302, as the engine path: the mover level wants GEOMETRY motion compared before the write consumes it,
         // not "the record was re-sent" -- alpha, ambient and reveal rewrites charged as movers re-bake shadows.
         var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
@@ -371,7 +372,7 @@ public sealed unsafe partial class AlloyRenderer
         if (trackWhy && why != 0 && (roll || (why & ~(1 << RecWhyPrev)) != 0))
             NoteRecWhy(why, part, in r, in f);
         bool rec = WritePerFrame(ref r, in f, roll: roll, fresh: stale);
-        rec |= stale | revealMoved | attrRewrote;
+        rec |= stale | revealMoved | attrRewrote | leafMoved;
         if (rec)
         {
             DbWriteWorldBox(i, recipe, in f.Model);

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../sdk/dotnet/CxPlugin.props" />
+  <PropertyGroup>
+    <AssemblyName>cx_snow</AssemblyName>
+    <RootNamespace>CX.Plugins.Snow</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the layer's GLSL, handed to cx.pass with its snow_* includes spliced -->
+    <EmbeddedResource Include="glsl/*.glsl" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

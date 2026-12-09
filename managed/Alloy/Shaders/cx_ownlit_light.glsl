@@ -51,6 +51,10 @@
     vec3 sunSpec;
     vec3 sun = CxSunLight(N, sunVis, sunFade, sunSpec);
     vec3 sunSss = uAreaDiffuse * (sunVis * max(dot(N, uAreaDir) + uSss.x, 0.0) * uSss.y);
+    // cx.shader slots: a look plugin's foliage terms (transmission, canopy shading, viz 55) and a creature's rim light
+    vec4 leafViz;
+    if (CxPlugLeaf(d, N, V, sunVis, sunFade, sun, sunSpec, sunSss, occl, leafViz)) { frag = leafViz; return; }
+    sunSss += CxPlugRim(d, N, V, sunVis);
     vec3 pointSpec;
     // #308 follow-up: 1 on a creature fragment (skinmesh, or the dangly marker in feat.w) -- the
     // local receiver's carrier-band gate, so a creature takes no dyn-pool self-shadow up close.
@@ -182,7 +186,7 @@
             cenv = CxProbeFetch(uProbe, vWorld, reflect(-V, N), sqrt(cxCoatRough) * (uProbeMips - 1.0));
         // CX-188 split this out of the += so the twin can carry the factor as a transfer weight; it is the
         // same product, parenthesised
-        vec3 cw = cenv * (cxCoat * (CX_DIELECTRIC_F0 * cab.x + cab.y)
+        vec3 cw = cenv * (cxCoat * (max(CX_DIELECTRIC_F0, cxFilmF0) * cab.x + cab.y)
                   * CxSpecOcclusion(NoV, occl, cxCoatRough)) * uProbeGain;
         specLight += (ambient + diffuse) * cw;
 #ifdef CX_DEFERRED

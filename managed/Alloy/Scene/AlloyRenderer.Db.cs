@@ -933,11 +933,12 @@ public sealed unsafe partial class AlloyRenderer
         bool castChanged = fresh || _sphDirty.CastKey[i] != castKey;
 
         if (fresh) DbWriteStable(ref r, i);
+        bool leafMoved = DbWriteLeaf(ref r, i);
         // #302's mover level, stamped HERE as well as in StageDbPart: this fold write consumes the move, so the
         // stage that runs after it in the same frame sees the model already in place and would never stamp it.
         var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
         bool moved = WritePerFrame(ref r, in f, roll: true, fresh: fresh);
-        if (fresh || moved) MarkRecordDirty(i);
+        if (fresh || moved || leafMoved) MarkRecordDirty(i);
         if (casterMoved || enrolledNew) _recMovedAt[i] = _frameSeq;
         if (moverMoved) _mvMovedAt[i] = _frameSeq;
         _gate[i].RecGen = _recEpoch; _gate[i].RecEnroll = _gate[i].EnrollGen; _gate[i].RecFrame = _frameSeq;

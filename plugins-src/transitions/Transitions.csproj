@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../sdk/dotnet/CxPlugin.props" />
+  <PropertyGroup>
+    <AssemblyName>cx_transitions</AssemblyName>
+    <RootNamespace>CX.Plugins.Transitions</RootNamespace>
+  </PropertyGroup>
+</Project>

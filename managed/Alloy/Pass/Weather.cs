@@ -176,6 +176,7 @@ internal static unsafe partial class Weather
         _arr.AwaitingPlacement = _arr.PlacedSlot != null;
         _arr.PlacedTicks = 0;
         int ok = _loadSlot != null ? (*_loadSlot)(area, camera, loadscreen) : 0;
+        EdgeArrived();
         if (ok == 0 || _arr.PlacedSlot == null)
         {
             _arr.AwaitingPlacement = false;
@@ -191,6 +192,7 @@ internal static unsafe partial class Weather
     {
         _arr.AwaitingPlacement = false;
         _arr.PlacedTicks = Stopwatch.GetTimestamp();
+        EdgeArrived();   // a plugin's arrival window runs from placement, past any loading hold
         if (_arr.PlacedSlot != null) (*_arr.PlacedSlot)(msg);
     }
 

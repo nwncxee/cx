@@ -1,3 +1,4 @@
+#include "cx_plug_ai.glsl"
 /// Is this fragment outside a split part's solid interior? Coverage times the part's own opacity, so a ghost has none.
 bool CxSolidCut(float coverage, float alpha)
 {
@@ -13,6 +14,30 @@ bool CxCoverCut(float coverage, float alpha)
         || uOit != 0 && s <= 0.0
         || CxSolidCut(coverage, alpha);
 }
+
+/// A cotangent frame from screen-space derivatives (Mikkelsen), for a mesh with no tangent stream; returns the scale
+/// that normalises T and B. The frame comes out as det * (dP/du, dP/dv), det the screen-space UV determinant -- so
+/// on a mirrored UV island BOTH axes come back negated, and normalizing by a magnitude alone keeps that 180-degree
+/// rotation. The engine never has it: its tangent is dP/du unconditionally (MdlNodeTriMesh::CalculateTangentSpaceBasis,
+/// nm 0x457710, divides the edge combination BY the determinant) and its handedness is sign(det), which SetupTSB
+/// spends on the bitangent alone. Carry the sign here and the two frames agree on every face.
+float CxCotangentFrame(vec3 N, vec3 dp1, vec3 dp2, vec2 du1, vec2 du2, out vec3 T, out vec3 B)
+{
+    vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
+    T = p2 * du1.x + p1 * du2.x;
+    B = p2 * du1.y + p1 * du2.y;
+    float uvDet = du1.x * du2.y - du1.y * du2.x;
+    return inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12)) * (uvDet < 0.0 ? -1.0 : 1.0);
+}
+
+// cx.shader slots on the lit surface (each a no-op by default): the normal at a tile edge, a bump on a map-less
+// surface, a contact shadow toward the sun, the foliage and creature-rim light terms, and painted water's layer.
+#include "cx_plug_seam.glsl"
+#include "cx_plug_detail.glsl"
+#include "cx_plug_contact.glsl"
+#include "cx_plug_leaf.glsl"
+#include "cx_plug_rim.glsl"
+#include "cx_plug_wlook.glsl"
 
 /// The colour map at a pixel: two samples a quarter pixel either side on the diagonal, each with a footprint half the
 /// area, so grain finer than a pixel stays steady as the camera moves without softening what one sample resolves.
@@ -110,6 +135,7 @@ void main()
     float aoSlope = fwidth(gl_FragCoord.z);
     float aaKernel = CxSpecAAKernel(normalize(vNrm));
     vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
+    N = CxPlugSeam(N, dp1, dp2, vWorld, vDraw);
     vec2 du1 = dFdx(vUV), du2 = dFdy(vUV);
     CxDraw d = uDraw[vDraw];
     int feat = int(d.feat.x);
@@ -194,6 +220,7 @@ void main()
     float occl = screenAo;
     if ((slots & (CX_SLOT_NORMAL | CX_SLOT_HEIGHT)) != 0)
     {
+        bool derived = d.leaf.z > 0.5;   // AlloyRenderer.DbWriteLeaf: the normal map is a plugin's (cx_plug_ai.glsl)
         // CX-221: the frame the MESH supplied, from the arena's packed tangent word, or -- for a mesh
         // whose word is zero, which is how "no tangent pool" arrives -- a cotangent frame from
         // screen-space derivatives (Mikkelsen). The supplied one is per VERTEX and interpolated, so a
@@ -211,17 +238,7 @@ void main()
         }
         else
         {
-            vec3 p2 = cross(dp2, N), p1 = cross(N, dp1);
-            T = p2 * du1.x + p1 * du2.x;
-            B = p2 * du1.y + p1 * du2.y;
-            // The Mikkelsen frame comes out as det * (dP/du, dP/dv), where det is the screen-space UV
-            // determinant -- so on a mirrored UV island BOTH axes come back negated, and normalizing by
-            // a magnitude alone keeps that 180-degree rotation. The engine never has it: its tangent is
-            // dP/du unconditionally (MdlNodeTriMesh::CalculateTangentSpaceBasis, nm 0x457710, divides the
-            // edge combination BY the determinant) and its handedness is sign(det), which SetupTSB spends
-            // on the bitangent alone. Carry the sign here and the two frames agree on every face.
-            float uvDet = du1.x * du2.y - du1.y * du2.x;
-            inv = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12)) * (uvDet < 0.0 ? -1.0 : 1.0);
+            inv = CxCotangentFrame(N, dp1, dp2, du1, du2, T, B);
         }
         if ((slots & CX_SLOT_HEIGHT) != 0)
         {
@@ -231,7 +248,7 @@ void main()
             // the gradients carry the bias a textureGrad tap cannot take
             float lodScale = pow(2.0, uLodBias);
             uv = CxDisplace(uv, mat3(T * inv, B * inv, N), V, vDepth, uTile.w * float(uGrid.y), du1 * lodScale, du2 * lodScale,
-                            vec2(d.amb.w, d.dif.w), CxDisplaceCap(uShaderQuality));
+                            vec2(d.amb.w, CxPlugReliefDepth(d.dif.w, derived)), CxDisplaceCap(uShaderQuality));
 #endif
             // inc_material.shd:307-311's SetupOcclusionFromTexture: the height against a blurrier tap of itself
             // IS the local self-occlusion, the blur shrinking with distance (OCCLUSION_VICINITT_RANGE 7.0
@@ -239,7 +256,7 @@ void main()
             float far = max(0.0, CX_OCCL_VICINITY - log2(max(vDepth, 1e-4)));
             surfH = textureGrad(uHeightTex, uv, tapDx, tapDy).r;
             float o = textureGrad(uHeightTex, uv, tapDx * exp2(far), tapDy * exp2(far)).r - surfH;
-            float a = 1.0 - clamp(o, 0.0, 0.9);
+            float a = 1.0 - clamp(CxPlugReliefOcclusion(o, derived), 0.0, 0.9);
             surfAo = a * a;
             occl *= surfAo;
         }
@@ -247,6 +264,7 @@ void main()
         {
             vec3 nm;
             nm.xy = textureGrad(uNrmTex, uv, tapDx, tapDy).rg * 2.0 - 1.0;
+            nm.xy = CxPlugNormalXY(nm.xy, derived);
             nm.z = sqrt(max(1.0 - dot(nm.xy, nm.xy), 0.0));
             // 23 = the TANGENT-SPACE normal as sampled, before the frame touches it. Flat lavender
             //      means the map carries no signal (or is not the map we think it is), which viz 7
@@ -260,6 +278,7 @@ void main()
             N = normalize(mat3(T * inv, B * inv, N) * nm);
         }
     }
+    else N = CxPlugDetail(N, uv, tapDx, tapDy, dp1, dp2, du1, du2, feat, slots, vDraw);
     // inc_material.shd:312: the surface fade every light takes (cx_lightfrag), on any surface of an _nm stage, which
     // a tangent frame or a map marks -- SetupOcclusionBase's 1 / 0.1 where no height map says otherwise
     if (vTan.w != 0.0 || (slots & (CX_SLOT_NORMAL | CX_SLOT_HEIGHT)) != 0)
@@ -322,6 +341,9 @@ void main()
     float sunGate = CxSunShadowGate(sunNdl, sunDot, uSss, uWeather.y > 0.0 ? uSnowLight.x : 0.0);
     float sunVis = (slots & CX_SLOT_NOSHADOW) != 0 ? 1.0 : CxSunShadow(vWorld, N, sunGate, sunRaw);
     if ((slots & CX_SLOT_NOSHADOW) != 0) cxRecvShadow = 0.0;
+    // cut-out cards are skipped: leaf over leaf in the prepass would speckle every canopy
+    if (uContactOk != 0 && uAlphaCut < 0.0 && sunNdl > 0.0 && sunVis > 0.0 && (slots & CX_SLOT_NOSHADOW) == 0)
+        sunVis *= CxPlugContact(vWorld, Ng, vDepth);
     // 3 = sun visibility alone: white lit, black shadowed. A frame that looks unshadowed reads here
     //     as "the cascades are empty" or "nothing selected a cascade", which the composite cannot say.
     if (uViz == 3) { frag = vec4(vec3(sunVis), 1.0); return; }

@@ -385,6 +385,11 @@ internal static unsafe partial class EmitterSim
                                      Ch1(rest, b, ChSizeStartY), Ch1(rest, b, ChSizeEndY),
                                      Ch1(rest, b, ChSizeMid), Ch1(rest, b, ChSizeMidY));
         }
+        // the spawn area too: a fog bank scatters its sprites metres from its origin, and a cull sphere without that
+        // drops the whole bank the moment its centre leaves the view while its fog still fills the screen
+        int sb = b < 0 ? -1 : b;
+        float sx = Ch1(rest, sb, ChXSize), sy = Ch1(rest, sb, ChYSize);
+        ballistic += MathF.Sqrt(sx * sx + sy * sy);
         float chunkReach = d.IsChunk ? ChunkReach(part, pos) : 0f;
         return MathF.Max(ballistic, chunkReach);
     }

@@ -18,7 +18,7 @@ internal static unsafe partial class Weather
     /// <summary>surfacemat.2da rows that sound dry and lie open to the weather: Dirt 1, Grass 3, Stone 4, Wood 5,
     /// Metal 10, Leaves 14, Sand 20, StoneBridge 22. ponytail: stock row ids; a server that renumbers surfacemat.2da
     /// gets the dry sound on the moved rows, read the <c>Label</c> column if one ever does.</summary>
-    private const ulong DrySurfaces = (1UL << 1) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 10) | (1UL << 14) | (1UL << 20) | (1UL << 22);
+    internal const ulong DrySurfaces = (1UL << 1) | (1UL << 3) | (1UL << 4) | (1UL << 5) | (1UL << 10) | (1UL << 14) | (1UL << 20) | (1UL << 22);
     /// <summary>Wetness from which a step sounds wet: the ground reads wet well before it pools.</summary>
     private const float WetStepMin = 0.35f;
     /// <summary>Snow cover from which a step sounds of snow: the ground reads white well before it drifts.</summary>
@@ -97,7 +97,7 @@ internal static unsafe partial class Weather
     /// <summary>One footfall's print and splash: the one entry the hook and the self-checks share.</summary>
     internal static void StepDown(in StepFacts s, float now)
     {
-        if (!Grounded(in s) && !Mounted(s.Body)) return;
+        if (!Draws(s.Body) || (!Grounded(in s) && !Mounted(s.Body))) return;
         if (!OwnFeet(in s, now)) FootDown(s.At, s.Facing, s.Id, now, s.Open, Stamp(in s));
     }
 
@@ -176,9 +176,25 @@ internal static unsafe partial class Weather
     /// <summary>The footstepsounds.2da row a soft step plays.</summary>
     private const int SoftStepRow = 3;
 
-    /// <summary>Does the game draw this creature at all? One it has faded out (invisible to the player) leaves no
-    /// print and no splash, or the snow would show where it walks.</summary>
-    internal static bool Shown(CNWCObject o) => o.FadeAlpha > 0f;
+    /// <summary>Does the game draw this creature in full? One it has faded out (invisible to the player) or holds at the
+    /// heard-but-unseen half alpha leaves no print and no splash, or the snow would show where it walks.</summary>
+    internal static bool Shown(CNWCObject o) => o.FadeAlpha >= ShownAlpha;
+
+    /// <summary>The alpha under which a creature reads as invisible: <see cref="Unseen.EngineAlpha"/> and its
+    /// Invisibility effect's see-through both sit under it; only a fade's last steps fall between.</summary>
+    private const float ShownAlpha = 0.99f;
+
+    /// <summary>Does <paramref name="body"/> draw as a solid, visible model? Hidden, see-through (an Invisibility
+    /// effect sets the body's alpha) or with no geometry anywhere in its composition (an invisible appearance) it
+    /// presses nothing. A step with no body to read keeps its print.</summary>
+    internal static bool Draws(DbId body)
+    {
+        if (body.IsNull) return true;
+        if (!SceneDb.Objects.Valid(body)) return false;
+        int o = body.Index;
+        if (!SceneDb.ObjVisible[o] || SceneDb.ObjTint[o].W < ShownAlpha || SceneDb.ObjPartCount[o] <= 0) return false;
+        return PartGate.SubtreeHasGeometry(SceneDb.ObjPartFirst[o]);
+    }
 
     /// <summary>What a footfall on <paramref name="surface"/> sounds of. Only dry-sounding ground open to the sky
     /// changes its sound.</summary>

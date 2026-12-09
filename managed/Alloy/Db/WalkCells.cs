@@ -44,6 +44,7 @@ public static class WalkCells
             _state.CellOf[part.Value] = key;
             if (!_state.Cells.TryGetValue(key, out List<WalkEntry>? list)) _state.Cells[key] = list = new List<WalkEntry>(2);
             list.Add(new WalkEntry(part, seq));
+            _state.Serial++;
         }
     }
 
@@ -88,11 +89,38 @@ public static class WalkCells
         return t0 <= t1;
     }
 
+    /// <summary>Bumped whenever a cell's walkmesh list changes or a new scene starts filing: a consumer that baked
+    /// from <see cref="Owners"/> rebakes when it moves.</summary>
+    internal static long Serial => _state.Serial;
+
+    /// <summary>The scene filing last, the one the player's area is in.</summary>
+    internal static uint Scene => _state.Scene;
+
+    /// <summary>Every cell of the scene filing last whose walkmesh is still alive, with the part the engine tests
+    /// there (the cell's last filed, as <see cref="Clip"/> picks it) and the cell's tile column and row. Cold.</summary>
+    internal static void Owners(List<(int Part, int Cx, int Cy)> into)
+    {
+        into.Clear();
+        foreach (var kv in _state.Cells)
+        {
+            if (kv.Key.Item1 != _state.Scene) continue;
+            DbId owner = default;
+            long best = -1;
+            foreach (WalkEntry e in kv.Value)
+            {
+                if (!SceneDb.Parts.Valid(e.Part)) continue;
+                if (e.Seq > best || (e.Seq == best && e.Part.Index > owner.Index)) { best = e.Seq; owner = e.Part; }
+            }
+            if (best >= 0) into.Add((owner.Index, kv.Key.Item2, kv.Key.Item3));
+        }
+    }
+
     /// <summary>Drop what dead tenants left, when a new scene starts filing: cold, once per scene change.</summary>
     private static void Sweep(DbId scene)
     {
         if (scene.Value == _state.Scene) return;
         _state.Scene = scene.Value;
+        _state.Serial++;
         foreach (uint k in _state.Order.Keys) if (!SceneDb.Objects.Valid(new DbId(k))) _state.Order.Remove(k);
         foreach (uint k in _state.CellOf.Keys) if (!SceneDb.Parts.Valid(new DbId(k))) _state.CellOf.Remove(k);
         foreach (var k in _state.Cells.Keys) if (!SceneDb.Scenes.Valid(new DbId(k.Item1))) _state.Cells.Remove(k);
@@ -105,7 +133,7 @@ internal readonly record struct WalkEntry(DbId Part, long Seq);
 /// <summary>The per-cell walkmesh books: filing order by object, cell by part, and the parts in each cell.</summary>
 internal sealed class WalkCellsState
 {
-    public long Seq;
+    public long Seq, Serial;
     public uint Scene;
     public readonly Dictionary<uint, long> Order = new();
     public readonly Dictionary<uint, (uint, int, int)> CellOf = new();

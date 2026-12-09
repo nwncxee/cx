@@ -1,0 +1,17 @@
+{
+  "id": "aitex",
+  "version": "1.0.0",
+  "kind": "native",
+  "name": "AI textures",
+  "license": "MIT",
+  "library": "cx_aitex.dll",
+  "helpers": [
+    "cxai.dll",
+    "onnxruntime.dll",
+    "DirectML.dll",
+    "onnxruntime_providers_shared.dll",
+    "cx_upscale.onnx",
+    "cx_upscale_full.onnx",
+    "cx_normals.onnx"
+  ]
+}
