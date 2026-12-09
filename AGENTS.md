@@ -15,6 +15,7 @@ The Vulkan renderer is called **Alloy** (`managed/Alloy/`, namespace `CX.Alloy`)
 | [`TESTING_STANDARDS.md`](TESTING_STANDARDS.md) | Rust tests/formal verification, C# self-checks, live harness, Vulkan validation |
 | [`tools/gates/README.md`](tools/gates/README.md) | Repo gates run by `build.sh` and CI |
 | [`docs/reverse-engineering.md`](docs/reverse-engineering.md) | `sym.sh` and Ghidra |
+| [`docs/agents/pbr-maps.md`](docs/agents/pbr-maps.md) | Normal, height and roughness maps: where Alloy matches vanilla, and field data on derived maps, upscaling and parallax |
 | [`docs/agents/workflow.md`](docs/agents/workflow.md) | Plane (`bin/plane`), GitHub Issues & Discord (`bin/discord-reports`), wiki, post-mortems, and reference docs |
 
 Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Code): `nwn-cx-forensics` (frame dumps, NWSync textures/materials, `cx.log`, NWN decomp), `cx-discord` (`bin/discord-reports`), and `standards-reviewer` (diff review & FSR/TAA jitter walk).
