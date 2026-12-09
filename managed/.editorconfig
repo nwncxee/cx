@@ -26,3 +26,5 @@ dotnet_diagnostic.CX0010.severity = error
 dotnet_diagnostic.CX0011.severity = error
 # A layer input the composite takes ([ComposedLayer]) built by hand, not resolved over frames or shifted by the jitter.
 dotnet_diagnostic.CX0012.severity = error
+# A direct write to Knob<T>.V outside Knob and self-checks, which silently skips cx.cfg persistence.
+dotnet_diagnostic.CX0013.severity = error

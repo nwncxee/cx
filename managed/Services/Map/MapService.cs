@@ -266,8 +266,8 @@ public sealed unsafe class MapService : IExtenderService
         _s.Full.OnWalkTo = (wx, wy, wz) => MapNative.WalkTo(wx, wy, wz);
         _s.Full.OnPingAt = (wx, wy) => MapPolicy.EmitPing(_s.Model.Snap.AreaResRef, wx, wy);
         _s.Full.OnContextMenu = (sx, sy, wx, wy, hit) => OpenContextMenu(sx, sy, wx, wy, hit, fromMinimap: false);
-        _s.Full.OnMoved = (x, y) => { MapKnobs.X.V = x; MapKnobs.Y.V = y; MapKnobs.Placed.V = true; };
-        _s.Full.OnResized = (w, h) => { MapKnobs.W.V = w; MapKnobs.H.V = h; MapKnobs.Placed.V = true; };
+        _s.Full.OnMoved = MapKnobs.FullPlacement.SavePosition;
+        _s.Full.OnResized = (w, h) => MapKnobs.FullPlacement.SaveBounds(_s.Full.X, _s.Full.Y, w, h);
         _s.Full.OnKeyboardFocusChanged = SyncKeyboard;
         _s.Full.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, includeDialog: true, includeQuickbar: true, includeMinimap: true, includeFullMap: false);
 
@@ -284,13 +284,11 @@ public sealed unsafe class MapService : IExtenderService
         _s.Minimap.OnWalkTo = (wx, wy, wz) => MapNative.WalkTo(wx, wy, wz);
         _s.Minimap.OnPingAt = (wx, wy) => MapPolicy.EmitPing(_s.Model.Snap.AreaResRef, wx, wy);
         _s.Minimap.OnContextMenu = (sx, sy, wx, wy, hit) => OpenContextMenu(sx, sy, wx, wy, hit, fromMinimap: true);
-        _s.Minimap.OnMoved = (x, y) => { MapKnobs.MmX.V = x; MapKnobs.MmY.V = y; MapKnobs.MmPlaced.V = true; };
+        _s.Minimap.OnMoved = MapKnobs.MinimapPlacement.SavePosition;
         _s.Minimap.OnResized = designSize =>
         {
-            MapKnobs.MmX.V = _s.Minimap.X;
-            MapKnobs.MmY.V = _s.Minimap.Y;
-            MapKnobs.MmPlaced.V = true;
-            MapKnobs.MinimapSize.V = designSize;
+            MapKnobs.MinimapPlacement.SavePosition(_s.Minimap.X, _s.Minimap.Y);
+            MapKnobs.MinimapSize.Set(designSize);
         };
         _s.Minimap.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, includeDialog: true, includeQuickbar: true, includeMinimap: false, includeFullMap: true);
 
@@ -635,28 +633,28 @@ public sealed unsafe class MapService : IExtenderService
                 OnEngineToggleMap();
                 break;
             case "toggle_shape":
-                MapKnobs.Shape.V = MapKnobs.Shape.V == MapKnobs.ShapeSquare ? MapKnobs.ShapeCircle : MapKnobs.ShapeSquare;
+                MapKnobs.Shape.Set(MapKnobs.Shape.V == MapKnobs.ShapeSquare ? MapKnobs.ShapeCircle : MapKnobs.ShapeSquare);
                 break;
             case "toggle_label":
-                MapKnobs.LabelPos.V = MapKnobs.LabelPos.V == MapKnobs.LabelAbove ? MapKnobs.LabelBelow : MapKnobs.LabelAbove;
+                MapKnobs.LabelPos.Set(MapKnobs.LabelPos.V == MapKnobs.LabelAbove ? MapKnobs.LabelBelow : MapKnobs.LabelAbove);
                 break;
             case "cycle_clock":
-                MapKnobs.Clock.V = MapKnobs.Clock.V switch
+                MapKnobs.Clock.Set(MapKnobs.Clock.V switch
                 {
                     MapKnobs.ClockLocal => MapKnobs.ClockServer,
                     MapKnobs.ClockServer => MapKnobs.ClockModule,
                     MapKnobs.ClockModule => MapKnobs.ClockOff,
                     _ => MapKnobs.ClockLocal,
-                };
+                });
                 break;
             case "toggle_rotate":
-                MapKnobs.Rotate.V = !MapKnobs.Rotate.V;
+                MapKnobs.Rotate.Set(!MapKnobs.Rotate.V);
                 break;
             case "toggle_lock":
-                MapKnobs.Lock.V = !MapKnobs.Lock.V;
+                MapKnobs.Lock.Set(!MapKnobs.Lock.V);
                 break;
             case "hide_minimap":
-                MapKnobs.Minimap.V = false;
+                MapKnobs.Minimap.Set(false);
                 break;
         }
     }
@@ -690,31 +688,31 @@ public sealed unsafe class MapService : IExtenderService
             {
                 var (ok, val) = MapKnobs.ParseClock(t[6..]);
                 if (!ok) return "Usage: /minimap clock [local | server | module | off]";
-                MapKnobs.Clock.V = val;
+                MapKnobs.Clock.Set(val);
                 return $"Minimap clock: {val}.";
             }
             switch (t)
             {
                 case "":
-                    MapKnobs.Minimap.V = !MapKnobs.Minimap.V;
+                    MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
                     return MapKnobs.Minimap.V ? "Minimap shown." : "Minimap hidden.";
                 case "circle":
-                    MapKnobs.Shape.V = MapKnobs.ShapeCircle;
+                    MapKnobs.Shape.Set(MapKnobs.ShapeCircle);
                     return "Minimap shape: circle.";
                 case "square":
-                    MapKnobs.Shape.V = MapKnobs.ShapeSquare;
+                    MapKnobs.Shape.Set(MapKnobs.ShapeSquare);
                     return "Minimap shape: square.";
                 case "above":
-                    MapKnobs.LabelPos.V = MapKnobs.LabelAbove;
+                    MapKnobs.LabelPos.Set(MapKnobs.LabelAbove);
                     return "Minimap label: above.";
                 case "below":
-                    MapKnobs.LabelPos.V = MapKnobs.LabelBelow;
+                    MapKnobs.LabelPos.Set(MapKnobs.LabelBelow);
                     return "Minimap label: below.";
                 case "rotate":
-                    MapKnobs.Rotate.V = !MapKnobs.Rotate.V;
+                    MapKnobs.Rotate.Set(!MapKnobs.Rotate.V);
                     return MapKnobs.Rotate.V ? "Minimap rotation: camera-follow." : "Minimap rotation: north-up.";
                 case "lock":
-                    MapKnobs.Lock.V = !MapKnobs.Lock.V;
+                    MapKnobs.Lock.Set(!MapKnobs.Lock.V);
                     return MapKnobs.Lock.V ? "Minimap locked." : "Minimap unlocked.";
                 case "wave":
                     _s.Model.PreviewWave(NowSec());
@@ -828,13 +826,13 @@ public sealed unsafe class MapService : IExtenderService
         public void Fire(uint key, int sdlMods)
         {
             if (_s.MinimapKeyCode > 0 && key == (uint)_s.MinimapKeyCode && KeyNames.ModsMatch(sdlMods, _s.MinimapKeyMods))
-                MapKnobs.Minimap.V = !MapKnobs.Minimap.V;
+                MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
         }
 
         public void FireMouse(int button, int sdlMods)
         {
             if (_s.MinimapKeyCode < 0 && -button == _s.MinimapKeyCode && KeyNames.ModsMatch(sdlMods, _s.MinimapKeyMods))
-                MapKnobs.Minimap.V = !MapKnobs.Minimap.V;
+                MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
         }
     }
 }

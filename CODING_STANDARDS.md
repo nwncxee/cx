@@ -46,6 +46,11 @@ rule, and the gates.
   `[ComposedLayer]`, such as `PostChainVk.GlowInput`, is built only by its own factories (`Resolved`, `Shifted`, `None`):
   a `new`, a `with` or a `default` of it anywhere else is refused. A layer drawn on a jittered frame and laid over
   as it is moves by the jitter every frame, and a still view shimmers under FSR and TAA.
+- **A setting changes through `Knob<T>.Set`, never a raw `.V =` write (CX0013).** Outside `Knob<T>` and self-checks,
+  writing `.V` directly skips clamping, `Changed` callbacks, server-hold tracking and `KnobFile.Arm()`, so the change
+  works in-session and vanishes on restart. Call `Set(value)` for every persisted setting, or `SetTransient(value)`
+  when an unpersisted live write (live drag preview before release, fault stand-down, clamp guard inside `Changed`)
+  is intentional. Movable/resizable UI windows declare and save their geometry through `CX.Ui.WindowPlacement`.
 - **A Framework container holds layout, not logic.** No Framework method takes a layout offset, a stride or a
   header size as a parameter: the offset comes from the type (a field, `sizeof(T)`, a view row). An offset the
   memory itself stores, such as nuklear's command `next`, is data and may be passed.

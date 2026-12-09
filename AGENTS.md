@@ -25,7 +25,7 @@ Repo skills under `.agents/skills/` (symlinked at `.claude/skills` for Claude Co
 
 | When | Command |
 | --- | --- |
-| Iterating on C# (`managed/`) | `tools/selfcheck/run.sh --build-only` (fast IL compile + `BannedSymbols.txt` + CX0001–CX0012; no NativeAOT, no suite boot) and `tools/gates/run.sh --for <path>` |
+| Iterating on C# (`managed/`) | `tools/selfcheck/run.sh --build-only` (fast IL compile + `BannedSymbols.txt` + CX0001–CX0013; no NativeAOT, no suite boot) and `tools/gates/run.sh --for <path>` |
 | Iterating on Rust (`rust/`) | `cargo test --manifest-path rust/Cargo.toml --offline` (+ `tools/verify-verus.sh` when touching verified `cx_core` proofs) |
 | Iterating on shaders (`managed/Alloy/Shaders/`) | `./check-shaders.py` |
 | Adding/changing hooks or offsets (`SymbolMap.cs`, `EngineLayout*.cs`, `Builds/*.tsv`) | `tools/abi/check-win-symbols.py` (<1s; checks `_win` exports, RVAs, `sret`) |
@@ -41,7 +41,7 @@ End reports of code work in a worktree or unchecked-out branch with `tools/where
 
 ## Coding invariants
 
-Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) before editing managed or native code. Compile-time checks live in `managed/BannedSymbols.txt` (RS0030) and `tools/analyzers/` (CX0001–CX0012); repo safety gates run via `tools/gates/run.sh`.
+Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHITECTURE.md) before editing managed or native code. Compile-time checks live in `managed/BannedSymbols.txt` (RS0030) and `tools/analyzers/` (CX0001–CX0013); repo safety gates run via `tools/gates/run.sh`.
 
 - Read engine fields through typed views in `CX.Engine`, never `*(T*)(ptr + EngineLayout.X)` ([`ARCHITECTURE.md`](ARCHITECTURE.md#engine-memory-reads)).
 - Declare every setting as one `Knob<T>` in a `KnobGroup`, never a `CX_*` env var ([`DESIGN.md`](DESIGN.md#tuning-knobs-adr-0025-amending-0013)).

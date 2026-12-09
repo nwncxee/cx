@@ -370,6 +370,95 @@ internal static class MapSelfCheck
         check.Expect(!modal.Open && savedIsEdit == false && savedText == bigBio,
                      "PinEditorModal commits full untruncated multiline text cleanly");
 
+        // 7. Map & Minimap position, size, orientation, and setting persistence (arms cx.cfg via Set / WindowPlacement)
+        {
+            float sX = MapKnobs.X.V, sY = MapKnobs.Y.V, sW = MapKnobs.W.V, sH = MapKnobs.H.V;
+            bool sPlaced = MapKnobs.Placed.V, sSidebar = MapKnobs.Sidebar.V, sGrid = MapKnobs.Grid.V;
+            float sFullZoom = MapKnobs.FullZoom.V;
+            float sMmX = MapKnobs.MmX.V, sMmY = MapKnobs.MmY.V, sMmSize = MapKnobs.MinimapSize.V, sMmZoom = MapKnobs.MinimapZoom.V;
+            bool sMmPlaced = MapKnobs.MmPlaced.V, sRotate = MapKnobs.Rotate.V, sLock = MapKnobs.Lock.V, sMinimap = MapKnobs.Minimap.V;
+            string sShape = MapKnobs.Shape.V, sLabel = MapKnobs.LabelPos.V, sClock = MapKnobs.Clock.V;
+            try
+            {
+                MapKnobs.X.V = MapKnobs.X.Default; MapKnobs.Y.V = MapKnobs.Y.Default;
+                MapKnobs.W.V = MapKnobs.W.Default; MapKnobs.H.V = MapKnobs.H.Default;
+                MapKnobs.Placed.V = false; MapKnobs.Sidebar.V = false; MapKnobs.Grid.V = false; MapKnobs.FullZoom.V = 0f;
+                MapKnobs.MmX.V = MapKnobs.MmX.Default; MapKnobs.MmY.V = MapKnobs.MmY.Default;
+                MapKnobs.MmPlaced.V = false; MapKnobs.MinimapSize.V = MapKnobs.MinimapSize.Default;
+                MapKnobs.MinimapZoom.V = MapKnobs.MinimapZoom.Default; MapKnobs.Rotate.V = false;
+                MapKnobs.Lock.V = false; MapKnobs.Minimap.V = true;
+                MapKnobs.Shape.V = MapKnobs.ShapeCircle; MapKnobs.LabelPos.V = MapKnobs.LabelBelow; MapKnobs.Clock.V = MapKnobs.ClockLocal;
+
+                // Full map: resize before ever moving saves current X/Y too (no jump to 0,0) and arms KnobFile
+                var full = new MapWindow { Open = true };
+                full.EnsurePlaced(1920, 1080);
+                float centeredX = full.X, centeredY = full.Y;
+                full.OnMoved = MapKnobs.FullPlacement.SavePosition;
+                full.OnResized = (w, h) => MapKnobs.FullPlacement.SaveBounds(full.X, full.Y, w, h);
+
+                int arms0 = KnobFile.HeldArms;
+                full.OnResized(860f, 620f);
+                int armsAfterFullResize = KnobFile.HeldArms;
+                var freshFull = new MapWindow { Open = true };
+                freshFull.EnsurePlaced(1920, 1080);
+                check.Expect(armsAfterFullResize > arms0 && MapKnobs.Placed.V
+                             && MathF.Abs(freshFull.X - centeredX) < 1f && MathF.Abs(freshFull.Y - centeredY) < 1f
+                             && MathF.Abs(freshFull.W - 860f) < 1f && MathF.Abs(freshFull.H - 620f) < 1f,
+                             $"full map resize persists bounds without jumping to (0,0) (arms {arms0}->{armsAfterFullResize}, {freshFull.X},{freshFull.Y},{freshFull.W},{freshFull.H})");
+
+                // Minimap: move, resize, scroll zoom, and rotate all arm KnobFile and restore on a fresh window
+                var mmPersist = new MinimapWindow();
+                mmPersist.EnsurePlaced(1920, 1080);
+                mmPersist.OnMoved = MapKnobs.MinimapPlacement.SavePosition;
+                mmPersist.OnResized = sz => { MapKnobs.MinimapPlacement.SavePosition(mmPersist.X, mmPersist.Y); MapKnobs.MinimapSize.Set(sz); };
+
+                int arms1 = KnobFile.HeldArms;
+                mmPersist.X = 1240f; mmPersist.Y = 64f;
+                mmPersist.OnMoved(1240f, 64f);
+                mmPersist.OnResized(280f);
+                int arms2 = KnobFile.HeldArms;
+
+                // Wheel zoom over minimap arms KnobFile
+                mmPersist.ComputeGeometry(1920, 1080);
+                var zoomModel = new MapModel();
+                zoomModel.Snap.Valid = true;
+                zoomModel.Snap.HasTileData = true;
+                zoomModel.Snap.TileW = 4;
+                zoomModel.Snap.TileH = 4;
+                mmPersist.MouseMove(zoomModel, (int)(mmPersist.X + mmPersist.Size * 0.5f), (int)(mmPersist.Y + mmPersist.Size * 0.5f), 1920, 1080, 0, 1.0);
+                bool wheeled = mmPersist.MouseWheel(zoomModel, 1);
+                int arms3 = KnobFile.HeldArms;
+
+                // Rotate/orientation and display settings arm KnobFile
+                MapKnobs.Rotate.Set(true);
+                MapKnobs.Shape.Set(MapKnobs.ShapeSquare);
+                MapKnobs.LabelPos.Set(MapKnobs.LabelAbove);
+                int arms4 = KnobFile.HeldArms;
+
+                string cfg = KnobFile.Compose();
+                var freshMm = new MinimapWindow();
+                freshMm.EnsurePlaced(1920, 1080);
+                check.Expect(arms2 > arms1 && wheeled && arms3 > arms2 && arms4 > arms3
+                             && MathF.Abs(freshMm.X - 1240f) < 1f && MathF.Abs(freshMm.Y - 64f) < 1f
+                             && MathF.Abs(freshMm.Size - 280f * CX.Ui.Metrics.Scale) < 1f
+                             && MapKnobs.Rotate.V && MapKnobs.MinimapZoom.V > 3.0f
+                             && cfg.Contains("\nmap.mm_placed=1\n", StringComparison.Ordinal)
+                             && cfg.Contains("\nmap.minimapsize=280\n", StringComparison.Ordinal)
+                             && cfg.Contains("\nmap.rotate=1\n", StringComparison.Ordinal)
+                             && cfg.Contains("\nmap.shape=square\n", StringComparison.Ordinal)
+                             && cfg.Contains("\nmap.label=above\n", StringComparison.Ordinal),
+                             $"minimap placement, size, zoom, orientation, and settings arm cx.cfg and restore (arms {arms1}->{arms2}->{arms3}->{arms4})");
+            }
+            finally
+            {
+                MapKnobs.X.V = sX; MapKnobs.Y.V = sY; MapKnobs.W.V = sW; MapKnobs.H.V = sH;
+                MapKnobs.Placed.V = sPlaced; MapKnobs.Sidebar.V = sSidebar; MapKnobs.Grid.V = sGrid; MapKnobs.FullZoom.V = sFullZoom;
+                MapKnobs.MmX.V = sMmX; MapKnobs.MmY.V = sMmY; MapKnobs.MinimapSize.V = sMmSize; MapKnobs.MinimapZoom.V = sMmZoom;
+                MapKnobs.MmPlaced.V = sMmPlaced; MapKnobs.Rotate.V = sRotate; MapKnobs.Lock.V = sLock; MapKnobs.Minimap.V = sMinimap;
+                MapKnobs.Shape.V = sShape; MapKnobs.LabelPos.V = sLabel; MapKnobs.Clock.V = sClock;
+            }
+        }
+
         log.Info(check.Ok ? "MapSelfCheck: passed" : "MapSelfCheck: FAILED");
     }
 }

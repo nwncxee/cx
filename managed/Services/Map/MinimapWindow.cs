@@ -104,17 +104,10 @@ internal sealed class MinimapWindow
         _pillH = 22f * s;
         float totalH = Size + _pillH + 3f * s;
 
-        if (MapKnobs.MmPlaced.V)
-        {
-            X = Math.Clamp(MapKnobs.MmX.V, 0f, MathF.Max(0f, vw - Size));
-            Y = Math.Clamp(MapKnobs.MmY.V, 0f, MathF.Max(0f, vh - totalH));
-        }
-        else
-        {
-            // Default location: bottom-right corner with clean breathing room
-            X = MathF.Max(8f * s, vw - Size - 18f * s);
-            Y = MathF.Max(8f * s, vh - totalH - 18f * s);
-        }
+        MapKnobs.MinimapPlacement.ResolvePosition(vw, vh, Size, totalH,
+            MathF.Max(8f * s, vw - Size - 18f * s),
+            MathF.Max(8f * s, vh - totalH - 18f * s),
+            out X, out Y);
         ComputeGeometry(vw, vh);
     }
 
@@ -792,7 +785,7 @@ internal sealed class MinimapWindow
     {
         if (dy == 0 || !_hoveredWidget || model.IsMapUnavailable) return false;
         float step = dy > 0 ? 0.5f : -0.5f;
-        MapKnobs.MinimapZoom.V = Math.Clamp(MapKnobs.MinimapZoom.V + step, 1.0f, 8.0f);
+        MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V + step);
         return true;
     }
 
@@ -835,10 +828,10 @@ internal sealed class MinimapWindow
         switch (idx)
         {
             case 0: OnOpenFullMap?.Invoke(); break;
-            case 1: MapKnobs.MinimapZoom.V = Math.Clamp(MapKnobs.MinimapZoom.V + 0.5f, 1.0f, 8.0f); break;
-            case 2: MapKnobs.MinimapZoom.V = Math.Clamp(MapKnobs.MinimapZoom.V - 0.5f, 1.0f, 8.0f); break;
+            case 1: MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V + 0.5f); break;
+            case 2: MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V - 0.5f); break;
             case 3: OnRequestQuickPin?.Invoke(0f, 0f, 0f); break; // service supplies live player pos
-            case 4: MapKnobs.Rotate.V = !MapKnobs.Rotate.V; break;
+            case 4: MapKnobs.Rotate.Set(!MapKnobs.Rotate.V); break;
         }
     }
 }

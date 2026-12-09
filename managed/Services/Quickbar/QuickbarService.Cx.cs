@@ -195,8 +195,7 @@ public sealed unsafe partial class QuickbarService
         {
             if (!_cx.Moving) return false;
             _cx.Moving = false;
-            QuickbarKnobs.X.Set(l.X); QuickbarKnobs.Y.Set(l.Y);
-            if (!QuickbarKnobs.Placed.V) QuickbarKnobs.Placed.Set(true);
+            QuickbarKnobs.Placement.SavePosition(l.X, l.Y);
             return true;
         }
         if (!CxShowing || button != 1 || !l.GripAt(x, y) || UiHost.HitTest(x, y) != _cx.Window) return false;

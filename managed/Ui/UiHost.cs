@@ -124,7 +124,7 @@ public static partial class UiHost
 
     /// <summary>Focus-mode preference: false = click-to-focus (default), true = hover-to-focus. The
     /// <c>ui.hoverfocus</c> knob is the storage; the setter is the SelfCheck's (a plain value write, no set).</summary>
-    public static bool HoverToFocus { get => UiKnobs.HoverFocus.V; set => UiKnobs.HoverFocus.V = value; }
+    public static bool HoverToFocus { get => UiKnobs.HoverFocus.V; set => UiKnobs.HoverFocus.SetTransient(value); }
 
     /// <summary>The engine keyboard-capture gate, owned by the framework input layer. It drives
     /// <c>CExoInput::KeyboardMode{On,Off}</c> plus the drive-latch reset (<c>TurnOffKeyboardModal</c>) on the

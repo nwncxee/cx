@@ -308,7 +308,7 @@ internal static class FreeCam
 
     private static void FovChanged()
     {
-        if (Fov.V > 0f && Fov.V < CameraKnobs.FovMin) Fov.V = CameraKnobs.FovMin;
+        if (Fov.V > 0f && Fov.V < CameraKnobs.FovMin) Fov.SetTransient(CameraKnobs.FovMin);
         FreeCameraService.FovChanged();
     }
 }
@@ -349,8 +349,7 @@ internal static class TabTarget
     internal static readonly Knob<int> Cast, Filter, Camera;
     internal static readonly Knob<float> Range, Tilt, ClearAfter, FrameX, FrameY;
     internal static readonly Knob<string> CycleKey, AllyKey, AttackKey, ClearKey, LockKey;
-
-    private const float FrameRectMax = 16384f;
+    internal static readonly CX.Ui.WindowPlacement FramePlacement;
 
     static TabTarget()
     {
@@ -395,9 +394,8 @@ internal static class TabTarget
                          help: "Displays a draggable frame with your locked target's portrait, name, and health status. Click its close button to clear the lock.").AllowServer();
         Tilt = G.Slider("tilt", "Target within", 0f, 25f, 1f, 12f, "° of the centre", Tier.Advanced,
                         help: "Keeps your vertical camera angle while the target stays within this margin from center, tilting only past it. 0 centers the target vertically.").AllowServer();
-        FrameX = G.Slider("framex", "framex", 0f, FrameRectMax, 1f, 0f, tier: Tier.Hidden);
-        FrameY = G.Slider("framey", "framey", 0f, FrameRectMax, 1f, 0f, tier: Tier.Hidden);
-        FramePlaced = G.Toggle("frameplaced", "frameplaced", false, Tier.Hidden);
+        FramePlacement = new CX.Ui.WindowPlacement(G, prefix: "frame");
+        FrameX = FramePlacement.X; FrameY = FramePlacement.Y; FramePlaced = FramePlacement.Placed;
     }
 }
 

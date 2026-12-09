@@ -302,7 +302,7 @@ public sealed unsafe partial class DialogService : IExtenderService
                 Chat.Core.ChatWindow.SnapRect(ref wx, ref wy, pw, ph);
                 if (Chat.Core.ChatWindow.EdgeThresh > 0)
                     Chat.Core.ChatWindow.SnapToRects(ref wx, ref wy, pw, ph, _snapRects);
-                DialogKnobs.X.V = wx; DialogKnobs.Y.V = wy;   // plain writes while dragging; the release is the set
+                DialogKnobs.X.SetTransient(wx); DialogKnobs.Y.SetTransient(wy);   // plain writes while dragging; the release is the set
                 Rebuild(); return true;
             }
             case Grab.Resize:
@@ -342,8 +342,8 @@ public sealed unsafe partial class DialogService : IExtenderService
                         mh = System.Math.Max(DialogKnobs.MaxHMin, ry - wy);
                     }
                 }
-                DialogKnobs.X.V = wx; DialogKnobs.W.V = ww;
-                DialogKnobs.MaxHeight.V = System.Math.Min((int)MathF.Round(mh), DialogKnobs.MaxHMax);
+                DialogKnobs.X.SetTransient(wx); DialogKnobs.W.SetTransient(ww);
+                DialogKnobs.MaxHeight.SetTransient(System.Math.Min((int)MathF.Round(mh), DialogKnobs.MaxHMax));
                 Rebuild(); return true;
             }
             case Grab.SelectText:
@@ -525,9 +525,9 @@ public sealed unsafe partial class DialogService : IExtenderService
     private static void SeedRect(DialogFrame f)
     {
         if (HasPlacement) return;
-        DialogKnobs.X.V = f.PanelX; DialogKnobs.Y.V = f.PanelY; DialogKnobs.W.V = f.PanelW;
-        DialogKnobs.MaxHeight.V = (int)MathF.Round(EffectiveMaxBodyH(TextRig.ViewportH, f.TitleH));
-        DialogKnobs.Placed.V = true;
+        DialogKnobs.X.SetTransient(f.PanelX); DialogKnobs.Y.SetTransient(f.PanelY); DialogKnobs.W.SetTransient(f.PanelW);
+        DialogKnobs.MaxHeight.SetTransient((int)MathF.Round(EffectiveMaxBodyH(TextRig.ViewportH, f.TitleH)));
+        DialogKnobs.Placed.SetTransient(true);
     }
 
     /// <summary>Scrollbar track height: the full body when locked, else stopping one <see cref="ResizeGrip"/> above

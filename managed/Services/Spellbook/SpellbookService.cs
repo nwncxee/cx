@@ -168,11 +168,11 @@ public sealed class SpellbookService : IExtenderService
             SpellbookNative.PlaySound(SpellSounds.SpellErase);
             Notice.Show(_s.Log, $"Spellbook: deleted loadout '{name}'");
         };
-        _s.Book.OnMoved = (x, y) => { SpellbookKnobs.X.V = x; SpellbookKnobs.Y.V = y; SpellbookKnobs.Placed.V = true; };
+        _s.Book.OnMoved = PersistBookPosition;
 
         _s.Qc.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Qc.OnSound = SpellbookNative.PlaySound;
-        _s.Qc.OnClose = () => { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; CloseCtxMenu(); SyncKeyboard(); };
+        _s.Qc.OnClose = () => { _s.Qc.Open = false; PersistQuickcastOpen(false); CloseCtxMenu(); SyncKeyboard(); };
         _s.Qc.OnCast = (entry, forceSelf) =>
         {
             SpellbookNative.PlaySound(SpellSounds.Cast);
@@ -183,8 +183,8 @@ public sealed class SpellbookService : IExtenderService
         _s.Qc.OnSpellContextMenu = OpenQuickcastSpellMenu;
         _s.Qc.OnWindowContextMenu = OpenQuickcastWindowMenu;
         _s.Qc.OnDropQuickbar = TryDropSpellToQuickbar;
-        _s.Qc.OnMoved = (x, y) => { SpellbookKnobs.QcX.V = x; SpellbookKnobs.QcY.V = y; SpellbookKnobs.QcPlaced.V = true; };
-        _s.Qc.OnResized = (w, h) => { SpellbookKnobs.QcW.V = w; SpellbookKnobs.QcH.V = h; };
+        _s.Qc.OnMoved = PersistQuickcastPosition;
+        _s.Qc.OnResized = PersistQuickcastSize;
 
         _s.Radial.LookupSpell = SpellbookNative.GetSpellInfo;
         _s.Radial.OnSound = SpellbookNative.PlaySound;
@@ -1270,7 +1270,7 @@ public sealed class SpellbookService : IExtenderService
                     case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
                     case "showexcl": _s.Qc.ShowExcluded = !_s.Qc.ShowExcluded; break;
                     case "settings": SpellbookNative.PlaySound(SpellSounds.Button); KnobPanelService.Open(SpellbookKnobs.G); break;
-                    case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; SpellbookKnobs.QcOpen.V = false; } break;
+                    case "close": if (!SpellbookKnobs.QuickcastLocked.V) { _s.Qc.Open = false; PersistQuickcastOpen(false); } break;
                 }
             },
             onChildren: tag =>
@@ -1562,11 +1562,19 @@ public sealed class SpellbookService : IExtenderService
         SyncKeyboard();
     }
 
+    internal static void PersistBookPosition(float x, float y) => SpellbookKnobs.BookPlacement.SavePosition(x, y);
+
+    internal static void PersistQuickcastPosition(float x, float y) => SpellbookKnobs.QuickcastPlacement.SavePosition(x, y);
+
+    internal static void PersistQuickcastSize(float w, float h) => SpellbookKnobs.QuickcastPlacement.SaveSize(w, h);
+
+    internal static void PersistQuickcastOpen(bool open) => SpellbookKnobs.QcOpen.Set(open);
+
     internal static void ToggleQuickcast()
     {
         if (!_s.Ready || !GameGate.InGame || !SpellbookKnobs.QuickcastEnabled.V) return;
         _s.Qc.Open = !_s.Qc.Open;
-        SpellbookKnobs.QcOpen.V = _s.Qc.Open;
+        PersistQuickcastOpen(_s.Qc.Open);
         if (_s.Qc.Open)
         {
             _s.LayoutDirty = true;

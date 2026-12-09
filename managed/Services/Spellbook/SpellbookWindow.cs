@@ -233,16 +233,12 @@ internal sealed class SpellbookWindow
         W = MathF.Min(DesignW * _s, MathF.Max(260f, _vw - 16f));
         H = MathF.Min(DesignH * _s, MathF.Max(220f, _vh - 16f));
 
-        if (SpellbookKnobs.Placed.V)
+        if (SpellbookKnobs.BookPlacement.IsPlaced || !_positioned)
         {
-            X = Window.ClampAxis(SpellbookKnobs.X.V, W, _vw);
-            Y = Window.ClampAxis(SpellbookKnobs.Y.V, H, _vh);
-            _positioned = true;
-        }
-        else if (!_positioned)
-        {
-            X = MathF.Floor(MathF.Max(0f, (_vw - W) * 0.5f));
-            Y = MathF.Floor(MathF.Max(0f, (_vh - H) * 0.5f));
+            SpellbookKnobs.BookPlacement.ResolvePosition(_vw, _vh, W, H,
+                MathF.Floor(MathF.Max(0f, (_vw - W) * 0.5f)),
+                MathF.Floor(MathF.Max(0f, (_vh - H) * 0.5f)),
+                out X, out Y);
             _positioned = true;
         }
         else

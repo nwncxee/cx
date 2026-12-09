@@ -14,12 +14,12 @@ internal static class SpellbookKnobs
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext;
     internal static readonly Knob<float> Size, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
+    internal static readonly WindowPlacement BookPlacement, QuickcastPlacement;
 
     /// <summary>Per-(server, character) persisted bags in <c>cx.cfg</c>.</summary>
     internal static readonly KnobBag MemLoadouts, RadialProfiles, RadialPages, Exclusions;
 
     internal const string ContextOff = "off", ContextDim = "dim", ContextHide = "hide", ContextHighlight = "highlight";
-    private const float RectMax = 16384f;
 
     static SpellbookKnobs()
     {
@@ -78,14 +78,10 @@ internal static class SpellbookKnobs
         G.Section("Text");
         Text = new TextStyle(G, "the spellbook", sized: false, changed: SpellbookService.Relayout, tier: Tier.ChatOnly);
 
-        X = G.Slider("x", "x", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Y = G.Slider("y", "y", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Placed = G.Toggle("placed", "placed", false, Tier.Hidden);
-        QcX = G.Slider("qcx", "qcx", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        QcY = G.Slider("qcy", "qcy", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        QcW = G.Slider("qcw", "qcw", 120f, RectMax, 1f, 260f, tier: Tier.Hidden);
-        QcH = G.Slider("qch", "qch", 120f, RectMax, 1f, 400f, tier: Tier.Hidden);
-        QcPlaced = G.Toggle("qcplaced", "qcplaced", false, Tier.Hidden);
+        BookPlacement = new WindowPlacement(G);
+        X = BookPlacement.X; Y = BookPlacement.Y; Placed = BookPlacement.Placed;
+        QuickcastPlacement = new WindowPlacement(G, prefix: "qc", sized: true, defaultW: 260f, defaultH: 400f, minW: 50f, minH: 50f);
+        QcX = QuickcastPlacement.X; QcY = QuickcastPlacement.Y; QcW = QuickcastPlacement.W!; QcH = QuickcastPlacement.H!; QcPlaced = QuickcastPlacement.Placed;
         QcOpen = G.Toggle("qcopen", "qcopen", false, Tier.Hidden);
 
         MemLoadouts = G.Bag("ml");

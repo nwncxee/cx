@@ -238,8 +238,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         SyncKeyboard();
         if (_wasMoving && !_inv.Moving)
         {
-            InventoryKnobs.X.Set(_inv.X); InventoryKnobs.Y.Set(_inv.Y);
-            if (!InventoryKnobs.Placed.V) InventoryKnobs.Placed.Set(true);
+            InventoryKnobs.Placement.SavePosition(_inv.X, _inv.Y);
         }
         _wasMoving = _inv.Moving;
         return consumed;

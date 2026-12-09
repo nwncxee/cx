@@ -144,26 +144,8 @@ internal sealed class QuickcastWindow
         _vh = Math.Max(1, vh);
         _scale = MathF.Max(0.5f, scale);
 
-        float maxW = MathF.Max(80f, _vw - 16f);
-        float maxH = MathF.Max(80f, _vh - 16f);
-        float minW = MathF.Min(MinDesignW * _scale, maxW);
-        float minH = MathF.Min(MinDesignH * _scale, maxH);
-
-        W = Math.Clamp(SpellbookKnobs.QcW.V, minW, maxW);
-        H = Math.Clamp(SpellbookKnobs.QcH.V, minH, maxH);
-
-        if (SpellbookKnobs.QcPlaced.V)
-        {
-            X = SpellbookKnobs.QcX.V;
-            Y = SpellbookKnobs.QcY.V;
-        }
-        else
-        {
-            X = _vw - W - 14f * _scale;
-            Y = (_vh - H) * 0.42f;
-        }
-
-        ClampToViewport();
+        SpellbookKnobs.QuickcastPlacement.ResolveSize(_vw, _vh, MinDesignW * _scale, MinDesignH * _scale, 16f, out W, out H);
+        SpellbookKnobs.QuickcastPlacement.ResolvePosition(_vw, _vh, W, H, _vw - W - 14f * _scale, (_vh - H) * 0.42f, out X, out Y);
         ComputeChromeRects();
     }
 
