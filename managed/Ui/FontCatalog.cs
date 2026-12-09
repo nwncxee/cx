@@ -190,6 +190,7 @@ internal static unsafe class VarFontNative
 
     [DllImport("cxrs")] internal static extern int cxrs_sfnt_count(byte* b, nuint len);
     [DllImport("cxrs")] internal static extern byte cxrs_sfnt_validate_for_stb(byte* b, nuint len, int index);
+    [DllImport("cxrs")] internal static extern byte cxrs_sfnt_validate_untrusted_for_stb(byte* b, nuint len);
     [DllImport("cxrs")] internal static extern long cxrs_sfnt_font_offset(byte* b, nuint len, int index);
     [DllImport("cxrs")] internal static extern IntPtr cxrs_sfnt_tables_new(byte* b, nuint len, int index, out nuint count);
     [DllImport("cxrs")] internal static extern TableRec* cxrs_sfnt_tables_ptr(IntPtr v);
@@ -235,7 +236,9 @@ internal static unsafe class Sfnt
     }
 
     /// <summary>Structural SFNT/TTF validation via the Verus-verified Rust reader before handing bytes to
-    /// <c>stb_truetype</c> (which takes no buffer length).</summary>
+    /// <c>stb_truetype</c> (which takes no buffer length). For a font file on the player's own machine; the caller
+    /// starts <c>stb_truetype</c> at <see cref="Offset"/>. Bytes a server can supply go through
+    /// <see cref="ValidateUntrustedForStb(byte[])"/>.</summary>
     internal static bool ValidateForStb(byte[]? b, int index = 0)
     {
         if (b == null || b.Length < 12 || b.Length > MaxFontBytes) return false;
@@ -243,10 +246,19 @@ internal static unsafe class Sfnt
             return VarFontNative.cxrs_sfnt_validate_for_stb(p, (nuint)b.Length, index) != 0;
     }
 
-    /// <summary>Native-buffer overload of <see cref="ValidateForStb(byte[], int)"/> for engine font hooks.</summary>
-    internal static bool ValidateForStb(byte* b, int len, int index = 0)
+    /// <summary>The check for font bytes a hak, the module or NWSync can supply: <see cref="ValidateForStb(byte[], int)"/>
+    /// narrowed to a single TrueType-outline font. A collection or a CFF font is refused.</summary>
+    internal static bool ValidateUntrustedForStb(byte[]? b)
+    {
+        if (b == null || b.Length < 12 || b.Length > MaxFontBytes) return false;
+        fixed (byte* p = b)
+            return VarFontNative.cxrs_sfnt_validate_untrusted_for_stb(p, (nuint)b.Length) != 0;
+    }
+
+    /// <summary>Native-buffer overload of <see cref="ValidateUntrustedForStb(byte[])"/> for engine font hooks.</summary>
+    internal static bool ValidateUntrustedForStb(byte* b, int len)
         => b != null && len >= 12 && len <= MaxFontBytes
-        && VarFontNative.cxrs_sfnt_validate_for_stb(b, (nuint)len, index) != 0;
+        && VarFontNative.cxrs_sfnt_validate_untrusted_for_stb(b, (nuint)len) != 0;
 
     /// <summary>Where font <paramref name="index"/> of <paramref name="b"/> starts: its offset table's position.</summary>
     internal static int Offset(byte[] b, int index)

@@ -213,8 +213,9 @@ public sealed unsafe class AtlasSheet
             NativeMemory.Clear(fi, (nuint)FontInfoBytes);   // InitFont fills what it uses; zero the rest to be version-proof
             byte* fn = (byte*)(fonts[f] = Marshal.AllocHGlobal(r.Font.Length));   // stbtt keeps a pointer into this
             Marshal.Copy(r.Font, 0, fonts[f], r.Font.Length);
-            int offset = r.Index == 0 ? 0 : EngineFn.StbttGetFontOffsetForIndex == null ? -1 : EngineFn.StbttGetFontOffsetForIndex(fn, r.Index);
-            if (offset < 0 || offset > r.Font.Length - 12 || EngineFn.StbttInitFont(fi, fn, offset) == 0)
+            // Start stb where the check above read the font: in a collection that is not offset 0, even for its first font.
+            int offset = Sfnt.Offset(r.Font, r.Index);
+            if (EngineFn.StbttInitFont(fi, fn, offset) == 0)
             {
                 log?.Info($"AtlasSheet: stbtt_InitFont failed for {r.Typeface} (font {r.Index} of its file)");
                 return false;

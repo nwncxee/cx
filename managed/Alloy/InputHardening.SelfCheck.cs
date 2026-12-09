@@ -34,6 +34,8 @@ internal static unsafe class InputHardeningSelfCheck
         // SFNT validation & VarFont exception containment (#3, #6)
         check.Expect(!Sfnt.ValidateForStb(Array.Empty<byte>()), "Sfnt.ValidateForStb rejects empty bytes");
         check.Expect(!Sfnt.ValidateForStb(new byte[32]), "Sfnt.ValidateForStb rejects zeroed header");
+        check.Expect(!Sfnt.ValidateUntrustedForStb(Array.Empty<byte>()) && !Sfnt.ValidateUntrustedForStb(BuildStubSfnt("head", "hhea")),
+            "Sfnt.ValidateUntrustedForStb rejects empty bytes and a font with tables missing");
         // Variable font stub with fvar/gvar/glyf/loca/hmtx but missing head/hhea/maxp must return null, not throw KeyNotFoundException
         byte[] missingTablesVarFont = BuildStubSfnt("fvar", "gvar", "glyf", "loca", "hmtx");
         check.Expect(VarFont.Instance(missingTablesVarFont, 0, 700) == null,
