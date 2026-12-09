@@ -7,9 +7,9 @@ namespace CX.Alloy.Db;
 /// <c>DbAnim.Api.cs</c> holds the rest of the surface, under the engine's own slot names.</summary>
 public static unsafe partial class DbAnim
 {
-    /// <summary><c>Gob::Animate(float)</c> on ONE object: what the engine's per-gob animate did, for the paths
-    /// that advance a single object (<c>CAurObject::AnimateExternal</c>, a GUI panel's model).</summary>
-    public static void AnimateObject(DbId obj, float dt) => AnimateOneExternal(obj, dt);
+    /// <summary><c>Gob::Animate(float)</c> on ONE object: guarded against double-stepping when reached from a
+    /// dispatched behaviour's <c>Control</c>, and forced when reached from <c>CAurObject::AnimateExternal</c>.</summary>
+    public static void AnimateObject(DbId obj, float dt) => AnimateFromSeam(obj, dt);
 
     /// <summary>The animation gates: <c>Enable/DisableAnimations</c> (<paramref name="force"/> false) and
     /// <c>Enable/DisableForceAnimations</c> (true), which exempt an object from the SCENE's gate.</summary>
