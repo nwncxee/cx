@@ -67,7 +67,7 @@ public sealed unsafe class DebugStringService : IExtenderService
                    + "its own posted strings over the Alloy frame");
             return;
         }
-        new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, DrawContent = Draw };
+        new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, AboveScreenFade = true, DrawContent = Draw };
         FrameRegistry.Global.Register(FramePhase.PrePresent, 60, Consume, "Alloy.debugstrings", log);
         _armed = true;
         log.Info("DebugStringService: armed -- in Alloy mode AurPrintString is swallowed and the posted-string "

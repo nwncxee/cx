@@ -35,16 +35,26 @@ public sealed class Window
     public int Z { get; internal set; }
 
     /// <summary>Which side of the vanilla GUI and of NUI this window draws on: <see cref="UiLayer.UnderGui"/> while
-    /// <see cref="DropUnderGui"/> says so, else <see cref="UiLayer.AboveNui"/> while <see cref="RaiseAboveNui"/> says so,
-    /// else the layer it was given. A higher layer is above every lower one for draw, hit-test and input alike.</summary>
+    /// <see cref="UnderScreenFade"/> or <see cref="DropUnderGui"/> says so, else <see cref="UiLayer.AboveNui"/> while
+    /// <see cref="RaiseAboveNui"/> says so, else the layer it was given. A higher layer is above every lower one for
+    /// draw, hit-test and input alike.</summary>
     public UiLayer Layer
     {
-        get => DropUnderGui != null && DropUnderGui() ? UiLayer.UnderGui
+        get => UnderScreenFade || (DropUnderGui != null && DropUnderGui()) ? UiLayer.UnderGui
              : RaiseAboveNui != null && RaiseAboveNui() ? UiLayer.AboveNui : _layer;
         set => _layer = value;
     }
 
     private UiLayer _layer = UiLayer.BelowNui;
+
+    /// <summary>When true, this window stays in its own layer while <see cref="CX.Framework.GameGate.ScreenFade"/>
+    /// (<c>FadeToBlack</c> / <c>BlackScreen</c>) is active -- for menu/options chrome, conversations over black
+    /// screens, and NUI-attached visuals. False (default) drops in-game HUD windows to <see cref="UiLayer.UnderGui"/>
+    /// and yields input so the engine's fade quad covers them smoothly.</summary>
+    public bool AboveScreenFade;
+
+    /// <summary>True when this window is currently dropped under the engine's active <c>CGuiFadePanel</c>.</summary>
+    internal bool UnderScreenFade => !AboveScreenFade && CX.Framework.GameGate.ScreenFade;
 
     /// <summary>When true, this window drops to <see cref="UiLayer.UnderGui"/> so a stock engine modal panel (Examine,
     /// purchase confirmation) draws over it rather than behind it. Null when the window stays in its own layer.</summary>
@@ -64,9 +74,11 @@ public sealed class Window
     /// draws and takes input in the <see cref="UiLayer.Popup"/> band. Null for a window that opens none.</summary>
     public Func<bool>? PopupOpen;
 
-    /// <summary>The band the window draws and takes input in this frame: <see cref="UiLayer.Popup"/> while a popup of its
-    /// is open, else its <see cref="Layer"/>.</summary>
-    internal UiLayer Band => PopupOpen != null && PopupOpen() ? UiLayer.Popup : Layer;
+    /// <summary>The band the window draws and takes input in this frame: <see cref="UiLayer.UnderGui"/> while
+    /// <see cref="UnderScreenFade"/> is true, else <see cref="UiLayer.Popup"/> while a popup of its is open, else
+    /// its <see cref="Layer"/>.</summary>
+    internal UiLayer Band => UnderScreenFade ? UiLayer.UnderGui
+                           : PopupOpen != null && PopupOpen() ? UiLayer.Popup : Layer;
 
     /// <summary>The band this frame's draw files the window in, read once a frame so a popup or tooltip that opens or
     /// closes partway through the draw moves the window at the next frame, never drawing it twice or not at all.</summary>
@@ -159,9 +171,10 @@ public sealed class Window
 
     public bool Contains(float px, float py) => px >= X && px < X + W && py >= Y && py < Y + H;
 
-    /// <summary>Whether the point is over this window's live UI: <see cref="HitTestOverride"/> if the content
-    /// supplied one (chrome outside the rect), else the plain rect <see cref="Contains"/>.</summary>
-    public bool Hit(float px, float py) => HitTestOverride?.Invoke(px, py) ?? Contains(px, py);
+    /// <summary>Whether the point is over this window's live UI: false while covered by a screen fade, else
+    /// <see cref="HitTestOverride"/> if the content supplied one (chrome outside the rect), else the plain rect
+    /// <see cref="Contains"/>.</summary>
+    public bool Hit(float px, float py) => !UnderScreenFade && (HitTestOverride?.Invoke(px, py) ?? Contains(px, py));
 
     /// <summary>Clamp one axis of a window so its <paramref name="size"/>-wide span stays fully inside a
     /// <paramref name="viewport"/>-wide screen: pinned to 0 off the near edge, to viewport-size off the far edge,

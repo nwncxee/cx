@@ -586,6 +586,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             Layer = UiLayer.AboveNui,
             Focusable = false,
             CapturesPointer = true,
+            AboveScreenFade = true,
             DrawContent = Draw,
             OnMouseButton = (down, button, x, y) => OnMouseButton(w, down, button, x, y),
             OnMouseMotion = (x, y) => OnMouseMotion(w, x, y),
@@ -621,6 +622,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
     private static Window NewModsIconWindow() => new(0, 0, 0, 0)
     {
         Focusable = false,
+        AboveScreenFade = true,
         DrawContent = DrawModsIcon,
         OnMouseButton = OnModsIconButton,
         OnMouseMotion = OnModsIconMotion,

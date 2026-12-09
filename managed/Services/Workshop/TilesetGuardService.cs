@@ -53,6 +53,7 @@ public sealed unsafe class TilesetGuardService : IExtenderService
             Layer = UiLayer.Popup,
             Focusable = false,
             CapturesPointer = true,
+            AboveScreenFade = true,
             HitTestOverride = static (px, py) => _s.Modal.Open,
             EscArea = static () => _s.Modal.Open ? (_s.Modal.X, _s.Modal.Y, _s.Modal.W, _s.Modal.H) : null,
             OnMouseMotion = static (x, y) => _s.Modal.OnMouseMotion(x, y),

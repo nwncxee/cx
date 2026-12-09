@@ -1723,6 +1723,8 @@ public readonly unsafe partial struct CGuiInGame(IntPtr ptr)
     public void CloseDialog() => EngineFn.CloseDialog(Ptr);
     /// <inheritdoc cref="EngineLayout.InGameGuiDialog"/>
     public ref IntPtr Dialog => ref *(IntPtr*)(Ptr + EngineLayout.InGameGuiDialog);
+    /// <inheritdoc cref="EngineLayout.InGameGuiFadePanel"/>
+    public ref CGuiPanel FadePanel => ref *(CGuiPanel*)(Ptr + EngineLayout.InGameGuiFadePanel);
     /// <inheritdoc cref="SymbolMap.GuiInGameDisableGuiPanel"/>
     public void GuiInGameDisableGuiPanel(int panel, uint target) => EngineFn.GuiInGameDisableGuiPanel(Ptr, panel, target);
     /// <inheritdoc cref="SymbolMap.GuiInGameEnableGuiPanel"/>

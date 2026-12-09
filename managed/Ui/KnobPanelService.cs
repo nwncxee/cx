@@ -70,6 +70,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         {
             Layer = UiLayer.AboveNui,
             Focusable = false,
+            AboveScreenFade = true,
             DrawContent = Draw,
             OnMouseButton = (down, button, x, y) => OnMouseButton(panel, w, down, button, x, y),
             OnMouseMotion = (x, y) => OnMouseMotion(panel, w, x, y),

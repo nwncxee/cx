@@ -641,6 +641,7 @@ pub extern "C" fn cxrs_game_gate_get_flags() -> u8 {
         | (u8::from(cx_host::game_gate::at_main_menu()) << 2)
         | (u8::from(cx_host::game_gate::options_open()) << 3)
         | (u8::from(cx_host::game_gate::in_world()) << 4)
+        | (u8::from(cx_host::game_gate::screen_fade()) << 5)
 }
 
 #[unsafe(no_mangle)]
@@ -652,6 +653,7 @@ pub extern "C" fn cxrs_game_gate_set_flag(which: u8, val: u8) {
         2 => cx_host::game_gate::set_at_main_menu(b),
         3 => cx_host::game_gate::set_options_open(b),
         4 => cx_host::game_gate::set_in_world(b),
+        5 => cx_host::game_gate::set_screen_fade(b),
         _ => {}
     }
 }
@@ -1142,10 +1144,12 @@ mod tests {
             cxrs_game_gate_set_flag(0, 1);
             cxrs_game_gate_set_flag(3, 1);
             cxrs_game_gate_set_flag(4, 1);
-            assert_eq!(cxrs_game_gate_get_flags(), 0b11001);
+            cxrs_game_gate_set_flag(5, 1);
+            assert_eq!(cxrs_game_gate_get_flags(), 0b111001);
             cxrs_game_gate_set_flag(0, 0);
             cxrs_game_gate_set_flag(3, 0);
             cxrs_game_gate_set_flag(4, 0);
+            cxrs_game_gate_set_flag(5, 0);
             cxrs_game_gate_set_in_game_gui(msg_ptr);
             assert_eq!(cxrs_game_gate_get_in_game_gui(), msg_ptr);
             cxrs_game_gate_set_in_game_gui(core::ptr::null_mut());

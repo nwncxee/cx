@@ -64,6 +64,7 @@ internal static class ItemMenuService
         Layer = UiLayer.Popup,
         Focusable = false,
         CapturesPointer = true,
+        AboveScreenFade = true,
         DrawContent = Draw,
         OnMouseButton = OnMouseButton,
         OnMouseMotion = OnMouseMotion,

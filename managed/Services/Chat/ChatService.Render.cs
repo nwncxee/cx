@@ -117,7 +117,7 @@ public sealed unsafe partial class ChatService
         public void Fire(uint key, int sdlMods)
         {
             // Any modifier means the player meant something else (shift+/ = "?", ctrl+/ = a bind).
-            if (key != KeySlash || (sdlMods & (SdlKeymod.Shift | SdlKeymod.Ctrl)) != 0) return;
+            if (key != KeySlash || GameGate.ScreenFade || (sdlMods & (SdlKeymod.Shift | SdlKeymod.Ctrl)) != 0) return;
             OpenWith('/');
         }
 
@@ -166,9 +166,9 @@ public sealed unsafe partial class ChatService
         if (_wasInModule && !inModule) ResetSession();
         _wasInModule = inModule;
 
-        if (IsTyping && _layout != null && Hidden(_layout.Focused))
+        if (IsTyping && _layout != null && (GameGate.ScreenFade || Hidden(_layout.Focused)))
         {
-            _log?.Info("[chat] a NUI window covers the typing line -- closing it");
+            _log?.Info(GameGate.ScreenFade ? "[chat] screen fade active -- closing typing line" : "[chat] a NUI window covers the typing line -- closing it");
             CloseChat(false);
         }
 
