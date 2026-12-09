@@ -12,6 +12,7 @@ in vec2 vChart;                // #674: chart UV in atlas texels
 flat in int vDraw;             // this fragment's CxDraw record: the material colours live there now
 #include "cx_drawbuf.glsl"
 #include "cx_featdecl.glsl"
+#include "cx_leaf.glsl"
 #include "cx_keyfogdecl.glsl"
 #include "cx_chartbuf.glsl"
 #include "cx_plt.glsl"
@@ -45,6 +46,10 @@ uniform int uSsaoOn;           // >0 when this BATCH is in the depth SsaoPass re
 uniform int uSsaoHalf;         // post.halfres: 1 = uSsao is half the frame's extent, read bilaterally
 uniform sampler2D uSceneDepth; // the prepass depth SsaoPass read, to check the pixel is OURS (viz 37)
 uniform float uAoDirect;       // /ao direct: how much of the screen-space occlusion the DIRECT terms take (ADR 0061)
+/// The standing-water film's head-on reflectance floor over the dielectric's; 0 = stock. A cx.shader slot may raise it.
+float cxFilmF0 = 0.0;
+uniform int uContactOk;        // 1 = a screen-space march toward the sun may read uSceneDepth this pass (prepass, main view, shadows on)
+uniform float uWxIce;          // weather.ice as shown: 0 open water to 1 frozen over; 0 in a capture
 uniform int uShaderQuality;    // the engine's SHADER_QUALITY_MODE
 uniform float uAoMapOff;       // /ao map 0: 1 takes the material AO map out of the occlusion factor
 uniform float uAoCutout;       // /ao cutout: how much of it a CUTOUT receiver takes (leaf cards over leaf cards)

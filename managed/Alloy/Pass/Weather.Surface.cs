@@ -4,6 +4,7 @@ using System.Numerics;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
+using CX.Services.Plugins.Host;
 
 namespace CX.Alloy;
 
@@ -144,21 +145,30 @@ internal static unsafe partial class Weather
         long now = Stopwatch.GetTimestamp();
         float dt = _surfTicks == 0 ? 0f : MathF.Min((float)(now - _surfTicks) / Stopwatch.Frequency, 0.25f);
         _surfTicks = now;
-        if (_off || !Enabled.V || FrameInputs.Interior || _arr.AwaitingPlacement) { _wet = _snow = _puddle = 0f; return; }
+        if (_off || !Enabled.V || FrameInputs.Interior || _arr.AwaitingPlacement) { _wet = _snow = _puddle = 0f; SurfaceCleared(dt); PublishWater(dt, 0, frame); return; }
         bool rain = CurrentKind == Kind.Rain && Density > 0f, snow = CurrentKind == Kind.Snow && Density > 0f;
+        bool settled = false, arrived = false;
         if (_arr.PendingArrive && (rain || snow))
         {
             bool fresh = _arr.PlacedTicks != 0 && (float)(now - _arr.PlacedTicks) / Stopwatch.Frequency < ArriveWindowSec;
             _arr.PendingArrive = false;
             _mapArrive = fresh && Arrive.V && rain;
-            if (fresh && Arrive.V) { _wet = rain ? 1f : 0f; _snow = snow ? 1f : 0f; _puddle = rain && PuddleThreshold.V < 1f ? 1f : 0f; }
+            if (fresh && Arrive.V) { arrived = true; _wet = rain ? 1f : 0f; _snow = snow ? 1f : 0f; _puddle = rain && PuddleThreshold.V < 1f ? 1f : 0f; settled = snow; }
         }
         _wet = Math.Clamp(_wet + (rain ? Density / AccumSec.V : -1f / DrySec.V) * dt, 0f, 1f);
         _snow = Math.Clamp(_snow + (snow ? Density / AccumSec.V : -(rain ? 3f : 1f) / MeltSec.V) * dt, 0f, 1f);
+        // a plugin keeping lying snow may hold the ground white (a server's depth says snow lies, snowing or not)
+        _snow = SurfacePoint(dt, snow, rain, settled, Density, (rain ? 3f : 1f) / MeltSec.V, _snow);
+        // cx.water: whatever freezes the area's water reads the weather as it stands once the snow has integrated
+        PublishWater(dt, WaterHost.FlagActive | (rain ? WaterHost.FlagRain : 0) | (snow ? WaterHost.FlagSnow : 0)
+                         | (arrived ? WaterHost.FlagSettled : 0), frame);
         float th = PuddleThreshold.V;
         float fill = th < 1f && _wet > th ? (_wet - th) / (1f - th) / AccumSec.V : -0.5f / DrySec.V;
         _puddle = Math.Clamp(_puddle + fill * dt, 0f, 1f);
     }
+
+    /// <summary>cx.water's seam: the integration's weather, for a plugin on <c>cx.water.tick</c>.</summary>
+    private static void PublishWater(float dt, int flags, int frame) => WaterHost.Publish(dt, flags, Density, _snow, MeltSec.V, frame);
 
     /// <summary>Per lit program bind: the amounts, the look, and the cover view (zero matrix = no map, which the
     /// stage reads as fully exposed). Absent on a stale content override (location -1): the block drops it.</summary>
@@ -232,6 +242,8 @@ internal static unsafe partial class Weather
     private static void ClearArrivalSurface()
     {
         _wet = _snow = _puddle = 0f;
+        EdgeCleared();
+        WaterHost.Cleared();
         _arr.PendingArrive = true;
         _surfTick.Frame = -1;
         ResetCoverDir();
@@ -246,7 +258,7 @@ internal static unsafe partial class Weather
         _arr.PlacedTicks = Stopwatch.GetTimestamp();
     }
 
-    private static string SurfaceStats() => $" wet {_wet:F2} snow {_snow:F2} puddle {_puddle:F2}{TrackStats()}";
+    private static string SurfaceStats() => $" wet {_wet:F2} snow {_snow:F2} puddle {_puddle:F2} ice {WaterHost.Ice:F2}{TrackStats()}";
 
     /// <summary>The ripple library is world-sized and the pixel footprint only fades it: a text check on the
     /// library plus a real arithmetic one on its constants -- the 2x2 cell neighbourhood <see cref="RippleLib"/>

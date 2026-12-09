@@ -224,6 +224,7 @@ internal sealed unsafe partial class VkBackend : IDevice
             byte** exts = stackalloc byte*[3] { se, we, du };
             uint ne = _probe.DebugUtils ? 3u : 2u;
             var ci = new VkInstanceCreateInfo { pApplicationInfo = &app, enabledExtensionCount = ne, ppEnabledExtensionNames = exts };
+            using PlugExtList plugInst = PlugWidenInstance(ref ci);
             made = vkCreateInstance(&ci, null, out inst);
         }
         if (made != VkResult.Success) return "vkCreateInstance refused a Vulkan 1.3 instance with the window surface extensions";
@@ -428,8 +429,10 @@ internal sealed unsafe partial class VkBackend : IDevice
         if (asyncFamily >= 0) qci[queues++] = new VkDeviceQueueCreateInfo { queueFamilyIndex = (uint)asyncFamily, queueCount = 1, pQueuePriorities = &prio };
         if (transferFamily >= 0) qci[queues++] = new VkDeviceQueueCreateInfo { queueFamilyIndex = (uint)transferFamily, queueCount = 1, pQueuePriorities = &prio };
         var f11 = new VkPhysicalDeviceVulkan11Features { shaderDrawParameters = true };
+        byte[][] plugDev = PlugPlanDevice(phys, [SwapchainExt.ToArray()], log);
         var f12 = new VkPhysicalDeviceVulkan12Features
         {
+            bufferDeviceAddress = _plugAddresses,
             pNext = &f11, drawIndirectCount = true, runtimeDescriptorArray = true, descriptorBindingPartiallyBound = true,
             descriptorBindingVariableDescriptorCount = true, shaderSampledImageArrayNonUniformIndexing = true,
             descriptorBindingSampledImageUpdateAfterBind = true, timelineSemaphore = true,
@@ -528,6 +531,7 @@ internal sealed unsafe partial class VkBackend : IDevice
                 pNext = &feats, queueCreateInfoCount = queues, pQueueCreateInfos = qci,
                 enabledExtensionCount = n, ppEnabledExtensionNames = exts,
             };
+            using PlugExtList plugD = PlugWiden(ref dci.ppEnabledExtensionNames, ref dci.enabledExtensionCount, plugDev);
             Check(_vki.vkCreateDevice(phys, &dci, null, out device), "vkCreateDevice");
         }
         _device = device;
@@ -581,6 +585,7 @@ internal sealed unsafe partial class VkBackend : IDevice
                  + (HasLazyMemory() ? "; transient targets take lazily allocated memory" : "; no lazily allocated memory type, so a transient target takes ordinary device memory")
                  + $"; the engine block in {(VkGlsl.ScalarBlocks ? "scalar" : "std140")} layout"
                  + "; Vulkan presents the frame itself");
+        PlugUp();
     }
 
     /// <summary>The device runs ballot and arithmetic subgroup operations in compute stages: what a stage whose waves
@@ -635,7 +640,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         {
             physicalDevice = _phys, device = _device, instance = inst, vulkanApiVersion = ApiFloor, pVulkanFunctions = &fns,
             flags = (_memBudget ? VmaAllocatorCreateFlags.EXTMemoryBudget : VmaAllocatorCreateFlags.None)
-                  | (_memPriority ? VmaAllocatorCreateFlags.EXTMemoryPriority : VmaAllocatorCreateFlags.None),
+                  | (_memPriority ? VmaAllocatorCreateFlags.EXTMemoryPriority : VmaAllocatorCreateFlags.None)
+                  | (_plugAddresses ? VmaAllocatorCreateFlags.BufferDeviceAddress : VmaAllocatorCreateFlags.None),
         };
         ulong* limits = stackalloc ulong[(int)VK_MAX_MEMORY_HEAPS];
         if (HeapLimits(capMib, limits)) ci.pHeapSizeLimit = limits;
@@ -914,6 +920,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         _held.WhenDone.Clear();
         RefuseWhenDone();
         DisposeFsr();
+        CX.Services.Plugins.Host.VulkanHost.Down(this);   // plugins free what they made on the device while it is whole
         DisposeDof();
         SavePipelineCache(wait: true);
         foreach (var d in _deadTransfer) d.Free();

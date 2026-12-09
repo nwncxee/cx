@@ -277,7 +277,18 @@ internal static unsafe partial class Weather
     {
         var b = new FixBody();
         b.Node("torso", 0, new Vector3(0f, 0f, 1f));
+        // a skin with no bones held off the ground: a body that draws, and gives no foot to read
+        FixMesh hide = new FixMesh().Box(new Vector3(0f, 0f, 1f), 0.4f, 0.3f, 0.5f);
+        b.Node("hide", 0, Vector3.Zero, hide.Mesh(), hide.Skin([]));
         return b.Model("cx_pr_bare");
+    }
+
+    /// <summary>A body of bare nodes: nothing anywhere in it draws, as an invisible appearance's model.</summary>
+    private static ModelDef Empty()
+    {
+        var b = new FixBody();
+        b.Node("torso", 0, new Vector3(0f, 0f, 1f));
+        return b.Model("cx_pr_empty");
     }
 
     /// <summary>A body whose only mesh hangs 1.5 m above the origin: past the level fallback plane's drift limit.</summary>
@@ -340,6 +351,8 @@ internal static unsafe partial class Weather
         SceneDb.ObjPos[o] = at;
         SceneDb.ObjRot[o] = Quaternion.Identity;
         SceneDb.ObjScale[o] = 1f;
+        SceneDb.ObjVisible[o] = true;          // as NewCAurObject mints it: a print needs a body that draws
+        SceneDb.ObjTint[o] = Vector4.One;
         SceneDb.ObjAttachTo[o] = default;
         DbAnim.ObjectCreated(obj);
         if (PartTree.Build(obj, m)) DbAnim.PartGetWorld(SceneDb.ObjPartFirst[o], out _, out _);

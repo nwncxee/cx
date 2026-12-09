@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../sdk/dotnet/CxPlugin.props" />
+  <PropertyGroup>
+    <AssemblyName>cx_looks</AssemblyName>
+    <RootNamespace>CX.Plugins.Looks</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="glsl/*.glsl" LogicalName="glsl/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

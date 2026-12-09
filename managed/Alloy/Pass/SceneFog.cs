@@ -98,6 +98,11 @@ internal static unsafe class SceneFog
                                                len > 0f ? dir.Z / len : 1f, MathF.Max(SunExp, 1f)));
         LooseBlock.Set(loc.FogSunColor, FrameInputs.HasAreaDiffuse && len > 0f && useSky
             ? FrameInputs.AreaDiffuse * (AlloyLights.SunScale * SunAmount * Weather.StormSunDim) : default);
+        // where a plugin's haze (cx_plug_haze) may draw: outdoors under a measured sky only, since its colour IS that
+        // sky, so a night sky hazes dark and an interior, a cave or a blind frame takes none (ADR 0038)
+        bool air = Fog.Enabled.V && _haveSky && !capture && !FrameInputs.Blind && !FrameInputs.Interior;
+        LooseBlock.Set(loc.FogHaze, new Vector4(air ? 1f : 0f, 0f, 0f, 0f));
+        LooseBlock.Set(loc.FogHazeColor, _sky);
     }
 
     /// <summary>The display-space colour the skyfade gob is painted in: what fully fogged geometry converges to at the

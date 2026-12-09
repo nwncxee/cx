@@ -42,8 +42,8 @@ public sealed unsafe partial class CasterPass
     /// fragment stage can punch the cutout's holes into the shadow map. No skinning -- <see cref="Collect"/>
     /// keeps a posed caster out of the masked set, a bind-pose cutout being worse than a solid one. No
     /// resref: an override that drifted from the 0.2 threshold would write shadow onto a bare wall.</summary>
-    private static string CastMaskVs => ShaderSource.Get("cx_castmask_v.glsl");
-    private static string CastMaskFs => ShaderSource.Get("cx_castmask_f.glsl");
+    internal static string CastMaskVs => ShaderSource.Get("cx_castmask_v.glsl");
+    internal static string CastMaskFs => ShaderSource.Get("cx_castmask_f.glsl");
 
     /// <summary>The layered depth stage. <c>baseInstance</c> packs the view-table index above the ownership
     /// slot (<see cref="CasterGather.ViewShift"/>); the stage routes to its layer and takes its fit matrix
@@ -53,5 +53,5 @@ public sealed unsafe partial class CasterPass
 
     /// <summary>...and the masked twin, <see cref="CastMaskVs"/> with the same routing. No skinning, for
     /// the same bind-pose-cutout reason.</summary>
-    private static string CastLayerMaskVs => ShaderSource.Get("cx_castlaymask_v.glsl");
+    internal static string CastLayerMaskVs => ShaderSource.Get("cx_castlaymask_v.glsl");
 }

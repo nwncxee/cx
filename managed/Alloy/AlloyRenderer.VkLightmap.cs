@@ -27,7 +27,7 @@ public sealed unsafe partial class AlloyRenderer
         /// <summary>The coverage and light-step pipelines per arena format, made at a format's first draw.</summary>
         public readonly PipelineId[] Cover = new PipelineId[MeshArena.Formats], Light = new PipelineId[MeshArena.Formats];
         public VkDefStage? Enc;
-        public int BLight = -1, BColor = -1, BMode = -1, BCube = -1, BCubes = -1, ERegion = -1, ELayer = -1, EBand = -1;
+        public int BLight = -1, BColor = -1, BMode = -1, BCube = -1, BCubes = -1, BPlug = -1, ERegion = -1, ELayer = -1, EBand = -1;
         public CommandList? Side;
     }
 
@@ -70,6 +70,7 @@ public sealed unsafe partial class AlloyRenderer
                 s.BLight = LooseBlock.Loc("uBakeLight"); s.BColor = LooseBlock.Loc("uBakeColor");
                 s.BMode = LooseBlock.Loc("uBakeMode"); s.BCube = LooseBlock.Loc("uBakeCube");
                 s.BCubes = LooseBlock.Loc("uLocalCubes");
+                s.BPlug = LooseBlock.Loc("uBakePlug");
             });
         if (s.Enc != null)
             LooseBlock.Resolve(s.Enc.Names, () =>
@@ -104,7 +105,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The bake's three stages as GL compiles them, its per-rect terms moved onto the push block (a light step
     /// is hundreds of draws, past what a loose block a draw would leave of the arena): slot, rect origin and scale,
     /// disc floor, channel and depth step. Returns the program's pair translated; <paramref name="gs"/> the geometry stage.</summary>
-    private static VkProgramText VkLmText(ExtenderLog log, out string gs)
+    internal static VkProgramText VkLmText(ExtenderLog log, out string gs)
     {
         const string what = "LightmapBake vk bake";
         string v = VkLmFinal(LightmapBake.BakeVs, log, what), g = VkLmFinal(LightmapBake.BakeGs, log, what);
@@ -160,12 +161,14 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Set(s.BColor, [colour.X, colour.Y, colour.Z]);
         LooseBlock.Set(s.BCube, cube);
         LooseBlock.Set(s.BCubes, cover ? 0 : cube + 1);
+        LooseBlock.Set(s.BPlug, cover ? default : CX.Services.Plugins.Host.BakeHost.Param);   // cx.bake's vector
         LooseBlock.EndCapture();
         int arena0 = vc.ArenaUsed;
         int loose = VkArena(p.Block);
         PassBlock blk = default;
         int* vp = stackalloc int[4] { 0, 0, LightmapBake.PageSize, LightmapBake.PageSize };
         AlloyLights.FillDraw((byte*)&blk, vp, 1f, 100f);
+        StagePlugParams(&blk);
         if (!cover)
         {
             // the scratch cube as this step's slot, filtered as GL's bake filters its one cube (LightmapBake.BakeLight)

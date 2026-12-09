@@ -695,6 +695,29 @@ public static unsafe partial class HitTestCheck
         lit.Colour.W = 0f;
         TriggerHighlight.Enroll();
         if (TriggerHighlight.Enrolled != enrolled + 1) ok = Fail(log, "a prism with alpha 0 was enrolled");
+        // cx.highlight describes each prism from the same copies: the bucket, the scene, the trigger's kind.
+        var hl = (CX.Services.Plugins.Host.CxHighlightTable*)new CX.Services.Plugins.Host.HighlightHost().Table("selfcheck");
+        const uint bucket = CX.Services.Plugins.Host.HighlightHost.FlagLit | CX.Services.Plugins.Host.HighlightHost.FlagHalf;
+        const uint inWorld = CX.Services.Plugins.Host.HighlightHost.FlagWorld;
+        const uint kinds = CX.Services.Plugins.Host.HighlightHost.FlagTransition | CX.Services.Plugins.Host.HighlightHost.FlagGeneric;
+        CX.Services.Plugins.Host.CxHighlightInfo info;
+        if (hl->Get(0, &info) != 0 || (info.Flags & (bucket | inWorld)) != bucket || info.Points != 3 || info.Height != 1f)
+            ok = Fail(log, $"cx.highlight misdescribed a bucketed prism outside any world scene (flags {info.Flags:x})");
+        if (hl->Get(1, &info) != -1) ok = Fail(log, "cx.highlight described a prism past the list");
+        if (hl->Submit(0, 1f, 1f, 1f, 1f, 1f) != -1) ok = Fail(log, "cx.highlight staged an outline outside its frame point");
+        DbTriggers.ClearForCheck();
+        DbTriggers.AddForCheck(new[] { new Vector3(0, 0, 0), new Vector3(2, 0, 0), new Vector3(2, 2, 0) }, world.Scene, 0x9999);
+        DbTriggers.Entry generic = DbTriggers.At(0);
+        generic.Outline = new[] { new Vector3(0, 0, 0), new Vector3(2, 0, 0), new Vector3(2, 2, 0) };
+        generic.Height = 1f;
+        if (hl->Get(0, &info) != 0 || (info.Flags & (bucket | inWorld | kinds)) != inWorld)
+            ok = Fail(log, $"cx.highlight misdescribed an unbucketed world prism (flags {info.Flags:x})");
+        generic.Highlighted = true; generic.Half = true; generic.Transition = -1;
+        if (hl->Get(0, &info) != 0 || (info.Flags & kinds) != CX.Services.Plugins.Host.HighlightHost.FlagGeneric)
+            ok = Fail(log, $"cx.highlight did not say a bucketed trigger is no transition (flags {info.Flags:x})");
+        generic.Transition = 1;
+        if (hl->Get(0, &info) != 0 || (info.Flags & kinds) != CX.Services.Plugins.Host.HighlightHost.FlagTransition)
+            ok = Fail(log, $"cx.highlight did not say a world transition is one (flags {info.Flags:x})");
         DbTriggers.ClearForCheck();
         TriggerHighlight.Enroll();
 

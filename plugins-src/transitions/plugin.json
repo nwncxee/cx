@@ -1,0 +1,8 @@
+{
+  "id": "transitions",
+  "version": "1.0.0",
+  "kind": "native",
+  "name": "Area transitions",
+  "license": "MIT",
+  "library": "cx_transitions.dll"
+}

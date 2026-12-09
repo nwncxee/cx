@@ -4,6 +4,7 @@ using System.Numerics;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
+using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
@@ -13,9 +14,10 @@ namespace CX.Alloy;
 /// ponytail: hook and draw share these arrays with no fence -- double-buffer if a render thread ever starts.</summary>
 internal static unsafe partial class Weather
 {
-    /// <summary>Texels across the track texture, and the metres it repeats over: 2.5 cm a texel. Pinned to
+    /// <summary>Texels across the track texture, and the metres it repeats over: 1.25 cm a texel, fine enough for a
+    /// sole's toe and heel to read as shapes rather than blocks. Pinned to
     /// <c>cx_wx_track</c>'s CX_TRACK_SIZE / CX_TRACK_PERIOD_M (<see cref="TrackSelfCheck"/>).</summary>
-    internal const int TrackSize = 512;
+    internal const int TrackSize = 1024;
     internal const float TrackPeriodM = 12.8f;
     /// <summary>Past the 0..15 budget, beside the other weather tiles (Weather.Shelter's units 23..25).</summary>
     internal const uint TrackUnit = 27;
@@ -103,6 +105,7 @@ internal static unsafe partial class Weather
         if (!Footfall(id, now, out bool right)) return;
         Vector2 at = new Vector2(p.X, p.Y) + h * FootAhead + new Vector2(h.Y, -h.X) * (right ? FootSide : -FootSide);
         if (open && PressInto(at, h, now, in shape)) _prints++;
+        StridePoint(id, new Vector2(p.X, p.Y), now, open, MathF.Max(shape.ToeWide, shape.HeelWide), 0f);
         if (open) ThrowSplash(new Vector3(at, p.Z), now);
     }
 
@@ -257,6 +260,16 @@ internal static unsafe partial class Weather
             ? new(now, 1f / fill) : default;
     }
 
+    /// <summary>The water stage's footprint reads: <c>uWxRun.zw</c> as <see cref="UploadLit"/> sets them (xy, the lit
+    /// stage's run-off and shore terms, are 0 there) and <c>uTrackBounds</c>.</summary>
+    internal static void UploadTracks(int locRun, int locBounds, bool capturing)
+    {
+        bool on = !capturing && !_off && Enabled.V;
+        Vector2 tk = TrackUniform(on);
+        if (locRun >= 0) LooseBlock.Set(locRun, 0f, 0f, tk.X, tk.Y);
+        if (locBounds >= 0) LooseBlock.Set(locBounds, TrackBoundsUniform(on));
+    }
+
     /// <summary><c>uTrackBounds</c>: world-XY AABB enclosing all active footprints, or an inverted empty box
     /// (<c>min &gt; max</c>) when none are active so distant snow fragments skip the 4 track texel fetches.</summary>
     private static Vector4 TrackBoundsUniform(bool on) => TrackBoundsUniformAt(on, TrackNow);
@@ -330,7 +343,7 @@ internal static unsafe partial class Weather
           "a print reads back where it was pressed and not one tile period away");
         check.Expect(TrackAt(t, at + h * ToeAt, 60f, 0.01f) is > 0.3f and < 0.6f && TrackAt(t, at + h * ToeAt, 111f, 0.01f) == 0f,
           "a print fills back in over the refill time");
-        check.Expect(lo <= (int)MathF.Floor(at.Y * TrackSize / TrackPeriodM) && hi >= lo && hi - lo < 16,
+        check.Expect(lo <= (int)MathF.Floor(at.Y * TrackSize / TrackPeriodM) && hi >= lo && hi - lo < 32,
           $"only the print's own rows are marked for upload ({lo}..{hi})");
         Print(t, new Vector2(0.02f, 0.02f), h, 10f, 0.01f, new Vector2(0.02f, 0.02f), ref lo, ref hi, in HumanSole);
         check.Expect(TrackAt(t, new Vector2(-0.04f, 0.02f), 10f, 0.01f) > 0.5f,
@@ -342,6 +355,7 @@ internal static unsafe partial class Weather
         Print(t, at + new Vector2(TrackPeriodM, 0f), h, 11f, 0.01f, at + new Vector2(TrackPeriodM, 0f), ref lo2, ref hi2, in HumanSole);
         check.Expect(TrackAt(t, at + new Vector2(TrackPeriodM, 0f) + h * ToeAt, 11f, 0.01f) > 0.8f,
           "...but does once the player stands nearer it");
+        PressSelfCheck(check);
         check.Expect(TrackLib.Contains($"const int CX_TRACK_SIZE = {TrackSize};") && GlslConst(TrackLib, "CX_TRACK_PERIOD_M") == TrackPeriodM
           && TrackLib.Contains($"layout(binding = {TrackUnit}) uniform sampler2D uWxTrack;"),
           "the stage reads the track texture at the size, period and unit it is stamped at");

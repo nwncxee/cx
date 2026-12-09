@@ -12,7 +12,7 @@ namespace CX.Alloy;
 internal static unsafe partial class PostStack
 {
     /// <summary>One stack stage on Vulkan: its program and the two terms the stack sets on it.</summary>
-    private sealed class StageVk
+    private sealed partial class StageVk
     {
         public GuiVkProg? P;
         public bool Tried;
@@ -28,7 +28,7 @@ internal static unsafe partial class PostStack
 
     /// <summary>The stack on one device, replaced whole with the device: the stages, the ping-pong pair, the velocity
     /// target, the TAA history and FSR's output.</summary>
-    private sealed class StackVkState
+    private sealed partial class StackVkState
     {
         public VkBackend? Dev;
         public readonly StageVk[] Stages = NewStages();
@@ -230,6 +230,7 @@ internal static unsafe partial class PostStack
                 live |= 1 << i;
             }
         }
+        uint plive = PluginsLive(vk, s, log);
         if (missing != s.Missing)
         {
             s.Missing = missing;
@@ -239,7 +240,8 @@ internal static unsafe partial class PostStack
         Rect rect = new(display[0], display[1], dw, dh);
         // upsampling, as GL's Begin decides it: the pair and every stage but the last at render size
         s.Up = taa && PostChain.TaaUpsample && (viewport[2] != dw || viewport[3] != dh);
-        if (live != 0 && !Pair(vk, s, s.Up ? viewport[2] : dw, s.Up ? viewport[3] : dh, log)) { live = 0; taa = false; _targetBad = true; }
+        if ((live != 0 || plive != 0) && !Pair(vk, s, s.Up ? viewport[2] : dw, s.Up ? viewport[3] : dh, log))
+        { live = 0; plive = 0; taa = false; _targetBad = true; }
         TaaLive = taa;
         int sharpVibMask = (1 << SharpenAt) | (1 << VibranceAt);
         bool fuseSharpVib = live != 0 && (live & sharpVibMask) == sharpVibMask && SharpVibReady(vk, s, log);
@@ -281,7 +283,7 @@ internal static unsafe partial class PostStack
                                              : new PostChainVk.SkyInput(depth)) with { Fogged = s.SkyFogged };
         if (dofRan && skyNeed)
             sky = DofSkyVk(vk, cl, depth, sky, in dofCmd, viewport[2], viewport[3], log);
-        if (live == 0)
+        if (live == 0 && plive == 0)
         {
             if (fsr) MotionVectors.RollHistory();
             return PostChainVk.Record(vk, cl, hdr, sky, glow, vk.Screen(), true, viewport, display, vel, log,
@@ -292,9 +294,10 @@ internal static unsafe partial class PostStack
         if (!PostChainVk.Record(vk, cl, hdr, sky, glow, s.A, false, viewport, pair, vel, log, LoadOp.DontCare,
                                 gamma: resolveGamma, vibrance: resolveVibrance, upscaled: fsr)) return false;
         ImageId read = s.A, write = s.B;
-        int left = System.Numerics.BitOperations.PopCount((uint)live) - (fuseSharpVib ? 1 : 0);
+        int left = System.Numerics.BitOperations.PopCount((uint)live) - (fuseSharpVib ? 1 : 0) + System.Numerics.BitOperations.PopCount(plive);
         for (int i = 0; i < _stages.Length; i++)
         {
+            if (i == TaaAt) DrawPlugins(vk, cl, s, plive, rect, depth, ref read, ref write, ref left, log);
             if ((live & 1 << i) == 0) continue;
             if (fuseSharpVib && i == VibranceAt) continue;
             Stage st = _stages[i];
@@ -554,7 +557,10 @@ internal static unsafe partial class PostStack
         // ponytail: one context and one history, so only the full-window world view; a second or orthographic view
         // draws unsmoothed. Per-view contexts if those views ever matter.
         if (fovY <= 0f || vk.FrameSize != (dw, dh)) return false;
-        if (vk.FsrReady(rw, rh, dw, dh) is string why) { if (why != VkBackend.Settling) Fsr.Refuse(why, log); return false; }
+        if (Fsr.Plugin >= 0 && vk.PluginUpscaleRefusal is string late) Fsr.Refuse(late, log);   // refused at a record
+        int up = Fsr.Plugin;
+        string? why = up >= 0 ? vk.PluginUpscaleReady(up, rw, rh, dw, dh) : vk.FsrReady(rw, rh, dw, dh);
+        if (why != null) { if (why != VkBackend.Settling) Fsr.Refuse(why, log); return false; }
         if (s.FsrOut.IsNull || s.FsrW != dw || s.FsrH != dh)
         {
             vk.Destroy(s.FsrOut);
@@ -576,6 +582,7 @@ internal static unsafe partial class PostStack
         Fsr.Note(rw, rh, dw, dh, log);
         cl.BeginLabel("fsr"u8);
         s.FsrReset = Fsr.TakeReset();
+        // a plugin upscaler gets FSR's jitter sign; one with another convention turns it itself
         cl.Upscale(Fsr.Command(hdr, depth, s.Vel, s.FsrExposure, s.FsrOut, rw, rh, PostChain.JitterX, PostChain.JitterY,
                                Fsr.FrameMs(), near, far, fovY, s.FsrReset, AlloyRenderer.VkReactiveMask));
         cl.EndLabel();

@@ -1,0 +1,8 @@
+{
+  "id": "hello",
+  "version": "1.0.0",
+  "kind": "native",
+  "name": "Hello",
+  "license": "MIT",
+  "library": "hello.dll"
+}

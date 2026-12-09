@@ -539,7 +539,8 @@ internal static unsafe partial class GrassField
         LooseBlock.Set(loc.Cast, 0);
         LooseBlock.Set(loc.CastWidth, Grass.CastWidth.V);
         // the snow on the ground (Weather's integrator) thins the field by rank and winters the survivors
-        LooseBlock.Set(loc.Snow, SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f), Weather.Snow * Grass.SnowLook.V);
+        LooseBlock.Set(loc.Snow, MathF.Max(SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f), CX.Services.Plugins.Host.SnowHost.GrassBuried),
+                       Weather.Snow * Grass.SnowLook.V);
         LooseBlock.Set(loc.Eye, *eye);
         LooseBlock.Set(loc.Fade, nearDist, farDist);
         LooseBlock.Set(loc.Frame, PostChain.TaaOn ? AlloyRenderer.FrameSeq & 63 : 0);

@@ -6,11 +6,12 @@
 // anywhere. One fullscreen pass covers every highlighted trigger.
 #version 460 core
 in vec2 vUV;
-const int CX_TRIG_MAX = 8;
+const int CX_TRIG_MAX = 32;
 layout(std430, binding = 8) readonly buffer CxTrigBuf { vec4 uTrig[]; };
 // uTrig[k]                      = (first point, point count, world z min, world z max)
 // uTrig[CX_TRIG_MAX + k]        = (r, g, b, alpha)
-// uTrig[2 * CX_TRIG_MAX + p]    = (x, y, -, -)
+// uTrig[2 * CX_TRIG_MAX + k]    = (x min, y min, x max, y max)
+// uTrig[3 * CX_TRIG_MAX + p]    = (x, y, -, -)
 uniform int uTrigCount;
 uniform mat4 uInvVP;       // the unjittered camera, inverted
 uniform vec2 uUnjitter;    // the depth's camera jitter in uv, read back out
@@ -28,7 +29,10 @@ void main()
     {
         vec4 hdr = uTrig[k];
         if (p.z < hdr.z || p.z > hdr.w) continue;
-        int first = 2 * CX_TRIG_MAX + int(hdr.x), n = int(hdr.y);
+        // every transition can be lit at once: the box spares a pixel nowhere near one the outline walk
+        vec4 box = uTrig[2 * CX_TRIG_MAX + k];
+        if (p.x < box.x || p.y < box.y || p.x > box.z || p.y > box.w) continue;
+        int first = 3 * CX_TRIG_MAX + int(hdr.x), n = int(hdr.y);
         bool inside = false;
         vec2 b = uTrig[first + n - 1].xy;
         for (int i = 0; i < n; i++)

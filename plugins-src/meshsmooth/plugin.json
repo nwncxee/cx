@@ -1,0 +1,8 @@
+{
+  "id": "meshsmooth",
+  "version": "1.0.0",
+  "kind": "native",
+  "name": "Mesh smoothing",
+  "license": "MIT",
+  "library": "cx_meshsmooth.dll"
+}

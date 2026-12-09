@@ -868,7 +868,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | post.scale | Render scale | S | 0.25–2.00 step 0.05 · **0.90** | U | L | Anti-aliasing | Size of the 3D frame relative to your screen. Below 1 renders fewer pixels and FSR 3.1 rebuilds the full picture (faster); above 1 supersamples (sharper, slower). The UI is never scaled. The row shows only while `post.aa` is FSR 3.1 (`Knob.ShowIf`); chat reaches it under every choice. |
-| post.aa | Anti-aliasing | D | FSR 3.1 / SMAA / Off · **FSR 3.1** (Classic: SMAA) | U | L | Anti-aliasing | How edges are smoothed. FSR 3.1 rebuilds the full-resolution picture from the render scale's smaller frame and the frames before it; at render scale 1 it is the anti-aliasing. SMAA smooths each frame on its own, at full resolution: picking it sets the render scale to 1. TAA is no choice: it draws only where FSR cannot, above render scale 1 or on a device that refuses FSR. |
+| post.aa | Anti-aliasing | D | FSR 3.1 / (plugin upscalers) / SMAA / Off · **FSR 3.1** (Classic: SMAA) | U | L | Anti-aliasing | How edges are smoothed. FSR 3.1 rebuilds the full-resolution picture from the render scale's smaller frame and the frames before it; at render scale 1 it is the anti-aliasing. An upscaler a plugin registers through cx.upscale (the dlss plugin's DLSS) joins the list beside FSR 3.1 and does the same; it stands down to FSR 3.1 anywhere it is refused, and a saved pick whose plugin is off or missing draws FSR 3.1 with the panel saying so. SMAA smooths each frame on its own, at full resolution: picking it sets the render scale to 1. TAA is no choice: it draws only where FSR cannot, above render scale 1 or on a device that refuses FSR. |
 | post.smaa | SMAA quality | D | medium / high / ultra · **high** | U | L | Anti-aliasing | How far SMAA searches along an edge. Higher finds longer edges and costs more. The row shows only while `post.aa` is SMAA (`Knob.ShowIf`). |
 | post.aniso | Anisotropic filtering | D | off / 2x / 4x / 8x / 16x · 16x | U | R | Anti-aliasing | How sharp a textured floor or wall stays where it slants away from the camera. Higher is sharper into the distance and costs GPU time in every world pass; off is the blurriest and the cheapest. A sampler is minted with its texture, so the level is read at launch. |
 | post.exposure | Exposure | S | 0.25–4 step 0.05 · 1 | U | L | Exposure | Overall brightness before tone mapping. 1 is neutral. |
@@ -877,7 +877,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | post.threshold | Bloom threshold | S | 0–4 step 0.05 · 1 | A | L | Bloom | |
 | post.knee | Bloom knee | S | 0–1 step 0.05 · 0.5 | A | L | Bloom | |
 | post.taasharp | TAA sharpness | S | 0–1 step 0.05 · 0.3 | A | L | Anti-aliasing | Undoes the softness the history blend leaves. 0 = the raw resolve. |
-| post.acesmix / tmknee / dither / taablend / taau / halfres / stack / fbpost / toonbands / toonink / toonedge / viz / clearviz / skyraw | — | T, S | as declared | C | L | — | tone-curve details, the TAA history weight and upsample, half-resolution AO, the stock framebuffer effects (gamma, sharpen, vibrance, SMAA, toon) and the visualisers |
+| post.acesmix / tmknee / dither / taablend / taau / halfres / stack / fbpost / toonbands / toonink / toonedge / viz / clearviz / skyraw | — | T, S | as declared | C | L | — | tone-curve details, the TAA history weight and upsample, half-resolution AO, the stock framebuffer effects (gamma, sharpen, vibrance, SMAA, toon), and the visualisers |
 | dof.enabled | Depth of field | T | off | U | L | — | Blurs what is nearer or farther than the focus, keeping the interface sharp. |
 | dof.amount | Amount | S | 0–5 step 0.05 · 1 | U | L | — | How quickly the blur grows with distance from the focus. |
 | dof.deadzone | Dead zone | S | 0–10 m step 0.1 · 3 | U | L | — | How deep the sharp band around the focus is. |
@@ -885,7 +885,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | dof.neverblur | Never blur the player | T | on | U | L | — | Keeps your character inside the sharp band, wherever the focus is. |
 
 **World** — groups `grass` (340), `weather` (342), `fog` (344), `vfog` (345, *Volumetric fog*), `silhouette` (347,
-*Silhouettes*). `water` (346) declares a ChatOnly master and two diagnostics, so it has no submenu.
+*Silhouettes*). Area transitions moved to the `transitions` plugin (`docs/spec/plugins/transitions.md`). `water` (346) declares a ChatOnly master and two diagnostics, so it has no submenu.
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
@@ -976,6 +976,15 @@ ChatOnly master alone, so it has no submenu.
 | particles.lit | Lit particles | T | on | U | L | — | Smoke and dust take the scene's light. Ladders on `quality.effects`. |
 | particles.shadows / sort / grid / guard / batch / sampler / diag / viz | — | T, S | as declared | C | batch / sampler R, rest L | — | shadowed particles (ladders on `quality.effects`), the GPU sort, the batch and sampler paths, the visualiser |
 | emitsim.enabled | Simulate particles in CX | T | on | **C** | L | — | cfg-only: CX moves, spawns and retires every particle. Off, nothing steps them -- they freeze where they are. |
+
+**Plugins** (`plugins`, order 900): the visual plugins in the `plugins` folder beside `cx.cfg` (`docs/spec/plugins.md`).
+Each plugin that loads declares a group of its own, `plugin_<id>`, under the same submenu: its master (off by default)
+and the sliders its manifest declares. Those keys come from the player's plugins folder, not from this tree.
+
+| key | label | kind | range · default | tier | eff | section | help |
+|---|---|---|---|---|---|---|---|
+| plugins.enabled | Plugins | T | on | U | R | — | Loads the visual plugins in the plugins folder beside cx.cfg. Each one still starts off and has its own switch below. Takes effect at the next start. |
+| plugins.developer | Load unsigned plugins | T | off | A | R | — | For plugin authors: loads plugins the signed index does not vouch for. Anything in the plugins folder then runs on your graphics card unchecked. |
 
 **Not panel content.** `view`, `models`, `mdl` and `dbtiles` declare ChatOnly knobs and a
 diagnostic `Status` only: `/view`, `/models`, `/mdl`, `/dbtiles` and `/knobs` are their whole

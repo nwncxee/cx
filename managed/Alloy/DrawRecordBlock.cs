@@ -38,4 +38,7 @@ internal struct DrawRecordBlock
     public float FeatX, FeatY, FeatZ, FeatW;
     public Matrix4x4 Prev;
     public MaterialExt Ext;
+    /// <summary>The look lanes (cx_leaf.glsl): x and y the bits the cx.look classifier gave the recipe, read only by the
+    /// cx.shader slots of the plugin that wrote them; z 1 where the normal map is AI-derived; w unused.</summary>
+    public Vector4 Leaf;
 }

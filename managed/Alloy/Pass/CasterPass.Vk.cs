@@ -349,12 +349,14 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
+    /// <summary>A depth program's two stages translated for Vulkan, the mask's diffuse on unit 0.</summary>
+    internal static VkProgramText VkCastText(string vs, string fs) => VkGlsl.Translate(vs, fs, new Dictionary<string, uint> { ["uTex"] = 0 });
+
     /// <summary>One depth program: translated, compiled, and its loose block's three members located in the module's
     /// own offsets. Null (logged) when it did not translate or compile.</summary>
     internal static VkCastProg? VkCastBuild(VkBackend vk, string vs, string fs, string label, ExtenderLog log)
     {
-        var units = new Dictionary<string, uint> { ["uTex"] = 0 };
-        VkProgramText t = VkGlsl.Translate(vs, fs, units);
+        VkProgramText t = VkCastText(vs, fs);
         if (t.Error != null) { log.Always($"CasterPass: the Vulkan {label} program did not translate -- {t.Error}"); return null; }
         byte[]? vb = VulkanToolchain.Compile(VkBackend.Translate(t.Vs), $"vk {label} vs", ShaderKind.VertexShader, out string ve);
         byte[]? fb = VulkanToolchain.Compile(VkBackend.Translate(t.Fs), $"vk {label} fs", ShaderKind.FragmentShader, out string fe);

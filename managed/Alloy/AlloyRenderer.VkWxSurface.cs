@@ -302,20 +302,25 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>The print field, uploaded whole whenever a print landed since the last frame.</summary>
+    /// <summary>The print field: whole when the image is new, else only the rows a print touched since the last
+    /// frame -- 16 MB whole, a few hundred KB a step.</summary>
     private static void VkWxTrack(VkBackend vk, VkWxSurfState s)
     {
+        int t = Weather.TrackSizeVk;
         bool fresh = false;
         if (s.Track.IsNull)
         {
-            int t = Weather.TrackSizeVk;
-            if (Weather.TrackDirtyVk(false).IsEmpty) return;
+            if (Weather.TrackFieldVk.IsEmpty) return;
             s.Track = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32F, t, t, 1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "vk weather prints"));
             if (s.Track.IsNull) return;
             fresh = true;
         }
-        ReadOnlySpan<TrackTexel> field = Weather.TrackDirtyVk(fresh);
-        if (!field.IsEmpty) vk.Upload(s.Track, 0, 0, MemoryMarshal.AsBytes(field));
+        if (!Weather.TrackDirtyVk(fresh, out int first, out int rows)) return;
+        ReadOnlySpan<TrackTexel> field = Weather.TrackFieldVk;
+        if (rows == t) { vk.Upload(s.Track, 0, 0, MemoryMarshal.AsBytes(field)); return; }
+        int head = Math.Min(rows, t - first);
+        vk.UploadRegion(s.Track, 0, 0, first, t, head, 0, MemoryMarshal.AsBytes(field.Slice(first * t, head * t)));
+        if (rows > head) vk.UploadRegion(s.Track, 0, 0, 0, t, rows - head, 0, MemoryMarshal.AsBytes(field.Slice(0, (rows - head) * t)));
     }
 
     /// <summary>Open a capture into <paramref name="st"/>'s cleared loose block.</summary>

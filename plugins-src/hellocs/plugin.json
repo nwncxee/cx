@@ -1,0 +1,8 @@
+{
+  "id": "hellocs",
+  "version": "1.0.0",
+  "kind": "native",
+  "name": "Hello (C#)",
+  "license": "MIT",
+  "library": "cx_hellocs.dll"
+}

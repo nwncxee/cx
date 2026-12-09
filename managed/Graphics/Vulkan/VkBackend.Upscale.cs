@@ -121,6 +121,7 @@ internal sealed unsafe partial class VkBackend
     internal string? FsrReady(int maxW, int maxH, int displayW, int displayH)
     {
         FsrState f = _fsr;
+        _plugUp.Active = -1;
         if (f.Refused != null) return f.Refused;
         if (f.Ctx != 0 && f.MaxW == maxW && f.MaxH == maxH && f.DisplayW == displayW && f.DisplayH == displayH) { f.Settle.Clear(); return null; }
         if (f.WarmThread != null)
@@ -179,6 +180,7 @@ internal sealed unsafe partial class VkBackend
     {
         if (_inPass) return Fault("Upscale inside a render pass");
         if (_onAsync) return Fault("Upscale on the async compute queue");
+        if (_plugUp.Active >= 0) return UpscalePlugin(c);
         if (_fsr.Ctx == 0) return Fault("Upscale with no FSR context -- FsrReady was not asked, or refused");
         if (!_images.TryGet(c.Color.Value, out VkImg color) || !_images.TryGet(c.Depth.Value, out VkImg depth)
             || !_images.TryGet(c.Motion.Value, out VkImg motion) || !_images.TryGet(c.Output.Value, out VkImg output))
@@ -214,7 +216,7 @@ internal sealed unsafe partial class VkBackend
         return e == 0 || Fault($"Upscale: FSR's dispatch returned FfxErrorCode {e}");
     }
 
-    /// <summary>The device as AMD's backend takes it, for either effect.</summary>
+    /// <summary>The device as AMD's backend takes it, for either effect (and as plugins get it).</summary>
     private FsrDevice FfxDevice() => new()
     {
         Instance = _inst, Gipa = vkGetInstanceProcAddr(_inst, "vkGetInstanceProcAddr"u8), Physical = _phys, Device = _device,

@@ -94,6 +94,9 @@
        written by tools/update/, read through the "builds/" resource prefix. -->
   <ItemGroup>
     <EmbeddedResource Include="../packaging/allowed_signers" LogicalName="allowed_signers" />
+    <EmbeddedResource Include="../packaging/plugin_signers" LogicalName="plugin_signers" />
+    <EmbeddedResource Include="Services/Plugins/Fixtures/*" LogicalName="plugins/%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="../examples/plugins/vignette/*" LogicalName="plugins/vignette/%(Filename)" WithCulture="false" />
     <EmbeddedResource Include="Services/Update/Fixtures/*" LogicalName="update/%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="Framework/Builds/*.tsv" LogicalName="builds/%(Filename)%(Extension)" />
   </ItemGroup>
@@ -104,6 +107,9 @@
        editing what the extender compiles. -->
   <ItemGroup>
     <EmbeddedResource Include="Alloy/Shaders/*.glsl" LogicalName="%(Filename)%(Extension)" />
+    <!-- The native plugins' GLSL, the files each plugin embeds itself: PluginShaders.SelfCheck splices them through
+         cx.shader and cx.pass and compiles every program they reach. No .glsl suffix, so no stage or library reads them. -->
+    <EmbeddedResource Include="../plugins-src/**/glsl/*.glsl" LogicalName="plugsrc/%(RecursiveDir)%(Filename)" WithCulture="false" />
   </ItemGroup>
 
   <!-- funchook is linked IN, not shipped beside us: DirectPInvoke turns the DllImport("funchook") calls in

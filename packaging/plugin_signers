@@ -1,0 +1,3 @@
+# The keys a plugin index may be signed with (tools/plugins/sign-index.sh), one "name ssh-ed25519 base64" line each.
+# Without a key here only developer mode (plugins.developer) loads a plugin. One signature from any listed key is enough.
+wolf ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMEbRPY77jyIfI3d491vvmdk9fnx8Yn6MizAr5y6zwXZ

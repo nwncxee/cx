@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../../sdk/dotnet/CxPlugin.props" />
+  <PropertyGroup>
+    <AssemblyName>cx_grade</AssemblyName>
+    <RootNamespace>CX.Plugins.Grade</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- the slot texts, handed to cx.shader as text; CX's plugin shader check reads the same file -->
+    <EmbeddedResource Include="glsl/*.glsl" LogicalName="%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

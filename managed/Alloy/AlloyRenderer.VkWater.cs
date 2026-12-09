@@ -39,7 +39,7 @@ public sealed unsafe partial class AlloyRenderer
         /// matrices past its view-projection.</summary>
         public Matrix4x4 View, Proj;
         /// <summary>The stage's own locations, past the ones a plain program's build resolves.</summary>
-        public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, CubeCount = -1, Splash = -1;
+        public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, CubeCount = -1, Splash = -1, WxRun = -1, TrackBounds = -1;
         public int PrewarmMask;
         /// <summary>Dedicated slot-index storage buffer and CPU scratch arrays for <c>VkWaterCover</c> so overhead
         /// static water roofs draw 360° unculled without mutating the colour frame's slot buffer or draw tallies.</summary>
@@ -219,6 +219,8 @@ public sealed unsafe partial class AlloyRenderer
             s.NearFar = LooseBlock.Loc("uNearFar");
             s.EnvOk = LooseBlock.Loc("uEnvOk");
             s.Splash = LooseBlock.Loc("uSplash");
+            s.WxRun = LooseBlock.Loc("uWxRun");
+            s.TrackBounds = LooseBlock.Loc("uTrackBounds");
             s.CubeCount = LooseBlock.Loc("uLocalCubes");
         });
     }
@@ -236,6 +238,10 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Set(p.Viz, _capturing ? 0 : _lightViz);
         LooseBlock.Set(s.EnvOk, s.EnvLive ? 1 : 0);
         LooseBlock.Set(s.Splash, Weather.SplashRate(_capturing));
+        // the footprint field, which the ice slot's snow reads (cx_wx_track)
+        Weather.UploadTracks(s.WxRun, s.TrackBounds, _capturing);
+        // the water stage's uCapture, which the lit stage already gets: plugin slots (cx_plug_ice) stand down in a capture
+        LooseBlock.Set(p.Capture, _capturing ? _planar ? 2 : 1 : 0);
         UploadFeatureTerms(p.F, viewport);
         BindPass(s.CubeCount, viewport, near, far);
     }
@@ -333,6 +339,8 @@ public sealed unsafe partial class AlloyRenderer
         string head = ShaderSource.Get("cx_water_fhead.glsl"), main = ShaderSource.Get("cx_water_fmain.glsl");
         check.Expect(head.Contains("uniform sampler2D uFbColor;") && head.Contains("uniform sampler2D uFbDepth;"),
             "the stage reads the snapshot pair as two 2D samplers");
+        check.Expect(ShaderSource.Get("cx_water_fs.glsl").Contains("uniform sampler2D uWxTrack;"),
+            "the stage carries the footprint field, so the ice slot's snow can show prints");
         check.Expect(main.Contains("texture(uFbColor, uv).rgb") && main.Contains("CxMarchZ(uFbDepth, uNearFar, uv)"),
             "...with texture(), not texelFetch, so both halves are filtered and the copy's sampler must be linear");
         check.Expect(head.Contains("uniform sampler2D uNoise;") && head.Contains("uniform int uEnvOk;"),

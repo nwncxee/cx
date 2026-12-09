@@ -293,7 +293,17 @@ internal static unsafe partial class LightmapBake
         h = Mix(h, Q(Lighting.Hot.V, 1e-3f)); h = Mix(h, Q(Lighting.HotSize.V, 1e-3f));
         h = Mix(h, Q(Lighting.Wrap.V, 1e-3f)); h = Mix(h, Q(Lighting.WrapNdl.V, 1e-3f)); h = Mix(h, Q(Lighting.Sss.V, 1e-3f));
         h = Mix(h, Q(AlloyLights.ReachUniform, 1e-3f));
+        if (CX.Services.Plugins.Host.BakeHost.Claimed) h = PluginLook(h);
         return h;
+    }
+
+    /// <summary>cx.bake's owner's look folded in; with no owner the key is CX's alone.</summary>
+    private static ulong PluginLook(ulong h)
+    {
+        Vector4 p = CX.Services.Plugins.Host.BakeHost.Param;
+        h = Mix(h, (long)CX.Services.Plugins.Host.BakeHost.Key);
+        h = Mix(h, Q(p.X, 1e-3f)); h = Mix(h, Q(p.Y, 1e-3f));
+        return Mix(Mix(h, Q(p.Z, 1e-3f)), Q(p.W, 1e-3f));
     }
 
     private static void SetRecord(int i, float page, float x, float y, float s, Pick pick)

@@ -47,6 +47,7 @@ internal static unsafe partial class Weather
             SkinExamples(check, placed);
             FallbackExamples(check, placed);
             RiderExamples(check, placed);
+            InvisibleExamples(check, placed);
             bool built = placed.Count > 0;
             foreach (DbId o in placed) built &= !o.IsNull;
             check.Expect(built, $"every hand-built body places and builds its part tree ({placed.Count} placed)");
@@ -620,6 +621,41 @@ internal static unsafe partial class Weather
     {
         float along = Extent(at, rel, Vector2.UnitY), across = Extent(at, rel, Vector2.UnitX);
         return along > 0f && MathF.Abs(along - across) <= 0.25f * MathF.Max(along, across);
+    }
+
+    private static void InvisibleExamples(Checker check, List<DbId> placed)
+    {
+        // Given lying snow deep enough to wade under open sky And a plain walker that draws
+        // When it is see-through (an Invisibility effect), hidden, or its model draws nothing
+        // Then its footfalls press no print and plough no furrow And drawn solid again it prints
+        DbId body = Keep(placed, Place(Bare(), PrintAt));
+        DbId empty = Keep(placed, Place(Empty(), PrintAt));
+        if (body.IsNull || empty.IsNull) { check.Expect(false, "the invisible examples' bodies could not be placed"); return; }
+        int o = body.Index;
+        bool Any() => SoleAhead(PrintAt) || Pressed(PrintAt, Vector2.Zero);
+
+        FreshGround(snow: true, wet: false);
+        SceneDb.ObjTint[o].W = Unseen.EngineAlpha;
+        StepFacts step = OpenStep(body, -1, TypeNormal, SizeMedium, PrintAt, 21);
+        StepDown(in step, PrintNow);
+        StepDown(in step, PrintNow + 0.5f);
+        check.Expect(!Any(), "a see-through body (an Invisibility effect's alpha) presses no print");
+
+        FreshGround(snow: true, wet: false);
+        SceneDb.ObjTint[o].W = 1f;
+        SceneDb.ObjVisible[o] = false;
+        StepDown(in step, PrintNow + 1f);
+        check.Expect(!Any(), "a hidden body presses no print");
+
+        FreshGround(snow: true, wet: false);
+        StepFacts none = OpenStep(empty, -1, TypeNormal, SizeMedium, PrintAt, 22);
+        StepDown(in none, PrintNow + 1.5f);
+        check.Expect(!Any(), "a model with no geometry anywhere (an invisible appearance) presses no print");
+
+        FreshGround(snow: true, wet: false);
+        SceneDb.ObjVisible[o] = true;
+        StepDown(in step, PrintNow + 2f);
+        check.Expect(Any(), "the same body drawn solid presses its print");
     }
 
     private static void FallbackExamples(Checker check, List<DbId> placed)

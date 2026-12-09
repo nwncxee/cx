@@ -118,7 +118,8 @@ internal static class ObjectTex
                 Refresh(p, slot);
             }
             var old = new TexId((uint)SceneDb.PartTexId[at]);
-            SceneDb.PartTexId[at] = (int)TexRegistry.Swap(old, To, Kind).Value;
+            // a swapped diffuse is the part's model texture, as a recipe's slot 0 is: cut out and upscaled the same way
+            SceneDb.PartTexId[at] = (int)TexRegistry.Swap(old, To, Kind, cuts: slot == 0).Value;
             if (!Rows.IsEmpty) PltColors.SetPartRows(p, Rows);
             ObjDirty |= Dirty.Texture;
             return 1;

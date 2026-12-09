@@ -269,16 +269,24 @@ internal static unsafe partial class Weather
         _ripBakes++;
     }
 
-    /// <summary>The print field to upload this frame, whole, or null: nothing pressed, or nothing new.
-    /// ponytail: the whole 4 MB field per dirty frame; row ranges as GL sends them if a snowy crowd shows in the frame.</summary>
-    internal static ReadOnlySpan<TrackTexel> TrackDirtyVk(bool fresh)
+    /// <summary>The print field's rows to upload this frame, as image rows <paramref name="first"/> on for
+    /// <paramref name="rows"/> (a band that wraps the tile is cut in two by the caller), or false: nothing pressed, or
+    /// nothing new. A fresh image, or a band past the tile's height, takes the whole field.</summary>
+    internal static bool TrackDirtyVk(bool fresh, out int first, out int rows)
     {
-        if (_track == null) return default;
+        first = rows = 0;
+        if (_track == null) return false;
         if (fresh) _vks.TrackAll = true;
-        if (!_vks.TrackAll && _trackHi < _trackLo) return default;
+        if (!_vks.TrackAll && _trackHi < _trackLo) return false;
+        bool all = _vks.TrackAll || _trackHi - _trackLo + 1 >= TrackSize;
+        first = all ? 0 : ((_trackLo % TrackSize) + TrackSize) % TrackSize;
+        rows = all ? TrackSize : _trackHi - _trackLo + 1;
         _vks.TrackAll = false; _trackLo = int.MaxValue; _trackHi = int.MinValue;
-        return _track;
+        return true;
     }
+
+    /// <summary>The CPU print field, row-major, <see cref="TrackSizeVk"/> texels a row.</summary>
+    internal static ReadOnlySpan<TrackTexel> TrackFieldVk => _track;
 
     /// <summary>The print field's side.</summary>
     internal static int TrackSizeVk => TrackSize;
