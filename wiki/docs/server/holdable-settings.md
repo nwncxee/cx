@@ -63,7 +63,7 @@ Servers cannot override:
 | `lut.fade` | float `0`–`10` | `0.5` | Crossfade duration in seconds when switching LUTs or entering another area (`0` = instant) |
 | `lut.area.<area_resref>` | resref, `none`, or JSON | — | Per-area LUT policy rule (`{"resref":"lut_crypt","strength":0.85,"fade":1.0}`); overrides global `lut.name` and `cx_lut.2da` while the player is in `<area_resref>` |
 
-Servers can also ship a static `cx_lut.2da` table (`Area`, `Lut`, optional `Strength`, optional `Fade`, `*` for module default) in a hak or NWSync so per-area LUTs work with no scripting at all.
+Servers can also ship a static `cx_lut.2da` table (`Area`, `Lut`, optional `Strength`, optional `Fade`, `*` for module default) in a hak or NWSync so per-area LUTs work with no scripting at all. See [Color Grading (3D LUTs)](../assets/color-grading-luts.md) for supported formats, creation workflows, precedence, and scripting examples.
 
 ## UI & tooltips (`ui.*`)
 
