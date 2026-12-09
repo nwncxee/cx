@@ -19,7 +19,7 @@ internal static class UboSlots
 
     /// <summary>Persistent: bound once per pass and read by every program in it without a rebind, so each
     /// owns its point outright and nothing else may bind there.</summary>
-    internal const uint Pass = 0, ProbeSh = 1, Engine = 2;
+    internal const uint Pass = 0, ProbeSh = 1, Engine = 2, Impulses = 5;
 
     /// <summary>The first shared point. Everything from here up is bound by its own pass right before its
     /// draw or dispatch, so two passes that never run inside one another may share a point -- provided no one
@@ -44,6 +44,7 @@ internal static class UboSlots
         ["CxPass"] = (Pass, []),
         ["CxProbeSh"] = (ProbeSh, []),
         ["CxEngine"] = (Engine, []),
+        ["CxImpulses"] = (Impulses, []),
         ["CxCull"] = (Cull, ["cx_cullblk.glsl", "cx_cull_c.glsl", "cx_cullsort_c.glsl"]),
         ["CxDeferred"] = (Deferred, ["cx_defblk.glsl", "cx_deferred_cs.glsl", "cx_moverdebt.glsl", "cx_moverapply.glsl", "cx_airdust_cs.glsl",
                                    "cx_airdustup.glsl"]),
@@ -79,7 +80,7 @@ internal static class UboSlots
                 if (Blocks.TryGetValue(block, out (uint At, string[] Texts) row))
                 {
                     check.Expect(at == row.At, $"{name}: {block} on point {at}, UboSlots binds {row.At}");
-                    check.Expect(at < Shared || Array.IndexOf(row.Texts, name) >= 0,
+                    check.Expect(at != Shared || Array.IndexOf(row.Texts, name) >= 0,
                       $"{name}: {block} is on shared point {at} and UboSlots does not list this text for it -- "
                     + "a program pairing it with another block's stage would read that pass's bytes");
                 }
@@ -99,6 +100,7 @@ internal static class UboSlots
         DeferredBlock.Pin(check);
         SsaoBlock.Pin(check);
         GatherBlock.Pin(check);
+        ImpulseBlock.Pin(check);
         // ...and the override guard's own predicate, against hand-written texts: an override of a stage that
         // reads the block is refused for a member left loose, the SAME text is left alone as an override of a
         // stage whose member was always loose, a stale block body is refused, and the shipped stages pass.
@@ -116,7 +118,7 @@ internal static class UboSlots
         check.Expect(RendererContract.BlocksSafe(def, "#version 460 core\nvoid main() { }"), "a stage that reads no block is untouched");
         var owner = new Dictionary<uint, string>();
         foreach ((string block, (uint at, string[] _)) in Blocks)
-            if (at < Shared && !owner.TryAdd(at, block))
+            if (at != Shared && !owner.TryAdd(at, block))
                 check.Expect(false, $"persistent point {at} is shared by {owner[at]} and {block}");
         log.Info(check.Ok ? $"UboSlots.SelfCheck: passed ({decls} declarations under {Budget} points)" : "UboSlots.SelfCheck: FAILED");
         return check.Ok;

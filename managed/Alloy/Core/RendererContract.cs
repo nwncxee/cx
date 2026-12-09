@@ -95,7 +95,8 @@ internal static class RendererContract
         && BlockSafe(embedded, src, "CxCull", "cx_cullblk.glsl")
         && BlockSafe(embedded, src, "CxDeferred", "cx_defblk.glsl")
         && BlockSafe(embedded, src, "CxSsao", "cx_ssaolib.glsl")
-        && BlockSafe(embedded, src, "CxEngine", "cx_envblk.glsl");
+        && BlockSafe(embedded, src, "CxEngine", "cx_envblk.glsl")
+        && BlockSafe(embedded, src, "CxImpulses", "cx_impulses.glsl");
 
     /// <summary>One block of <see cref="BlocksSafe"/>. An override that kept a member as a loose uniform links
     /// cleanly and reads zeros -- an uncalled cull, a world lit from nowhere, nothing in the log -- so a text

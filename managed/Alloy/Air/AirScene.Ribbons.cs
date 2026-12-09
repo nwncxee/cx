@@ -104,8 +104,9 @@ internal static partial class AirScene
                     float sy = feet.Y + dir.Y * along + lat.Y * side;
                     float fl = SampleFloor(s, sx, sy);
                     if (float.IsNaN(fl)) continue;
-                    // Reject spawning directly next to a wall edge so the trail never seeds inside rock/pillars.
+                    // Reject spawning directly next to a wall edge or inside an active world impulse zone.
                     if (IsBlocked(s, sx + dir.X * 1.2f, sy + dir.Y * 1.2f, fl)) continue;
+                    if (WorldImpulses.GustMaskAt(new Vector2(sx, sy)) < 0.5f) continue;
                     float hover = 0.55f + 4.45f * MathF.Pow(Hash(key, 2), 1.35f);
                     var startPos = new Vector3(sx, sy, fl + hover);
                     var startVel = new Vector3(dir * MathF.Max(s.Speed * 1.35f, 1.2f), 0f);
@@ -144,18 +145,20 @@ internal static partial class AirScene
         bool waveOn = waveAmp > 0f;
         Vector2 waveStep = ww.Dir * WaveFreq;
         float wavePhase = ww.Phase;
-        Vector2 baseDesiredXY = wind * 1.25f + dir * 1.1f + (f.Live ? f.Dir * (f.Strength * 2.1f) : Vector2.Zero);
+        Vector2 baseWindXY = wind * 1.25f + dir * 1.1f;
+        Vector2 frontXY = f.Live ? f.Dir * (f.Strength * 2.1f) : Vector2.Zero;
         float phaseSpeed = 2.6f + 0.8f * s.Speed;
         float velBlend = Math.Min(1f, dt * 4.2f);
         bool any = false;
         for (int r = 0; r < MaxRibbons; r++)
         {
             if (!rb.Live[r]) continue;
-            float age = rb.Age[r] + dt;
+            Vector3 head = rb.HeadPos[r];
+            float gustMask = WorldImpulses.GustMaskAt(new Vector2(head.X, head.Y));
+            float age = rb.Age[r] + dt * (gustMask < 0.35f ? 1f + 4f * (1f - gustMask) : 1f);
             if (age >= rb.Life[r]) { rb.Live[r] = false; continue; }
             rb.Age[r] = age;
 
-            Vector3 head = rb.HeadPos[r];
             float curFloor = SampleFloor(s, head.X, head.Y);
             if (float.IsNaN(curFloor) || Vector2.DistanceSquared(new Vector2(head.X, head.Y), feet) > 36f * 36f)
             {
@@ -168,7 +171,7 @@ internal static partial class AirScene
             (float sinPhase, float cosPhase) = MathF.SinCos(phase);
             float curlGain = (0.55f + 0.95f * surge) * rb.CurlSign[r];
             Vector2 swirl = lat * (sinPhase * 1.15f * curlGain) - dir * (0.30f * MathF.Max(0f, cosPhase) * surge);
-            Vector2 desiredXY = baseDesiredXY + dir * (1.35f * surge) + swirl;
+            Vector2 desiredXY = baseWindXY + frontXY * gustMask + dir * (1.35f * surge) + swirl;
 
             float speedXY = desiredXY.Length();
             Vector2 heading = speedXY > 1e-4f ? desiredXY / speedXY : dir;

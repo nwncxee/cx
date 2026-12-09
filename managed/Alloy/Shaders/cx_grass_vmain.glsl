@@ -43,7 +43,8 @@ void main()
     // root-anchored (z^2, so the base never leaves the ground), and the same scale last frame's sway takes
     float bend = aPos.z * aPos.z * amp;
     float sway = CxGrassSway(t, phase) * bend;
-    vec2 gCur = CxAirGrassGust(iPos.xy, uAirGust) * (aPos.z * aPos.z * 0.30 * iParam.x * iParam.w);
+    float impGustMask = CxImpGustMask(iPos.xyz);
+    vec2 gCur = CxAirGrassGust(iPos.xy, uAirGust) * (aPos.z * aPos.z * 0.30 * iParam.x * iParam.w * impGustMask);
     p.xy += dir * sway + gCur;
     p.z -= (abs(sway) + length(gCur)) * 0.25;            // a leaning blade is shorter, or it stretches
 
@@ -77,6 +78,14 @@ void main()
             p.z -= min(field.b * uPushGain, 0.9) * bendZ * iParam.x;
         }
     }
+    float impFlat = 0.0;
+    vec2 impCur = CxImpGrassPush(iPos.xyz, false, impFlat);
+    if (dot(impCur, impCur) > 0.0 || impFlat > 0.0)
+    {
+        float bendZ = aPos.z * aPos.z * iParam.x;
+        p.xy += impCur * bendZ;
+        p.z -= impFlat * bendZ * 0.65;
+    }
 
     vWorld = iPos.xyz + p;
     gl_Position = uVP * vec4(vWorld, 1.0);
@@ -86,10 +95,14 @@ void main()
     // this frame's push field (which is not kept from frame to frame), so a blade bent by a passing
     // creature carries its sway term alone.
     float swayPrev = CxGrassSway(CxPrevClock() * uWindSpeed, phase) * bend;
-    vec2 gPrev = CxAirGrassGust(iPos.xy, uAirGustPrev) * (aPos.z * aPos.z * 0.30 * iParam.x * iParam.w);
+    vec2 gPrev = CxAirGrassGust(iPos.xy, uAirGustPrev) * (aPos.z * aPos.z * 0.30 * iParam.x * iParam.w * impGustMask);
+    float impFlatPrev = 0.0;
+    vec2 impPrev = CxImpGrassPush(iPos.xyz, true, impFlatPrev);
     vec3 pPrev = p;
-    pPrev.xy += dir * (swayPrev - sway) + (gPrev - gCur);
-    pPrev.z -= ((abs(swayPrev) - abs(sway)) + (length(gPrev) - length(gCur))) * 0.25;
+    float impBendZ = aPos.z * aPos.z * iParam.x;
+    pPrev.xy += dir * (swayPrev - sway) + (gPrev - gCur) + (impPrev - impCur) * impBendZ;
+    pPrev.z -= ((abs(swayPrev) - abs(sway)) + (length(gPrev) - length(gCur))) * 0.25
+             + (impFlatPrev - impFlat) * impBendZ * 0.65;
     vCur = gl_Position;
     vPrev = uPrevVP * vec4(iPos.xyz + pPrev, 1.0);
 #endif

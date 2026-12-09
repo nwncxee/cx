@@ -38,6 +38,11 @@ public static unsafe partial class DbAnim
         try
         {
             EmitterSim.DetonateEvent(obj, name);
+            if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && Seam.CallbackList.NameIs((nint)name, HitEventName))
+            {
+                System.Numerics.Matrix4x4 w = SceneDb.ObjWorld[i];
+                WorldImpulses.WeaponSwing(w.Translation, new System.Numerics.Vector2(w.M21, w.M22));
+            }
             // THE one list: the game registers through Gob::RegisterCallBack, seam-obj's slot 11, which keeps
             // the engine's own CExoArrayList<CallBack*> at the shell's +0x460. An event delivered to a list of
             // ours would reach nobody.
@@ -65,6 +70,7 @@ public static unsafe partial class DbAnim
 
     /// <summary>How deep a handler may re-enter the event path.</summary>
     private const int MaxEventDepth = 16;
+    private const string HitEventName = "hit";
     private static int _eventDepth;
 
     /// <summary>The event path's period numbers and its said-once flags. <c>Fired</c> is events RAISED at a

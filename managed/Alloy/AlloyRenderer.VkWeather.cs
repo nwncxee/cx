@@ -333,6 +333,7 @@ public sealed unsafe partial class AlloyRenderer
                     ubo[nu++] = VkProbeSh(o.Binding) is { } sh ? sh
                               : o.Binding == UboSlots.Loose ? new BufferBinding(o.Binding, c.Arena, loose, st.Block.Length)
                               : o.Binding == UboSlots.Pass ? new BufferBinding(o.Binding, c.Arena, pass, PassBytes)
+                              : o.Binding == UboSlots.Impulses && !c.Impulses.IsNull ? new BufferBinding(o.Binding, c.Impulses)
                               : new BufferBinding(o.Binding, c.ZeroUbo);
                     break;
                 case VkBindKind.StorageBlock:

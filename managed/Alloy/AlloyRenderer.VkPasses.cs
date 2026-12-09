@@ -390,8 +390,14 @@ public sealed unsafe partial class AlloyRenderer
         VkIdPaint(vk, cl, s, log);
         cl.EndLabel();
 
-        // the resolve grades a far pixel by its world ray, off the camera the dome drew through
-        if (!_capturing && (!SkyDomeDrew || !Matrix4x4.Invert(vp, out SkyInvVp))) SkyInvVp = default;
+        // the resolve grades a far pixel by its world ray, off the camera the dome drew through; keep MainInvVp
+        // unconditionally so resolve air-rip works in interiors without a sky dome while SkyInvVp keeps its dome flag
+        if (!_capturing)
+        {
+            bool invOk = Matrix4x4.Invert(vp, out Matrix4x4 invVp);
+            s.MainInvVp = invOk ? invVp : default;
+            SkyInvVp = SkyDomeDrew && invOk ? invVp : default;
+        }
         Matrix4x4 vpJ = vp, vpC = vpClean, pj = proj, vw = view;
         ToonStage.SetProj(&pj);
         FbPostStage.SetCamera(&vw, &pj);
@@ -519,6 +525,11 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkUploads(VkBackend vk, CommandList cl)
     {
         VkColourState s = _vkc;
+        if (!s.Impulses.IsNull)
+        {
+            WorldImpulses.PackBlock(out ImpulseBlock imp);
+            cl.UpdateBuffer(s.Impulses, 0, MemoryMarshal.AsBytes(new ReadOnlySpan<ImpulseBlock>(in imp)));
+        }
         int cap = _recOwnCap + MaxSkyDraws;
         bool whole = s.DirtyAll;
         if (s.RecCap < cap)

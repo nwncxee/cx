@@ -16,6 +16,7 @@ vec2 cxClusterXY;
 #define CX_LIGHT_LITE 1
 #define CX_LOCAL_NO_DYN 1
 #include "cx_pass.glsl"
+#include "cx_impulses.glsl"
 #include "cx_localshadow.glsl"
 #include "cx_lightfrag.glsl"
 #include "cx_sunshadow.glsl"
@@ -301,6 +302,8 @@ void main()
         wall *= CxVfWallSky(normalize(cRay)) / float(CX_VF_WALL_TAPS);
     }
     float haze = CxVfDensity(world, dist, open, rain, uVfRain.y);
+    float impDens = (uImpScale.w > 0.0 && (uImpCounts.x > 0 || uImpCounts.y > 0)) ? CxImpFogDensity(world) : 1.0;
+    haze *= impDens;
     float sigma = haze + wall;
     float alt = max(world.z - uVfOrigin.z, 0.0);
     float skyPull = uVfSky.w * clamp(max(smoothstep(2.0, max(uVfTop, 3.0), alt), smoothstep(0.0, 0.22, V.z)), 0.0, 1.0);
@@ -330,8 +333,9 @@ void main()
     {
         vec4 hist = texture(uVfHist, p);
         float drop = clamp((hist.a - v.a) / max(hist.a, 0.01), 0.0, 1.0);
+        float impFlush = impDens != 1.0 ? 0.55 : 0.0;
         float w = id.z >= 4 ? uVfPrevZ.z * uVfPrevZ.z : uVfPrevZ.z;
-        v = mix(v, hist, w * (1.0 - 0.85 * drop));
+        v = mix(v, hist, w * (1.0 - max(0.85 * drop, impFlush)));
     }
     imageStore(uVfOut, id, v);
 }

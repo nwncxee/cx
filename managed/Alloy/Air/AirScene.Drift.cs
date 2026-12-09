@@ -70,6 +70,7 @@ internal static partial class AirScene
                 float wy = feet.Y + dir.Y * along + lat.Y * side;
                 int c = Column(s, wx, wy);
                 if (c < 0) break;
+                if (WorldImpulses.GustMaskAt(new Vector2(wx, wy)) < 0.5f) continue;
                 bool lowSkim = place is AirPlace.Desert or AirPlace.Frost;
                 float zOff = lowSkim
                     ? 0.15f + 3.2f * MathF.Pow(Hash(key, 2), 1.6f)
@@ -89,12 +90,13 @@ internal static partial class AirScene
         for (int i = 0; i < MaxDrift; i++)
         {
             if (!d.Live[i]) continue;
-            float age = d.Age[i] + dt;
+            Vector3 p = d.Pos[i];
+            float gustMask = WorldImpulses.GustMaskAt(new Vector2(p.X, p.Y));
+            float age = d.Age[i] + dt * (gustMask < 0.35f ? 1f + 4f * (1f - gustMask) : 1f);
             if (age >= d.Life[i]) { d.Live[i] = false; continue; }
             d.Age[i] = age;
-            Vector3 p = d.Pos[i];
             float surge = WaveSurgeAt(new Vector2(p.X, p.Y));
-            Vector2 flow = wind * 1.55f + dir * (surge * 2.2f) + (f.Live ? f.Dir * (f.Strength * 2.6f) : Vector2.Zero);
+            Vector2 flow = wind * 1.55f + dir * (surge * 2.2f) + (f.Live ? f.Dir * (f.Strength * 2.6f * gustMask) : Vector2.Zero);
             float swirl = MathF.Sin(age * 4.2f + d.Seed[i] * MathF.Tau);
             Vector3 targetVel = new(flow + lat * (swirl * 0.45f), 0.25f * MathF.Cos(age * 3.3f + d.Seed[i] * 11f));
             d.Vel[i] += (targetVel - d.Vel[i]) * Math.Min(1f, dt * 6f);

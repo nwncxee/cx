@@ -5,6 +5,7 @@
 #define CX_WX_PLACE
 #include "cx_wx_uni.glsl"
 #include "cx_pass.glsl"
+#include "cx_impulses.glsl"
 #include "cx_wx_drop.glsl"
 /// The forward lobe of a rain drop's sun scatter (Henyey-Greenstein g); snow takes its lobe from the flake glow.
 const float CX_WX_RAIN_G = 0.35;
@@ -70,6 +71,7 @@ bool CxWxPlace(uint id, out vec4 r0, out vec4 r1, out vec4 r2, out vec4 r3, out 
     vec3 q = home + size * floor((c - home) / size + 0.5);
     if (uKind == 2) q.xy += vec2(sin(uTime + h.y * 6.2832), cos(uTime * 1.5 + h.z * 6.2832)) * uDrift;
     vec3 P = R * q.x + U * q.y + F * q.z;
+    if (uKind != 3) P += CxImpWeatherDisplace(P, uKind == 2);
     // a flake's size, or a drop's longest smear under the blur setting: the screen test's bound
     float len = uKind == 2 ? uQuad.x : CX_WX_DROP_M + uBlur * uSpeed * 1.125 * CX_WX_SHUTTER;
     // thinned by drop COUNT to none 25 m out, where the fog's veil holds the same share; CX_WX_LENS keeps the lens clear

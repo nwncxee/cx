@@ -35,6 +35,7 @@ uniform mat4 uView;            // world -> view, this pass's own (see uVP's row-
 uniform mat4 uProj;
 // CX-43: uAreaAmbient / uAreaDiffuse / uAreaDir ride the pass block.
 #include "cx_pass.glsl"
+#include "cx_impulses.glsl"
 #include "cx_border.glsl"
 // uAreaWind (areaGlobalWind), uTimeOfDay (worldtimerTimeOfDay) and uEyePos come from FeatDecl and
 // KeyFogDecl, which every Alloy fragment stage carries (#341 moved the eye into the fog block, since

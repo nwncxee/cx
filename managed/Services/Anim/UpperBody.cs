@@ -39,6 +39,8 @@ internal static unsafe class UpperBody
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void UpperHitKickCb(nint creature, float pushX, float pushY, float mag)
     {
+        if (creature != 0)
+            CX.Alloy.WorldImpulses.CombatHit(new CNWCObject(creature).Position, new Vector2(pushX, pushY), mag);
         IntPtr gob = PoseService.GobOf(creature);
         if (gob != IntPtr.Zero) PoseService.Kick(gob, new Vector3(pushX, pushY, 0f), mag);
     }
