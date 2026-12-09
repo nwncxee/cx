@@ -245,10 +245,9 @@ unsafe fn guard_ttf_datablock(ret: isize, res_type: u16) {
         && used >= 12
         && used <= alloc
         && used <= cx_core::var_font::MAX_FONT_BYTES
-        && cx_core::var_font::sfnt_validate_for_stb(
-            unsafe { core::slice::from_raw_parts(data_ptr, used) },
-            0,
-        );
+        && cx_core::var_font::sfnt_validate_untrusted_for_stb(unsafe {
+            core::slice::from_raw_parts(data_ptr, used)
+        });
     if !valid {
         unsafe { *db_slot = core::ptr::null(); }
     }

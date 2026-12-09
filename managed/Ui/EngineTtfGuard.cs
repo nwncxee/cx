@@ -52,7 +52,7 @@ internal static unsafe class EngineTtfGuard
                 EngineFn.ResManDemand(resMan, res.Ptr);
                 byte* data = (byte*)res.Data;
                 int size = res.Size;
-                bool ok = data != null && Sfnt.ValidateForStb(data, size, 0);
+                bool ok = data != null && Sfnt.ValidateUntrustedForStb(data, size);
                 EngineFn.ResManRelease(resMan, res.Ptr);
                 if (!ok)
                 {

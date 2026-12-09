@@ -29,36 +29,51 @@ pub const MAX_COMPONENTS: usize = 4096;
 pub const MAX_FONT_BYTES: usize = 16 * 1024 * 1024;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_SFNT_TABLES: usize = 256;
+/// Deepest compound-glyph nesting accepted: `stb_truetype` recurses once per level with no limit of its own.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_COMPOSITE_DEPTH: usize = 8;
+/// Most component visits one glyph may expand to, counted through every nesting level.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_EXPANDED_PARTS: u32 = 4096;
+/// Most `cmap` encoding records accepted; each one is checked in full.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_CMAP_RECORDS: usize = 64;
+/// Most `cmap` segments, groups and glyph-id entries examined across one font's records.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_CMAP_WORK: usize = 1 << 20;
+/// Marks a compound glyph whose nesting level is not known yet.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LEVEL_OPEN: u8 = 255;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_HEAD: u32 = 0x6865_6164;
+pub const TAG_HEAD: u32 = 0x6865_6164;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_HHEA: u32 = 0x6868_6561;
+pub const TAG_HHEA: u32 = 0x6868_6561;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_MAXP: u32 = 0x6D61_7870;
+pub const TAG_MAXP: u32 = 0x6D61_7870;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_HMTX: u32 = 0x686D_7478;
+pub const TAG_HMTX: u32 = 0x686D_7478;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_CMAP: u32 = 0x636D_6170;
+pub const TAG_CMAP: u32 = 0x636D_6170;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_LOCA: u32 = 0x6C6F_6361;
+pub const TAG_LOCA: u32 = 0x6C6F_6361;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_GLYF: u32 = 0x676C_7966;
+pub const TAG_GLYF: u32 = 0x676C_7966;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TAG_CFF: u32 = 0x4346_4620;
+pub const TAG_CFF: u32 = 0x4346_4620;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const ARG_WORDS: u16 = 0x0001;
+pub const ARG_WORDS: u16 = 0x0001;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const ARGS_XY: u16 = 0x0002;
+pub const ARGS_XY: u16 = 0x0002;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const SCALE: u16 = 0x0008;
+pub const SCALE: u16 = 0x0008;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const MORE: u16 = 0x0020;
+pub const MORE: u16 = 0x0020;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const XY_SCALE: u16 = 0x0040;
+pub const XY_SCALE: u16 = 0x0040;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-const TWO_BY_TWO: u16 = 0x0080;
+pub const TWO_BY_TWO: u16 = 0x0080;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
@@ -110,12 +125,301 @@ verus! {
     pub struct ExSimpleGlyphOut(SimpleGlyphOut);
 }
 
+#[cfg(verus_keep_ghost)]
+verus! {
+    /// The big-endian 16-bit value at `off`.
+    pub open spec fn spec_u16(b: Seq<u8>, off: int) -> u16 {
+        ((b[off] as u16) << 8) | (b[off + 1] as u16)
+    }
+
+    /// The big-endian 32-bit value at `off`.
+    pub open spec fn spec_u32(b: Seq<u8>, off: int) -> u32 {
+        ((b[off] as u32) << 24) | ((b[off + 1] as u32) << 16) | ((b[off + 2] as u32) << 8) | (b[off + 3] as u32)
+    }
+
+    /// Where font `index` of the file starts: a collection's listed offset, else 0.
+    pub open spec fn spec_font_at(b: Seq<u8>, index: int) -> int {
+        if spec_u32(b, 0) == TAG_TTCF { spec_u32(b, 12 + index * 4) as int } else { 0 }
+    }
+
+    /// Table record `k` of the font at `at`: its tag, offset and length.
+    pub open spec fn spec_dir_tag(b: Seq<u8>, at: int, k: int) -> u32 {
+        spec_u32(b, at + 12 + k * 16)
+    }
+
+    pub open spec fn spec_dir_off(b: Seq<u8>, at: int, k: int) -> int {
+        spec_u32(b, at + 12 + k * 16 + 8) as int
+    }
+
+    pub open spec fn spec_dir_len(b: Seq<u8>, at: int, k: int) -> int {
+        spec_u32(b, at + 12 + k * 16 + 12) as int
+    }
+
+    /// The first table record at or after `k` tagged `tag`, of `n` records; `n` when there is none. This is
+    /// the record stb_truetype's own lookup takes.
+    pub open spec fn spec_dir_find(b: Seq<u8>, at: int, n: int, tag: u32, k: int) -> int
+        decreases n - k,
+    {
+        if k >= n { n } else if spec_dir_tag(b, at, k) == tag { k } else { spec_dir_find(b, at, n, tag, k + 1) }
+    }
+
+    /// Where the table tagged `tag` of the font at `at` starts.
+    pub open spec fn spec_table_off(b: Seq<u8>, at: int, tag: u32) -> int {
+        spec_dir_off(b, at, spec_dir_find(b, at, spec_u16(b, at + 4) as int, tag, 0))
+    }
+
+    /// The same first-match lookup over a parsed directory.
+    pub open spec fn spec_tables_find(tables: Seq<SfntTableRec>, tag: u32, k: int) -> int
+        decreases tables.len() - k,
+    {
+        if k >= tables.len() { tables.len() as int } else if tables[k].tag == tag { k } else { spec_tables_find(tables, tag, k + 1) }
+    }
+
+    /// A parsed directory whose tags are the file's finds the same record the byte-level lookup does.
+    pub proof fn lemma_tables_find_dir(tables: Seq<SfntTableRec>, b: Seq<u8>, at: int, tag: u32, k: int)
+        requires
+            0 <= k <= tables.len(),
+            forall|j: int| 0 <= j < tables.len() ==> (#[trigger] tables[j]).tag == spec_dir_tag(b, at, j),
+        ensures
+            spec_tables_find(tables, tag, k) == spec_dir_find(b, at, tables.len() as int, tag, k),
+            k <= spec_tables_find(tables, tag, k) <= tables.len(),
+        decreases tables.len() - k,
+    {
+        if k < tables.len() && tables[k].tag != tag {
+            lemma_tables_find_dir(tables, b, at, tag, k + 1);
+        }
+    }
+
+    /// `cmap` format 0: the glyph for code point `c` is one the font has.
+    pub open spec fn spec_cmap0_glyph_ok(b: Seq<u8>, sub_at: int, c: int, num_glyphs: int) -> bool {
+        (b[sub_at + 6 + c] as int) < num_glyphs
+    }
+
+    /// `cmap` format 0: every code point stb_truetype answers (those below `length - 6`) maps to a glyph the font has.
+    pub open spec fn spec_cmap0_ok(b: Seq<u8>, sub_at: int, num_glyphs: int) -> bool {
+        forall|c: int| 0 <= c < (spec_u16(b, sub_at + 2) as int) - 6
+            ==> #[trigger] spec_cmap0_glyph_ok(b, sub_at, c, num_glyphs)
+    }
+
+    /// `cmap` format 6: entry `k` is a glyph the font has.
+    pub open spec fn spec_cmap6_glyph_ok(b: Seq<u8>, sub_at: int, k: int, num_glyphs: int) -> bool {
+        (spec_u16(b, sub_at + 10 + k * 2) as int) < num_glyphs
+    }
+
+    /// `cmap` format 6: every entry is a glyph the font has.
+    pub open spec fn spec_cmap6_ok(b: Seq<u8>, sub_at: int, num_glyphs: int) -> bool {
+        forall|k: int| 0 <= k < (spec_u16(b, sub_at + 8) as int)
+            ==> #[trigger] spec_cmap6_glyph_ok(b, sub_at, k, num_glyphs)
+    }
+
+    /// `cmap` format 12/13: group `k`, when it can match, maps onto glyphs the font has.
+    pub open spec fn spec_cmap12_group_ok(b: Seq<u8>, sub_at: int, k: int, num_glyphs: int, many_to_one: bool) -> bool {
+        let rec = sub_at + 16 + k * 12;
+        let first = spec_u32(b, rec) as int;
+        let last = spec_u32(b, rec + 4) as int;
+        let glyph = spec_u32(b, rec + 8) as int;
+        first <= last ==> (if many_to_one { glyph } else { glyph + (last - first) }) < num_glyphs
+    }
+
+    /// `cmap` format 12/13: every group maps onto glyphs the font has.
+    pub open spec fn spec_cmap12_ok(b: Seq<u8>, sub_at: int, num_glyphs: int, many_to_one: bool) -> bool {
+        forall|k: int| 0 <= k < (spec_u32(b, sub_at + 12) as int)
+            ==> #[trigger] spec_cmap12_group_ok(b, sub_at, k, num_glyphs, many_to_one)
+    }
+
+    /// `cmap` format 4: the glyph-id read `k` entries past `base` is inside the file and is a glyph the font has.
+    pub open spec fn spec_cmap4_glyph_ok(b: Seq<u8>, base: int, k: int, num_glyphs: int) -> bool {
+        base + k * 2 + 2 <= b.len() && (spec_u16(b, base + k * 2) as int) < num_glyphs
+    }
+
+    /// `cmap` format 4: segment `i`, when it can match, yields only glyphs the font has, and every glyph-id
+    /// read stb_truetype makes for it is inside the file.
+    pub open spec fn spec_cmap4_segment_ok(b: Seq<u8>, sub_at: int, seg_x2: int, i: int, num_glyphs: int) -> bool {
+        let end = spec_u16(b, sub_at + 14 + i * 2) as int;
+        let start = spec_u16(b, sub_at + 16 + seg_x2 + i * 2) as int;
+        let delta = spec_u16(b, sub_at + 16 + seg_x2 * 2 + i * 2) as int;
+        let range_offset = spec_u16(b, sub_at + 16 + seg_x2 * 3 + i * 2) as int;
+        start <= end ==> (if range_offset == 0 {
+            (start + delta) % 65536 + (end - start) < num_glyphs
+        } else {
+            forall|k: int| 0 <= k <= end - start
+                ==> #[trigger] spec_cmap4_glyph_ok(b, sub_at + 16 + seg_x2 * 3 + i * 2 + range_offset, k, num_glyphs)
+        })
+    }
+
+    /// `cmap` format 4: the search fields keep stb_truetype's binary search on the segment arrays (it ends at
+    /// most `(rangeShift + searchRange) / 2 - 1` segments in), and every segment is `spec_cmap4_segment_ok`.
+    pub open spec fn spec_cmap4_ok(b: Seq<u8>, sub_at: int, num_glyphs: int) -> bool {
+        let seg_x2 = spec_u16(b, sub_at + 6) as int;
+        let search_range = (spec_u16(b, sub_at + 8) as int) / 2 * 2;
+        let range_shift = (spec_u16(b, sub_at + 12) as int) / 2 * 2;
+        seg_x2 >= 2 && seg_x2 % 2 == 0
+            && range_shift + search_range <= seg_x2
+            && range_shift + 2 <= seg_x2
+            && forall|i: int| 0 <= i < seg_x2 / 2
+                ==> #[trigger] spec_cmap4_segment_ok(b, sub_at, seg_x2, i, num_glyphs)
+    }
+
+    /// Where the compound-glyph component after the one at `p` starts.
+    pub open spec fn spec_part_next(b: Seq<u8>, p: int) -> int {
+        let flags = spec_u16(b, p);
+        p + 4 + (if (flags & ARG_WORDS) != 0 { 4int } else { 2int })
+            + (if (flags & SCALE) != 0 { 2int } else if (flags & XY_SCALE) != 0 { 4int } else if (flags & TWO_BY_TWO) != 0 { 8int } else { 0int })
+    }
+
+    /// The component list from `p` ends within `fuel` components, stays inside `[p, end)`, and names only
+    /// glyphs below `num_glyphs`.
+    pub open spec fn spec_parts_ok(b: Seq<u8>, p: int, end: int, num_glyphs: int, fuel: nat) -> bool
+        decreases fuel,
+    {
+        fuel > 0 && p + 4 <= end
+            && (spec_u16(b, p + 2) as int) < num_glyphs
+            && spec_part_next(b, p) <= end
+            && ((spec_u16(b, p) & MORE) == 0 || spec_parts_ok(b, spec_part_next(b, p), end, num_glyphs, (fuel - 1) as nat))
+    }
+
+    /// As `spec_parts_ok`, and every named glyph has a known nesting level in `levels` strictly below `bound`.
+    pub open spec fn spec_parts_ranked(b: Seq<u8>, p: int, end: int, levels: Seq<u8>, bound: int, fuel: nat) -> bool
+        decreases fuel,
+    {
+        fuel > 0 && p + 4 <= end
+            && (spec_u16(b, p + 2) as int) < levels.len()
+            && levels[spec_u16(b, p + 2) as int] != LEVEL_OPEN
+            && (levels[spec_u16(b, p + 2) as int] as int) < bound
+            && spec_part_next(b, p) <= end
+            && ((spec_u16(b, p) & MORE) == 0 || spec_parts_ranked(b, spec_part_next(b, p), end, levels, bound, (fuel - 1) as nat))
+    }
+
+    /// Compound glyph `g` has a level from 1 to `MAX_COMPOSITE_DEPTH`, and every glyph it lists has a lower one.
+    pub open spec fn spec_composite_ranked(b: Seq<u8>, starts: Seq<usize>, ends: Seq<usize>, lv: Seq<u8>, g: int) -> bool {
+        1 <= lv[g] && (lv[g] as int) <= MAX_COMPOSITE_DEPTH
+            && spec_parts_ranked(b, starts[g] as int, ends[g] as int, lv, lv[g] as int, MAX_COMPONENTS as nat)
+    }
+
+    /// `lv` ranks every compound glyph (those `LEVEL_OPEN` in `levels`): each sits strictly above every glyph
+    /// it lists and no higher than `MAX_COMPOSITE_DEPTH`. Such a ranking exists only when no glyph reaches
+    /// itself and no chain of compound glyphs is longer than `MAX_COMPOSITE_DEPTH`.
+    pub open spec fn spec_levels_rank(b: Seq<u8>, starts: Seq<usize>, ends: Seq<usize>, levels: Seq<u8>, lv: Seq<u8>) -> bool {
+        lv.len() == levels.len()
+            && forall|g: int| 0 <= g < levels.len() && levels[g] == LEVEL_OPEN
+                ==> #[trigger] spec_composite_ranked(b, starts, ends, lv, g)
+    }
+
+    /// The glyph count `maxp` gives for the font at `at`.
+    pub open spec fn spec_num_glyphs(b: Seq<u8>, at: int) -> int {
+        spec_u16(b, spec_table_off(b, at, TAG_MAXP) + 4) as int
+    }
+
+    /// `cmap` encoding record `ci` of the font at `at` points at a subtable that, in each format stb_truetype
+    /// reads, yields only glyphs the font has.
+    pub open spec fn spec_cmap_record_ok(b: Seq<u8>, at: int, ci: int) -> bool {
+        let cmap = spec_table_off(b, at, TAG_CMAP);
+        let num_glyphs = spec_num_glyphs(b, at);
+        let sub_at = cmap + spec_u32(b, cmap + 4 + ci * 8 + 4) as int;
+        let fmt = spec_u16(b, sub_at);
+        (fmt == 0 ==> spec_cmap0_ok(b, sub_at, num_glyphs))
+            && (fmt == 4 ==> spec_cmap4_ok(b, sub_at, num_glyphs))
+            && (fmt == 6 ==> spec_cmap6_ok(b, sub_at, num_glyphs))
+            && (fmt == 12 || fmt == 13 ==> spec_cmap12_ok(b, sub_at, num_glyphs, fmt == 13))
+    }
+
+    /// `cmap` encoding record `ci` is one stb_truetype picks: Unicode platform, or Windows with a Unicode encoding.
+    pub open spec fn spec_cmap_record_usable(b: Seq<u8>, at: int, ci: int) -> bool {
+        let rec = spec_table_off(b, at, TAG_CMAP) + 4 + ci * 8;
+        spec_u16(b, rec) == 0 || (spec_u16(b, rec) == 3 && (spec_u16(b, rec + 2) == 1 || spec_u16(b, rec + 2) == 10))
+    }
+
+    /// Every `cmap` encoding record of the font at `at` is `spec_cmap_record_ok`.
+    pub open spec fn spec_cmap_ok(b: Seq<u8>, at: int) -> bool {
+        forall|ci: int| 0 <= ci < (spec_u16(b, spec_table_off(b, at, TAG_CMAP) + 2) as int)
+            ==> #[trigger] spec_cmap_record_ok(b, at, ci)
+    }
+
+    /// Where glyph `g` starts inside `glyf`, as `loca` gives it in the format `head` names.
+    pub open spec fn spec_glyph_off(b: Seq<u8>, at: int, g: int) -> int {
+        let loca = spec_table_off(b, at, TAG_LOCA);
+        if spec_u16(b, spec_table_off(b, at, TAG_HEAD) + 50) == 1 {
+            spec_u32(b, loca + g * 4) as int
+        } else {
+            (spec_u16(b, loca + g * 2) as int) * 2
+        }
+    }
+
+    /// Glyph `g` has outline bytes and a contour count of -1: a compound glyph.
+    pub open spec fn spec_glyph_compound(b: Seq<u8>, at: int, g: int) -> bool {
+        spec_glyph_off(b, at, g) < spec_glyph_off(b, at, g + 1)
+            && spec_u16(b, spec_table_off(b, at, TAG_GLYF) + spec_glyph_off(b, at, g)) == 0xFFFF
+    }
+
+    /// Compound glyph `g` has a level from 1 to `MAX_COMPOSITE_DEPTH` in `lv`, its component list ends
+    /// within `MAX_COMPONENTS` entries inside the glyph, and every glyph it lists has a lower level.
+    pub open spec fn spec_glyph_ranked(b: Seq<u8>, at: int, lv: Seq<u8>, g: int) -> bool {
+        let glyf = spec_table_off(b, at, TAG_GLYF);
+        1 <= lv[g] && (lv[g] as int) <= MAX_COMPOSITE_DEPTH
+            && spec_parts_ranked(b, glyf + spec_glyph_off(b, at, g) + 10, glyf + spec_glyph_off(b, at, g + 1),
+                lv, lv[g] as int, MAX_COMPONENTS as nat)
+    }
+
+    /// `lv` ranks every compound glyph of the font at `at`.
+    pub open spec fn spec_levels_fit(b: Seq<u8>, at: int, lv: Seq<u8>) -> bool {
+        lv.len() == spec_num_glyphs(b, at)
+            && forall|g: int| 0 <= g < spec_num_glyphs(b, at) && #[trigger] spec_glyph_compound(b, at, g)
+                ==> spec_glyph_ranked(b, at, lv, g)
+    }
+
+    /// What `sfnt_validate_for_stb` accepting font `index` of `b` means:
+    /// - a collection has a version stb_truetype takes and holds font `index`, so stb's own offset lookup
+    ///   answers `spec_font_at`;
+    /// - the tables stb_truetype's font setup needs are not recorded at offset 0, which it reads as absent,
+    ///   and `cmap` holds a record it picks, so its setup succeeds;
+    /// - every glyph id stb_truetype can read out of `cmap` is below the glyph count, and its format 4
+    ///   search and glyph-id reads stay inside the file;
+    /// - with TrueType outlines, the compound glyphs can be ranked: no glyph reaches itself, and no chain of
+    ///   compound glyphs is deeper than `MAX_COMPOSITE_DEPTH`, which bounds stb_truetype's recursion.
+    pub open spec fn spec_font_ok(b: Seq<u8>, index: int) -> bool {
+        let at = spec_font_at(b, index);
+        (spec_u32(b, 0) == TAG_TTCF ==> (
+            (spec_u32(b, 4) == 0x0001_0000u32 || spec_u32(b, 4) == 0x0002_0000u32)
+            && 0 <= index < (spec_u32(b, 8) as int)
+            && (spec_u32(b, 8) as int) <= i32::MAX
+        ))
+            && spec_table_off(b, at, TAG_HEAD) >= 12
+            && spec_table_off(b, at, TAG_HHEA) >= 12
+            && spec_table_off(b, at, TAG_HMTX) >= 12
+            && spec_table_off(b, at, TAG_MAXP) >= 12
+            && spec_table_off(b, at, TAG_CMAP) >= 12
+            && (exists|ci: int| 0 <= ci < (spec_u16(b, spec_table_off(b, at, TAG_CMAP) + 2) as int)
+                && #[trigger] spec_cmap_record_usable(b, at, ci))
+            && spec_cmap_ok(b, at)
+            && (spec_u32(b, at) != TAG_OTTO ==> (
+                spec_table_off(b, at, TAG_LOCA) >= 12
+                && spec_table_off(b, at, TAG_GLYF) >= 12
+                && exists|lv: Seq<u8>| #[trigger] spec_levels_fit(b, at, lv)
+            ))
+    }
+
+    /// A ranking stays one when more glyphs get a level and none already ranked changes.
+    pub proof fn lemma_parts_ranked_extend(b: Seq<u8>, p: int, end: int, l1: Seq<u8>, l2: Seq<u8>, bound: int, fuel: nat)
+        requires
+            l1.len() == l2.len(),
+            forall|k: int| 0 <= k < l1.len() && l1[k] != LEVEL_OPEN ==> l2[k] == l1[k],
+            spec_parts_ranked(b, p, end, l1, bound, fuel),
+        ensures
+            spec_parts_ranked(b, p, end, l2, bound, fuel),
+        decreases fuel,
+    {
+        if fuel > 0 && (spec_u16(b, p) & MORE) != 0 {
+            lemma_parts_ranked_extend(b, spec_part_next(b, p), end, l1, l2, bound, (fuel - 1) as nat);
+        }
+    }
+}
+
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         off + 2 <= b.len(),
     ensures
-        true,
+        r == spec_u16(b@, off as int),
 ))]
 fn read_u16_be(b: &[u8], off: usize) -> u16 {
     ((b[off] as u16) << 8) | (b[off + 1] as u16)
@@ -126,7 +430,7 @@ fn read_u16_be(b: &[u8], off: usize) -> u16 {
     requires
         off + 2 <= b.len(),
     ensures
-        true,
+        r == spec_u16(b@, off as int) as i16,
 ))]
 fn read_i16_be(b: &[u8], off: usize) -> i16 {
     read_u16_be(b, off) as i16
@@ -137,7 +441,7 @@ fn read_i16_be(b: &[u8], off: usize) -> i16 {
     requires
         off + 4 <= b.len(),
     ensures
-        true,
+        r == spec_u32(b@, off as int),
 ))]
 fn read_u32_be(b: &[u8], off: usize) -> u32 {
     ((b[off] as u32) << 24)
@@ -174,6 +478,7 @@ pub fn sfnt_count(b: &[u8]) -> i32 {
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r.is_some() ==> r.unwrap() + 12 <= b.len(),
+        r.is_some() ==> index >= 0 && r.unwrap() as int == spec_font_at(b@, index as int),
 ))]
 pub fn sfnt_font_offset(b: &[u8], index: i32) -> Option<usize> {
     if b.len() < 12 || index < 0 {
@@ -213,6 +518,14 @@ pub fn sfnt_font_offset(b: &[u8], index: i32) -> Option<usize> {
                 && (out.unwrap()[k].off as usize) + (out.unwrap()[k].len as usize) <= b.len()
             )
         ),
+        out.is_some() ==> index >= 0
+            && spec_font_at(b@, index as int) + 12 <= b.len()
+            && out.unwrap().len() == spec_u16(b@, spec_font_at(b@, index as int) + 4) as int
+            && (forall|k: int| 0 <= k < out.unwrap().len() ==> (
+                (#[trigger] out.unwrap()[k]).tag == spec_dir_tag(b@, spec_font_at(b@, index as int), k)
+                && out.unwrap()[k].off as int == spec_dir_off(b@, spec_font_at(b@, index as int), k)
+                && out.unwrap()[k].len as int == spec_dir_len(b@, spec_font_at(b@, index as int), k)
+            )),
 ))]
 pub fn sfnt_table_dir(b: &[u8], index: i32) -> Option<Vec<SfntTableRec>> {
     let at = match sfnt_font_offset(b, index) {
@@ -237,6 +550,13 @@ pub fn sfnt_table_dir(b: &[u8], index: i32) -> Option<Vec<SfntTableRec>> {
                     0 <= out[k].off
                     && 0 <= out[k].len
                     && (out[k].off as usize) + (out[k].len as usize) <= b.len()
+                ),
+                out.len() == i,
+                dir_start == at + 12,
+                forall|k: int| 0 <= k < out.len() as int ==> (
+                    (#[trigger] out[k]).tag == spec_dir_tag(b@, at as int, k)
+                    && out[k].off as int == spec_dir_off(b@, at as int, k)
+                    && out[k].len as int == spec_dir_len(b@, at as int, k)
                 ),
             ]);
             verus_builtin::decreases(n - i);
@@ -783,6 +1103,9 @@ pub fn sfnt_header_params(num_tables: u16) -> SfntHeaderParams {
         ),
     ensures
         r.is_some() ==> (r.unwrap().0 + r.unwrap().1 <= b_len),
+        r.is_some() ==> spec_tables_find(tables@, tag, 0) < tables.len()
+            && r.unwrap().0 as int == tables[spec_tables_find(tables@, tag, 0)].off as int
+            && r.unwrap().1 as int == tables[spec_tables_find(tables@, tag, 0)].len as int,
 ))]
 fn find_sfnt_table(tables: &[SfntTableRec], tag: u32, b_len: usize) -> Option<(usize, usize)> {
     let mut i: usize = 0;
@@ -796,6 +1119,7 @@ fn find_sfnt_table(tables: &[SfntTableRec], tag: u32, b_len: usize) -> Option<(u
                     && 0 <= tables[k].len
                     && (tables[k].off as usize) + (tables[k].len as usize) <= b_len
                 ),
+                spec_tables_find(tables@, tag, i as int) == spec_tables_find(tables@, tag, 0),
             ]);
             verus_builtin::decreases(tables.len() - i);
         });
@@ -826,6 +1150,7 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
     }
     let mut ci: usize = 0;
     let mut prev_end: i32 = -1;
+    let mut last_start: i32 = 0;
     while ci < contours {
         #[cfg(verus_keep_ghost)]
         verus_builtin_macros::verus_proof_expr!({
@@ -841,6 +1166,7 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
         if ci > 0 && e <= prev_end {
             return false;
         }
+        last_start = prev_end + 1;
         prev_end = e;
         ci = ci + 1;
     }
@@ -861,6 +1187,7 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
 
     let mut x_bytes: usize = 0;
     let mut y_bytes: usize = 0;
+    let mut last_flags: u8 = 1;
     let mut i: usize = 0;
     while i < count {
         #[cfg(verus_keep_ghost)]
@@ -880,6 +1207,7 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
         }
         let fb = b[p];
         p = p + 1;
+        last_flags = fb;
         let x_step: usize = if (fb & 2) != 0 { 1 } else if (fb & 16) == 0 { 2 } else { 0 };
         let y_step: usize = if (fb & 4) != 0 { 1 } else if (fb & 32) == 0 { 2 } else { 0 };
         let mut run: usize = 1;
@@ -898,6 +1226,11 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
         y_bytes = y_bytes + run * y_step;
         i = i + run;
     }
+    // A contour that opens on an off-curve point makes stb_truetype look at the point after it, so the
+    // glyph's last point cannot be such a contour on its own.
+    if last_start == prev_end && (last_flags & 1) == 0 {
+        return false;
+    }
     x_bytes <= end - p && y_bytes <= (end - p) - x_bytes
 }
 
@@ -905,7 +1238,7 @@ fn validate_simple_glyph_bounds(b: &[u8], start: usize, end: usize, contours: us
     requires
         start <= end && end <= b.len(),
     ensures
-        true,
+        r ==> spec_parts_ok(b@, start as int, end as int, num_glyphs as int, MAX_COMPONENTS as nat),
 ))]
 fn validate_composite_glyph_bounds(b: &[u8], start: usize, end: usize, num_glyphs: usize) -> bool {
     let mut p = start;
@@ -917,12 +1250,16 @@ fn validate_composite_glyph_bounds(b: &[u8], start: usize, end: usize, num_glyph
                 iter <= MAX_COMPONENTS,
                 p <= end,
                 end <= b.len(),
+                spec_parts_ok(b@, p as int, end as int, num_glyphs as int, (MAX_COMPONENTS - iter) as nat)
+                    ==> spec_parts_ok(b@, start as int, end as int, num_glyphs as int, MAX_COMPONENTS as nat),
             ]);
             verus_builtin::decreases(MAX_COMPONENTS - iter);
         });
         if end - p < 4 {
             return false;
         }
+        #[cfg(verus_keep_ghost)]
+        let part_at = p;
         let flags = read_u16_be(b, p);
         let glyph = read_u16_be(b, p + 2) as usize;
         p = p + 4;
@@ -947,6 +1284,12 @@ fn validate_composite_glyph_bounds(b: &[u8], start: usize, end: usize, num_glyph
             return false;
         }
         p = p + tlen;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(p as int == spec_part_next(b@, part_at as int));
+            assert(((flags & MORE) == 0 || spec_parts_ok(b@, p as int, end as int, num_glyphs as int, (MAX_COMPONENTS - iter - 1) as nat))
+                ==> spec_parts_ok(b@, part_at as int, end as int, num_glyphs as int, (MAX_COMPONENTS - iter) as nat));
+        }
         iter = iter + 1;
         if (flags & MORE) == 0 {
             return true;
@@ -955,15 +1298,501 @@ fn validate_composite_glyph_bounds(b: &[u8], start: usize, end: usize, num_glyph
     false
 }
 
-/// Validate an untrusted SFNT/TTF/TTC font buffer before passing it to `stb_truetype` (which takes no
-/// length parameter and performs unchecked pointer reads and 32-bit `w * h` allocations).
+/// Check one `cmap` format 0 subtable: every byte `stb_truetype` can return is a glyph the font has.
+/// Returns the work budget left, or `None` to refuse.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        sub_at + sub_rem <= b.len(),
+        b.len() <= MAX_FONT_BYTES,
+        sub_rem >= 262,
+    ensures
+        r.is_some() ==> r.unwrap() <= budget,
+        r.is_some() ==> spec_cmap0_ok(b@, sub_at as int, num_glyphs as int),
+))]
+fn cmap_format0_ok(b: &[u8], sub_at: usize, sub_rem: usize, num_glyphs: usize, budget: usize) -> Option<usize> {
+    // stb answers any code point below `length - 6` from the byte at `6 + code point`.
+    let length = read_u16_be(b, sub_at + 2) as usize;
+    if length <= 6 {
+        return Some(budget);
+    }
+    let n = length - 6;
+    if n > sub_rem - 6 || n > budget {
+        return None;
+    }
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                n <= sub_rem - 6,
+                sub_at + sub_rem <= b.len(),
+                n as int == (spec_u16(b@, sub_at + 2) as int) - 6,
+                forall|c: int| 0 <= c < i ==> #[trigger] spec_cmap0_glyph_ok(b@, sub_at as int, c, num_glyphs as int),
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        if (b[sub_at + 6 + i] as usize) >= num_glyphs {
+            return None;
+        }
+        i = i + 1;
+    }
+    Some(budget - n)
+}
+
+/// Check one `cmap` format 4 subtable: the binary-search fields keep `stb_truetype`'s search inside the
+/// segment arrays, every glyph-id read lands inside the file, and every glyph id is one the font has.
+/// Returns the work budget left, or `None` to refuse.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        sub_at + sub_rem <= b.len(),
+        b.len() <= MAX_FONT_BYTES,
+        sub_rem >= 16,
+    ensures
+        r.is_some() ==> r.unwrap() <= budget,
+        r.is_some() ==> spec_cmap4_ok(b@, sub_at as int, num_glyphs as int),
+))]
+fn cmap_format4_ok(b: &[u8], sub_at: usize, sub_rem: usize, num_glyphs: usize, budget: usize) -> Option<usize> {
+    let seg_x2 = read_u16_be(b, sub_at + 6) as usize;
+    if seg_x2 < 2 || seg_x2 % 2 != 0 || seg_x2 > (sub_rem - 16) / 4 {
+        return None;
+    }
+    // stb halves searchRange and rangeShift, then steps by twice the halves: the search ends at most
+    // (rangeShift + searchRange) / 2 - 1 segments in, so the two together must not pass the segment count.
+    let search_range = (read_u16_be(b, sub_at + 8) as usize) / 2 * 2;
+    let range_shift = (read_u16_be(b, sub_at + 12) as usize) / 2 * 2;
+    let search_min: usize = if search_range < 2 { 2 } else { search_range };
+    if range_shift + search_min > seg_x2 {
+        return None;
+    }
+    let seg = seg_x2 / 2;
+    let end_rel: usize = 14;
+    let start_rel: usize = 16 + seg_x2;
+    let delta_rel: usize = 16 + seg_x2 * 2;
+    let offset_rel: usize = 16 + seg_x2 * 3;
+    let mut left = budget;
+    let mut i: usize = 0;
+    while i < seg {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= seg,
+                seg * 2 == seg_x2,
+                16 + seg_x2 * 4 <= sub_rem,
+                sub_at + sub_rem <= b.len(),
+                b.len() <= MAX_FONT_BYTES,
+                end_rel == 14,
+                start_rel == 16 + seg_x2,
+                delta_rel == 16 + seg_x2 * 2,
+                offset_rel == 16 + seg_x2 * 3,
+                left <= budget,
+                seg_x2 as int == spec_u16(b@, sub_at + 6) as int,
+                search_range as int == (spec_u16(b@, sub_at + 8) as int) / 2 * 2,
+                range_shift as int == (spec_u16(b@, sub_at + 12) as int) / 2 * 2,
+                range_shift + search_range <= seg_x2,
+                range_shift + 2 <= seg_x2,
+                forall|j: int| 0 <= j < i ==> #[trigger] spec_cmap4_segment_ok(b@, sub_at as int, seg_x2 as int, j, num_glyphs as int),
+            ]);
+            verus_builtin::decreases(seg - i);
+        });
+        if left == 0 {
+            return None;
+        }
+        left = left - 1;
+        let end = read_u16_be(b, sub_at + end_rel + i * 2) as usize;
+        let start = read_u16_be(b, sub_at + start_rel + i * 2) as usize;
+        let delta = read_u16_be(b, sub_at + delta_rel + i * 2) as usize;
+        let range_offset = read_u16_be(b, sub_at + offset_rel + i * 2) as usize;
+        // A segment with start above end never matches in stb.
+        if start <= end {
+            let span = end - start;
+            if range_offset == 0 {
+                // glyph = (code point + delta) mod 65536; a run that wraps holds 65535, which no font has.
+                let first = (start + delta) % 65536;
+                if first + span >= num_glyphs {
+                    return None;
+                }
+            } else {
+                // stb reads the glyph id at this segment's offset slot + its value + 2 per code point. Old
+                // fonts point the closing U+FFFF segment past the subtable, so the bound is the file: what
+                // matters is that the read is inside the buffer and yields a glyph the font has.
+                let file_rem = b.len() - sub_at;
+                let base = offset_rel + i * 2 + range_offset;
+                if base > file_rem || span >= (file_rem - base) / 2 {
+                    return None;
+                }
+                if span >= left {
+                    return None;
+                }
+                left = left - span - 1;
+                let mut k: usize = 0;
+                while k <= span {
+                    #[cfg(verus_keep_ghost)]
+                    verus_builtin_macros::verus_proof_expr!({
+                        verus_builtin::invariant([
+                            k <= span + 1,
+                            sub_at <= b.len(),
+                            file_rem == b.len() - sub_at,
+                            base <= file_rem,
+                            span < (file_rem - base) / 2,
+                            b.len() <= MAX_FONT_BYTES,
+                            forall|q: int| 0 <= q < k ==> #[trigger] spec_cmap4_glyph_ok(b@, sub_at + base, q, num_glyphs as int),
+                        ]);
+                        verus_builtin::decreases(span + 1 - k);
+                    });
+                    if (read_u16_be(b, sub_at + base + k * 2) as usize) >= num_glyphs {
+                        return None;
+                    }
+                    k = k + 1;
+                }
+                #[cfg(verus_keep_ghost)]
+                proof! {
+                    assert(sub_at + base == sub_at + 16 + seg_x2 * 3 + i * 2 + range_offset);
+                    assert(forall|q: int| 0 <= q <= end - start
+                        ==> #[trigger] spec_cmap4_glyph_ok(b@, sub_at + 16 + seg_x2 * 3 + i * 2 + range_offset, q, num_glyphs as int));
+                }
+            }
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(spec_cmap4_segment_ok(b@, sub_at as int, seg_x2 as int, i as int, num_glyphs as int));
+        }
+        i = i + 1;
+    }
+    Some(left)
+}
+
+/// Check one `cmap` format 6 subtable: every listed glyph id is one the font has.
+/// Returns the work budget left, or `None` to refuse.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        sub_at + sub_rem <= b.len(),
+        b.len() <= MAX_FONT_BYTES,
+        sub_rem >= 10,
+    ensures
+        r.is_some() ==> r.unwrap() <= budget,
+        r.is_some() ==> spec_cmap6_ok(b@, sub_at as int, num_glyphs as int),
+))]
+fn cmap_format6_ok(b: &[u8], sub_at: usize, sub_rem: usize, num_glyphs: usize, budget: usize) -> Option<usize> {
+    let n = read_u16_be(b, sub_at + 8) as usize;
+    if n > (sub_rem - 10) / 2 || n > budget {
+        return None;
+    }
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                n <= (sub_rem - 10) / 2,
+                sub_at + sub_rem <= b.len(),
+                b.len() <= MAX_FONT_BYTES,
+                n as int == spec_u16(b@, sub_at + 8) as int,
+                forall|k: int| 0 <= k < i ==> #[trigger] spec_cmap6_glyph_ok(b@, sub_at as int, k, num_glyphs as int),
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        if (read_u16_be(b, sub_at + 10 + i * 2) as usize) >= num_glyphs {
+            return None;
+        }
+        i = i + 1;
+    }
+    Some(budget - n)
+}
+
+/// Check one `cmap` format 12 or 13 subtable: every group maps onto glyphs the font has.
+/// Returns the work budget left, or `None` to refuse.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        sub_at + sub_rem <= b.len(),
+        b.len() <= MAX_FONT_BYTES,
+        sub_rem >= 16,
+    ensures
+        r.is_some() ==> r.unwrap() <= budget,
+        r.is_some() ==> spec_cmap12_ok(b@, sub_at as int, num_glyphs as int, many_to_one),
+))]
+fn cmap_format12_ok(b: &[u8], sub_at: usize, sub_rem: usize, num_glyphs: usize, many_to_one: bool, budget: usize) -> Option<usize> {
+    let n = read_u32_be(b, sub_at + 12) as usize;
+    if n > (sub_rem - 16) / 12 || n > budget {
+        return None;
+    }
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                n <= (sub_rem - 16) / 12,
+                sub_at + sub_rem <= b.len(),
+                b.len() <= MAX_FONT_BYTES,
+                n as int == spec_u32(b@, sub_at + 12) as int,
+                forall|k: int| 0 <= k < i ==> #[trigger] spec_cmap12_group_ok(b@, sub_at as int, k, num_glyphs as int, many_to_one),
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        let rec = sub_at + 16 + i * 12;
+        let first = read_u32_be(b, rec) as u64;
+        let last = read_u32_be(b, rec + 4) as u64;
+        let glyph = read_u32_be(b, rec + 8) as u64;
+        // A group with first above last never matches in stb.
+        if first <= last {
+            let top: u64 = if many_to_one { glyph } else { glyph + (last - first) };
+            if top >= num_glyphs as u64 {
+                return None;
+            }
+        }
+        i = i + 1;
+    }
+    Some(budget - n)
+}
+
+/// Work out one compound glyph's nesting level and expanded size from its components' already-known ones.
+/// `None` refuses the font; `Some((LEVEL_OPEN, 0))` means a component is itself not resolved yet.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        start <= end && end <= b.len(),
+    ensures
+        r.is_some() ==> (r.unwrap().0 == LEVEL_OPEN || (
+            1 <= r.unwrap().0
+            && (r.unwrap().0 as usize) <= MAX_COMPOSITE_DEPTH
+            && spec_parts_ranked(b@, start as int, end as int, levels@, r.unwrap().0 as int, MAX_COMPONENTS as nat)
+        )),
+))]
+fn composite_level(b: &[u8], start: usize, end: usize, levels: &[u8], costs: &[u32]) -> Option<(u8, u32)> {
+    let mut p = start;
+    let mut iter: usize = 0;
+    let mut deepest: u8 = 0;
+    let mut total: u32 = 1;
+    let mut open = false;
+    while iter < MAX_COMPONENTS {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                iter <= MAX_COMPONENTS,
+                p <= end,
+                end <= b.len(),
+                total <= MAX_EXPANDED_PARTS,
+                !open ==> forall|bound: int| bound > deepest ==> (
+                    #[trigger] spec_parts_ranked(b@, p as int, end as int, levels@, bound, (MAX_COMPONENTS - iter) as nat)
+                    ==> spec_parts_ranked(b@, start as int, end as int, levels@, bound, MAX_COMPONENTS as nat)
+                ),
+            ]);
+            verus_builtin::decreases(MAX_COMPONENTS - iter);
+        });
+        if end - p < 4 {
+            return None;
+        }
+        #[cfg(verus_keep_ghost)]
+        let part_at = p;
+        let flags = read_u16_be(b, p);
+        let glyph = read_u16_be(b, p + 2) as usize;
+        p = p + 4;
+        if glyph >= levels.len() || glyph >= costs.len() {
+            return None;
+        }
+        let level = levels[glyph];
+        if level == LEVEL_OPEN {
+            open = true;
+        } else {
+            if level > deepest {
+                deepest = level;
+            }
+            let cost = costs[glyph];
+            if cost > MAX_EXPANDED_PARTS - total {
+                return None;
+            }
+            total = total + cost;
+        }
+        let arg_bytes: usize = if (flags & ARG_WORDS) != 0 { 4 } else { 2 };
+        if arg_bytes > end - p {
+            return None;
+        }
+        p = p + arg_bytes;
+        let tlen: usize = if (flags & SCALE) != 0 {
+            2
+        } else if (flags & XY_SCALE) != 0 {
+            4
+        } else if (flags & TWO_BY_TWO) != 0 {
+            8
+        } else {
+            0
+        };
+        if tlen > end - p {
+            return None;
+        }
+        p = p + tlen;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(p as int == spec_part_next(b@, part_at as int));
+            if !open {
+                assert forall|bound: int| bound > deepest && ((flags & MORE) == 0
+                    || spec_parts_ranked(b@, p as int, end as int, levels@, bound, (MAX_COMPONENTS - iter - 1) as nat))
+                    implies #[trigger] spec_parts_ranked(b@, start as int, end as int, levels@, bound, MAX_COMPONENTS as nat) by {
+                    assert(spec_parts_ranked(b@, part_at as int, end as int, levels@, bound, (MAX_COMPONENTS - iter) as nat));
+                }
+            }
+        }
+        iter = iter + 1;
+        if (flags & MORE) == 0 {
+            if open {
+                return Some((LEVEL_OPEN, 0));
+            }
+            if (deepest as usize) >= MAX_COMPOSITE_DEPTH {
+                return None;
+            }
+            return Some((deepest + 1, total));
+        }
+    }
+    None
+}
+
+/// Whether every compound glyph resolves to simple glyphs within `MAX_COMPOSITE_DEPTH` levels and
+/// `MAX_EXPANDED_PARTS` component visits. A glyph that reaches itself never resolves. `levels` holds 0 for a
+/// simple or empty glyph and `LEVEL_OPEN` for a compound one, whose component list is `starts[g]..ends[g]`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r ==> exists|lv: Seq<u8>| #[trigger] spec_levels_rank(b@, starts@, ends@, levels@, lv),
+))]
+fn composites_resolve(b: &[u8], starts: &[usize], ends: &[usize], levels: &[u8], costs: &[u32]) -> bool {
+    let n = levels.len();
+    if starts.len() != n || ends.len() != n || costs.len() != n {
+        return false;
+    }
+    let mut cur: Vec<u8> = Vec::new();
+    let mut cur_costs: Vec<u32> = Vec::new();
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                i <= n,
+                levels.len() == n,
+                costs.len() == n,
+                cur.len() == i,
+                cur_costs.len() == i,
+                forall|k: int| 0 <= k < i ==> #[trigger] cur@[k] == levels@[k],
+            ]);
+            verus_builtin::decreases(n - i);
+        });
+        cur.push(levels[i]);
+        cur_costs.push(costs[i]);
+        i = i + 1;
+    }
+    let mut pass: usize = 0;
+    while pass < MAX_COMPOSITE_DEPTH {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                pass <= MAX_COMPOSITE_DEPTH,
+                levels.len() == n,
+                cur.len() == n,
+                cur_costs.len() == n,
+                starts.len() == n,
+                ends.len() == n,
+                forall|g: int| 0 <= g < n && levels@[g] == LEVEL_OPEN && cur@[g] != LEVEL_OPEN
+                    ==> #[trigger] spec_composite_ranked(b@, starts@, ends@, cur@, g),
+            ]);
+            verus_builtin::decreases(MAX_COMPOSITE_DEPTH - pass);
+        });
+        let mut next_levels: Vec<u8> = Vec::new();
+        let mut next_costs: Vec<u32> = Vec::new();
+        let mut open = false;
+        let mut g: usize = 0;
+        while g < n {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([
+                    g <= n,
+                    levels.len() == n,
+                    cur.len() == n,
+                    cur_costs.len() == n,
+                    starts.len() == n,
+                    ends.len() == n,
+                    next_levels.len() == g,
+                    next_costs.len() == g,
+                    forall|j: int| 0 <= j < g && cur@[j] != LEVEL_OPEN ==> #[trigger] next_levels@[j] == cur@[j],
+                    forall|j: int| 0 <= j < g && cur@[j] == LEVEL_OPEN && #[trigger] next_levels@[j] != LEVEL_OPEN ==> (
+                        1 <= next_levels@[j]
+                        && (next_levels@[j] as int) <= MAX_COMPOSITE_DEPTH
+                        && spec_parts_ranked(b@, starts@[j] as int, ends@[j] as int, cur@, next_levels@[j] as int, MAX_COMPONENTS as nat)
+                    ),
+                    !open ==> forall|j: int| 0 <= j < g ==> #[trigger] next_levels@[j] != LEVEL_OPEN,
+                ]);
+                verus_builtin::decreases(n - g);
+            });
+            let mut level = cur[g];
+            let mut cost = cur_costs[g];
+            if level == LEVEL_OPEN {
+                let start = starts[g];
+                let end = ends[g];
+                if start > end || end > b.len() {
+                    return false;
+                }
+                match composite_level(b, start, end, &cur, &cur_costs) {
+                    Some(v) => {
+                        level = v.0;
+                        cost = v.1;
+                    }
+                    None => return false,
+                }
+                if level == LEVEL_OPEN {
+                    open = true;
+                }
+            }
+            next_levels.push(level);
+            next_costs.push(cost);
+            g = g + 1;
+        }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            // A level, once given, is kept, so what ranked a glyph against `cur` ranks it against `next_levels`.
+            assert forall|g: int| 0 <= g < n && levels@[g] == LEVEL_OPEN && next_levels@[g] != LEVEL_OPEN
+                implies #[trigger] spec_composite_ranked(b@, starts@, ends@, next_levels@, g) by {
+                if cur@[g] != LEVEL_OPEN {
+                    assert(spec_composite_ranked(b@, starts@, ends@, cur@, g));
+                    assert(next_levels@[g] == cur@[g]);
+                }
+                lemma_parts_ranked_extend(b@, starts@[g] as int, ends@[g] as int, cur@, next_levels@,
+                    next_levels@[g] as int, MAX_COMPONENTS as nat);
+            }
+        }
+        if !open {
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(spec_levels_rank(b@, starts@, ends@, levels@, next_levels@));
+            }
+            return true;
+        }
+        cur = next_levels;
+        cur_costs = next_costs;
+        pass = pass + 1;
+    }
+    false
+}
+
+/// Validate an SFNT/TTF/TTC font buffer before passing it to `stb_truetype` (which takes no length
+/// parameter and performs unchecked pointer reads and 32-bit `w * h` allocations). The caller must start
+/// `stb_truetype` at `sfnt_font_offset(b, index)`. CFF outlines are only checked for a header, so bytes a
+/// server supplies go through `sfnt_validate_untrusted_for_stb` instead.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
+        r ==> index >= 0 && spec_font_ok(b@, index as int),
 ))]
 pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     if b.len() < 12 || b.len() > MAX_FONT_BYTES {
         return false;
+    }
+    if read_u32_be(b, 0) == TAG_TTCF {
+        // stb_truetype's own offset lookup fails for any other version or an index at or past the font count.
+        let version = read_u32_be(b, 4);
+        if version != 0x0001_0000 && version != 0x0002_0000 {
+            return false;
+        }
+        let count = read_u32_be(b, 8);
+        if index < 0 || count > i32::MAX as u32 || (index as u32) >= count {
+            return false;
+        }
     }
     let at = match sfnt_font_offset(b, index) {
         Some(v) => v,
@@ -985,6 +1814,17 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         Some(v) => v,
         None => return false,
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_tables_find_dir(tables@, b@, at as int, TAG_HEAD, 0);
+        let i = spec_tables_find(tables@, TAG_HEAD, 0);
+        assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+        assert(head_off as int == spec_table_off(b@, at as int, TAG_HEAD));
+    }
+    // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
+    if head_off < 12 {
+        return false;
+    }
     if head_len < 54 {
         return false;
     }
@@ -1003,11 +1843,27 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     if loca_fmt != 0 && loca_fmt != 1 {
         return false;
     }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let x = spec_u16(b@, head_off + 50);
+        assert((x as i16 == 1i16) == (x == 1u16)) by (bit_vector);
+    }
 
     let (hhea_off, hhea_len) = match find_sfnt_table(&tables, TAG_HHEA, b.len()) {
         Some(v) => v,
         None => return false,
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_tables_find_dir(tables@, b@, at as int, TAG_HHEA, 0);
+        let i = spec_tables_find(tables@, TAG_HHEA, 0);
+        assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+        assert(hhea_off as int == spec_table_off(b@, at as int, TAG_HHEA));
+    }
+    // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
+    if hhea_off < 12 {
+        return false;
+    }
     if hhea_len < 36 {
         return false;
     }
@@ -1025,6 +1881,17 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         Some(v) => v,
         None => return false,
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_tables_find_dir(tables@, b@, at as int, TAG_MAXP, 0);
+        let i = spec_tables_find(tables@, TAG_MAXP, 0);
+        assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+        assert(maxp_off as int == spec_table_off(b@, at as int, TAG_MAXP));
+    }
+    // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
+    if maxp_off < 12 {
+        return false;
+    }
     if maxp_len < 6 {
         return false;
     }
@@ -1033,10 +1900,21 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         return false;
     }
 
-    let (_hmtx_off, hmtx_len) = match find_sfnt_table(&tables, TAG_HMTX, b.len()) {
+    let (hmtx_off, hmtx_len) = match find_sfnt_table(&tables, TAG_HMTX, b.len()) {
         Some(v) => v,
         None => return false,
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_tables_find_dir(tables@, b@, at as int, TAG_HMTX, 0);
+        let i = spec_tables_find(tables@, TAG_HMTX, 0);
+        assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+        assert(hmtx_off as int == spec_table_off(b@, at as int, TAG_HMTX));
+    }
+    // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
+    if hmtx_off < 12 {
+        return false;
+    }
     let need_hmtx = num_hmetrics * 4 + (num_glyphs - num_hmetrics) * 2;
     if hmtx_len < need_hmtx {
         return false;
@@ -1046,13 +1924,28 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         Some(v) => v,
         None => return false,
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_tables_find_dir(tables@, b@, at as int, TAG_CMAP, 0);
+        let i = spec_tables_find(tables@, TAG_CMAP, 0);
+        assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+        assert(cmap_off as int == spec_table_off(b@, at as int, TAG_CMAP));
+    }
+    // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
+    if cmap_off < 12 {
+        return false;
+    }
     if cmap_len < 4 {
         return false;
     }
     let cmap_tables = read_u16_be(b, cmap_off + 2) as usize;
-    if cmap_tables > (cmap_len - 4) / 8 {
+    if cmap_tables > (cmap_len - 4) / 8 || cmap_tables > MAX_CMAP_RECORDS {
         return false;
     }
+    let mut cmap_work: usize = MAX_CMAP_WORK;
+    // Whether stb_truetype will pick a record at all: a Unicode-platform one, or a Windows Unicode one.
+    // With none its font setup fails.
+    let mut usable = false;
     let mut ci: usize = 0;
     while ci < cmap_tables {
         #[cfg(verus_keep_ghost)]
@@ -1062,10 +1955,24 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
                 cmap_off + cmap_len <= b.len(),
                 cmap_len >= 4,
                 cmap_tables <= (cmap_len - 4) / 8,
+                b.len() <= MAX_FONT_BYTES,
+                cmap_off as int == spec_table_off(b@, at as int, TAG_CMAP),
+                num_glyphs as int == spec_num_glyphs(b@, at as int),
+                forall|c: int| 0 <= c < ci ==> #[trigger] spec_cmap_record_ok(b@, at as int, c),
+                usable ==> exists|c: int| 0 <= c < ci && #[trigger] spec_cmap_record_usable(b@, at as int, c),
             ]);
             verus_builtin::decreases(cmap_tables - ci);
         });
         let rec = cmap_off + 4 + ci * 8;
+        let platform = read_u16_be(b, rec);
+        let encoding = read_u16_be(b, rec + 2);
+        if platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10)) {
+            usable = true;
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                assert(spec_cmap_record_usable(b@, at as int, ci as int));
+            }
+        }
         let sub_rel = read_u32_be(b, rec + 4) as usize;
         if sub_rel > cmap_len || cmap_len - sub_rel < 2 {
             return false;
@@ -1073,36 +1980,46 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         let sub_rem = cmap_len - sub_rel;
         let sub_at = cmap_off + sub_rel;
         let fmt = read_u16_be(b, sub_at);
-        if fmt == 0 {
+        // Any other format maps every code point to glyph 0 in stb_truetype.
+        let checked: Option<usize> = if fmt == 0 {
             if sub_rem < 262 {
                 return false;
             }
+            cmap_format0_ok(b, sub_at, sub_rem, num_glyphs, cmap_work)
         } else if fmt == 4 {
             if sub_rem < 16 {
                 return false;
             }
-            let seg_x2 = read_u16_be(b, sub_at + 6) as usize;
-            if seg_x2 < 2 || (seg_x2 & 1) != 0 || seg_x2 > (sub_rem - 16) / 4 {
-                return false;
-            }
+            cmap_format4_ok(b, sub_at, sub_rem, num_glyphs, cmap_work)
         } else if fmt == 6 {
             if sub_rem < 10 {
                 return false;
             }
-            let entry_cnt = read_u16_be(b, sub_at + 8) as usize;
-            if entry_cnt > (sub_rem - 10) / 2 {
-                return false;
-            }
+            cmap_format6_ok(b, sub_at, sub_rem, num_glyphs, cmap_work)
         } else if fmt == 12 || fmt == 13 {
             if sub_rem < 16 {
                 return false;
             }
-            let n_groups = read_u32_be(b, sub_at + 12) as usize;
-            if n_groups > (sub_rem - 16) / 12 {
-                return false;
-            }
+            cmap_format12_ok(b, sub_at, sub_rem, num_glyphs, fmt == 13, cmap_work)
+        } else {
+            Some(cmap_work)
+        };
+        cmap_work = match checked {
+            Some(v) => v,
+            None => return false,
+        };
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(spec_cmap_record_ok(b@, at as int, ci as int));
         }
         ci = ci + 1;
+    }
+    if !usable {
+        return false;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(spec_cmap_ok(b@, at as int));
     }
 
     if sfnt_tag == TAG_OTTO {
@@ -1121,16 +2038,52 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         Some(v) => v,
         None => return false,
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_tables_find_dir(tables@, b@, at as int, TAG_LOCA, 0);
+        let i = spec_tables_find(tables@, TAG_LOCA, 0);
+        assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+        assert(loca_off as int == spec_table_off(b@, at as int, TAG_LOCA));
+    }
+    // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
+    if loca_off < 12 {
+        return false;
+    }
     let (glyf_off, glyf_len) = match find_sfnt_table(&tables, TAG_GLYF, b.len()) {
         Some(v) => v,
         None => return false,
     };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_tables_find_dir(tables@, b@, at as int, TAG_GLYF, 0);
+        let i = spec_tables_find(tables@, TAG_GLYF, 0);
+        assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+        assert(glyf_off as int == spec_table_off(b@, at as int, TAG_GLYF));
+    }
+    // stb_truetype reads a table offset of 0 as "no such table"; nothing real sits inside the 12-byte header.
+    if glyf_off < 12 {
+        return false;
+    }
     let entry_size: usize = if loca_fmt == 1 { 4 } else { 2 };
     let loca_entries = num_glyphs + 1;
     if loca_entries > loca_len / entry_size {
         return false;
     }
 
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if loca_fmt == 1 {
+            assert((num_glyphs + 1) * 4 <= loca_len);
+        } else {
+            assert((num_glyphs + 1) * 2 <= loca_len);
+        }
+    }
+    // Per glyph: nesting level (0, or LEVEL_OPEN for a compound glyph), expanded size, component list span.
+    let mut levels: Vec<u8> = Vec::new();
+    let mut costs: Vec<u32> = Vec::new();
+    let mut part_starts: Vec<usize> = Vec::new();
+    let mut part_ends: Vec<usize> = Vec::new();
+    let mut any_compound = false;
     let mut g: usize = 0;
     while g < num_glyphs {
         #[cfg(verus_keep_ghost)]
@@ -1143,6 +2096,19 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
                 loca_fmt != 1 ==> entry_size == 2,
                 (num_glyphs + 1) * entry_size <= loca_len,
                 num_glyphs <= 65535,
+                levels.len() == g,
+                costs.len() == g,
+                part_starts.len() == g,
+                part_ends.len() == g,
+                loca_off as int == spec_table_off(b@, at as int, TAG_LOCA),
+                glyf_off as int == spec_table_off(b@, at as int, TAG_GLYF),
+                (loca_fmt == 1) == (spec_u16(b@, spec_table_off(b@, at as int, TAG_HEAD) + 50) == 1),
+                forall|j: int| 0 <= j < g && #[trigger] spec_glyph_compound(b@, at as int, j) ==> (
+                    levels@[j] == LEVEL_OPEN
+                    && part_starts@[j] as int == glyf_off + spec_glyph_off(b@, at as int, j) + 10
+                    && part_ends@[j] as int == glyf_off + spec_glyph_off(b@, at as int, j + 1)
+                ),
+                !any_compound ==> forall|j: int| 0 <= j < g ==> !#[trigger] spec_glyph_compound(b@, at as int, j),
             ]);
             verus_builtin::decreases(num_glyphs - g);
         });
@@ -1159,6 +2125,14 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         if off0 > off1 || off1 > glyf_len {
             return false;
         }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(off0 as int == spec_glyph_off(b@, at as int, g as int));
+            assert(off1 as int == spec_glyph_off(b@, at as int, g + 1));
+        }
+        let mut level: u8 = 0;
+        let mut part_start: usize = 0;
+        let mut part_end: usize = 0;
         if off1 > off0 {
             let g_start = glyf_off + off0;
             let g_end = glyf_off + off1;
@@ -1166,6 +2140,11 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
                 return false;
             }
             let contours = read_i16_be(b, g_start);
+            #[cfg(verus_keep_ghost)]
+            proof! {
+                let x = spec_u16(b@, g_start as int);
+                assert((x as i16 == -1i16) == (x == 0xFFFFu16)) by (bit_vector);
+            }
             let gx0 = read_i16_be(b, g_start + 2);
             let gy0 = read_i16_be(b, g_start + 4);
             let gx1 = read_i16_be(b, g_start + 6);
@@ -1181,13 +2160,62 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
                 if !validate_composite_glyph_bounds(b, g_start + 10, g_end, num_glyphs) {
                     return false;
                 }
+                level = LEVEL_OPEN;
+                part_start = g_start + 10;
+                part_end = g_end;
+                any_compound = true;
             } else {
                 return false;
             }
         }
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(spec_glyph_compound(b@, at as int, g as int) == (level == LEVEL_OPEN));
+            assert(level == LEVEL_OPEN ==> part_start == glyf_off + off0 + 10 && part_end == glyf_off + off1);
+        }
+        levels.push(level);
+        costs.push(1);
+        part_starts.push(part_start);
+        part_ends.push(part_end);
         g = g + 1;
     }
-    true
+    let ok = !any_compound || composites_resolve(b, &part_starts, &part_ends, &levels, &costs);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        if ok {
+            if !any_compound {
+                assert(spec_levels_fit(b@, at as int, levels@));
+            } else {
+                let lv = choose|lv: Seq<u8>| spec_levels_rank(b@, part_starts@, part_ends@, levels@, lv);
+                assert forall|j: int| 0 <= j < num_glyphs && #[trigger] spec_glyph_compound(b@, at as int, j)
+                    implies spec_glyph_ranked(b@, at as int, lv, j) by {
+                    assert(spec_composite_ranked(b@, part_starts@, part_ends@, lv, j));
+                }
+                assert(spec_levels_fit(b@, at as int, lv));
+            }
+        }
+    }
+    ok
+}
+
+/// The check for font bytes a server can supply (a hak, the module, NWSync): a single TrueType-outline font
+/// that passes `sfnt_validate_for_stb`. A collection is refused because not every caller starts
+/// `stb_truetype` at the collection's own offset; CFF outlines are refused because this check does not
+/// cover CFF structures.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
+        r ==> (spec_u32(b@, 0) == TAG_TRUETYPE || spec_u32(b@, 0) == TAG_TRUEMAC) && spec_font_ok(b@, 0),
+))]
+pub fn sfnt_validate_untrusted_for_stb(b: &[u8]) -> bool {
+    if b.len() < 12 {
+        return false;
+    }
+    let tag = read_u32_be(b, 0);
+    if tag != TAG_TRUETYPE && tag != TAG_TRUEMAC {
+        return false;
+    }
+    sfnt_validate_for_stb(b, 0)
 }
 
 #[cfg(test)]
@@ -1250,7 +2278,7 @@ mod tests {
             let mut maxp = vec![0u8; 6];
             maxp[4..6].copy_from_slice(&1u16.to_be_bytes()); // 1 glyph
             let hmtx = vec![0u8; 4];
-            let cmap = vec![0u8; 4]; // 0 subtables
+            let cmap = empty_cmap();
             let glyf = vec![0u8; 16];
             let mut loca = vec![0u8; 8];
             let end = loca_end_override.unwrap_or(0);
@@ -1284,5 +2312,264 @@ mod tests {
         assert!(!sfnt_validate_for_stb(&build_minimal_ttf(1000, 100, 100, None), 0));
         assert!(!sfnt_validate_for_stb(&build_minimal_ttf(1000, 800, -200, Some(999)), 0));
         assert!(!sfnt_validate_for_stb(&[], 0));
+    }
+    /// A TrueType font of `glyphs` (each one's `glyf` bytes) with `cmap` as its character map.
+    fn build_ttf(glyphs: &[Vec<u8>], cmap: &[u8]) -> Vec<u8> {
+        let n = glyphs.len();
+        let mut head = vec![0u8; 54];
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[50..52].copy_from_slice(&1i16.to_be_bytes()); // long loca
+        let mut hhea = vec![0u8; 36];
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let mut maxp = vec![0u8; 6];
+        maxp[4..6].copy_from_slice(&(n as u16).to_be_bytes());
+        let hmtx = vec![0u8; 4 + (n - 1) * 2];
+        let mut glyf = Vec::new();
+        let mut loca = Vec::new();
+        for g in glyphs {
+            loca.extend_from_slice(&(glyf.len() as u32).to_be_bytes());
+            glyf.extend_from_slice(g);
+        }
+        loca.extend_from_slice(&(glyf.len() as u32).to_be_bytes());
+        let tables: &[(u32, &[u8])] = &[
+            (TAG_CMAP, cmap),
+            (TAG_GLYF, &glyf),
+            (TAG_HEAD, &head),
+            (TAG_HHEA, &hhea),
+            (TAG_HMTX, &hmtx),
+            (TAG_LOCA, &loca),
+            (TAG_MAXP, &maxp),
+        ];
+        let mut out = vec![0u8; 12 + tables.len() * 16];
+        out[0..4].copy_from_slice(&TAG_TRUETYPE.to_be_bytes());
+        out[4..6].copy_from_slice(&(tables.len() as u16).to_be_bytes());
+        for (i, &(tag, data)) in tables.iter().enumerate() {
+            let off = out.len() as u32;
+            let rec = 12 + i * 16;
+            out[rec..rec + 4].copy_from_slice(&tag.to_be_bytes());
+            out[rec + 8..rec + 12].copy_from_slice(&off.to_be_bytes());
+            out[rec + 12..rec + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    /// A glyph with no contours: the 10-byte header alone.
+    fn simple_glyph() -> Vec<u8> {
+        vec![0u8; 10]
+    }
+
+    /// A compound glyph listing `parts`, each with two one-byte offsets.
+    fn compound_glyph(parts: &[u16]) -> Vec<u8> {
+        let mut g = vec![0u8; 10];
+        g[0..2].copy_from_slice(&(-1i16).to_be_bytes());
+        for (i, &p) in parts.iter().enumerate() {
+            let flags = ARGS_XY | if i + 1 < parts.len() { MORE } else { 0 };
+            g.extend_from_slice(&flags.to_be_bytes());
+            g.extend_from_slice(&p.to_be_bytes());
+            g.extend_from_slice(&[0, 0]);
+        }
+        g
+    }
+
+    /// A `cmap` holding the one subtable `sub`, as a Windows Unicode BMP record.
+    fn cmap_with(sub: &[u8]) -> Vec<u8> {
+        let mut c = vec![0u8, 0, 0, 1, 0, 3, 0, 1, 0, 0, 0, 12];
+        c.extend_from_slice(sub);
+        c
+    }
+
+    /// A format 4 subtable of one segment `start..=end` and the closing U+FFFF one.
+    fn cmap_format4(start: u16, end: u16, delta: u16, search_range: u16, range_shift: u16) -> Vec<u8> {
+        let mut s = Vec::new();
+        for v in [4u16, 32, 0, 4, search_range, 1, range_shift] {
+            s.extend_from_slice(&v.to_be_bytes());
+        }
+        for v in [end, 0xFFFF, 0, start, 0xFFFF, delta, 1, 0, 0] {
+            s.extend_from_slice(&v.to_be_bytes());
+        }
+        s
+    }
+
+    /// A `cmap` stb_truetype accepts that maps nothing: one format 6 subtable with no entries.
+    fn empty_cmap() -> Vec<u8> {
+        cmap_with(&[0, 6, 0, 10, 0, 0, 0, 0, 0, 0])
+    }
+
+    #[test]
+    fn sfnt_validate_refuses_fonts_stb_setup_fails_on() {
+        // a table recorded at offset 0, which stb_truetype reads as absent
+        let good = build_ttf(&[simple_glyph()], &empty_cmap());
+        assert!(sfnt_validate_for_stb(&good, 0));
+        let tables = u16::from_be_bytes([good[4], good[5]]) as usize;
+        for i in 0..tables {
+            let mut bad = good.clone();
+            bad[12 + i * 16 + 8..12 + i * 16 + 12].copy_from_slice(&0u32.to_be_bytes());
+            bad[12 + i * 16 + 12..12 + i * 16 + 16].copy_from_slice(&4u32.to_be_bytes());
+            assert!(!sfnt_validate_for_stb(&bad, 0), "table {i} at offset 0");
+        }
+        // no cmap record, and only a Windows Symbol one: stb_truetype picks neither
+        assert!(!sfnt_validate_for_stb(&build_ttf(&[simple_glyph()], &[0, 0, 0, 0]), 0));
+        let mut symbol = empty_cmap();
+        symbol[7] = 0;
+        assert!(!sfnt_validate_for_stb(&build_ttf(&[simple_glyph()], &symbol), 0));
+        // a Unicode-platform record and a Windows full-Unicode one are both picked
+        let mut unicode = empty_cmap();
+        unicode[5] = 0;
+        unicode[7] = 3;
+        assert!(sfnt_validate_for_stb(&build_ttf(&[simple_glyph()], &unicode), 0));
+        let mut full = empty_cmap();
+        full[7] = 10;
+        assert!(sfnt_validate_for_stb(&build_ttf(&[simple_glyph()], &full), 0));
+    }
+
+    #[test]
+    fn sfnt_validate_refuses_compound_glyph_cycles_and_deep_nesting() {
+        // glyph 1 lists glyph 0: fine
+        assert!(sfnt_validate_for_stb(&build_ttf(&[simple_glyph(), compound_glyph(&[0, 0])], &empty_cmap()), 0));
+        // a glyph that lists itself, and two that list each other
+        assert!(!sfnt_validate_for_stb(&build_ttf(&[compound_glyph(&[0])], &empty_cmap()), 0));
+        assert!(!sfnt_validate_for_stb(&build_ttf(&[compound_glyph(&[1]), compound_glyph(&[0])], &empty_cmap()), 0));
+        // a chain: glyph k lists glyph k - 1. MAX_COMPOSITE_DEPTH levels pass, one more does not; the order
+        // of the glyphs in the file does not matter.
+        let chain = |levels: usize, reversed: bool| {
+            let mut glyphs = vec![simple_glyph()];
+            for k in 1..=levels {
+                glyphs.push(compound_glyph(&[(k - 1) as u16]));
+            }
+            if reversed {
+                let n = glyphs.len();
+                glyphs = (0..n).map(|k| if k + 1 == n { simple_glyph() } else { compound_glyph(&[(k + 1) as u16]) }).collect();
+            }
+            build_ttf(&glyphs, &empty_cmap())
+        };
+        assert!(sfnt_validate_for_stb(&chain(MAX_COMPOSITE_DEPTH, false), 0));
+        assert!(sfnt_validate_for_stb(&chain(MAX_COMPOSITE_DEPTH, true), 0));
+        assert!(!sfnt_validate_for_stb(&chain(MAX_COMPOSITE_DEPTH + 1, false), 0));
+        assert!(!sfnt_validate_for_stb(&chain(MAX_COMPOSITE_DEPTH + 1, true), 0));
+        // fan-out: each level lists the one below 64 times, so three levels expand past MAX_EXPANDED_PARTS
+        let wide = |levels: usize| {
+            let mut glyphs = vec![simple_glyph()];
+            for k in 1..=levels {
+                glyphs.push(compound_glyph(&[(k - 1) as u16; 64]));
+            }
+            build_ttf(&glyphs, &empty_cmap())
+        };
+        assert!(sfnt_validate_for_stb(&wide(1), 0));
+        assert!(!sfnt_validate_for_stb(&wide(3), 0));
+    }
+
+    #[test]
+    fn sfnt_validate_refuses_cmap_glyphs_the_font_lacks() {
+        let two = [simple_glyph(), simple_glyph()];
+        // format 4: 'A' -> glyph 1, canonical search fields for two segments
+        assert!(sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&cmap_format4(65, 65, 1u16.wrapping_sub(65), 4, 0))), 0));
+        // 'A' -> glyph 2 of a two-glyph font
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&cmap_format4(65, 65, 2u16.wrapping_sub(65), 4, 0))), 0));
+        // a run that wraps past glyph 65535
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&cmap_format4(65, 66, 0xFFFFu16.wrapping_sub(65), 4, 0))), 0));
+        // search fields that walk the binary search past the two segments
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&cmap_format4(65, 65, 1u16.wrapping_sub(65), 0xFFFE, 0xFFFE))), 0));
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&cmap_format4(65, 65, 1u16.wrapping_sub(65), 4, 2))), 0));
+        // a glyph-id array read that leaves the file
+        let mut far = cmap_format4(65, 65, 0, 4, 0);
+        far[28..30].copy_from_slice(&0xFFF0u16.to_be_bytes()); // first segment's idRangeOffset
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&far)), 0));
+        // format 6: first code 65, one entry
+        let format6 = |glyph: u16| {
+            let mut s = Vec::new();
+            for v in [6u16, 12, 0, 65, 1, glyph] {
+                s.extend_from_slice(&v.to_be_bytes());
+            }
+            s
+        };
+        assert!(sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&format6(1))), 0));
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&format6(2))), 0));
+        // format 12: one group 65..=66 from `glyph`
+        let format12 = |glyph: u32| {
+            let mut s = vec![0u8, 12, 0, 0];
+            for v in [28u32, 0, 1, 65, 66, glyph] {
+                s.extend_from_slice(&v.to_be_bytes());
+            }
+            s
+        };
+        assert!(sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&format12(0))), 0));
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&format12(1))), 0));
+        // format 0: 256 glyph bytes
+        let format0 = |glyph: u8| {
+            let mut s = vec![0u8, 0, 1, 6, 0, 0];
+            s.extend_from_slice(&[0u8; 256]);
+            s[6 + 65] = glyph;
+            s
+        };
+        assert!(sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&format0(1))), 0));
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&format0(2))), 0));
+        // more encoding records than MAX_CMAP_RECORDS
+        let mut many = vec![0u8; 4 + (MAX_CMAP_RECORDS + 1) * 8 + 2];
+        many[2..4].copy_from_slice(&((MAX_CMAP_RECORDS + 1) as u16).to_be_bytes());
+        for r in 0..=MAX_CMAP_RECORDS {
+            let at = (many.len() - 2) as u32;
+            many[4 + r * 8 + 4..4 + r * 8 + 8].copy_from_slice(&at.to_be_bytes());
+        }
+        many[4 + (MAX_CMAP_RECORDS + 1) * 8 + 1] = 99; // an unknown format
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &many), 0));
+    }
+
+    #[test]
+    fn sfnt_validate_refuses_a_closing_lone_off_curve_point() {
+        // one contour of one point: header, end point 0, no instructions, the flag byte, x and y words
+        let lone = |flags: u8| {
+            let mut g = vec![0u8; 10];
+            g[1] = 1;
+            g.extend_from_slice(&[0, 0, 0, 0, flags, 0, 0, 0, 0]);
+            g
+        };
+        assert!(sfnt_validate_for_stb(&build_ttf(&[lone(1)], &empty_cmap()), 0));
+        assert!(!sfnt_validate_for_stb(&build_ttf(&[lone(0)], &empty_cmap()), 0));
+        // two contours, the second the lone last point: on-curve passes, off-curve does not
+        let pair = |flags: u8| {
+            let mut g = vec![0u8; 10];
+            g[1] = 2;
+            g.extend_from_slice(&[0, 0, 0, 1, 0, 0, 1, flags, 0, 0, 0, 0, 0, 0, 0, 0]);
+            g
+        };
+        assert!(sfnt_validate_for_stb(&build_ttf(&[pair(1)], &empty_cmap()), 0));
+        assert!(!sfnt_validate_for_stb(&build_ttf(&[pair(0)], &empty_cmap()), 0));
+    }
+
+    #[test]
+    fn sfnt_validate_collections_and_untrusted_bytes() {
+        let font = build_ttf(&[simple_glyph()], &empty_cmap());
+        // The font inside a collection: its table offsets move by the collection header's 16 bytes.
+        let collection = |version: u32, count: u32| {
+            let mut inner = font.clone();
+            let tables = u16::from_be_bytes([inner[4], inner[5]]) as usize;
+            for i in 0..tables {
+                let at = 12 + i * 16 + 8;
+                let off = u32::from_be_bytes([inner[at], inner[at + 1], inner[at + 2], inner[at + 3]]) + 16;
+                inner[at..at + 4].copy_from_slice(&off.to_be_bytes());
+            }
+            let mut out = Vec::new();
+            for v in [TAG_TTCF, version, count, 16] {
+                out.extend_from_slice(&v.to_be_bytes());
+            }
+            out.extend_from_slice(&inner);
+            out
+        };
+        assert!(sfnt_validate_for_stb(&collection(0x0001_0000, 1), 0));
+        assert!(sfnt_validate_for_stb(&collection(0x0002_0000, 1), 0));
+        assert!(!sfnt_validate_for_stb(&collection(0x0003_0000, 1), 0));
+        assert!(!sfnt_validate_for_stb(&collection(0x0001_0000, 0), 0));
+        assert!(!sfnt_validate_for_stb(&collection(0x0001_0000, 0x8000_0000), 0));
+        assert!(!sfnt_validate_for_stb(&collection(0x0001_0000, 1), 1));
+
+        assert!(sfnt_validate_untrusted_for_stb(&font));
+        assert!(!sfnt_validate_untrusted_for_stb(&collection(0x0001_0000, 1)));
+        let mut otto = font.clone();
+        otto[0..4].copy_from_slice(&TAG_OTTO.to_be_bytes());
+        assert!(!sfnt_validate_untrusted_for_stb(&otto));
+        assert!(!sfnt_validate_untrusted_for_stb(&[]));
     }
 }
