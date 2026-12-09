@@ -14,11 +14,10 @@ internal static class DialogKnobs
     internal static readonly Knob<int> MaxHeight, FadeIn, FadeOut;
     internal static readonly Knob<float> X, Y, W;
     internal static readonly TextStyle Text;
+    internal static readonly WindowPlacement Placement;
 
     /// <summary>Breakpoint range (px): the content height past which the window stops stretching and scrolls.</summary>
     internal const int MaxHMin = 120, MaxHMax = 1600;
-    /// <summary>Rect coordinates are screen px; the window clamps itself on-screen at every layout.</summary>
-    private const float RectMax = 16384f;
 
     static DialogKnobs()
     {
@@ -42,9 +41,7 @@ internal static class DialogKnobs
                            help: "How long previous dialog text takes to fade out before the next line appears (0 is instant).").AllowServer();
         G.Section("Text");
         Text = new TextStyle(G, "the dialog window", changed: DialogService.Relayout, tier: Tier.Advanced);
-        X = G.Slider("x", "x", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Y = G.Slider("y", "y", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        W = G.Slider("w", "w", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Placed = G.Toggle("placed", "placed", false, Tier.Hidden);
+        Placement = new WindowPlacement(G, hasW: true, defaultW: 0f, minW: 0f);
+        X = Placement.X; Y = Placement.Y; W = Placement.W!; Placed = Placement.Placed;
     }
 }

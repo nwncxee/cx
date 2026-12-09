@@ -18,6 +18,7 @@ internal static class QuickbarKnobs
     internal static readonly Knob<string>[] Keys;
     /// <summary>The flat look's colours, RGBA.</summary>
     internal static readonly TextStyle Text;
+    internal static readonly WindowPlacement Placement;
 
     /// <summary>The <see cref="Arrange"/> values.</summary>
     internal const string Stacked = "stacked", SideBySide = "side";
@@ -28,7 +29,6 @@ internal static class QuickbarKnobs
         "Shift+F1 Shift+F2 Shift+F3 Shift+F4 Shift+F5 Shift+F6 Shift+F7 Shift+F8 Shift+F9 Shift+F10 Shift+F11 Shift+F12",
         "Ctrl+F1 Ctrl+F2 Ctrl+F3 Ctrl+F4 Ctrl+F5 Ctrl+F6 Ctrl+F7 Ctrl+F8 Ctrl+F9 Ctrl+F10 Ctrl+F11 Ctrl+F12",
     };
-    private const float RectMax = 16384f;
 
     static QuickbarKnobs()
     {
@@ -88,9 +88,8 @@ internal static class QuickbarKnobs
         Bars = G.Toggle("bars", "Side background bars", true, Tier.Advanced,
                         help: "Draws dark bars filling the space beside the stock quickbar and below chat.",
                         changed: QuickbarService.LayoutChanged).AllowServer();
-        X = G.Slider("x", "x", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Y = G.Slider("y", "y", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Placed = G.Toggle("placed", "placed", false, Tier.Hidden);
+        Placement = new WindowPlacement(G);
+        X = Placement.X; Y = Placement.Y; Placed = Placement.Placed;
     }
 
     /// <summary>The alignment <see cref="Align"/> stores.</summary>

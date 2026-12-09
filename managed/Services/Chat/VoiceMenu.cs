@@ -44,9 +44,10 @@ internal static unsafe class VoiceMenu
         S.Panel.Select = static i => S.Select(S.Qc, i);
         S.Panel.Placed = static (x, y, bottom) =>
         {
-            ChatKnobs.VoiceX.Set(x); ChatKnobs.VoiceY.Set(y); ChatKnobs.VoiceBottom.Set(bottom); ChatKnobs.VoicePlaced.Set(true);
+            ChatKnobs.VoicePlacement.SavePosition(x, y);
+            ChatKnobs.VoiceBottom.Set(bottom);
         };
-        S.Panel.Resized = static w => ChatKnobs.VoiceW.Set(w);
+        S.Panel.Resized = ChatKnobs.VoicePlacement.SaveWidth;
         return new Window(0, 0, 0, 0)
         {
             Focusable = false,

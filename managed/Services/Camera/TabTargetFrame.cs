@@ -76,9 +76,7 @@ internal static unsafe class TabTargetFrame
             if (!S.Moving) return false;
             S.Moving = false;
             RustHost.TabTargetSetFrameDragging(false);
-            TabTarget.FrameX.Set(S.DragX);
-            TabTarget.FrameY.Set(S.DragY);
-            if (!TabTarget.FramePlaced.V) TabTarget.FramePlaced.Set(true);
+            TabTarget.FramePlacement.SavePosition(S.DragX, S.DragY);
             return true;
         }
         if (!Showing || button != 1 || S.Window == null || !S.Rects.Contains(x, y) || UiHost.HitTest(x, y) != S.Window)

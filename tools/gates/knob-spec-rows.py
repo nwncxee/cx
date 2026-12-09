@@ -38,6 +38,7 @@ NEWOF = re.compile(r'new\s+(\w+)\s*\(\s*"([a-z0-9]+)"')
 HANDED = re.compile(r'\b(?:private|public|internal)\s+(\w+)\s*\(\s*KnobGroup\s+(\w+)\s*[,)]')
 RELAY = re.compile(r'\b(\w+)\s*\(([^()]*\bKnobGroup\s+\w+[^()]*)\)\s*(?:=>|\{)')
 TEXTSTYLE = re.compile(r'new\s+(?:[\w.]+\.)?TextStyle\s*(\()\s*(\w+)\s*,')
+WINDOWPLACEMENT = re.compile(r'new\s+(?:[\w.]+\.)?WindowPlacement\s*(\()\s*(\w+)\s*[,)]')
 CAMERA_MODES = ('chase', 'topdown', 'driving')
 
 
@@ -241,6 +242,23 @@ for path, text in texts.items():
         for g in sorted(gg for v, gg in class_group.get(cls, ()) if v == var):
             for row in rows:
                 knobs[f'{g}.{prefix}{row}'] = (t.group(1) if t else 'User', path, line, 'TextStyle')
+
+for path, text in texts.items():
+    for m in WINDOWPLACEMENT.finditer(text):
+        var = m.group(2)
+        body, _ = balanced(text, m.start(1))
+        cls = owner(path, m.start())
+        line = line_of(path, text, m.start())
+        pre = re.search(r'prefix:\s*"([a-z0-9_]*)"', body)
+        prefix = pre.group(1) if pre else ''
+        rows = ['x', 'y', 'placed']
+        if re.search(r'sized:\s*true', body):
+            rows += ['w', 'h']
+        elif re.search(r'hasW:\s*true', body):
+            rows += ['w']
+        for g in sorted(gg for v, gg in class_group.get(cls, ()) if v == var):
+            for row in rows:
+                knobs[f'{g}.{prefix}{row}'] = ('Hidden', path, line, 'WindowPlacement')
 
 quality = os.path.join(ROOT, 'managed/Alloy/Core/Quality.cs')
 for m in re.finditer(r'=\s*Area\(\s*"([a-z0-9]+)"', texts.get(quality, '')):

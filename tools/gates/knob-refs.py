@@ -21,6 +21,7 @@ import os, re, sys
 
 DECL = re.compile(r'KnobGroup\.Declare\(\s*"([A-Za-z0-9_.\-]+)"')
 FACT = re.compile(r'\.(?:Toggle|Slider|Dropdown|Swatch|Text|List|Button|Bag|KeyBind)\s*(?:<[^>()]*>)?\s*\(\s*"([A-Za-z0-9_.\-]+)"')
+WINDOWPLACEMENT = re.compile(r'new\s+(?:[\w.]+\.)?WindowPlacement\s*\(([^)]*)\)')
 LIT = re.compile(r'"((?:[^"\\\n]|\\.)*)"')
 EXT = {'cfg', 'ttf', 'glsl', 'shd', 'cs', 'md', 'log', 'txt', 'tsv', 'json', 'ini', 'png', 'jpg', 'dds',
        'tga', 'mdl', 'lod', 'mtr', 'txi', 'bmf', 'set', 'are', '2da', 'tlk', 'so', 'dll', 'exe', 'zip',
@@ -41,6 +42,14 @@ for path in paths:
     text = open(path, encoding='utf-8', errors='replace').read()
     groups |= set(DECL.findall(text))
     knobs |= set(FACT.findall(text))
+    for wp in WINDOWPLACEMENT.findall(text):
+        pre = re.search(r'prefix:\s*"([a-z0-9_]*)"', wp)
+        prefix = pre.group(1) if pre else ''
+        knobs |= {prefix + 'x', prefix + 'y', prefix + 'placed'}
+        if re.search(r'sized:\s*true', wp):
+            knobs |= {prefix + 'w', prefix + 'h'}
+        elif re.search(r'hasW:\s*true', wp):
+            knobs.add(prefix + 'w')
 retired = set()
 settings = open('managed/Framework/Settings.cs', encoding='utf-8').read()
 consts = dict(re.findall(r'const\s+string\s+(\w+)\s*=\s*"([^"]+)"', settings))

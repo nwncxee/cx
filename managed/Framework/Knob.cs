@@ -303,6 +303,11 @@ public sealed class Knob<T> : Knob
     /// the player's value moves underneath and <c>V</c> stays the server's.</summary>
     public void Set(T v) => Set(v, persist: true);
 
+    /// <summary>Assign the live value without running <see cref="Changed"/> or arming <see cref="KnobFile"/>.
+    /// Reserved for live drag previews committed by <see cref="Set"/> on release, fault stand-downs, or clamp guards
+    /// inside a <see cref="Changed"/> handler; every user setting change calls <see cref="Set"/> instead (CX0013).</summary>
+    public void SetTransient(T v) => V = v;
+
     private void Set(T v, bool persist)
     {
         if (Enforced) { _user = Clamp(v); AfterSet(persist); return; }

@@ -123,12 +123,10 @@ internal sealed class MapWindow
     public void EnsurePlaced(int vw, int vh)
     {
         float s = Metrics.Scale;
-        if (MapKnobs.Placed.V)
+        if (MapKnobs.FullPlacement.IsPlaced)
         {
-            W = Math.Clamp(MapKnobs.W.V, MinW * s, MathF.Max(MinW * s, vw - 20f));
-            H = Math.Clamp(MapKnobs.H.V, MinH * s, MathF.Max(MinH * s, vh - 20f));
-            X = Math.Clamp(MapKnobs.X.V, 0f, MathF.Max(0f, vw - W));
-            Y = Math.Clamp(MapKnobs.Y.V, 0f, MathF.Max(0f, vh - H));
+            MapKnobs.FullPlacement.ResolveSize(vw, vh, MinW * s, MinH * s, 20f, out W, out H);
+            MapKnobs.FullPlacement.ResolvePosition(vw, vh, W, H, 0f, 0f, out X, out Y);
         }
         else
         {
@@ -851,7 +849,7 @@ internal sealed class MapWindow
         {
             float factor = dy > 0 ? 1.18f : (1f / 1.18f);
             model.ZoomAboutScreen(factor, _lastMx, _lastMy, _canvasX, _canvasY, _canvasW, _canvasH);
-            MapKnobs.FullZoom.V = model.TargetZoom;
+            MapKnobs.FullZoom.Set(model.TargetZoom);
             return true;
         }
         return Contains(_lastMx, _lastMy);
@@ -913,9 +911,9 @@ internal sealed class MapWindow
         switch (idx)
         {
             case 0: OnClose?.Invoke(); break;
-            case 1: MapKnobs.Sidebar.V = !MapKnobs.Sidebar.V; break;
-            case 2: MapKnobs.Minimap.V = !MapKnobs.Minimap.V; break;
-            case 3: MapKnobs.Grid.V = !MapKnobs.Grid.V; break;
+            case 1: MapKnobs.Sidebar.Set(!MapKnobs.Sidebar.V); break;
+            case 2: MapKnobs.Minimap.Set(!MapKnobs.Minimap.V); break;
+            case 3: MapKnobs.Grid.Set(!MapKnobs.Grid.V); break;
             case 4:
                 if (model.Snap.Valid)
                     OnRequestAddPin?.Invoke(model.Snap.PlayerX, model.Snap.PlayerY, model.Snap.PlayerZ);
@@ -923,7 +921,7 @@ internal sealed class MapWindow
             case 5: model.CenterOnPlayer(keepZoom: true); break;
             case 6:
                 model.FitArea(_canvasW, _canvasH);
-                MapKnobs.FullZoom.V = 0f; // remember auto-fit preference
+                MapKnobs.FullZoom.Set(0f); // remember auto-fit preference
                 break;
         }
     }

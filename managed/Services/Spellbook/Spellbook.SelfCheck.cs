@@ -1686,6 +1686,115 @@ internal static class SpellbookSelfCheck
             }
         }
 
+        // 26. Quickcast & Spellbook geometry/open persistence: moving, resizing, and toggling arm cx.cfg writes
+        //     and restore the exact user-placed bounds on a fresh window in the next session.
+        {
+            float savedX = SpellbookKnobs.X.V, savedY = SpellbookKnobs.Y.V;
+            bool savedPlaced = SpellbookKnobs.Placed.V;
+            float savedQcX = SpellbookKnobs.QcX.V, savedQcY = SpellbookKnobs.QcY.V;
+            float savedQcW = SpellbookKnobs.QcW.V, savedQcH = SpellbookKnobs.QcH.V;
+            bool savedQcPlaced = SpellbookKnobs.QcPlaced.V, savedQcOpen = SpellbookKnobs.QcOpen.V;
+            bool savedQcLocked = SpellbookKnobs.QuickcastLocked.V;
+            try
+            {
+                SpellbookKnobs.X.V = SpellbookKnobs.X.Default;
+                SpellbookKnobs.Y.V = SpellbookKnobs.Y.Default;
+                SpellbookKnobs.Placed.V = false;
+                SpellbookKnobs.QcX.V = SpellbookKnobs.QcX.Default;
+                SpellbookKnobs.QcY.V = SpellbookKnobs.QcY.Default;
+                SpellbookKnobs.QcW.V = SpellbookKnobs.QcW.Default;
+                SpellbookKnobs.QcH.V = SpellbookKnobs.QcH.Default;
+                SpellbookKnobs.QcPlaced.V = false;
+                SpellbookKnobs.QcOpen.V = false;
+                SpellbookKnobs.QuickcastLocked.V = false;
+
+                var qc = new QuickcastWindow
+                {
+                    Open = true,
+                    OnMoved = SpellbookService.PersistQuickcastPosition,
+                    OnResized = SpellbookService.PersistQuickcastSize,
+                };
+                qc.Layout(1920, 1080, 1f);
+
+                // Drag titlebar by (-400, -120) and release -> updates knobs and arms KnobFile
+                int armsBeforeMove = KnobFile.HeldArms;
+                float dragStartX = qc.X + 40f, dragStartY = qc.Y + 12f;
+                float expectedX = qc.X - 400f, expectedY = qc.Y - 120f;
+                qc.MouseButton(true, 1, dragStartX, dragStartY, 0);
+                qc.MouseMove(dragStartX - 400f, dragStartY - 120f);
+                qc.MouseButton(false, 1, dragStartX - 400f, dragStartY - 120f, 0);
+                int armsAfterMove = KnobFile.HeldArms;
+                check.Expect(armsAfterMove > armsBeforeMove
+                          && SpellbookKnobs.QcPlaced.V
+                          && MathF.Abs(SpellbookKnobs.QcX.V - expectedX) < 0.01f
+                          && MathF.Abs(SpellbookKnobs.QcY.V - expectedY) < 0.01f,
+                    $"Quickcast drag persists position and arms cx.cfg (arms {armsBeforeMove}->{armsAfterMove}, placed={SpellbookKnobs.QcPlaced.V}, x={SpellbookKnobs.QcX.V}, y={SpellbookKnobs.QcY.V})");
+
+                // Resize bottom-right corner by (+120, +240) and release -> updates knobs and arms KnobFile
+                int armsBeforeResize = KnobFile.HeldArms;
+                float resStartX = qc.X + qc.W - 2f, resStartY = qc.Y + qc.H - 2f;
+                float expectedW = qc.W + 120f, expectedH = qc.H + 240f;
+                qc.MouseButton(true, 1, resStartX, resStartY, 0);
+                qc.MouseMove(resStartX + 120f, resStartY + 240f);
+                qc.MouseButton(false, 1, resStartX + 120f, resStartY + 240f, 0);
+                int armsAfterResize = KnobFile.HeldArms;
+                check.Expect(armsAfterResize > armsBeforeResize
+                          && MathF.Abs(SpellbookKnobs.QcW.V - expectedW) < 0.01f
+                          && MathF.Abs(SpellbookKnobs.QcH.V - expectedH) < 0.01f,
+                    $"Quickcast resize persists size and arms cx.cfg (arms {armsBeforeResize}->{armsAfterResize}, w={SpellbookKnobs.QcW.V}, h={SpellbookKnobs.QcH.V})");
+
+                // Compose cx.cfg and verify a fresh QuickcastWindow restores the exact bounds
+                string cfg = KnobFile.Compose();
+                check.Expect(cfg.Contains("\nspellbook.qcplaced=1\n", StringComparison.Ordinal)
+                          && cfg.Contains($"\nspellbook.qcx={SpellbookKnobs.QcX.FormatStored()}\n", StringComparison.Ordinal)
+                          && cfg.Contains($"\nspellbook.qcy={SpellbookKnobs.QcY.FormatStored()}\n", StringComparison.Ordinal)
+                          && cfg.Contains($"\nspellbook.qcw={SpellbookKnobs.QcW.FormatStored()}\n", StringComparison.Ordinal)
+                          && cfg.Contains($"\nspellbook.qch={SpellbookKnobs.QcH.FormatStored()}\n", StringComparison.Ordinal),
+                    "KnobFile.Compose emits all Quickcast position and size keys");
+
+                var freshQc = new QuickcastWindow { Open = true };
+                freshQc.Layout(1920, 1080, 1f);
+                check.Expect(MathF.Abs(freshQc.X - expectedX) < 0.01f
+                          && MathF.Abs(freshQc.Y - expectedY) < 0.01f
+                          && MathF.Abs(freshQc.W - expectedW) < 0.01f
+                          && MathF.Abs(freshQc.H - expectedH) < 0.01f,
+                    $"fresh QuickcastWindow restores exact user-placed rect ({freshQc.X},{freshQc.Y},{freshQc.W},{freshQc.H} vs {expectedX},{expectedY},{expectedW},{expectedH})");
+
+                // Compact height (100px = MinDesignH at scale 1) is preserved without clamping to 120px
+                SpellbookService.PersistQuickcastSize(140f, 100f);
+                freshQc.Layout(1920, 1080, 1f);
+                check.Expect(MathF.Abs(freshQc.W - 140f) < 0.01f && MathF.Abs(freshQc.H - 100f) < 0.01f,
+                    $"Quickcast preserves minimum design height 100px without clamping ({freshQc.W}x{freshQc.H})");
+
+                // Quickcast open state and Spellbook position also arm cx.cfg writes
+                int armsBeforeOpen = KnobFile.HeldArms;
+                SpellbookService.PersistQuickcastOpen(true);
+                int armsAfterOpen = KnobFile.HeldArms;
+                SpellbookService.PersistBookPosition(320f, 180f);
+                int armsAfterBook = KnobFile.HeldArms;
+                string cfg2 = KnobFile.Compose();
+                check.Expect(armsAfterOpen > armsBeforeOpen && armsAfterBook > armsAfterOpen
+                          && cfg2.Contains("\nspellbook.qcopen=1\n", StringComparison.Ordinal)
+                          && cfg2.Contains("\nspellbook.placed=1\n", StringComparison.Ordinal)
+                          && cfg2.Contains("\nspellbook.x=320\n", StringComparison.Ordinal)
+                          && cfg2.Contains("\nspellbook.y=180\n", StringComparison.Ordinal),
+                    $"Quickcast open state and Spellbook position arm cx.cfg writes (arms {armsBeforeOpen}->{armsAfterOpen}->{armsAfterBook})");
+            }
+            finally
+            {
+                SpellbookKnobs.X.V = savedX;
+                SpellbookKnobs.Y.V = savedY;
+                SpellbookKnobs.Placed.V = savedPlaced;
+                SpellbookKnobs.QcX.V = savedQcX;
+                SpellbookKnobs.QcY.V = savedQcY;
+                SpellbookKnobs.QcW.V = savedQcW;
+                SpellbookKnobs.QcH.V = savedQcH;
+                SpellbookKnobs.QcPlaced.V = savedQcPlaced;
+                SpellbookKnobs.QcOpen.V = savedQcOpen;
+                SpellbookKnobs.QuickcastLocked.V = savedQcLocked;
+            }
+        }
+
         log.Info(check.Ok ? "Spellbook.SelfCheck: passed" : "Spellbook.SelfCheck: FAILED");
     }
 

@@ -14,10 +14,10 @@ internal static class InventoryKnobs
     internal static readonly Knob<string> Mode;
     internal static readonly Knob<float> Size, X, Y;
     internal static readonly TextStyle Text;
+    internal static readonly WindowPlacement Placement;
 
     /// <summary>The <see cref="Mode"/> values: vanilla page tabs, or one view scrolling through every page.</summary>
     internal const string ModeTabbed = "tabbed", ModeScrolled = "scrolled";
-    private const float RectMax = 16384f;
 
     static InventoryKnobs()
     {
@@ -51,8 +51,7 @@ internal static class InventoryKnobs
                              help: "Shows item weight in kilograms in tooltips (1 lb = 0.45 kg) while keeping pounds on the main window.").AllowServer();
         G.Section("Text");
         Text = new TextStyle(G, "the inventory", sized: false, changed: InventoryService.Relayout, tier: Tier.ChatOnly);
-        X = G.Slider("x", "x", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Y = G.Slider("y", "y", 0f, RectMax, 1f, 0f, tier: Tier.Hidden);
-        Placed = G.Toggle("placed", "placed", false, Tier.Hidden);
+        Placement = new WindowPlacement(G);
+        X = Placement.X; Y = Placement.Y; Placed = Placement.Placed;
     }
 }
