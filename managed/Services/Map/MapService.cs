@@ -389,13 +389,32 @@ public sealed unsafe class MapService : IExtenderService
 
     // ---- Draw passes ----
 
+    /// <summary>True when the persistent HUD minimap should paint. Intentionally omits
+    /// <see cref="Native.ModalPanelUp"/>: <see cref="Window.DropUnderGui"/> moves <c>MinimapWin</c>
+    /// to <see cref="UiLayer.UnderGui"/> so vanilla radials and modals draw over it without hiding it.</summary>
+    internal static bool ShouldShowMinimap(bool ready, bool enabled, bool minimapOn, bool inGame, bool hudToggledOff)
+        => ready && enabled && minimapOn && inGame && !hudToggledOff;
+
+    /// <summary>True when the minimap accepts pointer hit-tests and input: yields while a stock
+    /// modal (including the vanilla radial menu) or map overlay is open.</summary>
+    internal static bool ShouldInteractMinimap(bool show, bool modalUp, bool editorOpen, bool ctxOpen)
+        => show && !modalUp && !editorOpen && !ctxOpen;
+
+    /// <summary>True when a map hover tooltip (<see cref="Window.DrawOver"/> in <see cref="UiLayer.Popup"/>)
+    /// may paint: suppressed while a stock modal is open so it never floats over vanilla radials or dialogs.</summary>
+    internal static bool ShouldShowMapTip(bool surfaceVisible, bool modalUp, bool editorOpen, bool ctxOpen)
+        => surfaceVisible && !modalUp && !editorOpen && !ctxOpen;
+
+    /// <summary>True when the full area map window should paint. Intentionally omits
+    /// <see cref="Native.ModalPanelUp"/> so <see cref="Window.DropUnderGui"/> keeps it visible under stock modals.</summary>
+    internal static bool ShouldShowFullMap(bool open, bool enabled, bool inGame)
+        => open && enabled && inGame;
+
     private static bool CanShowMinimap()
-        => _s.Ready && MapKnobs.Enabled.V && MapKnobs.Minimap.V
-           && GameGate.InGame && !Native.ModalPanelUp()
-           && !_s.Model.Snap.HudToggledOff;
+        => ShouldShowMinimap(_s.Ready, MapKnobs.Enabled.V, MapKnobs.Minimap.V, GameGate.InGame, _s.Model.Snap.HudToggledOff);
 
     private static bool CanInteractMinimap()
-        => CanShowMinimap() && !_s.Editor.Open && !_s.CtxMenu.Open;
+        => ShouldInteractMinimap(CanShowMinimap(), Native.ModalPanelUp(), _s.Editor.Open, _s.CtxMenu.Open);
 
     private static void SyncModuleSession()
     {
@@ -428,6 +447,7 @@ public sealed unsafe class MapService : IExtenderService
         double nowSec = NowSec();
         EnsureFreshSnapshot(nowSec);
         if (!CanShowMinimap()) return;
+        if (Native.ModalPanelUp()) _s.Minimap.CancelDrags();
         if (!EnsureFacesAndLayout()) return;
 
         Skin? skin = _s.MinimapSkin.Begin(_s.Log);
@@ -440,7 +460,8 @@ public sealed unsafe class MapService : IExtenderService
 
     private static void DrawMinimapTip()
     {
-        if (!CanShowMinimap() || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || _s.Small == null) return;
+        if (!ShouldShowMapTip(CanShowMinimap(), Native.ModalPanelUp(), _s.Editor.Open, _s.CtxMenu.Open)
+            || _s.Tip == null || _s.Small == null) return;
         Skin? skin = _s.TipSkin.Begin(_s.Log);
         _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
         _s.Tip.Outline = Halo;
@@ -453,9 +474,8 @@ public sealed unsafe class MapService : IExtenderService
     {
         ProcessPendingMasterSync();
         SyncModuleSession();
-        if (!_s.Full.Open || !MapKnobs.Enabled.V) return;
-        if (!GameGate.InGame || Native.ModalPanelUp())
-            return;
+        if (!ShouldShowFullMap(_s.Full.Open, MapKnobs.Enabled.V, GameGate.InGame)) return;
+        if (Native.ModalPanelUp()) _s.Full.CancelDrags();
         double nowSec = NowSec();
         EnsureFreshSnapshot(nowSec);
         if (!_s.FullOpenedByPopup && _s.Model.IsMapDisabled(_s.Model.Snap.AreaId))
@@ -480,7 +500,9 @@ public sealed unsafe class MapService : IExtenderService
     private static void DrawFullMapTip()
     {
         GlyphAtlas? tipAtlas = _s.FullSmall ?? _s.Small;
-        if (!_s.Full.Open || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || tipAtlas == null) return;
+        if (!ShouldShowMapTip(ShouldShowFullMap(_s.Full.Open, MapKnobs.Enabled.V, GameGate.InGame),
+                              Native.ModalPanelUp(), _s.Editor.Open, _s.CtxMenu.Open)
+            || _s.Tip == null || tipAtlas == null) return;
         Skin? skin = _s.TipSkin.Begin(_s.Log);
         _s.Tip.Reset(tipAtlas.SolidU, tipAtlas.SolidV);
         _s.Tip.Outline = FullHalo;

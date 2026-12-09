@@ -459,6 +459,74 @@ internal static class MapSelfCheck
             }
         }
 
+        // 8. Stock modal / vanilla radial layering: minimap & full map stay visible under vanilla GUI
+        // while yielding pointer interaction and suppressing DrawOver tooltips (DropUnderGui contract).
+        {
+            check.Expect(MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: true, hudToggledOff: false)
+                         && !MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: false, hudToggledOff: false)
+                         && !MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: true, hudToggledOff: true),
+                         "ShouldShowMinimap shows in-game and hides on ESC/menu or H-toggled HUD");
+            check.Expect(MapService.ShouldInteractMinimap(show: true, modalUp: false, editorOpen: false, ctxOpen: false)
+                         && !MapService.ShouldInteractMinimap(show: true, modalUp: true, editorOpen: false, ctxOpen: false),
+                         "ShouldInteractMinimap yields pointer input while a stock modal or vanilla radial is open");
+            check.Expect(MapService.ShouldShowMapTip(surfaceVisible: true, modalUp: false, editorOpen: false, ctxOpen: false)
+                         && !MapService.ShouldShowMapTip(surfaceVisible: true, modalUp: true, editorOpen: false, ctxOpen: false),
+                         "ShouldShowMapTip suppresses Popup-band tooltips while a stock modal or vanilla radial is open");
+            check.Expect(MapService.ShouldShowFullMap(open: true, enabled: true, inGame: true)
+                         && !MapService.ShouldShowFullMap(open: true, enabled: true, inGame: false),
+                         "ShouldShowFullMap stays visible in-game and hides when leaving in-game");
+
+            CX.Ui.UiHost.Alone(() =>
+            {
+                bool modalUp = false;
+                var drawnBands = new List<CX.Ui.UiLayer>();
+                int tipDraws = 0;
+                CX.Ui.UiLayer currentBand = default;
+                var win = new CX.Ui.Window(0, 0, 100, 100)
+                {
+                    Focusable = false,
+                    CapturesPointer = true,
+                    DropUnderGui = () => modalUp,
+                    RaiseAboveNui = static () => true,
+                    DrawContent = () =>
+                    {
+                        if (MapService.ShouldShowMinimap(ready: true, enabled: true, minimapOn: true, inGame: true, hudToggledOff: false))
+                            drawnBands.Add(currentBand);
+                    },
+                    DrawOver = () =>
+                    {
+                        if (MapService.ShouldShowMapTip(true, modalUp, editorOpen: false, ctxOpen: false))
+                            tipDraws++;
+                    },
+                    HitTestOverride = (px, py)
+                        => MapService.ShouldInteractMinimap(true, modalUp, editorOpen: false, ctxOpen: false)
+                           && px >= 0f && px <= 100f && py >= 0f && py <= 100f,
+                };
+
+                void RunFrame()
+                {
+                    drawnBands.Clear();
+                    tipDraws = 0;
+                    foreach (CX.Ui.UiLayer layer in CX.Ui.UiHost.Layers)
+                    {
+                        currentBand = layer;
+                        CX.Ui.UiHost.DrawFrame(layer);
+                    }
+                }
+
+                RunFrame();
+                bool hitIdle = CX.Ui.UiHost.HitTest(50f, 50f) == win;
+                check.Expect(drawnBands.Count == 1 && drawnBands[0] == CX.Ui.UiLayer.AboveNui && tipDraws == 1 && hitIdle,
+                             $"without a modal, minimap draws in AboveNui with tooltip and takes hits (bands={drawnBands.Count}, tip={tipDraws}, hit={hitIdle})");
+
+                modalUp = true;
+                RunFrame();
+                bool hitModal = CX.Ui.UiHost.HitTest(50f, 50f) == win;
+                check.Expect(drawnBands.Count == 1 && drawnBands[0] == CX.Ui.UiLayer.UnderGui && tipDraws == 0 && !hitModal,
+                             $"with a vanilla radial/modal open, minimap stays visible in UnderGui without tooltip or hit steal (bands={drawnBands.Count}, band={(drawnBands.Count > 0 ? drawnBands[0] : (CX.Ui.UiLayer)(-1))}, tip={tipDraws}, hit={hitModal})");
+            });
+        }
+
         log.Info(check.Ok ? "MapSelfCheck: passed" : "MapSelfCheck: FAILED");
     }
 }
