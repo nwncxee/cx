@@ -111,6 +111,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_drag` | `1`: the client drags the elements declared in `drag.<id>` lines and answers a release with `drop;<pressed id>;<id under the pointer>` (see [Drag and drop](#drag-and-drop)). Needs the NUI element hit test, and the knobs `nui.enabled` and `nui.drag` |
 | `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
 | `cx_cap_map` | `1`: the CX area map & persistent minimap is active (`map.enabled` on and hooks resolved), supporting custom markers (`map.marker.<id>`), custom illustrated map overlays (`map.overlay` / `map.overlay.<area_resref>`), transient pings (`map.ping`), zero-polling server clock sync (`map.time`), header overrides (`map.title` / `map.subtitle`), and click/marker/ping `UiEvent`s (see [Area map & minimap](#area-map--minimap)) |
+| `cx_cap_lut` | `1`: 3D color-grading LUTs are active (Alloy capable, HDR resolve configured, and `lut.enabled` on), supporting server-shipped `.txt` (Adobe `.cube`) and `.tga` (2D strip or Hald CLUT) 3D LUTs via `lut.*` knobs, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` (see [Color grading (LUT)](#color-grading-lut)) |
 
 A property is sent only while the capability is live: its hooks resolved and its knob (`nui.enabled`,
 `nui.itemicons`, `nui.cards`) is on. **Absent or `0` means the client does not draw it**; send the vanilla version (a plain
@@ -965,6 +966,35 @@ networking contract (`0x20/0x02`, `0x20/0x05`, `0x20/0x03`, GUI events `7`, `8`,
 - `map;marker;<id>` — emitted when the player clicks a `clickable: true` custom marker.
 - `map;ping;<area_resref>;<x>;<y>` — emitted when the player pings a location (Alt+Click or right-click *Ping Location*), letting servers relay party pings back via `map.ping`.
 - `map;click;<area_resref>;<x>;<y>` — emitted when `map.click.route=server` and the player clicks the map.
+
+## Color grading (LUT)
+
+When a client advertises `cx_cap_lut=1`, a server can ship custom 3D color LUTs in its haks or NWSync and select them globally or per area.
+
+**Asset formats** (resolved by resref, 1–16 lowercase `[a-z0-9_]`, trying `.txt` then `.tga`):
+
+- **`.txt` (Adobe / Iridas `.cube` 3D LUT):** standard text `.cube` file packed as `.txt` (`ResType 10`), supporting `LUT_3D_SIZE` `2..65` (e.g. `17`, `33`, `65`), `DOMAIN_MIN`, `DOMAIN_MAX`, `LUT_3D_INPUT_RANGE`, `TITLE`, and `#` comments.
+- **`.tga` (lossless 24-bit or 32-bit TGA, uncompressed or RLE):** either a 2D horizontal strip (`N²×N`, `N` in `2..64`, e.g. `256×16` or `1024×32`, blue slices left-to-right, red across, green down) or a Hald CLUT square (`L³×L³`, `L` in `2..8`, e.g. `64×64` for 16³ or `512×512` for 64³). Both bottom-up and top-down TGA origins are handled automatically.
+
+**Policy keys and knobs** (both `PolicySet` and `cx_policy`):
+
+| key | value | meaning |
+|---|---|---|
+| `lut.enabled` | `0` \| `1` | Master switch (default `1`). |
+| `lut.name` | `<resref>` \| `none` | Active global LUT resref, or `none` to disable; empty releases the hold. |
+| `lut.strength` | `0..1` | Blend strength (default `1.0`). |
+| `lut.fade` | `0..10` | Crossfade duration in seconds when changing LUTs or moving between areas (default `0.5`, `0` = instant). |
+| `lut.area.<area_resref>` | `<resref>`, `none`, or JSON | Per-area LUT rule (up to 256 areas). JSON form: `{"resref": "lut_crypt", "strength": 0.85, "fade": 1.0}` (`strength` and `fade` optional). Empty value releases one area; `lut.area.*=` releases all area rules. |
+
+**Static content table (`cx_lut.2da`):** servers and single-player modules can also ship `cx_lut.2da` with columns `Area` (area resref or `*` default), `Lut` (resref or `none`/`****`), and optional `Strength` and `Fade` columns.
+
+**Precedence (highest to lowest):**
+1. `lut.area.<current_area_resref>` (per-area server policy)
+2. Server-held `lut.name` (dynamic `PolicySet` / `cx_policy` hold, or single-player `.git` `cx.lut.name`)
+3. `cx_lut.2da` exact area row, then `*` wildcard row
+4. Player's local `lut.name` knob
+
+Setting `none` at any higher level explicitly disables LUT grading without falling through to lower levels.
 
 ## Example
 

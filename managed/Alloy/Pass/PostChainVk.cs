@@ -20,6 +20,7 @@ internal static unsafe partial class PostChainVk
     private sealed class ResolveLocs
     {
         public int SkyBand = -1, InvVp = -1, Eye = -1, VFog = -1, VFogVp = -1, GlowUv = -1;
+        public int LutScale = -1, LutBias = -1, LutPrevScale = -1, LutPrevBias = -1;
     }
 
     /// <summary>The resolve's per-pass scalars, pushed rather than staged: the sky's gates and what tells it, the bloom strength,
@@ -146,6 +147,7 @@ internal static unsafe partial class PostChainVk
         ["uBloom"] = TextureSlots.PostBloom, ["uDepth"] = TextureSlots.PostDepth, ["uOverlay"] = TextureSlots.PostOverlay,
         ["uHist"] = TextureSlots.PostHist, ["uVel"] = TextureSlots.PostVel, ["uMask"] = TextureSlots.PostHdr,
         ["uReact"] = TextureSlots.PostReact, ["uWx"] = TextureSlots.PostWx, ["uGlow"] = TextureSlots.PostGlow,
+        ["uLut"] = TextureSlots.PostLut, ["uLutPrev"] = TextureSlots.PostLutPrev,
         ["texFBColor"] = TextureSlots.PostHdr, ["texFBDepth"] = TextureSlots.PostDepth,
     };
 
@@ -157,7 +159,7 @@ internal static unsafe partial class PostChainVk
                                            ImageId Mask = default, ImageId Edges = default, ImageId Area = default,
                                            ImageId Search = default, ImageId Weights = default,
                                            BufferBinding Storage = default, ImageId React = default, ImageId Wx = default,
-                                           ImageId Glow = default);
+                                           ImageId Glow = default, ImageId Lut = default, ImageId LutPrev = default);
 
     /// <summary>What the resolve tells sky from scene by: the world depth, sky where it is 0, or (<paramref name="Cover"/>)
     /// a sky coverage from 0 to 1 laid on the colour it grades. <paramref name="Fogged"/>: the fog already lies on bare sky.</summary>
@@ -188,7 +190,8 @@ internal static unsafe partial class PostChainVk
     /// <paramref name="load"/> is <see cref="LoadOp.DontCare"/> only where <paramref name="rect"/> is the whole of <paramref name="into"/>: a rect inside a larger target needs the clear for its margin.</summary>
     internal static bool Record(VkBackend vk, CommandList cl, ImageId hdr, SkyInput sky, GlowInput glow, ImageId into, bool last,
                                 int* viewport, int* rect, ImageId vel, ExtenderLog log, LoadOp load = LoadOp.Clear,
-                                float gamma = PostStack.EngineGamma, float vibrance = 0f, bool upscaled = false)
+                                float gamma = PostStack.EngineGamma, float vibrance = 0f, bool upscaled = false,
+                                LutPass.LutBind? lutOverride = null)
     {
         if (!Ensure(vk, log)) return false;
         PostVkState s = _s;
@@ -209,6 +212,7 @@ internal static unsafe partial class PostChainVk
         }
 
         ResolveLocs r = s.R;
+        LutPass.LutBind lut = lutOverride ?? LutPass.PrepareVk(vk, LutPass.NowSec, log);
         Matrix4x4 skyInvVp = AlloyRenderer.SkyInvVp;
         bool hasSky = skyInvVp != default;
         Matrix4x4 invVp = hasSky ? skyInvVp : AlloyRenderer.MainInvVp;
@@ -219,6 +223,10 @@ internal static unsafe partial class PostChainVk
         LooseBlock.Set(r.Eye, [eye.X, eye.Y, eye.Z]);
         FogVolume.Upload(r.VFog, r.VFogVp, capture: false);
         LooseBlock.Set(r.GlowUv, glow.Uv);
+        LooseBlock.Set(r.LutScale, lut.CurScaleW);
+        LooseBlock.Set(r.LutBias, lut.CurBias);
+        LooseBlock.Set(r.LutPrevScale, lut.PrevScaleW);
+        LooseBlock.Set(r.LutPrevBias, lut.PrevBias);
         var push = new ResolvePush
         {
             SkyRaw = Post.SkyRaw.V && hasSky ? 1 : 0,
@@ -247,7 +255,8 @@ internal static unsafe partial class PostChainVk
         cl.PushConstants(VkGlsl.PushTailAt, System.Runtime.InteropServices.MemoryMarshal.AsBytes(new ReadOnlySpan<ResolvePush>(in push)));
         // the velocity viz rides the bloom input: the two views are exclusive by construction
         Draw(cl, s.Resolve!, FormatOf(into), Blend.None, into, load, new Rect(rect[0], rect[1], rect[2], rect[3]), at,
-             new Inputs(hdr, motion && !vel.IsNull ? vel : bloom ? s.Bloom[0] : default, sky.Image, Glow: glow.Layer), log);
+             new Inputs(hdr, motion && !vel.IsNull ? vel : bloom ? s.Bloom[0] : default, sky.Image, Glow: glow.Layer,
+                        Lut: lut.Cur, LutPrev: lut.Prev), log);
         cl.EndLabel();
         if (!s.Said)
         {
@@ -471,6 +480,8 @@ internal static unsafe partial class PostChainVk
                 "uReact" => (t.React, s.Linear),
                 "uWx" => (t.Wx, s.Linear),
                 "uGlow" => (t.Glow, s.Linear),
+                "uLut" => (t.Lut, s.Linear),
+                "uLutPrev" => (t.LutPrev, s.Linear),
                 "uMask" => (t.Mask, s.Linear),
                 "uEdges" => (t.Edges, s.Linear),
                 "uArea" => (t.Area, s.Linear),
@@ -703,6 +714,8 @@ internal static unsafe partial class PostChainVk
             ResolveLocs r = s.R;
             r.SkyBand = p.Loc("uSkyBand"); r.InvVp = p.Loc("uInvVP"); r.Eye = p.Loc("uEyePos");
             r.VFog = p.Loc("uVFog"); r.VFogVp = p.Loc("uVFogVp"); r.GlowUv = p.Loc("uGlowUv");
+            r.LutScale = p.Loc("uLutScale"); r.LutBias = p.Loc("uLutBias");
+            r.LutPrevScale = p.Loc("uLutPrevScale"); r.LutPrevBias = p.Loc("uLutPrevBias");
         }, log, ResolveTail());
         s.ResolveStock = resolveStock && ShaderResource.Override(PostChain.ShdResolveFs, null) == null;
         s.Failed = s.Down == null || s.Up == null || s.Resolve == null || s.Ubo.IsNull;

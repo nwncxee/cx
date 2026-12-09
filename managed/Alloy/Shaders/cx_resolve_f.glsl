@@ -39,6 +39,15 @@ uniform int uGlowOn;
 // Where the glow layer holds this pixel: a jitter ahead on FSR's unjittered frame, as the layer is drawn jittered and
 // never reaches FSR; 0 where the resolve reads the jittered frame itself.
 uniform vec2 uGlowUv;
+// Display-space 3D colour-grading LUTs (current + outgoing during crossfade).
+// Scale.xyz = ((N-1)/N) / (domMax - domMin), Scale.w = blend weight (0 = inactive);
+// Bias.xyz = (0.5/N) - domMin * Scale.xyz.
+uniform sampler3D uLut;
+uniform sampler3D uLutPrev;
+uniform vec4 uLutScale;
+uniform vec4 uLutBias;
+uniform vec4 uLutPrevScale;
+uniform vec4 uLutPrevBias;
 #include "cx_postcolor.glsl"
 #include "cx_glow.glsl"
 #include "cx_postdither.glsl"
@@ -52,6 +61,19 @@ float CxSky()
 }
 
 float CxResolveLuma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+
+// Display-space 3D LUT colour grading, with optional crossfade from the previous LUT.
+vec3 CxApplyLut(vec3 c)
+{
+    float w1 = uLutScale.w;
+    float w0 = uLutPrevScale.w;
+    if (w1 <= 0.0 && w0 <= 0.0) return c;
+    vec3 src = max(c, vec3(0.0));
+    vec3 outc = c * max(1.0 - w0 - w1, 0.0);
+    if (w0 > 0.0) outc += texture(uLutPrev, src * uLutPrevScale.xyz + uLutPrevBias.xyz).rgb * w0;
+    if (w1 > 0.0) outc += texture(uLut, src * uLutScale.xyz + uLutBias.xyz).rgb * w1;
+    return outc;
+}
 
 // Folded stock gamma and vibrance in display space when no earlier post-stack stage runs separately.
 vec3 CxFoldPost(vec3 c)
@@ -134,7 +156,7 @@ void main()
         raw = CxGlowOver(CxEncode(c + g + overlay), glow);
         if (graded <= 0.0)
         {
-            frag = vec4(CxDither(CxFoldPost(raw), gl_FragCoord.xy, uDither), hdr.a);
+            frag = vec4(CxDither(CxFoldPost(CxApplyLut(raw)), gl_FragCoord.xy, uDither), hdr.a);
             return;
         }
     }
@@ -145,6 +167,7 @@ void main()
     vec3 outc = CxEncode(c);
     outc = CxGlowOver(outc, glow);
     if (graded < 1.0) outc = mix(raw, outc, graded);
+    outc = CxApplyLut(outc);
     outc = CxFoldPost(outc);
     // Dithered in DISPLAY space, after the encode: this is where the frame meets 8 bits (or, when
     // the post stack takes it, uDither is 0 and the stack's last stage dithers instead).

@@ -246,6 +246,14 @@ internal static class RenderPasses
             ContextLost = PostChain.Forget,
             Stats = f => "post " + PostChain.Stats(f),
         }, log);
+        r.Register(new PassLifecycle
+        {
+            Name = "lut",
+            Attach = LutPass.Attach,
+            SelfCheck = l => LutPass.SelfCheck(l),
+            ContextLost = LutPass.Forget,
+            Stats = _ => LutPass.Stats(),
+        }, log);
         // #375: the display-space stack after the resolve; its dials are the post group's. No Revoke -- it
         // captures nothing from the world; its inputs are the engine's option globals, read per frame.
         // #388: the camera velocity target the accumulator reprojects through. Revoke resets the previous

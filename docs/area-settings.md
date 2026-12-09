@@ -16,6 +16,9 @@ An area's settings are its own **local variables**, named `cx.` and a knob key:
 | `cx.air.enabled` | int | `1` the area's air, `0` none |
 | `cx.air.place` | string | `crypt`: the area takes that place's air (`none`, `crypt`, `city`, `forest`, `meadow`, `desert`, `frost`, `ash`, `swamp`, `coastal`); `auto` reads its tileset and tiles |
 | `cx.air.dust` | float | `0.5`, from `0` to `2` |
+| `cx.lut.name` | string | `lut_crypt`: 3D color LUT resref (`.txt` Adobe `.cube` or `.tga` strip/Hald CLUT), or `none` |
+| `cx.lut.strength` | float | `0.85`, from `0` to `1` |
+| `cx.lut.fade` | float | `1.0`, transition seconds from `0` to `10` |
 
 A switch is an int (0 or 1), a dial is a float (an int works too), a choice is a string. `/knobs` in the client lists
 every key with its range. The prefix is read in any case, so `CX.vfog.haze` works too.
