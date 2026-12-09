@@ -148,6 +148,7 @@ internal static partial class GpuGolden
         DisplacementFadeApprovedSelfCheck(vk, check, log);
         ColourFilterApprovedSelfCheck(vk, check, log);
         HighlightResolveSelfCheck(vk, check, log);
+        LutApprovedSelfCheck(vk, check, log);
         HighlightWalkSelfCheck(vk, check, log);
         BlendedReactiveSelfCheck(vk, check, log);
         AoContactSelfCheck(vk, check, log);

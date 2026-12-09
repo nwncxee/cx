@@ -62,6 +62,9 @@ internal static class TextureSlots
     /// <summary>The additive particles' display-space layer at the resolve. <see cref="PostHist"/>'s unit: the resolve
     /// reads no history.</summary>
     internal const uint PostGlow = PostHist;
+    /// <summary>The 3D colour-grading LUTs at the resolve (<c>uLut</c> and <c>uLutPrev</c> during crossfade).
+    /// Units 16 and 17: free in the post bracket and never colliding with <c>uHdr</c>..<c>uVel</c>.</summary>
+    internal const uint PostLut = 16, PostLutPrev = 17;
     /// <summary>The SCENE's environment map, which vanilla's water reflects. Shares
     /// <see cref="Probe"/>'s unit -- the water program stopped sampling the probe when the port replaced
     /// Alloy's own reflection with stock's, so the two are never live in one program. A sampler2D here and
@@ -318,6 +321,8 @@ internal static class TextureSlots
         check.Expect(PostChain.ResolveFs.Contains("uniform sampler2D uDepth;"), $"{PostDepth} uDepth");
         check.Expect(PostChain.ResolveFs.Contains("uniform sampler2D uOverlay;"), $"{PostOverlay} uOverlay");
         check.Expect(PostChain.ResolveFs.Contains("uniform sampler2D uGlow;"), $"{PostGlow} uGlow");
+        check.Expect(PostChain.ResolveFs.Contains("uniform sampler3D uLut;"), $"{PostLut} uLut");
+        check.Expect(PostChain.ResolveFs.Contains("uniform sampler3D uLutPrev;"), $"{PostLutPrev} uLutPrev");
         // #375: the post stack reuses the resolve's two units, after it and in the same bracket.
         check.Expect(PostStack.PostStageHead.Contains("uniform sampler2D uSrc;"), $"{PostHdr} uSrc (post stack)");
         check.Expect(PostStack.PostStageHead.Contains("uniform sampler2D uDepth;"), $"{PostBloom} uDepth (post stack)");

@@ -904,6 +904,10 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | post.knee | Bloom knee | S | 0–1 step 0.05 · 0.5 | A | L | Bloom | |
 | post.taasharp | TAA sharpness | S | 0–1 step 0.05 · 0.3 | A | L | Anti-aliasing | Undoes the softness the history blend leaves. 0 = the raw resolve. |
 | post.acesmix / tmknee / dither / taablend / taau / halfres / stack / fbpost / toonbands / toonink / toonedge / viz / clearviz / skyraw | — | T, S | as declared | C | L | — | tone-curve details, the TAA history weight and upsample, half-resolution AO, the stock framebuffer effects (gamma, sharpen, vibrance, SMAA, toon) and the visualisers |
+| lut.enabled | Color grading (LUT) | T | on | U | L | — | Applies a 3D color look-up table (LUT) for area or server color grading. |
+| lut.name | Active LUT | X | "" | A | L | — | 3D LUT resref (`.txt` Adobe `.cube` or `.tga` strip/Hald CLUT) from haks, NWSync, or override. Blank or `none` disables grading. |
+| lut.strength | LUT strength | S | 0–1 step 0.05 · 1 | U | L | — | Blend strength of the active color LUT (0 = ungraded, 1 = full grading). |
+| lut.fade | LUT transition | S | 0–10 step 0.25 · 0.5 | A | L | — | Seconds to smoothly crossfade when switching LUTs or moving between areas (0 = instant). |
 | dof.enabled | Depth of field | T | off | U | L | — | Blurs what is nearer or farther than the focus, keeping the interface sharp. |
 | dof.amount | Amount | S | 0–5 step 0.05 · 1 | U | L | — | How quickly the blur grows with distance from the focus. |
 | dof.deadzone | Dead zone | S | 0–10 m step 0.1 · 3 | U | L | — | How deep the sharp band around the focus is. |

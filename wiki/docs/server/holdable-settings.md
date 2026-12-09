@@ -8,7 +8,7 @@ In-game, `/knobs` prints every key with its type, `[restart]` status, and allowe
 
 Servers can lock or override almost any **live** setting in **Graphics**, **Interface**, or **Controls**:
 
-- **Graphics:** volumetric fog (`vfog.*`), air & ground mist (`air.*`), fog (`fog.*`), grass (`grass.*`), live weather settings (`weather.*`), shadows (`shadow.*`), lighting (`light.*`), post-processing (`post.*`), ambient occlusion (`ao.*`), depth of field (`dof.*`), particles (`particles.*`), water (`water.*`), animations (`anim.*`), selection highlight & invisibility thickness (`alloy.highlight`, `alloy.ghost`, `alloy.lod`, etc.), and out-of-sight silhouettes (`silhouette.enabled`).
+- **Graphics:** volumetric fog (`vfog.*`), air & ground mist (`air.*`), fog (`fog.*`), grass (`grass.*`), live weather settings (`weather.*`), shadows (`shadow.*`), lighting (`light.*`), post-processing (`post.*`), 3D color LUTs (`lut.*`, `lut.area.<area_resref>`), ambient occlusion (`ao.*`), depth of field (`dof.*`), particles (`particles.*`), water (`water.*`), animations (`anim.*`), selection highlight & invisibility thickness (`alloy.highlight`, `alloy.ghost`, `alloy.lod`, etc.), and out-of-sight silhouettes (`silhouette.enabled`).
 - **Interface:** look, palette, fonts, and tooltips (`ui.look`, `ui.palette`, `ui.typeface`, `ui.weight`, `ui.style`, `ui.stocktips`, `ui.tipdelay`, `ui.tipfadein`, `ui.tipfadeout`, `<group>.typeface` / `weight` / `style`), inventory (`inventory.*`), spellbook (`spellbook.*`), area map & minimap (`map.*`), dialog (`dialog.*`), chat/snippets (`chat.*`, `snippets.*`), quickbar (`quickbar.*`), nameplates (`nameplate.*`), combat text (`combattext.*`), radial menu (`radial.*`), FPS readout (`fps.*`), NUI (`nui.*`), plus component policy keys (`*.skin.*`, `map.marker.*`, `map.overlay`, `map.ping`, `map.time`, `daynight.server`).
 - **Controls:** server hotkeys (`hotkeys.enabled=0` only — see below), free camera (`free.enabled=0` / `free.*`), Interact (`interact.*`), Tab-target (`tabtarget.*`), camera modes (`chase.*`, `topdown.*`, `driving.*`), and `actioncam.*`.
 
@@ -52,6 +52,18 @@ Servers cannot override:
 
 !!! note "When server-held `air.*` takes effect"
     Server-held `air.*` changes apply on the **next area entry**, while the player's own `air.enabled` toggle acts immediately. See [Air and Ground Mist](../assets/air-and-ground-mist.md).
+
+## Color grading LUTs (`lut.*`)
+
+| Key | Type & range | Default | What it sets |
+| --- | --- | --- | --- |
+| `lut.enabled` | bool (`0` / `1`) | `1` | Enables 3D color LUT grading |
+| `lut.name` | string (resref or `none`) | `""` | Active global 3D LUT resref (`.txt` Adobe `.cube` or `.tga` strip/Hald CLUT) |
+| `lut.strength` | float `0`–`1` | `1` | Blend strength of the active LUT |
+| `lut.fade` | float `0`–`10` | `0.5` | Crossfade duration in seconds when switching LUTs or entering another area (`0` = instant) |
+| `lut.area.<area_resref>` | resref, `none`, or JSON | — | Per-area LUT policy rule (`{"resref":"lut_crypt","strength":0.85,"fade":1.0}`); overrides global `lut.name` and `cx_lut.2da` while the player is in `<area_resref>` |
+
+Servers can also ship a static `cx_lut.2da` table (`Area`, `Lut`, optional `Strength`, optional `Fade`, `*` for module default) in a hak or NWSync so per-area LUTs work with no scripting at all. See [Color Grading (3D LUTs)](../assets/color-grading-luts.md) for supported formats, creation workflows, precedence, and scripting examples.
 
 ## UI & tooltips (`ui.*`)
 

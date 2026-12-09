@@ -80,6 +80,7 @@ Always check with `>=` (capability numbers increase as new fields are added), an
 | `cx_cap_heldpick` | `2` | `held.pick.*` and `held.confirm` |
 | `cx_cap_policy` | `1` | Headless `{"cx_policy": ...}` session settings via `NuiCreate` |
 | `cx_cap_map` | `1` | [Area Map & Minimap](map-and-minimap.md): custom markers (`map.marker.*`), illustrated overlays (`map.overlay`), sonar pings (`map.ping`), zero-polling server clock sync (`map.time`), title overrides, and click/marker/ping events |
+| `cx_cap_lut` | `1` | [Color Grading (3D LUTs)](../assets/color-grading-luts.md): server-shipped `.txt` (Adobe `.cube`) and `.tga` (strip / Hald CLUT) LUTs via `lut.*`, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` |
 
 ## One window for both CX and vanilla players
 
