@@ -32,6 +32,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         Focusable = false,
         AllowsActionCamera = true,
         CapturesPointer = true,
+        AboveScreenFade = true,
         RaiseAboveNui = static () => DialogKnobs.AboveNui.V,
         DrawContent = Draw,
         OnMouseButton = OnMouseButton,

@@ -120,7 +120,7 @@ public sealed unsafe partial class ChatService
     /// <paramref name="draft"/> takes back the line parked on the target tab (<c>chat.drafts</c>).</summary>
     private static void Open(bool draft = true)
     {
-        if (_layout == null || !GameGate.InGame) return;
+        if (_layout == null || !GameGate.InGame || GameGate.ScreenFade) return;
         int ti = _layout.TypingWindow();
         if (ti < 0) return;
         if (ti != _layout.FocusedIndex)

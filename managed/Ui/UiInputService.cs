@@ -270,7 +270,7 @@ public sealed unsafe class UiInputService : IExtenderService
         Window? top = null;
         (float X, float Y, float W, float H) area = default;
         foreach (Window w in UiHost.Windows)
-            if ((top == null || w.Order > top.Order) && w.EscArea?.Invoke() is { } a) { top = w; area = a; }
+            if (!w.UnderScreenFade && (top == null || w.Order > top.Order) && w.EscArea?.Invoke() is { } a) { top = w; area = a; }
         return top != null && top.Band < UiLayer.AboveNui && EscNui.CloseOver(nuklear, area.X, area.Y, area.W, area.H);
     }
 

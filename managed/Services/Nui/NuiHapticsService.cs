@@ -84,6 +84,7 @@ internal static unsafe class NuiHapticsService
                 Layer = UiLayer.BelowNui,
                 Focusable = false,
                 CapturesPointer = false,
+                AboveScreenFade = true,
                 HitTestOverride = static (_, _) => false,
                 DrawContent = DrawShadows,
             };
@@ -94,6 +95,7 @@ internal static unsafe class NuiHapticsService
                 Layer = UiLayer.AboveNui,
                 Focusable = false,
                 CapturesPointer = false,
+                AboveScreenFade = true,
                 HitTestOverride = static (_, _) => false,
                 DrawContent = DrawPressFeedback,
             };

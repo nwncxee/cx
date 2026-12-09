@@ -605,6 +605,12 @@ public static unsafe partial class EngineLayout
     /// <c>"OPTIONS_MAIN"</c>) toggles an open panel closed, else news one here and activates it;
     /// <c>HandleOptionsPanelClose</c> nulls it before <c>CGuiPanel::Deactivate</c> deletes it.</summary>
     public static readonly int InGameGuiOptionsPanel = Field<IntPtr>("CGuiInGame", "optionsPanel");
+    /// <summary>CGuiInGame -&gt; the lazily-created <c>CGuiFadePanel*</c> driven by <c>FadeToBlack</c>,
+    /// <c>FadeFromBlack</c>, <c>StopFade</c> and <c>BlackScreen</c> (Cutscene minors 3–6), null until first used.
+    /// <c>CGuiInGame::GetFadePanel</c> (Linux @0x76df50, Windows rva 0x6f7820) caches it at +0xe0 on both builds;
+    /// <c>CGuiFadePanel</c> inherits <c>CGuiPanel</c>, so <see cref="CX.Engine.CGuiPanel.Shown"/> tracks whether the
+    /// full-screen fade quad is active.</summary>
+    public static readonly int InGameGuiFadePanel = Field<CX.Engine.CGuiPanel>("CGuiInGame", "fadePanel");
     /// <summary>CGuiPanel -&gt; state bits: 1 active, 2 hidden (<c>Hide</c>/<c>UnHide</c>), 4 force-hidden (<c>ForceVisible</c>
     /// clears both); the engine's own "shown" test is <c>== 1</c> (<c>Activate</c>'s event choice, <c>Hide</c>'s scene
     /// detach). Exported <c>Hide</c>/<c>UnHide</c>/<c>Activate</c> read it at Linux +0xb8 (@0x687160 / 0x687740 / 0x6878b0),

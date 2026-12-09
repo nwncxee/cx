@@ -690,6 +690,7 @@ pub enum LayoutId {
     InGameGuiDialog,
     InGameGuiChatWindow,
     InGameGuiOptionsPanel,
+    InGameGuiFadePanel,
     GuiPanelState,
     GuiManVpW,
     GuiManVpH,
@@ -1058,7 +1059,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1030] = [
+pub const LAYOUT_META: [LayoutMeta; 1031] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1723,6 +1724,7 @@ pub const LAYOUT_META: [LayoutMeta; 1030] = [
     LayoutMeta { row: "InGameGuiDialog", class_name: "CGuiInGame", field_name: "dialog", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InGameGuiChatWindow", class_name: "CGuiInGame", field_name: "chatWindow", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InGameGuiOptionsPanel", class_name: "CGuiInGame", field_name: "optionsPanel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "InGameGuiFadePanel", class_name: "CGuiInGame", field_name: "fadePanel", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiPanelState", class_name: "CGuiPanel", field_name: "state", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManVpW", class_name: "CGuiMan", field_name: "vpWidth", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiManVpH", class_name: "CGuiMan", field_name: "vpHeight", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2092,7 +2094,7 @@ pub const LAYOUT_META: [LayoutMeta; 1030] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1030;
+    pub const COUNT: usize = 1031;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2763,6 +2765,7 @@ impl LayoutId {
             "InGameGuiDialog" => Some(Self::InGameGuiDialog),
             "InGameGuiChatWindow" => Some(Self::InGameGuiChatWindow),
             "InGameGuiOptionsPanel" => Some(Self::InGameGuiOptionsPanel),
+            "InGameGuiFadePanel" => Some(Self::InGameGuiFadePanel),
             "GuiPanelState" => Some(Self::GuiPanelState),
             "GuiManVpW" => Some(Self::GuiManVpW),
             "GuiManVpH" => Some(Self::GuiManVpH),
@@ -9647,6 +9650,15 @@ pub mod views {
         #[inline]
         pub unsafe fn set_options_panel(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InGameGuiOptionsPanel)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn fade_panel(&self) -> CGuiPanel {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InGameGuiFadePanel)) as *const isize) };
+            CGuiPanel::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_fade_panel(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InGameGuiFadePanel)) as *mut isize, val_ptr) };
         }
         #[inline]
         pub unsafe fn action_queue_panel(&self) -> CPanelActionQueue {

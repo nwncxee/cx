@@ -55,6 +55,15 @@ public static class GameGate
         set => RustHost.SetGameGateFlag(4, value);
     }
 
+    /// <summary>The engine's <c>CGuiFadePanel</c> (<c>FadeToBlack</c>, <c>FadeFromBlack</c>, <c>BlackScreen</c>) is
+    /// currently active and painting its full-screen black quad inside the engine panel pass. HUD windows drop to
+    /// <c>UiLayer.UnderGui</c> and yield input while true so the fade quad covers them smoothly like vanilla.</summary>
+    public static bool ScreenFade
+    {
+        get => RustHost.GameGateFlag(5);
+        set => RustHost.SetGameGateFlag(5, value);
+    }
+
     /// <summary>The live <c>CGuiInGame*</c> the frame host already walked to for the gate above, or Zero outside a
     /// module: stashed rather than re-walked, since the walk is four dereferences off <c>g_pAppManager</c>. Valid
     /// only for the frame that wrote it. Backed by an atomic pointer slot in Rust.</summary>

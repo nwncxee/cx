@@ -77,7 +77,7 @@ public sealed unsafe class HeldImageService : IExtenderService
             log.Always("HeldImage: the item icons or the pointer read did not resolve -- no held image");
             return;
         }
-        new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, DrawContent = Frame };
+        new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, AboveScreenFade = true, DrawContent = Frame };
         _s.Ready = true;
         Capabilities.Register("heldpick", 2, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V && NuiHitTest.Armed);
         Capabilities.Register("heldimage", 3, static () => _s.Ready && NuiKnobs.Enabled.V && NuiKnobs.HeldImage.V);

@@ -84,6 +84,7 @@ public sealed unsafe class UiHostService : IExtenderService
         _gearWindow = new Window(0, 0, 0, 0)
         {
             Focusable = false,
+            AboveScreenFade = true,
             DrawContent = DrawGear,
             OnMouseButton = OnGearButton,
             OnMouseMotion = OnGearMotion,
@@ -497,10 +498,11 @@ public sealed unsafe class UiHostService : IExtenderService
     // (win+0xc68) stays 0 -- module presence + no-ESC-menu is the in-area signal now. A null `win` is the
     // main-menu case (no module) => hidden. The [uigate] log fires only on a state transition (rare).
     private static readonly IntPtr _appMgr = Native.Sym(SymbolMap.AppManager);
-    private static (IntPtr win, bool opt, bool hud, bool menu, bool options) _gateSig;
+    private static (IntPtr win, bool opt, bool hud, bool fade, bool menu, bool options) _gateSig;
 
     /// <summary>Recompute the gate and publish it onto <see cref="GameGate.InGame"/> / <see cref="GameGate.InModule"/> /
-    /// <see cref="GameGate.InWorld"/> / <see cref="GameGate.AtMainMenu"/> / <see cref="GameGate.OptionsOpen"/>.
+    /// <see cref="GameGate.InWorld"/> / <see cref="GameGate.AtMainMenu"/> / <see cref="GameGate.OptionsOpen"/> /
+    /// <see cref="GameGate.ScreenFade"/>.
     /// Hot, zero-alloc: guarded pointer reads at each hop; log only on transition. The module-unload edge and
     /// scale reaction are the content's to observe (chat resets its session on the InModule true->false edge).</summary>
     private static void RefreshGate()
@@ -510,6 +512,8 @@ public sealed unsafe class UiHostService : IExtenderService
         IntPtr win = gui.IsNull ? IntPtr.Zero : gui.ChatWindow;
         bool opt = !intern.IsNull && intern.OptionsPanelOpen != 0;   // ESC/game menu up
         bool hud = !gui.IsNull && gui.ToggledOff != 0;               // H: HUD toggled off
+        CGuiPanel fadePanel = gui.IsNull || EngineLayout.InGameGuiFadePanel == 0 ? default : gui.FadePanel;
+        bool fade = win != IntPtr.Zero && !fadePanel.IsNull && fadePanel.Shown;
         bool inWorld = win != IntPtr.Zero && !opt;
         bool show = inWorld && !hud;
         bool menu = win == IntPtr.Zero && !intern.IsNull && intern.MainMenuPanel != IntPtr.Zero;
@@ -521,15 +525,16 @@ public sealed unsafe class UiHostService : IExtenderService
         GameGate.InGame = show;
         GameGate.AtMainMenu = menu;
         GameGate.OptionsOpen = options;
+        GameGate.ScreenFade = fade;
 
-        var sig = (win, opt, hud, menu, options);
+        var sig = (win, opt, hud, fade, menu, options);
         if (sig != _gateSig)
         {
             bool leftModule = _gateSig.win != IntPtr.Zero && win == IntPtr.Zero;
             _gateSig = sig;
             if (leftModule) ServerPolicy.Clear();
             bool reached = !intern.IsNull && intern.ReachedMainMenu != 0;
-            _log?.Info($"[uigate] win=0x{win:x} opt={opt} hud={hud} menu={menu} options={options} reached={reached} -> inGame={show} inModule={win != IntPtr.Zero}");
+            _log?.Info($"[uigate] win=0x{win:x} opt={opt} hud={hud} fade={fade} menu={menu} options={options} reached={reached} -> inGame={show} inModule={win != IntPtr.Zero}");
         }
     }
 

@@ -289,7 +289,7 @@ public static partial class UiHost
     {
         get
         {
-            for (int i = 0; i < _windows.Count; i++) if (_windows[i].SuppressChords) return true;
+            for (int i = 0; i < _windows.Count; i++) if (_windows[i].SuppressChords && !_windows[i].UnderScreenFade) return true;
             return false;
         }
     }
@@ -302,7 +302,7 @@ public static partial class UiHost
         get
         {
             for (int i = 0; i < _windows.Count; i++)
-                if (_windows[i].SuppressChords && !_windows[i].AllowsActionCamera) return true;
+                if (_windows[i].SuppressChords && !_windows[i].AllowsActionCamera && !_windows[i].UnderScreenFade) return true;
             return false;
         }
     }
@@ -313,7 +313,7 @@ public static partial class UiHost
     {
         get
         {
-            for (int i = 0; i < _windows.Count; i++) if (_windows[i].WantsKeyboard) return true;
+            for (int i = 0; i < _windows.Count; i++) if (_windows[i].WantsKeyboard && !_windows[i].UnderScreenFade) return true;
             return false;
         }
     }
@@ -329,6 +329,7 @@ public static partial class UiHost
         bool esc = key == SdlEscape;
         foreach (Window next in TopmostFirst())
         {
+            if (next.UnderScreenFade) continue;
             if ((next.SuppressChords || esc) && next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
         return false;
@@ -371,14 +372,14 @@ public static partial class UiHost
         if (captureOnly)
         {
             foreach (Window next in TopmostFirst())
-                if (TakesBeforeNui(next, x, y) && offer.Offer(next)) return true;
+                if (!next.UnderScreenFade && TakesBeforeNui(next, x, y) && offer.Offer(next)) return true;
             return false;
         }
         for (int pass = 0; pass < 2; pass++)
         {
             bool modal = pass == 0;
             foreach (Window next in TopmostFirst())
-                if (next.SuppressChords == modal && offer.Offer(next)) return true;
+                if (!next.UnderScreenFade && next.SuppressChords == modal && offer.Offer(next)) return true;
         }
         return false;
     }
@@ -395,6 +396,7 @@ public static partial class UiHost
     {
         foreach (Window next in TopmostFirst())
         {
+            if (next.UnderScreenFade) continue;
             if (captureOnly && !TakesBeforeNui(next, x, y)) continue;
             if (next.OnMouseMotion != null && next.OnMouseMotion(x, y)) return true;
         }
@@ -454,11 +456,13 @@ public static partial class UiHost
         // Pass 1: the topmost full keyboard owner eats everything.
         foreach (Window next in TopmostFirst())
         {
+            if (next.UnderScreenFade) continue;
             if (next.WantsKeyboard) { next.OnKey?.Invoke(key, sdlMods); return true; }
         }
         // Pass 2: selective consumers, topmost-first.
         foreach (Window next in TopmostFirst())
         {
+            if (next.UnderScreenFade) continue;
             if (next.OnKey != null && next.OnKey(key, sdlMods)) return true;
         }
         return false;
@@ -470,6 +474,7 @@ public static partial class UiHost
     {
         foreach (Window next in TopmostFirst())
         {
+            if (next.UnderScreenFade) continue;
             if (next.WantsKeyboard) { next.OnText?.Invoke(payload); return true; }
         }
         return false;
@@ -520,7 +525,12 @@ public static partial class UiHost
             lastZ = next.Z;
             next.DrawContent?.Invoke();
         }
-        if (layer == UiLayer.Popup) for (int i = 0; i < _windows.Count; i++) _windows[i].DrawOver?.Invoke();
+        if (layer is UiLayer.UnderGui or UiLayer.Popup)
+        {
+            bool under = layer == UiLayer.UnderGui;
+            for (int i = 0; i < _windows.Count; i++)
+                if ((_windows[i].DrawBand == UiLayer.UnderGui) == under) _windows[i].DrawOver?.Invoke();
+        }
     }
 
     public static void AddChordConsumer(IChordConsumer c) { if (!_chords.Contains(c)) _chords.Add(c); }

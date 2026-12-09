@@ -148,6 +148,7 @@ offset	CGuiInGame	quickbar	0x60	0x60	# InGameGuiQuickbar
 offset	CGuiInGame	dialog	0x70	0x70	# InGameGuiDialog
 offset	CGuiInGame	chatWindow	0x8	0x8	# InGameGuiChatWindow
 offset	CGuiInGame	optionsPanel	0xd8	0xd8	# InGameGuiOptionsPanel
+offset	CGuiInGame	fadePanel	0xe0	0xe0	# InGameGuiFadePanel
 offset	CGuiPanel	state	0xb8	0xb0	# GuiPanelState
 offset	CClientExoAppInternal	quickChat	0x178	0x178	# InternalQuickChat (CX-780)
 offset	CQuickChat	current	0x8	0x8	# QuickChatCurrent

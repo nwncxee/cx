@@ -259,6 +259,7 @@ internal static unsafe partial class LightmapBake
         _surface = new Window(0, 0, 0, 0)
         {
             Focusable = false,
+            AboveScreenFade = true,
             OnKey = (key, _) => { if (!Held) return false; if (key == KeyEscape) Release("skipped"); return true; },
             OnMouseButton = (down, button, x, y) =>
             {
