@@ -7,9 +7,10 @@
 //!    walk cleanly (`SetWayPoints(0)`, `driving = 0`, `speedFactor = 0`, stationary idle animation) so neither
 //!    the waypoint cursor nor the server-stop skip branch can pin the player.
 //! 2. Chains `CNWCMessage::HandleServerToPlayerCreatureUpdate_Update` for the player creature to clear stale
-//!    `CNWCCreature::driving` before and after server updates whenever no drive key is held (or free camera is
-//!    active), preventing the vanilla drive sequence-echo gate and late in-flight drive packets from dropping
-//!    server stops or new click-to-move paths.
+//!    `CNWCCreature::driving` on entry whenever no drive key is held (or free camera is active), preventing
+//!    the vanilla drive sequence-echo gate from dropping server stops or click-to-move paths, while preserving
+//!    `driving` afterwards if the creature still has active waypoints in a non-forward drive animation
+//!    (sidestep/diagonal/backpedal) so `WalkUpdateLocation` does not rotate it into the travel vector.
 
 use alloc::format;
 use core::ffi::c_void;
@@ -17,7 +18,8 @@ use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 use cx_core::step_guard::{
     StepLedger, StepTestMode, WAYPOINT_STRIDE, crossed_waypoint_range, is_animation_stationary,
-    is_step_2d, is_substep_2d, should_clear_stale_driving, step_test_mode, stop_animation,
+    is_step_2d, is_substep_2d, post_update_driving, should_clear_stale_driving, step_test_mode,
+    stop_animation,
 };
 
 use crate::abi::{Vec3, VectorArg};
@@ -416,15 +418,19 @@ unsafe extern "C" fn on_creature_update(msg: isize, object_id: u32, flags: u32) 
         return unsafe { call_next_creature_update(msg, object_id, flags) };
     }
 
+    let mut was_driving = false;
+    let mut saved_special_walk = 0.0f32;
     if let Some(creature) = unsafe { player_creature_by_id(exo, object_id) } {
-        if unsafe { ensure_probe(creature.ptr, intern.ptr) }
-            && should_clear_stale_driving(
-                unsafe { creature.driving() != 0 },
+        if unsafe { ensure_probe(creature.ptr, intern.ptr) } {
+            was_driving = unsafe { creature.driving() != 0 };
+            saved_special_walk = unsafe { creature.special_walk() };
+            if should_clear_stale_driving(
+                was_driving,
                 unsafe { has_drive_input(intern) },
                 super::free_cam::active(),
-            )
-        {
-            unsafe { creature.set_driving(0) };
+            ) {
+                unsafe { creature.set_driving(0) };
+            }
         }
     }
 
@@ -432,12 +438,22 @@ unsafe extern "C" fn on_creature_update(msg: isize, object_id: u32, flags: u32) 
 
     if PROBE_OK.load(Ordering::Acquire) {
         if let Some(creature) = unsafe { player_creature_by_id(exo, object_id) } {
-            if should_clear_stale_driving(
-                unsafe { creature.driving() != 0 },
+            let driving_after = unsafe { creature.driving() != 0 };
+            let anim_after = unsafe { CNWCObject::new(creature.ptr).animation() } as u16;
+            let has_waypoints_after = unsafe { creature.waypoint_count() != 0 };
+            let next_driving = post_update_driving(
+                was_driving,
+                driving_after,
                 unsafe { has_drive_input(intern) },
                 super::free_cam::active(),
-            ) {
-                unsafe { creature.set_driving(0) };
+                anim_after,
+                has_waypoints_after,
+            );
+            if next_driving != driving_after {
+                unsafe { creature.set_driving(i32::from(next_driving)) };
+                if next_driving && !driving_after && saved_special_walk > 0.0 {
+                    unsafe { creature.set_special_walk(saved_special_walk) };
+                }
             }
         }
     }
