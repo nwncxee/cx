@@ -18,6 +18,8 @@ internal sealed class PinEditorModal
     private const uint KeyKpEnter = 0x40000058; // not-an-offset: SDLK_KP_ENTER
     private const byte BtnLeft = 1;
 
+    private static float ChromeScale => Metrics.Scale * MapKnobs.Scale.V;
+
     private readonly MultilineTextInput _editor = new() { MaxLength = 65535 };
 
     public bool Open { get; private set; }
@@ -37,7 +39,9 @@ internal sealed class PinEditorModal
     private float _delX0, _delY0, _delX1, _delY1;
     private float _closeX0, _closeY0, _closeX1, _closeY1;
     private int _hoverBtn; // 0 none, 1 save, 2 cancel, 3 delete, 4 close
+    private int _pressBtn;
     private bool _scrollHot;
+    private long _lastDrawTick;
 
     // Cached strings so steady frames allocate nothing.
     private string _coordText = "";
@@ -76,12 +80,15 @@ internal sealed class PinEditorModal
         else _layoutValid = false;
     }
 
-    public void Close()
+    public void Close(bool playSound = true)
     {
         if (!Open) return;
         Open = false;
         _layoutValid = false;
         _hoverBtn = 0;
+        _pressBtn = 0;
+        _lastDrawTick = 0;
+        if (playSound) UiSound.PlayClose();
         OnClose?.Invoke();
     }
 
@@ -94,6 +101,9 @@ internal sealed class PinEditorModal
         string text = _editor.Text;
         Open = false;
         _layoutValid = false;
+        _pressBtn = 0;
+        _lastDrawTick = 0;
+        UiSound.PlayButton();
         OnSave?.Invoke(editing, id, wx, wy, wz, text);
         OnClose?.Invoke();
     }
@@ -104,6 +114,9 @@ internal sealed class PinEditorModal
         uint id = PinId;
         Open = false;
         _layoutValid = false;
+        _pressBtn = 0;
+        _lastDrawTick = 0;
+        UiSound.PlayButton();
         OnDelete?.Invoke(id);
         OnClose?.Invoke();
     }
@@ -112,7 +125,7 @@ internal sealed class PinEditorModal
 
     public void Layout(int vw, int vh)
     {
-        float s = Metrics.Scale;
+        float s = ChromeScale;
         _w = Math.Clamp(480f * s, 320f * s, MathF.Max(320f * s, vw - 40f * s));
         _h = Math.Clamp(320f * s, 240f * s, MathF.Max(240f * s, vh - 40f * s));
         _x = MathF.Round((vw - _w) * 0.5f);
@@ -163,12 +176,17 @@ internal sealed class PinEditorModal
     {
         if (!Open) return;
         Layout(vw, vh);
-        float s = Metrics.Scale;
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        float dt = _lastDrawTick != 0 ? Math.Clamp((float)((double)(now - _lastDrawTick) / System.Diagnostics.Stopwatch.Frequency), 0f, 0.1f) : 0f;
+        _lastDrawTick = now;
+
+        float s = ChromeScale;
+        float bgAlpha = Math.Clamp(MapKnobs.FullOpacity.V, 0.25f, 1f);
 
         // Card frame & header bar (native art or flat theme palette)
         float hdrH = 30f * s;
-        UiChrome.Frame(b, skin, _x, _y, _x + _w, _y + _h);
-        UiChrome.Header(b, skin, _x, _y, _x + _w, _y + hdrH);
+        UiChrome.Frame(b, skin, _x, _y, _x + _w, _y + _h, bgAlpha);
+        UiChrome.Header(b, skin, _x, _y, _x + _w, _y + hdrH, bgAlpha);
 
         string title = IsEditing ? "Edit Map Pin" : "Add Map Pin";
         float titleBase = _y + (hdrH - text.LineHeight) * 0.5f + text.Ascent;
@@ -179,9 +197,14 @@ internal sealed class PinEditorModal
         UiText.Draw(b, small, _coordText, _x + 20f * s + tw, coordBase, Tx2, _closeX0 - 8f * s);
 
         // Close button
-        UiChrome.Close(b, skin, small, _closeX0, _closeY0, _closeX1, _closeY1, _hoverBtn == 4);
+        UiChrome.Close(b, skin, small, _closeX0, _closeY0, _closeX1, _closeY1, _hoverBtn == 4, 1f, _hoverBtn == 4 && _pressBtn == 4);
 
         // Multiline text editor
+        UiChrome.Edit(b, skin, _edX, _edY, _edX + _edW, _edY + _edH, focused: true, alpha: bgAlpha);
+        _editor.Scroll.Native = skin != null;
+        _editor.Scroll.Scale = s;
+        _editor.Scroll.Smooth = UiMotion.SmoothScroll;
+        _editor.Scroll.TickSmooth(dt);
         _editor.Draw(b, small, _edX, _edY, _edW, _edH, 6f * s, 1f, focused: true,
                      placeholder: "Type or paste your map pin note (Enter for newline, Ctrl+Enter to save)...",
                      skin: skin, scrollHot: _scrollHot);
@@ -189,10 +212,10 @@ internal sealed class PinEditorModal
         // Footer status & buttons
         float ftrY = _y + _h - 38f * s;
         if (skin == null)
-            Fill(b, _x + 1f, ftrY, _x + _w - 1f, ftrY + 1f, Border);
+            Fill(b, _x + 1f, ftrY, _x + _w - 1f, ftrY + 1f, Border, bgAlpha);
 
         if (IsEditing)
-            DrawButton(b, skin, small, _delX0, _delY0, _delX1, _delY1, "Delete", active: false, hot: _hoverBtn == 3, Warn, danger: true);
+            DrawButton(b, skin, small, _delX0, _delY0, _delX1, _delY1, "Delete", active: false, hot: _hoverBtn == 3, Warn, danger: true, pressed: _hoverBtn == 3 && _pressBtn == 3);
 
         // Character & line count (helpful for legacy free-text prompt limits)
         int chars = _editor.Length;
@@ -207,17 +230,18 @@ internal sealed class PinEditorModal
         float infoY = _saveY0 + (_saveY1 - _saveY0 - small.LineHeight) * 0.5f + small.Ascent;
         UiText.Draw(b, small, _cachedStatus, infoX, infoY, Tx3, _cancelX0 - 8f * s);
 
-        DrawButton(b, skin, small, _cancelX0, _cancelY0, _cancelX1, _cancelY1, "Cancel", active: false, hot: _hoverBtn == 2, Tx);
-        DrawButton(b, skin, small, _saveX0, _saveY0, _saveX1, _saveY1, IsEditing ? "Save" : "Add Pin", active: true, hot: _hoverBtn == 1, Hi);
+        DrawButton(b, skin, small, _cancelX0, _cancelY0, _cancelX1, _cancelY1, "Cancel", active: false, hot: _hoverBtn == 2, Tx, pressed: _hoverBtn == 2 && _pressBtn == 2);
+        DrawButton(b, skin, small, _saveX0, _saveY0, _saveX1, _saveY1, IsEditing ? "Save" : "Add Pin", active: true, hot: _hoverBtn == 1, Hi, pressed: _hoverBtn == 1 && _pressBtn == 1);
     }
 
     private static void DrawButton(VertexBatch b, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1,
-                                   string label, bool active, bool hot, ChromeCol fg, bool danger = false)
+                                   string label, bool active, bool hot, ChromeCol fg, bool danger = false, bool pressed = false)
     {
-        UiChrome.Button(b, skin, x0, y0, x1, y1, active, hot, danger);
+        UiChrome.Button(b, skin, x0, y0, x1, y1, active, hot, danger, pressed: pressed);
+        float po = UiChrome.PressOffset(pressed);
         float lw = UiText.Measure(font, label);
-        float bx = x0 + (x1 - x0 - lw) * 0.5f;
-        float by = y0 + (y1 - y0 - font.LineHeight) * 0.5f + font.Ascent;
+        float bx = x0 + (x1 - x0 - lw) * 0.5f + po;
+        float by = y0 + (y1 - y0 - font.LineHeight) * 0.5f + font.Ascent + po;
         UiText.Draw(b, font, label, bx, by, hot ? Hi : fg, x1 - 2f);
     }
 
@@ -226,23 +250,29 @@ internal sealed class PinEditorModal
         if (!Open) return false;
         if (btn != BtnLeft || !_layoutValid) return true;
 
-        float pad = 6f * Metrics.Scale;
+        float pad = 6f * ChromeScale;
         if (!down)
         {
+            int pressed = _pressBtn;
+            _pressBtn = 0;
             _editor.MouseUp();
+            if (pressed == 1 && InRect(mx, my, _saveX0, _saveY0, _saveX1, _saveY1)) { Commit(); return true; }
+            if ((pressed == 2 && InRect(mx, my, _cancelX0, _cancelY0, _cancelX1, _cancelY1))
+                || (pressed == 4 && InRect(mx, my, _closeX0, _closeY0, _closeX1, _closeY1)))
+            {
+                Close();
+                return true;
+            }
+            if (pressed == 3 && IsEditing && InRect(mx, my, _delX0, _delY0, _delX1, _delY1)) { DeleteCurrent(); return true; }
             return true;
         }
         if (_editor.MouseDown(small, _edX, _edY, _edW, _edH, pad, mx, my, (mods & SdlKeymod.Shift) != 0, clicks))
             return true;
 
-        if (InRect(mx, my, _saveX0, _saveY0, _saveX1, _saveY1)) { Commit(); return true; }
-        if (InRect(mx, my, _cancelX0, _cancelY0, _cancelX1, _cancelY1)
-            || InRect(mx, my, _closeX0, _closeY0, _closeX1, _closeY1))
-        {
-            Close();
-            return true;
-        }
-        if (IsEditing && InRect(mx, my, _delX0, _delY0, _delX1, _delY1)) { DeleteCurrent(); return true; }
+        if (InRect(mx, my, _saveX0, _saveY0, _saveX1, _saveY1)) { _pressBtn = 1; return true; }
+        if (InRect(mx, my, _cancelX0, _cancelY0, _cancelX1, _cancelY1)) { _pressBtn = 2; return true; }
+        if (IsEditing && InRect(mx, my, _delX0, _delY0, _delX1, _delY1)) { _pressBtn = 3; return true; }
+        if (InRect(mx, my, _closeX0, _closeY0, _closeX1, _closeY1)) { _pressBtn = 4; return true; }
 
         // Clicking outside modal card keeps modal open so an accidental misclick never loses a long note.
         return true;
@@ -252,7 +282,7 @@ internal sealed class PinEditorModal
     {
         if (!Open) return false;
         if (!_layoutValid) return true;
-        float pad = 6f * Metrics.Scale;
+        float pad = 6f * ChromeScale;
         _scrollHot = _editor.Scroll.Contains(mx, my);
         if (_editor.MouseMove(small, _edX, _edY, _edW, _edH, pad, mx, my))
             return true;
@@ -286,7 +316,7 @@ internal sealed class PinEditorModal
             Commit();
             return true;
         }
-        float pad = 6f * Metrics.Scale;
+        float pad = 6f * ChromeScale;
         _editor.Key(sdlKey, sdlMods, small, _editor.WrapWidth(_edW, pad), MathF.Max(20f, _edH - pad * 2f), out _);
         return true;
     }

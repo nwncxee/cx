@@ -115,6 +115,7 @@ public sealed unsafe partial class ChatService
             if (wc.W >= ChatWindow.MinW && wc.H >= ChatWindow.MinH)
             { win.X = wc.X; win.Y = wc.Y; win.W = wc.W; win.H = wc.H; }
             wc.ApplyTo(win);
+            win.ClampToMin();
             if (kept.Count > 0) win.SetTabs(kept.ToArray());
         }
     }

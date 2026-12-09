@@ -13,7 +13,7 @@ internal static class QuickbarKnobs
     internal static readonly Knob<bool> Enabled, Bars, Hidden, Compass, Replace, Labels, Placed, Locked, LockSlots, AboveNui;
     internal static readonly Knob<int> Align, Rows;
     internal static readonly Knob<string> Arrange;
-    internal static readonly Knob<float> Size, GapX, GapY, X, Y;
+    internal static readonly Knob<float> Size, Opacity, GapX, GapY, X, Y;
     /// <summary>The key rows of the plain, Shift and Ctrl sets.</summary>
     internal static readonly Knob<string>[] Keys;
     /// <summary>The flat look's colours, RGBA.</summary>
@@ -48,6 +48,8 @@ internal static class QuickbarKnobs
                              help: "Places extra quickbar sets stacked vertically or lined up side by side.").AllowServer();
         Size = G.Slider("size", "Bar scale", 0.5f, 3f, 0.05f, 1f, "x",
                         help: "Scales the CX quickbar buttons relative to your UI size.", changed: QuickbarService.Relayout).AllowServer();
+        Opacity = G.Slider("opacity", "Background opacity", 0.20f, 1f, 0.05f, 0.92f, "",
+                           help: "Background opacity of the CX quickbar.").AllowServer();
         Labels = G.Toggle("labels", "Show key labels", true,
                           help: "Displays each slot's bound key in the corner of the button.").AllowServer();
         Locked = G.Toggle("locked", "Lock bar position", false, changed: QuickbarService.Relayout,

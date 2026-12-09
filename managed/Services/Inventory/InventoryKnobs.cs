@@ -12,7 +12,7 @@ internal static class InventoryKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, DragDrop, Search, Kilograms, AboveNui, Placed, TakeAll, DragScroll;
     internal static readonly Knob<string> Mode;
-    internal static readonly Knob<float> Size, X, Y;
+    internal static readonly Knob<float> Size, Opacity, X, Y;
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement Placement;
 
@@ -30,6 +30,8 @@ internal static class InventoryKnobs
         Size = G.Slider("size", "Window scale", 0.75f, 3f, 0.05f, 1f, "x",
                         help: "Scales the inventory window relative to your UI size. Automatically shrinks to fit on screen.",
                         changed: InventoryService.Relayout).AllowServer();
+        Opacity = G.Slider("opacity", "Background opacity", 0.25f, 1f, 0.05f, 0.97f, "",
+                           help: "Background opacity of the inventory and container windows.").AllowServer();
         Mode = G.Dropdown("mode", "Page layout", new[] { ModeTabbed, ModeScrolled }, ModeScrolled, new[] { "Tabs", "Scroll" },
                           help: "Tabs matches the classic page tabs. Scroll combines all pages into one continuous scrollable view with page dividers.",
                           changed: InventoryService.Relayout).AllowServer();

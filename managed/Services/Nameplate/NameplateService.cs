@@ -830,7 +830,7 @@ public sealed unsafe class NameplateService : IExtenderService
         PlateMetrics m = PlateLayout.Measure(ov.ShowName ? nameW : 0f, nameLines, bandW, portrait, band,
                                              lineH, scale, ov.PreLines, ov.PostLines, ov.ExtraW);
 
-        if (background) EmitRect(ref n, su, sv, x, y, x + m.W, y + m.H, PlateBg.r, PlateBg.g, PlateBg.b, PlateBg.a * a);
+        if (background) EmitRect(ref n, su, sv, x, y, x + m.W, y + m.H, PlateBg.r, PlateBg.g, PlateBg.b, NameplateKnobs.BgOpacity.V * a);
 
         (float r, float g, float b) nc = PlateLayout.ReactionColor(e.Reaction);
         float colX = x + m.NameX;
@@ -921,7 +921,7 @@ public sealed unsafe class NameplateService : IExtenderService
             ChannelStyle st = StyleOf(ln.Channel);
             if (background)
                 EmitRect(ref n, su, sv, bx, cy, bx + bw, cy + bh,
-                         BubbleBg.r, BubbleBg.g, BubbleBg.b, BubbleBg.a * la);
+                         BubbleBg.r, BubbleBg.g, BubbleBg.b, NameplateKnobs.BgOpacity.V * la);
 
             EmitLineSpans(ref n, atlas, ln, bx + pad, cy + pad, la, lineH, st);
             cy += bh + gap;
@@ -944,7 +944,7 @@ public sealed unsafe class NameplateService : IExtenderService
         float cx = x + (w - m.W) * 0.5f;
         float boxA = a * e.Lines[e.TopLine].Alpha;
         if (background)
-            EmitRect(ref n, su, sv, cx, y, cx + m.W, y + m.H, BubbleBg.r, BubbleBg.g, BubbleBg.b, BubbleBg.a * boxA);
+            EmitRect(ref n, su, sv, cx, y, cx + m.W, y + m.H, BubbleBg.r, BubbleBg.g, BubbleBg.b, NameplateKnobs.BgOpacity.V * boxA);
 
         float colX = cx + m.ColX;
         int nameLines = name ? e.NameLineCount : 0;
@@ -1004,7 +1004,7 @@ public sealed unsafe class NameplateService : IExtenderService
                                out float bl, out float br, out float tipX);
         if (br > bl)
             EmitTri(ref n, su, sv, bl, bottom, br, bottom, tipX, bottom + th,
-                    BubbleBg.r, BubbleBg.g, BubbleBg.b, BubbleBg.a * ta);
+                    BubbleBg.r, BubbleBg.g, BubbleBg.b, NameplateKnobs.BgOpacity.V * ta);
     }
 
     // ---- channel styling ---------------------------------------------------------------------

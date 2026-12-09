@@ -179,6 +179,9 @@ public static unsafe partial class RustHost
     private static extern void cxrs_nui_scroll_unpack_pair(double d, float* lo, float* hi);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nui_set_motion(byte mode);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern ulong cxrs_nui_scroll_mark_cmd_buf(nint output);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -222,6 +225,7 @@ public static unsafe partial class RustHost
         lo = a; hi = b;
     }
 
+    internal static void NuiSetMotion(byte mode) => cxrs_nui_set_motion(mode);
     internal static ulong NuiScrollMarkCmdBuf(nint output) => cxrs_nui_scroll_mark_cmd_buf(output);
     internal static void NuiScrollScaleCmdBuf(nint output, ulong from, float alpha) => cxrs_nui_scroll_scale_cmd_buf(output, from, alpha);
 

@@ -49,8 +49,6 @@ public static partial class WindowRenderer
     private static uint EditRgb => Hi;
     /// <summary>Unread ephemeral tab: label + pulsing underline.</summary>
     private static uint UnreadRgb => Warn;
-    /// <summary>Soft drop shadow outside the frame: rings of 1 px, outermost last, alpha scaled by the background's.</summary>
-    private static readonly float[] ShadowAlpha = { 0.18f, 0.10f, 0.04f };
     /// <summary>Alpha of the hovered tab's Accent plate, relative to the colour's own (the active tab sits at 0.35).</summary>
     private const float HoverWash = 0.18f;
     /// <summary>Inset of the channel chip / thumb / caret inside their bands (px at scale 1).</summary>
@@ -142,7 +140,8 @@ public static partial class WindowRenderer
             => sk!.Add(new SkinCmd(part, x0, y0, x1, y1, rgba));
         float halo = TextStyle.HaloOf(win.Outline, TextRig.FacePx(win.FontPx));
         chrome ??= atlas;
-        float chromeBase = (ChatWindow.TabBarH - chrome.LineHeight) * 0.5f + chrome.Ascent;   // baseline drop that centres a line in a band (TabBarH == FooterH)
+        float chromeScale = win.ChromeScale;
+        float chromeBase = (win.WinTabBarH - chrome.LineHeight) * 0.5f + chrome.Ascent;   // baseline drop that centres a line in a band (TabBarH == FooterH)
 
         VertexBatch b = _batchScratch ??= new VertexBatch(0, 0);
         b.Reset(atlas.SolidU, atlas.SolidV);
@@ -173,19 +172,23 @@ public static partial class WindowRenderer
         float fa = p.Frame.a;
         if (sk != null)
         {
-            if (showFrame && bgA > 0) Art(NativeChrome.Frame, win.X, win.Y, win.X + win.W, win.Y + win.H, Tint(bgA));
+            if (showFrame && bgA > 0)
+            {
+                float shadowA = bgA / 255f;
+                if (shadowA > 0.01f) DropShadow(b, win.X, win.Y, win.X + win.W, win.Y + win.H, shadowA);
+                Art(NativeChrome.Frame, win.X, win.Y, win.X + win.W, win.Y + win.H, Tint(bgA));
+            }
         }
         else
         {
-            if (showFrame && fa > 0f)
-                for (int k = ShadowAlpha.Length; k >= 1; k--)
-                    Outline(b, win.X - k, win.Y - k, win.X + win.W + k, win.Y + win.H + k, 0x000000, ShadowAlpha[k - 1] * fa);
+            if (showFrame && fa > 0.01f)
+                DropShadow(b, win.X, win.Y, win.X + win.W, win.Y + win.H, fa);
             if (p.Bg.a > 0f || p.Bg2.a > 0f) EmitBackground(b, win, p.Bg, p.Bg2);
         }
         int blinkStart = 0, blinkEnd = 0, hoverStart = 0, hoverEnd = 0, leftStart = 0, leftEnd = 0;
         if (showHeader)
         {
-            float barBot = win.Y + ChatWindow.TabBarH;
+            float barBot = win.Y + win.WinTabBarH;
             if (sk != null) Art(NativeChrome.Header, win.X, win.Y, win.X + win.W, barBot, Tint(headerA));
             else
             {
@@ -193,7 +196,7 @@ public static partial class WindowRenderer
                 Fill(b, win.X, barBot - 1f, win.X + win.W, barBot, Border, p.TabBar.a);
             }
             float tabW = win.TabWFor(tabs.Count);
-            float ul = 2f * Metrics.Scale;   // the active / unread underline
+            float ul = 2f * chromeScale;   // the active / unread underline
             for (int i = 0; i < tabs.Count; i++)
             {
                 float tx = win.X + i * tabW;
@@ -208,6 +211,7 @@ public static partial class WindowRenderer
                 else if (on)
                 {
                     b.Rect(tx, win.Y, tx + tabW, barBot - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * 0.35f);
+                    Bevel(b, tx, win.Y, tx + tabW, barBot - 1f, raised: true, p.TabBar.a);
                     b.Rect(tx + 1f, barBot - ul, tx + tabW - 1f, barBot, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a);
                 }
                 else if (hot || i == win.LeftTab)
@@ -216,6 +220,7 @@ public static partial class WindowRenderer
                     if (hot) hoverStart = b.VertexCount; else leftStart = b.VertexCount;
                     b.Rect(tx, win.Y, tx + tabW, barBot - 1f, p.TabActive.r, p.TabActive.g, p.TabActive.b, p.TabActive.a * HoverWash);
                     if (hot) hoverEnd = b.VertexCount; else leftEnd = b.VertexCount;
+                    if (hot) Bevel(b, tx, win.Y, tx + tabW, barBot - 1f, raised: true, p.TabBar.a * 0.45f);
                 }
                 // Unread ephemeral tab: gold label + an underline whose alpha the draw pulses.
                 bool unread = eph && tabs[i].Unread;
@@ -226,18 +231,22 @@ public static partial class WindowRenderer
                     blinkEnd = b.VertexCount;
                 }
                 bool closeX = eph && tabs.Count > 1;
-                float btns = closeX ? ChatWindow.TabBtnW : 0f;
-                float avail = tabW - 2f * ChatWindow.Pad - btns;
+                float btns = closeX ? win.WinTabBtnW : 0f;
+                float avail = tabW - 2f * win.WinPad - btns;
                 float lw = UiText.Measure(chrome, tabs[i].Label);
-                float lx = lw < avail ? tx + ChatWindow.Pad + (avail - lw) * 0.5f : tx + ChatWindow.Pad;   // centred when it fits
+                float lx = lw < avail ? tx + win.WinPad + (avail - lw) * 0.5f : tx + win.WinPad;   // centred when it fits
                 UiText.Draw(b, chrome, tabs[i].Label, lx, win.Y + chromeBase, unread ? UnreadRgb : p.TabTextRgb,
-                            tx + ChatWindow.Pad + avail, on || unread ? 1f : 0.62f);
+                            tx + win.WinPad + avail, on || unread ? 1f : 0.62f);
                 if (closeX)
-                    UiText.Draw(b, chrome, "×", tx + tabW - ChatWindow.TabBtnW, win.Y + chromeBase, Tx2, tx + tabW);
+                    UiText.Draw(b, chrome, "×", tx + tabW - win.WinTabBtnW, win.Y + chromeBase, Tx2, tx + tabW);
             }
         }
 
-        if (showFrame && sk == null && fa > 0f) Outline(b, win.X, win.Y, win.X + win.W, win.Y + win.H, p.FrameRgb, fa);   // over the bar, so the frame is unbroken
+        if (showFrame && sk == null && fa > 0f)
+        {
+            Outline(b, win.X, win.Y, win.X + win.W, win.Y + win.H, p.FrameRgb, fa);   // over the bar, so the frame is unbroken
+            Bevel(b, win.X, win.Y, win.X + win.W, win.Y + win.H, raised: true, fa);
+        }
 
         // Body: one pixel-scrolled column. ScrollPx (px up from the content bottom) drives the layout, so
         // scrolling is smooth rather than message-quantised; partial messages at the top/bottom edges are
@@ -253,10 +262,10 @@ public static partial class WindowRenderer
         bool portraitsOn = (win.Toggles & ChatToggle.Portrait) != 0;
         float portraitW = lh;                       // gutter-width icon...
         float portraitH = lh / PortraitAspect;      // ...grown tall to the real portrait shape (~1.56 rows)
-        float gutter = portraitW + ChatWindow.Pad;
+        float gutter = portraitW + win.WinPad;
         // Reserve the scrollbar column unconditionally (even when the content fits and no track draws): the
         // text width stays stable, so lines don't reflow the moment history grows past one screen.
-        float maxTextW = bw - 2 * ChatWindow.Pad - ChatWindow.ScrollbarW;
+        float maxTextW = bw - 2 * win.WinPad - win.WinScrollbarW;
 
         // Version before View: an Append mid-build then misses next frame and heals, never a stale hit.
         int storeVer = store.Version;
@@ -319,7 +328,7 @@ public static partial class WindowRenderer
                 float indent = hasPortrait ? gutter : 0f;
                 float availW = maxTextW - indent;
                 bool gutterRight = hasPortrait && win.Align == TextAlign.Right;
-                float rowX = bx + ChatWindow.Pad + (gutterRight ? 0f : indent);
+                float rowX = bx + win.WinPad + (gutterRight ? 0f : indent);
                 List<TextWrapper.LineSpan> wraps = TextWrapper.WrapRunes(runes, availW, atlas.AdvanceOfCached);
                 for (int w = 0; w < wraps.Count; w++)
                 {
@@ -331,8 +340,8 @@ public static partial class WindowRenderer
                 if (hasPortrait)
                 {
                     float px = gutterRight
-                        ? bx + ChatWindow.Pad + maxTextW - portraitW
-                        : bx + ChatWindow.Pad;
+                        ? bx + win.WinPad + maxTextW - portraitW
+                        : bx + win.WinPad;
                     float py = top + descentGap;
                     bool hovered = win.HoveredPortrait == hits.Count;
                     var fc = hovered ? PortraitFrameHover : PortraitFrame;
@@ -372,12 +381,15 @@ public static partial class WindowRenderer
             }
             else
             {
-                float sbx = bx + bw - ChatWindow.ScrollbarW, ins = Inset * Metrics.Scale;
+                float sbx = bx + bw - win.WinScrollbarW, ins = Inset * chromeScale;
                 // Track stops one grip above the body bottom (a locked window has no grip) to match ChatWindow.SbTrackH: keeps
                 // the thumb clear of the resize-grip corner.
-                Fill(b, sbx + ins, by + ins, bx + bw - ins, by + bh - (win.Locked ? ins : ChatWindow.ResizeGrip), Track, 0.6f);
+                Fill(b, sbx + ins, by + ins, bx + bw - ins, by + bh - (win.Locked ? ins : win.WinResizeGrip), Track, 0.6f);
                 if (win.ThumbRect(out float tt, out float th))
+                {
                     b.Rect(sbx + ins, tt, bx + bw - ins, tt + th, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
+                    Bevel(b, sbx + ins, tt, bx + bw - ins, tt + th, raised: true, 1f);
+                }
             }
         }
 
@@ -398,8 +410,8 @@ public static partial class WindowRenderer
         // Tab-bar [⚙] at the right edge, shown on hover (or settings open).
         if (showGrip || settings.Open)
         {
-            float gearLeft = win.X + win.W - ChatWindow.GearW;
-            float gx = gearLeft + (ChatWindow.GearW - UiText.Measure(chrome, "⚙")) * 0.5f;
+            float gearLeft = win.X + win.W - win.WinGearW;
+            float gx = gearLeft + (win.WinGearW - UiText.Measure(chrome, "⚙")) * 0.5f;
             UiText.Draw(b, chrome, "⚙", gx, win.Y + chromeBase, settings.Open ? Hi : Tx2, win.X + win.W);
         }
 
@@ -408,7 +420,7 @@ public static partial class WindowRenderer
         int skinOver = sk?.Count ?? 0;   // the art from here on sits over the body, where the list covers it
         if (showFooter && win.ChannelListOpen)
         {
-            float fh = ChatWindow.FooterH, lx0 = win.X, lx1 = win.X + ChatWindow.DropdownW;
+            float fh = win.WinFooterH, lx0 = win.X, lx1 = win.X + win.WinDropdownW;
             float minTop = float.MaxValue, maxBot = float.MinValue;
             int row = 0;
             for (int i = 0; i < ChatWindow.SendChannels.Length; i++)
@@ -421,9 +433,9 @@ public static partial class WindowRenderer
                 else
                 {
                     Fill(b, lx0, top, lx1, top + fh, sel ? NavOn : HeaderBg, 0.98f);
-                    if (sel) b.Rect(lx0 + 1f, top, lx0 + 1f + 3f * Metrics.Scale, top + fh, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
+                    if (sel) b.Rect(lx0 + 1f, top, lx0 + 1f + 3f * chromeScale, top + fh, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
                 }
-                UiText.Draw(b, chrome, ch.ToString(), lx0 + ChatWindow.Pad + 3f * Metrics.Scale, top + chromeBase,
+                UiText.Draw(b, chrome, ch.ToString(), lx0 + win.WinPad + 3f * chromeScale, top + chromeBase,
                             sel ? Hi : Tx2, lx1 - 2f);
                 if (top < minTop) minTop = top;
                 if (top + fh > maxBot) maxBot = top + fh;
@@ -432,8 +444,13 @@ public static partial class WindowRenderer
             // The list's frame art flushes ahead of the row buttons (parts draw in declaration order).
             if (row > 0)
             {
+                DropShadow(b, lx0, minTop, lx1, maxBot);
                 if (sk != null) Art(NativeChrome.Frame, lx0, minTop, lx1, maxBot);
-                else Outline(b, lx0, minTop, lx1, maxBot, Border);
+                else
+                {
+                    Outline(b, lx0, minTop, lx1, maxBot, Border);
+                    Bevel(b, lx0, minTop, lx1, maxBot, raised: true);
+                }
             }
         }
 
@@ -456,21 +473,24 @@ public static partial class WindowRenderer
 
     /// <summary>A chrome-only frame for the ghost tab floating at the pointer during a tab drag.
     /// Draws on top of everything (appended as the last frame in the publish array).</summary>
-    public static RenderFrame BuildGhostTab(GlyphAtlas atlas, float x, float y, float w, string label)
+    public static RenderFrame BuildGhostTab(GlyphAtlas atlas, float x, float y, float w, string label, float scale = 0f)
     {
         var p = ResolvePalette();
         var b = new VertexBatch(atlas.SolidU, atlas.SolidV);
-        float h = ChatWindow.TabBarH;
+        float sc = scale > 0f ? scale : Metrics.Scale;
+        float h = 28f * sc, pad = 6f * sc;
         bool art = ChatSkin.Native;
+        DropShadow(b, x, y, x + w, y + h, 0.9f);
         if (!art)
         {
             Fill(b, x, y, x + w, y + h, NavOn, 0.9f);
             Outline(b, x, y, x + w, y + h, Border);
-            b.Rect(x + 1f, y + h - 2f * Metrics.Scale, x + w - 1f, y + h, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
+            Bevel(b, x, y, x + w, y + h, raised: true, 0.9f);
+            b.Rect(x + 1f, y + h - 2f * sc, x + w - 1f, y + h, p.TabActive.r, p.TabActive.g, p.TabActive.b, 1f);
         }
-        float lw = UiText.Measure(atlas, label), avail = w - 2f * ChatWindow.Pad;
-        UiText.Draw(b, atlas, label, x + ChatWindow.Pad + (lw < avail ? (avail - lw) * 0.5f : 0f),
-                    y + (h - atlas.LineHeight) * 0.5f + atlas.Ascent, Hi, x + w - ChatWindow.Pad);
+        float lw = UiText.Measure(atlas, label), avail = w - 2f * pad;
+        UiText.Draw(b, atlas, label, x + pad + (lw < avail ? (avail - lw) * 0.5f : 0f),
+                    y + (h - atlas.LineHeight) * 0.5f + atlas.Ascent, Hi, x + w - pad);
         int vc = b.VertexCount;
         return new RenderFrame
         {
@@ -560,11 +580,11 @@ public static partial class WindowRenderer
     {
         bool portraitsOn = (win.Toggles & ChatToggle.Portrait) != 0;
         win.BodyRect(out _, out _, out float bw, out _);
-        float maxTextW = bw - 2 * ChatWindow.Pad - ChatWindow.ScrollbarW;
+        float maxTextW = bw - 2 * win.WinPad - win.WinScrollbarW;
         List<Rune> runes = _runesScratch ??= new List<Rune>();
         List<uint> cols = _colsScratch ??= new List<uint>();
         bool hasP = BuildRunes(win, line, portraitsOn, runes, cols);
-        float indent = hasP ? atlas.LineHeight + ChatWindow.Pad : 0f;
+        float indent = hasP ? atlas.LineHeight + win.WinPad : 0f;
         float textH = TextWrapper.WrapRunes(runes, maxTextW - indent, atlas.AdvanceOfCached).Count * atlas.LineHeight;
         return hasP ? System.Math.Max(textH, atlas.LineHeight / PortraitAspect) : textH;
     }
@@ -602,7 +622,8 @@ public static partial class WindowRenderer
     private static void EmitInputStrip(VertexBatch b, GlyphAtlas atlas, ChatWindow win, string editText,
                                        int caret, (int start, int end)? selection, Pal p, List<SkinCmd>? sk, bool counter, byte inputA)
     {
-        float fh = ChatWindow.FooterH, ins = Inset * Metrics.Scale;
+        float chromeScale = win.ChromeScale;
+        float fh = win.WinFooterH, ins = Inset * chromeScale;
         float baseDrop = (fh - atlas.LineHeight) * 0.5f + atlas.Ascent;
 
         List<Rune> runes = _runesScratch ??= new List<Rune>();
@@ -613,7 +634,7 @@ public static partial class WindowRenderer
 
         // Strip background, framed like the window; the channel chip at its left.
         // Native: the engine's edit-box art for the strip, a NUI button for the chip.
-        float cx0 = win.X + ins, cx1 = win.X + ChatWindow.DropdownW - ins;
+        float cx0 = win.X + ins, cx1 = win.X + win.WinDropdownW - ins;
         if (sk != null)
         {
             sk.Add(new SkinCmd(NativeChrome.Edit, win.X, fy, win.X + win.W, fy + fh, Tint(inputA)));
@@ -623,11 +644,13 @@ public static partial class WindowRenderer
         {
             b.Rect(win.X, fy, win.X + win.W, fy + fh, p.Footer.r, p.Footer.g, p.Footer.b, p.Footer.a);
             Outline(b, win.X, fy, win.X + win.W, fy + fh, Border, p.Footer.a);
+            Bevel(b, win.X, fy, win.X + win.W, fy + fh, raised: false, p.Footer.a);
             Fill(b, cx0, fy + ins, cx1, fy + fh - ins, NavOn);
             Outline(b, cx0, fy + ins, cx1, fy + fh - ins, Frame2);
+            Bevel(b, cx0, fy + ins, cx1, fy + fh - ins, raised: true);
         }
-        UiText.Draw(b, atlas, win.SendChannel.ToString(), cx0 + ChatWindow.Pad, fy + baseDrop, Hi, cx1 - ChatWindow.Pad - UiText.Measure(atlas, "▾"));
-        UiText.Draw(b, atlas, "▾", cx1 - ChatWindow.Pad * 0.5f - UiText.Measure(atlas, "▾"), fy + baseDrop, Tx2, cx1);
+        UiText.Draw(b, atlas, win.SendChannel.ToString(), cx0 + win.WinPad, fy + baseDrop, Hi, cx1 - win.WinPad - UiText.Measure(atlas, "▾"));
+        UiText.Draw(b, atlas, "▾", cx1 - win.WinPad * 0.5f - UiText.Measure(atlas, "▾"), fy + baseDrop, Tx2, cx1);
 
         (int selA, int selB) = selection is (int a, int c)
             ? (InputStripLayout.RuneIndex(runes, a), InputStripLayout.RuneIndex(runes, c)) : (-1, -1);
@@ -650,7 +673,7 @@ public static partial class WindowRenderer
         {
             bool near = editText.Length >= InputStripLayout.CounterWarn;
             string txt = near ? $"{editText.Length}/{EditBuffer.MaxLength}" : editText.Length.ToString();
-            float right = win.X + win.W - ChatWindow.Pad;
+            float right = win.X + win.W - win.WinPad;
             UiText.Draw(b, atlas, txt, right - UiText.Measure(atlas, txt), fy + baseDrop, near ? Warn : Tx2, right);
         }
     }

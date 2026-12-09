@@ -73,12 +73,16 @@ public sealed partial class KnobPanel
     {
         if (HeaderAction.Length == 0) return titleClip;
         HeaderButtonRect(out float hx0, out float hx1, out float hy0, out float hy1);
-        if (!Art(skin, NativeChrome.Button, hx0, hy0, hx1, hy1))
+        bool hot = _hoverHeaderBtn, press = _pressHeaderBtn && hot;
+        float po = UiChrome.PressOffset(press);
+        if (!Art(skin, press ? NativeChrome.ButtonOn : hot ? NativeChrome.ButtonHot : NativeChrome.Button, hx0, hy0, hx1, hy1))
         {
-            Fill(b, hx0, hy0, hx1, hy1, NavOn);
-            Outline(b, hx0, hy0, hx1, hy1, Frame2);
+            Fill(b, hx0, hy0, hx1, hy1, press ? Input : hot ? Selected : NavOn);
+            Outline(b, hx0, hy0, hx1, hy1, hot || press ? Accent2 : Frame2);
+            Bevel(b, hx0, hy0, hx1, hy1, raised: !press);
         }
-        UiText.Draw(b, body, HeaderAction, hx0 + 0.9f * Em, hbase, Tx, hx1 - 0.4f * Em);
+        else if (press) Bevel(b, hx0, hy0, hx1, hy1, raised: false, 0.85f);
+        UiText.Draw(b, body, HeaderAction, hx0 + 0.9f * Em + po, hbase + po, hot || press ? Hi : Tx, hx1 - 0.4f * Em);
         return hx0 - 0.6f * Em;
     }
 
@@ -123,6 +127,9 @@ public sealed partial class KnobPanel
     {
         if (Modal) return;
         string g = Collapsed ? ExpandGlyph : CollapseGlyph;
-        UiText.Draw(b, body, g, closeX0 - CloseW + (CloseW - UiText.Measure(body, g)) * 0.5f, hbase, Grip, closeX0);
+        bool hot = _hoverCollapse, press = _pressCollapse && hot;
+        float po = UiChrome.PressOffset(press);
+        if (hot || press) Fill(b, closeX0 - CloseW, Y + 2f, closeX0, Y + HeaderH - 2f, press ? Input : NavOn, 0.6f);
+        UiText.Draw(b, body, g, closeX0 - CloseW + (CloseW - UiText.Measure(body, g)) * 0.5f + po, hbase + po, hot || press ? Hi : Grip, closeX0);
     }
 }

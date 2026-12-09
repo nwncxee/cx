@@ -14,9 +14,8 @@ internal sealed partial class InventoryWindow
     internal const int KCell = NativeChrome.Count, KSlot = KCell + 1, KGold = KSlot + 1, KGoldHot = KGold + 1,
                        KGoldCursor = KGoldHot + 1, KLootCell = KGoldCursor + 1, KSil = KLootCell + 1;
 
-    /// <summary>The inventory's skin: the native chrome, then its own art -- the 32x32 cell tile (twice: backpack and loot
-    /// cells are scissored apart), the gold button's two faces, the coin cursor and the 14 silhouettes. ponytail: the cell tile's 4-texel slot frame is read off the art, not the MDL.</summary>
-    internal static Skin NewSkin()
+    /// <summary>The inventory's extra skin parts appended after <see cref="NativeChrome"/>'s common chrome.</summary>
+    internal static SkinPart[] ExtraSkinParts()
     {
         var extra = new SkinPart[KSil - NativeChrome.Count + InventoryModel.Slots.Length];
         int k = 0;
@@ -32,8 +31,12 @@ internal sealed partial class InventoryWindow
             (int cw, int ch) = SilhouetteCrop(s.Silhouette);
             extra[k++] = new("sil." + s.Id, s.Silhouette, SrcW: cw, SrcH: ch);
         }
-        return NativeChrome.NewSkin(extra);
+        return extra;
     }
+
+    /// <summary>The inventory's skin: the native chrome, then its own art -- the 32x32 cell tile (twice: backpack and loot
+    /// cells are scissored apart), the gold button's two faces, the coin cursor and the 14 silhouettes. ponytail: the cell tile's 4-texel slot frame is read off the art, not the MDL.</summary>
+    internal static Skin NewSkin() => NativeChrome.NewSkin(ExtraSkinParts());
 
     /// <summary>Content height of stock silhouette sheets whose bottom rows are blank power-of-two padding (measured off
     /// the stock TGAs: <c>inv_slot_right</c> 64x256 holds art in y=9..162, <c>inv_slot_cloak</c> 64x128 in y=8..85,
@@ -120,13 +123,27 @@ internal sealed partial class InventoryWindow
         float x0 = X, y0 = Y, x1 = X + W, y1 = Y + H;
         float lh = text.LineHeight, slh = small.LineHeight;
 
-        if (skin != null) skin.Draw(NativeChrome.Frame, x0, y0, x1, y1);
-        else { Fill(under, x0, y0, x1, y1, PanelBg, 0.97f); Outline(under, x0, y0, x1, y1, Border); }
+        float bgAlpha = InventoryKnobs.Opacity.V;
+        uint bgTint = NativeChrome.White(bgAlpha);
+        DropShadow(under, x0, y0, x1, y1, bgAlpha);
+        if (skin != null) skin.Draw(NativeChrome.Frame, x0, y0, x1, y1, bgTint);
+        else
+        {
+            Fill(under, x0, y0, x1, y1, PanelBg, bgAlpha);
+            Outline(under, x0, y0, x1, y1, Border);
+            Bevel(under, x0, y0, x1, y1, raised: true, bgAlpha);
+        }
 
         if (_title.On)
         {
-            if (skin != null) skin.Draw(NativeChrome.Header, Sx(_title.X0), Sy(_title.Y0), Sx(_title.X1), Sy(_title.Y1));
-            else Fill(under, Sx(_title.X0) + 1f, Sy(_title.Y0) + 1f, Sx(_title.X1) - 1f, Sy(_title.Y1), HeaderBg);
+            float tx0 = Sx(_title.X0), ty0 = Sy(_title.Y0), tx1 = Sx(_title.X1), ty1 = Sy(_title.Y1);
+            if (skin != null) skin.Draw(NativeChrome.Header, tx0, ty0, tx1, ty1, bgTint);
+            else
+            {
+                Fill(under, tx0 + 1f, ty0 + 1f, tx1 - 1f, ty1, HeaderBg, bgAlpha);
+                Fill(under, tx0 + 1f, ty0 + 1f, tx1 - 1f, ty0 + 2f, 0xFFFFFF, 0.09f * bgAlpha);
+                Fill(under, tx0 + 1f, ty1 - 1f, tx1 - 1f, ty1, Border, bgAlpha);
+            }
             UiText.Draw(under, text, _title.Label, Sx(_title.X0 + Pad), Mid(_title, lh, text.Ascent), Tx,
                         SearchOn && _search.On ? Sx(_search.X0) : _refresh.On ? Sx(_refresh.X0) : Sx(_close.X0));
         }
@@ -136,7 +153,12 @@ internal sealed partial class InventoryWindow
         {
             float sx0 = Sx(_search.X0), sy0 = Sy(_search.Y0), sx1 = Sx(_search.X1), sy1 = Sy(_search.Y1);
             if (skin != null) skin.Draw(NativeChrome.Edit, sx0, sy0, sx1, sy1);
-            else { Fill(under, sx0, sy0, sx1, sy1, Input); Outline(under, sx0, sy0, sx1, sy1, SearchFocused ? Accent2 : Frame); }
+            else
+            {
+                Fill(under, sx0, sy0, sx1, sy1, Input);
+                Outline(under, sx0, sy0, sx1, sy1, SearchFocused ? Accent2 : Frame);
+                Bevel(under, sx0, sy0, sx1, sy1, raised: false);
+            }
             float base_ = sy0 + (sy1 - sy0 - slh) / 2f + small.Ascent;
             float end = Search.Length > 0 ? UiText.DrawTyped(under, small, Search, 0, sx0 + 4f * s, base_, Tx, sx1 - 4f * s)
                                           : UiText.Draw(under, small, _search.Label, sx0 + 4f * s, base_, Tx3, sx1 - 4f * s);
@@ -154,7 +176,7 @@ internal sealed partial class InventoryWindow
             float bx0 = Sx(b.X0), by0 = Sy(b.Y0), bx1 = Sx(b.X1), by1 = Sy(b.Y1);
             InvItem held = Model.Equipped[i];
             if (skin != null) skin.Draw(KSlot, bx0, by0, bx1, by1);
-            else { Fill(under, bx0, by0, bx1, by1, ListBg); Outline(under, bx0, by0, bx1, by1, Frame); }
+            else { Fill(under, bx0, by0, bx1, by1, ListBg); Outline(under, bx0, by0, bx1, by1, Frame); Bevel(under, bx0, by0, bx1, by1, raised: false); }
             if (i == Chest && _ac.On) by1 = Math.Min(by1, Sy(_ac.Y0));
             if (held.Oid == InventoryModel.Invalid && !_wornSent)
                 Spinner(under, (bx0 + bx1) / 2f, (by0 + by1) / 2f, 0.3f * Math.Min(bx1 - bx0, by1 - by0), s);
@@ -184,7 +206,11 @@ internal sealed partial class InventoryWindow
                 {
                     CellRect(cx, gy, out float cx0, out float cy0);
                     if (skin != null) skin.Draw(KCell, cx0, cy0, cx0 + c, cy0 + c, read ? 0xffffffffu : BlankTint);
-                    else Fill(gridUnder, cx0 + 1f, cy0 + 1f, cx0 + c, cy0 + c, Input, read ? 1f : 0.35f);
+                    else
+                    {
+                        Fill(gridUnder, cx0 + 1f, cy0 + 1f, cx0 + c, cy0 + c, Input, read ? 1f : 0.35f);
+                        Bevel(gridUnder, cx0, cy0, cx0 + c, cy0 + c, raised: false, read ? 0.65f : 0.3f);
+                    }
                 }
             }
             for (int p = first / InventoryModel.Rows; p <= last / InventoryModel.Rows; p++)
@@ -230,7 +256,7 @@ internal sealed partial class InventoryWindow
                 float tx0 = Sx(_tabs.X0), ty0 = Sy(_tabs.Y0 + t * Cell), tx1 = Sx(_tabs.X1), ty1 = Sy(_tabs.Y0 + (t + 1) * Cell) - 1f;
                 bool on = t == Page, hot = _mx >= tx0 && _mx < tx1 && _my >= ty0 && _my < ty1;
                 if (skin != null) skin.Draw(ButtonFace(on, hot), tx0, ty0, tx1, ty1);
-                else { Fill(under, tx0, ty0, tx1, ty1, on ? NavOn : hot ? Frame2 : CatBg); Outline(under, tx0, ty0, tx1, ty1, ColBorder); }
+                else { Fill(under, tx0, ty0, tx1, ty1, on ? NavOn : hot ? Frame2 : CatBg); Outline(under, tx0, ty0, tx1, ty1, ColBorder); Bevel(under, tx0, ty0, tx1, ty1, raised: true); }
                 string lbl = TabText[t];
                 UiText.Draw(under, small, lbl, (tx0 + tx1 - UiText.Measure(small, lbl)) / 2f, ty0 + (ty1 - ty0 - slh) / 2f + small.Ascent, on ? Hi : Tx2, float.MaxValue);
             }
@@ -246,7 +272,7 @@ internal sealed partial class InventoryWindow
             if (skin != null) skin.Draw(hot ? KGoldHot : KGold, bx0, by0, bx1, by1);
             else
             {
-                Fill(under, bx0, by0, bx1, by1, hot ? Frame2 : CatBg); Outline(under, bx0, by0, bx1, by1, ColBorder);
+                Fill(under, bx0, by0, bx1, by1, hot ? Frame2 : CatBg); Outline(under, bx0, by0, bx1, by1, ColBorder); Bevel(under, bx0, by0, bx1, by1, raised: true);
                 float cw = (bx1 - bx0) * 0.5f, ch = (by1 - by0) * 0.12f, cx = (bx0 + bx1 - cw) / 2f, cy = by1 - (by1 - by0) * 0.25f;
                 for (int c = 0; c < 3; c++) Fill(under, cx + (c == 1 ? ch : 0f), cy - (c + 1) * ch * 1.6f, cx + cw + (c == 1 ? ch : 0f), cy - (c + 1) * ch * 1.6f + ch, Warn);
             }
@@ -277,7 +303,7 @@ internal sealed partial class InventoryWindow
     {
         bool hot = _mx >= x0 && _mx < x1 && _my >= y0 && _my < y1;
         if (skin != null) { skin.Draw(NativeChrome.Close, x0 + FrameInset, y0 + FrameInset, x1 - FrameInset, y1 - FrameInset, ArtTint(hot)); return; }
-        if (hot) Fill(under, x0, y0, x1, y1, Accent);
+        if (hot) { Fill(under, x0, y0, x1, y1, Accent); Bevel(under, x0, y0, x1, y1, raised: true); }
         UiText.Draw(under, text, "x", (x0 + x1 - UiText.Measure(text, "x")) / 2f, y0 + (y1 - y0 - text.LineHeight) / 2f + text.Ascent, Hi, float.MaxValue);
     }
 
@@ -287,7 +313,7 @@ internal sealed partial class InventoryWindow
     {
         bool hot = _mx >= x0 && _mx < x1 && _my >= y0 && _my < y1;
         if (skin != null) skin.Draw(ButtonFace(on, hot), x0, y0, x1, y1);
-        else { Fill(under, x0, y0, x1, y1, on ? NavOn : hot ? Frame2 : CatBg); Outline(under, x0, y0, x1, y1, ColBorder); }
+        else { Fill(under, x0, y0, x1, y1, on ? NavOn : hot ? Frame2 : CatBg); Outline(under, x0, y0, x1, y1, ColBorder); Bevel(under, x0, y0, x1, y1, raised: !on); }
         UiText.Draw(under, small, label, (x0 + x1 - UiText.Measure(small, label)) / 2f, y0 + (y1 - y0 - small.LineHeight) / 2f + small.Ascent,
                     on ? Hi : Tx2, x1);
     }
@@ -301,7 +327,9 @@ internal sealed partial class InventoryWindow
         if (skin != null) { NativeChrome.Scrollbar(skin, x0, y0, x1, y1, top, view, total, hot); return; }
         float ty0 = y0 + (y1 - y0) * top / total, ty1 = y0 + (y1 - y0) * Math.Min(1f, (top + view) / total);
         Fill(under, x0, y0, x1, y1, Track);
+        Bevel(under, x0, y0, x1, y1, raised: false, 0.8f);
         Fill(under, x0 + 1f, ty0, x1 - 1f, ty1, hot ? Accent2 : Accent);
+        Bevel(under, x0 + 1f, ty0, x1 - 1f, ty1, raised: true);
     }
 
     /// <summary>A stack's count in the bottom-right corner of its icon, whose bottom-right is (<paramref name="x1"/>,

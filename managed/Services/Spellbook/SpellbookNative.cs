@@ -8,6 +8,7 @@ using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
 using CX.Services.Quickbar;
+using CX.Ui;
 
 namespace CX.Services.Spellbook;
 
@@ -743,12 +744,11 @@ internal static unsafe class SpellbookNative
     internal static int GetModState()
         => EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
 
-    /// <summary>Play a stock NWN GUI sound effect if <c>spellbook.sounds</c> is enabled.</summary>
+    /// <summary>Play a stock NWN GUI sound effect if <c>ui.sounds</c> and <c>spellbook.sounds</c> are enabled.</summary>
     internal static void PlaySound(string resref)
     {
-        if (!SpellbookKnobs.Sounds.V || string.IsNullOrEmpty(resref) || EngineFn.PlayGuiSound == null) return;
-        ResRef r = ResRef.Of(resref, lower: true);
-        EngineFn.PlayGuiSound(ResRefArg.Of(&r), 0);
+        if (!UiKnobs.Sounds.V || !SpellbookKnobs.Sounds.V) return;
+        UiSound.Play(resref);
     }
 
     /// <summary>Open NWN's native <c>CSpellInfoPanel</c> modal examine dialog for <paramref name="spellId"/>.</summary>

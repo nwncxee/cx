@@ -16,7 +16,7 @@ internal static class MapKnobs
     internal static readonly Knob<bool> Enabled, Minimap, Rotate, Lock, ClickThrough;
     internal static readonly Knob<bool> Coords, Transitions, Trail, Grid, EdgeIndicators, ClickWalk, AboveNui;
     internal static readonly Knob<string> Shape, LabelPos, Clock, Anim, MinimapKey;
-    internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade;
+    internal static readonly Knob<float> MinimapSize, MinimapZoom, Opacity, MoveFade, Scale, FullOpacity;
     internal static readonly TextStyle Text;
 
     // Hidden persisted window geometry & drawer state
@@ -86,11 +86,16 @@ internal static class MapKnobs
         ClickWalk = G.Toggle("clickwalk", "Ctrl+Click to walk on map", true, Tier.Advanced,
             help: "Allows Ctrl+Clicking (or right-click Walk Here) on the map to walk toward that point.").AllowServerDisableOnly();
         AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp).AllowServer();
+        Scale = G.Slider("scale", "Full map scale", 0.75f, 2f, 0.05f, 1f, "x",
+            help: "Scales the full area map window chrome and controls relative to the game's UI scale.",
+            changed: MapService.Relayout).AllowServer();
+        FullOpacity = G.Slider("fullopacity", "Full map opacity", 0.25f, 1f, 0.05f, 0.97f, "", Tier.Advanced,
+            help: "Background opacity of the full area map and pin editor windows.").AllowServer();
 
         G.Section("Text");
         Text = new TextStyle(G, "the area map", sized: false, changed: MapService.Relayout, tier: Tier.ChatOnly);
 
-        FullPlacement = new WindowPlacement(G, sized: true, defaultW: 700f, defaultH: 540f, minW: 360f, minH: 300f);
+        FullPlacement = new WindowPlacement(G, sized: true, defaultW: 700f, defaultH: 540f, minW: 380f, minH: 300f);
         X = FullPlacement.X; Y = FullPlacement.Y; W = FullPlacement.W!; H = FullPlacement.H!; Placed = FullPlacement.Placed;
         MinimapPlacement = new WindowPlacement(G, prefix: "mm_");
         MmX = MinimapPlacement.X; MmY = MinimapPlacement.Y; MmPlaced = MinimapPlacement.Placed;

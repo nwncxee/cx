@@ -152,7 +152,7 @@ public static partial class WindowRenderer
             int framed = Build(fw, fs, store, atlas, showFooter: false, editText: "", caret: 0, showGrip: false).Count;
             fw.AutoHideFrame = true; fw.WrapCache = null;
             int bare = Build(fw, fs, store, atlas, showFooter: false, editText: "", caret: 0, showGrip: false).Count;
-            check.Expect(framed - bare == (ShadowAlpha.Length + 1) * 24, "auto-hide frame removes the shadow rings and the outline when the pointer is away");
+            check.Expect(framed - bare == 66, "auto-hide frame removes the drop shadow, outline and bevel when the pointer is away");
             int gripped = Build(fw, fs, store, atlas, showFooter: false, editText: "", caret: 0, showGrip: true).Count;
             fw.AutoHideFrame = false; fw.WrapCache = null;
             check.Expect(Build(fw, fs, store, atlas, showFooter: false, editText: "", caret: 0, showGrip: true).Count == gripped, "the frame is back while the pointer is inside");
@@ -226,7 +226,7 @@ public static partial class WindowRenderer
                 var quads = System.Runtime.InteropServices.MemoryMarshal.Cast<float, QuadVerts>(rf.Verts.AsSpan(0, rf.Count * VertexBatch.Floats));
                 foreach (QuadVerts q in quads)
                     foreach (ShadedVertex v in q)
-                        if (v.X < 0f) { n++; break; }
+                        if (v.X < 0f || v.X > 400f || v.Y > 300f) { n++; break; }
                 return n;
             }
 
@@ -324,13 +324,14 @@ public static partial class WindowRenderer
             check.Expect(HasSkin(n0, NativeChrome.Header, out _) && HasSkin(n0, NativeChrome.ButtonOn, out _) && HasSkin(n0, NativeChrome.Edit, out _),
                          "native 0%: Header, tab, and Edit still emit");
 
-            // Empty native window with auto-hidden header: Count == 0, Skin has Frame when bgA > 0, ChatRenderer.HasDraw agrees.
+            // Empty native window with auto-hidden header: Count holds only the 18-vert exterior drop shadow, Skin has Frame when bgA > 0, ChatRenderer.HasDraw agrees.
             var emptyStore = new ChatStore();
             var emptyWin = new ChatWindow(0, 0, 400, 300, new[] { new Tab("ALL", 0xffffffff) }) { AutoHideHeader = true, AutoHideFrame = false, BgOpacity = 1f };
             RenderFrame nEmpty100 = Build(emptyWin, os, emptyStore, opAtlas, showFooter: false, editText: "", caret: 0, showGrip: false, native: true);
-            check.Expect(nEmpty100.Count == 0 && nEmpty100.Skin.Length == 1 && nEmpty100.Skin[0].Part == NativeChrome.Frame
-                      && nEmpty100.Skin[0].Rgba == 0xffffffffu && ChatRenderer.HasDraw(nEmpty100),
-                      "empty native frame at 100%: Count is 0, Skin holds Frame, HasDraw is true");
+            check.Expect(nEmpty100.Count == 18 && nEmpty100.Skin.Length == 1 && nEmpty100.Skin[0].Part == NativeChrome.Frame
+                      && nEmpty100.Skin[0].Rgba == 0xffffffffu && ChatRenderer.HasDraw(nEmpty100)
+                      && ChatRenderer.HasDraw(new RenderFrame { Skin = nEmpty100.Skin }),
+                      "empty native frame at 100%: Count is 18 (drop shadow), Skin holds Frame, HasDraw is true");
             emptyWin.BgOpacity = 0f; emptyWin.WrapCache = null;
             RenderFrame nEmpty0 = Build(emptyWin, os, emptyStore, opAtlas, showFooter: false, editText: "", caret: 0, showGrip: false, native: true);
             check.Expect(nEmpty0.Count == 0 && nEmpty0.Skin.Length == 0 && !ChatRenderer.HasDraw(nEmpty0),

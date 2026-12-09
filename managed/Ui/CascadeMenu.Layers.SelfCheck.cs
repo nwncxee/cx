@@ -57,11 +57,12 @@ internal static class CascadeMenuLayersSelfCheck
         m.Render(ref rec, b, atlas, 15f, in st, UiChrome.FlatOnly);
         bool overlap = m.Level(2).X < m.Level(0).X + m.Level(0).W;
         bool whole = rec.Paints.Count == 3 && rec.Begins == 3;
+        float shadowMargin = 1f + MathF.Max(4f, MathF.Round(6f * Metrics.Scale));
         for (int i = 0; whole && i < 3; i++)
         {
             CascadeLevel lv = m.Level(i);
             Paint p = rec.Paints[i];
-            whole = p.X0 >= lv.X - 1f && p.Y0 >= lv.Y - 1f && p.X1 <= lv.X + lv.W + 1f && p.Y1 <= lv.Y + lv.H + 1f
+            whole = p.X0 >= lv.X - 1f && p.Y0 >= lv.Y - 1f && p.X1 <= lv.X + lv.W + shadowMargin && p.Y1 <= lv.Y + lv.H + shadowMargin
               && p.Icons.Length == (i == 0 ? 2 : 1) && p.Icons[0].Resref == (i == 0 ? "ir_a" : i == 1 ? "ir_c" : "ir_d");
         }
         check.Expect(overlap, $"the deepest level is clamped over the root: grand x {m.Level(2).X}, root right {m.Level(0).X + m.Level(0).W}");
@@ -93,7 +94,7 @@ internal static class CascadeMenuLayersSelfCheck
         b.Outline = 0f;
         m.Render(ref rec, b, atlas, 15f, in st, UiChrome.FlatOnly);
         bool ghost = m.RowDrag && rec.Paints.Count == 3 && rec.Paints[2].Y1 > deep.Y + deep.H + 100f;
-        for (int i = 0; ghost && i < 2; i++) ghost = rec.Paints[i].Y1 <= m.Level(i).Y + m.Level(i).H + 1f;
+        for (int i = 0; ghost && i < 2; i++) ghost = rec.Paints[i].Y1 <= m.Level(i).Y + m.Level(i).H + shadowMargin;
         check.Expect(ghost, $"the dragged label draws last, over every level: drag {m.RowDrag}, {rec.Paints.Count} paints, bottoms {string.Join(",", rec.Paints.ConvertAll(p => p.Y1))}");
 
         if (check.Ok) log.Info("CascadeMenu.Layers.SelfCheck: passed");

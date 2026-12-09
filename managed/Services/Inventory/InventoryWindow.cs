@@ -81,6 +81,8 @@ internal sealed partial class InventoryWindow
     public Func<uint, string>? TipOf;
     /// <summary>True when a richer card covers item <c>oid</c>, so the plain tooltip stands down.</summary>
     public Func<uint, bool>? SuppressItemTip;
+    /// <summary>Collects other CX window rects at title-drag start for window-to-window snapping.</summary>
+    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
     /// <summary>A strref's TLK text, cold (the layout's words). The self-check supplies its own.</summary>
     public Func<uint, string> Word = Native.TlkText;
     /// <summary>TLK strrefs: the quickbar's Inventory; the toolset find dialog's Search, the one entry that means a text
@@ -130,7 +132,9 @@ internal sealed partial class InventoryWindow
 
     // ---- interaction ----
     private bool _press, _drag, _moving, _scrolling, _dragFromLoot, _passedRight;
+    private uint _ownedButtons;
     private float _pressX, _pressY, _moveDx, _moveDy;
+    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
     private uint _dragOid;
     private int _dragFromSlot = -1, _dragW = 1, _dragH = 1, _grabCx, _grabCy;
     private float _mx = -1f, _my = -1f;
@@ -150,7 +154,7 @@ internal sealed partial class InventoryWindow
     /// <summary>Hide it and drop any gesture in progress.</summary>
     public void Hide()
     {
-        Open = false; _press = _drag = _moving = _scrolling = _lootScrolling = false; SearchFocused = false; _tip.Cut();
+        Open = false; _press = _drag = _moving = _scrolling = _lootScrolling = _passedRight = false; _ownedButtons = 0; SearchFocused = false; _tip.Cut();
         _takeFrom = _takeOid = InventoryModel.Invalid;
         Hovered(InventoryModel.Invalid);
     }
@@ -168,6 +172,7 @@ internal sealed partial class InventoryWindow
     {
         _policyEpoch = ServerPolicy.Epoch;
         _vw = vw;
+        _vh = vh;
         _lootLabel = ServerPolicy.Str("inventory.loot.label", "");
         _containerWord = Word(ContainerStrRef);
         int page = Page;
@@ -232,8 +237,8 @@ internal sealed partial class InventoryWindow
 
     public void ClampOnScreen(float vw, float vh)
     {
-        if (vw > 0) X = Window.ClampAxis(X, W, vw);
-        if (vh > 0) Y = Window.ClampAxis(Y, H, vh);
+        if (vw > 0) { _vw = vw; X = Window.ClampAxis(X, W, vw); }
+        if (vh > 0) { _vh = vh; Y = Window.ClampAxis(Y, H, vh); }
         if (LootShown && vw > 0)
         {
             if (LootRight && X + W + LootW > vw) X = MathF.Max(0f, vw - W - LootW);
@@ -382,8 +387,16 @@ internal sealed partial class InventoryWindow
             int run = _my < Sy(_grid.Y0) + edge ? -1 : _my > Sy(_grid.Y1) - edge ? 1 : 0;
             if (run != 0) Top = _target = Math.Clamp(Top + run * EdgeRowsPerSec * dt, 0f, MaxTop);
         }
-        Top += (_target - Top) * (1f - MathF.Exp(-GlideRate * dt));
-        if (MathF.Abs(_target - Top) < 0.005f) Top = _target;
+        if (!UiMotion.SmoothScroll)
+        {
+            Top = _target;
+        }
+        else
+        {
+            float rate = UiMotion.ScaleRate(GlideRate);
+            Top += (_target - Top) * (1f - MathF.Exp(-rate * dt));
+            if (MathF.Abs(_target - Top) < 0.005f) Top = _target;
+        }
     }
 
     // ---- input ----
@@ -451,19 +464,20 @@ internal sealed partial class InventoryWindow
 
         if (button == ButtonRight)
         {
+            OwnButton(button);
             if (oid != InventoryModel.Invalid) Act?.Invoke(new InvAction(InvActKind.Radial, oid, X: (int)px, Y: (int)py));
             return true;
         }
-        if (button != ButtonLeft) return true;
+        if (button != ButtonLeft) { OwnButton(button); return true; }
 
         switch (h.Kind)
         {
-            case InvHitKind.Close: Act?.Invoke(new InvAction(InvActKind.Close)); return true;
-            case InvHitKind.LootClose: Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true;
+            case InvHitKind.Close: UiSound.PlayButton(); Act?.Invoke(new InvAction(InvActKind.Close)); return true;
+            case InvHitKind.LootClose: UiSound.PlayButton(); Act?.Invoke(new InvAction(InvActKind.CloseLoot, Other: Loot.Oid)); return true;
             case InvHitKind.LootTakeAll: StartTakeAll(); return true;
             case InvHitKind.Refresh: PressRefresh(); return true;
             case InvHitKind.Search: SearchFocused = true; return true;
-            case InvHitKind.Tab: SetPage(h.Index); return true;
+            case InvHitKind.Tab: if (h.Index != Page) UiSound.PlaySelect(); SetPage(h.Index); return true;
             case InvHitKind.Scroll:
                 if (ArrowAt(py, Sy(_scroll.Y0), Sy(_scroll.Y1)) is int step and not 0)
                     _target = Math.Clamp(_target + step, 0f, Math.Max(0f, PageLimit * InventoryModel.Rows - ViewRows));
@@ -474,9 +488,13 @@ internal sealed partial class InventoryWindow
                     _lootTarget = Math.Clamp(_lootTarget + lstep, 0f, LootMaxTop);
                 else { _lootScrolling = true; LootScrollTo(py); }
                 return true;
-            case InvHitKind.Gold: if (!ReadOnly) Act?.Invoke(new InvAction(InvActKind.Gold)); return true;
+            case InvHitKind.Gold: if (!ReadOnly) { UiSound.PlayButton(); Act?.Invoke(new InvAction(InvActKind.Gold)); } return true;
             case InvHitKind.Title or InvHitKind.LootTitle:
-                _moving = true; _moveDx = px - X; _moveDy = py - Y; return true;
+                _moving = true; _moveDx = px - X; _moveDy = py - Y;
+                _snapRects = Chat.Core.ChatWindow.EdgeThresh > 0 && GatherSnapRects != null
+                    ? GatherSnapRects()
+                    : Array.Empty<(float, float, float, float)>();
+                return true;
         }
         if (oid == InventoryModel.Invalid) return true;
         bool loot = h.Kind == InvHitKind.LootCell;
@@ -517,7 +535,16 @@ internal sealed partial class InventoryWindow
     {
         if (!Open) return false;
         _mx = px; _my = py;
-        if (_moving) { X = px - _moveDx; Y = py - _moveDy; return true; }
+        if (_moving)
+        {
+            float nx = px - _moveDx, ny = py - _moveDy;
+            Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, W, H);
+            if (Chat.Core.ChatWindow.EdgeThresh > 0 && _snapRects.Length > 0)
+                Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, W, H, _snapRects);
+            X = nx; Y = ny;
+            ClampOnScreen(_vw, _vh);
+            return true;
+        }
         if (_scrolling) { ScrollTo(py); return true; }
         if (_lootScrolling) { LootScrollTo(py); return true; }
         if (_press && !_drag && (MathF.Abs(px - _pressX) > DragSlop * S || MathF.Abs(py - _pressY) > DragSlop * S))
@@ -585,10 +612,21 @@ internal sealed partial class InventoryWindow
         if (SearchFocused && Search.Length < 32) Search += s;
     }
 
+    private void OwnButton(int button)
+    {
+        if ((uint)button < 32u) _ownedButtons |= 1u << button;
+    }
+
     private bool Release(int button, float px, float py)
     {
         if (button == ButtonRight && _passedRight) { _passedRight = false; return false; }
-        if (button != ButtonLeft) return Contains(px, py);
+        if (button != ButtonLeft)
+        {
+            uint bit = (uint)button < 32u ? 1u << button : 0u;
+            if ((_ownedButtons & bit) == 0) return false;
+            _ownedButtons &= ~bit;
+            return true;
+        }
         if (_moving) { _moving = false; return true; }
         if (_scrolling) { _scrolling = false; return true; }
         if (_lootScrolling) { _lootScrolling = false; return true; }
@@ -606,7 +644,7 @@ internal sealed partial class InventoryWindow
     private bool StoreRelease(float px, float py)
     {
         (uint oid, int w, int h) = StoreDrag();
-        if (w <= 0) return Contains(px, py);
+        if (w <= 0) return false;
         if (!Contains(px, py)) return false;
         if (!StoreCell(px, py, oid, w, h, out int x, out int y)) x = y = AutoCell;
         Act?.Invoke(new InvAction(InvActKind.Buy, oid, X: x, Y: y));

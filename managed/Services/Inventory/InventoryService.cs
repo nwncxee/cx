@@ -21,7 +21,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static Window? _window;
     private static readonly InventoryWindow _inv = new();
     private static readonly WornWarmup _warmup = new();
-    private static readonly Skin _skin = InventoryWindow.NewSkin();
+    private static readonly ThemedSkin _skin = new(InventoryWindow.ExtraSkinParts());
     private static VertexBatch? _under, _over, _gridUnder, _gridOver, _lootUnder, _lootOver;
     /// <summary>Icons a frame draws at most: every backpack item and slot, and the loot pane's visible cells.</summary>
     private static readonly InvIcon[] _icons = new InvIcon[InventoryModel.MaxItems + InventoryModel.Slots.Length + 256];
@@ -33,7 +33,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static bool _layoutDirty = true, _ready, _masterOff, _facesMissing;
     private const string FaceOwner = "inventory";
 
-    private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas; public int EquipSeq; }
+    private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas, PositionDirty; public int EquipSeq; }
     private static readonly ScaleState _scale = new();
 
     /// <summary>Design px of the window's two faces, × the window scale.</summary>
@@ -80,6 +80,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         _inv.HoverItem = InventoryNative.PriceInStore;
         _inv.StoreDrag = InventoryNative.StoreDrag;
         _inv.EngineDragging = Quickbar.QuickbarNative.EngineDragging;
+        _inv.GatherSnapRects = static () => Chat.ChatService.GatherSnapRects(null, true);
         TargetFire.SetCover(static (out IntPtr obj) => InventoryNative.Cover(_inv, out obj));
         ServerPolicy.AllowKnobs(InventoryKnobs.G.Name + ".");
         _window = NewWindow();
@@ -124,11 +125,14 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// <summary>Knob hooks: a size / pages / search change re-lays out on the next frame.</summary>
     internal static void Relayout() => _layoutDirty = true;
 
+    /// <summary>True while the inventory window is being dragged, so the alignment grid shows.</summary>
+    internal static bool Placing => _inv.Open && _inv.Moving;
+
     /// <summary>The open window's rect, for the other CX windows to snap to.</summary>
     internal static bool SnapRectOut(out (float X, float Y, float W, float H) r)
     {
         r = (_inv.X, _inv.Y, _inv.W, _inv.H);
-        return _inv.Open;
+        return _inv.Open && !_inv.Moving;
     }
 
     /// <summary>The item currently hovered in the CX inventory or loot pane and its screen rect (for rich cards). Zero-alloc.</summary>
@@ -175,10 +179,18 @@ public sealed unsafe partial class InventoryService : IExtenderService
     {
         _warmup.Abort();
         _layoutDirty = true;
+        _scale.PositionDirty = true;
         _skin.Rearm();
-        if (!InventoryKnobs.Placed.V) { _inv.X = -1f; _inv.Y = -1f; }
-        else { _inv.X = InventoryKnobs.X.V; _inv.Y = InventoryKnobs.Y.V; }
+        int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
+        if (vw > 0 && vh > 0 && _inv.W > 0f && _inv.H > 0f)
+        {
+            InventoryKnobs.Placement.ResolvePosition(vw, vh, _inv.W, _inv.H, (vw - _inv.W) / 2f, (vh - _inv.H) / 2f, out _inv.X, out _inv.Y);
+            _inv.ClampOnScreen(vw, vh);
+        }
+        else if (!InventoryKnobs.Placement.IsPlaced) { _inv.X = -1f; _inv.Y = -1f; }
+        else { _inv.X = InventoryKnobs.Placement.X.V; _inv.Y = InventoryKnobs.Placement.Y.V; }
         _inv.Show(_inv.Page);
+        UiSound.PlayOpen();
         InventoryNative.Adopt();
         InventoryNative.RefreshLabels(_inv.Model, force: true);
         InventoryNative.Status(true);
@@ -221,7 +233,9 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// <summary>Close the window. An open container closes with it, as the stock panel's hide tears its container down.</summary>
     private static void Close(bool notify)
     {
+        bool wasOpen = _inv.Open;
         _inv.Hide();
+        if (wasOpen && GameGate.InGame) UiSound.PlayClose();
         SyncKeyboard();
         if (GameGate.InGame) InventoryNative.CloseContainer(InventoryNative.MyPanel());
         if (notify) InventoryNative.Status(false);
@@ -446,12 +460,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         InventoryNative.RefreshLabels(_inv.Model);
         _inv.RefreshSearch();
 
-        Skin? skin = null;
-        if (Theme.IsNative && _skin.Arm(_log, ""))
-        {
-            _skin.Begin();
-            skin = _skin;
-        }
+        Skin? skin = _skin.Begin(_log, "");
         _inv.NativeArt = skin != null;
         _under ??= new VertexBatch(_text.SolidU, _text.SolidV);
         _over ??= new VertexBatch(_text.SolidU, _text.SolidV);
@@ -493,8 +502,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static void DrawTip()
     {
         if (!_inv.Open || !GameGate.InGame || _text == null || _small == null || Native.ModalPanelUp()) return;
-        Skin? skin = null;
-        if (Theme.IsNative && _skin.Arm(_log, "")) { _skin.Begin(); skin = _skin; }
+        Skin? skin = _skin.Begin(_log, "");
         VertexBatch b = _inv.TipBatch ??= new VertexBatch(_text.SolidU, _text.SolidV);
         b.Reset(_text.SolidU, _text.SolidV);
         b.Outline = Halo;
@@ -528,9 +536,14 @@ public sealed unsafe partial class InventoryService : IExtenderService
     {
         _vw = vw; _vh = vh; _layoutDirty = false;
         _scale.AppliedScale = Metrics.Scale;
-        bool centre = _inv.X < 0f;
+        bool needsPos = _scale.PositionDirty || _inv.X < 0f || !InventoryKnobs.Placement.IsPlaced;
         _inv.Layout(Metrics.Scale * InventoryKnobs.Size.V, InventoryKnobs.Mode.V == InventoryKnobs.ModeScrolled, InventoryKnobs.Search.V, vw, vh);
-        if (centre) { _inv.X = (vw - _inv.W) / 2f; _inv.Y = (vh - _inv.H) / 2f; _inv.ClampOnScreen(vw, vh); }
+        if (needsPos)
+        {
+            _scale.PositionDirty = false;
+            InventoryKnobs.Placement.ResolvePosition(vw, vh, _inv.W, _inv.H, (vw - _inv.W) / 2f, (vh - _inv.H) / 2f, out _inv.X, out _inv.Y);
+            _inv.ClampOnScreen(vw, vh);
+        }
         float tp = FacePx(TextPx, _inv.S), sp = FacePx(SmallPx, _inv.S);
         string face = InventoryKnobs.Text.Typeface.V;
         if (tp != _textPx || sp != _smallPx || face != _typeface)

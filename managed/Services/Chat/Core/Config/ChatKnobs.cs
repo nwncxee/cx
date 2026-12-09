@@ -19,6 +19,7 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> StickyShout, StickyWhisper, StickyParty, StickyDM;
     internal static readonly Knob<uint> EmoteCol, SpeechCol, OocCol;
     internal static readonly Knob<int> Voice, VoiceGrow;
+    internal static readonly Knob<float> VoiceScale, VoiceOpacity;
     internal static readonly CX.Ui.WindowPlacement VoicePlacement;
     internal static readonly Knob<float> VoiceX, VoiceY, VoiceBottom, VoiceW;
     internal static readonly Knob<bool> VoicePlaced;
@@ -88,6 +89,10 @@ internal static class ChatKnobs
                                new[] { "down", "up" },
                                help: "Direction the standalone voice menu expands when a longer list opens. Up keeps the bottom edge anchored.").AllowServer();
         VoiceGrow.ShowIf = () => Voice.V == VoiceFloating;
+        VoiceScale = G.Slider("voicescale", "Voice menu scale", 0.75f, 2f, 0.05f, 1f, "x", Tier.Advanced,
+                              help: "Scales the CX voice command menu.").AllowServer();
+        VoiceOpacity = G.Slider("voiceopacity", "Voice menu opacity", 0.25f, 1f, 0.05f, 0.92f, "", Tier.Advanced,
+                                help: "Background opacity of the CX voice command menu.").AllowServer();
 
         VoicePlacement = new CX.Ui.WindowPlacement(G, prefix: "voice", hasW: true, defaultW: 0f, minW: 0f);
         VoiceX = VoicePlacement.X; VoiceY = VoicePlacement.Y; VoiceW = VoicePlacement.W!; VoicePlaced = VoicePlacement.Placed;

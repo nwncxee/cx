@@ -34,6 +34,8 @@ public sealed partial class KnobPanel
     /// <summary>Window size as a fraction of the viewport, and the nav column widths as fractions of it;
     /// <see cref="SubFrac"/> 0 = no submenu column (a consumer's two-column panel).</summary>
     public float WFrac = 0.70f, HFrac = 0.75f, CatFrac = 0.18f, SubFrac = 0.22f;
+    /// <summary>Background opacity multiplier (0.25..1; 1 = default chrome alpha).</summary>
+    public float BgAlpha = 1f;
     /// <summary>Rows one wheel notch scrolls a column by, in em.</summary>
     public const float WheelEm = 3.3f;
     /// <summary>Opacity of a value row under an off master -- the group's own or any ancestor's through
@@ -304,7 +306,10 @@ public sealed partial class KnobPanel
     private Row? _editRow; private string _editText = "";
     private int _editCaret, _editAnchor, _editScroll;
     private int _hoverCat = -1, _hoverSub = -1;
-    private Row? _hoverRow, _hoverDot;
+    private Row? _hoverRow, _hoverDot, _pressBtn;
+    private bool _hoverClose, _hoverCollapse, _hoverHeaderBtn;
+    private bool _pressClose, _pressCollapse, _pressHeaderBtn, _pressReset, _pressResetWasArmed;
+    private Row? _pressBtnWasArmed;
     private string _hoverDotTip = "";
     private float _lastMx, _lastMy;
     private bool _pressed;
@@ -358,12 +363,16 @@ public sealed partial class KnobPanel
         _confirm = null; _copied = null; _openAccordions.Clear(); DisarmReset();
         ResetSearchState();
         _hoverAlloy = false; _hoverReset = false; _hoverSearchClear = false;
+        _hoverClose = false; _hoverCollapse = false; _hoverHeaderBtn = false;
+        _pressBtn = null; _pressBtnWasArmed = null;
+        _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
         Drop.Close(); Tip.Cut();
         Measure(vpW, vpH, em, body, small);
         X = MathF.Round((vpW - W) / 2f); Y = MathF.Round((vpH - H) / 2f);
         Place();
         Relayout();
         ResetAnim();
+        UiSound.PlayOpen();
     }
 
     /// <summary>Re-measure for a new viewport or face (the host calls it when either changed while open).</summary>
@@ -408,10 +417,15 @@ public sealed partial class KnobPanel
 
     public void Close()
     {
+        bool wasOpen = Open;
         Open = false; _pressed = false; _grab = null; _moving = false; ClearEdit(); _keyKnob = null;
         _confirm = null; _copied = null; _hoverRow = null; _hoverDot = null; _hoverDotTip = "";
+        _pressBtn = null; _pressBtnWasArmed = null;
+        _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
+        _hoverClose = false; _hoverCollapse = false; _hoverHeaderBtn = false;
         DisarmReset(); _searchFocused = false; _search.MouseUp(); _hoverAlloy = false; _hoverReset = false; _hoverSearchClear = false;
         Drop.Close(); Tip.Cut(); Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp();
+        if (wasOpen) UiSound.PlayClose();
     }
 
     /// <summary>Seat the columns under the header for the current X/Y.</summary>
@@ -1219,6 +1233,7 @@ public sealed partial class KnobPanel
     /// unless <see cref="Modal"/>, where it closes the panel and is ours.</summary>
     public bool MouseDown(float mx, float my)
     {
+        _lastMx = mx; _lastMy = my;
         if (!Open) return false;
         if (Drop.Open)
         {
@@ -1236,20 +1251,26 @@ public sealed partial class KnobPanel
             return true;
         }
         _pressed = true; _grab = null; _moving = false;
+        _pressBtn = null; _pressBtnWasArmed = null;
+        _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
         Row? armed = _confirm; _confirm = null;
         bool wasResetArmed = ResetConfirmArmed; DisarmReset();
         if (KeyDismissed()) return true;
         Tip.Cut();
         if (_editRow != null && ClickInEditBox(mx, my)) return true;
         bool moved = _editRow != null && Commit();
-        if (OverClose(mx, my)) { Close(); return true; }
-        if (OverCollapse(mx, my)) { ToggleCollapse(); return true; }
-        if (OverHeaderButton(mx, my)) { HeaderActionPressed?.Invoke(); return true; }
+        if (OverClose(mx, my)) { _pressClose = true; return true; }
+        if (OverCollapse(mx, my)) { _pressCollapse = true; return true; }
+        if (OverHeaderButton(mx, my)) { _pressHeaderBtn = true; return true; }
         if (OverHeaderChoice(mx, my)) { OpenHeaderChoice(); return true; }
         if (ClickSearch(mx, my)) return true;
         if (my < Y + HeaderH) { _moving = true; _mgx = mx - X; _mgy = my - Y; return true; }
-        if (ClickAlloyDock(mx, my)) return true;
-        if (ClickFooter(mx, my, wasResetArmed)) return true;
+        if (ClickAlloyDock(mx, my)) { UiSound.PlayCheck(); return true; }
+        if (HasFooter && mx >= List.X && my >= Y + H - FooterH)
+        {
+            if (OverReset(mx, my)) { _pressReset = true; _pressResetWasArmed = wasResetArmed; }
+            return true;
+        }
         if (Cats.MouseDown(mx, my) || SubCol.MouseDown(mx, my) || List.MouseDown(mx, my)) return true;
         int c = CatAt(mx, my);
         if (c >= 0)
@@ -1257,6 +1278,7 @@ public sealed partial class KnobPanel
             if (CategoryPicked != null) CategoryPicked(c);
             else if (c == Category) return true;
             else Category = c;
+            UiSound.PlaySelect();
             if (SearchActive)
             {
                 _searchInteracted = true;
@@ -1276,6 +1298,7 @@ public sealed partial class KnobPanel
         {
             if (s != Sub)
             {
+                UiSound.PlaySelect();
                 if (SearchActive) _searchInteracted = true;
                 SelectSub(s); LayoutRows(); TriggerContentAnim();
             }
@@ -1289,29 +1312,41 @@ public sealed partial class KnobPanel
         if (r == null) return true;
         if (r.Kind == RowKind.Accordion && r.AccordionKey != null)
         {
+            UiSound.PlayButton();
             if (!_openAccordions.Add(r.AccordionKey)) _openAccordions.Remove(r.AccordionKey);
             LayoutRows();
             TriggerContentAnim();
             return true;
         }
-        if (r.Kind == RowKind.Advanced) { AdvOpen = !AdvOpen; LayoutRows(); TriggerContentAnim(); return true; }
-        if (r.Kind == RowKind.Strip && r.K is Knob<bool> sw) { sw.Set(true); RefreshRestartSummary(); LayoutRows(); return true; }
+        if (r.Kind == RowKind.Advanced) { UiSound.PlayButton(); AdvOpen = !AdvOpen; LayoutRows(); TriggerContentAnim(); return true; }
+        if (r.Kind == RowKind.Strip && r.K is Knob<bool> sw) { UiSound.PlayCheck(); sw.Set(true); RefreshRestartSummary(); LayoutRows(); return true; }
         if (r.Kind != RowKind.Knob && r.Kind != RowKind.Channel && r.Kind != RowKind.Item) return true;
         if (Greyed(r)) return true;
         if (SearchActive) _searchInteracted = true;
         if (CanResetDot(r))
         {
             DotRect(r, top, out float dx0, out float dx1, out float dy0, out float dy1);
-            if (In(mx, my, dx0, dx1, dy0, dy1)) { ResetRow(r, g0); return true; }
+            if (In(mx, my, dx0, dx1, dy0, dy1)) { UiSound.PlayButton(); ResetRow(r, g0); return true; }
         }
         if (r.Kind == RowKind.Item) { ItemPress(r, top, mx, my); return true; }
         if (r.Ctl == KnobKind.Slider) { SliderPress(r, top, mx, my); return true; }
         if (r.Ctl == KnobKind.Dropdown) { DropPress(r, top, mx, my); return true; }
-        if (r.K == null) { ConsumerPress(r, top, mx, my); return true; }
+        if (r.K == null)
+        {
+            if (r.Ctl == KnobKind.Button)
+            {
+                BoxRect(r, top, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(mx, my, bx0, bx1, by0, by1)) _pressBtn = r;
+                return true;
+            }
+            ConsumerPress(r, top, mx, my);
+            return true;
+        }
         Knob k = r.K;
         switch (k.Kind)
         {
             case KnobKind.Toggle:
+                UiSound.PlayCheck();
                 if (k is Knob<bool> kb) kb.Set(!kb.V); else { k.Parse(r.On ? "0" : "1"); r.Dirty = true; }
                 RefreshRestartSummary();
                 if (ReferenceEquals(k, AlloyKnobSource()) || StripsStale()) LayoutRows();
@@ -1320,34 +1355,28 @@ public sealed partial class KnobPanel
             case KnobKind.Text:
             {
                 BoxRect(r, top, out float bx0, out float bx1, out float by0, out float by1);
-                if (In(mx, my, bx0, bx1, by0, by1)) BeginEdit(r, k.Format());
+                if (In(mx, my, bx0, bx1, by0, by1)) { UiSound.PlayButton(); BeginEdit(r, k.Format()); }
                 break;
             }
             case KnobKind.Swatch:
             {
                 BoxRect(r, top, out float bx0, out float bx1, out float by0, out float by1);
-                if (In(mx, my, bx0, bx1, by0, by1)) { BeginEdit(r, k.Format()); break; }
+                if (In(mx, my, bx0, bx1, by0, by1)) { UiSound.PlayButton(); BeginEdit(r, k.Format()); break; }
                 SwatchRect(r, top, out float sx0, out float sx1, out float sy0, out float sy1);
-                if (In(mx, my, sx0, sx1, sy0, sy1)) { _expanded = ReferenceEquals(_expanded, k) ? null : k; LayoutRows(); }
+                if (In(mx, my, sx0, sx1, sy0, sy1)) { UiSound.PlayButton(); _expanded = ReferenceEquals(_expanded, k) ? null : k; LayoutRows(); }
                 break;
             }
             case KnobKind.Button:
             {
                 BoxRect(r, top, out float bx0, out float bx1, out float by0, out float by1);
-                if (!In(mx, my, bx0, bx1, by0, by1) || k is not KnobButton kb2) break;
-                if (kb2.Confirm && !(ReferenceEquals(armed, r) && Clock() - _confirmAt < (long)(KnobButton.ConfirmSec * Stopwatch.Frequency)))
-                {
-                    _confirm = r; _confirmAt = Clock();
-                    break;
-                }
-                kb2.Press();
-                RefreshRestartSummary();
-                RefreshStatus(g0);
+                if (!In(mx, my, bx0, bx1, by0, by1) || k is not KnobButton) break;
+                _pressBtn = r;
+                _pressBtnWasArmed = armed;
                 break;
             }
             case KnobKind.Link:
             {
-                if (k is KnobLink link && CopyText(link.Url)) { _copied = r; _copiedAt = Clock(); }
+                if (k is KnobLink link && CopyText(link.Url)) { UiSound.PlaySelect(); _copied = r; _copiedAt = Clock(); }
                 break;
             }
             case KnobKind.Key: KeyPress(r, top, mx, my); break;
@@ -1446,13 +1475,24 @@ public sealed partial class KnobPanel
             Place();
             return true;
         }
-        if (Collapsed || Drop.Open) return !Collapsed && Drop.MouseMove(mx, my);
+        if (Collapsed || Drop.Open)
+        {
+            if (Collapsed)
+            {
+                bool hc2 = OverClose(mx, my), hcol2 = OverCollapse(mx, my), hhb2 = OverHeaderButton(mx, my);
+                bool ch2 = hc2 != _hoverClose || hcol2 != _hoverCollapse || hhb2 != _hoverHeaderBtn;
+                _hoverClose = hc2; _hoverCollapse = hcol2; _hoverHeaderBtn = hhb2;
+                return ch2 && Contains(mx, my);
+            }
+            return Drop.MouseMove(mx, my);
+        }
         if (MoveSearch(mx, my) && _search.Dragging) return true;
         if (Cats.MouseMove(mx, my) || SubCol.MouseMove(mx, my) || List.MouseMove(mx, my)) return true;
         if (_grab != null) { SetSliderFromX(_grab, mx); return true; }
+        bool hcl = OverClose(mx, my), hco = OverCollapse(mx, my), hhb = OverHeaderButton(mx, my);
         int hc = CatAt(mx, my), hs = NavAt(SubCol, _subs.Length, mx, my);
-        bool changed = hc != _hoverCat || hs != _hoverSub;
-        _hoverCat = hc; _hoverSub = hs;
+        bool changed = hc != _hoverCat || hs != _hoverSub || hcl != _hoverClose || hco != _hoverCollapse || hhb != _hoverHeaderBtn;
+        _hoverCat = hc; _hoverSub = hs; _hoverClose = hcl; _hoverCollapse = hco; _hoverHeaderBtn = hhb;
         if (HoverAlloyDock(mx, my)) return true;
         if (HoverFooter(mx, my)) changed = true;
         Row? r = RowAt(mx, my, out float top);
@@ -1500,13 +1540,49 @@ public sealed partial class KnobPanel
         return false;
     }
 
-    /// <summary>Release: consumed iff the press was ours. Ends every drag.</summary>
+    /// <summary>Release: consumed iff the press was ours. Ends every drag and commits any armed button press if
+    /// released inside its hit box.</summary>
     public bool MouseUp()
     {
         bool c = _pressed;
+        bool pClose = _pressClose, pCol = _pressCollapse, pHdr = _pressHeaderBtn, pReset = _pressReset, pResetArmed = _pressResetWasArmed;
+        Row? pBtn = _pressBtn, pBtnArmed = _pressBtnWasArmed;
         _pressed = false; _grab = null; _moving = false;
+        _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
+        _pressBtn = null; _pressBtnWasArmed = null;
         _search.MouseUp();
         Cats.MouseUp(); SubCol.MouseUp(); List.MouseUp(); Drop.MouseUp();
+        if (!Open) return c;
+        if (pClose && OverClose(_lastMx, _lastMy)) { Close(); return c; }
+        if (pCol && OverCollapse(_lastMx, _lastMy)) { UiSound.PlayButton(); ToggleCollapse(); return c; }
+        if (pHdr && OverHeaderButton(_lastMx, _lastMy)) { UiSound.PlayButton(); HeaderActionPressed?.Invoke(); return c; }
+        if (pReset && OverReset(_lastMx, _lastMy)) { UiSound.PlayButton(); ClickFooter(_lastMx, _lastMy, pResetArmed); return c; }
+        if (pBtn != null && !Collapsed)
+        {
+            Row? cur = RowAt(_lastMx, _lastMy, out float top);
+            if (ReferenceEquals(cur, pBtn))
+            {
+                BoxRect(pBtn, top, out float bx0, out float bx1, out float by0, out float by1);
+                if (In(_lastMx, _lastMy, bx0, bx1, by0, by1))
+                {
+                    if (pBtn.K == null) { UiSound.PlayButton(); RowPressed?.Invoke(pBtn); Relayout(); }
+                    else if (pBtn.K is KnobButton kb2)
+                    {
+                        UiSound.PlayButton();
+                        if (kb2.Confirm && !(ReferenceEquals(pBtnArmed, pBtn) && Clock() - _confirmAt < (long)(KnobButton.ConfirmSec * Stopwatch.Frequency)))
+                        {
+                            _confirm = pBtn; _confirmAt = Clock();
+                        }
+                        else
+                        {
+                            kb2.Press();
+                            RefreshRestartSummary();
+                            RefreshStatus(Sub >= 0 && Sub < _subs.Length ? _subs[Sub] : null);
+                        }
+                    }
+                }
+            }
+        }
         return c;
     }
 
@@ -1629,33 +1705,41 @@ public sealed partial class KnobPanel
         StepAnim();
         SyncColumnLook();
 
-        if (!Art(skin, NativeChrome.Frame, x, y, x + w, y + h))
+        float bgA = Math.Clamp(BgAlpha, 0.25f, 1f);
+        if (!Collapsed) DropShadow(b, x, y, x + w, y + h, bgA);
+        if (!Art(skin, NativeChrome.Frame, x, y, x + w, y + h, bgA))
         {
             if (!Collapsed)
             {
                 float mainX0 = System.MathF.Max(List.X, x + 1f);
-                Fill(b, mainX0, y + HeaderH, x + w - 1f, y + h - 1f, PanelBg, 0.96f);
+                Fill(b, mainX0, y + HeaderH, x + w - 1f, y + h - 1f, PanelBg, 0.96f * bgA);
             }
             Outline(b, x, y, x + w, y + h, Border);
         }
         // header: title, search box (registry mode), header controls, collapse, close ×
-        if (!Art(skin, NativeChrome.Header, x + 1f, y + 1f, x + w - 1f, y + HeaderH))
+        if (!Art(skin, NativeChrome.Header, x + 1f, y + 1f, x + w - 1f, y + HeaderH, bgA))
         {
-            Fill(b, x + 1f, y + 1f, x + w - 1f, y + HeaderH - 1f, HeaderBg);
+            Fill(b, x + 1f, y + 1f, x + w - 1f, y + HeaderH - 1f, HeaderBg, bgA);
             if (!Collapsed) Fill(b, x + 1f, y + HeaderH - 1f, x + w - 1f, y + HeaderH, Border);
         }
         float hbase = y + (HeaderH - body.LineHeight) * 0.5f + body.Ascent;
         float closeX1 = x + w - Pad + 0.2f * em, closeX0 = closeX1 - CloseW;
-        if (!Art(skin, NativeChrome.Close, closeX0, y + (HeaderH - CloseW) * 0.5f, closeX1, y + (HeaderH + CloseW) * 0.5f))
-            UiText.Draw(b, body, "×", closeX0 + (CloseW - UiText.Measure(body, "×")) * 0.5f, hbase, Grip, closeX1);
+        bool closeHot = _hoverClose, closePr = _pressClose && closeHot;
+        float cpo = UiChrome.PressOffset(closePr);
+        if (!Art(skin, NativeChrome.Close, closeX0 + cpo, y + (HeaderH - CloseW) * 0.5f + cpo, closeX1 + cpo, y + (HeaderH + CloseW) * 0.5f + cpo))
+        {
+            if (closeHot || closePr) Fill(b, closeX0, y + 2f, closeX1, y + HeaderH - 2f, closePr ? Warn : Accent, 0.55f);
+            UiText.Draw(b, body, "×", closeX0 + (CloseW - UiText.Measure(body, "×")) * 0.5f + cpo, hbase + cpo, closeHot || closePr ? Hi : Grip, closeX1);
+        }
         DrawCollapse(b, body, closeX0, hbase);
         float titleClip1 = DrawHeaderChoice(b, body, hbase, DrawHeaderButton(b, body, skin, hbase, closeX0 - CollapseSpan - 0.6f * em));
         titleClip1 = DrawSearchBox(b, skin, body, small, hbase, titleClip1);
-        UiText.Draw(b, body, Title, x + Pad, hbase, Tx, titleClip1);
+        if (Collapsed) UiText.Draw(b, body, Title, x + Pad, hbase, Tx, titleClip1);
+        else UiText.DrawShadowed(b, body, Title, x + Pad, hbase, Tx, titleClip1);
         if (Collapsed) return;
 
         // categories (+ ALLOY ONLY divider & always-visible Alloy dock)
-        ColumnBg(b, skin, Cats, CatBg, insetLeft: true);
+        ColumnBg(b, skin, Cats, CatBg, insetLeft: true, bgAlpha: bgA);
         b.ClipY(Cats.Y, Cats.Y + Cats.H);
         DrawAlloyCatDivider(b, small);
         int alloyIdx = AlloyCatIndex;
@@ -1681,7 +1765,7 @@ public sealed partial class KnobPanel
         // submenus, each with its dot when a row is off-default (and search highlight/count while searching)
         if (SubFrac > 0f)
         {
-            ColumnBg(b, skin, SubCol, SubBg);
+            ColumnBg(b, skin, SubCol, SubBg, bgAlpha: bgA);
             b.ClipY(SubCol.Y, SubCol.Y + SubCol.H);
             var subs = _subs;
             for (int i = 0; i < subs.Length; i++)
@@ -1923,15 +2007,19 @@ public sealed partial class KnobPanel
                 {
                     BoxRect(r, top, out float bx0, out float bx1, out float by0, out float by1);
                     bool armed = ConfirmArmed(r), bhot = ReferenceEquals(r, _hoverRow);
-                    if (!Art(rowArt, bhot ? NativeChrome.ButtonHot : NativeChrome.Button, bx0, by0, bx1, by1, alpha))
+                    bool bpress = ReferenceEquals(r, _pressBtn) && bhot;
+                    float po = UiChrome.PressOffset(bpress);
+                    if (!Art(rowArt, bpress ? NativeChrome.ButtonOn : bhot ? NativeChrome.ButtonHot : NativeChrome.Button, bx0, by0, bx1, by1, alpha))
                     {
-                        Fill(b, bx0, by0, bx1, by1, NavOn, alpha);
-                        Outline(b, bx0, by0, bx1, by1, armed ? Warn : bhot ? Accent2 : Frame2, alpha);
+                        Fill(b, bx0, by0, bx1, by1, bpress ? Input : NavOn, alpha);
+                        Outline(b, bx0, by0, bx1, by1, armed ? Warn : (bhot || bpress) ? Accent2 : Frame2, alpha);
+                        Bevel(b, bx0, by0, bx1, by1, raised: !bpress, alpha);
                     }
+                    else if (bpress) Bevel(b, bx0, by0, bx1, by1, raised: false, alpha * 0.85f);
                     string bcap = armed ? ConfirmText : r.Text;
                     float bw = UiText.Measure(body, bcap);
-                    float btx = MathF.Max(bx0 + 0.5f * em, (bx0 + bx1 - bw) * 0.5f);
-                    UiText.Draw(b, body, bcap, btx, cy - body.LineHeight * 0.5f + body.Ascent, armed ? Warn : Tx, bx1 - 0.4f * em, alpha);
+                    float btx = MathF.Max(bx0 + 0.5f * em, (bx0 + bx1 - bw) * 0.5f) + po;
+                    UiText.DrawShadowed(b, body, bcap, btx, cy - body.LineHeight * 0.5f + body.Ascent + po, armed ? Warn : Tx, bx1 - 0.4f * em, alpha);
                     break;
                 }
                 case KnobKind.Link:

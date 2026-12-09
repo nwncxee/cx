@@ -26,14 +26,14 @@ public static class InputStripLayout
     internal static void EditArea(ChatWindow win, GlyphAtlas atlas, int textLength, bool counter,
                                   out float startX, out float editW)
     {
-        startX = win.X + ChatWindow.DropdownW + ChatWindow.Pad;
-        editW = win.X + win.W - ChatWindow.Pad - startX - CounterReserve(atlas, textLength, counter);
+        startX = win.X + win.WinDropdownW + win.WinPad;
+        editW = win.X + win.W - win.WinPad - startX - CounterReserve(win, atlas, textLength, counter);
     }
 
     /// <summary>Width (px) the counter holds back from the line: the widest string its current mode can show --
     /// the cap's digit count, doubled with a <c>/</c> past <see cref="CounterWarn"/> -- so the line does not
     /// jitter as the count's own width changes per keystroke.</summary>
-    private static float CounterReserve(GlyphAtlas atlas, int textLength, bool counter)
+    private static float CounterReserve(ChatWindow win, GlyphAtlas atlas, int textLength, bool counter)
     {
         if (!counter) return 0f;
         int digits = 1;
@@ -46,7 +46,7 @@ public static class InputStripLayout
         }
         float w = digits * digit;
         if (ShowsCap(textLength)) w += Advance(atlas, new Rune('/')) + digits * digit;
-        return w + ChatWindow.Pad;
+        return w + win.WinPad;
     }
 
     /// <summary>True when (<paramref name="x"/>,<paramref name="y"/>) is inside the visible strip and right of the
@@ -55,8 +55,8 @@ public static class InputStripLayout
     {
         if (!win.FooterVisible) return false;
         float top = win.StripTop;
-        return y >= top && y < top + ChatWindow.FooterH
-            && x >= win.X + ChatWindow.DropdownW && x < win.X + win.W;
+        return y >= top && y < top + win.WinFooterH
+            && x >= win.X + win.WinDropdownW && x < win.X + win.W;
     }
 
     /// <summary>Pointer → UTF-16 index: the nearest caret boundary, or with <paramref name="charUnder"/> the index

@@ -19,6 +19,7 @@ namespace CX.Services.Map;
 public sealed unsafe class MapService : IExtenderService
 {
     private const string FaceOwner = "map";
+    private const string FullFaceOwner = "mapfull";
     private const float TextPx = 15f, SmallPx = 12f;
 
     private sealed class ServiceState
@@ -38,8 +39,9 @@ public sealed unsafe class MapService : IExtenderService
         public readonly ThemedSkin TipSkin = new();
 
         public VertexBatch? Chrome, MapBg, MapFg, Bezel, Tip, EditorBatch;
-        public GlyphAtlas? Text, Small;
-        public float TextPxNow, SmallPxNow, AppliedScale = float.NaN;
+        public GlyphAtlas? Text, Small, FullText, FullSmall;
+        public float TextPxNow, SmallPxNow, FullTextPxNow, FullSmallPxNow;
+        public float AppliedScale = float.NaN, AppliedFullScale = float.NaN;
         public string Typeface = FontRegistry.DefaultName;
         public int AtlasEpoch = -1, Vw, Vh;
 
@@ -56,6 +58,9 @@ public sealed unsafe class MapService : IExtenderService
     private static readonly IChordConsumer _chord = new MapChord();
 
     internal static bool IsCapabilityLive => _s.Hooked && MapKnobs.Enabled.V;
+
+    /// <summary>True while the full map or minimap is being dragged or resized (for grid-snap overlay).</summary>
+    internal static bool Placing => _s.Full.Placing || _s.Minimap.Placing;
 
     /// <summary>Live minimap bounding rect for window-to-window snapping (<see cref="Chat.ChatService.GatherSnapRects"/>).</summary>
     internal static bool MinimapSnapRectOut(out (float X, float Y, float W, float H) r)
@@ -162,7 +167,7 @@ public sealed unsafe class MapService : IExtenderService
         {
             _s.FullOpenedByPopup = false;
             if (_s.Full.Open) CloseFullMap(notify: false);
-            if (_s.Editor.Open) _s.Editor.Close();
+            if (_s.Editor.Open) _s.Editor.Close(playSound: false);
             CloseCtxMenu();
         }
     }
@@ -170,14 +175,14 @@ public sealed unsafe class MapService : IExtenderService
     internal static void OnCloseModals()
     {
         CloseCtxMenu();
-        if (_s.Editor.Open) _s.Editor.Close();
+        if (_s.Editor.Open) _s.Editor.Close(playSound: false);
         if (_s.Full.Open) CloseFullMap(notify: true);
     }
 
     internal static void OnAreaTransition()
     {
         CloseCtxMenu();
-        if (_s.Editor.Open) _s.Editor.Close();
+        if (_s.Editor.Open) _s.Editor.Close(playSound: false);
         _s.FullOpenedByPopup = false;
         _s.Full.CancelDrags();
         _s.Minimap.CancelDrags();
@@ -190,6 +195,7 @@ public sealed unsafe class MapService : IExtenderService
     private static void OpenFullMap(bool notify)
     {
         _s.Full.Open = true;
+        UiSound.PlayOpen();
         if (_s.FullWin != null) UiHost.BringToFront(_s.FullWin);
         if (notify) MapNative.NotifyMapOpen(_s.Model.Snap.GuiPtr);
         SyncKeyboard();
@@ -202,7 +208,11 @@ public sealed unsafe class MapService : IExtenderService
         _s.FullOpenedByPopup = false;
         _s.Full.CancelDrags();
         CloseCtxMenu();
-        if (notify) MapNative.NotifyMapClose(_s.Model.Snap.GuiPtr);
+        if (notify)
+        {
+            UiSound.PlayClose();
+            MapNative.NotifyMapClose(_s.Model.Snap.GuiPtr);
+        }
         SyncKeyboard();
     }
 
@@ -210,6 +220,7 @@ public sealed unsafe class MapService : IExtenderService
     {
         CloseCtxMenu();
         _s.Editor.OpenAdd(wx, wy, wz);
+        UiSound.PlayOpen();
         if (_s.EditorWin != null)
         {
             _s.EditorWin.SuppressChords = true;
@@ -222,6 +233,7 @@ public sealed unsafe class MapService : IExtenderService
     {
         CloseCtxMenu();
         _s.Editor.OpenEdit(pinId, wx, wy, wz, currentText);
+        UiSound.PlayOpen();
         if (_s.EditorWin != null)
         {
             _s.EditorWin.SuppressChords = true;
@@ -336,8 +348,8 @@ public sealed unsafe class MapService : IExtenderService
             RaiseAboveNui = static () => MapKnobs.AboveNui.V,
             DrawContent = DrawFullMap,
             DrawOver = DrawFullMapTip,
-            OnMouseButton = (down, btn, x, y) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseButton(_s.Model, down, btn, x, y, GetModState(), UiHost.Clicks, _s.Small),
-            OnMouseMotion = (x, y) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, _s.Small),
+            OnMouseButton = (down, btn, x, y) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseButton(_s.Model, down, btn, x, y, GetModState(), UiHost.Clicks, _s.FullSmall ?? _s.Small),
+            OnMouseMotion = (x, y) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseMove(_s.Model, x, y, _s.Vw, _s.Vh, _s.FullSmall ?? _s.Small),
             OnMouseWheel = dy => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.MouseWheel(_s.Model, dy),
             OnKey = (k, m) => _s.Full.Open && !Native.ModalPanelUp() && _s.Full.Key(_s.Model, k, m),
             OnText = p => { _s.Full.Type(Marshal.PtrToStringUTF8(p) ?? ""); },
@@ -366,10 +378,10 @@ public sealed unsafe class MapService : IExtenderService
             CapturesPointer = true,
             DropUnderGui = Native.ModalPanelUp,
             DrawContent = DrawPinEditor,
-            OnMouseButton = (down, btn, x, y) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseButton(down, btn, x, y, GetModState(), UiHost.Clicks, _s.Small),
-            OnMouseMotion = (x, y) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseMove(x, y, _s.Small),
-            OnMouseWheel = dy => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseWheel(dy, _s.Small),
-            OnKey = (k, m) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.Key(k, m, _s.Small),
+            OnMouseButton = (down, btn, x, y) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseButton(down, btn, x, y, GetModState(), UiHost.Clicks, _s.FullSmall ?? _s.Small),
+            OnMouseMotion = (x, y) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseMove(x, y, _s.FullSmall ?? _s.Small),
+            OnMouseWheel = dy => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.MouseWheel(dy, _s.FullSmall ?? _s.Small),
+            OnKey = (k, m) => _s.Editor.Open && !Native.ModalPanelUp() && _s.Editor.Key(k, m, _s.FullSmall ?? _s.Small),
             OnText = p => { _s.Editor.Type(Marshal.PtrToStringUTF8(p) ?? ""); },
             HitTestOverride = (px, py) => _s.Editor.Contains(px, py) && !Native.ModalPanelUp(),
         };
@@ -393,7 +405,7 @@ public sealed unsafe class MapService : IExtenderService
             {
                 _s.WasInModule = false;
                 if (_s.Full.Open) CloseFullMap(notify: false);
-                if (_s.Editor.Open) _s.Editor.Close();
+                if (_s.Editor.Open) _s.Editor.Close(playSound: false);
                 CloseCtxMenu();
                 _s.Model.ResetSession();
                 _s.FullSkin.Rearm();
@@ -456,20 +468,23 @@ public sealed unsafe class MapService : IExtenderService
         if (!EnsureFacesAndLayout()) return;
 
         Skin? skin = _s.FullSkin.Begin(_s.Log);
-        _s.Chrome!.Reset(_s.Text!.SolidU, _s.Text.SolidV);
-        _s.MapBg!.Reset(_s.Small!.SolidU, _s.Small.SolidV);
-        _s.MapFg!.Reset(_s.Small.SolidU, _s.Small.SolidV);
-        _s.Chrome.Outline = _s.MapFg.Outline = Halo;
-        _s.Full.Draw(_s.Model, _s.Renderer, skin, _s.Chrome, _s.MapBg, _s.MapFg, _s.Text, _s.Small, _s.Vw, _s.Vh, nowSec);
+        GlyphAtlas fullText = _s.FullText!;
+        GlyphAtlas fullSmall = _s.FullSmall!;
+        _s.Chrome!.Reset(fullText.SolidU, fullText.SolidV);
+        _s.MapBg!.Reset(fullSmall.SolidU, fullSmall.SolidV);
+        _s.MapFg!.Reset(fullSmall.SolidU, fullSmall.SolidV);
+        _s.Chrome.Outline = _s.MapFg.Outline = FullHalo;
+        _s.Full.Draw(_s.Model, _s.Renderer, skin, _s.Chrome, _s.MapBg, _s.MapFg, fullText, fullSmall, _s.Vw, _s.Vh, nowSec);
     }
 
     private static void DrawFullMapTip()
     {
-        if (!_s.Full.Open || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || _s.Small == null) return;
+        GlyphAtlas? tipAtlas = _s.FullSmall ?? _s.Small;
+        if (!_s.Full.Open || _s.CtxMenu.Open || _s.Editor.Open || _s.Tip == null || tipAtlas == null) return;
         Skin? skin = _s.TipSkin.Begin(_s.Log);
-        _s.Tip.Reset(_s.Small.SolidU, _s.Small.SolidV);
-        _s.Tip.Outline = Halo;
-        _s.Full.DrawTooltip(_s.Tip, _s.Small, _s.Vw, _s.Vh, skin);
+        _s.Tip.Reset(tipAtlas.SolidU, tipAtlas.SolidV);
+        _s.Tip.Outline = FullHalo;
+        _s.Full.DrawTooltip(_s.Tip, tipAtlas, _s.Vw, _s.Vh, skin);
         skin?.Flush();
         if (_s.Tip.VertexCount > 0) TextRig.DrawBatch(_s.Tip.AsSpan(), _s.Tip.VertexCount);
     }
@@ -481,18 +496,20 @@ public sealed unsafe class MapService : IExtenderService
         if (!GameGate.InGame) return;
         if (!EnsureFacesAndLayout()) return;
 
+        GlyphAtlas fullText = _s.FullText!;
+        GlyphAtlas fullSmall = _s.FullSmall!;
         Skin? skin = _s.EditorSkin.Begin(_s.Log);
-        _s.EditorBatch ??= new VertexBatch(_s.Text!.SolidU, _s.Text.SolidV);
+        _s.EditorBatch ??= new VertexBatch(fullText.SolidU, fullText.SolidV);
 
         // Flush backdrop scrim BEFORE native skin chrome so the scrim sits behind the modal card.
-        _s.EditorBatch.Reset(_s.Text!.SolidU, _s.Text.SolidV);
+        _s.EditorBatch.Reset(fullText.SolidU, fullText.SolidV);
         _s.Editor.DrawScrim(_s.EditorBatch, _s.Vw, _s.Vh);
         if (_s.EditorBatch.VertexCount > 0)
             TextRig.DrawBatch(_s.EditorBatch.AsSpan(), _s.EditorBatch.VertexCount);
 
-        _s.EditorBatch.Reset(_s.Text.SolidU, _s.Text.SolidV);
-        _s.EditorBatch.Outline = Halo;
-        _s.Editor.Draw(skin, _s.EditorBatch, _s.Text, _s.Small!, _s.Vw, _s.Vh);
+        _s.EditorBatch.Reset(fullText.SolidU, fullText.SolidV);
+        _s.EditorBatch.Outline = FullHalo;
+        _s.Editor.Draw(skin, _s.EditorBatch, fullText, fullSmall, _s.Vw, _s.Vh);
         skin?.Flush();
         if (_s.EditorBatch.VertexCount > 0)
             TextRig.DrawBatch(_s.EditorBatch.AsSpan(), _s.EditorBatch.VertexCount);
@@ -758,7 +775,7 @@ public sealed unsafe class MapService : IExtenderService
         else
         {
             if (_s.Full.Open) CloseFullMap(notify: true);
-            if (_s.Editor.Open) _s.Editor.Close();
+            if (_s.Editor.Open) _s.Editor.Close(playSound: false);
             CloseCtxMenu();
         }
     }
@@ -776,13 +793,15 @@ public sealed unsafe class MapService : IExtenderService
         int vw = TextRig.ViewportW, vh = TextRig.ViewportH;
         if (vw <= 0 || vh <= 0) return false;
         float scale = Metrics.Scale;
+        float fullScale = Metrics.Scale * MapKnobs.Scale.V;
         string face = MapKnobs.Text.FaceName;
-        if (vw != _s.Vw || vh != _s.Vh || _s.LayoutDirty || scale != _s.AppliedScale || face != _s.Typeface)
+        if (vw != _s.Vw || vh != _s.Vh || _s.LayoutDirty || scale != _s.AppliedScale || fullScale != _s.AppliedFullScale || face != _s.Typeface)
         {
             string oldFace = _s.Typeface;
             float oldTp = _s.TextPxNow, oldSp = _s.SmallPxNow;
+            float oldFtp = _s.FullTextPxNow, oldFsp = _s.FullSmallPxNow;
             bool faceChanged = face != oldFace;
-            _s.Vw = vw; _s.Vh = vh; _s.AppliedScale = scale; _s.Typeface = face; _s.LayoutDirty = false;
+            _s.Vw = vw; _s.Vh = vh; _s.AppliedScale = scale; _s.AppliedFullScale = fullScale; _s.Typeface = face; _s.LayoutDirty = false;
             _s.Full.EnsurePlaced(vw, vh);
             _s.Minimap.EnsurePlaced(vw, vh);
             float tp = FacePx(TextPx, scale), sp = FacePx(SmallPx, scale);
@@ -795,14 +814,26 @@ public sealed unsafe class MapService : IExtenderService
                 ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp, FaceOwner),
                     (Face: face, Tp: tp, Sp: sp), preferLocal: false);
             }
+            float ftp = FacePx(TextPx, fullScale), fsp = FacePx(SmallPx, fullScale);
+            if (faceChanged || ftp != oldFtp || fsp != oldFsp)
+            {
+                _s.FullTextPxNow = ftp; _s.FullSmallPxNow = fsp;
+                _s.AtlasEpoch = -1;
+                if (oldFtp > 0f && (faceChanged || (oldFtp != ftp && oldFtp != fsp))) TextRig.ReleaseFace(oldFace, oldFtp, FullFaceOwner);
+                if (oldFsp > 0f && oldFsp != oldFtp && (faceChanged || (oldFsp != ftp && oldFsp != fsp))) TextRig.ReleaseFace(oldFace, oldFsp, FullFaceOwner);
+                ThreadPool.QueueUserWorkItem(static a => TextRig.Faces(a.Face, a.Tp, a.Sp, FullFaceOwner),
+                    (Face: face, Tp: ftp, Sp: fsp), preferLocal: false);
+            }
         }
-        if (_s.AtlasEpoch != TextRig.AtlasEpoch || _s.Text == null || _s.Small == null)
+        if (_s.AtlasEpoch != TextRig.AtlasEpoch || _s.Text == null || _s.Small == null || _s.FullText == null || _s.FullSmall == null)
         {
             _s.AtlasEpoch = TextRig.AtlasEpoch;
             _s.Text = TextRig.BakedFace(_s.Typeface, _s.TextPxNow) ?? TextRig.Atlas;
             _s.Small = TextRig.BakedFace(_s.Typeface, _s.SmallPxNow) ?? _s.Text;
-            if (_s.Text == null || _s.Small == null) return false;
-            _s.Chrome ??= new VertexBatch(_s.Text.SolidU, _s.Text.SolidV);
+            _s.FullText = TextRig.BakedFace(_s.Typeface, _s.FullTextPxNow) ?? _s.Text;
+            _s.FullSmall = TextRig.BakedFace(_s.Typeface, _s.FullSmallPxNow) ?? _s.Small;
+            if (_s.Text == null || _s.Small == null || _s.FullText == null || _s.FullSmall == null) return false;
+            _s.Chrome ??= new VertexBatch(_s.FullText.SolidU, _s.FullText.SolidV);
             _s.MapBg ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
             _s.MapFg ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
             _s.Bezel ??= new VertexBatch(_s.Small.SolidU, _s.Small.SolidV);
@@ -813,6 +844,7 @@ public sealed unsafe class MapService : IExtenderService
 
     private static float FacePx(float basePx, float scale) => Math.Clamp(MathF.Round(basePx * scale), 8f, 48f);
     private static float Halo => TextStyle.HaloOf(MapKnobs.Text.Outline.V, _s.SmallPxNow > 0f ? _s.SmallPxNow : SmallPx);
+    private static float FullHalo => TextStyle.HaloOf(MapKnobs.Text.Outline.V, _s.FullSmallPxNow > 0f ? _s.FullSmallPxNow : SmallPx);
     private static int GetModState() => EngineFn.SdlGetModState != null ? EngineFn.SdlGetModState() : 0;
     private static double NowSec() => (double)Stopwatch.GetTimestamp() / Stopwatch.Frequency;
 

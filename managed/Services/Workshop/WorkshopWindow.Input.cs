@@ -46,6 +46,7 @@ public sealed partial class WorkshopWindow
             ProfileDrop.MouseDown(mx, my, out int picked);
             if (picked >= 0 && picked < ProfileDrop.Choices.Length)
             {
+                UiSound.PlaySelect();
                 string chosen = ProfileDrop.Choices[picked];
                 if (!string.Equals(chosen, _snap.ActiveProfile, StringComparison.Ordinal))
                 {
@@ -63,6 +64,7 @@ public sealed partial class WorkshopWindow
             ConflictDrop.MouseDown(mx, my, out int picked);
             if (ctx != null && picked >= 0 && picked < ctx.Targets.Length)
             {
+                UiSound.PlaySelect();
                 string target = ctx.Targets[picked];
                 if (string.IsNullOrEmpty(target))
                     OnClearFilePin?.Invoke(ctx.Tier, ctx.BucketLabel, ctx.Filename);
@@ -202,6 +204,7 @@ public sealed partial class WorkshopWindow
                         OverlapFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
                         if (fx1 > fx0 + 0.5f * Em && In(mx, my, fx0, fx1, fy0, fy1))
                         {
+                            UiSound.PlaySelect();
                             _overlapFilter = (byte)f;
                             RebuildView();
                             return true;
@@ -217,6 +220,7 @@ public sealed partial class WorkshopWindow
                     if (In(mx, my, px0, px1, py0, py1))
                     {
                         if (!KnobEditable(prioKnob)) return true;
+                        UiSound.PlayButton();
                         if (_activeTier == 1)
                         {
                             if (_snap.DevPriorityMode != p)
@@ -304,6 +308,7 @@ public sealed partial class WorkshopWindow
             {
                 case 0:
                     if (_creatingProfile) return true;
+                    UiSound.PlayButton();
                     string[] choices = _snap.Profiles.Length > 0 ? _snap.Profiles : DefaultProfileChoices;
                     int cur = Array.IndexOf(choices, _snap.ActiveProfile);
                     if (cur < 0) cur = 0;
@@ -317,6 +322,7 @@ public sealed partial class WorkshopWindow
                     ProfileDrop.OpenAt(choices, cur, null, x0, y0, y1, dropW, 1.55f * Em, VpH - Pad);
                     return true;
                 case 1:
+                    UiSound.PlayButton();
                     if (_creatingProfile)
                     {
                         string name = _newProfileName.Trim();
@@ -345,6 +351,7 @@ public sealed partial class WorkshopWindow
                     _newProfileName = "";
                     if (_snap.Profiles.Length > 1 && _snap.ActiveProfile != "default")
                     {
+                        UiSound.PlayButton();
                         if (ProfileDeleteArmedNow)
                         {
                             _profileDeleteArmed = false;
@@ -359,6 +366,7 @@ public sealed partial class WorkshopWindow
                     }
                     return true;
                 case 3:
+                    UiSound.PlayButton();
                     _creatingProfile = false;
                     _newProfileName = "";
                     string code = OnExportProfile?.Invoke() ?? "";
@@ -369,6 +377,7 @@ public sealed partial class WorkshopWindow
                     }
                     return true;
                 case 4:
+                    UiSound.PlayButton();
                     _creatingProfile = false;
                     _newProfileName = "";
                     string clip = (OnReadClipboard?.Invoke() ?? "").Trim();
@@ -388,6 +397,7 @@ public sealed partial class WorkshopWindow
             SourceFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
             if (fx1 > fx0 + 0.5f * Em && In(mx, my, fx0, fx1, fy0, fy1))
             {
+                UiSound.PlaySelect();
                 _sourceFilter = (byte)f;
                 RebuildView();
                 return true;
@@ -397,6 +407,7 @@ public sealed partial class WorkshopWindow
         AutoSortBtnRect(out float as0, out float as1, out float asy0, out float asy1);
         if (In(mx, my, as0, as1, asy0, asy1))
         {
+            UiSound.PlayButton();
             OnAutoSortTier?.Invoke(_activeTier);
             Relayout();
             return true;
@@ -405,6 +416,7 @@ public sealed partial class WorkshopWindow
         DevMasterBtnRect(out float dm0, out float dm1, out float dmy0, out float dmy1);
         if (In(mx, my, dm0, dm1, dmy0, dmy1))
         {
+            UiSound.PlayCheck();
             OnSetDevMasterOff?.Invoke(!_snap.DevMasterOff);
             Relayout();
             return true;
@@ -439,6 +451,7 @@ public sealed partial class WorkshopWindow
         PaneAddSepRect(out float spx0, out float spx1, out float spy0, out float spy1);
         if (In(mx, my, spx0, spx1, spy0, spy1))
         {
+            UiSound.PlayButton();
             CancelRename();
             _creatingSep = true;
             _newSepName = "";
@@ -451,6 +464,7 @@ public sealed partial class WorkshopWindow
         PaneToggleAllRect(false, out float ix0, out float ix1, out float iy0, out float iy1);
         if (In(mx, my, ix0, ix1, iy0, iy1))
         {
+            UiSound.PlayCheck();
             CancelRename();
             OnSetTierAllEnabled?.Invoke(_activeTier, true);
             Relayout();
@@ -459,6 +473,7 @@ public sealed partial class WorkshopWindow
         PaneToggleAllRect(true, out float ax0, out float ax1, out float ay0, out float ay1);
         if (In(mx, my, ax0, ax1, ay0, ay1))
         {
+            UiSound.PlayCheck();
             CancelRename();
             OnSetTierAllEnabled?.Invoke(_activeTier, false);
             Relayout();
@@ -474,6 +489,7 @@ public sealed partial class WorkshopWindow
                 InlineInactiveAddRect(inIdx, out float bx0, out float bx1, out float by0, out float by1);
                 if (In(mx, my, bx0, bx1, by0, by1))
                 {
+                    UiSound.PlayCheck();
                     SelectMod(row.Uid, scrollIntoView: false);
                     OnToggleModUid?.Invoke(_activeTier, row.Uid, true);
                     Relayout();
@@ -481,6 +497,7 @@ public sealed partial class WorkshopWindow
                 }
                 if (clicks >= 2)
                 {
+                    UiSound.PlayCheck();
                     SelectMod(row.Uid, scrollIntoView: false);
                     OnToggleModUid?.Invoke(_activeTier, row.Uid, true);
                     Relayout();
@@ -508,15 +525,16 @@ public sealed partial class WorkshopWindow
                     if (b == 0)
                     {
                         int target = ComputeVisualStepSlot(row.Uid, -1);
-                        if (target >= 0) OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target);
+                        if (target >= 0) { UiSound.PlayButton(); OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target); }
                     }
                     else if (b == 1)
                     {
                         int target = ComputeVisualStepSlot(row.Uid, 1);
-                        if (target >= 0) OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target);
+                        if (target >= 0) { UiSound.PlayButton(); OnActivateModUidAt?.Invoke(_activeTier, row.Uid, target); }
                     }
                     else if (b == 2)
                     {
+                        UiSound.PlayCheck();
                         if (row.IsSeparator) OnRemoveSeparator?.Invoke(_activeTier, row.Uid);
                         else OnToggleModUid?.Invoke(_activeTier, row.Uid, false);
                     }
@@ -526,6 +544,7 @@ public sealed partial class WorkshopWindow
             }
             if (clicks >= 2)
             {
+                UiSound.PlayCheck();
                 SelectMod(row.Uid, scrollIntoView: false);
                 if (row.IsSeparator)
                     OnSetSeparatorCollapsed?.Invoke(_activeTier, row.Uid, !row.SepCollapsed);
@@ -839,6 +858,7 @@ public sealed partial class WorkshopWindow
         byte tier = _inspector.Tier;
         if (slot >= 1 && slot <= 4)
         {
+            UiSound.PlayButton();
             MoveInspectorOrderSlot(tier, uid, slot);
             return;
         }
@@ -847,20 +867,24 @@ public sealed partial class WorkshopWindow
             switch (slot)
             {
                 case 0:
+                    UiSound.PlayCheck();
                     OnSetSeparatorCollapsed?.Invoke(tier, uid, !_inspector.SepCollapsed);
                     Relayout();
                     break;
                 case 5:
+                    UiSound.PlayButton();
                     BeginInspectorRename();
                     break;
                 case 6:
                     if (_inspector.SectionModCount > 0)
                     {
+                        UiSound.PlayButton();
                         OnDisableModsBatch?.Invoke(tier, _inspector.SectionModUids);
                         Relayout();
                     }
                     break;
                 case 7:
+                    UiSound.PlayButton();
                     OnRemoveSeparator?.Invoke(tier, uid);
                     Relayout();
                     break;
@@ -872,21 +896,25 @@ public sealed partial class WorkshopWindow
             case 0:
                 if (_inspector.Source != 2)
                 {
+                    UiSound.PlayCheck();
                     OnToggleModUid?.Invoke(tier, uid, !_inspector.Enabled);
                     Relayout();
                 }
                 break;
             case 5:
+                UiSound.PlayButton();
                 BeginInspectorRename();
                 break;
             case 6:
                 if (_inspector.SteamId > 0)
                 {
+                    UiSound.PlayButton();
                     OnCopyText?.Invoke(_inspector.UrlText);
                     FlashCopied("url");
                 }
                 else if (_inspector.CanCreateManifest && (OnCreateManifest?.Invoke(uid) ?? false))
                 {
+                    UiSound.PlayButton();
                     FlashCopied("manifest");
                     Relayout();
                 }
@@ -894,6 +922,7 @@ public sealed partial class WorkshopWindow
             case 7:
                 if (!string.IsNullOrEmpty(_inspector.PathText))
                 {
+                    UiSound.PlayButton();
                     OnCopyText?.Invoke(_inspector.PathText);
                     FlashCopied("path");
                 }
@@ -908,11 +937,13 @@ public sealed partial class WorkshopWindow
             case 0:
                 if (!_lastFetchInFlight)
                 {
+                    UiSound.PlayButton();
                     OnFetchMetadata?.Invoke();
                     Relayout();
                 }
                 break;
             case 1:
+                UiSound.PlayButton();
                 if (!ResetArmedNow)
                 {
                     _resetArmed = true;
@@ -926,10 +957,12 @@ public sealed partial class WorkshopWindow
                 }
                 break;
             case 2:
+                UiSound.PlayButton();
                 OnCopyText?.Invoke(ReportProvider?.Invoke() ?? "");
                 FlashCopied("report");
                 break;
             case 3:
+                UiSound.PlayButton();
                 OnRefresh?.Invoke();
                 Relayout();
                 break;
@@ -1008,8 +1041,11 @@ public sealed partial class WorkshopWindow
     {
         bool dropUp = ProfileDrop.MouseUp() | ConflictDrop.MouseUp();
         bool consumed = _pressed || dropUp;
+        bool wasMoving = _moving;
         _pressed = false;
         _moving = false;
+        if (wasMoving)
+            OnMoved?.Invoke(X, Y);
         InactiveCol.MouseUp();
         ActiveCol.MouseUp();
         InspectorCol.MouseUp();
@@ -1186,6 +1222,7 @@ public sealed partial class WorkshopWindow
             return;
         }
         _selectedUid = uid;
+        UiSound.PlaySelect();
         _renaming = false;
         _renameText = "";
         InspectorCol.Offset = 0f;

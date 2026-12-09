@@ -47,6 +47,7 @@ internal sealed class SpellbookWindow
 
     public bool Open { get; set; }
     public float X, Y, W, H;
+    public bool Placing => _dragging;
     public bool WantsKeyboard => _searchFocused || _newLoadoutModal;
     public bool HasOverlay => _loadoutDrop.Open || _newLoadoutModal;
     public int SelectedLevel => _selectedLevel;
@@ -65,6 +66,7 @@ internal sealed class SpellbookWindow
     public Action<CasterClassView, string>? OnApplyMemLoadout;
     public Action<CasterClassView, string>? OnDeleteMemLoadout;
     public Action<float, float>? OnMoved;
+    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
 
     /// <summary>Optional resolver for static <see cref="SpellInfo"/> by spell ID; falls back to the snapshot's ready list.</summary>
     public Func<uint, SpellInfo?>? LookupSpell;
@@ -129,7 +131,14 @@ internal sealed class SpellbookWindow
 
     private bool _dragging;
     private float _dragOffX, _dragOffY;
+    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
     private float _mx, _my;
+    private int _pressBtn;
+    private bool _hasPressed;
+    private HitKind _pressedKind;
+    private int _pressedIndex;
+    private byte _pressedByteA;
+    private int _modalPress; // 0 none, 1 create, 2 cancel
 
     private ColRect _knownColRect;
     private ColRect _memColRect;
@@ -199,7 +208,9 @@ internal sealed class SpellbookWindow
     private int _memHdrTotal = -1;
 
     private long _openTick;
+    private long _lastFrameTick;
     private float _openAlpha = 1f;
+    private float _bgAlpha = 1f;
 
     private static string[] BuildHitLabels(int count)
     {
@@ -216,7 +227,9 @@ internal sealed class SpellbookWindow
 
     public void NotifyOpened()
     {
-        _openTick = Stopwatch.GetTimestamp();
+        long now = Stopwatch.GetTimestamp();
+        _openTick = now;
+        _lastFrameTick = now;
         _loadoutDrop.Close();
         _newLoadoutModal = false;
         _newLoadoutInput.Clear();
@@ -281,7 +294,17 @@ internal sealed class SpellbookWindow
         {
             if (!down)
             {
-                if (button == ButtonLeft) _newLoadoutInput.MouseUp();
+                if (button == ButtonLeft)
+                {
+                    int mp = _modalPress;
+                    _modalPress = 0;
+                    _newLoadoutInput.MouseUp();
+                    ModalLayout ml = ComputeModalLayout();
+                    if (mp == 1 && InRect(x, y, ml.CreateX0, ml.CreateY0, ml.CreateX1, ml.CreateY1))
+                        CommitNewLoadoutModal();
+                    else if (mp == 2 && InRect(x, y, ml.CancelX0, ml.CancelY0, ml.CancelX1, ml.CancelY1))
+                        CancelNewLoadoutModal();
+                }
                 return true;
             }
             if (button == ButtonLeft)
@@ -290,9 +313,9 @@ internal sealed class SpellbookWindow
                 if (InRect(x, y, ml.EditX0, ml.EditY0, ml.EditX1, ml.EditY1))
                     _newLoadoutInput.MouseDown(_smallAtlas, ml.EditX0 + 6f * _s, ml.EditX1 - 6f * _s, x, doubleClick: UiHost.Clicks >= 2);
                 else if (InRect(x, y, ml.CreateX0, ml.CreateY0, ml.CreateX1, ml.CreateY1))
-                    CommitNewLoadoutModal();
+                    _modalPress = 1;
                 else if (InRect(x, y, ml.CancelX0, ml.CancelY0, ml.CancelX1, ml.CancelY1))
-                    CancelNewLoadoutModal();
+                    _modalPress = 2;
                 else if (!InRect(x, y, ml.CardX0, ml.CardY0, ml.CardX1, ml.CardY1))
                     CancelNewLoadoutModal();
             }
@@ -332,8 +355,14 @@ internal sealed class SpellbookWindow
         if (!down)
         {
             bool handled = false;
+            if (_pressBtn == button)
+            {
+                _pressBtn = 0;
+                handled = true;
+            }
             if (button == ButtonLeft)
             {
+                _hasPressed = false;
                 if (_dragActive)
                 {
                     _dragArmed = false;
@@ -357,7 +386,7 @@ internal sealed class SpellbookWindow
                 if (_memScroll.MouseUp()) handled = true;
                 if (_searchInput.Dragging) { _searchInput.MouseUp(); handled = true; }
             }
-            return handled || Contains(x, y);
+            return handled;
         }
 
         if (!InRect(x, y, X, Y, X + W, Y + H))
@@ -368,6 +397,7 @@ internal sealed class SpellbookWindow
         }
 
         _tooltip.Cut();
+        _pressBtn = button;
 
         if (button == ButtonLeft)
         {
@@ -382,6 +412,13 @@ internal sealed class SpellbookWindow
         {
             HitRect h = _hits[i];
             if (!InRect(x, y, h.X0, h.Y0, h.X1, h.Y1)) continue;
+            if (button == ButtonLeft)
+            {
+                _hasPressed = true;
+                _pressedKind = h.Kind;
+                _pressedIndex = h.Index;
+                _pressedByteA = h.ByteA;
+            }
             HandleHit(h, button, x, y);
             return true;
         }
@@ -394,6 +431,7 @@ internal sealed class SpellbookWindow
             _dragging = true;
             _dragOffX = x - X;
             _dragOffY = y - Y;
+            _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
         }
         return true;
     }
@@ -441,8 +479,13 @@ internal sealed class SpellbookWindow
 
         if (_dragging)
         {
-            X = Window.ClampAxis(x - _dragOffX, W, _vw);
-            Y = Window.ClampAxis(y - _dragOffY, H, _vh);
+            float nx = x - _dragOffX;
+            float ny = y - _dragOffY;
+            Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, W, H);
+            if (Chat.Core.ChatWindow.EdgeThresh > 0)
+                Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, W, H, _snapRects);
+            X = Window.ClampAxis(nx, W, _vw);
+            Y = Window.ClampAxis(ny, H, _vh);
             return true;
         }
 
@@ -459,22 +502,27 @@ internal sealed class SpellbookWindow
 
         if (_loadoutDrop.Open)
         {
-            int notch = dy > 0f ? 1 : dy < 0f ? -1 : 0;
-            if (notch != 0) _loadoutDrop.MouseWheel(notch);
+            int dropNotch = dy > 0f ? 1 : dy < 0f ? -1 : 0;
+            if (dropNotch != 0) _loadoutDrop.MouseWheel(dropNotch);
             return true;
         }
 
         if (!InRect(_mx, _my, X, Y, X + W, Y + H)) return false;
 
+        int notch = dy > 0f ? 1 : dy < 0f ? -1 : 0;
+        if (notch == 0) return true;
         float step = RowHPx * _s * WheelRows;
+        bool smooth = SpellbookKnobs.Anim.V && UiMotion.SmoothScroll;
         if (_knownScroll.Contains(_mx, _my))
         {
-            _knownScroll.ScrollBy(-dy * step);
+            _knownScroll.Smooth = smooth;
+            _knownScroll.MouseWheel(notch, step);
             return true;
         }
         if (_memScroll.Contains(_mx, _my))
         {
-            _memScroll.ScrollBy(-dy * step);
+            _memScroll.Smooth = smooth;
+            _memScroll.MouseWheel(notch, step);
             return true;
         }
         return true;
@@ -567,6 +615,7 @@ internal sealed class SpellbookWindow
             _tooltip.Leave();
             _loadoutDrop.Close();
             _newLoadoutModal = false;
+            _lastFrameTick = 0;
             return;
         }
 
@@ -578,12 +627,24 @@ internal sealed class SpellbookWindow
         _memScroll.Native = skin != null;
 
         long now = Stopwatch.GetTimestamp();
+        float dt = _lastFrameTick != 0
+            ? Math.Clamp((float)((double)(now - _lastFrameTick) / Stopwatch.Frequency), 0f, 0.1f)
+            : 0f;
+        _lastFrameTick = now;
+        bool anim = SpellbookKnobs.Anim.V && UiMotion.Enabled;
+        bool smoothScroll = anim && UiMotion.SmoothScroll;
+        _knownScroll.Smooth = smoothScroll;
+        _memScroll.Smooth = smoothScroll;
+        _knownScroll.TickSmooth(dt);
+        _memScroll.TickSmooth(dt);
+
         _openAlpha = 1f;
-        if (SpellbookKnobs.Anim.V && _openTick != 0)
+        float fadeSec = anim ? UiMotion.ScaleSec(OpenFadeSec) : 0f;
+        if (fadeSec > 0f && _openTick != 0)
         {
             double elapsed = (double)(now - _openTick) / Stopwatch.Frequency;
-            if (elapsed < OpenFadeSec)
-                _openAlpha = SpellChrome.EaseOutCubic((float)(elapsed / OpenFadeSec));
+            if (elapsed < fadeSec)
+                _openAlpha = SpellChrome.EaseOutCubic((float)(elapsed / fadeSec));
             else
                 _openTick = 0;
         }
@@ -591,12 +652,13 @@ internal sealed class SpellbookWindow
         {
             _openTick = 0;
         }
+        _bgAlpha = Math.Clamp(SpellbookKnobs.Opacity.V, 0.25f, 1f) * _openAlpha;
 
         float pad = PadPx * _s;
         float gap = GapPx * _s;
 
         // Window frame
-        SpellChrome.DrawFrame(bg, skin, X, Y, X + W, Y + H, 0.97f * _openAlpha);
+        SpellChrome.DrawFrame(bg, skin, X, Y, X + W, Y + H, _bgAlpha);
 
         // Row 1: Title bar
         float titleH = TitleHPx * _s;
@@ -666,7 +728,7 @@ internal sealed class SpellbookWindow
         {
             double sec = (double)now / Stopwatch.Frequency;
             float phase = (float)((sec * DropPulseHz) % 1.0) * MathF.Tau;
-            float pulse = SpellbookKnobs.Anim.V ? 0.55f + 0.45f * (0.5f + 0.5f * MathF.Sin(phase)) : 0.95f;
+            float pulse = anim ? 0.55f + 0.45f * (0.5f + 0.5f * MathF.Sin(phase)) : 0.95f;
             float bracketArm = 14f * _s;
             float bracketThick = MathF.Max(2f, 2f * _s);
 
@@ -716,7 +778,7 @@ internal sealed class SpellbookWindow
 
     private void DrawTitleBar(Skin? skin, VertexBatch bg, VertexBatch fg, GlyphAtlas text, float titleH, float pad, float gap)
     {
-        SpellChrome.DrawHeader(bg, skin, X, Y, X + W, Y + titleH, _openAlpha);
+        SpellChrome.DrawHeader(bg, skin, X, Y, X + W, Y + titleH, _bgAlpha);
 
         float btnH = titleH - 6f * _s;
         float btnY0 = Y + 3f * _s;
@@ -726,8 +788,9 @@ internal sealed class SpellbookWindow
         float closeX1 = X + W - pad * 0.5f;
         float closeX0 = closeX1 - closeW;
         bool closeHot = !_dragActive && !HasOverlay && InRect(_mx, _my, closeX0, btnY0, closeX1, btnY1);
+        bool closePressed = closeHot && IsPressed(HitKind.Close);
         if (_openAlpha > 0.1f)
-            SpellChrome.DrawClose(bg, skin, text, closeX0, btnY0, closeX1, btnY1, closeHot);
+            SpellChrome.DrawClose(bg, skin, text, closeX0, btnY0, closeX1, btnY1, closeHot, _openAlpha, closePressed);
         _hits.Add(new HitRect(HitKind.Close, closeX0, btnY0, closeX1, btnY1));
 
         float baseY = CenterBaseline(Y, titleH, text);
@@ -778,16 +841,18 @@ internal sealed class SpellbookWindow
             {
                 bool dropOpen = _loadoutDrop.Open;
                 bool dropHot = !_dragActive && !HasOverlay && InRect(_mx, _my, dropX0, y0, dropX1, y0 + h);
-                SpellChrome.DrawButton(bg, skin, dropX0, y0, dropX1, y0 + h, active: dropOpen, hot: dropHot, alpha: _openAlpha);
+                bool dropPressed = dropHot && IsPressed(HitKind.LoadoutDrop);
+                SpellChrome.DrawButton(bg, skin, dropX0, y0, dropX1, y0 + h, active: dropOpen, hot: dropHot, alpha: _bgAlpha, pressed: dropPressed);
 
+                float po = UiChrome.PressOffset(dropPressed);
                 string arrow = small.TryGet('▾', out _) ? "▾" : "v";
                 float arrowW = UiText.Measure(small, arrow);
                 float arrowX = dropX1 - arrowW - 5f * _s;
-                UiText.Draw(fg, small, arrow, arrowX, baseY, dropOpen ? Hi : dropHot ? Tx : Tx2, dropX1 - 2f * _s, _openAlpha);
+                UiText.Draw(fg, small, arrow, arrowX + po, baseY + po, dropOpen ? Hi : dropHot ? Tx : Tx2, dropX1 - 2f * _s, _openAlpha);
 
                 string dropLabel = _activeLoadout.Length > 0 ? _activeLoadout : "(none)";
                 ChromeCol dropCol = dropOpen ? Hi : _activeLoadout.Length > 0 ? Tx : Tx3;
-                UiText.Draw(fg, small, dropLabel, dropX0 + 6f * _s, baseY, dropCol, arrowX - 3f * _s, _openAlpha);
+                UiText.Draw(fg, small, dropLabel, dropX0 + 6f * _s + po, baseY + po, dropCol, arrowX - 3f * _s, _openAlpha);
 
                 _hits.Add(new HitRect(HitKind.LoadoutDrop, dropX0, y0, dropX1, y0 + h));
             }
@@ -809,11 +874,13 @@ internal sealed class SpellbookWindow
 
             bool sel = i == _selectedClassIdx;
             bool hov = !_dragActive && !HasOverlay && InRect(_mx, _my, x, y0, x1, y0 + h);
-            SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov, alpha: _openAlpha);
+            bool pressed = hov && IsPressed(HitKind.ClassTab, index: i);
+            SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov, alpha: _bgAlpha, pressed: pressed);
             if (sel)
                 SpellChrome.DrawBrackets(fg, x, y0, x1, y0 + h, bracketArm, bracketThick, Accent, 0.85f * _openAlpha);
             ChromeCol tabCol = sel ? Hi : hov ? Tx : Tx2;
-            UiText.Draw(fg, small, label, x + 7f * _s, baseY, tabCol, x1 - 4f * _s, _openAlpha);
+            float po = UiChrome.PressOffset(pressed);
+            UiText.Draw(fg, small, label, x + 7f * _s + po, baseY + po, tabCol, x1 - 4f * _s, _openAlpha);
             _hits.Add(new HitRect(HitKind.ClassTab, x, y0, x1, y0 + h, Index: i));
             x = x1 + gap;
         }
@@ -827,7 +894,7 @@ internal sealed class SpellbookWindow
         float y1 = y0 + h;
 
         if (_openAlpha > 0.1f)
-            SpellChrome.DrawEdit(bg, skin, x0, y0, x1, y1, _searchFocused);
+            SpellChrome.DrawEdit(bg, skin, x0, y0, x1, y1, _searchFocused, _bgAlpha);
 
         float textRight = x1 - 5f * _s;
         if (_searchInput.Length > 0)
@@ -888,9 +955,10 @@ internal sealed class SpellbookWindow
 
             bool sel = lv == _selectedLevel;
             bool hov = !_dragActive && !HasOverlay && InRect(_mx, _my, x0, y0, x1, y0 + h);
+            bool pressed = hov && IsPressed(HitKind.LevelPill, index: lv);
 
             float pillAlpha = sel ? 1f : searchHit ? 1f : searchDim ? 0.42f : hasSlots ? 1f : 0.45f;
-            SpellChrome.DrawTab(bg, skin, x0, y0, x1, y0 + h, active: sel, hot: hov, alpha: pillAlpha * _openAlpha);
+            SpellChrome.DrawTab(bg, skin, x0, y0, x1, y0 + h, active: sel, hot: hov, alpha: pillAlpha * _bgAlpha, pressed: pressed);
 
             if (searchHit && !sel)
             {
@@ -906,12 +974,13 @@ internal sealed class SpellbookWindow
             }
 
             float textAlpha = (searchDim && !sel ? 0.42f : 1f) * _openAlpha;
+            float po = UiChrome.PressOffset(pressed);
 
             string lvStr = LevelLabels[lv];
             float lvW = UiText.Measure(small, lvStr);
             float topBase = y0 + 2f * _s + small.Ascent;
             ChromeCol lvCol = sel ? Hi : searchHit ? Hi : hasSlots ? Tx : Tx3;
-            UiText.Draw(fg, small, lvStr, x0 + (cellW - lvW) * 0.5f, topBase, lvCol, x1 - 2f, textAlpha);
+            UiText.Draw(fg, small, lvStr, x0 + (cellW - lvW) * 0.5f + po, topBase + po, lvCol, x1 - 2f, textAlpha);
 
             string sub = searchHit
                 ? FormatHitCount(matches)
@@ -926,7 +995,7 @@ internal sealed class SpellbookWindow
                     ? Accent
                     : hasSlots ? Tx2 : Tx3;
             float subAlpha = sel ? (searchHit ? 1f : 0.95f) * _openAlpha : textAlpha;
-            UiText.Draw(fg, small, sub, x0 + (cellW - subW) * 0.5f, botBase, subCol, x1 - 2f, subAlpha);
+            UiText.Draw(fg, small, sub, x0 + (cellW - subW) * 0.5f + po, botBase + po, subCol, x1 - 2f, subAlpha);
 
             _hits.Add(new HitRect(HitKind.LevelPill, x0, y0, x1, y0 + h, Index: lv));
         }
@@ -955,11 +1024,13 @@ internal sealed class SpellbookWindow
 
             bool sel = _selectedMeta == bit;
             bool hov = (canUse || sel) && !_dragActive && !HasOverlay && InRect(_mx, _my, x, y0, x1, y0 + h);
-            SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov, alpha: (sel || canUse ? 1f : 0.45f) * _openAlpha);
+            bool pressed = hov && IsPressed(HitKind.MetaPill, byteA: bit);
+            SpellChrome.DrawTab(bg, skin, x, y0, x1, y0 + h, active: sel, hot: hov, alpha: (sel || canUse ? 1f : 0.45f) * _bgAlpha, pressed: pressed);
             if (sel)
                 SpellChrome.DrawBrackets(fg, x, y0, x1, y0 + h, bracketArm, bracketThick, Accent, 0.85f * _openAlpha);
             ChromeCol metaCol = sel ? Hi : !canUse ? Tx3 : hov ? Tx : Tx2;
-            UiText.Draw(fg, small, label, x + 6f * _s, baseY, metaCol, x1 - 4f * _s, _openAlpha);
+            float po = UiChrome.PressOffset(pressed);
+            UiText.Draw(fg, small, label, x + 6f * _s + po, baseY + po, metaCol, x1 - 4f * _s, _openAlpha);
 
             if (canUse || sel)
                 _hits.Add(new HitRect(HitKind.MetaPill, x, y0, x1, y0 + h, ByteA: bit));
@@ -1017,13 +1088,14 @@ internal sealed class SpellbookWindow
         if (ix0 > sx0 && iy1 > iy0) Fill(b, sx0, iy0, ix0, iy1, PanelBg, 0.58f);
         if (ix1 < sx1 && iy1 > iy0) Fill(b, ix1, iy0, sx1, iy1, PanelBg, 0.58f);
 
-        SpellChrome.DrawFrame(b, skin, ml.CardX0, ml.CardY0, ml.CardX1, ml.CardY1, 0.98f);
+        float modalAlpha = Math.Clamp(SpellbookKnobs.Opacity.V, 0.25f, 1f);
+        SpellChrome.DrawFrame(b, skin, ml.CardX0, ml.CardY0, ml.CardX1, ml.CardY1, modalAlpha);
         SpellChrome.DrawBrackets(b, ml.CardX0, ml.CardY0, ml.CardX1, ml.CardY1, 10f * _s, MathF.Max(1.5f, 1.5f * _s), Accent, 0.92f);
 
         float pad = 12f * _s;
         UiText.Draw(b, text, "New Loadout", ml.CardX0 + pad, ml.CardY0 + 10f * _s + text.Ascent, Hi, ml.CardX1 - pad);
 
-        SpellChrome.DrawEdit(b, skin, ml.EditX0, ml.EditY0, ml.EditX1, ml.EditY1, focused: true);
+        SpellChrome.DrawEdit(b, skin, ml.EditX0, ml.EditY0, ml.EditX1, ml.EditY1, focused: true, alpha: modalAlpha);
         _smallAtlas = small;
         float textX = ml.EditX0 + 6f * _s;
         float textRight = ml.EditX1 - 6f * _s;
@@ -1033,22 +1105,26 @@ internal sealed class SpellbookWindow
         bool hasName = !string.IsNullOrWhiteSpace(_newLoadoutInput.Text);
         bool createHot = InRect(_mx, _my, ml.CreateX0, ml.CreateY0, ml.CreateX1, ml.CreateY1);
         bool cancelHot = InRect(_mx, _my, ml.CancelX0, ml.CancelY0, ml.CancelX1, ml.CancelY1);
+        bool createPressed = hasName && createHot && _modalPress == 1;
+        bool cancelPressed = cancelHot && _modalPress == 2;
 
         SpellChrome.DrawButton(b, skin, ml.CreateX0, ml.CreateY0, ml.CreateX1, ml.CreateY1,
-            active: hasName && createHot, hot: createHot, alpha: hasName ? 1f : 0.60f);
+            active: hasName && createHot, hot: createHot, alpha: hasName ? 1f : 0.60f, pressed: createPressed);
+        float cpo = UiChrome.PressOffset(createPressed);
         float createLw = UiText.Measure(small, "Create");
         ChromeCol createCol = !hasName ? Tx3 : createHot ? Hi : Tx;
         UiText.Draw(b, small, "Create",
-            ml.CreateX0 + (ml.CreateX1 - ml.CreateX0 - createLw) * 0.5f,
-            CenterBaseline(ml.CreateY0, ml.CreateY1 - ml.CreateY0, small),
+            ml.CreateX0 + (ml.CreateX1 - ml.CreateX0 - createLw) * 0.5f + cpo,
+            CenterBaseline(ml.CreateY0, ml.CreateY1 - ml.CreateY0, small) + cpo,
             createCol, ml.CreateX1 - 3f * _s);
 
         SpellChrome.DrawButton(b, skin, ml.CancelX0, ml.CancelY0, ml.CancelX1, ml.CancelY1,
-            active: false, hot: cancelHot, alpha: 1f);
+            active: false, hot: cancelHot, alpha: 1f, pressed: cancelPressed);
+        float xpo = UiChrome.PressOffset(cancelPressed);
         float cancelLw = UiText.Measure(small, "Cancel");
         UiText.Draw(b, small, "Cancel",
-            ml.CancelX0 + (ml.CancelX1 - ml.CancelX0 - cancelLw) * 0.5f,
-            CenterBaseline(ml.CancelY0, ml.CancelY1 - ml.CancelY0, small),
+            ml.CancelX0 + (ml.CancelX1 - ml.CancelX0 - cancelLw) * 0.5f + xpo,
+            CenterBaseline(ml.CancelY0, ml.CancelY1 - ml.CancelY0, small) + xpo,
             cancelHot ? Tx : Tx2, ml.CancelX1 - 3f * _s);
     }
 
@@ -1072,7 +1148,7 @@ internal sealed class SpellbookWindow
     {
         _knownColRect = new ColRect(colX, colY, colX + colW, colY + colH);
         float hdrH = ColHdrHPx * _s;
-        SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH, _openAlpha);
+        SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH, _bgAlpha);
 
         sbyte metaCost = _selectedMeta == 0 ? (sbyte)0 : snap.MetaCost(_selectedMeta);
         int baseLevel = _selectedLevel - metaCost;
@@ -1091,7 +1167,7 @@ internal sealed class SpellbookWindow
 
         float listY = colY + hdrH;
         float listH = MathF.Max(20f * _s, colH - hdrH);
-        SpellChrome.DrawPanel(bg, skin, colX, listY, colX + colW, listY + listH, _openAlpha);
+        SpellChrome.DrawPanel(bg, skin, colX, listY, colX + colW, listY + listH, _bgAlpha);
 
         _knownScroll.SetRect(colX, listY, colW, listH);
 
@@ -1184,10 +1260,8 @@ internal sealed class SpellbookWindow
         _knownScroll.Clamp();
         if (_knownScroll.Overflows && _openAlpha > 0.1f)
         {
-            float sbX0 = colX + colW - _knownScroll.Width;
             bool sbHot = _knownScroll.Dragging || (!_dragActive && !HasOverlay && _knownScroll.OverBar(_mx, _my));
-            SpellChrome.DrawScrollbar(bg, skin, sbX0, listY, colX + colW, listY + listH,
-                _knownScroll.Offset, listH, _knownScroll.ContentH, sbHot);
+            _knownScroll.Draw(bg, C(sbHot ? Accent : Frame2), skin, sbHot, _bgAlpha);
         }
 
         if (shown == 0)
@@ -1216,7 +1290,7 @@ internal sealed class SpellbookWindow
     {
         _memColRect = new ColRect(colX, colY, colX + colW, colY + colH);
         float hdrH = ColHdrHPx * _s;
-        SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH, _openAlpha);
+        SpellChrome.DrawHeader(bg, skin, colX, colY, colX + colW, colY + hdrH, _bgAlpha);
 
         List<MemSlotItem> slots = cv.Memorized[_selectedLevel];
         int ready = 0, filled = 0;
@@ -1241,7 +1315,7 @@ internal sealed class SpellbookWindow
 
         float listY = colY + hdrH;
         float listH = MathF.Max(20f * _s, colH - hdrH);
-        SpellChrome.DrawPanel(bg, skin, colX, listY, colX + colW, listY + listH, _openAlpha);
+        SpellChrome.DrawPanel(bg, skin, colX, listY, colX + colW, listY + listH, _bgAlpha);
 
         _memScroll.SetRect(colX, listY, colW, listH);
 
@@ -1333,10 +1407,8 @@ internal sealed class SpellbookWindow
         _memScroll.Clamp();
         if (_memScroll.Overflows && _openAlpha > 0.1f)
         {
-            float sbX0 = colX + colW - _memScroll.Width;
             bool sbHot = _memScroll.Dragging || (!_dragActive && !HasOverlay && _memScroll.OverBar(_mx, _my));
-            SpellChrome.DrawScrollbar(bg, skin, sbX0, listY, colX + colW, listY + listH,
-                _memScroll.Offset, listH, _memScroll.ContentH, sbHot);
+            _memScroll.Draw(bg, C(sbHot ? Accent : Frame2), skin, sbHot, _bgAlpha);
         }
 
         if (slots.Count == 0)
@@ -1487,14 +1559,19 @@ internal sealed class SpellbookWindow
         bool clickWhenDisabled = false)
     {
         bool hov = enabled && !_dragActive && !HasOverlay && InRect(_mx, _my, x0, y0, x1, y1);
-        SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: false, hot: hov, alpha: (enabled ? 1f : 0.45f) * _openAlpha);
+        bool pressed = hov && IsPressed(kind);
+        SpellChrome.DrawButton(bg, skin, x0, y0, x1, y1, active: false, hot: hov, alpha: (enabled ? 1f : 0.45f) * _bgAlpha, pressed: pressed);
+        float po = UiChrome.PressOffset(pressed);
         float lw = UiText.Measure(small, label);
-        float tx = x0 + MathF.Max(4f * _s, (x1 - x0 - lw) * 0.5f);
+        float tx = x0 + MathF.Max(4f * _s, (x1 - x0 - lw) * 0.5f) + po;
         ChromeCol col = !enabled ? Tx3 : (forceWarn || (warn && hov)) ? Warn : hov ? Tx : Tx2;
-        UiText.Draw(fg, small, label, tx, CenterBaseline(y0, y1 - y0, small), col, x1 - 3f * _s, _openAlpha);
+        UiText.Draw(fg, small, label, tx, CenterBaseline(y0, y1 - y0, small) + po, col, x1 - 3f * _s, _openAlpha);
         if (enabled || clickWhenDisabled)
             _hits.Add(new HitRect(kind, x0, y0, x1, y1));
     }
+
+    private bool IsPressed(HitKind kind, int index = 0, byte byteA = 0)
+        => _hasPressed && _pressedKind == kind && _pressedIndex == index && _pressedByteA == byteA;
 
     // ---- Click Dispatch ----
 
@@ -1678,6 +1755,10 @@ internal sealed class SpellbookWindow
         _dragging = false;
         _dragArmed = false;
         _dragActive = false;
+        _pressBtn = 0;
+        _hasPressed = false;
+        _modalPress = 0;
+        _lastFrameTick = 0;
         _confirmClearLevel = -1;
         _tooltip.Cut();
         OnClose?.Invoke();

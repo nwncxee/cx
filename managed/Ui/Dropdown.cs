@@ -87,6 +87,7 @@ public sealed class Dropdown
         _openedAt = Clock();
         _openedAbove = y < anchorTop;
         Open = true;
+        UiSound.PlayButton();
     }
 
     /// <summary>Rebuild the visible rows from <see cref="Filter"/> (a substring match, case-folded); an empty
@@ -155,7 +156,7 @@ public sealed class Dropdown
         if (List.MouseDown(mx, my)) return true;
         if (Searching && Contains(mx, my) && my < List.Y) return true;
         int i = ItemAt(mx, my);
-        if (i >= 0) { picked = _vis[i]; Selected = picked; }
+        if (i >= 0) { picked = _vis[i]; Selected = picked; UiSound.PlaySelect(); }
         Close();
         return true;
     }
@@ -216,18 +217,19 @@ public sealed class Dropdown
     {
         if (!Open) return;
         float animT = 1f;
-        if (Animate)
+        float animSec = Animate ? UiMotion.ScaleSec(OpenAnimSec) : 0f;
+        if (animSec > 0f)
         {
             long elapsed = Clock() - _openedAt;
             if (elapsed > 0)
             {
-                float u = Math.Clamp((float)elapsed / (OpenAnimSec * Stopwatch.Frequency), 0f, 1f);
+                float u = Math.Clamp((float)elapsed / (animSec * Stopwatch.Frequency), 0f, 1f);
                 animT = 1f - (1f - u) * (1f - u) * (1f - u);
             }
             else if (elapsed == 0) animT = 1f;
         }
-        float slideY = Animate ? (_openedAbove ? 1f : -1f) * (1f - animT) * (ItemH * 0.2f) : 0f;
-        float animA = Animate ? 0.35f + 0.65f * animT : 1f;
+        float slideY = animSec > 0f ? (_openedAbove ? 1f : -1f) * (1f - animT) * (ItemH * 0.2f) : 0f;
+        float animA = animSec > 0f ? 0.35f + 0.65f * animT : 1f;
         List.Native = skin != null;
         float x0 = List.X, y0 = List.Y + slideY, x1 = List.X + List.W, y1 = List.Y + List.H + slideY;
         float topY = Y + slideY;
@@ -237,6 +239,7 @@ public sealed class Dropdown
             PanelChrome.Outline(b, x0 - 1f, topY - 1f, x1 + 1f, y1 + 1f, PanelChrome.Tx2, FrameA * animA);
             b.Rect(x0, topY, x1, y1, bg.r, bg.g, bg.b, 0.98f * bg.a * animA);
         }
+        PanelChrome.DropShadow(b, x0 - 1f, topY - 1f, x1 + 1f, y1 + 1f, animA);
         float textClip = x1 - (List.Overflows ? List.Width : 0f) - 2f;
         float vpad = (ItemH - atlas.LineHeight) / 2f;
         if (Searching)

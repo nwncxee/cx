@@ -291,12 +291,14 @@ internal static class HudToast
     }
 
     /// <summary>Emit visible toast cards into <paramref name="b"/> at bottom-right of <paramref name="vpW"/>x<paramref name="vpH"/>, stacking upward. Zero allocations.</summary>
-    internal static void Emit(VertexBatch b, GlyphAtlas body, GlyphAtlas small, float vpW, float vpH, float scale)
+    internal static void Emit(VertexBatch b, GlyphAtlas body, GlyphAtlas small, float vpW, float vpH, float scale, Skin? skin = UiChrome.FlatOnly)
     {
         if (vpW <= 0f || vpH <= 0f) return;
         float sc = scale < 1f ? 1f : scale;
         long now = Clock();
         long freq = Stopwatch.Frequency;
+        float slideSec = UiMotion.ScaleSec(SlideInSec);
+        float fadeSec = UiMotion.ScaleSec(FadeOutSec);
         float em = body.LineHeight > 0f ? body.LineHeight : 18f * sc;
         float margin = MathF.Round(18f * sc);
         float maxW = MathF.Max(1f, MathF.Min(420f * sc, MathF.Min(vpW * 0.36f, vpW - 2f * margin)));
@@ -328,7 +330,8 @@ internal static class HudToast
 
             float dt = _s.LastRenderTick == 0 ? 0.016f : Math.Clamp((now - _s.LastRenderTick) / (float)freq, 0f, 0.1f);
             _s.LastRenderTick = now;
-            float smooth = 1f - MathF.Exp(-14f * dt);
+            float smoothRate = UiMotion.ScaleRate(14f);
+            float smooth = smoothRate <= 0f ? 1f : 1f - MathF.Exp(-smoothRate * dt);
 
             float bottomCursor = vpH - margin;
             int renderIdx = 0;
@@ -351,10 +354,10 @@ internal static class HudToast
 
                 double ageSec = Math.Max(0.0, (now - slot.CreatedAt) / (double)freq);
                 double remainSec = Math.Max(0.0, (slot.ExpiresAt - now) / (double)freq);
-                float slideT = SlideInSec > 0f ? Math.Clamp((float)(ageSec / SlideInSec), 0f, 1f) : 1f;
+                float slideT = slideSec > 0f ? Math.Clamp((float)(ageSec / slideSec), 0f, 1f) : 1f;
                 float inv = 1f - slideT;
                 float eased = 1f - inv * inv * inv;
-                float fadeOut = FadeOutSec > 0f ? Math.Clamp((float)(remainSec / FadeOutSec), 0f, 1f) : 1f;
+                float fadeOut = fadeSec > 0f ? Math.Clamp((float)(remainSec / fadeSec), 0f, 1f) : 1f;
                 float alpha = eased * fadeOut;
                 float hy0 = MathF.Round(slot.DisplayY);
                 if (alpha > 0.01f && hy0 >= margin)
@@ -381,10 +384,10 @@ internal static class HudToast
             double remainSec = Math.Max(0.0, (slot.ExpiresAt - now) / (double)freq);
             double totalSec = Math.Max(0.1, slot.DurationTicks / (double)freq);
 
-            float slideT = SlideInSec > 0f ? Math.Clamp((float)(ageSec / SlideInSec), 0f, 1f) : 1f;
+            float slideT = slideSec > 0f ? Math.Clamp((float)(ageSec / slideSec), 0f, 1f) : 1f;
             float inv = 1f - slideT;
             float eased = 1f - inv * inv * inv;
-            float fadeOut = FadeOutSec > 0f ? Math.Clamp((float)(remainSec / FadeOutSec), 0f, 1f) : 1f;
+            float fadeOut = fadeSec > 0f ? Math.Clamp((float)(remainSec / fadeSec), 0f, 1f) : 1f;
             float alpha = eased * fadeOut;
             if (alpha <= 0.01f) continue;
 
@@ -400,9 +403,10 @@ internal static class HudToast
 
             bool hovered = slot.Id != 0 && slot.Id == hoverId;
             uint accentRgb = AccentFor(slot.Kind);
-            PanelChrome.Fill(b, x0, y0, x1, y1, PanelChrome.PanelBg, 0.92f * alpha);
-            PanelChrome.Fill(b, x0, y0, x0 + stripeW, y1, accentRgb, 0.95f * alpha);
-            PanelChrome.Outline(b, x0, y0, x1, y1, hovered ? accentRgb : PanelChrome.Border, (hovered ? 0.95f : 0.85f) * alpha);
+            UiChrome.Frame(b, skin, x0, y0, x1, y1, 0.92f * alpha, shadow: true);
+            PanelChrome.Fill(b, x0 + 1f, y0 + 1f, x0 + stripeW, y1 - 1f, accentRgb, 0.95f * alpha);
+            if (hovered)
+                PanelChrome.Outline(b, x0, y0, x1, y1, accentRgb, 0.95f * alpha);
 
             float progress = Math.Clamp((float)(remainSec / totalSec), 0f, 1f);
             float barRight = x0 + stripeW + (cardW - stripeW) * progress;

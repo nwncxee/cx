@@ -9,14 +9,28 @@ namespace CX.Ui;
 public static class UiText
 {
     /// <summary>Draw one string clipped at <paramref name="clipX"/>, its colour tokens applied over
-    /// <paramref name="rgb"/>, returning the pen x it ended at.</summary>
+    /// <paramref name="rgb"/>, returning the pen x it ended at. Snaps glyph positions to whole pixels for sharp edges.</summary>
     public static float Draw(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline,
                              uint rgb, float clipX, float alpha = 1f)
-        => Draw(b, atlas, s, startX, baseline, rgb, clipX, alpha, false, 0f);
+        => Draw(b, atlas, s, startX, baseline, rgb, clipX, alpha, true, 0f);
 
     internal static float Draw(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline,
                                ChromeCol col, float clipX, float alpha = 1f)
-        => Draw(b, atlas, s, startX, baseline, col.Rgb, clipX, alpha * col.A, false, 0f);
+        => Draw(b, atlas, s, startX, baseline, col.Rgb, clipX, alpha * col.A, true, 0f);
+
+    /// <summary>Draw one string with a crisp 1 px dark drop shadow (for headers and button captions).</summary>
+    public static float DrawShadowed(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline,
+                                     uint rgb, float clipX, float alpha = 1f, float shadowAlpha = 0.65f)
+    {
+        float prev = b.ShadowAlpha;
+        b.ShadowAlpha = shadowAlpha;
+        try { return Draw(b, atlas, s, startX, baseline, rgb, clipX, alpha, true, 0f); }
+        finally { b.ShadowAlpha = prev; }
+    }
+
+    internal static float DrawShadowed(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline,
+                                       ChromeCol col, float clipX, float alpha = 1f, float shadowAlpha = 0.65f)
+        => DrawShadowed(b, atlas, s, startX, baseline, col.Rgb, clipX, alpha * col.A, shadowAlpha);
 
     /// <summary>Typed text from the UTF-16 index <paramref name="from"/> on, colour tokens and all, as an edit field
     /// shows it: a text box draws the tail it is typing into.</summary>
@@ -29,11 +43,11 @@ public static class UiText
                                   uint rgb, float clipX, float alpha = 1f)
     {
         float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
-        float penX = startX;
+        float penX = startX, y = MathF.Round(baseline);
         foreach (Rune ru in s.EnumerateRunes())
         {
             if (penX >= clipX) break;
-            if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, penX, baseline, r, g, bl, alpha); penX += gl.Advance; }
+            if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, MathF.Round(penX), y, r, g, bl, alpha); penX += gl.Advance; }
             else penX += atlas.AdvanceOf(ru);
         }
         return penX;

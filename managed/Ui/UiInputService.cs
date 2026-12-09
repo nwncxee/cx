@@ -17,11 +17,14 @@ public sealed unsafe class UiInputService : IExtenderService
     private sealed class PointerState
     {
         public uint NuiHeldMask;
+        public uint EngineHeldMask;
     }
 
     private static readonly PointerState _pointer = new();
 
     private static bool HasNuiButtonHeld => _pointer.NuiHeldMask != 0;
+    private static bool HasEngineButtonHeld => _pointer.EngineHeldMask != 0;
+    private static bool HasNonLeftEngineButtonHeld => (_pointer.EngineHeldMask & ~(1u << SdlButtonLeft)) != 0;
 
     private static void MarkNuiButton(byte btn)
     {
@@ -37,6 +40,20 @@ public sealed unsafe class UiInputService : IExtenderService
         return was;
     }
 
+    private static void MarkEngineButton(byte btn)
+    {
+        if (btn < 32) _pointer.EngineHeldMask |= 1u << btn;
+    }
+
+    private static bool ClearEngineButton(byte btn)
+    {
+        if (btn >= 32) return false;
+        uint bit = 1u << btn;
+        bool was = (_pointer.EngineHeldMask & bit) != 0;
+        _pointer.EngineHeldMask &= ~bit;
+        return was;
+    }
+
     internal static uint SwapNuiHeld(uint mask)
     {
         uint prev = _pointer.NuiHeldMask;
@@ -44,10 +61,19 @@ public sealed unsafe class UiInputService : IExtenderService
         return prev;
     }
 
+    internal static uint SwapEngineHeld(uint mask)
+    {
+        uint prev = _pointer.EngineHeldMask;
+        _pointer.EngineHeldMask = mask;
+        return prev;
+    }
+
     private static void ResetPointerState()
     {
         UiHost.ClearPointerGrabs();
+        CX.Services.Nui.NuiHapticsService.Cancel();
         _pointer.NuiHeldMask = 0;
+        _pointer.EngineHeldMask = 0;
     }
 
     /// <summary>Reset pointer-grab and NUI-held state when the window loses focus, minimises or hides (fires on both Linux and Windows).</summary>
@@ -147,10 +173,11 @@ public sealed unsafe class UiInputService : IExtenderService
     private static byte CbMouseMotion(int mx, int my)
     {
         ThemeTransition.NotePointer(mx, my);
+        CX.Services.Nui.NuiHapticsService.OnMotion(mx, my);
         CX.Services.NuiItems.ItemDragService.OnMotion(mx, my);
         CX.Services.NuiItems.ItemMenuService.OnPointer(mx, my);
         var under = new AtPointer(GuiPressMask);
-        if (UiHost.HoverToFocus && !HasNuiButtonHeld) HoverMoved(mx, my, under);
+        if (UiHost.HoverToFocus && !HasNuiButtonHeld && !HasEngineButtonHeld) HoverMoved(mx, my, under);
         return RouteMotion(mx, my, under) == PointerOutcome.Taken ? (byte)1 : (byte)0;
     }
 
@@ -166,7 +193,7 @@ public sealed unsafe class UiInputService : IExtenderService
         if (press == PointerOutcome.Taken) return 1;
         if (press == PointerOutcome.Unclaimed && envClear != 0 && !UiHost.AnyKeyboardOwner && !UiHost.AnySuppressChords)
         {
-            if (CX.Services.Spellbook.SpellbookService.TryChordMouseDown(btn, mx, my, mods)) return 1;
+            if (CX.Services.Spellbook.SpellbookService.TryChordMouseDown(btn, mx, my, mods)) { ClearEngineButton(btn); return 1; }
             UiHost.FireMouseChords(btn, mods);
         }
         return 0;
@@ -178,6 +205,7 @@ public sealed unsafe class UiInputService : IExtenderService
         CX.Alloy.Db.EditSelect.MouseUp();
         if (btn == SdlButtonLeft)
         {
+            CX.Services.Nui.NuiHapticsService.OnRelease(mx, my);
             CX.Services.Nui.NuiModelView.OnRelease();
             CX.Services.NuiItems.ItemDragService.OnRelease();
         }
@@ -295,19 +323,23 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         UiHost.TakePointerGrab(btn);
         ClearNuiButton(btn);
+        ClearEngineButton(btn);
         bool cxOver = UiHost.OverGuiAt(mx, my);
         if (UiHost.DispatchMouseButton(true, btn, mx, my, captureOnly: true)) return PointerOutcome.Taken;
-        if (under.Nui && btn == SdlButtonLeft) { CX.Services.Nui.HeldImageService.OnPress(); CX.Services.NuiItems.ItemDragService.OnPress(mx, my); CX.Services.Nui.NuiModelView.OnPress(); }
+        if (under.Nui && btn == SdlButtonLeft) { CX.Services.Nui.HeldImageService.OnPress(); CX.Services.NuiItems.ItemDragService.OnPress(mx, my); CX.Services.Nui.NuiModelView.OnPress(); CX.Services.Nui.NuiHapticsService.OnPress(mx, my); }
         if (under.Nui) { MarkNuiButton(btn); UiHost.Blur(); return PointerOutcome.Engine; }
-        if (under.Gui && !under.MenuOurs && !cxOver) { UiHost.Blur(); return PointerOutcome.Engine; }
+        if (under.Gui && !under.MenuOurs && !cxOver) { MarkEngineButton(btn); UiHost.Blur(); return PointerOutcome.Engine; }
         if (under.Gui && !under.MenuOurs)
         {
             if (UiHost.OfferOverGui(true, btn, mx, my)) return PointerOutcome.Taken;
+            MarkEngineButton(btn);
             UiHost.Blur();
             return PointerOutcome.Engine;
         }
         if (!UiHost.HoverToFocus) UiHost.FocusAt(mx, my);
-        return UiHost.DispatchMouseButton(true, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
+        if (UiHost.DispatchMouseButton(true, btn, mx, my)) return PointerOutcome.Taken;
+        MarkEngineButton(btn);
+        return PointerOutcome.Unclaimed;
     }
 
     internal static PointerOutcome RouteMotion<T>(int mx, int my, in T under) where T : struct, IPointerUnder
@@ -315,6 +347,13 @@ public sealed unsafe class UiInputService : IExtenderService
         if (UiHost.HasPointerGrab)
             return UiHost.DispatchGrabMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
         if (HasNuiButtonHeld) return PointerOutcome.Engine;
+        if (HasNonLeftEngineButtonHeld) return PointerOutcome.Engine;
+        if (HasEngineButtonHeld)
+        {
+            // Left-mouse engine drag (e.g. vanilla scrollbar or store item drag): let hover update without swallowing motion.
+            UiHost.DispatchMouseMotion(mx, my);
+            return PointerOutcome.Engine;
+        }
         if (under.Nui)
             return UiHost.DispatchMouseMotion(mx, my, captureOnly: true) ? PointerOutcome.Taken : PointerOutcome.Engine;
         return UiHost.DispatchMouseMotion(mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
@@ -325,9 +364,15 @@ public sealed unsafe class UiInputService : IExtenderService
         if (UiHost.TakePointerGrab(btn) is { } grabbed)
         {
             ClearNuiButton(btn);
+            ClearEngineButton(btn);
             return UiHost.DispatchGrabRelease(grabbed, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;
         }
         if (ClearNuiButton(btn)) return PointerOutcome.Engine;
+        if (ClearEngineButton(btn))
+        {
+            if (btn != SdlButtonLeft) return PointerOutcome.Engine;
+            return UiHost.DispatchMouseButton(false, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Engine;
+        }
         if (under.Nui)
             return UiHost.DispatchMouseButton(false, btn, mx, my, captureOnly: true) ? PointerOutcome.Taken : PointerOutcome.Engine;
         return UiHost.DispatchMouseButton(false, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Unclaimed;

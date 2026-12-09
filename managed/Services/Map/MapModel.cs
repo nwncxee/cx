@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Map;
 
@@ -235,7 +236,7 @@ internal sealed class MapModel
         }
 
         // Sync explored tile grid -> Rust ExploreAnimator.
-        byte style = MapKnobs.AnimStyleByte;
+        byte style = UiMotion.Enabled ? MapKnobs.AnimStyleByte : (byte)0;
         int tileCount = Snap.TileW * Snap.TileH;
         RustHost.MapAnimSync(
             _animHandle, Snap.AreaId, Snap.TileW, Snap.TileH,
@@ -259,15 +260,32 @@ internal sealed class MapModel
         }
 
         // Smooth full-map zoom & follow.
-        float zoomAlpha = 1f - MathF.Exp(-dt * 14f);
-        Zoom += (TargetZoom - Zoom) * zoomAlpha;
-        if (MathF.Abs(TargetZoom - Zoom) < 0.002f) Zoom = TargetZoom;
+        float zoomRate = UiMotion.ScaleRate(14f);
+        if (zoomRate <= 0f)
+        {
+            Zoom = TargetZoom;
+        }
+        else
+        {
+            float zoomAlpha = 1f - MathF.Exp(-dt * zoomRate);
+            Zoom += (TargetZoom - Zoom) * zoomAlpha;
+            if (MathF.Abs(TargetZoom - Zoom) < 0.002f) Zoom = TargetZoom;
+        }
 
         if (FollowPlayer)
         {
-            float followAlpha = 1f - MathF.Exp(-dt * 10f);
-            CenterWx += (Snap.PlayerX - CenterWx) * followAlpha;
-            CenterWy += (Snap.PlayerY - CenterWy) * followAlpha;
+            float followRate = UiMotion.ScaleRate(10f);
+            if (followRate <= 0f)
+            {
+                CenterWx = Snap.PlayerX;
+                CenterWy = Snap.PlayerY;
+            }
+            else
+            {
+                float followAlpha = 1f - MathF.Exp(-dt * followRate);
+                CenterWx += (Snap.PlayerX - CenterWx) * followAlpha;
+                CenterWy += (Snap.PlayerY - CenterWy) * followAlpha;
+            }
         }
 
         // Refresh server-policy markers/overlay only when policy version or area changes.
@@ -297,7 +315,8 @@ internal sealed class MapModel
         }
         else
         {
-            float toneAlpha = 1f - MathF.Exp(-dt * 7f);
+            float toneRate = UiMotion.ScaleRate(7f);
+            float toneAlpha = toneRate <= 0f ? 1f : 1f - MathF.Exp(-dt * toneRate);
             ConeBgR += (targetTone.R - ConeBgR) * toneAlpha;
             ConeBgG += (targetTone.G - ConeBgG) * toneAlpha;
             ConeBgB += (targetTone.B - ConeBgB) * toneAlpha;

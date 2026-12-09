@@ -160,6 +160,7 @@ public sealed partial class SettingsWindow
         // Close button, click-off.
         Open(s, win);
         s.MouseDown(s.X + s.W - 1.2f * s.Panel.Em - 2, s.Y + 2, win);
+        s.MouseUp();
         check.Expect(!s.Open, "close-X closes");
         Open(s, win);
         check.Expect(s.MouseDown(s.X + 5, s.Y + s.H + 40, win) && !s.Open && s.MouseUp(), "click-off closes and owns the press (the shell saves on the release)");

@@ -417,11 +417,12 @@ public sealed partial class CascadeMenu
         int toL = DropLevel, toI = DropIndex;
         ResetPress();
         if (drag) return toL >= 0 ? CascadeAction.Drop(l, row, toL, toI) : CascadeAction.None;
-        if (row == BackRow) { if (l == Depth - 1 && BackAt(_mx, _my)) CloseTo(l - 1); return CascadeAction.None; }
+        if (row == BackRow) { if (l == Depth - 1 && BackAt(_mx, _my)) { UiSound.PlayButton(); CloseTo(l - 1); } return CascadeAction.None; }
         if (l >= Depth || (uint)row >= (uint)_lv[l].Items.Length || LevelAt(_mx, _my) != l || ItemAt(l, _mx, _my) != row) return CascadeAction.None;
         ref CascadeItem it = ref _lv[l].Items[row];
         if (it.Disabled) return CascadeAction.None;
-        if (it.HasChildren) return Drill ? CascadeAction.RequestChildren(l, row) : CascadeAction.None;
+        if (it.HasChildren) { if (Drill) { UiSound.PlayButton(); return CascadeAction.RequestChildren(l, row); } return CascadeAction.None; }
+        UiSound.PlayRadialSelect();
         return CascadeAction.Activate(l, row);
     }
 
@@ -602,17 +603,21 @@ public sealed partial class CascadeMenu
         {
             var lv = _lv[i];
             if (lv.OpenedMs < 0) lv.OpenedMs = st.NowMs;
-            float e = st.AnimMs <= 0 ? 1f : (st.NowMs - lv.OpenedMs) / (float)st.AnimMs;
+            int animMs = UiMotion.Enabled ? st.AnimMs : 0;
+            float e = animMs <= 0 ? 1f : (st.NowMs - lv.OpenedMs) / (float)animMs;
             e = e >= 1f ? 1f : e <= 0f ? 0f : 1f - (1f - e) * (1f - e);
             float alpha = st.Alpha * e, ox = i == 0 ? 0f : (Drill ? 1f : -1f) * (1f - e) * SlidePx, oy = i == 0 ? -(1f - e) * SlidePx : 0f;
             float x0 = lv.X + ox, y0 = lv.Y + oy, x1 = x0 + lv.W, y1 = y0 + lv.H, band = lv.HasBack ? ItemH : 0f;
             lv.List.Native = skin != null;
+            lv.List.Scale = Scale;
             if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, y0 - band - 1f, x1 + 1f, y1 + 1f, NativeChrome.White(alpha));
             else
             {
                 b.Rect(x0, y0 - band, x1, y1, bg.r, bg.g, bg.b, bg.a * alpha);
                 Outline(b, x0 - 1f, y0 - band - 1f, x1 + 1f, y1 + 1f, frame, alpha);
+                if (!st.Rows) PanelChrome.Bevel(b, x0 - 1f, y0 - band - 1f, x1 + 1f, y1 + 1f, raised: true, alpha);
             }
+            if (!st.Rows) PanelChrome.DropShadow(b, x0 - 1f, y0 - band - 1f, x1 + 1f, y1 + 1f, alpha);
             float fillR = x1 - (lv.List.Overflows ? lv.List.Width : 0f), textClip = fillR - pad;
             float iconCol = lv.HasIcons ? ItemH : 0f;
             bool hasMark = atlas.TryGet(lv.Mark, out Glyph mg);
@@ -632,19 +637,22 @@ public sealed partial class CascadeMenu
                 float top = lv.List.ToScreen(r * ItemH) + oy;
                 if (top + ItemH <= y0 || top >= y1) continue;
                 ref CascadeItem it = ref lv.Items[r];
-                if (st.Rows) DrawRow(b, in st, in it, x0, top, fillR, r == owning || r == lv.Hover, pad, alpha);
+                bool rowPressed = !RowDrag && i == _pressLevel && r == _pressRow && !it.Disabled;
+                float po = UiChrome.PressOffset(rowPressed);
+                if (st.Rows) DrawRow(b, in st, in it, x0, top, fillR, r == owning || r == lv.Hover || rowPressed, pad, alpha);
+                else if (rowPressed) b.Rect(x0, top, fillR, top + ItemH, active.r * 0.8f, active.g * 0.8f, active.b * 0.8f, active.a * 0.85f * alpha);
                 else if (r == owning) b.Rect(x0, top, fillR, top + ItemH, active.r, active.g, active.b, active.a * alpha);
                 else if (r == lv.Hover) b.Rect(x0, top, fillR, top + ItemH, active.r, active.g, active.b, active.a * 0.55f * alpha);
                 float a = (it.Disabled ? DisabledAlpha : 1f) * st.TextAlpha * alpha;
                 if (RowDrag && i == _pressLevel && r == _pressRow) a *= DragSourceAlpha;
                 // Icons draw unclipped in the owner's pass, so only a square wholly inside the band is reported.
-                float iconX = Row is { } rl ? x0 + rl.Lead : x0 + inset, iconY = Row is { } rt ? rt.IconInset : inset;
+                float iconX = (Row is { } rl ? x0 + rl.Lead : x0 + inset) + po, iconY = Row is { } rt ? rt.IconInset : inset;
                 float iconSize = ItemH - 2f * iconY;
                 if (iconCol > 0f && HasIcon(in it) && top >= y0 && top + ItemH <= y1 && _iconN < _icons.Length)
-                    _icons[_iconN++] = new IconQuad(it.Icon, iconX, top + iconY, iconSize, a, it.IconHandle);
-                float baseline = top + baseDrop + vpad, right = textClip;
-                if (it.HasChildren && hasMark) { right -= markW; b.Glyph(mg, right, baseline, tr, tg, tb, a); right -= pad; }
-                float labelX = Row is { } lr ? x0 + lr.Lead + (iconCol > 0f ? iconSize + lr.Gap : 0f) : x0 + iconCol + pad;
+                    _icons[_iconN++] = new IconQuad(it.Icon, iconX, top + iconY + po, iconSize, a, it.IconHandle);
+                float baseline = top + baseDrop + vpad + po, right = textClip;
+                if (it.HasChildren && hasMark) { right -= markW; b.Glyph(mg, right + po, baseline, tr, tg, tb, a); right -= pad; }
+                float labelX = (Row is { } lr ? x0 + lr.Lead + (iconCol > 0f ? iconSize + lr.Gap : 0f) : x0 + iconCol + pad) + po;
                 if (!string.IsNullOrEmpty(it.Count))
                 {
                     float cw = UiText.Measure(atlas, it.Count);

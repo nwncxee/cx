@@ -56,7 +56,9 @@ public sealed class ScrollColumn
     public void TickSmooth(float dt)
     {
         if (!Smooth || _residual == 0f || dt <= 0f) return;
-        _residual *= MathF.Exp(-18f * dt);
+        float rate = UiMotion.ScaleRate(18f);
+        if (rate <= 0f) { _residual = 0f; return; }
+        _residual *= MathF.Exp(-rate * dt);
         if (MathF.Abs(_residual) < 0.5f) _residual = 0f;
     }
 
@@ -119,9 +121,9 @@ public sealed class ScrollColumn
         if (!OverBar(mx, my)) return false;
         if (OverThumb(mx, my)) { _residual = 0f; _drag = true; _gy = my; _goff = Offset; return true; }
         int arrow = Native ? NativeChrome.Arrow(Y, Y + H, Width, my) : 0;
-        if (arrow != 0) { ScrollBy(arrow * H * NativeChrome.ArrowStep); return true; }
+        if (arrow != 0) { if (ScrollBy(arrow * H * NativeChrome.ArrowStep)) UiSound.PlayScroll(); return true; }
         ThumbRect(out float top, out float _);
-        ScrollBy(my < top ? -H : H);
+        if (ScrollBy(my < top ? -H : H)) UiSound.PlayScroll();
         return true;
     }
 
@@ -180,18 +182,19 @@ public sealed class ScrollColumn
     /// <summary>The bar in the gutter at the right edge, nothing when the content fits: the game's own trough,
     /// arrows and tiled thumb when <paramref name="skin"/> is given and this column is <see cref="Native"/> (lit
     /// while <paramref name="hot"/> or dragging), else the themed track and thumb. Zero-alloc.</summary>
-    public void Draw(VertexBatch b, (float r, float g, float b, float a) thumb, Skin? skin, bool hot = false)
+    public void Draw(VertexBatch b, (float r, float g, float b, float a) thumb, Skin? skin, bool hot = false, float alpha = 1f)
     {
-        if (!Overflows) return;
+        if (!Overflows || alpha <= 0.005f) return;
         float x0 = X + W - Width;
         if (Native && skin != null)
         {
-            NativeChrome.Scrollbar(skin, x0, Y, X + W, Y + H, DisplayOffset, H, ContentH, hot || _drag);
+            NativeChrome.Scrollbar(skin, x0, Y, X + W, Y + H, DisplayOffset, H, ContentH, hot || _drag, alpha);
             return;
         }
         if (!ThumbRect(out float top, out float h)) return;
-        PanelChrome.Fill(b, x0, Y, X + W, Y + H, PanelChrome.Track, TrackA);
-        b.Rect(x0, top, X + W, top + h, thumb.r, thumb.g, thumb.b, thumb.a);
+        PanelChrome.Fill(b, x0, Y, X + W, Y + H, PanelChrome.Track, TrackA * alpha);
+        b.Rect(x0, top, X + W, top + h, thumb.r, thumb.g, thumb.b, thumb.a * alpha);
+        PanelChrome.Bevel(b, x0, top, X + W, top + h, raised: true, alpha);
     }
 
     /// <summary>Off-device proof: offset clamp, thumb geometry, wheel + drag + page mapping, and a zero-alloc draw.</summary>

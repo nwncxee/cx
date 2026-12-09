@@ -24,9 +24,10 @@ public sealed partial class WorkshopWindow
     private const string DepBang = "!DEP";
     private const string CreateManifestLbl = "Create cx-mod.toml";
 
-    private Skin? Art() => Theme.IsNative && TextRig.ViewportW > 0 && _chrome.Arm(Log, "") ? _chrome : null;
-    private Skin? RowArt() => Theme.IsNative && TextRig.ViewportW > 0 && _rowChrome.Arm(Log, "") ? _rowChrome : null;
-    private bool NativeArt => Theme.IsNative && _chrome.Armed;
+    private Skin? Art() => TextRig.ViewportW > 0 ? _chrome.ArmOnly(Log, "") : null;
+    private Skin? RowArt() => TextRig.ViewportW > 0 ? _rowChrome.ArmOnly(Log, "") : null;
+    private bool NativeArt => Theme.IsNative && _chrome.Raw.Armed;
+    private static float BgAlpha => Math.Clamp(WorkshopKnobs.Opacity.V, 0.25f, 1f);
 
     private static void FlushRowArt(Skin rowArt, ScrollColumn col)
     {
@@ -65,11 +66,7 @@ public sealed partial class WorkshopWindow
         skin?.Begin();
         rowArt?.Begin();
 
-        if (!DrawArt(skin, NativeChrome.Frame, X, Y, X + W, Y + H))
-        {
-            Fill(b, X, Y, X + W, Y + H, Role.PanelBg);
-            Outline(b, X, Y, X + W, Y + H, Role.Border);
-        }
+        UiChrome.Frame(b, skin, X, Y, X + W, Y + H, BgAlpha, shadow: true);
 
         EmitBody(b, skin, rowArt);
 
@@ -99,10 +96,12 @@ public sealed partial class WorkshopWindow
             float maxGy = MathF.Max(Y + 4f, Y + H - gh - 4f);
             float gx0 = Math.Clamp(_lastMx + 12f, X + 4f, maxGx);
             float gy0 = Math.Clamp(_lastMy - 0.9f * Em, Y + 4f, maxGy);
+            PanelChrome.DropShadow(b, gx0, gy0, gx0 + gw, gy0 + gh, 0.94f);
             if (!DrawArt(skin, NativeChrome.ButtonOn, gx0, gy0, gx0 + gw, gy0 + gh, 0.95f))
             {
                 Fill(b, gx0, gy0, gx0 + gw, gy0 + gh, Role.Selected, 0.94f);
                 Outline(b, gx0, gy0, gx0 + gw, gy0 + gh, _dropOnActive ? Role.Ok : Role.Warn);
+                PanelChrome.Bevel(b, gx0, gy0, gx0 + gw, gy0 + gh, raised: true, 0.94f);
             }
             DrawText(b, Small, _dragTitle, gx0 + 0.6f * Em, gy0 + (gh - SmallLh) * 0.5f + Small.Ascent, Role.Hi, gx0 + gw - 0.4f * Em);
         }
@@ -156,10 +155,12 @@ public sealed partial class WorkshopWindow
 
     private void DrawHeader(VertexBatch b, Skin? skin, GlyphAtlas body, GlyphAtlas small)
     {
-        if (!DrawArt(skin, NativeChrome.Header, X + 1f, Y + 1f, X + W - 1f, Y + HeaderH))
+        float bgA = BgAlpha;
+        if (!DrawArt(skin, NativeChrome.Header, X + 1f, Y + 1f, X + W - 1f, Y + HeaderH, bgA))
         {
-            Fill(b, X + 1f, Y + 1f, X + W - 1f, Y + HeaderH, Role.HeaderBg);
-            Fill(b, X + 1f, Y + HeaderH - 1f, X + W - 1f, Y + HeaderH, Role.Border);
+            Fill(b, X + 1f, Y + 1f, X + W - 1f, Y + HeaderH, Role.HeaderBg, bgA);
+            PanelChrome.Fill(b, X + 1f, Y + 1f, X + W - 1f, Y + 2f, 0xFFFFFFu, 0.09f * bgA);
+            Fill(b, X + 1f, Y + HeaderH - 1f, X + W - 1f, Y + HeaderH, Role.Border, bgA);
         }
 
         CloseRect(out float cx0, out float cx1, out float cy0, out float cy1);
@@ -180,6 +181,7 @@ public sealed partial class WorkshopWindow
             {
                 Fill(b, tx0, ty0, tx1, ty1, selected ? Role.Selected : hot ? Role.NavOn : Role.CatBg);
                 Outline(b, tx0, ty0, tx1, ty1, selected ? Role.Accent2 : Role.Frame2);
+                PanelChrome.Bevel(b, tx0, ty0, tx1, ty1, raised: true);
             }
             float tBase = ty0 + (ty1 - ty0 - SmallLh) * 0.5f + small.Ascent;
             DrawText(b, small, ViewTabLabel(i), tx0 + 0.55f * Em, tBase, selected ? Role.Hi : Role.Tx, tx1 - 0.25f * Em);
@@ -197,8 +199,8 @@ public sealed partial class WorkshopWindow
         float ty0 = Y + HeaderH;
         float ty1 = ToolbarBottom();
         if (skin == null)
-            Fill(b, X + 1f, ty0, X + W - 1f, ty1, Role.SubBg);
-        Fill(b, X + 1f, ty1 - 1f, X + W - 1f, ty1, Role.ColBorder);
+            Fill(b, X + 1f, ty0, X + W - 1f, ty1, Role.SubBg, BgAlpha);
+        Fill(b, X + 1f, ty1 - 1f, X + W - 1f, ty1, Role.ColBorder, BgAlpha);
 
         float rowBase = ty0 + (ToolbarH - SmallLh) * 0.5f + small.Ascent;
         if (View == ManagerView.Settings)
@@ -242,7 +244,10 @@ public sealed partial class WorkshopWindow
         if (sx1 - sx0 > 0.8f * Em)
         {
             if (!DrawArt(skin, NativeChrome.Edit, sx0, sy0, sx1, sy1))
+            {
                 Fill(b, sx0, sy0, sx1, sy1, Role.Input);
+                PanelChrome.Bevel(b, sx0, sy0, sx1, sy1, raised: false);
+            }
             Outline(b, sx0, sy0, sx1, sy1, _searchFocused ? Role.Accent2 : Role.Frame2);
 
             string searchQuery = ActiveSearch;
@@ -325,7 +330,10 @@ public sealed partial class WorkshopWindow
         if (_creatingProfile)
         {
             if (!DrawArt(skin, NativeChrome.Edit, pb0, py0, pb1, py1))
+            {
                 Fill(b, pb0, py0, pb1, py1, Role.Input);
+                PanelChrome.Bevel(b, pb0, py0, pb1, py1, raised: false);
+            }
             Outline(b, pb0, py0, pb1, py1, Role.Accent2);
             float tBase = py0 + (py1 - py0 - SmallLh) * 0.5f + small.Ascent;
             float tLeft = pb0 + 0.35f * Em;
@@ -395,11 +403,15 @@ public sealed partial class WorkshopWindow
         float bodyY = BodyTop();
         float bodyBottom = BodyBottom();
 
+        float bgA = BgAlpha;
         for (int p = 0; p < 3; p++)
         {
             PaneBounds(p, out float px0, out float px1);
             if (skin == null)
-                Fill(b, px0, bodyY, px1, bodyBottom, p == 2 ? Role.PanelBg : Role.ListBg);
+            {
+                Fill(b, px0, bodyY, px1, bodyBottom, p == 2 ? Role.PanelBg : Role.ListBg, bgA);
+                PanelChrome.Bevel(b, px0, bodyY, px1, bodyBottom, raised: false, bgA);
+            }
             Role borderRole = _dragging && ((p == 1 && _dropOnActive) || (p == 0 && _dropOnInactive && _dragFromActive && !_dragIsSeparator))
                 ? (p == 1 ? Role.Ok : Role.Warn)
                 : Role.ColBorder;
@@ -422,7 +434,10 @@ public sealed partial class WorkshopWindow
             if (six1 - six0 > 0.8f * Em)
             {
                 if (!DrawArt(skin, NativeChrome.Edit, six0, siy0, six1, siy1))
+                {
                     Fill(b, six0, siy0, six1, siy1, Role.Input);
+                    PanelChrome.Bevel(b, six0, siy0, six1, siy1, raised: false);
+                }
                 Outline(b, six0, siy0, six1, siy1, Role.Accent2);
                 float tLeft = six0 + 0.35f * Em;
                 float tBase = siy0 + (siy1 - siy0 - SmallLh) * 0.5f + small.Ascent;
@@ -613,6 +628,7 @@ public sealed partial class WorkshopWindow
                         bool hotBtn = _hoverModUid == r.Uid && _hoverInlineBtn == 0;
                         Fill(b, ax0, ay0, ax1, ay1, hotBtn ? Role.Accent : Role.NavOn);
                         Outline(b, ax0, ay0, ax1, ay1, hotBtn ? Role.Hi : Role.Accent2);
+                        PanelChrome.Bevel(b, ax0, ay0, ax1, ay1, raised: true);
                         float pw = UiText.Measure(small, "+");
                         DrawText(b, small, "+", ax0 + (ax1 - ax0 - pw) * 0.5f, ay0 + (ay1 - ay0 - SmallLh) * 0.5f + small.Ascent, Role.Hi, ax1);
                         rightEdge = ax0 - 0.35f * Em;
@@ -708,6 +724,7 @@ public sealed partial class WorkshopWindow
         float a = enabled ? 1f : 0.35f;
         Fill(b, x0, y0, x1, y1, hot && enabled ? (btnIdx == 2 ? Role.Warn : Role.Accent) : Role.CatBg, a);
         Outline(b, x0, y0, x1, y1, hot && enabled ? Role.Hi : Role.Frame2, a);
+        PanelChrome.Bevel(b, x0, y0, x1, y1, raised: true, a);
         float gw = UiText.Measure(small, glyph);
         DrawText(b, small, glyph, x0 + (x1 - x0 - gw) * 0.5f, y0 + (y1 - y0 - SmallLh) * 0.5f + small.Ascent, enabled ? Role.Hi : Role.Tx3, x1, a);
     }
@@ -820,7 +837,10 @@ public sealed partial class WorkshopWindow
                 if (ery1 > colTop && ery0 < colBot)
                 {
                     if (!DrawArt(rowArt, NativeChrome.Edit, erx0, ery0, erx1, ery1))
+                    {
                         Fill(b, erx0, ery0, erx1, ery1, Role.Input);
+                        PanelChrome.Bevel(b, erx0, ery0, erx1, ery1, raised: false);
+                    }
                     Outline(b, erx0, ery0, erx1, ery1, Role.Accent2);
                     float tBase = ery0 + (ery1 - ery0 - SmallLh) * 0.5f + small.Ascent;
                     float tLeft = erx0 + 0.4f * Em;
@@ -1016,7 +1036,10 @@ public sealed partial class WorkshopWindow
     private void DrawFullViewBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
     {
         if (skin == null)
-            Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg);
+        {
+            Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg, BgAlpha);
+            PanelChrome.Bevel(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, raised: false, BgAlpha);
+        }
         Outline(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ColBorder);
 
         float left = FullCol.X + 0.65f * Em;
@@ -1156,9 +1179,13 @@ public sealed partial class WorkshopWindow
     {
         float fy0 = BodyBottom();
         float fy1 = Y + H;
+        float bgA = BgAlpha;
         if (skin == null)
-            Fill(b, X + 1f, fy0, X + W - 1f, fy1 - 1f, Role.HeaderBg);
-        Fill(b, X + 1f, fy0, X + W - 1f, fy0 + 1f, Role.Border);
+        {
+            Fill(b, X + 1f, fy0, X + W - 1f, fy1 - 1f, Role.HeaderBg, bgA);
+            PanelChrome.Fill(b, X + 1f, fy0 + 1f, X + W - 1f, fy0 + 2f, 0xFFFFFFu, 0.05f * bgA);
+        }
+        Fill(b, X + 1f, fy0, X + W - 1f, fy0 + 1f, Role.Border, bgA);
 
         float buttonsLeft = X + W - Pad;
         for (int i = 0; i < FooterLabels.Length; i++)
@@ -1195,6 +1222,7 @@ public sealed partial class WorkshopWindow
         {
             Fill(b, x0, y0, x1, y1, active ? Role.Accent : hot ? Role.Selected : Role.NavOn, alpha);
             Outline(b, x0, y0, x1, y1, warnBorder ? Role.Warn : active || hot ? Role.Accent2 : Role.Frame2, alpha);
+            PanelChrome.Bevel(b, x0, y0, x1, y1, raised: true, alpha);
         }
         else if (warnBorder)
         {

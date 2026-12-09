@@ -115,8 +115,12 @@ public sealed partial class WorkshopWindow
     private void DrawDevTabBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
     {
         DevBarBounds(out float bx0, out float bx1, out float by0, out float by1);
+        float bgA = BgAlpha;
         if (skin == null)
-            Fill(b, bx0, by0, bx1, by1, Role.PanelBg);
+        {
+            Fill(b, bx0, by0, bx1, by1, Role.PanelBg, bgA);
+            PanelChrome.Bevel(b, bx0, by0, bx1, by1, raised: false, bgA);
+        }
         Outline(b, bx0, by0, bx1, by1, Role.ColBorder);
 
         // Row 1: Watchdog toggle, All Dev Off, Dev Priority, Force Reload, file count
@@ -147,7 +151,10 @@ public sealed partial class WorkshopWindow
         DrawText(b, small, DevLinkLabel, bx0 + 0.55f * Em, lblBase, Role.Hi, ix0 - 0.2f * Em);
 
         if (!DrawArt(skin, NativeChrome.Edit, ix0, iy0, ix1, iy1))
+        {
             Fill(b, ix0, iy0, ix1, iy1, Role.Input);
+            PanelChrome.Bevel(b, ix0, iy0, ix1, iy1, raised: false);
+        }
         Outline(b, ix0, iy0, ix1, iy1, _linkPathFocused ? Role.Accent2 : Role.Frame2);
 
         float textLeft = ix0 + 0.45f * Em;
@@ -176,7 +183,10 @@ public sealed partial class WorkshopWindow
 
         // Scrollable list below control bar: Linked Folders + Live Hot-Reload Event Feed
         if (skin == null)
-            Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg);
+        {
+            Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg, bgA);
+            PanelChrome.Bevel(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, raised: false, bgA);
+        }
         Outline(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ColBorder);
 
         float left = FullCol.X + 0.65f * Em;
@@ -284,24 +294,29 @@ public sealed partial class WorkshopWindow
             {
                 case 0:
                     if (!KnobEditable(WorkshopKnobs.DevWatch)) return;
+                    UiSound.PlayCheck();
                     OnSetHotReload?.Invoke(!_snap.HotReloadEnabled);
                     Relayout();
                     return;
                 case 1:
+                    UiSound.PlayCheck();
                     OnSetDevMasterOff?.Invoke(!_snap.DevMasterOff);
                     Relayout();
                     return;
                 case 2:
                     if (!KnobEditable(WorkshopKnobs.DevPriority)) return;
+                    UiSound.PlayButton();
                     OnSetDevPriority?.Invoke(_snap.DevPriorityMode == 1 ? 0 : 1);
                     Relayout();
                     return;
                 case 3:
                     if (!(_snap.EnabledBoot && WorkshopKnobs.UiEnabled())) return;
+                    UiSound.PlayButton();
                     OnForceDevReload?.Invoke();
                     Relayout();
                     return;
                 case 4:
+                    UiSound.PlayButton();
                     string clip = SanitizeSingleLinePaste(OnReadClipboard?.Invoke(), 1024);
                     if (!string.IsNullOrEmpty(clip))
                     {
@@ -310,9 +325,11 @@ public sealed partial class WorkshopWindow
                     }
                     return;
                 case 5:
+                    UiSound.PlayButton();
                     _linkTier = _linkTier == 1 ? (byte)0 : (byte)1;
                     return;
                 case 6:
+                    UiSound.PlayButton();
                     CommitAddLink();
                     return;
             }
@@ -328,6 +345,7 @@ public sealed partial class WorkshopWindow
                 DevLinkRowRemoveRect(i, out float rx0, out float rx1, out float ry0, out float ry1);
                 if (In(mx, my, rx0, rx1, ry0, ry1))
                 {
+                    UiSound.PlayButton();
                     OnRemoveLink?.Invoke(_devLinkRows[i].Uid);
                     Relayout();
                     return;

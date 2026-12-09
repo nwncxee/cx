@@ -12,7 +12,7 @@ internal static class DialogKnobs
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Lock, Justify, Anim, AboveNui, Placed;
     internal static readonly Knob<int> MaxHeight, FadeIn, FadeOut;
-    internal static readonly Knob<float> X, Y, W;
+    internal static readonly Knob<float> Size, Opacity, X, Y, W;
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement Placement;
 
@@ -25,6 +25,11 @@ internal static class DialogKnobs
             masterHelp: "Replaces the stock conversation box with a resizable, scrollable CX window. Falls back to stock while the HUD is hidden (such as in cutscenes).",
             order: 240, title: "Dialog window");
         Enabled = G.Master!.AllowServer();
+        Size = G.Slider("size", "Window scale", 0.75f, 2f, 0.05f, 1f, "x",
+                        help: "Scales the dialog window chrome and spacing relative to the game's UI scale.",
+                        changed: DialogService.Relayout).AllowServer();
+        Opacity = G.Slider("opacity", "Background opacity", 0.25f, 1f, 0.05f, 0.94f, "",
+                           help: "Background opacity of the dialog window.").AllowServer();
         Lock = G.Toggle("lock", "Lock position & size", false,
                         help: "Prevents moving or resizing the dialog window by accident.").AllowServer();
         MaxHeight = G.Slider("maxheight", "Max height before scrolling", MaxHMin, MaxHMax, 10, 320, "px",

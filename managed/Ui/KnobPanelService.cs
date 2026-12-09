@@ -126,10 +126,10 @@ public sealed unsafe class KnobPanelService : IExtenderService
         SyncKeyboard(panel, window);
     }
 
-    /// <summary>The panel's faces fitted to the viewport and current GUI scale. Releases prior scale sizes.</summary>
+    /// <summary>The panel's faces fitted to the viewport and current GUI scale × settings scale. Releases prior scale sizes.</summary>
     private static void RequestFaces(float vpW, float vpH)
     {
-        _panel.FitFacePx(vpW, vpH, Metrics.GameUiScale, out float bodyPx, out float smallPx);
+        _panel.FitFacePx(vpW, vpH, Metrics.GameUiScale * UiKnobs.SettingsScale.V, out float bodyPx, out float smallPx);
         if (_facePx > 0f && _facePx != bodyPx && _facePx != smallPx) TextRig.ReleaseFace(_facePx, FaceOwner);
         if (_smallPx > 0f && _smallPx != _facePx && _smallPx != bodyPx && _smallPx != smallPx) TextRig.ReleaseFace(_smallPx, FaceOwner);
         _facePx = bodyPx;
@@ -161,7 +161,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (!_panel.Open) return;
         int vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
         float vw = vpW > 0 ? vpW : _panel.VpW, vh = vpH > 0 ? vpH : _panel.VpH;
-        _panel.FitFacePx(vw, vh, Metrics.GameUiScale, out float wantBody, out float wantSmall);
+        _panel.FitFacePx(vw, vh, Metrics.GameUiScale * UiKnobs.SettingsScale.V, out float wantBody, out float wantSmall);
         bool face = wantBody != _facePx || wantSmall != _smallPx;
         bool vp = vpW > 0 && (vpW != (int)_panel.VpW || vpH != (int)_panel.VpH);
         if (!face && !vp) return;
@@ -177,8 +177,14 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (down && panel.WaitingAny && panel.KeyButton(-button, mods))
             return true;
         if (button != 1)
-            return panel.Contains(x, y);
-        if (!down) return panel.MouseUp();
+            return down && panel.Contains(x, y);
+        if (!down)
+        {
+            bool up = panel.MouseUp();
+            if (!panel.Open) Close(panel, window);
+            else { SyncKeyboard(panel, window); SyncRect(panel, window); }
+            return up;
+        }
         Refit();
         bool wasEditing = panel.Editing;
         if (!panel.MouseDown(x, y)) return false;
@@ -240,6 +246,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (atlas == null) return;
         VertexBatch b = _batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
+        _panel.BgAlpha = UiKnobs.SettingsOpacity.V;
         _panel.Emit(b);
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }

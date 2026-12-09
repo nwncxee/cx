@@ -28,8 +28,12 @@ public sealed class VertexBatch
     /// never paints over a glyph of the same run. At 0 nothing is held back and the order is the emit order.</summary>
     public float Outline;
 
+    /// <summary>Subtle 1 px drop shadow opacity for following glyphs while <see cref="Outline"/> is 0 (0 = off).
+    /// Drawn into the deferred halo pass so a shadow never paints over a neighbouring glyph.</summary>
+    public float ShadowAlpha;
+
     /// <summary>Clear the batch, reconfigure the solid UV and drop the outline. The internal list keeps its capacity.</summary>
-    public void Reset(float solidU, float solidV) { Clear(); Outline = 0f; _su = solidU; _sv = solidV; }
+    public void Reset(float solidU, float solidV) { Clear(); Outline = 0f; ShadowAlpha = 0f; _su = solidU; _sv = solidV; }
     public void Clear() { _v.Clear(); _halo.Clear(); _body.Clear(); }
 
     /// <summary>Vertical clip band for every following <see cref="Rect"/> / <see cref="Glyph"/>: quads are cut
@@ -82,7 +86,13 @@ public sealed class VertexBatch
     {
         if (gl.W <= 0) return;
         float x0 = penX + gl.XOff * k, y0 = baseline + gl.YOff * k, x1 = x0 + gl.W * k, y1 = y0 + gl.H * k;
-        if (Outline <= 0f) { Flush(); Quad(_v, x0, y0, x1, y1, gl.U0, gl.V0, gl.U1, gl.V1, r, g, b, a); return; }
+        if (Outline <= 0f)
+        {
+            if (ShadowAlpha <= 0f) { Flush(); Quad(_v, x0, y0, x1, y1, gl.U0, gl.V0, gl.U1, gl.V1, r, g, b, a); return; }
+            Quad(_halo, x0 + 1f, y0 + 1f, x1 + 1f, y1 + 1f, gl.U0, gl.V0, gl.U1, gl.V1, 0f, 0f, 0f, a * ShadowAlpha);
+            Quad(_body, x0, y0, x1, y1, gl.U0, gl.V0, gl.U1, gl.V1, r, g, b, a);
+            return;
+        }
         Span<float> o = TextStyle.HaloOffsets(Outline, stackalloc float[TextStyle.MaxHaloFloats]);
         for (int i = 0; i < o.Length; i += 2)
             Quad(_halo, x0 + o[i], y0 + o[i + 1], x1 + o[i], y1 + o[i + 1], gl.U0, gl.V0, gl.U1, gl.V1, 0f, 0f, 0f, a);
@@ -96,7 +106,13 @@ public sealed class VertexBatch
         if (gl.W <= 0) return;
         float x0 = penX + gl.XOff * k, y0 = baseline + gl.YOff * k, x1 = x0 + gl.W * k, y1 = y0 + gl.H * k;
         float dx = gl.H * k * shear;
-        if (Outline <= 0f) { Flush(); Sheared(_v, gl, x0, y0, x1, y1, dx, r, g, b, a); return; }
+        if (Outline <= 0f)
+        {
+            if (ShadowAlpha <= 0f) { Flush(); Sheared(_v, gl, x0, y0, x1, y1, dx, r, g, b, a); return; }
+            Sheared(_halo, gl, x0 + 1f, y0 + 1f, x1 + 1f, y1 + 1f, dx, 0f, 0f, 0f, a * ShadowAlpha);
+            Sheared(_body, gl, x0, y0, x1, y1, dx, r, g, b, a);
+            return;
+        }
         Span<float> o = TextStyle.HaloOffsets(Outline, stackalloc float[TextStyle.MaxHaloFloats]);
         for (int i = 0; i < o.Length; i += 2)
             Sheared(_halo, gl, x0 + o[i], y0 + o[i + 1], x1 + o[i], y1 + o[i + 1], dx, 0f, 0f, 0f, a);

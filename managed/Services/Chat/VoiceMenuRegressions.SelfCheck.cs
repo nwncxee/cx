@@ -103,7 +103,7 @@ internal static class VoiceMenuRegressions
         kit.Frames(atlas, 0, 400);
         VoicePanel p = VoiceMenu.Panel;
         var painted = VoiceMenuApprovedExamples.Painted(atlas);
-        bool inside = painted.TrueForAll(x => x.Q.X0 >= p.X && x.Q.Y0 >= p.Y && x.Q.X1 <= p.X + p.W && x.Q.Y1 <= p.Y + p.H);
+        bool inside = painted.TrueForAll(x => x.Q.X0 >= p.X && x.Q.Y0 >= p.Y && x.Q.X1 <= p.X + p.W + 6f && x.Q.Y1 <= p.Y + p.H + 6f);
         check.Expect(p.Alpha == 1f && inside && VoiceMenuApprovedExamples.DimAt(painted, out _) < 0,
                      $"QC27 its own window draws nothing outside itself (alpha {p.Alpha}, inside {inside})");
     }

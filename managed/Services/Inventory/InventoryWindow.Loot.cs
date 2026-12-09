@@ -22,7 +22,7 @@ internal sealed partial class InventoryWindow
     private float _lootTop, _lootTarget;
     private bool _lootScrolling;
     private int _lootMaxRows = LootModel.Rows;
-    private float _vw;
+    private float _vw, _vh;
     /// <summary>A server's title for every container (<c>inventory.loot.label</c>), empty for the container's own name.</summary>
     private string _lootLabel = "";
     /// <summary>The TLK's Container: the title of a container with no name.</summary>
@@ -114,8 +114,16 @@ internal sealed partial class InventoryWindow
             if (run != 0) _lootTarget = _lootTop = Math.Clamp(_lootTop + run * EdgeRowsPerSec * dt, 0f, LootMaxTop);
         }
         _lootTarget = Math.Clamp(_lootTarget, 0f, LootMaxTop);
-        _lootTop += (_lootTarget - _lootTop) * (1f - MathF.Exp(-GlideRate * dt));
-        if (MathF.Abs(_lootTarget - _lootTop) < 0.005f) _lootTop = _lootTarget;
+        if (!UiMotion.SmoothScroll)
+        {
+            _lootTop = _lootTarget;
+        }
+        else
+        {
+            float rate = UiMotion.ScaleRate(GlideRate);
+            _lootTop += (_lootTarget - _lootTop) * (1f - MathF.Exp(-rate * dt));
+            if (MathF.Abs(_lootTarget - _lootTop) < 0.005f) _lootTop = _lootTarget;
+        }
     }
 
     /// <summary>The loot pages with a row on screen.</summary>
@@ -175,6 +183,7 @@ internal sealed partial class InventoryWindow
     private void StartTakeAll()
     {
         if (TakingHere) return;
+        UiSound.PlayButton();
         _takeFrom = Loot.Oid; _takeOpened = Loot.OpenedAt; _takeOid = InventoryModel.Invalid; _taken = 0; _takeNext = 0;
         TakeAllTick(Clock());
     }
@@ -242,8 +251,23 @@ internal sealed partial class InventoryWindow
     {
         if (!LootShown) return n;
         float s = S, x0 = LootX, y0 = Y, x1 = x0 + LootW, y1 = y0 + LootH, lh = text.LineHeight;
-        if (skin != null) { skin.Draw(NativeChrome.Frame, x0, y0, x1, y1); skin.Draw(NativeChrome.Header, x0, y0, x1, Ly(TitleH)); }
-        else { Fill(under, x0 + 1f, Ly(TitleH), x1 - 1f, y1 - 1f, PanelBg, 0.97f); Outline(under, x0, y0, x1, y1, Border); Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Ly(TitleH), HeaderBg); }
+        float bgAlpha = InventoryKnobs.Opacity.V;
+        DropShadow(under, x0, y0, x1, y1, bgAlpha);
+        if (skin != null)
+        {
+            uint tint = NativeChrome.White(bgAlpha);
+            skin.Draw(NativeChrome.Frame, x0, y0, x1, y1, tint);
+            skin.Draw(NativeChrome.Header, x0, y0, x1, Ly(TitleH), tint);
+        }
+        else
+        {
+            Fill(under, x0 + 1f, Ly(TitleH), x1 - 1f, y1 - 1f, PanelBg, bgAlpha);
+            Outline(under, x0, y0, x1, y1, Border);
+            Bevel(under, x0, y0, x1, y1, raised: true, bgAlpha);
+            Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Ly(TitleH), HeaderBg, bgAlpha);
+            Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, y0 + 2f, 0xFFFFFF, 0.09f * bgAlpha);
+            Fill(under, x0 + 1f, Ly(TitleH) - 1f, x1 - 1f, Ly(TitleH), Border, bgAlpha);
+        }
         float bx0 = Lx(LootWDesign - Pad - CloseW);
         CloseButton(under, skin, text, bx0, Ly(2f), Lx(LootWDesign - Pad), Ly(2f + CloseW));
         if (TakeAllOn)
@@ -264,7 +288,11 @@ internal sealed partial class InventoryWindow
             {
                 LootCellRect(cx, gy, out float qx, out float qy);
                 if (skin != null) skin.Draw(KLootCell, qx, qy, qx + c, qy + c, read ? 0xffffffffu : BlankTint);   // not-an-offset: an rgba tint
-                else Fill(lu, qx + 1f, qy + 1f, qx + c, qy + c, Input, read ? 1f : 0.35f);
+                else
+                {
+                    Fill(lu, qx + 1f, qy + 1f, qx + c, qy + c, Input, read ? 1f : 0.35f);
+                    Bevel(lu, qx, qy, qx + c, qy + c, raised: false, read ? 0.65f : 0.3f);
+                }
             }
         }
         if (Loot.Pages > 1)

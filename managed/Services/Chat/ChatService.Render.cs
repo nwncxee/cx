@@ -241,7 +241,7 @@ public sealed unsafe partial class ChatService
             if (!active.Matches(line)) continue;
             wins[i].Dirty = true;
             float grow = WindowRenderer.MeasureBlock(wins[i], line, WindowAtlas(wins[i], atlas)) + WindowRenderer.MsgGap;
-            if (active.ScrollPx == 0f && i == fi && wins[i].AnimEnabled) ChatAnim.AddResidual(grow);
+            if (active.ScrollPx == 0f && i == fi && wins[i].AnimEnabled && UiMotion.Enabled) ChatAnim.AddResidual(grow);
             else if (active.ScrollPx != 0f) active.ScrollPx += grow;
 
             // Mark non-active ephemeral tabs that match this line as unread.
@@ -332,8 +332,8 @@ public sealed unsafe partial class ChatService
         {
             ChatWindow src = wins[dragSrc];
             float gw = src.TabW;
-            frames[slot] = WindowRenderer.BuildGhostTab(atlas,
-                _lastMx - gw * 0.5f, _lastMy - ChatWindow.TabBarH * 0.5f, gw, src.Active.Label);
+            frames[slot] = WindowRenderer.BuildGhostTab(WindowChromeAtlas(src, atlas),
+                _lastMx - gw * 0.5f, _lastMy - src.WinTabBarH * 0.5f, gw, src.Active.Label, src.ChromeScale);
         }
         // Quickbar chrome: band/borders/cog drawn first (under chat), settings panel drawn last (on top).
         RenderFrame[] qbExtra = Quickbar.QuickbarService.ExtraFrames;
@@ -364,6 +364,16 @@ public sealed unsafe partial class ChatService
 
     private static float WindowFacePx(ChatWindow win) => TextRig.FacePx(win.FontPx);
 
+    private static bool HasCustomChromeScale(ChatWindow win)
+        => float.IsFinite(win.Scale) && MathF.Abs(Math.Clamp(win.Scale, ChatWindow.MinScale, ChatWindow.MaxScale) - 1f) > 0.001f;
+
+    private static float WindowChromePx(ChatWindow win)
+        => Math.Clamp(MathF.Round(TextRig.FacePx(0) * Math.Clamp(win.Scale, ChatWindow.MinScale, ChatWindow.MaxScale)), TextRig.MinFontPx, 72f);
+
+    /// <summary>The window's chrome face: the UI typeface scaled by <see cref="ChatWindow.Scale"/> when non-default, else the UI atlas.</summary>
+    private static GlyphAtlas WindowChromeAtlas(ChatWindow win, GlyphAtlas atlas)
+        => HasCustomChromeScale(win) ? (TextRig.BakedFace(WindowChromePx(win)) ?? atlas) : atlas;
+
     /// <summary>The registry name a window's text draws with: its typeface, Default weight and Default style rows applied.</summary>
     internal static string FaceName(ChatWindow win)
         => FontRegistry.UiFace(win.Typeface, win.Weight, win.Style);
@@ -391,19 +401,24 @@ public sealed unsafe partial class ChatService
         ChatWindow[]? wins = _layout?.Windows;
         if (wins != null)
             for (int i = 0; i < wins.Length; i++)
+            {
                 if (!FollowsUi(wins[i])) _winFaces.Next.Add((FaceName(wins[i]), WindowFacePx(wins[i])));
+                if (HasCustomChromeScale(wins[i])) _winFaces.Next.Add(("", WindowChromePx(wins[i])));
+            }
         _winFaces.Stale.Clear();
         foreach (var k in _winFaces.Held)
             if (!_winFaces.Next.Contains(k)) _winFaces.Stale.Add(k);
         foreach (var k in _winFaces.Stale)
         {
-            TextRig.ReleaseFace(k.Face, k.Px, WindowFaceOwner);
+            if (k.Face.Length == 0) TextRig.ReleaseFace(k.Px, WindowFaceOwner);
+            else TextRig.ReleaseFace(k.Face, k.Px, WindowFaceOwner);
             _winFaces.Held.Remove(k);
         }
         foreach (var (face, px) in _winFaces.Next)
         {
-            if (TextRig.Face(face, px, WindowFaceOwner) == null)
-                _log?.Info($"[chat] window face {face} @ {px}px refused; drawing with the UI face");
+            GlyphAtlas? baked = face.Length == 0 ? TextRig.Face(px, WindowFaceOwner) : TextRig.Face(face, px, WindowFaceOwner);
+            if (baked == null)
+                _log?.Info($"[chat] window face {(face.Length == 0 ? "(ui)" : face)} @ {px}px refused; drawing with the UI face");
             else
                 _winFaces.Held.Add((face, px));
         }
@@ -419,7 +434,7 @@ public sealed unsafe partial class ChatService
         bool grip = (winIndex == _hoverIndex) || win.Dragging || _anyTabDrag;
         var frame = WindowRenderer.Build(win, focused ? _settings : _closedSettings, _store, WindowAtlas(win, atlas),
             footer, footer ? Edit.Text : "", footer ? Edit.Cursor : 0, grip,
-            footer ? Edit.Selection : null, chrome: atlas);
+            footer ? Edit.Selection : null, chrome: WindowChromeAtlas(win, atlas));
         frame.ApplyResidual = focused && win.AnimEnabled;
         frame.AboveNui = win.AboveNui;
         return frame;

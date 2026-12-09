@@ -19,8 +19,8 @@ public sealed class Tooltip
     /// <summary>Seconds that replace the player's dwell and fades for this tooltip alone; below 0 keeps the player's.</summary>
     public float DelayOverride = -1f, FadeInOverride = -1f, FadeOutOverride = -1f;
     public float Delay => DelayOverride >= 0f ? DelayOverride : Timing().Delay;
-    private float FadeIn => FadeInOverride >= 0f ? FadeInOverride : Timing().In;
-    private float FadeOut => FadeOutOverride >= 0f ? FadeOutOverride : Timing().Out;
+    private float FadeIn => FadeInOverride >= 0f ? FadeInOverride : UiMotion.ScaleSec(Timing().In);
+    private float FadeOut => FadeOutOverride >= 0f ? FadeOutOverride : UiMotion.ScaleSec(Timing().Out);
     /// <summary>The marker text drawn beside a label.</summary>
     public const string Marker = "(?)";
     /// <summary>Marker alpha: faint, so it reads as an affordance, not a label.</summary>
@@ -157,12 +157,15 @@ public sealed class Tooltip
         if (clampBottom < float.MaxValue && y0 + h > clampBottom) y0 = MathF.Max(0f, clampBottom - h);
         if (x0 + w > clampRight) x0 = clampRight - w;
         if (x0 < 0f) x0 = 0f;
-        if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, NativeChrome.White(alpha));
+        float bgOp = UiKnobs.TipOpacity.V;
+        if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, NativeChrome.White(alpha * bgOp));
         else
         {
             PanelChrome.Outline(b, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, PanelChrome.Tx2, alpha);
-            b.Rect(x0, y0, x0 + w, y0 + h, bg.r, bg.g, bg.b, 0.98f * bg.a * alpha);
+            b.Rect(x0, y0, x0 + w, y0 + h, bg.r, bg.g, bg.b, bgOp * bg.a * alpha);
+            PanelChrome.Bevel(b, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, raised: true, alpha * bgOp);
         }
+        PanelChrome.DropShadowClamped(b, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, clampRight, clampBottom, alpha * bgOp, MathF.Max(3f, MathF.Round(4f * Metrics.Scale)));
         int drawn = 0; float _ = 0f;
         Wrap(atlas, _text, wrapW, b, x0 + pad, y0 + pad + baseDrop, lh, textRgb, ref drawn, ref _, alpha * textAlpha, widest, centered);
     }
@@ -230,6 +233,7 @@ public sealed class Tooltip
         if (w > widest) widest = w;
         if (b == null) return;
         float px = centered ? x + (boxW - w) * 0.5f : x;
+        float py = MathF.Round(baseline);
         int i = from;
         while (i < to)
         {
@@ -240,7 +244,7 @@ public sealed class Tooltip
             uint c = pen.Rgb;
             if (atlas.TryGet(ru.Value, out Glyph gl))
             {
-                b.Glyph(gl, px, baseline, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, a);
+                b.Glyph(gl, MathF.Round(px), py, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, a);
                 px += gl.Advance;
             }
             else px += atlas.AdvanceOf(ru);
@@ -257,6 +261,8 @@ public sealed class Tooltip
         Func<long> real = Clock;
         var realTiming = Timing;
         float savedScale = Metrics.Scale;
+        string savedMotion = UiKnobs.MotionKnob.V;
+        UiKnobs.MotionKnob.SetTransient(UiMotion.Full);
         Clock = () => now;
         Timing = () => (0.5f, 0.2f, 0.4f);
         long delay = f / 2, full = delay + f / 5;
@@ -399,7 +405,7 @@ public sealed class Tooltip
             check.Expect(deltaMulti == 0, $"100 multi-line coloured centered tooltip draws allocate nothing ({deltaMulti} bytes)");
             t.Leave();
         }
-        finally { Clock = real; Timing = realTiming; Metrics.Scale = savedScale; }
+        finally { Clock = real; Timing = realTiming; Metrics.Scale = savedScale; UiKnobs.MotionKnob.SetTransient(savedMotion); }
 
         log.Info(check.Ok ? "Tooltip.SelfCheck: passed" : "Tooltip.SelfCheck: FAILED");
     }

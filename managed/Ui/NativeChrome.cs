@@ -98,15 +98,21 @@ public static class NativeChrome
     public static int Arrow(float y0, float y1, float w, float py) => py < y0 + w ? -1 : py >= y1 - w ? 1 : 0;
 
     /// <summary>The trough, both arrows and, when the content overflows, the tiled thumb (white
-    /// <paramref name="hot"/>, the header-label grey idle).</summary>
-    public static void Scrollbar(Skin skin, float x0, float y0, float x1, float y1, float top, float view, float total, bool hot)
+    /// <paramref name="hot"/>, the header-label grey idle), modulated by <paramref name="alpha"/>.</summary>
+    public static void Scrollbar(Skin skin, float x0, float y0, float x1, float y1, float top, float view, float total, bool hot, float alpha = 1f)
     {
+        if (alpha <= 0.005f) return;
         float w = x1 - x0;
-        skin.Draw(Trough, x0, y0, x1, y1);
-        skin.Draw(Up, x0, y0, x1, y0 + w);
-        skin.Draw(Down, x0, y1 - w, x1, y1);
+        uint tint = White(alpha);
+        skin.Draw(Trough, x0, y0, x1, y1, tint);
+        skin.Draw(Up, x0, y0, x1, y0 + w, tint);
+        skin.Draw(Down, x0, y1 - w, x1, y1, tint);
         if (ThumbRect(x0, y0, x1, y1, top, view, total, out float tx0, out float ty0, out float tx1, out float ty1))
-            skin.Draw(Thumb, tx0, ty0, tx1, ty1, hot ? 0xffffffffu : 0xc8c8c8ffu);  // not-an-offset: rgba tints
+        {
+            byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
+            uint thumbTint = (hot ? 0xffffff00u : 0xc8c8c800u) | a;  // not-an-offset: rgba tints
+            skin.Draw(Thumb, tx0, ty0, tx1, ty1, thumbTint);
+        }
     }
 
     /// <summary>Off-device. Oracle: the engine's scrollbar geometry as hand-written numbers (18 px bar, 4/2 padding,

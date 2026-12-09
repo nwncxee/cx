@@ -21,22 +21,24 @@ internal static class SpellChrome
         => UiChrome.Panel(b, skin, x0, y0, x1, y1, alpha, listGround: true);
 
     public static void DrawTab(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
-                               bool active, bool hot, float alpha = 1f)
-        => UiChrome.Tab(b, skin, x0, y0, x1, y1, active, hot, alpha);
+                               bool active, bool hot, float alpha = 1f, bool pressed = false)
+        => UiChrome.Tab(b, skin, x0, y0, x1, y1, active, hot, alpha, pressed);
 
     public static void DrawButton(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
-                                  bool active, bool hot, float alpha = 1f)
-        => UiChrome.Button(b, skin, x0, y0, x1, y1, active, hot, danger: false, alpha: alpha);
+                                  bool active, bool hot, float alpha = 1f, bool pressed = false)
+        => UiChrome.Button(b, skin, x0, y0, x1, y1, active, hot, danger: false, alpha: alpha, pressed: pressed);
 
-    public static void DrawClose(VertexBatch b, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1, bool hot)
-        => UiChrome.Close(b, skin, font, x0, y0, x1, y1, hot);
+    public static void DrawClose(VertexBatch b, Skin? skin, GlyphAtlas font, float x0, float y0, float x1, float y1,
+                                 bool hot, float alpha = 1f, bool pressed = false)
+        => UiChrome.Close(b, skin, font, x0, y0, x1, y1, hot, alpha, pressed);
 
-    public static void DrawEdit(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, bool focused)
-        => UiChrome.Edit(b, skin, x0, y0, x1, y1, focused);
+    public static void DrawEdit(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
+                                bool focused, float alpha = 1f)
+        => UiChrome.Edit(b, skin, x0, y0, x1, y1, focused, alpha);
 
     public static void DrawScrollbar(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
-                                     float top, float view, float total, bool hot)
-        => UiChrome.Scrollbar(b, skin, x0, y0, x1, y1, top, view, total, hot);
+                                     float top, float view, float total, bool hot, float alpha = 1f)
+        => UiChrome.Scrollbar(b, skin, x0, y0, x1, y1, top, view, total, hot, alpha);
 
     // ---- Command-center HUD primitives & easing ----
 
