@@ -1579,7 +1579,12 @@ public sealed partial class KnobPanel
         v = v < 0 ? 0 : v > 255 ? 255 : v;
         int shift = 8 * (3 - r.Channel);
         uint next = (ku.V & ~(0xFFu << shift)) | ((uint)v << shift);
-        if (next != ku.V) ku.Set(next);
+        if (next != ku.V)
+        {
+            ThemeTransition.BeginSuppress();
+            try { ku.Set(next); }
+            finally { ThemeTransition.EndSuppress(); }
+        }
     }
 
     // ---- draw (hot, zero-alloc) ----

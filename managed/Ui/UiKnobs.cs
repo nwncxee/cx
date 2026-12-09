@@ -28,6 +28,8 @@ internal static class UiKnobs
     internal static readonly Knob<bool> StockTips;
     /// <summary>The one look every CX window follows (<see cref="Theme"/>); a server may hold both.</summary>
     internal static readonly Knob<string> Look, Palette;
+    /// <summary>Animate a fullscreen radial sweep when switching window style or colour palette.</summary>
+    internal static readonly Knob<bool> Transition;
     /// <summary>The custom palette's colour per <see cref="Role"/>, index-aligned; editable while <see cref="Palette"/> is custom.</summary>
     internal static readonly Knob<uint>[] CustomRgb;
     /// <summary>The id the custom palette saves under (<c>cxpal_&lt;id&gt;</c>).</summary>
@@ -47,6 +49,9 @@ internal static class UiKnobs
                              parse: v => (Theme.ValidId(v), v),
                              help: "Colour scheme used by the Flat colour style. Choose a built-in set, Custom to edit colours below, or a palette file from your override folder or server.",
                              changed: Theme.Apply).AllowServer();
+        Transition = G.Toggle("transition", "Theme transition", true,
+                              help: "Animates a radial sweep across the screen when switching window style or colour palette.",
+                              changed: static () => { if (!Transition.V) ThemeTransition.Cancel(); }).AllowServer();
 
         G.Accordion("Custom palette");
         G.Button("customfrom", "Copy from previous palette", PaletteShare.StartFromPrevious, Tier.User,
@@ -169,9 +174,12 @@ internal static class UiCategory
         foreach (string dead in new[] { "/np", "/ct", "/qbar", "/compass" }) check.Expect(!live.Knows(dead), $"{dead} is gone");
         check.Expect(KnobGroup.Find("ui.look") is Knob<string> { Default: Theme.LookNative } && KnobGroup.Find("ui.palette") is Knob<string> { Default: "slate" },
           "ui.look and ui.palette bind with their defaults");
+        check.Expect(KnobGroup.Find("ui.transition") == UiKnobs.Transition && UiKnobs.Transition.Default && UiKnobs.Transition.Tier == Tier.User,
+          "ui.transition is a User toggle defaulting on");
         check.Expect(KnobGroup.Find("ui.stocktips") == UiKnobs.StockTips && !UiKnobs.StockTips.Default && UiKnobs.StockTips.Tier == Tier.User,
           "ui.stocktips is a User toggle defaulting off");
         Theme.SelfCheck(log);
+        ThemeTransition.SelfCheck(log);
         PaletteText.SelfCheck(log);
         NativeChrome.SelfCheck(log);
         log.Info(check.Ok ? "UiCategory.SelfCheck: passed" : "UiCategory.SelfCheck: FAILED");

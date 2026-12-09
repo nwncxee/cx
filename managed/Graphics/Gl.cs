@@ -30,6 +30,7 @@ public static unsafe class Gl
     public static delegate* unmanaged<uint, uint, void> BindTexture, BindBuffer, BlendFunc;
     public static delegate* unmanaged<int, uint*, void> GenTextures, GenVertexArrays, GenBuffers;
     public static delegate* unmanaged<uint, int, int, int, int, int, uint, uint, void*, void> TexImage2D;
+    public static delegate* unmanaged<uint, int, int, int, int, int, int, int, void> CopyTexSubImage2D;
     public static delegate* unmanaged<uint, uint, int, void> TexParameteri;
     public static delegate* unmanaged<uint, int, void> PixelStorei;
     public static delegate* unmanaged<uint, IntPtr, void*, uint, void> BufferData;
@@ -104,6 +105,7 @@ public static unsafe class Gl
         GenVertexArrays = (delegate* unmanaged<int, uint*, void>)P("glGenVertexArrays");
         GenBuffers = (delegate* unmanaged<int, uint*, void>)P("glGenBuffers");
         TexImage2D = (delegate* unmanaged<uint, int, int, int, int, int, uint, uint, void*, void>)P("glTexImage2D");
+        CopyTexSubImage2D = (delegate* unmanaged<uint, int, int, int, int, int, int, int, void>)P("glCopyTexSubImage2D");
         TexParameteri = (delegate* unmanaged<uint, uint, int, void>)P("glTexParameteri");
         PixelStorei = (delegate* unmanaged<uint, int, void>)P("glPixelStorei");
         BufferData = (delegate* unmanaged<uint, IntPtr, void*, uint, void>)P("glBufferData");

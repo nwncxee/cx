@@ -798,6 +798,7 @@ def programs(g):
         "air dust up": (g["cx_fullscreen_v"], g["cx_airdustup"]),
         "air particles": (g["cx_airpart_v"], g["cx_airpart_f"]),
         "air ribbons": (g["cx_airribbon_v"], g["cx_airribbon_f"]),
+        "theme transition": (g["cx_fullscreen_v"], g["cx_theme_f"]),
     }
 
 

@@ -62,6 +62,8 @@ internal static unsafe partial class GuiPassVk
         // stage first, so two ints land at 0 and 4 -- the offsets the capture writes at.
         Block(check, log, "the GUI program", ShaderSource.Get("cx_gui_v.glsl"), ShaderSource.Get("cx_gui_f.glsl"),
               new Dictionary<string, uint>(StringComparer.Ordinal), [("uBoneStart", 0, 4), ("uGamma", 4, 4)]);
+        Block(check, log, "the theme transition program", ShaderSource.Get("cx_fullscreen_v.glsl"), ShaderSource.Get("cx_theme_f.glsl"),
+              new Dictionary<string, uint>(StringComparer.Ordinal), [("uWave", 0, 16), ("uGlow", 16, 16), ("uView", 32, 8)]);
         PltRows(check, log);
         TwinNoise(check, log);
         log.Info(check.Ok ? "GuiPassVk.SelfCheck: passed" : "GuiPassVk.SelfCheck: FAILED");

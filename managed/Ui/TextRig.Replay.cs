@@ -9,11 +9,21 @@ namespace CX.Ui;
 
 public static unsafe partial class TextRig
 {
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThemeVertex
+    {
+        public float OriginX, OriginY, Radius, Feather, AccentR, AccentG, AccentB, GlowAlpha;
+    }
+
     /// <summary>Every GL object the replay draws through, made in the engine's context on its first replay.</summary>
     private sealed class RigGlState
     {
         public bool Tried, Ok;
         public uint Vao, Vbo, Atlas, Sampler;
+        public uint ThemeProg, SnapTex;
+        public int SnapW, SnapH;
+        public bool ThemeTried;
+        public readonly ThemeVertex[] ThemeVerts = new ThemeVertex[3];
         public int AtlasEpoch = -1, PatchSeq;
         public readonly Prog[] Progs = new Prog[KindCount];
     }
@@ -85,6 +95,150 @@ public static unsafe partial class TextRig
         Gl.BindVertexArray(0);
         Gl.BindBuffer(Gl.ARRAY_BUFFER, 0);
     }
+
+    /// <summary>Vanilla OpenGL fallback for the fullscreen theme reveal: snapshots FBO 0 via <c>glCopyTexSubImage2D</c>
+    /// and composites the expanding reveal wave right before <c>SwapBuffers</c>. Zero extra uniform calls (packs wave
+    /// data into the 3-vertex fullscreen triangle's attributes). Hot, zero-alloc when idle.</summary>
+    internal static void RunThemeTransitionGl()
+    {
+        if (_log == null || CX.Alloy.Renderer.OnVulkan) return;
+        ThemeTransition.MarkLive();
+        RigGlState g = _gl;
+        if (!ThemeTransition.IsRevealing && !ThemeTransition.NeedsCapture)
+        {
+            ShrinkThemeSnapGl(g);
+            return;
+        }
+        if (!Gl.Init(_log) || Gl.CopyTexSubImage2D == null) { ThemeTransition.Cancel(); return; }
+        if (!Build(g) || !BuildThemeGl(g)) { ThemeTransition.Cancel(); return; }
+        int* vp = stackalloc int[4];
+        Gl.GetIntegerv(Gl.VIEWPORT, vp);
+        int vw = vp[2], vh = vp[3];
+        if (vw <= 0 || vh <= 0 || (ViewportW > 0 && (vw != ViewportW || vh != ViewportH)))
+        {
+            ThemeTransition.Cancel();
+            ShrinkThemeSnapGl(g);
+            return;
+        }
+
+        if (ThemeTransition.TrySample(vw, vh, out ThemeTransition.Frame tf))
+        {
+            if (g.SnapTex == 0 || g.SnapW != vw || g.SnapH != vh)
+            {
+                ThemeTransition.Cancel();
+            }
+            else
+            {
+                UiHostService.Owe();
+                Gl.Disable(Gl.DEPTH_TEST); Gl.Disable(Gl.CULL_FACE); Gl.Disable(Gl.SCISSOR_TEST);
+                Gl.Enable(Gl.BLEND); Gl.BlendFunc(EngineTokens.SRC_ALPHA, EngineTokens.ONE_MINUS_SRC_ALPHA);
+                Gl.ActiveTexture(Gl.TEXTURE0);
+                Gl.BindTexture(Gl.TEXTURE_2D, g.SnapTex);
+                if (Gl.BindSampler != null) Gl.BindSampler(0, 0);
+                Gl.UseProgram(g.ThemeProg);
+                Gl.BindVertexArray(g.Vao);
+                Gl.BindBuffer(Gl.ARRAY_BUFFER, g.Vbo);
+                var vert = new ThemeVertex
+                {
+                    OriginX = vp[0] + tf.OriginX, OriginY = vp[1] + (vh - tf.OriginY),
+                    Radius = tf.Radius, Feather = tf.Feather,
+                    AccentR = tf.AccentR, AccentG = tf.AccentG, AccentB = tf.AccentB, GlowAlpha = tf.GlowAlpha,
+                };
+                g.ThemeVerts[0] = vert; g.ThemeVerts[1] = vert; g.ThemeVerts[2] = vert;
+                fixed (ThemeVertex* p = g.ThemeVerts)
+                    Gl.BufferData(Gl.ARRAY_BUFFER, (IntPtr)(g.ThemeVerts.Length * sizeof(ThemeVertex)), p, Gl.DYNAMIC_DRAW);
+                Gl.DrawArrays(EngineTokens.TRIANGLES, 0, 3);
+                Gl.BindVertexArray(0);
+                Gl.BindBuffer(Gl.ARRAY_BUFFER, 0);
+                Gl.BindTexture(Gl.TEXTURE_2D, 0);
+            }
+        }
+
+        if (ThemeTransition.NeedsCapture)
+        {
+            UiHostService.Owe();
+            if (g.SnapTex == 0)
+            {
+                uint t; Gl.GenTextures(1, &t); g.SnapTex = t;
+                Gl.ActiveTexture(Gl.TEXTURE0);
+                Gl.BindTexture(Gl.TEXTURE_2D, g.SnapTex);
+                Gl.TexParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MIN_FILTER, EngineTokens.LINEAR);
+                Gl.TexParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MAG_FILTER, EngineTokens.LINEAR);
+                Gl.TexParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_S, EngineTokens.CLAMP_TO_EDGE);
+                Gl.TexParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_WRAP_T, EngineTokens.CLAMP_TO_EDGE);
+                Gl.TexParameteri(Gl.TEXTURE_2D, Gl.TEXTURE_MAX_LEVEL, 0);
+            }
+            else
+            {
+                Gl.ActiveTexture(Gl.TEXTURE0);
+                Gl.BindTexture(Gl.TEXTURE_2D, g.SnapTex);
+            }
+            if (g.SnapW != vw || g.SnapH != vh)
+            {
+                Gl.TexImage2D(Gl.TEXTURE_2D, 0, (int)EngineTokens.RGBA8, vw, vh, 0, EngineTokens.RGBA, EngineTokens.UNSIGNED_BYTE, null);
+                g.SnapW = vw; g.SnapH = vh;
+            }
+            Gl.CopyTexSubImage2D(Gl.TEXTURE_2D, 0, 0, 0, vp[0], vp[1], vw, vh);
+            Gl.BindTexture(Gl.TEXTURE_2D, 0);
+            ThemeTransition.CompleteCapture(vw, vh);
+            return;
+        }
+
+        if (!ThemeTransition.IsRevealing) ShrinkThemeSnapGl(g);
+    }
+
+    /// <summary>Reclaim full-screen snapshot VRAM once idle by shrinking the retained GL texture to 1x1 (no DeleteTextures).</summary>
+    private static void ShrinkThemeSnapGl(RigGlState g)
+    {
+        if (g.SnapTex == 0 || (g.SnapW <= 1 && g.SnapH <= 1) || _log == null || !Gl.Init(_log)) return;
+        UiHostService.Owe();
+        Gl.ActiveTexture(Gl.TEXTURE0);
+        Gl.BindTexture(Gl.TEXTURE_2D, g.SnapTex);
+        Gl.TexImage2D(Gl.TEXTURE_2D, 0, (int)EngineTokens.RGBA8, 1, 1, 0, EngineTokens.RGBA, EngineTokens.UNSIGNED_BYTE, null);
+        Gl.BindTexture(Gl.TEXTURE_2D, 0);
+        g.SnapW = 1; g.SnapH = 1;
+    }
+
+    private static bool BuildThemeGl(RigGlState g)
+    {
+        if (g.ThemeTried) return g.ThemeProg != 0;
+        g.ThemeTried = true;
+        uint vs = Compile(Gl.VERTEX_SHADER, ThemeVSrc), fs = Compile(Gl.FRAGMENT_SHADER, ThemeFSrc);
+        if (vs == 0 || fs == 0) return false;
+        uint id = Gl.CreateProgram();
+        Gl.AttachShader(id, vs); Gl.AttachShader(id, fs); Gl.LinkProgram(id);
+        int ok; Gl.GetProgramiv(id, Gl.LINK_STATUS, &ok);
+        Gl.DeleteShader(vs); Gl.DeleteShader(fs);
+        if (ok == 0) { _log?.Info("TextRig: theme transition program link failed"); return false; }
+        g.ThemeProg = id;
+        return true;
+    }
+
+    private const string ThemeVSrc =
+        "#version 330 core\n" +
+        "layout(location=0) in vec2 aPos;\nlayout(location=1) in vec2 aUV;\n" +
+        "layout(location=2) in vec3 aCol;\nlayout(location=3) in float aA;\n" +
+        "out vec2 vUV;\nflat out vec2 vOrigin;\nflat out vec2 vWave;\nflat out vec4 vGlow;\n" +
+        "void main(){\n" +
+        "  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));\n" +
+        "  vUV = p; vOrigin = aPos; vWave = aUV; vGlow = vec4(aCol, aA);\n" +
+        "  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);\n}\n";
+
+    private const string ThemeFSrc =
+        "#version 330 core\n" +
+        "uniform sampler2D uSnap;\n" +
+        "in vec2 vUV;\nflat in vec2 vOrigin;\nflat in vec2 vWave;\nflat in vec4 vGlow;\n" +
+        "out vec4 o;\n" +
+        "void main(){\n" +
+        "  float d = length(gl_FragCoord.xy - vOrigin);\n" +
+        "  float f = max(vWave.y, 1.0);\n" +
+        "  float mask = smoothstep(vWave.x - f, vWave.x + f, d);\n" +
+        "  float band = (d - vWave.x) / f;\n" +
+        "  float ring = exp(-band * band * 2.5) * vGlow.a;\n" +
+        "  vec3 snap = texture(uSnap, vUV).rgb;\n" +
+        "  float a = clamp(mask + ring, 0.0, 1.0);\n" +
+        "  vec3 col = a > 1e-4 ? (snap * mask + vGlow.rgb * ring) / a : vec3(0.0);\n" +
+        "  o = vec4(col, a);\n}\n";
 
     /// <summary>The per-replay uniforms of <paramref name="p"/>: the ortho and its units. The scene test is off --
     /// only Alloy's frame has the depth to test against, and this replay is the engine's.</summary>

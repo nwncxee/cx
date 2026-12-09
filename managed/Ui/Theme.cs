@@ -70,6 +70,8 @@ public static class Theme
         public Palette[] Found = Array.Empty<Palette>();
         /// <summary>The last non-custom palette chosen: what "start from the previous palette" copies.</summary>
         public string Previous = "slate";
+        /// <summary>Next theme held for one frame while the renderer snapshots the pre-change screen.</summary>
+        public ThemeState? Pending;
     }
     private static ThemeState _s = new();
 
@@ -92,12 +94,12 @@ public static class Theme
     }
 
     /// <summary>The last non-custom palette chosen.</summary>
-    public static string Previous => _s.Previous;
+    public static string Previous => (_s.Pending ?? _s).Previous;
 
     /// <summary>Publish a new scan: re-offer <c>ui.palette</c> (built-ins, custom, then found) and re-resolve. Main thread, cold.</summary>
     internal static void SetFound(Palette[] found)
     {
-        _s = new ThemeState { Native = _s.Native, Rgba = _s.Rgba, Epoch = _s.Epoch, Found = found, Previous = _s.Previous };
+        _s = new ThemeState { Native = _s.Native, Rgba = _s.Rgba, Epoch = _s.Epoch, Found = found, Previous = _s.Previous, Pending = _s.Pending };
         int n = Palettes.Length + 1 + found.Length;
         string[] ids = new string[n], labels = new string[n];
         for (int i = 0; i < Palettes.Length; i++) { ids[i] = Palettes[i].Id; labels[i] = Palettes[i].Label; }
@@ -139,15 +141,49 @@ public static class Theme
     /// in place of a server's NUI window and must look like one.</summary>
     public static uint NuiRgba(Role r, byte a = 0xff) => (NativeRgb[(int)r] << 8) | a;
 
-    /// <summary>Re-resolve from the two knobs; their change hook.</summary>
+    private static readonly Action CommitAction = CommitPending;
+
+    /// <summary>Re-resolve from the two knobs; their change hook. When a live renderer is active and
+    /// <c>ui.transition</c> is enabled, a visual change stages for one frame so the renderer can snapshot the screen
+    /// before committing the new theme.</summary>
     internal static void Apply()
     {
+        ThemeState cur = _s;
         bool native = UiKnobs.Look.V == LookNative;
         uint[] flat = RgbaOf(UiKnobs.Palette.V) ?? SlateRgba;
+        uint[] rgba = native ? NativeRgba : flat;
         foreach (var k in UiKnobs.CustomRgb) k.Disabled = UiKnobs.Palette.V != Custom;
         string id = UiKnobs.Palette.V;
-        _s = new ThemeState { Native = native, Rgba = native ? NativeRgba : flat, Epoch = _s.Epoch + 1, Found = _s.Found,
-                              Previous = id != Custom && RgbaOf(id) != null ? id : _s.Previous };
+        string prev = id != Custom && RgbaOf(id) != null ? id : (cur.Pending ?? cur).Previous;
+        var next = new ThemeState { Native = native, Rgba = rgba, Epoch = cur.Epoch + 1, Found = cur.Found, Previous = prev };
+        bool visualChanged = !SameVisual(cur, next);
+        if (ThemeTransition.ShouldDefer(visualChanged))
+        {
+            cur.Pending = next;
+            ThemeTransition.Arm(rgba[(int)Role.Accent2], CommitAction);
+            return;
+        }
+        bool hadPending = cur.Pending != null;
+        cur.Pending = null;
+        if (visualChanged || hadPending) ThemeTransition.Cancel();
+        _s = next;
+    }
+
+    /// <summary>Commit the theme staged by <see cref="Apply"/> once the renderer has snapshotted the pre-change screen.</summary>
+    private static void CommitPending()
+    {
+        ThemeState cur = _s;
+        if (cur.Pending is not { } next) return;
+        cur.Pending = null;
+        _s = new ThemeState { Native = next.Native, Rgba = next.Rgba, Epoch = cur.Epoch + 1, Found = cur.Found, Previous = next.Previous };
+    }
+
+    private static bool SameVisual(ThemeState a, ThemeState b)
+    {
+        if (a.Native != b.Native || a.Rgba.Length != b.Rgba.Length) return false;
+        if (ReferenceEquals(a.Rgba, b.Rgba)) return true;
+        for (int i = 0; i < a.Rgba.Length; i++) if (a.Rgba[i] != b.Rgba[i]) return false;
+        return true;
     }
 
     /// <summary>Resolve a role identifier (<c>@accent</c>, case-insensitive) to <c>rrggbbaa</c> with the role's palette alpha.</summary>
@@ -231,6 +267,36 @@ public static class Theme
             Apply();
             check.Expect(Alpha(Role.PanelBg) == 0xff && Rgba(Role.PanelBg, 0xbd) == 0x000000bdu,
                          "native look ignores custom alpha and uses native palette");
+
+            // Deferred transition path: when a live renderer is active and ui.transition is on, Apply() holds the old
+            // theme for one frame until CompleteCapture commits the staged theme.
+            bool savedTrans = UiKnobs.Transition.V;
+            try
+            {
+                UiKnobs.Look.V = LookFlat;
+                UiKnobs.Palette.V = "slate";
+                Apply();
+                int slateEpoch = Epoch;
+                uint slateAccent = Rgb(Role.Accent);
+                ThemeTransition.MarkLive();
+                UiKnobs.Transition.V = true;
+                UiKnobs.Palette.V = "ember";
+                Apply();
+                check.Expect(ThemeTransition.NeedsCapture && Rgb(Role.Accent) == slateAccent && Epoch == slateEpoch,
+                             "live palette switch defers commit until capture");
+                ThemeTransition.CompleteCapture(1280, 720);
+                check.Expect(!ThemeTransition.NeedsCapture && ThemeTransition.IsRevealing
+                          && Rgb(Role.Accent) == ember && Epoch == slateEpoch + 1,
+                             "capture completion commits new palette and starts reveal");
+                // Switching back to the already-active palette is a no-op and arms no capture.
+                Apply();
+                check.Expect(!ThemeTransition.NeedsCapture, "re-applying the active palette arms no capture");
+            }
+            finally
+            {
+                UiKnobs.Transition.V = savedTrans;
+                ThemeTransition.Reset();
+            }
         }
         finally
         {
