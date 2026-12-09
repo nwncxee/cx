@@ -6,6 +6,9 @@
             float wxWet = 0.0, wxSnow = 0.0, wxThick = 0.0, wxFilm = 0.0, wxPile = 0.0, wxFilmRough = 0.0, wxShore = 0.0, wxPoro = 0.0, wxPx = 1.0;
             vec2 wxDriftDir = vec2(0.0);
             vec3 wxTrack = vec3(0.0);
+            int wxTrackKind = CX_TRACK_WEATHER_SNOW;
+            bool wxTrackSampled = false;
+            int wxFpMode = (int(d.ext2.y) >> 1) & 7;
             if (abs(uWeather.w - 4.0) < 0.5)
             {
                 // /weather viz 4: the map. Red the damp wetness, green the basin's level, blue the metres of
@@ -172,9 +175,10 @@
                                 }
                                 vec2 wxSm = CxSnowMask(wxBudget, wxSurfH, n1, n2);
                                 wxSnow = wxSm.x; wxThick = wxSm.y;
-                                if (wxSnow > 0.0 && uWxRun.w > 0.0 && up > 0.5 && vDepth < 34.0)
+                                if (wxSnow > 0.0 && uWxRun.w > 0.0 && wxFpMode != CX_FP_OFF && up > 0.5 && vDepth < 34.0)
                                 {
-                                    wxTrack = CxTrack(vWorld.xy);
+                                    wxTrack = CxTrack(vWorld, wxTrackKind);
+                                    wxTrackSampled = true;
                                     wxSnow *= 1.0 - CX_WX_TRACK_BARE * wxTrack.x;
                                     wxThick *= 1.0 - CX_WX_TRACK_BARE * wxTrack.x;
                                 }
@@ -242,5 +246,21 @@
                         wxFilmRough = CxWeatherRippleRough(wxFilmRough, wxRing, wxAmp, uCoverLayer.w);
                     }
                 #endif
+                }
+            }
+            if (uWxRun.w > 0.0 && wxFpMode != CX_FP_OFF && d.emi.w >= -0.5 && (slots & CX_SLOT_NOSHADOW) == 0
+                && Ng.z > 0.5 && vDepth < 34.0 && wxSnow < 0.99
+                && (d.emi.w > 0.5 || wxFpMode >= CX_FP_ON))
+            {
+                if (!wxTrackSampled)
+                {
+                    wxTrack = CxTrack(vWorld, wxTrackKind);
+                }
+                if (wxTrack.x > 0.0 && (wxTrackKind != CX_TRACK_WEATHER_SNOW || wxFpMode >= CX_FP_ON))
+                {
+                    int wxSurfKind = wxFpMode >= 3 ? (wxFpMode - 2)
+                                   : (wxTrackKind != CX_TRACK_WEATHER_SNOW ? wxTrackKind : CX_TRACK_SAND);
+                    float wxSurfWeight = (1.0 - wxSnow) * smoothstep(0.5, 0.78, Ng.z) * smoothstep(34.0, 26.0, vDepth);
+                    CxApplySurfaceTrack(wxTrack, wxSurfKind, clamp(wxWet + wxFilm, 0.0, 1.0), wxSurfWeight, N, albedo, rough, occl);
                 }
             }

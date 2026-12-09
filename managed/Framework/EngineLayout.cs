@@ -1378,6 +1378,8 @@ public static unsafe partial class EngineLayout
     /// hops on both builds.</summary>
     public static readonly int TwoDimAppearance = Field<IntPtr>("CTwoDimArrays", "appearance");
     /// <inheritdoc cref="TwoDimAppearance"/>
+    public static readonly int TwoDimSurfaceMat = Field<IntPtr>("CTwoDimArrays", "surfaceMat");
+    /// <inheritdoc cref="TwoDimAppearance"/>
     public static readonly int TwoDimFootstepSounds = Field<IntPtr>("CTwoDimArrays", "footstepSounds");
     /// <summary>CNWCObject -&gt; its <c>CNWCArea*</c>, the area <c>PlayFootstep</c> asks <c>GetSurfaceMaterial</c> (+0x30 on
     /// both builds: a CNWCObject field, no creature shift).</summary>

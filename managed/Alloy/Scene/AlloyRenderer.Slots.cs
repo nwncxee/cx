@@ -24,6 +24,7 @@ public sealed unsafe partial class AlloyRenderer
         _moverSlots.Set(i, false);
         UnlinkSlotRecipe(i);
         _pltSlots.Set(i, false);
+        _footprintSlots.Set(i, false);
         ClearStageDepMask(i);
         _oDbPart[i] = -1; _oDbRecipe[i] = -1;
         _oTri[i] = IntPtr.Zero;

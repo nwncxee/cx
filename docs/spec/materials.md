@@ -164,6 +164,34 @@ parameter int CxRainWetness 0
   ground underneath does not cover them.
 - **Vanilla fallback:** Vanilla clients ignore both lines.
 
+## Surface footprints: `CxFootprints`
+
+By default, Alloy presses footprints into lying weather snow and onto soft walkmesh terrain surfaces (`surfacemat.2da`
+snow, sand, dirt, and mud — read dynamically from `Label`, `Name`, and `Sound`, so custom `surfacemat.2da` layouts work
+without conflict). Add `CxFootprints` to a `.mtr` to disable footprints on a surface or force footprints onto a custom
+tile, placeable, or decal regardless of walkmesh material:
+
+```
+parameter int CxFootprints 0   // never stamp or draw footprints on this surface
+parameter int CxFootprints 1   // force footprints on (auto/sand-like style)
+parameter int CxFootprints 2   // force snow-style footprints
+parameter int CxFootprints 3   // force sand-style footprints
+parameter int CxFootprints 4   // force dirt-style footprints (deepens when rain-wet)
+parameter int CxFootprints 5   // force mud-style footprints
+```
+
+- **Values:** Omitted = automatic (weather snow + soft walkmesh surfaces); `0` = off; `1` = forced on (auto style,
+  defaulting to sand-like); `2` = snow; `3` = sand; `4` = dirt; `5` = mud.
+- **Syntax:** Name is case-insensitive, `parameter float CxFootprints ...` is also accepted, and when stated more than
+  once the last line wins.
+- **NWScript override:** Toggle or change per object at runtime via
+  `SetMaterialShaderUniformInt(oObj, "CxFootprints", n)` (pass `""` to reset back to `.mtr` defaults).
+- **Lighting independence:** Applies regardless of `light.brdf` and does not mark a stock material as physical (`Cx*` PBR).
+  Coexists independently with `CxOrm`.
+- **Decals:** Static ground decals declaring `CxFootprints` stay out of the deferred decal layer so their footprint
+  override applies to the decal itself rather than inheriting the ground underneath.
+- **Vanilla fallback:** Vanilla clients ignore this line.
+
 ## `texture7`..`texture10`
 
 These are the engine's own last four material stages. A content pair's shader reaches them under the engine's

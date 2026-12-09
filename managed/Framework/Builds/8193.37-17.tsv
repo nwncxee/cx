@@ -383,6 +383,7 @@ offset	CNWMessage	cursor	0x44	0x44	# MsgCursor
 offset	CNWRules	twoDimArrays	0x130	0x130	# RulesTwoDimArrays
 offset	CTwoDimArrays	placeables	0x140	0x140	# TwoDimPlaceables
 offset	CTwoDimArrays	appearance	0x100	0x100	# TwoDimAppearance
+offset	CTwoDimArrays	surfaceMat	0x110	0x110	# TwoDimSurfaceMat
 offset	CTwoDimArrays	footstepSounds	0x200	0x200	# TwoDimFootstepSounds
 offset	CTwoDimArrays	visualEffects	0x280	0x280	# TwoDimVisualEffects
 offset	CTwoDimArrays	cloakModel	0x1d8	0x1d8	# TwoDimCloakModel

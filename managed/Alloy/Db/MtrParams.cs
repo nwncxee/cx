@@ -58,14 +58,16 @@ internal static class MtrParams
                 if (v.Length == 0) continue;
                 if (isInt)
                 {
-                    if (Is(name, "CxOrm")) param.Ext.Ext2.Y = v[0] != 0f ? 1f : 0f;
+                    if (Is(name, "CxOrm")) param.SetOrm(v[0] != 0f);
                     else if (Is(name, "CxSnowCover")) SetSlotFlag(ref param, AlloyRenderer.NoSnowBit, v[0] != 0f);
                     else if (Is(name, "CxRainWetness")) SetSlotFlag(ref param, AlloyRenderer.NoWetBit, v[0] != 0f);
+                    else if (Is(name, "CxFootprints")) param.SetFootprints(ParamRow.ParseFootprintValue(v[0]));
                     continue;
                 }
-                if (Ext(name, v, ref param.Ext)) continue;
+                if (Ext(name, v, ref param)) continue;
                 if (Is(name, "CxSnowCover")) { SetSlotFlag(ref param, AlloyRenderer.NoSnowBit, v[0] >= 0.5f); continue; }
                 if (Is(name, "CxRainWetness")) { SetSlotFlag(ref param, AlloyRenderer.NoWetBit, v[0] >= 0.5f); continue; }
+                if (Is(name, "CxFootprints")) { param.SetFootprints(ParamRow.ParseFootprintValue(v[0])); continue; }
                 if (Is(name, "Specularity")) param.Specularity = v[0];
                 else if (Is(name, "Roughness")) param.Roughness = v[0];
                 else if (Is(name, "Metallicness")) param.Metallicness = v[0];
@@ -84,10 +86,11 @@ internal static class MtrParams
     }
 
     /// <summary>ADR 0026's vocabulary into the three extension vec4s: (CxMetallic, CxRoughness, CxClearcoat,
-    /// CxClearcoatRoughness), (CxSheenColor.rgb, CxSheenRoughness), (CxEmissiveStrength, CxOrm, _, _). Clamped
+    /// CxClearcoatRoughness), (CxSheenColor.rgb, CxSheenRoughness), (CxEmissiveStrength, CxOrm|CxFootprints, _, _). Clamped
     /// here, so a typo'd 50 reads as the maximum rather than an HDR blow-out.</summary>
-    private static bool Ext(string name, float[] p, ref MaterialExt x)
+    private static bool Ext(string name, float[] p, ref ParamRow param)
     {
+        ref MaterialExt x = ref param.Ext;
         float v = Math.Clamp(p[0], 0f, 1f);
         if (Is(name, "CxMetallic")) x.Ext0.X = v;
         else if (Is(name, "CxRoughness")) x.Ext0.Y = v;
@@ -97,7 +100,7 @@ internal static class MtrParams
         { x.Ext1.X = v; x.Ext1.Y = Math.Clamp(p[1], 0f, 1f); x.Ext1.Z = Math.Clamp(p[2], 0f, 1f); }
         else if (Is(name, "CxSheenRoughness")) x.Ext1.W = v;
         else if (Is(name, "CxEmissiveStrength")) x.Ext2.X = Math.Clamp(p[0], 0f, MaxEmissiveStrength);
-        else if (Is(name, "CxOrm")) x.Ext2.Y = p[0] > 0.5f ? 1f : 0f;
+        else if (Is(name, "CxOrm")) param.SetOrm(p[0] > 0.5f);
         else return false;
         return true;
     }
@@ -241,6 +244,21 @@ internal static class MtrParams
                      && FoldOne("parameter int CxRainWetnessX 0\n").SlotFlags == 0
                      && FoldOne("parameter int CxSnowCover 0\nparameter int CxRainWetness 0\n").SlotFlags == (AlloyRenderer.NoSnowBit | AlloyRenderer.NoWetBit),
                      "CxRainWetness int/float parsing, case-folding, last-line-wins, prefix guard or independence failed");
+        ParamRow fpOn = FoldOne("parameter int CxFootprints 1\n");
+        ParamRow fpOrm = FoldOne("parameter int CxOrm 1\nparameter int CxFootprints 3\n");
+        ParamRow fpOrmRev = FoldOne("parameter int CxFootprints 4\nparameter int CxOrm 1\n");
+        check.Expect(fpOn.Footprints == FootprintMode.On && !fpOn.Orm
+                     && fpOn.Ext.Ext0.X == -1f && fpOn.Ext.Ext0.Y == -1f
+                     && FoldOne("parameter int CxFootprints 0\n").Footprints == FootprintMode.Off
+                     && FoldOne("parameter float cxfootprints 2\n").Footprints == FootprintMode.Snow
+                     && FoldOne("parameter int CxFootprints 3\n").Footprints == FootprintMode.Sand
+                     && FoldOne("parameter int CxFootprints 4\n").Footprints == FootprintMode.Dirt
+                     && FoldOne("parameter int CxFootprints 5\n").Footprints == FootprintMode.Mud
+                     && FoldOne("parameter int CxFootprints 1\nparameter int CxFootprints 0\n").Footprints == FootprintMode.Off
+                     && FoldOne("parameter int CxFootprintsX 1\n").Footprints == FootprintMode.Auto
+                     && fpOrm.Orm && fpOrm.Footprints == FootprintMode.Sand
+                     && fpOrmRev.Orm && fpOrmRev.Footprints == FootprintMode.Dirt,
+                     "CxFootprints parsing, case-folding, last-line-wins, prefix guard or CxOrm bit independence failed");
         int allSlots = ((1 << 21) - 1) | AlloyRenderer.NoSnowBit | AlloyRenderer.NoWetBit | AlloyRenderer.BorderBit;
         check.Expect((int)(float)allSlots == allSlots
                      && (allSlots & AlloyRenderer.NoSnowBit) == AlloyRenderer.NoSnowBit

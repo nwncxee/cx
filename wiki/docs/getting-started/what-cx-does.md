@@ -11,7 +11,7 @@ CX can draw the 3D world through **Alloy**, its own Vulkan renderer. Alloy adds 
 
 - Real-time shadows, HDR with bloom, and GPU texture streaming
 - Volumetric fog, per-area air effects and ground mist
-- Denser grass, improved wind physics, and weather that wets or snows over surfaces
+- Denser grass, improved wind physics, weather that wets or snows over surfaces, and footprints on snow, sand, dirt, and mud
 
 Alloy is completely optional. You can switch it off and use the game's classic renderer while keeping CX's other features, though graphics effects like volumetric fog, air/ground mist, and custom window styling require Alloy.
 

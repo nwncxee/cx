@@ -912,6 +912,7 @@ pub enum LayoutId {
     RulesTwoDimArrays,
     TwoDimPlaceables,
     TwoDimAppearance,
+    TwoDimSurfaceMat,
     TwoDimFootstepSounds,
     ObjAreaPtr,
     ObjFootstepSkip,
@@ -1057,7 +1058,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1029] = [
+pub const LAYOUT_META: [LayoutMeta; 1030] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1944,6 +1945,7 @@ pub const LAYOUT_META: [LayoutMeta; 1029] = [
     LayoutMeta { row: "RulesTwoDimArrays", class_name: "CNWRules", field_name: "twoDimArrays", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimPlaceables", class_name: "CTwoDimArrays", field_name: "placeables", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimAppearance", class_name: "CTwoDimArrays", field_name: "appearance", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimSurfaceMat", class_name: "CTwoDimArrays", field_name: "surfaceMat", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimFootstepSounds", class_name: "CTwoDimArrays", field_name: "footstepSounds", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ObjAreaPtr", class_name: "CNWCObject", field_name: "areaPtr", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ObjFootstepSkip", class_name: "CNWCObject", field_name: "footstepSkip", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2090,7 +2092,7 @@ pub const LAYOUT_META: [LayoutMeta; 1029] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1029;
+    pub const COUNT: usize = 1030;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2983,6 +2985,7 @@ impl LayoutId {
             "RulesTwoDimArrays" => Some(Self::RulesTwoDimArrays),
             "TwoDimPlaceables" => Some(Self::TwoDimPlaceables),
             "TwoDimAppearance" => Some(Self::TwoDimAppearance),
+            "TwoDimSurfaceMat" => Some(Self::TwoDimSurfaceMat),
             "TwoDimFootstepSounds" => Some(Self::TwoDimFootstepSounds),
             "ObjAreaPtr" => Some(Self::ObjAreaPtr),
             "ObjFootstepSkip" => Some(Self::ObjFootstepSkip),
@@ -15514,6 +15517,18 @@ pub mod views {
         #[inline]
         pub unsafe fn set_appearance(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimAppearance)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn surface_mat(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimSurfaceMat)) as *const isize) }
+        }
+        #[inline]
+        pub fn surface_mat_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimSurfaceMat)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_surface_mat(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimSurfaceMat)) as *mut isize, val) };
         }
         #[inline]
         pub unsafe fn footstep_sounds(&self) -> isize {

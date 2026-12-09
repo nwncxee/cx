@@ -10,7 +10,7 @@
 Alloy brings modern lighting, atmosphere, and GPU performance improvements to existing NWN areas and modules:
 
 - **Lighting & shadows:** Real-time shadows, physically based material response, HDR rendering, and bloom.
-- **Atmosphere & weather:** Volumetric fog, per-area air effects and ground mist, improved wind physics, and rain/snow that visibly wets or covers exposed surfaces.
+- **Atmosphere & weather:** Volumetric fog, per-area air effects and ground mist, improved wind physics, rain/snow that visibly wets or covers exposed surfaces, and creature footprints on snow, sand, dirt, and mud.
 - **World & performance:** Denser grass, GPU texture streaming, and lower CPU draw overhead.
 - **Server UI extras:** Custom NUI window backgrounds/fades and custom lighting inside 3D model views.
 
@@ -26,7 +26,7 @@ When you start customizing how areas, armor, or spells look, it helps to separat
 
 | Layer | What it is | When you touch it |
 | --- | --- | --- |
-| **Material (`.mtr`)** | A text file describing how a surface responds to light and weather (metalness, roughness, sheen, rain/snow opt-outs). | **Start here** for surface look, PBR tuning, or weather behavior. No code required. |
+| **Material (`.mtr`)** | A text file describing how a surface responds to light, weather, and footprints (metalness, roughness, sheen, rain/snow opt-outs, `CxFootprints`). | **Start here** for surface look, PBR tuning, weather behavior, or footprint overrides. No code required. |
 | **Shader (`.shd` / GLSL)** | A small GPU program that computes geometry, lighting, or post-processing. | Only when a `.mtr` property can't achieve the effect you want. |
 | **Vulkan & SPIR-V** | The graphics API Alloy runs on (**Vulkan**) and the compiled shader bytecode (**SPIR-V**) it executes. | Handled automatically by CX — you still write shader source in GLSL, and Alloy compiles it to SPIR-V at runtime. |
 

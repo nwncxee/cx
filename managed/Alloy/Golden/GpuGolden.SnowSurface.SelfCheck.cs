@@ -153,6 +153,7 @@ internal static partial class GpuGolden
         SnowSlotGateSelfCheck(vk, check, log);
         SnowNoiseTileSelfCheck(vk, check, log);
         SnowMaterialUnifySelfCheck(vk, check, log);
+        SurfaceTrackSelfCheck(vk, check, log);
     }
 
     /// <summary>Shipped <c>cx_wx_litsplice</c> snow and rain-wetness gates and <c>CxSilhouetteAmount</c> on packed float32
@@ -461,5 +462,73 @@ internal static partial class GpuGolden
                   && MathF.Abs(got[b3 + 5] - 0.15f) < 1e-5f
                   && MathF.Abs(got[b3 + 6] - 0.25f) < 1e-5f,
             FormattableString.Invariant($"snow material unify: bare (wxSnow=0) preserves material metal={got[b3]:F2}, env={got[b3 + 4]:F2}, occl={got[b3 + 5]:F2}, sunRaw={got[b3 + 6]:F2}"));
+    }
+
+    /// <summary>Shipped <c>cx_wx_track</c> <c>CxApplySurfaceTrack</c>: verifies on GPU that terrain snow, sand, dry/wet
+    /// dirt and mud each tilt the shading normal, darken and occlude the depression, and tune roughness according to
+    /// surface type and wetness without inflating dielectric specularity, while zero weight leaves the surface untouched.</summary>
+    private static void SurfaceTrackSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int TrackIn = 6, TrackOut = 8;
+        string track = ShaderSource.Get("cx_wx_track.glsl");
+        string snowConst = Declaration(track, "const int CX_TRACK_SNOW");
+        string sandConst = Declaration(track, "const int CX_TRACK_SAND");
+        string dirtConst = Declaration(track, "const int CX_TRACK_DIRT");
+        string mudConst = Declaration(track, "const int CX_TRACK_MUD");
+        string dentConst = Declaration(track, "const float CX_WX_TRACK_DENT");
+        string applyFn = Function(track, "void CxApplySurfaceTrack(");
+        bool have = snowConst.Length > 0 && sandConst.Length > 0 && dirtConst.Length > 0
+                 && mudConst.Length > 0 && dentConst.Length > 0 && applyFn.Length > 0;
+        check.Expect(have, "surface track: cx_wx_track declares CX_TRACK_* constants and CxApplySurfaceTrack");
+        if (!have) return;
+
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(TrackIn, TrackOut)
+            + snowConst + sandConst + dirtConst + mudConst + dentConst + applyFn
+            + "void main()\n{\n"
+            + "    uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);\n"
+            + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
+            + "    vec3 tr = vec3(uIn[i + 0u], uIn[i + 1u], uIn[i + 2u]);\n"
+            + "    int kind = int(uIn[i + 3u]);\n"
+            + "    float wet = uIn[i + 4u];\n"
+            + "    float weight = uIn[i + 5u];\n"
+            + "    vec3 N = vec3(0.0, 0.0, 1.0);\n"
+            + "    vec3 albedo = vec3(0.8, 0.8, 0.8);\n"
+            + "    float rough = 0.72, occl = 1.0;\n"
+            + "    CxApplySurfaceTrack(tr, kind, wet, weight, N, albedo, rough, occl);\n"
+            + "    uOut[o + 0u] = N.x; uOut[o + 1u] = N.y; uOut[o + 2u] = N.z;\n"
+            + "    uOut[o + 3u] = albedo.r; uOut[o + 4u] = albedo.g; uOut[o + 5u] = albedo.b;\n"
+            + "    uOut[o + 6u] = rough; uOut[o + 7u] = occl;\n"
+            + "}\n", "golden surface track");
+
+        // 0: snow, 1: dry sand, 2: dry dirt, 3: wet dirt, 4: mud, 5: zero weight
+        float[] cases =
+        [
+            1f, 4f, 0f, 1f, 0f, 1f,
+            1f, 4f, 0f, 2f, 0f, 1f,
+            1f, 4f, 0f, 3f, 0f, 1f,
+            1f, 4f, 0f, 3f, 1f, 1f,
+            1f, 4f, 0f, 4f, 0f, 1f,
+            1f, 4f, 0f, 2f, 0f, 0f,
+        ];
+        const int nCases = 6;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * TrackOut, "golden surface track");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "surface track: the stage was refused (logged above)");
+        if (got == null) return;
+
+        int sn = 0 * TrackOut, sa = 1 * TrackOut, dd = 2 * TrackOut, wd = 3 * TrackOut, mu = 4 * TrackOut, zw = 5 * TrackOut;
+        check.Expect(got[sn + 0] > 0.2f && got[sn + 5] > got[sn + 3] && MathF.Abs(got[sn + 6] - 0.42f) < 1e-4f && got[sn + 7] < 0.9f,
+            FormattableString.Invariant($"surface track snow: Nx={got[sn]:F3}, rgb=({got[sn + 3]:F2},{got[sn + 4]:F2},{got[sn + 5]:F2}), rough={got[sn + 6]:F2}, occl={got[sn + 7]:F2}"));
+        check.Expect(got[sa + 0] > 0.2f && got[sa + 3] < 0.65f && got[sa + 6] >= 0.72f && got[sa + 7] < 0.9f,
+            FormattableString.Invariant($"surface track sand: Nx={got[sa]:F3}, r={got[sa + 3]:F2}, rough={got[sa + 6]:F2}, occl={got[sa + 7]:F2}"));
+        check.Expect(got[dd + 0] > 0.1f && got[wd + 0] > got[dd + 0] + 0.05f
+                  && got[wd + 3] < got[dd + 3] - 0.1f && got[wd + 6] < got[dd + 6] - 0.2f && got[wd + 7] < got[dd + 7],
+            FormattableString.Invariant($"surface track dirt wet response: dry(Nx={got[dd]:F3}, r={got[dd + 3]:F2}, rough={got[dd + 6]:F2}) -> wet(Nx={got[wd]:F3}, r={got[wd + 3]:F2}, rough={got[wd + 6]:F2}, occl={got[wd + 7]:F2})"));
+        check.Expect(got[mu + 0] > 0.25f && got[mu + 3] < 0.5f && got[mu + 6] < 0.3f && got[mu + 7] < 0.8f,
+            FormattableString.Invariant($"surface track mud: Nx={got[mu]:F3}, r={got[mu + 3]:F2}, rough={got[mu + 6]:F2}, occl={got[mu + 7]:F2}"));
+        check.Expect(MathF.Abs(got[zw + 0]) < 1e-5f && MathF.Abs(got[zw + 2] - 1f) < 1e-5f
+                  && MathF.Abs(got[zw + 3] - 0.8f) < 1e-5f && MathF.Abs(got[zw + 6] - 0.72f) < 1e-5f && MathF.Abs(got[zw + 7] - 1f) < 1e-5f,
+            "surface track zero weight leaves normal, albedo, roughness and occlusion untouched");
     }
 }

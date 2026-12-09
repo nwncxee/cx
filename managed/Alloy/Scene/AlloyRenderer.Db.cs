@@ -107,11 +107,14 @@ public sealed unsafe partial class AlloyRenderer
     /// vertex-moving content stage or alpha-altering content fragment stage, nothing posed or morphed. Never an alpha-tested cover: it hides its ground, normal and material too. A content stage's
     /// decal folds its plain albedo, and the surface it lies on runs its own body over it.</summary>
     internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env)
-        => DbDecal(recipe, rf, of, env, DrawRecipe.Params(recipe).SlotFlags);
+    {
+        ParamRow p = DrawRecipe.Params(recipe);
+        return DbDecal(recipe, rf, of, env, p.SlotFlags, p.Footprints);
+    }
 
     /// <inheritdoc cref="DbDecal(int, RecipeFlag, ObjFlag, bool)"/>
-    internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env, int slotFlags)
-        => (slotFlags & WeatherOptOutBits) == 0 && (rf & RecipeFlag.HintBlended) != 0
+    internal static bool DbDecal(int recipe, RecipeFlag rf, ObjFlag of, bool env, int slotFlags, FootprintMode footprints = FootprintMode.Auto)
+        => (slotFlags & WeatherOptOutBits) == 0 && footprints == FootprintMode.Auto && (rf & RecipeFlag.HintBlended) != 0
            && (rf & (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)) == (RecipeFlag.Lit | RecipeFlag.FacesUp | RecipeFlag.Wash)
            && (rf & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh | RecipeFlag.Fades)) == 0
            && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static
@@ -182,29 +185,30 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>Derive the decal, class and wash routing for a DB part from its recipe and effective material flags.</summary>
-    private static void DbRouteOf(int part, int recipe, RecipeFlag rf, ObjFlag of, bool lit, int slotFlags,
+    private static void DbRouteOf(int part, int recipe, RecipeFlag rf, ObjFlag of, bool lit, int slotFlags, FootprintMode footprints,
                                   out byte decal, out byte cls, out byte wash, out bool env)
     {
         env = DbEnvMapped(part, SceneDb.PartTex(part, recipe, 0));
         bool washes = DbWash(recipe, rf, of, env);
         // before the class: a decal slot draws blended
-        decal = lit && DbDecal(recipe, rf, of, env, slotFlags) ? (byte)1 : (byte)0;
+        decal = lit && DbDecal(recipe, rf, of, env, slotFlags, footprints) ? (byte)1 : (byte)0;
         cls = DbClsOf(part, recipe, washes, decal != 0);
         wash = DbWashOf(part, recipe, washes, cls, decal != 0);
     }
 
     /// <summary>Name a slot's wash in the log once its diffuse is measured -- before that its class is the
     /// conservative cutout guess, which is every tile's ground.</summary>
-    private static void DbNoteWash(int recipe, RecipeFlag rf, ObjFlag of, bool lit, byte cls, byte decal, byte wash, bool env, int slotFlags)
+    private static void DbNoteWash(int recipe, RecipeFlag rf, ObjFlag of, bool lit, byte cls, byte decal, byte wash, bool env, int slotFlags, FootprintMode footprints)
     {
         if (decal == 0 && WashPulls(wash) && DrawRecipe.Measured(recipe))
-            DecalLayer.NoteRefused(recipe, (AlloyClass)cls, DbDecalWhyNot(recipe, rf, of, lit, env, slotFlags));
+            DecalLayer.NoteRefused(recipe, (AlloyClass)cls, DbDecalWhyNot(recipe, rf, of, lit, env, slotFlags, footprints));
     }
 
     /// <summary>The first term <see cref="DbDecal"/> refuses a flat see-through sheet on, for the log.</summary>
-    private static string DbDecalWhyNot(int recipe, RecipeFlag rf, ObjFlag of, bool lit, bool env, int slotFlags)
+    private static string DbDecalWhyNot(int recipe, RecipeFlag rf, ObjFlag of, bool lit, bool env, int slotFlags, FootprintMode footprints)
         => (slotFlags & NoSnowBit) != 0 ? "snow cover disabled"
          : (slotFlags & NoWetBit) != 0 ? "rain wetness disabled"
+         : footprints != FootprintMode.Auto ? "footprints override declared"
          : (rf & RecipeFlag.HintBlended) == 0 ? "no transparencyhint that would blend it"
          : (rf & RecipeFlag.FacesUp) == 0 ? "its normals do not face up"
          : (rf & RecipeFlag.Wash) == 0 ? "not a single sheet"
@@ -359,13 +363,14 @@ public sealed unsafe partial class AlloyRenderer
             MeshArena.WantBake(DrawRecipe.Range(recipe));
         DbWriteObjectTerms(i, part, recipe);
         int slotFlags = _oParam[i].SlotFlags;
-        DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
+        FootprintMode footprints = _oParam[i].Footprints;
+        DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, footprints, out byte decal, out byte cls, out byte wash, out bool env);
         _oDecal[i] = decal;
         _oCls[i] = cls;
         _oA2c[i] = (rf & RecipeFlag.Coverage) != 0;
         _oSrc[i] = (byte)DrawRecipe.Src(recipe); _oDst[i] = (byte)DrawRecipe.Dst(recipe);
         _oWash[i] = wash;
-        if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags);
+        if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags, footprints);
         _oNoCull[i] = (rf & RecipeFlag.TwoSided) != 0;
         _oBucket[i] = 0;
         // No gob pointer exists in DB mode; the questions it answered are columns.
@@ -395,6 +400,7 @@ public sealed unsafe partial class AlloyRenderer
         // CX-117: Gob::SetMaterialParam's per-OBJECT overrides, over the recipe's shared floats. Gated on the
         // table being non-empty, so a scene that never calls it pays one bool.
         if (Seam.MaterialParams.Any) Seam.MaterialParams.Apply(SceneDb.PartObj[part], ref _oParam[i]);
+        _footprintSlots.Set(i, _oParam[i].Footprints != FootprintMode.Auto);
         for (int k = 0; k < 4; k++) _oFeat[fo + k] = DrawRecipe.FeatF(recipe, k);
         // CX-303: ...and an object carrying SetMaterialShaderUniform values reads them from a side-table row of its own
         bool spilled = false;
@@ -413,18 +419,20 @@ public sealed unsafe partial class AlloyRenderer
         float wasRow = _oFeat[fo + 2];
         DbWriteObjectTerms(i, part, recipe, allowAlloc);
         bool routeMoved = false;
-        if (((wasParam.SlotFlags ^ _oParam[i].SlotFlags) & WeatherOptOutBits) != 0)
+        if (((wasParam.SlotFlags ^ _oParam[i].SlotFlags) & WeatherOptOutBits) != 0
+            || wasParam.Footprints != _oParam[i].Footprints)
         {
             RecipeFlag rf = DrawRecipe.Flags(recipe);
             int o = SceneDb.PartObj[part].Index;
             ObjFlag of = (uint)o < (uint)SceneDb.ObjFlags.Length ? SceneDb.ObjFlags[o] : ObjFlag.None;
             int slotFlags = _oParam[i].SlotFlags;
-            DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
+            FootprintMode footprints = _oParam[i].Footprints;
+            DbRouteOf(part, recipe, rf, of, _oLit[i], slotFlags, footprints, out byte decal, out byte cls, out byte wash, out bool env);
             if (_oDecal[i] != decal || _oCls[i] != cls || _oWash[i] != wash)
             {
                 bool clsMoved = _oCls[i] != cls;
                 _oDecal[i] = decal; _oCls[i] = cls; _oWash[i] = wash;
-                if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags);
+                if (wash != 0) DbNoteWash(recipe, rf, of, _oLit[i], cls, decal, wash, env, slotFlags, footprints);
                 if (clsMoved) { DbSyncCastOk(i); CasterGen++; CasterPass.ListChanged(); }
                 if (!IsMover(i)) InvalidateStaticOrder();
                 DbSetGen++;
@@ -606,14 +614,15 @@ public sealed unsafe partial class AlloyRenderer
         // ...and the two routes the class decides: a wash (see-through and flat) and a ground decal (blended)
         bool lit = (rf & RecipeFlag.Lit) != 0 && _lighting;
         int slotFlags = _oParam[i].SlotFlags;
-        DbRouteOf(_oDbPart[i], recipe, rf, of, lit, slotFlags, out byte decal, out byte cls, out byte wash, out bool env);
+        FootprintMode footprints = _oParam[i].Footprints;
+        DbRouteOf(_oDbPart[i], recipe, rf, of, lit, slotFlags, footprints, out byte decal, out byte cls, out byte wash, out bool env);
         // ...and the texture rotation with it: the bumpy-shiny half of RecipeFlag.RotateTexture latches
         // when the diffuse's .txi lands, which is after the slot took its columns.
         float wasCos = _oCos[i], wasSin = _oSin[i];
         DbWriteTexRot(i, o, recipe, rf);
         // ...and the .txi's blend pair and fullbright flag, which an offer that waited reads late.
         bool a2c = (rf & RecipeFlag.Coverage) != 0;
-        if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, slotFlags);
+        if (wash != 0) DbNoteWash(recipe, rf, of, lit, cls, decal, wash, env, slotFlags, footprints);
         if (_oCls[i] == cls && _oDecal[i] == decal && _oWash[i] == wash && _oCos[i] == wasCos && _oSin[i] == wasSin
             && _oDst[i] == DrawRecipe.Dst(recipe) && _oLit[i] == lit && _oA2c[i] == a2c)
         {
@@ -1571,7 +1580,7 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.OwnCount || _oDbPart[i] >= 0)
-            { UnlinkSlotRecipe(i); _moverSlots.Set(i, false); ClearStageDepMask(i); _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
+            { UnlinkSlotRecipe(i); _moverSlots.Set(i, false); _footprintSlots.Set(i, false); ClearStageDepMask(i); _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
         _contentSpill.LastFreeSerial = -1;
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
@@ -1737,6 +1746,80 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly OrderChurnState _churn = new();
     private static readonly ContentSpillState _contentSpill = new();
     private static readonly PltSlotSetState _pltSlots = new();
+    private static readonly PltSlotSetState _footprintSlots = new();
+
+    /// <summary>Material <c>CxFootprints</c> override on the highest upward-facing ground surface directly under
+    /// <paramref name="footWorld"/> (within <see cref="Weather.TrackZTol"/> vertically), or <see cref="FootprintMode.Auto"/>
+    /// when no live part in the scene carries an explicit override there. Zero-cost when no part overrides.</summary>
+    internal static FootprintMode FootprintOverrideAt(Vector3 footWorld)
+    {
+        if (_footprintSlots.Count == 0) return FootprintMode.Auto;
+        FootprintMode bestMode = FootprintMode.Auto;
+        float bestZ = float.NegativeInfinity;
+        float zLo = footWorld.Z - Weather.TrackZTol, zHi = footWorld.Z + Weather.TrackZTol;
+        for (int k = 0; k < _footprintSlots.Count; k++)
+        {
+            int slot = _footprintSlots.Slots[k];
+            int part = _oDbPart[slot];
+            if (part < 0 || !SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part]) continue;
+            int o = SceneDb.PartObj[part].Index;
+            if ((uint)o >= (uint)SceneDb.ObjFlags.Length) continue;
+            ObjFlag of = SceneDb.ObjFlags[o];
+            bool fx = ((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0;
+            if ((of & ObjFlag.Tile) == 0 && (fx || CreaturePart(slot))) continue;
+            ref Box b = ref _oBox[slot];
+            if (footWorld.X < b.Min.X || footWorld.X > b.Max.X || footWorld.Y < b.Min.Y || footWorld.Y > b.Max.Y
+                || zHi < b.Min.Z || zLo > b.Max.Z)
+                continue;
+            Mdl.MeshDef? mesh = SceneDb.PartMeshDef[part];
+            if (mesh == null || mesh.Positions.Length == 0 || mesh.Indices.Length < 3) continue;
+            if (TryVerticalHitZ(mesh, in SceneDb.PartWorld[part], footWorld.X, footWorld.Y, zLo, zHi, out float hitZ)
+                && hitZ > bestZ)
+            {
+                bestZ = hitZ;
+                bestMode = _oParam[slot].Footprints;
+            }
+        }
+        return bestMode;
+    }
+
+    /// <summary>Highest upward-facing triangle intersection along the vertical segment
+    /// <c>(x, y, zHi) -> (x, y, zLo)</c> on <paramref name="mesh"/> placed by <paramref name="world"/>.</summary>
+    private static bool TryVerticalHitZ(Mdl.MeshDef mesh, in Matrix4x4 world, float x, float y, float zLo, float zHi, out float bestZ)
+    {
+        bestZ = float.NegativeInfinity;
+        if (!Matrix4x4.Invert(world, out Matrix4x4 inv)) return false;
+        Vector3 ro = Vector3.Transform(new Vector3(x, y, zHi), inv);
+        Vector3 re = Vector3.Transform(new Vector3(x, y, zLo), inv);
+        Vector3 rd = re - ro;
+        Vector3[] pos = mesh.Positions;
+        uint[] idx = mesh.Indices;
+        bool hit = false;
+        for (int i = 0; i + 2 < idx.Length; i += 3)
+        {
+            uint i0 = idx[i], i1 = idx[i + 1], i2 = idx[i + 2];
+            if (i0 >= (uint)pos.Length || i1 >= (uint)pos.Length || i2 >= (uint)pos.Length) continue;
+            Vector3 v0 = pos[i0], e1 = pos[i1] - v0, e2 = pos[i2] - v0;
+            Vector3 h = Vector3.Cross(rd, e2);
+            float det = Vector3.Dot(e1, h);
+            if (MathF.Abs(det) < 1e-7f) continue;
+            float invDet = 1f / det;
+            Vector3 s = ro - v0;
+            float u = invDet * Vector3.Dot(s, h);
+            if (u < 0f || u > 1f) continue;
+            Vector3 q = Vector3.Cross(s, e1);
+            float v = invDet * Vector3.Dot(rd, q);
+            if (v < 0f || u + v > 1f) continue;
+            float t = invDet * Vector3.Dot(e2, q);
+            if (t < 0f || t > 1f) continue;
+            Vector3 wn = Vector3.TransformNormal(Vector3.Cross(e1, e2), world);
+            float lenSq = wn.LengthSquared();
+            if (lenSq < 1e-12f || wn.Z * wn.Z <= 0.25f * lenSq) continue;
+            float hz = zHi + t * (zLo - zHi);
+            if (hz > bestZ) { bestZ = hz; hit = true; }
+        }
+        return hit;
+    }
     private static readonly PltSlotSetState _moverSlots = new();
 
     /// <summary>Compact dense set of seated DB slots whose diffuse texture is <see cref="TexKind.Plt"/> or still

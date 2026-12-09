@@ -3,7 +3,7 @@
 !!! info "Good to know first"
     You should recognize a Neverwinter Nights `.mtr` material file. Reading [Alloy and Vulkan](alloy-and-vulkan.md) first helps explain how materials sit beneath shaders.
 
-NWN uses `.mtr` material files to describe how a surface should be drawn. CX extends `.mtr` files with optional `parameter` lines for weather response, physically based (PBR) surface properties, and smooth alpha cut-outs.
+NWN uses `.mtr` material files to describe how a surface should be drawn. CX extends `.mtr` files with optional `parameter` lines for weather response, surface footprints, physically based (PBR) surface properties, and smooth alpha cut-outs.
 
 **One file works everywhere:** You can put stock NWN fields and CX parameters in the same `.mtr`. The vanilla client silently ignores unknown `parameter` lines, while Alloy reads them. Parameter names are case-insensitive.
 
@@ -30,6 +30,37 @@ Good to know:
 - **Runtime NWScript toggle:** Override either flag per object at runtime with `SetMaterialShaderUniformInt(oObj, "CxSnowCover", 0)` or `SetMaterialShaderUniformInt(oObj, "CxRainWetness", 0)` (`1` re-enables; clearing/resetting restores the `.mtr` default).
 - **Independent of PBR:** Opting out of weather does not convert a stock material into a physical (`Cx*`) PBR material.
 - **Surface-only:** Shadows and overhead shelter still work normally. Static ground decals with either opt-out stay above ground weather so rain or snow underneath won't bury them.
+
+## Surface footprints
+
+By default under Alloy (with `weather.tracks` enabled), creatures leave footprints in lying weather snow and on soft walkmesh terrain surfaces — terrain snow, sand, dirt (which deepens and darkens when rain-wet), and mud — both outdoors and indoors. CX reads `surfacemat.2da` dynamically (`Label`, `Name`, and `Sound`), so custom module `surfacemat.2da` layouts work without conflict.
+
+Add `CxFootprints` to a `.mtr` to suppress footprints on a surface or force them onto a custom tile, placeable, or ground decal regardless of walkmesh material:
+
+```text
+parameter int CxFootprints 0   // never stamp or draw footprints
+parameter int CxFootprints 1   // force footprints on (auto/sand-like style)
+parameter int CxFootprints 2   // force snow-style footprints
+parameter int CxFootprints 3   // force sand-style footprints
+parameter int CxFootprints 4   // force dirt-style footprints (wet-responsive)
+parameter int CxFootprints 5   // force mud-style footprints
+```
+
+| Line | Default | What it does |
+| --- | --- | --- |
+| `parameter int CxFootprints 0` | omitted (auto) | Disables footprints on surfaces using this material, even under lying snow or soft walkmeshes. |
+| `parameter int CxFootprints 1` | omitted (auto) | Forces footprints on (matches snow/dirt/mud if present, otherwise sand-like). |
+| `parameter int CxFootprints 2` | omitted (auto) | Forces snow-style footprints (cool-tinted packed snow indent). |
+| `parameter int CxFootprints 3` | omitted (auto) | Forces sand-style footprints (sculpted warm-shadowed sand indent). |
+| `parameter int CxFootprints 4` | omitted (auto) | Forces dirt-style footprints (subtler when dry, deeper and damper when rain-wet). |
+| `parameter int CxFootprints 5` | omitted (auto) | Forces mud-style footprints (deep, dark, low-roughness wet impression). |
+
+Good to know:
+
+- `parameter float` is also accepted, parameter names are case-insensitive, and if `CxFootprints` appears more than once the last line wins.
+- **Runtime NWScript toggle:** Override per object at runtime with `SetMaterialShaderUniformInt(oObj, "CxFootprints", n)` (pass `""` to reset back to the `.mtr` default).
+- **Independent of PBR:** Declaring `CxFootprints` does not convert a stock material into a physical (`Cx*`) PBR material, and coexists independently with `CxOrm`.
+- **Decals:** Static ground decals declaring `CxFootprints` stay out of the deferred decal layer so their override applies to the decal itself instead of inheriting the terrain beneath it.
 
 ## Modern PBR & cut-out parameters
 

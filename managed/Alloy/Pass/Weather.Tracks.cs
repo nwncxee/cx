@@ -7,16 +7,31 @@ using CX.Graphics;
 
 namespace CX.Alloy;
 
-/// <summary>Footsteps in the weather: a creature's real foot contact presses a print into lying snow and kicks
-/// a splash off ground the rain wet. Prints go into one world-tiling RGBA32F texture the CPU stamps into, only
-/// the dirty rows uploaded; splashes ride the rain-splash draw, gated on the GPU by the area wetness map.
-/// ponytail: hook and draw share these arrays with no fence -- double-buffer if a render thread ever starts.</summary>
+/// <summary>Footsteps on snow, soft terrain surfaces (terrain snow, sand, dirt, mud), and <c>CxFootprints</c>-forced
+/// materials, plus splashes off rain-wet ground. Prints go into one world-tiling RGBA32F texture the CPU stamps into
+/// with packed tile/kind tags and foot world height; splashes ride the rain-splash draw, gated on the GPU by the area
+/// wetness map. ponytail: hook and draw share these arrays with no fence -- double-buffer if a render thread ever starts.</summary>
 internal static unsafe partial class Weather
 {
+    /// <summary>Surface kind packed into <see cref="TrackTexel.Tag"/> (bits 20..22); matches <c>CX_TRACK_*</c> in <c>cx_wx_track.glsl</c>.</summary>
+    internal enum PrintKind : byte
+    {
+        WeatherSnow = 0,
+        Snow = 1,
+        Sand = 2,
+        Dirt = 3,
+        Mud = 4,
+        None = 255,
+    }
+
     /// <summary>Texels across the track texture, and the metres it repeats over: 2.5 cm a texel. Pinned to
     /// <c>cx_wx_track</c>'s CX_TRACK_SIZE / CX_TRACK_PERIOD_M (<see cref="TrackSelfCheck"/>).</summary>
     internal const int TrackSize = 512;
     internal const float TrackPeriodM = 12.8f;
+    /// <summary>Bit-packing constants for <see cref="TrackTexel.Tag"/>, pinned to <c>cx_wx_track.glsl</c>.</summary>
+    internal const int TrackTileBias = 512, TrackTileMask = 1023, TrackKindShift = 20, TrackKindMask = 7;
+    /// <summary>Vertical tolerance (metres) between a fragment and a stamped foot height; pinned to <c>CX_TRACK_Z_TOL</c>.</summary>
+    internal const float TrackZTol = 0.75f;
     /// <summary>Past the 0..15 budget, beside the other weather tiles (Weather.Shelter's units 23..25).</summary>
     internal const uint TrackUnit = 27;
     /// <summary>The sole, in metres along the heading: a toe lobe ahead of the foot's centre and a heel lobe
@@ -81,29 +96,133 @@ internal static unsafe partial class Weather
     private static void DeclareTrackKnobs()
     {
         G.Section("Footsteps");
-        Tracks = G.Toggle("tracks", "Footprints in snow", true, Tier.Advanced,
-                          help: "Presses footprints into snow where creatures walk, which gradually fill back in over time.").AllowServer();
+        Tracks = G.Toggle("tracks", "Footprints", true, Tier.Advanced,
+                          help: "Presses footprints into snow, sand, dirt, and mud where creatures walk, which gradually fade over time.").AllowServer();
         FootSplash = G.Slider("footsplash", "Footstep splashes", 0f, 1f, 0.05f, 0.8f, tier: Tier.Advanced,
                               help: "Kicks up water splashes when creatures step through rain-wet ground or puddles. 0 turns splashes off.").AllowServer();
         G.Section("");
         TrackFill = G.Slider("trackfill", "Footprint refill time", 10f, 1800f, 10f, 240f, "s", Tier.ChatOnly,
-                             help: "Seconds a footprint takes to fill back in.").AllowServer();
+                             help: "Seconds a footprint takes to fade or fill back in.").AllowServer();
     }
 
     /// <summary>Seconds since the area edge: the clock prints and foot splashes are stamped in.</summary>
     private static float TrackNow => (float)((Stopwatch.GetTimestamp() - _trackEpoch) / (double)Stopwatch.Frequency);
 
-    /// <summary>A foot coming down at a creature at <paramref name="p"/> facing <paramref name="facing"/>: a print
-    /// while snow lies and a splash while the ground is wet, both only under open sky: a print has no height, so one
-    /// pressed under a roof would show on the roof's snow. Split from the engine read so the self-check can drive it.</summary>
-    private static void FootDown(Vector3 p, Vector2 facing, uint id, float now, bool open, in PrintShape shape)
+    /// <summary>Per-row <c>surfacemat.2da</c> footprint classification cache, keyed by the live <c>C2DA*</c> pointer
+    /// so custom module tables are honoured with zero per-footstep allocations.</summary>
+    private sealed class SurfaceMatCacheState
+    {
+        public const int Cap = 64;
+        public IntPtr Table, ColLabel, ColName, ColSound;
+        public readonly byte[] Known = new byte[Cap];
+        public readonly PrintKind[] Kind = new PrintKind[Cap];
+
+        public void Reset(IntPtr table)
+        {
+            Table = table;
+            Array.Clear(Known);
+        }
+    }
+    private static readonly SurfaceMatCacheState _surfCache = new();
+
+    /// <summary>Classify a <c>surfacemat.2da</c> row from its <c>Label</c>, <c>Name</c> and <c>Sound</c> text.</summary>
+    internal static PrintKind ClassifySurfaceText(ReadOnlySpan<char> label, ReadOnlySpan<char> name, ReadOnlySpan<char> sound)
+    {
+        if (sound.Equals("SW", StringComparison.OrdinalIgnoreCase)
+            || HasWord(label, "snow") || HasWord(name, "snow")) return PrintKind.Snow;
+        if (sound.Equals("SD", StringComparison.OrdinalIgnoreCase)
+            || HasWord(label, "sand") || HasWord(name, "sand")) return PrintKind.Sand;
+        if (HasWord(label, "mud") || HasWord(name, "mud")) return PrintKind.Mud;
+        if (sound.Equals("DT", StringComparison.OrdinalIgnoreCase)
+            || HasWord(label, "dirt") || HasWord(name, "dirt")) return PrintKind.Dirt;
+        return PrintKind.None;
+
+        static bool HasWord(ReadOnlySpan<char> text, string word)
+            => text.Length > 0 && !text.Equals("****", StringComparison.Ordinal)
+               && text.IndexOf(word.AsSpan(), StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    /// <summary>Stock <c>surfacemat.2da</c> fallback used only when the live 2DA table is unreachable.</summary>
+    private static PrintKind StockSurfacePrintKind(int surface) => surface switch
+    {
+        1 => PrintKind.Dirt,
+        13 => PrintKind.Mud,
+        19 => PrintKind.Snow,
+        20 => PrintKind.Sand,
+        _ => PrintKind.None,
+    };
+
+    /// <summary>Footprint kind for <c>surfacemat.2da</c> row <paramref name="surface"/>, read from the live table when
+    /// reachable (cached per row, zero allocation) so custom <c>surfacemat.2da</c> layouts never conflict.</summary>
+    internal static PrintKind SurfacePrintKind(int surface)
+    {
+        if (surface < 0) return PrintKind.None;
+        IntPtr tables = _wetArmed ? StepTables() : IntPtr.Zero;
+        IntPtr surf2da = tables == IntPtr.Zero || EngineLayout.TwoDimSurfaceMat == 0 ? IntPtr.Zero : new CTwoDimArrays(tables).SurfaceMat;
+        if (surf2da == IntPtr.Zero) return StockSurfacePrintKind(surface);
+        if (_surfCache.Table != surf2da) _surfCache.Reset(surf2da);
+        if ((uint)surface < SurfaceMatCacheState.Cap && _surfCache.Known[surface] != 0)
+            return _surfCache.Kind[surface];
+        Span<char> lblBuf = stackalloc char[64], nameBuf = stackalloc char[64], sndBuf = stackalloc char[16];
+        int nLbl = ReadCellChars(surf2da, surface, _surfCache.ColLabel, lblBuf);
+        int nName = ReadCellChars(surf2da, surface, _surfCache.ColName, nameBuf);
+        int nSnd = ReadCellChars(surf2da, surface, _surfCache.ColSound, sndBuf);
+        PrintKind kind = ClassifySurfaceText(lblBuf[..nLbl], nameBuf[..nName], sndBuf[..nSnd]);
+        if ((uint)surface < SurfaceMatCacheState.Cap)
+        {
+            _surfCache.Kind[surface] = kind;
+            _surfCache.Known[surface] = 1;
+        }
+        return kind;
+    }
+
+    /// <summary>Resolve which footprint kind (if any) a footfall stamps, combining material <c>CxFootprints</c>
+    /// overrides, lying weather snow, and soft <c>surfacemat.2da</c> terrain surfaces.</summary>
+    internal static PrintKind ResolvePrintKind(bool open, int surface, FootprintMode mtrOverride)
+    {
+        if (mtrOverride == FootprintMode.Off) return PrintKind.None;
+        bool weatherSnow = open && _snow > TrackMinSnow && SnowStrength.V > 0f;
+        PrintKind surfKind = SurfacePrintKind(surface);
+        if (mtrOverride >= FootprintMode.On)
+        {
+            return mtrOverride switch
+            {
+                FootprintMode.Snow => PrintKind.Snow,
+                FootprintMode.Sand => PrintKind.Sand,
+                FootprintMode.Dirt => PrintKind.Dirt,
+                FootprintMode.Mud => PrintKind.Mud,
+                _ => weatherSnow ? PrintKind.Snow : surfKind != PrintKind.None ? surfKind : PrintKind.Sand,
+            };
+        }
+        if (surfKind == PrintKind.Snow) return PrintKind.Snow;
+        if (weatherSnow) return PrintKind.WeatherSnow;
+        return surfKind;
+    }
+
+    /// <summary>Walkmesh surface row directly under <paramref name="footPos"/>, or <paramref name="fallback"/> when no
+    /// live area is attached (self-checks).</summary>
+    private static int SurfaceAt(IntPtr areaPtr, Vector3 footPos, int fallback)
+    {
+        if (areaPtr == IntPtr.Zero || !_wetArmed) return fallback;
+        Vec3 v = new() { X = footPos.X, Y = footPos.Y, Z = footPos.Z };
+        return EngineFn.AreaGetSurfaceMaterial(areaPtr, VectorArg.Of(&v));
+    }
+
+    /// <summary>A foot coming down at a creature at <paramref name="p"/> facing <paramref name="facing"/>: a print on
+    /// lying snow, soft ground, or a <c>CxFootprints</c>-forced material, and a splash while rain-wet under open sky.
+    /// Split from the engine read so self-checks can drive it directly.</summary>
+    private static void FootDown(Vector3 p, Vector2 facing, uint id, float now, bool open, in PrintShape shape,
+                                 int surface = -1, IntPtr areaPtr = default)
     {
         if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z)) return;
         Vector2 h = Heading(facing);
         if (!Footfall(id, now, out bool right)) return;
         Vector2 at = new Vector2(p.X, p.Y) + h * FootAhead + new Vector2(h.Y, -h.X) * (right ? FootSide : -FootSide);
-        if (open && PressInto(at, h, now, in shape)) _prints++;
-        if (open) ThrowSplash(new Vector3(at, p.Z), now);
+        Vector3 footPos = new(at, p.Z);
+        int surf = SurfaceAt(areaPtr, footPos, surface);
+        PrintKind kind = ResolvePrintKind(open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
+        if (kind != PrintKind.None && PressInto(at, p.Z, h, now, in shape, kind)) _prints++;
+        if (open) ThrowSplash(footPos, now);
     }
 
     /// <summary>The unit heading <paramref name="facing"/> points along; +y when it points nowhere.</summary>
@@ -124,13 +243,13 @@ internal static unsafe partial class Weather
         return true;
     }
 
-    /// <summary>Presses <paramref name="shape"/> at <paramref name="at"/> while snow lies and the spot is in range of the
-    /// camera's follow target; true when it was pressed.</summary>
-    private static bool PressInto(Vector2 at, Vector2 h, float now, in PrintShape shape)
+    /// <summary>Presses <paramref name="shape"/> of <paramref name="kind"/> at <paramref name="at"/> and height
+    /// <paramref name="footZ"/> while tracks are enabled and the spot is in range of the camera's follow target.</summary>
+    private static bool PressInto(Vector2 at, float footZ, Vector2 h, float now, in PrintShape shape, PrintKind kind)
     {
         Vector2 focus = FrameInputs.HasFocus ? new Vector2(FrameInputs.Focus.X, FrameInputs.Focus.Y) : at;
-        if (_track == null || !Tracks.V || _snow <= TrackMinSnow || SnowStrength.V <= 0f || Vector2.Distance(at, focus) >= TrackRangeM) return false;
-        Print(_track, at, h, now, 1f / TrackFill.V, focus, ref _trackLo, ref _trackHi, in shape);
+        if (_track == null || !Tracks.V || kind == PrintKind.None || Vector2.Distance(at, focus) >= TrackRangeM) return false;
+        Print(_track, at, h, now, 1f / TrackFill.V, focus, ref _trackLo, ref _trackHi, in shape, footZ, kind);
         float pad = shape.Reach + 0.10f;
         _side.MinX = MathF.Min(_side.MinX, at.X - pad);
         _side.MinY = MathF.Min(_side.MinY, at.Y - pad);
@@ -196,11 +315,28 @@ internal static unsafe partial class Weather
         }
     }
 
-    /// <summary>Stamp one print of <paramref name="shape"/> into <paramref name="t"/>. A texel of the same tile repeat takes it where it is
-    /// at least as deep as what the texel still shows; one holding another repeat's print takes it only when
-    /// that print has faded or lies farther from <paramref name="focus"/>, so a step one period away never
-    /// erases the trail at the player's feet. The rows touched widen <paramref name="lo"/>..<paramref name="hi"/>.</summary>
-    internal static void Print(TrackTexel[] t, Vector2 at, Vector2 h, float now, float rate, Vector2 focus, ref int lo, ref int hi, in PrintShape shape)
+    /// <summary>Pack tile repeat (<paramref name="tx"/>, <paramref name="ty"/>) and <paramref name="kind"/> into one
+    /// exact float32 tag matching <c>cx_wx_track.glsl</c>.</summary>
+    internal static float PackTag(int tx, int ty, PrintKind kind)
+        => ((tx + TrackTileBias) & TrackTileMask)
+         | (((ty + TrackTileBias) & TrackTileMask) << 10)
+         | (((int)kind & TrackKindMask) << TrackKindShift);
+
+    /// <summary>Unpack <see cref="TrackTexel.Tag"/> back into tile repeat and surface kind.</summary>
+    internal static void UnpackTag(float tagFloat, out int tx, out int ty, out PrintKind kind)
+    {
+        int tag = (int)tagFloat;
+        tx = (tag & TrackTileMask) - TrackTileBias;
+        ty = ((tag >> 10) & TrackTileMask) - TrackTileBias;
+        kind = (PrintKind)((tag >> TrackKindShift) & TrackKindMask);
+    }
+
+    /// <summary>Stamp one print of <paramref name="shape"/> into <paramref name="t"/>. A texel of the same tile repeat
+    /// and height layer takes it where it is at least as deep as what the texel still shows; one holding another repeat
+    /// or height layer takes it only when that print has faded or lies farther from <paramref name="focus"/>, so a step
+    /// one period away never erases the trail at the player's feet. The rows touched widen <paramref name="lo"/>..<paramref name="hi"/>.</summary>
+    internal static void Print(TrackTexel[] t, Vector2 at, Vector2 h, float now, float rate, Vector2 focus, ref int lo, ref int hi,
+                               in PrintShape shape, float footZ = 0f, PrintKind kind = PrintKind.WeatherSnow)
     {
         const float tpm = TrackSize / TrackPeriodM;
         int cx = (int)MathF.Floor(at.X * tpm), cy = (int)MathF.Floor(at.Y * tpm);
@@ -211,40 +347,66 @@ internal static unsafe partial class Weather
             float d = PrintDepth(new Vector2((gx + 0.5f) / tpm, (gy + 0.5f) / tpm) - at, h, in shape);
             if (d <= 0.01f) continue;
             int tx = FloorDiv(gx), ty = FloorDiv(gy);
-            ref TrackTexel e = ref t[(gy - ty * TrackSize) * TrackSize + gx - tx * TrackSize];
-            if (d < TexelShows(in e, tx, ty, now, rate)) continue;
-            if ((e.TileX != tx || e.TileY != ty) && TexelShows(in e, (int)e.TileX, (int)e.TileY, now, rate) > 0f)
+            if ((uint)(tx + TrackTileBias) > TrackTileMask || (uint)(ty + TrackTileBias) > TrackTileMask) continue;
+            ref TrackTexel e = ref TexelAt(t, gx, gy, tx, ty);
+            if (d < TexelShows(in e, tx, ty, footZ, now, rate)) continue;
+            if (e.Depth > 0f)
             {
-                Vector2 held = new(((int)e.TileX * TrackSize + gx - tx * TrackSize + 0.5f) / tpm,
-                                   ((int)e.TileY * TrackSize + gy - ty * TrackSize + 0.5f) / tpm);
-                Vector2 mine = new((gx + 0.5f) / tpm, (gy + 0.5f) / tpm);
-                if (Vector2.DistanceSquared(held, focus) <= Vector2.DistanceSquared(mine, focus)) continue;
+                UnpackTag(e.Tag, out int oldTx, out int oldTy, out _);
+                bool sameLayer = oldTx == tx && oldTy == ty && MathF.Abs(e.FootZ - footZ) <= TrackZTol;
+                if (!sameLayer && TexelShows(in e, oldTx, oldTy, e.FootZ, now, rate) > 0f)
+                {
+                    Vector2 held = new((oldTx * TrackSize + gx - tx * TrackSize + 0.5f) / tpm,
+                                       (oldTy * TrackSize + gy - ty * TrackSize + 0.5f) / tpm);
+                    Vector2 mine = new((gx + 0.5f) / tpm, (gy + 0.5f) / tpm);
+                    if (Vector2.DistanceSquared(held, focus) <= Vector2.DistanceSquared(mine, focus)) continue;
+                }
             }
-            e = new TrackTexel { Depth = d, Stamp = now, TileX = tx, TileY = ty };
+            e = new TrackTexel { Depth = d, Stamp = now, Tag = PackTag(tx, ty, kind), FootZ = footZ };
             lo = Math.Min(lo, gy); hi = Math.Max(hi, gy);
         }
     }
 
-    /// <summary>What texel <paramref name="e"/> shows to a point in tile (<paramref name="tx"/>, <paramref name="ty"/>):
-    /// <c>CxTrackTexel</c>'s read, on the CPU.</summary>
-    private static float TexelShows(in TrackTexel e, int tx, int ty, float now, float rate)
-        => e.TileX != tx || e.TileY != ty ? 0f : e.Depth * Math.Clamp(1f - (now - e.Stamp) * rate, 0f, 1f);
+    /// <summary>What texel <paramref name="e"/> shows to a point in tile (<paramref name="tx"/>, <paramref name="ty"/>)
+    /// at height <paramref name="worldZ"/>: <c>CxTrackTexel</c>'s read, on the CPU.</summary>
+    private static float TexelShows(in TrackTexel e, int tx, int ty, float worldZ, float now, float rate)
+    {
+        if (e.Depth <= 0f) return 0f;
+        UnpackTag(e.Tag, out int etx, out int ety, out _);
+        if (etx != tx || ety != ty || MathF.Abs(worldZ - e.FootZ) > TrackZTol) return 0f;
+        return e.Depth * Math.Clamp(1f - (now - e.Stamp) * rate, 0f, 1f);
+    }
 
     private static int FloorDiv(int g) => (int)MathF.Floor(g / (float)TrackSize);
 
+    /// <summary>Single 2D-to-1D texel lookup inside the repeating <see cref="TrackSize"/>² track field.</summary>
+    private static ref TrackTexel TexelAt(TrackTexel[] t, int gx, int gy, int tx, int ty)
+        => ref t[(gy - ty * TrackSize) * TrackSize + gx - tx * TrackSize];
+
     /// <summary>The print depth a point shows, nearest texel: the self-check's read of what the stage will see.</summary>
-    private static float TrackAt(TrackTexel[] t, Vector2 p, float now, float rate)
+    private static float TrackAt(TrackTexel[] t, Vector2 p, float now, float rate, float worldZ = 0f)
     {
         const float tpm = TrackSize / TrackPeriodM;
         int gx = (int)MathF.Floor(p.X * tpm), gy = (int)MathF.Floor(p.Y * tpm), tx = FloorDiv(gx), ty = FloorDiv(gy);
-        return TexelShows(in t[(gy - ty * TrackSize) * TrackSize + gx - tx * TrackSize], tx, ty, now, rate);
+        return TexelShows(in TexelAt(t, gx, gy, tx, ty), tx, ty, worldZ, now, rate);
     }
 
-    /// <summary>Per lit bind: the print field is allocated on the first snowy bind, never inside the footstep
-    /// hook. Nothing was ever pressed reads as no print through <c>uWxRun.w</c>.</summary>
+    /// <summary>The print kind stored at <paramref name="p"/> (nearest texel), or <see cref="PrintKind.None"/> when nothing shows there.</summary>
+    private static PrintKind TrackKindAt(TrackTexel[] t, Vector2 p, float now, float rate, float worldZ = 0f)
+    {
+        const float tpm = TrackSize / TrackPeriodM;
+        int gx = (int)MathF.Floor(p.X * tpm), gy = (int)MathF.Floor(p.Y * tpm), tx = FloorDiv(gx), ty = FloorDiv(gy);
+        ref TrackTexel e = ref TexelAt(t, gx, gy, tx, ty);
+        if (TexelShows(in e, tx, ty, worldZ, now, rate) <= 0f) return PrintKind.None;
+        UnpackTag(e.Tag, out _, out _, out PrintKind kind);
+        return kind;
+    }
+
+    /// <summary>Per lit bind: the print field is allocated once tracks are active, never inside the footstep hook.
+    /// Nothing stamped reads as no print through <c>uWxRun.w</c>.</summary>
     private static void BindTracks()
     {
-        if (_track == null && Tracks.V && _snow > TrackMinSnow) _track = new TrackTexel[TrackSize * TrackSize];
+        if (_track == null && Tracks.V && !_off && Enabled.V) _track = new TrackTexel[TrackSize * TrackSize];
     }
 
     /// <summary><c>uWxRun.zw</c>: the stamp clock now, and the refill rate (0 = no live prints to read).</summary>
@@ -343,8 +505,48 @@ internal static unsafe partial class Weather
         check.Expect(TrackAt(t, at + new Vector2(TrackPeriodM, 0f) + h * ToeAt, 11f, 0.01f) > 0.8f,
           "...but does once the player stands nearer it");
         check.Expect(TrackLib.Contains($"const int CX_TRACK_SIZE = {TrackSize};") && GlslConst(TrackLib, "CX_TRACK_PERIOD_M") == TrackPeriodM
+          && TrackLib.Contains($"const int CX_TRACK_TILE_BIAS = {TrackTileBias};")
+          && TrackLib.Contains($"const int CX_TRACK_TILE_MASK = {TrackTileMask};")
+          && TrackLib.Contains($"const int CX_TRACK_KIND_SHIFT = {TrackKindShift};")
+          && GlslConst(TrackLib, "CX_TRACK_Z_TOL") == TrackZTol
           && TrackLib.Contains($"layout(binding = {TrackUnit}) uniform sampler2D uWxTrack;"),
-          "the stage reads the track texture at the size, period and unit it is stamped at");
+          "the stage reads the track texture at the size, period, tag packing, z tolerance and unit it is stamped at");
+
+        // Packed tag round-trip through float32 across signed tiles and every PrintKind
+        bool tagOk = true;
+        foreach (int tx in (int[])[-128, -1, 0, 1, 255])
+            foreach (int ty in (int[])[-128, -1, 0, 1, 255])
+                foreach (PrintKind k in (PrintKind[])[PrintKind.WeatherSnow, PrintKind.Snow, PrintKind.Sand, PrintKind.Dirt, PrintKind.Mud])
+                {
+                    UnpackTag(PackTag(tx, ty, k), out int ux, out int uy, out PrintKind uk);
+                    tagOk &= ux == tx && uy == ty && uk == k;
+                }
+        check.Expect(tagOk, "packed tile and print-kind tags round-trip cleanly through float32");
+
+        // Vertical Z isolation: prints at ground level never bleed onto a roof or deck above/below
+        var tz = new TrackTexel[TrackSize * TrackSize];
+        int zlo = int.MaxValue, zhi = int.MinValue;
+        Print(tz, at, h, 10f, 0.01f, at, ref zlo, ref zhi, in HumanSole, footZ: 0f, kind: PrintKind.Sand);
+        check.Expect(TrackAt(tz, at + h * ToeAt, 10f, 0.01f, worldZ: 0.2f) > 0.8f
+          && TrackKindAt(tz, at + h * ToeAt, 10f, 0.01f, worldZ: 0.2f) == PrintKind.Sand
+          && TrackAt(tz, at + h * ToeAt, 10f, 0.01f, worldZ: 3.0f) == 0f
+          && TrackAt(tz, at + h * ToeAt, 10f, 0.01f, worldZ: -3.0f) == 0f,
+          "a print reads back near its foot height and never bleeds onto a roof or floor above or below");
+
+        // Dynamic surfacemat.2da classification (stock and custom rows)
+        check.Expect(ClassifySurfaceText("Snow", "Snow", "SW") == PrintKind.Snow
+          && ClassifySurfaceText("DeepSnow", "****", "SW") == PrintKind.Snow
+          && ClassifySurfaceText("GlacierSnow", "****", "ST") == PrintKind.Snow
+          && ClassifySurfaceText("Sand", "Sand", "SD") == PrintKind.Sand
+          && ClassifySurfaceText("WetSand", "****", "WT") == PrintKind.Sand
+          && ClassifySurfaceText("Mud", "****", "WT") == PrintKind.Mud
+          && ClassifySurfaceText("MuddyRoad", "****", "DT") == PrintKind.Mud
+          && ClassifySurfaceText("Dirt", "Dirt", "DT") == PrintKind.Dirt
+          && ClassifySurfaceText("Stone", "Stone", "ST") == PrintKind.None
+          && ClassifySurfaceText("Grass", "Grass", "GR") == PrintKind.None
+          && ClassifySurfaceText("Ice", "Stone", "ST") == PrintKind.None
+          && ClassifySurfaceText("Water", "Water", "WT") == PrintKind.None,
+          "surfacemat classification recognises stock and custom snow, sand, mud and dirt without colliding with hard/water rows");
         check.Expect((DrySurfaces & (1UL << 6)) == 0 && (DrySurfaces & (1UL << 11)) == 0 && (DrySurfaces & (1UL << 17)) == 0
           && (DrySurfaces & (1UL << 19)) == 0 && (DrySurfaces & (1UL << 9)) == 0 && (DrySurfaces & (1UL << 1)) != 0 && (DrySurfaces & (1UL << 4)) != 0,
           "a wet step replaces only dry-sounding ground: never water, puddles, deep water, snow or carpet");
@@ -405,6 +607,35 @@ internal static unsafe partial class Weather
         FootDown(new Vector3(20f, 20f, 0f), h, 7, 5f, true, in HumanSole);
         int live = FootLive(5.1f), gone = FootLive(5f + FootLifeSec + FootStaggerSec + 0.01f);
         check.Expect(live == 1 && gone == 0, $"a wet footfall throws one splash for its life and then none ({live}, {gone})");
+
+        // Soft terrain surfaces (sand, dirt, mud, terrain snow) leave prints without weather snow and even under cover/indoors
+        _snow = 0f; _wet = 0f;
+        _track = new TrackTexel[TrackSize * TrackSize];
+        _side = new FootSideState();
+        FootDown(new Vector3(10f, 10f, 0f), h, 31, 6f, false, in HumanSole, surface: 20);
+        FootDown(new Vector3(12f, 10f, 0f), h, 32, 6f, false, in HumanSole, surface: 1);
+        FootDown(new Vector3(14f, 10f, 0f), h, 33, 6f, false, in HumanSole, surface: 13);
+        FootDown(new Vector3(16f, 10f, 0f), h, 34, 6f, false, in HumanSole, surface: 19);
+        FootDown(new Vector3(18f, 10f, 0f), h, 35, 6f, false, in HumanSole, surface: 4);
+        check.Expect(TrackKindAt(_track, new Vector2(10f + FootAhead + ToeAt, 10f - FootSide), 6f, 0.01f) == PrintKind.Sand
+          && TrackKindAt(_track, new Vector2(12f + FootAhead + ToeAt, 10f - FootSide), 6f, 0.01f) == PrintKind.Dirt
+          && TrackKindAt(_track, new Vector2(14f + FootAhead + ToeAt, 10f - FootSide), 6f, 0.01f) == PrintKind.Mud
+          && TrackKindAt(_track, new Vector2(16f + FootAhead + ToeAt, 10f - FootSide), 6f, 0.01f) == PrintKind.Snow
+          && TrackAt(_track, new Vector2(18f + FootAhead + ToeAt, 10f - FootSide), 6f, 0.01f) == 0f,
+          "sand, dirt, mud and terrain snow stamp their own print kind with no weather snow (even sheltered), while stone stays clear");
+
+        // ResolvePrintKind precedence across CxFootprints MTR overrides, weather snow, and soft surfaces
+        _snow = 1f;
+        check.Expect(ResolvePrintKind(true, 4, FootprintMode.Off) == PrintKind.None
+          && ResolvePrintKind(true, 20, FootprintMode.Off) == PrintKind.None
+          && ResolvePrintKind(true, 4, FootprintMode.Auto) == PrintKind.WeatherSnow
+          && ResolvePrintKind(true, 19, FootprintMode.Auto) == PrintKind.Snow
+          && ResolvePrintKind(false, 4, FootprintMode.On) == PrintKind.Sand
+          && ResolvePrintKind(false, 4, FootprintMode.Snow) == PrintKind.Snow
+          && ResolvePrintKind(false, 4, FootprintMode.Dirt) == PrintKind.Dirt
+          && ResolvePrintKind(false, 4, FootprintMode.Mud) == PrintKind.Mud,
+          "ResolvePrintKind honours CxFootprints off/on/typed overrides, terrain snow over weather snow, and stone fallback");
+
         _track = track; _snow = snow; _wet = wet; Enabled.V = en; _side = sides; _footNext = next; _prints = prints;
         Array.Copy(foot, _foot, FootMax);
         Tracks.V = tr; TrackFill.V = fill; FootSplash.V = fs; WetStrength.V = ws; SnowStrength.V = ss;

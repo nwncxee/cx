@@ -79,6 +79,9 @@ internal static unsafe partial class Weather
     /// <summary>The surface terms are wanted this frame on Vulkan: GL's draw gate, ahead of its map and shelter ticks.</summary>
     internal static bool SurfacesVk => !_off && Enabled.V && !FrameInputs.Interior;
 
+    /// <summary>Footprints can upload this frame on Vulkan, outdoors or indoors (terrain snow, sand, dirt, mud, or CxFootprints).</summary>
+    internal static bool TracksActiveVk => !_off && Enabled.V && Tracks.V;
+
     /// <summary>The cover bake to filter, or -1 when the held copy is current: a new bake, or the edge knob moved.
     /// <paramref name="size"/> is the map's side and <paramref name="layer"/> the sun-array layer it rides.</summary>
     internal static int CoverToFilterVk(out int size, out int layer)

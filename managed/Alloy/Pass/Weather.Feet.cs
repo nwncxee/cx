@@ -82,10 +82,17 @@ internal static unsafe partial class Weather
         bool pressed = false, splashed = false;
         foreach (ref readonly Foot f in feet[..n])
         {
-            if (!f.Down || !s.Open) continue;
+            if (!f.Down) continue;
             Vector2 at = h * f.Along + new Vector2(h.Y, -h.X) * f.Across;
-            pressed |= PressInto(at, h, now, PrintShape.Pad(f.Len, f.Wide));
-            if (!splashed) { ThrowSplash(new Vector3(at, f.Low), now); splashed = true; }
+            Vector3 footPos = new(at, f.Low);
+            int surf = SurfaceAt(s.AreaPtr, footPos, s.Surface);
+            PrintKind kind = ResolvePrintKind(s.Open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
+            if (kind != PrintKind.None)
+            {
+                PrintShape pad = PrintShape.Pad(f.Len, f.Wide);
+                pressed |= PressInto(at, f.Low, h, now, in pad, kind);
+            }
+            if (s.Open && !splashed) { ThrowSplash(footPos, now); splashed = true; }
         }
         if (pressed) _prints++;
         return true;

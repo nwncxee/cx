@@ -940,7 +940,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | weather.blur | Rain motion blur | S | 0–2 step 0.05 · 1.5 | A | L | Precipitation | How far each rain drop smears along its fall, the way a camera's shutter would draw it. 0 = round drops. |
 | weather.drips | Roof drips | S | 0–1 step 0.05 · 0.25 | A | L | Precipitation | Drops fall from roof edges and overhangs while the roofs are wet, and keep falling for the dry-out time after the rain stops. 0 = off. |
 | weather.cover | Shelter under roofs | T | on | A | L | Cover | Nothing falls under a roof, an awning or a doorway, and what they shelter stays dry. Off, it rains indoors. |
-| weather.tracks | Footprints in snow | T | on | A | L | Footsteps | Every step a creature takes presses a print into lying snow, which the snow slowly fills back in. |
+| weather.tracks | Footprints | T | on | A | L | Footsteps | Every step a creature takes presses a print into snow, sand, dirt, and mud (plus `CxFootprints` materials), which slowly fades back out. |
 | weather.footsplash | Footstep splashes | S | 0–1 step 0.05 · 0.8 | A | L | Footsteps | Water kicks up where a creature steps on rain-wet ground: a flick on damp stone, a sheet out of a puddle. Lasts until the ground dries. 0 = off. |
 | weather.accum | Soak / settle time | S | 5–600 s step 5 · 60 | A | L | Surfaces | Seconds of full-density weather to fully wet or snow the ground. |
 | weather.dry | Dry-out time | S | 10–1800 s step 10 · 180 | A | L | Surfaces | Seconds for wet ground to dry after the rain stops. |
