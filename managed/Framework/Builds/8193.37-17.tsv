@@ -131,6 +131,7 @@ offset	CClientExoAppInternal	playerCreatureId	0x48	0x48	# InternalPlayerCreature
 offset	CClientExoAppInternal	netLayer	0x18	0x18	# InternalNetLayer
 offset	CClientExoAppInternal	loadscreen	0x448	0x448	# InternalLoadscreen (CX-100)
 offset	CGuiAreaLoadscreen	statusBar	0x130	0x120	# LoadscreenStatusBar (CX-100)
+offset	CGuiAreaLoadscreen	waitingForPlayer	0x2e8	0x2e0	# LoadscreenWaitingForPlayer
 offset	CNWCModule	hour	0x16c	0x16c	# ModuleHour
 offset	CNWCModule	minutesPerHour	0x15c	0x15c	# ModuleMinutesPerHour
 offset	CGuiInGameChatPrompt	shown	0x230	0x200	# ChatPromptShown
@@ -811,6 +812,7 @@ rva	_ZN11CNWCMessage41SendPlayerToServerDeviceAdvertisePropertyERK10CExoStringi	
 rva	_ZN11CNWCMessage33SendPlayerToServerArea_AreaLoadedEv	0x7ba050	# SendAreaLoaded
 rva	_ZN8CNWCArea7SetTileEP8CNWCTileiii	0x7e6040	# AreaSetTile
 rva	_ZN13CClientExoApp12StartLoadBarEiPKci	0x6acd20	# StartLoadBar
+rva	_ZN18CGuiAreaLoadscreen6UpdateEf	0x837a30	# LoadscreenUpdate
 rva	_ZN8CNWCArea8LoadAreaEP10CAurCameraP18CGuiAreaLoadscreen	0x7dba70	# AreaLoadArea
 rva	_ZN8CNWCArea24AddPlaceableObjectStaticEjt6VectorS0_	0x7d95a0	# AreaAddPlaceableStatic
 rva	_ZN13CClientExoApp13GetNWCMessageEv	0x6abf90	# GetNWCMessage

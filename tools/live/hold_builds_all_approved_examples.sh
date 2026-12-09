@@ -20,7 +20,7 @@ else
     cp -a "$SAVE" "$SAVES/" || exit 2
 fi
 before="$(date +%s)"
-"$ROOT/tools/live/perf-save.sh" --saves "$SAVES" --soak 30 --label holdall >/dev/null
+"$ROOT/tools/live/perf-save.sh" --saves "$SAVES" --soak 30 --label holdall --cfg 'lightmap.hold=20' >/dev/null
 rc=$?
 [ "$rc" = 0 ] || { echo "hold-builds-all: perf-save.sh exited $rc" >&2; exit 2; }
 OUT="$(find "${TMPDIR:-/tmp}" -maxdepth 1 -type d -name 'cx-perf-holdall-*' -newermt "@$before" | sort | tail -1)"

@@ -66,7 +66,7 @@ docks_run() {
     shift
     local before out rc
     before="$(date +%s)"
-    "$DOCKS_ROOT/tools/live/perf-save.sh" --saves "$saves" --soak "$DOCKS_SOAK" --label "$label" "$@" >/dev/null
+    "$DOCKS_ROOT/tools/live/perf-save.sh" --saves "$saves" --soak "$DOCKS_SOAK" --label "$label" --cfg 'lightmap.hold=20' "$@" >/dev/null
     rc=$?
     [ "$rc" = 3 ] && { echo "$DOCKS_WHO: a client is already running" >&2; return 2; }
     [ "$rc" = 0 ] || { echo "$DOCKS_WHO: perf-save.sh exited $rc" >&2; return 2; }

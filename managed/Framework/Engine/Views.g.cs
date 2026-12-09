@@ -40,6 +40,7 @@ global using unsafe SendDeviceAdvertisePropertyFn = delegate* unmanaged<nint, ni
 global using unsafe SendAreaLoadedFn = delegate* unmanaged<nint, void>;
 global using unsafe AreaSetTileFn = delegate* unmanaged<nint, nint, int, int, int, void>;
 global using unsafe StartLoadBarFn = delegate* unmanaged<nint, int, nint, int, nint>;
+global using unsafe LoadscreenUpdateFn = delegate* unmanaged<nint, float, int>;
 global using unsafe AppendToChatBufferFn = delegate* unmanaged<nint, nint, long>;
 global using unsafe ChatWindowSetFilterFn = delegate* unmanaged<nint, long>;
 global using unsafe ChatWindowShowFn = delegate* unmanaged<nint, long>;
@@ -1603,8 +1604,12 @@ public readonly unsafe partial struct CGuiAreaLoadscreen(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="SymbolMap.LoadscreenUpdate"/>
+    public int LoadscreenUpdate(float dt) => EngineFn.LoadscreenUpdate(Ptr, dt);
     /// <inheritdoc cref="EngineLayout.LoadscreenStatusBar"/>
     public CGuiStatusBar StatusBar => new(Ptr + EngineLayout.LoadscreenStatusBar);
+    /// <inheritdoc cref="EngineLayout.LoadscreenWaitingForPlayer"/>
+    public ref int WaitingForPlayer => ref *(int*)(Ptr + EngineLayout.LoadscreenWaitingForPlayer);
 }
 
 /// <summary>Typed view of an engine <c>CGuiButton*</c>.</summary>
@@ -4948,6 +4953,10 @@ public static unsafe class EngineFn
     private static bool _StartLoadBarDone;
     /// <inheritdoc cref="SymbolMap.StartLoadBar"/>
     public static StartLoadBarFn StartLoadBar => (StartLoadBarFn)(_StartLoadBarDone ? _StartLoadBar : Resolve(ref _StartLoadBar, ref _StartLoadBarDone, SymbolMap.StartLoadBar));
+    private static IntPtr _LoadscreenUpdate;
+    private static bool _LoadscreenUpdateDone;
+    /// <inheritdoc cref="SymbolMap.LoadscreenUpdate"/>
+    public static LoadscreenUpdateFn LoadscreenUpdate => (LoadscreenUpdateFn)(_LoadscreenUpdateDone ? _LoadscreenUpdate : Resolve(ref _LoadscreenUpdate, ref _LoadscreenUpdateDone, SymbolMap.LoadscreenUpdate));
     private static IntPtr _AppendToChatBuffer;
     private static bool _AppendToChatBufferDone;
     /// <inheritdoc cref="SymbolMap.AppendToChatBuffer"/>
@@ -7290,6 +7299,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.StartLoadBar"/>; returns the slot holding the next layer, or null.</summary>
     public static StartLoadBarFn* ChainStartLoadBar(this HookService h, StartLoadBarFn handler, int priority) =>
         (StartLoadBarFn*)h.Chain(SymbolMap.StartLoadBar, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.LoadscreenUpdate"/>; returns the original, or null.</summary>
+    public static LoadscreenUpdateFn InstallLoadscreenUpdate(this HookService h, LoadscreenUpdateFn handler) =>
+        (LoadscreenUpdateFn)h.Install(SymbolMap.LoadscreenUpdate, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.LoadscreenUpdate"/>; returns the slot holding the next layer, or null.</summary>
+    public static LoadscreenUpdateFn* ChainLoadscreenUpdate(this HookService h, LoadscreenUpdateFn handler, int priority) =>
+        (LoadscreenUpdateFn*)h.Chain(SymbolMap.LoadscreenUpdate, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AppendToChatBuffer"/>; returns the original, or null.</summary>
     public static AppendToChatBufferFn InstallAppendToChatBuffer(this HookService h, AppendToChatBufferFn handler) =>
         (AppendToChatBufferFn)h.Install(SymbolMap.AppendToChatBuffer, (IntPtr)handler);

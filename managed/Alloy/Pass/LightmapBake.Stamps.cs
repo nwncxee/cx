@@ -3,7 +3,7 @@ using System.Diagnostics;
 
 namespace CX.Alloy;
 
-/// <summary>The hold's stage split: every wait between the swallowed AreaLoaded send and
+/// <summary>The hold's stage split: every wait between the AreaLoaded send and
 /// <see cref="Release"/> gets one <see cref="Stopwatch"/> stamp, printed as a delta from <c>_holdT0</c> on the
 /// release line. Measurement only -- nothing here gates a release. The stamp sites sit on per-frame paths, so
 /// the state is plain fields and a stamp is a compare plus a timestamp read.</summary>
@@ -97,7 +97,7 @@ internal static unsafe partial class LightmapBake
     private static float StampMs(long t) => (t - _holdT0) * 1000f / Stopwatch.Frequency;
     private static string At(long t) => t == 0 ? "never" : $"{StampMs(t):F0}";
 
-    /// <summary>The release line's stage split, all in ms from the swallowed send, and the mark that says the
+    /// <summary>The release line's stage split, all in ms from the AreaLoaded send, and the mark that says the
     /// split is this transition's (<see cref="HeldClause"/>). Cold: once a hold.</summary>
     private static string StampsClause()
     {

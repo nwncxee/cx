@@ -161,6 +161,13 @@ internal static unsafe class SymbolMap
     /// internal; disables input, stores <c>state</c> at <c>internal+0x450</c> (1 = local stall, 2 = area transition).</summary>
     [Fn("IntPtr(CClientExoApp this, int state, IntPtr image, int rebuild)")]
     public const string StartLoadBar = "_ZN13CClientExoApp12StartLoadBarEiPKci";
+    /// <summary><c>CGuiAreaLoadscreen::Update(float dt)</c> @0x66ba00 (Windows rva <c>0x837a30</c>) -- waits for the
+    /// placed player creature and its gob while <see cref="EngineLayout.LoadscreenWaitingForPlayer"/> is non-zero, then
+    /// removes the status bar, shows the mouse, notifies <c>GUIEVENT_AREA_LOADSCREEN_FINISHED</c> (<c>0x11</c>), and
+    /// fades out. Hooked by the lightmap loading hold so the loading screen stays up locally without delaying
+    /// <see cref="SendAreaLoaded"/>.</summary>
+    [Fn("int(CGuiAreaLoadscreen this, float dt)")]
+    public const string LoadscreenUpdate = "_ZN18CGuiAreaLoadscreen6UpdateEf";
     // chat-render probe -- Linux-only throwaway; no Windows anchors (skip + log there).
     public const string AppendToMsgBuffer   = "_ZN10CGuiInGame17AppendToMsgBufferE10CExoStringjji7CResRef"; // inbound tap
     // chat-render suppression: SkipOriginal these so vanilla draws nothing. AppendToChatBuffer stops
@@ -3092,6 +3099,7 @@ internal static unsafe class SymbolMap
         [SendAreaLoaded]              = At(),
         [AreaSetTile]                 = At(),
         [StartLoadBar]                = At(),
+        [LoadscreenUpdate]            = At(),
         [AreaLoadArea]                = At(),
         [AreaAddPlaceableStatic]      = At(),
         [GetNWCMessage]               = At(),

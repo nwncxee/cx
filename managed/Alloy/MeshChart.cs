@@ -42,8 +42,8 @@ internal static class Lightmap
         Tiers = G.Slider("tiers", "Density tiers", 1, LightmapBake.MaxTiers, 1, 3, tier: Tier.ChatOnly,
                          help: "Density steps between the player and the far area: 1 bakes everything at the full density, 3 is full / half / quarter. A change re-bakes the area.",
                          changed: LightmapBake.RekeyAll).AllowServer();
-        HoldSeconds = G.Slider("hold", "Loading hold", 0, 40, 1, 20, "s", Tier.ChatOnly,
-                               help: "Seconds the loading screen may wait for the area's baked lighting before Escape is offered to skip ahead; the bake then finishes in the background. 0 never waits.");
+        HoldSeconds = G.Slider("hold", "Loading hold", 0, 40, 1, 3, "s", Tier.ChatOnly,
+                               help: "Maximum seconds the local loading screen may wait for the area's baked lighting (AreaLoaded is always sent to the server immediately; Escape skips at any time and the bake finishes in the background). 0 disables the hold.");
         Movers = G.Toggle("movers", "Creature shadows on baked ground", true, Tier.Advanced,
                           help: "Lets characters and creatures cast shadows from static lamps onto baked floors and walls. Turn off to improve frame rate.").AllowServer();
         MoverTaps = G.Toggle("movertaps", "movertaps", true, Tier.ChatOnly,

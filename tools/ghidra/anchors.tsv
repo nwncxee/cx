@@ -69,6 +69,7 @@ CNWCMessage::HandleServerToPlayerUpdate_WorkRemaining	1407b85a0
 CClientExoApp::StartLoadBar	1406acd20
 CClientExoApp::EndLoadBar	1406ab770
 CClientExoApp::GetLoadBarState	1406abe20
+CGuiAreaLoadscreen::Update	140837a30
 CNWCArea::AddPlaceableObjectStatic	1407d95a0
 CExoArrayList<unsigned int>::Add	14008ae10
 CNWCObject::SetPosition	140766760

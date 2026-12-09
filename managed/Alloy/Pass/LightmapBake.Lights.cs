@@ -449,8 +449,8 @@ internal static unsafe partial class LightmapBake
         _origCsl = hooks.InstallComputeStaticLighting(&OnComputeStaticLighting);
         _loadedSlot = hooks.ChainSendAreaLoaded(&OnSendAreaLoaded, EdgePriority);
         _setTileSlot = hooks.ChainAreaSetTile(&OnSetTile, EdgePriority);
-        if (_loadedSlot == null) log.Always("LightmapBake: the AreaLoaded send did not resolve -- the set still closes at LoadArea, but there is no loading hold and the player is placed over an unbaked area");
-        else InstallSurface(log);
+        if (_loadedSlot == null) log.Always("LightmapBake: the AreaLoaded send did not resolve -- the set still closes at LoadArea, but there is no loading hold and the player enters an unbaked area");
+        else InstallHold(log, hooks);
     }
 
     /// <summary>Observers, bar the hold (<c>LightmapBake.Hold.cs</c>): they read nothing and call through, so any priority is fine.
