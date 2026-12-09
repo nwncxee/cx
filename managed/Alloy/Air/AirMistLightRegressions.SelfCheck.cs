@@ -43,6 +43,8 @@ internal static class AirMistLightRegressions
         ClusteredLampsOrderIndependent(check);
         ChasmBackgroundContinuity(check);
         FogHidesFarMist(check);
+        HighFogAmountCapped(check);
+        BrightSceneNeverMilkyWhite(check);
         log.Info(check.Ok ? "AirMistLightRegressions.SelfCheck: passed" : "AirMistLightRegressions.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -261,5 +263,132 @@ internal static class AirMistLightRegressions
         Vector3 seen = FogColour * keep + added, miss = Vector3.Abs(seen - FogColour) / FogColour;
         check.Expect(keep < 0.9f && MathF.Max(miss.X, MathF.Max(miss.Y, miss.Z)) <= 0.02f,
             $"the fogged-out shore through the mist shows {seen.X:F3},{seen.Y:F3},{seen.Z:F3} where the fog is {FogColour.X:F3},{FogColour.Y:F3},{FogColour.Z:F3} (want within 2%)");
+    }
+
+    // Given an area whose NWScript fog amount is far past the toolset's 0..15 slider (e.g. 120 or 255)
+    // When crypt dust, night mist over water, or swamp mist settle (even with Air.Dust at max 2.0)
+    // Then column depth matches the toolset ceiling rather than blowing up 13x-26x, and ray opacity stays capped below an opaque slab.
+    private static void HighFogAmountCapped(Checker check)
+    {
+        List<Tile> hall = Ground(40f, 1f, (_, _) => 0f, (x, y) => MathF.Abs(x) >= 30f || MathF.Abs(y) >= 30f ? Nonwalk : Stone);
+        Enter(Crypt, hall, AirScene.MaxFogAmount, false);
+        Go(3f, Vector2.Zero);
+        float at15 = Near(AirLayer.Dust, 0f, 0f, 4f);
+
+        Enter(Crypt, hall, 120f, false);
+        Go(3f, Vector2.Zero);
+        float at120 = Near(AirLayer.Dust, 0f, 0f, 4f);
+
+        Enter(Crypt, hall, 255f, false);
+        Go(3f, Vector2.Zero);
+        float at255 = Near(AirLayer.Dust, 0f, 0f, 4f);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var fCrypt = new AirDustMarch.Field(Sent, 0f);
+        float keep10 = fCrypt.March(new Vector3(-25f, 0.5f, 1.7f), new Vector3(-15f, 0.5f, 0f), Moon, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+        float keep55 = fCrypt.March(new Vector3(-25f, 0.5f, 0.25f), new Vector3(25f, 0.5f, 0.25f), Moon, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+        float minKeep = MathF.Exp(-fCrypt.TauMax);
+        check.Expect(MathF.Abs(at120 - at15) <= 1e-4f && MathF.Abs(at255 - at15) <= 1e-4f
+                  && keep10 >= 1f / MathF.E && keep55 >= minKeep - 1e-3f,
+            $"crypt dust caps fog amount (15={at15:F3}, 120={at120:F3}, 255={at255:F3}; keep10={keep10:P0}, keep55={keep55:P0}, floor={minKeep:P0})");
+
+        float wasDust = Air.Dust.V;
+        try
+        {
+            Air.Dust.V = 2f;
+            Enter(Crypt, Room(), 120f, false);
+            Go(3f, Vector2.Zero);
+            float corner = AirScene.Shown(RoomHalf - 0.5f, RoomHalf - 0.5f).Depth;
+            check.Expect(corner <= AirScene.MaxDustDepth + 1e-5f,
+                $"max Air.Dust=2 at fog 120 in a wall corner caps at {corner:F3} m (want <= {AirScene.MaxDustDepth:F2} m)");
+        }
+        finally { Air.Dust.V = wasDust; }
+
+        Enter(WetMeadow, Quay(), 120f, true);
+        Go(Gather, Vector2.Zero);
+        float water120 = Near(AirLayer.NightMist, 10f, 0f, 4f);
+        gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var fMist = new AirDustMarch.Field(Sent, 0f);
+        float mistKeep10 = fMist.March(new Vector3(-5f, 0.5f, 1.7f), new Vector3(5f, 0.5f, 0f), Moon, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+        float mistKeep50 = fMist.March(new Vector3(0f, 0.5f, 0.3f), new Vector3(38f, 0.5f, 0.3f), Moon, ReadOnlySpan<AirDustMarch.Point>.Empty).Keep;
+        check.Expect(water120 > 0f && water120 <= AirScene.MaxMistDepth + 1e-5f
+                  && mistKeep10 >= 0.25f && mistKeep50 >= minKeep - 1e-3f,
+            $"night mist at fog 120 stays bounded ({water120:F3} m <= {AirScene.MaxMistDepth:F2} m, keep10={mistKeep10:P0}, keep50={mistKeep50:P0})");
+    }
+
+    // Given an area with bright ambient/sun and a dense cluster of overlapping courtyard lights (plus negative lights)
+    // When crypt dust or outdoor night mist is marched
+    // Then scattered radiance never washes out to milky white, overlapping fills keep the nearest torch's hue, and negative lights darken the mist.
+    private static void BrightSceneNeverMilkyWhite(Checker check)
+    {
+        var bright = new AirDustMarch.Shine(new Vector3(0.9f, 0.9f, 0.9f), new Vector3(1.2f, 1.2f, 1.2f), Vector3.Normalize(new Vector3(0.3f, -0.2f, 0.9f)));
+        var rig = new AirDustMarch.Point[16];
+        rig[0] = new(new Vector3(0f, 0.5f, 1.0f), 12f, new Vector3(1f, 0.45f, 0.1f));
+        for (int i = 1; i < rig.Length; i++)
+            rig[i] = new(new Vector3(6f + i * 1.2f, 0.5f, 2.0f), 40f, new Vector3(0.55f, 0.6f, 0.7f));
+
+        Enter(Crypt, Room(), 120f, false);
+        Go(3f, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var fDust = new AirDustMarch.Field(Sent, 0f);
+        (float kDust, Vector3 aDust) = fDust.March(new Vector3(-6f, 0.5f, 1.7f), new Vector3(6f, 0.5f, 0f), bright, rig, pair: AirDustMarch.ShippedPair);
+        float effDust = kDust < 1f ? Luma(aDust) / (1f - kDust) : 0f;
+
+        // Hell-plane red fog (e.g. Concourse Capaneus sRGB 0.212,0.075,0.039 -> linear ~0.033,0.0033,0.0008) with
+        // bright neutral ambient and no lamps must keep crypt dust dark and smoky red, never flat white/gray.
+        // Run before WetMeadow overwrites the shared Sent buffer.
+        var grayAmb = new AirDustMarch.Shine(new Vector3(0.45f, 0.45f, 0.45f), Vector3.Zero, Vector3.UnitZ);
+        var hellFog = new Vector3(0.033f, 0.0033f, 0.0008f);
+        (float kHell, Vector3 aHell) = fDust.March(new Vector3(-6f, 0.5f, 1.7f), new Vector3(6f, 0.5f, 0f), grayAmb, ReadOnlySpan<AirDustMarch.Point>.Empty, fogColor: hellFog);
+        float effHell = kHell < 1f ? Luma(aHell) / (1f - kHell) : 0f;
+        check.Expect(kHell < 1f && effHell <= fDust.DustAmbMax * fDust.Albedo + 1e-4f && aHell.X > 2.5f * aHell.Y && aHell.X > 3f * aHell.Z,
+            $"red-fog crypt dust tints smoky red and stays dark under gray ambient (eff={effHell:F4}, rgb={aHell.X:F4},{aHell.Y:F4},{aHell.Z:F4})");
+
+        Enter(WetMeadow, Quay(), 120f, true);
+        Go(Gather, Vector2.Zero);
+        gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var fMist = new AirDustMarch.Field(Sent, 0f);
+        (float kMist, Vector3 aMist) = fMist.March(new Vector3(2f, 0.5f, 1.7f), new Vector3(14f, 0.5f, 0f), bright, rig, pair: AirDustMarch.ShippedPair);
+        float effMist = kMist < 1f ? Luma(aMist) / (1f - kMist) : 0f;
+
+        check.Expect(kDust < 1f && effDust <= fDust.DustLitMax + 1e-4f && kMist < 1f && effMist <= fMist.LitMax + 1e-4f,
+            $"bright multi-lamp scatter stays below whiteout cap (dust={effDust:F3} <= {fDust.DustLitMax:F2}, mist={effMist:F3} <= {fMist.LitMax:F2})");
+
+        var at = new Vector3(0f, 0.5f, 0.2f);
+        Vector3 lMulti = fDust.LampsAt(rig, at, AirDustMarch.ShippedPair);
+        Vector3 lSingle = fDust.LampsAt(rig.AsSpan(0, 1), at, AirDustMarch.ShippedPair);
+        var withWide = new AirDustMarch.Point[]
+        {
+            new(new Vector3(2f, 0.5f, 1.0f), 12f, new Vector3(1f, 0.25f, 0.1f)),
+            new(new Vector3(20f, 0.5f, 3.0f), 192f, new Vector3(0.9f, 0.9f, 0.9f)),
+        };
+        Vector3 lLocal = fDust.LampsAt(withWide.AsSpan(0, 1), at, AirDustMarch.ShippedPair);
+        Vector3 lWide = fDust.LampsAt(withWide.AsSpan(1, 1), at, AirDustMarch.ShippedPair);
+        Vector3 lBoth = fDust.LampsAt(withWide, at, AirDustMarch.ShippedPair);
+        var withNeg = new AirDustMarch.Point[2];
+        withNeg[0] = rig[0];
+        withNeg[1] = new(new Vector3(0f, 0.5f, 1.0f), 12f, new Vector3(-0.5f, -0.5f, -0.5f));
+        Vector3 lNeg = fDust.LampsAt(withNeg, at, AirDustMarch.ShippedPair);
+        check.Expect(lMulti.X > lMulti.Y && lMulti.Y > lMulti.Z && Luma(lMulti) < 2.5f * Luma(lSingle),
+            $"16-lamp overlap keeps dominant warm torch hue without white flood (multi={lMulti.X:F3},{lMulti.Y:F3},{lMulti.Z:F3}, singleLum={Luma(lSingle):F3})");
+        check.Expect(Luma(lWide) < 0.25f * Luma(lLocal) && lBoth.X > 2f * lBoth.Y && lBoth.Y > lBoth.Z,
+            $"distant 192m fill light is confined below local red torch (wide={Luma(lWide):F4}, local={Luma(lLocal):F4}, both={lBoth.X:F3},{lBoth.Y:F3},{lBoth.Z:F3})");
+        check.Expect(Luma(lNeg) < Luma(lSingle),
+            $"negative light subtracts from mist lamp scatter ({Luma(lNeg):F3} < {Luma(lSingle):F3})");
+
+        string cs = AirDustMarch.Stage;
+        check.Expect(cs.Contains("CxLightLinear(", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_UNSHADOWED_W", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_MIST_ALBEDO", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_LAMP_WIDE", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_DUST_AMB_MAX", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_DUST_LIT_MAX", StringComparison.Ordinal)
+                  && cs.Contains("CxAirFogHue(", StringComparison.Ordinal)
+                  && cs.Contains("CxAirTauCap(", StringComparison.Ordinal)
+                  && cs.Contains("CxAirCapLit(", StringComparison.Ordinal),
+            "cx_airdust_cs preserves negative lights, confines wide fills, tints dust by area fog hue, and caps optical depth and radiance");
     }
 }
