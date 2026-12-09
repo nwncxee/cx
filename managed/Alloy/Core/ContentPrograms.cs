@@ -206,10 +206,11 @@ internal static unsafe class ContentPrograms
             VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
     }
 
-    /// <summary>True when this pair needs its lean <see cref="ContentVariant.Forward"/> program on Vulkan: either a
-    /// <c>sample_framebuffer 2</c> water-pass effect or a blended alpha-altering shader.</summary>
+    /// <summary>True when this pair needs its lean <see cref="ContentVariant.Forward"/> program on Vulkan: a
+    /// <c>sample_framebuffer 2</c> water-pass effect, a forward-only pair (no deferred twin), or a blended
+    /// alpha-altering shader.</summary>
     internal static bool IsForwardWanted(int feat)
-        => Of(feat) is { } s && (s.WaterWanted || (s.BlendWanted && s.P.Fwd != 0 && (s.Cuts || s.SetsAlpha)));
+        => Of(feat) is { } s && (s.WaterWanted || (s.P.Fwd != 0 && (s.P.Def == 0 || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))));
 
     /// <summary>Splice the pair's halves into the lit pair and read their facts. False (logged, the stage failed) when a step refused.</summary>
     private static bool ReadHalves(Stage s)
@@ -262,10 +263,9 @@ internal static unsafe class ContentPrograms
     }
 
     /// <summary>The text a built pair's <paramref name="v"/> program compiled from, before the vanilla splice -- what a
-    /// second backend translates -- or null when that variant is not built. <see cref="ContentVariant.Forward"/> is
-    /// restricted to <c>sample_framebuffer 2</c> water-pass effects and alpha-altering blended pairs (e.g.
-    /// <c>fs_plt_hair</c>) and compiles with the lean blended-lit defines (single-tap sun shadow, no hot-light
-    /// raymarch or water-film loop).</summary>
+    /// second backend translates -- or null when that variant is not built. <see cref="ContentVariant.Forward"/> compiles
+    /// with the lean blended-lit defines (single-tap sun shadow, no hot-light raymarch or water-film loop) for
+    /// <c>sample_framebuffer 2</c> water-pass effects, forward-only opaque/cutout pairs, and alpha-altering blended pairs.</summary>
     internal static (string Vs, string Fs)? Texts(int feat, ContentVariant v)
     {
         if (Of(feat) is not { VsSrc: { } vs, FsSrc: { } fs } s || ProgramOf(feat, v) == 0) return null;
@@ -340,6 +340,10 @@ internal static unsafe class ContentPrograms
     /// <summary>Has this pair a deferred twin to draw its opaque and cutout batches through?</summary>
     internal static bool HasDeferred(int feat) => Of(feat) is { P: { Fwd: not 0, Def: not 0 } };
 
+    /// <summary>Has this settled pair no deferred twin, so opaque/cutout world batches run its lean
+    /// <see cref="ContentVariant.Forward"/> program with G-buffer writes masked off?</summary>
+    internal static bool IsForwardOnly(int feat) => Of(feat) is { P: { Fwd: not 0, Def: 0 } };
+
     /// <summary>The pair's parameter lanes and the layout generation they belong to, for the content-table fill.</summary>
     internal static ContentStage.Param[] Params(int feat) => Of(feat)?.Params ?? [];
     internal static int Epoch(int feat) => Of(feat)?.Epoch ?? 0;
@@ -388,7 +392,7 @@ internal static unsafe class ContentPrograms
         if (Renderer.OnVulkan)
         {
             if (p.Def != 0) VkContentCompile.Prequeue(feat, ContentVariant.Deferred, _reg.Log);
-            if (s.WaterWanted || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))
+            if (p.Def == 0 || s.WaterWanted || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))
                 VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
         }
         // a recipe's class reads SetsAlpha, known only now
@@ -501,9 +505,7 @@ internal static unsafe class ContentPrograms
                        + (s.NoKeyhole ? ", never dissolves" : "")
                        + (built.Count == 0 ? "" : "; " + string.Join(", ", built))
                        + (p.Def == 0 && !s.WaterWanted
-                          ? (s.Cuts || s.SetsAlpha
-                             ? "; world opaque forward hosting disabled -- blended draws use lean forward, opaque falls back to plain Alloy"
-                             : "; world forward hosting disabled -- falls back to plain Alloy shading")
+                          ? "; world opaque/cutout draws use lean forward"
                           : "")
                        + (s.Cuts || s.Moves || s.WritesDepth ? (p.Depth == 0 ? "; NO depth twin, so its parts stay out of the prepass" : "")
                                               + (p.Cast == 0 ? "; NO caster twin, so its shadows cast off the diffuse alpha, unmoved" : "") : "")
@@ -690,19 +692,22 @@ internal static unsafe class ContentPrograms
                          "a settled deferred content pair with Cuts/SetsAlpha reports MayAlterAlpha, HasDeferred, HostedBody and bumps SettledSerial");
             int s1 = SettledSerial;
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, writesDepth: true);
-            check.Expect(Settled(a) && !MayAlterAlpha(a) && OwnDepth(a) && !HasDeferred(a) && !Issue.HostedBody(true, a)
-                         && !ShaderFeatures.OutOfPrepass(a) && SettledSerial > s1,
-                         "a settled forward-only pair that writes gl_FragDepth reports OwnDepth but never hosts or leaves prepass on world passes");
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && OwnDepth(a) && !HasDeferred(a) && IsForwardOnly(a)
+                         && !Issue.HostedBody(true, a) && Issue.ForwardOnlyHost(true, a)
+                         && ShaderFeatures.OutOfPrepass(a) && IsForwardWanted(a) && SettledSerial > s1,
+                         "a settled forward-only pair that writes gl_FragDepth reports OwnDepth, OutOfPrepass, ForwardOnlyHost, and IsForwardWanted");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false);
-            check.Expect(Settled(a) && !MayAlterAlpha(a) && !OwnDepth(a) && HasDeferred(a) && Issue.HostedBody(true, a),
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && !OwnDepth(a) && HasDeferred(a) && !IsForwardOnly(a)
+                         && Issue.HostedBody(true, a) && !Issue.ForwardOnlyHost(true, a),
                          "a settled deferred content pair that alters neither alpha nor coverage nor depth stops blocking DecalLayer/prepass");
-            SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, forwardOnly: true);
-            check.Expect(Settled(a) && !HasDeferred(a) && !Issue.HostedBody(true, a),
-                         "a forward-only world content pair never reports HostedBody or HasDeferred");
+            SelfCheckSettle(a, vsStock: false, cuts: true, setsAlpha: false, forwardOnly: true);
+            check.Expect(Settled(a) && !HasDeferred(a) && IsForwardOnly(a) && !Issue.HostedBody(true, a)
+                         && Issue.ForwardOnlyHost(true, a) && OwnDepth(a) && ShaderFeatures.OutOfPrepass(a) && IsForwardWanted(a),
+                         "a forward-only worn/post-lighting shader (e.g. Risenholm vsworn/fsworn) hosts opaque/cutout via lean forward and leaves plain prepass");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, plain: true);
-            check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a), "a pair resolved as plain is settled, plain, and does not alter alpha");
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a) && !IsForwardOnly(a), "a pair resolved as plain is settled, plain, and does not alter alpha");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, failed: true);
-            check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a), "a failed pair is settled, plain, and draws the plain path");
+            check.Expect(Settled(a) && !MayAlterAlpha(a) && IsPlain(a) && !IsForwardOnly(a), "a failed pair is settled, plain, and draws the plain path");
             int lastId = 0;
             for (int i = 0; i < 198; i++)
                 lastId = Register(Mtr($"customshadervs cx_sc_v{i}\ncustomshaderfs cx_sc_f{i}\n"));
@@ -715,15 +720,15 @@ internal static unsafe class ContentPrograms
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false);
             WantBlended(a);
             check.Expect(!IsForwardWanted(a) && !Issue.BlendedAlphaHost(true, a),
-                         "a non-alpha-altering blended custom shader (e.g. fs_snowed01) never wants ContentVariant.Forward");
+                         "a non-alpha-altering deferred blended custom shader (e.g. fs_snowed01) never wants ContentVariant.Forward");
             SelfCheckSettle(a, vsStock: true, cuts: false, setsAlpha: false, forwardOnly: true);
             WantBlended(a);
-            check.Expect(!IsForwardWanted(a) && !Issue.BlendedAlphaHost(true, a),
-                         "a forward-only non-alpha-altering shader (e.g. fslit_nm with ApplyAreaFlagShader) never wants ContentVariant.Forward");
+            check.Expect(IsForwardWanted(a) && Issue.ForwardOnlyHost(true, a) && !Issue.BlendedAlphaHost(true, a),
+                         "a forward-only non-alpha-altering shader (e.g. fslit_nm with ApplyAreaFlagShader) wants lean forward for opaque draws without sitting OIT out");
             SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true, forwardOnly: true);
             WantBlended(a);
-            check.Expect(!HasDeferred(a) && !Issue.HostedBody(true, a) && Issue.BlendedAlphaHost(true, a)
-                         && IsForwardWanted(a) && !IsWaterWanted(a),
+            check.Expect(!HasDeferred(a) && IsForwardOnly(a) && !Issue.HostedBody(true, a) && Issue.ForwardOnlyHost(true, a)
+                         && Issue.BlendedAlphaHost(true, a) && IsForwardWanted(a) && !IsWaterWanted(a),
                          "a forward-only alpha-altering blended shader (e.g. fs_plt_hair with ApplyAreaFlagShader) wants lean ContentVariant.Forward and hosts blended draws");
             SelfCheckSettle(a, vsStock: true, cuts: true, setsAlpha: true);
             WantBlended(a);

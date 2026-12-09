@@ -20,7 +20,7 @@ public sealed unsafe partial class AlloyRenderer
     private static ReadOnlySpan<VkTargets> VkPrewarmSets(VkProg p) => (p.Feat == 0, p.Id, p.Variant) switch
     {
         (true, VkPrograms.Id.Lit or VkPrograms.Id.Fullbright, _) => LitSets,
-        (false, _, ContentVariant.Forward) => ContentForwardSets,
+        (false, _, ContentVariant.Forward) => ContentPrograms.IsForwardOnly(p.Feat) ? ContentForwardOnlySets : ContentForwardSets,
         (true, VkPrograms.Id.LitDeferred, _) or (false, _, ContentVariant.Deferred) => GbufSets,
         (true, VkPrograms.Id.LitBlended, _) => BlendedLitSets,
         (true, VkPrograms.Id.FullbrightGlow or VkPrograms.Id.LitGlow, _) => GlowSets,
@@ -37,6 +37,7 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly VkTargets[] LitSets =
         [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry, VkTargets.Forward, VkTargets.Oit, VkTargets.Cover, VkTargets.Probe],
         ContentForwardSets = [VkTargets.Forward],
+        ContentForwardOnlySets = [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry, VkTargets.Forward, VkTargets.Cover],
         GbufSets = [VkTargets.Colour, VkTargets.ColourDry, VkTargets.ColourRefl, VkTargets.ColourReflDry], BlendedLitSets = [VkTargets.Oit, VkTargets.Forward],
         PrepassSets = [VkTargets.Prepass, VkTargets.OitDepth],
         ContentDepthSets = [VkTargets.Prepass, VkTargets.Mask],

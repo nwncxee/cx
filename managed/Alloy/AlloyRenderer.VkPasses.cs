@@ -829,6 +829,7 @@ public sealed unsafe partial class AlloyRenderer
             if (cls == (byte)AlloyClass.Water) { s.Skipped += _gLen[g]; continue; }
             bool lit = _gLit[g];
             bool content = Issue.HostedBody(lit, _gFeat[g]);
+            bool forwardOnly = Issue.ForwardOnlyHost(lit, _gFeat[g]);
             bool altersAlpha = Issue.BlendedAlphaHost(lit, _gFeat[g]);
             bool oitOut = Issue.SitsOitOut(altersAlpha, _gSrc[g], _gDst[g]);
             if (r.Oit == VkOitPart.Accum && oitOut) { s.OitOut++; continue; }
@@ -843,11 +844,12 @@ public sealed unsafe partial class AlloyRenderer
             bool blend = AlloyClasses.Blends(cls) && !r.Interior;
             // ponytail: a content pair's additive batch writes its linear colour into the glow layer; a glow variant of the pair is the upgrade
             int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
-            // World passes keep custom shaders deferred except blended alpha-altering pairs (e.g. fs_plt_hair), whose
-            // soft < 0.99 fringe runs through the lean forward variant.
+            // World passes keep deferred-capable custom shaders deferred (except blended alpha-altering fringes);
+            // forward-only pairs (no deferred twin) run their lean forward variant with G-buffer writes masked off.
             bool blendForward = blend && r.Targets == VkTargets.Forward && !_capturing;
-            ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha);
-            if (variant == ContentVariant.Forward) ContentPrograms.WantBlended(_gFeat[g]);
+            bool opaqueForward = !blend && !_capturing && r.Targets != VkTargets.Glow && r.Targets != VkTargets.Oit;
+            ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha, opaqueForward, forwardOnly);
+            if (variant == ContentVariant.Forward && blendForward) ContentPrograms.WantBlended(_gFeat[g]);
             VkProg? contentProg = variant is { } v ? VkContent(_gFeat[g], v) : null;
             if (contentProg != null && !s.Dev!.UnderHold)
             {
@@ -872,7 +874,7 @@ public sealed unsafe partial class AlloyRenderer
             push.AoDirect = push.SsaoOn > 0 ? SsaoPass.Direct : 0f;
             // CX-273: fold the layer (a surface pass), or drop a decal batch's fragments it already took
             push.Decal = r.Decal == DecalLayer.ModeSkip && !_gDecal[g] ? DecalLayer.ModeNone : r.Decal;
-            bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
+            bool inherit = BatchUsesLightRec(decalRecord, blend, _gDecal[g], content || forwardOnly || altersAlpha, g >= _gOpaqueEnd && g < _gBlendEnd);
             if (s.LightRec != inherit) { s.LightRec = inherit; b.Prog = null; }
             push.Pull = wash ? pull : 0f;
             if (!VkBatch(side, ref b, p, g, r.Targets, blendKey, depth, VkRaster(g), slots, p.TexBound ? _gTex[g] : 0, ref push,
