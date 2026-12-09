@@ -35,7 +35,7 @@ internal sealed unsafe class VulkanHost : IPluginHostService
     public string Name => "cx.vulkan";
     public uint Version => 1;
     /// <summary>cx_vulkan.h <c>CX_VK_FEATURE_BUFFER_DEVICE_ADDRESS</c>.</summary>
-    internal const uint FeatureBufferDeviceAddress = 0x1;
+    internal const uint FeatureBufferDeviceAddress = 0x1;  // not-an-offset: plugin ABI flag bits
     internal const uint KnownFeatures = FeatureBufferDeviceAddress;
     internal const int MaxRequests = 16, MaxNames = 32;
     internal const string ReadyPoint = "vulkan.ready", LostPoint = "vulkan.lost";

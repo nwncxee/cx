@@ -43,9 +43,9 @@ internal static unsafe class NativeHost
     /// <summary>The one export a plugin defines.</summary>
     internal const string InitExport = "cx_plugin_init";
     /// <summary>A knob tier's flag bit (sdk/cx_plugin.h <c>CX_KNOB_PER_SERVER</c>): the row keeps a value per server.</summary>
-    internal const int PerServerFlag = 0x100;
+    internal const int PerServerFlag = 0x100;  // not-an-offset: plugin ABI flag bits
     /// <summary>A knob tier's flag bit (sdk/cx_plugin.h <c>CX_KNOB_SERVER</c>): a server may hold the row through cx_policy.</summary>
-    internal const int ServerHoldFlag = 0x200;
+    internal const int ServerHoldFlag = 0x200;  // not-an-offset: plugin ABI flag bits
     /// <summary>The most bytes a plugin library may weigh.</summary>
     internal const int MaxLibraryBytes = 64 * 1024 * 1024;
     /// <summary>The most bytes one helper file may weigh (an inference model can be large).</summary>

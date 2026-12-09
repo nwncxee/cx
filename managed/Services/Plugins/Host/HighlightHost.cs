@@ -40,7 +40,7 @@ internal sealed unsafe class HighlightHost : IPluginHostService
     public uint Version => 1;
 
     /// <summary>cx_highlight.h <c>CX_HIGHLIGHT_*</c>.</summary>
-    internal const uint FlagLit = 0x1, FlagHalf = 0x2, FlagWorld = 0x4, FlagTransition = 0x8, FlagGeneric = 0x10;
+    internal const uint FlagLit = 0x1, FlagHalf = 0x2, FlagWorld = 0x4, FlagTransition = 0x8, FlagGeneric = 0x10;  // not-an-offset: plugin ABI flag bits
     internal const string FramePoint = "cx.highlight.frame";
 
     /// <summary>cx_highlight.h <c>CxHighlightFrameCtx</c>.</summary>

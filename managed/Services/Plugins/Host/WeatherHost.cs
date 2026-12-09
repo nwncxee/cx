@@ -50,8 +50,8 @@ internal sealed unsafe class WeatherHost : IPluginHostService
 
     /// <summary>cx_weather.h flags and constants.</summary>
     internal const int KindNone = 0, KindRain = 1, KindSnow = 2;
-    internal const int FlagOn = 0x1, FlagInterior = 0x2, FlagTilesetOwnSnow = 0x4;
-    internal const int SurfaceCleared = 0x1, SurfaceSnowing = 0x2, SurfaceRaining = 0x4, SurfaceSettled = 0x8;
+    internal const int FlagOn = 0x1, FlagInterior = 0x2, FlagTilesetOwnSnow = 0x4;  // not-an-offset: plugin ABI flag bits
+    internal const int SurfaceCleared = 0x1, SurfaceSnowing = 0x2, SurfaceRaining = 0x4, SurfaceSettled = 0x8;  // not-an-offset: plugin ABI flag bits
     internal const int EdgeCleared = 0, EdgeArrived = 1;
 
     private sealed class WeatherHostState

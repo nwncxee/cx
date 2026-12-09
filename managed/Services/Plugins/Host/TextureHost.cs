@@ -49,8 +49,8 @@ internal sealed unsafe class TextureHost : IPluginHostService
 
     /// <summary>sdk/services/cx_texture.h's layouts and flags.</summary>
     internal const int KindRgba8 = 0, KindPlt = 1;
-    internal const uint FlagWrap = 0x1, FlagCutout = 0x2, FlagEnvMap = 0x4, FlagTga = 0x8;
-    internal const uint MapNormal = 0x1, MapHeight = 0x2, MapRough = 0x4, MapsAll = MapNormal | MapHeight | MapRough;
+    internal const uint FlagWrap = 0x1, FlagCutout = 0x2, FlagEnvMap = 0x4, FlagTga = 0x8;  // not-an-offset: plugin ABI flag bits
+    internal const uint MapNormal = 0x1, MapHeight = 0x2, MapRough = 0x4, MapsAll = MapNormal | MapHeight | MapRough;  // not-an-offset: plugin ABI flag bits
     /// <summary>The scales an upscale may take, and the largest side a derived map may have.</summary>
     internal const int MinScale = 2, MaxScale = 4, MaxMapSide = 4096;
 

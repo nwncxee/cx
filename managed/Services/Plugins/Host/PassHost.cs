@@ -62,7 +62,7 @@ internal sealed unsafe partial class PassHost : IPluginHostService
     internal static readonly string[] Points = ["after.deferred_lights", "frame.compute"];
     internal const int AfterDeferredLights = 0, FrameCompute = 1;
     /// <summary>cx_pass.h: inputs, image formats, and the most uniforms and passes.</summary>
-    internal const int InputLit = 0x1;
+    internal const int InputLit = 0x1;  // not-an-offset: plugin ABI flag bits
     internal const int FormatR32F = 1, FormatRg32F = 2, FormatRgba32F = 3;
     internal const int MaxUniforms = 16, MaxPasses = 8, MaxStageChars = 256 * 1024, MaxImageSide = 4096;
 
