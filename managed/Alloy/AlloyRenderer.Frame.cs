@@ -377,9 +377,9 @@ public sealed unsafe partial class AlloyRenderer
     private static bool BlendLaysDepth(int g)
         => !ShaderFeatures.OutOfPrepass(_gFeat[g]) && _gLit[g];
 
-    /// <summary>Does the feature sweep of the prepass take this batch? The cutout class, and every deferred-hosted
-    /// content pair whose depth is its own -- through the pair's depth twin, which runs its vertex half and its
-    /// coverage, and only where the handle table carries its maps to it.</summary>
+    /// <summary>Does the feature sweep of the prepass take this batch? The cutout class, and every world-hosted
+    /// content pair (deferred twin or opaque forward-only) whose depth is its own -- through the pair's depth twin,
+    /// which runs its vertex half and its coverage, once its primary colour program is ready.</summary>
     private static bool FeatPrepassable(int g)
     {
         int f = _gFeat[g];
@@ -388,8 +388,10 @@ public sealed unsafe partial class AlloyRenderer
         // CX-189: nor a coverage cutout -- a 0.2-cut depth laid first would hide the background its fringe blends over
         if (_gA2c[g]) return false;
         if (ShaderFeatures.OutOfPrepass(f))
-            return _vkc.GbufWritten && !_capturing && ContentPrograms.DepthProgram(f) != 0
-                   && VkContent(f, ContentVariant.Deferred) != null;
+            return !_capturing && ContentPrograms.DepthProgram(f) != 0
+                   && (ContentPrograms.HasDeferred(f)
+                       ? _vkc.GbufWritten && VkContent(f, ContentVariant.Deferred) != null
+                       : VkContent(f, ContentVariant.Forward) != null);
         return _gCls[g] == (byte)AlloyClass.Cutout;
     }
 

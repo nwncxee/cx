@@ -258,7 +258,7 @@ internal static class VkContentCompile
             Feat = feat, Variant = cv, Epoch = epoch, Label = label, NativeVs = na, NativeFs = nb,
             VsSpirv = vs, FsSpirv = fs, Text = t,
             Members = members, BlockBytes = blockBytes, Names = names, Opaques = opaques,
-            Refl = t.Fs.Contains("oReflN", StringComparison.Ordinal),
+            Refl = cv == ContentVariant.Deferred && t.Fs.Contains("oReflN", StringComparison.Ordinal),
             React = t.Fs.Contains("fragReact", StringComparison.Ordinal),
             ReadsEngine = Array.Exists(opaques, o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Engine),
             ReadsPass = Array.Exists(opaques, o => o.Set == 0 && o.Kind == VkBindKind.UniformBlock && o.Binding == UboSlots.Pass),

@@ -1354,10 +1354,11 @@ public sealed unsafe partial class AlloyRenderer
         // #242: the record this draw reads lives at the OWNERSHIP slot and outlives the frame; the draw
         // order does not, so the draw carries the slot rather than the record.
         _dSlot[n] = i;
+        bool forwardHost = Issue.ForwardOnlyHost(lit, feat);
         bool blendedHost = Issue.BlendedAlphaHost(lit, feat);
         if (row.Moved && MoverJoins(cls, ShaderFeatures.OutOfPrepass(feat) || (blendedHost && ContentPrograms.OwnDepth(feat)),
                                     ContentPrograms.MayMove(feat),
-                                    Issue.HostedBody(lit, feat) || blendedHost,
+                                    Issue.HostedBody(lit, feat) || forwardHost || blendedHost,
                                     _blendDepth && _prepassFeat && lit && !ContentPrograms.OwnDepth(feat)))
             NoteMoverDraw(n, row.Posed, row.Dangly, MoverDepthOf(cls, ContentPrograms.Cuts(feat)));
         CullPass.Pack(ref _dSrc[n], idxCount, _dOff[n], _dBase[n], i, cur.Groups - 1, _gStart[cur.Groups - 1]);

@@ -66,23 +66,31 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(!BodyPrepasses(BL, WashBody, altersAlpha: false, SA, Issue.AuroraOne), "an additive body is laid in the depth prepass");
         check.Expect(!BodyPrepasses(BL, 0, altersAlpha: false, SA, ISA), "a blended part that does not split is laid in the depth prepass");
         check.Expect(!BodyPrepasses((byte)AlloyClass.Cutout, WashBody, altersAlpha: false, SA, ISA), "a cutout batch still holding a body wash is laid at the solid cut, holing its soft texels");
-        // World passes keep custom shaders deferred except blended alpha-altering pairs (e.g. fs_plt_hair, including
-        // forward-only variants with post-lighting hooks), which run through the lean forward variant; non-alpha-altering
-        // shaders stay deferred and blend in OIT.
+        // World passes keep deferred-capable custom shaders deferred (except blended alpha-altering fringes like
+        // fs_plt_hair), while forward-only pairs (no deferred twin, e.g. Risenholm vsworn/fsworn/fsplt) run through
+        // lean ContentVariant.Forward on opaque/cutout passes with G-buffer writes masked off.
         check.Expect(Issue.WorldContentVariant(deferred: true, hostedDeferred: true) == ContentVariant.Deferred,
                      "a deferred G-buffer pass with a deferred-capable content pair did not pick ContentVariant.Deferred");
+        check.Expect(Issue.WorldContentVariant(deferred: true, hostedDeferred: true, opaqueForward: true, forwardOnly: false) == ContentVariant.Deferred,
+                     "a deferred-capable pair must pick ContentVariant.Deferred, never Forward, in the G-buffer pass");
+        check.Expect(Issue.WorldContentVariant(deferred: true, hostedDeferred: false, opaqueForward: true, forwardOnly: true) == ContentVariant.Forward,
+                     "an opaque/cutout forward-only custom shader (e.g. Risenholm fsworn/fsplt) did not pick lean ContentVariant.Forward in the G-buffer pass");
+        check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: false, opaqueForward: true, forwardOnly: true) == ContentVariant.Forward,
+                     "an opaque/cutout forward-only custom shader did not pick lean ContentVariant.Forward on non-deferred passes (cover / viz / light.deferred 0)");
         check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: true, blendForward: true, altersAlpha: true) == ContentVariant.Forward,
                      "a blended alpha-altering custom shader (e.g. fs_plt_hair) did not pick lean ContentVariant.Forward");
         check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: false, blendForward: true, altersAlpha: true) == ContentVariant.Forward,
                      "a forward-only blended alpha-altering custom shader (e.g. fs_plt_hair with post-lighting hook) did not pick lean ContentVariant.Forward");
         check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: true, blendForward: true, altersAlpha: false) == null
                      && Issue.WorldContentVariant(deferred: false, hostedDeferred: true, blendForward: false, altersAlpha: true) == null
+                     && Issue.WorldContentVariant(deferred: false, hostedDeferred: true, opaqueForward: true, forwardOnly: false) == null
                      && Issue.WorldContentVariant(deferred: false, hostedDeferred: true) == null
                      && Issue.WorldContentVariant(deferred: true, hostedDeferred: false) == null
                      && Issue.WorldContentVariant(deferred: true, hostedDeferred: false, blendForward: false, altersAlpha: true) == null
                      && Issue.WorldContentVariant(deferred: false, hostedDeferred: false, blendForward: true, altersAlpha: false) == null
+                     && Issue.WorldContentVariant(deferred: false, hostedDeferred: false, blendForward: true, altersAlpha: false, opaqueForward: false, forwardOnly: true) == null
                      && Issue.WorldContentVariant(deferred: false, hostedDeferred: false, blendForward: false, altersAlpha: true) == null,
-                     "world issue selected a content variant outside deferred G-buffer or blended alpha-altering forward hosting");
+                     "world issue selected a content variant outside deferred G-buffer, opaque forward-only, or blended alpha-altering forward hosting");
         check.Expect(!Issue.SplitsSolid(WashBody, twin: false, decal: false, SA, ISA, unhostedAlpha: true)
                      && Issue.SplitsSolid(WashBody, twin: false, decal: false, SA, ISA, unhostedAlpha: false),
                      "a forward-only alpha-altering blended body split solid in Pass 1 without a deferred twin");

@@ -97,6 +97,11 @@ internal static unsafe class Issue
     internal static bool HostedBody(bool lit, int feat)
         => lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat) && ContentPrograms.HasDeferred(feat);
 
+    /// <summary>Does a lit, non-water batch draw a forward-only content pair (no deferred twin, e.g. post-lighting
+    /// colour edits such as wet sheen or palette tinting) via its lean forward program on opaque/cutout passes?</summary>
+    internal static bool ForwardOnlyHost(bool lit, int feat)
+        => lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat) && ContentPrograms.IsForwardOnly(feat);
+
     /// <summary>Does a lit blended batch need its lean forward content shader (<see cref="ContentVariant.Forward"/>)?
     /// True for any ready alpha-altering pair (e.g. <c>fs_plt_hair</c>): deferred-capable pairs draw <c>&gt;= 0.99</c>
     /// in Pass 1 and blend fringes in Pass 2, while forward-only pairs run whole in Pass 2 with depth writes instead
@@ -105,11 +110,16 @@ internal static unsafe class Issue
         => lit && ShaderFeatures.IsContent(feat) && ContentPrograms.AskReady(feat) && ContentPrograms.MayAlterAlpha(feat);
 
     /// <summary>The content variant a world batch may bind in <c>VkIssue</c>: <see cref="ContentVariant.Deferred"/>
-    /// inside the deferred G-buffer pass when the pair has a deferred twin, or lean <see cref="ContentVariant.Forward"/>
-    /// strictly for a blended alpha-altering pair whose coverage/alpha plain <c>LitBlended</c> cannot reproduce.</summary>
-    internal static ContentVariant? WorldContentVariant(bool deferred, bool hostedDeferred, bool blendForward = false, bool altersAlpha = false)
-        => deferred ? (hostedDeferred ? ContentVariant.Deferred : null)
+    /// inside the deferred G-buffer pass when the pair has a deferred twin; lean <see cref="ContentVariant.Forward"/>
+    /// for a blended alpha-altering pair whose coverage/alpha plain <c>LitBlended</c> cannot reproduce, or for an
+    /// opaque/cutout forward-only pair (no deferred twin) so it runs its own shader with G-buffer writes masked off.</summary>
+    internal static ContentVariant? WorldContentVariant(bool deferred, bool hostedDeferred,
+                                                        bool blendForward = false, bool altersAlpha = false,
+                                                        bool opaqueForward = false, bool forwardOnly = false)
+        => deferred ? (hostedDeferred ? ContentVariant.Deferred
+                       : opaqueForward && forwardOnly ? ContentVariant.Forward : null)
          : blendForward && altersAlpha ? ContentVariant.Forward
+         : opaqueForward && forwardOnly ? ContentVariant.Forward
          : null;
 
     /// <summary>Should the blended pass skip the plain <c>LitBlended</c> fallback when no custom forward shader bound?

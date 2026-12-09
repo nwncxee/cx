@@ -301,7 +301,9 @@ public sealed unsafe partial class AlloyRenderer
         f.EnvAlpha = (_oSlots[slot] & EnvSlot) != 0;
         int feat = ShaderFeatures.WithPose((int)_oFeat[slot * 4], _oBone[slot] >= 0);
         // both caster twins, because one list stages for the single views and the layered ones alike
-        f.Content = (ContentPrograms.HasDeferred(feat) || (f.Blended && (ContentPrograms.Cuts(feat) || ContentPrograms.SetsAlpha(feat))))
+        f.Content = (ContentPrograms.HasDeferred(feat)
+                     || (!f.Blended && ContentPrograms.IsForwardOnly(feat))
+                     || (f.Blended && (ContentPrograms.Cuts(feat) || ContentPrograms.SetsAlpha(feat))))
                     && ContentPrograms.OwnDepth(feat)
                     && ContentPrograms.CastProgram(feat, false) != 0
                     && ContentPrograms.CastProgram(feat, true) != 0 ? feat : 0;
