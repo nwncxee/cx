@@ -55,6 +55,7 @@ pub struct QuickbarLayoutState {
     pub grip: f32,
     pub gap_x: f32,
     pub gap_y: f32,
+    pub cell_w: f32,
     pub strips: i32,
     pub side_by_side: u8,
     pub _pad: [u8; 3],
@@ -72,6 +73,7 @@ impl Default for QuickbarLayoutState {
             grip: GRIP_PX,
             gap_x: GAP_PX,
             gap_y: GAP_PX,
+            cell_w: CELL_PX,
             strips: 1,
             side_by_side: 0,
             _pad: [0; 3],
@@ -314,12 +316,22 @@ pub fn screen_rect(vp_w: i32, vp_h: i32, gui_scale: f32, enabled: bool, align: i
 }
 
 /// Vertical draw bands for paired quickbar item slots (`QuickbarService.DualSlotBands`).
+///
+/// Vanilla quickbar buttons are 2:1 wide (`0.67 x 0.33`) and always draw the offhand centered on top
+/// of the mainhand, so an unrotated offhand (shields, daggers) spans 25–50% of the button width while
+/// a rotated mainhand weapon protrudes on both sides. Capping an unrotated offhand (`!rot2`) to a
+/// centered band of height `min(h, bw * 0.5)` preserves vanilla's 2:1 proportions at any slot aspect
+/// ratio (shrinking to 50% height in 1:1 square slots and using full height in 2:1 vanilla-wide slots).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-pub fn dual_slot_bands(y0: f32, y1: f32, rot1: bool, rot2: bool) -> (f32, f32, f32, f32) {
+pub fn dual_slot_bands(y0: f32, y1: f32, bw: f32, rot1: bool, rot2: bool) -> (f32, f32, f32, f32) {
+    let h = y1 - y0;
     if rot1 && rot2 {
-        let h = y1 - y0;
         (y0, y0 + h * 0.65, y0 + h * 0.35, y1)
+    } else if !rot2 {
+        let band_h = h.min(bw * 0.5).max(0.0);
+        let pad = (h - band_h) * 0.5;
+        (y0, y1, y0 + pad, y1 - pad)
     } else {
         (y0, y1, y0, y1)
     }
@@ -328,8 +340,14 @@ pub fn dual_slot_bands(y0: f32, y1: f32, rot1: bool, rot2: bool) -> (f32, f32, f
 impl QuickbarLayoutState {
     #[inline]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn effective_cell_w(&self) -> f32 {
+        if self.cell_w > 0.0 { self.cell_w } else { CELL_PX }
+    }
+
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn step_x(&self) -> f32 {
-        CELL_PX + self.gap_x
+        self.effective_cell_w() + self.gap_x
     }
 
     #[inline]
@@ -341,10 +359,10 @@ impl QuickbarLayoutState {
     #[inline]
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     fn strip_w(&self) -> f32 {
-        (SLOTS as f32) * CELL_PX + ((SLOTS - 1) as f32) * self.gap_x
+        (SLOTS as f32) * self.effective_cell_w() + ((SLOTS - 1) as f32) * self.gap_x
     }
 
-    /// Recompute `w`, `h`, `s`, `grip`, `gap_x`, `gap_y`, `strips`, `side_by_side` preserving `(x, y)`.
+    /// Recompute `w`, `h`, `s`, `grip`, `gap_x`, `gap_y`, `cell_w`, `strips`, `side_by_side` preserving `(x, y)`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     #[allow(clippy::too_many_arguments)]
     pub fn layout(
@@ -355,11 +373,14 @@ impl QuickbarLayoutState {
         grip: bool,
         gap_x: f32,
         gap_y: f32,
+        cell_width: f32,
         max_w: f32,
         max_h: f32,
     ) {
         self.gap_x = gap_x.max(0.0);
         self.gap_y = gap_y.max(0.0);
+        let mult = if cell_width.is_finite() { cell_width.clamp(1.0, 2.0) } else { 1.0 };
+        self.cell_w = CELL_PX * mult;
         self.grip = if grip { GRIP_PX } else { 0.0 };
         self.strips = strips.clamp(1, SETS);
         self.side_by_side = u8::from(side_by_side);
@@ -409,10 +430,11 @@ impl QuickbarLayoutState {
                 0.0
             };
         let ly = PAD_PX + if sbs { 0.0 } else { (k as f32) * self.step_y() };
-        let cell = CELL_PX * self.s;
+        let cw = self.effective_cell_w() * self.s;
+        let ch = CELL_PX * self.s;
         let x0 = self.x + lx * self.s;
         let y0 = self.y + ly * self.s;
-        (x0, y0, x0 + cell, y0 + cell)
+        (x0, y0, x0 + cw, y0 + ch)
     }
 
     #[inline]
@@ -461,7 +483,7 @@ mod tests {
     #[test]
     fn layout_geometry_hit_test_and_dual_bands() {
         let mut st = QuickbarLayoutState::default();
-        st.layout(1.0, 2, false, true, GAP_PX, GAP_PX, 0.0, 0.0);
+        st.layout(1.0, 2, false, true, GAP_PX, GAP_PX, 1.0, 0.0, 0.0);
         st.x = 100.0;
         st.y = 200.0;
         assert_eq!(st.strips, 2);
@@ -471,9 +493,25 @@ mod tests {
         assert!(st.grip_at(105.0, 210.0));
         assert!(!st.grip_at(140.0, 210.0));
         let (x0, y0, x1, y1) = st.slot_rect(0);
+        assert_eq!(x1 - x0, 45.0);
+        assert_eq!(y1 - y0, 45.0);
         assert_eq!(st.slot_at((x0 + x1) * 0.5, (y0 + y1) * 0.5, 0), 12);
-        assert_eq!(dual_slot_bands(10.0, 110.0, true, true), (10.0, 75.0, 45.0, 110.0));
-        assert_eq!(dual_slot_bands(10.0, 110.0, true, false), (10.0, 110.0, 10.0, 110.0));
+
+        st.layout(1.0, 1, false, true, GAP_PX, GAP_PX, 2.0, 0.0, 0.0);
+        st.x = 100.0;
+        st.y = 200.0;
+        let (wx0, wy0, wx1, wy1) = st.slot_rect(0);
+        assert_eq!(wx1 - wx0, 90.0);
+        assert_eq!(wy1 - wy0, 45.0);
+        assert_eq!(st.slot_at(wx1 - 2.0, (wy0 + wy1) * 0.5, 0), 0);
+        assert_eq!(st.slot_at(wx1 + 10.0, (wy0 + wy1) * 0.5, 0), 1);
+
+        assert_eq!(dual_slot_bands(10.0, 110.0, 100.0, true, true), (10.0, 75.0, 45.0, 110.0));
+        assert_eq!(dual_slot_bands(10.0, 110.0, 100.0, true, false), (10.0, 110.0, 35.0, 85.0));
+        assert_eq!(dual_slot_bands(10.0, 110.0, 100.0, false, false), (10.0, 110.0, 35.0, 85.0));
+        assert_eq!(dual_slot_bands(10.0, 110.0, 100.0, false, true), (10.0, 110.0, 10.0, 110.0));
+        assert_eq!(dual_slot_bands(10.0, 110.0, 150.0, true, false), (10.0, 110.0, 22.5, 97.5));
+        assert_eq!(dual_slot_bands(10.0, 110.0, 200.0, true, false), (10.0, 110.0, 10.0, 110.0));
     }
 
     #[test]

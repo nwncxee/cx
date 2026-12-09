@@ -136,10 +136,19 @@ internal static unsafe partial class QuickbarNative
         check.Expect(QuickbarService.TipSignature(single) != QuickbarService.TipSignature(paired),
                      "adding a secondary item to an item slot invalidates the cached tooltip signature");
 
-        QuickbarService.DualSlotBands(10f, 50f, true, false, out float a0, out float a1, out float b0, out float b1);
+        QuickbarService.DualSlotBands(10f, 50f, 40f, true, false, out float a0, out float a1, out float b0, out float b1);
+        check.Expect(a0 == 10f && a1 == 50f && b0 == 20f && b1 == 40f,
+                     $"square weapon+shield fits the offhand to the centred 2:1 band over the mainhand ({a0}..{a1}, {b0}..{b1})");
+        QuickbarService.DualSlotBands(10f, 50f, 80f, true, false, out a0, out a1, out b0, out b1);
         check.Expect(a0 == 10f && a1 == 50f && b0 == 10f && b1 == 50f,
-                     $"weapon+shield keeps both centered on the slot ({a0}..{a1}, {b0}..{b1})");
-        QuickbarService.DualSlotBands(10f, 50f, true, true, out a0, out a1, out b0, out b1);
+                     $"2:1 wide weapon+shield uses full slot height for the offhand ({a0}..{a1}, {b0}..{b1})");
+        QuickbarService.DualSlotBands(10f, 50f, 40f, false, false, out a0, out a1, out b0, out b1);
+        check.Expect(a0 == 10f && a1 == 50f && b0 == 20f && b1 == 40f,
+                     $"unrotated mainhand+offhand keeps the offhand in the centred 2:1 band ({a0}..{a1}, {b0}..{b1})");
+        QuickbarService.DualSlotBands(10f, 50f, 40f, false, true, out a0, out a1, out b0, out b1);
+        check.Expect(a0 == 10f && a1 == 50f && b0 == 10f && b1 == 50f,
+                     $"unrotated mainhand with rotated offhand keeps both centred ({a0}..{a1}, {b0}..{b1})");
+        QuickbarService.DualSlotBands(10f, 50f, 40f, true, true, out a0, out a1, out b0, out b1);
         check.Expect(a0 == 10f && a1 == 36f && b0 == 24f && b1 == 50f,
                      $"dual-wielded rotated weapons split into upper and lower bands ({a0}..{a1}, {b0}..{b1})");
     }

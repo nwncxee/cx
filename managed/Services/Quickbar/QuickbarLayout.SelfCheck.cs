@@ -62,6 +62,16 @@ internal sealed partial class QuickbarLayout
             check.Expect(l.W <= 1912.01f && l.H <= 1072.01f, $"3x side-by-side {strips} strip(s) fits 1080p cap ({l.W}x{l.H})");
         }
 
+        l.Layout(1f, 1, false, cellWidth: 2f);
+        l.X = 100f; l.Y = 200f;
+        l.SlotRect(0, out x0, out y0, out x1, out y1);
+        check.Expect(l.W == 1127.5f && l.H == 52.5f && x0 == 116.25f && x1 == 206.25f && y0 == 203.75f && y1 == 248.75f,
+                     $"2x wide slots match vanilla 2:1 proportions ({l.W}x{l.H}, slot 0 ({x0},{y0})-({x1},{y1}))");
+        check.Expect(l.SlotAt(200f, 220f, 0) == 0 && l.SlotAt(215f, 220f, 0) == 1,
+                     $"2x wide slot hit-test uses widened step ({l.SlotAt(200f, 220f, 0)}, {l.SlotAt(215f, 220f, 0)})");
+        l.Layout(3f, 3, sideBySide: true, maxW: 1912f, maxH: 1072f, cellWidth: 2f);
+        check.Expect(l.W <= 1912.01f && l.H <= 1072.01f, $"3x side-by-side 2x-wide fits 1080p cap ({l.W}x{l.H})");
+
         var keys = new QuickbarKeys();
         static int Fake(string n) => n switch { "F1" => 1001, "F2" => 1002, "F12" => 1012, "1" => 49, "q" => 113, "Keypad +" => 1100, "-" => 45, _ => 0 };
         int bad = keys.Parse(0, "F1 F2 - - - - - - - - - F12", Fake);

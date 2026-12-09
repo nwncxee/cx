@@ -553,6 +553,7 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 | quickbar.rows | Sets shown | D | 1 (as vanilla) / 2 (+ Shift) / 3 (+ Shift, Ctrl) · 1 | U | L | CX quickbar | More sets show the Shift and Ctrl buttons all the time instead of on the modifier press. One set swaps while Shift or Ctrl is held, as the game's bar does. |
 | quickbar.arrange | Arrange sets | D | Stacked / Side by side · Stacked | U | L | CX quickbar | Stacked puts Shift above plain and Ctrl above Shift; side by side lines them up plain, Shift, Ctrl from the left. |
 | quickbar.size | Size | S | 0.5–3 × step 0.05 · 1 | U | L | CX quickbar | Scale over the UI font scale. |
+| quickbar.cellwidth | Slot width | S | 1–2 × step 0.05 · 1 | U | L | CX quickbar | Width of each CX quickbar button relative to its height; 1× is square, 2× matches vanilla's 2:1 wide buttons. |
 | quickbar.opacity | Background opacity | S | 0.2–1 step 0.05 · 0.92 | U | L | CX quickbar | Background opacity of the CX quickbar. |
 | quickbar.labels | Show key labels | T | on | U | L | CX quickbar | Each button's key in its corner. |
 | quickbar.abovenui | Draw above NUI | T | off | U | L | CX quickbar | The CX quickbar draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers the CX quickbar. |

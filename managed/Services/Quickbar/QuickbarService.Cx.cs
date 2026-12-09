@@ -417,7 +417,7 @@ public sealed unsafe partial class QuickbarService
             l.SlotRect(i, out float x0, out float y0, out float x1, out float y1);
             float alpha = q.Disabled || (_cx.SlotDrag && l.ButtonOf(i, _cx.Held) == _cx.SlotFrom) ? GhostAlpha : 1f, inset = 2f * s;
             if (q.Type == QuickbarNative.TypeItem) DrawItemSlot(q, x0 + inset, y0 + inset, x1 - inset, y1 - inset, alpha);
-            else TextRig.DrawIcon(q.Icon, x0 + inset, y0 + inset, x1 - x0 - 2f * inset, y1 - y0 - 2f * inset, alpha);
+            else DrawSquareIcon(q.Icon, x0 + inset, y0 + inset, x1 - inset, y1 - inset, alpha);
         }
         TextRig.DrawBatch(over.AsSpan(), over.VertexCount);
         DrawEngineDrag(mx, my);
@@ -497,9 +497,9 @@ public sealed unsafe partial class QuickbarService
         int mx = -1, my = -1;
         if (EngineFn.SdlGetMouseState != null) EngineFn.SdlGetMouseState(&mx, &my);
         QuickSlot q = QuickbarNative.Read(QuickbarNative.Panel(), _cx.SlotFrom);
-        float half = QuickbarLayout.CellPx * _cx.Layout.S / 2f;
-        if (q.Type == QuickbarNative.TypeItem) DrawItemSlot(q, mx - half, my - half, mx + half, my + half, 1f);
-        else TextRig.DrawIcon(q.Icon, mx - half, my - half, 2f * half, 2f * half, 1f);
+        float halfW = _cx.Layout.CellW / 2f, halfH = _cx.Layout.Cell / 2f;
+        if (q.Type == QuickbarNative.TypeItem) DrawItemSlot(q, mx - halfW, my - halfH, mx + halfW, my + halfH, 1f);
+        else DrawSquareIcon(q.Icon, mx - halfW, my - halfH, mx + halfW, my + halfH, 1f);
     }
 
     /// <summary>The engine's dragged icon again, over the bar: the engine draws it in its GUI scene, under every CX window.
@@ -542,23 +542,30 @@ public sealed unsafe partial class QuickbarService
         return Spellbook.MetaMagicDef.ShortLetter(meta);
     }
 
-    /// <summary>Vertical draw bands for a paired item slot: weapon+shield stays centred, while two horizontally rotated
-    /// weapons split slightly so the upper blade does not obscure the lower one.</summary>
-    internal static void DualSlotBands(float y0, float y1, bool rot1, bool rot2,
+    /// <summary>Vertical draw bands for a paired item slot: an unrotated offhand (shields, daggers) fits the centred 2:1
+    /// band matching vanilla's quickbar proportions over the mainhand, while two horizontally rotated weapons split slightly
+    /// so the upper blade does not obscure the lower one.</summary>
+    internal static void DualSlotBands(float y0, float y1, float bw, bool rot1, bool rot2,
                                        out float a0, out float a1, out float b0, out float b1)
-        => RustHost.QuickbarDualSlotBands(y0, y1, rot1, rot2, out a0, out a1, out b0, out b1);
+        => RustHost.QuickbarDualSlotBands(y0, y1, bw, rot1, rot2, out a0, out a1, out b0, out b1);
+
+    private static void DrawSquareIcon(string icon, float x0, float y0, float x1, float y1, float alpha)
+    {
+        float side = Math.Min(x1 - x0, y1 - y0);
+        TextRig.DrawIcon(icon, (x0 + x1 - side) / 2f, (y0 + y1 - side) / 2f, side, side, alpha);
+    }
 
     private static void DrawItemSlot(in QuickSlot q, float x0, float y0, float x1, float y1, float alpha)
     {
         bool rot1 = RadialIcons.CanRotate((IntPtr)q.Item);
         if (!QuickbarNative.HasItem(q.Item2))
         {
-            if (!string.IsNullOrEmpty(q.Icon)) TextRig.DrawIcon(q.Icon, x0, y0, x1 - x0, y1 - y0, alpha);
+            if (!string.IsNullOrEmpty(q.Icon)) DrawSquareIcon(q.Icon, x0, y0, x1, y1, alpha);
             DrawItem(q.Item, x0, y0, x1, y1, alpha, rot1);
             return;
         }
         bool rot2 = RadialIcons.CanRotate((IntPtr)q.Item2);
-        DualSlotBands(y0, y1, rot1, rot2, out float a0, out float a1, out float b0, out float b1);
+        DualSlotBands(y0, y1, x1 - x0, rot1, rot2, out float a0, out float a1, out float b0, out float b1);
         DrawItem(q.Item, x0, a0, x1, a1, alpha, rot1);
         DrawItem(q.Item2, x0, b0, x1, b1, alpha, rot2);
     }
@@ -593,7 +600,8 @@ public sealed unsafe partial class QuickbarService
         l.Layout(Metrics.Scale * QuickbarKnobs.Size.V, _cx.Binding ? QuickbarLayout.Sets : QuickbarKnobs.Rows.V,
                  QuickbarKnobs.Arrange.V == QuickbarKnobs.SideBySide, grip: !QuickbarKnobs.Locked.V,
                  QuickbarKnobs.GapX.V, QuickbarKnobs.GapY.V,
-                 maxW: vw > 0 ? vw - 8f : 0f, maxH: vh > 0 ? vh - 8f : 0f);
+                 maxW: vw > 0 ? vw - 8f : 0f, maxH: vh > 0 ? vh - 8f : 0f,
+                 cellWidth: QuickbarKnobs.CellWidth.V);
         if (!QuickbarKnobs.Placed.V) { l.X = (vw - l.W) / 2f; l.Y = vh - l.H; }
         else { l.X = QuickbarKnobs.X.V; l.Y = QuickbarKnobs.Y.V; }
         l.X = Window.ClampAxis(l.X, l.W, vw); l.Y = Window.ClampAxis(l.Y, l.H, vh);

@@ -20,28 +20,30 @@ internal sealed partial class QuickbarLayout
     public bool SideBySide { get; private set; }
     /// <summary>Design px of the grip as laid out: <see cref="GripPx"/>, or 0 while the position is locked.</summary>
     public float Grip { get; private set; } = GripPx;
-    /// <summary>Design px between two buttons across and between two rows.</summary>
+    /// <summary>Design px between two buttons across and between two rows, and a button's design width.</summary>
     public float GapX { get; private set; } = GapPx;
     public float GapY { get; private set; } = GapPx;
+    public float CellWPx { get; private set; } = CellPx;
 
     public float Cell => CellPx * S;
+    public float CellW => CellWPx * S;
     /// <summary>Slots drawn: every strip's twelve.</summary>
     public int Count => Strips * Slots;
 
     private RustQuickbarLayoutState ToRust() => new()
     {
-        X = X, Y = Y, W = W, H = H, S = S, Grip = Grip, GapX = GapX, GapY = GapY,
+        X = X, Y = Y, W = W, H = H, S = S, Grip = Grip, GapX = GapX, GapY = GapY, CellW = CellWPx,
         Strips = Strips, SideBySide = SideBySide ? (byte)1 : (byte)0,
     };
 
     /// <summary>Size the bar for Size <paramref name="s"/>, <paramref name="strips"/> sets shown (clamped 1..3), their
-    /// arrangement, whether it has a grip (none while locked), spacing and optional viewport caps.</summary>
+    /// arrangement, whether it has a grip (none while locked), spacing, cell width ratio and optional viewport caps.</summary>
     public void Layout(float s, int strips, bool sideBySide, bool grip = true, float gapX = GapPx, float gapY = GapPx,
-                       float maxW = 0f, float maxH = 0f)
+                       float maxW = 0f, float maxH = 0f, float cellWidth = 1f)
     {
         RustQuickbarLayoutState st = ToRust();
-        RustHost.QuickbarLayoutCompute(ref st, s, strips, sideBySide, grip, gapX, gapY, maxW, maxH);
-        W = st.W; H = st.H; S = st.S; Grip = st.Grip; GapX = st.GapX; GapY = st.GapY;
+        RustHost.QuickbarLayoutCompute(ref st, s, strips, sideBySide, grip, gapX, gapY, cellWidth, maxW, maxH);
+        W = st.W; H = st.H; S = st.S; Grip = st.Grip; GapX = st.GapX; GapY = st.GapY; CellWPx = st.CellW;
         Strips = st.Strips; SideBySide = st.SideBySide != 0;
     }
 

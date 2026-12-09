@@ -531,6 +531,7 @@ pub unsafe extern "C" fn cxrs_quickbar_layout(
     grip: u8,
     gap_x: f32,
     gap_y: f32,
+    cell_width: f32,
     max_w: f32,
     max_h: f32,
 ) {
@@ -538,7 +539,7 @@ pub unsafe extern "C" fn cxrs_quickbar_layout(
         return;
     }
     let mut cur = unsafe { core::ptr::read_unaligned(st) };
-    cur.layout(s, strips, side_by_side != 0, grip != 0, gap_x, gap_y, max_w, max_h);
+    cur.layout(s, strips, side_by_side != 0, grip != 0, gap_x, gap_y, cell_width, max_w, max_h);
     unsafe { core::ptr::write_unaligned(st, cur) };
 }
 
@@ -642,6 +643,7 @@ pub unsafe extern "C" fn cxrs_quickbar_grip_at(
 pub unsafe extern "C" fn cxrs_quickbar_dual_slot_bands(
     y0: f32,
     y1: f32,
+    bw: f32,
     rot1: u8,
     rot2: u8,
     out_a0: *mut f32,
@@ -649,7 +651,7 @@ pub unsafe extern "C" fn cxrs_quickbar_dual_slot_bands(
     out_b0: *mut f32,
     out_b1: *mut f32,
 ) {
-    let (a0, a1, b0, b1) = dual_slot_bands(y0, y1, rot1 != 0, rot2 != 0);
+    let (a0, a1, b0, b1) = dual_slot_bands(y0, y1, bw, rot1 != 0, rot2 != 0);
     if !out_a0.is_null() {
         unsafe { *out_a0 = a0 };
     }
@@ -1023,10 +1025,11 @@ mod tests {
         assert_eq!(offset_of!(IconFrame, cw), 4);
         assert_eq!(offset_of!(IconFrame, ch), 6);
 
-        assert_eq!(size_of::<QuickbarLayoutState>(), 40);
+        assert_eq!(size_of::<QuickbarLayoutState>(), 44);
         assert_eq!(offset_of!(QuickbarLayoutState, x), 0);
-        assert_eq!(offset_of!(QuickbarLayoutState, strips), 32);
-        assert_eq!(offset_of!(QuickbarLayoutState, side_by_side), 36);
+        assert_eq!(offset_of!(QuickbarLayoutState, cell_w), 32);
+        assert_eq!(offset_of!(QuickbarLayoutState, strips), 36);
+        assert_eq!(offset_of!(QuickbarLayoutState, side_by_side), 40);
 
         assert_eq!(size_of::<DragStateMachine>(), 16);
         assert_eq!(offset_of!(DragStateMachine, slop_px), 0);
@@ -1072,10 +1075,13 @@ mod tests {
             assert_eq!(out_pos, [2, 1]);
 
             let mut qb = QuickbarLayoutState::default();
-            cxrs_quickbar_layout(&mut qb, 1.0, 2, 0, 1, 2.0, 2.0, 0.0, 0.0);
+            cxrs_quickbar_layout(&mut qb, 1.0, 2, 0, 1, 2.0, 2.0, 1.0, 0.0, 0.0);
             assert_eq!(qb.strips, 2);
+            assert_eq!(qb.cell_w, 36.0);
             assert_eq!(cxrs_quickbar_slot_at(&qb, 50.0, 10.0, 0), 12);
             assert_eq!(cxrs_quickbar_slot_at(core::ptr::null(), 0.0, 0.0, 0), -1);
+            cxrs_quickbar_layout(&mut qb, 1.0, 1, 0, 1, 2.0, 2.0, 2.0, 0.0, 0.0);
+            assert_eq!(qb.cell_w, 72.0);
 
             let mut sm = DragStateMachine::default();
             assert_eq!(cxrs_nui_items_drag_press(&mut sm, 1, 10, 10), 1);
