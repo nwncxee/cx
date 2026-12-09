@@ -698,7 +698,7 @@ internal static partial class DbSelfCheck
         bool ok = r >= 0 && bare >= 0
                && MeshArena.StreamProbe(r, 0, out uint t0, out uint p0) && t0 == 0x400001FFu && p0 == 0xFF4080C0u
                && MeshArena.StreamProbe(r, 2, out uint t2, out _) && t2 == 0xE0100000u
-               && MeshArena.StreamProbe(bare, 0, out uint tb, out uint pb) && tb == 0u && pb == 0xFFFFFFFFu;
+               && MeshArena.StreamProbe(bare, 0, out uint tb, out uint pb) && tb == 0u && pb == MeshArena.PaintDefault;
         if (r >= 0) MeshArena.Release(r);
         if (bare >= 0) MeshArena.Release(bare);
         MeshArena.FrameEdgeForCheck();

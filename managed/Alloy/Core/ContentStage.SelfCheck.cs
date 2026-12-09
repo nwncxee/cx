@@ -462,6 +462,24 @@ internal static partial class ContentStage
         check.Expect(unlitCut.Refused == null && unlitCut.Post && unlitCut.UnlitPost && !unlitCut.ForwardOnly
                      && unlitCut.SetsAlpha && unlitCut.Cuts,
                      $"an unlit post overwrite with non-1.0 alpha must mark Cuts as well as SetsAlpha ({unlitCut.RouteNote})");
+        // VertexPrimitiveFlat::SetupArrays binds .mdl colors (+0x29c, VDO 0x80) to vCustomColor and static lighting
+        // (+0x90, VDO 0x01) to vColor; both default to (0, 0, 0, 1) when disabled.
+        string envV = AlloyRenderer.ContentEnvVs;
+        check.Expect(envV.Contains("#define vCustomColor aPaint", System.StringComparison.Ordinal)
+                     && envV.Contains("#define vColor COLOR_BLACK", System.StringComparison.Ordinal)
+                     && !envV.Contains("#define vCustomColor COLOR_WHITE", System.StringComparison.Ordinal)
+                     && !envV.Contains("#define vColor aPaint", System.StringComparison.Ordinal),
+                     "cx_content_v must map vCustomColor to aPaint (.mdl colors) and vColor to COLOR_BLACK");
+        const string VColStage = "#define SHADER_TYPE 1\n#include \"inc_standard\"\nattribute vec4 vCustomColor;\n"
+                               + "attribute vec4 vColor;\nvarying float fWind;\nvoid main()\n{\n    ApplyStandardShader();\n"
+                               + "    fWind = vCustomColor.r + vColor.r;\n}\n";
+        Result vcol = Translate("cx_sc_vcol", false, n => n == "cx_sc_vcol" ? VColStage : null,
+                                AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
+        check.Expect(vcol.Refused == null && !vcol.Host.Contains("attribute vec4 vCustomColor")
+                     && !vcol.Host.Contains("attribute vec4 vColor")
+                     && vcol.Host.Contains("fWind = vCustomColor.r + vColor.r;")
+                     && !vcol.Notes.Any(n => n.Contains("vCustomColor") || n.Contains("vColor")),
+                     $"vertex stage reading vCustomColor/vColor failed translation: {vcol.Refused}");
         log.Info(check.Ok ? "ContentStage.SelfCheck: passed" : "ContentStage.SelfCheck: FAILED");
         return check.Ok;
     }

@@ -47,6 +47,10 @@ internal static unsafe partial class GuiPassVk
             "...and vTcIn the UV location");
         check.Expect(!located.Contains("attribute vec3 vPos;", StringComparison.Ordinal),
             "...with no unlocated declaration left behind");
+        string colLoc = GuiContent.Located("attribute vec4 vCustomColor;\nattribute vec4 vColor;\n");
+        check.Expect(colLoc.Contains($"layout(location = {AlloyRenderer.LocPaint}) in vec4 vCustomColor;", StringComparison.Ordinal)
+                  && colLoc.Contains($"layout(location = {GuiContent.UnusedLoc}) in vec4 vColor;", StringComparison.Ordinal),
+            "vCustomColor binds to the arena's paint stream and vColor to the unused location");
         check.Expect(GuiContent.Vulkan(FixtureFs).StartsWith("#version 460 core\n", StringComparison.Ordinal)
                   && GuiContent.Vulkan(FixtureFs).Contains("#define texture2D texture", StringComparison.Ordinal),
             "the engine's version line is raised and its defines kept");

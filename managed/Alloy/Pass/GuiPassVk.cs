@@ -460,7 +460,7 @@ internal static unsafe partial class GuiPassVk
     }
 
     /// <summary>The mesh arena's layout for the GUI path, which also feeds the one location a content stage may
-    /// declare that no Alloy stage does -- the engine's <c>vCustomColor</c> -- from the vertex-paint word, because
+    /// declare that no Alloy stage does -- the engine's <c>vColor</c> -- from the vertex-paint word, because
     /// Vulkan has no attribute for an input nothing feeds. <see cref="GuiPass.LocColor"/> is the lightmap chart's
     /// location here and stays it, as GL's own arena vertex array leaves it.</summary>
     private static VertexLayoutDesc ArenaLayout(MeshArena.Fmt f)

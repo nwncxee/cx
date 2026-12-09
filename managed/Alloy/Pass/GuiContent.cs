@@ -30,12 +30,13 @@ internal static unsafe partial class GuiContent
     }
 
     /// <summary>The engine's attribute names (<c>GLRender::ConnectShaderData</c>) bound to the locations the mesh
-    /// arena's VAO carries those streams at: vertex colour is the arena's paint word, and UV sets 1..3 sit where
-    /// the engine puts them. <c>vCustomColor</c> has no stream, so it takes a location the arena never enables.</summary>
+    /// arena's VAO carries those streams at: <c>vCustomColor</c> is the mesh's authored vertex-colour stream, UV sets
+    /// 1..3 sit where the engine puts them, and <c>vColor</c> (baked static lighting) has no stream so it takes a
+    /// location the arena never enables.</summary>
     private static readonly (string, uint)[] Attribs =
     {
         ("vPos", AlloyRenderer.LocPos), ("vTcIn", AlloyRenderer.LocUv), ("vNormal", AlloyRenderer.LocNrm),
-        ("vColor", AlloyRenderer.LocPaint), ("vCustomColor", UnusedLoc), ("vIndex", AlloyRenderer.LocBoneIdx),
+        ("vColor", UnusedLoc), ("vCustomColor", AlloyRenderer.LocPaint), ("vIndex", AlloyRenderer.LocBoneIdx),
         ("vWeight", AlloyRenderer.LocBoneW), ("vTcIn1", AlloyRenderer.LocUvSet1), ("vTcIn2", AlloyRenderer.LocUvSet1 + 1),
         ("vTcIn3", AlloyRenderer.LocUvSet1 + 2),
     };

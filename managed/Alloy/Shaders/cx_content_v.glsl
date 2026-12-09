@@ -58,15 +58,18 @@ mat4 cxConV, cxConVInv, cxConMv, cxConMvp, cxConProj, cxConVpGl;
 #define vNormal aNrm
 #define vTangent (aTangent.xyz)
 #define fHandedness (aTangent.w)
-#define vColor aPaint
+// VertexPrimitiveFlat::SetupArrays (@0x558920) puts the mesh's authored .mdl colors pool (+0x29c, VDO bit 0x80)
+// on attrib 3 (vCustomColor) and the part's baked static-lighting pool (+0x90, VDO bit 0x01) on attrib 2 (vColor).
+// When either pool is absent, GLRender::SetVertexDataObject leaves that attrib disabled, so GL supplies (0, 0, 0, 1).
+#define vCustomColor aPaint
 #define vIndex aBoneIdx
 #define vWeight aBoneWeight
 // The arena carries one UV set: the others read it, which is the set every stock model fills.
 #define vTcIn1 aUV
 #define vTcIn2 aUV
 #define vTcIn3 aUV
-// No arena stream: the engine's own values for a world part that sets none.
-#define vCustomColor COLOR_WHITE
+// No arena stream: staticLighting is 0 under Alloy, so vColor reads GL's disabled-attrib default (0, 0, 0, 1).
+#define vColor COLOR_BLACK
 #define vStaticLightDir (vec3(0.0))
 #define fProjectionFrontal 0.0
 

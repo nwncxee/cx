@@ -820,7 +820,7 @@ public static partial class PartTree
             for (int s = 0; s < 4; s++)
                 if (into.Uv[s].Length != 0)
                     into.Uv[s][vo + i] = i < src.Uv[s].Length ? src.Uv[s][i] : Vector2.Zero;
-            if (into.Colors.Length != 0) into.Colors[vo + i] = i < src.Colors.Length ? src.Colors[i] : 0xFFFFFFFFu;
+            if (into.Colors.Length != 0) into.Colors[vo + i] = i < src.Colors.Length ? src.Colors[i] : MeshArena.PaintDefault;
             if (into.Tangents.Length != 0)
             {
                 Vector4 t4 = i < src.Tangents.Length ? src.Tangents[i] : default;
