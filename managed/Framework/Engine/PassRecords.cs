@@ -203,17 +203,17 @@ public struct ParticleRec
     public float PrevW;
 }
 
-/// <summary>One texel of the weather track texture.</summary>
+/// <summary>One texel of the weather track texture: depth, stamp time, packed tile/kind tag, and foot height.</summary>
 public struct TrackTexel
 {
-    /// <summary>Print depth.</summary>
+    /// <summary>Print depth, 0..1.</summary>
     public float Depth;
     /// <summary>When the print was stamped.</summary>
     public float Stamp;
-    /// <summary>Tile repeat the print belongs to, x.</summary>
-    public float TileX;
-    /// <summary>Tile repeat the print belongs to, y.</summary>
-    public float TileY;
+    /// <summary>Packed integer tag (exact in float32): tile repeat (x, y) in bits 0..19 and surface kind in bits 20..22.</summary>
+    public float Tag;
+    /// <summary>World height (Z, metres) where the foot came down, preventing prints from bleeding across vertical layers.</summary>
+    public float FootZ;
 }
 
 /// <summary>One RGBA8 texel.</summary>

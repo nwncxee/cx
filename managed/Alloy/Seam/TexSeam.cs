@@ -556,6 +556,7 @@ internal static class MaterialParams
             "cxorm" => ParamName.CxOrm,
             "cxsnowcover" => ParamName.CxSnowCover,
             "cxrainwetness" => ParamName.CxRainWetness,
+            "cxfootprints" => ParamName.CxFootprints,
             _ => ParamName.None,
         };
 
@@ -589,6 +590,8 @@ internal static class MaterialParams
             "CxSnowCover is not mapped to its ParamName, case-insensitively");
         Expect(ParamOf("CxRainWetness") == ParamName.CxRainWetness && ParamOf("cxrainwetness") == ParamName.CxRainWetness,
             "CxRainWetness is not mapped to its ParamName, case-insensitively");
+        Expect(ParamOf("CxFootprints") == ParamName.CxFootprints && ParamOf("cxfootprints") == ParamName.CxFootprints,
+            "CxFootprints is not mapped to its ParamName, case-insensitively");
         Expect(ParamOf("NotAParam") == ParamName.None, "an unknown parameter name resolved to a parameter");
 
         (long sv_s, long sv_r, long sv_u, long sv_a, long sv_f) = (_sets, _resets, _unknown, _applied, _filtered);
@@ -638,6 +641,20 @@ internal static class MaterialParams
         p = default;
         Apply(obj, ref p);
         Expect(p.SlotFlags == 0 && !Any, "an empty CxSnowCover reset left an override behind");
+
+        Set(obj, "CxFootprints", "3", null, null);
+        p = default;
+        p.SetOrm(true);
+        Apply(obj, ref p);
+        Expect(p.Footprints == FootprintMode.Sand && p.Orm, "CxFootprints 3 override did not land or disturbed CxOrm");
+        Set(obj, "CxFootprints", "0", null, null);
+        p = default;
+        Apply(obj, ref p);
+        Expect(p.Footprints == FootprintMode.Off && !p.Orm, "CxFootprints 0 override did not set Off");
+        Set(obj, "CxFootprints", "", null, null);
+        p = default;
+        Apply(obj, ref p);
+        Expect(p.Footprints == FootprintMode.Auto && !Any, "an empty CxFootprints reset left an override behind");
 
         Set(obj, "Specularity", "0.9", null, null);
         Expect(Forget(obj) == 1 && !Any, "Forget did not drop the object's overrides");

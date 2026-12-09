@@ -61,6 +61,9 @@ internal static unsafe partial class Weather
             return;
         _colType = Column("FootstepType"u8);
         _colSize = Column("SIZECATEGORY"u8);
+        _surfCache.ColLabel = Column("Label"u8);
+        _surfCache.ColName = Column("Name"u8);
+        _surfCache.ColSound = Column("Sound"u8);
         for (int i = 0; i < _colPud.Length; i++) { _colPud[i] = Column(StepColumnName(StepKind.Puddles, i)); _colSnow[i] = Column(StepColumnName(StepKind.Snow, i)); }
         _wetArmed = true;
         static IntPtr Column(ReadOnlySpan<byte> name)
@@ -72,24 +75,27 @@ internal static unsafe partial class Weather
     }
 
     /// <summary>What a footfall knows of the creature that took it: where and which way, its own and its appearance's
-    /// footstep type (-1 unset), size category (0 unread), soft step, and its body's scene object (default: none).</summary>
+    /// footstep type (-1 unset), size category (0 unread), soft step, its body's scene object (default: none),
+    /// walkmesh surface material (-1 unknown), and owning area pointer (zero outside live gameplay).</summary>
     internal readonly record struct StepFacts(Vector3 At, Vector2 Facing, uint Id, bool Open, int OwnType, int AppearanceType,
-                                              int Size, bool Soft, DbId Body);
+                                              int Size, bool Soft, DbId Body, int Surface = -1, IntPtr AreaPtr = default);
 
     /// <summary>A footfall, from <see cref="Services.Anim.Footfall"/>'s <c>PlayFootstep</c> forward: the print and the
     /// splash, and the weather sound. True = the weather sound played, so the caller skips the engine's dry one. Cold: a
     /// few per second per walking creature.</summary>
     internal static bool Footstep(IntPtr creature)
     {
-        if (_off || !Enabled.V || FrameInputs.Interior || creature == IntPtr.Zero) return false;
+        if (_off || !Enabled.V || creature == IntPtr.Zero) return false;
+        bool outdoors = !FrameInputs.Interior;
         var o = new CNWCObject(creature);
         Vector3 p = o.Position, f = o.Orientation;
         Vec3 at = new() { X = p.X, Y = p.Y, Z = p.Z };
-        bool open = CasterPass.CoverOpen(p);
-        if (!open) _stepCounts.Sheltered++;
-        StepFacts s = Facts(creature, o.Id, p, new Vector2(f.X, f.Y), open);
+        bool open = outdoors && CasterPass.CoverOpen(p);
+        if (outdoors && !open) _stepCounts.Sheltered++;
+        int surface = _wetArmed && o.AreaPtr != IntPtr.Zero ? EngineFn.AreaGetSurfaceMaterial(o.AreaPtr, VectorArg.Of(&at)) : -1;
+        StepFacts s = Facts(creature, o.Id, p, new Vector2(f.X, f.Y), open, surface, o.AreaPtr);
         if (Shown(o)) StepDown(in s, TrackNow);
-        int surface = open && _wetArmed && o.AreaPtr != IntPtr.Zero ? EngineFn.AreaGetSurfaceMaterial(o.AreaPtr, VectorArg.Of(&at)) : -1;
+        if (!outdoors) return false;
         StepKind kind = ChooseStep(open, surface);
         return kind != StepKind.Engine && StepSound(creature, o, at, kind, in s);
     }
@@ -98,7 +104,7 @@ internal static unsafe partial class Weather
     internal static void StepDown(in StepFacts s, float now)
     {
         if (!Grounded(in s) && !Mounted(s.Body)) return;
-        if (!OwnFeet(in s, now)) FootDown(s.At, s.Facing, s.Id, now, s.Open, Stamp(in s));
+        if (!OwnFeet(in s, now)) FootDown(s.At, s.Facing, s.Id, now, s.Open, Stamp(in s), s.Surface, s.AreaPtr);
     }
 
     /// <summary>Whether <paramref name="body"/> carries its horse's hooves, which stand on the ground whatever footstep
@@ -123,7 +129,7 @@ internal static unsafe partial class Weather
 
     /// <summary>The creature's step facts, its type and size read where <c>PlayFootstep</c> reads them; a normal
     /// walker's while the step's tables are not reachable.</summary>
-    private static StepFacts Facts(IntPtr creature, uint id, Vector3 p, Vector2 facing, bool open)
+    private static StepFacts Facts(IntPtr creature, uint id, Vector3 p, Vector2 facing, bool open, int surface = -1, IntPtr areaPtr = default)
     {
         int own = -1, app = FootUnread, size = 0;
         bool soft = false;
@@ -143,7 +149,7 @@ internal static unsafe partial class Weather
                 EngineFn.C2DAGetINTEntry(t.Appearance, row, _colSize, &size);
             }
         }
-        return new StepFacts(p, facing, id, open, own, app, size, soft, BodyOf(creature));
+        return new StepFacts(p, facing, id, open, own, app, size, soft, BodyOf(creature), surface, areaPtr);
     }
 
     /// <summary>The rules' 2DA tables a step reads; zero while the rules are not reachable.</summary>
@@ -210,6 +216,23 @@ internal static unsafe partial class Weather
         EngineFn.SoundPlay3DOneShot(sound, &res, VectorArg.Of(&at), 0f, StepGroup(in s, creature == PlayerIdentity.Creature()), 0, 0);
         if (kind == StepKind.Snow) _stepCounts.Snow++; else _stepCounts.Wet++;
         return true;
+    }
+
+    /// <summary>A 2DA string cell copied into <paramref name="dst"/> (ASCII), returning the character count; zero-allocation.</summary>
+    private static int ReadCellChars(IntPtr twoda, int row, IntPtr column, Span<char> dst)
+    {
+        if (twoda == IntPtr.Zero || column == IntPtr.Zero || dst.IsEmpty) return 0;
+        byte* exo = stackalloc byte[ExoSize];
+        NativeMemory.Clear(exo, (nuint)ExoSize);
+        int n = 0;
+        if (EngineFn.C2DAGetCExoStringEntry(twoda, row, column, (IntPtr)exo) != 0)
+        {
+            byte* s = *(byte**)exo;
+            if (s != null)
+                while (n < dst.Length && s[n] != 0) { dst[n] = (char)s[n]; n++; }
+        }
+        EngineFn.ExoStringDtor((IntPtr)exo);
+        return n;
     }
 
     /// <summary>A footstepsounds.2da cell as a CResRef in <paramref name="res"/>; false when it is empty.</summary>

@@ -479,12 +479,29 @@ internal static partial class DbSelfCheck
                          && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == AlloyRenderer.WeatherOptOutBits,
                          "overriding with both CxSnowCover 0 and CxRainWetness 0 sets both bits on both the recipe and seated record");
 
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter int CxFootprints 3\n");
+            Override(RsFloor);
+            DbFeed.TakeFrame();
+            check.Expect(DrawRecipe.Params(r).Footprints == FootprintMode.Sand
+                         && AlloyRenderer.DbParamForSelfCheck(slot).Footprints == FootprintMode.Sand
+                         && AlloyRenderer.FootprintOverrideAt(new Vector3(0.5f, 0.5f, 0f)) == FootprintMode.Sand
+                         && AlloyRenderer.FootprintOverrideAt(new Vector3(2.5f, 0.5f, 0f)) == FootprintMode.Auto
+                         && AlloyRenderer.FootprintOverrideAt(new Vector3(0.5f, 0.5f, 2.5f)) == FootprintMode.Auto,
+                         "overriding with parameter int CxFootprints 3 reaches the seated slot and hits only directly on the floor");
+
+            files.Put(RsFloor, StandInFiles.Mtr, GravelMtr + "parameter int CxFootprints 0\n");
+            Override(RsFloor);
+            DbFeed.TakeFrame();
+            check.Expect(AlloyRenderer.FootprintOverrideAt(new Vector3(0.5f, 0.5f, 0f)) == FootprintMode.Off,
+                         "overriding with parameter int CxFootprints 0 reports Off under the foot");
+
             files.Put(RsFloor, StandInFiles.Mtr, GravelMtr);
             Override(RsFloor);
             DbFeed.TakeFrame();
             check.Expect((DrawRecipe.Params(r).SlotFlags & AlloyRenderer.WeatherOptOutBits) == 0
-                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == 0,
-                         "clearing the weather opt-out override clears both NoSnowBit and NoWetBit on both the recipe and seated record");
+                         && (AlloyRenderer.DbRecordSlotsForSelfCheck(slot) & AlloyRenderer.WeatherOptOutBits) == 0
+                         && AlloyRenderer.FootprintOverrideAt(new Vector3(0.5f, 0.5f, 0f)) == FootprintMode.Auto,
+                         "clearing the weather opt-out and footprint overrides restores defaults on both the recipe and seated record");
         }
         finally
         {

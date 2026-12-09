@@ -270,7 +270,7 @@ void main()
     // ADR 0026: ...and on a CxOrm material the same texel is glTF's packed occlusion/roughness/metallic,
     // R still the occlusion, so the one fetch serves both readings.
     vec3 orm = CxMapOrm(slots, uv, tapDx, tapDy, uAoMapOff, occl);
-    float ormOn = d.ext2.y > 0.5 && (slots & CX_SLOT_AO) != 0 ? 1.0 : 0.0;
+    float ormOn = (int(d.ext2.y) & 1) != 0 && (slots & CX_SLOT_AO) != 0 ? 1.0 : 0.0;
     // 7 = the SHADING NORMAL as colour, AFTER the normal map. Flat wedges with straight edges
     //     here are the mesh's own normals: no diffuse term, #143's wrap included, can hide a
     //     DISCONTINUITY in N, and nothing else tells that apart from a terminator crossing a facet.
