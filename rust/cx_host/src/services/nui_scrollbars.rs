@@ -4,20 +4,20 @@
 
 use alloc::format;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicU8, Ordering};
 
 use cx_core::nui_scrollbars::{
     FADE_SLOTS, FadeSlot, GLIDE_SLOTS, GlideSlot, STATE_ACTIVED, acquire_fade_slot,
-    acquire_glide_slot, aligned_cmd_offset, fade_advance, fits, floor_f32, glide_advance,
-    grow_thumb, nk_cmd_color_count, scale_alpha_u8,
+    acquire_glide_slot, aligned_cmd_offset, fade_advance_scaled, fits, floor_f32,
+    glide_advance_scaled, grow_thumb, nk_cmd_color_count, scale_alpha_u8,
 };
 #[cfg(not(target_os = "windows"))]
 use cx_core::nui_scrollbars::unpack_f32_pair;
 
-use crate::abi::NkColor;
+use crate::abi::{NkColor, ResRef, ResRefArg};
 use crate::clock;
 use crate::engine_gen::SymId;
-use crate::engine_gen::fns::{NkDrawScrollbarFn, NkScrollbarBehaviorFn};
+use crate::engine_gen::fns::{self, NkDrawScrollbarFn, NkScrollbarBehaviorFn};
 use crate::engine_gen::views::{
     NkBuffer, NkCommand, NkCommandArc, NkCommandArcFilled, NkCommandBuffer, NkCommandCircle,
     NkCommandCircleFilled, NkCommandCurve, NkCommandImage, NkCommandLine, NkCommandPolygon,
@@ -37,6 +37,45 @@ static K_SMOOTH: KnobRef = KnobRef::new(b"nui.smooth");
 static K_THUMB: KnobRef = KnobRef::new(b"nui.thumb");
 static K_AUTOHIDE: KnobRef = KnobRef::new(b"nui.autohide");
 static K_HOVERBARS: KnobRef = KnobRef::new(b"nui.hoverbars");
+static K_NUI_SOUNDS: KnobRef = KnobRef::new(b"nui.sounds");
+static K_UI_SOUNDS: KnobRef = KnobRef::new(b"ui.sounds");
+
+/// Global `ui.motion` tier mirrored from managed (`0` Off, `1` Crisp, `2` Full).
+static MOTION_MODE: AtomicU8 = AtomicU8::new(1);
+
+/// Update the mirrored `ui.motion` tier (`0` Off, `1` Crisp, `2` Full).
+pub fn set_motion_mode(mode: u8) {
+    MOTION_MODE.store(mode.min(2), Ordering::Relaxed);
+}
+
+#[inline]
+fn motion_rate_scale() -> f32 {
+    match MOTION_MODE.load(Ordering::Relaxed) {
+        0 => 0.0,
+        2 => 1.0,
+        _ => 2.0,
+    }
+}
+
+#[inline]
+fn motion_dur_scale() -> f32 {
+    match MOTION_MODE.load(Ordering::Relaxed) {
+        0 => 0.0,
+        2 => 1.0,
+        _ => 0.5,
+    }
+}
+
+#[inline]
+fn play_scroll_sound() {
+    if !K_NUI_SOUNDS.bool_or(true) || !K_UI_SOUNDS.bool_or(true) {
+        return;
+    }
+    if let Some(play) = fns::play_gui_sound() {
+        let rr = ResRef::of_bytes(b"gui_scroll", true);
+        unsafe { play(ResRefArg::of(&rr), 0) };
+    }
+}
 
 // --- NuiScrollbars ---
 static BEHAVIOR_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -296,16 +335,18 @@ unsafe extern "C" fn on_behavior(
     let saved_wheel = unsafe { *wheel_ptr.add(p) };
     let left_down = unsafe { ctx.left_down() };
     let left_clicked = unsafe { ctx.left_clicked() };
+    let rate_scale = motion_rate_scale();
     let t_now = now_ns();
     {
         let mut st = scroll_lock().lock();
         let idx = acquire_glide_slot(&mut st.glides, &s, axis, t_now);
         let g = &mut st.glides[idx];
-        if g.live && floor_f32(g.cur) != offset {
+        if g.live && (rate_scale <= 0.0 || floor_f32(g.cur) != offset) {
             g.live = false;
         }
         let based = if g.live { g.cur } else { offset };
         let glide = K_SMOOTH.bool_or(true)
+            && rate_scale > 0.0
             && range > 0.0
             && has != 0
             && saved_wheel != 0.0
@@ -334,6 +375,7 @@ unsafe extern "C" fn on_behavior(
     }
 
     let state_bits = unsafe { *(state as *const u32) };
+    let clicked_step = left_clicked != 0 && r != offset;
     {
         let mut st = scroll_lock().lock();
         let idx = acquire_glide_slot(&mut st.glides, &s, axis, t_now);
@@ -341,7 +383,7 @@ unsafe extern "C" fn on_behavior(
         if g.live && (r != offset || (state_bits & STATE_ACTIVED) != 0) {
             g.live = false;
         } else if g.live {
-            r = glide_advance(g, range, now_ns());
+            r = glide_advance_scaled(g, range, now_ns(), rate_scale);
         }
 
         if let Some((start, span, len)) = grown {
@@ -357,6 +399,9 @@ unsafe extern "C" fn on_behavior(
             st.latch_axis = p;
             st.latch_pos = start + frac * span;
         }
+    }
+    if clicked_step {
+        play_scroll_sound();
     }
     r
 }
@@ -613,7 +658,7 @@ unsafe fn check_skip(
     let t_now = now_ns();
     let mut st = hide_lock().lock();
     let idx = acquire_fade_slot(&mut st.fades, x, y, w, h, axis, t_now);
-    let alpha = fade_advance(&mut st.fades[idx], want, t_now);
+    let alpha = fade_advance_scaled(&mut st.fades[idx], want, t_now, motion_dur_scale());
     Some(alpha)
 }
 

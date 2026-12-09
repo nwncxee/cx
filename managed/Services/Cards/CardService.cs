@@ -29,8 +29,8 @@ public sealed unsafe class CardService : IExtenderService
     private sealed unsafe class CardServiceState
     {
         public readonly CardPresenter Presenter = new();
-        /// <summary>The game's GUI art for a card that wears the native look; one skin draws every card on screen.</summary>
-        public readonly Skin Skin = NativeChrome.NewSkin();
+        /// <summary>The game's GUI art for a card that wears the native look; one skin draws every card on screen and auto-rearms across modules.</summary>
+        public readonly ThemedSkin Skin = new();
         public bool Ready;
         public NuiHit Forced;
         public string ForcedKey = "";
@@ -269,11 +269,15 @@ public sealed unsafe class CardService : IExtenderService
         bool has = TryResolveHover(s, out NuiHit hit, out HoverSource source);
         s.Presenter.Update(has, in hit);
         if (has && source == HoverSource.StockGui && s.Presenter.Hovering) HideVanillaTooltipIfLive();
-        bool armed = s.Presenter.WantsNative(Theme.IsNative) && s.Skin.Arm(s.Log, "");
+        bool wantsNative = s.Presenter.WantsNative(Theme.IsNative);
+        Skin? skin = s.Skin.ArmOnly(s.Log);
+        if (skin == null && wantsNative && s.Skin.Raw.Arm(s.Log, ""))
+            skin = s.Skin.Raw;
+        bool armed = wantsNative && skin != null;
         if (!s.Presenter.Prepare(TextRig.ViewportW, TextRig.ViewportH, armed)) return;
         float a = s.Presenter.Alpha;
         PanelView[] views = s.Presenter.Views!;
-        Art(s.Skin, views, s.Presenter, a);
+        if (skin != null) Art(skin, views, s.Presenter, a);
         for (int i = 0; i < views.Length; i++) DrawView(views[i], s.Presenter.X(i), s.Presenter.Y(i), a);
     }
 

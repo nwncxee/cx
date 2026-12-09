@@ -13,11 +13,16 @@ namespace CX.Services.Chat;
 /// <see cref="VoicePanel"/> shows the current category's rows and sends a click to <c>HandleGuiMouseSelection</c>.</summary>
 internal static unsafe class VoiceMenu
 {
+    private const string FaceOwner = "voicemenu";
+
     /// <summary>The menu's lifetime state: the panel, the category its rows were read from, and the seams.
     /// Engine hooks (<c>CQuickChat::Activate</c>, <c>UnHide</c>) live in <c>cx_host::services::voice_menu</c>.</summary>
     private sealed class VoiceMenuState
     {
         public readonly VoicePanel Panel = new();
+        public readonly ThemedSkin Skin = new();
+        public ExtenderLog? Log;
+        public float HeldFacePx;
         public IntPtr Category, Qc;
         public Window? Window;
         public Func<uint, string> Text = Native.TlkText;
@@ -34,6 +39,7 @@ internal static unsafe class VoiceMenu
     /// Unresolved, the stock panel runs.</summary>
     internal static void Init(ExtenderLog log, HookService hooks)
     {
+        S.Log = log;
         if (!RustHost.VoiceMenuInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<nint, void>)&OnRustOpened)) return;
         S.Window = NewWindow();
     }
@@ -52,7 +58,7 @@ internal static unsafe class VoiceMenu
         {
             Focusable = false,
             CapturesPointer = true,
-            RaiseAboveNui = static () => !S.Panel.Floating && (ChatService.MainWindow?.AboveNui ?? false),
+            RaiseAboveNui = static () => ChatService.MainWindow?.AboveNui ?? false,
             DrawContent = Draw,
             OnMouseButton = static (down, button, x, y) => button == UiInputService.SdlButtonLeft
                                                            && (down ? S.Panel.Press(x, y) : S.Panel.Release(x, y)),
@@ -86,11 +92,14 @@ internal static unsafe class VoiceMenu
     internal static void Observe(CQuickChat qc)
     {
         CQuickChat_Category cur = qc.IsNull ? default : qc.Current;
+        bool wasOpen = S.Panel.Open;
         bool open = !cur.IsNull && qc.Panel.Active;
         S.Panel.Open = open;
         if (!open) { S.Category = IntPtr.Zero; S.Panel.CancelGrab(); return; }
+        if (!wasOpen) UiSound.PlayOpen();
         S.Qc = qc.Ptr;
         if (cur.Ptr == S.Category) return;
+        if (wasOpen) UiSound.PlaySelect();
         S.Category = cur.Ptr;
         S.Panel.Show(Rows(cur));   // a category edge: one key press or click, never a frame
     }
@@ -118,20 +127,53 @@ internal static unsafe class VoiceMenu
         Frame(Environment.TickCount64, TextRig.Atlas, !GameGate.InGame, TextRig.ViewportW, TextRig.ViewportH, true);
     }
 
+    /// <summary>Scaled voice-menu atlas from <see cref="ChatKnobs.VoiceScale"/>; zero-alloc in the steady state.</summary>
+    private static GlyphAtlas VoiceAtlas(GlyphAtlas atlas)
+    {
+        float scale = ChatKnobs.VoiceScale.V;
+        if (!float.IsFinite(scale) || MathF.Abs(scale - 1f) <= 0.001f)
+        {
+            if (S.HeldFacePx > 0f && TextRig.Ready) { TextRig.ReleaseFace(S.HeldFacePx, FaceOwner); S.HeldFacePx = 0f; }
+            return atlas;
+        }
+        if (!TextRig.Ready) return atlas;
+        float px = Math.Clamp(MathF.Round(TextRig.FacePx(0) * Math.Clamp(scale, 0.75f, 2f)), TextRig.MinFontPx, 72f);
+        if (px != S.HeldFacePx)
+        {
+            if (S.HeldFacePx > 0f) TextRig.ReleaseFace(S.HeldFacePx, FaceOwner);
+            S.HeldFacePx = px;
+            return TextRig.Face(px, FaceOwner) ?? atlas;
+        }
+        return TextRig.BakedFace(px) ?? atlas;
+    }
+
     /// <summary>One frame of the panel at <paramref name="nowMs"/>: its mode and spot from the knobs, over the main chat window,
     /// hidden with the interface. With <paramref name="draw"/> it reaches the screen.</summary>
     internal static void Frame(long nowMs, GlyphAtlas? atlas, bool hidden, float vpW, float vpH, bool draw)
     {
         VoicePanel p = S.Panel;
         p.Floating = ChatKnobs.Voice.V == ChatKnobs.VoiceFloating;
+        p.Opacity = ChatKnobs.VoiceOpacity.V;
         p.Hidden = hidden;
         p.Step(nowMs);
         ChatWindow? main = ChatService.MainWindow;
         if (atlas == null || main == null || p.Alpha <= 0f) return;
+        GlyphAtlas drawAtlas = draw ? VoiceAtlas(atlas) : atlas;
         (float, float, float)? spot = ChatKnobs.VoicePlaced.V ? (ChatKnobs.VoiceX.V, ChatKnobs.VoiceY.V, ChatKnobs.VoiceBottom.V) : null;
-        p.Layout(atlas, (main.X, main.Y, main.W, main.H), spot, ChatKnobs.VoiceW.V, ChatKnobs.VoiceGrow.V == ChatKnobs.VoiceUp, vpW, vpH);
-        ReadOnlySpan<float> verts = p.Build(atlas);
-        if (draw) TextRig.DrawBatch(verts, verts.Length / VertexBatch.Floats, p.Alpha);
+        p.Layout(drawAtlas, (main.X, main.Y, main.W, main.H), spot, ChatKnobs.VoiceW.V, ChatKnobs.VoiceGrow.V == ChatKnobs.VoiceUp, vpW, vpH);
+        Skin? skin = draw ? S.Skin.Begin(S.Log) : null;
+        ReadOnlySpan<float> verts = p.Build(drawAtlas, skin);
+        if (!draw) return;
+        if (skin != null)
+        {
+            if (!p.Floating)
+            {
+                ReadOnlySpan<float> dim = p.BuildDim(drawAtlas);
+                if (dim.Length > 0) TextRig.DrawBatch(dim, dim.Length / VertexBatch.Floats, p.Alpha);
+            }
+            skin.Flush(p.Alpha);
+        }
+        TextRig.DrawBatch(verts, verts.Length / VertexBatch.Floats, p.Alpha);
     }
 
     /// <summary>Points the menu's engine calls at fakes for a self-check and returns the real ones.</summary>

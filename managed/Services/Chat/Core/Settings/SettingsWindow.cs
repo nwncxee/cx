@@ -16,6 +16,7 @@ public sealed partial class SettingsWindow
     public const string WindowCategory = "Window settings", AddTabCategory = "Add new tab...";
     /// <summary>The default typeface / text size entry: the window follows <c>ui.typeface</c> / <c>ui.font</c>.</summary>
     public const string FollowUi = "UI default";
+    private const string ScaleRowKey = "scale";
 
     /// <summary>The shared panel this window's rows are drawn and hit-tested by (the renderer calls
     /// <see cref="KnobPanel.Emit"/> on it): two columns, modal, its rows from <see cref="Layout"/>.</summary>
@@ -185,6 +186,8 @@ public sealed partial class SettingsWindow
                     "Upright or italic letters in this window, for text that asks for no style of its own; as UI follows the Default style under UI.");
         AddDropdown(rows, SetAct.SliderFont, "Text size", FontSizes, FontIndex(win.FontPx),
                     "Text size in this window; UI default follows the Text size setting under UI.");
+        AddSlider(rows, SetAct.None, "Chrome scale (x)", win.Scale, ChatWindow.MinScale, ChatWindow.MaxScale,
+                  "Scales this window's tabs, header, scrollbar, and input bar independently of other chat windows.", ScaleRowKey);
         AddDropdown(rows, SetAct.OutlineOn, "Outline", TextStyle.OutlineNames, win.Outline,
                     "A dark halo around the messages for readability over bright scenes: thin or thick.");
 
@@ -277,10 +280,10 @@ public sealed partial class SettingsWindow
         return 0;
     }
 
-    private static void AddSlider(List<Row> rows, SetAct act, string label, float value, float min, float max, string help = "")
+    private static void AddSlider(List<Row> rows, SetAct act, string label, float value, float min, float max, string help = "", string key = "")
     {
         float norm = max > min ? (value - min) / (max - min) : 0f;
-        rows.Add(new Row { Ctl = KnobKind.Slider, Act = act, Text = label, Norm = Clamp01(norm), Min = min, Max = max, HelpText = help });
+        rows.Add(new Row { Ctl = KnobKind.Slider, Act = act, Key = key, Text = label, Norm = Clamp01(norm), Min = min, Max = max, HelpText = help });
     }
 
     /// <summary>Open the panel centred in a <paramref name="vpW"/>×<paramref name="vpH"/> viewport on the faces the
@@ -339,6 +342,7 @@ public sealed partial class SettingsWindow
         if (win != null && c == Panel.Categories.Length - 1)
         {
             win.AddTab(new Tab("All", 0xffffffff));
+            UiSound.PlayButton();
             Panel.Category = c;   // the new tab's entry takes this slot; the add entry moves one down
             return;
         }
@@ -414,6 +418,16 @@ public sealed partial class SettingsWindow
         ChatWindow? win = _win;
         if (win == null) return;
         float cl = v < r.Min ? r.Min : v > r.Max ? r.Max : v;
+        if (r.Key == ScaleRowKey)
+        {
+            cl = MathF.Round(cl / 0.05f) * 0.05f;
+            cl = Math.Clamp(cl, ChatWindow.MinScale, ChatWindow.MaxScale);
+            r.Norm = r.Max > r.Min ? (cl - r.Min) / (r.Max - r.Min) : 0f;
+            win.Scale = cl;
+            win.ClampToMin();
+            FontChanged = true;
+            return;
+        }
         r.Norm = r.Max > r.Min ? (cl - r.Min) / (r.Max - r.Min) : 0f;
         switch (r.Act)
         {

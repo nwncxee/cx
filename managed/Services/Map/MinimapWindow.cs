@@ -72,6 +72,8 @@ internal sealed class MinimapWindow
     private float _dragOffX, _dragOffY;
     private bool _dragMoved;
     private float _dragStartMx, _dragStartMy;
+    private int _pressBtn;
+    private int _pressMicro = -1;
 
     private bool _resizing, _hoverResize;
     private bool _gripLeft, _gripTop;
@@ -96,6 +98,7 @@ internal sealed class MinimapWindow
     public bool LabelAbove => MapKnobs.LabelPos.V == MapKnobs.LabelAbove;
     public bool GripLeft => _gripLeft;
     public bool GripTop => _gripTop;
+    public bool Placing => (_dragging && _dragMoved) || _resizing;
 
     public void EnsurePlaced(int vw, int vh)
     {
@@ -248,7 +251,16 @@ internal sealed class MinimapWindow
 
         // Smooth hover reveal for rim micro-buttons, resize grabber & full opacity on hover
         float targetRev = (_hoveredWidget || _dragging || _resizing) ? 1f : 0f;
-        _hoverReveal += (targetRev - _hoverReveal) * MathF.Min(1f, dt * 12f);
+        float revRate = UiMotion.ScaleRate(12f);
+        if (revRate <= 0f)
+        {
+            _hoverReveal = targetRev;
+        }
+        else
+        {
+            _hoverReveal += (targetRev - _hoverReveal) * (1f - MathF.Exp(-dt * revRate));
+            if (MathF.Abs(targetRev - _hoverReveal) < 0.002f) _hoverReveal = targetRev;
+        }
 
         float baseOp = Math.Clamp(MapKnobs.Opacity.V, 0.2f, 1f);
         float moveBlend = snap.Valid ? snap.MoveBlend : 0f;
@@ -338,21 +350,23 @@ internal sealed class MinimapWindow
             {
                 var mb = _microBtns[i];
                 bool hot = _hoverMicro == i;
+                bool pressed = hot && _pressMicro == i;
                 bool active = i == 4 && MapKnobs.Rotate.V;
                 if (!circle && skin != null)
                 {
-                    UiChrome.Button(bezel, skin, mb.Cx - mb.R, mb.Cy - mb.R, mb.Cx + mb.R, mb.Cy + mb.R, active, hot, false, ba);
+                    UiChrome.Button(bezel, skin, mb.Cx - mb.R, mb.Cy - mb.R, mb.Cx + mb.R, mb.Cy + mb.R, active, hot, false, ba, pressed);
                 }
                 else
                 {
-                    var col = active ? C(NavOn, ba) : hot ? C(Selected, ba) : C(CatBg, ba);
+                    var col = pressed ? C(Input, ba) : active ? C(NavOn, ba) : hot ? C(Selected, ba) : C(CatBg, ba);
                     bezel.Disc(mb.Cx, mb.Cy, mb.R + 1.2f * s, 18, 0f, 0f, 0f, ba * 0.45f);
                     bezel.Disc(mb.Cx, mb.Cy, mb.R, 18, col.r, col.g, col.b, col.a);
-                    var bc = C(active ? Accent2 : hot ? Accent : Border, ba);
+                    var bc = C(pressed ? Accent2 : active ? Accent2 : hot ? Accent : Border, ba);
                     bezel.Ring(mb.Cx, mb.Cy, mb.R - 1.1f * s, mb.R, 18, bc.r, bc.g, bc.b, bc.a);
                 }
+                float po = UiChrome.PressOffset(pressed);
                 float lw = UiText.Measure(small, mb.Label);
-                UiText.Draw(bezel, small, mb.Label, mb.Cx - lw * 0.5f, mb.Cy - small.LineHeight * 0.5f + small.Ascent,
+                UiText.Draw(bezel, small, mb.Label, mb.Cx - lw * 0.5f + po, mb.Cy - small.LineHeight * 0.5f + small.Ascent + po,
                             hot || active ? Hi : Tx, mb.Cx + mb.R, ba);
             }
         }
@@ -505,6 +519,13 @@ internal sealed class MinimapWindow
         bool unavailable = model.IsMapUnavailable;
         if (!down)
         {
+            bool handled = false;
+            if (_pressBtn == btn)
+            {
+                _pressBtn = 0;
+                handled = true;
+            }
+            if (btn == BtnLeft) _pressMicro = -1;
             if (_resizing)
             {
                 _resizing = false;
@@ -534,11 +555,12 @@ internal sealed class MinimapWindow
                 }
                 return true;
             }
-            return Contains(mx, my, mods);
+            return handled;
         }
 
         if (!Contains(mx, my, mods)) return false;
         _tip.Cut();
+        _pressBtn = btn;
 
         // Inner-corner resize grabber when unlocked
         if (btn == BtnLeft && InResizeGrip(mx, my))
@@ -559,6 +581,7 @@ internal sealed class MinimapWindow
             int mb = HitMicroButton(mx, my, unavailable ? 1 : _microBtns.Length);
             if (mb >= 0)
             {
+                _pressMicro = mb;
                 HandleMicroButton(mb);
                 return true;
             }
@@ -588,6 +611,7 @@ internal sealed class MinimapWindow
             {
                 if (hit.Kind == MapHitKind.AreaPin)
                 {
+                    UiSound.PlaySelect();
                     OnClickAreaPin?.Invoke(hit.Id);
                     return true;
                 }
@@ -599,6 +623,7 @@ internal sealed class MinimapWindow
                 }
                 if (hit.Kind == MapHitKind.ServerMarker && hit.Clickable)
                 {
+                    UiSound.PlaySelect();
                     OnClickServerMarker?.Invoke(hit.MarkerId);
                     return true;
                 }
@@ -793,6 +818,8 @@ internal sealed class MinimapWindow
     {
         _dragging = false;
         _resizing = false;
+        _pressBtn = 0;
+        _pressMicro = -1;
         _hoverResize = false;
         _hoveredWidget = false;
         _hoverMicro = -1;
@@ -828,10 +855,22 @@ internal sealed class MinimapWindow
         switch (idx)
         {
             case 0: OnOpenFullMap?.Invoke(); break;
-            case 1: MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V + 0.5f); break;
-            case 2: MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V - 0.5f); break;
-            case 3: OnRequestQuickPin?.Invoke(0f, 0f, 0f); break; // service supplies live player pos
-            case 4: MapKnobs.Rotate.Set(!MapKnobs.Rotate.V); break;
+            case 1:
+                UiSound.PlayButton();
+                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V + 0.5f);
+                break;
+            case 2:
+                UiSound.PlayButton();
+                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V - 0.5f);
+                break;
+            case 3:
+                UiSound.PlayButton();
+                OnRequestQuickPin?.Invoke(0f, 0f, 0f); // service supplies live player pos
+                break;
+            case 4:
+                UiSound.PlayCheck();
+                MapKnobs.Rotate.Set(!MapKnobs.Rotate.V);
+                break;
         }
     }
 }

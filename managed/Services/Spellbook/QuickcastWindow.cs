@@ -18,7 +18,6 @@ internal sealed class QuickcastWindow
     private const float ResizeCornerPx = 12f;
     private const float OpenFadeSec = 0.11f;
     private const float OpenSlidePx = 6f;
-    private const float SmoothScrollSpeed = 22f;
     private const float CastFlashSec = 0.18f;
 
     private const int MouseLeft = 1;
@@ -46,6 +45,7 @@ internal sealed class QuickcastWindow
 
     public bool Open { get; set; }
     public float X, Y, W, H;
+    public bool Placing => _dragging || _resizingW || _resizingH;
     public bool WantsKeyboard => false;
     public bool ShowExcluded { get; set; }
     public byte ActiveMeta
@@ -55,8 +55,7 @@ internal sealed class QuickcastWindow
         {
             if (value == _activeMeta) return;
             _activeMeta = value;
-            _scroll = 0f;
-            _targetScroll = 0f;
+            _scrollCol.Reset();
             _tip.Cut();
         }
     }
@@ -72,22 +71,26 @@ internal sealed class QuickcastWindow
     public Func<float, float, long, bool>? OnDropQuickbar;
     public Action<float, float>? OnMoved;
     public Action<float, float>? OnResized;
+    public Func<(float X, float Y, float W, float H)[]>? GatherSnapRects;
 
     private int _vw = 1280, _vh = 720;
     private float _scale = 1f;
     private bool _dragging;
     private float _dragOffX, _dragOffY;
+    private (float X, float Y, float W, float H)[] _snapRects = Array.Empty<(float, float, float, float)>();
     private bool _resizingW, _resizingH;
     private float _resizeStartX, _resizeStartY, _resizeStartW, _resizeStartH;
     private float _mouseX = -1f, _mouseY = -1f;
+    private int _pressBtn;
+    private bool _pressClose;
+    private bool _hasPressMeta;
+    private byte _pressMetaVal;
     private bool _spellDragArmed;
     private bool _spellDragActive;
     private float _spellDragStartX, _spellDragStartY;
     private ReadySpellEntry _spellDragEntry;
 
-    private float _scroll;
-    private float _targetScroll;
-    private float _maxScroll;
+    private readonly ScrollColumn _scrollCol = new();
     private long _openTick;
     private long _lastFrameTick;
     private uint _flashSpellId;
@@ -172,8 +175,17 @@ internal sealed class QuickcastWindow
 
         if (!down)
         {
+            bool handled = false;
+            if (_pressBtn == button)
+            {
+                _pressBtn = 0;
+                handled = true;
+            }
             if (button == MouseLeft)
             {
+                _pressClose = false;
+                _hasPressMeta = false;
+                if (_scrollCol.MouseUp()) handled = true;
                 if (_spellDragActive)
                 {
                     _spellDragArmed = false;
@@ -215,16 +227,18 @@ internal sealed class QuickcastWindow
                     return true;
                 }
             }
-            return Contains(x, y);
+            return handled;
         }
 
         if (!Contains(x, y))
             return false;
 
+        _pressBtn = button;
         bool locked = SpellbookKnobs.QuickcastLocked.V;
 
         if (!locked && button == MouseLeft && _closeRect.Contains(x, y))
         {
+            _pressClose = true;
             CloseWindow();
             return true;
         }
@@ -260,6 +274,7 @@ internal sealed class QuickcastWindow
                 _dragging = true;
                 _dragOffX = x - X;
                 _dragOffY = y - Y;
+                _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
                 _tip.Cut();
                 return true;
             }
@@ -274,6 +289,8 @@ internal sealed class QuickcastWindow
                 {
                     MetaHitItem mh = _metaHits[i];
                     if (!mh.Box.Contains(x, y)) continue;
+                    _hasPressMeta = true;
+                    _pressMetaVal = mh.Meta;
                     ActiveMeta = _activeMeta == mh.Meta ? (byte)0 : mh.Meta;
                     OnSound?.Invoke(SpellSounds.Button);
                     return true;
@@ -290,6 +307,11 @@ internal sealed class QuickcastWindow
 
         if (_bodyRect.Contains(x, y))
         {
+            if (button == MouseLeft && _scrollCol.MouseDown(x, y))
+            {
+                _tip.Cut();
+                return true;
+            }
             for (int i = 0; i < _hits.Count; i++)
             {
                 HitItem hit = _hits[i];
@@ -382,12 +404,20 @@ internal sealed class QuickcastWindow
                 _dragging = false;
                 return true;
             }
-            X = x - _dragOffX;
-            Y = y - _dragOffY;
+            float nx = x - _dragOffX;
+            float ny = y - _dragOffY;
+            Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, W, H);
+            if (Chat.Core.ChatWindow.EdgeThresh > 0)
+                Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, W, H, _snapRects);
+            X = nx;
+            Y = ny;
             ClampToViewport();
             ComputeChromeRects();
             return true;
         }
+
+        if (_scrollCol.MouseMove(x, y))
+            return true;
 
         if (!Contains(x, y))
         {
@@ -404,11 +434,11 @@ internal sealed class QuickcastWindow
     {
         if (!Open) return false;
         if (!Contains(_mouseX, _mouseY)) return false;
-        if (_maxScroll > 0f && dy != 0f)
+        if (_scrollCol.Overflows && dy != 0f)
         {
-            _targetScroll = Math.Clamp(_targetScroll - dy * 34f * _scale, 0f, _maxScroll);
-            if (!SpellbookKnobs.Anim.V)
-                _scroll = _targetScroll;
+            int notch = dy > 0f ? 1 : -1;
+            _scrollCol.Smooth = SpellbookKnobs.Anim.V && UiMotion.SmoothScroll;
+            _scrollCol.MouseWheel(notch, 34f * _scale);
         }
         return true;
     }
@@ -442,13 +472,14 @@ internal sealed class QuickcastWindow
             : 0f;
         _lastFrameTick = now;
 
-        bool anim = SpellbookKnobs.Anim.V;
+        bool anim = SpellbookKnobs.Anim.V && UiMotion.Enabled;
+        float openFadeSec = anim ? UiMotion.ScaleSec(OpenFadeSec) : 0f;
         float openT = 1f;
-        if (anim && _openTick != 0)
+        if (openFadeSec > 0f && _openTick != 0)
         {
             double elapsed = (double)(now - _openTick) / Stopwatch.Frequency;
-            if (elapsed < OpenFadeSec)
-                openT = SpellChrome.EaseOutCubic((float)(elapsed / OpenFadeSec));
+            if (elapsed < openFadeSec)
+                openT = SpellChrome.EaseOutCubic((float)(elapsed / openFadeSec));
             else
                 _openTick = 0;
         }
@@ -457,30 +488,23 @@ internal sealed class QuickcastWindow
             _openTick = 0;
         }
 
+        float castFlashSec = anim ? UiMotion.ScaleSec(CastFlashSec) : 0f;
         float flash = 0f;
-        if (anim && _flashTick != 0)
+        if (castFlashSec > 0f && _flashTick != 0)
         {
             double fElapsed = (double)(now - _flashTick) / Stopwatch.Frequency;
-            if (fElapsed >= 0.0 && fElapsed < CastFlashSec)
-                flash = 1f - SpellChrome.EaseOutCubic((float)(fElapsed / CastFlashSec));
+            if (fElapsed >= 0.0 && fElapsed < castFlashSec)
+                flash = 1f - SpellChrome.EaseOutCubic((float)(fElapsed / castFlashSec));
             else
                 _flashTick = 0;
         }
-        else if (!anim)
+        else if (castFlashSec <= 0f)
         {
             _flashTick = 0;
         }
 
-        if (!anim || MathF.Abs(_targetScroll - _scroll) < 0.5f)
-        {
-            _scroll = _targetScroll;
-        }
-        else if (dt > 0f)
-        {
-            _scroll += (_targetScroll - _scroll) * (1f - MathF.Exp(-dt * SmoothScrollSpeed));
-            if (MathF.Abs(_targetScroll - _scroll) < 0.5f)
-                _scroll = _targetScroll;
-        }
+        _scrollCol.Smooth = anim && UiMotion.SmoothScroll;
+        _scrollCol.TickSmooth(dt);
 
         float openAlpha = openT;
         float slideY = (1f - openT) * OpenSlidePx * _scale;
@@ -521,7 +545,7 @@ internal sealed class QuickcastWindow
             if (openAlpha > 0.1f)
             {
                 bool hoverClose = _closeRect.Contains(_mouseX, _mouseY);
-                SpellChrome.DrawClose(bg, skin, small, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, hoverClose);
+                SpellChrome.DrawClose(bg, skin, small, _closeRect.X0, _closeRect.Y0, _closeRect.X1, _closeRect.Y1, hoverClose, openAlpha, hoverClose && _pressClose);
             }
         }
 
@@ -581,11 +605,14 @@ internal sealed class QuickcastWindow
             }
         }
 
+        _scrollCol.Native = skin != null;
+        _scrollCol.Scale = s;
+        _scrollCol.SetRect(_bodyRect.X0, _bodyRect.Y0, _bodyRect.W, _bodyRect.H);
+
         if (totalVisible == 0)
         {
-            _maxScroll = 0f;
-            _scroll = 0f;
-            _targetScroll = 0f;
+            _scrollCol.ContentH = 0f;
+            _scrollCol.Reset();
             _hoverHitIdx = -1;
             string emptyMsg = snap.ReadySpells.Count == 0 ? "No castable spells" : "No ready spells";
             DrawCentered(fg, small, emptyMsg, _bodyRect, Tx3, openAlpha);
@@ -596,9 +623,10 @@ internal sealed class QuickcastWindow
 
         // Scrollable clipped body draw
         float innerPad = 4f * s;
-        float scrollBarW = 5f * s;
         float contentX0 = _bodyRect.X0 + innerPad;
-        float contentX1 = _bodyRect.X1 - innerPad - scrollBarW - 2f * s;
+        float contentX1 = _scrollCol.Overflows
+            ? _bodyRect.X1 - _scrollCol.Width - 2f * s
+            : _bodyRect.X1 - innerPad;
         float availW = MathF.Max(20f, contentX1 - contentX0);
 
         float headerH = 18f * s;
@@ -609,7 +637,7 @@ internal sealed class QuickcastWindow
         fg.ClipX(_bodyRect.X0 + 1f, _bodyRect.X1 - 1f);
         fg.ClipY(_bodyRect.Y0 + 1f, _bodyRect.Y1 - 1f);
 
-        float curY = _bodyRect.Y0 + innerPad - _scroll;
+        float curY = _bodyRect.Y0 + innerPad - _scrollCol.DisplayOffset;
         float startY = curY;
 
         for (int lv = SpellbookSnapshot.MaxLevels - 1; lv >= 0; lv--)
@@ -641,19 +669,13 @@ internal sealed class QuickcastWindow
         fg.ClearClip();
 
         float contentH = (curY - startY) + innerPad;
-        float viewH = _bodyRect.H;
-        _maxScroll = MathF.Max(0f, contentH - viewH);
-        if (_targetScroll > _maxScroll) _targetScroll = _maxScroll;
-        if (_scroll > _maxScroll) _scroll = _maxScroll;
+        _scrollCol.ContentH = contentH;
+        _scrollCol.Clamp();
 
-        if (_maxScroll > 0f && openAlpha > 0.1f)
+        if (_scrollCol.Overflows && frameAlpha > 0.005f)
         {
-            float sbX0 = _bodyRect.X1 - scrollBarW - 2f * s;
-            float sbX1 = _bodyRect.X1 - 2f * s;
-            float sbY0 = _bodyRect.Y0 + 2f * s;
-            float sbY1 = _bodyRect.Y1 - 2f * s;
-            bool sbHot = _mouseX >= sbX0 && _mouseX <= sbX1 && _mouseY >= sbY0 && _mouseY <= sbY1;
-            SpellChrome.DrawScrollbar(bg, skin, sbX0, sbY0, sbX1, sbY1, _scroll, viewH, contentH, sbHot);
+            bool sbHot = _scrollCol.Dragging || _scrollCol.OverBar(_mouseX, _mouseY);
+            _scrollCol.Draw(bg, C(sbHot ? Accent : Frame2), skin, sbHot, frameAlpha);
         }
 
         if (!locked) DrawResizeGrip(fg, slideY, openAlpha);
@@ -940,6 +962,10 @@ internal sealed class QuickcastWindow
         _dragging = false;
         _resizingW = false;
         _resizingH = false;
+        _pressBtn = 0;
+        _pressClose = false;
+        _hasPressMeta = false;
+        _scrollCol.MouseUp();
         _spellDragArmed = false;
         _spellDragActive = false;
         _lastFrameTick = 0;
@@ -1036,12 +1062,14 @@ internal sealed class QuickcastWindow
             var box = new Rect(x, y, MathF.Min(x + pw, maxX), y + rowH);
             bool sel = _activeMeta == metaVal;
             bool hov = box.Contains(_mouseX, _mouseY);
-            SpellChrome.DrawTab(bg, skin, box.X0, box.Y0, box.X1, box.Y1, active: sel, hot: hov, alpha: (sel ? 1f : 0.85f) * openAlpha);
+            bool pressed = hov && _hasPressMeta && _pressMetaVal == metaVal;
+            SpellChrome.DrawTab(bg, skin, box.X0, box.Y0, box.X1, box.Y1, active: sel, hot: hov, alpha: (sel ? 1f : 0.85f) * openAlpha, pressed: pressed);
             if (sel)
                 Outline(fg, box.X0, box.Y0, box.X1, box.Y1, Accent, 0.9f * openAlpha);
             else if (hov)
                 Outline(fg, box.X0, box.Y0, box.X1, box.Y1, Accent2, 0.7f * openAlpha);
-            DrawCentered(fg, small, label, box, sel ? Hi : hov ? Tx : Tx2, openAlpha);
+            float po = UiChrome.PressOffset(pressed);
+            DrawCentered(fg, small, label, new Rect(box.X0 + po, box.Y0 + po, box.X1, box.Y1), sel ? Hi : hov ? Tx : Tx2, openAlpha);
             _metaHits.Add(new MetaHitItem(box, metaVal, cost));
             x = box.X1 + gap;
         }

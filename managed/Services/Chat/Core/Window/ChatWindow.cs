@@ -129,6 +129,13 @@ public sealed partial class ChatWindow
     public BgMode BgMode = BgMode.Solid;
     /// <summary>Default per-window background opacity (0..1): rounds to <c>WindowRenderer.BgA</c> (0xbd ≈ 74%).</summary>
     public const float DefaultBgOpacity = 0.74f;
+    /// <summary>Per-window chrome scale limits and default (multiplies <see cref="Metrics.Scale"/>).</summary>
+    public const float MinScale = 0.5f, MaxScale = 2f, DefaultScale = 1f;
+    /// <summary>Per-window chrome scale multiplier (0.5..2.0, default 1.0): scales this window's tabs, header,
+    /// scrollbar, padding, and input bar independently of other chat windows.</summary>
+    public float Scale = DefaultScale;
+    /// <summary>Live chrome scale for this window: <see cref="Metrics.Scale"/> multiplied by its clamped <see cref="Scale"/>.</summary>
+    public float ChromeScale => Metrics.Scale * (float.IsFinite(Scale) ? System.Math.Clamp(Scale, MinScale, MaxScale) : DefaultScale);
     /// <summary>Per-window background opacity in [0,1]: 0 hides the background and frame, 1 draws solid (opaque).</summary>
     public float BgOpacity = DefaultBgOpacity;
     /// <summary>Gradient direction in degrees: 0 runs left to right, 90 top to bottom (Radial ignores it).</summary>
@@ -317,34 +324,46 @@ public sealed partial class ChatWindow
     }
 
     // Layout metrics: design pixels at Metrics.Scale==1, multiplied by the live scale so the chrome tracks the
-    // font size + game UI scale in lockstep (no clipping at larger sizes). ponytail: no per-metric tuning; one
-    // uniform scale keeps every text-to-chrome ratio fixed, which is all the clipping fix needs.
+    // font size + game UI scale in lockstep (no clipping at larger sizes). Per-window Win* properties multiply
+    // further by this window's Scale so each window can scale its chrome independently (at Scale==1 they match
+    // the static defaults bit-for-bit).
     public static float TabBarH => 28f * Metrics.Scale;
+    public float WinTabBarH => 28f * ChromeScale;
     /// <summary>Maximum tab width (when few tabs). Tabs shrink to share the bar evenly.</summary>
     public static float MaxTabW => 120f * Metrics.Scale;
+    public float WinMaxTabW => 120f * ChromeScale;
     /// <summary>Whether this window can be closed (non-Main). Set by the layout owner.</summary>
     public bool Closeable;
     /// <summary>Width reserved at the tab bar's right edge for buttons: just [⚙]; "Copy this window" and
     /// "Close this window" are rows in the settings panel.</summary>
-    public float ButtonsW => GearW;
+    public float ButtonsW => WinGearW;
     /// <summary>Actual tab width for this window: bar minus button area, divided by tab count, capped at max.
     /// Takes the snapshotted tab count to avoid a torn read when a concurrent thread swaps _tabs.</summary>
-    public float TabWFor(int tabCount) => System.Math.Min(MaxTabW, (W - ButtonsW) / (tabCount < 1 ? 1 : tabCount));
+    public float TabWFor(int tabCount) => System.Math.Min(WinMaxTabW, (W - ButtonsW) / (tabCount < 1 ? 1 : tabCount));
     /// <summary>Convenience: TabW from the live tab count (safe when only one thread is reading).</summary>
     public float TabW => TabWFor(_tabs.Length);
     public static float FooterH => 28f * Metrics.Scale;
+    public float WinFooterH => 28f * ChromeScale;
     public static float DropdownW => 92f * Metrics.Scale;   // channel selector at the strip's left edge
+    public float WinDropdownW => 92f * ChromeScale;
     public static float Pad => 6f * Metrics.Scale;
+    public float WinPad => 6f * ChromeScale;
     public static float ResizeGrip => 14f * Metrics.Scale;
+    public float WinResizeGrip => 14f * ChromeScale;
     /// <summary>Gear icon hit box: a square at the tab bar's right edge (opens the settings window).</summary>
     public static float GearW => TabBarH;
+    public float WinGearW => WinTabBarH;
     public static float MinW => 200f * Metrics.Scale;
+    public float WinMinW => 200f * ChromeScale;
     public static float MinH => 120f * Metrics.Scale;
+    public float WinMinH => 120f * ChromeScale;
     /// <summary>Scrollbar track width (px): the engine's own bar under the native look, else a thin gutter at
     /// the body's right edge. The text width reserves it either way, so the wider bar never overlaps a line.</summary>
     public static float ScrollbarW => Render.ChatSkin.Native ? NativeChrome.BarWidth(Metrics.Scale) : 8f * Metrics.Scale;
+    public float WinScrollbarW => Render.ChatSkin.Native ? NativeChrome.BarWidth(ChromeScale) : 8f * ChromeScale;
     /// <summary>Smallest thumb, so it stays grabbable when the history is very long.</summary>
     public static float SbMinThumb => 24f * Metrics.Scale;
+    public float WinSbMinThumb => 24f * ChromeScale;
 
     /// <summary>Total laid-out content height and the body (viewport) height, written by
     /// <see cref="WindowRenderer.Build"/> each rebuild so the scrollbar hit-test and thumb-drag map against
@@ -354,23 +373,23 @@ public sealed partial class ChatWindow
     public float MaxScroll => ContentH > ViewH ? ContentH - ViewH : 0f;
 
     /// <summary>Scrollbar track height: the whole body on a locked window, else the body minus the bottom
-    /// <see cref="ResizeGrip"/>, so the thumb never enters the resize-grip corner.</summary>
-    private float SbTrackH => System.Math.Max(0f, ViewH - (Locked ? 0f : ResizeGrip));
+    /// <see cref="WinResizeGrip"/>, so the thumb never enters the resize-grip corner.</summary>
+    private float SbTrackH => System.Math.Max(0f, ViewH - (Locked ? 0f : WinResizeGrip));
 
     /// <summary>Thumb height (px), proportional to the (grip-reserved) track and floored at
-    /// <see cref="SbMinThumb"/>. Only meaningful when the content overflows the body.</summary>
+    /// <see cref="WinSbMinThumb"/>. Only meaningful when the content overflows the body.</summary>
     private float ThumbHeight()
     {
         float h = SbTrackH * ViewH / ContentH;
-        return h < SbMinThumb ? SbMinThumb : h;
+        return h < WinSbMinThumb ? WinSbMinThumb : h;
     }
 
-    /// <summary>The scrollbar's rect: the body's right gutter, stopping one <see cref="ResizeGrip"/> short of
+    /// <summary>The scrollbar's rect: the body's right gutter, stopping one <see cref="WinResizeGrip"/> short of
     /// the body bottom. The one geometry the draw, the thumb and the hit-test share.</summary>
     public void ScrollbarRect(out float x0, out float y0, out float x1, out float y1)
     {
-        x0 = X + W - ScrollbarW; x1 = X + W;
-        y0 = Y + TabBarH; y1 = y0 + SbTrackH;
+        x0 = X + W - WinScrollbarW; x1 = X + W;
+        y0 = Y + WinTabBarH; y1 = y0 + SbTrackH;
     }
 
     /// <summary>Thumb rect (<paramref name="top"/>, <paramref name="height"/>) in screen px, or false when
@@ -391,7 +410,7 @@ public sealed partial class ChatWindow
         }
         height = ThumbHeight();
         float frac = MaxScroll > 0f ? Active.ScrollPx / MaxScroll : 0f;   // 0 = newest/bottom, 1 = oldest/top
-        top = Y + TabBarH + (1f - frac) * (SbTrackH - height);
+        top = Y + WinTabBarH + (1f - frac) * (SbTrackH - height);
         return true;
     }
 
@@ -417,7 +436,7 @@ public sealed partial class ChatWindow
     public bool OverScrollThumb(float mx, float my)
     {
         if (!ThumbRect(out float top, out float h)) return false;
-        return mx >= X + W - ScrollbarW && mx <= X + W && my >= top && my <= top + h;
+        return mx >= X + W - WinScrollbarW && mx <= X + W && my >= top && my <= top + h;
     }
 
     /// <summary>Whether the tab bar drew in the last build: an Input-on-top strip takes its place while it hides.</summary>
@@ -425,25 +444,25 @@ public sealed partial class ChatWindow
 
     /// <summary>Top y of the one-row input strip, inside the frame: along its bottom edge, or with
     /// <see cref="InputOnTop"/> under the tab bar -- in its place while it hides. Only live while <see cref="FooterVisible"/>.</summary>
-    public float StripTop => InputOnTop ? Y + (HeaderShown ? TabBarH : 0f) : Y + H - FooterH;
+    public float StripTop => InputOnTop ? Y + (HeaderShown ? WinTabBarH : 0f) : Y + H - WinFooterH;
     /// <summary>The dropdown button (closed state) on the strip's top row (where the renderer draws it).</summary>
     public bool OverDropdownButton(float mx, float my)
-        => mx >= X && mx < X + DropdownW && my >= StripTop && my < StripTop + FooterH;
+        => mx >= X && mx < X + WinDropdownW && my >= StripTop && my < StripTop + WinFooterH;
     /// <summary>Top y of channel-list item <paramref name="i"/>. The list stacks over the body, away from the window
     /// edge the strip sits on: up from the strip along the bottom, down from it under the tab bar.</summary>
-    public float ChannelItemTop(int i) => InputOnTop ? StripTop + FooterH * (i + 1) : StripTop - FooterH * (i + 1);
+    public float ChannelItemTop(int i) => InputOnTop ? StripTop + WinFooterH * (i + 1) : StripTop - WinFooterH * (i + 1);
     /// <summary>Channel-list item under the pointer while open: returns the <see cref="SendChannels"/>
     /// index of the hit channel, or -1. Only selectable rows are hit-testable (Tell hidden when other
     /// channels exist); the row counter runs over visible entries so the geometry matches the renderer.</summary>
     public int ChannelItemAt(float mx, float my)
     {
-        if (mx < X || mx >= X + DropdownW) return -1;
+        if (mx < X || mx >= X + WinDropdownW) return -1;
         int row = 0;
         for (int i = 0; i < SendChannels.Length; i++)
         {
             if (!CanSelect(SendChannels[i])) continue;
             float top = ChannelItemTop(row);
-            if (my >= top && my < top + FooterH) return i;
+            if (my >= top && my < top + WinFooterH) return i;
             row++;
         }
         return -1;
@@ -556,7 +575,7 @@ public sealed partial class ChatWindow
     public int TabBarDropIndex(float mx, float my)
     {
         if (ClickThrough) return -1;
-        if (my < Y || my > Y + TabBarH || mx < X || mx >= X + W - ButtonsW) return -1;
+        if (my < Y || my > Y + WinTabBarH || mx < X || mx >= X + W - ButtonsW) return -1;
         int n = _tabs.Length;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
@@ -591,33 +610,33 @@ public sealed partial class ChatWindow
             for (int i = 0; i < rows; i++)
             {
                 float top = ChannelItemTop(i);
-                if (mx >= X && mx < X + DropdownW && my >= top && my < top + FooterH) return true;
+                if (mx >= X && mx < X + WinDropdownW && my >= top && my < top + WinFooterH) return true;
             }
         }
         return false;
     }
 
-    /// <summary>True when the pointer is over the bottom-right resize grip (also the hover-handle zone).</summary>
-    /// <summary>Grow the rect to the current scaled minimum. Called when Metrics.Scale changes so a rect saved
-    /// at a smaller scale (or restored before the UI scale synced) can't leave the chrome overflowing its box.</summary>
-    public void ClampToMin() { if (W < MinW) W = MinW; if (H < MinH) H = MinH; }
+    /// <summary>Grow the rect to the current scaled minimum. Called when Metrics.Scale or per-window Scale changes so a
+    /// rect saved at a smaller scale (or restored before the UI scale synced) can't leave the chrome overflowing its box.</summary>
+    public void ClampToMin() { if (W < WinMinW) W = WinMinW; if (H < WinMinH) H = WinMinH; }
 
     public bool OverResizeGrip(float mx, float my)
-        => mx >= X + W - ResizeGrip && mx <= X + W && my >= Y + H - ResizeGrip && my <= Y + H;
+        => mx >= X + W - WinResizeGrip && mx <= X + W && my >= Y + H - WinResizeGrip && my <= Y + H;
 
     /// <summary>True when the pointer is over the [⚙] button (rightmost slot of the tab bar).</summary>
     public bool OverGear(float mx, float my)
-        => mx >= X + W - GearW && mx < X + W && my >= Y && my <= Y + TabBarH;
+        => mx >= X + W - WinGearW && mx < X + W && my >= Y && my <= Y + WinTabBarH;
 
     /// <summary>Width of the ephemeral tab close button at the right edge.</summary>
     public static float TabBtnW => 16f * Metrics.Scale;
+    public float WinTabBtnW => 16f * ChromeScale;
 
     /// <summary>True when <paramref name="mx"/> is in the close-X zone of tab <paramref name="i"/>.</summary>
     public bool TabCloseHit(int i, float mx)
     {
         float tw = TabWFor(_tabs.Length);
         float right = X + (i + 1) * tw;
-        return mx >= right - TabBtnW && mx < right;
+        return mx >= right - WinTabBtnW && mx < right;
     }
 
     /// <summary>Record the tab under the pointer for the hover plate; true when it changed (a rebuild is due).</summary>
@@ -633,7 +652,7 @@ public sealed partial class ChatWindow
     /// <summary>Tab index under the pointer in the tab bar, or -1 (bar background = the move handle).</summary>
     private int TabAt(float mx, float my)
     {
-        if (my < Y || my > Y + TabBarH) return -1;
+        if (my < Y || my > Y + WinTabBarH) return -1;
         int n = _tabs.Length;
         float tw = TabWFor(n);
         int i = (int)((mx - X) / tw);
@@ -655,13 +674,13 @@ public sealed partial class ChatWindow
             if (ChannelListOpen)
             {
                 int item = ChannelItemAt(mx, my);
-                if (item >= 0) SelectChannel(SendChannels[item], ChatKnobs.IsSticky);   // pick a channel
+                if (item >= 0) { SelectChannel(SendChannels[item], ChatKnobs.IsSticky); UiSound.PlaySelect(); }
                 ChannelListOpen = false;                           // any click closes the list
                 _pressConsumed = true;
                 return true;
             }
-            if (OverDropdownButton(mx, my)) { ChannelListOpen = true; _pressConsumed = true; return true; }
-            if (mx >= X && mx < X + W && my >= StripTop && my < StripTop + FooterH)
+            if (OverDropdownButton(mx, my)) { ChannelListOpen = true; UiSound.PlayButton(); _pressConsumed = true; return true; }
+            if (mx >= X && mx < X + W && my >= StripTop && my < StripTop + WinFooterH)
             { _pressConsumed = true; return true; }                // click in the input strip: consume, no-op
         }
 
@@ -670,7 +689,7 @@ public sealed partial class ChatWindow
         // Scrollbar track stops one ResizeGrip above the bottom (see SbTrackH), so thumb and grip no longer
         // share the bottom-right corner -- both stay grabbable regardless of test order.
         if (OverScrollThumb(mx, my)) { _grab = Grab.Scroll; _gy = my; _gsp = Active.ScrollPx; return true; }
-        if (ArrowStep(mx, my) is float step and not 0f) { ScrollByPx(step); return true; }
+        if (ArrowStep(mx, my) is float step and not 0f) { ScrollByPx(step); UiSound.PlayScroll(); return true; }
         if (OverResizeGrip(mx, my)) { if (!Locked) { _grab = Grab.Resize; _gx = mx; _gy = my; _gw = W; _gh = H; } return true; }
         int tab = TabAt(mx, my);
         if (tab >= 0)
@@ -678,13 +697,15 @@ public sealed partial class ChatWindow
             if (_tabs[tab].Ephemeral && _tabs.Length > 1 && TabCloseHit(tab, mx))
             {
                 RemoveTab(tab);
+                UiSound.PlayButton();
                 return true;
             }
+            if (tab != ActiveTab) UiSound.PlaySelect();
             _tabs[tab].Unread = false; SelectTab(tab);
             if (!Locked) { _grab = Grab.TabHold; _dragTabIdx = tab; _gx = mx; _gy = my; }
             return true;
         }
-        if (my <= Y + TabBarH)
+        if (my <= Y + WinTabBarH)
         {
             if (!Locked)
             {
@@ -717,13 +738,13 @@ public sealed partial class ChatWindow
             case Grab.Resize:
                 if (SnapPx > 0)
                 {
-                    W = System.Math.Max(MinW, SnapX(X + _gw + (mx - _gx)) - X);
-                    H = System.Math.Max(MinH, SnapY(Y + _gh + (my - _gy)) - Y);
+                    W = System.Math.Max(WinMinW, SnapX(X + _gw + (mx - _gx)) - X);
+                    H = System.Math.Max(WinMinH, SnapY(Y + _gh + (my - _gy)) - Y);
                 }
                 else
                 {
-                    W = System.Math.Max(MinW, _gw + (mx - _gx));
-                    H = System.Math.Max(MinH, _gh + (my - _gy));
+                    W = System.Math.Max(WinMinW, _gw + (mx - _gx));
+                    H = System.Math.Max(WinMinH, _gh + (my - _gy));
                 }
                 if (EdgeThresh > 0)
                 {
@@ -790,11 +811,11 @@ public sealed partial class ChatWindow
     /// while it shows. When <paramref name="headerVisible"/> is false the body expands upward into the header band.</summary>
     public void BodyRect(out float bx, out float by, out float bw, out float bh, bool headerVisible = true)
     {
-        float top = headerVisible ? TabBarH : 0f;
+        float top = headerVisible ? WinTabBarH : 0f;
         bx = X; by = Y + top; bw = W; bh = H - top;
         if (!FooterVisible) return;
-        if (!InputOnTop) { bh -= FooterH; return; }
-        float below = StripTop + FooterH;
+        if (!InputOnTop) { bh -= WinFooterH; return; }
+        float below = StripTop + WinFooterH;
         bh -= below - by; by = below;
     }
 
@@ -808,6 +829,7 @@ public sealed partial class ChatWindow
         HoldSec = src.HoldSec; FadeSec = src.FadeSec; TauMs = src.TauMs;
         Outline = src.Outline;
         FontPx = src.FontPx; Typeface = src.Typeface; Weight = src.Weight; Style = src.Style;
+        Scale = src.Scale;
         TimeFormat = src.TimeFormat; TimeSource = src.TimeSource;
         Align = src.Align;
         BgMode = src.BgMode; BgOpacity = src.BgOpacity; BgAngle = src.BgAngle; BgStart = src.BgStart; BgEnd = src.BgEnd;

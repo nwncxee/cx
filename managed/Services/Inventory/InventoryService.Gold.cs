@@ -103,7 +103,11 @@ public sealed unsafe partial class InventoryService
         IntPtr button = InventoryWindow.AssignsQuickbar(a, fromBag) ? InventoryNative.QuickButtonAt(a.X, a.Y, out slot) : IntPtr.Zero;
         if (button != IntPtr.Zero)
         {
-            if (Routed("inventory.quickbar", a.Oid, a.Mask, slot, default)) InventoryNative.AssignQuickButton(button, a.Oid);
+            if (Routed("inventory.quickbar", a.Oid, a.Mask, slot, default))
+            {
+                InventoryNative.AssignQuickButton(button, a.Oid);
+                UiSound.Play(UiSound.QuickAdd);
+            }
             return;
         }
         if (over != null) return;   // the CX bar but no button under the point (its grip): not a drop on the world
@@ -160,12 +164,7 @@ public sealed unsafe partial class InventoryService
         _goldBatch ??= new VertexBatch(_text!.SolidU, _text.SolidV);
         _goldBatch.Reset(_text!.SolidU, _text.SolidV);
         _goldBatch.Outline = Halo;
-        Skin? skin = null;
-        if (Theme.IsNative && _skin.Arm(_log, ""))
-        {
-            _skin.Begin();
-            skin = _skin;
-        }
+        Skin? skin = _skin.Begin(_log, "");
         _gold.Emit(_goldBatch, skin, _text, _small!);
         if (_carry > 0 && EngineFn.SdlGetMouseState != null)
         {

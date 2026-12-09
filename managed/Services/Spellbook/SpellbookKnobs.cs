@@ -12,7 +12,7 @@ internal static class SpellbookKnobs
     internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastLocked, QcPlaced, QcOpen;
     internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext;
-    internal static readonly Knob<float> Size, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
+    internal static readonly Knob<float> Size, Opacity, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
     internal static readonly TextStyle Text;
     internal static readonly WindowPlacement BookPlacement, QuickcastPlacement;
 
@@ -33,6 +33,8 @@ internal static class SpellbookKnobs
         Size = G.Slider("size", "Window scale", 0.75f, 3f, 0.05f, 1f, "x",
             help: "Scales the spellbook, Quickcast widget, and Spell Radial relative to your UI size.",
             changed: SpellbookService.Relayout).AllowServer();
+        Opacity = G.Slider("opacity", "Background opacity", 0.25f, 1f, 0.05f, 0.97f, "",
+            help: "Background opacity of the spellbook and spell radial windows.").AllowServer();
         Sounds = G.Toggle("sounds", "UI sound effects", true,
             help: "Plays audio feedback when hovering wedges, switching pages, assigning slots, and casting.").AllowServer();
         Anim = G.Toggle("anim", "Smooth animations", true,

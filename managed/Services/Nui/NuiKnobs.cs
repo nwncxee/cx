@@ -9,10 +9,10 @@ namespace CX.Services.Nui;
 internal static class NuiKnobs
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Cull, ItemIcons, ModelView, Smooth, AutoHide, HoverBars, Solve, SolveCheck, Explain, HitDebug, Cards, HeldImage, Drag, CxJson, ColorTokens;
+    internal static readonly Knob<bool> Enabled, NuiSounds, WindowShadows, PressFeedback, Cull, ItemIcons, ModelView, Smooth, AutoHide, HoverBars, Solve, SolveCheck, Explain, HitDebug, Cards, HeldImage, Drag, CxJson, ColorTokens;
     internal static readonly Knob<string> CardFile, CardLateFile, CardForce, HeldProbe;
     internal static readonly Knob<int> CardLateSec;
-    internal static readonly Knob<float> Thumb;
+    internal static readonly Knob<float> Thumb, WindowOpacity;
     internal static readonly Knob<string> PolicyProbe;
 
     static NuiKnobs()
@@ -21,6 +21,16 @@ internal static class NuiKnobs
             masterHelp: "Enables smoother scrolling, faster list performance, and richer server-built UI features. Off uses stock NUI behavior.",
             order: 250, title: "Server windows (NUI)");
         Enabled = G.Master!.AllowServer();
+
+        G.Section("Feel & appearance");
+        NuiSounds = G.Toggle("sounds", "Window & button sounds", true,
+            help: "Plays classic open, close, click, and scroll sounds when interacting with server windows.").AllowServer();
+        WindowShadows = G.Toggle("shadows", "Window drop shadows", true,
+            help: "Adds a soft drop shadow behind framed server windows so they feel grounded against the game world.").AllowServer();
+        PressFeedback = G.Toggle("pressfeedback", "Instant click feedback", true,
+            help: "Shows an immediate pressed inset on server window buttons so clicks feel responsive before the server replies.").AllowServer();
+        WindowOpacity = G.Slider("opacity", "Window background opacity", 0.25f, 1f, 0.05f, 1f, "",
+            help: "Background opacity of framed server windows. Text and icons stay fully readable.").AllowServer().NeedsAlloy();
 
         G.Section("Scrolling");
         Smooth = G.Toggle("smooth", "Smooth scrolling", true,

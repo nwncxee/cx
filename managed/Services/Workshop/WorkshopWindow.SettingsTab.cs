@@ -16,6 +16,7 @@ public sealed partial class WorkshopWindow
         ToggleWithTest = 4,
         PathEditor = 5,
         Reset = 6,
+        Stepper = 7,
     }
 
     private readonly record struct SettingsRowDef(int Id, SettingsItemKind Kind, string Title, string Subtitle);
@@ -38,8 +39,11 @@ public sealed partial class WorkshopWindow
     private const int RowSecSteam = 8;
     private const int RowMetadata = 9;
     private const int RowPath = 10;
-    private const int RowSecMaint = 11;
-    private const int RowReset = 12;
+    private const int RowSecAppearance = 11;
+    private const int RowScale = 12;
+    private const int RowOpacity = 13;
+    private const int RowSecMaint = 14;
+    private const int RowReset = 15;
 
     private const uint ErrorRgb = 0xEB4D47u; // not-an-offset: 24-bit RGB color
     private const string HintSettingsPath = "Auto-discover (or paste Steam root / steamapps / 704450 path)...";
@@ -48,6 +52,10 @@ public sealed partial class WorkshopWindow
     private readonly string[][] _settingsNoteLines = new string[SettingsRows.Length][];
     private readonly float[] _settingsRowHeights = new float[SettingsRows.Length];
     private ulong _settingsStateSig;
+    private float _cachedScaleVal = float.NaN;
+    private string _cachedScaleStr = "1.00x";
+    private float _cachedOpacityVal = float.NaN;
+    private string _cachedOpacityStr = "97%";
 
     private static readonly SettingsRowDef[] SettingsRows =
     {
@@ -70,6 +78,11 @@ public sealed partial class WorkshopWindow
             "Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg."),
         new(RowPath, SettingsItemKind.PathEditor, "Custom Steam Workshop folder",
             "Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery."),
+        new(RowSecAppearance, SettingsItemKind.Section, "WINDOW APPEARANCE", ""),
+        new(RowScale, SettingsItemKind.Stepper, "Window scale",
+            "Scales the Mod & Asset Manager window relative to the game's UI scale."),
+        new(RowOpacity, SettingsItemKind.Stepper, "Background opacity",
+            "Background opacity of the Mod & Asset Manager window."),
         new(RowSecMaint, SettingsItemKind.Section, "MAINTENANCE", ""),
         new(RowReset, SettingsItemKind.Reset, "Reset Mod Settings to Defaults",
             "Restores user & advanced workshop.* settings in cx.cfg to their defaults (click twice to confirm)."),
@@ -87,6 +100,8 @@ public sealed partial class WorkshopWindow
         RowDevReloadToast => WorkshopKnobs.DevReloadToast,
         RowMetadata => WorkshopKnobs.Metadata,
         RowPath => WorkshopKnobs.Path,
+        RowScale => WorkshopKnobs.Scale,
+        RowOpacity => WorkshopKnobs.Opacity,
         _ => null,
     };
 
@@ -114,6 +129,8 @@ public sealed partial class WorkshopWindow
         && !k.Disabled
         && !(ReferenceEquals(k, WorkshopKnobs.Metadata) && !WorkshopSteamApi.HttpsAvailable)
         && (ReferenceEquals(k, WorkshopKnobs.Enabled)
+            || ReferenceEquals(k, WorkshopKnobs.Scale)
+            || ReferenceEquals(k, WorkshopKnobs.Opacity)
             || (WorkshopKnobs.UiEnabled() && (_snap.EnabledBoot || k.Effect != Effect.Live)));
 
     private string KnobDisabledReason(Knob k)
@@ -220,6 +237,8 @@ public sealed partial class WorkshopWindow
                 float w1 = (Small != null ? UiText.Measure(Small, l1) : 10.5f * Em) + 1.0f * Em;
                 return btnRight - w1 - 1f - w0;
             }
+            case SettingsItemKind.Stepper:
+                return btnRight - 10.6f * Em;
             case SettingsItemKind.Reset:
                 return btnRight - SettingsResetButtonWidth();
             default:
@@ -359,6 +378,45 @@ public sealed partial class WorkshopWindow
         x1 = MathF.Max(x0, pasteX0 - 0.45f * Em);
     }
 
+    internal void SettingsStepperRects(int rowIdx, out float decX0, out float decX1, out float barX0, out float barX1,
+                                       out float incX0, out float incX1, out float y0, out float y1)
+    {
+        SettingsRowBounds(rowIdx, out float ry0, out float ry1);
+        float right = RowContentRight(FullCol) - 0.3f * Em;
+        float h = 1.65f * Em;
+        float btnW = 2.0f * Em;
+        float gap = 0.25f * Em;
+        y0 = ry0 + (ry1 - ry0 - h) * 0.5f;
+        y1 = y0 + h;
+        incX1 = right;
+        incX0 = incX1 - btnW;
+        barX1 = incX0 - gap;
+        barX0 = barX1 - 6.1f * Em;
+        decX1 = barX0 - gap;
+        decX0 = decX1 - btnW;
+    }
+
+    private string SettingsStepperLabel(int rowIdx)
+    {
+        if (rowIdx == RowScale)
+        {
+            float v = WorkshopKnobs.Scale.V;
+            if (v != _cachedScaleVal)
+            {
+                _cachedScaleVal = v;
+                _cachedScaleStr = v.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture) + "x";
+            }
+            return _cachedScaleStr;
+        }
+        float op = WorkshopKnobs.Opacity.V;
+        if (op != _cachedOpacityVal)
+        {
+            _cachedOpacityVal = op;
+            _cachedOpacityStr = ((int)(op * 100f + 0.5f)).ToString(System.Globalization.CultureInfo.InvariantCulture) + "%";
+        }
+        return _cachedOpacityStr;
+    }
+
     internal void SettingsResetRect(out float x0, out float x1, out float y0, out float y1)
     {
         SettingsRowBounds(RowReset, out float ry0, out float ry1);
@@ -377,7 +435,10 @@ public sealed partial class WorkshopWindow
             RebuildSettingsTab();
 
         if (skin == null)
-            Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg);
+        {
+            Fill(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ListBg, BgAlpha);
+            PanelChrome.Bevel(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, raised: false, BgAlpha);
+        }
         Outline(b, FullCol.X, FullCol.Y, FullCol.X + FullCol.W, FullCol.Y + FullCol.H, Role.ColBorder);
 
         float left = FullCol.X + 0.65f * Em;
@@ -475,7 +536,10 @@ public sealed partial class WorkshopWindow
             {
                 SettingsPathInputRect(out float ix0, out float ix1, out float iy0, out float iy1);
                 if (!DrawArt(rowArt, NativeChrome.Edit, ix0, iy0, ix1, iy1, alpha))
+                {
                     Fill(b, ix0, iy0, ix1, iy1, Role.Input, alpha);
+                    PanelChrome.Bevel(b, ix0, iy0, ix1, iy1, raised: false, alpha);
+                }
                 Outline(b, ix0, iy0, ix1, iy1, !disabled && _settingsPathFocused ? Role.Accent2 : Role.Frame2, alpha);
 
                 float tBase = iy0 + (iy1 - iy0 - SmallLh) * 0.5f + small.Ascent;
@@ -512,6 +576,26 @@ public sealed partial class WorkshopWindow
                 DrawText(b, small, badgeText, rx0 + 0.3f * Em, ry0 + 0.1f * Em + small.Ascent, pendingPath ? Role.Warn : Role.Tx3, rx1, alpha);
                 titleClip = rx0 - 0.5f * Em;
                 subClip = right - 0.3f * Em;
+            }
+            else if (row.Kind == SettingsItemKind.Stepper && k is Knob<float> kf)
+            {
+                SettingsStepperRects(i, out float dx0, out float dx1, out float bx0, out float bx1, out float ix0, out float ix1, out float by0, out float by1);
+                DrawButtonBox(b, rowArt, small, "-", dx0, by0, dx1, by1, active: false, hot: !disabled && _hoverSettingsBtn == i * 10, alpha: alpha);
+                DrawButtonBox(b, rowArt, small, "+", ix0, by0, ix1, by1, active: false, hot: !disabled && _hoverSettingsBtn == i * 10 + 2, alpha: alpha);
+                if (!DrawArt(rowArt, NativeChrome.Edit, bx0, by0, bx1, by1, alpha))
+                {
+                    Fill(b, bx0, by0, bx1, by1, Role.Input, alpha);
+                    PanelChrome.Bevel(b, bx0, by0, bx1, by1, raised: false, alpha);
+                }
+                float frac = kf.Max > kf.Min ? Math.Clamp((kf.V - kf.Min) / (kf.Max - kf.Min), 0f, 1f) : 0f;
+                float fillRight = bx0 + 2f + MathF.Max(0f, bx1 - bx0 - 4f) * frac;
+                if (fillRight > bx0 + 2f)
+                    Fill(b, bx0 + 2f, by0 + 2f, fillRight, by1 - 2f, Role.Accent, 0.45f * alpha);
+                Outline(b, bx0, by0, bx1, by1, !disabled && _hoverSettingsBtn == i * 10 + 1 ? Role.Accent2 : Role.Frame2, alpha);
+                string lbl = SettingsStepperLabel(i);
+                float lw = UiText.Measure(small, lbl);
+                DrawText(b, small, lbl, bx0 + (bx1 - bx0 - lw) * 0.5f, by0 + (by1 - by0 - SmallLh) * 0.5f + small.Ascent, Role.Hi, bx1 - 2f, alpha);
+                titleClip = subClip = dx0 - 0.6f * Em;
             }
             else if (row.Kind == SettingsItemKind.Reset)
             {
@@ -605,6 +689,7 @@ public sealed partial class WorkshopWindow
             SettingsDotRect(i, out float dx0, out float dx1, out float dy0, out float dy1);
             if (!In(mx, my, dx0, dx1, dy0, dy1)) continue;
             if (SettingsRowState(i, out _, out _)) return;
+            UiSound.PlayButton();
             k.Reset();
             if (i == RowPath) _settingsPathInput = WorkshopKnobs.UiPath();
             Relayout();
@@ -622,6 +707,7 @@ public sealed partial class WorkshopWindow
                     if (In(mx, my, tx0, tx1, ty0, ty1))
                     {
                         if (SettingsRowState(i, out _, out _)) return;
+                        UiSound.PlayButton();
                         OnTestToast?.Invoke();
                         return;
                     }
@@ -630,6 +716,7 @@ public sealed partial class WorkshopWindow
                 if (In(mx, my, bx0, bx1, by0, by1))
                 {
                     if (SettingsRowState(i, out _, out _)) return;
+                    UiSound.PlayCheck();
                     switch (i)
                     {
                         case RowEnabled: WorkshopKnobs.Enabled.Set(!WorkshopKnobs.UiEnabled()); break;
@@ -649,8 +736,45 @@ public sealed partial class WorkshopWindow
                     SettingsPrioBtnRect(i, s, out float px0, out float px1, out float py0, out float py1);
                     if (!In(mx, my, px0, px1, py0, py1)) continue;
                     if (SettingsRowState(i, out _, out _)) return;
+                    UiSound.PlayButton();
                     if (row.Kind == SettingsItemKind.Prio) WorkshopKnobs.Priority.Set(s);
                     else WorkshopKnobs.DevPriority.Set(s);
+                    Relayout();
+                    return;
+                }
+            }
+            else if (row.Kind == SettingsItemKind.Stepper && SettingsKnob(i) is Knob<float> kf)
+            {
+                SettingsStepperRects(i, out float dx0, out float dx1, out float bx0, out float bx1, out float incX0, out float incX1, out float by0, out float by1);
+                if (In(mx, my, dx0, dx1, by0, by1))
+                {
+                    if (SettingsRowState(i, out _, out _)) return;
+                    UiSound.PlayButton();
+                    float step = kf.Step > 0f ? kf.Step : 0.05f;
+                    float next = MathF.Round((kf.V - step) / step) * step;
+                    kf.Set(Math.Clamp(next, kf.Min, kf.Max));
+                    Relayout();
+                    return;
+                }
+                if (In(mx, my, incX0, incX1, by0, by1))
+                {
+                    if (SettingsRowState(i, out _, out _)) return;
+                    UiSound.PlayButton();
+                    float step = kf.Step > 0f ? kf.Step : 0.05f;
+                    float next = MathF.Round((kf.V + step) / step) * step;
+                    kf.Set(Math.Clamp(next, kf.Min, kf.Max));
+                    Relayout();
+                    return;
+                }
+                if (In(mx, my, bx0, bx1, by0, by1))
+                {
+                    if (SettingsRowState(i, out _, out _)) return;
+                    UiSound.PlayButton();
+                    float t = bx1 > bx0 ? Math.Clamp((mx - bx0) / (bx1 - bx0), 0f, 1f) : 0f;
+                    float step = kf.Step > 0f ? kf.Step : 0.05f;
+                    float raw = kf.Min + t * (kf.Max - kf.Min);
+                    float next = MathF.Round(raw / step) * step;
+                    kf.Set(Math.Clamp(next, kf.Min, kf.Max));
                     Relayout();
                     return;
                 }
@@ -662,6 +786,7 @@ public sealed partial class WorkshopWindow
             SettingsPathBtnRect(s, out float bx0, out float bx1, out float by0, out float by1);
             if (!In(mx, my, bx0, bx1, by0, by1)) continue;
             if (SettingsRowState(RowPath, out _, out _)) return;
+            UiSound.PlayButton();
             switch (s)
             {
                 case 0:
@@ -687,6 +812,7 @@ public sealed partial class WorkshopWindow
 
         if (In(mx, my, rsx0, rsx1, rsy0, rsy1))
         {
+            UiSound.PlayButton();
             if (!SettingsResetArmedNow)
             {
                 _settingsResetArmed = true;
@@ -777,6 +903,28 @@ public sealed partial class WorkshopWindow
                         else { _hoverSettingsBtn = i * 10 + s; Tip.Leave(); }
                         return;
                     }
+                }
+            }
+            else if (row.Kind == SettingsItemKind.Stepper)
+            {
+                SettingsStepperRects(i, out float dx0, out float dx1, out float bx0, out float bx1, out float incX0, out float incX1, out float by0, out float by1);
+                if (In(mx, my, dx0, dx1, by0, by1))
+                {
+                    if (disabled && !string.IsNullOrEmpty(reason)) Tip.Hover(tipKey, reason, dx0, by0, by1);
+                    else { _hoverSettingsBtn = i * 10; Tip.Leave(); }
+                    return;
+                }
+                if (In(mx, my, bx0, bx1, by0, by1))
+                {
+                    if (disabled && !string.IsNullOrEmpty(reason)) Tip.Hover(tipKey, reason, bx0, by0, by1);
+                    else { _hoverSettingsBtn = i * 10 + 1; Tip.Leave(); }
+                    return;
+                }
+                if (In(mx, my, incX0, incX1, by0, by1))
+                {
+                    if (disabled && !string.IsNullOrEmpty(reason)) Tip.Hover(tipKey, reason, incX0, by0, by1);
+                    else { _hoverSettingsBtn = i * 10 + 2; Tip.Leave(); }
+                    return;
                 }
             }
         }

@@ -33,6 +33,8 @@ public sealed class Skin
     public bool Armed { get; private set; }
     /// <summary>The parts that failed the last probe, comma-joined; "" when whole.</summary>
     public string Missing { get; private set; } = "";
+    /// <summary>Nine-slice border scale multiplier (0 = integer-snapped <see cref="Metrics.GameUiScale"/>).</summary>
+    public float BorderScale;
 
     public Skin(string name, params SkinPart[] parts)
     {
@@ -109,7 +111,11 @@ public sealed class Skin
         if (p.SrcW > 0 && p.SrcH > 0 && _w[part] >= p.SrcX + p.SrcW && _h[part] >= p.SrcY + p.SrcH)
             Cut(_b[part], x0, y0, x1, y1, _w[part], _h[part], p, r, g, b, a);
         else if (p.L + p.T + p.R + p.B == 0) _b[part].Tex(x0, y0, x1, y1, 0f, 1f, 1f, 0f, r, g, b, a);
-        else _b[part].NineSlice(x0, y0, x1, y1, _w[part], _h[part], p.L, p.T, p.R, p.B, 1f, r, g, b, a);
+        else
+        {
+            float bs = MathF.Max(1f, MathF.Round(BorderScale > 0f ? BorderScale : Metrics.GameUiScale));
+            _b[part].NineSlice(x0, y0, x1, y1, _w[part], _h[part], p.L, p.T, p.R, p.B, bs, r, g, b, a);
+        }
     }
 
     /// <summary>The sub-rect stretched across; with <see cref="SkinPart.TileY"/> repeated down every

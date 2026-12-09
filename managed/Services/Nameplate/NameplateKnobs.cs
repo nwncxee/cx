@@ -15,7 +15,7 @@ internal static class NameplateKnobs
     /// <summary>The plate names' text (<c>nameplate.font</c> / <c>typeface</c> / <c>outline</c>, the outline the old
     /// toggle's key) and the chat bubbles' (<c>nameplate.bubble*</c>).</summary>
     internal static readonly TextStyle Plate, Bubble;
-    internal static readonly Knob<float> MaxDist, Width, FadeDist;
+    internal static readonly Knob<float> MaxDist, Width, FadeDist, BgOpacity;
     internal static readonly Knob<int> Queue, Lines, Anim, PortraitLines;
     /// <summary>Percent of a plate's or bubble's alpha left while the scene hides its creature; 100 = no scene test.</summary>
     internal static readonly Knob<int> BehindWalls;
@@ -71,6 +71,8 @@ internal static class NameplateKnobs
         G.Section("Visibility & style");
         Background = G.Toggle("background", "Show background box", true,
                               help: "Draws a translucent panel behind names and chat bubbles for readability.").AllowServer();
+        BgOpacity = G.Slider("bgopacity", "Background opacity", 0.2f, 1f, 0.05f, 0.80f, "", Tier.Advanced,
+                             help: "Background opacity of nameplate and chat bubble boxes.").AllowServer();
         MaxDist = G.Slider("maxdist", "Visible distance", 0f, DistMax, 5f, 45f, "m",
                            help: "Maximum distance at which names and bubbles appear. Set to 0 to show at any range.").AllowServer();
         BehindWalls = G.Slider("behindwalls", "Opacity behind walls", 0, 100, 5, 100, "%",

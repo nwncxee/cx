@@ -84,9 +84,9 @@ public sealed unsafe partial class RadialService : IExtenderService
     private const string CloseLeaf = "leaf", CloseEsc = "esc", CloseAway = "away", CloseArea = "area", CloseReenter = "reenter",
                          CloseOff = "off", CloseFont = "font";
     private static CascadeStyle _style;
-    /// <summary>The menu's art for the native look; the cascade and the row popup each flush it before the other
-    /// begins, so one skin serves both.</summary>
-    private static readonly Skin _skin = NativeChrome.NewSkin();
+    /// <summary>The menu's art for the native look; auto-rearms across module switches, and the cascade and row popup
+    /// each flush it before the other begins so one skin serves both.</summary>
+    private static readonly ThemedSkin _skin = new();
 
     private static readonly string[] RequiredSymbols =
     {
@@ -214,7 +214,9 @@ public sealed unsafe partial class RadialService : IExtenderService
         var (mx, my) = RadialTree.Position(menu);
         RustHost.RadialGuiViewport(out int vpW, out int vpH);
         if (vpW <= 0 || vpH <= 0) { vpW = TextRig.ViewportW; vpH = TextRig.ViewportH; }
-        return OpenRows(items, mx, vpH - my, vpW, vpH, MenuFace);
+        if (!OpenRows(items, mx, vpH - my, vpW, vpH, MenuFace)) return false;
+        UiSound.PlayRadialOpen();
+        return true;
     }
 
     /// <summary>Open the cascade on <paramref name="items"/> with its top-left at a screen point, in a viewport of
@@ -260,13 +262,15 @@ public sealed unsafe partial class RadialService : IExtenderService
         return MenuFace(px) ?? baseFace ?? TextRig.Atlas;
     }
 
-    /// <summary>Build the live <see cref="CascadeStyle"/> from <c>radial.opacity</c>, <c>radial.anim</c>, and
-    /// <c>radial.animms</c> over the current <see cref="Theme"/>.</summary>
+    /// <summary>Build the live <see cref="CascadeStyle"/> from <c>radial.opacity</c>, <c>radial.anim</c>,
+    /// <c>radial.animms</c>, and <see cref="UiMotion"/> over the current <see cref="Theme"/>.</summary>
     internal static CascadeStyle BuildCascadeStyle()
     {
         CascadeStyle st = CascadeStyle.Current;
         st.Alpha = RadialKnobs.Opacity.V;
-        st.AnimMs = RadialKnobs.Anim.V ? RadialKnobs.AnimMs.V : 0;
+        st.AnimMs = RadialKnobs.Anim.V && UiMotion.Enabled
+            ? (int)MathF.Round(RadialKnobs.AnimMs.V * UiMotion.DurationScale)
+            : 0;
         st.NowMs = Environment.TickCount64;
         return st;
     }
@@ -973,10 +977,8 @@ public sealed unsafe partial class RadialService : IExtenderService
         VertexBatch b = _batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
         b.Outline = MenuHalo();
-        _style = CascadeStyle.Current;
-        _style.Alpha = RadialKnobs.Opacity.V;
-        _style.AnimMs = RadialKnobs.Anim.V ? RadialKnobs.AnimMs.V : 0; _style.NowMs = Environment.TickCount64;
-        var paint = new LevelPainter { Skin = Theme.IsNative && _skin.Arm(_log, "") ? _skin : null };
+        _style = BuildCascadeStyle();
+        var paint = new LevelPainter { Skin = _skin.ArmOnly(_log, "") };
         _menu.Render(ref paint, b, atlas, atlas.Ascent, in _style, paint.Skin);
         if (!_ctx.Open) return;
         VertexBatch cb = _ctxBatch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);   // after the menu: the popup is on top of everything

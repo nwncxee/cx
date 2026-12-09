@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using CX.Ui;
 
 namespace CX.Services.Inventory;
 
@@ -24,6 +25,7 @@ internal sealed partial class InventoryWindow
         if (RefreshDown) return;
         _refreshed = true;
         _refreshAt = Clock();
+        UiSound.PlayButton();
         Act?.Invoke(new InvAction(InvActKind.Refresh));
     }
 

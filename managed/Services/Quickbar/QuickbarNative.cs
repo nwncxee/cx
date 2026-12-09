@@ -361,6 +361,7 @@ internal static unsafe partial class QuickbarNative
         IntPtr cre = me == Inventory.InventoryModel.Invalid ? IntPtr.Zero : EngineFn.GetGameObject(app, me);
         bool aiActive = cre == IntPtr.Zero || new CNWCCreature(cre).AiFlags != 0;
         if (!CanPress(button, optionsOpen, cre != IntPtr.Zero, aiActive)) return;
+        UiSound.PlayButton();
         EngineFn.QuickButtonHandleLeftButton(button);
     }
 
@@ -524,6 +525,7 @@ internal static unsafe partial class QuickbarNative
         }
         finally { qp.SendGate = gate; }
         EngineFn.QuickbarSendButton(panel, p);
+        UiSound.Play(UiSound.QuickAdd);
         return true;
     }
 

@@ -73,9 +73,13 @@ public static class UiChrome
 
     public const float FrameInset = 3f;
 
-    public static void Frame(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 0.97f)
+    /// <summary>Tactile down-right pixel shift applied to button labels and icons while a control is held down.</summary>
+    public static float PressOffset(bool pressed) => pressed ? MathF.Max(1f, MathF.Round(Metrics.Scale * 0.75f)) : 0f;
+
+    public static void Frame(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 0.97f, bool shadow = true)
     {
         if (alpha <= 0.005f) return;
+        if (shadow) DropShadow(b, x0, y0, x1, y1, alpha);
         if (skin != null)
         {
             skin.Draw(NativeChrome.Frame, x0, y0, x1, y1, NativeChrome.White(alpha));
@@ -83,6 +87,7 @@ public static class UiChrome
         }
         Fill(b, x0, y0, x1, y1, PanelBg, alpha);
         Outline(b, x0, y0, x1, y1, Border, alpha);
+        Bevel(b, x0, y0, x1, y1, raised: true, alpha);
     }
 
     public static void Header(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 1f)
@@ -94,6 +99,7 @@ public static class UiChrome
             return;
         }
         Fill(b, x0 + 1f, y0 + 1f, x1 - 1f, y1, HeaderBg, alpha);
+        Fill(b, x0 + 1f, y0 + 1f, x1 - 1f, y0 + 2f, 0xFFFFFF, 0.09f * alpha);
         Fill(b, x0 + 1f, y1 - 1f, x1 - 1f, y1, Border, alpha);
     }
 
@@ -107,6 +113,7 @@ public static class UiChrome
         }
         Fill(b, x0 + 1f, y0, x1 - 1f, y0 + 1f, Border, alpha);
         Fill(b, x0 + 1f, y0 + 1f, x1 - 1f, y1 - 1f, CatBg, alpha);
+        Fill(b, x0 + 1f, y0 + 1f, x1 - 1f, y0 + 2f, 0xFFFFFF, 0.05f * alpha);
     }
 
     public static void Panel(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 1f, bool listGround = false)
@@ -119,94 +126,117 @@ public static class UiChrome
         }
         Fill(b, x0, y0, x1, y1, listGround ? ListBg : SubBg, listGround ? 0.92f * alpha : alpha);
         Outline(b, x0, y0, x1, y1, ColBorder, alpha);
+        Bevel(b, x0, y0, x1, y1, raised: false, alpha);
     }
 
-    public static void Edit(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, bool focused)
+    public static void Edit(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, bool focused, float alpha = 1f)
     {
+        if (alpha <= 0.005f) return;
         if (skin != null)
         {
-            skin.Draw(NativeChrome.Edit, x0, y0, x1, y1);
-            if (focused) Outline(b, x0, y0, x1, y1, Accent2);
+            skin.Draw(NativeChrome.Edit, x0, y0, x1, y1, NativeChrome.White(alpha));
+            if (focused) Outline(b, x0, y0, x1, y1, Accent2, alpha);
             return;
         }
-        Fill(b, x0, y0, x1, y1, Input);
-        Outline(b, x0, y0, x1, y1, focused ? Accent2 : PanelChrome.Frame);
+        Fill(b, x0, y0, x1, y1, Input, alpha);
+        Outline(b, x0, y0, x1, y1, focused ? Accent2 : PanelChrome.Frame, alpha);
+        Bevel(b, x0, y0, x1, y1, raised: false, alpha);
     }
 
     public static void Button(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
-                              bool active, bool hot, bool danger = false, float alpha = 1f)
+                              bool active, bool hot, bool danger = false, float alpha = 1f, bool pressed = false)
     {
         if (alpha <= 0.005f) return;
         if (skin != null)
         {
-            int part = active ? (hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn)
+            int part = pressed ? NativeChrome.ButtonOn
+                     : active ? (hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn)
                      : hot ? NativeChrome.ButtonHot : NativeChrome.Button;
-            uint tint = danger && hot
-                ? Theme.Rgba(Role.Warn, (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255))
+            byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
+            uint tint = danger && (hot || pressed)
+                ? Theme.Rgba(Role.Warn, a)
+                : pressed ? (0xd0d0d000u | a)  // not-an-offset: darkened press tint
                 : NativeChrome.White(alpha);
             skin.Draw(part, x0, y0, x1, y1, tint);
+            if (pressed) Bevel(b, x0, y0, x1, y1, raised: false, alpha * 0.85f);
             return;
         }
-        ChromeCol bg = danger ? (hot ? Warn : SubBg)
+        ChromeCol bg = danger ? (pressed || hot ? Warn : SubBg)
+                     : pressed ? Input
                      : active ? (hot ? Accent2 : NavOn)
                      : hot ? Selected : CatBg;
-        ChromeCol bd = danger ? (hot ? Hi : Warn)
+        ChromeCol bd = danger ? (hot || pressed ? Hi : Warn)
+                     : pressed ? Accent2
                      : active ? Accent
                      : hot ? Accent2 : PanelChrome.Frame;
-        Fill(b, x0, y0, x1, y1, bg, danger && hot ? 0.45f * alpha : alpha);
+        Fill(b, x0, y0, x1, y1, bg, danger && (hot || pressed) ? (pressed ? 0.60f : 0.45f) * alpha : alpha);
         Outline(b, x0, y0, x1, y1, bd, alpha);
+        Bevel(b, x0, y0, x1, y1, raised: !pressed, alpha);
     }
 
     public static void Tab(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
-                           bool active, bool hot, float alpha = 1f)
+                           bool active, bool hot, float alpha = 1f, bool pressed = false)
     {
         if (alpha <= 0.005f) return;
         if (skin != null)
         {
-            int part = active ? (hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn)
+            int part = pressed ? NativeChrome.ButtonOn
+                     : active ? (hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn)
                      : hot ? NativeChrome.ButtonHot : NativeChrome.Button;
-            skin.Draw(part, x0, y0, x1, y1, NativeChrome.White(alpha));
+            byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
+            uint tint = pressed ? (0xd0d0d000u | a) : NativeChrome.White(alpha);  // not-an-offset: darkened press tint
+            skin.Draw(part, x0, y0, x1, y1, tint);
+            if (pressed) Bevel(b, x0, y0, x1, y1, raised: false, alpha * 0.85f);
             return;
         }
-        ChromeCol bg = active ? Selected : hot ? HeaderBg : CatBg;
-        ChromeCol bd = active ? Accent : hot ? Accent2 : Border;
+        ChromeCol bg = pressed ? Input : active ? Selected : hot ? HeaderBg : CatBg;
+        ChromeCol bd = pressed ? Accent2 : active ? Accent : hot ? Accent2 : Border;
         Fill(b, x0, y0, x1, y1, bg, alpha);
         Outline(b, x0, y0, x1, y1, bd, alpha);
+        Bevel(b, x0, y0, x1, y1, raised: !pressed, alpha);
     }
 
     public static void Close(VertexBatch b, Skin? skin, GlyphAtlas font,
-                             float x0, float y0, float x1, float y1, bool hot, float alpha = 1f)
+                             float x0, float y0, float x1, float y1, bool hot, float alpha = 1f, bool pressed = false)
     {
         if (alpha <= 0.005f) return;
+        float po = PressOffset(pressed);
         if (skin != null)
         {
             float inset = MathF.Min(FrameInset, MathF.Min(x1 - x0, y1 - y0) * 0.2f);
             byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
-            skin.Draw(NativeChrome.Close, x0 + inset, y0 + inset, x1 - inset, y1 - inset,
-                      Theme.Rgba(hot ? Role.Hi : Role.Tx2, a));
+            skin.Draw(NativeChrome.Close, x0 + inset + po, y0 + inset + po, x1 - inset + po, y1 - inset + po,
+                      Theme.Rgba(hot || pressed ? Role.Hi : Role.Tx2, a));
             return;
         }
-        if (hot) Fill(b, x0, y0, x1, y1, Accent, alpha);
+        if (hot || pressed)
+        {
+            Fill(b, x0, y0, x1, y1, pressed ? Warn : Accent, alpha);
+            Bevel(b, x0, y0, x1, y1, raised: !pressed, alpha);
+        }
         float xw = UiText.Measure(font, "x");
         float by = y0 + (y1 - y0 - font.LineHeight) * 0.5f + font.Ascent;
-        UiText.Draw(b, font, "x", x0 + (x1 - x0 - xw) * 0.5f, by, hot ? Hi : Tx, x1, alpha);
+        UiText.Draw(b, font, "x", x0 + (x1 - x0 - xw) * 0.5f + po, by + po, hot || pressed ? Hi : Tx, x1, alpha);
     }
 
     public static void Scrollbar(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
-                                 float top, float view, float total, bool hot)
+                                 float top, float view, float total, bool hot, float alpha = 1f)
     {
+        if (alpha <= 0.005f) return;
         if (skin != null)
         {
-            NativeChrome.Scrollbar(skin, x0, y0, x1, y1, top, view, total, hot);
+            NativeChrome.Scrollbar(skin, x0, y0, x1, y1, top, view, total, hot, alpha);
             return;
         }
-        Fill(b, x0, y0, x1, y1, Track, 0.7f);
+        Fill(b, x0, y0, x1, y1, Track, 0.7f * alpha);
+        Bevel(b, x0, y0, x1, y1, raised: false, 0.8f * alpha);
         if (total <= view || view <= 0f) return;
         float h = y1 - y0;
         float th = MathF.Max(14f, h * (view / total));
         float maxScroll = MathF.Max(1f, total - view);
         float ty0 = y0 + (h - th) * Math.Clamp(top / maxScroll, 0f, 1f);
-        Fill(b, x0 + 1f, ty0, x1 - 1f, ty0 + th, hot ? Accent : Frame2);
+        Fill(b, x0 + 1f, ty0, x1 - 1f, ty0 + th, hot ? Accent : Frame2, alpha);
+        Bevel(b, x0 + 1f, ty0, x1 - 1f, ty0 + th, raised: true, alpha);
     }
 
     /// <summary>Chatbox-style corner resize grabber: three nested parallel diagonal grip lines.

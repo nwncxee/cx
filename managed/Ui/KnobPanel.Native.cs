@@ -13,19 +13,19 @@ public sealed partial class KnobPanel
     public ExtenderLog? Log;
 
     /// <summary>This window's art. One per panel: <see cref="Skin.Begin"/> clears the batches, so the body pass
-    /// and the overlay pass flush between their begins rather than sharing one.</summary>
-    private readonly Skin _chrome = NativeChrome.NewSkin();
+    /// and the overlay pass flush between their begins rather than sharing one. Auto-rearms on module change.</summary>
+    private readonly ThemedSkin _chrome = new();
 
     /// <summary>The art of everything inside the scrolling row column, which flushes scissored to it -- a skin of
     /// its own because a clip is per part and the window's own chrome must not be cut by the column.</summary>
-    private readonly Skin _rowArt = NativeChrome.NewSkin();
+    private readonly ThemedSkin _rowArt = new();
 
     /// <summary>The armed skin, or null while the flat look is chosen, nothing has been presented yet (the
     /// resource system is the game's) or a part is missing.</summary>
-    private Skin? Art() => Theme.IsNative && TextRig.ViewportW > 0 && _chrome.Arm(Log, "") ? _chrome : null;
+    private Skin? Art() => TextRig.ViewportW > 0 ? _chrome.ArmOnly(Log, "") : null;
 
     /// <summary>The row column's art, armed only behind <see cref="Art"/> so one refusal is one notice.</summary>
-    private Skin? RowArt(Skin? chrome) => chrome != null && _rowArt.Arm(Log, "") ? _rowArt : null;
+    private Skin? RowArt(Skin? chrome) => chrome != null ? _rowArt.ArmOnly(Log, "") : null;
 
     /// <summary>Every row part scissored to the row column, so a half-scrolled control's art ends at the column
     /// exactly as its fill does.</summary>
@@ -37,7 +37,7 @@ public sealed partial class KnobPanel
 
     /// <summary>The look the columns lay their gutters out for: the art as of the last arm, so the scrollbar the
     /// owner draws and the content width it reserves agree.</summary>
-    private bool NativeArt => Theme.IsNative && _chrome.Armed;
+    private bool NativeArt => Theme.IsNative && _chrome.Raw.Armed;
 
     /// <summary>Part <paramref name="part"/> over the rect at <paramref name="alpha"/>; false when there is no
     /// skin, so the caller draws its flat look instead.</summary>
@@ -51,10 +51,10 @@ public sealed partial class KnobPanel
     /// <summary>A nav column's ground and its right-hand divider. Under the art the ground is the frame's own black
     /// interior: a fill here would land over the column's scrollbar art, which flushes first. The divider sits where
     /// that bar is, so it is left out while one shows.</summary>
-    private static void ColumnBg(VertexBatch b, Skin? skin, ScrollColumn col, ChromeCol bg, bool insetLeft = false)
+    private static void ColumnBg(VertexBatch b, Skin? skin, ScrollColumn col, ChromeCol bg, bool insetLeft = false, float bgAlpha = 1f)
     {
         float x0 = col.X + (insetLeft ? 1f : 0f), x1 = col.X + col.W - 1f, y1 = col.Y + col.H - 1f;
-        if (skin == null && x1 > x0 && y1 > col.Y) Fill(b, x0, col.Y, x1, y1, bg);
+        if (skin == null && x1 > x0 && y1 > col.Y) Fill(b, x0, col.Y, x1, y1, bg, bgAlpha);
         if (col.W > 0f && (skin == null || !col.Overflows)) Fill(b, col.X + col.W - 1f, col.Y, col.X + col.W, y1, ColBorder);
     }
 

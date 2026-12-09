@@ -92,7 +92,10 @@ public static unsafe class ChatRenderer
         float focusTau = 70f;
         for (int i = 0; i < frames.Length; i++)
             if (frames[i].Rf.ApplyResidual) { focusTau = frames[i].Rf.TauMs; break; }
-        float globalResidual = ChatAnim.Tick(System.Environment.TickCount64, focusTau);
+        float scaledTau = UiMotion.ScaleSec(focusTau);
+        float globalResidual;
+        if (scaledTau <= 0f) { ChatAnim.Residual = 0f; globalResidual = 0f; }
+        else globalResidual = ChatAnim.Tick(System.Environment.TickCount64, scaledTau);
         System.DateTime now = System.DateTime.UtcNow;
 
         for (int i = 0; i < frames.Length; i++)
@@ -120,18 +123,27 @@ public static unsafe class ChatRenderer
     /// fade alpha is exactly 0 or 1 (not mid-transition). A stable frame's Scratch won't change across draws,
     /// so ApplyAnim can be skipped. <paramref name="opaqueCount"/> tracks how many spans are at alpha 1 — a
     /// scroll resets the per-window <c>ls</c> and flips faded spans back to opaque, changing this count.</summary>
+    private static float HoverT(System.DateTime now, System.DateTime since)
+    {
+        float ms = UiMotion.ScaleSec(RenderFrame.HoverMs);
+        if (ms <= 0f) return 1f;
+        float t = (float)(now - since).TotalMilliseconds / ms;
+        return t < 0f ? 0f : t > 1f ? 1f : t;
+    }
+
     private static bool IsStable(RenderFrame rf, float residual, System.DateTime now, System.DateTime ls, out int opaqueCount)
     {
         opaqueCount = 0;
         if (residual != 0f) return false;
         if (rf.BlinkEnd > rf.BlinkStart) return false;
-        if (rf.HoverEnd > rf.HoverStart && RenderFrame.HoverT(now, rf.HoverSince) < 1f) return false;
-        if (rf.LeftEnd > rf.LeftStart && RenderFrame.HoverT(now, rf.LeftSince) < 1f) return false;
+        if (rf.HoverEnd > rf.HoverStart && HoverT(now, rf.HoverSince) < 1f) return false;
+        if (rf.LeftEnd > rf.LeftStart && HoverT(now, rf.LeftSince) < 1f) return false;
         if (rf.Scrolled || !rf.AnimEnabled) { opaqueCount = rf.Spans.Count; return true; }
+        double fadeSec = UiMotion.ScaleSec((float)rf.FadeSec);
         List<LineSpanVerts> spans = rf.Spans;
         for (int i = 0; i < spans.Count; i++)
         {
-            float a = ChatAnim.FadeAlpha(now, spans[i].Ts, ls, true, rf.HoldSec, rf.FadeSec);
+            float a = ChatAnim.FadeAlpha(now, spans[i].Ts, ls, true, rf.HoldSec, fadeSec);
             if (a > 0f && a < 1f) return false;
             if (a >= 1f) opaqueCount++;
         }
@@ -144,11 +156,12 @@ public static unsafe class ChatRenderer
     {
         float[] src = f.Rf.Verts, dst = f.Scratch;
         System.Array.Copy(src, dst, src.Length);
+        double fadeSec = UiMotion.ScaleSec((float)f.Rf.FadeSec);
         List<LineSpanVerts> spans = f.Rf.Spans;
         for (int i = 0; i < spans.Count; i++)
         {
             LineSpanVerts s = spans[i];
-            float a = f.Rf.Scrolled ? 1f : ChatAnim.FadeAlpha(now, s.Ts, ls, f.Rf.AnimEnabled, f.Rf.HoldSec, f.Rf.FadeSec);
+            float a = f.Rf.Scrolled ? 1f : ChatAnim.FadeAlpha(now, s.Ts, ls, f.Rf.AnimEnabled, f.Rf.HoldSec, fadeSec);
             int st = s.Start * Floats, en = s.End * Floats;
             for (int v = st; v < en; v += Floats) { dst[v + 1] += residual; dst[v + 7] *= a; }
         }
@@ -162,12 +175,12 @@ public static unsafe class ChatRenderer
         // Tab hover: the entered tab's plate eases in, the left tab's eases out.
         if (f.Rf.HoverEnd > f.Rf.HoverStart)
         {
-            float ha = RenderFrame.HoverT(now, f.Rf.HoverSince);
+            float ha = HoverT(now, f.Rf.HoverSince);
             for (int v = f.Rf.HoverStart * Floats, en = f.Rf.HoverEnd * Floats; v < en; v += Floats) dst[v + 7] *= ha;
         }
         if (f.Rf.LeftEnd > f.Rf.LeftStart)
         {
-            float la = 1f - RenderFrame.HoverT(now, f.Rf.LeftSince);
+            float la = 1f - HoverT(now, f.Rf.LeftSince);
             for (int v = f.Rf.LeftStart * Floats, en = f.Rf.LeftEnd * Floats; v < en; v += Floats) dst[v + 7] *= la;
         }
     }
@@ -187,7 +200,7 @@ public static unsafe class ChatRenderer
             int bx = (int)rf.Bx, by = (int)rf.By, bw = (int)rf.Bw, bh = (int)rf.Bh;
             if (bodyVerts > 0)
                 TextRig.DrawBatch(s.AsSpan(rf.BodyStart * Floats), bodyVerts, clip: true, cx: bx, cy: by, cw: bw, ch: bh);
-            DrawPortraits(rf.Portraits, residual, now, ls, rf.Scrolled, rf.AnimEnabled, rf.HoldSec, rf.FadeSec, bx, by, bw, bh);
+            DrawPortraits(rf.Portraits, residual, now, ls, rf.Scrolled, rf.AnimEnabled, rf.HoldSec, UiMotion.ScaleSec((float)rf.FadeSec), bx, by, bw, bh);
         }
 
         DrawArt(rf, rf.SkinOver, rf.Skin.Length);

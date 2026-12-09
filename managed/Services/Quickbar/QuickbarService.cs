@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -126,9 +128,34 @@ public sealed unsafe partial class QuickbarService : IExtenderService
         if (RustHost.QuickbarTakeDirty()) { RepositionQuickbar(); RebuildChrome(); ChatService.RequestRebuild(); }
     }
 
+    private sealed class GridPlacingState
+    {
+        public readonly List<Func<bool>> Sources = new();
+    }
+
+    private static readonly GridPlacingState _placing = new();
+
+    /// <summary>Register a zero-alloc placement-state predicate (e.g. Map, Minimap, Spellbook, Quickcast) so the
+    /// alignment grid draws whenever that window is being moved or resized.</summary>
+    internal static void RegisterPlacingSource(Func<bool> placing)
+    {
+        if (placing != null && !_placing.Sources.Contains(placing))
+            _placing.Sources.Add(placing);
+    }
+
+    private static bool AnyExtraPlacing()
+    {
+        List<Func<bool>> list = _placing.Sources;
+        for (int i = 0; i < list.Count; i++)
+            if (list[i]()) return true;
+        return false;
+    }
+
     /// <summary>True when the snap grid draws over the screen.</summary>
     internal static bool GridShown => UiKnobs.Snap.V && UiKnobs.GridPx.V > 0
-        && (Chat.ChatService.AnyWindowPlacing() || Dialog.DialogService.Placing);
+        && (Chat.ChatService.AnyWindowPlacing() || Dialog.DialogService.Placing
+            || Inventory.InventoryService.Placing || Map.MapService.Placing
+            || Spellbook.SpellbookService.Placing || Placing || AnyExtraPlacing());
 
     /// <summary>Go dormant off-module.</summary>
     private static void Sleep()

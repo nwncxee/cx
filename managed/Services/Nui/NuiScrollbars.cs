@@ -17,7 +17,8 @@ internal static unsafe class NuiScrollbars
     internal static void Init(ExtenderLog log, HookService hooks)
     {
         S.Log = log;
-        _ = (NuiKnobs.Enabled, NuiKnobs.Smooth, NuiKnobs.Thumb);
+        _ = (NuiKnobs.Enabled, NuiKnobs.Smooth, NuiKnobs.Thumb, NuiKnobs.NuiSounds);
+        CX.Ui.UiMotion.SyncToRust();
         RustHost.NuiScrollbarsInit(hooks, (nuint)(delegate* unmanaged[Cdecl]<byte*, nuint, void>)&OnFailNotice);
     }
 

@@ -1,4 +1,5 @@
 using CX.Framework;
+using CX.Ui;
 
 namespace CX.Services.Workshop;
 
@@ -16,6 +17,9 @@ internal static class WorkshopKnobs
     internal static readonly Knob<bool> DevReloadToast;
     internal static readonly Knob<bool> Metadata;
     internal static readonly Knob<string> Path;
+    internal static readonly Knob<float> Scale;
+    internal static readonly Knob<float> Opacity;
+    internal static readonly WindowPlacement Placement;
 
     static WorkshopKnobs()
     {
@@ -100,6 +104,25 @@ internal static class WorkshopKnobs
             Tier.Advanced,
             Effect.Restart,
             help: "Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery.");
+        Scale = G.Slider(
+            "scale",
+            "Window scale",
+            0.75f,
+            2f,
+            0.05f,
+            1f,
+            "x",
+            help: "Scales the Mod & Asset Manager window relative to the game's UI scale.").AllowServer();
+        Opacity = G.Slider(
+            "opacity",
+            "Background opacity",
+            0.25f,
+            1f,
+            0.05f,
+            0.97f,
+            "",
+            help: "Background opacity of the Mod & Asset Manager window.").AllowServer();
+        Placement = new WindowPlacement(G);
     }
 
     internal static bool UiEnabled() => Enabled.V;

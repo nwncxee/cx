@@ -365,6 +365,11 @@ pub unsafe extern "C" fn cxrs_nui_scroll_unpack_pair(d: f64, lo: *mut f32, hi: *
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_nui_set_motion(mode: u8) {
+    nui_scrollbars::set_motion_mode(mode);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_nui_scroll_mark_cmd_buf(output: isize) -> u64 {
     if output == 0 {
         0

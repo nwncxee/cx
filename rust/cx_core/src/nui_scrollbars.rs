@@ -311,12 +311,24 @@ pub fn acquire_glide_slot(
 /// Advance one frame of smooth scroll glide (exponential decay, snap inside 0.5 px).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn glide_advance(g: &mut GlideSlot, range: f32, now_ns: u64) -> f32 {
+    glide_advance_scaled(g, range, now_ns, 1.0)
+}
+
+/// Advance one frame of smooth scroll glide scaled by `rate_scale` (`1.0` Full, `2.0` Crisp, `<= 0.0` instant snap).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn glide_advance_scaled(g: &mut GlideSlot, range: f32, now_ns: u64, rate_scale: f32) -> f32 {
     let dt_secs = ((now_ns.saturating_sub(g.seen_ns)) as f64) * 1e-9;
     let dt = dt_secs.clamp(0.0, 0.1);
     g.seen_ns = now_ns;
     let max_dest = if range > 0.0 { range } else { 0.0 };
     g.dest = g.dest.clamp(0.0, max_dest);
-    let factor = (1.0 - crate::sound_core::exp_f64(-dt / (GLIDE_TAU as f64))) as f32;
+    if rate_scale <= 0.0 {
+        g.cur = g.dest;
+        g.live = false;
+        return g.cur;
+    }
+    let tau = (GLIDE_TAU as f64) / (rate_scale as f64);
+    let factor = (1.0 - crate::sound_core::exp_f64(-dt / tau)) as f32;
     g.cur += (g.dest - g.cur) * factor;
     if (g.dest - g.cur).abs() < 0.5 {
         g.cur = g.dest;
@@ -373,6 +385,17 @@ pub fn acquire_fade_slot(
 /// Advance linear hover-bar fade alpha for one frame.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn fade_advance(f: &mut FadeSlot, wanted: bool, now_ns: u64) -> f32 {
+    fade_advance_scaled(f, wanted, now_ns, 1.0)
+}
+
+/// Advance linear hover-bar fade alpha scaled by `dur_scale` (`1.0` Full, `0.5` Crisp, `<= 0.0` instant snap).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn fade_advance_scaled(f: &mut FadeSlot, wanted: bool, now_ns: u64, dur_scale: f32) -> f32 {
+    if dur_scale <= 0.0 {
+        f.seen_ns = now_ns;
+        f.alpha = if wanted { 1.0 } else { 0.0 };
+        return f.alpha;
+    }
     if f.seen_ns == 0 {
         f.alpha = if wanted { 1.0 } else { 0.0 };
     }
@@ -383,9 +406,9 @@ pub fn fade_advance(f: &mut FadeSlot, wanted: bool, now_ns: u64) -> f32 {
     };
     f.seen_ns = now_ns;
     if wanted {
-        f.alpha = (f.alpha + dt / FADE_IN_SECS).min(1.0);
+        f.alpha = (f.alpha + dt / (FADE_IN_SECS * dur_scale)).min(1.0);
     } else {
-        f.alpha = (f.alpha - dt / FADE_OUT_SECS).max(0.0);
+        f.alpha = (f.alpha - dt / (FADE_OUT_SECS * dur_scale)).max(0.0);
     }
     f.alpha
 }
@@ -409,5 +432,30 @@ mod tests {
         };
         let _ = glide_advance(&mut slot, -10.0, 16_000_000);
         assert_eq!(slot.dest, 0.0);
+    }
+
+    #[test]
+    fn glide_and_fade_respect_motion_scaling() {
+        let mut full = GlideSlot { cur: 0.0, dest: 100.0, seen_ns: 0, live: true, ..Default::default() };
+        let mut crisp = full;
+        let mut off = full;
+        let f_pos = glide_advance_scaled(&mut full, 500.0, 16_000_000, 1.0);
+        let c_pos = glide_advance_scaled(&mut crisp, 500.0, 16_000_000, 2.0);
+        let o_pos = glide_advance_scaled(&mut off, 500.0, 16_000_000, 0.0);
+        assert!(c_pos > f_pos, "Crisp (2x) converges faster than Full (1x)");
+        assert_eq!(o_pos, 100.0);
+        assert!(!off.live);
+
+        let mut f_full = FadeSlot::default();
+        let mut f_crisp = FadeSlot::default();
+        let mut f_off = FadeSlot::default();
+        assert_eq!(fade_advance_scaled(&mut f_full, false, 1_000_000_000, 1.0), 0.0);
+        assert_eq!(fade_advance_scaled(&mut f_crisp, false, 1_000_000_000, 0.5), 0.0);
+        assert_eq!(fade_advance_scaled(&mut f_off, false, 1_000_000_000, 0.0), 0.0);
+        let a_full = fade_advance_scaled(&mut f_full, true, 1_030_000_000, 1.0);
+        let a_crisp = fade_advance_scaled(&mut f_crisp, true, 1_030_000_000, 0.5);
+        let a_off = fade_advance_scaled(&mut f_off, true, 1_030_000_000, 0.0);
+        assert!(a_crisp > a_full, "Crisp (0.5x duration) fades in faster than Full");
+        assert_eq!(a_off, 1.0, "Off snaps fade alpha immediately");
     }
 }

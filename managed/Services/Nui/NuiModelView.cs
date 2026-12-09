@@ -502,6 +502,14 @@ internal static unsafe partial class NuiModelView
         _s.Log?.Info($"NuiModelView: '{v.Key}' turns with the pointer from x {mx}, the doll {NuiModelDoll.Pose(v.Slot)}");
     }
 
+    /// <summary>True while the pointer is dragging any live 3D model view to rotate its doll.</summary>
+    internal static bool AnyDragging()
+    {
+        for (int i = 0; i < _s.Views.Count; i++)
+            if (_s.Views[i].Dragging) return true;
+        return false;
+    }
+
     /// <summary>The left button came up (from the input hook), wherever the pointer is: a drag ends.</summary>
     internal static void OnRelease()
     {

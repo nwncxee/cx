@@ -55,6 +55,7 @@ internal static unsafe class ClickOrderApprovedExamples
         UiHost.Alone(() => Plates(check, drawn));
         UiHost.Alone(() => HoverFocus(check));
         UiHost.Alone(() => WindowsClient(check, asked, drawn));
+        UiHost.Alone(() => EngineCameraDrag(check));
         log.Info(check.Ok ? "ClickOrderApprovedExamples.SelfCheck: passed" : "ClickOrderApprovedExamples.SelfCheck: FAILED");
     }
 
@@ -187,5 +188,56 @@ internal static unsafe class ClickOrderApprovedExamples
                 $"E27 with no hover call NUI's window list takes the press over the inventory: NUI over {over}, outcome {e27}, inventory asked '{asked}'");
         }
         finally { NativeMemory.Free(ctx); NativeMemory.Free(win); }
+    }
+
+    /// <summary>Middle-mouse / right-mouse engine drags started over the 3D world ignore CXUI windows during motion
+    /// and never lose their release event when released over a CXUI window.</summary>
+    private static void EngineCameraDrag(Checker check)
+    {
+        const byte Middle = 2, Right = 3;
+        int motionHits = 0, releaseHits = 0;
+        Window win = null!;
+        win = new Window(100, 100, 200, 200)
+        {
+            Focusable = false,
+            CapturesPointer = true,
+            OnMouseMotion = (x, y) => { if (!win.Contains(x, y)) return false; motionHits++; return true; },
+            OnMouseButton = (down, _, x, y) => { if (!win.Contains(x, y)) return false; if (!down) releaseHits++; return true; },
+        };
+        uint prevEngine = UiInputService.SwapEngineHeld(0);
+        uint prevNui = UiInputService.SwapNuiHeld(0);
+        try
+        {
+            var world = new UiInputService.PointerUnder(false, false, false);
+            var press = UiInputService.RoutePress(Middle, 10, 10, world);
+            var moveOver = UiInputService.RouteMotion(Bare, Bare, world);
+            var releaseOver = UiInputService.RouteRelease(Middle, Bare, Bare, world);
+            check.Expect(press == UiInputService.PointerOutcome.Unclaimed
+                && moveOver == UiInputService.PointerOutcome.Engine
+                && releaseOver == UiInputService.PointerOutcome.Engine
+                && motionHits == 0 && releaseHits == 0,
+                $"middle-mouse world drag ignores CXUI motion and release: press={press} move={moveOver} up={releaseOver} hits={motionHits}/{releaseHits}");
+
+            // Once released, normal hover over the window resumes.
+            var afterMove = UiInputService.RouteMotion(Bare, Bare, world);
+            check.Expect(afterMove == UiInputService.PointerOutcome.Taken && motionHits == 1,
+                $"normal CXUI hover resumes after middle-mouse release: move={afterMove} hits={motionHits}");
+
+            // Right-mouse world drag behaves identically, and focus loss clears held engine buttons.
+            motionHits = 0; releaseHits = 0;
+            var rPress = UiInputService.RoutePress(Right, 10, 10, world);
+            var rMove = UiInputService.RouteMotion(Bare, Bare, world);
+            UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+            var postFocusMove = UiInputService.RouteMotion(Bare, Bare, world);
+            check.Expect(rPress == UiInputService.PointerOutcome.Unclaimed
+                && rMove == UiInputService.PointerOutcome.Engine
+                && postFocusMove == UiInputService.PointerOutcome.Taken && motionHits == 1,
+                $"right-mouse world drag passes through and focus loss clears held state: press={rPress} move={rMove} post={postFocusMove}");
+        }
+        finally
+        {
+            UiInputService.SwapEngineHeld(prevEngine);
+            UiInputService.SwapNuiHeld(prevNui);
+        }
     }
 }

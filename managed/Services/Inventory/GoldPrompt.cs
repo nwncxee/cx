@@ -42,7 +42,7 @@ internal sealed class GoldPrompt
     /// <summary>Numeric state backed by <c>cx_core::inventory_core::GoldPromptCore</c>.</summary>
     private RustInvGoldCore _core;
     private bool _sliding, _moving;
-    private float _moveDx, _moveDy, _mx = -1f, _my = -1f;
+    private float _moveDx, _moveDy, _mx = -1f, _my = -1f, _vw, _vh;
     private string _amountText = "", _maxText = "";
     /// <summary>TLK strrefs: the engine's Cancel button, the radial menu's Drop (<c>actions.2da</c> DropItem).</summary>
     private const uint CancelStrRef = 67, DropStrRef = 553;
@@ -61,6 +61,7 @@ internal sealed class GoldPrompt
         Open = true; _sliding = _moving = false;
         _cancel = Native.TlkText(CancelStrRef); _drop = Native.TlkText(DropStrRef);
         X = cx - W / 2f; Y = cy - H / 2f;
+        _vw = vw; _vh = vh;
         Clamp(vw, vh);
     }
 
@@ -76,8 +77,8 @@ internal sealed class GoldPrompt
 
     public void Clamp(float vw, float vh)
     {
-        if (vw > 0) X = Window.ClampAxis(X, W, vw);
-        if (vh > 0) Y = Window.ClampAxis(Y, H, vh);
+        if (vw > 0) { _vw = vw; X = Window.ClampAxis(X, W, vw); }
+        if (vh > 0) { _vh = vh; Y = Window.ClampAxis(Y, H, vh); }
     }
 
     public bool Contains(float px, float py) => Open && px >= X && py >= Y && px < X + W && py < Y + H;
@@ -119,15 +120,15 @@ internal sealed class GoldPrompt
         _mx = px; _my = py;
         if (!down) { _sliding = _moving = false; return true; }
         if (button != ButtonLeft || !Contains(px, py)) return true;
-        if (In(WDesign - Pad - CloseW, 2f, WDesign - Pad, 2f + CloseW, px, py)) { Hide(); return true; }
+        if (In(WDesign - Pad - CloseW, 2f, WDesign - Pad, 2f + CloseW, px, py)) { UiSound.PlayButton(); Hide(); return true; }
         if (In(0f, 0f, WDesign, TitleH, px, py)) { _moving = true; _moveDx = px - X; _moveDy = py - Y; return true; }
-        if (In(MinusX0, SliderY, MinusX1, SliderY + Btn, px, py)) { Set(Amount - Step(mods)); return true; }
-        if (In(PlusX0, SliderY, PlusX1, SliderY + Btn, px, py)) { Set(Amount + Step(mods)); return true; }
+        if (In(MinusX0, SliderY, MinusX1, SliderY + Btn, px, py)) { if (Max > 0) UiSound.PlayButton(); Set(Amount - Step(mods)); return true; }
+        if (In(PlusX0, SliderY, PlusX1, SliderY + Btn, px, py)) { if (Max > 0) UiSound.PlayButton(); Set(Amount + Step(mods)); return true; }
         if (In(TrackX0 - 6f, SliderY, TrackX1 + 6f, SliderY + Btn, px, py) && Max > 0) { _sliding = true; SlideTo(px); return true; }
         for (int i = 0; i < ChipText.Length; i++)
-            if (In(ChipX0(i), ChipY, ChipX0(i) + ChipW, ChipY + Row, px, py)) { if (ChipAmount(i) <= Max) Set(ChipAmount(i)); return true; }
-        if (In(CancelX0, ActionY, CancelX1, ActionY + Row, px, py)) { Hide(); return true; }
-        if (In(DropX0, ActionY, DropX1, ActionY + Row, px, py)) { Commit(); return true; }
+            if (In(ChipX0(i), ChipY, ChipX0(i) + ChipW, ChipY + Row, px, py)) { if (ChipAmount(i) <= Max) { UiSound.PlayButton(); Set(ChipAmount(i)); } return true; }
+        if (In(CancelX0, ActionY, CancelX1, ActionY + Row, px, py)) { UiSound.PlayButton(); Hide(); return true; }
+        if (In(DropX0, ActionY, DropX1, ActionY + Row, px, py)) { if (Amount >= 1) UiSound.PlayButton(); Commit(); return true; }
         return true;
     }
 
@@ -135,7 +136,7 @@ internal sealed class GoldPrompt
     {
         if (!Open) return false;
         _mx = px; _my = py;
-        if (_moving) { X = px - _moveDx; Y = py - _moveDy; return true; }
+        if (_moving) { X = px - _moveDx; Y = py - _moveDy; Clamp(_vw, _vh); return true; }
         if (_sliding) { SlideTo(px); return true; }
         return Contains(px, py);
     }
@@ -194,15 +195,34 @@ internal sealed class GoldPrompt
         if (_maxFor != Max) { _maxFor = Max; _maxText = "of " + Max.ToString("N0", CultureInfo.CurrentCulture) + " gp"; }
 
         float x0 = X, y0 = Y, x1 = X + W, y1 = Y + H;
-        if (skin != null) { skin.Draw(NativeChrome.Frame, x0, y0, x1, y1); skin.Draw(NativeChrome.Header, x0, y0, x1, Sy(TitleH)); }
-        else { Fill(under, x0 + 1f, Sy(TitleH), x1 - 1f, y1 - 1f, PanelBg, 0.98f); Outline(under, x0, y0, x1, y1, Border); Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Sy(TitleH), HeaderBg); }
+        float bgAlpha = InventoryKnobs.Opacity.V;
+        DropShadow(under, x0, y0, x1, y1, bgAlpha);
+        if (skin != null)
+        {
+            uint tint = NativeChrome.White(bgAlpha);
+            skin.Draw(NativeChrome.Frame, x0, y0, x1, y1, tint);
+            skin.Draw(NativeChrome.Header, x0, y0, x1, Sy(TitleH), tint);
+        }
+        else
+        {
+            Fill(under, x0 + 1f, Sy(TitleH), x1 - 1f, y1 - 1f, PanelBg, bgAlpha);
+            Outline(under, x0, y0, x1, y1, Border);
+            Bevel(under, x0, y0, x1, y1, raised: true, bgAlpha);
+            Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, Sy(TitleH), HeaderBg, bgAlpha);
+            Fill(under, x0 + 1f, y0 + 1f, x1 - 1f, y0 + 2f, 0xFFFFFF, 0.09f * bgAlpha);
+            Fill(under, x0 + 1f, Sy(TitleH) - 1f, x1 - 1f, Sy(TitleH), Border, bgAlpha);
+        }
         UiText.Draw(under, text, "Drop gold", Sx(Pad), y0 + (TitleH * s - lh) / 2f + text.Ascent, Tx, Sx(WDesign - Pad - CloseW));
         bool closeHot = In(WDesign - Pad - CloseW, 2f, WDesign - Pad, 2f + CloseW, _mx, _my);
         if (skin != null) skin.Draw(NativeChrome.Close, Sx(WDesign - Pad - CloseW) + Inset, Sy(2f) + Inset, Sx(WDesign - Pad) - Inset, Sy(2f + CloseW) - Inset,
                                     InventoryWindow.ArtTint(closeHot));
         else
         {
-            if (closeHot) Fill(under, Sx(WDesign - Pad - CloseW), Sy(2f), Sx(WDesign - Pad), Sy(2f + CloseW), Accent);
+            if (closeHot)
+            {
+                Fill(under, Sx(WDesign - Pad - CloseW), Sy(2f), Sx(WDesign - Pad), Sy(2f + CloseW), Accent);
+                Bevel(under, Sx(WDesign - Pad - CloseW), Sy(2f), Sx(WDesign - Pad), Sy(2f + CloseW), raised: true);
+            }
             UiText.Draw(under, text, "x", Sx(WDesign - Pad - CloseW / 2f) - UiText.Measure(text, "x") / 2f, Sy(2f) + (CloseW * s - lh) / 2f + text.Ascent, Hi, float.MaxValue);
         }
 
@@ -210,7 +230,7 @@ internal sealed class GoldPrompt
         if (skin != null) skin.Draw(InventoryWindow.KGoldCursor, Sx(Pad), Sy(AmountY - 3f), Sx(Pad + IconSize), Sy(AmountY - 3f + IconSize));
         float bx0 = Sx(BoxX0), by0 = Sy(AmountY), bx1 = Sx(BoxX1), by1 = Sy(AmountY + Row);
         if (skin != null) skin.Draw(NativeChrome.Edit, bx0, by0, bx1, by1);
-        else { Fill(under, bx0, by0, bx1, by1, Input); Outline(under, bx0, by0, bx1, by1, Accent2); }
+        else { Fill(under, bx0, by0, bx1, by1, Input); Outline(under, bx0, by0, bx1, by1, Accent2); Bevel(under, bx0, by0, bx1, by1, raised: false); }
         float aw = UiText.Measure(text, _amountText);
         float ax = bx1 - 8f * s - aw, abase = by0 + (by1 - by0 - lh) / 2f + text.Ascent;
         if (_core.Replace != 0 && Amount > 0) Fill(under, ax - 2f * s, abase - text.Ascent, bx1 - 6f * s, abase - text.Ascent + lh, Selected, 0.7f);
@@ -223,13 +243,14 @@ internal sealed class GoldPrompt
         StepButton(under, skin, text, PlusX0, "+");
         float tx0 = Sx(TrackX0), tx1 = Sx(TrackX1), tcy = Sy(SliderY + Btn / 2f), th = BarH * s;
         Fill(under, tx0, tcy - th / 2f, tx1, tcy + th / 2f, Track);
+        Bevel(under, tx0, tcy - th / 2f, tx1, tcy + th / 2f, raised: false, 0.8f);
         float kx = tx0 + (tx1 - tx0) * Frac;
         Fill(under, tx0, tcy - th / 2f + 1f, kx, tcy + th / 2f - 1f, Accent, 0.8f);
         bool knobHot = _sliding || In(TrackX0 - 6f, SliderY, TrackX1 + 6f, SliderY + Btn, _mx, _my);
         float kh = Btn * s / 2f, aspect = skin?.Aspect(NativeChrome.Slider) ?? 0f;
         float kw = aspect > 0f ? kh * aspect : 7f * s;
         if (skin != null) skin.Draw(NativeChrome.Slider, kx - kw, tcy - kh, kx + kw, tcy + kh, InventoryWindow.ArtTint(knobHot));
-        else Fill(under, kx - kw, tcy - kh, kx + kw, tcy + kh, knobHot ? Accent2 : Accent);
+        else { Fill(under, kx - kw, tcy - kh, kx + kw, tcy + kh, knobHot ? Accent2 : Accent); Bevel(under, kx - kw, tcy - kh, kx + kw, tcy + kh, raised: !_sliding); }
 
         // chips
         for (int i = 0; i < ChipText.Length; i++)
@@ -252,7 +273,12 @@ internal sealed class GoldPrompt
         float x0 = Sx(dx0), y0 = Sy(dy0), x1 = Sx(dx1), y1 = Sy(dy1);
         bool hot = !off && _mx >= x0 && _mx < x1 && _my >= y0 && _my < y1;
         if (skin != null) skin.Draw(InventoryWindow.ButtonFace(on, hot), x0, y0, x1, y1, off ? 0x80808080u : 0xffffffffu);   // not-an-offset: rgba tints
-        else { Fill(under, x0, y0, x1, y1, on ? NavOn : hot ? Frame2 : CatBg, off ? 0.5f : 1f); Outline(under, x0, y0, x1, y1, on ? Accent2 : ColBorder); }
+        else
+        {
+            Fill(under, x0, y0, x1, y1, on ? NavOn : hot ? Frame2 : CatBg, off ? 0.5f : 1f);
+            Outline(under, x0, y0, x1, y1, on ? Accent2 : ColBorder);
+            Bevel(under, x0, y0, x1, y1, raised: !on, off ? 0.5f : 1f);
+        }
         float w = UiText.Measure(face, label);
         UiText.Draw(under, face, label, (x0 + x1 - w) / 2f, y0 + (y1 - y0 - face.LineHeight) / 2f + face.Ascent, off ? Tx3 : on ? Hi : Tx, float.MaxValue);
     }

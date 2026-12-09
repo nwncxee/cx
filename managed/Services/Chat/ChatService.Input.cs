@@ -33,9 +33,10 @@ public sealed unsafe partial class ChatService
     /// dialog or quickbar passes false for its own flag.</summary>
     public static (float X, float Y, float W, float H)[] GatherSnapRects(
         ChatWindow? excludeChat, bool includeDialog, bool includeQuickbar = true,
-        bool includeMinimap = true, bool includeFullMap = true)
+        bool includeMinimap = true, bool includeFullMap = true,
+        bool includeSpellbook = true, bool includeQuickcast = true)
     {
-        var list = new System.Collections.Generic.List<(float, float, float, float)>(8);
+        var list = new System.Collections.Generic.List<(float, float, float, float)>(10);
         ChatWindow[] wins = _layout?.Windows ?? System.Array.Empty<ChatWindow>();
         foreach (ChatWindow w in wins)
             if (!ReferenceEquals(w, excludeChat)) list.Add((w.X, w.Y, w.W, w.H));
@@ -44,6 +45,8 @@ public sealed unsafe partial class ChatService
         if (includeDialog && Dialog.DialogService.SnapRectOut(out var d)) list.Add(d);
         if (includeMinimap && Map.MapService.MinimapSnapRectOut(out var mm)) list.Add(mm);
         if (includeFullMap && Map.MapService.FullSnapRectOut(out var fm)) list.Add(fm);
+        if (includeSpellbook && Spellbook.SpellbookService.BookSnapRectOut(out var sb)) list.Add(sb);
+        if (includeQuickcast && Spellbook.SpellbookService.QuickcastSnapRectOut(out var qc)) list.Add(qc);
         return list.ToArray();
     }
 
@@ -130,7 +133,11 @@ public sealed unsafe partial class ChatService
         }
         // Up: an edit-text press, then settings, then tab-drag cross-window drop, then generic grabs.
         if (_editPress) { _editPress = _editDrag = false; return true; }
-        if (_settings.MouseUp()) { SaveConfig(); Rebuild(); return true; }
+        if (_settings.MouseUp())
+        {
+            if (_settings.FontChanged && _focused != null) { _settings.FontChanged = false; EnsureFace(_focused); }
+            SaveConfig(); Rebuild(); return true;
+        }
         // Cross-window tab drop: resolve before MouseUp clears the grab state.
         for (int i = 0; i < _layout.Count; i++)
         {
@@ -195,13 +202,14 @@ public sealed unsafe partial class ChatService
         _clicks = again ? _clicks % 3 + 1 : 1;
         _clickAt = now; _clickX = x; _clickY = y;
         string text = Edit.Text;
+        GlyphAtlas chrome = WindowChromeAtlas(win, atlas);
         if (_clicks == 1)
         {
             bool shift = EngineFn.SdlGetModState != null && (EngineFn.SdlGetModState() & SdlKeymod.Shift) != 0;
-            Edit.SetCaret(InputStripLayout.HitTest(win, atlas, text, x), shift);
+            Edit.SetCaret(InputStripLayout.HitTest(win, chrome, text, x), shift);
             _editDrag = true;
         }
-        else if (_clicks == 2) Edit.SelectWordAt(InputStripLayout.HitTest(win, atlas, text, x, charUnder: true));
+        else if (_clicks == 2) Edit.SelectWordAt(InputStripLayout.HitTest(win, chrome, text, x, charUnder: true));
         else Edit.SelectAll();
         _editPress = true;
         _completer.Reset();
@@ -216,6 +224,7 @@ public sealed unsafe partial class ChatService
         if (win.ClickThrough) return false;
         if (win.OverGear(x, y))
         {
+            UiSound.PlayButton();
             _layout.FocusedIndex = index;
             win.ChannelListOpen = false;
             float vw = TextRig.ViewportW > 0 ? TextRig.ViewportW : 1280f;
@@ -291,7 +300,7 @@ public sealed unsafe partial class ChatService
         if (_layout == null || !GameGate.InGame) return false;
         if (_editDrag && IsTyping && TextRig.Atlas is GlyphAtlas ea)
         {
-            Edit.SetCaret(InputStripLayout.HitTest(_layout.Focused, ea, Edit.Text, x), true);
+            Edit.SetCaret(InputStripLayout.HitTest(_layout.Focused, WindowChromeAtlas(_layout.Focused, ea), Edit.Text, x), true);
             Rebuild();
             return true;
         }
@@ -372,7 +381,7 @@ public sealed unsafe partial class ChatService
         int hitIdx = Wheel(_layout, _lastMx, _lastMy, dy, w => atlas == null ? 0f : WindowAtlas(w, atlas).LineHeight, out float applied);
         if (hitIdx < 0) return false;
         Rebuild();
-        if (applied != 0f && hitIdx == _layout.FocusedIndex) ChatAnim.AddResidual(-applied);
+        if (applied != 0f && hitIdx == _layout.FocusedIndex && UiMotion.SmoothScroll) ChatAnim.AddResidual(-applied);
         return true;
     }
 

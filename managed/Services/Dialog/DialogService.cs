@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using CX.Engine;
 using CX.Framework;
 using CX.Services.Camera;
@@ -80,9 +81,19 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// <summary>Other windows' rects captured at move-drag start, for window-to-window snapping.</summary>
     private static (float X, float Y, float W, float H)[] _snapRects = System.Array.Empty<(float, float, float, float)>();
     private const float MinWPx = 320f;
-    private static float MinW => TextRig.ViewportW > 0 ? System.Math.Min(TextRig.ViewportW, MinWPx * Metrics.Scale) : MinWPx * Metrics.Scale;
+    private const string ScaledFaceOwner = "dialog.scale";
+    private static float EffectiveScale => Metrics.Scale * DialogKnobs.Size.V;
+    private static float MinW => TextRig.ViewportW > 0 ? System.Math.Min(TextRig.ViewportW, MinWPx * EffectiveScale) : MinWPx * EffectiveScale;
 
-    private sealed class BuildScaleState { public float Scale = float.NaN; public int Vw, Vh, ThemeEpoch = -1; public GlyphAtlas? TestFace; }
+    private sealed class BuildScaleState
+    {
+        public float Scale = float.NaN;
+        public int Vw, Vh, ThemeEpoch = -1;
+        public GlyphAtlas? TestFace;
+        public VertexBatch? ChromeBatch;
+        public string? ScaledFaceName;
+        public float ScaledFacePx;
+    }
     private static readonly BuildScaleState _built = new();
 
     // ---- animation ----
@@ -97,10 +108,10 @@ public sealed unsafe partial class DialogService : IExtenderService
     private static volatile float _bodyHPub;            // last eased body height, for input-thread geometry
 
     // ---- grab / pointer (input thread) ----
-    private enum Grab { None, Move, Resize, Scroll, SelectText }
+    private enum Grab { None, Move, Resize, Scroll, SelectText, PressReply }
     [System.Flags]
     private enum ResizeAxis { None = 0, Left = 1, Right = 2, Bottom = 4 }
-    private sealed class ResizeState { public ResizeAxis Axis; public float StartX; }
+    private sealed class ResizeState { public ResizeAxis Axis; public float StartX; public int PressedReply = -1; }
     private static Grab _grab;
     private static readonly ResizeState _resize = new();
 
@@ -133,8 +144,8 @@ public sealed unsafe partial class DialogService : IExtenderService
     private readonly record struct HitRect(float X, float Y, float W, float H, int Index);
     private static volatile DialogFrame? _frame;
 
-    /// <summary>The window's art for the native look; one window, one skin.</summary>
-    private static readonly Skin _skin = NativeChrome.NewSkin();
+    /// <summary>The window's art for the native look; one window, one skin (auto-rearms across module changes).</summary>
+    private static readonly ThemedSkin _skin = new();
 
     private static Window? _window;   // the framework Window Dialog draws through
 
@@ -209,6 +220,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             _replies = System.Array.Empty<Reply>();
             _node = NodeKind.Replies;
             _hover = -1;
+            _resize.PressedReply = -1;
             _sel.Clear();                                    // new node -> drop any selection into stale text
             _scroll = 0f;                                    // new node -> top
             bool opening = !_visible;
@@ -217,7 +229,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             if (_window != null) _window.SuppressChords = true;   // withhold chords immediately (no first-key leak)
             _winAlphaTarget = 1f;
             _contentAlphaTarget = 1f;
-            if (opening) _openGen++;                         // closed -> open: Draw restarts the window fade + stretch
+            if (opening) { _openGen++; UiSound.PlayOpen(); } // closed -> open: Draw restarts the window fade + stretch
             _contentGen++;                                   // any new node: cross-fade the text in
             _log?.Info($"[dialog] entry dlg={dialogId} spk={speakerId} name=\"{Trunc(_speakerName)}\" portrait={_portraitResref} text=\"{Trunc(_npcText)}\"");
             Rebuild();
@@ -240,6 +252,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             _node = (NodeKind)RustHost.DialogClassifyNode(n, continueFlag);
             _pageId = pageId;
             _hover = -1;
+            _resize.PressedReply = -1;
             _open = true;
             _contentAlphaTarget = 1f;   // defensive: a replies-only refresh mustn't leave content faded to 0
             // Replies belong to the current entry -- do NOT bump _contentGen (would restart the cross-fade).
@@ -352,6 +365,12 @@ public sealed unsafe partial class DialogService : IExtenderService
                 if (f != null) { _sel.Cursor = NpcHitIndex(f, x, y); Rebuild(); }
                 return true;
             }
+            case Grab.PressReply:
+            {
+                int h = HitTestContent(_frame, x, y);
+                if (h != _hover) { _hover = h; Rebuild(); }
+                return true;
+            }
             case Grab.Scroll:
             {
                 DialogFrame? f = _frame;
@@ -420,7 +439,7 @@ public sealed unsafe partial class DialogService : IExtenderService
                     return true;
                 }
                 int hit = HitTestContent(f, x, y);
-                if (hit >= 0) { _pressConsumed = true; Select(hit); return true; }
+                if (hit >= 0) { _pressConsumed = true; _grab = Grab.PressReply; _resize.PressedReply = hit; _hover = hit; Rebuild(); return true; }
                 if (OverNpcText(f, x, y))
                 {
                     _pressConsumed = true; _grab = Grab.SelectText;
@@ -437,11 +456,18 @@ public sealed unsafe partial class DialogService : IExtenderService
 
         bool wasWinDrag = _grab == Grab.Move || _grab == Grab.Resize;
         bool wasSelect = _grab == Grab.SelectText;
+        int pressedReply = _grab == Grab.PressReply ? _resize.PressedReply : -1;
         _grab = Grab.None;
         _resize.Axis = ResizeAxis.None;
+        _resize.PressedReply = -1;
         bool consumed = _pressConsumed; _pressConsumed = false;
         if (wasWinDrag) CommitRect();
         if (wasSelect && _sel.Anchor == _sel.Cursor) { _sel.Clear(); Rebuild(); }   // click, not drag
+        if (pressedReply >= 0)
+        {
+            if (HitTestContent(_frame, x, y) == pressedReply) Select(pressedReply);
+            else Rebuild();
+        }
         return consumed;
     }
 
@@ -507,11 +533,23 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// armed once) and the window counts as placed from now on.</summary>
     private static void CommitRect()
     {
-        if (!DialogKnobs.X.Enforced) DialogKnobs.X.Set(DialogKnobs.X.V);
-        if (!DialogKnobs.Y.Enforced) DialogKnobs.Y.Set(DialogKnobs.Y.V);
-        if (!DialogKnobs.W.Enforced) DialogKnobs.W.Set(DialogKnobs.W.V);
+        if (!DialogKnobs.X.Enforced && !DialogKnobs.Y.Enforced && !DialogKnobs.W.Enforced && !DialogKnobs.Placed.Enforced)
+        {
+            DialogKnobs.Placement.SaveBounds(DialogKnobs.X.V, DialogKnobs.Y.V, DialogKnobs.W.V, 0f);
+        }
+        else
+        {
+            if (!DialogKnobs.X.Enforced && !DialogKnobs.Y.Enforced && !DialogKnobs.Placed.Enforced)
+                DialogKnobs.Placement.SavePosition(DialogKnobs.X.V, DialogKnobs.Y.V);
+            else
+            {
+                if (!DialogKnobs.X.Enforced) DialogKnobs.X.Set(DialogKnobs.X.V);
+                if (!DialogKnobs.Y.Enforced) DialogKnobs.Y.Set(DialogKnobs.Y.V);
+                if (!DialogKnobs.Placed.Enforced) DialogKnobs.Placed.Set(true);
+            }
+            if (!DialogKnobs.W.Enforced) DialogKnobs.Placement.SaveWidth(DialogKnobs.W.V);
+        }
         if (!DialogKnobs.MaxHeight.Enforced) DialogKnobs.MaxHeight.Set(DialogKnobs.MaxHeight.V);
-        if (!DialogKnobs.Placed.Enforced) DialogKnobs.Placed.Set(true);
     }
 
     private static bool In(float x, float y, float w, float h, float px, float py)
@@ -669,7 +707,9 @@ public sealed unsafe partial class DialogService : IExtenderService
         if ((uint)displayIndex >= (uint)replies.Length) return;
         Reply r = replies[displayIndex];
         if (!r.Selectable) return;
+        _resize.PressedReply = -1;
         if (_node == NodeKind.EndDialog) { SoftClose(); return; }        // End Dialog: ends the conversation -> window fades out
+        UiSound.PlaySelect();
         SendReply(_dialogId, r.ServerIndex, 0, _pageId);
         // Mid-conversation pick: the window stays; only the current content fades out (input released) while we
         // wait for the next node, which cross-fades its content in. The window fade is reserved for open/close.
@@ -724,6 +764,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// the server's CloseDialog.</summary>
     private static void SoftClose()
     {
+        bool wasVisible = _visible;
         _open = false;
         _visible = false;
         _node = NodeKind.Replies;
@@ -732,6 +773,8 @@ public sealed unsafe partial class DialogService : IExtenderService
         _sel.Clear();
         _grab = Grab.None;
         _resize.Axis = ResizeAxis.None;
+        _resize.PressedReply = -1;
+        if (wasVisible) UiSound.PlayClose();
     }
 
     /// <summary>Hard close: drop all state and hide immediately (no fade). Called at a session boundary
@@ -744,7 +787,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         _replies = System.Array.Empty<Reply>();
         _npcText = ""; _speakerName = ""; _portraitResref = "";
         _hover = -1; _scroll = 0f; _sel.Clear();
-        _grab = Grab.None; _resize.Axis = ResizeAxis.None; _pressConsumed = false;
+        _grab = Grab.None; _resize.Axis = ResizeAxis.None; _resize.PressedReply = -1; _pressConsumed = false;
         _frame = null;
         _windowAlpha = 0f; _winAlphaTarget = 0f; _contentAlpha = 1f; _contentAlphaTarget = 1f;
         _bodyH = 0f; _animPrimed = false;
@@ -767,10 +810,13 @@ public sealed unsafe partial class DialogService : IExtenderService
             LastContentGen = _lastContentGen,
             AnimPrimed = _animPrimed ? (byte)1 : (byte)0,
         };
+        bool anim = DialogKnobs.Anim.V && UiMotion.Enabled;
+        int fadeInMs = (int)MathF.Round(UiMotion.ScaleSec(DialogKnobs.FadeIn.V / 1000f) * 1000f);
+        int fadeOutMs = (int)MathF.Round(UiMotion.ScaleSec(DialogKnobs.FadeOut.V / 1000f) * 1000f);
         RustHost.DialogAdvanceAnim(
             ref st, nowMs, bodyTarget, _openGen, _contentGen,
-            _winAlphaTarget, _contentAlphaTarget, DialogKnobs.Anim.V,
-            DialogKnobs.FadeIn.V, DialogKnobs.FadeOut.V);
+            _winAlphaTarget, _contentAlphaTarget, anim,
+            fadeInMs, fadeOutMs);
         _animClockMs = st.AnimClockMs;
         _windowAlpha = st.WindowAlpha;
         _contentAlpha = st.ContentAlpha;
@@ -795,7 +841,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen)) return;
         DialogFrame? f = _frame;
         if (f == null) return;
-        if (_open && (Metrics.Scale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh || Theme.Epoch != _built.ThemeEpoch))
+        if (_open && (EffectiveScale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh || Theme.Epoch != _built.ThemeEpoch))
         {
             Rebuild();
             f = _frame;
@@ -830,8 +876,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         _scroll = scroll;   // clamp back so input reads a consistent value
         bool scrollable = contentH > bodyLimit + 0.5f;
 
-        // 1. chrome (per-frame, reused buffer) -> full window at the eased height.
-        int n = 0;
+        // 1. chrome (per-frame, reused batch) -> full window at the eased height.
         float su = atlas.SolidU, sv = atlas.SolidV;
         float panelH = titleH + bodyH;
         if (_window != null)
@@ -841,40 +886,51 @@ public sealed unsafe partial class DialogService : IExtenderService
             _window.Draggable = unlocked;
             _window.Resizable = unlocked;
         }
-        Skin? skin = Theme.IsNative && _skin.Arm(_log, "") ? _skin : null;
-        skin?.Begin();
-        uint tint = NativeChrome.White(chromeA);
+        VertexBatch cb = _built.ChromeBatch ??= new VertexBatch(su, sv);
+        cb.Reset(su, sv);
+        float bgOp = DialogKnobs.Opacity.V;
+        PanelChrome.DropShadow(cb, panelX, panelY, panelX + panelW, panelY + panelH, bgOp);
+        Skin? skin = _skin.Begin(_log, "");
         if (skin != null)
         {
-            skin.Draw(NativeChrome.Frame, panelX, panelY, panelX + panelW, panelY + panelH, tint);
-            skin.Draw(NativeChrome.Header, panelX, panelY, panelX + panelW, panelY + titleH, tint);
+            uint bgTint = NativeChrome.White(chromeA * bgOp);
+            skin.Draw(NativeChrome.Frame, panelX, panelY, panelX + panelW, panelY + panelH, bgTint);
+            skin.Draw(NativeChrome.Header, panelX, panelY, panelX + panelW, panelY + titleH, bgTint);
         }
         else
         {
-            EmitRect(ref n, su, sv, panelX + BorderW, panelY + titleH, panelX + panelW - BorderW, panelY + panelH - BorderW, BgCol);
-            // title band + separator
-            EmitRect(ref n, su, sv, panelX + BorderW, panelY + BorderW, panelX + panelW - BorderW, panelY + titleH, HeaderCol);
-            EmitRect(ref n, su, sv, panelX + BorderW, panelY + titleH - 0.5f, panelX + panelW - BorderW, panelY + titleH + 0.5f, SepCol);
-            // borders
-            EmitBorder(ref n, su, sv, panelX, panelY, panelW, panelH);
+            PanelChrome.Fill(cb, panelX + BorderW, panelY + titleH, panelX + panelW - BorderW, panelY + panelH - BorderW, PanelChrome.PanelBg, bgOp);
+            // title band + top catch-light + separator
+            PanelChrome.Fill(cb, panelX + BorderW, panelY + BorderW, panelX + panelW - BorderW, panelY + titleH, PanelChrome.HeaderBg, MathF.Min(1f, bgOp + 0.03f));
+            PanelChrome.Fill(cb, panelX + BorderW, panelY + BorderW, panelX + panelW - BorderW, panelY + BorderW + 1f, 0xFFFFFF, 0.09f * bgOp);
+            PanelChrome.Fill(cb, panelX + BorderW, panelY + titleH - 0.5f, panelX + panelW - BorderW, panelY + titleH + 0.5f, PanelChrome.Frame, 0.8f);
+            // outer border + raised frame bevel
+            PanelChrome.Outline(cb, panelX, panelY, panelX + panelW, panelY + panelH, PanelChrome.Border, 0.95f);
+            PanelChrome.Bevel(cb, panelX, panelY, panelX + panelW, panelY + panelH, raised: true, bgOp);
+            // recessed body well
+            float wellRight = scrollable ? panelX + panelW - ScrollbarW - 1f : panelX + panelW - BorderW - 1f;
+            if (bodyH > 8f && wellRight > panelX + 8f)
+                PanelChrome.Bevel(cb, panelX + BorderW + 1f, bodyTop + 1f, wellRight, panelY + panelH - BorderW - 1f, raised: false, 0.65f * bgOp);
         }
         // scrollbar
         if (scrollable && ScrollGeom(f, out float thumbTop, out float thumbH, out _))
         {
             float sx = panelX + panelW - ScrollbarW;
             float sbBottom = bodyTop + ScrollTrackH(bodyH);
-            if (skin != null) NativeChrome.Scrollbar(skin, sx, bodyTop, panelX + panelW, sbBottom, scroll, bodyH, contentH, _grab == Grab.Scroll);
+            if (skin != null) NativeChrome.Scrollbar(skin, sx, bodyTop, panelX + panelW, sbBottom, scroll, bodyH, contentH, _grab == Grab.Scroll, chromeA);
             else
             {
-                EmitRect(ref n, su, sv, sx, bodyTop, panelX + panelW, sbBottom, TrackBgCol);
-                EmitRect(ref n, su, sv, sx, thumbTop, panelX + panelW, thumbTop + thumbH, KnobCol);
+                PanelChrome.Fill(cb, sx, bodyTop, panelX + panelW, sbBottom, PanelChrome.Track, 0.7f);
+                PanelChrome.Bevel(cb, sx, bodyTop, panelX + panelW, sbBottom, raised: false, 0.8f);
+                PanelChrome.Fill(cb, sx, thumbTop, panelX + panelW, thumbTop + thumbH, PanelChrome.Accent2, 0.95f);
+                PanelChrome.Bevel(cb, sx, thumbTop, panelX + panelW, thumbTop + thumbH, raised: true, 0.95f);
             }
         }
         // resize grip
         if (!DialogKnobs.Lock.V)
-            EmitGrip(ref n, su, sv, panelX + panelW - 3f * Metrics.Scale, panelY + panelH - 3f * Metrics.Scale);
+            EmitGrip(cb, panelX + panelW - 3f * EffectiveScale, panelY + panelH - 3f * EffectiveScale);
         skin?.Flush();
-        TextRig.DrawBatch(_chrome, n / VertexBatch.Floats, chromeA);
+        TextRig.DrawBatch(cb.AsSpan(), cb.VertexCount, chromeA);
 
         // 2. content: clipped to the body, offset by (bodyTop - scroll), faded.
         int bx = (int)panelX, by = (int)bodyTop, bw = (int)System.Math.Ceiling(panelW), bh = (int)System.Math.Ceiling(bodyH);
@@ -888,34 +944,13 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (f.TitleCount > 0) TextRig.DrawBatch(f.TitleVerts, f.TitleCount, chromeA);
     }
 
-    // ---- chrome emit (reused buffer, zero-alloc after the first grow) --------------------------
-
-    private static float[] _chrome = new float[1024];
-    private static void EmitRect(ref int n, float su, float sv, float x0, float y0, float x1, float y1,
-                                 (float r, float g, float b, float a) c)
-    {
-        if (n + 6 * VertexBatch.Floats > _chrome.Length)
-            System.Array.Resize(ref _chrome, _chrome.Length * 2);
-        float[] v = _chrome;
-        // Two triangles (TL, TR, BR / TL, BR, BL) matching VertexBatch.Rect's winding.
-        Vtx(v, ref n, x0, y0, su, sv, c); Vtx(v, ref n, x1, y0, su, sv, c); Vtx(v, ref n, x1, y1, su, sv, c);
-        Vtx(v, ref n, x0, y0, su, sv, c); Vtx(v, ref n, x1, y1, su, sv, c); Vtx(v, ref n, x0, y1, su, sv, c);
-    }
-    private static void Vtx(float[] v, ref int n, float x, float y, float su, float sv,
-                            (float r, float g, float b, float a) c)
-    { v[n++] = x; v[n++] = y; v[n++] = su; v[n++] = sv; v[n++] = c.r; v[n++] = c.g; v[n++] = c.b; v[n++] = c.a; }
-    private static void EmitBorder(ref int n, float su, float sv, float x, float y, float w, float h)
-    {
-        EmitRect(ref n, su, sv, x, y, x + w, y + BorderW, BorderCol);
-        EmitRect(ref n, su, sv, x, y + h - BorderW, x + w, y + h, BorderCol);
-        EmitRect(ref n, su, sv, x, y + BorderW, x + BorderW, y + h - BorderW, BorderCol);
-        EmitRect(ref n, su, sv, x + w - BorderW, y + BorderW, x + w, y + h - BorderW, BorderCol);
-    }
+    // ---- chrome emit (reused batch, zero-alloc after the first grow) ---------------------------
 
     /// <summary>Three nested 45° diagonal gripper lines in the bottom-right corner, kept inside the reserved grip box.</summary>
-    private static void EmitGrip(ref int n, float su, float sv, float cx, float cy)
+    private static void EmitGrip(VertexBatch cb, float cx, float cy)
     {
-        float s = Metrics.Scale, step = 2f * s;
+        float s = EffectiveScale, step = 2f * s;
+        var g = GripCol;
         ReadOnlySpan<float> lens = [3f, 7f, 11f];
         for (int i = 0; i < lens.Length; i++)
         {
@@ -923,32 +958,32 @@ public sealed unsafe partial class DialogService : IExtenderService
             for (float t = 0f; t <= len; t += step)
             {
                 float x = cx - len + t, y = cy - t;
-                EmitRect(ref n, su, sv, x, y - step, x + step, y, GripCol);
+                cb.Rect(x, y - step, x + step, y, g.r, g.g, g.b, g.a);
             }
         }
     }
 
-    // Layout constants (design px; scaled by Metrics.Scale for margins and chrome while glyphs scale via TextRig).
+    // Layout constants (design px; scaled by EffectiveScale for margins and chrome while glyphs scale via TextRig).
     private const float PanelPadPx = 14f, ReplyGapPx = 6f, SepGapPx = 10f, BottomMarginPx = 90f, BorderW = 1f;
     private const float ResizeGripPx = 16f, ResizeEdgePx = 6f, SbMinThumbPx = 24f, TitlePadYPx = 3f;
     private const float FlatBarPx = 9f;
     private const float PortraitRows = 4.2f;
-    private static float PanelPad => PanelPadPx * Metrics.Scale;
-    private static float ReplyGap => ReplyGapPx * Metrics.Scale;
-    private static float SepGap => SepGapPx * Metrics.Scale;
-    private static float TitlePadY => TitlePadYPx * Metrics.Scale;
-    private static float SbMinThumb => SbMinThumbPx * Metrics.Scale;
-    private static float ResizeGrip => ResizeGripPx * Metrics.Scale;
-    private static float ResizeEdge => ResizeEdgePx * Metrics.Scale;
+    private static float PanelPad => PanelPadPx * EffectiveScale;
+    private static float ReplyGap => ReplyGapPx * EffectiveScale;
+    private static float SepGap => SepGapPx * EffectiveScale;
+    private static float TitlePadY => TitlePadYPx * EffectiveScale;
+    private static float SbMinThumb => SbMinThumbPx * EffectiveScale;
+    private static float ResizeGrip => ResizeGripPx * EffectiveScale;
+    private static float ResizeEdge => ResizeEdgePx * EffectiveScale;
 
     /// <summary>The scrollbar gutter: NUI's bar in the game-art look, else the flat one. Layout, draw and
     /// hit-test all read it, so the three never disagree.</summary>
-    private static float ScrollbarW => Theme.IsNative ? NativeChrome.BarWidth(Metrics.Scale) : FlatBarPx * Metrics.Scale;
+    private static float ScrollbarW => Theme.IsNative ? NativeChrome.BarWidth(EffectiveScale) : FlatBarPx * EffectiveScale;
 
     private static float EffectiveMaxBodyH(int vpH, float titleH)
     {
         float target = DialogKnobs.MaxHeight.IsDefault && !HasPlacement
-            ? DialogKnobs.MaxHeight.V * Metrics.Scale
+            ? DialogKnobs.MaxHeight.V * EffectiveScale
             : DialogKnobs.MaxHeight.V;
         if (vpH <= 0) return target;
         float cap = System.Math.Max(DialogKnobs.MaxHMin, vpH - titleH - 16f);
@@ -956,15 +991,12 @@ public sealed unsafe partial class DialogService : IExtenderService
     }
 
     // The window's colours by role, re-read per frame so a look or palette change shows on the next one.
-    private static (float r, float g, float b, float a) BgCol => PanelChrome.C(PanelChrome.PanelBg, 0.93f);
-    private static (float r, float g, float b, float a) HeaderCol => PanelChrome.C(PanelChrome.HeaderBg, 0.96f);
     private static (float r, float g, float b, float a) BorderCol => PanelChrome.C(PanelChrome.Border, 0.95f);
     private static (float r, float g, float b, float a) SepCol => PanelChrome.C(PanelChrome.Frame, 0.8f);
     private static (float r, float g, float b, float a) HoverCol => PanelChrome.C(PanelChrome.Accent, 0.55f);
+    private static (float r, float g, float b, float a) PressCol => PanelChrome.C(PanelChrome.Selected, 0.82f);
     /// <summary>The text-selection highlight.</summary>
     private static (float r, float g, float b, float a) SelCol => PanelChrome.C(PanelChrome.Selected, 0.7f);
-    private static (float r, float g, float b, float a) TrackBgCol => PanelChrome.C(PanelChrome.Track, 0.7f);
-    private static (float r, float g, float b, float a) KnobCol => PanelChrome.C(PanelChrome.Accent2, 0.95f);
     private static (float r, float g, float b, float a) GripCol => PanelChrome.C(PanelChrome.Grip, 0.8f);
     private static uint NpcRgb => Theme.Rgb(Role.Hi);
     private static uint ReplyRgb => Theme.Rgb(Role.Tx);
@@ -974,9 +1006,50 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// <summary>The reply numbering, vanilla's own gold whatever the look.</summary>
     private const uint NumRgb = 0xFFD200;  // not-an-offset: a colour
 
-    /// <summary>The window's text face: <c>dialog.font</c> / <c>dialog.typeface</c>, else the UI face (a miss bakes
-    /// on the pool, and the re-bake rebuilds the window).</summary>
-    private static GlyphAtlas? Face() => _built.TestFace ?? DialogKnobs.Text.Face(TextRig.Atlas);
+    private static float ScaledDefaultFacePx()
+        => MathF.Round(Math.Clamp(TextRig.FacePx(0) * DialogKnobs.Size.V, TextRig.MinFontPx, TextRig.AtlasMaxPx));
+
+    private static bool UsesScaledDefaultFace
+        => MathF.Abs(DialogKnobs.Size.V - 1f) >= 0.001f && (DialogKnobs.Text.Size?.V ?? 0) <= 0;
+
+    private static void ReleaseScaledFace()
+    {
+        string? prevName = _built.ScaledFaceName;
+        float prevPx = _built.ScaledFacePx;
+        if (prevName == null || prevPx <= 0f) return;
+        _built.ScaledFaceName = null;
+        _built.ScaledFacePx = 0f;
+        ThreadPool.QueueUserWorkItem(static a => TextRig.ReleaseFace(a.Name, a.Px, ScaledFaceOwner),
+            (Name: prevName, Px: prevPx), preferLocal: false);
+    }
+
+    /// <summary>The window's text face: <c>dialog.font</c> / <c>dialog.typeface</c>, scaled by <c>dialog.size</c>
+    /// when following the default UI size (a miss bakes on the pool, and the re-bake rebuilds the window).</summary>
+    private static GlyphAtlas? Face()
+    {
+        if (_built.TestFace != null) return _built.TestFace;
+        if (!UsesScaledDefaultFace || !TextRig.Ready)
+        {
+            ReleaseScaledFace();
+            return DialogKnobs.Text.Face(TextRig.Atlas);
+        }
+        float px = ScaledDefaultFacePx();
+        string name = DialogKnobs.Text.FaceName;
+        if (TextRig.BakedFace(name, px) is GlyphAtlas baked) return baked;
+        if (name != _built.ScaledFaceName || px != _built.ScaledFacePx)
+        {
+            string? prevName = _built.ScaledFaceName;
+            float prevPx = _built.ScaledFacePx;
+            _built.ScaledFaceName = name;
+            _built.ScaledFacePx = px;
+            ThreadPool.QueueUserWorkItem(static a =>
+            {
+                if (a.PrevName != null && a.PrevPx > 0f) TextRig.ReleaseFace(a.PrevName, a.PrevPx, ScaledFaceOwner);
+                TextRig.Face(a.Name, a.Px, ScaledFaceOwner);
+            }, (PrevName: prevName, PrevPx: prevPx, Name: name, Px: px), preferLocal: false);
+        }
+        return DialogKnobs.Text.Face(TextRig.Atlas);
+    }
 
     /// <summary>Cold: rebuild the drawable snapshot from the captured content and publish it. Content geometry is
     /// content-relative (y=0 at content top); Draw offsets + clips it. Runs on the message / input threads, and on
@@ -1009,7 +1082,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         }
         else
         {
-            float s = Metrics.Scale;
+            float s = EffectiveScale;
             panelW = System.Math.Clamp(vpW * 0.52f, System.Math.Min(vpW, 420f * s), System.Math.Min(vpW, 820f * s));
             panelX = (vpW - panelW) * 0.5f;
         }
@@ -1042,7 +1115,10 @@ public sealed unsafe partial class DialogService : IExtenderService
         float headerH = System.Math.Max(npc.Lines.Count * lh, portraitH);
         var replyBlocks = new Block[replies.Length];
 
-        var b = new VertexBatch(atlas.SolidU, atlas.SolidV) { Outline = DialogKnobs.Text.HaloPx };
+        float haloPx = UsesScaledDefaultFace
+            ? TextStyle.HaloOf(DialogKnobs.Text.Outline.V, ScaledDefaultFacePx())
+            : DialogKnobs.Text.HaloPx;
+        var b = new VertexBatch(atlas.SolidU, atlas.SolidV) { Outline = haloPx };
         var hits = new List<HitRect>();
 
         float cy = PanelPad;
@@ -1063,6 +1139,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             cy += SepGap;
         }
 
+        int pressedReply = _resize.PressedReply;
         for (int i = 0; i < replies.Length; i++)
         {
             replyBlocks[i] = LayoutBlock(atlas, _replyRuns[i], replyTextW);
@@ -1070,15 +1147,22 @@ public sealed unsafe partial class DialogService : IExtenderService
             float rowH = rb.Lines.Count * lh;
             bool selectable = replies[i].Selectable;
             bool hovered = selectable && hover == i;
+            bool pressed = hovered && pressedReply == i;
 
             if (hovered)
-                b.Rect(panelX + PanelPad * 0.5f, cy - ReplyGap * 0.5f, panelX + panelW - PanelPad * 0.5f - scrollGutter,
-                       cy + rowH + ReplyGap * 0.5f, HoverCol.r, HoverCol.g, HoverCol.b, HoverCol.a);
+            {
+                float rx0 = panelX + PanelPad * 0.5f, ry0 = cy - ReplyGap * 0.5f;
+                float rx1 = panelX + panelW - PanelPad * 0.5f - scrollGutter, ry1 = cy + rowH + ReplyGap * 0.5f;
+                var hc = pressed ? PressCol : HoverCol;
+                b.Rect(rx0, ry0, rx1, ry1, hc.r, hc.g, hc.b, hc.a);
+                PanelChrome.Bevel(b, rx0, ry0, rx1, ry1, raised: !pressed, 0.85f);
+            }
 
+            float po = UiChrome.PressOffset(pressed);
             uint numCol = selectable ? NumRgb : DimRgb;
-            DrawPlain(b, atlas, $"{i + 1}.", textX, cy + atlas.Ascent, numCol);
+            DrawPlain(b, atlas, $"{i + 1}.", textX + po, cy + atlas.Ascent + po, numCol);
             uint bodyCol = !selectable ? DimRgb : hovered ? ReplyHoverRgb : ReplyRgb;
-            EmitBlock(b, atlas, rb, textX + numGutter, cy, bodyCol, replyTextW, justify, forceRgb: !selectable || hovered);
+            EmitBlock(b, atlas, rb, textX + numGutter + po, cy + po, bodyCol, replyTextW, justify, forceRgb: !selectable || hovered);
 
             if (selectable)
                 hits.Add(new HitRect(panelX + PanelPad * 0.5f, cy - ReplyGap * 0.5f,
@@ -1092,7 +1176,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         // right to the top (y=0) and bottom (panel bottom at vpH). A taller next node re-clamps it up to stay on
         // screen. Default = a fixed slot above the bottom margin, sized for the breakpoint so the top never jumps.
         float restPanelH = titleH + System.Math.Min(contentH, maxBodyH);
-        float bottomMargin = System.Math.Min(BottomMarginPx * Metrics.Scale, vpH * 0.15f);
+        float bottomMargin = System.Math.Min(BottomMarginPx * EffectiveScale, vpH * 0.15f);
         float panelY = placed
             ? Window.ClampAxis(DialogKnobs.Y.V, restPanelH, vpH)   // framework on-screen clamp
             : System.Math.Max(0f, vpH - bottomMargin - (titleH + maxBodyH));
@@ -1114,7 +1198,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             PanelX = panelX, PanelY = panelY, PanelW = panelW, TitleH = titleH,
             NpcBlock = npc, NpcX = npcX, NpcTop = npcTop, NpcW = npcW, NpcJustify = justify,
         };
-        _built.Scale = Metrics.Scale;
+        _built.Scale = EffectiveScale;
         _built.Vw = TextRig.ViewportW;
         _built.Vh = TextRig.ViewportH;
         _built.ThemeEpoch = Theme.Epoch;
@@ -1296,45 +1380,60 @@ public sealed unsafe partial class DialogService : IExtenderService
         bool sEn = DialogKnobs.Anim.V; int sIn = DialogKnobs.FadeIn.V, sOut = DialogKnobs.FadeOut.V; float sWt = _winAlphaTarget, sCt = _contentAlphaTarget;
         float sWa = _windowAlpha, sCa = _contentAlpha, sBh = _bodyH; long sClk = _animClockMs; bool sPr = _animPrimed;
         int sOg = _openGen, sCg = _contentGen, sLo = _lastOpenGen, sLc = _lastContentGen;
+        string sMo = UiKnobs.MotionKnob.V;
 
-        DialogKnobs.Anim.V = true; DialogKnobs.FadeIn.V = 100; DialogKnobs.FadeOut.V = 100;
-        // Open: window fades from 0, body eases from 0, content fades from 0.
-        _winAlphaTarget = 1f; _contentAlphaTarget = 1f; _openGen = 1; _lastOpenGen = 0; _contentGen = 1; _lastContentGen = 0;
-        _windowAlpha = 1f; _contentAlpha = 1f; _bodyH = 999f; _animPrimed = false;
-        AdvanceAnim(1000, 300f);
-        check.Expect(_windowAlpha == 0f && _bodyH == 0f && _contentAlpha == 0f, "open (gen bump) restarts window+content fade and body stretch from 0");
-        AdvanceAnim(1050, 300f);
-        check.Expect(_windowAlpha > 0.4f && _windowAlpha < 0.6f, "window fades in ~half over half the duration");
-        check.Expect(_bodyH > 50f && _bodyH < 300f, "body eases toward its target (rising)");
-        AdvanceAnim(1400, 300f);
-        check.Expect(_windowAlpha == 1f && _contentAlpha == 1f, "window + content fade-in clamp at 1");
+        try
+        {
+            UiKnobs.MotionKnob.SetTransient(UiMotion.Full);
+            DialogKnobs.Anim.V = true; DialogKnobs.FadeIn.V = 100; DialogKnobs.FadeOut.V = 100;
+            // Open: window fades from 0, body eases from 0, content fades from 0.
+            _winAlphaTarget = 1f; _contentAlphaTarget = 1f; _openGen = 1; _lastOpenGen = 0; _contentGen = 1; _lastContentGen = 0;
+            _windowAlpha = 1f; _contentAlpha = 1f; _bodyH = 999f; _animPrimed = false;
+            AdvanceAnim(1000, 300f);
+            check.Expect(_windowAlpha == 0f && _bodyH == 0f && _contentAlpha == 0f, "open (gen bump) restarts window+content fade and body stretch from 0");
+            AdvanceAnim(1050, 300f);
+            check.Expect(_windowAlpha > 0.4f && _windowAlpha < 0.6f, "window fades in ~half over half the duration");
+            check.Expect(_bodyH > 50f && _bodyH < 300f, "body eases toward its target (rising)");
+            AdvanceAnim(1400, 300f);
+            check.Expect(_windowAlpha == 1f && _contentAlpha == 1f, "window + content fade-in clamp at 1");
 
-        // Mid-conversation reply pick: content fades OUT, window stays up (no window fade on a pick).
-        _contentAlphaTarget = 0f;
-        AdvanceAnim(1450, 120f);
-        check.Expect(_contentAlpha < 1f && _contentAlpha > 0f, "picking a reply fades the content out");
-        check.Expect(_windowAlpha == 1f, "picking a reply does NOT fade the window");
+            // Mid-conversation reply pick: content fades OUT, window stays up (no window fade on a pick).
+            _contentAlphaTarget = 0f;
+            AdvanceAnim(1450, 120f);
+            check.Expect(_contentAlpha < 1f && _contentAlpha > 0f, "picking a reply fades the content out");
+            check.Expect(_windowAlpha == 1f, "picking a reply does NOT fade the window");
 
-        // Next node while open (only content gen bumps): content restarts from 0 toward 1, body re-eases, window stays.
-        _contentGen = 2; _contentAlphaTarget = 1f; _bodyH = 300f;
-        AdvanceAnim(1500, 120f);
-        check.Expect(_contentAlpha < 1f, "a new node restarts the content cross-fade from 0");
-        check.Expect(_windowAlpha == 1f, "a new node does NOT restart the window fade");
-        check.Expect(_bodyH < 300f && _bodyH > 120f, "body eases down toward the shorter node");
+            // Next node while open (only content gen bumps): content restarts from 0 toward 1, body re-eases, window stays.
+            _contentGen = 2; _contentAlphaTarget = 1f; _bodyH = 300f;
+            AdvanceAnim(1500, 120f);
+            check.Expect(_contentAlpha < 1f, "a new node restarts the content cross-fade from 0");
+            check.Expect(_windowAlpha == 1f, "a new node does NOT restart the window fade");
+            check.Expect(_bodyH < 300f && _bodyH > 120f, "body eases down toward the shorter node");
 
-        // End of conversation: window fades out.
-        _winAlphaTarget = 0f;
-        AdvanceAnim(1560, 120f); AdvanceAnim(1760, 120f);
-        check.Expect(_windowAlpha == 0f, "close fades the window out to 0");
+            // End of conversation: window fades out.
+            _winAlphaTarget = 0f;
+            AdvanceAnim(1560, 120f); AdvanceAnim(1760, 120f);
+            check.Expect(_windowAlpha == 0f, "close fades the window out to 0");
 
-        // Disabled -> snap.
-        DialogKnobs.Anim.V = false; _windowAlpha = 0.3f; _winAlphaTarget = 1f; _contentAlphaTarget = 1f; _bodyH = 10f; _contentAlpha = 0.2f;
-        AdvanceAnim(2000, 250f);
-        check.Expect(_windowAlpha == 1f && _bodyH == 250f && _contentAlpha == 1f, "animations disabled -> everything snaps to target");
+            // Global ui.motion=off -> snaps even while dialog.anim is enabled.
+            UiKnobs.MotionKnob.SetTransient(UiMotion.Off);
+            _windowAlpha = 0.25f; _winAlphaTarget = 1f; _contentAlphaTarget = 1f; _bodyH = 10f; _contentAlpha = 0.2f;
+            AdvanceAnim(1900, 220f);
+            check.Expect(_windowAlpha == 1f && _bodyH == 220f && _contentAlpha == 1f, "ui.motion=off snaps dialog fades immediately");
 
-        DialogKnobs.Anim.V = sEn; DialogKnobs.FadeIn.V = sIn; DialogKnobs.FadeOut.V = sOut; _winAlphaTarget = sWt; _contentAlphaTarget = sCt;
-        _windowAlpha = sWa; _contentAlpha = sCa; _bodyH = sBh; _animClockMs = sClk; _animPrimed = sPr;
-        _openGen = sOg; _contentGen = sCg; _lastOpenGen = sLo; _lastContentGen = sLc;
+            // Disabled -> snap.
+            UiKnobs.MotionKnob.SetTransient(UiMotion.Full);
+            DialogKnobs.Anim.V = false; _windowAlpha = 0.3f; _winAlphaTarget = 1f; _contentAlphaTarget = 1f; _bodyH = 10f; _contentAlpha = 0.2f;
+            AdvanceAnim(2000, 250f);
+            check.Expect(_windowAlpha == 1f && _bodyH == 250f && _contentAlpha == 1f, "animations disabled -> everything snaps to target");
+        }
+        finally
+        {
+            UiKnobs.MotionKnob.SetTransient(sMo);
+            DialogKnobs.Anim.V = sEn; DialogKnobs.FadeIn.V = sIn; DialogKnobs.FadeOut.V = sOut; _winAlphaTarget = sWt; _contentAlphaTarget = sCt;
+            _windowAlpha = sWa; _contentAlpha = sCa; _bodyH = sBh; _animClockMs = sClk; _animPrimed = sPr;
+            _openGen = sOg; _contentGen = sCg; _lastOpenGen = sLo; _lastContentGen = sLc;
+        }
 
         // ---- on-screen clamping + scale invariance: Rebuild derives the panel rect via Window.ClampAxis
         // so it stays fully on-screen for any user X/Y. (Text-selection geometry moved to SelectableText.SelfCheck

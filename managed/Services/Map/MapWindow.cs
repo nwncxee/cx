@@ -31,6 +31,7 @@ internal sealed class MapWindow
     private const uint KeyEscape = 0x1B;      // not-an-offset: SDLK_ESCAPE
     private const uint KeyHome = 0x4000004A;  // not-an-offset: SDLK_HOME
     private const float MinW = 380f, MinH = 300f;
+    private static float ChromeScale => Metrics.Scale * MapKnobs.Scale.V;
 
     private static readonly (string Label, float BaseW, string Tip)[] ToolSpecs =
     {
@@ -53,6 +54,7 @@ internal sealed class MapWindow
     public bool Open;
     public bool SearchFocused;
     public float X, Y, W = 700f, H = 540f;
+    public bool Placing => _draggingWin || _resizingWin;
 
     // Layout rects
     private float _hdrH, _ftrH, _sideW;
@@ -65,9 +67,13 @@ internal sealed class MapWindow
     // Toolbar buttons (7 slots: Fit, Follow, QuickPin, Grid, Minimap, Sidebar, Close)
     private readonly (float X0, float Y0, float X1, float Y1, string Label, string Tip)[] _toolBtns = new (float, float, float, float, string, string)[7];
     private int _hoverTool = -1;
+    private int _pressTool = -1;
     private int _hoverSideRow = -1;
     private bool _hoverAddAtMe;
+    private bool _pressAddAtMe;
     private bool _hoverResize;
+    private int _pressBtn;
+    private double _lastDrawSec;
 
     // Mouse / drag state
     private int _lastMx, _lastMy;
@@ -122,7 +128,7 @@ internal sealed class MapWindow
 
     public void EnsurePlaced(int vw, int vh)
     {
-        float s = Metrics.Scale;
+        float s = ChromeScale;
         if (MapKnobs.FullPlacement.IsPlaced)
         {
             MapKnobs.FullPlacement.ResolveSize(vw, vh, MinW * s, MinH * s, 20f, out W, out H);
@@ -139,7 +145,7 @@ internal sealed class MapWindow
 
     public void ComputeLayout(int vw, int vh)
     {
-        float s = Metrics.Scale;
+        float s = ChromeScale;
         W = Math.Clamp(W, MinW * s, MathF.Max(MinW * s, vw - 16f));
         H = Math.Clamp(H, MinH * s, MathF.Max(MinH * s, vh - 16f));
         X = Math.Clamp(X, 0f, MathF.Max(0f, vw - W));
@@ -216,12 +222,18 @@ internal sealed class MapWindow
             }
         }
 
-        float s = Metrics.Scale;
+        float dt = _lastDrawSec > 0 ? Math.Clamp((float)(nowSec - _lastDrawSec), 0f, 0.25f) : 0.016f;
+        _lastDrawSec = nowSec;
+        _sideScroll.Smooth = UiMotion.SmoothScroll;
+        _sideScroll.TickSmooth(dt);
+
+        float s = ChromeScale;
+        float bgAlpha = Math.Clamp(MapKnobs.FullOpacity.V, 0.25f, 1f);
         chrome.Clear();
 
         // Outer window chrome & header (native NUI art when ui.look=native, flat palette otherwise)
-        UiChrome.Frame(chrome, skin, X, Y, X + W, Y + H);
-        UiChrome.Header(chrome, skin, X, Y, X + W, Y + _hdrH);
+        UiChrome.Frame(chrome, skin, X, Y, X + W, Y + H, bgAlpha);
+        UiChrome.Header(chrome, skin, X, Y, X + W, Y + _hdrH, bgAlpha);
 
         string titleOverride = MapPolicy.TitleOverride;
         string areaTitle = !string.IsNullOrEmpty(titleOverride) ? titleOverride
@@ -250,19 +262,21 @@ internal sealed class MapWindow
         {
             var tb = _toolBtns[i];
             bool hot = _hoverTool == i;
+            bool pressed = hot && _pressTool == i;
             if (i == 0)
             {
-                UiChrome.Close(chrome, skin, small, tb.X0, tb.Y0, tb.X1, tb.Y1, hot);
+                UiChrome.Close(chrome, skin, small, tb.X0, tb.Y0, tb.X1, tb.Y1, hot, 1f, pressed);
                 continue;
             }
             bool active = (i == 1 && MapKnobs.Sidebar.V)
                           || (i == 2 && MapKnobs.Minimap.V)
                           || (i == 3 && MapKnobs.Grid.V)
                           || (i == 5 && model.FollowPlayer);
-            UiChrome.Button(chrome, skin, tb.X0, tb.Y0, tb.X1, tb.Y1, active, hot);
+            UiChrome.Button(chrome, skin, tb.X0, tb.Y0, tb.X1, tb.Y1, active, hot, pressed: pressed);
+            float po = UiChrome.PressOffset(pressed);
             float lw = UiText.Measure(small, tb.Label);
-            UiText.Draw(chrome, small, tb.Label, tb.X0 + (tb.X1 - tb.X0 - lw) * 0.5f,
-                        tb.Y0 + (tb.Y1 - tb.Y0 - small.LineHeight) * 0.5f + small.Ascent,
+            UiText.Draw(chrome, small, tb.Label, tb.X0 + (tb.X1 - tb.X0 - lw) * 0.5f + po,
+                        tb.Y0 + (tb.Y1 - tb.Y0 - small.LineHeight) * 0.5f + small.Ascent + po,
                         active || hot ? Hi : Tx, tb.X1);
         }
 
@@ -299,11 +313,11 @@ internal sealed class MapWindow
         skin?.Begin();
         chrome.Clear();
         if (_sideW > 0f)
-            DrawSidebar(model, chrome, small, skin);
+            DrawSidebar(model, chrome, small, skin, bgAlpha);
 
         // Footer bar (themed NativeChrome.Header or flat CatBg + Border)
         float fy = Y + H - _ftrH;
-        UiChrome.Footer(chrome, skin, X, fy, X + W, Y + H);
+        UiChrome.Footer(chrome, skin, X, fy, X + W, Y + H, bgAlpha);
 
         float fBase = fy + (_ftrH - small.LineHeight) * 0.5f + small.Ascent;
         if (MapKnobs.Coords.V && snap.Valid)
@@ -341,13 +355,13 @@ internal sealed class MapWindow
             TextRig.DrawBatch(chrome.AsSpan(), chrome.VertexCount);
     }
 
-    private void DrawSidebar(MapModel model, VertexBatch b, GlyphAtlas small, Skin? skin)
+    private void DrawSidebar(MapModel model, VertexBatch b, GlyphAtlas small, Skin? skin, float bgAlpha)
     {
-        float s = Metrics.Scale;
-        UiChrome.Panel(b, skin, _sideX, _sideY, _sideX + _sideW, _sideY + _sideH);
+        float s = ChromeScale;
+        UiChrome.Panel(b, skin, _sideX, _sideY, _sideX + _sideW, _sideY + _sideH, bgAlpha);
 
         // Search box
-        UiChrome.Edit(b, skin, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH, SearchFocused);
+        UiChrome.Edit(b, skin, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH, SearchFocused, bgAlpha);
         float sBase = _searchY + (_searchH - small.LineHeight) * 0.5f + small.Ascent;
         _search.Draw(b, small, _searchX + 5f * s, _searchX + _searchW - 5f * s, _searchY, _searchY + _searchH, sBase, 1f, SearchFocused, "Search pins & markers...");
 
@@ -355,9 +369,11 @@ internal sealed class MapWindow
 
         float rowH = 22f * s;
         float contentH = _sideEntries.Count * rowH;
+        _sideScroll.Native = skin != null;
+        _sideScroll.Scale = s;
         _sideScroll.SetRect(_sideX, _listY, _sideW, _listH);
         _sideScroll.ContentH = contentH;
-        float scrollOff = _sideScroll.Offset;
+        float scrollOff = _sideScroll.DisplayOffset;
 
         b.ClipY(_listY, _listY + _listH);
         float rowRight = _sideScroll.Overflows ? _sideX + _sideW - _sideScroll.Width - 4f * s : _sideX + _sideW - 5f * s;
@@ -385,14 +401,16 @@ internal sealed class MapWindow
             }
         }
         b.ClearClip();
-        _sideScroll.Draw(b, C(Grip, 0.9f), skin, _sideScroll.Contains(_lastMx, _lastMy));
+        _sideScroll.Draw(b, C(Grip, 0.9f), skin, _sideScroll.OverBar(_lastMx, _lastMy) || _sideScroll.Dragging, bgAlpha);
 
         // Bottom "+ Pin at My Position" quick button (fast one-click entry for free-text pin prompts)
-        UiChrome.Button(b, skin, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1, active: true, hot: _hoverAddAtMe);
+        bool addPressed = _hoverAddAtMe && _pressAddAtMe;
+        UiChrome.Button(b, skin, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1, active: true, hot: _hoverAddAtMe, pressed: addPressed);
         const string addLbl = "+ Pin at My Position";
+        float po = UiChrome.PressOffset(addPressed);
         float aw = UiText.Measure(small, addLbl);
-        UiText.Draw(b, small, addLbl, _addAtMeX0 + (_addAtMeX1 - _addAtMeX0 - aw) * 0.5f,
-                    _addAtMeY0 + (_addAtMeY1 - _addAtMeY0 - small.LineHeight) * 0.5f + small.Ascent, Hi, _addAtMeX1 - 2f);
+        UiText.Draw(b, small, addLbl, _addAtMeX0 + (_addAtMeX1 - _addAtMeX0 - aw) * 0.5f + po,
+                    _addAtMeY0 + (_addAtMeY1 - _addAtMeY0 - small.LineHeight) * 0.5f + small.Ascent + po, Hi, _addAtMeX1 - 2f);
     }
 
     private void RebuildSidebarEntries(MapModel model)
@@ -473,11 +491,23 @@ internal sealed class MapWindow
     {
         if (!Open) return false;
         _lastMx = mx; _lastMy = my;
-        float s = Metrics.Scale;
+        float s = ChromeScale;
 
         if (!down)
         {
-            _search.MouseUp();
+            bool handled = false;
+            if (_pressBtn == btn)
+            {
+                _pressBtn = 0;
+                handled = true;
+            }
+            if (btn == BtnLeft)
+            {
+                _pressTool = -1;
+                _pressAddAtMe = false;
+                if (_search.Dragging) { _search.MouseUp(); handled = true; }
+                else _search.MouseUp();
+            }
             if (_draggingWin)
             {
                 _draggingWin = false;
@@ -497,6 +527,7 @@ internal sealed class MapWindow
                 _pinDragging = false;
                 if (_pinDragMoved)
                 {
+                    UiSound.PlaySelect();
                     OnCommitMovePin?.Invoke(_pinDragId, _pinDragWx, _pinDragWy, _pinDragWz, _pinDragNote);
                 }
                 else
@@ -518,6 +549,7 @@ internal sealed class MapWindow
                     bool alt = (mods & SdlKeymod.LAlt) != 0;
                     if (alt)
                     {
+                        UiSound.PlayButton();
                         OnPingAt?.Invoke(wx, wy);
                     }
                     else if (clicks >= 2)
@@ -544,7 +576,7 @@ internal sealed class MapWindow
                 }
                 return true;
             }
-            return Contains(mx, my);
+            return handled;
         }
 
         if (!Contains(mx, my))
@@ -554,6 +586,7 @@ internal sealed class MapWindow
         }
 
         _tip.Cut();
+        _pressBtn = btn;
 
         // Sidebar search box focus
         if (_sideW > 0f && InRect(mx, my, _searchX, _searchY, _searchX + _searchW, _searchY + _searchH))
@@ -581,6 +614,7 @@ internal sealed class MapWindow
                 var tb = _toolBtns[i];
                 if (InRect(mx, my, tb.X0, tb.Y0, tb.X1, tb.Y1))
                 {
+                    _pressTool = i;
                     HandleToolbarButton(model, i);
                     return true;
                 }
@@ -598,6 +632,8 @@ internal sealed class MapWindow
         {
             if (btn == BtnLeft && InRect(mx, my, _addAtMeX0, _addAtMeY0, _addAtMeX1, _addAtMeY1))
             {
+                _pressAddAtMe = true;
+                UiSound.PlayButton();
                 if (model.Snap.Valid)
                     OnRequestAddPin?.Invoke(model.Snap.PlayerX, model.Snap.PlayerY, model.Snap.PlayerZ);
                 return true;
@@ -606,7 +642,7 @@ internal sealed class MapWindow
             if (InRect(mx, my, _sideX, _listY, _sideX + _sideW, _listY + _listH))
             {
                 float rowH = 22f * s;
-                int row = (int)((my - _listY + _sideScroll.Offset) / rowH);
+                int row = (int)((my - _listY + _sideScroll.DisplayOffset) / rowH);
                 if (row >= 0 && row < _sideEntries.Count)
                 {
                     MapSidebarEntry e = _sideEntries[row];
@@ -620,6 +656,10 @@ internal sealed class MapWindow
                     {
                         MapPinEntry pin = model.Snap.Pins[e.SourceIndex];
                         OnRequestEditPin?.Invoke(pin.PinId, pin.Wx, pin.Wy, pin.Wz, pin.DisplayNote);
+                    }
+                    else if (btn == BtnLeft)
+                    {
+                        UiSound.PlaySelect();
                     }
                     else if (btn == BtnRight)
                     {
@@ -672,11 +712,13 @@ internal sealed class MapWindow
                 }
                 if (hit.Kind == MapHitKind.AreaPin)
                 {
+                    UiSound.PlaySelect();
                     OnClickAreaPin?.Invoke(hit.Id);
                     return true;
                 }
                 if (hit.Kind == MapHitKind.ServerMarker && hit.Clickable)
                 {
+                    UiSound.PlaySelect();
                     OnClickServerMarker?.Invoke(hit.MarkerId);
                     return true;
                 }
@@ -697,7 +739,7 @@ internal sealed class MapWindow
     {
         if (!Open) return false;
         _lastMx = mx; _lastMy = my;
-        float s = Metrics.Scale;
+        float s = ChromeScale;
 
         if (_draggingWin)
         {
@@ -792,7 +834,7 @@ internal sealed class MapWindow
             if (InRect(mx, my, _sideX, _listY, _sideX + _sideW, _listY + _listH))
             {
                 float rowH = 22f * s;
-                int row = (int)((my - _listY + _sideScroll.Offset) / rowH);
+                int row = (int)((my - _listY + _sideScroll.DisplayOffset) / rowH);
                 if (row >= 0 && row < _sideEntries.Count)
                 {
                     _hoverSideRow = row;
@@ -842,7 +884,7 @@ internal sealed class MapWindow
         if (!Open || dy == 0) return false;
         if (_sideW > 0f && InRect(_lastMx, _lastMy, _sideX, _listY, _sideX + _sideW, _listY + _listH))
         {
-            _sideScroll.MouseWheel(dy, 22f * Metrics.Scale);
+            _sideScroll.MouseWheel(dy, 22f * ChromeScale);
             return true;
         }
         if (InRect(_lastMx, _lastMy, _canvasX, _canvasY, _canvasX + _canvasW, _canvasY + _canvasH))
@@ -895,6 +937,9 @@ internal sealed class MapWindow
         _resizingWin = false;
         _panning = false;
         _pinDragging = false;
+        _pressBtn = 0;
+        _pressTool = -1;
+        _pressAddAtMe = false;
         _tip.Cut();
         SetSearchFocused(false);
     }
@@ -911,15 +956,29 @@ internal sealed class MapWindow
         switch (idx)
         {
             case 0: OnClose?.Invoke(); break;
-            case 1: MapKnobs.Sidebar.Set(!MapKnobs.Sidebar.V); break;
-            case 2: MapKnobs.Minimap.Set(!MapKnobs.Minimap.V); break;
-            case 3: MapKnobs.Grid.Set(!MapKnobs.Grid.V); break;
+            case 1:
+                UiSound.PlayCheck();
+                MapKnobs.Sidebar.Set(!MapKnobs.Sidebar.V);
+                break;
+            case 2:
+                UiSound.PlayCheck();
+                MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
+                break;
+            case 3:
+                UiSound.PlayCheck();
+                MapKnobs.Grid.Set(!MapKnobs.Grid.V);
+                break;
             case 4:
+                UiSound.PlayButton();
                 if (model.Snap.Valid)
                     OnRequestAddPin?.Invoke(model.Snap.PlayerX, model.Snap.PlayerY, model.Snap.PlayerZ);
                 break;
-            case 5: model.CenterOnPlayer(keepZoom: true); break;
+            case 5:
+                UiSound.PlayButton();
+                model.CenterOnPlayer(keepZoom: true);
+                break;
             case 6:
+                UiSound.PlayButton();
                 model.FitArea(_canvasW, _canvasH);
                 MapKnobs.FullZoom.Set(0f); // remember auto-fit preference
                 break;

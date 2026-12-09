@@ -48,6 +48,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         public readonly MenuModsIcon ModsIcon = new();
         public readonly Tooltip ModsIconTip = new();
         public readonly ThemedSkin ModsIconTipSkin = new();
+        public readonly ThemedSkin ToastSkin = new();
         public WorkshopSnapshotData? CachedSnapshot;
         public int SnapshotWantedGen = 1;
         public int SnapshotBuiltGen;
@@ -277,6 +278,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         };
         _s.Win.OnTestToast = static () =>
             HudToast.Push("HUD Toast Ready", "Live reloads, shader errors & mod actions appear here", ToastKind.Success);
+        _s.Win.OnMoved = static (x, y) => WorkshopKnobs.Placement.SavePosition(x, y);
         _s.Win.OnRefresh = RefreshNow;
         _s.Win.OnFetchMetadata = static () => StartMetadataFetch(includeCached: true);
         _s.Win.OnCopyText = static text =>
@@ -683,8 +685,8 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             return false;
         }
         _s.ToastPressedBtn = button;
-        if (button == 1 || button == 3)
-            HudToast.DismissAt(x, y);
+        if ((button == 1 || button == 3) && HudToast.DismissAt(x, y))
+            UiSound.PlayButton();
         return true;
     }
 
@@ -777,9 +779,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
         GlyphAtlas? body = _s.ToastBodyFace ?? TextRig.Atlas;
         if (body == null) return;
         GlyphAtlas small = _s.ToastSmallFace ?? body;
+        Skin? skin = _s.ToastSkin.Begin(_s.Log);
         VertexBatch b = _s.ToastBatch ??= new VertexBatch(body.SolidU, body.SolidV);
         b.Reset(body.SolidU, body.SolidV);
-        HudToast.Emit(b, body, small, vw, vh, Metrics.GameUiScale);
+        HudToast.Emit(b, body, small, vw, vh, Metrics.GameUiScale, skin);
+        skin?.Flush();
         if (b.VertexCount > 0)
             TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
@@ -799,7 +803,11 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             RequestFaces(vw, vh);
             _s.WinRelayoutDirty = false;
             if (!_s.Win.Open)
-                _s.Win.OpenAt(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace);
+            {
+                float? savedX = WorkshopKnobs.Placement.IsPlaced ? WorkshopKnobs.Placement.X.V : null;
+                float? savedY = WorkshopKnobs.Placement.IsPlaced ? WorkshopKnobs.Placement.Y.V : null;
+                _s.Win.OpenAt(vw, vh, _s.FacePx, _s.BodyFace, _s.SmallFace, savedX, savedY);
+            }
             else
                 _s.Win.Relayout();
             SyncRect(w);
@@ -825,7 +833,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
 
     private static void RequestFaces(float vpW, float vpH)
     {
-        _s.Win.FitFacePx(vpW, vpH, Metrics.GameUiScale, out float bodyPx, out float smallPx);
+        _s.Win.FitFacePx(vpW, vpH, Metrics.GameUiScale * WorkshopKnobs.Scale.V, out float bodyPx, out float smallPx);
         if (_s.FacePx > 0f && _s.FacePx != bodyPx && _s.FacePx != smallPx)
             TextRig.ReleaseFace(_s.FacePx, FaceOwner);
         if (_s.SmallPx > 0f && _s.SmallPx != _s.FacePx && _s.SmallPx != bodyPx && _s.SmallPx != smallPx)
@@ -866,7 +874,7 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             if (!_s.Win.Open) return;
             float vw = vpW > 0 ? vpW : _s.Win.VpW;
             float vh = vpH > 0 ? vpH : _s.Win.VpH;
-            _s.Win.FitFacePx(vw, vh, Metrics.GameUiScale, out float wantBody, out float wantSmall);
+            _s.Win.FitFacePx(vw, vh, Metrics.GameUiScale * WorkshopKnobs.Scale.V, out float wantBody, out float wantSmall);
             bool face = wantBody != _s.FacePx || wantSmall != _s.SmallPx;
             bool vp = vpW > 0 && (vpW != (int)_s.Win.VpW || vpH != (int)_s.Win.VpH);
             if (!face && !vp) return;

@@ -62,6 +62,7 @@ public sealed class ChatConfig
             if (w.Typeface is { Length: > 0 } tfn) Put(p + "typeface", tfn.Replace("\n", "").Replace("\r", ""));
             if (w.Weight is int fw and > 0) Put(p + "weight", fw.ToString(ci));
             if (w.Style is int fst and > 0) Put(p + "style", fst.ToString(ci));
+            if (w.Scale is float sc) Put(p + "scale", sc.ToString(ci));
             if (w.TimeFormat is int tf) Put(p + "tsfmt", tf.ToString(ci));
             if (w.TimeSource is int ts) Put(p + "tssrc", ts.ToString(ci));
             if (w.Align is int al) Put(p + "align", al.ToString(ci));
@@ -151,6 +152,7 @@ public sealed class ChatConfig
                 break;
             case "weight": if (int.TryParse(val, out int fwv)) w.Weight = fwv; break;
             case "style": if (int.TryParse(val, out int fsv)) w.Style = fsv; break;
+            case "scale": if (float.TryParse(val, ci, out float scv) && float.IsFinite(scv)) w.Scale = scv; break;
             case "tsfmt": if (int.TryParse(val, out int f)) w.TimeFormat = f; break;
             case "tssrc": if (int.TryParse(val, out int s)) w.TimeSource = s; break;
             case "align": if (int.TryParse(val, out int a)) w.Align = a; break;
@@ -186,7 +188,7 @@ public sealed class ChatConfig
         w0.InputOnTop = true; w0.SendChannel = 2;
         w0.AnimEnabled = false; w0.HoldSec = 42f; w0.FadeSec = 3f; w0.TauMs = 90f;
         w0.Outline = 2; w0.TimeFormat = (int)TsFormat.Hour12; w0.TimeSource = (int)TsSource.Game;
-        w0.FontPx = 14; w0.Typeface = "DejaVu Serif";
+        w0.FontPx = 14; w0.Typeface = "DejaVu Serif"; w0.Scale = 1.25f;
         w0.Align = (int)TextAlign.Center;
         w0.BgMode = (int)BgMode.Linear; w0.BgOpacity = 1f; w0.BgAngle = 45f; w0.BgEnd = 0.75f;
         w0.AutoHideHeader = false;
@@ -204,7 +206,7 @@ public sealed class ChatConfig
         check.Expect(bw0.SendChannel == 2, "window send channel round-trips");
         check.Expect(bw0.AnimEnabled == false && bw0.HoldSec == 42f && bw0.FadeSec == 3f && bw0.TauMs == 90f, "per-window anim round-trips");
         check.Expect(bw0.Outline == 2, "per-window outline level round-trips");
-        check.Expect(bw0.FontPx == 14 && bw0.Typeface == "DejaVu Serif", "per-window font round-trips");
+        check.Expect(bw0.FontPx == 14 && bw0.Typeface == "DejaVu Serif" && bw0.Scale == 1.25f, "per-window font and chrome scale round-trip");
         check.Expect(bw0.TimeFormat == (int)TsFormat.Hour12 && bw0.TimeSource == (int)TsSource.Game, "per-window ts round-trips");
         check.Expect(bw0.Align == (int)TextAlign.Center, "per-window align round-trips");
         check.Expect(bw0.BgMode == (int)BgMode.Linear && bw0.BgOpacity == 1f && bw0.BgAngle == 45f && bw0.BgEnd == 0.75f && bw0.BgStart == null, "per-window bgmode/opacity/angle/stops round-trip");
@@ -225,7 +227,7 @@ public sealed class ChatConfig
         var b2 = From(a2.Pairs());
         check.Expect(b2.Windows[0].AnimEnabled == null, "unset anim stays null after round-trip");
         check.Expect(b2.Windows[0].HoldSec == null, "unset hold stays null after round-trip");
-        check.Expect(b2.Windows[0].FontPx == null && b2.Windows[0].Typeface == null, "unset font stays null after round-trip");
+        check.Expect(b2.Windows[0].FontPx == null && b2.Windows[0].Typeface == null && b2.Windows[0].Scale == null, "unset font and scale stay null after round-trip");
         check.Expect(b2.Windows[0].Locked == null, "unset locked stays null after round-trip");
         check.Expect(b2.Windows[0].BgMode == null, "unset bgmode stays null after round-trip");
         check.Expect(b2.Windows[0].BgOpacity == null, "unset bgopacity stays null after round-trip");

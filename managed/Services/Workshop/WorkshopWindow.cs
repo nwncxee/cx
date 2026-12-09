@@ -223,6 +223,7 @@ public sealed partial class WorkshopWindow
     public Action<byte, string, string>? OnClearFilePin;
     public Action? OnClearAllFilePins;
     public Action? OnTestToast;
+    public Action<float, float>? OnMoved;
 
     private sealed class ConflictDropContext
     {
@@ -250,8 +251,8 @@ public sealed partial class WorkshopWindow
 
     private static readonly string[] DefaultProfileChoices = { "default" };
 
-    private readonly Skin _chrome = NativeChrome.NewSkin();
-    private readonly Skin _rowChrome = NativeChrome.NewSkin();
+    private readonly ThemedSkin _chrome = new();
+    private readonly ThemedSkin _rowChrome = new();
 
     // ---- view state ----
     private WorkshopSnapshotData _snap = WorkshopSnapshotData.Empty;
@@ -450,8 +451,10 @@ public sealed partial class WorkshopWindow
     private float FooterBtnH => 1.65f * Em;
     private float ViewTabH => 1.65f * Em;
 
-    public void OpenAt(float vpW, float vpH, float em = FacePx, GlyphAtlas? body = null, GlyphAtlas? small = null)
+    public void OpenAt(float vpW, float vpH, float em = FacePx, GlyphAtlas? body = null, GlyphAtlas? small = null,
+                       float? savedX = null, float? savedY = null)
     {
+        if (!Open) UiSound.PlayOpen();
         Open = true;
         _pressed = false;
         _moving = false;
@@ -482,8 +485,10 @@ public sealed partial class WorkshopWindow
         FullCol.Reset();
 
         Measure(vpW, vpH, em, body, small);
-        X = MathF.Round((vpW - W) * 0.5f);
-        Y = MathF.Round((vpH - H) * 0.5f);
+        float defX = MathF.Round((vpW - W) * 0.5f);
+        float defY = MathF.Round((vpH - H) * 0.5f);
+        X = savedX.HasValue ? Window.ClampAxis(savedX.Value, W, vpW) : defX;
+        Y = savedY.HasValue ? Window.ClampAxis(savedY.Value, H, vpH) : defY;
         Place();
         Relayout();
     }
@@ -504,7 +509,7 @@ public sealed partial class WorkshopWindow
 
     public void FitFacePx(float vpW, float vpH, float scale, out float bodyPx, out float smallPx)
     {
-        float s = scale < 1f ? 1f : scale;
+        float s = Math.Clamp(scale, 0.5f, 4f);
         float maxW = vpW > 0f ? MathF.Round(vpW * 0.94f) : float.MaxValue;
         float maxH = vpH > 0f ? MathF.Round(vpH * 0.92f) : float.MaxValue;
         float maxEm = MathF.Min(maxW / 66f, maxH / 26f);
@@ -530,6 +535,7 @@ public sealed partial class WorkshopWindow
 
     public void Close()
     {
+        if (Open) UiSound.PlayClose();
         Open = false;
         _pressed = false;
         _moving = false;
@@ -554,6 +560,7 @@ public sealed partial class WorkshopWindow
     public void SetView(ManagerView view)
     {
         if (View == view) return;
+        UiSound.PlaySelect();
         View = view;
         ClearTextFocus();
         _settingsResetArmed = false;
@@ -574,6 +581,7 @@ public sealed partial class WorkshopWindow
     public void SetTier(byte tier)
     {
         if (_activeTier == tier) return;
+        UiSound.PlaySelect();
         _activeTier = tier;
         ClearTextFocus();
         _profileDeleteArmed = false;

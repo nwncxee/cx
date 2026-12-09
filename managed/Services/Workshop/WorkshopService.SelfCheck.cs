@@ -132,8 +132,8 @@ public sealed unsafe partial class WorkshopService
                 if (vy < minY) minY = vy;
                 if (vy > maxY) maxY = vy;
             }
-            check.Expect(minX >= 1280f * 0.5f && maxX <= 1280f - 16f
-                         && minY >= 720f * 0.4f && maxY >= 720f - 20f && maxY <= 720f - 16f,
+            check.Expect(minX >= 1280f * 0.5f && maxX <= 1280f - 10f
+                         && minY >= 720f * 0.4f && maxY >= 720f - 20f && maxY <= 720f - 10f,
                 $"HudToast.Emit anchors bottom-right stacking upward (x=[{minX:F1},{maxX:F1}], y=[{minY:F1},{maxY:F1}])");
 
             float hitX = maxX - 20f, hitY = maxY - 12f;
@@ -472,6 +472,8 @@ public sealed unsafe partial class WorkshopService
         bool origUiDevToast = WorkshopKnobs.DevReloadToast.V;
         bool origUiMeta = WorkshopKnobs.Metadata.V;
         string origUiPath = WorkshopKnobs.UiPath();
+        float origUiScale = WorkshopKnobs.Scale.V;
+        float origUiOpacity = WorkshopKnobs.Opacity.V;
         Action? savedEnChanged = WorkshopKnobs.Enabled.Changed;
         Action? savedRecChanged = WorkshopKnobs.Recursive.Changed;
         Action? savedPrioChanged = WorkshopKnobs.Priority.Changed;
@@ -1563,6 +1565,8 @@ public sealed unsafe partial class WorkshopService
             WorkshopKnobs.DevReloadToast.V = origUiDevToast;
             WorkshopKnobs.Metadata.V = origUiMeta;
             WorkshopKnobs.RestorePathForCheck(origUiPath);
+            WorkshopKnobs.Scale.V = origUiScale;
+            WorkshopKnobs.Opacity.V = origUiOpacity;
             WorkshopKnobs.Enabled.Changed = savedEnChanged;
             WorkshopKnobs.Recursive.Changed = savedRecChanged;
             WorkshopKnobs.Priority.Changed = savedPrioChanged;

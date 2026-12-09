@@ -165,13 +165,17 @@ public sealed partial class KnobPanel
             rightClip = rx0 - 0.6f * Em;
             if (SearchActive)
             {
-                if (!Art(skin, _hoverReset ? NativeChrome.ButtonHot : NativeChrome.Button, rx0, ry0, rx1, ry1))
+                bool press = _pressReset && _hoverReset;
+                float po = UiChrome.PressOffset(press);
+                if (!Art(skin, press ? NativeChrome.ButtonOn : _hoverReset ? NativeChrome.ButtonHot : NativeChrome.Button, rx0, ry0, rx1, ry1))
                 {
-                    Fill(b, rx0, ry0, rx1, ry1, _hoverReset ? NavOn : HeaderBg);
-                    Outline(b, rx0, ry0, rx1, ry1, _hoverReset ? Accent2 : Frame2);
+                    Fill(b, rx0, ry0, rx1, ry1, press ? Input : _hoverReset ? NavOn : HeaderBg);
+                    Outline(b, rx0, ry0, rx1, ry1, _hoverReset || press ? Accent2 : Frame2);
+                    Bevel(b, rx0, ry0, rx1, ry1, raised: !press);
                 }
+                else if (press) Bevel(b, rx0, ry0, rx1, ry1, raised: false, 0.85f);
                 float tw = UiText.Measure(small, ClearSearchText);
-                UiText.Draw(b, small, ClearSearchText, (rx0 + rx1 - tw) * 0.5f, (ry0 + ry1 - small.LineHeight) * 0.5f + small.Ascent, _hoverReset ? Hi : Tx, rx1);
+                UiText.Draw(b, small, ClearSearchText, (rx0 + rx1 - tw) * 0.5f + po, (ry0 + ry1 - small.LineHeight) * 0.5f + small.Ascent + po, _hoverReset || press ? Hi : Tx, rx1);
             }
             else
             {
@@ -179,15 +183,19 @@ public sealed partial class KnobPanel
                 bool armed = dirty && ResetConfirmArmed;
                 float a = dirty ? 1f : OffAlpha;
                 bool hot = dirty && _hoverReset;
-                if (!Art(skin, hot ? NativeChrome.ButtonHot : NativeChrome.Button, rx0, ry0, rx1, ry1, a))
+                bool press = dirty && _pressReset && _hoverReset;
+                float po = UiChrome.PressOffset(press);
+                if (!Art(skin, press ? NativeChrome.ButtonOn : hot ? NativeChrome.ButtonHot : NativeChrome.Button, rx0, ry0, rx1, ry1, a))
                 {
-                    Fill(b, rx0, ry0, rx1, ry1, armed ? StripBg : hot ? NavOn : HeaderBg, a);
-                    Outline(b, rx0, ry0, rx1, ry1, armed ? Warn : hot ? Accent2 : Frame2, a);
+                    Fill(b, rx0, ry0, rx1, ry1, press ? Input : armed ? StripBg : hot ? NavOn : HeaderBg, a);
+                    Outline(b, rx0, ry0, rx1, ry1, armed ? Warn : hot || press ? Accent2 : Frame2, a);
+                    Bevel(b, rx0, ry0, rx1, ry1, raised: !press, a);
                 }
+                else if (press) Bevel(b, rx0, ry0, rx1, ry1, raised: false, 0.85f * a);
                 string label = armed ? ConfirmText : ResetText;
                 float tw = UiText.Measure(small, label);
-                ChromeCol tc = armed ? Warn : hot ? Hi : Tx2;
-                UiText.Draw(b, small, label, (rx0 + rx1 - tw) * 0.5f, (ry0 + ry1 - small.LineHeight) * 0.5f + small.Ascent, tc, rx1, a);
+                ChromeCol tc = armed ? Warn : hot || press ? Hi : Tx2;
+                UiText.Draw(b, small, label, (rx0 + rx1 - tw) * 0.5f + po, (ry0 + ry1 - small.LineHeight) * 0.5f + small.Ascent + po, tc, rx1, a);
             }
         }
 

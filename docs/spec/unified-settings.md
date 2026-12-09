@@ -349,6 +349,9 @@ cx.log is always written: no setting turns it off, and a key an older CX wrote f
 | workshop.dev_reload_toast | Show HUD toast on asset hot-reload | T | on | U | L | — | Shows a brief HUD notice whenever Development assets are hot-reloaded. |
 | workshop.metadata | Fetch Steam Workshop names | T | off | A | L | — | Fetches mod titles and descriptions from the Steam Workshop web API for Workshop items not yet cached in cx-mods.cfg. |
 | workshop.path | Custom Steam Workshop folder | X | "" | A | R | — | Optional path to a Steam root, steamapps folder, or workshop content/704450 folder. Leave blank for automatic discovery. |
+| workshop.scale | Window scale | S | 0.75–2 × step 0.05 · 1 | U | L | — | Scales the Mod & Asset Manager window relative to the game's UI scale. |
+| workshop.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the Mod & Asset Manager window. |
+| workshop.x / y / placed | — | S, T | window state | H | L | — | persisted Mod & Asset Manager window position |
 
 **About** — group `about` (110), no master, no value row. `PanelStatus` (and `Status`) =
 `Product.About`: product name + version (`AssemblyInformationalVersion`), author, contact, from
@@ -395,10 +398,14 @@ copy.
 | ui.look | Look | D | Game art / Flat colour · Game art | U | L | Look | Every CX window, chat included: Game art wears NWN's own GUI textures and colours (a server may re-skin them or hold this choice); Flat colour draws plain panels in the palette below. Server-holdable. |
 | ui.palette | Palette | D (open) | Slate / Ember / Moss / Wine / Ash / Custom / every `cxpal_<id>` found · Slate | U | L | Look | The colours of every CX window in the Flat colour look: a built-in set, Custom, or a palette file (the player's in override/, or the server's content). An id not found yet is kept and draws Slate. Server-holdable. |
 | ui.transition | Theme transition | T | on | U | L | Look | Animates a radial sweep across the screen when switching window style or colour palette. Server-holdable. |
+| ui.sounds | UI sound effects | T | on | U | L | Look | Plays classic interface click, toggle, and window open/close sounds across CX windows. Server-holdable. |
+| ui.motion | UI animations | D | Full / Crisp / Off · Crisp | U | L | Look | Controls UI glides, fades, and smooth scrolling. Crisp snaps tightly; Off disables UI motion for an instant classic feel. Server-holdable. |
 | ui.custom_&lt;role&gt; | the role's label (Window, Accent, Text, ...) | Sw | slate's colour per role (opaque `ff`) | U | L | Custom palette (accordion) | 28 compact rows inside the Custom palette accordion directly under Colour palette (RGBA, including alpha); editable while Palette is Custom. Saved/copied palettes emit `#rrggbb` when opaque and `#rrggbbaa` when translucent. |
 | ui.customfrom / customsave / customcopy / custompaste | Copy from previous palette / Save to override folder / Copy palette to clipboard / Paste palette from clipboard | B | | U | | Custom palette (accordion) | Seed Custom from the last palette; write `override/cxpal_<customname>.txt`; copy the palette as file text; import palette text from the clipboard into Custom. |
 | ui.customname | Palette file name | X | mine | U | L | Custom palette (accordion) | The id Custom saves under: 1-10 of a-z, 0-9, _. |
 | ui.edgesnap | Snap to screen edges | T | on | U | L | — | Dragged windows stick to the screen edge and to each other. |
+| ui.settingsscale | Settings panel scale | S | 0.75–2 × step 0.05 · 1 | U | L | — | Scales the CX Settings panel relative to the game's UI scale. |
+| ui.settingsopacity | Settings panel opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the CX Settings panel. |
 | ui.textedit | Modern editing in game text boxes | T | on | U | L | — | The game's own text boxes get selection (mouse drag, double-click, Shift+arrows, Ctrl+A), Ctrl+C/X/V, and Ctrl+arrow/Backspace/Delete by word. Needs the Alloy renderer. |
 | ui.streaming | Show streaming progress | T | on | U | L | — | A thin bar at the top of the screen while the area is still arriving after the load screen: textures, geometry and light charts. You can play meanwhile; it hides once everything has landed. Needs the Alloy renderer. |
 | ui.hidehudcursor | Hide cursor when HUD is hidden | T | **off** | U | L | — | Hides the mouse cursor while the HUD is toggled off with H in any camera mode. Camera movement and clicking still work normally; the cursor reappears for dialogs, menus, and when the window loses focus. |
@@ -410,9 +417,18 @@ copy.
 | ui.stocktips | Use CX tooltips for game windows | T | **off** | U | L | Tooltips | Draws tooltips on stock game windows (inventory, containers, stores, spellbook, character sheet, quickbar, HUD buttons) with CX's font, colours, look, and fade timings instead of the game's built-in bubble. |
 | ui.tipdelay | Tooltip delay | S | 0–2 s step 0.05 · `Tooltip.DelaySec` | A | L | Tooltips | How long the pointer rests on something before its tooltip shows, in every CX window and on the CX quickbar. Moving to a neighbour while one shows skips the wait. |
 | ui.tipfadein / tipfadeout | Tooltip fade in / Tooltip fade out | S | 0–1 s step 0.01 · `Tooltip.FadeInSec` / `Tooltip.FadeOutSec` | A | L | Tooltips | How long a tooltip takes to fade in, and to fade out once the pointer leaves. 0 is instant. |
+| ui.tipopacity | Tooltip opacity | S | 0.5–1 step 0.05 · 0.98 | A | L | Tooltips | Background opacity of CX tooltips. |
 | fps.enabled | Show FPS and ping | T | **off** | U | L | — | Frame rate, frame time and server round-trip in the top-right corner. |
+| fps.scale | Overlay scale | S | 0.75–2.5 × step 0.05 · 1 | A | L | — | Scales the FPS and ping overlay. |
+| fps.opacity | Background opacity | S | 0–1 step 0.05 · 0.65 | A | L | — | Background opacity of the FPS and ping overlay. Set to 0 for text only. |
+| fps.abovenui | Draw above NUI | T | off | A | L | — | Draws over the server's NUI windows and takes clicks where they overlap. |
+| fps.x / y / placed | — | S, T | window state | H | L | — | persisted FPS overlay position |
 | fps.font / typeface / outline | Text size / Typeface / Text outline | D | 14 · default · off | A | L | Text | the readout's element text rows (below) |
 | nui.enabled | Enable CX NUI fixes | T | on | U | L | — | Speed and usability fixes for the windows servers build with NUI. Off, they behave exactly as in the stock client. |
+| nui.sounds | Window & button sounds | T | on | U | L | Feel & appearance | Plays classic open, close, click, and scroll sounds when interacting with server windows. |
+| nui.shadows | Window drop shadows | T | on | U | L | Feel & appearance | Adds a soft drop shadow behind framed server windows so they feel grounded against the game world. |
+| nui.pressfeedback | Instant click feedback | T | on | U | L | Feel & appearance | Shows an immediate pressed inset on server window buttons so clicks feel responsive before the server replies. |
+| nui.opacity | Window background opacity | S | 0.25–1 step 0.05 · 1 | U | L | Feel & appearance | Background opacity of framed server windows. Text and icons stay fully readable. Needs Alloy. |
 | nui.smooth | Smooth scrolling | T | on | U | L | — | The mouse wheel glides a NUI list to its new position instead of jumping there. |
 | nui.autohide | Hide scrollbars with nothing to scroll | T | on | U | L | — | A NUI list whose content fits shows no scrollbar, instead of a full-length one that does nothing. |
 | nui.hoverbars | Show scrollbars only under the mouse | T | off | A | L | — | A NUI list's scrollbar fades out while the pointer is elsewhere and back in when it is over the list. Text boxes keep theirs. |
@@ -450,6 +466,8 @@ scrollbar, which the text width reserves and the thumb hit-test shares.
 | chat.notify | Desktop notification when a player speaks | T | **off** | U | L | — | While the game window is in the background, a line another player's character says to you (talk, whisper, shout, party, tell, or a DM speaking) shows as a desktop notification. Server messages, combat and feedback never do. At most three a second; lines past that raise none. |
 | chat.voicemenu | Voice command menu | D | over the chat window / in its own window · over the chat window | U | L | — | Where the menu V opens shows. Over the chat window, it fades in on top of the main chat window. In its own window, drag it by its title to anywhere on the screen and it opens there from then on. |
 | chat.voicegrow | Voice command menu grows | D | down / up · down | U | L | — | In its own window, which way the menu grows when a longer list opens. Up keeps its bottom edge where you put it. |
+| chat.voicescale | Voice menu scale | S | 0.75–2 × step 0.05 · 1 | A | L | — | Scales the CX voice command menu. |
+| chat.voiceopacity | Voice menu opacity | S | 0.25–1 step 0.05 · 0.92 | A | L | — | Background opacity of the CX voice command menu. |
 | chat.voicex / voicey / voicebottom / voicew / voiceplaced | — | S, T | 0 / 0 / 0 / 0 / off | H | L | — | where the player dragged the voice command menu's own window, its bottom edge and the width they gave it, and whether they ever did |
 | chat.tab | Tab key | D | off / complete names / cycle chat channel · cycle chat channel | U | L | Typing | What Tab does while typing in chat: nothing, finish a name at the cursor (nearest people and creatures first, then everyone online; Shift+Tab steps back), or cycle the active chat channel (Shift+Tab goes backward). |
 | chat.markup | Colour emotes, speech and OOC | T | **off** | U | L | Typing | While you type, `*emotes*`, "speech" and ((out of character)) text take their own colours, so a missing closing `*` shows before you send. |
@@ -496,6 +514,7 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 |---|---|---|---|---|---|---|---|
 | nameplate.enabled | Enable CX nameplates and chat bubbles | T | on | U | L | — | Names, health and speech bubbles drawn by CX: sharper text, portraits, stacked lines. Off, the stock game's names and bubbles draw. |
 | nameplate.background | Background | T | on | U | L | Nameplates and bubbles | A box behind names and bubbles, as in the stock game. |
+| nameplate.bgopacity | Background opacity | S | 0.2–1 step 0.05 · 0.8 | A | L | Nameplates and bubbles | Background opacity of nameplate and chat bubble boxes. |
 | nameplate.maxdist | Visible distance | S | 0–100 m step 5 · 45 | U | L | Nameplates and bubbles | Names and bubbles past this distance are not drawn. 0 draws them all. |
 | nameplate.portraits | Portrait | T | on | U | L | Nameplates | A portrait beside the name. |
 | nameplate.healthband | Health colour | T | on | U | L | Nameplates | The name is tinted by the creature's health, as in the stock game. |
@@ -534,6 +553,7 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 | quickbar.rows | Sets shown | D | 1 (as vanilla) / 2 (+ Shift) / 3 (+ Shift, Ctrl) · 1 | U | L | CX quickbar | More sets show the Shift and Ctrl buttons all the time instead of on the modifier press. One set swaps while Shift or Ctrl is held, as the game's bar does. |
 | quickbar.arrange | Arrange sets | D | Stacked / Side by side · Stacked | U | L | CX quickbar | Stacked puts Shift above plain and Ctrl above Shift; side by side lines them up plain, Shift, Ctrl from the left. |
 | quickbar.size | Size | S | 0.5–3 × step 0.05 · 1 | U | L | CX quickbar | Scale over the UI font scale. |
+| quickbar.opacity | Background opacity | S | 0.2–1 step 0.05 · 0.92 | U | L | CX quickbar | Background opacity of the CX quickbar. |
 | quickbar.labels | Show key labels | T | on | U | L | CX quickbar | Each button's key in its corner. |
 | quickbar.abovenui | Draw above NUI | T | off | U | L | CX quickbar | The CX quickbar draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers the CX quickbar. |
 | quickbar.typeface / outline | — | D | default · thin | U | L | CX quickbar | the bar's element text rows; unsized, because *Size* scales it |
@@ -672,6 +692,8 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | dialog.enabled | Enable the CX dialog window | T | on | U | L | — | Conversations in CX's own window: resizable, scrollable, portrait, animated. Off -- or while the HUD is hidden, as in a cutscene -- the stock dialog panel runs. |
 | dialog.lock | Lock position and size | T | off | U | L | — | The window can't be dragged or resized. |
 | dialog.maxheight | Height before scrolling | S | 120–800 px step 10 · 320 | U | L | — | The window grows with the text up to this height, then scrolls. The resize grip sets it too. |
+| dialog.size | Window scale | S | 0.75–2 × step 0.05 · 1 | U | L | — | Scales the dialog window chrome and spacing relative to the game's UI scale. |
+| dialog.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.94 | U | L | — | Background opacity of the dialog window. |
 | dialog.justify | Justify text | T | off | U | L | — | Stretch lines to the window width. Off is ragged right. |
 | dialog.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | dialog.anim | Animations | T | on | U | L | — | Text fades in and out between nodes. Off, it snaps. |
@@ -680,6 +702,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | dialog.x / y / w / placed | — | S, T | window state | H | | — | |
 | inventory.enabled | Enable the CX inventory window | T | **off** | U | L | — | The inventory in CX's own window: the vanilla layout, sharp at any resolution, tabs or one view scrolling through every page, search. Off, the stock panel runs. |
 | inventory.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale. The window shrinks itself to fit the screen. |
+| inventory.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the inventory and container windows. |
 | inventory.mode | Pages | D | Tabs / Scroll · Scroll | U | L | — | Tabs is the vanilla layout (a tab per page); Scroll replaces the tabs with a scrollbar that glides through every page, dividers marking where each begins. |
 | inventory.search | Search box | T | on | U | L | — | A box in the title bar that dims every item whose name doesn't match. |
 | inventory.dragscroll | Scroll while dragging | T | off | U | L | — | In Scroll mode, holding a dragged item at the top or bottom edge of the backpack or a container scrolls it. Off, the view stays put while you drag; the mouse wheel still scrolls it. |
@@ -696,6 +719,7 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | spellbook.enabled | Enable the Spellbook & casting tools | T | **off** | U | L | — | Replaces the stock spellbook with a sharp, globally searchable spellbook with memorization loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial. |
 | spellbook.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale for the spellbook, quickcast, and spell radial. |
+| spellbook.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the spellbook and spell radial windows. |
 | spellbook.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | spellbook.sounds | UI sound effects | T | on | U | L | — | Play crisp GUI audio cues on hover sweep, page switch, assignment, and cast. |
 | spellbook.anim | Smooth animations | T | on | U | L | — | Fast tactile command-center animations for radial bloom, hover spring, and cast pulse. |
@@ -728,6 +752,8 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | map.rotate | Rotate minimap with camera | T | off | U | L | Minimap | Rotates the minimap so the direction your camera faces is always up, with orbiting N/E/S/W compass markers. |
 | map.minimapsize | Minimap size | S | 140–360 px step 10 · 210 | U | L | Minimap | Diameter (circle) or width (square) of the persistent minimap, in design pixels. |
 | map.minimapzoom | Minimap zoom | S | 1–8 × step 0.25 · 3 | U | L | Minimap | Scale of the persistent minimap in pixels per metre. |
+| map.scale | Full map scale | S | 0.75–2 × step 0.05 · 1 | U | L | Display & animations | Scales the full area map window chrome and controls relative to the game's UI scale. |
+| map.fullopacity | Full map opacity | S | 0.25–1 step 0.05 · 0.97 | A | L | Display & animations | Background opacity of the full area map and pin editor windows. |
 | map.opacity | Minimap opacity | S | 0.25–1 step 0.05 · 0.92 | U | L | Minimap | Overall opacity of the persistent minimap when idle. |
 | map.movefade | Opacity while moving | S | 0.25–1 step 0.05 · 0.85 | A | L | Minimap | Multiplier applied to minimap opacity while your character is moving. |
 | map.lock | Lock minimap position | T | off | U | L | Minimap | Prevents accidentally dragging or resizing the persistent minimap. |

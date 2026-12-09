@@ -45,6 +45,8 @@ internal sealed class VoicePanel : IDisposable
     public bool Floating { get => _floating; set { if (_floating == value) return; _floating = value; SyncFlags(); } }
     /// <summary>The floating window's title.</summary>
     public string Title = "Voice commands";
+    /// <summary>Background opacity (0.25..1.0).</summary>
+    public float Opacity = 0.92f;
     /// <summary>Where a click on a row goes: the row's child index.</summary>
     public Action<int>? Select;
     /// <summary>Where a finished drag goes: the floating window's new left, top and bottom edge.</summary>
@@ -62,6 +64,7 @@ internal sealed class VoicePanel : IDisposable
     public bool Resizing => _snap.Resizing != 0;
 
     private readonly VertexBatch _batch = new(0f, 0f);
+    private readonly VertexBatch _dimBatch = new(0f, 0f);
     private float _lineH = 20f, _keyW, _textW;
     private bool _measured;
 
@@ -171,7 +174,14 @@ internal sealed class VoicePanel : IDisposable
             Refresh();
             if (res.Handled == 0) return false;
             if (res.SelectRow >= 0 && res.SelectRow < Entries.Length)
+            {
+                UiSound.PlaySelect();
                 Select?.Invoke(Entries[res.SelectRow].Index);
+            }
+            else if (Dragging || Resizing)
+            {
+                UiSound.PlayButton();
+            }
             return true;
         }
         finally { GC.KeepAlive(this); }
@@ -217,17 +227,30 @@ internal sealed class VoicePanel : IDisposable
         finally { GC.KeepAlive(this); }
     }
 
+    /// <summary>The chat-window dimming quad alone, drawn before native skin art flushes so the dimming sits under
+    /// the frame. Empty when floating.</summary>
+    public ReadOnlySpan<float> BuildDim(GlyphAtlas atlas)
+    {
+        _dimBatch.Reset(atlas.SolidU, atlas.SolidV);
+        if (_floating) return _dimBatch.AsSpan();
+        RustVoicePanelSnapshot s = _snap;
+        PanelChrome.Fill(_dimBatch, s.ChatX, s.ChatY, s.ChatX + s.ChatW, s.ChatY + s.ChatH, 0x000000u, DimA);
+        return _dimBatch.AsSpan();
+    }
+
     /// <summary>The menu's quads for this frame, in a batch reused frame to frame; valid until the next build. Over the chat
-    /// window the dimming comes first, so the menu draws over it undimmed and fades with it.</summary>
-    public ReadOnlySpan<float> Build(GlyphAtlas atlas)
+    /// window in flat mode the dimming comes first, so the menu draws over it undimmed and fades with it.</summary>
+    public ReadOnlySpan<float> Build(GlyphAtlas atlas, Skin? skin = UiChrome.FlatOnly)
     {
         RustVoicePanelSnapshot s = _snap;
+        float op = float.IsFinite(Opacity) ? Math.Clamp(Opacity, 0.25f, 1f) : 0.92f;
         _batch.Reset(atlas.SolidU, atlas.SolidV);
-        if (!_floating) PanelChrome.Fill(_batch, s.ChatX, s.ChatY, s.ChatX + s.ChatW, s.ChatY + s.ChatH, 0x000000u, DimA);
-        PanelChrome.Fill(_batch, s.X, _floating ? s.Y + s.TitleH : s.Y, s.X + s.W, s.Y + s.H, PanelChrome.PanelBg, 0.92f);
+        if (!_floating && skin == null)
+            PanelChrome.Fill(_batch, s.ChatX, s.ChatY, s.ChatX + s.ChatW, s.ChatY + s.ChatH, 0x000000u, DimA);
+        UiChrome.Frame(_batch, skin, s.X, s.Y, s.X + s.W, s.Y + s.H, op, shadow: true);
         if (_floating)
         {
-            PanelChrome.Fill(_batch, s.X, s.Y, s.X + s.W, s.Y + s.TitleH, PanelChrome.HeaderBg);
+            UiChrome.Header(_batch, skin, s.X, s.Y, s.X + s.W, s.Y + s.TitleH, op);
             UiText.Draw(_batch, atlas, Title, s.X + Pad, s.Y + Pad + atlas.Ascent, PanelChrome.Tx, s.X + s.W - Pad);
         }
         _batch.ClipX(s.X, s.X + s.W);
@@ -236,7 +259,11 @@ internal sealed class VoicePanel : IDisposable
         for (int i = 0; i < Entries.Length; i++)
         {
             float rowY = top + i * s.LineH;
-            if (i == s.Hover) PanelChrome.Fill(_batch, s.X, rowY, s.X + s.W, rowY + s.LineH, PanelChrome.Hi, 0.35f);
+            if (i == s.Hover)
+            {
+                PanelChrome.Fill(_batch, s.X + 1f, rowY, s.X + s.W - 1f, rowY + s.LineH, PanelChrome.Hi, 0.35f);
+                if (skin == null) PanelChrome.Bevel(_batch, s.X + 1f, rowY, s.X + s.W - 1f, rowY + s.LineH, raised: true, 0.5f);
+            }
             float baseline = rowY + atlas.Ascent;
             UiText.Draw(_batch, atlas, KeyLabel(Entries[i].Key), left, baseline, PanelChrome.Accent, s.X + s.W);
             UiText.Draw(_batch, atlas, Entries[i].Text, left + s.KeyW + KeyGap, baseline, PanelChrome.Tx, s.X + s.W - Pad);

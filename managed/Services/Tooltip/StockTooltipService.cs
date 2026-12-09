@@ -23,7 +23,7 @@ public sealed unsafe class StockTooltipService : IExtenderService
         public GuiManShowTooltipTextFn* ShowNext;
         public GuiManHideTooltipTextFn* HideNext;
         public readonly CX.Ui.Tooltip Tip = new() { DelayOverride = 0f };
-        public readonly Skin Skin = NativeChrome.NewSkin();
+        public readonly ThemedSkin Skin = new();
         public VertexBatch? Batch;
     }
 
@@ -124,12 +124,7 @@ public sealed unsafe class StockTooltipService : IExtenderService
         }
         GlyphAtlas? atlas = TextRig.Atlas;
         if (atlas == null || _s.Tip.Alpha <= 0f) return;
-        Skin? skin = null;
-        if (Theme.IsNative && _s.Skin.Arm(_s.Log, ""))
-        {
-            _s.Skin.Begin();
-            skin = _s.Skin;
-        }
+        Skin? skin = _s.Skin.Begin(_s.Log);
         VertexBatch b = _s.Batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
         _s.Tip.Draw(b, atlas, atlas.Ascent, PanelChrome.C(PanelChrome.SubBg), PanelChrome.Tx,

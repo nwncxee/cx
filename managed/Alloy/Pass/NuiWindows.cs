@@ -106,10 +106,40 @@ internal static unsafe class NuiWindows
     /// <summary>Does any window have a property to apply? False skips the walk.</summary>
     private static bool AnyKeys()
     {
-        if (_s.Probe.Count > 0) return true;
+        if (_s.Probe.Count > 0 || CX.Services.Nui.NuiKnobs.WindowOpacity.V < 0.999f) return true;
         int epoch = ServerPolicy.Epoch;
         if (epoch != _s.KeysEpoch) { _s.KeysEpoch = epoch; _s.HasKeys = ServerPolicy.HasPrefix("nui."); }
         return _s.HasKeys;
+    }
+
+    /// <summary>True when <paramref name="win"/> draws engine chrome (title bar, border or body fill) before its first content clip.</summary>
+    internal static bool HasChrome(byte* mem, ulong allocated, NkWindow win)
+    {
+        ulong end = Math.Min(win.BufEnd, allocated);
+        if (end <= win.BufBegin) return false;
+        return FindChromeEnd(new NkQueue(mem), win, end, out _);
+    }
+
+    /// <summary>Effective chrome opacity for a framed window's exterior drop shadow. Returns 0 when server policy hides chrome
+    /// (<c>background=0</c>) or while a fade-in is on its opening frame. On stock OpenGL (where <see cref="Apply"/> does not run),
+    /// returns 1 because engine chrome stays opaque.</summary>
+    internal static float ShadowAlpha(NkWindow win, ulong hash, long now)
+    {
+        if (!GuiPass.Capturing) return 1f;
+        float globalBg = Math.Clamp(CX.Services.Nui.NuiKnobs.WindowOpacity.V, 0.25f, 1f);
+        if (!AnyKeys()) return globalBg;
+        Style st = StyleOf(win, ServerPolicy.Epoch);
+        float bg = st.Background * globalBg;
+        if (bg <= 0.05f || st.Opacity <= 0.05f) return 0f;
+        float a = st.Opacity * bg;
+        float fadeInMs = st.FadeInMs * CX.Ui.UiMotion.DurationScale;
+        if (fadeInMs > 0f)
+        {
+            if (st.OpenedAt == 0 || st.LastFrame != _s.Frame) return 0f;
+            float t = (now - st.OpenedAt) * 1000f / Stopwatch.Frequency / fadeInMs;
+            a *= Math.Clamp(t, 0f, 1f);
+        }
+        return a;
     }
 
     internal static ulong Hash(byte* name)
@@ -130,6 +160,8 @@ internal static unsafe class NuiWindows
         long now = Stopwatch.GetTimestamp();
         long frame = ++_s.Frame;
         int epoch = ServerPolicy.Epoch;
+        float globalBg = Math.Clamp(CX.Services.Nui.NuiKnobs.WindowOpacity.V, 0.25f, 1f);
+        float motionScale = CX.Ui.UiMotion.DurationScale;
         byte* mem = (byte*)c.MemPtr;
         ulong allocated = c.MemAllocated;
         uint seq = c.Seq;
@@ -141,16 +173,19 @@ internal static unsafe class NuiWindows
             bool opened = st.LastFrame != frame - 1;
             st.LastFrame = frame;
             if (opened) st.OpenedAt = now;
-            if (st.Plain) continue;
-            if (st.FadeOutMs > 0f) Snapshot(st, mem, win, allocated);
+            if (st.Plain && globalBg >= 1f) continue;
+            float fadeInMs = st.FadeInMs * motionScale;
+            float fadeOutMs = st.FadeOutMs * motionScale;
+            if (fadeOutMs > 0f) Snapshot(st, mem, win, allocated); else st.SnapValid = false;
             float f = st.Opacity;
-            if (st.FadeInMs > 0f)
+            if (fadeInMs > 0f)
             {
-                float t = (now - st.OpenedAt) * 1000f / Stopwatch.Frequency / st.FadeInMs;
+                float t = (now - st.OpenedAt) * 1000f / Stopwatch.Frequency / fadeInMs;
                 f *= Math.Clamp(t, 0f, 1f);
             }
-            if (f >= 1f && st.Background >= 1f) continue;
-            int found = ScaleWindow(mem, allocated, w, f, st.Background);
+            float bg = st.Background * globalBg;
+            if (f >= 1f && bg >= 1f) continue;
+            int found = ScaleWindow(mem, allocated, w, f, bg);
             _s.Applied++;
             if (!st.Said && st.Background < 1f)
             {
@@ -158,27 +193,28 @@ internal static unsafe class NuiWindows
                 _s.Log?.Info($"NuiWindows: '{st.Id}' background {st.Background}: {(found != 0 ? "chrome up to the content fill" : "no engine chrome, nothing faded")}");
             }
         }
-        LinkGhosts(c, mem, now, frame, atlas);
+        LinkGhosts(c, mem, now, frame, atlas, globalBg, motionScale);
     }
 
 
     /// <summary>A closed window's ghost: its last commands, copied into scratch memory outside the queue and linked as
     /// one more window on top for the length of the fade out. A stand-in <c>nk_window</c> carries them, and the queue's
     /// end is lifted for the conversion so offsets that reach past it still walk. <see cref="Finish"/> undoes both.</summary>
-    private static void LinkGhosts(NkContext c, byte* mem, long now, long frame, int atlas)
+    private static void LinkGhosts(NkContext c, byte* mem, long now, long frame, int atlas, float globalBg, float motionScale)
     {
         IntPtr tail = IntPtr.Zero;
         for (IntPtr w = c.WindowBegin; w != IntPtr.Zero; w = new NkWindow(w).Next) tail = w;
         IntPtr prev = tail;
         foreach (Style st in _s.Styles.Values)
         {
-            if (st.FadeOutMs <= 0f || !st.SnapValid) continue;
+            float fadeOutMs = st.FadeOutMs * motionScale;
+            if (fadeOutMs <= 0f || !st.SnapValid) { st.GhostAt = 0; continue; }
             if (st.LastFrame == frame) { st.GhostAt = 0; continue; }
             if (st.LastFrame == frame - 1 && st.GhostAt == 0) st.GhostAt = now;
             if (st.GhostAt == 0) continue;
-            float t = (now - st.GhostAt) * 1000f / Stopwatch.Frequency / st.FadeOutMs;
+            float t = (now - st.GhostAt) * 1000f / Stopwatch.Frequency / fadeOutMs;
             if (t >= 1f) { st.GhostAt = 0; st.SnapValid = false; continue; }
-            IntPtr fake = BuildGhost(st, mem, c.Seq, atlas, st.Opacity * (1f - t));
+            IntPtr fake = BuildGhost(st, mem, c.Seq, atlas, st.Opacity * (1f - t), globalBg);
             if (!_s.Linked) { _s.Linked = true; _s.RealTail = tail; _s.RealAllocated = c.MemAllocated; c.MemAllocated = ulong.MaxValue; }
             if (prev == IntPtr.Zero) c.WindowBegin = fake; else new NkWindow(prev).Next = fake;
             prev = fake;
@@ -231,7 +267,7 @@ internal static unsafe class NuiWindows
 
     /// <summary>The stand-in window over a scaled copy of the snapshot. Images other than the font atlas are blanked: their
     /// textures die with the window, and a name the engine has freed draws garbage.</summary>
-    private static IntPtr BuildGhost(Style st, byte* mem, uint seq, int atlas, float factor)
+    private static IntPtr BuildGhost(Style st, byte* mem, uint seq, int atlas, float factor, float globalBg)
     {
         Grow(ref st.Work, ref st.WorkCap, st.SnapLen);
         if (st.Fake == null) st.Fake = (byte*)NativeMemory.AllocZeroed(FakeWindowBytes);
@@ -258,7 +294,7 @@ internal static unsafe class NuiWindows
         fake.BufLast = at + st.SnapLast;
         fake.Next = IntPtr.Zero;
         fake.Bounds[0] = st.Bx; fake.Bounds[1] = st.By; fake.Bounds[2] = st.Bw; fake.Bounds[3] = st.Bh;
-        ScaleWindow(mem, ulong.MaxValue, (IntPtr)st.Fake, factor, st.Background);
+        ScaleWindow(mem, ulong.MaxValue, (IntPtr)st.Fake, factor, st.Background * globalBg);
         return (IntPtr)st.Fake;
     }
 
@@ -421,7 +457,19 @@ internal static unsafe class NuiWindows
                 Head(q, 1, 5); Box(q, 1, 0x12, 100, 200, 300, 150); AlphaAt(q, 1, 0x1a) = 255;
                 Head(q, 2, 1);
                 wnd.BufBegin = 0; wnd.BufEnd = 3 * S;
+                check.Expect(!HasChrome(mem, 8 * S, wnd), "HasChrome returns false for a borderless window starting at a clip");
                 check.Expect(ScaleWindow(mem, 8 * S, (IntPtr)win, 1f, 0f) == 0 && AlphaAt(q, 1, 0x1a) == 255, "a transparent window starts at a clip: its first fill is the server's, even at the window's size");
+
+                // Player nui.opacity scales chrome alpha via AnyKeys() even without server policy keys.
+                float savedOpacity = CX.Services.Nui.NuiKnobs.WindowOpacity.V;
+                try
+                {
+                    CX.Services.Nui.NuiKnobs.WindowOpacity.SetTransient(1f);
+                    check.Expect(!AnyKeys(), "default opacity=1 with no server keys skips the walk");
+                    CX.Services.Nui.NuiKnobs.WindowOpacity.SetTransient(0.5f);
+                    check.Expect(AnyKeys(), "lowering nui.opacity activates the chrome opacity pass");
+                }
+                finally { CX.Services.Nui.NuiKnobs.WindowOpacity.SetTransient(savedOpacity); }
             }
         }
         finally { _s = saved; }

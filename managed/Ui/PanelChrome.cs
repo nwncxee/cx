@@ -71,4 +71,51 @@ internal static class PanelChrome
     /// <summary>A 1 px frame just inside the rect.</summary>
     internal static void Outline(VertexBatch b, float x0, float y0, float x1, float y1, ChromeCol col, float a = 1f)
         => Outline(b, x0, y0, x1, y1, col.Rgb, col.A * a);
+
+    /// <summary>Subtle 1 px 3D bevel inset inside a 1 px border: raised controls get a bright top/left catch-light and
+    /// dark bottom/right shade; recessed wells (inputs, lists, pressed buttons) invert the lighting.</summary>
+    internal static void Bevel(VertexBatch b, float x0, float y0, float x1, float y1, bool raised, float a = 1f)
+    {
+        if (a <= 0.005f || x1 - x0 < 5f || y1 - y0 < 5f) return;
+        float ix0 = x0 + 1f, iy0 = y0 + 1f, ix1 = x1 - 1f, iy1 = y1 - 1f;
+        if (raised)
+        {
+            Fill(b, ix0, iy0, ix1, iy0 + 1f, 0xFFFFFF, 0.11f * a);
+            Fill(b, ix0, iy0 + 1f, ix0 + 1f, iy1 - 1f, 0xFFFFFF, 0.08f * a);
+            Fill(b, ix0, iy1 - 1f, ix1, iy1, 0x000000, 0.34f * a);
+            Fill(b, ix1 - 1f, iy0 + 1f, ix1, iy1 - 1f, 0x000000, 0.28f * a);
+        }
+        else
+        {
+            Fill(b, ix0, iy0, ix1, iy0 + 1f, 0x000000, 0.42f * a);
+            Fill(b, ix0, iy0 + 1f, ix0 + 1f, iy1 - 1f, 0x000000, 0.32f * a);
+            Fill(b, ix0, iy1 - 1f, ix1, iy1, 0xFFFFFF, 0.08f * a);
+            Fill(b, ix1 - 1f, iy0 + 1f, ix1, iy1 - 1f, 0xFFFFFF, 0.06f * a);
+        }
+    }
+
+    /// <summary>Exterior-only grounded drop shadow along the right and bottom edges of a floating window or popup.
+    /// Draws nothing inside <c>[x0..x1, y0..y1]</c>, so translucent interiors and native skins are untouched.</summary>
+    internal static void DropShadow(VertexBatch b, float x0, float y0, float x1, float y1, float a = 1f, float spread = 0f)
+        => DropShadowClamped(b, x0, y0, x1, y1, float.MaxValue, float.MaxValue, a, spread);
+
+    /// <summary>Exterior-only grounded drop shadow clamped inside <c>[0..clampRight, 0..clampBottom]</c>.</summary>
+    internal static void DropShadowClamped(VertexBatch b, float x0, float y0, float x1, float y1,
+                                           float clampRight, float clampBottom, float a = 1f, float spread = 0f)
+    {
+        if (a <= 0.005f || x1 <= x0 || y1 <= y0) return;
+        float s = spread > 0f ? spread : System.MathF.Max(4f, System.MathF.Round(6f * Metrics.Scale));
+        float lead = System.MathF.Min(s * 0.5f, System.MathF.Min(x1 - x0, y1 - y0) * 0.25f);
+        float rx1 = System.MathF.Min(x1 + s, clampRight);
+        float by1 = System.MathF.Min(y1 + s, clampBottom);
+        float sa = 0.44f * a;
+        var near = (0f, 0f, 0f, sa);
+        var clear = (0f, 0f, 0f, 0f);
+        if (rx1 > x1 && y1 > y0 + lead)
+            b.GradientRect(x1, y0 + lead, rx1, y1, near, clear, clear, near);
+        if (by1 > y1 && x1 > x0 + lead)
+            b.GradientRect(x0 + lead, y1, x1, by1, near, near, clear, clear);
+        if (rx1 > x1 && by1 > y1)
+            b.GradientRect(x1, y1, rx1, by1, near, clear, clear, clear);
+    }
 }

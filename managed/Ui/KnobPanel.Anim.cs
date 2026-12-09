@@ -52,19 +52,18 @@ public sealed partial class KnobPanel
         else _animDt = Math.Clamp((float)(now - _animLastTick) / Stopwatch.Frequency, 0f, AnimMaxDt);
         _animLastTick = now;
 
-        if (_animDt > 0f)
-        {
-            Cats.Smooth = true;
-            SubCol.Smooth = true;
-            List.Smooth = true;
-        }
+        bool smooth = _animDt > 0f && UiMotion.SmoothScroll;
+        Cats.Smooth = smooth;
+        SubCol.Smooth = smooth;
+        List.Smooth = smooth;
         Cats.TickSmooth(_animDt);
         SubCol.TickSmooth(_animDt);
         List.TickSmooth(_animDt);
 
-        if (_contentAnimStart != 0 && now > _contentAnimStart)
+        float fadeSec = UiMotion.ScaleSec(ContentFadeSec);
+        if (_contentAnimStart != 0 && now > _contentAnimStart && fadeSec > 0f)
         {
-            float u = Math.Clamp((float)(now - _contentAnimStart) / (ContentFadeSec * Stopwatch.Frequency), 0f, 1f);
+            float u = Math.Clamp((float)(now - _contentAnimStart) / (fadeSec * Stopwatch.Frequency), 0f, 1f);
             float ease = 1f - (1f - u) * (1f - u) * (1f - u);
             _contentAlpha = 0.35f + 0.65f * ease;
             _contentSlideY = (1f - ease) * ContentSlideEm * Em;
@@ -72,21 +71,23 @@ public sealed partial class KnobPanel
         }
         else
         {
+            _contentAnimStart = 0;
             _contentAlpha = 1f;
             _contentSlideY = 0f;
         }
 
-        float navK = _animDt > 0f ? 1f - MathF.Exp(-NavGlideRate * _animDt) : 1f;
+        float navRate = UiMotion.ScaleRate(NavGlideRate);
+        float navK = _animDt > 0f && navRate > 0f ? 1f - MathF.Exp(-navRate * _animDt) : 1f;
         if ((uint)Category < (uint)Categories.Length)
         {
             float targetCat = CatTop(Category);
-            if (float.IsNaN(_catBarY) || _animDt <= 0f || MathF.Abs(targetCat - _catBarY) < 0.5f) _catBarY = targetCat;
+            if (float.IsNaN(_catBarY) || _animDt <= 0f || navRate <= 0f || MathF.Abs(targetCat - _catBarY) < 0.5f) _catBarY = targetCat;
             else _catBarY += (targetCat - _catBarY) * navK;
         }
         if (SubFrac > 0f && (uint)Sub < (uint)_subs.Length)
         {
             float targetSub = NavTop(SubCol, Sub);
-            if (float.IsNaN(_subBarY) || _animDt <= 0f || MathF.Abs(targetSub - _subBarY) < 0.5f) _subBarY = targetSub;
+            if (float.IsNaN(_subBarY) || _animDt <= 0f || navRate <= 0f || MathF.Abs(targetSub - _subBarY) < 0.5f) _subBarY = targetSub;
             else _subBarY += (targetSub - _subBarY) * navK;
         }
         else _subBarY = float.NaN;
@@ -95,10 +96,11 @@ public sealed partial class KnobPanel
         {
             bool on = AlloyKnobSource() is { V: true };
             float targetAlloy = on ? 1f : 0f;
-            if (_alloyToggleT < 0f || _animDt <= 0f) _alloyToggleT = targetAlloy;
+            float toggleRate = UiMotion.ScaleRate(ToggleGlideRate);
+            if (_alloyToggleT < 0f || _animDt <= 0f || toggleRate <= 0f) _alloyToggleT = targetAlloy;
             else
             {
-                _alloyToggleT += (targetAlloy - _alloyToggleT) * (1f - MathF.Exp(-ToggleGlideRate * _animDt));
+                _alloyToggleT += (targetAlloy - _alloyToggleT) * (1f - MathF.Exp(-toggleRate * _animDt));
                 if (MathF.Abs(targetAlloy - _alloyToggleT) < 0.01f) _alloyToggleT = targetAlloy;
             }
         }
@@ -109,8 +111,9 @@ public sealed partial class KnobPanel
     {
         float target = r.On ? 1f : 0f;
         if (!r.AnimSeeded) { r.AnimT = target; r.AnimSeeded = true; return target; }
-        if (_animDt <= 0f) { r.AnimT = target; return target; }
-        r.AnimT += (target - r.AnimT) * (1f - MathF.Exp(-ToggleGlideRate * _animDt));
+        float rate = UiMotion.ScaleRate(ToggleGlideRate);
+        if (_animDt <= 0f || rate <= 0f) { r.AnimT = target; return target; }
+        r.AnimT += (target - r.AnimT) * (1f - MathF.Exp(-rate * _animDt));
         if (MathF.Abs(target - r.AnimT) < 0.01f) r.AnimT = target;
         return r.AnimT;
     }
