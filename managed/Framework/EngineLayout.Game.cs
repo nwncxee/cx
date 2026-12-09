@@ -204,6 +204,20 @@ public static unsafe partial class EngineLayout
     public static readonly int PlaceableName = Field<IntPtr>("CNWCPlaceable", "name");
     public static readonly int PlaceableNameLen = Field<uint>("CNWCPlaceable", "nameLen");
 
+    /// <summary>CNWCPlaceable -&gt; its <c>CNWArea</c> static-object walkmesh slot index (int, -1 when unloaded).
+    /// Read/written by <c>CNWCPlaceable::UpdateWalkMesh</c> (Linux nm @0x7ea4f0, Windows rva 0x871fb0) and
+    /// <c>CNWCPlaceable::~CNWCPlaceable</c> (Linux +0x1e0, Windows +0x1c0).</summary>
+    public static readonly int PlaceableStaticObjectIndex = Field<int>("CNWCPlaceable", "staticObjectIndex");
+
+    /// <summary>CClientAIMaster -&gt; embedded <c>CClientAIList</c> OID array pointer, entry count, and round-robin
+    /// cursor. Verified in <c>CClientAIMaster::NoCreaturesOnLine</c> (Linux nm @0x9918a0, Windows rva 0x767740):
+    /// identical offsets (+0x08 / +0x10 / +0x18) on both builds.</summary>
+    public static readonly int AiMasterObjects = Field<IntPtr>("CClientAIMaster", "aiObjects");
+    /// <inheritdoc cref="AiMasterObjects"/>
+    public static readonly int AiMasterCount = Field<int>("CClientAIMaster", "aiCount");
+    /// <inheritdoc cref="AiMasterObjects"/>
+    public static readonly int AiMasterCursor = Field<int>("CClientAIMaster", "aiCursor");
+
     /// <summary>CNWCCreature -&gt; the area id the plate is gated on: hidden when it differs from the player's.
     /// <c>CNWCCreature::UpdatePopUpBubble</c> (Linux nm @0x72e600, Windows rva 0x8107a0) is two reads on each
     /// build -- <c>this+area == module[currentArea][id]</c> -- and carries the class's usual Windows -0x20.</summary>

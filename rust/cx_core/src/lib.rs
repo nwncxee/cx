@@ -27,6 +27,7 @@ pub mod frame_plan;
 pub mod frame_zones;
 pub mod gait_clip;
 pub mod gff;
+pub mod ghost_guard;
 pub mod hit_grid;
 pub mod hook_plan;
 pub mod hotkey_store;

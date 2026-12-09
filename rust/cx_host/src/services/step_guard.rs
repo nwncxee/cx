@@ -561,6 +561,7 @@ impl RustService for StepGuardRustService {
             0,
             "StepGuard.trace",
         );
+        super::ghost_guard::initialize(ctx);
         ctx.log
             .info("StepGuard: chained CNWCCreature::WalkUpdateLocation + HandleServerToPlayerCreatureUpdate_Update");
         Ok(())
