@@ -82,7 +82,7 @@ public sealed unsafe partial class DialogService : IExtenderService
     private const float MinWPx = 320f;
     private static float MinW => TextRig.ViewportW > 0 ? System.Math.Min(TextRig.ViewportW, MinWPx * Metrics.Scale) : MinWPx * Metrics.Scale;
 
-    private sealed class BuildScaleState { public float Scale = float.NaN; public int Vw, Vh; public GlyphAtlas? TestFace; }
+    private sealed class BuildScaleState { public float Scale = float.NaN; public int Vw, Vh, ThemeEpoch = -1; public GlyphAtlas? TestFace; }
     private static readonly BuildScaleState _built = new();
 
     // ---- animation ----
@@ -795,7 +795,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen)) return;
         DialogFrame? f = _frame;
         if (f == null) return;
-        if (_open && (Metrics.Scale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh))
+        if (_open && (Metrics.Scale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh || Theme.Epoch != _built.ThemeEpoch))
         {
             Rebuild();
             f = _frame;
@@ -1117,6 +1117,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         _built.Scale = Metrics.Scale;
         _built.Vw = TextRig.ViewportW;
         _built.Vh = TextRig.ViewportH;
+        _built.ThemeEpoch = Theme.Epoch;
     }
 
     private readonly struct Block

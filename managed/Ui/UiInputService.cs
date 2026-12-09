@@ -55,6 +55,8 @@ public sealed unsafe class UiInputService : IExtenderService
     {
         if (kind is SdlWindowHidden or SdlWindowMinimized or SdlWindowFocusLost)
             ResetPointerState();
+        if (kind is SdlWindowHidden or SdlWindowMinimized)
+            ThemeTransition.Cancel();
     }
 
     internal const byte SdlButtonLeft = 1;       // not-an-offset: SDL_BUTTON_LEFT
@@ -144,6 +146,7 @@ public sealed unsafe class UiInputService : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte CbMouseMotion(int mx, int my)
     {
+        ThemeTransition.NotePointer(mx, my);
         CX.Services.NuiItems.ItemDragService.OnMotion(mx, my);
         CX.Services.NuiItems.ItemMenuService.OnPointer(mx, my);
         var under = new AtPointer(GuiPressMask);
@@ -154,6 +157,7 @@ public sealed unsafe class UiInputService : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte CbMouseDown(byte btn, byte clicks, int mx, int my, nint gui, int mods, byte envClear)
     {
+        ThemeTransition.NotePointer(mx, my);
         UiHost.Clicks = clicks;
         bool ours = MenuWindowAt(mx, my);
         if (KeyDiag)

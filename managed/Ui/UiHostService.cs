@@ -293,6 +293,7 @@ public sealed unsafe class UiHostService : IExtenderService
         if (_nkSlot == null && !CX.Alloy.Renderer.On) DrawWindows(_nk.UnderDrawn ? UiLayer.BelowNui : UiLayer.UnderGui);
         _nk.UnderDrawn = false;
         FrameRegistry.Global.Run(FramePhase.PrePresent);
+        if (!CX.Alloy.Renderer.On) TextRig.RunThemeTransitionGl();
         // Must be the LAST thing before the present -- after the window roll-call and after every PrePresent
         // participant. With Alloy rendering, only when something drew in this context this frame.
         if (!CX.Alloy.Renderer.On || _handBack.Owed) HandBack();

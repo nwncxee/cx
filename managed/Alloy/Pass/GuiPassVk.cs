@@ -46,6 +46,12 @@ internal static unsafe partial class GuiPassVk
         /// <summary>The model-view solve's program and its background term.</summary>
         public GuiVkProg? Solve;
         public int SolveBg = -1;
+        /// <summary>Fullscreen theme reveal program, its loose terms, and the lazy pre-change screen snapshot.</summary>
+        public GuiVkProg? ThemeProg;
+        public int ThemeWave = -1, ThemeGlow = -1, ThemeView = -1;
+        public ImageId ThemeSnap;
+        public int ThemeSnapW, ThemeSnapH, ThemeCapW, ThemeCapH;
+        public Format ThemeSnapFmt;
         /// <summary>Content programs by <see cref="GuiContent.Key"/>; null = no program of its own, said once.</summary>
         public readonly Dictionary<int, GuiContent.VkPair?> Content = new();
         /// <summary>The records-and-bones storage buffer, the stream vertex and index buffers, and the growable loose arena.</summary>
@@ -163,6 +169,7 @@ internal static unsafe partial class GuiPassVk
         s.ArenaUsed = 0;
         s.GuiBlockAt = -1;
         s.EngineAt = -1;
+        s.ThemeCapW = s.ThemeCapH = 0;
         foreach (View v in s.Views) v.Drawn = v.Solved = false;
         s.Into = into;
         s.Black = clearBlack;
@@ -178,7 +185,13 @@ internal static unsafe partial class GuiPassVk
             CommandList cl = s.Cmds!;
             cl.Reset();
             Uploads(cl, log);
-            ok = FrameClear(vk, cl) && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, log), windows) && Submit(vk, cl, log);
+            ok = FrameClear(vk, cl) && CX.Ui.GuiFrame.Draw(new FlushSink(vk, cl, from, mid, front, to, windows, log), windows) && Submit(vk, cl, log);
+            if (s.ThemeCapW > 0)
+            {
+                if (ok) CX.Ui.ThemeTransition.CompleteCapture(s.ThemeCapW, s.ThemeCapH);
+                else CX.Ui.ThemeTransition.Cancel();
+                s.ThemeCapW = s.ThemeCapH = 0;
+            }
         }
         finally { s.Busy = false; }
         if (ok && !s.Live)
@@ -192,16 +205,21 @@ internal static unsafe partial class GuiPassVk
 
     /// <summary>One flush's steps on the device: the panels are layers <c>from..mid</c>, NUI is <c>mid..front</c> and
     /// the overlay scenes <c>front..to</c>.</summary>
-    private readonly struct FlushSink(VkBackend vk, CommandList cl, int from, int mid, int front, int to, ExtenderLog log) : CX.Ui.IGuiFrameSink
+    private readonly struct FlushSink(VkBackend vk, CommandList cl, int from, int mid, int front, int to, bool windows, ExtenderLog log) : CX.Ui.IGuiFrameSink
     {
         public bool Windows(CX.Ui.UiLayer layer) => GuiPassVk.Windows(vk, cl, layer, log);
         public bool Panels() => Record(vk, cl, from, mid, log);
         public bool Nui() => Record(vk, cl, mid, front, log);
-        public bool Overlays() => Record(vk, cl, front, to, log);
+        public bool Overlays() => (!windows || !_s.Into.IsNull || ThemeTransitionStep(vk, cl, log)) && Record(vk, cl, front, to, log);
     }
 
     /// <summary>A held flush the present never queued is a dropped one, counted like a refused submit.</summary>
-    private static readonly Action<int, bool> HeldTold = (_, ran) => { if (!ran) _s.Dropped++; };
+    private static readonly Action<int, bool> HeldTold = (_, ran) =>
+    {
+        if (ran) return;
+        _s.Dropped++;
+        CX.Ui.ThemeTransition.Cancel();
+    };
 
     /// <summary>The flush's one submit; a refusal is said once and counted after. A flush into the screen rides the
     /// present's submit, ahead of the window image's move to presentable.</summary>
@@ -268,6 +286,19 @@ internal static unsafe partial class GuiPassVk
                 s.Solve?.Destroy(vk);
                 s.Solve = nextSolve;
                 s.SolveBg = solveBg;
+                rebuilt++;
+            }
+            else
+            {
+                kept++;
+            }
+            GuiVkProg? nextTheme = BuildThemeProg(vk, log, out int tw, out int tg, out int tv, out bool fbTheme);
+            if (fbTheme) fallbacks++;
+            if (nextTheme != null)
+            {
+                s.ThemeProg?.Destroy(vk);
+                s.ThemeProg = nextTheme;
+                s.ThemeWave = tw; s.ThemeGlow = tg; s.ThemeView = tv;
                 rebuilt++;
             }
             else
@@ -350,6 +381,8 @@ internal static unsafe partial class GuiPassVk
                             "Alloy model view solve", p => s.SolveBg = p.Loc("uBg"), log, out _);
         if (s.Solve == null) log.Always("GuiPassVk: the Vulkan model-view solve did not build (logged above) -- a view "
                                       + "with additive draws keeps the single pass, so its background shows through them");
+        s.ThemeProg = BuildThemeProg(vk, log, out s.ThemeWave, out s.ThemeGlow, out s.ThemeView, out _);
+        if (s.ThemeProg == null) log.Always("GuiPassVk: the Vulkan theme transition shader did not build (logged above) -- theme switches apply immediately");
         for (int f = 0; f < MeshArena.Formats; f++)
         {
             s.ArenaLayout[f] = vk.CreateVertexLayout(ArenaLayout((MeshArena.Fmt)f));
@@ -358,6 +391,7 @@ internal static unsafe partial class GuiPassVk
                 Array.Clear(s.ArenaLayout, 0, f);
                 s.Prog?.Destroy(vk); s.Prog = null;
                 s.Solve?.Destroy(vk); s.Solve = null;
+                s.ThemeProg?.Destroy(vk); s.ThemeProg = null;
                 Fail($"the Vulkan device refused GUI arena layout {(MeshArena.Fmt)f}", log);
                 return false;
             }
@@ -446,5 +480,9 @@ internal static unsafe partial class GuiPassVk
     }
 
     /// <summary>GL names and the Vulkan device both die with the context: the state goes whole.</summary>
-    internal static void ContextLost() => _s = new GuiVkState();
+    internal static void ContextLost()
+    {
+        CX.Ui.ThemeTransition.Cancel();
+        _s = new GuiVkState();
+    }
 }
