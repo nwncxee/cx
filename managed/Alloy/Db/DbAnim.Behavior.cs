@@ -173,7 +173,7 @@ public static unsafe partial class DbAnim
             case DbBehaviorKind.Navigate: _solved++; return Navigate(beh, obj, dt, depth);
             case DbBehaviorKind.CameraFollow: _solved++; return CameraFollow(beh, obj, dt, depth);
             case DbBehaviorKind.CameraOnAStick: _solved++; return OnAStick(beh, obj, dt, depth);
-            default: return Dispatch(beh, obj, dt);
+            default: return Dispatch(beh, obj, dt, depth);
         }
     }
 
@@ -187,7 +187,7 @@ public static unsafe partial class DbAnim
     private const float HitchLog = 0.5f;
     private static readonly byte[] _dispSaid = new byte[SceneDb.MaxObjects];
 
-    private static bool Dispatch(nint beh, DbId obj, float dt)
+    private static bool Dispatch(nint beh, DbId obj, float dt, int depth)
     {
         _dispatched++;
         nint vtbl = *(nint*)beh;
@@ -198,7 +198,10 @@ public static unsafe partial class DbAnim
         Vector3 prevPos = SceneDb.ObjPos[o];
         Quaternion prevRot = SceneDb.ObjRot[o];
         float prevScale = SceneDb.ObjScale[o];
-        b.Control(dt);
+        int prevDepth = _serial.BehaviorDepth;
+        _serial.BehaviorDepth = depth + 1;
+        try { b.Control(dt); }
+        finally { _serial.BehaviorDepth = prevDepth; }
         if (!SceneDb.Objects.Valid(obj)) return false;
         if (CX.Alloy.Renderer.HitCheck.Boot && _dispSaid[obj.Index] < DispSayMax && ShellPoseSync != null)
         {

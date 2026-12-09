@@ -65,7 +65,7 @@ public static unsafe partial class DbAnim
 
     private static void Step(DbId obj, float dt)
     {
-        _frame++;
+        AdvanceScenePass(SceneDb.ObjScene[obj.Index]);
         _danglyDt = dt;
         StepObject(obj, dt, 0);
     }

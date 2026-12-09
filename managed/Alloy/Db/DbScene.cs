@@ -121,6 +121,7 @@ public static unsafe class DbScene
         CX.Alloy.Seam.SceneFns.ReleaseWind(SceneDb.SceneFacade[i]);   // the shell owns it; it dies with it
         SceneShell.Release(scene);   // nulls the shell's list words, then frees the mirror -- in that order
         SceneDb.SceneFacade[i] = 0;
+        DbAnim.SceneDestroyed(scene);
         SceneDb.Scenes.Free(scene);
         _destroyed++;
     }

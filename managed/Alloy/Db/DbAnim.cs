@@ -183,6 +183,50 @@ public static unsafe partial class DbAnim
 
     private static ExtenderLog? _log;
     private static int _frame = 1;
+
+    /// <summary>Per-scene animation pass serials (<c>Scene+0x1b8</c>) and active game-side behavior dispatch
+    /// depth so cross-scene dependencies and dispatched <c>CAurBehavior</c> controls respect the target's own
+    /// scene pass instead of double-stepping it.</summary>
+    private sealed class AnimSerialState
+    {
+        public readonly int[] SceneFrame = new int[SceneDb.MaxScenes];
+        public int BehaviorDepth;
+    }
+
+    private static readonly AnimSerialState _serial = new();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int NextPass()
+    {
+        int p = ++_frame;
+        if (p == 0) p = ++_frame;
+        return p;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int AdvanceScenePass(DbId scene)
+    {
+        int p = NextPass();
+        if (SceneDb.Scenes.Valid(scene)) _serial.SceneFrame[scene.Index] = p;
+        return p;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int ScenePassOf(int objIndex)
+    {
+        DbId sc = SceneDb.ObjScene[objIndex];
+        if (!SceneDb.Scenes.Valid(sc)) return 0;
+        int si = sc.Index;
+        int p = _serial.SceneFrame[si];
+        if (p == 0) _serial.SceneFrame[si] = p = NextPass();
+        return p;
+    }
+
+    /// <summary>Clear a destroyed scene's animation pass serial.</summary>
+    internal static void SceneDestroyed(DbId scene)
+    {
+        if ((uint)scene.Index < (uint)_serial.SceneFrame.Length) _serial.SceneFrame[scene.Index] = 0;
+    }
     /// <summary>The dirty count the hit test was last folded at: the fold is per FRAME, and Animate is per
     /// scene. A shrink means the consumer took the list, so the next fold is due.</summary>
     private static long _foldedAt = -1;
@@ -287,7 +331,7 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Scenes.Valid(scene)) return;
         long t0 = FrameZones.Now, hit0 = FrameZones.Ticks(FrameZones.Zone.HitFoldAi);
-        _frame++;
+        AdvanceScenePass(scene);
         // No _poseGen bump: Animate runs once per SCENE (~8 a frame), and a bump here recomposed every dirty
         // object at each one (24k part composes a frame for ~94 that stepped). A step marks Moved, which
         // Stale() honours under any generation. CX-188: nothing bumps it in a live frame any more -- Settle's
@@ -399,10 +443,28 @@ public static unsafe partial class DbAnim
         }
     }
 
+    /// <summary><c>Gob::Animate(float)</c> on one object: respects the target's per-scene frame serial when
+    /// reached as a dependency from a dispatched engine behaviour (<c>CAurBehaviorCrossSceneAttach</c>,
+    /// <c>CAurBehaviorSubwindow</c>, <c>CAurBehavior::Control</c>), and forces a single step when called from
+    /// outside behaviour dispatch (<c>CAurObject::AnimateExternal</c>, camera animate).</summary>
+    private static void AnimateFromSeam(DbId obj, float dt)
+    {
+        int bd = _serial.BehaviorDepth;
+        if (bd > 0)
+        {
+            // Clear BehaviorDepth across the nested StepObject so an event callback inside it can still
+            // issue a genuine CAurObject::AnimateExternal while sibling dependencies in Control stay guarded.
+            _serial.BehaviorDepth = 0;
+            try { StepObject(obj, dt, bd); }
+            finally { _serial.BehaviorDepth = bd; }
+            return;
+        }
+        AnimateOneExternal(obj, dt);
+    }
+
     /// <summary>One object advanced outside any scene walk (<c>CAurObject::AnimateExternal</c> @0x53a560).
     /// The engine brackets the <c>Gob::Animate</c> call with the scene's external-animate counter; in DB mode
-    /// the counter has no reader, and the step that matters is that the object advances exactly once --
-    /// which is the frame stamp, bumped here so an external animate and the walk do not both run.</summary>
+    /// forcing this object's own stamp lets it advance once without invalidating siblings in its scene.</summary>
     private static void AnimateOneExternal(DbId obj, float dt)
     {
         if (!SceneDb.Objects.Valid(obj)) return;
@@ -431,13 +493,15 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return false;
         int i = obj.Index;
-        // The engine's frame-serial guard (Gob+0x458 against Scene+0x1b8): an object reached twice in one
-        // frame -- once by the walk and once as somebody's attach dependency -- advances once.
-        if (_animAt[i] == _frame) { _skipped++; return true; }
+        // The engine's frame-serial guard (Gob+0x458 against its OWN Scene+0x1b8): an object reached twice
+        // in one pass of its scene -- by the walk, a same-scene dependency, or a cross-scene GUI attachment
+        // running in another scene -- advances once. Un-scened objects have no scene serial and always step.
+        int pass = ScenePassOf(i);
+        if (pass != 0 && _animAt[i] == pass) { _skipped++; return true; }
         MovedGust(i);
         MovedMist(i);
         if (Idle(i)) { _idle++; return true; }
-        _animAt[i] = _frame;
+        if (pass != 0) _animAt[i] = pass;
         _objects++;
         CensusStep(i);
 

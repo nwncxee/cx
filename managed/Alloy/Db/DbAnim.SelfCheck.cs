@@ -45,6 +45,7 @@ public static unsafe partial class DbAnim
             GuiTailAndTextRecycle(check);
             Census(check);
             ViewGate(check, log);
+            CrossSceneGuard(check, log);
             SkinTail(check);
             Skin(check);
             DanglyMotions(check);
