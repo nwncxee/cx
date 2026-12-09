@@ -313,11 +313,14 @@ void main()
                : uSsaoOn == -4 ? vec3(1.0, 0.0, 1.0) : vec3(0.25);
         frag = vec4(c, 1.0); return;
     }
-    float sunRaw = clamp(dot(N, uAreaDir), 0.0, 1.0);
+    float sunDot = dot(N, uAreaDir);
+    float sunRaw = clamp(sunDot, 0.0, 1.0);
     float sunNdl = CxWrap(dot(N, uAreaDir), uWrapN);
-    // the wrapped value, not the raw one -- a fragment the wrap has just lit must still be able to
-    // be in shadow, or the band the wrap opens up glows through every caster
-    float sunVis = (slots & CX_SLOT_NOSHADOW) != 0 ? 1.0 : CxSunShadow(vWorld, N, sunNdl, sunRaw);
+    // the widest sun-lit band, not sunNdl alone -- every term that multiplies sunVis (the wrap,
+    // sunSss, snow scatter) must still sample the cascade, or a normal-mapped terminator band
+    // (-uSss.x .. 0, where CxWrap already hit 0) short-circuits sunVis to 1 and glows through casters
+    float sunGate = CxSunShadowGate(sunNdl, sunDot, uSss, uWeather.y > 0.0 ? uSnowLight.x : 0.0);
+    float sunVis = (slots & CX_SLOT_NOSHADOW) != 0 ? 1.0 : CxSunShadow(vWorld, N, sunGate, sunRaw);
     if ((slots & CX_SLOT_NOSHADOW) != 0) cxRecvShadow = 0.0;
     // 3 = sun visibility alone: white lit, black shadowed. A frame that looks unshadowed reads here
     //     as "the cascades are empty" or "nothing selected a cascade", which the composite cannot say.
