@@ -77,23 +77,32 @@ att = bytearray(open(sys.argv[1], "rb").read())
 sig = bytearray(open(sys.argv[2], "rb").read())
 if len(att) >= 0x40 and att[:2] == b"MZ":
     pe = struct.unpack_from("<I", att, 0x3C)[0]
-    if pe + 24 + 136 <= len(att) and att[pe:pe+4] == b"PE\0\0":
-        magic = struct.unpack_from("<H", att, pe + 24)[0]
-        sec_off = pe + 24 + (128 if magic == 0x20B else 112)
-        if sec_off + 8 > len(sig):
-            sys.exit("signed PE too short for security directory")
+    if pe + 26 <= len(att) and att[pe:pe+4] == b"PE\0\0":
+        opt = pe + 24
+        magic = struct.unpack_from("<H", att, opt)[0]
+        # DataDirectory[4] (Certificate Table / Security): PE32+ (0x20B) starts DataDirectory at +112 -> +144; PE32 (0x10B) at +96 -> +128.
+        if magic == 0x20B:
+            sec_off = opt + 144
+        elif magic == 0x10B:
+            sec_off = opt + 128
+        else:
+            sys.exit(f"unexpected PE optional header magic: 0x{magic:04x}")
+        if sec_off + 8 > len(att) or sec_off + 8 > len(sig):
+            sys.exit("PE too short for security directory")
         cert_off, cert_sz = struct.unpack_from("<II", sig, sec_off)
-        if cert_sz == 0 or cert_off < len(att) or cert_off + cert_sz != len(sig):
+        trail = sig[cert_off + cert_sz:] if cert_off + cert_sz <= len(sig) else None
+        if cert_sz == 0 or cert_off < len(att) or trail is None or len(trail) >= 8 or any(b != 0 for b in trail):
             sys.exit(f"unexpected PE Authenticode layout (att={len(att)}, cert_off={cert_off}, cert_sz={cert_sz}, sig={len(sig)})")
         pad = sig[len(att):cert_off]
         if any(b != 0 for b in pad) or len(pad) > 8:
             sys.exit("unexpected non-zero padding before PE Authenticode blob")
         stripped = bytearray(sig[:len(att)])
         for buf in (att, stripped):
-            buf[pe + 24 + 64 : pe + 24 + 68] = b"\0\0\0\0"  # PE CheckSum
-            buf[sec_off : sec_off + 8] = b"\0" * 8           # Security DataDirectory
+            buf[opt + 64 : opt + 68] = b"\0\0\0\0"  # PE CheckSum
+            buf[sec_off : sec_off + 8] = b"\0" * 8   # Security DataDirectory
         if att != stripped:
-            sys.exit("signed version.dll differs from attested DLL outside PE checksum and Authenticode blob")
+            diff = next(i for i, (a, b) in enumerate(zip(att, stripped)) if a != b)
+            sys.exit(f"signed version.dll differs from attested DLL at offset 0x{diff:x} outside PE checksum and Authenticode blob")
         sys.exit(0)
 # Fallback for non-PE synthetic harness fixtures: require attested prefix followed only by SIGNED-LEAF marker.
 if not sig.startswith(att):
