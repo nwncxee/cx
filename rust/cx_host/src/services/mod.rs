@@ -20,6 +20,7 @@ pub mod draw_stats;
 pub mod engine_zones;
 pub mod frame_probe;
 pub mod free_cam;
+pub mod ghost_guard;
 pub mod head_track;
 pub mod hotkey_handshake;
 pub mod hotkey_input;

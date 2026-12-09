@@ -266,6 +266,10 @@ global using unsafe AreaNoNonWalkPolysInDoorsFn = delegate* unmanaged<nint, floa
 global using unsafe CreatureSetWayPointsFn = delegate* unmanaged<nint, ushort, nint, void>;
 global using unsafe ObjSetAnimationFn = delegate* unmanaged<nint, ushort, int>;
 global using unsafe HandleServerToPlayerCreatureUpdate_UpdateFn = delegate* unmanaged<nint, uint, uint, int>;
+global using unsafe ObjFadeObjectFn = delegate* unmanaged<nint, int>;
+global using unsafe PlaceableUpdateWalkMeshFn = delegate* unmanaged<nint, void>;
+global using unsafe AreaRemoveStaticObjectFn = delegate* unmanaged<nint, int, void>;
+global using unsafe AiMasterNoCreaturesOnLineFn = delegate* unmanaged<nint, float, float, float, float, uint, float, int>;
 global using unsafe ClearLineOfSightOneWayFn = delegate* unmanaged<nint, CX.Engine.VectorArg, CX.Engine.VectorArg, CX.Engine.Vec3*, int>;
 global using unsafe SdlSetRelativeMouseModeFn = delegate* unmanaged<int, int>;
 global using unsafe SdlWarpMouseInWindowFn = delegate* unmanaged<nint, int, int, void>;
@@ -1089,6 +1093,23 @@ public readonly unsafe partial struct CCachedMouseCursorManager(IntPtr ptr)
     public ref int CurrentCursor => ref *(int*)(Ptr + EngineLayout.CursorCurrentId);
     /// <inheritdoc cref="SymbolMap.SetMouseCursor"/>
     public void SetMouseCursor(int cursorId, int hotspot, int p3, int p4, int p5) => EngineFn.SetMouseCursor(Ptr, cursorId, hotspot, p3, p4, p5);
+}
+
+/// <summary>Typed view of an engine <c>CClientAIMaster*</c>.</summary>
+public readonly unsafe partial struct CClientAIMaster(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.AiMasterCount"/>
+    public ref int AiCount => ref *(int*)(Ptr + EngineLayout.AiMasterCount);
+    /// <inheritdoc cref="EngineLayout.AiMasterCursor"/>
+    public ref int AiCursor => ref *(int*)(Ptr + EngineLayout.AiMasterCursor);
+    /// <inheritdoc cref="SymbolMap.AiMasterNoCreaturesOnLine"/>
+    public int AiMasterNoCreaturesOnLine(float x1, float y1, float x2, float y2, uint excludeOid, float radius) => EngineFn.AiMasterNoCreaturesOnLine(Ptr, x1, y1, x2, y2, excludeOid, radius);
+    /// <inheritdoc cref="EngineLayout.AiMasterObjects"/>
+    public ref IntPtr AiObjects => ref *(IntPtr*)(Ptr + EngineLayout.AiMasterObjects);
 }
 
 /// <summary>Typed view of an engine <c>CClientExoApp*</c>.</summary>
@@ -2133,6 +2154,8 @@ public readonly unsafe partial struct CNWCArea(IntPtr ptr)
     public void AreaReloadBorder() => EngineFn.AreaReloadBorder(Ptr);
     /// <inheritdoc cref="SymbolMap.AreaRemoveMapPin"/>
     public void AreaRemoveMapPin(uint pinId) => EngineFn.AreaRemoveMapPin(Ptr, pinId);
+    /// <inheritdoc cref="SymbolMap.AreaRemoveStaticObject"/>
+    public void AreaRemoveStaticObject(int index) => EngineFn.AreaRemoveStaticObject(Ptr, index);
     /// <inheritdoc cref="SymbolMap.AreaSetAreaLightColor"/>
     public void AreaSetAreaLightColor(uint slot, VectorArg colour, float fade) => EngineFn.AreaSetAreaLightColor(Ptr, slot, colour, fade);
     /// <inheritdoc cref="SymbolMap.AreaSetAreaLightDirection"/>
@@ -2641,6 +2664,8 @@ public readonly unsafe partial struct CNWCObject(IntPtr ptr)
     public void MouseOver(int on) => ((delegate* unmanaged<IntPtr, int, void>)MouseOverFn)(Ptr, on);
     /// <inheritdoc cref="EngineLayout.ObjMouseOverSlot"/>
     public IntPtr MouseOverFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.ObjMouseOverSlot);
+    /// <inheritdoc cref="SymbolMap.ObjFadeObject"/>
+    public int ObjFadeObject() => EngineFn.ObjFadeObject(Ptr);
     /// <inheritdoc cref="SymbolMap.ObjSetAnimation"/>
     public int ObjSetAnimation(ushort anim) => EngineFn.ObjSetAnimation(Ptr, anim);
     /// <inheritdoc cref="EngineLayout.ObjOrientation"/>
@@ -2688,8 +2713,12 @@ public readonly unsafe partial struct CNWCPlaceable(IntPtr ptr)
     public ref uint NameLen => ref *(uint*)(Ptr + EngineLayout.PlaceableNameLen);
     /// <inheritdoc cref="SymbolMap.PlaceableShowFeedbackBubbleText"/>
     public void PlaceableShowFeedbackBubbleText() => EngineFn.PlaceableShowFeedbackBubbleText(Ptr);
+    /// <inheritdoc cref="SymbolMap.PlaceableUpdateWalkMesh"/>
+    public void PlaceableUpdateWalkMesh() => EngineFn.PlaceableUpdateWalkMesh(Ptr);
     /// <inheritdoc cref="EngineLayout.PlaceablePlated"/>
     public ref int Plated => ref *(int*)(Ptr + EngineLayout.PlaceablePlated);
+    /// <inheritdoc cref="EngineLayout.PlaceableStaticObjectIndex"/>
+    public ref int StaticObjectIndex => ref *(int*)(Ptr + EngineLayout.PlaceableStaticObjectIndex);
     /// <inheritdoc cref="EngineLayout.PlaceableTrapShown"/>
     public ref int TrapShown => ref *(int*)(Ptr + EngineLayout.PlaceableTrapShown);
 }
@@ -5832,6 +5861,22 @@ public static unsafe class EngineFn
     private static bool _HandleServerToPlayerCreatureUpdate_UpdateDone;
     /// <inheritdoc cref="SymbolMap.HandleServerToPlayerCreatureUpdate_Update"/>
     public static HandleServerToPlayerCreatureUpdate_UpdateFn HandleServerToPlayerCreatureUpdate_Update => (HandleServerToPlayerCreatureUpdate_UpdateFn)(_HandleServerToPlayerCreatureUpdate_UpdateDone ? _HandleServerToPlayerCreatureUpdate_Update : Resolve(ref _HandleServerToPlayerCreatureUpdate_Update, ref _HandleServerToPlayerCreatureUpdate_UpdateDone, SymbolMap.HandleServerToPlayerCreatureUpdate_Update));
+    private static IntPtr _ObjFadeObject;
+    private static bool _ObjFadeObjectDone;
+    /// <inheritdoc cref="SymbolMap.ObjFadeObject"/>
+    public static ObjFadeObjectFn ObjFadeObject => (ObjFadeObjectFn)(_ObjFadeObjectDone ? _ObjFadeObject : Resolve(ref _ObjFadeObject, ref _ObjFadeObjectDone, SymbolMap.ObjFadeObject));
+    private static IntPtr _PlaceableUpdateWalkMesh;
+    private static bool _PlaceableUpdateWalkMeshDone;
+    /// <inheritdoc cref="SymbolMap.PlaceableUpdateWalkMesh"/>
+    public static PlaceableUpdateWalkMeshFn PlaceableUpdateWalkMesh => (PlaceableUpdateWalkMeshFn)(_PlaceableUpdateWalkMeshDone ? _PlaceableUpdateWalkMesh : Resolve(ref _PlaceableUpdateWalkMesh, ref _PlaceableUpdateWalkMeshDone, SymbolMap.PlaceableUpdateWalkMesh));
+    private static IntPtr _AreaRemoveStaticObject;
+    private static bool _AreaRemoveStaticObjectDone;
+    /// <inheritdoc cref="SymbolMap.AreaRemoveStaticObject"/>
+    public static AreaRemoveStaticObjectFn AreaRemoveStaticObject => (AreaRemoveStaticObjectFn)(_AreaRemoveStaticObjectDone ? _AreaRemoveStaticObject : Resolve(ref _AreaRemoveStaticObject, ref _AreaRemoveStaticObjectDone, SymbolMap.AreaRemoveStaticObject));
+    private static IntPtr _AiMasterNoCreaturesOnLine;
+    private static bool _AiMasterNoCreaturesOnLineDone;
+    /// <inheritdoc cref="SymbolMap.AiMasterNoCreaturesOnLine"/>
+    public static AiMasterNoCreaturesOnLineFn AiMasterNoCreaturesOnLine => (AiMasterNoCreaturesOnLineFn)(_AiMasterNoCreaturesOnLineDone ? _AiMasterNoCreaturesOnLine : Resolve(ref _AiMasterNoCreaturesOnLine, ref _AiMasterNoCreaturesOnLineDone, SymbolMap.AiMasterNoCreaturesOnLine));
     private static IntPtr _ClearLineOfSightOneWay;
     private static bool _ClearLineOfSightOneWayDone;
     /// <inheritdoc cref="SymbolMap.ClearLineOfSightOneWay"/>
@@ -8601,6 +8646,30 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.HandleServerToPlayerCreatureUpdate_Update"/>; returns the slot holding the next layer, or null.</summary>
     public static HandleServerToPlayerCreatureUpdate_UpdateFn* ChainHandleServerToPlayerCreatureUpdate_Update(this HookService h, HandleServerToPlayerCreatureUpdate_UpdateFn handler, int priority) =>
         (HandleServerToPlayerCreatureUpdate_UpdateFn*)h.Chain(SymbolMap.HandleServerToPlayerCreatureUpdate_Update, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ObjFadeObject"/>; returns the original, or null.</summary>
+    public static ObjFadeObjectFn InstallObjFadeObject(this HookService h, ObjFadeObjectFn handler) =>
+        (ObjFadeObjectFn)h.Install(SymbolMap.ObjFadeObject, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ObjFadeObject"/>; returns the slot holding the next layer, or null.</summary>
+    public static ObjFadeObjectFn* ChainObjFadeObject(this HookService h, ObjFadeObjectFn handler, int priority) =>
+        (ObjFadeObjectFn*)h.Chain(SymbolMap.ObjFadeObject, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.PlaceableUpdateWalkMesh"/>; returns the original, or null.</summary>
+    public static PlaceableUpdateWalkMeshFn InstallPlaceableUpdateWalkMesh(this HookService h, PlaceableUpdateWalkMeshFn handler) =>
+        (PlaceableUpdateWalkMeshFn)h.Install(SymbolMap.PlaceableUpdateWalkMesh, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.PlaceableUpdateWalkMesh"/>; returns the slot holding the next layer, or null.</summary>
+    public static PlaceableUpdateWalkMeshFn* ChainPlaceableUpdateWalkMesh(this HookService h, PlaceableUpdateWalkMeshFn handler, int priority) =>
+        (PlaceableUpdateWalkMeshFn*)h.Chain(SymbolMap.PlaceableUpdateWalkMesh, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AreaRemoveStaticObject"/>; returns the original, or null.</summary>
+    public static AreaRemoveStaticObjectFn InstallAreaRemoveStaticObject(this HookService h, AreaRemoveStaticObjectFn handler) =>
+        (AreaRemoveStaticObjectFn)h.Install(SymbolMap.AreaRemoveStaticObject, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AreaRemoveStaticObject"/>; returns the slot holding the next layer, or null.</summary>
+    public static AreaRemoveStaticObjectFn* ChainAreaRemoveStaticObject(this HookService h, AreaRemoveStaticObjectFn handler, int priority) =>
+        (AreaRemoveStaticObjectFn*)h.Chain(SymbolMap.AreaRemoveStaticObject, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AiMasterNoCreaturesOnLine"/>; returns the original, or null.</summary>
+    public static AiMasterNoCreaturesOnLineFn InstallAiMasterNoCreaturesOnLine(this HookService h, AiMasterNoCreaturesOnLineFn handler) =>
+        (AiMasterNoCreaturesOnLineFn)h.Install(SymbolMap.AiMasterNoCreaturesOnLine, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AiMasterNoCreaturesOnLine"/>; returns the slot holding the next layer, or null.</summary>
+    public static AiMasterNoCreaturesOnLineFn* ChainAiMasterNoCreaturesOnLine(this HookService h, AiMasterNoCreaturesOnLineFn handler, int priority) =>
+        (AiMasterNoCreaturesOnLineFn*)h.Chain(SymbolMap.AiMasterNoCreaturesOnLine, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ClearLineOfSightOneWay"/>; returns the original, or null.</summary>
     public static ClearLineOfSightOneWayFn InstallClearLineOfSightOneWay(this HookService h, ClearLineOfSightOneWayFn handler) =>
         (ClearLineOfSightOneWayFn)h.Install(SymbolMap.ClearLineOfSightOneWay, (IntPtr)handler);

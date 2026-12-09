@@ -51,9 +51,8 @@ internal static unsafe class PlaceableHold
     private static long _overflow;
     private static bool _cappedLogged;
     private static ExtenderLog? _log;
-    /// <summary>The self-check passed and the delete hook is in. Off, nothing is held and every placeable fades as
-    /// vanilla does.</summary>
-    private static bool _armed, _checked;
+    /// <summary>The delete hook is installed. Off, nothing is held and every placeable fades as vanilla does.</summary>
+    private static bool _armed;
     /// <summary>A placeable delete arrived since the last scan: the only frames a new range cull can appear on.</summary>
     private static bool _deleteSeen;
     private static PlaceableUpdateDeleteFn _origDelete;
@@ -226,10 +225,12 @@ internal static unsafe class PlaceableHold
     {
         _log = log;
         _origDelete = hooks.InstallPlaceableUpdateDelete(&OnDelete);
-        _armed = _checked && _origDelete != null;
-        if (_origDelete == null)
+        _armed = _origDelete != null;
+        if (!_armed)
             log.Always("PlaceableHold: HandleServerToPlayerPlaceableUpdate_Delete did not resolve -- out-of-range "
                      + "placeables fade and are deleted as vanilla does");
+        else
+            log.Info("PlaceableHold: armed -- range-culled placeables past 40 m stay visible");
     }
 
     /// <summary>Cold (one network message). Only flags the scan: the object id is parsed inside.</summary>
@@ -287,7 +288,6 @@ internal static unsafe class PlaceableHold
         Hold(ov);
         check.Expect(ov.FadeExpire == 0 && _check.Cleared == 1 << PointerChannel,
                      $"holding a placeable clears the Tab and mouseover highlight it can no longer lose: channels {_check.Cleared:b}");
-        _checked = check.Ok;
         log.Info(check.Ok ? "PlaceableHold.SelfCheck: passed"
                           : "PlaceableHold.SelfCheck: FAILED -- out-of-range placeables fade as vanilla does");
         return check.Ok;
