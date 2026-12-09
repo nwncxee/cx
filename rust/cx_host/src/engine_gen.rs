@@ -672,6 +672,7 @@ pub enum LayoutId {
     InternalPlayerCreatureId,
     InternalLoadscreen,
     LoadscreenStatusBar,
+    LoadscreenWaitingForPlayer,
     InternalNetLayer,
     ModuleHour,
     ModuleMinutesPerHour,
@@ -1056,7 +1057,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1028] = [
+pub const LAYOUT_META: [LayoutMeta; 1029] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1703,6 +1704,7 @@ pub const LAYOUT_META: [LayoutMeta; 1028] = [
     LayoutMeta { row: "InternalPlayerCreatureId", class_name: "CClientExoAppInternal", field_name: "playerCreatureId", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InternalLoadscreen", class_name: "CClientExoAppInternal", field_name: "loadscreen", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "LoadscreenStatusBar", class_name: "CGuiAreaLoadscreen", field_name: "statusBar", probe: ProbeKind::None, embedded: true, count: 0 },
+    LayoutMeta { row: "LoadscreenWaitingForPlayer", class_name: "CGuiAreaLoadscreen", field_name: "waitingForPlayer", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InternalNetLayer", class_name: "CClientExoAppInternal", field_name: "netLayer", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleHour", class_name: "CNWCModule", field_name: "hour", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModuleMinutesPerHour", class_name: "CNWCModule", field_name: "minutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2088,7 +2090,7 @@ pub const LAYOUT_META: [LayoutMeta; 1028] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1028;
+    pub const COUNT: usize = 1029;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2741,6 +2743,7 @@ impl LayoutId {
             "InternalPlayerCreatureId" => Some(Self::InternalPlayerCreatureId),
             "InternalLoadscreen" => Some(Self::InternalLoadscreen),
             "LoadscreenStatusBar" => Some(Self::LoadscreenStatusBar),
+            "LoadscreenWaitingForPlayer" => Some(Self::LoadscreenWaitingForPlayer),
             "InternalNetLayer" => Some(Self::InternalNetLayer),
             "ModuleHour" => Some(Self::ModuleHour),
             "ModuleMinutesPerHour" => Some(Self::ModuleMinutesPerHour),
@@ -3192,6 +3195,7 @@ pub enum SymId {
     SendAreaLoaded,
     AreaSetTile,
     StartLoadBar,
+    LoadscreenUpdate,
     AppendToMsgBuffer,
     AppendToChatBuffer,
     ChatWindowSetFilter,
@@ -3852,7 +3856,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 702] = [
+pub const SYM_META: [SymMeta; 703] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3897,6 +3901,7 @@ pub const SYM_META: [SymMeta; 702] = [
     SymMeta { const_name: "SendAreaLoaded", linux_name: "_ZN11CNWCMessage33SendPlayerToServerArea_AreaLoadedEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AreaSetTile", linux_name: "_ZN8CNWCArea7SetTileEP8CNWCTileiii", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "StartLoadBar", linux_name: "_ZN13CClientExoApp12StartLoadBarEiPKci", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "LoadscreenUpdate", linux_name: "_ZN18CGuiAreaLoadscreen6UpdateEf", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AppendToMsgBuffer", linux_name: "_ZN10CGuiInGame17AppendToMsgBufferE10CExoStringjji7CResRef", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AppendToChatBuffer", linux_name: "_ZN20CGuiInGameChatWindow18AppendToChatBufferE10CExoStringjji7CResRef", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ChatWindowSetFilter", linux_name: "_ZN20CGuiInGameChatWindow9SetFilterEjPP17CGuiInGameMessagej", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4558,7 +4563,7 @@ pub const SYM_META: [SymMeta; 702] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 702;
+    pub const COUNT: usize = 703;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4609,6 +4614,7 @@ impl SymId {
             "_ZN11CNWCMessage33SendPlayerToServerArea_AreaLoadedEv" => Some(Self::SendAreaLoaded),
             "_ZN8CNWCArea7SetTileEP8CNWCTileiii" => Some(Self::AreaSetTile),
             "_ZN13CClientExoApp12StartLoadBarEiPKci" => Some(Self::StartLoadBar),
+            "_ZN18CGuiAreaLoadscreen6UpdateEf" => Some(Self::LoadscreenUpdate),
             "_ZN10CGuiInGame17AppendToMsgBufferE10CExoStringjji7CResRef" => Some(Self::AppendToMsgBuffer),
             "_ZN20CGuiInGameChatWindow18AppendToChatBufferE10CExoStringjji7CResRef" => Some(Self::AppendToChatBuffer),
             "_ZN20CGuiInGameChatWindow9SetFilterEjPP17CGuiInGameMessagej" => Some(Self::ChatWindowSetFilter),
@@ -5314,6 +5320,7 @@ impl SymId {
             "SendAreaLoaded" => Some(Self::SendAreaLoaded),
             "AreaSetTile" => Some(Self::AreaSetTile),
             "StartLoadBar" => Some(Self::StartLoadBar),
+            "LoadscreenUpdate" => Some(Self::LoadscreenUpdate),
             "AppendToMsgBuffer" => Some(Self::AppendToMsgBuffer),
             "AppendToChatBuffer" => Some(Self::AppendToChatBuffer),
             "ChatWindowSetFilter" => Some(Self::ChatWindowSetFilter),
@@ -9246,6 +9253,22 @@ pub mod views {
         #[inline]
         pub fn status_bar(&self) -> CGuiStatusBar {
             CGuiStatusBar::new(self.ptr + crate::builds::offset(super::LayoutId::LoadscreenStatusBar))
+        }
+        #[inline]
+        pub unsafe fn waiting_for_player(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::LoadscreenWaitingForPlayer)) as *const i32) }
+        }
+        #[inline]
+        pub fn waiting_for_player_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::LoadscreenWaitingForPlayer)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_waiting_for_player(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::LoadscreenWaitingForPlayer)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn loadscreen_update(&self, dt: f32) -> Option<i32> {
+            super::fns::loadscreen_update().map(|f| unsafe { f(self.ptr, dt) })
         }
     }
 
@@ -20433,6 +20456,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::StartLoadBar);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), StartLoadBarFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type LoadscreenUpdateFn = unsafe extern "C" fn(isize, f32) -> i32;
+    #[inline]
+    pub fn loadscreen_update() -> Option<LoadscreenUpdateFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::LoadscreenUpdate);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), LoadscreenUpdateFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type AppendToChatBufferFn = unsafe extern "C" fn(isize, isize) -> i64;
     #[inline]
     pub fn append_to_chat_buffer() -> Option<AppendToChatBufferFn> {
@@ -23820,6 +23849,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_start_load_bar(&mut self, handler: fns::StartLoadBarFn, priority: i32) -> *mut fns::StartLoadBarFn {
         self.chain_sym(SymId::StartLoadBar, handler as *const () as usize as isize, priority) as *mut fns::StartLoadBarFn
+    }
+    pub unsafe fn install_loadscreen_update(&mut self, handler: fns::LoadscreenUpdateFn) -> Option<fns::LoadscreenUpdateFn> {
+        let t = self.install_sym(SymId::LoadscreenUpdate, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LoadscreenUpdateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_loadscreen_update(&mut self, handler: fns::LoadscreenUpdateFn, priority: i32) -> *mut fns::LoadscreenUpdateFn {
+        self.chain_sym(SymId::LoadscreenUpdate, handler as *const () as usize as isize, priority) as *mut fns::LoadscreenUpdateFn
     }
     pub unsafe fn install_append_to_chat_buffer(&mut self, handler: fns::AppendToChatBufferFn) -> Option<fns::AppendToChatBufferFn> {
         let t = self.install_sym(SymId::AppendToChatBuffer, handler as *const () as usize as isize);

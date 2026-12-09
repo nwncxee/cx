@@ -542,6 +542,10 @@ public static unsafe partial class EngineLayout
     /// <c>??0CGuiStatusBar@@QEAA@XZ</c>), and every load-progress call passes exactly this address to
     /// <c>CGuiStatusBar::SetStatus</c>.</summary>
     public static readonly int LoadscreenStatusBar = Field<CX.Engine.CGuiStatusBar>("CGuiAreaLoadscreen", "statusBar", embedded: true);
+    /// <summary>CGuiAreaLoadscreen -&gt; waiting-for-player flag (int). Set to 1 when <c>HandleServerToPlayerUpdate_WorkRemaining</c>
+    /// finishes loading and cleared to 0 by <c>CGuiAreaLoadscreen::Update</c> once the player creature and its gob exist,
+    /// before removing the status bar and fading out (Linux @0x76ba00 <c>+0x2e8</c>, Windows @0x140837a30 <c>+0x2e0</c>).</summary>
+    public static readonly int LoadscreenWaitingForPlayer = Field<int>("CGuiAreaLoadscreen", "waitingForPlayer");
     /// <summary>CClientExoAppInternal -&gt; CNetLayer*. <c>CClientExoApp::GetNetLayer</c> (Linux nm 0x6361a0, Windows
     /// rva 0x6abfb0, unexported: anchored in docs/windows-symbols.md) is the one-liner <c>*(*(this+8)+0x18)</c> on both builds.</summary>
     public static readonly int InternalNetLayer = Field<CX.Engine.CNetLayer>("CClientExoAppInternal", "netLayer");
