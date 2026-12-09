@@ -10,6 +10,11 @@ internal static partial class AirScene
     /// <summary>Mist a water column holds at rest by night, metres of full density.</summary>
     private const float BaseMist = 0.3f;
 
+    /// <summary>Share of the area fog hold applied to night/swamp mist depth (gentler than crypt dust since BaseMist
+    /// is 3x thicker) and the upper cap on combined night + emitter mist depth per column, metres.</summary>
+    private const float MistHoldShare = 0.20f;
+    internal const float MaxMistDepth = 0.42f;
+
     /// <summary>How tall the mist stands over its floor, metres: past a standing character's waist.</summary>
     internal const float MistTop = 1.2f;
 
@@ -75,8 +80,9 @@ internal static partial class AirScene
         for (int y = fy1; y >= fy0; y--)
             for (int x = fx1; x >= fx0; x--) Reach(s, d, x, y, 1);
         bool swamp = s.Look.Place == AirPlace.Swamp;
-        float lay = BaseMist * (swamp ? 1.15f : 1f) * s.Hold;
-        float dry = swamp ? BaseMist * 0.48f * s.Hold : 0f;
+        float hold = 1f + MistHoldShare * (s.Hold - 1f);
+        float lay = MathF.Min(BaseMist * (swamp ? 1.15f : 1f) * hold, MaxMistDepth);
+        float dry = swamp ? MathF.Min(BaseMist * 0.48f * hold, MaxMistDepth) : 0f;
         int mx0 = n, mx1 = -1, my0 = n, my1 = -1;
         for (int y = fy0; y <= fy1; y++)
         {
@@ -169,7 +175,7 @@ internal static partial class AirScene
     /// full density: the night's share of what lies, less what passers cleared, and its share of what an emitter laid there,
     /// no more than an emitter's own disc holds however deep a hollow pools it.</summary>
     private static float MistShown(AirSceneState s, int c, float x, float y)
-        => s.Dusk * s.Mist[c] * (1f - s.Gap[c]) + PlacedShare * MathF.Min(GroundMist.Laid(x, y), GroundMist.SourceDepth);
+        => MathF.Min(s.Dusk * s.Mist[c] * (1f - s.Gap[c]) + PlacedShare * MathF.Min(GroundMist.Laid(x, y), GroundMist.SourceDepth), MaxMistDepth);
 
     /// <summary>The mist shown on the column holding world (<paramref name="x"/>, <paramref name="y"/>), metres of full
     /// density; 0 off the air's floor or with the air off.</summary>

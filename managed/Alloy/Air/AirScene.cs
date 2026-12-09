@@ -99,6 +99,15 @@ internal static partial class AirScene
     /// wind tears, and how much faster it settles back.</summary>
     private const float AmountGain = 0.1f;
 
+    /// <summary>Highest area fog amount the air scales with (the toolset slider's ceiling): NWScript values up to
+    /// 255 (e.g. 120 for distant haze) clamp here so they never turn ground dust, haze, or mist into an opaque wall.</summary>
+    internal const float MaxFogAmount = 15f;
+
+    /// <summary>Share of the area fog hold applied to ground dust depth (keeps dust atmospheric rather than 2.5x thick
+    /// when a module sets high fog amount for distant haze) and upper cap on packed/displayed column dust depth, metres.</summary>
+    private const float DustHoldShare = 0.4f;
+    internal const float MaxDustDepth = 0.28f;
+
     /// <summary>How far the slow stir of still air thickens and thins the dust, a share of what lies.</summary>
     private const float StirShare = 0.05f;
 
@@ -116,7 +125,7 @@ internal static partial class AirScene
         if (!GroundMist.Corner(out s.Ox, out s.Oy, out s.Feet)) return;
         s.Laid = true;
         s.Lays = GroundMist.Lays;
-        float amount = MathF.Max(GroundMist.FogAmount, 0f);
+        float amount = Math.Clamp(GroundMist.FogAmount, 0f, MaxFogAmount);
         s.Hold = 1f + AmountGain * amount;
         AirLayer layers = look.Layers(night);
         s.Columns = (layers & AirLayer.Dust) != 0 ? AirLayer.Dust : layers & AirLayer.Haze;
@@ -168,7 +177,8 @@ internal static partial class AirScene
         }
         (s.Dx0, s.Dx1, s.Dy0, s.Dy1) = (fx0, fx1, fy0, fy1);
         GroundParams(s.Look.Place, out float dustScale, out float wallGather, out _);
-        float lay = BaseDust * dustScale * s.Hold;
+        float dustHold = 1f + DustHoldShare * (s.Hold - 1f);
+        float lay = BaseDust * dustScale * dustHold;
         const int n = GroundMist.Side;
         Span<byte> ring = stackalloc byte[8 * n];
         int initEnd = Math.Min(fy0 + GatherReach, fy1);
@@ -709,7 +719,7 @@ internal static partial class AirScene
     {
         bool haze = s.Columns == AirLayer.Haze;
         GroundParams(s.Look.Place, out _, out _, out float restHeight);
-        float depth = (haze ? 1f : s.Dial) * s.Dust[c] * (1f - s.Gap[c]) * (1f + StirShare * Stir(x, y, s.Clock));
+        float depth = MathF.Min((haze ? 1f : s.Dial) * s.Dust[c] * (1f - s.Gap[c]) * (1f + StirShare * Stir(x, y, s.Clock)), MaxDustDepth);
         return (depth, (haze ? HazeHeight : restHeight) + s.Lift[c]);
     }
 
@@ -739,11 +749,11 @@ internal static partial class AirScene
         {
             bool haze = s.Columns == AirLayer.Haze;
             // Continuous Stir(wx, wy, Clock) is applied in cx_airdust_cs via uAirWind.w so idle/converged columns stay constant.
-            dust = (haze ? 1f : s.Dial) * s.Dust[ac] * (1f - s.Gap[ac]);
+            dust = MathF.Min((haze ? 1f : s.Dial) * s.Dust[ac] * (1f - s.Gap[ac]), MaxDustDepth);
             top = (haze ? HazeHeight : restHeight) + s.Lift[ac];
         }
-        mist = (s.Wets && s.Dusk > 0f ? s.Dusk * s.Mist[ac] * (1f - s.Gap[ac]) : 0f)
-             + PlacedShare * MathF.Min(laidMist, GroundMist.SourceDepth);
+        mist = MathF.Min((s.Wets && s.Dusk > 0f ? s.Dusk * s.Mist[ac] * (1f - s.Gap[ac]) : 0f)
+                       + PlacedShare * MathF.Min(laidMist, GroundMist.SourceDepth), MaxMistDepth);
     }
 
     /// <summary>Linear scatter tint and warm ash glow (<c>w</c>) for the active place's marched ground layer.</summary>

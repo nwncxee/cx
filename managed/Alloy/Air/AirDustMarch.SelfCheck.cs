@@ -121,7 +121,7 @@ internal static class AirDustMarch
     {
         private readonly byte[] _bytes;
         internal readonly Vector4 Head, Slab, Wind;
-        internal readonly float Sigma, Albedo, Step, Drop, Wall, Far, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, ShStep, PhaseG, BackG, BackW;
+        internal readonly float Sigma, Albedo, MistAlbedo, LampWide, LampHalo, TauKnee, TauMax, DustAmbKnee, DustAmbMax, DustLitKnee, DustLitMax, LitKnee, LitMax, Step, Drop, Wall, Far, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, ShStep, PhaseG, BackG, BackW;
         internal readonly int Steps;
 
         /// <summary>The field in <paramref name="bytes"/>, its patches thickened by <paramref name="lumps"/> of the
@@ -142,6 +142,17 @@ internal static class AirDustMarch
             Vary = Const("CX_AIR_VARY") * lumps;
             Sigma = Const("CX_AIR_SIGMA");
             Albedo = Const("CX_AIR_ALBEDO");
+            MistAlbedo = Const("CX_AIR_MIST_ALBEDO");
+            LampWide = Const("CX_AIR_LAMP_WIDE");
+            LampHalo = Const("CX_AIR_LAMP_HALO");
+            TauKnee = Const("CX_AIR_TAU_KNEE");
+            TauMax = Const("CX_AIR_TAU_MAX");
+            DustAmbKnee = Const("CX_AIR_DUST_AMB_KNEE");
+            DustAmbMax = Const("CX_AIR_DUST_AMB_MAX");
+            DustLitKnee = Const("CX_AIR_DUST_LIT_KNEE");
+            DustLitMax = Const("CX_AIR_DUST_LIT_MAX");
+            LitKnee = Const("CX_AIR_LIT_KNEE");
+            LitMax = Const("CX_AIR_LIT_MAX");
             Step = Const("CX_AIR_STEP");
             Drop = Const("CX_AIR_DROP");
             Wall = Const("CX_AIR_WALL");
@@ -158,7 +169,7 @@ internal static class AirDustMarch
         }
 
         /// <summary>Does the stage declare every number the march takes?</summary>
-        internal bool Declared => !float.IsNaN(Sigma + Albedo + Step + Drop + Wall + Far + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + PhaseG + BackG + BackW + Const("CX_AIR_STEPS"));
+        internal bool Declared => !float.IsNaN(Sigma + Albedo + MistAlbedo + LampWide + LampHalo + TauKnee + TauMax + DustAmbKnee + DustAmbMax + DustLitKnee + DustLitMax + LitKnee + LitMax + Step + Drop + Wall + Far + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + PhaseG + BackG + BackW + Const("CX_AIR_STEPS"));
 
         private static float SmoothStep(float e0, float e1, float x)
         {
@@ -325,23 +336,60 @@ internal static class AirDustMarch
         /// <summary><c>CxAirDust</c>: thickest on the floor, nothing at <paramref name="top"/>, integrating to 1.</summary>
         private static float Profile(float z, float top) => top <= 0f || z < 0f || z >= top ? 0f : 2f * (1f - z / top) / top;
 
-        /// <summary>The light the lamps lay on air at <paramref name="at"/>: each colour made linear, falling off as
-        /// <c>CxAirLamp</c> does over the attenuation pair <paramref name="pair"/> (zero: the one the lit stage holds).</summary>
+        /// <summary>The light the lamps lay on air at <paramref name="at"/>: mirrors <c>CxAirLamps</c> with negative-light
+        /// preservation and peak-biased multi-lamp overlap compression over the attenuation pair <paramref name="pair"/>.</summary>
         internal Vector3 LampsAt(ReadOnlySpan<Point> lamps, Vector3 at, Vector2 pair = default)
         {
-            Vector3 sum = Vector3.Zero;
+            Vector3 acc = Vector3.Zero, peak = Vector3.Zero, negAcc = Vector3.Zero;
+            float peakLum = 0f;
             for (int i = 0; i < lamps.Length; i++)
             {
-                Vector3 c = lamps[i].Colour;
-                sum += new Vector3(Lin(c.X), Lin(c.Y), Lin(c.Z)) * Lamp(lamps[i], at, pair);
+                float att = Lamp(lamps[i], at, pair, LampWide, LampHalo);
+                if (att <= 1e-4f) continue;
+                Vector3 raw = lamps[i].Colour;
+                var c = new Vector3(LightLin(raw.X), LightLin(raw.Y), LightLin(raw.Z));
+                Vector3 contrib = c * att;
+                if (MathF.Min(c.X, MathF.Min(c.Y, c.Z)) < 0f) { negAcc += contrib; continue; }
+                acc += contrib;
+                float lum = 0.2126f * contrib.X + 0.7152f * contrib.Y + 0.0722f * contrib.Z;
+                if (lum > peakLum) { peakLum = lum; peak = contrib; }
             }
-            return sum;
+            Vector3 excess = Vector3.Max(acc - peak, Vector3.Zero);
+            float exLum = 0.2126f * excess.X + 0.7152f * excess.Y + 0.0722f * excess.Z;
+            return Vector3.Max(peak + excess * (0.45f / (1f + exLum * 2.5f)) + negAcc, Vector3.Zero);
         }
 
-        /// <summary><c>CxAirLamp</c>: the lit stage's falloff over the pair, its master gain and light.binreach's window.</summary>
-        internal static float Lamp(Point lamp, Vector3 at, Vector2 pair = default)
+        private float TauCap(float tau)
         {
-            float f2 = Vector3.DistanceSquared(lamp.At, at) / MathF.Max(lamp.Reach * lamp.Reach, 1e-8f);
+            if (tau <= TauKnee) return tau;
+            float over = tau - TauKnee, span = TauMax - TauKnee;
+            return TauKnee + span * (over / (over + span));
+        }
+
+        private static Vector3 CapSoft(Vector3 c, float knee, float cap)
+        {
+            float lum = 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
+            if (lum <= knee) return c;
+            float over = lum - knee, span = cap - knee;
+            float eff = knee + span * (over / (over + span));
+            return c * (eff / lum);
+        }
+
+        private static Vector3 FogHueOf(Vector3 fogColor)
+        {
+            float fMax = MathF.Max(fogColor.X, MathF.Max(fogColor.Y, fogColor.Z));
+            if (fMax <= 1e-4f) return Vector3.One;
+            float fMin = MathF.Min(fogColor.X, MathF.Min(fogColor.Y, fogColor.Z));
+            float fSat = Math.Clamp((fMax - fMin) / fMax, 0f, 1f);
+            return Vector3.Lerp(Vector3.One, fogColor / fMax, 0.90f * fSat);
+        }
+
+        /// <summary><c>CxAirLamp</c>: the lit stage's falloff over the pair, its master gain, light.binreach's window,
+        /// and wide-radius fill confinement past <paramref name="lampWide"/>.</summary>
+        internal static float Lamp(Point lamp, Vector3 at, Vector2 pair = default, float lampWide = 10f, float lampHalo = 8f)
+        {
+            float dd = Vector3.DistanceSquared(lamp.At, at);
+            float f2 = dd / MathF.Max(lamp.Reach * lamp.Reach, 1e-8f);
             if (f2 >= 1f) return 0f;
             float fade = 1f - f2, reach = AlloyLights.ReachUniform;
             if (reach > 0f)
@@ -351,10 +399,17 @@ internal static class AirDustMarch
                 fade *= MathF.Min((r2 - f2) / (r2 * 0.3f), 1f);
             }
             if (!(pair.X > 0f)) pair = AlloyLights.Atten.X > 0f ? AlloyLights.Atten : Vector2.One;
-            return Lighting.Gain.V * fade / (pair.X + pair.Y * f2);
+            float att = Lighting.Gain.V * fade / (pair.X + pair.Y * f2);
+            if (lampWide > 0f && lamp.Reach > lampWide)
+            {
+                float wide = Math.Clamp((lamp.Reach - lampWide) / lampWide, 0f, 1f);
+                float confine = (lampWide / lamp.Reach) / (1f + dd / (lampHalo * lampHalo));
+                att *= 1f + wide * (confine - 1f);
+            }
+            return att;
         }
 
-        private static float Lin(float c) => c > 0f ? MathF.Pow(c, AlloyLights.SrgbGamma) : 0f;
+        private static float LightLin(float c) => c > 0f ? MathF.Pow(c, AlloyLights.SrgbGamma) : c;
 
         /// <summary>What the eye at <paramref name="eye"/> keeps of <paramref name="surf"/> over the exact floor
         /// <paramref name="floor"/>: each of <paramref name="steps"/> samples lays its own column's air from that floor.</summary>
@@ -388,7 +443,8 @@ internal static class AirDustMarch
         /// and seen through <paramref name="fog"/>: what it keeps of the surface and the light the air adds over it.</summary>
         internal (float Keep, Vector3 Added) March(Vector3 eye, Vector3 surf, Shine room, ReadOnlySpan<Point> lamps, float jitter = 0.5f,
                                                    Vector2 pair = default, Func<Vector3, float>? shadow = null,
-                                                   Func<Vector3, Vector3, Vector3>? fog = null, bool sky = false)
+                                                   Func<Vector3, Vector3, Vector3>? fog = null, bool sky = false,
+                                                   Vector3 fogColor = default)
         {
             _ = jitter;
             Vector3 ray = surf - eye;
@@ -468,7 +524,9 @@ internal static class AirDustMarch
             }
             if (first < 0) return (1f, Vector3.Zero);
             bool indoors = Slab.Z > 0.5f;
-            Vector3 dusty = room.Ambient, added = Vector3.Zero;
+            Vector3 ambRaw = room.Ambient;
+            Vector3 dusty = CapSoft(ambRaw, DustAmbKnee, DustAmbMax) * FogHueOf(fogColor);
+            Vector3 added = Vector3.Zero;
             Vector3 sun = indoors ? Vector3.Zero : room.Diffuse * (SunShare * Phase(Vector3.Dot(room.Dir, dir)));
             float ambLum = MathF.Max(0.2126f * room.Ambient.X + 0.7152f * room.Ambient.Y + 0.0722f * room.Ambient.Z, AmbFloor);
             float sunLum = 0.2126f * sun.X + 0.7152f * sun.Y + 0.0722f * sun.Z;
@@ -477,12 +535,11 @@ internal static class AirDustMarch
             float over = MathF.Max(sunLum - knee, 0f);
             float eff = over > 0f ? knee + (sunCap - knee) * (over / (over + (sunCap - knee))) : sunLum;
             Vector3 groundSun = sunLum > 1e-6f ? sun * (eff / sunLum) : sun;
-            float keep = 1f;
+            float keep = 1f, tauSum = 0f;
             for (int k = first; k <= last; k++)
             {
                 float tau = rd[k] + rm[k];
                 if (tau <= 0f) continue;
-                float a = 1f - MathF.Exp(-tau);
                 Vector3 p = eye + dir * midT[k];
                 Vector3 lamp = LampsAt(lamps, p, pair);
                 float estFloor = floorAt[k], tall = tallAt[k];
@@ -517,10 +574,18 @@ internal static class AirDustMarch
                         }
                     }
                 }
-                Vector3 skyCol = indoors ? dusty : room.Ambient + groundSun * shade;
-                Vector3 l = (rd[k] * Albedo * (dusty + lamp) + rm[k] * (indoors ? Albedo : 1f) * (skyCol + lamp)) / tau;
-                added += keep * a * (fog?.Invoke(l, p) ?? l);
-                keep *= MathF.Exp(-tau);
+                Vector3 skyCol = indoors ? ambRaw : room.Ambient + groundSun * shade;
+                Vector3 dustScatter = CapSoft(Albedo * (dusty + lamp), DustLitKnee + (LitKnee - DustLitKnee) * tall, DustLitMax + (LitMax - DustLitMax) * tall);
+                Vector3 mistScatter = CapSoft((indoors ? Albedo : MistAlbedo) * (skyCol + lamp), LitKnee, LitMax);
+                Vector3 l = (rd[k] * dustScatter + rm[k] * mistScatter) / tau;
+                float prevTau = TauCap(tauSum);
+                tauSum += tau;
+                float stepTau = TauCap(tauSum) - prevTau;
+                if (stepTau > 0f)
+                {
+                    added += keep * (1f - MathF.Exp(-stepTau)) * (fog?.Invoke(l, p) ?? l);
+                    keep *= MathF.Exp(-stepTau);
+                }
                 if (keep < 0.005f) break;
             }
             return (keep, added);

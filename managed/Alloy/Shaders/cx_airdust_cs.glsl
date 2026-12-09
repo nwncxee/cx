@@ -46,6 +46,28 @@ const float CX_AIR_FAR = 64.0;
 const float CX_AIR_SIGMA = 0.5;
 /// The share of the light the dust, and an interior's mist, dim that they scatter back toward the eye.
 const float CX_AIR_ALBEDO = 0.4;
+/// The share of the light outdoor night/swamp mist scatters toward the eye, below 1.0 so bright ambient/sky never washes it milky white.
+const float CX_AIR_MIST_ALBEDO = 0.70;
+/// Conservative scatter weight for unshadowed/ambient-class lamps (slot < 0) so wide fill lights do not flood ground mist white.
+const float CX_AIR_UNSHADOWED_W = 0.5;
+/// Radius past which a lamp is treated as a wide area fill light and smoothly confined by physical distance so
+/// 40-192 m fill lights cannot overpower local torches across a courtyard.
+const float CX_AIR_LAMP_WIDE = 10.0;
+const float CX_AIR_LAMP_HALO = 8.0;
+/// Soft-knee ceiling on cumulative ray optical depth: Beer-Lambert is untouched below CX_AIR_TAU_KNEE (~74% opacity)
+/// and rolls off smoothly below CX_AIR_TAU_MAX (~86% max opacity) so dense fog and grazing views never form an opaque slab.
+const float CX_AIR_TAU_KNEE = 1.35;
+const float CX_AIR_TAU_MAX = 1.95;
+/// Soft-knee ceiling on ambient light feeding ground dust (linear luma): dark crypts pass untouched below
+/// CX_AIR_DUST_AMB_KNEE, while bright neutral area ambient rolls off below CX_AIR_DUST_AMB_MAX so dust never looks white/gray.
+const float CX_AIR_DUST_AMB_KNEE = 0.06;
+const float CX_AIR_DUST_AMB_MAX = 0.14;
+/// Hue-preserving soft-knee ceilings on steady scattered radiance (linear luma): tighter on ground dust so bright
+/// ambient and overlapping lights never wash the floor gray/white, higher on sunlit outdoor mist to keep sun/shadow contrast.
+const float CX_AIR_DUST_LIT_KNEE = 0.09;
+const float CX_AIR_DUST_LIT_MAX = 0.20;
+const float CX_AIR_LIT_KNEE = 0.24;
+const float CX_AIR_LIT_MAX = 0.42;
 /// The share of the sun or moon a unit of outdoor mist scatters toward the eye.
 const float CX_AIR_SUN_SHARE = 0.25;
 /// The mist's phase: mostly forward with a little back, its mean 1.
@@ -415,7 +437,8 @@ vec2 CxAirAt(vec3 p, vec3 dir, float dl, float end, bool allowSplit, out bool ne
 float CxAirLamp(vec4 pr, vec3 at)
 {
     vec3 d = pr.xyz - at;
-    float f2 = dot(d, d) / max(pr.w * pr.w, 1e-8);
+    float dd = dot(d, d);
+    float f2 = dd / max(pr.w * pr.w, 1e-8);
     if (f2 >= 1.0) return 0.0;
     float fade = 1.0 - f2;
     if (uReach > 0.0)
@@ -425,7 +448,14 @@ float CxAirLamp(vec4 pr, vec3 at)
         fade *= min((r2 - f2) / (r2 * 0.3), 1.0);
     }
     vec2 pair = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
-    return uFalloff.x * fade / (pair.x + pair.y * f2);
+    float att = uFalloff.x * fade / (pair.x + pair.y * f2);
+    if (pr.w > CX_AIR_LAMP_WIDE)
+    {
+        float wide = clamp((pr.w - CX_AIR_LAMP_WIDE) / CX_AIR_LAMP_WIDE, 0.0, 1.0);
+        float confine = (CX_AIR_LAMP_WIDE / pr.w) / (1.0 + dd / (CX_AIR_LAMP_HALO * CX_AIR_LAMP_HALO));
+        att *= mix(1.0, confine, wide);
+    }
+    return att;
 }
 
 float CxAirLampVis(int slot, vec3 at, float viewDepth)
@@ -437,15 +467,19 @@ float CxAirLampVis(int slot, vec3 at, float viewDepth)
 }
 
 /// Clustered point-light scatter at `at` (view depth `viewD`): walks the froxel's relevance-kept list so every
-/// visible lamp lights the air regardless of global light-table ordering or count, and shadows every cube-shadowed
-/// lamp directly at floor-projected `shAt` so neither chasm probe-stretching nor multi-lamp rank swaps can pop.
+/// visible lamp lights the air regardless of global light-table ordering or count, preserves negative lights,
+/// shadows cube-shadowed lamps at floor-projected `shAt`, weights unshadowed fill lights conservatively, and uses a
+/// peak-biased soft combiner so overlapping lamps keep the nearest torch's hue instead of summing into flat white.
 vec3 CxAirLamps(vec3 at, vec3 shAt, float viewD)
 {
     if (uLightCount <= 0 || uGrid.x <= 0 || uGrid.y <= 0 || uGrid.z <= 0) return vec3(0.0);
     uint cl = CxCluster(viewD);
     uint n = CxListWalk(cl);
     if (n == 0u) return vec3(0.0);
-    vec3 lamps = vec3(0.0);
+    vec3 acc = vec3(0.0);
+    vec3 peak = vec3(0.0);
+    vec3 negAcc = vec3(0.0);
+    float peakLum = 0.0;
     for (uint k = 0u; k < n; k++)
     {
         uint li = CxListIdx(cl, k);
@@ -453,13 +487,58 @@ vec3 CxAirLamps(vec3 at, vec3 shAt, float viewD)
         float att = CxAirLamp(pr, at);
         if (att <= 1e-4) continue;
         vec4 cc = uLights[li * 2u + 1u];
-        vec3 contrib = CxLinear(cc.rgb) * att;
+        vec3 c = CxLightLinear(cc.rgb);
+        vec3 contrib = c * att;
         int slot = CxLightSlot(int(cc.w));
         if (slot >= 0 && slot < uLocalCubes)
             contrib *= CxAirLampVis(slot, shAt, viewD);
-        lamps += contrib;
+        else if (slot < 0)
+            contrib *= CX_AIR_UNSHADOWED_W;
+        if (min(c.r, min(c.g, c.b)) < 0.0) { negAcc += contrib; continue; }
+        acc += contrib;
+        float lum = dot(contrib, vec3(0.2126, 0.7152, 0.0722));
+        if (lum > peakLum) { peakLum = lum; peak = contrib; }
     }
+    vec3 excess = max(acc - peak, vec3(0.0));
+    float exLum = dot(excess, vec3(0.2126, 0.7152, 0.0722));
+    vec3 lamps = peak + excess * (0.45 / (1.0 + exLum * 2.5)) + negAcc;
     return max(lamps, vec3(0.0)) * uDayDim;
+}
+
+float CxAirTauCap(float tau)
+{
+    if (tau <= CX_AIR_TAU_KNEE) return tau;
+    float over = tau - CX_AIR_TAU_KNEE;
+    float span = CX_AIR_TAU_MAX - CX_AIR_TAU_KNEE;
+    return CX_AIR_TAU_KNEE + span * (over / (over + span));
+}
+
+vec3 CxAirCapSoft(vec3 c, float knee, float cap)
+{
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    if (lum <= knee) return c;
+    float over = lum - knee;
+    float span = cap - knee;
+    float eff = knee + span * (over / (over + span));
+    return c * (eff / lum);
+}
+
+vec3 CxAirCapLit(vec3 c)
+{
+    return CxAirCapSoft(c, CX_AIR_LIT_KNEE, CX_AIR_LIT_MAX);
+}
+
+/// Peak-normalized chromatic tint from the area's fog color (<= 1.0 per channel): neutral (1,1,1) when fog is off,
+/// black, or gray, and tints ground dust's ambient base toward strongly colored area fog (e.g. Hell red) without
+/// ever brightening dust or overriding nearby colored lamps.
+vec3 CxAirFogHue()
+{
+    if (uFogParams.x <= 0.5) return vec3(1.0);
+    float fMax = max(uFogColor.r, max(uFogColor.g, uFogColor.b));
+    if (fMax <= 1e-4) return vec3(1.0);
+    float fMin = min(uFogColor.r, min(uFogColor.g, uFogColor.b));
+    float fSat = clamp((fMax - fMin) / fMax, 0.0, 1.0);
+    return mix(vec3(1.0), uFogColor.rgb / fMax, 0.90 * fSat);
 }
 
 float CxAirHg(float c, float g)
@@ -652,7 +731,9 @@ vec4 CxAirMarch(ivec2 q)
     if (first >= 0)
     {
         cxClusterXY = (vec2(px) + 0.5 - uTile.xy) / max(uTile.zw, vec2(1.0));
-        vec3 dust = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0), lit = vec3(0.0);
+        vec3 ambRaw = CxAirLit(uAreaAmbient, vec3(0.0), 0.0, 0.0);
+        vec3 dust = CxAirCapSoft(ambRaw, CX_AIR_DUST_AMB_KNEE, CX_AIR_DUST_AMB_MAX) * CxAirFogHue();
+        vec3 lit = vec3(0.0);
         vec3 sun = indoors ? vec3(0.0) : uAreaDiffuse * (CX_AIR_SUN_SHARE * CxAirPhase(dir));
         float ambLum = max(dot(uAreaAmbient, vec3(0.2126, 0.7152, 0.0722)), CX_AIR_AMB_FLOOR);
         float sunLum = dot(sun, vec3(0.2126, 0.7152, 0.0722));
@@ -662,8 +743,9 @@ vec4 CxAirMarch(ivec2 q)
         float eff = over > 0.0 ? knee + (sunCap - knee) * (over / (over + (sunCap - knee))) : sunLum;
         vec3 groundSun = sunLum > 1e-6 ? sun * (eff / sunLum) : sun;
         bool wantSun = !indoors && uSunCascades > 0 && dot(sun, sun) > 1e-10;
-        float mistAlbedo = indoors ? CX_AIR_ALBEDO : 1.0;
+        float mistAlbedo = indoors ? CX_AIR_ALBEDO : CX_AIR_MIST_ALBEDO;
         float keep = 1.0;
+        float tauSum = 0.0;
         for (int k = first; k <= last; k++)
         {
             vec4 sd = stepData[k];
@@ -707,20 +789,27 @@ vec4 CxAirMarch(ivec2 q)
             float crestDir = mix(0.80, 1.0, hf);
             vec3 dustSun = mix(groundSun, sun, tall);
             vec3 dustLit = dust * crestAmb + (indoors ? vec3(0.0) : dustSun * (shade * CX_AIR_HAZE_SUN * crestDir)) + lamp * crestDir;
-            vec3 sky = indoors ? dust * crestAmb : CxAirSky(uAreaAmbient * crestAmb, groundSun * (shade * crestDir));
+            vec3 sky = indoors ? ambRaw * crestAmb : CxAirSky(uAreaAmbient * crestAmb, groundSun * (shade * crestDir));
             vec3 mistLit = sky + lamp * crestDir;
             dustLit *= uAirPlaceTint.rgb;
             mistLit *= uAirPlaceTint.rgb;
             if (uAirPlaceTint.w > 0.0) dustLit += vec3(0.45, 0.14, 0.03) * (uAirPlaceTint.w * (1.0 - 0.6 * hf));
+            vec3 dustScatter = CxAirCapSoft(CX_AIR_ALBEDO * dustLit, mix(CX_AIR_DUST_LIT_KNEE, CX_AIR_LIT_KNEE, tall), mix(CX_AIR_DUST_LIT_MAX, CX_AIR_LIT_MAX, tall));
+            vec3 mistScatter = CxAirCapLit(mistAlbedo * mistLit);
+            vec3 l = (sd.x * dustScatter + sd.y * mistScatter) / all;
             if (uAirWaveCount > 0 || uAirWakeCount > 0)
             {
-                vec3 waveL = CxAirWaveGlowAt(p, estFloor);
-                dustLit += waveL;
-                mistLit += waveL;
+                float waveAlbedo = (sd.x * CX_AIR_ALBEDO + sd.y * mistAlbedo) / all;
+                l += CxAirWaveGlowAt(p, estFloor) * waveAlbedo;
             }
-            vec3 l = (sd.x * CX_AIR_ALBEDO * dustLit + sd.y * mistAlbedo * mistLit) / all;
-            lit += keep * (1.0 - exp(-all)) * CxFog(l, p, viewD);
-            keep *= exp(-all);
+            float prevTau = CxAirTauCap(tauSum);
+            tauSum += all;
+            float stepTau = CxAirTauCap(tauSum) - prevTau;
+            if (stepTau > 0.0)
+            {
+                lit += keep * (1.0 - exp(-stepTau)) * CxFog(l, p, viewD);
+                keep *= exp(-stepTau);
+            }
             if (keep < 0.005) break;
         }
         res = vec4(lit, clamp(keep, 0.0, 1.0));
