@@ -25,6 +25,7 @@ public static class MdlSelfCheck
         LateTangents(Expect);
         Tokens(Expect);
         Fuzz(Expect);
+        Hostile(Expect);
         if (bad == 0) report(true, $"MdlParser.SelfCheck: passed ({FuzzCases} hostile-input cases)");
         return bad;
     }
@@ -271,6 +272,47 @@ donemodel cx_body
 
     /// <summary>The animroot scopes an ASCII animation as <c>Animation::PostProcess</c> does: the root's
     /// ancestors keep no tracks and every other branch is gone. Oracle: hand-written node list from that rule.</summary>
+    /// <summary>Hostile ASCII a server can ship: a parent cycle (which recursed until the stack overflowed) and
+    /// a position track too narrow for its sampler (which indexed past its values). Each parses, is refused in
+    /// part, and leaves a tree and tracks the walkers and samplers can use.</summary>
+    private const string CycleFixture = """
+        newmodel cx_cycle
+        beginmodelgeom cx_cycle
+          node dummy cx_cycle
+            parent NULL
+          endnode
+          node dummy a
+            parent b
+          endnode
+          node dummy b
+            parent a
+            positionkey 2
+              0 1
+              1 2
+          endnode
+        endmodelgeom cx_cycle
+        donemodel cx_cycle
+        """;
+
+    private static void Hostile(Action<bool, string> expect)
+    {
+        ModelDef? m = MdlParser.Parse(Encoding.ASCII.GetBytes(CycleFixture.Replace("\r\n", "\n")), "cx_cycle", out string? err);
+        expect(m != null, $"the parent-cycle fixture did not parse ({err})");
+        if (m == null) return;
+        expect(m.Refusals > 0, "the parent cycle and the one-column position track were not counted as refusals");
+        bool acyclic = true, narrow = false;
+        for (int i = 0; i < m.Nodes.Length; i++)
+        {
+            int at = i;
+            for (int hop = 0; at >= 0 && hop <= m.Nodes.Length; hop++) at = m.Nodes[at].Parent;
+            if (at >= 0) acyclic = false;
+            foreach (ControllerTrack t in m.Nodes[i].Controllers)
+                if (t.Type == Ctl.Position && t.Columns < 3) narrow = true;
+        }
+        expect(acyclic, "a parent cycle survived the parse -- every tree walk would recurse forever");
+        expect(!narrow, "a one-column position track survived -- the vector sampler reads three columns per key");
+    }
+
     private static void AnimRootPrune(Action<bool, string> expect)
     {
         ModelDef? m = MdlParser.Parse(Encoding.ASCII.GetBytes(AnimRootFixture), "cx_body", out string? err);

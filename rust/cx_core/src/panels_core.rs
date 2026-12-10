@@ -965,6 +965,13 @@ pub struct PanelDeclData {
 // `PanelMarkup.TryParse`
 // ---------------------------------------------------------------------------
 
+/// `w` snapped to the nearest hundred in `100..=900`: each distinct weight a card names becomes a face to bake (and a
+/// variable-font instance to cut), so a server gets at most nine, not eight hundred.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn snap_weight(w: i32) -> i32 {
+    (w.saturating_add(50) / 100 * 100).clamp(MIN_WEIGHT, MAX_WEIGHT)
+}
+
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn parse_tag<'a>(body: &'a str) -> Option<(&'a str, &'a str, f32)> {
     let (name, arg, has_eq) = match body.find('=') {
@@ -1103,7 +1110,7 @@ pub fn parse_markup(s: &str, sizes: &[f32]) -> Result<Vec<RunData>, String> {
             "b" => weights.push(BOLD_WEIGHT),
             "w" => {
                 if let Some(w) = parse_weight_bytes(arg.as_bytes()) {
-                    weights.push(w);
+                    weights.push(snap_weight(w));
                 }
             }
             "n" => upright += 1,
@@ -1806,7 +1813,7 @@ fn parse_block_weight(e: &JsonVal) -> Result<i32, String> {
     }
     let wi = w as i32;
     if wi >= MIN_WEIGHT && wi <= MAX_WEIGHT && (wi as f32) == w {
-        Ok(wi)
+        Ok(snap_weight(wi))
     } else {
         Err(String::from("weight is a whole number from 100 to 900"))
     }
@@ -2417,6 +2424,18 @@ mod tests {
         assert!(parse_markup("<icon=this_resref_is_way_too_long>", &def.sizes).is_err());
         // @item: icon allowed past 16 chars
         assert!(parse_markup("<icon=@item:00000001?extra_suffix>", &def.sizes).is_ok());
+    }
+
+    #[test]
+    fn markup_weights_snap_to_hundreds() {
+        let def = PanelStyleData::default();
+        let runs = parse_markup("<w=351>a</w><w=349>b</w><w=900>c</w><w=100>d</w><w=150>e</w><w=850>f", &def.sizes).unwrap();
+        let w = |t: &str| runs.iter().find(|r| r.text == t).unwrap().weight;
+        assert_eq!((w("a"), w("b"), w("c"), w("d"), w("e"), w("f")), (400, 300, 900, 100, 200, 900));
+        let distinct: std::collections::BTreeSet<i32> = (100..=900).map(snap_weight).collect();
+        assert_eq!(distinct.len(), 9);
+        assert_eq!(snap_weight(i32::MAX), MAX_WEIGHT);
+        assert_eq!(snap_weight(i32::MIN), MIN_WEIGHT);
     }
 
     #[test]

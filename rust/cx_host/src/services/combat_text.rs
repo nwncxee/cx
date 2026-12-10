@@ -36,6 +36,22 @@ static NOTE_FLOATY_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut())
 
 const REQUIRED_SYMS: &[SymId] = &[SymId::ShowFloatyText, SymId::ExoStringDtor];
 
+/// Floaty body byte cap: vanilla floaty text is one short line (a damage roll, a feat name, a scripted
+/// `FloatingTextStringOnCreature` message), so 1 KiB is far above real content. The body is Latin-1, so
+/// any byte is a character boundary.
+const MAX_FLOATY_BYTES: usize = 1024;
+
+/// The floaty body behind the by-value `CExoString` at `text`, cut at `MAX_FLOATY_BYTES`.
+///
+/// # Safety
+/// `text` is 0 or points to a readable `CExoString`.
+unsafe fn floaty_body<'a>(text: isize) -> &'a [u8] {
+    if text == 0 {
+        return &[];
+    }
+    unsafe { read_exo_bytes(core::ptr::with_exposed_provenance::<u8>(text as usize), MAX_FLOATY_BYTES).0 }
+}
+
 /// Install the `CNWCObject::ShowFloatyText` hook.
 pub fn init(ctx: &mut HostContext<'_>, note_cb: Option<NoteFloatyCb>) -> bool {
     store_opt_fn(&NOTE_FLOATY_CB, note_cb);
@@ -94,16 +110,7 @@ unsafe extern "C" fn on_show_floaty_text(
 
     nameplate::unfreeze_anchor(self_ptr);
 
-    let (body_slice, _) = if text != 0 {
-        unsafe {
-            read_exo_bytes(
-                core::ptr::with_exposed_provenance::<u8>(text as usize),
-                MAX_EXO_LEN,
-            )
-        }
-    } else {
-        (&[][..], false)
-    };
+    let body_slice = unsafe { floaty_body(text) };
     let (font_slice, _) = if font != 0 {
         unsafe {
             read_exo_bytes(
@@ -195,5 +202,22 @@ mod tests {
         unsafe { on_show_floaty_text(0, 0, arg, 0, 0) };
         assert_eq!(FWD_CALLS.load(Ordering::SeqCst), 2);
         ARMED.store(false, Ordering::Release);
+    }
+
+    #[test]
+    fn floaty_body_is_cut_at_the_cap() {
+        #[repr(C)]
+        struct Exo {
+            buf: *const u8,
+            len: u32,
+        }
+        let long = alloc::vec![b'x'; MAX_FLOATY_BYTES * 8];
+        let exo = Exo { buf: long.as_ptr(), len: long.len() as u32 };
+        let body = unsafe { floaty_body(core::ptr::from_ref(&exo).expose_provenance() as isize) };
+        assert_eq!(body.len(), MAX_FLOATY_BYTES);
+        let short = Exo { buf: b"12".as_ptr(), len: 2 };
+        let body = unsafe { floaty_body(core::ptr::from_ref(&short).expose_provenance() as isize) };
+        assert_eq!(body, b"12");
+        assert!(unsafe { floaty_body(0) }.is_empty());
     }
 }

@@ -230,6 +230,8 @@ internal static partial class VkGlsl
             if (glDepth && r.Error == null) r.Vs = DepthToZeroOne(r.Vs, r);
         }
         catch (FormatException e) { r.Error = e.Message; }
+        // the text may be a server's (a content stage): whatever it throws on is the program's error, never the client's
+        catch (Exception e) { r.Error = $"the stage text did not translate ({e.GetType().Name}: {e.Message})"; }
         return r;
     }
 
@@ -339,7 +341,12 @@ internal static partial class VkGlsl
                     if (LocationQ.Match(d.LayoutInner) is { Success: true } lm)
                     {
                         int at = ResolveInt(lm.Groups[1].Value, src) ?? 0;
-                        for (int k = 0; k < Slots(d.Type, d.Names[0].Array, src) * d.Names.Count; k++) reserved.Add(at + k);
+                        if (at < 0 || at > MaxLocations)
+                            throw new FormatException($"{d.Names[0].Name} is at location {at}, past the {MaxLocations} a stage may use");
+                        int span = Slots(d.Type, d.Names[0].Array, src) * d.Names.Count;
+                        if (span > MaxLocations)
+                            throw new FormatException($"{d.Names[0].Name} and its row take {span} locations, past the {MaxLocations} a stage may use");
+                        for (int k = 0; k < span; k++) reserved.Add(at + k);
                         if (vertex) foreach (var n in d.Names) outLoc[n.Name] = at;
                     }
                     else pending.Add((st, d));
@@ -527,8 +534,15 @@ internal static partial class VkGlsl
         int cols = type.StartsWith("mat", StringComparison.Ordinal) || type.StartsWith("dmat", StringComparison.Ordinal)
             ? type[type.IndexOf("mat", StringComparison.Ordinal) + 3] - '0' : 1;
         int n = arr.Length == 0 ? 1 : ResolveInt(arr[1..^1], src) ?? 1;
+        if (n < 1 || n > MaxLocations)
+            throw new FormatException($"an array of {n} varyings: a stage may use {MaxLocations} locations");
         return cols * n;
     }
+
+    /// <summary>The most locations one stage's varyings may take, and the highest it may name. Vulkan devices give a
+    /// stage 32 (128 components) at most; a stage over this cannot link anywhere, and counting its slots one by one
+    /// would only spend time.</summary>
+    private const int MaxLocations = 64;
 
     /// <summary>A decimal literal, or a name a <c>#define</c> or <c>const int</c>/<c>const uint</c> in
     /// <paramref name="src"/> gives one; null otherwise.</summary>
@@ -539,7 +553,7 @@ internal static partial class VkGlsl
         if (!Regex.IsMatch(e, @"^\w+$")) return null;
         Match m = Regex.Match(src, $@"(?:#define\s+{e}\s+(\d+)u?\b|const\s+u?int\s+{e}\s*=\s*(\d+)u?\s*[;,])");
         if (!m.Success) return null;
-        return int.Parse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value);
+        return int.TryParse(m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value, out int d) ? d : null;
     }
 
     /// <summary>Parse a file-scope declaration's header and declarators; false for any other statement.</summary>

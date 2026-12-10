@@ -68,6 +68,12 @@ internal static unsafe partial class MeshChart
     internal const float AtlasTexelsPerUnit = 8f;
     /// <summary>Texels xatlas leaves between charts inside the mesh atlas: a two-texel gutter.</summary>
     internal const uint Padding = 2;
+    /// <summary>Widest rebased extent, in atlas texels, a mesh may have on any axis: 1024 m, three times a
+    /// 32x32-tile area. xatlas's chart images grow with it; native/cxatlas.cpp holds the same cap.</summary>
+    internal const double MaxExtentTexels = 8192;
+    /// <summary>Most surface, in atlas texels, one mesh may chart: 2^25, about 724 m square. Bounds the many
+    /// moderately large triangles the extent cap lets through; native/cxatlas.cpp holds the same cap.</summary>
+    internal const double MaxSurfaceTexels = 1 << 25;
     /// <summary>Floats per arena vertex in <see cref="CX.Alloy.Db.MeshArena.Fmt.Static"/>. Taken from the
     /// arena rather than restated, because the charted interleave below writes exactly that layout -- which is
     /// why a charted mesh needs no format of its own.</summary>
@@ -86,9 +92,10 @@ internal static unsafe partial class MeshChart
 
     /// <summary>Why a mesh has no chart. Indexes <see cref="RefusalName"/>; 0 is charted. The first four are
     /// the worker's; <c>Arena</c> is the ceiling; <c>Corners</c> (past <see cref="MeshSimplify.MaxCorners"/>)
-    /// is refused at the offer, before any copy.</summary>
-    internal enum Refusal : byte { None, Input, Xatlas, Uncharted, Overflow, Arena, Corners }
-    internal static readonly string[] RefusalName = { "none", "input", "xatlas", "uncharted", "overflow", "arena", "corners" };
+    /// is refused at the offer, before any copy; <c>Size</c> is past <see cref="MaxExtentTexels"/> or
+    /// <see cref="MaxSurfaceTexels"/>.</summary>
+    internal enum Refusal : byte { None, Input, Xatlas, Uncharted, Overflow, Arena, Corners, Size }
+    internal static readonly string[] RefusalName = { "none", "input", "xatlas", "uncharted", "overflow", "arena", "corners", "size" };
 
     /// <summary>One charted mesh: its <see cref="CX.Alloy.Db.MeshArena"/> range (which carries the base vertex
     /// and the three index runs) and the atlas size in texels.</summary>
@@ -307,6 +314,8 @@ internal static unsafe partial class MeshChart
     internal static void Chart(Job j, bool useLedger = true)
     {
         j.Content = ContentKey(j);
+        j.Refused = Bounded(j);
+        if (j.Refused != Refusal.None) return;
         if (useLedger && LedgerLoad(j, out bool hasLods))
         {
             j.Hit = true;
@@ -341,6 +350,28 @@ internal static unsafe partial class MeshChart
             j.Local[i + 1] = MathF.Round((j.Pos[i + 1] - my) * Grid) / Grid;
             j.Local[i + 2] = MathF.Round((j.Pos[i + 2] - mz) * Grid) / Grid;
         }
+    }
+
+    /// <summary>Input for a non-finite position, Size past the extent or surface caps, else None. Runs after
+    /// <see cref="ContentKey"/> (it reads the rebased <see cref="Job.Local"/>); the cache is not consulted for
+    /// a refused mesh, so a file can never bring one back.</summary>
+    internal static Refusal Bounded(Job j)
+    {
+        for (int i = 0; i < j.VertCount * 3; i++)
+            if (!float.IsFinite(j.Pos[i])) return Refusal.Input;
+        if (((double)j.Bmax.X - j.Bmin.X) * AtlasTexelsPerUnit > MaxExtentTexels
+            || ((double)j.Bmax.Y - j.Bmin.Y) * AtlasTexelsPerUnit > MaxExtentTexels
+            || ((double)j.Bmax.Z - j.Bmin.Z) * AtlasTexelsPerUnit > MaxExtentTexels)
+            return Refusal.Size;
+        ReadOnlySpan<Vector3> p = MemoryMarshal.Cast<float, Vector3>(j.Local.AsSpan(0, j.VertCount * 3));
+        double area2 = 0;
+        for (int t = 0; t + 2 < j.IdxCount; t += 3)
+        {
+            int a = j.Idx[t], b = j.Idx[t + 1], c = j.Idx[t + 2];
+            if (a >= j.VertCount || b >= j.VertCount || c >= j.VertCount) continue;   // xatlas refuses these
+            area2 += Vector3.Cross(p[b] - p[a], p[c] - p[a]).Length();
+        }
+        return area2 * 0.5 * AtlasTexelsPerUnit * AtlasTexelsPerUnit > MaxSurfaceTexels ? Refusal.Size : Refusal.None;
     }
 
     /// <summary>SHA-256 truncated to 64 bits over the dense mesh: counts, rebased positions, normals, UVs, indices. The disk identity.</summary>
@@ -402,7 +433,7 @@ internal static unsafe partial class MeshChart
         fixed (float* p = j.Local) fixed (float* n = j.Nrm) fixed (float* u = j.Uv) fixed (ushort* ix = j.Idx)
             rc = cx_chart(p, j.HasNrm ? n : null, j.HasUv ? u : null, (uint)j.VertCount, ix, (uint)j.IdxCount,
                           AtlasTexelsPerUnit, Padding, &r);
-        if (rc != 0) return rc switch { 1 => Refusal.Input, 2 => Refusal.Xatlas, 4 => Refusal.Overflow, _ => Refusal.Uncharted };
+        if (rc != 0) return rc switch { 1 => Refusal.Input, 2 => Refusal.Xatlas, 4 => Refusal.Overflow, 5 => Refusal.Size, _ => Refusal.Uncharted };
         try
         {
             if (r.VertexCount > 65535 || r.IndexCount != (uint)j.IdxCount || r.Width > 65535 || r.Height > 65535)

@@ -58,7 +58,7 @@ To apply or release session-scoped policy holds (such as `vfog.*`, `air.*`, `ui.
   - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, `{"bind": "name"}` for per-key live updates, or raw JSON objects/arrays for `card.*` and `cardstyle` keys (emitted verbatim without double-stringifying; `[]` opts an item/element out of cards while `null`/`""` releases the key). Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
   - **`PolicySet` string:** `{"cx_policy": "vfog.*=\nvfog.enabled=1\nvfog.haze=0.3\n"}`, parsed line-by-line in exact order.
   - **Whole-payload bind:** `{"cx_policy": {"bind": "policy"}}`, registering a persistent carrier so subsequent `NuiSetBind(oPC, nToken, "policy", ...)` calls can push either JSON objects or `PolicySet` strings (or `JsonNull()` as a no-op) without recreating the window.
-- **Refusals:** Invalid keys, unholdable knobs, out-of-range values, or malformed lines/values are recorded in `/policy` and reported back as `refused` NUI events (`element = "cx"`) while the carrier window remains open.
+- **Refusals:** Invalid keys, unholdable knobs, out-of-range values, or malformed lines/values are recorded in `/policy` and reported back as `refused` NUI events (`element = "cx"`) while the carrier window remains open. A refusal whose cause is the player's own machine is the exception: it is listed in `/policy` but never sent (see [Events from CX](#events-from-cx)).
 
 ### Events from CX
 
@@ -70,6 +70,12 @@ CX reports to the server as a NUI event with the element id `cx`, which reaches 
 
 `NuiGetEventType()` is `refused`, `NuiGetEventElement()` is `cx` and `NuiGetEventPayload()` is the array. A member CX cannot read
 is refused when the window opens. A setting it reads later, such as a `zoom` that is not two numbers, is refused when the model view loads.
+
+A refusal caused by what is installed on the player's machine is **not** sent. Today that is a typeface hold (`ui.typeface`,
+`<element>.typeface`) naming a family the client does not list. The server gets no event, the same as when the hold is
+taken, so it cannot probe which fonts a player has one line at a time. The refusal is still logged and listed by `/policy`,
+whose reason says it was kept local. Refusals of what the server itself sent (a bad value, a LUT, model or 2DA row it
+named) are sent as before.
 
 ### Limits
 
@@ -155,7 +161,7 @@ A client that sends an older value reads less. Each line says what that value la
 
 | line | meaning |
 |---|---|
-| `inventory.mode=tabbed` | a key naming a declared knob **holds** it at that value (validated as the knob would validate chat input, and a slider's value outside its range is refused rather than clamped; a bad value is refused and logged). Knobs are denied by default and explicitly opted in via `AllowServer()` / `AllowServerDisableOnly()`: safe live visual, UI, camera, and gameplay knobs in **Graphics**, **Interface**, and **Controls** (for example `vfog.*`, `air.*`, `ui.look`, `free.enabled=0`, `interact.enabled=0`, `tabtarget.enabled=0`, `silhouette.enabled=0`) are holdable; `hotkeys.enabled` and `snippets.enabled` are disable-only (`0` or release; a server may never force them on); and **General**, **Audio**, **Workshop**, `quality.*` hardware presets, `[restart]` knobs, hidden window coordinates/state, `chat.histsave`, `chat.notify`, `snippets.list`, `lightmap.disk`/`vram`/`hold`, and local-file/diagnostic knobs stay the player's alone. A typeface is held only at a name the client lists, so a font your hak or NWSync supplies is held once that content has loaded (see [Fonts](#fonts)) |
+| `inventory.mode=tabbed` | a key naming a declared knob **holds** it at that value (validated as the knob would validate chat input, and a slider's value outside its range is refused rather than clamped; a bad value is refused and logged). Knobs are denied by default and explicitly opted in via `AllowServer()` / `AllowServerDisableOnly()`: safe live visual, UI, camera, and gameplay knobs in **Graphics**, **Interface**, and **Controls** (for example `vfog.*`, `air.*`, `ui.look`, `free.enabled=0`, `interact.enabled=0`, `tabtarget.enabled=0`, `silhouette.enabled=0`) are holdable; `hotkeys.enabled` and `snippets.enabled` are disable-only (`0` or release; a server may never force them on); and **General**, **Audio**, **Workshop**, `quality.*` hardware presets, `[restart]` knobs, hidden window coordinates/state, `chat.histsave`, `chat.notify`, `snippets.list`, `lightmap.disk`/`vram`/`hold`, and local-file/diagnostic knobs stay the player's alone. A typeface is held only at a name the client lists, so a font your hak or NWSync supplies is held once that content has loaded (see [Fonts](#fonts)). A key setting, a press-to-bind key or a text key row such as `quickbar.keys`, is never held at Escape or Mouse1-3: a row naming one in any chord is refused whole |
 | `inventory.gold.visible=0` | any other key is a component property |
 | `inventory.gold.visible=` | an empty value releases the key |
 | `inventory.*=` | releases every key under the prefix |
@@ -254,7 +260,7 @@ ui.style=Italic
 
 An element the player set to a typeface of its own escapes `ui.typeface`; hold its own rows too (`dialog.typeface=Old Fell`).
 A chat window's gear values are not knobs and are not held. A hold that names a family the client does not list is refused,
-and `/policy` says so.
+and `/policy` says so. That refusal is not sent back as a `refused` event: it would tell the server which fonts the player has.
 
 ## Item menu
 

@@ -213,6 +213,7 @@ public sealed unsafe partial class ChatService
             }
             PollGameClock();
             KeepOnScreen();
+            if (_ingest.Pending) Rebuild();
             ChatRenderer.Draw(false);
             if (!SettingsAbove()) DrawSettings();
             // Dialog and the quickbar draw themselves: each registers its own framework Window and UiHostService's
@@ -226,7 +227,7 @@ public sealed unsafe partial class ChatService
     private static void OnIngest(ChatLine line)
     {
         GlyphAtlas? atlas = TextRig.Atlas;
-        if (_layout == null || atlas == null) { Rebuild(); return; }
+        if (_layout == null || atlas == null) { _ingest.Pending = true; return; }
 
         // route incoming Tells before the scroll-compensation loop so a new tab is visible on rebuild.
         // ponytail: races the input thread's AddTab/AddWindow; atomic array swap keeps it memory-safe.
@@ -251,7 +252,16 @@ public sealed unsafe partial class ChatService
                 if (ti != at && tabs[ti].Ephemeral && tabs[ti].Matches(line))
                     tabs[ti].Unread = true;
         }
-        Rebuild();
+        _ingest.Pending = true;
+    }
+
+    /// <summary>Set by an ingested line, cleared by the next <see cref="Rebuild"/>: a burst of lines re-lays the
+    /// windows once, at the next content draw, not once per line.</summary>
+    private static readonly IngestState _ingest = new();
+
+    private sealed class IngestState
+    {
+        public volatile bool Pending;
     }
 
     /// <summary>Trigger a rebuild from outside ChatService (e.g. QuickbarService after a chrome change).
@@ -295,6 +305,7 @@ public sealed unsafe partial class ChatService
     {
         GlyphAtlas? atlas = TextRig.Atlas;
         if (_layout == null || atlas == null) return;
+        _ingest.Pending = false;
         ChatWindow[] wins = _layout.Windows;   // snapshot
         int n = wins.Length;
         // Ghost tab: find the source window (if any) to append a floating ghost frame.

@@ -15,6 +15,10 @@ internal static class PanelFonts
 {
     /// <summary>The most faces the panels hold at once, one per distinct size; a declaration that would hold more is refused.</summary>
     public const int MaxFaces = 24;
+    /// <summary>The most named faces (a run's weight and style at one size) the panels ask bakes for in a session: each is a
+    /// face in the sheet, and none is released yet. Nine weights in two styles at a few sizes fit many times over; a run past it
+    /// draws in its size's plain face.</summary>
+    public const int MaxNamed = 64;
     /// <summary>The owner name the panels' faces are held under.</summary>
     private const string Owner = "panels";
 
@@ -89,7 +93,8 @@ internal static class PanelFonts
         => FontRegistry.UiRunFace(r.Weight, r.Style, r.Italic, out slant);
 
     /// <summary>The atlas of face <paramref name="name"/> at <paramref name="mult"/> times the player's size, when it is baked;
-    /// a miss asks its bake on the thread pool once and is null until it lands, and null when there is no UI face (headless).
+    /// a miss asks its bake on the thread pool once and is null until it lands, and null when there is no UI face (headless)
+    /// or past <see cref="MaxNamed"/>.
     /// ponytail: a named face stays in the sheet for the session; releasing one no card uses is the upgrade.</summary>
     public static (GlyphAtlas A, float K)? Named(string name, float mult)
     {
@@ -97,7 +102,7 @@ internal static class PanelFonts
         float px = PxOf(mult);
         if (TextRig.BakedFace(name, px) is GlyphAtlas f) return (f, 1f);
         bool fresh;
-        lock (_f) fresh = _f.Asked.Add((name, px));
+        lock (_f) fresh = !_f.Asked.Contains((name, px)) && _f.Asked.Count < MaxNamed && _f.Asked.Add((name, px));
         if (fresh) ThreadPool.QueueUserWorkItem(static a => TextRig.Face(a.Name, a.Px, Owner), (Name: name, Px: px), preferLocal: false);
         return null;
     }

@@ -1,5 +1,5 @@
 //! Verus-verified emitter slot table, part reverse-index, coalesced free-list
-//! arena allocator, and draw-order insertion sort (`managed/Alloy/Scene/EmitterSim.cs`).
+//! arena allocator, and draw-order sort (`managed/Alloy/Scene/EmitterSim.cs`).
 //!
 //! Proves:
 //! - Part uniqueness across all live slots (no part can ever occupy two slots simultaneously).
@@ -7,7 +7,7 @@
 //! - Strictly disjoint `[base, base + cap)` particle arena intervals across all emitters and free spans,
 //!   exact pool-entry conservation (`sum(cap) + sum(free) == slot_top <= arena_cap <= max_slots`),
 //!   and `live <= cap`.
-//! - Bounded, OOB-free draw-order insertion sort preserving vanilla Gob-local tie-breaking.
+//! - Not proved: the draw-order sort is `external_body` (core's in-place sort); tests check it against insertion sort.
 
 extern crate alloc;
 
@@ -1364,7 +1364,14 @@ pub fn draw_key_before(a: DrawKey, b: DrawKey) -> bool {
     a.order < b.order
 }
 
-/// Stable in-place insertion sort of emitter draw keys, matching vanilla's Gob-local tie-breaking.
+/// Sorts emitter draw keys into exactly the order a stable insertion sort under [`draw_key_before`] gives,
+/// in O(n log n) and in place. That comparator is not a strict weak order (equal-distance keys of different Gobs
+/// are incomparable), so the order is built in two steps that reproduce what insertion does: a stable sort by
+/// distance, then a stable sort by render order inside each maximal run of adjacent keys that share both distance
+/// and a non-zero Gob. Insertion never moves a key past one of another Gob at its own distance, so nothing crosses
+/// a run boundary. Each key's input index rides in `_pad1` as the stability tie-break and is zeroed again on exit.
+/// A hostile scene can fill the table (up to 1 << 19 slots), which made the old insertion sort quadratic.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
     ensures
         final(keys).len() == old(keys).len(),
@@ -1374,33 +1381,26 @@ pub fn sort_draw_keys(keys: &mut [DrawKey]) {
     if n <= 1 {
         return;
     }
-    let mut i: usize = 1;
-    while i < n {
-        #[cfg(verus_keep_ghost)]
-        verus_builtin_macros::verus_proof_expr!({
-            verus_builtin::invariant([
-                1 <= i <= n,
-                n == keys.len(),
-            ]);
-            verus_builtin::decreases(n - i);
-        });
-        let v = keys[i];
-        let mut j: usize = i;
-        while j > 0 && draw_key_before(v, keys[j - 1]) {
-            #[cfg(verus_keep_ghost)]
-            verus_builtin_macros::verus_proof_expr!({
-                verus_builtin::invariant([
-                    j <= i,
-                    i < n,
-                    n == keys.len(),
-                ]);
-                verus_builtin::decreases(j);
-            });
-            keys[j] = keys[j - 1];
-            j -= 1;
+    for (i, k) in keys.iter_mut().enumerate() {
+        k._pad1 = i as u32;
+    }
+    keys.sort_unstable_by_key(|k| (k.dist_ord, k._pad1));
+    let mut start = 0;
+    while start < n {
+        let head = keys[start];
+        let mut end = start + 1;
+        if head.gob != 0 {
+            while end < n && keys[end].dist_ord == head.dist_ord && keys[end].gob == head.gob {
+                end += 1;
+            }
+            if end - start > 1 {
+                keys[start..end].sort_unstable_by_key(|k| (k.order, k._pad1));
+            }
         }
-        keys[j] = v;
-        i += 1;
+        start = end;
+    }
+    for k in keys.iter_mut() {
+        k._pad1 = 0;
     }
 }
 
@@ -1531,5 +1531,57 @@ mod tests {
         ];
         sort_draw_keys(&mut keys);
         assert_eq!([keys[0].slot, keys[1].slot, keys[2].slot, keys[3].slot], [1, 3, 2, 0]);
+    }
+
+    /// The quadratic stable insertion sort that `sort_draw_keys` must reproduce exactly.
+    fn insertion_reference(keys: &mut [DrawKey]) {
+        for i in 1..keys.len() {
+            let v = keys[i];
+            let mut j = i;
+            while j > 0 && draw_key_before(v, keys[j - 1]) {
+                keys[j] = keys[j - 1];
+                j -= 1;
+            }
+            keys[j] = v;
+        }
+    }
+
+    #[test]
+    fn draw_order_matches_insertion_sort_on_random_ties() {
+        let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
+        let mut next = move |m: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % m
+        };
+        for _ in 0..4000 {
+            let n = next(48) as usize;
+            let mut keys: Vec<DrawKey> = (0..n)
+                .map(|i| DrawKey {
+                    slot: i as u32,
+                    dist_ord: next(4) as u32,
+                    gob: next(3) * 0x1000,
+                    order: next(4) as i16 - 1,
+                    _pad0: 0,
+                    _pad1: 0,
+                })
+                .collect();
+            let mut want = keys.clone();
+            insertion_reference(&mut want);
+            sort_draw_keys(&mut keys);
+            assert_eq!(keys, want);
+        }
+    }
+
+    #[test]
+    fn draw_order_scales_to_a_full_table() {
+        let n = 1usize << 19;
+        let mut keys: Vec<DrawKey> = (0..n)
+            .map(|i| DrawKey { slot: i as u32, dist_ord: 7, gob: 0x1000, order: (999 - i % 1000) as i16, _pad0: 0, _pad1: 0 })
+            .collect();
+        sort_draw_keys(&mut keys);
+        assert!(keys.windows(2).all(|w| (w[0].order, w[0].slot) < (w[1].order, w[1].slot)));
+        assert!(keys.iter().all(|k| k._pad1 == 0));
     }
 }

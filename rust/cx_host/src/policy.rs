@@ -157,14 +157,21 @@ pub fn get_bool(key: &[u8], def: bool) -> bool {
     let bad = raw.to_vec();
     let kind = refusal_kind_of(key);
     g.refusals
-        .add(kind, key, &bad, b"not 1/0, true/false, on/off or yes/no");
+        .add(kind, key, &bad, b"not 1/0, true/false, on/off or yes/no", false);
     LAST_REFUSAL_SEQ.store(g.refusals.last_seq, Ordering::Release);
     def
 }
 
-pub fn refusal_add(kind: RefusalKind, key: &[u8], value: &[u8], reason: &[u8]) -> bool {
+/// `local_only`: listed by `/policy` but never relayed to the server (`RefusalEntry::local_only`).
+pub fn refusal_add(
+    kind: RefusalKind,
+    key: &[u8],
+    value: &[u8],
+    reason: &[u8],
+    local_only: bool,
+) -> bool {
     let mut g = host().lock();
-    let changed = g.refusals.add(kind, key, value, reason);
+    let changed = g.refusals.add(kind, key, value, reason, local_only);
     LAST_REFUSAL_SEQ.store(g.refusals.last_seq, Ordering::Release);
     changed
 }

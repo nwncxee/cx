@@ -124,12 +124,28 @@ public sealed unsafe class CombatTextService : IExtenderService
     /// <summary>Element geometry, reused. Doubling is a guard, not a path.</summary>
     private static float[] _verts = new float[4096];
 
+    /// <summary>Ceiling on <see cref="_verts"/> (16 MiB, ~87k glyph quads): far above every damage number and banner on a
+    /// crowded screen with halos; past it a frame drops the glyphs that do not fit instead of growing.</summary>
+    internal const int MaxVertFloats = 1 << 22;
+
+    /// <summary>Set once a draw fault has been logged, so a fault that repeats every frame logs once.</summary>
+    private static bool _drawFaultLogged;
+
     /// <summary>Bumped when the face the draw samples changes object (a pick, any re-bake): the key a slot's cached
     /// measure is valid under. Render thread only.</summary>
     private static int _faceKey;
     private static GlyphAtlas? _lastFace;
 
     private static void Draw()
+    {
+        try { DrawFrame(); }
+        catch (Exception e)
+        {
+            if (!_drawFaultLogged) { _drawFaultLogged = true; _log?.Info($"[combattext] draw fault: {e.GetType().Name}; the frame's floaty text is skipped"); }
+        }
+    }
+
+    private static void DrawFrame()
     {
         if (!RustHost.CombatTextArmed()) return;
 
@@ -268,8 +284,7 @@ public sealed unsafe class CombatTextService : IExtenderService
     private static void EmitGlyph(ref int n, in Glyph gl, float penX, float baseline, float scale,
                                   float r, float g, float b, float a)
     {
-        if (gl.W <= 0) return;
-        Grow(n + 6 * VertexBatch.Floats);
+        if (gl.W <= 0 || !Grow(ref _verts, n + 6 * VertexBatch.Floats)) return;
         float x0 = penX + gl.XOff * scale, y0 = baseline + gl.YOff * scale;
         float x1 = x0 + gl.W * scale, y1 = y0 + gl.H * scale;
         Vtx(ref n, x0, y0, gl.U0, gl.V0, r, g, b, a); Vtx(ref n, x1, y0, gl.U1, gl.V0, r, g, b, a);
@@ -278,9 +293,13 @@ public sealed unsafe class CombatTextService : IExtenderService
         Vtx(ref n, x0, y1, gl.U0, gl.V1, r, g, b, a);
     }
 
-    private static void Grow(int need)
+    /// <summary>Grow <paramref name="verts"/> to hold <paramref name="need"/> floats by doubling, up to
+    /// <see cref="MaxVertFloats"/>; false when <paramref name="need"/> is past the ceiling.</summary>
+    internal static bool Grow(ref float[] verts, int need)
     {
-        while (need > _verts.Length) Array.Resize(ref _verts, _verts.Length * 2);
+        if (need > MaxVertFloats) return false;
+        while (need > verts.Length) Array.Resize(ref verts, Math.Min(verts.Length * 2, MaxVertFloats));
+        return true;
     }
 
     private static void Vtx(ref int n, float x, float y, float u, float v, float r, float g, float b, float a)

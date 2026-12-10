@@ -26,11 +26,17 @@ internal static unsafe class MdlBinaryPayload
             if (_ctx != null) _ctx.Clamped++;
             return false;
         }
+        // In the file is not enough: every node may aim at the same span, so each read is charged again.
+        MdlParser.Charge(count, stride);
         return true;
     }
 
     private static bool FitsU32(uint off, int count, long stride, int len)
-        => len >= 0 && MdlBinaryNative.cxrs_mdl_fits_u32_span(off, count, stride, (nuint)len) != 0;
+    {
+        if (len < 0 || MdlBinaryNative.cxrs_mdl_fits_u32_span(off, count, stride, (nuint)len) == 0) return false;
+        MdlParser.Charge(count, stride);
+        return true;
+    }
 
     // ---- trimesh (and every mesh subclass) ----
     private const int TFaces = 0x78, TFaceCount = 0x7c, TBMin = 0x84, TBMax = 0x90, TRadius = 0x9c,   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
@@ -53,6 +59,9 @@ internal static unsafe class MdlBinaryPayload
     private const int SWeights = 0x27c, SBoneIdx = 0x280, SBoneMap = 0x284, SBoneMapCount = 0x288,   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
                       SQBone = 0x28c, SQBoneCount = 0x290, STBone = 0x298, STBoneCount = 0x29c,
                       SConstIdx = 0x2a4, SConstIdxCount = 0x2a8;
+    /// <summary>Longest bone map kept: it has one entry per node of the skeleton's model, and no model holds more
+    /// nodes than the walk keeps (`cx_core::mdl_binary::MAX_NODES`).</summary>
+    private const int MaxBoneMap = 65_536;
     // ---- animmesh ----
     private const int ASamplePeriod = 0x270, AVerts = 0x274, AVertsCount = 0x278, ATVerts = 0x280,   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
                       ATVertsCount = 0x284, AFlatVerts = 0x298, AFlatTVerts = 0x29c,
@@ -232,6 +241,7 @@ internal static unsafe class MdlBinaryPayload
             }
         }
         int bm = I(model, at + SBoneMapCount), bmAt = I(model, at + SBoneMap);
+        if (bm > MaxBoneMap) { _ctx!.Clamped++; bm = 0; }
         if (Fits(bmAt, bm, 2, model.Length))
         {
             s.BoneNodes = new int[bm];
@@ -271,6 +281,7 @@ internal static unsafe class MdlBinaryPayload
         int flatV = I(model, at + AFlatVerts), flatT = I(model, at + AFlatTVerts);
         if (verts > 0 && vf > 0 && flatV > 0 && MdlBinaryNative.cxrs_mdl_fits_span(flatV, (long)verts * vf, 12, (nuint)model.Length) != 0)
         {
+            MdlParser.Charge((long)verts * vf, 12);
             a.Positions = new Vector3[vf][];
             for (int f = 0; f < vf; f++) a.Positions[f] = new Vector3[verts];
             for (int i = 0; i < verts; i++)
@@ -279,6 +290,7 @@ internal static unsafe class MdlBinaryPayload
         }
         if (verts > 0 && tf > 0 && flatT > 0 && MdlBinaryNative.cxrs_mdl_fits_span(flatT, (long)verts * tf, 8, (nuint)model.Length) != 0)
         {
+            MdlParser.Charge((long)verts * tf, 8);
             a.Uvs = new Vector2[tf][];
             for (int f = 0; f < tf; f++) a.Uvs[f] = new Vector2[verts];
             for (int i = 0; i < verts; i++)
@@ -318,6 +330,7 @@ internal static unsafe class MdlBinaryPayload
         {
             int len = (int)count;
             if (len == 0) return;
+            MdlParser.Charge(len, AabbBytes);
             MdlBinaryNative.AabbPlan* ptr = MdlBinaryNative.cxrs_mdl_aabb_walk_ptr(vec);
             var tree = new AabbNode[len];
             for (int i = 0; i < len; i++)

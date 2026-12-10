@@ -58,14 +58,48 @@ public sealed unsafe partial class RasterReader : IExtenderService
             : "tga/plt: engine";
 
     /// <summary>A TGA's decode, whoever runs it. It sits INSIDE <c>CRes::Demand</c>, which is where the read is
-    /// timed, so the read bracket there subtracts this one.</summary>
+    /// timed, so the read bracket there subtracts this one.
+    /// A throw from Alloy's half is contained here: every engine call in <see cref="Serviced"/> ends its path, so
+    /// nothing has reached the engine yet, and its own decode runs on the fields as they stood.</summary>
     [UnmanagedCallersOnly]
     private static int OnServiced(IntPtr res)
     {
         long t0 = FrameZones.Now;
-        int r = Serviced(res);
+        var before = new TgaFields(new CResTGA(res));
+        int r;
+        try { r = Serviced(res); }
+        catch (Exception e)
+        {
+            before.Restore(new CResTGA(res));
+            Faulted("TGA", res, e);
+            r = _serviced(res);
+        }
         FrameZones.Add(FrameZones.Zone.TexDecode, t0);
         return r;
+    }
+
+    /// <summary>The <c>CResTGA</c> fields <see cref="Own"/> writes, as they stood before it: put back when Alloy's decode
+    /// gives up part-way, so the engine's own decode starts from the state it would have seen.</summary>
+    private readonly struct TgaFields(CResTGA t)
+    {
+        private readonly IntPtr _header = t.Header, _colorMap = t.ColorMap, _pixels = t.Pixels;
+        private readonly int _parsed = t.Parsed, _owned = t.Owned, _srcSize = t.SrcSize, _compressed = t.Compressed,
+                             _colorMapped = t.ColorMapped, _size = t.Size;
+
+        public void Restore(CResTGA t)
+        {
+            t.Header = _header; t.ColorMap = _colorMap; t.Pixels = _pixels;
+            t.Parsed = _parsed; t.Owned = _owned; t.SrcSize = _srcSize; t.Compressed = _compressed;
+            t.ColorMapped = _colorMapped; t.Size = _size;
+        }
+    }
+
+    /// <summary>A throw out of Alloy's half of a decode hook, counted with the engine's decodes and logged under the cap.
+    /// The resource's address, not its name: the name read is engine memory too.</summary>
+    private static void Faulted(string kind, IntPtr res, Exception e)
+    {
+        if (++(kind == "PLT" ? ref _pltEngine : ref _tgaEngine) <= LogCap)
+            _log?.Always($"RasterReader: {kind} 0x{res:x}: Alloy's decode threw {e.GetType().Name} ({e.Message}) -- the engine's decode is used");
     }
 
     private static int Serviced(IntPtr res)
@@ -77,8 +111,8 @@ public sealed unsafe partial class RasterReader : IExtenderService
         if (!_armed || raw == null || tga.Parsed != 0 || tga.Header != IntPtr.Zero || tga.Pixels != IntPtr.Zero || tga.ColorMap != IntPtr.Zero)
             return _serviced(res);
         var bytes = new ReadOnlySpan<byte>(raw, cres.Size);
-        Verdict v = ParseTga(bytes, out Tga t, out string? why);
-        if (_own) return Own(res, raw, bytes, v, t, why);
+        Verdict v = Classify(bytes, raw, out Tga t, out string? why);
+        if (_own) return Own(res, raw, bytes, v, t, why) ? 1 : _serviced(res);
         if (v == Verdict.Pixels && t.Beyond)
         {
             v = Verdict.Unchecked;
@@ -92,6 +126,27 @@ public sealed unsafe partial class RasterReader : IExtenderService
             DecodeTga(bytes, t, new Span<byte>(ours, t.Bytes));
         }
         int r = _serviced(res);
+        // The engine has run: a throw from here on keeps its answer rather than reaching the hook's fallback.
+        try { Compare(res, tga, raw, bytes, v, t, why, ours, r); }
+        catch (Exception e) { Faulted("TGA", res, e); }
+        finally { if (ours != null) NativeMemory.Free(ours); }
+        return r;
+    }
+
+    /// <summary><see cref="ParseTga"/>, with the two shapes no decode of Alloy's may take handed to the engine: a file
+    /// with no pixels (a zero side), whose pixel offset is the file's end, and one whose image id runs past the file.</summary>
+    private static Verdict Classify(ReadOnlySpan<byte> bytes, byte* raw, out Tga t, out string? why)
+    {
+        Verdict v = ParseTga(bytes, out t, out why);
+        if (v != Verdict.Pixels) return v;
+        if (t.Bytes <= 0) { why = $"{t.W}x{t.H}: no pixels"; return Verdict.Unchecked; }
+        if (ColorMapOffset(raw) > bytes.Length) { why = $"an image id of {((TgaHeader*)raw)->IdLength} bytes runs past the file"; return Verdict.Unchecked; }
+        return v;
+    }
+
+    /// <summary>The check's verdict on the engine's decode <paramref name="r"/> against Alloy's <paramref name="ours"/>.</summary>
+    private static void Compare(IntPtr res, CResTGA tga, byte* raw, ReadOnlySpan<byte> bytes, Verdict v, in Tga t, string? why, byte* ours, int r)
+    {
         if (v == Verdict.Unchecked)
         {
             if (++_tgaUnchecked <= LogCap) _log?.Info($"RasterReader: TGA {Name(res)}: {why} -- unchecked");
@@ -105,8 +160,6 @@ public sealed unsafe partial class RasterReader : IExtenderService
                 : r == 0 ? "the engine refused what this reader decodes"
                 : !FieldsAgree(tga, raw, bytes.Length, t) ? $"parse state differs (size {tga.Size}, srcSize {tga.SrcSize}, compressed {tga.Compressed}, owned {tga.Owned}, colorMapped {tga.ColorMapped}, pixels at +{(byte*)tga.Pixels - raw})"
                 : $"pixels differ from byte {FirstDiff((byte*)tga.Pixels, ours, t.Bytes)} of {t.Bytes} ({t.W}x{t.H}, type {t.Type}, {t.Px} B/px)") + " -- the engine's decode is used");
-        if (ours != null) NativeMemory.Free(ours);
-        return r;
     }
 
     /// <summary>Where the colour map starts in the resource: after the header and the image id.</summary>
@@ -123,15 +176,17 @@ public sealed unsafe partial class RasterReader : IExtenderService
     /// <summary><c>OnResourceServiced</c>'s success, done by Alloy: the same fields the engine's branch for the
     /// type writes, the pixels decoded in place or into an engine <c>new[]</c> its own <c>delete[]</c> frees. A
     /// colour-mapped file comes out expanded and its header's depth says so; a greyscale RLE one is written as
-    /// type 10's branch would, at one byte per pixel (<c>LoadTexture</c> reads only w, h and depth after).</summary>
-    private static int Own(IntPtr res, byte* raw, ReadOnlySpan<byte> bytes, Verdict v, in Tga t, string? why)
+    /// type 10's branch would, at one byte per pixel (<c>LoadTexture</c> reads only w, h and depth after). False when the
+    /// engine's decode is to run instead, with every field this wrote put back.</summary>
+    private static bool Own(IntPtr res, byte* raw, ReadOnlySpan<byte> bytes, Verdict v, in Tga t, string? why)
     {
         if (v != Verdict.Pixels)
         {
             if (++_tgaEngine <= LogCap) _log?.Info($"RasterReader: TGA {Name(res)}: {why} -- the engine's decode is used");
-            return _serviced(res);
+            return false;
         }
         var tga = new CResTGA(res);
+        var before = new TgaFields(tga);
         bool fresh = t.Rle || t.Cmap != 0;
         Span<byte> resource = new(raw, bytes.Length);
         Span<byte> pixels = fresh ? new Span<byte>((void*)_znam((nuint)(t.Bytes + TgaTagTail)), t.Bytes) : resource[t.Offset..];
@@ -142,18 +197,19 @@ public sealed unsafe partial class RasterReader : IExtenderService
         if (!DecodeTga(bytes, t, pixels[..t.Bytes]))
         {
             if (fresh) { NativeMemory.Clear(px, (nuint)t.Bytes); }
+            before.Restore(tga);
             if (++_tgaEngine <= LogCap) _log?.Always($"RasterReader: TGA {Name(res)}: cxrs_tga_decode failed -- falling back to engine decode");
-            return _serviced(res);
+            return false;
         }
         // GetTGAAttrib reads the depth off the header: the engine must see the RGB(A) this is, not the 8-bit indices.
         if (t.Cmap != 0) ((TgaHeader*)raw)->PixelBits = (byte)(t.Px * 8);
         tga.Header = (IntPtr)raw;
-        tga.ColorMap = (IntPtr)Unsafe.AsPointer(ref resource[ColorMapOffset(raw)]);
+        tga.ColorMap = (IntPtr)(raw + ColorMapOffset(raw));
         tga.Pixels = (IntPtr)px;
         tga.Size = fresh ? t.Bytes : bytes.Length - t.Offset;
         tga.Parsed = 1;
         _tgaOurs++;
-        return 1;
+        return true;
     }
 
     /// <summary>What <c>CAuroraInterface::GetRaster</c> @0x1123080 reports for a TGA: w, h, and bytes per pixel.</summary>
@@ -184,19 +240,27 @@ public sealed unsafe partial class RasterReader : IExtenderService
         return px;
     }
 
-    /// <summary>The PLT composite is decode from end to end -- its pixels were read with the resource.</summary>
+    /// <summary>The PLT composite is decode from end to end -- its pixels were read with the resource. A throw from
+    /// Alloy's half is contained as <see cref="OnServiced"/> contains one: the engine's composite has not run yet.</summary>
     [UnmanagedCallersOnly]
     private static IntPtr OnDecode(byte* px, int w, int h, byte* palette, int paletteHeight, int* rows, int layers)
     {
         long t0 = FrameZones.Now;
-        IntPtr r = Decode(px, w, h, palette, paletteHeight, rows, layers);
+        IntPtr r;
+        try { r = Decode(px, w, h, palette, paletteHeight, rows, layers); }
+        catch (Exception e)
+        {
+            Faulted("PLT", (IntPtr)px, e);
+            r = _decode(px, w, h, palette, paletteHeight, rows, layers);
+        }
         FrameZones.Add(FrameZones.Zone.TexDecode, t0);
         return r;
     }
 
     private static IntPtr Decode(byte* px, int w, int h, byte* palette, int paletteHeight, int* rows, int layers)
     {
-        if (!_armed || w <= 0 || h <= 0) return _decode(px, w, h, palette, paletteHeight, rows, layers);
+        // Past an int of composite bytes the spans below cannot be cut: the engine's own composite takes it.
+        if (!_armed || w <= 0 || h <= 0 || (long)w * h > int.MaxValue / 4) return _decode(px, w, h, palette, paletteHeight, rows, layers);
         int n = w * h, top = 0;
         string? why = layers > PltMaxLayers ? $"{layers} layers overrun the engine's 15-row cache" : null;
         for (int i = 0; why == null && i < layers; i++)
@@ -223,12 +287,17 @@ public sealed unsafe partial class RasterReader : IExtenderService
         }
         byte* engine = (byte*)_decode(px, w, h, palette, paletteHeight, rows, layers);
         if (engine == null) return IntPtr.Zero;
+        // The engine has run: a throw from here on keeps its composite rather than reaching the hook's fallback.
         uint* ours = (uint*)NativeMemory.Alloc((nuint)n * 4);
-        DecodePlt(pairs, pal, rowSpan, new Span<uint>(ours, n));
-        if (new ReadOnlySpan<byte>(engine, n * 4).SequenceEqual(new ReadOnlySpan<byte>(ours, n * 4))) _pltAgreed++;
-        else if (++_pltMismatched <= LogCap)
-            _log?.Always($"RasterReader: PLT {w}x{h}, {layers} layers: pixels differ from byte {FirstDiff(engine, (byte*)ours, n * 4)} -- the engine's composite is used");
-        NativeMemory.Free(ours);
+        try
+        {
+            DecodePlt(pairs, pal, rowSpan, new Span<uint>(ours, n));
+            if (new ReadOnlySpan<byte>(engine, n * 4).SequenceEqual(new ReadOnlySpan<byte>(ours, n * 4))) _pltAgreed++;
+            else if (++_pltMismatched <= LogCap)
+                _log?.Always($"RasterReader: PLT {w}x{h}, {layers} layers: pixels differ from byte {FirstDiff(engine, (byte*)ours, n * 4)} -- the engine's composite is used");
+        }
+        catch (Exception e) { Faulted("PLT", (IntPtr)px, e); }
+        finally { NativeMemory.Free(ours); }
         return (IntPtr)engine;
     }
 
@@ -291,6 +360,9 @@ public sealed unsafe partial class RasterReader : IExtenderService
         ok &= ParseTga(Tga(5, 1, 1, 24, 0, 1, 2, 3), out _, out _) == Verdict.Rejects;
         ok &= ParseTga(Tga(2, 1, 1, 16, 0, 1, 2), out _, out _) == Verdict.Unchecked;
         ok &= ParseTga(Tga(2, 2, 2, 24, 0, 1, 2, 3), out _, out _) == Verdict.Unchecked;
+        // a header-only file with a zero side has no pixels: the engine decodes it, nothing indexes the file's end
+        var empty = Tga(2, 0, 1, 24, 0);
+        fixed (byte* e = empty) ok &= Classify(empty, e, out _, out _) == Verdict.Unchecked;
 
         // colour-mapped: two BGR entries from index 2; RLE (a run of 2, a raw 1) and uncompressed; an index off the map
         static byte[] Mapped(int type, int w, params byte[] indices)

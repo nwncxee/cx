@@ -166,7 +166,9 @@ internal static unsafe partial class DdsReader
             return data;
         }
         if (!i.EngineReads) return Beyond(name, data, bytes, i, container, w, h, ch, size, alpha);
-        if (i.Container != c || i.W != *w || i.H != *h || i.Channels != *ch || i.Level0 != *size
+        // A legacy level-0 dword other than the grid's is the file's word (Parse reads the grid's): copied out below.
+        bool resized = c == ContainerLegacy && i.Level0 != *size;
+        if (i.Container != c || i.W != *w || i.H != *h || i.Channels != *ch || (i.Level0 != *size && !resized)
             || i.AlphaMean != *alpha || data - raw != i.DataOffset)
         {
             if (++_mismatched <= LogCap)
@@ -175,15 +177,21 @@ internal static unsafe partial class DdsReader
         }
         _agreed++;
         // The forced path decodes level 0 and releases at once, so it is never padded, and a cube's faces follow in the resource.
-        if (ForUnpack) { _answers[(nint)data] = i; return data; }
-        if (i.Present == i.Levels) return data;
+        if (ForUnpack) { _answers[(nint)data] = i; return data; }   // it decodes level 0 by the grid's size, never *size
+        if (i.Present == i.Levels && !resized) return data;
         byte* mem = (byte*)NativeMemory.Alloc((nuint)(PrefixBytes + i.ChainBytes));
         byte* ours = (byte*)Headroom<DdsMsPrefix>.PayloadOf(mem);
         CopyChain(bytes, i, new Span<byte>(ours, (int)i.ChainBytes));
         var tag = new DdsTag(ours, c == ContainerMs);
         tag.Type = OurTag; tag.Owner = IntPtr.Zero;
         _engRelease(data, *w, *h, *ch, *size, c);
-        if (++_padded <= LogCap)
+        if (resized)
+        {
+            if (++_padded <= LogCap)
+                _log?.Always($"DdsReader: {Marshal.PtrToStringAnsi(name)} says level 0 is {*size} bytes, its {i.W}x{i.H} grid is {i.Level0} -- copied out at the grid's size (the engine would walk the file's)");
+            *size = i.Level0;
+        }
+        else if (++_padded <= LogCap)
             _log?.Info($"DdsReader: {Marshal.PtrToStringAnsi(name)} carries {i.Present} of {i.Levels} mip levels -- padded (the engine would read past the resource)");
         return ours;
     }
@@ -217,6 +225,12 @@ internal static unsafe partial class DdsReader
         BinaryPrimitives.WriteSingleLittleEndian(leg.AsSpan(16), 0.75f);
         ok &= Parse(leg, out Info a, out _) && a.Container == ContainerLegacy && a.W == 8 && a.Levels == 4
               && a.Present == 4 && a.Level0 == 32 && a.ChainBytes == 56 && a.AlphaMean == 0.75f && a.DataOffset == LegacyHeader;
+        // a legacy level-0 dword that disagrees with the grid (past the data, or negative as an int) reads as the grid's size
+        BinaryPrimitives.WriteUInt32LittleEndian(leg.AsSpan(12), 0x7fff_0000);
+        ok &= Parse(leg, out Info big, out _) && big.Level0 == 32;
+        BinaryPrimitives.WriteUInt32LittleEndian(leg.AsSpan(12), 0xffff_ffff);
+        ok &= Parse(leg, out Info neg, out _) && neg.Level0 == 32;
+        BinaryPrimitives.WriteUInt32LittleEndian(leg.AsSpan(12), 32);
 
         // Microsoft 8x4 DXT5 with only level 0 present (a partial chain): 2 blocks * 16
         byte[] ms = new byte[MsHeader + 32];

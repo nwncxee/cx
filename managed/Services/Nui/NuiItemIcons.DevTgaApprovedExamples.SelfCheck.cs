@@ -24,6 +24,17 @@ internal static unsafe partial class NuiItemIcons
         bool red = px != null && px.Length == 16;
         for (int i = 0; red && i < 16; i++) red = px![i] == 0xFF0000FFu;   // not-an-offset: opaque red, R in the low byte
         check.Expect(red, "every texel of the DDS layer is the block's opaque red");
+        // A DDS layer wider than MaxLayerSide is refused before its decode buffers are made: 8192x4 DXT5, 2048 blocks.
+        const int WideW = 8192, WideH = 4, WideLevel = WideW / 4 * 16;   // not-an-offset: one row of 16-byte blocks
+        byte[] wide = new byte[20 + WideLevel];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(wide, WideW);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(wide.AsSpan(4), WideH);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(wide.AsSpan(8), 4);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(wide.AsSpan(12), WideLevel);
+        System.Buffers.Binary.BinaryPrimitives.WriteSingleLittleEndian(wide.AsSpan(16), 1f);
+        bool wideParses = CX.Alloy.DdsReader.Parse(wide, out _, out string? wideWhy);
+        check.Expect(wideParses && DdsLayer(wide, out _, out _) == null && !LayerFits(WideW, WideH) && LayerFits(256, 512),
+            $"a {WideW}x{WideH} DDS layer is refused, a 256x512 one is not (parses: {wideParses} {wideWhy})");
         log.Info(check.Ok ? "NuiItemIcons.DevTgaApprovedExamples.SelfCheck: passed" : "NuiItemIcons.DevTgaApprovedExamples.SelfCheck: FAILED");
     }
 }

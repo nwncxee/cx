@@ -37,6 +37,8 @@ internal static partial class ContentStage
             stack.RemoveAt(stack.Count - 1);
             if (inner == null) return null;
             sb.Append(inner).Append('\n');
+            // over the cap already: Translate refuses it on its length, so read no further includes
+            if (sb.Length > MaxStageChars) break;
         }
         return sb.ToString();
     }
@@ -399,7 +401,9 @@ internal static partial class ContentStage
     private static int Keyholing(string flat)
     {
         MatchCollection ms = KeyholeDefine.Matches(flat);
-        return ms.Count == 0 ? -1 : int.Parse(ms[^1].Groups[1].Value);
+        if (ms.Count == 0) return -1;
+        // a value past int's range is still not 0, which is all a caller asks of it
+        return int.TryParse(ms[^1].Groups[1].Value, out int v) ? v : int.MaxValue;
     }
 
     /// <summary>The 5-bit mask of stock PBR map slots (<c>CX_SLOT_NORMAL</c>..<c>CX_SLOT_ILLUM</c>) that the stage
@@ -429,8 +433,13 @@ internal static partial class ContentStage
     {
         foreach (Match m in AlphaWrite.Matches(flat))
             if (!OpenerRhs.IsMatch(flat, m.Index + m.Length) && !KeepsAlpha(flat, m.Index + m.Length)) return true;
-        return Regex.IsMatch(flat, @"\b(?:FragmentColor|gl_FragColor)\s*\.\s*[rgbaxyzw]*[aw][rgbaxyzw]*\s*[-+*/]?=(?!=)");
+        return AlphaSwizzleWrite.IsMatch(flat);
     }
+
+    /// <summary>A write to a swizzle of the colour that carries <c>a</c>/<c>w</c>. A swizzle is at most four letters, so
+    /// the pattern reads at most four: no run of letters or spaces makes it backtrack.</summary>
+    private static readonly Regex AlphaSwizzleWrite =
+        new(@"\b(?:FragmentColor|gl_FragColor)(?>\s*)\.(?>\s*)(?=[rgbaxyzw]{0,3}[aw])[rgbaxyzw]{1,4}(?>\s*)[-+*/]?=(?!=)", RegexOptions.Compiled);
 
     /// <summary>Is the <c>vec4(</c> constructor opening at <paramref name="at"/> one whose last argument is the colour's
     /// own alpha (<c>vec4(rgb, FragmentColor.a)</c>) or a full one? Neither can open a hole the setup's cut did not.</summary>
@@ -444,7 +453,8 @@ internal static partial class ContentStage
             else if (c == ')') depth--;
             else if (c == ',' && depth == 1) lastComma = i;
         }
-        return lastComma >= 0 && OwnAlpha.IsMatch(flat[(lastComma + 1)..(i - 1)]);
+        // an unclosed constructor (the text ends inside it) has no last argument to read
+        return depth == 0 && lastComma >= 0 && OwnAlpha.IsMatch(flat[(lastComma + 1)..(i - 1)]);
     }
 
     private static readonly Regex OwnAlpha = new(@"^\s*(?:(?:FragmentColor|gl_FragColor)\s*\.\s*[aw]|1(?:\.0*)?)\s*$", RegexOptions.Compiled);
@@ -505,26 +515,34 @@ internal static partial class ContentStage
     /// <summary><c>#version</c> and <c>#extension</c> lines: the engine prepends its own version, and an extension
     /// directive is illegal past the first declaration, which is where the region sits.</summary>
     private static readonly Regex Directive = new(@"(?m)^[ \t]*#[ \t]*(?:version|extension)\b[^\n]*", RegexOptions.Compiled);
-    /// <summary>A GLSL comment, line or block: what a match against a stage's code blanks out first.</summary>
-    internal static readonly Regex Comments = new(@"//[^\n]*|/\*.*?\*/", RegexOptions.Compiled | RegexOptions.Singleline);
+    /// <summary>A GLSL comment, line or block: what a match against a stage's code blanks out first.
+    /// An unclosed block comment runs to the end of the text, as one match: left unmatched, every later <c>/*</c> would
+    /// scan to the end again.</summary>
+    internal static readonly Regex Comments = new(@"//[^\n]*|/\*(?:.*?\*/|.*)", RegexOptions.Compiled | RegexOptions.Singleline);
     private const string Prec = @"(?:(?:lowp|mediump|highp)\s+)?";
     private const string Layout = @"(?:layout\s*\([^)]*\)\s*)?";
     private const string InterpQ = @"(?:(?:flat|smooth|noperspective|centroid|invariant)\s+)*";
     private static readonly Regex Interp = new(@"^\s*" + Layout + InterpQ, RegexOptions.Compiled);
-    private static readonly Regex UniformDecl = new(@"^\s*" + Layout + @"uniform\s+" + Prec + @"(\w+)\s+(.+?)\s*;\s*$", RegexOptions.Compiled);
+    /// <summary>A declaration's declarators, up to the last non-blank ahead of its closing <c>;</c>. Greedy, and with the
+    /// blanks ahead of it atomic, so a long run of blanks is read once, not once per character before it.</summary>
+    private const string DeclTail = @"(?>\s+)(.*\S)\s*;\s*$";
+    private static readonly Regex UniformDecl = new(@"^\s*" + Layout + @"uniform\s+" + Prec + @"(\w+)" + DeclTail, RegexOptions.Compiled);
     /// <summary>An <c>in</c>, <c>varying</c> or <c>attribute</c> declaration: the keyword, the type, the declarators. In a
     /// vertex half a <c>varying</c> is an output.</summary>
-    private static readonly Regex InputDecl = new(@"^\s*" + Layout + InterpQ + @"(in|varying|attribute)\s+" + Prec + @"(\w+)\s+(.+?)\s*;\s*$", RegexOptions.Compiled);
-    private static readonly Regex OutputDecl = new(@"^\s*" + Layout + InterpQ + @"(out)\s+" + Prec + @"(\w+)\s+(.+?)\s*;\s*$", RegexOptions.Compiled);
+    private static readonly Regex InputDecl = new(@"^\s*" + Layout + InterpQ + @"(in|varying|attribute)\s+" + Prec + @"(\w+)" + DeclTail, RegexOptions.Compiled);
+    private static readonly Regex OutputDecl = new(@"^\s*" + Layout + InterpQ + @"(out)\s+" + Prec + @"(\w+)" + DeclTail, RegexOptions.Compiled);
     private static readonly Regex Declarator = new(@"^\s*(\w+)\s*(\[[^\]]*\])?\s*(?:=\s*(.+))?$", RegexOptions.Compiled | RegexOptions.Singleline);
     private const string GlslType = @"(?:void|float|double|int|uint|bool|[iubd]?vec[234]|d?mat[234](?:x[234])?)";
     /// <summary>A file-scope variable or constant declaration (<c>[const] type a [= x], b;</c>) at line start: its type
     /// and its declarator list, which <see cref="Items"/> splits. A function prototype has a parenthesis straight after
     /// its name and so never matches.</summary>
-    private static readonly Regex GlobalDecl = new(@"(?m)^[ \t]*()(?:(?:const|uniform|lowp|mediump|highp)\s+)*(" + GlslType + @"|sampler\w*)\s+(\w+\s*(?:\[[^\]]*\])?\s*(?:(?:=|,)[^;\n]*)?);", RegexOptions.Compiled);
+    private static readonly Regex GlobalDecl = new(@"(?m)^[ \t]*()(?:(?:const|uniform|lowp|mediump|highp)\s+)*(" + GlslType + @"|sampler\w*)\s+(" + DeclList + @");", RegexOptions.Compiled);
+    /// <summary>One declarator list up to its <c>;</c>: each blank run and the initialiser atomic, so text that never
+    /// reaches the <c>;</c> fails in one pass instead of trying every split of a blank run between two of them.</summary>
+    private const string DeclList = @"\w+(?>\s*)(?:\[[^\]]*\](?>\s*))?(?:[=,](?>[^;\n]*))?";
     /// <summary><see cref="GlobalDecl"/> at column 0 only: how the environments write their file-scope names, and what
     /// keeps the locals inside their helpers (indented) out of the supplied set.</summary>
-    private static readonly Regex EnvDecl = new(@"(?m)^(?:(?:const|uniform|lowp|mediump|highp)\s+)*(" + GlslType + @"|sampler\w*)\s+(\w+\s*(?:\[[^\]]*\])?\s*(?:(?:=|,)[^;\n]*)?);", RegexOptions.Compiled);
+    private static readonly Regex EnvDecl = new(@"(?m)^(?:(?:const|uniform|lowp|mediump|highp)\s+)*(" + GlslType + @"|sampler\w*)\s+(" + DeclList + @");", RegexOptions.Compiled);
     /// <summary>A function definition or prototype at line start: its name.</summary>
     private static readonly Regex FnDef = new(@"(?m)^[ \t]*(?:(?:lowp|mediump|highp|const)\s+)*" + GlslType + @"\s+(\w+)\s*\(", RegexOptions.Compiled);
     /// <summary>The engine globals a content stage declares itself and Alloy uploads by name per program bind (the

@@ -14,6 +14,9 @@
 /rust/Cargo.toml @vickydotbat @xtul9
 /rust/Cargo.lock @vickydotbat @xtul9
 /rust/cx_core/src/sshsig.rs @vickydotbat @xtul9
+/rust/cx_core/src/update_notice.rs @vickydotbat @xtul9
+/rust/cx_ffi/src/sshsig.rs @vickydotbat @xtul9
+/.cargo/config.toml @vickydotbat @xtul9
 /native/ @vickydotbat @xtul9
 /.gitmodules @vickydotbat @xtul9
 /third_party/ @vickydotbat @xtul9
@@ -21,6 +24,11 @@
 /tools/deps.py @vickydotbat @xtul9
 /tools/nuget-native.sha256 @vickydotbat @xtul9
 /tools/build-openal.sh @vickydotbat @xtul9
+/tools/ci-changes.sh @vickydotbat @xtul9
+/tools/codehash.py @vickydotbat @xtul9
+/tools/keep-staged.sh @vickydotbat @xtul9
+/tools/ssl-by-name.sh @vickydotbat @xtul9
+/tools/no-loaded-runtime.sh @vickydotbat @xtul9
 /tools/ffx/ @vickydotbat @xtul9
 /tools/rust-key.sh @vickydotbat @xtul9
 /tools/engine/views.py @vickydotbat @xtul9

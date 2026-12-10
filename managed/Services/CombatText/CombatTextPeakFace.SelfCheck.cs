@@ -38,3 +38,23 @@ internal static class CombatTextPeakFace
         return check.Ok;
     }
 }
+
+/// <summary>The floaty vertex buffer grows by doubling to a hard ceiling and refuses past it. Oracle: the ceiling
+/// constant and lengths written by hand.</summary>
+internal static class CombatTextVertCap
+{
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static bool Run(ExtenderLog log)
+    {
+        var check = new Checker(log, "CombatTextVertCap.SelfCheck");
+        float[] v = new float[4096];
+        check.Expect(CombatTextService.Grow(ref v, 5000) && v.Length == 8192, $"5,000 floats doubles 4,096 to 8,192, got {v.Length}");
+        check.Expect(CombatTextService.Grow(ref v, CombatTextService.MaxVertFloats) && v.Length == CombatTextService.MaxVertFloats,
+            $"the ceiling itself fits and the buffer stops there, got {v.Length}");
+        check.Expect(!CombatTextService.Grow(ref v, CombatTextService.MaxVertFloats + 1) && v.Length == CombatTextService.MaxVertFloats,
+            "one float past the ceiling is refused and the buffer does not grow");
+        check.Expect(!CombatTextService.Grow(ref v, int.MaxValue), "a need near int.MaxValue is refused, not doubled into overflow");
+        log.Info(check.Ok ? "CombatTextVertCap.SelfCheck: passed" : "CombatTextVertCap.SelfCheck: FAILED");
+        return check.Ok;
+    }
+}

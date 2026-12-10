@@ -125,7 +125,7 @@ internal sealed class LightmapAreaPlan
             for (int i = 0; i < un; i++)
             {
                 var u = new BakeCache.Union { File = b.ReadString(), Page = b.ReadInt32(), X0 = b.ReadInt32(), Y0 = b.ReadInt32(), W = b.ReadInt32(), H = b.ReadInt32() };
-                if (u.File.Length == 0 || u.File.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || (uint)u.Page >= p.Layers) { why = "truncation"; return null; }
+                if (!IsBlobName(u.File) || (uint)u.Page >= p.Layers) { why = "truncation"; return null; }
                 p.Unions[i] = u;
             }
             int rn = b.ReadInt32();
@@ -152,6 +152,20 @@ internal sealed class LightmapAreaPlan
     /// <summary>Static lights and rects a plan may name: both are a whole area's, and a file claiming more is
     /// not one of ours.</summary>
     private const int MaxSet = 1 << 16, MaxRects = 1 << 20;
+
+    /// <summary>Hex digits in a page blob's name: <see cref="BakeCache.Save"/> mints it as the UTC ticks in 16
+    /// lowercase hex digits.</summary>
+    private const int BlobNameDigits = 16;
+
+    /// <summary>True for exactly the name <see cref="BakeCache.Save"/> mints (16 lowercase hex digits and
+    /// <see cref="BakeCache.Ext"/>), so a plan can never name <c>..</c> or a path the cache folder does not hold.</summary>
+    internal static bool IsBlobName(string file)
+    {
+        if (file.Length != BlobNameDigits + BakeCache.Ext.Length || !file.EndsWith(BakeCache.Ext, StringComparison.Ordinal)) return false;
+        for (int i = 0; i < BlobNameDigits; i++)
+            if (!char.IsAsciiHexDigitLower(file[i])) return false;
+        return true;
+    }
 }
 
 internal static unsafe partial class LightmapBake
@@ -720,6 +734,14 @@ internal static unsafe partial class LightmapBake
         plan.Rects[0].X = 18; plan.Unions[1].Page = 9; ms = new MemoryStream(); plan.SerializeTo(ms);
         check.Expect(LightmapAreaPlan.Deserialize(new MemoryStream(ms.ToArray()), out why) == null && why == "truncation", "a union on a page the plan never allocated is refused");
         plan.Unions[1].Page = 2;
+        // a union names a blob only by the name the cache mints: a path or a dot-dot climbs out of the cache folder
+        foreach (string bad in (string[])["..", "../../x.lmp", "0123456789ABCDEF.lmp", "0123456789abcde.lmp", "0123456789abcdef.lmr", "/0123456789abcde.lmp"])
+        {
+            string was = plan.Unions[1].File; plan.Unions[1].File = bad; ms = new MemoryStream(); plan.SerializeTo(ms);
+            check.Expect(LightmapAreaPlan.Deserialize(new MemoryStream(ms.ToArray()), out why) == null && why == "truncation", $"a union named '{bad}' is refused");
+            plan.Unions[1].File = was;
+        }
+        check.Expect(LightmapAreaPlan.IsBlobName($"{DateTime.UtcNow.Ticks:x16}{BakeCache.Ext}"), "the name the cache mints is accepted");
         // the settings hash is the one term a plan is adopted against at the edge: it must move with each knob
         ulong s0 = AreaSettingsHash();
         check.Expect(s0 == AreaSettingsHash(), "the settings hash is deterministic");

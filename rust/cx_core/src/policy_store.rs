@@ -68,6 +68,9 @@ pub struct RefusalEntry {
     pub key: Vec<u8>,
     pub value: Vec<u8>,
     pub reason: Vec<u8>,
+    /// The cause is the player's own machine (a typeface not installed): listed by `/policy`, never relayed to the
+    /// server, which could otherwise probe local state one refusal at a time.
+    pub local_only: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -781,7 +784,8 @@ impl RefusalRing {
         refusal_ring_new()
     }
 
-    /// Add or replace the refusal for `key`. Returns `false` with no state mutation if an identical refusal is held.
+    /// Add or replace the refusal for `key`; `local_only` keeps it off the relay to the server (see
+    /// [`RefusalEntry::local_only`]). Returns `false` with no state mutation if an identical refusal is held.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             refusal_ring_wf(old(self)),
@@ -790,7 +794,14 @@ impl RefusalRing {
             !r ==> (final(self).entries@ =~= old(self).entries@ && final(self).last_seq == old(self).last_seq && final(self).dropped == old(self).dropped),
             r ==> (final(self).entries@.len() >= 1 && final(self).entries@[final(self).entries@.len() - 1].kind == kind),
     ))]
-    pub fn add(&mut self, kind: RefusalKind, key: &[u8], value: &[u8], reason: &[u8]) -> bool {
+    pub fn add(
+        &mut self,
+        kind: RefusalKind,
+        key: &[u8],
+        value: &[u8],
+        reason: &[u8],
+        local_only: bool,
+    ) -> bool {
         let sk = sanitize_truncate_utf8(key, MAX_KEY_CHARS);
         let sv = sanitize_truncate_utf8(value, MAX_VALUE_CHARS);
         let sr = sanitize_truncate_utf8(reason, MAX_REASON_CHARS);
@@ -815,6 +826,7 @@ impl RefusalRing {
             });
             if ascii_eq_ignore_case(&self.entries[i].key, &sk) {
                 if refusal_kind_to_u8(self.entries[i].kind) == refusal_kind_to_u8(kind)
+                    && self.entries[i].local_only == local_only
                     && bytes_eq(&self.entries[i].value, &sv)
                     && bytes_eq(&self.entries[i].reason, &sr)
                 {
@@ -847,6 +859,7 @@ impl RefusalRing {
             key: sk,
             value: sv,
             reason: sr,
+            local_only,
         };
         let add_bytes = entry.key.len() + entry.value.len() + entry.reason.len();
         #[cfg(verus_keep_ghost)]
@@ -1954,14 +1967,21 @@ mod tests {
         assert!(s.stamps.len() <= stamp_cap);
 
         let mut ring = RefusalRing::new();
-        assert!(ring.add(RefusalKind::Held, b"held.opacity", b"abc", b"not a number"));
-        assert!(!ring.add(RefusalKind::Held, b"HELD.opacity", b"abc", b"not a number"));
+        assert!(ring.add(RefusalKind::Held, b"held.opacity", b"abc", b"not a number", false));
+        assert!(!ring.add(RefusalKind::Held, b"HELD.opacity", b"abc", b"not a number", false));
         assert_eq!(ring.entries.len(), 1);
+        assert!(!ring.entries[0].local_only);
+        assert!(ring.add(RefusalKind::Knob, b"ui.typeface", b"Nope", b"not in the local list", true));
+        assert!(!ring.add(RefusalKind::Knob, b"ui.typeface", b"Nope", b"not in the local list", true));
+        assert!(ring.entries[1].local_only, "a local-only refusal keeps its flag");
+        assert!(ring.add(RefusalKind::Knob, b"ui.typeface", b"Nope", b"not in the local list", false));
+        assert_eq!(ring.entries.len(), 2, "the same key with the other flag replaces, not duplicates");
+        assert!(!ring.entries[1].local_only);
         ring.forget_prefix(b"");
         let n_refusals: usize = if cfg!(miri) { 120 } else { 1000 };
         for i in 0..n_refusals {
             let k = alloc::format!("k{i}");
-            ring.add(RefusalKind::Property, k.as_bytes(), b"v", b"r");
+            ring.add(RefusalKind::Property, k.as_bytes(), b"v", b"r", false);
         }
         assert_eq!(ring.entries.len(), 64);
         assert_eq!(ring.dropped, n_refusals - 64);
@@ -1974,7 +1994,7 @@ mod tests {
         for i in 0..n_big {
             let mut k = big.clone();
             k.extend_from_slice(alloc::format!("{i}").as_bytes());
-            ring.add(RefusalKind::Property, &k, &big, &big);
+            ring.add(RefusalKind::Property, &k, &big, &big, false);
         }
         assert!(ring.held_bytes <= 8192);
         assert!(ring.entries.len() <= 64);

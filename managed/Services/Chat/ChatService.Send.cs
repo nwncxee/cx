@@ -122,15 +122,15 @@ public sealed unsafe partial class ChatService
         // never spawns a phantom tab. Gating on the "[To ]" echo format instead would misfire on servers/locales
         // whose echo lacks that prefix; a genuine self-tell not auto-opening a tab is a non-loss.
         if (_playerResolver?.LocalIngestId() == line.PlayerId)
-        { _log?.Info($"[chat] tell echo skipped pid={line.PlayerId}"); return; }
+        { if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell echo skipped pid={line.PlayerId}"); return; }
         string? name = _playerResolver?.NameOf(line.PlayerId);
         if (name == null)
-        { _log?.Info($"[chat] tell route: unresolvable pid=0x{line.PlayerId:x}"); return; }
+        { if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell route: unresolvable pid=0x{line.PlayerId:x}"); return; }
 
         TellAutoOpen mode = ChatKnobs.TellMode;
         var decision = TellRouter.Route(mode, _layout.Windows, _layout.FocusedIndex, name);
         string nameTag = PlayerIdentity.LogTag(name);
-        _log?.Info($"[chat] tell route: peer=#{nameTag} mode={mode} -> {decision.Action} w={decision.WindowIndex} t={decision.TabIndex}");
+        if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell route: peer=#{nameTag} mode={mode} -> {decision.Action} w={decision.WindowIndex} t={decision.TabIndex}");
         switch (decision.Action)
         {
             case TellRoute.Exists:
@@ -150,7 +150,7 @@ public sealed unsafe partial class ChatService
                 ChatWindow[] wins = _layout.Windows;
                 if (CountPinnedTellTabs(wins) >= MaxAutoTellTabs)
                 {
-                    _log?.Info($"[chat] tell auto-open: pinned tell tab cap ({MaxAutoTellTabs}) reached for peer=#{nameTag}");
+                    if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: pinned tell tab cap ({MaxAutoTellTabs}) reached for peer=#{nameTag}");
                     break;
                 }
                 if ((uint)decision.WindowIndex < (uint)wins.Length)
@@ -158,7 +158,7 @@ public sealed unsafe partial class ChatService
                     var tab = new Tab($"T:{Native.EngineText(name)}", 0x002, line.PlayerId) { PinnedName = name };
                     wins[decision.WindowIndex].AddTab(tab);
                     wins[decision.WindowIndex].Dirty = true;
-                    _log?.Info($"[chat] tell auto-open: new tab peer=#{nameTag} (pid={line.PlayerId}) in window {decision.WindowIndex}");
+                    if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: new tab peer=#{nameTag} (pid={line.PlayerId}) in window {decision.WindowIndex}");
                 }
                 break;
             }
@@ -167,7 +167,7 @@ public sealed unsafe partial class ChatService
                 ChatWindow[] wins = _layout.Windows;
                 if (CountPinnedTellTabs(wins) >= MaxAutoTellTabs)
                 {
-                    _log?.Info($"[chat] tell auto-open: pinned tell tab cap ({MaxAutoTellTabs}) reached for peer=#{nameTag}");
+                    if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: pinned tell tab cap ({MaxAutoTellTabs}) reached for peer=#{nameTag}");
                     break;
                 }
                 ChatWindow main = _layout.Main;
@@ -175,12 +175,14 @@ public sealed unsafe partial class ChatService
                 var tab = new Tab($"T:{Native.EngineText(name)}", 0x002, line.PlayerId) { PinnedName = name };
                 var win = new ChatWindow(main.X + offset, main.Y + offset, main.W, main.H, new[] { tab });
                 if (_layout.AddWindow(win) != null)
-                    _log?.Info($"[chat] tell auto-open: new window for peer=#{nameTag} (pid={line.PlayerId})");
+                {
+                    if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: new window for peer=#{nameTag} (pid={line.PlayerId})");
+                }
                 else
                 {
                     int fi = _layout.FocusedIndex;
                     if ((uint)fi < (uint)wins.Length) { wins[fi].AddTab(tab); wins[fi].Dirty = true; }
-                    _log?.Info($"[chat] tell auto-open: window cap, tab fallback for peer=#{nameTag}");
+                    if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell auto-open: window cap, tab fallback for peer=#{nameTag}");
                 }
                 break;
             }

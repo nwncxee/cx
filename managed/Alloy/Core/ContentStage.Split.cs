@@ -513,8 +513,10 @@ internal static partial class ContentStage
 
     private static readonly Regex ApplyCall = new(@"\bApplyStandardShader\s*\(\s*\)\s*;", RegexOptions.Compiled);
     private static readonly Regex ApplyAny = new(@"\bApplyStandardShader\s*\(\s*\)", RegexOptions.Compiled);
-    /// <summary>A local declaration statement: its <c>const</c>/precision prefix, its type, its declarators.</summary>
-    private static readonly Regex LocalDecl = new(@"((?:(?:const|lowp|mediump|highp)\s+)*)([A-Za-z_]\w*)\s+([A-Za-z_]\w*\s*(?:\[[^\]]*\])?\s*(?:=[^;]*|,[^;]*)?)\s*;", RegexOptions.Compiled | RegexOptions.Singleline);
+    /// <summary>A local declaration statement: its <c>const</c>/precision prefix, its type, its declarators. Anchored at
+    /// the statement's start (<c>\G</c>), which is the only match the caller takes, and atomic past the name, so a
+    /// statement that is not one is refused in one pass rather than retried from every character in it.</summary>
+    private static readonly Regex LocalDecl = new(@"\G((?:(?:const|lowp|mediump|highp)\s+)*)([A-Za-z_]\w*)\s+([A-Za-z_]\w*(?>\s*)(?:\[[^\]]*\](?>\s*))?(?:[=,](?>[^;]*))?);", RegexOptions.Compiled | RegexOptions.Singleline);
     /// <summary>Words that open a statement and are not a type.</summary>
     private static readonly Regex Keyword = new(@"^(?:return|else|if|for|while|do|switch|case|discard|break|continue)$", RegexOptions.Compiled);
 }

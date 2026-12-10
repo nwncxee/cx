@@ -57,6 +57,16 @@ internal static partial class FontRegistryApprovedExamples
             finally { FontRegistry.Undeclare("cx-fontcheck-hakvf"); }
         });
 
+        // E36b Given a variable font whose outlines or variations would cost more than the instancer's budget When a weight
+        // is asked Then that weight is refused (null) rather than made, and Noto Sans itself fits the real budget
+        Example(check, "E36b a weight past the instancing budget is refused", () =>
+        {
+            byte[] vf = Fixture("NotoSans-VF.ttf");
+            return VarFont.Instance(vf, 0, 700) is byte[]
+                && VarFont.Instance(vf, 0, 700, 100, VarFont.MaxTuplePointSteps) == null
+                && VarFont.Instance(vf, 0, 700, VarFont.MaxPoints, 100) == null;
+        });
+
         // E37 Given a card in Noto Sans, a variable file, at Default weight 300 When it draws a bold run and a run asking
         // for 600 Then the bold run is Noto Sans Bold, the other is Noto Sans SemiBold, and the rest is Noto Sans Light
         Example(check, "E37 a weight text asks for on a variable face", () =>

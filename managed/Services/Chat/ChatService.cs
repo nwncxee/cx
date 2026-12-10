@@ -138,8 +138,8 @@ public sealed unsafe partial class ChatService : IExtenderService
     {
         try
         {
-            string raw = RustHost.ReadLatin1Bytes(rawPtr, rawLen);
-            if (channel != engineChannel)
+            string raw = ClipIngested(RustHost.ReadLatin1Bytes(rawPtr, rawLen));
+            if (channel != engineChannel && TellLog.Allow(Environment.TickCount64, _log))
                 _log?.Info($"[chat] dm-channel ingest: minor=0x{minor:x} ch=0x{engineChannel:x}->0x{channel:x} chars={raw.Length}");
             string portraitRef = hasPortrait != 0 ? RustHost.ReadAsciiBytes(portraitPtr, portraitLen) : "";
             // Outbound Tell echoes: the server sends back a plain tell with speaker = self and no recipient
@@ -149,9 +149,9 @@ public sealed unsafe partial class ChatService : IExtenderService
             string speaker = hasPortrait != 0 || (channel & InboundChannel.Tell) != 0 ? _playerResolver?.NameOf(playerId) ?? "" : "";
             var line = new ChatLine(channel, speaker, playerId, portraitRef,
                 ColorRunParser.Parse(raw), DateTime.UtcNow, raw, GameNow(), tellRecip);
-            // Tells are rare + this path is cold: log every one unconditionally (throttle covers the rest). Never the text:
+            // Tells are rare + this path is cold: log each one up to the TellLog burst. Never the text:
             // cx.log is what a bug report attaches, and a player's private messages are not ours to post.
-            if ((channel & InboundChannel.Tell) != 0)
+            if ((channel & InboundChannel.Tell) != 0 && TellLog.Allow(Environment.TickCount64, _log))
                 _log?.Info($"[chat] tell ingest: pid={playerId} local={_playerResolver?.LocalIngestId()} recip=#{PlayerIdentity.LogTag(tellRecip)} chars={raw.Length}");
             _store.Append(line);
             if (ChatKnobs.Notify.V
@@ -174,6 +174,34 @@ public sealed unsafe partial class ChatService : IExtenderService
     }
 
     private static long _faults;
+
+    /// <summary>Longest ingested line kept, in chars (Latin-1, one per byte): far above any real chat or server
+    /// message, and it bounds the per-line wrap and measure cost a server can force.</summary>
+    internal const int MaxIngestChars = 8192;
+
+    /// <summary>What a clipped line ends with.</summary>
+    internal const string ClipMarker = "...";
+
+    /// <summary><paramref name="raw"/> cut to <see cref="MaxIngestChars"/> with <see cref="ClipMarker"/> appended. The cut
+    /// never splits a surrogate pair or an Aurora colour token (<c>&lt;cRGB&gt;</c>, <c>&lt;/c&gt;</c>): a token the cut would
+    /// halve is dropped whole, so the parser sees only complete tokens.</summary>
+    internal static string ClipIngested(string raw)
+    {
+        if (raw.Length <= MaxIngestChars) return raw;
+        int cut = MaxIngestChars;
+        if (char.IsHighSurrogate(raw[cut - 1])) cut--;
+        // A colour open is 6 chars and a close 4, so a token the cut halves started within the last 5.
+        for (int i = cut - 1; i >= cut - 5 && i >= 0; i--)
+        {
+            if (raw[i] != '<' || i + 1 >= raw.Length) continue;
+            int len = raw[i + 1] == 'c' ? 6 : raw[i + 1] == '/' ? 4 : 0;
+            if (len > 0 && i + len > cut) { cut = i; break; }
+        }
+        return string.Concat(raw.AsSpan(0, cut), ClipMarker);
+    }
+
+    /// <summary>Tell and DM-channel log lines a server can drive, held to a burst per window.</summary>
+    internal static readonly LogBurst TellLog = new(30, 10_000);
 
 
     /// <summary>The chat window layout: the ordered window list ChatService drives for draw,
@@ -210,4 +238,29 @@ public sealed unsafe partial class ChatService : IExtenderService
     /// <summary>The chat settings window (opened from the gear icon). Edits
     /// <see cref="ChatWindow.Toggles"/>; holds no option state of its own.</summary>
     private static readonly SettingsWindow _settings = new();
+}
+
+/// <summary>Lets the first <c>burst</c> log lines of each <c>windowMs</c> window through and counts the rest; the first
+/// line of the next window that has any is preceded by one "suppressed K" line. Allocates nothing on a held line.</summary>
+internal sealed class LogBurst(int burst, long windowMs)
+{
+    private long _start = long.MinValue;
+    private int _used, _held;
+
+    /// <summary>Whether a line at <paramref name="nowMs"/> may be logged; logs the suppressed count to <paramref name="log"/>
+    /// when a new window opens after held lines.</summary>
+    public bool Allow(long nowMs, ExtenderLog? log)
+    {
+        if (_start == long.MinValue || nowMs - _start >= windowMs)
+        {
+            if (_held > 0) log?.Info($"[chat] tell log: suppressed {_held} line(s) in the last {windowMs / 1000}s");
+            _start = nowMs; _used = 0; _held = 0;
+        }
+        if (_used < burst) { _used++; return true; }
+        _held++;
+        return false;
+    }
+
+    /// <summary>Lines held in the current window.</summary>
+    public int Held => _held;
 }

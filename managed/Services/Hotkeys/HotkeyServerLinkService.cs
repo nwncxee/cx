@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -54,9 +55,14 @@ public sealed unsafe class HotkeyServerLinkService : IExtenderService
         HotkeyConsent.Prompt(additions);
     }
 
+    /// <summary>The server's policy message. Nothing a handler throws on what the server sent may leave this
+    /// [UnmanagedCallersOnly] frame: that would end the process. What is left of the message is refused.</summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnPolicyApply(byte* ptr, nuint len)
-        => ServerPolicy.Apply(len == 0 ? "" : Encoding.UTF8.GetString(ptr, (int)len));
+    {
+        try { ServerPolicy.Apply(len == 0 || ptr == null ? "" : Encoding.UTF8.GetString(ptr, (int)len)); }
+        catch (Exception e) { ServerPolicy.Contain("ServerLink.OnPolicyApply", e); }
+    }
 
     /// <summary>
     /// Pure consent policy check delegating to <c>cx_core::hotkey_store::plan_arm_set</c>.

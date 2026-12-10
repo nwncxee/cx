@@ -100,11 +100,33 @@ internal static unsafe class MdlBinary
     private const uint TDummy = 1, TLight = 3, TEmitter = 5, TCamera = 9, TReference = 0x11, TTriMesh = 0x21,   // not-an-offset: a field of the MDL FILE FORMAT, not of an engine object
                        TSkin = 0x61, TAnimMesh = 0xa1, TDangly = 0x121, TAabb = 0x221, TTrigger = 0x421;
 
+    /// <summary>The deepest node chain either reader keeps (`cx_core::mdl_binary::MAX_DEPTH`), so every recursive
+    /// tree walk downstream of a parse stays this shallow.</summary>
+    internal const int MaxDepth = 256;
+
+    /// <summary>Whether a parsed track holds every value row its keys promise (`Rows * Columns` floats per key),
+    /// and a position or orientation track -- read as 3 and 4 columns on every node kind -- is that wide. A
+    /// track that is not is dropped at parse and counted, rather than left for the pose to index past.</summary>
+    internal static bool TrackFits(ControllerTrack t)
+    {
+        int keys = t.Times.Length;
+        if (keys == 0) return true;
+        if (t.Columns < 0) return false;
+        long st = (t.Bezier ? 3L : 1L) * t.Columns;
+        if (t.Values.Length < keys * st) return false;
+        if (t.Type == Ctl.Position && t.Columns < 3) return false;
+        if (t.Type == Ctl.Orientation && t.Columns < 4) return false;
+        return true;
+    }
+
     /// <summary>Refusal counters and decode budgets shared across the model and animation tree walks.</summary>
     internal sealed class Ctx
     {
         internal int Cycles, Clamped;
         internal long ControllerFloatsRemaining;
+        /// <summary>Controller records left to read for the whole model. Nodes may all point at one shared
+        /// record array, so without this a file could have every node re-read it.</summary>
+        internal long ControllerRecordsRemaining;
         internal int EventsRemaining;
         internal readonly HashSet<int> SeenAnims = new();
     }
@@ -129,6 +151,9 @@ internal static unsafe class MdlBinary
         {
             Clamped = wrap.Clamped,
             ControllerFloatsRemaining = Math.Max(4096L, (long)model.Length),
+            // A record is 12 bytes of the model block; a quarter of the block in records is four times what a
+            // file whose nodes each own their records can state, matching the float budget's slack.
+            ControllerRecordsRemaining = Math.Max(4096L, (long)model.Length / 3),
             EventsRemaining = Math.Max(1024, model.Length / EventBytes),
         };
 
@@ -306,6 +331,7 @@ internal static unsafe class MdlBinary
 
     private static ControllerTrack[] ReadControllers(ReadOnlySpan<byte> model, int at, Ctx ctx)
     {
+        if (ctx.ControllerRecordsRemaining <= 0) { ctx.Clamped++; return Array.Empty<ControllerTrack>(); }
         int clamped = ctx.Clamped;
         nuint count;
         IntPtr vec;
@@ -314,10 +340,12 @@ internal static unsafe class MdlBinary
         ctx.Clamped = clamped;
         try
         {
-            int cn = (int)count;
+            int cn = (int)Math.Min((long)count, ctx.ControllerRecordsRemaining);
+            if (cn < (long)count) ctx.Clamped++;
+            ctx.ControllerRecordsRemaining -= cn;
             if (cn == 0) return Array.Empty<ControllerTrack>();
             MdlBinaryNative.ControllerPlan* ptr = MdlBinaryNative.cxrs_mdl_controllers_ptr(vec);
-            var outp = new ControllerTrack[cn];
+            var outp = new List<ControllerTrack>(cn);
             for (int i = 0; i < cn; i++)
             {
                 MdlBinaryNative.ControllerPlan rec = ptr[i];
@@ -343,9 +371,10 @@ internal static unsafe class MdlBinary
                         ctx.Clamped++;
                     }
                 }
-                outp[i] = t;
+                if (!TrackFits(t)) { ctx.Clamped++; continue; }
+                outp.Add(t);
             }
-            return outp;
+            return outp.ToArray();
         }
         finally
         {

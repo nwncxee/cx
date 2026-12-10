@@ -21,6 +21,15 @@ use crate::sync::SpinMutex;
 
 pub const MAX_CHAIN: usize = 16;
 const HEAD_SLOT: usize = 8;
+/// Most `cx_rig.2da` rows read: one row names one skeleton model, so a few thousand covers any module, and a
+/// server-shipped table cannot make the first lookup walk (and cache) millions of rows.
+const RIG_MAX_ROWS: i32 = 8192;
+
+/// The engine's row count for `cx_rig.2da`, clamped to `0..=RIG_MAX_ROWS` (same shape as nameplate's
+/// `damagelevels.2da` clamp).
+fn rig_row_count(raw_rows: i32) -> i32 {
+    raw_rows.clamp(0, RIG_MAX_ROWS)
+}
 
 const COLUMNS: [Option<&[u8]>; BONE_COUNT] = [
     Some(b"RTHIGH"),
@@ -262,7 +271,7 @@ fn load_rows_if_needed(s: &mut RigMapState) -> Option<()> {
     let count = if table == 0 {
         0
     } else {
-        unsafe { C2DA::new(table).rows() }
+        rig_row_count(unsafe { C2DA::new(table).rows() })
     };
     for r in 0..count {
         let Some(model) = read_cell_text(table, r, b"MODEL") else {
@@ -486,4 +495,18 @@ pub fn cell_text(table: isize, row: i32, column: &[u8]) -> Option<String> {
         return None;
     }
     read_cell_text(table, row, column)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rig_row_count_clamps_hostile_tables() {
+        assert_eq!(rig_row_count(-5), 0);
+        assert_eq!(rig_row_count(0), 0);
+        assert_eq!(rig_row_count(120), 120);
+        assert_eq!(rig_row_count(RIG_MAX_ROWS), RIG_MAX_ROWS);
+        assert_eq!(rig_row_count(i32::MAX), RIG_MAX_ROWS);
+    }
 }

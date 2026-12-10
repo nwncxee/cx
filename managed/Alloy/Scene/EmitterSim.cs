@@ -1117,8 +1117,9 @@ internal static unsafe partial class EmitterSim
         return true;
     }
 
-    /// <summary>The engine's own draw order, backed by the Verus-verified insertion sort: ASCENDING squared camera
-    /// distance and, on Gob-local ties, ascending <c>MdlNodeEmitter</c> render order. Allocation-free.</summary>
+    /// <summary>The engine's own draw order (cx_core <c>sort_draw_keys</c>, O(n log n), the same result as vanilla's
+    /// stable insertion): ASCENDING squared camera distance and, on Gob-local ties, ascending <c>MdlNodeEmitter</c>
+    /// render order. Allocation-free.</summary>
     private static void SortDrawOrder()
     {
         TableState t = _tables;

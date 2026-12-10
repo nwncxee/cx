@@ -87,7 +87,7 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_policy_refusal_kind_of(byte* keyPtr, nuint keyLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_policy_refusal_add(byte kind, byte* keyPtr, nuint keyLen, byte* valPtr, nuint valLen, byte* reasonPtr, nuint reasonLen);
+    private static extern byte cxrs_policy_refusal_add(byte kind, byte* keyPtr, nuint keyLen, byte* valPtr, nuint valLen, byte* reasonPtr, nuint reasonLen, byte localOnly);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_policy_refusal_forget(byte* keyPtr, nuint keyLen);
@@ -265,7 +265,7 @@ public static unsafe partial class RustHost
     }
 
     /// <summary>UTF-8 encodes into stack buffers so duplicate refusals allocate zero managed bytes.</summary>
-    internal static bool PolicyRefusalAdd(RefusalKind kind, string key, string value, string reason)
+    internal static bool PolicyRefusalAdd(RefusalKind kind, string key, string value, string reason, bool localOnly = false)
     {
         Span<byte> kb = stackalloc byte[300];
         Span<byte> vb = stackalloc byte[200];
@@ -274,7 +274,7 @@ public static unsafe partial class RustHost
         int vl = EncodeTruncated(value, PolicyRefusals.MaxValue, vb);
         int rl = EncodeTruncated(reason, PolicyRefusals.MaxReason, rb);
         fixed (byte* kp = kb, vp = vb, rp = rb)
-            return cxrs_policy_refusal_add((byte)kind, kp, (nuint)kl, vp, (nuint)vl, rp, (nuint)rl) != 0;
+            return cxrs_policy_refusal_add((byte)kind, kp, (nuint)kl, vp, (nuint)vl, rp, (nuint)rl, localOnly ? (byte)1 : (byte)0) != 0;
     }
 
     internal static void PolicyRefusalForget(string key)

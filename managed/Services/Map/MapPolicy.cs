@@ -254,7 +254,7 @@ internal static class MapPolicy
             }
             return true;
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return Refuse(key, value, $"invalid JSON: {ex.Message}");
         }
@@ -292,7 +292,7 @@ internal static class MapPolicy
                 if (TryGetFloat(root, "alpha", out float a)) alpha = Math.Clamp(a, 0.1f, 1f);
                 if (TryGetBool(root, "fog", out bool f)) fog = f;
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 return Refuse(fullKey, value, $"invalid JSON: {ex.Message}");
             }
@@ -340,7 +340,7 @@ internal static class MapPolicy
             AddPing(area, wx, wy, label, color, dur, NowSec());
             return true;
         }
-        catch (JsonException ex)
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return Refuse(PingKey, value, $"invalid JSON: {ex.Message}");
         }
@@ -476,7 +476,7 @@ internal static class MapPolicy
                 if (TryGetString(root, "label", out string? lbl) && lbl != null)
                     label = Truncate(lbl.Trim(), 20);
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 return Refuse(TimeKey, value, "invalid JSON");
             }
@@ -611,6 +611,8 @@ internal static class MapPolicy
         return false;
     }
 
+    /// <summary>A JSON string field. A lone surrogate escape (in the value or a property name) parses but throws
+    /// <see cref="InvalidOperationException"/> here; each caller's catch refuses the line for it.</summary>
     private static bool TryGetString(JsonElement obj, string name, out string? value)
     {
         value = null;

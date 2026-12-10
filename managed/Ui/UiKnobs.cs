@@ -84,8 +84,7 @@ internal static class UiKnobs
         int[] ladder = new int[TextRig.MaxFontPx - TextRig.MinFontPx + 1];
         for (int i = 0; i < ladder.Length; i++) ladder[i] = TextRig.MinFontPx + i;
         Font = G.Dropdown("font", "Text size", ladder, (int)Metrics.DesignFontPx, layout: true,
-                          help: "Base text size for all CX windows and labels. Individual widgets can override this in their own settings.",
-                          changed: UiHostService.ApplyFont).AllowServer();
+                          help: "Base text size for all CX windows and labels. Individual widgets can override this in their own settings.").AllowServer();
         FontRegistry.MigrateStored("ui.typeface", "ui.weight", "ui.style");
         Typeface = FontRegistry.Lists(G.Dropdown("typeface", "Typeface", FontRegistry.Names, FontRegistry.DefaultName, layout: true, open: true,
                               help: "Default font used across CX windows. Choose the built-in font, a system font, or one provided by the server. Type in the list to search.",

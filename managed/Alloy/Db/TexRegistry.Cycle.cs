@@ -83,7 +83,13 @@ internal static unsafe partial class TexRegistry
                      && float.TryParse(val, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float f))
                 fps = f;
         }
+        // A grid side below one cell, or past any texture side, cuts nothing: the sheet draws whole.
+        if (numX < 1 || numY < 1 || numX > MaxGridSide || numY > MaxGridSide) { numX = 1; numY = 1; }
     }
+
+    /// <summary>The widest <c>numx</c>/<c>numy</c> read: a one-texel cell across the largest texture side, and
+    /// <c>numx*numy</c> stays well inside an int.</summary>
+    private const int MaxGridSide = 16384;
 
     /// <summary>Off-device: file <paramref name="txi"/>'s material words on a landed stand-in, as its offer would.</summary>
     internal static void TxiForCheck(TexId id, string? txi)
@@ -212,6 +218,10 @@ internal static unsafe partial class TexRegistry
         check.Expect(data, "a data 1 line marks the texture as data, whatever the key's case");
         ParseTxi("data 0\n# data 1\n", out _, out _, out _, out _, out _, out _, out data);
         check.Expect(!data, "data 0 and a # line leave the texture colour");
+        ParseTxi("proceduretype cycle\nnumx -1\nnumy -2\n", out _, out _, out nx, out ny, out _, out _, out _);
+        check.Expect(nx == 1 && ny == 1, $"a negative grid read as {nx}x{ny}, not a whole sheet");
+        ParseTxi("proceduretype cycle\nnumx 2147483647\nnumy 2\n", out _, out _, out nx, out ny, out _, out _, out _);
+        check.Expect(nx == 1 && ny == 1, $"a grid past any texture side read as {nx}x{ny}, not a whole sheet");
         return check.Ok;
     }
 }

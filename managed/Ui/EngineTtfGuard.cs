@@ -16,6 +16,11 @@ internal static unsafe class EngineTtfGuard
     {
         public AuroraTtfLoadFn Orig;
         public IntPtr ResManSym;
+        /// <summary>The resman global and its Demand/Release bound: without them the guard cannot read the resource and the
+        /// stock Load runs unvalidated.</summary>
+        public bool CanValidate;
+        /// <summary>A load ran unvalidated for want of a resman or resource; logged once, loudly.</summary>
+        public bool WarnedSkip;
         public ExtenderLog? Log;
     }
 
@@ -26,8 +31,13 @@ internal static unsafe class EngineTtfGuard
     {
         _state.Log = log;
         _state.ResManSym = Native.Sym(SymbolMap.ExoResMan);
+        _state.CanValidate = _state.ResManSym != IntPtr.Zero && EngineFn.ResManDemand != null && EngineFn.ResManRelease != null;
         _state.Orig = hooks.InstallAuroraTtfLoad(&OnLoad);
-        if (_state.Orig != null)
+        if (_state.Orig == null)
+            log.Always("EngineTtfGuard: NOT active -- CAuroraTTFTexture::Load could not be hooked; server .ttf reach stb_truetype unvalidated");
+        else if (!_state.CanValidate)
+            log.Always("EngineTtfGuard: NOT active -- CExoResMan global or Demand/Release unresolved; server .ttf reach stb_truetype unvalidated");
+        else
             log.Info("EngineTtfGuard: CAuroraTTFTexture::Load guarded with SFNT validation");
     }
 
@@ -42,8 +52,8 @@ internal static unsafe class EngineTtfGuard
             Refuse(outData, $"invalid bake parameters (height={height}, count={count})");
             return;
         }
-        if (self != IntPtr.Zero && s.ResManSym != IntPtr.Zero
-            && EngineFn.ResManDemand != null && EngineFn.ResManRelease != null)
+        bool validated = false;
+        if (self != IntPtr.Zero && s.CanValidate)
         {
             IntPtr resMan = *(IntPtr*)s.ResManSym;
             CRes res = new CAuroraTTFTexture(self).Res;
@@ -59,7 +69,13 @@ internal static unsafe class EngineTtfGuard
                     Refuse(outData, $"TTF resource failed SFNT validation ({size} bytes)");
                     return;
                 }
+                validated = true;
             }
+        }
+        if (!validated && s.CanValidate && !s.WarnedSkip)
+        {
+            s.WarnedSkip = true;
+            s.Log?.Always("EngineTtfGuard: a CAuroraTTFTexture::Load ran unvalidated -- no texture, resman or resource to read (logged once)");
         }
         s.Orig(self, height, codepoints, count, contrast, outlineBright, outlineOpacity, outData);
     }

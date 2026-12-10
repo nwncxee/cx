@@ -42,6 +42,14 @@ internal static class MapSelfCheck
                      "marker missing y is refused");
         check.Expect(!MapPolicy.SetMarker("bad2", "not-json"),
                      "malformed marker JSON is refused");
+        check.Expect(!MapPolicy.SetMarker("bad3", "{\"x\":0,\"y\":0,\"label\":\"\\udc00\"}")
+                     && !MapPolicy.SetPing("", "{\"x\":0,\"y\":0,\"label\":\"\\udc00\"}")
+                     && !MapPolicy.SetOverlay(".ar_x", "{\"resref\":\"\\ud800\"}"),
+                     "a lone surrogate escape in a JSON string is refused, not thrown");
+        bool nameThrew = false;
+        try { MapPolicy.SetMarker("bad4", "{\"\\ud800\":1,\"x\":0,\"y\":0}"); }
+        catch (Exception) { nameThrew = true; }
+        check.Expect(!nameThrew, "a lone surrogate escape in a JSON property name does not throw out of the handler");
 
         var list = new List<ServerMapMarker>();
         MapPolicy.CopyMarkersForArea("ar_crypt", list);

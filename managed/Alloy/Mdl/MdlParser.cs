@@ -24,6 +24,41 @@ public static class MdlParser
     /// <summary>Maximum raw model payload accepted by <see cref="Parse"/> (64 MiB).</summary>
     internal const int MaxModelBytes = 64 * 1024 * 1024;
 
+    /// <summary>Decoded bytes one parse may build per input byte. A real model expands by a small factor (welded
+    /// streams, per-frame copies, tangents); a hostile one -- every node aiming at one shared vertex pool, or an
+    /// animmesh of thousands of frames over thousands of faces -- expands by orders of magnitude.</summary>
+    private const long DecodeBytesPerInputByte = 32;
+
+    /// <summary>The decode budget's floor (256 MiB), so a small model is never refused for being small.</summary>
+    private const long DecodeBytesFloor = 256L << 20;
+
+    /// <summary>The running <see cref="Parse"/>'s decode budget on one thread: bytes it may still decode, armed
+    /// only inside it.</summary>
+    private sealed class DecodeState
+    {
+        internal long Left;
+        internal bool Armed;
+    }
+
+    /// <summary>Per thread, because the model cache parses on its worker while self-checks parse inline.</summary>
+    private static readonly System.Threading.ThreadLocal<DecodeState> _decode = new(() => new DecodeState());
+
+    /// <summary>Charge an allocation of <paramref name="count"/> elements of <paramref name="elemBytes"/> sized by
+    /// the file to the running parse's decode budget; past it the parse is refused (the throw lands in
+    /// <see cref="Parse"/>'s catch). Outside a parse -- a self-check calling a reader directly -- it is free.</summary>
+    internal static void Charge(long count, long elemBytes)
+    {
+        DecodeState s = _decode.Value!;
+        if (!s.Armed || count <= 0 || elemBytes <= 0) return;
+        long bytes = count > long.MaxValue / elemBytes ? long.MaxValue : count * elemBytes;
+        if (bytes > s.Left)
+        {
+            s.Left = 0;
+            throw new System.IO.InvalidDataException("decoded size passes the per-parse decode budget");
+        }
+        s.Left -= bytes;
+    }
+
     /// <summary>Parse <paramref name="data"/> as the model <paramref name="name"/>; null with
     /// <paramref name="error"/> set when the file is not a model this parser accepts. Optional
     /// <paramref name="beforePost"/> runs on the parsed tree right before <see cref="MdlPost.Run"/> so a worker
@@ -37,6 +72,10 @@ public static class MdlParser
         // ASCII one with its first keyword. ModelLoad.cs documents the same test on ReadSync's side.
         bool binary = BinaryPrimitives.ReadUInt32LittleEndian(data) == 0;
         ModelDef? m;
+        DecodeState budget = _decode.Value!;
+        (long left, bool armed) = (budget.Left, budget.Armed);
+        budget.Left = Math.Max(DecodeBytesFloor, DecodeBytesPerInputByte * data.Length);
+        budget.Armed = true;
         try
         {
             m = binary ? MdlBinary.Read(data, name, out error) : MdlAscii.Read(data, name, out error);
@@ -52,6 +91,10 @@ public static class MdlParser
         {
             error = $"{e.GetType().Name}: {e.Message}";
             return null;
+        }
+        finally
+        {
+            (budget.Left, budget.Armed) = (left, armed);
         }
         return m;
     }

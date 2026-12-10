@@ -198,6 +198,8 @@ internal static unsafe partial class LutPass
             "out-of-range JSON strength is refused");
         check.Expect(!ServerPolicy.Set(LutPolicy.AreaPolicyKey("ar_bad2"), "has spaces"),
             "malformed LUT resref is refused");
+        check.Expect(!LutPolicy.SetArea("ar_bad3", "{\"resref\":\"\\udc00\"}"),
+            "a lone surrogate escape in the LUT JSON is refused, not thrown");
 
         // Precedence checks
         var areaPolicy = new LutAreaRule("lut_pol_area", 0.9f, 1.2f);

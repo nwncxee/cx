@@ -533,6 +533,7 @@ public static unsafe partial class DbAnim
         if (n == 0 || c.Values.Length == 0) return 0f;
         if (n == 1) return c.Values[0];
         int st = Rows(c) * c.Columns;
+        if (!Holds(c, n, st, 1)) return 0f;
         Key(c, t, out int idx, out float a);
         if (idx == 0) return c.Values[0];
         if (idx >= n) return c.Values[(n - 1) * st];
@@ -550,6 +551,7 @@ public static unsafe partial class DbAnim
         if (n == 0 || c.Values.Length < 3) return default;
         if (n == 1) return V3(c.Values, 0);
         int st = Rows(c) * c.Columns;
+        if (!Holds(c, n, st, 3)) return default;
         if (!c.Bezier && n >= 3 && st == 3 && AnimKnobs.Curves.V)
         {
             PrecomputedCurve? curve = PrecomputedCurve.For(c);
@@ -585,6 +587,7 @@ public static unsafe partial class DbAnim
         if (n == 0 || c.Values.Length < 4) return Quaternion.Identity;
         if (n == 1) return Q4(c.Values, 0);
         int st = Rows(c) * c.Columns;
+        if (!Holds(c, n, st, 4)) return Quaternion.Identity;
         if (!c.Bezier && n >= 3 && st == 4 && AnimKnobs.Curves.V)
         {
             PrecomputedCurve? curve = PrecomputedCurve.For(c);
@@ -601,6 +604,13 @@ public static unsafe partial class DbAnim
         int k = (idx - 1) * st;
         return Slerp(Q4(c.Values, k), Q4(c.Values, k + st), a);
     }
+
+    /// <summary>Whether a multi-key track is as wide as its sampler reads (<paramref name="cols"/> columns) and holds
+    /// all <paramref name="n"/> rows of <paramref name="st"/> floats. The readers drop a track that does not, so
+    /// this only keeps a track built some other way from indexing past its own values.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool Holds(ControllerTrack c, int n, int st, int cols) =>
+        c.Columns >= cols && (long)n * st <= c.Values.Length;
 
     /// <summary>Rows per key: three for a Bezier track (value, in-tangent, out-tangent), one otherwise.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]

@@ -722,7 +722,13 @@ internal static class MdlAscii
         /// reallocate the whole array sixty thousand times.</summary>
         private readonly List<ControllerTrack> _ctl = new();
 
-        private void Add(ControllerTrack t) => _ctl.Add(t);
+        /// <summary>Keep a parsed track, unless it is shorter or narrower than what reads it
+        /// (<see cref="MdlBinary.TrackFits"/>): that one is counted in <see cref="Clamped"/> and dropped.</summary>
+        private void Add(ControllerTrack t)
+        {
+            if (!MdlBinary.TrackFits(t)) { Clamped++; return; }
+            _ctl.Add(t);
+        }
 
         /// <summary><c>AddGenericControllerSingle</c>: one key at time 0. Exactly four values are read as
         /// axis-angle and converted -- by value count, not by keyword.</summary>
@@ -745,6 +751,7 @@ internal static class MdlAscii
             if (bezier) cols /= 3;
             if (cols < 0) cols = 0;
             int per = bezier ? cols * 3 : cols;
+            MdlParser.Charge((long)keys.Length * (per + 1), sizeof(float));
             var t = new ControllerTrack
             {
                 Type = id,
@@ -1084,7 +1091,8 @@ internal static class MdlAscii
                 for (int i = 0; i < o.Length; i++)
                 {
                     ReadOnlySpan<byte> r = blob[(i * 0x2c)..];
-                    var k = new AurKey { N = BitConverter.ToInt32(r[40..]) };
+                    // A key holds ten floats at most; a larger stated count would size the track past them.
+                    var k = new AurKey { N = Math.Clamp(BitConverter.ToInt32(r[40..]), 0, 10) };
                     for (int c = 0; c < 10; c++) k.V[c] = BitConverter.ToSingle(r[(c * 4)..]);
                     o[i] = k;
                 }
@@ -1209,8 +1217,9 @@ internal static class MdlAscii
                 if (p.Length == 0) continue;
                 if (!byName.TryGetValue(p, out int pi) || pi == i) continue;
                 _parentOf[i] = pi;
-                kids[pi].Add(i);
             }
+            BreakParentCycles(n);
+            for (int i = 0; i < n; i++) if (_parentOf[i] >= 0) kids[_parentOf[i]].Add(i);
             if (_rootFile < 0)
             {
                 for (int i = 0; i < n; i++) if (_parentOf[i] < 0) { _rootFile = i; break; }
@@ -1224,11 +1233,14 @@ internal static class MdlAscii
             var order = new List<int>(n);
             var remap = new int[n];
             Array.Fill(remap, -1);
-            var work = new Stack<int>();
+            var work = new Stack<(int Node, int Depth)>();
             Walk(_rootFile, kids, order, remap, work);
             // Any node the tree never reached (an unresolvable `parent`) still exists in the file; the engine
-            // would have dereferenced NULL on it, so keeping it is strictly better than dropping it.
-            for (int i = 0; i < n; i++) if (remap[i] < 0) { Orphans++; Walk(i, kids, order, remap, work); }
+            // would have dereferenced NULL on it, so keeping it is strictly better than dropping it. Only a
+            // parentless node starts a walk, so each kept subtree stays in pre-order under its own top.
+            for (int i = 0; i < n; i++) if (remap[i] < 0 && _parentOf[i] < 0) { Orphans++; Walk(i, kids, order, remap, work); }
+            // What is still unreached sits deeper than MaxDepth: it is dropped, like the binary reader's walk.
+            Clamped += n - order.Count;
 
             var nodes = new NodeDef[order.Count];
             for (int i = 0; i < order.Count; i++)
@@ -1237,8 +1249,11 @@ internal static class MdlAscii
                 nd.Index = i;
                 nd.Parent = _parentOf[order[i]] < 0 ? -1 : remap[_parentOf[order[i]]];
                 List<int> k = kids[order[i]];
-                nd.Children = k.Count == 0 ? Array.Empty<int>() : new int[k.Count];
-                for (int c = 0; c < k.Count; c++) nd.Children[c] = remap[k[c]];
+                int kept = 0;
+                for (int c = 0; c < k.Count; c++) if (remap[k[c]] >= 0) kept++;
+                nd.Children = kept == 0 ? Array.Empty<int>() : new int[kept];
+                kept = 0;
+                for (int c = 0; c < k.Count; c++) if (remap[k[c]] >= 0) nd.Children[kept++] = remap[k[c]];
                 nodes[i] = nd;
             }
             Model.Nodes = nodes;
@@ -1361,20 +1376,43 @@ internal static class MdlAscii
         private static void Swap(int[] a, int i, int j) => (a[i], a[j]) = (a[j], a[i]);
 
         /// <summary>Pre-order flatten with an explicit stack: a hostile file can chain parents hundreds of
-        /// thousands deep, and a recursive walk would take the process down with it.</summary>
-        private static void Walk(int i, List<int>[] kids, List<int> order, int[] remap, Stack<int> work)
+        /// thousands deep, and a recursive walk would take the process down with it. Nothing below
+        /// <see cref="MdlBinary.MaxDepth"/> is taken, so every later recursive tree walk stays shallow.</summary>
+        private static void Walk(int i, List<int>[] kids, List<int> order, int[] remap, Stack<(int Node, int Depth)> work)
         {
             if (remap[i] >= 0) return;
             work.Clear();
-            work.Push(i);
+            work.Push((i, 0));
             while (work.Count != 0)
             {
-                int at = work.Pop();
+                var (at, depth) = work.Pop();
                 if (remap[at] >= 0) continue;
                 remap[at] = order.Count;
                 order.Add(at);
+                if (depth >= MdlBinary.MaxDepth) continue;
                 List<int> k = kids[at];
-                for (int c = k.Count - 1; c >= 0; c--) work.Push(k[c]);
+                for (int c = k.Count - 1; c >= 0; c--) work.Push((k[c], depth + 1));
+            }
+        }
+
+        /// <summary>A `parent` loop (a names b, b names a) would hand every tree walk after this one a cycle.
+        /// Each chain is followed once; the edge that closes a loop is cut, so that node becomes a parentless
+        /// orphan and the rest of the file keeps its shape.</summary>
+        private void BreakParentCycles(int n)
+        {
+            // 0 = not seen, 1 = on the chain being followed, 2 = known to end at a parentless node.
+            var state = new byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                int at = i;
+                while (at >= 0 && state[at] == 0)
+                {
+                    state[at] = 1;
+                    int up = _parentOf[at];
+                    if (up >= 0 && state[up] == 1) { _parentOf[at] = -1; break; }
+                    at = up;
+                }
+                for (at = i; at >= 0 && state[at] == 1; at = _parentOf[at]) state[at] = 2;
             }
         }
 

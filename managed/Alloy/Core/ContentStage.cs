@@ -100,9 +100,9 @@ internal static partial class ContentStage
     /// refusal instead of a hang.</summary>
     private const int MaxDepth = 8, MaxIncludes = 64;
 
-    /// <summary>The most text a stage may resolve to with its includes. The engine has no cap; the scans here are not
-    /// all linear in it, so a larger stage is refused rather than read.</summary>
-    private const int MaxStageChars = 1 << 19;
+    /// <summary>The most text a stage may resolve to with its includes, and the most one .shd file the chain hands back may
+    /// hold. The engine has no cap; the scans here are not all linear in it, so a larger stage is refused rather than read.</summary>
+    internal const int MaxStageChars = 1 << 19;
 
     /// <summary>The built-ins that say which layer and viewport a vertex lands in: the pass's to set, never a stage's.</summary>
     private static readonly Regex PassBuiltins = new(@"\bgl_(?:Layer|ViewportIndex)\b", RegexOptions.Compiled);
@@ -123,10 +123,25 @@ internal static partial class ContentStage
     /// <summary>Translate content stage <paramref name="resref"/>, whose text and includes <paramref name="chain"/> reads
     /// off the resource chain. <paramref name="env"/> is the environment's text, <paramref name="vanillaDefs"/> the lit
     /// stage's own vanilla macros (a fragment half; empty for a vertex or sky one) and <paramref name="ahead"/> the program's
-    /// text ahead of the region. A fragment half takes its vertex half's translation as <paramref name="vertex"/>.</summary>
+    /// text ahead of the region. A fragment half takes its vertex half's translation as <paramref name="vertex"/>.
+    /// The translation reads text a server supplies, so anything it throws on that text is the stage's refusal: the
+    /// region keeps its stub, and the client runs on.</summary>
     internal static Result Translate(string resref, bool fragment, Func<string, string?> chain, string env, string vanillaDefs,
                                      string ahead, int buildVersion, int buildRevision, Result? vertex = null, string partner = "",
                                      bool sky = false)
+    {
+        try
+        {
+            return TranslateText(resref, fragment, chain, env, vanillaDefs, ahead, buildVersion, buildRevision, vertex, partner, sky);
+        }
+        catch (Exception e)
+        {
+            return new Result { Refused = $"{resref}.shd did not translate ({e.GetType().Name}: {e.Message})" };
+        }
+    }
+
+    private static Result TranslateText(string resref, bool fragment, Func<string, string?> chain, string env, string vanillaDefs,
+                                        string ahead, int buildVersion, int buildRevision, Result? vertex, string partner, bool sky)
     {
         var r = new Result();
         string? stage = chain(resref);

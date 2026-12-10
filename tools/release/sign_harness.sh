@@ -1,7 +1,8 @@
 # shellcheck shell=bash disable=SC2034 # other and rc are read by the scripts that source this
 # Shared by sign.sh's approved examples and regression test: stub gh, ssign and osslsigncode on PATH stand in for
-# GitHub, Certum's cloud and the Authenticode check, and plant() fakes a draft release. ssh-keygen runs for real
-# with a throwaway key. Source it from the repo root; it sets repo, rc, tmp, tag, certum, other and $tmp/code.
+# GitHub, Certum's cloud and the Authenticode check, a git wrapper points sign.sh's fetch from GitHub at the case's
+# local origin, and plant() fakes a draft release. ssh-keygen and git run for real with a throwaway key and repos.
+# Source it from the repo root; it sets repo, rc, tmp, tag, certum, other and $tmp/code.
 repo=$PWD
 rc=0
 tmp=$(mktemp -d)
@@ -57,15 +58,34 @@ in="" hash=""
 while [ $# -gt 0 ]; do case "$1" in -in) in=$2 ;; -require-leaf-hash) hash=${2#sha256:} ;; esac; shift; done
 grep -q "SIGNED-LEAF:$hash" "$in"
 EOF
+# sign.sh fetches main and the tag from https://github.com/<repo>.git; the case's origin repo answers instead.
+cat > "$tmp/stubs/git" << EOF
+#!/usr/bin/env bash
+args=()
+for a in "\$@"; do case "\$a" in https://github.com/*) args+=("\$CASE/origin") ;; *) args+=("\$a") ;; esac; done
+exec $(command -v git) "\${args[@]}"
+EOF
 chmod +x "$tmp/stubs"/*
 
 ssh-keygen -q -t ed25519 -N '' -C cx-releases -f "$tmp/release-key"
 
-# A fresh case under $tmp/<name>: a tree holding sign.sh, and a draft whose Windows zip carries version.dll
-# with the text $2 (empty for unsigned), beside the rest of the files CI's Windows zip ships. Prints the case folder.
+# A fresh case under $tmp/<name>: a tree holding sign.sh, an origin repo whose main holds the tagged commit (or,
+# with $3 = off-main, a tag on a side commit main never reached), and a draft whose Windows zip carries
+# version.dll with the text $2 (empty for unsigned), beside the rest of the files CI's Windows zip ships.
+# Prints the case folder.
 plant() {
-  local case=$tmp/$1 dll=$2
+  local case=$tmp/$1 dll=$2 where=${3:-on-main}
   mkdir -p "$case/tree/tools/release" "$case/tree/packaging" "$case/draft" "$case/win"
+  local g=(git -c user.name=harness -c user.email=harness@example.invalid -c init.defaultBranch=main -c commit.gpgsign=false -c tag.gpgsign=false)
+  "${g[@]}" init -q "$case/tree"
+  "${g[@]}" init -q "$case/origin"
+  "${g[@]}" -C "$case/origin" commit -q --allow-empty -m reviewed
+  if [[ "$where" == off-main ]]; then
+    "${g[@]}" -C "$case/origin" checkout -q -b side
+    "${g[@]}" -C "$case/origin" commit -q --allow-empty -m unreviewed
+  fi
+  "${g[@]}" -C "$case/origin" tag "$tag"
+  [[ "$where" == off-main ]] && "${g[@]}" -C "$case/origin" checkout -q main
   cp "$repo/tools/release/sign.sh" "$case/tree/tools/release/"
   cp "$repo/tools/paths.py" "$case/tree/tools/"
   echo "cx-releases $(cat "$tmp/release-key.pub")" > "$case/tree/packaging/allowed_signers"
@@ -84,7 +104,7 @@ plant() {
 run() {
   local case=$1 input=$2; shift 2
   env CASE="$case" PATH="$tmp/stubs:$PATH" RELEASE_SIGN_KEY="$tmp/release-key" CERTUM_EMAIL=dev@example.com \
-    STUB_LEAF=$certum "$@" bash "$case/tree/tools/release/sign.sh" "$tag" < "$input" > "$case/out" 2>&1
+    STUB_LEAF=$certum RELEASE_CONFIRM_NOTES="$tag" "$@" bash "$case/tree/tools/release/sign.sh" "$tag" < "$input" > "$case/out" 2>&1
 }
 
 fail() { echo "!! $1"; rc=1; }

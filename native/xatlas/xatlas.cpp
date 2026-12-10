@@ -976,7 +976,7 @@ struct ArrayBase
 		XA_DEBUG_ASSERT(data);
 		XA_DEBUG_ASSERT(length > 0);
 		resize(length, true);
-		if (buffer && data && length > 0)
+		if (buffer && data && length > 0 && size == length) // CX (audit 2): nor does a failed one here
 			memcpy(buffer, data, length * elementSize);
 	}
 
@@ -985,7 +985,7 @@ struct ArrayBase
 		XA_DEBUG_ASSERT(elementSize == other.elementSize);
 		XA_DEBUG_ASSERT(size > 0);
 		other.resize(size, true);
-		if (other.buffer && buffer && size > 0)
+		if (other.buffer && buffer && size > 0 && other.size == size) // CX (audit 2): nor here
 			memcpy(other.buffer, buffer, size * elementSize);
 	}
 
@@ -1003,8 +1003,10 @@ struct ArrayBase
 	{
 		XA_DEBUG_ASSERT(index >= 0 && index <= size);
 		XA_DEBUG_ASSERT(value);
+		const uint32_t oldSize = size;
 		resize(size + 1, false);
 		XA_DEBUG_ASSERT(buffer);
+		if (size == oldSize) return; // CX (audit 2): a growth that failed writes nothing
 		if (buffer && index < size - 1)
 			memmove(buffer + elementSize * (index + 1), buffer + elementSize * index, elementSize * (size - 1 - index));
 		if (buffer && value)
@@ -1036,20 +1038,21 @@ struct ArrayBase
 	{
 		XA_DEBUG_ASSERT(value < buffer || value >= buffer + size);
 		XA_DEBUG_ASSERT(value);
+		const uint32_t oldSize = size;
 		resize(size + 1, false);
 		XA_DEBUG_ASSERT(buffer);
-		if (buffer && value)
+		if (buffer && value && size != oldSize) // CX (audit 2): a growth that failed writes nothing
 			memcpy(&buffer[(size - 1) * elementSize], value, elementSize);
 	}
 
 	void push_back(const ArrayBase &other)
 	{
 		XA_DEBUG_ASSERT(elementSize == other.elementSize);
-		if (other.size > 0) {
+		if (other.size > 0 && size + other.size > size) { // CX (audit 2): and a 32-bit sum that wraps is refused
 			const uint32_t oldSize = size;
 			resize(size + other.size, false);
 			XA_DEBUG_ASSERT(buffer);
-			if (buffer)
+			if (buffer && size != oldSize) // CX (audit 2): a growth that failed writes nothing
 				memcpy(buffer + oldSize * elementSize, other.buffer, other.size * other.elementSize);
 		}
 	}
@@ -1088,6 +1091,7 @@ struct ArrayBase
 
 	void resize(uint32_t newSize, bool exact)
 	{
+		const uint32_t oldSize = size;
 		size = newSize;
 		if (size > capacity) {
 			// First allocation is always exact. Otherwise, following allocations grow array to 150% of desired size.
@@ -1096,11 +1100,17 @@ struct ArrayBase
 				newBufferSize = size;
 			else
 				newBufferSize = size + (size >> 2);
-			setArrayCapacity(newBufferSize);
+			// CX (audit 2): a growth that could not be allocated leaves the array as it was, so no caller
+			// indexes past the buffer it still has. The 150% step is in 32 bits and can wrap below size, too.
+			if (newBufferSize < size || !setArrayCapacity(newBufferSize))
+				size = oldSize;
 		}
 	}
 
-	void setArrayCapacity(uint32_t newCapacity)
+	// CX (audit 2): false, with the old buffer and capacity kept, when the byte count passes 4 GiB or the
+	// allocation fails. Upstream multiplied in 32 bits, so a huge request wrapped to a small buffer that the
+	// caller then wrote past (a static mesh of huge extent, through BitImage::resize).
+	bool setArrayCapacity(uint32_t newCapacity)
 	{
 		XA_DEBUG_ASSERT(newCapacity >= size);
 		if (newCapacity == 0) {
@@ -1111,13 +1121,20 @@ struct ArrayBase
 			}
 		} else {
 			// realloc the buffer
+			const uint64_t bytes = (uint64_t)newCapacity * elementSize;
+			if (bytes > UINT32_MAX)
+				return false;
 #if XA_DEBUG_HEAP
-			buffer = XA_REALLOC_SIZE(memTag, buffer, newCapacity * elementSize);
+			uint8_t *newBuffer = XA_REALLOC_SIZE(memTag, buffer, (size_t)bytes);
 #else
-			buffer = XA_REALLOC_SIZE(MemTag::Default, buffer, newCapacity * elementSize);
+			uint8_t *newBuffer = XA_REALLOC_SIZE(MemTag::Default, buffer, (size_t)bytes);
 #endif
+			if (!newBuffer)
+				return false;
+			buffer = newBuffer;
 		}
 		capacity = newCapacity;
+		return true;
 	}
 
 #if XA_DEBUG_HEAP
@@ -1343,7 +1360,10 @@ public:
 	BitImage(uint32_t w, uint32_t h) : m_width(w), m_height(h), m_data(MemTag::BitImage)
 	{
 		m_rowStride = (m_width + 63) >> 6;
+		// CX (audit 2): an image whose words do not fit (see fits) comes out empty, 0x0.
+		if (!fits(m_rowStride, m_height)) { drop(); return; }
 		m_data.resize(m_rowStride * m_height);
+		if (m_data.size() != m_rowStride * m_height) { drop(); return; }
 		m_data.zeroOutMemory();
 	}
 
@@ -1358,17 +1378,23 @@ public:
 		other.m_height = m_height;
 		other.m_rowStride = m_rowStride;
 		m_data.copyTo(other.m_data);
+		if (other.m_data.size() != m_data.size()) other.drop(); // CX (audit 2)
 	}
 
 	void resize(uint32_t w, uint32_t h, bool discard)
 	{
 		const uint32_t rowStride = (w + 63) >> 6;
+		// CX (audit 2): upstream sized this in 32 bits; past fits, or on a failed allocation, the image is
+		// dropped to 0x0 rather than left with dimensions its buffer does not have.
+		if (!fits(rowStride, h)) { drop(); return; }
 		if (discard) {
 			m_data.resize(rowStride * h);
+			if (m_data.size() != rowStride * h) { drop(); return; }
 			m_data.zeroOutMemory();
 		} else {
 			Array<uint64_t> tmp;
 			tmp.resize(rowStride * h);
+			if (tmp.size() != rowStride * h) { drop(); return; }
 			memset(tmp.data(), 0, tmp.size() * sizeof(uint64_t));
 			// If only height has changed, can copy all rows at once.
 			if (rowStride == m_rowStride) {
@@ -1388,15 +1414,21 @@ public:
 	bool get(uint32_t x, uint32_t y) const
 	{
 		XA_DEBUG_ASSERT(x < m_width && y < m_height);
-		const uint32_t index = (x >> 6) + y * m_rowStride;
-		return (m_data[index] & (UINT64_C(1) << (uint64_t(x) & UINT64_C(63)))) != 0;
+		// CX (audit 2): a bit outside the buffer reads as clear (upstream read it unchecked).
+		const uint64_t index = (x >> 6) + (uint64_t)y * m_rowStride;
+		if (index >= m_data.size())
+			return false;
+		return (m_data[(uint32_t)index] & (UINT64_C(1) << (uint64_t(x) & UINT64_C(63)))) != 0;
 	}
 
 	void set(uint32_t x, uint32_t y)
 	{
 		XA_DEBUG_ASSERT(x < m_width && y < m_height);
-		const uint32_t index = (x >> 6) + y * m_rowStride;
-		m_data[index] |= UINT64_C(1) << (uint64_t(x) & UINT64_C(63));
+		// CX (audit 2): a bit outside the buffer is not written (upstream wrote it unchecked: the heap overflow).
+		const uint64_t index = (x >> 6) + (uint64_t)y * m_rowStride;
+		if (index >= m_data.size())
+			return;
+		m_data[(uint32_t)index] |= UINT64_C(1) << (uint64_t(x) & UINT64_C(63));
 		XA_DEBUG_ASSERT(get(x, y));
 	}
 
@@ -1433,6 +1465,7 @@ public:
 	void dilate(uint32_t padding)
 	{
 		BitImage tmp(m_width, m_height);
+		if (tmp.m_data.size() != m_data.size()) { drop(); return; } // CX (audit 2): no room for the copy
 		for (uint32_t p = 0; p < padding; p++) {
 			tmp.zeroOutMemory();
 			for (uint32_t y = 0; y < m_height; y++) {
@@ -1461,6 +1494,20 @@ public:
 	}
 
 private:
+	// CX (audit 2): the word count an image may hold, so its bytes stay within ArrayBase's 4 GiB and every
+	// 32-bit word index in this class is exact.
+	static bool fits(uint32_t rowStride, uint32_t h)
+	{
+		return (uint64_t)rowStride * h <= UINT32_MAX / sizeof(uint64_t);
+	}
+
+	// CX (audit 2): the safe state for an image that could not be sized: 0x0, which every loop here skips.
+	void drop()
+	{
+		m_width = m_height = m_rowStride = 0;
+		m_data.clear();
+	}
+
 	uint32_t m_width;
 	uint32_t m_height;
 	uint32_t m_rowStride; // In uint64_t's

@@ -151,9 +151,10 @@ public static unsafe partial class DbAnim
             st.RootGen = gen;
             st.Anchor = first;
             st.Count = n;
+            int[]? slotNode = isMap ? SlotNodes(skin, bones, slots) : null;
             for (int b = 0; b < slots; b++)
             {
-                int node = isMap ? MapNode(bones, b) : (b < bones.Length ? bones[b] : -1);
+                int node = slotNode != null ? slotNode[b] : (b < bones.Length ? bones[b] : -1);
                 int bp = node < 0 ? -1 : FindPart(first, n, boneModel, node);
                 if (bp < 0 || (rest == null && (uint)node >= (uint)skin.BindRotation.Length))
                 {
@@ -252,9 +253,10 @@ public static unsafe partial class DbAnim
         if ((uint)meshNode >= (uint)model.Nodes.Length) return null;
         var r = new Matrix4x4[slots];
         Matrix4x4 meshRest = RestWorld(model, meshNode);
+        int[]? slotNode = isMap ? SlotNodes(skin, map, slots) : null;
         for (int b = 0; b < slots; b++)
         {
-            int node = isMap ? MapNode(map, b) : (b < map.Length ? map[b] : -1);
+            int node = slotNode != null ? slotNode[b] : (b < map.Length ? map[b] : -1);
             if ((uint)node >= (uint)model.Nodes.Length
                 || !Matrix4x4.Invert(RestWorld(model, node), out Matrix4x4 inv))
             {
@@ -282,6 +284,22 @@ public static unsafe partial class DbAnim
         }
         return w;
     }
+
+    /// <summary>Every slot's <see cref="MapNode"/> answer at once (the FIRST node naming it, or -1), built in one
+    /// pass and kept per <see cref="SkinDef"/>. Asking <see cref="MapNode"/> slot by slot is slots x nodes, and a
+    /// hostile skin can state 32768 slots over a 65536-entry map.</summary>
+    private static int[] SlotNodes(SkinDef skin, int[] map, int slots)
+    {
+        if (_slotNodes.TryGetValue(skin, out int[]? have) && have.Length == slots) return have;
+        var r = new int[slots];
+        Array.Fill(r, -1);
+        for (int n = map.Length - 1; n >= 0; n--)
+            if ((uint)map[n] < (uint)slots) r[map[n]] = n;
+        _slotNodes.AddOrUpdate(skin, r);
+        return r;
+    }
+
+    private static readonly ConditionalWeakTable<SkinDef, int[]> _slotNodes = new();
 
     /// <summary>The model node whose bone-map entry is slot <paramref name="b"/>, or -1. Linear over the
     /// map, which is the model's node count; a skinmesh addresses a few dozen slots and only on the frames its

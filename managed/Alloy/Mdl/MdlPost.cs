@@ -664,6 +664,7 @@ internal static class MdlPost
         {
             Vector3[] flat = a.Positions[0];
             int frames = flat.Length / preVerts;
+            MdlParser.Charge((long)Math.Max(0, frames) * preVerts, 12);
             var o = new Vector3[Math.Max(0, frames)][];
             for (int f = 0; f < o.Length; f++)
             {
@@ -676,6 +677,7 @@ internal static class MdlPost
         {
             Vector2[] flat = a.Uvs[0];
             int frames = flat.Length / preTverts;
+            MdlParser.Charge((long)Math.Max(0, frames) * preTverts, 8);
             var o = new Vector2[Math.Max(0, frames)][];
             for (int f = 0; f < o.Length; f++)
             {
@@ -693,6 +695,9 @@ internal static class MdlPost
     private static void CompactAnim(AnimMeshDef a, List<int> srcVert, List<int> srcTvert, List<int> srcNormal)
     {
         int nv = srcVert.Count;
+        // Welded vertices can far outnumber authored ones, so every frame of every stream is charged again.
+        MdlParser.Charge(((long)a.Positions.Length + a.Normals.Length) * nv, 12);
+        MdlParser.Charge((long)a.Uvs.Length * nv, 8);
         for (int f = 0; f < a.Positions.Length; f++)
         {
             Vector3[] src = a.Positions[f];
@@ -725,6 +730,7 @@ internal static class MdlPost
     {
         int frames = a.Positions.Length;
         if (frames == 0 || normalCount == 0) return;
+        MdlParser.Charge((long)frames * normalCount, 12);
         var outp = new Vector3[frames][];
         for (int f = 0; f < frames; f++)
         {
@@ -823,22 +829,24 @@ internal static class MdlPost
         int seed = super.NodeIdNext + 1;
         foreach (NodeDef n in model.Nodes) n.PartNumber = seed + n.FileIndex;
         model.NodeIdNext = seed + model.Nodes.Length;
-        Walk(0, 0);
+        Walk(0, 0, 0);
         model.NodeIdsSynced = true;
 
         // The match is SCOPED: a child is looked for among its counterpart's children, and a node the
         // supermodel does not have takes -1 and its own subtree is not visited at all -- so that subtree keeps
         // the numbers the file order gave it.
-        void Walk(int a, int b)
+        // Depth-capped like the parser's own walk, so a hostile tree cannot exhaust the stack here.
+        void Walk(int a, int b, int depth)
         {
             model.Nodes[a].PartNumber = super.Nodes[b].PartNumber;
+            if (depth >= MdlBinary.MaxDepth) return;
             foreach (int c in model.Nodes[a].Children)
             {
                 int match = -1;
                 foreach (int d in super.Nodes[b].Children)
                     if (string.Equals(model.Nodes[c].Name, super.Nodes[d].Name, StringComparison.OrdinalIgnoreCase))
                     { match = d; break; }
-                if (match >= 0) Walk(c, match);
+                if (match >= 0) Walk(c, match, depth + 1);
                 else model.Nodes[c].PartNumber = -1;
             }
         }

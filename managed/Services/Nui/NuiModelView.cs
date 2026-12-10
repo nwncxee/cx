@@ -260,6 +260,12 @@ internal static unsafe partial class NuiModelView
         bool sized = TrySize(key, out int w, out int h);
         string standin = Policy(key, "standin", "");
         StandinImage(standin, w, h, sized, Policy(key, "standinrect", ""), key, out uint[] px, out int pw, out int ph);
+        if (!sized && (pw > MaxSize || ph > MaxSize))
+        {
+            // An undeclared size takes the stand-in's, which is the doll's target: past MaxSize it is fitted inside it, aspect kept.
+            FitInside(pw, ph, MaxSize, out w, out h);
+            StandinImage(standin, w, h, true, Policy(key, "standinrect", ""), key, out px, out pw, out ph);
+        }
         _s.PendingKey = key; _s.PendingPixels = px; _s.PendingW = pw; _s.PendingH = ph; _s.PendingStandin = standin;
         return true;
     }
@@ -777,6 +783,15 @@ internal static unsafe partial class NuiModelView
         if (!v.Owned) UploadStandin(s, v);
     }
 
+    /// <summary><paramref name="w"/> x <paramref name="h"/> scaled down to fit <paramref name="max"/> on both sides, aspect kept, each side at least 1.</summary>
+    internal static void FitInside(int w, int h, int max, out int fw, out int fh)
+    {
+        if (w <= max && h <= max) { fw = w; fh = h; return; }
+        long big = Math.Max(w, h);
+        fw = (int)Math.Max(1, (long)w * max / big);
+        fh = (int)Math.Max(1, (long)h * max / big);
+    }
+
     /// <summary>The TGA pixels for the stand-in resref <paramref name="standin"/> cut to <paramref name="rect"/>, or a transparent one.</summary>
     private static void StandinImage(string standin, int w, int h, bool sized, string rect, string key, out uint[] px, out int pw, out int ph)
     {
@@ -815,6 +830,9 @@ internal static unsafe partial class NuiModelView
         for (int i = 0; i < 9; i++) b[i] = (byte)"@model:me"[i];
         b[9] = 0;
         check.Expect(KeyOf(b) == "me", "the key is what follows the prefix");
+        FitInside(4096, 2048, MaxSize, out int fw, out int fh);
+        FitInside(300, 200, MaxSize, out int kw, out int kh);
+        check.Expect(fw == MaxSize && fh == MaxSize / 2 && kw == 300 && kh == 200, $"an unsized 4096x2048 stand-in fits as {fw}x{fh}, a 300x200 one as {kw}x{kh}");
         ServerPolicy.Clear();
         ServerPolicy.Set("model.t.fitzone", "0.9,0.1");
         ServerPolicy.Set("model.t.dragrange", "x");

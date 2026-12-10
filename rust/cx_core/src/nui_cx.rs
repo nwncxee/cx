@@ -8,7 +8,9 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::policy_store::{MAX_LINES, RefusalKind, refusal_kind_of, scan_policy_lines};
+use crate::policy_store::{
+    MAX_LINES, MAX_PROP_KEY_BYTES, RefusalKind, refusal_kind_of, scan_policy_lines,
+};
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -541,11 +543,74 @@ pub struct CxPlan {
     pub refused: Vec<CxRefusal>,
     pub headless: bool,
     pub payload_bind: Option<String>,
+    /// Window `cx` entries dropped past `CX_MAX_PLAN_ENTRIES`.
+    pub dropped: usize,
+}
+
+/// Most sets plus refusals one window's `cx` members yield: a real window declares a handful of settings, so
+/// 512 is far above real content and bounds what a server-built window can make the client copy and log.
+/// A headless `cx_policy` plan is not held to it: `MAX_LINES` and the policy packet cap bound that path.
+pub const CX_MAX_PLAN_ENTRIES: usize = 512;
+
+/// Bytes of an over-long key a refusal keeps, so a refused key never carries the server's whole string.
+pub const CX_REFUSED_KEY_PREVIEW: usize = 64;
+
+/// Whether `plan` has room for one more window entry; counts the drop when it does not.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn room(plan: &mut CxPlan) -> bool {
+    if plan.headless || plan.sets.len() + plan.refused.len() < CX_MAX_PLAN_ENTRIES {
+        true
+    } else {
+        plan.dropped += 1;
+        false
+    }
+}
+
+/// Whether the key the `parts` compose stays within `MAX_PROP_KEY_BYTES`, checked before composing it.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn key_fits(parts: &[&str]) -> bool {
+    parts.iter().map(|p| p.len()).sum::<usize>() <= MAX_PROP_KEY_BYTES
+}
+
+/// The head of `s`, at most `CX_REFUSED_KEY_PREVIEW` bytes on a char boundary, marked when cut.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn clip_key(s: &str) -> String {
+    if s.len() <= CX_REFUSED_KEY_PREVIEW {
+        return String::from(s);
+    }
+    let mut e = CX_REFUSED_KEY_PREVIEW;
+    while e > 0 && !s.is_char_boundary(e) {
+        e -= 1;
+    }
+    format!("{}...", &s[..e])
+}
+
+/// Refuse a key the `parts` would compose past `MAX_PROP_KEY_BYTES`, naming only its clipped head.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn refuse_long_key(plan: &mut CxPlan, parts: &[&str], what: &str) {
+    let mut head = String::new();
+    'parts: for p in parts {
+        for c in p.chars() {
+            if head.len() >= CX_REFUSED_KEY_PREVIEW {
+                head.push_str("...");
+                break 'parts;
+            }
+            head.push(c);
+        }
+    }
+    let reason = format!("{what} is longer than {MAX_PROP_KEY_BYTES} bytes");
+    refuse(plan, head, String::new(), &reason);
 }
 
 #[inline]
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn refuse(plan: &mut CxPlan, key: String, value: String, reason: &str) {
+    if !room(plan) {
+        return;
+    }
+    let key = if key.len() > MAX_PROP_KEY_BYTES { clip_key(&key) } else { key };
     let kind = refusal_kind_of(key.as_bytes());
     plan.refused.push(CxRefusal {
         kind,
@@ -606,6 +671,9 @@ fn scalar_with_mode(
     allow_binds: bool,
     invalid_reason: &str,
 ) {
+    if !room(plan) {
+        return;
+    }
     match &v.kind {
         JsonKind::Str(_) | JsonKind::Num | JsonKind::Bool(_) => {
             plan.sets.push(CxSet {
@@ -837,10 +905,17 @@ fn translate_window(plan: &mut CxPlan, window_id: &str, cx: &JsonNode, src: &str
         );
         return;
     };
+    if !key_fits(&["nui.", window_id, "."]) {
+        refuse_long_key(plan, &["nui.", window_id], "the window id");
+        return;
+    }
     for (name, val) in entries {
         match name.as_str() {
             "cardstyle" => {
                 if matches!(val.kind, JsonKind::Obj(_)) {
+                    if !room(plan) {
+                        continue;
+                    }
                     plan.sets.push(CxSet {
                         key: String::from("cardstyle"),
                         value: String::from(val.raw(src)),
@@ -858,7 +933,11 @@ fn translate_window(plan: &mut CxPlan, window_id: &str, cx: &JsonNode, src: &str
             "held" => {
                 if let JsonKind::Obj(held_entries) = &val.kind {
                     for (hn, hv) in held_entries {
-                        scalar(plan, format!("held.{hn}"), hv, src);
+                        if key_fits(&["held.", hn]) {
+                            scalar(plan, format!("held.{hn}"), hv, src);
+                        } else {
+                            refuse_long_key(plan, &["held.", hn], "the held key");
+                        }
                     }
                 } else {
                     refuse(
@@ -870,7 +949,11 @@ fn translate_window(plan: &mut CxPlan, window_id: &str, cx: &JsonNode, src: &str
                 }
             }
             other => {
-                scalar(plan, format!("nui.{window_id}.{other}"), val, src);
+                if key_fits(&["nui.", window_id, ".", other]) {
+                    scalar(plan, format!("nui.{window_id}.{other}"), val, src);
+                } else {
+                    refuse_long_key(plan, &["nui.", window_id, ".", other], "the window key");
+                }
             }
         }
     }
@@ -887,6 +970,10 @@ fn translate_model(plan: &mut CxPlan, owner: &JsonNode, settings: &JsonNode, src
         );
         return;
     };
+    if !key_fits(&["model.", &key, "."]) {
+        refuse_long_key(plan, &["model.", &key], "the model key");
+        return;
+    }
     let JsonKind::Obj(entries) = &settings.kind else {
         refuse(
             plan,
@@ -897,7 +984,11 @@ fn translate_model(plan: &mut CxPlan, owner: &JsonNode, settings: &JsonNode, src
         return;
     };
     for (name, val) in entries {
-        scalar(plan, format!("model.{key}.{name}"), val, src);
+        if key_fits(&["model.", &key, ".", name]) {
+            scalar(plan, format!("model.{key}.{name}"), val, src);
+        } else {
+            refuse_long_key(plan, &["model.", &key, ".", name], "the model key");
+        }
     }
 }
 
@@ -916,12 +1007,21 @@ fn translate_element(plan: &mut CxPlan, owner: &JsonNode, cx: &JsonNode, src: &s
         JsonKind::Str(s) if !s.is_empty() => Some(s.as_str()),
         _ => None,
     });
+    if let Some(id_str) = id
+        && !key_fits(&["held.pick.", id_str])
+    {
+        refuse_long_key(plan, &["cx.", id_str], "the element id");
+        return;
+    }
     for (name, val) in entries {
         match name.as_str() {
             "model" => translate_model(plan, owner, val, src),
             "card" => {
                 if let Some(id_str) = id {
                     if matches!(val.kind, JsonKind::Obj(_) | JsonKind::Arr(_)) {
+                        if !room(plan) {
+                            continue;
+                        }
                         plan.sets.push(CxSet {
                             key: format!("card.{id_str}"),
                             value: String::from(val.raw(src)),
@@ -1020,6 +1120,14 @@ pub fn translate(window_id: &str, json: &str) -> CxPlan {
         if name != CX_MEMBER {
             walk_elements(&mut plan, val, json);
         }
+    }
+    if plan.dropped > 0 {
+        plan.refused.push(CxRefusal {
+            kind: refusal_kind_of(b"cx"),
+            key: String::from("cx"),
+            value: format!("{} more", plan.dropped),
+            reason: format!("more than {CX_MAX_PLAN_ENTRIES} cx settings in one window"),
+        });
     }
     plan
 }
@@ -1339,5 +1447,87 @@ mod tests {
         assert!(!w.headless);
         assert_eq!(w.payload_bind, None);
         assert_eq!(w.sets, vec![CxSet { key: "nui.w1.fadein".into(), value: "120".into(), bind: None }]);
+    }
+
+    fn members(n: usize) -> String {
+        let mut s = String::new();
+        for i in 0..n {
+            if i > 0 {
+                s.push(',');
+            }
+            s.push_str(&format!("\"m{i}\":1"));
+        }
+        s
+    }
+
+    #[test]
+    fn long_window_id_refuses_the_window_cx_block_once() {
+        let id = "w".repeat(MAX_PROP_KEY_BYTES);
+        let json = format!(r#"{{"type":"window","cx":{{{}}}}}"#, members(100));
+        let p = translate(&id, &json);
+        assert!(p.sets.is_empty());
+        assert_eq!(p.refused.len(), 1);
+        assert!(p.refused[0].key.len() <= CX_REFUSED_KEY_PREVIEW + 3);
+        assert!(p.refused[0].key.starts_with("nui.www"));
+        // A window id that fits keeps its members.
+        let p = translate("w1", &json);
+        assert_eq!(p.sets.len(), 100);
+        assert!(p.refused.is_empty());
+    }
+
+    #[test]
+    fn long_model_key_refuses_the_model_block_once() {
+        let key = "k".repeat(MAX_PROP_KEY_BYTES);
+        let json = format!(
+            r#"{{"type":"window","root":{{"value":"@model:{key}","cx":{{"model":{{{}}}}}}}}}"#,
+            members(100)
+        );
+        let p = translate("w1", &json);
+        assert!(p.sets.is_empty());
+        assert_eq!(p.refused.len(), 1);
+        assert!(p.refused[0].key.starts_with("model.kkk"));
+        assert!(p.refused[0].key.len() <= CX_REFUSED_KEY_PREVIEW + 3);
+        let p = translate("w1", r#"{"root":{"value":"@model:orb","cx":{"model":{"spin":2}}}}"#);
+        assert_eq!(p.sets, vec![CxSet { key: "model.orb.spin".into(), value: "2".into(), bind: None }]);
+    }
+
+    #[test]
+    fn long_element_id_refuses_the_element_cx_block() {
+        let id = "e".repeat(MAX_PROP_KEY_BYTES);
+        let json = format!(r#"{{"root":{{"id":"{id}","cx":{{"pick":1,"card":{{}}}}}}}}"#);
+        let p = translate("w1", &json);
+        assert!(p.sets.is_empty());
+        assert_eq!(p.refused.len(), 1);
+        assert!(p.refused[0].key.len() <= CX_REFUSED_KEY_PREVIEW + 3);
+    }
+
+    #[test]
+    fn window_cx_entries_stop_at_the_plan_cap() {
+        let json = format!(r#"{{"type":"window","cx":{{{}}}}}"#, members(CX_MAX_PLAN_ENTRIES + 100));
+        let p = translate("w1", &json);
+        assert_eq!(p.sets.len(), CX_MAX_PLAN_ENTRIES);
+        assert_eq!(p.dropped, 100);
+        assert_eq!(p.refused.len(), 1);
+        assert_eq!(p.refused[0].value, "100 more");
+        // Headless policy plans are bounded by MAX_LINES and the packet cap, not this one.
+        let mut obj = String::new();
+        for i in 0..(CX_MAX_PLAN_ENTRIES + 10) {
+            if i > 0 {
+                obj.push(',');
+            }
+            obj.push_str(&format!("\"k{i}\":1"));
+        }
+        let p = translate("w1", &format!(r#"{{"cx_policy":{{{obj}}}}}"#));
+        assert_eq!(p.sets.len(), CX_MAX_PLAN_ENTRIES + 10);
+        assert_eq!(p.dropped, 0);
+    }
+
+    #[test]
+    fn clip_key_cuts_on_a_char_boundary() {
+        assert_eq!(clip_key("short"), "short");
+        let s = "\u{e9}".repeat(CX_REFUSED_KEY_PREVIEW);
+        let c = clip_key(&s);
+        assert!(c.ends_with("..."));
+        assert!(c.len() <= CX_REFUSED_KEY_PREVIEW + 3);
     }
 }

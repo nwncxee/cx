@@ -106,7 +106,7 @@ internal static class LutPolicy
                     fade = ff;
                 }
             }
-            catch (JsonException ex)
+            catch (Exception ex) when (ex is JsonException or InvalidOperationException)
             {
                 return Refuse(fullKey, value, $"invalid JSON: {ex.Message}");
             }
@@ -173,6 +173,8 @@ internal static class LutPolicy
         return false;
     }
 
+    /// <summary>A JSON string field. A lone surrogate escape (in the value or a property name) parses but throws
+    /// <see cref="InvalidOperationException"/> here; <see cref="SetArea"/> catches it and refuses the line.</summary>
     private static bool TryGetString(JsonElement obj, string name, out string? value)
     {
         if (obj.TryGetProperty(name, out JsonElement el) && el.ValueKind == JsonValueKind.String)

@@ -513,8 +513,42 @@ internal static partial class ContentStage
                                      AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
         check.Expect(layer.Refused != null && layer.Refused.Contains("gl_Layer") && layerNote.Refused == null,
                      $"a vertex stage writing gl_Layer is not refused, or one naming it in a comment is ({layer.Refused} / {layerNote.Refused})");
+        Hostile(check);
         log.Info(check.Ok ? "ContentStage.SelfCheck: passed" : "ContentStage.SelfCheck: FAILED");
         return check.Ok;
+    }
+
+    /// <summary>Server text the scans must survive: each case threw out of the translation, or crawled through a
+    /// backtracking pattern, before. Oracle: the text read by hand -- what each scan must answer on it.</summary>
+    private static void Hostile(Checker check)
+    {
+        // a constructor the text ends inside, its last comma the last character: no last argument to read
+        const string Open = "gl_FragColor = vec4(0.0, 0.0,";
+        check.Expect(!KeepsAlpha(Open, Open.IndexOf("vec4(", StringComparison.Ordinal) + 5),
+                     "a vec4( the text ends inside does not read as keeping the colour's alpha");
+        Result open = Translate("cx_sc_open", true, n => n == "cx_sc_open" ? "#define SHADER_TYPE 2\n#include \"inc_standard\"\n"
+                                + "void main()\n{\n    ApplyStandardShader();\n    " + Open : null,
+                                AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        check.Expect(open.Refused == null || !open.Refused.Contains("did not translate", StringComparison.Ordinal),
+                     $"a stage ending inside a constructor is read, not thrown on ({open.Refused})");
+        check.Expect(Keyholing("#define KEYHOLING 99999999999\n") == int.MaxValue && Keyholing("#define KEYHOLING 0\n") == 0,
+                     "a KEYHOLING past int's range reads as on, not as an overflow");
+        // the patterns that backtracked: each answers on a run of a quarter-million characters, and still on the real thing
+        string run = new(' ', 1 << 18);
+        check.Expect(!WritesAlpha("FragmentColor." + new string('a', 1 << 18)) && WritesAlpha("FragmentColor . ar *= x;")
+                     && !WritesAlpha("FragmentColor.a == 1.0") && !WritesAlpha("gl_FragColor.xyz = v;"),
+                     "the alpha swizzle write reads a long letter run as no write, and the real ones as they are");
+        check.Expect(!GlobalDecl.IsMatch("float a" + run + "x") && GlobalDecl.Match("const vec3 k[2] = vec3[](vec3(1), vec3(2));").Groups[3].Value
+                     == "k[2] = vec3[](vec3(1), vec3(2))", "a file-scope declaration with no ';' is none, and a real one keeps its declarators");
+        string decls = string.Concat(Enumerable.Repeat("a b=", 1 << 16)) + "}";
+        check.Expect(!LocalDecl.Match(decls, 0, decls.Length).Success
+                     && LocalDecl.Match("xx float glow = 0.5, other = 1.0;", 3, 30) is { Success: true, Index: 3, Length: 30 },
+                     "a run of unterminated local declarations is none, and one is read only where the statement starts");
+        check.Expect(Comments.Replace(string.Concat(Enumerable.Repeat("/* ", 1 << 17)), " ") == " "
+                     && Comments.Replace("a /* b */ c // d\ne /* f", " ") == "a   c  \ne  ",
+                     "an unclosed block comment runs to the end of the text, read in one pass");
+        check.Expect(!UniformDecl.IsMatch("uniform float a" + run + "x") && UniformDecl.Match("uniform vec4 vTint ;  ").Groups[2].Value == "vTint",
+                     "a uniform with no ';' is none, and a real one keeps its name");
     }
 
     /// <summary>The shape of the bif's own <c>vslit_nm</c>/<c>fslit_nm</c>, hand-written. The oracle for every

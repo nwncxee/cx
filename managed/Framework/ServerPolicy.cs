@@ -32,11 +32,17 @@ public static class ServerPolicy
     public const int MaxValueBytes = 64 * 1024;
     /// <summary>The most component properties held at once; a new key past it is refused.</summary>
     public const int MaxProps = 4096;
+    /// <summary>Distinct (place, exception type) pairs <see cref="Contain"/> logs; far above the handful of places and
+    /// exception types there are, so a hostile server cannot grow the set or flood the log.</summary>
+    private const int MaxContainedKinds = 64;
+    /// <summary>SDL's Escape key code, which <see cref="IsReservedServerKey"/> also refuses.</summary>
+    private const int EscapeCode = 27;   // not-an-offset: an SDL key code
 
     private static readonly List<Knob> _held = new();
     private static readonly object _lock = new();
     private static readonly List<(string Prefix, Func<string, string, bool> Set, Action<string> Release, Func<string> Report)> _handlers = new();
     private static readonly List<Action> _onClear = new();
+    private static readonly HashSet<string> _contained = new();
 
     /// <summary>Bumps on every change; a window re-reads its properties when it moves (a field compare per frame).</summary>
     public static int Epoch => RustHost.PolicyEpoch;
@@ -116,8 +122,23 @@ public static class ServerPolicy
             reason = $"{k.Key} cannot be bound to Escape or Mouse1-3 by a server";
             return false;
         }
+        if (k.BindsKey is { } binds && value is { Length: > 0 } && RowBindsReservedKey(value, binds))
+        {
+            reason = $"{k.Key} cannot bind Escape or Mouse1-3 for a server";
+            return false;
+        }
         reason = "";
         return true;
+    }
+
+    /// <summary>True when a text key row (<see cref="Knob.BindsKey"/>, e.g. <c>quickbar.keys</c>) binds Escape or
+    /// Mouse1-Mouse3 in any of its space-separated chords. Cold: a server hold.</summary>
+    private static bool RowBindsReservedKey(string row, Func<string, int, bool> binds)
+    {
+        if (binds(row, EscapeCode)) return true;
+        foreach (string tok in row.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
+            if (tok != "-" && IsReservedServerKey(tok)) return true;
+        return false;
     }
 
     /// <summary>True when <paramref name="spec"/> binds Escape or Mouse1-Mouse3 (LMB/MMB/RMB), which a server
@@ -188,19 +209,36 @@ public static class ServerPolicy
         foreach (var h in handlers)
             if (key.StartsWith(h.Prefix, StringComparison.OrdinalIgnoreCase))
             {
-                bool ok = h.Set(key[h.Prefix.Length..], value);
+                bool ok;
+                // A handler that throws on what the server sent (a lone surrogate escape in its JSON, say) refuses
+                // that line alone: the exception must not reach the [UnmanagedCallersOnly] caller and end the process.
+                try { ok = h.Set(key[h.Prefix.Length..], value); }
+                catch (Exception e) { Contain("ServerPolicy.Set", e); return Refuse(PolicyRefusals.KindOf(key), key, value, Unreadable(e)); }
                 if (ok) PolicyRefusals.Forget(key);
                 return ok;
             }
         if (KnobGroup.Find(key) is { } k)
         {
-            if (!Holdable(k, value, out string why)) return Refuse(RefusalKind.Knob, key, value, why);
             lock (_lock)
             {
-                if (value.Length == 0) { k.Release(); _held.Remove(k); }
-                else if (!k.Enforce(value)) return Refuse(RefusalKind.Knob, key, value, "the knob does not take that value");
-                else if (!_held.Contains(k)) _held.Add(k);
-                RustHost.PolicyBumpEpoch();
+                try
+                {
+                    if (!Holdable(k, value, out string why)) return Refuse(RefusalKind.Knob, key, value, why);
+                    if (value.Length == 0) { k.Release(); _held.Remove(k); }
+                    else if (!k.Enforce(value))
+                        return k.MissesLocalList(value)
+                            ? Refuse(RefusalKind.Knob, key, value, "not a value this client lists (kept local: not sent to the server)", localOnly: true)
+                            : Refuse(RefusalKind.Knob, key, value, "the knob does not take that value");
+                    else if (!_held.Contains(k)) _held.Add(k);
+                    RustHost.PolicyBumpEpoch();
+                }
+                catch (Exception e)
+                {
+                    // A knob that took the hold before its side effect threw stays tracked, so the session's end releases it.
+                    if (k.Enforced && !_held.Contains(k)) _held.Add(k);
+                    Contain("ServerPolicy.Set", e);
+                    return Refuse(RefusalKind.Knob, key, value, Unreadable(e));
+                }
             }
             PolicyRefusals.Forget(key);
             return true;
@@ -214,12 +252,31 @@ public static class ServerPolicy
         return true;
     }
 
-    /// <summary>A line the client did not take: logged and listed by <c>/policy</c>. Always false, for the caller to return.</summary>
-    private static bool Refuse(RefusalKind kind, string key, string value, string reason)
+    /// <summary>A line the client did not take: logged and listed by <c>/policy</c>. Always false, for the caller to return.
+    /// <paramref name="localOnly"/>: the cause is the player's machine, so it is not relayed to the server
+    /// (<see cref="PolicyRefusals.Add"/>).</summary>
+    private static bool Refuse(RefusalKind kind, string key, string value, string reason, bool localOnly = false)
     {
-        Log?.Info($"ServerPolicy: refused '{key}': {reason}");
-        PolicyRefusals.Add(kind, key, value, reason);
+        // A server's key can be any length; the log line keeps its head (64 chars).
+        Log?.Info($"ServerPolicy: refused '{(key.Length > 64 ? key[..64] + "..." : key)}': {reason}");
+        PolicyRefusals.Add(kind, key, value, reason, localOnly);
         return false;
+    }
+
+    /// <summary>A refusal's reason for a line whose reader threw: the exception's type, never its message.</summary>
+    private static string Unreadable(Exception e) => $"the client could not read it ({e.GetType().Name})";
+
+    /// <summary>Swallow an exception thrown while applying what a server sent, at an [UnmanagedCallersOnly] entry point
+    /// or a handler dispatch: logged once per <paramref name="where"/> and exception type (the type only, no
+    /// server text), so a server can neither end the process through the policy channel nor flood the log.</summary>
+    internal static void Contain(string where, Exception e)
+    {
+        string kind = where + ": " + e.GetType().Name;
+        lock (_contained)
+        {
+            if (_contained.Count >= MaxContainedKinds || !_contained.Add(kind)) return;
+        }
+        RustHost.LogAlways($"{kind} thrown while applying server policy; the line was refused (logged once)");
     }
 
     /// <summary>Stamps kept now, held keys and released ones. For the self-check only.</summary>
@@ -402,6 +459,32 @@ public static class ServerPolicy
                 && !Holdable(bindKnob, "Mouse1", out _) && !Holdable(bindKnob, "Shift+Mouse2", out _)
                 && !Holdable(bindKnob, "Mouse3", out _) && !Holdable(bindKnob, "RMB", out _),
                 "KeyBind server holds refuse Escape and Mouse1-3 while allowing normal keys");
+            var row = ctrlG.Text("row", "row", "F1 F2", help: "x",
+                keys: static (text, code) => code == EscapeCode && text.Contains("Escape", StringComparison.OrdinalIgnoreCase)).AllowServer();
+            check.Expect(Holdable(row, "F3 F4 -", out _) && Holdable(row, "", out _)
+                && !Holdable(row, "F1 Escape -", out _) && !Holdable(row, "F1 Ctrl+Escape", out _)
+                && !Holdable(row, "Mouse1 F2", out _) && !Holdable(row, "F1 Shift+RMB", out _),
+                "a text key row (quickbar.keys) held by a server refuses Escape and Mouse1-3 in any chord");
+
+            Handle("cx-sc-throw.", static (_, _) => throw new InvalidOperationException("lone surrogate"), static _ => { }, static () => "");
+            try
+            {
+                check.Expect(!Set("cx-sc-throw.a", "1")
+                    && Array.Exists(PolicyRefusals.All(), r => r.Key == "cx-sc-throw.a" && r.Reason.Contains(nameof(InvalidOperationException), StringComparison.Ordinal)),
+                    "a handler that throws refuses its line instead of escaping ServerPolicy.Set");
+                check.Expect(Apply("cx-sc-throw.b=1\ncx-sc-h.ok=1") == 1, "a throwing line is refused alone and the rest of the message applies");
+            }
+            finally { Unhandle("cx-sc-throw."); }
+
+            var face = uiG.Dropdown("face", "face", new[] { "Alpha", "Beta" }, "Alpha", help: "x", open: true).AllowServer();
+            face.HoldsListedOnly = true;
+            check.Expect(face.MissesLocalList("NotInstalled") && !face.MissesLocalList("Beta") && !face.Enforce("NotInstalled") && face.Enforce("Beta"),
+                "a listed-only knob tells a miss on the local list apart");
+            face.Release();
+            if (KnobGroup.Find("ui.typeface") is Knob<string> { HoldsListedOnly: true } typeface && Holdable(typeface))
+                check.Expect(!Set("ui.typeface", "cx-selfcheck-no-such-family")
+                    && Array.Exists(PolicyRefusals.All(), r => r.Key == "ui.typeface" && r.Reason.Contains("kept local", StringComparison.Ordinal)),
+                    "a typeface this client does not list is refused as local-only (never relayed to the server)");
             Set("ui.look", "flat");
             check.Expect(KnobGroup.Find("ui.look")!.Enforced, "ui.look held before Clear");
             Clear();

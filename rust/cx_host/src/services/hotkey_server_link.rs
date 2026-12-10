@@ -2,7 +2,7 @@
 
 use alloc::format;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
 use cx_core::hotkey_store::{parse_arm_set_payload, plan_arm_set};
 
@@ -14,6 +14,9 @@ const MAX_ARMED: usize = 256;
 const MAX_ARM_SET_PACKET_BYTES: usize = 16 * 1024;
 /// Generous inbound `POLICY_MINOR` packet byte cap (2 MiB): accommodates large card/policy batches while preventing OOM.
 const MAX_POLICY_PACKET_BYTES: usize = 2 * 1024 * 1024;
+/// Inbound `PRESENT_TOKEN_MINOR` payload byte cap: a token is `hotkey_store::TOKEN_LEN` (32) hex digits, so 64
+/// leaves room for surrounding whitespace and nothing a real server sends is longer.
+const MAX_PRESENT_TOKEN_BYTES: usize = 64;
 const FRAME_MARKER: u8 = b'P';
 const PORTAL_MAJOR: u8 = 0x2a;
 const PORTAL_ACTIVATE: u8 = 1;
@@ -30,6 +33,8 @@ static ORIG_INBOUND: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static PRESENT_TOKEN_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ARM_SET_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static POLICY_APPLY_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+/// Set once an oversized token payload has been logged, so a server repeating it cannot flood `cx.log`.
+static PRESENT_TOKEN_REFUSAL_LOGGED: AtomicBool = AtomicBool::new(false);
 
 #[inline]
 fn store_opt_fn<T: Copy>(slot: &AtomicPtr<c_void>, cb: Option<T>) {
@@ -110,6 +115,15 @@ unsafe extern "C" fn on_inbound(self_ptr: isize, data: *mut u8, size: u32) -> u3
                 let payload = &bytes[3..];
                 match bytes[2] {
                     PRESENT_TOKEN_MINOR => {
+                        if payload.len() > MAX_PRESENT_TOKEN_BYTES {
+                            if !PRESENT_TOKEN_REFUSAL_LOGGED.swap(true, Ordering::Relaxed) {
+                                crate::log::global_always(&format!(
+                                    "ServerLink: refusing oversized present-token packet ({} > {MAX_PRESENT_TOKEN_BYTES} bytes); further ones are dropped silently",
+                                    payload.len()
+                                ));
+                            }
+                            return 1;
+                        }
                         handle_present_token(payload);
                         return 1;
                     }

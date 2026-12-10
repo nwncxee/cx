@@ -204,9 +204,9 @@ public sealed unsafe partial class ChatService
                     if (sendCh == Channel.Tell)
                     {
                         tellName = TellTarget.ResolveName(win.Active, tellTarget, _playerResolver);
-                        _log?.Info($"[chat] tell resolve: target=\"{tellTarget}\" pin=\"{win.Active.PinnedName}\" name={tellName ?? "(null)"}");
+                        _log?.Info($"[chat] tell resolve: target=#{PlayerIdentity.LogTag(tellTarget)} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} name=#{PlayerIdentity.LogTag(tellName)}");
                     }
-                    _log?.Info($"[chat] submit: ch={sendCh} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=\"{win.Active.PinnedName}\" tell={tellName ?? "-"}");
+                    _log?.Info($"[chat] submit: ch={sendCh} fi={_layout!.FocusedIndex} tab={win.ActiveTab} pin=#{PlayerIdentity.LogTag(win.Active.PinnedName)} tell=#{PlayerIdentity.LogTag(tellName)}");
                     Send(sendCh, tellName, rest);
                 }
                 win.AfterSubmit(sendCh, sent, ChatKnobs.IsSticky);

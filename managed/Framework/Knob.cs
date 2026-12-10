@@ -136,6 +136,9 @@ public abstract class Knob
     /// underneath, <see cref="Changed"/> runs, the writer is not armed. False when the text is no value of this knob,
     /// a slider's out of its range included.</summary>
     public abstract bool Enforce(string raw);
+    /// <summary>Would <see cref="Enforce"/> refuse <paramref name="raw"/> because it is not in this machine's list
+    /// (<see cref="Knob{T}.HoldsListedOnly"/>: a typeface not installed)? Such a refusal is not relayed to the server.</summary>
+    internal virtual bool MissesLocalList(string raw) => false;
     /// <summary>Drop the server's hold: the player's value is live again.</summary>
     public abstract void Release();
     /// <summary>The player's value in cfg form -- what <see cref="KnobFile"/> writes, never the server's.</summary>
@@ -318,7 +321,7 @@ public sealed class Knob<T> : Knob
     public override bool Enforce(string raw)
     {
         if (!Persisted || !TryParse(raw, out T v)) return false;
-        if (HoldsListedOnly && Array.IndexOf(Values, v) < 0) return false;
+        if (Unlisted(v)) return false;
         if (Kind == KnobKind.Slider && !RungFits(_parse(raw.Trim()).V)) return false;
         if (!Enforced) _user = V;
         Enforced = true;
@@ -327,6 +330,10 @@ public sealed class Knob<T> : Knob
         Cascade(persist: false);
         return true;
     }
+
+    internal override bool MissesLocalList(string raw) => Persisted && TryParse(raw, out T v) && Unlisted(v);
+
+    private bool Unlisted(T v) => HoldsListedOnly && Array.IndexOf(Values, v) < 0;
 
     public override void Release()
     {

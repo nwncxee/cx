@@ -45,10 +45,19 @@ static BROKEN: AtomicBool = AtomicBool::new(false);
 static EXPLAINED: AtomicI64 = AtomicI64::new(0);
 static UNEXPLAINED: AtomicI64 = AtomicI64::new(0);
 
+/// A window explained within this long is not explained again, and at most
+/// `EXPLAIN_BURST` windows are explained per period: each explanation logs and posts a notice.
+const EXPLAIN_REPEAT_MS: u64 = 10_000;
+const EXPLAIN_BURST: u32 = 8;
+
 struct ErrState {
     adding: isize,
     adding_solver: isize,
     pending: Option<Capture>,
+    last_window: isize,
+    last_window_ms: u64,
+    period_start_ms: u64,
+    period_count: u32,
 }
 
 impl ErrState {
@@ -57,7 +66,29 @@ impl ErrState {
             adding: 0,
             adding_solver: 0,
             pending: None,
+            last_window: 0,
+            last_window_ms: 0,
+            period_start_ms: 0,
+            period_count: 0,
         }
+    }
+
+    /// Whether `window` may be explained at `now_ms`; counts it when it may.
+    fn admit(&mut self, window: isize, now_ms: u64) -> bool {
+        if window == self.last_window && now_ms.wrapping_sub(self.last_window_ms) < EXPLAIN_REPEAT_MS {
+            return false;
+        }
+        if now_ms.wrapping_sub(self.period_start_ms) >= EXPLAIN_REPEAT_MS {
+            self.period_start_ms = now_ms;
+            self.period_count = 0;
+        }
+        if self.period_count >= EXPLAIN_BURST {
+            return false;
+        }
+        self.period_count += 1;
+        self.last_window = window;
+        self.last_window_ms = now_ms;
+        true
     }
 }
 
@@ -283,6 +314,13 @@ unsafe extern "C" fn on_handle_error(self_ptr: isize, tag: isize, message: isize
         }
         return;
     };
+    let now = crate::clock::monotonic_ms();
+    if !state_lock().lock().admit(self_ptr, now) {
+        if let Some(f) = orig {
+            unsafe { f(self_ptr, tag, message) };
+        }
+        return;
+    }
     let ids = unsafe { collect_ids(self_ptr) };
     let text = explain(msg, &cap, &|ptr| ids.get(&ptr).map(|s| s.as_str()));
     EXPLAINED.fetch_add(1, Ordering::Relaxed);
@@ -499,6 +537,22 @@ pub unsafe fn all_dummies(row: isize) -> bool {
     true
 }
 
+/// Longest JSON id kept for naming an element; a server's id can be any length.
+const MAX_ID_BYTES: usize = 64;
+
+/// The id as text, cut to `MAX_ID_BYTES` on a char boundary with "..." when longer.
+fn clip_id(bytes: &[u8]) -> String {
+    let s = String::from_utf8_lossy(bytes);
+    if s.len() <= MAX_ID_BYTES {
+        return s.into_owned();
+    }
+    let mut end = MAX_ID_BYTES;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}...", &s[..end])
+}
+
 unsafe fn collect_ids(window: isize) -> BTreeMap<isize, String> {
     let mut ids = BTreeMap::new();
     if window == 0 {
@@ -522,9 +576,9 @@ unsafe fn collect_ids(window: isize) -> BTreeMap<isize, String> {
         let el = unsafe { id_node.element() };
         let parts = unsafe { std_string_parts(id_node.key_ptr().cast_const(), win) };
         if !parts.buf.is_null() {
-            let bytes = unsafe { core::slice::from_raw_parts(parts.buf, parts.len as usize) };
-            let s = String::from_utf8_lossy(bytes).into_owned();
-            ids.entry(el).or_insert(s);
+            let len = (parts.len as usize).min(MAX_ID_BYTES + 1);
+            let bytes = unsafe { core::slice::from_raw_parts(parts.buf, len) };
+            ids.entry(el).or_insert_with(|| clip_id(bytes));
         }
         node = unsafe { read_ptr_word(node) };
         i += 1;
@@ -539,4 +593,31 @@ pub fn status() -> (bool, i64, i64) {
         EXPLAINED.load(Ordering::Relaxed),
         UNEXPLAINED.load(Ordering::Relaxed),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_id_cuts_on_a_char_boundary() {
+        assert_eq!(clip_id(b"short"), "short");
+        let mut long = alloc::vec![b'a'; MAX_ID_BYTES - 1];
+        long.extend_from_slice("étail".as_bytes());
+        let c = clip_id(&long);
+        assert_eq!(c.len(), MAX_ID_BYTES - 1 + 3);
+        assert!(c.ends_with("a..."));
+    }
+
+    #[test]
+    fn explainer_admits_a_window_once_per_period_and_caps_the_burst() {
+        let mut st = ErrState::new();
+        assert!(st.admit(1, 100));
+        assert!(!st.admit(1, 200));
+        assert!(st.admit(1, 100 + EXPLAIN_REPEAT_MS));
+        let mut s2 = ErrState::new();
+        let passed = (0..20).filter(|w| s2.admit(*w + 10, 5)).count();
+        assert_eq!(passed, EXPLAIN_BURST as usize);
+        assert!(s2.admit(99, 5 + EXPLAIN_REPEAT_MS));
+    }
 }

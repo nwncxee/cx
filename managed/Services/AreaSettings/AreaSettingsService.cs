@@ -20,8 +20,16 @@ public sealed unsafe class AreaSettingsService : IExtenderService
         RustHost.AreaSettingsInit(hooks, cb);
     }
 
+    /// <summary>The area's own settings. Its .git is server content: nothing thrown reading or holding it may leave this
+    /// [UnmanagedCallersOnly] frame (it would end the process).</summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnAreaEnter(byte* resrefPtr, nuint resrefLen)
+    {
+        try { EnterArea(resrefPtr, resrefLen); }
+        catch (Exception e) { ServerPolicy.Contain("AreaSettings.OnAreaEnter", e); }
+    }
+
+    private static void EnterArea(byte* resrefPtr, nuint resrefLen)
     {
         string resref = resrefPtr == null || resrefLen == 0
             ? ""
@@ -35,10 +43,19 @@ public sealed unsafe class AreaSettingsService : IExtenderService
         {
             if (bytes.Length > 16 * 1024 * 1024)
                 RustHost.LogAlways($"AreaSettings: {resref}.git exceeds 16 MiB ceiling ({bytes.Length} bytes) -- it holds nothing");
-            else if (Gff.TryParse(bytes, out why) is Gff git)
-                try { holds = Framework.AreaSettings.Holds(Framework.AreaSettings.Read(git), KnobGroup.Find); }
-                catch (FormatException e) { RustHost.LogAlways($"AreaSettings: {resref}.git is malformed ({e.Message}) -- it holds nothing"); }
-            else RustHost.LogAlways($"AreaSettings: {resref}.git is no GFF ({why}) -- it holds nothing");
+            else
+                try
+                {
+                    if (Gff.TryParse(bytes, out why) is Gff git) holds = Framework.AreaSettings.Holds(Framework.AreaSettings.Read(git), KnobGroup.Find);
+                    else RustHost.LogAlways($"AreaSettings: {resref}.git is no GFF ({why}) -- it holds nothing");
+                }
+                catch (Exception e)
+                {
+                    // Any throw on a malformed .git (not only FormatException) holds nothing; Apply below still
+                    // releases what the last area held.
+                    holds = new List<(string Key, string Value)>();
+                    RustHost.LogAlways($"AreaSettings: {resref}.git is malformed ({(e is FormatException ? e.Message : e.GetType().Name)}) -- it holds nothing");
+                }
         }
 
         string said = Apply(holds, out int count);

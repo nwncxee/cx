@@ -194,6 +194,24 @@ public sealed unsafe class AtlasSheet
     /// keeps <c>w * h</c> well below 32-bit overflow inside the engine's <c>stbtt_GetGlyphSDF</c>.</summary>
     private const float MaxFontPx = 512f;
     private const int MaxGlyphDim = 1024;
+    /// <summary>A face's distance-field budget, in padded box pixels × outline points summed over the glyphs it bakes:
+    /// stb_truetype visits every point for every pixel, a few ns each. It is <see cref="SdfWorkPerPx2"/> per square px of
+    /// the face's height plus <see cref="SdfWorkFloor"/> for the padding small faces are mostly made of. The heaviest
+    /// real font measured, the game's own, needs about 32,500 per square px; a face past the budget is refused whole.</summary>
+    private const long SdfWorkPerPx2 = 131_072, SdfWorkFloor = 1L << 27;
+
+    [DllImport("cxrs")] private static extern uint cxrs_sfnt_glyph_points(byte* b, nuint len, int index, uint glyph);
+
+    /// <summary>The distance-field work of glyph <paramref name="glyph"/> (codepoint <paramref name="cp"/>) at
+    /// <paramref name="scale"/>: its padded box's pixels times its points. Zero for a box <c>RunSlice</c> skips.</summary>
+    private static long SdfWork(byte* fi, byte* font, in FaceRequest r, int cp, int glyph, float scale)
+    {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        EngineFn.StbttGetCodepointBitmapBox(fi, cp, scale, scale, &x0, &y0, &x1, &y1);
+        long w = (long)x1 - x0 + 2L * SdfPad, h = (long)y1 - y0 + 2L * SdfPad;
+        if (w <= 2L * SdfPad || h <= 2L * SdfPad || w > MaxGlyphDim || h > MaxGlyphDim) return 0;
+        return w * h * cxrs_sfnt_glyph_points(font, (nuint)r.Font.Length, r.Index, (uint)glyph);
+    }
 
     /// <summary>Measure glyphs for each request in <paramref name="reqs"/> using native <c>stbtt_fontinfo</c> buffers.</summary>
     private static bool MeasureFaces(IReadOnlyList<FaceRequest> reqs, (int lo, int hi, string name, bool icon)[] ranges,
@@ -236,6 +254,7 @@ public sealed unsafe class AtlasSheet
             if (EngineFn.StbttGetCodepointHMetrics != null) { EngineFn.StbttGetCodepointHMetrics(fi, ' ', &adv, &lsb); face.SpaceAdvance = adv * scale; }
 
             bool isIconSrc = r.IconsOnly || r.Typeface == iconTypeface;
+            long sdfWork = 0, sdfBudget = SdfWorkPerPx2 * (long)(r.Px * r.Px) + SdfWorkFloor;
             for (int ri = 0; ri < ranges.Length; ri++)
                 for (int cp = ranges[ri].lo; cp <= ranges[ri].hi; cp++)
                 {
@@ -244,10 +263,16 @@ public sealed unsafe class AtlasSheet
                     if (EngineFn.StbttGetCodepointHMetrics != null) EngineFn.StbttGetCodepointHMetrics(fi, cp, &ax, &al);
                     float advance = ax * scale;
                     if (ranges[ri].icon && !isIconSrc) { missing.Add((f, cp, ri, advance)); continue; }   // routed, not measured
-                    if (EngineFn.StbttFindGlyphIndex != null && EngineFn.StbttFindGlyphIndex(fi, cp) == 0)
+                    int glyph = EngineFn.StbttFindGlyphIndex != null ? EngineFn.StbttFindGlyphIndex(fi, cp) : -1;
+                    if (glyph == 0)
                     {
                         if (r.IconsOnly) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // no fill source: blank
                         missing.Add((f, cp, ri, advance)); continue;
+                    }
+                    if (glyph > 0 && (sdfWork += SdfWork(fi, fn, r, cp, glyph, scale)) > sdfBudget)
+                    {
+                        log?.Always($"AtlasSheet: refused font '{r.Typeface}' at {r.Px} px -- its glyphs' distance fields pass the bake budget ({sdfBudget} pixel-points)");
+                        return false;
                     }
                     work.Add((f, cp, scale, advance));
                 }

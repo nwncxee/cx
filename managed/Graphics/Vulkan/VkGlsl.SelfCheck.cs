@@ -278,6 +278,17 @@ internal static partial class VkGlsl
         check.Expect(b.Error != null && b.Error.Contains("uDrawBase", StringComparison.Ordinal), $"a push value declared with another type is refused ({b.Error})");
         VkProgramText c = VkGlsl.Translate(vs, "#version 460 core\nuniform uvec2 h;\nvoid main() { vec4 x = texture(sampler3D(h), vec3(0.0)); }\n", FixtureUnits);
         check.Expect(c.Error != null && c.Error.Contains("sampler3D", StringComparison.Ordinal), $"a bindless construction of another sampler type is refused ({c.Error})");
+        // a server's stage counts its varyings' locations one by one: a huge count or place is refused, not counted
+        const string fs = "#version 460 core\nlayout(location = 0) out vec4 o;\nvoid main() { o = vec4(0.0); }\n";
+        VkProgramText wide = VkGlsl.Translate(vs.Replace("void", "out float x[2000000000];\nvoid"), fs, FixtureUnits);
+        check.Expect(wide.Error != null && wide.Error.Contains("locations", StringComparison.Ordinal), $"a varying array of two billion is refused ({wide.Error})");
+        VkProgramText far = VkGlsl.Translate(vs.Replace("void", "layout(location = 2000000000) out float y;\nvoid"), fs, FixtureUnits);
+        check.Expect(far.Error != null && far.Error.Contains("location 2000000000", StringComparison.Ordinal), $"a varying at location two billion is refused ({far.Error})");
+        VkProgramText over = VkGlsl.Translate(vs.Replace("void", "#define N 99999999999\nout float z[N];\nvoid"), fs, FixtureUnits);
+        check.Expect(over.Error == null || !over.Error.Contains("Overflow", StringComparison.Ordinal),
+                     $"an array length past int's range is read as unknown, not as an overflow ({over.Error})");
+        check.Expect(VkGlsl.ResolveInt("N", "#define N 99999999999\n") == null && VkGlsl.ResolveInt("N", "#define N 7\n") == 7,
+                     "a #define past int's range resolves to nothing, one in range to its value");
     }
 
     /// <summary>Both translated stages compile for Vulkan 1.3. Oracle: shaderc, an independent compiler.</summary>

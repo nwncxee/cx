@@ -471,13 +471,19 @@ internal static unsafe class MapNative
         snap.ExploredCount = exploredN;
     }
 
+    /// <summary>The most map pins one read takes from an area, and so the most ids the pin-text cache keeps.</summary>
+    private const int MaxPinsRead = 512;
+
     private static void ReadMapPins(CNWCArea area, MapSnapshot snap)
     {
         snap.Pins.Clear();
         int count = area.MapPinCount;
         IntPtr listPtr = area.MapPins;
         if (listPtr == IntPtr.Zero || count <= 0) return;
-        if (count > 512) count = 512;
+        if (count > MaxPinsRead) count = MaxPinsRead;
+        // One pass caches at most MaxPinsRead ids, so more than that means ids the area no longer holds: a server
+        // cycling pin ids within one area would otherwise grow the cache until the area changes.
+        if (snap.PinTextCache.Count > MaxPinsRead) snap.PinTextCache.Clear();
 
         IntPtr* arr = (IntPtr*)listPtr;
         for (int i = 0; i < count; i++)

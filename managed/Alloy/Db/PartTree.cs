@@ -193,13 +193,16 @@ public static partial class PartTree
 
     /// <summary><c>CreateInstanceTreeR</c>: pre-order, a parent always before its children, one part per node
     /// of the model -- dummies, lights and emitters included, exactly as the engine instances them.</summary>
-    private static void Instance(List<Node> into, ModelDef model, int node, int parent, bool expandRefs, int depth)
+    private static void Instance(List<Node> into, ModelDef model, int node, int parent, bool expandRefs, int depth,
+        int level = 0)
     {
         if ((uint)node >= (uint)model.Nodes.Length) return;
         int me = into.Count;
         into.Add(new Node(model, node, parent));
         NodeDef n = model.Nodes[node];
-        foreach (int c in n.Children) Instance(into, model, c, me, expandRefs, depth);
+        // The parser caps tree depth; this cap keeps a hostile tree from exhausting the stack if one slips past.
+        if (level < MdlBinary.MaxDepth)
+            foreach (int c in n.Children) Instance(into, model, c, me, expandRefs, depth, level + 1);
         // ExpandReferenceParts: the referenced model's tree becomes a further CHILD of the reference node
         if (!expandRefs || n.Kind != NodeKind.Reference || depth >= MaxRefDepth) return;
         ReferenceDef? r = n.Reference;

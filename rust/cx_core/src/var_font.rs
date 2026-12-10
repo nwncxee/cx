@@ -2218,10 +2218,221 @@ pub fn sfnt_validate_untrusted_for_stb(b: &[u8]) -> bool {
     sfnt_validate_for_stb(b, 0)
 }
 
+/// Expanded outline points one glyph of a server's font may have, a composite counting every part's points:
+/// stb_truetype's distance field costs pixels × points per glyph. The heaviest local font (a Nerd Font icon) has 2,636.
+pub const MAX_UNTRUSTED_GLYPH_POINTS: u32 = 8192;
+/// Expanded points across a whole server font: the heaviest local font has about 706,000.
+pub const MAX_UNTRUSTED_FONT_POINTS: u64 = 1 << 25;
+/// The widest or tallest glyph box a server's font may have, in line heights (`hhea` ascent − descent, the unit
+/// `stbtt_ScaleForPixelHeight` scales by): the largest local glyph spans 7.25.
+pub const MAX_UNTRUSTED_GLYPH_LINES: i64 = 32;
+
+/// `glyf` and `loca` of one font, located through its table directory.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+struct GlyfIndex<'a> {
+    b: &'a [u8],
+    loca: usize,
+    long_loca: bool,
+    glyf: usize,
+    glyf_len: usize,
+    num_glyphs: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn be_u16(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_be_bytes([*b.get(at)?, *b.get(at.checked_add(1)?)?]))
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn be_u32(b: &[u8], at: usize) -> Option<u32> {
+    Some(((be_u16(b, at)? as u32) << 16) | be_u16(b, at.checked_add(2)?)? as u32)
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+impl<'a> GlyfIndex<'a> {
+    fn new(b: &'a [u8], index: i32) -> Option<Self> {
+        let tables = sfnt_table_dir(b, index)?;
+        let find = |tag: u32| tables.iter().find(|t| t.tag == tag).map(|t| (t.off as usize, t.len as usize));
+        let (head, _) = find(TAG_HEAD)?;
+        let (maxp, _) = find(TAG_MAXP)?;
+        let (loca, _) = find(TAG_LOCA)?;
+        let (glyf, glyf_len) = find(TAG_GLYF)?;
+        Some(GlyfIndex {
+            b,
+            loca,
+            long_loca: be_u16(b, head + 50)? != 0,
+            glyf,
+            glyf_len,
+            num_glyphs: be_u16(b, maxp + 4)? as usize,
+        })
+    }
+
+    /// Glyph `g`'s record as `(start, end)` in the file; `start == end` for an empty glyph.
+    fn span(&self, g: usize) -> Option<(usize, usize)> {
+        if g >= self.num_glyphs {
+            return None;
+        }
+        let at = |k: usize| -> Option<usize> {
+            if self.long_loca {
+                Some(be_u32(self.b, self.loca + k * 4)? as usize)
+            } else {
+                Some(be_u16(self.b, self.loca + k * 2)? as usize * 2)
+            }
+        };
+        let (s, e) = (at(g)?, at(g + 1)?);
+        if s > e || e > self.glyf_len {
+            return None;
+        }
+        Some((self.glyf + s, self.glyf + e))
+    }
+
+    /// Glyph `g`'s points with each composite's parts expanded, as stb_truetype flattens them; None past
+    /// `MAX_COMPOSITE_DEPTH`, past `cap`, or on a record it cannot read. `memo` holds each glyph's count once known.
+    fn points(&self, g: usize, depth: usize, cap: u32, memo: &mut [Option<u32>]) -> Option<u32> {
+        if let Some(Some(n)) = memo.get(g) {
+            return Some(*n);
+        }
+        if depth > MAX_COMPOSITE_DEPTH {
+            return None;
+        }
+        let (s, e) = self.span(g)?;
+        let n = if s == e {
+            0
+        } else {
+            let contours = be_u16(self.b, s)? as i16;
+            if contours > 0 {
+                be_u16(self.b, s + 10 + (contours as usize - 1) * 2)? as u32 + 1
+            } else if contours == 0 {
+                0
+            } else {
+                let mut sum: u32 = 0;
+                for part in decode_composite_glyph(self.b, s + 10)? {
+                    sum = sum.checked_add(self.points(part.glyph as usize, depth + 1, cap, memo)?)?;
+                    if sum > cap {
+                        return None;
+                    }
+                }
+                sum
+            }
+        };
+        if n > cap {
+            return None;
+        }
+        if let Some(slot) = memo.get_mut(g) {
+            *slot = Some(n);
+        }
+        Some(n)
+    }
+}
+
+/// Glyph `glyph` of font `index` in `b`, its points as stb_truetype's distance field walks them (composites
+/// expanded); `u32::MAX` when it cannot be read. For a font that passed `sfnt_validate_for_stb`.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn sfnt_glyph_points(b: &[u8], index: i32, glyph: u32) -> u32 {
+    let Some(ix) = GlyfIndex::new(b, index) else { return u32::MAX };
+    if glyph as usize >= ix.num_glyphs {
+        return u32::MAX;
+    }
+    let mut memo = alloc::vec![None; ix.num_glyphs];
+    ix.points(glyph as usize, 0, u32::MAX - 1, &mut memo).unwrap_or(u32::MAX)
+}
+
+/// The glyph budget for a server's font, on top of its structure: every glyph within
+/// `MAX_UNTRUSTED_GLYPH_POINTS` and `MAX_UNTRUSTED_GLYPH_LINES`, and the font within `MAX_UNTRUSTED_FONT_POINTS`.
+/// A local system font is not held to it.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn sfnt_untrusted_glyphs_ok(b: &[u8]) -> bool {
+    let Some(ix) = GlyfIndex::new(b, 0) else { return false };
+    let Some(tables) = sfnt_table_dir(b, 0) else { return false };
+    let Some(hhea) = tables.iter().find(|t| t.tag == TAG_HHEA).map(|t| t.off as usize) else { return false };
+    let (Some(asc), Some(desc)) = (be_u16(b, hhea + 4), be_u16(b, hhea + 6)) else { return false };
+    let line = asc as i16 as i64 - desc as i16 as i64;
+    if line <= 0 {
+        return false;
+    }
+    let reach = line * MAX_UNTRUSTED_GLYPH_LINES;
+    let mut memo = alloc::vec![None; ix.num_glyphs];
+    let mut total: u64 = 0;
+    for g in 0..ix.num_glyphs {
+        let Some(n) = ix.points(g, 0, MAX_UNTRUSTED_GLYPH_POINTS, &mut memo) else { return false };
+        total += n as u64;
+        if total > MAX_UNTRUSTED_FONT_POINTS {
+            return false;
+        }
+        let Some((s, e)) = ix.span(g) else { return false };
+        if s == e {
+            continue;
+        }
+        let rd = |k: usize| be_u16(b, s + k).map(|v| v as i16 as i64);
+        let (Some(x0), Some(y0), Some(x1), Some(y1)) = (rd(2), rd(4), rd(6), rd(8)) else { return false };
+        if x1 - x0 > reach || y1 - y0 > reach {
+            return false;
+        }
+    }
+    true
+}
+
+/// What server-supplied font bytes must pass before any of them reach stb_truetype: the verified structure check
+/// `sfnt_validate_untrusted_for_stb`, then `sfnt_untrusted_glyphs_ok`'s budget.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn sfnt_validate_untrusted_font(b: &[u8]) -> bool {
+    sfnt_validate_untrusted_for_stb(b) && sfnt_untrusted_glyphs_ok(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use alloc::vec;
+
+    /// A one-contour glyph of `n` points, each on the curve and none moving, whose header box is `w` × `h` units.
+    fn outline_glyph(n: usize, w: i16, h: i16) -> Vec<u8> {
+        let mut g = vec![0u8; 10];
+        g[0..2].copy_from_slice(&1i16.to_be_bytes());
+        g[6..8].copy_from_slice(&w.to_be_bytes());
+        g[8..10].copy_from_slice(&h.to_be_bytes());
+        g.extend_from_slice(&((n - 1) as u16).to_be_bytes());
+        g.extend_from_slice(&[0, 0]);
+        let mut left = n;
+        while left > 0 {
+            let run = left.min(256);
+            g.push(0x01 | 0x10 | 0x20 | if run > 1 { 0x08 } else { 0 });
+            if run > 1 {
+                g.push((run - 1) as u8);
+            }
+            left -= run;
+        }
+        g
+    }
+
+    #[test]
+    fn sfnt_untrusted_glyph_budget() {
+        let font = |glyphs: &[Vec<u8>]| build_ttf(glyphs, &empty_cmap());
+        let cap = MAX_UNTRUSTED_GLYPH_POINTS as usize;
+        let ok = font(&[outline_glyph(cap, 1000, 1000)]);
+        assert!(sfnt_validate_for_stb(&ok, 0) && sfnt_validate_untrusted_font(&ok));
+        assert_eq!(sfnt_glyph_points(&ok, 0, 0), MAX_UNTRUSTED_GLYPH_POINTS);
+        assert_eq!(sfnt_glyph_points(&ok, 0, 5), u32::MAX);
+        // one point over: the structure passes, the budget does not, and a local font keeps the looser check
+        let heavy = font(&[outline_glyph(cap + 1, 1000, 1000)]);
+        assert!(sfnt_validate_untrusted_for_stb(&heavy) && !sfnt_validate_untrusted_font(&heavy));
+        assert!(sfnt_validate_for_stb(&heavy, 0));
+        // a composite whose parts fit alone but not together
+        let parts = font(&[outline_glyph(5000, 1000, 1000), compound_glyph(&[0, 0])]);
+        assert!(sfnt_validate_untrusted_for_stb(&parts) && !sfnt_validate_untrusted_font(&parts));
+        assert_eq!(sfnt_glyph_points(&parts, 0, 1), 10000);
+        // a box past MAX_UNTRUSTED_GLYPH_LINES line heights (build_ttf's line is 1000 units), wide or tall
+        let reach = (1000 * MAX_UNTRUSTED_GLYPH_LINES) as i16;
+        assert!(sfnt_validate_untrusted_font(&font(&[outline_glyph(4, reach, reach)])));
+        for (w, h) in [(reach + 1, 100), (100, reach + 1)] {
+            let big = font(&[outline_glyph(4, w, h)]);
+            assert!(sfnt_validate_untrusted_for_stb(&big) && !sfnt_validate_untrusted_font(&big));
+        }
+        // the whole font: every glyph at the cap, one glyph past MAX_UNTRUSTED_FONT_POINTS
+        let n = (MAX_UNTRUSTED_FONT_POINTS / MAX_UNTRUSTED_GLYPH_POINTS as u64) as usize;
+        let glyph = outline_glyph(cap, 1000, 1000);
+        assert!(sfnt_validate_untrusted_font(&font(&vec![glyph.clone(); n])));
+        assert!(!sfnt_validate_untrusted_font(&font(&vec![glyph; n + 1])));
+    }
 
     #[test]
     fn gvar_points_and_deltas_roundtrip() {

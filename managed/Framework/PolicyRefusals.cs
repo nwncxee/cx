@@ -38,9 +38,11 @@ public static class PolicyRefusals
     /// <summary>Entries older than the ceiling allows, gone.</summary>
     public static int Dropped => RustHost.PolicyRefusalDropped;
 
-    /// <summary>Record that <paramref name="key"/> was refused. The same key, value and reason again changes nothing.</summary>
-    public static void Add(RefusalKind kind, string key, string value, string reason)
-        => RustHost.PolicyRefusalAdd(kind, key, value, reason);
+    /// <summary>Record that <paramref name="key"/> was refused. The same key, value and reason again changes nothing.
+    /// <paramref name="localOnly"/>: the cause is the player's own machine, so the refusal is listed here but never relayed
+    /// to the server as a <c>refused</c> event, which would let it probe local state one line at a time.</summary>
+    public static void Add(RefusalKind kind, string key, string value, string reason, bool localOnly = false)
+        => RustHost.PolicyRefusalAdd(kind, key, value, reason, localOnly);
 
     /// <summary>The key was set to something good or released: its refusal no longer stands.</summary>
     public static void Forget(string key) => RustHost.PolicyRefusalForget(key);

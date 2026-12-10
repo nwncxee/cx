@@ -3,7 +3,7 @@ use alloc::vec::Vec;
 use cx_core::var_font::{
     decode_composite_glyph, decode_gvar_deltas, decode_gvar_points, decode_simple_glyph,
     sfnt_count, sfnt_font_offset, sfnt_header_params, sfnt_table_checksum, sfnt_table_dir,
-    sfnt_validate_for_stb, sfnt_validate_untrusted_for_stb, CompositePart, SfntHeaderParams, SfntTableRec, SimpleGlyphOut,
+    sfnt_glyph_points, sfnt_validate_for_stb, sfnt_validate_untrusted_font, CompositePart, SfntHeaderParams, SfntTableRec, SimpleGlyphOut,
 };
 
 use crate::bytes_from_raw;
@@ -23,7 +23,13 @@ pub unsafe extern "C" fn cxrs_sfnt_validate_for_stb(b: *const u8, len: usize, in
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_sfnt_validate_untrusted_for_stb(b: *const u8, len: usize) -> u8 {
     let slice = unsafe { bytes_from_raw(b, len) };
-    u8::from(sfnt_validate_untrusted_for_stb(slice))
+    u8::from(sfnt_validate_untrusted_font(slice))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sfnt_glyph_points(b: *const u8, len: usize, index: i32, glyph: u32) -> u32 {
+    let slice = unsafe { bytes_from_raw(b, len) };
+    sfnt_glyph_points(slice, index, glyph)
 }
 
 #[unsafe(no_mangle)]

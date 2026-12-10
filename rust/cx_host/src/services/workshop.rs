@@ -1209,13 +1209,14 @@ fn resolve_safe_gitdir(pkg_dir: &str, target: &str, is_win: bool) -> Option<Stri
         let norm = p.replace('\\', "/");
         norm.contains("/.git/worktrees/") || norm.contains("/.git/modules/")
     };
+    let has_parent_escape = t.split(['/', '\\']).any(|seg| seg == "..");
     if is_abs {
-        if !is_local_git_meta(t) {
+        // An absolute target must name a worktree/submodule dir itself, never climb out of one with `..`.
+        if has_parent_escape || !is_local_git_meta(t) {
             return None;
         }
         return Some(String::from(t));
     }
-    let has_parent_escape = t.split(['/', '\\']).any(|seg| seg == "..");
     let joined = join_path(pkg_dir, t, is_win);
     if !has_parent_escape {
         return Some(joined);
@@ -6335,6 +6336,9 @@ mod tests {
         assert!(resolve_safe_gitdir("/mods/a", r"\??\C:\secret", true).is_none());
         assert!(resolve_safe_gitdir("/mods/a", "/etc/passwd", false).is_none());
         assert!(resolve_safe_gitdir("/mods/a", "../../../etc", false).is_none());
+        // Absolute worktree/submodule targets must not climb out with `..`.
+        assert!(resolve_safe_gitdir("/mods/a", "/r/.git/worktrees/../../../../etc", false).is_none());
+        assert!(resolve_safe_gitdir("C:\\mods\\a", "C:\\r\\.git\\modules\\..\\..\\..\\Windows", true).is_none());
         // Safe local worktree / submodule pointers and in-package dirs remain accepted.
         assert!(resolve_safe_gitdir("/mods/a", "../.git/worktrees/a", false).is_some());
         assert!(resolve_safe_gitdir("C:\\mods\\a", "C:\\repos\\cx\\.git\\worktrees\\a", true).is_some());

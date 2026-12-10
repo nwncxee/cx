@@ -5,8 +5,6 @@
 //! `managed/Alloy/Db/TexCoverage.cs` (`OfBcn`), `managed/Alloy/Db/MipChain.cs` (`Dds`),
 //! and the pure pixel/block kernels of `managed/Alloy/TexScan.cs` bit-for-bit.
 
-use alloc::vec;
-
 use crate::dds::DdsFmt;
 use crate::mip_chain::{self, HOLE_ALPHA, MAX_SIDE};
 use crate::tex_coverage::{
@@ -790,12 +788,21 @@ fn bc3_has_holes(blocks: &[u8], w: u32, h: u32) -> bool {
     false
 }
 
+/// Level-0 texels past which `rewrite_bc3_mips` leaves the stored mips alone: the decoded RGBA chain is
+/// 4/3 x 4 bytes per texel, so 8192x8192 already needs ~358 MB of scratch; `MAX_SIDE` squared would be ~1.4 GB.
+pub const REWRITE_MAX_TEXELS: u64 = 8192 * 8192;
+
+/// Whether a `w` x `h` level 0 is small enough to decode for a mip rewrite.
+fn rewrite_fits(w: u32, h: u32) -> bool {
+    (w as u64) * (h as u64) <= REWRITE_MAX_TEXELS
+}
+
 /// Rewrite levels `1..levels` of a stored BC3 mip chain in place when level 0 has alpha holes.
 ///
 /// Mirrors `MipChain.Dds` (`Fmt.Bc3`): level 0 blocks stay untouched; returns `false` if no holes
-/// or invalid inputs.
+/// or invalid inputs, or past `REWRITE_MAX_TEXELS`.
 pub fn rewrite_bc3_mips(chain: &mut [u8], w: u32, h: u32, levels: u32) -> bool {
-    if levels < 2 || w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+    if levels < 2 || w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || !rewrite_fits(w, h) {
         return false;
     }
     // Validate total BC3 bytes required for `levels` before doing any work.
@@ -824,7 +831,12 @@ pub fn rewrite_bc3_mips(chain: &mut [u8], w: u32, h: u32, levels: u32) -> bool {
 
     let total_rgba = mip_chain::chain_bytes(w, h, true) as usize;
     let top_rgba = (w as usize) * (h as usize) * 4;
-    let mut work = vec![0u8; total_rgba];
+    // A failed reservation leaves the stored mips as they are, rather than aborting the process.
+    let mut work: alloc::vec::Vec<u8> = alloc::vec::Vec::new();
+    if work.try_reserve_exact(total_rgba).is_err() {
+        return false;
+    }
+    work.resize(total_rgba, 0);
     if !unpack(&chain[..lvl0_bc3], w, h, DdsFmt::Bc3 as u8, &mut work[..top_rgba]) {
         return false;
     }
@@ -1258,6 +1270,17 @@ mod tests {
         let expected = scan_raw(&unpacked, 10 * 4, 4, 0, 0, 10, 6, 51);
         let streamed = scan_bcn_decoded(&bc3, 10, 6, DdsFmt::Bc3 as u8, 51).unwrap();
         assert_eq!(expected, streamed);
+    }
+
+    #[test]
+    fn rewrite_bc3_mips_refuses_huge_level0() {
+        assert!(rewrite_fits(8192, 8192));
+        assert!(rewrite_fits(16_384, 4096));
+        assert!(!rewrite_fits(16_384, 16_384));
+        assert!(!rewrite_fits(8193, 8192));
+        // Refused before the chain is even looked at: no 1.4 GB scratch for a 16384^2 claim.
+        let mut chain = vec![0u8; 64];
+        assert!(!rewrite_bc3_mips(&mut chain, 16_384, 16_384, 15));
     }
 
     #[test]

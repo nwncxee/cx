@@ -6,6 +6,7 @@ extern crate alloc;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
+use core::cell::RefCell;
 
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
@@ -438,18 +439,15 @@ pub fn explain<'a>(
     cap: &Capture,
     id_lookup: &dyn Fn(isize) -> Option<&'a str>,
 ) -> String {
-    let mut names: Vec<Option<String>> = alloc::vec![None; cap.elems.len()];
-    let mut resolved: Vec<String> = Vec::with_capacity(cap.elems.len());
-    for i in 0..cap.elems.len() {
-        let n = resolve_elem_name(cap, id_lookup, &mut names, i, 0);
-        resolved.push(n);
-    }
+    // Names resolve lazily, only for elements in the rules shown: a server window may hold
+    // up to MAX_ELEMENTS elements, most of which no shown rule names.
+    let names: RefCell<Vec<Option<String>>> = RefCell::new(alloc::vec![None; cap.elems.len()]);
     let name_at = |i: usize| -> String {
-        resolved
-            .get(i)
-            .cloned()
-            .unwrap_or_else(|| String::from("(unknown)"))
+        resolve_elem_name(cap, id_lookup, &mut names.borrow_mut(), i, 0)
     };
+    // Past MAX_SHOWN a rule is rendered only to tell a zero-pin from a hidden rule, which
+    // does not depend on names.
+    let unnamed = |_: usize| -> String { String::new() };
     let zero = zero_pins(cap);
     let mut out = String::from(vanilla);
     out.push_str("\n\nThese rules cannot all hold at once:\n");
@@ -457,7 +455,8 @@ pub fn explain<'a>(
     let mut hidden = 0usize;
     let mut pins = 0usize;
     for rule in &cap.rules {
-        let eq = render_rule(rule, &name_at, &zero);
+        let namer: &dyn Fn(usize) -> String = if shown < MAX_SHOWN { &name_at } else { &unnamed };
+        let eq = render_rule(rule, namer, &zero);
         let (ns, nh, np, show) = step_explain_counts(shown, hidden, pins, eq.is_empty());
         shown = ns;
         hidden = nh;

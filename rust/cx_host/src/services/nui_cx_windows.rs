@@ -171,9 +171,19 @@ fn is_wildcard_key(key: &str) -> bool {
     key == "*" || key.ends_with(".*")
 }
 
+/// Bytes of a window id a log line shows: a server-built id can be the whole 200,000-byte JSON text cap.
+const WINDOW_LABEL_BYTES: usize = 64;
+
 #[inline]
 fn window_label(id: &str) -> &str {
-    if id.is_empty() { "<anonymous>" } else { id }
+    if id.is_empty() {
+        return "<anonymous>";
+    }
+    let mut e = id.len().min(WINDOW_LABEL_BYTES);
+    while !id.is_char_boundary(e) {
+        e -= 1;
+    }
+    &id[..e]
 }
 
 fn queue_refusal(outbox: &mut Vec<CxRefusal>, r: &CxRefusal) {
@@ -192,6 +202,7 @@ fn record_refusals(refused: &[CxRefusal], outbox: &mut Vec<CxRefusal>) {
             r.key.as_bytes(),
             r.value.as_bytes(),
             r.reason.as_bytes(),
+            false,
         );
         queue_refusal(outbox, r);
     }
@@ -326,6 +337,11 @@ unsafe fn tick_window(self_ptr: isize) {
         let late = policy::refusals_since(late_from);
         let mut st = state_lock().lock();
         for r in late {
+            // A refusal caused by the player's machine (a typeface not installed) stays in `/policy`: relaying it
+            // would let a server enumerate local state one probe at a time.
+            if r.local_only {
+                continue;
+            }
             let key_str = String::from_utf8_lossy(&r.key).into_owned();
             let key_low = ascii_lower(&key_str);
             let Some(&owner) = st.owner.get(&key_low) else {
@@ -1145,5 +1161,14 @@ mod tests {
             vec![String::from("held.size"), String::from("nui.w1.fadein")]
         );
         assert!(st.owner.is_empty());
+    }
+
+    #[test]
+    fn window_label_is_clipped_on_a_char_boundary() {
+        assert_eq!(window_label(""), "<anonymous>");
+        assert_eq!(window_label("w1"), "w1");
+        let long = "\u{e9}".repeat(WINDOW_LABEL_BYTES);
+        let l = window_label(&long);
+        assert!(l.len() <= WINDOW_LABEL_BYTES && !l.is_empty());
     }
 }

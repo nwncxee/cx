@@ -3,6 +3,7 @@
 //!
 //! Pure `no_std + alloc` module so host, FFI, and unit tests share one deterministic implementation.
 
+use alloc::borrow::Cow;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -181,7 +182,45 @@ pub fn parse_cx_mod_toml(text: &str) -> Result<ModManifest, String> {
         apply_manifest_toml_field(&mut out, key, val_buf.trim())?;
     }
 
+    cap_manifest_lists(&mut out);
     Ok(out)
+}
+
+/// Most entries a manifest list field keeps: real packages list a handful, and the scanner tests every file
+/// against every `ignore` pattern, so an unbounded list from a Workshop item would stall the boot scan.
+const MAX_MANIFEST_LIST_ENTRIES: usize = 64;
+/// Longest manifest list entry kept, in bytes: package ids and ignore globs are short, and glob cost grows with length.
+const MAX_MANIFEST_LIST_ITEM_BYTES: usize = 128;
+
+/// Drop over-long entries and keep at most [`MAX_MANIFEST_LIST_ENTRIES`] per list field; `ignore` patterns are
+/// also normalised once here (trimmed, `\\` to `/`, lowercase) so per-file matching borrows them as they are.
+fn cap_manifest_lists(out: &mut ModManifest) {
+    for list in [
+        &mut out.tags,
+        &mut out.requires,
+        &mut out.load_after,
+        &mut out.load_before,
+        &mut out.incompatible,
+        &mut out.ignore,
+    ] {
+        list.retain(|s| s.len() <= MAX_MANIFEST_LIST_ITEM_BYTES);
+        list.truncate(MAX_MANIFEST_LIST_ENTRIES);
+    }
+    for pat in &mut out.ignore {
+        if let Cow::Owned(n) = normalize_ignore_pattern(pat) {
+            *pat = n;
+        }
+    }
+    out.ignore.retain(|p| !p.is_empty());
+}
+
+/// An `ignore` pattern trimmed, with `\\` as `/` and ASCII lowercase; borrowed when it already is.
+fn normalize_ignore_pattern(pat: &str) -> Cow<'_, str> {
+    let t = pat.trim();
+    if t.len() == pat.len() && !t.bytes().any(|b| b == b'\\' || b.is_ascii_uppercase()) {
+        return Cow::Borrowed(pat);
+    }
+    Cow::Owned(t.replace('\\', "/").to_ascii_lowercase())
 }
 
 fn collect_toml_multiline_string(
@@ -842,6 +881,7 @@ pub fn parse_manifest_json(text: &str) -> Result<ModManifest, String> {
         return Err(String::from("expected ',' or '}' in manifest.json"));
     }
 
+    cap_manifest_lists(&mut out);
     Ok(out)
 }
 
@@ -1126,8 +1166,8 @@ pub fn is_ignored_file_name(name: &str, extra_patterns: &[String]) -> bool {
         }
     }
     for pat in extra_patterns {
-        let p = pat.trim().to_ascii_lowercase();
-        if p.is_empty() || p.contains('/') || p.contains('\\') {
+        let p = normalize_ignore_pattern(pat);
+        if p.is_empty() || p.contains('/') {
             continue;
         }
         if simple_glob_match(&p, &lower) {
@@ -1159,7 +1199,7 @@ pub fn is_ignored_rel_path(rel_path: &str, extra_patterns: &[String]) -> bool {
     }
     let norm_clean = parts.join("/");
     for pat in extra_patterns {
-        let p = pat.trim().replace('\\', "/").to_ascii_lowercase();
+        let p = normalize_ignore_pattern(pat);
         let p = p.trim_start_matches('/');
         if p.is_empty() {
             continue;
@@ -1171,7 +1211,9 @@ pub fn is_ignored_rel_path(rel_path: &str, extra_patterns: &[String]) -> bool {
             if let Some(dir_prefix) = p.strip_suffix("/*").or_else(|| p.strip_suffix('/')) {
                 let dir_prefix = dir_prefix.trim_end_matches('/');
                 if !dir_prefix.is_empty()
-                    && (norm_clean == dir_prefix || norm_clean.starts_with(&format!("{dir_prefix}/")))
+                    && (norm_clean == dir_prefix
+                        || (norm_clean.starts_with(dir_prefix)
+                            && norm_clean.as_bytes().get(dir_prefix.len()) == Some(&b'/')))
                 {
                     return true;
                 }
@@ -1978,5 +2020,28 @@ Literal 'quote' and # hash
         .expect("single-line triple-quoted array elements with # inside quotes");
         assert_eq!(m_single.ignore, vec![String::from("foo\" #bar")]);
         assert_eq!(m_single.tags, vec![String::from("foo' #bar")]);
+    }
+
+    #[test]
+    fn manifest_lists_are_capped_and_ignore_normalised() {
+        let long = "x".repeat(MAX_MANIFEST_LIST_ITEM_BYTES + 1);
+        let many: Vec<String> = (0..1000).map(|n| format!("\"p{n}\"")).collect();
+        let toml = format!("ignore = [\"{long}\", {}]\nrequires = [{}]\n", many.join(", "), many.join(", "));
+        let m = parse_cx_mod_toml(&toml).expect("long lists still parse");
+        assert_eq!(m.ignore.len(), MAX_MANIFEST_LIST_ENTRIES);
+        assert_eq!(m.ignore[0], "p0", "over-long entry is dropped, not truncated");
+        assert_eq!(m.requires.len(), MAX_MANIFEST_LIST_ENTRIES);
+        let json = format!("{{\"ignore\": [{}], \"loadAfter\": [{}]}}", many.join(","), many.join(","));
+        let j = parse_manifest_json(&json).expect("long JSON lists still parse");
+        assert_eq!(j.ignore.len(), MAX_MANIFEST_LIST_ENTRIES);
+        assert_eq!(j.load_after.len(), MAX_MANIFEST_LIST_ENTRIES);
+
+        // Normalised once at parse time; matching keeps the same answers as for the raw pattern.
+        let n = parse_cx_mod_toml("ignore = [\"  Docs\\\\*  \", \"*.PSD\", \"   \"]\n").expect("parses");
+        assert_eq!(n.ignore, vec!["docs/*", "*.psd"]);
+        assert!(is_ignored_rel_path("docs/a.tga", &n.ignore));
+        assert!(is_ignored_rel_path("x/raw.psd", &n.ignore));
+        assert!(is_ignored_rel_path("Docs/a.tga", &[String::from(" Docs\\*")]));
+        assert!(!is_ignored_rel_path("docsx/a.tga", &[String::from("docs/")]));
     }
 }

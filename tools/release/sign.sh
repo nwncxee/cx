@@ -9,7 +9,12 @@
 # verify against. The Authenticode key is Certum's, in SimplySign's cloud: the script asks for a 6-digit code
 # from the SimplySign app, and CERTUM_EMAIL names the account (it asks for that too when it is unset).
 #
-# A published release is immutable. Check the draft's notes before you run this.
+# A published release is immutable. Check the draft's notes before you run this: the script prints the
+# cx-update notice it composed from them and signs it only once you type the tag back. Unattended (stdin not a
+# terminal), it refuses unless RELEASE_CONFIRM_NOTES holds the tag.
+# The tag must name a commit on GitHub's main: the script fetches both from GitHub itself, refuses an off-main
+# tag, and pins every provenance check to that commit, since release.yml's own on-main check lives in the
+# tagged commit and a moved tag could drop it.
 #
 # Usage: tools/release/sign.sh vX.Y.Z   (gh logged in as an account with write access to nwncxee/cx)
 # First time: ssh-keygen -t ed25519 -f ~/.ssh/cx-release -C cx-releases
@@ -18,6 +23,8 @@
 # Uses osslsigncode from PATH, or builds the one flake.lock pins (needs nix).
 set -euo pipefail
 tag="${1:?usage: tools/release/sign.sh vX.Y.Z}"
+# release.yml's own tag shape; it also keeps the tag a plain ref name in the fetch below.
+[[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]] || { echo "unsupported release tag: $tag" >&2; exit 1; }
 repo=nwncxee/cx
 ssign_version=0.1.8
 # SHA-256 of the Certum code signing certificate's DER. It renews every year: put the new one here and
@@ -41,15 +48,27 @@ assets=$(gh release view "$tag" -R "$repo" --json assets --jq '[.assets[].name] 
 expected="SHA256SUMS cx-linux-x64-$tag.zip cx-moonglow-plugin-$tag.zip cx-windows-x64-$tag.zip"
 [[ "$assets" == "$expected" ]] || { echo "$tag holds [$assets], expected [$expected]" >&2; exit 1; }
 
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+# Only reviewed code ships. Fetch main and the tag from GitHub into refs of this script's own, so neither a
+# stale local tag nor whatever origin names can answer for what GitHub built.
+git -C "$root" fetch -q --no-tags "https://github.com/$repo.git" \
+  "+refs/heads/main:refs/cx-sign/main" "+refs/tags/$tag:refs/cx-sign/tag"
+trap 'git -C "$root" update-ref -d refs/cx-sign/main; git -C "$root" update-ref -d refs/cx-sign/tag' EXIT
+sha=$(git -C "$root" rev-parse --verify "refs/cx-sign/tag^{commit}")
+git -C "$root" merge-base --is-ancestor "$sha" refs/cx-sign/main ||
+  { echo "$tag points at $sha, which is not on main: refusing to sign" >&2; exit 1; }
+echo "$tag is $sha, on main:"
+git -C "$root" --no-pager log -1 "$sha"
+
+work=$(mktemp -d)
+trap 'git -C "$root" update-ref -d refs/cx-sign/main; git -C "$root" update-ref -d refs/cx-sign/tag; rm -rf "$work"' EXIT
 gh release download "$tag" -R "$repo" -D "$work" -p '*.zip' -p SHA256SUMS
 cd "$work"
 [[ -f SHA256SUMS ]] || { echo "$tag has no SHA256SUMS asset" >&2; exit 1; }
 for z in *.zip; do
   grep -q "  $z\$" SHA256SUMS || { echo "$z is not listed in SHA256SUMS" >&2; exit 1; }
   gh attestation verify "$z" -R "$repo" --signer-workflow "$repo/.github/workflows/release.yml" \
-    --source-ref "refs/tags/$tag" --deny-self-hosted-runners > /dev/null
-  echo "$z: built by release.yml from $tag"
+    --source-ref "refs/tags/$tag" --source-digest "$sha" --deny-self-hosted-runners > /dev/null
+  echo "$z: built by release.yml from $tag at $sha"
 done
 sha256sum -c SHA256SUMS
 
@@ -115,9 +134,6 @@ PY
   echo "$win: signed version.dll"
 fi
 
-ssh-keygen -Y sign -f "$key" -n file SHA256SUMS
-ssh-keygen -Y verify -f "$signers" -I cx-releases -n file -s SHA256SUMS.sig < SHA256SUMS
-
 # The notice CX reads (managed/Services/Update): the tag, ten Changes lines and each published zip's SHA-256.
 # Its own namespace keeps any other signature of the key from posing as one.
 {
@@ -127,6 +143,20 @@ ssh-keygen -Y verify -f "$signers" -I cx-releases -n file -s SHA256SUMS.sig < SH
     awk '/^## Changes/ { on = 1; next } on && /^- / && n++ < 10 { print "change " substr($0, 3) }'
   awk '{ print "sha256 " $1 " " $2 }' SHA256SUMS
 } > cx-update
+
+# The change lines come from the draft's body, which anyone with release access can edit, and every opted-in
+# client shows them: nothing is signed until the maintainer has read them.
+echo "---- cx-update for $tag (commit $sha) ----"
+cat cx-update
+echo "----"
+if [[ "${RELEASE_CONFIRM_NOTES:-}" != "$tag" ]]; then
+  [[ -t 0 ]] || { echo "stdin is not a terminal: set RELEASE_CONFIRM_NOTES=$tag to sign this notice unattended" >&2; exit 1; }
+  read -rp "Players see these lines in About. Type $tag to sign them: " confirm
+  [[ "$confirm" == "$tag" ]] || { echo "not confirmed: nothing signed or uploaded" >&2; exit 1; }
+fi
+
+ssh-keygen -Y sign -f "$key" -n file SHA256SUMS
+ssh-keygen -Y verify -f "$signers" -I cx-releases -n file -s SHA256SUMS.sig < SHA256SUMS
 ssh-keygen -Y sign -f "$key" -n cx-update cx-update
 ssh-keygen -Y verify -f "$signers" -I cx-releases -n cx-update -s cx-update.sig < cx-update
 

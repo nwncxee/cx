@@ -239,12 +239,13 @@ pub unsafe extern "C" fn cxrs_policy_refusal_add(
     val_len: usize,
     reason_ptr: *const u8,
     reason_len: usize,
+    local_only: u8,
 ) -> u8 {
     let key = unsafe { slice_or_empty(key_ptr, key_len) };
     let val = unsafe { slice_or_empty(val_ptr, val_len) };
     let reason = unsafe { slice_or_empty(reason_ptr, reason_len) };
     let rk: RefusalKind = refusal_kind_from_u8(kind);
-    u8::from(policy::refusal_add(rk, key, val, reason))
+    u8::from(policy::refusal_add(rk, key, val, reason, local_only != 0))
 }
 
 #[unsafe(no_mangle)]
@@ -365,7 +366,8 @@ mod tests {
                     b"bad".as_ptr(),
                     3,
                     b"not num".as_ptr(),
-                    7
+                    7,
+                    0
                 ),
                 1
             );

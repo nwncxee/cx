@@ -3,7 +3,6 @@
 //! (`managed/Services/Nameplate/BandWords.cs`, `NameplateService.cs`, `NameplateNative.cs`).
 
 use alloc::format;
-use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
@@ -513,6 +512,26 @@ unsafe extern "C" fn on_item_plate(self_ptr: isize) {
     IN_PLATE.fetch_sub(1, Ordering::Relaxed);
 }
 
+/// Bubble text byte cap: a spoken line is a chat line, well under this; past it the bubble shows the head
+/// of the text. The text is Latin-1, so any byte is a character boundary.
+const MAX_BUBBLE_BYTES: usize = 4096;
+
+/// Copy the bubble text behind the `CExoString` at `exo` into `out`, cut at its length, and return
+/// `(copied, full)`: the bytes copied and the text's whole length, which the decay is timed by.
+///
+/// # Safety
+/// `exo` is 0 or points to a readable `CExoString`.
+unsafe fn copy_bubble_text(exo: isize, out: &mut [u8]) -> (usize, usize) {
+    if exo == 0 {
+        return (0, 0);
+    }
+    let (bytes, _) =
+        unsafe { read_exo_bytes(core::ptr::with_exposed_provenance::<u8>(exo as usize), MAX_EXO_LEN) };
+    let copied = bytes.len().min(out.len());
+    out[..copied].copy_from_slice(&bytes[..copied]);
+    (copied, bytes.len())
+}
+
 unsafe extern "C" fn on_set_pop_up_bubble_text(
     self_ptr: isize,
     exo: isize,
@@ -526,29 +545,13 @@ unsafe extern "C" fn on_set_pop_up_bubble_text(
 
     // CRITICAL Win64 ABI: by-value `CExoString` at `exo` is destroyed by the callee, so we MUST
     // copy the bytes out BEFORE forwarding to `ORIG_BUBBLE_TEXT` or Windows sees an empty/freed buffer.
-    const INLINE_BUBBLE_CAP: usize = 1024;
-    let mut stack_buf = [0u8; INLINE_BUBBLE_CAP];
-    let mut stack_len: usize = 0;
-    let mut heap_buf: Vec<u8> = Vec::new();
-    if bank && in_plate == 0 && exo != 0 {
-        let (bytes, _) = unsafe {
-            read_exo_bytes(
-                core::ptr::with_exposed_provenance::<u8>(exo as usize),
-                MAX_EXO_LEN,
-            )
-        };
-        if bytes.len() <= INLINE_BUBBLE_CAP {
-            stack_buf[..bytes.len()].copy_from_slice(bytes);
-            stack_len = bytes.len();
-        } else {
-            heap_buf = Vec::from(bytes);
-        }
-    }
-    let copied_text: &[u8] = if !heap_buf.is_empty() {
-        &heap_buf
+    let mut stack_buf = [0u8; MAX_BUBBLE_BYTES];
+    let (stack_len, full_len) = if bank && in_plate == 0 {
+        unsafe { copy_bubble_text(exo, &mut stack_buf) }
     } else {
-        &stack_buf[..stack_len]
+        (0, 0)
     };
+    let copied_text: &[u8] = &stack_buf[..stack_len];
 
     if let Some(orig) = unsafe { read_trampoline::<SetPopUpBubbleTextFn>(&ORIG_BUBBLE_TEXT) } {
         unsafe { orig(self_ptr, exo, force_show, per_char, fixed_sec) };
@@ -570,7 +573,7 @@ unsafe extern "C" fn on_set_pop_up_bubble_text(
             unsafe { cb(self_ptr, obj_type) };
         }
     } else if !copied_text.is_empty() {
-        let dec = decay(copied_text.len() as i32, per_char, fixed_sec);
+        let dec = decay(full_len as i32, per_char, fixed_sec);
         if let Some(cb) = unsafe { read_trampoline::<NoteBubbleCb>(&NOTE_BUBBLE_CB) } {
             unsafe {
                 cb(
@@ -586,10 +589,9 @@ unsafe extern "C" fn on_set_pop_up_bubble_text(
     }
 
     if in_plate == 0 && !BUBBLE_SEEN.swap(true, Ordering::AcqRel) {
-        let dec = decay(copied_text.len() as i32, per_char, fixed_sec);
+        let dec = decay(full_len as i32, per_char, fixed_sec);
         crate::log::global_info(&format!(
-            "[nameplate] first bubble: type={obj_type} len={} decay={dec} ch={ch} perChar={per_char} fixed={fixed_sec}",
-            copied_text.len()
+            "[nameplate] first bubble: type={obj_type} len={full_len} decay={dec} ch={ch} perChar={per_char} fixed={fixed_sec}"
         ));
     }
 
@@ -1103,6 +1105,25 @@ mod tests {
         assert_eq!(creature_name_bytes(0, TYPE_CREATURE, &mut buf), 0);
         assert_eq!(placeable_name_bytes(0, &mut buf), 0);
         assert_eq!(portrait_bytes(0, PORTRAIT_SIZE_PLATE, &mut buf), 0);
+    }
+
+    #[test]
+    fn bubble_text_is_cut_at_the_cap_and_keeps_its_full_length() {
+        #[repr(C)]
+        struct Exo {
+            buf: *const u8,
+            len: u32,
+        }
+        let long = alloc::vec![b'y'; MAX_BUBBLE_BYTES * 4];
+        let exo = Exo { buf: long.as_ptr(), len: long.len() as u32 };
+        let mut out = [0u8; MAX_BUBBLE_BYTES];
+        let at = core::ptr::from_ref(&exo).expose_provenance() as isize;
+        assert_eq!(unsafe { copy_bubble_text(at, &mut out) }, (MAX_BUBBLE_BYTES, long.len()));
+        let short = Exo { buf: b"Hail".as_ptr(), len: 4 };
+        let at = core::ptr::from_ref(&short).expose_provenance() as isize;
+        assert_eq!(unsafe { copy_bubble_text(at, &mut out) }, (4, 4));
+        assert_eq!(&out[..4], b"Hail");
+        assert_eq!(unsafe { copy_bubble_text(0, &mut out) }, (0, 0));
     }
 
     #[test]

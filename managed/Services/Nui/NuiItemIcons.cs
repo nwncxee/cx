@@ -19,6 +19,9 @@ internal static unsafe partial class NuiItemIcons
     private const ushort ResAny = ushort.MaxValue;
     private const int RefLen = RadialIcons.ResRefLen, LogCap = 20;
     private const int TgaHeader = 18;
+    /// <summary>The widest layer read: icons are tens of texels and stand-ins portrait- to splash-sized, so this only
+    /// stops a forged size from allocating its canvas, layer and decode (16 bytes a texel) before anything is checked.</summary>
+    internal const int MaxLayerSide = 4096;
     /// <summary>A master-palette row is 256 RGBA entries: <c>ImageDecode</c> addresses row r at <c>r &lt;&lt; 10</c>.</summary>
     private const int PaletteRowShift = 10;
     /// <summary>std::string {data, size, capacity} as <c>DataBlock::FromBase64</c> reads it: libstdc++ size at +8;
@@ -89,8 +92,21 @@ internal static unsafe partial class NuiItemIcons
         Notice.Show(_log, "NUI @item: icons are off: " + why);
     }
 
+    /// <summary>A throw here would end the process from inside nk_loadimg: it is contained, and the original string
+    /// loads as it would (0).</summary>
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static byte OnPrepareFromRust(byte* resref, ushort* outType)
+    {
+        try { return PrepareFromRust(resref, outType); }
+        catch (Exception e)
+        {
+            _b64Len = 0;
+            Log($"preparing an image threw {e.GetType().Name} ({e.Message}) -- the original string loads as it would");
+            return 0;
+        }
+    }
+
+    private static byte PrepareFromRust(byte* resref, ushort* outType)
     {
         _b64Len = 0;
         if (NuiModelView.IsModelName(resref))
@@ -110,7 +126,10 @@ internal static unsafe partial class NuiItemIcons
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void OnModelLoadedFromRust(byte* resref, IntPtr ret)
-        => NuiModelView.Loaded(resref, ret);
+    {
+        try { NuiModelView.Loaded(resref, ret); }
+        catch (Exception e) { Log($"a model view's image load threw {e.GetType().Name} ({e.Message}) -- that view is not tracked"); }
+    }
 
     /// <summary>Resolve <paramref name="s"/> into what the original nk_loadimg should load, left in <see cref="_ref"/>: a
     /// synthetic resref with its TGA pending (type TGA), or a plain unpadded icon's own resref (type ANY, the engine's
@@ -572,7 +591,7 @@ internal static unsafe partial class NuiItemIcons
     {
         w = h = 0;
         if (!CX.Alloy.DdsReader.Parse(dds, out CX.Alloy.DdsReader.Info info, out _) || !CX.Alloy.BcnDecode.Decodes(info.Format)
-            || info.Faces != 1 || info.Present < 1) return null;
+            || info.Faces != 1 || info.Present < 1 || !LayerFits(info.W, info.H)) return null;
         int bpp = CX.Alloy.BcnDecode.PixelBytes(info.Format);
         byte[] px = new byte[info.W * info.H * bpp];
         CX.Alloy.BcnDecode.Unpack(dds.AsSpan(info.DataOffset), info.W, info.H, info.Format, px);
@@ -586,10 +605,18 @@ internal static unsafe partial class NuiItemIcons
         return texels;
     }
 
+    /// <summary>Whether a <paramref name="w"/> x <paramref name="h"/> layer is within <see cref="MaxLayerSide"/>.</summary>
+    internal static bool LayerFits(int w, int h) => w is > 0 and <= MaxLayerSide && h is > 0 and <= MaxLayerSide;
+
     /// <summary>The first layer sets the canvas; a later one of another size is left out, loudly.</summary>
     private static bool Fit(int w, int h, byte* name)
     {
         if (w <= 0 || h <= 0) return false;
+        if (!LayerFits(w, h))
+        {
+            Log($"{Marshal.PtrToStringAnsi((IntPtr)name)} is {w}x{h}, past {MaxLayerSide} a side -- that layer is left out");
+            return false;
+        }
         if (_w == 0) { _w = w; _h = h; Grow(w * h); Array.Clear(_canvas!, 0, w * h); return true; }
         if (w == _w && h == _h) return true;
         Log($"{Marshal.PtrToStringAnsi((IntPtr)name)} is {w}x{h} on a {_w}x{_h} icon -- that layer is left out");

@@ -264,9 +264,11 @@ public static partial class ModelCache
     /// <summary>One level of <c>SynchronizeNodes</c>: each child of the bound animation node against the
     /// children of the bound model node, by name, then recurse. Scoped to the parent, so a name that exists
     /// elsewhere in the tree is NOT a match.</summary>
-    private static int Match(ModelDef model, AnimDef anim, int animIdx, int modelIdx, int[] map)
+    private static int Match(ModelDef model, AnimDef anim, int animIdx, int modelIdx, int[] map, int depth = 0)
     {
         int bound = 0;
+        // Depth-capped like the parser's tree walk, so a hostile hierarchy cannot exhaust the stack.
+        if (depth >= MdlBinary.MaxDepth) return bound;
         int[] animKids = Children(anim, animIdx);
         int[] modelKids = model.Nodes[modelIdx].Children;
         for (int a = 0; a < animKids.Length; a++)
@@ -277,7 +279,7 @@ public static partial class ModelCache
                 if (Strcasecmp(model.Nodes[modelKids[k]].Name, name) != 0) continue;
                 map[animKids[a]] = modelKids[k];
                 bound++;
-                bound += Match(model, anim, animKids[a], modelKids[k], map);
+                bound += Match(model, anim, animKids[a], modelKids[k], map, depth + 1);
                 break;
             }
         }

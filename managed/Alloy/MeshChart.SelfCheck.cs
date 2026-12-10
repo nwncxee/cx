@@ -55,6 +55,25 @@ internal static partial class MeshChart
         try { Chart(bad, useLedger: false); check.Expect(bad.Refused != Refusal.None, "a degenerate mesh was charted"); }
         catch (Exception e) { check.Expect(false, $"a degenerate mesh threw ({e.GetType().Name})"); }
 
+        // a server's content picks every position: one quad 32771 x 16383 m overran xatlas's heap, a 1000 m
+        // square is past the surface cap, a NaN is not a position. Each is refused before xatlas runs, and
+        // the native entry refuses the oversized ones on its own.
+        var huge = Quad(32771f, 16383f);
+        Chart(huge, useLedger: false);
+        check.Expect(huge.Refused == Refusal.Size, $"a 32 km quad was not refused as 'size' ({RefusalName[(int)huge.Refused]})");
+        check.Expect(Unwrap(huge) == Refusal.Size, "cx_chart charted a 32 km quad past its own extent cap");
+        var square = Quad(1000f, 1000f);
+        Chart(square, useLedger: false);
+        check.Expect(square.Refused == Refusal.Size, $"a 1000 m square was not refused as 'size' ({RefusalName[(int)square.Refused]})");
+        check.Expect(Unwrap(square) == Refusal.Size, "cx_chart charted a 1000 m square past its own surface cap");
+        var nan = Quad(1f, 1f);
+        nan.Pos[4] = float.NaN;
+        Chart(nan, useLedger: false);
+        check.Expect(nan.Refused == Refusal.Input, $"a NaN position was not refused as 'input' ({RefusalName[(int)nan.Refused]})");
+        var room = Quad(300f, 300f);
+        Chart(room, useLedger: false);
+        check.Expect(room.Refused == Refusal.None, $"a 300 m quad, inside both caps, was refused ({RefusalName[(int)room.Refused]})");
+
         var jar = Fixture(log);
         if (jar == null) check.Expect(false, "the curved placeable fixture is missing from the image");
         else
@@ -170,6 +189,10 @@ internal static partial class MeshChart
         log.Info(check.Ok ? "MeshChart.SelfCheck: passed" : "MeshChart.SelfCheck: FAILED");
         return check.Ok;
     }
+
+    /// <summary>One flat quad, <paramref name="w"/> by <paramref name="h"/> metres, as two triangles.</summary>
+    private static Job Quad(float w, float h)
+        => new() { VertCount = 4, IdxCount = 6, Pos = new[] { 0f, 0f, 0f, w, 0f, 0f, w, h, 0f, 0f, h, 0f }, Idx = new ushort[] { 0, 1, 2, 0, 2, 3 } };
 
     /// <summary>A cube of side 2 with each face an N x N grid, vertices shared within a face only.</summary>
     internal static Job Cube(int n)

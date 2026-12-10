@@ -123,6 +123,10 @@ internal static unsafe partial class DdsReader
             Faces = n.Faces, ChainBytes = n.ChainBytes, FaceStride = n.FaceStride,
             Format = (Fmt)n.Format, EngineReads = n.EngineReads != 0, Srgb = n.Srgb != 0,
         };
+        // The legacy header's level-0 dword is the file's word, never checked against the data: every reader of
+        // Level0 (the engine's walk of level 0, the forced unpack's copy) takes the size the grid gives, which is
+        // what the parse found present. A file that already says so is unchanged.
+        if (ok != 0 && info.Container == ContainerLegacy) info.Level0 = LevelSize(info.W, info.H, info.Channels);
         if (ok != 0) { why = null; return true; }
         why = n.Err switch
         {

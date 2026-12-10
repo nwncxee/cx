@@ -24,10 +24,21 @@ internal static unsafe class VarFont
     private const int MaxAxes = 64;
     private const int MaxTuplesPerGlyph = 4096;
     private const long MaxTupleAxisSteps = 8_000_000;
+    /// <summary>Points read across every glyph, phantoms included: real fonts spend a couple of bytes a point, so a
+    /// 16 MiB font holds far fewer, while glyphs sharing one outline through loca could otherwise read it 65,535 times.
+    /// Each point holds about 33 bytes while instancing, so this keeps that to a few hundred MiB.</summary>
+    internal const long MaxPoints = 8_000_000;
+    /// <summary>Points visited across every gvar tuple, each tuple costing its glyph's point count: the heaviest local
+    /// variable font needs under 200,000. Zero-size tuples that all re-read one block count in full.</summary>
+    internal const long MaxTuplePointSteps = 32_000_000;
 
     /// <summary>The font at <paramref name="index"/> of <paramref name="font"/> at weight <paramref name="weight"/>, every
-    /// other axis at its default, as a static font; null when it is not a variable TrueType font.</summary>
-    public static byte[]? Instance(byte[] font, int index, int weight)
+    /// other axis at its default, as a static font; null when it is not a variable TrueType font, or when making it would
+    /// pass <see cref="MaxPoints"/>, <see cref="MaxTuplePointSteps"/> or <see cref="Sfnt.MaxFontBytes"/> of outlines.</summary>
+    public static byte[]? Instance(byte[] font, int index, int weight) => Instance(font, index, weight, MaxPoints, MaxTuplePointSteps);
+
+    /// <summary><see cref="Instance(byte[], int, int)"/> under the given budgets; the self-check passes small ones.</summary>
+    internal static byte[]? Instance(byte[] font, int index, int weight, long maxPoints, long maxTuplePointSteps)
     {
         try
         {
@@ -38,8 +49,8 @@ internal static unsafe class VarFont
                 return null;
             double[] at = Normalize(f, weight);
             if (at.Length == 0 || at.Length > MaxAxes) return null;
-            Glyph[] glyphs = Glyphs(f);
-            ApplyVariations(f, glyphs, at);
+            Glyph[] glyphs = Glyphs(f, maxPoints);
+            ApplyVariations(f, glyphs, at, maxTuplePointSteps);
             return Write(f, glyphs);
         }
         catch (Exception) { return null; }
@@ -98,8 +109,9 @@ internal static unsafe class VarFont
     }
 
     /// <summary>Every glyph's points and phantoms, from <c>glyf</c>, <c>loca</c> and <c>hmtx</c>.</summary>
-    private static Glyph[] Glyphs(Reader f)
+    private static Glyph[] Glyphs(Reader f, long maxPoints)
     {
+        long points = 0;
         int n = f.U16(f.Table("maxp") + 4), loca = f.Table("loca"), glyf = f.Table("glyf"), hmtx = f.Table("hmtx");
         bool longLoca = f.S16(f.Table("head") + 50) == 1;
         int metrics = f.U16(f.Table("hhea") + 34);
@@ -120,6 +132,8 @@ internal static unsafe class VarFont
             }
             double left = gl.XMin - lsb;
             xs.Add(left); ys.Add(0); xs.Add(left + adv); ys.Add(0); xs.Add(0); ys.Add(0); xs.Add(0); ys.Add(0);
+            points += xs.Count;
+            if (points > maxPoints) throw new ArgumentOutOfRangeException(nameof(maxPoints));
             gl.X = xs.ToArray(); gl.Y = ys.ToArray();
             gl.Dx = new double[gl.X.Length]; gl.Dy = new double[gl.X.Length];
         }
@@ -183,7 +197,7 @@ internal static unsafe class VarFont
     }
 
     /// <summary>Adds every tuple's deltas, scaled by how far <paramref name="at"/> sits inside its region, to each glyph.</summary>
-    private static void ApplyVariations(Reader f, Glyph[] glyphs, double[] at)
+    private static void ApplyVariations(Reader f, Glyph[] glyphs, double[] at, long maxTuplePointSteps)
     {
         int gvar = f.Table("gvar");
         int axes = f.U16(gvar + 4), sharedAt = gvar + (int)f.U32(gvar + 8);
@@ -195,7 +209,7 @@ internal static unsafe class VarFont
         var peak = new double[axes];
         var start = new double[axes];
         var end = new double[axes];
-        long budget = 0;
+        long budget = 0, steps = 0;
         for (int g = 0; g < count; g++)
         {
             int from = Off(g), to = Off(g + 1);
@@ -207,6 +221,8 @@ internal static unsafe class VarFont
             if (tuples > MaxTuplesPerGlyph) throw new ArgumentOutOfRangeException(nameof(tuples));
             budget += (long)tuples * axes;
             if (budget > MaxTupleAxisSteps) throw new ArgumentOutOfRangeException(nameof(tuples));
+            steps += (long)tuples * gl.X.Length;
+            if (steps > maxTuplePointSteps) throw new ArgumentOutOfRangeException(nameof(maxTuplePointSteps));
             int serial = gv + f.U16(gv + 2);
             int[]? sharedPoints = null;
             if ((header & SharedPoints) != 0) sharedPoints = f.Points(ref serial);
@@ -323,6 +339,7 @@ internal static unsafe class VarFont
             int adv = Math.Max(0, Round(right - left));
             (int X0, int Y0, int X1, int Y1)? box = gl.Empty ? null : Box(glyphs, g, boxes, 0);
             if (!gl.Empty) WriteGlyph(glyf, gl, box!.Value);
+            if (glyf.Length > Sfnt.MaxFontBytes) throw new ArgumentOutOfRangeException(nameof(glyphs));
             while (glyf.Length % 4 != 0) glyf.WriteByte(0);
             BinaryPrimitives.WriteUInt16BigEndian(hmtx.AsSpan(g * 4), (ushort)adv);
             BinaryPrimitives.WriteInt16BigEndian(hmtx.AsSpan(g * 4 + 2), (short)(box is { } b ? Round(b.X0 - left) : 0));

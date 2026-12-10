@@ -157,8 +157,9 @@ internal static unsafe class VanillaShader
                          : content ? CX.Alloy.ContentStage.Region(!contentVs, contentVs ? resref : partner,
                                                                   contentVs ? partner : resref, log, what, seen, src[..at])
                          : whole ? MainText(stock, resref, log, what, seen, src[..at], ref regionContent)
-                         : over ? Adapted(resref, Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs, ref regionContent), log, what)
-                         : Validate(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs, ref regionContent), stub, resref, log, what);
+                         : Capped(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs, ref regionContent), resref, log, what) is not { } full ? null
+                         : over ? Adapted(resref, full, log, what)
+                         : Validate(full, stub, resref, log, what);
             if (body != null && !content && !sky) body = GlDepth(body);
             if (body != null)
             {
@@ -292,7 +293,8 @@ internal static unsafe class VanillaShader
     private static string? MainText(string stock, string resref, ExtenderLog? log, string what,
                                     List<string> seen, string env, ref bool anyContent)
     {
-        string text = Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaWholeFs, ref anyContent);
+        if (Capped(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaWholeFs, ref anyContent), resref, log, what) is not { } text)
+            return null;
         if (!MainFn.IsMatch(text))
         {
             log?.Info($"{what}: {resref}.shd from the resource chain has no main() to run -- compiling the stub for this region");
@@ -385,18 +387,29 @@ internal static unsafe class VanillaShader
     {
         if (resref.Length > ShaderResource.ResRefBytes) return null;
         byte[]? fresh = ShaderResource.TryReadFreshLoose(resref, ShaderResource.ResTypeShd, out bool foundOnDisk, log);
-        if (fresh != null) return Encoding.UTF8.GetString(fresh).TrimStart('\uFEFF');
+        if (fresh != null) return Capped(Encoding.UTF8.GetString(fresh).TrimStart('\uFEFF'), resref, log, "VanillaShader");
         if (foundOnDisk) return null;
         if (EngineFn.AurResGet == null || EngineFn.AurResGetData == null || EngineFn.AurResFree == null)
         {
             log?.Info("VanillaShader: AurResGet/AurResGetData/AurResFree unresolved -- no text to splice");
             return null;
         }
-        return GetCachedEngineText(resref, CX.Alloy.NwSyncReader.ContentEdge, static rr =>
+        return Capped(GetCachedEngineText(resref, CX.Alloy.NwSyncReader.ContentEdge, static rr =>
         {
             byte[]? bytes = CX.Alloy.ResLocate.EngineRead(rr, ".shd");
             return bytes == null ? null : Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF');
-        });
+        }), resref, log, "VanillaShader");
+    }
+
+    /// <summary><paramref name="text"/>, or null when it is over <see cref="CX.Alloy.ContentStage.MaxStageChars"/>:
+    /// one file, or a stage with its includes, that large is no shader content ships, and the scans that read it are
+    /// not all linear. Every reader of the chain's text comes through here, so none of them reads a larger one.</summary>
+    private static string? Capped(string? text, string resref, ExtenderLog? log, string what)
+    {
+        if (text == null || text.Length <= CX.Alloy.ContentStage.MaxStageChars) return text;
+        log?.Info($"{what}: {resref}.shd is {text.Length} characters with its includes, over the "
+                + $"{CX.Alloy.ContentStage.MaxStageChars} a stage may be -- not read");
+        return null;
     }
 
     /// <summary>The resource chain's text for <paramref name="resref"/><c>.shd</c>, or null -- also when the bridge is
@@ -446,7 +459,7 @@ internal static unsafe class VanillaShader
         string? text = EngineText(resref, log);
         if (text == null) return null;
         bool unused = false;
-        return Includes(text, log, what, new List<string>(), 0, null, ref unused);
+        return Capped(Includes(text, log, what, new List<string>(), 0, null, ref unused), resref, log, what);
     }
 
     private static string Includes(string text, ExtenderLog? log, string what, List<string> seen, int depth,
@@ -471,6 +484,8 @@ internal static unsafe class VanillaShader
             if (body == null) continue;                       // the environment supplies it, or nothing does
             if (!sub && FromContent(name)) anyContent = true;
             sb.Append(Includes(body, log, what, seen, depth + 1, standard, ref anyContent)).Append('\n');
+            // over the cap already: the caller refuses it on its length, so read no further includes
+            if (sb.Length > CX.Alloy.ContentStage.MaxStageChars) break;
         }
         return sb.ToString();
     }

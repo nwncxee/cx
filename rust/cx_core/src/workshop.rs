@@ -1851,8 +1851,14 @@ fn is_steam_bbcode_tag(inner: &str) -> Option<(bool, bool)> {
     Some((false, is_bbcode_block_close(&lower)))
 }
 
+/// Most raw description bytes cleaned: far above the shown cap, and it bounds the strip pass on a hostile 4 MiB body.
+const MAX_RAW_DESC_BYTES: usize = 64 * 1024;
+/// Longest BBCode tag body looked for after a `[`, in bytes (the scan stops there instead of at the text's end).
+const MAX_BBCODE_TAG_BYTES: usize = 256;
+
 /// Convert Steam Workshop BBCode description into compact plain text capped at `max_bytes`.
 pub fn clean_steam_description(raw: &str, max_bytes: usize) -> String {
+    let raw = truncate_utf8(raw, MAX_RAW_DESC_BYTES.max(max_bytes));
     let mut stripped = String::with_capacity(raw.len());
     let mut idx = 0usize;
     while idx < raw.len() {
@@ -1862,9 +1868,9 @@ pub fn clean_steam_description(raw: &str, max_bytes: usize) -> String {
             continue;
         }
         if ch == '['
-            && let Some(close_rel) = raw[idx + 1..].find(']')
+            && let Some(close_rel) = truncate_utf8(&raw[idx + 1..], MAX_BBCODE_TAG_BYTES + 1).find(']')
             && close_rel > 0
-            && close_rel <= 256
+            && close_rel <= MAX_BBCODE_TAG_BYTES
         {
             let inner = &raw[idx + 1..idx + 1 + close_rel];
             if let Some((is_bullet, is_block_close)) = is_steam_bbcode_tag(inner) {
@@ -5464,6 +5470,15 @@ mod tests {
 
         let trunc = clean_steam_description("abcdefghij", 6);
         assert_eq!(trunc, "abc...");
+
+        // A hostile body of unclosed '[' stays linear: the raw text is cut first and each tag scan is bounded.
+        let hostile = "[".repeat(4 * 1024 * 1024);
+        let cleaned_hostile = clean_steam_description(&hostile, MAX_DESC_BYTES);
+        assert!(cleaned_hostile.len() <= MAX_DESC_BYTES);
+        // A tag whose ']' sits past the scan window is left as text; one inside it is still stripped.
+        let far = format!("[{}]x", "a".repeat(MAX_BBCODE_TAG_BYTES + 1));
+        assert!(clean_steam_description(&far, 1200).starts_with('['));
+        assert_eq!(clean_steam_description("[b]bold[/b] \u{00e9}[i]x[/i]", 120), "bold \u{00e9}x");
 
         let json = br#"{
           "response": {

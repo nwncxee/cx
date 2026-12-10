@@ -565,9 +565,10 @@ public sealed unsafe class UiHostService : IExtenderService
     }
 
     /// <summary>Bake the shared atlas at <c>ui.font × GUI scale</c> and publish <see cref="Metrics.Scale"/> from it.
-    /// Runs on a <c>ui.font</c> set and once per in-game frame for the GUI-scale edge; reverts <see cref="Metrics.Scale"/>
-    /// if the bake is refused so chrome and text stay aligned.</summary>
-    internal static void ApplyFont()
+    /// Runs at init and from <see cref="Record"/> when the wanted px moves, which covers both a <c>ui.font</c> set and the
+    /// GUI-scale edge: the row has no callback of its own, so a server's run of <c>ui.font</c> lines costs at most one bake
+    /// a frame. Reverts <see cref="Metrics.Scale"/> if the bake is refused so chrome and text stay aligned.</summary>
+    private static void ApplyFont()
     {
         float px = WantFontPx();
         if (px == _appliedPx || px == _fontSync.AttemptedPx) return;
