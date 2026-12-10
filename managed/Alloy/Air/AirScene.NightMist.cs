@@ -175,7 +175,7 @@ internal static partial class AirScene
     /// full density: the night's share of what lies, less what passers cleared, and its share of what an emitter laid there,
     /// no more than an emitter's own disc holds however deep a hollow pools it.</summary>
     private static float MistShown(AirSceneState s, int c, float x, float y)
-        => MathF.Min(s.Dusk * s.Mist[c] * (1f - s.Gap[c]) + PlacedShare * MathF.Min(GroundMist.Laid(x, y), GroundMist.SourceDepth), MaxMistDepth);
+        => !Air.Mist.V ? 0f : MathF.Min(s.Dusk * s.Mist[c] * (1f - s.Gap[c]) + PlacedShare * MathF.Min(GroundMist.Laid(x, y), GroundMist.SourceDepth), MaxMistDepth);
 
     /// <summary>The mist shown on the column holding world (<paramref name="x"/>, <paramref name="y"/>), metres of full
     /// density; 0 off the air's floor or with the air off.</summary>
@@ -187,7 +187,7 @@ internal static partial class AirScene
     }
 
     /// <summary>Does any mist show: night mist gathered over the area's water, or mist an emitter laid?</summary>
-    private static bool Misty(AirSceneState s) => s.Wets && s.Dusk > 0f || GroundMist.Placed;
+    private static bool Misty(AirSceneState s) => Air.Mist.V && (s.Wets && s.Dusk > 0f || GroundMist.Placed);
 
     /// <summary>Day turns to night or back: the night mist gathers or thins over the next minutes, and a meadow's
     /// pollen stops at nightfall and floats again by day.</summary>

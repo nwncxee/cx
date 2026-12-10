@@ -49,8 +49,8 @@ internal static partial class AirScene
     /// <summary>How fast a blast throws a mote at its heart, metres a second, falling to nothing at its edge.</summary>
     private const float BlastSpeed = 4f;
 
-    /// <summary>Does the area's look hang motes?</summary>
-    private static bool Hangs(AirSceneState s) => (s.Look.Layers(s.Night) & AirLayer.Motes) != 0;
+    /// <summary>Does the area's look hang motes, with the motes toggle on?</summary>
+    private static bool Hangs(AirSceneState s) => Air.Motes.V && (s.Look.Layers(s.Night) & AirLayer.Motes) != 0;
 
     /// <summary>A lamp at <paramref name="at"/> reaching <paramref name="reach"/> metres; it fills its light with motes at
     /// once. A lamp already seated there takes the new reach; past <see cref="MaxLamps"/> one holds none.</summary>
@@ -196,7 +196,7 @@ internal static partial class AirScene
         if (m.Lamps > 0 && Hangs(s)) Swirl(m, m.Lamps * PerLamp, ahead, side, now);
         if (Glints(s)) Swirl(s.Pollen, MaxPollen, ahead, side, now);
         if (Falls(s)) Swirl(s.Leaves, MaxLeaves, ahead, side, now);
-        if (s.Ambient.Seeded) Swirl(s.Ambient, MaxAmbient, ahead, side, now);
+        if (AmbientOn(s)) Swirl(s.Ambient, MaxAmbient, ahead, side, now);
     }
 
     /// <summary>Swirl the first <paramref name="n"/> grains of <paramref name="g"/> about a walker at <paramref name="now"/>
@@ -227,8 +227,8 @@ internal static partial class AirScene
         if (m.Lamps > 0 && Hangs(s)) Throw(m, m.Lamps * PerLamp, at, radius, false);
         if (Glints(s)) Throw(s.Pollen, MaxPollen, at, radius, false);
         if (Falls(s)) Throw(s.Leaves, MaxLeaves, at, radius, true);
-        if (s.Ambient.Seeded) Throw(s.Ambient, MaxAmbient, at, radius, true);
-        if (s.Columns == AirLayer.Haze) Clear(s, at, radius);
+        if (AmbientOn(s)) Throw(s.Ambient, MaxAmbient, at, radius, true);
+        if (s.Columns == AirLayer.Haze && Air.Haze.V) Clear(s, at, radius);
         DeflectRibbonsBlast(s, at, radius);
         DeflectDriftBlast(s, at, radius);
     }
@@ -395,7 +395,7 @@ internal static partial class AirScene
         if (layer == AirLayer.Motes && Hangs(s)) return Hand(s.Motes, s.Motes.Lamps * PerLamp);
         if (layer == AirLayer.Pollen && Glints(s)) return Hand(s.Pollen, MaxPollen);
         if (layer == AirLayer.Leaves && Falls(s)) return Hand(s.Leaves, MaxLeaves);
-        if (s.Ambient.Seeded && s.Ambient.Layer == layer) return Hand(s.Ambient, MaxAmbient);
+        if (AmbientOn(s) && s.Ambient.Layer == layer) return Hand(s.Ambient, MaxAmbient);
         return ReadOnlySpan<AirParticle>.Empty;
     }
 

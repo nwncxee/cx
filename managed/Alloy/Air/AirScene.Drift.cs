@@ -34,7 +34,7 @@ internal static partial class AirScene
     private const uint DriftSalt = 0x94D049BBu; // not-an-offset: a hash salt
 
     /// <summary>Whether outdoor spindrift streaks are active this frame.</summary>
-    internal static bool HasDrift => _s.Laid && On(_s) && !_s.Indoors && !Air.Still && _s.Spindrift.Any;
+    internal static bool HasDrift => _s.Laid && On(_s) && !_s.Indoors && !Air.Still && Air.Streaks.V && _s.Spindrift.Any;
 
     /// <summary>Advance outdoor spindrift streaks along the live wind and coherent gust wave. Hot: allocates nothing.</summary>
     private static void StepDrift(AirSceneState s, float dt, Vector2 wind)
@@ -42,10 +42,11 @@ internal static partial class AirScene
         AirSpindrift d = s.Spindrift;
         AirPlace place = s.Look.Place;
         float minWind = place is AirPlace.Desert or AirPlace.Frost or AirPlace.Coastal ? 0.20f : 0.40f;
-        bool active = !s.Indoors && !Air.Still && (s.Speed >= minWind || s.Front.Live);
+        bool active = !s.Indoors && !Air.Still && Air.Streaks.V && (s.Speed >= minWind || s.Front.Live);
         if (!active)
         {
-            d.Any = false;
+            if (!Air.Streaks.V) d.Reset();
+            else d.Any = false;
             return;
         }
         Vector2 feet = s.Feet;
@@ -118,7 +119,7 @@ internal static partial class AirScene
     private static void DeflectDriftBlast(AirSceneState s, Vector3 at, float radius)
     {
         AirSpindrift d = s.Spindrift;
-        if (!d.Any || Air.Still || !(radius > 0f)) return;
+        if (!d.Any || Air.Still || !Air.Streaks.V || !(radius > 0f)) return;
         for (int i = 0; i < MaxDrift; i++)
         {
             if (!d.Live[i]) continue;

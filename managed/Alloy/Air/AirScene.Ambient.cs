@@ -27,8 +27,20 @@ internal static partial class AirScene
     private const float AmbientHalf = 24f, AmbientEdge = 0.35f;
     private const uint AmbientSalt = 0x3C6EF372u; // not-an-offset: a hash salt
 
+    private static bool AmbientEnabled(AirLayer layer) => layer switch
+    {
+        AirLayer.Sand => Air.Sand.V,
+        AirLayer.Frost => Air.Frost.V,
+        AirLayer.Embers => Air.Embers.V,
+        AirLayer.Spores => Air.Spores.V,
+        AirLayer.Spray => Air.Spray.V,
+        _ => false,
+    };
+
+    private static bool AmbientOn(AirSceneState s) => s.Ambient.Seeded && AmbientEnabled(s.Ambient.Layer);
+
     /// <summary>True while ambient preset grains draw this frame.</summary>
-    internal static bool HasAmbient => _s.Laid && On(_s) && _s.Ambient.Seeded;
+    internal static bool HasAmbient => _s.Laid && On(_s) && AmbientOn(_s);
 
     private static AirLayer AmbientLayerOf(AirLook look, bool night)
         => look.Layers(night) & (AirLayer.Sand | AirLayer.Frost | AirLayer.Embers | AirLayer.Spores | AirLayer.Spray);
@@ -83,7 +95,7 @@ internal static partial class AirScene
     private static void StepAmbient(AirSceneState s, float dt)
     {
         AirAmbient g = s.Ambient;
-        if (!g.Seeded) return;
+        if (!AmbientOn(s)) return;
         g.Clock += dt;
         AirFront f = s.Front;
         AirLayer layer = g.Layer;

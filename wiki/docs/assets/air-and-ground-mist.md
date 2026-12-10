@@ -5,7 +5,7 @@
 
 **Air** (`air`) adds living atmospheric detail to areas under Alloy: floor dust in crypts, night mist over water, forest canopy haze, sunlit pollen and falling leaves, lamplit dust motes, drifting desert sand, embers, bog fireflies, and gusting wind ribbons.
 
-- **Off by default:** `air.enabled` starts off (`0`). Turn it on in **`/settings` → Graphics → World → Air**, in `cx.cfg`, per area via module variables, or from a server via policy.
+- **Off by default:** `air.enabled` starts off (`0`). Turn it on in **`/settings` → Graphics → Environment → Air & dust**, in `cx.cfg`, per area via module variables, or from a server via policy. Expand **Air effects** beneath it to toggle any individual effect on or off.
 - **Independent of Volumetric Fog:** Air and ground mist work whether `vfog.enabled` is on or off. They complement each other, but they are separate settings.
 - **Replaces stock ground-fog puffs cleanly:** When Air is enabled, vanilla ground-fog emitters (like `tnp_gmist` and `silm_fog_*`) feed into Alloy's smooth ground-mist layer instead of drawing overlapping flat particle cards. Turning Air off restores the stock puffs right away.
 
@@ -44,9 +44,23 @@ At **Low** detail, air drifts gently without reacting to gusts, walkers, or spel
 
 | Key | Label | Kind | Default | Tier | What it does |
 | --- | --- | --- | --- | --- | --- |
-| `air.enabled` | Air | Toggle | `off` | User | Master switch for Air and ground mist (applies immediately). |
-| `air.quality` | Air detail | Dropdown | `Medium` (`Low` / `Medium` / `High`) | Advanced | Scales particle density (`Low` 0.35×, `Medium` 0.75×, `High` 1.0×) and turns movement/spell reactivity on at `Medium`/`High`. Follows `quality.effects`. |
-| `air.dust` | Dust | Slider | `1` (`0`–`2`, step `0.05`) | Advanced | Multiplies floor dust density where an area lays dust (`0` disables floor dust). |
+| `air.enabled` | Air & dust effects | Toggle | `off` | User | Master switch for Air and ground mist (applies immediately). |
+| `air.floordust` | Floor dust & ground veils | Toggle | `on` | User (`Air effects`) | Crypt floor dust and ground-hugging sand, snow, ash, or sea mist veils. |
+| `air.haze` | Forest haze | Toggle | `on` | User (`Air effects`) | Soft volumetric atmospheric haze drifting among forest trees. |
+| `air.mist` | Ground & night mist | Toggle | `on` | User (`Air effects`) | Night mist over water, persistent swamp bog mist, and emitter-placed ground mist. |
+| `air.wisps` | Wind wisps | Toggle | `on` | User (`Air effects`) | Curling translucent outdoor wind ribbons. |
+| `air.streaks` | Wind streaks | Toggle | `on` | User (`Air effects`) | Fast wispy outdoor spindrift streaks in breezy weather and gusts. |
+| `air.windwaves` | Wind waves | Toggle | `on` | User (`Air effects`) | Travelling gusts and breathing wind waves across grass and airborne particles. |
+| `air.motes` | Lamp dust motes | Toggle | `on` | User (`Air effects`) | Floating dust specks inside torchlight and lamp pools in dusty interiors. |
+| `air.pollen` | Pollen & seed fluff | Toggle | `on` | User (`Air effects`) | Sunlit golden pollen and dandelion fluff in daytime meadows. |
+| `air.leaves` | Forest leaves | Toggle | `on` | User (`Air effects`) | Falling tree leaves and wind-skittering ground leaves in forests. |
+| `air.sand` | Desert sand | Toggle | `on` | User (`Air effects`) | Blowing sand grains in desert areas. |
+| `air.frost` | Frost crystals | Toggle | `on` | User (`Air effects`) | Falling ice crystals and frost glints in frozen areas. |
+| `air.embers` | Embers & ash | Toggle | `on` | User (`Air effects`) | Rising glowing embers and falling ash flakes in volcanic and lava areas. |
+| `air.spores` | Swamp spores & fireflies | Toggle | `on` | User (`Air effects`) | Drifting spores and night fireflies in swamps and sewers. |
+| `air.spray` | Coastal sea spray | Toggle | `on` | User (`Air effects`) | Wind-blown sea spray droplets over coastal areas and ships. |
+| `air.quality` | Air motion detail | Dropdown | `Medium` (`Low` / `Medium` / `High`) | Advanced | Scales particle density (`Low` 0.35×, `Medium` 0.75×, `High` 1.0×) and turns movement/spell reactivity on at `Medium`/`High`. Follows `quality.effects`. |
+| `air.dust` | Floor dust amount | Slider | `1` (`0`–`2`, step `0.05`) | Advanced | Multiplies floor dust density where an area lays dust (`0` disables floor dust). |
 | `air.place` | Place | Dropdown | `auto` | ChatOnly | Overrides the area's detected place (`auto` reads the area). Only takes effect when held by an area variable or server policy. |
 
 *(Older `cx.cfg` files that still contain `vfog.mist` automatically migrate that value to `air.enabled` on load.)*
@@ -104,6 +118,7 @@ Set local variables on the area in the toolset (**Area Properties → Advanced �
 - `cx.air.enabled` (`int`: `0` or `1`)
 - `cx.air.place` (`string`: e.g. `crypt`, `swamp`, `none`, or `auto`)
 - `cx.air.dust` (`float`: `0.0` to `2.0`)
+- `cx.air.<effect>` (`int`: `0` or `1`) for any individual Air effect toggle (`floordust`, `haze`, `mist`, `wisps`, `streaks`, `windwaves`, `motes`, `pollen`, `leaves`, `sand`, `frost`, `embers`, `spores`, `spray`)
 
 Naming any `cx.air.*` variable locks the Air group for that area (switching Air on unless `cx.air.enabled` is `0`, and keeping unnamed dials at defaults; `air.quality` stays unlocked for the player's hardware unless you set it).
 

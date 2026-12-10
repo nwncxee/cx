@@ -38,7 +38,7 @@ internal static partial class AirScene
         if (dt <= 0f) return;
 
         float speed = wind.Length();
-        if (!On(s) || Air.Still || s.Indoors || speed <= Calm)
+        if (!On(s) || Air.Still || !Air.WindWaves.V || s.Indoors || speed <= Calm)
         {
             float decay = MathF.Exp(-dt * 2.5f);
             w.Amp *= decay;
@@ -81,8 +81,8 @@ internal static partial class AirScene
     /// <summary>Previous frame's coherent wind-wave uniform for grass motion vectors.</summary>
     internal static Vector4 GustPrevUniform => new(_s.Wave.PrevDir.X, _s.Wave.PrevDir.Y, _s.Wave.PrevPhase, _s.Wave.PrevAmp);
 
-    /// <summary>Current normalized wave direction (zero before any wind has blown).</summary>
-    internal static Vector2 WindDir => _s.Wave.Dir;
+    /// <summary>Current normalized wave direction, falling back to outdoor wind heading when wind waves are off (zero when calm).</summary>
+    internal static Vector2 WindDir => _s.Wave.Dir.LengthSquared() > 1e-4f ? _s.Wave.Dir : (_s.Speed > Calm && !_s.Indoors ? _s.Dir : default);
 
     /// <summary>Last stepped wind speed in metres a second.</summary>
     internal static float WindSpeed => _s.Speed;

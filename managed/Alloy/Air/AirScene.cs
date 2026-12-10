@@ -120,7 +120,7 @@ internal static partial class AirScene
     /// columns hold haze, which each <see cref="Trunk"/> lays; water outdoors holds night mist, whole by night.</summary>
     internal static void Enter(AirLook look, bool night, bool indoors = false)
     {
-        var s = new AirSceneState { Look = look, Night = night, Indoors = indoors, Fresh = true, Gen = _s.Gen + 1, ColumnGen = _s.ColumnGen + 1, Held = Air.Enabled.Enforced, HeldOn = Air.Enabled.V, Dial = Air.Dust.V };
+        var s = new AirSceneState { Look = look, Night = night, Indoors = indoors, Fresh = true, Gen = _s.Gen + 1, ColumnGen = _s.ColumnGen + 1, Held = Air.Enabled.Enforced, HeldOn = Air.Enabled.V, Dial = Air.Dust.V, GroundMask = GroundMask() };
         _s = s;
         WorldImpulses.ResetIfStandalone();
         if (!GroundMist.Corner(out s.Ox, out s.Oy, out s.Feet)) return;
@@ -445,17 +445,18 @@ internal static partial class AirScene
                 s.MistHold = s.Hold;
                 s.MistAtRest = false;
             }
-            if (s.Columns != AirLayer.None && s.Dx0 <= s.Dx1 && !s.DustAtRest)
+            bool colOn = ColumnEnabled(s.Columns), mistOn = Air.Mist.V;
+            if (colOn && s.Dx0 <= s.Dx1 && !s.DustAtRest)
             {
                 s.DustAtRest = RelaxLayer(s.Dust, s.Rest, s.Dx0, s.Dx1, s.Dy0, s.Dy1, rate, keep, out bool dustMoved);
                 moved |= dustMoved;
             }
-            if (s.Wets && s.Mx0 <= s.Mx1 && !s.MistAtRest)
+            if (mistOn && s.Wets && s.Mx0 <= s.Mx1 && !s.MistAtRest)
             {
                 s.MistAtRest = RelaxLayer(s.Mist, s.MistRest, s.Mx0, s.Mx1, s.My0, s.My1, rate, keep, out bool mistMoved);
                 moved |= mistMoved;
             }
-            if (s.Wets && s.Dusk > 0f && s.Drift != Vector2.Zero && s.Mx0 <= s.Mx1)
+            if (mistOn && s.Wets && s.Dusk > 0f && s.Drift != Vector2.Zero && s.Mx0 <= s.Mx1)
             {
                 Carry(s, dt);
                 moved = true;
@@ -495,12 +496,30 @@ internal static partial class AirScene
         return settled;
     }
 
-    /// <summary>Take the Dust dial as it stands, a hold's value while one is in force; a change shows at the next upload.</summary>
+    private static bool ColumnEnabled(AirLayer col)
+        => col == AirLayer.Dust ? Air.FloorDust.V : col == AirLayer.Haze && Air.Haze.V;
+
+    private static byte GroundMask()
+        => (byte)((Air.FloorDust.V ? 1 : 0) | (Air.Haze.V ? 2 : 0) | (Air.Mist.V ? 4 : 0));
+
+    /// <summary>Mark the ground volume field dirty after a live ground toggle or dial change so the next pack uploads.</summary>
+    internal static void MarkGroundDirty()
+    {
+        AirSceneState s = _s;
+        s.Dial = Air.Dust.V;
+        s.GroundMask = GroundMask();
+        s.Gen++;
+        s.ColumnGen++;
+    }
+
+    /// <summary>Take the Dust dial and ground-layer toggles as they stand; a change shows at the next upload.</summary>
     private static void Dial(AirSceneState s)
     {
         float dial = Air.Dust.V;
-        if (dial == s.Dial) return;
+        byte mask = GroundMask();
+        if (dial == s.Dial && mask == s.GroundMask) return;
         s.Dial = dial;
+        s.GroundMask = mask;
         s.Gen++;
         s.ColumnGen++;
     }
@@ -541,7 +560,7 @@ internal static partial class AirScene
         AirSceneState s = _s;
         if (!s.Laid || !On(s) || Air.Still) return;
         if (Vector2.Distance(new Vector2(was.X, was.Y), new Vector2(now.X, now.Y)) > GroundMist.MaxPartStep) return;
-        if (s.Fx0 <= s.Fx1)
+        if ((ColumnEnabled(s.Columns) || Air.Mist.V) && s.Fx0 <= s.Fx1)
         {
             int x0 = (int)MathF.Floor(now.X - PartRadius) - s.Ox, x1 = (int)MathF.Floor(now.X + PartRadius) - s.Ox;
             int y0 = (int)MathF.Floor(now.Y - PartRadius) - s.Oy, y1 = (int)MathF.Floor(now.Y + PartRadius) - s.Oy;
@@ -556,9 +575,9 @@ internal static partial class AirScene
                     s.Gap[c] = MathF.Max(s.Gap[c], Parted * reach);
                     s.HasGap = true;
                 }
+            s.Gen++;
+            s.ColumnGen++;
         }
-        s.Gen++;
-        s.ColumnGen++;
         Stir(s, was, now);
         DeflectRibbonsWalker(s, now);
     }
@@ -588,6 +607,8 @@ internal static partial class AirScene
         s.Line = to;
         if (to > FrontReach) s.Front = f with { Live = false };
         if (s.Fx0 > s.Fx1) return false;
+        bool colOn = ColumnEnabled(s.Columns), mistOn = Air.Mist.V;
+        if (!colOn && !mistOn) return false;
         bool tore = false;
         float tear = TearPerSpeed * f.Strength;
         tear /= s.Hold;
@@ -598,7 +619,7 @@ internal static partial class AirScene
             for (int x = s.Fx0; x <= s.Fx1; x++)
             {
                 int c = row + x;
-                bool dust = s.Dust[c] > 0f, mist = s.Mist[c] > 0f;
+                bool dust = colOn && s.Dust[c] > 0f, mist = mistOn && s.Mist[c] > 0f;
                 if (!dust && !mist) continue;
                 Vector2 world = new(s.Ox + x + 0.5f, s.Oy + y + 0.5f);
                 Vector2 at = world - s.Feet;
@@ -639,7 +660,7 @@ internal static partial class AirScene
         int c = Column(s, at.X, at.Y);
         if (c < 0 || !On(s)) return 0f;
         if (layer == AirLayer.NightMist) return Profile(MistShown(s, c, at.X, at.Y), at.Z - s.Floor[c], MistTop);
-        if (layer == AirLayer.None || layer != s.Columns) return 0f;
+        if (layer == AirLayer.None || layer != s.Columns || !ColumnEnabled(s.Columns)) return 0f;
         (float depth, float h) = Shown(s, c, at.X, at.Y);
         return Profile(depth, at.Z - s.Floor[c], h);
     }
@@ -649,7 +670,7 @@ internal static partial class AirScene
     private static float Profile(float depth, float z, float h) => z < 0f || z >= h ? 0f : 2f * depth * (1f - z / h) / h;
 
     /// <summary>Does the area's dust, haze or mist lie, to be drawn? False with the air off or in a place with none.</summary>
-    internal static bool Lies => _s.Laid && On(_s) && (_s.Columns != AirLayer.None || Misty(_s));
+    internal static bool Lies => _s.Laid && On(_s) && (ColumnEnabled(_s.Columns) || Misty(_s));
 
     /// <summary>Is the area the air lies in an interior, its air lit by the room and not the sky?</summary>
     internal static bool Indoors => _s.Indoors;
@@ -719,6 +740,7 @@ internal static partial class AirScene
     internal static (float Depth, float Top) Shown(float x, float y)
     {
         AirSceneState s = _s;
+        if (!On(s) || !ColumnEnabled(s.Columns)) return (0f, 0f);
         int c = Column(s, x, y);
         return c < 0 ? (0f, 0f) : Shown(s, c, MathF.Floor(x) + 0.5f, MathF.Floor(y) + 0.5f);
     }
@@ -751,7 +773,7 @@ internal static partial class AirScene
             dust = top = mist = 0f;
             return;
         }
-        if (s.Columns == AirLayer.None)
+        if (!ColumnEnabled(s.Columns))
         {
             dust = top = 0f;
         }
@@ -762,7 +784,7 @@ internal static partial class AirScene
             dust = MathF.Min((haze ? 1f : s.Dial) * s.Dust[ac] * (1f - s.Gap[ac]), MaxDustDepth);
             top = (haze ? HazeHeight : restHeight) + s.Lift[ac];
         }
-        mist = MathF.Min((s.Wets && s.Dusk > 0f ? s.Dusk * s.Mist[ac] * (1f - s.Gap[ac]) : 0f)
+        mist = !Air.Mist.V ? 0f : MathF.Min((s.Wets && s.Dusk > 0f ? s.Dusk * s.Mist[ac] * (1f - s.Gap[ac]) : 0f)
                        + PlacedShare * MathF.Min(laidMist, GroundMist.SourceDepth), MaxMistDepth);
     }
 
@@ -880,8 +902,9 @@ internal sealed class AirSceneState
     public bool HasLift, HasGap, DustAtRest, MistAtRest, HazeBorderDirty;
     public float DustKeep = 1f, MistKeep = 1f, DustHold = 1f, MistHold = 1f;
 
-    /// <summary>The Dust dial the columns show at, as the last step read it.</summary>
+    /// <summary>The Dust dial and ground-layer toggle mask the columns show at, as the last step read them.</summary>
     public float Dial = 1f;
+    public byte GroundMask = 7;
 
     /// <summary>How strongly the area's fog amount holds its dust: more at rest, torn less, back sooner. 1 at amount 0.</summary>
     public float Hold = 1f;

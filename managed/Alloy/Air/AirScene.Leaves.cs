@@ -25,8 +25,8 @@ internal static partial class AirScene
     /// <summary>Turns the leaves' draws from the motes' and the pollen's.</summary>
     private const uint LeafSalt = 0x27D4EB2Fu; // not-an-offset: a hash salt
 
-    /// <summary>Does the area's look shed leaves?</summary>
-    private static bool Falls(AirSceneState s) => (s.Look.Layers(s.Night) & AirLayer.Leaves) != 0;
+    /// <summary>Does the area's look shed leaves, with the leaves toggle on?</summary>
+    private static bool Falls(AirSceneState s) => Air.Leaves.V && (s.Look.Layers(s.Night) & AirLayer.Leaves) != 0;
 
     /// <summary>Seat a trunk at <paramref name="at"/> among <paramref name="l"/>'s; past <see cref="MaxTrunks"/> one sheds none.</summary>
     private static void AddTrunk(AirLeaves l, Vector2 at)
@@ -50,7 +50,11 @@ internal static partial class AirScene
     private static void StepLeaves(AirSceneState s, float dt)
     {
         AirLeaves l = s.Leaves;
-        if (l.Trunks == 0 || !Falls(s)) return;
+        if (l.Trunks == 0 || !Falls(s))
+        {
+            if (l.SkitterAny) { Array.Clear(l.SkitterLive); l.SkitterAny = false; l.SkitterDue = 0f; }
+            return;
+        }
         l.Clock += dt;
         GroundMist.Corner(out _, out _, out Vector2 feet);
         if (!(Vector2.Distance(feet, l.NearAt) <= NearMove)) Gather(l, feet);
@@ -92,6 +96,8 @@ internal static partial class AirScene
     {
         bool active = !s.Indoors && !Air.Still && (s.Speed >= 0.45f || s.Front.Live);
         bool any = false;
+        AirWindWave ww = s.Wave;
+        Vector2 wdir = ww.Dir.LengthSquared() > 1e-4f ? ww.Dir : s.Dir;
         if (active && l.NearCount > 0)
         {
             float rate = 4f + 6f * s.Speed + (s.Front.Live ? 8f : 0f);
@@ -107,7 +113,7 @@ internal static partial class AirScene
                 if (c < 0) continue;
                 l.SkitterLive[slot] = true;
                 l.SkitterPos[slot] = new Vector3(x, y, s.Floor[c] + 0.04f);
-                l.SkitterVel[slot] = new Vector3(s.Wave.Dir * (0.9f + s.Speed * 0.8f), 0f);
+                l.SkitterVel[slot] = new Vector3(wdir * (0.9f + s.Speed * 0.8f), 0f);
                 l.SkitterYaw[slot] = MathF.Tau * Hash(key, 2);
                 l.SkitterPitch[slot] = (Hash(key, 3) - 0.5f) * 0.45f;
                 l.SkitterAge[slot] = 0f;
@@ -119,12 +125,10 @@ internal static partial class AirScene
         {
             return;
         }
-        AirWindWave ww = s.Wave;
         float waveAmp = ww.Amp;
         bool waveOn = waveAmp > 0f;
         Vector2 waveStep = ww.Dir * WaveFreq;
         float wavePhase = ww.Phase;
-        Vector2 wdir = ww.Dir.LengthSquared() > 1e-4f ? ww.Dir : s.Dir;
         Vector2 lat = new(-wdir.Y, wdir.X);
         float speed = s.Speed, moveBase = 0.85f + 0.85f * speed, hopRate = 5.2f + speed * 1.4f, yawStep = (3.2f + 2.4f * speed) * dt;
         for (int i = 0; i < MaxSkitter; i++)

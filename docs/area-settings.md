@@ -16,6 +16,7 @@ An area's settings are its own **local variables**, named `cx.` and a knob key:
 | `cx.air.enabled` | int | `1` the area's air, `0` none |
 | `cx.air.place` | string | `crypt`: the area takes that place's air (`none`, `crypt`, `city`, `forest`, `meadow`, `desert`, `frost`, `ash`, `swamp`, `coastal`); `auto` reads its tileset and tiles |
 | `cx.air.dust` | float | `0.5`, from `0` to `2` |
+| `cx.air.<effect>` | int | `1` or `0` to toggle an individual Air effect (`floordust`, `haze`, `mist`, `wisps`, `streaks`, `windwaves`, `motes`, `pollen`, `leaves`, `sand`, `frost`, `embers`, `spores`, `spray`) |
 | `cx.lut.name` | string | `lut_crypt`: 3D color LUT resref (`.txt` Adobe `.cube` or `.tga` strip/Hald CLUT), or `none` |
 | `cx.lut.strength` | float | `0.85`, from `0` to `1` |
 | `cx.lut.fade` | float | `1.0`, transition seconds from `0` to `10` |

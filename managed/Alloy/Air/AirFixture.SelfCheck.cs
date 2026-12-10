@@ -249,23 +249,31 @@ internal static partial class AirFixture
         return null;
     }
 
-    /// <summary>The air switches an air suite runs under, whatever the player's cx.cfg holds: the air on at Medium, its
-    /// dust at the default, Volumetric fog on. Disposing it releases every hold and puts the player's back.</summary>
+    /// <summary>The air switches an air suite runs under, whatever the player's cx.cfg holds: the air and every
+    /// sub-effect on at Medium, its dust at the default, Volumetric fog on. Disposing it releases every hold and puts
+    /// the player's back.</summary>
     internal readonly struct Switches : IDisposable
     {
         private readonly bool _on, _fog;
         private readonly string _quality;
         private readonly float _dust;
+        private readonly bool[] _effects;
 
-        private Switches(bool on, string quality, float dust, bool fog) { _on = on; _quality = quality; _dust = dust; _fog = fog; }
+        private Switches(bool on, string quality, float dust, bool fog, bool[] effects)
+        {
+            _on = on; _quality = quality; _dust = dust; _fog = fog; _effects = effects;
+        }
 
-        /// <summary>Saves the player's switches and turns the air on at Medium under Volumetric fog.</summary>
+        /// <summary>Saves the player's switches and turns the air and every sub-effect on at Medium under Volumetric fog.</summary>
         internal static Switches Force()
         {
-            var was = new Switches(Air.Enabled.V, Air.Quality.V, Air.Dust.V, VolumetricFog.Enabled.V);
+            var effects = new bool[Air.EffectToggles.Length];
+            for (int i = 0; i < effects.Length; i++) effects[i] = Air.EffectToggles[i].V;
+            var was = new Switches(Air.Enabled.V, Air.Quality.V, Air.Dust.V, VolumetricFog.Enabled.V, effects);
             Air.Enabled.V = true;
             Air.Quality.V = "medium";
             Air.Dust.V = Air.Dust.Default;
+            for (int i = 0; i < Air.EffectToggles.Length; i++) Air.EffectToggles[i].V = true;
             VolumetricFog.Enabled.V = true;
             return was;
         }
@@ -277,6 +285,7 @@ internal static partial class AirFixture
             Air.Enabled.V = _on;
             Air.Quality.V = _quality;
             Air.Dust.V = _dust;
+            for (int i = 0; i < _effects.Length; i++) Air.EffectToggles[i].V = _effects[i];
             VolumetricFog.Enabled.V = _fog;
             GroundMist.Reset();
             AirScene.Reset();

@@ -62,13 +62,13 @@ internal static partial class AirScene
     }
 
     /// <summary>Whether hero wind ribbons draw outdoors this frame.</summary>
-    internal static bool HasRibbons => _s.Laid && On(_s) && !_s.Indoors && !Air.Still && _s.Ribbons.Any;
+    internal static bool HasRibbons => _s.Laid && On(_s) && !_s.Indoors && !Air.Still && Air.Wisps.V && _s.Ribbons.Any;
 
     /// <summary>Advance all hero curling wind ribbons, hugging terrain slopes and steering away from walls. Hot: allocates nothing.</summary>
     private static void StepRibbons(AirSceneState s, float dt, Vector2 wind)
     {
         AirRibbons rb = s.Ribbons;
-        bool active = !s.Indoors && !Air.Still && (s.Speed >= RibbonMinWind || s.Front.Live);
+        bool active = !s.Indoors && !Air.Still && Air.Wisps.V && (s.Speed >= RibbonMinWind || s.Front.Live);
         if (!active)
         {
             rb.Reset();
@@ -219,7 +219,7 @@ internal static partial class AirScene
     private static void DeflectRibbonsWalker(AirSceneState s, Vector3 now)
     {
         AirRibbons rb = s.Ribbons;
-        if (!rb.Any || Air.Still) return;
+        if (!rb.Any || Air.Still || !Air.Wisps.V) return;
         for (int r = 0; r < MaxRibbons; r++)
         {
             if (!rb.Live[r]) continue;
@@ -238,7 +238,7 @@ internal static partial class AirScene
     private static void DeflectRibbonsBlast(AirSceneState s, Vector3 at, float radius)
     {
         AirRibbons rb = s.Ribbons;
-        if (!rb.Any || Air.Still || !(radius > 0f)) return;
+        if (!rb.Any || Air.Still || !Air.Wisps.V || !(radius > 0f)) return;
         for (int r = 0; r < MaxRibbons; r++)
         {
             if (!rb.Live[r]) continue;
