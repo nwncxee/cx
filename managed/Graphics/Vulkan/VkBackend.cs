@@ -388,8 +388,9 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     /// <summary>The device, or null -- logged -- when the probe refuses or a creation step fails. <paramref name="meshShaders"/>
     /// false opens it as a device without <c>VK_EXT_mesh_shader</c> would be; <paramref name="oneQueue"/> opens no
-    /// async or transfer queue, so every submit rides the graphics one; <paramref name="capMib"/> caps the device-local heaps (0 = none).</summary>
-    public static VkBackend? TryCreate(ExtenderLog log, bool meshShaders = true, bool oneQueue = false, long capMib = 0)
+    /// async or transfer queue, so every submit rides the graphics one; <paramref name="capMib"/> caps the device-local heaps (0 = none);
+    /// <paramref name="lowLatency"/> sets the initial low-latency pacing state.</summary>
+    public static VkBackend? TryCreate(ExtenderLog log, bool meshShaders = true, bool oneQueue = false, long capMib = 0, bool lowLatency = true)
     {
         if (Refusal(log) is string why) { log.Always($"VkBackend: REFUSED -- {why}"); return null; }
         if (Open(log, out VkInstance inst, out VkPhysicalDevice phys, out uint family, out VkPhysicalDeviceFeatures feats) is string late)
@@ -398,7 +399,7 @@ internal sealed unsafe partial class VkBackend : IDevice
             log.Always($"VkBackend: REFUSED in Alloy's context -- {late}");
             return null;
         }
-        try { return new VkBackend(log, inst, phys, family, feats, meshShaders, oneQueue, capMib); }
+        try { return new VkBackend(log, inst, phys, family, feats, meshShaders, oneQueue, capMib, lowLatency); }
         catch (InvalidOperationException e)
         {
             log.Always($"VkBackend: REFUSED -- {e.Message}");
@@ -406,7 +407,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         }
     }
 
-    private VkBackend(ExtenderLog log, VkInstance inst, VkPhysicalDevice phys, uint family, VkPhysicalDeviceFeatures has, bool meshShaders, bool oneQueue, long capMib)
+    private VkBackend(ExtenderLog log, VkInstance inst, VkPhysicalDevice phys, uint family, VkPhysicalDeviceFeatures has, bool meshShaders, bool oneQueue, long capMib, bool lowLatency)
     {
         _log = log;
         _thread = Environment.CurrentManagedThreadId;
@@ -464,10 +465,15 @@ internal sealed unsafe partial class VkBackend : IDevice
         bool eds3Ext = HasExt(_vki, phys, Eds3Ext), gplExt = HasExt(_vki, phys, GplExt) && HasExt(_vki, phys, PipelineLibraryExt);
         bool meshExt = meshShaders && HasExt(_vki, phys, MeshExt);
         bool prioExt = HasExt(_vki, phys, PriorityExt);
+        bool nvLatExt = HasExt(_vki, phys, NvLowLatency2Ext);
+        bool presentIdExt = HasExt(_vki, phys, PresentIdExt);
+        bool amdAntiLagExt = HasExt(_vki, phys, AntiLagExt);
         var meshAsk = new VkPhysicalDeviceMeshShaderFeaturesEXT();
         var prioAsk = new VkPhysicalDeviceMemoryPriorityFeaturesEXT();
         var eds3 = new VkPhysicalDeviceExtendedDynamicState3FeaturesEXT();
         var gpl = new VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT();
+        var presentIdAsk = new VkPhysicalDevicePresentIdFeaturesKHR();
+        var antiLagAsk = new VkPhysicalDeviceAntiLagFeaturesAMD();
         var ask11 = new VkPhysicalDeviceVulkan11Features();
         var ask12 = new VkPhysicalDeviceVulkan12Features { pNext = &ask11 };
         void* chain = &ask12;
@@ -475,6 +481,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         if (eds3Ext) { eds3.pNext = chain; chain = &eds3; }
         if (gplExt) { gpl.pNext = chain; chain = &gpl; }
         if (prioExt) { prioAsk.pNext = chain; chain = &prioAsk; }
+        if (nvLatExt && presentIdExt) { presentIdAsk.pNext = chain; chain = &presentIdAsk; }
+        if (amdAntiLagExt) { antiLagAsk.pNext = chain; chain = &antiLagAsk; }
         var asked = new VkPhysicalDeviceFeatures2 { pNext = chain };
         _vki.vkGetPhysicalDeviceFeatures2(phys, &asked);
         // AMD FFX FP16 shaders emit OpCapability Float16 + Int16 and 16-bit storage (promoted to Vulkan 1.1/1.2 core)
@@ -490,6 +498,9 @@ internal sealed unsafe partial class VkBackend : IDevice
         var gplProps = new VkPhysicalDeviceGraphicsPipelineLibraryPropertiesEXT();
         var props2 = new VkPhysicalDeviceProperties2 { pNext = gplExt ? &gplProps : null };
         _vki.vkGetPhysicalDeviceProperties2(phys, &props2);
+        LowLatencyKind latKind = PickLowLatency(props2.properties.vendorID, nvLatExt, presentIdExt,
+                                                nvLatExt && presentIdExt && presentIdAsk.presentId,
+                                                amdAntiLagExt, amdAntiLagExt && antiLagAsk.antiLag);
         _canDynBlend = eds3Ext && eds3.extendedDynamicState3ColorBlendEnable && eds3.extendedDynamicState3ColorBlendEquation
                     && eds3.extendedDynamicState3ColorWriteMask;
         _canLibraries = gplExt && gpl.graphicsPipelineLibrary && gplProps.graphicsPipelineLibraryFastLinking;
@@ -509,13 +520,18 @@ internal sealed unsafe partial class VkBackend : IDevice
                  : _mesh ? null : "VK_EXT_mesh_shader offers no task and mesh stages";
         var meshOn = new VkPhysicalDeviceMeshShaderFeaturesEXT { pNext = f11.pNext, taskShader = true, meshShader = true };
         if (_mesh) { f11.pNext = &meshOn; _meshStages = VkPipelineStageFlags2.TaskShaderEXT | VkPipelineStageFlags2.MeshShaderEXT; }
+        var presentIdOn = new VkPhysicalDevicePresentIdFeaturesKHR { pNext = f11.pNext, presentId = true };
+        if (latKind == LowLatencyKind.NvLowLatency2) f11.pNext = &presentIdOn;
+        var antiLagOn = new VkPhysicalDeviceAntiLagFeaturesAMD { pNext = f11.pNext, antiLag = true };
+        if (latKind == LowLatencyKind.AmdAntiLag) f11.pNext = &antiLagOn;
         VkDevice device;
         fixed (byte* sw = SwapchainExt)
         fixed (byte* vl = "VK_EXT_shader_viewport_index_layer\0"u8) fixed (byte* mb = "VK_EXT_memory_budget\0"u8)
         fixed (byte* e3 = Eds3Ext) fixed (byte* gl = GplExt) fixed (byte* plib = PipelineLibraryExt)
         fixed (byte* mx = MeshExt) fixed (byte* mp = PriorityExt)
+        fixed (byte* pid = PresentIdExt) fixed (byte* nvl = NvLowLatency2Ext) fixed (byte* aal = AntiLagExt)
         {
-            byte** exts = stackalloc byte*[9] { sw, null, null, null, null, null, null, null, null };
+            byte** exts = stackalloc byte*[11] { sw, null, null, null, null, null, null, null, null, null, null };
             uint n = 1;
             if (layerExt) exts[n++] = vl;
             if (_memBudget) exts[n++] = mb;
@@ -523,6 +539,8 @@ internal sealed unsafe partial class VkBackend : IDevice
             if (_canLibraries) { exts[n++] = gl; exts[n++] = plib; }
             if (_mesh) exts[n++] = mx;
             if (_memPriority) exts[n++] = mp;
+            if (latKind == LowLatencyKind.NvLowLatency2) { exts[n++] = pid; exts[n++] = nvl; }
+            else if (latKind == LowLatencyKind.AmdAntiLag) exts[n++] = aal;
             var dci = new VkDeviceCreateInfo
             {
                 pNext = &feats, queueCreateInfoCount = queues, pQueueCreateInfos = qci,
@@ -532,6 +550,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         }
         _device = device;
         _vkd = new VkDeviceApi(_vki, in device);
+        _lat.Enabled = lowLatency;
+        InitLatency(latKind);
         _tl = cxrs_vk_timeline_new();
         _gfxSlots = cxrs_vk_slot_lane_new();
         _barriers = cxrs_vk_barriers_new((ulong)_meshStages);
@@ -580,6 +600,7 @@ internal sealed unsafe partial class VkBackend : IDevice
                  + $"{BlendPathLine(_canDynBlend)}; {PipelinePathLine(_canLibraries)}"
                  + (HasLazyMemory() ? "; transient targets take lazily allocated memory" : "; no lazily allocated memory type, so a transient target takes ordinary device memory")
                  + $"; the engine block in {(VkGlsl.ScalarBlocks ? "scalar" : "std140")} layout"
+                 + $"; low-latency {LowLatencyStatus}"
                  + "; Vulkan presents the frame itself");
     }
 
@@ -944,6 +965,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         _vkd.vkDestroySemaphore(_timeline);
         foreach (VkSemaphore a in _scr.Acquire) _vkd.vkDestroySemaphore(a);
         DropSwapchain();
+        DisposeLatency();
         _vkd.vkDestroyCommandPool(_cmdPool);
         DisposeLane(_async);
         DisposeLane(_transfer);

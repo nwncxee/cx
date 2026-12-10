@@ -66,11 +66,34 @@ internal sealed unsafe partial class VkBackend
 
     private VkSemaphore MakeTimeline()
     {
+        Check(TryMakeTimeline(out VkSemaphore s), "vkCreateSemaphore (timeline)");
+        return s;
+    }
+
+    /// <summary>Create a timeline semaphore starting at 0 without throwing, for optional features like low-latency sleep.</summary>
+    private VkResult TryMakeTimeline(out VkSemaphore s)
+    {
         var tci = new VkSemaphoreTypeCreateInfo { semaphoreType = VkSemaphoreType.Timeline, initialValue = 0 };
         var ci = new VkSemaphoreCreateInfo { pNext = &tci };
-        VkSemaphore s;
-        Check(_vkd.vkCreateSemaphore(&ci, &s), "vkCreateSemaphore (timeline)");
-        return s;
+        VkSemaphore made;
+        VkResult r = _vkd.vkCreateSemaphore(&ci, &made);
+        s = r == VkResult.Success ? made : default;
+        return r;
+    }
+
+    /// <summary>Invoke <c>vkLatencySleepNV</c> and block on its timeline semaphore signal with a bounded timeout.</summary>
+    private VkResult SleepLatencyNv(ulong value)
+    {
+        var si = new VkLatencySleepInfoNV { signalSemaphore = _lat.SleepSem, value = value };
+        long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        VkResult r = _vkd.vkLatencySleepNV(_swap.Chain, &si);
+        if (r != VkResult.Success) return r;
+        _lat.SleepVal = value;
+        VkSemaphore sem = _lat.SleepSem;
+        var wi = new VkSemaphoreWaitInfo { semaphoreCount = 1, pSemaphores = &sem, pValues = &value };
+        r = _vkd.vkWaitSemaphores(&wi, WaitTimeoutNs);
+        _sleepTicks += System.Diagnostics.Stopwatch.GetTimestamp() - t0;
+        return r;
     }
 
     /// <summary>Block until the graphics timeline reaches <paramref name="value"/>.</summary>
@@ -158,6 +181,12 @@ internal sealed unsafe partial class VkBackend
             commandBufferInfoCount = cb.IsNull ? 0u : 1u, pCommandBufferInfos = &cbi,
             signalSemaphoreInfoCount = n, pSignalSemaphoreInfos = sig,
         };
+        var subPid = new VkLatencySubmissionPresentIdNV();
+        if (counted && cb.IsNotNull && TryGetNvSubmitPresentId(out ulong pid))
+        {
+            subPid.presentID = pid;
+            si.pNext = &subPid;
+        }
         VkResult r = _vkd.vkQueueSubmit2(_queue, 1, &si, default);
         if (r == VkResult.Success)
         {
@@ -236,13 +265,15 @@ internal sealed unsafe partial class VkBackend
     }
 
     /// <summary>Swapchain image <paramref name="idx"/> to the window, once its ready semaphore signals.</summary>
-    private VkResult QueuePresent(int idx)
+    private VkResult QueuePresent(int idx, ulong presentId = 0)
     {
         VkSemaphore ready = _swap.Ready[idx];
         VkSwapchainKHR chain = _swap.Chain;
         uint at = (uint)idx;
+        var pidInfo = new VkPresentIdKHR { swapchainCount = 1, pPresentIds = &presentId };
         var pi = new VkPresentInfoKHR
         {
+            pNext = presentId != 0 ? &pidInfo : null,
             waitSemaphoreCount = 1, pWaitSemaphores = &ready, swapchainCount = 1, pSwapchains = &chain, pImageIndices = &at,
         };
         return _vkd.vkQueuePresentKHR(_queue, &pi);

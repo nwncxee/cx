@@ -35,8 +35,8 @@ internal sealed unsafe partial class VkBackend
     private int _gpuFrames, _opFrames;
     /// <summary>At least one timed recording read per-op timestamps in the current frame.</summary>
     private bool _opsTimed;
-    /// <summary>Stopwatch ticks the CPU spent blocked on the timeline, and on the swapchain acquire, since the last take.</summary>
-    private long _waitTicks, _acquireTicks;
+    /// <summary>Stopwatch ticks the CPU spent blocked on the timeline, on the swapchain acquire, and in low-latency sleep since the last take.</summary>
+    private long _waitTicks, _acquireTicks, _sleepTicks;
 
     /// <summary>Stopwatch ticks spent walking a recorded list into <c>vkCmd*</c> calls, and what those calls were, since
     /// the last take: the CPU half of a Vulkan frame that is neither a wait nor Alloy's own recording.</summary>
@@ -201,13 +201,17 @@ internal sealed unsafe partial class VkBackend
         return text;
     }
 
-    /// <summary>Milliseconds blocked on the timeline and on the swapchain acquire since the last take.</summary>
-    internal void TakeWaitMs(out double gpu, out double acquire)
+    /// <summary>Milliseconds blocked on the timeline, on the swapchain acquire, and in low-latency sleep since the last take.</summary>
+    internal void TakeWaitMs(out double gpu, out double acquire, out double sleep)
     {
         gpu = _waitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
         acquire = _acquireTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        _waitTicks = _acquireTicks = 0;
+        sleep = _sleepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        _waitTicks = _acquireTicks = _sleepTicks = 0;
     }
+
+    /// <summary>Milliseconds blocked on the timeline and on the swapchain acquire since the last take.</summary>
+    internal void TakeWaitMs(out double gpu, out double acquire) => TakeWaitMs(out gpu, out acquire, out _);
 
     /// <summary>Milliseconds spent translating recorded lists into <c>vkCmd*</c> calls since the last take, with the bind
     /// sets (how many were newly written, and the pools retired), recorded draws and barrier calls they carried and how many lists

@@ -60,6 +60,8 @@ internal static class Renderer
     internal static readonly Knob<string> Highlight, DrawHooks, DumpTex;
     /// <summary>Smooth context-aware recession on area border tiles (default) versus vanilla's flat darkening.</summary>
     internal static readonly Knob<bool> BorderFade;
+    /// <summary>Reduce input-to-display latency via <c>VK_NV_low_latency2</c> or <c>VK_AMD_anti_lag</c> when the GPU driver offers it.</summary>
+    internal static readonly Knob<bool> LowLatency;
     /// <summary>The alpha-to-coverage layer's sample count (<see cref="CoverageLayer"/>), and whether it
     /// shapes the mask itself (per-primitive rotation, so stacked equal-alpha cards both show).</summary>
     internal static readonly Knob<int> A2c;
@@ -136,6 +138,10 @@ internal static class Renderer
             AlloyGate.Alloy || (On && AlloyGate.Stand == AlloyStand.Idle),
             AlloyGate.Stand == AlloyStand.Incapable || AlloyGate.Failed,
             AlloyGate.Failed ? AlloyGate.CapabilityReason : AlloyGate.Reason);
+
+        LowLatency = G.Toggle("lowlatency", "Low-latency pacing", true, Tier.User, Effect.Live,
+                              help: "Keeps the CPU from queueing frames ahead of the GPU to lower input lag "
+                                  + "(uses NVIDIA low-latency or AMD Anti-Lag when supported; has no effect on other GPUs).");
 
         TexPreview = G.Toggle("texpreview", "Texture streaming previews", true, Tier.Advanced, Effect.Live,
                               help: "Show quick blurry previews while area textures finish loading. Off shows blank white until ready.").AllowServer();
