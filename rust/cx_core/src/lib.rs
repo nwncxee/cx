@@ -73,6 +73,7 @@ pub mod tex_table;
 pub mod tga;
 pub mod ui_arbiter;
 pub mod ui_modifiers;
+pub mod ui_sound;
 pub mod uniform_grid;
 pub mod update_notice;
 pub mod var_font;
