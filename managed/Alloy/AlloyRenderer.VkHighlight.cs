@@ -144,7 +144,10 @@ public sealed unsafe partial class AlloyRenderer
             push.DrawBase = j;
             push.Pull = WashPulls(_gWash[g]) ? pull : 0f;
             side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
-            side.DrawIndexed(_dCount[j], 1, (int)(_dOff[j] / sizeof(ushort)), _dBase[j]);
+            int count = _dCount[j], first = (int)(_dOff[j] / sizeof(ushort)), baseVtx = _dBase[j];
+            if (CullPassVk.Ran)
+                CullPassVk.ResolveDrawLod(in _dSrc[j], in _dSph[_dSlot[j]], out count, out first, out baseVtx);
+            side.DrawIndexed(count, 1, first, baseVtx);
             drew = true;
         }
         // a twin may bind the depth copy, where no barrier can move it once the pass is open
