@@ -14,8 +14,10 @@
 #define texture2D texture
 #define textureCube texture
 #define vVertexTexCoords vUV
-// texFBColor / texFBDepth are the chain's OWN declarations (inc_framebuffer); Prepare binds them to
-// the stack's units by name, so no macro stands between the two and no line has to be stripped.
+// Alias the chain's framebuffer samplers onto the post stack's own bindings so inc_framebuffer's
+// uniform declarations strip cleanly and Vulkan sees one binding per unit (uSrc=10, uDepth=12).
+#define texFBColor uSrc
+#define texFBDepth uDepth
 #ifndef PI
 #define PI 3.14159265359
 #endif
@@ -24,6 +26,10 @@ uniform highp vec3 pixelParams;
 #define invScreenWidth (pixelParams.x)
 #define invScreenHeight (pixelParams.y)
 #define fAspectRatio (pixelParams.z)
+uniform highp float uNdcToView;
+#define fNDCToView uNdcToView
+#define fPixelToDistanceCoeffModifier (2.0 * uNdcToView)
+#define fFOV (2.0 * atan(uNdcToView))
 uniform highp vec3 clipParams;
 #define nearClip (clipParams.x)
 #define farClip (clipParams.y)

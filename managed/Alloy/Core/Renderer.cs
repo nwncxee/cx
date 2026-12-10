@@ -172,7 +172,7 @@ internal static class Renderer
                          help: "How overlapping transparent surfaces are combined.", changed: AlloyRenderer.InvalidateRecords).AllowServer();
         TexCache = G.Dropdown("texcache", "Texture memory budget", new[] { -1, 512, 1024, 2048, 4096, 8192 }, -1, tier: Tier.ChatOnly,
                               effect: Effect.Restart, format: AutoInt, parse: ParseAutoInt);
-        Native = G.Toggle("native", "Native shader stages", true, Tier.ChatOnly, changed: () => Programs.State.SpliceStale = true,
+        Native = G.Toggle("native", "Native shader stages", true, Tier.ChatOnly, changed: () => Programs.MarkSpliceStale(keepWanted: true),
                           help: "Run a content shader's native version (cx_<stage>) where the module ships one; off runs the "
                               + "stage the engine runs.").AllowServer();
         Bcn = G.Toggle("bcn", "Compress textures on load", true, Tier.ChatOnly, Effect.Restart,

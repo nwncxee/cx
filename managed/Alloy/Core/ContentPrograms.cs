@@ -553,6 +553,7 @@ internal static unsafe class ContentPrograms
         s.FsStock = false;
         s.HostVs = ""; s.HostFs = "";
         s.NatVs = -1; s.NatFs = -1;
+        s.Epoch++;
         NoteSettled();
         if (hadSetsAlpha) Db.DrawRecipe.MaterialLanded();
     }
@@ -740,15 +741,32 @@ internal static unsafe class ContentPrograms
             WantBlended(a);
             check.Expect(IsForwardWanted(a) && !IsWaterWanted(a) && Issue.BlendedAlphaHost(true, a),
                          "an alpha-altering deferred blended custom shader (e.g. fs_plt_hair) wants lean ContentVariant.Forward without marking water");
+            int epoch0 = Epoch(lastId);
             DropSpliced(keepWanted: true);
-            check.Expect(IsWaterWanted(lastId) && _reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
-                         "DropSpliced(keepWanted: true) preserves WaterWanted and BlendWanted across shader hot-reload");
+            check.Expect(Epoch(lastId) > epoch0 && IsWaterWanted(lastId) && _reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
+                         "DropSpliced(keepWanted: true) bumps Epoch and preserves WaterWanted and BlendWanted across content edges and hot-reload");
             _reg.ByName["cx_sc_stock_v\ncx_sc_stock_f"] = 0;
             _reg.StockPairs = 1;
+            int epoch1 = Epoch(lastId);
             DropSpliced();
-            check.Expect(_reg.StockPairs == 0 && !_reg.ByName.ContainsKey("cx_sc_stock_v\ncx_sc_stock_f")
+            check.Expect(Epoch(lastId) > epoch1 && _reg.StockPairs == 0 && !_reg.ByName.ContainsKey("cx_sc_stock_v\ncx_sc_stock_f")
                          && !IsWaterWanted(lastId) && !_reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
-                         "DropSpliced clears stock-0 ByName entries, WaterWanted, and BlendWanted on module change");
+                         "DropSpliced bumps Epoch and clears stock-0 ByName entries, WaterWanted, and BlendWanted on module unload");
+            Programs.ProgramsState savedPrograms = Programs.State;
+            Programs.State = new Programs.ProgramsState();
+            try
+            {
+                Programs.MarkSpliceStale(keepWanted: true);
+                check.Expect(Programs.State.SpliceStale && Programs.State.SpliceKeepWanted,
+                             "content-edge splice invalidation preserves wanted flags");
+                Programs.MarkSpliceStale(keepWanted: false);
+                check.Expect(Programs.State.SpliceStale && !Programs.State.SpliceKeepWanted,
+                             "module-unload splice invalidation clears SpliceKeepWanted");
+                Programs.MarkSpliceStale(keepWanted: true);
+                check.Expect(Programs.State.SpliceStale && !Programs.State.SpliceKeepWanted,
+                             "a subsequent content edge before DropSpliced does not override a pending module unload");
+            }
+            finally { Programs.State = savedPrograms; }
         }
         finally { _reg = saved; }
         log.Info(check.Ok ? "ContentPrograms.SelfCheck: passed" : "ContentPrograms.SelfCheck: FAILED");

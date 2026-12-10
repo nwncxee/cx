@@ -123,6 +123,7 @@ internal static unsafe partial class PostStack
             _vk.SharpVib.P?.Destroy(vk);
         }
         if (fb >= 0) _vk.Stages[fb] = new StageVk();
+        _fbpost.Failed = false;
         _vk.SharpVib = new StageVk();
         _vk.FoldChecked = false;
         FbPostStage.DropProgram();

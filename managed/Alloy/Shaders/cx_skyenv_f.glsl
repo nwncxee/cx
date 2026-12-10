@@ -168,7 +168,7 @@ float cxConLight1[MAX_NUM_LIGHTS];
 #define nearClip (clipParams.x)
 #define farClip (clipParams.y)
 #define fDepthToLinearModifier (clipParams.z)
-#define fFOV 0.78539816
+#define fFOV (2.0 * atan(uEngProj[1][1] > 1e-4 ? 1.0 / uEngProj[1][1] : 0.414214))
 #define particleSoftness 0.0
 #define projectionSource vec4(0.0)
 #define projectionWorldZClip 0.0

@@ -298,8 +298,14 @@ def main_text(stock, done, g, env, read):
     names = sorted(set(OWN_DEFINE.findall(env)))
     if names:
         text = re.sub(r"(?m)^[ \t]*uniform\b[^;=\n]*\b(?:" + "|".join(names) + r")[ \t]*(?:=[^;\n]*)?;[^\n]*\n?", "", text)
-    undef = "".join(f"#undef {n}\n" for n in dict.fromkeys(OWN_DEFINE.findall(stock)))
+    env_fov = {n for n in names if n in FOV_MACROS}
+    if env_fov:
+        text = re.sub(r"(?m)^[ \t]*#[ \t]*define[ \t]+(?:" + "|".join(sorted(env_fov)) + r")\b[^\n]*\n?", "", text)
+    undef = "".join(f"#undef {n}\n" for n in dict.fromkeys(OWN_DEFINE.findall(stock)) if n not in env_fov)
     return undef + text + "\n" + undef
+
+
+FOV_MACROS = frozenset(("fNDCToView", "fPixelToDistanceCoeffModifier", "fFOV"))
 
 
 MAIN_FN = re.compile(r"\bvoid\s+main\s*\(\s*(?:void)?\s*\)")

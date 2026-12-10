@@ -245,6 +245,8 @@ internal static unsafe class VanillaShader
     private static readonly Regex StubFn = new(@"(?m)^\s*(?:\w+\s+)+(\w+)\s*\([^)]*\)\s*\{", RegexOptions.Compiled);
     private static readonly Regex MainFn = new(@"\bvoid\s+main\s*\(\s*(?:void)?\s*\)", RegexOptions.Compiled);
     internal static readonly Regex OwnDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)", RegexOptions.Compiled);
+    private static readonly Regex FovDefine =
+        new(@"(?m)^[ \t]*#[ \t]*define[ \t]+(fNDCToView|fPixelToDistanceCoeffModifier|fFOV)\b[^\n]*\n?", RegexOptions.Compiled);
 
     /// <summary>The engine's PLT scheme feed, which it hands a custom shader as <c>uniform float
     /// PLTscheme[15]</c> -- one normalised master-palette row per layer, set per MATERIAL BIND. Alloy draws a
@@ -304,7 +306,16 @@ internal static unsafe class VanillaShader
         text = DeclaresMainOut.IsMatch(env) ? FragOut.Replace(text, MainOut)
                                             : CX.Alloy.ContentStage.ToWorkingColour(text);
         text = StripFor(env).Replace(text, "");
-        var own = OwnDefine.Matches(stock).Select(m => m.Groups[1].Value).Distinct().ToList();
+        var envFov = new HashSet<string>(StringComparer.Ordinal);
+        foreach (Match m in OwnDefine.Matches(env))
+        {
+            string n = m.Groups[1].Value;
+            if (n is "fNDCToView" or "fPixelToDistanceCoeffModifier" or "fFOV") envFov.Add(n);
+        }
+        if (envFov.Count > 0)
+            text = FovDefine.Replace(text, m => envFov.Contains(m.Groups[1].Value) ? "" : m.Value);
+        var own = OwnDefine.Matches(stock).Select(m => m.Groups[1].Value)
+                           .Where(n => !envFov.Contains(n)).Distinct().ToList();
         var sb = new StringBuilder(text.Length + 512);
         foreach (var n in own) sb.Append("#undef ").Append(n).Append('\n');
         sb.Append(text).Append('\n');

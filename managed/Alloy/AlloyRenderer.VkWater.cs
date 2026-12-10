@@ -85,10 +85,10 @@ public sealed unsafe partial class AlloyRenderer
         };
     }
 
-    /// <summary>The sampler a water read takes: the snapshot pair filters linearly, as GL's copy does, and the
-    /// noise repeats, as the pass's own sampler object makes it.</summary>
+    /// <summary>The sampler a water read takes: the colour copy filters linearly, the <c>D32F</c> depth copy uses
+    /// nearest filtering (Vulkan 1.3 does not guarantee linear filtering on <c>D32F</c>), and noise repeats.</summary>
     private static SamplerId VkWaterSampler(string name)
-        => name == "uNoise" ? _vkWater.Noise : _vkWater.Snap;
+        => name == "uNoise" ? _vkWater.Noise : name == "uFbDepth" ? _vkc.Raw : _vkWater.Snap;
 
     /// <summary>Does <paramref name="name"/> name one of the water stage's own reads?</summary>
     private static bool VkIsWaterTex(string name)
@@ -285,16 +285,7 @@ public sealed unsafe partial class AlloyRenderer
             bool isContent = VkWaterIsHostedContent(feat);
             VkProg? cp = null;
             if (isContent && ContentPrograms.AskReady(feat))
-            {
                 cp = VkContent(feat, ContentVariant.Forward);
-                if (cp != null && !c.Dev!.UnderHold)
-                {
-                    int fmt = _gVao[g] & ~DbArenaVaoBit;
-                    if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull
-                        || !VkTryPipeline(cp, fmt, VkTargets.Forward, blendKey, out _, asyncOnly: true))
-                        cp = null;
-                }
-            }
             VkWaterRoute route = VkWaterRouteFor(isContent, cp != null, s.Ready, s.NoiseReady && s.Prog != null);
             if (route == VkWaterRoute.Skip) { c.Skipped += _gLen[g]; continue; }
             VkProg prog = route == VkWaterRoute.HostedContent ? cp! : s.Prog!;
@@ -323,9 +314,10 @@ public sealed unsafe partial class AlloyRenderer
         _vkWater.NoiseReady = false;
     }
 
-    /// <summary>Off-device: the snapshot pair matches the scene targets it is copied from, and the stage reads the
-    /// pair with <c>texture()</c>, which is why both samplers filter linearly as GL's copy does. Oracles: the
-    /// formats <c>VkEnsure</c> gives the scene targets, written again here, and the embedded GLSL text.</summary>
+    /// <summary>Off-device: the snapshot pair matches the scene targets it is copied from, the colour half filters
+    /// linearly while the <c>D32F</c> depth half uses nearest filtering (Vulkan 1.3 does not guarantee linear
+    /// filtering on <c>D32F</c>), and hosted content environments derive FOV from <c>uEngProj[1][1]</c>. Oracles:
+    /// the embedded GLSL text and hand-written routing tables.</summary>
     [SelfCheckSuite(SuitePhase.BeforeServices)]
     internal static void VkWaterSelfCheck(ExtenderLog log)
     {
@@ -334,7 +326,10 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(head.Contains("uniform sampler2D uFbColor;") && head.Contains("uniform sampler2D uFbDepth;"),
             "the stage reads the snapshot pair as two 2D samplers");
         check.Expect(main.Contains("texture(uFbColor, uv).rgb") && main.Contains("CxMarchZ(uFbDepth, uNearFar, uv)"),
-            "...with texture(), not texelFetch, so both halves are filtered and the copy's sampler must be linear");
+            "...reading uFbColor linearly and uFbDepth through CxMarchZ with a nearest D32F sampler");
+        string conFs = ShaderSource.Get("cx_content_f.glsl");
+        check.Expect(conFs.Contains("#define fNDCToView (uEngProj[1][1]") && !conFs.Contains("#define fNDCToView 0.414214"),
+            "hosted framebuffer content shaders (e.g. fsteleart) derive fNDCToView from live uEngProj[1][1]");
         check.Expect(head.Contains("uniform sampler2D uNoise;") && head.Contains("uniform int uEnvOk;"),
             "the wave field is the solid_noise texture and the env term is a switch, not a black texel");
         check.Expect(Weather.RippleLib.Contains("uniform float uSplash;"),

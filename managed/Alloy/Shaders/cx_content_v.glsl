@@ -208,7 +208,7 @@ mat4 CxConUnfoldVp(mat4 vp)
 #define invScreenWidth (uPixel.x)
 #define invScreenHeight (uPixel.y)
 #define fAspectRatio (uPixel.z)
-#define fFOV 0.78539816
+#define fFOV (2.0 * atan(uEngProj[1][1] > 1e-4 ? 1.0 / uEngProj[1][1] : 0.414214))
 #define worldtimerTimeOfDay uTimeOfDay
 #define areaGlobalWind uAreaWind
 #define areaFlags uAreaFlags

@@ -119,7 +119,7 @@ internal static unsafe class ResLocate
     /// or 0 when nothing in the chain holds it or the name is too long to address one.</summary>
     internal static byte WinningKind(string resref, ushort resType)
     {
-        if (resref.Length > ShaderResource.ResRefBytes) return 0;
+        if (resref.Length > ShaderResource.ResRefBytes || (!Ready && !Attach(out _))) return 0;
         byte* name = stackalloc byte[ShaderResource.ResRefBytes + 1];
         for (int i = 0; i <= ShaderResource.ResRefBytes; i++) name[i] = i < resref.Length ? (byte)resref[i] : (byte)0;
         return Find(name, resType, out _, out IntPtr entry) ? (byte)new CKeyTableEntry(entry).ResId[0] : (byte)0;
