@@ -1,7 +1,7 @@
 //! Verus-verified per-frame timing zone & event accumulators (`managed/Framework/FrameZones.cs`).
 //!
-//! Tracks two thread rows (Game = 0, Render = 1), 75 timing zones (0..11 top-level, 11 = Nested,
-//! 12..75 sub-zones), 25 per-frame event counters, bounded enroll frame samples, blame selection,
+//! Tracks two thread rows (Game = 0, Render = 1), 76 timing zones (0..12 top-level, 12 = Nested,
+//! 13..76 sub-zones), 25 per-frame event counters, bounded enroll frame samples, blame selection,
 //! and hitch/stall classification. Zero heap allocation on per-frame paths.
 
 extern crate alloc;
@@ -25,11 +25,13 @@ pub const ZONE_PRESENT: usize = 5;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const ZONE_NET: usize = 6;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const NESTED_IDX: usize = 11;
+pub const ZONE_PACE: usize = 11;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const BLAME_LEN: usize = 12;
+pub const NESTED_IDX: usize = 12;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_COUNT: usize = 75;
+pub const BLAME_LEN: usize = 13;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ZONE_COUNT: usize = 76;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const TOTAL_ZONES: usize = ROWS * ZONE_COUNT;
 
@@ -909,9 +911,11 @@ mod tests {
     #[test]
     fn zone_add_drew_and_hitch_blame() {
         let mut fz = FrameZonesCore::new();
-        // UI/Present/Net alone do not count as drew()
+        // UI/Present/Net/Pace alone do not count as drew()
         fz.add_ticks(ROW_GAME, ZONE_UI, 500);
+        fz.add_ticks(ROW_GAME, ZONE_PACE, 700);
         assert!(!fz.drew());
+        assert_eq!(fz.top_level_ticks(ROW_GAME), 1200);
         let hitch0 = fz.end_frame(20_000, 1_000_000); // 20ms > 16.7ms, <= 100ms, !drew
         assert!(!hitch0);
         assert_eq!(fz.hitch_n, 0);

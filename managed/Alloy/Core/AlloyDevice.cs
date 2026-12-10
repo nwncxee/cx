@@ -27,7 +27,7 @@ internal static class AlloyDevice
         if (Renderer.OnVulkan && s.Vk == null && !s.VkRefused)
         {
             UserFolders.Settle(log);   // before the pipeline cache opens: it lives in the game's CACHE folder
-            s.VkRefused = (s.Vk = VkBackend.TryCreate(log, oneQueue: Renderer.OneQueue.Boot, capMib: Renderer.VramCap.Boot)) == null;
+            s.VkRefused = (s.Vk = VkBackend.TryCreate(log, oneQueue: Renderer.OneQueue.Boot, capMib: Renderer.VramCap.Boot, lowLatency: Renderer.LowLatency.V)) == null;
             if (s.Vk != null && !SsboSlots.CheckDevice(s.Vk.Caps, log)) { s.Vk.Dispose(); s.Vk = null; s.VkRefused = true; }
             // the seam's image copies and the translation counters against fixtures, when self-checks or GPU debug are on
             if (SelfCheckGuard.Enabled || Renderer.GpuDebug.Boot)

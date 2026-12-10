@@ -78,17 +78,23 @@ internal static class VulkanFrame
         if (++_s.Frames % CacheSavePeriod == 0) vk.SavePipelineCache();
         if (_s.Frames % GpuPeriod == 0 && vk.TakeGpuMs(out int n) is var ms && n > 0)
         {
-            vk.TakeWaitMs(out double gpu, out double acquire);
+            vk.TakeWaitMs(out double gpu, out double acquire, out double sleep);
             double translate = vk.TakeTranslateMs(out int sets, out int made, out int retired, out int draws, out int lists, out int barriers);
+            string sleepNote = sleep > 0
+                ? string.Create(CultureInfo.InvariantCulture, $", and {sleep / GpuPeriod:F2} ms/frame in low-latency sleep")
+                : "";
+            string latencyNote = vk.TakeLatencyTimingsMs(out int latN, out double latRenderMs, out double latQueueMs)
+                ? string.Create(CultureInfo.InvariantCulture, $"; NV render latency {latRenderMs:F2} ms (queue {latQueueMs:F2} ms, n={latN}, {vk.LowLatencyStatus})")
+                : "";
             log.Always(string.Create(CultureInfo.InvariantCulture, $"VulkanFrame: [vkgpu] {ms:F2} ms GPU per frame over {n} frames on the graphics queue (bake, cull, prepass, "
                      + $"hi-Z, AO, decals, G-buffer, opaque, cutout, sky, the deferred dispatches, blended; not the async froxel build "
                      + $"and fog); the CPU waited "
-                     + $"{gpu / GpuPeriod:F2} ms/frame on the GPU timeline and {acquire / GpuPeriod:F2} ms/frame on the swapchain acquire, "
+                     + $"{gpu / GpuPeriod:F2} ms/frame on the GPU timeline, {acquire / GpuPeriod:F2} ms/frame on the swapchain acquire{sleepNote}, "
                      + $"and spent {translate / GpuPeriod:F2} ms/frame translating {(float)draws / GpuPeriod:F0} draws and "
                      + $"{(float)sets / GpuPeriod:F0} bind sets ({(float)made / GpuPeriod:F1} written, the rest reused; {retired} pool(s) "
                      + $"retired this period) over {(float)lists / GpuPeriod:F1} lists into vkCmd calls, "
                      + $"{(float)barriers / GpuPeriod:F0} of them barriers; upload staging holds {vk.Staging.Blocks} block(s), "
-                     + $"{vk.Staging.Bytes >> 20} MiB"));
+                     + $"{vk.Staging.Bytes >> 20} MiB{latencyNote}"));
             log.Always($"VulkanFrame: [vkgpu] translation by op, ms/frame: {TopOps(vk, n)}; {Updates(vk, n)}");
             if (TopPasses(vk, n) is { } passes)
                 log.Always($"VulkanFrame: [vkpass] GPU ms/frame (n={n}): {passes}");

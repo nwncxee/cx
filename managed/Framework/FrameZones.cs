@@ -40,6 +40,9 @@ public static class FrameZones
         /// enters <see cref="Shadow"/> and <see cref="Alloy"/> through the world view's pass chain (single-threaded
         /// arm only) and <see cref="Ui"/> through the roll-call. Everything else it does is INSIDE this number.</summary>
         Seam,
+        /// <summary>Driver low-latency frame pacing sleep (<c>vkLatencySleepNV</c> / <c>vkAntiLagUpdateAMD</c>) run
+        /// at PostPresent ahead of the next frame's input poll.</summary>
+        Pace,
 
         /// <summary>Split marker, not a bracket.</summary>
         Nested,

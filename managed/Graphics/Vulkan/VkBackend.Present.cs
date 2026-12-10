@@ -81,13 +81,15 @@ internal sealed unsafe partial class VkBackend
     /// the window image's move to presentable, and present it; a spare-screen frame is blitted onto an image acquired now,
     /// and a frame that drew no screen presents nothing. <paramref name="interval"/> (0 off, 1 vsync, -1 adaptive)
     /// picks the next acquire's present mode. False (logged) when the window refused the frame.</summary>
-    internal bool Present(int interval, ExtenderLog log)
+    internal bool Present(int interval, ExtenderLog log, bool lowLatency = true)
     {
         if (!OnThread("Present")) return false;
         _scr.Interval = interval;
+        SyncLowLatency(lowLatency);
         VkResult waited = WaitFrame();
         bool ok = waited == VkResult.Success ? ShowScreen(log) : Fault($"Present: the frame {FramesInFlight} back never finished ({waited})");
         SubmitHeld();
+        EndRenderSubmitMarker();
         Unacquire();
         EndScreen();
         EndFrame();
@@ -105,8 +107,11 @@ internal sealed unsafe partial class VkBackend
             if ((idx = Acquire()) < 0) return Withheld;
         }
         bool sent = _held.Slot != null ? SubmitHeld(idx) : SubmitBlit(idx, log);
+        EndRenderSubmitMarker();
         if (!sent) return false;
-        VkResult r = QueuePresent(idx);
+        ulong presentId = BeforeQueuePresent();
+        VkResult r = QueuePresent(idx, presentId);
+        AfterQueuePresent(presentId, r);
         if (r == VkResult.ErrorOutOfDateKHR || r == VkResult.SuboptimalKHR) _swap.Stale = true;
         else if (r != VkResult.Success) return Fault($"Present: vkQueuePresentKHR returned {r}");
         _swap.Presents++;
@@ -295,8 +300,11 @@ internal sealed unsafe partial class VkBackend
         uint count = Math.Max(caps.minImageCount + 1, SwapImages);
         if (caps.maxImageCount != 0 && count > caps.maxImageCount) count = caps.maxImageCount;
         VkSwapchainKHR old = s.Chain;
+        bool wantLatSwap = _lat.Kind == LowLatencyKind.NvLowLatency2 && _lat.Enabled;
+        var latCi = new VkSwapchainLatencyCreateInfoNV { latencyModeEnable = true };
         var ci = new VkSwapchainCreateInfoKHR
         {
+            pNext = wantLatSwap ? &latCi : null,
             surface = s.Surface, minImageCount = count, imageFormat = fmt.format, imageColorSpace = fmt.colorSpace,
             imageExtent = ext, imageArrayLayers = 1, imageUsage = SwapUsage & caps.supportedUsageFlags,
             imageSharingMode = VkSharingMode.Exclusive, preTransform = caps.currentTransform,
@@ -305,14 +313,40 @@ internal sealed unsafe partial class VkBackend
             presentMode = mode, clipped = true, oldSwapchain = old,
         };
         VkSwapchainKHR chain;
+        string? latFallback = null;
         r = _vkd.vkCreateSwapchainKHR(&ci, null, &chain);
-        DropChain();
+        if (r != VkResult.Success && wantLatSwap && CreateRefusalHolds(r, s.Waits))
+        {
+            // Calling vkCreateSwapchainKHR retires oldSwapchain even on failure (VUID-VkSwapchainCreateInfoKHR-oldSwapchain-01933),
+            // so drop it before retrying without VkSwapchainLatencyCreateInfoNV on unusual/hybrid WSI surfaces.
+            VkResult firstErr = r;
+            DropChain();
+            ci.pNext = null;
+            ci.oldSwapchain = default;
+            VkResult retry = _vkd.vkCreateSwapchainKHR(&ci, null, &chain);
+            if (retry == VkResult.Success)
+            {
+                r = retry;
+                wantLatSwap = false;
+                latFallback = $"vkCreateSwapchainKHR refused VkSwapchainLatencyCreateInfoNV ({firstErr}), succeeded without it";
+            }
+        }
+        else
+        {
+            DropChain();
+        }
+        if (latFallback != null) StandDownLatency(latFallback);
         if (r != VkResult.Success) return "vkCreateSwapchainKHR refused it";
         uint n = 0;
         _vkd.vkGetSwapchainImagesKHR(chain, &n, null);
         var images = new VkImage[n];
         fixed (VkImage* p = images) _vkd.vkGetSwapchainImagesKHR(chain, &n, p);
         s.Chain = chain;
+        if (wantLatSwap)
+        {
+            _lat.SwapchainArmed = true;
+            ApplyNvSleepMode(_lat.Enabled);
+        }
         Format sf = ScreenFormatOf(fmt.format);
         RegisterWindowImages(images, sf, (int)ext.width, (int)ext.height, (caps.supportedUsageFlags & VkImageUsageFlags.TransferSrc) != 0);
         if (sf != _scr.Fmt && _images.TryGet(_spare.Value, out VkImg st))
@@ -379,6 +413,7 @@ internal sealed unsafe partial class VkBackend
     private void DropChain()
     {
         SwapState s = _swap;
+        ResetSwapchainLatency();
         DropWindowImages();
         foreach (VkSemaphore r in s.Ready) _vkd.vkDestroySemaphore(r);
         if (s.Chain.IsNotNull) _vkd.vkDestroySwapchainKHR(s.Chain, null);

@@ -5,7 +5,7 @@ using System.Text;
 
 namespace CX.Framework;
 
-[InlineArray(150)]
+[InlineArray(152)]
 internal struct FzZoneArray
 {
     private long _e0;
@@ -17,7 +17,7 @@ internal struct FzEvArray
     private long _e0;
 }
 
-[InlineArray(12)]
+[InlineArray(13)]
 internal struct FzBlameArray
 {
     private int _e0;

@@ -57,6 +57,24 @@ internal static unsafe class ScreenOwner
         _origClear = hooks.InstallRiClear(&OnClear);
         if (_origClear == null || _origClearColor == null)
             log.Always("ScreenOwner: RenderInterface::Clear/SetClearColor did not hook -- the engine keeps its clears");
+        // Bracket Alloy's frame recording at PrePresent head and pace the next frame at PostPresent tail, right before SDL_PollEvent.
+        FrameRegistry.Global.Register(FramePhase.PrePresent, -1, OnBeginRenderSubmit, "ScreenOwner.latencyBegin", log);
+        FrameRegistry.Global.Register(FramePhase.PostPresent, 1000, OnLowLatencySleep, "ScreenOwner.latencySleep", log);
+    }
+
+    private static void OnBeginRenderSubmit()
+    {
+        if (Owned && AlloyDevice.VulkanMade is VkBackend vk) vk.BeginRenderSubmit(Renderer.LowLatency.V);
+    }
+
+    private static void OnLowLatencySleep()
+    {
+        if (Owned && AlloyDevice.VulkanMade is VkBackend vk)
+        {
+            long t0 = FrameZones.Now;
+            vk.LowLatencySleep(Renderer.LowLatency.V);
+            FrameZones.Add(FrameZones.Zone.Pace, t0);
+        }
     }
 
     /// <summary>Did <see cref="Install"/> hook the clear/swap entry points so Vulkan can take the present?</summary>
@@ -99,7 +117,7 @@ internal static unsafe class ScreenOwner
             _reset();
             return true;
         }
-        if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Present(_interval != null ? _interval() : 1, _log))
+        if (_log == null || AlloyDevice.Vulkan(_log) is not VkBackend vk || !vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V))
         {
             AlloyGate.Fail("Vulkan could not present the frame to the window (logged above) -- the window keeps its last frame");
             _vk.Refused++;
@@ -120,12 +138,13 @@ internal static unsafe class ScreenOwner
     /// <summary>Vulkan presents the screen now, outside the frame's own present: a notice put up ahead of a blocking
     /// compile. False (logged by the device) when it could not.</summary>
     internal static bool PresentVulkanNow()
-        => _log != null && AlloyDevice.Vulkan(_log) is VkBackend vk && vk.HasScreen && vk.Present(_interval != null ? _interval() : 1, _log);
+        => _log != null && AlloyDevice.Vulkan(_log) is VkBackend vk && vk.HasScreen && vk.Present(_interval != null ? _interval() : 1, _log, Renderer.LowLatency.V);
 
     internal static string Stats() => _origClear == null ? "screen: engine (not armed)"
         // The clear colour is on the line because it IS the void: every pixel the world does not cover ends up
         // this colour, and nothing else in a session reports it.
         : $"screen: {(Owned ? "Alloy" : "engine")} -- {_vk.Presents} Vulkan presents"
         + (_vk.Refused == 0 ? "" : $" ({_vk.Refused} REFUSED, nothing shown)") + (_vk.Blank == 0 ? "" : $" ({_vk.Blank} before the screen, nothing shown)") + $", {_swallowed} engine clears swallowed, "
-        + $"{_passed} passed, clear=({ClearRgba[0]:F3},{ClearRgba[1]:F3},{ClearRgba[2]:F3})";
+        + $"{_passed} passed, clear=({ClearRgba[0]:F3},{ClearRgba[1]:F3},{ClearRgba[2]:F3})"
+        + (AlloyDevice.VulkanMade is VkBackend vk ? $", low-latency={vk.LowLatencyStatus}" : "");
 }
