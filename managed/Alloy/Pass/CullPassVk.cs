@@ -117,6 +117,36 @@ internal static class CullPassVk
     /// <inheritdoc cref="IsSortedBatch(in CullBlock, int)"/>
     internal static bool IsSortedBatch(int g) => IsSortedBatch(in _s.Block, g);
 
+    /// <summary>Resolve the draw run <c>cx_cull_c.glsl</c> selected for staged draw <paramref name="src"/> against
+    /// <paramref name="sph"/> under <paramref name="b"/>, so direct passes depth-testing against the culled scene
+    /// depth (highlight mask, glow occluder, mover velocity) draw the same LOD run as the prepass and colour pass.</summary>
+    internal static void ResolveDrawLod(in CullBlock b, in CullSrcRec src, in Sphere sph, bool ran,
+                                        out int count, out int firstIndex, out int baseVertex)
+    {
+        uint cnt = src.IndexCount, first = src.FirstIndex;
+        if (ran && !IsSortedBatch(in b, (int)src.Batch)
+            && b.LodPx1 > 0f && b.LodScale > 0f && sph.Radius < 1e29f
+            && (src.IndexCount1 != 0u || src.IndexCount2 != 0u))
+        {
+            float dx = sph.Center.X - b.Eye.X, dy = sph.Center.Y - b.Eye.Y, dz = sph.Center.Z - b.Eye.Z;
+            float dist = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+            if (dist > 0f)
+            {
+                float px = 2f * sph.Radius * b.LodScale / dist;
+                if (px < b.LodPx2 && src.IndexCount2 != 0u) { cnt = src.IndexCount2; first = src.FirstIndex2; }
+                else if (px < b.LodPx1 && src.IndexCount1 != 0u) { cnt = src.IndexCount1; first = src.FirstIndex1; }
+            }
+        }
+        count = (int)cnt;
+        firstIndex = (int)first;
+        baseVertex = (int)src.BaseVertex;
+    }
+
+    /// <inheritdoc cref="ResolveDrawLod(in CullBlock, in CullSrcRec, in Sphere, bool, out int, out int, out int)"/>
+    internal static void ResolveDrawLod(in CullSrcRec src, in Sphere sph,
+                                        out int count, out int firstIndex, out int baseVertex)
+        => ResolveDrawLod(in _s.Block, in src, in sph, _s.Ran, out count, out firstIndex, out baseVertex);
+
     private static bool HasSortedBatches(in CullBlock b, int groups)
     {
         int from = Math.Max(b.CompactBelow, 0);
@@ -940,9 +970,11 @@ internal static class CullPassVk
                 3 => (50u, 200u),
                 _ => (0u, 0u),
             };
-            ok &= cmd[o].Count == wantCnt && cmd[o].FirstIndex == wantFirst && cmd[o].InstanceCount == 1u;
+            ResolveDrawLod(in b, in src[d], in sph[d], ran: true, out int rCnt, out int rFirst, out int rBase);
+            ok &= cmd[o].Count == wantCnt && cmd[o].FirstIndex == wantFirst && cmd[o].InstanceCount == 1u
+               && rCnt == (int)cmd[o].Count && rFirst == (int)cmd[o].FirstIndex && rBase == (int)cmd[o].BaseVertex;
         }
-        check.Expect(ok, "GPU mesh LOD selects LOD0 near, LOD1 mid, LOD2 far, and falls back to LOD1 when LOD2 is absent");
+        check.Expect(ok, "GPU mesh LOD selects LOD0 near, LOD1 mid, LOD2 far, falls back to LOD1 when LOD2 is absent, and matches ResolveDrawLod");
         return ok;
     }
 

@@ -260,8 +260,48 @@ internal static unsafe class CullPass
         check.Expect(hlodOk, "EncodeHlod/DecodeHlod round-trips signed chunk coords and modes as finite floats");
 
         CullBlock.Pin(check);
+        CheckResolveDrawLod(check);
         check.Ok &= Parity(log, vp, planes);
         log.Info(check.Ok ? "CullPass.SelfCheck: passed" : "CullPass.SelfCheck: FAILED -- see above");
+    }
+
+    /// <summary>Off-device parity check for <see cref="CullPassVk.ResolveDrawLod"/>: matches <c>cx_cull_c.glsl</c>
+    /// across LOD0/1/2, absent-LOD2 fallback, sorted-batch LOD0 preservation, <c>NeverCull</c> exemption, and cull-off.</summary>
+    private static void CheckResolveDrawLod(Checker check)
+    {
+        var blk = new CullBlock
+        {
+            CompactBelow = 1, NoSortFrom = 2, NoSortTo = 3, SortEnd = 3,
+            LodScale = 540f, LodPx1 = 100f, LodPx2 = 40f,
+            Eye = new Vector4(0f, 0f, 0f, 0f),
+        };
+        CullSrcRec full = default, noLod2 = default, sorted = default, oit = default;
+        Pack(ref full, 100, 20, 7, 0, 0, 0, 50, 400, 20, 600);
+        Pack(ref noLod2, 100, 20, 8, 1, 0, 0, 50, 400, 0, 0);
+        Pack(ref sorted, 100, 20, 9, 2, 1, 0, 50, 400, 20, 600);
+        Pack(ref oit, 100, 20, 10, 3, 2, 0, 50, 400, 20, 600);
+        var near = new Sphere { Center = new Vector3(0f, 0f, -5f), Radius = 1f };    // px = 216 -> LOD0
+        var mid = new Sphere { Center = new Vector3(0f, 0f, -15f), Radius = 1f };    // px = 72  -> LOD1
+        var far = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1f };    // px = 27  -> LOD2
+        var exempt = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1e30f };
+
+        CullPassVk.ResolveDrawLod(in blk, in full, in near, ran: true, out int c0, out int f0, out int b0);
+        CullPassVk.ResolveDrawLod(in blk, in full, in mid, ran: true, out int c1, out int f1, out int b1);
+        CullPassVk.ResolveDrawLod(in blk, in full, in far, ran: true, out int c2, out int f2, out int b2);
+        CullPassVk.ResolveDrawLod(in blk, in noLod2, in far, ran: true, out int cf, out int ff, out int bf);
+        CullPassVk.ResolveDrawLod(in blk, in sorted, in far, ran: true, out int cs, out int fs, out int bs);
+        CullPassVk.ResolveDrawLod(in blk, in oit, in far, ran: true, out int co, out int fo, out int bo);
+        CullPassVk.ResolveDrawLod(in blk, in full, in exempt, ran: true, out int ce, out int fe, out int be);
+        CullPassVk.ResolveDrawLod(in blk, in full, in far, ran: false, out int cr, out int fr, out int br);
+
+        check.Expect(c0 == 100 && f0 == 10 && b0 == 7, "ResolveDrawLod keeps LOD0 when px >= LodPx1");
+        check.Expect(c1 == 50 && f1 == 200 && b1 == 7, "ResolveDrawLod selects LOD1 when LodPx2 <= px < LodPx1");
+        check.Expect(c2 == 20 && f2 == 300 && b2 == 7, "ResolveDrawLod selects LOD2 when px < LodPx2");
+        check.Expect(cf == 50 && ff == 200 && bf == 8, "ResolveDrawLod falls back to LOD1 when LOD2 is absent");
+        check.Expect(cs == 100 && fs == 10 && bs == 9, "ResolveDrawLod keeps LOD0 for sorted blended batches (cx_cullsort_c)");
+        check.Expect(co == 20 && fo == 300 && bo == 10, "ResolveDrawLod selects GPU LOD for order-independent OIT batches");
+        check.Expect(ce == 100 && fe == 10 && be == 7, "ResolveDrawLod keeps LOD0 for NeverCull-exempt spheres (skinned/dangly)");
+        check.Expect(cr == 100 && fr == 10 && br == 7, "ResolveDrawLod keeps LOD0 when CullPassVk did not run");
     }
 
     /// <summary>One draw's source record, written where the batch walk already writes the same draw's

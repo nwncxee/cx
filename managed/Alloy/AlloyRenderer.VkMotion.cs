@@ -98,7 +98,10 @@ public sealed unsafe partial class AlloyRenderer
             }
             push.DrawBase = d;
             side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
-            side.DrawIndexed(_dCount[d], 1, (int)(_dOff[d] / sizeof(ushort)), _dBase[d]);
+            int count = _dCount[d], first = (int)(_dOff[d] / sizeof(ushort)), baseVtx = _dBase[d];
+            if (CullPassVk.Ran)
+                CullPassVk.ResolveDrawLod(in _dSrc[d], in _dSph[i], out count, out first, out baseVtx);
+            side.DrawIndexed(count, 1, first, baseVtx);
             drawn++;
         }
         if (drawn == 0) return;
