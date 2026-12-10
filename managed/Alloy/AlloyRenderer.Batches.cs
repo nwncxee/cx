@@ -1066,8 +1066,10 @@ public sealed unsafe partial class AlloyRenderer
     /// built and in a session Vulkan refused, where the bound unit is still what an unlit batch draws with.</summary>
     private static bool UnlitSamplesByHandle => _vkc.Progs[(int)VkPrograms.Id.Fullbright] is { TexBound: false };
 
-    /// <summary>Off-device: which classes drop the diffuse tid from the batch key. Oracle: the four answers
-    /// written out by hand, each with the class that must disagree with it.</summary>
+    /// <summary>Off-device: which classes drop the diffuse tid from the batch key, and opening batch 0 on an
+    /// unmerged row (<c>cur.Groups == 0</c>). Oracle: the four merge answers written out by hand plus exact batch
+    /// counts and <see cref="_gTexN"/> slot tids across first-row, matching-row, differing-map-row and water-first
+    /// emissions (scratch slots 0..1, restored).</summary>
     private static bool BatchMergeSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "AlloyRenderer.BatchMergeSelfCheck");
@@ -1079,6 +1081,59 @@ public sealed unsafe partial class AlloyRenderer
                      "an unlit batch cuts on the tid while its program samples a bound unit");
         check.Expect(MergesTextures(false, (int)AlloyClass.Additive, true),
                      "...and merges once that program reads the handle row instead");
+
+        // Regression: opening batch 0 on an unmerged row (cold frame-0 unlit before Fullbright builds,
+        // or a water-first frame) must not slice _gTexN at (cur.Groups - 1) * MapSlots (-7).
+        int* slotTid = stackalloc int[MapSlots];
+        int[] wasRecTid = new int[2 * MapSlots];
+        int[] wasGTexN = new int[2 * MapSlots];
+        Array.Copy(_recTidS, 0, wasRecTid, 0, wasRecTid.Length);
+        Array.Copy(_gTexN, 0, wasGTexN, 0, wasGTexN.Length);
+        int wasPart0 = _oDbPart[0], wasPart1 = _oDbPart[1];
+        int wasRec0 = _oDbRecipe[0], wasRec1 = _oDbRecipe[1];
+        int wasLod0 = _oLodBit[0], wasLod1 = _oLodBit[1];
+        long wasCutTex = Counters._cutBy[7];
+        try
+        {
+            _oDbPart[0] = -1; _oDbPart[1] = -1;
+            _oDbRecipe[0] = -1; _oDbRecipe[1] = -1;
+            for (int s = 0; s < MapSlots; s++)
+            {
+                _recTidS[s] = 10 + s;
+                _recTidS[MapSlots + s] = 10 + s;
+            }
+            _recTidS[MapSlots + 1] = 99;
+
+            var cur = CutCursor.Start();
+            var row = new BatchRow { Slot = 0, Cls = (byte)AlloyClass.Opaque, Lit = false, Tid = 10, Vao = 1, Mode = 4, IdxCount = 3 };
+            EmitBatchRow(ref row, slotTid, unlitByHandle: false, chartArmed: false, ref cur, out _, out _, out _, out _);
+            check.Expect(cur.Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
+                         "first unlit draw with unlitByHandle=false opens batch 0 and records its slot tids");
+
+            EmitBatchRow(ref row, slotTid, unlitByHandle: false, chartArmed: false, ref cur, out _, out _, out _, out _);
+            check.Expect(cur.Groups == 1 && _gLen[0] == 2,
+                         "second unmerged draw with matching slot tids merges into batch 0");
+
+            row.Slot = 1;
+            EmitBatchRow(ref row, slotTid, unlitByHandle: false, chartArmed: false, ref cur, out _, out _, out _, out _);
+            check.Expect(cur.Groups == 2 && _gLen[1] == 1 && _gTexN[MapSlots + 1] == 99,
+                         "unmerged draw with differing map slot tid cuts batch 1 and records its slot tids");
+
+            var waterCur = CutCursor.Start();
+            var waterRow = new BatchRow { Slot = 0, Cls = (byte)AlloyClass.Water, Lit = true, Tid = 10, Vao = 1, Mode = 4, IdxCount = 3 };
+            EmitBatchRow(ref waterRow, slotTid, unlitByHandle: true, chartArmed: false, ref waterCur, out _, out _, out _, out _);
+            check.Expect(waterCur.Groups == 1 && _gLen[0] == 1 && _gTexN[0] == 10 && _gTexN[1] == 11,
+                         "first draw being water opens batch 0 and records its slot tids");
+        }
+        finally
+        {
+            Array.Copy(wasRecTid, 0, _recTidS, 0, wasRecTid.Length);
+            Array.Copy(wasGTexN, 0, _gTexN, 0, wasGTexN.Length);
+            _oDbPart[0] = wasPart0; _oDbPart[1] = wasPart1;
+            _oDbRecipe[0] = wasRec0; _oDbRecipe[1] = wasRec1;
+            _oLodBit[0] = wasLod0; _oLodBit[1] = wasLod1;
+            Counters._cutBy[7] = wasCutTex;
+        }
         return check.Ok;
     }
 
@@ -1400,9 +1455,12 @@ public sealed unsafe partial class AlloyRenderer
         {
             // the map tids, only for the batches that can cut on them: a merged lit batch reads its maps per draw
             LoadSlotTids(i, slotTid);
-            Span<int> prevTex = _gTexN.AsSpan((cur.Groups - 1) * MapSlots, MapSlots);
-            for (int s = 0; sameSlots && s < MapSlots; s++)
-                sameSlots = prevTex[s] == slotTid[s];
+            if (sameSlots)
+            {
+                Span<int> prevTex = _gTexN.AsSpan((cur.Groups - 1) * MapSlots, MapSlots);
+                for (int s = 0; sameSlots && s < MapSlots; s++)
+                    sameSlots = prevTex[s] == slotTid[s];
+            }
         }
         if (!sameSlots || lit != cur.KeyLit || vKey != cur.KeyVao || tidKey != cur.KeyTex || mode != cur.KeyMode
             || feat != cur.KeyFeat || dis != cur.KeyDis || cls != cur.KeyCls || blend != cur.KeyBlend
