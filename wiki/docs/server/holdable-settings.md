@@ -48,6 +48,7 @@ Servers cannot override:
 | `air.enabled` | bool (`0` / `1`) | `0` | Enables Air particles and ground mist |
 | `air.place` | `auto`, `none`, `crypt`, `city`, `forest`, `meadow`, `desert`, `frost`, `ash`, `swamp`, `coastal` | `auto` | Atmospheric preset for the area |
 | `air.dust` | float `0`–`2` | `1` | Floor dust density multiplier |
+| `air.<effect>` | bool (`0` / `1`) | `1` | Individual effect toggles: `floordust`, `haze`, `mist`, `wisps`, `streaks`, `windwaves`, `motes`, `pollen`, `leaves`, `sand`, `frost`, `embers`, `spores`, `spray` |
 | `air.quality` | `low` / `medium` / `high` | `medium` | Particle and wind detail level (usually left to the player) |
 
 !!! note "When server-held `air.*` takes effect"

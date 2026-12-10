@@ -134,17 +134,18 @@ internal static class MistFixture
     /// mist on at Medium detail. Disposing it puts the player's back and clears the mist.</summary>
     internal readonly struct Switches : IDisposable
     {
-        private readonly bool _on, _mist;
+        private readonly bool _on, _air, _mist;
         private readonly string _quality;
 
-        private Switches(bool on, bool mist, string quality) { _on = on; _mist = mist; _quality = quality; }
+        private Switches(bool on, bool air, bool mist, string quality) { _on = on; _air = air; _mist = mist; _quality = quality; }
 
-        /// <summary>Saves the player's switches and turns fog and the air on at Medium.</summary>
+        /// <summary>Saves the player's switches and turns fog, air, and ground mist on at Medium.</summary>
         internal static Switches Force()
         {
-            var was = new Switches(VolumetricFog.Enabled.V, Air.Enabled.V, VolumetricFog.Quality.V);
+            var was = new Switches(VolumetricFog.Enabled.V, Air.Enabled.V, Air.Mist.V, VolumetricFog.Quality.V);
             VolumetricFog.Enabled.V = true;
             Air.Enabled.V = true;
+            Air.Mist.V = true;
             VolumetricFog.Quality.V = "medium";
             return was;
         }
@@ -153,7 +154,8 @@ internal static class MistFixture
         public void Dispose()
         {
             VolumetricFog.Enabled.V = _on;
-            Air.Enabled.V = _mist;
+            Air.Enabled.V = _air;
+            Air.Mist.V = _mist;
             VolumetricFog.Quality.V = _quality;
             GroundMist.Reset();
         }

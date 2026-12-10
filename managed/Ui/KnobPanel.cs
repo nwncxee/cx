@@ -757,7 +757,6 @@ public sealed partial class KnobPanel
                     ki = j - 1;
                     if (accKnobs.Count == 0) continue;
                     Head(ref y);
-                    AddSection(rows, ref y, k, ref section);
                     bool accOpen = _openAccordions.Contains(accName);
                     var hdr = new Row
                     {

@@ -1435,9 +1435,9 @@ internal static partial class GroundMist
         return width > 0 && height > 0;
     }
 
-    /// <summary>Does the field hold mist this frame: the air on and an area that lays some? It marks the packed field as
-    /// showing and fills each column's mist depth there.</summary>
-    internal static bool Shows() => AirScene.On() && _s.Any;
+    /// <summary>Does the field hold mist this frame: the air and mist on, and an area that lays some? It marks the packed
+    /// field as showing and fills each column's mist depth there.</summary>
+    internal static bool Shows() => AirScene.On() && CX.Alloy.Air.Mist.V && _s.Any;
 
     /// <summary>A fresh field: the old area's mist and walkmesh go, and its generation runs on, so the next upload always sends.</summary>
     internal static void Reset() => _s = new GroundMistState { Gen = _s.Gen + 1, Lays = _s.Lays + 1, ColGen = _s.ColGen + 1, LegacyGen = _s.LegacyGen + 1 };
