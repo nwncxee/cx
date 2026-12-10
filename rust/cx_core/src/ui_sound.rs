@@ -110,22 +110,28 @@ pub fn has_content_override(winning_kind: u8) -> bool {
         shutting_down ==> r == ACTION_SUPPRESS,
         (!shutting_down && cue != CUE_OPEN && cue != CUE_CLOSE) ==> r == ACTION_PLAY_RAW,
         (!shutting_down && (cue == CUE_OPEN || cue == CUE_CLOSE)
-            && winning_kind != 0 && winning_kind != KIND_BIF) ==> r == ACTION_PLAY_RAW,
-        (!shutting_down && cue == CUE_OPEN
+            && (use_stock || (winning_kind != 0 && winning_kind != KIND_BIF))) ==> r == ACTION_PLAY_RAW,
+        (!shutting_down && cue == CUE_OPEN && !use_stock
             && (winning_kind == 0 || winning_kind == KIND_BIF) && shim_live) ==> r == ACTION_SUBSTITUTE_OPEN,
-        (!shutting_down && cue == CUE_CLOSE
+        (!shutting_down && cue == CUE_CLOSE && !use_stock
             && (winning_kind == 0 || winning_kind == KIND_BIF) && shim_live) ==> r == ACTION_SUBSTITUTE_CLOSE,
-        (!shutting_down && (cue == CUE_OPEN || cue == CUE_CLOSE)
+        (!shutting_down && (cue == CUE_OPEN || cue == CUE_CLOSE) && !use_stock
             && (winning_kind == 0 || winning_kind == KIND_BIF) && !shim_live) ==> r == ACTION_SUPPRESS,
 ))]
-pub fn decide_ui_sound(cue: u8, winning_kind: u8, shim_live: bool, shutting_down: bool) -> u8 {
+pub fn decide_ui_sound(
+    cue: u8,
+    winning_kind: u8,
+    shim_live: bool,
+    shutting_down: bool,
+    use_stock: bool,
+) -> u8 {
     if shutting_down {
         return ACTION_SUPPRESS;
     }
     if cue != CUE_OPEN && cue != CUE_CLOSE {
         return ACTION_PLAY_RAW;
     }
-    if has_content_override(winning_kind) {
+    if use_stock || has_content_override(winning_kind) {
         return ACTION_PLAY_RAW;
     }
     if !shim_live {
@@ -420,16 +426,21 @@ mod tests {
         assert!(has_content_override(3));
         assert!(has_content_override(5));
 
-        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, true, true), ACTION_SUPPRESS);
-        assert_eq!(decide_ui_sound(CUE_NONE, KIND_BIF, true, true), ACTION_SUPPRESS);
-        assert_eq!(decide_ui_sound(CUE_NONE, KIND_BIF, false, false), ACTION_PLAY_RAW);
-        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, true, false), ACTION_SUBSTITUTE_OPEN);
-        assert_eq!(decide_ui_sound(CUE_CLOSE, KIND_BIF, true, false), ACTION_SUBSTITUTE_CLOSE);
-        assert_eq!(decide_ui_sound(CUE_OPEN, 0, true, false), ACTION_SUBSTITUTE_OPEN);
-        assert_eq!(decide_ui_sound(CUE_OPEN, 3, true, false), ACTION_PLAY_RAW);
-        assert_eq!(decide_ui_sound(CUE_CLOSE, 5, true, false), ACTION_PLAY_RAW);
-        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, false, false), ACTION_SUPPRESS);
-        assert_eq!(decide_ui_sound(CUE_CLOSE, KIND_BIF, false, false), ACTION_SUPPRESS);
+        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, true, true, false), ACTION_SUPPRESS);
+        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, true, true, true), ACTION_SUPPRESS);
+        assert_eq!(decide_ui_sound(CUE_NONE, KIND_BIF, true, true, false), ACTION_SUPPRESS);
+        assert_eq!(decide_ui_sound(CUE_NONE, KIND_BIF, false, false, false), ACTION_PLAY_RAW);
+        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, true, false, false), ACTION_SUBSTITUTE_OPEN);
+        assert_eq!(decide_ui_sound(CUE_CLOSE, KIND_BIF, true, false, false), ACTION_SUBSTITUTE_CLOSE);
+        assert_eq!(decide_ui_sound(CUE_OPEN, 0, true, false, false), ACTION_SUBSTITUTE_OPEN);
+        assert_eq!(decide_ui_sound(CUE_OPEN, 3, true, false, false), ACTION_PLAY_RAW);
+        assert_eq!(decide_ui_sound(CUE_CLOSE, 5, true, false, false), ACTION_PLAY_RAW);
+        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, false, false, false), ACTION_SUPPRESS);
+        assert_eq!(decide_ui_sound(CUE_CLOSE, KIND_BIF, false, false, false), ACTION_SUPPRESS);
+        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, true, false, true), ACTION_PLAY_RAW);
+        assert_eq!(decide_ui_sound(CUE_CLOSE, KIND_BIF, true, false, true), ACTION_PLAY_RAW);
+        assert_eq!(decide_ui_sound(CUE_OPEN, KIND_BIF, false, false, true), ACTION_PLAY_RAW);
+        assert_eq!(decide_ui_sound(CUE_CLOSE, 0, false, false, true), ACTION_PLAY_RAW);
     }
 
     fn check_cue_wave(pcm: &[i16], expected_len: usize) {

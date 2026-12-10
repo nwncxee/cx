@@ -29,7 +29,7 @@ internal static class UiKnobs
     /// <summary>The one look every CX window follows (<see cref="Theme"/>); a server may hold both.</summary>
     internal static readonly Knob<string> Look, Palette, MotionKnob;
     /// <summary>Animate a fullscreen radial sweep when switching window style or colour palette.</summary>
-    internal static readonly Knob<bool> Transition, Sounds;
+    internal static readonly Knob<bool> Transition, Sounds, StockWindowSounds;
     /// <summary>Settings panel (<see cref="KnobPanel"/>) scale and background opacity.</summary>
     internal static readonly Knob<float> SettingsScale, SettingsOpacity;
     /// <summary>The custom palette's colour per <see cref="Role"/>, index-aligned; editable while <see cref="Palette"/> is custom.</summary>
@@ -56,6 +56,9 @@ internal static class UiKnobs
                               changed: static () => { if (!Transition.V) ThemeTransition.Cancel(); }).AllowServer();
         Sounds = G.Toggle("sounds", "UI sound effects", true,
                           help: "Plays classic interface click, toggle, and window open/close sounds across CX windows.").AllowServer();
+        StockWindowSounds = G.Toggle("stocksounds", "Stock window sounds", false, Tier.Advanced,
+                                     help: "Use the stock sound files for window open/close. Smooch.").AllowServer();
+        StockWindowSounds.ShowIf = static () => Sounds.V;
         MotionKnob = G.Dropdown("motion", "UI animations", new[] { UiMotion.Full, UiMotion.Crisp, UiMotion.Off }, UiMotion.Crisp,
                                 new[] { "Full", "Crisp", "Off" },
                                 help: "Controls UI glides, fades, and smooth scrolling. Crisp snaps tightly; Off disables UI motion for an instant classic feel.",
@@ -189,6 +192,9 @@ internal static class UiCategory
           "ui.look and ui.palette bind with their defaults");
         check.Expect(KnobGroup.Find("ui.transition") == UiKnobs.Transition && UiKnobs.Transition.Default && UiKnobs.Transition.Tier == Tier.User,
           "ui.transition is a User toggle defaulting on");
+        check.Expect(KnobGroup.Find("ui.stocksounds") == UiKnobs.StockWindowSounds && !UiKnobs.StockWindowSounds.Default
+          && UiKnobs.StockWindowSounds.Tier == Tier.Advanced && UiKnobs.StockWindowSounds.ShowIf != null,
+          "ui.stocksounds is an Advanced toggle defaulting off, shown when ui.sounds is on");
         check.Expect(KnobGroup.Find("ui.stocktips") == UiKnobs.StockTips && !UiKnobs.StockTips.Default && UiKnobs.StockTips.Tier == Tier.User,
           "ui.stocktips is a User toggle defaulting off");
         Theme.SelfCheck(log);

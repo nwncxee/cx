@@ -8,7 +8,7 @@ namespace CX.Ui;
 /// Unified client-side UI sound haptics gated by <c>ui.sounds</c>. Uses stock NWN GUI sound resrefs
 /// (overridable via hak/NWSync) routed through Rust (<c>cx_host::services::sound::play_ui_sound</c>),
 /// which substitutes stock <c>gui_open</c>/<c>gui_close</c> with synthesized parchment/latch cues unless
-/// content overrides them. Safe off-device and zero-alloc on the hot path.
+/// <c>ui.stocksounds</c> is enabled or content overrides them. Safe off-device and zero-alloc on the hot path.
 /// </summary>
 public static class UiSound
 {
