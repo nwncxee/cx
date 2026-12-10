@@ -274,6 +274,8 @@ struct EdgeTable {
     keys: Vec<u64>,
     counts: Vec<u32>,
     mask: usize,
+    occupied: usize,
+    live_keys: usize,
 }
 
 impl EdgeTable {
@@ -287,6 +289,8 @@ impl EdgeTable {
             keys: vec![u64::MAX; slots],
             counts: vec![0u32; slots],
             mask: slots - 1,
+            occupied: 0,
+            live_keys: 0,
         }
     }
 
@@ -297,12 +301,49 @@ impl EdgeTable {
     }
 
     #[inline]
-    fn slot(&self, k: u64) -> usize {
+    fn slot_for(mask: usize, k: u64) -> usize {
         let h = (k ^ (k >> 32)).wrapping_mul(MIX);
-        ((h ^ (h >> 29)) as usize) & self.mask
+        ((h ^ (h >> 29)) as usize) & mask
+    }
+
+    #[inline]
+    fn slot(&self, k: u64) -> usize {
+        Self::slot_for(self.mask, k)
+    }
+
+    fn compact(&mut self) {
+        let min_slots = self.live_keys.saturating_mul(4).max(4);
+        let mut slots: usize = self.keys.len().max(4);
+        while slots < min_slots {
+            slots <<= 1;
+        }
+        let mask = slots - 1;
+        let mut keys = vec![u64::MAX; slots];
+        let mut counts = vec![0u32; slots];
+        let mut live = 0usize;
+        for (&k, &c) in self.keys.iter().zip(self.counts.iter()) {
+            if k == u64::MAX || c == 0 {
+                continue;
+            }
+            let mut s = Self::slot_for(mask, k);
+            while keys[s] != u64::MAX {
+                s = (s + 1) & mask;
+            }
+            keys[s] = k;
+            counts[s] = c;
+            live += 1;
+        }
+        self.keys = keys;
+        self.counts = counts;
+        self.mask = mask;
+        self.occupied = live;
+        self.live_keys = live;
     }
 
     fn inc(&mut self, a: usize, b: usize) {
+        if self.occupied.saturating_mul(2) >= self.keys.len() {
+            self.compact();
+        }
         let k = Self::key(a, b);
         let mut s = self.slot(k);
         while self.keys[s] != u64::MAX && self.keys[s] != k {
@@ -310,8 +351,29 @@ impl EdgeTable {
         }
         if self.keys[s] == u64::MAX {
             self.keys[s] = k;
+            self.occupied += 1;
+            self.live_keys += 1;
+            self.counts[s] = 1;
+        } else {
+            if self.counts[s] == 0 {
+                self.live_keys += 1;
+            }
+            self.counts[s] = self.counts[s].saturating_add(1);
         }
-        self.counts[s] = self.counts[s].saturating_add(1);
+    }
+
+    fn dec(&mut self, a: usize, b: usize) {
+        let k = Self::key(a, b);
+        let mut s = self.slot(k);
+        while self.keys[s] != u64::MAX && self.keys[s] != k {
+            s = (s + 1) & self.mask;
+        }
+        if self.keys[s] == k && self.counts[s] > 0 {
+            self.counts[s] -= 1;
+            if self.counts[s] == 0 {
+                self.live_keys -= 1;
+            }
+        }
     }
 
     #[inline]
@@ -570,40 +632,16 @@ fn classify_and_penalize(
     kind
 }
 
-fn live_edge_tris(
-    idx: &[u16],
-    rep: &mut [usize],
-    head: &[i32],
-    next: &[i32],
-    u: usize,
-    v: usize,
-) -> usize {
-    let mut count = 0usize;
-    let mut c = head[u];
-    while c >= 0 {
-        let t = (c as usize) / 3;
-        let a = rep_find(rep, idx[t * 3] as usize);
-        let b = rep_find(rep, idx[t * 3 + 1] as usize);
-        let d = rep_find(rep, idx[t * 3 + 2] as usize);
-        c = next[c as usize];
-        if a == b || b == d || a == d {
-            continue;
-        }
-        if (a == u || b == u || d == u) && (a == v || b == v || d == v) {
-            count += 1;
-        }
-    }
-    count
-}
-
 /// For a seam collapse `(a0 -> b0)` with twin `a1 = twin[a0]`, verify `(a0, b0)` is a live
 /// 1-triangle chart boundary edge and locate the unique live neighbor `b1` of `a1` at `pos_id[b0]`
 /// whose edge `(a1, b1)` is also a 1-triangle chart boundary edge.
+#[allow(clippy::too_many_arguments)]
 fn find_matched_twin_target(
     topo: &Topo<'_>,
     rep: &mut [usize],
     head: &[i32],
     next: &[i32],
+    live_edges: &EdgeTable,
     a0: usize,
     b0: usize,
     a1: usize,
@@ -611,11 +649,25 @@ fn find_matched_twin_target(
     if a1 >= topo.pos.len() || rep_find(rep, a1) != a1 {
         return None;
     }
-    if live_edge_tris(topo.idx, rep, head, next, a0, b0) != 1 {
+    if live_edges.get(a0, b0) != 1 {
         return None;
     }
     let pb_id = topo.pos_id[b0];
-    let single_target = topo.pos_count[pb_id] == 1;
+    let pcount = topo.pos_count[pb_id];
+    if pcount == 1 {
+        return if live_edges.get(a1, b0) == 1 { Some(b0) } else { None };
+    }
+    if pcount == 2 {
+        if live_edges.get(a1, b0) != 0 {
+            return None;
+        }
+        let b1 = topo.twin[b0];
+        if b1 < topo.pos.len() && rep_find(rep, b1) == b1 && live_edges.get(a1, b1) == 1 {
+            return Some(b1);
+        }
+        return None;
+    }
+
     let mut found = usize::MAX;
     let mut hits = 0usize;
 
@@ -633,11 +685,7 @@ fn find_matched_twin_target(
             if nb == a1 || topo.pos_id[nb] != pb_id {
                 continue;
             }
-            if single_target {
-                if nb != b0 {
-                    return None;
-                }
-            } else if nb == b0 {
+            if nb == b0 {
                 return None;
             }
             if found == usize::MAX {
@@ -662,59 +710,15 @@ fn link_ok(
     rep: &mut [usize],
     head: &[i32],
     next: &[i32],
+    corner_count: &[usize],
+    live_edges: &EdgeTable,
     nbr_mark: &mut [u32],
     nbr_gen: &mut u32,
     from: usize,
     to: usize,
     require_boundary_edge: bool,
 ) -> bool {
-    if *nbr_gen >= u32::MAX - 3 {
-        nbr_mark.fill(0);
-        *nbr_gen = 1;
-    }
-    let m_to = *nbr_gen;
-    let m_ret = m_to + 1;
-    *nbr_gen = m_to + 2;
-
-    let mut c = head[to];
-    while c >= 0 {
-        let t = (c as usize) / 3;
-        let a = rep_find(rep, idx[t * 3] as usize);
-        let b = rep_find(rep, idx[t * 3 + 1] as usize);
-        let d = rep_find(rep, idx[t * 3 + 2] as usize);
-        c = next[c as usize];
-        if a == b || b == d || a == d {
-            continue;
-        }
-        nbr_mark[a] = m_to;
-        nbr_mark[b] = m_to;
-        nbr_mark[d] = m_to;
-    }
-
-    let mut shared_tris = 0usize;
-    c = head[from];
-    while c >= 0 {
-        let t = (c as usize) / 3;
-        let a = rep_find(rep, idx[t * 3] as usize);
-        let b = rep_find(rep, idx[t * 3 + 1] as usize);
-        let d = rep_find(rep, idx[t * 3 + 2] as usize);
-        c = next[c as usize];
-        if a == b || b == d || a == d {
-            continue;
-        }
-        if a == to || b == to || d == to {
-            shared_tris += 1;
-            let w = if a != from && a != to {
-                a
-            } else if b != from && b != to {
-                b
-            } else {
-                d
-            };
-            nbr_mark[w] = m_ret;
-        }
-    }
-
+    let shared_tris = live_edges.get(from, to);
     if require_boundary_edge {
         if shared_tris != 1 {
             return false;
@@ -723,19 +727,57 @@ fn link_ok(
         return false;
     }
 
-    c = head[from];
+    let (small, big) = if corner_count[from] <= corner_count[to] {
+        (from, to)
+    } else {
+        (to, from)
+    };
+
+    if *nbr_gen >= u32::MAX - 2 {
+        nbr_mark.fill(0);
+        *nbr_gen = 1;
+    }
+    let m_ok = *nbr_gen;
+    *nbr_gen = m_ok + 1;
+
+    let mut c = head[small];
     while c >= 0 {
         let t = (c as usize) / 3;
         let a = rep_find(rep, idx[t * 3] as usize);
         let b = rep_find(rep, idx[t * 3 + 1] as usize);
         let d = rep_find(rep, idx[t * 3 + 2] as usize);
         c = next[c as usize];
-        if a == b || b == d || a == d || a == to || b == to || d == to {
+        if a == b || b == d || a == d {
+            continue;
+        }
+        if a == big || b == big || d == big {
+            let w = if a != small && a != big {
+                a
+            } else if b != small && b != big {
+                b
+            } else {
+                d
+            };
+            nbr_mark[w] = m_ok;
+        }
+    }
+
+    c = head[small];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let a = rep_find(rep, idx[t * 3] as usize);
+        let b = rep_find(rep, idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if a == b || b == d || a == d || a == big || b == big || d == big {
             continue;
         }
         for v in [a, b, d] {
-            if v != from && nbr_mark[v] == m_to {
-                return false;
+            if v != small && nbr_mark[v] != m_ok {
+                if live_edges.get(v, big) > 0 {
+                    return false;
+                }
+                nbr_mark[v] = m_ok;
             }
         }
     }
@@ -911,6 +953,71 @@ pub fn apply_structural_collapse(
     Some(died)
 }
 
+fn update_live_edges_for_collapse(
+    idx: &[u16],
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
+    live_edges: &mut EdgeTable,
+    from: usize,
+    to: usize,
+) {
+    let mut c = head[from];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let a = rep_find(rep, idx[t * 3] as usize);
+        let b = rep_find(rep, idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if a == b || b == d || a == d {
+            continue;
+        }
+        let (u, v) = if a == from {
+            (b, d)
+        } else if b == from {
+            (a, d)
+        } else {
+            (a, b)
+        };
+        if u == to || v == to {
+            let w = if u == to { v } else { u };
+            live_edges.dec(from, to);
+            live_edges.dec(from, w);
+            live_edges.dec(to, w);
+        } else {
+            live_edges.dec(from, u);
+            live_edges.dec(from, v);
+            live_edges.inc(to, u);
+            live_edges.inc(to, v);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collapse_and_update(
+    idx: &[u16],
+    rep: &mut [usize],
+    head: &mut [i32],
+    tail: &mut [i32],
+    next: &mut [i32],
+    corner_count: &mut [usize],
+    live_edges: &mut EdgeTable,
+    from: usize,
+    to: usize,
+) -> Option<usize> {
+    if from >= rep.len() || to >= rep.len() || from == to {
+        return None;
+    }
+    if rep_find(rep, from) != from || rep_find(rep, to) != to {
+        return None;
+    }
+    update_live_edges_for_collapse(idx, rep, head, next, live_edges, from, to);
+    let died = apply_structural_collapse(idx, rep, head, tail, next, from, to)?;
+    corner_count[to] += corner_count[from];
+    corner_count[from] = 0;
+    Some(died)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn offer(
     topo: &Topo<'_>,
@@ -918,6 +1025,7 @@ fn offer(
     rep: &mut [usize],
     head: &[i32],
     next: &[i32],
+    live_edges: &EdgeTable,
     a: usize,
     b: usize,
     offers: &mut OfferBuf,
@@ -952,7 +1060,7 @@ fn offer(
             (sum.at(pax, pay, paz), b, a, usize::MAX, usize::MAX)
         }
         (VertKind::Border, VertKind::Border) => {
-            if live_edge_tris(topo.idx, rep, head, next, a, b) != 1 {
+            if live_edges.get(a, b) != 1 {
                 return n;
             }
             let sum = Quadric::sum(&q[a], &q[b]);
@@ -965,14 +1073,14 @@ fn offer(
             }
         }
         (VertKind::Border, VertKind::Locked) => {
-            if live_edge_tris(topo.idx, rep, head, next, a, b) != 1 {
+            if live_edges.get(a, b) != 1 {
                 return n;
             }
             let sum = Quadric::sum(&q[a], &q[b]);
             (sum.at(pbx, pby, pbz), a, b, usize::MAX, usize::MAX)
         }
         (VertKind::Locked, VertKind::Border) => {
-            if live_edge_tris(topo.idx, rep, head, next, a, b) != 1 {
+            if live_edges.get(a, b) != 1 {
                 return n;
             }
             let sum = Quadric::sum(&q[a], &q[b]);
@@ -980,7 +1088,7 @@ fn offer(
         }
         (VertKind::Seam, VertKind::Seam) => {
             let a1 = topo.twin[a];
-            let Some(b1) = find_matched_twin_target(topo, rep, head, next, a, b, a1) else {
+            let Some(b1) = find_matched_twin_target(topo, rep, head, next, live_edges, a, b, a1) else {
                 return n;
             };
             let sum_a = Quadric::sum(&q[a], &q[a1]);
@@ -996,7 +1104,7 @@ fn offer(
         }
         (VertKind::Seam, VertKind::Locked) => {
             let a1 = topo.twin[a];
-            let Some(b1) = find_matched_twin_target(topo, rep, head, next, a, b, a1) else {
+            let Some(b1) = find_matched_twin_target(topo, rep, head, next, live_edges, a, b, a1) else {
                 return n;
             };
             let sum_a = Quadric::sum(&q[a], &q[a1]);
@@ -1006,7 +1114,7 @@ fn offer(
         }
         (VertKind::Locked, VertKind::Seam) => {
             let b1 = topo.twin[b];
-            let Some(a1) = find_matched_twin_target(topo, rep, head, next, b, a, b1) else {
+            let Some(a1) = find_matched_twin_target(topo, rep, head, next, live_edges, b, a, b1) else {
                 return n;
             };
             let sum_b = Quadric::sum(&q[b], &q[b1]);
@@ -1241,6 +1349,7 @@ pub fn simplify(
     let mut head = vec![-1i32; vert_count];
     let mut tail = vec![-1i32; vert_count];
     let mut next = vec![-1i32; idx_count];
+    let mut corner_count = vec![0usize; vert_count];
     let mut idx_edges = EdgeTable::new(tris.saturating_mul(3));
     let mut pos_edges = EdgeTable::new(tris.saturating_mul(3));
 
@@ -1258,6 +1367,9 @@ pub fn simplify(
         link(&mut head, &mut tail, &mut next, a, first);
         link(&mut head, &mut tail, &mut next, b, first + 1);
         link(&mut head, &mut tail, &mut next, c, first + 2);
+        corner_count[a] += 1;
+        corner_count[b] += 1;
+        corner_count[c] += 1;
         if a != b && b != c && a != c {
             idx_edges.inc(a, b);
             idx_edges.inc(b, c);
@@ -1284,6 +1396,7 @@ pub fn simplify(
         &pos_edges,
         &mut q,
     );
+    let mut live_edges = idx_edges;
     let topo = Topo { idx, pos, ox, oy, oz, pos_id, pos_count, twin, kind };
 
     let mut offers = OfferBuf {
@@ -1312,9 +1425,9 @@ pub fn simplify(
             if a == b || b == c || a == c {
                 continue;
             }
-            n = offer(&topo, &q, &mut rep, &head, &next, a, b, &mut offers, n, cost_limit);
-            n = offer(&topo, &q, &mut rep, &head, &next, b, c, &mut offers, n, cost_limit);
-            n = offer(&topo, &q, &mut rep, &head, &next, c, a, &mut offers, n, cost_limit);
+            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, a, b, &mut offers, n, cost_limit);
+            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, b, c, &mut offers, n, cost_limit);
+            n = offer(&topo, &q, &mut rep, &head, &next, &live_edges, c, a, &mut offers, n, cost_limit);
         }
         if n == 0 {
             break;
@@ -1342,13 +1455,35 @@ pub fn simplify(
                     continue;
                 }
                 let require_boundary = topo.kind[from] == VertKind::Border;
-                if !link_ok(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from, to, require_boundary) {
+                if !link_ok(
+                    idx,
+                    &mut rep,
+                    &head,
+                    &next,
+                    &corner_count,
+                    &live_edges,
+                    &mut nbr_mark,
+                    &mut nbr_gen,
+                    from,
+                    to,
+                    require_boundary,
+                ) {
                     continue;
                 }
                 if flips(&topo, &mut rep, &head, &next, from, to) {
                     continue;
                 }
-                let Some(died) = apply_structural_collapse(idx, &mut rep, &mut head, &mut tail, &mut next, from, to) else {
+                let Some(died) = collapse_and_update(
+                    idx,
+                    &mut rep,
+                    &mut head,
+                    &mut tail,
+                    &mut next,
+                    &mut corner_count,
+                    &mut live_edges,
+                    from,
+                    to,
+                ) else {
                     continue;
                 };
                 let q_from = q[from];
@@ -1375,9 +1510,31 @@ pub fn simplify(
                 if !twins_disjoint(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from, to, from2, to2) {
                     continue;
                 }
-                if !link_ok(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from, to, true)
-                    || !link_ok(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from2, to2, true)
-                {
+                if !link_ok(
+                    idx,
+                    &mut rep,
+                    &head,
+                    &next,
+                    &corner_count,
+                    &live_edges,
+                    &mut nbr_mark,
+                    &mut nbr_gen,
+                    from,
+                    to,
+                    true,
+                ) || !link_ok(
+                    idx,
+                    &mut rep,
+                    &head,
+                    &next,
+                    &corner_count,
+                    &live_edges,
+                    &mut nbr_mark,
+                    &mut nbr_gen,
+                    from2,
+                    to2,
+                    true,
+                ) {
                     continue;
                 }
                 if flips(&topo, &mut rep, &head, &next, from, to)
@@ -1385,11 +1542,31 @@ pub fn simplify(
                 {
                     continue;
                 }
-                let Some(died1) = apply_structural_collapse(idx, &mut rep, &mut head, &mut tail, &mut next, from, to) else {
+                let Some(died1) = collapse_and_update(
+                    idx,
+                    &mut rep,
+                    &mut head,
+                    &mut tail,
+                    &mut next,
+                    &mut corner_count,
+                    &mut live_edges,
+                    from,
+                    to,
+                ) else {
                     continue;
                 };
-                let died2 = apply_structural_collapse(idx, &mut rep, &mut head, &mut tail, &mut next, from2, to2)
-                    .unwrap_or(0);
+                let died2 = collapse_and_update(
+                    idx,
+                    &mut rep,
+                    &mut head,
+                    &mut tail,
+                    &mut next,
+                    &mut corner_count,
+                    &mut live_edges,
+                    from2,
+                    to2,
+                )
+                .unwrap_or(0);
                 let q_from = q[from];
                 q[to].add_quadric(&q_from);
                 let q_from2 = q[from2];
@@ -1656,6 +1833,89 @@ mod tests {
             area += 0.5 * (abx * acy - aby * acx).abs();
         }
         assert!((area - 81.0).abs() < 1e-3, "open grid area drifted: {area}");
+    }
+
+    #[test]
+    fn high_valence_collinear_star_fan_completes_linearly() {
+        // Mirrors DbSelfCheck.Big(40000): hub vertex 0 shared by 39,998 collinear fan triangles.
+        // Previously O(D^2) per pass (~77B loop iterations across 2 LODs).
+        let n = 40_000usize;
+        let tris = n - 2;
+        let mut pos = Vec::with_capacity(n);
+        for i in 0..n {
+            pos.push(Vec3 { x: i as f32, y: 0.0, z: 0.0 });
+        }
+        let mut idx = Vec::with_capacity(tris * 3);
+        for i in 0..tris {
+            idx.push(0);
+            idx.push((i + 1) as u16);
+            idx.push((i + 2) as u16);
+        }
+        let mut out = vec![0u16; idx.len()];
+        let got = simplify(&idx, &pos, tris / 2, 0.0004, &mut out, MAX_SHIFT);
+        assert!(got.is_multiple_of(3) && got <= idx.len());
+        for tri in out[..got].chunks_exact(3) {
+            assert!((tri[0] as usize) < n && (tri[1] as usize) < n && (tri[2] as usize) < n);
+            assert!(tri[0] != tri[1] && tri[1] != tri[2] && tri[0] != tri[2]);
+        }
+    }
+
+    #[test]
+    fn high_valence_planar_fan_simplifies_rim() {
+        // Non-degenerate triangle fan with hub vertex 0 (degree 8,000) and a straight rim y=1.
+        let rim = 8_001usize;
+        let tris = rim - 1;
+        let mut pos = Vec::with_capacity(rim + 1);
+        pos.push(Vec3 { x: 0.0, y: 0.0, z: 0.0 });
+        for i in 0..rim {
+            pos.push(Vec3 { x: (i as f32) / (tris as f32), y: 1.0, z: 0.0 });
+        }
+        let mut idx = Vec::with_capacity(tris * 3);
+        for i in 0..tris {
+            idx.push(0);
+            idx.push((i + 1) as u16);
+            idx.push((i + 2) as u16);
+        }
+        let mut out = vec![0u16; idx.len()];
+        let got = simplify(&idx, &pos, 4, 0.0004, &mut out, MAX_SHIFT);
+        assert!(got > 0 && got.is_multiple_of(3));
+        assert!(got / 3 <= 8, "planar fan rim did not simplify: {} tris", got / 3);
+        let mut area = 0.0f64;
+        for tri in out[..got].chunks_exact(3) {
+            let a = pos[tri[0] as usize];
+            let b = pos[tri[1] as usize];
+            let c = pos[tri[2] as usize];
+            let abx = (b.x - a.x) as f64;
+            let aby = (b.y - a.y) as f64;
+            let acx = (c.x - a.x) as f64;
+            let acy = (c.y - a.y) as f64;
+            area += 0.5 * (abx * acy - aby * acx).abs();
+        }
+        assert!((area - 0.5).abs() < 1e-4, "planar fan area drifted: {area}");
+    }
+
+    #[test]
+    fn edge_table_churn_compacts_cleanly() {
+        let mut et = EdgeTable::new(4);
+        for i in 0..200usize {
+            et.inc(i, i + 1);
+            assert_eq!(et.get(i, i + 1), 1);
+            assert_eq!(et.get(i + 1, i), 1);
+            et.dec(i, i + 1);
+            assert_eq!(et.get(i, i + 1), 0);
+        }
+        // Surviving entries remain exact across repeated compactions.
+        et.inc(10, 20);
+        et.inc(20, 10);
+        for i in 300..500usize {
+            et.inc(i, i + 1);
+            et.dec(i, i + 1);
+        }
+        assert_eq!(et.get(10, 20), 2);
+        et.dec(10, 20);
+        assert_eq!(et.get(20, 10), 1);
+        et.dec(20, 10);
+        assert_eq!(et.get(10, 20), 0);
     }
 }
 
