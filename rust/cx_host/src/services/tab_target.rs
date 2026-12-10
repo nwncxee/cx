@@ -14,8 +14,11 @@ use cx_core::tab_target::{
     DropReason, MAX_CANDIDATES, SELECT_HOLD_MS, TYPE_CREATURE, TYPE_DOOR, TYPE_PLACEABLE,
     TargetFilter, cancel_mask_add_label, click as tab_click, cycle as tab_cycle,
     decide as tab_decide, effective_cast_mode as tab_effective_cast_mode,
-    idle_remaining as tab_idle_remaining, is_double_click_hit as tab_is_double_click_hit,
-    passes_kind as tab_passes_kind, should_cancel_queued_action as tab_should_cancel_action,
+    follow_attack_target as tab_follow_attack_target, idle_remaining as tab_idle_remaining,
+    is_double_click_hit as tab_is_double_click_hit, passes_kind as tab_passes_kind,
+    pick_nearest_hostile as tab_pick_nearest_hostile,
+    should_auto_retarget_on_drop as tab_should_auto_retarget_on_drop,
+    should_cancel_queued_action as tab_should_cancel_action,
     should_cycle_on_release as tab_should_cycle_on_release, should_drop as tab_should_drop,
 };
 
@@ -53,6 +56,7 @@ const CHAIN_PRIORITY: i32 = 50;
 const PHASE_POST_PRESENT: usize = 2;
 const LOCK_CHANNEL: u8 = 4;
 const GLOW: i32 = 1;
+const AI_STATE_ATTACKING: u8 = 2;
 const ATTITUDE_NEUTRAL: u8 = 0;
 const ATTITUDE_FRIEND: u8 = 1;
 const CAMERA_TURN: i32 = 1;
@@ -72,6 +76,7 @@ static ENABLED_KNOB: KnobRef = KnobRef::new(b"tabtarget.enabled");
 static CAST_KNOB: KnobRef = KnobRef::new(b"tabtarget.cast");
 static CLICK_ATTACK_KNOB: KnobRef = KnobRef::new(b"tabtarget.clickattack");
 static MANUAL_AREA_KNOB: KnobRef = KnobRef::new(b"tabtarget.manualarea");
+static AUTO_TARGET_KNOB: KnobRef = KnobRef::new(b"tabtarget.autotarget");
 static FILTER_KNOB: KnobRef = KnobRef::new(b"tabtarget.filter");
 static PARTY_LOCK_KNOB: KnobRef = KnobRef::new(b"tabtarget.partylock");
 static CAMERA_KNOB: KnobRef = KnobRef::new(b"tabtarget.camera");
@@ -87,11 +92,14 @@ struct TrackedTarget {
 
 struct TabTargetState {
     lock_area: isize,
+    lock_auto: bool,
     explicit_filter: Option<TargetFilter>,
     ring: [u32; MAX_CANDIDATES],
     ring_count: usize,
     ring_filter: u8,
     live_scratch: [Candidate; MAX_CANDIDATES],
+    last_ai_target: u32,
+    last_ai_area: isize,
 
     tracked: [TrackedTarget; MAX_TRACKED_TARGETS],
     tracked_area: isize,
@@ -128,6 +136,7 @@ struct TabTargetState {
     cursor_fires: i32,
     release_fires: i32,
     queue_cancels: i32,
+    auto_retargets: i32,
 
     last_active_ms: u64,
     out_of_combat_drops: i32,
@@ -139,6 +148,7 @@ impl TabTargetState {
     const fn new() -> Self {
         Self {
             lock_area: 0,
+            lock_auto: false,
             explicit_filter: None,
             ring: [0; MAX_CANDIDATES],
             ring_count: 0,
@@ -151,6 +161,8 @@ impl TabTargetState {
                 kind: 0,
                 party: 0,
             }; MAX_CANDIDATES],
+            last_ai_target: 0,
+            last_ai_area: 0,
             tracked: [TrackedTarget {
                 id: 0,
                 requires_hostile: false,
@@ -187,6 +199,7 @@ impl TabTargetState {
             cursor_fires: 0,
             release_fires: 0,
             queue_cancels: 0,
+            auto_retargets: 0,
             last_active_ms: 0,
             out_of_combat_drops: 0,
             remaining: 1.0,
@@ -287,6 +300,7 @@ pub struct TabTargetStats {
     pub cursor_fires: i32,
     pub release_fires: i32,
     pub queue_cancels: i32,
+    pub auto_retargets: i32,
 }
 
 #[inline]
@@ -445,6 +459,7 @@ fn set_lock_with(
     area: isize,
     explicit_filter: Option<TargetFilter>,
     track_creature: Option<bool>,
+    auto_acquired: bool,
 ) {
     let cur = lock();
     if cur != 0 && cur != id {
@@ -455,6 +470,7 @@ fn set_lock_with(
         AIM_MODE.store(AIM_NONE as i32, Ordering::Release);
         let mut s = STATE.lock();
         s.lock_area = area;
+        s.lock_auto = false;
         s.explicit_filter = None;
         s.ring_count = 0;
         s.remaining = 1.0;
@@ -475,6 +491,7 @@ fn set_lock_with(
         s.last_click_id = 0;
     }
     s.lock_area = area;
+    s.lock_auto = auto_acquired;
     s.explicit_filter = explicit_filter;
     s.last_active_ms = now;
     s.remaining = 1.0;
@@ -489,7 +506,7 @@ fn clear() {
         s.pending = 0;
         s.pending_key = 0;
     }
-    set_lock_with(0, 0, None, None);
+    set_lock_with(0, 0, None, None, false);
 }
 
 pub fn clear_from_ui() {
@@ -506,6 +523,8 @@ pub fn master_changed() {
     {
         let mut s = STATE.lock();
         s.clear_tracked();
+        s.last_ai_target = 0;
+        s.last_ai_area = 0;
         s.cycle_held_sc = 0;
         s.cycle_used_mod = false;
         s.ally_held_sc = 0;
@@ -678,9 +697,11 @@ fn cycle(reverse: bool) {
     STATE.lock().cycles += 1;
     if next_id != 0 && next_id != cur {
         let track = creature_tracking_for(app(), next_id, filter);
-        set_lock_with(next_id, area, None, track);
+        set_lock_with(next_id, area, None, track, false);
     } else if next_id != 0 {
-        STATE.lock().last_active_ms = clock::monotonic_ms();
+        let mut s = STATE.lock();
+        s.lock_auto = false;
+        s.last_active_ms = clock::monotonic_ms();
     }
 }
 
@@ -695,9 +716,11 @@ fn cycle_ally(reverse: bool) {
     };
     STATE.lock().cycles += 1;
     if next_id != 0 && next_id != cur {
-        set_lock_with(next_id, area, Some(chosen_filter), Some(false));
+        set_lock_with(next_id, area, Some(chosen_filter), Some(false), false);
     } else if next_id != 0 {
-        STATE.lock().last_active_ms = clock::monotonic_ms();
+        let mut s = STATE.lock();
+        s.lock_auto = false;
+        s.last_active_ms = clock::monotonic_ms();
     }
 }
 
@@ -709,7 +732,7 @@ fn attack_locked() {
     if lock() == 0 {
         let (next_id, area, _) = pick_for_filter(TargetFilter::Hostile, false, false, 0, false);
         if next_id != 0 {
-            set_lock_with(next_id, area, Some(TargetFilter::Hostile), Some(true));
+            set_lock_with(next_id, area, Some(TargetFilter::Hostile), Some(true), false);
         }
     }
     let id = lock();
@@ -768,7 +791,7 @@ fn lock_on() {
         let (next_id, area, _) = pick_for_filter(filter, objects, filter == TargetFilter::Party, 0, false);
         if next_id != 0 {
             let track = creature_tracking_for(app(), next_id, filter);
-            set_lock_with(next_id, area, None, track);
+            set_lock_with(next_id, area, None, track, false);
         }
     }
     if lock() != 0 {
@@ -997,6 +1020,126 @@ fn hilite(obj_ptr: isize, kind: u8) {
     let _ = &mut colour;
 }
 
+/// Observe the player's server-streamed attack target (`CNWCCreature::aiState == 2` -> `aiTarget`).
+///
+/// Resets `last_ai_target` when the player stops attacking or changes areas, leaves it untouched
+/// while an attack target is temporarily dead or off-screen (so an off-screen retarget still
+/// locks once it enters view and a dead/off-screen target never flickers), and returns
+/// `(id, kind, hostile)` when the attack target is live, visible, and on-screen.
+fn observe_attack_target(app_ptr: isize, mod_ptr: isize, area_now: isize, player: isize) -> (u32, u8, bool) {
+    if area_now == 0 || player == 0 {
+        let mut s = STATE.lock();
+        s.last_ai_target = 0;
+        s.last_ai_area = area_now;
+        return (0, 0, false);
+    }
+    {
+        let mut s = STATE.lock();
+        if s.last_ai_area != area_now {
+            s.last_ai_target = 0;
+            s.last_ai_area = area_now;
+        }
+    }
+    let intern = unsafe { CClientExoApp::new(app_ptr).internal() };
+    if intern.is_null() {
+        STATE.lock().last_ai_target = 0;
+        return (0, 0, false);
+    }
+    let player_id = unsafe { intern.player_creature_id() };
+    let cre = CNWCCreature::new(player);
+    let attacking = unsafe { cre.ai_state() == AI_STATE_ATTACKING };
+    let raw_id = if attacking { unsafe { cre.ai_target() } } else { 0 };
+    if raw_id == 0 || raw_id == OBJECT_INVALID || raw_id == player_id {
+        STATE.lock().last_ai_target = 0;
+        return (0, 0, false);
+    }
+    let (obj_ptr, kind) = resolve_target_ptr(app_ptr, raw_id);
+    if obj_ptr == 0 || unsafe { CNWCObject::new(obj_ptr).visible() == 0 } {
+        return (0, 0, false);
+    }
+    if kind == TYPE_CREATURE && dead_of(obj_ptr) {
+        return (0, 0, false);
+    }
+    if !in_view(mod_ptr, obj_ptr) {
+        return (0, 0, false);
+    }
+    let hostile = kind == TYPE_CREATURE && hostile_of(obj_ptr);
+    (raw_id, kind, hostile)
+}
+
+/// Pick the nearest living hostile creature in view and within `tabtarget.range` (excluding
+/// `exclude_id`), preferring enemies currently in combat.
+fn pick_nearest_hostile_live(app_ptr: isize, mod_ptr: isize, area: isize, player: isize, exclude_id: u32) -> u32 {
+    if app_ptr == 0 || mod_ptr == 0 || area == 0 || player == 0 {
+        return 0;
+    }
+    let cam_ptr = unsafe { CNWCModule::new(mod_ptr).camera().ptr };
+    let Some((proj, cx, cy)) = read_camera_projector(cam_ptr) else {
+        return 0;
+    };
+    let av = CNWCArea::new(area);
+    let n = unsafe { av.object_count() };
+    let ids = unsafe { av.object_ids() as *const u32 };
+    if n <= 0 || ids.is_null() {
+        return 0;
+    }
+    let intern = unsafe { CClientExoApp::new(app_ptr).internal() };
+    if intern.is_null() {
+        return 0;
+    }
+    let player_id = unsafe { intern.player_creature_id() };
+    let me = unsafe { CNWCObject::new(player).position() };
+    let max_range = RANGE_KNOB.f32_or(30.0);
+
+    let mut s = STATE.lock();
+    let mut count = 0usize;
+    let mut combat_mask = 0u64;
+    for i in 0..(n as usize) {
+        if count >= MAX_CANDIDATES {
+            break;
+        }
+        let id = unsafe { *ids.add(i) };
+        if id == player_id || id == OBJECT_INVALID || id == exclude_id {
+            continue;
+        }
+        let (obj_ptr, kind) = pickable_object(app_ptr, id);
+        if obj_ptr == 0 || kind != TYPE_CREATURE || dead_of(obj_ptr) || !hostile_of(obj_ptr) {
+            continue;
+        }
+        let pos = unsafe { CNWCObject::new(obj_ptr).position() };
+        let rx = pos.x - me.x;
+        let ry = pos.y - me.y;
+        let rz = pos.z - me.z;
+        let range = sqrt_f32(rx * rx + ry * ry + rz * rz);
+        if range > max_range {
+            continue;
+        }
+        let screen_dist = match proj.screen([pos.x, pos.y, pos.z]) {
+            Some(([sx, sy], _))
+                if sx >= 0.0 && sy >= 0.0 && sx <= (2 * cx) as f32 && sy <= (2 * cy) as f32 =>
+            {
+                let dx = sx - cx as f32;
+                let dy = sy - cy as f32;
+                sqrt_f32(dx * dx + dy * dy)
+            }
+            _ => continue,
+        };
+        if unsafe { CNWCCreature::new(obj_ptr).combat_state() != 0 } {
+            combat_mask |= 1u64 << (count as u64);
+        }
+        s.live_scratch[count] = Candidate {
+            id,
+            screen_dist,
+            range,
+            hostile: 1,
+            kind,
+            party: 0,
+        };
+        count += 1;
+    }
+    tab_pick_nearest_hostile(&s.live_scratch[..count], combat_mask, max_range, exclude_id)
+}
+
 unsafe extern "C" fn on_frame_end(_ctx: usize) {
     let mod_ptr = module();
     let app_ptr = app();
@@ -1004,17 +1147,54 @@ unsafe extern "C" fn on_frame_end(_ctx: usize) {
         if lock() != 0 {
             clear();
         }
-        STATE.lock().clear_tracked();
+        let mut s = STATE.lock();
+        s.clear_tracked();
+        s.last_ai_target = 0;
+        s.last_ai_area = 0;
         return;
     }
     check_tracked_queue(app_ptr, mod_ptr);
+
+    let area_now = unsafe { CNWCModule::new(mod_ptr).current_area().ptr };
+    let player = player_creature();
+    let auto_target = AUTO_TARGET_KNOB.bool_or(true);
+    let (live_ai_id, live_ai_kind, live_ai_hostile) = observe_attack_target(app_ptr, mod_ptr, area_now, player);
+    if live_ai_id != 0 {
+        let cur_id = lock();
+        let (cur_auto, prev_ai) = {
+            let s = STATE.lock();
+            (s.lock_auto, s.last_ai_target)
+        };
+        let filter_now = live_filter();
+        let follow_id = tab_follow_attack_target(
+            auto_target,
+            filter_now,
+            OBJECTS_KNOB.bool_or(false),
+            cur_id,
+            cur_auto,
+            prev_ai,
+            live_ai_id,
+            live_ai_kind,
+            live_ai_hostile,
+        );
+        STATE.lock().last_ai_target = live_ai_id;
+        if follow_id != 0 {
+            let track = if live_ai_kind == TYPE_CREATURE {
+                Some(filter_now == TargetFilter::Hostile && live_ai_hostile)
+            } else {
+                None
+            };
+            set_lock_with(follow_id, area_now, None, track, true);
+            STATE.lock().auto_retargets += 1;
+        }
+    }
 
     let id = lock();
     if id == 0 {
         return;
     }
     let lock_area = STATE.lock().lock_area;
-    if unsafe { CNWCModule::new(mod_ptr).current_area().ptr != lock_area } {
+    if area_now != lock_area {
         clear();
         return;
     }
@@ -1027,7 +1207,6 @@ unsafe extern "C" fn on_frame_end(_ctx: usize) {
     let dead = is_cre && dead_of(obj_ptr);
     let hostile = is_cre && hostile_of(obj_ptr);
     let party = is_cre && is_party_member(id);
-    let player = player_creature();
     let in_combat = (player != 0 && unsafe { CNWCCreature::new(player).combat_state() != 0 })
         || (is_cre && unsafe { CNWCCreature::new(obj_ptr).combat_state() != 0 });
     let active_drag = in_combat || FRAME_DRAGGING.load(Ordering::Acquire);
@@ -1061,6 +1240,37 @@ unsafe extern "C" fn on_frame_end(_ctx: usize) {
                 s.drops += 1;
             } else if drop_reason == DropReason::OutOfCombat {
                 s.out_of_combat_drops += 1;
+            }
+        }
+        if tab_should_auto_retarget_on_drop(auto_target, drop_reason, kind, hostile, effective_filter) {
+            let next_id = if live_ai_id != 0
+                && live_ai_id != id
+                && live_ai_kind == TYPE_CREATURE
+                && live_ai_hostile
+            {
+                live_ai_id
+            } else {
+                pick_nearest_hostile_live(app_ptr, mod_ptr, area_now, player, id)
+            };
+            if next_id != 0 {
+                let explicit = match live_filter() {
+                    TargetFilter::Hostile | TargetFilter::All => None,
+                    _ => Some(TargetFilter::Hostile),
+                };
+                let track = Some(explicit.unwrap_or_else(live_filter) == TargetFilter::Hostile);
+                set_lock_with(next_id, area_now, explicit, track, true);
+                {
+                    let mut s = STATE.lock();
+                    s.auto_retargets += 1;
+                    s.in_combat = in_combat;
+                    s.remaining = 1.0;
+                }
+                let (new_ptr, new_kind) = resolve_target_ptr(app_ptr, next_id);
+                if new_ptr != 0 {
+                    hilite(new_ptr, new_kind);
+                    unsafe { CNWCObject::new(new_ptr).mouse_over(1) };
+                }
+                return;
             }
         }
         clear();
@@ -1300,7 +1510,7 @@ unsafe extern "C" fn on_default_action(self_ptr: isize, obj_ptr: isize) -> i32 {
     } else {
         None
     };
-    set_lock_with(id, area, None, track);
+    set_lock_with(id, area, None, track, false);
     {
         let mut s = STATE.lock();
         s.clicks += 1;
@@ -1361,7 +1571,7 @@ unsafe extern "C" fn on_party_portrait_click(this_ptr: isize) {
     } else {
         TargetFilter::Party
     };
-    set_lock_with(oid, area, Some(explicit), Some(false));
+    set_lock_with(oid, area, Some(explicit), Some(false), false);
     let mut s = STATE.lock();
     s.clicks += 1;
     s.party_locks += 1;
@@ -1545,6 +1755,7 @@ pub fn stats() -> TabTargetStats {
         cursor_fires: s.cursor_fires,
         release_fires: s.release_fires,
         queue_cancels: s.queue_cancels,
+        auto_retargets: s.auto_retargets,
     }
 }
 
@@ -1737,5 +1948,44 @@ mod tests {
         assert!(consume_select_hold());
         assert!(STATE.lock().ally_used_mod);
         reset_for_test();
+    }
+
+    #[test]
+    fn clear_preserves_last_ai_target_while_reset_wipes_it() {
+        reset_for_test();
+        set_lock_with(10, 0x100, None, None, true);
+        {
+            let mut s = STATE.lock();
+            s.last_ai_target = 10;
+            s.last_ai_area = 0x100;
+        }
+        assert_eq!(lock(), 10);
+        assert!(STATE.lock().lock_auto);
+
+        // Manual clear drops the lock and lock_auto, but retains last_ai_target so on_frame_end
+        // does not immediately re-lock the same attack target on the next frame.
+        clear();
+        assert_eq!(lock(), 0);
+        {
+            let s = STATE.lock();
+            assert!(!s.lock_auto);
+            assert_eq!(s.last_ai_target, 10);
+        }
+
+        // Follow-attack decision stays quiet for the same attack target (10) after manual clear,
+        // then re-engages once combat switches to a new enemy (20).
+        let prev = STATE.lock().last_ai_target;
+        assert_eq!(
+            tab_follow_attack_target(true, TargetFilter::Hostile, false, lock(), false, prev, 10, TYPE_CREATURE, true),
+            0
+        );
+        assert_eq!(
+            tab_follow_attack_target(true, TargetFilter::Hostile, false, lock(), false, prev, 20, TYPE_CREATURE, true),
+            20
+        );
+
+        reset_for_test();
+        assert_eq!(STATE.lock().last_ai_target, 0);
+        assert_eq!(STATE.lock().last_ai_area, 0);
     }
 }

@@ -417,6 +417,146 @@ pub fn should_drop(
     should_drop_with_timeout(kind, dead, hostile, party, filter, in_view, allow_offscreen, timed_out)
 }
 
+/// Whether the player's current attack target (`ai_target`) should take the tab-target lock.
+///
+/// Fires only on an attack-target transition (`ai_target != prev_ai_target`) when `auto_target`
+/// is enabled, the filter permits hostile targeting (`Hostile` or `All`), and `ai_target` passes
+/// kind/filter rules. Replaces the lock only when nothing is locked, the lock still holds
+/// `prev_ai_target`, or the current lock was itself auto-acquired — preserving any explicit
+/// manual lock (such as an ally or secondary spell target) and any manual Clear on the same
+/// attack target.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        !auto_target ==> r == 0,
+        ai_target == 0 || ai_target == OBJECT_INVALID ==> r == 0,
+        ai_target == cur_lock ==> r == 0,
+        ai_target == prev_ai_target ==> r == 0,
+        (filter != TargetFilter::Hostile && filter != TargetFilter::All) ==> r == 0,
+        (ai_target_kind == TYPE_CREATURE && filter == TargetFilter::Hostile && !ai_target_hostile) ==> r == 0,
+        (ai_target_kind != TYPE_CREATURE && !(objects && (ai_target_kind == TYPE_PLACEABLE || ai_target_kind == TYPE_DOOR))) ==> r == 0,
+        (cur_lock != 0 && cur_lock != prev_ai_target && !cur_lock_auto) ==> r == 0,
+        (auto_target
+            && ai_target != 0
+            && ai_target != OBJECT_INVALID
+            && ai_target != cur_lock
+            && ai_target != prev_ai_target
+            && (filter == TargetFilter::Hostile || filter == TargetFilter::All)
+            && ((ai_target_kind == TYPE_CREATURE && (filter == TargetFilter::All || ai_target_hostile))
+                || (ai_target_kind != TYPE_CREATURE && objects && (ai_target_kind == TYPE_PLACEABLE || ai_target_kind == TYPE_DOOR)))
+            && (cur_lock == 0 || cur_lock == prev_ai_target || cur_lock_auto))
+            ==> r == ai_target,
+))]
+pub const fn follow_attack_target(
+    auto_target: bool,
+    filter: TargetFilter,
+    objects: bool,
+    cur_lock: u32,
+    cur_lock_auto: bool,
+    prev_ai_target: u32,
+    ai_target: u32,
+    ai_target_kind: u8,
+    ai_target_hostile: bool,
+) -> u32 {
+    if !auto_target || ai_target == 0 || ai_target == OBJECT_INVALID {
+        return 0;
+    }
+    if ai_target == cur_lock || ai_target == prev_ai_target {
+        return 0;
+    }
+    match filter {
+        TargetFilter::Hostile | TargetFilter::All => {}
+        TargetFilter::Party | TargetFilter::Friendly => return 0,
+    }
+    if !passes_kind(ai_target, ai_target_kind, ai_target_hostile, false, filter, objects) {
+        return 0;
+    }
+    if cur_lock != 0 && cur_lock != prev_ai_target && !cur_lock_auto {
+        return 0;
+    }
+    ai_target
+}
+
+/// Whether dropping a locked target should automatically acquire the next hostile enemy.
+///
+/// Only triggers when `auto_target` is enabled, the drop reason is `Dead`, the dropped target
+/// was a hostile creature, and the active filter permits hostile creatures (`Hostile` or `All`).
+/// Never triggers on off-screen drops, out-of-combat timeouts, filter changes, or dead allies.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (auto_target
+            && drop_reason == DropReason::Dead
+            && kind == TYPE_CREATURE
+            && hostile
+            && (filter == TargetFilter::Hostile || filter == TargetFilter::All)),
+))]
+pub const fn should_auto_retarget_on_drop(
+    auto_target: bool,
+    drop_reason: DropReason,
+    kind: u8,
+    hostile: bool,
+    filter: TargetFilter,
+) -> bool {
+    if !auto_target || kind != TYPE_CREATURE || !hostile {
+        return false;
+    }
+    match drop_reason {
+        DropReason::Dead => match filter {
+            TargetFilter::Hostile | TargetFilter::All => true,
+            TargetFilter::Party | TargetFilter::Friendly => false,
+        },
+        _ => false,
+    }
+}
+
+/// Choose the next hostile creature to auto-lock when the current hostile target dies.
+///
+/// Candidates must be living hostile creatures within `max_range` (excluding `exclude_id`).
+/// Bit `i` of `combat_mask` indicates that `live[i]` is currently in combat: enemies already
+/// engaged in combat win over idle ones, breaking ties by closest world `range` and then
+/// closest `screen_dist`. Returns `0` when no hostile candidate qualifies.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn pick_nearest_hostile(
+    live: &[Candidate],
+    combat_mask: u64,
+    max_range: f32,
+    exclude_id: u32,
+) -> u32 {
+    let mut best_id: u32 = 0;
+    let mut best_combat = false;
+    let mut best_range = f32::INFINITY;
+    let mut best_screen = f32::INFINITY;
+    let mut i: usize = 0;
+    while i < live.len() {
+        let c = &live[i];
+        if c.id != 0
+            && c.id != OBJECT_INVALID
+            && c.id != exclude_id
+            && c.kind == TYPE_CREATURE
+            && c.hostile != 0
+            && c.range <= max_range
+        {
+            let in_combat = i < 64 && ((combat_mask >> (i as u64)) & 1u64) != 0;
+            let better = if best_id == 0 {
+                true
+            } else if in_combat != best_combat {
+                in_combat
+            } else if c.range != best_range {
+                c.range < best_range
+            } else {
+                c.screen_dist < best_screen || best_screen.is_nan()
+            };
+            if better {
+                best_id = c.id;
+                best_combat = in_combat;
+                best_range = c.range;
+                best_screen = c.screen_dist;
+            }
+        }
+        i += 1;
+    }
+    best_id
+}
+
 /// Data-driven classification of `actions.2da` `LABEL` entries whose queued actions should cancel
 /// when their locked target dies or becomes invalid.
 ///
@@ -869,5 +1009,61 @@ mod tests {
         assert_eq!((def.x, def.y, def.w, def.h, def.portrait_w, def.portrait_h), (840.0, 24.0, 240.0, 58.0, 28.0, 44.0));
         let clamped = layout_frame(800.0, 600.0, 1.0, true, 900.0, -50.0, false, 0.64);
         assert_eq!((clamped.x, clamped.y), (560.0, 0.0));
+    }
+
+    #[test]
+    fn auto_target_follow_and_dead_retarget() {
+        // Following attack target: locks on 0 -> B, A -> B when holding A, and overrides auto-acquired C -> B
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 0, false, 0, 20, TYPE_CREATURE, true), 20);
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 10, false, 10, 20, TYPE_CREATURE, true), 20);
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 30, true, 10, 20, TYPE_CREATURE, true), 20);
+        // Preserves manual Clear (cur_lock == 0) and manual lock on another target when ai_target has not changed
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 0, false, 20, 20, TYPE_CREATURE, true), 0);
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 99, false, 20, 20, TYPE_CREATURE, true), 0);
+        // Preserves distinct manual lock (e.g. ally or secondary spell target) even when melee switches A -> B
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 99, false, 10, 20, TYPE_CREATURE, true), 0);
+        // Already locked on target -> no-op
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 20, false, 10, 20, TYPE_CREATURE, true), 0);
+        // Toggle off -> never follows
+        assert_eq!(follow_attack_target(false, TargetFilter::Hostile, false, 0, false, 0, 20, TYPE_CREATURE, true), 0);
+        // Filter & object gating
+        assert_eq!(follow_attack_target(true, TargetFilter::Party, false, 0, false, 0, 20, TYPE_CREATURE, true), 0);
+        assert_eq!(follow_attack_target(true, TargetFilter::Friendly, false, 0, false, 0, 20, TYPE_CREATURE, true), 0);
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 0, false, 0, 20, TYPE_CREATURE, false), 0);
+        assert_eq!(follow_attack_target(true, TargetFilter::All, false, 0, false, 0, 20, TYPE_CREATURE, false), 20);
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 0, false, 0, 20, TYPE_DOOR, false), 0);
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, true, 0, false, 0, 20, TYPE_DOOR, false), 20);
+        assert_eq!(follow_attack_target(true, TargetFilter::Hostile, false, 0, false, 0, OBJECT_INVALID, TYPE_CREATURE, true), 0);
+
+        // Dead-target auto-retarget gating
+        assert!(should_auto_retarget_on_drop(true, DropReason::Dead, TYPE_CREATURE, true, TargetFilter::Hostile));
+        assert!(should_auto_retarget_on_drop(true, DropReason::Dead, TYPE_CREATURE, true, TargetFilter::All));
+        assert!(!should_auto_retarget_on_drop(false, DropReason::Dead, TYPE_CREATURE, true, TargetFilter::Hostile));
+        assert!(!should_auto_retarget_on_drop(true, DropReason::OffScreen, TYPE_CREATURE, true, TargetFilter::Hostile));
+        assert!(!should_auto_retarget_on_drop(true, DropReason::OutOfCombat, TYPE_CREATURE, true, TargetFilter::Hostile));
+        assert!(!should_auto_retarget_on_drop(true, DropReason::Filter, TYPE_CREATURE, true, TargetFilter::Hostile));
+        assert!(!should_auto_retarget_on_drop(true, DropReason::Dead, TYPE_CREATURE, false, TargetFilter::All));
+        assert!(!should_auto_retarget_on_drop(true, DropReason::Dead, TYPE_DOOR, true, TargetFilter::Hostile));
+        assert!(!should_auto_retarget_on_drop(true, DropReason::Dead, TYPE_CREATURE, true, TargetFilter::Party));
+        assert!(!should_auto_retarget_on_drop(true, DropReason::Dead, TYPE_CREATURE, true, TargetFilter::Friendly));
+
+        // Nearest hostile picker: prefers in-combat hostiles, then smallest range, then screen_dist
+        let pack = [
+            c(10, 50.0, 2.0, true, TYPE_CREATURE, false),   // dead/excluded target
+            c(20, 200.0, 6.0, true, TYPE_CREATURE, false),  // farther but in combat
+            c(30, 10.0, 4.0, true, TYPE_CREATURE, false),   // closer but idle
+            c(40, 5.0, 1.0, false, TYPE_CREATURE, false),   // friendly: ignored
+            c(50, 5.0, 1.0, true, TYPE_DOOR, false),        // door: ignored
+            c(60, 15.0, 4.0, true, TYPE_CREATURE, false),   // same range as 30, slightly farther from center
+        ];
+        // With combat_mask = bit 1 (id 20 in combat), 20 wins over idle 30 despite larger range
+        assert_eq!(pick_nearest_hostile(&pack, 1u64 << 1, 30.0, 10), 20);
+        // With no combat flags, closest range wins and screen_dist breaks ties (30 beats 60)
+        assert_eq!(pick_nearest_hostile(&pack, 0, 30.0, 10), 30);
+        // Range cutoff drops candidates past max_range
+        assert_eq!(pick_nearest_hostile(&pack, 1u64 << 1, 5.0, 10), 30);
+        assert_eq!(pick_nearest_hostile(&pack, 0, 3.0, 10), 0);
+        // Empty list returns 0
+        assert_eq!(pick_nearest_hostile(&[], 0, 30.0, 10), 0);
     }
 }

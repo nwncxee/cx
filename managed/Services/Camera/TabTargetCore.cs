@@ -98,6 +98,44 @@ internal static class TabTargetCore
         return reason != DropReason.None;
     }
 
+    /// <summary>Whether the player's server-streamed attack target (<paramref name="aiTarget"/>) should take the
+    /// tab-target lock on an attack-target transition, preserving manual locks and manual clears.</summary>
+    internal static uint FollowAttackTarget(
+        bool autoTarget, TargetFilter filter, bool objects, uint curLock, bool curLockAuto,
+        uint prevAiTarget, uint aiTarget, byte aiTargetKind, bool aiTargetHostile)
+        => RustHost.TabTargetFollowAttack(
+            autoTarget, (byte)filter, objects, curLock, curLockAuto, prevAiTarget, aiTarget, aiTargetKind, aiTargetHostile);
+
+    /// <summary>Whether dropping a locked target should automatically acquire the next hostile enemy (only on
+    /// <see cref="DropReason.Dead"/> for a hostile creature under a hostile-permitting filter).</summary>
+    internal static bool ShouldAutoRetargetOnDrop(
+        bool autoTarget, DropReason dropReason, byte kind, bool hostile, TargetFilter filter)
+        => RustHost.TabTargetShouldAutoRetarget(autoTarget, (byte)dropReason, kind, hostile, (byte)filter);
+
+    /// <summary>Pick the nearest living hostile creature within <paramref name="maxRange"/> (excluding
+    /// <paramref name="excludeId"/>), preferring enemies marked in combat by <paramref name="combatMask"/>.</summary>
+    internal static uint PickNearestHostile(
+        ReadOnlySpan<Candidate> live, ulong combatMask, float maxRange, uint excludeId)
+    {
+        int count = live.Length;
+        RustTabCandidate[]? heap = count > 256 ? new RustTabCandidate[count] : null;
+        Span<RustTabCandidate> buf = heap != null ? heap : stackalloc RustTabCandidate[count];
+        for (int i = 0; i < count; i++)
+        {
+            ref readonly Candidate c = ref live[i];
+            buf[i] = new RustTabCandidate
+            {
+                Id = c.Id,
+                ScreenDist = c.ScreenDist,
+                Range = c.Range,
+                Hostile = c.Hostile ? (byte)1 : (byte)0,
+                Kind = c.Type,
+                Party = c.Party ? (byte)1 : (byte)0,
+            };
+        }
+        return RustHost.TabTargetPickNearestHostile(buf, combatMask, maxRange, excludeId);
+    }
+
     /// <summary>Fold one <c>actions.2da</c> row's <c>LABEL</c> into the data-driven cancel bitmask.</summary>
     internal static ulong CancelMaskAdd(ulong mask, ushort row, string label)
         => RustHost.TabTargetCancelMaskAdd(mask, row, label);
@@ -311,6 +349,37 @@ internal static class TabTargetCore
         check.Expect(IdleRemaining(inCombat: true, idleMs: 4000, clearAfterSec: 5f) == 1f, "in combat reports full bar");
         check.Expect(IdleRemaining(inCombat: false, idleMs: 2500, clearAfterSec: 5f) is > 0.49f and < 0.51f, "halfway through grace reports 0.5");
         check.Expect(IdleRemaining(inCombat: false, idleMs: 8000, clearAfterSec: 5f) == 0f, "past grace clamps to 0");
+
+        // Auto-target attack-target following and dead-target enemy retargeting
+        check.Expect(FollowAttackTarget(true, TargetFilter.Hostile, false, 0u, false, 0u, 20u, TypeCreature, true) == 20u
+            && FollowAttackTarget(true, TargetFilter.Hostile, false, 10u, false, 10u, 20u, TypeCreature, true) == 20u
+            && FollowAttackTarget(true, TargetFilter.Hostile, false, 30u, true, 10u, 20u, TypeCreature, true) == 20u,
+            "auto-target follows a new attack target when unlocked, holding the previous attack target, or holding an auto-acquired lock");
+        check.Expect(FollowAttackTarget(true, TargetFilter.Hostile, false, 0u, false, 20u, 20u, TypeCreature, true) == 0u
+            && FollowAttackTarget(true, TargetFilter.Hostile, false, 99u, false, 10u, 20u, TypeCreature, true) == 0u
+            && FollowAttackTarget(false, TargetFilter.Hostile, false, 0u, false, 0u, 20u, TypeCreature, true) == 0u
+            && FollowAttackTarget(true, TargetFilter.Party, false, 0u, false, 0u, 20u, TypeCreature, true) == 0u,
+            "auto-target preserves manual clears, distinct manual locks, toggle-off, and non-hostile filters");
+        check.Expect(ShouldAutoRetargetOnDrop(true, DropReason.Dead, TypeCreature, true, TargetFilter.Hostile)
+            && ShouldAutoRetargetOnDrop(true, DropReason.Dead, TypeCreature, true, TargetFilter.All)
+            && !ShouldAutoRetargetOnDrop(false, DropReason.Dead, TypeCreature, true, TargetFilter.Hostile)
+            && !ShouldAutoRetargetOnDrop(true, DropReason.OffScreen, TypeCreature, true, TargetFilter.Hostile)
+            && !ShouldAutoRetargetOnDrop(true, DropReason.OutOfCombat, TypeCreature, true, TargetFilter.Hostile)
+            && !ShouldAutoRetargetOnDrop(true, DropReason.Dead, TypeCreature, false, TargetFilter.All)
+            && !ShouldAutoRetargetOnDrop(true, DropReason.Dead, TypeCreature, true, TargetFilter.Party),
+            "dead-target auto-retarget only fires on dead hostiles when enabled and filter permits hostiles");
+        Candidate[] pack =
+        {
+            C(10, 50f, m: 2f, hostile: true),
+            C(20, 200f, m: 6f, hostile: true),
+            C(30, 10f, m: 4f, hostile: true),
+            C(40, 5f, m: 1f, hostile: false),
+            C(50, 15f, m: 4f, hostile: true),
+        };
+        check.Expect(PickNearestHostile(pack, 1ul << 1, 30f, 10u) == 20u
+            && PickNearestHostile(pack, 0ul, 30f, 10u) == 30u
+            && PickNearestHostile(pack, 0ul, 3f, 10u) == 0u,
+            "nearest hostile picker prefers in-combat hostiles, then closest range, then screen distance");
 
         // Data-driven action queue cleanup: mask built from actions.2da LABEL entries (AttackObject excluded)
         ulong cancelMask = 0;
