@@ -165,6 +165,14 @@ public sealed unsafe partial class AlloyRenderer
     /// them free to blend.</summary>
     private const float OitFrontDepthCut = 0.50f;
 
+    /// <summary>Does a blended batch anchor <c>uOitDepth</c> in <see cref="VkOitFrontDepth"/>? Only depth-laying,
+    /// OIT-resident batches that actually write colour into the accumulation buffer: ground decals are skipped while
+    /// <see cref="VkDecalPass"/> is live because their on-surface fragments discard in OIT (<c>uDecal == 2</c>),
+    /// which would otherwise anchor <c>uOitDepth</c> with no colour and black out washes buried past
+    /// <c>CX_OIT_BURIED</c> at grazing angles.</summary>
+    internal static bool OitFrontDepthDrawsBatch(bool laysDepth, bool sitsOitOut, bool decal, bool decalsLive)
+        => laysDepth && !sitsOitOut && !(decal && decalsLive);
+
     /// <summary>Nearest dense blended depth ahead of OIT accumulation, sampled through <c>uOitDepth</c> so lower
     /// crown layers behind a dense upper leaf cannot bleed through it. Seeded with the scene depth, so foliage behind a wall
     /// fails early: a blended fragment that passes the scene test lies nearer than that depth, so the decay sees no change.</summary>
@@ -183,10 +191,11 @@ public sealed unsafe partial class AlloyRenderer
             var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
             float pull = WorldDepth.Pull(near, far);
             var push = new VkBatchPush { AlphaCut = OitFrontDepthCut };
+            bool decalsLive = _vkDecals.Live;
             for (int g = _gOpaqueEnd; g < _gBlendEnd; g++)
             {
-                if (!BlendLaysDepth(g)) continue;
-                if (Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g])) continue;
+                bool sitsOut = Issue.SitsOitOut(Issue.BlendedAlphaHost(_gLit[g], _gFeat[g]), _gSrc[g], _gDst[g]);
+                if (!OitFrontDepthDrawsBatch(BlendLaysDepth(g), sitsOut, _gDecal[g], decalsLive)) continue;
                 if (!any)
                 {
                     cl.CopyImage(new CopyImageCmd(s.Depth, new ImageRegion(0, 0, 0, 0), o.FrontDepth, new ImageRegion(0, 0, 0, 0), w, h, 1));

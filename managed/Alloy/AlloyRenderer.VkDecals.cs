@@ -247,6 +247,15 @@ public sealed unsafe partial class AlloyRenderer
                 "a pass after this frame's decal pass was not handed the layer it filled");
         }
         finally { _vkDecals = keep; }
+        check.Expect(!OitFrontDepthDrawsBatch(laysDepth: true, sitsOitOut: false, decal: true, decalsLive: true),
+            "a folded ground decal anchored uOitDepth while VkDecalPass was live, burying underlying washes past CX_OIT_BURIED with zero OIT colour");
+        check.Expect(OitFrontDepthDrawsBatch(laysDepth: true, sitsOitOut: false, decal: true, decalsLive: false),
+            "a ground decal dropped out of uOitDepth when VkDecalPass was not live");
+        check.Expect(OitFrontDepthDrawsBatch(laysDepth: true, sitsOitOut: false, decal: false, decalsLive: true),
+            "a non-decal OIT batch (wash or foliage) dropped out of uOitDepth while VkDecalPass was live");
+        check.Expect(!OitFrontDepthDrawsBatch(laysDepth: false, sitsOitOut: false, decal: false, decalsLive: false)
+                     && !OitFrontDepthDrawsBatch(laysDepth: true, sitsOitOut: true, decal: false, decalsLive: false),
+            "a non-depth-laying or OIT sit-out batch anchored uOitDepth");
         log.Info(check.Ok ? "AlloyRenderer.VkDecalSelfCheck: passed" : "AlloyRenderer.VkDecalSelfCheck: FAILED");
     }
 }
