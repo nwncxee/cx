@@ -144,7 +144,7 @@ internal static unsafe partial class Weather
         long now = Stopwatch.GetTimestamp();
         float dt = _surfTicks == 0 ? 0f : MathF.Min((float)(now - _surfTicks) / Stopwatch.Frequency, 0.25f);
         _surfTicks = now;
-        if (_off || !Enabled.V || FrameInputs.Interior || _arr.AwaitingPlacement) { _wet = _snow = _puddle = 0f; return; }
+        if (_off || !Enabled.V || _arr.AwaitingPlacement) { _wet = _snow = _puddle = 0f; return; }
         bool rain = CurrentKind == Kind.Rain && Density > 0f, snow = CurrentKind == Kind.Snow && Density > 0f;
         if (_arr.PendingArrive && (rain || snow))
         {
@@ -175,7 +175,7 @@ internal static unsafe partial class Weather
         // z = the drift width in cover-view uv (the fit is 2 x radius across), w = ground variation
         LooseBlock.Set(locSnowLight, SnowWrap.V, SnowSky.V, SnowPileWidth.V * 0.5f / radius, SnowVary.V);
         LooseBlock.Set(locSnowPom, SnowDepth.V, SnowSteps.V, TilesetSkipsSnow ? 1f : 0f, 0f);
-        bool cover = on && Cover.V && CasterPass.CoverFresh && CasterPass.CascadesFresh;
+        bool cover = on && Cover.V && CasterPass.CoverFresh;
         Matrix4x4 vp = cover ? CasterPass.CoverVp : default;
         LooseBlock.Set(locCoverVp, vp);
         // z = uv per metre in the cover view (the fit is 2 x radius across), for the soft-edge taps
@@ -204,7 +204,7 @@ internal static unsafe partial class Weather
     /// <see cref="UploadLit"/>; nothing else may grow its own shelter test.</summary>
     internal static void UploadGrassEdge(int locCoverVp, int locCoverLayer, int locEdge, int locCache)
     {
-        bool cover = !_off && Enabled.V && Cover.V && CasterPass.CoverFresh && CasterPass.CascadesFresh;
+        bool cover = !_off && Enabled.V && Cover.V && CasterPass.CoverFresh;
         Matrix4x4 vp = cover ? CasterPass.CoverVp : default;
         if (locCoverVp >= 0) LooseBlock.Set(locCoverVp, vp);
         if (locCoverLayer >= 0) LooseBlock.Set(locCoverLayer, CasterPass.CoverLayer, 0f, 0f, 0f);
@@ -356,6 +356,28 @@ internal static unsafe partial class Weather
         check.Expect(_wet == once, $"a second lit upload inside frame 5 integrates nothing (wet {_wet:F5}, was {once:F5})");
         TickSurface(6);
         check.Expect(_wet > once, $"frame 6 integrates the 100 ms that passed (wet {_wet:F5}, was {once:F5})");
+        // Interior-flagged areas (CNWCArea.Flags bit 0): vanilla allows scripted weather there (fake exteriors,
+        // skyboxed courtyards) while dry interiors receive no weather and must remain idle.
+        bool intWas = FrameInputs.Interior, covWas = Cover.V, mapWetWas = _vks.MapWetted, offWas = _off, failWas = _failed;
+        int vizWas = Viz.V, maxWas = MaxCount.V, cntWas = _count, dripWas = _drips, drawnWas = _drawn;
+        long tickWas = _ticks;
+        float dsWas = DensityScale.V, wobWas = _wobble, spTWas = _splashT;
+        double phWas = _phase;
+        Vector3 fallWas = _fall;
+        _off = false; _failed = false; DensityScale.V = 1f; MaxCount.V = MaxCount.Default;
+        FrameInputs.Interior = true; Cover.V = true; _vks.MapWetted = false; Viz.V = 0;
+        CurrentKind = Kind.None; Density = 0f; _wet = _snow = _puddle = 0f;
+        check.Expect(VeilShare == 0f && !CoverWanted && !SurfacesVk && StageVk(Vector2.Zero, out _, out _) < 0,
+          "a dry interior-flagged area stays idle with no precipitation, veil, cover bake, or surface pass");
+        CurrentKind = Kind.Rain; Density = 1f; _arr.PendingArrive = false;
+        _surfTicks = Stopwatch.GetTimestamp() - Stopwatch.Frequency / 10;
+        TickSurface(7);
+        check.Expect(_wet > 0f && VeilShare > 0f && CoverWanted && SurfacesVk && StageVk(Vector2.Zero, out _, out _) > 0,
+          $"an interior-flagged area receiving rain runs Alloy precipitation, veil, cover, and surface wetting like vanilla (wet {_wet:F4})");
+        FrameInputs.Interior = intWas; Cover.V = covWas; _vks.MapWetted = mapWetWas; Viz.V = vizWas;
+        _off = offWas; _failed = failWas; DensityScale.V = dsWas; MaxCount.V = maxWas;
+        _count = cntWas; _drips = dripWas; _drawn = drawnWas; _ticks = tickWas;
+        _wobble = wobWas; _splashT = spTWas; _phase = phWas; _fall = fallWas;
         Density = d; CurrentKind = k; Enabled.V = en; _wet = _snow = _puddle = 0f; _surfTicks = 0;
         _arr.PendingArrive = false; _arr.AwaitingPlacement = false; _arr.PlacedTicks = 0;
         _surfTick = new SurfaceTickState();

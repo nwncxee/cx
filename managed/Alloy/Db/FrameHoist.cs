@@ -102,7 +102,7 @@ public struct FrameHoist
         /// <summary><see cref="Path"/> for the area's own scene: the one source whose range outlives its fog.</summary>
         public const int AreaPath = 1;
         public bool On;
-        public float Start, End;
+        public float Start, End, Amount;
         public Vector3 Colour;
     }
 
@@ -119,6 +119,7 @@ public struct FrameHoist
             fog.On = true;   // amount 0 included: the engine still fogs past its clip distance
             fog.Start = h.AreaFogStart;
             fog.End = h.AreaFogEnd;
+            fog.Amount = h.FogAmount;
             fog.Colour = h.FogColour;
             return;
         }
@@ -157,7 +158,7 @@ public struct FrameHoist
             HaveAreaScene = true, AreaFogStart = 30f, AreaFogEnd = 45f, FogAmount = 10,
         };
         FoldFog(default, in h, out ViewFog f);
-        check.Expect(f.Path == 1 && f.On && f.Start == 30f && f.End == 45f && f.Colour == h.FogColour,
+        check.Expect(f.Path == 1 && f.On && f.Start == 30f && f.End == 45f && f.Amount == 10f && f.Colour == h.FogColour,
                      "an area with its own scene fogs from the area's palette and its own range");
         h.FogAmount = 0;
         FoldFog(default, in h, out f);

@@ -208,6 +208,8 @@ public static class SceneFeed
     {
         _fogPath = v.Fog.Path;
         FrameInputs.FogOn = v.Fog.On;
+        FrameInputs.HasAreaFogAmount = v.Fog.On && v.Fog.Path == FrameHoist.ViewFog.AreaPath;
+        FrameInputs.FogAmount = FrameInputs.HasAreaFogAmount ? v.Fog.Amount : 0f;
         if (v.Fog.On)
         {
             FrameInputs.FogStart = v.Fog.Start;

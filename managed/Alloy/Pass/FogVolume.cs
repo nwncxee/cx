@@ -120,8 +120,19 @@ internal static unsafe partial class FogVolume
         float tau = -MathF.Log(EndTransmittance);
         float h = Math.Clamp(haze, 0f, MaxHaze);
         if (!on || end <= 0f) return new Medium(h * tau / (MathF.Max(far, AirFloor) * zoom), 0f, 0f, 1f);
-        float e = MathF.Max(end, MinRamp), s = Math.Clamp(start, 0f, e - MinRamp);
-        return new Medium(h * tau / e, 2f * (1f - h) * tau / (e - s), s, e);
+        float e = MathF.Max(end, MinRamp), s = MathF.Min(start, e - MinRamp);
+        return new Medium(h * tau / e, (1f - h) * tau / WallSpan(s, e), s, e);
+    }
+
+    /// <summary>Exact integral of <c>smoothstep(s, e, r)</c> from <c>r = 0</c> to <c>r = e</c> for any
+    /// <c>s &lt;= e - MinRamp</c>, including negative <paramref name="s"/> (dense fog where <c>FogAmount &gt; 10</c>).
+    /// For <c>s &gt;= 0</c> this reduces to <c>0.5 * (e - s)</c>; for <c>s &lt; 0</c>, factoring out
+    /// <c>(1 - u0) = e / (e - s)</c> avoids cancellation as <c>u0 -&gt; 1</c>.</summary>
+    private static float WallSpan(float s, float e)
+    {
+        if (s >= 0f) return 0.5f * (e - s);
+        float u0 = -s / (e - s);
+        return 0.5f * e * (1f + u0 + u0 * u0 - u0 * u0 * u0);
     }
 
     /// <summary>How far the fog's lengths stretch for a camera <paramref name="eyeToPlayer"/> metres from the player
@@ -137,7 +148,7 @@ internal static unsafe partial class FogVolume
         Medium m = MediumFor(on, start, end, 0f, haze, eyeToPlayer);
         if (m.Wall <= 0f) return float.PositiveInfinity;
         float tau = -MathF.Log(EndTransmittance);
-        return m.End + (tau - m.Wall * (m.End - m.Start) * 0.5f) / m.Wall;
+        return m.End + (tau - m.Wall * WallSpan(m.Start, m.End)) / m.Wall;
     }
 
     /// <summary>The light the medium scatters from every direction, LINEAR: the area's fog colour, pulled toward the
@@ -220,15 +231,16 @@ internal static unsafe partial class FogVolume
         t.InvVp = invVp;
         t.Eye = camToWorld.Translation;
         t.Fwd = -Vector3.Normalize(new Vector3(view.M13, view.M23, view.M33));
-        t.Origin = SceneFog.Origin(out _);
+        t.Origin = SceneFog.Origin(out bool radial);
         (t.TilesW, t.TilesH) = DarkTiles(DbScene.World(), _s.Hidden);
         t.OutsideDark = OutsideDark(DbScene.World(), FrameInputs.Interior, out int gridW, out int gridH);
         if (t.OutsideDark) (t.TilesW, t.TilesH) = (gridW, gridH);
         float toPlayer = t.Veil ? -1f : SceneFog.EyeToPlayer(t.Eye);
         (t.Near, t.Far, t.LogZ) = Grid(far, toPlayer);
         // a veil build holds neither haze nor fog wall: the area's own ramp still draws, under the veil
+        float fogStart = SceneFog.EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, radial);
         t.M = t.Veil ? MediumFor(false, 0f, 0f, t.Far, 0f, -1f)
-                     : MediumFor(FrameInputs.FogOn, FrameInputs.FogStart, FrameInputs.FogEnd, t.Far, VolumetricFog.Haze.V, toPlayer);
+                     : MediumFor(FrameInputs.FogOn, fogStart, FrameInputs.FogEnd, t.Far, VolumetricFog.Haze.V, toPlayer);
         bool outdoors = !FrameInputs.Interior && !FrameInputs.Blind;
         bool haveSky = SceneFog.TrySky(out Vector3 sky) && outdoors;
         t.Ambient = Ambient(FrameInputs.FogOn, FrameInputs.FogColor, haveSky, sky,
@@ -435,6 +447,25 @@ internal static unsafe partial class FogVolume
         check.Expect(MathF.Abs(opaque - 63.068f) < 0.01f, $"the opaque distance is where the wall alone keeps 1% ({opaque:F3})");
         check.Expect(MathF.Abs(MathF.Exp(-WallDepth(m, opaque)) - 0.01f) < 2e-4f, "...which the wall's own ramp, integrated, agrees with");
         check.Expect(float.IsPositiveInfinity(OpaqueDistance(false, 15f, 60f, 0.12f, -1f)), "no area fog, no opaque distance");
+
+        // Negative start (dense storm fog, FogAmount > 10 -> player-relative start < 0): preserves near-field density
+        // while keeping exact 1% transmittance at end, matching OpaqueDistance, and remaining zoom-invariant.
+        Medium neg = MediumFor(true, -15f, 45f, 0f, 0.12f, -1f);
+        Medium zeroStart = MediumFor(true, 0f, 45f, 0f, 0.12f, -1f);
+        check.Expect(neg.Start == -15f && MathF.Abs(MathF.Exp(-RadialDepth(neg, 45f)) - 0.01f) < 2e-4f,
+                     $"a negative fog start keeps 1% at FogEnd ({MathF.Exp(-RadialDepth(neg, 45f)):F4})");
+        check.Expect(WallDepth(neg, 10f) > WallDepth(zeroStart, 10f) * 1.5f,
+                     $"a negative fog start produces denser near-field fog than clamping at 0 ({WallDepth(neg, 10f):F3} vs {WallDepth(zeroStart, 10f):F3})");
+        float negOpaque = OpaqueDistance(true, -15f, 45f, 0.12f, -1f);
+        check.Expect(MathF.Abs(MathF.Exp(-WallDepth(neg, negOpaque)) - 0.01f) < 2e-4f,
+                     $"negative-start opaque distance ({negOpaque:F3} m) matches the integrated wall");
+        Medium extreme = MediumFor(true, -200f, 45f, 0f, 0.12f, -1f);
+        check.Expect(float.IsFinite(extreme.Wall) && MathF.Abs(MathF.Exp(-RadialDepth(extreme, 45f)) - 0.01f) < 2e-4f,
+                     "extreme negative start stays numerically exact without cancellation");
+        float negZoom25 = MathF.Exp(-WallDepth(MediumFor(true, -15f, 45f, 0f, 0f, 25f), 25f));
+        float negZoom80 = MathF.Exp(-WallDepth(MediumFor(true, -15f, 45f, 0f, 0f, 80f), 80f));
+        check.Expect(MathF.Abs(negZoom25 - negZoom80) < 1e-3f,
+                     $"negative-start fog stays invariant under far zoom ({negZoom25:F4} vs {negZoom80:F4})");
 
         Vector3 red = new(1f, 0f, 0f), half = new(0.5f);
         Vector3 a0 = Ambient(true, half, true, red, new Vector3(0.3f), 0f);

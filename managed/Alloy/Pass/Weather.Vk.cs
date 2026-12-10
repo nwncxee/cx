@@ -15,7 +15,7 @@ internal static unsafe partial class Weather
     {
         snow = CurrentKind == Kind.Snow;
         _count = 0; _drips = 0; drips = 0;
-        if (_off || _failed || !Enabled.V || FrameInputs.Interior) return -1;
+        if (_off || _failed || !Enabled.V) return -1;
         int count = CurrentKind != Kind.None && Density > 0f
             ? Math.Min((int)(MaxCount.V * Density * DensityScale.V * (snow ? 0.5f : 1f)), CountCap)
             : 0;

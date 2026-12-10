@@ -22,7 +22,7 @@ internal static unsafe partial class Weather
     internal static bool SplashStandingFromMap => !_splashPre.ComputeFailed;
     internal static void SetSplashStandingFromMap(bool ok) => _splashPre.ComputeFailed = !ok;
     /// <summary>True when the G-buffer needs its 8th target (G3) for weather debug/fallback this frame.</summary>
-    internal static bool WantG3 => !FrameInputs.Interior && Enabled.V
+    internal static bool WantG3 => Enabled.V
                                  && (Viz.V is 4 or 5 || (!SplashStandingFromMap && (WetShown > 0f || CurrentKind == Kind.Rain)));
 
     /// <summary>Quads per crown: the ring, the sheet or rebound column, and <c>CX_SPLASH_BEADS</c> beads. This IS the shader's

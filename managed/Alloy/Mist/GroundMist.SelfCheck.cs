@@ -31,6 +31,7 @@ internal static partial class GroundMistSelfCheck
         Parting(check);
         Blasts(check);
         Edges(check);
+        SourceFallback(check);
         log.Info(check.Ok ? "GroundMistSelfCheck.SelfCheck: passed" : "GroundMistSelfCheck.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -123,6 +124,36 @@ internal static partial class GroundMistSelfCheck
         float left = GroundMist.At(0.5f, 0.5f);
         bool shows = GroundMist.Shows();
         check.Expect(left == 0f && !shows, $"600 s after the emitter stops the centre holds {left} m, mist shows {shows} (want none)");
+    }
+
+    /// <summary>Multi-emitter fog placeables (e.g. 3 x 25 emitters for silm_fog_50_*) fit inside the source cap;
+    /// overflow, sunken-Z, and unfloored emitters return false so vanilla sprites render instead of vanishing.</summary>
+    private static void SourceFallback(Checker check)
+    {
+        Lay(Flat(), Vector3.Zero, false, 0f);
+        bool sunken = MistEmitters.Take("silm_fog_50_mi", "fog_001", new Vector3(0.5f, 0.5f, -2f), 5f);
+        check.Expect(!sunken && MistEmitters.Matches("silm_fog_50_mi", "fog_001"),
+            "a sunken fog emitter (>1 m below floor) falls back to vanilla sprites without failing static name matching");
+
+        int accepted = 0;
+        for (int i = 0; i < 75; i++)
+            if (MistEmitters.Take("silm_fog_50_mi", "fog_001", new Vector3((i % 15) * 4f - 28f, (i / 15) * 4f - 8f, 0.2f), 5f))
+                accepted++;
+        check.Expect(accepted == 75, $"75 emitters across 3 dense fog placeables are all accepted (got {accepted})");
+
+        int more = 0;
+        for (int i = 75; i < GroundMist.MaxSources; i++)
+            if (GroundMist.TrySource(new Vector3(0.5f, 0.5f, 0.2f), 3f)) more++;
+        bool overflow = GroundMist.TrySource(new Vector3(0.5f, 0.5f, 0.2f), 3f);
+        check.Expect(more == GroundMist.MaxSources - 75 && !overflow,
+            $"sources fill up to MaxSources ({GroundMist.MaxSources}) and overflow returns false to keep vanilla sprites");
+        GroundMist.Step(Frame, Vector2.Zero);
+
+        // Unfloored area: no laid floor columns -> TrySource declines so vanilla sprites still draw.
+        GroundMist.Reset();
+        GroundMist.Follow(Vector3.Zero);
+        bool unfloored = MistEmitters.Take("dag_fog_lrg", "emitter01", new Vector3(0f, 0f, 0.5f), 5f);
+        check.Expect(!unfloored, "an unfloored area declines mist takeover so vanilla fog sprites remain visible");
     }
 
     /// <summary>The live frame: an area's first frame keeps what came in before it, a second call in one frame

@@ -172,7 +172,7 @@ internal static unsafe partial class Weather
         }
         RefreshStormColorGameThread(area);
         CNWCArea a = new(area);
-        if (s.ThunderFn == null || !StormThunder.V || (a.Flags & 1) != 0)
+        if (s.ThunderFn == null || !StormThunder.V)
         {
             DrainThunders(s);
             return;
@@ -242,9 +242,9 @@ internal static unsafe partial class Weather
         => StormChance.V > 0 ? StormChance.V : FrameInputs.ChanceLightning;
 
     private static bool StormBaseActive
-        => !_off && Enabled.V && StormEnabled.V && !FrameInputs.Interior && !_arr.AwaitingPlacement;
+        => !_off && Enabled.V && StormEnabled.V && !_arr.AwaitingPlacement;
 
-    /// <summary>True when a thunderstorm is currently active (precipitating outdoor area with lightning chance).</summary>
+    /// <summary>True when a thunderstorm is currently active (precipitating area with lightning chance).</summary>
     internal static bool Storming
         => StormBaseActive && CurrentKind != Kind.None && Density > 0f && EffectiveStormChance > 0;
 
@@ -812,11 +812,15 @@ internal static unsafe partial class Weather
                 "pre-placement loading hold suppresses provisional thunderstorms");
             _arr.AwaitingPlacement = false;
 
-            // Interior immediately suppresses storm
+            // Interior-flagged areas match vanilla: active rain with lightning chance still storms, while a dry interior stays calm
             FrameInputs.Interior = true;
-            StepStorm(strikeSt, 0.1f, Vector3.Zero, Vector3.UnitY, Vector3.Zero, Vector2.Zero, t0);
-            check.Expect(strikeSt.Strength == 0f && !strikeSt.StrikeActive && strikeSt.FlashIntensity == 0f && strikeSt.SunDim == 1f,
-                "interior areas suppress storm mood, bolts and flashes completely");
+            check.Expect(Storming, "interior-flagged area receiving rain with lightning chance storms like vanilla");
+            var dryIntSt = new StormState { Rng = 0x12345678u };
+            CurrentKind = Kind.None; Density = 0f;
+            StepStorm(dryIntSt, 0.1f, Vector3.Zero, Vector3.UnitY, Vector3.Zero, Vector2.Zero, t0);
+            check.Expect(!Storming && dryIntSt.Strength == 0f && !dryIntSt.StrikeActive && dryIntSt.FlashIntensity == 0f && dryIntSt.SunDim == 1f,
+                "dry interior areas stay calm with no storm mood, bolts or flashes");
+            CurrentKind = Kind.Rain; Density = 1f;
 
             // Override knob allows storms in a 0% lightning area while raining
             FrameInputs.Interior = false; FrameInputs.ChanceLightning = 0; StormChance.V = 60;

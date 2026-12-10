@@ -53,6 +53,11 @@ public static class FrameInputs
     /// <see cref="FogOn"/>.</summary>
     public static float FogStart { get => _cur.FogStart; set => _cur.FogStart = value; }
     public static float FogEnd { get => _cur.FogEnd; set => _cur.FogEnd = value; }
+    /// <summary>True when the current view's fog came from the area's own scene (<c>FrameHoist.ViewFog.AreaPath</c>),
+    /// so <see cref="FogAmount"/> holds the area's authored fog amount for player-relative start calculation.</summary>
+    public static bool HasAreaFogAmount { get => _cur.HasAreaFogAmount; set => _cur.HasAreaFogAmount = value; }
+    /// <summary>Area fog amount (<c>CNWCArea+0x310</c>) when <see cref="HasAreaFogAmount"/> is true.</summary>
+    public static float FogAmount { get => _cur.FogAmount; set => _cur.FogAmount = value; }
     /// <summary>Fog colour, display space (see <see cref="FogOn"/>).</summary>
     public static Vector3 FogColor { get => _cur.FogColor; set => _cur.FogColor = value; }
     // --- Area ambient / directional diffuse (#83): the engine's own area terms, the two index -1 lights
@@ -241,6 +246,8 @@ public static class FrameInputs
         public bool FogOn;
         public float FogStart;
         public float FogEnd;
+        public bool HasAreaFogAmount;
+        public float FogAmount;
         public Vector3 FogColor;
         public bool HasAreaAmbient;
         public bool HasAreaDiffuse;

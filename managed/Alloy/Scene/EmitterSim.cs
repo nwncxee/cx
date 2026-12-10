@@ -682,22 +682,21 @@ internal static unsafe partial class EmitterSim
         {
             if (!pre.Def.IsChunk && AirScene.On())
             {
-                bool known = pre.Def.TryGetKnownMist(pre.Model, pre.Node.Name, out bool isMist);
-                if (!known || isMist)
+                if (!pre.Def.TryGetKnownMist(pre.Model, pre.Node.Name, out bool isMist))
                 {
-                    bool took = MistEmitters.Take(pre.Model.Name, pre.Node.Name, pre.Pos, pre.Radius);
-                    if (!known) pre.Def.RememberMist(pre.Model, pre.Node.Name, took);
-                    if (took)
+                    isMist = MistEmitters.Matches(pre.Model.Name, pre.Node.Name);
+                    pre.Def.RememberMist(pre.Model, pre.Node.Name, isMist);
+                }
+                if (isMist && MistEmitters.TakeMatched(pre.Pos, pre.Radius))
+                {
+                    if (hasSlot)
                     {
-                        if (hasSlot)
-                        {
-                            _tab[existSlot].Seen = _frame;
-                            cxrs_emitter_pool_touch_seen(_emitterPool, existSlot);
-                        }
-                        _inView++; _idle++;
-                        if (Census(part, "empty") && FillDbFromPre(in pre, ref e)) CensusParams(in e);
-                        return true;
+                        _tab[existSlot].Seen = _frame;
+                        cxrs_emitter_pool_touch_seen(_emitterPool, existSlot);
                     }
+                    _inView++; _idle++;
+                    if (Census(part, "empty") && FillDbFromPre(in pre, ref e)) CensusParams(in e);
+                    return true;
                 }
             }
             if (SceneDb.PartFade[part] < 1f)

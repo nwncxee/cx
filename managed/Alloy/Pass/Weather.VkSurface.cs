@@ -76,8 +76,11 @@ internal static unsafe partial class Weather
         finally { _vks = keep; _mapClear = clear; }
     }
 
-    /// <summary>The surface terms are wanted this frame on Vulkan: GL's draw gate, ahead of its map and shelter ticks.</summary>
-    internal static bool SurfacesVk => !_off && Enabled.V && !FrameInputs.Interior;
+    /// <summary>The surface terms are wanted this frame on Vulkan: active outdoors, and in interior-flagged areas
+    /// whenever scripted weather, residual wetness/snow, a pending wetness-map clear, or weather debug viz is active.</summary>
+    internal static bool SurfacesVk => !_off && Enabled.V
+        && (!FrameInputs.Interior || (CurrentKind != Kind.None && Density > 0f)
+            || _wet > 0f || _snow > 0f || _puddle > 0f || _vks.MapWetted || Viz.V != 0);
 
     /// <summary>Footprints can upload this frame on Vulkan, outdoors or indoors (terrain snow, sand, dirt, mud, or CxFootprints).</summary>
     internal static bool TracksActiveVk => !_off && Enabled.V && Tracks.V;

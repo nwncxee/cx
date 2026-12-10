@@ -34,7 +34,7 @@ internal static unsafe partial class Weather
     /// <summary>The shadow bracket bakes a cover map while there is weather to shelter from, and holds it while
     /// anything is still soaked: the wet/snowed ground keeps its sheltered patches dry and the drips their
     /// edges after the stop edge.</summary>
-    internal static bool CoverWanted => !_off && Enabled.V && Cover.V && !FrameInputs.Interior
+    internal static bool CoverWanted => !_off && Enabled.V && Cover.V
         && ((CurrentKind != Kind.None && Density > 0f) || _wet > 0f || _snow > 0f);
 
     private static string CoverStats() => Cover.V ? $", {CasterPass.CoverStats()}" : "";

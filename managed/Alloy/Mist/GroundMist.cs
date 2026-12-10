@@ -60,8 +60,10 @@ internal static partial class GroundMist
     /// <summary>The highest floor step mist crosses between neighbouring columns: a deck's edge is a drop, not a slope.</summary>
     private const float MaxStep = 1f;
 
-    /// <summary>How many emitters one frame may feed; the rest that frame add nothing.</summary>
-    internal const int MaxSources = 64;
+    /// <summary>How many emitters one frame may feed; overflow emitters return false from <see cref="TrySource"/>
+    /// so their vanilla sprites draw instead of disappearing. Sized for dense multi-emitter fog placeables
+    /// (e.g. <c>silm_fog_50_*</c> carries 25 emitter nodes per placeable).</summary>
+    internal const int MaxSources = 512;
 
     /// <summary>Take in one tile part's walkmesh, as the area seats it: its faces in model space under
     /// <paramref name="world"/>, each with its surfacemat.2da row. The floors of every column come from these.</summary>
@@ -763,13 +765,61 @@ internal static partial class GroundMist
         s.Gen++;
     }
 
-    /// <summary>One frame of a mist emitter at <paramref name="at"/> reaching <paramref name="reach"/>: it fills the
-    /// disc below it toward <see cref="SourceDepth"/> while it goes on feeding.</summary>
-    internal static void Source(Vector3 at, float reach)
+    /// <summary>One frame of a mist emitter at <paramref name="at"/> reaching <paramref name="reach"/>: returns true
+    /// when accepted into the ground-mist field (suppressing vanilla sprites), or false when the source budget is full
+    /// or the laid walkmesh has no floor at or below <c>at.Z + 1</c> inside the emitter's disc (letting vanilla sprites
+    /// draw instead of vanishing).</summary>
+    internal static bool TrySource(Vector3 at, float reach)
     {
         GroundMistState s = _s;
-        if (s.Sources >= MaxSources) return;
-        s.Source[s.Sources++] = new MistSource(at, Math.Clamp(reach, MinReach, MaxReach));
+        if (s.Sources >= MaxSources) return false;
+        float r = Math.Clamp(reach, MinReach, MaxReach);
+        if (s.Laid && !HasFloorInDisc(s, at, r)) return false;
+        s.Source[s.Sources++] = new MistSource(at, r);
+        return true;
+    }
+
+    /// <summary>One frame of a mist emitter at <paramref name="at"/> reaching <paramref name="reach"/>: it fills the
+    /// disc below it toward <see cref="SourceDepth"/> while it goes on feeding.</summary>
+    internal static void Source(Vector3 at, float reach) => TrySource(at, reach);
+
+    /// <summary>True when at least one floored column in the disc of <paramref name="radius"/> around
+    /// <paramref name="at"/> passes <see cref="DiscBox"/>'s height gate (<c>Floor &lt;= at.Z + 1</c>). Checks the
+    /// emitter's centre column first so grounded emitters return in O(1).</summary>
+    private static bool HasFloorInDisc(GroundMistState s, Vector3 at, float radius)
+    {
+        if (s.Fx0 > s.Fx1) return false;
+        float zLim = at.Z + 1f;
+        int cx = (int)MathF.Floor(at.X) - s.Ox;
+        int cy = (int)MathF.Floor(at.Y) - s.Oy;
+        if ((uint)cx < Side && (uint)cy < Side)
+        {
+            int c = cy * Side + cx;
+            float cf = s.Floor[c];
+            if (!float.IsNaN(cf) && cf <= zLim) return true;
+        }
+        int x0 = Math.Max((int)MathF.Floor(at.X - radius) - s.Ox, s.Fx0);
+        int x1 = Math.Min((int)MathF.Ceiling(at.X + radius) - s.Ox, s.Fx1);
+        int y0 = Math.Max((int)MathF.Floor(at.Y - radius) - s.Oy, s.Fy0);
+        int y1 = Math.Min((int)MathF.Ceiling(at.Y + radius) - s.Oy, s.Fy1);
+        if (x0 > x1 || y0 > y1) return false;
+        float r2 = radius * radius;
+        for (int y = y0; y <= y1; y++)
+        {
+            float dy = s.Oy + y + 0.5f - at.Y;
+            float maxDx2 = r2 - dy * dy;
+            if (maxDx2 < 0f) continue;
+            int row = y * Side;
+            for (int x = x0; x <= x1; x++)
+            {
+                float dx = s.Ox + x + 0.5f - at.X;
+                if (dx * dx > maxDx2) continue;
+                int c = row + x;
+                float f = s.Floor[c];
+                if (!float.IsNaN(f) && f <= zLim) return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>Into each floored column of the disc of <paramref name="radius"/> around <paramref name="at"/> inside

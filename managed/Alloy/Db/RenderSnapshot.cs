@@ -187,7 +187,11 @@ public static class RenderSnapshot
     {
         DbId follow = SceneDb.Cameras.Valid(r.Camera) ? SceneDb.CamFollow[r.Camera.Index] : default;
         float toPlayer = SceneDb.Objects.Valid(follow) ? Vector3.Distance(r.CamPos, SceneDb.ObjPos[follow.Index]) : -1f;
-        float far = SceneFog.FarForFog(r.Far, r.Fog.On, r.Fog.Start, r.Fog.End, toPlayer);
+        bool radial = SceneFog.OriginPlayer && toPlayer >= 0f;
+        float start = r.Fog.Path == FrameHoist.ViewFog.AreaPath
+            ? SceneFog.EffectiveStart(r.Fog.Start, r.Fog.End, radial, hasAreaAmount: true, r.Fog.Amount)
+            : r.Fog.Start;
+        float far = SceneFog.FarForFog(r.Far, r.Fog.On, start, r.Fog.End, toPlayer);
         if (far <= r.Far) return;
         r.Far = far;
         r.Proj = AlloyCamera.Perspective(r.Fovy, r.Aspect, r.Near, far);

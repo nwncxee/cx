@@ -51,6 +51,15 @@ internal static unsafe class SceneFog
         _haveSky = false; _sky = default;
     }
 
+    /// <summary>Linear channel ceiling below which a sky-dome mean is treated as a pure-black void skybox
+    /// (e.g. <c>skyboxes.2da</c> Black / <c>skybl_001</c>) rather than a coloured sky to converge area fog toward.
+    /// Real starry night domes stay orders of magnitude above this floor (~0.01+ linear).</summary>
+    private const float BlackSkyMax = 1e-4f;
+
+    /// <summary>True when a linear sky-dome mean is effectively pure black (void skybox).</summary>
+    internal static bool IsBlackSky(Vector3 linear)
+        => MathF.Max(linear.X, MathF.Max(linear.Y, linear.Z)) <= BlackSkyMax;
+
     /// <summary>Fold one staged sky part into this frame's average: the dome part's texture is a registry
     /// slot, whose mean the loader took off the decoded image. Called for every part that is NOT the
     /// fog-tinted fade band -- the band is painted in the fog colour, so counting it would feed the fog its
@@ -58,20 +67,30 @@ internal static unsafe class SceneFog
     internal static void NoteSkyDb(Db.TexId id, float alpha)
     {
         if (alpha <= 0f || !Db.TexRegistry.TryMean(id, out Vector3 m)) return;
-        _acc += new Vector3(Lin(m.X), Lin(m.Y), Lin(m.Z)) * alpha; _accW += alpha;
+        FoldSkyLinear(new Vector3(Lin(m.X), Lin(m.Y), Lin(m.Z)), alpha);
+    }
+
+    /// <summary>Accumulate a linear dome sample into this frame's weighted sky average.</summary>
+    internal static void FoldSkyLinear(Vector3 linear, float alpha)
+    {
+        if (alpha <= 0f) return;
+        _acc += linear * alpha; _accW += alpha;
     }
 
     /// <summary>Close the frame's sky accounting. A frame that staged no sky at all (an interior, or a sky
     /// pass standing down) leaves the last known colour in place rather than snapping the fog: the roles are
-    /// re-staged every pass and one refused frame is not a new sky.</summary>
+    /// re-staged every pass and one refused frame is not a new sky. A pure-black void dome clears the sky
+    /// term so <c>fog.sky</c> does not darken area fog toward black.</summary>
     internal static void EndSky()
     {
         // A native stage's cx_fog texel, read back, is the colour outright while its stage runs: a hosted stage's
         // textures say nothing about its colour, and a texel a shader names for the purpose says exactly that.
         if (StageResources.FogColour(out Vector3 named)) { _sky = named; _haveSky = true; _acc = default; _accW = 0f; return; }
         if (_accW <= 0f) { _acc = default; return; }
-        _sky = _acc / _accW; _haveSky = true;
+        Vector3 avg = _acc / _accW;
         _acc = default; _accW = 0f;
+        if (IsBlackSky(avg)) { _haveSky = false; _sky = default; return; }
+        _sky = avg; _haveSky = true;
     }
 
     private static float Lin(float v) => MathF.Pow(MathF.Max(v, 0f), AlloyLights.SrgbGamma);
@@ -124,12 +143,31 @@ internal static unsafe class SceneFog
         rgb[0] = c.X; rgb[1] = c.Y; rgb[2] = c.Z;
     }
 
+    /// <summary>Vanilla <c>CNWCModule::Update</c> fog-start constants: eye-space start is
+    /// <c>min(camDist - fogAmount + AreaStartOffset, fogEnd - MinAreaRamp)</c>.</summary>
+    internal const float AreaStartOffset = 10f, MinAreaRamp = 1.01f;
+
+    /// <summary>Effective fog start distance for the active origin metric. <c>CNWCModule::Update</c> adds
+    /// <c>camDist</c> into <c>Scene.FogStart</c> because vanilla evaluates fog in eye depth; when Alloy measures fog
+    /// radially from the player (<paramref name="radial"/>), using the engine's player-relative start
+    /// <c>min(10 - fogAmount, fogEnd - 1.01)</c> avoids double-subtracting <c>camDist</c> and stays zoom-invariant.</summary>
+    internal static float EffectiveStart(float start, float end, bool radial, bool hasAreaAmount, float fogAmount)
+        => radial && hasAreaAmount ? MathF.Min(AreaStartOffset - fogAmount, end - MinAreaRamp) : start;
+
+    /// <inheritdoc cref="EffectiveStart(float, float, bool, bool, float)"/>
+    internal static float EffectiveStart(float start, float end, bool radial)
+        => EffectiveStart(start, end, radial, FrameInputs.HasAreaFogAmount, FrameInputs.FogAmount);
+
     /// <summary>The distance past which a fragment is FULLY fogged, and therefore the distance the cull may
     /// throw geometry away at (<see cref="CullPass.FogCull"/>); infinity stands the fog cull down. With the
     /// plain ramp that distance IS <c>FogEnd</c>, measured the way the fog is; the height falloff breaks that,
     /// so the cut is placed for geometry <see cref="CullZ"/> above the layer floor and higher is traded off.</summary>
     internal static float OpaqueDistance()
-        => OpaqueDistance(FrameInputs.FogOn, FrameInputs.FogStart, FrameInputs.FogEnd, EyeToPlayer(AlloyRenderer.EyePos));
+    {
+        float toPlayer = EyeToPlayer(AlloyRenderer.EyePos);
+        return OpaqueDistance(FrameInputs.FogOn, EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, toPlayer >= 0f),
+                              FrameInputs.FogEnd, toPlayer);
+    }
 
     /// <summary>How far a camera at <paramref name="eye"/> stands from the player; negative where the fog is not
     /// measured from the player, which is also what a view with no player passes.</summary>
@@ -219,6 +257,24 @@ internal static unsafe class SceneFog
         check.Expect(MathF.Abs(rgb[0] - 0.5f) < 1e-4f,
           "no sky staged leaves the band on the author's colour whatever the mix says");
 
+        // Pure-black void skybox (skybl_001) stands down the sky term so fog.sky does not darken area fog to black,
+        // while a dark starry night dome still arms the sky term.
+        Vector3 accWas = _acc; float accWWas = _accW;
+        _haveSky = true; _sky = new Vector3(0.3f, 0.4f, 0.5f); _acc = default; _accW = 0f;
+        FoldSkyLinear(Vector3.Zero, 1f);
+        EndSky();
+        check.Expect(!TrySky(out _), "a pure-black void skybox clears the sky term instead of pulling fog toward black");
+        Fog.Sky.V = 0.75f;
+        SkyfadeTint(rgb);
+        check.Expect(MathF.Abs(rgb[0] - 0.5f) < 1e-4f && MathF.Abs(rgb[1] - 0.25f) < 1e-4f,
+          "...leaving the area's authored fog colour intact");
+        Vector3 nightDome = new(0.004f, 0.006f, 0.015f);
+        FoldSkyLinear(nightDome, 1f);
+        EndSky();
+        check.Expect(TrySky(out Vector3 gotNight) && Vector3.Distance(gotNight, nightDome) < 1e-6f,
+          "a real dark night skybox still arms the sky term");
+        _acc = accWas; _accW = accWWas;
+
         // The far plane: a 45 m engine clip on a 10..45 ramp, the camera 15 m from the player, is cut at 60 m.
         bool originWas = Fog.Origin.V;
         Fog.Height.V = 0f; Fog.Origin.V = true;
@@ -230,6 +286,17 @@ internal static unsafe class SceneFog
         Fog.Origin.V = false;
         check.Expect(FarForFog(45f, true, 10f, 45f, 15f) == 45f, "...and with the fog measured from the eye, as the engine's");
         Fog.Origin.V = originWas;
+
+        // Player-relative fog start removes camera.GetDist() baked into Scene.FogStart by CNWCModule::Update.
+        // Example: FogAmount=18, FogEnd=95, camDist=30 -> engine sets Scene.FogStart = 30 - 18 + 10 = 22.
+        check.Expect(MathF.Abs(EffectiveStart(22f, 95f, radial: true, hasAreaAmount: true, fogAmount: 18f) - -8f) < 1e-4f,
+          "radial player-origin area fog uses player-relative start (10 - FogAmount), invariant to camera distance");
+        check.Expect(EffectiveStart(22f, 95f, radial: false, hasAreaAmount: true, fogAmount: 18f) == 22f,
+          "eye-depth fog keeps the engine's raw eye-space FogStart");
+        check.Expect(EffectiveStart(22f, 95f, radial: true, hasAreaAmount: false, fogAmount: 18f) == 22f,
+          "non-area scenes keep their explicit FogStart untouched");
+        check.Expect(MathF.Abs(EffectiveStart(6.99f, 8f, radial: true, hasAreaAmount: true, fogAmount: 0f) - (8f - MinAreaRamp)) < 1e-4f,
+          "player-relative start still clamps to FogEnd - 1.01 when 10 - FogAmount exceeds FogEnd");
 
         // /fog origin 0 is the engine's metric: view depth, measured from the pass eye -- not a sphere
         // around wherever the player happens to stand.
