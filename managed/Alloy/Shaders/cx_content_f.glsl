@@ -195,12 +195,12 @@ float cxConLightAtt[MAX_NUM_LIGHTS];
 #define invScreenWidth (uPixel.x)
 #define invScreenHeight (uPixel.y)
 #define fAspectRatio (uPixel.z)
-#define fPixelToDistanceCoeffModifier 0.828427
-#define fNDCToView 0.414214
+#define fNDCToView (uEngProj[1][1] > 1e-4 ? 1.0 / uEngProj[1][1] : 0.414214)
+#define fPixelToDistanceCoeffModifier (2.0 * fNDCToView)
 #define nearClip (clipParams.x)
 #define farClip (clipParams.y)
 #define fDepthToLinearModifier (clipParams.z)
-#define fFOV 0.78539816
+#define fFOV (2.0 * atan(fNDCToView))
 #define areaGlobalWind uAreaWind
 #define areaFlags uAreaFlags
 #define particleSoftness 0.0

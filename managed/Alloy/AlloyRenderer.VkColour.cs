@@ -149,7 +149,7 @@ public sealed unsafe partial class AlloyRenderer
 
     private static void VkHotReloadShaders(VkBackend vk, ExtenderLog log)
     {
-        Programs.DropSpliced(keepWanted: true);
+        Programs.DropSpliced(keepWanted: true, dropVk: false);
         Programs.State.ShaderReloadWanted = false;
         ContentPrograms.EnsureWanted();
         System.Threading.Volatile.Write(ref _vkReload.ReloadFallbacks, 0);
@@ -226,6 +226,36 @@ public sealed unsafe partial class AlloyRenderer
         int gen = System.Threading.Interlocked.Increment(ref _vkReload.Gen);
         System.Threading.Volatile.Write(ref _vkReload.Outcome, new ReloadOutcome(gen, rebuilt, kept, fallbacks));
         log.Always($"AlloyRenderer: hot-reloaded shaders ({rebuilt} rebuilt, {kept} preserved previous on compile error, {fallbacks} embedded fallback)");
+    }
+
+    /// <summary>Vulkan counterpart of <see cref="Programs.DropSpliced"/>: drop hosted/content/water/decal/grass/sky
+    /// programs and rebuild overridable/spliced scene programs against the active resource chain.</summary>
+    internal static void VkDropSpliced()
+    {
+        VkColourState s = _vkc;
+        if (s.Dev is not VkBackend vk || _log is not ExtenderLog log) return;
+        VkDropSkyHosted(vk);
+        VkDecalDropPrograms(vk);
+        VkWaterDropPrograms(vk);
+        VkGrassDropPrograms(vk);
+        foreach (VkProg? cp in s.Content.Values) VkProgFree(vk, cp);
+        s.Content.Clear();
+        s.ContentFailed.Clear();
+        if (s.ZeroUbo.IsNull) return;
+        ReadOnlySpan<VkPrograms.Id> spliced =
+        [
+            VkPrograms.Id.Fullbright, VkPrograms.Id.Lit, VkPrograms.Id.LitDeferred, VkPrograms.Id.LitBlended,
+            VkPrograms.Id.DepthFeat, VkPrograms.Id.FullbrightGlow, VkPrograms.Id.LitGlow, VkPrograms.Id.SkyDome,
+        ];
+        foreach (VkPrograms.Id id in spliced)
+        {
+            VkProg? next = VkBuild(vk, id, log);
+            if (next != null)
+            {
+                VkProgFree(vk, s.Progs[(int)id]);
+                s.Progs[(int)id] = next;
+            }
+        }
     }
 
     /// <summary>The colour bracket's resources on one device, replaced whole with the device.</summary>
@@ -1552,9 +1582,11 @@ public sealed unsafe partial class AlloyRenderer
                 if (_vkWater.Ready && !_vkWater.Col.IsNull) return new ImageBinding(e.Binding, _vkWater.Col, _vkWater.Snap);
                 break;
             case VkSampledKind.WaterFbDepth:
-                if (_vkWater.Ready && !_vkWater.Dep.IsNull) return new ImageBinding(e.Binding, _vkWater.Dep, _vkWater.Snap);
-                if (!VkDecalDepth.IsNull) return new ImageBinding(e.Binding, VkDecalDepth, s.Linear);
-                if (!_capturing && s.Snapshot.Filled) return new ImageBinding(e.Binding, s.DepthRead, s.Linear);
+                // Vulkan 1.3 does not guarantee VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT on D32F, and
+                // linear filtering of non-linear depth smears silhouette edges in GetDepth/GetNormalVector.
+                if (_vkWater.Ready && !_vkWater.Dep.IsNull) return new ImageBinding(e.Binding, _vkWater.Dep, s.Raw);
+                if (!VkDecalDepth.IsNull) return new ImageBinding(e.Binding, VkDecalDepth, s.Raw);
+                if (!_capturing && s.Snapshot.Filled) return new ImageBinding(e.Binding, s.DepthRead, s.Raw);
                 break;
             case VkSampledKind.WaterNoise:
                 if (_vkWater.Ready && VkTextures.Image(FrameSnapshot.Noise) is { IsNull: false } wn)

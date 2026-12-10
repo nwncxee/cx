@@ -111,11 +111,11 @@ internal static unsafe class ShaderResource
         if (loc.Kind == TexLoadRead.KindNwSync)
         {
             if (!NwSyncReader.Armed) return null;
-            foundOnDisk = true;
             Span<byte> res = stackalloc byte[loc.Path.Length];
             Encoding.ASCII.GetBytes(loc.Path, res);
             if (NwSyncReader.TryRead(res, loc.ResType, out byte* blob, out int size))
             {
+                foundOnDisk = true;
                 try
                 {
                     byte[] raw = new byte[size];
@@ -124,7 +124,9 @@ internal static unsafe class ShaderResource
                 }
                 finally { NativeMemory.Free(blob); }
             }
-            log?.Info($"ShaderResource: fresh NWSync read of '{resref}' failed -- refusing stale CExoResMan cache");
+            // NWSync blobs are immutable content-addressed entries, so a reader miss (e.g. multiple active
+            // manifests or a transient SQLite open failure) can safely fall back to CExoResMan / AurResGet.
+            log?.Info($"ShaderResource: fresh NWSync read of '{resref}' missed -- falling back to CExoResMan");
             return null;
         }
         if (loc.Kind != TexLoadRead.KindLoose && loc.Kind != TexLoadRead.KindErf && loc.Kind != TexLoadRead.KindBif)

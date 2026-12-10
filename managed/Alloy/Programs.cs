@@ -17,9 +17,14 @@ internal static unsafe class Programs
     {
         /// <summary>The spliced programs were built against a resource chain that is gone. Every program carrying
         /// a <c>// $VANILLA</c> region compiles ONCE from whatever the chain held then, so without this a session
-        /// keeps the first server's display hooks running on the next one. Set on the module-unload edge (outside
-        /// the bracket), acted on by <see cref="DropSpliced"/> inside it.</summary>
+        /// keeps the first server's display hooks (or main-menu stock stand-ins) running on the next one. Set on
+        /// module unload/entry and NWSync content edges, acted on by <see cref="DropSpliced"/> inside the bracket.</summary>
         public bool SpliceStale;
+
+        /// <summary>When <see cref="SpliceStale"/> fires on a content edge or <c>alloy.native</c> toggle while
+        /// recipes are still live (not a module unload), keep <c>Wanted</c>/<c>WaterWanted</c>/<c>BlendWanted</c>
+        /// so already-interned content materials rebuild immediately.</summary>
+        public bool SpliceKeepWanted;
 
         /// <summary>Override regions keep their stub: a content copy spliced into one made a program fail to compile,
         /// so every program built for the rest of this module draws Alloy's own in its place.</summary>
@@ -33,14 +38,31 @@ internal static unsafe class Programs
     /// <summary>The program build's one lifetime owner.</summary>
     internal static ProgramsState State = new();
 
+    /// <summary>Flag spliced programs stale for the next bracket. A module unload (<paramref name="keepWanted"/> =
+    /// false) dominates an earlier content-edge flag so retired recipes do not stay marked wanted.</summary>
+    internal static void MarkSpliceStale(bool keepWanted)
+    {
+        if (!keepWanted)
+        {
+            State.SpliceStale = true;
+            State.SpliceKeepWanted = false;
+        }
+        else if (!State.SpliceStale)
+        {
+            State.SpliceStale = true;
+            State.SpliceKeepWanted = true;
+        }
+    }
+
     /// <summary>Delete every program that splices content and clear its failure latch, so each rebuilds
     /// on its next use from the module now loaded. Inside the bracket, which is why the edge only sets the
     /// flag. The fullbright and depth programs splice nothing and stay.</summary>
-    internal static void DropSpliced(bool keepWanted = false)
+    internal static void DropSpliced(bool keepWanted = false, bool dropVk = true)
     {
         bool reload = State.ShaderReloadWanted;
         State = new ProgramsState { ShaderReloadWanted = reload };
         Unseen.Undress();
+        ResLocate.ClearPaths();
         // grass splices content too; its stages rebuild from the module now loaded
         // the native stages' images and passes first: the hosts below re-attach their programs to them as they rebuild
         StageResources.DropAll();
@@ -49,9 +71,11 @@ internal static unsafe class Programs
         ContentPrograms.DropSpliced(keepWanted);
         VkContentCompile.Clear();
         VanillaShader.ClearCache();
-        _log?.Info("AlloyRenderer: module changed (or alloy.native was edited) -- the spliced programs (lit, content pairs, "
-                 + "water, grass, post, sky) and the native stages' images and passes are dropped and rebuild from this "
-                 + "module's resource chain");
+        GuiPassVk.RequestReload();
+        if (dropVk) AlloyRenderer.VkDropSpliced();
+        _log?.Info("AlloyRenderer: module/content chain changed (or alloy.native was edited) -- the spliced programs "
+                 + "(lit, content pairs, water, grass, post, sky) and the native stages' images and passes are dropped "
+                 + "and rebuild from this module's resource chain");
     }
 
     /// <summary>What the owned stages ask of the driver beyond its guaranteed floor: three vertex-stage SSBO

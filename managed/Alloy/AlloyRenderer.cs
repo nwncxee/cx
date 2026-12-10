@@ -493,6 +493,18 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         EngineBlockContextLost();
     }
 
+    /// <summary>Detect NWSync manifest mounts/unmounts and module entry/exit edges so spliced programs (fbpost,
+    /// inc_target, content pairs, hosted sky) drop and rebuild against the active resource chain instead of keeping
+    /// a main-menu stock skip latched for the session.</summary>
+    private static void CheckContentEdge(bool inModule)
+    {
+        long edge = NwSyncReader.ContentEdge * 2 + (inModule ? 1 : 0);
+        if (_was.ContentEdge == long.MinValue) { _was.ContentEdge = edge; return; }
+        if (edge == _was.ContentEdge) return;
+        _was.ContentEdge = edge;
+        Programs.MarkSpliceStale(keepWanted: true);
+    }
+
     /// <summary>Frame tick from the present (after the bucket walks). Module unload, a PartTable
     /// wipe and a lost render device all invalidate every recorded identity wholesale.</summary>
     public static void EndFrame()
@@ -513,8 +525,9 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // On the edge only: the owners' reset allocates, and the device stays lost for the session.
         if (lost) PassRegistry.Global.ContextLost();
         bool inModule = GameGate.InModule;
-        if (_was.InModule && !inModule) { RevokeAll("module unload"); Programs.State.SpliceStale = true; OwnedTextures.ModuleUnloaded(); StockConfig.ModuleUnloaded(); AlloyEnvMap.ModuleUnloaded(); DbFeed.ModuleEdge(_log); }
+        if (_was.InModule && !inModule) { RevokeAll("module unload"); Programs.MarkSpliceStale(keepWanted: false); OwnedTextures.ModuleUnloaded(); StockConfig.ModuleUnloaded(); AlloyEnvMap.ModuleUnloaded(); DbFeed.ModuleEdge(_log); }
         _was.InModule = inModule;
+        CheckContentEdge(inModule);
         if (inModule && !DbPassScene.IsNull) StockConfig.OnScene((IntPtr)DbPassScene.Value);
 
         int period = Diag._loggedOnce ? LogEvery : FirstLogAt;

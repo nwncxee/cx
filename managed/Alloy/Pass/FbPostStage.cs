@@ -31,6 +31,9 @@ internal static unsafe class FbPostStage
     /// the content's <c>inc_config</c> branches on it.</summary>
     internal const uint QualityParam = 7;   // not-an-offset: engine shader-param index
 
+    /// <summary>Stock 45° vertical FOV fallback (<c>tan(22.5°)</c>) when the pass has no perspective projection.</summary>
+    internal const float DefaultNdcToView = 0.41421356f;
+
     private static ExtenderLog? _log;
     private static Matrix4x4 _view = Matrix4x4.Identity;
     private static float _near = 0.1f, _far = 100f;
@@ -41,9 +44,11 @@ internal static unsafe class FbPostStage
         /// <summary>The chain's native stage the program was built from (<see cref="StageResources"/>), -1 for the chain.</summary>
         public int Native = -1;
         public int BuildMask = -1, BuildQuality = -1;
+        public float NdcToView = DefaultNdcToView;
     }
 
     private static FbPostState _gl = new();
+    internal static float NdcToView => _gl.NdcToView;
 
     /// <summary>What the text is built against: expanded into the source as <c>$POSTMASK$</c> and <c>$SQM$</c>
     /// by <see cref="ShaderResource.Tokens"/>. -1 = not built yet.</summary>
@@ -102,15 +107,16 @@ internal static unsafe class FbPostStage
     internal static void SetCamera(Matrix4x4* view, Matrix4x4* proj)
     {
         _view = *view;
-        AlloyLights.TryPerspective(WorldDepth.Unfold(*proj), out _, out _, out _near, out _far);
+        _gl.NdcToView = AlloyLights.TryPerspective(WorldDepth.Unfold(*proj), out _, out float p11, out _near, out _far) && p11 > 1e-4f
+            ? 1f / p11 : DefaultNdcToView;
     }
 
     /// <summary>The hosted chain's members of a program's loose block.</summary>
-    internal readonly record struct VkLocs(AlloyRenderer.FeatLoc Feat, int View, int ViewInv, int Pixel, int Clip);
+    internal readonly record struct VkLocs(AlloyRenderer.FeatLoc Feat, int View, int ViewInv, int Pixel, int Clip, int NdcToView);
 
     /// <summary>...resolved inside that program's open resolve.</summary>
     internal static VkLocs LocateVk() => new(Programs.FeatLocs(), LooseBlock.Loc("m_view"), LooseBlock.Loc("m_view_inv"),
-                                            LooseBlock.Loc("pixelParams"), LooseBlock.Loc("clipParams"));
+                                            LooseBlock.Loc("pixelParams"), LooseBlock.Loc("clipParams"), LooseBlock.Loc("uNdcToView"));
 
     /// <summary><see cref="Prepare"/>'s terms into the open capture of the Vulkan stage: the engine's feature terms, the
     /// view and its inverse, the pixel and clip triples. A native stage's images are not on Vulkan, so it never gets here.</summary>
@@ -124,6 +130,7 @@ internal static unsafe class FbPostStage
         float w = viewport[2] > 0 ? viewport[2] : 1f, h = viewport[3] > 0 ? viewport[3] : 1f;
         LooseBlock.Set(l.Pixel, [1f / w, 1f / h, w / h]);
         LooseBlock.Set(l.Clip, [_near, _far, 1f - _near / MathF.Max(_far, 1e-6f)]);
+        LooseBlock.Set(l.NdcToView, _gl.NdcToView);
     }
 
     /// <summary>The stage text: the environment the chain reads (inc_common/inc_uniforms as the fragment half
@@ -147,6 +154,66 @@ internal static unsafe class FbPostStage
         check.Expect(FbPostFs.Contains("// $VANILLA-MAIN fsfbpostpr\n") && FbPostFs.Contains("void " + VanillaShader.MainEntry + "() {"),
           "the whole-stage region and its stub, under the name the bridge renames main() to");
         check.Expect(FbPostFs.Contains("uniform highp mat4 m_view_inv;"), "the inverse view a content main() takes world positions through");
+        check.Expect(FbPostFs.Contains("#define texFBColor uSrc") && FbPostFs.Contains("#define texFBDepth uDepth"),
+          "texFBColor and texFBDepth alias the stack's uSrc/uDepth so Vulkan never duplicates bindings on units 10/12");
+        check.Expect(FbPostFs.Contains("uniform highp float uNdcToView;") && FbPostFs.Contains("#define fNDCToView uNdcToView"),
+          "fNDCToView tracks the live camera projection rather than a hardcoded 45° literal");
+        // Verify MainText strips inc_framebuffer's sampler declarations and hardcoded 45° FOV #defines without
+        // #undef-ing the environment's live FOV macros, and leaves zero Vulkan sampler-unit clashes.
+        string stageSrc = ShaderStages.Source(ShdFs);
+        int mainAt = stageSrc.IndexOf(VanillaShader.Main, StringComparison.Ordinal);
+        string env = mainAt > 0 ? stageSrc[..mainAt] : "";
+        const string fbChainSample =
+            "uniform sampler2D texFBColor;\n"
+          + "uniform sampler2D texFBDepth;\n"
+          + "#define fFOV 0.78539816\n"
+          + "#define fPixelToDistanceCoeffModifier 0.828427\n"
+          + "#define fNDCToView 0.414214\n"
+          + "void main() { gl_FragColor = texture2D(texFBColor, vVertexTexCoords) + vec4(fNDCToView, fPixelToDistanceCoeffModifier, fFOV, texture2D(texFBDepth, vVertexTexCoords).r); }\n";
+        string? spliced = VanillaShader.MainText(fbChainSample, ChainStage, null, "FbPostStage.SelfCheck", new System.Collections.Generic.List<string>(), env);
+        check.Expect(spliced != null, "MainText splices a framebuffer-reading fsfbpostpr body");
+        if (spliced != null)
+        {
+            string? clash = PostChainVk.SharedUnit(env + spliced);
+            check.Expect(clash == null, $"spliced fsfbpostpr has no shared Vulkan sampler units, not {clash}");
+            check.Expect(!spliced.Contains("0.414214") && !spliced.Contains("0.828427") && !spliced.Contains("0.78539816"),
+              "inc_framebuffer's hardcoded 45° FOV macros are stripped so uNdcToView governs");
+            check.Expect(!spliced.Contains("#undef fNDCToView") && !spliced.Contains("#undef fPixelToDistanceCoeffModifier")
+                         && !spliced.Contains("#undef fFOV"),
+              "MainText never #undefs environment-supplied FOV macros");
+        }
+        // Independent oracle: tan(fovY / 2) for 45°, jittered 70°, and non-perspective fallback.
+        Matrix4x4 savedView = _view;
+        float savedNear = _near, savedFar = _far, savedNdc = _gl.NdcToView;
+        try
+        {
+            static Matrix4x4 GlPerspective(float fovDeg, float aspect, float n, float f)
+            {
+                float t = 1f / MathF.Tan(fovDeg * MathF.PI / 360f);
+                return new Matrix4x4(
+                    t / aspect, 0f, 0f, 0f,
+                    0f, t, 0f, 0f,
+                    0f, 0f, -(f + n) / (f - n), -1f,
+                    0f, 0f, -(2f * f * n) / (f - n), 0f);
+            }
+            Matrix4x4 eye = Matrix4x4.Identity;
+            Matrix4x4 p45 = WorldDepth.Fold(GlPerspective(45f, 16f / 9f, 0.1f, 200f));
+            SetCamera(&eye, &p45);
+            check.Expect(MathF.Abs(NdcToView - MathF.Tan(MathF.PI / 8f)) < 1e-5f,
+              $"SetCamera extracts tan(22.5°) at 45° FOV (got {NdcToView})");
+            Matrix4x4 p70Raw = GlPerspective(70f, 16f / 9f, 0.1f, 200f);
+            p70Raw.M31 += 0.015f * p70Raw.M34;
+            p70Raw.M32 -= 0.025f * p70Raw.M34;
+            Matrix4x4 p70 = WorldDepth.Fold(p70Raw);
+            SetCamera(&eye, &p70);
+            check.Expect(MathF.Abs(NdcToView - MathF.Tan(35f * MathF.PI / 180f)) < 1e-5f,
+              $"SetCamera extracts tan(35°) at jittered 70° FOV (got {NdcToView})");
+            Matrix4x4 ortho = Matrix4x4.Identity;
+            SetCamera(&eye, &ortho);
+            check.Expect(MathF.Abs(NdcToView - DefaultNdcToView) < 1e-6f,
+              $"SetCamera falls back to DefaultNdcToView for non-perspective matrices (got {NdcToView})");
+        }
+        finally { _view = savedView; _near = savedNear; _far = savedFar; _gl.NdcToView = savedNdc; }
         // The chain declares the cx frame uniforms itself, so a chain written for this build still compiles on one that sets nothing.
         check.Expect(!FbPostFs.Contains("cxOverlay") && !FbPostFs.Contains("cxFrame"), "the environment leaves the cx frame uniforms to the chain that reads them");
         check.Expect(FbPostFs.Contains("$POSTMASK$") && FbPostFs.Contains("$SQM$"), "the option tokens are in the text");
