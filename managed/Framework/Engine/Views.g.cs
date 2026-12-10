@@ -26,6 +26,7 @@ global using unsafe PrepChatPromptForTellFn = delegate* unmanaged<nint, nint, vo
 global using unsafe KeyboardModeOnFn = delegate* unmanaged<nint, void>;
 global using unsafe KeyboardModeOffFn = delegate* unmanaged<nint, void>;
 global using unsafe GetKeyboardModeFn = delegate* unmanaged<nint, int>;
+global using unsafe GetMouseModeFn = delegate* unmanaged<nint, byte>;
 global using unsafe GetGuiScaleFn = delegate* unmanaged<float>;
 global using unsafe TurnOffKeyboardModalFn = delegate* unmanaged<void>;
 global using unsafe UpdateQuickBarAppearanceFn = delegate* unmanaged<nint, void>;
@@ -126,6 +127,7 @@ global using unsafe GuiManShowTooltipTextFn = delegate* unmanaged<nint, nint, in
 global using unsafe GuiManHideTooltipTextFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiManHandleKeyPressFn = delegate* unmanaged<nint, int, int>;
 global using unsafe GuiManHandleMouseMoveFn = delegate* unmanaged<nint, int, int, void>;
+global using unsafe GuiManRefreshMouseModelFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiEditHandleLMouseDownFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiEditSetFocusFn = delegate* unmanaged<nint, void>;
 global using unsafe NkSdlRefreshConfigFn = delegate* unmanaged<void>;
@@ -1867,6 +1869,8 @@ public readonly unsafe partial struct CGuiMan(IntPtr ptr)
     public ref int DoubleClick => ref *(int*)(Ptr + EngineLayout.GuiManDoubleClick);
     /// <inheritdoc cref="SymbolMap.GuiManHideTooltipText"/>
     public void GuiManHideTooltipText() => EngineFn.GuiManHideTooltipText(Ptr);
+    /// <inheritdoc cref="SymbolMap.GuiManRefreshMouseModel"/>
+    public void GuiManRefreshMouseModel() => EngineFn.GuiManRefreshMouseModel(Ptr);
     /// <inheritdoc cref="SymbolMap.GuiObjectHitCheck"/>
     public IntPtr GuiObjectHitCheck(int x, int y, int fresh, int mask) => EngineFn.GuiObjectHitCheck(Ptr, x, y, fresh, mask);
     /// <inheritdoc cref="SymbolMap.GuiUpdateAndRender"/>
@@ -4901,6 +4905,10 @@ public static unsafe class EngineFn
     private static bool _GetKeyboardModeDone;
     /// <inheritdoc cref="SymbolMap.GetKeyboardMode"/>
     public static GetKeyboardModeFn GetKeyboardMode => (GetKeyboardModeFn)(_GetKeyboardModeDone ? _GetKeyboardMode : Resolve(ref _GetKeyboardMode, ref _GetKeyboardModeDone, SymbolMap.GetKeyboardMode));
+    private static IntPtr _GetMouseMode;
+    private static bool _GetMouseModeDone;
+    /// <inheritdoc cref="SymbolMap.GetMouseMode"/>
+    public static GetMouseModeFn GetMouseMode => (GetMouseModeFn)(_GetMouseModeDone ? _GetMouseMode : Resolve(ref _GetMouseMode, ref _GetMouseModeDone, SymbolMap.GetMouseMode));
     private static IntPtr _GetGuiScale;
     private static bool _GetGuiScaleDone;
     /// <inheritdoc cref="SymbolMap.GetGuiScale"/>
@@ -5310,6 +5318,10 @@ public static unsafe class EngineFn
     private static bool _GuiManHandleMouseMoveDone;
     /// <inheritdoc cref="SymbolMap.GuiManHandleMouseMove"/>
     public static GuiManHandleMouseMoveFn GuiManHandleMouseMove => (GuiManHandleMouseMoveFn)(_GuiManHandleMouseMoveDone ? _GuiManHandleMouseMove : Resolve(ref _GuiManHandleMouseMove, ref _GuiManHandleMouseMoveDone, SymbolMap.GuiManHandleMouseMove));
+    private static IntPtr _GuiManRefreshMouseModel;
+    private static bool _GuiManRefreshMouseModelDone;
+    /// <inheritdoc cref="SymbolMap.GuiManRefreshMouseModel"/>
+    public static GuiManRefreshMouseModelFn GuiManRefreshMouseModel => (GuiManRefreshMouseModelFn)(_GuiManRefreshMouseModelDone ? _GuiManRefreshMouseModel : Resolve(ref _GuiManRefreshMouseModel, ref _GuiManRefreshMouseModelDone, SymbolMap.GuiManRefreshMouseModel));
     private static IntPtr _GuiEditHandleLMouseDown;
     private static bool _GuiEditHandleLMouseDownDone;
     /// <inheritdoc cref="SymbolMap.GuiEditHandleLMouseDown"/>
@@ -7219,6 +7231,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GetKeyboardMode"/>; returns the slot holding the next layer, or null.</summary>
     public static GetKeyboardModeFn* ChainGetKeyboardMode(this HookService h, GetKeyboardModeFn handler, int priority) =>
         (GetKeyboardModeFn*)h.Chain(SymbolMap.GetKeyboardMode, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GetMouseMode"/>; returns the original, or null.</summary>
+    public static GetMouseModeFn InstallGetMouseMode(this HookService h, GetMouseModeFn handler) =>
+        (GetMouseModeFn)h.Install(SymbolMap.GetMouseMode, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GetMouseMode"/>; returns the slot holding the next layer, or null.</summary>
+    public static GetMouseModeFn* ChainGetMouseMode(this HookService h, GetMouseModeFn handler, int priority) =>
+        (GetMouseModeFn*)h.Chain(SymbolMap.GetMouseMode, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GetGuiScale"/>; returns the original, or null.</summary>
     public static GetGuiScaleFn InstallGetGuiScale(this HookService h, GetGuiScaleFn handler) =>
         (GetGuiScaleFn)h.Install(SymbolMap.GetGuiScale, (IntPtr)handler);
@@ -7819,6 +7837,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GuiManHandleMouseMove"/>; returns the slot holding the next layer, or null.</summary>
     public static GuiManHandleMouseMoveFn* ChainGuiManHandleMouseMove(this HookService h, GuiManHandleMouseMoveFn handler, int priority) =>
         (GuiManHandleMouseMoveFn*)h.Chain(SymbolMap.GuiManHandleMouseMove, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManRefreshMouseModel"/>; returns the original, or null.</summary>
+    public static GuiManRefreshMouseModelFn InstallGuiManRefreshMouseModel(this HookService h, GuiManRefreshMouseModelFn handler) =>
+        (GuiManRefreshMouseModelFn)h.Install(SymbolMap.GuiManRefreshMouseModel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManRefreshMouseModel"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManRefreshMouseModelFn* ChainGuiManRefreshMouseModel(this HookService h, GuiManRefreshMouseModelFn handler, int priority) =>
+        (GuiManRefreshMouseModelFn*)h.Chain(SymbolMap.GuiManRefreshMouseModel, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GuiEditHandleLMouseDown"/>; returns the original, or null.</summary>
     public static GuiEditHandleLMouseDownFn InstallGuiEditHandleLMouseDown(this HookService h, GuiEditHandleLMouseDownFn handler) =>
         (GuiEditHandleLMouseDownFn)h.Install(SymbolMap.GuiEditHandleLMouseDown, (IntPtr)handler);
