@@ -370,7 +370,9 @@ public sealed unsafe partial class AlloyRenderer
                                      hasBorder ? (Renderer.BorderFade.V ? 2f : 1f) : 0f, borderIndoors ? 1f : 0f);
         // Vanilla AurSetTileColor (CNWCArea::SetGlobalLightDiffuse @0x802510 / UpdateTimeOfDay) sets tilecolor
         // to half the display-space area diffuse; default before any diffuse arrives is white (1, 1, 1).
-        blk->BorderColor = new Vector4(VanillaBorderColor(FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse), 0f);
+        // w carries light.fardist (0 during captures so probes see un-culled lights).
+        blk->BorderColor = new Vector4(VanillaBorderColor(FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse),
+                                       _capturing ? 0f : Lighting.FarDist.V);
     }
 
     /// <summary>Vanilla's <c>AurGetTileColor()</c> multiplier: half the display-space area directional diffuse

@@ -191,6 +191,9 @@ float CxSunDisc(sampler2DArrayShadow map, vec2 uv, float layer, float ref, vec2 
 float CxSunRadius(int i, vec3 ndc, float slope, vec2 texel)
 {
 #ifdef CX_SUN_SOFT
+    // Far cascades (i >= 2, beyond ~45 m) already span coarse world texels where the 4-tap hardware PCF cross
+    // is wide enough; stand down from the blocker search and Vogel disc to save 12-24 taps per distant pixel.
+    if (i >= 2) return -1.0;
     if (uSunPenum <= 0.0 || uLocalSoft.x <= 0.0 || int(uLocalPcss.z) <= 0) return -1.0;
     float ref = ndc.z * 0.5 + 0.5 - uSunBias[i] * (1.0 + slope);
     // `ref` is the deepest a blocker gap in front of this fragment can be, so uSunPenum * ref is the widest

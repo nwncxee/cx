@@ -937,7 +937,7 @@ public sealed unsafe partial class AlloyRenderer
         side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
         if (indirect)
         {
-            if (g >= CullPassVk.CompactBelow) side.DrawIndexedIndirect(CullPassVk.Commands(phase), (long)start * CullPass.CmdUints * sizeof(uint), len);
+            if (CullPassVk.IsSortedBatch(g)) side.DrawIndexedIndirect(CullPassVk.Commands(phase), (long)start * CullPass.CmdUints * sizeof(uint), len);
             else side.DrawIndexedIndirect(CullPassVk.Commands(phase), (long)start * CullPass.CmdUints * sizeof(uint), len,
                                           CullPassVk.Counts(phase), (long)g * sizeof(uint));
         }

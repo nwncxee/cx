@@ -7,7 +7,8 @@ namespace CX.Alloy;
 
 /// <summary>
 /// Quadric-error-metric edge collapse over one index range, implemented in the verified Rust core (<c>cxrs</c>).
-/// Reindexes only -- borders and seams stay locked so attributes survive.
+/// Reindexes only: interior vertices may collapse onto borders/seams, smooth open borders simplify under a
+/// boundary penalty, and 2-sided chart/UV seams collapse in matched twin pairs so attributes stay crack-free.
 /// </summary>
 internal static unsafe class MeshSimplify
 {
@@ -101,17 +102,71 @@ internal static unsafe class MeshSimplify
         for (int v = 0; v < verts; v++)
         {
             int x = v % N, y = v / N;
-            wall[v] = new Vector3(x * 2f, y * 2f, x >= 5 && x <= 6 && y >= 5 && y <= 6 ? -0.3f : 0f);
+            wall[v] = new Vector3(x * 3f, y * 3f, x >= 5 && x <= 6 && y >= 5 && y <= 6 ? -0.3f : 0f);
         }
-        int wn = Run(idx.AsSpan(0, n), wall, tris / 5, MeshLod.Error2, outIdx);
+        // Straight borders simplify losslessly (~22 tris with recess intact), so target 4 tris forces
+        // the uncapped run to flatten the 0.3-unit recess while MaxShift keeps it.
+        int wn = Run(idx.AsSpan(0, n), wall, 4, MeshLod.Error2, outIdx);
         bool recess = false;
         for (int i = 0; i < wn; i++) if (wall[outIdx[i]].Z < -0.29f) recess = true;
         check.Expect(wn > 0 && wn < n, $"the flat part of a large wall still thins ({wn} of {n})");
         check.Expect(recess, "a large mesh keeps a 0.3-unit recess at level 2: no collapse moves a surface past MaxShift");
-        int un = Run(idx.AsSpan(0, n), wall, tris / 5, MeshLod.Error2, outIdx, double.MaxValue);
+        int un = Run(idx.AsSpan(0, n), wall, 4, MeshLod.Error2, outIdx, double.MaxValue);
         bool kept = false;
         for (int i = 0; i < un; i++) if (wall[outIdx[i]].Z < -0.29f) kept = true;
         check.Expect(un > 0 && !kept, "fixture: with no cap the same budget DOES flatten the recess (else the check above proves nothing)");
+
+        // Seamed 4-chart curved dome: LOD1 and LOD2 simplify cleanly without crossing chart boundaries.
+        const int Half = 10, Side = Half + 1;
+        int dVerts = 4 * Side * Side, dTris = 4 * Half * Half * 2;
+        var dPos = new Vector3[dVerts];
+        var dChart = new byte[dVerts];
+        var dIdx = new ushort[dTris * 3];
+        int dv = 0, di = 0;
+        float step = 10f / (Half * 2);
+        for (int qy = 0; qy < 2; qy++)
+            for (int qx = 0; qx < 2; qx++)
+            {
+                byte cid = (byte)(qy * 2 + qx);
+                int b = dv;
+                for (int ly = 0; ly < Side; ly++)
+                    for (int lx = 0; lx < Side; lx++)
+                    {
+                        float px = -5f + step * (qx * Half + lx);
+                        float py = -5f + step * (qy * Half + ly);
+                        float pz = 1.2f * (1f - (px * px + py * py) / 50f);
+                        dPos[dv] = new Vector3(px, py, pz);
+                        dChart[dv] = cid;
+                        dv++;
+                    }
+                for (int ly = 0; ly < Half; ly++)
+                    for (int lx = 0; lx < Half; lx++)
+                    {
+                        int v = b + ly * Side + lx;
+                        dIdx[di++] = (ushort)v; dIdx[di++] = (ushort)(v + 1); dIdx[di++] = (ushort)(v + Side);
+                        dIdx[di++] = (ushort)(v + 1); dIdx[di++] = (ushort)(v + Side + 1); dIdx[di++] = (ushort)(v + Side);
+                    }
+            }
+        var dOut = new ushort[dIdx.Length];
+        int l1 = Run(dIdx, dPos, (int)(dTris * MeshLod.Target1), MeshLod.Error1, dOut, MeshLod.MaxShift1);
+        check.Expect(l1 > 0 && l1 % 3 == 0 && l1 / 3 <= dTris * 55 / 100,
+                     $"seamed dome LOD1 did not simplify enough ({l1 / 3} of {dTris} tris)");
+        bool cross1 = false;
+        foreach (TriCorners tc in MemoryMarshal.Cast<ushort, TriCorners>(dOut.AsSpan(0, l1)))
+            if (tc.A >= dVerts || tc.B >= dVerts || tc.C >= dVerts || tc.A == tc.B || tc.B == tc.C || tc.A == tc.C
+                || dChart[tc.A] != dChart[tc.B] || dChart[tc.B] != dChart[tc.C])
+                cross1 = true;
+        check.Expect(!cross1, "seamed dome LOD1 crossed a chart seam or emitted an invalid triangle");
+
+        int l2 = Run(dIdx, dPos, (int)(dTris * MeshLod.Target2), MeshLod.Error2, dOut, MeshLod.MaxShift2);
+        check.Expect(l2 > 0 && l2 % 3 == 0 && l2 / 3 <= dTris * 25 / 100,
+                     $"seamed dome LOD2 did not simplify enough ({l2 / 3} of {dTris} tris)");
+        bool cross2 = false;
+        foreach (TriCorners tc in MemoryMarshal.Cast<ushort, TriCorners>(dOut.AsSpan(0, l2)))
+            if (tc.A >= dVerts || tc.B >= dVerts || tc.C >= dVerts || tc.A == tc.B || tc.B == tc.C || tc.A == tc.C
+                || dChart[tc.A] != dChart[tc.B] || dChart[tc.B] != dChart[tc.C])
+                cross2 = true;
+        check.Expect(!cross2, "seamed dome LOD2 crossed a chart seam or emitted an invalid triangle");
 
         log.Info(check.Ok ? "MeshSimplify.SelfCheck: passed" : "MeshSimplify.SelfCheck: FAILED");
         return check.Ok;

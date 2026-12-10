@@ -36,10 +36,13 @@ internal static class CullPassVk
         public readonly BufferId[] Sph = new BufferId[2];
         public readonly long[] SphCap = new long[2];
         public readonly int[] SphSlots = new int[2];
+        public readonly BufferId[] Box = new BufferId[2];
+        public readonly long[] BoxCap = new long[2];
+        public readonly int[] BoxSlots = new int[2];
         public int SphAt;
-        /// <summary>The sphere buffer a growth replaced: the bake this frame recorded ahead of the build named it, so
-        /// its id must resolve until that recording has run. Destroyed at the next publish.</summary>
-        public BufferId SphRetired;
+        /// <summary>The bounds buffers a growth replaced: the bake this frame recorded ahead of the build named them,
+        /// so their ids must resolve until that recording has run. Destroyed at the next publish.</summary>
+        public BufferId SphRetired, BoxRetired;
         /// <summary>Indexed by <see cref="Prepass"/>, <see cref="Colour"/>, <see cref="Retest"/> and
         /// <see cref="Mirror"/>, whose set is allocated only once <see cref="MirrorAsked"/>.</summary>
         public readonly BufferId[] Cmd = new BufferId[Phases], Slot = new BufferId[Phases], Cnt = new BufferId[Phases];
@@ -58,6 +61,7 @@ internal static class CullPassVk
         /// must resolve until this frame's list has run. Destroyed at the next build.</summary>
         public ImageId Retired;
         public int PyrW, PyrH, PyrLevels;
+        public float PyrSrcHalfW, PyrSrcHalfH;
         public Matrix4x4 PyrVp;
         public bool Stale, Fresh, RetestPending;
         /// <summary>The pyramid's move-backs as last seen.</summary>
@@ -65,6 +69,7 @@ internal static class CullPassVk
         /// <summary>This frame's list, staged at the cull site; <see cref="Groups"/> 0 means nothing to cut.</summary>
         public CullSrcRec[]? Records;
         public Sphere[]? Spheres;
+        public CullBox[]? Boxes;
         /// <summary>Last source-record upload version and draw count on <see cref="Src"/>, for skipping/tail-uploading unchanged ranges.</summary>
         public int LastSrcVer = -1, LastSrcN;
         /// <summary>The staged bounds are this pass's to publish: a world pass's are, a capture pass's are not.</summary>
@@ -99,8 +104,25 @@ internal static class CullPassVk
     /// <summary>Phase <paramref name="p"/>'s compacted draw-to-record order, on the draw-index point.</summary>
     internal static BufferId Slots(int p) => _s.Slot[p];
 
-    /// <summary>The first sorted batch: from here up a batch is dense, its dropped draws zero-instance commands.</summary>
+    /// <summary>The first blended batch: batches below this are opaque/cutout; only batches satisfying
+    /// <see cref="IsSortedBatch(int)"/> defer to <c>cx_cullsort_c.glsl</c> (dense, zero-instance tail padding).</summary>
     internal static int CompactBelow => _s.Block.CompactBelow;
+
+    /// <summary>True when batch <paramref name="g"/> runs <c>cx_cullsort_c.glsl</c> (dense back-to-front commands);
+    /// false when <c>cx_cull_c.glsl</c> compacts it directly into <see cref="Counts"/> (opaque, cutout, OIT-eligible
+    /// blended, water, and additive).</summary>
+    internal static bool IsSortedBatch(in CullBlock b, int g)
+        => g >= b.CompactBelow && g < b.SortEnd && !(g >= b.NoSortFrom && g < b.NoSortTo);
+
+    /// <inheritdoc cref="IsSortedBatch(in CullBlock, int)"/>
+    internal static bool IsSortedBatch(int g) => IsSortedBatch(in _s.Block, g);
+
+    private static bool HasSortedBatches(in CullBlock b, int groups)
+    {
+        int from = Math.Max(b.CompactBelow, 0);
+        int to = Math.Min(b.SortEnd, groups);
+        return from < to && !(b.NoSortFrom <= from && b.NoSortTo >= to);
+    }
 
     /// <summary>The bounds generation most recently published. The shadow bracket records ahead of this frame's
     /// build, so this is the PREVIOUS frame's bounds there -- which is what the bake culls against by design. Null
@@ -110,17 +132,21 @@ internal static class CullPassVk
     /// <summary>...and how many slots that generation holds: a bake naming a higher slot has no bound for it.</summary>
     internal static int PublishedSphereSlots => _s.SphSlots[_s.SphAt];
 
-    /// <summary>Publish <paramref name="sph"/> as this build's bounds generation: the ring advances and the slot it
-    /// moves to takes the bytes, so the slot it left is still the one a bake recorded before this build reads. False
-    /// when the device refused the buffer (it logged), and that slot then holds no generation.</summary>
-    internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph)
+    /// <summary>Publish <paramref name="sph"/> (and optional tight AABB <paramref name="boxes"/>) as this build's
+    /// bounds generation: the ring advances and the slot it moves to takes the bytes, so the slot it left is still
+    /// the one a bake recorded before this build reads. False when the device refused a buffer (it logged).</summary>
+    internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph,
+                                        ReadOnlySpan<CullBox> boxes = default)
     {
         if (_s.Dev != vk) _s = new CullVkState { Dev = vk };
         var s = _s;
         vk.Destroy(s.SphRetired);
+        vk.Destroy(s.BoxRetired);
         s.SphRetired = default;
+        s.BoxRetired = default;
         int at = s.SphAt ^ 1;
         ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(sph);
+        long boxBytes = Math.Max((long)sph.Length * Unsafe.SizeOf<CullBox>(), Unsafe.SizeOf<CullBox>());
         if (s.Sph[at].IsNull || bytes.Length > s.SphCap[at])
         {
             // retired, not destroyed: this frame's bake recorded the slot it is replacing and runs in the same submit
@@ -129,28 +155,62 @@ internal static class CullPassVk
             s.Sph[at] = vk.CreateBuffer(new BufferDesc(s.SphCap[at], BufferUse.Storage, MemoryKind.Upload, "cull bounds"));
             if (s.Sph[at].IsNull) s.SphCap[at] = 0;
         }
+        if (s.Box[at].IsNull || boxBytes > s.BoxCap[at])
+        {
+            s.BoxRetired = s.Box[at];
+            s.BoxCap[at] = boxBytes;
+            s.Box[at] = vk.CreateBuffer(new BufferDesc(s.BoxCap[at], BufferUse.Storage, MemoryKind.Upload, "cull boxes"));
+            if (s.Box[at].IsNull) s.BoxCap[at] = 0;
+        }
         s.SphSlots[at] = 0;
-        if (s.Sph[at].IsNull) return false;
+        s.BoxSlots[at] = 0;
+        if (s.Sph[at].IsNull || s.Box[at].IsNull) return false;
         cl.UpdateBuffer(s.Sph[at], 0, bytes);
+        UploadBoxesFull(cl, s.Box[at], sph.Length, boxes);
         s.SphSlots[at] = sph.Length;
+        s.BoxSlots[at] = sph.Length;
         s.SphAt = at;
         return true;
     }
 
-    /// <summary>Delta overload of <see cref="PublishSpheres(VkBackend, CommandList, ReadOnlySpan{Sphere})"/>:
-    /// merges the N-2 build's <paramref name="dirtyPrev"/> and this build's <paramref name="dirtyCurr"/>,
-    /// sorts/dedups and coalesces contiguous slot spans into the rotating bounds buffer unless
-    /// <paramref name="full"/> or buffer creation/growth requires a full upload.</summary>
+    private static void UploadBoxesFull(CommandList cl, BufferId dst, int slots, ReadOnlySpan<CullBox> boxes)
+    {
+        int stride = Unsafe.SizeOf<CullBox>();
+        if (boxes.IsEmpty)
+        {
+            cl.ZeroBuffer(dst, 0, Math.Max((long)slots * stride, stride));
+            return;
+        }
+        int copyN = Math.Min(slots, boxes.Length);
+        if (copyN > 0) cl.UpdateBuffer(dst, 0, MemoryMarshal.AsBytes(boxes.Slice(0, copyN)));
+        if (copyN < slots) cl.ZeroBuffer(dst, (long)copyN * stride, (long)(slots - copyN) * stride);
+    }
+
+    /// <summary>Delta overload of <see cref="PublishSpheres(VkBackend, CommandList, ReadOnlySpan{Sphere}, ReadOnlySpan{CullBox})"/>
+    /// without caller boxes (zeros the box buffer so the cull falls back to spheres).</summary>
     internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph,
+                                        ReadOnlySpan<int> dirtyPrev, ReadOnlySpan<int> dirtyCurr, bool full)
+        => PublishSpheres(vk, cl, sph, default, dirtyPrev, dirtyCurr, full);
+
+    /// <summary>Delta overload of <see cref="PublishSpheres(VkBackend, CommandList, ReadOnlySpan{Sphere}, ReadOnlySpan{CullBox})"/>:
+    /// merges the N-2 build's <paramref name="dirtyPrev"/> and this build's <paramref name="dirtyCurr"/>,
+    /// sorts/dedups and coalesces contiguous slot spans into the rotating sphere and box buffers unless
+    /// <paramref name="full"/> or buffer creation/growth requires a full upload.</summary>
+    internal static bool PublishSpheres(VkBackend vk, CommandList cl, ReadOnlySpan<Sphere> sph, ReadOnlySpan<CullBox> boxes,
                                         ReadOnlySpan<int> dirtyPrev, ReadOnlySpan<int> dirtyCurr, bool full)
     {
         if (_s.Dev != vk) _s = new CullVkState { Dev = vk };
         var s = _s;
         vk.Destroy(s.SphRetired);
+        vk.Destroy(s.BoxRetired);
         s.SphRetired = default;
+        s.BoxRetired = default;
         int at = s.SphAt ^ 1;
         ReadOnlySpan<byte> bytes = MemoryMarshal.AsBytes(sph);
-        bool needFull = full || s.Sph[at].IsNull || bytes.Length > s.SphCap[at] || s.SphSlots[at] < sph.Length;
+        int boxStride = Unsafe.SizeOf<CullBox>();
+        long boxBytes = Math.Max((long)sph.Length * boxStride, boxStride);
+        bool needFullSph = full || s.Sph[at].IsNull || bytes.Length > s.SphCap[at] || s.SphSlots[at] < sph.Length;
+        bool needFullBox = full || boxes.IsEmpty || s.Box[at].IsNull || boxBytes > s.BoxCap[at] || s.BoxSlots[at] < sph.Length;
         if (s.Sph[at].IsNull || bytes.Length > s.SphCap[at])
         {
             s.SphRetired = s.Sph[at];
@@ -158,17 +218,23 @@ internal static class CullPassVk
             s.Sph[at] = vk.CreateBuffer(new BufferDesc(s.SphCap[at], BufferUse.Storage, MemoryKind.Upload, "cull bounds"));
             if (s.Sph[at].IsNull) s.SphCap[at] = 0;
         }
-        if (s.Sph[at].IsNull) { s.SphSlots[at] = 0; return false; }
-        if (needFull)
+        if (s.Box[at].IsNull || boxBytes > s.BoxCap[at])
         {
-            cl.UpdateBuffer(s.Sph[at], 0, bytes);
+            s.BoxRetired = s.Box[at];
+            s.BoxCap[at] = boxBytes;
+            s.Box[at] = vk.CreateBuffer(new BufferDesc(s.BoxCap[at], BufferUse.Storage, MemoryKind.Upload, "cull boxes"));
+            if (s.Box[at].IsNull) s.BoxCap[at] = 0;
         }
-        else if (dirtyPrev.Length > 0 || dirtyCurr.Length > 0)
+        if (s.Sph[at].IsNull || s.Box[at].IsNull) { s.SphSlots[at] = 0; s.BoxSlots[at] = 0; return false; }
+        if (needFullSph) cl.UpdateBuffer(s.Sph[at], 0, bytes);
+        if (needFullBox) UploadBoxesFull(cl, s.Box[at], sph.Length, boxes);
+        if ((!needFullSph || !needFullBox) && (dirtyPrev.Length > 0 || dirtyCurr.Length > 0))
         {
             int total = dirtyPrev.Length + dirtyCurr.Length;
             if (total > s.DirtyScratch.Length)
             {
-                cl.UpdateBuffer(s.Sph[at], 0, bytes);
+                if (!needFullSph) cl.UpdateBuffer(s.Sph[at], 0, bytes);
+                if (!needFullBox) UploadBoxesFull(cl, s.Box[at], sph.Length, boxes);
             }
             else
             {
@@ -176,8 +242,8 @@ internal static class CullPassVk
                 dirtyPrev.CopyTo(idx);
                 dirtyCurr.CopyTo(idx.Slice(dirtyPrev.Length));
                 idx.Sort();
-                const int MaxGap = 8; // <= 128 B gap coalescing
-                int stride = Unsafe.SizeOf<Sphere>();
+                const int MaxGap = 8; // <= 128 B / 256 B gap coalescing
+                int sphStride = Unsafe.SizeOf<Sphere>();
                 int k = 0;
                 while (k < idx.Length)
                 {
@@ -192,11 +258,18 @@ internal static class CullPassVk
                         if (next < sph.Length && next - end <= MaxGap) { end = next + 1; k++; continue; }
                         break;
                     }
-                    cl.UpdateBuffer(s.Sph[at], start * stride, MemoryMarshal.AsBytes(sph.Slice(start, end - start)));
+                    if (!needFullSph)
+                        cl.UpdateBuffer(s.Sph[at], (long)start * sphStride, MemoryMarshal.AsBytes(sph.Slice(start, end - start)));
+                    if (!needFullBox && start < boxes.Length)
+                    {
+                        int boxEnd = Math.Min(end, boxes.Length);
+                        cl.UpdateBuffer(s.Box[at], (long)start * boxStride, MemoryMarshal.AsBytes(boxes.Slice(start, boxEnd - start)));
+                    }
                 }
             }
         }
         s.SphSlots[at] = sph.Length;
+        s.BoxSlots[at] = sph.Length;
         s.SphAt = at;
         return true;
     }
@@ -209,18 +282,30 @@ internal static class CullPassVk
     /// <c>/alloy cull 0</c>) stages no list, so none from an older pass stays armed -- but a world pass still
     /// publishes its bounds, which the shadow bake reads whether or not this pass cuts anything with them.</summary>
     internal static unsafe void Stage(int groups, int drawN, CullSrcRec[] src, Sphere[] sph, int sphereSlots,
-                                      float lodScale, int compactBelow, Vector3 eye, Matrix4x4* vp)
+                                      float lodScale, int compactBelow, Vector3 eye, Matrix4x4* vp,
+                                      CullBox[]? boxes = null, int noSortFrom = 0, int noSortTo = 0, int sortEnd = -1)
     {
         var s = _s;
-        s.Spheres = sph; s.SphereSlots = sphereSlots;
+        s.Spheres = sph; s.Boxes = boxes; s.SphereSlots = sphereSlots;
         s.Publish = groups > 0 && drawN > 0;
         s.Groups = CullPass.Mode > CullPass.ModeOff && drawN > 0 ? groups : 0;
         if (s.Groups <= 0) return;
         s.Records = src; s.DrawN = drawN;
+        int cb = Math.Clamp(compactBelow, 0, groups);
+        int se = sortEnd < 0 ? groups : Math.Clamp(sortEnd, cb, groups);
+        int nsf = Math.Clamp(noSortFrom, 0, groups);
+        int nst = Math.Clamp(noSortTo, nsf, groups);
+        float lodBias = MathF.Max(Lod.Bias.V, 0.01f);
+        float lodPx1 = MeshLod.On ? Lod.Px1.V / lodBias : 0f;
+        float lodPx2 = MeshLod.On ? MathF.Min(Lod.Px2.V, Lod.Px1.V) / lodBias : 0f;
+        float hlodDist = Lod.Hlod.V ? MathF.Max(Lod.HlodDist.V, 0f) : 0f;
+        float smallPx = MathF.Max(Lod.SmallPx.V, 0f);
         s.Block = new CullBlock
         {
             DrawN = drawN, Vp = *vp, PyrVp = *vp, LodPx = MathF.Max(CullPass.LodPx, 0f), LodScale = lodScale,
-            ClipZ = NoClipPlane, CompactBelow = Math.Clamp(compactBelow, 0, groups), Eye = new Vector4(eye, 0f),
+            ClipZ = NoClipPlane, CompactBelow = cb, NoSortFrom = nsf, NoSortTo = nst, SortEnd = se,
+            LodPx1 = lodPx1, LodPx2 = lodPx2, HlodDist = hlodDist, SmallPx = smallPx,
+            Eye = new Vector4(eye, 0f),
         };
         CullPass.Planes(in *vp, s.Block.Planes, eye);
         float opaque = CullPass.FogCull ? SceneFog.OpaqueDistance() : float.PositiveInfinity;
@@ -245,7 +330,8 @@ internal static class CullPassVk
         if (publish && s.Spheres != null)
         {
             AlloyRenderer.TakeCullSphereDirty(out ReadOnlySpan<int> dirtyPrev, out ReadOnlySpan<int> dirtyCurr, out bool full);
-            if (!PublishSpheres(vk, cl, s.Spheres.AsSpan(0, s.SphereSlots), dirtyPrev, dirtyCurr, full))
+            ReadOnlySpan<CullBox> boxSpan = s.Boxes != null ? s.Boxes.AsSpan(0, Math.Min(s.SphereSlots, s.Boxes.Length)) : default;
+            if (!PublishSpheres(vk, cl, s.Spheres.AsSpan(0, s.SphereSlots), boxSpan, dirtyPrev, dirtyCurr, full))
             {
                 log.Always("CullPassVk: the device REFUSED the cull bounds buffer -- no visibility test and no shadow bounds");
                 return false;
@@ -405,7 +491,7 @@ internal static class CullPassVk
         b.HiZ = hiZ ? 1 : 0;
         Matrix4x4 vp = b.Vp;
         b.PyrVp = hiZ && p == Prepass ? s.PyrVp : vp;
-        b.PyrSize = new Vector2(s.PyrW, s.PyrH);
+        b.PyrSize = new Vector2(s.PyrSrcHalfW > 0f ? s.PyrSrcHalfW : s.PyrW, s.PyrSrcHalfH > 0f ? s.PyrSrcHalfH : s.PyrH);
         b.MaxLod = Math.Max(s.PyrLevels - 1, 0);
         int groups1D = (b.DrawN + CullPass.GroupSize - 1) / CullPass.GroupSize;
         Span<byte> blk = stackalloc byte[Std140.BlockBytes<CullBlock>()];
@@ -419,15 +505,15 @@ internal static class CullPassVk
         [
             new(CullPass.BindSrc, s.Src), new(CullPass.BindSphere, s.Sph[s.SphAt]), new(CullPass.BindCmd, s.Cmd[p]),
             new(CullPass.BindOutSlot, s.Slot[p]), new(CullPass.BindCount, s.Cnt[p]), new(CullPass.BindKey, s.Key),
-            new(CullPass.BindRej, s.Rej),
+            new(CullPass.BindRej, s.Rej), new(CullPass.BindBox, s.Box[s.SphAt]),
         ];
         cl.SetPipeline(s.Prog);
         VkBindTally.Count(VkBindBy.Compute);
         cl.BindSet(0, new BindSet(ubo, storage, pyr, default));
         cl.Dispatch(groups1D);
         // the rank reads keys every invocation of the cull wrote: the backend's barrier after a dispatch orders it.
-        // The retest places no sorted draw: the prepass never draws them and the stage returns early on each.
-        if (b.CompactBelow >= groups || p == Retest) return;
+        // Skip the O(N^2) sort dispatch completely whenever no batch requires back-to-front ordering (or on retest).
+        if (p == Retest || !HasSortedBatches(in b, groups)) return;
         ReadOnlySpan<BufferBinding> sortStorage =
         [
             new(CullPass.BindSrc, s.Src), new(CullPass.BindCmd, s.Cmd[p]), new(CullPass.BindOutSlot, s.Slot[p]),
@@ -449,6 +535,8 @@ internal static class CullPassVk
         vk.Destroy(s.Retired);
         s.Retired = default;
         if (!s.Ran || !Occludes || !EnsurePyramid(vk, w / 2, h / 2)) return;
+        s.PyrSrcHalfW = w * 0.5f;
+        s.PyrSrcHalfH = h * 0.5f;
         Reduce(cl, depth);
         s.Fresh = true;
         s.Stale = true;
@@ -498,6 +586,7 @@ internal static class CullPassVk
         if (!s.Pyr.IsNull && w == s.PyrW && h == s.PyrH) return true;
         s.Retired = s.Pyr;
         s.Stale = false;
+        s.PyrSrcHalfW = 0f; s.PyrSrcHalfH = 0f;
         int levels = 1;
         while ((w >> levels) > 0 || (h >> levels) > 0) levels++;
         s.Pyr = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, w, h, 1, levels, 1, 1,
@@ -528,7 +617,7 @@ internal static class CullPassVk
         sph[9].Center.X = 500f;
         Matrix4x4 vp = Matrix4x4.CreateLookAt(Vector3.Zero, new Vector3(0, 0, -10), Vector3.UnitY)
                      * Matrix4x4.CreatePerspectiveFieldOfView(1.0f, 1.0f, 1f, 100f);
-        var b = new CullBlock { DrawN = drawN, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 2 };
+        var b = new CullBlock { DrawN = drawN, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 2, SortEnd = groups };
         CullPass.Planes(in vp, b.Planes, Vector3.Zero);
         var cnt = new uint[groups];
         var slot = new int[drawN];
@@ -566,17 +655,21 @@ internal static class CullPassVk
             "an upload after the mirror fixture buys no mirror set: the ask is a session's own, so one that never "
             + "reflects holds no output set and its first mirror frame is the frame that asks");
         if (!Occlusion(vk, check, src, sph, ref b)) return false;
+        if (!TightBoxOcclusionCheck(vk, check, vp)) return false;
+        if (!LodDeviceCheck(vk, check, vp)) return false;
+        if (!OitNoSortDeviceCheck(vk, check, vp)) return false;
+        if (!HlodAndSmallPropDeviceCheck(vk, check, vp)) return false;
         log.Info(check.Ok ? "CullPassVk.DeviceCheck: passed" : "CullPassVk.DeviceCheck: FAILED -- see above");
         return check.Ok;
     }
 
     /// <summary>One fixture submit, then the colour set read back into the three arrays.</summary>
     private static bool Run(VkBackend vk, Checker check, CullSrcRec[] src, Sphere[] sph, ref CullBlock b,
-                            uint[] cnt, int[] slot, DrawCmdRec[] cmd)
+                            uint[] cnt, int[] slot, DrawCmdRec[] cmd, CullBox[]? boxes = null)
     {
         CommandList cl = _s.Cmds!;
         cl.Reset();
-        bool ran = PublishSpheres(vk, cl, sph) && Upload(vk, cl, cnt.Length, src.Length, src);
+        bool ran = PublishSpheres(vk, cl, sph, boxes != null ? boxes.AsSpan() : default) && Upload(vk, cl, cnt.Length, src.Length, src);
         if (ran) { Phase(cl, Prepass, cnt.Length, ref b, false); Phase(cl, Colour, cnt.Length, ref b, false); }
         ran = ran && vk.Submit(cl);
         check.Expect(ran, "the fixture's submit runs");
@@ -753,12 +846,13 @@ internal static class CullPassVk
     /// <summary>One occlusion fixture submit: <paramref name="texels"/> into the depth, reduced into the pyramid (as the
     /// prior frame's when <paramref name="stale"/>), phase <paramref name="p"/> run, its set read back.</summary>
     private static bool Fixture(VkBackend vk, Checker check, ImageId depth, float[] texels, CullSrcRec[] src, Sphere[] sph,
-                                ref CullBlock b, int p, bool stale, uint[] cnt, int[] slot)
+                                ref CullBlock b, int p, bool stale, uint[] cnt, int[] slot, CullBox[]? boxes = null)
     {
         var s = _s;
         CommandList cl = _s.Cmds!;
         cl.Reset();
-        bool ran = vk.Upload(depth, 0, 0, MemoryMarshal.AsBytes(texels.AsSpan())) && PublishSpheres(vk, cl, sph)
+        bool ran = vk.Upload(depth, 0, 0, MemoryMarshal.AsBytes(texels.AsSpan()))
+                && PublishSpheres(vk, cl, sph, boxes != null ? boxes.AsSpan() : default)
                 && Upload(vk, cl, cnt.Length, src.Length, src);
         if (ran)
         {
@@ -771,6 +865,181 @@ internal static class CullPassVk
         bool read = ran && vk.ReadBack(s.Cnt[p], MemoryMarshal.AsBytes(cnt.AsSpan())) && vk.ReadBack(s.Slot[p], MemoryMarshal.AsBytes(slot.AsSpan()));
         check.Expect(!ran || read, $"phase {p}'s set reads back");
         return read;
+    }
+
+    /// <summary>Tight world-AABB + exact 2x2 Hi-Z + elongated horizon multi-tap on device: a wide flat ground tile
+    /// tucked below a near horizon wall (with open sky 0.0 reversed-Z above row 32) is occluded by its tight AABB,
+    /// whereas the identical draw using sphere fallback (2r cube) leaks into sky and survives.</summary>
+    private static bool TightBoxOcclusionCheck(VkBackend vk, Checker check, Matrix4x4 vp)
+    {
+        var s = _s;
+        ImageId depth = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.R32F, FixtureDepth, FixtureDepth, 1, 1, 1, 1,
+                                                     ImageUse.Sampled | ImageUse.CopyDst, "cull tight-box depth"));
+        check.Expect(!depth.IsNull && EnsurePyramid(vk, FixtureDepth / 2, FixtureDepth / 2), "tight-box depth and pyramid exist");
+        if (!check.Ok) { vk.Destroy(depth); return false; }
+        // Bottom half (rows 0..31) = near wall at reversed-Z 0.95 (GL depth 0.05); top half (rows 32..63) = open sky 0.0 (GL depth 1.0).
+        var horizon = new float[FixtureDepth * FixtureDepth];
+        horizon.AsSpan(0, FixtureDepth * (FixtureDepth / 2)).Fill(0.95f);
+        var src = new CullSrcRec[2];
+        CullPass.Pack(ref src[0], 30, 0, 0, 0, 0, 0);
+        CullPass.Pack(ref src[1], 30, 0, 0, 1, 1, 1);
+        var sph = new Sphere[2];
+        sph[0] = new Sphere { Center = new Vector3(0f, -2f, -10f), Radius = 4.13f };
+        sph[1] = sph[0];
+        var boxes = new CullBox[2];
+        // Draw 0: tight wide flat ground tile strictly below the horizon wall (width 8m, height 0.4m).
+        boxes[0] = new CullBox { Min = new Vector4(-4f, -2.2f, -11f, 0f), Max = new Vector4(4f, -1.8f, -9f, 0f) };
+        // Draw 1: zero box -> falls back to sphere cube [-4.13..+4.13], whose top reaches y=+2.13 (open sky).
+        boxes[1] = default;
+        var b = new CullBlock { DrawN = 2, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 2, SortEnd = 2 };
+        CullPass.Planes(in vp, b.Planes, Vector3.Zero);
+        var cnt = new uint[2];
+        var slot = new int[2];
+        bool ok = Fixture(vk, check, depth, horizon, src, sph, ref b, Colour, false, cnt, slot, boxes);
+        check.Expect(!ok || cnt[0] == 0 && cnt[1] == 1,
+            $"tight flat AABB below horizon wall is occluded while sphere-cube fallback leaks into sky (got tight={cnt[0]}, sphere={cnt[1]})");
+        s.Fresh = s.Stale = s.RetestPending = false;
+        vk.Destroy(depth);
+        return ok;
+    }
+
+    /// <summary>GPU mesh LOD command substitution: near keeps LOD0, mid switches to LOD1, far switches to LOD2, and
+    /// an absent LOD2 falls back cleanly to LOD1.</summary>
+    private static bool LodDeviceCheck(VkBackend vk, Checker check, Matrix4x4 vp)
+    {
+        const int n = 4;
+        var src = new CullSrcRec[n];
+        var sph = new Sphere[n];
+        CullPass.Pack(ref src[0], 100, 20, 0, 0, 0, 0, 50, 400, 20, 600);
+        CullPass.Pack(ref src[1], 100, 20, 1, 1, 0, 0, 50, 400, 20, 600);
+        CullPass.Pack(ref src[2], 100, 20, 2, 2, 0, 0, 50, 400, 20, 600);
+        CullPass.Pack(ref src[3], 100, 20, 3, 3, 0, 0, 50, 400, 0, 0);
+        sph[0] = new Sphere { Center = new Vector3(0f, 0f, -5f), Radius = 1f };   // px = 216 -> LOD0
+        sph[1] = new Sphere { Center = new Vector3(0f, 0f, -15f), Radius = 1f };  // px = 72  -> LOD1
+        sph[2] = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1f };  // px = 27  -> LOD2
+        sph[3] = new Sphere { Center = new Vector3(0f, 0f, -40f), Radius = 1f };  // px = 27, no LOD2 -> LOD1
+        var b = new CullBlock
+        {
+            DrawN = n, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 1, SortEnd = 1,
+            LodScale = 540f, LodPx1 = 100f, LodPx2 = 40f,
+        };
+        CullPass.Planes(in vp, b.Planes, Vector3.Zero);
+        var cnt = new uint[1];
+        var slot = new int[n];
+        var cmd = new DrawCmdRec[n];
+        if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd)) return false;
+        bool ok = cnt[0] == n;
+        for (int o = 0; o < n && ok; o++)
+        {
+            int d = slot[o];
+            (uint wantCnt, uint wantFirst) = d switch
+            {
+                0 => (100u, 10u),
+                1 => (50u, 200u),
+                2 => (20u, 300u),
+                3 => (50u, 200u),
+                _ => (0u, 0u),
+            };
+            ok &= cmd[o].Count == wantCnt && cmd[o].FirstIndex == wantFirst && cmd[o].InstanceCount == 1u;
+        }
+        check.Expect(ok, "GPU mesh LOD selects LOD0 near, LOD1 mid, LOD2 far, and falls back to LOD1 when LOD2 is absent");
+        return ok;
+    }
+
+    /// <summary>Order-independent batches ([NoSortFrom, NoSortTo) OIT and >= SortEnd water/additive) compact directly
+    /// without running cx_cullsort_c.glsl, while decals and OIT sit-outs outside that span still rank-sort.</summary>
+    private static bool OitNoSortDeviceCheck(VkBackend vk, Checker check, Matrix4x4 vp)
+    {
+        // Pure order-independent case: 3 batches (0=opaque, 1=OIT, 2=additive), HasSortedBatches == false.
+        const int drawN = 6, groups = 3;
+        var src = new CullSrcRec[drawN];
+        var sph = new Sphere[drawN];
+        for (int g = 0; g < groups; g++)
+        {
+            int d0 = g * 2, d1 = d0 + 1;
+            CullPass.Pack(ref src[d0], 30 + d0, 0, d0, d0, g, d0);
+            CullPass.Pack(ref src[d1], 30 + d1, 0, d1, d1, g, d0);
+            sph[d0] = new Sphere { Center = new Vector3(0f, 0f, -10f), Radius = 1f };
+            sph[d1] = new Sphere { Center = new Vector3(500f, 0f, -10f), Radius = 1f }; // off-frustum
+        }
+        var b = new CullBlock
+        {
+            DrawN = drawN, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane,
+            CompactBelow = 1, NoSortFrom = 1, NoSortTo = 2, SortEnd = 2,
+        };
+        CullPass.Planes(in vp, b.Planes, Vector3.Zero);
+        check.Expect(!HasSortedBatches(in b, groups) && !IsSortedBatch(in b, 1) && !IsSortedBatch(in b, 2),
+            "order-independent OIT and additive batches report HasSortedBatches == false");
+        var cnt = new uint[groups];
+        var slot = new int[drawN];
+        var cmd = new DrawCmdRec[drawN];
+        if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd)) return false;
+        check.Expect(cnt[0] == 1 && cnt[1] == 1 && cnt[2] == 1
+                  && slot[0] == 0 && slot[2] == 2 && slot[4] == 4
+                  && cmd[2].Count == 32u && cmd[2].InstanceCount == 1u
+                  && cmd[4].Count == 34u && cmd[4].InstanceCount == 1u,
+            $"OIT and additive batches compact directly when rank sort is skipped (got cnt={cnt[0]},{cnt[1]},{cnt[2]})");
+        return check.Ok;
+    }
+
+    /// <summary>HLOD member (mode 1) vs proxy (mode 2) clean handoff at uHlodDist with zero overlap/gap, plus
+    /// small-prop clutter screen-size culling (uSmallPx).</summary>
+    private static bool HlodAndSmallPropDeviceCheck(VkBackend vk, Checker check, Matrix4x4 vp)
+    {
+        const int n = 4;
+        var src = new CullSrcRec[n];
+        var sph = new Sphere[n];
+        var boxes = new CullBox[n];
+        for (int k = 0; k < n; k++)
+        {
+            CullPass.Pack(ref src[k], 30 + k, 0, k, k, 0, 0);
+            sph[k] = new Sphere { Center = new Vector3(0f, 0f, -20f), Radius = 1f };
+        }
+        // Chunk (0,0) centre=(20,20) cd=28.3m < 60m -> member 0 kept, proxy 1 culled.
+        // Chunk (2,0) centre=(100,20) cd=102m >= 60m -> member 2 culled, proxy 3 kept.
+        boxes[0].Min.W = CullPass.EncodeHlod(0, 0, CullPass.HlodMember);
+        boxes[1].Min.W = CullPass.EncodeHlod(0, 0, CullPass.HlodProxy);
+        boxes[2].Min.W = CullPass.EncodeHlod(2, 0, CullPass.HlodMember);
+        boxes[3].Min.W = CullPass.EncodeHlod(2, 0, CullPass.HlodProxy);
+        var b = new CullBlock { DrawN = n, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 1, SortEnd = 1, HlodDist = 60f };
+        CullPass.Planes(in vp, b.Planes, Vector3.Zero);
+        var cnt = new uint[1];
+        var slot = new int[n];
+        var cmd = new DrawCmdRec[n];
+        if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd, boxes)) return false;
+        check.Expect(cnt[0] == 2 && Same(slot.AsSpan(0, 2), [0, 3]),
+            $"HLOD at uHlodDist=60m keeps near member 0 and far proxy 3 with zero overlap/gap (got cnt={cnt[0]})");
+
+        b.HlodDist = 0f;
+        if (!Run(vk, check, src, sph, ref b, cnt, slot, cmd, boxes)) return false;
+        check.Expect(cnt[0] == 2 && Same(slot.AsSpan(0, 2), [0, 2]),
+            $"HLOD off (uHlodDist=0) keeps both members 0, 2 and hides both proxies (got cnt={cnt[0]})");
+
+        // Small-prop clutter culling: r=0.2 at z=-50, LodScale=540 -> screen radius = 2.16 px.
+        // With LodPx=0.5, SmallPx=3.5: draw 0 (clutter Max.W=1) is culled; draw 1 (non-clutter Max.W=0) survives.
+        var spSrc = new CullSrcRec[2];
+        var spSph = new Sphere[2];
+        var spBox = new CullBox[2];
+        for (int k = 0; k < 2; k++)
+        {
+            CullPass.Pack(ref spSrc[k], 30, 0, k, k, 0, 0);
+            spSph[k] = new Sphere { Center = new Vector3(0f, 0f, -50f), Radius = 0.2f };
+        }
+        spBox[0].Max.W = 1f;
+        spBox[1].Max.W = 0f;
+        var sb = new CullBlock
+        {
+            DrawN = 2, Vp = vp, PyrVp = vp, ClipZ = NoClipPlane, CompactBelow = 1, SortEnd = 1,
+            LodPx = 0.5f, LodScale = 540f, SmallPx = 3.5f,
+        };
+        CullPass.Planes(in vp, sb.Planes, Vector3.Zero);
+        var spCnt = new uint[1];
+        var spSlot = new int[2];
+        var spCmd = new DrawCmdRec[2];
+        if (!Run(vk, check, spSrc, spSph, ref sb, spCnt, spSlot, spCmd, spBox)) return false;
+        check.Expect(spCnt[0] == 1 && spSlot[0] == 1,
+            $"small-prop clutter under uSmallPx is culled while equal-radius non-clutter survives (got cnt={spCnt[0]}, slot={spSlot[0]})");
+        return check.Ok;
     }
 
     /// <summary>The same values in any order: a compacting batch's survivors land in atomic order.</summary>

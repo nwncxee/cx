@@ -295,7 +295,17 @@ public sealed unsafe partial class CasterPass
                 int d = _gAt[i];
                 bool oldSkip = d < 0;
                 long oldKey = d >= 0 ? _gKey[d] : 0;
-                if (newSkip == oldSkip && (newSkip || newKey == oldKey)) continue;
+                if (newSkip == oldSkip && (newSkip || newKey == oldKey))
+                {
+                    // Bindless masked casters keep one batch key across texture upgrades, so a preview->full-res
+                    // alpha-hole refinement still needs a localized static-set rebake without moving batches.
+                    if (!newSkip && ((int)(newKey >> KeyStage) & 3) != StageSolid)
+                    {
+                        if (_sMoverCount < _sMoverIdx.Length) _sMoverIdx[_sMoverCount++] = i;
+                        if (_moverCount < _moverIdx.Length) _moverIdx[_moverCount++] = i;
+                    }
+                    continue;
+                }
                 bool alreadyStaged = _admit.StagedLiveCount < 0 || i < _admit.StagedLiveCount;
                 if (alreadyStaged)
                 {

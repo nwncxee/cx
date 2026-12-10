@@ -299,6 +299,16 @@ float CxReachCut(vec3 cLin)
     return clamp((lum - uLightFloor * at.x) / max(lum + uLightFloor * at.y, 1e-8), 0.0, 1.0);
 }
 
+/// Smooth distance fade for light.fardist (uBorderColor.w; 0 = off), measured to the light's effective sphere
+/// surface via viewDepth so every stage (fragment, vertex, compute) shares one definition.
+float CxLightFarFade(float viewDepth, float radius, float rw)
+{
+    float lFar = uBorderColor.w;
+    if (lFar <= 0.0) return 1.0;
+    float rEff = radius * sqrt(clamp(rw, 0.0, 1.0));
+    return 1.0 - smoothstep(lFar * 0.75, lFar, max(viewDepth - rEff, 0.0));
+}
+
 // light.relevance: how brightly light `li` could reach `worldPos` -- CxPointLight's curve and reach fade
 // times the colour's luma, zero at and past the reach. Continuous in position, so a per-fragment cut on
 // it has no edge to draw. Ratios only: the global gain and the rim exponent cancel out of them.
@@ -531,6 +541,12 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
         vec3 cLin = CxLightLinear(cs.rgb);
         float rw = min(r2, CxReachCut(abs(cLin)));
         if (rw <= 0.0 || (rw < 1e29 && f2 > rw)) continue;
+        if (uBorderColor.w > 0.0)
+        {
+            float farW = CxLightFarFade(viewDepth, pr.w, rw);
+            if (farW <= 0.0) continue;
+            cLin *= farW;
+        }
         int slot = CxLightSlot(int(cs.w));
         float invD = inversesqrt(max(dd, 1e-8));
         vec3 L = d * invD;
@@ -667,6 +683,12 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
         vec3 cLin = CxLightLinear(cs.rgb);
         float rw = min(r2, CxReachCut(abs(cLin)));
         if (rw <= 0.0 || (rw < 1e29 && f2 > rw)) continue;
+        if (uBorderColor.w > 0.0)
+        {
+            float farW = CxLightFarFade(viewDepth, pr.w, rw);
+            if (farW <= 0.0) continue;
+            cLin *= farW;
+        }
         int slot = CxLightSlot(w);
         float invD = inversesqrt(max(dd, 1e-8));
         vec3 L = d * invD;
@@ -860,6 +882,12 @@ vec3 CxClusteredLightLm(vec3 worldPos, vec3 N, vec3 V, float viewDepth, float on
 #endif
         vec3 c, L; float att, f2, ndlRaw, ndl;
         if (!CxPointLight(pr, cs.rgb, worldPos, N, c, L, att, f2, ndlRaw, ndl)) continue;
+        if (uBorderColor.w > 0.0)
+        {
+            float farW = CxLightFarFade(viewDepth, pr.w, min(uReach > 0.0 ? uReach * uReach : 1.0, CxReachCut(abs(c))));
+            if (farW <= 0.0) continue;
+            c *= farW;
+        }
         // CX-188 budget: every budget's score, taken HERE -- before relW scales the colour and before any
         // surface term joins it, which is what keeps the membership contour low-frequency (see CxLightRank).
         float rank = CxLightRank(att, c, f2);

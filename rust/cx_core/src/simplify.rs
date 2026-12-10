@@ -14,7 +14,15 @@ pub const MAX_SHIFT: f64 = 0.02;
 const MIX_X: i64 = 0x9E37_79B1;
 const MIX_Y: i64 = 0x85EB_CA77;
 const MIX_Z: i64 = 0xC2B2_AE3D;
-const MIX: i64 = 0x9E37_79B9_7F4A_7C15u64 as i64;
+const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
+
+/// Squared-distance weight for perpendicular penalty planes on true open mesh borders.
+const W_BORDER: f64 = 16.0;
+/// Squared-distance weight (per side) for perpendicular penalty planes on 2-sided seam edges.
+const W_SEAM: f64 = 1.0;
+/// Cosine threshold between a border vertex's two incident border edges: smoother than ~32° bend
+/// (`cos <= -0.85`) is classified as `Border`; sharper bends stay `Locked` corners.
+const BORDER_CORNER_COS: f64 = -0.85;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -61,16 +69,21 @@ struct Quadric {
 impl Quadric {
     #[inline]
     fn add_plane(&mut self, p: TriPlane) {
-        self.xx += p.nx * p.nx;
-        self.xy += p.nx * p.ny;
-        self.xz += p.nx * p.nz;
-        self.xw += p.nx * p.d;
-        self.yy += p.ny * p.ny;
-        self.yz += p.ny * p.nz;
-        self.yw += p.ny * p.d;
-        self.zz += p.nz * p.nz;
-        self.zw += p.nz * p.d;
-        self.ww += p.d * p.d;
+        self.add_weighted_plane(p, 1.0);
+    }
+
+    #[inline]
+    fn add_weighted_plane(&mut self, p: TriPlane, w: f64) {
+        self.xx += w * p.nx * p.nx;
+        self.xy += w * p.nx * p.ny;
+        self.xz += w * p.nx * p.nz;
+        self.xw += w * p.nx * p.d;
+        self.yy += w * p.ny * p.ny;
+        self.yz += w * p.ny * p.nz;
+        self.yw += w * p.ny * p.d;
+        self.zz += w * p.nz * p.nz;
+        self.zw += w * p.nz * p.d;
+        self.ww += w * p.d * p.d;
     }
 
     #[inline]
@@ -148,7 +161,7 @@ fn min_nan_prop(a: f64, b: f64) -> f64 {
 }
 
 #[inline]
-fn plane(pos: &[Vec3], a: usize, b: usize, c: usize) -> TriPlane {
+fn plane_local(pos: &[Vec3], ox: f64, oy: f64, oz: f64, a: usize, b: usize, c: usize) -> TriPlane {
     let pa = pos[a];
     let pb = pos[b];
     let pc = pos[c];
@@ -168,7 +181,35 @@ fn plane(pos: &[Vec3], a: usize, b: usize, c: usize) -> TriPlane {
     let nx = nx / len;
     let ny = ny / len;
     let nz = nz / len;
-    let d = -(nx * (pa.x as f64) + ny * (pa.y as f64) + nz * (pa.z as f64));
+    let px = (pa.x as f64) - ox;
+    let py = (pa.y as f64) - oy;
+    let pz = (pa.z as f64) - oz;
+    let d = -(nx * px + ny * py + nz * pz);
+    TriPlane { nx, ny, nz, d }
+}
+
+/// Perpendicular penalty plane passing through edge `(u, v)` and orthogonal to triangle normal `tri`.
+#[inline]
+fn edge_plane(pos: &[Vec3], ox: f64, oy: f64, oz: f64, u: usize, v: usize, tri: TriPlane) -> TriPlane {
+    let pu = pos[u];
+    let pv = pos[v];
+    let ex = (pv.x - pu.x) as f64;
+    let ey = (pv.y - pu.y) as f64;
+    let ez = (pv.z - pu.z) as f64;
+    let nx = ey * tri.nz - ez * tri.ny;
+    let ny = ez * tri.nx - ex * tri.nz;
+    let nz = ex * tri.ny - ey * tri.nx;
+    let len = sqrt_f64(nx * nx + ny * ny + nz * nz);
+    if !(len >= 1e-20) {
+        return TriPlane::default();
+    }
+    let nx = nx / len;
+    let ny = ny / len;
+    let nz = nz / len;
+    let px = (pu.x as f64) - ox;
+    let py = (pu.y as f64) - oy;
+    let pz = (pu.z as f64) - oz;
+    let d = -(nx * px + ny * py + nz * pz);
     TriPlane { nx, ny, nz, d }
 }
 
@@ -213,105 +254,559 @@ fn splice(head: &mut [i32], tail: &mut [i32], next: &mut [i32], from: usize, to:
     tail[from] = -1;
 }
 
-fn lock_seams(idx: &[u16], pos: &[Vec3], locked: &mut [bool]) {
-    let mut slots: usize = 1;
-    while slots < idx.len().saturating_mul(2) {
-        slots <<= 1;
-    }
-    let mask = slots - 1;
-    let mut key = vec![0i64; slots];
-    let mut owner = vec![0usize; slots];
-    let mut used = vec![false; slots];
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum VertKind {
+    Interior,
+    Border,
+    Seam,
+    Locked,
+}
 
-    for &vi in idx {
-        let v = vi as usize;
-        let p = pos[v];
-        let bx = p.x.to_bits() as i32 as i64;
-        let by = p.y.to_bits() as i32 as i64;
-        let bz = p.z.to_bits() as i32 as i64;
-        let k = bx.wrapping_mul(MIX_X) ^ by.wrapping_mul(MIX_Y) ^ bz.wrapping_mul(MIX_Z);
-        let mut s = ((k ^ (k >> 29)) as usize) & mask;
-        while used[s] && key[s] != k {
-            s = (s + 1) & mask;
+#[inline]
+fn pos_bits(p: Vec3) -> (u32, u32, u32) {
+    let x = if p.x == 0.0 { 0 } else { p.x.to_bits() };
+    let y = if p.y == 0.0 { 0 } else { p.y.to_bits() };
+    let z = if p.z == 0.0 { 0 } else { p.z.to_bits() };
+    (x, y, z)
+}
+
+struct EdgeTable {
+    keys: Vec<u64>,
+    counts: Vec<u32>,
+    mask: usize,
+}
+
+impl EdgeTable {
+    fn new(expected_edges: usize) -> Self {
+        let min_slots = expected_edges.saturating_mul(2).max(4);
+        let mut slots: usize = 4;
+        while slots < min_slots {
+            slots <<= 1;
         }
-        if !used[s] {
-            used[s] = true;
-            key[s] = k;
-            owner[s] = v;
-            continue;
+        Self {
+            keys: vec![u64::MAX; slots],
+            counts: vec![0u32; slots],
+            mask: slots - 1,
         }
-        if owner[s] == v {
-            continue;
+    }
+
+    #[inline]
+    fn key(a: usize, b: usize) -> u64 {
+        let (lo, hi) = if a < b { (a as u64, b as u64) } else { (b as u64, a as u64) };
+        (lo << 32) | hi
+    }
+
+    #[inline]
+    fn slot(&self, k: u64) -> usize {
+        let h = (k ^ (k >> 32)).wrapping_mul(MIX);
+        ((h ^ (h >> 29)) as usize) & self.mask
+    }
+
+    fn inc(&mut self, a: usize, b: usize) {
+        let k = Self::key(a, b);
+        let mut s = self.slot(k);
+        while self.keys[s] != u64::MAX && self.keys[s] != k {
+            s = (s + 1) & self.mask;
         }
-        locked[v] = true;
-        locked[owner[s]] = true;
+        if self.keys[s] == u64::MAX {
+            self.keys[s] = k;
+        }
+        self.counts[s] = self.counts[s].saturating_add(1);
+    }
+
+    #[inline]
+    fn get(&self, a: usize, b: usize) -> u32 {
+        let k = Self::key(a, b);
+        let mut s = self.slot(k);
+        while self.keys[s] != u64::MAX && self.keys[s] != k {
+            s = (s + 1) & self.mask;
+        }
+        if self.keys[s] == k { self.counts[s] } else { 0 }
     }
 }
 
 #[inline]
-fn edge_key(a: u16, b: u16) -> i64 {
-    if a < b {
-        ((a as i64) << 20) | (b as i64)
+fn record_nbr(n0: &mut [usize], n1: &mut [usize], deg: &mut [u8], u: usize, v: usize) {
+    if n0[u] == v || n1[u] == v {
+        return;
+    }
+    if n0[u] == usize::MAX {
+        n0[u] = v;
+        deg[u] = 1;
+    } else if n1[u] == usize::MAX {
+        n1[u] = v;
+        deg[u] = 2;
     } else {
-        ((b as i64) << 20) | (a as i64)
+        deg[u] = deg[u].saturating_add(1);
     }
 }
 
 #[inline]
-fn edge_slot(k: i64, mask: usize) -> usize {
-    ((k.wrapping_mul(MIX) >> 40) as usize) & mask
+fn is_smooth_corner(pos: &[Vec3], v: usize, n0: usize, n1: usize, max_cos: f64) -> bool {
+    let pv = pos[v];
+    let p0 = pos[n0];
+    let p1 = pos[n1];
+    let ax = (p0.x - pv.x) as f64;
+    let ay = (p0.y - pv.y) as f64;
+    let az = (p0.z - pv.z) as f64;
+    let bx = (p1.x - pv.x) as f64;
+    let by = (p1.y - pv.y) as f64;
+    let bz = (p1.z - pv.z) as f64;
+    let la = sqrt_f64(ax * ax + ay * ay + az * az);
+    let lb = sqrt_f64(bx * bx + by * by + bz * bz);
+    if !(la >= 1e-20 && lb >= 1e-20) {
+        return false;
+    }
+    let cos = (ax * bx + ay * by + az * bz) / (la * lb);
+    cos <= max_cos
 }
 
-fn lock_borders(idx: &[u16], locked: &mut [bool]) {
-    let tris = idx.len() / 3;
-    let mut slots: usize = 1;
-    while slots < tris.saturating_mul(12) {
+struct Topo<'a> {
+    idx: &'a [u16],
+    pos: &'a [Vec3],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    pos_id: Vec<usize>,
+    pos_count: Vec<u32>,
+    twin: Vec<usize>,
+    kind: Vec<VertKind>,
+}
+
+impl Topo<'_> {
+    #[inline]
+    fn local_pos(&self, v: usize) -> (f64, f64, f64) {
+        let p = self.pos[v];
+        ((p.x as f64) - self.ox, (p.y as f64) - self.oy, (p.z as f64) - self.oz)
+    }
+}
+
+struct OfferBuf {
+    key: Vec<f64>,
+    from: Vec<usize>,
+    to: Vec<usize>,
+    from2: Vec<usize>,
+    to2: Vec<usize>,
+}
+
+fn build_position_groups(idx: &[u16], pos: &[Vec3]) -> (Vec<usize>, Vec<u32>, Vec<usize>) {
+    let vert_count = pos.len();
+    let mut used_vert = vec![false; vert_count];
+    for &vi in idx {
+        used_vert[vi as usize] = true;
+    }
+
+    let min_slots = vert_count.saturating_mul(2).max(4);
+    let mut slots: usize = 4;
+    while slots < min_slots {
         slots <<= 1;
     }
     let mask = slots - 1;
-    let mut key = vec![0i64; slots];
-    let mut count = vec![0i32; slots];
-    let mut used = vec![false; slots];
+    let mut ht_pid = vec![usize::MAX; slots];
+    let mut pos_keys: Vec<(u32, u32, u32)> = Vec::new();
+    let mut pos_count: Vec<u32> = Vec::new();
+    let mut pos_first: Vec<usize> = Vec::new();
+    let mut pos_id = vec![usize::MAX; vert_count];
+    let mut twin = vec![usize::MAX; vert_count];
 
-    let mut tally = |a: u16, b: u16| {
-        let k = edge_key(a, b);
-        let mut s = edge_slot(k, mask);
-        while used[s] && key[s] != k {
+    for (v, &used) in used_vert.iter().enumerate() {
+        if !used {
+            continue;
+        }
+        let bits = pos_bits(pos[v]);
+        let h = (bits.0 as i64).wrapping_mul(MIX_X)
+            ^ (bits.1 as i64).wrapping_mul(MIX_Y)
+            ^ (bits.2 as i64).wrapping_mul(MIX_Z);
+        let mut s = ((h ^ (h >> 29)) as usize) & mask;
+        while ht_pid[s] != usize::MAX && pos_keys[ht_pid[s]] != bits {
             s = (s + 1) & mask;
         }
-        if !used[s] {
-            used[s] = true;
-            key[s] = k;
-        }
-        count[s] = count[s].saturating_add(1);
-    };
-    for tri in idx.chunks_exact(3) {
-        tally(tri[0], tri[1]);
-        tally(tri[1], tri[2]);
-        tally(tri[2], tri[0]);
+        let pid = if ht_pid[s] == usize::MAX {
+            let id = pos_keys.len();
+            ht_pid[s] = id;
+            pos_keys.push(bits);
+            pos_count.push(1);
+            pos_first.push(v);
+            id
+        } else {
+            let id = ht_pid[s];
+            pos_count[id] = pos_count[id].saturating_add(1);
+            if pos_count[id] == 2 {
+                let first = pos_first[id];
+                twin[first] = v;
+                twin[v] = first;
+            } else if pos_count[id] == 3 {
+                let first = pos_first[id];
+                let second = twin[first];
+                twin[first] = usize::MAX;
+                if second < vert_count {
+                    twin[second] = usize::MAX;
+                }
+            }
+            id
+        };
+        pos_id[v] = pid;
     }
 
-    let mut check = |a: u16, b: u16| {
-        let k = edge_key(a, b);
-        let mut s = edge_slot(k, mask);
-        while used[s] && key[s] != k {
-            s = (s + 1) & mask;
-        }
-        if used[s] && count[s] == 1 {
-            locked[a as usize] = true;
-            locked[b as usize] = true;
-        }
-    };
+    (pos_id, pos_count, twin)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn classify_and_penalize(
+    idx: &[u16],
+    pos: &[Vec3],
+    ox: f64,
+    oy: f64,
+    oz: f64,
+    pos_id: &[usize],
+    pos_count: &[u32],
+    twin: &[usize],
+    idx_edges: &EdgeTable,
+    pos_edges: &EdgeTable,
+    q: &mut [Quadric],
+) -> Vec<VertKind> {
+    let vert_count = pos.len();
+    let num_pos = pos_count.len();
+    let mut has_non_manifold = vec![false; vert_count];
+    let mut has_border = vec![false; vert_count];
+    let mut has_seam = vec![false; vert_count];
+    let mut border_n0 = vec![usize::MAX; vert_count];
+    let mut border_n1 = vec![usize::MAX; vert_count];
+    let mut border_deg = vec![0u8; vert_count];
+
+    let mut pos_non_manifold = vec![false; num_pos];
+    let mut pos_border = vec![false; num_pos];
+    let mut pos_twin_edge = vec![false; num_pos];
+    let mut pos_seam_n0 = vec![usize::MAX; num_pos];
+    let mut pos_seam_n1 = vec![usize::MAX; num_pos];
+    let mut pos_seam_deg = vec![0u8; num_pos];
+
     for tri in idx.chunks_exact(3) {
-        check(tri[0], tri[1]);
-        check(tri[1], tri[2]);
-        check(tri[2], tri[0]);
+        let a = tri[0] as usize;
+        let b = tri[1] as usize;
+        let c = tri[2] as usize;
+        if a == b || b == c || a == c {
+            continue;
+        }
+        let pl = plane_local(pos, ox, oy, oz, a, b, c);
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let pu = pos_id[u];
+            let pv = pos_id[v];
+            if pu == pv {
+                pos_twin_edge[pu] = true;
+                has_non_manifold[u] = true;
+                has_non_manifold[v] = true;
+                continue;
+            }
+            let ic = idx_edges.get(u, v);
+            let pc = pos_edges.get(pu, pv);
+            if ic > 2 || pc > 2 {
+                has_non_manifold[u] = true;
+                has_non_manifold[v] = true;
+                pos_non_manifold[pu] = true;
+                pos_non_manifold[pv] = true;
+            } else if pc == 1 {
+                has_border[u] = true;
+                has_border[v] = true;
+                pos_border[pu] = true;
+                pos_border[pv] = true;
+                record_nbr(&mut border_n0, &mut border_n1, &mut border_deg, u, v);
+                record_nbr(&mut border_n0, &mut border_n1, &mut border_deg, v, u);
+                if !pl.is_zero() {
+                    let bp = edge_plane(pos, ox, oy, oz, u, v, pl);
+                    if !bp.is_zero() {
+                        q[u].add_weighted_plane(bp, W_BORDER);
+                        q[v].add_weighted_plane(bp, W_BORDER);
+                    }
+                }
+            } else if ic == 1 && pc == 2 {
+                has_seam[u] = true;
+                has_seam[v] = true;
+                record_nbr(&mut pos_seam_n0, &mut pos_seam_n1, &mut pos_seam_deg, pu, pv);
+                record_nbr(&mut pos_seam_n0, &mut pos_seam_n1, &mut pos_seam_deg, pv, pu);
+                if !pl.is_zero() {
+                    let sp = edge_plane(pos, ox, oy, oz, u, v, pl);
+                    if !sp.is_zero() {
+                        q[u].add_weighted_plane(sp, W_SEAM);
+                        q[v].add_weighted_plane(sp, W_SEAM);
+                    }
+                }
+            }
+        }
     }
+
+    let mut kind = vec![VertKind::Locked; vert_count];
+    for v in 0..vert_count {
+        let pid = pos_id[v];
+        if pid == usize::MAX {
+            continue;
+        }
+        if pos_count[pid] == 1 {
+            if has_non_manifold[v] || has_seam[v] {
+                kind[v] = VertKind::Locked;
+            } else if has_border[v] {
+                if border_deg[v] == 2
+                    && is_smooth_corner(pos, v, border_n0[v], border_n1[v], BORDER_CORNER_COS)
+                {
+                    kind[v] = VertKind::Border;
+                } else {
+                    kind[v] = VertKind::Locked;
+                }
+            } else {
+                kind[v] = VertKind::Interior;
+            }
+        } else if pos_count[pid] == 2
+            && !pos_non_manifold[pid]
+            && !pos_border[pid]
+            && !pos_twin_edge[pid]
+            && pos_seam_deg[pid] == 2
+            && twin[v] < vert_count
+        {
+            kind[v] = VertKind::Seam;
+        } else {
+            kind[v] = VertKind::Locked;
+        }
+    }
+    kind
+}
+
+fn live_edge_tris(
+    idx: &[u16],
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
+    u: usize,
+    v: usize,
+) -> usize {
+    let mut count = 0usize;
+    let mut c = head[u];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let a = rep_find(rep, idx[t * 3] as usize);
+        let b = rep_find(rep, idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if a == b || b == d || a == d {
+            continue;
+        }
+        if (a == u || b == u || d == u) && (a == v || b == v || d == v) {
+            count += 1;
+        }
+    }
+    count
+}
+
+/// For a seam collapse `(a0 -> b0)` with twin `a1 = twin[a0]`, verify `(a0, b0)` is a live
+/// 1-triangle chart boundary edge and locate the unique live neighbor `b1` of `a1` at `pos_id[b0]`
+/// whose edge `(a1, b1)` is also a 1-triangle chart boundary edge.
+fn find_matched_twin_target(
+    topo: &Topo<'_>,
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
+    a0: usize,
+    b0: usize,
+    a1: usize,
+) -> Option<usize> {
+    if a1 >= topo.pos.len() || rep_find(rep, a1) != a1 {
+        return None;
+    }
+    if live_edge_tris(topo.idx, rep, head, next, a0, b0) != 1 {
+        return None;
+    }
+    let pb_id = topo.pos_id[b0];
+    let single_target = topo.pos_count[pb_id] == 1;
+    let mut found = usize::MAX;
+    let mut hits = 0usize;
+
+    let mut c = head[a1];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let x = rep_find(rep, topo.idx[t * 3] as usize);
+        let y = rep_find(rep, topo.idx[t * 3 + 1] as usize);
+        let z = rep_find(rep, topo.idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if x == y || y == z || x == z {
+            continue;
+        }
+        for nb in [x, y, z] {
+            if nb == a1 || topo.pos_id[nb] != pb_id {
+                continue;
+            }
+            if single_target {
+                if nb != b0 {
+                    return None;
+                }
+            } else if nb == b0 {
+                return None;
+            }
+            if found == usize::MAX {
+                found = nb;
+                hits = 1;
+            } else if found == nb {
+                hits += 1;
+            } else {
+                return None;
+            }
+        }
+    }
+    if found == usize::MAX || hits != 1 {
+        return None;
+    }
+    Some(found)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn link_ok(
+    idx: &[u16],
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
+    nbr_mark: &mut [u32],
+    nbr_gen: &mut u32,
+    from: usize,
+    to: usize,
+    require_boundary_edge: bool,
+) -> bool {
+    if *nbr_gen >= u32::MAX - 3 {
+        nbr_mark.fill(0);
+        *nbr_gen = 1;
+    }
+    let m_to = *nbr_gen;
+    let m_ret = m_to + 1;
+    *nbr_gen = m_to + 2;
+
+    let mut c = head[to];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let a = rep_find(rep, idx[t * 3] as usize);
+        let b = rep_find(rep, idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if a == b || b == d || a == d {
+            continue;
+        }
+        nbr_mark[a] = m_to;
+        nbr_mark[b] = m_to;
+        nbr_mark[d] = m_to;
+    }
+
+    let mut shared_tris = 0usize;
+    c = head[from];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let a = rep_find(rep, idx[t * 3] as usize);
+        let b = rep_find(rep, idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if a == b || b == d || a == d {
+            continue;
+        }
+        if a == to || b == to || d == to {
+            shared_tris += 1;
+            let w = if a != from && a != to {
+                a
+            } else if b != from && b != to {
+                b
+            } else {
+                d
+            };
+            nbr_mark[w] = m_ret;
+        }
+    }
+
+    if require_boundary_edge {
+        if shared_tris != 1 {
+            return false;
+        }
+    } else if shared_tris == 0 {
+        return false;
+    }
+
+    c = head[from];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let a = rep_find(rep, idx[t * 3] as usize);
+        let b = rep_find(rep, idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if a == b || b == d || a == d || a == to || b == to || d == to {
+            continue;
+        }
+        for v in [a, b, d] {
+            if v != from && nbr_mark[v] == m_to {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Ensures collapsing `a0 -> b0` cannot mutate any triangle or link neighborhood inspected by `a1 -> b1`.
+#[allow(clippy::too_many_arguments)]
+fn twins_disjoint(
+    idx: &[u16],
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
+    nbr_mark: &mut [u32],
+    nbr_gen: &mut u32,
+    a0: usize,
+    b0: usize,
+    a1: usize,
+    b1: usize,
+) -> bool {
+    if *nbr_gen >= u32::MAX - 2 {
+        nbr_mark.fill(0);
+        *nbr_gen = 1;
+    }
+    let m = *nbr_gen;
+    *nbr_gen = m + 1;
+
+    let mut c = head[a0];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let x = rep_find(rep, idx[t * 3] as usize);
+        let y = rep_find(rep, idx[t * 3 + 1] as usize);
+        let z = rep_find(rep, idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if x == y || y == z || x == z {
+            continue;
+        }
+        if x == a1 || y == a1 || z == a1 {
+            return false;
+        }
+        if b0 != b1 && (x == b1 || y == b1 || z == b1) {
+            return false;
+        }
+        nbr_mark[x] = m;
+        nbr_mark[y] = m;
+        nbr_mark[z] = m;
+    }
+
+    if b0 == b1 {
+        let mut c2 = head[a1];
+        while c2 >= 0 {
+            let t = (c2 as usize) / 3;
+            let x = rep_find(rep, idx[t * 3] as usize);
+            let y = rep_find(rep, idx[t * 3 + 1] as usize);
+            let z = rep_find(rep, idx[t * 3 + 2] as usize);
+            c2 = next[c2 as usize];
+            if x == y || y == z || x == z {
+                continue;
+            }
+            for v in [x, y, z] {
+                if v != a1 && v != b0 && nbr_mark[v] == m {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 fn flips(
-    idx: &[u16],
-    pos: &[Vec3],
+    topo: &Topo<'_>,
     rep: &mut [usize],
     head: &[i32],
     next: &[i32],
@@ -321,9 +816,9 @@ fn flips(
     let mut c = head[from];
     while c >= 0 {
         let t = (c as usize) / 3;
-        let a = rep_find(rep, idx[t * 3] as usize);
-        let b = rep_find(rep, idx[t * 3 + 1] as usize);
-        let d = rep_find(rep, idx[t * 3 + 2] as usize);
+        let a = rep_find(rep, topo.idx[t * 3] as usize);
+        let b = rep_find(rep, topo.idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, topo.idx[t * 3 + 2] as usize);
         c = next[c as usize];
         if a == b || b == d || a == d {
             continue;
@@ -334,7 +829,9 @@ fn flips(
         if na == nb || nb == nd || na == nd {
             continue;
         }
-        if !(plane(pos, a, b, d).normal_dot(plane(pos, na, nb, nd)) > 0.0) {
+        let before = plane_local(topo.pos, topo.ox, topo.oy, topo.oz, a, b, d);
+        let after = plane_local(topo.pos, topo.ox, topo.oy, topo.oz, na, nb, nd);
+        if !(before.normal_dot(after) > 0.0) {
             return true;
         }
     }
@@ -416,37 +913,118 @@ pub fn apply_structural_collapse(
 
 #[allow(clippy::too_many_arguments)]
 fn offer(
+    topo: &Topo<'_>,
     q: &[Quadric],
-    pos: &[Vec3],
-    locked: &[bool],
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
     a: usize,
     b: usize,
-    e_key: &mut [f64],
-    e_from: &mut [usize],
-    e_to: &mut [usize],
+    offers: &mut OfferBuf,
     n: usize,
     limit: f64,
 ) -> usize {
-    if a == b || locked[a] || locked[b] || n >= e_key.len() {
+    if a == b || topo.pos_id[a] == topo.pos_id[b] || n >= offers.key.len() {
         return n;
     }
-    let sum = Quadric::sum(&q[a], &q[b]);
-    let pa = pos[a];
-    let pb = pos[b];
-    let ca = sum.at(pa.x as f64, pa.y as f64, pa.z as f64);
-    let cb = sum.at(pb.x as f64, pb.y as f64, pb.z as f64);
-    let cost = if ca < cb { ca } else { cb };
+    let ka = topo.kind[a];
+    let kb = topo.kind[b];
+    let (pax, pay, paz) = topo.local_pos(a);
+    let (pbx, pby, pbz) = topo.local_pos(b);
+
+    let (cost, from, to, from2, to2) = match (ka, kb) {
+        (VertKind::Interior, VertKind::Interior) => {
+            let sum = Quadric::sum(&q[a], &q[b]);
+            let ca = sum.at(pax, pay, paz);
+            let cb = sum.at(pbx, pby, pbz);
+            if ca < cb {
+                (ca, b, a, usize::MAX, usize::MAX)
+            } else {
+                (cb, a, b, usize::MAX, usize::MAX)
+            }
+        }
+        (VertKind::Interior, _) => {
+            let sum = Quadric::sum(&q[a], &q[b]);
+            (sum.at(pbx, pby, pbz), a, b, usize::MAX, usize::MAX)
+        }
+        (_, VertKind::Interior) => {
+            let sum = Quadric::sum(&q[a], &q[b]);
+            (sum.at(pax, pay, paz), b, a, usize::MAX, usize::MAX)
+        }
+        (VertKind::Border, VertKind::Border) => {
+            if live_edge_tris(topo.idx, rep, head, next, a, b) != 1 {
+                return n;
+            }
+            let sum = Quadric::sum(&q[a], &q[b]);
+            let ca = sum.at(pax, pay, paz);
+            let cb = sum.at(pbx, pby, pbz);
+            if ca < cb {
+                (ca, b, a, usize::MAX, usize::MAX)
+            } else {
+                (cb, a, b, usize::MAX, usize::MAX)
+            }
+        }
+        (VertKind::Border, VertKind::Locked) => {
+            if live_edge_tris(topo.idx, rep, head, next, a, b) != 1 {
+                return n;
+            }
+            let sum = Quadric::sum(&q[a], &q[b]);
+            (sum.at(pbx, pby, pbz), a, b, usize::MAX, usize::MAX)
+        }
+        (VertKind::Locked, VertKind::Border) => {
+            if live_edge_tris(topo.idx, rep, head, next, a, b) != 1 {
+                return n;
+            }
+            let sum = Quadric::sum(&q[a], &q[b]);
+            (sum.at(pax, pay, paz), b, a, usize::MAX, usize::MAX)
+        }
+        (VertKind::Seam, VertKind::Seam) => {
+            let a1 = topo.twin[a];
+            let Some(b1) = find_matched_twin_target(topo, rep, head, next, a, b, a1) else {
+                return n;
+            };
+            let sum_a = Quadric::sum(&q[a], &q[a1]);
+            let sum_b = Quadric::sum(&q[b], &q[b1]);
+            let sum = Quadric::sum(&sum_a, &sum_b);
+            let ca = sum.at(pax, pay, paz);
+            let cb = sum.at(pbx, pby, pbz);
+            if ca < cb {
+                (ca, b, a, b1, a1)
+            } else {
+                (cb, a, b, a1, b1)
+            }
+        }
+        (VertKind::Seam, VertKind::Locked) => {
+            let a1 = topo.twin[a];
+            let Some(b1) = find_matched_twin_target(topo, rep, head, next, a, b, a1) else {
+                return n;
+            };
+            let sum_a = Quadric::sum(&q[a], &q[a1]);
+            let sum_b = if b1 == b { q[b] } else { Quadric::sum(&q[b], &q[b1]) };
+            let sum = Quadric::sum(&sum_a, &sum_b);
+            (sum.at(pbx, pby, pbz), a, b, a1, b1)
+        }
+        (VertKind::Locked, VertKind::Seam) => {
+            let b1 = topo.twin[b];
+            let Some(a1) = find_matched_twin_target(topo, rep, head, next, b, a, b1) else {
+                return n;
+            };
+            let sum_b = Quadric::sum(&q[b], &q[b1]);
+            let sum_a = if a1 == a { q[a] } else { Quadric::sum(&q[a], &q[a1]) };
+            let sum = Quadric::sum(&sum_a, &sum_b);
+            (sum.at(pax, pay, paz), b, a, b1, a1)
+        }
+        _ => return n,
+    };
+
     if !(cost <= limit) {
         return n;
     }
-    e_key[n] = cost;
-    if ca < cb {
-        e_from[n] = b;
-        e_to[n] = a;
-    } else {
-        e_from[n] = a;
-        e_to[n] = b;
-    }
+    offers.key[n] = cost;
+    offers.from[n] = from;
+    offers.to[n] = to;
+    offers.from2[n] = from2;
+    offers.to2[n] = to2;
     n + 1
 }
 
@@ -644,23 +1222,33 @@ pub fn simplify(
     if !(diag2 > 0.0) {
         return 0;
     }
+    if !(max_shift >= 0.0) {
+        return 0;
+    }
     let cost_limit = min_nan_prop((error_limit as f64) * diag2, max_shift * max_shift);
     if !(cost_limit >= 0.0) {
         return 0;
     }
 
+    let ox = lox as f64;
+    let oy = loy as f64;
+    let oz = loz as f64;
+
+    let (pos_id, pos_count, twin) = build_position_groups(idx, pos);
+
     let mut q = vec![Quadric::default(); vert_count];
-    let mut locked = vec![false; vert_count];
     let mut rep: Vec<usize> = (0..vert_count).collect();
     let mut head = vec![-1i32; vert_count];
     let mut tail = vec![-1i32; vert_count];
     let mut next = vec![-1i32; idx_count];
+    let mut idx_edges = EdgeTable::new(tris.saturating_mul(3));
+    let mut pos_edges = EdgeTable::new(tris.saturating_mul(3));
 
     for (t, tri) in idx.chunks_exact(3).enumerate() {
         let a = tri[0] as usize;
         let b = tri[1] as usize;
         let c = tri[2] as usize;
-        let pl = plane(pos, a, b, c);
+        let pl = plane_local(pos, ox, oy, oz, a, b, c);
         if !pl.is_zero() {
             q[a].add_plane(pl);
             q[b].add_plane(pl);
@@ -670,16 +1258,45 @@ pub fn simplify(
         link(&mut head, &mut tail, &mut next, a, first);
         link(&mut head, &mut tail, &mut next, b, first + 1);
         link(&mut head, &mut tail, &mut next, c, first + 2);
+        if a != b && b != c && a != c {
+            idx_edges.inc(a, b);
+            idx_edges.inc(b, c);
+            idx_edges.inc(c, a);
+            let pa = pos_id[a];
+            let pb = pos_id[b];
+            let pc = pos_id[c];
+            if pa != pb { pos_edges.inc(pa, pb); }
+            if pb != pc { pos_edges.inc(pb, pc); }
+            if pc != pa { pos_edges.inc(pc, pa); }
+        }
     }
 
-    lock_seams(idx, pos, &mut locked);
-    lock_borders(idx, &mut locked);
+    let kind = classify_and_penalize(
+        idx,
+        pos,
+        ox,
+        oy,
+        oz,
+        &pos_id,
+        &pos_count,
+        &twin,
+        &idx_edges,
+        &pos_edges,
+        &mut q,
+    );
+    let topo = Topo { idx, pos, ox, oy, oz, pos_id, pos_count, twin, kind };
 
-    let mut e_key = vec![0.0f64; idx_count];
-    let mut e_from = vec![0usize; idx_count];
-    let mut e_to = vec![0usize; idx_count];
+    let mut offers = OfferBuf {
+        key: vec![0.0f64; idx_count],
+        from: vec![0usize; idx_count],
+        to: vec![0usize; idx_count],
+        from2: vec![usize::MAX; idx_count],
+        to2: vec![usize::MAX; idx_count],
+    };
     let mut order = vec![0usize; idx_count];
     let mut stamp = vec![0i32; vert_count];
+    let mut nbr_mark = vec![0u32; vert_count];
+    let mut nbr_gen = 1u32;
     let mut pass_gen = 0i32;
     let mut live = tris;
 
@@ -692,9 +1309,12 @@ pub fn simplify(
             let a = rep_find(&mut rep, tri[0] as usize);
             let b = rep_find(&mut rep, tri[1] as usize);
             let c = rep_find(&mut rep, tri[2] as usize);
-            n = offer(&q, pos, &locked, a, b, &mut e_key, &mut e_from, &mut e_to, n, cost_limit);
-            n = offer(&q, pos, &locked, b, c, &mut e_key, &mut e_from, &mut e_to, n, cost_limit);
-            n = offer(&q, pos, &locked, c, a, &mut e_key, &mut e_from, &mut e_to, n, cost_limit);
+            if a == b || b == c || a == c {
+                continue;
+            }
+            n = offer(&topo, &q, &mut rep, &head, &next, a, b, &mut offers, n, cost_limit);
+            n = offer(&topo, &q, &mut rep, &head, &next, b, c, &mut offers, n, cost_limit);
+            n = offer(&topo, &q, &mut rep, &head, &next, c, a, &mut offers, n, cost_limit);
         }
         if n == 0 {
             break;
@@ -702,7 +1322,7 @@ pub fn simplify(
         for (i, slot) in order[..n].iter_mut().enumerate() {
             *slot = i;
         }
-        intro_sort_pairs(&mut e_key[..n], &mut order[..n]);
+        intro_sort_pairs(&mut offers.key[..n], &mut order[..n]);
 
         pass_gen += 1;
         let mut applied = 0usize;
@@ -710,26 +1330,77 @@ pub fn simplify(
             if live <= target_tris {
                 break;
             }
-            let from = e_from[oi];
-            let to = e_to[oi];
-            if stamp[from] == pass_gen || stamp[to] == pass_gen {
-                continue;
+            let from = offers.from[oi];
+            let to = offers.to[oi];
+            let from2 = offers.from2[oi];
+            let to2 = offers.to2[oi];
+            if from2 == usize::MAX {
+                if stamp[from] == pass_gen || stamp[to] == pass_gen {
+                    continue;
+                }
+                if rep_find(&mut rep, from) != from || rep_find(&mut rep, to) != to {
+                    continue;
+                }
+                let require_boundary = topo.kind[from] == VertKind::Border;
+                if !link_ok(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from, to, require_boundary) {
+                    continue;
+                }
+                if flips(&topo, &mut rep, &head, &next, from, to) {
+                    continue;
+                }
+                let Some(died) = apply_structural_collapse(idx, &mut rep, &mut head, &mut tail, &mut next, from, to) else {
+                    continue;
+                };
+                let q_from = q[from];
+                q[to].add_quadric(&q_from);
+                stamp[from] = pass_gen;
+                stamp[to] = pass_gen;
+                applied += 1;
+                live = live.saturating_sub(died);
+            } else {
+                if stamp[from] == pass_gen
+                    || stamp[to] == pass_gen
+                    || stamp[from2] == pass_gen
+                    || stamp[to2] == pass_gen
+                {
+                    continue;
+                }
+                if rep_find(&mut rep, from) != from
+                    || rep_find(&mut rep, to) != to
+                    || rep_find(&mut rep, from2) != from2
+                    || rep_find(&mut rep, to2) != to2
+                {
+                    continue;
+                }
+                if !twins_disjoint(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from, to, from2, to2) {
+                    continue;
+                }
+                if !link_ok(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from, to, true)
+                    || !link_ok(idx, &mut rep, &head, &next, &mut nbr_mark, &mut nbr_gen, from2, to2, true)
+                {
+                    continue;
+                }
+                if flips(&topo, &mut rep, &head, &next, from, to)
+                    || flips(&topo, &mut rep, &head, &next, from2, to2)
+                {
+                    continue;
+                }
+                let Some(died1) = apply_structural_collapse(idx, &mut rep, &mut head, &mut tail, &mut next, from, to) else {
+                    continue;
+                };
+                let died2 = apply_structural_collapse(idx, &mut rep, &mut head, &mut tail, &mut next, from2, to2)
+                    .unwrap_or(0);
+                let q_from = q[from];
+                q[to].add_quadric(&q_from);
+                let q_from2 = q[from2];
+                q[to2].add_quadric(&q_from2);
+                stamp[from] = pass_gen;
+                stamp[to] = pass_gen;
+                stamp[from2] = pass_gen;
+                stamp[to2] = pass_gen;
+                applied += 1;
+                live = live.saturating_sub(died1 + died2);
             }
-            if rep_find(&mut rep, from) != from || rep_find(&mut rep, to) != to {
-                continue;
-            }
-            if flips(idx, pos, &mut rep, &head, &next, from, to) {
-                continue;
-            }
-            let Some(died) = apply_structural_collapse(idx, &mut rep, &mut head, &mut tail, &mut next, from, to) else {
-                continue;
-            };
-            let q_from = q[from];
-            q[to].add_quadric(&q_from);
-            stamp[from] = pass_gen;
-            stamp[to] = pass_gen;
-            applied += 1;
-            live = live.saturating_sub(died);
         }
         if applied == 0 {
             break;
@@ -805,27 +1476,186 @@ mod tests {
     fn wall_recess_respects_max_shift() {
         let n = 12usize;
         let (_, idx) = dome_grid(n);
-        let tris = idx.len() / 3;
         let mut wall = Vec::with_capacity(n * n);
         for v in 0..n * n {
             let x = v % n;
             let y = v / n;
             wall.push(Vec3 {
-                x: (x * 2) as f32,
-                y: (y * 2) as f32,
+                x: (x * 3) as f32,
+                y: (y * 3) as f32,
                 z: if (5..=6).contains(&x) && (5..=6).contains(&y) { -0.3 } else { 0.0 },
             });
         }
         let mut out = vec![0u16; idx.len()];
-        let wn = simplify(&idx, &wall, tris / 5, 0.004, &mut out, MAX_SHIFT);
+        // Straight borders simplify losslessly (~22 tris with recess intact), so target 4 tris
+        // forces the uncapped run to flatten the 0.3-unit recess while MAX_SHIFT keeps it.
+        let wn = simplify(&idx, &wall, 4, 0.004, &mut out, MAX_SHIFT);
         assert!(wn > 0 && wn < idx.len());
         assert!(out[..wn].iter().any(|&i| wall[i as usize].z < -0.29));
-        let un = simplify(&idx, &wall, tris / 5, 0.004, &mut out, f64::MAX);
+        let un = simplify(&idx, &wall, 4, 0.004, &mut out, f64::MAX);
         let kept: Vec<[u16; 3]> = out[..un].chunks_exact(3)
             .filter(|t| t.iter().any(|&i| wall[i as usize].z < -0.29))
             .map(|t| [t[0], t[1], t[2]])
             .collect();
         assert!(un > 0 && kept.is_empty(), "wn={wn} un={un} kept_tris={kept:?}");
+    }
+
+    fn four_chart_dome(half: usize) -> (Vec<Vec3>, Vec<u16>, Vec<u8>) {
+        let side = half + 1;
+        let full = half * 2;
+        let mut pos = Vec::with_capacity(4 * side * side);
+        let mut chart = Vec::with_capacity(4 * side * side);
+        let mut idx = Vec::with_capacity(4 * half * half * 6);
+        let step = 10.0f32 / (full as f32);
+        for qy in 0..2usize {
+            for qx in 0..2usize {
+                let cid = (qy * 2 + qx) as u8;
+                let base = pos.len() as u16;
+                for ly in 0..side {
+                    for lx in 0..side {
+                        let gx = qx * half + lx;
+                        let gy = qy * half + ly;
+                        let x = -5.0 + step * (gx as f32);
+                        let y = -5.0 + step * (gy as f32);
+                        let z = 1.2 * (1.0 - (x * x + y * y) / 50.0);
+                        pos.push(Vec3 { x, y, z });
+                        chart.push(cid);
+                    }
+                }
+                for ly in 0..half {
+                    for lx in 0..half {
+                        let v = base + (ly * side + lx) as u16;
+                        idx.extend_from_slice(&[
+                            v,
+                            v + 1,
+                            v + side as u16,
+                            v + 1,
+                            v + side as u16 + 1,
+                            v + side as u16,
+                        ]);
+                    }
+                }
+            }
+        }
+        (pos, idx, chart)
+    }
+
+    fn verify_chart_invariants(pos: &[Vec3], chart: &[u8], out: &[u16]) -> usize {
+        assert!(!out.is_empty() && out.len().is_multiple_of(3));
+        let (pos_id, _, _) = build_position_groups(out, pos);
+        let tris = out.len() / 3;
+        let mut ie = EdgeTable::new(tris * 3);
+        let mut pe = EdgeTable::new(tris * 3);
+        for tri in out.chunks_exact(3) {
+            let a = tri[0] as usize;
+            let b = tri[1] as usize;
+            let c = tri[2] as usize;
+            assert!(a < pos.len() && b < pos.len() && c < pos.len());
+            assert!(a != b && b != c && a != c);
+            assert_eq!(chart[a], chart[b], "triangle crossed chart boundary");
+            assert_eq!(chart[b], chart[c], "triangle crossed chart boundary");
+            ie.inc(a, b);
+            ie.inc(b, c);
+            ie.inc(c, a);
+            pe.inc(pos_id[a], pos_id[b]);
+            pe.inc(pos_id[b], pos_id[c]);
+            pe.inc(pos_id[c], pos_id[a]);
+        }
+        let mut seam_edges = 0usize;
+        let is_outer = |u: usize, v: usize| {
+            let pu = pos[u];
+            let pv = pos[v];
+            (pu.x == -5.0 && pv.x == -5.0)
+                || (pu.x == 5.0 && pv.x == 5.0)
+                || (pu.y == -5.0 && pv.y == -5.0)
+                || (pu.y == 5.0 && pv.y == 5.0)
+        };
+        for tri in out.chunks_exact(3) {
+            for (u, v) in [(tri[0] as usize, tri[1] as usize), (tri[1] as usize, tri[2] as usize), (tri[2] as usize, tri[0] as usize)] {
+                if ie.get(u, v) == 1 && !is_outer(u, v) {
+                    assert_eq!(
+                        pe.get(pos_id[u], pos_id[v]),
+                        2,
+                        "seam crack or T-junction on internal chart seam ({u},{v})"
+                    );
+                    seam_edges += 1;
+                }
+            }
+        }
+        seam_edges / 2
+    }
+
+    #[test]
+    fn multi_chart_dome_simplifies_crack_free() {
+        let (pos, idx, chart) = four_chart_dome(10);
+        let tris = idx.len() / 3;
+        assert_eq!(tris, 800);
+        let orig_seam_edges = verify_chart_invariants(&pos, &chart, &idx);
+        assert_eq!(orig_seam_edges, 40);
+
+        let mut out1 = vec![0u16; idx.len()];
+        let n1 = simplify(&idx, &pos, tris / 2, 0.0004, &mut out1, 0.08);
+        assert!(n1 > 0 && n1 / 3 <= (tris * 55) / 100, "LOD1 tris={} of {tris}", n1 / 3);
+        let _ = verify_chart_invariants(&pos, &chart, &out1[..n1]);
+
+        let mut out2 = vec![0u16; idx.len()];
+        let n2 = simplify(&idx, &pos, tris / 5, 0.004, &mut out2, 0.35);
+        assert!(n2 > 0 && n2 / 3 <= (tris * 25) / 100, "LOD2 tris={} of {tris}", n2 / 3);
+        let _ = verify_chart_invariants(&pos, &chart, &out2[..n2]);
+
+        // Deep simplification must collapse matched seam twins too (locked seams floor is 152 tris).
+        let mut out3 = vec![0u16; idx.len()];
+        let n3 = simplify(&idx, &pos, tris / 10, 0.004, &mut out3, 0.35);
+        assert!(n3 > 0 && n3 / 3 < 140, "deep LOD tris={} (seams did not simplify)", n3 / 3);
+        let seam_after = verify_chart_invariants(&pos, &chart, &out3[..n3]);
+        assert!(seam_after < orig_seam_edges, "seam edges did not shrink: {seam_after} vs {orig_seam_edges}");
+    }
+
+    #[test]
+    fn open_grid_simplifies_borders_and_keeps_corners() {
+        let n = 10usize;
+        let mut pos = Vec::with_capacity(n * n);
+        for y in 0..n {
+            for x in 0..n {
+                pos.push(Vec3 { x: x as f32, y: y as f32, z: 0.0 });
+            }
+        }
+        let mut idx = Vec::with_capacity((n - 1) * (n - 1) * 6);
+        for y in 0..n - 1 {
+            for x in 0..n - 1 {
+                let v = (y * n + x) as u16;
+                idx.extend_from_slice(&[v, v + 1, v + n as u16, v + 1, v + n as u16 + 1, v + n as u16]);
+            }
+        }
+        let mut out = vec![0u16; idx.len()];
+        let got = simplify(&idx, &pos, 2, 0.0004, &mut out, 0.08);
+        assert!(got > 0 && got.is_multiple_of(3));
+        // Locked borders on a 10x10 grid cannot go below 34 triangles; border collapses reach <= 4 tris.
+        assert!(got / 3 <= 4, "flat open grid did not simplify borders: {} tris", got / 3);
+        let corners = [
+            Vec3 { x: 0.0, y: 0.0, z: 0.0 },
+            Vec3 { x: 9.0, y: 0.0, z: 0.0 },
+            Vec3 { x: 0.0, y: 9.0, z: 0.0 },
+            Vec3 { x: 9.0, y: 9.0, z: 0.0 },
+        ];
+        for corner in corners {
+            assert!(
+                out[..got].iter().any(|&vi| pos[vi as usize] == corner),
+                "corner {corner:?} was lost during border simplification"
+            );
+        }
+        let mut area = 0.0f64;
+        for tri in out[..got].chunks_exact(3) {
+            let a = pos[tri[0] as usize];
+            let b = pos[tri[1] as usize];
+            let c = pos[tri[2] as usize];
+            let abx = (b.x - a.x) as f64;
+            let aby = (b.y - a.y) as f64;
+            let acx = (c.x - a.x) as f64;
+            let acy = (c.y - a.y) as f64;
+            area += 0.5 * (abx * acy - aby * acx).abs();
+        }
+        assert!((area - 81.0).abs() < 1e-3, "open grid area drifted: {area}");
     }
 }
 

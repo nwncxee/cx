@@ -17,9 +17,10 @@ internal static partial class MeshChart
 {
     /// <summary>"CXCH" little-endian.</summary>
     private const uint LedgerMagic = 0x48435843;   // not-an-offset: the file's first four bytes
-    /// <summary>Bumped with the header, the UV units or <see cref="AtlasTexelsPerUnit"/>: an older file misses.
-    /// v3 appends cached LOD1/LOD2 index runs; v2 files still load without re-running xatlas and upgrade in place.</summary>
-    internal const int LedgerVersion = 3;
+    /// <summary>Bumped with the header, UV units, <see cref="AtlasTexelsPerUnit"/>, or LOD simplifier changes: an
+    /// older file misses. v4 regenerates LOD1/LOD2 with the seam-aware simplifier; v2 and v3 files still load their
+    /// cached xatlas charts without re-running xatlas and upgrade in place.</summary>
+    internal const int LedgerVersion = 4;
     private const int HeaderBytesV2 = 4 + 4 + 8 + 4 + 4 + 4 + 4 + 2 + 2;
     private const int HeaderBytes = HeaderBytesV2 + 4 + 4;
     /// <summary>Share of <see cref="Lightmap.Disk"/> reserved for <c>.bin</c> mesh charts; the rest holds page bakes.</summary>
@@ -67,8 +68,9 @@ internal static partial class MeshChart
     }
 
     /// <summary>The inverse, into a job whose input half is already filled. Returns the refusal as text
-    /// (<c>version</c>, <c>key</c>, <c>truncation</c>) or null on success; never throws. Accepts v2 (chart only,
-    /// <paramref name="hasLods"/> = false) and v3 (chart + cached LOD1/LOD2, <paramref name="hasLods"/> = true).</summary>
+    /// (<c>version</c>, <c>key</c>, <c>truncation</c>) or null on success; never throws. Accepts v2..v4 charts:
+    /// v2/v3 load the cached xatlas chart with <paramref name="hasLods"/> = false so LOD1/LOD2 regenerate in place;
+    /// v4 loads chart + cached LOD1/LOD2 with <paramref name="hasLods"/> = true.</summary>
     internal static string? Deserialize(byte[] blob, Job j) => Deserialize(blob, j, out _);
 
     internal static string? Deserialize(byte[] blob, Job j, out bool hasLods)
@@ -79,7 +81,7 @@ internal static partial class MeshChart
             var r = new BinaryReader(new MemoryStream(blob, writable: false));
             if (blob.Length < 8 || r.ReadUInt32() != LedgerMagic) return "version";
             int ver = r.ReadInt32();
-            if (ver != LedgerVersion && ver != 2) return "version";
+            if (ver < 2 || ver > LedgerVersion) return "version";
             int hdrBytes = ver == 2 ? HeaderBytesV2 : HeaderBytes;
             if (blob.Length < hdrBytes) return "truncation";
             if (r.ReadUInt64() != j.Content) return "key";
@@ -91,9 +93,10 @@ internal static partial class MeshChart
             if (nv <= 0 || nv > 65535 || ni != j.IdxCount || n1 < 0 || n1 > ni || n1 % 3 != 0 || n2 < 0 || n2 > ni || n2 % 3 != 0 || w == 0 || h == 0)
                 return "truncation";
             if (blob.Length != hdrBytes + nv * 10 + (ni + n1 + n2) * 2) return "truncation";
+            bool keepLods = ver >= LedgerVersion;
             Grow(ref j.Xref, nv); Grow(ref j.ChartUv, nv * 2); Grow(ref j.Out0, ni);
-            if (n1 > 0) Grow(ref j.Out1, n1);
-            if (n2 > 0) Grow(ref j.Out2, n2);
+            if (keepLods && n1 > 0) Grow(ref j.Out1, n1);
+            if (keepLods && n2 > 0) Grow(ref j.Out2, n2);
             for (int i = 0; i < nv; i++)
             {
                 ushort x = r.ReadUInt16();
@@ -106,20 +109,30 @@ internal static partial class MeshChart
                 if (x >= nv) return "truncation";
                 j.Out0[i] = x;
             }
-            for (int i = 0; i < n1; i++)
+            if (keepLods)
             {
-                ushort x = r.ReadUInt16();
-                if (x >= nv) return "truncation";
-                j.Out1[i] = x;
+                for (int i = 0; i < n1; i++)
+                {
+                    ushort x = r.ReadUInt16();
+                    if (x >= nv) return "truncation";
+                    j.Out1[i] = x;
+                }
+                for (int i = 0; i < n2; i++)
+                {
+                    ushort x = r.ReadUInt16();
+                    if (x >= nv) return "truncation";
+                    j.Out2[i] = x;
+                }
+                j.Out1N = n1; j.Out2N = n2;
             }
-            for (int i = 0; i < n2; i++)
+            else
             {
-                ushort x = r.ReadUInt16();
-                if (x >= nv) return "truncation";
-                j.Out2[i] = x;
+                for (int i = 0; i < n1 + n2; i++)
+                    if (r.ReadUInt16() >= nv) return "truncation";
+                j.Out1N = 0; j.Out2N = 0;
             }
-            j.OutVerts = nv; j.Out0N = ni; j.Out1N = n1; j.Out2N = n2; j.W = w; j.H = h;
-            hasLods = ver >= 3;
+            j.OutVerts = nv; j.Out0N = ni; j.W = w; j.H = h;
+            hasLods = keepLods;
             return null;
         }
         catch (Exception) { return "truncation"; }

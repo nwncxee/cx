@@ -13,6 +13,17 @@ namespace CX.Alloy;
 [InlineArray(6)]
 internal struct CullPlanes { private CullPlane _e; }
 
+/// <summary>Per-record tight world AABB and cull tags, parallel to <c>_dSph</c> (<c>CxCullBox</c>, binding 15):
+/// <c>Min.xyz</c>/<c>Max.xyz</c> hold the tight world box (with <c>Min.X &gt; Max.X</c> or both zero falling back
+/// to the bounding sphere); <c>Min.W</c> holds the encoded HLOD chunk-switch tag (<see cref="CullPass.EncodeHlod"/>);
+/// <c>Max.W</c> is <c>1f</c> for small non-tile, non-creature clutter props subject to <c>Lod.SmallPx</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct CullBox
+{
+    public Vector4 Min;
+    public Vector4 Max;
+}
+
 /// <summary>The <c>CxCull</c> block in the GLSL's own member order (<c>cx_cullblk.glsl</c>). C# sequential
 /// layout IS std140 here: no member is a vec3 or an array of anything narrower than a vec4, so neither side
 /// pads, and <see cref="Pin"/> holds the two together.</summary>
@@ -24,7 +35,8 @@ internal struct CullBlock
     public Vector4 FogOrigin, Eye;
     public Vector2 PyrSize;
     public float MaxLod, LodPx, LodScale, FogCull, ClipZ;
-    public int DrawN, HiZ, Rej, CompactBelow;
+    public int DrawN, HiZ, Rej, CompactBelow, NoSortFrom, NoSortTo, SortEnd;
+    public float LodPx1, LodPx2, HlodDist, SmallPx;
 
     /// <summary>The GLSL against this struct. A member moved in either file stages every term after it into
     /// its neighbour -- a wrong frustum plane, with nothing in the log.</summary>
@@ -41,6 +53,10 @@ internal struct CullBlock
             ("uClipZ", Std140.At(ref b, ref b.ClipZ)), ("uDrawN", Std140.At(ref b, ref b.DrawN)),
             ("uHiZ", Std140.At(ref b, ref b.HiZ)), ("uRej", Std140.At(ref b, ref b.Rej)),
             ("uCompactBelow", Std140.At(ref b, ref b.CompactBelow)),
+            ("uNoSortFrom", Std140.At(ref b, ref b.NoSortFrom)), ("uNoSortTo", Std140.At(ref b, ref b.NoSortTo)),
+            ("uSortEnd", Std140.At(ref b, ref b.SortEnd)),
+            ("uLodPx1", Std140.At(ref b, ref b.LodPx1)), ("uLodPx2", Std140.At(ref b, ref b.LodPx2)),
+            ("uHlodDist", Std140.At(ref b, ref b.HlodDist)), ("uSmallPx", Std140.At(ref b, ref b.SmallPx)),
         ]);
     }
 }
@@ -57,13 +73,40 @@ internal static unsafe class CullPass
     /// <see cref="AlloyRenderer.BindDrawIdx"/>, which the compacted slot buffer takes at DRAW time.</summary>
     internal const uint BindSrc = SsboSlots.CullSrc, BindSphere = SsboSlots.CullSphere, BindCmd = SsboSlots.CullCmd,
                         BindOutSlot = SsboSlots.CullOut, BindCount = SsboSlots.CullCount, BindKey = SsboSlots.CullKey,
-                        BindRej = SsboSlots.CullRej;
+                        BindRej = SsboSlots.CullRej, BindBox = SsboSlots.CullBox;
 
-    /// <summary>Uints per source record: index count, first index, base vertex, record slot, batch, and the
-    /// batch's output base. Six rather than five because the batch's start offset is what turns an
-    /// <c>atomicAdd</c> into an output index without a second buffer to look it up in. STAGED BY THE CALLER,
-    /// at the one site that already writes the same draw's count, offset, base and slot.</summary>
-    internal const int SrcUints = 6;
+    /// <summary>Uints per source record: index count, first index, base vertex, record slot, batch, the batch's
+    /// output base, plus LOD1 (index count, first index) and LOD2 (index count, first index) so <see cref="CullCs"/>
+    /// picks mesh detail on the GPU without per-frame CPU restaging.</summary>
+    internal const int SrcUints = 10;
+
+    /// <summary>HLOD chunk edge length in world metres (4 tiles x 10m = 40m).</summary>
+    internal const float HlodChunkSize = 40f;
+    /// <summary>HLOD chunk-switch modes encoded in <see cref="CullBox.Min"/>'s W lane.</summary>
+    internal const int HlodNone = 0, HlodMember = 1, HlodProxy = 2;
+
+    /// <summary>Encode a 4x4 tile chunk coordinate (<paramref name="cx"/>, <paramref name="cy"/> in [-128, 127]) and
+    /// <paramref name="mode"/> (0 = none, 1 = member tile, 2 = merged chunk proxy) into a normal finite float32 in
+    /// <c>[1.0, 1.03125)</c> (or <c>0f</c> for mode 0) so IEEE NaN/subnormal can never occur.</summary>
+    internal static float EncodeHlod(int cx, int cy, int mode)
+    {
+        if (mode == 0) return 0f;
+        uint bits = 0x3f800000u
+                  | ((uint)(mode & 3) << 16)
+                  | (((uint)(cy + 128) & 0xffu) << 8)
+                  | ((uint)(cx + 128) & 0xffu);
+        return BitConverter.UInt32BitsToSingle(bits);
+    }
+
+    /// <summary>Decode an HLOD tag previously produced by <see cref="EncodeHlod"/>.</summary>
+    internal static void DecodeHlod(float w, out int cx, out int cy, out int mode)
+    {
+        uint bits = BitConverter.SingleToUInt32Bits(w);
+        mode = (int)((bits >> 16) & 3u);
+        if (mode == 0) { cx = 0; cy = 0; return; }
+        cx = (int)(bits & 0xffu) - 128;
+        cy = (int)((bits >> 8) & 0xffu) - 128;
+    }
     /// <summary>Uints per <c>DrawElementsIndirectCommand</c>: count, instanceCount, firstIndex, baseVertex,
     /// baseInstance. Fixed by GL, and the stride the draw calls pass.</summary>
     internal const int CmdUints = 5;
@@ -191,15 +234,32 @@ internal static unsafe class CullPass
         // shared with GLSL, and every field landing one slot over is a draw reading its neighbour's range.
         CullSrcRec* recs = stackalloc CullSrcRec[2];
         uint* src = (uint*)recs;
-        check.Expect(sizeof(CullSrcRec) == 6 * sizeof(uint) && sizeof(CullSrcRec) == SrcUints * sizeof(uint),
-                     "the staged record is six words, the stride both compute stages read");
-        Pack(ref recs[0], 30, 200, 7, 11, 0, 0);
+        check.Expect(sizeof(CullSrcRec) == 10 * sizeof(uint) && sizeof(CullSrcRec) == SrcUints * sizeof(uint),
+                     "the staged record is ten words, the stride both compute stages read");
+        check.Expect(sizeof(CullBox) == 8 * sizeof(float), "CullBox is two vec4s (32 bytes, std430-tight)");
+        Pack(ref recs[0], 30, 200, 7, 11, 0, 0, 18, 600, 9, 1000);
         Pack(ref recs[1], 60, 400, 9, 13, 0, 0);
-        check.Expect(src[0] == 30 && src[1] == 100 && src[2] == 7 && src[3] == 11 && src[4] == 0 && src[5] == 0,
-          "draw 0 packs count/firstIndex/baseVertex/slot/batch/start in that order");
-        check.Expect(src[SrcUints + 1] == 200, "...and the byte offset becomes an ELEMENT index (two-byte indices)");
+        check.Expect(src[0] == 30 && src[1] == 100 && src[2] == 7 && src[3] == 11 && src[4] == 0 && src[5] == 0
+                  && src[6] == 18 && src[7] == 300 && src[8] == 9 && src[9] == 500,
+          "draw 0 packs count/firstIndex/baseVertex/slot/batch/start + LOD1/LOD2 runs in that order");
+        check.Expect(src[SrcUints + 1] == 200 && src[SrcUints + 6] == 0 && src[SrcUints + 8] == 0,
+          "...and the byte offset becomes an ELEMENT index (two-byte indices), defaulting absent LODs to zero");
         check.Expect(SourceStrideSafe(), "the cull and sort stages stride the source list by SrcUints");
 
+        // HLOD chunk-switch tag round-trip: always normal finite float in [1.0, 1.03125), exact across signed coords.
+        DecodeHlod(EncodeHlod(5, -3, HlodNone), out int h0x, out int h0y, out int h0m);
+        bool hlodOk = EncodeHlod(5, -3, HlodNone) == 0f && h0m == 0 && h0x == 0 && h0y == 0;
+        ReadOnlySpan<(int cx, int cy, int mode)> hlodCases =
+            [(0, 0, HlodMember), (0, 0, HlodProxy), (-128, 127, HlodMember), (127, -128, HlodProxy), (-5, 19, HlodMember), (-5, 19, HlodProxy)];
+        foreach ((int cx, int cy, int hm) in hlodCases)
+        {
+            float w = EncodeHlod(cx, cy, hm);
+            DecodeHlod(w, out int dx, out int dy, out int dm);
+            hlodOk &= float.IsFinite(w) && w >= 1f && w < 1.03125f && dx == cx && dy == cy && dm == hm;
+        }
+        check.Expect(hlodOk, "EncodeHlod/DecodeHlod round-trips signed chunk coords and modes as finite floats");
+
+        CullBlock.Pin(check);
         check.Ok &= Parity(log, vp, planes);
         log.Info(check.Ok ? "CullPass.SelfCheck: passed" : "CullPass.SelfCheck: FAILED -- see above");
     }
@@ -207,7 +267,8 @@ internal static unsafe class CullPass
     /// <summary>One draw's source record, written where the batch walk already writes the same draw's
     /// count/offset/base. The one place the layout <see cref="CullCs"/> reads back is spelled out.</summary>
     internal static void Pack(ref CullSrcRec r, int idxCount, nint byteOff, int baseVertex, int slot,
-                             int batch, int batchStart)
+                             int batch, int batchStart,
+                             int idxCount1 = 0, nint byteOff1 = 0, int idxCount2 = 0, nint byteOff2 = 0)
     {
         r.IndexCount = (uint)idxCount;
         // The indirect command's firstIndex is in ELEMENTS; the staged offset is pre-multiplied to the byte
@@ -217,6 +278,10 @@ internal static unsafe class CullPass
         r.Slot = (uint)slot;
         r.Batch = (uint)batch;
         r.OutBase = (uint)batchStart;
+        r.IndexCount1 = (uint)idxCount1;
+        r.FirstIndex1 = (uint)((long)byteOff1 / 2);
+        r.IndexCount2 = (uint)idxCount2;
+        r.FirstIndex2 = (uint)((long)byteOff2 / 2);
     }
 
     /// <summary>Does the compute-produced draw list agree with the CPU-staged one? A line-by-line port of
@@ -330,6 +395,65 @@ internal static unsafe class CullPass
         Emulate(src, sph, drawN, groups, planes, vp, 0f, 0f, compactBelow, eye, key, cmd2, out2, cnt2,
                 rejMode: RejRead, rej: rej, occ: occ);
         check.Expect(cnt2[0] == 1 && out2[0] == 2, "phase two still applies the frustum, and a confirmed occlusion stays culled");
+
+        // OIT non-sorted compaction (noSortFrom..noSortTo) and water/additive tail (>= sortEnd): batch 2 skips sort
+        // and compacts directly while keeping its sub-pixel/prepass blended protections.
+        Emulate(src, sph, drawN, groups, planes, vp, 0f, 0f, compactBelow, eye, key, cmd, outSlot, cnt,
+                noSortFrom: 2, noSortTo: 3, sortEnd: groups);
+        check.Expect(cnt[2] == 3 && outSlot[6] == 6 && outSlot[7] == 7 && outSlot[8] == 8
+                  && cmd[6].InstanceCount == 1u && cmd[7].InstanceCount == 1u && cmd[8].InstanceCount == 1u,
+          "an OIT non-sorted batch compacts directly without rank-sorting");
+        Emulate(src, sph, drawN, groups, planes, vp, 0f, 0f, compactBelow, eye, key, cmd, outSlot, cnt,
+                noSortFrom: 0, noSortTo: 0, sortEnd: 2);
+        check.Expect(cnt[2] == 3 && outSlot[6] == 6 && outSlot[7] == 7 && outSlot[8] == 8,
+          "batches at or above sortEnd (water/additive) also compact directly without rank-sorting");
+
+        // GPU mesh LOD selection + small-prop culling + HLOD chunk-switch parity.
+        CullBox* boxes = stackalloc CullBox[drawN];
+        for (int k = 0; k < drawN; k++) boxes[k] = default;
+        CullSrcRec* lodSrc = stackalloc CullSrcRec[drawN];
+        for (int k = 0; k < drawN; k++) lodSrc[k] = src[k];
+        // Draw 0: near (z=-10, r=1 -> px=108 >= 100 -> LOD0); Draw 2: far (z=-30, r=1 -> px=36 < 40 -> LOD2);
+        // Draw 3: mid (z=-15, r=1 -> px=72 in [40,100) -> LOD1).
+        Pack(ref lodSrc[0], 30, 0, 0, 0, 0, gStart[0], 18, 200, 9, 400);
+        Pack(ref lodSrc[2], 32, 4, 2, 2, 0, gStart[0], 20, 220, 10, 440);
+        Pack(ref lodSrc[3], 33, 6, 3, 3, 1, gStart[1], 21, 240, 11, 480);
+        SphereRec* lodSph = stackalloc SphereRec[drawN];
+        for (int k = 0; k < drawN; k++) lodSph[k] = sph[k];
+        lodSph[2].Centre.Z = -30f;
+        lodSph[3].Centre.Z = -15f;
+        Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0f, 540f, compactBelow, eye, key, cmd, outSlot, cnt,
+                box: boxes, lodPx1: 100f, lodPx2: 40f);
+        check.Expect(cnt[0] == 2 && cmd[0].Count == 30u && cmd[0].FirstIndex == 0u
+                  && cmd[1].Count == 10u && cmd[1].FirstIndex == 220u
+                  && cmd[3].Count == 21u && cmd[3].FirstIndex == 120u,
+          "GPU mesh LOD selects LOD0 near, LOD1 mid, and LOD2 far");
+
+        // Small-prop culling: draw 5 (r=0.05 at z=-10 -> 2.7px) is culled only when marked small-prop (Max.W=1).
+        lodSph[5].Radius = 0.05f;
+        boxes[5].Max.W = 1f;
+        Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0.5f, 540f, compactBelow, eye, key, cmd, outSlot, cnt,
+                box: boxes, smallPx: 3.5f);
+        check.Expect(cnt[1] == 2, "small-prop clutter under smallPx is culled even above general lodPx");
+        boxes[5].Max.W = 0f;
+        Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0.5f, 540f, compactBelow, eye, key, cmd, outSlot, cnt,
+                box: boxes, smallPx: 3.5f);
+        check.Expect(cnt[1] == 3, "...while an equal-size non-clutter draw survives");
+
+        // HLOD chunk-switch: chunk (0,0) centre=(20,20) cd=28.3m < 60m keeps member & hides proxy;
+        // chunk (2,0) centre=(100,20) cd=102m >= 60m hides member & keeps proxy; hlodDist=0 hides proxies.
+        boxes[0].Min.W = EncodeHlod(0, 0, HlodMember);
+        boxes[2].Min.W = EncodeHlod(0, 0, HlodProxy);
+        boxes[3].Min.W = EncodeHlod(2, 0, HlodMember);
+        boxes[5].Min.W = EncodeHlod(2, 0, HlodProxy);
+        Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0f, 0f, compactBelow, eye, key, cmd, outSlot, cnt,
+                box: boxes, hlodDist: 60f);
+        check.Expect(cnt[0] == 1 && outSlot[0] == 0 && cnt[1] == 2 && outSlot[3] == 4 && outSlot[4] == 5,
+          "HLOD switches cleanly from member to proxy at hlodDist with zero overlap and zero gap");
+        Emulate(lodSrc, lodSph, drawN, groups, planes, vp, 0f, 0f, compactBelow, eye, key, cmd, outSlot, cnt,
+                box: boxes, hlodDist: 0f);
+        check.Expect(cnt[0] == 1 && outSlot[0] == 0 && cnt[1] == 2 && outSlot[3] == 3 && outSlot[4] == 4,
+          "HLOD off (hlodDist <= 0) keeps members and hides all chunk proxies");
         return check.Ok;
     }
 
@@ -340,43 +464,96 @@ internal static unsafe class CullPass
     private static void Emulate(CullSrcRec* src, SphereRec* sph, int drawN, int groups, CullPlane[] planes, Matrix4x4 vp,
                                 float lodPx, float lodScale, int compactBelow, Vector3 eye, float* key,
                                 DrawCmdRec* cmd, int* outSlot, uint* cnt, bool scramble = false,
-                                int rejMode = 0, uint* rej = null, bool* occ = null)
+                                int rejMode = 0, uint* rej = null, bool* occ = null,
+                                CullBox* box = null, int noSortFrom = 0, int noSortTo = 0, int sortEnd = int.MaxValue,
+                                float lodPx1 = 0f, float lodPx2 = 0f, float hlodDist = 0f, float smallPx = 0f)
     {
+        if (sortEnd == int.MaxValue) sortEnd = groups;
         for (int g = 0; g < groups; g++) cnt[g] = 0;
         for (int q = 0; q < drawN; q++)
         {
             int i = scramble ? drawN - 1 - q : q;
             ref CullSrcRec b = ref src[i];
-            bool sorted = b.Batch >= (uint)compactBelow;
-            if (rejMode == RejRead && (sorted || rej[i] == 0u)) continue;
+            uint batch = b.Batch;
+            bool isBlended = batch >= (uint)compactBelow;
+            bool needsSort = isBlended && batch < (uint)sortEnd
+                             && !(batch >= (uint)noSortFrom && batch < (uint)noSortTo);
+            if (rejMode == RejRead && (isBlended || rej[i] == 0u)) continue;
             int slot = (int)b.Slot;
             var c = sph[slot].Centre;
             float r = sph[slot].Radius;
+            CullBox bx = box != null ? box[slot] : default;
             bool keep = true;
             bool hiz = false;
-            if (r < 1e29f)
+            uint hbits = BitConverter.SingleToUInt32Bits(bx.Min.W);
+            uint hmode = (hbits >> 16) & 3u;
+            if (keep && hmode != 0u)
+            {
+                if (hlodDist <= 0f)
+                {
+                    if (hmode == 2u) keep = false;
+                }
+                else
+                {
+                    float hcx = ((int)(hbits & 0xffu) - 128 + 0.5f) * HlodChunkSize;
+                    float hcy = ((int)((hbits >> 8) & 0xffu) - 128 + 0.5f) * HlodChunkSize;
+                    float cd = MathF.Sqrt((hcx - eye.X) * (hcx - eye.X) + (hcy - eye.Y) * (hcy - eye.Y));
+                    if (hmode == 1u && cd >= hlodDist) keep = false;
+                    if (hmode == 2u && cd < hlodDist) keep = false;
+                }
+            }
+            var bLo = new Vector3(bx.Min.X, bx.Min.Y, bx.Min.Z);
+            var bHi = new Vector3(bx.Max.X, bx.Max.Y, bx.Max.Z);
+            bool hasBox = bLo.X <= bHi.X && bLo.Y <= bHi.Y && bLo.Z <= bHi.Z && (bLo != Vector3.Zero || bHi != Vector3.Zero);
+            if (keep && r < 1e29f)
             {
                 for (int p = 0; p < 6 && keep; p++)
-                    keep = !(planes[p].SignedDistance(c) < -r);
-                if (keep && !sorted && lodPx > 0f && lodScale > 0f)
                 {
-                    float w = Vector4.Transform(new Vector4(c, 1f), vp).W;
-                    if (w > 0f && r * lodScale < lodPx * w) keep = false;
+                    if (hasBox)
+                    {
+                        Vector3 n = planes[p].Normal;
+                        var pv = new Vector3(n.X > 0f ? bHi.X : bLo.X, n.Y > 0f ? bHi.Y : bLo.Y, n.Z > 0f ? bHi.Z : bLo.Z);
+                        keep = !(planes[p].SignedDistance(pv) < 0f);
+                    }
+                    else
+                    {
+                        keep = !(planes[p].SignedDistance(c) < -r);
+                    }
+                }
+                if (keep && !isBlended && lodScale > 0f)
+                {
+                    float effLodPx = (bx.Max.W > 0.5f && smallPx > 0f) ? MathF.Max(lodPx, smallPx) : lodPx;
+                    if (effLodPx > 0f)
+                    {
+                        float w = Vector4.Transform(new Vector4(c, 1f), vp).W;
+                        if (w > 0f && r * lodScale < effLodPx * w) keep = false;
+                    }
                 }
                 // occ stands in for CxOccluded: the pyramid's verdict per slot, which has no CPU model.
-                if (keep && occ != null && !(sorted && rejMode == RejWrite) && occ[slot]) { keep = false; hiz = true; }
+                if (keep && occ != null && !(isBlended && rejMode == RejWrite) && occ[slot]) { keep = false; hiz = true; }
             }
             if (rejMode == RejWrite) rej[i] = hiz ? 1u : 0u;
-            if (sorted)
+            if (needsSort)
             {
                 Vector3 d = c - eye;
                 key[i] = keep ? Vector3.Dot(d, d) : -1f;
-                if (keep) cnt[b.Batch]++;
+                if (keep) cnt[batch]++;
                 continue;
             }
             if (!keep) continue;
-            uint o = b.OutBase + cnt[b.Batch]++;
-            cmd[o] = new DrawCmdRec { Count = b.IndexCount, InstanceCount = 1u, FirstIndex = b.FirstIndex, BaseVertex = b.BaseVertex };
+            uint idxCnt = b.IndexCount, firstIdx = b.FirstIndex;
+            if (lodPx1 > 0f && lodScale > 0f && r < 1e29f && (b.IndexCount1 != 0u || b.IndexCount2 != 0u))
+            {
+                float dist = Vector3.Distance(c, eye);
+                if (dist > 0f)
+                {
+                    float px = 2f * r * lodScale / dist;
+                    if (px < lodPx2 && b.IndexCount2 != 0u) { idxCnt = b.IndexCount2; firstIdx = b.FirstIndex2; }
+                    else if (px < lodPx1 && b.IndexCount1 != 0u) { idxCnt = b.IndexCount1; firstIdx = b.FirstIndex1; }
+                }
+            }
+            uint o = b.OutBase + cnt[batch]++;
+            cmd[o] = new DrawCmdRec { Count = idxCnt, InstanceCount = 1u, FirstIndex = firstIdx, BaseVertex = b.BaseVertex };
             outSlot[o] = slot;
         }
         // ...and the second dispatch: the rank sort, which also pads.
@@ -385,7 +562,9 @@ internal static unsafe class CullPass
             int i = scramble ? drawN - 1 - q : q;
             ref CullSrcRec b = ref src[i];
             uint batch = b.Batch;
-            if (batch < (uint)compactBelow) continue;
+            bool needsSort = batch >= (uint)compactBelow && batch < (uint)sortEnd
+                             && !(batch >= (uint)noSortFrom && batch < (uint)noSortTo);
+            if (!needsSort) continue;
             float k = key[i];
             uint bas = b.OutBase;
             bool dropped = k < 0f;

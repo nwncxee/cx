@@ -493,6 +493,10 @@ internal static unsafe class AlloyLights
         check.Expect(worstStep < 0.01f && worstHard > 0.9f,
           $"a light crossing the shadow budget's edge dissolves continuously (worst step {worstStep:F4}) where "
           + $"hard membership switches outright ({worstHard:F2})");
+        check.Expect(build.Contains("uniform float uLightFar;")
+          && build.Contains("float surfDist = max(length(ev) - min(r, pr.w), 0.0);")
+          && FragmentLib.Contains("float CxLightFarFade(float viewDepth, float radius, float rw)"),
+          "light.fardist culls distant spheres in the cluster build and fades smoothly in the light walk");
         log.Info(check.Ok ? "AlloyLights.SelfCheck: passed" : "AlloyLights.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -576,7 +580,7 @@ internal static unsafe class AlloyLights
     {
         public Matrix4x4 View;
         public int GridX, GridY, GridZ, LightCount, BinCap, Tally;
-        public float ProjX, ProjY, Near, Far, Reach, Floor, Gain;
+        public float ProjX, ProjY, Near, Far, Reach, Floor, Gain, LightFar;
         public float AttenX, AttenY, HotX, HotY, RelX, RelY, PadX, PadY;
         /// <summary>The build ran this frame: its outputs are this view's and may be read.</summary>
         public bool Ran;
@@ -683,7 +687,8 @@ internal static unsafe class AlloyLights
         {
             View = view, GridX = GridX, GridY = GridY, GridZ = GridZ, LightCount = _gl.Uploaded, BinCap = _binCap,
             Tally = tally && _tallyFrame ? 1 : 0, ProjX = p00, ProjY = p11, Near = near, Far = far,
-            Reach = _binReach, Floor = LightFloor, Gain = _gain * DayDim, AttenX = _atten.X, AttenY = _atten.Y,
+            Reach = _binReach, Floor = LightFloor, Gain = _gain * DayDim, LightFar = tally ? Lighting.FarDist.V : 0f,
+            AttenX = _atten.X, AttenY = _atten.Y,
             HotX = Lightmap.Movers.V ? 1f : 0f, HotY = Shadows.CubeDist.V, RelX = boundsOk ? _rel : 0f, RelY = ReachUniform,
             PadX = 2f / Math.Max(vpW, 1), PadY = 2f / Math.Max(vpH, 1), Ran = true,
         };

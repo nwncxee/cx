@@ -36,7 +36,7 @@ public sealed unsafe partial class AlloyRenderer
     private struct VkDefLoc
     {
         public int Cubes, Material, LightOcc, LmMovers, Rect, InvVp, Proj, ShSize, ShRes, Tiles;
-        public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight, MoverOccOn;
+        public int View, Grid, ProjXY, Z, LightCount, Reach, LightFloor, LightFar, BinCap, Atten, Hot, Rel, Pad, Tally, DynPage, WalkCount, SlotLight, MoverOccOn;
         /// <summary>The scene fog's terms, and the sun shadow's volume switch: the air's march fogs and shades its steps.</summary>
         public FeatLoc Feat;
         public int SunMedia;
@@ -778,6 +778,7 @@ public sealed unsafe partial class AlloyRenderer
             st.L.LightCount = LooseBlock.Loc("uLightCount");
             st.L.Reach = LooseBlock.Loc("uReach");
             st.L.LightFloor = LooseBlock.Loc("uLightFloor");
+            st.L.LightFar = LooseBlock.Loc("uLightFar");
             st.L.BinCap = LooseBlock.Loc("uBinCap");
             st.L.Atten = LooseBlock.Loc("uAtten");
             st.L.Hot = LooseBlock.Loc("uHot");

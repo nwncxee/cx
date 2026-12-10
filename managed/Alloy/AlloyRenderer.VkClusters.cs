@@ -98,6 +98,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(st.L.LightCount, t.LightCount);
             LooseBlock.Set(st.L.Reach, t.Reach);
             LooseBlock.Set(st.L.LightFloor, (ReadOnlySpan<float>)[t.Floor, t.Gain]);
+            LooseBlock.Set(st.L.LightFar, t.LightFar);
             LooseBlock.Set(st.L.BinCap, t.BinCap);
             LooseBlock.Set(st.L.Atten, (ReadOnlySpan<float>)[t.AttenX, t.AttenY]);
             LooseBlock.Set(st.L.Hot, (ReadOnlySpan<float>)[t.HotX, t.HotY]);

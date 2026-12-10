@@ -8,7 +8,8 @@ namespace CX.Alloy;
 internal static class Lod
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<float> Px1, Px2, Bias;
+    internal static readonly Knob<float> Px1, Px2, Bias, SmallPx, HlodDist;
+    internal static readonly Knob<bool> Hlod;
 
     static Lod()
     {
@@ -20,18 +21,27 @@ internal static class Lod
             masterChanged: CasterPass.ShadowInvalidate, alloyOnly: true);
         G.Master!.AllowServer();
         G.Status = MeshLod.Describe;
-        Px1 = G.Slider("px1", "Full detail above", 50f, 2000f, 10f, 500f, "px", Tier.Advanced,
-                       help: "Models wider than this on screen stay at full geometric detail. Lower values simplify models sooner for better performance.",
+        Px1 = G.Slider("px1", "Full detail above", 50f, 2000f, 10f, 550f, "px", Tier.Advanced,
+                       help: "Models wider than this on screen stay at full geometric detail. Higher values simplify models sooner for better performance.",
                        changed: CasterPass.ShadowInvalidate)
-               .Ladder(Quality.Detail, 800f, 650f, 500f, 300f).AllowServer();
-        Px2 = G.Slider("px2", "Lowest detail below", 10f, 1000f, 10f, 150f, "px", Tier.Advanced,
+               .Ladder(Quality.Detail, 900f, 700f, 550f, 360f).AllowServer();
+        Px2 = G.Slider("px2", "Lowest detail below", 10f, 1000f, 10f, 240f, "px", Tier.Advanced,
                        help: "Models smaller than this on screen use the simplest version. Sizes in between use medium detail.",
                        changed: CasterPass.ShadowInvalidate)
-               .Ladder(Quality.Detail, 300f, 220f, 150f, 80f).AllowServer();
+               .Ladder(Quality.Detail, 420f, 320f, 240f, 140f).AllowServer();
         // every row here feeds the SHADOW views' thresholds too, and no static bake is keyed on them
         Bias = G.Slider("bias", "Detail bias", 0.25f, 4f, 0.05f, 1f, tier: Tier.ChatOnly,
                         help: "Scales both thresholds' effect: above 1 keeps detail further away, below 1 drops it sooner.",
                         changed: CasterPass.ShadowInvalidate).AllowServer();
+        SmallPx = G.Slider("smallpx", "Small prop cull size", 0f, 16f, 0.5f, 3.5f, "px", Tier.Advanced,
+                           help: "Small props and clutter whose screen radius falls below this size are culled in the distance. 0 disables small-prop culling.")
+                   .Ladder(Quality.Detail, 6f, 4.5f, 3.5f, 1.5f).AllowServer();
+        Hlod = G.Toggle("hlod", "Distant tile chunk merging", true, Tier.Advanced,
+                        help: "Merges and simplifies distant 4x4 static tile chunks into coarse proxies to cut draw calls and shading cost on long horizon views.")
+                .AllowServer();
+        HlodDist = G.Slider("hloddist", "Tile chunk merge distance", 40f, 300f, 10f, 90f, "m", Tier.Advanced,
+                            help: "Distance from the camera past which static 4x4 tile chunks switch to simplified merged proxies.")
+                    .Ladder(Quality.Detail, 60f, 75f, 90f, 130f).AllowServer();
     }
 }
 
@@ -50,12 +60,14 @@ internal static class MeshLod
     /// <summary>Error budget per level as a fraction of the mesh's squared bounding-box diagonal. A collapse
     /// past it is refused, so a mesh whose shape cannot survive thinning keeps the triangles it has.</summary>
     internal const float Error1 = 0.0004f, Error2 = 0.004f;
+    /// <summary>Maximum surface shift (world units) a collapse may cause at each generated level.</summary>
+    internal const double MaxShift1 = 0.08, MaxShift2 = 0.35;
     /// <summary>Triangles under which a mesh is not worth a level of its own: two extra runs and a batch cut
     /// cost more than the triangles they save.</summary>
-    internal const int MinTris = 200;
+    internal const int MinTris = 48;
     /// <summary>A generated run has to retire this fraction of the triangles to be kept at all; otherwise the
     /// level is left absent and the draw stays on the engine's range.</summary>
-    internal const float MinSaving = 0.15f;
+    internal const float MinSaving = 0.10f;
 
     private static readonly long[] _drawnTris = new long[Levels];
 
@@ -215,6 +227,17 @@ internal static class MeshLod
         check.Expect(ShadowLevel(0.001f, i1, i2) == 0, "a view with no map size bakes the coarsest run instead of the base one");
         if (Lod.G.Master != null) Lod.G.Master.V = sMaster;
         Lod.Px1.V = sPx1; Lod.Px2.V = sPx2; Lod.Bias.V = sBias;
+
+        check.Expect(MinTris == 48 && MinSaving == 0.10f && MaxShift1 == 0.08 && MaxShift2 == 0.35,
+          "MeshLod thresholds do not match expected values");
+        check.Expect(Lod.Px1.RungValue(0) == 900f && Lod.Px1.RungValue(1) == 700f && Lod.Px1.RungValue(2) == 550f && Lod.Px1.RungValue(3) == 360f,
+          "lod.px1 ladder rungs drifted");
+        check.Expect(Lod.Px2.RungValue(0) == 420f && Lod.Px2.RungValue(1) == 320f && Lod.Px2.RungValue(2) == 240f && Lod.Px2.RungValue(3) == 140f,
+          "lod.px2 ladder rungs drifted");
+        check.Expect(Lod.SmallPx.RungValue(0) == 6f && Lod.SmallPx.RungValue(1) == 4.5f && Lod.SmallPx.RungValue(2) == 3.5f && Lod.SmallPx.RungValue(3) == 1.5f,
+          "lod.smallpx ladder rungs drifted");
+        check.Expect(Lod.Hlod.Default && Lod.HlodDist.RungValue(0) == 60f && Lod.HlodDist.RungValue(1) == 75f && Lod.HlodDist.RungValue(2) == 90f && Lod.HlodDist.RungValue(3) == 130f,
+          "lod.hlod / lod.hloddist defaults or ladder rungs drifted");
 
         log.Info(check.Ok ? "MeshLod.SelfCheck: passed" : "MeshLod.SelfCheck: FAILED");
         return check.Ok;

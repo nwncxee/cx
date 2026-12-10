@@ -190,7 +190,7 @@ internal static unsafe partial class MeshChart
     /// <summary>A mesh refused before the worker ever saw it: counted, so the period line's refused total
     /// names every static mesh that has no chart, not only the ones that reached xatlas.</summary>
     internal static void Skip(Refusal why) { _refused++; _refusedBy[(int)why]++; }
-    private static int _drawn;
+    private static long _drawn;
 
     /// <summary>Is a charted range available to pick this frame? False leaves every draw on its own uncharted
     /// arena range -- the stand-down, not a second code path.</summary>
@@ -457,18 +457,18 @@ internal static unsafe partial class MeshChart
         finally { cx_chart_free(&r); }
     }
 
-    /// <summary>The charted vertices' positions, gathered through the chart's cross-reference, for the
-    /// simplifier. The input positions arrive as xyz triples, which is a span of <see cref="Vector3"/>.</summary>
+    /// <summary>The charted vertices' rebased positions, gathered through the chart's cross-reference, for the
+    /// simplifier. Using <see cref="Job.Local"/> keeps generated LOD runs translation-invariant across placements.</summary>
     private static void Expand(Job j)
     {
         Grow(ref j.OutPos, j.OutVerts);
-        ReadOnlySpan<Vector3> src = MemoryMarshal.Cast<float, Vector3>(j.Pos.AsSpan(0, j.VertCount * 3));
+        ReadOnlySpan<Vector3> src = MemoryMarshal.Cast<float, Vector3>(j.Local.AsSpan(0, j.VertCount * 3));
         for (int i = 0; i < j.OutVerts; i++) j.OutPos[i] = src[j.Xref[i]];
     }
 
     /// <summary>MeshLod's two levels over the CHARTED mesh -- simplify runs after the chart, so every level carries
-    /// chart UVs -- with MeshLod's targets, error budgets and "kept only if it saves enough" rule. Chart seams are
-    /// attribute discontinuities, which the simplifier locks.</summary>
+    /// chart UVs -- with MeshLod's targets, error budgets, per-level shift caps and "kept only if it saves enough"
+    /// rule. Matched 2-sided chart seams collapse in twin pairs so chart UVs stay crack-free.</summary>
     private static void Simplify(Job j)
     {
         int tris = j.Out0N / 3;
@@ -476,10 +476,10 @@ internal static unsafe partial class MeshChart
         if (tris < MeshLod.MinTris) return;
         Grow(ref j.Out1, j.Out0N); Grow(ref j.Out2, j.Out0N);
         j.Out1N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts),
-                                   (int)(tris * MeshLod.Target1), MeshLod.Error1, j.Out1);
+                                   (int)(tris * MeshLod.Target1), MeshLod.Error1, j.Out1, MeshLod.MaxShift1);
         if (j.Out1N > tris * 3 * (1f - MeshLod.MinSaving)) j.Out1N = 0;
         j.Out2N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts),
-                                   (int)(tris * MeshLod.Target2), MeshLod.Error2, j.Out2);
+                                   (int)(tris * MeshLod.Target2), MeshLod.Error2, j.Out2, MeshLod.MaxShift2);
         if (j.Out2N > tris * 3 * (1f - MeshLod.MinSaving) || j.Out2N >= j.Out1N && j.Out1N > 0) j.Out2N = 0;
     }
 
@@ -653,7 +653,7 @@ internal static unsafe partial class MeshChart
     /// <summary>One clause of the Alloy period line: charts hit/missed/built/refused, and what drew from them.</summary>
     internal static string Stats(int frames)
     {
-        int d = _drawn; _drawn = 0;
+        long d = _drawn; _drawn = 0;
         if (_offered == 0 && d == 0) return "";
         if (frames <= 0) frames = 1;
         string why = "";
