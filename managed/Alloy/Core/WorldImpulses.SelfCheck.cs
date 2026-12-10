@@ -29,6 +29,15 @@ internal static partial class WorldImpulses
             Air.Enabled.SetTransient(false);
             Reset();
 
+            // 0. A non-finite radius or position (a model's emitter can carry one) seats neither a wave nor a wake.
+            Blast(Vector3.Zero, float.NaN);
+            Blast(new Vector3(float.NaN, 0f, 0f), 6f);
+            Blast(new Vector3(0f, 0f, float.PositiveInfinity), 6f);
+            ProjectileWake(new Vector3(0f, 0f, float.NaN), new Vector3(1f, 0f, 1f), default);
+            WalkerWake(new Vector3(float.NaN, 0f, 0f), new Vector3(1f, 0f, 0f));
+            check.Expect(ActiveWaveCount == 0 && ActiveWakeCount == 0,
+                $"non-finite impulses are dropped (waves={ActiveWaveCount}, wakes={ActiveWakeCount})");
+
             // 1. Works globally even when Air is off.
             Blast(new Vector3(0f, 0f, 0f), 6f, new Vector3(1f, 0.5f, 0.1f), 1f);
             ProjectileWake(new Vector3(5f, 0f, 1f), new Vector3(6.5f, 0f, 1f), new Vector3(0.2f, 0.6f, 1f));

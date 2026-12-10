@@ -272,7 +272,7 @@ internal static partial class WorldImpulses
     internal static void Blast(Vector3 at, float radius, Vector3 tintSrgb = default, float glowScale = 0.25f,
                                float strength = 1f, uint sourceObj = 0u, uint sourceModel = 0u)
     {
-        if (!Enabled.V || radius < MinWaveRadius || !(strength > 0f)) return;
+        if (!Enabled.V || !(radius >= MinWaveRadius) || !(strength > 0f) || !float.IsFinite(at.X + at.Y + at.Z)) return;
         WorldImpulsesState s = _s;
         float floor = GroundMist.FloorAt(at.X, at.Y);
         Vector3 center = !float.IsNaN(floor) && MathF.Abs(at.Z - floor) <= 2.5f ? new Vector3(at.X, at.Y, floor) : at;
@@ -393,7 +393,7 @@ internal static partial class WorldImpulses
         float maxJump = kind == ImpulseWakeKind.Projectile ? 6f : GroundMist.MaxPartStep;
         Vector2 step = new(now.X - was.X, now.Y - was.Y);
         float stepLen = step.Length();
-        if (stepLen < 1e-3f || stepLen > maxJump) return;
+        if (!(stepLen >= 1e-3f && stepLen <= maxJump) || !float.IsFinite(was.Z + now.Z)) return;
 
         bool hasTint = tintSrgb.X > 1e-3f || tintSrgb.Y > 1e-3f || tintSrgb.Z > 1e-3f;
         Vector3 linearTint = hasTint ? LinearizeTint(tintSrgb) : Vector3.Zero;

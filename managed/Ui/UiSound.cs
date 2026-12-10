@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using CX.Engine;
 using CX.Framework;
 
@@ -23,9 +24,16 @@ public static unsafe class UiSound
     public const string QuickAdd = "gui_quick_add";
     public const string QuickErase = "gui_quick_erase";
 
+    /// <summary>Shortest gap between two window open/close sounds: a window a server opens and shuts every frame
+    /// plays one, not one a frame.</summary>
+    private const double WindowGapSec = 0.12;
+
     private sealed class SoundState
     {
         public Action<string>? Sink;
+        public Func<long> Clock = Stopwatch.GetTimestamp;
+        public long WindowAt;
+        public bool WindowPlayed;
     }
 
     private static readonly SoundState _s = new();
@@ -37,6 +45,25 @@ public static unsafe class UiSound
     {
         get => _s.Sink;
         set => _s.Sink = value;
+    }
+
+    /// <summary>Swap the timestamp source for deterministic self-checks.</summary>
+    internal static Func<long> Clock
+    {
+        get => _s.Clock;
+        set => _s.Clock = value ?? Stopwatch.GetTimestamp;
+    }
+
+    /// <summary>Play a window's open or close sound unless one played within <see cref="WindowGapSec"/>.</summary>
+    private static void PlayWindow(string resref)
+    {
+        if (!UiKnobs.Sounds.V) return;
+        SoundState s = _s;
+        long now = s.Clock();
+        if (s.WindowPlayed && now >= s.WindowAt && now - s.WindowAt < (long)(WindowGapSec * Stopwatch.Frequency)) return;
+        s.WindowPlayed = true;
+        s.WindowAt = now;
+        Play(resref);
     }
 
     /// <summary>Play <paramref name="resref"/> once when <c>ui.sounds</c> is enabled.</summary>
@@ -52,8 +79,8 @@ public static unsafe class UiSound
     public static void PlayButton() => Play(Button);
     public static void PlayCheck() => Play(Check);
     public static void PlaySelect() => Play(Select);
-    public static void PlayOpen() => Play(Open);
-    public static void PlayClose() => Play(Close);
+    public static void PlayOpen() => PlayWindow(Open);
+    public static void PlayClose() => PlayWindow(Close);
     public static void PlayScroll() => Play(Scroll);
     public static void PlayRadialOpen() => Play(RadialOpen);
     public static void PlayRadialSelect() => Play(RadialSelect);
@@ -65,10 +92,13 @@ public static unsafe class UiSound
         var check = new Checker(log, "UiSound.SelfCheck");
         bool saved = UiKnobs.Sounds.V;
         Action<string>? prevSink = Sink;
+        Func<long> prevClock = Clock;
+        long now = 10 * Stopwatch.Frequency;
         string? last = null;
         int count = 0;
         try
         {
+            Clock = () => now;
             Sink = s => { last = s; count++; };
             UiKnobs.Sounds.SetTransient(true);
             PlayButton();
@@ -77,6 +107,11 @@ public static unsafe class UiSound
             check.Expect(count == 2 && last == Check, "PlayCheck dispatches gui_check");
             PlayOpen();
             check.Expect(count == 3 && last == Open, "PlayOpen dispatches gui_open");
+            now += Stopwatch.Frequency / 20;   // +0.05 s
+            PlayClose();
+            PlayOpen();
+            check.Expect(count == 3, "a window sound within 0.12 s of the last is dropped");
+            now += Stopwatch.Frequency / 10;   // +0.1 s: 0.15 s since the one that played
             PlayClose();
             check.Expect(count == 4 && last == Close, "PlayClose dispatches gui_close");
             UiKnobs.Sounds.SetTransient(false);
@@ -88,6 +123,7 @@ public static unsafe class UiSound
         }
         finally
         {
+            Clock = prevClock;
             Sink = prevSink;
             UiKnobs.Sounds.SetTransient(saved);
         }

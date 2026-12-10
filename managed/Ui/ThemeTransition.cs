@@ -34,6 +34,7 @@ internal static class ThemeTransition
         public bool PendingCapture;
         public bool Revealing;
         public int SuppressDepth;
+        public bool ServerHeld;
         public Action? OnCommit;
         public long StartTicks;
         public int SnapW, SnapH;
@@ -87,11 +88,15 @@ internal static class ThemeTransition
     }
 
     /// <summary>Whether <see cref="Theme.Apply"/> should defer committing <paramref name="visualChanged"/> by one frame
-    /// so the renderer can snapshot the screen first.</summary>
-    internal static bool ShouldDefer(bool visualChanged)
+    /// so the renderer can snapshot the screen first. Never while a server holds a theme knob
+    /// (<paramref name="serverHeld"/>) nor on the apply that follows one, which is the hold's release: the sweep is
+    /// for the player's own switch, and a server changing its hold must not lay a stale frame over the screen.</summary>
+    internal static bool ShouldDefer(bool visualChanged, bool serverHeld = false)
     {
         TransitionState s = _s;
-        return visualChanged && s.Live && s.SuppressDepth == 0 && UiKnobs.Transition.V;
+        bool policy = serverHeld || s.ServerHeld;
+        s.ServerHeld = serverHeld;
+        return visualChanged && !policy && s.Live && s.SuppressDepth == 0 && UiKnobs.Transition.V;
     }
 
     /// <summary>Arm a one-frame-deferred screen capture and commit callback, coalescing rapid bursts (e.g. pasting a
@@ -221,6 +226,9 @@ internal static class ThemeTransition
                 check.Expect(!ShouldDefer(true), "suppressed edit (slider drag) does not defer");
                 EndSuppress();
                 check.Expect(ShouldDefer(true), "ending suppression restores deferral");
+                check.Expect(!ShouldDefer(true, serverHeld: true), "a change under a server hold does not defer");
+                check.Expect(!ShouldDefer(true), "the apply releasing a server hold does not defer");
+                check.Expect(ShouldDefer(true), "the player's next own switch defers again");
 
                 // Pointer-originated switch: radiates from cursor within PointerFreshSec.
                 NotePointer(100, 200);

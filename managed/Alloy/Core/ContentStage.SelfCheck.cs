@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using System.Text;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -480,6 +481,38 @@ internal static partial class ContentStage
                      && vcol.Host.Contains("fWind = vCustomColor.r + vColor.r;")
                      && !vcol.Notes.Any(n => n.Contains("vCustomColor") || n.Contains("vColor")),
                      $"vertex stage reading vCustomColor/vColor failed translation: {vcol.Refused}");
+        // A post body whose overwrite calls down a 6,000-function chain: the chain's depth costs the reader walk no
+        // stack. Oracle: the last link is written here to read the lit colour, or not to.
+        static string Chain(string last)
+        {
+            var sb = new StringBuilder("#define SHADER_TYPE 2\n#include \"inc_standard\"\n");
+            sb.Append("float c6000() { return ").Append(last).Append("; }\n");
+            for (int i = 5999; i >= 0; i--) sb.Append("float c").Append(i).Append("() { return c").Append(i + 1).Append("(); }\n");
+            return sb.Append("void main()\n{\n    ApplyStandardShader();\n    gl_FragColor = vec4(c0());\n}\n").ToString();
+        }
+        string chainRead = Chain("gl_FragColor.r"), chainOwn = Chain("0.5");
+        Result deepRead = Translate("cx_sc_deep", true, n => n == "cx_sc_deep" ? chainRead : null,
+                                    AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        Result deepOwn = Translate("cx_sc_deep", true, n => n == "cx_sc_deep" ? chainOwn : null,
+                                   AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        check.Expect(deepRead.Refused == null && deepRead.Post && !deepRead.UnlitPost
+                     && deepOwn.Refused == null && deepOwn.Post && deepOwn.UnlitPost,
+                     $"a 6,000-deep call chain is not read to its end (reads lit: unlit={deepRead.UnlitPost} {deepRead.Refused}; "
+                     + $"own colour: unlit={deepOwn.UnlitPost} {deepOwn.Refused})");
+        string big = "#define SHADER_TYPE 2\n#include \"inc_standard\"\n// " + new string('x', 1 << 19)
+                   + "\nvoid main()\n{\n    ApplyStandardShader();\n}\n";
+        Result oversize = Translate("cx_sc_big", true, n => n == "cx_sc_big" ? big : null,
+                                    AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        check.Expect(oversize.Refused != null && oversize.Refused.Contains("characters"),
+                     $"a stage over half a million characters is not refused ({oversize.Refused})");
+        const string LayerStage = "#define SHADER_TYPE 1\n#include \"inc_standard\"\nvoid main()\n{\n    ApplyStandardShader();\n"
+                                + "    gl_Layer = 3;\n}\n";
+        Result layer = Translate("cx_sc_layer", false, n => n == "cx_sc_layer" ? LayerStage : null,
+                                 AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
+        Result layerNote = Translate("cx_sc_layer", false, n => n == "cx_sc_layer" ? LayerStage.Replace("    gl_Layer = 3;", "    // gl_Layer") : null,
+                                     AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
+        check.Expect(layer.Refused != null && layer.Refused.Contains("gl_Layer") && layerNote.Refused == null,
+                     $"a vertex stage writing gl_Layer is not refused, or one naming it in a comment is ({layer.Refused} / {layerNote.Refused})");
         log.Info(check.Ok ? "ContentStage.SelfCheck: passed" : "ContentStage.SelfCheck: FAILED");
         return check.Ok;
     }

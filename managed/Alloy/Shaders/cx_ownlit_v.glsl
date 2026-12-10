@@ -76,5 +76,9 @@ void main()
     vUV = vec2(d.rot.x * aUV.x - d.rot.y * aUV.y, d.rot.y * aUV.x + d.rot.x * aUV.y);
     vChart = aChart;
     vDraw = id;
+    // a content vertex half runs inside CxHostVertex and can name the built-in, so the layer is set again after it
     CxHostVertex(d, id, bb);
+#if defined(CX_CAST_LAYER)
+    gl_Layer = int(uViewTbl[vi].c.w);
+#endif
 }

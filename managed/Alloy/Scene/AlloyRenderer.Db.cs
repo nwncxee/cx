@@ -1748,12 +1748,17 @@ public sealed unsafe partial class AlloyRenderer
     private static readonly PltSlotSetState _pltSlots = new();
     private static readonly PltSlotSetState _footprintSlots = new();
 
+    /// <summary>The most triangles one <see cref="FootprintOverrideAt"/> tests. A mesh that does not fit what is left is
+    /// passed over, so content tagging huge meshes costs a footfall a bounded walk and at worst the automatic print.</summary>
+    private const int FootprintTriBudget = 16384;
+
     /// <summary>Material <c>CxFootprints</c> override on the highest upward-facing ground surface directly under
     /// <paramref name="footWorld"/> (within <see cref="Weather.TrackZTol"/> vertically), or <see cref="FootprintMode.Auto"/>
     /// when no live part in the scene carries an explicit override there. Zero-cost when no part overrides.</summary>
     internal static FootprintMode FootprintOverrideAt(Vector3 footWorld)
     {
         if (_footprintSlots.Count == 0) return FootprintMode.Auto;
+        int budget = FootprintTriBudget;
         FootprintMode bestMode = FootprintMode.Auto;
         float bestZ = float.NegativeInfinity;
         float zLo = footWorld.Z - Weather.TrackZTol, zHi = footWorld.Z + Weather.TrackZTol;
@@ -1773,6 +1778,9 @@ public sealed unsafe partial class AlloyRenderer
                 continue;
             Mdl.MeshDef? mesh = SceneDb.PartMeshDef[part];
             if (mesh == null || mesh.Positions.Length == 0 || mesh.Indices.Length < 3) continue;
+            int tris = mesh.Indices.Length / 3;
+            if (tris > budget) continue;
+            budget -= tris;
             if (TryVerticalHitZ(mesh, in SceneDb.PartWorld[part], footWorld.X, footWorld.Y, zLo, zHi, out float hitZ)
                 && hitZ > bestZ)
             {

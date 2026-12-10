@@ -157,7 +157,9 @@ public static class Theme
         string prev = id != Custom && RgbaOf(id) != null ? id : (cur.Pending ?? cur).Previous;
         var next = new ThemeState { Native = native, Rgba = rgba, Epoch = cur.Epoch + 1, Found = cur.Found, Previous = prev };
         bool visualChanged = !SameVisual(cur, next);
-        if (ThemeTransition.ShouldDefer(visualChanged))
+        bool held = UiKnobs.Look.Enforced || UiKnobs.Palette.Enforced;
+        foreach (var k in UiKnobs.CustomRgb) held |= k.Enforced;
+        if (ThemeTransition.ShouldDefer(visualChanged, held))
         {
             cur.Pending = next;
             ThemeTransition.Arm(rgba[(int)Role.Accent2], CommitAction);

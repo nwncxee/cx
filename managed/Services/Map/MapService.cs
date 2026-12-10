@@ -672,13 +672,13 @@ public sealed unsafe class MapService : IExtenderService
                 OnEngineToggleMap();
                 break;
             case "toggle_shape":
-                MapKnobs.Shape.Set(MapKnobs.Shape.V == MapKnobs.ShapeSquare ? MapKnobs.ShapeCircle : MapKnobs.ShapeSquare);
+                MapKnobs.Shape.Set(MapKnobs.Shape.Own == MapKnobs.ShapeSquare ? MapKnobs.ShapeCircle : MapKnobs.ShapeSquare);
                 break;
             case "toggle_label":
-                MapKnobs.LabelPos.Set(MapKnobs.LabelPos.V == MapKnobs.LabelAbove ? MapKnobs.LabelBelow : MapKnobs.LabelAbove);
+                MapKnobs.LabelPos.Set(MapKnobs.LabelPos.Own == MapKnobs.LabelAbove ? MapKnobs.LabelBelow : MapKnobs.LabelAbove);
                 break;
             case "cycle_clock":
-                MapKnobs.Clock.Set(MapKnobs.Clock.V switch
+                MapKnobs.Clock.Set(MapKnobs.Clock.Own switch
                 {
                     MapKnobs.ClockLocal => MapKnobs.ClockServer,
                     MapKnobs.ClockServer => MapKnobs.ClockModule,
@@ -687,10 +687,10 @@ public sealed unsafe class MapService : IExtenderService
                 });
                 break;
             case "toggle_rotate":
-                MapKnobs.Rotate.Set(!MapKnobs.Rotate.V);
+                MapKnobs.Rotate.Set(!MapKnobs.Rotate.Own);
                 break;
             case "toggle_lock":
-                MapKnobs.Lock.Set(!MapKnobs.Lock.V);
+                MapKnobs.Lock.Set(!MapKnobs.Lock.Own);
                 break;
             case "hide_minimap":
                 MapKnobs.Minimap.Set(false);
@@ -733,7 +733,7 @@ public sealed unsafe class MapService : IExtenderService
             switch (t)
             {
                 case "":
-                    MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
+                    MapKnobs.Minimap.Set(!MapKnobs.Minimap.Own);
                     return MapKnobs.Minimap.V ? "Minimap shown." : "Minimap hidden.";
                 case "circle":
                     MapKnobs.Shape.Set(MapKnobs.ShapeCircle);
@@ -748,10 +748,10 @@ public sealed unsafe class MapService : IExtenderService
                     MapKnobs.LabelPos.Set(MapKnobs.LabelBelow);
                     return "Minimap label: below.";
                 case "rotate":
-                    MapKnobs.Rotate.Set(!MapKnobs.Rotate.V);
+                    MapKnobs.Rotate.Set(!MapKnobs.Rotate.Own);
                     return MapKnobs.Rotate.V ? "Minimap rotation: camera-follow." : "Minimap rotation: north-up.";
                 case "lock":
-                    MapKnobs.Lock.Set(!MapKnobs.Lock.V);
+                    MapKnobs.Lock.Set(!MapKnobs.Lock.Own);
                     return MapKnobs.Lock.V ? "Minimap locked." : "Minimap unlocked.";
                 case "wave":
                     _s.Model.PreviewWave(NowSec());
@@ -880,13 +880,13 @@ public sealed unsafe class MapService : IExtenderService
         public void Fire(uint key, int sdlMods)
         {
             if (_s.MinimapKeyCode > 0 && key == (uint)_s.MinimapKeyCode && KeyNames.ModsMatch(sdlMods, _s.MinimapKeyMods))
-                MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
+                MapKnobs.Minimap.Set(!MapKnobs.Minimap.Own);
         }
 
         public void FireMouse(int button, int sdlMods)
         {
             if (_s.MinimapKeyCode < 0 && -button == _s.MinimapKeyCode && KeyNames.ModsMatch(sdlMods, _s.MinimapKeyMods))
-                MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
+                MapKnobs.Minimap.Set(!MapKnobs.Minimap.Own);
         }
     }
 }
