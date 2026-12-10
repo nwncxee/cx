@@ -111,7 +111,7 @@ internal struct RustTabTargetStats
     public int CastMode;
     public uint Lock;
     public float IdleRemaining;
-    public int Cycles, Clicks, PartyLocks, AttackKeys, Clears, Drops, OutOfCombatDrops, LockFires, CursorFires, ReleaseFires, QueueCancels;
+    public int Cycles, Clicks, PartyLocks, AttackKeys, Clears, Drops, OutOfCombatDrops, LockFires, CursorFires, ReleaseFires, QueueCancels, AutoRetargets;
 }
 
 [StructLayout(LayoutKind.Sequential)]

@@ -71,6 +71,6 @@ public sealed unsafe partial class TabTargetService : IExtenderService
         string castName = TabTarget.Cast.Choices[Math.Clamp(TabTarget.Cast.ChoiceIndex, 0, TabTarget.Cast.Choices.Length - 1)];
         Aim aim = (Aim)Math.Clamp((int)s.Aim, 0, 2);
         return FormattableString.Invariant(
-            $"{(s.Enabled != 0 ? "on" : "off")}, cast {castName}; lock {(s.Lock == 0 ? "none" : $"0x{s.Lock:x}")}, camera {aim}, pending {(s.Pending != 0 ? "yes" : "no")}; {s.Cycles} cycle(s), {s.Clicks} click-lock(s) ({s.PartyLocks} party), {s.AttackKeys} attack-key(s), {s.Clears} clear(s), {s.Drops} dropped off-screen, {s.OutOfCombatDrops} cleared out of combat, {s.QueueCancels} queue cancel(s); fired {s.LockFires} at the lock, {s.CursorFires} at the cursor, {s.ReleaseFires} on release");
+            $"{(s.Enabled != 0 ? "on" : "off")}, cast {castName}; lock {(s.Lock == 0 ? "none" : $"0x{s.Lock:x}")}, camera {aim}, pending {(s.Pending != 0 ? "yes" : "no")}; {s.Cycles} cycle(s), {s.Clicks} click-lock(s) ({s.PartyLocks} party), {s.AttackKeys} attack-key(s), {s.AutoRetargets} auto-retarget(s), {s.Clears} clear(s), {s.Drops} dropped off-screen, {s.OutOfCombatDrops} cleared out of combat, {s.QueueCancels} queue cancel(s); fired {s.LockFires} at the lock, {s.CursorFires} at the cursor, {s.ReleaseFires} on release");
     }
 }

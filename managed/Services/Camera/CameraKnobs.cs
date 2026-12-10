@@ -57,11 +57,11 @@ internal static class CameraKnobs
         check.Expect(CameraModes.Driving.Hz.Default == 10f && CameraModes.Driving.Turn.Default == 540f && CameraModes.TopDown.KeyTurn.Default == 180f, "drive defaults are the #540 values, in every mode");
         check.Expect(KnobGroup.Find("topdown.rate") is Knob<float> && KnobGroup.Find("move.rate") == null, "movement tuning is per mode; the move group is gone");
         check.Expect(!TabTarget.Enabled.Default && TabTarget.Cast.Default == (int)TabTargetCore.CastMode.Quick && TabTarget.ClickAttack.Default
-          && !TabTarget.ManualArea.Default && TabTarget.CycleKey.Default == "Tab" && TabTarget.AllyKey.Default == "" && TabTarget.AttackKey.Default == ""
+          && !TabTarget.ManualArea.Default && TabTarget.AutoTarget.Default && TabTarget.CycleKey.Default == "Tab" && TabTarget.AllyKey.Default == "" && TabTarget.AttackKey.Default == ""
           && TabTarget.Filter.Default == 0 && TabTarget.Filter.Choices.Length == 4 && TabTarget.PartyLock.Default
           && !TabTarget.Objects.Default && TabTarget.Camera.Default == 1 && TabTarget.LockKey.Default == "F" && TabTarget.Tilt.Default == 12f
           && TabTarget.ClearAfter.Default == 5f && TabTarget.Frame.Default,
-          "tab-target is off by default, casts Quick, click-attacks hostiles, manual-area off, cycles on Tab, ally/attack keys unbound, hostiles only (4 filters), party-bar click locks, turns the camera, locks on F, clears out of combat after 5s, and shows its target frame");
+          "tab-target is off by default, casts Quick, click-attacks hostiles, manual-area off, auto-targets next enemy, cycles on Tab, ally/attack keys unbound, hostiles only (4 filters), party-bar click locks, turns the camera, locks on F, clears out of combat after 5s, and shows its target frame");
         check.Expect(KnobGroup.Find("camera.occlude") == null && KnobGroup.Find("mouselook_sens") == null, "the retired flat keys are not declared");
         check.Expect(CameraModes.Chase.Smooth == CameraModes.Chase.LagPos && CameraModes.Chase.Smooth.Default == 0f && CameraModes.Chase.Smooth.Tier == Tier.User
           && CameraModes.Chase.LagRot.Tier == Tier.ChatOnly
@@ -342,7 +342,7 @@ internal static class MouseLook
 internal static class TabTarget
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, ClickAttack, ManualArea, PartyLock, Objects, Frame, FramePlaced;
+    internal static readonly Knob<bool> Enabled, ClickAttack, ManualArea, AutoTarget, PartyLock, Objects, Frame, FramePlaced;
     /// <summary><see cref="Cast"/> is the <see cref="TabTargetCore.CastMode"/> ordinal (0 Normal, 1 Quick, 2 Quick
     /// with preview); <see cref="Filter"/> is <see cref="TabTargetCore.TargetFilter"/> (0 Hostile, 1 All, 2 Party,
     /// 3 Friendly &amp; neutral); <see cref="Camera"/> is 0 nothing, 1 turn to the target once, 2 lock on until the lock key.</summary>
@@ -365,6 +365,8 @@ internal static class TabTarget
                                help: "Left-clicking an enemy locks them and starts attacking, just like the default game. Turn off for casters so single-clicking only locks and double-left-clicking attacks.").AllowServer();
         ManualArea = G.Toggle("manualarea", "Manual aim for area spells", false,
                               help: "Keeps manual ground targeting for area spells like Fireball or Web so you can aim around allies. Single-target abilities still quick-cast at your locked target.").AllowServer();
+        AutoTarget = G.Toggle("autotarget", "Auto-target next enemy", true,
+                              help: "Automatically locks onto the enemy you are attacking and switches to the next nearby enemy when your target dies. Turn off to keep attacks and target selection independent.").AllowServer();
         G.Section("Keybinds");
         CycleKey = G.KeyBind("cyclekey", "Cycle target key", changed: TabTargetService.KeysChanged, def: "Tab", buttons: false,
                              help: "Tap to lock or cycle matching targets near the screen center (Shift cycles backward). Hold while casting to temporarily flip between automatic and manual targeting without breaking your lock.").AllowServer();

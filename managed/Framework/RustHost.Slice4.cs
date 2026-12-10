@@ -173,6 +173,19 @@ public static unsafe partial class RustHost
         uint held, byte reverse, uint* ringPtr, nuint ringCap, int* ringCount);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_tab_target_follow_attack(
+        byte autoTarget, byte filter, byte objects, uint curLock, byte curLockAuto,
+        uint prevAiTarget, uint aiTarget, byte aiTargetKind, byte aiTargetHostile);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_tab_target_should_auto_retarget(
+        byte autoTarget, byte dropReason, byte kind, byte hostile, byte filter);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_tab_target_pick_nearest_hostile(
+        RustTabCandidate* livePtr, nuint liveLen, ulong combatMask, float maxRange, uint excludeId);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_interact_reset();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -372,6 +385,36 @@ public static unsafe partial class RustHost
             ringCount = rc;
             return next;
         }
+    }
+
+    internal static uint TabTargetFollowAttack(
+        bool autoTarget, byte filter, bool objects, uint curLock, bool curLockAuto,
+        uint prevAiTarget, uint aiTarget, byte aiTargetKind, bool aiTargetHostile)
+        => cxrs_tab_target_follow_attack(
+            autoTarget ? (byte)1 : (byte)0,
+            filter,
+            objects ? (byte)1 : (byte)0,
+            curLock,
+            curLockAuto ? (byte)1 : (byte)0,
+            prevAiTarget,
+            aiTarget,
+            aiTargetKind,
+            aiTargetHostile ? (byte)1 : (byte)0);
+
+    internal static bool TabTargetShouldAutoRetarget(
+        bool autoTarget, byte dropReason, byte kind, bool hostile, byte filter)
+        => cxrs_tab_target_should_auto_retarget(
+            autoTarget ? (byte)1 : (byte)0,
+            dropReason,
+            kind,
+            hostile ? (byte)1 : (byte)0,
+            filter) != 0;
+
+    internal static uint TabTargetPickNearestHostile(
+        ReadOnlySpan<RustTabCandidate> live, ulong combatMask, float maxRange, uint excludeId)
+    {
+        fixed (RustTabCandidate* lp = live)
+            return cxrs_tab_target_pick_nearest_hostile(lp, (nuint)live.Length, combatMask, maxRange, excludeId);
     }
 
     internal static void InteractReset() => cxrs_interact_reset();

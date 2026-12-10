@@ -9,8 +9,9 @@ use cx_core::pointer_track::{
     CursorHoldState, PointerFeedResult, PointerTrackState, cursor_hold_new, pointer_track_new,
 };
 use cx_core::tab_target::{
-    Candidate, CastEvent, CastMode, FrameRects, TargetFilter, cancel_mask_add_label, click, cycle,
-    decide, effective_cast_mode, idle_remaining, is_double_click_hit, layout_frame, passes,
+    Candidate, CastEvent, CastMode, DropReason, FrameRects, TargetFilter, cancel_mask_add_label,
+    click, cycle, decide, effective_cast_mode, follow_attack_target, idle_remaining,
+    is_double_click_hit, layout_frame, passes, pick_nearest_hostile, should_auto_retarget_on_drop,
     should_cancel_queued_action, should_cycle_on_release, should_drop,
 };
 use cx_host::sync::{LazyGlobal, SpinMutex};
@@ -401,6 +402,67 @@ pub unsafe extern "C" fn cxrs_tab_target_cycle(
     );
     unsafe { *ring_count = rc as i32 };
     next
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tab_target_follow_attack(
+    auto_target: u8,
+    filter: u8,
+    objects: u8,
+    cur_lock: u32,
+    cur_lock_auto: u8,
+    prev_ai_target: u32,
+    ai_target: u32,
+    ai_target_kind: u8,
+    ai_target_hostile: u8,
+) -> u32 {
+    follow_attack_target(
+        auto_target != 0,
+        TargetFilter::from_u8(filter),
+        objects != 0,
+        cur_lock,
+        cur_lock_auto != 0,
+        prev_ai_target,
+        ai_target,
+        ai_target_kind,
+        ai_target_hostile != 0,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_tab_target_should_auto_retarget(
+    auto_target: u8,
+    drop_reason: u8,
+    kind: u8,
+    hostile: u8,
+    filter: u8,
+) -> u8 {
+    let reason = match drop_reason {
+        1 => DropReason::Dead,
+        2 => DropReason::Filter,
+        3 => DropReason::OffScreen,
+        4 => DropReason::OutOfCombat,
+        _ => DropReason::None,
+    };
+    u8::from(should_auto_retarget_on_drop(
+        auto_target != 0,
+        reason,
+        kind,
+        hostile != 0,
+        TargetFilter::from_u8(filter),
+    ))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tab_target_pick_nearest_hostile(
+    live_ptr: *const Candidate,
+    live_len: usize,
+    combat_mask: u64,
+    max_range: f32,
+    exclude_id: u32,
+) -> u32 {
+    let live = unsafe { typed_slice_or_empty(live_ptr, live_len) };
+    pick_nearest_hostile(live, combat_mask, max_range, exclude_id)
 }
 
 #[unsafe(no_mangle)]
