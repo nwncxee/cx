@@ -6,9 +6,12 @@
 
 use alloc::format;
 use alloc::string::String;
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU32, Ordering};
+use core::sync::atomic::{
+    AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU32, AtomicU64, Ordering,
+};
 
 use cx_core::frame_plan::PHASE_COUNT;
 use cx_core::sound_core::{
@@ -18,18 +21,22 @@ use cx_core::sound_core::{
     should_mute_background, should_override_2d_loop, sound_scene_should_send, step_window_state,
     stream_channel, stream_should_crossfade, voice_budget_bytes, window_state_from_flags,
 };
+use cx_core::ui_sound::{
+    ACTION_PLAY_RAW, ACTION_SUBSTITUTE_CLOSE, ACTION_SUBSTITUTE_OPEN, ACTION_SUPPRESS, CUE_NONE,
+    RES_TYPE_WAV, SAMPLE_RATE, classify_ui_cue, decide_ui_sound, synthesize_close, synthesize_open,
+};
 
-use crate::abi::VectorArg;
+use crate::abi::{ResRef, ResRefArg, VectorArg};
 use crate::clock;
 use crate::engine_gen::fns::{
     SoundInitializeFn, SoundPlayOn2DVoiceFn, SoundPlayOn3DVoiceFn, SoundSetEnvironmentFn,
     SoundShutDownFn, SoundSourceSetPositionFn, StreamFadeAndStopFn, WinMessageHandlerFn,
 };
 use crate::engine_gen::views::{
-    CExoSoundSourceInternal, CExoSoundStreamThread, CExoStreamingSoundSource, CNWCAmbientSound,
-    CNWCArea,
+    CExoSoundSourceInternal, CExoSoundStreamThread, CExoStreamingSoundSource, CKeyTableEntry,
+    CNWCAmbientSound, CNWCArea,
 };
-use crate::engine_gen::SymId;
+use crate::engine_gen::{LayoutId, SymId};
 use crate::knobs::KnobRef;
 use crate::service::{HostContext, RustService};
 use crate::sync::SpinMutex;
@@ -170,6 +177,8 @@ struct SoundRuntimeState {
     scene_entered_at: i64,
     scene_said_empty: bool,
     scene_was_off: bool,
+    ui_open_pcm: Option<Arc<[i16]>>,
+    ui_close_pcm: Option<Arc<[i16]>>,
 }
 
 impl SoundRuntimeState {
@@ -217,6 +226,8 @@ impl SoundRuntimeState {
             scene_entered_at: 0,
             scene_said_empty: false,
             scene_was_off: false,
+            ui_open_pcm: None,
+            ui_close_pcm: None,
         }
     }
 }
@@ -237,6 +248,18 @@ static STATS_AT_TICKS: AtomicI64 = AtomicI64::new(0);
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static STREAM_THREAD_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static MAIN_WINDOW_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static RES_MAN_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+// Rust alBufferData wrapper around cxaudio.cpp's sh_alBufferData for one-shot 2D UI cue substitution.
+type AlBufferDataFn = unsafe extern "C" fn(u32, i32, *const c_void, i32, i32);
+const AL_FORMAT_MONO16: i32 = 0x1101;
+static AL_BUFFER_DATA_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_AL_BUFFER_DATA: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SHUTTING_DOWN: AtomicBool = AtomicBool::new(false);
+static UI_PCM_TID: AtomicU64 = AtomicU64::new(0);
+static UI_PCM_PTR: AtomicPtr<i16> = AtomicPtr::new(core::ptr::null_mut());
+static UI_PCM_BYTES: AtomicI32 = AtomicI32::new(0);
+static UI_PCM_RATE: AtomicI32 = AtomicI32::new(0);
 
 // Window focus/minimized state for `sound.mutebg` (main thread). Defaults to focused & visible so
 // audio is never muted blind when SDL cannot report window state.
@@ -618,6 +641,8 @@ fn tick_streams() {
 // ---- SoundExit (`SymId::SoundShutDown`) ----
 
 unsafe extern "C" fn on_shut_down(sound: isize) {
+    SHUTTING_DOWN.store(true, Ordering::Release);
+    UI_PCM_TID.store(0, Ordering::Release);
     let live = cxa_al_live_now();
     let mut made = 0i32;
     let parked = park_streams(&mut made);
@@ -1130,6 +1155,176 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
     ));
 }
 
+// ---- UI sound PCM substitution (`alBufferData` wrapper + `play_ui_sound`) ----
+
+unsafe extern "C" fn on_al_buffer_data(
+    buf: u32,
+    fmt: i32,
+    data: *const c_void,
+    size: i32,
+    freq: i32,
+) {
+    let armed_tid = UI_PCM_TID.load(Ordering::Acquire);
+    if armed_tid != 0 && armed_tid == crate::platform::current_thread_id() {
+        let ptr = UI_PCM_PTR.load(Ordering::Acquire);
+        let bytes = UI_PCM_BYTES.load(Ordering::Acquire);
+        let rate = UI_PCM_RATE.load(Ordering::Acquire);
+        if UI_PCM_TID
+            .compare_exchange(armed_tid, 0, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+            && !ptr.is_null()
+            && bytes > 0
+            && rate > 0
+            && let Some(orig) = unsafe { super::read_trampoline::<AlBufferDataFn>(&AL_BUFFER_DATA_ORIG) }
+        {
+            unsafe { orig(buf, AL_FORMAT_MONO16, ptr.cast::<c_void>(), bytes, rate) };
+            return;
+        }
+    }
+    if let Some(cxa) = unsafe { super::read_trampoline::<AlBufferDataFn>(&CXA_AL_BUFFER_DATA) } {
+        unsafe { cxa(buf, fmt, data, size, freq) };
+    } else if let Some(orig) =
+        unsafe { super::read_trampoline::<AlBufferDataFn>(&AL_BUFFER_DATA_ORIG) }
+    {
+        unsafe { orig(buf, fmt, data, size, freq) };
+    }
+}
+
+struct UiPcmGuard {
+    tid: u64,
+}
+
+impl UiPcmGuard {
+    fn arm(ptr: *const i16, bytes: i32, rate: i32) -> Self {
+        let tid = crate::platform::current_thread_id();
+        UI_PCM_PTR.store(ptr.cast_mut(), Ordering::Relaxed);
+        UI_PCM_BYTES.store(bytes, Ordering::Relaxed);
+        UI_PCM_RATE.store(rate, Ordering::Relaxed);
+        UI_PCM_TID.store(tid, Ordering::Release);
+        Self { tid }
+    }
+}
+
+impl Drop for UiPcmGuard {
+    fn drop(&mut self) {
+        let _ = UI_PCM_TID.compare_exchange(self.tid, 0, Ordering::AcqRel, Ordering::Acquire);
+    }
+}
+
+fn ensure_ui_cue(is_open: bool) -> Arc<[i16]> {
+    {
+        let st = STATE.lock();
+        let cached = if is_open {
+            &st.ui_open_pcm
+        } else {
+            &st.ui_close_pcm
+        };
+        if let Some(buf) = cached {
+            return Arc::clone(buf);
+        }
+    }
+    let built: Arc<[i16]> = Arc::from(if is_open {
+        synthesize_open()
+    } else {
+        synthesize_close()
+    });
+    let mut st = STATE.lock();
+    let slot = if is_open {
+        &mut st.ui_open_pcm
+    } else {
+        &mut st.ui_close_pcm
+    };
+    Arc::clone(slot.get_or_insert(built))
+}
+
+fn al_buffer_shim_live() -> bool {
+    !AL_BUFFER_DATA_ORIG.load(Ordering::Acquire).is_null()
+}
+
+fn winning_wav_kind(resref: &[u8]) -> u8 {
+    if resref.is_empty()
+        || resref.len() > 16
+        || !crate::builds::has_offset(LayoutId::KeyEntryResId)
+    {
+        return 0;
+    }
+    let Some(get_key) = crate::engine_gen::fns::res_man_get_key_entry() else {
+        return 0;
+    };
+    let mut slot = RES_MAN_SYM.load(Ordering::Acquire) as usize;
+    if slot == 0 {
+        let resolved = crate::symbols::resolve_sym(SymId::ExoResMan);
+        if resolved == 0 {
+            return 0;
+        }
+        RES_MAN_SYM.store(
+            core::ptr::with_exposed_provenance_mut(resolved as usize),
+            Ordering::Release,
+        );
+        slot = resolved as usize;
+    }
+    let resman = unsafe { *(core::ptr::with_exposed_provenance::<isize>(slot)) };
+    if resman == 0 {
+        return 0;
+    }
+    let mut rr = ResRef::of_bytes(resref, true);
+    let mut table_out: isize = 0;
+    let mut entry_out: isize = 0;
+    let ok = unsafe { get_key(resman, &mut rr, RES_TYPE_WAV, &mut table_out, &mut entry_out, 0) };
+    if ok == 0 || entry_out == 0 {
+        return 0;
+    }
+    let entry = CKeyTableEntry::new(entry_out);
+    (unsafe { core::ptr::read_unaligned(entry.res_id_ptr()) } & 0xFF) as u8
+}
+
+fn play_gui_sound_raw(resref: &[u8]) {
+    let Some(play) = crate::engine_gen::fns::play_gui_sound() else {
+        return;
+    };
+    let rr = ResRef::of_bytes(resref, true);
+    unsafe { play(ResRefArg::of(&rr), 0) };
+}
+
+fn play_ui_sound_with<Fk, Fp>(resref: &[u8], kind_fn: Fk, mut play_fn: Fp)
+where
+    Fk: FnOnce(&[u8]) -> u8,
+    Fp: FnMut(&[u8]),
+{
+    if resref.is_empty() {
+        return;
+    }
+    let cue = classify_ui_cue(resref);
+    let winning_kind = if cue == CUE_NONE {
+        0
+    } else {
+        kind_fn(resref)
+    };
+    let action = decide_ui_sound(
+        cue,
+        winning_kind,
+        al_buffer_shim_live(),
+        SHUTTING_DOWN.load(Ordering::Acquire),
+    );
+    match action {
+        ACTION_PLAY_RAW => play_fn(resref),
+        ACTION_SUBSTITUTE_OPEN | ACTION_SUBSTITUTE_CLOSE => {
+            let is_open = action == ACTION_SUBSTITUTE_OPEN;
+            let pcm = ensure_ui_cue(is_open);
+            let bytes = (pcm.len().saturating_mul(core::mem::size_of::<i16>())) as i32;
+            let _guard = UiPcmGuard::arm(pcm.as_ptr(), bytes, SAMPLE_RATE);
+            play_fn(if is_open { b"gui_open" } else { b"gui_close" });
+        }
+        ACTION_SUPPRESS | _ => {}
+    }
+}
+
+/// Play a client UI sound cue via `PlayGuiSound`, substituting stock `gui_open`/`gui_close`
+/// with synthesized parchment/latch PCM unless a content override provides them.
+pub fn play_ui_sound(resref: &[u8]) {
+    play_ui_sound_with(resref, winning_wav_kind, play_gui_sound_raw);
+}
+
 // ---- Lifecycle entrypoints ----
 
 pub struct SoundBootService;
@@ -1148,6 +1343,11 @@ impl RustService for SoundBootService {
         let main_win = ctx.symbols.resolve(ctx.builds, SymId::MainWindow);
         MAIN_WINDOW_SYM.store(
             core::ptr::with_exposed_provenance_mut(main_win as usize),
+            Ordering::Release,
+        );
+        let res_man = ctx.symbols.resolve(ctx.builds, SymId::ExoResMan);
+        RES_MAN_SYM.store(
+            core::ptr::with_exposed_provenance_mut(res_man as usize),
             Ordering::Release,
         );
         // SoundExit arms unconditionally when its symbols resolve so exit never floods AL errors.
@@ -1211,13 +1411,28 @@ pub fn arm(
 
     for i in 0..al_targets.len() {
         let target = al_targets[i] as isize;
-        let handler = unsafe { shim_cb(i as i32) };
+        let cxa_handler = unsafe { shim_cb(i as i32) };
+        let install_handler = if i == 0 {
+            CXA_AL_BUFFER_DATA.store(
+                core::ptr::with_exposed_provenance_mut(cxa_handler as usize),
+                Ordering::Release,
+            );
+            on_al_buffer_data as *const () as usize as isize
+        } else {
+            cxa_handler
+        };
         let mut rc = 0;
-        let tramp = ctx.hooks.install_at(target, handler, &mut rc);
+        let tramp = ctx.hooks.install_at(target, install_handler, &mut rc);
         if tramp <= 0 {
+            if i == 0 {
+                CXA_AL_BUFFER_DATA.store(core::ptr::null_mut(), Ordering::Release);
+            }
             let name = al_names.get(i).copied().unwrap_or("OpenAL");
             record_failure(&format!("could not hook {name}"));
             return false;
+        }
+        if i == 0 {
+            let _ = super::store_trampoline(&AL_BUFFER_DATA_ORIG, tramp);
         }
         unsafe { set_orig_cb(i as i32, tramp) };
     }
@@ -1307,6 +1522,14 @@ pub fn reset_for_test() {
     APP_MANAGER_SYM.store(core::ptr::null_mut(), Ordering::Release);
     STREAM_THREAD_SYM.store(core::ptr::null_mut(), Ordering::Release);
     MAIN_WINDOW_SYM.store(core::ptr::null_mut(), Ordering::Release);
+    RES_MAN_SYM.store(core::ptr::null_mut(), Ordering::Release);
+    AL_BUFFER_DATA_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    CXA_AL_BUFFER_DATA.store(core::ptr::null_mut(), Ordering::Release);
+    SHUTTING_DOWN.store(false, Ordering::Release);
+    UI_PCM_TID.store(0, Ordering::Release);
+    UI_PCM_PTR.store(core::ptr::null_mut(), Ordering::Release);
+    UI_PCM_BYTES.store(0, Ordering::Release);
+    UI_PCM_RATE.store(0, Ordering::Release);
     WIN_FOCUSED.store(true, Ordering::Release);
     WIN_MINIMIZED.store(false, Ordering::Release);
     BG_MUTED.store(false, Ordering::Release);
@@ -1332,6 +1555,7 @@ mod tests {
         SDL_WEV_SHOWN,
     };
 
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
     static LAST_MASTER_BITS: AtomicU32 = AtomicU32::new(0);
     static DEVICE_CALLS: AtomicU32 = AtomicU32::new(0);
     static NEXT_WIN_CALLS: AtomicU32 = AtomicU32::new(0);
@@ -1359,6 +1583,7 @@ mod tests {
 
     #[test]
     fn background_mute_responds_to_window_events_and_restores_master_gain() {
+        let _lock = TEST_LOCK.lock();
         reset_for_test();
         LAST_MASTER_BITS.store(0, Ordering::Release);
         DEVICE_CALLS.store(0, Ordering::Release);
@@ -1440,6 +1665,144 @@ mod tests {
         let _ = bind_bool(b"sound.enabled", true, true);
         let _ = bind_f32(b"sound.master", 1.0, 1.0);
         let _ = bind_i32(b"sound.mutebg", MUTE_BG_OFF, MUTE_BG_OFF);
+        reset_for_test();
+    }
+
+    static TEST_ORIG_CALLS: AtomicU32 = AtomicU32::new(0);
+    static TEST_CXA_CALLS: AtomicU32 = AtomicU32::new(0);
+    static TEST_LAST_FMT: AtomicI32 = AtomicI32::new(0);
+    static TEST_LAST_SIZE: AtomicI32 = AtomicI32::new(0);
+    static TEST_LAST_FREQ: AtomicI32 = AtomicI32::new(0);
+
+    unsafe extern "C" fn fake_orig_al_buf(
+        _buf: u32,
+        fmt: i32,
+        _data: *const c_void,
+        size: i32,
+        freq: i32,
+    ) {
+        TEST_ORIG_CALLS.fetch_add(1, Ordering::AcqRel);
+        TEST_LAST_FMT.store(fmt, Ordering::Release);
+        TEST_LAST_SIZE.store(size, Ordering::Release);
+        TEST_LAST_FREQ.store(freq, Ordering::Release);
+    }
+
+    unsafe extern "C" fn fake_cxa_al_buf(
+        buf: u32,
+        fmt: i32,
+        data: *const c_void,
+        size: i32,
+        freq: i32,
+    ) {
+        TEST_CXA_CALLS.fetch_add(1, Ordering::AcqRel);
+        unsafe { fake_orig_al_buf(buf, fmt, data, size, freq) };
+    }
+
+    #[test]
+    fn ui_sound_override_substitutes_only_stock_open_and_close_under_miri() {
+        let _lock = TEST_LOCK.lock();
+        reset_for_test();
+        TEST_ORIG_CALLS.store(0, Ordering::Release);
+        TEST_CXA_CALLS.store(0, Ordering::Release);
+        TEST_LAST_FMT.store(0, Ordering::Release);
+        TEST_LAST_SIZE.store(0, Ordering::Release);
+        TEST_LAST_FREQ.store(0, Ordering::Release);
+
+        let dummy_stock: [i16; 4] = [1, 2, 3, 4];
+        let mut played = Vec::<Vec<u8>>::new();
+
+        // Unarmed shim: stock gui_open/gui_close suppressed (no smooch), gui_button plays raw.
+        play_ui_sound_with(b"gui_open", |_| 1, |rr| played.push(rr.to_vec()));
+        play_ui_sound_with(b"gui_close", |_| 1, |rr| played.push(rr.to_vec()));
+        play_ui_sound_with(b"gui_button", |_| 1, |rr| played.push(rr.to_vec()));
+        assert_eq!(played, alloc::vec![b"gui_button".to_vec()]);
+
+        // Arm the Rust alBufferData wrapper.
+        AL_BUFFER_DATA_ORIG.store(
+            fake_orig_al_buf as *const () as *mut c_void,
+            Ordering::Release,
+        );
+        CXA_AL_BUFFER_DATA.store(
+            fake_cxa_al_buf as *const () as *mut c_void,
+            Ordering::Release,
+        );
+
+        // Stock gui_open substitutes synthesized mono16 PCM and auto-consumes on first alBufferData.
+        play_ui_sound_with(
+            b"gui_open",
+            |_| 1,
+            |rr| {
+                played.push(rr.to_vec());
+                unsafe {
+                    on_al_buffer_data(1, 0x1103, dummy_stock.as_ptr().cast(), 8, 22050);
+                    on_al_buffer_data(2, 0x1103, dummy_stock.as_ptr().cast(), 8, 22050);
+                }
+            },
+        );
+        assert_eq!(TEST_ORIG_CALLS.load(Ordering::Acquire), 2);
+        assert_eq!(TEST_CXA_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(TEST_LAST_SIZE.load(Ordering::Acquire), 8);
+
+        // Verify the first substituted call itself directly.
+        TEST_ORIG_CALLS.store(0, Ordering::Release);
+        TEST_CXA_CALLS.store(0, Ordering::Release);
+        play_ui_sound_with(
+            b"GUI_CLOSE",
+            |_| 1,
+            |rr| {
+                assert_eq!(rr, b"gui_close");
+                unsafe {
+                    on_al_buffer_data(3, 0x1103, dummy_stock.as_ptr().cast(), 8, 22050);
+                }
+            },
+        );
+        assert_eq!(TEST_ORIG_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(TEST_CXA_CALLS.load(Ordering::Acquire), 0);
+        assert_eq!(TEST_LAST_FMT.load(Ordering::Acquire), AL_FORMAT_MONO16);
+        assert_eq!(
+            TEST_LAST_SIZE.load(Ordering::Acquire),
+            (cx_core::ui_sound::CLOSE_SAMPLES * 2) as i32
+        );
+        assert_eq!(TEST_LAST_FREQ.load(Ordering::Acquire), SAMPLE_RATE);
+
+        // Content override (KindLoose = 3) bypasses substitution and forwards through cxaudio.
+        TEST_ORIG_CALLS.store(0, Ordering::Release);
+        TEST_CXA_CALLS.store(0, Ordering::Release);
+        play_ui_sound_with(
+            b"gui_open",
+            |_| 3,
+            |rr| {
+                assert_eq!(rr, b"gui_open");
+                unsafe {
+                    on_al_buffer_data(4, 0x1103, dummy_stock.as_ptr().cast(), 8, 22050);
+                }
+            },
+        );
+        assert_eq!(TEST_CXA_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(TEST_LAST_SIZE.load(Ordering::Acquire), 8);
+
+        // Mismatched thread ID passes straight through to cxaudio without consuming the override.
+        let armed = ensure_ui_cue(true);
+        UI_PCM_PTR.store(armed.as_ptr().cast_mut(), Ordering::Relaxed);
+        UI_PCM_BYTES.store((armed.len() * 2) as i32, Ordering::Relaxed);
+        UI_PCM_RATE.store(SAMPLE_RATE, Ordering::Relaxed);
+        let foreign_tid = crate::platform::current_thread_id().wrapping_add(1).max(1);
+        UI_PCM_TID.store(foreign_tid, Ordering::Release);
+        TEST_CXA_CALLS.store(0, Ordering::Release);
+        unsafe {
+            on_al_buffer_data(5, 0x1103, dummy_stock.as_ptr().cast(), 8, 22050);
+        }
+        assert_eq!(TEST_CXA_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(UI_PCM_TID.load(Ordering::Acquire), foreign_tid);
+        UI_PCM_TID.store(0, Ordering::Release);
+
+        // Past exit latch: suppressed completely.
+        SHUTTING_DOWN.store(true, Ordering::Release);
+        let mut called_after_exit = false;
+        play_ui_sound_with(b"gui_open", |_| 1, |_| called_after_exit = true);
+        play_ui_sound_with(b"gui_button", |_| 1, |_| called_after_exit = true);
+        assert!(!called_after_exit);
+
         reset_for_test();
     }
 }

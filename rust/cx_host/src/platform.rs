@@ -98,6 +98,11 @@ pub fn find_export(_name: &str) -> isize {
 pub fn sleep_ms(_ms: u32) {}
 
 #[cfg(miri)]
+pub fn current_thread_id() -> u64 {
+    1
+}
+
+#[cfg(miri)]
 pub unsafe fn try_read_ptr(addr: isize) -> Option<isize> {
     if addr == 0 {
         None
@@ -144,6 +149,7 @@ mod os_impl {
         fn nanosleep(req: *const Timespec, rem: *mut Timespec) -> i32;
         fn __errno_location() -> *mut i32;
         fn getpid() -> i32;
+        fn pthread_self() -> usize;
         fn process_vm_readv(
             pid: i32,
             local_iov: *const IoVec,
@@ -198,6 +204,11 @@ mod os_impl {
             }
             req = rem;
         }
+    }
+
+    pub fn current_thread_id() -> u64 {
+        let id = unsafe { pthread_self() } as u64;
+        if id == 0 { 1 } else { id }
     }
 
     struct Fd(i32);
@@ -383,6 +394,7 @@ mod os_impl {
         fn GetModuleHandleA(lp_module_name: *const u8) -> isize;
         fn GetProcAddress(h_module: isize, lp_proc_name: *const u8) -> isize;
         fn Sleep(dw_milliseconds: u32);
+        fn GetCurrentThreadId() -> u32;
         fn VirtualQuery(
             lp_address: usize,
             lp_buffer: *mut MemoryBasicInformation,
@@ -424,6 +436,11 @@ mod os_impl {
 
     pub fn sleep_ms(ms: u32) {
         unsafe { Sleep(ms) };
+    }
+
+    pub fn current_thread_id() -> u64 {
+        let id = unsafe { GetCurrentThreadId() } as u64;
+        if id == 0 { 1 } else { id }
     }
 
     pub fn detect_image_identity() -> ImageIdentity {
@@ -509,6 +526,11 @@ pub fn find_export(name: &str) -> isize {
 #[cfg(not(miri))]
 pub fn sleep_ms(ms: u32) {
     os_impl::sleep_ms(ms);
+}
+
+#[cfg(not(miri))]
+pub fn current_thread_id() -> u64 {
+    os_impl::current_thread_id()
 }
 
 #[cfg(not(miri))]

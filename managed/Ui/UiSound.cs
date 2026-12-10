@@ -1,16 +1,16 @@
 using System;
 using System.Diagnostics;
-using CX.Engine;
 using CX.Framework;
 
 namespace CX.Ui;
 
 /// <summary>
 /// Unified client-side UI sound haptics gated by <c>ui.sounds</c>. Uses stock NWN GUI sound resrefs
-/// (overridable via hak/NWSync) played synchronously through <see cref="EngineFn.PlayGuiSound"/>.
-/// Safe off-device and zero-alloc on the hot path.
+/// (overridable via hak/NWSync) routed through Rust (<c>cx_host::services::sound::play_ui_sound</c>),
+/// which substitutes stock <c>gui_open</c>/<c>gui_close</c> with synthesized parchment/latch cues unless
+/// content overrides them. Safe off-device and zero-alloc on the hot path.
 /// </summary>
-public static unsafe class UiSound
+public static class UiSound
 {
     public const string Button = "gui_button";
     public const string Check = "gui_check";
@@ -40,7 +40,7 @@ public static unsafe class UiSound
 
     static UiSound() => UiCategory.Declare();
 
-    /// <summary>Test hook: replaces the live engine sound call when non-null. Null restores <see cref="EngineFn.PlayGuiSound"/>.</summary>
+    /// <summary>Test hook: replaces the live sound call when non-null. Null restores <see cref="RustHost.SoundPlayUi"/>.</summary>
     internal static Action<string>? Sink
     {
         get => _s.Sink;
@@ -71,9 +71,7 @@ public static unsafe class UiSound
     {
         if (!UiKnobs.Sounds.V || string.IsNullOrEmpty(resref)) return;
         if (_s.Sink is { } sink) { sink(resref); return; }
-        if (EngineFn.PlayGuiSound == null) return;
-        ResRef r = ResRef.Of(resref, lower: true);
-        EngineFn.PlayGuiSound(ResRefArg.Of(&r), 0);
+        RustHost.SoundPlayUi(resref);
     }
 
     public static void PlayButton() => Play(Button);
@@ -86,13 +84,15 @@ public static unsafe class UiSound
     public static void PlayRadialSelect() => Play(RadialSelect);
     public static void PlayError() => Play(Error);
 
-    /// <summary>Off-device: verifies knob gating and sink dispatch.</summary>
+    /// <summary>Off-device: verifies knob gating, window debounce, sink dispatch, and safe Rust FFI handoff.</summary>
     internal static void SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "UiSound.SelfCheck");
         bool saved = UiKnobs.Sounds.V;
         Action<string>? prevSink = Sink;
         Func<long> prevClock = Clock;
+        long prevWindowAt = _s.WindowAt;
+        bool prevWindowPlayed = _s.WindowPlayed;
         long now = 10 * Stopwatch.Frequency;
         string? last = null;
         int count = 0;
@@ -120,9 +120,18 @@ public static unsafe class UiSound
             UiKnobs.Sounds.SetTransient(true);
             Play("");
             check.Expect(count == 4, "empty resref is ignored");
+
+            // Off-device FFI path: safe no-op when neither PlayGuiSound nor the OpenAL shim is armed.
+            Sink = null;
+            now += Stopwatch.Frequency;
+            PlayOpen();
+            PlayButton();
+            check.Expect(true, "RustHost.SoundPlayUi handles off-device open/button calls safely");
         }
         finally
         {
+            _s.WindowAt = prevWindowAt;
+            _s.WindowPlayed = prevWindowPlayed;
             Clock = prevClock;
             Sink = prevSink;
             UiKnobs.Sounds.SetTransient(saved);

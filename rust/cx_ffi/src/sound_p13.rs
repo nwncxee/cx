@@ -99,6 +99,12 @@ pub extern "C" fn cxrs_sound_test_tone() -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_sound_play_ui(resref_ptr: *const u8, resref_len: usize) {
+    let bytes = unsafe { slice_or_empty(resref_ptr, resref_len) };
+    sound::play_ui_sound(bytes);
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_sound_reverb_mode(knob: i32, env_row: i32) -> i32 {
     reverb_mode(knob, env_row)
 }
@@ -181,6 +187,9 @@ mod tests {
             cxrs_sound_set_resampler(core::ptr::null(), 0);
             cxrs_sound_master();
             assert_eq!(cxrs_sound_test_tone(), 0);
+            cxrs_sound_play_ui(core::ptr::null(), 0);
+            cxrs_sound_play_ui(b"gui_open".as_ptr(), 8);
+            cxrs_sound_play_ui(b"gui_button".as_ptr(), 10);
             assert_eq!(cxrs_sound_reverb_mode(1, 11), 3);
             assert_eq!(cxrs_sound_reverb_mode(2, 0), 2);
             assert_eq!(cxrs_sound_should_mute_background(0, 0, 1), 0);
