@@ -10,19 +10,26 @@ fi
 # Up front, so a client that has this checkout's staged runtime loaded costs a second rather than a build.
 bash tools/no-loaded-runtime.sh
 mkdir -p build
+# shellcheck source=tools/build-cache.sh
+. tools/build-cache.sh
 # Bare `-j` is unbounded under make: OpenAL Soft then forks every TU at once and OOMs the host.
 JOBS=${JOBS:-$(nproc)}
 
+# A fresh clone or a git worktree starts with the submodule and its nested diStorm empty.
+# packaging/licenses.sh and tools/codehash.py still read the submodule tree even on a cache hit.
+[ -d third_party/funchook/distorm/src ] || git submodule update --init --recursive third_party/funchook
 if [ ! -f build/libfunchook.a ] || [ ! -f build/libdistorm.a ]; then
-  echo ">> building funchook (once)..."
-  # A fresh clone or a git worktree starts with the submodule and its nested diStorm empty.
-  [ -d third_party/funchook/distorm/src ] || git submodule update --init --recursive third_party/funchook
-  # Static, and PIC because it gets linked into the shared cx_managed.so (DirectPInvoke; see the csproj).
-  cmake -S third_party/funchook -B build/funchook \
-    -DFUNCHOOK_BUILD_SHARED=OFF -DFUNCHOOK_BUILD_STATIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-    -DFUNCHOOK_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release >/dev/null
-  cmake --build build/funchook -j"$JOBS" >/dev/null
-  cp -a build/funchook/libfunchook.a build/funchook/libdistorm.a build/
+  funchook_key=$(cx_funchook_key)
+  _build_funchook() {
+    echo ">> building funchook (once)..."
+    # Static, and PIC because it gets linked into the shared cx_managed.so (DirectPInvoke; see the csproj).
+    cmake -S third_party/funchook -B build/funchook \
+      -DFUNCHOOK_BUILD_SHARED=OFF -DFUNCHOOK_BUILD_STATIC=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+      -DFUNCHOOK_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release >/dev/null
+    cmake --build build/funchook -j"$JOBS" >/dev/null
+    cp -a build/funchook/libfunchook.a build/funchook/libdistorm.a build/
+  }
+  cx_cache_fetch_or_build funchook-static-linux "$funchook_key" _build_funchook build/libfunchook.a build/libdistorm.a
 fi
 
 # #206: the extraction boundary. managed/Alloy/Scene/ holds the RE knowledge -- which engine field means
@@ -72,11 +79,14 @@ fi
 # across runs and keeps libstdc++ out of the link; -fno-exceptions/-fno-rtti for the same reason.
 xatlas_key=$( { c++ --version | sed -n '1p'; sha256sum native/xatlas/xatlas.cpp native/xatlas/xatlas.h native/cxatlas.cpp; } | sha256sum | cut -d' ' -f1 )
 if [ ! -f build/libcxatlas.a ] || [ "$(cat build/libcxatlas.a.key 2>/dev/null)" != "$xatlas_key" ]; then
-  echo ">> building xatlas (libcxatlas.a)..."
-  c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/xatlas/xatlas.cpp -o build/xatlas.o
-  c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/cxatlas.cpp -o build/cxatlas.o
-  rm -f build/libcxatlas.a build/libcxatlas.a.key && ar rcs build/libcxatlas.a build/xatlas.o build/cxatlas.o
-  echo "$xatlas_key" > build/libcxatlas.a.key
+  _build_xatlas() {
+    echo ">> building xatlas (libcxatlas.a)..."
+    c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/xatlas/xatlas.cpp -o build/xatlas.o
+    c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DXA_MULTITHREADED=0 -c native/cxatlas.cpp -o build/cxatlas.o
+    rm -f build/libcxatlas.a build/libcxatlas.a.key && ar rcs build/libcxatlas.a build/xatlas.o build/cxatlas.o
+    echo "$xatlas_key" > build/libcxatlas.a.key
+  }
+  cx_cache_fetch_or_build xatlas-linux "$xatlas_key" _build_xatlas build/libcxatlas.a build/libcxatlas.a.key
 fi
 
 # The C wrappers for engine functions that throw (native/cxthunk.c, DirectPInvoke "cxthunk"). Unwind tables are
@@ -102,14 +112,17 @@ python3 tools/engine/views.py
 # so tools/codehash.py never hashes build outputs; cdylib feeds tools/selfcheck/run.sh and tools/rastercheck.
 rust_key=$(bash tools/rust-key.sh)
 if [ ! -f build/libcx_rs.a ] || [ ! -f build/libcxrs.so ] || [ "$(cat build/libcx_rs.a.key 2>/dev/null)" != "$rust_key" ]; then
-  echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
-  cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target --offline --quiet
-  cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
-  cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
-  cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
-  cp build/rust-target/release/libcx_rs.so build/libcxrs.so
-  echo "$rust_key" > build/libcx_rs.a.key
-  echo "$rust_key" > build/libcxrs.so.key
+  _build_rust() {
+    echo ">> building Rust core (libcx_rs.a, libcxrs.so)..."
+    cargo test --manifest-path rust/Cargo.toml --target-dir build/rust-target --offline --quiet
+    cargo build --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi
+    cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib
+    cp build/rust-target/release/libcx_rs.a build/libcx_rs.a
+    cp build/rust-target/release/libcx_rs.so build/libcxrs.so
+    echo "$rust_key" > build/libcx_rs.a.key
+    echo "$rust_key" > build/libcxrs.so.key
+  }
+  cx_cache_fetch_or_build rust-linux "$rust_key" _build_rust build/libcx_rs.a build/libcx_rs.a.key build/libcxrs.so build/libcxrs.so.key
 fi
 
 # CX-57: the pinned audio runtime (tools/deps.json, fetched by tools/deps.py: sha256-checked, cached in
@@ -168,22 +181,28 @@ fi
 CODE=$(python3 tools/codehash.py)
 bash tools/keep-staged.sh "$CODE" && exit 0
 
+CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 # The AOT compiler's peak grows with its threads: past 10G unbounded on 12 cores, 3.6G at 2. One thread per 3 GiB
 # free when the build starts keeps it inside what the machine has; IlcMaxParallelism set by hand wins.
-if [ -z "${IlcMaxParallelism:-}" ]; then
-  IlcMaxParallelism=$(awk -v cpus="$(nproc)" '/^MemAvailable:/ {
-    n = int($2 / 1048576 / 3); if (n < 1) n = 1; if (n > cpus) n = cpus; print n }' /proc/meminfo)
-  export IlcMaxParallelism
-fi
-echo ">> building managed lib (C# NativeAOT -> cx_managed.so, $IlcMaxParallelism AOT thread(s))..."
-CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
-# Quiet on success, but NEVER swallow a failure: discarding stderr here once hid a compile error behind a
-# stale staged .so, and run-demo.sh happily booted the old build.
-# No build server: VBCSCompiler outlives the compile and holds its memory while ILC runs.
-if ! dotnet publish managed/cx_managed.csproj -c Release -o build --disable-build-servers -p:UseSharedCompilation=false \
-     -p:RestoreLockedMode=true -p:InformationalVersion="$CX_VERSION" -p:IlcMaxParallelism="$IlcMaxParallelism" > build-managed.log 2>&1; then
-  echo ">> managed build FAILED:"; grep -E "error|rror" build-managed.log | head -20; exit 1
-fi
+# Serialized across worktrees via the host-wide dotnet lock so two csc/ilc processes never contend on CPU/RAM
+# (and MemAvailable is sampled after any queued build frees its memory). Workstation GC on dotnet avoids
+# Server GC's all-core barrier spin-livelock when another managed workload shares the host.
+_build_managed() {
+  if [ -z "${IlcMaxParallelism:-}" ]; then
+    IlcMaxParallelism=$(awk -v cpus="$(nproc)" '/^MemAvailable:/ {
+      n = int($2 / 1048576 / 3); if (n < 1) n = 1; if (n > cpus) n = cpus; print n }' /proc/meminfo)
+    export IlcMaxParallelism
+  fi
+  echo ">> building managed lib (C# NativeAOT -> cx_managed.so, $IlcMaxParallelism AOT thread(s))..."
+  # Quiet on success, but NEVER swallow a failure: discarding stderr here once hid a compile error behind a
+  # stale staged .so, and run-demo.sh happily booted the old build.
+  # No build server: VBCSCompiler outlives the compile and holds its memory while ILC runs.
+  if ! DOTNET_gcServer=0 dotnet publish managed/cx_managed.csproj -c Release -o build --disable-build-servers -p:UseSharedCompilation=false \
+       -p:RestoreLockedMode=true -p:InformationalVersion="$CX_VERSION" -p:IlcMaxParallelism="$IlcMaxParallelism" > build-managed.log 2>&1; then
+    echo ">> managed build FAILED:"; grep -E "error|rror" build-managed.log | head -20; return 1
+  fi
+}
+cx_with_lock dotnet _build_managed
 bash tools/ssl-by-name.sh build/cx_managed.so || exit 1
 
 echo ">> building native bootstrap (libcx.so)..."

@@ -37,6 +37,8 @@ fi
 command -v dotnet >/dev/null || { echo ">> no dotnet on PATH: run this inside nix develop" >&2; exit 2; }
 bin=$out/bin/Release/net10.0/linux-x64
 mkdir -p "$out"
+# shellcheck source=tools/build-cache.sh
+. "$repo/tools/build-cache.sh"
 
 if [ "$build" = 1 ]; then
   python3 tools/engine/views.py || { echo ">> FAIL: tools/engine/views.py failed" >&2; exit 1; }
@@ -46,9 +48,12 @@ if [ "$build" = 1 ]; then
          # PublishAot writes the image's feature switches into the runtimeconfig, which keeps the JIT run on the
          # image's code paths; one of them refuses the native host this build is loaded by, and it alone goes back on.
          -p:_EnableConsumingManagedCodeFromNativeHosting=true)
-  # One process and no build server: the compile stays inside the caller's memory scope and ends with the run.
-  if ! dotnet build managed/cx_managed.csproj -c Release --disable-build-servers -m:1 -nologo -v:q -clp:ErrorsOnly \
-       -p:UseSharedCompilation=false "${props[@]}" > "$out/build.log" 2>&1; then
+  # One process, Workstation GC, no build server, and serialized across worktrees so concurrent csc runs never livelock.
+  _build_selfcheck_managed() {
+    DOTNET_gcServer=0 dotnet build managed/cx_managed.csproj -c Release --disable-build-servers -m:1 -nologo -v:q -clp:ErrorsOnly \
+      -p:UseSharedCompilation=false "${props[@]}" > "$out/build.log" 2>&1
+  }
+  if ! cx_with_lock dotnet _build_selfcheck_managed; then
     echo ">> FAIL: the managed build failed:"
     errs=$(grep -iE 'error' "$out/build.log" | sort -u | head -20 || true)
     if [ -n "$errs" ]; then printf '%s\n' "$errs"; else tail -20 "$out/build.log"; fi
@@ -84,12 +89,15 @@ shim() {
 }
 # funchook's static build hides every symbol, so it is built shared, once, from the same submodule.
 if [ ! -f "$native/libfunchook.so" ]; then
-  [ -d third_party/funchook/distorm/src ] || git submodule update --init --recursive third_party/funchook
-  if ! { cmake -S third_party/funchook -B "$native/funchook-build" -DFUNCHOOK_BUILD_SHARED=ON -DFUNCHOOK_BUILD_STATIC=OFF \
+  funchook_key=$(cx_funchook_key)
+  _build_funchook_shared() {
+    [ -d third_party/funchook/distorm/src ] || git submodule update --init --recursive third_party/funchook
+    cmake -S third_party/funchook -B "$native/funchook-build" -DFUNCHOOK_BUILD_SHARED=ON -DFUNCHOOK_BUILD_STATIC=OFF \
       -DFUNCHOOK_BUILD_TESTS=OFF -DCMAKE_BUILD_TYPE=Release >/dev/null \
-      && cmake --build "$native/funchook-build" -j2 >/dev/null && cp -L "$native/funchook-build/libfunchook.so" "$native/"; }; then
-    echo ">> could not build funchook shared" >&2; exit 2
-  fi
+      && cmake --build "$native/funchook-build" -j2 >/dev/null && cp -L "$native/funchook-build/libfunchook.so" "$native/"
+  }
+  cx_cache_fetch_or_build funchook-shared-linux "$funchook_key" _build_funchook_shared build/selfcheck-native/libfunchook.so \
+    || { echo ">> could not build funchook shared" >&2; exit 2; }
 fi
 shim cxatlas libcxatlas.a
 shim cxthunk libcxthunk.a
@@ -98,12 +106,18 @@ shim cxaudio libcxaudio.a
 if [ "$build" = 1 ]; then
   rust_key=$(bash tools/rust-key.sh) || { echo ">> FAIL: could not hash Rust inputs" >&2; exit 1; }
   if [ ! -f "$repo/build/libcxrs.so" ] || [ "$(cat "$repo/build/libcxrs.so.key" 2>/dev/null)" != "$rust_key" ]; then
-    cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib \
-      || { echo ">> FAIL: could not build libcxrs.so" >&2; exit 1; }
-    if ! cmp -s build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so" 2>/dev/null; then
-      cp build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so"
+    if ! cx_cache_restore rust-linux "$rust_key" build/libcxrs.so build/libcxrs.so.key; then
+      _build_cxrs_so() {
+        cargo rustc --manifest-path rust/Cargo.toml --target-dir build/rust-target --release --offline --quiet -p cx_ffi --lib --crate-type cdylib \
+          || return 1
+        if ! cmp -s build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so" 2>/dev/null; then
+          cp build/rust-target/release/libcx_rs.so "$repo/build/libcxrs.so"
+        fi
+        echo "$rust_key" > "$repo/build/libcxrs.so.key"
+      }
+      cx_cache_fetch_or_build rust-cdylib-linux "$rust_key" _build_cxrs_so build/libcxrs.so build/libcxrs.so.key \
+        || { echo ">> FAIL: could not build libcxrs.so" >&2; exit 1; }
     fi
-    echo "$rust_key" > "$repo/build/libcxrs.so.key"
   fi
 fi
 [ -f "$repo/build/libcxrs.so" ] || { echo ">> no build/libcxrs.so: run without --no-build (or ./build.sh) first" >&2; exit 2; }
@@ -114,14 +128,21 @@ fi
 # beside the rest, whose symbols only it calls.
 if [ ! -f "$native/libcxfsr.so" ] || [ "$repo/build/libcxfsr.a" -nt "$native/libcxfsr.so" ]; then
   [ -f build/libcxfsr.a ] || { echo ">> no build/libcxfsr.a: run ./build.sh once in this checkout" >&2; exit 2; }
-  # shellcheck source=tools/ffx/cxxflags.sh disable=SC1091 # the flags file is linted on its own
-  . tools/ffx/cxxflags.sh
-  objs=()
-  for o in build/ffx/obj/*.o; do [ "${o##*/}" = cxfsr.o ] || objs+=("$o"); done
-  if ! { c++ "${FFX_CXXFLAGS[@]}" -c native/ffx/cxfsr.cpp -o "$native/cxfsr.o" \
-         && c++ -shared -o "$native/libcxfsr.so" "$native/cxfsr.o" "${objs[@]}"; }; then
-    echo ">> could not link libcxfsr.so" >&2; exit 2
+  fsr_so_key=""
+  if [ -f build/libcxfsr.a.key ]; then
+    fsr_so_key=$( { cat build/libcxfsr.a.key; c++ --version | sed -n '1p'; } | sha256sum | cut -d' ' -f1 )
   fi
+  _build_cxfsr_so() {
+    # shellcheck source=tools/ffx/cxxflags.sh disable=SC1091 # the flags file is linted on its own
+    . tools/ffx/cxxflags.sh
+    local objs=() o
+    for o in build/ffx/obj/*.o; do [ "${o##*/}" = cxfsr.o ] || objs+=("$o"); done
+    c++ "${FFX_CXXFLAGS[@]}" -c native/ffx/cxfsr.cpp -o "$native/cxfsr.o" \
+      && c++ -shared -o "$native/libcxfsr.so" "$native/cxfsr.o" "${objs[@]}"
+  }
+  cx_cache_fetch_or_build ffx-shared-linux "$fsr_so_key" _build_cxfsr_so build/selfcheck-native/libcxfsr.so \
+    || { echo ">> could not link libcxfsr.so" >&2; exit 2; }
+  touch "$native/libcxfsr.so"
 fi
 
 # The demo's stub host (tools/stub-host.sh), hosting the runtime itself: the rot gate reads this executable's build-id.
