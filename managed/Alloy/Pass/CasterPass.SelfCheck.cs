@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
@@ -55,15 +56,32 @@ public sealed unsafe partial class CasterPass
         // ...and the cutout stage really discards, at the engine's own threshold. A masked batch drawn by a
         // stage that lost the test writes the whole quad into the shadow map, which is the artefact the
         // masked path exists to remove and looks exactly like the pass working.
+        string layerMaskFs = CastLayerMaskFs;
+        VkProgramText maskVk = VkGlsl.Translate(CastLayerMaskVs, layerMaskFs, new Dictionary<string, uint>());
         bool ok = CastMaskFs.Contains("if (t <= uAlphaCut) discard;")
                   && CastMaskFs.Contains("uniform float uAlphaCut;")
                   && CastMaskFs.Contains("uniform int uDither;")
                   // #363: the stochastic discard, on the SAME sampled alpha, in both mask stages
                   && CastMaskFs.Contains("if (uDither > 0 && cxHash(uvec2(gl_FragCoord.xy) / uDither) > a) discard;")
-                  // The mask is a BOUND texture and nothing else: a stage that sampled the record's handle block
-                  // would read a zero handle as opaque, and no caster batch declares one to sample.
-                  && !CastMaskFs.Contains("uTexH") && !CastMaskFs.Contains("vDraw")
-                  && !CastLayerMaskVs.Contains("vDraw")
+                  // Layered masked casters sample Alloy's bindless handle table (CxTexH / uTexH) by
+                  // vDraw = gl_BaseInstance & 0x3ffff so all textures in one cut kind draw in one batch,
+                  // while non-bindless cx_castmask_f keeps bound uTex and compiles without vDraw.
+                  && !CastMaskFs.Contains("uTexH")
+                  && CastMaskFs.Contains("#ifdef CX_BINDLESS\nflat in int vDraw;\n#endif")
+                  && CastLayerMaskVs.Contains("flat out int vDraw;")
+                  && CastLayerMaskVs.Contains("vDraw = gl_BaseInstance & 0x3ffff;")
+                  && layerMaskFs.Contains("#define CX_BINDLESS 1")
+                  && layerMaskFs.Contains($"layout(std430, binding = {AlloyRenderer.BindTexH}) readonly buffer CxTexH {{ uint uTexH[]; }};")
+                  && layerMaskFs.Contains("#define uTex sampler2D(CxTexHandle(uTexH[(vDraw << 3) + 0]))")
+                  && !layerMaskFs.Contains("uniform sampler2D uTex;")
+                  && layerMaskFs.Contains("if (t <= uAlphaCut) discard;")
+                  && layerMaskFs.Contains("if (uDither > 0 && cxHash(uvec2(gl_FragCoord.xy) / uDither) > a) discard;")
+                  && maskVk.Error == null
+                  && maskVk.Fs.Contains("cxTex2D[nonuniformEXT(")
+                  && maskVk.Vs.Contains("layout(location = 2) flat out int vDraw;")
+                  && maskVk.Fs.Contains("layout(location = 2) flat in int vDraw;")
+                  && maskVk.Opaques.Exists(static o => o.Kind == VkBindKind.StorageBlock && o.Binding == SsboSlots.TexH && o.Name == "CxTexH")
+                  && !maskVk.Opaques.Exists(static o => o.Kind == VkBindKind.Sampled)
                   && AlloyRenderer.OwnedLitVs.Contains("#elif defined(CX_CAST)\n    int id = gl_BaseInstance;")
                   && AlloyRenderer.OwnedLitVs.Contains($"int vi = gl_BaseInstance >> {CasterGather.ViewShift};\n    int id = gl_BaseInstance & 0x3ffff;")
                   && CastMaskFs.Contains("float t = texture(uTex, vUV).a;")
@@ -590,24 +608,34 @@ public sealed unsafe partial class CasterPass
     /// list into batches identical to draw, and one read there and never written is a stage no frame reaches.</summary>
     private static bool KeySafe(ExtenderLog log)
     {
-        const int tex = 4660, vao = 7, prim = 4, feat = (int)ShaderFeature.Content0 + 5;
+        const int tex = 4660, texOther = 9999, vao = 7, prim = 4, feat = (int)ShaderFeature.Content0 + 5;
         long solid = BatchKey(0, (int)CasterCut.Cutout, vao, prim);
         long cut = BatchKey(tex, (int)CasterCut.Cutout, vao, prim);
+        long cutOtherTex = BatchKey(texOther, (int)CasterCut.Cutout, vao, prim);
+        long cutEnv = BatchKey(tex, (int)CasterCut.EnvAlpha, vao, prim);
+        long cutCov = BatchKey(tex, (int)CasterCut.Coverage, vao, prim);
         long content = BatchKey(StageContent, (int)CasterCut.Opaque, vao, prim, feat);
         long contentBlend = BatchKey(StageContentBlend, (int)CasterCut.Cutout, vao, prim, feat);
         // the window between the 32-bit payload and the (VAO, prim) pair: no field lives there, so no key may set it
         long spare = ((1L << KeyPrim) - 1) & ~0xffffffffL;
-        bool ok = (solid & 0xffffffffL) == 0 && (cut & 0xffffffffL) == tex
+        bool ok = (solid & 0xffffffffL) == 0 && (cut & 0xffffffffL) == 0
+                  // bindless masked casters with distinct textures coalesce into one batch when (cut, vao, prim) match,
+                  // while distinct CasterCut kinds stay separated
+                  && cut == cutOtherTex && cutEnv != cut && cutCov != cut && cutCov != cutEnv
                   && (content & 0xffffffffL) == feat && (contentBlend & 0xffffffffL) == feat
                   && (solid & spare) == 0 && (cut & spare) == 0 && (content & spare) == 0 && (contentBlend & spare) == 0
-                  && StageOfKey(solid) == StageSolid && StageForTex((int)(solid & 0xffffffffL)) == StageSolid
-                  && StageOfKey(cut) == StageMask && StageForTex((int)(cut & 0xffffffffL)) == StageMask
+                  && StageOfKey(solid) == StageSolid && StageForTex(0) == StageSolid
+                  && StageOfKey(cut) == StageMask && StageForTex(tex) == StageMask
+                  && StageOfKey(cutEnv) == StageMask && StageOfKey(cutCov) == StageMask
                   && StageOfKey(content) == StageContent && IsContentStage(StageOfKey(content))
                   && StageOfKey(contentBlend) == StageContentBlend && IsContentStage(StageOfKey(contentBlend))
                   // stage ordering: solid < mask < content < contentBlend
                   && cut > solid && content > cut && contentBlend > content
                   && ((solid >> KeyVao) & 0xffff) == vao && ((solid >> KeyPrim) & 0xff) == prim
                   && ((solid >> KeyCut) & 7) == (long)CasterCut.Cutout
+                  && ((cut >> KeyCut) & 7) == (long)CasterCut.Cutout
+                  && ((cutEnv >> KeyCut) & 7) == (long)CasterCut.EnvAlpha
+                  && ((cutCov >> KeyCut) & 7) == (long)CasterCut.Coverage
                   && ((content >> KeyCut) & 7) == (long)CasterCut.Opaque
                   && ((contentBlend >> KeyCut) & 7) == (long)CasterCut.Cutout;
         if (!ok) log.Info("CasterPass.SelfCheck FAIL: a caster batch key field is written and not decoded, or decoded "
@@ -629,7 +657,7 @@ public sealed unsafe partial class CasterPass
             CasterSrcRec* dynRecs = stackalloc CasterSrcRec[8];
             long keyA = BatchKey(0, (int)CasterCut.Cutout, AlloyRenderer.DbVaoBase, 0);
             long keyB = BatchKey(123, (int)CasterCut.Cutout, AlloyRenderer.DbVaoBase, 0);
-            long keyC = BatchKey(456, (int)CasterCut.Cutout, AlloyRenderer.DbVaoBase, 0);
+            long keyC = BatchKey(456, (int)CasterCut.EnvAlpha, AlloyRenderer.DbVaoBase, 0);
 
             // Seed one standing group (group 0: 1 static solid caster at d=0).
             _liveCount = 4;
@@ -641,7 +669,7 @@ public sealed unsafe partial class CasterPass
                 _liveBaseVert[i] = (uint)i;
                 _liveVao[i] = AlloyRenderer.DbVaoBase;
                 _livePrim[i] = 0;
-                _liveCut[i] = CasterCut.Cutout;
+                _liveCut[i] = i == 3 ? CasterCut.EnvAlpha : CasterCut.Cutout;
                 _liveOff[i] = false;
                 _liveDyn[i] = i == 1 || i == 3;
                 _liveSkinned[i] = i == 1;
@@ -674,7 +702,9 @@ public sealed unsafe partial class CasterPass
             _gInc.AddLive[0] = 3; _gInc.AddKey[0] = keyC;
             ok &= AppendSortedTail(recs, 1, ref appendFrom)
                   && appendFrom == 1 && _gN == 4 && _gGroups == 3 && _gAt[3] == 3
-                  && _gStart[2] == 3 && _gLen[2] == 1 && _gDynN[2] == 1 && _gMasked == 1;
+                  && _gStart[2] == 3 && _gLen[2] == 1 && _gDynN[2] == 1 && _gMasked == 1
+                  && _gStage[1] == StageMask && _gCut[1] == CasterCut.Cutout && _gTex[1] == 0
+                  && _gStage[2] == StageMask && _gCut[2] == CasterCut.EnvAlpha && _gTex[2] == 0;
 
             _dMoverIdx[0] = 3; _dMoverCount = 1;
             int dm = CopyDynamicSource(recs, dynRecs);

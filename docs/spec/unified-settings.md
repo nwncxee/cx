@@ -835,9 +835,12 @@ is not drawing the world; bare `/alloy` prints the diagnostic `Status`.
 | alloy.authoredlod | authoredlod | T | on | H | L | — | cfg-only: authored `.lod` alternates are loaded and switched for every object, non-static placeables included, whatever the game's own LOD option says. Off is for debugging; the switch distances still follow the game's LOD scale setting. |
 | alloy.consts / framedump / bench / shaderdump / snap / hitbench | — | B | — | C | — | — | dumps and measurements (`bench` steps the GPU-cost settings and logs a `[bench]` table) |
 | lod.enabled | Automatic mesh detail | T | on | **C** | L | — | cfg-only: distant walls and floors are drawn from a simplified copy of their own mesh. Off draws every model at full detail at every distance, which is what the game does. |
-| lod.px1 | Full detail above | S | 50–2000 px step 10 · 500 | A | L | — | A mesh wider than this on screen is drawn exactly as authored. Ladders on `quality.detail`. |
-| lod.px2 | Lowest detail below | S | 10–1000 px step 10 · 150 | A | L | — | Below this a mesh is drawn from its smallest copy. Between the two it takes the middle one. Ladders on `quality.detail`. |
+| lod.px1 | Full detail above | S | 50–2000 px step 10 · 550 | A | L | — | Models wider than this on screen stay at full geometric detail. Higher values simplify models sooner for better performance. Ladders on `quality.detail`. |
+| lod.px2 | Lowest detail below | S | 10–1000 px step 10 · 240 | A | L | — | Models smaller than this on screen use the simplest version. Sizes in between use medium detail. Ladders on `quality.detail`. |
 | lod.bias | — | S | 0.25–4 · 1 | C | L | — | scales both thresholds |
+| lod.smallpx | Small prop cull size | S | 0–16 px step 0.5 · 3.5 | A | L | — | Small props and clutter whose screen radius falls below this size are culled in the distance. 0 disables small-prop culling. Ladders on `quality.detail`. |
+| lod.hlod | Distant tile chunk merging | T | on | A | L | — | Merges and simplifies distant 4x4 static tile chunks into coarse proxies to cut draw calls and shading cost on long horizon views. |
+| lod.hloddist | Tile chunk merge distance | S | 40–300 m step 10 · 90 | A | L | — | Distance from the camera past which static 4x4 tile chunks switch to simplified merged proxies. Ladders on `quality.detail`. |
 
 **Lighting** — groups `light` (310, *Lights*), `shadow` (312, *Shadows*), `ao` (314, *Ambient
 occlusion*), `lightmap` (316, *Baked lighting*), `effects` (318, *Effects*). `light`,
@@ -862,6 +865,7 @@ so it adds no submenu content.
 | light.probesize | Reflection capture size | D | 64 / 128 / 256 / 512 px · 64 | A | R | Reflections | Resolution the surroundings are captured at. Ladders on `quality.reflections`. |
 | light.ssrdetail | Screen-space reflection detail | D | full / half / quarter · half | A | L | Reflections | How many reflection rays are traced: one per pixel, per 2x2 or per 4x4 block. Lower is cheaper and noisier. Ladders on `quality.reflections`. |
 | light.ambientdir | Directional ambient | S | 0–1 step 0.05 · 0.5 | A | L | Materials | Ambient light takes its direction from the surroundings (sky above, ground below) at the area's own brightness. 0 is the stock sun-facing shading. |
+| light.fardist | Point-light distance | S | 0–400 m step 10 · 120 | A | L | Lights | Distance from the camera past which distant point lights smoothly fade out and stop costing GPU time. Wide area fill lights whose radius reaches closer stay lit. 0 disables distance fading. Ladders on `quality.lighting`. |
 | light.daylow / dayhigh / wrap / wrapndl / grazing / hot / hotsize / radius / falloff / fadeout / deferred / deferredtiles / deferredwave / lightrec / probegain / ssrrough / ssrplanarres / hidden / brdf / specaa / binreach / bincap / relevance / floor / fullmodel / reachfade | — | T, S, D | as declared | C | L | — | the lit stage's tuning: the day curve, the sphere-light shape, the deferred path, reflection cost, the modern BRDF (ADR 0026) and the cluster/relevance budgets |
 | shadow.enabled | Enable Alloy shadows | T | on | **C** | R | — | cfg-only: real-time sun cascades and point-light shadow cubes. Off, no surface takes a shadow from CX at all. |
 | shadow.dist | Sun shadow distance | S | 20–400 m step 10 · 120 | A | L | Sun | How far from you the sun casts shadows. Cost does not depend on area size. Ladders on `quality.shadows`. |
@@ -931,7 +935,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | grass.lod | Full-density radius | S | 5–200 m · 40 | A | L | Detail | Every blade draws inside this. Ladders on `quality.grass`. |
 | grass.bladelod | Full-detail blade radius | S | 5–200 m · 18 | A | L | Detail | Procedural blades inside this are smooth curves; past it each is a single triangle. Ladders on `quality.grass`. |
 | grass.shade | Full-shading radius | S | 5–200 m · 40 | A | L | Detail | Past this blades skip light and shadow taps. Ladders on `quality.grass`. |
-| grass.snowthin / snowfall / snowlook / windspeed / lodmin / lodwidth / lodheight / castwidth / pushradius / pushextent / cull / cullshrink / cullmax / tuft / edge / rootao / gtint / width / clump / backlight / sheen / vlight / gviz | — | T, S | as declared | C | L | — | the winter look, the far-field ramp, the push field, the object cull, the blade shape and shading (`vlight` ladders on `quality.grass`) |
+| grass.snowthin / snowfall / snowlook / windspeed / lodmin / lodwidth / lodheight / castwidth / pushradius / pushextent / cull / cullshrink / cullmax / tuft / edge / rootao / gtint / width / clump / backlight / sheen / vlight / gviz / maxpatches | — | T, S | as declared | C | L | — | the winter look, the far-field ramp, the push field, the object cull, the blade shape and shading (`vlight` and `maxpatches` ladder on `quality.grass`) |
 | weather.enabled | Weather | T | on | U | L | — | Rain and snow drawn by CX: wind-leaning drops and flakes that stop under cover, and ground that wets, puddles and snows over. Off, the game's own rain and snow sheets fall instead. |
 | weather.density | Density | S | 0–3 step 0.1 · 1 | U | L | Precipitation | How much rain or snow falls, on top of the weather the area asks for. Ladders on `quality.weather`. |
 | weather.wet | Wet surfaces | S | 0–1 step 0.05 · 1 | U | L | Surfaces | Exposed ground and roofs darken and turn glossy in rain, reflecting the sky, and puddles pool in low ground. 0 = off. |
@@ -1201,7 +1205,7 @@ the preset. Rungs, low / medium / high / ultra:
 
 **quality.lighting** → `light.binreach` 0.5 / 0.6 / 0.65 / 1 · `light.bincap` 16 / 24 / 0 / 0
 (0 = no cap) · `light.relevance` 0.03 / 0.02 / 0.01 / 0.005 · `light.floor` 0.001 / 0.0005 /
-0.0003 / 0.0003.
+0.0003 / 0.0003 · `light.fardist` 70 / 95 / 120 / 200 m.
 
 **quality.reflections** → `light.probe` off / on / on / on · `light.probesize` 64 / 64 / 64 /
 256 · `light.ssr` off / on / on / on · `light.ssrdetail` quarter / quarter / half / half ·
@@ -1211,12 +1215,13 @@ quarter.
 **quality.ao** → `ao.radius` 0.5 / 0.6 / 0.6 / 0.8 m · `ao.dirs` 1 / 1 / 1 / 2 · `ao.steps`
 2 / 2 / 3 / 4 · `ao.maxpx` 48 / 64 / 130 / 130 px.
 
-**quality.detail** → `lod.px1` 800 / 650 / 500 / 300 px · `lod.px2` 300 / 220 / 150 / 80 px ·
+**quality.detail** → `lod.px1` 900 / 700 / 550 / 360 px · `lod.px2` 420 / 320 / 240 / 140 px ·
+`lod.smallpx` 6 / 4.5 / 3.5 / 1.5 px · `lod.hloddist` 60 / 75 / 90 / 130 m ·
 `alloy.lod` 2 / 1.5 / 1 / 0.5 px.
 
 **quality.grass** → `grass.density` 0.75 / 1.25 / 2 / 3 · `grass.bladedensity` 3 / 5 / 8 / 12 ·
 `grass.lod` 15 / 25 / 40 / 60 m · `grass.bladelod` 8 / 14 / 18 / 28 m · `grass.shade` 15 / 25 /
-40 / 60 m · `grass.vlight` on / on / on / off.
+40 / 60 m · `grass.vlight` on / on / on / off · `grass.maxpatches` 64 / 96 / 128 / 224.
 
 **quality.weather** → `weather.density` 0.5 / 0.8 / 1 / 1.5 ·
 `weather.count` 60000 / 120000 / 200000 / 280000 · `weather.impacts` 0 / 0.35 / 0.6 / 1 ·

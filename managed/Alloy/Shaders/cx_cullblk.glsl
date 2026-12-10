@@ -24,5 +24,17 @@ layout(std140, binding = 3) uniform CxCull
     // 2 = prepass phase two (only a marked draw is tested, against the fresh pyramid).
     int uRej;
     int uCompactBelow;
+    // Order-independent batches skip cx_cullsort_c.glsl and compact directly: [uNoSortFrom, uNoSortTo)
+    // is the contiguous OIT-eligible blended run, and batches >= uSortEnd (water, additive) also compact.
+    int uNoSortFrom;
+    int uNoSortTo;
+    int uSortEnd;
+    // Effective GPU mesh LOD screen-diameter thresholds (already divided by Lod.Bias; 0 = off).
+    float uLodPx1;
+    float uLodPx2;
+    // Tier 3 HLOD chunk-switch distance in metres (0 = off: hide proxies, keep members).
+    float uHlodDist;
+    // Small-prop clutter screen-radius cull threshold in pixels (0 = off).
+    float uSmallPx;
 };
 #endif

@@ -21,6 +21,62 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The slot's interned <see cref="DrawRecipe"/> -- the stable half the engine path re-read off
     /// <c>Part</c>/<c>MdlNode</c>/<c>Material</c>/<c>VertexPrimitive</c> every frame.</summary>
     internal static readonly int[] _oDbRecipe = Minus1(new int[MaxOwned]);
+    /// <summary>Per-record tight world AABBs and cull tags (<c>CxCullBox</c>, binding 15), parallel to
+    /// <see cref="_dSph"/>: <c>Min.xyz..Max.xyz</c> is the tight world box, <c>Min.W</c> is the encoded HLOD
+    /// chunk-switch tag (<see cref="CullPass.EncodeHlod"/>), and <c>Max.W</c> is <c>1f</c> for small clutter props.</summary>
+    private static readonly CullBox[] _dBox = new CullBox[MaxRecords];
+
+    /// <summary>Stamp slot <paramref name="slot"/>'s HLOD chunk-switch tag (<see cref="CullPass.EncodeHlod"/>)
+    /// into <see cref="_dBox"/> and mark bounds dirty for <see cref="CullPassVk"/>.</summary>
+    internal static void SetSlotHlod(int slot, float encoded)
+    {
+        if ((uint)slot >= (uint)_dBox.Length) return;
+        if (_dBox[slot].Min.W == encoded) return;
+        _dBox[slot].Min.W = encoded;
+        MarkSphereDirty(slot);
+    }
+
+    /// <summary>Read slot <paramref name="slot"/>'s current HLOD chunk-switch tag from <see cref="_dBox"/>.</summary>
+    internal static float GetSlotHlod(int slot)
+        => (uint)slot < (uint)_dBox.Length ? _dBox[slot].Min.W : 0f;
+
+    /// <summary>High-water mark of the ownership table, for <see cref="TileHlod"/>'s static tile scan.</summary>
+    internal static int DbOwnCount => _ownCount;
+
+    /// <summary>Current draw class of seated slot <paramref name="slot"/> (255 when out of range), for
+    /// <see cref="TileHlod"/>'s live invalidation check.</summary>
+    internal static byte DbSlotCls(int slot) => (uint)slot < (uint)_oCls.Length ? _oCls[slot] : (byte)255;
+
+    /// <summary>Read-only ownership facts needed by <see cref="TileHlod"/>'s eligibility filter and world-space
+    /// bucketing for slot <paramref name="slot"/>. Returns false when the slot is not a live DB slot.</summary>
+    internal static bool DbHlodFacts(int slot, out int part, out int recipe, out byte cls, out bool lit, out int bone,
+                                     out float feat0, out byte wash, out byte decal, out bool a2c, out bool noCull,
+                                     out float cos, out float sin, out int slotsMask, out ParamRow param, out Box worldBox)
+    {
+        if (!DbSlot(slot))
+        {
+            part = -1; recipe = -1; cls = 0; lit = false; bone = -1; feat0 = 0f;
+            wash = 0; decal = 0; a2c = false; noCull = false; cos = 1f; sin = 0f;
+            slotsMask = 0; param = default; worldBox = default;
+            return false;
+        }
+        part = _oDbPart[slot];
+        recipe = _oDbRecipe[slot];
+        cls = _oCls[slot];
+        lit = _oLit[slot];
+        bone = _oBone[slot];
+        feat0 = MemoryMarshal.Cast<float, Vector4>(_oFeat.AsSpan())[slot].X;
+        wash = _oWash[slot];
+        decal = _oDecal[slot];
+        a2c = _oA2c[slot];
+        noCull = _oNoCull[slot];
+        cos = _oCos[slot];
+        sin = _oSin[slot];
+        slotsMask = _oSlots[slot];
+        param = _oParam[slot];
+        worldBox = _oBox[slot];
+        return true;
+    }
 
     /// <summary>Intrusive doubly-linked list from recipe index to seated ownership slots so
     /// <see cref="DbReclassified(ReadOnlySpan{int})"/> updates only affected slots instead of scanning all owned parts.</summary>
@@ -96,7 +152,7 @@ public sealed unsafe partial class AlloyRenderer
     /// enrolled, and a charted copy of a dangly, skinned or animmesh range is its vertices frozen at the offer.</summary>
     internal static bool DbBakeable(int i)
     {
-        if (!DbSlot(i) || !_oLit[i]) return false;
+        if (!DbSlot(i) || !_oLit[i] || TileHlod.IsProxySlot(i)) return false;
         if (_oDbRecipe[i] < 0 || (DrawRecipe.Flags(_oDbRecipe[i]) & (RecipeFlag.Dangly | RecipeFlag.Skinned | RecipeFlag.AnimMesh)) != 0) return false;
         DbId o = SceneDb.PartObj[_oDbPart[i]];
         return SceneDb.Objects.Valid(o) && (SceneDb.ObjFlags[o.Index] & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static;
@@ -262,6 +318,7 @@ public sealed unsafe partial class AlloyRenderer
                 bool world = !SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0;
                 if (world) _gridOrder.GridGen++; else _gridOrder.DynGen++;
                 if (IsTileOrStaticObj(part)) StaticDbSetGen++;
+                if (IsStaticTileObj(part) && !TileHlod.IsProxyPart(part)) StaticTileSetGen++;
                 CasterGen++;
                 CasterPass.ListChanged();
                 if (world) CasterPass.ShadowInvalidate();
@@ -279,6 +336,7 @@ public sealed unsafe partial class AlloyRenderer
         if (i >= MaxOwned) { _ownCount = MaxOwned; _capacitySpill++; return -1; }
         _ownLive++;
         _oBone[i] = -1; _oDpAt[i] = -1;
+        _dBox[i] = default;
         UnstampRecord(i);
         SetCastOk(i, false);
         // CX-120: the tenancy stamp is minted HERE, for THIS slot, and is unique to this seating -- the one
@@ -309,6 +367,7 @@ public sealed unsafe partial class AlloyRenderer
         bool world = !SceneDb.Objects.Valid(po) || (SceneDb.ObjFlags[po.Index] & ObjFlag.Static) != 0;
         if (world) _gridOrder.GridGen++; else _gridOrder.DynGen++;
         if (IsTileOrStaticObj(part)) StaticDbSetGen++;
+        if (IsStaticTileObj(part) && !TileHlod.IsProxyPart(part)) StaticTileSetGen++;
         CasterGen++;
         CasterPass.ListChanged();
         if (world) CasterPass.ShadowInvalidate();
@@ -322,8 +381,12 @@ public sealed unsafe partial class AlloyRenderer
         if (i < 0) return;
         SceneDb.PartSlot[part] = -1;
         if ((uint)i >= (uint)_oDbPart.Length || _oDbPart[i] != part) return;
+        bool hadHlod = _dBox[i].Min.W != 0f;
         _oDbPart[i] = -1; _oDbRecipe[i] = -1;
+        _dBox[i] = default;
+        if (hadHlod) MarkSphereDirty(i);
         _contentSpill.Set(i, false);
+        TileHlod.OnSlotReleased(i);
         FreeSlot(i);
         _dbReleased++;
         DbSetChanged(_churn.Release(i, part, out bool tileStatic));
@@ -359,7 +422,7 @@ public sealed unsafe partial class AlloyRenderer
         // exactly the case `_oMx` names.
         _oMx[i] = true;
         _oLit[i] = (rf & RecipeFlag.Lit) != 0 && _lighting;
-        if ((rf & RecipeFlag.Lit) != 0 && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static)
+        if ((rf & RecipeFlag.Lit) != 0 && (of & (ObjFlag.Static | ObjFlag.Sky)) == ObjFlag.Static && !TileHlod.IsProxyPart(part))
             MeshArena.WantBake(DrawRecipe.Range(recipe));
         DbWriteObjectTerms(i, part, recipe);
         int slotFlags = _oParam[i].SlotFlags;
@@ -1080,6 +1143,27 @@ public sealed unsafe partial class AlloyRenderer
             rad = _oR[i] * scale;
         }
         _dSph[i] = new Sphere { Center = new Vector3(cx, cy, cz), Radius = rad };
+        ref CullBox cb = ref _dBox[i];
+        float hlodW = cb.Min.W;
+        if (exempt)
+        {
+            cb.Min = new Vector4(1f, 0f, 0f, hlodW);
+            cb.Max = new Vector4(-1f, 0f, 0f, 0f);
+        }
+        else
+        {
+            float smallFlag = SmallPropFlag(i, rad);
+            if (cb.Min.X > cb.Max.X && HasBox(in _oBox[i]))
+            {
+                ref Box ob = ref _oBox[i];
+                cb.Min = new Vector4(ob.Min, hlodW);
+                cb.Max = new Vector4(ob.Max, smallFlag);
+            }
+            else
+            {
+                cb.Max.W = smallFlag;
+            }
+        }
         // The caster sphere is the same bound, GEOMETRIC even for the exempted kinds, with a skinned part's
         // pose slack: a bind-pose box does not reach where an extended arm or a swinging cloak does.
         Vector3 gc = Vector3.Transform(new Vector3(_oBx[i], _oBy[i], _oBz[i]), f.Model);
@@ -1094,6 +1178,18 @@ public sealed unsafe partial class AlloyRenderer
         _dCastSlack[i] = bare > 0f ? gr - bare : 0f;
         _dCastSph[i] = new Sphere { Center = gc, Radius = gr };
         MarkSphereDirty(i);
+    }
+
+    /// <summary>1f for small non-tile, non-creature, non-sky clutter props (<c>0 &lt; rad &lt;= 2.5m</c>), else 0f.</summary>
+    private static float SmallPropFlag(int i, float rad)
+    {
+        if (!(rad > 0f && rad <= 2.5f)) return 0f;
+        int part = _oDbPart[i];
+        if ((uint)part >= (uint)SceneDb.MaxParts) return 0f;
+        DbId obj = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(obj)) return 0f;
+        if ((SceneDb.ObjFlags[obj.Index] & (ObjFlag.Tile | ObjFlag.Creature | ObjFlag.Sky)) != 0) return 0f;
+        return CreaturePart(i) ? 0f : 1f;
     }
 
     /// <summary>Dirty slot rings for incremental GPU sphere uploads: a two-frame bank ring for
@@ -1200,6 +1296,7 @@ public sealed unsafe partial class AlloyRenderer
         float bx = _oBx[i], by = _oBy[i], bz = _oBz[i], br = _oBr[i];
         float ccx = _oCx[i], ccy = _oCy[i], ccz = _oCz[i], cr = _oR[i];
         Sphere wasCull = _dSph[i], wasCast = _dCastSph[i];
+        CullBox wasBox = _dBox[i];
         float wasSlack = _dCastSlack[i];
 
         var lo = new Vector3(-0.5f, -2.5f, 3.2f); var hi = new Vector3(0.5f, -1.7f, 12.3f);   // the harbour ship's mast
@@ -1241,6 +1338,7 @@ public sealed unsafe partial class AlloyRenderer
         _oBx[i] = bx; _oBy[i] = by; _oBz[i] = bz; _oBr[i] = br;
         _oCx[i] = ccx; _oCy[i] = ccy; _oCz[i] = ccz; _oR[i] = cr;
         _dSph[i] = wasCull; _dCastSph[i] = wasCast; _dCastSlack[i] = wasSlack;
+        _dBox[i] = wasBox;
         DrawRecipe.ReleaseForCheck(plain); DrawRecipe.ReleaseForCheck(skinned);
 
         if (!inside || !tight)
@@ -1580,7 +1678,7 @@ public sealed unsafe partial class AlloyRenderer
         // read as the database's.
         for (int i = 0; i < _ownCount && i < MaxOwned; i++)
             if (i >= s.OwnCount || _oDbPart[i] >= 0)
-            { UnlinkSlotRecipe(i); _moverSlots.Set(i, false); _footprintSlots.Set(i, false); ClearStageDepMask(i); _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; }
+            { UnlinkSlotRecipe(i); _moverSlots.Set(i, false); _footprintSlots.Set(i, false); ClearStageDepMask(i); _oDbPart[i] = -1; _oDbRecipe[i] = -1; _oTri[i] = IntPtr.Zero; _oMx[i] = false; _contentSpill.Set(i, false); _castOk[i] = false; _oFading[i] = false; _castFaded[i] = false; _gate[i] = default; _dBox[i] = default; }
         _contentSpill.LastFreeSerial = -1;
         _ownCount = s.OwnCount; _ownLive = s.OwnLive;
         _freeCount = s.FreeCount; _freeAvail = s.FreeAvail;
@@ -1600,10 +1698,21 @@ public sealed unsafe partial class AlloyRenderer
     /// released, or changes recipe, so static-only consumers skip creature/FX churn.</summary>
     internal static int StaticDbSetGen { get => _churn.StaticSetGen; set => _churn.StaticSetGen = value; }
 
+    /// <summary>Bumped only when a non-proxy <see cref="ObjFlag.Tile"/> + <see cref="ObjFlag.Static"/> slot is seated,
+    /// released, or changes recipe, so <see cref="TileHlod"/> ignores unrelated static placeable churn.</summary>
+    internal static int StaticTileSetGen { get => _churn.TileSetGen; set => _churn.TileSetGen = value; }
+
     private static bool IsTileOrStaticObj(int part)
     {
         DbId po = SceneDb.PartObj[part];
         return SceneDb.Objects.Valid(po) && (SceneDb.ObjFlags[po.Index] & (ObjFlag.Tile | ObjFlag.Static)) != 0;
+    }
+
+    private static bool IsStaticTileObj(int part)
+    {
+        DbId po = SceneDb.PartObj[part];
+        return SceneDb.Objects.Valid(po)
+            && (SceneDb.ObjFlags[po.Index] & (ObjFlag.Tile | ObjFlag.Static)) == (ObjFlag.Tile | ObjFlag.Static);
     }
 
     /// <summary>The slot set changed: a DB part was seated or released.
@@ -1893,6 +2002,7 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class OrderChurnState
     {
         internal int StaticSetGen = 1;
+        internal int TileSetGen = 1;
         internal int Rebuilds, Static, Mover;
         internal long Ticks, IndexTicks;
         private readonly int[] _byObj = new int[SceneDb.MaxObjects];
@@ -1901,6 +2011,7 @@ public sealed unsafe partial class AlloyRenderer
         /// the object row may already be dead or recycled.</summary>
         private readonly bool[] _static = new bool[MaxOwned];
         private readonly bool[] _tileStatic = new bool[MaxOwned];
+        private readonly bool[] _staticTile = new bool[MaxOwned];
 
         /// <summary>Count one seat; true when the part belongs to a static object, or to none that can be named,
         /// which is treated as the world. <paramref name="tileStatic"/> tracks <see cref="ObjFlag.Tile"/> or
@@ -1909,11 +2020,16 @@ public sealed unsafe partial class AlloyRenderer
         {
             DbId o = SceneDb.PartObj[part];
             bool valid = SceneDb.Objects.Valid(o);
-            bool world = !valid || (SceneDb.ObjFlags[o.Index] & ObjFlag.Static) != 0;
-            tileStatic = valid && (SceneDb.ObjFlags[o.Index] & (ObjFlag.Tile | ObjFlag.Static)) != 0;
+            ObjFlag flags = valid ? SceneDb.ObjFlags[o.Index] : ObjFlag.None;
+            bool world = !valid || (flags & ObjFlag.Static) != 0;
+            tileStatic = valid && (flags & (ObjFlag.Tile | ObjFlag.Static)) != 0;
+            bool staticTile = valid && (flags & (ObjFlag.Tile | ObjFlag.Static)) == (ObjFlag.Tile | ObjFlag.Static)
+                              && !TileHlod.IsProxyPart(part);
             if (valid) _byObj[o.Index]++;
             _static[slot] = world;
             _tileStatic[slot] = tileStatic;
+            _staticTile[slot] = staticTile;
+            if (staticTile) TileSetGen++;
             return Count(world);
         }
 
@@ -1924,6 +2040,11 @@ public sealed unsafe partial class AlloyRenderer
             if (SceneDb.Objects.Valid(o)) _byObj[o.Index]++;
             tileStatic = _tileStatic[slot];
             _tileStatic[slot] = false;
+            if (_staticTile[slot])
+            {
+                _staticTile[slot] = false;
+                TileSetGen++;
+            }
             return Count(_static[slot]);
         }
 

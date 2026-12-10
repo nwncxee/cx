@@ -10,9 +10,11 @@ void main()
 {
     uint i = gl_GlobalInvocationID.x;
     if (i >= uint(uDrawN)) return;
-    uint b = i * 6u;
+    uint b = i * 10u;
     uint batch = uSrc[b + 4u];
-    if (batch < uint(uCompactBelow)) return;
+    bool needsSort = batch >= uint(uCompactBelow) && batch < uint(uSortEnd)
+                     && !(batch >= uint(uNoSortFrom) && batch < uint(uNoSortTo));
+    if (!needsSort) return;
     float k = uKey[i];
     uint base = uSrc[b + 5u];
     bool dropped = k < 0.0;
@@ -22,7 +24,7 @@ void main()
     uint rank = 0u, live = 0u, deadBefore = 0u;
     for (uint j = base; j < uint(uDrawN); j++)
     {
-        if (uSrc[j * 6u + 4u] != batch) break;   // batches are contiguous in the source list
+        if (uSrc[j * 10u + 4u] != batch) break;   // batches are contiguous in the source list
         float kj = uKey[j];
         if (kj < 0.0) { if (j < i) deadBefore++; continue; }
         live++;

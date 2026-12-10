@@ -7,6 +7,8 @@ layout(std430, binding = 11) writeonly buffer CxCullOutIdx { int  uOut[]; };
 layout(std430, binding = 12) buffer CxCullCount            { uint uCnt[]; };
 layout(std430, binding = 13) buffer CxCullKey              { float uKey[]; };
 layout(std430, binding = 14) buffer CxCullRej              { uint uRejBuf[]; };
+struct CxCullBoxRec { vec4 lo; vec4 hi; };
+layout(std430, binding = 15) readonly buffer CxCullBox     { CxCullBoxRec uBox[]; };
 #include "cx_cullblk.glsl"
 layout(binding = 12) uniform sampler2D uPyramid;   // TextureSlots.HiZ: Vulkan has no sampler uniform to set
 
@@ -26,39 +28,53 @@ float CxPyr(vec2 uv, int lod)
     return texelFetch(uPyramid, t, lod).r;
 }
 
-// #287: LOD selection. The sphere's screen radius is r * uLodScale / depth, and the clip w of its
-// centre IS that depth under a perspective projection -- so no eye position and no view matrix reach
-// this shader. A scale of zero means the pass is not perspective and the test cannot be trusted.
-bool CxSubPixel(vec3 c, float r)
+// #287: sub-pixel / small-prop cull. The sphere's screen radius is r * uLodScale / depth, and the
+// clip w of its centre IS that depth under a perspective projection. A scale of zero means the pass
+// is not perspective and the test cannot be trusted.
+bool CxSubPixel(vec3 c, float r, float minPx)
 {
-    if (uLodPx <= 0.0 || uLodScale <= 0.0) return false;
+    if (minPx <= 0.0 || uLodScale <= 0.0) return false;
     float w = (uVP * vec4(c, 1.0)).w;
-    return w > 0.0 && r * uLodScale < uLodPx * w;
+    return w > 0.0 && r * uLodScale < minPx * w;
 }
 
-bool CxOccluded(vec3 c, float r)
+// Tight world-AABB hi-Z occlusion test with screen-edge NDC clamping and adaptive anisotropic
+// multi-tap sampling (5x2 or 2x5 on elongated horizon silhouettes so wide thin tiles/walls drop
+// 2 mip levels vertically without skipping any mip texel).
+bool CxOccluded(vec3 bLo, vec3 bHi)
 {
     vec2 lo = vec2(1e30), hi = vec2(-1e30);
     float near = 1e30;
     for (int i = 0; i < 8; i++)
     {
-        vec3 o = vec3((i & 1) != 0 ? r : -r, (i & 2) != 0 ? r : -r, (i & 4) != 0 ? r : -r);
-        vec4 cp = uPyrVP * vec4(c + o, 1.0);
+        vec3 p = vec3((i & 1) != 0 ? bHi.x : bLo.x,
+                      (i & 2) != 0 ? bHi.y : bLo.y,
+                      (i & 4) != 0 ? bHi.z : bLo.z);
+        vec4 cp = uPyrVP * vec4(p, 1.0);
         // Straddling the eye plane: the screen box is meaningless there, so do not cull.
         if (cp.w <= 0.0) return false;
         vec3 ndc = cp.xyz / cp.w;
         lo = min(lo, ndc.xy); hi = max(hi, ndc.xy); near = min(near, ndc.z);
     }
-    // Partly off screen: CLAMP_TO_EDGE would answer for a region the box does not cover, and that
-    // region's max can be FARTHER than the box's -- the one direction that culls something visible.
-    if (lo.x < -1.0 || lo.y < -1.0 || hi.x > 1.0 || hi.y > 1.0) return false;
+    lo = clamp(lo, vec2(-1.0), vec2(1.0));
+    hi = clamp(hi, vec2(-1.0), vec2(1.0));
+    if (lo.x >= hi.x || lo.y >= hi.y) return false;
     vec2 uv0 = lo * 0.5 + 0.5, uv1 = hi * 0.5 + 0.5;
     vec2 px = (uv1 - uv0) * uPyrSize;
-    // A level whose neighbourhood covers the box. Rounding UP over-covers, which only ever raises
-    // the max it compares against, so it errs toward drawing.
-    int lod = int(clamp(ceil(log2(max(max(px.x, px.y), 1.0))), 0.0, uMaxLod));
-    float d = max(max(CxPyr(uv0, lod), CxPyr(vec2(uv1.x, uv0.y), lod)),
-                  max(CxPyr(vec2(uv0.x, uv1.y), lod), CxPyr(uv1, lod)));
+    int nx = px.x > px.y * 1.5 ? 5 : 2;
+    int ny = px.y > px.x * 1.5 ? 5 : 2;
+    // Step <= 2^lod guarantees adjacent taps differ by at most 1 texel at mip `lod`, so every
+    // covered texel in [uv0, uv1] is sampled conservatively.
+    float span = max(px.x / float(nx - 1), px.y / float(ny - 1));
+    int lod = int(clamp(ceil(log2(max(span, 1.0))), 0.0, uMaxLod));
+    vec2 invN = vec2(1.0 / float(nx - 1), 1.0 / float(ny - 1));
+    float d = 0.0;
+    for (int iy = 0; iy < ny; iy++)
+    {
+        float ty = float(iy) * invN.y;
+        for (int ix = 0; ix < nx; ix++)
+            d = max(d, CxPyr(mix(uv0, uv1, vec2(float(ix) * invN.x, ty)), lod));
+    }
     return near * 0.5 + 0.5 > d;
 }
 
@@ -66,38 +82,76 @@ void main()
 {
     uint i = gl_GlobalInvocationID.x;
     if (i >= uint(uDrawN)) return;
-    uint b = i * 6u;
+    uint b = i * 10u;
     uint batch = uSrc[b + 4u];
-    // #290: a batch at or above uCompactBelow is SORTED -- this dispatch only decides its verdict
-    // and measures its key, and the second dispatch places it. Everything below compacts here, as
-    // it has since #243, because opaque draws have no order to preserve.
-    bool sorted = batch >= uint(uCompactBelow);
-    // #489: phase two is the marked rejects alone. Sorted batches are never re-tested because phase
+    // #290: batches at or above uCompactBelow belong to the blended/water/additive tail; only those
+    // needing back-to-front order (outside [uNoSortFrom, uNoSortTo) and below uSortEnd) defer to
+    // cx_cullsort_c.glsl. Order-independent OIT, water and additive batches compact directly here.
+    bool isBlended = batch >= uint(uCompactBelow);
+    bool needsSort = isBlended && batch < uint(uSortEnd)
+                     && !(batch >= uint(uNoSortFrom) && batch < uint(uNoSortTo));
+    // #489: phase two is the marked rejects alone. Blended batches are never re-tested because phase
     // one never hi-Z tests them (below), so a mark on one cannot exist.
-    if (uRej == 2 && (sorted || uRejBuf[i] == 0u)) return;
+    if (uRej == 2 && (isBlended || uRejBuf[i] == 0u)) return;
     int slot = int(uSrc[b + 3u]);
     vec4 s = uSph[slot];
+    vec4 bMin = uBox[slot].lo;
+    vec4 bMax = uBox[slot].hi;
     bool keep = true;
     bool hiz = false;
-    if (s.w < 1e29)
+
+    // Tier 3 HLOD chunk-switch: members (mode 1) and 4x4 proxies (mode 2) decode the identical chunk
+    // centre and partition on cd >= uHlodDist vs cd < uHlodDist -- zero cracks and zero overlap.
+    uint hbits = floatBitsToUint(bMin.w);
+    uint hmode = (hbits >> 16u) & 3u;
+    if (keep && hmode != 0u)
+    {
+        if (uHlodDist <= 0.0)
+        {
+            if (hmode == 2u) keep = false;
+        }
+        else
+        {
+            float hcx = (float(int(hbits & 0xffu) - 128) + 0.5) * 40.0;
+            float hcy = (float(int((hbits >> 8u) & 0xffu) - 128) + 0.5) * 40.0;
+            float cd = length(vec2(hcx, hcy) - uCullEye.xy);
+            if (hmode == 1u && cd >= uHlodDist) keep = false;
+            if (hmode == 2u && cd < uHlodDist) keep = false;
+        }
+    }
+
+    bool hasBox = all(lessThanEqual(bMin.xyz, bMax.xyz)) && (bMin.xyz != vec3(0.0) || bMax.xyz != vec3(0.0));
+    vec3 bLo = hasBox ? bMin.xyz : s.xyz - vec3(s.w);
+    vec3 bHi = hasBox ? bMax.xyz : s.xyz + vec3(s.w);
+
+    if (keep && s.w < 1e29)
     {
         for (int p = 0; p < 6 && keep; p++)
-            if (dot(uPlanes[p].xyz, s.xyz) + uPlanes[p].w < -s.w) keep = false;
-        // #290: LOD is for the OPAQUE range alone. A blended or additive draw is routinely far
-        // larger on screen than its bounding radius -- a torch flame or a spell mote is a bloomed
-        // sprite, and thinning it by projected radius would delete lights the frustum and the
-        // pyramid both agree are visible.
-        if (keep && !sorted && CxSubPixel(s.xyz, s.w)) keep = false;
-        if (s.z + s.w < uClipZ) keep = false;
-        // #489: a SORTED draw is not tested against the stale pyramid. The blended prepass draws
-        // phase one's placement of it as a creature's self-depth layer, and phase two does not
-        // restore sorted draws -- so a stale rejection there would be the one-frame pop this exists
-        // to prevent.
-        if (keep && uHiZ != 0 && !(sorted && uRej == 1) && CxOccluded(s.xyz, s.w)) { keep = false; hiz = true; }
+        {
+            if (hasBox)
+            {
+                vec3 pv = mix(bLo, bHi, greaterThan(uPlanes[p].xyz, vec3(0.0)));
+                if (dot(uPlanes[p].xyz, pv) + uPlanes[p].w < 0.0) keep = false;
+            }
+            else
+            {
+                if (dot(uPlanes[p].xyz, s.xyz) + uPlanes[p].w < -s.w) keep = false;
+            }
+        }
+        // #290: sub-pixel / small-prop culling is for the OPAQUE/CUTOUT range alone. A blended or
+        // additive draw is routinely larger on screen than its bounding radius (bloomed sprite).
+        if (keep && !isBlended)
+        {
+            float effLodPx = (bMax.w > 0.5 && uSmallPx > 0.0) ? max(uLodPx, uSmallPx) : uLodPx;
+            if (CxSubPixel(s.xyz, s.w, effLodPx)) keep = false;
+        }
+        if ((hasBox ? bHi.z : s.z + s.w) < uClipZ) keep = false;
+        // #489: a blended draw is not tested against the stale pyramid in phase one.
+        if (keep && uHiZ != 0 && !(isBlended && uRej == 1) && CxOccluded(bLo, bHi)) { keep = false; hiz = true; }
         // #341: past the fog's opaque distance AND entirely below the eye -- see CullPass.FogCull
         // for why both. The distance is the fog's own metric (CxFogFactor), and the radius is
         // subtracted so a sphere reaching back inside the fog is kept whole.
-        if (keep && uFogCull > 0.0 && s.z + s.w < uCullEye.z)
+        if (keep && uFogCull > 0.0 && (hasBox ? bHi.z : s.z + s.w) < uCullEye.z)
         {
             float d = uFogOrigin.w > 0.0 ? length(s.xyz - uFogOrigin.xyz) : (uVP * vec4(s.xyz, 1.0)).w;
             if (d - s.w > uFogCull) keep = false;
@@ -106,7 +160,7 @@ void main()
     // #489: the mark is "rejected by the stale hi-Z and nothing else" -- a frustum, LOD or fog
     // verdict is same-frame and needs no second look.
     if (uRej == 1) uRejBuf[i] = hiz ? 1u : 0u;
-    if (sorted)
+    if (needsSort)
     {
         // The key, and the verdict carried in its sign: squared distance from this pass's eye,
         // which is exactly what the CPU's EyeDist2 measures, so the two orders agree.
@@ -117,11 +171,23 @@ void main()
         return;
     }
     if (!keep) return;
+    uint cnt = uSrc[b];
+    uint first = uSrc[b + 1u];
+    if (uLodPx1 > 0.0 && uLodScale > 0.0 && s.w < 1e29 && (uSrc[b + 6u] != 0u || uSrc[b + 8u] != 0u))
+    {
+        float dist = length(s.xyz - uCullEye.xyz);
+        if (dist > 0.0)
+        {
+            float px = 2.0 * s.w * uLodScale / dist;
+            if (px < uLodPx2 && uSrc[b + 8u] != 0u) { cnt = uSrc[b + 8u]; first = uSrc[b + 9u]; }
+            else if (px < uLodPx1 && uSrc[b + 6u] != 0u) { cnt = uSrc[b + 6u]; first = uSrc[b + 7u]; }
+        }
+    }
     uint o = uSrc[b + 5u] + atomicAdd(uCnt[batch], 1u);
     uint c = o * 5u;
-    uCmd[c] = uSrc[b];        // count
+    uCmd[c] = cnt;            // count (at selected LOD)
     uCmd[c + 1u] = 1u;        // instanceCount
-    uCmd[c + 2u] = uSrc[b + 1u];   // firstIndex
+    uCmd[c + 2u] = first;     // firstIndex (at selected LOD)
     uCmd[c + 3u] = uSrc[b + 2u];   // baseVertex
     uCmd[c + 4u] = 0u;        // baseInstance
     uOut[o] = slot;

@@ -15,9 +15,8 @@ public sealed unsafe partial class CasterPass
     /// <summary>The compute gather's per-frame staging. Parallel to the live list but in BATCH order,
     /// which is what lets one dispatch feed one glMultiDrawElementsIndirectCount per batch.</summary>
     private static readonly CasterSrcRec[] _gSrc = new CasterSrcRec[MaxCasters];
-    /// <summary>Batch key per staged draw, and the live index it names. The key orders masked draws last (one
-    /// program switch instead of one per VAO), then by VAO, primitive and mask texture -- the (VAO, prim,
-    /// maskTex) key the multidraws cut on.</summary>
+    /// <summary>Batch key per staged draw, and the live index it names. The key orders solid casters first,
+    /// then bindless masked casters by <c>(cut, VAO, prim)</c>, then content twins by <c>(cut, VAO, prim, feat)</c>.</summary>
     private static readonly long[] _gKey = new long[MaxCasters];
     private static readonly int[] _gLive = new int[MaxCasters];
     private static readonly int[] _gVao = new int[MaxCasters], _gPrim = new int[MaxCasters],
@@ -173,16 +172,17 @@ public sealed unsafe partial class CasterPass
     /// only these, so no field may sort batches that the draw loop cannot tell apart.</summary>
     private const int KeyStage = 61, KeyCut = 58, KeyVao = 42, KeyPrim = 34;
 
-    /// <summary>One staged caster's sort key for plain solid/masked batches.</summary>
+    /// <summary>One staged caster's sort key for plain solid/masked batches. Bindless masked casters carry
+    /// payload 0 so every masked caster sharing <c>(cut, vao, prim)</c> coalesces into one batch.</summary>
     private static long BatchKey(int masked, int cut, int vao, int prim)
-        => BatchKey(masked != 0 ? StageMask : StageSolid, cut, vao, prim, masked);
+        => BatchKey(masked != 0 ? StageMask : StageSolid, cut, vao, prim, 0);
 
     /// <summary>One staged caster's sort key across solid, masked, and content twin stages.</summary>
     private static long BatchKey(int stage, int cut, int vao, int prim, int payload)
         => ((long)(stage & 3) << KeyStage) | ((long)(cut & 7) << KeyCut)
            | ((long)(vao & 0xffff) << KeyVao) | ((long)(prim & 0xff) << KeyPrim) | (uint)payload;
 
-    /// <summary>Batches that bind a mask texture or run a content twin: counted on the period line.</summary>
+    /// <summary>Batches that run the bindless mask stage or a content twin: counted on the period line.</summary>
     private static string MaskedBatches()
     {
         int b = 0, c = 0;
@@ -191,7 +191,7 @@ public sealed unsafe partial class CasterPass
             if (_gStage[g] == StageMask) b++;
             else if (IsContentStage(_gStage[g])) c++;
         }
-        return c > 0 ? $"{b} masked bound, {c} content" : $"{b} masked bound";
+        return c > 0 ? $"{b} masked bindless, {c} content" : $"{b} masked bindless";
     }
 
     /// <summary>Scratch buffers, standing group keys, dirty record list and pending streaming mask moves for
@@ -410,9 +410,9 @@ public sealed unsafe partial class CasterPass
                 else
                 {
                     _gContent[g] = 0;
-                    _gTex[g] = (int)(k & 0xffffffffL);   // not-an-offset: low 32 bits hold mask tex
-                    _gTexId[g] = _gTex[g] != 0 && AlloyRenderer.DbSlot(_liveSlot[i]) ? AlloyRenderer.DbCasterTexId(_liveSlot[i]) : default;
-                    _gCut[g] = _gTex[g] == 0 ? CasterCut.Cutout : (CasterCut)((k >> KeyCut) & 7L);
+                    _gTex[g] = 0;
+                    _gTexId[g] = default;
+                    _gCut[g] = stage == StageSolid ? CasterCut.Cutout : (CasterCut)((k >> KeyCut) & 7L);
                 }
                 _gDynN[g] = 0;
                 _gInc.GroupKey[g] = k;
@@ -629,9 +629,9 @@ public sealed unsafe partial class CasterPass
                     else
                     {
                         _gContent[g2] = 0;
-                        _gTex[g2] = (int)(_gKey[d] & 0xffffffffL);
-                        _gTexId[g2] = _gTex[g2] != 0 && AlloyRenderer.DbSlot(_liveSlot[i]) ? AlloyRenderer.DbCasterTexId(_liveSlot[i]) : default;
-                        _gCut[g2] = _gTex[g2] == 0 ? CasterCut.Cutout : (CasterCut)((_gKey[d] >> KeyCut) & 7L);
+                        _gTex[g2] = 0;
+                        _gTexId[g2] = default;
+                        _gCut[g2] = stage == StageSolid ? CasterCut.Cutout : (CasterCut)((_gKey[d] >> KeyCut) & 7L);
                     }
                     _gDynN[g2] = 0;
                     _gInc.GroupKey[g2] = _gKey[d];

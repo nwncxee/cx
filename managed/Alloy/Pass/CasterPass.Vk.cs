@@ -303,7 +303,7 @@ public sealed unsafe partial class CasterPass
         if (log != null && !s.Layouts[0].IsNull)
         {
             VkCastProg? nextPlain = VkCastBuild(vk, CastLayerVs, CastFs, "caster layered depth", log);
-            VkCastProg? nextMask = VkCastBuild(vk, CastLayerMaskVs, CastMaskFs, "caster layered masked depth", log);
+            VkCastProg? nextMask = VkCastBuild(vk, CastLayerMaskVs, CastLayerMaskFs, "caster layered masked depth", log);
             if (nextPlain != null && nextMask != null)
             {
                 VkCastFree(vk, ref s.Plain);
@@ -367,7 +367,7 @@ public sealed unsafe partial class CasterPass
             if (s.Layouts[f].IsNull) { log.Always($"CasterPass: the Vulkan device REFUSED arena layout {(MeshArena.Fmt)f}"); return false; }
         }
         s.Plain = VkCastBuild(vk, CastLayerVs, CastFs, "caster layered depth", log);
-        s.Mask = VkCastBuild(vk, CastLayerMaskVs, CastMaskFs, "caster layered masked depth", log);
+        s.Mask = VkCastBuild(vk, CastLayerMaskVs, CastLayerMaskFs, "caster layered masked depth", log);
         if (s.Plain == null || s.Mask == null || !VkEnsureCuts(vk, s))
         {
             VkCastFree(vk, ref s.Plain);
@@ -376,7 +376,7 @@ public sealed unsafe partial class CasterPass
                      + "shadow is baked this session");
             return false;
         }
-        log.Info("CasterPass: the Vulkan caster depth programs are built -- the solid stage and the bound-texture "
+        log.Info("CasterPass: the Vulkan caster depth programs are built -- the solid stage and the bindless "
                + "mask, each layered off the view table");
         return true;
     }
@@ -572,8 +572,9 @@ public sealed unsafe partial class CasterPass
         }
     }
 
-    /// <summary>The layered pass's batch loop: the program, its cut block and the
-    /// batch's mask bound only where they changed, then one indirect-count draw per batch for all the chunk's views.</summary>
+    /// <summary>The layered pass's batch loop: the program and its cut block bound only where they changed
+    /// (masked casters sample per-draw bindless handles from <c>CxTexH</c>), then one indirect-count draw per
+    /// batch for all the chunk's views.</summary>
     private static void VkDrawLayered(CommandList cl, int vn, int sets, bool clamp)
     {
         var s = _vk;
@@ -614,12 +615,11 @@ public sealed unsafe partial class CasterPass
             VkCastProg p = mode == StageMask ? s.Mask! : s.Plain!;
             PipelineId want = VkCastPipeline(p, fmt, clamp);
             if (want.IsNull) { _mdiSkipped++; continue; }
-            int tex = mode == StageMask ? ResolveBatchTex(g) : 0;
             int cutPlain = mode == StageSolid ? 0 : (int)_gCut[g];
-            if (mode != boundMode || cutPlain != boundCut || tex != boundTex)
+            if (mode != boundMode || cutPlain != boundCut || boundTex != 0)
             {
-                VkCastBind(cl, p, cutPlain, tex);
-                boundMode = mode; boundCut = cutPlain; boundTex = tex;
+                VkCastBind(cl, p, cutPlain);
+                boundMode = mode; boundCut = cutPlain; boundTex = 0;
             }
             if (want != pipe) { cl.SetPipeline(want); pipe = want; }
             if (fmt != boundFmt) { cl.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)fmt)); boundFmt = fmt; }
@@ -659,9 +659,9 @@ public sealed unsafe partial class CasterPass
     /// the only member a caster depth stage names; the rest stay at the zero no draw here writes.</summary>
     private static readonly int CutPushAt = Array.FindIndex(VkGlsl.Push, static x => x.Name == "uAlphaCut") * sizeof(float);
 
-    /// <summary>One program's set 0: the records, bones and handles the vertex stage reads, the chunk's view table,
-    /// the cut kind's loose block and the batch's bound mask, each where the program declares it.</summary>
-    private static void VkCastBind(CommandList cl, VkCastProg p, int cut, int tex)
+    /// <summary>One program's set 0: the records, bones and bindless handle table the stages read, the chunk's
+    /// view table, and the cut kind's loose block, each where the program declares it.</summary>
+    private static void VkCastBind(CommandList cl, VkCastProg p, int cut)
     {
         var s = _vk;
         Span<BufferBinding> ubo = stackalloc BufferBinding[4];
@@ -689,9 +689,7 @@ public sealed unsafe partial class CasterPass
                     });
                     break;
                 default:
-                    ImageId img = o.Name == "uTex" && tex != 0 ? VkTextures.Image(tex) : default;
-                    sampled[nt++] = img.IsNull ? new ImageBinding(o.Binding, AlloyRenderer.VkStandIn2D)
-                                               : new ImageBinding(o.Binding, img, VkTextures.SamplerId(tex));
+                    sampled[nt++] = new ImageBinding(o.Binding, AlloyRenderer.VkStandIn2D);
                     break;
             }
         }

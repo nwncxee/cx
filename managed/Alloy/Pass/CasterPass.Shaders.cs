@@ -51,7 +51,12 @@ public sealed unsafe partial class CasterPass
     /// the clip expression stays character for character under the invariant. Embedded only.</summary>
     internal static string CastLayerVs => ShaderSource.Get("cx_castlayer_v.glsl");
 
-    /// <summary>...and the masked twin, <see cref="CastMaskVs"/> with the same routing. No skinning, for
-    /// the same bind-pose-cutout reason.</summary>
+    /// <summary>...and the layered masked twin: routes by <c>gl_Layer</c>, skins posed casters, and passes
+    /// <c>vDraw = gl_BaseInstance &amp; 0x3ffff</c> so the bindless fragment stage reads each draw's diffuse handle.</summary>
     private static string CastLayerMaskVs => ShaderSource.Get("cx_castlaymask_v.glsl");
+
+    /// <summary>Layered masked fragment stage with <c>uTex</c> rewritten to Alloy's bindless handle table
+    /// (<c>CxTexH</c> / <c>uTexH[(vDraw &lt;&lt; 3) + 0]</c>) so all masked casters sharing
+    /// <c>(cut, vao, prim)</c> draw in one batch without per-texture descriptor binds.</summary>
+    internal static string CastLayerMaskFs => AlloyRenderer.BindlessFs(CastLayerMaskVs, CastMaskFs);
 }

@@ -407,6 +407,7 @@ bool CxTileReaches(int i, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, uint
     float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
     if (rr <= 0.0 || d2 > rr * (rMax * rMax)) return false;
     float rCut = pr.w * rMax;
+    if (uBorderColor.w > 0.0 && max(length(e) - rCut, 0.0) >= uBorderColor.w) return false;
     float zPad = CX_TILE_SLACK * max(uintBitsToFloat(sMaxZ), pr.w);
     int lz0 = clamp(CxClusterSlice(max(-e.z - rCut - zPad, uZ.x)), 0, 23);
     int lz1 = clamp(CxClusterSlice(max(-e.z + rCut + zPad, uZ.x)), 0, 23);
@@ -511,6 +512,14 @@ void CxTilePreloadFilm(uint lane)
         vec4 cs = uLights[li * 2u + 1u];
         vec3 cLin = clamp(CxLightLinear(cs.rgb), vec3(-65504.0), vec3(65504.0));
         float rw = clamp(min(uReach > 0.0 ? uReach * uReach : 65504.0, CxReachCut(abs(cLin))), 0.0, 65504.0);
+        if (uBorderColor.w > 0.0)
+        {
+            vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
+            float rEff = pr.w * sqrt(clamp(rw, 0.0, 1.0));
+            float farW = 1.0 - smoothstep(uBorderColor.w * 0.75, uBorderColor.w, max(length(e) - rEff, 0.0));
+            cLin *= farW;
+            if (farW <= 0.0) rw = 0.0;
+        }
         float invRR = 1.0 / max(pr.w * pr.w, 1e-8);
         sTilePosR[k] = vec4(pr.xyz, invRR);
         sTileLinRW[k] = uvec2(packHalf2x16(cLin.rg), packHalf2x16(vec2(cLin.b, rw)));
@@ -910,8 +919,16 @@ void main()
         uint li = sList[lane];
         vec4 pr = uLights[li * 2u];
         vec4 cs = uLights[li * 2u + 1u];
+        vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
         vec3 cLin = clamp(CxLightLinear(cs.rgb), vec3(-65504.0), vec3(65504.0));
         float rw = clamp(min(uReach > 0.0 ? uReach * uReach : 65504.0, CxReachCut(abs(cLin))), 0.0, 65504.0);
+        float farW = 1.0;
+        if (uBorderColor.w > 0.0)
+        {
+            float rEff = pr.w * sqrt(clamp(rw, 0.0, 1.0));
+            farW = 1.0 - smoothstep(uBorderColor.w * 0.75, uBorderColor.w, max(length(e) - rEff, 0.0));
+            cLin *= farW;
+        }
         float invRR = 1.0 / max(pr.w * pr.w, 1e-8);
         pPosInvR = vec4(pr.xyz, invRR);
         pLinRW = uvec2(packHalf2x16(cLin.rg), packHalf2x16(vec2(cLin.b, rw)));
@@ -919,14 +936,13 @@ void main()
         int w = int(cs.w);
         bool isStatic = CxLightIsStatic(w);
         int slot = CxLightSlot(w);
-        if (slot >= 0) atomicOr(sTileHasCube, 1u);
-        float imp = dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114));
+        if (slot >= 0 && farW > 0.0) atomicOr(sTileHasCube, 1u);
+        float imp = dot(abs(cs.rgb), vec3(0.299, 0.587, 0.114)) * farW;
         pMeta = uint(clamp(slot + 16, 0, 0x7fff)) | (isStatic ? 0x8000u : 0u)
               | (packHalf2x16(vec2(min(imp, 65504.0), 0.0)) << 16u);
-        vec3 e = (uView * vec4(pr.xyz, 1.0)).xyz;
         vec3 dv = e - clamp(e, lo, hi);
         float fMin2 = dot(dv, dv) * invRR;
-        pKeep = rw > 0.0 && fMin2 < 1.002 && (rw >= 65000.0 || fMin2 <= rw * 1.002);
+        pKeep = farW > 0.0 && rw > 0.0 && fMin2 < 1.002 && (rw >= 65000.0 || fMin2 <= rw * 1.002);
         if (pKeep && sN > 8u && (uRelevance.x > 0.0 || uFullModel > 0.0))
         {
             pInRel = true;

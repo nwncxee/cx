@@ -47,6 +47,21 @@ internal static unsafe partial class GrassField
         bool mono = true;
         for (float d = 1f, prev = 1f; d < 400f; d += 1f) { float k = Keep(d); if (k > prev) mono = false; prev = k; }
         check.Expect(mono, "keep never rises with distance");
+
+        // Horizon patch budget: disables at 0 or under budget, pulls farDist smoothly without ever clipping inside
+        // max(lod, 35m), never extends past farDist, and ignores extra patches beyond the chosen cutoff bucket.
+        Span<int> hist = stackalloc int[16];
+        for (int i = 0; i < hist.Length; i++) hist[i] = 20;
+        check.Expect(HorizonFarDist(160f, 40f, 0, 340, 20, hist) == 160f, "horizon patch budget 0 leaves farDist untouched");
+        check.Expect(HorizonFarDist(160f, 40f, 400, 340, 20, hist) == 160f, "under-budget views leave farDist untouched");
+        float pulled = HorizonFarDist(160f, 40f, 128, 340, 20, hist);
+        // 20 near + 5*20 = 120 in buckets 0..4, then 8/20 = 0.4 into bucket 5 over [40, 160] (step 7.5m) -> 40 + 5.4*7.5 = 80.5m
+        check.Expect(MathF.Abs(pulled - 80.5f) < 1e-4f, $"horizon budget pulls 340 patches to ~80.5m (got {pulled:F2}m)");
+        hist[12] += 100;
+        check.Expect(HorizonFarDist(160f, 40f, 128, 440, 20, hist) == pulled, "extra distant patches past the cutoff do not jitter the horizon distance");
+        check.Expect(HorizonFarDist(160f, 40f, 128, 300, 150, hist) == 40f, "dense foreground never clips inside grass.lod");
+        check.Expect(HorizonFarDist(160f, 20f, 128, 300, 150, hist) == 35f, "dense foreground respects the 35m floor even with small grass.lod");
+        check.Expect(HorizonFarDist(25f, 40f, 16, 40, 40, hist) == 25f, "a user farDist below the floor is never extended");
         // CX-24: the scatter's record and material strides are C# layouts copied into its GLSL; a drift reads
         // every card out of its neighbour's record, silently
         check.Expect(ShaderSource.Get("cx_gbladebuf.glsl").Contains($"const int CX_GRASS_MATV = {MatVec4};") && ScatterCs.Contains($"const uint CX_GRASS_RECV = {InstFloats / 4}u;"),

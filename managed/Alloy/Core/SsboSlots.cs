@@ -33,7 +33,7 @@ internal static class SsboSlots
     /// streak and flake stages read the records alone.</summary>
     internal const uint WxCmd = 14, WxDrops = 15;
     /// <summary>Compute scratch that reads no rig.</summary>
-    internal const uint CullSrc = 8, CullSphere = 9, CullCmd = 10, CullOut = 11, CullCount = 12, CullKey = 13, CullRej = 14,
+    internal const uint CullSrc = 8, CullSphere = 9, CullCmd = 10, CullOut = 11, CullCount = 12, CullKey = 13, CullRej = 14, CullBox = 15,
                         GatherSrc = 8, GatherCmd = 10, GatherCount = 11, CastSphere = 12,
                         GrassFaces = 8, GrassPatches = 9, GrassOut = 10, GrassCmd = 11,
                         ReadbackOut = 8;
@@ -70,7 +70,7 @@ internal static class SsboSlots
         ["Stats"] = LightStats, ["CxDeferredStats"] = DeferredStats, ["CxGrassMats"] = GrassMats,
         ["CxParticleBuf"] = ParticleRecs, ["CxParticleIdx"] = ParticleIdx,
         ["CxCullSrc"] = CullSrc, ["CxCullSphere"] = CullSphere, ["CxCullCmd"] = CullCmd, ["CxCullOutIdx"] = CullOut,
-        ["CxCullCount"] = CullCount, ["CxCullKey"] = CullKey, ["CxCullRej"] = CullRej, ["CxReadbackOut"] = ReadbackOut,
+        ["CxCullCount"] = CullCount, ["CxCullKey"] = CullKey, ["CxCullRej"] = CullRej, ["CxCullBox"] = CullBox, ["CxReadbackOut"] = ReadbackOut,
         ["CxGatherSrc"] = GatherSrc, ["CxGatherCmd"] = GatherCmd, ["CxGatherCount"] = GatherCount, ["CxCastSphere"] = CastSphere,
         ["CxGrassFaces"] = GrassFaces, ["CxGrassPatches"] = GrassPatches, ["CxGrassOut"] = GrassOut, ["CxGrassCmd"] = GrassCmd, ["CxGrassInst"] = GrassInst,
         ["CxWxCmd"] = WxCmd, ["CxWxDrops"] = WxDrops, ["CxWxDropsOut"] = WxDrops,

@@ -192,7 +192,7 @@ void main()
     bool aoMine = uSsaoOn > 0 && aoDz < CX_AO_DEPTH_EPS + 0.5 * aoSlope;
     if (aoMine) screenAo = mix(1.0, CxSsaoAt(ivec2(gl_FragCoord.xy), aoDepth, aoSlope), uAlphaCut >= 0.0 ? uAoCutout : 1.0);
     float occl = screenAo;
-    if ((slots & (CX_SLOT_NORMAL | CX_SLOT_HEIGHT)) != 0)
+    if ((slots & CX_SLOT_NORMAL) != 0 || ((slots & CX_SLOT_HEIGHT) != 0 && vDepth < 64.0))
     {
         // CX-221: the frame the MESH supplied, from the arena's packed tangent word, or -- for a mesh
         // whose word is zero, which is how "no tangent pool" arrives -- a cotangent frame from
@@ -223,24 +223,29 @@ void main()
             float uvDet = du1.x * du2.y - du1.y * du2.x;
             inv = inversesqrt(max(max(dot(T, T), dot(B, B)), 1e-12)) * (uvDet < 0.0 ? -1.0 : 1.0);
         }
-        if ((slots & CX_SLOT_HEIGHT) != 0)
+        if ((slots & CX_SLOT_HEIGHT) != 0 && vDepth < 64.0)
         {
             // inc_standard.shd:213-217: the displaced UV is what every later tap of the material reads;
             // the pass's own viewport height (uTile is the viewport over the grid), not a sampler only SSAO binds
 #ifndef CX_CON_HAS_DisplaceTextureCoords
-            // the gradients carry the bias a textureGrad tap cannot take
-            float lodScale = pow(2.0, uLodBias);
-            uv = CxDisplace(uv, mat3(T * inv, B * inv, N), V, vDepth, uTile.w * float(uGrid.y), du1 * lodScale, du2 * lodScale,
-                            vec2(d.amb.w, d.dif.w), CxDisplaceCap(uShaderQuality));
+            // Far material LOD: fade POM smoothly out across 32..45 m and skip the ray march completely past 45 m.
+            if (vDepth < 45.0)
+            {
+                // the gradients carry the bias a textureGrad tap cannot take
+                float lodScale = pow(2.0, uLodBias);
+                vec2 dispUv = CxDisplace(uv, mat3(T * inv, B * inv, N), V, vDepth, uTile.w * float(uGrid.y), du1 * lodScale, du2 * lodScale,
+                                         vec2(d.amb.w, d.dif.w), CxDisplaceCap(uShaderQuality));
+                uv = mix(uv, dispUv, 1.0 - smoothstep(32.0, 45.0, vDepth));
+            }
 #endif
             // inc_material.shd:307-311's SetupOcclusionFromTexture: the height against a blurrier tap of itself
             // IS the local self-occlusion, the blur shrinking with distance (OCCLUSION_VICINITT_RANGE 7.0
-            // - log2 of the view depth), clamped to 0.9 and squared.
+            // - log2 of the view depth), clamped to 0.9 and squared; faded out across 48..64 m.
             float far = max(0.0, CX_OCCL_VICINITY - log2(max(vDepth, 1e-4)));
             surfH = textureGrad(uHeightTex, uv, tapDx, tapDy).r;
             float o = textureGrad(uHeightTex, uv, tapDx * exp2(far), tapDy * exp2(far)).r - surfH;
             float a = 1.0 - clamp(o, 0.0, 0.9);
-            surfAo = a * a;
+            surfAo = mix(a * a, 1.0, smoothstep(48.0, 64.0, vDepth));
             occl *= surfAo;
         }
         if ((slots & CX_SLOT_NORMAL) != 0)

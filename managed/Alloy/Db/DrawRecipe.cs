@@ -1311,6 +1311,66 @@ internal static unsafe partial class DrawRecipe
     /// <summary>The recipe's local box.</summary>
     internal static Box ModelBox(int r) => _box[r];
 
+    /// <summary>Create a dynamic ref-counted recipe for a merged <see cref="TileHlod"/> proxy chunk, cloning
+    /// material terms and texture references from <paramref name="templateRecipe"/> and taking ownership of
+    /// <paramref name="range"/>. Released via <see cref="RetireDynamic"/>. Returns -1 when invalid or full
+    /// (caller retains <paramref name="range"/>).</summary>
+    internal static int InternHlod(int templateRecipe, int range, Vector3 bmin, Vector3 bmax, bool isBorder = false)
+    {
+        if ((uint)templateRecipe >= Max || !Held(templateRecipe) || range < 0) return -1;
+        int r = Take();
+        if (r < 0) return -1;
+        _own.Dynamic[r] = true;
+        _own.MtrOverridden[r] = false;
+        _own.MtrOverrideName[r] = "";
+        _own.ContentRow[r] = -1;
+        _own.Mtr[r] = null;
+        _own.FaceTerms[r] = 0;
+        _model[r] = null;
+        _node[r] = -1;
+        _mesh[r] = null;
+        _cls[r] = (byte)AlloyClass.Opaque;
+        _flags[r] = RecipeFlag.Lit | RecipeFlag.NoShadow;
+        _src[r] = BlendSrcAlpha;
+        _dst[r] = BlendInvSrcAlpha;
+        _prim[r] = 0;
+        _feat[r] = 0;
+        _featF.AsSpan(r * 4, 4).Clear();
+        _param[r] = _param[templateRecipe];
+        _slots[r] = _slots[templateRecipe] | (isBorder ? AlloyRenderer.BorderBit : 0);
+        _amb[r] = _amb[templateRecipe];
+        _dif[r] = _dif[templateRecipe];
+        _cos[r] = 1f;
+        _sin[r] = 0f;
+        _box[r] = new Box { Min = bmin, Max = bmax };
+        _centre[r] = (bmin + bmax) * 0.5f;
+        _radius[r] = 0.5f * (bmax - bmin).Length();
+        _range[r] = range;
+        _declWater[r] = false;
+        _coverage[r] = false;
+        _stageBlend[r] = false;
+        _content[r] = 0;
+        _idx.HintAdditive[r] = false;
+
+        ReadOnlySpan<string> srcTex = _tex.AsSpan(templateRecipe * TexSlots, TexSlots);
+        Span<string> dstTex = _tex.AsSpan(r * TexSlots, TexSlots);
+        Span<uint> dstTexId = _texId.AsSpan(r * TexSlots, TexSlots);
+        Span<byte> dstWait = _texWait.AsSpan(r * TexSlots, TexSlots);
+        int dstBase = r * TexSlots;
+        for (int s = 0; s < TexSlots; s++)
+        {
+            string name = srcTex[s] ?? "";
+            dstTex[s] = name;
+            TexId id = string.IsNullOrEmpty(name) ? default : TexRegistry.Acquire(name, cuts: s == 0, priority: s == 0);
+            dstTexId[s] = id.Value;
+            bool wait = !id.IsNull && !TexRegistry.Resident(id);
+            if (wait) AddTexWait(dstBase + s);
+            else if (dstWait[s] != 0) RemoveTexWait(dstBase + s);
+        }
+        LinkDiffuse(r, new TexId(dstTexId[0]));
+        return r;
+    }
+
     /// <summary><c>Aurora::AuroraBlendModes</c> values, which <see cref="Issue.BlendGl"/> translates to
     /// <c>glBlendFunc</c> factors. These are INDICES into the engine's <c>blendTranslationTable</c> @0x12f5040,
     /// which <c>GLRender::SetBlendFunc</c> @0x5cb0c0 indexes with both arguments; in .rodata that table is

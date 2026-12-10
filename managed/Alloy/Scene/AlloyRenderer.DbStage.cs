@@ -656,6 +656,15 @@ public sealed unsafe partial class AlloyRenderer
             held.Min = lo; held.Max = hi;
             BoxGen++;
         }
+        ref CullBox cb = ref _dBox[i];
+        bool validModelBox = b.Min.X <= b.Max.X && b.Min.Y <= b.Max.Y && b.Min.Z <= b.Max.Z && b.Min != b.Max;
+        Vector4 wantMin = validModelBox ? new Vector4(lo, cb.Min.W) : new Vector4(1f, 0f, 0f, cb.Min.W);
+        Vector4 wantMax = validModelBox ? new Vector4(hi, cb.Max.W) : new Vector4(-1f, 0f, 0f, cb.Max.W);
+        if (cb.Min != wantMin || cb.Max != wantMax)
+        {
+            cb.Min = wantMin; cb.Max = wantMax;
+            MarkSphereDirty(i);
+        }
     }
 
     private const float StaticBoxEps = 0.01f;

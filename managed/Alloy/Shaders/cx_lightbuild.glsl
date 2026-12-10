@@ -20,6 +20,8 @@ uniform int uLightCount;
 uniform float uReach;
 // CX-188 budget: x = light.floor, y = the lit stage's master gain (uFalloff.x) -- the two terms of ReachCut
 uniform vec2 uLightFloor;
+// light.fardist: camera distance past which a light's effective sphere is dropped from binning (0 = off)
+uniform float uLightFar;
 uniform int uBinCap;
 uniform vec2 uAtten;
 // per cube slot: its dyn page plus one (0 = no mover near the light), as the lit stage's uLocalDynPage
@@ -203,7 +205,10 @@ void main()
             vec4 pr = uLights[li * 2];
             vec4 cs = uLights[li * 2 + 1];
             float r = ReachR(pr, cs.rgb);
-            sLViewR2[gl_LocalInvocationIndex] = vec4((uView * vec4(pr.xyz, 1.0)).xyz, r * r);
+            vec3 ev = (uView * vec4(pr.xyz, 1.0)).xyz;
+            float surfDist = max(length(ev) - min(r, pr.w), 0.0);
+            float r2 = (uLightFar > 0.0 && surfDist >= uLightFar) ? -1.0 : r * r;
+            sLViewR2[gl_LocalInvocationIndex] = vec4(ev, r2);
             sLWorldR[gl_LocalInvocationIndex] = pr;
             sLColW[gl_LocalInvocationIndex] = cs;
         }

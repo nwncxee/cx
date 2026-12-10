@@ -263,6 +263,8 @@ public sealed unsafe partial class AlloyRenderer
         // cull dispatch below is handed the same figure.
         _lodScale = perspective ? p11 * viewport[3] * 0.5f : 0f;
         MeshChart.Pump(); // ...and of the chart arenas (#673)
+        if (!_capturing && !_planar) CX.Alloy.Db.TileHlod.Pump(_dbPassScene);
+        CX.Alloy.Db.TileHlod.SetProxiesHidden(_capturing || CullPass.Mode == CullPass.ModeOff);
         CX.Alloy.Db.MeshArena.Pump();   // CX-114: the one model-space arena -- frees land and both mirrors go up
         FrameZones.Add(FrameZones.Zone.Pump, tPump);
         long tBuild = FrameZones.Now;
@@ -307,7 +309,8 @@ public sealed unsafe partial class AlloyRenderer
         float lodScale = _lodScale;
         // the camera the Vulkan frame draws through, so the pyramid tests against the depth it reduces
         CullPassVk.Stage(_capturing ? 0 : groups, cullDraws, _dSrc, _dSph, _recOwnCap + MaxSkyDraws,
-                         lodScale, _gOpaqueEnd, _eyePos, &vp);
+                         lodScale, _gOpaqueEnd, _eyePos, &vp,
+                         _dBox, _oitRange.From, _oitRange.To, _gBlendEnd);
         FrameZones.Add(FrameZones.Zone.Cull, tCull);
         f.View = view; f.Proj = projZ; f.Vp = view * projZ; f.VpClean = vpCleanZ;
         f.Jx = jx; f.Jy = jy; f.Near = near; f.Far = far; f.P00 = p00; f.P11 = p11;
@@ -429,6 +432,7 @@ public sealed unsafe partial class AlloyRenderer
                         s = part >= 0 ? SceneDb.ObjSphere[SceneDb.PartObj[part].Index] : default;
                         if (!(s.W > 0f)) { full = true; break; }
                     }
+                    else if (!SphereInPass(slot)) continue;
                     float r = s.W;
                     for (int c = 0; c < 8; c++)
                     {

@@ -195,6 +195,21 @@ internal static unsafe partial class GrassField
     private sealed class ScatterState { public long Epoch; }
     private static readonly ScatterState _scatter = new();
 
+    /// <summary>Per-frame candidate scratch for <see cref="Plan"/>'s soft horizon patch budget: indices and
+    /// camera distances of frustum-visible patches before trimming the far tail. Allocated once.</summary>
+    private sealed class PlanState
+    {
+        public readonly int[] Idx = new int[MaxPatches];
+        public readonly float[] Dist = new float[MaxPatches];
+    }
+    private static readonly PlanState _plan = new();
+
+    /// <summary>Distance buckets spanning <c>[floorFar, farDist]</c> for the horizon patch budget.</summary>
+    private const int HorizonBuckets = 32;
+    /// <summary>Minimum far draw distance (m) the horizon patch budget may pull down to, keeping close and
+    /// midground grass around the player intact.</summary>
+    private const float HorizonMinFar = 35f;
+
     /// <summary>Snapshot of the non-matrix inputs that determine the Vulkan scatter output (<c>uOut</c> and <c>uCmd</c>).</summary>
     internal readonly record struct VkScatterKey(
         long Epoch, VkFrame Frame, bool BladesBuilt, int Style, int NearSegs, int FarSegs,
@@ -205,7 +220,7 @@ internal static unsafe partial class GrassField
     internal static VkScatterKey VkScatterState(in VkFrame f, bool bladesBuilt)
         => new(_scatter.Epoch, f, bladesBuilt, Grass.Style.V, NearSegments, FarSegments,
                Grass.Density.V, Grass.BladeDensity.V, Grass.BladeLod.V, Grass.Lod.V, Grass.LodMin.V,
-               Grass.LodWidth.V, Grass.LodHeight.V, Grass.Clump.V, FarDist(),
+               Grass.LodWidth.V, Grass.LodHeight.V, Grass.Clump.V, _vkg.Plan.Far > 0f ? _vkg.Plan.Far : FarDist(),
                SnowThinShare(Weather.Snow, Weather.CurrentKind == Weather.Kind.Snow ? Weather.Density : 0f),
                new Vector3(_pushOriginX, _pushOriginY, _pushPerUnit / PushRes));
 
@@ -367,7 +382,13 @@ internal static unsafe partial class GrassField
         for (int m = 0; m < MaxGrassMaterials; m++) bound[m] = 0;
         long nearB = 0, farB = 0, most = 0;
         float bladeLod = Grass.BladeLod.V;
-        int n = 0;
+        float floorFar = MathF.Min(MathF.Max(Grass.Lod.V, HorizonMinFar), farDist);
+        float span = farDist - floorFar;
+        float invSpan = span > 0f ? HorizonBuckets / span : 0f;
+        Span<int> hist = stackalloc int[HorizonBuckets];
+        hist.Clear();
+        PlanState ps = _plan;
+        int candN = 0, nearCount = 0;
         for (int p = 0; p < _patchCount; p++)
         {
             ref Patch q = ref _patches[p];
@@ -375,6 +396,32 @@ internal static unsafe partial class GrassField
             if (q.Mat < 0 || q.Mat >= MaxGrassMaterials || !live[q.Mat]) { _disabled++; continue; }
             float d = BoxDistance(q.Min, q.Max, eye);
             if (d > farDist || BoxDistance(q.Min, q.Max, fogOrigin) > opaque || !Visible(q.Min, q.Max, planes)) { _culled++; continue; }
+            ps.Idx[candN] = p;
+            ps.Dist[candN] = d;
+            candN++;
+            if (d < floorFar) nearCount++;
+            else if (invSpan > 0f)
+            {
+                int b = (int)((d - floorFar) * invSpan);
+                if (b >= HorizonBuckets) b = HorizonBuckets - 1;
+                else if (b < 0) b = 0;
+                hist[b]++;
+            }
+        }
+        if (candN == 0) return 0;
+        float capFar = HorizonFarDist(farDist, Grass.Lod.V, Grass.HorizonPatches.V, candN, nearCount, hist);
+        if (capFar < farDist)
+        {
+            farDist = capFar;
+            nearDist = farDist * 0.85f;
+            if (farDist <= nearDist) farDist = nearDist + 1f;
+        }
+        int n = 0;
+        for (int i = 0; i < candN; i++)
+        {
+            float d = ps.Dist[i];
+            if (d > farDist) { _culled++; continue; }
+            ref Patch q = ref _patches[ps.Idx[i]];
             // keep(NEAREST point of the patch), so it is never smaller than the keep any blade of the patch
             // computes for itself: the scatter rejects on it before the blade's own test closes the gap
             float keep = Keep(d);
@@ -565,6 +612,29 @@ internal static unsafe partial class GrassField
     private static float FarDist() => Grass.Far.V > 0f ? Grass.Far.V : MathF.Max(MathF.Sqrt(MathF.Max(*_farDist, 0f)), MinFar);
     private const float MinFar = 90f;
 
+    /// <summary>Effective grass far distance after applying the soft horizon patch budget <paramref name="budget"/>.
+    /// Pulls <paramref name="farDist"/> smoothly down using <paramref name="hist"/> over <c>[floorFar, farDist]</c>
+    /// when <paramref name="totalVisible"/> exceeds <paramref name="budget"/>, never dropping below
+    /// <c>max(lod, HorizonMinFar)</c> (or <paramref name="farDist"/> if smaller).</summary>
+    internal static float HorizonFarDist(float farDist, float lod, int budget, int totalVisible, int nearCount, ReadOnlySpan<int> hist)
+    {
+        if (budget <= 0 || totalVisible <= budget) return farDist;
+        float floorFar = MathF.Min(MathF.Max(lod, HorizonMinFar), farDist);
+        float span = farDist - floorFar;
+        if (span <= 0f || hist.Length == 0) return farDist;
+        if (nearCount >= budget) return floorFar;
+        int acc = nearCount;
+        float step = span / hist.Length;
+        for (int b = 0; b < hist.Length; b++)
+        {
+            int c = hist[b];
+            if (acc + c <= budget) { acc += c; continue; }
+            float frac = (float)(budget - acc) / c;
+            return floorFar + (b + frac) * step;
+        }
+        return farDist;
+    }
+
     /// <summary>The fraction of a patch's blades drawn at distance <paramref name="d"/>: all of them inside
     /// <see cref="Grass.Lod"/>, then <c>(lod/d)^2</c> -- the screen area a patch covers falls with the square
     /// of its distance, so this holds the blades PER PIXEL constant -- floored at <see cref="Grass.LodMin"/>.
@@ -638,7 +708,7 @@ internal static unsafe partial class GrassField
            $"edge {Grass.Edge.V:0.##} " +
            $"push x{Grass.Push.V:0.##} r{Grass.PushRadius.V:0.##} over {Grass.PushExtent.V:0.#}u " +
            $"cull {(Grass.Cull.V ? $"on shrink {Grass.CullShrink.V:0.##}" + (Grass.CullMax.V > 0f ? $" max {Grass.CullMax.V:0.#}u" : "") : "off")} " +
-           $"lod {Grass.Lod.V:0.#}u min {Grass.LodMin.V:0.###} w{Grass.LodWidth.V:0.##} h{Grass.LodHeight.V:0.##} shade {Grass.Shade.V:0.#}u tuft {Grass.Tuft.V:0} vlight {(Grass.VLight.V ? 1 : 0)} shadow {Grass.Shadow.V} castwidth {Grass.CastWidth.V:0.#} rootao {Grass.RootAo.V:0.##} gtint {Grass.GTint.V:0.##} far {(Grass.Far.V > 0f ? $"{Grass.Far.V:0.#}u" : "engine")} " +
+           $"lod {Grass.Lod.V:0.#}u min {Grass.LodMin.V:0.###} w{Grass.LodWidth.V:0.##} h{Grass.LodHeight.V:0.##} shade {Grass.Shade.V:0.#}u tuft {Grass.Tuft.V:0} vlight {(Grass.VLight.V ? 1 : 0)} shadow {Grass.Shadow.V} castwidth {Grass.CastWidth.V:0.#} rootao {Grass.RootAo.V:0.##} gtint {Grass.GTint.V:0.##} far {(Grass.Far.V > 0f ? $"{Grass.Far.V:0.#}u" : "engine")} maxpatches {Grass.HorizonPatches.V} " +
            $"({_pushers} displacing, {_cullers} culling, {_reticles} non-solid skipped) " +
            $"style {(Grass.Style.V == Grass.StyleBlades ? $"blades x{Grass.BladeDensity.V:0} width {Grass.Width.V:0.##} clump {Grass.Clump.V:0.##} detail {Grass.BladeLod.V:0}u" : "textures")} " +
            $"backlight {Grass.Backlight.V:0.##} sheen {Grass.Sheen.V:0.##} " +

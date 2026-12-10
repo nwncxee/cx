@@ -14,6 +14,7 @@ public sealed unsafe partial class AlloyRenderer
         // closes against -- so the drop stands down across the revoke and the edge is re-armed after it,
         // leaving the baseline bake to start from the new area's inputs rather than the old area's.
         LightmapBake.BeginAreaEdge();
+        Db.TileHlod.Revoke();              // release merged distant tile-chunk proxies before world revoke
         RevokeAll(why);                    // every pass's captured world
         InvalidateRecords(RecordWhole.AreaEdge);   // ...and the per-slot draw-arg range cache (_cIdx/_cOff/_cBase)
         FrameDiffAreaEdge();               // the diff's pass count is per AREA, not per session

@@ -19,6 +19,9 @@ internal static class AirDustMarch
     /// <summary>The room's light: the area's ambient and its sun or moon, and the way to that sun or moon.</summary>
     internal readonly record struct Shine(Vector3 Ambient, Vector3 Diffuse, Vector3 Dir = default);
 
+    /// <summary>Per-ray evaluation counts collected by <see cref="Field.MarchMeasured"/> for grazing-budget checks.</summary>
+    internal readonly record struct MarchStats(int AtCalls, int LampWalks, int ShadowTaps);
+
     /// <summary>The attenuation pair the engine latches at its shipped lighting settings: maximum intensity 1.5, intensity
     /// 0.2 at range and a cutoff range multiplier of 2, the defaults both clients bind, as <see cref="AlloyLights.LatchAtten"/> forms it.</summary>
     internal static readonly Vector2 ShippedPair = new(MathF.Pow(1.5f, -AlloyLights.SrgbGamma),
@@ -45,6 +48,7 @@ internal static class AirDustMarch
         using var switches = AirFixture.Switches.Force();
         CryptTurn(check);
         QuayTurn(check);
+        GrazingBudget(check);
         log.Info(check.Ok ? "AirDustMarch.SelfCheck: passed" : "AirDustMarch.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -97,6 +101,67 @@ internal static class AirDustMarch
         check.Expect(bright > 0f && bright - dim <= TurnLight * bright, $"{what}: over a full turn the air adds {dim:F5} to {bright:F5} (want {TurnLight:P0} apart at most)");
     }
 
+    // Given a 64 m grazing horizon ray across open or stepped mist
+    // When the dust stage marches density, sun shadows, and clustered lamps
+    // Then sub-step counts, shadow taps, and far lamp walks stay within budget while near rays keep full detail.
+    private static void GrazingBudget(Checker check)
+    {
+        string cs = Stage;
+        check.Expect(cs.Contains("CX_AIR_NEAR_SUB_MAX", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_SUB_MAX", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_SPLIT_MAX", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_SPLIT_FAR", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_SH_FAR", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_SH_MAX", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_LAMP_FADE", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_LAMP_FAR", StringComparison.Ordinal),
+            "cx_airdust_cs declares and applies grazing-horizon sub-step, shadow, and lamp-distance caps");
+
+        List<Tile> lake = Ground(40f, TileSize, (_, _) => 0f, (_, _) => MistFixture.Water);
+        Enter(WetMeadow, lake, 0f, true);
+        Go(Gather, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var flat = new Field(Sent, 0f);
+        check.Expect(flat.Declared && flat.NearSubMax == 4 && flat.SubMax <= 2 && flat.SplitMax <= 6 && flat.SplitFar <= 24f
+                  && flat.ShMax <= 2 && flat.ShFar <= 20f && flat.LampFade >= 32f && flat.LampFar <= 48f && flat.LampFade < flat.LampFar,
+            $"grazing caps are declared within budget (nearSub={flat.NearSubMax}, farSub={flat.SubMax}, split={flat.SplitMax}@{flat.SplitFar:F0}m, sh={flat.ShMax}@{flat.ShFar:F0}m, lamp={flat.LampFade:F0}..{flat.LampFar:F0}m)");
+
+        var eye = new Vector3(-32f, 0.5f, 0.3f);
+        var surfFar = new Vector3(32f, 0.5f, 0.3f);
+        var surfNear = new Vector3(-16f, 0.5f, 0.3f);
+        var nearLamp = new Point(new Vector3(-22f, 0.5f, 0.5f), 6f, new Vector3(1f, 0.6f, 0.2f));
+        var midLamp = new Point(new Vector3(6f, 0.5f, 0.5f), 6f, new Vector3(1f, 0.6f, 0.2f));
+        var farLamp = new Point(new Vector3(22f, 0.5f, 0.5f), 5f, new Vector3(1f, 0.6f, 0.2f));
+        Func<Vector3, float> halfSun = _ => 0.5f;
+
+        (_, Vector3 addNone, MarchStats flatNone) = flat.MarchMeasured(eye, surfFar, NightLight, ReadOnlySpan<Point>.Empty, shadow: halfSun);
+        (_, Vector3 addFar, MarchStats flatFar) = flat.MarchMeasured(eye, surfFar, NightLight, [farLamp], pair: ShippedPair, shadow: halfSun);
+        (_, Vector3 addMid, _) = flat.MarchMeasured(eye, surfFar, NightLight, [midLamp], pair: ShippedPair, shadow: halfSun);
+        (_, Vector3 addNear, _) = flat.MarchMeasured(eye, surfFar, NightLight, [nearLamp], pair: ShippedPair, shadow: halfSun);
+        (_, _, MarchStats nearStats) = flat.MarchMeasured(eye, surfNear, NightLight, [nearLamp], pair: ShippedPair, shadow: halfSun);
+
+        check.Expect(flatFar.AtCalls == 44 && flatFar.ShadowTaps == 21 && flatFar.LampWalks == 12,
+            $"64 m flat grazing ray uses {flatFar.AtCalls} density evals, {flatFar.ShadowTaps} sun taps, {flatFar.LampWalks} lamp walks (want 44, 21, 12)");
+        check.Expect(Vector3.Distance(addFar, addNone) == 0f && addMid.X > addNone.X && addNear.X > addNone.X + 0.005f,
+            $"lamp scatter fades smoothly and skips past {flat.LampFar:F0} m (farDiff={Vector3.Distance(addFar, addNone):F6}, mid+R={addMid.X - addNone.X:F5}, near+R={addNear.X - addNone.X:F4})");
+        check.Expect(nearStats.AtCalls == 16 && nearStats.ShadowTaps == 32 && nearStats.LampWalks == 16 && flatNone.LampWalks == 0,
+            $"16 m near ray keeps full per-step sampling ({nearStats.AtCalls} evals, {nearStats.ShadowTaps} sun taps, {nearStats.LampWalks} lamp walks)");
+
+        List<Tile> stepped = Ground(40f, 2f, (_, _) => 0f, (_, _) => MistFixture.Water);
+        for (float x = -31f; x <= 33f; x += 4f)
+            Deck(stepped, x, -38f, x + 2f, 38f, 1.5f, MistFixture.Water);
+        Enter(WetMeadow, stepped, 0f, true);
+        Go(Gather, Vector2.Zero);
+        gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var rough = new Field(Sent, 0f);
+        (_, _, MarchStats roughFar) = rough.MarchMeasured(new Vector3(-32.25f, 0.5f, 1.55f), new Vector3(31.75f, 0.5f, 1.55f),
+                                                          NightLight, [nearLamp], pair: ShippedPair, shadow: halfSun);
+        check.Expect(roughFar.AtCalls > 44 && roughFar.AtCalls <= 80 && roughFar.ShadowTaps <= 21 && roughFar.LampWalks <= 12,
+            $"64 m stepped grazing ray refines near steps only ({roughFar.AtCalls} evals in 45..80, {roughFar.ShadowTaps} sun taps <= 21, {roughFar.LampWalks} lamp walks <= 12)");
+    }
+
     /// <summary>The shipped stage's text.</summary>
     internal static string Stage => ShaderSource.Get(AirScene.ShdCs + ".glsl");
 
@@ -121,8 +186,8 @@ internal static class AirDustMarch
     {
         private readonly byte[] _bytes;
         internal readonly Vector4 Head, Slab, Wind;
-        internal readonly float Sigma, Albedo, MistAlbedo, LampWide, LampHalo, TauKnee, TauMax, DustAmbKnee, DustAmbMax, DustLitKnee, DustLitMax, LitKnee, LitMax, Step, Drop, Wall, Far, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, ShStep, PhaseG, BackG, BackW;
-        internal readonly int Steps;
+        internal readonly float Sigma, Albedo, MistAlbedo, LampWide, LampHalo, LampFade, LampFar, TauKnee, TauMax, DustAmbKnee, DustAmbMax, DustLitKnee, DustLitMax, LitKnee, LitMax, Step, Drop, Wall, Far, SplitFar, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, ShStep, ShFar, PhaseG, BackG, BackW;
+        internal readonly int Steps, NearSubMax, SubMax, SplitMax, ShMax;
 
         /// <summary>The field in <paramref name="bytes"/>, its patches thickened by <paramref name="lumps"/> of the
         /// stage's own: 0 lays the air even, to look at the floor it lies on alone.</summary>
@@ -145,6 +210,8 @@ internal static class AirDustMarch
             MistAlbedo = Const("CX_AIR_MIST_ALBEDO");
             LampWide = Const("CX_AIR_LAMP_WIDE");
             LampHalo = Const("CX_AIR_LAMP_HALO");
+            LampFade = Const("CX_AIR_LAMP_FADE");
+            LampFar = Const("CX_AIR_LAMP_FAR");
             TauKnee = Const("CX_AIR_TAU_KNEE");
             TauMax = Const("CX_AIR_TAU_MAX");
             DustAmbKnee = Const("CX_AIR_DUST_AMB_KNEE");
@@ -157,19 +224,25 @@ internal static class AirDustMarch
             Drop = Const("CX_AIR_DROP");
             Wall = Const("CX_AIR_WALL");
             Far = Const("CX_AIR_FAR");
+            SplitFar = Const("CX_AIR_SPLIT_FAR");
             SunShare = Const("CX_AIR_SUN_SHARE");
             SunRatio = Const("CX_AIR_SUN_RATIO");
             AmbFloor = Const("CX_AIR_AMB_FLOOR");
             ShLift = Const("CX_AIR_SH_LIFT");
             ShStep = Const("CX_AIR_SH_STEP");
+            ShFar = Const("CX_AIR_SH_FAR");
             PhaseG = Const("CX_AIR_PHASE_G");
             BackG = Const("CX_AIR_BACK_G");
             BackW = Const("CX_AIR_BACK_W");
             Steps = (int)Const("CX_AIR_STEPS");
+            NearSubMax = (int)Const("CX_AIR_NEAR_SUB_MAX");
+            SubMax = (int)Const("CX_AIR_SUB_MAX");
+            SplitMax = (int)Const("CX_AIR_SPLIT_MAX");
+            ShMax = (int)Const("CX_AIR_SH_MAX");
         }
 
         /// <summary>Does the stage declare every number the march takes?</summary>
-        internal bool Declared => !float.IsNaN(Sigma + Albedo + MistAlbedo + LampWide + LampHalo + TauKnee + TauMax + DustAmbKnee + DustAmbMax + DustLitKnee + DustLitMax + LitKnee + LitMax + Step + Drop + Wall + Far + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + PhaseG + BackG + BackW + Const("CX_AIR_STEPS"));
+        internal bool Declared => !float.IsNaN(Sigma + Albedo + MistAlbedo + LampWide + LampHalo + LampFade + LampFar + TauKnee + TauMax + DustAmbKnee + DustAmbMax + DustLitKnee + DustLitMax + LitKnee + LitMax + Step + Drop + Wall + Far + SplitFar + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + ShFar + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_NEAR_SUB_MAX") + Const("CX_AIR_SUB_MAX") + Const("CX_AIR_SPLIT_MAX") + Const("CX_AIR_SH_MAX"));
 
         private static float SmoothStep(float e0, float e1, float x)
         {
@@ -446,10 +519,22 @@ internal static class AirDustMarch
                                                    Func<Vector3, Vector3, Vector3>? fog = null, bool sky = false,
                                                    Vector3 fogColor = default)
         {
+            (float keep, Vector3 added, _) = MarchMeasured(eye, surf, room, lamps, jitter, pair, shadow, fog, sky, fogColor);
+            return (keep, added);
+        }
+
+        /// <summary><see cref="March"/> with exact per-ray density, lamp-walk, and sun-shadow tap counts.</summary>
+        internal (float Keep, Vector3 Added, MarchStats Stats) MarchMeasured(Vector3 eye, Vector3 surf, Shine room, ReadOnlySpan<Point> lamps,
+                                                                             float jitter = 0.5f, Vector2 pair = default,
+                                                                             Func<Vector3, float>? shadow = null,
+                                                                             Func<Vector3, Vector3, Vector3>? fog = null, bool sky = false,
+                                                                             Vector3 fogColor = default)
+        {
             _ = jitter;
+            int atCalls = 0, lampWalks = 0, shadowTaps = 0;
             Vector3 ray = surf - eye;
             float len = MathF.Min(ray.Length(), Far);
-            if (Head.W < 0.5f || len <= 0f) return (1f, Vector3.Zero);
+            if (Head.W < 0.5f || len <= 0f) return (1f, Vector3.Zero, default);
             Vector3 dir = Vector3.Normalize(ray);
             float t0 = 0f, t1 = len;
             if (MathF.Abs(dir.Z) > 1e-6f)
@@ -458,27 +543,31 @@ internal static class AirDustMarch
                 t0 = MathF.Max(t0, MathF.Min(ta, tb));
                 t1 = MathF.Min(t1, MathF.Max(ta, tb));
             }
-            else if (eye.Z < Slab.X || eye.Z > Slab.Y) return (1f, Vector3.Zero);
-            if (t1 <= t0) return (1f, Vector3.Zero);
+            else if (eye.Z < Slab.X || eye.Z > Slab.Y) return (1f, Vector3.Zero, default);
+            if (t1 <= t0) return (1f, Vector3.Zero, default);
             float dl = (t1 - t0) / Steps;
             bool pitDown = !sky && dir.Z < -0.85f;
-            int baseSub = Math.Clamp((int)MathF.Ceiling(dl), 1, 4);
+            int nearSub = Math.Clamp((int)MathF.Ceiling(dl), 1, NearSubMax);
+            int farSub = Math.Clamp((int)MathF.Ceiling(dl), 1, SubMax);
             Span<float> rd = stackalloc float[Steps], rm = stackalloc float[Steps], midT = stackalloc float[Steps];
             Span<float> floorAt = stackalloc float[Steps], stepT0 = stackalloc float[Steps], stepT1 = stackalloc float[Steps], tallAt = stackalloc float[Steps];
             int first = -1, last = -1;
             for (int k = 0; k < Steps; k++)
             {
                 float sd = 0f, sm = 0f, stepFloor = 0f, stepT = 0f, stepW = 0f, stepTall = 0f, tLo = 1e9f, tHi = -1e9f, tBase = t0 + dl * k;
-                int nSub = baseSub, s = 0;
+                bool nearStep = tBase < SplitFar;
+                int nSub = nearStep ? nearSub : farSub, s = 0;
                 float subDl = dl / nSub;
                 bool refined = false;
+                bool canSplit = nearStep && subDl > 0.8f;
                 while (s < nSub)
                 {
                     float tMid = tBase + subDl * (s + 0.5f);
                     Vector3 pm = eye + dir * tMid;
                     float dxSurf = surf.X - pm.X, dySurf = surf.Y - pm.Y;
                     float stepEndZ = pitDown && dxSurf * dxSurf + dySurf * dySurf < 0.25f ? surf.Z : 1e9f;
-                    (float d, float m) = AtCore(pm, dir, subDl, stepEndZ, pm.Z, 0f, slopeAware: true, allowSplit: !refined && subDl > 0.8f, out bool split, out float fz, out float th);
+                    atCalls++;
+                    (float d, float m) = AtCore(pm, dir, subDl, stepEndZ, pm.Z, 0f, slopeAware: true, allowSplit: !refined && canSplit, out bool split, out float fz, out float th);
                     if (split)
                     {
                         sd = 0f;
@@ -489,7 +578,7 @@ internal static class AirDustMarch
                         stepTall = 0f;
                         tLo = 1e9f;
                         tHi = -1e9f;
-                        nSub = Math.Clamp((int)MathF.Ceiling(1.5f * dl), nSub + 1, 6);
+                        nSub = Math.Clamp((int)MathF.Ceiling(1.5f * dl), nSub + 1, SplitMax);
                         subDl = dl / nSub;
                         s = 0;
                         refined = true;
@@ -522,7 +611,7 @@ internal static class AirDustMarch
                 if (first < 0) first = k;
                 last = k;
             }
-            if (first < 0) return (1f, Vector3.Zero);
+            if (first < 0) return (1f, Vector3.Zero, new MarchStats(atCalls, lampWalks, shadowTaps));
             bool indoors = Slab.Z > 0.5f;
             Vector3 ambRaw = room.Ambient;
             Vector3 dusty = CapSoft(ambRaw, DustAmbKnee, DustAmbMax) * FogHueOf(fogColor);
@@ -540,8 +629,19 @@ internal static class AirDustMarch
             {
                 float tau = rd[k] + rm[k];
                 if (tau <= 0f) continue;
+                float prevTau = TauCap(tauSum);
+                tauSum += tau;
+                float stepTau = TauCap(tauSum) - prevTau;
+                if (stepTau <= 0f) continue;
                 Vector3 p = eye + dir * midT[k];
-                Vector3 lamp = LampsAt(lamps, p, pair);
+                float eyeD = midT[k];
+                Vector3 lamp = Vector3.Zero;
+                if (lamps.Length > 0 && eyeD < LampFar)
+                {
+                    lampWalks++;
+                    float distFade = eyeD > LampFade ? 1f - SmoothStep(LampFade, LampFar, eyeD) : 1f;
+                    lamp = LampsAt(lamps, p, pair) * distFade;
+                }
                 float estFloor = floorAt[k], tall = tallAt[k];
                 float shade = 0f;
                 if (!indoors && (rm[k] > 0f || tall > 0f))
@@ -550,11 +650,12 @@ internal static class AirDustMarch
                     else
                     {
                         float span = MathF.Max(stepT1[k] - stepT0[k], 0f);
-                        int shSub = Math.Clamp((int)MathF.Ceiling(span / ShStep), 1, 4);
+                        int shSub = midT[k] >= ShFar ? 1 : Math.Clamp((int)MathF.Ceiling(span / ShStep), 1, ShMax);
                         if (shSub <= 1)
                         {
                             float zBase = MathF.Min(p.Z, estFloor + ShLift);
                             var shP = new Vector3(p.X, p.Y, zBase + (p.Z - zBase) * tall);
+                            shadowTaps++;
                             shade = shadow(shP);
                         }
                         else
@@ -567,6 +668,7 @@ internal static class AirDustMarch
                                 float zBase = MathF.Min(pj.Z, estFloor + ShLift);
                                 var sj = new Vector3(pj.X, pj.Y, zBase + (pj.Z - zBase) * tall);
                                 float wj = (1f - tall) * MathF.Max(1f - MathF.Max(pj.Z - estFloor, 0f) / topRef, 0.05f) + tall;
+                                shadowTaps++;
                                 shSum += shadow(sj) * wj;
                                 shW += wj;
                             }
@@ -578,17 +680,12 @@ internal static class AirDustMarch
                 Vector3 dustScatter = CapSoft(Albedo * (dusty + lamp), DustLitKnee + (LitKnee - DustLitKnee) * tall, DustLitMax + (LitMax - DustLitMax) * tall);
                 Vector3 mistScatter = CapSoft((indoors ? Albedo : MistAlbedo) * (skyCol + lamp), LitKnee, LitMax);
                 Vector3 l = (rd[k] * dustScatter + rm[k] * mistScatter) / tau;
-                float prevTau = TauCap(tauSum);
-                tauSum += tau;
-                float stepTau = TauCap(tauSum) - prevTau;
-                if (stepTau > 0f)
-                {
-                    added += keep * (1f - MathF.Exp(-stepTau)) * (fog?.Invoke(l, p) ?? l);
-                    keep *= MathF.Exp(-stepTau);
-                }
+                float trans = MathF.Exp(-stepTau);
+                added += keep * (1f - trans) * (fog?.Invoke(l, p) ?? l);
+                keep *= trans;
                 if (keep < 0.005f) break;
             }
-            return (keep, added);
+            return (keep, added, new MarchStats(atCalls, lampWalks, shadowTaps));
         }
     }
 }

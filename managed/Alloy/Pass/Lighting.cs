@@ -10,7 +10,7 @@ internal static class Lighting
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<float> Gain, Ambient, Sun, Sky, Overbright, Sss, Wrap, WrapNdl, Hot, HotSize, Radius, Falloff,
-                                         ProbeGain, BinReach, AmbientDir,
+                                         ProbeGain, BinReach, AmbientDir, FarDist,
                                          Daylight, DayLow, DayHigh, Flicker, FlickerSpeed, SsrRough, Relevance, Floor, FullModel;
     internal static readonly Knob<int> Fadeout, ProbeSize, BinCap, SsrDetail, SsrPlanarRes;
     internal static readonly Knob<bool> Probe, ReachFade, HiddenLights, Brdf, Grazing, SpecAa, Ssr, SsrPlanar,
@@ -41,6 +41,9 @@ internal static class Lighting
                        help: "Lets light gently wrap around character skin and faces for softer shading. 0 gives sharper shadow edges.").AllowServer();
         AmbientDir = G.Slider("ambientdir", "Directional ambient", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
                               help: "Shades ambient light softly from sky above and ground below for deeper depth. 0 restores flat classic shading.").AllowServer();
+        FarDist = G.Slider("fardist", "Point-light distance", 0f, 400f, 10f, 120f, "m", Tier.Advanced,
+                           help: "Distance from the camera past which distant point lights smoothly fade out and stop costing GPU time. Wide area fill lights whose radius reaches closer stay lit. 0 disables distance fading.")
+                   .Ladder(Quality.Lighting, 70f, 95f, 120f, 200f).AllowServer();
 
         G.Place("Graphics", "Shadows & Reflections", 632, "Reflections");
         Probe = G.Toggle("probe", "Environment reflections", true,

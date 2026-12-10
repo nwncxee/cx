@@ -85,9 +85,9 @@ public struct CasterViewRec
 /// <summary>One cull-pass source record.</summary>
 public struct CullSrcRec
 {
-    /// <summary>Index count.</summary>
+    /// <summary>Index count (LOD 0).</summary>
     public uint IndexCount;
-    /// <summary>First index, in elements.</summary>
+    /// <summary>First index, in elements (LOD 0).</summary>
     public uint FirstIndex;
     /// <summary>Base vertex.</summary>
     public uint BaseVertex;
@@ -97,6 +97,14 @@ public struct CullSrcRec
     public uint Batch;
     /// <summary>First output position of the batch.</summary>
     public uint OutBase;
+    /// <summary>Index count (LOD 1, 0 when absent).</summary>
+    public uint IndexCount1;
+    /// <summary>First index, in elements (LOD 1).</summary>
+    public uint FirstIndex1;
+    /// <summary>Index count (LOD 2, 0 when absent).</summary>
+    public uint IndexCount2;
+    /// <summary>First index, in elements (LOD 2).</summary>
+    public uint FirstIndex2;
 }
 
 /// <summary>One indirect draw command.</summary>

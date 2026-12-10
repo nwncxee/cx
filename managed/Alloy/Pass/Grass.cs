@@ -17,7 +17,7 @@ internal static class Grass
                                          CastWidth, PushRadius, PushExtent, CullShrink, CullMax, Edge, RootAo, GTint,
                                          SnowThin, SnowFall, SnowLook, Backlight, Sheen,
                                          BladeDensity, Width, Clump, BladeLod;
-    internal static readonly Knob<int> Style, Shadow, Tuft, GViz;
+    internal static readonly Knob<int> Style, Shadow, Tuft, GViz, HorizonPatches;
     internal static readonly Knob<bool> Cull, VLight;
 
     static Grass()
@@ -94,5 +94,8 @@ internal static class Grass
         VLight = G.Toggle("vlight", "Per-vertex lighting", true, Tier.ChatOnly, help: "Off = per-pixel (costlier).")
                   .Ladder(Quality.Grass, true, true, true, false).AllowServer();
         GViz = G.Slider("gviz", "gviz", 0, 4, 1, 0, tier: Tier.ChatOnly);
+        HorizonPatches = G.Slider("maxpatches", "Horizon patch budget", 0, 512, 16, 128, tier: Tier.ChatOnly,
+                                  help: "Soft cap on visible grass patches before far draw distance pulls in on wide horizon views. 0 disables the cap.")
+                          .Ladder(Quality.Grass, 64, 96, 128, 224).AllowServer();
     }
 }
