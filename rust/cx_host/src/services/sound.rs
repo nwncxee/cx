@@ -160,6 +160,7 @@ static K_ROLLOFF: KnobRef = KnobRef::new(b"sound.rolloff");
 static K_TAPER: KnobRef = KnobRef::new(b"sound.fade");
 static K_VOICES_3D: KnobRef = KnobRef::new(b"sound.voices3d");
 static K_VOICES_2D: KnobRef = KnobRef::new(b"sound.voices2d");
+static K_UI_STOCK_SOUNDS: KnobRef = KnobRef::new(b"ui.stocksounds");
 
 struct SoundRuntimeState {
     api: CxAudioApi,
@@ -1286,7 +1287,7 @@ fn play_gui_sound_raw(resref: &[u8]) {
     unsafe { play(ResRefArg::of(&rr), 0) };
 }
 
-fn play_ui_sound_with<Fk, Fp>(resref: &[u8], kind_fn: Fk, mut play_fn: Fp)
+fn play_ui_sound_with<Fk, Fp>(resref: &[u8], use_stock: bool, kind_fn: Fk, mut play_fn: Fp)
 where
     Fk: FnOnce(&[u8]) -> u8,
     Fp: FnMut(&[u8]),
@@ -1295,7 +1296,7 @@ where
         return;
     }
     let cue = classify_ui_cue(resref);
-    let winning_kind = if cue == CUE_NONE {
+    let winning_kind = if cue == CUE_NONE || use_stock {
         0
     } else {
         kind_fn(resref)
@@ -1305,6 +1306,7 @@ where
         winning_kind,
         al_buffer_shim_live(),
         SHUTTING_DOWN.load(Ordering::Acquire),
+        use_stock,
     );
     match action {
         ACTION_PLAY_RAW => play_fn(resref),
@@ -1320,9 +1322,11 @@ where
 }
 
 /// Play a client UI sound cue via `PlayGuiSound`, substituting stock `gui_open`/`gui_close`
-/// with synthesized parchment/latch PCM unless a content override provides them.
+/// with synthesized parchment/latch PCM unless `ui.stocksounds` is enabled or a content override
+/// provides them.
 pub fn play_ui_sound(resref: &[u8]) {
-    play_ui_sound_with(resref, winning_wav_kind, play_gui_sound_raw);
+    let use_stock = K_UI_STOCK_SOUNDS.bool_or(false);
+    play_ui_sound_with(resref, use_stock, winning_wav_kind, play_gui_sound_raw);
 }
 
 // ---- Lifecycle entrypoints ----
@@ -1712,10 +1716,22 @@ mod tests {
         let mut played = Vec::<Vec<u8>>::new();
 
         // Unarmed shim: stock gui_open/gui_close suppressed (no smooch), gui_button plays raw.
-        play_ui_sound_with(b"gui_open", |_| 1, |rr| played.push(rr.to_vec()));
-        play_ui_sound_with(b"gui_close", |_| 1, |rr| played.push(rr.to_vec()));
-        play_ui_sound_with(b"gui_button", |_| 1, |rr| played.push(rr.to_vec()));
+        play_ui_sound_with(b"gui_open", false, |_| 1, |rr| played.push(rr.to_vec()));
+        play_ui_sound_with(b"gui_close", false, |_| 1, |rr| played.push(rr.to_vec()));
+        play_ui_sound_with(b"gui_button", false, |_| 1, |rr| played.push(rr.to_vec()));
         assert_eq!(played, alloc::vec![b"gui_button".to_vec()]);
+
+        // Unarmed shim with ui.stocksounds on: stock gui_open/gui_close play raw.
+        play_ui_sound_with(b"gui_open", true, |_| 1, |rr| played.push(rr.to_vec()));
+        play_ui_sound_with(b"gui_close", true, |_| 1, |rr| played.push(rr.to_vec()));
+        assert_eq!(
+            played,
+            alloc::vec![
+                b"gui_button".to_vec(),
+                b"gui_open".to_vec(),
+                b"gui_close".to_vec(),
+            ]
+        );
 
         // Arm the Rust alBufferData wrapper.
         AL_BUFFER_DATA_ORIG.store(
@@ -1730,6 +1746,7 @@ mod tests {
         // Stock gui_open substitutes synthesized mono16 PCM and auto-consumes on first alBufferData.
         play_ui_sound_with(
             b"gui_open",
+            false,
             |_| 1,
             |rr| {
                 played.push(rr.to_vec());
@@ -1748,6 +1765,7 @@ mod tests {
         TEST_CXA_CALLS.store(0, Ordering::Release);
         play_ui_sound_with(
             b"GUI_CLOSE",
+            false,
             |_| 1,
             |rr| {
                 assert_eq!(rr, b"gui_close");
@@ -1765,11 +1783,29 @@ mod tests {
         );
         assert_eq!(TEST_LAST_FREQ.load(Ordering::Acquire), SAMPLE_RATE);
 
+        // ui.stocksounds bypasses substitution even on stock BIF and forwards through cxaudio.
+        TEST_ORIG_CALLS.store(0, Ordering::Release);
+        TEST_CXA_CALLS.store(0, Ordering::Release);
+        play_ui_sound_with(
+            b"gui_open",
+            true,
+            |_| 1,
+            |rr| {
+                assert_eq!(rr, b"gui_open");
+                unsafe {
+                    on_al_buffer_data(4, 0x1103, dummy_stock.as_ptr().cast(), 8, 22050);
+                }
+            },
+        );
+        assert_eq!(TEST_CXA_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(TEST_LAST_SIZE.load(Ordering::Acquire), 8);
+
         // Content override (KindLoose = 3) bypasses substitution and forwards through cxaudio.
         TEST_ORIG_CALLS.store(0, Ordering::Release);
         TEST_CXA_CALLS.store(0, Ordering::Release);
         play_ui_sound_with(
             b"gui_open",
+            false,
             |_| 3,
             |rr| {
                 assert_eq!(rr, b"gui_open");
@@ -1796,11 +1832,12 @@ mod tests {
         assert_eq!(UI_PCM_TID.load(Ordering::Acquire), foreign_tid);
         UI_PCM_TID.store(0, Ordering::Release);
 
-        // Past exit latch: suppressed completely.
+        // Past exit latch: suppressed completely (even with ui.stocksounds on).
         SHUTTING_DOWN.store(true, Ordering::Release);
         let mut called_after_exit = false;
-        play_ui_sound_with(b"gui_open", |_| 1, |_| called_after_exit = true);
-        play_ui_sound_with(b"gui_button", |_| 1, |_| called_after_exit = true);
+        play_ui_sound_with(b"gui_open", false, |_| 1, |_| called_after_exit = true);
+        play_ui_sound_with(b"gui_open", true, |_| 1, |_| called_after_exit = true);
+        play_ui_sound_with(b"gui_button", false, |_| 1, |_| called_after_exit = true);
         assert!(!called_after_exit);
 
         reset_for_test();
