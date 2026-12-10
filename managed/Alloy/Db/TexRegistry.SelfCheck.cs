@@ -495,6 +495,7 @@ internal static unsafe partial class TexRegistry
         ok &= SamplerOverrideCheck(log);
         ok &= DependentDedupAndRemintCheck(log);
         ok &= BusyRetryAndWorkerTxiCheck(log);
+        ok &= SyncAndUrgentCheck(log);
 
         // a handle to an evicted slot resolves to nothing: the whole reason no holder needs a death notice
         Retire(a.Index);
@@ -763,6 +764,163 @@ internal static unsafe partial class TexRegistry
             UseRetryClock(wasClk);
         }
         log.Info(check.Ok ? "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck: passed" : "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    /// <summary>Synchronous GUI/loadscreen loading (<see cref="EnsureResidentSync"/>) decodes and lands a full
+    /// image immediately (bypassing the 64 px preview tail, applying sampler overrides, replacing any existing
+    /// preview), leaves slots loading when no device is up, fails missing resources cleanly, and fences off any
+    /// concurrent slow worker job or late arrival without GPU leaks or state corruption. Oracle: hand-crafted
+    /// 128x128 DXT1 DDS header+chain (> <see cref="PreviewSide"/>) and explicit synthetic texture/handle IDs.</summary>
+    private static bool SyncAndUrgentCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.SyncAndUrgent.SelfCheck");
+        // 128x128 DXT1 with 8 mip levels (128 -> 1): larger than PreviewSide (64) so async fast-path would tail-slice.
+        const int Side = 128, LevelsCount = 8;
+        int chainBytes = 0;
+        for (int l = 0, s = Side; l < LevelsCount; l++, s = Math.Max(1, s >> 1))
+            chainBytes += DdsReader.LevelSize(s, s, 3);
+        byte[] dds128 = new byte[128 + chainBytes];
+        "DDS "u8.CopyTo(dds128);
+        BinaryPrimitives.WriteUInt32LittleEndian(dds128.AsSpan(4), 124);
+        BinaryPrimitives.WriteUInt32LittleEndian(dds128.AsSpan(8), 0x21007u); // CAPS | HEIGHT | WIDTH | PIXELFORMAT | MIPMAPCOUNT
+        BinaryPrimitives.WriteUInt32LittleEndian(dds128.AsSpan(12), Side);
+        BinaryPrimitives.WriteUInt32LittleEndian(dds128.AsSpan(16), Side);
+        BinaryPrimitives.WriteUInt32LittleEndian(dds128.AsSpan(28), LevelsCount);
+        BinaryPrimitives.WriteUInt32LittleEndian(dds128.AsSpan(76), 32);
+        BinaryPrimitives.WriteUInt32LittleEndian(dds128.AsSpan(80), 4); // DDPF_FOURCC
+        "DXT1"u8.CopyTo(dds128.AsSpan(84));
+
+        StandInRead? savedRes = ResourceStandIn;
+        Func<Job, (uint Name, ulong Handle, string? Why)>? savedUp = _urg.SyncUploadStandIn;
+        long savedSyncLoads = _urg.SyncLoads;
+        long savedUrgentPromos = _urg.UrgentPromotions;
+        long savedPreviews = _previews;
+        int[] savedSamplerQ;
+        lock (_lock) savedSamplerQ = _samplerQ.ToArray();
+        Landed[] savedLanded;
+        lock (_gate) savedLanded = _landed.ToArray();
+
+        TexId syncSlot = default, previewSlot = default, noDevSlot = default, missSlot = default, urgPrevSlot = default;
+        int uploadCalls = 0, lastW = 0, lastH = 0, lastLevels = 0;
+        bool lastTail = true, lastClamp = false, lastMip = true;
+        uint nextName = 0x7100u;
+        ulong nextHandle = 0xC0FF7100u;
+
+        try
+        {
+            ResourceStandIn = (string resref, ushort rt, out string? why) =>
+            {
+                why = null;
+                if (rt == DdsResType && (resref.Equals("cx_sync_dds", StringComparison.OrdinalIgnoreCase)
+                                      || resref.Equals("cx_sync_pv", StringComparison.OrdinalIgnoreCase)))
+                    return dds128;
+                return null;
+            };
+            _urg.SyncUploadStandIn = j =>
+            {
+                uploadCalls++;
+                lastW = j.W; lastH = j.H; lastLevels = j.Levels;
+                lastTail = j.Tail; lastClamp = j.Clamp; lastMip = j.Mip;
+                return (nextName++, nextHandle++, null);
+            };
+
+            // 1. Full immediate residency on a >64px DDS with pre-requested sampler overrides (loadscreens.txi).
+            syncSlot = Insert("cx_sync_dds", TexKind.Plain);
+            lock (_lock) cxrs_tex_set_pend(_tbl, syncSlot.Index, PendWaiting);
+            RequestSampler(syncSlot, clamp: true, nearest: null, mipmap: false);
+            bool ok1 = EnsureResidentSync(syncSlot);
+            check.Expect(ok1 && Resident(syncSlot) && !_preview[syncSlot.Index],
+                         "EnsureResidentSync did not make the >64px DDS immediately full-resident");
+            check.Expect(TryResident(syncSlot, out uint syncName, out ulong syncHandle) && syncName == 0x7100u && syncHandle == 0xC0FF7100u,
+                         $"TryResident returned ({syncName:x}, {syncHandle:x}), expected (7100, c0ff7100)");
+            check.Expect(uploadCalls == 1 && !lastTail && lastW == Side && lastH == Side && lastLevels == LevelsCount,
+                         $"sync upload decoded {lastW}x{lastH} L{lastLevels} tail={lastTail}, expected full {Side}x{Side} L{LevelsCount}");
+            check.Expect(lastClamp && !lastMip && !_samplerWish[syncSlot.Index],
+                         "sync upload did not honor RequestSampler or left a redundant sampler clone wish");
+            check.Expect(cxrs_tex_get_pend(_tbl, syncSlot.Index) == PendNone,
+                         "sync load did not clear PendWaiting so _waiting would skip it");
+
+            // 2. Concurrent slow worker job / late arrivals for the already-landed slot are safely discarded.
+            uint syncRev = cxrs_tex_slot_revision(_tbl, syncSlot.Index);
+            var dupWork = new Job { Slot = syncSlot.Index, Gen = syncSlot.Gen, Revision = syncRev, Resref = "cx_sync_dds" };
+            Work(dupWork);
+            check.Expect(dupWork.Skipped, "Work() did not short-circuit an already-resident slot before disk I/O");
+            int landedBefore;
+            lock (_gate) landedBefore = _landed.Count;
+            var lateFailJob = new Job { Slot = syncSlot.Index, Gen = syncSlot.Gen, Revision = syncRev, Why = "late worker busy" };
+            Finish(lateFailJob);
+            int landedAfter;
+            lock (_gate) landedAfter = _landed.Count;
+            check.Expect(landedAfter == landedBefore && StateOf(syncSlot) == TexState.Resident,
+                         "Finish() published a late failure for an already-resident slot");
+
+            long failedBefore = _failed;
+            FileArrival(new Landed(syncSlot, syncRev, 0x7999u, 0xC0FF7999u, 1024, TexCoverage.Opaque, false, false, null));
+            FileArrival(new Landed(syncSlot, syncRev, 0x799Au, 0xC0FF799Au, 0, TexCoverage.Opaque, false, false, null, Preview: true));
+            FileArrival(new Landed(syncSlot, syncRev, 0, 0, 0, TexCoverage.Unknown, false, false, "late error", Retry: true));
+            check.Expect(StateOf(syncSlot) == TexState.Resident && _name[syncSlot.Index] == syncName && _failed == failedBefore,
+                         "late arrivals corrupted an already sync-landed slot or incremented _failed");
+            check.Expect(_graveyard.Contains(0x7999u) && _graveyard.Contains(0x799Au)
+                         && _dyingHandles.Contains(0xC0FF7999u) && _dyingHandles.Contains(0xC0FF799Au),
+                         "late duplicate arrival GPU names or handles leaked instead of retiring");
+
+            // 3. Replacing an already-landed 64px preview via EnsureResidentSync retires the preview cleanly.
+            previewSlot = Insert("cx_sync_pv", TexKind.Plain);
+            LandPreview(previewSlot, 0x7200u, 0xC0FF7200u, TexCoverage.Opaque);
+            check.Expect(!Resident(previewSlot) && _preview[previewSlot.Index],
+                         "preview precondition failed");
+            bool ok3 = EnsureResidentSync(previewSlot);
+            check.Expect(ok3 && Resident(previewSlot) && !_preview[previewSlot.Index]
+                         && _name[previewSlot.Index] == 0x7101u
+                         && _graveyard.Contains(0x7200u) && _dyingHandles.Contains(0xC0FF7200u),
+                         "EnsureResidentSync did not replace an existing preview and retire its old image/handle");
+
+            // 4. Missing resource fails cleanly without calling GPU upload, and stays cached Failed.
+            LoadFailedOnce("cx_sync_missing");
+            missSlot = Insert("cx_sync_missing", TexKind.Plain);
+            int uploadsBeforeMiss = uploadCalls;
+            bool ok4 = EnsureResidentSync(missSlot);
+            check.Expect(!ok4 && StateOf(missSlot) == TexState.Failed && uploadCalls == uploadsBeforeMiss,
+                         "missing resource did not fail cleanly without uploading");
+
+            // 5. Missing Vulkan device (headless / pre-device) leaves the slot Loading rather than Failed.
+            _urg.SyncUploadStandIn = null;
+            noDevSlot = Insert("cx_sync_nodev", TexKind.Plain);
+            bool ok5 = EnsureResidentSync(noDevSlot);
+            check.Expect(!ok5 && StateOf(noDevSlot) == TexState.Loading,
+                         "EnsureResidentSync failed a slot instead of leaving it Loading when no Vulkan device exists");
+
+            // 6. Preview arrival while an urgent full job is already queued must not trigger a third Enqueue.
+            urgPrevSlot = Insert("cx_urg_prev", TexKind.Plain);
+            uint urgRev = cxrs_tex_slot_revision(_tbl, urgPrevSlot.Index);
+            lock (_lock) { _urg.Queued[urgPrevSlot.Index] = true; cxrs_tex_set_pend(_tbl, urgPrevSlot.Index, PendFlight); }
+            FileArrival(new Landed(urgPrevSlot, urgRev, 0x7300u, 0xC0FF7300u, 0, TexCoverage.Opaque, false, false, null, Preview: true));
+            check.Expect(_preview[urgPrevSlot.Index] && _urg.Queued[urgPrevSlot.Index]
+                         && cxrs_tex_get_pend(_tbl, urgPrevSlot.Index) == PendNone,
+                         "preview arrival while urgent job was queued unexpectedly re-offered or dropped _urg.Queued");
+        }
+        finally
+        {
+            ResourceStandIn = savedRes;
+            _urg.SyncUploadStandIn = savedUp;
+            _urg.SyncLoads = savedSyncLoads;
+            _urg.UrgentPromotions = savedUrgentPromos;
+            _previews = savedPreviews;
+            foreach (TexId t in (ReadOnlySpan<TexId>)[syncSlot, previewSlot, noDevSlot, missSlot, urgPrevSlot])
+                if (Valid(t)) Retire(t.Index);
+            lock (_lock)
+            {
+                _samplerQ.Clear();
+                foreach (int q in savedSamplerQ) _samplerQ.Enqueue(q);
+            }
+            lock (_gate)
+            {
+                _landed.Clear();
+                foreach (Landed l in savedLanded) _landed.Enqueue(l);
+            }
+        }
+        log.Info(check.Ok ? "TexRegistry.SyncAndUrgent.SelfCheck: passed" : "TexRegistry.SyncAndUrgent.SelfCheck: FAILED");
         return check.Ok;
     }
 }

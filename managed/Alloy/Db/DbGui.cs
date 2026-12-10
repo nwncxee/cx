@@ -153,6 +153,7 @@ internal static unsafe class DbGui
         if (_sceneSeenId[s] != scene.Value) { _sceneSeenId[s] = scene.Value; _sceneSeen[s] = 0; _sceneDumped[s] = false; }
         // While the load screen is up every layer is dumped once, whatever the budget the HUD already spent.
         bool load = CX.Ui.LoadScreen.PanelUp;
+        bool syncScene = ShouldSyncTextures(load, GameGate.InModule, loadPanel: false);
         if (!load && _loadDump.Any) _loadDump = new();
         bool dump = load ? (_loadDump.Any = true) && ++_loadDump.Seen[s] == LoadDumpAt
                          : _dumped < DumpLayers && !_sceneDumped[s] && ++_sceneSeen[s] >= DumpAt;
@@ -164,12 +165,12 @@ internal static unsafe class DbGui
             {
                 DbId m = members[k];
                 if (SceneDb.Objects.Valid(m))
-                    issued += DrawOne(m.Index, s, in v, in viewProj, lit, in light, nowMs, dump, ref walked, ref hidden, ref texts);
+                    issued += DrawOne(m.Index, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, ref walked, ref hidden, ref texts);
             }
         else
             for (int o = head; o >= 0; o = _objNext[o])
                 if (SceneDb.Objects.LiveAt(o))
-                    issued += DrawOne(o, s, in v, in viewProj, lit, in light, nowMs, dump, ref walked, ref hidden, ref texts);
+                    issued += DrawOne(o, s, in v, in viewProj, lit, in light, nowMs, dump, syncScene, ref walked, ref hidden, ref texts);
         GuiCapture.EndDbLayer();
         if (redirect != 0 && issued > 0) CX.Services.Nui.NuiModelDoll.MarkRendered(slot!);
         LastWhy = clear ? 'C' : 'd'; LastIssued = issued;
@@ -179,7 +180,7 @@ internal static unsafe class DbGui
     /// <summary>One member of a GUI scene, in the order <c>RenderOnlyGobs</c> would have reached it. Returns
     /// the draws it issued.</summary>
     private static int DrawOne(int o, int s, in RenderSnapshot.ViewRec v, in Matrix4x4 viewProj, bool lit,
-                               in CX.Services.Nui.ModelLight light, uint nowMs, bool dump, ref int walked, ref int hidden, ref int texts)
+                               in CX.Services.Nui.ModelLight light, uint nowMs, bool dump, bool syncScene, ref int walked, ref int hidden, ref int texts)
     {
         int issued = 0;
         {
@@ -215,7 +216,7 @@ internal static unsafe class DbGui
                     var (am, ax, ay) = d.Attached[k];
                     if (!SceneDb.Objects.Valid(am)) continue;
                     Matrix4x4 at = Matrix4x4.CreateTranslation(ax, ay, 0f) * SceneDb.ObjWorld[o];
-                    issued += Parts(am.Index, in v, in viewProj, lit, in light, in at, true);
+                    issued += Parts(am.Index, in v, in viewProj, lit, in light, in at, true, syncScene);
                 }
                 if (!glyphs) return issued;
                 Matrix4x4 mvp = SceneDb.ObjWorld[o] * viewProj;
@@ -226,18 +227,30 @@ internal static unsafe class DbGui
                 return issued + runs;
             }
             _controls++;
-            issued += Parts(o, in v, in viewProj, lit, in light, Matrix4x4.Identity, false);
+            issued += Parts(o, in v, in viewProj, lit, in light, Matrix4x4.Identity, false, syncScene);
         }
         return issued;
     }
 
     private static long _lPending;
 
+    /// <summary>True when a GUI part's textures must load synchronously on frame 0 instead of streaming
+    /// asynchronously: any loading screen (where <c>UpdateScreen</c> ticks sparsely during <c>LoadArea</c>),
+    /// the load-screen panel itself, or any pre-game native GUI before a module is entered (main menu, server
+    /// connect dialog, character list, character creation — where the engine can block right after frame 0).</summary>
+    internal static bool ShouldSyncTextures(bool loadScreen, bool inModule, bool loadPanel)
+        => loadScreen || loadPanel || !inModule;
+
+    private static TexId DiffuseTexId(int p, int recipe)
+    {
+        int ov = SceneDb.PartTexId[p * 4];
+        return ov != 0 ? new TexId((uint)ov) : DrawRecipe.Tex(recipe, 0);
+    }
+
     /// <summary>This part's texture is named and on its way, but not here yet.</summary>
     private static bool Loading(int p, int recipe)
     {
-        int ov = SceneDb.PartTexId[p * 4];
-        TexId id = ov != 0 ? new TexId((uint)ov) : DrawRecipe.Tex(recipe, 0);
+        TexId id = DiffuseTexId(p, recipe);
         // a preview counts as loading: the GUI waits for the full texture rather than flash a blurred icon
         return !id.IsNull && TexRegistry.StateOf(id) == TexState.Loading;
     }
@@ -294,13 +307,14 @@ internal static unsafe class DbGui
     /// this frame -- each drawable part becoming one <see cref="GuiCapture.DbPart"/> record on the panel's own
     /// ortho camera. NOT the world pass, which clears the HDR target and would overwrite the world per panel.</summary>
     private static int Parts(int o, in RenderSnapshot.ViewRec v, in Matrix4x4 viewProj, bool litScene,
-                             in CX.Services.Nui.ModelLight light, in Matrix4x4 over, bool hasOver)
+                             in CX.Services.Nui.ModelLight light, in Matrix4x4 over, bool hasOver, bool syncScene)
     {
         int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
         if (count <= 0) return 0;
         if (first < 0 || (long)first + count > SceneDb.MaxParts) { _badRange++; return 0; }
         Vector4 tint = SceneDb.ObjTint[o];
         bool loadPanel = SceneDb.ObjModel[o]?.Name.Equals(LoadPanelModel, StringComparison.OrdinalIgnoreCase) == true;
+        bool syncTex = syncScene || loadPanel;
         int issued = 0;
         for (int p = first; p < first + count; p++)
         {
@@ -311,9 +325,16 @@ internal static unsafe class DbGui
             int recipe = SceneDb.PartRecipe[p];
             if (recipe < 0) { _noRecipe++; _lNoRecipe++; continue; }
             int range = DrawRecipe.Range(recipe);
-            if (range < 0 || !MeshArena.Draw(range, 0, out int baseVertex, out nint off,
-                                             out int idx, out _) || idx <= 0)
-            { _noGeometry++; _lNoGeom++; continue; }
+            if (range < 0) { _noGeometry++; _lNoGeom++; continue; }
+            if (!MeshArena.Draw(range, 0, out int baseVertex, out nint off, out int idx, out _))
+            {
+                // On the first frame a vertex-format section is used (boot or after ContextLost), TakeFrame()
+                // filled the mirror after DbFeed.Pumps() ran. Pump once now so frame 0 draws the panel.
+                if (!MeshArena.Resident(MeshArena.FormatOf(range))) MeshArena.Pump();
+                if (!MeshArena.Draw(range, 0, out baseVertex, out off, out idx, out _))
+                { _noGeometry++; _lNoGeom++; continue; }
+            }
+            if (idx <= 0) { _noGeometry++; _lNoGeom++; continue; }
 
             RecipeFlag fl = DrawRecipe.Flags(recipe);
             int bones = -1;
@@ -341,6 +362,14 @@ internal static unsafe class DbGui
             // keeps the depth mask on unless the pair is additive. Blended only when the recipe's class said so,
             // an item icon -- a texture swapped onto a model whose own texture is opaque -- painted its
             // transparent surround black, and a PLT icon its palette's first texel.
+            // Resolve/promote BEFORE Plt() and EnvMapped() so frame-0 PLT icons and env-mapped textures carry
+            // their resolved TexKind and .txi flags on the very first draw.
+            TexId diffId = DiffuseTexId(p, recipe);
+            if (!diffId.IsNull && !TexRegistry.Resident(diffId))
+            {
+                if (syncTex) TexRegistry.EnsureResidentSync(diffId);
+                else TexRegistry.PromoteUrgent(diffId);
+            }
             bool plt = Plt(p, recipe);
             bool envMapped = EnvMapped(p, recipe);
             uint tex = Texture(p, recipe);
@@ -383,12 +412,12 @@ internal static unsafe class DbGui
                     d.LightDir = light.Dir;
                 }
                 d.EnvMap = envMapped;
-                d.EnvTex = envMapped ? EnvTexOf(o) : 0;
+                d.EnvTex = envMapped ? EnvTexOf(o, syncTex) : 0;
                 Vector3 emi = SceneDb.PartSelfIllum[p] + SceneDb.ObjEmissive[o];
                 d.Emissive = new Vector4(emi, 1f);
             }
             // a map still loading keeps the baked texel for now, rather than a stage reading its stand-in as black
-            if (d.Content != 0 && !ContentTerms(p, recipe, out d.Con)) d.Content = 0;
+            if (d.Content != 0 && !ContentTerms(p, recipe, syncTex, out d.Con)) d.Content = 0;
             if (_dumpLayer && _dumpPartN < DumpParts)
             {
                 _dumpPartN++;
@@ -408,7 +437,7 @@ internal static unsafe class DbGui
     /// <summary>What part <paramref name="p"/>'s content pair reads beside its record, its object's own row included. A
     /// replay of the object's values frees that row, so this is asked per draw and a seated doll follows them. False
     /// while a map the material names is on its way.</summary>
-    private static bool ContentTerms(int p, int recipe, out GuiCapture.ConDraw con)
+    private static bool ContentTerms(int p, int recipe, bool syncTex, out GuiCapture.ConDraw con)
     {
         con = default;
         con.Feat = DrawRecipe.Feat(recipe);
@@ -418,6 +447,11 @@ internal static unsafe class DbGui
         {
             TexId id = SceneDb.PartTex(p, recipe, DrawRecipe.SlotOfUnit(k + 1));
             if (id.IsNull) continue;
+            if (!TexRegistry.Resident(id))
+            {
+                if (syncTex) TexRegistry.EnsureResidentSync(id);
+                else TexRegistry.PromoteUrgent(id);
+            }
             if (TexRegistry.TryResident(id, out uint name, out _)) con.Maps[k] = (int)name;
             else if (TexRegistry.StateOf(id) == TexState.Loading) return false;
         }
@@ -425,7 +459,7 @@ internal static unsafe class DbGui
     }
 
     /// <summary>The row <see cref="ContentTerms"/> gives part <paramref name="p"/> on <paramref name="recipe"/>.</summary>
-    internal static int ContentRowForSelfCheck(int p, int recipe) => ContentTerms(p, recipe, out GuiCapture.ConDraw c) ? c.Row : -2;
+    internal static int ContentRowForSelfCheck(int p, int recipe) => ContentTerms(p, recipe, syncTex: false, out GuiCapture.ConDraw c) ? c.Row : -2;
 
     /// <summary>The load screen panel's model, stock and every override of it that keeps the name.</summary>
     private const string LoadPanelModel = "pnl_loadscreen";
@@ -462,11 +496,16 @@ internal static unsafe class DbGui
     /// <summary>The GL texture an env-mapped part of object <paramref name="o"/> reflects: the map the game named for the
     /// object (<c>Gob::SetEnvironmentMap</c> @0x53f530). <c>DEFAULT</c>, a name that does not load and no name at all are the
     /// engine's null texture, which has no GL name, so the part takes the grey bake. 0 also while the named map is still loading.</summary>
-    private static int EnvTexOf(int o)
+    private static int EnvTexOf(int o, bool syncTex)
     {
         string? name = SceneDb.ObjEnvMap[o];
         if (name == null || name.Equals("default", StringComparison.OrdinalIgnoreCase)) return 0;
         if (!_envMaps.TryGetValue(name, out TexId id)) _envMaps[name] = id = TexRegistry.Acquire(name);
+        if (!TexRegistry.Resident(id))
+        {
+            if (syncTex) TexRegistry.EnsureResidentSync(id);
+            else TexRegistry.PromoteUrgent(id);
+        }
         return !TexRegistry.Final(id) && TexRegistry.TryDrawable(id, out uint gl, out _) ? (int)gl : 0;
     }
 
@@ -667,6 +706,15 @@ internal static unsafe class DbGui
         ServerLanes(new CX.Services.Nui.ModelLight(true, new Vector3(1f, 0.5f, 0f), Vector3.UnitX, new Vector3(0.1f, 0.2f, 0.4f)),
                     new Vector4(0.5f, 1f, 1f, 1f), 0.75f, out Vector4 sa, out Vector4 sc);
         check.Expect(sa == new Vector4(0.05f, 0.2f, 0.4f, 1f) && sc == new Vector4(0.5f, 0.5f, 0f, 0.75f), "a server light's lanes are its ambient and colour times the tint, the colour lane carrying the opacity");
+        // Oracle: sync texture loading gates pre-game native GUI and loading screens, never normal in-game HUD/panels.
+        check.Expect(ShouldSyncTextures(loadScreen: false, inModule: false, loadPanel: false),
+                     "pre-game native GUI (menu, connect dialog, character list) must load textures synchronously");
+        check.Expect(ShouldSyncTextures(loadScreen: true, inModule: true, loadPanel: false),
+                     "loading screens during an area transition must load textures synchronously");
+        check.Expect(ShouldSyncTextures(loadScreen: false, inModule: true, loadPanel: true),
+                     "pnl_loadscreen itself must load textures synchronously even on a fade edge");
+        check.Expect(!ShouldSyncTextures(loadScreen: false, inModule: true, loadPanel: false),
+                     "normal in-game panels must stay non-blocking (urgent queue, not main-thread sync)");
         log.Info(check.Ok ? "DbGui.SelfCheck: passed"
                           : "DbGui.SelfCheck: FAILED -- a GUI panel would paint its controls out of order, or a doll its metal see-through");
         return check.Ok;

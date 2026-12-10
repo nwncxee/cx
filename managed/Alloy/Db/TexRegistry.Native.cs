@@ -135,6 +135,7 @@ internal static unsafe partial class TexRegistry
         _handle[i] = 0;
         _name[i] = 0;
         _preview[i] = false;
+        _urg.Queued[i] = false;
         FreeDeps(i);
         _resref[i] = null;
         _cov[i] = TexCoverage.Unknown;
