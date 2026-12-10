@@ -43,6 +43,7 @@ internal static partial class TextAtlas
             {
                 if (!_tex.TryGetValue(p.Resref, out TexId id))
                     _tex[p.Resref] = id = TexRegistry.Acquire(p.Resref);
+                if (!TexRegistry.Resident(id)) TexRegistry.EnsureResidentSync(id);
                 if (!TexRegistry.TryResident(id, out uint h, out _))
                 {
                     if (++p.Waited == GiveUpFrames)

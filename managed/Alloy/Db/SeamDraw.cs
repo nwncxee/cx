@@ -78,6 +78,7 @@ internal static class SeamDraw
         // Once a frame, as the engine's own latch is: it is per run of GUI views, not per view.
         DbGui.NewFrame();
         DbCamera.NewFrame();   // latch every camera's previous position, once, as the engine does
+        CX.Ui.UiHostService.RefreshGateForDbFrame();
         long tPub = FrameZones.Now, fold0 = FrameZones.Ticks(FrameZones.Zone.DbFold);
         RenderSnapshot.Frame f = RenderSnapshot.Publish();   // Fold runs inside, ahead of TakeDirty
         FrameZones.Add(FrameZones.Zone.Publish, tPub, FrameZones.Ticks(FrameZones.Zone.DbFold) - fold0);

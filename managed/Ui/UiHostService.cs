@@ -350,6 +350,10 @@ public sealed unsafe class UiHostService : IExtenderService
     /// <summary>Layer <paramref name="layer"/>'s windows as last recorded.</summary>
     internal static UiDrawList Windows(UiLayer layer) => _layers[(int)layer];
 
+    /// <summary>Refresh <see cref="GameGate"/> ahead of DB-mode view draws so GUI scenes on a module-leave edge
+    /// see the current frame's <see cref="GameGate.InModule"/> immediately instead of the previous frame's.</summary>
+    internal static void RefreshGateForDbFrame() => RefreshGate();
+
     /// <summary>Record CX's own 2D windows for the frame Alloy draws, every layer, issuing nothing: Alloy's GUI pass
     /// replays them into its own frame. Game thread.</summary>
     internal static void RecordWindowsForDbFrame()

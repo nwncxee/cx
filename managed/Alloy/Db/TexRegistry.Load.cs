@@ -35,6 +35,10 @@ internal static unsafe partial class TexRegistry
     /// decoded whole on the fast queue (a TGA, a PLT, or an NWSync DDS) is not.</summary>
     private const int FastUploadsPerFrame = 64;
     private const long FastBytesPerFrame = 12L << 20;
+    /// <summary>Urgent GUI uploads per bracket outside the hold: drained ahead of world streaming so in-game panels
+    /// settle in one frame without starving or stalling on a huge minimap burst.</summary>
+    private const int UrgentUploadsPerFrame = 32;
+    private const long UrgentBytesPerFrame = 12L << 20;
     /// <summary>Full-queue upload byte ceiling per bracket outside the hold so burst streaming stays well inside
     /// Vulkan's staging budget and never forces a synchronous staging wait.</summary>
     private const long FullBytesPerFrame = 12L << 20;
@@ -100,8 +104,14 @@ internal static unsafe partial class TexRegistry
         public bool AutoRetry;
         /// <summary>Came off the fast queue: a preview pass, which a texture needing no preview finishes whole.</summary>
         public bool Fast;
+        /// <summary>Urgent GUI texture: runs ahead of world streaming with foreground I/O, no preview tail, and
+        /// synchronous GPU upload (no async transfer-queue frame lag).</summary>
+        public bool Urgent;
         /// <summary><see cref="Data"/> is a preview tail (native, from <see cref="TryTail"/>) rather than the full chain.</summary>
         public bool Tail;
+        /// <summary>Short-circuited in <see cref="Work"/> because the slot already landed (e.g. via synchronous load
+        /// or an urgent duplicate); <see cref="Finish"/> drops it without uploading or publishing.</summary>
+        public bool Skipped;
         /// <summary>The <c>.txi</c> grid and flipbook (<see cref="TxiMaterial"/>); <see cref="Pixels"/> is the whole
         /// image once <see cref="CutGrid"/> made the upload one cell of it.</summary>
         public int GridX = 1, GridY = 1, FullW;
@@ -186,12 +196,26 @@ internal static unsafe partial class TexRegistry
 
     private static readonly AsyncTransferState _async = new();
 
+    /// <summary>Urgent GUI streaming lane and synchronous foreground load state (owned in one class for static-gate compliance).</summary>
+    private sealed class UrgentState
+    {
+        public readonly Queue<Job> In = new();
+        public readonly Queue<Job> Out = new();
+        public readonly bool[] Queued = new bool[MaxSlots];
+        public int Pending;
+        public long OutBytes;
+        public long SyncLoads, UrgentPromotions;
+        /// <summary>Off-device self-check hook replacing GPU upload + handle mint inside <see cref="EnsureResidentSync"/>.</summary>
+        public Func<Job, (uint Name, ulong Handle, string? Why)>? SyncUploadStandIn;
+    }
+    private static readonly UrgentState _urg = new();
+
     /// <summary>Textures on their way in: being read and decoded, transferring asynchronously, or queued behind
     /// <see cref="MaxPending"/>. The streaming bar's texture term; 0 once an area has settled.</summary>
-    internal static int InFlight { get { lock (_gate) return _pending + _waiting.Count + _fastPending + _async.Count; } }
+    internal static int InFlight { get { lock (_gate) return _pending + _waiting.Count + _fastPending + _urg.Pending + _async.Count; } }
 
     /// <summary>Fast-queue textures still decoding/uploading or waiting in <see cref="_landed"/> to be filed.</summary>
-    internal static int FastInFlight { get { lock (_gate) return _fastPending + _landed.Count + _async.Count; } }
+    internal static int FastInFlight { get { lock (_gate) return _fastPending + _urg.Pending + _landed.Count + _async.Count; } }
     private static bool _worker;
     /// <summary>Per worker: the file handles each one keeps open.</summary>
     [ThreadStatic] private static Handles? _handles;
@@ -221,22 +245,281 @@ internal static unsafe partial class TexRegistry
                 return;
             }
         }
-        Offer(i, fast);
+        Offer(i, fast, urgent: false);
     }
 
-    private static void Offer(int i, bool fast)
+    /// <summary>Promote an in-game GUI texture still in <see cref="TexState.Loading"/> onto the urgent worker lane,
+    /// ahead of world textures, NWSync demotion, preview tails, background I/O throttling, and async transfer lag.
+    /// Non-blocking; at most one urgent job is queued per slot load. Game thread.</summary>
+    internal static void PromoteUrgent(TexId id)
+    {
+        if (Resident(id) || !Valid(id)) return;
+        int i = id.Index;
+        if (_state[i] != TexState.Loading || _urg.Queued[i]) return;
+        lock (_lock)
+        {
+            if (!Valid(id) || _state[i] != TexState.Loading || (_name[i] != 0 && !_preview[i]) || _urg.Queued[i]) return;
+            _urg.Queued[i] = true;
+        }
+        if (!ResLocate.Ready && !ResLocate.Attach(out _))
+        {
+            lock (_lock) _urg.Queued[i] = false;
+            return;
+        }
+        _urg.UrgentPromotions++;
+        Offer(i, fast: false, urgent: true);
+    }
+
+    /// <summary>Ensure <paramref name="id"/> is fully resident on the device right now (game/device thread only),
+    /// bypassing worker queues, NWSync demotion, 64 px preview tails, background I/O throttling, and transfer-queue
+    /// frame lag. Used for loading screens, pre-game native GUI panels, and bitmap fonts so frame 0 draws complete
+    /// artwork instead of floating text or a blank loading screen. Returns true once fully resident (never a preview).</summary>
+    internal static bool EnsureResidentSync(TexId id)
+    {
+        if (Resident(id)) return true;
+        if (!Valid(id)) return false;
+        int i = id.Index;
+        if (_state[i] == TexState.Failed) return false;
+
+        bool standInUpload = _urg.SyncUploadStandIn != null;
+        if (!standInUpload)
+        {
+            if (VkTextures.Device(_log) is not CX.Graphics.Rhi.VkBackend vk || !vk.OnOwnThread)
+                return false;
+        }
+
+        string resref;
+        uint gen, rev;
+        TexKind reqKind;
+        bool cuts;
+        lock (_lock)
+        {
+            if (!Valid(id)) return false;
+            if (_name[i] != 0 && !_preview[i]) return true;
+            if (_state[i] == TexState.Failed) return false;
+            resref = _resref[i] ?? "";
+            gen = _gen[i];
+            rev = cxrs_tex_slot_revision(_tbl, i);
+            reqKind = _requestedKind[i];
+            cuts = _cuts[i];
+        }
+
+        bool standInRes = _resStandIn.Read != null;
+        if (!standInRes && !ResLocate.Ready && !ResLocate.Attach(out _))
+            return false;
+
+        Job j = Rent();
+        try
+        {
+            ResetJob(j, i, gen, rev, resref, reqKind, cuts, fast: false, urgent: true);
+            string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
+            bool isRaw = false;
+            if (txi != null)
+            {
+                TxiSampler(i, txi);
+                TxiMaterial(i, txi, j);
+                j.BumpyShiny = TxiNamesBumpyShiny(txi);
+                j.EnvMap = TxiNamesEnvMap(txi);
+                isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
+            }
+            lock (_lock)
+            {
+                if (!CurrentImage(id, rev)) return false;
+                if (_name[i] != 0 && !_preview[i]) return true;
+                j.Clamp = _clamp[i];
+                j.Nearest = _nearest[i];
+                j.Mip = _mipmap[i];
+            }
+
+            if (standInRes)
+            {
+                if (!ReadStandInSync(j, resref, reqKind, isRaw))
+                {
+                    if (j.Why != null && !j.AutoRetry) FailSync(id, rev, j.Why, j.Retry);
+                    return false;
+                }
+            }
+            else
+            {
+                uint* resId = stackalloc uint[ResLocate.ResIdWords];
+                if (!LocateFor(resref, reqKind, isRaw, resId, out j.Loc, out TexKind found, out string? locateWhy))
+                {
+                    FailSync(id, rev, locateWhy ?? "no resource", retry: false);
+                    return false;
+                }
+                j.Kind = found;
+                long stamp = j.Loc.Kind == KindLoose ? LooseStamp(j.Loc.Path) : 0;
+                lock (_lock)
+                {
+                    if (!CurrentImage(id, rev)) return false;
+                    if (_name[i] != 0 && !_preview[i]) return true;
+                    _kind[i] = found;
+                    _src.Loc[i] = j.Loc;
+                    _src.LooseStamp[i] = stamp;
+                    _src.Raw[i] = isRaw;
+                    cxrs_tex_bump_serial(_tbl);
+                    SyncTableLocked();
+                }
+
+                if (j.Loc.Kind == KindNwSync)
+                {
+                    NwSyncWork(j, background: false);
+                }
+                else
+                {
+                    NwSyncReader.BeginForeground();
+                    try
+                    {
+                        if (!(_handles ??= new Handles()).Read(j.Loc, out ReadOnlySpan<byte> raw, out string? readWhy))
+                            j.Why = readWhy ?? "the read failed";
+                        else
+                            Decode(j, raw);
+                    }
+                    finally { NwSyncReader.EndForeground(); }
+                }
+                if (j.Why != null)
+                {
+                    // Transient lock (SQLITE_BUSY): keep slot Loading so async/retry recovers without stranding white.
+                    if (j.AutoRetry) return false;
+                    FailSync(id, rev, j.Why, j.Retry);
+                    return false;
+                }
+            }
+
+            lock (_lock)
+            {
+                if (!CurrentImage(id, rev)) return false;
+                if (_name[i] != 0 && !_preview[i]) return true;
+            }
+
+            uint name;
+            ulong handle;
+            string? upWhy;
+            if (standInUpload)
+            {
+                (name, handle, upWhy) = _urg.SyncUploadStandIn!(j);
+            }
+            else
+            {
+                name = Upload(j, out upWhy);
+                handle = name != 0 ? MintHandle(name, j.Resref) : 0;
+            }
+            if (name == 0)
+            {
+                FailSync(id, rev, upWhy ?? "the driver refused the upload", retry: true);
+                return false;
+            }
+
+            lock (_lock)
+            {
+                if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i]))
+                {
+                    DropValue(handle);
+                    _graveyard.Enqueue(name);
+                    return Resident(id);
+                }
+                _mean[i] = j.Mean;
+                _meanOk[i] = j.MeanOk;
+                // Upload already read _clamp/_nearest/_mipmap; drop any pending sampler clone wish if unchanged.
+                if (_samplerWish[i] && _clamp[i] == j.Clamp && _nearest[i] == j.Nearest && _mipmap[i] == j.Mip)
+                    _samplerWish[i] = false;
+                cxrs_tex_check_arrival(_tbl, id.Value, rev);
+                _urg.Queued[i] = false;
+            }
+            if (!standInUpload)
+            {
+                FileCycle(j);
+                FileArturo(j);
+            }
+            _busyRetry.Attempts[i] = 0;
+            Land(id, name, j.Bytes, handle, j.Cov, j.BumpyShiny, j.EnvMap, j.CovWhy, j.PltLayers, j.CovHoles, j.CovGraded);
+            _urg.SyncLoads++;
+            return Resident(id);
+        }
+        finally { Recycle(j); }
+    }
+
+    private static bool ReadStandInSync(Job j, string resref, TexKind reqKind, bool isRaw)
+    {
+        Span<ushort> types = stackalloc ushort[3];
+        int nTypes;
+        if (reqKind == TexKind.Plt) { types[0] = PltResType; nTypes = 1; }
+        else
+        {
+            types[0] = isRaw ? TgaResType : DdsResType;
+            types[1] = isRaw ? DdsResType : TgaResType;
+            types[2] = PltResType;
+            nTypes = reqKind == TexKind.Plain ? 2 : 3;
+        }
+        string? why = null;
+        for (int t = 0; t < nTypes; t++)
+        {
+            ushort rt = types[t];
+            byte[]? raw = _resStandIn.Read!(resref, rt, out string? readWhy);
+            if (raw != null)
+            {
+                TexKind found = rt == PltResType ? TexKind.Plt : TexKind.Plain;
+                j.Kind = found;
+                j.Loc = new TexLocation(0, 0, resref, 0, raw.Length, raw.Length, false, rt);
+                lock (_lock)
+                {
+                    if (!CurrentImage(j.Id, j.Revision)) return false;
+                    _kind[j.Slot] = found;
+                    cxrs_tex_bump_serial(_tbl);
+                    SyncTableLocked();
+                }
+                Decode(j, raw);
+                return j.Why == null;
+            }
+            if (readWhy != null) why ??= readWhy;
+        }
+        j.Why = why ?? "no DDS, TGA or PLT resource of that name";
+        return false;
+    }
+
+    private static void FailSync(TexId id, uint rev, string why, bool retry)
+    {
+        int i = id.Index;
+        lock (_lock)
+        {
+            if (!CurrentImage(id, rev) || (_name[i] != 0 && !_preview[i]) || _state[i] == TexState.Failed)
+                return;
+            _urg.Queued[i] = false;
+        }
+        _busyRetry.Attempts[i] = 0;
+        Fail(i, why, retry);
+    }
+
+    private static void ResetJob(Job j, int i, uint gen, uint rev, string resref, TexKind kind, bool cuts, bool fast, bool urgent)
+    {
+        j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = kind;
+        j.Loc = default; j.TxiLoc = default; j.RawLoc = default;
+        j.Data = null; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Retry = false; j.AutoRetry = false;
+        j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0;
+        j.Fast = fast; j.Urgent = urgent; j.Tail = false; j.Skipped = false;
+        j.Pixels = null; j.FullW = 0; j.Ripple = null;
+        j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Arturo = default;
+        j.Compressed = false; j.GenMips = false; j.Clamp = false; j.Nearest = false; j.Mip = true;
+        j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.CovWhy = null;
+        j.Mean = default; j.MeanOk = false;
+        j.BumpyShiny = false; j.EnvMap = false;
+    }
+
+    private static void Offer(int i, bool fast, bool urgent = false)
     {
         string resref = _resref[i] ?? "";
         uint gen, rev;
-        lock (_lock) { gen = _gen[i]; rev = cxrs_tex_slot_revision(_tbl, i); }
+        TexKind kind;
+        bool cuts;
+        lock (_lock)
+        {
+            gen = _gen[i];
+            rev = cxrs_tex_slot_revision(_tbl, i);
+            kind = urgent ? _requestedKind[i] : _kind[i];
+            cuts = _cuts[i];
+        }
         Job j = Rent();
-        j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = _kind[i];
-        j.Data = null; j.Chained = false; j.Cuts = _cuts[i]; j.Why = null; j.Retry = false; j.AutoRetry = false; j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0; j.Fast = fast; j.Tail = false;
-        j.TxiLoc = default; j.RawLoc = default;
-        j.Pixels = null; j.FullW = 0; j.Ripple = null;
-        j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Arturo = default;
-        j.Compressed = false; j.GenMips = false; j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.MeanOk = false;
-        j.BumpyShiny = false; j.EnvMap = false;
+        ResetJob(j, i, gen, rev, resref, kind, cuts, fast, urgent);
         bool isRaw = false;
         // The .txi is its own resource (CResHelper<CResTXI,2022>). Only the in-memory table lookup happens on the
         // game thread; the file/NWSync read and parse run on cx-tex so streaming textures never stall the main loop.
@@ -256,7 +539,16 @@ internal static unsafe partial class TexRegistry
         j.Clamp = _clamp[i]; j.Nearest = _nearest[i]; j.Mip = _mipmap[i];
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
         if (!LocateFor(resref, j.Kind, isRaw, resId, out j.Loc, out TexKind found, out string? why))
-        { Recycle(j); lock (_lock) cxrs_tex_set_pend(_tbl, i, PendNone); Fail(i, why ?? "no resource"); return; }
+        {
+            Recycle(j);
+            lock (_lock)
+            {
+                _urg.Queued[i] = false;
+                if (!urgent) cxrs_tex_set_pend(_tbl, i, PendNone);
+            }
+            FailSync(TexId.Make(i, gen), rev, why ?? "no resource", retry: false);
+            return;
+        }
         if (!j.TxiLoc.IsNull && found != TexKind.Plt && j.Loc.ResType != TgaResType)
         {
             if (LocateFor(resref, j.Kind, raw: true, resId, out TexLocation rawLoc, out _, out _) && rawLoc.ResType == TgaResType)
@@ -265,8 +557,8 @@ internal static unsafe partial class TexRegistry
         // NWSync blobs have no 64 px preview tail (TryTail is skipped to avoid double SQLite+zstd reads), so
         // putting 1,000+ full-res NWSync textures on _inFast blocks LightmapBake.Hold for 8-15 s after charts
         // and lightmaps finish. Route them onto the normal streaming queue so cx-tex still loads them during
-        // LoadArea + Hold without stalling the loading screen on distant city textures.
-        if (fast && j.Loc.Kind == KindNwSync)
+        // LoadArea + Hold without stalling the loading screen on distant city textures. Urgent GUI textures bypass this.
+        if (!urgent && fast && j.Loc.Kind == KindNwSync)
         {
             fast = false;
             j.Fast = false;
@@ -301,7 +593,8 @@ internal static unsafe partial class TexRegistry
         StartWorker();
         lock (_gate)
         {
-            if (fast) { _fastPending++; _inFast.Enqueue(j); }
+            if (urgent) { _urg.Pending++; _urg.In.Enqueue(j); }
+            else if (fast) { _fastPending++; _inFast.Enqueue(j); }
             else { _pending++; _in.Enqueue(j); }
             Monitor.Pulse(_gate);
         }
@@ -467,6 +760,8 @@ internal static unsafe partial class TexRegistry
         j.Why = null;
         j.Retry = false;
         j.AutoRetry = false;
+        j.Urgent = false;
+        j.Skipped = false;
         if (j.Data != null)
         {
             if (j.Tail) NativeMemory.Free(j.Data);
@@ -498,6 +793,7 @@ internal static unsafe partial class TexRegistry
                             bool hold = LightmapBake.Hold;
                             long fastCap = hold ? HoldOutFastByteCap : OutFastByteCap;
                             long fullCap = hold ? HoldOutByteCap : OutByteCap;
+                            if (_urg.In.Count > 0) { j = _urg.In.Dequeue(); break; }
                             bool canFast = _inFast.Count > 0 && _outFastState.Bytes < fastCap;
                             bool canFull = _in.Count > 0 && _outState.Bytes < fullCap;
                             if (canFast) { j = _inFast.Dequeue(); break; }
@@ -509,7 +805,8 @@ internal static unsafe partial class TexRegistry
                     catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; }
                     lock (_gate)
                     {
-                        if (j.Fast) { _outFast.Enqueue(j); _outFastState.Bytes += j.Bytes; }
+                        if (j.Urgent) { _urg.Out.Enqueue(j); _urg.OutBytes += j.Bytes; }
+                        else if (j.Fast) { _outFast.Enqueue(j); _outFastState.Bytes += j.Bytes; }
                         else { _out.Enqueue(j); _outState.Bytes += j.Bytes; }
                     }
                 }
@@ -522,7 +819,12 @@ internal static unsafe partial class TexRegistry
     /// <see cref="NwSyncReader"/> and not through a file handle.</summary>
     private static void Work(Job j)
     {
-        bool bg = !LightmapBake.Hold;
+        lock (_lock)
+        {
+            if (!CurrentImage(j.Id, j.Revision) || (_name[j.Slot] != 0 && !_preview[j.Slot]))
+            { j.Skipped = true; return; }
+        }
+        bool bg = !j.Urgent && !LightmapBake.Hold;
         if (!j.TxiLoc.IsNull && !ApplyWorkerTxi(j, bg)) return;
         if (j.Loc.Kind == KindNwSync) { NwSyncWork(j, bg); return; }
         if (bg) NwSyncReader.WaitBackgroundIo(acquirePermit: false);
@@ -578,7 +880,7 @@ internal static unsafe partial class TexRegistry
         int i = j.Slot;
         lock (_lock)
         {
-            if (!CurrentImage(j.Id, j.Revision)) return;
+            if (!CurrentImage(j.Id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
             bool clamp = _clamp[i], nearest = _nearest[i], mip = _mipmap[i];
             TxiSamplerWords(txi, ref clamp, ref nearest, ref mip);
             if ((_samplerOverrides[i] & SamplerOverrides.Clamp) == 0) _clamp[i] = clamp;
@@ -910,15 +1212,33 @@ internal static unsafe partial class TexRegistry
         CX.Graphics.Rhi.VkBackend? vk = VkTextures.Device(_log);
         PollAsyncUploads(vk);
         bool useAsync = !hold && vk != null && vk.HasTransfer;
+        int urgentCap = hold ? 256 : UrgentUploadsPerFrame;
+        long urgentByteCap = hold ? 128L << 20 : UrgentBytesPerFrame;
         int fastCap = hold ? 256 : FastUploadsPerFrame;
         long fastByteCap = hold ? 128L << 20 : FastBytesPerFrame;
         int fullCap = hold ? 64 : UploadsPerFrame;
         long fullByteCap = hold ? 128L << 20 : FullBytesPerFrame;
         long totalByteCap = hold ? 256L << 20 : TotalBytesPerFrame;
-        long fastBytes = 0, fullBytes = 0, totalBytes = 0;
-        bool wokeFast = false, wokeFull = false;
+        long urgentBytes = 0, fastBytes = 0, fullBytes = 0, totalBytes = 0;
+        bool wokeUrgent = false, wokeFast = false, wokeFull = false;
         long drainStart = System.Diagnostics.Stopwatch.GetTimestamp();
         long drainBudget = hold ? long.MaxValue : (long)(UploadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
+        for (int n = 0; n < urgentCap && urgentBytes < urgentByteCap && totalBytes < totalByteCap; n++)
+        {
+            if (n > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - drainStart >= drainBudget) break;
+            Job j;
+            lock (_gate)
+            {
+                if (_urg.Out.Count == 0) break;
+                j = _urg.Out.Dequeue();
+                _urg.Pending--;
+                _urg.OutBytes = Math.Max(0, _urg.OutBytes - j.Bytes);
+                wokeUrgent = true;
+            }
+            urgentBytes += j.Bytes;
+            totalBytes += j.Bytes;
+            try { Finish(j, asyncVk: null); } finally { Recycle(j); }
+        }
         for (int n = 0; n < fastCap && fastBytes < fastByteCap && totalBytes < totalByteCap; n++)
         {
             if (n > 0 && System.Diagnostics.Stopwatch.GetTimestamp() - drainStart >= drainBudget) break;
@@ -953,7 +1273,7 @@ internal static unsafe partial class TexRegistry
             totalBytes += j.Bytes;
             try { Finish(j, useAsync ? vk : null); } finally { Recycle(j); }
         }
-        if (wokeFast || wokeFull) lock (_gate) Monitor.PulseAll(_gate);
+        if (wokeUrgent || wokeFast || wokeFull) lock (_gate) Monitor.PulseAll(_gate);
         if (useAsync)
         {
             _async.DoneTags.Clear();
@@ -1002,7 +1322,7 @@ internal static unsafe partial class TexRegistry
             uint tag = st.DoneTags[k];
             if (!st.Pending.Remove(tag, out AsyncPendingTex p)) continue;
             bool current;
-            lock (_lock) current = CurrentImage(p.Id, p.Revision);
+            lock (_lock) current = CurrentImage(p.Id, p.Revision) && !(_name[p.Slot] != 0 && !_preview[p.Slot]);
             if (!current)
             {
                 vk.Destroy(p.Image);
@@ -1095,10 +1415,11 @@ internal static unsafe partial class TexRegistry
     /// at the frame's own point.</summary>
     private static void Finish(Job j, CX.Graphics.Rhi.VkBackend? asyncVk = null)
     {
+        if (j.Skipped) return;
         int i = j.Slot;
         if ((uint)i >= MaxSlots) return;
         TexId id = j.Id;
-        lock (_lock) if (!CurrentImage(id, j.Revision)) return;
+        lock (_lock) if (!CurrentImage(id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
         if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, j.Why, Retry: j.Retry, AutoRetry: j.AutoRetry)); return; }
         if (asyncVk != null && AsyncTransferEligible(j))
         {
@@ -1161,6 +1482,13 @@ internal static unsafe partial class TexRegistry
                 if (l.Name != 0) _graveyard.Enqueue(l.Name);
                 return;
             }
+            if ((_name[id.Index] != 0 && !_preview[id.Index]) || (l.Why != null && _state[id.Index] == TexState.Failed))
+            {
+                DropValue(l.Handle);
+                if (l.Name != 0) _graveyard.Enqueue(l.Name);
+                return;
+            }
+            if (!l.Preview) _urg.Queued[id.Index] = false;
         }
         if (l.Why != null)
         {
@@ -1168,7 +1496,12 @@ internal static unsafe partial class TexRegistry
             _busyRetry.Attempts[id.Index] = 0;
             Fail(id.Index, l.Why, l.Retry);
         }
-        else if (l.Preview) { _busyRetry.Attempts[id.Index] = 0; LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded); Enqueue(id.Index); }
+        else if (l.Preview)
+        {
+            _busyRetry.Attempts[id.Index] = 0;
+            LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded);
+            if (!_urg.Queued[id.Index]) Enqueue(id.Index);
+        }
         else { _busyRetry.Attempts[id.Index] = 0; Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded); }
     }
 
@@ -1315,6 +1648,7 @@ internal static unsafe partial class TexRegistry
             if (o.BecameResident != 0) { _handle[i] = handle; if (handle != 0) _mints++; }
             else { DropValue(handle); _handle[i] = 0; }
             _preview[i] = false;
+            _urg.Queued[i] = false;
             SyncSlotLocked(i);
             SyncTableLocked();
             _uploads++;
@@ -1397,6 +1731,7 @@ internal static unsafe partial class TexRegistry
             NativeFail o = default;
             bool hadPreview = _preview[i];
             cxrs_tex_fail(_tbl, i, retry ? _clk.Clock.NowMs + RetryMs : 0, &o);
+            _urg.Queued[i] = false;
             _failed++;
             MaskSettled(i);
             StreamMaskFailedLocked(i, TexId.Make(i, _gen[i]), hadPreview);
@@ -1577,6 +1912,7 @@ internal static unsafe partial class TexRegistry
                 _handle[i] = 0;
                 _name[i] = 0;
                 _preview[i] = false;
+                _urg.Queued[i] = false;
                 SyncSlotLocked(i);
                 SyncTableLocked();
                 BumpInvalidateLocked();

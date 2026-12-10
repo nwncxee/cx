@@ -345,6 +345,7 @@ internal static unsafe partial class TexRegistry
     private static void ResetImageProperties(int i)
     {
         _src.Loc[i] = default; _src.LooseStamp[i] = 0;
+        _urg.Queued[i] = false;
         _kind[i] = _requestedKind[i];
         _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _holes[i] = 0; _graded[i] = 0; _pltLayers[i] = 0;
         _bumpyShiny[i] = false; _envMap[i] = false; _txiBlend[i] = 0; _txiDecal[i] = false;
@@ -897,6 +898,8 @@ internal static unsafe partial class TexRegistry
     internal static void SessionBegins()
     {
         lock (_loudOnce) _loudOnce.Clear();
+        _urg.SyncLoads = 0;
+        _urg.UrgentPromotions = 0;
     }
 
     /// <summary>The <c>[alloy]</c> period line.</summary>
@@ -915,6 +918,7 @@ internal static unsafe partial class TexRegistry
              + $", {peakBytes / (1 << 20)} MiB peak), {_acquires} acquires ({_hits} shared), {_uploads} uploaded"
              + $", {_mints} handles, {_marks} arrival marks, {_evicted} evicted, {_reloads} reloaded"
              + $", {_previews} previews first ({Workers} decode workers), {CycleNote()}{ArturoNote()}"
+             + (_urg.SyncLoads == 0 && _urg.UrgentPromotions == 0 ? "" : $", {_urg.SyncLoads} sync, {_urg.UrgentPromotions} urgent")
              + (_failed == 0 ? "" : $", {_failed} FAILED (white stand-in)")
              + (_full == 0 ? "" : $", {_full} REFUSED (table full)")
              + (_samplerAsks == 0 ? "" : $", {_samplerDone}/{_samplerAsks} sampler change(s) applied")
