@@ -11,7 +11,7 @@
 #   tools/live/run-live.sh --menu              # boot to the MAIN MENU and stop there (no module at all)
 #   tools/live/run-live.sh --connect HOST:PORT --keys 'script'   # join a running server; the keys drive the login
 #   tools/live/run-live.sh --menu --saves DIR  # ...with saved games copied in, so Load has something
-#   tools/live/run-live.sh --menu --expect-exit 25 --keys 'sleep:6000;click:640,524'
+#   tools/live/run-live.sh --menu --expect-exit 25 --keys 'sleep:6000;click:640,655'
 #                                              # ...and PASS only if that click made the client quit: a
 #                                              # binary "GUI picking works" signal that needs no screenshot
 #
@@ -160,6 +160,9 @@ command -v gamescope >/dev/null || { echo "run-live: gamescope not installed" >&
 LIVE_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock"
 mkdir -p "$(dirname "$LIVE_LOCK")"
 exec 9>"$LIVE_LOCK"
+if ! flock -n 9; then
+    echo "run-live: another live run holds $LIVE_LOCK -- waiting for it (up to 40 min)"
+fi
 flock -w 2400 9 || { echo "run-live: waited 40 min for $LIVE_LOCK -- giving up" >&2; exit 2; }
 if pgrep -x nwmain-linux >/dev/null; then
     echo "run-live: a client is already running (pgrep nwmain-linux) -- refusing to start a second" >&2
@@ -355,8 +358,10 @@ START_EPOCH=$(date +%s.%N)
     live_isolate "$RUN_TAG"
     # A Vulkan layer a measuring run asks for goes to the client alone: loaded into gamescope too, the layer chain
     # recursed through Mesa's device_select until gamescope overflowed its stack and never started an Xwayland.
+    # The caller's LD_LIBRARY_PATH goes to the client alone too: a dev shell's puts its own libstdc++ first, and
+    # gamescope then stops at load ("GLIBCXX_... not found") before it starts an Xwayland.
     CLIENT_ENV=(env)
-    for v in VK_ADD_LAYER_PATH VK_INSTANCE_LAYERS; do
+    for v in VK_ADD_LAYER_PATH VK_INSTANCE_LAYERS LD_LIBRARY_PATH; do
         [ -n "${!v:-}" ] && CLIENT_ENV+=("$v=${!v}")
         unset "$v"
     done
