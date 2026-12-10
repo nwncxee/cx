@@ -36,9 +36,11 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>This frame's fog, packed the way every Alloy stage reads it -- enable, start, end and
     /// 1/(end-start). Read out of <see cref="FrameInputs"/> (straight off <c>Scene+0x140</c>) rather than
     /// <c>GLRender::m_fog</c>, so a frame where the engine drew nothing still fogs correctly.</summary>
-    private static Vector4 PackFog()
+    private static Vector4 PackFog(bool radial)
     {
-        float start = FrameInputs.FogStart, end = FrameInputs.FogEnd, span = end - start;
+        float end = FrameInputs.FogEnd;
+        float start = SceneFog.EffectiveStart(FrameInputs.FogStart, end, radial);
+        float span = end - start;
         return new Vector4(FrameInputs.FogOn ? 1f : 0f, start, end, span != 0f ? 1f / span : 0f);
     }
 
@@ -47,10 +49,10 @@ public sealed unsafe partial class AlloyRenderer
     /// takes all of them from here, or two stages fog the same fragment differently.</summary>
     internal static void UploadFog(in FeatLoc loc)
     {
-        LooseBlock.Set(loc.Fog, PackFog());
+        Vector3 origin = SceneFog.Origin(out bool radial);
+        LooseBlock.Set(loc.Fog, PackFog(radial));
         UploadFogColour(loc.FogColor);
         LooseBlock.Set(loc.Eye, _eyePos);
-        Vector3 origin = SceneFog.Origin(out bool radial);
         LooseBlock.Set(loc.FogOrigin, origin.X, origin.Y, origin.Z, radial ? 1f : 0f);
         // The height layer is anchored to the player's feet: an area carries no ground plane to read, and
         // the runtime block is where the engine keeps the one position that tracks them.

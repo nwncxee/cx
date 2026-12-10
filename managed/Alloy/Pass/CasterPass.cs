@@ -303,7 +303,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         bool sunLit = sun && FrameInputs.HasAreaDiffuse && MathF.Max(FrameInputs.AreaDiffuse.X, MathF.Max(FrameInputs.AreaDiffuse.Y, FrameInputs.AreaDiffuse.Z)) > SunDarkBelow;
         if (sunLit && _was.SunDark) _invalidate = true;
         _was.SunDark = !sunLit;
-        if (sunLit || (_cubeLights > 0 && FrameInputs.LocalLightCount > 0) || (sun && Weather.CoverWanted) || LightmapBake.WantsGather)
+        if (sunLit || (_cubeLights > 0 && FrameInputs.LocalLightCount > 0) || (FrameInputs.HasCamera && Weather.CoverWanted) || LightmapBake.WantsGather)
         {
             AlloyRenderer.Step("shadow bracket: caster programs and the gather staging");
             if (onVk) _gStaged = GatherStage();
@@ -330,7 +330,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
                     if (onVk) CubePass(focus);
                     break;
                 case PassId.RainCover:
-                    coverRan = CoverPass(focus, sun);
+                    coverRan = CoverPass(focus, FrameInputs.HasCamera);
                     break;
                 case PassId.SkyMap:
                     skyRan = SkyPass(sun);

@@ -23,18 +23,24 @@ internal static unsafe partial class EmitterSim
         Advance(ref slot, ref e, IntPtr.Zero, dt);
     }
 
-    /// <summary>Does the fog take this emitter as ground mist this frame? Asked by its model's resref and its
-    /// node's name, at its world position, reaching its view radius; negative hits are cached on <see cref="EmitterDef"/>.</summary>
+    /// <summary>Does the fog take this emitter as ground mist this frame? Static model/node matching is cached on
+    /// <see cref="EmitterDef"/>; per-instance floor/capacity acceptance runs each frame so overflow or sunken emitters
+    /// fall back to vanilla sprites without poisoning the shared definition cache.</summary>
     private static bool Mist(int part, in Emitter e)
     {
         ModelDef m = SceneDb.PartModel[part]!;
         NodeDef nd = m.Nodes[SceneDb.PartNode[part]];
         EmitterDef? d = nd.Emitter;
-        if (d != null && d.TryGetKnownMist(m, nd.Name, out bool isMist))
-            return isMist && MistEmitters.Take(m.Name, nd.Name, e.WorldPos, e.ViewRadius);
-        bool took = MistEmitters.Take(m.Name, nd.Name, e.WorldPos, e.ViewRadius);
-        if (d != null) d.RememberMist(m, nd.Name, took);
-        return took;
+        if (d != null)
+        {
+            if (!d.TryGetKnownMist(m, nd.Name, out bool isMist))
+            {
+                isMist = MistEmitters.Matches(m.Name, nd.Name);
+                d.RememberMist(m, nd.Name, isMist);
+            }
+            return isMist && MistEmitters.TakeMatched(e.WorldPos, e.ViewRadius);
+        }
+        return MistEmitters.Take(m.Name, nd.Name, e.WorldPos, e.ViewRadius);
     }
 
     /// <summary>Step one non-chunk emitter: the inherit basis, then its mode, then its mover.</summary>

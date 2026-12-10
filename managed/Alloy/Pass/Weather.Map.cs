@@ -64,11 +64,11 @@ internal static unsafe partial class Weather
 
     /// <summary>R4: the film is live, so the cluster build may rank reflection candidates and the lit stage
     /// may walk them. 0 = the build and the stage run exactly as they do on a dry frame.</summary>
-    internal static bool Film => Enabled.V && !_off && !FrameInputs.Interior && _wet > 0f && FilmLights.V;
+    internal static bool Film => Enabled.V && !_off && _wet > 0f && FilmLights.V;
 
     /// <summary>The map is allocated, has been touched by rain, belongs to the current area and is fit to read.</summary>
     internal static bool MapLive => MapHeld && _vks.MapWetted && _mapArea == FrameInputs.AreaPtr
-                                    && !_mapClear && Map.V && !_off && !FrameInputs.Interior;
+                                    && !_mapClear && Map.V && !_off;
 
     /// <summary>The metres a point may stand under the latched surface and still count as open to the sky.
     /// The cover edge knob feathers it, so a lip reads the same way the shelter test does.</summary>

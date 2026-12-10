@@ -53,7 +53,7 @@ internal static unsafe partial class Weather
     internal static float Density;
     /// <summary>The share of one whole rain the far veil in the fog froxels carries: the area's density times the
     /// density dial, halved for snow as the lattice's own instance count is, and 0 wherever Alloy draws nothing.</summary>
-    internal static float VeilShare => _off || _failed || !Enabled.V || FrameInputs.Interior
+    internal static float VeilShare => _off || _failed || !Enabled.V
                                     || CurrentKind == Kind.None || Density <= 0f
         ? 0f : Math.Clamp(Density * DensityScale.V * (CurrentKind == Kind.Snow ? 0.5f : 1f), 0f, 1f);
 

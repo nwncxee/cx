@@ -37,13 +37,14 @@ public sealed unsafe partial class CasterPass
     /// <summary>The cover light's <see cref="ShadowMath.LatchUpX"/> latch: rain falls within a few degrees of vertical.</summary>
     private static bool _coverUpX;
 
-    /// <summary>The shadow bracket's cover slot: bake or hold. <paramref name="sun"/> is the cascades' own
-    /// exterior gate -- the array only exists past it, and an interior has no sky to fall from. True when the
-    /// pass evaluated and either held or rendered the cover map.</summary>
-    private static bool CoverPass(Vector3 focus, bool sun)
+    /// <summary>The shadow bracket's cover slot: bake or hold. <paramref name="hasCamera"/> guards the focus
+    /// read; unlike sun cascades, precipitation cover follows active weather even in interior-flagged areas
+    /// because vanilla NWN allows scripted weather there too. True when the pass evaluated and either held or
+    /// rendered the cover map.</summary>
+    private static bool CoverPass(Vector3 focus, bool hasCamera)
     {
         // what arrived while no weather wanted the map was never noted, so the next want bakes afresh
-        if (!sun || !Weather.CoverWanted || !VkArmed) { CoverVp = default; _coverBaked = false; return false; }
+        if (!hasCamera || !Weather.CoverWanted || !VkArmed) { CoverVp = default; _coverBaked = false; return false; }
         Vector3 dir = Weather.CoverDir;
         float radius = Weather.CoverRange.V, margin = radius;
         float slack = radius * CoverSlack;

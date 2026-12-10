@@ -86,16 +86,16 @@ internal static unsafe partial class Weather
     internal static bool Footstep(IntPtr creature)
     {
         if (_off || !Enabled.V || creature == IntPtr.Zero) return false;
-        bool outdoors = !FrameInputs.Interior;
+        bool weatherSurface = !FrameInputs.Interior || (CurrentKind != Kind.None && Density > 0f) || _wet > 0f || _snow > 0f;
         var o = new CNWCObject(creature);
         Vector3 p = o.Position, f = o.Orientation;
         Vec3 at = new() { X = p.X, Y = p.Y, Z = p.Z };
-        bool open = outdoors && CasterPass.CoverOpen(p);
-        if (outdoors && !open) _stepCounts.Sheltered++;
+        bool open = weatherSurface && CasterPass.CoverOpen(p);
+        if (weatherSurface && !open) _stepCounts.Sheltered++;
         int surface = _wetArmed && o.AreaPtr != IntPtr.Zero ? EngineFn.AreaGetSurfaceMaterial(o.AreaPtr, VectorArg.Of(&at)) : -1;
         StepFacts s = Facts(creature, o.Id, p, new Vector2(f.X, f.Y), open, surface, o.AreaPtr);
         if (Shown(o)) StepDown(in s, TrackNow);
-        if (!outdoors) return false;
+        if (!weatherSurface) return false;
         StepKind kind = ChooseStep(open, surface);
         return kind != StepKind.Engine && StepSound(creature, o, at, kind, in s);
     }

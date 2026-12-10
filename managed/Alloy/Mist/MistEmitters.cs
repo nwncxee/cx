@@ -19,12 +19,18 @@ internal static class MistEmitters
     /// <summary>The node name prefix a hak marks a mist emitter with.</summary>
     private const string Mark = "cxmist";
 
+    /// <summary>True when <paramref name="node"/> of <paramref name="model"/> is a ground-mist emitter by name.
+    /// Static per (model, node) and safe to cache on <c>EmitterDef</c> regardless of per-frame capacity or placement.</summary>
+    internal static bool Matches(string model, string node)
+        => Stock.Contains(model) || node.StartsWith(Mark, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>One frame of the emitter <paramref name="node"/> of <paramref name="model"/> at <paramref name="at"/>:
-    /// true when the fog takes it as mist, which it then feeds, and its sprites do not draw.</summary>
+    /// true when the fog takes it as mist, which it then feeds, and its sprites do not draw; false lets vanilla
+    /// sprites draw when the mist field is full or has no floor under the emitter.</summary>
     internal static bool Take(string model, string node, Vector3 at, float reach)
-    {
-        if (!AirScene.On() || !(Stock.Contains(model) || node.StartsWith(Mark, StringComparison.OrdinalIgnoreCase))) return false;
-        GroundMist.Source(at, reach);
-        return true;
-    }
+        => AirScene.On() && Matches(model, node) && GroundMist.TrySource(at, reach);
+
+    /// <summary>Feed an emitter already known to satisfy <see cref="Matches"/> into <see cref="GroundMist"/>.</summary>
+    internal static bool TakeMatched(Vector3 at, float reach)
+        => AirScene.On() && GroundMist.TrySource(at, reach);
 }
