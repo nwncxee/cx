@@ -1579,6 +1579,69 @@ public sealed unsafe partial class WorkshopService
                   && HandleModsCommand("profile default", enabledBoot: false) == "Mods: Mod Manager is disabled",
             "/mods mutating subcommands stand down cleanly when manager is disabled");
 
+        // userpatch.ini archive (SourceKind = 11) badges as PATCH, filters under HAK, and displays userpatch.ini in Inspector.
+        var upSnap = new WorkshopSnapshotData
+        {
+            EnabledBoot = true,
+            BootScanned = true,
+            ActiveProfile = "default",
+            Profiles = new[] { "default" },
+            Roots = new[] { "/nwn/userpatch.ini" },
+            Mods = new[]
+            {
+                new WorkshopModEntry
+                {
+                    Id = 9001,
+                    Uid = "patch:ctp_override.hak",
+                    Tier = 0,
+                    Enabled = true,
+                    Mounted = true,
+                    Source = 1,
+                    SourceKind = 11,
+                    TitleSource = 1,
+                    IsArchive = true,
+                    OverrideFiles = 42,
+                    TotalFiles = 42,
+                    SizeBytes = 1024 * 64,
+                    DisplayTitle = "ctp_override.hak",
+                    SummaryDesc = "archive (42 entries)",
+                    Description = "Mounted via userpatch.ini (PatchFile000)",
+                    Tags = "userpatch, archive",
+                    InstallPath = "/nwn/patch/ctp_override.hak",
+                },
+                new WorkshopModEntry
+                {
+                    Id = 9002,
+                    SteamId = 9002,
+                    Uid = "ws:9002",
+                    Tier = 0,
+                    Enabled = true,
+                    Mounted = true,
+                    Source = 0,
+                    SourceKind = 0,
+                    TitleSource = 2,
+                    OverrideFiles = 5,
+                    TotalFiles = 5,
+                    DisplayTitle = "Other Workshop Mod",
+                    SummaryDesc = "override",
+                    InstallPath = "/steam/9002",
+                },
+            },
+        };
+        var upWin = new WorkshopWindow { SnapshotProvider = () => upSnap };
+        upWin.OpenAt(1280, 800, 18f, body, small);
+        check.Expect(upWin.ActiveRows.Count == 2 && upWin.ActiveRows[0].SourceBadge == "PATCH",
+            "userpatch.ini archive displays PATCH badge in Active list");
+        check.Expect(upWin.SelectedInspector.KindBadge == "PATCH"
+                  && upWin.SelectedInspector.MetaRows.Length > 0
+                  && upWin.SelectedInspector.MetaRows[0].Val.StartsWith("userpatch.ini", StringComparison.Ordinal),
+            "userpatch.ini archive inspector shows userpatch.ini source");
+        upWin.SourceFilterRect(5, out float hfx0, out float hfx1, out float hfy0, out float hfy1); // HAK filter
+        upWin.MouseDown((hfx0 + hfx1) * 0.5f, (hfy0 + hfy1) * 0.5f); upWin.MouseUp();
+        check.Expect(upWin.ActiveRows.Count == 1 && upWin.ActiveRows[0].Uid == "patch:ctp_override.hak",
+            "HAK source filter matches userpatch.ini archives");
+        upWin.Close();
+
         Func<string, ushort, byte[]?>? prevGrassOverride = ShaderResource.FreshLooseOverride;
         try
         {

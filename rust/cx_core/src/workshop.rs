@@ -1421,6 +1421,7 @@ pub enum ModSourceKind {
     LinkedOverride = 8,
     LinkedDev = 9,
     Separator = 10,
+    UserPatchArchive = 11,
 }
 
 impl ModSourceKind {
@@ -1437,6 +1438,7 @@ impl ModSourceKind {
             8 => Self::LinkedOverride,
             9 => Self::LinkedDev,
             10 => Self::Separator,
+            11 => Self::UserPatchArchive,
             _ => Self::LocalModsFolder,
         }
     }
@@ -1449,7 +1451,10 @@ impl ModSourceKind {
     }
 
     pub const fn is_archive(self) -> bool {
-        matches!(self, Self::LocalModsArchive | Self::DevArchive)
+        matches!(
+            self,
+            Self::LocalModsArchive | Self::DevArchive | Self::UserPatchArchive
+        )
     }
 
     pub const fn is_orphan(self) -> bool {
@@ -1469,8 +1474,212 @@ impl ModSourceKind {
             Self::DevFolder => "DEV",
             Self::LinkedOverride | Self::LinkedDev => "LNK",
             Self::Separator => "SEP",
+            Self::UserPatchArchive => "PATCH",
         }
     }
+}
+
+/// Archive container probe order matching NWN:EE's `CExoKeyTable::AddEncapsulatedContents`:
+/// `(extension_lower, res_type, expected_header_magic)`.
+pub const USERPATCH_PROBE_EXTS: &[(&str, u16, &[u8; 4])] = &[
+    ("nwm", 2062, b"MOD "),
+    ("mod", 2011, b"MOD "),
+    ("sav", 2057, b"MOD "),
+    ("erf", 9997, b"ERF "),
+    ("hak", 2061, b"HAK "),
+];
+
+/// One consecutive `PatchFileNNN` entry parsed from `<userdir>/userpatch.ini` (`[Patch]`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserPatchEntry {
+    pub index: u32,
+    pub raw_value: String,
+}
+
+/// Parsed `<userdir>/userpatch.ini` `[Patch]` section.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct UserPatchIni {
+    /// Consecutive `PatchFile000..` entries stopping at the first missing/empty index (matching NWN:EE).
+    pub entries: Vec<UserPatchEntry>,
+    /// Higher-numbered `PatchFileNNN` entries skipped due to a numbering gap (surfaced as warnings).
+    pub skipped_after_gap: Vec<UserPatchEntry>,
+    /// First missing index that stopped the consecutive scan when `skipped_after_gap` is non-empty.
+    pub first_gap_index: Option<u32>,
+}
+
+fn unquote_ini_value(raw: &str) -> &str {
+    let trimmed = raw.trim();
+    if trimmed.len() >= 2
+        && ((trimmed.starts_with('"') && trimmed.ends_with('"'))
+            || (trimmed.starts_with('\'') && trimmed.ends_with('\'')))
+    {
+        &trimmed[1..trimmed.len() - 1]
+    } else {
+        trimmed
+    }
+}
+
+fn parse_patch_file_index(key: &str) -> Option<u32> {
+    let prefix = key.get(..9)?;
+    if !prefix.eq_ignore_ascii_case("PatchFile") {
+        return None;
+    }
+    let digits = &key[9..];
+    if digits.len() < 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let idx = digits.parse::<u32>().ok()?;
+    // NWN:EE formats keys with "%s%03i" ("PatchFile000".."PatchFile999", "PatchFile1000"...).
+    if format!("{idx:03}") == digits {
+        Some(idx)
+    } else {
+        None
+    }
+}
+
+/// Parse `<userdir>/userpatch.ini` `[Patch]` `PatchFile000..` entries matching NWN:EE's consecutive scan.
+pub fn parse_userpatch_ini(bytes: &[u8]) -> UserPatchIni {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let mut in_patch = false;
+    let mut raw_map: BTreeMap<u32, String> = BTreeMap::new();
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('[') {
+            if let Some(close) = rest.find(']') {
+                let sec = rest[..close].trim();
+                in_patch = sec.eq_ignore_ascii_case("Patch");
+            }
+            continue;
+        }
+        if !in_patch {
+            continue;
+        }
+        let Some((k_raw, v_raw)) = line.split_once('=') else {
+            continue;
+        };
+        let key = k_raw.trim();
+        if let Some(idx) = parse_patch_file_index(key) {
+            let val = unquote_ini_value(v_raw);
+            raw_map.entry(idx).or_insert_with(|| val.to_string());
+        }
+    }
+
+    let mut out = UserPatchIni::default();
+    let mut stop_idx = 0u32;
+    loop {
+        match raw_map.get(&stop_idx) {
+            Some(v) if !v.is_empty() => {
+                out.entries.push(UserPatchEntry {
+                    index: stop_idx,
+                    raw_value: v.clone(),
+                });
+                let Some(next) = stop_idx.checked_add(1) else {
+                    return out;
+                };
+                stop_idx = next;
+            }
+            _ => break,
+        }
+    }
+
+    for (&idx, val) in &raw_map {
+        if idx > stop_idx && !val.is_empty() {
+            if out.first_gap_index.is_none() {
+                out.first_gap_index = Some(stop_idx);
+            }
+            out.skipped_after_gap.push(UserPatchEntry {
+                index: idx,
+                raw_value: val.clone(),
+            });
+        }
+    }
+    out
+}
+
+/// Read an entry from `<userdir>/nwn.ini` `[Alias]` (fallback when `CExoAliasList::GetAliasPath` is unavailable).
+pub fn parse_nwn_ini_alias(bytes: &[u8], alias_key: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(bytes);
+    let text = text.strip_prefix('\u{feff}').unwrap_or(&text);
+    let mut in_alias = false;
+    for raw_line in text.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with(';') || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix('[') {
+            if let Some(close) = rest.find(']') {
+                let sec = rest[..close].trim();
+                in_alias = sec.eq_ignore_ascii_case("Alias");
+            }
+            continue;
+        }
+        if !in_alias {
+            continue;
+        }
+        if let Some((k_raw, v_raw)) = line.split_once('=')
+            && k_raw.trim().eq_ignore_ascii_case(alias_key)
+        {
+            let val = unquote_ini_value(v_raw);
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+            return None;
+        }
+    }
+    None
+}
+
+/// Resolve an `[Alias]` directory value from `nwn.ini` relative to `user_dir` (or absolute).
+pub fn resolve_nwn_ini_alias_dir(user_dir: &str, raw_alias_val: &str, is_windows: bool) -> Option<String> {
+    let v = raw_alias_val.trim();
+    if v.is_empty() || v.as_bytes().contains(&0) {
+        return None;
+    }
+    let b = v.as_bytes();
+    let is_abs = if is_windows {
+        (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+            || v.starts_with("\\\\")
+            || v.starts_with("//")
+    } else {
+        v.starts_with('/')
+    };
+    let resolved = if is_abs {
+        normalize_path(v, is_windows)
+    } else if !is_windows && v.contains('\\') {
+        let swapped = v.replace('\\', "/");
+        join_path(user_dir, &swapped, false)
+    } else {
+        join_path(user_dir, v, is_windows)
+    };
+    if resolved.is_empty() {
+        None
+    } else {
+        Some(resolved)
+    }
+}
+
+/// Reject empty, NUL-containing, UNC/device, or drive-rooted `userpatch.ini` values that cannot safely join `PATCH:`.
+pub fn is_unsafe_userpatch_value(raw_val: &str) -> bool {
+    let v = raw_val.trim();
+    if v.is_empty() || v.as_bytes().contains(&0) {
+        return true;
+    }
+    let b = v.as_bytes();
+    if (b.len() >= 2
+        && matches!(
+            (b[0], b[1]),
+            (b'/', b'/') | (b'\\', b'\\') | (b'/', b'\\') | (b'\\', b'/')
+        ))
+        || v.starts_with(r"\??\")
+    {
+        return true;
+    }
+    b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':'
 }
 
 /// True when `uid` identifies a user-created mod-list section separator (`sep_ovr:*` or `sep_dev:*`).
@@ -3655,6 +3864,8 @@ pub struct ScannedPackage {
     pub local_tags: String,
     pub files: Vec<ScannedFile>,
     pub misplaced_root_files: u32,
+    /// Zero-based `PatchFileNNN` index for `userpatch.ini` entries (`Some(n)` => higher `n` wins by default).
+    pub userpatch_index: Option<u32>,
 }
 
 impl ScannedPackage {
@@ -3695,6 +3906,7 @@ impl ScannedPackage {
             local_tags: m.local_tags,
             files: m.files,
             misplaced_root_files: m.misplaced_root_files,
+            userpatch_index: None,
         }
     }
 }
@@ -4188,6 +4400,13 @@ fn plan_one_tier(
                 Self::Sep(uid, _) => uid,
             }
         }
+
+        fn userpatch_index(&self) -> Option<u32> {
+            match self {
+                Self::Pkg(p) => p.userpatch_index,
+                Self::Sep(_, _) => None,
+            }
+        }
     }
 
     let default_prof = ModProfile::default();
@@ -4208,7 +4427,12 @@ fn plan_one_tier(
             (Some(ra), Some(rb)) => ra.cmp(rb).then_with(|| au.cmp(bu)),
             (Some(_), None) => core::cmp::Ordering::Less,
             (None, Some(_)) => core::cmp::Ordering::Greater,
-            (None, None) => au.cmp(bu),
+            (None, None) => match (a.userpatch_index(), b.userpatch_index()) {
+                (Some(ia), Some(ib)) => ib.cmp(&ia).then_with(|| au.cmp(bu)),
+                (Some(_), None) => core::cmp::Ordering::Less,
+                (None, Some(_)) => core::cmp::Ordering::Greater,
+                (None, None) => au.cmp(bu),
+            },
         }
     });
 
@@ -5679,6 +5903,7 @@ mod tests {
                 size_bytes: 100,
             }],
             misplaced_root_files: 0,
+            userpatch_index: None,
         };
         let dev_pkg = ScannedPackage {
             uid: dev_uid.clone(),
@@ -5715,6 +5940,7 @@ mod tests {
                 size_bytes: 50,
             }],
             misplaced_root_files: 0,
+            userpatch_index: None,
         };
         let dev_hak = ScannedPackage {
             uid: hak_uid.clone(),
@@ -5746,6 +5972,7 @@ mod tests {
                 size_bytes: 0,
             }],
             misplaced_root_files: 0,
+            userpatch_index: None,
         };
 
         let mut cfg_live = ModManagerConfig::default();
@@ -5888,6 +6115,7 @@ mod tests {
                 size_bytes: 100,
             }],
             misplaced_root_files: 0,
+            userpatch_index: None,
         };
         let pkg2 = ScannedPackage {
             uid: m2.clone(),
@@ -5922,6 +6150,7 @@ mod tests {
                 size_bytes: 100,
             }],
             misplaced_root_files: 0,
+            userpatch_index: None,
         };
         let empty = BTreeSet::new();
         let plan = build_mods_plan(
@@ -6040,6 +6269,7 @@ mod tests {
             local_tags: String::new(),
             files: sfiles,
             misplaced_root_files: 0,
+            userpatch_index: None,
         }
     }
 
@@ -6558,5 +6788,126 @@ mod tests {
         let merged = WorkshopIndex::merge_committed(&ovr_i, &dev_i);
         assert_eq!(merged.bucket_tier(AliasBucket::Portraits, "p1.tga"), Some(ModTier::Override));
         assert_eq!(merged.bucket_tier(AliasBucket::Portraits, "p2.tga"), Some(ModTier::Development));
+    }
+
+    #[test]
+    fn parses_userpatch_ini_and_orders_higher_patchfile_first_by_default() {
+        let ini = b"\xEF\xBB\xBF; userpatch comments\r\n\
+            [Other]\r\n\
+            PatchFile000=ignored_other_section\r\n\
+            [Patch]\r\n\
+            PatchFile000=base_pack\r\n\
+            PatchFile001=\"..\\hak\\mid_pack\"\r\n\
+            PatchFile002=top_pack\r\n\
+            PatchFile002=duplicate_ignored\r\n\
+            ;PatchFile003=commented_out\r\n\
+            PatchFile004=after_gap\r\n\
+            [Another]\r\n\
+            PatchFile003=wrong_section\r\n";
+        let parsed = parse_userpatch_ini(ini);
+        assert_eq!(parsed.entries.len(), 3);
+        assert_eq!(parsed.entries[0], UserPatchEntry { index: 0, raw_value: String::from("base_pack") });
+        assert_eq!(parsed.entries[1], UserPatchEntry { index: 1, raw_value: String::from("..\\hak\\mid_pack") });
+        assert_eq!(parsed.entries[2], UserPatchEntry { index: 2, raw_value: String::from("top_pack") });
+        assert_eq!(parsed.first_gap_index, Some(3));
+        assert_eq!(parsed.skipped_after_gap.len(), 1);
+        assert_eq!(parsed.skipped_after_gap[0].index, 4);
+        assert_eq!(parsed.skipped_after_gap[0].raw_value, "after_gap");
+
+        // Reject malformed keys (e.g. PatchFile0 without zero padding) and unsafe paths.
+        let malformed = b"[Patch]\nPatchFile0=nope\nPatchFile01=nope\n";
+        assert!(parse_userpatch_ini(malformed).entries.is_empty());
+        assert!(is_unsafe_userpatch_value(""));
+        assert!(is_unsafe_userpatch_value("\\\\server\\share\\x"));
+        assert!(is_unsafe_userpatch_value("//server/share/x"));
+        assert!(is_unsafe_userpatch_value("C:\\abs\\hak"));
+        assert!(!is_unsafe_userpatch_value("..\\hak\\override_pack"));
+
+        // nwn.ini [Alias] PATCH fallback parser.
+        let nwn_ini = b"[Alias]\r\nHD0=.\\\r\nPATCH=.\\hak\r\n[Display Options]\r\nPATCH=nope\r\n";
+        assert_eq!(parse_nwn_ini_alias(nwn_ini, "PATCH").as_deref(), Some(".\\hak"));
+        assert_eq!(
+            resolve_nwn_ini_alias_dir("/var/users/alice/.local/share/NWN", ".\\hak", false).as_deref(),
+            Some("/var/users/alice/.local/share/NWN/hak")
+        );
+        assert_eq!(
+            resolve_nwn_ini_alias_dir("C:\\Users\\u\\Documents\\NWN", ".\\hak", true).as_deref(),
+            Some("C:\\Users\\u\\Documents\\NWN\\hak")
+        );
+
+        // Default planning order: higher PatchFileNNN wins over lower PatchFileNNN and over unordered Override mods.
+        let mut p0 = make_test_pkg(
+            "patch:a_base.hak",
+            ModTier::Override,
+            ModSourceKind::UserPatchArchive,
+            true,
+            vec![("shared", "dds", AliasBucket::Override)],
+        );
+        p0.userpatch_index = Some(0);
+        let mut p1 = make_test_pkg(
+            "patch:z_top.hak",
+            ModTier::Override,
+            ModSourceKind::UserPatchArchive,
+            true,
+            vec![("shared", "dds", AliasBucket::Override)],
+        );
+        p1.userpatch_index = Some(1);
+        let ws = make_test_pkg(
+            "ws:100",
+            ModTier::Override,
+            ModSourceKind::WorkshopAcf,
+            false,
+            vec![("shared", "dds", AliasBucket::Override)],
+        );
+
+        let cfg = ModManagerConfig::default();
+        let empty = BTreeSet::new();
+        let plan = build_mods_plan(
+            &[p0.clone(), p1.clone(), ws.clone()],
+            &cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &empty,
+            &empty,
+        );
+        assert_eq!(
+            plan.override_visible_uids,
+            vec![
+                String::from("patch:z_top.hak"),
+                String::from("patch:a_base.hak"),
+                String::from("ws:100"),
+            ]
+        );
+        let spec_top = plan.mount_specs.get(&mod_uid_hash("patch:z_top.hak")).unwrap();
+        let spec_base = plan.mount_specs.get(&mod_uid_hash("patch:a_base.hak")).unwrap();
+        let spec_ws = plan.mount_specs.get(&mod_uid_hash("ws:100")).unwrap();
+        assert!(spec_top.priority > spec_base.priority);
+        assert!(spec_base.priority > spec_ws.priority);
+        assert_eq!(plan.conflicts.len(), 1);
+        assert_eq!(plan.conflicts[0].winner_uid, "patch:z_top.hak");
+        assert_eq!(ModSourceKind::from_u8(11), ModSourceKind::UserPatchArchive);
+        assert!(ModSourceKind::UserPatchArchive.is_archive());
+        assert_eq!(ModSourceKind::UserPatchArchive.badge(), "PATCH");
+
+        // Explicit user order in cx-mods.cfg overrides default userpatch.ini ordering.
+        let mut cfg_custom = ModManagerConfig::default();
+        cfg_custom.ensure_active_profile().override_order = vec![
+            String::from("ws:100"),
+            String::from("patch:a_base.hak"),
+            String::from("patch:z_top.hak"),
+        ];
+        let plan_custom = build_mods_plan(
+            &[p0, p1, ws],
+            &cfg_custom,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &empty,
+            &empty,
+        );
+        assert_eq!(plan_custom.conflicts[0].winner_uid, "ws:100");
+        assert!(
+            plan_custom.mount_specs[&mod_uid_hash("ws:100")].priority
+                > plan_custom.mount_specs[&mod_uid_hash("patch:a_base.hak")].priority
+        );
     }
 }

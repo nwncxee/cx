@@ -17,7 +17,7 @@ public sealed class WorkshopModEntry
     public bool Mounted { get; init; }
     /// <summary>0 = Subscribed (ACF), 1 = DirectoryScan, 2 = OrphanOnDisk.</summary>
     public byte Source { get; init; }
-    /// <summary>0=WS ACF, 1=WS Scan, 2=WS Orphan, 3=Override/, 4=Mods/, 5=Mods HAK/ERF, 6=Dev/, 7=Dev HAK/ERF, 8=Link Ovr, 9=Link Dev, 10=Separator.</summary>
+    /// <summary>0=WS ACF, 1=WS Scan, 2=WS Orphan, 3=Override/, 4=Mods/, 5=Mods HAK/ERF, 6=Dev/, 7=Dev HAK/ERF, 8=Link Ovr, 9=Link Dev, 10=Separator, 11=userpatch.ini HAK/ERF.</summary>
     public byte SourceKind { get; init; }
     public byte TitleSource { get; init; }
     public bool HasManifest { get; init; }

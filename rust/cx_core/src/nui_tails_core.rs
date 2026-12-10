@@ -1699,6 +1699,41 @@ pub fn format_winning_source(raw_key_table: &str, culprits_tsv: &str, tileset: &
         }
         return format!("Steam Workshop #{ws_id}");
     }
+    if starts_with_ascii_ci(no_colon.as_bytes(), b"CXAR_") {
+        let stem = trimmed.split_once(':').map(|(_, s)| s).unwrap_or("");
+        if !stem.is_empty() {
+            for line in culprits_tsv.lines() {
+                let line = line.trim_end_matches('\r');
+                let mut cols = line.split('\t');
+                let Some(kind) = cols.next() else {
+                    continue;
+                };
+                let Some(badge) = cols.next() else {
+                    continue;
+                };
+                let Some(_uid) = cols.next() else {
+                    continue;
+                };
+                let Some(title) = cols.next() else {
+                    continue;
+                };
+                if !eq_ascii_ci(kind.as_bytes(), b"SET") {
+                    continue;
+                }
+                let title_stem = title.rsplit_once('.').map(|(s, _)| s).unwrap_or(title);
+                if eq_ascii_ci(title_stem.as_bytes(), stem.as_bytes()) {
+                    if eq_ascii_ci(badge.as_bytes(), b"PATCH") {
+                        return format!("userpatch.ini ({title})");
+                    }
+                    return format!("Mod archive ({title})");
+                }
+            }
+            return format!("Mod archive ({stem})");
+        }
+    }
+    if starts_with_ascii_ci(trimmed.as_bytes(), b"PATCH:") {
+        return format!("userpatch.ini ({})", &trimmed[6..]);
+    }
     if eq_ascii_ci(no_colon.as_bytes(), b"OVERRIDE") {
         return format!("Local override/ ({tileset}.set)");
     }
@@ -1936,6 +1971,15 @@ mod tests {
         assert_eq!(
             format_winning_source("3d003fd65a20dd00676181e936d5165874c5cb79", tsv, "tno01"),
             "Server NWSync manifest (3d003fd65a...)"
+        );
+        assert_eq!(
+            format_winning_source("PATCH:ctp_tiles", tsv, "tno01"),
+            "userpatch.ini (ctp_tiles)"
+        );
+        let patch_tsv = "SET\tPATCH\tpatch:ctp_tiles.hak\tctp_tiles.hak\tprovides tno01.set\n";
+        assert_eq!(
+            format_winning_source("CXAR_0123456789abcdef:ctp_tiles", patch_tsv, "tno01"),
+            "userpatch.ini (ctp_tiles.hak)"
         );
     }
 }

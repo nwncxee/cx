@@ -1583,7 +1583,7 @@ public sealed partial class WorkshopWindow
             _statusRows.Add(new StatusRowVm
             {
                 Title = "None discovered",
-                Detail = "Place mods in override/, mods/, development/, Steam Workshop, or add links in Dev & Hot-Reload.",
+                Detail = "Place mods in override/, mods/, userpatch.ini, development/, Steam Workshop, or add links in Dev & Hot-Reload.",
             });
         }
         else
@@ -1621,7 +1621,7 @@ public sealed partial class WorkshopWindow
         2 => m.SourceKind == 3,
         3 => m.SourceKind == 4,
         4 => m.SourceKind == 6,
-        5 => m.SourceKind == 5 || m.SourceKind == 7 || m.IsArchive,
+        5 => m.SourceKind == 5 || m.SourceKind == 7 || m.SourceKind == 11 || m.IsArchive,
         6 => m.SourceKind == 8 || m.SourceKind == 9,
         _ => true,
     };
@@ -1646,6 +1646,7 @@ public sealed partial class WorkshopWindow
         6 => "DEV",
         8 or 9 => "LNK",
         10 => "SEP",
+        11 => "PATCH",
         _ => "MOD",
     };
 
@@ -1662,6 +1663,7 @@ public sealed partial class WorkshopWindow
         8 => "Linked Override",
         9 => "Linked Dev",
         10 => "Section Separator",
+        11 => "userpatch.ini",
         _ => "Local Package",
     };
 
