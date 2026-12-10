@@ -11,7 +11,8 @@ Xwayland server gamescope nests for the client:
                                        waitlog:<regex>:<timeout ms> (block until a line of $XTOOL_LOG after the last match matches; a timeout ends
                                                      the script with exit 1, so no later step acts on a state that never came)
                                        click:<x>,<y> | move:<x>,<y> (pointer only, for hover)
-                                       rclick:<x>,<y> (button 3 -- the radial menu / use path)
+                                       rclick:<x>,<y> (button 3 -- the radial menu / use path); a click holds 50 ms
+                                                     so a GUI button sees itself pressed
                                        down:<x>,<y> | up:<x>,<y> (a HELD press, for a pressed state)
                                        scroll:<x>,<y>,<n> (the wheel: +n zooms the camera in)
                                        shot:<path> (a screenshot mid-script, for a timed capture)
@@ -182,7 +183,10 @@ def cmd_keys(dpy, script):
             xtest.fake_input(dpy, X.MotionNotify, x=x, y=y)
             dpy.sync()
             time.sleep(0.15)
+            # Held 50 ms, as btn does: a GUI button only fires when it has seen itself pressed.
             xtest.fake_input(dpy, X.ButtonPress, 1)
+            dpy.sync()
+            time.sleep(0.05)
             xtest.fake_input(dpy, X.ButtonRelease, 1)
         elif kind == "rclick":
             # Button 3, the radial-menu button: a right-click on an item cell or on the world is the only
@@ -192,6 +196,8 @@ def cmd_keys(dpy, script):
             dpy.sync()
             time.sleep(0.15)
             xtest.fake_input(dpy, X.ButtonPress, 3)
+            dpy.sync()
+            time.sleep(0.05)
             xtest.fake_input(dpy, X.ButtonRelease, 3)
         elif kind == "scroll":
             # Buttons 4 and 5 are the wheel, which is the only input the camera zoom listens to: the

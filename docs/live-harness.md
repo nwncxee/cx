@@ -40,6 +40,9 @@ export NIX_LD_LIBRARY_PATH="$(nix build --no-link --print-out-paths nixpkgs#libg
 tools/live/run-live.sh --nui
 ```
 
+The caller's `LD_LIBRARY_PATH` reaches the client and never gamescope, so a run from a dev shell (whose libstdc++ comes
+first on that path) still starts. A run queued behind another run's machine-wide lock says so, then waits up to 40 minutes.
+
 `tools/live/run-proton-live.sh` and `run-proton.sh` pick Proton the same way (`tools/live/proton.sh`): `PROTON` when set,
 else Steam's Proton Experimental, else the GE-Proton the flake pins (the `.#win` shell's, or fetched with
 `nix build` outside it). On NixOS they run it under `steam-run`
