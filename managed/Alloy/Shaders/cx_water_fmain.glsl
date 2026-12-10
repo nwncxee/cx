@@ -151,9 +151,12 @@ vec3 CxWaterNormal(vec3 vPos, float mainWaveNoise, float convergedMain, vec3 con
     vec3 vTangent = vec3(1.0, 0.0, 0.0);
     vec3 vBitangent = vec3(0.0, 1.0, 0.0);
     // If we are on a tilted plane, translate the normal into this plane.
+    // Exact vertical planes have z == 0 (unlike vanilla's MV/view-inverse round-trip, which leaves FP noise);
+    // GLSL sign(0.0) is 0.0 and would make normalize(0) NaN, poisoning refraction and lighting.
     if (abs(vSurfaceNormalWorld.z) < 0.99)
     {
-        vTangent = normalize(sign(vSurfaceNormalWorld.z) * vec3(-vSurfaceNormalWorld.y, vSurfaceNormalWorld.x, 0.0));
+        float zSign = vSurfaceNormalWorld.z < 0.0 ? -1.0 : 1.0;
+        vTangent = normalize(zSign * vec3(-vSurfaceNormalWorld.y, vSurfaceNormalWorld.x, 0.0));
         vBitangent = cross(vSurfaceNormalWorld, vTangent);
     }
 
@@ -173,9 +176,11 @@ vec3 CxWaterNormal(vec3 vPos, float mainWaveNoise, float convergedMain, vec3 con
     }
     float w0 = CxWavesTail(p0, m0, waveIter);
     vec3 px = vPos + vTangent * fOffset;
-    float wx = CxWavesTail(px, CxMainWaveWithNoise(px, mainWaveNoise), waveIter);
+    float mx = CxMainWaveWithNoise(px, mainWaveNoise);
+    float wx = CxWavesTail(px, mx, waveIter);
     vec3 py = vPos + vBitangent * fOffset;
-    float wy = CxWavesTail(py, CxMainWaveWithNoise(py, mainWaveNoise), waveIter);
+    float my = CxMainWaveWithNoise(py, mainWaveNoise);
+    float wy = CxWavesTail(py, my, waveIter);
 
     vec3 vNormal = cross(vTangent * fOffset + vSurfaceNormalWorld * (wx - w0),
                          vBitangent * fOffset + vSurfaceNormalWorld * (wy - w0));
