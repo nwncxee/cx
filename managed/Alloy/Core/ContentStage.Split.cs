@@ -137,7 +137,7 @@ internal static partial class ContentStage
     private static bool OverwritesColour(string post, string wholeBlank, out bool cutsAlpha)
     {
         var fns = TopLevelFunctions(wholeBlank);
-        return OverwritesTarget(post, Shadowed, fns, isGlobalFragmentColor: true, out cutsAlpha);
+        return OverwritesTarget(post, Shadowed, fns, FragmentReaders(fns), isGlobalFragmentColor: true, out cutsAlpha);
     }
 
     private static Dictionary<string, List<FnInfo>> TopLevelFunctions(string blank)
@@ -168,7 +168,7 @@ internal static partial class ContentStage
     }
 
     private static bool OverwritesTarget(string body, string target, Dictionary<string, List<FnInfo>> fns,
-                                         bool isGlobalFragmentColor, out bool cutsAlpha)
+                                         HashSet<string> readers, bool isGlobalFragmentColor, out bool cutsAlpha)
     {
         cutsAlpha = false;
         if (CondDirective.IsMatch(body)) return false;
@@ -188,7 +188,7 @@ internal static partial class ContentStage
                 {
                     string rhs = am.Groups[1].Value.Trim();
                     if (targetUse.IsMatch(rhs) || (!isGlobalFragmentColor && FragmentColorUse.IsMatch(rhs))
-                        || CallsFragmentReader(rhs, fns))
+                        || CallsFragmentReader(rhs, readers))
                         return false;
                     cutsAlpha = !IsOpaqueVec4Rhs(rhs);
                     written = true;
@@ -206,7 +206,7 @@ internal static partial class ContentStage
                             if (fcIdx >= 0) { argBad = true; break; }
                             fcIdx = i;
                         }
-                        else if (FragmentColorUse.IsMatch(a) || CallsFragmentReader(a, fns)) { argBad = true; break; }
+                        else if (FragmentColorUse.IsMatch(a) || CallsFragmentReader(a, readers)) { argBad = true; break; }
                     }
                     if (fcIdx >= 0)
                     {
@@ -218,9 +218,9 @@ internal static partial class ContentStage
                             if (ov.Params.Count != args.Count) continue;
                             matched++;
                             Match pm = OutVec4Param.Match(ov.Params[fcIdx]);
-                            if (!pm.Success || FragmentColorUse.IsMatch(ov.Body) || CallsFragmentReader(ov.Body, fns))
+                            if (!pm.Success || FragmentColorUse.IsMatch(ov.Body) || CallsFragmentReader(ov.Body, readers))
                                 return false;
-                            if (!OverwritesTarget(ov.Body, pm.Groups[1].Value, fns, isGlobalFragmentColor: false, out bool ovCuts))
+                            if (!OverwritesTarget(ov.Body, pm.Groups[1].Value, fns, readers, isGlobalFragmentColor: false, out bool ovCuts))
                                 return false;
                             anyCuts |= ovCuts;
                         }
@@ -232,7 +232,7 @@ internal static partial class ContentStage
                 }
                 if (ReturnWord.IsMatch(st) || targetUse.IsMatch(st)
                     || (!isGlobalFragmentColor && FragmentColorUse.IsMatch(st))
-                    || CallsFragmentReader(st, fns))
+                    || CallsFragmentReader(st, readers))
                     return false;
             }
             else if (AltersTargetAlpha(st, target))
@@ -243,34 +243,38 @@ internal static partial class ContentStage
         return written;
     }
 
-    private static bool CallsFragmentReader(string span, Dictionary<string, List<FnInfo>> fns)
+    private static bool CallsFragmentReader(string span, HashSet<string> readers)
     {
-        HashSet<string>? seen = null;
         foreach (Match m in CallName.Matches(span))
-        {
-            string name = m.Groups[1].Value;
-            if (Keyword.IsMatch(name)) continue;
-            seen ??= new HashSet<string>(StringComparer.Ordinal);
-            if (ReadsGlobalFragmentColor(name, fns, seen)) return true;
-        }
+            if (readers.Contains(m.Groups[1].Value)) return true;
         return false;
     }
 
-    private static bool ReadsGlobalFragmentColor(string fnName, Dictionary<string, List<FnInfo>> fns, HashSet<string> seen)
+    /// <summary>Every function that reads the global <c>FragmentColor</c>, itself or through a call: the engine's two
+    /// entry points, each function naming the colour, and every caller of one. Each body is scanned once and the
+    /// callers are walked off a work list, so a stage's call depth and statement count cost nothing extra.</summary>
+    private static HashSet<string> FragmentReaders(Dictionary<string, List<FnInfo>> fns)
     {
-        if (fnName is "ApplyStandardShader" or "SetupStandardShaderInputs") return true;
-        if (!seen.Add(fnName)) return false;
-        if (!fns.TryGetValue(fnName, out var ovs)) return false;
-        foreach (FnInfo ov in ovs)
-        {
-            if (FragmentColorUse.IsMatch(ov.Body)) return true;
-            foreach (Match m in CallName.Matches(ov.Body))
+        var readers = new HashSet<string>(StringComparer.Ordinal) { "ApplyStandardShader", "SetupStandardShaderInputs" };
+        var work = new Stack<string>(readers);
+        var callers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach ((string name, List<FnInfo> ovs) in fns)
+            foreach (FnInfo ov in ovs)
             {
-                string callee = m.Groups[1].Value;
-                if (!Keyword.IsMatch(callee) && ReadsGlobalFragmentColor(callee, fns, seen)) return true;
+                if (FragmentColorUse.IsMatch(ov.Body) && readers.Add(name)) work.Push(name);
+                foreach (Match m in CallName.Matches(ov.Body))
+                {
+                    string callee = m.Groups[1].Value;
+                    if (Keyword.IsMatch(callee)) continue;
+                    if (!callers.TryGetValue(callee, out var list)) callers[callee] = list = [];
+                    list.Add(name);
+                }
             }
-        }
-        return false;
+        while (work.Count > 0)
+            if (callers.TryGetValue(work.Pop(), out var up))
+                foreach (string caller in up)
+                    if (readers.Add(caller)) work.Push(caller);
+        return readers;
     }
 
     private static bool TopCall(string st, out string fnName, out List<string> args)
@@ -322,7 +326,8 @@ internal static partial class ContentStage
     private static bool AltersTargetAlpha(string st, string target)
     {
         string esc = Regex.Escape(target);
-        if (Regex.IsMatch(st, $@"(?<!\.)\b{esc}\s*\.\s*[rgbaxyzw]*[aw][rgbaxyzw]*\s*[-+*/]?=(?!=)")) return true;
+        if (Regex.IsMatch(st, $@"(?<!\.)\b{esc}\s*\.\s*(?=[rgbxyz]*[aw])[rgbaxyzw]+\s*[-+*/]?=(?!=)")) return true;
+        if (st[^1] != ';') return false;
         Match am = Regex.Match(st, $@"(?<!\.)\b{esc}\s*=(?!=)\s*(.+);\s*$", RegexOptions.Singleline);
         return am.Success && !IsOpaqueVec4Rhs(am.Groups[1].Value.Trim());
     }

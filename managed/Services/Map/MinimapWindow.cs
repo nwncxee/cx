@@ -810,7 +810,7 @@ internal sealed class MinimapWindow
     {
         if (dy == 0 || !_hoveredWidget || model.IsMapUnavailable) return false;
         float step = dy > 0 ? 0.5f : -0.5f;
-        MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V + step);
+        MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own + step);
         return true;
     }
 
@@ -857,11 +857,11 @@ internal sealed class MinimapWindow
             case 0: OnOpenFullMap?.Invoke(); break;
             case 1:
                 UiSound.PlayButton();
-                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V + 0.5f);
+                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own + 0.5f);
                 break;
             case 2:
                 UiSound.PlayButton();
-                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.V - 0.5f);
+                MapKnobs.MinimapZoom.Set(MapKnobs.MinimapZoom.Own - 0.5f);
                 break;
             case 3:
                 UiSound.PlayButton();
@@ -869,7 +869,7 @@ internal sealed class MinimapWindow
                 break;
             case 4:
                 UiSound.PlayCheck();
-                MapKnobs.Rotate.Set(!MapKnobs.Rotate.V);
+                MapKnobs.Rotate.Set(!MapKnobs.Rotate.Own);
                 break;
         }
     }

@@ -100,6 +100,13 @@ internal static partial class ContentStage
     /// refusal instead of a hang.</summary>
     private const int MaxDepth = 8, MaxIncludes = 64;
 
+    /// <summary>The most text a stage may resolve to with its includes. The engine has no cap; the scans here are not
+    /// all linear in it, so a larger stage is refused rather than read.</summary>
+    private const int MaxStageChars = 1 << 19;
+
+    /// <summary>The built-ins that say which layer and viewport a vertex lands in: the pass's to set, never a stage's.</summary>
+    private static readonly Regex PassBuiltins = new(@"\bgl_(?:Layer|ViewportIndex)\b", RegexOptions.Compiled);
+
     /// <summary>The engine's 16-character resref field, which its include scanner caps the name at.</summary>
     private const int ResRefChars = 16;
 
@@ -128,6 +135,8 @@ internal static partial class ContentStage
         string standard = fragment ? (sky ? AlloyRenderer.VanillaWholeFs : AlloyRenderer.ContentStandardFs) : AlloyRenderer.ContentStandardVs;
         string? text = Resolve(stage, chain, standard, new List<string> { resref.ToLowerInvariant() }, 0, ref count, out string? missing);
         if (text == null) { r.Refused = missing; return r; }
+        if (text.Length > MaxStageChars)
+        { r.Refused = $"{resref}.shd resolves to {text.Length} characters with its includes, over the {MaxStageChars} a stage may be"; return r; }
         text = StageBranch(VanillaShader.GlDepth(Directive.Replace(text, "")), fragment);
         string[] cx = DefinedCx(env + "\n" + (vanillaDefs.Length > 0 ? vanillaDefs : ahead));
         if (fragment) text = AlloyBranch(text, cx);
@@ -137,6 +146,8 @@ internal static partial class ContentStage
         string flat = StageBranch(Comments.Replace(Resolve(stage, chain, "", new List<string> { resref.ToLowerInvariant() },
                                                            0, ref count, out _) ?? text, " "), fragment);
         if (fragment) flat = AlloyBranch(flat, cx);
+        if (!fragment && PassBuiltins.IsMatch(flat))
+        { r.Refused = $"{resref}.shd names gl_Layer or gl_ViewportIndex, which are the pass's to set"; return r; }
         r.ReadsPlt = Regex.IsMatch(flat, @"\bPLTscheme\b");
         r.ReadsLights = fragment && LightArrays.IsMatch(flat);
         if (fragment)

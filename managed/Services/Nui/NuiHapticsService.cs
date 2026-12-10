@@ -178,7 +178,7 @@ internal static unsafe class NuiHapticsService
             if (wantShadows && _s.FramedCount < MaxTracked)
             {
                 float bx = win.Bounds[0], by = win.Bounds[1], bw = win.Bounds[2], bh = win.Bounds[3];
-                if (bw >= 16f && bh >= 16f && NuiWindows.HasChrome(mem, allocated, win))
+                if (ShadowBounds(bx, by, bw, bh) && NuiWindows.HasChrome(mem, allocated, win))
                 {
                     float alpha = NuiWindows.ShadowAlpha(win, hash, now);
                     if (alpha > 0.05f)
@@ -189,6 +189,14 @@ internal static unsafe class NuiHapticsService
 
         DiffOpenClose(trackSounds);
     }
+
+    /// <summary>The largest origin offset or extent a window is given a shadow at; past it the bounds are no layout.</summary>
+    private const float MaxShadowExtent = 16384f;
+
+    /// <summary>Are a window's bounds ones to draw a shadow round: finite, at least 16 px a side, within <see cref="MaxShadowExtent"/>?</summary>
+    private static bool ShadowBounds(float x, float y, float w, float h)
+        => MathF.Abs(x) <= MaxShadowExtent && MathF.Abs(y) <= MaxShadowExtent
+        && w >= 16f && w <= MaxShadowExtent && h >= 16f && h <= MaxShadowExtent;
 
     private static void DiffOpenClose(bool trackSounds)
     {
@@ -405,13 +413,15 @@ internal static unsafe class NuiHapticsService
         bool prevPress = NuiKnobs.PressFeedback.V;
         string prevMotion = UiKnobs.MotionKnob.V;
         Action<string>? prevSink = UiSound.Sink;
-        long fakeNow = 10_000_000;
+        Func<long> prevSoundClock = UiSound.Clock;
+        long fakeNow = 10 * Stopwatch.Frequency;
         string? lastSound = null;
         int soundCount = 0;
 
         try
         {
             _s.Clock = () => fakeNow;
+            UiSound.Clock = () => fakeNow;
             UiSound.Sink = s => { lastSound = s; soundCount++; };
             NuiKnobs.Enabled.SetTransient(true);
             NuiKnobs.NuiSounds.SetTransient(true);
@@ -472,6 +482,7 @@ internal static unsafe class NuiHapticsService
                 check.Expect(soundCount == 1 && lastSound == UiSound.Close, "closing a JsonWindow emits gui_close");
 
                 // Re-opening w2 emits gui_open once.
+                fakeNow += Stopwatch.Frequency;
                 w1.Next = w2Buf;
                 SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
                 check.Expect(soundCount == 2 && lastSound == UiSound.Open, "opening a JsonWindow emits gui_open");
@@ -480,11 +491,33 @@ internal static unsafe class NuiHapticsService
                 SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
                 check.Expect(soundCount == 2, "steady open windows emit no extra sounds");
 
+                // A window shut and reopened on consecutive frames plays one sound, not one a frame.
+                fakeNow += Stopwatch.Frequency;
+                w1.Next = IntPtr.Zero;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                w1.Next = w2Buf;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                w1.Next = IntPtr.Zero;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                w1.Next = w2Buf;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                check.Expect(soundCount == 3 && lastSound == UiSound.Close, $"per-frame open/close plays one sound (got {soundCount - 2})");
+                fakeNow += Stopwatch.Frequency;
+
+                // Bounds that are no layout (infinite, or far past any screen) get no shadow.
+                w1.Bounds[2] = float.PositiveInfinity;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                check.Expect(_s.FramedCount == 0, "an infinite window width is given no shadow");
+                w1.Bounds[2] = 240; w1.Bounds[0] = 1e9f;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                check.Expect(_s.FramedCount == 0, "a window origin far off any screen is given no shadow");
+                w1.Bounds[0] = 50;
+
                 // Disabling nui.sounds silences open/close sounds.
                 NuiKnobs.NuiSounds.SetTransient(false);
                 w1.Next = IntPtr.Zero;
                 SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
-                check.Expect(soundCount == 2, "nui.sounds=false silences window close sound");
+                check.Expect(soundCount == 3, "nui.sounds=false silences window close sound");
                 NuiKnobs.NuiSounds.SetTransient(true);
             }
 
@@ -542,6 +575,7 @@ internal static unsafe class NuiHapticsService
         finally
         {
             UiSound.Sink = prevSink;
+            UiSound.Clock = prevSoundClock;
             NuiKnobs.Enabled.SetTransient(prevEnabled);
             NuiKnobs.NuiSounds.SetTransient(prevSounds);
             UiKnobs.Sounds.SetTransient(prevUiSounds);

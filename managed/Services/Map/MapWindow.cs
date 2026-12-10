@@ -958,15 +958,15 @@ internal sealed class MapWindow
             case 0: OnClose?.Invoke(); break;
             case 1:
                 UiSound.PlayCheck();
-                MapKnobs.Sidebar.Set(!MapKnobs.Sidebar.V);
+                MapKnobs.Sidebar.Set(!MapKnobs.Sidebar.Own);
                 break;
             case 2:
                 UiSound.PlayCheck();
-                MapKnobs.Minimap.Set(!MapKnobs.Minimap.V);
+                MapKnobs.Minimap.Set(!MapKnobs.Minimap.Own);
                 break;
             case 3:
                 UiSound.PlayCheck();
-                MapKnobs.Grid.Set(!MapKnobs.Grid.V);
+                MapKnobs.Grid.Set(!MapKnobs.Grid.Own);
                 break;
             case 4:
                 UiSound.PlayButton();

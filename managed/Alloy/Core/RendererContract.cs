@@ -269,7 +269,7 @@ internal static class RendererContract
                   // ...the depth twin, not the casters, doubling as the outline-highlight mask under Highlight's name
                   && OwnedLitFsMain.Contains("#ifndef CX_CAST\n    frag = vec4(uHlColor, 1.0);\n#endif\n    return;")
                   && OwnedLitFsMain.Contains("outC = CxHostPost(outC);")
-                  && OwnedLitVs.Contains("CxHostVertex(d, id, bb);\n}") && OwnedLitVs.Contains("cxTanW = mat3(d.model) * aT;")
+                  && OwnedLitVs.Contains("CxHostVertex(d, id, bb);\n#if defined(CX_CAST_LAYER)\n    gl_Layer = int(uViewTbl[vi].c.w);\n#endif\n}") && OwnedLitVs.Contains("cxTanW = mat3(d.model) * aT;")
                   && ContentStandardVs.Contains("TransformMainCoordinates();")
                   // ...and the map slots must stay BELOW the probe's unit. A samplerCube and a sampler2D
                   // pointed at one image unit is INVALID_OPERATION: every lit batch is dropped, and the log
