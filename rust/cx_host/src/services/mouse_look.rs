@@ -1288,6 +1288,8 @@ pub fn report_stats() -> MouseLookReportStats {
 }
 
 pub fn init(ctx: &mut HostContext<'_>) -> bool {
+    // Chain SDL_ShowCursor and CGuiMan::RefreshMouseModel even if camera hooks stand down.
+    pointer_capture::init(ctx);
     if !ctx.builds.require_classes(&["CGuiMan"]) {
         return false;
     }
@@ -1455,7 +1457,6 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
         });
     }
 
-    pointer_capture::init(ctx);
     let next = ctx.hooks.chain_sym(
         SymId::WinMessageHandler,
         on_win_message as *const () as usize as isize,

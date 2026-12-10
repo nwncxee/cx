@@ -250,6 +250,13 @@ pub fn keyboard_mode_active() -> bool {
     inst != 0 && fns::get_keyboard_mode().is_some_and(|f| unsafe { f(inst) != 0 })
 }
 
+/// True when the engine's software cursor (`gui_mouse`, `CExoInput::GetMouseMode() == 1`) is active.
+#[inline]
+pub fn software_cursor_active() -> bool {
+    let inst = exo_input();
+    inst != 0 && fns::get_mouse_mode().is_some_and(|f| unsafe { f(inst) == 1 })
+}
+
 #[inline]
 pub fn nui_edit_focused() -> bool {
     let ctx = nuklear_ctx();

@@ -110,6 +110,10 @@ internal static unsafe class SymbolMap
     /// any vanilla edit field); the signal to suppress gameplay hotkeys.</summary>
     [Fn("int(IntPtr input)")]
     public const string GetKeyboardMode = "_ZN9CExoInput15GetKeyboardModeEv";
+    /// <summary>CExoInput::GetMouseMode() -- 0 for the OS hardware pointer, 1 for the engine's software cursor
+    /// (<c>gui_mouse</c>). Name-exported on both OSes.</summary>
+    [Fn("byte(IntPtr input)")]
+    public const string GetMouseMode = "_ZN9CExoInput12GetMouseModeEv";
     /// <summary>CAurora::GetGUIScale() -- static float accessor for the engine's live GUI-scale multiplier
     /// (floor 1.0; changes with resolution / the options slider). We fold it into the chatbox scale so our
     /// overlay tracks the game's UI scaling. Name-exported on Windows (CAurora is a shared-engine class).</summary>
@@ -575,6 +579,11 @@ internal static unsafe class SymbolMap
     /// at +0x108 and forwards to the mouse-capture object. Text selection chains it for the drag.</summary>
     [Fn("void(IntPtr self, int x, int y)")]
     public const string GuiManHandleMouseMove = "_ZN7CGuiMan15HandleMouseMoveEii";
+    /// <summary><c>CGuiMan::RefreshMouseModel()</c> @0x57fe30: swaps the pointer model between <c>gui_mouse</c>
+    /// (software cursor) and <c>gui_empty</c> (hardware pointer) on every <c>SetMouseMode</c> transition. Chained by
+    /// <c>PointerCapture</c> to hold <c>SDL_ShowCursor(0)</c> while software cursor mode is active.</summary>
+    [Fn("void(CGuiMan this)")]
+    public const string GuiManRefreshMouseModel = "_ZN7CGuiMan17RefreshMouseModelEv";
     /// <summary><c>CGuiEdit::HandleLMouseDown()</c> @0x593270: a click in an edit box places the caret at the hit point
     /// and takes the keyboard. Text selection chains it for the click, shift-click and double-click.</summary>
     [Fn("void(IntPtr self)")]
@@ -3165,6 +3174,7 @@ internal static unsafe class SymbolMap
         // CExoInput, name-exported on Windows. (Chat also uses ExoInput but stays Linux-only for now.)
         [ExoInput]        = Nm("?g_pExoInput@@3PEAVCExoInput@@EA"),
         [GetKeyboardMode] = Nm("?GetKeyboardMode@CExoInput@@QEAAHXZ"),
+        [GetMouseMode]    = Nm("?GetMouseMode@CExoInput@@QEAAEXZ"),
         // The framework keyboard gate (UiInputService.KbGate): without these the engine mode never toggles, so
         // typed letters drive WASD and a stuck-on mode eats the Enter that reopens the box.
         [KeyboardModeOn]  = Nm("?KeyboardModeOn@CExoInput@@QEAAXXZ"),
@@ -3180,6 +3190,7 @@ internal static unsafe class SymbolMap
         [AurPartTriggerSetHighlightParams] = Nm("?AurPartTriggerSetHighlightParams@@YAXPEAVPartTrigger@@AEBVVector@@M_NM@Z"),
         [GuiManHandleKeyPress] = Nm("?HandleKeyPress@CGuiMan@@QEAAHH@Z"),
         [GuiManHandleMouseMove] = Nm("?HandleMouseMove@CGuiMan@@QEAAXHH@Z"),
+        [GuiManRefreshMouseModel] = Nm("?RefreshMouseModel@CGuiMan@@QEAAXXZ"),
         [GuiEditHandleLMouseDown] = Nm("?HandleLMouseDown@CGuiEdit@@MEAAXXZ"),
         [GuiEditSetFocus] = Nm("?SetFocus@CGuiEdit@@QEAAXXZ"),
         // the vanilla prompt's own text read; sret order branches at the call site (PromptCommandService).

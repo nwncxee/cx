@@ -3187,6 +3187,7 @@ pub enum SymId {
     KeyboardModeOn,
     KeyboardModeOff,
     GetKeyboardMode,
+    GetMouseMode,
     GetGuiScale,
     TurnOffKeyboardModal,
     UpdateQuickBarAppearance,
@@ -3302,6 +3303,7 @@ pub enum SymId {
     GuiManHideTooltipText,
     GuiManHandleKeyPress,
     GuiManHandleMouseMove,
+    GuiManRefreshMouseModel,
     GuiEditHandleLMouseDown,
     GuiEditSetFocus,
     TlkTable,
@@ -3862,7 +3864,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 703] = [
+pub const SYM_META: [SymMeta; 705] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3893,6 +3895,7 @@ pub const SYM_META: [SymMeta; 703] = [
     SymMeta { const_name: "KeyboardModeOn", linux_name: "_ZN9CExoInput14KeyboardModeOnEv", win: WinSpec::Nm("?KeyboardModeOn@CExoInput@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "KeyboardModeOff", linux_name: "_ZN9CExoInput15KeyboardModeOffEv", win: WinSpec::Nm("?KeyboardModeOff@CExoInput@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GetKeyboardMode", linux_name: "_ZN9CExoInput15GetKeyboardModeEv", win: WinSpec::Nm("?GetKeyboardMode@CExoInput@@QEAAHXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GetMouseMode", linux_name: "_ZN9CExoInput12GetMouseModeEv", win: WinSpec::Nm("?GetMouseMode@CExoInput@@QEAAEXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GetGuiScale", linux_name: "_ZN7CAurora11GetGUIScaleEv", win: WinSpec::Nm("?GetGUIScale@CAurora@@SAMXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TurnOffKeyboardModal", linux_name: "_Z20TurnOffKeyboardModalv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "UpdateQuickBarAppearance", linux_name: "_ZN21CClientExoAppInternal24UpdateQuickBarAppearanceEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4008,6 +4011,7 @@ pub const SYM_META: [SymMeta; 703] = [
     SymMeta { const_name: "GuiManHideTooltipText", linux_name: "_ZN7CGuiMan15HideTooltipTextEv", win: WinSpec::Nm("?HideTooltipText@CGuiMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManHandleKeyPress", linux_name: "_ZN7CGuiMan14HandleKeyPressEi", win: WinSpec::Nm("?HandleKeyPress@CGuiMan@@QEAAHH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiManHandleMouseMove", linux_name: "_ZN7CGuiMan15HandleMouseMoveEii", win: WinSpec::Nm("?HandleMouseMove@CGuiMan@@QEAAXHH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManRefreshMouseModel", linux_name: "_ZN7CGuiMan17RefreshMouseModelEv", win: WinSpec::Nm("?RefreshMouseModel@CGuiMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiEditHandleLMouseDown", linux_name: "_ZN8CGuiEdit16HandleLMouseDownEv", win: WinSpec::Nm("?HandleLMouseDown@CGuiEdit@@MEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiEditSetFocus", linux_name: "_ZN8CGuiEdit8SetFocusEv", win: WinSpec::Nm("?SetFocus@CGuiEdit@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TlkTable", linux_name: "g_pTlkTable", win: WinSpec::Nm("?g_pTlkTable@@3PEAVCTlkTable@@EA"), linux_anchored: false, unique_key: true },
@@ -4569,7 +4573,7 @@ pub const SYM_META: [SymMeta; 703] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 703;
+    pub const COUNT: usize = 705;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4606,6 +4610,7 @@ impl SymId {
             "_ZN9CExoInput14KeyboardModeOnEv" => Some(Self::KeyboardModeOn),
             "_ZN9CExoInput15KeyboardModeOffEv" => Some(Self::KeyboardModeOff),
             "_ZN9CExoInput15GetKeyboardModeEv" => Some(Self::GetKeyboardMode),
+            "_ZN9CExoInput12GetMouseModeEv" => Some(Self::GetMouseMode),
             "_ZN7CAurora11GetGUIScaleEv" => Some(Self::GetGuiScale),
             "_Z20TurnOffKeyboardModalv" => Some(Self::TurnOffKeyboardModal),
             "_ZN21CClientExoAppInternal24UpdateQuickBarAppearanceEv" => Some(Self::UpdateQuickBarAppearance),
@@ -4721,6 +4726,7 @@ impl SymId {
             "_ZN7CGuiMan15HideTooltipTextEv" => Some(Self::GuiManHideTooltipText),
             "_ZN7CGuiMan14HandleKeyPressEi" => Some(Self::GuiManHandleKeyPress),
             "_ZN7CGuiMan15HandleMouseMoveEii" => Some(Self::GuiManHandleMouseMove),
+            "_ZN7CGuiMan17RefreshMouseModelEv" => Some(Self::GuiManRefreshMouseModel),
             "_ZN8CGuiEdit16HandleLMouseDownEv" => Some(Self::GuiEditHandleLMouseDown),
             "_ZN8CGuiEdit8SetFocusEv" => Some(Self::GuiEditSetFocus),
             "g_pTlkTable" => Some(Self::TlkTable),
@@ -5312,6 +5318,7 @@ impl SymId {
             "KeyboardModeOn" => Some(Self::KeyboardModeOn),
             "KeyboardModeOff" => Some(Self::KeyboardModeOff),
             "GetKeyboardMode" => Some(Self::GetKeyboardMode),
+            "GetMouseMode" => Some(Self::GetMouseMode),
             "GetGuiScale" => Some(Self::GetGuiScale),
             "TurnOffKeyboardModal" => Some(Self::TurnOffKeyboardModal),
             "UpdateQuickBarAppearance" => Some(Self::UpdateQuickBarAppearance),
@@ -5427,6 +5434,7 @@ impl SymId {
             "GuiManHideTooltipText" => Some(Self::GuiManHideTooltipText),
             "GuiManHandleKeyPress" => Some(Self::GuiManHandleKeyPress),
             "GuiManHandleMouseMove" => Some(Self::GuiManHandleMouseMove),
+            "GuiManRefreshMouseModel" => Some(Self::GuiManRefreshMouseModel),
             "GuiEditHandleLMouseDown" => Some(Self::GuiEditHandleLMouseDown),
             "GuiEditSetFocus" => Some(Self::GuiEditSetFocus),
             "TlkTable" => Some(Self::TlkTable),
@@ -10161,6 +10169,10 @@ pub mod views {
         #[inline]
         pub unsafe fn gui_man_hide_tooltip_text(&self) {
             if let Some(f) = super::fns::gui_man_hide_tooltip_text() { unsafe { f(self.ptr) } }
+        }
+        #[inline]
+        pub unsafe fn gui_man_refresh_mouse_model(&self) {
+            if let Some(f) = super::fns::gui_man_refresh_mouse_model() { unsafe { f(self.ptr) } }
         }
     }
 
@@ -20399,6 +20411,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::GetKeyboardMode);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GetKeyboardModeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type GetMouseModeFn = unsafe extern "C" fn(isize) -> u8;
+    #[inline]
+    pub fn get_mouse_mode() -> Option<GetMouseModeFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GetMouseMode);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GetMouseModeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type GetGuiScaleFn = unsafe extern "C" fn() -> f32;
     #[inline]
     pub fn get_gui_scale() -> Option<GetGuiScaleFn> {
@@ -21006,6 +21024,12 @@ pub mod fns {
     pub fn gui_man_handle_mouse_move() -> Option<GuiManHandleMouseMoveFn> {
         let p = crate::symbols::resolve_sym(super::SymId::GuiManHandleMouseMove);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManHandleMouseMoveFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiManRefreshMouseModelFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn gui_man_refresh_mouse_model() -> Option<GuiManRefreshMouseModelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GuiManRefreshMouseModel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManRefreshMouseModelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
     pub type GuiEditHandleLMouseDownFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
@@ -23779,6 +23803,13 @@ impl crate::hooks::HookManager {
     pub unsafe fn chain_get_keyboard_mode(&mut self, handler: fns::GetKeyboardModeFn, priority: i32) -> *mut fns::GetKeyboardModeFn {
         self.chain_sym(SymId::GetKeyboardMode, handler as *const () as usize as isize, priority) as *mut fns::GetKeyboardModeFn
     }
+    pub unsafe fn install_get_mouse_mode(&mut self, handler: fns::GetMouseModeFn) -> Option<fns::GetMouseModeFn> {
+        let t = self.install_sym(SymId::GetMouseMode, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetMouseModeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_get_mouse_mode(&mut self, handler: fns::GetMouseModeFn, priority: i32) -> *mut fns::GetMouseModeFn {
+        self.chain_sym(SymId::GetMouseMode, handler as *const () as usize as isize, priority) as *mut fns::GetMouseModeFn
+    }
     pub unsafe fn install_get_gui_scale(&mut self, handler: fns::GetGuiScaleFn) -> Option<fns::GetGuiScaleFn> {
         let t = self.install_sym(SymId::GetGuiScale, handler as *const () as usize as isize);
         if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GetGuiScaleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
@@ -24478,6 +24509,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_gui_man_handle_mouse_move(&mut self, handler: fns::GuiManHandleMouseMoveFn, priority: i32) -> *mut fns::GuiManHandleMouseMoveFn {
         self.chain_sym(SymId::GuiManHandleMouseMove, handler as *const () as usize as isize, priority) as *mut fns::GuiManHandleMouseMoveFn
+    }
+    pub unsafe fn install_gui_man_refresh_mouse_model(&mut self, handler: fns::GuiManRefreshMouseModelFn) -> Option<fns::GuiManRefreshMouseModelFn> {
+        let t = self.install_sym(SymId::GuiManRefreshMouseModel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManRefreshMouseModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_refresh_mouse_model(&mut self, handler: fns::GuiManRefreshMouseModelFn, priority: i32) -> *mut fns::GuiManRefreshMouseModelFn {
+        self.chain_sym(SymId::GuiManRefreshMouseModel, handler as *const () as usize as isize, priority) as *mut fns::GuiManRefreshMouseModelFn
     }
     pub unsafe fn install_gui_edit_handle_l_mouse_down(&mut self, handler: fns::GuiEditHandleLMouseDownFn) -> Option<fns::GuiEditHandleLMouseDownFn> {
         let t = self.install_sym(SymId::GuiEditHandleLMouseDown, handler as *const () as usize as isize);

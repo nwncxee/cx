@@ -1,10 +1,11 @@
-//! Pure-Rust cursor capture service for mouse-look, free camera, and HUD-hidden cursor hiding
-//! (`managed/Services/Camera/PointerCapture.cs`).
+//! Pure-Rust cursor capture service for mouse-look, free camera, HUD-hidden cursor hiding, and
+//! software-cursor OS pointer suppression (`managed/Services/Camera/PointerCapture.cs`).
 //!
 //! Both Linux and Windows chain `SDL_ShowCursor` so engine cursor updates stay deferred while the
-//! cursor is held hidden (during mouse-look on Linux, or while HUD-hidden cursor suppression is
-//! active on either OS). Linux tracks capture motion with `cx_core::pointer_track` (avoiding SDL
-//! 2.0.8 warp echoes); Windows uses SDL relative mouse mode (`SDL_SetRelativeMouseMode`).
+//! cursor is held hidden (during mouse-look on Linux, while HUD-hidden cursor suppression is
+//! active on either OS, or while the engine's software cursor `gui_mouse` is active on either OS).
+//! Linux tracks capture motion with `cx_core::pointer_track` (avoiding SDL 2.0.8 warp echoes);
+//! Windows uses SDL relative mouse mode (`SDL_SetRelativeMouseMode`).
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
@@ -25,6 +26,7 @@ struct CaptureState {
     grab: i32,
     active: bool,
     hud_hidden: bool,
+    software_cursor: bool,
     chained: bool,
 }
 
@@ -53,6 +55,7 @@ impl CaptureState {
             grab: 0,
             active: false,
             hud_hidden: false,
+            software_cursor: false,
             chained: false,
         }
     }
@@ -60,21 +63,29 @@ impl CaptureState {
 
 static STATE: SpinMutex<CaptureState> = SpinMutex::new(CaptureState::new());
 static NEXT_SHOW_CURSOR: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static NEXT_REFRESH_MOUSE_MODEL: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static HELD_FLAG: AtomicBool = AtomicBool::new(false);
 static HUD_HIDDEN_FLAG: AtomicBool = AtomicBool::new(false);
+static SOFTWARE_CURSOR_FLAG: AtomicBool = AtomicBool::new(false);
 
 #[inline]
 pub(crate) const fn cursor_should_hold(
     own_track: bool,
     capture_active: bool,
     hud_hidden: bool,
+    software_cursor: bool,
 ) -> bool {
-    (own_track && capture_active) || hud_hidden
+    (own_track && capture_active) || hud_hidden || software_cursor
 }
 
 #[inline]
 pub fn hud_hidden() -> bool {
     HUD_HIDDEN_FLAG.load(Ordering::Acquire)
+}
+
+#[inline]
+pub fn software_cursor() -> bool {
+    SOFTWARE_CURSOR_FLAG.load(Ordering::Acquire)
 }
 
 #[repr(C)]
@@ -119,7 +130,8 @@ fn window_size_for(win: isize) -> (i32, i32) {
     }
 }
 
-/// Chain `SDL_ShowCursor` once so engine cursor updates stay deferred while the cursor is held hidden.
+/// Chain `SDL_ShowCursor` and `CGuiMan::RefreshMouseModel` once so engine cursor updates stay
+/// deferred while held hidden and the OS pointer stays hidden while the software cursor is active.
 pub fn init(ctx: &mut HostContext<'_>) {
     let already = {
         let mut s = STATE.lock();
@@ -144,6 +156,22 @@ pub fn init(ctx: &mut HostContext<'_>) {
     if next.is_null() {
         ctx.log.info("PointerCapture: SDL_ShowCursor chain refused -- the engine's cursor can show mid-look");
     }
+    if ctx.symbols.resolve(ctx.builds, SymId::ExoInput) <= 0
+        || ctx.symbols.resolve(ctx.builds, SymId::GetMouseMode) <= 0
+        || ctx.symbols.resolve(ctx.builds, SymId::GuiManRefreshMouseModel) <= 0
+    {
+        ctx.log.info("PointerCapture: software-cursor OS pointer suppression unavailable (mouse-mode symbols unresolved)");
+        return;
+    }
+    let next_refresh = ctx.hooks.chain_sym(
+        SymId::GuiManRefreshMouseModel,
+        on_refresh_mouse_model as *const () as usize as isize,
+        0,
+    );
+    NEXT_REFRESH_MOUSE_MODEL.store(next_refresh.cast::<c_void>(), Ordering::Release);
+    if next_refresh.is_null() {
+        ctx.log.info("PointerCapture: CGuiMan::RefreshMouseModel chain refused -- windowed software cursor may show the OS pointer");
+    }
 }
 
 fn acquire_cursor_hold() {
@@ -151,7 +179,7 @@ fn acquire_cursor_hold() {
     show_raw(0);
     let undo = {
         let mut s = STATE.lock();
-        if s.hold.held == 0 && cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden) {
+        if s.hold.held == 0 && cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden, s.software_cursor) {
             s.hold.begin(shown);
             HELD_FLAG.store(true, Ordering::Release);
             None
@@ -163,6 +191,26 @@ fn acquire_cursor_hold() {
     };
     if let Some(prev) = undo {
         show_raw(prev);
+    }
+}
+
+fn sync_hold_after_change(need_acquire: bool, release_want: Option<i32>) {
+    if need_acquire {
+        acquire_cursor_hold();
+    } else if let Some(want) = release_want {
+        show_raw(want);
+    }
+}
+
+fn compute_hold_transition(s: &mut CaptureState) -> (bool, Option<i32>) {
+    let want_hold = cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden, s.software_cursor);
+    if want_hold && s.hold.held == 0 {
+        (true, None)
+    } else if !want_hold && s.hold.held != 0 {
+        HELD_FLAG.store(false, Ordering::Release);
+        (false, Some(s.hold.end()))
+    } else {
+        (false, None)
     }
 }
 
@@ -179,21 +227,31 @@ pub fn set_hud_hidden(hidden: bool) {
         }
         s.hud_hidden = hidden;
         HUD_HIDDEN_FLAG.store(hidden, Ordering::Release);
-        let want_hold = cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden);
-        if want_hold && s.hold.held == 0 {
-            (true, None)
-        } else if !want_hold && s.hold.held != 0 {
-            HELD_FLAG.store(false, Ordering::Release);
-            (false, Some(s.hold.end()))
-        } else {
-            (false, None)
-        }
+        compute_hold_transition(&mut s)
     };
-    if need_acquire {
-        acquire_cursor_hold();
-    } else if let Some(want) = release_want {
-        show_raw(want);
+    sync_hold_after_change(need_acquire, release_want);
+}
+
+/// Hold or release the OS cursor while the engine's software cursor (`gui_mouse`) is active.
+///
+/// `CClientExoAppInternal::SetMouseMode` only calls `CGuiMan::HideMouse` when fullscreen, so in
+/// windowed mode `SDL_ShowCursor` remains enabled and leaves the OS hardware pointer visible on
+/// top of the rendered software cursor.
+pub fn set_software_cursor(active: bool) {
+    if SOFTWARE_CURSOR_FLAG.load(Ordering::Acquire) == active {
+        return;
     }
+    let (need_acquire, release_want) = {
+        let mut s = STATE.lock();
+        if s.software_cursor == active {
+            SOFTWARE_CURSOR_FLAG.store(active, Ordering::Release);
+            return;
+        }
+        s.software_cursor = active;
+        SOFTWARE_CURSOR_FLAG.store(active, Ordering::Release);
+        compute_hold_transition(&mut s)
+    };
+    sync_hold_after_change(need_acquire, release_want);
 }
 
 /// Begin capturing motion around `(x, y)`; `warped` records whether the cursor was warped to center first.
@@ -260,12 +318,15 @@ pub fn end() {
             return;
         }
         s.active = false;
-        let release_want = if !cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden) && s.hold.held != 0 {
-            HELD_FLAG.store(false, Ordering::Release);
-            Some(s.hold.end())
-        } else {
-            None
-        };
+        let release_want =
+            if !cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden, s.software_cursor)
+                && s.hold.held != 0
+            {
+                HELD_FLAG.store(false, Ordering::Release);
+                Some(s.hold.end())
+            } else {
+                None
+            };
         let win = s.window;
         let grab = s.grab;
         s.window = 0;
@@ -344,10 +405,13 @@ pub fn reset_for_test() {
     s.grab = 0;
     s.active = false;
     s.hud_hidden = false;
+    s.software_cursor = false;
     s.chained = false;
     HELD_FLAG.store(false, Ordering::Release);
     HUD_HIDDEN_FLAG.store(false, Ordering::Release);
+    SOFTWARE_CURSOR_FLAG.store(false, Ordering::Release);
     NEXT_SHOW_CURSOR.store(core::ptr::null_mut(), Ordering::Release);
+    NEXT_REFRESH_MOUSE_MODEL.store(core::ptr::null_mut(), Ordering::Release);
 }
 
 unsafe extern "C" fn on_show_cursor(toggle: i32) -> i32 {
@@ -357,11 +421,21 @@ unsafe extern "C" fn on_show_cursor(toggle: i32) -> i32 {
     show_raw(toggle)
 }
 
+unsafe extern "C" fn on_refresh_mouse_model(gui_man: isize) {
+    if let Some(next) =
+        unsafe { super::read_slot::<fns::GuiManRefreshMouseModelFn>(&NEXT_REFRESH_MOUSE_MODEL) }
+    {
+        unsafe { next(gui_man) };
+    }
+    set_software_cursor(crate::sdl::software_cursor_active());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use core::sync::atomic::AtomicI32;
 
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
     static FAKE_CURSOR_SHOWN: AtomicI32 = AtomicI32::new(1);
 
     unsafe extern "C" fn fake_show_cursor(toggle: i32) -> i32 {
@@ -375,21 +449,31 @@ mod tests {
 
     #[test]
     fn cursor_should_hold_covers_linux_and_windows_matrix() {
-        // Linux (own_track=true): either capture or hud_hidden holds SDL_ShowCursor(0).
-        assert!(!cursor_should_hold(true, false, false));
-        assert!(cursor_should_hold(true, true, false));
-        assert!(cursor_should_hold(true, false, true));
-        assert!(cursor_should_hold(true, true, true));
-
-        // Windows (own_track=false): capture uses relative mode, hud_hidden holds SDL_ShowCursor(0).
-        assert!(!cursor_should_hold(false, false, false));
-        assert!(!cursor_should_hold(false, true, false));
-        assert!(cursor_should_hold(false, false, true));
-        assert!(cursor_should_hold(false, true, true));
+        for own_track in [true, false] {
+            for capture_active in [false, true] {
+                for hud_hidden in [false, true] {
+                    for software_cursor in [false, true] {
+                        let expected =
+                            (own_track && capture_active) || hud_hidden || software_cursor;
+                        assert_eq!(
+                            cursor_should_hold(
+                                own_track,
+                                capture_active,
+                                hud_hidden,
+                                software_cursor,
+                            ),
+                            expected,
+                            "own_track={own_track} capture={capture_active} hud={hud_hidden} sw={software_cursor}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     #[test]
     fn hud_hidden_hold_survives_capture_toggle_and_engine_show_cursor() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         FAKE_CURSOR_SHOWN.store(1, Ordering::Release);
         let mut slot: isize = (fake_show_cursor as *const () as usize) as isize;
@@ -442,6 +526,58 @@ mod tests {
             assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 1);
             assert_eq!(stats().held, 0);
         }
+
+        reset_for_test();
+    }
+
+    #[test]
+    fn software_cursor_hides_os_pointer_and_survives_capture_and_hud_toggles() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        FAKE_CURSOR_SHOWN.store(1, Ordering::Release);
+        let mut slot: isize = (fake_show_cursor as *const () as usize) as isize;
+        NEXT_SHOW_CURSOR.store((&raw mut slot).cast::<c_void>(), Ordering::Release);
+
+        // Windowed boot/toggle into software cursor: SDL_ShowCursor starts at 1 and must be forced to 0.
+        set_software_cursor(true);
+        assert!(software_cursor());
+        assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
+        assert_eq!((stats().held, stats().want_shown), (1, 1));
+
+        // Stray SDL_ShowCursor(1) while in software cursor mode stays suppressed.
+        assert_eq!(unsafe { on_show_cursor(1) }, 0);
+        assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
+
+        // HUD-hidden and mouse-look capture toggles must not leak the OS pointer when they end.
+        set_hud_hidden(true);
+        set_hud_hidden(false);
+        assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
+        assert_eq!(stats().held, 1);
+        begin(500, 300, false);
+        end();
+        assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
+        assert_eq!(stats().held, 1);
+
+        // Switching back to hardware cursor while HUD is hidden keeps OS pointer hidden until HUD returns.
+        set_hud_hidden(true);
+        set_software_cursor(false);
+        assert!(!software_cursor());
+        assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
+        assert_eq!(stats().held, 1);
+        assert_eq!(unsafe { on_show_cursor(1) }, 0);
+        set_hud_hidden(false);
+        assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 1);
+        assert_eq!(stats().held, 0);
+
+        // Fullscreen mode switch (engine already called HideMouse -> SDL_ShowCursor(0) before RefreshMouseModel):
+        // releasing software cursor keeps 0 until the engine's RefreshMouseCursor calls SDL_ShowCursor(1).
+        FAKE_CURSOR_SHOWN.store(0, Ordering::Release);
+        set_software_cursor(true);
+        assert_eq!((FAKE_CURSOR_SHOWN.load(Ordering::Acquire), stats().held, stats().want_shown), (0, 1, 0));
+        set_software_cursor(false);
+        assert_eq!((FAKE_CURSOR_SHOWN.load(Ordering::Acquire), stats().held), (0, 0));
+        assert_eq!(unsafe { on_show_cursor(1) }, 1);
+        assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 1);
 
         reset_for_test();
     }
