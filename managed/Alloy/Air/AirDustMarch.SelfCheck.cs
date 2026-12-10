@@ -186,7 +186,7 @@ internal static class AirDustMarch
     {
         private readonly byte[] _bytes;
         internal readonly Vector4 Head, Slab, Wind;
-        internal readonly float Sigma, Albedo, MistAlbedo, LampWide, LampHalo, LampFade, LampFar, TauKnee, TauMax, DustAmbKnee, DustAmbMax, DustLitKnee, DustLitMax, LitKnee, LitMax, Step, Drop, Wall, Far, SplitFar, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, ShStep, ShFar, PhaseG, BackG, BackW;
+        internal readonly float Sigma, Albedo, MistAlbedo, LampWide, LampHalo, LampFade, LampFar, TauKnee, TauMax, DustAmbKnee, DustAmbMax, DustLitKnee, DustLitMax, LitKnee, LitMax, Step, Drop, Wall, Far, SplitFar, Fade, Ragged, Low, Broad, Fine, BroadShare, Lump, Vary, SunShare, SunRatio, AmbFloor, ShLift, LampShLift, ShStep, ShFar, PhaseG, BackG, BackW;
         internal readonly int Steps, NearSubMax, SubMax, SplitMax, ShMax;
 
         /// <summary>The field in <paramref name="bytes"/>, its patches thickened by <paramref name="lumps"/> of the
@@ -229,6 +229,7 @@ internal static class AirDustMarch
             SunRatio = Const("CX_AIR_SUN_RATIO");
             AmbFloor = Const("CX_AIR_AMB_FLOOR");
             ShLift = Const("CX_AIR_SH_LIFT");
+            LampShLift = Const("CX_AIR_LAMP_SH_LIFT");
             ShStep = Const("CX_AIR_SH_STEP");
             ShFar = Const("CX_AIR_SH_FAR");
             PhaseG = Const("CX_AIR_PHASE_G");
@@ -242,7 +243,7 @@ internal static class AirDustMarch
         }
 
         /// <summary>Does the stage declare every number the march takes?</summary>
-        internal bool Declared => !float.IsNaN(Sigma + Albedo + MistAlbedo + LampWide + LampHalo + LampFade + LampFar + TauKnee + TauMax + DustAmbKnee + DustAmbMax + DustLitKnee + DustLitMax + LitKnee + LitMax + Step + Drop + Wall + Far + SplitFar + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + ShStep + ShFar + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_NEAR_SUB_MAX") + Const("CX_AIR_SUB_MAX") + Const("CX_AIR_SPLIT_MAX") + Const("CX_AIR_SH_MAX"));
+        internal bool Declared => !float.IsNaN(Sigma + Albedo + MistAlbedo + LampWide + LampHalo + LampFade + LampFar + TauKnee + TauMax + DustAmbKnee + DustAmbMax + DustLitKnee + DustLitMax + LitKnee + LitMax + Step + Drop + Wall + Far + SplitFar + Fade + Ragged + Low + Broad + Fine + BroadShare + Lump + Vary + SunShare + SunRatio + AmbFloor + ShLift + LampShLift + ShStep + ShFar + PhaseG + BackG + BackW + Const("CX_AIR_STEPS") + Const("CX_AIR_NEAR_SUB_MAX") + Const("CX_AIR_SUB_MAX") + Const("CX_AIR_SPLIT_MAX") + Const("CX_AIR_SH_MAX"));
 
         private static float SmoothStep(float e0, float e1, float x)
         {
@@ -412,12 +413,16 @@ internal static class AirDustMarch
         /// <summary>The light the lamps lay on air at <paramref name="at"/>: mirrors <c>CxAirLamps</c> with negative-light
         /// preservation and peak-biased multi-lamp overlap compression over the attenuation pair <paramref name="pair"/>.</summary>
         internal Vector3 LampsAt(ReadOnlySpan<Point> lamps, Vector3 at, Vector2 pair = default)
+            => LampsOver(lamps, at, at, Vector3.UnitX, 0f, pair);
+
+        /// <summary><c>CxAirLamps</c> integrated analytically along the active ray step from <paramref name="p0"/> along <paramref name="dir"/> for <paramref name="span"/> metres.</summary>
+        internal Vector3 LampsOver(ReadOnlySpan<Point> lamps, Vector3 at, Vector3 p0, Vector3 dir, float span, Vector2 pair = default)
         {
             Vector3 acc = Vector3.Zero, peak = Vector3.Zero, negAcc = Vector3.Zero;
             float peakLum = 0f;
             for (int i = 0; i < lamps.Length; i++)
             {
-                float att = Lamp(lamps[i], at, pair, LampWide, LampHalo);
+                float att = LampSeg(lamps[i], p0, dir, span, at, pair, LampWide, LampHalo);
                 if (att <= 1e-4f) continue;
                 Vector3 raw = lamps[i].Colour;
                 var c = new Vector3(LightLin(raw.X), LightLin(raw.Y), LightLin(raw.Z));
@@ -477,6 +482,45 @@ internal static class AirDustMarch
             {
                 float wide = Math.Clamp((lamp.Reach - lampWide) / lampWide, 0f, 1f);
                 float confine = (lampWide / lamp.Reach) / (1f + dd / (lampHalo * lampHalo));
+                att *= 1f + wide * (confine - 1f);
+            }
+            return att;
+        }
+
+        /// <summary><c>CxAirLampSeg</c>: exact segment-averaged point-light attenuation from <paramref name="p0"/> along <paramref name="dir"/> for <paramref name="span"/> metres.</summary>
+        internal static float LampSeg(Point lamp, Vector3 p0, Vector3 dir, float span, Vector3 mid, Vector2 pair = default, float lampWide = 10f, float lampHalo = 8f)
+        {
+            if (span <= 0.05f) return Lamp(lamp, mid, pair, lampWide, lampHalo);
+            float rr = lamp.Reach * lamp.Reach;
+            if (rr <= 1e-8f) return 0f;
+            float reach = AlloyLights.ReachUniform;
+            float rMax2 = reach > 0f ? MathF.Min(reach * reach, 1f) : 1f;
+            Vector3 toL = lamp.At - p0;
+            float tProj = Vector3.Dot(toL, dir);
+            float dPerp2 = MathF.Max(Vector3.Dot(toL, toL) - tProj * tProj, 0f);
+            if (dPerp2 >= rr * rMax2) return 0f;
+            float halfChord = MathF.Sqrt(MathF.Max(rr * rMax2 - dPerp2, 0f));
+            float s0 = MathF.Max(0f, tProj - halfChord);
+            float s1 = MathF.Min(span, tProj + halfChord);
+            if (s1 <= s0) return 0f;
+            float u0 = s0 - tProj, u1 = s1 - tProj;
+            float tEval = Math.Clamp(tProj, s0, s1);
+            float uEval = tEval - tProj;
+            float ddEval = dPerp2 + uEval * uEval;
+            float f2Eval = ddEval / rr;
+            if (!(pair.X > 0f)) pair = AlloyLights.Atten.X > 0f ? AlloyLights.Atten : Vector2.One;
+            float ay = MathF.Max(pair.Y, 1e-4f);
+            float p = (pair.X * rr) / ay + dPerp2;
+            float sp = MathF.Sqrt(MathF.Max(p, 1e-6f));
+            float a = u0 / sp, b = u1 / sp, ab = a * b;
+            float ip = (ab >= 0f ? MathF.Atan((b - a) / (1f + ab)) : MathF.Atan(b) - MathF.Atan(a)) / sp;
+            float num = MathF.Max(rr - dPerp2, 0f);
+            float att = Lighting.Gain.V * MathF.Max(((num + p) * ip - (u1 - u0)) / (ay * span), 0f);
+            if (reach > 0f) att *= Math.Clamp((rMax2 - f2Eval) / (rMax2 * 0.3f), 0f, 1f);
+            if (lampWide > 0f && lamp.Reach > lampWide)
+            {
+                float wide = Math.Clamp((lamp.Reach - lampWide) / lampWide, 0f, 1f);
+                float confine = (lampWide / lamp.Reach) / (1f + ddEval / (lampHalo * lampHalo));
                 att *= 1f + wide * (confine - 1f);
             }
             return att;
@@ -634,13 +678,15 @@ internal static class AirDustMarch
                 float stepTau = TauCap(tauSum) - prevTau;
                 if (stepTau <= 0f) continue;
                 Vector3 p = eye + dir * midT[k];
+                float span = MathF.Max(stepT1[k] - stepT0[k], 0f);
+                Vector3 p0 = eye + dir * stepT0[k];
                 float eyeD = midT[k];
                 Vector3 lamp = Vector3.Zero;
                 if (lamps.Length > 0 && eyeD < LampFar)
                 {
                     lampWalks++;
                     float distFade = eyeD > LampFade ? 1f - SmoothStep(LampFade, LampFar, eyeD) : 1f;
-                    lamp = LampsAt(lamps, p, pair) * distFade;
+                    lamp = LampsOver(lamps, p, p0, dir, span, pair) * distFade;
                 }
                 float estFloor = floorAt[k], tall = tallAt[k];
                 float shade = 0f;
@@ -649,7 +695,6 @@ internal static class AirDustMarch
                     if (shadow == null) shade = 1f;
                     else
                     {
-                        float span = MathF.Max(stepT1[k] - stepT0[k], 0f);
                         int shSub = midT[k] >= ShFar ? 1 : Math.Clamp((int)MathF.Ceiling(span / ShStep), 1, ShMax);
                         if (shSub <= 1)
                         {

@@ -41,6 +41,7 @@ internal static class AirMistLightRegressions
         TallSlabShadowAligned(check);
         NightScatterRatioBounded(check);
         ClusteredLampsOrderIndependent(check);
+        NearLampSegmentAndShadowStability(check);
         ChasmBackgroundContinuity(check);
         FogHidesFarMist(check);
         HighFogAmountCapped(check);
@@ -122,14 +123,15 @@ internal static class AirMistLightRegressions
         string cs = AirDustMarch.Stage;
         check.Expect(cs.Contains("CX_AIR_SUN_RATIO", StringComparison.Ordinal)
                   && cs.Contains("CX_AIR_SH_LIFT", StringComparison.Ordinal)
+                  && cs.Contains("CX_AIR_LAMP_SH_LIFT", StringComparison.Ordinal)
                   && cs.Contains("CX_AIR_SH_STEP", StringComparison.Ordinal)
                   && cs.Contains("shSub", StringComparison.Ordinal)
                   && cs.Contains("CxAirSunShadow(sj)", StringComparison.Ordinal)
                   && cs.Contains("CxAirSunShadow(shP)", StringComparison.Ordinal)
-                  && cs.Contains("CxAirLamps(p, shP, viewD)", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLamps(p, p0, dir, span, estFloor, tall, viewD)", StringComparison.Ordinal)
                   && cs.Contains("CxAirLampVis(slot, shAt, viewD)", StringComparison.Ordinal)
                   && !cs.Contains("mix(sun0, sun1", StringComparison.Ordinal),
-            "cx_airdust_cs evaluates floor-projected sub-stepped sun shadows and per-step floor-projected local lamp visibility");
+            "cx_airdust_cs evaluates floor-projected sub-stepped sun shadows and per-step floor-anchored local lamp visibility");
     }
 
     // Given a multi-elevation waterfront quay where uAirSlab spans >= 9 m vertically (harbor bed to upper masonry)
@@ -205,14 +207,73 @@ internal static class AirMistLightRegressions
         string cs = AirDustMarch.Stage;
         check.Expect(cs.Contains("#define CX_CLUSTER_FRAG", StringComparison.Ordinal)
                   && cs.Contains("CxCluster(", StringComparison.Ordinal)
-                  && cs.Contains("CxListWalk(", StringComparison.Ordinal)
+                  && cs.Contains("CxListN(", StringComparison.Ordinal)
                   && cs.Contains("CxListIdx(", StringComparison.Ordinal)
-                  && cs.Contains("CxAirLamps(p, shP, viewD)", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLamps(p, p0, dir, span, estFloor, tall, viewD)", StringComparison.Ordinal)
                   && !cs.Contains("sLampAt", StringComparison.Ordinal)
                   && !cs.Contains("CX_AIR_LAMPS", StringComparison.Ordinal)
                   && !cs.Contains("probe[", StringComparison.Ordinal)
                   && !cs.Contains("steepDown", StringComparison.Ordinal),
-            "cx_airdust_cs walks froxel clusters per active step without uLights[0..31], probe stretching, or steepDown drop holes");
+            "cx_airdust_cs walks all binned cluster lights (CxListN) per active step without relevance pops, uLights[0..31], probe stretching, or steepDown drop holes");
+    }
+
+    // Given ground mist next to a bright point light on a floor overlooking a deep pit
+    // When rays cross from the fine-stepped floor to the coarse-stepped pit rim right beside the light
+    // Then segment-averaged lamp attenuation matches numerical quadrature without pit-lip spikes or bends,
+    // and cx_airdust_cs anchors local-lamp shadow lookups above the floor with near-plane feathering and sub-stepping.
+    private static void NearLampSegmentAndShadowStability(Checker check)
+    {
+        var lamp = new AirDustMarch.Point(new Vector3(0f, 0f, 0.6f), 8f, new Vector3(1f, 0.75f, 0.35f));
+        var p0 = new Vector3(-0.75f, 0.25f, 0.25f);
+        var dir = Vector3.UnitX;
+        const float span = 1.5f;
+        float wasReach = AlloyLights.ReachUniform;
+        float wasBinReach = Lighting.BinReach.V;
+        bool wasReachFade = Lighting.ReachFade.V;
+        try
+        {
+            Lighting.ReachFade.V = false;
+            float analytic = AirDustMarch.Field.LampSeg(lamp, p0, dir, span, p0 + dir * (0.5f * span), AirDustMarch.ShippedPair);
+            double quad = 0;
+            const int N = 256;
+            for (int i = 0; i < N; i++)
+                quad += AirDustMarch.Field.Lamp(lamp, p0 + dir * (span * (i + 0.5f) / N), AirDustMarch.ShippedPair);
+            float truth = (float)(quad / N);
+            float midpoint = AirDustMarch.Field.Lamp(lamp, p0 + dir * (0.5f * span), AirDustMarch.ShippedPair);
+            check.Expect(MathF.Abs(analytic - truth) < 1e-4f && MathF.Abs(midpoint - truth) > 0.25f * truth,
+                $"segment-averaged mist lamp matches 256-tap quadrature where single midpoint spikes (seg={analytic:F5}, truth={truth:F5}, mid={midpoint:F5})");
+        }
+        finally
+        {
+            Lighting.BinReach.V = wasBinReach;
+            Lighting.ReachFade.V = wasReachFade;
+            _ = wasReach;
+        }
+
+        List<Tile> pit = Ground(40f, 1f, (_, _) => -8f, (_, _) => Nonwalk);
+        Deck(pit, -14f, -14f, 14f, 0f, 0f, Stone);
+        Enter(Crypt, pit, 6f, false);
+        Go(3f, Vector2.Zero);
+        int gen = int.MinValue;
+        GroundMist.Pack(ref gen, Sent);
+        var f = new AirDustMarch.Field(Sent, lumps: 0f);
+        var eye = new Vector3(0f, -6f, 4f);
+        var nearLamp = new AirDustMarch.Point(new Vector3(0f, -0.5f, 0.8f), 8f, new Vector3(1f, 0.72f, 0.30f));
+        var darkAmb = new AirDustMarch.Shine(new Vector3(0.005f, 0.005f, 0.006f), Vector3.Zero);
+        float floorLum = Luma(f.March(eye, new Vector3(0f, -0.1f, 0f), darkAmb, [nearLamp], pair: AirDustMarch.ShippedPair).Added);
+        Vector3 lipDir = Vector3.Normalize(new Vector3(0f, 0.1f, 0f) - eye);
+        Vector3 pitSurf = eye + lipDir * ((-8f - eye.Z) / lipDir.Z);
+        float lipLum = Luma(f.March(eye, pitSurf, darkAmb, [nearLamp], pair: AirDustMarch.ShippedPair).Added);
+        check.Expect(floorLum > 0.0005f && lipLum <= floorLum * 1.15f,
+            $"pit lip beside lamp stays smooth without coarse-step brightening spike (floor={floorLum:F5}, lip={lipLum:F5})");
+
+        string cs = AirDustMarch.Stage;
+        check.Expect(cs.Contains("CxAirLampSeg(", StringComparison.Ordinal)
+                  && cs.Contains("estFloor + CX_AIR_LAMP_SH_LIFT", StringComparison.Ordinal)
+                  && cs.Contains("nearFeather", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLampVis(slot, shA, viewD)", StringComparison.Ordinal)
+                  && cs.Contains("CxAirLampVis(slot, shB, viewD)", StringComparison.Ordinal),
+            "cx_airdust_cs uses CxAirLampSeg, floor-anchored local-lamp shadow lift, near-plane feathering, and sub-stepped near lamp shadows");
     }
 
     // Given a mist-covered walkway/rim overlooking a deep chasm with a far mist ledge behind it

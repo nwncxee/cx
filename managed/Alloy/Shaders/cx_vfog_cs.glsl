@@ -95,16 +95,12 @@ float CxVfPatch(vec3 world)
     return max(1.0 + uVfNoise.x * n, 0.0);
 }
 
-/// Per-froxel cached patchiness factor so CxVfHaze and lamp scatter evaluate CxVfPatch once.
-float cxVfPatchVal = -1.0;
-
 /// The haze's extinction at `world`: thinning above the floor, dispersed near player/eye, broken into drifting patches.
 float CxVfHaze(vec3 world)
 {
     float h = uVfMed.x * exp(-uVfHeight.y * max(world.z - uVfHeight.x, 0.0));
     if (h <= 0.0) return 0.0;
-    if (cxVfPatchVal < 0.0) cxVfPatchVal = CxVfPatch(world);
-    return h * CxVfProx(world, length(world - uVfEye), 0.25) * cxVfPatchVal;
+    return h * CxVfProx(world, length(world - uVfEye), 0.25) * CxVfPatch(world);
 }
 
 #define CX_VFRAIN_HAZE 1
@@ -159,21 +155,61 @@ vec3 CxVfLampTint(vec3 c, float dLight, float haloR)
     return c * (lum / max(newLum, 1e-6));
 }
 
-/// Every clustered point light's scatter contribution at `world`, attenuated by medium extinction `sigmaLocal`
-/// and compressed with a peak-biased soft combiner so dense yellow-light overlaps form distinct halos.
-/// Ambient-class lights (`slot == -2`) stay unshadowed and unphased as area colour modifiers.
-vec3 CxVfLamps(vec3 world, vec3 V, float depth, float sigmaLocal)
+/// Difference `atan(u1 / sp) - atan(u0 / sp)` without catastrophic cancellation when `u0` and `u1` share a sign.
+float CxVfAtanDiff(float u0, float u1, float sp)
 {
-    uint cl = CxCluster(depth);
-    // light.relevance's kept prefix: a lamp too faint to matter to the surfaces in this cluster is too faint here
-    uint n = CxListWalk(cl);
+    float a = u0 / sp, b = u1 / sp;
+    float ab = a * b;
+    return ab >= 0.0 ? atan((b - a) / (1.0 + ab)) : atan(b) - atan(a);
+}
+
+/// Exact closed-form average of `(1 - dd/rr) / (atx + aty * dd/rr) * (haloR > 0 ? 1 / (1 + dd/haloR^2) : 1)` over a
+/// ray segment of length `segLen` whose chord inside the light's sphere spans `[u0, u1]` around closest approach,
+/// regularized in the denominator by `cellR2` (the froxel's transverse Nyquist half-width squared) so sub-froxel
+/// distant point lights neither strobe under per-frame Z-jitter nor twinkle across XY froxel centres when panning.
+float CxVfLampSegAvg(float dPerp2, float cellR2, float u0, float u1, float segLen, float rr, float atx, float aty, float haloR)
+{
+    float len = max(segLen, 1e-4);
+    float du = u1 - u0;
+    if (du <= 0.0 || rr <= 0.0) return 0.0;
+    float ay = max(aty, 1e-4);
+    float p = (atx * rr) / ay + dPerp2 + cellR2;
+    float sp = sqrt(max(p, 1e-6));
+    float ip = CxVfAtanDiff(u0, u1, sp) / sp;
+    float num = max(rr - dPerp2, 0.0);
+    if (haloR <= 0.0)
+        return max(((num + p) * ip - du) / (ay * len), 0.0);
+    float hr2 = haloR * haloR;
+    float q = hr2 + dPerp2 + cellR2;
+    if (abs(q - p) > 1e-3 * max(p, q))
+    {
+        float sq = sqrt(max(q, 1e-6));
+        float iq = CxVfAtanDiff(u0, u1, sq) / sq;
+        return max(((num + p) * ip - (num + q) * iq) * hr2 / ((q - p) * ay * len), 0.0);
+    }
+    float endTerm = u1 / (u1 * u1 + p) - u0 / (u0 * u0 + p);
+    float i1 = 0.5 * (endTerm + ip) / max(p, 1e-6);
+    float i2 = 0.5 * (ip - endTerm);
+    return max((num * i1 - i2) * hr2 / (ay * len), 0.0);
+}
+
+/// Every clustered point light's scatter contribution integrated analytically along the unjittered froxel segment
+/// `[p0, p0 + cV * segLen]` (view depths `[d0, d1]`, ray length per depth unit `rayLen`, transverse Nyquist radius
+/// `cellR`), attenuated by medium extinction `sigmaLocal` and compressed with a peak-biased soft combiner.
+/// Walks `CxListN` (all binned lights) and applies `CxLightFarFade` so distant lamps never blink across relevance
+/// or distance boundaries. Ambient-class lights (`slot == -2`) stay unshadowed and unphased as area colour modifiers.
+vec3 CxVfLamps(vec3 p0, vec3 cV, float segLen, float d0, float dMid, float rayLen, float cellR, float sigmaLocal)
+{
+    uint cl = CxCluster(dMid);
+    uint n = CxListN(cl);
     if (n == 0u) return vec3(0.0);
-    float dfade = uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, depth) : 1.0;
     vec2 at = uAtten.x > 0.0 ? uAtten : vec2(1.0, 1.0);
     float rMax = uReach > 0.0 ? min(uReach, 1.0) : 1.0;
     float rMax2 = rMax * rMax;
     float r2 = uReach > 0.0 ? uReach * uReach : 1e30;
     float hotY2 = uHot.y * uHot.y;
+    float cellR2 = cellR * cellR;
+    float invRayLen = 1.0 / max(rayLen, 1e-4);
     float sigmaClamped = min(sigmaLocal, 0.25);
     vec3 acc = vec3(0.0);
     vec3 peak = vec3(0.0);
@@ -183,32 +219,50 @@ vec3 CxVfLamps(vec3 world, vec3 V, float depth, float sigmaLocal)
     {
         uint li = CxListIdx(cl, k);
         vec4 pr = uLights[li * 2u];
-        vec3 d = pr.xyz - world;
-        float dd = dot(d, d);
         float rr = pr.w * pr.w;
-        if (rr <= 0.0 || dd > rr * rMax2) continue;
+        if (rr <= 0.0) continue;
+        vec3 toL = pr.xyz - p0;
+        float tProj = dot(toL, cV);
+        float dPerp2 = max(dot(toL, toL) - tProj * tProj, 0.0);
+        if (dPerp2 >= rr * rMax2) continue;
         vec4 cs = uLights[li * 2u + 1u];
-        float f2 = dd / rr;
-        float rFade = 1.0 - f2;
         vec3 c = CxLightLinear(cs.rgb);
         float rw = min(r2, CxReachCut(abs(c)));
-        if (rw <= 0.0 || (rw < 1e29 && f2 > rw)) continue;
-        float fade = rw < 1e29 ? rFade * clamp((rw - f2) / (rw * 0.3), 0.0, 1.0) : rFade;
-        if (uFalloff.z != 1.0) fade = pow(max(fade, 0.0), uFalloff.z);
-        float att = uFalloff.x * fade / (at.x + at.y * f2);
-        if (uHot.x > 0.0)
+        float effCut = min(rMax2, rw);
+        if (rw <= 0.0 || dPerp2 >= rr * effCut) continue;
+        float halfChord = sqrt(max(rr * effCut - dPerp2, 0.0));
+        float s0 = max(0.0, tProj - halfChord);
+        float s1 = min(segLen, tProj + halfChord);
+        if (s1 <= s0) continue;
+        float tEval = clamp(tProj, s0, s1);
+        float dEval = d0 + tEval * invRayLen;
+        if (uBorderColor.w > 0.0)
         {
-            float t = max(1.0 - f2 / hotY2, 0.0);
-            att += uHot.x * fade * t * t / at.x;
+            float farW = CxLightFarFade(dEval, pr.w, rw);
+            if (farW <= 0.0) continue;
+            c *= farW;
         }
-        if (att <= 0.0) continue;
+        vec3 pEval = p0 + cV * tEval;
+        vec3 d = pr.xyz - pEval;
+        float dd = dot(d, d);
+        float f2 = dd / rr;
+        float reachFade = rw < 1e29 ? clamp((rw - f2) / (rw * 0.3), 0.0, 1.0) : 1.0;
+        float fallPow = uFalloff.z != 1.0 ? pow(max(1.0 - f2, 0.0), uFalloff.z - 1.0) : 1.0;
+        float u0 = s0 - tProj, u1 = s1 - tProj;
         int slot = CxLightSlot(int(cs.w));
         float luma = dot(abs(c), vec3(0.2126, 0.7152, 0.0722));
         float invD = inversesqrt(max(dd, 1e-8));
         float dLight = dd * invD;
         vec3 L = d * invD;
+        float hotTerm = 0.0;
+        if (uHot.x > 0.0)
+        {
+            float th = max(1.0 - f2 / hotY2, 0.0);
+            hotTerm = uHot.x * max(1.0 - f2, 0.0) * reachFade * fallPow * th * th / at.x * ((s1 - s0) / max(segLen, 1e-4));
+        }
         if (slot == -2)
         {
+            float att = uFalloff.x * reachFade * fallPow * CxVfLampSegAvg(dPerp2, cellR2, u0, u1, segLen, rr, at.x, at.y, 0.0) + hotTerm;
             if (att * luma < 0.002) continue;
             float beer = exp(-sigmaClamped * dLight);
             vec3 tc = CxVfLampTint(c, dLight, max(pr.w * 0.5, 1.0)) * (att * beer);
@@ -219,15 +273,19 @@ vec3 CxVfLamps(vec3 world, vec3 V, float depth, float sigmaLocal)
             continue;
         }
         float haloR = mix(3.5, clamp(sqrt(max(pr.w, 1.0)) * 1.4, 2.5, 8.0), uVfLocal.z);
-        float confine = 1.0 / (1.0 + dd / (haloR * haloR));
-        if (att * confine * luma < 0.002) continue;
+        float attConf = uFalloff.x * reachFade * fallPow * CxVfLampSegAvg(dPerp2, cellR2, u0, u1, segLen, rr, at.x, at.y, haloR)
+                      + hotTerm / (1.0 + (dd + cellR2) / (haloR * haloR));
+        if (attConf * luma < 0.002) continue;
         float beer = exp(-sigmaClamped * dLight);
         float sh = slot >= 0 ? 1.0 : CX_VF_UNSHADOWED_W;
         // `false` is a literal, so the blocker search and both discs fold out of the inlined body
         if (uVfLocal.y > 0.0 && slot >= 0)
-            sh = dfade > 0.0 ? mix(CX_VF_FAR_SHADOW_W, CxLocalShadowQ(slot, world, L, 1.0, 0.0, depth, false), dfade) : CX_VF_FAR_SHADOW_W;
-        float phase = mix(1.0, CxVfPhase(L, V, min(uVfPhase, CX_VF_LAMP_MAX_G)), 0.65);
-        vec3 contrib = CxVfLampTint(c, dLight, haloR) * (att * confine * beer * sh * phase);
+        {
+            float dfade = uLocalPcss.w > 0.0 ? 1.0 - smoothstep(uLocalPcss.w * 0.75, uLocalPcss.w, dEval) : 1.0;
+            sh = dfade > 0.0 ? mix(CX_VF_FAR_SHADOW_W, CxLocalShadowQ(slot, pEval, L, 1.0, 0.0, dEval, false), dfade) : CX_VF_FAR_SHADOW_W;
+        }
+        float phase = mix(1.0, CxVfPhase(L, cV, min(uVfPhase, CX_VF_LAMP_MAX_G)), 0.65);
+        vec3 contrib = CxVfLampTint(c, dLight, haloR) * (attConf * beer * sh * phase);
         if (min(c.r, min(c.g, c.b)) < 0.0) { negAcc += contrib; continue; }
         acc += contrib;
         float lum = dot(contrib, vec3(0.2126, 0.7152, 0.0722));
@@ -263,12 +321,13 @@ void main()
     vec2 grid = vec2(uVfGrid.xy);
     vec2 cuv = (vec2(id.xy) + 0.5) / grid;
     vec3 cRay = CxVfRay(cuv);
+    float dMid = CxVfDepth(float(id.z) + 0.5);
+    // the froxel's CENTRE, where last frame's grid stored its own average of this froxel
+    vec3 centre = uVfEye + cRay * dMid;
     vec3 p = vec3(-1.0);
     bool inFrustum = false;
     if (uVfPrevZ.w > 0.5)
     {
-        // the froxel's CENTRE, where last frame's grid stored its own average of this froxel
-        vec3 centre = uVfEye + cRay * CxVfDepth(float(id.z) + 0.5);
         vec4 c = uVfPrevVp * vec4(centre, 1.0);
         if (c.w > 0.0)
         {
@@ -288,18 +347,20 @@ void main()
     vec3 toEye = world - uVfEye;
     float dist = length(toEye);
     vec3 V = toEye / max(dist, 1e-4);
-    cxClusterXY = uv * vec2(uGrid.xy);   // the light grid spans the same viewport in tile units
+    float d0 = CxVfDepth(float(id.z));
+    float d1 = CxVfDepth(float(id.z + 1));
+    float rayLen = length(cRay);
+    vec3 cV = cRay / max(rayLen, 1e-4);
+    cxClusterXY = cuv * vec2(uGrid.xy);   // the light grid spans the same viewport in tile units
     float open = uVfRain.x > 0.0 ? CxVfOpen(world) : 1.0;
     // rain thins across the bank's top as the wall does, so a ray climbing to the sky leaves the veil behind
     float rain = uVfRain.x * CxVfBank(world);
     float wall = 0.0;
     if (uVfMed.y > 0.0)
     {
-        float d0 = CxVfDepth(float(id.z));
-        float d1 = CxVfDepth(float(id.z + 1));
         for (int j = 0; j < CX_VF_WALL_TAPS; j++)
             wall += CxVfWall(uVfEye + cRay * mix(d0, d1, (float(j) + 0.5) / float(CX_VF_WALL_TAPS)));
-        wall *= CxVfWallSky(normalize(cRay)) / float(CX_VF_WALL_TAPS);
+        wall *= CxVfWallSky(cV) / float(CX_VF_WALL_TAPS);
     }
     float haze = CxVfDensity(world, dist, open, rain, uVfRain.y);
     float impDens = (uImpScale.w > 0.0 && (uImpCounts.x > 0 || uImpCounts.y > 0)) ? CxImpFogDensity(world) : 1.0;
@@ -314,20 +375,25 @@ void main()
     // a rain-only build gathers no lamps at all: uVfLocal.x is 0 there, so the walk folds out here
     if (uVfRain.y > 0.0 && uVfLocal.x > 0.0)
     {
-        float lampProx = CxVfProx(world, dist, 0.55);
+        float cDist = dMid * rayLen;
+        float lampProx = CxVfProx(centre, cDist, 0.55);
         float hasFog = (uVfMed.y > 0.0 || uVfMed.x > 0.0) ? 1.0 : 0.0;
-        float airH = exp(-uVfHeight.y * max(world.z - uVfHeight.x, 0.0));
-        float patchVal = hasFog > 0.0 ? (cxVfPatchVal >= 0.0 ? cxVfPatchVal : CxVfPatch(world)) : 1.0;
-        float lampSigma = min(hasFog * CX_VF_LAMP_AIR * airH * patchVal + 0.5 * haze, CX_VF_LAMP_SIGMA_MAX) * lampProx;
+        float airH = exp(-uVfHeight.y * max(centre.z - uVfHeight.x, 0.0));
+        float patchVal = hasFog > 0.0 ? CxVfPatch(centre) : 1.0;
+        float lampHaze = uVfMed.x > 0.0 ? uVfMed.x * airH * CxVfProx(centre, cDist, 0.25) * patchVal * impDens : 0.0;
+        float lampSigma = min(hasFog * CX_VF_LAMP_AIR * airH * patchVal + 0.5 * lampHaze, CX_VF_LAMP_SIGMA_MAX) * lampProx;
         if (lampSigma > 1e-5)
         {
-            vec3 lamps = uVfLocal.x * CxVfLamps(world, V, depth, sigma);
+            float segLen = max((d1 - d0) * rayLen, 1e-4);
+            vec3 cRayDx = CxVfRay(cuv + vec2(1.0 / grid.x, 0.0)) - cRay;
+            float cellR = 0.6 * dMid * length(cRayDx);
+            vec3 lamps = uVfLocal.x * CxVfLamps(uVfEye + cRay * d0, cV, segLen, d0, dMid, rayLen, cellR, sigma);
             float lLum = dot(max(lamps, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722));
             if (lLum > 1e-5) lamps *= CX_VF_LAMP_CAP / (lLum + CX_VF_LAMP_CAP);
             lampScatter = lamps * (lampSigma * CX_VF_LAMP_GAIN);
         }
     }
-    vec3 scatter = CxLitFloor(CxVfScatter(atmo * sigma, lampScatter, uVfRain.y)) * CxVfSeen(world);
+    vec3 scatter = CxLitFloor(CxVfScatter(atmo * sigma, lampScatter, uVfRain.y)) * CxVfSeen(centre);
     vec4 v = vec4(min(scatter * CX_VF_PACK, vec3(CX_VF_PACK_MAX)), sigma);
     if (inFrustum)
     {
