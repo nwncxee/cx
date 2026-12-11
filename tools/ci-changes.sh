@@ -14,6 +14,7 @@ both=(
   'tools/ffx/*'
   tools/deps.json
   tools/deps.py
+  tools/build-cache.sh
   tools/nuget-native.sha256
   tools/rust-key.sh
   global.json
@@ -39,6 +40,7 @@ linux=(
   'tools/engine/*'
   'tools/gates/*'
   tools/build-openal.sh
+  tools/build-lock.sh
   tools/no-loaded-runtime.sh
   tools/codehash.py
   tools/keep-staged.sh

@@ -132,9 +132,11 @@ fi
 echo ">> building cx_managed.dll (NativeAOT win-x64, lld-link)..."
 CX_VERSION=$(git describe --tags --always --dirty 2>/dev/null || echo dev)
 # CppLinker must be a global property: the ILCompiler targets reset it to `link` otherwise.
-if ! dotnet publish managed/cx_managed.csproj -c Release -r win-x64 -o build/win \
+if ! bash tools/build-lock.sh dotnet --log build-managed-win.log -- \
+     env DOTNET_gcServer=0 dotnet publish managed/cx_managed.csproj -c Release -r win-x64 -o build/win \
+     --disable-build-servers -p:UseSharedCompilation=false \
      -p:RestoreLockedMode=true -p:CppLinker=lld-link -p:CppLibCreator=llvm-lib -p:WinLib="$WABS/lib" \
-     -p:InformationalVersion="$CX_VERSION" > build-managed-win.log 2>&1; then
+     -p:InformationalVersion="$CX_VERSION"; then
   echo ">> managed win build FAILED:"; grep -E "error" build-managed-win.log | head -20; exit 1
 fi
 
