@@ -21,8 +21,8 @@ public static class MdlParser
     /// and both are counted -- a refusal of our own mechanism is never a quiet hole.</summary>
     public static int MaterialHintMisses;
 
-    /// <summary>Maximum raw model payload accepted by <see cref="Parse"/> (64 MiB).</summary>
-    internal const int MaxModelBytes = 64 * 1024 * 1024;
+    /// <summary>Maximum raw model payload accepted by <see cref="Parse"/> (256 MiB).</summary>
+    internal const int MaxModelBytes = 256 * 1024 * 1024;
 
     /// <summary>Decoded bytes one parse may build per input byte. A real model expands by a small factor (welded
     /// streams, per-frame copies, tangents); a hostile one -- every node aiming at one shared vertex pool, or an

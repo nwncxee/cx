@@ -179,6 +179,10 @@ mat4 CxConUnfoldVp(mat4 vp)
 #define texture9Bound  CxConPalBound(cxConDraw, 2)
 #define texture10Bound CxConPalBound(cxConDraw, 3)
 #define texNoiseBound 0
+#define texFBColor CxConUnit(0)
+#define texFBDepth CxConUnit(0)
+#define texFBColorBound 0
+#define texFBDepthBound 0
 #define envMapCube 1
 #define texEnvCubeBound 0
 #define texEnvBound 0

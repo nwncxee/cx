@@ -42,6 +42,15 @@ internal sealed unsafe partial class VkBackend
         return r == VkResult.Success || Fault($"WaitSubmitted: the GPU did not finish ({r})");
     }
 
+    /// <summary>Finish every submitted and held GPU command and fire all completed <see cref="WhenPassed"/> callbacks.
+    /// Cold: area and module transitions where departed mesh ranges must return to the arena before the next area loads.</summary>
+    internal bool FinishInFlight()
+    {
+        if (!OnThread("FinishInFlight") || !WaitSubmitted()) return false;
+        RunWhenDone();
+        return true;
+    }
+
     /// <summary>Run <paramref name="fn"/>(<paramref name="arg"/>, ran) once the timeline passes <paramref name="stamp"/>, a
     /// <see cref="FreeStamp"/>: memory a caller recycles itself goes back on the stamp the backend's own frees wait on.
     /// Told it never ran when the device goes first. Pass a cached delegate.</summary>

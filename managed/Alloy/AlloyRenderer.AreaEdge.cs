@@ -16,6 +16,7 @@ public sealed unsafe partial class AlloyRenderer
         LightmapBake.BeginAreaEdge();
         Db.TileHlod.Revoke();              // release merged distant tile-chunk proxies before world revoke
         RevokeAll(why);                    // every pass's captured world
+        Db.MeshArena.ReclaimAtEdge();      // finish departed GPU flight so freed ranges return before LoadArea starts
         InvalidateRecords(RecordWhole.AreaEdge);   // ...and the per-slot draw-arg range cache (_cIdx/_cOff/_cBase)
         FrameDiffAreaEdge();               // the diff's pass count is per AREA, not per session
         CreatureParityAreaEdge();          // ...and so is the creature dump's
