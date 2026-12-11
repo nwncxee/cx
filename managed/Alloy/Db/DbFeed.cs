@@ -234,6 +234,7 @@ public static partial class DbFeed
     internal static void ModuleEdge(ExtenderLog? log)
     {
         var (mEvicted, mHeld) = CX.Alloy.Mdl.ModelCache.ModuleEdge();
+        MeshArena.ReclaimAtEdge();
         var (tRetired, tHeld) = TexRegistry.ModuleEdge();
         MtrDef.Forget();
         MtrFeed.ModuleEdge();

@@ -40,13 +40,16 @@ public static unsafe partial class MeshArena
     /// <summary>Does <paramref name="m"/> carry any of UV sets 1..3? Vanilla uploads each one whose pool exists
     /// (<c>VertexPrimitiveFlat::SetupArrays</c> @0x458920) at <c>vTcIn1..3</c>, for a content shader to read.</summary>
     internal static bool HasUvSets(MeshDef m) => m.Uv[1].Length != 0 || m.Uv[2].Length != 0 || m.Uv[3].Length != 0;
-    /// <summary>Four empty sections, each over <see cref="MaxVerts"/> vertices once its block is made.</summary>
+    /// <summary>Four empty sections, each over <see cref="VertCap"/> vertices once its block is made.</summary>
     private static Section[] NewSections()
     {
+        int cap = VertCap;
         var s = new Section[Formats];
-        for (int f = 0; f < Formats; f++) s[f] = new Section { Cap = MaxVerts };
+        for (int f = 0; f < Formats; f++) s[f] = new Section { Cap = cap };
         return s;
     }
+
+    private static int VertCap => _live.VertCapOverride ?? MaxVerts;
 
     /// <summary>Float index of the packed tangent word, which is the second-to-last of either format: the
     /// two packed words sit after the format's own streams, so <see cref="Fmt.Skinned"/>'s bone slots and
@@ -57,19 +60,29 @@ public static unsafe partial class MeshArena
     /// <summary>Bytes one vertex of <paramref name="f"/> occupies -- the stride every attribute is bound at.</summary>
     internal static int StrideBytes(Fmt f) => StrideOf[(int)f] * 4;
 
-    /// <summary>Vertices one format's section may hold (8M x 48 B = 384 MiB static, grown on demand; the
-    /// skinned section is far smaller). Measured: 2M in a 27x24 city of 1654 placeables, and an area hop holds
-    /// one area, because the area left behind gives its places back. ponytail: a refusal may be fragmentation
-    /// rather than a full block -- it counts either way, and the upgrade is a second buffer per format.</summary>
-    private const int MaxVerts = 1 << 23;
-    /// <summary>Indices the shared element arena may hold (64M x 2 B = 128 MiB, grown on demand from 1 MiB):
-    /// sized so large persistent-world areas with LOD0/1/2 runs and charted copies do not exhaust the element
-    /// block before idle-model eviction reclaims room.</summary>
-    private const int MaxIndices = 64 << 20;
+    /// <summary>Hard ceiling on vertices one format's section may hold (32M x 48 B = 1.5 GiB static virtual space,
+    /// grown on demand in capped steps). Sized so heavy 8M-triangle city areas with tiles, placeables, and charted copies
+    /// never exhaust the arena or starve GUI quads. <see cref="SoftVerts"/> still drives idle-model eviction.</summary>
+    private const int MaxVerts = 1 << 25;
+    /// <summary>Soft vertex watermark (8M verts = 384 MiB static) used by <see cref="Short"/> and <see cref="AboveShare"/>
+    /// to evict idle models from previous areas without capping a single massive area.</summary>
+    private const int SoftVerts = 1 << 23;
+    /// <summary>Maximum vertex growth increment once a mirror passes this size (2M verts = 96 MiB static), avoiding
+    /// multi-hundred-MiB 2x jumps in RAM and VRAM on 8 GiB GPUs.</summary>
+    private const int MaxVertStep = 1 << 21;
+    /// <summary>Hard ceiling on indices the shared element arena may hold (128M x 2 B = 256 MiB, grown on demand).</summary>
+    private const int MaxIndices = 128 << 20;
+    /// <summary>Soft index watermark (64M indices = 128 MiB) used for idle-model eviction.</summary>
+    private const int SoftIndices = 64 << 20;
+    /// <summary>Maximum index growth increment once the element mirror passes this size (16M indices = 32 MiB).</summary>
+    private const int MaxIdxStep = 16 << 20;
     /// <summary>A mesh past this cannot be addressed by a 16-bit index. The engine's own vertex count is a
     /// <c>ushort</c> (<c>MdlNodeTriMesh+0x284</c>), so no model file reaches it.</summary>
     private const int MaxMeshVerts = 65536;
     private const int LogCap = 8;
+
+    /// <summary>Smaller per-section vertex ceiling for self-checks only, applied on the next <see cref="ResetForCheck"/>.</summary>
+    internal static int? VertCapOverrideForCheck { get => _live.VertCapOverride; set => _live.VertCapOverride = value; }
 
     private static ExtenderLog? _log;
     private static readonly object _gate = new();
@@ -82,11 +95,15 @@ public static unsafe partial class MeshArena
 
     /// <summary>Live (refcount &gt; 0) vertex and index element counts across the arena, updated synchronously on
     /// 0↔1 refcount transitions so <see cref="Short"/> and <see cref="AboveShare"/> react immediately when
-    /// <see cref="DrawRecipe"/> evicts idle models before GPU flight finishes.</summary>
+    /// <see cref="DrawRecipe"/> evicts idle models before GPU flight finishes, plus the reclaim epoch and check cap.</summary>
     private sealed class LiveUsageState
     {
         public long Indices;
         public readonly long[] Verts = new long[Formats];
+        /// <summary>Bumped ONLY when placements are returned to a virtual block (<see cref="GiveBack"/>) or the arena
+        /// resets: retrying a space-refused mesh before this moves cannot fit and would only re-hash.</summary>
+        public int ReclaimEpoch = 1;
+        public int? VertCapOverride;
     }
 
     private static readonly LiveUsageState _live = new();
@@ -98,29 +115,37 @@ public static unsafe partial class MeshArena
     }
 
     /// <summary>True when the shared element arena or any vertex section has less than a <paramref name="share"/>-th
-    /// of its virtual capacity free across live (refcount &gt; 0) ranges.</summary>
+    /// of its soft watermark free across live (refcount &gt; 0) ranges.</summary>
     internal static bool Short(int share)
     {
         if (share <= 0) return false;
         lock (_gate)
         {
-            if (_live.Indices > _idx.Cap - _idx.Cap / share) return true;
+            long idxLim = Math.Min(_idx.Cap, SoftIndices);
+            if (_live.Indices > idxLim - idxLim / share) return true;
             for (int f = 0; f < Formats; f++)
-                if (_live.Verts[f] > _sect[f].Cap - _sect[f].Cap / share) return true;
+            {
+                long vLim = Math.Min(_sect[f].Cap, SoftVerts);
+                if (_live.Verts[f] > vLim - vLim / share) return true;
+            }
             return false;
         }
     }
 
-    /// <summary>True when live element or vertex occupancy exceeds <c>Cap / keepShare</c>, used at area edges to
+    /// <summary>True when live element or vertex occupancy exceeds <c>soft / keepShare</c>, used at area edges to
     /// trim idle models behind the loading screen.</summary>
     internal static bool AboveShare(int keepShare)
     {
         if (keepShare <= 0) return false;
         lock (_gate)
         {
-            if (_live.Indices > _idx.Cap / keepShare) return true;
+            long idxLim = Math.Min(_idx.Cap, SoftIndices);
+            if (_live.Indices > idxLim / keepShare) return true;
             for (int f = 0; f < Formats; f++)
-                if (_live.Verts[f] > _sect[f].Cap / keepShare) return true;
+            {
+                long vLim = Math.Min(_sect[f].Cap, SoftVerts);
+                if (_live.Verts[f] > vLim / keepShare) return true;
+            }
             return false;
         }
     }
@@ -352,6 +377,10 @@ public static unsafe partial class MeshArena
     /// context loss): a cached answer stamped with an older one must re-probe.</summary>
     internal static int Epoch => _epoch;
 
+    /// <summary>Bumped only when freed ranges are actually returned to a virtual block (or the arena resets),
+    /// gating retries of refused meshes so unrelated acquires never trigger a retry storm.</summary>
+    internal static int ReclaimEpoch => Volatile.Read(ref _live.ReclaimEpoch);
+
     /// <summary>Distinct meshes RESIDENT right now, tracked with Verus-verified conservation.</summary>
     internal static int MeshCount { get { lock (_gate) return cxrs_arena_book_live_count(_book); } }
 
@@ -422,8 +451,8 @@ public static unsafe partial class MeshArena
             }
             if (mesh.Indices.Length < 3 || mesh.Positions.Length == 0) return Refuse(Refusal.Empty);
             if (mesh.Positions.Length > MaxMeshVerts) return Refuse(Refusal.TooManyVerts);
-            // the feed re-asks a refused part every frame; skip the allocating hash + LOD cut until the arena changes
-            if (mesh.ArenaRefused == _epoch) return Refuse(Refusal.Again);
+            // skip the allocating hash + LOD cut until space is actually reclaimed back into a virtual block
+            if (mesh.ArenaRefused == _live.ReclaimEpoch) return Refuse(Refusal.Again);
         }
 
         // The content hash and the LOD cut are the expensive half and touch nothing shared, so they run OFF
@@ -457,7 +486,7 @@ public static unsafe partial class MeshArena
                 gen = cxrs_arena_book_gen(_book, id);
                 _byMesh[mesh] = (id, gen);
             }
-            else mesh.ArenaRefused = _epoch;
+            else mesh.ArenaRefused = _live.ReclaimEpoch;
         }
         if (asyncLod && id >= 0) QueueLodCut(id, gen, i0, mesh.Positions);
         return id;
@@ -1081,14 +1110,37 @@ public static unsafe partial class MeshArena
         }
     }
 
+    /// <summary>Area/module transition edge: drain pending frees and, when retired ranges are parked on an
+    /// active Vulkan submit, finish the GPU flight so departed meshes return to their virtual blocks BEFORE
+    /// the next area's tiles or main-menu panels begin acquiring ranges.</summary>
+    internal static void ReclaimAtEdge()
+    {
+        bool needWait;
+        lock (_gate)
+        {
+            DrainFrees();
+            needWait = cxrs_arena_book_flight_parked_len(_book) > 0;
+        }
+        if (!needWait) return;
+        if (!VkFinishInFlight()) return;
+        lock (_gate)
+        {
+            DrainFrees();
+            GiveBackUpTo(long.MaxValue);
+            cxrs_arena_book_flight_clear_asks(_book);
+        }
+    }
+
     /// <summary>One range's vertex block and its three index runs back to their blocks.</summary>
     private static void GiveBack(Fmt fmt, ref VmaVirtualAllocation va, ref VmaVirtualAllocation ia0,
                                 ref VmaVirtualAllocation ia1, ref VmaVirtualAllocation ia2)
     {
+        bool any = !va.IsNull || !ia0.IsNull || !ia1.IsNull || !ia2.IsNull;
         Unplace(_sect[(int)fmt].Block, ref va);
         Unplace(_idx.Block, ref ia0);
         Unplace(_idx.Block, ref ia1);
         Unplace(_idx.Block, ref ia2);
+        if (any) Interlocked.Increment(ref _live.ReclaimEpoch);
     }
 
     /// <summary>The submit a place given back now must outlive, -1 when nothing can be drawing from it.</summary>
@@ -1135,10 +1187,12 @@ public static unsafe partial class MeshArena
     private static void GrowMirror(Section s, int floats, int stride)
     {
         if (s.Mirror.Length >= floats) return;
-        int cap = s.Mirror.Length == 0 ? (1 << 17) * stride : s.Mirror.Length;
-        while (cap < floats) cap *= 2;
-        if (cap > MaxVerts * stride) cap = MaxVerts * stride;
-        Array.Resize(ref s.Mirror, cap);
+        long cap = s.Mirror.Length == 0 ? (1L << 17) * stride : s.Mirror.Length;
+        long step = (long)MaxVertStep * stride;
+        long limit = s.Cap * stride;
+        while (cap < floats) cap = cap < step ? cap * 2 : cap + step;
+        if (cap > limit) cap = limit;
+        Array.Resize(ref s.Mirror, (int)cap);
     }
 
     /// <summary>Place one index run in the shared element arena and copy it into the mirror; <paramref name="at"/>
@@ -1151,10 +1205,10 @@ public static unsafe partial class MeshArena
         if (!Place(_idx, n, out at, out int first)) return false;
         if (_idx.Mirror.Length < first + n)
         {
-            int cap = _idx.Mirror.Length == 0 ? 1 << 19 : _idx.Mirror.Length;
-            while (cap < first + n) cap *= 2;
-            if (cap > MaxIndices) cap = MaxIndices;
-            Array.Resize(ref _idx.Mirror, cap);
+            long cap = _idx.Mirror.Length == 0 ? 1L << 19 : _idx.Mirror.Length;
+            while (cap < (long)first + n) cap = cap < MaxIdxStep ? cap * 2 : cap + MaxIdxStep;
+            if (cap > _idx.Cap) cap = _idx.Cap;
+            Array.Resize(ref _idx.Mirror, (int)cap);
         }
         Array.Copy(run, 0, _idx.Mirror, first, n);
         _idx.Placed(first, n);
@@ -1241,6 +1295,7 @@ public static unsafe partial class MeshArena
             _unsharedBytes = 0;
             _logLeft = LogCap;
             Array.Clear(_refusedBy);
+            Interlocked.Increment(ref _live.ReclaimEpoch);
             Publish();
             return true;
         }

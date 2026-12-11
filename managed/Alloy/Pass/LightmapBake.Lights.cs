@@ -64,6 +64,10 @@ internal static unsafe partial class LightmapBake
     /// <summary>The closed set's identity, 0 = none. Every edge that moves the set assigns it AFTER the arrays,
     /// so the setter is where a live light's cached set index goes stale (<see cref="SetIndexOf"/>).</summary>
     internal static ulong SetHash { get => _setHash; private set { _setHash = value; _setIdxPtr.Clear(); } }
+
+    /// <summary>True once the current area's static light set has closed with zero static lights, so there is
+    /// nothing for the bake to light and <see cref="MeshChart"/> should not spend CPU or arena vertices charting it.</summary>
+    internal static bool NoStaticLights => _closed && SetHash == 0 && !_edgePending;
     private static ulong _setHash;
 
     /// <summary>The static lights a baked surface holds a mover share for -- page C's four bytes, one per

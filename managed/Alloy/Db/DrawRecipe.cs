@@ -187,6 +187,9 @@ internal static unsafe partial class DrawRecipe
     {
         public readonly IntPtr Slots = cxrs_recipe_slots_new();
         public uint[] RangeWaitBuf = Array.Empty<uint>();
+        /// <summary><see cref="MeshArena.ReclaimEpoch"/> on which a full sweep of <c>range_wait</c> last found no
+        /// newly fitting ranges: <see cref="Pump"/> skips draining <c>range_wait</c> until the arena actually frees space.</summary>
+        public int RangeWaitEpoch = -1;
         public readonly Dictionary<NodeMtrKey, int> ByNodeMtr = new();
         public readonly bool[] MtrOverridden = new bool[Max];
         public readonly string[] MtrOverrideName = new string[Max];
@@ -232,6 +235,7 @@ internal static unsafe partial class DrawRecipe
     internal static void SessionBegins()
     {
         _own.Counts = new() { BoxGrownFirst = "" };
+        _own.RangeWaitEpoch = -1;
         cxrs_recipe_slots_reset_counts(_own.Slots);
     }
 
@@ -705,6 +709,10 @@ internal static unsafe partial class DrawRecipe
         return r;
     }
 
+    /// <summary>Maximum waiting recipes retried against <see cref="MeshArena"/> in one frame once space is
+    /// reclaimed, preventing a single frame from freezing when hundreds of deferred meshes recover together.</summary>
+    private const int RangeRetryPerFrame = 64;
+
     /// <summary>Re-ask the mesh arena and the texture registry for every recipe whose answer was deferred.
     /// Called once per frame from the feed, so a mesh or texture that lands late joins its draws on the next
     /// frame rather than on the next area change. Allocation-free.</summary>
@@ -713,21 +721,32 @@ internal static unsafe partial class DrawRecipe
         cxrs_recipe_slots_pump_quarantine(_own.Slots);
         MakeRoom();
         int landed = 0;
-        // R1-7: the ranges that were NOT resident, drained. The whole-table walk this replaces re-asked the
-        // arena for every recipe every frame, inside the frame's own dirty fold.
+        // R1-7: the ranges that were NOT resident, drained only when the arena has actually reclaimed space
+        // since the last unsuccessful sweep, and paced per frame so recovery never hitches.
         int waitLen = cxrs_recipe_slots_range_wait_len(_own.Slots);
-        if (waitLen > 0)
+        int reclaimEpoch = MeshArena.ReclaimEpoch;
+        if (waitLen > 0 && reclaimEpoch != _own.RangeWaitEpoch)
         {
             if (_own.RangeWaitBuf.Length < waitLen) _own.RangeWaitBuf = new uint[Math.Max(waitLen, 64)];
             int drained;
             fixed (uint* dst = _own.RangeWaitBuf)
                 drained = cxrs_recipe_slots_drain_range_wait(_own.Slots, dst, _own.RangeWaitBuf.Length);
+            int tried = 0, stillWaiting = 0;
+            bool capped = false;
             for (int k = 0; k < drained; k++)
             {
                 int r = (int)_own.RangeWaitBuf[k];
                 if (_mesh[r] == null) continue;
                 if (_range[r] < 0)
                 {
+                    if (tried >= RangeRetryPerFrame)
+                    {
+                        capped = true;
+                        stillWaiting++;
+                        cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
+                        continue;
+                    }
+                    tried++;
                     ModelDef? m = _model[r];
                     int node = _node[r];
                     SkinDef? skin = m != null && (uint)node < (uint)m.Nodes.Length && ReferenceEquals(_mesh[r], m.Nodes[node].Mesh)
@@ -735,8 +754,12 @@ internal static unsafe partial class DrawRecipe
                     _range[r] = MeshArena.Acquire(_mesh[r]!, skin);
                 }
                 if (_range[r] >= 0) { landed++; continue; }
+                stillWaiting++;
                 cxrs_recipe_slots_enqueue_range_wait(_own.Slots, r);
             }
+            // Latch this reclaim epoch only after every waiting entry has been attempted on it without room.
+            if (!capped && stillWaiting > 0) _own.RangeWaitEpoch = reclaimEpoch;
+            else if (stillWaiting == 0) _own.RangeWaitEpoch = -1;
         }
         if (_texPending == 0) return landed;
         // Walk only the compact pending wait list instead of scanning High * TexSlots every frame.

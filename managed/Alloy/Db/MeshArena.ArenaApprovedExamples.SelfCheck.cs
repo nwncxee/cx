@@ -25,8 +25,14 @@ public static partial class MeshArena
             Full(check);
             check.Expect(ResetForCheck(), "V3 left a mesh held");
             LiveUsageTracking(check);
+            check.Expect(ResetForCheck(), "LiveUsageTracking left a mesh held");
+            ReclaimEpochGating(check);
         }
-        finally { check.Expect(ResetForCheck(), "LiveUsageTracking left a mesh held"); }
+        finally
+        {
+            VertCapOverrideForCheck = null;
+            check.Expect(ResetForCheck(), "ReclaimEpochGating left a mesh held");
+        }
         log.Info(check.Ok ? "MeshArena.ArenaSelfCheck: passed" : "MeshArena.ArenaSelfCheck: FAILED");
     }
 
@@ -88,21 +94,30 @@ public static partial class MeshArena
     /// <summary>V3: a full arena refuses a mesh and counts it section-full; once a mesh is freed, one that fits its gap loads.</summary>
     private static void Full(Checker check)
     {
-        const int Each = 65_536, Meshes = 128;
-        float[] v = Verts(Each);
-        var held = new int[Meshes];
-        for (int i = 0; i < Meshes; i++) held[i] = Mesh(0xC378_0000 + (ulong)i, Each, v);
-        check.Expect(Array.TrueForAll(held, r => r > 0), "V3: the arena refused a mesh before 8M vertices were held");
-        int over = Mesh(0xC378_1000, 1000, v);
-        check.Expect(over <= 0, "V3: a full arena loaded a mesh that does not fit");
-        check.Expect(Stats(1).Contains("section-full", StringComparison.Ordinal), "V3: the period line does not count the refusal as section-full");
-        Release(held[17]);
-        FrameEdgeForCheck();
-        int fits = Mesh(0xC378_1001, 1000, v);
-        check.Expect(fits > 0, "V3: a mesh that fits a freed gap in a full arena was refused");
-        foreach (int r in held) if (r > 0 && r != held[17]) Release(r);
-        foreach (int r in (int[])[over, fits]) if (r > 0) Release(r);
-        FrameEdgeForCheck();
+        VertCapOverrideForCheck = 1 << 23;
+        check.Expect(ResetForCheck(), "V3: reset with 8M cap override failed");
+        try
+        {
+            const int Each = 65_536, Meshes = 128;
+            float[] v = Verts(Each);
+            var held = new int[Meshes];
+            for (int i = 0; i < Meshes; i++) held[i] = Mesh(0xC378_0000 + (ulong)i, Each, v);
+            check.Expect(Array.TrueForAll(held, r => r > 0), "V3: the arena refused a mesh before 8M vertices were held");
+            int over = Mesh(0xC378_1000, 1000, v);
+            check.Expect(over <= 0, "V3: a full arena loaded a mesh that does not fit");
+            check.Expect(Stats(1).Contains("section-full", StringComparison.Ordinal), "V3: the period line does not count the refusal as section-full");
+            Release(held[17]);
+            FrameEdgeForCheck();
+            int fits = Mesh(0xC378_1001, 1000, v);
+            check.Expect(fits > 0, "V3: a mesh that fits a freed gap in a full arena was refused");
+            foreach (int r in held) if (r > 0 && r != held[17]) Release(r);
+            foreach (int r in (int[])[over, fits]) if (r > 0) Release(r);
+            FrameEdgeForCheck();
+        }
+        finally
+        {
+            VertCapOverrideForCheck = null;
+        }
     }
 
     /// <summary>Live vertex/index tracking matches exact 0↔1 refcount transitions across acquire, dedup AddRef,
@@ -153,5 +168,52 @@ public static partial class MeshArena
         FrameEdgeForCheck();
         (long di4, long dv4) = LiveUsageForCheck(Fmt.Static);
         check.Expect(di4 == 0 && dv4 == 0, "LiveUsageTracking: dynamic live usage did not return to zero after DrainFrees");
+    }
+
+    /// <summary>ReclaimEpoch only advances when freed ranges return to a block: unrelated acquires keep a refused
+    /// mesh stamped on the same reclaim epoch so DrawRecipe.Pump never thrashes on section-full.</summary>
+    private static void ReclaimEpochGating(Checker check)
+    {
+        VertCapOverrideForCheck = 2048;
+        check.Expect(ResetForCheck(), "ReclaimEpochGating: reset with small cap failed");
+        try
+        {
+            int re0 = ReclaimEpoch;
+            float[] v = Verts(1024);
+            int a = Mesh(0xE378_0001, 1024, v);
+            int b = Mesh(0xE378_0002, 1020, v);
+            check.Expect(a > 0 && b > 0 && ReclaimEpoch == re0,
+                         "ReclaimEpochGating: acquiring ranges must not advance ReclaimEpoch");
+            var big = new CX.Alloy.Mdl.MeshDef
+            {
+                Positions = new Vector3[16],
+                Indices = [0, 1, 2],
+            };
+            int fail1 = Acquire(big);
+            int secAfter1 = _refusedBy[(int)Refusal.Section];
+            int againAfter1 = _refusedBy[(int)Refusal.Again];
+            // An unrelated small range fits into the remaining 4 vertices and bumps Epoch, NOT ReclaimEpoch.
+            int tiny = Mesh(0xE378_0003, 4, v);
+            check.Expect(tiny > 0 && ReclaimEpoch == re0,
+                         "ReclaimEpochGating: unrelated acquire advanced ReclaimEpoch");
+            int fail2 = Acquire(big);
+            check.Expect(fail1 < 0 && fail2 < 0
+                         && _refusedBy[(int)Refusal.Section] == secAfter1
+                         && _refusedBy[(int)Refusal.Again] == againAfter1 + 1,
+                         "ReclaimEpochGating: refused mesh re-hashed instead of returning Again after unrelated acquire");
+            Release(b);
+            ReclaimAtEdge();
+            check.Expect(ReclaimEpoch > re0, "ReclaimEpochGating: ReclaimAtEdge did not advance ReclaimEpoch");
+            int ok = Acquire(big);
+            check.Expect(ok > 0, "ReclaimEpochGating: refused mesh did not acquire after space was reclaimed");
+            Release(a);
+            Release(tiny);
+            Release(ok);
+            ReclaimAtEdge();
+        }
+        finally
+        {
+            VertCapOverrideForCheck = null;
+        }
     }
 }

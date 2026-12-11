@@ -221,7 +221,7 @@ internal static unsafe partial class MeshChart
     /// geometry as soon as the area is built, which is the creation edge the offers belong on.</summary>
     internal static void DripDb(int budget)
     {
-        if (!_jobs.Running || !Lightmap.G.Master!.V) return;
+        if (!_jobs.Running || !Lightmap.G.Master!.V || LightmapBake.NoStaticLights) return;
         for (int n = 0; n < budget; n++)
         {
             if (!HasRoom()) return;
@@ -497,15 +497,18 @@ internal static unsafe partial class MeshChart
             if (j.Refused == Refusal.None)
             {
                 if (!j.Hit) _built++;
-                e.Range = FileRange(j);
-                if (e.Range < 0) e.Refused = Refusal.Arena;
-                else
+                if (!LightmapBake.NoStaticLights)
                 {
-                    CX.Alloy.Db.MeshArena.Runs(e.Range, 1, out _, out _, out lod1, out _);
-                    CX.Alloy.Db.MeshArena.Runs(e.Range, 2, out _, out _, out lod2, out _);
-                    if (j.Out0N / 3 >= MeshLod.MinTris) _lodBig++;
-                    if (j.Out1N > 0 || j.Out2N > 0) _lodKept++;
-                    e.W = j.W; e.H = j.H; e.NV = j.OutVerts;
+                    e.Range = FileRange(j);
+                    if (e.Range < 0) e.Refused = Refusal.Arena;
+                    else
+                    {
+                        CX.Alloy.Db.MeshArena.Runs(e.Range, 1, out _, out _, out lod1, out _);
+                        CX.Alloy.Db.MeshArena.Runs(e.Range, 2, out _, out _, out lod2, out _);
+                        if (j.Out0N / 3 >= MeshLod.MinTris) _lodBig++;
+                        if (j.Out1N > 0 || j.Out2N > 0) _lodKept++;
+                        e.W = j.W; e.H = j.H; e.NV = j.OutVerts;
+                    }
                 }
             }
             if (e.Refused != Refusal.None)
@@ -605,7 +608,7 @@ internal static unsafe partial class MeshChart
     internal static bool Atlas(int slot, int item, out int w, out int h, out ulong content, out Vector3 bmin, out Vector3 bmax)
     {
         w = h = 0; content = 0; bmin = bmax = default;
-        if (!_table.TryGetValue(KeyOf(slot, item), out Entry e) || !e.Done || e.Refused != Refusal.None
+        if (!_table.TryGetValue(KeyOf(slot, item), out Entry e) || !e.Done || e.Refused != Refusal.None || e.Range < 0
             || !Current(slot, item, in e)) return false;
         w = e.W; h = e.H; content = e.Content; bmin = e.Bmin; bmax = e.Bmax;
         return true;

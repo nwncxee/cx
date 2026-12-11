@@ -199,6 +199,11 @@ public static unsafe partial class MeshArena
         if (_vk.Dev is VkBackend vk) vk.WhenPassed(stamp, FlightPassed, gen);
     }
 
+    /// <summary>Finish in-flight GPU work on the arena's device so parked virtual placements return immediately
+    /// at an area or module transition. Must be called outside <see cref="_gate"/>.</summary>
+    private static bool VkFinishInFlight()
+        => Renderer.OnVulkan && AlloyDevice.VulkanMade is VkBackend vk && _vk.Dev == vk && vk.FinishInFlight();
+
     /// <summary>The device is gone: drop every buffer id with it, so no reader short-circuits on a name that
     /// died and nothing is destroyed through a dead device. Under <see cref="_gate"/>.</summary>
     private static void VkForget() => _vk = new VkArenaState();
