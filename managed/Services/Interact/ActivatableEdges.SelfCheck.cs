@@ -143,8 +143,8 @@ internal static class ActivatableEdges
                 uint a = w.Chest(2f); w.Chest(4f);
                 w.Press('F');
                 bool took = w.Press('F');
-                check.Expect(took && w.Did(a) && w.Lines.Count == 0 && w.QueuedActions.Count == 1 && w.Cancelled.Count == 0,
-                    $"with Cycle off (default), pressing again while the nearest target is already queued does not switch to a farther one: {w.Seen}");
+                check.Expect(took && w.Did(a, a) && w.Lines.Count == 0 && w.QueuedActions.Count == 1 && w.Cancelled.Count == 1,
+                    $"with Cycle off (default), pressing again while the nearest target is already queued re-queues the same target cleanly without switching to a farther one: {w.Seen}, queued={w.QueuedActions.Count}, cancelled={w.Cancelled.Count}");
             }
             {
                 var w = InteractWorldDouble.Install();
@@ -190,12 +190,13 @@ internal static class ActivatableEdges
             }
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 w.TrackQueue = true;
                 uint only = w.Chest(2f);
                 w.Press('F');
                 bool took = w.Press('F');
                 check.Expect(took && w.Did(only) && w.Lines.Count == 0 && w.QueuedActions.Count == 1,
-                    $"a sole object already in the action queue is not re-queued and shows no error: {w.Seen}");
+                    $"with Cycle on, a sole object already in the action queue is not re-queued and shows no error: {w.Seen}");
                 w.ClearQueue();
                 w.Press('F');
                 check.Expect(w.Did(only, only), $"once its queued action clears, the sole object acts again: {w.Seen}");
@@ -231,12 +232,27 @@ internal static class ActivatableEdges
                 w.Queue(InteractCore.AqUseObject, a);
                 w.Crosshair = a;
                 w.Press('F');
+                check.Expect(w.Did(a) && w.Lines.Count == 0 && w.QueuedActions.Count == 1 && w.Cancelled.Count == 1,
+                    $"with Cycle off (default), pointing at an object already queued cancels and re-queues it: {w.Seen}");
+                w.Crosshair = b;
+                w.Press('F');
+                check.Expect(w.Did(a, b) && w.QueuedActions.Count == 1 && w.QueuedActions[0].TargetId == b && w.Cancelled.Count == 2,
+                    $"pointing at another object of the same type cancels the queued one and queues the new one: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
+                w.TrackQueue = true;
+                uint a = w.Chest(3f), b = w.Chest(5f);
+                w.Queue(InteractCore.AqUseObject, a);
+                w.Crosshair = a;
+                w.Press('F');
                 check.Expect(w.Acts.Count == 0 && w.Lines.Count == 0,
-                    $"pointing at an object already queued does not re-queue it: {w.Seen}");
+                    $"with Cycle on, pointing at an object already queued does not re-queue it: {w.Seen}");
                 w.Crosshair = b;
                 w.Press('F');
                 check.Expect(w.Did(b) && w.QueuedActions.Count == 1 && w.QueuedActions[0].TargetId == b && w.Cancelled.Count == 1,
-                    $"pointing at another object of the same type cancels the queued one and queues the new one: {w.Seen}");
+                    $"with Cycle on, pointing at another object of the same type cancels the queued one and queues the new one: {w.Seen}");
             }
         }
         finally

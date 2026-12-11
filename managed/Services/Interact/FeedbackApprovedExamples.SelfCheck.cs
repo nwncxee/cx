@@ -109,6 +109,7 @@ internal static class FeedbackApprovedExamples
             // Then the line shows and the sound plays
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint bag = w.Bag(3f, locked: true);
                 w.Press('F');
                 w.Press('F');

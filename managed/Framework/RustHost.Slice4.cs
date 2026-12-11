@@ -201,7 +201,8 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_interact_key_down_gate(int code, byte repeat);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern ushort cxrs_interact_action_type(byte kind, byte leadsAway, byte open, byte dead);
+    private static extern ushort cxrs_interact_action_type(
+        byte kind, byte leadsAway, byte open, byte destroyed, byte dead, byte toggleDoor);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_interact_encloses(Vector3* outlinePtr, nuint outlineLen, float px, float py);
@@ -424,8 +425,14 @@ public static unsafe partial class RustHost
     internal static bool InteractKeyDownGate(int code, bool repeat)
         => cxrs_interact_key_down_gate(code, repeat ? (byte)1 : (byte)0) != 0;
 
-    internal static ushort InteractActionType(byte kind, bool leadsAway, bool open, bool dead)
-        => cxrs_interact_action_type(kind, leadsAway ? (byte)1 : (byte)0, open ? (byte)1 : (byte)0, dead ? (byte)1 : (byte)0);
+    internal static ushort InteractActionType(byte kind, bool leadsAway, bool open, bool destroyed, bool dead, bool toggleDoor)
+        => cxrs_interact_action_type(
+               kind,
+               leadsAway ? (byte)1 : (byte)0,
+               open ? (byte)1 : (byte)0,
+               destroyed ? (byte)1 : (byte)0,
+               dead ? (byte)1 : (byte)0,
+               toggleDoor ? (byte)1 : (byte)0);
 
     internal static bool InteractEncloses(Vector3[] outline, Vector3 p)
     {

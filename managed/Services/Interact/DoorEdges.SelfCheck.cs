@@ -42,13 +42,25 @@ internal static class DoorEdges
                 check.Expect(w.Did(d), $"the Door key still opens it: {w.Seen}");
             }
             foreach ((string what, bool open, bool destroyed, bool leadsAway) in new (string, bool, bool, bool)[]
-                     { ("a destroyed door", false, true, false), ("a transition door", false, false, true) })
+                     { ("a destroyed door", false, true, false), ("a destroyed transition door", false, true, true) })
             {
                 var w = InteractWorldDouble.Install();
                 InteractKnobs.DoorKey.Set("O");
                 w.Door(4f, open: open, destroyed: destroyed, leadsAway: leadsAway);
                 w.Press('O');
                 check.Expect(w.Acts.Count == 0, $"the Door key passes over {what} 4m away: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.DoorKey.Set("O");
+                uint td = w.Door(4f, leadsAway: true);
+                w.Press('O');
+                w.Change(td, t => { t.Open = true; return t; });
+                w.Press('O');
+                w.Change(td, t => { t.Open = false; return t; });
+                w.Press('O');
+                check.Expect(w.Did(td, td, td) && w.Walks.Count == 0 && w.ToggledDoors.Count == 1 && w.ToggledDoors[0] == td,
+                    $"the Door key opens and closes a transition door without walking through it: walks={w.Walks.Count}, toggled={w.ToggledDoors.Count}, {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();
@@ -65,13 +77,34 @@ internal static class DoorEdges
             }
             {
                 var w = InteractWorldDouble.Install();
-                uint openDoor = w.Door(2f, open: true);
-                uint chest = w.Chest(5f);
+                uint d = w.Door(4f, locked: true);
                 w.Press('F');
-                check.Expect(w.Did(chest), $"an open door yields to a nearby activatable: {w.Seen}");
+                w.Press('F');
+                check.Expect(w.Did(d, d), $"with Cycle off (default), a locked or re-locked door can be tried again: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                uint openDoor = w.Door(2f, open: true);
+                w.Chest(5f);
+                w.Press('F');
+                check.Expect(w.Did(openDoor), $"an open door closer than an activatable closes: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                uint openDoor = w.Door(2f, open: true);
+                w.Creature(5f);
+                w.Press('F');
+                check.Expect(w.Did(openDoor), $"an open door closer than a friendly creature closes: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                uint openDoor = w.Door(5f, open: true);
+                uint chest = w.Chest(2f);
+                w.Press('F');
+                check.Expect(w.Did(chest), $"an open door farther than a nearby activatable yields to it: {w.Seen}");
                 w.Crosshair = openDoor;
                 w.Press('F');
-                check.Expect(w.Did(chest, openDoor), $"pointing at the open door closes it even when an activatable is in range: {w.Seen}");
+                check.Expect(w.Did(chest, openDoor), $"pointing at the open door closes it even when a closer activatable is in range: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();

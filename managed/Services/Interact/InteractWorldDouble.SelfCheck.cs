@@ -28,6 +28,8 @@ internal sealed class InteractWorldDouble : IInteractWorld
     private float _angle;
 
     internal readonly List<uint> Acts = new();
+    /// <summary>Every door toggled directly via <see cref="ToggleDoor"/> (bypassing transition walks).</summary>
+    internal readonly List<uint> ToggledDoors = new();
     internal readonly List<(ushort ActionType, ushort GroupId)> Cancelled = new();
     internal readonly List<string> Lines = new();
     /// <summary>Every point a walk into an area transition headed for, in order.</summary>
@@ -78,6 +80,13 @@ internal sealed class InteractWorldDouble : IInteractWorld
     {
         Acts.Add(id);
         if (TrackQueue) _queued.Add(new QueuedAction(InteractCore.ActionType(Of(id)), _nextGroup++, id));
+        if (PossessedBarred) ServerRefused.Add(id);
+    }
+    public void ToggleDoor(uint id)
+    {
+        Acts.Add(id);
+        ToggledDoors.Add(id);
+        if (TrackQueue) _queued.Add(new QueuedAction(InteractCore.ActionType(Of(id), toggleDoor: true), _nextGroup++, id));
         if (PossessedBarred) ServerRefused.Add(id);
     }
     public void WalkTo(uint id, Vector3 point)

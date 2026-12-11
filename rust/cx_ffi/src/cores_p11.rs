@@ -491,8 +491,22 @@ pub extern "C" fn cxrs_interact_key_down_gate(code: i32, repeat: u8) -> u8 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_interact_action_type(kind: u8, leads_away: u8, open: u8, dead: u8) -> u16 {
-    action_type(kind, leads_away != 0, open != 0, dead != 0)
+pub extern "C" fn cxrs_interact_action_type(
+    kind: u8,
+    leads_away: u8,
+    open: u8,
+    destroyed: u8,
+    dead: u8,
+    toggle_door: u8,
+) -> u16 {
+    action_type(
+        kind,
+        leads_away != 0,
+        open != 0,
+        destroyed != 0,
+        dead != 0,
+        toggle_door != 0,
+    )
 }
 
 #[unsafe(no_mangle)]
@@ -695,7 +709,7 @@ mod tests {
             cxrs_interact_area_loaded();
             assert_eq!(cxrs_interact_key_down_gate(b'F' as i32, 0), 1);
             cxrs_interact_key_up(b'F' as i32);
-            assert_eq!(cxrs_interact_action_type(KIND_PLACEABLE, 0, 0, 0), 15);
+            assert_eq!(cxrs_interact_action_type(KIND_PLACEABLE, 0, 0, 0, 0, 0), 15);
 
             let poly = [[1.5f32, -2.0, 0.0], [3.5, -2.0, 0.0], [3.5, 2.0, 0.0], [1.5, 2.0, 0.0]];
             assert_eq!(cxrs_interact_encloses(core::ptr::null(), 0, 0.0, 0.0), 0);

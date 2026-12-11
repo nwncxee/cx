@@ -138,15 +138,22 @@ pub struct ExQueuedActionDesc(QueuedActionDesc);
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        (leads_away && (kind != KIND_DOOR || open)) ==> r == AQ_MOVE,
-        !(leads_away && (kind != KIND_DOOR || open)) && kind == KIND_ITEM ==> r == AQ_PICK_UP,
-        !(leads_away && (kind != KIND_DOOR || open)) && kind == KIND_DOOR && open ==> r == AQ_CLOSE_DOOR,
-        !(leads_away && (kind != KIND_DOOR || open)) && kind == KIND_DOOR && !open ==> r == AQ_OPEN_DOOR,
-        !(leads_away && (kind != KIND_DOOR || open)) && kind == KIND_CREATURE && !dead ==> r == AQ_DIALOG,
-        !(leads_away && (kind != KIND_DOOR || open)) && kind != KIND_ITEM && kind != KIND_DOOR && !(kind == KIND_CREATURE && !dead) ==> r == AQ_USE_OBJECT,
+        (!toggle_door && leads_away && (kind != KIND_DOOR || open || destroyed)) ==> r == AQ_MOVE,
+        !(!toggle_door && leads_away && (kind != KIND_DOOR || open || destroyed)) && kind == KIND_ITEM ==> r == AQ_PICK_UP,
+        !(!toggle_door && leads_away && (kind != KIND_DOOR || open || destroyed)) && kind == KIND_DOOR && open ==> r == AQ_CLOSE_DOOR,
+        !(!toggle_door && leads_away && (kind != KIND_DOOR || open || destroyed)) && kind == KIND_DOOR && !open ==> r == AQ_OPEN_DOOR,
+        !(!toggle_door && leads_away && (kind != KIND_DOOR || open || destroyed)) && kind == KIND_CREATURE && !dead ==> r == AQ_DIALOG,
+        !(!toggle_door && leads_away && (kind != KIND_DOOR || open || destroyed)) && kind != KIND_ITEM && kind != KIND_DOOR && !(kind == KIND_CREATURE && !dead) ==> r == AQ_USE_OBJECT,
 ))]
-pub const fn action_type(kind: u8, leads_away: bool, open: bool, dead: bool) -> u16 {
-    if leads_away && (kind != KIND_DOOR || open) {
+pub const fn action_type(
+    kind: u8,
+    leads_away: bool,
+    open: bool,
+    destroyed: bool,
+    dead: bool,
+    toggle_door: bool,
+) -> u16 {
+    if !toggle_door && leads_away && (kind != KIND_DOOR || open || destroyed) {
         return AQ_MOVE;
     }
     match kind {
@@ -161,20 +168,21 @@ pub const fn action_type(kind: u8, leads_away: bool, open: bool, dead: bool) -> 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         ((flags & FLAG_TRAP_FOUND) != 0) ==> !r,
+        ((flags & FLAG_DESTROYED) != 0) ==> !r,
 ))]
-pub const fn qualifies_open_door(kind: u8, flags: u16) -> bool {
+pub const fn qualifies_open_door(key: u8, kind: u8, flags: u16) -> bool {
     let trap_found = (flags & FLAG_TRAP_FOUND) != 0;
     let open = (flags & FLAG_OPEN) != 0;
     let destroyed = (flags & FLAG_DESTROYED) != 0;
     let leads_away = (flags & FLAG_LEADS_AWAY) != 0;
-    kind == KIND_DOOR && !leads_away && open && !destroyed && !trap_found
+    kind == KIND_DOOR && (key == KEY_DOOR || !leads_away) && open && !destroyed && !trap_found
 }
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         ((flags & FLAG_TRAP_FOUND) != 0 && rule != KEY_PICK_UP && rule != KEY_TALK) ==> !r,
 ))]
-pub const fn qualifies(rule: u8, kind: u8, attitude: u8, flags: u16) -> bool {
+pub const fn qualifies(key: u8, rule: u8, kind: u8, attitude: u8, flags: u16) -> bool {
     let locked = (flags & FLAG_LOCKED) != 0;
     let trap_found = (flags & FLAG_TRAP_FOUND) != 0;
     let open = (flags & FLAG_OPEN) != 0;
@@ -190,7 +198,7 @@ pub const fn qualifies(rule: u8, kind: u8, attitude: u8, flags: u16) -> bool {
         KEY_TRANSITION => (kind == KIND_TRANSITION || kind == KIND_DOOR) && leads_away && !trap_found,
         KEY_LOOT => (kind == KIND_BODY_BAG || (kind == KIND_CREATURE && dead)) && lootable && !trap_found,
         KEY_PICK_UP => kind == KIND_ITEM,
-        KEY_DOOR => kind == KIND_DOOR && !leads_away && !open && !destroyed && !trap_found,
+        KEY_DOOR => kind == KIND_DOOR && (key == KEY_DOOR || !leads_away) && !open && !destroyed && !trap_found,
         KEY_TALK => kind == KIND_CREATURE && !dead && attitude != ATT_HOSTILE && !party && !other_player,
         KEY_ACTIVATABLE => kind == KIND_PLACEABLE && usable && !trap_found && !locked,
         _ => false,
@@ -401,6 +409,7 @@ impl InteractLedger {
 
     pub fn area_loaded(&mut self) {
         self.held_through_load = self.held;
+        self.tried.clear();
         self.cycled.clear();
         self.last_picked = OBJECT_INVALID;
     }
@@ -455,37 +464,37 @@ impl InteractLedger {
     }
 
     #[inline]
-    fn action_type_of(t: &ThingDesc) -> u16 {
+    fn action_type_of(key: u8, t: &ThingDesc) -> u16 {
         action_type(
             t.kind,
             (t.flags & FLAG_LEADS_AWAY) != 0,
             (t.flags & FLAG_OPEN) != 0,
+            (t.flags & FLAG_DESTROYED) != 0,
             (t.flags & FLAG_DEAD) != 0,
+            key == KEY_DOOR && t.kind == KIND_DOOR,
         )
     }
 
-    fn record(&mut self, t: &ThingDesc, cycle: bool) {
-        if (t.flags & FLAG_LOCKED) != 0 || t.kind == KIND_ITEM || t.kind == KIND_CREATURE {
+    fn record(&mut self, t: &ThingDesc, cycle: bool, track_cycle: bool) {
+        let living_creature = t.kind == KIND_CREATURE && (t.flags & FLAG_DEAD) == 0;
+        if living_creature || (cycle && ((t.flags & FLAG_LOCKED) != 0 || t.kind == KIND_ITEM)) {
             Self::push_unique(&mut self.tried, t.id);
         }
-        if cycle {
+        if track_cycle {
             Self::push_unique(&mut self.cycled, t.id);
             self.last_picked = t.id;
         }
     }
 
-    fn passed_over(&mut self, t: &ThingDesc) -> bool {
-        if t.kind == KIND_ITEM {
-            return (t.flags & FLAG_PENDING) == 0 && self.tried.contains(&t.id);
-        }
+    fn passed_over(&self, t: &ThingDesc, cycle: bool) -> bool {
         if t.kind == KIND_CREATURE && (t.flags & FLAG_DEAD) == 0 {
             return self.tried.contains(&t.id);
         }
-        if (t.flags & FLAG_LOCKED) == 0 && Self::remove_one(&mut self.tried, t.id) {
-            Self::remove_one(&mut self.cycled, t.id);
-            if self.last_picked == t.id {
-                self.last_picked = OBJECT_INVALID;
-            }
+        if !cycle {
+            return false;
+        }
+        if t.kind == KIND_ITEM {
+            return (t.flags & FLAG_PENDING) == 0 && self.tried.contains(&t.id);
         }
         (t.flags & FLAG_LOCKED) != 0 && self.tried.contains(&t.id)
     }
@@ -501,7 +510,7 @@ impl InteractLedger {
             if !rule_enabled(key, rule, rule_mask) {
                 continue;
             }
-            if !qualifies(rule, t.kind, t.attitude, t.flags) {
+            if !qualifies(key, rule, t.kind, t.attitude, t.flags) {
                 continue;
             }
             if rule == KEY_TRANSITION && dist3(measured_at(t.pos, outline, player), player) > TRANSITION_REACH {
@@ -509,15 +518,17 @@ impl InteractLedger {
             }
             return true;
         }
-        rule_enabled(key, KEY_DOOR, rule_mask) && qualifies_open_door(t.kind, t.flags)
+        rule_enabled(key, KEY_DOOR, rule_mask) && qualifies_open_door(key, t.kind, t.flags)
     }
 
     #[allow(clippy::too_many_arguments)]
     fn nearest<F: FnMut([f32; 3], [f32; 3]) -> bool>(
-        &mut self,
+        &self,
+        key: u8,
         rule: u8,
         open_door: bool,
         range: f32,
+        cycle: bool,
         things: &[ThingDesc],
         outlines: &[[f32; 3]],
         queued: &[QueuedActionDesc],
@@ -526,25 +537,25 @@ impl InteractLedger {
         skip_queued: bool,
         skip_id: u32,
         sees: &mut F,
-    ) -> Option<usize> {
+    ) -> Option<(usize, f32)> {
         let mut best: Option<usize> = None;
         let mut best_dist = f32::MAX;
         for (i, t) in things.iter().enumerate() {
-            if self.passed_over(t) {
+            if self.passed_over(t, cycle) {
                 continue;
             }
             if t.id == skip_id || (skip_cycled && self.cycled.contains(&t.id)) {
                 continue;
             }
             let ok = if open_door {
-                qualifies_open_door(t.kind, t.flags)
+                qualifies_open_door(key, t.kind, t.flags)
             } else {
-                qualifies(rule, t.kind, t.attitude, t.flags)
+                qualifies(key, rule, t.kind, t.attitude, t.flags)
             };
             if !ok {
                 continue;
             }
-            if skip_queued && is_queued(t.id, Self::action_type_of(t), queued) {
+            if skip_queued && is_queued(t.id, Self::action_type_of(key, t), queued) {
                 continue;
             }
             let at = measured_at(t.pos, Self::outline_of(t, outlines), player);
@@ -556,15 +567,16 @@ impl InteractLedger {
             best = Some(i);
             best_dist = dist;
         }
-        best
+        best.map(|idx| (idx, best_dist))
     }
 
     #[allow(clippy::too_many_arguments)]
     fn scan<F: FnMut([f32; 3], [f32; 3]) -> bool>(
-        &mut self,
+        &self,
         key: u8,
         rule_mask: u8,
         range: f32,
+        cycle: bool,
         things: &[ThingDesc],
         outlines: &[[f32; 3]],
         queued: &[QueuedActionDesc],
@@ -574,14 +586,16 @@ impl InteractLedger {
         skip_id: u32,
         sees: &mut F,
     ) -> Option<usize> {
-        for &rule in &RULES {
+        for &rule in &[KEY_TRANSITION, KEY_LOOT, KEY_PICK_UP, KEY_DOOR] {
             if !rule_enabled(key, rule, rule_mask) {
                 continue;
             }
-            if let Some(idx) = self.nearest(
+            if let Some((idx, _)) = self.nearest(
+                key,
                 rule,
                 false,
                 range,
+                cycle,
                 things,
                 outlines,
                 queued,
@@ -594,11 +608,17 @@ impl InteractLedger {
                 return Some(idx);
             }
         }
-        if rule_enabled(key, KEY_DOOR, rule_mask) {
-            return self.nearest(
-                KEY_DOOR,
-                true,
+        let mut after: Option<(usize, f32)> = None;
+        for &rule in &[KEY_TALK, KEY_ACTIVATABLE] {
+            if !rule_enabled(key, rule, rule_mask) {
+                continue;
+            }
+            if let Some(hit) = self.nearest(
+                key,
+                rule,
+                false,
                 range,
+                cycle,
                 things,
                 outlines,
                 queued,
@@ -607,9 +627,38 @@ impl InteractLedger {
                 skip_queued,
                 skip_id,
                 sees,
-            );
+            ) {
+                after = Some(hit);
+                break;
+            }
         }
-        None
+        let open_door = if rule_enabled(key, KEY_DOOR, rule_mask) {
+            self.nearest(
+                key,
+                KEY_DOOR,
+                true,
+                range,
+                cycle,
+                things,
+                outlines,
+                queued,
+                player,
+                skip_cycled,
+                skip_queued,
+                skip_id,
+                sees,
+            )
+        } else {
+            None
+        };
+        match (open_door, after) {
+            (Some((d_idx, d_dist)), Some((o_idx, o_dist))) => {
+                if d_dist < o_dist { Some(d_idx) } else { Some(o_idx) }
+            }
+            (Some((d_idx, _)), None) => Some(d_idx),
+            (None, Some((o_idx, _))) => Some(o_idx),
+            (None, None) => None,
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -627,7 +676,31 @@ impl InteractLedger {
         queued: &[QueuedActionDesc],
         mut sees: F,
     ) -> PickResult {
-        self.tried.retain(|&id| Self::find_idx(things, id).is_some());
+        let mut unlocked_ids = Vec::new();
+        self.tried.retain(|&id| {
+            let Some(idx) = Self::find_idx(things, id) else {
+                return false;
+            };
+            let t = &things[idx];
+            let living_creature = t.kind == KIND_CREATURE && (t.flags & FLAG_DEAD) == 0;
+            if living_creature {
+                return true;
+            }
+            if !cycle {
+                return false;
+            }
+            if t.kind != KIND_ITEM && ((t.flags & FLAG_LOCKED) == 0 || (t.flags & FLAG_OPEN) != 0) {
+                unlocked_ids.push(id);
+                return false;
+            }
+            true
+        });
+        for id in unlocked_ids {
+            Self::remove_one(&mut self.cycled, id);
+            if self.last_picked == id {
+                self.last_picked = OBJECT_INVALID;
+            }
+        }
         self.cycled.retain(|&id| Self::find_idx(things, id).is_some());
         if self.last_picked != OBJECT_INVALID && Self::find_idx(things, self.last_picked).is_none() {
             self.last_picked = OBJECT_INVALID;
@@ -635,12 +708,12 @@ impl InteractLedger {
 
         if let Some(p_idx) = Self::find_idx(things, crosshair).or_else(|| Self::find_idx(things, lock)) {
             let t = things[p_idx];
-            let taken = if self.passed_over(&t) {
+            let taken = if self.passed_over(&t, cycle) {
                 false
             } else {
                 Self::pointed(key, rule_mask, &t, Self::outline_of(&t, outlines), player)
             };
-            if taken && is_queued(t.id, Self::action_type_of(&t), queued) {
+            if taken && cycle && is_queued(t.id, Self::action_type_of(key, &t), queued) {
                 return PickResult {
                     picked_index: -1,
                     refused: 0,
@@ -649,7 +722,7 @@ impl InteractLedger {
             }
             let refused = u8::from(!taken);
             if taken {
-                self.record(&t, false);
+                self.record(&t, cycle, false);
                 return PickResult {
                     picked_index: p_idx as i32,
                     refused: 0,
@@ -670,6 +743,7 @@ impl InteractLedger {
                 key,
                 rule_mask,
                 range,
+                false,
                 things,
                 outlines,
                 queued,
@@ -680,14 +754,7 @@ impl InteractLedger {
                 &mut sees,
             ) {
                 let t = things[best];
-                if is_queued(t.id, Self::action_type_of(&t), queued) {
-                    return PickResult {
-                        picked_index: -1,
-                        refused: 0,
-                        already_queued: 1,
-                    };
-                }
-                self.record(&t, false);
+                self.record(&t, false, false);
                 return PickResult {
                     picked_index: best as i32,
                     refused: 0,
@@ -705,6 +772,7 @@ impl InteractLedger {
             key,
             rule_mask,
             range,
+            true,
             things,
             outlines,
             queued,
@@ -715,7 +783,7 @@ impl InteractLedger {
             &mut sees,
         ) {
             let t = things[fresh];
-            self.record(&t, true);
+            self.record(&t, true, true);
             return PickResult {
                 picked_index: fresh as i32,
                 refused: 0,
@@ -726,12 +794,13 @@ impl InteractLedger {
         if !self.cycled.is_empty() {
             let last = self.last_picked;
             let wrapped = self
-                .scan(key, rule_mask, range, things, outlines, queued, player, false, true, last, &mut sees)
+                .scan(key, rule_mask, range, true, things, outlines, queued, player, false, true, last, &mut sees)
                 .or_else(|| {
                     self.scan(
                         key,
                         rule_mask,
                         range,
+                        true,
                         things,
                         outlines,
                         queued,
@@ -745,7 +814,7 @@ impl InteractLedger {
             if let Some(next) = wrapped {
                 self.cycled.clear();
                 let t = things[next];
-                self.record(&t, true);
+                self.record(&t, true, true);
                 return PickResult {
                     picked_index: next as i32,
                     refused: 0,
@@ -760,6 +829,7 @@ impl InteractLedger {
                     key,
                     rule_mask,
                     range,
+                    true,
                     things,
                     outlines,
                     queued,
@@ -818,10 +888,15 @@ mod tests {
         let n2 = ledger.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &things, &[], &[], |_, _| true);
         assert_eq!((n1.picked_index, n2.picked_index), (0, 0));
 
-        // Open non-transition door qualifies as fallback and reports AQ_CLOSE_DOOR.
-        assert_eq!(action_type(KIND_DOOR, false, false, false), AQ_OPEN_DOOR);
-        assert_eq!(action_type(KIND_DOOR, false, true, false), AQ_CLOSE_DOOR);
-        assert_eq!(action_type(KIND_DOOR, true, true, false), AQ_MOVE);
+        // Open non-transition door reports AQ_CLOSE_DOOR; transition doors report AQ_MOVE when open or destroyed,
+        // and AQ_OPEN_DOOR / AQ_CLOSE_DOOR when toggled directly by the Door key.
+        assert_eq!(action_type(KIND_DOOR, false, false, false, false, false), AQ_OPEN_DOOR);
+        assert_eq!(action_type(KIND_DOOR, false, true, false, false, false), AQ_CLOSE_DOOR);
+        assert_eq!(action_type(KIND_DOOR, true, false, false, false, false), AQ_OPEN_DOOR);
+        assert_eq!(action_type(KIND_DOOR, true, true, false, false, false), AQ_MOVE);
+        assert_eq!(action_type(KIND_DOOR, true, false, true, false, false), AQ_MOVE);
+        assert_eq!(action_type(KIND_DOOR, true, true, false, false, true), AQ_CLOSE_DOOR);
+        assert_eq!(action_type(KIND_DOOR, true, false, false, false, true), AQ_OPEN_DOOR);
         let open_door = [ThingDesc {
             id: 30,
             kind: KIND_DOOR,
@@ -834,11 +909,52 @@ mod tests {
         let rd = ledger.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &open_door, &[], &[], |_, _| true);
         assert_eq!(rd.picked_index, 0);
 
-        // Queued skips until nothing unqueued remains -> already_queued.
+        // Open door closer than an activatable closes; farther yields to the activatable.
+        let door_near_chest_far = [open_door[0], chest(31, 5.0)];
+        let r_near = ledger.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &door_near_chest_far, &[], &[], |_, _| true);
+        assert_eq!(r_near.picked_index, 0);
+        let door_far_chest_near = [ThingDesc { pos: [5.0, 0.0, 0.0], ..open_door[0] }, chest(31, 2.0)];
+        let r_far = ledger.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &door_far_chest_near, &[], &[], |_, _| true);
+        assert_eq!(r_far.picked_index, 1);
+
+        // Door key toggles both closed and open transition doors without requiring proximity <= 2m.
+        let trans_door_open = [ThingDesc {
+            id: 35,
+            kind: KIND_DOOR,
+            attitude: ATT_NEUTRAL,
+            flags: FLAG_OPEN | FLAG_LEADS_AWAY,
+            pos: [4.0, 0.0, 0.0],
+            outline_offset: 0,
+            outline_len: 0,
+        }];
+        let r_td = ledger.pick(KEY_DOOR, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &trans_door_open, &[], &[], |_, _| true);
+        assert_eq!(r_td.picked_index, 0);
+
+        // With cycle off, ground items, locked doors, and already-queued targets can be acted on repeatedly.
         let q = [QueuedActionDesc { action_type: AQ_USE_OBJECT, group_id: 1, target_id: 10 }];
         let mut ledger2 = InteractLedger::new();
-        let rq = ledger2.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], things[0].id, OBJECT_INVALID, &things, &[], &q, |_, _| true);
-        assert_eq!((rq.picked_index, rq.already_queued), (-1, 1));
+        let rq_off = ledger2.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], things[0].id, OBJECT_INVALID, &things, &[], &q, |_, _| true);
+        assert_eq!((rq_off.picked_index, rq_off.already_queued), (0, 0));
+        // With cycle on, already-queued target returns already_queued = 1.
+        let rq_on = ledger2.pick(KEY_INTERACT, all_rules, REACH, true, [0.0; 3], things[0].id, OBJECT_INVALID, &things, &[], &q, |_, _| true);
+        assert_eq!((rq_on.picked_index, rq_on.already_queued), (-1, 1));
+
+        // With cycle off, ground items and locked doors do not permanently lock out on repeat presses.
+        let item_and_locked = [
+            ThingDesc { id: 40, kind: KIND_ITEM, attitude: ATT_NEUTRAL, flags: 0, pos: [2.0, 0.0, 0.0], outline_offset: 0, outline_len: 0 },
+        ];
+        let mut ledger3 = InteractLedger::new();
+        let ri1 = ledger3.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &item_and_locked, &[], &[], |_, _| true);
+        let ri2 = ledger3.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &item_and_locked, &[], &[], |_, _| true);
+        assert_eq!((ri1.picked_index, ri2.picked_index), (0, 0));
+
+        // area_loaded clears tried entries (e.g. mute creature tried in previous area).
+        let npc = [ThingDesc { id: 50, kind: KIND_CREATURE, attitude: ATT_FRIEND, flags: 0, pos: [2.0, 0.0, 0.0], outline_offset: 0, outline_len: 0 }];
+        let mut ledger4 = InteractLedger::new();
+        assert_eq!(ledger4.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &npc, &[], &[], |_, _| true).picked_index, 0);
+        assert_eq!(ledger4.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &npc, &[], &[], |_, _| true).picked_index, -1);
+        ledger4.area_loaded();
+        assert_eq!(ledger4.pick(KEY_INTERACT, all_rules, REACH, false, [0.0; 3], OBJECT_INVALID, OBJECT_INVALID, &npc, &[], &[], |_, _| true).picked_index, 0);
 
         // Polygon encloses & inset walk_point.
         let poly = [[1.5, -2.0, 0.0], [3.5, -2.0, 0.0], [3.5, 2.0, 0.0], [1.5, 2.0, 0.0]];

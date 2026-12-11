@@ -74,7 +74,7 @@ internal static class InteractInput
         Thing? picked = InteractCore.Pick(key, world, S, out bool refused, out bool alreadyQueued);
         if (alreadyQueued) return took;
         if (picked is not { } t) { Feedback(world, refused ? RefusedLine : Lines[(int)key]); return took; }
-        Act(world, t);
+        Act(world, key, t);
         return took;
     }
 
@@ -88,15 +88,18 @@ internal static class InteractInput
         if (S.SoundFound == true) world.PlaySound(InteractKnobs.Sound.V);
     }
 
-    /// <summary>Cancels any queued actions of the same type, then runs the act a press picked: a walk into an area
-    /// transition, else the object's default action.</summary>
-    private static void Act(IInteractWorld world, in Thing t)
+    /// <summary>Cancels any queued actions of the same type, then runs the act a press picked: toggling an open
+    /// transition door on the Door key, walking into an area transition, else the object's default action.</summary>
+    private static void Act(IInteractWorld world, InteractKey key, in Thing t)
     {
-        ushort aq = InteractCore.ActionType(t);
+        bool toggleDoor = key == InteractKey.Door && t.Kind == ThingKind.Door;
+        ushort aq = InteractCore.ActionType(t, toggleDoor);
         IReadOnlyList<QueuedAction> queued = world.QueuedActions;
         for (int i = queued.Count - 1; i >= 0; i--)
             if (queued[i].ActionType == aq) world.CancelAction(aq, queued[i].GroupId);
-        if (t.LeadsAway && (t.Kind != ThingKind.Door || t.Open)) world.WalkTo(t.Id, InteractCore.WalkPoint(t, world.Player));
+        if (toggleDoor && t.LeadsAway && t.Open) world.ToggleDoor(t.Id);
+        else if (!toggleDoor && t.LeadsAway && (t.Kind != ThingKind.Door || t.Open || t.Destroyed))
+            world.WalkTo(t.Id, InteractCore.WalkPoint(t, world.Player));
         else world.DefaultAction(t.Id);
     }
 
