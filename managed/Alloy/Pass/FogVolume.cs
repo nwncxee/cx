@@ -110,14 +110,16 @@ internal static unsafe partial class FogVolume
     internal static void Attach(ExtenderLog log) => _s.Log = log;
 
     /// <summary>The medium for an area's fog: <paramref name="haze"/> of the opacity spread evenly out to the fog end,
-    /// the rest a ramp from start to end, so a ray out from the player keeps <see cref="EndTransmittance"/> at the end.
-    /// With no area fog the haze alone spans <paramref name="far"/> (at least <see cref="AirFloor"/>).
-    /// Every distance stretches by <see cref="Zoom"/> of <paramref name="eyeToPlayer"/>.</summary>
-    internal static Medium MediumFor(bool on, float start, float end, float far, float haze, float eyeToPlayer)
+    /// the rest a ramp from start to end, so a ray out from the player keeps <see cref="EndTransmittance"/> at the end
+    /// when <paramref name="intensity"/> is 1. With no area fog the haze alone spans <paramref name="far"/> (at least
+    /// <see cref="AirFloor"/>). Every distance stretches by <see cref="Zoom"/> of <paramref name="eyeToPlayer"/>.</summary>
+    internal static Medium MediumFor(bool on, float start, float end, float far, float haze, float eyeToPlayer, float intensity = 1f)
     {
+        float k = MathF.Max(intensity, 0f);
+        if (k <= 0f) return new Medium(0f, 0f, 0f, 1f);
         float zoom = Zoom(eyeToPlayer);
         start *= zoom; end *= zoom;
-        float tau = -MathF.Log(EndTransmittance);
+        float tau = -MathF.Log(EndTransmittance) * k;
         float h = Math.Clamp(haze, 0f, MaxHaze);
         if (!on || end <= 0f) return new Medium(h * tau / (MathF.Max(far, AirFloor) * zoom), 0f, 0f, 1f);
         float e = MathF.Max(end, MinRamp), s = MathF.Min(start, e - MinRamp);
@@ -142,13 +144,14 @@ internal static unsafe partial class FogVolume
 
     /// <summary>The distance from the player past which the fog hides everything below the eye: where the wall alone
     /// spends the whole opacity, since the haze thins with height and the bank is whole below the eye. Infinity with
-    /// no area fog.</summary>
-    internal static float OpaqueDistance(bool on, float start, float end, float haze, float eyeToPlayer)
+    /// no area fog or zero intensity.</summary>
+    internal static float OpaqueDistance(bool on, float start, float end, float haze, float eyeToPlayer, float intensity = 1f)
     {
-        Medium m = MediumFor(on, start, end, 0f, haze, eyeToPlayer);
+        Medium m = MediumFor(on, start, end, 0f, haze, eyeToPlayer, intensity);
         if (m.Wall <= 0f) return float.PositiveInfinity;
         float tau = -MathF.Log(EndTransmittance);
-        return m.End + (tau - m.Wall * WallSpan(m.Start, m.End)) / m.Wall;
+        float rem = tau - m.Wall * WallSpan(m.Start, m.End);
+        return rem <= 0f ? m.End : m.End + rem / m.Wall;
     }
 
     /// <summary>The light the medium scatters from every direction, LINEAR: the area's fog colour, pulled toward the
@@ -239,8 +242,9 @@ internal static unsafe partial class FogVolume
         (t.Near, t.Far, t.LogZ) = Grid(far, toPlayer);
         // a veil build holds neither haze nor fog wall: the area's own ramp still draws, under the veil
         float fogStart = SceneFog.EffectiveStart(FrameInputs.FogStart, FrameInputs.FogEnd, radial);
+        float fogIntensity = SceneFog.Intensity(FrameInputs.Interior);
         t.M = t.Veil ? MediumFor(false, 0f, 0f, t.Far, 0f, -1f)
-                     : MediumFor(FrameInputs.FogOn, fogStart, FrameInputs.FogEnd, t.Far, VolumetricFog.Haze.V, toPlayer);
+                     : MediumFor(FrameInputs.FogOn, fogStart, FrameInputs.FogEnd, t.Far, VolumetricFog.Haze.V, toPlayer, fogIntensity);
         bool outdoors = !FrameInputs.Interior && !FrameInputs.Blind;
         bool haveSky = SceneFog.TrySky(out Vector3 sky) && outdoors;
         t.Ambient = Ambient(FrameInputs.FogOn, FrameInputs.FogColor, haveSky, sky,
@@ -466,6 +470,21 @@ internal static unsafe partial class FogVolume
         float negZoom80 = MathF.Exp(-WallDepth(MediumFor(true, -15f, 45f, 0f, 0f, 80f), 80f));
         check.Expect(MathF.Abs(negZoom25 - negZoom80) < 1e-3f,
                      $"negative-start fog stays invariant under far zoom ({negZoom25:F4} vs {negZoom80:F4})");
+
+        // Intensity multiplier scales optical depth proportionally and keeps OpaqueDistance conservative and exact.
+        Medium zeroInt = MediumFor(true, 15f, 60f, 0f, 0.12f, -1f, intensity: 0f);
+        check.Expect(zeroInt.Haze == 0f && zeroInt.Wall == 0f && float.IsPositiveInfinity(OpaqueDistance(true, 15f, 60f, 0.12f, -1f, intensity: 0f)),
+                     "volumetric fog intensity 0 zeroes haze and wall and disables opaque culling");
+        Medium strongInt = MediumFor(true, 15f, 60f, 0f, 0.12f, -1f, intensity: 1.5f);
+        check.Expect(MathF.Abs(strongInt.Haze - m.Haze * 1.5f) < 1e-6f && MathF.Abs(strongInt.Wall - m.Wall * 1.5f) < 1e-5f,
+                     "volumetric fog intensity 1.5 scales haze and wall extinction by 1.5x");
+        float strongOpaque = OpaqueDistance(true, 15f, 60f, 0.12f, -1f, intensity: 1.5f);
+        check.Expect(MathF.Abs(strongOpaque - 60f) < 1e-3f && MathF.Exp(-WallDepth(strongInt, strongOpaque)) <= EndTransmittance + 1e-4f,
+                     $"volumetric fog intensity 1.5 keeps opaque distance conservative at FogEnd ({strongOpaque:F3} m)");
+        Medium halfInt = MediumFor(true, 15f, 60f, 0f, 0.12f, -1f, intensity: 0.5f);
+        float halfOpaque = OpaqueDistance(true, 15f, 60f, 0.12f, -1f, intensity: 0.5f);
+        check.Expect(halfOpaque > opaque && MathF.Abs(MathF.Exp(-WallDepth(halfInt, halfOpaque)) - EndTransmittance) < 2e-4f,
+                     $"volumetric fog intensity 0.5 pushes opaque distance out to exact 1% wall transmittance ({halfOpaque:F3} m)");
 
         Vector3 red = new(1f, 0f, 0f), half = new(0.5f);
         Vector3 a0 = Ambient(true, half, true, red, new Vector3(0.3f), 0f);
