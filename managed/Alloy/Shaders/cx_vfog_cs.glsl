@@ -359,7 +359,7 @@ void main()
     if (uVfMed.y > 0.0)
     {
         for (int j = 0; j < CX_VF_WALL_TAPS; j++)
-            wall += CxVfWall(uVfEye + cRay * mix(d0, d1, (float(j) + 0.5) / float(CX_VF_WALL_TAPS)));
+            wall += CxVfWall(uVfEye + cRay * mix(d0, d1, (float(j) + 0.5) / float(CX_VF_WALL_TAPS)), cV);
         wall *= CxVfWallSky(cV) / float(CX_VF_WALL_TAPS);
     }
     float haze = CxVfDensity(world, dist, open, rain, uVfRain.y);

@@ -301,7 +301,7 @@ void SetupViewToSurfaceNormal() { vViewToSurface_n = normalize(vPosView); }
 float GetFog(float d) { return uFogParams.x == 0.0 ? 0.0 : (d - uFogParams.y) * uFogParams.w; }
 #endif
 #ifndef CX_CON_HAS_SetupFog
-void SetupFog() { fFogFragCoord = GetFog(length(vPosView)); }
+void SetupFog() { fFogFragCoord = GetFog(uFogOrigin.w > 0.0 ? distance(vPosWorld, uFogOrigin.xyz) : length(vPosView)); }
 #endif
 // What Alloy does itself, in the fragment stage: the lights, the specular synthesis, the environment coordinates.
 #ifndef CX_CON_HAS_SetupLights
