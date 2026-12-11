@@ -17,7 +17,7 @@ internal static class VkPrograms
     /// that pass down rather than failing the frame.</summary>
     internal enum Id
     {
-        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, Decal, Water, HighlightMask, Motion, Grass,
+        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, Decal, Water, WaterFluid, HighlightMask, Motion, Grass,
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
@@ -73,6 +73,14 @@ internal static class VkPrograms
             ["uFbDepth"] = FrameSnapshot.DepthUnit,
             ["uNoise"] = FrameSnapshot.NoiseUnit,
             ["uEnvMap"] = FrameSnapshot.EnvUnit,
+            ["uFlSim"] = TextureSlots.FluidSim,
+            ["uFlOceanC0"] = TextureSlots.FluidOceanC0,
+            ["uFlOceanC0N"] = TextureSlots.FluidOceanC0N,
+            ["uFlOceanC1"] = TextureSlots.FluidOceanC1,
+            ["uFlEnvMap"] = TextureSlots.FluidEnv,
+            ["uFlObstacle"] = TextureSlots.FluidObstacle,
+            ["uFlSolidDep"] = TextureSlots.FluidSolidDep,
+            ["uFlWaterDep"] = TextureSlots.FluidWaterDep,
         };
         for (int i = 0; i < TextureSlots.MapCount; i++) u[TextureSlots.MapSamplers[i]] = TextureSlots.MapBase + (uint)i;
         return u;
@@ -123,6 +131,12 @@ internal static class VkPrograms
                 if (embeddedOnly) { v = embV; f = embF; }
                 else ShaderTexts.Pair(AlloyRenderer.ShdWaterVs, embV, AlloyRenderer.ShdWaterFs, embF, log, what, out v, out f);
                 return (Final(v, log, what, true), Final(f, log, what, true));
+            }
+            case Id.WaterFluid:
+            {
+                string embV = ShaderSource.Get(FluidWater.ShdWaterVs + ".glsl");
+                string embF = ShaderSource.Get(FluidWater.ShdWaterFs + ".glsl");
+                return (Final(embV, log, what, true), Final(embF, log, what, true));
             }
             case Id.Grass or Id.GrassBlade:
             {
@@ -325,7 +339,7 @@ internal static class VkPrograms
                     at = push.Members.TryGetValue(VkGlsl.Push[i].Name, out var m) && m.Offset == want[i] && m.Size == 4;
                 check.Expect(at && push.Bytes == 32, $"{id}'s push block sits at 0, 4 .. 28, four bytes each, 32 in all");
             }
-            else if (id < Id.Grass) check.Expect(false, $"{id}'s vertex stage declares the push block");
+            else if (id < Id.Grass && id != Id.WaterFluid) check.Expect(false, $"{id}'s vertex stage declares the push block");
             // every set-0 binding a compiled stage decorates is one the host binds: a missing one is an unwritten
             // descriptor the device reads, which hangs it
             foreach (ShaderKind k in (ReadOnlySpan<ShaderKind>)[ShaderKind.VertexShader, ShaderKind.FragmentShader])

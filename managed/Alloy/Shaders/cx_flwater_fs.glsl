@@ -1,0 +1,616 @@
+// Subdivided 3D fluid water fragment stage (water.fluid): crisp, glassy, photographic 3D ocean
+// and harbor optics over dual-cascade 256x256 JONSWAP GPU FFT ocean waves (uFlOceanC0 / C0N / C1),
+// 2-octave derivative-AA micro-capillary ripples, top-down solid obstacle map (uFlObstacle),
+// and local interactive backwash/wading/shockwave ripples & advected foam (uFlSim).
+// Features pre-divided Jacobian-corrected FFT slopes, razor-sharp wet capillary detail,
+// rich jewel-like teal/navy deep troughs & clear emerald refracted shallows with sun + firelight
+// caustics, F0=0.02->1.0 mirror-like Fresnel SSR + sky/fire reflections, sparkling GGX glints,
+// and multi-source lacy sea foam (advected impact trails, surging obstacle contact, whitecaps).
+#version 460 core
+#define CX_FS 1
+#define CX_LIGHT_LITE 1
+
+in vec2 vUV;
+in vec3 vWorld;
+in vec2 vBaseXY;
+in vec3 vNrm;
+in float vDepth;
+in float vDispZ;
+in float vFold;
+flat in int vDraw;
+
+#include "cx_drawbuf.glsl"
+#include "cx_featdecl.glsl"
+#include "cx_keyfogdecl.glsl"
+#include "cx_pass.glsl"
+#include "cx_impulses.glsl"
+#include "cx_border.glsl"
+#include "cx_fluidblk.glsl"
+
+uniform sampler2D uTex;        // water diffuse (low-mip sample preserves biome/lava/swamp/sea hue)
+uniform sampler2D uFbColor;    // linear HDR scene snapshot
+uniform sampler2D uFbDepth;    // reversed scene depth (read only via CxMarchZ / CxRayIntersect / CxReflectionCoords)
+uniform sampler2D uNoise;      // engine solid_noise texture
+uniform samplerCube uProbe;    // Alloy IBL environment probe
+uniform sampler2D uFlEnvMap;   // fallback scene sphere-map env when probe unavailable
+uniform sampler2D uFlOceanC0;  // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
+uniform sampler2D uFlOceanC0N; // FFT Cascade 0 pre-corrected slopes & velocity: (sx0, sy0, Vx0, Vy0)
+uniform sampler2D uFlOceanC1;  // FFT Cascade 1 detail & vertical vel: (Dz1, Sx1, Sy1, Vz0)
+uniform sampler2D uFlSim;      // Local interactive ripple/wake/foam clipmap: (h, vh, foam, energy)
+uniform sampler2D uFlObstacle; // Top-down solid obstacle map: (solidTopZ, wallNx, wallNy, wallEdge)
+
+uniform mat4 uView;
+uniform mat4 uProj;
+uniform vec2 uNearFar;
+uniform int uEnvOk;
+uniform int uViz;
+uniform int uCapture;
+uniform float uAlphaCut;
+
+out vec4 frag;
+
+#include "cx_localshadow.glsl"
+#include "cx_lightfrag.glsl"
+#include "cx_sunshadow.glsl"
+#include "cx_wx_impact.glsl"
+#include "cx_keyfog.glsl"
+#include "cx_vanenv_f.glsl"
+#include "cx_target.glsl"
+#include "cx_hook_f.glsl"
+#include "cx_overlays.glsl"
+#include "cx_raymarch.glsl"
+#include "cx_reactive.glsl"
+
+const float CX_FL_REFR_MAX    = 4.0;
+const float CX_FL_ENV_LOD_MOD = 24.0;
+const float CX_FL_ENV_LOD_OFF = -1.0;
+const float CX_FL_ENV_LOD_MAX = 10.0;
+const float CX_FL_SSS_WRAP    = 1.0;
+const float CX_FL_SSS_ENERGY  = 2.0 * (1.0 + CX_FL_SSS_WRAP) / (2.0 + 3.14159265 * CX_FL_SSS_WRAP);
+const vec2  CX_FL_BODY_SHADOW = vec2(0.95, 0.995);
+
+float CxFlBodyShadow(float tr)
+{
+    return smoothstep(CX_FL_BODY_SHADOW.x, CX_FL_BODY_SHADOW.y, clamp(1.0 - tr, 0.0, 1.0));
+}
+
+vec2 CxFlEnvCoords(vec3 nView, vec3 posView)
+{
+    vec2 r = nView.xy / (1.0 + abs(nView.z));
+    r += 0.5 * (posView.xy / (-posView.z + 0.2));
+    return 0.5 * r + vec2(0.5, 0.25);
+}
+
+float CxFlFogAlpha(vec3 viewPos, float depth)
+{
+    if (uFogParams.x == 0.0) return 0.0;
+    float d = uFogOrigin.w > 0.0 ? distance(viewPos, (uView * vec4(uFogOrigin.xyz, 1.0)).xyz) : depth;
+    return clamp((d - uFogParams.y) * uFogParams.w, 0.0, 1.0);
+}
+
+/// Two-octave crisp wind-driven surface ripples (0.25..0.9 m scale), strictly footprint-AA'd
+/// and scaled by basin openness + wind speed: textured & lively on open harbors, silky in tight creeks.
+vec2 CxFlCapillarySlope(vec2 worldXY, float t, vec2 windDir, float windMag, float openness, float viewDist, float foot)
+{
+    float distAA = 1.0 - smoothstep(14.0, 40.0, viewDist);
+    if (distAA <= 1e-3) return vec2(0.0);
+
+    float aaA = clamp(1.0 - smoothstep(0.06, 0.22, foot), 0.0, 1.0);
+    float aaB = clamp(1.0 - smoothstep(0.03, 0.11, foot), 0.0, 1.0);
+    vec2 wPerp = vec2(-windDir.y, windDir.x);
+
+    float spd = 0.12 + 0.18 * clamp(windMag, 0.0, 2.5);
+    vec2 uvA = worldXY * 0.55 - windDir * (t * spd) + wPerp * (t * 0.04);
+    vec2 uvB = worldXY * 1.18 - (windDir * 0.80 - wPerp * 0.60) * (t * spd * 1.50) + vec2(2.1, 3.7);
+
+    const float eps = 0.034;
+    float a0 = texture(uNoise, uvA).r;
+    vec2 gA = vec2(texture(uNoise, uvA + vec2(eps, 0.0)).r - a0,
+                   texture(uNoise, uvA + vec2(0.0, eps)).r - a0) * (1.0 / eps);
+
+    float b0 = texture(uNoise, uvB).r;
+    vec2 gB = vec2(texture(uNoise, uvB + vec2(eps, 0.0)).r - b0,
+                   texture(uNoise, uvB + vec2(0.0, eps)).r - b0) * (1.0 / eps);
+
+    float windW = clamp(0.42 + 0.42 * smoothstep(0.0, 1.8, windMag), 0.42, 0.95);
+    float openW = mix(0.20, 1.0, openness);
+    return (gA * (0.046 * aaA) + gB * (0.026 * aaB)) * (windW * openW * distAA);
+}
+
+/// Scrolling flow slope for tilted/vertical waterfalls only (never used on flat ocean water).
+vec2 CxFlWaterfallSlope(vec2 uv, float t, float strength)
+{
+    if (strength <= 1e-4) return vec2(0.0);
+    float f0 = fract(t * 0.35);
+    float f1 = fract(t * 0.35 + 0.5);
+    float blend = abs(2.0 * f0 - 1.0);
+    vec2 p0 = uv - vec2(0.0, f0 * 3.2);
+    vec2 p1 = uv - vec2(0.0, f1 * 3.2) + vec2(2.7, 4.1);
+    const float eps = 0.07;
+    const float sc = 0.22;
+    float a0 = texture(uNoise, p0 * sc).r;
+    vec2 g0 = vec2(texture(uNoise, (p0 + vec2(eps, 0.0)) * sc).r - a0,
+                   texture(uNoise, (p0 + vec2(0.0, eps)) * sc).r - a0) * (1.0 / eps);
+    float a1 = texture(uNoise, p1 * sc).r;
+    vec2 g1 = vec2(texture(uNoise, (p1 + vec2(eps, 0.0)) * sc).r - a1,
+                   texture(uNoise, (p1 + vec2(0.0, eps)) * sc).r - a1) * (1.0 / eps);
+    return mix(g0, g1, blend) * strength;
+}
+
+/// Crisp dual-sample animated underwater caustic filaments (4 taps with chromatic shift).
+vec3 CxFlCaustics(vec2 bedXY, float t, vec2 windDir, vec2 sunXY)
+{
+    vec2 wPerp = vec2(-windDir.y, windDir.x);
+    vec2 uvA = bedXY * 0.26 + windDir * (t * 0.068);
+    vec2 uvB = bedXY * 0.34 - (windDir * 0.52 - wPerp * 0.85) * (t * 0.052);
+    vec2 disp = (dot(sunXY, sunXY) > 1e-4 ? normalize(sunXY) : windDir) * 0.011;
+
+    float nG0 = texture(uNoise, uvA).r;
+    vec2 warp = vec2(nG0 * 0.14, -nG0 * 0.11);
+    float nG1 = texture(uNoise, uvB + warp).r;
+    float nR1 = texture(uNoise, uvB - disp + warp).r;
+    float nB1 = texture(uNoise, uvB + disp + warp).r;
+
+    vec3 d = clamp(vec3(1.0) - abs(vec3(nG0) - vec3(nR1, nG1, nB1)) * 2.85, vec3(0.0), vec3(1.0));
+    return d * d * d;
+}
+
+/// Smooth 2D world-space domain warp (2 taps) so 256x256 advected foam & obstacle edges read as organic wisps.
+vec2 CxFlFoamWarp(vec2 p, vec2 drift, float t)
+{
+    vec2 a = p * 0.36 - drift * (t * 0.14);
+    float wx = texture(uNoise, a).r - 0.5;
+    float wy = texture(uNoise, a + vec2(3.7, 5.1)).r - 0.5;
+    return vec2(wx, wy) * 0.56;
+}
+
+/// Sample smooth obstacle wall proximity AND wet-only basin fetch openness [0..1] in one 4-tap fetch:
+/// dry texels (a < -0.5) count as wall proximity 1.0 and are excluded from the openness average.
+float CxFlObsSample(vec2 worldXY, out float openness)
+{
+    openness = 1.0;
+    vec2 uv = CxFluidUv(worldXY);
+    float mask = CxFluidEdgeMask(uv);
+    if (mask <= 1e-4) return 0.0;
+    vec2 fc = clamp(uv * 256.0 - 0.5, vec2(0.0), vec2(254.999));
+    ivec2 c0 = ivec2(floor(fc));
+    vec2 f = fract(fc);
+    vec4 s00 = texelFetch(uFlObstacle, c0, 0);
+    vec4 s10 = texelFetch(uFlObstacle, c0 + ivec2(1, 0), 0);
+    vec4 s01 = texelFetch(uFlObstacle, c0 + ivec2(0, 1), 0);
+    vec4 s11 = texelFetch(uFlObstacle, c0 + ivec2(1, 1), 0);
+
+    float w00 = s00.a < -0.5 ? 1.0 : clamp(s00.a, 0.0, 1.0);
+    float w10 = s10.a < -0.5 ? 1.0 : clamp(s10.a, 0.0, 1.0);
+    float w01 = s01.a < -0.5 ? 1.0 : clamp(s01.a, 0.0, 1.0);
+    float w11 = s11.a < -0.5 ? 1.0 : clamp(s11.a, 0.0, 1.0);
+    float e = mix(mix(w00, w10, f.x), mix(w01, w11, f.x), f.y);
+
+    float ow00 = (s00.a >= -0.5) ? (1.0 - f.x) * (1.0 - f.y) : 0.0;
+    float ow10 = (s10.a >= -0.5) ? f.x * (1.0 - f.y) : 0.0;
+    float ow01 = (s01.a >= -0.5) ? (1.0 - f.x) * f.y : 0.0;
+    float ow11 = (s11.a >= -0.5) ? f.x * f.y : 0.0;
+    float owSum = ow00 + ow10 + ow01 + ow11;
+    if (owSum > 1e-4)
+    {
+        float openRaw = (s00.b * ow00 + s10.b * ow10 + s01.b * ow01 + s11.b * ow11) / owSum;
+        if (!isnan(openRaw) && !isinf(openRaw))
+            openness = mix(1.0, clamp(openRaw, 0.0, 1.0), mask);
+    }
+    return (isnan(e) || isinf(e)) ? 0.0 : e * mask;
+}
+
+/// Organic multi-octave lacy cellular sea-foam web for shorelines, pilings, wakes, and breaking whitecaps.
+float CxFlFoamLace(vec2 p, vec2 drift, float t)
+{
+    float f0 = fract(t * 0.14);
+    float f1 = fract(t * 0.14 + 0.5);
+    float blend = abs(2.0 * f0 - 1.0);
+    vec2 p0 = p - drift * (f0 * 1.4);
+    vec2 p1 = p - drift * (f1 * 1.4) + vec2(3.1, 4.7);
+
+    // Three non-commensurate rotated octaves break up grid repetition into fine sea-foam webs & bubbles.
+    const mat2 rotA = mat2(0.80, -0.60, 0.60, 0.80);
+    const mat2 rotB = mat2(0.45, 0.893, -0.893, 0.45);
+    float c0 = texture(uNoise, p0 * 0.28).r * 0.34
+             + texture(uNoise, (rotA * p0) * 0.78).r * 0.38
+             + texture(uNoise, (rotB * p0) * 2.05).r * 0.28;
+    float c1 = texture(uNoise, p1 * 0.28).r * 0.34
+             + texture(uNoise, (rotA * p1) * 0.78).r * 0.38
+             + texture(uNoise, (rotB * p1) * 2.05).r * 0.28;
+    float raw = mix(c0, c1, blend);
+    float web = 1.0 - abs(raw * 2.0 - 1.0);
+    return clamp(mix(raw, web * web, 0.66), 0.0, 1.0);
+}
+
+void main()
+{
+    CxDraw d = uDraw[vDraw];
+    if (uViz == 4) { frag = vec4(0.0, 0.0, 1.0, 1.0); fragReact = 0.0; return; }
+
+    vec3 baseNrm = normalize(vNrm);
+    float flatFactor = smoothstep(0.72, 0.94, abs(baseNrm.z));
+
+    vec3 V = normalize(uEyePos - vWorld);
+    float viewDist = length(uEyePos - vWorld);
+    float baseNdotV = max(dot(baseNrm, V), 0.0);
+
+    float simT = uFlTime.y > 0.0 ? uFlTime.y : CxClock() * 0.001;
+    float areaWindLen = length(uAreaWind.xy);
+    float windMag = max(uFlWind.z, areaWindLen);
+    vec2 windDir = dot(uFlWind.xy, uFlWind.xy) > 1e-4
+        ? normalize(uFlWind.xy)
+        : (areaWindLen > 1e-3 ? uAreaWind.xy / areaWindLen : vec2(0.82, 0.57));
+
+    vec2 screenUv = clamp(gl_FragCoord.xy * uPixel.xy, vec2(0.001), vec2(0.999));
+    vec3 posView = (uView * vec4(vWorld, 1.0)).xyz;
+    vec3 viewToSurf = normalize(posView);
+    float surfViewZ = max(-posView.z, 0.05);
+    float screenBedZ = CxMarchZ(uFbDepth, uNearFar, screenUv);
+    float rawDepth = max(screenBedZ - surfViewZ, 0.0);
+
+    // ---- 1. Smooth Anti-Aliased Liquid Normal (Wind- & Fetch-Damped FFT + Ripples) ----------
+    bool fftReady = (uFlCounts.z & 4) != 0;
+    bool obsReady = (uFlCounts.z & 8) != 0;
+    float foot = max(length(fwidth(vBaseXY)), 1e-4);
+
+    // Sample obstacle proximity & basin fetch openness ONCE (zero extra fetches in the foam stage).
+    vec2 drift = windDir * (0.14 + 0.14 * min(windMag, 2.0));
+    vec2 foamWarp = CxFlFoamWarp(vBaseXY, drift, simT);
+    float openness = 1.0;
+    float obsEdge = (obsReady && flatFactor > 0.01) ? CxFlObsSample(vWorld.xy + foamWarp * 0.65, openness) : 0.0;
+    float slopeOpen = mix(0.12, 1.0, openness);
+
+    float sx0 = 0.0, sy0 = 0.0;
+    float sx1 = 0.0, sy1 = 0.0;
+
+    if (fftReady && flatFactor > 0.01)
+    {
+        vec2 uv0 = vBaseXY / max(uFlOcean.x, 1.0);
+        vec2 uv1 = vBaseXY / max(uFlOcean.y, 1.0);
+        vec4 c0n = texture(uFlOceanC0N, uv0); // (sx0, sy0, Vx0, Vy0) -- sx0/sy0 already Jacobian-corrected!
+        vec4 c1  = texture(uFlOceanC1,  uv1); // (Dz1, Sx1, Sy1, Vz0)
+        if (!any(isnan(c0n)) && !any(isinf(c0n)))
+        {
+            sx0 = c0n.x * slopeOpen;
+            sy0 = c0n.y * slopeOpen;
+        }
+        if (!any(isnan(c1)) && !any(isinf(c1)))
+        {
+            float detailAA = (1.0 - smoothstep(18.0, 58.0, viewDist)) * (1.0 - smoothstep(0.035, 0.15, foot));
+            sx1 = c1.y * (detailAA * slopeOpen);
+            sy1 = c1.z * (detailAA * slopeOpen);
+        }
+    }
+
+    // Smooth wind- & fetch-scaled surface ripples (never sub-pixel sandpaper static).
+    vec2 capSlope = flatFactor > 0.01
+        ? CxFlCapillarySlope(vBaseXY, simT, windDir, windMag, openness, viewDist, foot)
+        : vec2(0.0);
+
+    // Local interactive backwash/wading ripple finite-difference slope from uFlSim.r.
+    float ripEdge;
+    vec4 ripC = CxFluidRead(uFlSim, vWorld.xy, ripEdge);
+    if (any(isnan(ripC)) || any(isinf(ripC))) ripC = vec4(0.0);
+
+    float ripSx = 0.0, ripSy = 0.0;
+    // Skip 4-tap finite-difference ripple slope on calm open water (~95% of pixels) where disturbance energy is zero.
+    if (ripEdge > 1e-3 && flatFactor > 0.01 && ripC.a > 0.005)
+    {
+        vec2 rUv = CxFluidUv(vWorld.xy);
+        float texStep = max(uFlShift.w, 1.0 / 256.0);
+        float inv2Dx = 0.5 / max(uFlTime.z, 0.04);
+        float hL = textureLod(uFlSim, clamp(rUv - vec2(texStep, 0.0), vec2(0.002), vec2(0.998)), 0.0).r;
+        float hR = textureLod(uFlSim, clamp(rUv + vec2(texStep, 0.0), vec2(0.002), vec2(0.998)), 0.0).r;
+        float hD = textureLod(uFlSim, clamp(rUv - vec2(0.0, texStep), vec2(0.002), vec2(0.998)), 0.0).r;
+        float hU = textureLod(uFlSim, clamp(rUv + vec2(0.0, texStep), vec2(0.002), vec2(0.998)), 0.0).r;
+        if (!isnan(hL) && !isnan(hR) && !isnan(hD) && !isnan(hU))
+        {
+            ripSx = (hR - hL) * inv2Dx * ripEdge;
+            ripSy = (hU - hD) * inv2Dx * ripEdge;
+        }
+    }
+
+    // Distant spell shockwaves outside the local clipmap still register cleanly.
+    if (flatFactor > 0.1 && ripEdge < 0.9 && uImpScale.z > 0.0 && (uImpCounts.x > 0 || uImpCounts.y > 0))
+    {
+        const float epsImp = 0.08;
+        float i0 = CxImpWaterRipple(vWorld);
+        float ix = CxImpWaterRipple(vWorld + vec3(epsImp, 0.0, 0.0)) - i0;
+        float iy = CxImpWaterRipple(vWorld + vec3(0.0, epsImp, 0.0)) - i0;
+        float farW = (1.0 - ripEdge) * (1.0 / epsImp);
+        ripSx += ix * farW;
+        ripSy += iy * farW;
+    }
+
+    vec2 oceanSlope = vec2(sx0 + sx1 + capSlope.x + ripSx, sy0 + sy1 + capSlope.y + ripSy);
+    float sLen = length(oceanSlope);
+    if (sLen > 1.25) oceanSlope *= 1.25 / sLen;
+    vec3 oceanN = normalize(vec3(-oceanSlope.x, -oceanSlope.y, 1.0));
+
+    // Blend vertical/tilted waterfall flow normals cleanly when baseNrm is not horizontal.
+    vec3 N = oceanN;
+    if (flatFactor < 0.995)
+    {
+        vec3 surfT = vec3(1.0, 0.0, 0.0);
+        vec3 surfB = vec3(0.0, 1.0, 0.0);
+        if (abs(baseNrm.z) < 0.99)
+        {
+            float zSign = baseNrm.z < 0.0 ? -1.0 : 1.0;
+            surfT = normalize(zSign * vec3(-baseNrm.y, baseNrm.x, 0.0));
+            surfB = cross(baseNrm, surfT);
+        }
+        vec2 fallUV = vec2(dot(vWorld, surfT), dot(vWorld, surfB));
+        float fallFade = 1.0 - smoothstep(18.0, 56.0, viewDist);
+        vec2 fallGrad = CxFlWaterfallSlope(fallUV, simT, 0.22 * fallFade);
+        vec3 fallN = normalize(baseNrm - surfT * fallGrad.x - surfB * fallGrad.y);
+        N = normalize(mix(fallN, oceanN, flatFactor));
+    }
+
+    // Active raindrop impact rings (Alloy weather.splash).
+    float splashFade = 0.0;
+    if (uSplash > 0.01 && flatFactor > 0.5)
+        N = normalize(N + vec3(CxWeatherRipple(vWorld.xy, uSplash, CxWeatherImpactPx(vWorld, V), splashFade) * 0.65, 0.0));
+
+    // Guard grazing-angle normals from turning away from the camera.
+    if (dot(N, V) < 0.02)
+        N = normalize(mix(N, baseNrm, 0.35));
+
+    vec3 nView = normalize(mat3(uView) * N);
+    vec3 baseNView = normalize(mat3(uView) * baseNrm);
+    vec3 nRefrView = dot(nView, -viewToSurf) < 0.04 ? normalize(mix(baseNView, nView, 0.35)) : nView;
+
+    // ---- 2. Ray-Marched Refraction, True Reversed Depth & Beer-Lambert Absorption -----------
+    vec3 vRefr = refract(viewToSurf, nRefrView, 1.0 / 1.33333);
+    vec3 vRefrFlat = refract(viewToSurf, baseNView, 1.0 / 1.33333);
+    float shallowRefrScale = smoothstep(0.02, 0.26, rawDepth);
+    vRefr = normalize(viewToSurf + (vRefr - vRefrFlat) * shallowRefrScale);
+
+    int refrIter = (rawDepth < 0.3 || viewDist > 24.0) ? 2 : 4;
+    vec4 refrCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, posView, vRefr, rawDepth, CX_FL_REFR_MAX, refrIter);
+    float refrMod = clamp(1.0 + 10.0 * refrCoords.w, 0.0, 1.0) * shallowRefrScale;
+    vec2 refrUv = clamp(mix(screenUv, refrCoords.xy, refrMod), vec2(0.001), vec2(0.999));
+
+    // Guard against refracting above-water foreground objects (stone quays, piers, characters).
+    float refrBedZ = CxMarchZ(uFbDepth, uNearFar, refrUv);
+    if (refrBedZ <= surfViewZ + 0.01)
+    {
+        refrUv = screenUv;
+        refrBedZ = screenBedZ;
+    }
+
+    float waterDepth = max(refrBedZ - surfViewZ, 0.0);
+    float optPath = waterDepth / max(baseNdotV, 0.28);
+    vec3 colorRefraction = texture(uFbColor, refrUv).rgb;
+
+    // Preserve module/area liquid biome hue from average diffuse texture (exact same mip-20 average as stock water).
+    vec4 baseTexel = textureLod(uTex, vec2(0.5), 20.0);
+    vec4 waterBase = vec4(CxLinear(baseTexel.rgb), baseTexel.a);
+
+    float clarity = clamp(uFlLook.x, 0.2, 3.0);
+    vec3 pureSigma = vec3(0.48, 0.21, 0.16);
+    vec3 biomeSigma = -log(clamp(waterBase.rgb, vec3(0.08), vec3(0.96))) * 0.32;
+    vec3 sigma = mix(pureSigma, biomeSigma, 0.28) / clarity;
+    vec3 transmittance = exp(-sigma * optPath);
+    float rawTr = dot(transmittance, vec3(0.30, 0.50, 0.20));
+
+    // ---- 3. Smooth Single-Lobe GGX Roughness with Toksvig AA & Clustered Lighting -----------
+    float rough = mix(0.024, 0.085, clamp(viewDist / 65.0, 0.0, 1.0));
+    vec3 dNdx = dFdx(N);
+    vec3 dNdy = dFdy(N);
+    float nVar = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.45);
+    rough = sqrt(clamp(rough * rough + nVar * 0.24, 0.0010, 0.30));
+    if (uSplash > 0.01 && flatFactor > 0.5)
+        rough = CxWeatherRippleRough(rough, splashFade, 0.85, uSplash);
+
+    float NdotV = clamp(dot(N, V), 0.0, 1.0);
+    float sunRaw = clamp(dot(N, uAreaDir), 0.0, 1.0);
+    float sunVis = CxSunShadow(vWorld, N, sunRaw, sunRaw);
+    float bodyShW = CxFlBodyShadow(rawTr);
+    float sunBodyVis = mix(1.0, sunVis, bodyShW);
+
+    vec3 pointSpec;
+    cxDiffShadow = bodyShW;
+    vec3 pointDiffuse = CxClusteredLight(vWorld, N, V, vDepth, 0.0, rough, 1.0, pointSpec);
+    cxDiffShadow = 1.0;
+
+    // Animated underwater caustics on submerged beds/walls, lit by BOTH sun AND harbor torches/fires.
+    float causticGain = clamp(uFlLook.y, 0.0, 2.0);
+    if (causticGain > 0.005 && rawTr > 0.04 && waterDepth > 0.04 && waterDepth < 4.5 && flatFactor > 0.35)
+    {
+        vec3 bedWorld = uEyePos + (vWorld - uEyePos) * (refrBedZ / surfViewZ);
+        bedWorld.xy += N.xy * min(waterDepth * 0.28, 0.75);
+        vec3 cNet = CxFlCaustics(bedWorld.xy, simT, windDir, uAreaDir.xy);
+        float cMask = smoothstep(0.04, 0.22, waterDepth) * (1.0 - smoothstep(1.9, 4.3, waterDepth));
+        float sunHeight = smoothstep(0.02, 0.30, uAreaDir.z);
+        vec3 cLight = uAreaDiffuse * (sunVis * sunHeight * 1.40) + pointDiffuse * 1.15 + uAreaAmbient * 0.24;
+        colorRefraction += colorRefraction * cNet * cLight * (0.86 * causticGain * cMask * flatFactor)
+                         + cNet * cLight * (0.14 * causticGain * cMask * flatFactor);
+    }
+
+    // ---- 4. High-Contrast Jewel-Like Deep Body Scatter & Emerald Crest SSS ------------------
+    float sunWrap = max(dot(baseNrm, uAreaDir) + CX_FL_SSS_WRAP, 0.0) / (1.0 + CX_FL_SSS_WRAP);
+    vec3 subsurfaceLight = (uAreaDiffuse * (sunWrap * sunBodyVis) + pointDiffuse + uAreaAmbient) * CX_FL_SSS_ENERGY;
+
+    bool waterBorder = uBorderBox.z > 0.5
+        && ((int(d.pbr.w) & CX_SLOT_BORDER) != 0
+            || (d.emi.w >= 0.0
+                && (uBorderBox.z >= 1.5 ? CxBorderDist(vWorld) > 0.0
+                                        : (d.emi.w < 0.5 && CxBorderDist(d.model[3].xyz) > 0.0))));
+    if (waterBorder && uBorderBox.z < 1.5) subsurfaceLight *= uBorderColor.rgb;
+
+    // Rich photographic contrast: clear emerald shallows vs deep jewel-like teal/navy troughs.
+    vec3 baseTint = clamp(waterBase.rgb, vec3(0.03), vec3(0.95));
+    vec3 shallowBody = mix(baseTint * vec3(0.86, 1.12, 1.10), vec3(0.05, 0.24, 0.26), 0.34);
+    vec3 deepBody    = mix(baseTint * vec3(0.24, 0.46, 0.58), vec3(0.012, 0.055, 0.095), 0.58);
+    float troughContrast = mix(0.76, 1.10, smoothstep(-0.22, 0.24, vDispZ));
+    vec3 bodyAlbedo = mix(shallowBody, deepBody, smoothstep(0.32, 4.2, waterDepth)) * troughContrast;
+
+    // Backlit emerald-jade subsurface glow on raised thin 3D FFT wave crests.
+    float sssDot = clamp(dot(V, normalize(-uAreaDir + N * 0.45)), 0.0, 1.0);
+    float sssView = sssDot * sssDot * sssDot;
+    float sssCrest = smoothstep(0.05, 0.26, vDispZ) * smoothstep(0.15, 1.2, waterDepth) * flatFactor;
+    vec3 sssTint = vec3(0.022, 0.21, 0.19) + shallowBody * vec3(0.18, 0.78, 0.74);
+    vec3 sssLight = uAreaDiffuse * (sunBodyVis * (0.30 + 1.25 * sssView))
+                  + pointDiffuse * 0.55
+                  + uAreaAmbient * 0.12;
+    vec3 sssCol = sssTint * sssLight * sssCrest * clamp(clarity * 0.52, 0.22, 1.0);
+
+    vec3 visTrans = transmittance * (1.0 - CxFogFactor(vWorld, vDepth));
+    vec3 colorLiquid = mix(bodyAlbedo * subsurfaceLight, colorRefraction, visTrans) + sssCol;
+
+    // ---- 5. Physical Water Fresnel (F0 = 0.02 -> 1.0), Mirror SSR, Sky/Fire Reflections -----
+    float om = 1.0 - NdotV;
+    float om2 = om * om;
+    float fresnel = 0.02 + 0.98 * (om2 * om2 * om);
+
+    vec3 sunSpec = uAreaDiffuse * (sunRaw * sunVis) * CxSpecLobe(N, V, uAreaDir, rough, 1.0);
+    vec3 rawDirectSpec = (sunSpec + pointSpec) * CxSpecBase(NdotV, rough);
+    // Crisp HDR rolloff preserves sparkling firelight & sunlight specular highlights without white-out glare.
+    vec3 directSpec = rawDirectSpec / (vec3(1.0) + rawDirectSpec * 0.32);
+
+    vec3 Rworld = reflect(-V, N);
+    vec3 Rprobe = normalize(vec3(Rworld.xy, max(Rworld.z, 0.04)));
+    vec3 probeRefl = vec3(0.0);
+    if (uProbeMips > 0.0)
+    {
+        float pLod = clamp(rough * uProbeMips * 0.50, 0.0, max(uProbeMips - 1.0, 0.0));
+        probeRefl = textureLod(uProbe, Rprobe, pLod).rgb * clamp(uProbeGain, 0.55, 1.05);
+    }
+    vec3 sceneEnvRefl = vec3(0.0);
+    if (uEnvOk != 0)
+    {
+        float envLod = clamp(rough * CX_FL_ENV_LOD_MOD + CX_FL_ENV_LOD_OFF, 0.0, CX_FL_ENV_LOD_MAX);
+        vec3 envTexel = CxLinear(texture(uFlEnvMap, CxFlEnvCoords(nView, posView), envLod).rgb);
+        vec3 envLight = uAreaAmbient * 0.78 + uAreaDiffuse * (sunRaw * 0.72) + pointDiffuse * 0.62;
+        sceneEnvRefl = envLight * envTexel;
+    }
+    vec3 skyFallback;
+    {
+        float skyUp = clamp(Rprobe.z * 0.6 + 0.4, 0.0, 1.0);
+        vec3 horizon = mix(uAreaAmbient * 0.75, uFogSkyColor * 0.88, 0.48);
+        vec3 zenith  = uAreaAmbient * 0.92 + uAreaDiffuse * 0.18;
+        skyFallback = mix(horizon, zenith, skyUp);
+    }
+    vec3 envFallback = uProbeMips > 0.0
+        ? max(probeRefl, sceneEnvRefl * 0.32)
+        : (uEnvOk != 0 ? sceneEnvRefl * 0.80 : skyFallback);
+
+    vec3 colorReflection = envFallback;
+    vec3 vReflect = reflect(viewToSurf, nView);
+    if (fresnel >= 0.055 && vReflect.z <= 0.78)
+    {
+        int reflIter = viewDist > 22.0 ? 6 : 8;
+        vec4 reflCoords = CxReflectionCoords(uFbDepth, uProj, uNearFar, posView, vReflect, rawDepth, reflIter);
+        float reflMod = clamp(1.0 - reflCoords.w, 0.0, 1.0);
+        if (reflMod > 0.001)
+        {
+            vec2 ruv = clamp(reflCoords.xy, vec2(0.001), vec2(0.999));
+            vec2 edgeLo = smoothstep(vec2(0.0), vec2(0.05), reflCoords.xy);
+            vec2 edgeHi = smoothstep(vec2(0.0), vec2(0.05), vec2(1.0) - reflCoords.xy);
+            float edgeFade = edgeLo.x * edgeLo.y * edgeHi.x * edgeHi.y;
+
+            vec3 ssrCol = texture(uFbColor, ruv).rgb;
+            vec3 reflNormal = CxMarchNormal(uFbDepth, uProj, uNearFar, uPixel.xy, ruv);
+            float reflDepth = -reflCoords.z;
+            vec3 reflView = vec3((2.0 * ruv.x - 1.0) / uProj[0][0], (2.0 * ruv.y - 1.0) / uProj[1][1], -1.0) * reflDepth;
+            reflMod *= edgeFade * (1.0 - CxFlFogAlpha(reflView, reflDepth));
+            reflMod *= clamp(0.28 - 3.5 * dot(reflNormal, vReflect), 0.0, 1.0);
+            colorReflection = mix(envFallback, ssrCol, clamp(reflMod, 0.0, 1.0));
+        }
+    }
+
+    // ---- 6. Multi-Source Physical Sea Foam (Advected Impact, Obstacle Contact, Whitecaps) ---
+    float foamGain = clamp(uFlLook.z, 0.0, 2.0);
+    float foamAlpha = 0.0;
+    vec3 foamLit = vec3(0.0);
+    if (foamGain > 0.005)
+    {
+        // Domain-warped lookup of advected wall-impact/wake foam (uFlSim.b) erases all 256x256 grid squares.
+        float advEdge;
+        float advRaw = CxFluidRead(uFlSim, vWorld.xy + foamWarp, advEdge).b;
+        if (isnan(advRaw) || isinf(advRaw)) advRaw = 0.0;
+
+        // Open harbors/seas carry natural coastal shoreline foam even in light wind (growing stronger in gusts),
+        // while narrow creeks and small ponds (openness ~ 0) stay clean and clear.
+        float openSurf = smoothstep(0.10, 0.58, openness);
+        float windBoost = mix(0.68, 1.25, smoothstep(0.0, 1.6, windMag));
+        float surfEnergy = clamp(openSurf * windBoost, 0.0, 1.25);
+        float vertDepth = waterDepth * max(baseNdotV, 0.28);
+        float shoreBand = (1.0 - smoothstep(0.0, 0.34, vertDepth)) * flatFactor * mix(0.08, 1.0, min(surfEnergy, 1.0));
+        float contactMask = max(shoreBand, obsEdge * obsEdge * (0.64 * min(surfEnergy, 1.0))) * flatFactor;
+
+        // Fast early-out skips 6-tap multi-octave lace & foam shading on calm deep open water (~70% of pixels).
+        if (advRaw > 0.03 || contactMask > 0.03 || vFold > 0.17 || flatFactor < 0.99)
+        {
+            float lace = CxFlFoamLace(vBaseXY + foamWarp * 0.35, drift, simT);
+            float advFoam = clamp(advRaw, 0.0, 1.0) * (0.50 + 0.55 * lace) * 0.95;
+
+            float surge = clamp(0.58 + vDispZ * 3.6 + 0.28 * sin(simT * 2.2 - vertDepth * 10.0), 0.18, 1.40);
+            float contactFoam = contactMask * surge * smoothstep(0.24, 0.80, lace) * 0.92;
+
+            // Source 3: Open-water FFT Jacobian breaking whitecaps scaling with live wind & basin openness.
+            float windWaveGate = clamp((0.22 + 0.85 * smoothstep(0.15, 1.65, windMag)) * openSurf, 0.0, 1.45);
+            float crestFoam = smoothstep(0.18, 0.78, vFold) * windWaveGate * smoothstep(0.24, 0.78, lace) * 0.88;
+
+            // Source 4: Vertical waterfall cascade foam.
+            float fallFoam = (1.0 - flatFactor) * (0.32 + 0.44 * lace);
+
+            float rawFoam = clamp((max(max(advFoam, contactFoam), crestFoam) + fallFoam) * foamGain, 0.0, 1.35);
+            foamAlpha = clamp(smoothstep(0.16, 0.84, rawFoam * (0.44 + 0.88 * lace)) * min(rawFoam, 1.0), 0.0, 0.86);
+
+            // Crisp cellular foam lit by sun + ambient + warm firelight (golden-cream near braziers, silvery-white offshore).
+            float sunFoam = clamp(dot(N, uAreaDir) * 0.65 + 0.35, 0.0, 1.0);
+            float frothShade = mix(0.84, 1.14, lace);
+            vec3 foamAlbedo = mix(vec3(0.84, 0.90, 0.94), waterBase.rgb * 0.22 + vec3(0.72), 0.16) * frothShade;
+            vec3 foamSkyFill = envFallback * 0.16;
+            foamLit = foamAlbedo * (uAreaDiffuse * (sunFoam * sunVis) + pointDiffuse * 1.12 + uAreaAmbient * 1.15 + foamSkyFill);
+        }
+    }
+
+    // ---- 7. Clean Glassy Composite, Shoreline Feathering & Area Border ----------------------
+    // Scale direct specular by water's true dielectric Fresnel (F0 = 0.02 -> 1.0), NOT chrome F0 = 0.70,
+    // so unshadowed moonlight/sunlight never washes the water into a white chemical sheet.
+    float effFresnel = clamp(fresnel, 0.0, 0.78) * (1.0 - foamAlpha * 0.85);
+    vec3 waterLit = CxLitFloor(mix(colorLiquid, colorReflection, effFresnel) + directSpec * effFresnel);
+    vec3 lit = mix(waterLit, foamLit, foamAlpha);
+
+    // Smooth 3 cm shoreline edge feathering so water meets stone edges cleanly with zero stair-stepping.
+    if (flatFactor > 0.5 && rawDepth < 0.035)
+    {
+        float feather = smoothstep(0.0, 0.030, rawDepth);
+        lit = mix(texture(uFbColor, screenUv).rgb, lit, feather);
+    }
+
+    if (waterBorder && uBorderBox.z >= 1.5)
+    {
+        float wDim, wHaze;
+        CxBorderWaterTerms(vWorld, wDim, wHaze);
+        lit = CxBorderHaze(lit * wDim, wHaze);
+    }
+
+    // ---- 8. /alloy viz Diagnostic Views ------------------------------------------------------
+    if (uViz == 9)  { frag = vec4(colorLiquid, 1.0); fragReact = 0.0; return; }
+    if (uViz == 10) { frag = vec4(colorReflection, 1.0); fragReact = 0.0; return; }
+    if (uViz == 11) { frag = vec4(vec3(fresnel), 1.0); fragReact = 0.0; return; }
+    if (uViz == 12) { frag = vec4(texture(uFbColor, screenUv).rgb, 1.0); fragReact = 0.0; return; }
+    if (uViz == 13) { frag = vec4(vec3(clamp(screenBedZ / 100.0, 0.0, 1.0)), 1.0); fragReact = 0.0; return; }
+    if (uViz == 20) { frag = vec4(N * 0.5 + 0.5, 1.0); fragReact = 0.0; return; }
+    if (uViz == 22)
+    {
+        frag = vec4(clamp(vDispZ * 2.5 + 0.5, 0.0, 1.0),
+                    clamp(vFold, 0.0, 1.0),
+                    clamp(foamAlpha, 0.0, 1.0), 1.0);
+        fragReact = 0.0;
+        return;
+    }
+
+    if (uCapture != 0) { frag = vec4(lit, 1.0); fragReact = 0.0; return; }
+
+    float kh = CxKeyhole(d.rot.z, vWorld, vDepth);
+    if (kh < 0.0) discard;
+
+    frag = vec4(CxDisplayContent(CxFog(lit * kh, vWorld, vDepth)), d.rot.w);
+    // Mark animated 3D FFT water reactive for FSR 3.1 / TAA so moving crests & reflections never ghost.
+    fragReact = clamp(mix(0.80, 0.90, max(foamAlpha, effFresnel)) * kh, 0.0, 0.90);
+}

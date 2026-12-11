@@ -1,0 +1,162 @@
+// Top-down solid obstacle, water-presence, and basin fetch/openness baker (256x256 RGBA16F).
+// Reconstructs solidTopZ from uFlSolidDep and authored water presence/elevation from uFlWaterDep.
+// Output encoding (unambiguous across multi-elevation areas, zero extra textures):
+//   Dry / void texels (!hasWater): R = solidTopZ (m), G = 0, B = 0, A = -1.0 (explicit dry sentinel).
+//   Wet water texels (hasWater):   R = localWaterZ (m),
+//                                  G = wallAngleEncoded (> 0.5 => wallN = vec2(cos(G-4), sin(G-4)), 0 => no wall),
+//                                  B = openness [0..1] (basin width & wind fetch: ~0 in tight ponds/creeks, 1 in open harbors/seas),
+//                                  A = wallEdge [0..1] (smooth isotropic circular Euclidean distance to nearest solid).
+#version 460 core
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) uniform writeonly image2D uFlObsOut;
+uniform sampler2D uFlSolidDep; // 256x256 D32F nearest; reversed ortho: d=1 at refWaterZ+10, d=0 at refWaterZ-6
+uniform sampler2D uFlWaterDep; // 256x256 D32F nearest; reversed ortho of non-hosted AlloyClass.Water meshes
+
+#include "cx_fluidblk.glsl"
+
+float CxObsDepthZ(sampler2D dep, ivec2 tc, float zBot, float zTop, out float rawD)
+{
+    rawD = texelFetch(dep, clamp(tc, ivec2(0), ivec2(255)), 0).r;
+    if (isnan(rawD) || isinf(rawD)) { rawD = 0.0; return zBot; }
+    rawD = clamp(rawD, 0.0, 1.0);
+    return mix(zBot, zTop, rawD);
+}
+
+bool CxObsTexelIsWet(ivec2 tc, float zBot, float zTop)
+{
+    float sD, wD;
+    float sZ = CxObsDepthZ(uFlSolidDep, tc, zBot, zTop, sD);
+    float wZ = CxObsDepthZ(uFlWaterDep, tc, zBot, zTop, wD);
+    return (wD > 1e-4) && (sZ < wZ - 0.04);
+}
+
+void main()
+{
+    ivec2 tc = ivec2(gl_GlobalInvocationID.xy);
+    if (tc.x >= 256 || tc.y >= 256) return;
+
+    float refZ = uFlOcean.w;
+    float zBot = refZ - CX_FL_OBS_Z_BELOW;
+    float zTop = refZ + CX_FL_OBS_Z_ABOVE;
+
+    float solidD, waterD;
+    float solidZ = CxObsDepthZ(uFlSolidDep, tc, zBot, zTop, solidD);
+    float waterZ = CxObsDepthZ(uFlWaterDep, tc, zBot, zTop, waterD);
+
+    // True open water ONLY where an authored NWN water mesh exists strictly above the solid bed.
+    bool hasWater = (waterD > 1e-4) && (solidZ < waterZ - 0.04);
+
+    // Dry / solid / void texels store exact solidTopZ in R and A = -1.0 (unambiguous dry sentinel)
+    // so cx_flrip_cs and cx_flpart_cs never mistake dry land at ANY elevation for open water.
+    if (!hasWater)
+    {
+        float dryZ = solidD > 1e-4 ? solidZ : (refZ + 4.0);
+        imageStore(uFlObsOut, tc, vec4(dryZ, 0.0, 0.0, -1.0));
+        return;
+    }
+
+    vec2 grad = vec2(0.0);
+    float minDist = 4.0;
+    float occSum = 0.0;
+    float occW = 0.0;
+
+    // Circular Euclidean neighborhood (r <= 3.16 texels) avoids axis-aligned square/box foam halos.
+    for (int dy = -3; dy <= 3; dy++)
+    {
+        for (int dx = -3; dx <= 3; dx++)
+        {
+            if (dx == 0 && dy == 0) continue;
+            float r2 = float(dx * dx + dy * dy);
+            if (r2 > 10.2) continue;
+
+            float nbSD, nbWD;
+            float nbSZ = CxObsDepthZ(uFlSolidDep, tc + ivec2(dx, dy), zBot, zTop, nbSD);
+            float nbWZ = CxObsDepthZ(uFlWaterDep, tc + ivec2(dx, dy), zBot, zTop, nbWD);
+
+            // Real solid wall, quay, bollard, boulder, or ship hull rising to or above local water level.
+            float nbSolid = (nbSD > 1e-4) ? smoothstep(waterZ - 0.10, waterZ + 0.06, nbSZ) : 0.0;
+            // Ignore empty off-map voids so map edges never emit false wall foam/splashes.
+            if (nbSD <= 1e-4 && nbWD <= 1e-4) continue;
+
+            float gw = exp(-r2 * 0.34);
+            occSum += nbSolid * gw;
+            occW += gw;
+
+            if (nbSolid > 0.04)
+            {
+                float d = sqrt(r2);
+                grad -= vec2(float(dx), float(dy)) * ((gw / d) * nbSolid);
+                float dEff = d + (1.0 - nbSolid) * 0.70;
+                minDist = min(minDist, dEff);
+            }
+        }
+    }
+
+    float gLen = length(grad);
+    vec2 wallN = gLen > 1e-4 ? (grad / gLen) : vec2(0.0);
+    float wallAngEnc = gLen > 1e-4 ? (atan(wallN.y, wallN.x) + 4.0) : 0.0;
+
+    // Smooth isotropic radial ramp blended with Gaussian solid occupancy -> round organic contours.
+    float distEdge = smoothstep(3.05, 0.85, minDist);
+    float blurEdge = smoothstep(0.02, 0.44, occSum / max(occW, 1e-4));
+    float wallEdge = clamp(mix(distEdge, blurEdge, 0.40), 0.0, 1.0);
+
+    // Shallow half-submerged beams, rocks, and ledges inside real water also churn contact foam.
+    if (solidD > 1e-4 && solidZ > waterZ - 0.45 && solidZ <= waterZ - 0.04)
+    {
+        float subEdge = smoothstep(waterZ - 0.45, waterZ - 0.08, solidZ) * 0.65;
+        wallEdge = max(wallEdge, subEdge);
+    }
+
+    // ---- 8-Direction Basin Confinement & Wind Fetch (0.00 ms runtime cost; baked once on capture) ----
+    // Cast 8 compass rays up to 16 m to measure unobstructed open-water width & fetch.
+    // Narrow creeks (2-3 m) and small ponds (5 m) have small minSpan -> openness ~ 0.02..0.12;
+    // open harbors & seas have minSpan >= 14 m even right against a quay seawall -> openness = 1.0!
+    const vec2 dirs[8] = vec2[8](
+        vec2( 1.0,  0.0), vec2( 0.7071068,  0.7071068),
+        vec2( 0.0,  1.0), vec2(-0.7071068,  0.7071068),
+        vec2(-1.0,  0.0), vec2(-0.7071068, -0.7071068),
+        vec2( 0.0, -1.0), vec2( 0.7071068, -0.7071068)
+    );
+    float texPerM = 256.0 / max(uFlOrigin.z, 1.0);
+    const float stepM = 0.85;
+    const int maxSteps = 18; // up to ~15.3 m per ray (30.6 m full span)
+    float clearM[8];
+    float maxFetch = 0.0;
+
+    for (int r = 0; r < 8; r++)
+    {
+        vec2 stepTex = dirs[r] * (stepM * texPerM);
+        float dist = float(maxSteps) * stepM;
+        for (int s = 1; s <= maxSteps; s++)
+        {
+            vec2 p = vec2(tc) + 0.5 + stepTex * float(s);
+            // Leaving the clipmap while still in water means open water continues past our window.
+            if (p.x < 0.0 || p.y < 0.0 || p.x >= 256.0 || p.y >= 256.0)
+                break;
+            if (!CxObsTexelIsWet(ivec2(floor(p)), zBot, zTop))
+            {
+                dist = (float(s) - 0.5) * stepM;
+                break;
+            }
+        }
+        clearM[r] = dist;
+        maxFetch = max(maxFetch, dist);
+    }
+
+    // Narrowest opposing-axis diameter through tc (tight creek/pond = narrow; seawall facing sea = wide).
+    float minSpan = 1e6;
+    for (int a = 0; a < 4; a++)
+        minSpan = min(minSpan, clearM[a] + clearM[a + 4]);
+
+    float widthOpen = smoothstep(2.2, 13.5, minSpan);
+    float fetchOpen = smoothstep(3.0, 14.5, maxFetch);
+    float openness = clamp(widthOpen * (0.30 + 0.70 * fetchOpen), 0.0, 1.0);
+
+    vec4 outObs = vec4(waterZ, wallAngEnc, openness, wallEdge);
+    if (any(isnan(outObs)) || any(isinf(outObs)))
+        outObs = vec4(refZ, 0.0, 0.5, 0.0);
+
+    imageStore(uFlObsOut, tc, outObs);
+}

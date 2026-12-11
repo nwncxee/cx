@@ -1,0 +1,1873 @@
+//! Verus-verified fluid water simulation controller, clipmap stepper, UBO slice layout,
+//! FFT wind-change detector, and crack-free longest-edge water mesh subdivider
+//! (`managed/Alloy/Pass/FluidWater.cs`).
+//!
+//! All discrete control invariants — quality tier specs, microsecond fixed-dt substep
+//! accumulation, integer clipmap texel shifts, per-substep flag isolation, 256-byte UBO
+//! slice alignment, subdivision capacity/stride bounds, and quantized FFT wind-dirty
+//! detection — are deductively proved in Verus under `cfg(verus_keep_ghost)`.
+
+use core::cmp::Ordering;
+
+use crate::camera_drive::{clamp_f32, sqrt_f32};
+use crate::nui_scrollbars::floor_f32;
+
+#[cfg(verus_keep_ghost)]
+use vstd::prelude::*;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const QUALITY_LOW: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const QUALITY_MEDIUM: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const QUALITY_HIGH: u8 = 2;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_MOVERS: usize = 16;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FFT_SIZE: u32 = 256;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FFT_TILES: u32 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_PARTICLES: u32 = 8192;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_SUBSTEPS_CAP: u32 = 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FIXED_DT_US: u32 = 16_666;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_FRAME_DT_US: u32 = 100_000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SNAP_METERS: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_CELL_COORD: i32 = 1_000_000;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLAG_RESET: i32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLAG_SPLASHES: i32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLAG_FFT_READY: i32 = 4;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLAG_OBS_READY: i32 = 8;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const UBO_ALIGN: usize = 256;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_UBO_BLOCK_BYTES: usize = 1_048_576;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLUID_BLOCK_BYTES: usize = 624;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLUID_PART_BYTES: usize = 48;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SUBDIV_MAX_DEPTH: u32 = 11;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SUBDIV_VERT_BYTES: usize = 36;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SUBDIV_MIN_STRIDE_FLOATS: u32 = 8;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SUBDIV_MAX_OUT_TRIS: u32 = 1_431_655_765;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FFT_WIND_QUANT_THRESHOLD: i32 = 25;
+
+pub const OCEAN_L0_M: f32 = 48.0;
+pub const OCEAN_L1_M: f32 = 9.0;
+pub const OCEAN_CHOP_SCALE: f32 = 1.15;
+pub const OBS_Z_BELOW_M: f32 = 6.0;
+pub const OBS_Z_ABOVE_M: f32 = 10.0;
+
+const FIXED_DT_SEC: f32 = 1.0 / 60.0;
+
+/// Verified quality tier ripple grid, coverage, substep, particle, clipmap-snap, and water mesh
+/// target edge length (`max_edge_mm`) parameters.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct QualitySpec {
+    pub grid_size: u32,
+    pub world_span_m: u32,
+    pub max_substeps: u32,
+    pub particle_cap: u32,
+    pub snap_cells: u32,
+    pub max_edge_mm: u32,
+}
+
+/// Verified fixed-timestep accumulator step result.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct SubstepResult {
+    pub substeps: u32,
+    pub new_accum_us: u32,
+}
+
+/// Verified integer clipmap recentering result.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct ClipmapStep {
+    pub origin_cell_x: i32,
+    pub origin_cell_y: i32,
+    pub shift_x: i32,
+    pub shift_y: i32,
+    pub reset: bool,
+    pub moved: bool,
+}
+
+/// Verified per-substep texel shift and flag bitmask.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]
+pub struct SubstepControl {
+    pub shift_x: i32,
+    pub shift_y: i32,
+    pub flags: i32,
+}
+
+/// Subdivided water surface vertex matching Alloy's `cx_flwater_vs` layout (36 bytes = 9 `f32`s).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct SubdivWaterVert {
+    pub px: f32,
+    pub py: f32,
+    pub pz: f32,
+    pub u: f32,
+    pub v: f32,
+    pub nx: f32,
+    pub ny: f32,
+    pub nz: f32,
+    pub draw_slot: f32,
+}
+
+/// Per-frame simulation summary returned across FFI to `FluidWater.cs`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct FluidFrameSummary {
+    pub grid_size: u32,
+    pub world_span_m: u32,
+    pub particle_cap: u32,
+    pub substeps: u32,
+    pub max_edge_mm: u32,
+    pub origin_wx: f32,
+    pub origin_wy: f32,
+    pub shift_x: i32,
+    pub shift_y: i32,
+    pub needs_reset: u8,
+    pub fft_init_dirty: u8,
+    pub fft_ready: u8,
+    pub quality_changed: u8,
+    pub obs_dirty: u8,
+    pub obs_ready: u8,
+    pub _pad0: u8,
+    pub _pad1: u8,
+}
+
+/// Exact 624-byte (`(7 + 32) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct FluidBlockRaw {
+    /// `(origin_wx, origin_wy, world_span_m, inv_span)` -> `uFlOrigin`
+    pub origin: [f32; 4],
+    /// `(substep_dt_sec, sim_time_sec, cell_size_m, rain_rate)` -> `uFlTime`
+    pub time: [f32; 4],
+    /// `(shift_x, shift_y, grid_size, inv_grid)` -> `uFlShift`
+    pub shift: [f32; 4],
+    /// `(wind_dir_x, wind_dir_y, wind_speed, wave_height_scale)` -> `uFlWind`
+    pub wind: [f32; 4],
+    /// `(clarity, caustics, foam, splash_strength)` -> `uFlLook`
+    pub look: [f32; 4],
+    /// `(mover_count, particle_cap, flags, frame_seed)` -> `uFlCounts`
+    pub counts: [i32; 4],
+    /// `(ocean_l0_m, ocean_l1_m, chop_scale, ref_water_z)` -> `uFlOcean`
+    pub ocean: [f32; 4],
+    /// `(world_x, world_y, world_z, radius_m)` per active mover -> `uFlMoverPos`
+    pub mover_pos: [[f32; 4]; MAX_MOVERS],
+    /// `(vx, vy, vz, strength)` per active mover -> `uFlMoverVel`
+    pub mover_vel: [[f32; 4]; MAX_MOVERS],
+}
+
+/// Persistent CPU controller state for the Alloy fluid water pass.
+#[derive(Clone, Debug)]
+pub struct FluidWaterCore {
+    pub scene_id: u32,
+    pub last_frame: i32,
+    pub quality_tier: u8,
+    pub has_origin: bool,
+    pub origin_cell_x: i32,
+    pub origin_cell_y: i32,
+    pub accum_us: u32,
+    pub sim_time_sec: f32,
+    pub pending_substeps: u32,
+    pub shift_x: i32,
+    pub shift_y: i32,
+    pub needs_reset: bool,
+    pub fft_init_dirty: bool,
+    pub fft_ready: bool,
+    pub fft_wind_seeded: bool,
+    pub prev_fft_wind_dir_q: [i32; 2],
+    pub prev_fft_wind_spd_q: i32,
+    pub obs_dirty: bool,
+    pub obs_ready: bool,
+    pub wave_scale: f32,
+    pub prev_fft_wave_scale_q: i32,
+    pub water_z: f32,
+    pub frame_seed: u32,
+    pub prev_focus: [f32; 3],
+    pub has_prev_focus: bool,
+    pub wind_dir: [f32; 2],
+    pub wind_speed: f32,
+    pub rain_rate: f32,
+    pub mover_count: u32,
+    pub mover_pos: [[f32; 4]; MAX_MOVERS],
+    pub mover_vel: [[f32; 4]; MAX_MOVERS],
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+    #[verifier::external_type_specification]
+    pub struct ExQualitySpec(QualitySpec);
+
+    #[verifier::external_type_specification]
+    pub struct ExSubstepResult(SubstepResult);
+
+    #[verifier::external_type_specification]
+    pub struct ExClipmapStep(ClipmapStep);
+
+    #[verifier::external_type_specification]
+    pub struct ExSubstepControl(SubstepControl);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExSubdivWaterVert(SubdivWaterVert);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExFluidFrameSummary(FluidFrameSummary);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExFluidBlockRaw(FluidBlockRaw);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExFluidWaterCore(FluidWaterCore);
+
+    pub open spec fn spec_ubo_slice_stride(block_bytes: int) -> int {
+        let rem = block_bytes % (UBO_ALIGN as int);
+        if rem == 0 {
+            block_bytes
+        } else {
+            block_bytes + ((UBO_ALIGN as int) - rem)
+        }
+    }
+
+    proof fn lemma_pack_flags(b_reset: i32, b_splashes: i32, b_fft: i32, b_obs: i32)
+        requires
+            b_reset == 0i32 || b_reset == FLAG_RESET,
+            b_splashes == 0i32 || b_splashes == FLAG_SPLASHES,
+            b_fft == 0i32 || b_fft == FLAG_FFT_READY,
+            b_obs == 0i32 || b_obs == FLAG_OBS_READY,
+        ensures
+            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_RESET) == b_reset,
+            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_SPLASHES) == b_splashes,
+            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_FFT_READY) == b_fft,
+            ((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_OBS_READY) == b_obs,
+    {
+        assert(
+            (b_reset == 0i32 || b_reset == FLAG_RESET)
+                && (b_splashes == 0i32 || b_splashes == FLAG_SPLASHES)
+                && (b_fft == 0i32 || b_fft == FLAG_FFT_READY)
+                && (b_obs == 0i32 || b_obs == FLAG_OBS_READY)
+                ==> (
+                    (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_RESET) == b_reset)
+                    && (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_SPLASHES) == b_splashes)
+                    && (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_FFT_READY) == b_fft)
+                    && (((((b_reset | b_splashes) | b_fft) | b_obs) & FLAG_OBS_READY) == b_obs)
+                )
+        ) by (bit_vector);
+    }
+
+    /// Any vertex index `v < vert_count` with `stride >= 8` reads lanes `[0..=7]` strictly
+    /// within a vertex buffer of length `>= vert_count * stride`.
+    pub proof fn lemma_subdiv_vert_in_bounds(
+        v: nat,
+        vert_count: nat,
+        stride: nat,
+        verts_len: nat,
+    )
+        requires
+            stride >= SUBDIV_MIN_STRIDE_FLOATS as nat,
+            v < vert_count,
+            verts_len >= vert_count * stride,
+        ensures
+            v * stride + 7 < verts_len,
+    {
+        assert((v + 1) * stride <= vert_count * stride) by (nonlinear_arith)
+            requires
+                v + 1 <= vert_count,
+                0 <= stride;
+        assert(v * stride + stride == (v + 1) * stride) by (nonlinear_arith);
+        assert(v * stride + 7 < v * stride + stride);
+    }
+}
+
+/// Resolve ripple grid, coverage span, substep cap, particle cap, exact 2 m clipmap snap
+/// step in integer cells, and target subdivided water mesh edge length (`max_edge_mm`) for
+/// a quality tier (`0` = Low, `1` = Medium / fallback, `2` = High).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r.grid_size == 128 || r.grid_size == 256,
+        r.world_span_m == 32 || r.world_span_m == 64,
+        1 <= r.max_substeps && r.max_substeps <= MAX_SUBSTEPS_CAP,
+        1 <= r.particle_cap && r.particle_cap <= MAX_PARTICLES,
+        r.snap_cells >= 1 && r.snap_cells < r.grid_size / 2,
+        (r.grid_size as int) * (SNAP_METERS as int) == (r.snap_cells as int) * (r.world_span_m as int),
+        250 <= r.max_edge_mm && r.max_edge_mm <= 1000,
+        tier == QUALITY_LOW ==> (r.grid_size == 128 && r.world_span_m == 32 && r.max_substeps == 1 && r.particle_cap == 2048 && r.snap_cells == 8 && r.max_edge_mm == 750),
+        tier == QUALITY_HIGH ==> (r.grid_size == 256 && r.world_span_m == 64 && r.max_substeps == 2 && r.particle_cap == 8192 && r.snap_cells == 8 && r.max_edge_mm == 380),
+        (tier != QUALITY_LOW && tier != QUALITY_HIGH) ==> (r.grid_size == 256 && r.world_span_m == 32 && r.max_substeps == 2 && r.particle_cap == 4096 && r.snap_cells == 16 && r.max_edge_mm == 500),
+))]
+pub fn quality_spec(tier: u8) -> QualitySpec {
+    if tier == QUALITY_LOW {
+        QualitySpec {
+            grid_size: 128,
+            world_span_m: 32,
+            max_substeps: 1,
+            particle_cap: 2048,
+            snap_cells: 8,
+            max_edge_mm: 750,
+        }
+    } else if tier == QUALITY_HIGH {
+        QualitySpec {
+            grid_size: 256,
+            world_span_m: 64,
+            max_substeps: 2,
+            particle_cap: 8192,
+            snap_cells: 8,
+            max_edge_mm: 380,
+        }
+    } else {
+        QualitySpec {
+            grid_size: 256,
+            world_span_m: 32,
+            max_substeps: 2,
+            particle_cap: 4096,
+            snap_cells: 16,
+            max_edge_mm: 500,
+        }
+    }
+}
+
+/// Advance the microsecond fixed-timestep accumulator, clamping frame delta to `MAX_FRAME_DT_US`,
+/// capping substep work to `max_substeps`, and forcing at least one substep when `needs_reset`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        accum_us < FIXED_DT_US * MAX_SUBSTEPS_CAP,
+        1 <= max_substeps && max_substeps <= MAX_SUBSTEPS_CAP,
+    ensures
+        r.substeps <= max_substeps,
+        needs_reset ==> r.substeps >= 1,
+        r.new_accum_us < FIXED_DT_US,
+))]
+pub fn step_accumulator(
+    accum_us: u32,
+    raw_dt_us: u32,
+    max_substeps: u32,
+    needs_reset: bool,
+) -> SubstepResult {
+    let dt_us = if raw_dt_us > MAX_FRAME_DT_US {
+        MAX_FRAME_DT_US
+    } else {
+        raw_dt_us
+    };
+    let cap = FIXED_DT_US * max_substeps;
+    let sum = accum_us + dt_us;
+    let total = if sum > cap { cap } else { sum };
+    let substeps = total / FIXED_DT_US;
+    let rem = total % FIXED_DT_US;
+    if needs_reset && substeps == 0 {
+        SubstepResult {
+            substeps: 1,
+            new_accum_us: 0,
+        }
+    } else {
+        SubstepResult {
+            substeps,
+            new_accum_us: rem,
+        }
+    }
+}
+
+/// Compute integer clipmap texel shift from `prev_cell` to `target_cell`, requesting a full
+/// reset on first frame or any jump covering at least half the simulation grid.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        grid_size == 128 || grid_size == 256 || grid_size == 512,
+        -MAX_CELL_COORD <= prev_cell_x && prev_cell_x <= MAX_CELL_COORD,
+        -MAX_CELL_COORD <= prev_cell_y && prev_cell_y <= MAX_CELL_COORD,
+        -MAX_CELL_COORD <= target_cell_x && target_cell_x <= MAX_CELL_COORD,
+        -MAX_CELL_COORD <= target_cell_y && target_cell_y <= MAX_CELL_COORD,
+    ensures
+        r.origin_cell_x == target_cell_x && r.origin_cell_y == target_cell_y,
+        r.reset ==> (r.shift_x == 0 && r.shift_y == 0 && r.moved),
+        !r.reset ==> (
+            -(grid_size as int) / 2 < r.shift_x && r.shift_x < (grid_size as int) / 2
+            && -(grid_size as int) / 2 < r.shift_y && r.shift_y < (grid_size as int) / 2
+        ),
+        !has_prev ==> r.reset,
+        !r.reset ==> (r.moved == (r.shift_x != 0 || r.shift_y != 0)),
+))]
+pub fn step_clipmap(
+    has_prev: bool,
+    prev_cell_x: i32,
+    prev_cell_y: i32,
+    target_cell_x: i32,
+    target_cell_y: i32,
+    grid_size: u32,
+) -> ClipmapStep {
+    if !has_prev {
+        return ClipmapStep {
+            origin_cell_x: target_cell_x,
+            origin_cell_y: target_cell_y,
+            shift_x: 0,
+            shift_y: 0,
+            reset: true,
+            moved: true,
+        };
+    }
+    let dx = target_cell_x - prev_cell_x;
+    let dy = target_cell_y - prev_cell_y;
+    let half = (grid_size / 2) as i32;
+    let abs_dx = if dx < 0 { -dx } else { dx };
+    let abs_dy = if dy < 0 { -dy } else { dy };
+    if abs_dx >= half || abs_dy >= half {
+        ClipmapStep {
+            origin_cell_x: target_cell_x,
+            origin_cell_y: target_cell_y,
+            shift_x: 0,
+            shift_y: 0,
+            reset: true,
+            moved: true,
+        }
+    } else {
+        ClipmapStep {
+            origin_cell_x: target_cell_x,
+            origin_cell_y: target_cell_y,
+            shift_x: dx,
+            shift_y: dy,
+            reset: false,
+            moved: dx != 0 || dy != 0,
+        }
+    }
+}
+
+/// Pack the four independent simulation control flags into `uFlCounts.z`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        ((r & FLAG_RESET) != 0) == reset,
+        ((r & FLAG_SPLASHES) != 0) == splashes_on,
+        ((r & FLAG_FFT_READY) != 0) == fft_ready,
+        ((r & FLAG_OBS_READY) != 0) == obs_ready,
+))]
+pub fn pack_flags(
+    reset: bool,
+    splashes_on: bool,
+    fft_ready: bool,
+    obs_ready: bool,
+) -> i32 {
+    let b_reset: i32 = if reset { FLAG_RESET } else { 0 };
+    let b_splashes: i32 = if splashes_on { FLAG_SPLASHES } else { 0 };
+    let b_fft: i32 = if fft_ready { FLAG_FFT_READY } else { 0 };
+    let b_obs: i32 = if obs_ready { FLAG_OBS_READY } else { 0 };
+    let flags = ((b_reset | b_splashes) | b_fft) | b_obs;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_pack_flags(b_reset, b_splashes, b_fft, b_obs);
+    }
+    flags
+}
+
+/// Produce per-substep texel shift and flag mask: clipmap shifts and `FLAG_RESET` apply only
+/// on `substep_idx == 0`, while `FLAG_SPLASHES`, `FLAG_FFT_READY`, and `FLAG_OBS_READY` apply
+/// to every substep.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        substep_idx > 0 ==> (r.shift_x == 0 && r.shift_y == 0 && (r.flags & FLAG_RESET) == 0),
+        substep_idx == 0 ==> (r.shift_x == shift_x && r.shift_y == shift_y && ((r.flags & FLAG_RESET) != 0) == reset),
+        ((r.flags & FLAG_SPLASHES) != 0) == splashes_on,
+        ((r.flags & FLAG_FFT_READY) != 0) == fft_ready,
+        ((r.flags & FLAG_OBS_READY) != 0) == obs_ready,
+))]
+pub fn substep_control(
+    substep_idx: u32,
+    shift_x: i32,
+    shift_y: i32,
+    reset: bool,
+    splashes_on: bool,
+    fft_ready: bool,
+    obs_ready: bool,
+) -> SubstepControl {
+    let apply_shift = substep_idx == 0;
+    let flags = pack_flags(apply_shift && reset, splashes_on, fft_ready, obs_ready);
+    SubstepControl {
+        shift_x: if apply_shift { shift_x } else { 0 },
+        shift_y: if apply_shift { shift_y } else { 0 },
+        flags,
+    }
+}
+
+/// Round `block_bytes` up to a 256-byte dynamic UBO slice stride.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        block_bytes <= MAX_UBO_BLOCK_BYTES,
+    ensures
+        r as int == spec_ubo_slice_stride(block_bytes as int),
+        r % UBO_ALIGN == 0,
+        r >= block_bytes,
+        r < block_bytes + UBO_ALIGN,
+))]
+pub fn ubo_slice_stride(block_bytes: usize) -> usize {
+    let rem = block_bytes % UBO_ALIGN;
+    if rem == 0 {
+        block_bytes
+    } else {
+        block_bytes + (UBO_ALIGN - rem)
+    }
+}
+
+/// Byte offset of dynamic UBO slice `slice_idx` (`0..=MAX_SUBSTEPS_CAP`), guaranteed 256-byte
+/// aligned and strictly within `(MAX_SUBSTEPS_CAP + 1) * stride`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        slice_idx <= MAX_SUBSTEPS_CAP,
+        block_bytes <= MAX_UBO_BLOCK_BYTES,
+    ensures
+        r % UBO_ALIGN == 0,
+        r as int == (slice_idx as int) * spec_ubo_slice_stride(block_bytes as int),
+        (r as int) + (block_bytes as int) <= ((MAX_SUBSTEPS_CAP as int) + 1) * spec_ubo_slice_stride(block_bytes as int),
+))]
+pub fn ubo_slice_offset(slice_idx: u32, block_bytes: usize) -> usize {
+    let stride = ubo_slice_stride(block_bytes);
+    let idx = slice_idx as usize;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let s = stride as int;
+        let q = s / (UBO_ALIGN as int);
+        assert(s == q * (UBO_ALIGN as int));
+        assert(s <= (MAX_UBO_BLOCK_BYTES as int) + (UBO_ALIGN as int));
+        if slice_idx == 0 {
+            assert(0 * s == 0);
+        } else if slice_idx == 1 {
+            assert(1 * s == s);
+        } else if slice_idx == 2 {
+            assert(2 * s == (2 * q) * (UBO_ALIGN as int));
+            assert(((2 * q) * (UBO_ALIGN as int)) % (UBO_ALIGN as int) == 0);
+        } else {
+            assert(slice_idx == 3);
+            assert(3 * s == (3 * q) * (UBO_ALIGN as int));
+            assert(((3 * q) * (UBO_ALIGN as int)) % (UBO_ALIGN as int) == 0);
+        }
+        assert((idx as int) * s <= 3 * ((MAX_UBO_BLOCK_BYTES as int) + (UBO_ALIGN as int)));
+    }
+    idx * stride
+}
+
+/// Exact output vertex count (`tri_count * 3`) with overflow freedom proved in Verus.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        tri_count <= SUBDIV_MAX_OUT_TRIS,
+    ensures
+        r as int == (tri_count as int) * 3,
+        r % 3 == 0,
+))]
+pub fn subdiv_output_verts_for_tris(tri_count: u32) -> u32 {
+    tri_count * 3u32
+}
+
+/// Maximum whole triangles that fit inside an output buffer of `out_cap_verts` vertices.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r as int == (out_cap_verts as int) / 3,
+        (r as int) * 3 <= out_cap_verts as int,
+        (out_cap_verts as int) - (r as int) * 3 < 3,
+))]
+pub fn subdiv_tri_cap_from_verts(out_cap_verts: u32) -> u32 {
+    out_cap_verts / 3u32
+}
+
+/// Number of whole input triangles represented by `index_count` triangle-list indices.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r as int == (index_count as int) / 3,
+        (r as int) * 3 <= index_count as int,
+        (index_count as int) - (r as int) * 3 < 3,
+))]
+pub fn subdiv_index_tri_count(index_count: u32) -> u32 {
+    index_count / 3u32
+}
+
+/// Validate that a `MeshArena.Section.Mirror` float vertex stride holds at least 8 lanes
+/// (`pos[0..3]`, `nrm[3..6]`, `uv[6..8]`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+    ensures
+        ok == (vert_stride_floats >= SUBDIV_MIN_STRIDE_FLOATS),
+))]
+pub fn subdiv_stride_valid(vert_stride_floats: u32) -> bool {
+    vert_stride_floats >= SUBDIV_MIN_STRIDE_FLOATS
+}
+
+/// Quantized discrete FFT ocean wind-change detector (units are `round(val * 1000)`).
+/// Returns `true` iff initial spectrum synthesis has not run yet or either wind direction
+/// or wind speed drifted by more than `FFT_WIND_QUANT_THRESHOLD` (~0.025).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (
+            !init_done
+            || ((new_dir_q as int) - (prev_dir_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((prev_dir_q as int) - (new_dir_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((new_spd_q as int) - (prev_spd_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((prev_spd_q as int) - (new_spd_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+        ),
+))]
+pub fn fft_wind_dirty(
+    prev_dir_q: i32,
+    prev_spd_q: i32,
+    new_dir_q: i32,
+    new_spd_q: i32,
+    init_done: bool,
+) -> bool {
+    if !init_done {
+        return true;
+    }
+    let dd = (new_dir_q as i64) - (prev_dir_q as i64);
+    let ds = (new_spd_q as i64) - (prev_spd_q as i64);
+    let abs_dd = if dd < 0 { -dd } else { dd };
+    let abs_ds = if ds < 0 { -ds } else { ds };
+    let thresh = FFT_WIND_QUANT_THRESHOLD as i64;
+    abs_dd > thresh || abs_ds > thresh
+}
+
+/// Quantized discrete FFT ocean spectrum-change detector (units are `round(val * 1000)`).
+/// Returns `true` iff initial spectrum synthesis has not run yet or any of wind direction
+/// `(x, y)`, wind speed, or wave height scale drifted by more than `FFT_WIND_QUANT_THRESHOLD`.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (
+            !init_done
+            || ((new_dir_x_q as int) - (prev_dir_x_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((prev_dir_x_q as int) - (new_dir_x_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((new_dir_y_q as int) - (prev_dir_y_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((prev_dir_y_q as int) - (new_dir_y_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((new_spd_q as int) - (prev_spd_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((prev_spd_q as int) - (new_spd_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((new_scale_q as int) - (prev_scale_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+            || ((prev_scale_q as int) - (new_scale_q as int)) > (FFT_WIND_QUANT_THRESHOLD as int)
+        ),
+))]
+pub fn fft_spectrum_dirty(
+    prev_dir_x_q: i32,
+    prev_dir_y_q: i32,
+    prev_spd_q: i32,
+    prev_scale_q: i32,
+    new_dir_x_q: i32,
+    new_dir_y_q: i32,
+    new_spd_q: i32,
+    new_scale_q: i32,
+    init_done: bool,
+) -> bool {
+    if !init_done {
+        return true;
+    }
+    let ddx = (new_dir_x_q as i64) - (prev_dir_x_q as i64);
+    let ddy = (new_dir_y_q as i64) - (prev_dir_y_q as i64);
+    let ds = (new_spd_q as i64) - (prev_spd_q as i64);
+    let dw = (new_scale_q as i64) - (prev_scale_q as i64);
+    let abs_ddx = if ddx < 0 { -ddx } else { ddx };
+    let abs_ddy = if ddy < 0 { -ddy } else { ddy };
+    let abs_ds = if ds < 0 { -ds } else { ds };
+    let abs_dw = if dw < 0 { -dw } else { dw };
+    let thresh = FFT_WIND_QUANT_THRESHOLD as i64;
+    abs_ddx > thresh || abs_ddy > thresh || abs_ds > thresh || abs_dw > thresh
+}
+
+/// Returns `true` iff the top-down solid obstacle capture must be refreshed this frame
+/// (explicitly dirtied, clipmap origin shifted, or full simulation reset).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (obs_dirty || clipmap_moved || reset),
+))]
+pub fn obs_capture_needed(obs_dirty: bool, clipmap_moved: bool, reset: bool) -> bool {
+    obs_dirty || clipmap_moved || reset
+}
+
+/// Returns `true` iff the clipmap origin may advance this frame: only on frames that will
+/// dispatch at least one ripple substep (or initialize/reset the clipmap), so a `substeps == 0`
+/// frame at >60 FPS never advances `origin` without shifting `uFlSim` or loses its texel shift.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (substeps > 0 || !has_origin || needs_reset),
+))]
+pub fn clipmap_should_step(substeps: u32, has_origin: bool, needs_reset: bool) -> bool {
+    substeps > 0 || !has_origin || needs_reset
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn sanitize_f32(v: f32) -> f32 {
+    if v.is_finite() { v } else { 0.0 }
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn abs_f32(v: f32) -> f32 {
+    if v < 0.0 { -v } else { v }
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn quantize_milli(v: f32) -> i32 {
+    let clamped = clamp_f32(sanitize_f32(v), -100_000.0, 100_000.0);
+    let scaled = (clamped as f64) * 1000.0;
+    let rounded = if scaled >= 0.0 {
+        scaled + 0.5
+    } else {
+        scaled - 0.5
+    };
+    rounded as i32
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn cmp_vert_pos(a: &SubdivWaterVert, b: &SubdivWaterVert) -> Ordering {
+    a.px.total_cmp(&b.px)
+        .then_with(|| a.py.total_cmp(&b.py))
+        .then_with(|| a.pz.total_cmp(&b.pz))
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn sort_pair_pos<'a>(
+    a: &'a SubdivWaterVert,
+    b: &'a SubdivWaterVert,
+) -> (&'a SubdivWaterVert, &'a SubdivWaterVert) {
+    if cmp_vert_pos(a, b) == Ordering::Greater {
+        (b, a)
+    } else {
+        (a, b)
+    }
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn edge_len_sq(a: &SubdivWaterVert, b: &SubdivWaterVert) -> f32 {
+    let (lo, hi) = sort_pair_pos(a, b);
+    let dx = hi.px - lo.px;
+    let dy = hi.py - lo.py;
+    let dz = hi.pz - lo.pz;
+    dx * dx + dy * dy + dz * dz
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn edge_better(
+    l_cand: f32,
+    c0: &SubdivWaterVert,
+    c1: &SubdivWaterVert,
+    l_best: f32,
+    b0: &SubdivWaterVert,
+    b1: &SubdivWaterVert,
+) -> bool {
+    let max_l = if l_cand > l_best { l_cand } else { l_best };
+    let tol = 1e-5 * max_l;
+    if l_cand > l_best + tol {
+        return true;
+    }
+    if l_best > l_cand + tol {
+        return false;
+    }
+    let (clo, chi) = sort_pair_pos(c0, c1);
+    let (blo, bhi) = sort_pair_pos(b0, b1);
+    cmp_vert_pos(clo, blo)
+        .then_with(|| cmp_vert_pos(chi, bhi))
+        == Ordering::Greater
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn midpoint_vert(a: &SubdivWaterVert, b: &SubdivWaterVert, draw_slot: f32) -> SubdivWaterVert {
+    let (lo, hi) = sort_pair_pos(a, b);
+    let nx_sum = lo.nx + hi.nx;
+    let ny_sum = lo.ny + hi.ny;
+    let nz_sum = lo.nz + hi.nz;
+    let n_len = sqrt_f32(nx_sum * nx_sum + ny_sum * ny_sum + nz_sum * nz_sum);
+    let (nx, ny, nz) = if n_len > 1e-6 {
+        let inv = 1.0 / n_len;
+        (nx_sum * inv, ny_sum * inv, nz_sum * inv)
+    } else {
+        (0.5 * nx_sum, 0.5 * ny_sum, 0.5 * nz_sum)
+    };
+    SubdivWaterVert {
+        px: 0.5 * (lo.px + hi.px),
+        py: 0.5 * (lo.py + hi.py),
+        pz: 0.5 * (lo.pz + hi.pz),
+        u: 0.5 * (lo.u + hi.u),
+        v: 0.5 * (lo.v + hi.v),
+        nx,
+        ny,
+        nz,
+        draw_slot,
+    }
+}
+
+/// Pure `#![no_std]`, zero-allocation longest-edge midpoint bisection subdivider for NWN
+/// `AlloyClass.Water` triangle meshes (`MeshArena.Section.Mirror` layout: `pos[0..3]`,
+/// `nrm[3..6]`, `uv[6..8]`).
+///
+/// Horizontal water triangles are iteratively bisected along their strictly longest edge
+/// (with deterministic canonical endpoint tie-breaking and canonical midpoint averaging so
+/// adjacent tiles sharing an edge stay 100% crack-free and T-junction-free) until every edge
+/// satisfies `len * world_scale <= max_edge_m` or `SUBDIV_MAX_DEPTH` is reached. Vertical
+/// waterfall triangles (`|avg_nrm.z| <= 0.75` and `|face_nrm.z| <= 0.75`) pass through
+/// unsubdivided. Returns the exact number of vertices written (always a multiple of 3,
+/// bounded by `out_verts.len()`).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn subdivide_water_triangles(
+    verts: &[f32],
+    vert_stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    world_scale: f32,
+    max_edge_m: f32,
+    draw_slot: f32,
+    out_verts: &mut [SubdivWaterVert],
+) -> usize {
+    if vert_stride_floats > (u32::MAX as usize)
+        || !subdiv_stride_valid(vert_stride_floats as u32)
+        || vert_count == 0
+        || indices.len() < 3
+        || out_verts.len() < 3
+    {
+        return 0;
+    }
+
+    let max_verts_in_buf = verts.len() / vert_stride_floats;
+    let effective_verts = vert_count.min(max_verts_in_buf);
+    if effective_verts == 0 {
+        return 0;
+    }
+
+    let out_cap_u32 = out_verts.len().min(u32::MAX as usize) as u32;
+    let tri_cap = subdiv_tri_cap_from_verts(out_cap_u32) as usize;
+    if tri_cap == 0 {
+        return 0;
+    }
+
+    let idx_len_u32 = indices.len().min(u32::MAX as usize) as u32;
+    let in_tris = subdiv_index_tri_count(idx_len_u32) as usize;
+    if in_tris == 0 {
+        return 0;
+    }
+
+    let scale = if world_scale.is_finite() && world_scale > 1e-6 {
+        world_scale
+    } else {
+        1.0
+    };
+    let max_edge = if max_edge_m.is_finite() && max_edge_m > 0.01 {
+        max_edge_m
+    } else {
+        0.5
+    };
+    let max_local_edge = max_edge / scale;
+    let max_local_edge_sq = max_local_edge * max_local_edge;
+    let slot = sanitize_f32(draw_slot);
+
+    #[derive(Copy, Clone, Default)]
+    struct WorkTri {
+        a: SubdivWaterVert,
+        b: SubdivWaterVert,
+        c: SubdivWaterVert,
+        depth: u32,
+    }
+
+    // LIFO DFS over binary bisection holds at most SUBDIV_MAX_DEPTH + 1 entries; 16 gives headroom.
+    const STACK_CAP: usize = (SUBDIV_MAX_DEPTH as usize) + 5;
+    let mut stack = [WorkTri::default(); STACK_CAP];
+    let mut emitted_tris = 0usize;
+
+    let read_vert = |vi: usize| -> SubdivWaterVert {
+        let base = vi * vert_stride_floats;
+        SubdivWaterVert {
+            px: sanitize_f32(verts[base]),
+            py: sanitize_f32(verts[base + 1]),
+            pz: sanitize_f32(verts[base + 2]),
+            u: sanitize_f32(verts[base + 6]),
+            v: sanitize_f32(verts[base + 7]),
+            nx: sanitize_f32(verts[base + 3]),
+            ny: sanitize_f32(verts[base + 4]),
+            nz: sanitize_f32(verts[base + 5]),
+            draw_slot: slot,
+        }
+    };
+
+    for t in 0..in_tris {
+        if emitted_tris >= tri_cap {
+            break;
+        }
+        let i0 = indices[t * 3] as usize;
+        let i1 = indices[t * 3 + 1] as usize;
+        let i2 = indices[t * 3 + 2] as usize;
+        if i0 >= effective_verts || i1 >= effective_verts || i2 >= effective_verts {
+            continue;
+        }
+
+        let v0 = read_vert(i0);
+        let v1 = read_vert(i1);
+        let v2 = read_vert(i2);
+
+        // Check geometric face normal and average vertex normal to leave vertical waterfalls untouched.
+        let e1x = v1.px - v0.px;
+        let e1y = v1.py - v0.py;
+        let e1z = v1.pz - v0.pz;
+        let e2x = v2.px - v0.px;
+        let e2y = v2.py - v0.py;
+        let e2z = v2.pz - v0.pz;
+        let fnx = e1y * e2z - e1z * e2y;
+        let fny = e1z * e2x - e1x * e2z;
+        let fnz = e1x * e2y - e1y * e2x;
+        let fn_len = sqrt_f32(fnx * fnx + fny * fny + fnz * fnz);
+        let face_horiz = fn_len > 1e-8 && (abs_f32(fnz) / fn_len) > 0.75;
+
+        let anx = v0.nx + v1.nx + v2.nx;
+        let any = v0.ny + v1.ny + v2.ny;
+        let anz = v0.nz + v1.nz + v2.nz;
+        let an_len = sqrt_f32(anx * anx + any * any + anz * anz);
+        let vtx_horiz = an_len > 1e-6 && (abs_f32(anz) / an_len) > 0.75;
+
+        if !face_horiz && !vtx_horiz {
+            let o = emitted_tris * 3;
+            out_verts[o] = v0;
+            out_verts[o + 1] = v1;
+            out_verts[o + 2] = v2;
+            emitted_tris += 1;
+            continue;
+        }
+
+        let mut sp = 1usize;
+        stack[0] = WorkTri {
+            a: v0,
+            b: v1,
+            c: v2,
+            depth: 0,
+        };
+
+        while sp > 0 {
+            if emitted_tris >= tri_cap {
+                return subdiv_output_verts_for_tris(emitted_tris as u32) as usize;
+            }
+            sp -= 1;
+            let tri = stack[sp];
+
+            let l0 = edge_len_sq(&tri.a, &tri.b);
+            let l1 = edge_len_sq(&tri.b, &tri.c);
+            let l2 = edge_len_sq(&tri.c, &tri.a);
+
+            let mut best_edge = 0u8;
+            let mut best_len_sq = l0;
+            if edge_better(l1, &tri.b, &tri.c, best_len_sq, &tri.a, &tri.b) {
+                best_edge = 1;
+                best_len_sq = l1;
+            }
+            let (b0, b1) = if best_edge == 0 {
+                (&tri.a, &tri.b)
+            } else {
+                (&tri.b, &tri.c)
+            };
+            if edge_better(l2, &tri.c, &tri.a, best_len_sq, b0, b1) {
+                best_edge = 2;
+                best_len_sq = l2;
+            }
+
+            if tri.depth >= SUBDIV_MAX_DEPTH
+                || best_len_sq <= max_local_edge_sq
+                || sp + 2 > STACK_CAP
+            {
+                let o = emitted_tris * 3;
+                out_verts[o] = tri.a;
+                out_verts[o + 1] = tri.b;
+                out_verts[o + 2] = tri.c;
+                emitted_tris += 1;
+                continue;
+            }
+
+            let next_depth = tri.depth + 1;
+            let (c1, c2) = match best_edge {
+                0 => {
+                    let m = midpoint_vert(&tri.a, &tri.b, slot);
+                    (
+                        WorkTri { a: tri.a, b: m, c: tri.c, depth: next_depth },
+                        WorkTri { a: m, b: tri.b, c: tri.c, depth: next_depth },
+                    )
+                }
+                1 => {
+                    let m = midpoint_vert(&tri.b, &tri.c, slot);
+                    (
+                        WorkTri { a: tri.a, b: tri.b, c: m, depth: next_depth },
+                        WorkTri { a: tri.a, b: m, c: tri.c, depth: next_depth },
+                    )
+                }
+                _ => {
+                    let m = midpoint_vert(&tri.c, &tri.a, slot);
+                    (
+                        WorkTri { a: tri.a, b: tri.b, c: m, depth: next_depth },
+                        WorkTri { a: m, b: tri.b, c: tri.c, depth: next_depth },
+                    )
+                }
+            };
+            stack[sp] = c2;
+            stack[sp + 1] = c1;
+            sp += 2;
+        }
+    }
+
+    subdiv_output_verts_for_tris(emitted_tris as u32) as usize
+}
+
+impl FluidWaterCore {
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn new() -> Self {
+        Self {
+            scene_id: 0,
+            last_frame: -1,
+            quality_tier: QUALITY_MEDIUM,
+            has_origin: false,
+            origin_cell_x: 0,
+            origin_cell_y: 0,
+            accum_us: 0,
+            sim_time_sec: 0.0,
+            pending_substeps: 0,
+            shift_x: 0,
+            shift_y: 0,
+            needs_reset: true,
+            fft_init_dirty: true,
+            fft_ready: false,
+            fft_wind_seeded: false,
+            prev_fft_wind_dir_q: [1000, 0],
+            prev_fft_wind_spd_q: 0,
+            obs_dirty: true,
+            obs_ready: false,
+            wave_scale: 1.0,
+            prev_fft_wave_scale_q: 1000,
+            water_z: 0.0,
+            frame_seed: 1,
+            prev_focus: [0.0; 3],
+            has_prev_focus: false,
+            wind_dir: [1.0, 0.0],
+            wind_speed: 0.0,
+            rain_rate: 0.0,
+            mover_count: 0,
+            mover_pos: [[0.0; 4]; MAX_MOVERS],
+            mover_vel: [[0.0; 4]; MAX_MOVERS],
+        }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn reset(&mut self) {
+        self.last_frame = -1;
+        self.has_origin = false;
+        self.origin_cell_x = 0;
+        self.origin_cell_y = 0;
+        self.accum_us = 0;
+        self.pending_substeps = 0;
+        self.shift_x = 0;
+        self.shift_y = 0;
+        self.needs_reset = true;
+        self.fft_init_dirty = true;
+        self.fft_ready = false;
+        self.fft_wind_seeded = false;
+        self.prev_fft_wind_dir_q = [1000, 0];
+        self.prev_fft_wind_spd_q = 0;
+        self.obs_dirty = true;
+        self.obs_ready = false;
+        self.wave_scale = 1.0;
+        self.prev_fft_wave_scale_q = 1000;
+        self.water_z = 0.0;
+        self.has_prev_focus = false;
+        self.mover_count = 0;
+        self.mover_pos = [[0.0; 4]; MAX_MOVERS];
+        self.mover_vel = [[0.0; 4]; MAX_MOVERS];
+    }
+
+    /// Consume and clear the FFT spectrum re-initialization dirty flag, latching the active
+    /// wave scale so unchanged settings do not trigger redundant rebuilds.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn take_fft_init_dirty(&mut self) -> bool {
+        let dirty = self.fft_init_dirty;
+        self.fft_init_dirty = false;
+        if dirty {
+            self.prev_fft_wave_scale_q = quantize_milli(self.wave_scale);
+        }
+        dirty
+    }
+
+    /// Mark the FFT ocean initial spectrum (`h0`) dirty (for example after GPU image recreation).
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn mark_fft_init_dirty(&mut self) {
+        self.fft_init_dirty = true;
+    }
+
+    /// Record whether the dual-cascade FFT ocean displacement/normal maps have been synthesized.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn set_fft_ready(&mut self, ready: bool) {
+        self.fft_ready = ready;
+    }
+
+    /// Update the scene reference water surface elevation in meters (packed into `uFlOcean.w`).
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn set_water_z(&mut self, water_z: f32) {
+        self.water_z = clamp_f32(sanitize_f32(water_z), -100_000.0, 100_000.0);
+    }
+
+    /// Update the wave height and energy scale multiplier (clamped to `[0.2, 3.0]`),
+    /// marking FFT initial spectrum synthesis dirty when the quantized delta exceeds threshold.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn set_wave_scale(&mut self, scale: f32) {
+        let finite = if scale.is_finite() { scale } else { 1.0 };
+        let clamped = clamp_f32(finite, 0.2, 3.0);
+        self.wave_scale = clamped;
+        let scale_q = quantize_milli(clamped);
+        if fft_spectrum_dirty(0, 0, 0, self.prev_fft_wave_scale_q, 0, 0, 0, scale_q, true) {
+            self.fft_init_dirty = true;
+        }
+    }
+
+    /// Consume and clear the pending top-down solid obstacle capture dirty flag.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn take_obs_dirty(&mut self) -> bool {
+        let dirty = self.obs_dirty;
+        self.obs_dirty = false;
+        dirty
+    }
+
+    /// Mark the top-down solid obstacle capture dirty so the next frame refreshes it.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn mark_obs_dirty(&mut self) {
+        self.obs_dirty = true;
+    }
+
+    /// Record whether the GPU top-down solid obstacle height/normal map has been captured.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn set_obs_ready(&mut self, ready: bool) {
+        self.obs_ready = ready;
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn clear_movers(&mut self) {
+        self.mover_count = 0;
+        self.mover_pos = [[0.0; 4]; MAX_MOVERS];
+        self.mover_vel = [[0.0; 4]; MAX_MOVERS];
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn push_mover(&mut self, pos_rad: [f32; 4], vel_str: [f32; 4]) -> bool {
+        let idx = self.mover_count as usize;
+        if idx >= MAX_MOVERS {
+            return false;
+        }
+        self.mover_pos[idx] = [
+            sanitize_f32(pos_rad[0]),
+            sanitize_f32(pos_rad[1]),
+            sanitize_f32(pos_rad[2]),
+            sanitize_f32(pos_rad[3]),
+        ];
+        self.mover_vel[idx] = [
+            sanitize_f32(vel_str[0]),
+            sanitize_f32(vel_str[1]),
+            sanitize_f32(vel_str[2]),
+            sanitize_f32(vel_str[3]),
+        ];
+        self.mover_count += 1;
+        true
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn set_movers(&mut self, pos: &[[f32; 4]], vel: &[[f32; 4]]) {
+        let n = pos.len().min(vel.len()).min(MAX_MOVERS);
+        for i in 0..n {
+            self.mover_pos[i] = [
+                sanitize_f32(pos[i][0]),
+                sanitize_f32(pos[i][1]),
+                sanitize_f32(pos[i][2]),
+                sanitize_f32(pos[i][3]),
+            ];
+            self.mover_vel[i] = [
+                sanitize_f32(vel[i][0]),
+                sanitize_f32(vel[i][1]),
+                sanitize_f32(vel[i][2]),
+                sanitize_f32(vel[i][3]),
+            ];
+        }
+        for i in n..MAX_MOVERS {
+            self.mover_pos[i] = [0.0; 4];
+            self.mover_vel[i] = [0.0; 4];
+        }
+        self.mover_count = n as u32;
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn origin_world(&self) -> (f32, f32) {
+        let spec = quality_spec(self.quality_tier);
+        let cell_m = (spec.world_span_m as f32) / (spec.grid_size as f32);
+        (
+            (self.origin_cell_x as f32) * cell_m,
+            (self.origin_cell_y as f32) * cell_m,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn advance_frame(
+        &mut self,
+        scene_id: u32,
+        frame_seq: i32,
+        quality_tier: u8,
+        focus_x: f32,
+        focus_y: f32,
+        focus_z: f32,
+        wind_x: f32,
+        wind_y: f32,
+        rain_rate: f32,
+        dt: f32,
+    ) -> FluidFrameSummary {
+        let spec = quality_spec(quality_tier);
+
+        // Guard duplicate calls within the same rendered frame.
+        if frame_seq >= 0
+            && frame_seq == self.last_frame
+            && self.has_origin
+            && scene_id == self.scene_id
+            && quality_tier == self.quality_tier
+        {
+            let (origin_wx, origin_wy) = self.origin_world();
+            return FluidFrameSummary {
+                grid_size: spec.grid_size,
+                world_span_m: spec.world_span_m,
+                particle_cap: spec.particle_cap,
+                substeps: 0,
+                max_edge_mm: spec.max_edge_mm,
+                origin_wx,
+                origin_wy,
+                shift_x: 0,
+                shift_y: 0,
+                needs_reset: u8::from(self.needs_reset),
+                fft_init_dirty: u8::from(self.fft_init_dirty),
+                fft_ready: u8::from(self.fft_ready),
+                quality_changed: 0,
+                obs_dirty: u8::from(self.obs_dirty),
+                obs_ready: u8::from(self.obs_ready),
+                _pad0: 0,
+                _pad1: 0,
+            };
+        }
+
+        let scene_changed = !self.has_origin || scene_id != self.scene_id;
+        let quality_changed = quality_tier != self.quality_tier;
+        if scene_changed || quality_changed {
+            self.scene_id = scene_id;
+            self.quality_tier = quality_tier;
+            self.has_origin = false;
+            self.accum_us = 0;
+            self.needs_reset = true;
+            self.obs_dirty = true;
+            self.has_prev_focus = false;
+            if scene_changed {
+                self.sim_time_sec = 0.0;
+                self.water_z = 0.0;
+                self.fft_init_dirty = true;
+                self.fft_wind_seeded = false;
+                self.obs_ready = false;
+            }
+            self.clear_movers();
+        }
+
+        let fx = sanitize_f32(focus_x);
+        let fy = sanitize_f32(focus_y);
+        let fz = sanitize_f32(focus_z);
+
+        let wx = sanitize_f32(wind_x);
+        let wy = sanitize_f32(wind_y);
+        let wlen = sqrt_f32(wx * wx + wy * wy);
+        if wlen > 1e-4 {
+            self.wind_dir = [wx / wlen, wy / wlen];
+            self.wind_speed = clamp_f32(wlen, 0.0, 4.0);
+        } else {
+            self.wind_speed = 0.0;
+        }
+        let dir_qx = quantize_milli(self.wind_dir[0]);
+        let dir_qy = quantize_milli(self.wind_dir[1]);
+        let spd_q = quantize_milli(self.wind_speed);
+        let scale_q = quantize_milli(self.wave_scale);
+        if fft_spectrum_dirty(
+            self.prev_fft_wind_dir_q[0],
+            self.prev_fft_wind_dir_q[1],
+            self.prev_fft_wind_spd_q,
+            self.prev_fft_wave_scale_q,
+            dir_qx,
+            dir_qy,
+            spd_q,
+            scale_q,
+            self.fft_wind_seeded,
+        ) {
+            self.fft_init_dirty = true;
+            self.prev_fft_wind_dir_q = [dir_qx, dir_qy];
+            self.prev_fft_wind_spd_q = spd_q;
+            self.prev_fft_wave_scale_q = scale_q;
+            self.fft_wind_seeded = true;
+        }
+
+        self.rain_rate = if rain_rate.is_finite() {
+            clamp_f32(rain_rate, 0.0, 1.0)
+        } else {
+            0.0
+        };
+
+        let dt_clamped = if dt.is_finite() && dt > 0.0 {
+            clamp_f32(dt, 0.0, (MAX_FRAME_DT_US as f32) * 1e-6)
+        } else {
+            0.0
+        };
+        let raw_dt_us = (dt_clamped * 1_000_000.0 + 0.5) as u32;
+
+        let accum_bound = FIXED_DT_US * MAX_SUBSTEPS_CAP - 1;
+        let cur_accum = if self.accum_us > accum_bound {
+            accum_bound
+        } else {
+            self.accum_us
+        };
+        let acc = step_accumulator(cur_accum, raw_dt_us, spec.max_substeps, self.needs_reset);
+        self.accum_us = acc.new_accum_us;
+        self.pending_substeps = acc.substeps;
+
+        // Quantize ripple clipmap origin in integer grid cells snapped to `spec.snap_cells`,
+        // ONLY on frames that will actually dispatch a ripple substep (or initialize/reset),
+        // so >60 FPS frames with `substeps == 0` never shift `uFlOrigin` ahead of `uFlSim`
+        // or drop the texel shift before `cx_flrip_cs` consumes it.
+        let mut clip_reset = false;
+        if clipmap_should_step(acc.substeps, self.has_origin, self.needs_reset) {
+            let cell_m = (spec.world_span_m as f32) / (spec.grid_size as f32);
+            let half_m = 0.5 * (spec.world_span_m as f32);
+            let snap = spec.snap_cells as i32;
+            let lim = MAX_CELL_COORD as f32;
+            let raw_cx = clamp_f32(floor_f32((fx - half_m) / cell_m), -lim, lim) as i32;
+            let raw_cy = clamp_f32(floor_f32((fy - half_m) / cell_m), -lim, lim) as i32;
+            let target_cx = (raw_cx.div_euclid(snap) * snap).clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
+            let target_cy = (raw_cy.div_euclid(snap) * snap).clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
+
+            let prev_cx = self.origin_cell_x.clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
+            let prev_cy = self.origin_cell_y.clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
+            let clip = step_clipmap(
+                self.has_origin,
+                prev_cx,
+                prev_cy,
+                target_cx,
+                target_cy,
+                spec.grid_size,
+            );
+            self.has_origin = true;
+            self.origin_cell_x = clip.origin_cell_x;
+            self.origin_cell_y = clip.origin_cell_y;
+            self.shift_x = clip.shift_x;
+            self.shift_y = clip.shift_y;
+            clip_reset = clip.reset;
+            if clip.reset {
+                self.needs_reset = true;
+                if self.pending_substeps == 0 {
+                    self.pending_substeps = 1;
+                }
+            }
+            self.obs_dirty = obs_capture_needed(self.obs_dirty, clip.moved, clip.reset);
+        } else {
+            self.shift_x = 0;
+            self.shift_y = 0;
+        }
+        self.sim_time_sec += dt_clamped;
+        self.frame_seed = self
+            .frame_seed
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+
+        // Seed default player/focus wake as mover 0; callers may override via `set_movers`.
+        self.clear_movers();
+        if self.has_prev_focus && !clip_reset && dt_clamped > 1e-4 {
+            let vx = (fx - self.prev_focus[0]) / dt_clamped;
+            let vy = (fy - self.prev_focus[1]) / dt_clamped;
+            let vz = (fz - self.prev_focus[2]) / dt_clamped;
+            let speed_sq = vx * vx + vy * vy;
+            if speed_sq > 0.0025 && speed_sq < 400.0 {
+                self.push_mover([fx, fy, fz, 0.45], [vx, vy, vz, 1.0]);
+            }
+        }
+        self.prev_focus = [fx, fy, fz];
+        self.has_prev_focus = true;
+        self.last_frame = frame_seq;
+
+        let (origin_wx, origin_wy) = self.origin_world();
+        FluidFrameSummary {
+            grid_size: spec.grid_size,
+            world_span_m: spec.world_span_m,
+            particle_cap: spec.particle_cap,
+            substeps: acc.substeps,
+            max_edge_mm: spec.max_edge_mm,
+            origin_wx,
+            origin_wy,
+            shift_x: self.shift_x,
+            shift_y: self.shift_y,
+            needs_reset: u8::from(self.needs_reset),
+            fft_init_dirty: u8::from(self.fft_init_dirty),
+            fft_ready: u8::from(self.fft_ready),
+            quality_changed: u8::from(quality_changed),
+            obs_dirty: u8::from(self.obs_dirty),
+            obs_ready: u8::from(self.obs_ready),
+            _pad0: 0,
+            _pad1: 0,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub fn pack_block(
+        &mut self,
+        substep_idx: u32,
+        consume_reset: bool,
+        splashes_on: bool,
+        clarity: f32,
+        caustics: f32,
+        foam: f32,
+        splash_strength: f32,
+    ) -> FluidBlockRaw {
+        let spec = quality_spec(self.quality_tier);
+        let ctrl = substep_control(
+            substep_idx,
+            self.shift_x,
+            self.shift_y,
+            self.needs_reset,
+            splashes_on,
+            self.fft_ready,
+            self.obs_ready,
+        );
+        if consume_reset {
+            self.needs_reset = false;
+            self.shift_x = 0;
+            self.shift_y = 0;
+        }
+
+        let (origin_wx, origin_wy) = self.origin_world();
+        let span_f = spec.world_span_m as f32;
+        let grid_f = spec.grid_size as f32;
+        let cell_size = span_f / grid_f;
+        let seed = self
+            .frame_seed
+            .wrapping_add(substep_idx.wrapping_mul(0x9E37_79B9));
+
+        FluidBlockRaw {
+            origin: [origin_wx, origin_wy, span_f, 1.0 / span_f],
+            time: [FIXED_DT_SEC, self.sim_time_sec, cell_size, self.rain_rate],
+            shift: [ctrl.shift_x as f32, ctrl.shift_y as f32, grid_f, 1.0 / grid_f],
+            wind: [self.wind_dir[0], self.wind_dir[1], self.wind_speed, self.wave_scale],
+            look: [
+                sanitize_f32(clarity),
+                sanitize_f32(caustics),
+                sanitize_f32(foam),
+                sanitize_f32(splash_strength),
+            ],
+            counts: [
+                self.mover_count.min(MAX_MOVERS as u32) as i32,
+                spec.particle_cap as i32,
+                ctrl.flags,
+                seed as i32,
+            ],
+            ocean: [OCEAN_L0_M, OCEAN_L1_M, OCEAN_CHOP_SCALE, self.water_z],
+            mover_pos: self.mover_pos,
+            mover_vel: self.mover_vel,
+        }
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl Default for FluidWaterCore {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::vec;
+    use core::mem::size_of;
+
+    #[test]
+    fn quality_specs_cover_all_tiers_and_exact_snap_invariant() {
+        let low = quality_spec(QUALITY_LOW);
+        assert_eq!(low.grid_size, 128);
+        assert_eq!(low.world_span_m, 32);
+        assert_eq!(low.max_substeps, 1);
+        assert_eq!(low.particle_cap, 2048);
+        assert_eq!(low.snap_cells, 8);
+        assert_eq!(low.max_edge_mm, 750);
+        assert_eq!(low.grid_size * SNAP_METERS, low.snap_cells * low.world_span_m);
+
+        let med = quality_spec(QUALITY_MEDIUM);
+        assert_eq!(med.grid_size, 256);
+        assert_eq!(med.world_span_m, 32);
+        assert_eq!(med.max_substeps, 2);
+        assert_eq!(med.particle_cap, 4096);
+        assert_eq!(med.snap_cells, 16);
+        assert_eq!(med.max_edge_mm, 500);
+        assert_eq!(med.grid_size * SNAP_METERS, med.snap_cells * med.world_span_m);
+
+        let high = quality_spec(QUALITY_HIGH);
+        assert_eq!(high.grid_size, 256);
+        assert_eq!(high.world_span_m, 64);
+        assert_eq!(high.max_substeps, 2);
+        assert_eq!(high.particle_cap, 8192);
+        assert_eq!(high.snap_cells, 8);
+        assert_eq!(high.max_edge_mm, 380);
+        assert_eq!(high.grid_size * SNAP_METERS, high.snap_cells * high.world_span_m);
+
+        // Out-of-range tier falls back to Medium.
+        assert_eq!(quality_spec(99), med);
+        assert_eq!(quality_spec(255), med);
+    }
+
+    #[test]
+    fn accumulator_clamps_and_enforces_reset_substep() {
+        let r0 = step_accumulator(0, 0, 2, false);
+        assert_eq!(r0.substeps, 0);
+        assert_eq!(r0.new_accum_us, 0);
+
+        let r_reset = step_accumulator(0, 0, 2, true);
+        assert_eq!(r_reset.substeps, 1);
+        assert_eq!(r_reset.new_accum_us, 0);
+
+        let r_norm = step_accumulator(0, 25_000, 2, false);
+        assert_eq!(r_norm.substeps, 1);
+        assert_eq!(r_norm.new_accum_us, 25_000 - FIXED_DT_US);
+        assert!(r_norm.new_accum_us < FIXED_DT_US);
+
+        let r_huge = step_accumulator(10_000, 500_000, 2, false);
+        assert_eq!(r_huge.substeps, 2);
+        assert_eq!(r_huge.new_accum_us, 0);
+    }
+
+    #[test]
+    fn clipmap_handles_first_frame_small_shift_and_teleport() {
+        let first = step_clipmap(false, 0, 0, 42, -16, 128);
+        assert!(first.reset);
+        assert!(first.moved);
+        assert_eq!((first.origin_cell_x, first.origin_cell_y), (42, -16));
+        assert_eq!((first.shift_x, first.shift_y), (0, 0));
+
+        let still = step_clipmap(true, 42, -16, 42, -16, 128);
+        assert!(!still.reset);
+        assert!(!still.moved);
+
+        let small = step_clipmap(true, 42, -16, 50, -24, 128);
+        assert!(!small.reset);
+        assert!(small.moved);
+        assert_eq!((small.shift_x, small.shift_y), (8, -8));
+
+        // Jump of >= grid_size/2 triggers reset with zero shift.
+        let tele = step_clipmap(true, 0, 0, 64, 0, 128);
+        assert!(tele.reset);
+        assert!(tele.moved);
+        assert_eq!((tele.shift_x, tele.shift_y), (0, 0));
+    }
+
+    #[test]
+    fn clipmap_waits_for_substep_at_high_fps_and_never_drops_shift() {
+        let mut core = FluidWaterCore::new();
+        let f0 = core.advance_frame(1, 1, QUALITY_MEDIUM, 10.0, 10.0, 0.0, 1.0, 0.0, 0.0, 0.008);
+        assert_eq!(f0.substeps, 1);
+        assert_eq!(f0.needs_reset, 1);
+        let _ = core.pack_block(0, true, true, 1.0, 1.0, 1.0, 1.0);
+        let _ = core.take_obs_dirty();
+
+        // High-FPS frame (8 ms < 16.67 ms -> substeps == 0) crossing a 2 m snap boundary must
+        // keep origin fixed and defer the shift until the next substep frame.
+        let f1 = core.advance_frame(1, 2, QUALITY_MEDIUM, 12.5, 10.0, 0.0, 1.0, 0.0, 0.0, 0.008);
+        assert_eq!(f1.substeps, 0);
+        assert_eq!(f1.origin_wx, f0.origin_wx);
+        assert_eq!(f1.shift_x, 0);
+        assert_eq!(f1.obs_dirty, 0);
+
+        // Next 8 ms frame hits substeps == 1 and delivers the exact deferred shift + obs refresh.
+        let f2 = core.advance_frame(1, 3, QUALITY_MEDIUM, 12.5, 10.0, 0.0, 1.0, 0.0, 0.0, 0.009);
+        assert_eq!(f2.substeps, 1);
+        assert_eq!(f2.shift_x, 16);
+        assert_eq!(f2.obs_dirty, 1);
+        assert!((f2.origin_wx - f0.origin_wx - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn substep_control_isolates_shift_and_reset_to_substep_zero() {
+        assert_eq!(
+            pack_flags(true, true, true, true),
+            FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY
+        );
+        assert_eq!(pack_flags(false, false, false, true), FLAG_OBS_READY);
+        assert_eq!(pack_flags(false, false, false, false), 0);
+
+        let s0 = substep_control(0, 16, -16, true, true, true, true);
+        assert_eq!((s0.shift_x, s0.shift_y), (16, -16));
+        assert_eq!(
+            s0.flags,
+            FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY
+        );
+
+        let s1 = substep_control(1, 16, -16, true, true, false, true);
+        assert_eq!((s1.shift_x, s1.shift_y), (0, 0));
+        assert_eq!(s1.flags, FLAG_SPLASHES | FLAG_OBS_READY);
+
+        let s2 = substep_control(2, -8, 8, true, false, true, false);
+        assert_eq!((s2.shift_x, s2.shift_y), (0, 0));
+        assert_eq!(s2.flags, FLAG_FFT_READY);
+    }
+
+    #[test]
+    fn ubo_and_subdiv_vert_layouts_match_contracts() {
+        assert_eq!(size_of::<FluidBlockRaw>(), FLUID_BLOCK_BYTES);
+        assert_eq!(FLUID_BLOCK_BYTES, 624);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, ocean), 96);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_pos), 112);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_vel), 368);
+        assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
+        assert_eq!(SUBDIV_VERT_BYTES, 36);
+
+        let stride = ubo_slice_stride(FLUID_BLOCK_BYTES);
+        assert_eq!(stride, 768);
+        assert_eq!(stride % UBO_ALIGN, 0);
+        for i in 0..=MAX_SUBSTEPS_CAP {
+            let off = ubo_slice_offset(i, FLUID_BLOCK_BYTES);
+            assert_eq!(off % UBO_ALIGN, 0);
+            assert_eq!(off, (i as usize) * stride);
+            assert!(off + FLUID_BLOCK_BYTES <= (MAX_SUBSTEPS_CAP as usize + 1) * stride);
+        }
+    }
+
+    #[test]
+    fn fft_wind_dirty_detects_initial_and_threshold_crossings() {
+        assert!(fft_wind_dirty(1000, 500, 1000, 500, false));
+        assert!(!fft_wind_dirty(1000, 500, 1025, 475, true));
+        assert!(fft_wind_dirty(1000, 500, 1026, 500, true));
+        assert!(fft_wind_dirty(1000, 500, 1000, 526, true));
+        assert!(fft_wind_dirty(i32::MIN, 0, i32::MAX, 0, true));
+
+        assert!(fft_spectrum_dirty(1000, 0, 500, 1000, 1000, 0, 500, 1000, false));
+        assert!(!fft_spectrum_dirty(1000, 0, 500, 1000, 1025, -25, 475, 1025, true));
+        assert!(fft_spectrum_dirty(1000, 0, 500, 1000, 1000, 0, 500, 1026, true));
+        assert!(fft_spectrum_dirty(1000, 0, 500, 1000, 1000, 26, 500, 1000, true));
+
+        assert!(!obs_capture_needed(false, false, false));
+        assert!(obs_capture_needed(true, false, false));
+        assert!(obs_capture_needed(false, true, false));
+        assert!(obs_capture_needed(false, false, true));
+    }
+
+    #[test]
+    fn subdivide_helpers_preserve_exact_multiples_and_bounds() {
+        assert_eq!(subdiv_output_verts_for_tris(0), 0);
+        assert_eq!(subdiv_output_verts_for_tris(12), 36);
+        assert_eq!(subdiv_tri_cap_from_verts(11), 3);
+        assert_eq!(subdiv_index_tri_count(8), 2);
+        assert!(!subdiv_stride_valid(7));
+        assert!(subdiv_stride_valid(8));
+        assert!(subdiv_stride_valid(12));
+    }
+
+    #[test]
+    fn subdivide_10m_quad_meets_max_edge_and_is_watertight_across_adjacent_tiles() {
+        // Two 10m x 10m NWN water tiles sharing edge x = 10, y in [0..10].
+        // Tile A: [0..10] x [0..10], Tile B: [10..20] x [0..10].
+        let make_tile = |x0: f32| -> ([f32; 32], [u16; 6]) {
+            let verts = [
+                // px, py, pz, nx, ny, nz, u, v
+                x0,        0.0, 1.5,  0.0, 0.0, 1.0,  0.0, 0.0,
+                x0 + 10.0, 0.0, 1.5,  0.0, 0.0, 1.0,  1.0, 0.0,
+                x0 + 10.0, 10.0, 1.5, 0.0, 0.0, 1.0,  1.0, 1.0,
+                x0,        10.0, 1.5, 0.0, 0.0, 1.0,  0.0, 1.0,
+            ];
+            let indices = [0u16, 1, 2, 0, 2, 3];
+            (verts, indices)
+        };
+
+        let (va, ia) = make_tile(0.0);
+        let (vb, ib) = make_tile(10.0);
+        let mut out_a = vec![SubdivWaterVert::default(); 16_384];
+        let mut out_b = vec![SubdivWaterVert::default(); 16_384];
+
+        let max_edge = 0.50f32;
+        let na = subdivide_water_triangles(&va, 8, 4, &ia, 1.0, max_edge, 3.0, &mut out_a);
+        let nb = subdivide_water_triangles(&vb, 8, 4, &ib, 1.0, max_edge, 4.0, &mut out_b);
+
+        assert!(na > 6 && na % 3 == 0);
+        assert_eq!(na, nb);
+
+        // Verify every edge <= max_edge, winding preserved (+Z), and draw_slot stamped.
+        let mut seam_y_a = alloc::vec::Vec::new();
+        for t in (0..na).step_by(3) {
+            let a = &out_a[t];
+            let b = &out_a[t + 1];
+            let c = &out_a[t + 2];
+            assert_eq!(a.draw_slot, 3.0);
+            assert!((a.pz - 1.5).abs() < 1e-6);
+            assert!(sqrt_f32(edge_len_sq(a, b)) <= max_edge + 1e-4);
+            assert!(sqrt_f32(edge_len_sq(b, c)) <= max_edge + 1e-4);
+            assert!(sqrt_f32(edge_len_sq(c, a)) <= max_edge + 1e-4);
+            let cross_z = (b.px - a.px) * (c.py - a.py) - (b.py - a.py) * (c.px - a.px);
+            assert!(cross_z > 0.0, "winding flipped: cross_z={cross_z}");
+            for v in [a, b, c] {
+                if (v.px - 10.0).abs() < 1e-5 {
+                    seam_y_a.push(v.py.to_bits());
+                }
+            }
+        }
+
+        let mut seam_y_b = alloc::vec::Vec::new();
+        for v in &out_b[..nb] {
+            if (v.px - 10.0).abs() < 1e-5 {
+                seam_y_b.push(v.py.to_bits());
+            }
+        }
+        seam_y_a.sort_unstable();
+        seam_y_a.dedup();
+        seam_y_b.sort_unstable();
+        seam_y_b.dedup();
+        assert!(!seam_y_a.is_empty());
+        assert_eq!(seam_y_a, seam_y_b, "shared seam vertices must match bitwise");
+    }
+
+    #[test]
+    fn subdivide_skips_vertical_waterfalls_truncates_cleanly_and_ignores_oob_indices() {
+        // Vertical waterfall quad (lies in XZ plane, normal = (0, -1, 0)).
+        let wf_verts: [f32; 24] = [
+            0.0, 0.0, 0.0,   0.0, -1.0, 0.0,  0.0, 0.0,
+            10.0, 0.0, 0.0,  0.0, -1.0, 0.0,  1.0, 0.0,
+            0.0, 0.0, 10.0,  0.0, -1.0, 0.0,  0.0, 1.0,
+        ];
+        let wf_idx = [0u16, 1, 2];
+        let mut out = [SubdivWaterVert::default(); 32];
+        let n_wf = subdivide_water_triangles(&wf_verts, 8, 3, &wf_idx, 1.0, 0.5, 9.0, &mut out);
+        assert_eq!(n_wf, 3);
+        assert_eq!(out[0].draw_slot, 9.0);
+
+        // Out-of-bounds index triangle is safely skipped.
+        let bad_idx = [0u16, 1, 99];
+        assert_eq!(
+            subdivide_water_triangles(&wf_verts, 8, 3, &bad_idx, 1.0, 0.5, 1.0, &mut out),
+            0
+        );
+
+        // Horizontal triangle truncated by tiny non-multiple-of-3 output buffer stays a multiple of 3.
+        let horiz_verts: [f32; 24] = [
+            0.0, 0.0, 0.0,   0.0, 0.0, 1.0,  0.0, 0.0,
+            10.0, 0.0, 0.0,  0.0, 0.0, 1.0,  1.0, 0.0,
+            0.0, 10.0, 0.0,  0.0, 0.0, 1.0,  0.0, 1.0,
+        ];
+        let mut tiny = [SubdivWaterVert::default(); 11];
+        let n_tiny = subdivide_water_triangles(&horiz_verts, 8, 3, &wf_idx, 1.0, 0.5, 2.0, &mut tiny);
+        assert_eq!(n_tiny, 9);
+        assert_eq!(n_tiny % 3, 0);
+    }
+
+    #[test]
+    fn core_full_frame_progression_fft_wind_and_block_packing() {
+        assert_eq!(FFT_TILES, 4);
+        assert_eq!(OCEAN_L0_M, 48.0);
+        assert_eq!(OCEAN_L1_M, 9.0);
+        assert_eq!(OCEAN_CHOP_SCALE, 1.15);
+        assert_eq!(OBS_Z_BELOW_M, 6.0);
+        assert_eq!(OBS_Z_ABOVE_M, 10.0);
+
+        let mut core = FluidWaterCore::new();
+
+        // Frame 0: initial reset forces >= 1 substep and marks FFT init + obstacle capture dirty.
+        let f0 = core.advance_frame(1, 0, QUALITY_MEDIUM, 10.0, 20.0, 0.0, 3.0, 4.0, 0.5, 0.008);
+        assert_eq!(f0.grid_size, 256);
+        assert_eq!(f0.world_span_m, 32);
+        assert_eq!(f0.particle_cap, 4096);
+        assert_eq!(f0.max_edge_mm, 500);
+        assert_eq!(f0.substeps, 1);
+        assert_eq!(f0.needs_reset, 1);
+        assert_eq!(f0.fft_init_dirty, 1);
+        assert_eq!(f0.fft_ready, 0);
+        assert_eq!(f0.obs_dirty, 1);
+        assert_eq!(f0.obs_ready, 0);
+
+        assert!(core.take_fft_init_dirty());
+        assert!(!core.take_fft_init_dirty());
+        assert!(core.take_obs_dirty());
+        assert!(!core.take_obs_dirty());
+        core.set_fft_ready(true);
+        core.set_obs_ready(true);
+        core.set_water_z(2.25);
+
+        let b0 = core.pack_block(0, true, true, 0.8, 0.6, 0.4, 0.9);
+        assert_eq!(
+            b0.counts[2],
+            FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY
+        );
+        assert!((b0.wind[0] - 0.6).abs() < 1e-4);
+        assert!((b0.wind[1] - 0.8).abs() < 1e-4);
+        assert!((b0.wind[2] - 4.0).abs() < 1e-4);
+        assert!((b0.wind[3] - 1.0).abs() < 1e-4);
+        assert_eq!(b0.ocean, [48.0, 9.0, 1.15, 2.25]);
+
+        // Frame 1: same wind & sub-snap move -> FFT and obstacle capture stay clean.
+        let f1 = core.advance_frame(1, 1, QUALITY_MEDIUM, 10.033, 20.0, 0.0, 3.0, 4.0, 0.25, 0.016667);
+        assert_eq!(f1.substeps, 1);
+        assert_eq!(f1.needs_reset, 0);
+        assert_eq!(f1.fft_init_dirty, 0);
+        assert_eq!(f1.fft_ready, 1);
+        assert_eq!(f1.obs_dirty, 0);
+        assert_eq!(f1.obs_ready, 1);
+
+        // Changing wave_scale triggers FFT init dirty and clamps to [0.2, 3.0].
+        core.set_wave_scale(1.01);
+        assert!(!core.take_fft_init_dirty());
+        core.set_wave_scale(2.5);
+        assert!(core.take_fft_init_dirty());
+        assert!(!core.take_fft_init_dirty());
+        core.set_wave_scale(9.0);
+        assert!((core.wave_scale - 3.0).abs() < 1e-6);
+        assert!(core.take_fft_init_dirty());
+        let b_wave = core.pack_block(0, false, true, 1.0, 1.0, 1.0, 1.0);
+        assert!((b_wave.wind[3] - 3.0).abs() < 1e-4);
+
+        // Frame 2: wind changes direction + 2m clipmap move -> FFT & obstacle capture both dirty.
+        let f2 = core.advance_frame(1, 2, QUALITY_MEDIUM, 12.1, 20.0, 0.0, 0.0, 2.0, 0.0, 0.016667);
+        assert_eq!(f2.fft_init_dirty, 1);
+        assert_eq!(f2.obs_dirty, 1);
+        assert!(core.take_fft_init_dirty());
+        assert!(core.take_obs_dirty());
+        assert!(!core.take_obs_dirty());
+
+        core.mark_obs_dirty();
+        assert!(core.take_obs_dirty());
+
+        // Frame 3: quality change to High resets clipmap, dirties obstacle capture, and updates max_edge_mm.
+        let f3 = core.advance_frame(1, 3, QUALITY_HIGH, 10.0, 20.0, 0.0, 0.0, 2.0, 0.0, 0.05);
+        assert_eq!(f3.quality_changed, 1);
+        assert_eq!(f3.grid_size, 256);
+        assert_eq!(f3.world_span_m, 64);
+        assert_eq!(f3.particle_cap, 8192);
+        assert_eq!(f3.max_edge_mm, 380);
+        assert_eq!(f3.needs_reset, 1);
+        assert_eq!(f3.obs_dirty, 1);
+        assert_eq!(f3.substeps, 2);
+
+        // Explicit reset marks obs_dirty, clears obs_ready, and marks fft_init_dirty.
+        core.reset();
+        assert!(core.obs_dirty);
+        assert!(!core.obs_ready);
+        assert!(core.fft_init_dirty);
+    }
+}

@@ -1363,6 +1363,43 @@ public static unsafe partial class MeshArena
         lock (_gate) return Alive(range) ? (_ranges[range].Base, _ranges[range].Off0, _ranges[range].Cnt0) : (-1, 0, 0);
     }
 
+    /// <summary>Copy one live range's LOD-0 CPU vertex mirror and index run into caller-owned scratch arrays
+    /// for offline/one-time geometry subdivision (e.g. fluid water). Returns false if the range is dead or empty.</summary>
+    internal static bool CopyRangeMirror(int range, ref float[] verts, out int strideFloats, out int vertCount,
+                                         ref ushort[] indices, out int idxCount)
+    {
+        strideFloats = 0;
+        vertCount = 0;
+        idxCount = 0;
+        lock (_gate)
+        {
+            if (range <= 0 || range >= _ranges.Length || !Alive(range)) return false;
+            ref Range rr = ref _ranges[range];
+            if (rr.NV <= 0 || rr.Cnt0 <= 0) return false;
+            Section sec = _sect[(int)rr.Format];
+            int stride = StrideOf[(int)rr.Format];
+            int nv = rr.NV;
+            long floatCountL = (long)nv * stride;
+            long vStartL = (long)rr.Base * stride;
+            long iStartL = (long)rr.Off0 / sizeof(ushort);
+            int ic = rr.Cnt0;
+            if (floatCountL <= 0 || vStartL < 0 || vStartL + floatCountL > sec.Mirror.Length
+                || iStartL < 0 || iStartL + ic > _idx.Mirror.Length)
+                return false;
+            int floatCount = (int)floatCountL;
+            int vStart = (int)vStartL;
+            int iStart = (int)iStartL;
+            if (verts.Length < floatCount) verts = new float[Math.Max(floatCount, verts.Length * 2)];
+            if (indices.Length < ic) indices = new ushort[Math.Max(ic, indices.Length * 2)];
+            sec.Mirror.AsSpan(vStart, floatCount).CopyTo(verts.AsSpan(0, floatCount));
+            _idx.Mirror.AsSpan(iStart, ic).CopyTo(indices.AsSpan(0, ic));
+            strideFloats = stride;
+            vertCount = nv;
+            idxCount = ic;
+            return true;
+        }
+    }
+
     /// <summary>The interleaved vertex this range uploaded, for a bring-up dump: position, normal and the UV
     /// lane the lit stage samples. Reading the MIRROR, which is byte-for-byte what went to the GPU.</summary>
     internal static bool VertexProbe(int range, int v, out Vector3 pos, out Vector3 nrm, out Vector2 uv, out Vector2 chart)

@@ -335,6 +335,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
         cl.EndLabel();
+        if (!FluidWater.Active) VkFluidWaterRelease(vk);
         if (water)
         {
             cl.BeginLabel("water"u8);
@@ -343,13 +344,20 @@ public sealed unsafe partial class AlloyRenderer
             arena0 = s.ArenaUsed;
             b = new VkBound { Fmt = -1, Tex = -1 };
             VkPassStart(side, w, h);
-            ok &= VkWaterIssue(side, ref b, _gBlendEnd, _gWaterEnd, vp, viewport, near, far, indirect);
+            ok &= VkWaterIssue(side, ref b, _gBlendEnd, _gWaterEnd, vp, viewport, near, far, indirect, out bool drewStockWater);
             if (!ok) return false;
             ReadOnlySpan<ImageId> snap = [_vkWater.Col, _vkWater.Dep];
             if (_vkWater.Ready) cl.ReadImages(snap);
-            VkFlushPass(cl, side, arena0, in forward);
-            VkWaterDone();
+            if (drewStockWater) VkFlushPass(cl, side, arena0, in forward);
+            VkFluidWaterPass(vk, cl, s, in vp, viewport, near, far, log);
             cl.EndLabel();
+            if (FluidWater.SplashesActive)
+            {
+                cl.BeginLabel("fluid splashes"u8);
+                VkFluidSplashPass(vk, cl, s, in vp, in view, viewport, near, far, log);
+                cl.EndLabel();
+            }
+            VkWaterDone();
         }
         if (!_capturing && _gWaterEnd < groups)
         {

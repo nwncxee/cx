@@ -1,0 +1,641 @@
+// Local interactive 256x256 Verlet ripple, advected physical foam & wave-strike splash solver (uFlSim).
+// Strictly CFL-safe damped 2D wave equation resting cleanly at vec4(0.0) when undisturbed,
+// with Neumann wall reflections & backwash off uFlObstacle, diffused semi-Lagrangian advected
+// impact/wake/whitecap foam trails, and physical wave-vs-wall/post/hull splash bursts & overtopping
+// spill-over with lingering water puddles onto quays/decks.
+// State channels (RGBA16F): R = h (ripple height, m), G = vh (vertical velocity, m/s),
+// B = foam (advected physical foam 0..1), A = energy (disturbance energy 0..1).
+#version 460 core
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(rgba16f, binding = 0) uniform writeonly image2D uFlSimOut;
+uniform sampler2D uFlSim;       // prev ripple state: (h, vh, foam, energy)
+uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
+uniform sampler2D uFlOceanC0N;  // FFT Cascade 0: (sx0, sy0, Vx0, Vy0)
+uniform sampler2D uFlOceanC1;   // FFT Cascade 1: (Dz1, Sx1, Sy1, Vz0)
+uniform sampler2D uFlObstacle;  // Top-down obstacle & fetch map: dry=(solidZ,0,0,-1), wet=(localWaterZ,wallAng,openness,wallEdge>=0)
+
+#include "cx_fluidblk.glsl"
+#include "cx_impulses.glsl"
+
+struct CxFluidPart
+{
+    vec4 posAge;    // xyz = world position, w = age (s)
+    vec4 velLife;   // xyz = velocity (m/s), w = lifetime (s); <= 0 means dead
+    vec4 aux;       // x = size (m), y = kind (0=droplet, 1=spray plume, 2=wet puddle, 3=water ring, 4=overtop foam wash), z = seed [0..1], w = floorZ (m)
+};
+
+layout(std430, binding = 14) buffer CxFluidParts
+{
+    CxFluidPart uFlParts[];
+};
+
+layout(std430, binding = 15) buffer CxFluidCmd
+{
+    uint uFlVertexCount;
+    uint uFlInstanceCount;
+    uint uFlFirstVertex;
+    uint uFlFirstInstance;
+    uint uFlSpawnCursor;
+    uint uFlLiveCount;
+    uint uFlPad0;
+    uint uFlPad1;
+    uint uFlLiveIdx[];
+};
+
+uint CxRipHash(uint x)
+{
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+float CxRipRand(uvec3 p)
+{
+    uint h = CxRipHash(p.x ^ CxRipHash(p.y ^ CxRipHash(p.z)));
+    return float(h & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
+vec4 CxRipFetchObs(vec2 uv, float refWaterZ)
+{
+    ivec2 otc = clamp(ivec2(floor(uv * 256.0)), ivec2(0), ivec2(255));
+    vec4 o = texelFetch(uFlObstacle, otc, 0);
+    if (any(isnan(o)) || any(isinf(o)))
+        return vec4(refWaterZ, 0.0, 0.0, 0.0);
+    return o;
+}
+
+vec4 CxRipReadPrev(ivec2 coord, ivec2 shift, int gridN)
+{
+    ivec2 prev = coord + shift;
+    if (prev.x < 0 || prev.y < 0 || prev.x >= gridN || prev.y >= gridN)
+        return vec4(0.0);
+    vec4 s = texelFetch(uFlSim, prev, 0);
+    if (any(isnan(s)) || any(isinf(s)))
+        return vec4(0.0);
+    return s;
+}
+
+/// Read neighbor ripple height with exact Neumann reflection (dh/dn = 0) at dry solid boundaries.
+float CxRipReadNbH(ivec2 nbCoord, ivec2 shift, int gridN, float hCenter, bool obsReady, float refWaterZ, float invN)
+{
+    if (obsReady)
+    {
+        vec2 nbUv = clamp((vec2(nbCoord) + 0.5) * invN, vec2(0.001), vec2(0.999));
+        if (CxRipFetchObs(nbUv, refWaterZ).a < -0.5)
+            return hCenter;
+    }
+    return clamp(CxRipReadPrev(nbCoord, shift, gridN).r, -0.28, 0.28);
+}
+
+void CxRipSpawn(uint cap, vec3 pos, vec3 vel, float life, float size, float kind, float seed, float floorZ)
+{
+    if (cap == 0u) return;
+    uint slot = atomicAdd(uFlSpawnCursor, 1u) % cap;
+    CxFluidPart p;
+    p.posAge  = vec4(pos, 0.0);
+    p.velLife = vec4(vel, life);
+    p.aux     = vec4(size, kind, seed, floorZ);
+    uFlParts[slot] = p;
+}
+
+void main()
+{
+    ivec2 tc = ivec2(gl_GlobalInvocationID.xy);
+    int gridN = max(int(uFlShift.z + 0.5), 16);
+    if (tc.x >= gridN || tc.y >= gridN) return;
+
+    if ((uFlCounts.z & 1) != 0)
+    {
+        imageStore(uFlSimOut, tc, vec4(0.0));
+        return;
+    }
+
+    ivec2 shift = ivec2(round(uFlShift.xy));
+    float dt = clamp(uFlTime.x, 1e-4, 0.025);
+    float dx = max(uFlTime.z, 0.04);
+    float invN = uFlShift.w;
+    vec2 uv = (vec2(tc) + 0.5) * invN;
+    vec2 worldXY = uFlOrigin.xy + uv * uFlOrigin.z;
+    float refWaterZ = uFlOcean.w;
+
+    bool splashesOn = (uFlCounts.z & 2) != 0 && uFlLook.w > 0.01 && uFlCounts.y > 0;
+    bool fftReady   = (uFlCounts.z & 4) != 0;
+    bool obsReady   = (uFlCounts.z & 8) != 0;
+
+    // Exact nearest fetch from uFlObstacle: A < -0.5 unambiguously marks dry land / void at ANY elevation.
+    vec4 obs = obsReady ? CxRipFetchObs(uv, refWaterZ) : vec4(refWaterZ, 0.0, 0.0, 0.0);
+    if (obsReady && obs.a < -0.5)
+    {
+        imageStore(uFlSimOut, tc, vec4(0.0));
+        return;
+    }
+
+    // Wet texels carry localWaterZ in R, encoded wall normal angle in G (>0.5 => atan2+4), basin fetch openness in B, wallEdge in A.
+    float localWaterZ = obsReady ? obs.r : refWaterZ;
+    bool hasWallN = obsReady && obs.g > 0.5;
+    float wallAng = obs.g - 4.0;
+    vec2 wallN = hasWallN ? vec2(cos(wallAng), sin(wallAng)) : vec2(0.0);
+    float wallNLen = hasWallN ? 1.0 : 0.0;
+    float openness = obsReady ? clamp(obs.b, 0.0, 1.0) : 1.0;
+    float wallEdge = obsReady ? clamp(obs.a, 0.0, 1.0) : 0.0;
+
+    // Sample 3D FFT ocean displacement, folding, and exact 3D orbital velocity (Vx0, Vy0, Vz0).
+    vec4 oceanC0  = vec4(0.0);
+    vec4 oceanC0N = vec4(0.0);
+    vec4 oceanC1  = vec4(0.0);
+    if (fftReady)
+    {
+        vec2 uv0 = worldXY / max(uFlOcean.x, 1.0);
+        vec2 uv1 = worldXY / max(uFlOcean.y, 1.0);
+        oceanC0  = textureLod(uFlOceanC0,  uv0, 0.0);
+        oceanC0N = textureLod(uFlOceanC0N, uv0, 0.0);
+        oceanC1  = textureLod(uFlOceanC1,  uv1, 0.0);
+        if (any(isnan(oceanC0))  || any(isinf(oceanC0)))  oceanC0  = vec4(0.0);
+        if (any(isnan(oceanC0N)) || any(isinf(oceanC0N))) oceanC0N = vec4(0.0);
+        if (any(isnan(oceanC1))  || any(isinf(oceanC1)))  oceanC1  = vec4(0.0);
+    }
+    vec2 velXY = oceanC0N.zw * openness;
+    float Dz0  = oceanC0.z * mix(0.05, 1.0, openness);
+    float fold = clamp(oceanC0.w, 0.0, 1.0) * openness;
+    float Dz1  = oceanC1.x * mix(0.05, 1.0, openness);
+    float Vz0  = oceanC1.w * openness;
+
+    vec4 prevC = CxRipReadPrev(tc, shift, gridN);
+    float hC  = clamp(prevC.r, -0.28, 0.28);
+    float vhC = clamp(prevC.g, -3.5, 3.5);
+    float hL  = CxRipReadNbH(tc - ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, invN);
+    float hR  = CxRipReadNbH(tc + ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, invN);
+    float hD  = CxRipReadNbH(tc - ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, invN);
+    float hU  = CxRipReadNbH(tc + ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, invN);
+
+    // ---- 1. Strictly CFL-Safe Damped 2D Verlet Wave Integration -----------------------------
+    const float waveSpeed = 2.4;
+    float c2 = min(waveSpeed * waveSpeed, 0.22 * (dx * dx) / (dt * dt));
+    float lap = (hL + hR + hD + hU - 4.0 * hC) / (dx * dx);
+
+    vec2 spLo = smoothstep(vec2(0.0), vec2(0.10), uv);
+    vec2 spHi = smoothstep(vec2(0.0), vec2(0.10), vec2(1.0) - uv);
+    float sponge = spLo.x * spLo.y * spHi.x * spHi.y;
+
+    float damp = mix(6.5, 1.35, sponge);
+    float restore = mix(4.0, 0.35, sponge);
+
+    float vh = vhC + (c2 * lap - restore * hC) * dt;
+    vh *= exp(-damp * dt);
+
+    // Physical reflected backwash ripples radiating outward when waves slap walls/posts/hulls.
+    float vIntoWall = wallNLen > 1e-3 ? max(dot(velXY, -wallN), 0.0) : 0.0;
+    if (obsReady && fftReady && wallEdge > 0.25 && vIntoWall > 0.12)
+    {
+        float bwAmp = clamp((vIntoWall - 0.12) * 0.72 + max(Vz0, 0.0) * 0.35, 0.0, 1.15) * wallEdge;
+        float bwPhase = clamp(Dz0 * 3.5 + Vz0 * 0.65, -0.6, 1.0);
+        vh += bwAmp * bwPhase * (1.85 * dt);
+    }
+
+    // ---- 2. Interactive Perturbations: Wading Movers, Spell Shockwaves, Rain ----------------
+    float foamAdd = 0.0;
+    float splashDrive = 0.0;
+    vec2 splashDir = vec2(0.0);
+
+    // (a) Wading movers: ONLY when the mover ITSELF stands in real water at water elevation
+    // (never when walking on dry cobblestones, quay lips, piers, or bridges over water).
+    int moverCount = clamp(uFlCounts.x, 0, CX_FLUID_MAX_MOVERS);
+    for (int i = 0; i < moverCount; i++)
+    {
+        vec4 mp = uFlMoverPos[i];
+        vec4 mv = uFlMoverVel[i];
+        if (mp.w <= 0.01 || mv.w <= 0.001) continue;
+
+        float mWaterZ = localWaterZ;
+        if (obsReady)
+        {
+            vec2 mUv = CxFluidUv(mp.xy);
+            if (mUv.x > 0.002 && mUv.x < 0.998 && mUv.y > 0.002 && mUv.y < 0.998)
+            {
+                vec4 mObs = CxRipFetchObs(mUv, refWaterZ);
+                if (mObs.a < -0.5) continue; // Mover is standing on dry land!
+                mWaterZ = mObs.r;
+            }
+        }
+        // Reject characters standing above water on quays/bridges or deep below in cellars.
+        float zRel = mp.z - mWaterZ;
+        if (zRel > 0.16 || zRel < -1.8) continue;
+        float zGate = (1.0 - smoothstep(0.02, 0.16, zRel)) * (1.0 - smoothstep(1.1, 1.8, max(-zRel, 0.0)));
+        if (zGate <= 1e-3) continue;
+
+        vec2 d = worldXY - mp.xy;
+        float r = max(mp.w, 0.26);
+        float outer = r * 2.1;
+        float d2 = dot(d, d);
+        if (d2 >= outer * outer) continue;
+
+        float dist = sqrt(max(d2, 1e-6));
+        vec2 rad = dist > 1e-3 ? d / dist : vec2(1.0, 0.0);
+        float spd = length(mv.xy);
+        float gCore = exp(-d2 / (r * r * 0.50));
+        float ringD = (dist - r * 1.05) / (r * 0.42);
+        float gRing = exp(-ringD * ringD);
+        float w = mv.w * zGate;
+
+        if (spd > 0.15)
+        {
+            vec2 fwd = mv.xy / spd;
+            float align = dot(rad, fwd);
+            // Progressive speed curve: slow walking (< 2.2 m/s) gently swishes ripples with whisper-light foam
+            // and zero splash clouds; brisk running kicks droplets; sprinting churns lively wakes & spray.
+            float swish = smoothstep(0.15, 2.2, spd);
+            float runT  = smoothstep(2.1, 4.8, spd);
+            float sprintT = smoothstep(3.8, 6.2, spd);
+
+            float bow = (align * gRing * 1.10 - 0.40 * gCore) * (0.28 + 0.95 * runT) * swish * zGate;
+            vh += bow * (2.3 * dt);
+            // Keep wading foam subtle and translucent (never saturates a stream into solid white froth).
+            float wakeFoam = (gCore * 0.24 + gRing * max(align, 0.0) * 0.42) * (0.14 * swish + 0.62 * runT) * zGate;
+            foamAdd += min(wakeFoam, 0.55);
+
+            if (runT > 0.05)
+            {
+                float mSpl = (gRing * (0.45 + 0.55 * max(align, 0.0)) + gCore * 0.18)
+                           * zGate * (0.35 * runT + 0.85 * sprintT);
+                splashDrive += mSpl;
+                splashDir += (rad * 0.72 + fwd * 0.45) * mSpl;
+            }
+        }
+        else
+        {
+            float plunge = clamp(-mv.z * 0.45, 0.0, 1.6);
+            if (plunge > 0.18)
+            {
+                vh += (-gCore * 1.6 + gRing * 1.2) * plunge * w * (2.4 * dt);
+                foamAdd += plunge * 0.65 * gCore * w;
+                float pSpl = plunge * gRing * w * 0.75;
+                splashDrive += pSpl;
+                splashDir += rad * pSpl;
+            }
+        }
+    }
+
+    // (b) WorldImpulses spell shockwaves & fast wakes (only on wet texels near local water Z).
+    float impGain = uImpScale.z;
+    if (impGain > 0.0)
+    {
+        int wn = min(uImpCounts.x, 8);
+        for (int i = 0; i < wn; i++)
+        {
+            vec4 wp = uImpWavePos[i];
+            vec4 pm = uImpWaveParam[i];
+            float str = uImpWaveTint[i].w;
+            if (str <= 0.001) continue;
+            float dz = abs(wp.z - localWaterZ);
+            if (dz >= 3.2) continue;
+            float zGate = 1.0 - smoothstep(1.6, 3.2, dz);
+
+            vec2 d = worldXY - wp.xy;
+            float outer = wp.w + 2.6;
+            float d2 = dot(d, d);
+            if (d2 >= outer * outer) continue;
+
+            float dist = sqrt(max(d2, 1e-6));
+            float maxReach = CxImpWaveReach(i, d);
+            float wallGate = 1.0 - smoothstep(maxReach - 0.35, maxReach + 0.55, dist);
+            if (wallGate <= 0.001) continue;
+
+            vec2 rad = dist > 1e-3 ? d / dist : vec2(1.0, 0.0);
+            float bandW = max(0.75, wp.w * 0.20);
+            float cd = (dist - wp.w) / bandW;
+            float ring = exp(-cd * cd);
+            float cavity = 1.0 - smoothstep(max(wp.w - 0.65, 0.0), wp.w + 0.30, dist);
+            float w = str * impGain * zGate * wallGate;
+
+            vh += (pm.z * ring * 4.8 - pm.y * cavity * 3.0) * w * dt;
+            foamAdd += w * (pm.z * ring * 3.8 + pm.y * cavity * 1.2);
+            float wSpl = w * pm.z * ring * 2.5;
+            splashDrive += wSpl;
+            splashDir += rad * wSpl;
+        }
+
+        int kn = min(uImpCounts.y, 8);
+        for (int i = 0; i < kn; i++)
+        {
+            vec4 ws = uImpWakeStart[i];
+            vec4 we = uImpWakeEnd[i];
+            vec2 seg = we.xy - ws.xy;
+            float segLen2 = dot(seg, seg);
+            float tProj = segLen2 > 1e-6 ? clamp(dot(worldXY - ws.xy, seg) / segLen2, 0.0, 1.0) : 1.0;
+            vec3 closest = mix(ws.xyz, we.xyz, tProj);
+            if (obsReady)
+            {
+                vec2 wUv = CxFluidUv(closest.xy);
+                if (wUv.x > 0.002 && wUv.x < 0.998 && wUv.y > 0.002 && wUv.y < 0.998
+                    && CxRipFetchObs(wUv, refWaterZ).a < -0.5)
+                    continue;
+            }
+            float zRel = closest.z - localWaterZ;
+            if (zRel > 0.35 || zRel < -2.2) continue;
+            float zGate = (1.0 - smoothstep(0.10, 0.35, zRel)) * (1.0 - smoothstep(1.2, 2.2, max(-zRel, 0.0)));
+            if (zGate <= 1e-3) continue;
+
+            vec2 off = worldXY - closest.xy;
+            // Avoid double-counting the player's own impulse wake alongside uFlMoverPos[0].
+            if (moverCount > 0)
+            {
+                vec2 dp0 = we.xy - uFlMoverPos[0].xy;
+                if (dot(dp0, dp0) < 1.1) continue;
+            }
+            float outer = ws.w + 0.85;
+            float d2 = dot(off, off);
+            if (d2 >= outer * outer) continue;
+
+            float dist = sqrt(max(d2, 1e-6));
+            float m = 1.0 - dist / outer;
+            m = m * m;
+            vec2 rad = dist > 1e-3 ? off / dist : vec2(1.0, 0.0);
+            vec2 along = segLen2 > 1e-6 ? seg * inversesqrt(segLen2) : vec2(0.0);
+            float w = we.w * impGain * zGate * m;
+
+            vh += (m - 0.35) * w * (1.9 * dt);
+            foamAdd += w * 0.45;
+            float kSpl = w * 0.35;
+            splashDrive += kSpl;
+            splashDir += (rad * 0.7 + along * 0.4) * kSpl;
+        }
+    }
+
+    // (c) Subtle random raindrop micro-plops only when actively raining.
+    float rainRate = clamp(uFlTime.w, 0.0, 1.0);
+    if (rainRate > 0.05 && sponge > 0.15)
+    {
+        float rRain = CxRipRand(uvec3(uvec2(tc), uint(uFlCounts.w) * 13u + 7u));
+        if (rRain < rainRate * 0.0028)
+            vh -= 0.14 + 0.12 * rainRate;
+    }
+
+    vh = clamp(vh, -3.5, 3.5);
+    float hNew = clamp(hC + vh * dt, -0.28, 0.28);
+
+    if (abs(hNew) < 1e-5 && abs(vh) < 1e-4)
+    {
+        hNew = 0.0;
+        vh = 0.0;
+    }
+
+    // ---- 3. Diffused Semi-Lagrangian Advected Persistent Physical Foam ----------------------
+    // Backtrace along live ocean orbital velocity + outward wall backwash with gentle 5-tap diffusion
+    // so foam drifts into silky organic wisps rather than sitting in 1-texel grid blocks.
+    vec2 advVel = velXY * 0.52 + wallN * (wallEdge * 0.42);
+    vec2 prevUv = uv + vec2(shift) * invN - advVel * (dt * uFlOrigin.w);
+    float prevFoam = 0.0;
+    if (prevUv.x > 0.004 && prevUv.x < 0.996 && prevUv.y > 0.004 && prevUv.y < 0.996)
+    {
+        float pfC = textureLod(uFlSim, prevUv, 0.0).b;
+        float pfL = textureLod(uFlSim, prevUv - vec2(invN, 0.0), 0.0).b;
+        float pfR = textureLod(uFlSim, prevUv + vec2(invN, 0.0), 0.0).b;
+        float pfD = textureLod(uFlSim, prevUv - vec2(0.0, invN), 0.0).b;
+        float pfU = textureLod(uFlSim, prevUv + vec2(0.0, invN), 0.0).b;
+        float pf = pfC * 0.68 + (pfL + pfR + pfD + pfU) * 0.08;
+        if (!isnan(pf) && !isinf(pf)) prevFoam = clamp(pf, 0.0, 1.0);
+    }
+
+    // (i) Wave slapping solid wall, wooden post, boulder, or ship hull (gated by basin openness).
+    if (obsReady && fftReady && wallEdge > 0.20 && openness > 0.15)
+    {
+        float impact = vIntoWall * 0.72 + max(Vz0, 0.0) * 0.85 + max(Dz0, 0.0) * 1.25;
+        if (impact > 0.12)
+            foamAdd += clamp((impact - 0.12) * 1.9, 0.0, 2.2) * (wallEdge * wallEdge * openness);
+    }
+
+    // (ii) Waves washing over half-submerged beams, rocks, and ledges inside open water.
+    bool isShallowSub = obsReady && wallNLen < 0.05 && wallEdge > 0.24 && openness > 0.25;
+    if (isShallowSub && fftReady)
+    {
+        float washDrive = length(velXY) * 0.60 + abs(Vz0) * 0.80 + max(Dz0 + 0.05, 0.0) * 1.3;
+        foamAdd += clamp(washDrive * 1.3, 0.10, 2.0) * (wallEdge * openness);
+    }
+
+    // (iii) Breaking ocean whitecap crests (open windy seas only).
+    if (fftReady && fold > 0.28 && openness > 0.35 && uFlWind.z > 0.35)
+    {
+        float capBoost = clamp(smoothstep(0.35, 1.85, uFlWind.z) * openness * 1.35, 0.0, 1.5);
+        foamAdd += clamp((fold - 0.28) * 2.4, 0.0, 1.9) * capBoost;
+    }
+
+    float foam = clamp(prevFoam * exp(-0.34 * dt) * mix(0.65, 1.0, sponge) + foamAdd * dt, 0.0, 1.0);
+    float instEnergy = clamp(abs(hNew) * 6.0 + abs(vh) * 0.55 + foam * 0.5, 0.0, 1.0);
+    float energy = clamp(mix(prevC.a * exp(-1.8 * dt), instEnergy, clamp(5.0 * dt, 0.0, 1.0)), 0.0, 1.0);
+
+    // ---- 4. Physical Wave-Strike, Overtopping Spill-Over & Interactive Splash Emission ------
+    if (splashesOn && sponge > 0.08)
+    {
+        uint cap = uint(uFlCounts.y);
+        uint seedBase = uint(uFlCounts.w) * 31u + 17u;
+        float surfZ = localWaterZ + Dz0 + Dz1 * 0.45 + hNew;
+
+        // (A) Wave-vs-Obstacle Impacts & Low Quay / Ship Deck Overtopping Spill-Over (open basins only;
+        //     tight ponds & narrow creeks stay tranquil unless disturbed by wading creatures or spells).
+        if (obsReady && fftReady && wallEdge > 0.38 && wallNLen > 1e-3 && openness > 0.35)
+        {
+            vec2 perp = vec2(-wallN.y, wallN.x);
+            float obsStep = 1.0 / 256.0;
+            vec4 obsA = CxRipFetchObs(clamp(uv - wallN * (obsStep * 1.4), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsB = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.5), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsC = CxRipFetchObs(clamp(uv - wallN * (obsStep * 3.8), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsL = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.5) - perp * (obsStep * 2.2), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsR = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.5) + perp * (obsStep * 2.2), vec2(0.004), vec2(0.996)), refWaterZ);
+
+            bool hasDryWall = (obsA.a < -0.5) || (obsB.a < -0.5);
+            float zA = obsA.a < -0.5 ? obsA.r : (localWaterZ - CX_FL_OBS_Z_BELOW);
+            float zB = obsB.a < -0.5 ? obsB.r : (localWaterZ - CX_FL_OBS_Z_BELOW);
+            float wallTopZ = max(zA, zB);
+
+            // Require a genuinely wide, flat dry quay/deck (excludes narrow wooden bollards, steep rocks, and voids).
+            bool flatLedge = (obsB.a < -0.5) && (obsC.a < -0.5) && (obsL.a < -0.5) && (obsR.a < -0.5)
+                          && zB > localWaterZ - 0.02 && zB < refWaterZ + 3.2
+                          && abs(obsC.r - zB) < 0.18
+                          && abs(obsL.r - zB) < 0.18
+                          && abs(obsR.r - zB) < 0.18;
+
+            float waveZ = localWaterZ + Dz0 + Dz1 * 0.5;
+            float vUp = max(Vz0, 0.0);
+            float strike = vIntoWall * 0.85 + vUp * 1.15;
+
+            if (hasDryWall && strike > 0.32 && Dz0 > 0.035 && wallTopZ > localWaterZ - 0.02 && wallTopZ < refWaterZ + 3.2)
+            {
+                uint burstTick = uint(floor(uFlTime.y * 2.8));
+                float patchGate = CxRipRand(uvec3(uvec2(tc / 4), burstTick + 97u));
+                float rTrig = CxRipRand(uvec3(uvec2(tc), seedBase + 41u));
+                float burstMult = patchGate > 0.58 ? 1.35 : 0.10;
+                float trigProb = clamp((strike - 0.32) * 0.014 * uFlLook.w * wallEdge * burstMult, 0.0, 0.020);
+
+                if (rTrig < trigProb)
+                {
+                    float rPick = CxRipRand(uvec3(uvec2(tc), seedBase + 42u));
+                    bool isOvertop = flatLedge && (waveZ >= wallTopZ - 0.22) && (wallTopZ < localWaterZ + 0.55);
+
+                    if (isOvertop)
+                    {
+                        // Case A: Overtopping water arcs + spray + foam wash + lingering standing water puddle!
+                        int nDrops = 2 + int(rPick * 2.5);
+                        for (int k = 0; k < 4; k++)
+                        {
+                            if (k >= nDrops) break;
+                            uint ks = seedBase + 50u + uint(k) * 7u;
+                            float ra = CxRipRand(uvec3(uvec2(tc), ks + 1u));
+                            float rb = CxRipRand(uvec3(uvec2(tc), ks + 2u));
+                            float rc = CxRipRand(uvec3(uvec2(tc), ks + 3u));
+                            vec2 horiz = -wallN * (0.38 + 0.65 * ra) + perp * ((rb - 0.5) * 0.85);
+                            float upSpd = 0.85 + 0.95 * clamp(strike, 0.32, 1.6) * (0.65 + 0.45 * rc);
+                            vec3 pPos = vec3(worldXY + perp * ((rb - 0.5) * dx * 1.2),
+                                             max(surfZ, wallTopZ - 0.12) + 0.04);
+                            CxRipSpawn(cap, pPos, vec3(horiz, upSpd), mix(0.45, 0.95, rc),
+                                       mix(0.026, 0.052, ra), 0.0, rc, localWaterZ);
+                        }
+
+                        // Soft frothy spray plume curling over the stone curb / ship rail.
+                        float ra = CxRipRand(uvec3(uvec2(tc), seedBase + 91u));
+                        float rb = CxRipRand(uvec3(uvec2(tc), seedBase + 92u));
+                        float rc = CxRipRand(uvec3(uvec2(tc), seedBase + 93u));
+                        vec2 horiz = -wallN * (0.40 + 0.52 * ra) + perp * ((rb - 0.5) * 0.65);
+                        vec3 sPos = vec3(worldXY + perp * ((rb - 0.5) * dx), max(surfZ, wallTopZ - 0.06) + 0.08);
+                        CxRipSpawn(cap, sPos, vec3(horiz, 0.75 + 0.80 * clamp(strike, 0.32, 1.5)),
+                                   mix(0.55, 1.05, rc), mix(0.16, 0.28, ra), 1.0, rb, wallTopZ);
+
+                        // Frothy receding foam wash sheet spilling onto the wet quay lip / ship deck.
+                        float rd = CxRipRand(uvec3(uvec2(tc), seedBase + 111u));
+                        float re = CxRipRand(uvec3(uvec2(tc), seedBase + 112u));
+                        float rf = CxRipRand(uvec3(uvec2(tc), seedBase + 113u));
+                        vec2 spillXY = worldXY - wallN * (0.34 + 0.42 * rd) + perp * ((re - 0.5) * 0.32);
+                        vec3 washPos = vec3(spillXY, wallTopZ + 0.022);
+                        vec3 washVel = vec3(-wallN * (0.36 + 0.28 * rf) + perp * ((re - 0.5) * 0.18), 0.0);
+                        CxRipSpawn(cap, washPos, washVel, mix(2.0, 3.2, rd),
+                                   mix(0.30, 0.50, rf), 4.0, re, wallTopZ);
+
+                        // Lingering glistening standing water puddle pooled directly where the wave spilled over.
+                        vec3 pudPos = vec3(spillXY - wallN * (0.20 + 0.28 * rf), wallTopZ + 0.015);
+                        CxRipSpawn(cap, pudPos, vec3(0.0), mix(16.0, 24.0, rd),
+                                   mix(0.54, 0.92, rf), 2.0, fract(re + 0.37), wallTopZ);
+                    }
+                    else
+                    {
+                        // Case B: High stone wall, wooden piling, boulder, or ship hull impact splash!
+                        int nDrops = 2 + int(rPick * 2.2);
+                        for (int k = 0; k < 4; k++)
+                        {
+                            if (k >= nDrops) break;
+                            uint ks = seedBase + 120u + uint(k) * 7u;
+                            float ra = CxRipRand(uvec3(uvec2(tc), ks + 1u));
+                            float rb = CxRipRand(uvec3(uvec2(tc), ks + 2u));
+                            float rc = CxRipRand(uvec3(uvec2(tc), ks + 3u));
+                            vec2 horiz = wallN * (0.35 + 0.75 * ra) + perp * ((rb - 0.5) * 0.95);
+                            float upSpd = 0.95 + 1.35 * clamp(strike, 0.32, 1.6) * (0.60 + 0.50 * rc);
+                            vec3 pPos = vec3(worldXY + wallN * 0.06 + perp * ((rb - 0.5) * dx), surfZ + 0.04);
+                            CxRipSpawn(cap, pPos, vec3(horiz, upSpd), mix(0.45, 0.95, rc),
+                                       mix(0.024, 0.048, ra), 0.0, rc, localWaterZ);
+                        }
+
+                        // Crisp rebounding spray mist puff.
+                        float ra = CxRipRand(uvec3(uvec2(tc), seedBase + 151u));
+                        float rb = CxRipRand(uvec3(uvec2(tc), seedBase + 152u));
+                        float rc = CxRipRand(uvec3(uvec2(tc), seedBase + 153u));
+                        vec2 horiz = wallN * (0.35 + 0.50 * ra) + perp * ((rb - 0.5) * 0.65);
+                        vec3 mPos = vec3(worldXY + wallN * 0.08, surfZ + 0.08);
+                        CxRipSpawn(cap, mPos, vec3(horiz, 0.75 + 0.95 * clamp(strike, 0.32, 1.5)),
+                                   mix(0.50, 0.95, rc), mix(0.14, 0.24, rb), 1.0, ra, localWaterZ);
+                    }
+                }
+            }
+        }
+
+        // (A2) Shallow half-submerged wooden beams & rocks: only churn splashes on strong crests/storms.
+        if (isShallowSub && fftReady && Dz0 > 0.07)
+        {
+            float subChurn = length(velXY) * 0.65 + max(Vz0, 0.0) * 1.1;
+            if (subChurn > 0.42)
+            {
+                float rSub = CxRipRand(uvec3(uvec2(tc), seedBase + 171u));
+                float subProb = clamp((subChurn - 0.42) * 0.012 * uFlLook.w, 0.0, 0.012);
+                if (rSub < subProb)
+                {
+                    float ra = CxRipRand(uvec3(uvec2(tc), seedBase + 172u));
+                    float rb = CxRipRand(uvec3(uvec2(tc), seedBase + 173u));
+                    float rc = CxRipRand(uvec3(uvec2(tc), seedBase + 174u));
+                    float ang = ra * 6.2831853;
+                    vec2 outDir = vec2(cos(ang), sin(ang));
+                    vec3 pPos = vec3(worldXY, surfZ + 0.03);
+                    CxRipSpawn(cap, pPos, vec3(outDir * mix(0.45, 1.25, rb), mix(1.0, 2.2, rc)),
+                               mix(0.45, 0.95, rc), mix(0.020, 0.042, rb), 0.0, ra, localWaterZ);
+                    if (rb > 0.55)
+                    {
+                        CxRipSpawn(cap, pPos + vec3(0.0, 0.0, 0.05),
+                                   vec3(outDir * 0.35 + velXY * 0.35, mix(0.65, 1.25, rc)),
+                                   mix(0.50, 0.95, ra), mix(0.14, 0.24, rc), 1.0, rb, localWaterZ);
+                    }
+                }
+            }
+        }
+
+        // (B) Wading creatures & spell shockwave plumes (speed-gated: only brisk running/sprinting splashes).
+        float evt = splashDrive * uFlLook.w;
+        if (evt > 0.42)
+        {
+            float r0 = CxRipRand(uvec3(uvec2(tc), seedBase + 11u));
+            float prob = clamp((evt - 0.42) * 0.032, 0.0, 0.11);
+            if (r0 < prob)
+            {
+                float r1 = CxRipRand(uvec3(uvec2(tc), seedBase + 12u));
+                float r2 = CxRipRand(uvec3(uvec2(tc), seedBase + 13u));
+                float r3 = CxRipRand(uvec3(uvec2(tc), seedBase + 14u));
+                float r4 = CxRipRand(uvec3(uvec2(tc), seedBase + 15u));
+
+                float ang = r1 * 6.2831853;
+                vec2 rndDir = vec2(cos(ang), sin(ang));
+                vec2 baseDir = dot(splashDir, splashDir) > 1e-4 ? normalize(splashDir) : rndDir;
+                vec2 outDir = normalize(mix(baseDir, rndDir, 0.38));
+
+                float eClamp = clamp(evt, 0.42, 2.2);
+                float upSpd = mix(0.95, 2.6, clamp(r2 * 0.55 + (eClamp - 0.42) * 0.30, 0.0, 1.0));
+                float horizSpd = mix(0.55, 1.65, r3) * (0.60 + 0.30 * eClamp);
+                vec3 pPos = vec3(worldXY + (vec2(r1, r2) - 0.5) * dx, surfZ + 0.03);
+                CxRipSpawn(cap, pPos, vec3(outDir * horizSpd, upSpd), mix(0.38, 0.80, r4),
+                           mix(0.018, 0.038, r3), 0.0, r4, localWaterZ);
+
+                // Subtle spray mist only on strong sprinting or spell shockwaves (never misty fog clouds from walking).
+                if (evt > 0.95 && r3 > 0.72)
+                {
+                    vec3 mVel = vec3(outDir * (horizSpd * 0.38), mix(0.55, 1.20, r2));
+                    CxRipSpawn(cap, pPos + vec3(0.0, 0.0, 0.04), mVel, mix(0.35, 0.70, r4),
+                               mix(0.10, 0.18, r1), 1.0, r2, localWaterZ);
+                }
+            }
+        }
+
+        // (C) High-wind breaking FFT crests: sea spray torn off steep whitecaps in genuine storms only.
+        if (fftReady && uFlWind.z > 0.85 && fold > 0.55)
+        {
+            float r0 = CxRipRand(uvec3(uvec2(tc), seedBase + 29u));
+            float crestProb = clamp((fold - 0.45) * (uFlWind.z - 0.65) * 0.018 * uFlLook.w, 0.0, 0.022);
+            if (r0 < crestProb)
+            {
+                float r1 = CxRipRand(uvec3(uvec2(tc), seedBase + 30u));
+                float r2 = CxRipRand(uvec3(uvec2(tc), seedBase + 31u));
+                float r3 = CxRipRand(uvec3(uvec2(tc), seedBase + 32u));
+                vec2 wDir = length(uFlWind.xy) > 1e-4 ? normalize(uFlWind.xy) : vec2(0.82, 0.57);
+                float angOff = (r1 - 0.5) * 0.85;
+                float cs = cos(angOff), sn = sin(angOff);
+                vec2 outDir = vec2(wDir.x * cs - wDir.y * sn, wDir.x * sn + wDir.y * cs);
+                vec3 pPos = vec3(worldXY, surfZ + 0.03);
+                vec3 pVel = vec3(outDir * mix(1.0, 2.5, r2), mix(1.0, 2.2, r3));
+                CxRipSpawn(cap, pPos, pVel, mix(0.40, 0.85, r3), mix(0.018, 0.036, r2), 0.0, r3, localWaterZ);
+            }
+        }
+    }
+
+    vec4 outState = vec4(hNew, vh, foam, energy);
+    if (any(isnan(outState)) || any(isinf(outState)))
+        outState = vec4(0.0);
+
+    imageStore(uFlSimOut, tc, outState);
+}

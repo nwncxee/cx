@@ -8,15 +8,46 @@ namespace CX.Alloy;
 internal static class Water
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled;
+    internal static readonly Knob<bool> Enabled, Fluid, Splashes;
+    internal static readonly Knob<string> FluidQuality;
+    internal static readonly Knob<float> Caustics, Foam, Clarity;
+
+    /// <summary>The <see cref="FluidQuality"/> dropdown values, cheapest first.</summary>
+    internal static readonly string[] QualityLevels = ["Low", "Medium", "High"];
 
     static Water()
     {
-        G = KnobGroup.Declare("water", "Graphics", "World", master: "Water",
+        G = KnobGroup.Declare("water", "Graphics", "Environment", master: "Water",
             masterHelp: "Draw water (the stock water shader, reflecting the finished frame). Off, no water is drawn "
                       + "at all: there is no stock water pass left behind it, so this is a cfg-only switch.",
-            masterTier: Tier.ChatOnly, order: 346, title: "Water", alloyOnly: true);
+            masterTier: Tier.ChatOnly, order: 648, title: "Water", alloyOnly: true);
         Enabled = G.Master!.AllowServer();
-        G.Status = FrameSnapshot.Describe;
+        G.Status = Describe;
+
+        Fluid = G.Toggle("fluid", "Fluid water simulation", false, Tier.User, Effect.Live,
+            help: "Replaces stock water with GPU shallow-water fluid simulation: physical waves, shore foam, refracted seabed caustics, subsurface scattering, wakes, and splashes. Off keeps stock water.")
+            .AllowServer();
+        FluidQuality = G.Dropdown("fluid_quality", "Fluid simulation detail", QualityLevels, "Medium",
+            tier: Tier.Advanced, effect: Effect.Live,
+            help: "Grid resolution, solver substeps, and splash particle budget for simulated fluid water.")
+            .Ladder(Quality.Effects, "Low", "Medium", "High", "High").AllowServer();
+        Splashes = G.Toggle("splashes", "Water splashes & spray", true, Tier.User, Effect.Live,
+            help: "GPU ballistic water droplets and shore spray from wading creatures, spell impacts, and breaking waves, wetting nearby ground on landing.")
+            .AllowServer();
+        Caustics = G.Slider("caustics", "Underwater caustics", 0f, 2f, 0.1f, 1f,
+            tier: Tier.Advanced, effect: Effect.Live,
+            help: "Brightness of animated light patterns refracted through waves onto submerged riverbeds and shores. 0 = off.")
+            .AllowServer();
+        Foam = G.Slider("foam", "Shore & crest foam", 0f, 2f, 0.1f, 1f,
+            tier: Tier.Advanced, effect: Effect.Live,
+            help: "Intensity of sea foam along shorelines, obstacles, wakes, and breaking wave crests. 0 = off.")
+            .AllowServer();
+        Clarity = G.Slider("clarity", "Water clarity", 0.2f, 3f, 0.1f, 1f,
+            tier: Tier.Advanced, effect: Effect.Live,
+            help: "How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea.")
+            .AllowServer();
     }
+
+    private static string Describe()
+        => FluidWater.Active ? $"{FrameSnapshot.Describe()}  |  {FluidWater.Describe()}" : FrameSnapshot.Describe();
 }

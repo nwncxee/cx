@@ -1,0 +1,640 @@
+//! C ABI exports for the Verus-verified fluid water simulation controller, FFT wind state,
+//! and crack-free water mesh subdivider (`cx_core::fluid_water`, `managed/Framework/RustHost.FluidWater.cs`).
+//!
+//! All struct outputs are returned via caller-owned out-pointers for Win64 ABI compliance, and
+//! every pointer/slice boundary validates nullness, alignment, and length bounds for Miri safety.
+
+use alloc::boxed::Box;
+use core::mem::size_of;
+
+use cx_core::fluid_water::{
+    FluidBlockRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS, MAX_SUBSTEPS_CAP,
+    MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, quality_spec, subdiv_stride_valid,
+    subdivide_water_triangles, ubo_slice_offset, ubo_slice_stride,
+};
+
+#[inline]
+unsafe fn slice_from_raw<'a, T>(ptr: *const T, len: usize) -> Option<&'a [T]> {
+    if len == 0 {
+        return Some(&[]);
+    }
+    let elem = size_of::<T>();
+    if ptr.is_null() || !ptr.is_aligned() || elem == 0 || len > (isize::MAX as usize) / elem {
+        return None;
+    }
+    Some(unsafe { core::slice::from_raw_parts(ptr, len) })
+}
+
+#[inline]
+unsafe fn slice_from_raw_mut<'a, T>(ptr: *mut T, len: usize) -> Option<&'a mut [T]> {
+    if len == 0 {
+        return Some(&mut []);
+    }
+    let elem = size_of::<T>();
+    if ptr.is_null() || !ptr.is_aligned() || elem == 0 || len > (isize::MAX as usize) / elem {
+        return None;
+    }
+    Some(unsafe { core::slice::from_raw_parts_mut(ptr, len) })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_new() -> *mut FluidWaterCore {
+    Box::into_raw(Box::new(FluidWaterCore::new()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_free(ptr: *mut FluidWaterCore) {
+    if !ptr.is_null() && ptr.is_aligned() {
+        unsafe { drop(Box::from_raw(ptr)) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_reset(ptr: *mut FluidWaterCore) {
+    if !ptr.is_null() && ptr.is_aligned() {
+        unsafe { (*ptr).reset() };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_quality_spec(tier: u8, out: *mut QualitySpec) -> u8 {
+    if out.is_null() || !out.is_aligned() {
+        return 0;
+    }
+    unsafe { *out = quality_spec(tier) };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_ubo_stride(block_bytes: usize) -> usize {
+    if block_bytes > MAX_UBO_BLOCK_BYTES {
+        return 0;
+    }
+    ubo_slice_stride(block_bytes)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_ubo_offset(slice_idx: u32, block_bytes: usize) -> usize {
+    if slice_idx > MAX_SUBSTEPS_CAP || block_bytes > MAX_UBO_BLOCK_BYTES {
+        return 0;
+    }
+    ubo_slice_offset(slice_idx, block_bytes)
+}
+
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_frame(
+    ptr: *mut FluidWaterCore,
+    scene_id: u32,
+    frame_seq: i32,
+    quality_tier: u8,
+    focus_x: f32,
+    focus_y: f32,
+    focus_z: f32,
+    wind_x: f32,
+    wind_y: f32,
+    rain_rate: f32,
+    dt: f32,
+    out_summary: *mut FluidFrameSummary,
+) -> u8 {
+    if ptr.is_null() || !ptr.is_aligned() || out_summary.is_null() || !out_summary.is_aligned() {
+        return 0;
+    }
+    let core = unsafe { &mut *ptr };
+    let summary = core.advance_frame(
+        scene_id,
+        frame_seq,
+        quality_tier,
+        focus_x,
+        focus_y,
+        focus_z,
+        wind_x,
+        wind_y,
+        rain_rate,
+        dt,
+    );
+    unsafe { *out_summary = summary };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_set_movers(
+    ptr: *mut FluidWaterCore,
+    pos: *const [f32; 4],
+    vel: *const [f32; 4],
+    count: u32,
+) {
+    if ptr.is_null() || !ptr.is_aligned() {
+        return;
+    }
+    let core = unsafe { &mut *ptr };
+    if count == 0 {
+        core.clear_movers();
+        return;
+    }
+    let n = (count as usize).min(MAX_MOVERS);
+    let Some(pos_slice) = (unsafe { slice_from_raw(pos, n) }) else {
+        return;
+    };
+    let Some(vel_slice) = (unsafe { slice_from_raw(vel, n) }) else {
+        return;
+    };
+    core.set_movers(pos_slice, vel_slice);
+}
+
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_pack_block(
+    ptr: *mut FluidWaterCore,
+    substep_idx: u32,
+    consume_reset: u8,
+    splashes_on: u8,
+    clarity: f32,
+    caustics: f32,
+    foam: f32,
+    splash_strength: f32,
+    out_block: *mut FluidBlockRaw,
+) -> u8 {
+    if ptr.is_null() || !ptr.is_aligned() || out_block.is_null() || !out_block.is_aligned() {
+        return 0;
+    }
+    let core = unsafe { &mut *ptr };
+    let block = core.pack_block(
+        substep_idx,
+        consume_reset != 0,
+        splashes_on != 0,
+        clarity,
+        caustics,
+        foam,
+        splash_strength,
+    );
+    unsafe { *out_block = block };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_take_fft_init_dirty(core: *mut FluidWaterCore) -> u8 {
+    if core.is_null() || !core.is_aligned() {
+        return 0;
+    }
+    u8::from(unsafe { (*core).take_fft_init_dirty() })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_mark_fft_init_dirty(core: *mut FluidWaterCore) {
+    if !core.is_null() && core.is_aligned() {
+        unsafe { (*core).mark_fft_init_dirty() };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_set_fft_ready(core: *mut FluidWaterCore, ready: u8) {
+    if !core.is_null() && core.is_aligned() {
+        unsafe { (*core).set_fft_ready(ready != 0) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_set_water_z(core: *mut FluidWaterCore, water_z: f32) {
+    if !core.is_null() && core.is_aligned() {
+        unsafe { (*core).set_water_z(water_z) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_set_wave_scale(
+    core: *mut FluidWaterCore,
+    wave_scale: f32,
+) {
+    if !core.is_null() && core.is_aligned() {
+        unsafe { (*core).set_wave_scale(wave_scale) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_take_obs_dirty(core: *mut FluidWaterCore) -> u8 {
+    if core.is_null() || !core.is_aligned() {
+        return 0;
+    }
+    u8::from(unsafe { (*core).take_obs_dirty() })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_mark_obs_dirty(core: *mut FluidWaterCore) {
+    if !core.is_null() && core.is_aligned() {
+        unsafe { (*core).mark_obs_dirty() };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_set_obs_ready(core: *mut FluidWaterCore, ready: u8) {
+    if !core.is_null() && core.is_aligned() {
+        unsafe { (*core).set_obs_ready(ready != 0) };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_subdivide(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    world_scale: f32,
+    max_edge_m: f32,
+    draw_slot: f32,
+    out_verts: *mut SubdivWaterVert,
+    out_cap_verts: u32,
+) -> u32 {
+    if !subdiv_stride_valid(vert_stride_floats)
+        || vert_count == 0
+        || index_count < 3
+        || out_cap_verts < 3
+    {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_verts, out_cap_verts as usize) })
+    else {
+        return 0;
+    };
+
+    subdivide_water_triangles(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        world_scale,
+        max_edge_m,
+        draw_slot,
+        out_slice,
+    ) as u32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_util::MisalignedBuf;
+    use alloc::vec;
+    use cx_core::fluid_water::{
+        FLAG_FFT_READY, FLAG_OBS_READY, FLAG_RESET, FLAG_SPLASHES, FLUID_BLOCK_BYTES,
+        OCEAN_CHOP_SCALE, OCEAN_L0_M, OCEAN_L1_M, QUALITY_HIGH, QUALITY_LOW, QUALITY_MEDIUM,
+        SUBDIV_VERT_BYTES,
+    };
+
+    #[test]
+    fn fluid_water_ffi_lifecycle_is_miri_clean() {
+        let mut spec = QualitySpec::default();
+        assert_eq!(
+            unsafe { cxrs_fluid_water_quality_spec(QUALITY_LOW, &raw mut spec) },
+            1
+        );
+        assert_eq!(spec.grid_size, 128);
+        assert_eq!(spec.world_span_m, 32);
+        assert_eq!(spec.particle_cap, 2048);
+        assert_eq!(spec.snap_cells, 8);
+        assert_eq!(spec.max_edge_mm, 750);
+
+        assert_eq!(
+            unsafe { cxrs_fluid_water_quality_spec(QUALITY_HIGH, &raw mut spec) },
+            1
+        );
+        assert_eq!(spec.grid_size, 256);
+        assert_eq!(spec.world_span_m, 64);
+        assert_eq!(spec.particle_cap, 8192);
+        assert_eq!(spec.snap_cells, 8);
+        assert_eq!(spec.max_edge_mm, 380);
+
+        assert_eq!(FLUID_BLOCK_BYTES, 624);
+        assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
+        assert_eq!(cxrs_fluid_water_ubo_stride(FLUID_BLOCK_BYTES), 768);
+        assert_eq!(cxrs_fluid_water_ubo_offset(2, FLUID_BLOCK_BYTES), 1536);
+        assert_eq!(cxrs_fluid_water_ubo_offset(99, FLUID_BLOCK_BYTES), 0);
+
+        let core = cxrs_fluid_water_new();
+        assert!(!core.is_null());
+
+        unsafe {
+            let mut summary = FluidFrameSummary::default();
+            assert_eq!(
+                cxrs_fluid_water_frame(
+                    core,
+                    7,
+                    1,
+                    QUALITY_MEDIUM,
+                    12.0,
+                    24.0,
+                    0.5,
+                    1.0,
+                    0.0,
+                    0.3,
+                    0.016667,
+                    &raw mut summary,
+                ),
+                1
+            );
+            assert_eq!(summary.grid_size, 256);
+            assert_eq!(summary.world_span_m, 32);
+            assert_eq!(summary.max_edge_mm, 500);
+            assert_eq!(summary.substeps, 1);
+            assert_eq!(summary.needs_reset, 1);
+            assert_eq!(summary.fft_init_dirty, 1);
+            assert_eq!(summary.fft_ready, 0);
+            assert_eq!(summary.obs_dirty, 1);
+            assert_eq!(summary.obs_ready, 0);
+
+            assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core), 1);
+            assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core), 0);
+            cxrs_fluid_water_mark_fft_init_dirty(core);
+            assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core), 1);
+
+            assert_eq!(cxrs_fluid_water_take_obs_dirty(core), 1);
+            assert_eq!(cxrs_fluid_water_take_obs_dirty(core), 0);
+            cxrs_fluid_water_mark_obs_dirty(core);
+            assert_eq!(cxrs_fluid_water_take_obs_dirty(core), 1);
+
+            cxrs_fluid_water_set_wave_scale(core, 2.25);
+            assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core), 1);
+            assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core), 0);
+
+            cxrs_fluid_water_set_fft_ready(core, 1);
+            cxrs_fluid_water_set_obs_ready(core, 1);
+            cxrs_fluid_water_set_water_z(core, 1.5);
+
+            let pos = [[12.0, 24.0, 0.5, 0.5]];
+            let vel = [[2.0, 0.0, 0.0, 1.0]];
+            cxrs_fluid_water_set_movers(core, pos.as_ptr(), vel.as_ptr(), 1);
+
+            let mut block = FluidBlockRaw::default();
+            assert_eq!(
+                cxrs_fluid_water_pack_block(core, 0, 1, 1, 0.9, 0.7, 0.5, 0.8, &raw mut block),
+                1
+            );
+            assert_eq!(
+                block.counts[2],
+                FLAG_RESET | FLAG_SPLASHES | FLAG_FFT_READY | FLAG_OBS_READY
+            );
+            assert_eq!(block.counts[0], 1);
+            assert!((block.wind[3] - 2.25).abs() < 1e-4);
+            assert_eq!(
+                block.ocean,
+                [OCEAN_L0_M, OCEAN_L1_M, OCEAN_CHOP_SCALE, 1.5]
+            );
+            assert_eq!(block.mover_pos[0], pos[0]);
+            assert_eq!(block.mover_vel[0], vel[0]);
+
+            cxrs_fluid_water_set_movers(core, core::ptr::null(), core::ptr::null(), 0);
+            assert_eq!(
+                cxrs_fluid_water_pack_block(core, 1, 0, 0, 0.9, 0.7, 0.5, 0.8, &raw mut block),
+                1
+            );
+            assert_eq!(block.counts[0], 0);
+            assert_eq!(block.counts[2], FLAG_FFT_READY | FLAG_OBS_READY);
+
+            // Exercise water mesh subdivision across FFI (4m x 4m horizontal quad -> <= 1.0m edges).
+            let quad_verts: [f32; 32] = [
+                0.0, 0.0, 1.5, 0.0, 0.0, 1.0, 0.0, 0.0,
+                4.0, 0.0, 1.5, 0.0, 0.0, 1.0, 1.0, 0.0,
+                4.0, 4.0, 1.5, 0.0, 0.0, 1.0, 1.0, 1.0,
+                0.0, 4.0, 1.5, 0.0, 0.0, 1.0, 0.0, 1.0,
+            ];
+            let quad_idx: [u16; 6] = [0, 1, 2, 0, 2, 3];
+            let mut out_verts = vec![SubdivWaterVert::default(); 512];
+            let written = cxrs_fluid_water_subdivide(
+                quad_verts.as_ptr(),
+                8,
+                4,
+                quad_idx.as_ptr(),
+                6,
+                1.0,
+                1.0,
+                5.0,
+                out_verts.as_mut_ptr(),
+                512,
+            );
+            assert!(written > 6 && written % 3 == 0);
+            assert_eq!(out_verts[0].draw_slot, 5.0);
+
+            cxrs_fluid_water_reset(core);
+            cxrs_fluid_water_free(core);
+        }
+    }
+
+    #[test]
+    fn fluid_water_ffi_guards_null_and_misaligned_pointers() {
+        let mut mis_spec = MisalignedBuf::<64>::zeroed();
+        let mut mis_sum = MisalignedBuf::<64>::zeroed();
+        let mut mis_blk = MisalignedBuf::<1024>::zeroed();
+        let mis_f32 = MisalignedBuf::<64>::zeroed();
+        let mis_u16 = MisalignedBuf::<64>::zeroed();
+        let mut mis_vert = MisalignedBuf::<128>::zeroed();
+        let mis_vec4 = MisalignedBuf::<64>::zeroed();
+
+        let core = cxrs_fluid_water_new();
+        assert!(!core.is_null());
+
+        unsafe {
+            assert_eq!(cxrs_fluid_water_quality_spec(0, core::ptr::null_mut()), 0);
+            assert_eq!(
+                cxrs_fluid_water_quality_spec(0, mis_spec.mut_ptr::<QualitySpec>()),
+                0
+            );
+
+            let mut summary = FluidFrameSummary::default();
+            assert_eq!(
+                cxrs_fluid_water_frame(
+                    core::ptr::null_mut(),
+                    1,
+                    0,
+                    1,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.016,
+                    &raw mut summary,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_frame(
+                    core,
+                    1,
+                    0,
+                    1,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.0,
+                    0.016,
+                    mis_sum.mut_ptr::<FluidFrameSummary>(),
+                ),
+                0
+            );
+
+            assert_eq!(
+                cxrs_fluid_water_pack_block(
+                    core,
+                    0,
+                    1,
+                    1,
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    mis_blk.mut_ptr::<FluidBlockRaw>(),
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_pack_block(
+                    core::ptr::null_mut(),
+                    0,
+                    1,
+                    1,
+                    1.0,
+                    1.0,
+                    1.0,
+                    1.0,
+                    core::ptr::null_mut(),
+                ),
+                0
+            );
+
+            // Null / misaligned FFT, obstacle, wave_scale, and water_z helpers are no-ops.
+            assert_eq!(cxrs_fluid_water_take_fft_init_dirty(core::ptr::null_mut()), 0);
+            cxrs_fluid_water_mark_fft_init_dirty(core::ptr::null_mut());
+            cxrs_fluid_water_set_fft_ready(core::ptr::null_mut(), 1);
+            cxrs_fluid_water_set_water_z(core::ptr::null_mut(), 1.0);
+            cxrs_fluid_water_set_wave_scale(core::ptr::null_mut(), 1.5);
+            assert_eq!(cxrs_fluid_water_take_obs_dirty(core::ptr::null_mut()), 0);
+            cxrs_fluid_water_mark_obs_dirty(core::ptr::null_mut());
+            cxrs_fluid_water_set_obs_ready(core::ptr::null_mut(), 1);
+            let mis_core = mis_blk.mut_ptr::<FluidWaterCore>();
+            cxrs_fluid_water_set_wave_scale(mis_core, 2.0);
+            assert_eq!(cxrs_fluid_water_take_obs_dirty(mis_core), 0);
+            cxrs_fluid_water_mark_obs_dirty(mis_core);
+            cxrs_fluid_water_set_obs_ready(mis_core, 1);
+
+            // Misaligned movers ignored cleanly.
+            cxrs_fluid_water_set_movers(
+                core,
+                mis_vec4.ptr::<[f32; 4]>(),
+                mis_vec4.ptr::<[f32; 4]>(),
+                1,
+            );
+
+            // Subdivision guards: null, misaligned, invalid stride, zero/tiny caps.
+            let valid_verts = [0.0f32; 24];
+            let valid_idx = [0u16, 1, 2];
+            let mut valid_out = [SubdivWaterVert::default(); 12];
+            assert_eq!(
+                cxrs_fluid_water_subdivide(
+                    core::ptr::null(),
+                    8,
+                    3,
+                    valid_idx.as_ptr(),
+                    3,
+                    1.0,
+                    0.5,
+                    0.0,
+                    valid_out.as_mut_ptr(),
+                    12,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_subdivide(
+                    mis_f32.ptr::<f32>(),
+                    8,
+                    3,
+                    valid_idx.as_ptr(),
+                    3,
+                    1.0,
+                    0.5,
+                    0.0,
+                    valid_out.as_mut_ptr(),
+                    12,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_subdivide(
+                    valid_verts.as_ptr(),
+                    8,
+                    3,
+                    mis_u16.ptr::<u16>(),
+                    3,
+                    1.0,
+                    0.5,
+                    0.0,
+                    valid_out.as_mut_ptr(),
+                    12,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_subdivide(
+                    valid_verts.as_ptr(),
+                    8,
+                    3,
+                    valid_idx.as_ptr(),
+                    3,
+                    1.0,
+                    0.5,
+                    0.0,
+                    mis_vert.mut_ptr::<SubdivWaterVert>(),
+                    3,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_subdivide(
+                    valid_verts.as_ptr(),
+                    7,
+                    3,
+                    valid_idx.as_ptr(),
+                    3,
+                    1.0,
+                    0.5,
+                    0.0,
+                    valid_out.as_mut_ptr(),
+                    12,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_subdivide(
+                    valid_verts.as_ptr(),
+                    8,
+                    3,
+                    valid_idx.as_ptr(),
+                    3,
+                    1.0,
+                    0.5,
+                    0.0,
+                    valid_out.as_mut_ptr(),
+                    2,
+                ),
+                0
+            );
+
+            cxrs_fluid_water_reset(core::ptr::null_mut());
+            cxrs_fluid_water_free(core::ptr::null_mut());
+            cxrs_fluid_water_free(core);
+        }
+    }
+}

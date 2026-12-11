@@ -19,7 +19,7 @@ internal static class UboSlots
 
     /// <summary>Persistent: bound once per pass and read by every program in it without a rebind, so each
     /// owns its point outright and nothing else may bind there.</summary>
-    internal const uint Pass = 0, ProbeSh = 1, Engine = 2, Impulses = 5;
+    internal const uint Pass = 0, ProbeSh = 1, Engine = 2, Impulses = 5, Fluid = 6;
 
     /// <summary>The first shared point. Everything from here up is bound by its own pass right before its
     /// draw or dispatch, so two passes that never run inside one another may share a point -- provided no one
@@ -45,6 +45,7 @@ internal static class UboSlots
         ["CxProbeSh"] = (ProbeSh, []),
         ["CxEngine"] = (Engine, []),
         ["CxImpulses"] = (Impulses, []),
+        ["CxFluid"] = (Fluid, []),
         ["CxCull"] = (Cull, ["cx_cullblk.glsl", "cx_cull_c.glsl", "cx_cullsort_c.glsl"]),
         ["CxDeferred"] = (Deferred, ["cx_defblk.glsl", "cx_deferred_cs.glsl", "cx_moverdebt.glsl", "cx_moverapply.glsl", "cx_airdust_cs.glsl",
                                    "cx_airdustup.glsl"]),
@@ -101,6 +102,7 @@ internal static class UboSlots
         SsaoBlock.Pin(check);
         GatherBlock.Pin(check);
         ImpulseBlock.Pin(check);
+        FluidBlock.Pin(check);
         // ...and the override guard's own predicate, against hand-written texts: an override of a stage that
         // reads the block is refused for a member left loose, the SAME text is left alone as an override of a
         // stage whose member was always loose, a stale block body is refused, and the shipped stages pass.

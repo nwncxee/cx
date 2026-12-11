@@ -23,6 +23,7 @@ pub mod dds;
 pub mod dirty_spans;
 pub mod draw_recipe;
 pub mod emitter_pool;
+pub mod fluid_water;
 pub mod frame_plan;
 pub mod frame_zones;
 pub mod gait_clip;

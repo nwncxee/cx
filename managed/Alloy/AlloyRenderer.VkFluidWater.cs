@@ -1,0 +1,1374 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.InteropServices;
+using CX.Alloy.Db;
+using CX.Framework;
+using CX.Graphics;
+using CX.Graphics.Rhi;
+using CX.Rhi;
+
+namespace CX.Alloy;
+
+/// <summary>
+/// Vulkan resources and execution for the Option 1 industry-standard water architecture:
+/// pure Vulkan 1.3 compute dual-cascade 256x256 FFT ocean (<c>cx_flfft_init_cs</c>, <c>cx_flfft_spec_cs</c>,
+/// <c>cx_flfft_h_cs</c>, <c>cx_flfft_v_cs</c>, <c>cx_flfft_pack_cs</c>), solid-only top-down obstacle heightmap
+/// (<c>cx_flobs_cs</c>), layered local interactive ripple/wake simulation (<c>cx_flrip_cs</c>), subdivided real scene
+/// water meshes drawn through <see cref="VkPrograms.Id.WaterFluid"/>, and GPU ballistic splash particles
+/// (<c>cx_flpart_cs</c>, <c>cx_flpart_vs</c>/<c>cx_flpart_fs</c>).
+/// </summary>
+public sealed unsafe partial class AlloyRenderer
+{
+    /// <summary>One subdivided water tile run sharing texture, blend mode, and cull state, with world bounding sphere for zero-stutter frustum culling.</summary>
+    private struct SubdivRun
+    {
+        public int Tex, BlendKey, FirstVert, VertCount;
+        public CullMode Cull;
+        public Vector3 Center;
+        public float Radius;
+    }
+
+    /// <summary>GPU state for the FFT ocean, interactive ripple sim, subdivided water VBO, and ballistic splash passes on one device.</summary>
+    private sealed class VkFluidWaterState
+    {
+        public VkBackend? Dev;
+        public VkProg? WaterProg;
+        public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, Splash = -1, CubeCount = -1;
+
+        public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, RipCs, PartCs;
+        public VkProg? PartProg;
+        public PipelineId PartPipe;
+        public int PartVpLoc = -1, PartViewLoc = -1, PartCamRightLoc = -1, PartCamUpLoc = -1;
+        public int PartNearFarLoc = -1, PartCubesLoc = -1;
+        public FeatLoc PartFeat;
+
+        public ImageId H0, SpecA, SpecB, OceanC0, OceanC0N, OceanC1;
+        public ImageId SimA, SimB;
+        public int SimSize, SimPing, SimMoves, FftMoves;
+        public bool FftInitialized;
+
+        public ImageId SolidDep, WaterDep, Obstacle;
+        public int ObsSize, ObsMoves;
+        public bool ObsCaptured, ObsFailed;
+        public readonly PipelineId[] ObsPipes = new PipelineId[MeshArena.Formats];
+        public VkProg? ObsDepthProg;
+        public BufferId ObsSlots;
+        public long ObsSlotCap;
+        public int[] ObsSlotList = [], ObsCount = [], ObsFirst = [], ObsBase = [];
+        public byte[] ObsFmt = [];
+        public int[] ObsOrderSlot = [], ObsOrderCount = [], ObsOrderFirst = [], ObsOrderBase = [];
+        public CommandList? ObsSide, WaterSide;
+
+        public VertexLayoutId SubdivLayout;
+        public readonly Dictionary<int, PipelineId> SubdivPipes = new();
+        public BufferId SubdivVbo;
+        public long SubdivVboCap;
+        public ulong SubdivSig;
+        public int SubdivRunCount, SubdivVertCount;
+        public bool SubdivReady;
+        public SubdivRun[] SubdivRuns = [];
+        public CxFluidWaterVert[] SubdivVerts = [];
+        public float[] MirrorVertScratch = [];
+        public ushort[] MirrorIdxScratch = [];
+
+        public BufferId Ubo, PartsBuf, CmdBuf;
+        public long UboCap;
+        public byte[] UboStage = [];
+        public int UboStride, UboBlockBytes, CurrentUboOffset;
+
+        public SamplerId LinearClamp, LinearRepeat;
+        public CommandList? SplashSide;
+        public bool FftFailed, SimFailed, PartFailed, WaterFailed, Logged, PartsCleared;
+    }
+
+    private const int FluidFftN = FluidWater.FftSize;
+    private const int FluidFftAtlasH = FluidFftN * FluidWater.FftTiles;
+    private const int FluidFftGroup = 16;
+    private const int FluidObsSize = 256;
+    private const int FluidObsGroup = 16;
+    private const int FluidObsArenaBytes = 1 << 14;
+    private const int FluidSimGroup = 16;
+    private const int FluidPartGroup = 64;
+    /// <summary>Bytes per GPU splash particle record (three <c>vec4</c>s in <c>CxFluidParts</c>).</summary>
+    private const int FluidPartRecordBytes = 48;
+    /// <summary>Header bytes of <c>CxFluidCmd</c>: 16-byte indirect draw command plus spawn cursor and padding.</summary>
+    private const int FluidCmdHeaderBytes = 32;
+    private const int FluidUboAlignFloor = 256;
+    private const int FluidSplashArenaBytes = 1 << 12;
+    /// <summary>Bytes per subdivided water vertex (<see cref="CxFluidWaterVert"/>: pos3, uv2, nrm3, slot1).</summary>
+    private const int FluidSubdivVertBytes = 36;
+    /// <summary>Hard cap on cached subdivided water vertices (650K verts = 23 MB) so massive ocean maps stay fast and never OOM.</summary>
+    private const int FluidSubdivMaxVerts = 650_000;
+    private const int FluidSubdivPerMeshCap = 131_072;
+
+    private static VkFluidWaterState _vkFluid = new();
+
+    /// <summary>Drop compiled fluid water compute and graphics stages on <paramref name="vk"/> while keeping sim textures.</summary>
+    private static void VkFluidWaterDropPrograms(VkBackend vk)
+    {
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk) return;
+        VkProgFree(vk, s.WaterProg); s.WaterProg = null;
+        foreach (PipelineId pipe in s.SubdivPipes.Values) vk.Destroy(pipe);
+        s.SubdivPipes.Clear();
+        VkDefStageFree(vk, ref s.FftInitCs);
+        VkDefStageFree(vk, ref s.FftSpecCs);
+        VkDefStageFree(vk, ref s.FftHCs);
+        VkDefStageFree(vk, ref s.FftVCs);
+        VkDefStageFree(vk, ref s.FftPackCs);
+        VkDefStageFree(vk, ref s.ObsCs);
+        VkDefStageFree(vk, ref s.RipCs);
+        VkDefStageFree(vk, ref s.PartCs);
+        for (int f = 0; f < s.ObsPipes.Length; f++)
+        {
+            vk.Destroy(s.ObsPipes[f]);
+            s.ObsPipes[f] = default;
+        }
+        s.ObsDepthProg = null;
+        vk.Destroy(s.PartPipe); s.PartPipe = default;
+        VkProgFree(vk, s.PartProg); s.PartProg = null;
+        s.FftInitialized = false;
+        s.FftFailed = false;
+        s.ObsFailed = false;
+        s.SimFailed = false;
+        s.PartFailed = false;
+        s.WaterFailed = false;
+    }
+
+    /// <summary>Release persistent fluid simulation textures and buffers when fluid water is turned off.</summary>
+    private static void VkFluidWaterRelease(VkBackend vk)
+    {
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk) return;
+        if (s.H0.IsNull && s.SpecA.IsNull && s.SpecB.IsNull
+            && s.OceanC0.IsNull && s.OceanC0N.IsNull && s.OceanC1.IsNull
+            && s.SimA.IsNull && s.SimB.IsNull && s.SolidDep.IsNull && s.WaterDep.IsNull && s.Obstacle.IsNull
+            && s.ObsSlots.IsNull && s.SubdivVbo.IsNull
+            && s.Ubo.IsNull && s.PartsBuf.IsNull && s.CmdBuf.IsNull)
+            return;
+        vk.Destroy(s.H0); s.H0 = default;
+        vk.Destroy(s.SpecA); s.SpecA = default;
+        vk.Destroy(s.SpecB); s.SpecB = default;
+        vk.Destroy(s.OceanC0); s.OceanC0 = default;
+        vk.Destroy(s.OceanC0N); s.OceanC0N = default;
+        vk.Destroy(s.OceanC1); s.OceanC1 = default;
+        vk.Destroy(s.SimA); s.SimA = default;
+        vk.Destroy(s.SimB); s.SimB = default;
+        vk.Destroy(s.SolidDep); s.SolidDep = default;
+        vk.Destroy(s.WaterDep); s.WaterDep = default;
+        vk.Destroy(s.Obstacle); s.Obstacle = default;
+        vk.Destroy(s.ObsSlots); s.ObsSlots = default; s.ObsSlotCap = 0;
+        vk.Destroy(s.SubdivVbo); s.SubdivVbo = default; s.SubdivVboCap = 0;
+        vk.Destroy(s.Ubo); s.Ubo = default; s.UboCap = 0;
+        vk.Destroy(s.PartsBuf); s.PartsBuf = default;
+        vk.Destroy(s.CmdBuf); s.CmdBuf = default;
+        s.SimSize = 0;
+        s.SimPing = 0;
+        s.SimMoves = 0;
+        s.FftMoves = 0;
+        s.FftInitialized = false;
+        s.ObsSize = 0;
+        s.ObsMoves = 0;
+        s.ObsCaptured = false;
+        s.SubdivSig = 0;
+        s.SubdivRunCount = 0;
+        s.SubdivVertCount = 0;
+        s.SubdivReady = false;
+        s.CurrentUboOffset = 0;
+        s.UboBlockBytes = 0;
+        s.PartsCleared = false;
+        s.Logged = false;
+        FluidWater.Reset();
+    }
+
+    /// <summary>Reset CPU and GPU fluid water state on area transitions.</summary>
+    internal static void VkFluidWaterReset()
+    {
+        FluidWater.Reset();
+        _vkFluid.PartsCleared = false;
+        _vkFluid.FftInitialized = false;
+        _vkFluid.ObsCaptured = false;
+        _vkFluid.SubdivReady = false;
+        _vkFluid.SubdivSig = 0;
+        _vkFluid.SubdivRunCount = 0;
+        _vkFluid.SubdivVertCount = 0;
+    }
+
+    /// <summary>The current readable interactive ripple/wake grid image, or null when inactive/uninitialized.</summary>
+    private static ImageId VkFluidSampleSim()
+    {
+        VkFluidWaterState s = _vkFluid;
+        if (s.LinearClamp.IsNull) return default;
+        return s.SimPing == 0 ? s.SimA : s.SimB;
+    }
+
+    /// <summary>The repeating 256x256 FFT ocean cascade 0 displacement/fold map, or null when uninitialized.</summary>
+    private static ImageId VkFluidSampleOceanC0()
+    {
+        VkFluidWaterState s = _vkFluid;
+        return s.LinearRepeat.IsNull || !s.FftInitialized ? default : s.OceanC0;
+    }
+
+    /// <summary>The repeating 256x256 FFT ocean cascade 0 slope/Jacobian map, or null when uninitialized.</summary>
+    private static ImageId VkFluidSampleOceanC0N()
+    {
+        VkFluidWaterState s = _vkFluid;
+        return s.LinearRepeat.IsNull || !s.FftInitialized ? default : s.OceanC0N;
+    }
+
+    /// <summary>The repeating 256x256 FFT ocean cascade 1 detail displacement/slope/fold map, or null when uninitialized.</summary>
+    private static ImageId VkFluidSampleOceanC1()
+    {
+        VkFluidWaterState s = _vkFluid;
+        return s.LinearRepeat.IsNull || !s.FftInitialized ? default : s.OceanC1;
+    }
+
+    /// <summary>The solid-only top-down obstacle heightmap (<c>R=solidTopZ, G=wallNx, B=wallNy, A=wallEdge</c>), or null until captured.</summary>
+    private static ImageId VkFluidSampleObstacle()
+        => _vkFluid.LinearClamp.IsNull || !_vkFluid.ObsCaptured ? default : _vkFluid.Obstacle;
+
+    /// <summary>Ensure the fluid water surface program (<see cref="VkPrograms.Id.WaterFluid"/>), samplers, and vertex layout exist.</summary>
+    private static bool VkFluidWaterProgramEnsure(VkBackend vk, ExtenderLog log)
+    {
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
+        if (s.WaterFailed) return false;
+        if (s.LinearClamp.IsNull)
+            s.LinearClamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        if (s.LinearRepeat.IsNull)
+            s.LinearRepeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
+        if (s.SubdivLayout.IsNull)
+            s.SubdivLayout = vk.CreateVertexLayout(new VertexLayoutDesc(
+            [
+                new(0, 3, VertexType.Float, 0),
+                new(1, 2, VertexType.Float, 12),
+                new(2, 3, VertexType.Float, 20),
+                new(3, 1, VertexType.Float, 32),
+            ], FluidSubdivVertBytes, "vk fluid subdiv water"));
+        if (s.WaterProg != null) return !s.LinearClamp.IsNull && !s.LinearRepeat.IsNull && !s.SubdivLayout.IsNull;
+        s.WaterProg = VkBuild(vk, VkPrograms.Id.WaterFluid, log);
+        if (s.WaterProg == null || s.LinearClamp.IsNull || s.LinearRepeat.IsNull || s.SubdivLayout.IsNull)
+        {
+            VkProgFree(vk, s.WaterProg); s.WaterProg = null;
+            s.WaterFailed = true;
+            log.Always("AlloyRenderer: the Vulkan fluid water surface stage did not build (logged above) -- "
+                     + "falling back to stock water");
+            return false;
+        }
+        LooseBlock.Resolve(s.WaterProg.Names, () =>
+        {
+            s.ViewLoc = LooseBlock.Loc("uView");
+            s.ProjLoc = LooseBlock.Loc("uProj");
+            s.NearFar = LooseBlock.Loc("uNearFar");
+            s.EnvOk = LooseBlock.Loc("uEnvOk");
+            s.Splash = LooseBlock.Loc("uSplash");
+            s.CubeCount = LooseBlock.Loc("uLocalCubes");
+        });
+        return true;
+    }
+
+    /// <summary>Populate loose uniforms for <see cref="VkPrograms.Id.WaterFluid"/> inside an open loose-block capture.</summary>
+    private static void VkFluidWaterTerms(VkProg p, in Matrix4x4 vp, int* viewport, float near, float far)
+    {
+        VkFluidWaterState s = _vkFluid;
+        VkWaterState w = _vkWater;
+        LooseBlock.Set(p.Vp, vp);
+        LooseBlock.Set(s.ViewLoc, w.View);
+        LooseBlock.Set(s.ProjLoc, w.Proj);
+        LooseBlock.Set(s.NearFar, [near, far]);
+        LooseBlock.Set(p.Viz, _capturing ? 0 : _lightViz);
+        LooseBlock.Set(p.Capture, _capturing ? (_planar ? 2 : 1) : 0);
+        LooseBlock.Set(s.EnvOk, w.EnvLive ? 1 : 0);
+        LooseBlock.Set(s.Splash, Weather.SplashRate(_capturing));
+        UploadFeatureTerms(p.F, viewport);
+        LooseBlock.Set(p.F.Now, VkFrameNow);
+        BindPass(s.CubeCount, viewport, near, far);
+    }
+
+    /// <summary>FNV-1a mix helper for scene water mesh subdivision signature checks.</summary>
+    private static ulong FluidSigMix(ulong h, ulong v) => (h ^ v) * 1099511628211UL;
+
+    /// <summary>Subdivide all enrolled non-hosted <see cref="AlloyClass.Water"/> meshes in the scene via Rust into
+    /// a cached device vertex buffer ONCE per area/quality change (never on camera rotation or frustum shifts).</summary>
+    private static void VkFluidSubdivSync(VkBackend vk, VkFluidWaterState s, int visFrom, int visTo, ExtenderLog log)
+    {
+        int wFrom = _clsStart[(int)AlloyClass.Water], wTo = _clsEnd[(int)AlloyClass.Water];
+        int fallbackTex = 0;
+        for (int g = visFrom; g < visTo; g++)
+        {
+            if (_gCls[g] == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_gFeat[g]) && _gTex[g] > 0)
+            {
+                fallbackTex = _gTex[g];
+                break;
+            }
+        }
+
+        ulong sig = FluidSigMix(14695981039346656037UL, (ulong)FluidWater.QualityTier);
+        bool blend = AlloyClasses.Blends((byte)AlloyClass.Water);
+        int totalWaterSlots = 0;
+        for (int k = wFrom; k < wTo; k++)
+        {
+            int slot = _order[k];
+            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            int recipe = _oDbRecipe[slot];
+            if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
+            if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f) continue;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            int o = obj.Index;
+            if (!SceneDb.ObjVisible[o]) continue;
+            DbId sc = SceneDb.ObjScene[o];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+            if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
+
+            int range = DrawRecipe.Range(recipe);
+            if (range <= 0) continue;
+            int tex = _recTid[slot];
+            if (tex <= 0) tex = fallbackTex;
+            int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
+            uint cull = (uint)(_oNoCull[slot] ? CullMode.None : CullMode.Back);
+            sig = FluidSigMix(sig, (uint)slot);
+            sig = FluidSigMix(sig, (uint)range);
+            sig = FluidSigMix(sig, MeshArena.SigOf(range));
+            sig = FluidSigMix(sig, (uint)tex);
+            sig = FluidSigMix(sig, (uint)((blendKey << 2) | (int)cull));
+            totalWaterSlots++;
+        }
+        if (sig == s.SubdivSig && !s.SubdivVbo.IsNull && s.SubdivReady) return;
+
+        int totalVerts = 0;
+        int runCount = 0;
+        float nearestWaterZ = 0f;
+        float nearestWaterDistSq = float.MaxValue;
+        Vector3 focus = PlayerPos;
+        bool hasFocus = float.IsFinite(focus.X + focus.Y + focus.Z);
+        double waterZSum = 0.0;
+        int waterZCount = 0;
+
+        // Scale target edge length gently on large ocean areas so every water tile stays comfortably within FluidSubdivMaxVerts.
+        float maxEdge = FluidWater.MaxEdgeMeters;
+        const float tileAreaM2 = 100f;
+        float estVerts = totalWaterSlots * (tileAreaM2 / MathF.Max(maxEdge * maxEdge * 0.25f, 0.02f)) * 3f;
+        if (estVerts > FluidSubdivMaxVerts * 0.65f)
+            maxEdge *= MathF.Sqrt(estVerts / (FluidSubdivMaxVerts * 0.65f));
+
+        for (int k = wFrom; k < wTo; k++)
+        {
+            if (totalVerts >= FluidSubdivMaxVerts) break;
+            int slot = _order[k];
+            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            int recipe = _oDbRecipe[slot];
+            if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
+            if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f) continue;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            int o = obj.Index;
+            if (!SceneDb.ObjVisible[o]) continue;
+            DbId sc = SceneDb.ObjScene[o];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+            if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
+
+            int range = DrawRecipe.Range(recipe);
+            if (range <= 0 || !MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int strideFloats,
+                                                         out int vertCount, ref s.MirrorIdxScratch, out int idxCount))
+                continue;
+
+            int tex = _recTid[slot];
+            if (tex <= 0) tex = fallbackTex;
+            int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
+            CullMode cull = _oNoCull[slot] ? CullMode.None : CullMode.Back;
+
+            Matrix4x4 m = SceneDb.PartWorld[part];
+            float sx = new Vector3(m.M11, m.M12, m.M13).Length();
+            float sy = new Vector3(m.M21, m.M22, m.M23).Length();
+            float sz = new Vector3(m.M31, m.M32, m.M33).Length();
+            float worldScale = MathF.Max(MathF.Max(sx, sy), 0.1f);
+            float wz = m.Translation.Z;
+            float wx = m.Translation.X;
+            float wy = m.Translation.Y;
+            if (vertCount > 0 && strideFloats >= 3)
+            {
+                var p0 = new Vector3(s.MirrorVertScratch[0], s.MirrorVertScratch[1], s.MirrorVertScratch[2]);
+                Vector3 wp = Vector3.Transform(p0, m);
+                wx = wp.X;
+                wy = wp.Y;
+                wz = wp.Z;
+            }
+            if (float.IsFinite(wz))
+            {
+                waterZSum += wz;
+                waterZCount++;
+                if (hasFocus && float.IsFinite(wx + wy))
+                {
+                    float dx = wx - focus.X, dy = wy - focus.Y;
+                    float d2 = dx * dx + dy * dy;
+                    if (d2 < nearestWaterDistSq)
+                    {
+                        nearestWaterDistSq = d2;
+                        nearestWaterZ = wz;
+                    }
+                }
+            }
+
+            Vector3 boundsCenter = Vector3.Transform(SceneDb.PartCenter[part], m);
+            float partRad = SceneDb.PartRadius[part];
+            float boundsRad = partRad > 0f
+                ? partRad * MathF.Max(MathF.Max(sx, sy), MathF.Max(sz, 1f)) + 3.0f
+                : 0f; // 0 = always draw (no bounds available)
+
+            int roomWanted = Math.Min((int)Math.Min((long)idxCount * 512L, FluidSubdivPerMeshCap),
+                                      FluidSubdivMaxVerts - totalVerts);
+            if (roomWanted <= 0) break;
+            int needCap = totalVerts + roomWanted;
+            if (s.SubdivVerts.Length < needCap)
+            {
+                int newCap = Math.Min(FluidSubdivMaxVerts, Math.Max(needCap, Math.Max(4096, s.SubdivVerts.Length * 2)));
+                Array.Resize(ref s.SubdivVerts, newCap);
+            }
+            int avail = Math.Min(s.SubdivVerts.Length - totalVerts, FluidSubdivMaxVerts - totalVerts);
+            if (avail <= 0) break;
+
+            int firstVert = totalVerts;
+            int written = RustHost.FluidWaterSubdivide(
+                s.MirrorVertScratch.AsSpan(0, vertCount * strideFloats), strideFloats, vertCount,
+                s.MirrorIdxScratch.AsSpan(0, idxCount), worldScale, maxEdge, (float)slot,
+                s.SubdivVerts.AsSpan(totalVerts, avail));
+            if (written > 0)
+            {
+                totalVerts += written;
+                if (runCount >= s.SubdivRuns.Length)
+                    Array.Resize(ref s.SubdivRuns, Math.Max(32, s.SubdivRuns.Length * 2));
+                s.SubdivRuns[runCount++] = new SubdivRun
+                {
+                    Tex = tex,
+                    BlendKey = blendKey,
+                    Cull = cull,
+                    FirstVert = firstVert,
+                    VertCount = written,
+                    Center = boundsCenter,
+                    Radius = boundsRad,
+                };
+            }
+        }
+
+        if (nearestWaterDistSq < float.MaxValue)
+            FluidWater.SetReferenceWaterZ(nearestWaterZ);
+        else if (waterZCount > 0)
+            FluidWater.SetReferenceWaterZ((float)(waterZSum / waterZCount));
+
+        if (totalVerts > 0)
+        {
+            long vboBytes = (long)totalVerts * FluidSubdivVertBytes;
+            if (!HeldBuffer.Doubled(vk, ref s.SubdivVbo, ref s.SubdivVboCap, vboBytes,
+                                    BufferUse.Vertex, MemoryKind.Device, "vk fluid subdiv vbo")
+                || !vk.Upload(s.SubdivVbo, 0, MemoryMarshal.AsBytes(s.SubdivVerts.AsSpan(0, totalVerts))))
+            {
+                s.SubdivSig = 0;
+                s.SubdivReady = false;
+                s.SubdivRunCount = 0;
+                s.SubdivVertCount = 0;
+                log.Always("AlloyRenderer: vk fluid subdivided water VBO upload refused -- falling back to stock water");
+                return;
+            }
+            s.SubdivSig = sig;
+            s.SubdivRunCount = runCount;
+            s.SubdivVertCount = totalVerts;
+            s.SubdivReady = true;
+        }
+        else
+        {
+            s.SubdivSig = sig;
+            s.SubdivReady = false;
+            s.SubdivRunCount = 0;
+            s.SubdivVertCount = 0;
+        }
+    }
+
+    /// <summary>Advance GPU dual-cascade FFT ocean, interactive ripple/wake sim, and ballistic splash particle compute stages.</summary>
+    private static void VkFluidWaterStep(VkBackend vk, CommandList cl, VkColourState c, ExtenderLog log)
+    {
+        if (!FluidWater.Active)
+        {
+            VkFluidWaterRelease(vk);
+            return;
+        }
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
+        if (s.LinearClamp.IsNull)
+            s.LinearClamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Clamp));
+        if (s.LinearRepeat.IsNull)
+            s.LinearRepeat = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
+
+        if (!s.FftFailed)
+        {
+            s.FftInitCs ??= VkDefBuild(vk, FluidWater.ShdFftInitCs, null, "vk fluid fft init", log);
+            s.FftSpecCs ??= VkDefBuild(vk, FluidWater.ShdFftSpecCs, null, "vk fluid fft spec", log);
+            s.FftHCs ??= VkDefBuild(vk, FluidWater.ShdFftHCs, null, "vk fluid fft h", log);
+            s.FftVCs ??= VkDefBuild(vk, FluidWater.ShdFftVCs, null, "vk fluid fft v", log);
+            s.FftPackCs ??= VkDefBuild(vk, FluidWater.ShdFftPackCs, null, "vk fluid fft pack", log);
+            if (s.FftInitCs == null || s.FftSpecCs == null || s.FftHCs == null || s.FftVCs == null || s.FftPackCs == null)
+            {
+                s.FftFailed = true;
+                log.Always("AlloyRenderer: vk fluid FFT ocean compute stages did not build (logged above) -- FFT ocean skipped");
+            }
+        }
+        if (s.ObsCs == null && !s.ObsFailed)
+        {
+            s.ObsCs = VkDefBuild(vk, FluidWater.ShdObsCs, null, "vk fluid obstacle", log);
+            if (s.ObsCs == null)
+            {
+                s.ObsFailed = true;
+                log.Always("AlloyRenderer: vk fluid obstacle compute stage did not build (logged above) -- obstacle heightmap skipped");
+            }
+        }
+        if (s.RipCs == null && !s.SimFailed)
+        {
+            s.RipCs = VkDefBuild(vk, FluidWater.ShdRipCs, null, "vk fluid rip", log);
+            if (s.RipCs == null)
+            {
+                s.SimFailed = true;
+                log.Always("AlloyRenderer: vk fluid ripple compute stage did not build (logged above) -- interactive ripples skipped");
+            }
+        }
+        if (FluidWater.SplashesActive && s.PartCs == null && !s.PartFailed)
+        {
+            s.PartCs = VkDefBuild(vk, FluidWater.ShdPartCs, null, "vk fluid particles cs", log);
+            if (s.PartCs == null)
+            {
+                s.PartFailed = true;
+                log.Always("AlloyRenderer: vk fluid splash particle compute stage did not build (logged above) -- splashes skipped");
+            }
+        }
+        if (s.LinearClamp.IsNull || s.LinearRepeat.IsNull) return;
+
+        // Dual-cascade 256x256 FFT ocean images (H0, 256x1024 4-tile ping-pong spectrum atlas, 3 output cascade textures).
+        if (!s.FftFailed && (s.H0.IsNull || s.SpecA.IsNull || s.SpecB.IsNull
+                             || s.OceanC0.IsNull || s.OceanC0N.IsNull || s.OceanC1.IsNull))
+        {
+            vk.Destroy(s.H0);
+            vk.Destroy(s.SpecA);
+            vk.Destroy(s.SpecB);
+            vk.Destroy(s.OceanC0);
+            vk.Destroy(s.OceanC0N);
+            vk.Destroy(s.OceanC1);
+            const ImageUse fftUse = ImageUse.Storage | ImageUse.Sampled;
+            s.H0 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidFftN, FluidFftN, 1, 1, 1, 1, fftUse, "vk fluid fft h0"));
+            s.SpecA = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidFftN, FluidFftAtlasH, 1, 1, 1, 1, fftUse, "vk fluid fft spec a"));
+            s.SpecB = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidFftN, FluidFftAtlasH, 1, 1, 1, 1, fftUse, "vk fluid fft spec b"));
+            s.OceanC0 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidFftN, FluidFftN, 1, 1, 1, 1, fftUse, "vk fluid ocean c0"));
+            s.OceanC0N = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidFftN, FluidFftN, 1, 1, 1, 1, fftUse, "vk fluid ocean c0n"));
+            s.OceanC1 = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidFftN, FluidFftN, 1, 1, 1, 1, fftUse, "vk fluid ocean c1"));
+            s.FftMoves = 0;
+            s.FftInitialized = false;
+        }
+        else if (!s.H0.IsNull && vk.MovedBack(ref s.FftMoves, s.H0))
+        {
+            s.FftInitialized = false;
+        }
+
+        // Top-down solid + water-presence depth captures & baked obstacle height/wall-normal/edge map (256x256).
+        if (!s.ObsFailed && (s.SolidDep.IsNull || s.WaterDep.IsNull || s.Obstacle.IsNull || s.ObsSize != FluidObsSize))
+        {
+            vk.Destroy(s.SolidDep);
+            vk.Destroy(s.WaterDep);
+            vk.Destroy(s.Obstacle);
+            s.SolidDep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, FluidObsSize, FluidObsSize, 1, 1, 1, 1,
+                                                      ImageUse.DepthTarget | ImageUse.Sampled, "vk fluid solid dep"));
+            s.WaterDep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, FluidObsSize, FluidObsSize, 1, 1, 1, 1,
+                                                      ImageUse.DepthTarget | ImageUse.Sampled, "vk fluid water dep"));
+            s.Obstacle = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, FluidObsSize, FluidObsSize, 1, 1, 1, 1,
+                                                      ImageUse.Storage | ImageUse.Sampled, "vk fluid obstacle"));
+            s.ObsSize = FluidObsSize;
+            s.ObsMoves = 0;
+            s.ObsCaptured = false;
+        }
+        else if (!s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.Obstacle.IsNull
+                 && vk.MovedBack(ref s.ObsMoves, s.SolidDep, s.WaterDep, s.Obstacle))
+        {
+            s.ObsCaptured = false;
+        }
+
+        // Interactive local ripple/wake ping-pong grid.
+        int gridSize = Math.Max(FluidWater.GridSize, 16);
+        bool simCleared = false;
+        if (s.SimA.IsNull || s.SimB.IsNull || s.SimSize != gridSize)
+        {
+            vk.Destroy(s.SimA);
+            vk.Destroy(s.SimB);
+            s.SimA = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, gridSize, gridSize, 1, 1, 1, 1,
+                                                  ImageUse.Storage | ImageUse.Sampled | ImageUse.CopyDst, "vk fluid rip a"));
+            s.SimB = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, gridSize, gridSize, 1, 1, 1, 1,
+                                                  ImageUse.Storage | ImageUse.Sampled | ImageUse.CopyDst, "vk fluid rip b"));
+            s.SimSize = gridSize;
+            s.SimPing = 0;
+            s.SimMoves = 0;
+            if (s.SimA.IsNull || s.SimB.IsNull) return;
+            cl.ClearImage(s.SimA);
+            cl.ClearImage(s.SimB);
+            simCleared = true;
+        }
+        else if (vk.MovedBack(ref s.SimMoves, s.SimA, s.SimB))
+        {
+            cl.ClearImage(s.SimA);
+            cl.ClearImage(s.SimB);
+            simCleared = true;
+        }
+
+        if (s.PartsBuf.IsNull)
+        {
+            s.PartsBuf = vk.CreateBuffer(new BufferDesc((long)FluidWater.MaxParticles * FluidPartRecordBytes,
+                                                        BufferUse.Storage, MemoryKind.Device, "vk fluid particles"));
+            s.PartsCleared = false;
+        }
+        if (s.CmdBuf.IsNull)
+        {
+            s.CmdBuf = vk.CreateBuffer(new BufferDesc(FluidCmdHeaderBytes + (long)FluidWater.MaxParticles * sizeof(uint),
+                                                      BufferUse.Storage | BufferUse.Indirect, MemoryKind.Device, "vk fluid cmd"));
+            s.PartsCleared = false;
+        }
+        if (!s.PartsCleared && !s.PartsBuf.IsNull && !s.CmdBuf.IsNull)
+        {
+            cl.ZeroBuffer(s.PartsBuf);
+            cl.ZeroBuffer(s.CmdBuf);
+            s.PartsCleared = true;
+        }
+
+        // 1. Sync subdivided scene water VBO FIRST so refWaterZ reflects the live water meshes.
+        VkFluidSubdivSync(vk, s, _gBlendEnd, _gWaterEnd, log);
+
+        int blockBytes = Std140.BlockBytes<FluidBlock>();
+        int align = Math.Max(vk.UniformAlign, FluidUboAlignFloor);
+        int stride = (blockBytes + align - 1) & ~(align - 1);
+        int substeps = Math.Max(FluidWater.PendingSubsteps, 0);
+        int partSlice = Math.Max(substeps, 1);
+        int sliceCount = partSlice + 1;
+        int totalUboBytes = sliceCount * stride;
+        if (!HeldBuffer.Doubled(vk, ref s.Ubo, ref s.UboCap, totalUboBytes, BufferUse.Uniform, MemoryKind.Upload, "vk fluid ubo"))
+            return;
+        if (s.UboStage.Length < totalUboBytes) s.UboStage = new byte[totalUboBytes];
+
+        // 2-4. Query obstacle capture need and publish readiness BEFORE PackBlock so uFlCounts.z bit 3 is exact.
+        bool obsCapable = !s.ObsFailed && s.ObsCs != null && !s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.Obstacle.IsNull
+                       && c.Progs[(int)VkPrograms.Id.Depth] != null && !MeshArena.VkEbo.IsNull;
+        if (!obsCapable) s.ObsCaptured = false;
+        if (obsCapable && !s.ObsCaptured)
+            FluidWater.MarkObstacleDirty();
+        float obsOx = 0f, obsOy = 0f, obsSpan = 0f, obsZBot = 0f, obsZTop = 0f;
+        bool needObs = obsCapable
+                    && FluidWater.TakeObstacleCapture(out obsOx, out obsOy, out obsSpan, out obsZBot, out obsZTop);
+
+        bool fftReady = !s.FftFailed
+                     && s.FftInitCs != null && s.FftSpecCs != null && s.FftHCs != null
+                     && s.FftVCs != null && s.FftPackCs != null
+                     && !s.H0.IsNull && !s.SpecA.IsNull && !s.SpecB.IsNull
+                     && !s.OceanC0.IsNull && !s.OceanC0N.IsNull && !s.OceanC1.IsNull;
+        FluidWater.SetFftReady(fftReady);
+        FluidWater.SetObstacleReady(obsCapable && (s.ObsCaptured || needObs));
+
+        FluidBlock lastFb;
+        bool hadReset = simCleared;
+        if (substeps == 0)
+        {
+            FluidWater.PackBlock(out lastFb, 0, consumeReset: false);
+            if (simCleared) lastFb.Counts.Z |= FluidWater.FlagReset;
+            hadReset |= (lastFb.Counts.Z & FluidWater.FlagReset) != 0;
+            Span<byte> dst = s.UboStage.AsSpan(0, blockBytes);
+            dst.Clear();
+            MemoryMarshal.Write(dst, in lastFb);
+            s.CurrentUboOffset = 0;
+        }
+        else
+        {
+            lastFb = default;
+            for (int k = 0; k < substeps; k++)
+            {
+                FluidWater.PackBlock(out FluidBlock fb, k, consumeReset: k == substeps - 1);
+                if (k == 0 && simCleared) fb.Counts.Z |= FluidWater.FlagReset;
+                if ((fb.Counts.Z & FluidWater.FlagReset) != 0) hadReset = true;
+                Span<byte> dst = s.UboStage.AsSpan(k * stride, blockBytes);
+                dst.Clear();
+                MemoryMarshal.Write(dst, in fb);
+                lastFb = fb;
+            }
+            s.CurrentUboOffset = (substeps - 1) * stride;
+        }
+
+        // Particle slice advances by the full frame's simulated delta (substeps * fixedDt) rather than a single substep.
+        FluidBlock partFb = lastFb;
+        partFb.Time.X = substeps > 0 ? Math.Clamp(lastFb.Time.X * substeps, 0f, 0.05f) : 0f;
+        if (hadReset) partFb.Counts.Z |= FluidWater.FlagReset;
+        Span<byte> partDst = s.UboStage.AsSpan(partSlice * stride, blockBytes);
+        partDst.Clear();
+        MemoryMarshal.Write(partDst, in partFb);
+
+        s.UboStride = stride;
+        s.UboBlockBytes = blockBytes;
+        cl.UpdateBuffer(s.Ubo, 0, s.UboStage.AsSpan(0, totalUboBytes));
+
+        // ---- 1. Dual-Cascade 256x256 FFT Ocean Compute Pipeline (60 Hz paced) ----------------------
+        // Step FFT on frames that advance a 60 Hz substep (or when initializing / wind or wave scale changed),
+        // halving FFT bandwidth at 120 FPS with visually identical wave evolution.
+        if (fftReady)
+        {
+            bool fftInitDirty = FluidWater.TakeFftInitDirty() || !s.FftInitialized;
+            if (fftInitDirty || substeps > 0)
+            {
+                long curUboOff = s.CurrentUboOffset;
+                int fftGroups = FluidFftN / FluidFftGroup;
+                cl.BeginLabel("fluid fft ocean"u8);
+                if (fftInitDirty)
+                {
+                    cl.SetPipeline(s.FftInitCs!.Pipe);
+                    VkFluidBindCompute(cl, s.FftInitCs, s, c, curUboOff, blockBytes, default, s.H0);
+                    cl.Dispatch(fftGroups, fftGroups);
+                    s.FftInitialized = true;
+                }
+
+                cl.SetPipeline(s.FftSpecCs!.Pipe);
+                VkFluidBindCompute(cl, s.FftSpecCs, s, c, curUboOff, blockBytes, default, s.H0, s.SpecA);
+                cl.Dispatch(fftGroups, fftGroups);
+
+                cl.SetPipeline(s.FftHCs!.Pipe);
+                VkFluidBindCompute(cl, s.FftHCs, s, c, curUboOff, blockBytes, default, s.SpecA, s.SpecB);
+                cl.Dispatch(1, FluidFftAtlasH);
+
+                cl.SetPipeline(s.FftVCs!.Pipe);
+                VkFluidBindCompute(cl, s.FftVCs, s, c, curUboOff, blockBytes, default, s.SpecB, s.SpecA);
+                cl.Dispatch(FluidFftN, FluidWater.FftTiles);
+
+                cl.SetPipeline(s.FftPackCs!.Pipe);
+                VkFluidBindCompute(cl, s.FftPackCs, s, c, curUboOff, blockBytes, default, s.SpecA, s.OceanC0, s.OceanC0N, s.OceanC1);
+                cl.Dispatch(fftGroups, fftGroups);
+
+                cl.ReadImages([s.OceanC0, s.OceanC0N, s.OceanC1]);
+                cl.EndLabel();
+            }
+        }
+
+        // ---- 1b. Solid-Only Top-Down Obstacle Heightmap (0.00 ms when standing still) --------------
+        if (needObs)
+            VkFluidCaptureObstacle(vk, cl, s, c, obsOx, obsOy, obsSpan, obsZBot, obsZTop, s.CurrentUboOffset, blockBytes, log);
+
+        // ---- 2. Layered Interactive Ripple & Wake Sim ----------------------------------------------
+        if (simCleared)
+            cl.ReadImages([s.SimPing == 0 ? s.SimA : s.SimB]);
+
+        int dispatchSubsteps = substeps > 0 ? substeps : (simCleared ? 1 : 0);
+        if (dispatchSubsteps > 0 && s.RipCs != null)
+        {
+            cl.BeginLabel("fluid ripples"u8);
+            int groups = (gridSize + FluidSimGroup - 1) / FluidSimGroup;
+            for (int k = 0; k < dispatchSubsteps; k++)
+            {
+                ImageId readH = s.SimPing == 0 ? s.SimA : s.SimB;
+                ImageId writeH = s.SimPing == 0 ? s.SimB : s.SimA;
+                long uboOff = (long)(substeps > 0 ? k : 0) * stride;
+
+                cl.SetPipeline(s.RipCs.Pipe);
+                VkFluidBindCompute(cl, s.RipCs, s, c, uboOff, blockBytes, readH, writeH);
+                cl.Dispatch(groups, groups);
+                cl.ReadImages([writeH]);
+
+                s.SimPing ^= 1;
+            }
+            cl.EndLabel();
+        }
+
+        // ---- 3. GPU Ballistic Splash Particles -----------------------------------------------------
+        if (FluidWater.SplashesActive && s.PartCs != null && !s.PartsBuf.IsNull && !s.CmdBuf.IsNull)
+        {
+            cl.BeginLabel("fluid particles cs"u8);
+            // Reset only the 16-byte VkDrawIndirectCommand header so uFlSpawnCursor at offset 16 persists across frames.
+            ReadOnlySpan<uint> drawHdr = [4u, 0u, 0u, 0u];
+            cl.UpdateBuffer(s.CmdBuf, 0, MemoryMarshal.AsBytes(drawHdr));
+            int partCap = Math.Clamp(FluidWater.ParticleCap, 0, FluidWater.MaxParticles);
+            if (partCap > 0)
+            {
+                ImageId curH = s.SimPing == 0 ? s.SimA : s.SimB;
+                cl.SetPipeline(s.PartCs.Pipe);
+                VkFluidBindCompute(cl, s.PartCs, s, c, (long)partSlice * stride, blockBytes, curH, default);
+                cl.Dispatch((partCap + FluidPartGroup - 1) / FluidPartGroup);
+            }
+            cl.EndLabel();
+        }
+
+        Span<ImageId> readFinal = stackalloc ImageId[5];
+        int nRead = 0;
+        readFinal[nRead++] = s.SimPing == 0 ? s.SimA : s.SimB;
+        if (fftReady)
+        {
+            readFinal[nRead++] = s.OceanC0;
+            readFinal[nRead++] = s.OceanC0N;
+            readFinal[nRead++] = s.OceanC1;
+        }
+        if (s.ObsCaptured && !s.Obstacle.IsNull)
+            readFinal[nRead++] = s.Obstacle;
+        cl.ReadImages(readFinal[..nRead]);
+
+        if (!s.Logged)
+        {
+            s.Logged = true;
+            log.Always($"AlloyRenderer: Vulkan fluid water is LIVE -- dual-cascade {FluidFftN}x{FluidFftN} FFT ocean, "
+                     + $"{gridSize}x{gridSize} ripple clipmap, {s.SubdivVertCount} subdivided water verts ({s.SubdivRunCount} run(s))"
+                     + (s.ObsCaptured ? $", {s.ObsSize}x{s.ObsSize} obstacle heightmap" : "")
+                     + (FluidWater.SplashesActive ? $", up to {FluidWater.ParticleCap} GPU splash particles" : ""));
+        }
+    }
+
+    /// <summary>Reversed-depth top-down orthographic VP mapping <c>[ox, ox+span]</c> and <c>[oy, oy+span]</c> to
+    /// Vulkan NDC <c>[-1, 1]</c> (matching <c>CxFluidUv</c> without Y flip) and <c>[zBot, zTop]</c> to <c>[0, 1]</c>
+    /// so <see cref="WorldDepth.Clear"/> (<c>0</c>) and <see cref="WorldDepth.NearerOrEqual"/> keep the highest solid surface.</summary>
+    private static Matrix4x4 MakeObsOrthoVp(float ox, float oy, float span, float zBot, float zTop)
+    {
+        float safeSpan = MathF.Max(span, 0.1f);
+        float sXY = 2f / safeSpan;
+        float dz = MathF.Max(zTop - zBot, 0.1f);
+        return new Matrix4x4(
+            sXY, 0f, 0f, 0f,
+            0f, sXY, 0f, 0f,
+            0f, 0f, 1f / dz, 0f,
+            -(2f * ox / safeSpan + 1f), -(2f * oy / safeSpan + 1f), -zBot / dz, 1f);
+    }
+
+    /// <summary>Capture ONLY solid <see cref="AlloyClass.Opaque"/> and <see cref="AlloyClass.Cutout"/> world geometry
+    /// (excluding water meshes, creatures, sky, and GUI) into <c>s.SolidDep</c> and run <c>cx_flobs_cs</c> once to
+    /// bake <c>s.Obstacle</c> (<c>R=solidTopZ, G=wallNx, B=wallNy, A=wallEdge</c>).</summary>
+    private static void VkFluidCaptureObstacle(VkBackend vk, CommandList cl, VkFluidWaterState s, VkColourState c,
+                                               float obsOx, float obsOy, float obsSpan, float obsZBot, float obsZTop,
+                                               long curUboOff, int blockBytes, ExtenderLog log)
+    {
+        if (s.ObsCs == null || s.SolidDep.IsNull || s.Obstacle.IsNull || MeshArena.VkEbo.IsNull) return;
+        if (c.Progs[(int)VkPrograms.Id.Depth] is not { } depthProg) return;
+        int obsSize = s.ObsSize;
+        if (obsSize <= 0) return;
+
+        if (s.ObsDepthProg != depthProg)
+        {
+            for (int f = 0; f < s.ObsPipes.Length; f++)
+            {
+                vk.Destroy(s.ObsPipes[f]);
+                s.ObsPipes[f] = default;
+            }
+            s.ObsDepthProg = depthProg;
+        }
+
+        float minX = obsOx - 1f, maxX = obsOx + obsSpan + 1f;
+        float minY = obsOy - 1f, maxY = obsOy + obsSpan + 1f;
+        int nSolid = 0;
+        Span<int> solidFmtCount = stackalloc int[MeshArena.Formats];
+        for (int cls = (int)AlloyClass.Opaque; cls <= (int)AlloyClass.Cutout; cls++)
+            VkFluidCollectObsRange(s, _clsStart[cls], _clsEnd[cls], waterPass: false, minX, maxX, minY, maxY, ref nSolid, solidFmtCount);
+
+        int nTotal = nSolid;
+        Span<int> waterFmtCount = stackalloc int[MeshArena.Formats];
+        VkFluidCollectObsRange(s, _clsStart[(int)AlloyClass.Water], _clsEnd[(int)AlloyClass.Water],
+                               waterPass: true, minX, maxX, minY, maxY, ref nTotal, waterFmtCount);
+
+        bool drawOk = false;
+        Span<int> solidFmtStart = stackalloc int[MeshArena.Formats];
+        Span<int> waterFmtStart = stackalloc int[MeshArena.Formats];
+        if (nTotal > 0)
+        {
+            if (s.ObsOrderSlot.Length < nTotal)
+            {
+                int cap = Math.Max(64, nTotal);
+                s.ObsOrderSlot = new int[cap];
+                s.ObsOrderCount = new int[cap];
+                s.ObsOrderFirst = new int[cap];
+                s.ObsOrderBase = new int[cap];
+            }
+            Span<int> solidCursor = stackalloc int[MeshArena.Formats];
+            Span<int> waterCursor = stackalloc int[MeshArena.Formats];
+            int total = 0;
+            for (int f = 0; f < MeshArena.Formats; f++) { solidFmtStart[f] = solidCursor[f] = total; total += solidFmtCount[f]; }
+            for (int i = 0; i < nSolid; i++)
+            {
+                int dst = solidCursor[s.ObsFmt[i]]++;
+                s.ObsOrderSlot[dst] = s.ObsSlotList[i];
+                s.ObsOrderCount[dst] = s.ObsCount[i];
+                s.ObsOrderFirst[dst] = s.ObsFirst[i];
+                s.ObsOrderBase[dst] = s.ObsBase[i];
+            }
+            for (int f = 0; f < MeshArena.Formats; f++) { waterFmtStart[f] = waterCursor[f] = total; total += waterFmtCount[f]; }
+            for (int i = nSolid; i < nTotal; i++)
+            {
+                int dst = waterCursor[s.ObsFmt[i]]++;
+                s.ObsOrderSlot[dst] = s.ObsSlotList[i];
+                s.ObsOrderCount[dst] = s.ObsCount[i];
+                s.ObsOrderFirst[dst] = s.ObsFirst[i];
+                s.ObsOrderBase[dst] = s.ObsBase[i];
+            }
+            drawOk = HeldBuffer.Doubled(vk, ref s.ObsSlots, ref s.ObsSlotCap, (long)nTotal * sizeof(int),
+                                        BufferUse.Storage, MemoryKind.Upload, "vk fluid obs slots");
+            if (drawOk)
+                cl.UpdateBuffer(s.ObsSlots, 0, MemoryMarshal.AsBytes(s.ObsOrderSlot.AsSpan(0, nTotal)));
+        }
+
+        CommandList side = s.ObsSide ??= new CommandList("vulkan fluid obs", FluidObsArenaBytes, log);
+        Matrix4x4 vp = MakeObsOrthoVp(obsOx, obsOy, obsSpan, obsZBot, obsZTop);
+        int* viewport = stackalloc int[4] { 0, 0, obsSize, obsSize };
+        bool retryNextFrame = !drawOk && nTotal > 0;
+
+        cl.BeginLabel("fluid obstacle"u8);
+        retryNextFrame |= VkFluidFlushObsDepth(vk, cl, side, s, c, depthProg, in vp, viewport, obsSize,
+                                               drawOk && nSolid > 0, solidFmtStart, solidFmtCount, s.SolidDep);
+        retryNextFrame |= VkFluidFlushObsDepth(vk, cl, side, s, c, depthProg, in vp, viewport, obsSize,
+                                               drawOk && nTotal > nSolid, waterFmtStart, waterFmtCount, s.WaterDep);
+        cl.ReadImages([s.SolidDep, s.WaterDep]);
+
+        int obsGroups = (obsSize + FluidObsGroup - 1) / FluidObsGroup;
+        cl.SetPipeline(s.ObsCs.Pipe);
+        VkFluidBindCompute(cl, s.ObsCs, s, c, curUboOff, blockBytes, default, s.Obstacle);
+        cl.Dispatch(obsGroups, obsGroups);
+        cl.ReadImages([s.Obstacle]);
+        cl.EndLabel();
+
+        s.ObsCaptured = true;
+        FluidWater.SetObstacleReady(true);
+        if (retryNextFrame)
+            FluidWater.MarkObstacleDirty();
+    }
+
+    /// <summary>Collect world-scene parts from <c>_order[from..to)</c> overlapping the obstacle clipmap XY box.</summary>
+    private static void VkFluidCollectObsRange(VkFluidWaterState s, int from, int to, bool waterPass,
+                                               float minX, float maxX, float minY, float maxY,
+                                               ref int n, Span<int> fmtCount)
+    {
+        for (int k = from; k < to; k++)
+        {
+            int slot = _order[k];
+            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            if (waterPass)
+            {
+                if (!VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
+                if (ContentPrograms.IsWaterWanted(DrawRecipe.Feat(_oDbRecipe[slot]))) continue;
+            }
+            if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f) continue;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            int o = obj.Index;
+            ObjFlag flags = SceneDb.ObjFlags[o];
+            if (!SceneDb.ObjVisible[o] || (flags & (ObjFlag.Sky | ObjFlag.Creature | ObjFlag.Gui | ObjFlag.FogTint)) != 0) continue;
+            DbId sc = SceneDb.ObjScene[o];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+            if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
+
+            float partRad = SceneDb.PartRadius[part];
+            if (partRad > 0f)
+            {
+                ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[part];
+                Vector3 center = Vector3.Transform(SceneDb.PartCenter[part], pw);
+                float sx2 = pw.M11 * pw.M11 + pw.M12 * pw.M12 + pw.M13 * pw.M13;
+                float sy2 = pw.M21 * pw.M21 + pw.M22 * pw.M22 + pw.M23 * pw.M23;
+                float sz2 = pw.M31 * pw.M31 + pw.M32 * pw.M32 + pw.M33 * pw.M33;
+                float rad = partRad * MathF.Max(MathF.Sqrt(MathF.Max(sx2, MathF.Max(sy2, sz2))), 1f);
+                if (center.X + rad < minX || center.X - rad > maxX || center.Y + rad < minY || center.Y - rad > maxY)
+                    continue;
+            }
+            else
+            {
+                Vector4 objSph = SceneDb.ObjSphere[o];
+                if (objSph.W > 0f
+                    && (objSph.X + objSph.W < minX || objSph.X - objSph.W > maxX
+                        || objSph.Y + objSph.W < minY || objSph.Y - objSph.W > maxY))
+                    continue;
+            }
+
+            int range = DrawRecipe.Range(_oDbRecipe[slot]);
+            if (range < 0 || !MeshArenaDraw.Draw(range, 0, out int idxCount, out nint off, out int baseVert) || idxCount <= 0) continue;
+            int fmt = (int)MeshArena.FormatOf(range);
+            if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) continue;
+
+            if (n >= s.ObsSlotList.Length)
+            {
+                int cap = Math.Max(64, s.ObsSlotList.Length * 2);
+                Array.Resize(ref s.ObsSlotList, cap);
+                Array.Resize(ref s.ObsFmt, cap);
+                Array.Resize(ref s.ObsCount, cap);
+                Array.Resize(ref s.ObsFirst, cap);
+                Array.Resize(ref s.ObsBase, cap);
+            }
+            s.ObsSlotList[n] = slot;
+            s.ObsFmt[n] = (byte)fmt;
+            s.ObsCount[n] = idxCount;
+            s.ObsFirst[n] = (int)((long)off / sizeof(ushort));
+            s.ObsBase[n] = baseVert;
+            fmtCount[fmt]++;
+            n++;
+        }
+    }
+
+    /// <summary>Record and flush one top-down reversed orthographic depth pass into <paramref name="target"/>.</summary>
+    private static bool VkFluidFlushObsDepth(VkBackend vk, CommandList cl, CommandList side, VkFluidWaterState s,
+                                             VkColourState c, VkProg depthProg, in Matrix4x4 vp, int* viewport,
+                                             int obsSize, bool hasDraws, ReadOnlySpan<int> fmtStart,
+                                             ReadOnlySpan<int> fmtCount, ImageId target)
+    {
+        side.Reset();
+        int arena0 = c.ArenaUsed;
+        bool retry = false;
+        if (hasDraws)
+        {
+            var depth = new DepthState(true, true, WorldDepth.NearerOrEqual);
+            var raster = new RasterState(CullMode.None, DepthClamp: vk.HasDepthClamp);
+            var push = new VkBatchPush { AlphaCut = -1f };
+            bool bound = false;
+            VkPassStart(side, obsSize, obsSize);
+            for (int f = 0; f < MeshArena.Formats; f++)
+            {
+                int len = fmtCount[f];
+                if (len == 0) continue;
+                PipelineId pipe = s.ObsPipes[f];
+                if (pipe.IsNull)
+                {
+                    pipe = VkFluidObsPipe(vk, depthProg, f);
+                    s.ObsPipes[f] = pipe;
+                }
+                if (pipe.IsNull) continue;
+                if (!bound)
+                {
+                    if (!VkBindProgram(side, depthProg, vp, viewport, 0f, 0f, s.ObsSlots, 0))
+                    {
+                        side.Reset();
+                        retry = true;
+                        break;
+                    }
+                    bound = true;
+                }
+                side.SetPipeline(pipe);
+                side.SetDepthState(depth);
+                side.SetRasterState(raster);
+                side.BindVertexBuffer(MeshArena.VkVbo((MeshArena.Fmt)f));
+                int start = fmtStart[f];
+                push.DrawBase = start;
+                side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
+                side.DrawIndexedMulti(s.ObsOrderCount.AsSpan(start, len), s.ObsOrderFirst.AsSpan(start, len),
+                                      s.ObsOrderBase.AsSpan(start, len));
+            }
+        }
+        VkFluidObsFlush(cl, side, arena0, target);
+        return retry;
+    }
+
+    /// <summary>Bind set 0 for a fluid water compute stage (FFT ocean, interactive ripple sim, or splash particles).</summary>
+    private static void VkFluidBindCompute(CommandList cl, VkDefStage st, VkFluidWaterState s, VkColourState c,
+                                           long uboOffset, int uboBytes, ImageId readSim,
+                                           ImageId img0, ImageId img1 = default, ImageId img2 = default, ImageId img3 = default)
+    {
+        Span<BufferBinding> ubo = stackalloc BufferBinding[4];
+        Span<BufferBinding> ssbo = stackalloc BufferBinding[4];
+        Span<ImageBinding> sampled = stackalloc ImageBinding[8];
+        Span<ImageBinding> images = stackalloc ImageBinding[4];
+        int nu = 0, ns = 0, nt = 0, ni = 0;
+        SamplerId clampSmp = !s.LinearClamp.IsNull ? s.LinearClamp : c.Linear;
+        SamplerId repeatSmp = !s.LinearRepeat.IsNull ? s.LinearRepeat : c.Linear;
+        foreach (VkOpaque o in st.Opaques)
+        {
+            if (o.Set != 0) continue;
+            switch (o.Kind)
+            {
+                case VkBindKind.UniformBlock when nu < ubo.Length:
+                    ubo[nu++] = o.Binding == UboSlots.Fluid ? new BufferBinding(o.Binding, s.Ubo, uboOffset, uboBytes)
+                              : o.Binding == UboSlots.Impulses && !c.Impulses.IsNull ? new BufferBinding(o.Binding, c.Impulses)
+                              : new BufferBinding(o.Binding, c.ZeroUbo);
+                    break;
+                case VkBindKind.StorageBlock when ns < ssbo.Length:
+                    ssbo[ns++] = o.Binding == SsboSlots.FluidParts && !s.PartsBuf.IsNull ? new BufferBinding(o.Binding, s.PartsBuf)
+                               : o.Binding == SsboSlots.FluidCmd && !s.CmdBuf.IsNull ? new BufferBinding(o.Binding, s.CmdBuf)
+                               : new BufferBinding(o.Binding, c.ZeroSsbo);
+                    break;
+                case VkBindKind.StorageImage when ni < images.Length:
+                    ImageId target = o.Binding switch
+                    {
+                        0 => img0,
+                        1 => img1,
+                        2 => img2,
+                        3 => img3,
+                        _ => default,
+                    };
+                    if (target.IsNull) target = !s.SimB.IsNull ? s.SimB : s.H0;
+                    images[ni++] = new ImageBinding(o.Binding, target);
+                    break;
+                case VkBindKind.Sampled when nt < sampled.Length:
+                    sampled[nt++] = o.Name == "uFlWaterDep"
+                                      ? new ImageBinding(o.Binding, !s.WaterDep.IsNull ? s.WaterDep : c.Tex2D, c.Raw)
+                                  : (o.Name == "uFlSim" || o.Binding == TextureSlots.FluidSim)
+                                      ? new ImageBinding(o.Binding, !readSim.IsNull ? readSim : c.Tex2D, clampSmp)
+                                  : (o.Name == "uFlOceanC0" || o.Binding == TextureSlots.FluidOceanC0)
+                                      ? new ImageBinding(o.Binding, !s.OceanC0.IsNull && s.FftInitialized ? s.OceanC0 : c.Tex2D, repeatSmp)
+                                  : (o.Name == "uFlOceanC0N" || o.Binding == TextureSlots.FluidOceanC0N)
+                                      ? new ImageBinding(o.Binding, !s.OceanC0N.IsNull && s.FftInitialized ? s.OceanC0N : c.Tex2D, repeatSmp)
+                                  : (o.Name == "uFlOceanC1" || o.Binding == TextureSlots.FluidOceanC1)
+                                      ? new ImageBinding(o.Binding, !s.OceanC1.IsNull && s.FftInitialized ? s.OceanC1 : c.Tex2D, repeatSmp)
+                                  : (o.Name == "uFlObstacle" || o.Binding == TextureSlots.FluidObstacle)
+                                      ? new ImageBinding(o.Binding, !s.Obstacle.IsNull && s.ObsCaptured ? s.Obstacle : c.Tex2D, clampSmp)
+                                  : (o.Name == "uFlSolidDep" || o.Binding == TextureSlots.FluidSolidDep)
+                                      ? new ImageBinding(o.Binding, !s.SolidDep.IsNull ? s.SolidDep : c.Tex2D, c.Raw)
+                                  : VkSampled(in o, c, 0);
+                    break;
+            }
+        }
+        VkBindTally.Count(VkBindBy.Compute);
+        cl.BindSet(0, new BindSet(ubo[..nu], ssbo[..ns], sampled[..nt], images[..ni]));
+    }
+
+    /// <summary>Get or build the subdivided fluid water graphics pipeline for (<paramref name="blendKey"/>, <paramref name="cull"/>).</summary>
+    private static PipelineId VkFluidSubdivPipe(VkBackend vk, VkFluidWaterState s, VkProg p, int blendKey, CullMode cull)
+    {
+        int key = (blendKey << 2) | (int)cull;
+        if (s.SubdivPipes.TryGetValue(key, out PipelineId pipe)) return pipe;
+        var d = new PipelineDesc
+        {
+            Vs = p.Vs,
+            Fs = p.Fs,
+            Layout = s.SubdivLayout,
+            Topo = Topology.Triangles,
+            Raster = new RasterState(cull),
+            Depth = new DepthState(true, true, WorldDepth.NearerOrEqual),
+            Label = $"vk fluid subdiv blend {blendKey} {cull}",
+        };
+        d.Targets.ColorCount = 2;
+        d.Targets.Colors[0] = Format.Rgba16F;
+        d.Targets.Colors[1] = Format.R8;
+        d.Targets.Depth = Format.D32F;
+        d.Targets.Samples = 1;
+        if (blendKey != 0)
+        {
+            BlendFactor src = VkFactor((blendKey - 1) >> 3), dst = VkFactor((blendKey - 1) & 7);
+            d.Blend[0] = new AttachmentBlend(true, src, dst, src, dst);
+        }
+        d.Blend[1] = ReactiveBlend(p);
+        pipe = vk.CreatePipeline(in d);
+        s.SubdivPipes[key] = pipe;
+        return pipe;
+    }
+
+    /// <summary>Normalize one frustum plane equation <c>(a, b, c, d)</c> from a folded reversed-Z VP matrix.</summary>
+    private static Vector4 FluidNormPlane(float a, float b, float c, float d)
+    {
+        float len = MathF.Sqrt(a * a + b * b + c * c);
+        float inv = len > 1e-6f ? 1f / len : 0f;
+        return new Vector4(a * inv, b * inv, c * inv, d * inv);
+    }
+
+    /// <summary>True iff world sphere (<paramref name="center"/>, <paramref name="radius"/>) intersects all 6 planes.</summary>
+    private static bool FluidSphereInFrustum(ReadOnlySpan<Vector4> planes, Vector3 center, float radius)
+    {
+        if (radius <= 0f) return true;
+        for (int i = 0; i < 6; i++)
+        {
+            Vector4 pl = planes[i];
+            if (pl.X * center.X + pl.Y * center.Y + pl.Z * center.Z + pl.W < -radius)
+                return false;
+        }
+        return true;
+    }
+
+    /// <summary>Draw frustum-visible cached subdivided fluid water tiles into <c>c.Hdr</c> + FSR reactive mask <c>c.React</c>,
+    /// coalescing contiguous visible runs with matching state so zero off-screen water vertices are shaded.</summary>
+    private static void VkFluidWaterPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp, int* viewport,
+                                         float near, float far, ExtenderLog log)
+    {
+        VkWaterState w = _vkWater;
+        VkFluidWaterState s = _vkFluid;
+        if (_capturing || !FluidWater.Active || !w.Ready || !w.NoiseReady || s.Dev != vk
+            || s.WaterProg is not { } p || s.SubdivVbo.IsNull || s.SubdivLayout.IsNull
+            || !s.SubdivReady || s.SubdivRunCount <= 0)
+            return;
+
+        int vw = viewport[2], vh = viewport[3];
+        if (vw <= 0 || vh <= 0) return;
+
+        Span<Vector4> planes = stackalloc Vector4[6];
+        planes[0] = FluidNormPlane(vp.M14 + vp.M11, vp.M24 + vp.M21, vp.M34 + vp.M31, vp.M44 + vp.M41); // Left
+        planes[1] = FluidNormPlane(vp.M14 - vp.M11, vp.M24 - vp.M21, vp.M34 - vp.M31, vp.M44 - vp.M41); // Right
+        planes[2] = FluidNormPlane(vp.M14 + vp.M12, vp.M24 + vp.M22, vp.M34 + vp.M32, vp.M44 + vp.M42); // Bottom
+        planes[3] = FluidNormPlane(vp.M14 - vp.M12, vp.M24 - vp.M22, vp.M34 - vp.M32, vp.M44 - vp.M42); // Top
+        planes[4] = FluidNormPlane(vp.M14 - vp.M13, vp.M24 - vp.M23, vp.M34 - vp.M33, vp.M44 - vp.M43); // Near (reversed Z <= W)
+        planes[5] = FluidNormPlane(vp.M13, vp.M23, vp.M33, vp.M43);                                     // Far  (reversed Z >= 0)
+
+        int arena0 = c.ArenaUsed;
+        Array.Clear(p.Block);
+        LooseBlock.Capture(p.Members, p.Block);
+        try { VkFluidWaterTerms(p, in vp, viewport, near, far); }
+        finally { LooseBlock.EndCapture(); }
+        int loose = VkArena(p.Block);
+        int pass = VkArenaPass();
+        if (loose < 0 || pass < 0) return;
+
+        CommandList side = s.WaterSide ??= new CommandList("vulkan fluid water", WaterArenaBytes, log);
+        side.Reset();
+        side.SetViewport(0, 0, vw, vh);
+        var push = new VkBatchPush { AlphaCut = AlloyClasses.Discard((byte)AlloyClass.Water) };
+        side.PushConstants(0, MemoryMarshal.AsBytes(new ReadOnlySpan<VkBatchPush>(in push)));
+        side.BindVertexBuffer(s.SubdivVbo);
+        var depthState = new DepthState(true, true, WorldDepth.NearerOrEqual);
+
+        int boundTex = -1, boundBlend = -1;
+        CullMode boundCull = (CullMode)255;
+        int coalFirst = 0, coalCount = 0;
+        bool drewAny = false;
+
+        for (int r = 0; r < s.SubdivRunCount; r++)
+        {
+            ref readonly SubdivRun run = ref s.SubdivRuns[r];
+            if (run.VertCount <= 0 || !FluidSphereInFrustum(planes, run.Center, run.Radius)) continue;
+
+            if (coalCount > 0 && run.Tex == boundTex && run.BlendKey == boundBlend && run.Cull == boundCull
+                && run.FirstVert == coalFirst + coalCount)
+            {
+                coalCount += run.VertCount;
+                continue;
+            }
+
+            if (coalCount > 0)
+            {
+                side.Draw(coalCount, 1, coalFirst);
+                Counters._draws++;
+                Counters._drawsByClass[(byte)AlloyClass.Water]++;
+                coalCount = 0;
+            }
+
+            if (run.Tex != boundTex || run.BlendKey != boundBlend || run.Cull != boundCull)
+            {
+                PipelineId pipe = VkFluidSubdivPipe(vk, s, p, run.BlendKey, run.Cull);
+                if (pipe.IsNull) continue;
+                VkBindSet(side, p, c, loose, pass, c.Slots, run.Tex, default, default, default, VkBindBy.Colour);
+                side.SetPipeline(pipe);
+                side.SetDepthState(depthState);
+                side.SetRasterState(new RasterState(run.Cull));
+                boundTex = run.Tex;
+                boundBlend = run.BlendKey;
+                boundCull = run.Cull;
+                Counters._batches++;
+            }
+
+            coalFirst = run.FirstVert;
+            coalCount = run.VertCount;
+            drewAny = true;
+        }
+
+        if (coalCount > 0)
+        {
+            side.Draw(coalCount, 1, coalFirst);
+            Counters._draws++;
+            Counters._drawsByClass[(byte)AlloyClass.Water]++;
+        }
+
+        if (!drewAny) return;
+        ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
+        var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: true);
+    }
+
+    /// <summary>Ensure the ballistic splash particle graphics program and pipeline exist.</summary>
+    private static bool VkFluidSplashEnsure(VkBackend vk, VkFluidWaterState s, ExtenderLog log)
+    {
+        if (s.PartProg != null && !s.PartPipe.IsNull) return true;
+        if (s.PartFailed) return false;
+        string vsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"));
+        string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"));
+        VkProgramText t = WorldDepth.Translate(vsSrc, fsSrc, VkPrograms.Units);
+        VkProg? p = VkBuild(vk, t, "fluid splash", false, log);
+        if (p != null)
+        {
+            LooseBlock.Resolve(p.Names, () =>
+            {
+                s.PartVpLoc = LooseBlock.Loc("uVP");
+                s.PartViewLoc = LooseBlock.Loc("uView");
+                s.PartCamRightLoc = LooseBlock.Loc("uCamRight");
+                s.PartCamUpLoc = LooseBlock.Loc("uCamUp");
+                s.PartNearFarLoc = LooseBlock.Loc("uNearFar");
+                s.PartCubesLoc = LooseBlock.Loc("uLocalCubes");
+                s.PartFeat = Programs.FeatLocs();
+            });
+            var d = new PipelineDesc
+            {
+                Vs = p.Vs, Fs = p.Fs, Topo = Topology.TriangleStrip,
+                Raster = new RasterState(CullMode.None),
+                Depth = new DepthState(true, false, WorldDepth.NearerOrEqual),
+                Label = "vk fluid splash",
+            };
+            d.Targets.ColorCount = 2;
+            d.Targets.Colors[0] = Format.Rgba16F;
+            d.Targets.Colors[1] = Format.R8;
+            d.Targets.Depth = Format.D32F;
+            d.Targets.Samples = 1;
+            d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha,
+                                             BlendFactor.One, BlendFactor.OneMinusSrcAlpha);
+            d.Blend[1] = ReactiveBlend(p);
+            s.PartPipe = vk.CreatePipeline(in d);
+            if (!s.PartPipe.IsNull) { s.PartProg = p; return true; }
+            VkProgFree(vk, p);
+        }
+        s.PartFailed = true;
+        log.Always("AlloyRenderer: vk fluid splash particle graphics pipeline did not build (logged above) -- splashes skipped");
+        return false;
+    }
+
+    /// <summary>Draw GPU ballistic water splash particles indirect over <c>c.Hdr</c> right after the water pass.</summary>
+    private static void VkFluidSplashPass(VkBackend vk, CommandList cl, VkColourState c, in Matrix4x4 vp,
+                                          in Matrix4x4 view, int* viewport, float near, float far, ExtenderLog log)
+    {
+        if (_capturing || !FluidWater.Active || !FluidWater.SplashesActive) return;
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk || s.PartFailed || s.PartCs == null || s.PartsBuf.IsNull || s.CmdBuf.IsNull || s.Ubo.IsNull) return;
+        if (!VkFluidSplashEnsure(vk, s, log)) return;
+        int w = viewport[2], h = viewport[3];
+        if (w <= 0 || h <= 0) return;
+        if (!Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return;
+
+        Vector3 camRight = new Vector3(camToWorld.M11, camToWorld.M12, camToWorld.M13);
+        Vector3 camUp = new Vector3(camToWorld.M21, camToWorld.M22, camToWorld.M23);
+        float rl = camRight.Length(), ul = camUp.Length();
+        camRight = rl > 1e-6f ? camRight / rl : Vector3.UnitX;
+        camUp = ul > 1e-6f ? camUp / ul : Vector3.UnitZ;
+
+        // Splash particles read _vkWater.Dep (uFbDepth, already copied & in ShaderReadOnlyOptimal by VkWaterCopy),
+        // avoiding a redundant full-screen D32F depth copy + barrier every frame.
+        if (!_vkWater.Ready || _vkWater.Dep.IsNull) return;
+
+        int arena0 = c.ArenaUsed;
+        VkProg p = s.PartProg!;
+        Array.Clear(p.Block);
+        LooseBlock.Capture(p.Members, p.Block);
+        try
+        {
+            LooseBlock.Set(s.PartVpLoc, vp);
+            LooseBlock.Set(s.PartViewLoc, view);
+            LooseBlock.Set(s.PartCamRightLoc, [camRight.X, camRight.Y, camRight.Z]);
+            LooseBlock.Set(s.PartCamUpLoc, [camUp.X, camUp.Y, camUp.Z]);
+            LooseBlock.Set(s.PartNearFarLoc, [near, far]);
+            UploadFeatureTerms(s.PartFeat, viewport);
+            LooseBlock.Set(s.PartFeat.Now, VkFrameNow);
+            BindPass(s.PartCubesLoc, viewport, near, far);
+        }
+        finally { LooseBlock.EndCapture(); }
+        int loose = VkArena(p.Block);
+        int pass = VkArenaPass();
+        if (loose < 0 || pass < 0) return;
+
+        CommandList side = s.SplashSide ??= new CommandList("vulkan fluid splash", FluidSplashArenaBytes, log);
+        side.Reset();
+        side.SetViewport(0, 0, w, h);
+        side.SetPipeline(s.PartPipe);
+        ReadOnlySpan<BufferBinding> extraStorage =
+        [
+            new BufferBinding(SsboSlots.FluidParts, s.PartsBuf),
+            new BufferBinding(SsboSlots.FluidCmd, s.CmdBuf),
+        ];
+        VkBindSet(side, p, c, loose, pass, c.Slots, 0, default, extraStorage, default, VkBindBy.Effects);
+        side.DrawIndirect(s.CmdBuf, 0, 1);
+
+        ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
+        var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
+        VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: false);
+    }
+}
