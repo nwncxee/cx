@@ -125,7 +125,7 @@ internal static unsafe partial class FogVolume
     }
 
     /// <summary>Exact integral of <c>smoothstep(s, e, r)</c> from <c>r = 0</c> to <c>r = e</c> for any
-    /// <c>s &lt;= e - MinRamp</c>, including negative <paramref name="s"/> (dense fog where <c>FogAmount &gt; 10</c>).
+    /// <c>s &lt;= e - MinRamp</c>, including negative <paramref name="s"/> (dense fog where <c>FogAmount &gt; 30</c>).
     /// For <c>s &gt;= 0</c> this reduces to <c>0.5 * (e - s)</c>; for <c>s &lt; 0</c>, factoring out
     /// <c>(1 - u0) = e / (e - s)</c> avoids cancellation as <c>u0 -&gt; 1</c>.</summary>
     private static float WallSpan(float s, float e)
@@ -448,7 +448,7 @@ internal static unsafe partial class FogVolume
         check.Expect(MathF.Abs(MathF.Exp(-WallDepth(m, opaque)) - 0.01f) < 2e-4f, "...which the wall's own ramp, integrated, agrees with");
         check.Expect(float.IsPositiveInfinity(OpaqueDistance(false, 15f, 60f, 0.12f, -1f)), "no area fog, no opaque distance");
 
-        // Negative start (dense storm fog, FogAmount > 10 -> player-relative start < 0): preserves near-field density
+        // Negative start (dense storm fog, FogAmount > 30 -> radial start < 0): preserves near-field density
         // while keeping exact 1% transmittance at end, matching OpaqueDistance, and remaining zoom-invariant.
         Medium neg = MediumFor(true, -15f, 45f, 0f, 0.12f, -1f);
         Medium zeroStart = MediumFor(true, 0f, 45f, 0f, 0.12f, -1f);

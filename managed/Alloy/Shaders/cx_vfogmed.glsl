@@ -55,10 +55,15 @@ float CxVfProx(vec3 world, float eyeDist, float startScale)
 // normalized in half-float (unpacked in cx_vfogsum_cs).
 const float CX_VF_PACK = 256.0;
 
-/// The area fog's own extinction at `world`: nothing inside its start, rising to uVfMed.y at its end and on, and
-/// thinning away across the bank's top.
-float CxVfWall(vec3 world)
+/// The area fog's own extinction at `world` along unit view ray `dir`: masked out on the camera side of the
+/// player (`dot(world - uVfOrigin, dir) < 0`) so a camera sitting past `uVfMed.z` never integrates wall fog
+/// between the eye and the player, rising smoothly to `uVfMed.y` from `uVfMed.z` to `uVfMed.w` and thinning
+/// away across the bank's top.
+float CxVfWall(vec3 world, vec3 dir)
 {
-    return uVfMed.y * smoothstep(uVfMed.z, uVfMed.w, distance(world, uVfOrigin)) * CxVfBank(world);
+    float zoom = max(uVfZ.x, 1.0);
+    vec3 fromOrigin = world - uVfOrigin;
+    float outward = smoothstep(-0.5 * zoom, 1.5 * zoom, dot(fromOrigin, dir));
+    return uVfMed.y * smoothstep(uVfMed.z, uVfMed.w, length(fromOrigin)) * outward * CxVfBank(world);
 }
 #endif

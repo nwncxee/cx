@@ -144,15 +144,18 @@ internal static unsafe class SceneFog
     }
 
     /// <summary>Vanilla <c>CNWCModule::Update</c> fog-start constants: eye-space start is
-    /// <c>min(camDist - fogAmount + AreaStartOffset, fogEnd - MinAreaRamp)</c>.</summary>
-    internal const float AreaStartOffset = 10f, MinAreaRamp = 1.01f;
+    /// <c>min(camDist - fogAmount + AreaStartOffset, fogEnd - MinAreaRamp)</c>. Radial player-origin fog
+    /// replaces the live <c>camDist</c> with a fixed reference orbit distance (<see cref="RadialRefCamDist"/>),
+    /// keeping fog invariant to camera zoom while preserving a clear bubble around the player in low-fog areas.</summary>
+    internal const float AreaStartOffset = 10f, MinAreaRamp = 1.01f, RadialRefCamDist = 20f;
 
-    /// <summary>Effective fog start distance for the active origin metric. <c>CNWCModule::Update</c> adds
+    /// <summary>Effective fog start distance for the active origin metric. <c>CNWCModule::Update</c> bakes
     /// <c>camDist</c> into <c>Scene.FogStart</c> because vanilla evaluates fog in eye depth; when Alloy measures fog
-    /// radially from the player (<paramref name="radial"/>), using the engine's player-relative start
-    /// <c>min(10 - fogAmount, fogEnd - 1.01)</c> avoids double-subtracting <c>camDist</c> and stays zoom-invariant.</summary>
+    /// radially from the player (<paramref name="radial"/>), anchoring <c>camDist</c> at <see cref="RadialRefCamDist"/>
+    /// (<c>min(30 - fogAmount, fogEnd - 1.01)</c>) stays zoom-invariant without pulling clear-area fog to 10 m around
+    /// the player's feet.</summary>
     internal static float EffectiveStart(float start, float end, bool radial, bool hasAreaAmount, float fogAmount)
-        => radial && hasAreaAmount ? MathF.Min(AreaStartOffset - fogAmount, end - MinAreaRamp) : start;
+        => radial && hasAreaAmount ? MathF.Min(RadialRefCamDist + AreaStartOffset - fogAmount, end - MinAreaRamp) : start;
 
     /// <inheritdoc cref="EffectiveStart(float, float, bool, bool, float)"/>
     internal static float EffectiveStart(float start, float end, bool radial)
@@ -287,16 +290,22 @@ internal static unsafe class SceneFog
         check.Expect(FarForFog(45f, true, 10f, 45f, 15f) == 45f, "...and with the fog measured from the eye, as the engine's");
         Fog.Origin.V = originWas;
 
-        // Player-relative fog start removes camera.GetDist() baked into Scene.FogStart by CNWCModule::Update.
-        // Example: FogAmount=18, FogEnd=95, camDist=30 -> engine sets Scene.FogStart = 30 - 18 + 10 = 22.
-        check.Expect(MathF.Abs(EffectiveStart(22f, 95f, radial: true, hasAreaAmount: true, fogAmount: 18f) - -8f) < 1e-4f,
-          "radial player-origin area fog uses player-relative start (10 - FogAmount), invariant to camera distance");
+        // Radial player-origin fog replaces live camera.GetDist() in Scene.FogStart with RadialRefCamDist (20 m)
+        // so zoom stays invariant while clear areas (FogAmount=0) keep a 30 m clear bubble around the player.
+        // Example: FogAmount=18, FogEnd=95, camDist=30 -> engine sets Scene.FogStart = 30 - 18 + 10 = 22,
+        // radial uses 20 + 10 - 18 = 12 regardless of camera zoom.
+        check.Expect(MathF.Abs(EffectiveStart(22f, 95f, radial: true, hasAreaAmount: true, fogAmount: 18f) - 12f) < 1e-4f,
+          "radial player-origin area fog anchors camDist at 20 m (30 - FogAmount), invariant to camera distance");
+        check.Expect(MathF.Abs(EffectiveStart(35f, 45f, radial: true, hasAreaAmount: true, fogAmount: 0f) - 30f) < 1e-4f,
+          "clear areas (FogAmount=0) keep a 30 m clear radius instead of pulling fog to 10 m");
+        check.Expect(MathF.Abs(EffectiveStart(-5f, 45f, radial: true, hasAreaAmount: true, fogAmount: 40f) - -10f) < 1e-4f,
+          "dense storm fog (FogAmount > 30) still produces a negative player-relative start");
         check.Expect(EffectiveStart(22f, 95f, radial: false, hasAreaAmount: true, fogAmount: 18f) == 22f,
           "eye-depth fog keeps the engine's raw eye-space FogStart");
         check.Expect(EffectiveStart(22f, 95f, radial: true, hasAreaAmount: false, fogAmount: 18f) == 22f,
           "non-area scenes keep their explicit FogStart untouched");
         check.Expect(MathF.Abs(EffectiveStart(6.99f, 8f, radial: true, hasAreaAmount: true, fogAmount: 0f) - (8f - MinAreaRamp)) < 1e-4f,
-          "player-relative start still clamps to FogEnd - 1.01 when 10 - FogAmount exceeds FogEnd");
+          "radial start still clamps to FogEnd - 1.01 when 30 - FogAmount exceeds FogEnd");
 
         // /fog origin 0 is the engine's metric: view depth, measured from the pass eye -- not a sphere
         // around wherever the player happens to stand.
