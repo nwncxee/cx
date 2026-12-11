@@ -212,6 +212,7 @@ internal static unsafe partial class Weather
         var t = new CTwoDimArrays(tables);
         int row = StepRow(in s);
         if (row == -1) return false;
+        row = Services.Sound.BarefootFootstepService.ResolveRow(creature, row);
         if (!Cell(t.FootstepSounds, row, (kind == StepKind.Snow ? _colSnow : _colPud)[Random.Shared.Next(3)], out ResRef res)) return false;
         EngineFn.SoundPlay3DOneShot(sound, &res, VectorArg.Of(&at), 0f, StepGroup(in s, creature == PlayerIdentity.Creature()), 0, 0);
         if (kind == StepKind.Snow) _stepCounts.Snow++; else _stepCounts.Wet++;

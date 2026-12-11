@@ -915,6 +915,18 @@ pub enum LayoutId {
     TwoDimAppearance,
     TwoDimSurfaceMat,
     TwoDimFootstepSounds,
+    TwoDimPartsBelt,
+    TwoDimPartsBicep,
+    TwoDimPartsChest,
+    TwoDimPartsFoot,
+    TwoDimPartsForearm,
+    TwoDimPartsHand,
+    TwoDimPartsLegs,
+    TwoDimPartsNeck,
+    TwoDimPartsPelvis,
+    TwoDimPartsShin,
+    TwoDimPartsShoulder,
+    TwoDimPartsRobe,
     ObjAreaPtr,
     ObjFootstepSkip,
     CreatureFootstepType,
@@ -1059,7 +1071,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1031] = [
+pub const LAYOUT_META: [LayoutMeta; 1043] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1949,6 +1961,18 @@ pub const LAYOUT_META: [LayoutMeta; 1031] = [
     LayoutMeta { row: "TwoDimAppearance", class_name: "CTwoDimArrays", field_name: "appearance", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimSurfaceMat", class_name: "CTwoDimArrays", field_name: "surfaceMat", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TwoDimFootstepSounds", class_name: "CTwoDimArrays", field_name: "footstepSounds", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsBelt", class_name: "CTwoDimArrays", field_name: "partsBelt", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsBicep", class_name: "CTwoDimArrays", field_name: "partsBicep", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsChest", class_name: "CTwoDimArrays", field_name: "partsChest", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsFoot", class_name: "CTwoDimArrays", field_name: "partsFoot", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsForearm", class_name: "CTwoDimArrays", field_name: "partsForearm", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsHand", class_name: "CTwoDimArrays", field_name: "partsHand", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsLegs", class_name: "CTwoDimArrays", field_name: "partsLegs", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsNeck", class_name: "CTwoDimArrays", field_name: "partsNeck", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsPelvis", class_name: "CTwoDimArrays", field_name: "partsPelvis", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsShin", class_name: "CTwoDimArrays", field_name: "partsShin", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsShoulder", class_name: "CTwoDimArrays", field_name: "partsShoulder", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDimPartsRobe", class_name: "CTwoDimArrays", field_name: "partsRobe", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ObjAreaPtr", class_name: "CNWCObject", field_name: "areaPtr", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ObjFootstepSkip", class_name: "CNWCObject", field_name: "footstepSkip", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "CreatureFootstepType", class_name: "CNWCCreature", field_name: "footstepType", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2094,7 +2118,7 @@ pub const LAYOUT_META: [LayoutMeta; 1031] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1031;
+    pub const COUNT: usize = 1043;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2990,6 +3014,18 @@ impl LayoutId {
             "TwoDimAppearance" => Some(Self::TwoDimAppearance),
             "TwoDimSurfaceMat" => Some(Self::TwoDimSurfaceMat),
             "TwoDimFootstepSounds" => Some(Self::TwoDimFootstepSounds),
+            "TwoDimPartsBelt" => Some(Self::TwoDimPartsBelt),
+            "TwoDimPartsBicep" => Some(Self::TwoDimPartsBicep),
+            "TwoDimPartsChest" => Some(Self::TwoDimPartsChest),
+            "TwoDimPartsFoot" => Some(Self::TwoDimPartsFoot),
+            "TwoDimPartsForearm" => Some(Self::TwoDimPartsForearm),
+            "TwoDimPartsHand" => Some(Self::TwoDimPartsHand),
+            "TwoDimPartsLegs" => Some(Self::TwoDimPartsLegs),
+            "TwoDimPartsNeck" => Some(Self::TwoDimPartsNeck),
+            "TwoDimPartsPelvis" => Some(Self::TwoDimPartsPelvis),
+            "TwoDimPartsShin" => Some(Self::TwoDimPartsShin),
+            "TwoDimPartsShoulder" => Some(Self::TwoDimPartsShoulder),
+            "TwoDimPartsRobe" => Some(Self::TwoDimPartsRobe),
             "ObjAreaPtr" => Some(Self::ObjAreaPtr),
             "ObjFootstepSkip" => Some(Self::ObjFootstepSkip),
             "CreatureFootstepType" => Some(Self::CreatureFootstepType),
@@ -3381,6 +3417,8 @@ pub enum SymId {
     C2DAGetCExoStringEntry,
     C2DAGetINTEntry,
     C2DAGetINTEntryByLabel,
+    C2DAGetINTEntryByCol,
+    C2DAGetColumnIndex,
     TwoDimGetCached2DA,
     AreaGetSurfaceMaterial,
     SoundPlay3DOneShot,
@@ -3864,7 +3902,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 705] = [
+pub const SYM_META: [SymMeta; 707] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4089,6 +4127,8 @@ pub const SYM_META: [SymMeta; 705] = [
     SymMeta { const_name: "C2DAGetCExoStringEntry", linux_name: "_ZN4C2DA18GetCExoStringEntryEiRK10CExoStringPS0_", win: WinSpec::Nm("?GetCExoStringEntry@C2DA@@QEAAHHAEBVCExoString@@PEAV2@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "C2DAGetINTEntry", linux_name: "_ZN4C2DA11GetINTEntryEiRK10CExoStringPi", win: WinSpec::Nm("?GetINTEntry@C2DA@@QEAAHHAEBVCExoString@@PEAH@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "C2DAGetINTEntryByLabel", linux_name: "_ZN4C2DA11GetINTEntryERK10CExoStringS2_Pi", win: WinSpec::Nm("?GetINTEntry@C2DA@@QEAAHAEBVCExoString@@0PEAH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetINTEntryByCol", linux_name: "_ZN4C2DA11GetINTEntryEiiPi", win: WinSpec::Nm("?GetINTEntry@C2DA@@QEAAHHHPEAH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetColumnIndex", linux_name: "_ZN4C2DA14GetColumnIndexERK10CExoString", win: WinSpec::Nm("?GetColumnIndex@C2DA@@QEAAHAEBVCExoString@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TwoDimGetCached2DA", linux_name: "_ZN13CTwoDimArrays12GetCached2DAE10CExoStringi", win: WinSpec::Nm("?GetCached2DA@CTwoDimArrays@@QEAAPEAVC2DA@@VCExoString@@H@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AreaGetSurfaceMaterial", linux_name: "_ZN8CNWCArea18GetSurfaceMaterialE6Vector", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SoundPlay3DOneShot", linux_name: "_ZN9CExoSound18Play3DOneShotSoundERK7CResRef6Vectorfhjh", win: WinSpec::Nm("?Play3DOneShotSound@CExoSound@@QEAAXAEBVCResRef@@VVector@@MEIE@Z"), linux_anchored: false, unique_key: false },
@@ -4573,7 +4613,7 @@ pub const SYM_META: [SymMeta; 705] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 705;
+    pub const COUNT: usize = 707;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4804,6 +4844,8 @@ impl SymId {
             "_ZN4C2DA18GetCExoStringEntryEiRK10CExoStringPS0_" => Some(Self::C2DAGetCExoStringEntry),
             "_ZN4C2DA11GetINTEntryEiRK10CExoStringPi" => Some(Self::C2DAGetINTEntry),
             "_ZN4C2DA11GetINTEntryERK10CExoStringS2_Pi" => Some(Self::C2DAGetINTEntryByLabel),
+            "_ZN4C2DA11GetINTEntryEiiPi" => Some(Self::C2DAGetINTEntryByCol),
+            "_ZN4C2DA14GetColumnIndexERK10CExoString" => Some(Self::C2DAGetColumnIndex),
             "_ZN13CTwoDimArrays12GetCached2DAE10CExoStringi" => Some(Self::TwoDimGetCached2DA),
             "_ZN8CNWCArea18GetSurfaceMaterialE6Vector" => Some(Self::AreaGetSurfaceMaterial),
             "_ZN9CExoSound18Play3DOneShotSoundERK7CResRef6Vectorfhjh" => Some(Self::SoundPlay3DOneShot),
@@ -5512,6 +5554,8 @@ impl SymId {
             "C2DAGetCExoStringEntry" => Some(Self::C2DAGetCExoStringEntry),
             "C2DAGetINTEntry" => Some(Self::C2DAGetINTEntry),
             "C2DAGetINTEntryByLabel" => Some(Self::C2DAGetINTEntryByLabel),
+            "C2DAGetINTEntryByCol" => Some(Self::C2DAGetINTEntryByCol),
+            "C2DAGetColumnIndex" => Some(Self::C2DAGetColumnIndex),
             "TwoDimGetCached2DA" => Some(Self::TwoDimGetCached2DA),
             "AreaGetSurfaceMaterial" => Some(Self::AreaGetSurfaceMaterial),
             "SoundPlay3DOneShot" => Some(Self::SoundPlay3DOneShot),
@@ -15566,6 +15610,150 @@ pub mod views {
         pub unsafe fn set_footstep_sounds(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimFootstepSounds)) as *mut isize, val) };
         }
+        #[inline]
+        pub unsafe fn parts_belt(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsBelt)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_belt_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsBelt)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_belt(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsBelt)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_bicep(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsBicep)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_bicep_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsBicep)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_bicep(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsBicep)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_chest(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsChest)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_chest_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsChest)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_chest(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsChest)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_foot(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsFoot)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_foot_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsFoot)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_foot(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsFoot)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_forearm(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsForearm)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_forearm_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsForearm)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_forearm(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsForearm)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_hand(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsHand)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_hand_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsHand)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_hand(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsHand)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_legs(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsLegs)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_legs_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsLegs)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_legs(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsLegs)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_neck(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsNeck)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_neck_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsNeck)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_neck(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsNeck)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_pelvis(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsPelvis)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_pelvis_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsPelvis)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_pelvis(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsPelvis)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_shin(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsShin)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_shin_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsShin)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_shin(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsShin)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_shoulder(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsShoulder)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_shoulder_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsShoulder)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_shoulder(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsShoulder)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn parts_robe(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsRobe)) as *const isize) }
+        }
+        #[inline]
+        pub fn parts_robe_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsRobe)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_parts_robe(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDimPartsRobe)) as *mut isize, val) };
+        }
     }
 
     #[repr(transparent)]
@@ -21391,6 +21579,18 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::C2DAGetINTEntryByLabel);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetINTEntryByLabelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type C2DAGetINTEntryByColFn = unsafe extern "C" fn(isize, i32, i32, *mut i32) -> i32;
+    #[inline]
+    pub fn c2_da_get_int_entry_by_col() -> Option<C2DAGetINTEntryByColFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetINTEntryByCol);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetINTEntryByColFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetColumnIndexFn = unsafe extern "C" fn(isize, isize) -> i32;
+    #[inline]
+    pub fn c2_da_get_column_index() -> Option<C2DAGetColumnIndexFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetColumnIndex);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetColumnIndexFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type TwoDimGetCached2DAFn = unsafe extern "C" fn(isize, isize, i32) -> isize;
     #[inline]
     pub fn two_dim_get_cached2_da() -> Option<TwoDimGetCached2DAFn> {
@@ -24936,6 +25136,20 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_c2_da_get_int_entry_by_label(&mut self, handler: fns::C2DAGetINTEntryByLabelFn, priority: i32) -> *mut fns::C2DAGetINTEntryByLabelFn {
         self.chain_sym(SymId::C2DAGetINTEntryByLabel, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetINTEntryByLabelFn
+    }
+    pub unsafe fn install_c2_da_get_int_entry_by_col(&mut self, handler: fns::C2DAGetINTEntryByColFn) -> Option<fns::C2DAGetINTEntryByColFn> {
+        let t = self.install_sym(SymId::C2DAGetINTEntryByCol, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetINTEntryByColFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_int_entry_by_col(&mut self, handler: fns::C2DAGetINTEntryByColFn, priority: i32) -> *mut fns::C2DAGetINTEntryByColFn {
+        self.chain_sym(SymId::C2DAGetINTEntryByCol, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetINTEntryByColFn
+    }
+    pub unsafe fn install_c2_da_get_column_index(&mut self, handler: fns::C2DAGetColumnIndexFn) -> Option<fns::C2DAGetColumnIndexFn> {
+        let t = self.install_sym(SymId::C2DAGetColumnIndex, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetColumnIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_column_index(&mut self, handler: fns::C2DAGetColumnIndexFn, priority: i32) -> *mut fns::C2DAGetColumnIndexFn {
+        self.chain_sym(SymId::C2DAGetColumnIndex, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetColumnIndexFn
     }
     pub unsafe fn install_two_dim_get_cached2_da(&mut self, handler: fns::TwoDimGetCached2DAFn) -> Option<fns::TwoDimGetCached2DAFn> {
         let t = self.install_sym(SymId::TwoDimGetCached2DA, handler as *const () as usize as isize);

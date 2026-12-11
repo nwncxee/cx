@@ -26,6 +26,7 @@ nav = [
     { "Air and Ground Mist" = "assets/air-and-ground-mist.md" },
     { "Color Grading (3D LUTs)" = "assets/color-grading-luts.md" },
     { "MTR Additions" = "assets/mtr-additions.md" },
+    { "Barefoot Footsteps (2DA)" = "assets/barefoot-footsteps.md" },
   ] },
   { "Server & NUI" = [
     { "Server NUI Primitives" = "server/nui-primitives.md" },

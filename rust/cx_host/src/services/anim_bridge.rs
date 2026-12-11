@@ -40,7 +40,7 @@ static DIAG_NAME_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut())
 static DIAG_SWAPPED: AtomicI32 = AtomicI32::new(0);
 static SWAPS_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
-static FOOT_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static FOOT_NEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static FOOT_OURS: AtomicBool = AtomicBool::new(false);
 static FOOT_STEPS: AtomicI32 = AtomicI32::new(0);
 static WEATHER_FOOTSTEP_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -90,7 +90,7 @@ pub fn set_diagonal_swapped(v: i32) {
 
 #[inline]
 pub fn footfall_armed() -> bool {
-    !FOOT_ORIG.load(Ordering::Acquire).is_null()
+    !FOOT_NEXT.load(Ordering::Acquire).is_null()
 }
 
 #[inline]
@@ -192,7 +192,7 @@ pub fn install_diagonal(ctx: &mut HostContext<'_>) -> bool {
 }
 
 unsafe extern "C" fn on_play_footstep(creature: isize) {
-    let Some(orig) = (unsafe { read_trampoline::<fns::PlayFootstepFn>(&FOOT_ORIG) }) else {
+    let Some(next) = (unsafe { read_slot::<fns::PlayFootstepFn>(&FOOT_NEXT) }) else {
         return;
     };
     let handled_weather = if FOOT_OURS.load(Ordering::Relaxed) {
@@ -203,7 +203,7 @@ unsafe extern "C" fn on_play_footstep(creature: isize) {
         false
     };
     if !handled_weather {
-        unsafe { orig(creature) };
+        unsafe { next(creature) };
     }
 }
 
@@ -211,16 +211,17 @@ pub fn install_footfall(ctx: &mut HostContext<'_>) -> bool {
     if !super::require_syms(ctx, &[SymId::PlayFootstep], "Footfall") {
         return false;
     }
-    let Some(orig) = (unsafe { ctx.hooks.install_play_footstep(on_play_footstep) }) else {
+    let next = unsafe { ctx.hooks.chain_play_footstep(on_play_footstep, 50) };
+    FOOT_NEXT.store(next.cast::<c_void>(), Ordering::Release);
+    if next.is_null() {
         ctx.log
             .info("Footfall: PlayFootstep did not hook -- footsteps stay on the animation's events");
         return false;
-    };
-    FOOT_ORIG.store(orig as *mut c_void, Ordering::Release);
+    }
     true
 }
 
-/// Trigger `Weather.Footstep` or fallback `_orig(creature)` when a footstep is due.
+/// Trigger `Weather.Footstep` or fallback `next(creature)` when a footstep is due.
 pub fn play_footstep_for(creature: isize) -> bool {
     if creature == 0 || !footfall_armed() {
         return false;
@@ -238,8 +239,8 @@ pub fn play_footstep_for(creature: isize) -> bool {
         false
     };
     if !handled {
-        if let Some(orig) = unsafe { read_trampoline::<fns::PlayFootstepFn>(&FOOT_ORIG) } {
-            unsafe { orig(creature) };
+        if let Some(next) = unsafe { read_slot::<fns::PlayFootstepFn>(&FOOT_NEXT) } {
+            unsafe { next(creature) };
         }
     }
     FOOT_OURS.store(false, Ordering::Relaxed);

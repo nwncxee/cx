@@ -892,6 +892,15 @@ internal static unsafe class SymbolMap
     /// Windows): a cell by its row label, how SetEventDescriptions reads keymap.2da's "ActionN" rows. Nonzero = an int.</summary>
     [Fn("int(IntPtr twoda, IntPtr row, IntPtr column, int* result)")]
     public const string C2DAGetINTEntryByLabel = "_ZN4C2DA11GetINTEntryERK10CExoStringS2_Pi";
+    /// <summary><c>C2DA::GetINTEntry(int row, int column, int* out)</c> @0x5444a0 (exported on Windows):
+    /// positional integer lookup used by <c>CreateBodyParts</c> for <c>parts_robe.2da</c> hide flags and cached column reads.
+    /// Nonzero = the cell held an int.</summary>
+    [Fn("int(IntPtr twoda, int row, int column, int* result)")]
+    public const string C2DAGetINTEntryByCol = "_ZN4C2DA11GetINTEntryEiiPi";
+    /// <summary><c>C2DA::GetColumnIndex(CExoString const&amp; column)</c> @0x543870 (exported on Windows):
+    /// column index by name, or -1 when the table does not carry that column.</summary>
+    [Fn("int(IntPtr twoda, IntPtr column)")]
+    public const string C2DAGetColumnIndex = "_ZN4C2DA14GetColumnIndexERK10CExoString";
     /// <summary><c>CTwoDimArrays::GetCached2DA(CExoString name, int cached)</c> @0x11bfe60 (exported on Windows) -- the 2DA
     /// a script's <c>Get2DAString</c> reads, loaded through the resource manager into the engine's own LRU cache (with
     /// <c>cached</c> 0); null when no such 2DA loads. The name is by value: the caller destroys it on Itanium, the callee
@@ -3067,6 +3076,8 @@ internal static unsafe class SymbolMap
         [C2DAGetCExoStringEntry] = Nm("?GetCExoStringEntry@C2DA@@QEAAHHAEBVCExoString@@PEAV2@@Z"),
         [C2DAGetINTEntry]   = Nm("?GetINTEntry@C2DA@@QEAAHHAEBVCExoString@@PEAH@Z"),
         [C2DAGetINTEntryByLabel] = Nm("?GetINTEntry@C2DA@@QEAAHAEBVCExoString@@0PEAH@Z"),
+        [C2DAGetINTEntryByCol] = Nm("?GetINTEntry@C2DA@@QEAAHHHPEAH@Z"),
+        [C2DAGetColumnIndex] = Nm("?GetColumnIndex@C2DA@@QEAAHAEBVCExoString@@@Z"),
         [TwoDimGetCached2DA] = Nm("?GetCached2DA@CTwoDimArrays@@QEAAPEAVC2DA@@VCExoString@@H@Z"),
         [SoundPlay3DOneShot] = Nm("?Play3DOneShotSound@CExoSound@@QEAAXAEBVCResRef@@VVector@@MEIE@Z"),
         [SoundPlayOneShot]  = Nm("?PlayOneShotSound@CExoSound@@QEAAXAEBVCResRef@@EIE@Z"),

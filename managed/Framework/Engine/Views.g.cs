@@ -188,6 +188,8 @@ global using unsafe AreaAddPlaceableStaticFn = delegate* unmanaged<nint, uint, u
 global using unsafe C2DAGetCExoStringEntryFn = delegate* unmanaged<nint, int, nint, nint, int>;
 global using unsafe C2DAGetINTEntryFn = delegate* unmanaged<nint, int, nint, int*, int>;
 global using unsafe C2DAGetINTEntryByLabelFn = delegate* unmanaged<nint, nint, nint, int*, int>;
+global using unsafe C2DAGetINTEntryByColFn = delegate* unmanaged<nint, int, int, int*, int>;
+global using unsafe C2DAGetColumnIndexFn = delegate* unmanaged<nint, nint, int>;
 global using unsafe TwoDimGetCached2DAFn = delegate* unmanaged<nint, nint, int, nint>;
 global using unsafe AreaGetSurfaceMaterialFn = delegate* unmanaged<nint, CX.Engine.VectorArg, int>;
 global using unsafe SoundPlay3DOneShotFn = delegate* unmanaged<nint, CX.Engine.ResRef*, CX.Engine.VectorArg, float, byte, uint, byte, void>;
@@ -3402,6 +3404,30 @@ public readonly unsafe partial struct CTwoDimArrays(IntPtr ptr)
     public ref IntPtr ItemVisualEffects => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimItemVisualEffects);
     /// <inheritdoc cref="EngineLayout.TwoDimKeymap"/>
     public ref IntPtr Keymap => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimKeymap);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsBelt"/>
+    public ref IntPtr PartsBelt => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsBelt);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsBicep"/>
+    public ref IntPtr PartsBicep => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsBicep);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsChest"/>
+    public ref IntPtr PartsChest => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsChest);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsFoot"/>
+    public ref IntPtr PartsFoot => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsFoot);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsForearm"/>
+    public ref IntPtr PartsForearm => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsForearm);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsHand"/>
+    public ref IntPtr PartsHand => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsHand);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsLegs"/>
+    public ref IntPtr PartsLegs => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsLegs);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsNeck"/>
+    public ref IntPtr PartsNeck => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsNeck);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsPelvis"/>
+    public ref IntPtr PartsPelvis => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsPelvis);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsRobe"/>
+    public ref IntPtr PartsRobe => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsRobe);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsShin"/>
+    public ref IntPtr PartsShin => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsShin);
+    /// <inheritdoc cref="EngineLayout.TwoDimPartsShoulder"/>
+    public ref IntPtr PartsShoulder => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPartsShoulder);
     /// <inheritdoc cref="EngineLayout.TwoDimPlaceables"/>
     public ref IntPtr Placeables => ref *(IntPtr*)(Ptr + EngineLayout.TwoDimPlaceables);
     /// <inheritdoc cref="EngineLayout.TwoDimSpellSchools"/>
@@ -5562,6 +5588,14 @@ public static unsafe class EngineFn
     private static bool _C2DAGetINTEntryByLabelDone;
     /// <inheritdoc cref="SymbolMap.C2DAGetINTEntryByLabel"/>
     public static C2DAGetINTEntryByLabelFn C2DAGetINTEntryByLabel => (C2DAGetINTEntryByLabelFn)(_C2DAGetINTEntryByLabelDone ? _C2DAGetINTEntryByLabel : Resolve(ref _C2DAGetINTEntryByLabel, ref _C2DAGetINTEntryByLabelDone, SymbolMap.C2DAGetINTEntryByLabel));
+    private static IntPtr _C2DAGetINTEntryByCol;
+    private static bool _C2DAGetINTEntryByColDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetINTEntryByCol"/>
+    public static C2DAGetINTEntryByColFn C2DAGetINTEntryByCol => (C2DAGetINTEntryByColFn)(_C2DAGetINTEntryByColDone ? _C2DAGetINTEntryByCol : Resolve(ref _C2DAGetINTEntryByCol, ref _C2DAGetINTEntryByColDone, SymbolMap.C2DAGetINTEntryByCol));
+    private static IntPtr _C2DAGetColumnIndex;
+    private static bool _C2DAGetColumnIndexDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetColumnIndex"/>
+    public static C2DAGetColumnIndexFn C2DAGetColumnIndex => (C2DAGetColumnIndexFn)(_C2DAGetColumnIndexDone ? _C2DAGetColumnIndex : Resolve(ref _C2DAGetColumnIndex, ref _C2DAGetColumnIndexDone, SymbolMap.C2DAGetColumnIndex));
     private static IntPtr _TwoDimGetCached2DA;
     private static bool _TwoDimGetCached2DADone;
     /// <inheritdoc cref="SymbolMap.TwoDimGetCached2DA"/>
@@ -8203,6 +8237,18 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.C2DAGetINTEntryByLabel"/>; returns the slot holding the next layer, or null.</summary>
     public static C2DAGetINTEntryByLabelFn* ChainC2DAGetINTEntryByLabel(this HookService h, C2DAGetINTEntryByLabelFn handler, int priority) =>
         (C2DAGetINTEntryByLabelFn*)h.Chain(SymbolMap.C2DAGetINTEntryByLabel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetINTEntryByCol"/>; returns the original, or null.</summary>
+    public static C2DAGetINTEntryByColFn InstallC2DAGetINTEntryByCol(this HookService h, C2DAGetINTEntryByColFn handler) =>
+        (C2DAGetINTEntryByColFn)h.Install(SymbolMap.C2DAGetINTEntryByCol, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetINTEntryByCol"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetINTEntryByColFn* ChainC2DAGetINTEntryByCol(this HookService h, C2DAGetINTEntryByColFn handler, int priority) =>
+        (C2DAGetINTEntryByColFn*)h.Chain(SymbolMap.C2DAGetINTEntryByCol, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetColumnIndex"/>; returns the original, or null.</summary>
+    public static C2DAGetColumnIndexFn InstallC2DAGetColumnIndex(this HookService h, C2DAGetColumnIndexFn handler) =>
+        (C2DAGetColumnIndexFn)h.Install(SymbolMap.C2DAGetColumnIndex, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetColumnIndex"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetColumnIndexFn* ChainC2DAGetColumnIndex(this HookService h, C2DAGetColumnIndexFn handler, int priority) =>
+        (C2DAGetColumnIndexFn*)h.Chain(SymbolMap.C2DAGetColumnIndex, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.TwoDimGetCached2DA"/>; returns the original, or null.</summary>
     public static TwoDimGetCached2DAFn InstallTwoDimGetCached2DA(this HookService h, TwoDimGetCached2DAFn handler) =>
         (TwoDimGetCached2DAFn)h.Install(SymbolMap.TwoDimGetCached2DA, (IntPtr)handler);

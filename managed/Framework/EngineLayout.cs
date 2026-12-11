@@ -1387,6 +1387,32 @@ public static unsafe partial class EngineLayout
     public static readonly int TwoDimSurfaceMat = Field<IntPtr>("CTwoDimArrays", "surfaceMat");
     /// <inheritdoc cref="TwoDimAppearance"/>
     public static readonly int TwoDimFootstepSounds = Field<IntPtr>("CTwoDimArrays", "footstepSounds");
+    /// <summary>The 12 armor/body part 2DA tables on <c>CTwoDimArrays</c> (<c>+0x328..+0x380</c> on both builds,
+    /// verified in <c>CTwoDimArrays::Load2DArrays</c> on Linux and Windows RVAs <c>0x2b4f33..0x2b87a2</c>):
+    /// <c>parts_belt</c> through <c>parts_robe</c>.</summary>
+    public static readonly int TwoDimPartsBelt = Field<IntPtr>("CTwoDimArrays", "partsBelt");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsBicep = Field<IntPtr>("CTwoDimArrays", "partsBicep");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsChest = Field<IntPtr>("CTwoDimArrays", "partsChest");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsFoot = Field<IntPtr>("CTwoDimArrays", "partsFoot");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsForearm = Field<IntPtr>("CTwoDimArrays", "partsForearm");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsHand = Field<IntPtr>("CTwoDimArrays", "partsHand");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsLegs = Field<IntPtr>("CTwoDimArrays", "partsLegs");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsNeck = Field<IntPtr>("CTwoDimArrays", "partsNeck");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsPelvis = Field<IntPtr>("CTwoDimArrays", "partsPelvis");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsShin = Field<IntPtr>("CTwoDimArrays", "partsShin");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsShoulder = Field<IntPtr>("CTwoDimArrays", "partsShoulder");
+    /// <inheritdoc cref="TwoDimPartsBelt"/>
+    public static readonly int TwoDimPartsRobe = Field<IntPtr>("CTwoDimArrays", "partsRobe");
     /// <summary>CNWCObject -&gt; its <c>CNWCArea*</c>, the area <c>PlayFootstep</c> asks <c>GetSurfaceMaterial</c> (+0x30 on
     /// both builds: a CNWCObject field, no creature shift).</summary>
     public static readonly int ObjAreaPtr = Field<IntPtr>("CNWCObject", "areaPtr");
