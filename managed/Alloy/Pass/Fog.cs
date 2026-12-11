@@ -11,6 +11,7 @@ internal static class Fog
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Origin, Cull;
     internal static readonly Knob<float> Sky, Sun, SunExp, SkyBand, Height, Floor, CullZ;
+    internal static readonly Knob<float> ExteriorIntensity, ExteriorDensity, InteriorIntensity, InteriorDensity;
 
     static Fog()
     {
@@ -23,6 +24,15 @@ internal static class Fog
 
         Sky = G.Slider("sky", "Sky color blend", 0f, 1f, 0.05f, 0.75f,
                        help: "How much distance fog picks up the color of the sky instead of staying flat. 0 keeps the area's original fog color.").AllowServer();
+        G.Section("Strength");
+        ExteriorIntensity = G.Slider("extintensity", "Exterior intensity", 0f, 3f, 0.05f, 1f, "x", Tier.Advanced,
+                                     help: "Multiplier on fog strength outdoors. 1 keeps the area's default fog; 0 disables exterior fog.").AllowServer();
+        ExteriorDensity = G.Slider("extdensity", "Exterior density", 0f, 3f, 0.05f, 1f, "x", Tier.Advanced,
+                                   help: "Scales how closely authored fog rolls in outdoors. 1 keeps the area's default start distance; higher pulls foggy areas closer.").AllowServer();
+        InteriorIntensity = G.Slider("intintensity", "Interior intensity", 0f, 3f, 0.05f, 1f, "x", Tier.Advanced,
+                                     help: "Multiplier on fog strength indoors. 1 keeps the area's default fog; 0 disables interior fog.").AllowServer();
+        InteriorDensity = G.Slider("intdensity", "Interior density", 0f, 3f, 0.05f, 1f, "x", Tier.Advanced,
+                                   help: "Scales how closely authored fog rolls in indoors. 1 keeps the area's default start distance; higher pulls foggy areas closer.").AllowServer();
         G.Section("Sun & horizon");
         Sun = G.Slider("sun", "Sun glow in fog", 0f, 2f, 0.05f, 0.35f, tier: Tier.Advanced,
                        help: "How strongly distance fog brightens when looking toward the sun. 0 disables the glow.").AllowServer();

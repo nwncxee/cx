@@ -34,14 +34,16 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>This frame's fog, packed the way every Alloy stage reads it -- enable, start, end and
-    /// 1/(end-start). Read out of <see cref="FrameInputs"/> (straight off <c>Scene+0x140</c>) rather than
+    /// intensity/(end-start). Read out of <see cref="FrameInputs"/> (straight off <c>Scene+0x140</c>) rather than
     /// <c>GLRender::m_fog</c>, so a frame where the engine drew nothing still fogs correctly.</summary>
     private static Vector4 PackFog(bool radial)
     {
+        float intensity = SceneFog.Intensity(FrameInputs.Interior);
+        bool on = FrameInputs.FogOn && intensity > 0f;
         float end = FrameInputs.FogEnd;
         float start = SceneFog.EffectiveStart(FrameInputs.FogStart, end, radial);
         float span = end - start;
-        return new Vector4(FrameInputs.FogOn ? 1f : 0f, start, end, span != 0f ? 1f / span : 0f);
+        return new Vector4(on ? 1f : 0f, start, end, on && span != 0f ? intensity / span : 0f);
     }
 
     /// <summary>Just the scene fog -- the ramp's terms, an eye position and the volume's two (<see cref="FogVolume"/>) --

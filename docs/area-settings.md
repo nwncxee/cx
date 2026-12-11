@@ -10,6 +10,9 @@ An area's settings are its own **local variables**, named `cx.` and a knob key:
 
 | variable | type | value |
 | --- | --- | --- |
+| `cx.fog.enabled` | int | `1` enhanced fog in this area, `0` original flat area fog |
+| `cx.fog.extintensity` / `cx.fog.intintensity` | float | `1.0`, from `0` to `3`: fog strength multiplier outdoors / indoors |
+| `cx.fog.extdensity` / `cx.fog.intdensity` | float | `1.0`, from `0` to `3`: authored fog-amount multiplier outdoors / indoors |
 | `cx.vfog.enabled` | int | `1` volumetric fog in this area, `0` the classic fog |
 | `cx.vfog.haze` | float | `0.3` |
 | `cx.vfog.top` | float | `40` |
@@ -108,9 +111,9 @@ The plugin writes area variables, so what it sets works in single player only (s
 Moonglow's plugins folder (Linux `~/.local/share/moonglow/plugins`, Windows `%APPDATA%\Moonglow\plugins`), or zip it
 with `mg plugin pack` and use Plugins > Install Plugin from File. Then enable it.
 
-- **Plugins > NWNCX:EE Area Settings...** asks for an area and a feature, then what the area uses: *the player's own
-  settings* (the area sets nothing), *volumetric fog with the values below* (every key written), or *classic fog*
-  (`cx.vfog.enabled=0` alone). The plugin does not offer the air: set its `cx.air.*` variables by hand, and expect *Verify Module* to flag them. The form opens on the area's current choice and values. The edit is one step of Undo.
+- **Plugins > NWNCX:EE Area Settings...** asks for an area and a feature (*Enhanced fog* or *Volumetric fog*), then what the area uses: *the player's own
+  settings* (the area sets nothing), the feature *with the values below* (every key written), or off
+  (`cx.fog.enabled=0` / `cx.vfog.enabled=0` alone). The plugin does not offer the air: set its `cx.air.*` variables by hand, and expect *Verify Module* to flag them. The form opens on the area's current choice and values. The edit is one step of Undo.
 - **Build > Verify Module** gets a check, *NWNCX:EE area variables name real settings*, which flags a `cx.*` variable
   naming no setting, or with a value of the wrong type or out of range.
 

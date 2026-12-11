@@ -8,6 +8,27 @@
 
 return {
     {
+        id = "fog",
+        title = "Enhanced fog",
+        off = "Original flat area fog",
+        settings = {
+            { key = "enabled", label = "Enhanced fog", kind = "check", default = true, master = true },
+            { key = "sky", label = "Sky color blend", kind = "number", min = 0, max = 1, default = 0.75 },
+            { key = "extintensity", label = "Exterior intensity (x)", kind = "number", min = 0, max = 3, default = 1 },
+            { key = "extdensity", label = "Exterior density (x)", kind = "number", min = 0, max = 3, default = 1 },
+            { key = "intintensity", label = "Interior intensity (x)", kind = "number", min = 0, max = 3, default = 1 },
+            { key = "intdensity", label = "Interior density (x)", kind = "number", min = 0, max = 3, default = 1 },
+            { key = "sun", label = "Sun glow in fog", kind = "number", min = 0, max = 2, default = 0.35 },
+            { key = "sunexp", label = "Sun glow focus", kind = "number", min = 1, max = 64, default = 8 },
+            { key = "skyband", label = "Horizon blend height", kind = "number", min = 0, max = 1, default = 0.15 },
+            { key = "height", label = "Height thinning", kind = "number", min = 0, max = 1, default = 0 },
+            { key = "floor", label = "Thinning start height (m)", kind = "number", min = 0, max = 50, default = 0 },
+            { key = "origin", label = "Measure from the player", kind = "check", default = true },
+            { key = "cull", label = "Cull fully-fogged geometry", kind = "check", default = true },
+            { key = "cullz", label = "Cull height (m)", kind = "number", min = 0, max = 500, default = 30 },
+        },
+    },
+    {
         id = "vfog",
         title = "Volumetric fog",
         off = "Classic fog (no volumetric fog)",
