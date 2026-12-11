@@ -68,6 +68,7 @@ internal static class DoorApprovedExamples
             // Then the door 6m away opens
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint locked = w.Door(4f, locked: true); uint safe = w.Door(6f);
                 w.Press('F');
                 w.Press('F');
@@ -102,6 +103,7 @@ internal static class DoorApprovedExamples
             // Then the character stays put, and Interact says nothing qualifies
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint d = w.Door(4f, locked: true);
                 w.Press('F');
                 w.Press('F');
@@ -173,6 +175,7 @@ internal static class DoorApprovedExamples
             // Then the door 6m away opens
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 InteractKnobs.DoorKey.Set("O");
                 uint locked = w.Door(4f, locked: true); uint d = w.Door(6f);
                 w.Press('O');

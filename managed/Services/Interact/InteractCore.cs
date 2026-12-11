@@ -73,6 +73,8 @@ internal interface IInteractWorld
     void CancelAction(ushort actionType, ushort groupId);
     /// <summary>The object's own default action, as a click on it runs it.</summary>
     void DefaultAction(uint id);
+    /// <summary>Toggles a door's open/closed state directly without walking through an area transition.</summary>
+    void ToggleDoor(uint id);
     /// <summary>Walks the player to <paramref name="point"/> with <paramref name="id"/> as the walk's target, as a click
     /// on an area transition does, so the transition fires on arrival.</summary>
     void WalkTo(uint id, Vector3 point);
@@ -94,8 +96,8 @@ internal static unsafe class InteractCore
     internal const float Inset = 0.5f;
 
     /// <summary>The engine action-queue type id that acting on <paramref name="t"/> queues.</summary>
-    internal static ushort ActionType(in Thing t)
-        => RustHost.InteractActionType((byte)t.Kind, t.LeadsAway, t.Open, t.Dead);
+    internal static ushort ActionType(in Thing t, bool toggleDoor = false)
+        => RustHost.InteractActionType((byte)t.Kind, t.LeadsAway, t.Open, t.Destroyed, t.Dead, toggleDoor);
 
     /// <summary>The object <paramref name="key"/> acts on in <paramref name="world"/>, or null. An object under the
     /// crosshair, else a tab-target lock, in the area is the only object the press may act on, and

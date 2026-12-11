@@ -135,6 +135,7 @@ internal static class LootApprovedExamples
             // Then the corpse's loot window opens
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint bag = w.Bag(3f, locked: true); uint corpse = w.Corpse(6f);
                 w.Press('F');
                 w.Press('F');

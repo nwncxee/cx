@@ -128,6 +128,19 @@ internal sealed unsafe class InteractEngineWorld : IInteractWorld
         if (!obj.IsNull) TabTargetService.VanillaDefaultAction(exo.Internal.Ptr, obj.Ptr);
     }
 
+    public void ToggleDoor(uint id)
+    {
+        IntPtr app = CameraService.App();
+        if (app == IntPtr.Zero || EngineFn.DoorToggleState == null) return;
+        var exo = new CClientExoApp(app);
+        CGameObject go = exo.GetGameObject(id);
+        if (go.IsNull) return;
+        CNWCObject obj = go.AsNWCObject();
+        if (obj.IsNull || obj.Highlightable == 0) return;
+        IntPtr door = go.AsNWCDoor();
+        if (door != IntPtr.Zero) new CNWCDoor(door).DoorToggleState();
+    }
+
     public void WalkTo(uint id, Vector3 point)
     {
         IntPtr app = CameraService.App();

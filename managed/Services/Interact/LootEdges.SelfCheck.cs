@@ -43,6 +43,7 @@ internal static class LootEdges
             }
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint bag = w.Bag(3f, locked: true);
                 w.Press('F');
                 w.Change(bag, t => { t.Locked = false; return t; });

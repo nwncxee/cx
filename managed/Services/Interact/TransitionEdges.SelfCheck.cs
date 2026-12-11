@@ -33,6 +33,13 @@ internal static class TransitionEdges
             }
             {
                 var w = InteractWorldDouble.Install();
+                uint door = w.Door(1.5f, destroyed: true, leadsAway: true);
+                w.Press('F');
+                check.Expect(w.Did(door) && w.Walks.Count == 1 && InteractCore.ActionType(w.Of(door)) == InteractCore.AqMove,
+                    $"a destroyed transition door walks through the transition (AQ_MOVE): {w.Walks.Count} walk(s), {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
                 uint door = w.Door(2f, open: true, leadsAway: true);
                 w.Change(door, t => { t.Pos = new Vector3(2f, 0f, 0f); return t; });
                 w.Press('F');

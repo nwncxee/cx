@@ -131,6 +131,7 @@ internal static class PickUpApprovedExamples
             // Then the door opens
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint item = w.Item(2f); uint door = w.Door(5f);
                 w.Press('F');
                 w.Press('F');

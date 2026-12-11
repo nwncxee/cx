@@ -14,10 +14,18 @@ internal static class PickUpEdges
         {
             {
                 var w = InteractWorldDouble.Install();
+                uint near = w.Item(2f); w.Item(5f);
+                w.Press('F');
+                w.Press('F');
+                check.Expect(w.Did(near, near), $"with Cycle off (default), an item still on the ground after its try is acted on again: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint near = w.Item(2f); uint far = w.Item(5f);
                 w.Press('F');
                 w.Press('F');
-                check.Expect(w.Did(near, far), $"an item still on the ground after its try is passed over for the next one: {w.Seen}");
+                check.Expect(w.Did(near, far), $"with Cycle on, an item still on the ground after its try is passed over for the next one: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();

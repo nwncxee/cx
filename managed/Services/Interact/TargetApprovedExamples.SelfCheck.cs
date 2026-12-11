@@ -139,6 +139,7 @@ internal static class TargetApprovedExamples
             // Then the locked bag is not tried again, the other bag does not open, and the feedback line shows
             {
                 var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
                 uint locked = w.Bag(5f, locked: true); w.Bag(3f);
                 w.Crosshair = locked;
                 w.Press('F');

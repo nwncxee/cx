@@ -1018,6 +1018,7 @@ rva	_ZN11CNWCMessage33SendPlayerToServerInput_UseObjectEjii	0x7c07c0	# SendInput
 rva	_ZN11CNWCMessage33SendPlayerToServerInput_SplitItemEji	0x7c0050	# SendInputSplitItem (6/23)
 rva	_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj	0x7bfd90	# SendInputMergeItem (6/22)
 rva	_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt	0x7bf390	# SendInputCancelAction (6/20)
+rva	_ZN8CNWCDoor15ToggleDoorStateEv	0x86e810	# DoorToggleState
 rva	_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj	0x7bf180	# SendInputAttack (6/2)
 rva	_ZN17CPanelPartyMember19HandlePortraitClickEv	0x852390	# PartyMemberPortraitClick
 rva	_ZN3Nui6Layout6Widget6RenderEP10nk_context	0x9528e0	# NuiWidgetRender

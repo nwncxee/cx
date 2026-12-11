@@ -2786,6 +2786,10 @@ internal static unsafe class SymbolMap
     /// What <c>CPanelActionQueue::HandleActionClick</c> sends when a player cancels an action-queue icon.</summary>
     [Fn("void(IntPtr msg, ushort actionType, ushort groupId)")]
     public const string SendInputCancelAction = "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt";
+    /// <summary><c>CNWCDoor::ToggleDoorState()</c> @0x754a90 (rva 0x86e810) -- sends <c>ChangeDoorState</c>
+    /// (open or close) directly without walking through an open area-transition door.</summary>
+    [Fn("void(CNWCDoor this)")]
+    public const string DoorToggleState = "_ZN8CNWCDoor15ToggleDoorStateEv";
     /// <summary><c>..._Attack(uint oid)</c> @0x7ff5f0 (rva 0x7bf180), major 6 minor 2. What
     /// <c>CNWCCreature::PerformAttack</c> and <c>PerformDefaultActionOnCreature</c> send to attack a target.</summary>
     [Fn("void(IntPtr msg, uint oid)")]
@@ -3833,6 +3837,7 @@ internal static unsafe class SymbolMap
         [SendInputSplitItem]     = At(),   // 6 / 23
         [SendInputMergeItem]     = At(),   // 6 / 22
         [SendInputCancelAction]  = At(),   // 6 / 20
+        [DoorToggleState]        = At(),   // CNWCDoor::ToggleDoorState (PerformDefaultActionOnDoor & CGuiDoorMenu)
         [SendInputAttack]        = At(),   // 6 / 2
         [PartyMemberPortraitClick] = At(), // PB_PNL_MEMBER ctor +0x120 callback; member oid at +0x328
 

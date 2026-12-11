@@ -510,6 +510,7 @@ global using unsafe SendInputUseObjectFn = delegate* unmanaged<nint, uint, int, 
 global using unsafe SendInputSplitItemFn = delegate* unmanaged<nint, uint, int, void>;
 global using unsafe SendInputMergeItemFn = delegate* unmanaged<nint, uint, uint, void>;
 global using unsafe SendInputCancelActionFn = delegate* unmanaged<nint, ushort, ushort, void>;
+global using unsafe DoorToggleStateFn = delegate* unmanaged<nint, void>;
 global using unsafe SendInputAttackFn = delegate* unmanaged<nint, uint, void>;
 global using unsafe PartyMemberPortraitClickFn = delegate* unmanaged<nint, void>;
 global using unsafe GuiInGameToggleMapFn = delegate* unmanaged<nint, void>;
@@ -2482,6 +2483,8 @@ public readonly unsafe partial struct CNWCDoor(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.DoorAreaTransition"/>
     public ref int AreaTransition => ref *(int*)(Ptr + EngineLayout.DoorAreaTransition);
+    /// <inheritdoc cref="SymbolMap.DoorToggleState"/>
+    public void DoorToggleState() => EngineFn.DoorToggleState(Ptr);
     /// <inheritdoc cref="EngineLayout.DoorLocked"/>
     public ref int Locked => ref *(int*)(Ptr + EngineLayout.DoorLocked);
     /// <inheritdoc cref="EngineLayout.DoorState"/>
@@ -6895,6 +6898,10 @@ public static unsafe class EngineFn
     private static bool _SendInputCancelActionDone;
     /// <inheritdoc cref="SymbolMap.SendInputCancelAction"/>
     public static SendInputCancelActionFn SendInputCancelAction => (SendInputCancelActionFn)(_SendInputCancelActionDone ? _SendInputCancelAction : Resolve(ref _SendInputCancelAction, ref _SendInputCancelActionDone, SymbolMap.SendInputCancelAction));
+    private static IntPtr _DoorToggleState;
+    private static bool _DoorToggleStateDone;
+    /// <inheritdoc cref="SymbolMap.DoorToggleState"/>
+    public static DoorToggleStateFn DoorToggleState => (DoorToggleStateFn)(_DoorToggleStateDone ? _DoorToggleState : Resolve(ref _DoorToggleState, ref _DoorToggleStateDone, SymbolMap.DoorToggleState));
     private static IntPtr _SendInputAttack;
     private static bool _SendInputAttackDone;
     /// <inheritdoc cref="SymbolMap.SendInputAttack"/>
@@ -10135,6 +10142,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendInputCancelAction"/>; returns the slot holding the next layer, or null.</summary>
     public static SendInputCancelActionFn* ChainSendInputCancelAction(this HookService h, SendInputCancelActionFn handler, int priority) =>
         (SendInputCancelActionFn*)h.Chain(SymbolMap.SendInputCancelAction, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.DoorToggleState"/>; returns the original, or null.</summary>
+    public static DoorToggleStateFn InstallDoorToggleState(this HookService h, DoorToggleStateFn handler) =>
+        (DoorToggleStateFn)h.Install(SymbolMap.DoorToggleState, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.DoorToggleState"/>; returns the slot holding the next layer, or null.</summary>
+    public static DoorToggleStateFn* ChainDoorToggleState(this HookService h, DoorToggleStateFn handler, int priority) =>
+        (DoorToggleStateFn*)h.Chain(SymbolMap.DoorToggleState, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.SendInputAttack"/>; returns the original, or null.</summary>
     public static SendInputAttackFn InstallSendInputAttack(this HookService h, SendInputAttackFn handler) =>
         (SendInputAttackFn)h.Install(SymbolMap.SendInputAttack, (IntPtr)handler);

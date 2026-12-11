@@ -3812,6 +3812,7 @@ pub enum SymId {
     SendInputSplitItem,
     SendInputMergeItem,
     SendInputCancelAction,
+    DoorToggleState,
     SendInputAttack,
     PartyMemberPortraitClick,
     GuiInGameToggleMap,
@@ -3864,7 +3865,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 705] = [
+pub const SYM_META: [SymMeta; 706] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4520,6 +4521,7 @@ pub const SYM_META: [SymMeta; 705] = [
     SymMeta { const_name: "SendInputSplitItem", linux_name: "_ZN11CNWCMessage33SendPlayerToServerInput_SplitItemEji", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendInputMergeItem", linux_name: "_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendInputCancelAction", linux_name: "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "DoorToggleState", linux_name: "_ZN8CNWCDoor15ToggleDoorStateEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendInputAttack", linux_name: "_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PartyMemberPortraitClick", linux_name: "_ZN17CPanelPartyMember19HandlePortraitClickEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiInGameToggleMap", linux_name: "_ZN10CGuiInGame9ToggleMapEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4573,7 +4575,7 @@ pub const SYM_META: [SymMeta; 705] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 705;
+    pub const COUNT: usize = 706;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5234,6 +5236,7 @@ impl SymId {
             "_ZN11CNWCMessage33SendPlayerToServerInput_SplitItemEji" => Some(Self::SendInputSplitItem),
             "_ZN11CNWCMessage33SendPlayerToServerInput_MergeItemEjj" => Some(Self::SendInputMergeItem),
             "_ZN11CNWCMessage36SendPlayerToServerInput_CancelActionEtt" => Some(Self::SendInputCancelAction),
+            "_ZN8CNWCDoor15ToggleDoorStateEv" => Some(Self::DoorToggleState),
             "_ZN11CNWCMessage30SendPlayerToServerInput_AttackEj" => Some(Self::SendInputAttack),
             "_ZN17CPanelPartyMember19HandlePortraitClickEv" => Some(Self::PartyMemberPortraitClick),
             "_ZN10CGuiInGame9ToggleMapEv" => Some(Self::GuiInGameToggleMap),
@@ -5943,6 +5946,7 @@ impl SymId {
             "SendInputSplitItem" => Some(Self::SendInputSplitItem),
             "SendInputMergeItem" => Some(Self::SendInputMergeItem),
             "SendInputCancelAction" => Some(Self::SendInputCancelAction),
+            "DoorToggleState" => Some(Self::DoorToggleState),
             "SendInputAttack" => Some(Self::SendInputAttack),
             "PartyMemberPortraitClick" => Some(Self::PartyMemberPortraitClick),
             "GuiInGameToggleMap" => Some(Self::GuiInGameToggleMap),
@@ -12329,6 +12333,10 @@ pub mod views {
         #[inline]
         pub unsafe fn set_state(&self, val: u8) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::DoorState)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn door_toggle_state(&self) {
+            if let Some(f) = super::fns::door_toggle_state() { unsafe { f(self.ptr) } }
         }
     }
 
@@ -23363,6 +23371,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::SendInputCancelAction);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendInputCancelActionFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type DoorToggleStateFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn door_toggle_state() -> Option<DoorToggleStateFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::DoorToggleState);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), DoorToggleStateFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type SendInputAttackFn = unsafe extern "C" fn(isize, u32) -> ();
     #[inline]
     pub fn send_input_attack() -> Option<SendInputAttackFn> {
@@ -27190,6 +27204,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_send_input_cancel_action(&mut self, handler: fns::SendInputCancelActionFn, priority: i32) -> *mut fns::SendInputCancelActionFn {
         self.chain_sym(SymId::SendInputCancelAction, handler as *const () as usize as isize, priority) as *mut fns::SendInputCancelActionFn
+    }
+    pub unsafe fn install_door_toggle_state(&mut self, handler: fns::DoorToggleStateFn) -> Option<fns::DoorToggleStateFn> {
+        let t = self.install_sym(SymId::DoorToggleState, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::DoorToggleStateFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_door_toggle_state(&mut self, handler: fns::DoorToggleStateFn, priority: i32) -> *mut fns::DoorToggleStateFn {
+        self.chain_sym(SymId::DoorToggleState, handler as *const () as usize as isize, priority) as *mut fns::DoorToggleStateFn
     }
     pub unsafe fn install_send_input_attack(&mut self, handler: fns::SendInputAttackFn) -> Option<fns::SendInputAttackFn> {
         let t = self.install_sym(SymId::SendInputAttack, handler as *const () as usize as isize);

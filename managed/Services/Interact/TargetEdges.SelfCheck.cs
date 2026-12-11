@@ -32,8 +32,18 @@ internal static class TargetEdges
                 w.Crosshair = item;
                 w.Press('F');
                 w.Press('F');
+                check.Expect(w.Did(item, item) && w.Lines.Count == 0,
+                             $"with Cycle off (default), an item under the crosshair still on the ground after its try is acted on again: {w.Seen}");
+            }
+            {
+                var w = InteractWorldDouble.Install();
+                InteractKnobs.Cycle.Set(true);
+                uint item = w.Item(4f); w.Bag(2f);
+                w.Crosshair = item;
+                w.Press('F');
+                w.Press('F');
                 check.Expect(w.Did(item) && w.Lines.Count == 1 && w.Lines[0] == InteractWorldDouble.Refused,
-                             $"an item under the crosshair still on the ground after its try is refused: {w.Seen}");
+                             $"with Cycle on, an item under the crosshair still on the ground after its try is refused: {w.Seen}");
             }
             {
                 var w = InteractWorldDouble.Install();
