@@ -329,6 +329,15 @@ void ApplyKeyhole(inout vec4 c) { }
 void ApplyFog(inout vec3 c) { }
 void ApplyFog(inout vec4 c) { }
 #endif
+#ifndef CX_CON_HAS_ApplyTargetGroundHighlighting
+void ApplyTargetGroundHighlighting(inout vec4 c) { }
+#endif
+#ifndef CX_CON_HAS_GetTargetGroundHighlightStrength
+float GetTargetGroundHighlightStrength() { return 0.0; }
+#endif
+#ifndef CX_CON_HAS_ApplyTargetGroundHighlight
+void ApplyTargetGroundHighlight(inout vec4 c, float s) { }
+#endif
 #ifndef CX_CON_HAS_SetupViewToSurfaceNormal
 void SetupViewToSurfaceNormal() { }
 #endif

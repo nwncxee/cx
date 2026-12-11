@@ -125,7 +125,7 @@ DROPPED = {"inc_common", "inc_uniforms", "inc_target", "inc_lighting", "inc_mate
            "inc_framebuffer"}
 MAX_LANES = 1024
 SKY_MAX_LANES = 64
-PRE_FN, POST_FN, SKY_MAIN_FN, VERTEX_FN = "CxContentMain", "CxContentPost", "CxVanMain", "CxContentVertexMain"
+PRE_FN, POST_FN, SKY_MAIN_FN, SKY_BODY_FN, VERTEX_FN = "CxContentMain", "CxContentPost", "CxVanMain", "CxSkyBody", "CxContentVertexMain"
 MAIN_OUT = "CxVanOut"
 DECLARES_MAIN_OUT = re.compile(r"^[ \t]*vec4[ \t]+" + MAIN_OUT + r"[ \t]*;", re.M)
 MAIN_FN = re.compile(r"\bvoid\s+main\s*\(\s*(?:void)?\s*\)")
@@ -387,7 +387,7 @@ def strip_line(line, block):
     return "".join(out)
 
 
-def uniform(typ, name, arr, init, supplied, ps, macros, r, sky=False, sky_lanes=None):
+def uniform(typ, name, arr, init, fragment, supplied, ps, param_vars, seen_param_vars, macros, r, sky=False, sky_lanes=None):
     if name in supplied:
         return ""
     if FED_BY_NAME.match(name):
@@ -396,7 +396,7 @@ def uniform(typ, name, arr, init, supplied, ps, macros, r, sky=False, sky_lanes=
         r.notes.append(f"declares the uniform array {name}, which no .mtr can feed -- held at zero")
         return f"{typ} {name}{arr};\n"
     if typ.startswith("sampler"):
-        to = "uTex" if typ == "sampler2D" else "uProbe" if typ == "samplerCube" else ""
+        to = ("uTex" if fragment else "CxConUnit(0)") if typ == "sampler2D" else ("uProbe" if typ == "samplerCube" and fragment else "")
         if not to:
             r.refused = f"declares a {typ} ({name}), which no material unit carries"
             return ""
@@ -404,17 +404,22 @@ def uniform(typ, name, arr, init, supplied, ps, macros, r, sky=False, sky_lanes=
         return f"#define {name} {to}\n"
     kind = {"float": "Float", "int": "Int", "bool": "Bool", "vec4": "Vec4"}.get(typ)
     fallback = f"({init})" if init is not None else f"{typ}(0)"
-    macros.append(name)
     if kind is None:
         r.notes.append(f"declares the {typ} {name}, which the engine's .mtr upload (1 or 4 components) never fits -- held at its default")
-        return f"#define {name} {fallback}\n"
+        if name not in seen_param_vars:
+            seen_param_vars.add(name)
+            param_vars.append((typ, name, fallback))
+        return ""
     max_lanes = SKY_MAX_LANES if sky else MAX_LANES
     have = [p for p in ps if p[0] == name]
     if have:
         lane = have[0][2]
     elif len(ps) >= max_lanes:
         r.notes.append(f"declares more than {max_lanes} parameters -- {name} is held at its default")
-        return f"#define {name} {fallback}\n"
+        if name not in seen_param_vars:
+            seen_param_vars.add(name)
+            param_vars.append((typ, name, fallback))
+        return ""
     else:
         lane = len(ps)
         ps.append((name, kind, lane))
@@ -424,13 +429,16 @@ def uniform(typ, name, arr, init, supplied, ps, macros, r, sky=False, sky_lanes=
     on_expr = f"(cxSkyOn{lane} != 0)" if sky else f"CxCpOn({lane})"
     value = {"Float": f"{p_expr}.x", "Int": f"int({p_expr}.x)",
              "Bool": f"({p_expr}.x != 0.0)", "Vec4": p_expr}[kind]
-    return f"#define {name} ({on_expr} ? {value} : {fallback})\n"
+    if name not in seen_param_vars:
+        seen_param_vars.add(name)
+        param_vars.append((typ, name, f"({on_expr} ? {value} : {fallback})"))
+    return ""
 
 
-def rewrite(code, line, fragment, supplied, vs_out, ps, macros, zeroed, r, sky=False, main_out=False, sky_lanes=None):
+def rewrite(code, line, fragment, supplied, vs_out, ps, param_vars, seen_param_vars, macros, zeroed, r, sky=False, main_out=False, sky_lanes=None):
     m = UNIFORM_DECL.match(code)
     if m:
-        return "".join(uniform(m.group(1), n, a, i, supplied, ps, macros, r, sky, sky_lanes) for n, a, i in items(m.group(2)))
+        return "".join(uniform(m.group(1), n, a, i, fragment, supplied, ps, param_vars, seen_param_vars, macros, r, sky, sky_lanes) for n, a, i in items(m.group(2)))
     m = INPUT_DECL.match(code)
     inp = bool(m) and (fragment or m.group(1) != "varying")
     if not inp and not m:
@@ -493,26 +501,64 @@ def line_statements(code):
     return [p + ";" for p in parts] if len(parts) >= 2 else None
 
 
-def declarations(text, fragment, supplied, vs_out, ps, macros, r, own=frozenset(), sky=False, main_out=False, sky_lanes=None):
-    out, zeroed, depth, block = [], [], 0, [False]
-    for line in text.split("\n"):
+def declarations(text, fragment, supplied, vs_out, ps, param_vars, macros, r, own=frozenset(), sky=False, main_out=False, sky_lanes=None):
+    out, zeroed, seen_param_vars, pp_depth, depth, block = [], [], set(), [], 0, [False]
+    lines = text.split("\n")
+    i = 0
+    while i < len(lines):
+        line = lines[i]
         code = strip_line(line, block)
+        trimmed = code.lstrip()
+        if trimmed.startswith("#"):
+            d = COND_LINE.match(trimmed)
+            if d:
+                word = d.group(1)
+                if word in ("if", "ifdef", "ifndef"):
+                    pp_depth.append(depth)
+                elif word in ("elif", "else") and pp_depth:
+                    depth = pp_depth[-1]
+                elif word == "endif" and pp_depth:
+                    pp_depth.pop()
+            out.append(line)
+            i += 1
+            continue
+        if UNIFORM_WORD.match(code) and not any(ch in code for ch in ";{}"):
+            acc = [code]
+            raw_acc = [line]
+            while i + 1 < len(lines):
+                i += 1
+                next_line = lines[i]
+                next_code = strip_line(next_line, block)
+                acc.append(next_code)
+                raw_acc.append(next_line)
+                if ";" in next_code:
+                    break
+            code = " ".join(acc)
+            line = "\n".join(raw_acc)
         braces = code.count("{") - code.count("}")
-        if depth == 0 and not code.lstrip().startswith("#"):
+        is_uniform = bool(UNIFORM_WORD.match(code))
+        if depth == 0 or is_uniform:
             parts = line_statements(code)
             if parts:
-                new = "\n".join((None if kept(st, own) else rewrite(st, st, fragment, supplied, vs_out, ps, macros, zeroed, r, sky, main_out, sky_lanes)) or st
-                                for st in parts)
+                def _rw_part(st):
+                    st_allow = depth == 0 or bool(UNIFORM_WORD.match(st))
+                    if not st_allow or kept(st, own):
+                        return st
+                    rep = rewrite(st, st, fragment, supplied, vs_out, ps, param_vars, seen_param_vars, macros, zeroed, r, sky, main_out, sky_lanes)
+                    return st if rep is None else rep
+                new = "\n".join(_rw_part(st) for st in parts)
             else:
-                new = None if kept(code, own) else rewrite(code, line, fragment, supplied, vs_out, ps, macros, zeroed, r, sky, main_out, sky_lanes)
+                new = None if kept(code, own) else rewrite(code, line, fragment, supplied, vs_out, ps, param_vars, seen_param_vars, macros, zeroed, r, sky, main_out, sky_lanes)
             if r.refused:
                 return text
             if new is not None:
                 out.append(new)
-                depth += braces
+                depth = max(depth + braces, 0)
+                i += 1
                 continue
         out.append(line)
         depth = max(depth + braces, 0)
+        i += 1
     if zeroed:
         r.notes.append(f"reads {', '.join(zeroed)}, which its vertex half does not write -- held at zero" if fragment
                        else f"reads the attribute(s) {', '.join(zeroed)}, which no arena stream carries -- held at zero")
@@ -1006,8 +1052,15 @@ def stock_shaped(text, fragment):
     return True
 
 
-def fragment_wrapper(r):
+def sky_wrapper(has_params):
+    return (f"void {SKY_MAIN_FN}()\n{{\n"
+            + ("    CxConInitParams();\n" if has_params else "")
+            + f"    {SKY_BODY_FN}();\n}}\n")
+
+
+def fragment_wrapper(r, has_params):
     w = ("void CxContentBody()\n{\n    cxConUV = CxHostUV;\n    cxConRow = CxContentRow(vDraw);\n"
+         + ("    CxConInitParams();\n" if has_params else "")
          + ("    cxContentFragDepth = -1.0;\n" if r.writes_depth else "")
          + ("    CxConFillLights();\n" if r.reads_lights else "")
          + (f"    {SELF_ILLUM} = vec3(0.0);\n" if r.self_illum else "")
@@ -1039,7 +1092,7 @@ def fragment_wrapper(r):
     return w
 
 
-def vertex_wrapper(sky=False):
+def vertex_wrapper(sky=False, has_params=False):
     view_setup = ("    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n" if sky else
                   "#if defined(CX_CAST) || defined(CX_CAST_LAYER)\n"
                   "    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n"
@@ -1049,6 +1102,7 @@ def vertex_wrapper(sky=False):
                   "#endif\n")
     return ("bool CxHostVertex(CxDraw d, int id, int bb)\n{\n"
             "    cxConD = d;\n    cxConDraw = id;\n    cxConBone = bb;\n    cxConRow = CxContentRow(id);\n"
+            + ("    CxConInitParams();\n" if has_params else "")
             + view_setup
             + "    cxConVpGl = CxConUnfoldVp(cxVP);\n"
             "    cxConMv = cxConV * d.model;\n"
@@ -1124,7 +1178,7 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
                 supplied.discard(o)
                 undef.append(o)
     main_out = fragment and sky and bool(DECLARES_MAIN_OUT.search(ahead))
-    text = MAIN_FN.sub(f"void {(SKY_MAIN_FN if sky else PRE_FN) if fragment else VERTEX_FN}()", text)
+    text = MAIN_FN.sub(f"void {(SKY_BODY_FN if sky else PRE_FN) if fragment else VERTEX_FN}()", text)
     if fragment:
         text = to_working_colour(text, MAIN_OUT if main_out else None)
     if fragment and not sky:
@@ -1139,9 +1193,10 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
     text = BONES_DECL.sub("", text)
     text = indexed(text, BONES_OPEN, "CxConBoneAt(")
     ps = list(vertex.params) if vertex is not None else []
+    param_vars = []
     macros = []
     sky_lanes = set() if sky else None
-    text = declarations(text, fragment, supplied, vertex.outputs if vertex is not None else None, ps, macros, r,
+    text = declarations(text, fragment, supplied, vertex.outputs if vertex is not None else None, ps, param_vars, macros, r,
                         own_names(resref, stage, partner, chain), sky, main_out, sky_lanes)
     if r.refused:
         return r
@@ -1164,13 +1219,16 @@ def translate(resref, fragment, chain, env, vanilla_defs, vanilla_env_fs, std_te
     sky_uniforms = "".join(f"uniform vec4 cxSkyP{l};\nuniform int cxSkyOn{l};\n" for l in sorted(sky_lanes)) if sky_lanes else ""
     frag_depth_decl = "float cxContentFragDepth = -1.0;\n" if (fragment and not sky and r.writes_depth) else ""
     slot_mask = f"#define CX_CONTENT_SLOT_MASK (~31 | {map_slot_bits(flat)})\n" if (fragment and not sky) else ""
+    has_params = bool(param_vars)
+    param_decls = "".join(f"{ty} {nm};\n" for ty, nm, _ in param_vars)
+    param_init = ("void CxConInitParams()\n{\n" + "".join(f"    {nm} = {ex};\n" for _, nm, ex in param_vars) + "}\n") if has_params else ""
     host = ((f"// ---- content stage {resref}\n" if fragment else f"// ---- content vertex stage {resref}\n")
             + f"#define BUILD_VERSION {build[0]}\n#define BUILD_REVISION {build[1]}\n"
             + slot_mask
             + "".join(f"#define CX_CON_HAS_{f}\n" for f in fns)
             + env + ("" if env.endswith("\n") else "\n") + sky_uniforms + frag_depth_decl
-            + und(undef) + text + "\n"
-            + ("" if (fragment and sky) else fragment_wrapper(r) if fragment else vertex_wrapper(sky))
+            + und(undef) + param_decls + text + "\n" + param_init
+            + (sky_wrapper(has_params) if (fragment and sky) else fragment_wrapper(r, has_params) if fragment else vertex_wrapper(sky, has_params))
             + und(own) + und(env_defs + macros + [f"CX_CON_HAS_{f}" for f in fns])
             + "#undef BUILD_VERSION\n#undef BUILD_REVISION\n")
     if fragment and not sky:
@@ -1373,6 +1431,17 @@ FIXTURE = {
                        'void Paint(out vec4 fragColor) { fragColor = vec4(1.0, 0.2, 0.8, fFade); }\nvoid main()\n{\n'
                        '    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n'
                        '    Paint(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n'),
+    "cx_fixshadow": ('#define SHADER_TYPE 2\n#include "inc_standard"\nuniform float rowSkin = 0.25;\n'
+                     'vec3 SampleTint(float rowSkin) { return vec3(rowSkin); }\n'
+                     'void main()\n{\n    FragmentColor = vec4(SampleTint(rowSkin), 1.0);\n'
+                     '    SetupStandardShaderInputs();\n    ApplyStandardShader();\n'
+                     '    ApplyTargetGroundHighlighting(FragmentColor);\n    gl_FragColor = FragmentColor;\n}\n'),
+    "cx_fixppbrace": ('#define SHADER_TYPE 1\n#include "inc_standard"\n'
+                      'float Helper(float x) {\n#ifdef ALT\n    if (x > 0.0) {\n#else\n    if (x < 0.0) {\n#endif\n'
+                      '        return x;\n    }\n    return 0.0;\n}\n'
+                      'uniform sampler2D texUnit0;\nuniform sampler2D texFBColor;\nuniform sampler2D texExtra;\n'
+                      'void main()\n{\n    TransformMainCoordinates();\n'
+                      '    gl_Position.x += Helper(texture2D(texExtra, vTcIn).r + texture2D(texFBColor, vTcIn).r);\n}\n'),
 }
 # Content inc_target copies, each with the inc_standard it runs under and the entry points Alloy's adapter must call, in
 # order: the engine's own on the working colour (a comment naming the split must not pick it), and the split pair, with
@@ -1424,7 +1493,7 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
         bad.append(f"vertex lanes {vs.params}")
     if r.params != [("fSway", "Float", 0), ("fScale", "Float", 1), ("iMode", "Int", 2), ("vTint", "Vec4", 3)]:
         bad.append(f"pair lanes {r.params}")
-    if "#define fScale (CxCpOn(1) ? CxCp(1).x : (2.0))" not in r.host:
+    if "float fScale;" not in r.host or "fScale = (CxCpOn(1) ? CxCp(1).x : (2.0));" not in r.host or "CxConInitParams();" not in r.host:
         bad.append("fScale does not read its vertex half's lane")
     if vs.outputs != {"fVertexHeight", "vOwnVarying"}:
         bad.append(f"vertex outputs {vs.outputs}")
@@ -1436,7 +1505,7 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     if "#undef fVertexHeight" not in r.host or "in float fVertexHeight;" not in r.host \
        or "in vec3 vOwnVarying;" not in r.host or "vec2 vNobody = vec2(0);" not in r.host:
         bad.append("varyings do not cross the pair as themselves")
-    if "#define vNever vec3(0)" not in r.host or "#define texMask uTex" not in r.host or "uniform sampler2D texUnit3" in r.host:
+    if "vec3 vNever;" not in r.host or "vNever = vec3(0);" not in r.host or "#define texMask uTex" not in r.host or "uniform sampler2D texUnit3" in r.host:
         bad.append("a vec3 or sampler declaration is not mapped")
     if not r.cuts or not r.post or "void CxContentPost()" not in r.host or "#define CX_CONTENT_POST 1" not in r.host \
        or "gl_FragColor" in r.host:
@@ -1664,4 +1733,12 @@ def selfcheck(env_fs, env_vs, defs, vanfs, std_fs, std_vs, lit_vs, env_sky_fs=No
     if (unlit_cut.refused or not unlit_cut.post or not unlit_cut.unlit_post or unlit_cut.forward_only()
             or not unlit_cut.sets_alpha or not unlit_cut.cuts):
         bad.append("unlit post writing non-1.0 alpha did not mark cuts + sets_alpha")
+    shadow = translate("cx_fixshadow", True, FIXTURE.get, env_fs, defs, vanfs, std_fs, "")
+    if (shadow.refused or "float rowSkin;" not in shadow.host or "vec3 SampleTint(float rowSkin)" not in shadow.host
+            or "#define rowSkin " in shadow.host or "void ApplyTargetGroundHighlighting(inout vec4 c)" not in shadow.host):
+        bad.append(f"parameter-shadowing or target-highlight stub check failed: {shadow.refused}")
+    ppv = translate("cx_fixppbrace", False, FIXTURE.get, env_vs, "", "", std_vs, "")
+    if (ppv.refused or "uniform sampler2D texUnit0" in ppv.host or "uniform sampler2D texFBColor" in ppv.host
+            or "#define texExtra CxConUnit(0)" not in ppv.host or "#define texExtra uTex" in ppv.host):
+        bad.append(f"#ifdef/#else brace drift or vertex texFBColor/sampler2D rewrite failed: {ppv.refused}")
     return bad

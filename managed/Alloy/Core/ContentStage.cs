@@ -118,7 +118,12 @@ internal static partial class ContentStage
     private static readonly Regex SelfIllumUse = new(@"\b" + SelfIllumName + @"\b", RegexOptions.Compiled);
 
     /// <summary>The names a fragment half's <c>main</c> is split into, a sky fragment stage's renamed to, and a vertex half's renamed to.</summary>
-    private const string PreFn = "CxContentMain", PostFn = "CxContentPost", SkyMainFn = "CxVanMain", VertexFn = "CxContentVertexMain";
+    private const string PreFn = "CxContentMain", PostFn = "CxContentPost", SkyMainFn = "CxVanMain", SkyBodyFn = "CxSkyBody", VertexFn = "CxContentVertexMain";
+
+    /// <summary>One file-scope parameter variable emitted in place of a <c>#define</c> macro, so helper function
+    /// parameters, locals, or struct fields sharing a uniform's name follow standard GLSL scoping instead of
+    /// expanding into a syntax error.</summary>
+    private readonly record struct ParamVar(string Type, string Name, string Expr);
 
     /// <summary>Translate content stage <paramref name="resref"/>, whose text and includes <paramref name="chain"/> reads
     /// off the resource chain. <paramref name="env"/> is the environment's text, <paramref name="vanillaDefs"/> the lit
@@ -179,7 +184,7 @@ internal static partial class ContentStage
             foreach (string o in vertex.Outputs)
                 if (supplied.Remove(o)) undef.Add(o);
         bool mainOut = fragment && sky && VanillaShader.HasMainOut(ahead);
-        text = MainFn.Replace(text, $"void {(fragment ? (sky ? SkyMainFn : PreFn) : VertexFn)}()");
+        text = MainFn.Replace(text, $"void {(fragment ? (sky ? SkyBodyFn : PreFn) : VertexFn)}()");
         if (fragment) text = ToWorkingColour(text, mainOut ? VanillaShader.MainOut : null);
         if (fragment && !sky)
         {
@@ -194,9 +199,10 @@ internal static partial class ContentStage
         text = BonesDecl.Replace(text, "");
         text = Indexed(text, BonesUse, "CxConBoneAt(");
         var paramList = new List<Param>(vertex?.Params ?? []);
+        var paramVars = new List<ParamVar>();
         var macros = new List<string>();
         var skyLanes = sky ? new HashSet<int>() : null;
-        text = Declarations(text, fragment, supplied, vertex?.Outputs, OwnNames(resref, stage, partner, chain), paramList, macros, r,
+        text = Declarations(text, fragment, supplied, vertex?.Outputs, OwnNames(resref, stage, partner, chain), paramList, paramVars, macros, r,
                             sky, mainOut, skyLanes);
         if (r.Refused != null) return r;
         r.Params = paramList.ToArray();
@@ -227,8 +233,22 @@ internal static partial class ContentStage
         if (fragment && !sky && r.WritesDepth)
             sb.Append("float cxContentFragDepth = -1.0;\n");
         foreach (string n in undef) sb.Append("#undef ").Append(n).Append('\n');
+        foreach (ParamVar pv in paramVars) sb.Append(pv.Type).Append(' ').Append(pv.Name).Append(";\n");
         sb.Append(text).Append('\n');
-        if (fragment) { if (!sky) FragmentWrapper(sb, r); } else VertexWrapper(sb, sky);
+        bool hasParams = paramVars.Count > 0;
+        if (hasParams)
+        {
+            sb.Append("void CxConInitParams()\n{\n");
+            foreach (ParamVar pv in paramVars)
+                sb.Append("    ").Append(pv.Name).Append(" = ").Append(pv.Expr).Append(";\n");
+            sb.Append("}\n");
+        }
+        if (fragment)
+        {
+            if (sky) SkyWrapper(sb, hasParams);
+            else FragmentWrapper(sb, r, hasParams);
+        }
+        else VertexWrapper(sb, sky, hasParams);
         foreach (string n in own) sb.Append("#undef ").Append(n).Append('\n');
         foreach (string n in envDefs.Concat(macros).Concat(fns.Select(f => "CX_CON_HAS_" + f)))
             sb.Append("#undef ").Append(n).Append('\n');
@@ -254,13 +274,22 @@ internal static partial class ContentStage
         return r;
     }
 
+    /// <summary>The sky fragment stage wrapper: initializes parameter variables before invoking the stage's body.</summary>
+    private static void SkyWrapper(StringBuilder sb, bool hasParams)
+    {
+        sb.Append("void ").Append(SkyMainFn).Append("()\n{\n");
+        if (hasParams) sb.Append("    CxConInitParams();\n");
+        sb.Append("    ").Append(SkyBodyFn).Append("();\n}\n");
+    }
+
     /// <summary>The fragment half's wrappers: the surface body (the stage up to its <c>ApplyStandardShader()</c>, with the
     /// material globals read back) and, for a stage that edits the lit colour, the post body over that colour.</summary>
-    private static void FragmentWrapper(StringBuilder sb, Result r)
+    private static void FragmentWrapper(StringBuilder sb, Result r, bool hasParams)
     {
         sb.Append("void CxContentBody()\n{\n")
           .Append("    cxConUV = CxHostUV;\n")
           .Append("    cxConRow = CxContentRow(vDraw);\n");
+        if (hasParams) sb.Append("    CxConInitParams();\n");
         if (r.WritesDepth) sb.Append("    cxContentFragDepth = -1.0;\n");
         if (r.ReadsLights) sb.Append("    CxConFillLights();\n");
         if (r.SelfIllum) sb.Append("    ").Append(SelfIllumName).Append(" = vec3(0.0);\n");
@@ -298,10 +327,11 @@ internal static partial class ContentStage
     /// <summary>The vertex half's wrapper: the stock outputs seeded from Alloy's own in view space (or camera-centred
     /// world space for sky stages, captures, and shadow casters) and OpenGL clip z, the stage run, and what it left
     /// converted back into Alloy's world varyings and reversed-Z clip space.</summary>
-    private static void VertexWrapper(StringBuilder sb, bool sky)
+    private static void VertexWrapper(StringBuilder sb, bool sky, bool hasParams)
     {
         sb.Append("bool CxHostVertex(CxDraw d, int id, int bb)\n{\n")
           .Append("    cxConD = d;\n    cxConDraw = id;\n    cxConBone = bb;\n    cxConRow = CxContentRow(id);\n");
+        if (hasParams) sb.Append("    CxConInitParams();\n");
         if (sky)
             sb.Append("    cxConV = CxConView(-uEyePos);\n    cxConVInv = CxConView(uEyePos);\n");
         else

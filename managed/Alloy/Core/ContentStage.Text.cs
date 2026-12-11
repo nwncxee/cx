@@ -173,32 +173,71 @@ internal static partial class ContentStage
     }
 
     /// <summary>Rewrite every file-scope <c>uniform</c>, input and output declaration, and every file-scope global that
-    /// names a supplied one. A brace counter over comment-stripped lines keeps the scan out of function bodies, whose
-    /// <c>in</c> parameters are not declarations. <paramref name="vsOut"/> is a fragment half's vertex half's varyings.</summary>
+    /// names a supplied one. Tracks brace depth across preprocessor branches so unbalanced <c>#if/#else</c> blocks never
+    /// wedge file-scope detection, and rewrites <c>uniform</c> declarations unconditionally (GLSL forbids function-local
+    /// uniforms). <paramref name="vsOut"/> is a fragment half's vertex half's varyings.</summary>
     private static string Declarations(string text, bool fragment, HashSet<string> supplied, HashSet<string>? vsOut,
-                                       HashSet<string> own, List<Param> ps, List<string> macros, Result r,
+                                       HashSet<string> own, List<Param> ps, List<ParamVar> paramVars, List<string> macros, Result r,
                                        bool sky = false, bool mainOut = false, HashSet<int>? skyLanes = null)
     {
         var sb = new StringBuilder(text.Length + 1024);
         var zeroed = new List<string>();
+        var seenParamVars = new HashSet<string>(StringComparer.Ordinal);
+        var ppDepth = new Stack<int>();
         int depth = 0;
         bool block = false;
-        foreach (string line in text.Split('\n'))
+        string[] lines = text.Split('\n');
+        for (int i = 0; i < lines.Length; i++)
         {
+            string line = lines[i];
             string code = StripLine(line, ref block);
-            if (depth == 0 && !code.TrimStart().StartsWith('#'))
+            string trimmed = code.TrimStart();
+            if (trimmed.StartsWith('#'))
+            {
+                Match d = CondLine.Match(trimmed);
+                if (d.Success)
+                {
+                    string word = d.Groups[1].Value;
+                    if (word is "if" or "ifdef" or "ifndef") ppDepth.Push(depth);
+                    else if (word is "elif" or "else" && ppDepth.Count > 0) depth = ppDepth.Peek();
+                    else if (word == "endif" && ppDepth.Count > 0) ppDepth.Pop();
+                }
+                sb.Append(line).Append('\n');
+                continue;
+            }
+            // Multi-line uniform declarations (e.g. "uniform sampler2D\n texUnit0;"): accumulate until ';'
+            if (UniformWord.IsMatch(code) && code.IndexOfAny([';', '{', '}']) < 0)
+            {
+                var acc = new StringBuilder(code);
+                var rawAcc = new StringBuilder(line);
+                while (i + 1 < lines.Length)
+                {
+                    string nextLine = lines[++i];
+                    string nextCode = StripLine(nextLine, ref block);
+                    acc.Append(' ').Append(nextCode);
+                    rawAcc.Append('\n').Append(nextLine);
+                    if (nextCode.Contains(';')) break;
+                }
+                code = acc.ToString();
+                line = rawAcc.ToString();
+            }
+            bool isUniform = UniformWord.IsMatch(code);
+            if (depth == 0 || isUniform)
             {
                 string? rewritten;
                 if (Statements(code) is { } parts)
                 {
                     var each = new StringBuilder();
                     foreach (string st in parts)
-                        each.Append((Kept(st, own) ? null : Rewrite(st, st, fragment, supplied, vsOut, ps, macros, zeroed, r, sky, mainOut, skyLanes)) ?? st).Append('\n');
+                    {
+                        bool stAllow = depth == 0 || UniformWord.IsMatch(st);
+                        each.Append((!stAllow || Kept(st, own) ? null : Rewrite(st, st, fragment, supplied, vsOut, ps, paramVars, seenParamVars, macros, zeroed, r, sky, mainOut, skyLanes)) ?? st).Append('\n');
+                    }
                     rewritten = each.ToString(0, each.Length - 1);
                 }
-                else rewritten = Kept(code, own) ? null : Rewrite(code, line, fragment, supplied, vsOut, ps, macros, zeroed, r, sky, mainOut, skyLanes);
+                else rewritten = Kept(code, own) ? null : Rewrite(code, line, fragment, supplied, vsOut, ps, paramVars, seenParamVars, macros, zeroed, r, sky, mainOut, skyLanes);
                 if (r.Refused != null) return text;
-                if (rewritten != null) { sb.Append(rewritten).Append('\n'); depth += Braces(code); continue; }
+                if (rewritten != null) { sb.Append(rewritten).Append('\n'); depth += Braces(code); if (depth < 0) depth = 0; continue; }
             }
             sb.Append(line).Append('\n');
             depth += Braces(code);
@@ -256,7 +295,7 @@ internal static partial class ContentStage
 
     /// <summary>One file-scope line: its replacement, or null to keep it as written.</summary>
     private static string? Rewrite(string code, string line, bool fragment, HashSet<string> supplied, HashSet<string>? vsOut,
-                                   List<Param> ps, List<string> macros, List<string> zeroed, Result r,
+                                   List<Param> ps, List<ParamVar> paramVars, HashSet<string> seenParamVars, List<string> macros, List<string> zeroed, Result r,
                                    bool sky = false, bool mainOut = false, HashSet<int>? skyLanes = null)
     {
         Match m;
@@ -264,7 +303,7 @@ internal static partial class ContentStage
         {
             var sb = new StringBuilder();
             foreach ((string name, string? arr, string? init) in Items(m.Groups[2].Value))
-                sb.Append(Uniform(m.Groups[1].Value, name, arr, init, supplied, ps, macros, r, sky, skyLanes));
+                sb.Append(Uniform(m.Groups[1].Value, name, arr, init, fragment, supplied, ps, paramVars, seenParamVars, macros, r, sky, skyLanes));
             return sb.ToString();
         }
         bool input = (m = InputDecl.Match(code)).Success && (fragment || m.Groups[1].Value != "varying");
@@ -305,18 +344,19 @@ internal static partial class ContentStage
     private static string OutQual(string code) => Interp.Match(code).Value + "out ";
 
     /// <summary>One content uniform. A name the environment supplies goes; a scalar or <c>vec4</c> the engine's upload
-    /// can feed takes a lane -- the one its vertex half took, for a name both declare -- with the declared initialiser
-    /// the default for a material that states nothing; a sampler is unit 0 or the probe, as an unset engine sampler
-    /// is; anything else is its initialiser, because the engine has no upload that fits it.</summary>
-    private static string Uniform(string type, string name, string? arr, string? init, HashSet<string> supplied,
-                                  List<Param> ps, List<string> macros, Result r, bool sky = false, HashSet<int>? skyLanes = null)
+    /// can feed takes a lane -- the one its vertex half took, for a name both declare -- as a file-scope variable
+    /// initialized in <c>CxConInitParams()</c> so local/parameter shadowing in helper functions works cleanly; a sampler
+    /// maps to unit 0 or the probe; anything else becomes a file-scope variable held at its default.</summary>
+    private static string Uniform(string type, string name, string? arr, string? init, bool fragment, HashSet<string> supplied,
+                                  List<Param> ps, List<ParamVar> paramVars, HashSet<string> seenParamVars, List<string> macros, Result r,
+                                  bool sky = false, HashSet<int>? skyLanes = null)
     {
         if (supplied.Contains(name)) return "";
         if (FedByName.IsMatch(name)) return $"uniform {type} {name}{arr}" + (init != null ? $" = {init}" : "") + ";\n";
         if (arr != null) { r.Notes.Add($"declares the uniform array {name}, which no .mtr can feed -- held at zero"); return $"{type} {name}{arr};\n"; }
         if (type.StartsWith("sampler", StringComparison.Ordinal))
         {
-            string to = type == "sampler2D" ? "uTex" : type == "samplerCube" ? "uProbe" : "";
+            string to = type == "sampler2D" ? (fragment ? "uTex" : "CxConUnit(0)") : type == "samplerCube" && fragment ? "uProbe" : "";
             if (to.Length == 0) { r.Refused = $"declares a {type} ({name}), which no material unit carries"; return ""; }
             macros.Add(name);
             return $"#define {name} {to}\n";
@@ -327,11 +367,11 @@ internal static partial class ContentStage
             _ => null,
         };
         string fallback = init != null ? $"({init})" : $"{type}(0)";
-        macros.Add(name);
         if (kind == null)
         {
             r.Notes.Add($"declares the {type} {name}, which the engine's .mtr upload (1 or 4 components) never fits -- held at its default");
-            return $"#define {name} {fallback}\n";
+            if (seenParamVars.Add(name)) paramVars.Add(new ParamVar(type, name, fallback));
+            return "";
         }
         int maxLanes = sky ? SkyMaxLanes : MaxLanes;
         int lane = ps.FindIndex(p => p.Name == name);
@@ -339,7 +379,8 @@ internal static partial class ContentStage
         else if (ps.Count >= maxLanes)
         {
             r.Notes.Add($"declares more than {maxLanes} parameters -- {name} is held at its default");
-            return $"#define {name} {fallback}\n";
+            if (seenParamVars.Add(name)) paramVars.Add(new ParamVar(type, name, fallback));
+            return "";
         }
         else { lane = ps.Count; ps.Add(new Param(name, kind.Value, lane)); }
         skyLanes?.Add(lane);
@@ -352,7 +393,8 @@ internal static partial class ContentStage
             ParamKind.Bool => $"({pExpr}.x != 0.0)",
             _ => pExpr,
         };
-        return $"#define {name} ({onExpr} ? {value} : {fallback})\n";
+        if (seenParamVars.Add(name)) paramVars.Add(new ParamVar(type, name, $"({onExpr} ? {value} : {fallback})"));
+        return "";
     }
 
     /// <summary>The comma-separated declarators of one declaration: name, array suffix and initialiser. The split is at
