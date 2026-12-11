@@ -228,6 +228,11 @@ public sealed unsafe class TilesetGuardService : IExtenderService
             "HAK: formats cleanly");
         check.Expect(FormatWinningSource("3d003fd65a20dd00676181e936d5165874c5cb79", culprits, "tno01").StartsWith("Server NWSync manifest", StringComparison.Ordinal),
             "40-hex NWSync sha1 formats cleanly");
+        var patchCulprits = new List<TilesetCulprit> { new(true, "PATCH", "patch:ctp_tiles.hak", "ctp_tiles.hak", "provides tno01.set") };
+        check.Expect(FormatWinningSource("PATCH:ctp_tiles", patchCulprits, "tno01") == "userpatch.ini (ctp_tiles)",
+            "PATCH: formats cleanly");
+        check.Expect(FormatWinningSource("CXAR_0123456789abcdef:ctp_tiles", patchCulprits, "tno01") == "userpatch.ini (ctp_tiles.hak)",
+            "CXAR_ resolves userpatch.ini culprit title");
 
         // 3. Modal open/emit/Escape/button interactions.
         var modal = new TilesetWarningModal();

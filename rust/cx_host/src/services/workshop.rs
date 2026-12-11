@@ -1,7 +1,8 @@
 //! Pure-Rust multi-source Mod & Asset Manager service (`managed/Services/Workshop/WorkshopService.cs`).
 //!
 //! Discovers packages across Steam Workshop, `<userdir>/override/`, `<userdir>/mods/` (folders & `.hak`/`.erf`),
-//! `<userdir>/development/` (folders & `.hak`/`.erf`), and linked external folders (`cx-mods.cfg` `[links]`);
+//! `<userdir>/userpatch.ini` (`[Patch]` `PatchFile000..`), `<userdir>/development/` (folders & `.hak`/`.erf`),
+//! and linked external folders (`cx-mods.cfg` `[links]`);
 //! mounts Override (`11M`/`12M+`) and Development (`70M`/`71M+`) priority tiers cleanly via `CExoResMan`;
 //! parses optional `cx-mod.toml`/`manifest.json` + `.git/HEAD`; detects `.2da` and file overlaps; and
 //! drives live Development-tier hot-reloading (`UpdateResourceDirectory` / `UpdateEncapsulatedResourceFile` / `CRes::Dump`).
@@ -25,18 +26,19 @@ use cx_core::mod_manifest::{
 };
 use cx_core::workshop::{
     AliasBucket, AppWorkshopManifest, ModManagerConfig, ModSourceKind, ModTier, ParsedModAlias,
-    PriorityMode, ScannedFile, ScannedPackage, SteamEnv, SteamItemMeta, SteamLibrary, WorkshopPlan,
-    activate_mod_uid_at, add_linked_folder, add_separator as core_add_separator,
-    auto_sort_tier as core_auto_sort_tier, clean_steam_description, clear_all_file_pins,
-    clear_file_pin, create_profile, dedup_key, delete_profile,
-    derive_workshop_candidates_for_session,
-    export_profile_code, format_mods_cfg, import_profile_code, is_bucket_nwn_resource_ext,
-    is_misplaced_root_nwn_file, is_separator_uid, join_path, migrate_legacy_workshop_cfg,
-    mod_uid_hash, move_mod_uid, move_mod_uid_to, parse_appworkshop_acf, parse_library_folders,
-    parse_mod_alias, parse_mods_cfg, parse_steam_details_json, parse_workshop_cfg,
+    PriorityMode, ScannedFile, ScannedPackage, SteamEnv, SteamItemMeta, SteamLibrary,
+    USERPATCH_PROBE_EXTS, WorkshopPlan, activate_mod_uid_at, add_linked_folder,
+    add_separator as core_add_separator, auto_sort_tier as core_auto_sort_tier, base_name,
+    clean_steam_description, clear_all_file_pins, clear_file_pin, create_profile, dedup_key,
+    delete_profile, derive_workshop_candidates_for_session, export_profile_code, format_mods_cfg,
+    import_profile_code, is_bucket_nwn_resource_ext, is_misplaced_root_nwn_file,
+    is_separator_uid, is_unsafe_userpatch_value, join_path, migrate_legacy_workshop_cfg,
+    mod_uid_hash, move_mod_uid, move_mod_uid_to, normalize_path, parent_dir,
+    parse_appworkshop_acf, parse_library_folders, parse_mod_alias, parse_mods_cfg,
+    parse_nwn_ini_alias, parse_steam_details_json, parse_userpatch_ini, parse_workshop_cfg,
     remove_linked_folder, remove_separator as core_remove_separator, reset_tier_order,
-    select_profile, set_dev_master_off as core_set_dev_master_off, set_file_pin,
-    set_separator_collapsed as core_set_separator_collapsed,
+    resolve_nwn_ini_alias_dir, select_profile, set_dev_master_off as core_set_dev_master_off,
+    set_file_pin, set_separator_collapsed as core_set_separator_collapsed,
     set_separator_color as core_set_separator_color, set_steam_meta_cfg, set_tier_all_enabled,
     set_title_uid, slugify_folder_name, split_stem_ext_lower, toggle_mod_uid,
 };
@@ -45,8 +47,8 @@ use crate::abi::ResRef;
 use crate::clock::monotonic_ms;
 use crate::engine_gen::SymId;
 use crate::engine_gen::fns::{
-    ExoBaseGetDirAndWorkshopListFn, ResManSetupDefaultSearchPathFn, SteamResolveWorkshopFilenameFn,
-    SteamUgcLoadFn,
+    ExoBaseGetDirAndWorkshopListFn, ResManAddKeyTableFn, ResManSetupDefaultSearchPathFn,
+    SteamResolveWorkshopFilenameFn, SteamUgcLoadFn,
 };
 use crate::engine_gen::views::{
     CExoAliasList, CExoBase, CExoKeyTable, CKeyTableEntry, CSteamInstalledMod,
@@ -109,6 +111,7 @@ static HAS_KEYTABLE_EXCLUSIONS: AtomicBool = AtomicBool::new(false);
 static HAS_RETIRED_HOT: AtomicBool = AtomicBool::new(false);
 static STEAM_UGC_SEEN: AtomicBool = AtomicBool::new(false);
 static STEAM_SKIP_LOGGED: AtomicBool = AtomicBool::new(false);
+static USERPATCH_INTERCEPTED: AtomicBool = AtomicBool::new(false);
 static CFG_WRITE_GEN: AtomicU64 = AtomicU64::new(0);
 static CFG_WRITE_BUSY: AtomicBool = AtomicBool::new(false);
 static ON_RELOAD_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -119,6 +122,7 @@ static EXO_RESMAN_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut())
 static EXO_STEAM_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static ORIG_SETUP_SEARCH_PATH: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_ADD_KEY_TABLE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_RESOLVE_FILENAME: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_GET_DIR_WORKSHOP_LIST: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_STEAM_RESOLVE_FILENAME: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -252,6 +256,7 @@ struct WorkshopRuntime {
     local_dev_stats: BTreeMap<String, (u64, i64)>,
     pkg_file_mtimes: BTreeMap<String, i64>,
     archive_mtimes: BTreeMap<String, i64>,
+    scan_warnings: Vec<String>,
     warnings: Vec<String>,
     last_error: String,
     dev_pending_changes: BTreeMap<String, PendingDevChange>,
@@ -735,8 +740,11 @@ fn mutate_cfg_and_flush(
     changed
 }
 
-fn build_warnings(plan: &WorkshopPlan) -> Vec<String> {
+fn build_warnings(plan: &WorkshopPlan, scan_warnings: &[String]) -> Vec<String> {
     let mut warnings = Vec::new();
+    for sw in scan_warnings {
+        warnings.push(sw.clone());
+    }
     for m in &plan.mods {
         if m.source_kind.is_orphan() {
             warnings.push(format!(
@@ -794,7 +802,7 @@ fn build_warnings(plan: &WorkshopPlan) -> Vec<String> {
 
 fn recompute_staged_plan_unlocked() {
     for attempt in 0..4u8 {
-        let (epoch_before, scanned, user_cfg, pmode, dpmode, local_ovr, local_dev) = {
+        let (epoch_before, scanned, user_cfg, pmode, dpmode, local_ovr, local_dev, scan_warnings) = {
             let g = state().lock();
             (
                 g.plan_epoch,
@@ -804,6 +812,7 @@ fn recompute_staged_plan_unlocked() {
                 g.dev_priority_mode,
                 g.local_override_files.clone(),
                 g.local_dev_files.clone(),
+                g.scan_warnings.clone(),
             )
         };
         let new_plan = cx_core::workshop::build_mods_plan(
@@ -814,11 +823,12 @@ fn recompute_staged_plan_unlocked() {
             &local_ovr,
             &local_dev,
         );
-        let new_warnings = build_warnings(&new_plan);
+        let new_warnings = build_warnings(&new_plan, &scan_warnings);
         drop(scanned);
         drop(user_cfg);
         drop(local_ovr);
         drop(local_dev);
+        drop(scan_warnings);
 
         let (committed, drop_plan, drop_warnings) = {
             let mut g = state().lock();
@@ -878,7 +888,7 @@ fn recompute_plan_locked(rt: &mut WorkshopRuntime) {
         &rt.local_override_files,
         &rt.local_dev_files,
     );
-    rt.warnings = build_warnings(&rt.plan);
+    rt.warnings = build_warnings(&rt.plan, &rt.scan_warnings);
 }
 
 fn resolve_user_dir_str(exo_base: isize, fallback_cfg_dir: &str) -> String {
@@ -1598,8 +1608,193 @@ fn scan_archive_package(
         local_tags: String::from("archive"),
         files,
         misplaced_root_files: 0,
+        userpatch_index: None,
     };
     (pkg, mtime_ns)
+}
+
+fn resolve_patch_dir(exo_base: isize, user_dir: &str, is_win: bool) -> String {
+    if exo_base != 0 {
+        let alias_list = unsafe { CExoBase::new(exo_base).alias_list() };
+        if !alias_list.is_null() {
+            let key_exo = OwnedExoString::new(b"PATCH");
+            let path_ptr = unsafe { alias_list.alias_get_path(key_exo.as_isize(), 0) };
+            drop(key_exo);
+            if let Some(ptr) = path_ptr
+                && ptr != 0
+            {
+                let (bytes, cut) = unsafe { native::read_exo_bytes(ptr as *const u8, 4096) };
+                if !cut && !bytes.is_empty() {
+                    let decoded = native::decode_engine_path_to_utf8(bytes);
+                    let norm = normalize_path(&decoded, is_win);
+                    if !norm.is_empty() {
+                        return norm;
+                    }
+                }
+            }
+        }
+    }
+    let nwn_ini = join_path(user_dir, "nwn.ini", is_win);
+    if let Some(bytes) = fs_os::read_file_bytes(&nwn_ini, MAX_MANIFEST_BYTES)
+        && let Some(raw_alias) = parse_nwn_ini_alias(&bytes, "PATCH")
+        && let Some(resolved) = resolve_nwn_ini_alias_dir(user_dir, &raw_alias, is_win)
+    {
+        return resolved;
+    }
+    join_path(user_dir, "patch", is_win)
+}
+
+fn find_file_case_insensitive_posix(path: &str) -> Option<(String, u64)> {
+    let pdir = parent_dir(path, false)?;
+    let want_leaf = base_name(path);
+    if want_leaf.is_empty() {
+        return None;
+    }
+    let entries = fs_os::read_dir(&pdir)?;
+    for ent in entries {
+        if !ent.is_dir && ent.name.eq_ignore_ascii_case(want_leaf) {
+            return Some((join_path(&pdir, &ent.name, false), ent.size));
+        }
+    }
+    None
+}
+
+fn resolve_userpatch_archive(
+    patch_dir: &str,
+    raw_val: &str,
+    is_win: bool,
+) -> Option<(String, u16, u64)> {
+    let trimmed = raw_val.trim().trim_start_matches(['/', '\\']);
+    if is_unsafe_userpatch_value(trimmed) {
+        return None;
+    }
+    let rel_owned: String;
+    let rel = if !is_win && trimmed.contains('\\') {
+        rel_owned = trimmed.replace('\\', "/");
+        rel_owned.as_str()
+    } else {
+        trimmed
+    };
+    let base = join_path(patch_dir, rel, is_win);
+    if base.is_empty() {
+        return None;
+    }
+    for &(ext, restype, expected_magic) in USERPATCH_PROBE_EXTS {
+        let cand = format!("{base}.{ext}");
+        let found = if let Some((_, sz)) = fs_os::file_stat(&cand) {
+            Some((cand, sz))
+        } else if !is_win {
+            find_file_case_insensitive_posix(&cand)
+        } else {
+            None
+        };
+        if let Some((path, sz)) = found
+            && let Some(hdr_bytes) = fs_os::read_file_range(&path, 0, ERF_HEADER_SIZE)
+            && let Some(hdr) = parse_erf_header(&hdr_bytes)
+            && &hdr.file_type == expected_magic
+        {
+            return Some((path, restype, sz));
+        }
+    }
+    None
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_userpatch_ini(
+    user_dir: &str,
+    exo_base: isize,
+    is_win: bool,
+    seen_roots: &mut BTreeSet<String>,
+    roots_found: &mut Vec<String>,
+    seen_uids: &mut BTreeSet<String>,
+    seen_paths: &mut BTreeSet<String>,
+    out_pkgs: &mut Vec<ScannedPackage>,
+    out_archive_mtimes: &mut BTreeMap<String, i64>,
+    out_warnings: &mut Vec<String>,
+) {
+    let ini_path = join_path(user_dir, "userpatch.ini", is_win);
+    let Some(bytes) = fs_os::read_file_bytes(&ini_path, MAX_VDF_BYTES) else {
+        return;
+    };
+    let parsed = parse_userpatch_ini(&bytes);
+    if let Some(gap_idx) = parsed.first_gap_index {
+        for skipped in &parsed.skipped_after_gap {
+            out_warnings.push(format!(
+                "userpatch.ini: PatchFile{:03} ('{}') skipped because PatchFile{:03} is missing (NWN stops at the first gap)",
+                skipped.index, skipped.raw_value, gap_idx
+            ));
+        }
+    }
+    if parsed.entries.is_empty() {
+        return;
+    }
+    let patch_dir = resolve_patch_dir(exo_base, user_dir, is_win);
+    if seen_roots.insert(dedup_key(&ini_path, is_win)) {
+        roots_found.push(ini_path);
+    }
+
+    for entry in parsed.entries {
+        if is_unsafe_userpatch_value(&entry.raw_value) {
+            out_warnings.push(format!(
+                "userpatch.ini: PatchFile{:03} ('{}') has an unsupported path and was skipped",
+                entry.index, entry.raw_value
+            ));
+            continue;
+        }
+        let Some((file_path, restype, file_size)) =
+            resolve_userpatch_archive(&patch_dir, &entry.raw_value, is_win)
+        else {
+            let trimmed = entry.raw_value.trim().trim_start_matches(['/', '\\']);
+            let rel = if !is_win && trimmed.contains('\\') {
+                trimmed.replace('\\', "/")
+            } else {
+                String::from(trimmed)
+            };
+            let literal = join_path(&patch_dir, &rel, is_win);
+            if split_stem_ext_lower(&literal)
+                .is_some_and(|(_, ext)| matches!(ext.as_str(), "hak" | "erf" | "mod" | "nwm" | "sav"))
+                && fs_os::path_exists(&literal)
+            {
+                out_warnings.push(format!(
+                    "userpatch.ini: PatchFile{:03} ('{}') includes a file extension — NWN appends .hak automatically; omit the extension in userpatch.ini",
+                    entry.index, entry.raw_value
+                ));
+            } else {
+                out_warnings.push(format!(
+                    "userpatch.ini: PatchFile{:03} ('{}') was not found in {}",
+                    entry.index, entry.raw_value, patch_dir
+                ));
+            }
+            continue;
+        };
+
+        let dk = dedup_key(&file_path, is_win);
+        if !seen_paths.insert(dk) {
+            continue;
+        }
+        let leaf = base_name(&file_path);
+        let base_slug = slugify_folder_name(leaf);
+        let mut uid = format!("patch:{base_slug}");
+        let mut suffix = 2u32;
+        while !seen_uids.insert(uid.clone()) {
+            uid = format!("patch:{base_slug}_{suffix}");
+            suffix += 1;
+        }
+        let (mut pkg, mt) = scan_archive_package(
+            &file_path,
+            uid,
+            ModTier::Override,
+            ModSourceKind::UserPatchArchive,
+            String::from(leaf),
+            restype,
+            file_size,
+        );
+        pkg.userpatch_index = Some(entry.index);
+        pkg.local_description = format!("Mounted via userpatch.ini (PatchFile{:03})", entry.index);
+        pkg.local_tags = String::from("userpatch, archive");
+        out_archive_mtimes.insert(pkg.install_path.clone(), mt);
+        out_pkgs.push(pkg);
+    }
 }
 
 fn harvest_steam_titles_unlocked() -> (bool, Vec<(u64, String)>) {
@@ -1720,6 +1915,7 @@ fn scan_directory_source(
                 local_tags: scan.local_tags,
                 files: scan.files,
                 misplaced_root_files: scan.misplaced_root_files,
+                userpatch_index: None,
             });
         } else if let Some(akind) = archive_kind
             && !is_ignored_file_name(&ent.name, &[])
@@ -1921,6 +2117,7 @@ fn scan_disk_and_plan_unlocked() {
         let mut scanned_pkgs = Vec::new();
         let mut pkg_file_mtimes = BTreeMap::new();
         let mut archive_mtimes = BTreeMap::new();
+        let mut scan_warnings = Vec::new();
 
         for cand in candidates {
             if cand.source_label == "custom" && has_custom_steam {
@@ -2010,6 +2207,7 @@ fn scan_disk_and_plan_unlocked() {
                 local_tags: scan.local_tags,
                 files: scan.files,
                 misplaced_root_files: scan.misplaced_root_files,
+                userpatch_index: None,
             });
         }
     }
@@ -2055,6 +2253,20 @@ fn scan_disk_and_plan_unlocked() {
                 &mut scanned_pkgs,
                 &mut pkg_file_mtimes,
                 &mut archive_mtimes,
+            );
+        }
+        if !HOOKS_ACTIVE.load(Ordering::Acquire) || USERPATCH_INTERCEPTED.load(Ordering::Acquire) {
+            scan_userpatch_ini(
+                &user_dir,
+                exo_base,
+                is_win,
+                &mut seen_roots,
+                &mut roots_found,
+                &mut seen_uids,
+                &mut seen_paths,
+                &mut scanned_pkgs,
+                &mut archive_mtimes,
+                &mut scan_warnings,
             );
         }
         let dev_dir = join_path(&user_dir, "development", is_win);
@@ -2115,6 +2327,7 @@ fn scan_disk_and_plan_unlocked() {
                 local_tags: scan.local_tags,
                 files: scan.files,
                 misplaced_root_files: scan.misplaced_root_files,
+                userpatch_index: None,
             });
         } else if let Some((_, ext)) = split_stem_ext_lower(&link.path)
             && matches!(ext.as_str(), "hak" | "erf")
@@ -2148,6 +2361,7 @@ fn scan_disk_and_plan_unlocked() {
                 local_tags: String::from("linked"),
                 files: Vec::new(),
                 misplaced_root_files: 0,
+                userpatch_index: None,
             });
         }
     }
@@ -2195,7 +2409,7 @@ fn scan_disk_and_plan_unlocked() {
         &local_dev_files,
     );
     drop(cfg_for_plan);
-    let pre_warnings = build_warnings(&pre_plan);
+    let pre_warnings = build_warnings(&pre_plan, &scan_warnings);
     let pre_local_bucket_files = collect_local_bucket_files(&user_dir, &exe_dir);
 
     let (retry, need_recompute_plan, pre_boot, old_plan, old_warnings) = {
@@ -2216,6 +2430,7 @@ fn scan_disk_and_plan_unlocked() {
             g.discovered_roots = roots_found;
             g.acf_found_count = acf_found;
             g.scanned_cache = scanned_pkgs;
+            g.scan_warnings = scan_warnings;
             g.boot_scanned = true;
             let (need_recompute, drop_p, drop_w) = if g.plan_epoch == epoch_before
                 && g.priority_mode == pmode
@@ -2952,6 +3167,36 @@ unsafe extern "C" fn on_setup_default_search_path(resman: isize) {
     }
     WATCH_RESYNC_NEEDED.store(true, Ordering::Release);
     global_always(&status_line());
+}
+
+/// Intercept stock `userpatch.ini` (`PATCH:<entry>`, table kind 3, priority 13M band) mounts from
+/// `SetupDefaultSearchPath` and `CClientExoAppInternal::AttachPatchFiles` so the Mod Manager owns
+/// their load order, toggles, file pins, and live refresh cleanly without duplicate 13M key tables.
+unsafe extern "C" fn on_add_key_table(
+    resman: isize,
+    priority: u32,
+    alias: isize,
+    table_kind: u32,
+    allow_dyn: i32,
+    filter_fn: isize,
+) -> i32 {
+    if HOOKS_ACTIVE.load(Ordering::Acquire)
+        && ENABLED_BOOT.load(Ordering::Acquire)
+        && USERPATCH_INTERCEPTED.load(Ordering::Acquire)
+        && table_kind == 3
+        && (13_000_000..14_000_000).contains(&priority)
+        && alias != 0
+    {
+        let (raw, cut) = unsafe { native::read_exo_bytes(alias as *const u8, 256) };
+        if !cut && raw.len() >= 6 && raw[..6].eq_ignore_ascii_case(b"PATCH:") {
+            return 1;
+        }
+    }
+    if let Some(orig) = unsafe { super::read_trampoline::<ResManAddKeyTableFn>(&ORIG_ADD_KEY_TABLE) } {
+        unsafe { orig(resman, priority, alias, table_kind, allow_dyn, filter_fn) }
+    } else {
+        0
+    }
 }
 
 #[inline]
@@ -5403,6 +5648,17 @@ impl RustService for WorkshopRustService {
             return Err(msg);
         }
 
+        let kt_orig = ctx
+            .hooks
+            .install_sym(SymId::ResManAddKeyTable, on_add_key_table as *const () as usize as isize);
+        if store_trampoline(&ORIG_ADD_KEY_TABLE, kt_orig) {
+            USERPATCH_INTERCEPTED.store(true, Ordering::Release);
+        } else {
+            ctx.log.always(
+                "Workshop: ResManAddKeyTable hook refused -- stock userpatch.ini mounts will remain unmanaged at 13M",
+            );
+        }
+
         let dir_orig = ctx
             .hooks
             .install_sym(SymId::ExoBaseGetDirAndWorkshopList, on_get_dir_and_workshop_list as *const () as usize as isize);
@@ -5539,6 +5795,7 @@ mod tests {
             local_tags: String::new(),
             files: Vec::new(),
             misplaced_root_files: 0,
+            userpatch_index: None,
         }];
         rt.hot_reload_events.push(HotReloadEvent {
             timestamp_ms: 1234,
@@ -5663,6 +5920,7 @@ mod tests {
                     make_file("mod_a", "mdl", "/mods/ws_100/mod_a.mdl", 300),
                 ],
                 misplaced_root_files: 0,
+                userpatch_index: None,
             },
             ScannedPackage {
                 uid: String::from("ws:200"),
@@ -5688,6 +5946,7 @@ mod tests {
                     make_file("mod_b", "2da", "/mods/ws_200/mod_b.2da", 400),
                 ],
                 misplaced_root_files: 0,
+                userpatch_index: None,
             },
             ScannedPackage {
                 uid: String::from("dev:my_pack"),
@@ -5710,6 +5969,7 @@ mod tests {
                 local_tags: String::new(),
                 files: vec![make_file("dev_tex", "dds", "/dev/my_pack/dev_tex.dds", 50)],
                 misplaced_root_files: 0,
+                userpatch_index: None,
             },
             ScannedPackage {
                 uid: String::from("dev:arch_hak"),
@@ -5732,6 +5992,7 @@ mod tests {
                 local_tags: String::new(),
                 files: vec![make_file("hak_res", "mdl", "/dev/arch.hak", 0)],
                 misplaced_root_files: 0,
+                userpatch_index: None,
             },
         ];
         rt.pkg_file_mtimes.insert(String::from("/mods/ws_100/shared.tga"), 100);
@@ -5863,6 +6124,7 @@ mod tests {
             local_tags: String::new(),
             files: Vec::new(),
             misplaced_root_files: 0,
+            userpatch_index: None,
         });
         recompute_plan_locked(&mut rt);
         let sep_uid = core_add_separator(
@@ -5956,6 +6218,7 @@ mod tests {
             local_tags: String::new(),
             files: ovr_files,
             misplaced_root_files: 0,
+            userpatch_index: None,
         });
         for p in &rt.scanned_cache[0].files {
             rt.pkg_file_mtimes.insert(p.exact_disk_path.clone(), 100);
@@ -6040,6 +6303,7 @@ mod tests {
                     mk("only_ten", "tga", "/ws/10/only_ten.tga"),
                 ],
                 misplaced_root_files: 0,
+                userpatch_index: None,
             },
             ScannedPackage {
                 uid: String::from("ws:20"),
@@ -6062,6 +6326,7 @@ mod tests {
                 local_tags: String::new(),
                 files: vec![mk("shared", "tga", "/ws/20/shared.tga")],
                 misplaced_root_files: 0,
+                userpatch_index: None,
             },
         ];
         rt.user_cfg.ensure_active_profile().override_order =
@@ -6268,6 +6533,7 @@ mod tests {
                 },
             ],
             misplaced_root_files: 0,
+            userpatch_index: None,
         };
         let pkg_tex = ScannedPackage {
             uid: uid_tex.clone(),
@@ -6303,6 +6569,7 @@ mod tests {
                 size_bytes: 50,
             }],
             misplaced_root_files: 0,
+            userpatch_index: None,
         };
 
         let cfg = ModManagerConfig::default();
@@ -6343,5 +6610,130 @@ mod tests {
         assert!(resolve_safe_gitdir("/mods/a", "../.git/worktrees/a", false).is_some());
         assert!(resolve_safe_gitdir("C:\\mods\\a", "C:\\repos\\cx\\.git\\worktrees\\a", true).is_some());
         assert!(resolve_safe_gitdir("/mods/a", "subgit", false).is_some());
+    }
+
+    #[cfg(not(miri))]
+    fn make_minimal_erf(magic: &[u8; 4], entries: &[(&str, u16)]) -> Vec<u8> {
+        let count = entries.len() as u32;
+        let off_keys = ERF_HEADER_SIZE as u32;
+        let off_res = off_keys + count * 24;
+        let mut buf = alloc::vec![0u8; off_res as usize + entries.len() * 8];
+        buf[0..4].copy_from_slice(magic);
+        buf[4..8].copy_from_slice(b"V1.0");
+        buf[16..20].copy_from_slice(&count.to_le_bytes());
+        buf[24..28].copy_from_slice(&off_keys.to_le_bytes());
+        buf[28..32].copy_from_slice(&off_res.to_le_bytes());
+        for (i, &(resref, restype)) in entries.iter().enumerate() {
+            let k = off_keys as usize + i * 24;
+            let b = resref.as_bytes();
+            let n = b.len().min(16);
+            buf[k..k + n].copy_from_slice(&b[..n]);
+            buf[k + 16..k + 20].copy_from_slice(&(i as u32).to_le_bytes());
+            buf[k + 20..k + 22].copy_from_slice(&restype.to_le_bytes());
+        }
+        buf
+    }
+
+    #[cfg(not(miri))]
+    #[test]
+    fn userpatch_ini_scans_haks_relative_paths_and_reports_conflicts_and_warnings() {
+        let base = std::env::temp_dir()
+            .join(format!("cx-ws-userpatch-{}", monotonic_ms()))
+            .to_string_lossy()
+            .into_owned();
+        let patch_dir = format!("{base}/patch");
+        let hak_dir = format!("{base}/hak");
+        assert!(fs_os::create_dir_all(&patch_dir));
+        assert!(fs_os::create_dir_all(&hak_dir));
+
+        let hak_base = make_minimal_erf(b"HAK ", &[("shared_tex", 2033), ("appearance", 2017)]);
+        let hak_top = make_minimal_erf(b"HAK ", &[("shared_tex", 2033), ("tno01", 2013)]);
+        assert!(fs_os::write_file_atomic(&format!("{patch_dir}/a_base.hak"), &hak_base));
+        assert!(fs_os::write_file_atomic(&format!("{hak_dir}/z_top.hak"), &hak_top));
+        assert!(fs_os::write_file_atomic(&format!("{patch_dir}/ext_mistake.hak"), &hak_base));
+
+        let ini = b"[Patch]\r\n\
+            PatchFile000=a_base\r\n\
+            PatchFile001=..\\hak\\z_top\r\n\
+            PatchFile002=ext_mistake.hak\r\n\
+            PatchFile003=missing_pack\r\n\
+            PatchFile005=after_gap\r\n";
+        assert!(fs_os::write_file_atomic(&format!("{base}/userpatch.ini"), ini));
+
+        let mut seen_roots = BTreeSet::new();
+        let mut roots_found = Vec::new();
+        let mut seen_uids = BTreeSet::new();
+        let mut seen_paths = BTreeSet::new();
+        let mut pkgs = Vec::new();
+        let mut archive_mtimes = BTreeMap::new();
+        let mut warnings = Vec::new();
+
+        scan_userpatch_ini(
+            &base,
+            0,
+            cfg!(target_os = "windows"),
+            &mut seen_roots,
+            &mut roots_found,
+            &mut seen_uids,
+            &mut seen_paths,
+            &mut pkgs,
+            &mut archive_mtimes,
+            &mut warnings,
+        );
+
+        assert_eq!(pkgs.len(), 2);
+        assert_eq!(pkgs[0].uid, "patch:a_base.hak");
+        assert_eq!(pkgs[0].source_kind, ModSourceKind::UserPatchArchive);
+        assert_eq!(pkgs[0].userpatch_index, Some(0));
+        assert_eq!(pkgs[0].archive_restype, 2061);
+        assert_eq!(pkgs[0].files.len(), 2);
+        assert_eq!(pkgs[1].uid, "patch:z_top.hak");
+        assert_eq!(pkgs[1].userpatch_index, Some(1));
+        assert_eq!(pkgs[1].files.len(), 2);
+        assert!(roots_found.iter().any(|r| r.ends_with("userpatch.ini")));
+        assert!(warnings.iter().any(|w| w.contains("PatchFile002") && w.contains("omit the extension")));
+        assert!(warnings.iter().any(|w| w.contains("PatchFile003") && w.contains("not found")));
+        assert!(warnings.iter().any(|w| w.contains("PatchFile005") && w.contains("PatchFile004")));
+
+        let cfg = ModManagerConfig::default();
+        let empty = BTreeSet::new();
+        let plan = cx_core::workshop::build_mods_plan(
+            &pkgs,
+            &cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &empty,
+            &empty,
+        );
+        // PatchFile001 (z_top.hak) wins over PatchFile000 (a_base.hak) by default.
+        assert_eq!(plan.override_visible_uids, alloc::vec![String::from("patch:z_top.hak"), String::from("patch:a_base.hak")]);
+        assert_eq!(plan.conflicts.len(), 1);
+        assert_eq!(plan.conflicts[0].filename, "shared_tex.dds");
+        assert_eq!(plan.conflicts[0].winner_uid, "patch:z_top.hak");
+        assert!(plan.mount_specs[&mod_uid_hash("patch:z_top.hak")].priority > plan.mount_specs[&mod_uid_hash("patch:a_base.hak")].priority);
+
+        // nwn.ini [Alias] PATCH=... redirect works cleanly when exo_base == 0.
+        let custom_dir = format!("{base}/custom_patches");
+        assert!(fs_os::create_dir_all(&custom_dir));
+        assert!(fs_os::write_file_atomic(&format!("{custom_dir}/redirected.hak"), &hak_top));
+        assert!(fs_os::write_file_atomic(&format!("{base}/nwn.ini"), b"[Alias]\nPATCH=./custom_patches\n"));
+        assert!(fs_os::write_file_atomic(&format!("{base}/userpatch.ini"), b"[Patch]\nPatchFile000=redirected\n"));
+        let mut pkgs2 = Vec::new();
+        scan_userpatch_ini(
+            &base,
+            0,
+            cfg!(target_os = "windows"),
+            &mut BTreeSet::new(),
+            &mut Vec::new(),
+            &mut BTreeSet::new(),
+            &mut BTreeSet::new(),
+            &mut pkgs2,
+            &mut BTreeMap::new(),
+            &mut Vec::new(),
+        );
+        assert_eq!(pkgs2.len(), 1);
+        assert_eq!(pkgs2[0].uid, "patch:redirected.hak");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

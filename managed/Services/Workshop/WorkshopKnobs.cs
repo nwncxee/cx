@@ -28,7 +28,7 @@ internal static class WorkshopKnobs
             "General",
             "Mod & Asset Manager",
             master: "Enable CX Mod & Asset Manager",
-            masterHelp: "Mounts Steam Workshop, override/, mods/, development/ (.hak/.erf & folders), and linked git/dev repos with per-profile load order, dependency validation, and live dev hot-reload. Off, the stock client handles mounts.",
+            masterHelp: "Mounts Steam Workshop, override/, mods/, userpatch.ini, development/ (.hak/.erf & folders), and linked git/dev repos with per-profile load order, dependency validation, and live dev hot-reload. Off, the stock client handles mounts.",
             masterDefault: true,
             masterEffect: Effect.Restart,
             order: 105);
@@ -45,7 +45,7 @@ internal static class WorkshopKnobs
             "Refresh all mod sources",
             WorkshopService.RefreshNow,
             Tier.User,
-            help: "Re-scans Steam Workshop, override/, mods/, development/, and linked folders. Both Development and Override visual assets reload live even in-module; 2DA/TLK changes apply on next module load.");
+            help: "Re-scans Steam Workshop, override/, mods/, userpatch.ini, development/, and linked folders. Both Development and Override visual assets reload live even in-module; 2DA/TLK changes apply on next module load.");
         Priority = G.Dropdown(
             "priority",
             "Workshop/Mods vs local override",
