@@ -54,6 +54,30 @@ internal struct FluidBlock
     }
 }
 
+/// <summary>Cached world-space XY bounds and surface elevation of one horizontal water tile mesh,
+/// rebuilt once per area inside <c>VkFluidSubdivSync</c> for zero-allocation submersion checks.</summary>
+internal struct FluidWaterBox
+{
+    public float MinX, MaxX, MinY, MaxY, WaterZ;
+}
+
+/// <summary>Live per-object water submersion wetness and drying state tracked by <see cref="FluidWater"/>.</summary>
+internal struct WetObjectEntry
+{
+    public DbId ObjId;
+    public int ObjIdx;
+    public uint LevelMs;
+    public uint LineRelMm;
+    public uint UpperBits;
+    public float Wetness;
+    public float WetTopZ;
+    public float DripRate;
+    public float PosX, PosY, BaseZ, Radius;
+    public bool InWater;
+    public bool IsCreature;
+    public int LastSeenFrame;
+}
+
 /// <summary>Lifetime owner for the Rust <c>FluidWaterCore</c> handle and reusable wake-mover scratch buffers.</summary>
 internal sealed class FluidWaterState
 {
@@ -71,6 +95,14 @@ internal sealed class FluidWaterState
     public readonly Vector4[] WakeStart = new Vector4[WorldImpulses.MaxSlots];
     public readonly Vector4[] WakeEnd = new Vector4[WorldImpulses.MaxSlots];
     public readonly Vector4[] WakeTint = new Vector4[WorldImpulses.MaxSlots];
+
+    public FluidWaterBox[] WaterBoxes = [];
+    public int WaterBoxCount;
+    public readonly WetObjectEntry[] WetEntries = new WetObjectEntry[FluidWater.MaxWetObjects];
+    public readonly short[] WetSlotByObj = FluidWater.NewWetSlotMap();
+    public readonly uint[] WetUpperByObj = new uint[SceneDb.MaxObjects];
+    public int WetCount;
+    public int WetDripCount;
 
     public nint EnsureCore()
     {
@@ -173,6 +205,8 @@ internal static partial class FluidWater
         s.HasPrevFocus = false;
         s.LastScene = 0;
         s.RefWaterZ = 0f;
+        ClearWetness(s);
+        s.WaterBoxCount = 0;
     }
 
     /// <summary>Consume and clear the pending FFT initial-spectrum (<c>h0</c>) re-synthesis flag.</summary>
@@ -260,6 +294,7 @@ internal static partial class FluidWater
         if (!Active)
         {
             s.Last.Substeps = 0;
+            if (s.WetCount > 0) ClearWetness(s);
             return;
         }
 
@@ -272,9 +307,12 @@ internal static partial class FluidWater
         bool sceneChanged = scene.Value != s.LastScene;
         if (sceneChanged)
         {
+            bool hadPrevScene = s.LastScene != 0;
             s.LastScene = scene.Value;
             s.HasPrevFocus = false;
             s.RefWaterZ = 0f;
+            ClearWetness(s);
+            if (hadPrevScene) s.WaterBoxCount = 0;
         }
 
         if (!RustHost.FluidWaterFrame(
@@ -284,6 +322,8 @@ internal static partial class FluidWater
             return;
 
         s.Last = summary;
+        float wetDt = float.IsFinite(dt) ? Math.Clamp(dt, 0f, 1f) : 0f;
+        StepWetness(s, scene, frameSeq, wetDt);
         GatherMovers(s, core, focus, float.IsFinite(dt) ? Math.Clamp(dt, 0f, 0.1f) : 0f, summary.NeedsReset != 0);
     }
 
@@ -334,6 +374,7 @@ internal static partial class FluidWater
             count++;
         }
 
+        count = AppendDripMovers(s, count);
         s.MoverCount = count;
         RustHost.FluidWaterSetMovers(core, s.MoverPos.AsSpan(0, count), s.MoverVel.AsSpan(0, count));
     }

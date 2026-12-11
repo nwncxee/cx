@@ -53,6 +53,22 @@ float CxPartWaterZ(vec2 worldXY, float baseZ)
     return baseZ + oceanDz + ripH;
 }
 
+uint CxPartHash(uint x)
+{
+    x ^= x >> 16u;
+    x *= 0x7feb352du;
+    x ^= x >> 15u;
+    x *= 0x846ca68bu;
+    x ^= x >> 16u;
+    return x;
+}
+
+float CxPartRand(uvec3 p)
+{
+    uint h = CxPartHash(p.x ^ CxPartHash(p.y ^ CxPartHash(p.z)));
+    return float(h & 0x00ffffffu) * (1.0 / 16777216.0);
+}
+
 vec4 CxPartObs(vec2 worldXY, bool obsReady, out bool inBounds)
 {
     vec2 uv = CxFluidUv(worldXY);
@@ -102,8 +118,51 @@ void main()
     }
 
     CxFluidPart p = uFlParts[id];
+    float dt = clamp(uFlTime.x, 0.0, 0.05);
     if (p.velLife.w <= 0.0 || any(isnan(p.posAge)) || any(isnan(p.velLife)))
     {
+        // Race-free per-thread drip spawning: each frame a sliding window of 2*moverCount dead slots
+        // checks dripping wet objects encoded with negative radius (mp.w < -0.01) in uFlMoverPos/Vel.
+        int moverCount = clamp(uFlCounts.x, 0, CX_FLUID_MAX_MOVERS);
+        if (moverCount > 0 && (uFlCounts.z & 2) != 0 && uFlLook.w > 0.01 && dt > 1e-4)
+        {
+            uint dripBase = (uint(uFlCounts.w) * 37u) % cap;
+            uint rel = (id + cap - dripBase) % cap;
+            if (rel < uint(moverCount) * 2u)
+            {
+                uint mIdx = rel >> 1u;
+                vec4 mp = uFlMoverPos[mIdx];
+                vec4 mv = uFlMoverVel[mIdx];
+                if (mp.w < -0.01 && mv.y > 0.05 && mv.z > 0.001)
+                {
+                    uint seed = uint(uFlCounts.w) * 1664525u + id * 1013904223u + mIdx * 2654435761u;
+                    float rProb = CxPartRand(uvec3(id, mIdx, seed + 1u));
+                    float spawnProb = clamp(mv.z * dt * 11.0 * uFlLook.w, 0.0, 0.85);
+                    if (rProb < spawnProb)
+                    {
+                        float rAng = CxPartRand(uvec3(id, mIdx, seed + 2u));
+                        float rRad = CxPartRand(uvec3(id, mIdx, seed + 3u));
+                        float rZ = CxPartRand(uvec3(id, mIdx, seed + 4u));
+                        float rSz = CxPartRand(uvec3(id, mIdx, seed + 5u));
+                        float rVx = CxPartRand(uvec3(id, mIdx, seed + 6u));
+                        float rVy = CxPartRand(uvec3(id, mIdx, seed + 7u));
+                        float rad = clamp(-mp.w, 0.25, 1.2) * (0.25 + 0.55 * sqrt(rRad));
+                        float ang = rAng * 6.2831853;
+                        float zLo = mp.z + 0.14;
+                        float zHi = max(mv.x, zLo + 0.16);
+                        vec3 spawnPos = vec3(mp.x + cos(ang) * rad, mp.y + sin(ang) * rad, mix(zLo, zHi, rZ));
+                        vec3 spawnVel = vec3((rVx - 0.5) * 0.22, (rVy - 0.5) * 0.22, -0.22 - 0.30 * rSz);
+                        p.posAge = vec4(spawnPos, 0.0);
+                        p.velLife = vec4(spawnVel, mix(0.55, 0.95, rSz));
+                        p.aux = vec4(mix(0.014, 0.023, rSz), 0.0, rAng, mp.z);
+                        uFlParts[id] = p;
+                        uint slot = atomicAdd(uFlInstanceCount, 1u);
+                        if (slot < cap) uFlLiveIdx[slot] = id;
+                        return;
+                    }
+                }
+            }
+        }
         p.velLife.w = 0.0;
         uFlParts[id] = p;
         return;
@@ -111,7 +170,6 @@ void main()
 
     bool obsReady = (uFlCounts.z & 8) != 0;
     float kind = p.aux.y;
-    float dt = clamp(uFlTime.x, 0.0, 0.05);
     p.posAge.w += dt;
 
     if (p.posAge.w >= p.velLife.w)
@@ -155,16 +213,37 @@ void main()
 
         bool inBounds;
         vec4 obs = CxPartObs(p.posAge.xy, obsReady, inBounds);
-        bool isDry = inBounds && obs.a < -0.5;
+        bool isBodyDrip = isDrop && p.aux.x < 0.0245;
+        bool isDry = inBounds ? (obs.a < -0.5) : isBodyDrip;
         float localWaterZ = (inBounds && obs.a >= 0.0) ? obs.r : uFlOcean.w;
         float waterZ = CxPartWaterZ(p.posAge.xy, localWaterZ);
-        float floorZ = isDry ? obs.r : waterZ;
+        float floorZ = isDry ? (inBounds ? obs.r : p.aux.w) : waterZ;
 
         if (p.velLife.z < 0.0 && p.posAge.z <= floorZ + 0.03)
         {
             if (isDrop)
             {
-                if (isDry)
+                if (isBodyDrip && isDry)
+                {
+                    // Body-drip landing on dry ground: small subtle damp spot (25%) or clean dissipation,
+                    // never a large wave puddle or frothy quay wash sheet.
+                    float dripPick = fract(p.aux.z * 9.17 + float(id & 63u) * 0.015625);
+                    bool canSpot = (!inBounds || CxPartFlatDry(p.posAge.xy, obs.r, obsReady)) && dripPick < 0.25;
+                    if (canSpot)
+                    {
+                        p.posAge.z = floorZ + 0.015;
+                        p.posAge.w = 0.0;
+                        p.velLife = vec4(0.0, 0.0, 0.0, mix(3.5, 6.5, p.aux.z));
+                        p.aux.x = mix(0.055, 0.11, p.aux.z);
+                        p.aux.y = 2.0;
+                        p.aux.w = floorZ;
+                    }
+                    else
+                    {
+                        p.velLife.w = 0.0;
+                    }
+                }
+                else if (isDry)
                 {
                     if (CxPartFlatDry(p.posAge.xy, obs.r, obsReady))
                     {

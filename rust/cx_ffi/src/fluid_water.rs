@@ -9,8 +9,9 @@ use core::mem::size_of;
 
 use cx_core::fluid_water::{
     FluidBlockRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS, MAX_SUBSTEPS_CAP,
-    MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, quality_spec, subdiv_stride_valid,
-    subdivide_water_triangles, ubo_slice_offset, ubo_slice_stride,
+    MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut, pack_wet_ext2_y_f32,
+    quality_spec, step_wet_object_f32, subdiv_stride_valid, subdivide_water_triangles,
+    ubo_slice_offset, ubo_slice_stride,
 };
 
 #[inline]
@@ -278,6 +279,44 @@ pub unsafe extern "C" fn cxrs_fluid_water_subdivide(
         draw_slot,
         out_slice,
     ) as u32
+}
+
+/// Advance one object's submersion wetness, high-water mark, shader quantization, and drip rate.
+/// Returns `1` on success, `0` when `out` is null or misaligned.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_step_wetness(
+    prev_level_ms: u32,
+    prev_line_rel_mm: u32,
+    dt_sec: f32,
+    in_water: u8,
+    submersion_m: f32,
+    base_z_m: f32,
+    out: *mut WetObjectStepOut,
+) -> u8 {
+    if out.is_null() || !out.is_aligned() {
+        return 0;
+    }
+    let res = step_wet_object_f32(
+        prev_level_ms,
+        prev_line_rel_mm,
+        dt_sec,
+        in_water != 0,
+        submersion_m,
+        base_z_m,
+    );
+    unsafe { out.write(res) };
+    1
+}
+
+/// Pack `d.ext2.y` bits preserving `base_low4` (`CxOrm` / `CxFootprints`) with 6-bit wetness
+/// and 14-bit world waterline Z inside IEEE-754 `f32` exact integer range (`< 2^24`).
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_pack_wet_ext2y(
+    base_low4: u32,
+    level_ms: u32,
+    wet_top_z_m: f32,
+) -> u32 {
+    pack_wet_ext2_y_f32(base_low4, level_ms, wet_top_z_m)
 }
 
 #[cfg(test)]
@@ -635,6 +674,37 @@ mod tests {
             cxrs_fluid_water_reset(core::ptr::null_mut());
             cxrs_fluid_water_free(core::ptr::null_mut());
             cxrs_fluid_water_free(core);
+
+            // Wetness FFI guards + lifecycle (null, misaligned, soak, dry, ext2.y packing).
+            let mut mis_wet = MisalignedBuf::<64>::zeroed();
+            assert_eq!(
+                cxrs_fluid_water_step_wetness(0, 0, 0.5, 1, 1.0, 0.0, core::ptr::null_mut()),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_step_wetness(
+                    0,
+                    0,
+                    0.5,
+                    1,
+                    1.0,
+                    0.0,
+                    mis_wet.mut_ptr::<WetObjectStepOut>(),
+                ),
+                0
+            );
+            let mut wet_out = WetObjectStepOut::default();
+            assert_eq!(
+                cxrs_fluid_water_step_wetness(0, 0, 0.5, 1, 0.85, 1.0, &raw mut wet_out),
+                1
+            );
+            assert_eq!(wet_out.active, 1);
+            assert_eq!(wet_out.wet_q, 63);
+            assert_eq!(wet_out.drip_rate, 0.0);
+            let packed = cxrs_fluid_water_pack_wet_ext2y(0b0101, wet_out.level_ms, wet_out.wet_top_z);
+            assert_eq!(packed & 0xF, 0b0101);
+            assert_eq!((packed >> 4) & 63, 63);
+            assert_eq!(cxrs_fluid_water_pack_wet_ext2y(0b0101, 0, wet_out.wet_top_z), 0b0101);
         }
     }
 }

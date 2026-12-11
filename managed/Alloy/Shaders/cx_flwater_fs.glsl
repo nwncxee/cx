@@ -531,23 +531,23 @@ void main()
         float advRaw = CxFluidRead(uFlSim, vWorld.xy + foamWarp, advEdge).b;
         if (isnan(advRaw) || isinf(advRaw)) advRaw = 0.0;
 
-        // Open harbors/seas carry natural coastal shoreline foam even in light wind (growing stronger in gusts),
-        // while narrow creeks and small ponds (openness ~ 0) stay clean and clear.
-        float openSurf = smoothstep(0.10, 0.58, openness);
-        float windBoost = mix(0.68, 1.25, smoothstep(0.0, 1.6, windMag));
-        float surfEnergy = clamp(openSurf * windBoost, 0.0, 1.25);
+        // Open harbors/seas carry natural coastal collision foam around columns, pilings, and walls even in calm wind,
+        // growing stronger with wind gusts, while narrow creeks and small ponds (openness ~ 0) stay clean and clear.
+        float openSurf = smoothstep(0.10, 0.55, openness);
+        float windBoost = mix(0.85, 1.35, smoothstep(0.0, 1.5, windMag));
+        float surfEnergy = clamp(openSurf * windBoost, 0.0, 1.35);
         float vertDepth = waterDepth * max(baseNdotV, 0.28);
-        float shoreBand = (1.0 - smoothstep(0.0, 0.34, vertDepth)) * flatFactor * mix(0.08, 1.0, min(surfEnergy, 1.0));
-        float contactMask = max(shoreBand, obsEdge * obsEdge * (0.64 * min(surfEnergy, 1.0))) * flatFactor;
+        float shoreBand = (1.0 - smoothstep(0.0, 0.38, vertDepth)) * flatFactor * mix(0.08, 1.0, min(surfEnergy, 1.0));
+        float contactMask = max(shoreBand, obsEdge * (0.82 * min(surfEnergy, 1.0))) * flatFactor;
 
         // Fast early-out skips 6-tap multi-octave lace & foam shading on calm deep open water (~70% of pixels).
         if (advRaw > 0.03 || contactMask > 0.03 || vFold > 0.17 || flatFactor < 0.99)
         {
             float lace = CxFlFoamLace(vBaseXY + foamWarp * 0.35, drift, simT);
-            float advFoam = clamp(advRaw, 0.0, 1.0) * (0.50 + 0.55 * lace) * 0.95;
+            float advFoam = clamp(advRaw, 0.0, 1.0) * (0.58 + 0.58 * lace) * 1.15;
 
-            float surge = clamp(0.58 + vDispZ * 3.6 + 0.28 * sin(simT * 2.2 - vertDepth * 10.0), 0.18, 1.40);
-            float contactFoam = contactMask * surge * smoothstep(0.24, 0.80, lace) * 0.92;
+            float surge = clamp(0.68 + vDispZ * 3.8 + 0.28 * sin(simT * 2.2 - vertDepth * 10.0), 0.25, 1.45);
+            float contactFoam = contactMask * surge * smoothstep(0.20, 0.76, lace) * 0.95;
 
             // Source 3: Open-water FFT Jacobian breaking whitecaps scaling with live wind & basin openness.
             float windWaveGate = clamp((0.22 + 0.85 * smoothstep(0.15, 1.65, windMag)) * openSurf, 0.0, 1.45);

@@ -145,14 +145,24 @@ void main()
         maxFetch = max(maxFetch, dist);
     }
 
-    // Narrowest opposing-axis diameter through tc (tight creek/pond = narrow; seawall facing sea = wide).
-    float minSpan = 1e6;
-    for (int a = 0; a < 4; a++)
-        minSpan = min(minSpan, clearM[a] + clearM[a + 4]);
+    // Compute the 4 opposing-axis diameters and sort them (s0 <= s1 <= s2 <= s3).
+    // Using a blend of s1 and s2 cleanly separates tight creeks/ponds (3 of 4 axes <= 3.5..5.5 m)
+    // from columns/bridge piers/quay corners in open harbors (2-3 axes >= 14..30 m)!
+    float sp0 = clearM[0] + clearM[4];
+    float sp1 = clearM[1] + clearM[5];
+    float sp2 = clearM[2] + clearM[6];
+    float sp3 = clearM[3] + clearM[7];
+    float t;
+    if (sp0 > sp1) { t = sp0; sp0 = sp1; sp1 = t; }
+    if (sp2 > sp3) { t = sp2; sp2 = sp3; sp3 = t; }
+    if (sp0 > sp2) { t = sp0; sp0 = sp2; sp2 = t; }
+    if (sp1 > sp3) { t = sp1; sp1 = sp3; sp3 = t; }
+    if (sp1 > sp2) { t = sp1; sp1 = sp2; sp2 = t; }
+    float effSpan = sp1 * 0.35 + sp2 * 0.65;
 
-    float widthOpen = smoothstep(2.2, 13.5, minSpan);
-    float fetchOpen = smoothstep(3.0, 14.5, maxFetch);
-    float openness = clamp(widthOpen * (0.30 + 0.70 * fetchOpen), 0.0, 1.0);
+    float widthOpen = smoothstep(4.2, 13.5, effSpan);
+    float fetchOpen = smoothstep(4.5, 14.5, maxFetch);
+    float openness = clamp(widthOpen * (0.35 + 0.65 * fetchOpen), 0.0, 1.0);
 
     vec4 outObs = vec4(waterZ, wallAngEnc, openness, wallEdge);
     if (any(isnan(outObs)) || any(isinf(outObs)))

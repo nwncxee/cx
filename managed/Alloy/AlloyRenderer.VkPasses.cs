@@ -353,11 +353,17 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
             if (FluidWater.SplashesActive)
             {
+                if (FluidWater.HasActiveDrips) _vkFluid.DripTailFrames = 120;
                 cl.BeginLabel("fluid splashes"u8);
                 VkFluidSplashPass(vk, cl, s, in vp, in view, viewport, near, far, log);
                 cl.EndLabel();
             }
             VkWaterDone();
+        }
+        else if (!_capturing && FluidWater.Active && FluidWater.SplashesActive
+                 && (FluidWater.HasActiveDrips || _vkFluid.DripTailFrames > 0))
+        {
+            VkFluidDripOnlyPass(vk, cl, s, w, h, in vp, in view, viewport, near, far, log);
         }
         if (!_capturing && _gWaterEnd < groups)
         {

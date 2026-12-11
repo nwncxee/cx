@@ -221,23 +221,24 @@ void main()
                 mWaterZ = mObs.r;
             }
         }
-        // Reject characters standing above water on quays/bridges or deep below in cellars.
+        // Reject characters standing above water on quays/bridges or deep below in cellars;
+        // allow full wading from ankle-deep down to neck-deep (-2.5 m).
         float zRel = mp.z - mWaterZ;
-        if (zRel > 0.16 || zRel < -1.8) continue;
-        float zGate = (1.0 - smoothstep(0.02, 0.16, zRel)) * (1.0 - smoothstep(1.1, 1.8, max(-zRel, 0.0)));
+        if (zRel > 0.16 || zRel < -2.5) continue;
+        float zGate = (1.0 - smoothstep(0.02, 0.16, zRel)) * (1.0 - smoothstep(1.8, 2.5, max(-zRel, 0.0)));
         if (zGate <= 1e-3) continue;
 
         vec2 d = worldXY - mp.xy;
-        float r = max(mp.w, 0.26);
-        float outer = r * 2.1;
+        float r = max(mp.w, 0.28);
+        float outer = r * 2.3;
         float d2 = dot(d, d);
         if (d2 >= outer * outer) continue;
 
         float dist = sqrt(max(d2, 1e-6));
         vec2 rad = dist > 1e-3 ? d / dist : vec2(1.0, 0.0);
         float spd = length(mv.xy);
-        float gCore = exp(-d2 / (r * r * 0.50));
-        float ringD = (dist - r * 1.05) / (r * 0.42);
+        float gCore = exp(-d2 / (r * r * 0.52));
+        float ringD = (dist - r * 1.05) / (r * 0.44);
         float gRing = exp(-ringD * ringD);
         float w = mv.w * zGate;
 
@@ -245,22 +246,27 @@ void main()
         {
             vec2 fwd = mv.xy / spd;
             float align = dot(rad, fwd);
-            // Progressive speed curve: slow walking (< 2.2 m/s) gently swishes ripples with whisper-light foam
-            // and zero splash clouds; brisk running kicks droplets; sprinting churns lively wakes & spray.
-            float swish = smoothstep(0.15, 2.2, spd);
-            float runT  = smoothstep(2.1, 4.8, spd);
-            float sprintT = smoothstep(3.8, 6.2, spd);
+            // Clear 3-regime speed progression:
+            //   Slow walk (< 2.1 m/s): gentle swishing V-ripples + faint ankle lace, ZERO splashes.
+            //   Normal run (2.2..4.2 m/s): lively ripples, distinct translucent lacy wake foam, crisp water droplets.
+            //   Fast sprint (> 4.2 m/s): strong surging wake, richer froth, energetic droplets + light spray mist.
+            float swish   = smoothstep(0.15, 2.0, spd);
+            float runT    = smoothstep(2.1, 3.8, spd);
+            float sprintT = smoothstep(4.1, 5.8, spd);
 
-            float bow = (align * gRing * 1.10 - 0.40 * gCore) * (0.28 + 0.95 * runT) * swish * zGate;
-            vh += bow * (2.3 * dt);
-            // Keep wading foam subtle and translucent (never saturates a stream into solid white froth).
-            float wakeFoam = (gCore * 0.24 + gRing * max(align, 0.0) * 0.42) * (0.14 * swish + 0.62 * runT) * zGate;
-            foamAdd += min(wakeFoam, 0.55);
+            float bow = (align * gRing * 1.25 - 0.45 * gCore) * (0.28 + 1.05 * runT + 0.45 * sprintT) * swish * zGate;
+            vh += bow * (2.6 * dt);
 
-            if (runT > 0.05)
+            // Soft lacy wake foam that stays below opaque white-out (prevFoam cap keeps streams clear & frothy).
+            float wakeTarget = (0.18 * swish + 0.50 * runT + 0.20 * sprintT);
+            float wakeMask = clamp(gCore * 0.65 + gRing * (0.35 + 0.65 * max(align, 0.0)), 0.0, 1.0);
+            float wakeRate = (0.45 * swish + 2.35 * runT + 1.25 * sprintT) * wakeMask * zGate;
+            foamAdd += wakeRate * max(0.0, 1.0 - prevC.b / max(wakeTarget, 0.05));
+
+            if (runT > 0.04)
             {
-                float mSpl = (gRing * (0.45 + 0.55 * max(align, 0.0)) + gCore * 0.18)
-                           * zGate * (0.35 * runT + 0.85 * sprintT);
+                float mSpl = (gRing * (0.50 + 0.50 * max(align, 0.0)) + gCore * 0.25)
+                           * zGate * (0.68 * runT + 1.15 * sprintT);
                 splashDrive += mSpl;
                 splashDir += (rad * 0.72 + fwd * 0.45) * mSpl;
             }
@@ -400,12 +406,12 @@ void main()
         if (!isnan(pf) && !isinf(pf)) prevFoam = clamp(pf, 0.0, 1.0);
     }
 
-    // (i) Wave slapping solid wall, wooden post, boulder, or ship hull (gated by basin openness).
-    if (obsReady && fftReady && wallEdge > 0.20 && openness > 0.15)
+    // (i) Waves colliding with / surging past columns, wooden pilings, boulders, quays, or ship hulls.
+    if (obsReady && fftReady && wallEdge > 0.18 && openness > 0.15)
     {
-        float impact = vIntoWall * 0.72 + max(Vz0, 0.0) * 0.85 + max(Dz0, 0.0) * 1.25;
-        if (impact > 0.12)
-            foamAdd += clamp((impact - 0.12) * 1.9, 0.0, 2.2) * (wallEdge * wallEdge * openness);
+        float slosh = vIntoWall * 0.90 + abs(Vz0) * 0.85 + max(Dz0 + 0.05, 0.0) * 1.65;
+        if (slosh > 0.06)
+            foamAdd += clamp((slosh - 0.06) * 2.4, 0.0, 2.6) * (wallEdge * openness);
     }
 
     // (ii) Waves washing over half-submerged beams, rocks, and ledges inside open water.
@@ -577,12 +583,12 @@ void main()
             }
         }
 
-        // (B) Wading creatures & spell shockwave plumes (speed-gated: only brisk running/sprinting splashes).
+        // (B) Wading creatures & spell shockwave plumes (speed-gated: slow walk = 0, run = crisp droplets, sprint = spray).
         float evt = splashDrive * uFlLook.w;
-        if (evt > 0.42)
+        if (evt > 0.24)
         {
             float r0 = CxRipRand(uvec3(uvec2(tc), seedBase + 11u));
-            float prob = clamp((evt - 0.42) * 0.032, 0.0, 0.11);
+            float prob = clamp((evt - 0.24) * 0.065, 0.0, 0.16);
             if (r0 < prob)
             {
                 float r1 = CxRipRand(uvec3(uvec2(tc), seedBase + 12u));
@@ -595,19 +601,19 @@ void main()
                 vec2 baseDir = dot(splashDir, splashDir) > 1e-4 ? normalize(splashDir) : rndDir;
                 vec2 outDir = normalize(mix(baseDir, rndDir, 0.38));
 
-                float eClamp = clamp(evt, 0.42, 2.2);
-                float upSpd = mix(0.95, 2.6, clamp(r2 * 0.55 + (eClamp - 0.42) * 0.30, 0.0, 1.0));
-                float horizSpd = mix(0.55, 1.65, r3) * (0.60 + 0.30 * eClamp);
+                float eClamp = clamp(evt, 0.24, 2.2);
+                float upSpd = mix(0.95, 2.8, clamp(r2 * 0.50 + (eClamp - 0.24) * 0.35, 0.0, 1.0));
+                float horizSpd = mix(0.55, 1.75, r3) * (0.62 + 0.32 * eClamp);
                 vec3 pPos = vec3(worldXY + (vec2(r1, r2) - 0.5) * dx, surfZ + 0.03);
-                CxRipSpawn(cap, pPos, vec3(outDir * horizSpd, upSpd), mix(0.38, 0.80, r4),
-                           mix(0.018, 0.038, r3), 0.0, r4, localWaterZ);
+                CxRipSpawn(cap, pPos, vec3(outDir * horizSpd, upSpd), mix(0.42, 0.85, r4),
+                           mix(0.022, 0.044, r3), 0.0, r4, localWaterZ);
 
-                // Subtle spray mist only on strong sprinting or spell shockwaves (never misty fog clouds from walking).
-                if (evt > 0.95 && r3 > 0.72)
+                // Subtle frothy spray mist on brisk sprinting or spell shockwaves (never heavy fog clouds from walking).
+                if (evt > 0.78 && r3 > 0.65)
                 {
-                    vec3 mVel = vec3(outDir * (horizSpd * 0.38), mix(0.55, 1.20, r2));
-                    CxRipSpawn(cap, pPos + vec3(0.0, 0.0, 0.04), mVel, mix(0.35, 0.70, r4),
-                               mix(0.10, 0.18, r1), 1.0, r2, localWaterZ);
+                    vec3 mVel = vec3(outDir * (horizSpd * 0.40), mix(0.60, 1.35, r2));
+                    CxRipSpawn(cap, pPos + vec3(0.0, 0.0, 0.04), mVel, mix(0.38, 0.75, r4),
+                               mix(0.11, 0.20, r1), 1.0, r2, localWaterZ);
                 }
             }
         }

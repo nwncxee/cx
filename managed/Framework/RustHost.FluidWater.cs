@@ -81,6 +81,20 @@ public struct CxFluidBlockRaw
     public CxFluidMoverArray MoverVel;
 }
 
+/// Per-object submersion wetness step output returned from Rust <c>step_wet_object_f32</c> (32 bytes).
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWetStep
+{
+    public uint LevelMs;
+    public uint LineRelMm;
+    public uint WetQ;
+    public uint WetTopZQ;
+    public float Wetness;
+    public float WetTopZ;
+    public float DripRate;
+    public uint Active;
+}
+
 /// <summary>Subdivided water surface vertex matching Rust <c>SubdivWaterVert</c> and <c>cx_flwater_vs</c> (36 bytes).</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidWaterVert
@@ -186,6 +200,22 @@ public static unsafe partial class RustHost
         float drawSlot,
         CxFluidWaterVert* outVerts,
         uint outCapVerts);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_fluid_water_step_wetness(
+        uint prevLevelMs,
+        uint prevLineRelMm,
+        float dtSec,
+        byte inWater,
+        float submersionM,
+        float baseZM,
+        CxFluidWetStep* outStep);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_pack_wet_ext2y(
+        uint baseLow4,
+        uint levelMs,
+        float wetTopZM);
 
     /// <summary>Allocate a new Rust <c>FluidWaterCore</c> simulation controller.</summary>
     public static nint FluidWaterNew() => cxrs_fluid_water_new();
@@ -360,4 +390,35 @@ public static unsafe partial class RustHost
                 (uint)outVerts.Length);
         }
     }
+
+    /// <summary>Advance one world object's water submersion wetness and 60-second drying state via Verus-verified Rust.</summary>
+    public static bool FluidWaterStepWetness(
+        uint prevLevelMs,
+        uint prevLineRelMm,
+        float dtSec,
+        bool inWater,
+        float submersionM,
+        float baseZM,
+        out CxFluidWetStep step)
+    {
+        CxFluidWetStep s = default;
+        if (cxrs_fluid_water_step_wetness(
+                prevLevelMs,
+                prevLineRelMm,
+                dtSec,
+                inWater ? (byte)1 : (byte)0,
+                submersionM,
+                baseZM,
+                &s) == 0)
+        {
+            step = default;
+            return false;
+        }
+        step = s;
+        return true;
+    }
+
+    /// <summary>Pack <c>d.ext2.y</c> bits preserving low-4-bit flags with 6-bit submersion wetness and 14-bit world waterline Z.</summary>
+    public static uint FluidWaterPackWetExt2Y(uint baseLow4, uint levelMs, float wetTopZM)
+        => cxrs_fluid_water_pack_wet_ext2y(baseLow4, levelMs, wetTopZM);
 }

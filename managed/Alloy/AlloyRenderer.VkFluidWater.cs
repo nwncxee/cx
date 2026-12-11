@@ -79,6 +79,8 @@ public sealed unsafe partial class AlloyRenderer
 
         public SamplerId LinearClamp, LinearRepeat;
         public CommandList? SplashSide;
+        public FluidWaterBox[] WaterBoxScratch = [];
+        public int WaterBoxCount, DripTailFrames;
         public bool FftFailed, SimFailed, PartFailed, WaterFailed, Logged, PartsCleared;
     }
 
@@ -177,6 +179,8 @@ public sealed unsafe partial class AlloyRenderer
         s.SubdivReady = false;
         s.CurrentUboOffset = 0;
         s.UboBlockBytes = 0;
+        s.WaterBoxCount = 0;
+        s.DripTailFrames = 0;
         s.PartsCleared = false;
         s.Logged = false;
         FluidWater.Reset();
@@ -193,6 +197,8 @@ public sealed unsafe partial class AlloyRenderer
         _vkFluid.SubdivSig = 0;
         _vkFluid.SubdivRunCount = 0;
         _vkFluid.SubdivVertCount = 0;
+        _vkFluid.WaterBoxCount = 0;
+        _vkFluid.DripTailFrames = 0;
     }
 
     /// <summary>The current readable interactive ripple/wake grid image, or null when inactive/uninitialized.</summary>
@@ -337,10 +343,16 @@ public sealed unsafe partial class AlloyRenderer
             sig = FluidSigMix(sig, (uint)((blendKey << 2) | (int)cull));
             totalWaterSlots++;
         }
-        if (sig == s.SubdivSig && !s.SubdivVbo.IsNull && s.SubdivReady) return;
+        if (sig == s.SubdivSig && !s.SubdivVbo.IsNull && s.SubdivReady)
+        {
+            if (FluidWater.WaterBoxCount == 0 && s.WaterBoxCount > 0)
+                FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, s.WaterBoxCount));
+            return;
+        }
 
         int totalVerts = 0;
         int runCount = 0;
+        int boxCount = 0;
         float nearestWaterZ = 0f;
         float nearestWaterDistSq = float.MaxValue;
         Vector3 focus = PlayerPos;
@@ -398,6 +410,46 @@ public sealed unsafe partial class AlloyRenderer
                 wx = wp.X;
                 wy = wp.Y;
                 wz = wp.Z;
+
+                // Extract horizontal water tile XY AABB and surface Z for per-object submersion detection,
+                // filtering out vertical waterfall vertices (|worldNormal.Z| <= 0.75).
+                float bMinX = float.MaxValue, bMaxX = float.MinValue;
+                float bMinY = float.MaxValue, bMaxY = float.MinValue;
+                double bZSum = 0.0;
+                int bZCount = 0;
+                for (int v = 0; v < vertCount; v++)
+                {
+                    int vo = v * strideFloats;
+                    if (strideFloats >= 6)
+                    {
+                        var nLocal = new Vector3(s.MirrorVertScratch[vo + 3], s.MirrorVertScratch[vo + 4], s.MirrorVertScratch[vo + 5]);
+                        Vector3 nWorld = Vector3.TransformNormal(nLocal, m);
+                        float nLen = nWorld.Length();
+                        if (nLen > 1e-4f && MathF.Abs(nWorld.Z) <= 0.75f * nLen) continue;
+                    }
+                    Vector3 vpW = Vector3.Transform(
+                        new Vector3(s.MirrorVertScratch[vo], s.MirrorVertScratch[vo + 1], s.MirrorVertScratch[vo + 2]), m);
+                    if (!float.IsFinite(vpW.X + vpW.Y + vpW.Z)) continue;
+                    if (vpW.X < bMinX) bMinX = vpW.X;
+                    if (vpW.X > bMaxX) bMaxX = vpW.X;
+                    if (vpW.Y < bMinY) bMinY = vpW.Y;
+                    if (vpW.Y > bMaxY) bMaxY = vpW.Y;
+                    bZSum += vpW.Z;
+                    bZCount++;
+                }
+                if (bZCount > 0 && bMaxX > bMinX + 0.05f && bMaxY > bMinY + 0.05f)
+                {
+                    if (boxCount >= s.WaterBoxScratch.Length)
+                        Array.Resize(ref s.WaterBoxScratch, Math.Max(32, s.WaterBoxScratch.Length * 2));
+                    s.WaterBoxScratch[boxCount++] = new FluidWaterBox
+                    {
+                        MinX = bMinX,
+                        MaxX = bMaxX,
+                        MinY = bMinY,
+                        MaxY = bMaxY,
+                        WaterZ = (float)(bZSum / bZCount),
+                    };
+                }
             }
             if (float.IsFinite(wz))
             {
@@ -460,6 +512,9 @@ public sealed unsafe partial class AlloyRenderer
             FluidWater.SetReferenceWaterZ(nearestWaterZ);
         else if (waterZCount > 0)
             FluidWater.SetReferenceWaterZ((float)(waterZSum / waterZCount));
+
+        s.WaterBoxCount = boxCount;
+        FluidWater.SetWaterBoxes(boxCount > 0 ? s.WaterBoxScratch.AsSpan(0, boxCount) : default);
 
         if (totalVerts > 0)
         {
@@ -1370,5 +1425,60 @@ public sealed unsafe partial class AlloyRenderer
         ReadOnlySpan<ColorAttachment> colors = [new(c.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(c)];
         var depth = new DepthAttachment(c.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear);
         VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, depth), writesDepth: false);
+    }
+
+    /// <summary>Advance and draw body-drip droplets when no water tile is visible in the frustum so a character
+    /// who walked away from a creek or turned away from water still drips smoothly while drying.</summary>
+    private static void VkFluidDripOnlyPass(VkBackend vk, CommandList cl, VkColourState c, int w, int h,
+                                            in Matrix4x4 vp, in Matrix4x4 view, int* viewport, float near, float far,
+                                            ExtenderLog log)
+    {
+        if (_capturing || !FluidWater.Active || !FluidWater.SplashesActive) return;
+        VkFluidWaterState s = _vkFluid;
+        if (FluidWater.HasActiveDrips) s.DripTailFrames = 120;
+        else if (s.DripTailFrames > 0) s.DripTailFrames--;
+        else return;
+
+        if (s.Dev != vk || s.PartFailed || s.PartCs == null || s.PartsBuf.IsNull || s.CmdBuf.IsNull || s.Ubo.IsNull)
+            return;
+
+        int blockBytes = Std140.BlockBytes<FluidBlock>();
+        int substeps = Math.Max(FluidWater.PendingSubsteps, 0);
+        FluidWater.PackBlock(out FluidBlock partFb, 0, consumeReset: false);
+        partFb.Time.X = substeps > 0 ? Math.Clamp(partFb.Time.X * substeps, 0f, 0.05f) : 0f;
+        partFb.Counts.Z &= ~FluidWater.FlagReset;
+        if (s.UboStage.Length < blockBytes) s.UboStage = new byte[blockBytes];
+        Span<byte> partDst = s.UboStage.AsSpan(0, blockBytes);
+        partDst.Clear();
+        MemoryMarshal.Write(partDst, in partFb);
+        s.UboBlockBytes = blockBytes;
+        s.CurrentUboOffset = 0;
+        cl.UpdateBuffer(s.Ubo, 0, partDst);
+
+        cl.BeginLabel("fluid drips cs"u8);
+        ReadOnlySpan<uint> drawHdr = [4u, 0u, 0u, 0u];
+        cl.UpdateBuffer(s.CmdBuf, 0, MemoryMarshal.AsBytes(drawHdr));
+        int partCap = Math.Clamp(FluidWater.ParticleCap, 0, FluidWater.MaxParticles);
+        if (partCap > 0)
+        {
+            ImageId curH = s.SimPing == 0 ? s.SimA : s.SimB;
+            cl.SetPipeline(s.PartCs.Pipe);
+            VkFluidBindCompute(cl, s.PartCs, s, c, 0, blockBytes, curH, default);
+            cl.Dispatch((partCap + FluidPartGroup - 1) / FluidPartGroup);
+        }
+        cl.EndLabel();
+
+        VkWaterState ws = _vkWater;
+        if (ws.Dev != vk) _vkWater = ws = new VkWaterState { Dev = vk, View = ws.View, Proj = ws.Proj };
+        if (!VkWaterTargetsEnsure(vk, ws, w, h, log)) return;
+        var region = new ImageRegion(0, 0, 0, 0);
+        cl.CopyImage(new CopyImageCmd(c.Depth, region, ws.Dep, region, w, h, 1));
+        cl.ReadImages([ws.Dep]);
+        ws.Ready = true;
+
+        cl.BeginLabel("fluid drips"u8);
+        VkFluidSplashPass(vk, cl, c, in vp, in view, viewport, near, far, log);
+        cl.EndLabel();
+        VkWaterDone();
     }
 }

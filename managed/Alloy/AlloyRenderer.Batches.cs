@@ -209,7 +209,9 @@ public sealed unsafe partial class AlloyRenderer
         && objAlpha >= 1f
         && !DanglyPrevNow(i)
         && !SlotMoverNow(i, false, false)
-        && _batchCache.SkipStaticUntil[i] <= _frameSeq;
+        && _batchCache.SkipStaticUntil[i] <= _frameSeq
+        && (!FluidWater.HasAnyWet || !FluidWater.IsObjectWet(WetRootObj(objIdx)))
+        && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0;
 
     /// <summary>Routes Opaque..Cutout slots into 5 sub-buckets (0: Opaque !dis, 1: Opaque dis,
     /// 2: Cutout !dis !a2c, 3: Cutout dis !a2c, 4: Cutout a2c), separating static-settled candidates from

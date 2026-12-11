@@ -70,6 +70,45 @@ pub const SUBDIV_MAX_OUT_TRIS: u32 = 1_431_655_765;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FFT_WIND_QUANT_THRESHOLD: i32 = 25;
 
+// ---- Submersion wetness & drying constants (Verus-verified integer domains) ----
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_WET_OBJECTS: usize = 128;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_SOAK_DURATION_MS: u32 = 500;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_DRY_DURATION_MS: u32 = 60_000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_SOAK_RATE: u32 = 120;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_LEVEL_MAX: u32 = 60_000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_MAX_DT_MS: u32 = 1_000;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_QUANT_MAX: u32 = 63;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_TOP_Z_BIAS: i32 = 8_192;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_TOP_Z_MAX: u32 = 16_383;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_TOP_Z_STEP_MM: i32 = 50;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_TOP_Z_MIN_MM: i32 = -409_600;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_TOP_Z_MAX_MM: i32 = 409_550;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_SUBMERGE_MIN_MM: i32 = 50;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_CAPILLARY_MARGIN_MM: u32 = 150;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_MAX_LINE_REL_MM: u32 = 2_200;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_DRIP_MIN_LEVEL: u32 = 4_800;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_EXT2_BASE_MASK: u32 = 0xFu32;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const WET_EXT2_F32_EXACT_LIMIT: u32 = 16_777_216u32;
+
 pub const OCEAN_L0_M: f32 = 48.0;
 pub const OCEAN_L1_M: f32 = 9.0;
 pub const OCEAN_CHOP_SCALE: f32 = 1.15;
@@ -182,6 +221,20 @@ pub struct FluidBlockRaw {
     pub mover_vel: [[f32; 4]; MAX_MOVERS],
 }
 
+/// Per-object submersion wetness step result returned across FFI to `FluidWater.Wetness.cs`.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct WetObjectStepOut {
+    pub level_ms: u32,
+    pub line_rel_mm: u32,
+    pub wet_q: u32,
+    pub wet_top_z_q: u32,
+    pub wetness: f32,
+    pub wet_top_z: f32,
+    pub drip_rate: f32,
+    pub active: u32,
+}
+
 /// Persistent CPU controller state for the Alloy fluid water pass.
 #[derive(Clone, Debug)]
 pub struct FluidWaterCore {
@@ -248,6 +301,10 @@ verus! {
     #[verifier::external_body]
     pub struct ExFluidWaterCore(FluidWaterCore);
 
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExWetObjectStepOut(WetObjectStepOut);
+
     pub open spec fn spec_ubo_slice_stride(block_bytes: int) -> int {
         let rem = block_bytes % (UBO_ALIGN as int);
         if rem == 0 {
@@ -304,6 +361,43 @@ verus! {
                 0 <= stride;
         assert(v * stride + stride == (v + 1) * stride) by (nonlinear_arith);
         assert(v * stride + 7 < v * stride + stride);
+    }
+
+    proof fn lemma_low4_bounds(base_low4: u32)
+        ensures
+            (base_low4 & WET_EXT2_BASE_MASK) <= WET_EXT2_BASE_MASK,
+            (base_low4 & WET_EXT2_BASE_MASK) < WET_EXT2_F32_EXACT_LIMIT,
+            ((base_low4 & WET_EXT2_BASE_MASK) & WET_EXT2_BASE_MASK) == (base_low4 & WET_EXT2_BASE_MASK),
+            (((base_low4 & WET_EXT2_BASE_MASK) >> 4u32) & WET_QUANT_MAX) == 0u32,
+    {
+        assert(
+            ((base_low4 & WET_EXT2_BASE_MASK) <= WET_EXT2_BASE_MASK)
+                && ((base_low4 & WET_EXT2_BASE_MASK) < WET_EXT2_F32_EXACT_LIMIT)
+                && (((base_low4 & WET_EXT2_BASE_MASK) & WET_EXT2_BASE_MASK) == (base_low4 & WET_EXT2_BASE_MASK))
+                && ((((base_low4 & WET_EXT2_BASE_MASK) >> 4u32) & WET_QUANT_MAX) == 0u32)
+        ) by (bit_vector);
+    }
+
+    proof fn lemma_pack_wet_ext2_y(low: u32, wet_q: u32, top_q: u32)
+        requires
+            low <= WET_EXT2_BASE_MASK,
+            wet_q <= WET_QUANT_MAX,
+            top_q <= WET_TOP_Z_MAX,
+        ensures
+            ((low | (wet_q << 4u32)) | (top_q << 10u32)) < WET_EXT2_F32_EXACT_LIMIT,
+            (((low | (wet_q << 4u32)) | (top_q << 10u32)) & WET_EXT2_BASE_MASK) == low,
+            ((((low | (wet_q << 4u32)) | (top_q << 10u32)) >> 4u32) & WET_QUANT_MAX) == wet_q,
+            ((((low | (wet_q << 4u32)) | (top_q << 10u32)) >> 10u32) & WET_TOP_Z_MAX) == top_q,
+    {
+        assert(
+            (low <= WET_EXT2_BASE_MASK && wet_q <= WET_QUANT_MAX && top_q <= WET_TOP_Z_MAX)
+                ==> (
+                    (((low | (wet_q << 4u32)) | (top_q << 10u32)) < WET_EXT2_F32_EXACT_LIMIT)
+                    && ((((low | (wet_q << 4u32)) | (top_q << 10u32)) & WET_EXT2_BASE_MASK) == low)
+                    && (((((low | (wet_q << 4u32)) | (top_q << 10u32)) >> 4u32) & WET_QUANT_MAX) == wet_q)
+                    && (((((low | (wet_q << 4u32)) | (top_q << 10u32)) >> 10u32) & WET_TOP_Z_MAX) == top_q)
+                )
+        ) by (bit_vector);
     }
 }
 
@@ -1498,6 +1592,259 @@ impl Default for FluidWaterCore {
     }
 }
 
+// ---- Verus-verified per-object water submersion wetness, drying & shader bit-packing ----
+
+/// Advance an object's integer wetness level (`0..=WET_LEVEL_MAX`, milli-seconds of remaining
+/// drying time: `0` = dry, `60_000` = drenched). While `in_water` is true, wetness ramps up
+/// rapidly (`WET_SOAK_RATE = 120x`, saturating in `0.5 s`); once out of water, it dries
+/// monotonically over `60.0 s` cleanly to `0`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        level_ms <= WET_LEVEL_MAX,
+        dt_ms <= WET_MAX_DT_MS,
+    ensures
+        r <= WET_LEVEL_MAX,
+        in_water ==> r >= level_ms,
+        !in_water ==> r <= level_ms,
+        (!in_water && dt_ms >= level_ms) ==> r == 0,
+        (in_water && (level_ms as int) + (dt_ms as int) * (WET_SOAK_RATE as int) >= (WET_LEVEL_MAX as int)) ==> r == WET_LEVEL_MAX,
+))]
+pub fn step_wet_level(level_ms: u32, dt_ms: u32, in_water: bool) -> u32 {
+    if in_water {
+        let gain = dt_ms * WET_SOAK_RATE;
+        let next = level_ms + gain;
+        if next > WET_LEVEL_MAX {
+            WET_LEVEL_MAX
+        } else {
+            next
+        }
+    } else if dt_ms >= level_ms {
+        0
+    } else {
+        level_ms - dt_ms
+    }
+}
+
+/// Update the highest wetted height relative to the object's base (`mm`, capped at
+/// `WET_MAX_LINE_REL_MM = 2200 mm`). Adds `WET_CAPILLARY_MARGIN_MM` (`150 mm`) for splash
+/// wicking while submerged (`submersion_mm >= WET_SUBMERGE_MIN_MM`), preserves the high-water
+/// mark while drying, and resets cleanly to `0` once `next_level_ms == 0`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        prev_rel_mm <= WET_MAX_LINE_REL_MM,
+    ensures
+        r <= WET_MAX_LINE_REL_MM,
+        next_level_ms == 0 ==> r == 0,
+        (in_water && next_level_ms > 0 && submersion_mm >= WET_SUBMERGE_MIN_MM) ==> r >= prev_rel_mm,
+))]
+pub fn step_wet_line_rel_mm(
+    prev_rel_mm: u32,
+    submersion_mm: i32,
+    in_water: bool,
+    next_level_ms: u32,
+) -> u32 {
+    if next_level_ms == 0 {
+        return 0;
+    }
+    if in_water && submersion_mm >= WET_SUBMERGE_MIN_MM {
+        let clamped_sub: u32 = if submersion_mm > WET_MAX_LINE_REL_MM as i32 {
+            WET_MAX_LINE_REL_MM
+        } else {
+            submersion_mm as u32
+        };
+        let with_cap = clamped_sub + WET_CAPILLARY_MARGIN_MM;
+        let target = if with_cap > WET_MAX_LINE_REL_MM {
+            WET_MAX_LINE_REL_MM
+        } else {
+            with_cap
+        };
+        if target > prev_rel_mm {
+            target
+        } else {
+            prev_rel_mm
+        }
+    } else {
+        prev_rel_mm
+    }
+}
+
+/// Quantize wetness `level_ms` (`0..=60_000`) into 6 bits (`0..=63`) for `d.ext2.y` bits `4..9`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        level_ms <= WET_LEVEL_MAX,
+    ensures
+        r <= WET_QUANT_MAX,
+        level_ms == 0 ==> r == 0,
+        level_ms == WET_LEVEL_MAX ==> r == WET_QUANT_MAX,
+))]
+pub fn quantize_wet_level(level_ms: u32) -> u32 {
+    let num = level_ms * WET_QUANT_MAX + (WET_LEVEL_MAX / 2);
+    let q = num / WET_LEVEL_MAX;
+    if q > WET_QUANT_MAX {
+        WET_QUANT_MAX
+    } else {
+        q
+    }
+}
+
+/// Quantize a world-space waterline height (`mm`) into 14 bits (`0..=16383`) at 50 mm (5 cm)
+/// steps biased by `WET_TOP_Z_BIAS = 8192`, spanning `[-409.60 m, +409.55 m]`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= WET_TOP_Z_MAX,
+))]
+pub fn quantize_wet_top_z_mm(wet_top_z_mm: i32) -> u32 {
+    if wet_top_z_mm <= WET_TOP_Z_MIN_MM {
+        0
+    } else if wet_top_z_mm >= WET_TOP_Z_MAX_MM {
+        WET_TOP_Z_MAX
+    } else {
+        let shifted: i32 = wet_top_z_mm - WET_TOP_Z_MIN_MM;
+        let q: u32 = ((shifted + 25) / WET_TOP_Z_STEP_MM) as u32;
+        if q > WET_TOP_Z_MAX {
+            WET_TOP_Z_MAX
+        } else {
+            q
+        }
+    }
+}
+
+/// Pack `CxOrm` + `CxFootprints` low 4 bits (`base_low4`), 6-bit submersion wetness (`wet_q`),
+/// and 14-bit world waterline Z (`wet_top_z_q`) into an exact 24-bit integer representable
+/// without loss in IEEE-754 `f32` (`d.ext2.y`). Dry objects (`wet_q == 0`) preserve exact
+/// low-4-bit identity with zero upper bits set.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        wet_q <= WET_QUANT_MAX,
+        wet_top_z_q <= WET_TOP_Z_MAX,
+    ensures
+        r < WET_EXT2_F32_EXACT_LIMIT,
+        (r & WET_EXT2_BASE_MASK) == (base_low4 & WET_EXT2_BASE_MASK),
+        wet_q == 0 ==> r == (base_low4 & WET_EXT2_BASE_MASK),
+        ((r >> 4u32) & WET_QUANT_MAX) == wet_q,
+        wet_q > 0 ==> ((r >> 10u32) & WET_TOP_Z_MAX) == wet_top_z_q,
+))]
+pub fn pack_wet_ext2_y_bits(base_low4: u32, wet_q: u32, wet_top_z_q: u32) -> u32 {
+    let low = base_low4 & WET_EXT2_BASE_MASK;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_low4_bounds(base_low4);
+    }
+    if wet_q == 0 {
+        return low;
+    }
+    let packed = (low | (wet_q << 4u32)) | (wet_top_z_q << 10u32);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_pack_wet_ext2_y(low, wet_q, wet_top_z_q);
+    }
+    packed
+}
+
+/// Compute quadratic dripping intensity in `[0..=1000]` (milli-units). Returns `0` while
+/// submerged or below `WET_DRIP_MIN_LEVEL` (`wetness < 0.08`); peaks at `1000` right after
+/// exiting water and tapers quadratically (`wetness^2`) over the 60-second drying window.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        level_ms <= WET_LEVEL_MAX,
+    ensures
+        r <= 1_000,
+        (in_water || level_ms < WET_DRIP_MIN_LEVEL) ==> r == 0,
+        (!in_water && level_ms == WET_LEVEL_MAX) ==> r == 1_000,
+))]
+pub fn drip_rate_milli(level_ms: u32, in_water: bool) -> u32 {
+    if in_water || level_ms < WET_DRIP_MIN_LEVEL {
+        return 0;
+    }
+    let w = level_ms / 60;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((w as int) * (w as int) <= 1_000_000) by (nonlinear_arith)
+            requires
+                0 <= w <= 1_000;
+        if level_ms == WET_LEVEL_MAX {
+            assert(w == 1_000);
+            assert((w as int) * (w as int) == 1_000_000) by (nonlinear_arith)
+                requires
+                    w == 1_000;
+        }
+    }
+    (w * w) / 1_000
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn meters_to_mm_i32(m: f32) -> i32 {
+    if !m.is_finite() {
+        return 0;
+    }
+    let clamped = clamp_f32(m, -500.0, 500.0);
+    let scaled = clamped * 1000.0;
+    if scaled >= 0.0 {
+        (scaled + 0.5) as i32
+    } else {
+        (scaled - 0.5) as i32
+    }
+}
+
+/// Step one object's water submersion wetness, high-water line, shader quantization, and drip rate.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn step_wet_object_f32(
+    prev_level_ms: u32,
+    prev_line_rel_mm: u32,
+    dt_sec: f32,
+    in_water: bool,
+    submersion_m: f32,
+    base_z_m: f32,
+) -> WetObjectStepOut {
+    let clamped_level = prev_level_ms.min(WET_LEVEL_MAX);
+    let clamped_rel = prev_line_rel_mm.min(WET_MAX_LINE_REL_MM);
+    let dt_clamped = if dt_sec.is_finite() && dt_sec > 0.0 {
+        clamp_f32(dt_sec, 0.0, 1.0)
+    } else {
+        0.0
+    };
+    let dt_ms = ((dt_clamped * 1000.0 + 0.5) as u32).min(WET_MAX_DT_MS);
+    let sub_mm = if in_water {
+        meters_to_mm_i32(submersion_m)
+    } else {
+        0
+    };
+    let effective_in_water = in_water && sub_mm >= WET_SUBMERGE_MIN_MM;
+    let next_level = step_wet_level(clamped_level, dt_ms, effective_in_water);
+    let next_rel = step_wet_line_rel_mm(clamped_rel, sub_mm, effective_in_water, next_level);
+    let wet_q = quantize_wet_level(next_level);
+    let base_z_clean = if base_z_m.is_finite() { base_z_m } else { 0.0 };
+    let wet_top_z = base_z_clean + (next_rel as f32) * 0.001;
+    let wet_top_z_q = if wet_q > 0 {
+        quantize_wet_top_z_mm(meters_to_mm_i32(wet_top_z))
+    } else {
+        0
+    };
+    let drip_milli = drip_rate_milli(next_level, effective_in_water);
+    WetObjectStepOut {
+        level_ms: next_level,
+        line_rel_mm: next_rel,
+        wet_q,
+        wet_top_z_q,
+        wetness: (next_level as f32) * (1.0 / (WET_LEVEL_MAX as f32)),
+        wet_top_z,
+        drip_rate: (drip_milli as f32) * 0.001,
+        active: if next_level > 0 { 1 } else { 0 },
+    }
+}
+
+/// Pack `d.ext2.y` bits directly from live wetness level and world-space `wet_top_z_m`.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn pack_wet_ext2_y_f32(base_low4: u32, level_ms: u32, wet_top_z_m: f32) -> u32 {
+    let wet_q = quantize_wet_level(level_ms.min(WET_LEVEL_MAX));
+    let top_q = if wet_q > 0 {
+        quantize_wet_top_z_mm(meters_to_mm_i32(wet_top_z_m))
+    } else {
+        0
+    };
+    pack_wet_ext2_y_bits(base_low4, wet_q, top_q)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1869,5 +2216,89 @@ mod tests {
         assert!(core.obs_dirty);
         assert!(!core.obs_ready);
         assert!(core.fft_init_dirty);
+    }
+
+    #[test]
+    fn submersion_soak_60s_dry_waterline_and_drip_curve() {
+        // Rapid 0.5 s soak saturates at WET_LEVEL_MAX (60_000 ms).
+        let s1 = step_wet_level(0, 250, true);
+        assert_eq!(s1, 30_000);
+        let s2 = step_wet_level(s1, 250, true);
+        assert_eq!(s2, WET_LEVEL_MAX);
+        assert_eq!(step_wet_level(WET_LEVEL_MAX, 500, true), WET_LEVEL_MAX);
+
+        // Drying out of water takes exactly 60_000 ms to reach 0.
+        let mut lvl = WET_LEVEL_MAX;
+        for _ in 0..59 {
+            lvl = step_wet_level(lvl, 1_000, false);
+            assert!(lvl > 0);
+        }
+        assert_eq!(lvl, 1_000);
+        lvl = step_wet_level(lvl, 1_000, false);
+        assert_eq!(lvl, 0);
+        assert_eq!(step_wet_level(0, 500, false), 0);
+
+        // Ankle-deep wading sets high-water mark = submersion + 150 mm capillary margin;
+        // wading deeper raises it; exiting preserves it until fully dry.
+        let l_ankle = step_wet_line_rel_mm(0, 300, true, 30_000);
+        assert_eq!(l_ankle, 450);
+        let l_waist = step_wet_line_rel_mm(l_ankle, 1_000, true, 60_000);
+        assert_eq!(l_waist, 1_150);
+        let l_shallow = step_wet_line_rel_mm(l_waist, 200, true, 60_000);
+        assert_eq!(l_shallow, 1_150);
+        let l_full = step_wet_line_rel_mm(l_waist, 2_500, true, 60_000);
+        assert_eq!(l_full, WET_MAX_LINE_REL_MM);
+        assert_eq!(step_wet_line_rel_mm(l_full, 0, false, 10_000), WET_MAX_LINE_REL_MM);
+        assert_eq!(step_wet_line_rel_mm(l_full, 0, false, 0), 0);
+
+        // Drip curve: zero while in water, peak 1000 right on exit, quadratic taper, zero below threshold.
+        assert_eq!(drip_rate_milli(WET_LEVEL_MAX, true), 0);
+        assert_eq!(drip_rate_milli(WET_LEVEL_MAX, false), 1_000);
+        assert_eq!(drip_rate_milli(30_000, false), 250);
+        assert_eq!(drip_rate_milli(WET_DRIP_MIN_LEVEL - 1, false), 0);
+        assert!(drip_rate_milli(WET_DRIP_MIN_LEVEL, false) > 0);
+    }
+
+    #[test]
+    fn wet_ext2_y_packing_preserves_low4_and_fits_exact_f32() {
+        // Dry object leaves bits 4..23 strictly zero and preserves CxOrm/CxFootprints bits 0..3.
+        for base in 0u32..16u32 {
+            assert_eq!(pack_wet_ext2_y_bits(base, 0, 12_345), base);
+            assert_eq!(pack_wet_ext2_y_f32(base, 0, 12.5), base);
+        }
+
+        // Wet object round-trips low4, 6-bit wetness, and 14-bit topZ exactly through f32.
+        let top_q = quantize_wet_top_z_mm(1_750); // +1.75 m -> 8192 + 35 = 8227
+        assert_eq!(top_q, 8_227);
+        let packed = pack_wet_ext2_y_bits(0b1011, 63, top_q);
+        assert!(packed < WET_EXT2_F32_EXACT_LIMIT);
+        let as_f32 = packed as f32;
+        let back = as_f32 as u32;
+        assert_eq!(back, packed);
+        assert_eq!(back & 0xF, 0b1011);
+        assert_eq!((back >> 4) & 63, 63);
+        let decoded_z = (((back >> 10) & 16_383) as i32 - WET_TOP_Z_BIAS) as f32 * 0.05;
+        assert!((decoded_z - 1.75).abs() < 1e-4);
+
+        // Negative elevation round-trips cleanly too.
+        let neg_q = quantize_wet_top_z_mm(-3_500);
+        let neg_decoded = (neg_q as i32 - WET_TOP_Z_BIAS) as f32 * 0.05;
+        assert!((neg_decoded - (-3.50)).abs() < 1e-4);
+
+        // End-to-end f32 step wrapper ignores shallow (< 5 cm) contact and soaks/dries cleanly.
+        let shallow = step_wet_object_f32(0, 0, 0.5, true, 0.03, 1.0);
+        assert_eq!(shallow.active, 0);
+        assert_eq!(shallow.wet_q, 0);
+
+        let soaked = step_wet_object_f32(0, 0, 0.5, true, 0.90, 1.0);
+        assert_eq!(soaked.active, 1);
+        assert_eq!(soaked.wet_q, 63);
+        assert_eq!(soaked.drip_rate, 0.0);
+        assert!((soaked.wet_top_z - 2.05).abs() < 1e-3);
+
+        let exited = step_wet_object_f32(soaked.level_ms, soaked.line_rel_mm, 0.05, false, 0.0, 2.0);
+        assert_eq!(exited.active, 1);
+        assert!(exited.drip_rate > 0.95);
+        assert!((exited.wet_top_z - 3.05).abs() < 1e-3);
     }
 }

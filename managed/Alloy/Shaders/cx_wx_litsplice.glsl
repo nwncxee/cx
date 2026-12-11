@@ -248,6 +248,30 @@
                 #endif
                 }
             }
+            // Water submersion wetness (fluid water): bits 4..9 = 6-bit wetness, bits 10..23 = 14-bit world waterline Z
+            // in 5 cm steps biased by 8192 (exact 24-bit integer in f32 d.ext2.y; bits 0..3 stay CxOrm/CxFootprints).
+            int subWetQ = (int(d.ext2.y) >> 4) & 63;
+            if (subWetQ > 0 && (slots & CX_SLOT_NOWET) == 0)
+            {
+                float subWetRaw = float(subWetQ) * (1.0 / 63.0);
+                float subTopZ = (float((int(d.ext2.y) >> 10) & 16383) - 8192.0) * 0.05;
+                float subHMask = 1.0 - smoothstep(subTopZ - 0.18, subTopZ + 0.08, vWorld.z);
+                float subWet = subWetRaw * subHMask;
+                if (subWet > 0.001)
+                {
+                    float subDark = clamp(subWet * (1.0 - wxWet * 0.45), 0.0, 1.0);
+                    albedo = CxWetSoak(albedo, subDark * (1.0 - metal * 0.65));
+                    rough = mix(rough, min(rough, 0.12), subWet * 0.85);
+                    float subFilm = subWet * 0.90;
+                    if (subFilm >= wxFilm)
+                    {
+                        wxFilmRough = max(mix(0.06, 0.018, subWet), CX_ALPHA_MIN);
+                    }
+                    wxFilm = max(wxFilm, subFilm);
+                    cxFresnel = max(cxFresnel, subWet * 0.85);
+                    wxWet = max(wxWet, subWet);
+                }
+            }
             if (uWxRun.w > 0.0 && wxFpMode != CX_FP_OFF && d.emi.w >= -0.5 && (slots & CX_SLOT_NOSHADOW) == 0
                 && Ng.z > 0.5 && vDepth < 34.0 && wxSnow < 0.99
                 && (d.emi.w > 0.5 || wxFpMode >= CX_FP_ON))

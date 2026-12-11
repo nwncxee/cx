@@ -28,10 +28,13 @@ internal static partial class FluidWater
             FluidBlock.Pin(check);
             int vertBytes = Unsafe.SizeOf<CxFluidWaterVert>();
             check.Expect(vertBytes == 36, $"CxFluidWaterVert is 36 B (got {vertBytes} B)");
+            int wetStepBytes = Unsafe.SizeOf<CxFluidWetStep>();
+            check.Expect(wetStepBytes == 32, $"CxFluidWetStep is 32 B (got {wetStepBytes} B)");
             CheckKnobsAndQuality(check);
             CheckSnappingFftAndSubsteps(check);
             CheckMoversAndSceneReset(check);
             CheckSubdivision(check);
+            CheckSubmersionWetnessAndDrips(check);
         }
         finally
         {
@@ -287,6 +290,148 @@ internal static partial class FluidWater
         var tinyOut = new CxFluidWaterVert[11];
         int tinyWritten = RustHost.FluidWaterSubdivide(quadVerts, 8, 4, quadIdx, 1f, maxEdge, 1f, tinyOut);
         check.Expect(tinyWritten == 9, $"tiny subdivision buffer truncates to whole triangles (verts={tinyWritten})");
+    }
+
+    private static void CheckSubmersionWetnessAndDrips(Checker check)
+    {
+        // Verify ext2.y packing preserves CxOrm/CxFootprints low 4 bits and round-trips through IEEE-754 float.
+        bool packOk = true;
+        for (uint low = 0; low < 16u; low++)
+        {
+            if (RustHost.FluidWaterPackWetExt2Y(low, 0u, 3.25f) != low) packOk = false;
+            uint packed = RustHost.FluidWaterPackWetExt2Y(low, 60_000u, 2.15f);
+            uint back = (uint)(float)packed;
+            float decZ = (((int)((back >> 10) & 16383u) - 8192) * 0.05f);
+            if (packed >= (1u << 24) || back != packed || (back & 0xFu) != low
+                || ((back >> 4) & 63u) != 63u || MathF.Abs(decZ - 2.15f) > 0.051f)
+                packOk = false;
+        }
+        check.Expect(packOk, "FluidWaterPackWetExt2Y preserves bits 0..3 and round-trips 6-bit wetness + 14-bit wetTopZ in float32");
+
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Water.Splashes.SetTransient(true);
+        Water.FluidQuality.SetTransient("Medium");
+        Reset();
+
+        DbId sc = SceneDb.Scenes.Alloc();
+        DbId wader = SceneDb.Objects.Alloc();
+        DbId bridgeWalker = SceneDb.Objects.Alloc();
+        if (sc.IsNull || wader.IsNull || bridgeWalker.IsNull)
+        {
+            if (!bridgeWalker.IsNull) SceneDb.Objects.Free(bridgeWalker);
+            if (!wader.IsNull) SceneDb.Objects.Free(wader);
+            if (!sc.IsNull) SceneDb.Scenes.Free(sc);
+            check.Expect(false, "allocated temporary SceneDb scene/objects for wetness self-check");
+            return;
+        }
+
+        int sci = sc.Index, wi = wader.Index, bi = bridgeWalker.Index;
+        DbList? prevList = SceneDb.SceneObjects[sci];
+        try
+        {
+            SceneDb.SceneIsWorld[sci] = true;
+            var list = new DbList();
+            list.Add(wader);
+            list.Add(bridgeWalker);
+            SceneDb.SceneObjects[sci] = list;
+
+            SceneDb.ObjKindOf[wi] = ObjKind.Model;
+            SceneDb.ObjScene[wi] = sc;
+            SceneDb.ObjVisible[wi] = true;
+            SceneDb.ObjFlags[wi] = ObjFlag.Creature;
+            SceneDb.ObjAttachTo[wi] = default;
+            SceneDb.ObjRunRoot[wi] = wader;
+            SceneDb.HitObjClass[wi] = 4;
+            SceneDb.ObjSphere[wi] = new Vector4(5f, 5f, 2.5f, 1.1f);
+            SceneDb.ObjWorld[wi] = Matrix4x4.CreateTranslation(5f, 5f, 1.70f); // ankle-deep in water at Z=2.0
+
+            SceneDb.ObjKindOf[bi] = ObjKind.Model;
+            SceneDb.ObjScene[bi] = sc;
+            SceneDb.ObjVisible[bi] = true;
+            SceneDb.ObjFlags[bi] = ObjFlag.Creature;
+            SceneDb.ObjAttachTo[bi] = default;
+            SceneDb.ObjRunRoot[bi] = bridgeWalker;
+            SceneDb.HitObjClass[bi] = 4;
+            SceneDb.ObjSphere[bi] = new Vector4(5f, 5f, 3.3f, 1.1f);
+            SceneDb.ObjWorld[bi] = Matrix4x4.CreateTranslation(5f, 5f, 2.50f); // dry bridge 0.5 m above water
+
+            ReadOnlySpan<FluidWaterBox> boxes = [new FluidWaterBox { MinX = 0f, MaxX = 10f, MinY = 0f, MaxY = 10f, WaterZ = 2.0f }];
+            SetWaterBoxes(boxes);
+
+            // Frame 1 (0.5 s): ankle-deep creature rapidly soaks; bridge walker stays completely dry.
+            Frame(sc, 100, new Vector3(5f, 5f, 1.70f), Vector2.Zero, 0f, 0.5f);
+            bool hasWader = TryGetWetState(wi, out float wet1, out float top1, out float drip1, out bool inW1);
+            float packedBridge = PackExt2Y(5f, bi);
+            float packedWader = PackExt2Y(5f, wi);
+            uint packedBits = (uint)(int)packedWader;
+            check.Expect(!IsObjectWet(bi) && packedBridge == 5f,
+                $"creature on dry bridge above water stays dry (packedBridge={packedBridge})");
+            check.Expect(hasWader && inW1 && MathF.Abs(wet1 - 1f) < 1e-4f && drip1 == 0f
+                      && MathF.Abs(top1 - 2.15f) < 0.02f
+                      && (packedBits & 0xFu) == 5u && ((packedBits >> 4) & 63u) == 63u,
+                $"ankle-deep wading soaks in 0.5s with waterline at waterZ+0.15m (wet={wet1:F2}, topZ={top1:F2}, inW={inW1}, drip={drip1:F2})");
+
+            // Frame 2: wade waist-deep (1.0 m below waterZ) -> relative wet line rises to 1.15 m.
+            SceneDb.ObjWorld[wi] = Matrix4x4.CreateTranslation(5f, 5f, 1.00f);
+            Frame(sc, 101, new Vector3(5f, 5f, 1.00f), Vector2.Zero, 0f, 0.1f);
+            TryGetWetState(wi, out _, out float topDeep, out _, out bool inWDeep);
+            check.Expect(inWDeep && MathF.Abs(topDeep - 2.15f) < 0.02f,
+                $"waist-deep wading raises relative wet height to 1.15m (topZ={topDeep:F2})");
+
+            // Frame 3: climb onto dry bank at Z=3.0 -> stops being inWater, starts dripping, packs negative-radius mover.
+            SceneDb.ObjWorld[wi] = Matrix4x4.CreateTranslation(15f, 5f, 3.00f);
+            Frame(sc, 102, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 0.05f);
+            TryGetWetState(wi, out float wetExit, out float topExit, out float dripExit, out bool inWExit);
+            PackBlock(out FluidBlock fbDrip, 0, consumeReset: true);
+            bool foundDripMover = false;
+            for (int m = 0; m < fbDrip.Counts.X && m < MaxMovers; m++)
+            {
+                if (fbDrip.MoverPos[m].W < -0.01f && fbDrip.MoverVel[m].Y > 0.9f && fbDrip.MoverVel[m].Z > 0.9f)
+                {
+                    foundDripMover = MathF.Abs(fbDrip.MoverPos[m].X - 15f) < 1e-3f
+                                  && MathF.Abs(fbDrip.MoverVel[m].X - 4.15f) < 0.05f;
+                    break;
+                }
+            }
+            check.Expect(!inWExit && HasActiveDrips && wetExit > 0.98f && dripExit > 0.95f
+                      && MathF.Abs(topExit - 4.15f) < 0.02f && foundDripMover,
+                $"emerging onto dry land activates dripping mover with world wetTopZ=baseZ+1.15m (wet={wetExit:F3}, topZ={topExit:F2}, drip={dripExit:F3}, mover={foundDripMover})");
+
+            // Dry for 30 s: wetness ~0.50, drip rate ~0.25 (quadratic taper).
+            for (int s = 0; s < 30; s++)
+                Frame(sc, 103 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
+            TryGetWetState(wi, out float wetMid, out _, out float dripMid, out _);
+            check.Expect(MathF.Abs(wetMid - 0.50f) < 0.03f && MathF.Abs(dripMid - 0.25f) < 0.04f && HasActiveDrips,
+                $"after 30s drying wetness is ~0.50 and drip rate tapers quadratically to ~0.25 (wet={wetMid:F3}, drip={dripMid:F3})");
+
+            // Dry for another 30 s: completely dry and evicted cleanly.
+            for (int s = 0; s < 30; s++)
+                Frame(sc, 133 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
+            check.Expect(!HasAnyWet && !HasActiveDrips && !IsObjectWet(wi) && PackExt2Y(5f, wi) == 5f,
+                $"after 60s total drying object returns cleanly to dry (wetCount={WetObjectCount}, drips={HasActiveDrips})");
+        }
+        finally
+        {
+            Reset();
+            SceneDb.SceneObjects[sci] = prevList;
+            SceneDb.SceneIsWorld[sci] = false;
+            SceneDb.ObjVisible[wi] = false;
+            SceneDb.ObjVisible[bi] = false;
+            SceneDb.ObjFlags[wi] = ObjFlag.None;
+            SceneDb.ObjFlags[bi] = ObjFlag.None;
+            SceneDb.ObjKindOf[wi] = ObjKind.Free;
+            SceneDb.ObjKindOf[bi] = ObjKind.Free;
+            SceneDb.ObjScene[wi] = default;
+            SceneDb.ObjScene[bi] = default;
+            SceneDb.ObjRunRoot[wi] = default;
+            SceneDb.ObjRunRoot[bi] = default;
+            SceneDb.HitObjClass[wi] = 0;
+            SceneDb.HitObjClass[bi] = 0;
+            SceneDb.Objects.Free(bridgeWalker);
+            SceneDb.Objects.Free(wader);
+            SceneDb.Scenes.Free(sc);
+        }
     }
 
     private static float EdgeLen(CxFluidWaterVert a, CxFluidWaterVert b)
