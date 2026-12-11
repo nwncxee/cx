@@ -319,9 +319,11 @@ public sealed class SpellbookService : IExtenderService
         if (slot < 0) return false;
         RustHost.SpellUnpackId(packed, out ushort sid, out byte ci, out byte dom, out byte meta, out _);
         SpellInfo? info = lookup(sid);
-        if (info != null && info.HasSubSpells)
+        byte route = RustHost.SpellRouteQuickbarDrop(slot, info != null && info.HasSubSpells);
+        if (route == RustHost.QbDropReject) return false;
+        if (route == RustHost.QbDropPickSub)
         {
-            pickSubSpell(slot, info, ci, dom, meta);
+            pickSubSpell(slot, info!, ci, dom, meta);
             return true;
         }
         assignDirect(slot, packed);

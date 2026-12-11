@@ -31,8 +31,8 @@ public sealed partial class KnobPanel
     /// exactly as its fill does.</summary>
     private void FlushRowArt(Skin rows)
     {
-        int cx = (int)List.X, cy = (int)List.Y, cw = (int)MathF.Ceiling(List.W), ch = (int)MathF.Ceiling(List.H);
-        for (int p = 0; p < NativeChrome.Count; p++) rows.FlushClipped(p, cx, cy, cw, ch);
+        RustKpClipRect clip = RustHost.KpRowArtClipRect(List.X, List.Y, List.W, List.H);
+        for (int p = 0; p < NativeChrome.Count; p++) rows.FlushClipped(p, clip.X, clip.Y, clip.W, clip.H);
     }
 
     /// <summary>The look the columns lay their gutters out for: the art as of the last arm, so the scrollbar the
@@ -63,7 +63,7 @@ public sealed partial class KnobPanel
     private void SyncColumnLook()
     {
         bool n = NativeArt;
-        float sc = Em > 0f ? Em / FacePx : 0f;
+        float sc = RustHost.KpNativeColumnScale(Em);
         Cats.Native = n; SubCol.Native = n; List.Native = n;
         Cats.Scale = sc; SubCol.Scale = sc; List.Scale = sc;
     }

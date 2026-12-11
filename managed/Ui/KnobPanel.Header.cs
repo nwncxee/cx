@@ -1,3 +1,4 @@
+using CX.Framework;
 using static CX.Ui.PanelChrome;
 
 namespace CX.Ui;
@@ -12,7 +13,7 @@ public sealed partial class KnobPanel
     public bool Collapsed { get; private set; }
 
     /// <summary>The height drawn and hit: the title bar alone while collapsed.</summary>
-    public float ShownH => Collapsed ? HeaderH : H;
+    public float ShownH => RustHost.KpPanelShownH(Collapsed, HeaderH, H);
 
     /// <summary>Header width the collapse button takes, left of the ×.</summary>
     private float CollapseSpan => Modal ? 0f : CloseW;
@@ -21,7 +22,7 @@ public sealed partial class KnobPanel
     private bool OverClose(float mx, float my)
     {
         float x1 = X + W - Pad + 0.2f * Em;
-        return mx >= x1 - CloseW && mx < x1 && my >= Y && my < Y + HeaderH;
+        return RustHost.KpRectContains(mx, my, x1 - CloseW, x1, Y, Y + HeaderH);
     }
 
     /// <summary>The header button's box (right of the title, left of the ×).</summary>
@@ -110,7 +111,7 @@ public sealed partial class KnobPanel
     {
         if (Modal) return false;
         float x1 = X + W - Pad + 0.2f * Em - CloseW;
-        return mx >= x1 - CloseW && mx < x1 && my >= Y && my < Y + HeaderH;
+        return RustHost.KpRectContains(mx, my, x1 - CloseW, x1, Y, Y + HeaderH);
     }
 
     /// <summary>Fold or unfold; unfolding pulls the panel back on screen if it was parked low.</summary>

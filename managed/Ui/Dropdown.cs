@@ -65,27 +65,14 @@ public sealed class Dropdown
         Searching = search; Filter = "";
         if (_vis.Length < choices.Length) _vis = new int[choices.Length];
         int n = choices.Length;
-        int shown = n < MaxVisible ? n : MaxVisible;
         float sh = search ? itemH : 0f;
-        float h = shown * itemH;
-        float y = anchorBottom;
-        if (y + h + sh > clampBottom && anchorTop - h - sh >= 0f) y = anchorTop - h - sh;
-        else if (clampBottom < float.MaxValue && y + h + sh > clampBottom)
-        {
-            float availBelow = clampBottom - anchorBottom, availAbove = anchorTop;
-            bool useBelow = availBelow >= availAbove;
-            float best = useBelow ? availBelow : availAbove;
-            int fitRows = Math.Clamp((int)MathF.Floor((best - sh) / itemH), 1, shown);
-            h = fitRows * itemH;
-            y = useBelow ? anchorBottom : MathF.Max(0f, anchorTop - h - sh);
-            if (y + h + sh > clampBottom) y = MathF.Max(0f, clampBottom - h - sh);
-        }
+        RustHost.UiDropdownPlace(n, itemH, anchorTop, anchorBottom, clampBottom, search, out float y, out float h, out bool above);
         List.Reset();
         List.SetRect(anchorX, y + sh, w, h);
         Refilter();
-        if ((uint)selected < (uint)n) { List.Offset = selected * itemH - h * 0.5f + itemH * 0.5f; List.Clamp(); }
+        if ((uint)selected < (uint)n) { List.Offset = RustHost.UiDropdownInitialScroll(selected, n, itemH, h); List.Clamp(); }
         _openedAt = Clock();
-        _openedAbove = y < anchorTop;
+        _openedAbove = above;
         Open = true;
         UiSound.PlayButton();
     }
@@ -107,7 +94,7 @@ public sealed class Dropdown
     {
         if (!Open || !Searching) return;
         foreach (char c in s)
-            if (Filter.Length < 32 && c >= ' ' && c != '\n' && c != '\r') Filter += c;
+            if (RustHost.UiDropdownFilterCharAllowed(Filter.Length, c)) Filter += c;
         Refilter();
     }
 
@@ -123,8 +110,11 @@ public sealed class Dropdown
     public int Accept()
     {
         if (!Open || !Searching) return -1;
-        int i = _n == 1 ? _vis[0] : -1;
-        for (int k = 0; i < 0 && k < _n; k++) if (Choices[_vis[k]].Equals(Filter, StringComparison.OrdinalIgnoreCase)) i = _vis[k];
+        int firstVis = _n > 0 ? _vis[0] : -1;
+        int exact = -1;
+        for (int k = 0; exact < 0 && k < _n; k++)
+            if (Choices[_vis[k]].Equals(Filter, StringComparison.OrdinalIgnoreCase)) exact = _vis[k];
+        int i = RustHost.UiDropdownAccept(Open, Searching, _n, firstVis, exact, Choices.Length);
         if (i < 0) return -1;
         Selected = i; Close();
         return i;
@@ -140,11 +130,7 @@ public sealed class Dropdown
 
     /// <summary>Visible-row index under the pointer (the gutter and the search row excluded), or -1.</summary>
     public int ItemAt(float mx, float my)
-    {
-        if (!Open || !List.Contains(mx, my) || List.OverBar(mx, my)) return -1;
-        int i = (int)(List.ToContent(my) / ItemH);
-        return (uint)i < (uint)_n ? i : -1;
-    }
+        => RustHost.UiDropdownItemAt(Open, List.Contains(mx, my), List.OverBar(mx, my), List.ToContent(my), ItemH, _n);
 
     /// <summary>Press while open: always consumed. An item press picks it (<paramref name="picked"/> = its choice
     /// index) and closes; the gutter scrolls; the search row is inert; anything else closes with nothing picked.
@@ -216,20 +202,8 @@ public sealed class Dropdown
                       uint textRgb, float textAlpha, Skin? skin)
     {
         if (!Open) return;
-        float animT = 1f;
         float animSec = Animate ? UiMotion.ScaleSec(OpenAnimSec) : 0f;
-        if (animSec > 0f)
-        {
-            long elapsed = Clock() - _openedAt;
-            if (elapsed > 0)
-            {
-                float u = Math.Clamp((float)elapsed / (animSec * Stopwatch.Frequency), 0f, 1f);
-                animT = 1f - (1f - u) * (1f - u) * (1f - u);
-            }
-            else if (elapsed == 0) animT = 1f;
-        }
-        float slideY = animSec > 0f ? (_openedAbove ? 1f : -1f) * (1f - animT) * (ItemH * 0.2f) : 0f;
-        float animA = animSec > 0f ? 0.35f + 0.65f * animT : 1f;
+        RustHost.UiDropdownAnim(Clock() - _openedAt, Stopwatch.Frequency, animSec, _openedAbove, ItemH, out float slideY, out float animA);
         List.Native = skin != null;
         float x0 = List.X, y0 = List.Y + slideY, x1 = List.X + List.W, y1 = List.Y + List.H + slideY;
         float topY = Y + slideY;

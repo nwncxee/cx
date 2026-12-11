@@ -14,4 +14,7 @@ internal sealed record UpdateManifest(string Version, string[] Changes, IReadOnl
 
     /// <summary>The X.Y.Z a version string opens with (<c>v0.13.11-3-g27e6276a</c> is 0.13.11), or null.</summary>
     public static (int, int, int)? Parse3(string v) => RustHost.UpdateParse3(v);
+
+    /// <summary>True when <paramref name="version"/> is strictly newer than <paramref name="mark"/> (or <paramref name="mark"/> is unset).</summary>
+    public static bool BeyondMark(string version, string mark) => RustHost.UpdateVersionBeyondMark(version, mark);
 }

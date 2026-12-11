@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
@@ -17,7 +18,7 @@ public sealed unsafe class SelectableText
     public int Anchor = -1, Cursor = -1;
 
     /// <summary>A real (non-empty) selection exists: both ends set and distinct. A bare click (anchor==cursor) is not.</summary>
-    public bool Active => Anchor >= 0 && Cursor >= 0 && Anchor != Cursor;
+    public bool Active => RustHost.UiSelIsActive(Anchor, Cursor);
 
     /// <summary>Start a selection at a rune index (a press): anchor and cursor collapse there. A following motion
     /// extends the cursor; a release with no motion leaves it collapsed, and <see cref="Active"/> reads false.</summary>
@@ -28,12 +29,7 @@ public sealed unsafe class SelectableText
     /// <summary>The normalized selected rune range [a,b) clamped to <paramref name="runeCount"/>, or false when the
     /// selection is empty. Callers copy / highlight <c>runes[a..b)</c>.</summary>
     public bool Range(int runeCount, out int a, out int b)
-    {
-        if (!Active) { a = b = 0; return false; }
-        a = Math.Clamp(Math.Min(Anchor, Cursor), 0, runeCount);
-        b = Math.Clamp(Math.Max(Anchor, Cursor), 0, runeCount);
-        return b > a;
-    }
+        => RustHost.UiSelRange(Anchor, Cursor, runeCount, out a, out b);
 
     /// <summary>Per-rune left-edge x positions for one wrapped row [<paramref name="start"/>,<paramref name="end"/>),
     /// written into <paramref name="edges"/> (cleared first): edges[i] is the left edge of rune <c>start + i</c>, the
@@ -57,11 +53,7 @@ public sealed unsafe class SelectableText
     /// <summary>Rune index within one row for a target x, by nearest glyph gap against the row's per-rune
     /// <paramref name="edges"/>. Returns <c>start + i</c> for the nearest gap, or <c>start + count</c> past the row.</summary>
     public static int RowHitIndex(List<float> edges, int start, int count, float x)
-    {
-        for (int i = 0; i < count; i++)
-            if (x < (edges[i] + edges[i + 1]) * 0.5f) return start + i;
-        return start + count;
-    }
+        => RustHost.UiSelRowHitIndex(CollectionsMarshal.AsSpan(edges), start, count, x);
 
     private const int StackClipboardBytes = 1024;
 

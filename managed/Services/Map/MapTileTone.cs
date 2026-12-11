@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using CX.Alloy;
 using CX.Alloy.Db;
+using CX.Framework;
 using CX.Ui;
 
 namespace CX.Services.Map;
@@ -147,94 +148,25 @@ internal static unsafe class MapTileTone
     }
 
     /// <summary>Compute mean RGB and Rec.709 luminance of an RGB (<paramref name="bpp"/>=3), RGBA (4), or
-    /// grayscale (1) raster. Pure and testable off-device.</summary>
+    /// grayscale (1) raster via verified Rust core. Pure and testable off-device.</summary>
     internal static TileTone ComputeTone(ReadOnlySpan<byte> px, int w, int h, int bpp)
     {
-        if (w <= 0 || h <= 0 || bpp is not (1 or 3 or 4) || px.Length < w * h * bpp)
-            return default;
-
-        int step = (w > 128 || h > 128) ? 2 : 1;
-        double sr = 0.0, sg = 0.0, sb = 0.0, sw = 0.0;
-        for (int y = 0; y < h; y += step)
-        {
-            int row = y * w * bpp;
-            for (int x = 0; x < w; x += step)
-            {
-                int o = row + x * bpp;
-                if (bpp == 1)
-                {
-                    double v = px[o] * (1.0 / 255.0);
-                    sr += v; sg += v; sb += v; sw += 1.0;
-                }
-                else if (bpp == 3)
-                {
-                    sr += px[o] * (1.0 / 255.0);
-                    sg += px[o + 1] * (1.0 / 255.0);
-                    sb += px[o + 2] * (1.0 / 255.0);
-                    sw += 1.0;
-                }
-                else
-                {
-                    byte a = px[o + 3];
-                    if (a < 16) continue;
-                    double wgt = a * (1.0 / 255.0);
-                    sr += px[o] * (1.0 / 255.0) * wgt;
-                    sg += px[o + 1] * (1.0 / 255.0) * wgt;
-                    sb += px[o + 2] * (1.0 / 255.0) * wgt;
-                    sw += wgt;
-                }
-            }
-        }
-        if (sw <= 1e-6) return default;
-        float r = (float)(sr / sw);
-        float g = (float)(sg / sw);
-        float b = (float)(sb / sw);
-        return new TileTone(r, g, b, Luma(r, g, b), true);
+        RustTileToneF32 t = RustHost.ToneCompute(px, w, h, bpp);
+        return t.Known != 0 ? new TileTone(t.R, t.G, t.B, t.Luma, true) : default;
     }
 
     /// <summary>Compute high-contrast, luminance-and-hue adaptive camera cone colours for the sampled
-    /// background tone (<paramref name="darkMode"/> carries hysteresis so mid-tone tiles never flicker).</summary>
+    /// background tone via verified Rust core (<paramref name="darkMode"/> carries hysteresis so mid-tone tiles never flicker).</summary>
     internal static AdaptiveConeStyle AdaptiveCone(float bgR, float bgG, float bgB, float bgLuma, bool darkMode)
     {
-        // Background warmth (+1 = brown/ochre/parchment/red, -1 = blue/cyan/cool slate)
-        float warm = Math.Clamp((bgR - bgB) * 2.5f, -1f, 1f);
-        float wT = Math.Clamp((warm + 0.15f) / 0.50f, 0f, 1f);
-
-        if (darkMode)
-        {
-            // Bright map (snow, sand, marble, light parchment): deep high-contrast ink cone + crisp bright backing/rays
-            float fillR = Lerp(0.14f, 0.05f, wT);
-            float fillG = Lerp(0.07f, 0.14f, wT);
-            float fillB = Lerp(0.05f, 0.30f, wT);
-            float midBoost = Math.Clamp((0.82f - bgLuma) / 0.32f, 0f, 1f);
-            return new AdaptiveConeStyle(
-                FillR: fillR, FillG: fillG, FillB: fillB,
-                InnerAlpha: 0.46f + 0.12f * midBoost,
-                OuterAlpha: 0.10f + 0.05f * midBoost,
-                ContrastR: 1.00f, ContrastG: 0.99f, ContrastB: 0.95f,
-                BackAlpha: 0.22f + 0.14f * midBoost,
-                RayInnerAlpha: 0.88f,
-                RayOuterAlpha: 0.68f,
-                DarkMode: true);
-        }
-        else
-        {
-            // Dark or mid-tone map (crypts, forests, roads, stone, water): luminous cone + dark contrast halo/rays
-            // Warm backgrounds (dirt/grass/brick) shift toward cool ice-cyan; cool backgrounds (water/stone) shift toward ivory-gold.
-            float fillR = Lerp(1.00f, 0.78f, wT);
-            float fillG = Lerp(0.95f, 0.97f, wT);
-            float fillB = Lerp(0.74f, 1.00f, wT);
-            float midBoost = Math.Clamp((bgLuma - 0.12f) / 0.38f, 0f, 1f);
-            return new AdaptiveConeStyle(
-                FillR: fillR, FillG: fillG, FillB: fillB,
-                InnerAlpha: 0.44f + 0.14f * midBoost,
-                OuterAlpha: 0.09f + 0.05f * midBoost,
-                ContrastR: 0.03f, ContrastG: 0.05f, ContrastB: 0.09f,
-                BackAlpha: 0.24f + 0.16f * midBoost,
-                RayInnerAlpha: 0.88f,
-                RayOuterAlpha: 0.62f + 0.16f * midBoost,
-                DarkMode: false);
-        }
+        RustAdaptiveConeF32 c = RustHost.ToneAdaptiveCone(bgR, bgG, bgB, bgLuma, darkMode);
+        return new AdaptiveConeStyle(
+            FillR: c.FillR, FillG: c.FillG, FillB: c.FillB,
+            InnerAlpha: c.InnerAlpha, OuterAlpha: c.OuterAlpha,
+            ContrastR: c.ContrastR, ContrastG: c.ContrastG, ContrastB: c.ContrastB,
+            BackAlpha: c.BackAlpha,
+            RayInnerAlpha: c.RayInnerAlpha, RayOuterAlpha: c.RayOuterAlpha,
+            DarkMode: c.DarkMode != 0);
     }
 
     private static TileTone LoadTone(byte* cname, string resref)
@@ -275,7 +207,5 @@ internal static unsafe class MapTileTone
         return ComputeTone(dst, t.W, t.H, t.Px);
     }
 
-    internal static float Luma(float r, float g, float b) => 0.2126f * r + 0.7152f * g + 0.0722f * b;
-
-    private static float Lerp(float a, float b, float t) => a + (b - a) * t;
+    internal static float Luma(float r, float g, float b) => RustHost.ToneLuma(r, g, b);
 }

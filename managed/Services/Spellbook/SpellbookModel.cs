@@ -556,9 +556,10 @@ internal sealed class SpellbookSnapshot
     {
         if (!MetaMagicDef.IsValidSingle(meta)) return 0;
         byte direct = UsesLeftDirect(spellId, multiClassIdx, domainLevel, meta, allowedMeta);
-        if (direct > 0 || masterSpellId == uint.MaxValue || masterSpellId == spellId)
-            return direct;
-        return UsesLeftDirect(masterSpellId, multiClassIdx, domainLevel, meta, allowedMeta);
+        byte master = (direct == 0 && masterSpellId != uint.MaxValue && masterSpellId != spellId)
+            ? UsesLeftDirect(masterSpellId, multiClassIdx, domainLevel, meta, allowedMeta)
+            : (byte)0;
+        return CX.Framework.RustHost.SpellUsesWithMasterFallback(meta, direct, spellId, masterSpellId, master);
     }
 
     private byte UsesLeftDirect(uint spellId, byte multiClassIdx, byte domainLevel, byte meta, byte allowedMeta)
@@ -583,9 +584,8 @@ internal sealed class SpellbookSnapshot
                     if (known[k].SpellId != spellId) continue;
                     byte dom = known[k].IsDomain ? lv : (byte)0;
                     if (dom != domainLevel) continue;
-                    byte eff = EffectiveSpellLevel(lv, meta, allowedMeta);
-                    if (eff < MaxLevels && cv.MinAbilityMet[eff])
-                        return cv.SpellsPerDayLeft[eff];
+                    return CX.Framework.RustHost.SpellSpontaneousUses(
+                        lv, meta, OwnedMetaMask, allowedMeta, MetaCosts, cv.MinAbilityMet, cv.SpellsPerDayLeft);
                 }
             }
         }
@@ -598,20 +598,25 @@ internal sealed class SpellbookSnapshot
     {
         if (info.HasSubSpells && lookup != null)
         {
-            byte best = SpellRelevance.Incompatible;
-            bool anySub = false;
-            for (int i = 0; i < info.SubSpells.Length; i++)
+            int maxSubs = info.SubSpells.Length;
+            Span<ushort> subTypes = maxSubs <= 16 ? stackalloc ushort[maxSubs] : new ushort[maxSubs];
+            Span<byte> subHostile = maxSubs <= 16 ? stackalloc byte[maxSubs] : new byte[maxSubs];
+            int count = 0;
+            for (int i = 0; i < maxSubs; i++)
             {
                 SpellInfo? sub = lookup(info.SubSpells[i]);
                 if (sub == null) continue;
-                anySub = true;
-                CX.Framework.RustHost.SpellClassifyTarget(targetKind, sub.TargetType, sub.Hostile, out byte subRel, out _);
-                if (subRel > best) best = subRel;
-                if (best == SpellRelevance.Recommended) return best;
+                subTypes[count] = sub.TargetType;
+                subHostile[count] = sub.Hostile ? (byte)1 : (byte)0;
+                count++;
             }
-            if (anySub) return best;
+            if (count > 0)
+            {
+                return CX.Framework.RustHost.SpellBestSubspellRelevance(
+                    targetKind, info.TargetType, info.Hostile, subTypes[..count], subHostile[..count]);
+            }
         }
-        CX.Framework.RustHost.SpellClassifyTarget(targetKind, info.TargetType, info.Hostile, out byte rel, out _);
-        return rel;
+        return CX.Framework.RustHost.SpellBestSubspellRelevance(
+            targetKind, info.TargetType, info.Hostile, ReadOnlySpan<ushort>.Empty, ReadOnlySpan<byte>.Empty);
     }
 }

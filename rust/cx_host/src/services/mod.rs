@@ -60,6 +60,11 @@ pub mod radial;
 pub mod spellbook_hooks;
 pub mod tileset_guard;
 pub mod voice_menu;
+pub mod knob_panel;
+pub mod service_closure;
+pub mod stock_tooltip;
+pub mod ui_host;
+pub mod update;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
 ///

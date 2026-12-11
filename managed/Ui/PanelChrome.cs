@@ -1,3 +1,6 @@
+using System;
+using CX.Framework;
+
 namespace CX.Ui;
 
 /// <summary>A themed chrome colour (<c>0xRRGGBBAA</c>) from <see cref="Theme"/>. Implicitly converts to 24-bit
@@ -47,7 +50,10 @@ internal static class PanelChrome
     internal static ChromeCol Ok => new(Theme.Rgba(Role.Ok));
 
     internal static (float r, float g, float b, float a) C(uint rgb, float a = 1f)
-        => (((rgb >> 16) & 0xFF) / 255f, ((rgb >> 8) & 0xFF) / 255f, (rgb & 0xFF) / 255f, a);
+    {
+        (float r, float g, float b) = RustHost.UiChromeRgbToFloats(rgb);
+        return (r, g, b, a);
+    }
 
     internal static (float r, float g, float b, float a) C(ChromeCol col, float a = 1f)
         => C(col.Rgb, col.A * a);
@@ -76,21 +82,12 @@ internal static class PanelChrome
     /// dark bottom/right shade; recessed wells (inputs, lists, pressed buttons) invert the lighting.</summary>
     internal static void Bevel(VertexBatch b, float x0, float y0, float x1, float y1, bool raised, float a = 1f)
     {
-        if (a <= 0.005f || x1 - x0 < 5f || y1 - y0 < 5f) return;
-        float ix0 = x0 + 1f, iy0 = y0 + 1f, ix1 = x1 - 1f, iy1 = y1 - 1f;
-        if (raised)
+        Span<RustChromeFillRect> rects = stackalloc RustChromeFillRect[4];
+        int count = RustHost.UiChromeBevelPlan(x0, y0, x1, y1, raised, a, rects);
+        for (int i = 0; i < count; i++)
         {
-            Fill(b, ix0, iy0, ix1, iy0 + 1f, 0xFFFFFF, 0.11f * a);
-            Fill(b, ix0, iy0 + 1f, ix0 + 1f, iy1 - 1f, 0xFFFFFF, 0.08f * a);
-            Fill(b, ix0, iy1 - 1f, ix1, iy1, 0x000000, 0.34f * a);
-            Fill(b, ix1 - 1f, iy0 + 1f, ix1, iy1 - 1f, 0x000000, 0.28f * a);
-        }
-        else
-        {
-            Fill(b, ix0, iy0, ix1, iy0 + 1f, 0x000000, 0.42f * a);
-            Fill(b, ix0, iy0 + 1f, ix0 + 1f, iy1 - 1f, 0x000000, 0.32f * a);
-            Fill(b, ix0, iy1 - 1f, ix1, iy1, 0xFFFFFF, 0.08f * a);
-            Fill(b, ix1 - 1f, iy0 + 1f, ix1, iy1 - 1f, 0xFFFFFF, 0.06f * a);
+            ref readonly RustChromeFillRect rc = ref rects[i];
+            Fill(b, rc.X0, rc.Y0, rc.X1, rc.Y1, rc.Rgb, rc.Alpha);
         }
     }
 
@@ -103,19 +100,13 @@ internal static class PanelChrome
     internal static void DropShadowClamped(VertexBatch b, float x0, float y0, float x1, float y1,
                                            float clampRight, float clampBottom, float a = 1f, float spread = 0f)
     {
-        if (a <= 0.005f || x1 <= x0 || y1 <= y0) return;
-        float s = spread > 0f ? spread : System.MathF.Max(4f, System.MathF.Round(6f * Metrics.Scale));
-        float lead = System.MathF.Min(s * 0.5f, System.MathF.Min(x1 - x0, y1 - y0) * 0.25f);
-        float rx1 = System.MathF.Min(x1 + s, clampRight);
-        float by1 = System.MathF.Min(y1 + s, clampBottom);
-        float sa = 0.44f * a;
-        var near = (0f, 0f, 0f, sa);
-        var clear = (0f, 0f, 0f, 0f);
-        if (rx1 > x1 && y1 > y0 + lead)
-            b.GradientRect(x1, y0 + lead, rx1, y1, near, clear, clear, near);
-        if (by1 > y1 && x1 > x0 + lead)
-            b.GradientRect(x0 + lead, y1, x1, by1, near, near, clear, clear);
-        if (rx1 > x1 && by1 > y1)
-            b.GradientRect(x1, y1, rx1, by1, near, clear, clear, clear);
+        Span<RustShadowStrip> strips = stackalloc RustShadowStrip[3];
+        int count = RustHost.UiChromeDropShadowPlan(x0, y0, x1, y1, clampRight, clampBottom, a, spread, Metrics.Scale, strips);
+        for (int i = 0; i < count; i++)
+        {
+            ref readonly RustShadowStrip s = ref strips[i];
+            b.GradientRect(s.X0, s.Y0, s.X1, s.Y1,
+                (0f, 0f, 0f, s.TlA), (0f, 0f, 0f, s.TrA), (0f, 0f, 0f, s.BrA), (0f, 0f, 0f, s.BlA));
+        }
     }
 }

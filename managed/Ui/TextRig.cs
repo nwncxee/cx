@@ -639,18 +639,14 @@ public static unsafe partial class TextRig
     /// <summary>A face size at the GUI scale, clamped like the UI atlas: <paramref name="fontPx"/>, or <c>ui.font</c>
     /// when 0 (a window / menu following the UI size), × <see cref="Metrics.GameUiScale"/>.</summary>
     public static float FacePx(int fontPx)
-    {
-        float px = (fontPx > 0 ? fontPx : UiKnobs.Font.V) * Metrics.GameUiScale;
-        return px < MinFontPx ? MinFontPx : px > AtlasMaxPx ? AtlasMaxPx : px;
-    }
+        => RustHost.UiTextFacePxScaled(fontPx, UiKnobs.Font.V, Metrics.GameUiScale);
 
     /// <summary>Re-bake the atlas at a new glyph height (cold, on a settings change) and flag the sheet for
     /// re-upload next frame. Returns false when the bake is refused (old sheet and height kept).</summary>
     public static bool SetFont(float px)
     {
         if (_log == null) return true;
-        px = px < MinFontPx ? MinFontPx : px > AtlasMaxPx ? AtlasMaxPx : px;   // effective px (font * UI scale)
-        if (System.Math.Abs(px - _bakedPx) < 0.5f) return true;   // integer-ish sizes: ignore sub-pixel churn
+        if (!RustHost.UiTextSetFontClampCheck(px, _bakedPx, out px)) return true;   // integer-ish sizes: ignore sub-pixel churn
         lock (_bakeLock)   // reentrant: FontChanged's peak-face re-request takes it again
         {
             if ((_sheet == null && _batchDepth == 0) || _requests.Count == 0) return true;
@@ -761,14 +757,7 @@ public static unsafe partial class TextRig
     /// caller must put the original letter back if the medium variant turns out not to exist.</summary>
     /// <returns>The index that was rewritten, or -1 if nothing was.</returns>
     private static int PreferMedium(Span<byte> name, int len)
-    {
-        int last = len - 2;                                     // the byte before the NUL
-        if (last < 1) return -1;                                // "" or a one-letter name has no base to keep
-        byte c = name[last];
-        if (c != (byte)'t' && c != (byte)'T' && c != (byte)'s' && c != (byte)'S') return -1;
-        name[last] = SizeMedium;
-        return last;
-    }
+        => RustHost.UiTextPreferMediumPortrait(name, len);
 
     /// <summary>Portrait texture, preferring the MEDIUM size variant of the resref and falling back to the resref as
     /// given: the engine hands the chat log a tiny (<c>_t</c>) portrait and both portrait paths magnify it. Nothing is
@@ -833,12 +822,7 @@ public static unsafe partial class TextRig
     /// null-terminated C string: copy up to 16 ASCII bytes, then a NUL. The engine resref is null-padded
     /// ASCII, max 16 bytes. Returns bytes written including the NUL.</summary>
     private static int FillCName(string resref, Span<byte> dest)
-    {
-        int n = 0;
-        foreach (char c in resref) { if (n >= 16) break; dest[n++] = (byte)c; }
-        dest[n] = 0;
-        return n + 1;
-    }
+        => RustHost.UiTextFillCResref(resref, dest);
 
     /// <summary>Fraction of a portrait texture that is real image, from the engine's own ConvertPortrait (content =
     /// 1/1.28 of a pow2-padded height; the rest is black at the image bottom). Two texels tighter than the nominal

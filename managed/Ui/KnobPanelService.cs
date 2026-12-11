@@ -45,8 +45,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
     /// <summary>Where the panel draws and takes input: in game, at the main menu, or over the in-game Options
     /// panel (the gear's two surfaces) -- never the loading screen. The ESC menu with a sub-panel up hides it;
     /// Resume brings it back in game.</summary>
-    private static bool Visible => GameGate.InGame || GameGate.AtMainMenu || GameGate.OptionsOpen;
-    private static bool _wasInModule, _wasAtMenu;
+    private static bool Visible => RustHost.KpServiceVisible(GameGate.InGame, GameGate.AtMainMenu, GameGate.OptionsOpen);
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -130,7 +129,8 @@ public sealed unsafe class KnobPanelService : IExtenderService
     /// <summary>The panel's faces fitted to the viewport and current GUI scale × settings scale. Releases prior scale sizes.</summary>
     private static void RequestFaces(float vpW, float vpH)
     {
-        _panel.FitFacePx(vpW, vpH, Metrics.GameUiScale * UiKnobs.SettingsScale.V, out float bodyPx, out float smallPx);
+        float settingsScale = RustHost.KpSettingsScaleLive(UiKnobs.SettingsScale.V);
+        _panel.FitFacePx(vpW, vpH, Metrics.GameUiScale * settingsScale, out float bodyPx, out float smallPx);
         if (_facePx > 0f && _facePx != bodyPx && _facePx != smallPx) TextRig.ReleaseFace(_facePx, FaceOwner);
         if (_smallPx > 0f && _smallPx != _facePx && _smallPx != bodyPx && _smallPx != smallPx) TextRig.ReleaseFace(_smallPx, FaceOwner);
         _facePx = bodyPx;
@@ -138,6 +138,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         _body = TextRig.Face(_facePx, FaceOwner) ?? TextRig.Atlas;
         _small = TextRig.Face(_smallPx, FaceOwner) ?? _body;
         _epoch = TextRig.AtlasEpoch;
+        RustHost.KpServiceRecordFaces(_facePx, _smallPx, _epoch);
     }
 
     /// <summary>Mirror the panel rect onto the window so focus hit-testing and the cursor pick see it.</summary>
@@ -162,10 +163,9 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (!_panel.Open) return;
         int vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
         float vw = vpW > 0 ? vpW : _panel.VpW, vh = vpH > 0 ? vpH : _panel.VpH;
-        _panel.FitFacePx(vw, vh, Metrics.GameUiScale * UiKnobs.SettingsScale.V, out float wantBody, out float wantSmall);
-        bool face = wantBody != _facePx || wantSmall != _smallPx;
-        bool vp = vpW > 0 && (vpW != (int)_panel.VpW || vpH != (int)_panel.VpH);
-        if (!face && !vp) return;
+        float settingsScale = RustHost.KpSettingsScaleLive(UiKnobs.SettingsScale.V);
+        _panel.FitFacePx(vw, vh, Metrics.GameUiScale * settingsScale, out float wantBody, out float wantSmall);
+        if (!RustHost.KpServiceNeedsRefit(vpW, vpH, _panel.VpW, _panel.VpH, wantBody, wantSmall, out bool face, out _)) return;
         if (face) RequestFaces(vw, vh);
         _panel.Rebase(vw, vh, _facePx, _body, _small);
         SyncRect(_panel, _window);
@@ -228,26 +228,25 @@ public sealed unsafe class KnobPanelService : IExtenderService
     private static void Draw()
     {
         if (_log == null || !(NullGl.Active || Gl.Init(_log))) return;
-        bool inModule = GameGate.InModule, atMenu = GameGate.AtMainMenu;
-        bool left = (_wasInModule && !inModule) || (_wasAtMenu && !atMenu);
-        _wasInModule = inModule; _wasAtMenu = atMenu;
+        bool left = RustHost.KpServiceStepSurface(GameGate.InModule, GameGate.AtMainMenu);
         if (!_panel.Open) return;
         if (left) { Close(); return; }
         if (!Visible) return;
         if (_panel.WaitingAny && EngineFn.SdlGetModState != null) _panel.PollHeldModifier(EngineFn.SdlGetModState());
         Refit();
-        if (_epoch != TextRig.AtlasEpoch)
+        if (RustHost.KpServiceEpochStale(TextRig.AtlasEpoch))
         {
             _body = TextRig.BakedFace(_facePx) ?? TextRig.Atlas;
             _small = TextRig.BakedFace(_smallPx) ?? _body;
             _panel.Body = _body; _panel.Small = _small;
             _epoch = TextRig.AtlasEpoch;
+            RustHost.KpServiceSetEpoch(_epoch);
         }
         GlyphAtlas? atlas = _panel.Body;
         if (atlas == null) return;
         VertexBatch b = _batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
         b.Reset(atlas.SolidU, atlas.SolidV);
-        _panel.BgAlpha = UiKnobs.SettingsOpacity.V;
+        _panel.BgAlpha = RustHost.KpSettingsOpacityLive(UiKnobs.SettingsOpacity.V);
         _panel.Emit(b);
         TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }

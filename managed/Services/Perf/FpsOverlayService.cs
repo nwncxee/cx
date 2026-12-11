@@ -26,8 +26,6 @@ public sealed class FpsOverlayService : IExtenderService
         public Window? Win;
         public readonly ThemedSkin Skin = new();
         public VertexBatch? ChromeBatch;
-        public long Last, Sum, Max;
-        public int N;
         public float LastFps, LastAvgMs, LastMaxMs, LastScale;
         public int LastEpoch = -1;
         public bool HasSample;
@@ -81,7 +79,8 @@ public sealed class FpsOverlayService : IExtenderService
     /// the readout's face (a miss bakes).</summary>
     internal static void VisibilityChanged()
     {
-        _s.Last = 0; _s.Sum = 0; _s.Max = 0; _s.N = 0; _s.VertCount = 0; _s.HasSample = false; _s.Dragging = false;
+        RustHost.FpsOverlayReset();
+        _s.VertCount = 0; _s.HasSample = false; _s.Dragging = false;
         if (FpsKnobs.Enabled.V) FpsKnobs.Text.Face(TextRig.Atlas, cold: true);
         _s.Log?.Info($"FpsOverlayService: fps.enabled -> {(FpsKnobs.Enabled.V ? "on" : "off")}");
     }
@@ -134,31 +133,22 @@ public sealed class FpsOverlayService : IExtenderService
     {
         if (!Visible)
         {
-            _s.Last = 0;
+            RustHost.FpsOverlayReset();
             _s.Dragging = false;
             if (_s.Win != null) { _s.Win.W = 0f; _s.Win.H = 0f; }
             return;
         }
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
-        if (_s.Last != 0)
+        if (RustHost.FpsOverlayTick(now, System.Diagnostics.Stopwatch.Frequency, out float fps, out float avgMs, out float maxMs))
         {
-            long dt = now - _s.Last;
-            _s.Sum += dt; _s.N++;
-            if (dt > _s.Max) _s.Max = dt;
-            if (_s.N >= UpdateEvery)
-            {
-                float avgMs = _s.Sum * 1000f / System.Diagnostics.Stopwatch.Frequency / _s.N;
-                _s.LastFps = avgMs > 0.0001f ? 1000f / avgMs : 0f;
-                _s.LastAvgMs = avgMs;
-                _s.LastMaxMs = _s.Max * 1000f / System.Diagnostics.Stopwatch.Frequency;
-                _s.HasSample = true;
-                Bake(_s.LastFps, _s.LastAvgMs, _s.LastMaxMs);
-                _s.Sum = 0; _s.N = 0; _s.Max = 0;
-            }
+            _s.LastFps = fps;
+            _s.LastAvgMs = avgMs;
+            _s.LastMaxMs = maxMs;
+            _s.HasSample = true;
+            Bake(_s.LastFps, _s.LastAvgMs, _s.LastMaxMs);
         }
-        _s.Last = now;
 
-        float wantScale = Math.Clamp(FpsKnobs.Scale.V, 0.75f, 2.5f);
+        float wantScale = RustHost.FpsClampScale(FpsKnobs.Scale.V);
         if (_s.HasSample && (_s.LastScale != wantScale || _s.LastEpoch != TextRig.AtlasEpoch))
             Bake(_s.LastFps, _s.LastAvgMs, _s.LastMaxMs);
 
@@ -207,7 +197,7 @@ public sealed class FpsOverlayService : IExtenderService
 
         ServerPing.Refresh();
 
-        float sc = Math.Clamp(FpsKnobs.Scale.V, 0.75f, 2.5f);
+        float sc = RustHost.FpsClampScale(FpsKnobs.Scale.V);
         _s.LastScale = sc;
         _s.LastEpoch = TextRig.AtlasEpoch;
 

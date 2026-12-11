@@ -190,9 +190,9 @@ public static class FontRegistry
     /// <summary>The installed face a face name stands for, and the weight it draws at; null for any other name.</summary>
     private static (FontCatalog.Face, int)? Face(string name)
     {
-        string[] p = name.Split(KeySep);
-        if (p.Length != 3 || !int.TryParse(p[1], out int weight)) return null;
-        return Catalog().Pick(p[0], weight, p[2] == "i");
+        byte[] utf8 = Encoding.UTF8.GetBytes(name);
+        if (!RustHost.UiFontParseFaceKey(utf8, out int famLen, out int weight, out bool italic)) return null;
+        return Catalog().Pick(Encoding.UTF8.GetString(utf8, 0, famLen), weight, italic);
     }
 
     /// <summary>Bind <c>default</c> to <paramref name="name"/> (<c>ui.typeface</c>); <c>default</c> itself restores
@@ -439,8 +439,12 @@ public static class FontRegistry
         lock (_entries)
         {
             if (_keys.TryGetValue((family, weight, style), out string? key)) return key;
-            key = family == DefaultName ? BuiltInKey(weight, style)
-                : _entries.ContainsKey(family) || Settings.Raw(Prefix + family) != null || !Catalog().Holds(family) ? family
+            bool isDefault = family == DefaultName;
+            bool declaredOrEntry = !isDefault && (_entries.ContainsKey(family) || Settings.Raw(Prefix + family) != null);
+            bool inCatalog = !isDefault && !declaredOrEntry && Catalog().Holds(family);
+            byte mode = RustHost.UiFontClassifyFaceKey(isDefault, BuiltInDefault, declaredOrEntry, inCatalog);
+            key = mode == RustHost.UiFontFaceKeyBuiltIn ? BuiltInKey(weight, style)
+                : mode == RustHost.UiFontFaceKeyPlain ? family
                 : $"{family}{KeySep}{weight}{KeySep}{(style == StyleItalic ? 'i' : 'n')}";
             _keys[(family, weight, style)] = key;
             return key;
@@ -449,7 +453,16 @@ public static class FontRegistry
 
     /// <summary>True when <paramref name="name"/> is an installed family, or the built-in one, so a weight or a style can pick its face.</summary>
     public static bool IsFamily(string name)
-        => name == DefaultName ? BuiltInDefault : FaceKey(name, Regular, StyleNormal) != name;
+    {
+        bool isDefault = name == DefaultName;
+        if (isDefault) return RustHost.UiFontIsFamilySelectable(true, BuiltInDefault, false, false);
+        lock (_entries)
+        {
+            bool declaredOrEntry = _entries.ContainsKey(name) || Settings.Raw(Prefix + name) != null;
+            bool inCatalog = !declaredOrEntry && Catalog().Holds(name);
+            return RustHost.UiFontIsFamilySelectable(false, BuiltInDefault, declaredOrEntry, inCatalog);
+        }
+    }
 
     /// <summary>True while <c>default</c> is the built-in DejaVu Sans, which no <c>font.default=</c> line rebound.</summary>
     private static bool BuiltInDefault => Settings.Raw(Prefix + DefaultName) == null;
@@ -458,9 +471,8 @@ public static class FontRegistry
     private static string BuiltInKey(int weight, int style)
     {
         if (!BuiltInDefault) return DefaultName;
-        var styled = BuiltIn.Where(b => b.Italic == (style == StyleItalic)).ToArray();
-        int at = FontCatalog.Nearest(styled.Select(b => b.Weight).ToArray(), weight);
-        string resource = styled.First(b => b.Weight == at).Resource;
+        int idx = RustHost.UiFontPickBuiltInFace(weight, style == StyleItalic);
+        string resource = BuiltIn[idx].Resource;
         return resource == EmbeddedResource ? DefaultName : $"{DefaultName}{KeySep}{resource}";
     }
 
@@ -470,7 +482,10 @@ public static class FontRegistry
     /// <summary>The face name of rows set over the UI's: a typeface <see cref="UiFamily"/> resolves, and a weight or style
     /// of 0 that follows <c>ui.weight</c> or <c>ui.style</c>.</summary>
     public static string UiFace(string typeface = "", int weight = 0, int style = 0)
-        => FaceKey(UiFamily(typeface), weight > 0 ? weight : UiKnobs.FontWeight.V, style > 0 ? style : UiKnobs.FontStyle.V);
+    {
+        (int w, int s) = RustHost.UiFontEffectiveWeightStyle(UiKnobs.FontWeight.V, UiKnobs.FontStyle.V, weight, style);
+        return FaceKey(UiFamily(typeface), w, s);
+    }
 
     /// <summary><see cref="RunFace"/> over the UI's own rows: a run of text in a card or on the main menu.</summary>
     public static string UiRunFace(int runWeight, int runStyle, bool runSlant, out bool slant)
@@ -489,8 +504,9 @@ public static class FontRegistry
     /// <paramref name="slant"/> is true when the run is slanted (<paramref name="runSlant"/>) and the face drawn is upright.</summary>
     public static string RunFace(string family, int weight, int style, int runWeight, int runStyle, bool runSlant, out bool slant)
     {
-        string key = FaceKey(family, runWeight > 0 ? runWeight : weight, runStyle > 0 ? runStyle : style);
-        slant = runSlant && Where(key) is not { Italic: true };
+        (int w, int s) = RustHost.UiFontEffectiveWeightStyle(weight, style, runWeight, runStyle);
+        string key = FaceKey(family, w, s);
+        slant = RustHost.UiFontNeedsSyntheticSlant(runSlant, Where(key) is { Italic: true });
         return key;
     }
 
@@ -516,10 +532,9 @@ public static class FontRegistry
     /// <summary>The file and the index in it of fontconfig's <c>%{file}:%{index}</c> answer; null for anything else.</summary>
     internal static (string Path, int Index)? ParseFcMatch(string output)
     {
-        string s = output.Trim();
-        int colon = s.LastIndexOf(':');
-        if (colon <= 0 || !int.TryParse(s.AsSpan(colon + 1), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int index)) return null;
-        string path = s[..colon];
+        byte[] utf8 = Encoding.UTF8.GetBytes(output);
+        if (!RustHost.UiFontParseFcMatch(utf8, out int pathStart, out int pathEnd, out int index)) return null;
+        string path = Encoding.UTF8.GetString(utf8, pathStart, pathEnd - pathStart);
         byte[] bytes;
         try { bytes = File.ReadAllBytes(path); } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return null; }
         return index < Sfnt.Count(bytes) && Sfnt.Read(bytes, index) is { Drawable: true } ? (path, index) : null;

@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using CX.Framework;
 using static CX.Ui.PanelChrome;
 
 namespace CX.Ui;
@@ -48,11 +49,23 @@ public sealed partial class KnobPanel
     private void StepAnim()
     {
         long now = Clock();
-        if (_animLastTick == 0 || now <= _animLastTick) _animDt = 0f;
-        else _animDt = Math.Clamp((float)(now - _animLastTick) / Stopwatch.Frequency, 0f, AnimMaxDt);
-        _animLastTick = now;
+        bool hasCat = (uint)Category < (uint)Categories.Length;
+        float targetCat = hasCat ? CatTop(Category) : 0f;
+        bool hasSub = SubFrac > 0f && (uint)Sub < (uint)_subs.Length;
+        float targetSub = hasSub ? NavTop(SubCol, Sub) : 0f;
+        bool hasDock = HasAlloyDock;
+        bool alloyOn = hasDock && AlloyKnobSource() is { V: true };
 
-        bool smooth = _animDt > 0f && UiMotion.SmoothScroll;
+        RustKpAnimStepOut step = RustHost.KpAnimStep(
+            now, _animLastTick, Stopwatch.Frequency,
+            UiMotion.SmoothScroll, _contentAnimStart, UiMotion.ScaleSec(ContentFadeSec), Em,
+            UiMotion.ScaleRate(NavGlideRate), hasCat, targetCat, _catBarY,
+            hasSub, targetSub, _subBarY,
+            hasDock, alloyOn, _alloyToggleT, UiMotion.ScaleRate(ToggleGlideRate));
+
+        _animLastTick = now;
+        _animDt = step.Dt;
+        bool smooth = step.SmoothActive != 0;
         Cats.Smooth = smooth;
         SubCol.Smooth = smooth;
         List.Smooth = smooth;
@@ -60,62 +73,22 @@ public sealed partial class KnobPanel
         SubCol.TickSmooth(_animDt);
         List.TickSmooth(_animDt);
 
-        float fadeSec = UiMotion.ScaleSec(ContentFadeSec);
-        if (_contentAnimStart != 0 && now > _contentAnimStart && fadeSec > 0f)
-        {
-            float u = Math.Clamp((float)(now - _contentAnimStart) / (fadeSec * Stopwatch.Frequency), 0f, 1f);
-            float ease = 1f - (1f - u) * (1f - u) * (1f - u);
-            _contentAlpha = 0.35f + 0.65f * ease;
-            _contentSlideY = (1f - ease) * ContentSlideEm * Em;
-            if (u >= 1f) { _contentAnimStart = 0; _contentAlpha = 1f; _contentSlideY = 0f; }
-        }
-        else
-        {
-            _contentAnimStart = 0;
-            _contentAlpha = 1f;
-            _contentSlideY = 0f;
-        }
-
-        float navRate = UiMotion.ScaleRate(NavGlideRate);
-        float navK = _animDt > 0f && navRate > 0f ? 1f - MathF.Exp(-navRate * _animDt) : 1f;
-        if ((uint)Category < (uint)Categories.Length)
-        {
-            float targetCat = CatTop(Category);
-            if (float.IsNaN(_catBarY) || _animDt <= 0f || navRate <= 0f || MathF.Abs(targetCat - _catBarY) < 0.5f) _catBarY = targetCat;
-            else _catBarY += (targetCat - _catBarY) * navK;
-        }
-        if (SubFrac > 0f && (uint)Sub < (uint)_subs.Length)
-        {
-            float targetSub = NavTop(SubCol, Sub);
-            if (float.IsNaN(_subBarY) || _animDt <= 0f || navRate <= 0f || MathF.Abs(targetSub - _subBarY) < 0.5f) _subBarY = targetSub;
-            else _subBarY += (targetSub - _subBarY) * navK;
-        }
-        else _subBarY = float.NaN;
-
-        if (HasAlloyDock)
-        {
-            bool on = AlloyKnobSource() is { V: true };
-            float targetAlloy = on ? 1f : 0f;
-            float toggleRate = UiMotion.ScaleRate(ToggleGlideRate);
-            if (_alloyToggleT < 0f || _animDt <= 0f || toggleRate <= 0f) _alloyToggleT = targetAlloy;
-            else
-            {
-                _alloyToggleT += (targetAlloy - _alloyToggleT) * (1f - MathF.Exp(-toggleRate * _animDt));
-                if (MathF.Abs(targetAlloy - _alloyToggleT) < 0.01f) _alloyToggleT = targetAlloy;
-            }
-        }
+        if (step.ContentDone != 0) _contentAnimStart = 0;
+        _contentAlpha = step.ContentAlpha;
+        _contentSlideY = step.ContentSlideY;
+        _catBarY = step.CatBarY;
+        _subBarY = step.SubBarY;
+        _alloyToggleT = step.AlloyToggleT;
     }
 
     /// <summary>Advance one toggle row's thumb interpolation toward its live <see cref="Row.On"/> state. Zero-alloc.</summary>
     private float StepToggle(Row r)
     {
-        float target = r.On ? 1f : 0f;
-        if (!r.AnimSeeded) { r.AnimT = target; r.AnimSeeded = true; return target; }
         float rate = UiMotion.ScaleRate(ToggleGlideRate);
-        if (_animDt <= 0f || rate <= 0f) { r.AnimT = target; return target; }
-        r.AnimT += (target - r.AnimT) * (1f - MathF.Exp(-rate * _animDt));
-        if (MathF.Abs(target - r.AnimT) < 0.01f) r.AnimT = target;
-        return r.AnimT;
+        float next = RustHost.KpAnimToggleStep(r.AnimSeeded, r.AnimT, r.On, _animDt, rate);
+        r.AnimT = next;
+        r.AnimSeeded = true;
+        return next;
     }
 
     /// <summary>Draw a solid rectangle linearly blended between two themed chrome colours. Zero-alloc.</summary>

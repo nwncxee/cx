@@ -20,7 +20,7 @@ internal static class FontContent
     /// <summary>Re-reads the content's fonts once the module or the NWSync content moves; a frame with no move costs a compare.</summary>
     internal static void Tick()
     {
-        long key = CX.Alloy.NwSyncReader.ContentEdge * 2 + (GameGate.InModule ? 1 : 0);
+        long key = RustHost.UiFontContentEdgeKey(CX.Alloy.NwSyncReader.ContentEdge, GameGate.InModule);
         if (key == _scan.Key) return;
         _scan.Key = key;
         var found = new List<(string, FontSource, byte[])>();

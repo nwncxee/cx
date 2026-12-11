@@ -10,15 +10,14 @@ public sealed partial class KnobPanel
 {
     /// <summary>The key row waiting for a key, null when none is. A knob, not a row: a re-layout keeps the wait.</summary>
     private Knob? _keyKnob;
-    /// <summary>Chord modifier bits held while a key row waits (so pressing Shift waits for a click or second key
-    /// instead of immediately binding "Left Shift"; releasing Shift alone binds "Left Shift").</summary>
-    private int _heldModMask, _lastHeldModKey;
+    /// <summary>Verus-verified key capture state machine (phase, chord/keys-only flags, held modifier mask).</summary>
+    private RustKpKeyCaptureState _keyState;
 
     /// <summary>True while any key row is waiting for input.</summary>
-    public bool WaitingAny => _keyKnob != null;
+    public bool WaitingAny => _keyKnob != null && _keyState.Phase != KpKeyPhase.Idle;
 
     /// <summary>True while <paramref name="r"/> waits for a key.</summary>
-    public bool Waiting(Row r) => _keyKnob != null && ReferenceEquals(r.K, _keyKnob);
+    public bool Waiting(Row r) => _keyKnob != null && _keyState.Phase != KpKeyPhase.Idle && ReferenceEquals(r.K, _keyKnob);
 
     /// <summary>What a key row reads with no key bound, and what its box says while it waits.</summary>
     internal const string UnboundText = "Unbound", WaitText = "Press a key";
@@ -29,8 +28,17 @@ public sealed partial class KnobPanel
     {
         if (!Waiting(r)) return r.Value;
         if (_keyPending != null) return _keyPending;
-        if (_heldModMask != 0) return KeyNames.HeldModPrompt(_heldModMask);
+        if (_keyState.HeldModMask != 0) return KeyNames.HeldModPrompt(_keyState.HeldModMask);
         return WaitText;
+    }
+
+    /// <summary>Reset key-capture fields silently (no relayout) on panel open/close.</summary>
+    private void ResetKeyCapture()
+    {
+        _keyKnob = null;
+        _keyPending = null;
+        _keyWarning = null;
+        _keyState = default;
     }
 
     /// <summary>A key while a key row waits: Escape keeps the old key, Backspace unbinds, a chord modifier
@@ -38,27 +46,34 @@ public sealed partial class KnobPanel
     /// and any other key binds immediately with any held modifiers.</summary>
     private void WaitingKey(uint sdlKey, int sdlMods = 0)
     {
-        if (sdlKey == KeyEscape) { StopWaiting(); return; }
-        if (_keyWarning != null && sdlKey is KeyReturn or KeyKpEnter) { ConfirmKey(); return; }
-        if (sdlKey == KeyBackspace) { Choose(""); return; }
-
-        if (_keyKnob is { AllowChords: true })
+        RustKpKeyCaptureStep step = RustHost.KpKeyCaptureOnKey(in _keyState, sdlKey, sdlMods);
+        _keyState = step.Next;
+        switch (step.Outcome)
         {
-            int modBit = KeyNames.ModBitOf((int)sdlKey);
-            if (modBit != 0)
+            case KpKeyOut.Cancelled:
+                StopWaiting();
+                return;
+            case KpKeyOut.ConfirmPending:
+                ConfirmKey();
+                return;
+            case KpKeyOut.Unbind:
+                Choose("");
+                return;
+            case KpKeyOut.HoldMod:
+                return;
+            case KpKeyOut.BindChord:
             {
-                _heldModMask |= modBit;
-                _lastHeldModKey = (int)sdlKey;
+                string chord = KeyNames.FormatChord((int)sdlKey, step.EffMods);
+                if (chord.Length > 0) Choose(chord);
                 return;
             }
-            int effMods = (sdlMods | _heldModMask) & KeyNames.ChordModMask;
-            string chord = KeyNames.FormatChord((int)sdlKey, effMods);
-            if (chord.Length > 0) Choose(chord);
-            return;
+            case KpKeyOut.BindBare:
+            {
+                string name = KeyNames.Name((int)sdlKey);
+                if (name.Length > 0) Choose(name);
+                return;
+            }
         }
-
-        string name = KeyNames.Name((int)sdlKey);
-        if (name.Length > 0) Choose(name);
     }
 
     /// <summary>Called per frame from <see cref="KnobPanelService"/> with live <c>SDL_GetModState()</c>: if the
@@ -66,12 +81,11 @@ public sealed partial class KnobPanel
     /// mouse button, commit that bare modifier key now.</summary>
     internal void PollHeldModifier(int liveSdlMods)
     {
-        if (_keyKnob == null || _heldModMask == 0 || _keyWarning != null) return;
-        if ((liveSdlMods & _heldModMask) == 0 && _lastHeldModKey != 0)
+        if (_keyKnob == null || _keyWarning != null) return;
+        int bareKey = RustHost.KpKeyCapturePollHeldMod(ref _keyState, liveSdlMods);
+        if (bareKey != 0)
         {
-            string bare = KeyNames.Name(_lastHeldModKey);
-            _heldModMask = 0;
-            _lastHeldModKey = 0;
+            string bare = KeyNames.Name(bareKey);
             if (bare.Length > 0) Choose(bare);
         }
     }
@@ -80,25 +94,32 @@ public sealed partial class KnobPanel
     private void Choose(string name)
     {
         if (_keyKnob is not Knob<string> ks) return;
-        _heldModMask = 0; _lastHeldModKey = 0;
         string? clash = KeyClash(ks, name);
-        if (clash == null) { ks.Set(name); StopWaiting(); return; }
-        _keyPending = name; _keyWarning = clash;
-        LayoutRows();
+        byte act = RustHost.KpKeyCaptureOnChoose(ref _keyState, clash != null);
+        if (act == KpChooseAct.Commit) { ks.Set(name); StopWaiting(); return; }
+        if (act == KpChooseAct.Warn)
+        {
+            _keyPending = name; _keyWarning = clash;
+            LayoutRows();
+        }
     }
 
     /// <summary>Ends the wait and drops any warning; the row keeps the key it had.</summary>
     private void StopWaiting()
     {
         bool warned = _keyWarning != null;
-        _keyKnob = null; _keyPending = null; _keyWarning = null; _heldModMask = 0; _lastHeldModKey = 0;
+        _keyState = RustHost.KpKeyCaptureStop(in _keyState).Next;
+        _keyKnob = null; _keyPending = null; _keyWarning = null;
         if (warned) LayoutRows();
     }
 
     /// <summary>A press anywhere ends the wait; true when it only dismissed a warning, so the press goes no further.</summary>
     private bool KeyDismissed()
     {
-        bool warned = _keyWarning != null; StopWaiting(); return warned;
+        bool warned = RustHost.KpKeyCaptureDismissClick(ref _keyState) || _keyWarning != null;
+        _keyKnob = null; _keyPending = null; _keyWarning = null;
+        if (warned) LayoutRows();
+        return warned;
     }
 
     /// <summary>The help lines of key row <paramref name="r"/> while it warns: the clash and the two keys that answer it.</summary>
@@ -124,7 +145,11 @@ public sealed partial class KnobPanel
     private void KeyPress(Row r, float top, float mx, float my)
     {
         BoxRect(r, top, out float bx0, out float bx1, out float by0, out float by1);
-        if (In(mx, my, bx0, bx1, by0, by1)) _keyKnob = r.K;
+        if (In(mx, my, bx0, bx1, by0, by1) && r.K != null)
+        {
+            _keyKnob = r.K;
+            _keyState = RustHost.KpKeyCaptureBegin(r.K.AllowChords, r.K.KeysOnly);
+        }
     }
 
     /// <summary>The key the waiting row holds behind its clash warning, and the warning; null when none is showing.</summary>
@@ -137,20 +162,13 @@ public sealed partial class KnobPanel
     /// -1 / -2 / -3 (left / middle / right click) when combined with Ctrl/Shift/Alt. True when the row took it.</summary>
     public bool KeyButton(int code, int sdlMods = 0)
     {
-        if (_keyKnob == null || _keyKnob.KeysOnly) return false;
-        if (_keyKnob.AllowChords)
-        {
-            int effMods = (sdlMods | _heldModMask) & KeyNames.ChordModMask;
-            bool hasMod = effMods != 0;
-            bool allowed = code is -4 or -5 || (hasMod && code is -1 or -2 or -3);
-            if (!allowed) return false;
-            string chord = KeyNames.FormatChord(code, effMods);
-            if (chord.Length == 0) return false;
-            Choose(chord);
-            return true;
-        }
-        if (code is not (-4 or -5)) return false;
-        string name = KeyNames.Name(code);
+        if (_keyKnob == null) return false;
+        RustKpKeyCaptureStep step = RustHost.KpKeyCaptureOnMouseButton(in _keyState, code, sdlMods);
+        if (step.Outcome == KpKeyOut.Ignored) return false;
+        _keyState = step.Next;
+        string name = step.Outcome == KpKeyOut.BindChord
+            ? KeyNames.FormatChord(code, step.EffMods)
+            : KeyNames.Name(code);
         if (name.Length == 0) return false;
         Choose(name);
         return true;
@@ -159,7 +177,8 @@ public sealed partial class KnobPanel
     /// <summary>The player confirms the clash warning: the row binds the key.</summary>
     public void ConfirmKey()
     {
-        if (_keyKnob is Knob<string> ks && _keyPending != null) ks.Set(_keyPending);
+        bool shouldCommit = RustHost.KpKeyCaptureConfirm(ref _keyState);
+        if (shouldCommit && _keyKnob is Knob<string> ks && _keyPending != null) ks.Set(_keyPending);
         StopWaiting();
     }
 

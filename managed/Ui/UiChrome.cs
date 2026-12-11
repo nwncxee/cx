@@ -74,11 +74,11 @@ public static class UiChrome
     public const float FrameInset = 3f;
 
     /// <summary>Tactile down-right pixel shift applied to button labels and icons while a control is held down.</summary>
-    public static float PressOffset(bool pressed) => pressed ? MathF.Max(1f, MathF.Round(Metrics.Scale * 0.75f)) : 0f;
+    public static float PressOffset(bool pressed) => RustHost.UiChromePressOffset(pressed, Metrics.Scale);
 
     public static void Frame(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 0.97f, bool shadow = true)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (shadow) DropShadow(b, x0, y0, x1, y1, alpha);
         if (skin != null)
         {
@@ -92,7 +92,7 @@ public static class UiChrome
 
     public static void Header(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 1f)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (skin != null)
         {
             skin.Draw(NativeChrome.Header, x0, y0, x1, y1, NativeChrome.White(alpha));
@@ -105,7 +105,7 @@ public static class UiChrome
 
     public static void Footer(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 1f)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (skin != null)
         {
             skin.Draw(NativeChrome.Header, x0, y0, x1, y1, NativeChrome.White(alpha));
@@ -118,7 +118,7 @@ public static class UiChrome
 
     public static void Panel(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, float alpha = 1f, bool listGround = false)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (skin != null)
         {
             skin.Draw(NativeChrome.Trough, x0, y0, x1, y1, NativeChrome.White(alpha));
@@ -131,7 +131,7 @@ public static class UiChrome
 
     public static void Edit(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1, bool focused, float alpha = 1f)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (skin != null)
         {
             skin.Draw(NativeChrome.Edit, x0, y0, x1, y1, NativeChrome.White(alpha));
@@ -146,13 +146,11 @@ public static class UiChrome
     public static void Button(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
                               bool active, bool hot, bool danger = false, float alpha = 1f, bool pressed = false)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (skin != null)
         {
-            int part = pressed ? NativeChrome.ButtonOn
-                     : active ? (hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn)
-                     : hot ? NativeChrome.ButtonHot : NativeChrome.Button;
-            byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
+            int part = RustHost.UiChromeNativeButtonPart(active, hot, pressed);
+            byte a = RustHost.UiChromeAlphaToByte(alpha);
             uint tint = danger && (hot || pressed)
                 ? Theme.Rgba(Role.Warn, a)
                 : pressed ? (0xd0d0d000u | a)  // not-an-offset: darkened press tint
@@ -161,14 +159,9 @@ public static class UiChrome
             if (pressed) Bevel(b, x0, y0, x1, y1, raised: false, alpha * 0.85f);
             return;
         }
-        ChromeCol bg = danger ? (pressed || hot ? Warn : SubBg)
-                     : pressed ? Input
-                     : active ? (hot ? Accent2 : NavOn)
-                     : hot ? Selected : CatBg;
-        ChromeCol bd = danger ? (hot || pressed ? Hi : Warn)
-                     : pressed ? Accent2
-                     : active ? Accent
-                     : hot ? Accent2 : PanelChrome.Frame;
+        RustHost.UiChromeFlatButtonRoles(active, hot, danger, pressed, out byte bgRole, out byte bdRole);
+        ChromeCol bg = new(Theme.Rgba((Role)bgRole));
+        ChromeCol bd = new(Theme.Rgba((Role)bdRole));
         Fill(b, x0, y0, x1, y1, bg, danger && (hot || pressed) ? (pressed ? 0.60f : 0.45f) * alpha : alpha);
         Outline(b, x0, y0, x1, y1, bd, alpha);
         Bevel(b, x0, y0, x1, y1, raised: !pressed, alpha);
@@ -177,20 +170,19 @@ public static class UiChrome
     public static void Tab(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
                            bool active, bool hot, float alpha = 1f, bool pressed = false)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (skin != null)
         {
-            int part = pressed ? NativeChrome.ButtonOn
-                     : active ? (hot ? NativeChrome.ButtonOnHot : NativeChrome.ButtonOn)
-                     : hot ? NativeChrome.ButtonHot : NativeChrome.Button;
-            byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
+            int part = RustHost.UiChromeNativeButtonPart(active, hot, pressed);
+            byte a = RustHost.UiChromeAlphaToByte(alpha);
             uint tint = pressed ? (0xd0d0d000u | a) : NativeChrome.White(alpha);  // not-an-offset: darkened press tint
             skin.Draw(part, x0, y0, x1, y1, tint);
             if (pressed) Bevel(b, x0, y0, x1, y1, raised: false, alpha * 0.85f);
             return;
         }
-        ChromeCol bg = pressed ? Input : active ? Selected : hot ? HeaderBg : CatBg;
-        ChromeCol bd = pressed ? Accent2 : active ? Accent : hot ? Accent2 : Border;
+        RustHost.UiChromeFlatTabRoles(active, hot, pressed, out byte bgRole, out byte bdRole);
+        ChromeCol bg = new(Theme.Rgba((Role)bgRole));
+        ChromeCol bd = new(Theme.Rgba((Role)bdRole));
         Fill(b, x0, y0, x1, y1, bg, alpha);
         Outline(b, x0, y0, x1, y1, bd, alpha);
         Bevel(b, x0, y0, x1, y1, raised: !pressed, alpha);
@@ -199,12 +191,12 @@ public static class UiChrome
     public static void Close(VertexBatch b, Skin? skin, GlyphAtlas font,
                              float x0, float y0, float x1, float y1, bool hot, float alpha = 1f, bool pressed = false)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         float po = PressOffset(pressed);
         if (skin != null)
         {
-            float inset = MathF.Min(FrameInset, MathF.Min(x1 - x0, y1 - y0) * 0.2f);
-            byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
+            float inset = RustHost.UiChromeCloseInset(x0, y0, x1, y1);
+            byte a = RustHost.UiChromeAlphaToByte(alpha);
             skin.Draw(NativeChrome.Close, x0 + inset + po, y0 + inset + po, x1 - inset + po, y1 - inset + po,
                       Theme.Rgba(hot || pressed ? Role.Hi : Role.Tx2, a));
             return;
@@ -222,7 +214,7 @@ public static class UiChrome
     public static void Scrollbar(VertexBatch b, Skin? skin, float x0, float y0, float x1, float y1,
                                  float top, float view, float total, bool hot, float alpha = 1f)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         if (skin != null)
         {
             NativeChrome.Scrollbar(skin, x0, y0, x1, y1, top, view, total, hot, alpha);
@@ -230,13 +222,9 @@ public static class UiChrome
         }
         Fill(b, x0, y0, x1, y1, Track, 0.7f * alpha);
         Bevel(b, x0, y0, x1, y1, raised: false, 0.8f * alpha);
-        if (total <= view || view <= 0f) return;
-        float h = y1 - y0;
-        float th = MathF.Max(14f, h * (view / total));
-        float maxScroll = MathF.Max(1f, total - view);
-        float ty0 = y0 + (h - th) * Math.Clamp(top / maxScroll, 0f, 1f);
-        Fill(b, x0 + 1f, ty0, x1 - 1f, ty0 + th, hot ? Accent : Frame2, alpha);
-        Bevel(b, x0 + 1f, ty0, x1 - 1f, ty0 + th, raised: true, alpha);
+        if (!RustHost.UiChromeFlatScrollbarThumb(y0, y1, top, view, total, out float ty0, out float ty1)) return;
+        Fill(b, x0 + 1f, ty0, x1 - 1f, ty1, hot ? Accent : Frame2, alpha);
+        Bevel(b, x0 + 1f, ty0, x1 - 1f, ty1, raised: true, alpha);
     }
 
     /// <summary>Chatbox-style corner resize grabber: three nested parallel diagonal grip lines.
@@ -245,7 +233,7 @@ public static class UiChrome
     public static void ResizeGrip(VertexBatch b, float cornerX, float cornerY, bool hot, float alpha = 1f,
                                   bool left = false, bool top = false)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         float s = Metrics.Scale;
         var g = C(hot ? Hi : Grip, (hot ? 0.92f : 0.60f) * alpha);
         float step = MathF.Max(1.5f, 2f * s);

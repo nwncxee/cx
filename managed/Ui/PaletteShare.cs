@@ -71,7 +71,7 @@ internal static unsafe class PaletteShare
     /// NWSync manifest or session. A compare per frame; the scan itself is cold.</summary>
     internal static void Tick()
     {
-        long key = CX.Alloy.NwSyncReader.ContentEdge * 2 + (GameGate.InModule ? 1 : 0);
+        long key = RustHost.UiChromePaletteScanKey(CX.Alloy.NwSyncReader.ContentEdge, GameGate.InModule);
         if (key == _scan.Key || Native.UserDirectory() == null) return;
         _scan.Key = key;
         Rescan();
@@ -108,8 +108,9 @@ internal static unsafe class PaletteShare
     {
         foreach (string resref in CX.Alloy.ResLocate.OfType(ResTypeTxt).FindAll(n => n.StartsWith(Theme.FilePrefix, StringComparison.Ordinal)))
         {
-            string id = resref[Theme.FilePrefix.Length..];
-            if (!Theme.ValidId(id) || !FromServer(resref)) continue;
+            int off = RustHost.UiChromeStripPalettePrefix(resref);
+            if (off < 0 || !FromServer(resref)) continue;
+            string id = resref[off..];
             byte[]? b = CX.Alloy.ShaderResource.Blob(resref, ResTypeTxt, Log);
             if (b == null) continue;
             if (!PaletteText.TryParse(Encoding.UTF8.GetString(b), Theme.RgbaOf, out string label, out uint[] rgba, out string error))
@@ -122,7 +123,7 @@ internal static unsafe class PaletteShare
     /// <summary>The resref's winning copy is a hak's, the module's or NWSync's -- not a loose file, which the disk read
     /// already covered (and which may be older than the file a save just wrote).</summary>
     private static bool FromServer(string resref)
-        => CX.Alloy.ResLocate.WinningKind(resref, ResTypeTxt) is CX.Alloy.TexLoadRead.KindErf or CX.Alloy.TexLoadRead.KindNwSync;
+        => RustHost.UiChromeIsServerContentKind(CX.Alloy.ResLocate.WinningKind(resref, ResTypeTxt));
 
     /// <summary>The loose-file folder the engine reads: its <c>OVERRIDE</c> alias (which <c>nwn.ini</c> may move), else
     /// the default under the user directory.</summary>

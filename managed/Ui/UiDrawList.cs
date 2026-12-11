@@ -68,60 +68,75 @@ public sealed class UiDrawList
     /// (its First/Count/RowsAt are filled in here). A span shorter than the count clamps it.</summary>
     public void Add(in UiCmd c, ReadOnlySpan<float> verts, int count, ReadOnlySpan<int> rows = default)
     {
-        if (count > verts.Length / Floats) count = verts.Length / Floats;
-        if (count <= 0) return;
-        int floats = count * Floats;
-        bool resize = VertN + floats > Verts.Length;
-        if (resize) Array.Resize(ref Verts, Math.Max(Verts.Length * 2, VertN + floats));
+        if (!RustHost.UiHostDrawAppendPlan(VertN, Verts.Length, _prevVertN, verts.Length, count, out RustDrawAppendPlan plan))
+            return;
+        count = (int)plan.ClampedVerts;
+        int floats = (int)plan.AddFloats;
+        if (plan.NeedResize != 0) Array.Resize(ref Verts, (int)plan.NewCap);
         ReadOnlySpan<float> src = verts[..floats];
         Span<float> dst = Verts.AsSpan(VertN, floats);
-        if (resize || VertN + floats > _prevVertN)
+        if (plan.DirtyFull != 0)
         {
             src.CopyTo(dst);
             DirtyFull = true;
             VertsGen++;
         }
-        else
+        else if (RustHost.UiHostDirtyDiffCopy(src, dst, out int head, out int tail))
         {
-            int head = src.CommonPrefixLength(dst);
-            if (head < floats)
-            {
-                int tail = floats;
-                while (tail > head && src[tail - 1].Equals(dst[tail - 1])) tail--;
-                if (tail > head)
-                {
-                    src[head..tail].CopyTo(dst[head..tail]);
-                    int lo = VertN + head, hi = VertN + tail;
-                    if (lo < DirtyStart) DirtyStart = lo;
-                    if (hi > DirtyEnd) DirtyEnd = hi;
-                    VertsGen++;
-                }
-            }
+            int ds = DirtyStart, de = DirtyEnd;
+            RustHost.UiHostDirtySpanMerge(ref ds, ref de, VertN + head, VertN + tail);
+            DirtyStart = ds;
+            DirtyEnd = de;
+            VertsGen++;
         }
         UiCmd cmd = c;
-        cmd.First = VertN / Floats;
+        cmd.First = (int)plan.FirstVert;
         cmd.Count = count;
-        VertN += floats;
+        VertN = (int)plan.NewVertN;
         if (rows.Length > 0)
         {
-            if (RowN + rows.Length > Rows.Length) Array.Resize(ref Rows, Math.Max(Rows.Length * 2, RowN + rows.Length));
+            if (RowN + rows.Length > Rows.Length) Array.Resize(ref Rows, RustHost.UiHostGrowCap(Rows.Length, RowN + rows.Length));
             rows.CopyTo(Rows.AsSpan(RowN));
             cmd.RowsAt = RowN;
             RowN += rows.Length;
         }
         else if (CmdN > 0 && SameState(in Cmds[CmdN - 1], in cmd)) { Cmds[CmdN - 1].Count += count; return; }
-        if (CmdN == Cmds.Length) Array.Resize(ref Cmds, Cmds.Length * 2);
+        if (CmdN == Cmds.Length) Array.Resize(ref Cmds, RustHost.UiHostGrowCap(Cmds.Length, CmdN + 1));
         Cmds[CmdN++] = cmd;
     }
 
+    private static RustUiCmdState ToRustState(in UiCmd c) => new()
+    {
+        Kind = (byte)c.Kind,
+        Sampler = c.Sampler ? (byte)1 : (byte)0,
+        Clip = c.Clip ? (byte)1 : (byte)0,
+        Occl = c.Occl ? (byte)1 : (byte)0,
+        CircleClip = c.CircleClip ? (byte)1 : (byte)0,
+        Tex = c.Tex,
+        Pal = c.Pal,
+        Alpha = c.Alpha,
+        OffX = c.OffX,
+        OffY = c.OffY,
+        U1 = c.U1,
+        V0 = c.V0,
+        Cx = c.Cx,
+        Cy = c.Cy,
+        Cw = c.Cw,
+        Ch = c.Ch,
+        Hidden = c.Hidden,
+        Wx = c.Wx,
+        Wy = c.Wy,
+        Wz = c.Wz,
+        Ax = c.Ax,
+        Ay = c.Ay,
+        CircleX = c.CircleX,
+        CircleY = c.CircleY,
+        CircleR = c.CircleR,
+    };
+
     /// <summary>Would one draw of both be the same draw? PLT commands never merge: their rows are per command.</summary>
     private static bool SameState(in UiCmd a, in UiCmd b)
-        => a.Kind == b.Kind && a.Kind != UiDrawKind.IconPlt && a.Tex == b.Tex && a.Sampler == b.Sampler
-        && a.Alpha == b.Alpha && a.OffX == b.OffX && a.OffY == b.OffY && a.U1 == b.U1 && a.V0 == b.V0
-        && a.Clip == b.Clip && (!a.Clip || (a.Cx == b.Cx && a.Cy == b.Cy && a.Cw == b.Cw && a.Ch == b.Ch))
-        && a.Occl == b.Occl && (!a.Occl || (a.Hidden == b.Hidden && a.Wx == b.Wx && a.Wy == b.Wy && a.Wz == b.Wz
-                                            && a.Ax == b.Ax && a.Ay == b.Ay))
-        && a.CircleClip == b.CircleClip && (!a.CircleClip || (a.CircleX == b.CircleX && a.CircleY == b.CircleY && a.CircleR == b.CircleR));
+        => RustHost.UiHostCmdSameState(ToRustState(in a), ToRustState(in b));
 
     /// <summary>Merging, ranges, clamping, rows and growth, off-device. Oracle: hand-written vertex counts and
     /// offsets for a known sequence of appends.</summary>

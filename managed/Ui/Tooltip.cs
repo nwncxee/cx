@@ -35,28 +35,17 @@ public sealed class Tooltip
     private object? _key;
     private string _text = "";
     private float _x, _top, _bottom;
-    private long _since, _leftAt;
-    private float _leftAlpha;
-    private bool _shownAtTick;
+    private RustTooltipState _state;
 
     /// <summary>What the pointer rests on, or null.</summary>
     public object? Key => _key;
     public string Text => _text;
     public bool Hovering => _key != null;
     /// <summary>True once the dwell has elapsed on the current key.</summary>
-    public bool Visible => _key != null && Clock() - _since >= Ticks(Delay);
+    public bool Visible => RustHost.UiTooltipVisible(_key != null, Clock(), _state.Since, Ticks(Delay));
     /// <summary>The box's opacity now: 0 in the dwell, rising over the fade-in, falling over the fade-out after a leave.</summary>
     public float Alpha
-    {
-        get
-        {
-            long now = Clock();
-            if (_key == null)
-                return _leftAlpha <= 0f ? 0f : FadeOut <= 0f ? 0f : Math.Max(0f, _leftAlpha * (1f - (float)(now - _leftAt) / Ticks(FadeOut)));
-            long t = now - _since - Ticks(Delay);
-            return t < 0 ? 0f : FadeIn <= 0f ? 1f : Math.Min(1f, (float)t / Ticks(FadeIn));
-        }
-    }
+        => RustHost.UiTooltipAlpha(in _state, Clock(), Ticks(Delay), Ticks(FadeIn), Ticks(FadeOut));
 
     private static long Ticks(float sec) => (long)(sec * Stopwatch.Frequency);
 
@@ -69,8 +58,11 @@ public sealed class Tooltip
         if (ReferenceEquals(key, _key)) { _x = x; _top = top; _bottom = bottom; return false; }
         float shown = Alpha;
         _x = x; _top = top; _bottom = bottom;
-        _key = key; _text = text; _shownAtTick = false; _leftAlpha = 0f;
-        _since = Clock() - (shown > 0f ? Ticks(Delay) + (long)(shown * Ticks(FadeIn)) : 0);
+        _key = key; _text = text;
+        _state.Hovering = 1;
+        _state.ShownAtTick = 0;
+        _state.LeftAlpha = 0f;
+        _state.Since = RustHost.UiTooltipHoverSince(Clock(), shown, Ticks(Delay), Ticks(FadeIn));
         return true;
     }
 
@@ -86,22 +78,20 @@ public sealed class Tooltip
     public bool Leave()
     {
         if (_key == null) return false;
-        _leftAlpha = Alpha; _leftAt = Clock();
-        _key = null; _shownAtTick = false;
+        _state.LeftAlpha = Alpha;
+        _state.LeftAt = Clock();
+        _key = null;
+        _state.Hovering = 0;
+        _state.ShownAtTick = 0;
         return true;
     }
 
     /// <summary>Hide now, no fade: a press, a closed window.</summary>
-    public void Cut() { Leave(); _leftAlpha = 0f; }
+    public void Cut() { Leave(); _state.LeftAlpha = 0f; }
 
     /// <summary>Per-frame poll for owners that rebuild on change: true exactly once, on the frame the dwell
     /// elapses and the text becomes due. Zero-alloc.</summary>
-    public bool Tick()
-    {
-        if (_shownAtTick || !Visible) return false;
-        _shownAtTick = true;
-        return true;
-    }
+    public bool Tick() => RustHost.UiTooltipTick(ref _state.ShownAtTick, Visible);
 
     /// <summary>Advance width of the marker in this face.</summary>
     public static float MarkerW(GlyphAtlas atlas) => UiText.Measure(atlas, Marker);
@@ -147,16 +137,12 @@ public sealed class Tooltip
         if (alpha <= 0f || _text.Length == 0) return;
         float pad = Pad, lh = atlas.LineHeight;
         float limit = maxW > 0f ? maxW : MaxW;
-        float wrapW = clampRight < float.MaxValue ? MathF.Min(limit, MathF.Max(40f, clampRight - 2f * pad)) : limit;
+        float wrapW = RustHost.UiTooltipWrapWidth(limit, clampRight, pad);
         int lines = 0; float widest = 0f;
         Wrap(atlas, _text, wrapW, null, 0f, 0f, 0f, 0, ref lines, ref widest);
         if (lines == 0) return;
-        float w = widest + 2f * pad, h = lines * lh + 2f * pad;
-        float x0 = _x, y0 = _bottom + 2f;
-        if (y0 + h > clampBottom && _top - 2f - h >= 0f) y0 = _top - 2f - h;
-        if (clampBottom < float.MaxValue && y0 + h > clampBottom) y0 = MathF.Max(0f, clampBottom - h);
-        if (x0 + w > clampRight) x0 = clampRight - w;
-        if (x0 < 0f) x0 = 0f;
+        RustUiRectF box = RustHost.UiTooltipPlaceBox(_x, _top, _bottom, widest, lines, lh, pad, clampRight, clampBottom);
+        float x0 = box.X, y0 = box.Y, w = box.W, h = box.H;
         float bgOp = UiKnobs.TipOpacity.V;
         if (skin != null) skin.Draw(NativeChrome.Frame, x0 - 1f, y0 - 1f, x0 + w + 1f, y0 + h + 1f, NativeChrome.White(alpha * bgOp));
         else

@@ -45,24 +45,19 @@ public sealed class StreamingBarService : IExtenderService
         internal int Peak;
         internal float Busy, Idle;
 
-        /// <summary>Advance by <paramref name="dt"/> seconds with <paramref name="pending"/> items outstanding.</summary>
+        /// <summary>Advance by <paramref name="dt"/> seconds with <paramref name="pending"/> items outstanding via Rust core.</summary>
         internal void Step(float dt, int pending)
         {
-            if (pending > 0)
-            {
-                Busy += dt; Idle = 0f;
-                if (!Visible && Busy >= ShowAfter) { Visible = true; Peak = 0; }
-                if (pending > Peak) Peak = pending;
-            }
-            else
-            {
-                Idle += dt; Busy = 0f;
-                if (Visible && Idle >= HideAfter) Visible = false;
-            }
+            var st = new RustStreamingBarF32 { Peak = Peak, Busy = Busy, Idle = Idle, Visible = Visible ? (byte)1 : (byte)0 };
+            RustHost.StreamingBarStep(ref st, dt, pending);
+            Peak = st.Peak;
+            Busy = st.Busy;
+            Idle = st.Idle;
+            Visible = st.Visible != 0;
         }
 
         /// <summary>0..1: how much of the peak backlog has landed.</summary>
-        internal readonly float Fill(int pending) => Peak <= 0 ? 1f : Math.Clamp(1f - pending / (float)Peak, 0f, 1f);
+        internal readonly float Fill(int pending) => RustHost.StreamingBarFill(Peak, pending);
     }
 
     /// <summary>Per-frame draw (render thread, hot).</summary>

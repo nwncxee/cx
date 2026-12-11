@@ -43,23 +43,21 @@ public sealed class ScrollColumn
     private bool _drag;
     private float _gy, _goff;   // thumb-grab anchor: pointer y + Offset at the grab
 
-    public float MaxOffset => ContentH > H ? ContentH - H : 0f;
+    public float MaxOffset => RustHost.UiScrollMaxOffset(ContentH, H);
     public bool Overflows => H > 0f && ContentH > H;
     public bool Dragging => _drag;
     /// <summary>Visual scroll offset used for drawing and hit-testing: equals <see cref="Offset"/> when settled or
     /// when <see cref="Smooth"/> is off.</summary>
     public float DisplayOffset => Smooth && _residual != 0f ? ClampVal(Offset + _residual) : Offset;
 
-    private float ClampVal(float v) { float max = MaxOffset; return v < 0f ? 0f : v > max ? max : v; }
+    private float ClampVal(float v) => RustHost.UiScrollClamp(v, ContentH, H);
 
     /// <summary>Advance smooth wheel glide by <paramref name="dt"/> seconds. Zero-alloc.</summary>
     public void TickSmooth(float dt)
     {
         if (!Smooth || _residual == 0f || dt <= 0f) return;
         float rate = UiMotion.ScaleRate(18f);
-        if (rate <= 0f) { _residual = 0f; return; }
-        _residual *= MathF.Exp(-rate * dt);
-        if (MathF.Abs(_residual) < 0.5f) _residual = 0f;
+        _residual = RustHost.UiScrollTickSmooth(_residual, dt, rate);
     }
 
     /// <summary>Drop any remaining smooth-scroll residual so visual position matches <see cref="Offset"/> immediately.</summary>
@@ -83,25 +81,7 @@ public sealed class ScrollColumn
     /// <see cref="Native"/> column takes the engine's geometry instead (<see cref="NativeChrome.ThumbRect"/>), so
     /// the drag and the art agree.</summary>
     public bool ThumbRect(out float top, out float height)
-    {
-        top = 0f; height = 0f;
-        if (!Overflows) return false;
-        if (Native)
-        {
-            float bw = Width;
-            if (!NativeChrome.ThumbRect(X + W - bw, Y, X + W, Y + H, DisplayOffset, H, ContentH, out _, out float ny0, out _, out float ny1))
-                return false;
-            top = ny0; height = ny1 - ny0;
-            return true;
-        }
-        height = H * H / ContentH;
-        float minThumb = 24f * EffectiveScale;
-        if (height < minThumb) height = minThumb;
-        if (height > H) height = H;
-        float max = MaxOffset;
-        top = Y + (max > 0f ? DisplayOffset / max : 0f) * (H - height);
-        return true;
-    }
+        => RustHost.UiScrollThumbRect(Y, H, ContentH, DisplayOffset, EffectiveScale, Native, Width, NativeChrome.PadY, NativeChrome.MinThumb, out top, out height);
 
     public bool OverThumb(float mx, float my)
         => ThumbRect(out float t, out float h) && mx >= X + W - Width && mx < X + W && my >= t && my < t + h;
@@ -109,10 +89,7 @@ public sealed class ScrollColumn
     /// <summary>Thumb travel for a <paramref name="thumbH"/>-tall thumb: the track less both arrows and the thumb's
     /// own padding while <see cref="Native"/>, else the plain viewport.</summary>
     private float Travel(float thumbH)
-    {
-        float t = Native ? H - 2f * Width - 2f * NativeChrome.PadY - thumbH : H - thumbH;
-        return t > 0f ? t : 0f;
-    }
+        => RustHost.UiScrollTravel(H, thumbH, Native, Width, NativeChrome.PadY);
 
     /// <summary>Press: the thumb starts a drag; the rest of the gutter pages toward the pointer. True when the
     /// press landed on the bar (the owner then does not hit-test its content).</summary>
@@ -134,7 +111,7 @@ public sealed class ScrollColumn
         if (ThumbRect(out float _, out float th))
         {
             float travel = Travel(th);
-            Offset = travel > 0f ? _goff + (my - _gy) * MaxOffset / travel : 0f;
+            Offset = RustHost.UiScrollDragMove(_goff, _gy, my, ContentH, H, travel);
             Clamp();
         }
         return true;
@@ -147,29 +124,24 @@ public sealed class ScrollColumn
     public bool ScrollBy(float dpx)
     {
         float before = Offset;
-        Offset += dpx;
-        Clamp();
+        Offset = RustHost.UiScrollClamp(Offset + dpx, ContentH, H);
+        if (!Overflows) _residual = 0f;
         return Offset != before;
     }
 
     /// <summary>Wheel notch in SDL sign (positive = away from the user = toward the top).</summary>
     public bool MouseWheel(int dy, float step)
     {
-        float before = Offset;
-        if (!ScrollBy(-dy * step)) return false;
-        if (Smooth)
-        {
-            float moved = Offset - before;
-            float cap = step * 4f;
-            _residual = Math.Clamp(_residual - moved, -cap, cap);
-        }
+        if (!RustHost.UiScrollMouseWheel(Offset, _residual, ContentH, H, dy, step, Smooth, out float nextOff, out float nextRes))
+            return false;
+        Offset = nextOff;
+        _residual = nextRes;
         return true;
     }
 
     public void Clamp()
     {
-        float max = MaxOffset;
-        Offset = Offset < 0f ? 0f : Offset > max ? max : Offset;
+        Offset = RustHost.UiScrollClamp(Offset, ContentH, H);
         if (!Overflows) _residual = 0f;
     }
 

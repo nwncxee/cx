@@ -36,7 +36,7 @@ public sealed partial class KnobPanel
     internal int AlloyCatIndex => Source != null ? -1 : Array.FindIndex(Categories, static c => string.Equals(c, AlloyCategory, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>True when the category sidebar draws the <see cref="AlloyDividerText"/> separator above Graphics.</summary>
-    internal bool HasAlloyDivider => Source == null && AlloyCatIndex > 0;
+    internal bool HasAlloyDivider => RustHost.KpHasAlloyDivider(Source != null, AlloyCatIndex);
 
     private float CatDividerH => SmallLh + 1.1f * Em;
 
@@ -49,7 +49,7 @@ public sealed partial class KnobPanel
     private float AlloyPartialBadgeW => (Small != null ? UiText.Measure(Small, AlloyPartialBadgeText) : 3.6f * Em) + 0.7f * Em;
 
     /// <summary>Content y of category entry <paramref name="i"/>, leaving room for the Alloy divider above Graphics.</summary>
-    private float CatContentY(int i) => 0.4f * Em + i * NavH + (HasAlloyDivider && i >= AlloyCatIndex ? CatDividerH : 0f);
+    private float CatContentY(int i) => RustHost.KpCatContentY(i, Em, NavH, HasAlloyDivider, AlloyCatIndex, CatDividerH);
 
     /// <summary>Screen top of category entry <paramref name="i"/>.</summary>
     internal float CatTop(int i) => Cats.ToScreen(CatContentY(i));
@@ -58,13 +58,7 @@ public sealed partial class KnobPanel
     private int CatAt(float mx, float my)
     {
         if (!Cats.Contains(mx, my) || Cats.OverBar(mx, my)) return -1;
-        float cy = Cats.ToContent(my);
-        for (int i = 0; i < Categories.Length; i++)
-        {
-            float top = CatContentY(i);
-            if (cy >= top && cy < top + NavH) return i;
-        }
-        return -1;
+        return RustHost.KpCatHit(Cats.ToContent(my), Em, NavH, Categories.Length, HasAlloyDivider, AlloyCatIndex, CatDividerH);
     }
 
     internal AlloyUiState GetAlloyUiState(out string reason)
@@ -72,12 +66,7 @@ public sealed partial class KnobPanel
         Knob<bool>? k = AlloyKnobSource();
         (bool active, bool incapable, string r) = AlloyRuntime?.Invoke() ?? (k?.Boot ?? true, false, "");
         reason = r;
-        if (incapable) return AlloyUiState.Incapable;
-        if (k == null) return active ? AlloyUiState.Active : AlloyUiState.Off;
-        if (k.V && k.Boot) return AlloyUiState.Active;
-        if (!k.V && k.Boot) return AlloyUiState.PendingOff;
-        if (k.V && !k.Boot) return AlloyUiState.PendingOn;
-        return AlloyUiState.Off;
+        return (AlloyUiState)RustHost.KpAlloyUiState(k != null, k?.V ?? false, k?.Boot ?? false, active, incapable);
     }
 
     /// <summary>True when Alloy-only value rows should appear greyed and inert (the player turned Alloy off, or the
@@ -90,7 +79,7 @@ public sealed partial class KnobPanel
             Knob<bool>? k = AlloyKnobSource();
             if (k == null) return false;
             AlloyUiState st = GetAlloyUiState(out _);
-            return st == AlloyUiState.Incapable || !k.V;
+            return RustHost.KpAlloyDisabledForRows(true, k.V, (byte)st);
         }
     }
 
@@ -98,24 +87,20 @@ public sealed partial class KnobPanel
     internal string? AlloyBannerText(out bool clickable)
     {
         AlloyUiState st = GetAlloyUiState(out string reason);
+        clickable = RustHost.KpAlloyBannerClickable((byte)st);
         switch (st)
         {
             case AlloyUiState.PendingOff:
-                clickable = true;
                 return "Alloy renderer will turn off on next restart — click here to keep it enabled.";
             case AlloyUiState.Off:
-                clickable = true;
                 return "Alloy renderer is off (Stock OpenGL) — click here to enable Alloy (requires restart).";
             case AlloyUiState.PendingOn:
-                clickable = false;
                 return "Alloy renderer is enabled for your next launch — restart the game to activate these settings.";
             case AlloyUiState.Incapable:
-                clickable = false;
                 return reason.Length > 0
                     ? $"Alloy renderer is unavailable this session: {reason}."
                     : "Alloy renderer is unavailable this session (running Stock OpenGL).";
             default:
-                clickable = false;
                 return null;
         }
     }

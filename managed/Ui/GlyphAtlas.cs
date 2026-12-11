@@ -1,3 +1,6 @@
+using System;
+using CX.Framework;
+
 namespace CX.Ui;
 
 /// <summary>
@@ -20,9 +23,18 @@ public sealed class GlyphAtlas
     /// Latin Extended-A, and Cyrillic). Sparse extras (▾ ⚙) fall back to the dictionary.</summary>
     private const int DenseCeil = 0x0500;  // not-an-offset: a Unicode codepoint
     private readonly Glyph[] _dense = new Glyph[DenseCeil];
-    private readonly bool[] _denseOk = new bool[DenseCeil];
+    private readonly byte[] _denseOk = new byte[DenseCeil];
+    private readonly float[] _denseAdv = new float[DenseCeil];
     private readonly Dictionary<int, Glyph> _sparse = new();
+    private int[] _sparseCp = Array.Empty<int>();
+    private float[] _sparseAdv = Array.Empty<float>();
+    private int _sparseCount;
     internal float SpaceAdvance;
+
+    internal ReadOnlySpan<float> DenseAdv => _denseAdv;
+    internal ReadOnlySpan<byte> DenseOk => _denseOk;
+    internal ReadOnlySpan<int> SparseCp => _sparseCp.AsSpan(0, _sparseCount);
+    internal ReadOnlySpan<float> SparseAdv => _sparseAdv.AsSpan(0, _sparseCount);
 
     /// <summary>Cached delegate for <see cref="AdvanceOf"/>, reused across all WrapRunes calls to avoid
     /// per-call delegate allocation.</summary>
@@ -30,27 +42,57 @@ public sealed class GlyphAtlas
 
     public bool TryGet(int cp, out Glyph g)
     {
-        if ((uint)cp < DenseCeil) { g = _dense[cp]; return _denseOk[cp]; }
+        int slot = RustHost.UiGlyphDenseSlot(cp);
+        if (slot >= 0) { g = _dense[slot]; return _denseOk[slot] != 0; }
         return _sparse.TryGetValue(cp, out g);
     }
 
     /// <summary>Scaled pixel advance for a rune; falls back to the space advance for uncovered codepoints.</summary>
     public float AdvanceOf(System.Text.Rune r)
-    {
-        int cp = r.Value;
-        if ((uint)cp < DenseCeil) return _denseOk[cp] ? _dense[cp].Advance : SpaceAdvance;
-        return _sparse.TryGetValue(cp, out Glyph g) ? g.Advance : SpaceAdvance;
-    }
+        => RustHost.UiGlyphLookupAdvance(r.Value, _denseAdv, _denseOk, SparseCp, SparseAdv, SpaceAdvance);
 
     internal void Store(int cp, Glyph g)
     {
-        if ((uint)cp < DenseCeil) { _dense[cp] = g; _denseOk[cp] = true; }
-        else _sparse[cp] = g;
+        int slot = RustHost.UiGlyphDenseSlot(cp);
+        if (slot >= 0)
+        {
+            _dense[slot] = g;
+            _denseOk[slot] = 1;
+            _denseAdv[slot] = g.Advance;
+        }
+        else
+        {
+            _sparse[cp] = g;
+            int idx = RustHost.UiGlyphSparseLookup(SparseCp, cp);
+            if (idx >= 0)
+            {
+                _sparseAdv[idx] = g.Advance;
+            }
+            else
+            {
+                if (_sparseCount == _sparseCp.Length)
+                {
+                    int nextCap = _sparseCp.Length == 0 ? 16 : _sparseCp.Length * 2;
+                    Array.Resize(ref _sparseCp, nextCap);
+                    Array.Resize(ref _sparseAdv, nextCap);
+                }
+                int ins = _sparseCount;
+                while (ins > 0 && _sparseCp[ins - 1] > cp)
+                {
+                    _sparseCp[ins] = _sparseCp[ins - 1];
+                    _sparseAdv[ins] = _sparseAdv[ins - 1];
+                    ins--;
+                }
+                _sparseCp[ins] = cp;
+                _sparseAdv[ins] = g.Advance;
+                _sparseCount++;
+            }
+        }
     }
 
     internal int Count
     {
-        get { int n = _sparse.Count; for (int i = 0; i < DenseCeil; i++) if (_denseOk[i]) n++; return n; }
+        get { int n = _sparse.Count; for (int i = 0; i < DenseCeil; i++) if (_denseOk[i] != 0) n++; return n; }
     }
 
     /// <summary>Test-only: register a glyph advance for a codepoint so off-device self-checks can exercise

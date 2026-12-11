@@ -1,3 +1,6 @@
+using System;
+using CX.Framework;
+
 namespace CX.Ui;
 
 /// <summary>What draws one step of the frame's 2D order. Each answers false to refuse the rest of the frame.</summary>
@@ -13,20 +16,39 @@ internal interface IGuiFrameSink
     bool Overlays();
 }
 
-/// <summary>The frame's 2D order, bottom to top, said once: whoever draws a frame's GUI walks it through here.</summary>
+/// <summary>The frame's 2D order, bottom to top, backed by Verus-verified <c>cx_core::ui_host_core::gui_frame_plan</c>.</summary>
 internal static class GuiFrame
 {
-    /// <summary>CX's world-anchored windows, the game's panels, CX's windows under NUI, NUI, the windows over it, the
-    /// popups, then the game's overlay scenes, the cursor last, as the engine draws them after NUI. <paramref name="windows"/> false
-    /// leaves CX's windows out: a flush of panels alone.</summary>
+    private const byte StepUnderGui = 0;
+    private const byte StepPanels = 1;
+    private const byte StepBelowNui = 2;
+    private const byte StepNui = 3;
+    private const byte StepAboveNui = 4;
+    private const byte StepPopup = 5;
+    private const byte StepOverlays = 6;
+
+    /// <summary>Walk the verified bottom-to-top 2D order. <paramref name="windows"/> false leaves CX's windows out.</summary>
     internal static bool Draw<T>(in T sink, bool windows) where T : struct, IGuiFrameSink
-        => (!windows || sink.Windows(UiLayer.UnderGui))
-           && sink.Panels()
-           && (!windows || sink.Windows(UiLayer.BelowNui))
-           && sink.Nui()
-           && (!windows || sink.Windows(UiLayer.AboveNui))
-           && (!windows || sink.Windows(UiLayer.Popup))
-           && sink.Overlays();
+    {
+        Span<byte> steps = stackalloc byte[7];
+        int n = RustHost.UiHostGuiFramePlan(windows, steps);
+        for (int i = 0; i < n; i++)
+        {
+            bool ok = steps[i] switch
+            {
+                StepUnderGui => sink.Windows(UiLayer.UnderGui),
+                StepPanels => sink.Panels(),
+                StepBelowNui => sink.Windows(UiLayer.BelowNui),
+                StepNui => sink.Nui(),
+                StepAboveNui => sink.Windows(UiLayer.AboveNui),
+                StepPopup => sink.Windows(UiLayer.Popup),
+                StepOverlays => sink.Overlays(),
+                _ => true,
+            };
+            if (!ok) return false;
+        }
+        return true;
+    }
 }
 
 /// <summary>What draws one step of the Alloy-off frame, whose 2D the engine draws around CX's two draw sites.</summary>
@@ -38,16 +60,14 @@ internal interface INkFrameSink
     void Nui();
 }
 
-/// <summary>The Alloy-off frame's 2D order, said once. The engine draws the world view, its panels, nuklear's flush,
-/// then its overlay scenes; CX's world-anchored windows go on the world, the rest around NUI.</summary>
+/// <summary>The Alloy-off frame's 2D order, backed by Verus-verified <c>nk_frame_world_step</c> and <c>nk_frame_flush_from_layer</c>.</summary>
 internal static class NkFrame
 {
     /// <summary>The world view's tail: the world-anchored windows, under every panel. Only the frame's first world
     /// view draws them; <paramref name="drawn"/> says so to the flush.</summary>
     internal static void World<T>(in T sink, ref bool drawn) where T : struct, INkFrameSink
     {
-        if (drawn) return;
-        drawn = true;
+        if (!RustHost.UiHostNkWorldStep(ref drawn)) return;
         sink.Windows(UiLayer.UnderGui, UiLayer.UnderGui);
     }
 
@@ -55,7 +75,7 @@ internal static class NkFrame
     /// below NUI, NUI, the layer over it and the popups.</summary>
     internal static void Flush<T>(in T sink, bool worldDrawn) where T : struct, INkFrameSink
     {
-        sink.Windows(worldDrawn ? UiLayer.BelowNui : UiLayer.UnderGui, UiLayer.BelowNui);
+        sink.Windows((UiLayer)RustHost.UiHostNkFlushFrom(worldDrawn), UiLayer.BelowNui);
         sink.Nui();
         sink.Windows(UiLayer.AboveNui, UiLayer.Popup);
     }

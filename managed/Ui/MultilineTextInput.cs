@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
@@ -19,21 +20,13 @@ public sealed class MultilineTextInput
 {
     private const uint KeyBackspace = 0x08;   // not-an-offset: SDL keycode
     private const uint KeyReturn = 0x0D;      // not-an-offset: SDL keycode
-    private const uint KeyKpEnter = 0x40000058; // not-an-offset: SDL keycode
-    private const uint KeyDelete = 0x7F;      // not-an-offset: SDL keycode
-    private const uint KeyRight = 0x4000004F; // not-an-offset: SDL keycode
-    private const uint KeyLeft = 0x40000050;  // not-an-offset: SDL keycode
-    private const uint KeyDown = 0x40000051;  // not-an-offset: SDL keycode
     private const uint KeyUp = 0x40000052;    // not-an-offset: SDL keycode
     private const uint KeyHome = 0x4000004A;  // not-an-offset: SDL keycode
-    private const uint KeyPageUp = 0x4000004B; // not-an-offset: SDL keycode
     private const uint KeyEnd = 0x4000004D;   // not-an-offset: SDL keycode
-    private const uint KeyPageDown = 0x4000004E; // not-an-offset: SDL keycode
-    private const uint KeyA = 'a', KeyC = 'c', KeyV = 'v', KeyX = 'x', KeyY = 'y', KeyZ = 'z';
+    private const uint KeyC = 'c', KeyY = 'y', KeyZ = 'z';
 
     private const int UndoCap = 64;
 
-    private readonly record struct WrapRow(int Start, int End, bool HardBreak);
     private readonly record struct Snapshot(string Text, int Caret, int Anchor);
 
     internal static Func<string, bool> CopyText = SelectableText.Copy;
@@ -48,7 +41,7 @@ public sealed class MultilineTextInput
     private bool _scrollToCaret;
     private long _blinkResetTick;
 
-    private readonly List<WrapRow> _rows = new(32);
+    private readonly List<RustWrapRow> _rows = new(32);
     private int _layoutGen = -1;
     private float _layoutWrapW = -1f;
     private GlyphAtlas? _layoutAtlas;
@@ -72,8 +65,7 @@ public sealed class MultilineTextInput
         string norm = Normalize(value ?? "");
         if (norm.Length > MaxLength)
         {
-            int cut = MaxLength;
-            if (cut > 0 && char.IsHighSurrogate(norm[cut - 1])) cut--;
+            int cut = RustHost.UiTextTruncateFit(norm.AsSpan(), MaxLength);
             norm = norm[..cut];
         }
         _text = norm;
@@ -116,8 +108,7 @@ public sealed class MultilineTextInput
         }
         if (clean.Length > room)
         {
-            int n = room;
-            if (n > 0 && char.IsHighSurrogate(clean[n - 1])) n--;
+            int n = RustHost.UiTextTruncateFit(clean.AsSpan(), room);
             if (n <= 0)
             {
                 if (!deleted) PopLastUndo();
@@ -140,62 +131,58 @@ public sealed class MultilineTextInput
     public bool Key(uint sdlKey, int sdlMods, GlyphAtlas? atlas, float wrapW, float viewH, out bool textChanged)
     {
         textChanged = false;
+        byte act = RustHost.UiTextKeyClassify(sdlKey, sdlMods, multiline: true);
+        if (act == RustHost.UiTextActNone) return false;
+
         bool altGr = (sdlMods & SdlKeymod.LCtrl) != 0 && (sdlMods & SdlKeymod.RAlt) != 0;
         bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0 && !altGr;
         bool shift = (sdlMods & SdlKeymod.Shift) != 0;
-        bool alt = (sdlMods & SdlKeymod.LAlt) != 0 && !altGr;
 
-        if (ctrl && !alt)
+        switch (act)
         {
-            switch (sdlKey)
-            {
-                case KeyA:
-                    SelectAll();
-                    return true;
-                case KeyC:
-                    if (_anchor != _caret)
-                    {
-                        int a = Math.Min(_anchor, _caret), z = Math.Max(_anchor, _caret);
-                        CopyText(_text.Substring(a, z - a));
-                    }
-                    return true;
-                case KeyX:
-                    if (_anchor != _caret)
-                    {
-                        int a = Math.Min(_anchor, _caret), z = Math.Max(_anchor, _caret);
-                        CopyText(_text.Substring(a, z - a));
-                        PushUndo();
-                        textChanged = DeleteSelectionCore();
-                        if (textChanged) { _textGen++; _scrollToCaret = true; }
-                        _desiredX = -1f;
-                        ResetBlink();
-                    }
-                    return true;
-                case KeyV:
-                    if (PasteText() is { Length: > 0 } clip)
-                        textChanged = Insert(clip);
-                    return true;
-                case KeyZ when !shift:
-                    textChanged = Undo();
-                    return true;
-                case KeyY:
-                case KeyZ when shift:
-                    textChanged = Redo();
-                    return true;
-                case KeyReturn:
-                case KeyKpEnter:
-                    return false; // Ctrl+Enter reserved for dialog commit
-            }
-        }
+            case RustHost.UiTextActSelectAll:
+                SelectAll();
+                return true;
 
-        switch (sdlKey)
-        {
-            case KeyReturn:
-            case KeyKpEnter:
+            case RustHost.UiTextActCopy:
+                if (_anchor != _caret)
+                {
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int a, out int z);
+                    CopyText(_text.Substring(a, z - a));
+                }
+                return true;
+
+            case RustHost.UiTextActCut:
+                if (_anchor != _caret)
+                {
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int a, out int z);
+                    CopyText(_text.Substring(a, z - a));
+                    PushUndo();
+                    textChanged = DeleteSelectionCore();
+                    if (textChanged) { _textGen++; _scrollToCaret = true; }
+                    _desiredX = -1f;
+                    ResetBlink();
+                }
+                return true;
+
+            case RustHost.UiTextActPaste:
+                if (PasteText() is { Length: > 0 } clip)
+                    textChanged = Insert(clip);
+                return true;
+
+            case RustHost.UiTextActUndo:
+                textChanged = Undo();
+                return true;
+
+            case RustHost.UiTextActRedo:
+                textChanged = Redo();
+                return true;
+
+            case RustHost.UiTextActNewline:
                 textChanged = Insert("\n");
                 return true;
 
-            case KeyBackspace:
+            case RustHost.UiTextActBackspace:
                 PushUndo();
                 if (ctrl && _anchor == _caret) _anchor = WordLeft(_text, _caret);
                 textChanged = DeleteSelectionCore() || BackspaceCore();
@@ -205,7 +192,7 @@ public sealed class MultilineTextInput
                 ResetBlink();
                 return true;
 
-            case KeyDelete:
+            case RustHost.UiTextActDelete:
                 PushUndo();
                 if (ctrl && _anchor == _caret) _anchor = WordRight(_text, _caret);
                 textChanged = DeleteSelectionCore() || DeleteCore();
@@ -215,8 +202,12 @@ public sealed class MultilineTextInput
                 ResetBlink();
                 return true;
 
-            case KeyLeft:
-                if (!shift && _anchor != _caret) _caret = _anchor = Math.Min(_anchor, _caret);
+            case RustHost.UiTextActLeft:
+                if (!shift && _anchor != _caret)
+                {
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int lo, out _);
+                    _caret = _anchor = lo;
+                }
                 else
                 {
                     _caret = ctrl ? WordLeft(_text, _caret) : PrevChar(_text, _caret);
@@ -227,8 +218,12 @@ public sealed class MultilineTextInput
                 ResetBlink();
                 return true;
 
-            case KeyRight:
-                if (!shift && _anchor != _caret) _caret = _anchor = Math.Max(_anchor, _caret);
+            case RustHost.UiTextActRight:
+                if (!shift && _anchor != _caret)
+                {
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out _, out int hi);
+                    _caret = _anchor = hi;
+                }
                 else
                 {
                     _caret = ctrl ? WordRight(_text, _caret) : NextChar(_text, _caret);
@@ -239,29 +234,29 @@ public sealed class MultilineTextInput
                 ResetBlink();
                 return true;
 
-            case KeyUp:
+            case RustHost.UiTextActUp:
                 MoveVertical(atlas, wrapW, -1, shift);
                 return true;
 
-            case KeyDown:
+            case RustHost.UiTextActDown:
                 MoveVertical(atlas, wrapW, 1, shift);
                 return true;
 
-            case KeyPageUp:
+            case RustHost.UiTextActPageUp:
             {
                 int lines = atlas != null && atlas.LineHeight > 0f ? Math.Max(1, (int)(viewH / atlas.LineHeight)) : 5;
                 MoveVertical(atlas, wrapW, -lines, shift);
                 return true;
             }
 
-            case KeyPageDown:
+            case RustHost.UiTextActPageDown:
             {
                 int lines = atlas != null && atlas.LineHeight > 0f ? Math.Max(1, (int)(viewH / atlas.LineHeight)) : 5;
                 MoveVertical(atlas, wrapW, lines, shift);
                 return true;
             }
 
-            case KeyHome:
+            case RustHost.UiTextActHome:
                 if (ctrl) _caret = 0;
                 else
                 {
@@ -275,7 +270,7 @@ public sealed class MultilineTextInput
                 ResetBlink();
                 return true;
 
-            case KeyEnd:
+            case RustHost.UiTextActEnd:
                 if (ctrl) _caret = _text.Length;
                 else
                 {
@@ -306,10 +301,7 @@ public sealed class MultilineTextInput
 
         if (clicks >= 3)
         {
-            int start = idx;
-            while (start > 0 && _text[start - 1] != '\n') start--;
-            int end = idx;
-            while (end < _text.Length && _text[end] != '\n') end++;
+            RustHost.UiTextParagraphBounds(_text, idx, out int start, out int end);
             _anchor = start;
             _caret = end;
             _dragging = false;
@@ -397,7 +389,7 @@ public sealed class MultilineTextInput
 
         for (int r = firstRow; r <= lastRow; r++)
         {
-            WrapRow row = _rows[r];
+            RustWrapRow row = _rows[r];
             float rowTop = y + pad + r * lh - dispOff;
             float baseY = rowTop + atlas.Ascent;
 
@@ -424,9 +416,9 @@ public sealed class MultilineTextInput
                 int cr = FindCaretRow(_caret);
                 if (cr >= 0 && cr < _rows.Count)
                 {
-                    WrapRow row = _rows[cr];
+                    RustWrapRow row = _rows[cr];
                     float rowTop = y + pad + cr * lh - dispOff;
-                    int col = Math.Clamp(_caret - row.Start, 0, row.End - row.Start);
+                    int col = RustHost.UiTextClampColInRow(_caret, row.Start, row.End);
                     float cx = viewX0 + UiText.MeasureTyped(atlas, _text.AsSpan(row.Start, col));
                     if (cx > viewX1) cx = viewX1;
                     Fill(b, cx, rowTop + 1f, cx + 1.5f, rowTop + lh - 1f, Hi, alpha);
@@ -455,7 +447,7 @@ public sealed class MultilineTextInput
 
         if (_text.Length == 0)
         {
-            _rows.Add(new WrapRow(0, 0, false));
+            _rows.Add(new RustWrapRow(0, 0, false));
             return;
         }
 
@@ -469,11 +461,11 @@ public sealed class MultilineTextInput
 
             if (segEnd == i)
             {
-                _rows.Add(new WrapRow(i, i, hard));
+                _rows.Add(new RustWrapRow(i, i, hard));
             }
             else if (atlas == null || wrapW <= 0f)
             {
-                _rows.Add(new WrapRow(i, segEnd, hard));
+                _rows.Add(new RustWrapRow(i, segEnd, hard));
             }
             else
             {
@@ -490,7 +482,7 @@ public sealed class MultilineTextInput
                         if (pos > rowStart && pen + adv > wrapW)
                         {
                             int cut = lastBreak > rowStart ? lastBreak : pos;
-                            _rows.Add(new WrapRow(rowStart, cut, false));
+                            _rows.Add(new RustWrapRow(rowStart, cut, false));
                             rowStart = cut;
                             while (rowStart < segEnd && _text[rowStart] == ' ' && lastBreak > 0 && rowStart == lastBreak)
                                 rowStart++;
@@ -500,7 +492,7 @@ public sealed class MultilineTextInput
                         pos += used;
                         if (ru.Value == ' ') lastBreak = pos;
                     }
-                    _rows.Add(new WrapRow(rowStart, segEnd, hard));
+                    _rows.Add(new RustWrapRow(rowStart, segEnd, hard));
                     break;
                 nextWrap:;
                 }
@@ -510,28 +502,16 @@ public sealed class MultilineTextInput
             i = nl + 1;
             if (i == len)
             {
-                _rows.Add(new WrapRow(len, len, false));
+                _rows.Add(new RustWrapRow(len, len, false));
                 break;
             }
         }
 
-        if (_rows.Count == 0) _rows.Add(new WrapRow(0, 0, false));
+        if (_rows.Count == 0) _rows.Add(new RustWrapRow(0, 0, false));
     }
 
     private int FindCaretRow(int caret)
-    {
-        for (int r = 0; r < _rows.Count; r++)
-        {
-            WrapRow row = _rows[r];
-            if (caret >= row.Start && caret <= row.End)
-            {
-                if (caret == row.End && !row.HardBreak && r + 1 < _rows.Count && _rows[r + 1].Start == caret)
-                    continue;
-                return r;
-            }
-        }
-        return _rows.Count - 1;
-    }
+        => RustHost.UiTextFindCaretRow(CollectionsMarshal.AsSpan(_rows), caret);
 
     private void MoveVertical(GlyphAtlas? atlas, float wrapW, int deltaRows, bool shift)
     {
@@ -540,11 +520,11 @@ public sealed class MultilineTextInput
         int cur = FindCaretRow(_caret);
         if (_desiredX < 0f)
         {
-            WrapRow row = _rows[cur];
-            int col = Math.Clamp(_caret - row.Start, 0, row.End - row.Start);
+            RustWrapRow row = _rows[cur];
+            int col = RustHost.UiTextClampColInRow(_caret, row.Start, row.End);
             _desiredX = atlas != null ? UiText.MeasureTyped(atlas, _text.AsSpan(row.Start, col)) : col * 8f;
         }
-        int dst = Math.Clamp(cur + deltaRows, 0, _rows.Count - 1);
+        int dst = RustHost.UiTextClampVerticalRow(cur, deltaRows, _rows.Count);
         if (dst == cur)
         {
             _caret = deltaRows < 0 ? 0 : _text.Length;
@@ -552,7 +532,7 @@ public sealed class MultilineTextInput
         }
         else
         {
-            WrapRow target = _rows[dst];
+            RustWrapRow target = _rows[dst];
             _caret = IndexInRow(atlas, target, _desiredX);
         }
         if (!shift) _anchor = _caret;
@@ -569,7 +549,7 @@ public sealed class MultilineTextInput
         return IndexInRow(atlas, _rows[r], mx - textX);
     }
 
-    private int IndexInRow(GlyphAtlas? atlas, WrapRow row, float offsetX)
+    private int IndexInRow(GlyphAtlas? atlas, RustWrapRow row, float offsetX)
     {
         if (offsetX <= 0f || row.End <= row.Start) return row.Start;
         if (atlas == null) return Math.Clamp(row.Start + (int)MathF.Round(offsetX / 8f), row.Start, row.End);
@@ -590,22 +570,14 @@ public sealed class MultilineTextInput
     {
         int r = FindCaretRow(_caret);
         if (r < 0) return;
-        float top = pad + r * lh;
-        float bot = top + lh;
-        if (top < Scroll.Offset) Scroll.Offset = MathF.Max(0f, top - pad);
-        else if (bot > Scroll.Offset + viewH) Scroll.Offset = bot - viewH + pad;
+        Scroll.Offset = RustHost.UiTextEnsureCaretVisible(r, lh, pad, viewH, Scroll.Offset, Scroll.ContentH);
         Scroll.Clamp();
         Scroll.SnapSmooth();
     }
 
     private void SelectWordAt(int idx)
     {
-        if (_text.Length == 0) { _anchor = _caret = 0; return; }
-        int p = Math.Clamp(idx, 0, _text.Length - 1);
-        bool ws = char.IsWhiteSpace(_text[p]);
-        int a = p, z = p;
-        while (a > 0 && char.IsWhiteSpace(_text[a - 1]) == ws && _text[a - 1] != '\n') a--;
-        while (z < _text.Length && char.IsWhiteSpace(_text[z]) == ws && _text[z] != '\n') z++;
+        RustHost.UiTextSelectWordAt(_text, idx, out int a, out int z);
         _anchor = a;
         _caret = z;
     }
@@ -613,7 +585,7 @@ public sealed class MultilineTextInput
     private bool DeleteSelectionCore()
     {
         if (_anchor == _caret) return false;
-        int a = Math.Min(_anchor, _caret), z = Math.Max(_anchor, _caret);
+        RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int a, out int z);
         _text = _text.Remove(a, z - a);
         _caret = _anchor = a;
         return true;
@@ -677,56 +649,17 @@ public sealed class MultilineTextInput
         return true;
     }
 
-    private static string Normalize(string s)
-    {
-        var sb = new StringBuilder(s.Length);
-        for (int i = 0; i < s.Length; i++)
-        {
-            char c = s[i];
-            if (c == '\r')
-            {
-                if (i + 1 < s.Length && s[i + 1] == '\n') i++;
-                sb.Append('\n');
-            }
-            else if (c == '\n' || c == '\t' || c >= ' ')
-            {
-                sb.Append(c == '\t' ? ' ' : c);
-            }
-        }
-        return sb.ToString();
-    }
+    private static string Normalize(string s) => RustHost.UiTextNormalizeMultiline(s);
 
     private void ResetBlink() => _blinkResetTick = Stopwatch.GetTimestamp();
 
-    private static int PrevChar(string s, int i)
-    {
-        if (i <= 0) return 0;
-        int p = i - 1;
-        if (p > 0 && char.IsLowSurrogate(s[p]) && char.IsHighSurrogate(s[p - 1])) p--;
-        return p;
-    }
+    private static int PrevChar(string s, int i) => RustHost.UiTextPrevChar(s, i);
 
-    private static int NextChar(string s, int i)
-    {
-        if (i >= s.Length) return s.Length;
-        int p = i + 1;
-        if (p < s.Length && char.IsHighSurrogate(s[i]) && char.IsLowSurrogate(s[p])) p++;
-        return p;
-    }
+    private static int NextChar(string s, int i) => RustHost.UiTextNextChar(s, i);
 
-    private static int WordLeft(string s, int p)
-    {
-        while (p > 0 && char.IsWhiteSpace(s[p - 1])) p--;
-        while (p > 0 && !char.IsWhiteSpace(s[p - 1])) p--;
-        return p;
-    }
+    private static int WordLeft(string s, int p) => RustHost.UiTextWordLeft(s, p);
 
-    private static int WordRight(string s, int p)
-    {
-        while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
-        while (p < s.Length && !char.IsWhiteSpace(s[p])) p++;
-        return p;
-    }
+    private static int WordRight(string s, int p) => RustHost.UiTextWordRight(s, p);
 
     /// <summary>Off-device self-check: multiline paste normalization, word-wrap navigation, selection/clipboard, undo/redo,
     /// long-text pin capacity, and zero-alloc draw. Oracle: hand-constructed text & cursor indices.</summary>

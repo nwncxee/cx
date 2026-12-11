@@ -121,12 +121,12 @@ public sealed partial class KnobPanel
     public void ClearSearch(bool unfocus = true)
     {
         bool wasActive = SearchActive;
-        bool restore = !_searchInteracted || _searchMatchCount == 0;
+        bool restore = RustHost.KpSearchClearShouldRestore(_searchInteracted, _searchMatchCount, _savedCat, Categories.Length);
         int savedCat = _savedCat, savedSub = _savedSub;
         ResetSearchState(unfocus);
         if (wasActive)
         {
-            if (restore && savedCat >= 0 && savedCat < Categories.Length)
+            if (restore)
             {
                 Category = savedCat;
                 SelectSub(savedSub >= 0 ? savedSub : 0);
@@ -261,10 +261,17 @@ public sealed partial class KnobPanel
     }
 
     /// <summary>True when every whitespace-separated query token matches at least one player-facing field on <paramref name="k"/>.</summary>
-    private static bool MatchesKnob(Knob k, string[] tokens)
+    private static bool MatchesKnob(Knob k, string query)
     {
-        string cat = k.EffectiveCategory, sub = k.EffectiveSubmenu, title = k.EffectiveTitle, sec = k.EffectiveSection;
-        string? acc = k.Accordion;
+        var sb = new System.Text.StringBuilder(256);
+        sb.Append(k.Label).Append('\u001f')
+          .Append(k.Key).Append('\u001f')
+          .Append(k.EffectiveSubmenu).Append('\u001f')
+          .Append(k.EffectiveTitle).Append('\u001f')
+          .Append(k.EffectiveSection).Append('\u001f')
+          .Append(k.EffectiveCategory).Append('\u001f');
+        if (k.Accordion != null) sb.Append(k.Accordion).Append('\u001f');
+        sb.Append(k.Help);
         string[]? choices = k switch
         {
             Knob<int> ki => ki.Choices,
@@ -274,25 +281,12 @@ public sealed partial class KnobPanel
             Knob<uint> ku => ku.Choices,
             _ => null,
         };
-        for (int t = 0; t < tokens.Length; t++)
+        if (choices != null)
         {
-            string tok = tokens[t];
-            bool hit = k.Label.Contains(tok, StringComparison.OrdinalIgnoreCase)
-                    || k.Key.Contains(tok, StringComparison.OrdinalIgnoreCase)
-                    || sub.Contains(tok, StringComparison.OrdinalIgnoreCase)
-                    || title.Contains(tok, StringComparison.OrdinalIgnoreCase)
-                    || sec.Contains(tok, StringComparison.OrdinalIgnoreCase)
-                    || cat.Contains(tok, StringComparison.OrdinalIgnoreCase)
-                    || (acc != null && acc.Contains(tok, StringComparison.OrdinalIgnoreCase))
-                    || k.Help.Contains(tok, StringComparison.OrdinalIgnoreCase);
-            if (!hit && choices != null)
-            {
-                for (int c = 0; c < choices.Length; c++)
-                    if (choices[c].Contains(tok, StringComparison.OrdinalIgnoreCase)) { hit = true; break; }
-            }
-            if (!hit) return false;
+            for (int c = 0; c < choices.Length; c++)
+                sb.Append('\u001f').Append(choices[c]);
         }
-        return true;
+        return RustHost.KpQueryMatchesFields(query, sb.ToString());
     }
 
     /// <summary>Scan all visible registered knobs against the active query, tally category and submenu match counts,
@@ -308,8 +302,7 @@ public sealed partial class KnobPanel
         int total = 0;
 
         string q = _search.Text.Trim();
-        string[] tokens = q.Length > 0 ? q.Split(' ', StringSplitOptions.RemoveEmptyEntries) : Array.Empty<string>();
-        if (tokens.Length > 0)
+        if (q.Length > 0)
         {
             foreach (KnobGroup g in KnobGroup.All)
             {
@@ -321,7 +314,7 @@ public sealed partial class KnobPanel
                     if ((k.Tier != Tier.User && k.Tier != Tier.Advanced) || Hides(k)) continue;
                     int catIdx = Array.FindIndex(Categories, c => string.Equals(c, k.EffectiveCategory, StringComparison.OrdinalIgnoreCase));
                     if (catIdx < 0) continue;
-                    if (!MatchesKnob(k, tokens)) continue;
+                    if (!MatchesKnob(k, q)) continue;
                     _searchHits.Add(k);
                     catCounts[catIdx]++;
                     string skey = k.EffectiveCategory + "\u001f" + k.EffectiveSubmenu;
@@ -340,8 +333,8 @@ public sealed partial class KnobPanel
         {
             if ((uint)Category >= (uint)catLen || catCounts[Category] == 0)
             {
-                for (int i = 0; i < catLen; i++)
-                    if (catCounts[i] > 0) { Category = i; SubCol.Reset(); break; }
+                int firstCat = RustHost.KpFirstMatchingIndex(catCounts);
+                if (firstCat >= 0) { Category = firstCat; SubCol.Reset(); }
             }
             RebuildSubs();
             if ((uint)Sub >= (uint)_subs.Length || SubMatchCount(Sub) == 0)
@@ -386,10 +379,5 @@ public sealed partial class KnobPanel
         _subMatchBadges = badges;
     }
 
-    private int FirstMatchingSub()
-    {
-        for (int i = 0; i < _subMatchCounts.Length; i++)
-            if (_subMatchCounts[i] > 0) return i;
-        return -1;
-    }
+    private int FirstMatchingSub() => RustHost.KpFirstMatchingIndex(_subMatchCounts);
 }

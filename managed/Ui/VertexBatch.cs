@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Ui;
 
@@ -132,14 +134,9 @@ public sealed class VertexBatch
     {
         if (gl.W <= 0) return;
         Flush();
-        float hw = gl.W * 0.5f, hh = gl.H * 0.5f;
-        float c = MathF.Cos(angle), s = MathF.Sin(angle);
-        float tlx = cx - hw * c + hh * s, tly = cy - hw * s - hh * c;
-        float trx = cx + hw * c + hh * s, try_ = cy + hw * s - hh * c;
-        float brx = cx + hw * c - hh * s, bry = cy + hw * s + hh * c;
-        float blx = cx - hw * c - hh * s, bly = cy - hw * s + hh * c;
-        V(tlx,tly, gl.U0,gl.V0, r,g,b,a); V(trx,try_, gl.U1,gl.V0, r,g,b,a); V(brx,bry, gl.U1,gl.V1, r,g,b,a);
-        V(tlx,tly, gl.U0,gl.V0, r,g,b,a); V(brx,bry, gl.U1,gl.V1, r,g,b,a);  V(blx,bly, gl.U0,gl.V1, r,g,b,a);
+        Span<float> buf = stackalloc float[6 * Floats];
+        if (RustHost.UiHostGlyphSprite(gl.W, gl.H, gl.U0, gl.V0, gl.U1, gl.V1, cx, cy, angle, r, g, b, a, buf))
+            AppendFloats(_v, buf);
     }
 
     /// <summary>A textured quad with explicit UVs (a skin batch; honours the clip band).</summary>
@@ -186,18 +183,16 @@ public sealed class VertexBatch
     public void Line(float x0, float y0, float x1, float y1, float thickness,
                      float r, float g, float b, float a)
     {
-        float dx = x1 - x0, dy = y1 - y0;
-        float len = MathF.Sqrt(dx * dx + dy * dy);
-        if (len <= 1e-4f || thickness <= 0f) return;
-        float h = thickness * 0.5f / len;
-        float nx = -dy * h, ny = dx * h;
-        QuadSolid(x0 + nx, y0 + ny, x1 + nx, y1 + ny, x1 - nx, y1 - ny, x0 - nx, y0 - ny, r, g, b, a);
+        Span<float> buf = stackalloc float[6 * Floats];
+        if (!RustHost.UiHostLineQuad(x0, y0, x1, y1, thickness, _su, _sv, r, g, b, a, buf)) return;
+        Flush();
+        AppendFloats(_v, buf);
     }
 
     /// <summary>A solid-colour filled disc centred at (<paramref name="cx"/>, <paramref name="cy"/>).</summary>
     public void Disc(float cx, float cy, float radius, int segs, float r, float g, float b, float a)
     {
-        if (radius <= 0f || segs < 3) return;
+        if (RustHost.UiHostDiscVertCount(segs, radius > 0f) == 0) return;
         Flush();
         float step = MathF.Tau / segs;
         float px = cx + radius, py = cy;
@@ -215,7 +210,7 @@ public sealed class VertexBatch
     /// <summary>A solid-colour annulus (ring) between <paramref name="innerR"/> and <paramref name="outerR"/>.</summary>
     public void Ring(float cx, float cy, float innerR, float outerR, int segs, float r, float g, float b, float a)
     {
-        if (outerR <= 0f || outerR <= innerR || segs < 3) return;
+        if (RustHost.UiHostRingVertCount(segs, outerR > 0f, outerR > innerR, innerR > 0f) == 0) return;
         if (innerR <= 0f) { Disc(cx, cy, outerR, segs, r, g, b, a); return; }
         Flush();
         float step = MathF.Tau / segs;
@@ -238,7 +233,7 @@ public sealed class VertexBatch
     public void Wedge(float cx, float cy, float radius, float startAngle, float endAngle, int segs,
                       float r, float g, float b, float innerA, float outerA)
     {
-        if (radius <= 0f || segs < 1) return;
+        if (RustHost.UiHostWedgeVertCount(segs, radius > 0f) == 0) return;
         Flush();
         float span = endAngle - startAngle;
         float px = cx + MathF.Cos(startAngle) * radius, py = cy + MathF.Sin(startAngle) * radius;
@@ -259,47 +254,35 @@ public sealed class VertexBatch
 
     /// <summary>Nine-slice: the texture's <paramref name="l"/>/<paramref name="t"/>/<paramref name="r"/>/
     /// <paramref name="bt"/> texel border keeps its size × <paramref name="scale"/> on screen, the edges stretch
-    /// along one axis, the centre along both. Engine textures are bottom-up (v = 1 is the top row). A rect narrower
-    /// than its borders shrinks them proportionally; <paramref name="tw"/>/<paramref name="th"/> are its texel size.</summary>
+    /// along one axis, the centre along both. Engine textures are bottom-up (v = 1 is the top row).</summary>
     public void NineSlice(float x0, float y0, float x1, float y1, int tw, int th, int l, int t, int r, int bt,
                           float scale, float cr, float cg, float cb, float ca)
     {
-        if (tw <= 0 || th <= 0 || x1 <= x0 || y1 <= y0) return;
+        Span<float> buf = stackalloc float[9 * 6 * Floats];
+        int written = RustHost.UiHostNineSlice(
+            x0, y0, x1, y1, tw, th, l, t, r, bt, scale, cr, cg, cb, ca,
+            _clipX0, _clipX1, _clipY0, _clipY1, buf);
+        if (written <= 0) return;
         Flush();
-        float sl = l * scale, sr = r * scale, st = t * scale, sb = bt * scale;
-        float kx = sl + sr > x1 - x0 ? (x1 - x0) / (sl + sr) : 1f, ky = st + sb > y1 - y0 ? (y1 - y0) / (st + sb) : 1f;
-        sl *= kx; sr *= kx; st *= ky; sb *= ky;
-        float xa = x0 + sl, xb = x1 - sr, ya = y0 + st, yb = y1 - sb;
-        float ua = (float)l / tw, ub = 1f - (float)r / tw;
-        float vTop = 1f, va = 1f - (float)t / th, vb = (float)bt / th, vBot = 0f;
-        Span<float> xs = stackalloc float[] { x0, xa, xb, x1 };
-        Span<float> us = stackalloc float[] { 0f, ua, ub, 1f };
-        Span<float> ys = stackalloc float[] { y0, ya, yb, y1 };
-        Span<float> vs = stackalloc float[] { vTop, va, vb, vBot };
-        for (int j = 0; j < 3; j++)
-            for (int i = 0; i < 3; i++)
-                if (xs[i + 1] > xs[i] && ys[j + 1] > ys[j])
-                    Quad(_v, xs[i], ys[j], xs[i + 1], ys[j + 1], us[i], vs[j], us[i + 1], vs[j + 1], cr, cg, cb, ca);
+        AppendFloats(_v, buf[..written]);
     }
 
     private void Quad(List<float> to, float x0, float y0, float x1, float y1,
                       float u0, float v0, float u1, float v1,
                       float r, float g, float b, float a)
     {
-        if (y1 > y0)
-        {
-            if (y1 <= _clipY0 || y0 >= _clipY1) return;
-            if (y0 < _clipY0) { v0 += (v1 - v0) * (_clipY0 - y0) / (y1 - y0); y0 = _clipY0; }
-            if (y1 > _clipY1) { v1 -= (v1 - v0) * (y1 - _clipY1) / (y1 - y0); y1 = _clipY1; }
-        }
-        if (x1 > x0)
-        {
-            if (x1 <= _clipX0 || x0 >= _clipX1) return;
-            if (x0 < _clipX0) { u0 += (u1 - u0) * (_clipX0 - x0) / (x1 - x0); x0 = _clipX0; }
-            if (x1 > _clipX1) { u1 -= (u1 - u0) * (x1 - _clipX1) / (x1 - x0); x1 = _clipX1; }
-        }
-        V(to, x0, y0, u0, v0, r, g, b, a); V(to, x1, y0, u1, v0, r, g, b, a); V(to, x1, y1, u1, v1, r, g, b, a);
-        V(to, x0, y0, u0, v0, r, g, b, a); V(to, x1, y1, u1, v1, r, g, b, a); V(to, x0, y1, u0, v1, r, g, b, a);
+        Span<float> buf = stackalloc float[6 * Floats];
+        if (!RustHost.UiHostClipQuad(x0, y0, x1, y1, u0, v0, u1, v1, r, g, b, a,
+                                     _clipX0, _clipX1, _clipY0, _clipY1, buf))
+            return;
+        AppendFloats(to, buf);
+    }
+
+    private static void AppendFloats(List<float> to, ReadOnlySpan<float> src)
+    {
+        int at = to.Count;
+        CollectionsMarshal.SetCount(to, at + src.Length);
+        src.CopyTo(CollectionsMarshal.AsSpan(to).Slice(at));
     }
 
     private void V(float x, float y, float u, float v, float r, float g, float b, float a) => V(_v, x, y, u, v, r, g, b, a);
