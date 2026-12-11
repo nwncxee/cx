@@ -52,6 +52,9 @@ internal static partial class GpuGolden
                      "devices seating 256+ invocations pick the 16x16 HDR bracket tile");
         check.Expect(AlloyRenderer.VkHdrSpaceGroupFor(128) == 8,
                      "devices under 256 invocations fall back to the 8x8 HDR bracket tile");
+        check.Expect(AlloyRenderer.GlowAlphaCut((byte)AlloyClass.Additive, Issue.AuroraSrcAlpha) == 0f
+                     && AlloyRenderer.GlowAlphaCut((byte)AlloyClass.Additive, Issue.AuroraOne) < 0f,
+                     "glow pass discards zero-alpha SrcAlpha additive fragments and keeps non-SrcAlpha sources uncut");
 
         // Verify Lit, LitBlended, and Fullbright expose uDisplayBlend in their translated Vulkan stages, while
         // LitDeferred compiles it out of the G-buffer writer.

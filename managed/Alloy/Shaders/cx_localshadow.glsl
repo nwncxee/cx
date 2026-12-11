@@ -196,6 +196,8 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
     // #326: one tap when the disc is under its pixel budget on screen (z = px / lod scale) -- four of
     // every five cube fetches
     if (!soft || uLocalSoft.x <= 0.0 || (uLocalSoft.z > 0.0 && texel * uLocalSoft.x < viewDepth * uLocalSoft.z)) return mix(1.0, v, uLocalFade[slot]);
+    int taps = min(int(uLocalPcss.z), CX_VOGEL_MAX);
+    if (taps <= 0) return mix(1.0, v, uLocalFade[slot]);
     // #642: the centre's raw depth, the blocker search's first sample
     float mc = uLocalPcss.x > 0.0 ? CxCubeDist(texture(uLocalShadowRaw, vec4(d, float(slot))).r, near, far) : m;
     // #642: contact-hardening. The disc radius is not uLocalSoft.x but a per-fragment penumbra
@@ -223,8 +225,7 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
     // centre tap's for every tap -- re-deriving it per tap would compare each neighbour against its
     // own surface and dissolve the penumbra it is there to create.
     // ponytail: one disc for both maps at its own radius each; no per-tap weighting, no bilateral term.
-    int taps = min(int(uLocalPcss.z), CX_VOGEL_MAX);
-    if (rs >= CX_LOCAL_DISC_MIN && taps > 0)
+    if (rs >= CX_LOCAL_DISC_MIN)
     {
         mat2 disc = CxSpin(taps, rot, texel * rs);
         vec2 dir = vec2(1.0, 0.0);
@@ -247,7 +248,7 @@ float CxLocalShadowQ(int slot, vec3 worldPos, vec3 N, float ndlRaw, float onMove
         }
         vs /= float(taps + 1);
     }
-    if (dyn && rd >= CX_LOCAL_DISC_MIN && taps > 0)
+    if (dyn && rd >= CX_LOCAL_DISC_MIN)
     {
         mat2 disc = CxSpin(taps, rot, dtex * rd);
         vec2 dir = vec2(1.0, 0.0);

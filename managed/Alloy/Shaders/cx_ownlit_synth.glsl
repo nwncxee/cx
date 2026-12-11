@@ -10,6 +10,9 @@ bool CxCoverCut(float coverage, float alpha)
 {
     float s = coverage * alpha;
     return uAlphaCut >= 0.0 && coverage <= uAlphaCut
+#ifdef CX_GLOW_WRITE
+        || uAlphaCut == 0.0 && s <= 0.0
+#endif
         || uOit != 0 && s <= 0.0
         || CxSolidCut(coverage, alpha);
 }

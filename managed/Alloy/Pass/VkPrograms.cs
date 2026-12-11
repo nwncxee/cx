@@ -106,13 +106,13 @@ internal static class VkPrograms
             {
                 (string v, string f) = LitTexts(log, what, embeddedOnly);
                 if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
-                else if (id == Id.LitBlended)
+                else if (id is Id.LitBlended or Id.LitGlow)
                 {
                     f = Programs.WithoutSunSoft(f);
                     f = ShaderStages.WithDefine(ShaderStages.WithDefine(f, "CX_NO_HOT 1"), "CX_BLENDED_LIT 1");
+                    if (id == Id.LitGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 }
                 else if (id == Id.Decal) f = ShaderStages.WithDefine(f, "CX_DECAL_WRITE 1");
-                else if (id == Id.LitGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 return (Final(v, log, what, false), Final(f, log, what, false));
             }
             case Id.Water:
@@ -345,6 +345,13 @@ internal static class VkPrograms
             check.Expect(frags.TryGetValue(plain, out byte[]? a) && frags.TryGetValue(Glow(plain), out byte[]? g)
                          && !a.AsSpan().SequenceEqual(g), $"{Glow(plain)} compiles to a fragment stage of its own, apart from {plain}'s");
         }
+        VkProgramText litGlow = Text(Id.LitGlow, log, embeddedOnly: true);
+        check.Expect(litGlow.Error == null
+                     && litGlow.Fs.Contains("#define CX_BLENDED_LIT 1", StringComparison.Ordinal)
+                     && litGlow.Fs.Contains("#define CX_NO_HOT 1", StringComparison.Ordinal)
+                     && litGlow.Fs.Contains("#define CX_GLOW_WRITE 1", StringComparison.Ordinal)
+                     && !litGlow.Fs.Contains(Programs.SunSoftDefine, StringComparison.Ordinal),
+            "LitGlow uses the lean blended-lit path without soft sun or hot-light loops");
         ContentVariants(check, log);
         SkyVariants(check, log);
         string splashSrc = ShaderResource.Tokens(ShaderSource.Content(ShaderStages.Source(Weather.ShdSplashCs), log));
