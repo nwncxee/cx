@@ -145,10 +145,10 @@ public sealed partial class KnobPanel
                     _cb = kb.V; On = kb.V; break;
                 case Knob<float> kf:
                     if (_seeded && kf.V == _cf && !Dirty) return;
-                    _cf = kf.V; Norm = kf.Max > kf.Min ? (kf.V - kf.Min) / (kf.Max - kf.Min) : 0f; break;
+                    _cf = kf.V; Norm = RustHost.KpSliderNormF32(kf.V, kf.Min, kf.Max); break;
                 case Knob<int> ki:
                     if (_seeded && ki.V == _ci && !Dirty) return;
-                    _ci = ki.V; Norm = ki.Max > ki.Min ? (ki.V - ki.Min) / (float)(ki.Max - ki.Min) : 0f; break;
+                    _ci = ki.V; Norm = RustHost.KpSliderNormI32(ki.V, ki.Min, ki.Max); break;
                 case Knob<string> ks:
                     if (_seeded && ReferenceEquals(ks.V, _cs) && !Dirty) return;
                     _cs = ks.V; break;
@@ -162,7 +162,7 @@ public sealed partial class KnobPanel
             _seeded = true; Dirty = false;
             if (Channel >= 0)
             {
-                Byte = (byte)(Rgba >> (8 * (3 - Channel)));
+                Byte = RustHost.KpUnpackRgbaChannel(Rgba, Channel);
                 Value = ByteText[Byte]; Norm = Byte / 255f; Selected = -1;
                 return;
             }
@@ -359,7 +359,7 @@ public sealed partial class KnobPanel
     /// baked at <paramref name="em"/>. Keeps the last category / submenu selection.</summary>
     public void OpenAt(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
-        Open = true; _pressed = Modal; _grab = null; _moving = false; ClearEdit(); Collapsed = false; _keyKnob = null;
+        Open = true; _pressed = Modal; _grab = null; _moving = false; ClearEdit(); Collapsed = false; ResetKeyCapture();
         _confirm = null; _copied = null; _openAccordions.Clear(); DisarmReset();
         ResetSearchState();
         _hoverAlloy = false; _hoverReset = false; _hoverSearchClear = false;
@@ -387,38 +387,18 @@ public sealed partial class KnobPanel
     /// <summary>Compute the largest body/small face sizes (up to the requested scale) that keep every column legible
     /// inside <paramref name="vpW"/>×<paramref name="vpH"/>.</summary>
     public void FitFacePx(float vpW, float vpH, float scale, out float bodyPx, out float smallPx)
-    {
-        float s = scale < 1f ? 1f : scale;
-        float maxW = vpW > 0f ? MathF.Round(vpW * MathF.Max(WFrac, 0.92f)) : float.MaxValue;
-        float maxH = vpH > 0f ? MathF.Round(vpH * MathF.Max(HFrac, 0.90f)) : float.MaxValue;
-        float listFrac = MathF.Max(0.2f, 1f - CatFrac - SubFrac);
-        float minListEm = SubFrac > 0f ? 26f : 23f;
-        float maxEm = maxW * listFrac / minListEm;
-        if (CatFrac > 0f) maxEm = MathF.Min(maxEm, maxW * CatFrac / 8f);
-        if (SubFrac > 0f) maxEm = MathF.Min(maxEm, maxW * SubFrac / 9f);
-        maxEm = MathF.Min(maxEm, maxH / 18f);
-        bodyPx = MathF.Round(Math.Clamp(MathF.Min(FacePx * s, maxEm), TextRig.MinFontPx, TextRig.AtlasMaxPx));
-        smallPx = MathF.Round(Math.Clamp(bodyPx * (SmallPx / FacePx), TextRig.MinFontPx, TextRig.AtlasMaxPx));
-    }
+        => RustHost.KpWindowFitFacePx(vpW, vpH, scale, WFrac, HFrac, CatFrac, SubFrac, TextRig.MinFontPx, TextRig.AtlasMaxPx, out bodyPx, out smallPx);
 
     private void Measure(float vpW, float vpH, float em, GlyphAtlas? body, GlyphAtlas? small)
     {
         VpW = vpW; VpH = vpH; Em = em; Body = body; Small = small;
-        float maxWEm = SubFrac > 0f ? 68f : 50f;
-        float baseW = MathF.Round(MathF.Min(vpW * WFrac, em * maxWEm)), baseH = MathF.Round(vpH * HFrac);
-        float listFrac = MathF.Max(0.2f, 1f - CatFrac - SubFrac);
-        float minListEm = SubFrac > 0f ? 26f : 23f;
-        float needW = em * MathF.Max(minListEm / listFrac, CatFrac > 0f ? 8f / CatFrac : 0f);
-        if (SubFrac > 0f) needW = MathF.Max(needW, em * (9f / SubFrac));
-        float needH = em * 18f;
-        W = MathF.Round(Math.Clamp(MathF.Max(baseW, needW), baseW, MathF.Round(vpW * MathF.Max(WFrac, 0.92f))));
-        H = MathF.Round(Math.Clamp(MathF.Max(baseH, needH), baseH, MathF.Round(vpH * MathF.Max(HFrac, 0.90f))));
+        RustHost.KpWindowMeasure(vpW, vpH, em, WFrac, HFrac, CatFrac, SubFrac, out W, out H);
     }
 
     public void Close()
     {
         bool wasOpen = Open;
-        Open = false; _pressed = false; _grab = null; _moving = false; ClearEdit(); _keyKnob = null;
+        Open = false; _pressed = false; _grab = null; _moving = false; ClearEdit(); ResetKeyCapture();
         _confirm = null; _copied = null; _hoverRow = null; _hoverDot = null; _hoverDotTip = "";
         _pressBtn = null; _pressBtnWasArmed = null;
         _pressClose = false; _pressCollapse = false; _pressHeaderBtn = false; _pressReset = false; _pressResetWasArmed = false;
@@ -440,7 +420,7 @@ public sealed partial class KnobPanel
     }
 
     public bool Contains(float mx, float my)
-        => Open && ((mx >= X && mx < X + W && my >= Y && my < Y + ShownH) || Drop.Contains(mx, my));
+        => RustHost.KpPanelContains(Open, mx, my, X, Y, W, ShownH, Drop.Contains(mx, my));
 
     // ---- layout (cold) ----
 
@@ -512,10 +492,10 @@ public sealed partial class KnobPanel
     /// a diagnostics-only group lives in chat and <c>/knobs</c>.</summary>
     internal static bool Shown(KnobGroup g)
     {
-        if (g.OwnSurface) return false;
-        if (g.PanelStatus != null) return true;
-        foreach (Knob k in g.Knobs) if (k.Tier == Tier.User || k.Tier == Tier.Advanced) return true;
-        return false;
+        bool hasUserOrAdv = false;
+        foreach (Knob k in g.Knobs)
+            if (k.Tier == Tier.User || k.Tier == Tier.Advanced) { hasUserOrAdv = true; break; }
+        return RustHost.KpGroupShown(g.OwnSurface, g.PanelStatus != null, hasUserOrAdv);
     }
 
     /// <summary>A submenu change: disclosures, accordions and any expanded swatch fold.</summary>
@@ -532,8 +512,7 @@ public sealed partial class KnobPanel
     {
         SyncColumnLook();
         if (Source != null) { Source(); return; }
-        if (Sub >= _subs.Length) Sub = _subs.Length - 1;
-        if (Sub < 0 && _subs.Length > 0) Sub = 0;
+        Sub = RustHost.KpClampSubIndex(Sub, _subs.Length);
         Cats.ContentH = 0.4f * Em + Categories.Length * NavH + (HasAlloyDivider ? CatDividerH : 0f);
         SubCol.ContentH = 0.4f * Em + _subs.Length * NavH;
         Cats.Clamp(); SubCol.Clamp();
@@ -750,7 +729,7 @@ public sealed partial class KnobPanel
                         Knob ak = sk[j];
                         if (ak.Tier == Tier.Advanced) { adv += Hides(ak) ? 0 : 1; continue; }
                         if (ak.Tier != Tier.User || Hides(ak)) continue;
-                        if (ak.Kind != KnobKind.Button && ak.Kind != KnobKind.Link) _resettable = true;
+                        if (RustHost.KpKnobIsResettable((byte)ak.Kind)) _resettable = true;
                         if (!ak.IsDefault) anyOffDef = true;
                         accKnobs.Add(ak);
                     }
@@ -783,7 +762,7 @@ public sealed partial class KnobPanel
                     }
                     continue;
                 }
-                if (k.Kind != KnobKind.Button && k.Kind != KnobKind.Link) _resettable = true;
+                if (RustHost.KpKnobIsResettable((byte)k.Kind)) _resettable = true;
                 Head(ref y);
                 AddSection(rows, ref y, k, ref section);
                 AddKnobRow(rows, ref y, k, k == g.Master, false, slot);
@@ -859,12 +838,7 @@ public sealed partial class KnobPanel
     /// <summary>A control row's height: its label and help lines with padding, at least the plain or the
     /// helped minimum (an Advanced row is always compact).</summary>
     private float RowH(Row r, bool adv)
-    {
-        float h = 2f * RowPadY + (r.Label.Length > 0 ? r.Label.Length : 1) * BodyLh
-                  + (r.Help.Length > 0 ? 0.1f * Em + r.Help.Length * SmallLh : 0f);
-        float min = adv || r.Help.Length == 0 ? RowPlainH : RowMinH;
-        return h < min ? min : h;
-    }
+        => RustHost.KpRowHeight(r.Label.Length, r.Help.Length, adv, false, Em, BodyLh, SmallLh);
 
     /// <summary>A consumer slider / channel row's value-box text (a channel reads as a 0..255 integer).</summary>
     private static string FormatValue(Row r)
@@ -896,12 +870,10 @@ public sealed partial class KnobPanel
     {
         var r = new Row { Kind = RowKind.Knob, K = k, Ctl = k.Kind, Text = k.Caption?.Invoke() ?? k.Label, Top = y, Master = master, Adv = adv, Slot = slot, SearchAdv = searchAdv, InAccordion = inAccordion };
         r.HasMark = adv && k.Help.Length > 0;
-        r.Restart = k.Effect == Effect.Restart && k.Kind != KnobKind.Button && k.Kind != KnobKind.Link;
+        r.Restart = RustHost.KpRowHasRestartBadge((byte)k.Effect, (byte)k.Kind);
         bool inAlloyCat = (uint)Category < (uint)Categories.Length
                        && string.Equals(Categories[Category], AlloyCategory, StringComparison.OrdinalIgnoreCase);
-        r.AlloyBadge = k.AlloyDep == AlloyRequirement.Partial ? AlloyRequirement.Partial
-                     : k.AlloyDep == AlloyRequirement.Required && !inAlloyCat ? AlloyRequirement.Required
-                     : AlloyRequirement.None;
+        r.AlloyBadge = (AlloyRequirement)RustHost.KpAlloyRowBadge((byte)k.AlloyDep, inAlloyCat);
         r.CtlW = ControlW(r);
         r.ExtraW = (r.HasMark && Small != null ? 0.4f * Em + Tooltip.MarkerW(Small) : 0f)
                  + AlloyRowBadgeSpan(r)
@@ -941,11 +913,7 @@ public sealed partial class KnobPanel
     /// <summary>The width a row's label wraps to: the column less the fixed control column (or wider button), the gap,
     /// the master / accordion inset, and the marker / badge reserve.</summary>
     internal float LabelW(Row r)
-    {
-        float ctl = r.Ctl is KnobKind.List or KnobKind.Link ? r.CtlW : MathF.Max(ControlColW, r.CtlW);
-        float w = ListInnerW() - ctl - Gap - r.ExtraW - (r.Master ? 2f * MasterPadX : 0f) - (r.InAccordion ? AccIndent : 0f);
-        return w < 4f * Em ? 4f * Em : w;
-    }
+        => RustHost.KpLabelWidth(ListInnerW(), (byte)r.Ctl, r.CtlW, ControlColW, Gap, r.ExtraW, r.Master, r.InAccordion, Em);
 
     private void AddNote(List<Row> rows, ref float y, string text, float w)
     {
@@ -1050,8 +1018,16 @@ public sealed partial class KnobPanel
     /// <summary>A switch a strip was laid for flipped since the layout (from chat): the strips are stale.</summary>
     private bool StripsStale()
     {
-        for (int i = 0; i < _stripGates.Length; i++) if (_stripGates[i].V == _stripWasOff[i]) return true;
-        return false;
+        int n = Math.Min(_stripGates.Length, _stripWasOff.Length);
+        if (n <= 0) return false;
+        Span<byte> live = n <= 64 ? stackalloc byte[n] : new byte[n];
+        Span<byte> was = n <= 64 ? stackalloc byte[n] : new byte[n];
+        for (int i = 0; i < n; i++)
+        {
+            live[i] = _stripGates[i].V ? (byte)1 : (byte)0;
+            was[i] = _stripWasOff[i] ? (byte)1 : (byte)0;
+        }
+        return RustHost.KpStripsStale(live, was);
     }
 
     /// <summary>A row drawn at <see cref="OffAlpha"/> and ignoring presses: a <see cref="Knob.Disabled"/> or held row
@@ -1060,14 +1036,21 @@ public sealed partial class KnobPanel
     /// group's gate is off.</summary>
     public bool Greyed(Row r)
     {
-        if (r.K != null && r.K.AlloyDep == AlloyRequirement.Required && AlloyDisabledForRows) return true;
-        if (r.Kind == RowKind.Channel) return SlotOff(r.Slot);
-        if (r.Kind == RowKind.Item) return r.K is { Disabled: true } or { Enforced: true } || SlotOff(r.Slot);
-        if (r.Kind != RowKind.Knob || r.K == null) return false;
-        if (r.Master || r.K.Disabled || r.K.Enforced) return !r.Master || r.K.Enforced;
-        if (r.K.Kind == KnobKind.Button) return r.K is KnobButton { Enabled: { } en } && !en();
-        if (r.K.Kind == KnobKind.Link) return false;
-        return SlotOff(r.Slot);
+        Knob? k = r.K;
+        bool hasKnob = k != null;
+        bool alloyDis = hasKnob && k!.AlloyDep == AlloyRequirement.Required && AlloyDisabledForRows;
+        bool btnEn = k is not KnobButton { Enabled: { } en } || en();
+        return RustHost.KpRowIsGreyed(
+            (byte)(k?.Kind ?? r.Ctl),
+            (byte)r.Kind,
+            hasKnob,
+            r.Master,
+            hasKnob && k!.Disabled,
+            hasKnob && k!.Enforced,
+            (byte)(k?.AlloyDep ?? AlloyRequirement.None),
+            alloyDis,
+            btnEn,
+            SlotOff(r.Slot));
     }
 
     /// <summary>A submenu holding an off-default User or Advanced row (the nav dot). Per frame: a field compare
@@ -1098,8 +1081,10 @@ public sealed partial class KnobPanel
         return false;
     }
 
-    private bool ConfirmArmed(Row r) => ReferenceEquals(_confirm, r) && Clock() - _confirmAt < (long)(KnobButton.ConfirmSec * Stopwatch.Frequency);
-    private bool CopiedShown(Row r) => ReferenceEquals(_copied, r) && Clock() - _copiedAt < (long)(CopiedSec * Stopwatch.Frequency);
+    private bool ConfirmArmed(Row r)
+        => RustHost.KpIsWindowActive(ReferenceEquals(_confirm, r), Clock(), _confirmAt, (long)(KnobButton.ConfirmSec * Stopwatch.Frequency));
+    private bool CopiedShown(Row r)
+        => RustHost.KpIsWindowActive(ReferenceEquals(_copied, r), Clock(), _copiedAt, (long)(CopiedSec * Stopwatch.Frequency));
 
     // ---- geometry shared by draw and hit-test ----
 
@@ -1108,8 +1093,7 @@ public sealed partial class KnobPanel
     private int NavAt(ScrollColumn col, int count, float mx, float my)
     {
         if (!col.Contains(mx, my) || col.OverBar(mx, my)) return -1;
-        int i = (int)((col.ToContent(my) - 0.4f * Em) / NavH);
-        return i >= 0 && i < count ? i : -1;
+        return RustHost.KpNavHit(col.ToContent(my), Em, NavH, count);
     }
 
     /// <summary>Screen y a row's top is drawn at.</summary>
@@ -1200,7 +1184,8 @@ public sealed partial class KnobPanel
         y1 = cy + hy;
     }
 
-    private bool CanResetDot(Row r) => r.Kind == RowKind.Knob && r.K != null && !r.K.IsDefault && !Greyed(r);
+    private bool CanResetDot(Row r)
+        => RustHost.KpCanResetDot((byte)r.Kind, r.K != null, r.K?.IsDefault ?? true, Greyed(r));
 
     /// <summary>Tooltip for an off-default row's reset dot: names the preset rung when the knob ladders on a
     /// quality driver, else the knob's declared default.</summary>
@@ -1224,7 +1209,8 @@ public sealed partial class KnobPanel
     private float MarkX(Row r)
         => RowLeft(r) + (Body != null && r.Label.Length > 0 ? UiText.Measure(Body, r.Label[0]) : 0f) + 0.4f * Em;
 
-    private bool In(float mx, float my, float x0, float x1, float y0, float y1) => mx >= x0 && mx < x1 && my >= y0 && my < y1;
+    private bool In(float mx, float my, float x0, float x1, float y0, float y1)
+        => RustHost.KpRectContains(mx, my, x0, x1, y0, y1);
 
     // ---- input (cold) ----
 
@@ -1274,9 +1260,10 @@ public sealed partial class KnobPanel
         int c = CatAt(mx, my);
         if (c >= 0)
         {
-            if (CategoryPicked != null) CategoryPicked(c);
-            else if (c == Category) return true;
-            else Category = c;
+            int routed = RustHost.KpRouteCategoryClick(c, Category, Categories.Length, CategoryPicked != null);
+            if (routed < 0) return true;
+            if (CategoryPicked != null) CategoryPicked(routed);
+            else Category = routed;
             UiSound.PlaySelect();
             if (SearchActive)
             {
@@ -1312,7 +1299,8 @@ public sealed partial class KnobPanel
         if (r.Kind == RowKind.Accordion && r.AccordionKey != null)
         {
             UiSound.PlayButton();
-            if (!_openAccordions.Add(r.AccordionKey)) _openAccordions.Remove(r.AccordionKey);
+            bool openNow = RustHost.KpAccordionToggle(_openAccordions.Contains(r.AccordionKey));
+            if (openNow) _openAccordions.Add(r.AccordionKey); else _openAccordions.Remove(r.AccordionKey);
             LayoutRows();
             TriggerContentAnim();
             return true;
@@ -1617,23 +1605,20 @@ public sealed partial class KnobPanel
     private void SetSliderFromX(Row r, float mx)
     {
         TrackRect(r, RowTop(r), out float x0, out float x1, out _);
-        float norm = x1 > x0 ? (mx - x0) / (x1 - x0) : 0f;
-        norm = norm < 0f ? 0f : norm > 1f ? 1f : norm;
+        float norm = RustHost.KpSliderXToNorm(mx, x0, x1);
         if (r.K == null) { Apply(r, r.Min + norm * (r.Max - r.Min)); return; }
         if (r.Kind == RowKind.Channel) { SetChannel(r, (int)MathF.Round(norm * 255f)); return; }
         switch (r.K)
         {
             case Knob<float> kf:
             {
-                float v = kf.Min + norm * (kf.Max - kf.Min);
-                if (kf.Step > 0f) v = kf.Min + MathF.Round((v - kf.Min) / kf.Step) * kf.Step;
+                float v = RustHost.KpSliderSnapF32(norm, kf.Min, kf.Max, kf.Step);
                 if (v != kf.V) { kf.Set(v); if (kf.Effect == Effect.Restart) RefreshRestartSummary(); }
                 break;
             }
             case Knob<int> ki:
             {
-                int v = ki.Min + (int)MathF.Round(norm * (ki.Max - ki.Min));
-                if (ki.Step > 1) v = ki.Min + (int)MathF.Round((v - ki.Min) / (float)ki.Step) * ki.Step;
+                int v = RustHost.KpSliderSnapI32(norm, ki.Min, ki.Max, ki.Step);
                 if (v != ki.V) { ki.Set(v); if (ki.Effect == Effect.Restart) RefreshRestartSummary(); }
                 break;
             }
@@ -1651,9 +1636,7 @@ public sealed partial class KnobPanel
     private static void SetChannel(Row r, int v)
     {
         if (r.K is not Knob<uint> ku || r.Channel < 0) return;
-        v = v < 0 ? 0 : v > 255 ? 255 : v;
-        int shift = 8 * (3 - r.Channel);
-        uint next = (ku.V & ~(0xFFu << shift)) | ((uint)v << shift);
+        uint next = RustHost.KpPackRgbaChannel(ku.V, r.Channel, v);
         if (next != ku.V)
         {
             ThemeTransition.BeginSuppress();

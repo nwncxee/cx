@@ -144,7 +144,8 @@ internal static class MapPolicy
     {
         lock (_s.Lock)
         {
-            if (_s.Pings.Count >= MaxPings) _s.Pings.RemoveAt(0);
+            int evict = RustHost.MapPingEvictCount(_s.Pings.Count);
+            if (evict > 0) _s.Pings.RemoveRange(0, Math.Min(evict, _s.Pings.Count));
             _s.Pings.Add(new MapPing
             {
                 Area = string.IsNullOrEmpty(area) ? "*" : area,
@@ -153,7 +154,7 @@ internal static class MapPolicy
                 Label = label,
                 Color = color,
                 StartSec = nowSec,
-                DurationSec = Math.Clamp(durSec, 1f, 15f),
+                DurationSec = RustHost.MapClampPingDurationSec(durSec),
             });
             _s.Version++;
         }
@@ -210,7 +211,7 @@ internal static class MapPolicy
     internal static bool SetMarker(string id, string value)
     {
         string key = MarkerPrefix + id;
-        if (string.IsNullOrWhiteSpace(id) || id.Length > 64)
+        if (!RustHost.MapMarkerIdValid(id))
             return Refuse(key, value, "marker id must be 1..64 characters");
         if (value.Length == 0)
         {
@@ -247,7 +248,7 @@ internal static class MapPolicy
 
             lock (_s.Lock)
             {
-                if (!_s.Markers.ContainsKey(id) && _s.Markers.Count >= MaxMarkers)
+                if (!RustHost.MapCanInsertMarker(_s.Markers.ContainsKey(id), _s.Markers.Count))
                     return Refuse(key, value, $"marker limit ({MaxMarkers}) reached");
                 _s.Markers[id] = m;
                 _s.Version++;
@@ -307,7 +308,7 @@ internal static class MapPolicy
 
         lock (_s.Lock)
         {
-            if (!_s.Overlays.ContainsKey(areaKey) && _s.Overlays.Count >= MaxOverlays)
+            if (!RustHost.MapCanInsertOverlay(_s.Overlays.ContainsKey(areaKey), _s.Overlays.Count))
                 return Refuse(fullKey, value, $"overlay limit ({MaxOverlays}) reached");
             _s.Overlays[areaKey] = new ServerMapOverlay { Key = areaKey, ResRef = resref, Alpha = alpha, Fog = fog };
             _s.Version++;
@@ -404,12 +405,7 @@ internal static class MapPolicy
             }
             sync = _s.ServerTime;
         }
-        double elapsed = Math.Max(0.0, nowMonoSec - sync.AnchorMonoSec);
-        double total = (sync.BaseSecondsOfDay + elapsed * sync.Timescale) % 86400.0;
-        if (total < 0.0) total += 86400.0;
-        int secInt = (int)Math.Floor(total);
-        hour = (secInt / 3600) % 24;
-        minute = (secInt / 60) % 60;
+        RustHost.MapInferServerClock(sync.BaseSecondsOfDay, sync.AnchorMonoSec, sync.Timescale, nowMonoSec, out hour, out minute);
         label = sync.Label;
         return true;
     }
@@ -507,20 +503,7 @@ internal static class MapPolicy
     }
 
     private static bool TryParseClockHms(string s, out double secondsOfDay)
-    {
-        secondsOfDay = 0.0;
-        string[] parts = s.Trim().Split(':');
-        if (parts.Length is < 2 or > 3) return false;
-        if (!int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int h) || h < 0 || h > 23)
-            return false;
-        if (!int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int m) || m < 0 || m > 59)
-            return false;
-        int sec = 0;
-        if (parts.Length == 3 && (!int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out sec) || sec < 0 || sec > 59))
-            return false;
-        secondsOfDay = h * 3600.0 + m * 60.0 + sec;
-        return true;
-    }
+        => RustHost.MapTryParseClockHms(s, out secondsOfDay);
 
     private static void ReleaseTime(string prefix)
     {
@@ -632,45 +615,10 @@ internal static class MapPolicy
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
 
-    internal static string SanitizeResRef(string raw)
-    {
-        Span<char> buf = stackalloc char[16];
-        int n = 0;
-        foreach (char c in raw.Trim())
-        {
-            if (n >= 16) break;
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')
-                buf[n++] = char.ToLowerInvariant(c);
-        }
-        return n == 0 ? "" : new string(buf[..n]);
-    }
+    internal static string SanitizeResRef(string raw) => RustHost.MapSanitizeResRef(raw);
 
-    private static MapMarkerShape ParseShape(string? s) => (s ?? "").Trim().ToLowerInvariant() switch
-    {
-        "circle" or "dot" => MapMarkerShape.Circle,
-        "star" => MapMarkerShape.Star,
-        "triangle" or "tri" => MapMarkerShape.Triangle,
-        "flag" or "quest" => MapMarkerShape.Flag,
-        "skull" or "boss" => MapMarkerShape.Skull,
-        _ => MapMarkerShape.Diamond,
-    };
+    private static MapMarkerShape ParseShape(string? s) => (MapMarkerShape)RustHost.MapParseShape(s);
 
     internal static bool TryParseHexColor(string? s, out (float R, float G, float B, float A) rgba)
-    {
-        rgba = (1f, 1f, 1f, 1f);
-        if (string.IsNullOrWhiteSpace(s)) return false;
-        ReadOnlySpan<char> hex = s.AsSpan().Trim();
-        if (hex.Length > 0 && hex[0] == '#') hex = hex[1..];
-        if (hex.Length != 6 && hex.Length != 8) return false;
-        if (!uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint v)) return false;
-        if (hex.Length == 6)
-        {
-            rgba = (((v >> 16) & 0xFF) / 255f, ((v >> 8) & 0xFF) / 255f, (v & 0xFF) / 255f, 1f);
-        }
-        else
-        {
-            rgba = (((v >> 24) & 0xFF) / 255f, ((v >> 16) & 0xFF) / 255f, ((v >> 8) & 0xFF) / 255f, (v & 0xFF) / 255f);
-        }
-        return true;
-    }
+        => RustHost.MapTryParseHexColor(s, out rgba);
 }

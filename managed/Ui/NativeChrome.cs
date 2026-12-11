@@ -65,12 +65,11 @@ public static class NativeChrome
     }
 
     /// <summary>The bar's width at <paramref name="scale"/>, whole px.</summary>
-    public static float BarWidth(float scale) => MathF.Round(BarPx * scale);
+    public static float BarWidth(float scale) => RustHost.UiChromeNativeBarWidth(scale);
 
     /// <summary>The untinted tint at <paramref name="alpha"/>: what a part faded with its window draws with
     /// (<see cref="Skin.Flush"/>'s alpha is the whole batch's, so a fading element passes its own).</summary>
-    public static uint White(float alpha)
-        => 0xffffff00u | (uint)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);  // not-an-offset: an rgba tint
+    public static uint White(float alpha) => RustHost.UiChromeNativeWhiteTint(alpha);
 
     /// <summary><c>nui_slider</c>'s width over its height (12x16): the slider cursor is stretched whole into that shape.</summary>
     public const float SliderAspect = 0.75f;
@@ -79,40 +78,27 @@ public static class NativeChrome
     /// <paramref name="y0"/>..<paramref name="y1"/>), arrows square at both ends; false when everything fits.</summary>
     public static bool ThumbRect(float x0, float y0, float x1, float y1, float top, float view, float total,
                                  out float tx0, out float ty0, out float tx1, out float ty1)
-    {
-        float w = x1 - x0, t0 = y0 + w, th = y1 - y0 - 2f * w;
-        tx0 = x0 + PadX; tx1 = x1 - PadX; ty0 = ty1 = t0;
-        if (total <= view || view <= 0f || th <= 0f) return false;
-        float h = MathF.Max(MinThumb, th * view / total - 2f * PadY);
-        float travel = MathF.Max(0f, th - 2f * PadY - h), max = total - view;
-        ty0 = t0 + PadY + travel * Math.Clamp(top / max, 0f, 1f);
-        ty1 = ty0 + h;
-        return true;
-    }
+        => RustHost.UiChromeNativeThumbRect(x0, y0, x1, y1, top, view, total, out tx0, out ty0, out tx1, out ty1);
 
     /// <summary>nuklear's <c>scroll_step</c>: an arrow press moves a tenth of the view.</summary>
     public const float ArrowStep = 0.1f;
 
     /// <summary>Which arrow of a vertical bar <paramref name="py"/> presses: -1 up, 1 down, 0 the track. NUI steps the
     /// view on an arrow; it never drags from one.</summary>
-    public static int Arrow(float y0, float y1, float w, float py) => py < y0 + w ? -1 : py >= y1 - w ? 1 : 0;
+    public static int Arrow(float y0, float y1, float w, float py) => RustHost.UiChromeNativeScrollbarArrow(y0, y1, w, py);
 
     /// <summary>The trough, both arrows and, when the content overflows, the tiled thumb (white
     /// <paramref name="hot"/>, the header-label grey idle), modulated by <paramref name="alpha"/>.</summary>
     public static void Scrollbar(Skin skin, float x0, float y0, float x1, float y1, float top, float view, float total, bool hot, float alpha = 1f)
     {
-        if (alpha <= 0.005f) return;
+        if (!RustHost.UiChromeAlphaVisible(alpha)) return;
         float w = x1 - x0;
         uint tint = White(alpha);
         skin.Draw(Trough, x0, y0, x1, y1, tint);
         skin.Draw(Up, x0, y0, x1, y0 + w, tint);
         skin.Draw(Down, x0, y1 - w, x1, y1, tint);
         if (ThumbRect(x0, y0, x1, y1, top, view, total, out float tx0, out float ty0, out float tx1, out float ty1))
-        {
-            byte a = (byte)Math.Clamp((int)(alpha * 255f + 0.5f), 0, 255);
-            uint thumbTint = (hot ? 0xffffff00u : 0xc8c8c800u) | a;  // not-an-offset: rgba tints
-            skin.Draw(Thumb, tx0, ty0, tx1, ty1, thumbTint);
-        }
+            skin.Draw(Thumb, tx0, ty0, tx1, ty1, RustHost.UiChromeNativeScrollbarThumbTint(hot, alpha));
     }
 
     /// <summary>Off-device. Oracle: the engine's scrollbar geometry as hand-written numbers (18 px bar, 4/2 padding,

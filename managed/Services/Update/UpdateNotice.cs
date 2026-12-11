@@ -73,9 +73,16 @@ internal sealed class UpdateNotice
             if (m == null) { _log.Info("UpdateNotice: the update notice was refused: not a cx-update notice"); return; }
             if (!Newer(m.Version, _running)) return;
             if (_k.Found.V != m.Version) _k.Found.Set(m.Version);
-            if (!Beyond(m.Version, _k.Muted.V)) return;
+            byte gate = RustHost.UpdateNoticeGate(
+                RustHost.UpdateConsentYes,
+                sigVerified: true,
+                manifestValid: true,
+                isNewer: true,
+                beyondMuted: Beyond(m.Version, _k.Muted.V),
+                beyondSeen: Beyond(m.Version, _k.Seen.V));
+            if (gate is not (RustHost.UpdateGatePublishSilent or RustHost.UpdateGatePublishBadge)) return;
             Notice = m;
-            if (Beyond(m.Version, _k.Seen.V)) _gear.Raise(this, NewTip(m.Version), _k.Group);
+            if (gate == RustHost.UpdateGatePublishBadge) _gear.Raise(this, NewTip(m.Version), _k.Group);
         }
         catch (Exception e)
         {
@@ -112,7 +119,7 @@ internal sealed class UpdateNotice
     }
 
     /// <summary>Whether <paramref name="v"/> is past the release a mark (seen, muted) names; an empty mark is passed by all.</summary>
-    private static bool Beyond(string v, string mark) => UpdateManifest.Parse3(mark) == null || Newer(v, mark);
+    private static bool Beyond(string v, string mark) => UpdateManifest.BeyondMark(v, mark);
 
     /// <summary>Whether <paramref name="found"/>'s X.Y.Z is past <paramref name="running"/>'s. A version either side
     /// cannot read (a build with no tag) is never newer, so it raises nothing.</summary>

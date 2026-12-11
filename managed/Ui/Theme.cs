@@ -25,40 +25,19 @@ public static class Theme
     /// <summary>A content palette's resref prefix; the rest of the resref is its id.</summary>
     public const string FilePrefix = "cxpal_";
 
-    private static readonly uint[] SlateRgb =
-    {
-        0x0d0f17, 0x2a3350, 0x1a1f29, 0x0a0c14, 0x0f121c, 0x1f2740, 0x192040, 0x335785, 0x4a78b4, 0x050508,  // not-an-offset: colours
-        0x38669e, 0xd8dee9, 0x8a93a6, 0x5a6274, 0xb8c0cc, 0xeaf0f8, 0x2a2f3d, 0x3a4460, 0x2f3850, 0x1e2333,  // not-an-offset: colours
-        0x05060a, 0x10141f, 0x1a160e, 0x3a3020, 0xd9a35a, 0x6c7385, 0x3a3f4d, 0x7fb87a,                      // not-an-offset: colours
-    };
+    private const int RoleCount = 28;
 
-    /// <summary>Colours beside NWN's own GUI art, from the stock <c>nui_skin.tml</c>: black interiors, the
-    /// <c>#AD8E60</c> border gold, <c>#F8F8F8</c> text, <c>#C8C8C8</c> header labels, <c>nui_header</c>'s blue.</summary>
-    private static readonly uint[] NativeRgb =
-    {
-        0x000000, 0xad8e60, 0x1f4261, 0x000000, 0x0a0a0a, 0x522f13, 0x1a2333, 0xad8e60, 0xffcf64, 0x000000,  // not-an-offset: colours
-        0x1f4261, 0xf8f8f8, 0xc8c8c8, 0x8a8070, 0xb38650, 0xffffff, 0x2e2618, 0xb38650, 0x815537, 0x000000,  // not-an-offset: colours
-        0x000000, 0x0a0806, 0x1a160e, 0x3a3020, 0xd9a35a, 0x7a7060, 0x633e1e, 0x7fb87a,                      // not-an-offset: colours
-    };
-
-    private static readonly uint[] SlateRgba = Opaque(SlateRgb);
-    private static readonly uint[] NativeRgba = Opaque(NativeRgb);
-
-    private static uint[] Opaque(uint[] rgb)
-    {
-        var o = new uint[rgb.Length];
-        for (int i = 0; i < rgb.Length; i++) o[i] = (rgb[i] << 8) | 0xFFu;
-        return o;
-    }
+    private static readonly uint[] SlateRgba = RustHost.UiChromeBuildBuiltinPalette(0, RoleCount);
+    private static readonly uint[] NativeRgba = RustHost.UiChromeBuildNativePalette(RoleCount);
 
     /// <summary>The flat palettes, first = default: slate as drawn today, the rest its hue turned (ash drained).</summary>
     public static readonly Palette[] Palettes =
     {
         new("slate", "Slate", SlateRgba),
-        new("ember", "Ember", Shift(SlateRgba, 30f, 1f)),
-        new("moss", "Moss", Shift(SlateRgba, 120f, 0.75f)),
-        new("wine", "Wine", Shift(SlateRgba, 340f, 1f)),
-        new("ash", "Ash", Shift(SlateRgba, 0f, 0f)),
+        new("ember", "Ember", RustHost.UiChromeBuildBuiltinPalette(1, RoleCount)),
+        new("moss", "Moss", RustHost.UiChromeBuildBuiltinPalette(2, RoleCount)),
+        new("wine", "Wine", RustHost.UiChromeBuildBuiltinPalette(3, RoleCount)),
+        new("ash", "Ash", RustHost.UiChromeBuildBuiltinPalette(4, RoleCount)),
     };
 
     private sealed class ThemeState
@@ -79,7 +58,8 @@ public static class Theme
     public static uint[]? RgbaOf(string id)
     {
         if (id == Custom) return CustomRgba();
-        foreach (Palette p in Palettes) if (p.Id == id) return p.Rgba;
+        int builtin = RustHost.UiChromeBuiltinPresetIndex(id);
+        if (builtin >= 0 && builtin < Palettes.Length && Palettes[builtin].Id == id) return Palettes[builtin].Rgba;
         foreach (Palette p in _s.Found) if (p.Id == id) return p.Rgba;
         return null;
     }
@@ -110,12 +90,7 @@ public static class Theme
     }
 
     /// <summary>A palette id as a file or a server names it: 1-10 of a-z, 0-9 and _ (the resref is <c>cxpal_</c> + id).</summary>
-    public static bool ValidId(string id)
-    {
-        if (id.Length is 0 or > 10) return false;
-        foreach (char c in id) if (c is not ((>= 'a' and <= 'z') or (>= '0' and <= '9') or '_')) return false;
-        return true;
-    }
+    public static bool ValidId(string id) => RustHost.UiChromeValidPaletteId(id);
 
     /// <summary>True while the native look is chosen; an owner whose art fails to arm still draws flat.</summary>
     public static bool IsNative => _s.Native;
@@ -130,16 +105,10 @@ public static class Theme
     public static float AlphaF(Role r) => (_s.Rgba[(int)r] & 0xFF) / 255f;
     /// <summary>The current colour for <paramref name="r"/> as <c>rrggbbaa</c>, with <paramref name="a"/>
     /// scaled by the role's palette alpha (exact when either is 0xff).</summary>
-    public static uint Rgba(Role r, byte a = 0xff)
-    {
-        uint c = _s.Rgba[(int)r];
-        byte ra = (byte)(c & 0xFF);
-        byte eff = a == 0xff ? ra : ra == 0xff ? a : (byte)((a * ra + 127) / 255);
-        return (c & ~0xFFu) | eff;
-    }
+    public static uint Rgba(Role r, byte a = 0xff) => RustHost.UiChromeApplyRoleAlpha(_s.Rgba[(int)r], a);
     /// <summary>The stock NUI skin's colour for <paramref name="r"/> as <c>rrggbbaa</c>, whatever look is chosen: for what draws
     /// in place of a server's NUI window and must look like one.</summary>
-    public static uint NuiRgba(Role r, byte a = 0xff) => (NativeRgb[(int)r] << 8) | a;
+    public static uint NuiRgba(Role r, byte a = 0xff) => RustHost.UiChromeNuiRoleRgba((int)r, a);
 
     private static readonly Action CommitAction = CommitPending;
 
@@ -182,10 +151,8 @@ public static class Theme
 
     private static bool SameVisual(ThemeState a, ThemeState b)
     {
-        if (a.Native != b.Native || a.Rgba.Length != b.Rgba.Length) return false;
-        if (ReferenceEquals(a.Rgba, b.Rgba)) return true;
-        for (int i = 0; i < a.Rgba.Length; i++) if (a.Rgba[i] != b.Rgba[i]) return false;
-        return true;
+        if (ReferenceEquals(a.Rgba, b.Rgba)) return a.Native == b.Native;
+        return RustHost.UiChromeSameVisualPalettes(a.Native, a.Rgba, b.Native, b.Rgba);
     }
 
     /// <summary>Resolve a role identifier (<c>@accent</c>, case-insensitive) to <c>rrggbbaa</c> with the role's palette alpha.</summary>
@@ -199,34 +166,14 @@ public static class Theme
     /// <summary>The role a role identifier names, for a caller that keeps the role itself and resolves it per frame.</summary>
     public static bool TryRoleName(ReadOnlySpan<char> s, out Role role)
     {
-        role = default;
-        return s.Length >= 2 && s[0] == '@' && char.IsAsciiLetter(s[1]) && Enum.TryParse(s[1..], true, out role) && Enum.IsDefined(role);
-    }
-
-    private static uint[] Shift(uint[] src, float hue, float satMul)
-    {
-        var o = new uint[src.Length];
-        for (int i = 0; i < src.Length; i++)
+        int idx = RustHost.UiChromeParseAtRoleName(s);
+        if (idx < 0)
         {
-            var role = (Role)i;
-            o[i] = role is Role.Warn or Role.Ok or Role.StripBg or Role.StripBorder
-                ? src[i]
-                : (Rehue(src[i] >> 8, hue, satMul) << 8) | (src[i] & 0xFFu);
+            role = default;
+            return false;
         }
-        return o;
-    }
-
-    /// <summary>Keep lightness, set hue to <paramref name="hue"/> degrees, scale saturation.</summary>
-    private static uint Rehue(uint rgb, float hue, float satMul)
-    {
-        float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, b = (rgb & 0xFF) / 255f;
-        float max = MathF.Max(r, MathF.Max(g, b)), min = MathF.Min(r, MathF.Min(g, b)), l = (max + min) * 0.5f, d = max - min;
-        float s = d == 0f ? 0f : d / (1f - MathF.Abs(2f * l - 1f));
-        s = MathF.Min(1f, s * satMul);
-        float c = (1f - MathF.Abs(2f * l - 1f)) * s, h = hue / 60f, x = c * (1f - MathF.Abs(h % 2f - 1f)), m = l - c * 0.5f;
-        (float, float, float) t = (int)h switch { 0 => (c, x, 0f), 1 => (x, c, 0f), 2 => (0f, c, x), 3 => (0f, x, c), 4 => (x, 0f, c), _ => (c, 0f, x) };
-        static uint B(float v) => (uint)Math.Clamp(MathF.Round(v * 255f), 0f, 255f);
-        return (B(t.Item1 + m) << 16) | (B(t.Item2 + m) << 8) | B(t.Item3 + m);
+        role = (Role)idx;
+        return true;
     }
 
     /// <summary>Off-device. Oracles: hand-written literals -- slate restates today's chrome, ash is grey, the warning
@@ -235,7 +182,7 @@ public static class Theme
     {
         var check = new Checker(log);
         check.Expect(Palettes[0].Rgba[(int)Role.Accent] == 0x335785ffu && Palettes[0].Rgba[(int)Role.Tx] == 0xd8dee9ffu, "slate is today's chrome, opaque");
-        check.Expect(SlateRgb.Length == Enum.GetValues<Role>().Length && NativeRgb.Length == SlateRgb.Length, "every palette covers every role");
+        check.Expect(SlateRgba.Length == Enum.GetValues<Role>().Length && NativeRgba.Length == SlateRgba.Length, "every palette covers every role");
         uint ash = RgbaOf("ash")![(int)Role.Accent] >> 8;
         check.Expect(((ash >> 16) & 0xFF) == (ash & 0xFF) && ((ash >> 8) & 0xFF) == (ash & 0xFF), "ash is grey");
         foreach (Palette p in Palettes) check.Expect(p.Rgba[(int)Role.Warn] == 0xd9a35affu, $"{p.Id} keeps the warning colour");
@@ -243,7 +190,7 @@ public static class Theme
         check.Expect(((ember >> 16) & 0xFF) > (ember & 0xFF), "ember's accent is warm");
         check.Expect(TryRole("@ACCENT", out _) && TryRole("@tx2", out _), "role identifiers resolve case-insensitively");
         check.Expect(ValidId("my_pal2") && !ValidId("") && !ValidId("Caps") && !ValidId("elevenchars") && !ValidId("a-b"), "palette ids are 1-10 of a-z0-9_");
-        check.Expect(RgbaOf("nope") == null && RgbaOf(Custom)!.Length == SlateRgb.Length, "an unknown id has no colours; custom covers every role");
+        check.Expect(RgbaOf("nope") == null && RgbaOf(Custom)!.Length == SlateRgba.Length, "an unknown id has no colours; custom covers every role");
         check.Expect(!TryRole("@nope", out _) && !TryRole("accent", out _) && !TryRole("@7", out _), "a bad identifier is refused");
 
         string savedLook = UiKnobs.Look.V, savedPal = UiKnobs.Palette.V;

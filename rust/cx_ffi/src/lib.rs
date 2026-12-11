@@ -52,6 +52,12 @@ pub mod inventory_p14;
 pub mod overlays_p14;
 pub mod radial_quickbar_p14;
 pub mod service_tails_p14;
+pub mod knob_panel_p15;
+pub mod service_closure_p15;
+pub mod ui_chrome_p15;
+pub mod ui_fonts_p15;
+pub mod ui_host_p15;
+pub mod ui_widgets_p15;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {

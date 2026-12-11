@@ -25,29 +25,53 @@ public static class PaletteText
     {
         label = ""; error = "";
         rgba = (uint[])(baseOf("slate") ?? throw new InvalidOperationException("slate is built in")).Clone();
-        var set = new List<(Role, uint)>();
+        var set = new List<(int, uint)>();
         int n = 0;
         foreach (string raw in text.Split('\n'))
         {
             n++;
-            string line = raw.Trim().TrimStart('\uFEFF');
-            if (line.Length == 0 || line[0] == '#') continue;
-            int eq = line.IndexOf('=');
-            if (eq <= 0) { error = $"line {n}: not key=value"; return false; }
-            string key = line[..eq].Trim().ToLowerInvariant(), val = line[(eq + 1)..].Trim();
-            if (key == "name") { label = val.Length > 32 ? val[..32] : val; continue; }
-            if (key == "base")
+            byte[] utf8 = Encoding.UTF8.GetBytes(raw);
+            RustParsedPaletteLine p = RustHost.UiChromeParsePaletteLine(utf8);
+            switch (p.Kind)
             {
-                uint[]? b = baseOf(val.ToLowerInvariant());
-                if (b == null) { error = $"line {n}: no built-in palette '{val}'"; return false; }
-                rgba = (uint[])b.Clone();
-                continue;
+                case RustHost.PalLineEmpty:
+                    continue;
+                case RustHost.PalLineErrNoEq:
+                    error = $"line {n}: not key=value";
+                    return false;
+                case RustHost.PalLineName:
+                {
+                    string val = Encoding.UTF8.GetString(utf8, (int)p.ValStart, (int)(p.ValEnd - p.ValStart));
+                    int cap = RustHost.UiChromeClampLabelLen(val.Length);
+                    label = val.Length > cap ? val[..cap] : val;
+                    continue;
+                }
+                case RustHost.PalLineBase:
+                {
+                    string val = Encoding.UTF8.GetString(utf8, (int)p.ValStart, (int)(p.ValEnd - p.ValStart));
+                    uint[]? b = baseOf(val.ToLowerInvariant());
+                    if (b == null) { error = $"line {n}: no built-in palette '{val}'"; return false; }
+                    rgba = (uint[])b.Clone();
+                    continue;
+                }
+                case RustHost.PalLineErrBadRole:
+                {
+                    string key = Encoding.UTF8.GetString(utf8, (int)p.KeyStart, (int)(p.KeyEnd - p.KeyStart)).ToLowerInvariant();
+                    error = $"line {n}: '{key}' is not a colour role";
+                    return false;
+                }
+                case RustHost.PalLineErrBadHex:
+                {
+                    string val = Encoding.UTF8.GetString(utf8, (int)p.ValStart, (int)(p.ValEnd - p.ValStart));
+                    error = $"line {n}: '{val}' is not #RRGGBB or #RRGGBBAA";
+                    return false;
+                }
+                case RustHost.PalLineRole:
+                    set.Add((p.RoleIdx, p.Rgba));
+                    break;
             }
-            if (!Theme.TryRoleName("@" + key, out Role role)) { error = $"line {n}: '{key}' is not a colour role"; return false; }
-            if (!HexColour.TryParse(val, out uint c)) { error = $"line {n}: '{val}' is not #RRGGBB or #RRGGBBAA"; return false; }
-            set.Add((role, c));
         }
-        foreach (var (role, c) in set) rgba[(int)role] = c;
+        foreach (var (roleIdx, c) in set) _ = RustHost.UiChromeApplyPaletteSlot(rgba, roleIdx, c);
         return true;
     }
 
@@ -58,13 +82,7 @@ public static class PaletteText
         var sb = new StringBuilder("# CX palette: save as cxpal_<id>.txt in override/, or ship it in a hak or NWSync.\n");
         sb.Append("name=").Append(label).Append('\n');
         foreach (Role r in Enum.GetValues<Role>())
-        {
-            uint c = rgba[(int)r];
-            sb.Append(r.ToString().ToLowerInvariant()).Append("=#");
-            if ((c & 0xFFu) == 0xFFu) sb.Append((c >> 8).ToString("x6"));
-            else sb.Append(c.ToString("x8"));
-            sb.Append('\n');
-        }
+            sb.Append(RustHost.UiChromeFormatPaletteRoleLine((int)r, rgba[(int)r]));
         return sb.ToString();
     }
 

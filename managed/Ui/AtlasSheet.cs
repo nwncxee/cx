@@ -45,7 +45,7 @@ public sealed unsafe class AtlasSheet
     /// respecifies the texture, the AMD/Mesa mip trap). <c>Mips[0]</c> is level 1.</summary>
     public byte[][] Mips = Array.Empty<byte[]>(), FieldMips = Array.Empty<byte[]>();
     /// <summary>Bytes of every level of both planes: 2 × side² × (1 + 1/4 + 1/16).</summary>
-    public int Bytes { get { int n = 0; for (int l = 0; l < MipLevels; l++) n += 2 * (Side >> l) * (Side >> l); return n; } }
+    public int Bytes => RustHost.UiAtlasTotalBytes(Side);
     private readonly ConcurrentDictionary<(string, float), GlyphAtlas> _faces = new();
 
     private sealed record DirtyPatch(int Seq, int Y0, int Y1, DirtyPatch? Prev);
@@ -73,12 +73,9 @@ public sealed unsafe class AtlasSheet
     /// false when no append since that sequence altered any texel rows.</summary>
     public bool DirtyBandSince(int sinceSeq, out int y0, out int y1)
     {
-        y0 = int.MaxValue; y1 = 0;
+        y0 = 0; y1 = 0;
         for (DirtyPatch? p = System.Threading.Volatile.Read(ref _patches); p != null && p.Seq > sinceSeq; p = p.Prev)
-        {
-            if (p.Y0 < y0) y0 = p.Y0;
-            if (p.Y1 > y1) y1 = p.Y1;
-        }
+            RustHost.UiAtlasDirtyBandUnion(y0, y1, p.Y0, p.Y1, Side, out y0, out y1);
         return y1 > y0;
     }
 
@@ -109,6 +106,7 @@ public sealed unsafe class AtlasSheet
 
         private NativePacker _p;
         public Shelf(int side) { cxrs_shelf_init(side, Pad, out _p); }
+        internal Shelf(int side, int pad, int x, int y, int rowH) { _p = new NativePacker { Side = side, Pad = pad, X = x, Y = y, RowH = rowH }; }
         public bool TryPlace(int w, int h, out int x, out int y)
         {
             byte ok = cxrs_shelf_try_place(ref _p, w, h, out var r);
@@ -160,17 +158,24 @@ public sealed unsafe class AtlasSheet
     /// <summary>Pack boxes into a square, doubling the side on overflow, and return the live shelf cursor after placement.</summary>
     private static int Pack(Span<Box> boxes, int side, out int solidX, out int solidY, out Shelf placed)
     {
-        for (; side <= MaxSide; side *= 2)
+        int n = boxes.Length;
+        int[] ws = n > 0 ? new int[n] : Array.Empty<int>();
+        int[] hs = n > 0 ? new int[n] : Array.Empty<int>();
+        int[] xs = n > 0 ? new int[n] : Array.Empty<int>();
+        int[] ys = n > 0 ? new int[n] : Array.Empty<int>();
+        for (int i = 0; i < n; i++) { ws[i] = boxes[i].W; hs[i] = boxes[i].H; }
+        int fitted = RustHost.UiAtlasPackBoxesGrow(ws, hs, side, xs, ys, out RustPackPlanResult plan);
+        if (fitted <= 0)
         {
-            var shelf = new Shelf(side);
-            if (!shelf.TryPlace(SolidSide, SolidSide, out solidX, out solidY)) continue;
-            bool ok = true;
-            for (int i = 0; i < boxes.Length && ok; i++) ok = shelf.TryPlace(boxes[i].W, boxes[i].H, out boxes[i].X, out boxes[i].Y);
-            if (ok) { placed = shelf; return side; }
+            solidX = solidY = 0;
+            placed = default;
+            return 0;
         }
-        solidX = solidY = 0;
-        placed = default;
-        return 0;
+        for (int i = 0; i < n; i++) { boxes[i].X = xs[i]; boxes[i].Y = ys[i]; }
+        solidX = plan.SolidX;
+        solidY = plan.SolidY;
+        placed = new Shelf(plan.PackerSide, plan.PackerPad, plan.PackerX, plan.PackerY, plan.PackerRowH);
+        return fitted;
     }
 
     private static bool StbttReady => EngineFn.StbttInitFont != null && EngineFn.StbttScaleForPixelHeight != null
@@ -179,16 +184,7 @@ public sealed unsafe class AtlasSheet
 
     /// <summary>Interleave rows <c>[y0, y1)</c> of <paramref name="pixels"/> and <paramref name="field"/> into <paramref name="rg8"/>.</summary>
     private static void SyncRg8Rows(byte[] pixels, byte[] field, byte[] rg8, int side, int y0, int y1)
-    {
-        int start = Math.Max(0, y0) * side;
-        int end = Math.Min(side, y1) * side;
-        Span<byte> px = pixels, fd = field, rg = rg8;
-        for (int s = start, d = start * 2; s < end; s++, d += 2)
-        {
-            rg[d] = px[s];
-            rg[d + 1] = fd[s];
-        }
-    }
+        => RustHost.UiAtlasInterleaveRg8Rows(pixels, field, rg8, side, y0, y1);
 
     /// <summary>Maximum font pixel height and maximum padded glyph SDF dimension accepted by <see cref="MeasureFaces"/>;
     /// keeps <c>w * h</c> well below 32-bit overflow inside the engine's <c>stbtt_GetGlyphSDF</c>.</summary>
@@ -202,15 +198,17 @@ public sealed unsafe class AtlasSheet
 
     [DllImport("cxrs")] private static extern uint cxrs_sfnt_glyph_points(byte* b, nuint len, int index, uint glyph);
 
-    /// <summary>The distance-field work of glyph <paramref name="glyph"/> (codepoint <paramref name="cp"/>) at
-    /// <paramref name="scale"/>: its padded box's pixels times its points. Zero for a box <c>RunSlice</c> skips.</summary>
-    private static long SdfWork(byte* fi, byte* font, in FaceRequest r, int cp, int glyph, float scale)
+    /// <summary>Accumulate glyph <paramref name="glyph"/>'s SDF pixel-point work and verify it stays within <paramref name="budget"/>.</summary>
+    private static bool CheckSdfBudget(byte* fi, byte* font, in FaceRequest r, int cp, int glyph, float scale,
+                                       ref long sdfWork, long budget)
     {
         int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         EngineFn.StbttGetCodepointBitmapBox(fi, cp, scale, scale, &x0, &y0, &x1, &y1);
-        long w = (long)x1 - x0 + 2L * SdfPad, h = (long)y1 - y0 + 2L * SdfPad;
-        if (w <= 2L * SdfPad || h <= 2L * SdfPad || w > MaxGlyphDim || h > MaxGlyphDim) return 0;
-        return w * h * cxrs_sfnt_glyph_points(font, (nuint)r.Font.Length, r.Index, (uint)glyph);
+        long bw = (long)x1 - x0, bh = (long)y1 - y0;
+        uint pts = bw > 0 && bh > 0 && bw + 2L * SdfPad <= MaxGlyphDim && bh + 2L * SdfPad <= MaxGlyphDim
+            ? cxrs_sfnt_glyph_points(font, (nuint)r.Font.Length, r.Index, (uint)glyph)
+            : 0u;
+        return RustHost.UiAtlasSdfBudgetStep(sdfWork, x0, y0, x1, y1, pts, budget, out sdfWork);
     }
 
     /// <summary>Measure glyphs for each request in <paramref name="reqs"/> using native <c>stbtt_fontinfo</c> buffers.</summary>
@@ -269,7 +267,7 @@ public sealed unsafe class AtlasSheet
                         if (r.IconsOnly) { face.Store(cp, new Glyph { Advance = advance }); continue; }   // no fill source: blank
                         missing.Add((f, cp, ri, advance)); continue;
                     }
-                    if (glyph > 0 && (sdfWork += SdfWork(fi, fn, r, cp, glyph, scale)) > sdfBudget)
+                    if (glyph > 0 && !CheckSdfBudget(fi, fn, r, cp, glyph, scale, ref sdfWork, sdfBudget))
                     {
                         log?.Always($"AtlasSheet: refused font '{r.Typeface}' at {r.Px} px -- its glyphs' distance fields pass the bake budget ({sdfBudget} pixel-points)");
                         return false;
@@ -342,25 +340,24 @@ public sealed unsafe class AtlasSheet
     private static void RasterizeBoxes(Span<Box> bs, IntPtr[] infos, byte[] pixels, byte[] field, int side, GlyphAtlas[] faces,
                                        out int dirtyY0, out int dirtyY1)
     {
-        dirtyY0 = int.MaxValue; dirtyY1 = 0;
+        dirtyY0 = 0; dirtyY1 = 0;
         foreach (ref Box b in bs)
         {
             Native.CopyRows(b.Field, b.W, b.H, field, side, b.X, b.Y);
             // the coverage box sits inside the field's padded one; clamped so a box stb rounds differently cannot spill
-            int ox = Math.Max(b.Cx0 - b.X0, 0), oy = Math.Max(b.Cy0 - b.Y0, 0);
-            int cw = Math.Min(b.Cx1 - b.Cx0, b.W - ox), ch = Math.Min(b.Cy1 - b.Cy0, b.H - oy);
-            if (cw > 0 && ch > 0)
+            RustCoverageSubrect sub = RustHost.UiAtlasClampCoverageSubrect(b.X0, b.Y0, b.W, b.H, b.Cx0, b.Cy0, b.Cx1, b.Cy1);
+            if (sub.Cw > 0 && sub.Ch > 0)
             {
-                int pixAt = (b.Y + oy) * side + b.X + ox;
+                int pixAt = (b.Y + sub.Oy) * side + b.X + sub.Ox;
                 fixed (byte* px = pixels.AsSpan(pixAt))
-                    EngineFn.StbttMakeCodepointBitmap((byte*)infos[b.Face], px, cw, ch, side, b.Scale, b.Scale, b.Cp);
+                    EngineFn.StbttMakeCodepointBitmap((byte*)infos[b.Face], px, sub.Cw, sub.Ch, side, b.Scale, b.Scale, b.Cp);
             }
-            if (b.Y < dirtyY0) dirtyY0 = b.Y;
-            if (b.Y + b.H > dirtyY1) dirtyY1 = b.Y + b.H;
+            RustHost.UiAtlasDirtyBandUnion(dirtyY0, dirtyY1, b.Y, b.Y + b.H, side, out dirtyY0, out dirtyY1);
+            (float u0, float v0, float u1, float v1) = RustHost.UiGlyphUvRect(b.X, b.Y, b.W, b.H, side);
             faces[b.Face].Store(b.Cp, new Glyph
             {
-                U0 = b.X / (float)side, V0 = b.Y / (float)side,
-                U1 = (b.X + b.W) / (float)side, V1 = (b.Y + b.H) / (float)side,
+                U0 = u0, V0 = v0,
+                U1 = u1, V1 = v1,
                 W = b.W, H = b.H, XOff = b.X0, YOff = b.Y0, Advance = b.Advance,
             });
         }
@@ -424,7 +421,7 @@ public sealed unsafe class AtlasSheet
             sheet.Field = new byte[side * side];
             sheet.Rg8 = new byte[side * side * 2];
             for (int y = 0; y < SolidSide; y++) for (int x = 0; x < SolidSide; x++) sheet.Pixels[(sy + y) * side + sx + x] = sheet.Field[(sy + y) * side + sx + x] = 255;
-            float su = (sx + SolidSide * 0.5f) / side, sv = (sy + SolidSide * 0.5f) / side;
+            (float su, float sv) = RustHost.UiSolidBlockUv(sx, sy, side);
 
             RasterizeBoxes(bs, infos, sheet.Pixels, sheet.Field, side, faces, out _, out _);
             SyncRg8Rows(sheet.Pixels, sheet.Field, sheet.Rg8, side, 0, side);
@@ -498,7 +495,7 @@ public sealed unsafe class AtlasSheet
                     dirtyY0 = Math.Max(0, y0);
                     dirtyY1 = Math.Min(Side, y1);
                     SyncRg8Rows(Pixels, Field, Rg8, Side, dirtyY0, dirtyY1);
-                    int nextSeq = _patchSeq + 1;
+                    int nextSeq = RustHost.UiAtlasAdvanceEpoch(_patchSeq);
                     System.Threading.Volatile.Write(ref _patches, new DirtyPatch(nextSeq, dirtyY0, dirtyY1, _patches));
                     System.Threading.Volatile.Write(ref _patchSeq, nextSeq);
                 }
@@ -551,12 +548,7 @@ public sealed unsafe class AtlasSheet
         {
             int d = s >> 1;
             var dst = new byte[d * d];
-            for (int y = 0; y < d; y++)
-                for (int x = 0; x < d; x++)
-                {
-                    int i = (2 * y) * s + 2 * x;
-                    dst[y * d + x] = (byte)((src[i] + src[i + 1] + src[i + s] + src[i + s + 1] + 2) >> 2);
-                }
+            RustHost.UiAtlasBuildMipLevel(src, s, dst);
             mips[l] = dst; src = dst; s = d;
         }
         return mips;

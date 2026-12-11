@@ -60,7 +60,7 @@ public sealed unsafe class HeldImageService : IExtenderService
     private static HeldState _s = new();
 
     /// <summary>Is a hold up with a cursor of its own, so the pointer shows <see cref="HeldCursor"/> wherever it is? Needs the cursor fold.</summary>
-    internal static bool HoldsCursor => _s.Cursor && _s.CursorId >= 0;
+    internal static bool HoldsCursor => RustHost.HeldHoldsCursor(_s.Cursor, _s.CursorId);
     internal static int HeldCursor => _s.CursorId;
 
     public void Initialize(ExtenderLog log, HookService hooks)
@@ -164,13 +164,17 @@ public sealed unsafe class HeldImageService : IExtenderService
     internal static void OnPress()
     {
         HeldState s = _s;
-        if (!s.Ready || HeldPicks.Count == 0 || !NuiKnobs.Enabled.V || !NuiKnobs.HeldImage.V) return;
+        if (RustHost.NuiItemsRoutePress(s.Ready, HeldPicks.Count, NuiKnobs.Enabled.V, NuiKnobs.HeldImage.V, dragOwns: false, hasPick: true) != RustHost.NuiPressEmitPick)
+            return;
         if (!NuiHitTest.TryGet(out NuiHit hit)) return;
         Span<char> id = stackalloc char[NuiHit.TokenCap];
         int n = System.Text.Encoding.UTF8.GetChars(hit.Token(), id);
         if (n == 0) return;
-        string? image = PickOnPress(new string(id[..n]), s.DragOwns);
-        if (image != null) s.PickReq = image;
+        string tok = new string(id[..n]);
+        bool dragOwns = s.DragOwns != null && s.DragOwns(tok);
+        string? image = dragOwns ? null : HeldPicks.Find(tok);
+        if (RustHost.NuiItemsRoutePress(s.Ready, HeldPicks.Count, NuiKnobs.Enabled.V, NuiKnobs.HeldImage.V, dragOwns, image != null) == RustHost.NuiPressEmitPick)
+            s.PickReq = image;
     }
 
     /// <summary>A drag started (called from the input hook): from the next frame, <paramref name="image"/> follows the pointer at full
@@ -220,7 +224,8 @@ public sealed unsafe class HeldImageService : IExtenderService
         s.LookEpoch = epoch;
         s.SizePx = ServerPolicy.Int(SizeKey, (int)DefaultSizePx, MinSizePx, MaxSizePx);
         string cursor = ServerPolicy.Str(CursorKey, "");
-        s.CursorId = cursor == "none" ? -1 : int.TryParse(cursor, out int id) && id is >= 0 and <= MaxCursorId ? id : Bad(cursor);
+        int parsedCursor = RustHost.HeldParseCursor(cursor, out bool badCursor);
+        s.CursorId = badCursor ? Bad(cursor) : parsedCursor;
         s.Opacity = ServerPolicy.Float(OpacityKey, DefaultOpacity, 0f, 1f);
         s.PickOpacity = ServerPolicy.Float(PickOpacityKey, DefaultPickOpacity, 0f, 1f);
         s.Dx = ServerPolicy.Float(DxKey, 0f, -MaxOffsetPx, MaxOffsetPx);
@@ -271,9 +276,9 @@ public sealed unsafe class HeldImageService : IExtenderService
     private static void TryProbe(HeldState s)
     {
         long drawn = NuiService.Activity.Drawn;
-        bool drawing = drawn != s.SeenDrawn;
+        long prevSeen = s.SeenDrawn;
         s.SeenDrawn = drawn;
-        if (s.ProbeDone || !drawing || Environment.TickCount64 - s.Born < ProbeAfterMs) return;
+        if (!RustHost.HeldShouldProbe(s.ProbeDone, drawn, prevSeen, Environment.TickCount64, s.Born)) return;
         s.ProbeDone = true;
         string probe = NuiKnobs.HeldProbe.Boot;
         if (probe.Length > 0) ServerPolicy.Set(Key, probe);

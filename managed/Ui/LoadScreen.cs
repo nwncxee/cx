@@ -90,26 +90,22 @@ internal static class LoadScreen
         _bakedCaption = _caption; _bakedSkip = skipOpen; _bakedEpoch = TextRig.AtlasEpoch; _bakedTheme = Theme.Epoch;
 
         _fg.Reset(atlas.SolidU, atlas.SolidV);
-        float y0;
-        if (panel) y0 = h - atlas.LineHeight * (skipOpen ? 3.6f : 2.2f);
-        else
+        const string skip = "Press Escape to skip";
+        float sw = skipOpen ? UiText.Measure(atlas, skip) : 0f;
+        RustLoadScreenLayout lay = RustHost.UiHostLoadScreenLayout(
+            w, h, Metrics.Scale, atlas.LineHeight, atlas.Ascent, sw, panel, skipOpen);
+        if (!panel)
         {
             PanelChrome.Fill(_fg, 0f, 0f, w, h, BgRgb);
-            float barW = MathF.Min(w * 0.5f, 640f * Metrics.Scale), barH = 10f * Metrics.Scale;
-            float x0 = (w - barW) * 0.5f;
-            y0 = h * 0.72f;
-            PanelChrome.Fill(_fg, x0, y0, x0 + barW, y0 + barH, Theme.Rgb(Role.Track));
-            PanelChrome.Fill(_fg, x0, y0, x0 + barW * shown, y0 + barH, Theme.Rgb(Role.Accent));
-            y0 -= atlas.LineHeight * 0.6f;
+            PanelChrome.Fill(_fg, lay.BarX0, lay.BarY0, lay.BarX0 + lay.BarW, lay.BarY0 + lay.BarH, Theme.Rgb(Role.Track));
+            PanelChrome.Fill(_fg, lay.BarX0, lay.BarY0, lay.BarX0 + lay.BarW * shown, lay.BarY0 + lay.BarH, Theme.Rgb(Role.Accent));
         }
-        _fg.Outline = panel ? MathF.Max(1f, 1.5f * Metrics.Scale) : 0f;
-        UiText.Draw(_fg, atlas, _caption, (w - UiText.Measure(atlas, _caption)) * 0.5f, y0, CaptionRgb, w);
+        _fg.Outline = lay.Outline;
+        UiText.Draw(_fg, atlas, _caption, (w - UiText.Measure(atlas, _caption)) * 0.5f, lay.CaptionY, CaptionRgb, w);
         if (skipOpen)
         {
-            const string skip = "Press Escape to skip";
-            float sw = UiText.Measure(atlas, skip), sx = (w - sw) * 0.5f, sy = y0 + atlas.LineHeight * 1.4f;
-            UiText.Draw(_fg, atlas, skip, sx, sy, SkipRgb, w);
-            _skipX0 = sx - 8f; _skipX1 = sx + sw + 8f; _skipY0 = sy - atlas.Ascent - 4f; _skipY1 = sy + atlas.LineHeight * 0.5f + 4f;
+            UiText.Draw(_fg, atlas, skip, (w - sw) * 0.5f, lay.SkipY, SkipRgb, w);
+            _skipX0 = lay.SkipX0; _skipX1 = lay.SkipX1; _skipY0 = lay.SkipY0; _skipY1 = lay.SkipY1;
         }
     }
 

@@ -28,21 +28,41 @@ public sealed class MenuGear
     public volatile bool Hovered;
     public float Angle, Spin, Bright;
 
+    private RustMenuGearState ToState() => new()
+    {
+        X = X,
+        Y = Y,
+        W = W,
+        H = H,
+        Angle = Angle,
+        Spin = Spin,
+        Bright = Bright,
+        Hovered = Hovered ? (byte)1 : (byte)0,
+    };
+
+    private void FromState(in RustMenuGearState s)
+    {
+        X = s.X; Y = s.Y; W = s.W; H = s.H;
+        Angle = s.Angle; Spin = s.Spin; Bright = s.Bright;
+    }
+
     /// <summary>Pin the glyph's box <paramref name="scale"/>-scaled inset into the lower-left of a
-    /// <paramref name="vpW"/>×<paramref name="vpH"/> viewport. The glyph is already baked at the scaled face,
-    /// so its W/H are the on-screen size; only the inset scales here.</summary>
+    /// <paramref name="vpW"/>×<paramref name="vpH"/> viewport.</summary>
     public void Layout(float vpW, float vpH, float scale, in Glyph g)
     {
-        float inset = InsetPx * scale;
-        W = g.W; H = g.H;
-        X = inset;
-        Y = vpH - inset - H;
+        RustMenuGearState s = ToState();
+        RustHost.UiHostGearLayout(ref s, vpW, vpH, scale, g.W, g.H);
+        FromState(in s);
     }
 
     /// <summary>The face px for a GUI scale: <see cref="FacePx"/> × scale, whole pixels.</summary>
-    public static float FaceFor(float scale) => MathF.Round(FacePx * (scale < 1f ? 1f : scale));
+    public static float FaceFor(float scale) => RustHost.UiHostGearFaceFor(scale);
 
-    public bool Contains(float px, float py) => px >= X && px < X + W && py >= Y && py < Y + H;
+    public bool Contains(float px, float py)
+    {
+        RustMenuGearState s = ToState();
+        return RustHost.UiHostGearContains(in s, px, py);
+    }
 
     /// <summary>The badge's side as a fraction of the gear's, and its centre on the gear's box, from the top-left.</summary>
     public const float BadgeFrac = 0.36f, BadgeAtX = 0.84f, BadgeAtY = 0.16f;
@@ -58,8 +78,8 @@ public sealed class MenuGear
     {
         get
         {
-            float h = W * BadgeFrac * 0.5f, cx = X + W * BadgeAtX, cy = Y + H * BadgeAtY;
-            return (cx - h, cy - h, cx + h, cy + h);
+            RustMenuGearState s = ToState();
+            return RustHost.UiHostGearBadge(in s);
         }
     }
 
@@ -73,25 +93,20 @@ public sealed class MenuGear
         b.Tex(cx - w * 0.5f, cy - h * 0.5f, cx + w * 0.5f, cy + h * 0.5f, mark.U0, mark.V0, mark.U1, mark.V1, 1f, 1f, 1f, 1f);
     }
 
-    /// <summary>Advance the hover animation by <paramref name="dt"/> seconds: the spin rate and the brightness ease
-    /// toward their hovered/idle targets, and the angle integrates the spin (it keeps its resting angle).</summary>
+    /// <summary>Advance the hover animation by <paramref name="dt"/> seconds.</summary>
     public void Tick(float dt)
     {
-        if (dt > 0.1f) dt = 0.1f;
-        float k = 1f - MathF.Exp(-Settle * dt);
-        float target = Hovered ? 1f : 0f;
-        Bright += (target - Bright) * k;
-        Spin += (target * SpinRate - Spin) * k;
-        Angle += Spin * dt;
-        if (Angle > MathF.PI * 2f) Angle -= MathF.PI * 2f;
+        RustMenuGearState s = ToState();
+        RustHost.UiHostGearTick(ref s, dt);
+        FromState(in s);
     }
 
     /// <summary>Emit the sprite: one rotated glyph quad, tinted between the idle and hovered colours.</summary>
     public void Emit(VertexBatch b, in Glyph g)
     {
-        float t = Bright;
-        b.GlyphSprite(g, X + W * 0.5f, Y + H * 0.5f, Angle,
-            IdleR + (1f - IdleR) * t, IdleG + (1f - IdleG) * t, IdleB + (1f - IdleB) * t, IdleA + (1f - IdleA) * t);
+        RustMenuGearState s = ToState();
+        (float r, float gCol, float bCol, float a) = RustHost.UiHostGearTint(in s);
+        b.GlyphSprite(g, X + W * 0.5f, Y + H * 0.5f, Angle, r, gCol, bCol, a);
     }
 
     /// <summary>Off-device: the anchor at 1280×720, 1920×1080 and GUI scale 1.5, the hit-test, the hover animation

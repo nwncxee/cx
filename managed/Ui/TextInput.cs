@@ -13,14 +13,6 @@ namespace CX.Ui;
 /// </summary>
 public sealed class TextInput
 {
-    private const uint KeyBackspace = 0x08;  // not-an-offset: SDL keycode
-    private const uint KeyDelete = 0x7F;     // not-an-offset: SDL keycode
-    private const uint KeyRight = 0x4000004F; // not-an-offset: SDL keycode
-    private const uint KeyLeft = 0x40000050;  // not-an-offset: SDL keycode
-    private const uint KeyHome = 0x4000004A;  // not-an-offset: SDL keycode
-    private const uint KeyEnd = 0x4000004D;   // not-an-offset: SDL keycode
-    private const uint KeyA = 'a', KeyC = 'c', KeyV = 'v', KeyX = 'x';
-
     internal static Func<string, bool> CopyText = SelectableText.Copy;
     internal static Func<string?> PasteText = SelectableText.Paste;
 
@@ -45,7 +37,11 @@ public sealed class TextInput
     public void Set(string? value, bool selectAll = false)
     {
         string s = value ?? "";
-        if (s.Length > MaxLength) s = s[..MaxLength];
+        if (s.Length > MaxLength)
+        {
+            int cut = RustHost.UiTextTruncateFit(s.AsSpan(), MaxLength);
+            s = s[..cut];
+        }
         _text = s;
         _caret = s.Length;
         _anchor = selectAll ? 0 : s.Length;
@@ -83,11 +79,13 @@ public sealed class TextInput
     {
         if (string.IsNullOrEmpty(s)) return false;
         Span<char> clean = s.Length <= 256 ? stackalloc char[s.Length] : new char[s.Length];
-        int n = 0;
-        foreach (char c in s)
+        int n = RustHost.UiTextNormalizeSingleline(s.AsSpan(), clean);
+        if (AllowChar != null && n > 0)
         {
-            if (c >= ' ' && c != '\n' && c != '\r' && (AllowChar == null || AllowChar(c)))
-                clean[n++] = c;
+            int kept = 0;
+            for (int i = 0; i < n; i++)
+                if (AllowChar(clean[i])) clean[kept++] = clean[i];
+            n = kept;
         }
         if (n == 0) return false;
 
@@ -96,8 +94,7 @@ public sealed class TextInput
         if (room <= 0) return deleted;
         if (n > room)
         {
-            n = room;
-            if (n > 0 && char.IsHighSurrogate(clean[n - 1])) n--;
+            n = RustHost.UiTextTruncateFit(clean[..n], room);
             if (n <= 0) return deleted;
         }
 
@@ -113,46 +110,45 @@ public sealed class TextInput
     public bool Key(uint sdlKey, int sdlMods, out bool textChanged)
     {
         textChanged = false;
+        byte act = RustHost.UiTextKeyClassify(sdlKey, sdlMods, multiline: false);
+        if (act == RustHost.UiTextActNone) return false;
+
         bool altGr = (sdlMods & SdlKeymod.LCtrl) != 0 && (sdlMods & SdlKeymod.RAlt) != 0;
         bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0 && !altGr;
         bool shift = (sdlMods & SdlKeymod.Shift) != 0;
-        bool alt = (sdlMods & SdlKeymod.LAlt) != 0 && !altGr;
 
-        if (ctrl && !alt)
+        switch (act)
         {
-            switch (sdlKey)
-            {
-                case KeyA:
-                    _anchor = 0;
-                    _caret = _text.Length;
+            case RustHost.UiTextActSelectAll:
+                _anchor = 0;
+                _caret = _text.Length;
+                ResetBlink();
+                return true;
+
+            case RustHost.UiTextActCopy:
+                if (_anchor != _caret)
+                {
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int a, out int z);
+                    CopyText(_text.Substring(a, z - a));
+                }
+                return true;
+
+            case RustHost.UiTextActCut:
+                if (_anchor != _caret)
+                {
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int a, out int z);
+                    CopyText(_text.Substring(a, z - a));
+                    textChanged = DeleteSelection();
                     ResetBlink();
-                    return true;
-                case KeyC:
-                    if (_anchor != _caret)
-                    {
-                        int a = Math.Min(_anchor, _caret), z = Math.Max(_anchor, _caret);
-                        CopyText(_text.Substring(a, z - a));
-                    }
-                    return true;
-                case KeyX:
-                    if (_anchor != _caret)
-                    {
-                        int a = Math.Min(_anchor, _caret), z = Math.Max(_anchor, _caret);
-                        CopyText(_text.Substring(a, z - a));
-                        textChanged = DeleteSelection();
-                        ResetBlink();
-                    }
-                    return true;
-                case KeyV:
-                    if (PasteText() is { Length: > 0 } clip)
-                        textChanged = Insert(clip);
-                    return true;
-            }
-        }
+                }
+                return true;
 
-        switch (sdlKey)
-        {
-            case KeyBackspace:
+            case RustHost.UiTextActPaste:
+                if (PasteText() is { Length: > 0 } clip)
+                    textChanged = Insert(clip);
+                return true;
+
+            case RustHost.UiTextActBackspace:
                 if (ctrl && _anchor == _caret)
                 {
                     _anchor = WordLeft(_text, _caret);
@@ -165,7 +161,7 @@ public sealed class TextInput
                 ResetBlink();
                 return true;
 
-            case KeyDelete:
+            case RustHost.UiTextActDelete:
                 if (ctrl && _anchor == _caret)
                 {
                     _anchor = WordRight(_text, _caret);
@@ -178,10 +174,11 @@ public sealed class TextInput
                 ResetBlink();
                 return true;
 
-            case KeyLeft:
+            case RustHost.UiTextActLeft:
                 if (!shift && _anchor != _caret)
                 {
-                    _caret = _anchor = Math.Min(_anchor, _caret);
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int lo, out _);
+                    _caret = _anchor = lo;
                 }
                 else
                 {
@@ -191,10 +188,11 @@ public sealed class TextInput
                 ResetBlink();
                 return true;
 
-            case KeyRight:
+            case RustHost.UiTextActRight:
                 if (!shift && _anchor != _caret)
                 {
-                    _caret = _anchor = Math.Max(_anchor, _caret);
+                    RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out _, out int hi);
+                    _caret = _anchor = hi;
                 }
                 else
                 {
@@ -204,13 +202,13 @@ public sealed class TextInput
                 ResetBlink();
                 return true;
 
-            case KeyHome:
+            case RustHost.UiTextActHome:
                 _caret = 0;
                 if (!shift) _anchor = 0;
                 ResetBlink();
                 return true;
 
-            case KeyEnd:
+            case RustHost.UiTextActEnd:
                 _caret = _text.Length;
                 if (!shift) _anchor = _caret;
                 ResetBlink();
@@ -320,7 +318,7 @@ public sealed class TextInput
     private bool DeleteSelection()
     {
         if (_anchor == _caret) return false;
-        int a = Math.Min(_anchor, _caret), z = Math.Max(_anchor, _caret);
+        RustHost.UiTextSelBounds(_anchor, _caret, _text.Length, out int a, out int z);
         _text = _text.Remove(a, z - a);
         _caret = _anchor = a;
         return true;
@@ -328,33 +326,11 @@ public sealed class TextInput
 
     private void ResetBlink() => _blinkResetTick = Stopwatch.GetTimestamp();
 
-    private static int PrevChar(string s, int i)
-    {
-        if (i <= 0) return 0;
-        int p = i - 1;
-        if (p > 0 && char.IsLowSurrogate(s[p]) && char.IsHighSurrogate(s[p - 1])) p--;
-        return p;
-    }
+    private static int PrevChar(string s, int i) => RustHost.UiTextPrevChar(s, i);
 
-    private static int NextChar(string s, int i)
-    {
-        if (i >= s.Length) return s.Length;
-        int p = i + 1;
-        if (p < s.Length && char.IsHighSurrogate(s[i]) && char.IsLowSurrogate(s[p])) p++;
-        return p;
-    }
+    private static int NextChar(string s, int i) => RustHost.UiTextNextChar(s, i);
 
-    private static int WordLeft(string s, int p)
-    {
-        while (p > 0 && char.IsWhiteSpace(s[p - 1])) p--;
-        while (p > 0 && !char.IsWhiteSpace(s[p - 1])) p--;
-        return p;
-    }
+    private static int WordLeft(string s, int p) => RustHost.UiTextWordLeft(s, p);
 
-    private static int WordRight(string s, int p)
-    {
-        while (p < s.Length && char.IsWhiteSpace(s[p])) p++;
-        while (p < s.Length && !char.IsWhiteSpace(s[p])) p++;
-        return p;
-    }
+    private static int WordRight(string s, int p) => RustHost.UiTextWordRight(s, p);
 }

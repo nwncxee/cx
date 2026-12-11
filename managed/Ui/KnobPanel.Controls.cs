@@ -1,3 +1,4 @@
+using CX.Framework;
 using static CX.Ui.PanelChrome;
 
 namespace CX.Ui;
@@ -59,7 +60,7 @@ public sealed partial class KnobPanel
     {
         float em = Em;
         TrackRect(r, top, out float sx0, out float sx1, out _);
-        float th = 0.35f * em, knob = sx0 + r.Norm * (sx1 - sx0), kh = 0.55f * em;
+        float th = 0.35f * em, knob = RustHost.KpLerpF32(sx0, sx1, r.Norm), kh = 0.55f * em;
         // NUI's slider is a flat rail filled in its border gold (the native Accent) under the nui_slider cursor. The
         // art flushes before this batch, so the rail stops at the cursor's edges instead of covering it.
         float y0 = cy - th * 0.5f, y1 = cy + th * 0.5f;

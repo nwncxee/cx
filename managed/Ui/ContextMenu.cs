@@ -202,7 +202,9 @@ public sealed class ContextMenu
 
     private void Handle(CascadeAction act)
     {
-        switch (act.Kind)
+        int itemsLen = act.Level >= 0 && act.Level < _menu.Depth ? _menu.Level(act.Level).Items.Length : 0;
+        var routed = (CascadeActionKind)RustHost.UiContextMenuRoute((byte)act.Kind, act.Level, _menu.Depth, act.Row, itemsLen);
+        switch (routed)
         {
             case CascadeActionKind.CloseAll:
                 Close();

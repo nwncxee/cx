@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using CX.Framework;
 
 namespace CX.Ui;
 
@@ -25,8 +27,12 @@ public sealed class Window
 {
     /// <summary>Design px for the built-in chrome regions; multiplied by <see cref="Metrics.Scale"/> so cursor
     /// zones track the UI scale exactly like the chat chrome does.</summary>
-    private const float GripPx = 12f;
-    private const float TitlePx = 20f;
+    private const byte ChromeCursorMove = 1;
+    private const byte ChromeCursorResize = 2;
+    private static int _nextGrabId;
+
+    /// <summary>Unique non-zero identifier for this window in <c>PointerGrabSlots</c>.</summary>
+    internal readonly uint GrabId = (uint)Interlocked.Increment(ref _nextGrabId);
 
     public float X, Y, W, H;
 
@@ -40,8 +46,11 @@ public sealed class Window
     /// draw, hit-test and input alike.</summary>
     public UiLayer Layer
     {
-        get => UnderScreenFade || (DropUnderGui != null && DropUnderGui()) ? UiLayer.UnderGui
-             : RaiseAboveNui != null && RaiseAboveNui() ? UiLayer.AboveNui : _layer;
+        get => (UiLayer)RustHost.UiHostWindowLayer(
+            (byte)_layer,
+            UnderScreenFade,
+            DropUnderGui != null && DropUnderGui(),
+            RaiseAboveNui != null && RaiseAboveNui());
         set => _layer = value;
     }
 
@@ -77,8 +86,12 @@ public sealed class Window
     /// <summary>The band the window draws and takes input in this frame: <see cref="UiLayer.UnderGui"/> while
     /// <see cref="UnderScreenFade"/> is true, else <see cref="UiLayer.Popup"/> while a popup of its is open, else
     /// its <see cref="Layer"/>.</summary>
-    internal UiLayer Band => UnderScreenFade ? UiLayer.UnderGui
-                           : PopupOpen != null && PopupOpen() ? UiLayer.Popup : Layer;
+    internal UiLayer Band => (UiLayer)RustHost.UiHostWindowBand(
+        (byte)_layer,
+        UnderScreenFade,
+        DropUnderGui != null && DropUnderGui(),
+        RaiseAboveNui != null && RaiseAboveNui(),
+        PopupOpen != null && PopupOpen());
 
     /// <summary>The band this frame's draw files the window in, read once a frame so a popup or tooltip that opens or
     /// closes partway through the draw moves the window at the next frame, never drawing it twice or not at all.</summary>
@@ -169,7 +182,7 @@ public sealed class Window
         UiHost.Register(this);
     }
 
-    public bool Contains(float px, float py) => px >= X && px < X + W && py >= Y && py < Y + H;
+    public bool Contains(float px, float py) => RustHost.UiHostPointInRect(px, py, X, Y, W, H);
 
     /// <summary>Whether the point is over this window's live UI: false while covered by a screen fade, else
     /// <see cref="HitTestOverride"/> if the content supplied one (chrome outside the rect), else the plain rect
@@ -177,20 +190,18 @@ public sealed class Window
     public bool Hit(float px, float py) => !UnderScreenFade && (HitTestOverride?.Invoke(px, py) ?? Contains(px, py));
 
     /// <summary>Clamp one axis of a window so its <paramref name="size"/>-wide span stays fully inside a
-    /// <paramref name="viewport"/>-wide screen: pinned to 0 off the near edge, to viewport-size off the far edge,
-    /// and to 0 when the span is larger than the viewport. Screen-space, so the on-screen guarantee is
-    /// scale-invariant; shared here so every consumer clamps alike.</summary>
+    /// <paramref name="viewport"/>-wide screen.</summary>
     public static float ClampAxis(float pos, float size, float viewport)
-        => System.Math.Clamp(pos, 0f, System.Math.Max(0f, viewport - size));
+        => RustHost.UiHostClampAxis(pos, size, viewport);
 
     /// <summary>The cursor requested at an absolute point already known to be inside this window. Built-in
     /// chrome (resize grip, then drag handle) wins by capability flag; then content regions; else Default.
     /// Zero-alloc: a plain scan, no LINQ or closures -- this runs on the render thread.</summary>
     public CursorKind CursorAt(float px, float py)
     {
-        float g = GripPx * Metrics.Scale;
-        if (Resizable && px >= X + W - g && py >= Y + H - g) return CursorKind.Resize;
-        if (Draggable && py < Y + TitlePx * Metrics.Scale) return CursorKind.Move;
+        byte chrome = RustHost.UiHostWindowChromeCursor(px, py, X, Y, W, H, Metrics.Scale, Resizable, Draggable);
+        if (chrome == ChromeCursorResize) return CursorKind.Resize;
+        if (chrome == ChromeCursorMove) return CursorKind.Move;
         for (int i = 0; i < Regions.Count; i++)
             if (Regions[i].Contains(px, py)) return Regions[i].Cursor;
         return CursorKind.Default;

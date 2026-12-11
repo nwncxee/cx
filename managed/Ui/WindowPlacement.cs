@@ -72,23 +72,11 @@ public sealed class WindowPlacement
 
     /// <summary>Resolve clamped size for a <paramref name="vw"/>x<paramref name="vh"/> viewport.</summary>
     public void ResolveSize(int vw, int vh, float minW, float minH, float margin, out float w, out float h)
-    {
-        float maxW = MathF.Max(80f, vw - margin);
-        float maxH = MathF.Max(80f, vh - margin);
-        float loW = MathF.Min(minW, maxW);
-        float loH = MathF.Min(minH, maxH);
-        w = Math.Clamp(W?.V ?? loW, loW, maxW);
-        h = Math.Clamp(H?.V ?? loH, loH, maxH);
-    }
+        => RustHost.UiHostPlacementResolveSize(vw, vh, minW, minH, margin, W?.V, H?.V, out w, out h);
 
     /// <summary>Resolve clamped screen position: stored when <see cref="IsPlaced"/>, else the supplied default.</summary>
     public void ResolvePosition(int vw, int vh, float w, float h, float defaultX, float defaultY, out float x, out float y)
-    {
-        float rx = Placed.V ? X.V : defaultX;
-        float ry = Placed.V ? Y.V : defaultY;
-        x = Window.ClampAxis(rx, w, vw);
-        y = Window.ClampAxis(ry, h, vh);
-    }
+        => RustHost.UiHostPlacementResolvePos(vw, vh, w, h, Placed.V, X.V, Y.V, defaultX, defaultY, out x, out y);
 
     /// <summary>Reset saved placement so the next layout returns to the default spot and size.</summary>
     public void Reset()

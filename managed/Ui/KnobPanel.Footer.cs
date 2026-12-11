@@ -27,7 +27,8 @@ public sealed partial class KnobPanel
     private float FooterH => HasFooter ? 2.6f * Em : 0f;
 
     /// <summary>True while the footer Reset button is armed and waiting for its second confirmation click.</summary>
-    internal bool ResetConfirmArmed => _resetConfirmAt != 0 && Clock() - _resetConfirmAt < (long)(KnobButton.ConfirmSec * Stopwatch.Frequency);
+    internal bool ResetConfirmArmed
+        => RustHost.KpIsWindowActive(_resetConfirmAt != 0, Clock(), _resetConfirmAt, (long)(KnobButton.ConfirmSec * Stopwatch.Frequency));
 
     private void DisarmReset() => _resetConfirmAt = 0;
 
@@ -95,7 +96,7 @@ public sealed partial class KnobPanel
             for (int i = 0; i < ks.Count; i++)
             {
                 Knob k = ks[i];
-                if (k.Effect == Effect.Restart && k.BootMoved && (k.Tier == Tier.User || k.Tier == Tier.Advanced))
+                if (RustHost.KpKnobNeedsRestart((byte)k.Effect, k.BootMoved, (byte)k.Tier))
                 {
                     count++;
                     (names ??= new List<string>(4)).Add(k.Label);

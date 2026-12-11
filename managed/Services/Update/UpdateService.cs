@@ -19,14 +19,16 @@ public sealed class UpdateService : IExtenderService
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
+        bool isWin = OperatingSystem.IsWindows();
+        RustHost.UpdateServiceInit(hooks, isWin);
         Func<string, byte[]?> source = Source(OperatingSystem.IsLinux(), name => NativeLibrary.TryLoad(name, out _), Fetch, log);
-        UpdateAbout a = Declare(General.About, Product.Version, OsName(OperatingSystem.IsWindows()), AllowedSigners(), log,
+        UpdateAbout a = Declare(General.About, Product.Version, OsName(isWin), AllowedSigners(), log,
                                 source, SelectableText.Copy, GearAttention.Menu);
         new Thread(a.Notice.Check) { IsBackground = true, Name = "cx-update" }.Start();
     }
 
     /// <summary>The OS a release zip is named for: <c>windows</c> on Windows, else <c>linux</c>.</summary>
-    internal static string OsName(bool windows) => windows ? "windows" : "linux";
+    internal static string OsName(bool windows) => RustHost.UpdateOsChannelName(windows);
 
     /// <summary>Declare the notice's knobs and the release key row on <paramref name="about"/>, over the build's
     /// <paramref name="allowedSigners"/> text, for an install of <paramref name="os"/>'s zip.</summary>
@@ -45,7 +47,8 @@ public sealed class UpdateService : IExtenderService
     /// <see cref="SslNames"/> library loads, one that answers nothing, since .NET aborts the process there.</summary>
     internal static Func<string, byte[]?> Source(bool linux, Func<string, bool> tryLoad, Func<string, byte[]?> fetch, ExtenderLog log)
     {
-        if (!linux || SslNames.Any(tryLoad)) return fetch;
+        bool anyLoaded = linux && SslNames.Any(tryLoad);
+        if (RustHost.UpdateTlsSourceAllowed(linux, anyLoaded)) return fetch;
         log.Info("update check: off, no libssl.so.3 or libssl.so.1.1 loads on this machine");
         return _ => null;
     }
@@ -74,21 +77,23 @@ public sealed class UpdateService : IExtenderService
                 using var req = new HttpRequestMessage(HttpMethod.Get, current);
                 using HttpResponseMessage res = http.Send(req, HttpCompletionOption.ResponseHeadersRead);
                 int status = (int)res.StatusCode;
-                if (status is 301 or 302 or 303 or 307 or 308)
+                Uri? next = res.Headers.Location is { } loc ? (loc.IsAbsoluteUri ? loc : new Uri(current, loc)) : null;
+                byte decision = RustHost.UpdateHttpRedirectDecision(
+                    status, hop, next != null && next.Scheme == Uri.UriSchemeHttps, next != null);
+                if (decision == RustHost.UpdateHttpRedirect)
                 {
-                    if (hop == MaxRedirects || res.Headers.Location is not { } loc) return null;
-                    Uri next = loc.IsAbsoluteUri ? loc : new Uri(current, loc);
-                    if (next.Scheme != Uri.UriSchemeHttps) return null;
-                    current = next;
+                    current = next!;
                     continue;
                 }
-                if (!res.IsSuccessStatusCode || res.Content.Headers.ContentLength > MaxBytes) return null;
+                if (decision != RustHost.UpdateHttpAccept
+                    || (res.Content.Headers.ContentLength is { } cl && !RustHost.UpdatePayloadSizeOk(cl, 0)))
+                    return null;
                 using Stream body = res.Content.ReadAsStream();
                 using var buf = new MemoryStream();
                 byte[] chunk = new byte[8192];
                 for (int n; (n = body.Read(chunk)) > 0;)
                 {
-                    if (buf.Length + n > MaxBytes) return null;
+                    if (!RustHost.UpdatePayloadSizeOk(buf.Length, n)) return null;
                     buf.Write(chunk, 0, n);
                 }
                 return buf.ToArray();

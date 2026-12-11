@@ -13,8 +13,9 @@ public sealed partial class KnobPanel
         if (c < 0) return;
         Category = c;
         SelectSub(0); SubCol.Reset(); Relayout();
-        int s = Array.FindIndex(_subs, m => Array.Exists(m.Slices, sl => ReferenceEquals(sl.Group, g) && sl.OwnsChrome));
-        if (s < 0) s = Array.FindIndex(_subs, m => Array.IndexOf(m.Groups, g) >= 0);
+        int primary = Array.FindIndex(_subs, m => Array.Exists(m.Slices, sl => ReferenceEquals(sl.Group, g) && sl.OwnsChrome));
+        int fallback = Array.FindIndex(_subs, m => Array.IndexOf(m.Groups, g) >= 0);
+        int s = RustHost.KpResolveShowSub(primary, fallback, _subs.Length);
         if (s > 0) { SelectSub(s); LayoutRows(); }
     }
 }

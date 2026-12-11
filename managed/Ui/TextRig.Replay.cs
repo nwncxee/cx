@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Framework;
 using CX.Graphics;
 using static System.FormattableString;
 
@@ -64,6 +65,7 @@ public static unsafe partial class TextRig
         for (int i = 0; i < l.CmdN; i++)
         {
             ref UiCmd c = ref l.Cmds[i];
+            if (!RustHost.UiTextReplayCmdValid(c.First, c.Count, l.VertN, (byte)c.Kind, c.RowsAt, l.RowN)) continue;
             Prog p = g.Progs[(int)c.Kind];
             if (p != cur) { Gl.UseProgram(p.Id); cur = p; }
             Gl.Uniform2f(p.Offset, c.OffX, c.OffY);
@@ -83,7 +85,8 @@ public static unsafe partial class TextRig
             if (c.Clip)
             {
                 if (clip != 1) { Gl.Enable(Gl.SCISSOR_TEST); clip = 1; }
-                Gl.Scissor(c.Cx, l.ViewH - (c.Cy + c.Ch), c.Cw < 0 ? 0 : c.Cw, c.Ch < 0 ? 0 : c.Ch);
+                RustScissorRect sc = RustHost.UiTextReplayScissorRect(c.Cx, c.Cy, c.Cw, c.Ch, l.ViewH);
+                Gl.Scissor(sc.X, sc.Y, sc.W, sc.H);
             }
             else if (clip != 0) { Gl.Disable(Gl.SCISSOR_TEST); clip = 0; }
             Gl.DrawArrays(EngineTokens.TRIANGLES, c.First, c.Count);
@@ -359,6 +362,12 @@ public static unsafe partial class TextRig
     private static byte[] Interleave(byte[] r, byte[] g)
     {
         var rg = new byte[r.Length * 2];
+        int side = (int)MathF.Sqrt(r.Length);
+        if (side > 0 && side * side == r.Length && side <= AtlasSheet.MaxSide && g.Length == r.Length)
+        {
+            RustHost.UiAtlasInterleaveRg8Rows(r, g, rg, side, 0, side);
+            return rg;
+        }
         for (int i = 0, d = 0; i < r.Length; i++, d += 2) { rg[d] = r[i]; rg[d + 1] = g[i]; }
         return rg;
     }

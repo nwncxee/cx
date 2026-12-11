@@ -183,9 +183,7 @@ public sealed partial class CascadeMenu
     private int _iconN;
     private GlyphAtlas? _atlas;
     private float _vpW, _vpH, _mx, _my;
-    private int _dwellLevel = -1, _dwellRow = -1;
-    private long _dwellSince = -1;
-    private bool _dwellDone;
+    private RustCascadeDwellState _dwell = RustCascadeDwellState.Initial;
     private int _pressLevel = -1, _pressRow = -1;
     private float _pressX, _pressY;
 
@@ -241,7 +239,7 @@ public sealed partial class CascadeMenu
     /// closes when another opens). False when refused (closed, bad row, or at <see cref="MaxDepth"/>).</summary>
     public bool OpenChild(int level, int row, CascadeItem[] items)
     {
-        if (!Open || (uint)level >= (uint)Depth || level + 1 >= MaxDepth || (uint)row >= (uint)_lv[level].Items.Length) return false;
+        if (!Open || (uint)level >= (uint)Depth || !RustHost.UiCascadeCanOpenChild(Depth, level, row, _lv[level].Items.Length)) return false;
         long opened = level + 1 < Depth && _lv[level + 1].ParentRow == row ? _lv[level + 1].OpenedMs : -1;
         CloseTo(level);
         var parent = _lv[level];
@@ -258,8 +256,7 @@ public sealed partial class CascadeMenu
         }
         else
         {
-            float x = parent.X + parent.W;
-            if (x + w > _vpW) x = parent.X - w;
+            float x = RustHost.UiCascadePlaceChildX(parent.X, parent.W, w, _vpW);
             Place(child, w, x, RowTop(level, row), row);
         }
         child.OpenedMs = opened;
@@ -269,21 +266,16 @@ public sealed partial class CascadeMenu
     }
 
     private int MaxVisibleFor(bool hasBack)
-    {
-        if (_vpH <= 0f || ItemH <= 0f) return MaxVisible;
-        float avail = _vpH - (hasBack ? ItemH : 0f);
-        return Math.Clamp((int)MathF.Floor(avail / ItemH), 1, MaxVisible);
-    }
+        => RustHost.UiCascadeMaxVisible(_vpH, ItemH, hasBack);
 
     /// <summary>Place a laid-out level with its top-left at the point, clamped into the viewport; a
     /// <paramref name="back"/> label puts a Back band above the rows.</summary>
     private void Place(CascadeLevel lv, float w, float x, float y, int parentRow, string? back = null)
     {
         int n = lv.Items.Length;
-        int maxVis = MaxVisibleFor(back != null);
-        float h = (n < maxVis ? n : maxVis) * ItemH, band = back != null ? ItemH : 0f;
+        RustUiRectF rect = RustHost.UiCascadePlaceLevel(x, y, w, n, ItemH, _vpW, _vpH, back != null);
         lv.List.Reset();
-        lv.List.SetRect(Window.ClampAxis(x, w, _vpW), Window.ClampAxis(y, h + band, _vpH) + band, w, h);
+        lv.List.SetRect(rect.X, rect.Y, rect.W, rect.H);
         lv.List.ContentH = n * ItemH;
         lv.Hover = -1; lv.ParentRow = parentRow; lv.OpenedMs = -1;
         lv.HasBack = back != null; lv.BackLabel = back ?? ""; lv.BackHover = false; lv.DropTarget = false;
@@ -323,11 +315,10 @@ public sealed partial class CascadeMenu
     /// <summary>Keep levels 0..<paramref name="level"/>, close the rest.</summary>
     public void CloseTo(int level)
     {
-        int keep = level + 1;
-        if (keep < 0) keep = 0;
+        int keep = RustHost.UiCascadeCloseTo(Depth, level);
         for (int i = keep; i < Depth; i++) { _lv[i].List.MouseUp(); _lv[i].Hover = -1; _lv[i].BackHover = false; _lv[i].Items = Array.Empty<CascadeItem>(); }
         if (keep < Depth) Depth = keep;
-        if (_dwellLevel >= Depth) ResetDwell();
+        if (_dwell.Level >= Depth) ResetDwell();
     }
 
     /// <summary>Close every level. The widget calls this itself only for
@@ -336,7 +327,7 @@ public sealed partial class CascadeMenu
 
     private void ResetPress() { _pressLevel = -1; _pressRow = -1; RowDrag = false; DropLevel = -1; }
 
-    private void ResetDwell() { _dwellLevel = -1; _dwellRow = -1; _dwellSince = -1; _dwellDone = false; }
+    private void ResetDwell() => RustHost.UiCascadeDwellReset(ref _dwell);
 
     /// <summary>Screen top of a row (may lie outside its level while scrolled).</summary>
     public float RowTop(int level, int row) => _lv[level].List.ToScreen(row * ItemH);
@@ -361,8 +352,7 @@ public sealed partial class CascadeMenu
     {
         var lv = _lv[level];
         if (!lv.List.Contains(mx, my) || lv.List.OverBar(mx, my)) return -1;
-        int i = (int)(lv.List.ToContent(my) / ItemH);
-        return (uint)i < (uint)lv.Items.Length ? i : -1;
+        return RustHost.UiCascadeItemAt(lv.List.ToContent(my), ItemH, lv.Items.Length);
     }
 
     /// <summary>Motion: a thumb drag, a row drag (armed by a left press, started past <see cref="DragPx"/>: the drop
@@ -377,12 +367,12 @@ public sealed partial class CascadeMenu
         if (RowDrag)
         {
             int at = LevelAt(mx, my);
-            DropLevel = at == _pressLevel || (at == 0 && !Drill) || (at > 0 && _lv[at].DropTarget) ? at : -1;   // a drop lands in the row's own list, the top one, or a level that takes drops
+            bool isTarget = at > 0 && _lv[at].DropTarget;
+            DropLevel = RustHost.UiCascadeDropTarget(at, _pressLevel, Drill, isTarget);
             if (DropLevel >= 0)
             {
                 var dl = _lv[DropLevel];
-                int gap = (int)MathF.Round(dl.List.ToContent(my) / ItemH);
-                DropIndex = gap < 0 ? 0 : gap > dl.Items.Length ? dl.Items.Length : gap;
+                DropIndex = RustHost.UiCascadeDropGap(dl.List.ToContent(my), ItemH, dl.Items.Length);
             }
             return true;
         }
@@ -392,7 +382,7 @@ public sealed partial class CascadeMenu
         bool changed = SetBackHover(BackAt(mx, my));
         for (int i = l + 1; i < Depth; i++) if (_lv[i].Hover != -1) { _lv[i].Hover = -1; changed = true; }
         if (_lv[l].Hover != row) { _lv[l].Hover = row; changed = true; }
-        if (l != _dwellLevel || row != _dwellRow) { _dwellLevel = l; _dwellRow = row; _dwellSince = -1; _dwellDone = false; }
+        RustHost.UiCascadeDwellHover(ref _dwell, l, row);
         return changed;
     }
 
@@ -437,7 +427,7 @@ public sealed partial class CascadeMenu
         if (l < 0) l = Depth - 1;
         bool moved = _lv[l].List.MouseWheel(dy, ItemH);
         _lv[l].Hover = -1;   // the rows moved under a still pointer; the next motion re-hovers
-        if (_dwellLevel == l) ResetDwell();
+        if (_dwell.Level == l) ResetDwell();
         return moved;
     }
 
@@ -460,7 +450,7 @@ public sealed partial class CascadeMenu
         }
         int row = ItemAt(l, mx, my);
         if (row < 0) return CascadeAction.None;
-        _dwellDone = true;
+        _dwell.Done = 1;
         bool childHere = l + 1 < Depth && _lv[l + 1].ParentRow == row;
         if (l + 1 < Depth && !childHere && !_lv[l + 1].DropTarget) CloseTo(l);   // a drop-target child stays for the drag this press may start
         if (button == RightButton) return CascadeAction.Context(l, row);
@@ -475,11 +465,9 @@ public sealed partial class CascadeMenu
     /// its children, once. Zero-alloc.</summary>
     public CascadeAction Tick(long nowMs)
     {
-        if (!Open || Drill || RowDrag || _dwellDone || _dwellLevel < 0 || _dwellRow < 0) return CascadeAction.None;
-        if (_dwellSince < 0) { _dwellSince = nowMs; if (DwellMs > 0) return CascadeAction.None; }
-        if (nowMs - _dwellSince < DwellMs) return CascadeAction.None;
-        _dwellDone = true;
-        int l = _dwellLevel, row = _dwellRow;
+        if (!RustHost.UiCascadeDwellTick(ref _dwell, nowMs, DwellMs, Open, Drill, RowDrag))
+            return CascadeAction.None;
+        int l = _dwell.Level, row = _dwell.Row;
         if (l >= Depth || row >= _lv[l].Items.Length) return CascadeAction.None;
         if (l + 1 < Depth && _lv[l + 1].ParentRow == row) return CascadeAction.None;
         ref CascadeItem it = ref _lv[l].Items[row];
@@ -491,7 +479,7 @@ public sealed partial class CascadeMenu
 
     /// <summary>True for the keys a menu keeps while it is open: Enter, keypad Enter and Escape. Every other key is the
     /// game's, as it is with the game's own radial menu open.</summary>
-    public static bool Takes(uint sdlKey) => sdlKey is KeyReturn or KeyKpEnter or KeyEscape;
+    public static bool Takes(uint sdlKey) => RustHost.UiCascadeTakesKey(sdlKey);
 
     /// <summary>Keys act on the deepest level: Up/Down move the hover (wrapping, scrolled into view);
     /// Right/Enter open a submenu row or activate a leaf; Left closes one level; Esc closes one level, or the
@@ -508,13 +496,9 @@ public sealed partial class CascadeMenu
             case KeyDown:
             case KeyUp:
                 if (n == 0) return CascadeAction.None;
-                int h = lv.Hover;
-                if (sdlKey == KeyDown) h = h < 0 || h + 1 >= n ? 0 : h + 1;
-                else h = h <= 0 ? n - 1 : h - 1;
+                int h = RustHost.UiCascadeStepHover(lv.Hover, n, sdlKey == KeyDown);
                 lv.Hover = h;
-                float top = h * ItemH;
-                if (top < lv.List.Offset) lv.List.Offset = top;
-                else if (top + ItemH > lv.List.Offset + lv.List.H) lv.List.Offset = top + ItemH - lv.List.H;
+                lv.List.Offset = RustHost.UiCascadeScrollHover(h, ItemH, lv.List.Offset, lv.List.H, lv.List.ContentH);
                 lv.List.Clamp();
                 ResetDwell();
                 return CascadeAction.None;
@@ -603,10 +587,7 @@ public sealed partial class CascadeMenu
         {
             var lv = _lv[i];
             if (lv.OpenedMs < 0) lv.OpenedMs = st.NowMs;
-            int animMs = UiMotion.Enabled ? st.AnimMs : 0;
-            float e = animMs <= 0 ? 1f : (st.NowMs - lv.OpenedMs) / (float)animMs;
-            e = e >= 1f ? 1f : e <= 0f ? 0f : 1f - (1f - e) * (1f - e);
-            float alpha = st.Alpha * e, ox = i == 0 ? 0f : (Drill ? 1f : -1f) * (1f - e) * SlidePx, oy = i == 0 ? -(1f - e) * SlidePx : 0f;
+            RustHost.UiCascadeAnim(st.NowMs, lv.OpenedMs, st.AnimMs, UiMotion.Enabled, i == 0, Drill, SlidePx, st.Alpha, out float alpha, out float ox, out float oy);
             float x0 = lv.X + ox, y0 = lv.Y + oy, x1 = x0 + lv.W, y1 = y0 + lv.H, band = lv.HasBack ? ItemH : 0f;
             lv.List.Native = skin != null;
             lv.List.Scale = Scale;

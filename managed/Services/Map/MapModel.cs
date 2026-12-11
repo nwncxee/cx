@@ -100,10 +100,7 @@ internal sealed class MapModel
     // Rust handles
     private nint _animHandle;
     private nint _trailHandle;
-
-    // Server DisableGuiPanel(2, target) tracking (reset on module unload or CGuiInGame* change)
-    private readonly HashSet<uint> _disabledTargets = new();
-    private IntPtr _disabledGuiPtr;
+    private nint _disabledHandle;
     private bool _wasDisabled;
 
     // Full-map camera state
@@ -137,20 +134,21 @@ internal sealed class MapModel
     {
         if (_animHandle == 0) _animHandle = RustHost.MapAnimNew();
         if (_trailHandle == 0) _trailHandle = RustHost.MapTrailNew();
+        if (_disabledHandle == 0) _disabledHandle = RustHost.MapDisabledNew();
     }
 
     public void ReleaseNativeHandles()
     {
         if (_animHandle != 0) { RustHost.MapAnimFree(_animHandle); _animHandle = 0; }
         if (_trailHandle != 0) { RustHost.MapTrailFree(_trailHandle); _trailHandle = 0; }
+        if (_disabledHandle != 0) { RustHost.MapDisabledFree(_disabledHandle); _disabledHandle = 0; }
     }
 
     public void ResetSession()
     {
         if (_animHandle != 0) RustHost.MapAnimReset(_animHandle);
         if (_trailHandle != 0) RustHost.MapTrailClear(_trailHandle);
-        _disabledTargets.Clear();
-        _disabledGuiPtr = IntPtr.Zero;
+        if (_disabledHandle != 0) RustHost.MapDisabledClear(_disabledHandle);
         _wasDisabled = false;
         NeedsFit = true;
         LastCameraAreaId = 0;
@@ -164,31 +162,21 @@ internal sealed class MapModel
 
     public void SetPanelDisabled(IntPtr guiPtr, uint target, bool disabled)
     {
-        if (guiPtr != IntPtr.Zero && guiPtr != _disabledGuiPtr)
-        {
-            _disabledGuiPtr = guiPtr;
-            _disabledTargets.Clear();
-        }
-        if (disabled) _disabledTargets.Add(target);
-        else _disabledTargets.Remove(target);
+        if (_disabledHandle == 0) _disabledHandle = RustHost.MapDisabledNew();
+        RustHost.MapDisabledSet(_disabledHandle, guiPtr, target, disabled);
     }
 
     public void SyncGuiInstance(IntPtr guiPtr)
     {
-        if (guiPtr != IntPtr.Zero && _disabledGuiPtr != IntPtr.Zero && guiPtr != _disabledGuiPtr)
-        {
-            _disabledGuiPtr = guiPtr;
-            _disabledTargets.Clear();
-        }
+        if (_disabledHandle != 0) RustHost.MapDisabledSyncGui(_disabledHandle, guiPtr);
     }
 
     public bool IsMapDisabled(uint areaId)
-        => _disabledTargets.Contains(MapSnapshot.ObjectInvalid)
-           || (areaId != 0 && _disabledTargets.Contains(areaId));
+        => _disabledHandle != 0 && RustHost.MapDisabledIs(_disabledHandle, areaId);
 
     /// <summary>True when the current area has no displayable map (server declined via DisableGuiPanel(2)
     /// or area tile data is unavailable).</summary>
-    public bool IsMapUnavailable => !Snap.Valid || !Snap.HasTileData || IsMapDisabled(Snap.AreaId);
+    public bool IsMapUnavailable => RustHost.MapIsUnavailable(Snap.Valid, Snap.HasTileData, IsMapDisabled(Snap.AreaId));
 
     /// <summary>Advance animator, trail, smooth full-map zoom/follow, and policy cache.</summary>
     public void Tick(double nowSec)
@@ -311,7 +299,7 @@ internal sealed class MapModel
             ConeBgG = targetTone.G;
             ConeBgB = targetTone.B;
             ConeBgLuma = targetTone.Luma;
-            ConeDarkMode = ConeBgLuma >= 0.50f;
+            ConeDarkMode = RustHost.ToneDarkModeStep(ConeDarkMode, initialized: false, ConeBgLuma);
         }
         else
         {
@@ -321,9 +309,7 @@ internal sealed class MapModel
             ConeBgG += (targetTone.G - ConeBgG) * toneAlpha;
             ConeBgB += (targetTone.B - ConeBgB) * toneAlpha;
             ConeBgLuma = MapTileTone.Luma(ConeBgR, ConeBgG, ConeBgB);
-            // Hysteresis prevents mode chatter when standing near a 50% luminance tile.
-            if (!ConeDarkMode && ConeBgLuma >= 0.53f) ConeDarkMode = true;
-            else if (ConeDarkMode && ConeBgLuma <= 0.45f) ConeDarkMode = false;
+            ConeDarkMode = RustHost.ToneDarkModeStep(ConeDarkMode, initialized: true, ConeBgLuma);
         }
     }
 

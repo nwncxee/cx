@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using CX.Framework;
 
 namespace CX.Ui;
 
@@ -43,11 +44,11 @@ public static class UiText
                                   uint rgb, float clipX, float alpha = 1f)
     {
         float r = ((rgb >> 16) & 0xFF) / 255f, g = ((rgb >> 8) & 0xFF) / 255f, bl = (rgb & 0xFF) / 255f;
-        float penX = startX, y = MathF.Round(baseline);
+        float penX = startX, y = RustHost.UiSnapCoord(baseline, true);
         foreach (Rune ru in s.EnumerateRunes())
         {
             if (penX >= clipX) break;
-            if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, MathF.Round(penX), y, r, g, bl, alpha); penX += gl.Advance; }
+            if (atlas.TryGet(ru.Value, out Glyph gl)) { b.Glyph(gl, RustHost.UiSnapCoord(penX, true), y, r, g, bl, alpha); penX += gl.Advance; }
             else penX += atlas.AdvanceOf(ru);
         }
         return penX;
@@ -69,19 +70,29 @@ public static class UiText
     public static float Draw(VertexBatch b, GlyphAtlas atlas, string s, float startX, float baseline, uint rgb, float clipX,
                              float alpha, bool snap, float spacing)
     {
-        var pen = new ColorTokens.Pen(stackalloc uint[ColorTokens.MaxDepth], rgb);
-        float penX = startX, y = snap ? MathF.Round(baseline) : baseline;
+        Span<uint> stack = stackalloc uint[ColorTokens.MaxDepth];
+        Span<ushort> cpTable = stackalloc ushort[128];
+        RustHost.UiTextFillCodepageTable(cpTable);
+        int depth = 0;
+        uint activeRgb = rgb;
+        float penX = startX, y = RustHost.UiSnapCoord(baseline, snap);
+        ReadOnlySpan<char> span = s.AsSpan();
         int i = 0;
-        while (i < s.Length && penX < clipX)
+        while (i < span.Length && penX < clipX)
         {
-            int token = pen.Step(s, i);
-            if (token > 0) { i += token; continue; }
-            Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int used);
+            int token = RustHost.UiTextColorTokenAt(span, i, cpTable, out bool open, out uint tokRgb);
+            if (token > 0)
+            {
+                activeRgb = RustHost.UiTextColorPenApply(stack, ref depth, rgb, token, open, tokRgb);
+                i += token;
+                continue;
+            }
+            Rune.DecodeFromUtf16(span[i..], out Rune ru, out int used);
             i += used;
-            uint c = pen.Rgb;
+            uint c = activeRgb;
             if (atlas.TryGet(ru.Value, out Glyph gl))
             {
-                b.Glyph(gl, snap ? MathF.Round(penX) : penX, y, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, alpha);
+                b.Glyph(gl, RustHost.UiSnapCoord(penX, snap), y, ((c >> 16) & 0xFF) / 255f, ((c >> 8) & 0xFF) / 255f, (c & 0xFF) / 255f, alpha);
                 penX += gl.Advance;
             }
             else penX += atlas.AdvanceOf(ru);
@@ -97,102 +108,26 @@ public static class UiText
     /// <summary>Advance width of a string with <paramref name="spacing"/> extra px after each glyph (no draw); its
     /// colour tokens take no room.</summary>
     public static float Measure(GlyphAtlas atlas, string s, float spacing)
-    {
-        float w = 0f;
-        int i = 0;
-        while (i < s.Length)
-        {
-            int token = ColorTokens.At(s, i, out _, out _);
-            if (token > 0) { i += token; continue; }
-            Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int used);
-            i += used;
-            w += atlas.AdvanceOf(ru) + spacing;
-        }
-        return w;
-    }
+        => RustHost.UiTextMeasureColored(s.AsSpan(), spacing, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);
 
     /// <summary>Advance width of typed text (no colour-token stripping, matching <see cref="DrawTyped"/>). Zero-alloc.</summary>
     public static float MeasureTyped(GlyphAtlas atlas, ReadOnlySpan<char> s)
-    {
-        float w = 0f;
-        foreach (Rune ru in s.EnumerateRunes()) w += atlas.AdvanceOf(ru);
-        return w;
-    }
+        => RustHost.UiTextMeasureTyped(s, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);
 
     /// <summary>The first UTF-16 index of the longest tail of typed <paramref name="s"/> that fits in
     /// <paramref name="width"/> (0 when all of it fits); never splits a surrogate pair.</summary>
     public static int TailFrom(GlyphAtlas atlas, string s, float width)
-    {
-        float w = 0f;
-        int i = s.Length;
-        while (i > 0)
-        {
-            int j = i - 1;
-            if (j > 0 && char.IsLowSurrogate(s[j]) && char.IsHighSurrogate(s[j - 1])) j--;
-            float a = Rune.TryGetRuneAt(s, j, out Rune ru) ? atlas.AdvanceOf(ru) : 0f;
-            if (w + a > width) break;
-            w += a; i = j;
-        }
-        return i;
-    }
+        => RustHost.UiTextTailFrom(s.AsSpan(), width, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);
 
     /// <summary>Adjust the first visible UTF-16 index <paramref name="scroll"/> so <paramref name="caret"/> sits inside
     /// a <paramref name="width"/> px view, pulling back toward 0 when the tail fits with room to spare. Zero-alloc.</summary>
     public static int ScrollToCaret(GlyphAtlas atlas, string s, int caret, int scroll, float width)
-    {
-        if (caret < 0) caret = 0;
-        else if (caret > s.Length) caret = s.Length;
-        if (scroll < 0) scroll = 0;
-        else if (scroll > caret) scroll = caret;
-        if (scroll > 0 && scroll < s.Length && char.IsLowSurrogate(s[scroll]) && char.IsHighSurrogate(s[scroll - 1])) scroll--;
-        if (MeasureTyped(atlas, s.AsSpan(scroll, caret - scroll)) > width)
-        {
-            float w = 0f;
-            int i = caret;
-            while (i > 0)
-            {
-                int j = i - 1;
-                if (j > 0 && char.IsLowSurrogate(s[j]) && char.IsHighSurrogate(s[j - 1])) j--;
-                float a = Rune.TryGetRuneAt(s, j, out Rune ru) ? atlas.AdvanceOf(ru) : 0f;
-                if (w + a > width) break;
-                w += a; i = j;
-            }
-            scroll = i;
-        }
-        else if (scroll > 0)
-        {
-            float tailW = MeasureTyped(atlas, s.AsSpan(scroll));
-            while (scroll > 0)
-            {
-                int j = scroll - 1;
-                if (j > 0 && char.IsLowSurrogate(s[j]) && char.IsHighSurrogate(s[j - 1])) j--;
-                float a = Rune.TryGetRuneAt(s, j, out Rune ru) ? atlas.AdvanceOf(ru) : 0f;
-                if (tailW + a > width) break;
-                tailW += a; scroll = j;
-            }
-        }
-        return scroll;
-    }
+        => RustHost.UiTextScrollToCaret(s.AsSpan(), caret, scroll, width, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);
 
     /// <summary>The UTF-16 caret index in typed <paramref name="s"/> (drawn from <paramref name="from"/>) closest to
     /// <paramref name="offsetX"/> px from the text start. Zero-alloc.</summary>
     public static int IndexAt(GlyphAtlas atlas, string s, int from, float offsetX)
-    {
-        if (from < 0) from = 0;
-        else if (from > s.Length) from = s.Length;
-        if (offsetX <= 0f) return from;
-        float pen = 0f;
-        int i = from;
-        while (i < s.Length)
-        {
-            Rune.DecodeFromUtf16(s.AsSpan(i), out Rune ru, out int used);
-            float a = atlas.AdvanceOf(ru);
-            if (offsetX < pen + a * 0.5f) return i;
-            pen += a;
-            i += used;
-        }
-        return s.Length;
-    }
+        => RustHost.UiTextIndexAt(s.AsSpan(), from, offsetX, atlas.DenseAdv, atlas.DenseOk, atlas.SparseCp, atlas.SparseAdv, atlas.SpaceAdvance);
 
     /// <summary>Advance width of a string (no draw); its colour tokens take no room.</summary>
     public static float Measure(GlyphAtlas atlas, string s) => Measure(atlas, s, 0f);

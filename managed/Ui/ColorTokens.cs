@@ -14,24 +14,16 @@ public static class ColorTokens
     /// <paramref name="rgb"/> as 0xRRGGBB.</summary>
     public static int At(ReadOnlySpan<char> s, int i, out bool open, out uint rgb)
     {
-        open = false; rgb = 0;
-        if (i + 3 >= s.Length || s[i] != '<') return 0;
-        if (s[i + 1] == '/' && s[i + 2] == 'c' && s[i + 3] == '>') return 4;
-        if (i + 5 >= s.Length || s[i + 1] != 'c' || s[i + 5] != '>') return 0;
-        if (!ByteOf(s[i + 2], out byte r) || !ByteOf(s[i + 3], out byte g) || !ByteOf(s[i + 4], out byte b)) return 0;
-        open = true; rgb = ((uint)r << 16) | ((uint)g << 8) | b;
-        return 6;
-    }
-
-    /// <summary>The length of a raw-byte colour token at <paramref name="i"/> (0 when none starts there):
-    /// <c>&lt;/c&gt;</c> is 4 chars and <c>&lt;cRGB&gt;</c> with three raw bytes (&lt;= 0xff) is 6 chars.</summary>
-    private static int RawTokenLen(string s, int i)
-    {
-        if (i + 3 >= s.Length || s[i] != '<') return 0;
-        if (s[i + 1] == '/' && s[i + 2] == 'c' && s[i + 3] == '>') return 4;
-        if (i + 5 < s.Length && s[i + 1] == 'c' && s[i + 5] == '>'
-            && s[i + 2] <= 0xff && s[i + 3] <= 0xff && s[i + 4] <= 0xff) return 6;
-        return 0;
+        RustInlineTokenParse p = RustHost.UiChromeParseInlineToken(s, i, false, default);
+        if (p.NeedsMap != 0)
+        {
+            Span<int> cp = stackalloc int[128];
+            for (int k = 0; k < 128; k++) cp[k] = Native.Codepoint((byte)(0x80 + k));
+            p = RustHost.UiChromeParseInlineToken(s, i, true, cp);
+        }
+        open = p.Open != 0;
+        rgb = p.Rgb;
+        return (int)p.Len;
     }
 
     /// <summary>Decode Latin-1 engine text for display while keeping <c>&lt;cRGB&gt;</c> bytes intact: copies
@@ -42,36 +34,12 @@ public static class ColorTokens
     internal static string DecodeEngineText(string raw, Func<byte, int> codepoint)
     {
         if (string.IsNullOrEmpty(raw)) return raw;
-        char[]? buf = null;
-        int i = 0;
-        while (i < raw.Length)
-        {
-            int tok = RawTokenLen(raw, i);
-            if (tok > 0) { i += tok; continue; }
-            char c = raw[i];
-            if (c is >= (char)0x80 and <= (char)0xff)
-            {
-                char mapped = (char)codepoint((byte)c);
-                if (mapped != c)
-                {
-                    buf ??= raw.ToCharArray();
-                    buf[i] = mapped;
-                }
-            }
-            i++;
-        }
-        return buf == null ? raw : new string(buf);
-    }
-
-    /// <summary>The codepage byte a colour char stands for: itself in raw engine text, and in text already decoded for
-    /// display (<see cref="Native.EngineText"/>) the byte the client's codepage maps to it.</summary>
-    private static bool ByteOf(char c, out byte b)
-    {
-        b = (byte)c;
-        if (c <= 0xff) return true;
-        for (int x = 0x80; x <= 0xff; x++)
-            if (Native.Codepoint((byte)x) == c) { b = (byte)x; return true; }
-        return false;
+        Span<ushort> cpMap = stackalloc ushort[128];
+        for (int k = 0; k < 128; k++) cpMap[k] = (ushort)codepoint((byte)(0x80 + k));
+        if (!RustHost.UiChromeDecodeEngineTextNeeds(raw, cpMap)) return raw;
+        char[] buf = new char[raw.Length];
+        _ = RustHost.UiChromeDecodeEngineText(raw, cpMap, buf);
+        return new string(buf);
     }
 
     /// <summary>One text walk's colour: the caller's own under every token, then each open one, on a stack the
@@ -82,15 +50,14 @@ public static class ColorTokens
         private int _depth;
 
         /// <summary>The colour the next glyph draws in, as 0xRRGGBB.</summary>
-        public readonly uint Rgb => _depth > 0 ? _stack[_depth - 1] : baseRgb;
+        public readonly uint Rgb => RustHost.UiChromePenCurrentRgb(_stack, _depth, baseRgb);
 
         /// <summary>Takes the token at <paramref name="i"/> into the colour and returns its length; 0 for a glyph.</summary>
         public int Step(ReadOnlySpan<char> s, int i)
         {
             int n = At(s, i, out bool open, out uint rgb);
             if (n == 0) return 0;
-            if (!open) { if (_depth > 0) _depth--; }
-            else if (_depth < _stack.Length) _stack[_depth++] = rgb;
+            RustHost.UiChromeStepPenStack(_stack, ref _depth, open, rgb);
             return n;
         }
     }

@@ -44,29 +44,25 @@ public static partial class UiHost
     private static readonly List<IChordConsumer> _chords = new();
     private static int _zCounter;
 
-    /// <summary>Per-SDL-button window that consumed a press and owns motion/release until release or focus loss.</summary>
+    /// <summary>Per-SDL-button window that consumed a press and owns motion/release until release or focus loss.
+    /// Slot transitions and topmost-first dispatch ordering are owned by Verus-verified <c>cx_core::ui_host_core::PointerGrabSlots</c>.</summary>
     private sealed class PointerGrabState
     {
         private const int Slots = 8;
+        private RustPointerGrabSlots _slots;
         private readonly Window?[] _byButton = new Window?[Slots];
 
-        public bool Any
-        {
-            get
-            {
-                for (int i = 0; i < Slots; i++) if (_byButton[i] != null) return true;
-                return false;
-            }
-        }
+        public bool Any => RustHost.UiHostGrabAny(in _slots);
 
         public void Set(int button, Window w)
         {
-            if ((uint)button < Slots) _byButton[button] = w;
+            if (RustHost.UiHostGrabSet(ref _slots, button, w.GrabId))
+                _byButton[button] = w;
         }
 
         public Window? Take(int button)
         {
-            if ((uint)button >= Slots) return null;
+            if (RustHost.UiHostGrabTake(ref _slots, button) == 0) return null;
             Window? w = _byButton[button];
             _byButton[button] = null;
             return w;
@@ -74,37 +70,40 @@ public static partial class UiHost
 
         public void ClearWindow(Window w)
         {
+            RustHost.UiHostGrabClearWindow(ref _slots, w.GrabId);
             for (int i = 0; i < Slots; i++) if (_byButton[i] == w) _byButton[i] = null;
         }
 
-        public void Clear() => Array.Clear(_byButton);
+        public void Clear()
+        {
+            RustHost.UiHostGrabClear(ref _slots);
+            Array.Clear(_byButton);
+        }
 
         public bool DispatchMotion(int x, int y)
         {
-            uint visited = 0;
+            Span<int> orders = stackalloc int[Slots];
+            for (int i = 0; i < Slots; i++) orders[i] = _byButton[i]?.Order ?? int.MinValue;
+            byte visited = 0;
             for (int n = 0; n < Slots; n++)
             {
-                Window? best = null;
-                int bestOrder = int.MinValue;
-                for (int i = 0; i < Slots; i++)
-                {
-                    if ((visited & (1u << i)) != 0) continue;
-                    Window? w = _byButton[i];
-                    if (w == null) continue;
-                    int order = w.Order;
-                    if (best == null || order > bestOrder) { best = w; bestOrder = order; }
-                }
-                if (best == null) return false;
-                for (int i = 0; i < Slots; i++)
-                    if (_byButton[i] == best) visited |= 1u << i;
-                if (best.OnMouseMotion != null && best.OnMouseMotion(x, y)) return true;
+                int idx = RustHost.UiHostGrabNextDispatch(in _slots, orders, ref visited);
+                if (idx < 0) return false;
+                Window? best = _byButton[idx];
+                if (best?.OnMouseMotion != null && best.OnMouseMotion(x, y)) return true;
             }
             return false;
         }
 
         public Window?[] Snapshot() => (Window?[])_byButton.Clone();
 
-        public void Restore(Window?[] saved) => Array.Copy(saved, _byButton, Slots);
+        public void Restore(Window?[] saved)
+        {
+            RustHost.UiHostGrabClear(ref _slots);
+            Array.Copy(saved, _byButton, Slots);
+            for (int i = 0; i < Slots; i++)
+                if (_byButton[i] is { } w) RustHost.UiHostGrabSet(ref _slots, i, w.GrabId);
+        }
     }
 
     private static readonly PointerGrabState _grab = new();
@@ -222,7 +221,7 @@ public static partial class UiHost
     /// <summary>Offer a wheel notch over the engine GUI to the CX window drawn over it at the pointer alone, as
     /// <see cref="OfferOverGui"/> offers a press: one that declines it, or no such window, leaves it to the engine.</summary>
     public static bool OfferWheelOverGui(int dy, float x, float y)
-        => HitTest(x, y) is { Layer: not UiLayer.UnderGui, CapturesPointer: true } w && new WheelOffer(dy).Offer(w);
+        => HitTest(x, y) is { } w && RustHost.UiOverGuiWindow((byte)w.Layer, w.CapturesPointer) && new WheelOffer(dy).Offer(w);
 
     /// <summary>Topmost FOCUSABLE window under the point: non-focusable windows are skipped for focus, so a
     /// click passes through an overlay to the focusable window beneath it.</summary>

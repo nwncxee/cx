@@ -13,6 +13,7 @@ public sealed class NuiItemsService : IExtenderService
     {
         ItemMenuService.Init(log);
         ItemDragService.Init(log);
+        RustHost.NuiItemsInit(hooks, menuArmed: true, dragArmed: true);
         SelfCheckGuard.Run("NuiItemsService", log, () =>
         {
             ItemMenuSelfCheck.Run(log);

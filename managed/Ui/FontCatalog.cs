@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
+using CX.Framework;
 
 namespace CX.Ui;
 
@@ -111,8 +112,11 @@ public sealed class FontCatalog
         var byFull = new Dictionary<string, Face>(StringComparer.OrdinalIgnoreCase);
         var gameFull = new Dictionary<string, Face>(StringComparer.OrdinalIgnoreCase);
         foreach ((string resref, FontSource source, byte[] bytes) in resources)
+        {
+            if (!RustHost.UiFontSourceAcceptedInContent((byte)source)) continue;
             if (source == FontSource.Server) Add(server, byFull, resref + ".ttf", bytes, keep: true);
             else if (source == FontSource.Game) Add(game, gameFull, resref + ".ttf", bytes, keep: true);
+        }
         var served = new HashSet<string>(server.Select(f => f.Family), StringComparer.OrdinalIgnoreCase);
         var faces = new List<Face>(server);
         faces.AddRange(game.Where(f => !served.Contains(f.Family)));
@@ -136,10 +140,11 @@ public sealed class FontCatalog
     private static string FamilyOf(Sfnt.Info f)
     {
         string family = f.Typographic ?? f.Family ?? "";
-        if (f.Width == NormalWidth || f.Width is < 1 or > 9) return family;
+        int normWidth = RustHost.UiFontNormalizeWidthClass(f.Width);
+        if (normWidth == NormalWidth) return family;
         string own = f.Family != null && f.Family.StartsWith(family, StringComparison.OrdinalIgnoreCase) ? f.Family[family.Length..] : "";
         string[] kept = own.Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => WidthWords.Contains(w, StringComparer.OrdinalIgnoreCase)).ToArray();
-        string width = kept.Length > 0 ? string.Join(' ', kept) : WidthNames[f.Width];
+        string width = kept.Length > 0 ? string.Join(' ', kept) : WidthNames[normWidth];
         return width.Length == 0 || family.EndsWith(width, StringComparison.OrdinalIgnoreCase) ? family : $"{family} {width}";
     }
 
@@ -148,12 +153,22 @@ public sealed class FontCatalog
     /// italic asked of a family with none is its upright letters. Null for a family the catalog does not hold.</summary>
     public (Face Face, int Weight)? Pick(string family, int weight, bool italic)
     {
-        if (!_families.TryGetValue(family, out List<Face>? all)) return null;
-        List<Face> styled = all.FindAll(f => f.Italic == italic);
-        if (styled.Count == 0) styled = all;
-        if (styled.Find(f => f.Variable) is Face v) return (v, Math.Clamp(weight, v.VarMin, v.VarMax));
-        int at = Nearest(styled.ConvertAll(f => f.Weight), weight);
-        return (styled.Find(f => f.Weight == at)!, at);
+        if (!_families.TryGetValue(family, out List<Face>? all) || all.Count == 0) return null;
+        int n = all.Count;
+        Span<int> weights = n <= 64 ? stackalloc int[n] : new int[n];
+        Span<byte> italics = n <= 64 ? stackalloc byte[n] : new byte[n];
+        Span<int> varMins = n <= 64 ? stackalloc int[n] : new int[n];
+        Span<int> varMaxs = n <= 64 ? stackalloc int[n] : new int[n];
+        for (int i = 0; i < n; i++)
+        {
+            Face f = all[i];
+            weights[i] = f.Weight;
+            italics[i] = f.Italic ? (byte)1 : (byte)0;
+            varMins[i] = f.VarMin;
+            varMaxs[i] = f.VarMax;
+        }
+        int idx = RustHost.UiFontPickCatalogFace(weights, italics, varMins, varMaxs, weight, italic, out int resolvedWeight);
+        return idx >= 0 && idx < n ? (all[idx], resolvedWeight) : null;
     }
 
     /// <summary>The face whose full name (name id 4) is <paramref name="fullName"/>, as an older CX stored a typeface.</summary>
@@ -163,16 +178,11 @@ public sealed class FontCatalog
     /// weights up to 500 first, then lighter, then heavier; below 400 lighter first; above 500 heavier first.</summary>
     public static int Nearest(IReadOnlyList<int> have, int want)
     {
-        if (have.Count == 0) return want;
-        if (have.Contains(want)) return want;
-        IEnumerable<int> lighter = have.Where(h => h < want).OrderByDescending(h => h), heavier = have.Where(h => h > want).Order();
-        if (want >= 400 && want <= 500)
-        {
-            int[] upTo500 = heavier.Where(h => h <= 500).ToArray();
-            if (upTo500.Length > 0) return upTo500[0];
-            return lighter.Concat(heavier).First();
-        }
-        return want < 400 ? lighter.Concat(heavier).First() : heavier.Concat(lighter).First();
+        int n = have.Count;
+        if (n == 0) return want;
+        Span<int> buf = n <= 64 ? stackalloc int[n] : new int[n];
+        for (int i = 0; i < n; i++) buf[i] = have[i];
+        return RustHost.UiFontNearestWeight(buf, want);
     }
 }
 
@@ -222,8 +232,6 @@ internal static unsafe class Sfnt
 
     /// <summary>The weight axis's tag in <c>fvar</c>.</summary>
     internal const string WeightAxis = "wght";
-    /// <summary>OS/2 fsSelection's italic and oblique bits.</summary>
-    private const int ItalicBit = 1, ObliqueBit = 1 << 9;
 
     /// <summary>Maximum font file size accepted before passing to <c>stb_truetype</c> (16 MiB).</summary>
     internal const int MaxFontBytes = 16 * 1024 * 1024;
@@ -311,28 +319,12 @@ internal static unsafe class Sfnt
             int name = nameTable.Off;
             int os2 = tables.TryGetValue("OS/2", out var o) ? o.Off : -1, fvar = tables.TryGetValue("fvar", out var v) ? v.Off : -1;
             bool outlines = tables.ContainsKey("glyf") || tables.ContainsKey("CFF ");
-            int weight = FontRegistry.Regular, width = FontCatalog.NormalWidth, sel = 0;
-            if (os2 >= 0)
-            {
-                weight = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(os2 + 4));
-                width = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(os2 + 6));
-                sel = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(os2 + 62));
-            }
-            int vmin = 0, vmax = 0;
-            if (fvar >= 0)
-            {
-                int axes = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(fvar + 4)) + fvar, count = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(fvar + 8));
-                int size = BinaryPrimitives.ReadUInt16BigEndian(b.AsSpan(fvar + 10));
-                for (int a = 0; a < count; a++)
-                {
-                    int rec = axes + a * size;
-                    if (Encoding.ASCII.GetString(b, rec, 4) != WeightAxis) continue;
-                    vmin = BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(rec + 4)) >> 16;
-                    vmax = BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(rec + 12)) >> 16;
-                }
-            }
+            if (os2 >= 0 && (os2 > b.Length || b.Length - os2 < 64)) return null;
+            ReadOnlySpan<byte> os2Span = os2 >= 0 ? b.AsSpan(os2) : default;
+            ReadOnlySpan<byte> fvarSpan = fvar >= 0 && fvar <= b.Length ? b.AsSpan(fvar) : default;
+            RustSfntMetrics metrics = RustHost.UiFontSfntParseOs2Fvar(os2Span, fvarSpan);
             ReadOnlySpan<byte> t = b.AsSpan(name);
-            return new Info(Name(t, 1), Name(t, 16), Name(t, 4), weight, width, (sel & (ItalicBit | ObliqueBit)) != 0, vmin, vmax, outlines);
+            return new Info(Name(t, 1), Name(t, 16), Name(t, 4), metrics.Weight, metrics.Width, metrics.Italic != 0, metrics.VarMin, metrics.VarMax, outlines);
         }
         catch (ArgumentOutOfRangeException) { return null; }   // a table directory pointing past the file
     }
@@ -340,24 +332,13 @@ internal static unsafe class Sfnt
     /// <summary>Name record <paramref name="id"/>: Windows English first, then any Windows, Unicode, and Mac Roman.</summary>
     internal static string? Name(ReadOnlySpan<byte> t, int id)
     {
-        int count = BinaryPrimitives.ReadUInt16BigEndian(t[2..]), strOff = BinaryPrimitives.ReadUInt16BigEndian(t[4..]);
-        string? win = null, uni = null, mac = null;
-        for (int i = 0; i < count; i++)
-        {
-            int r = 6 + i * 12;
-            if (r + 12 > t.Length) break;
-            ReadOnlySpan<byte> rec = t.Slice(r, 12);
-            int plat = BinaryPrimitives.ReadUInt16BigEndian(rec), enc = BinaryPrimitives.ReadUInt16BigEndian(rec[2..]);
-            int lang = BinaryPrimitives.ReadUInt16BigEndian(rec[4..]), rid = BinaryPrimitives.ReadUInt16BigEndian(rec[6..]);
-            int len = BinaryPrimitives.ReadUInt16BigEndian(rec[8..]), off = BinaryPrimitives.ReadUInt16BigEndian(rec[10..]);
-            if (rid != id || len == 0) continue;
-            int s = strOff + off;
-            if (s + len > t.Length) continue;
-            if (plat == 3 && (enc is 1 or 0) && (win == null || lang == 0x409)) { win = Encoding.BigEndianUnicode.GetString(t.Slice(s, len)); if (lang == 0x409) break; }   // not-an-offset: US English
-            else if (plat == 0) uni ??= Encoding.BigEndianUnicode.GetString(t.Slice(s, len));
-            else if (plat == 1 && enc == 0) mac ??= Encoding.Latin1.GetString(t.Slice(s, len));
-        }
-        string? name = (win ?? uni ?? mac)?.Trim();
+        RustNameRecordSpan span = RustHost.UiFontSfntFindNameRecord(t, (ushort)id);
+        if (span.Encoding == RustHost.UiFontNameEncNone) return null;
+        ReadOnlySpan<byte> bytes = t.Slice((int)span.Off, (int)span.Len);
+        string raw = span.Encoding == RustHost.UiFontNameEncUtf16Be
+            ? Encoding.BigEndianUnicode.GetString(bytes)
+            : Encoding.Latin1.GetString(bytes);
+        string name = raw.Trim();
         return string.IsNullOrEmpty(name) || name.Contains('\0') ? null : name;
     }
 }

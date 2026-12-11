@@ -18,20 +18,7 @@ internal static class SpellbookStore
     internal const int CodecBufSize = 4096;
 
     /// <summary>Sanitize a profile or loadout name into a safe <c>cx.cfg</c> bag key segment.</summary>
-    internal static string SafeKey(string raw, int maxLen = 48)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "default";
-        var sb = new StringBuilder(Math.Min(raw.Length, maxLen));
-        for (int i = 0; i < raw.Length && sb.Length < maxLen; i++)
-        {
-            char c = raw[i];
-            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c is '_' or '-')
-                sb.Append(char.ToLowerInvariant(c));
-            else if (sb.Length > 0 && sb[^1] != '_')
-                sb.Append('_');
-        }
-        return sb.Length == 0 ? "default" : sb.ToString().TrimEnd('_');
-    }
+    internal static string SafeKey(string raw, int maxLen = 48) => RustHost.SpellSafeKey(raw, maxLen);
 
     /// <summary>Build a collision-free <c>cx.cfg</c> key segment preserving BOTH server and character from
     /// <see cref="PlayerIdentity.Key"/> (<c>server|character</c>), appending a short FNV-1a hash whenever either
@@ -53,15 +40,7 @@ internal static class SpellbookStore
     }
 
     private static string Fnv1aHex(string s)
-    {
-        uint h = 2166136261u;
-        for (int i = 0; i < s.Length; i++)
-        {
-            h ^= s[i];
-            h *= 16777619u;
-        }
-        return h.ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
-    }
+        => RustHost.SpellFnv1aUtf16(s).ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
 
     private static string Prefix(string charKey) => IdentityKey(charKey) + ".";
 
@@ -211,16 +190,7 @@ internal static class SpellbookStore
             : $"{who} · {profile}";
     }
 
-    private static bool IsHex8(ReadOnlySpan<char> span)
-    {
-        if (span.Length != 8) return false;
-        for (int i = 0; i < 8; i++)
-        {
-            char c = span[i];
-            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) return false;
-        }
-        return true;
-    }
+    private static bool IsHex8(ReadOnlySpan<char> span) => RustHost.SpellIsHex8(span);
 
     internal static void SaveRadialProfile(string charKey, string profile, ReadOnlySpan<CxRadialSlotEntry> slots, string[] pageNames)
     {
@@ -299,22 +269,18 @@ internal static class SpellbookStore
         dst.Clear();
         string? raw = BagGet(SpellbookKnobs.Exclusions, IdentityKey(charKey));
         if (string.IsNullOrEmpty(raw)) return;
-        foreach (string part in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
-            if (uint.TryParse(part, out uint id)) dst.Add(id);
+        int cap = Math.Max(64, raw.Length / 2 + 1);
+        Span<uint> buf = cap <= 256 ? stackalloc uint[cap] : new uint[cap];
+        int n = RustHost.SpellDecodeExclusions(raw, buf);
+        for (int i = 0; i < n; i++) dst.Add(buf[i]);
     }
 
     internal static void SaveExclusions(string charKey, HashSet<uint> set)
     {
         string key = IdentityKey(charKey);
         if (set.Count == 0) { BagRemove(SpellbookKnobs.Exclusions, key); return; }
-        var sorted = new List<uint>(set);
-        sorted.Sort();
-        var sb = new StringBuilder(sorted.Count * 5);
-        for (int i = 0; i < sorted.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            sb.Append(sorted[i]);
-        }
-        BagSet(SpellbookKnobs.Exclusions, key, sb.ToString());
+        uint[] arr = new uint[set.Count];
+        set.CopyTo(arr);
+        BagSet(SpellbookKnobs.Exclusions, key, RustHost.SpellEncodeExclusions(arr));
     }
 }

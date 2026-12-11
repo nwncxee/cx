@@ -76,7 +76,7 @@ public sealed class Skin
 
     private static unsafe bool Exists(string resref)
     {
-        if (resref.Length == 0 || resref.Length > 16) return false;
+        if (!RustHost.UiChromeValidResrefLen(resref.Length)) return false;
         if (!CX.Alloy.ResLocate.Attach(out _)) return false;
         byte* name = stackalloc byte[17];
         for (int i = 0; i < resref.Length; i++) name[i] = (byte)char.ToLowerInvariant(resref[i]);
@@ -107,14 +107,20 @@ public sealed class Skin
         if ((uint)part >= (uint)_parts.Length || _tid[part] == 0) return;
         x0 = MathF.Round(x0); y0 = MathF.Round(y0); x1 = MathF.Round(x1); y1 = MathF.Round(y1);
         SkinPart p = _parts[part];
-        float r = ((rgba >> 24) & 0xFF) / 255f, g = ((rgba >> 16) & 0xFF) / 255f, b = ((rgba >> 8) & 0xFF) / 255f, a = (rgba & 0xFF) / 255f;
-        if (p.SrcW > 0 && p.SrcH > 0 && _w[part] >= p.SrcX + p.SrcW && _h[part] >= p.SrcY + p.SrcH)
+        (float r, float g, float b, float a) = RustHost.UiChromeRgbaToFloats(rgba);
+        if (RustHost.UiChromeSkinCropInBounds(_w[part], _h[part], p.SrcX, p.SrcY, p.SrcW, p.SrcH))
             Cut(_b[part], x0, y0, x1, y1, _w[part], _h[part], p, r, g, b, a);
         else if (p.L + p.T + p.R + p.B == 0) _b[part].Tex(x0, y0, x1, y1, 0f, 1f, 1f, 0f, r, g, b, a);
         else
         {
-            float bs = MathF.Max(1f, MathF.Round(BorderScale > 0f ? BorderScale : Metrics.GameUiScale));
-            _b[part].NineSlice(x0, y0, x1, y1, _w[part], _h[part], p.L, p.T, p.R, p.B, bs, r, g, b, a);
+            float bs = RustHost.UiChromeSkinBorderScale(BorderScale, Metrics.GameUiScale);
+            Span<RustSkinQuad> quads = stackalloc RustSkinQuad[9];
+            int count = RustHost.UiChromeNineSlicePlan(x0, y0, x1, y1, _w[part], _h[part], p.L, p.T, p.R, p.B, bs, quads);
+            for (int i = 0; i < count; i++)
+            {
+                ref readonly RustSkinQuad q = ref quads[i];
+                _b[part].Tex(q.X0, q.Y0, q.X1, q.Y1, q.U0, q.V0, q.U1, q.V1, r, g, b, a);
+            }
         }
     }
 
@@ -123,7 +129,7 @@ public sealed class Skin
     private static void Cut(VertexBatch b, float x0, float y0, float x1, float y1, float w, float h, in SkinPart p,
                             float r, float g, float bl, float a)
     {
-        float u0 = p.SrcX / w, u1 = (p.SrcX + p.SrcW) / w, vTop = 1f - p.SrcY / h, vSpan = p.SrcH / h;
+        RustHost.UiChromeSkinCutUvs(w, h, p.SrcX, p.SrcY, p.SrcW, p.SrcH, out float u0, out float u1, out float vTop, out float vSpan);
         if (!p.TileY) { b.Tex(x0, y0, x1, y1, u0, vTop, u1, vTop - vSpan, r, g, bl, a); return; }
         for (float y = y0; y < y1; y += p.SrcH)
         {
@@ -138,8 +144,7 @@ public sealed class Skin
     {
         if ((uint)part >= (uint)_parts.Length || _h[part] <= 0) return 0f;
         SkinPart p = _parts[part];
-        return p.SrcW > 0 && p.SrcH > 0 && _w[part] >= p.SrcX + p.SrcW && _h[part] >= p.SrcY + p.SrcH
-            ? (float)p.SrcW / p.SrcH : (float)_w[part] / _h[part];
+        return RustHost.UiChromeSkinAspect(_w[part], _h[part], p.SrcX, p.SrcY, p.SrcW, p.SrcH);
     }
 
     /// <summary>One draw per part holding geometry, in declaration order (declare backgrounds first); <paramref name="skip"/>

@@ -17,8 +17,6 @@ public sealed class TextStyle
     public static readonly string[] WeightNames = Array.ConvertAll(RowWeights, w => w == 0 ? "as UI" : w.ToString());
     /// <summary>A Default style row's labels, as UI first.</summary>
     public static readonly string[] StyleNames = { "as UI", "Normal", "Italic" };
-    /// <summary>The eight halo directions as flat (dx,dy) pairs, scaled by a ring's radius.</summary>
-    private static readonly float[] Dirs = { -1, -1, 0, -1, 1, -1, -1, 0, 1, 0, -1, 1, 0, 1, 1, 1 };
     /// <summary>Floats <see cref="HaloOffsets"/> fills at most: two rings of eight (dx,dy) pairs.</summary>
     public const int MaxHaloFloats = 32;
     /// <summary>Source of every style's <see cref="Stamp"/>: one counter, so no two styles ever share a key.</summary>
@@ -109,28 +107,20 @@ public sealed class TextStyle
     public float Px => TextRig.FacePx(Size?.V ?? 0);
 
     /// <summary>True when both rows follow the UI: the element draws with the UI face.</summary>
-    public bool FollowsUi => (Size?.V ?? 0) <= 0 && Typeface.V == FontRegistry.DefaultName && Weight.V == 0 && Style.V == FontRegistry.StyleAsUi;
+    public bool FollowsUi => RustHost.UiTextStyleFollowsUi(Size?.V ?? 0, Typeface.V == FontRegistry.DefaultName, Weight.V, Style.V);
 
     /// <summary>Halo radius in px for this element's outline (0 = none): <see cref="HaloOf"/> at <see cref="Px"/>.</summary>
     public float HaloPx => HaloOf(Outline.V, Px);
 
     /// <summary>Halo radius for outline <paramref name="level"/> on a face of <paramref name="facePx"/>: one px per level
     /// per <see cref="Metrics.DesignFontPx"/> of face, never under one px per level, so it keeps its weight as text grows.</summary>
-    public static float HaloOf(int level, float facePx) => level <= 0 ? 0f : level * MathF.Max(1f, facePx / Metrics.DesignFontPx);
+    public static float HaloOf(int level, float facePx) => RustHost.UiTextHaloRadiusPx(level, facePx);
 
     /// <summary>The (dx,dy) offsets of a halo of radius <paramref name="px"/>, written into <paramref name="buf"/> (at least
     /// <see cref="MaxHaloFloats"/>) and returned as its filled part: eight directions on the outer ring, and eight more at
     /// half radius once it passes 1.5 px so a thick halo has no see-through gap. Empty for 0.</summary>
     public static Span<float> HaloOffsets(float px, Span<float> buf)
-    {
-        int n = 0;
-        for (int k = 0; k < 2 && px > 0f && (k == 0 || px > 1.5f); k++)
-        {
-            float r = k == 0 ? px : px * 0.5f;
-            for (int o = 0; o < Dirs.Length; o += 2) { buf[n++] = Dirs[o] * r; buf[n++] = Dirs[o + 1] * r; }
-        }
-        return buf[..n];
-    }
+        => buf[..RustHost.UiTextFillHaloOffsets(px, buf)];
 
     /// <summary>The element's face: <paramref name="ui"/> when it follows the UI, else its own. Hot-safe: a miss never
     /// bakes here, it queues the bake on the thread pool once per (typeface, px) and <paramref name="ui"/> stands in

@@ -20,11 +20,32 @@ public sealed partial class KnobPanel
     private void BeginEdit(Row r, string seed)
     {
         _editRow = r; _editText = seed;
-        _editCaret = seed.Length; _editAnchor = seed.Length; _editScroll = 0;
+        uint max = (uint)(r.Kind == RowKind.Item ? ItemMax : EditMax);
+        RustKpEditCursorState cur = RustHost.KpEditBegin((uint)seed.Length, max);
+        _editCaret = (int)cur.Caret; _editAnchor = (int)cur.Anchor; _editScroll = 0;
         _grab = null;
     }
 
-    private void ClearEdit() { _editRow = null; _editText = ""; _editCaret = 0; _editAnchor = 0; _editScroll = 0; }
+    private void ClearEdit()
+    {
+        RustKpEditCursorState cur = RustHost.KpEditClear();
+        _editRow = null; _editText = ""; _editCaret = (int)cur.Caret; _editAnchor = (int)cur.Anchor; _editScroll = 0;
+    }
+
+    private RustKpEditCursorState CurrentEditCursor()
+        => new RustKpEditCursorState
+        {
+            Len = (uint)_editText.Length,
+            Caret = (uint)Math.Clamp(_editCaret, 0, _editText.Length),
+            Anchor = (uint)Math.Clamp(_editAnchor, 0, _editText.Length),
+            MaxLen = (uint)(_editRow?.Kind == RowKind.Item ? ItemMax : EditMax),
+        };
+
+    private void ApplyEditCursor(in RustKpEditCursorState cur)
+    {
+        _editCaret = (int)cur.Caret;
+        _editAnchor = (int)cur.Anchor;
+    }
 
     /// <summary>Longest text a box takes: a field or a consumer's label (a quickbar key row holds twelve chords), and
     /// a list item (a chat shortcut holds a whole emote).</summary>
@@ -37,24 +58,28 @@ public sealed partial class KnobPanel
         if (Drop.Searching) { Drop.Type(s); return; }
         if (_searchFocused) { if (_search.Insert(s)) OnSearchTextChanged(); return; }
         if (_editRow == null || string.IsNullOrEmpty(s)) return;
-        int max = _editRow.Kind == RowKind.Item ? ItemMax : EditMax;
         Span<char> clean = s.Length <= 256 ? stackalloc char[s.Length] : new char[s.Length];
         int n = 0;
         foreach (char c in s)
             if (c >= ' ' && c != '\n' && c != '\r') clean[n++] = c;
         if (n == 0) return;
-        DeleteSelection();
-        int room = max - _editText.Length;
-        if (room <= 0) return;
-        if (n > room)
+        RustKpEditCursorState cur = CurrentEditCursor();
+        RustKpEditInsertPlan plan = RustHost.KpEditInsertPlan(in cur, (uint)n);
+        int delStart = (int)plan.SpliceStart, delLen = (int)plan.SpliceDelLen, ins = (int)plan.InsertLen;
+        if (ins > 0 && ins < n && char.IsHighSurrogate(clean[ins - 1]))
         {
-            n = room;
-            if (n > 0 && char.IsHighSurrogate(clean[n - 1])) n--;
-            if (n <= 0) return;
+            ins--;
+            plan = RustHost.KpEditInsertPlan(in cur, (uint)ins);
+            ins = (int)plan.InsertLen;
         }
-        _editText = _editText.Insert(_editCaret, new string(clean[..n]));
-        _editCaret += n;
-        _editAnchor = _editCaret;
+        if (delLen > 0) _editText = _editText.Remove(delStart, delLen);
+        if (ins <= 0)
+        {
+            if (delLen > 0) { _editCaret = delStart; _editAnchor = delStart; }
+            return;
+        }
+        _editText = _editText.Insert(delStart, new string(clean[..ins]));
+        ApplyEditCursor(in plan.Next);
     }
 
     public void EditBackspace()
@@ -81,10 +106,11 @@ public sealed partial class KnobPanel
 
     private bool DeleteSelection()
     {
-        if (_editAnchor == _editCaret) return false;
-        int a = Math.Min(_editAnchor, _editCaret), z = Math.Max(_editAnchor, _editCaret);
+        RustKpEditCursorState cur = CurrentEditCursor();
+        int a = Math.Min((int)cur.Anchor, (int)cur.Caret), z = Math.Max((int)cur.Anchor, (int)cur.Caret);
+        if (!RustHost.KpEditDeleteSelection(ref cur)) return false;
         _editText = _editText.Remove(a, z - a);
-        _editCaret = _editAnchor = a;
+        ApplyEditCursor(in cur);
         return true;
     }
 
@@ -229,7 +255,14 @@ public sealed partial class KnobPanel
         Row? add = null;
         foreach (Row r in _rows) if (r.Kind == RowKind.Item && r.Adds && ReferenceEquals(r.K, k)) add = r;
         if (add == null) return;
-        if (add.Top + add.H > List.Offset + List.H) { List.Offset = add.Top + add.H - List.H; List.Clamp(); }
+        if (add.Top + add.H > List.Offset + List.H)
+        {
+            List.Offset = RustHost.KpKeepAddingScrollUnits(
+                (int)MathF.Round(add.Top), (int)MathF.Round(add.H),
+                (int)MathF.Round(List.Offset), (int)MathF.Round(List.H),
+                (int)MathF.Round(List.ContentH));
+            List.Clamp();
+        }
         BeginEdit(add, "");
     }
 
@@ -251,102 +284,116 @@ public sealed partial class KnobPanel
     /// Returns true when the panel is still open afterwards.</summary>
     public bool Key(uint sdlKey, int sdlMods = 0)
     {
+        byte act = RustHost.KpEditKeyDispatch(
+            Open, WaitingAny, HasSearchBox, _searchFocused,
+            _editRow != null, Drop.Open, Drop.Searching, SearchActive,
+            _editRow?.K?.BindsKey != null, sdlKey, sdlMods);
         if (!Open) return false;
-        if (_keyKnob != null) { WaitingKey(sdlKey, sdlMods); return Open; }
         bool altGr = (sdlMods & SdlKeymod.LCtrl) != 0 && (sdlMods & SdlKeymod.RAlt) != 0;
         bool ctrl = (sdlMods & SdlKeymod.Ctrl) != 0 && !altGr;
         bool shift = (sdlMods & SdlKeymod.Shift) != 0;
         bool alt = (sdlMods & SdlKeymod.LAlt) != 0 && !altGr;
-        if (HasSearchBox && ((ctrl && !alt && sdlKey == KeyF)
-            || (!ctrl && !alt && !shift && sdlKey == KeySlash && _editRow == null && !Drop.Searching && !_searchFocused)))
+        switch (act)
         {
-            FocusSearch();
-            return Open;
-        }
-        if (_searchFocused)
-        {
-            KeySearch(sdlKey, sdlMods);
-            return Open;
-        }
-        if (sdlKey == KeyEscape)
-        {
-            if (_editRow != null || Drop.Open) CancelEdit();
-            else if (SearchActive) ClearSearch();
-            else Close();
-            return Open;
-        }
-        if (sdlKey is KeyReturn or KeyKpEnter)
-        {
-            Knob? adding = _editRow is { Kind: RowKind.Item, Adds: true } ar && _editText.Trim().Length > 0 ? ar.K : null;
-            Commit();
-            if (adding != null) KeepAdding(adding);
-            return Open;
-        }
-        if (Drop.Searching)
-        {
-            if (sdlKey == KeyBackspace) Drop.Backspace();
-            return Open;
-        }
-        if (_editRow == null) return Open;
-        if (ctrl && !alt)
-        {
-            switch (sdlKey)
+            case KpEditAct.KeyWait:
+                WaitingKey(sdlKey, sdlMods);
+                return Open;
+            case KpEditAct.FocusSearch:
+                FocusSearch();
+                return Open;
+            case KpEditAct.KeySearch:
+                KeySearch(sdlKey, sdlMods);
+                return Open;
+            case KpEditAct.CancelEditOrDrop:
+                CancelEdit();
+                return Open;
+            case KpEditAct.ClearSearch:
+                ClearSearch();
+                return Open;
+            case KpEditAct.ClosePanel:
+                Close();
+                return Open;
+            case KpEditAct.Commit:
             {
-                case KeyA: _editAnchor = 0; _editCaret = _editText.Length; return Open;
-                case KeyC:
-                    if (_editAnchor != _editCaret)
-                    {
-                        int a = Math.Min(_editAnchor, _editCaret), z = Math.Max(_editAnchor, _editCaret);
-                        CopyText(_editText.Substring(a, z - a));
-                    }
-                    return Open;
-                case KeyX:
-                    if (_editAnchor != _editCaret)
-                    {
-                        int a = Math.Min(_editAnchor, _editCaret), z = Math.Max(_editAnchor, _editCaret);
-                        CopyText(_editText.Substring(a, z - a));
-                        DeleteSelection();
-                    }
-                    return Open;
-                case KeyV:
-                    if (PasteText() is { Length: > 0 } clip) EditInsert(clip);
-                    return Open;
+                Knob? adding = _editRow is { Kind: RowKind.Item, Adds: true } ar && _editText.Trim().Length > 0 ? ar.K : null;
+                Commit();
+                if (adding != null) KeepAdding(adding);
+                return Open;
             }
-        }
-        switch (sdlKey)
-        {
-            case KeyBackspace:
+            case KpEditAct.DropBackspace:
+                Drop.Backspace();
+                return Open;
+            case KpEditAct.SelectAll:
+            {
+                RustKpEditCursorState cur = CurrentEditCursor();
+                RustHost.KpEditSelectAll(ref cur);
+                ApplyEditCursor(in cur);
+                return Open;
+            }
+            case KpEditAct.Copy:
+                if (_editAnchor != _editCaret)
+                {
+                    int a = Math.Min(_editAnchor, _editCaret), z = Math.Max(_editAnchor, _editCaret);
+                    CopyText(_editText.Substring(a, z - a));
+                }
+                return Open;
+            case KpEditAct.Cut:
+                if (_editAnchor != _editCaret)
+                {
+                    int a = Math.Min(_editAnchor, _editCaret), z = Math.Max(_editAnchor, _editCaret);
+                    CopyText(_editText.Substring(a, z - a));
+                    DeleteSelection();
+                }
+                return Open;
+            case KpEditAct.Paste:
+                if (PasteText() is { Length: > 0 } clip) EditInsert(clip);
+                return Open;
+            case KpEditAct.Backspace:
                 if (ctrl && _editAnchor == _editCaret) { _editAnchor = WordLeft(_editText, _editCaret); DeleteSelection(); }
                 else EditBackspace();
-                break;
-            case KeyDelete:
+                return Open;
+            case KpEditAct.Delete:
                 if (ctrl && _editAnchor == _editCaret) { _editAnchor = WordRight(_editText, _editCaret); DeleteSelection(); }
                 else EditDelete();
-                break;
-            case KeyLeft:
-                if (!shift && _editAnchor != _editCaret) _editCaret = _editAnchor = Math.Min(_editAnchor, _editCaret);
-                else { _editCaret = ctrl ? WordLeft(_editText, _editCaret) : PrevChar(_editText, _editCaret); if (!shift) _editAnchor = _editCaret; }
-                break;
-            case KeyRight:
-                if (!shift && _editAnchor != _editCaret) _editCaret = _editAnchor = Math.Max(_editAnchor, _editCaret);
-                else { _editCaret = ctrl ? WordRight(_editText, _editCaret) : NextChar(_editText, _editCaret); if (!shift) _editAnchor = _editCaret; }
-                break;
-            case KeyHome:
-                _editCaret = 0;
-                if (!shift) _editAnchor = 0;
-                break;
-            case KeyEnd:
-                _editCaret = _editText.Length;
-                if (!shift) _editAnchor = _editCaret;
-                break;
+                return Open;
+            case KpEditAct.Left:
+            {
+                RustKpEditCursorState cur = CurrentEditCursor();
+                int target = ctrl ? WordLeft(_editText, _editCaret) : PrevChar(_editText, _editCaret);
+                RustHost.KpEditMoveLeft(ref cur, shift, (uint)Math.Max(0, target));
+                ApplyEditCursor(in cur);
+                return Open;
+            }
+            case KpEditAct.Right:
+            {
+                RustKpEditCursorState cur = CurrentEditCursor();
+                int target = ctrl ? WordRight(_editText, _editCaret) : NextChar(_editText, _editCaret);
+                RustHost.KpEditMoveRight(ref cur, shift, (uint)Math.Max(0, target));
+                ApplyEditCursor(in cur);
+                return Open;
+            }
+            case KpEditAct.Home:
+            {
+                RustKpEditCursorState cur = CurrentEditCursor();
+                RustHost.KpEditMoveHome(ref cur, shift);
+                ApplyEditCursor(in cur);
+                return Open;
+            }
+            case KpEditAct.End:
+            {
+                RustKpEditCursorState cur = CurrentEditCursor();
+                RustHost.KpEditMoveEnd(ref cur, shift);
+                ApplyEditCursor(in cur);
+                return Open;
+            }
+            case KpEditAct.FKeyInsert:
+            {
+                string prefix = (ctrl ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (alt ? "Alt+" : "");
+                EditInsert(prefix + "F" + (sdlKey - KeyF1 + 1).ToString(CultureInfo.InvariantCulture));
+                return Open;
+            }
             default:
-                if (_editRow.K?.BindsKey != null && sdlKey >= KeyF1 && sdlKey <= KeyF12)
-                {
-                    string prefix = (ctrl ? "Ctrl+" : "") + (shift ? "Shift+" : "") + (alt ? "Alt+" : "");
-                    EditInsert(prefix + "F" + (sdlKey - KeyF1 + 1).ToString(CultureInfo.InvariantCulture));
-                }
-                break;
+                return Open;
         }
-        return Open;
     }
 }
