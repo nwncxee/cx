@@ -764,6 +764,7 @@ def programs(g):
         "fluid ripples": (g["cx_flrip_cs"],),
         "fluid particles (compute)": (g["cx_flpart_cs"],),
         "fluid splash": (g["cx_flpart_vs"], g["cx_flpart_fs"]),
+        "fluid underwater": (g["cx_post_vs"], g["cx_flunder_fs"]),
         "instanced grass": (g["cx_grass_vs"], g["cx_grass_fs"]),
         "grass depth prepass": (define(g["cx_grass_vs"], "CX_GRASS_UNLIT 1"), g["cx_grassdepth_f"]),
         "grass scatter": (g["cx_grass_c"],),

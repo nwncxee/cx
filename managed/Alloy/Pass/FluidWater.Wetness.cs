@@ -35,6 +35,97 @@ internal static partial class FluidWater
     /// <summary>Number of currently tracked submerged or drying objects.</summary>
     internal static int WetObjectCount => _s.WetCount;
 
+    /// <summary>True when the camera XY currently falls over a cached water tile box.</summary>
+    internal static bool CameraOverWater => _s.CamOverWater;
+
+    /// <summary>True when the camera is over water and near or below the wave surface band.</summary>
+    internal static bool CameraNearWater => _s.CamNearWater;
+
+    /// <summary>True when underwater, split-lens, or wet-lens camera post-processing should run this frame.</summary>
+    internal static bool CameraUnderwaterActive => _s.CamUnderwaterActive;
+
+    /// <summary>Active water surface elevation (m) under the camera, or scene reference water Z when dry.</summary>
+    internal static float CameraWaterZ => _s.CamWaterZ;
+
+    /// <summary>Normalized wet-lens droplet runoff intensity in <c>[0, 1]</c> after emerging from water.</summary>
+    internal static float CameraLensWet => _s.CamLensWet;
+
+    /// <summary>Normalized camera lens submersion fraction in <c>[0, 1]</c> across the near-plane and wave band.</summary>
+    internal static float CameraSubmergeFrac => _s.CamSubmergeFrac;
+
+    private static void ClearCameraUnderwater(FluidWaterState s)
+    {
+        s.CamOverWater = false;
+        s.CamNearWater = false;
+        s.CamUnderwaterActive = false;
+        s.CamWaterZ = 0f;
+        s.CamLensWet = 0f;
+        s.CamSubmergeFrac = 0f;
+        s.CamLensWetMs = 0u;
+    }
+
+    /// <summary>Track camera lens water submersion, split-lens activity, and emerging wet-lens droplet runoff
+    /// via Verus-verified Rust. Hot: allocates nothing.</summary>
+    internal static void UpdateCamera(Vector3 eyePos, float near, float fovY, float dt = -1f)
+    {
+        FluidWaterState s = _s;
+        if (!Active || !float.IsFinite(eyePos.X + eyePos.Y + eyePos.Z))
+        {
+            ClearCameraUnderwater(s);
+            return;
+        }
+
+        float stepDt = dt >= 0f ? (float.IsFinite(dt) ? Math.Clamp(dt, 0f, 1f) : 0f) : s.LastFrameDt;
+        float safeNear = float.IsFinite(near) ? Math.Clamp(near, 0.05f, 2f) : 0.25f;
+        float safeFov = float.IsFinite(fovY) ? Math.Clamp(fovY, 0.2f, 2.6f) : 1.0f;
+        float nearHalfH = safeNear * MathF.Tan(safeFov * 0.5f);
+        float padXY = Math.Clamp(safeNear * 0.85f, 0.12f, 0.50f);
+
+        bool overWater = false;
+        float waterZ = s.RefWaterZ;
+        int boxCount = s.WaterBoxCount;
+        if (boxCount > 0)
+        {
+            FluidWaterBox[] boxes = s.WaterBoxes;
+            float bestZ = float.NegativeInfinity;
+            for (int i = 0; i < boxCount; i++)
+            {
+                ref FluidWaterBox b = ref boxes[i];
+                if (eyePos.X < b.MinX - padXY || eyePos.X > b.MaxX + padXY
+                    || eyePos.Y < b.MinY - padXY || eyePos.Y > b.MaxY + padXY)
+                    continue;
+                if (!float.IsFinite(b.WaterZ)) continue;
+                if (!overWater || b.WaterZ > bestZ)
+                {
+                    bestZ = b.WaterZ;
+                    overWater = true;
+                }
+            }
+            if (overWater) waterZ = bestZ;
+        }
+
+        const int waveAmpMm = 650; // conservative wave crest ceiling (mm)
+        int camZMm = (int)MathF.Round(Math.Clamp(eyePos.Z * 1000f, -500_000f, 500_000f));
+        int waterZMm = (int)MathF.Round(Math.Clamp(waterZ * 1000f, -500_000f, 500_000f));
+        int nearHalfHMm = (int)MathF.Round(Math.Clamp(nearHalfH * 1000f, 10f, 2000f));
+        uint dtMs = (uint)MathF.Round(Math.Clamp(stepDt * 1000f, 0f, 5000f));
+
+        uint subMilli = overWater
+            ? RustHost.FluidWaterCameraSubmergeFracMilli(camZMm, waterZMm, nearHalfHMm, waveAmpMm)
+            : 0u;
+        uint nextWetMs = RustHost.FluidWaterStepCameraLensWet(s.CamLensWetMs, subMilli, dtMs);
+        bool active = RustHost.FluidWaterCameraUnderwaterActive(
+            overWater, camZMm, waterZMm, nearHalfHMm, waveAmpMm, nextWetMs);
+
+        s.CamOverWater = overWater;
+        s.CamWaterZ = overWater ? waterZ : s.RefWaterZ;
+        s.CamLensWetMs = nextWetMs;
+        s.CamLensWet = nextWetMs * (1f / 4500f);
+        s.CamSubmergeFrac = subMilli * 0.001f;
+        s.CamUnderwaterActive = active;
+        s.CamNearWater = overWater && eyePos.Z < waterZ + nearHalfH + 1.15f;
+    }
+
     /// <summary>Replace the cached area water tile AABBs (called once per area from <c>VkFluidSubdivSync</c>).</summary>
     internal static void SetWaterBoxes(ReadOnlySpan<FluidWaterBox> boxes)
     {

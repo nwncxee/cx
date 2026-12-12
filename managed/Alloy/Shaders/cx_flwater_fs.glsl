@@ -352,6 +352,16 @@ void main()
     if (uSplash > 0.01 && flatFactor > 0.5)
         N = normalize(N + vec3(CxWeatherRipple(vWorld.xy, uSplash, CxWeatherImpactPx(vWorld, V), splashFade) * 0.65, 0.0));
 
+    bool underView = !gl_FrontFacing;
+    vec3 upN = N;
+    vec3 upBaseNrm = baseNrm;
+    if (underView)
+    {
+        N = -N;
+        baseNrm = -baseNrm;
+        baseNdotV = max(dot(baseNrm, V), 0.0);
+    }
+
     // Guard grazing-angle normals from turning away from the camera.
     if (dot(N, V) < 0.02)
         N = normalize(mix(N, baseNrm, 0.35));
@@ -361,27 +371,34 @@ void main()
     vec3 nRefrView = dot(nView, -viewToSurf) < 0.04 ? normalize(mix(baseNView, nView, 0.35)) : nView;
 
     // ---- 2. Ray-Marched Refraction, True Reversed Depth & Beer-Lambert Absorption -----------
-    vec3 vRefr = refract(viewToSurf, nRefrView, 1.0 / 1.33333);
-    vec3 vRefrFlat = refract(viewToSurf, baseNView, 1.0 / 1.33333);
-    float shallowRefrScale = smoothstep(0.02, 0.26, rawDepth);
-    vRefr = normalize(viewToSurf + (vRefr - vRefrFlat) * shallowRefrScale);
-
-    int refrIter = (rawDepth < 0.3 || viewDist > 24.0) ? 2 : 4;
-    vec4 refrCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, posView, vRefr, rawDepth, CX_FL_REFR_MAX, refrIter);
-    float refrMod = clamp(1.0 + 10.0 * refrCoords.w, 0.0, 1.0) * shallowRefrScale;
-    vec2 refrUv = clamp(mix(screenUv, refrCoords.xy, refrMod), vec2(0.001), vec2(0.999));
-
-    // Guard against refracting above-water foreground objects (stone quays, piers, characters).
-    float refrBedZ = CxMarchZ(uFbDepth, uNearFar, refrUv);
-    if (refrBedZ <= surfViewZ + 0.01)
+    float refrBedZ = screenBedZ;
+    float waterDepth = rawDepth;
+    float optPath = rawDepth;
+    vec3 colorRefraction = vec3(0.0);
+    if (!underView)
     {
-        refrUv = screenUv;
-        refrBedZ = screenBedZ;
-    }
+        vec3 vRefr = refract(viewToSurf, nRefrView, 1.0 / 1.33333);
+        vec3 vRefrFlat = refract(viewToSurf, baseNView, 1.0 / 1.33333);
+        float shallowRefrScale = smoothstep(0.02, 0.26, rawDepth);
+        vRefr = normalize(viewToSurf + (vRefr - vRefrFlat) * shallowRefrScale);
 
-    float waterDepth = max(refrBedZ - surfViewZ, 0.0);
-    float optPath = waterDepth / max(baseNdotV, 0.28);
-    vec3 colorRefraction = texture(uFbColor, refrUv).rgb;
+        int refrIter = (rawDepth < 0.3 || viewDist > 24.0) ? 2 : 4;
+        vec4 refrCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, posView, vRefr, rawDepth, CX_FL_REFR_MAX, refrIter);
+        float refrMod = clamp(1.0 + 10.0 * refrCoords.w, 0.0, 1.0) * shallowRefrScale;
+        vec2 refrUv = clamp(mix(screenUv, refrCoords.xy, refrMod), vec2(0.001), vec2(0.999));
+
+        // Guard against refracting above-water foreground objects (stone quays, piers, characters).
+        refrBedZ = CxMarchZ(uFbDepth, uNearFar, refrUv);
+        if (refrBedZ <= surfViewZ + 0.01)
+        {
+            refrUv = screenUv;
+            refrBedZ = screenBedZ;
+        }
+
+        waterDepth = max(refrBedZ - surfViewZ, 0.0);
+        optPath = waterDepth / max(baseNdotV, 0.28);
+        colorRefraction = texture(uFbColor, refrUv).rgb;
+    }
 
     // Preserve module/area liquid biome hue from average diffuse texture (exact same mip-20 average as stock water).
     vec4 baseTexel = textureLod(uTex, vec2(0.5), 20.0);
@@ -403,20 +420,20 @@ void main()
     if (uSplash > 0.01 && flatFactor > 0.5)
         rough = CxWeatherRippleRough(rough, splashFade, 0.85, uSplash);
 
-    float NdotV = clamp(dot(N, V), 0.0, 1.0);
-    float sunRaw = clamp(dot(N, uAreaDir), 0.0, 1.0);
-    float sunVis = CxSunShadow(vWorld, N, sunRaw, sunRaw);
-    float bodyShW = CxFlBodyShadow(rawTr);
+    float NdotV = max(dot(N, V), 0.001);
+    float sunRaw = clamp(dot(upN, uAreaDir), 0.0, 1.0);
+    float sunVis = CxSunShadow(vWorld, upN, sunRaw, sunRaw);
+    float bodyShW = underView ? 0.0 : CxFlBodyShadow(rawTr);
     float sunBodyVis = mix(1.0, sunVis, bodyShW);
 
     vec3 pointSpec;
     cxDiffShadow = bodyShW;
-    vec3 pointDiffuse = CxClusteredLight(vWorld, N, V, vDepth, 0.0, rough, 1.0, pointSpec);
+    vec3 pointDiffuse = CxClusteredLight(vWorld, upN, V, vDepth, 0.0, rough, 1.0, pointSpec);
     cxDiffShadow = 1.0;
 
     // Animated underwater caustics on submerged beds/walls, lit by BOTH sun AND harbor torches/fires.
     float causticGain = clamp(uFlLook.y, 0.0, 2.0);
-    if (causticGain > 0.005 && rawTr > 0.04 && waterDepth > 0.04 && waterDepth < 4.5 && flatFactor > 0.35)
+    if (!underView && causticGain > 0.005 && rawTr > 0.04 && waterDepth > 0.04 && waterDepth < 4.5 && flatFactor > 0.35)
     {
         vec3 bedWorld = uEyePos + (vWorld - uEyePos) * (refrBedZ / surfViewZ);
         bedWorld.xy += N.xy * min(waterDepth * 0.28, 0.75);
@@ -429,7 +446,7 @@ void main()
     }
 
     // ---- 4. High-Contrast Jewel-Like Deep Body Scatter & Emerald Crest SSS ------------------
-    float sunWrap = max(dot(baseNrm, uAreaDir) + CX_FL_SSS_WRAP, 0.0) / (1.0 + CX_FL_SSS_WRAP);
+    float sunWrap = max(dot(upBaseNrm, uAreaDir) + CX_FL_SSS_WRAP, 0.0) / (1.0 + CX_FL_SSS_WRAP);
     vec3 subsurfaceLight = (uAreaDiffuse * (sunWrap * sunBodyVis) + pointDiffuse + uAreaAmbient) * CX_FL_SSS_ENERGY;
 
     bool waterBorder = uBorderBox.z > 0.5
@@ -469,7 +486,7 @@ void main()
     // Crisp HDR rolloff preserves sparkling firelight & sunlight specular highlights without white-out glare.
     vec3 directSpec = rawDirectSpec / (vec3(1.0) + rawDirectSpec * 0.32);
 
-    vec3 Rworld = reflect(-V, N);
+    vec3 Rworld = underView ? normalize(-V + N * 0.25) : reflect(-V, N);
     vec3 Rprobe = normalize(vec3(Rworld.xy, max(Rworld.z, 0.04)));
     vec3 probeRefl = vec3(0.0);
     if (uProbeMips > 0.0)
@@ -498,7 +515,7 @@ void main()
 
     vec3 colorReflection = envFallback;
     vec3 vReflect = reflect(viewToSurf, nView);
-    if (fresnel >= 0.055 && vReflect.z <= 0.78)
+    if (!underView && fresnel >= 0.055 && vReflect.z <= 0.78)
     {
         int reflIter = viewDist > 22.0 ? 6 : 8;
         vec4 reflCoords = CxReflectionCoords(uFbDepth, uProj, uNearFar, posView, vReflect, rawDepth, reflIter);
@@ -560,12 +577,119 @@ void main()
             foamAlpha = clamp(smoothstep(0.16, 0.84, rawFoam * (0.44 + 0.88 * lace)) * min(rawFoam, 1.0), 0.0, 0.86);
 
             // Crisp cellular foam lit by sun + ambient + warm firelight (golden-cream near braziers, silvery-white offshore).
-            float sunFoam = clamp(dot(N, uAreaDir) * 0.65 + 0.35, 0.0, 1.0);
+            float sunFoam = clamp(dot(upN, uAreaDir) * 0.65 + 0.35, 0.0, 1.0);
             float frothShade = mix(0.84, 1.14, lace);
             vec3 foamAlbedo = mix(vec3(0.84, 0.90, 0.94), waterBase.rgb * 0.22 + vec3(0.72), 0.16) * frothShade;
             vec3 foamSkyFill = envFallback * 0.16;
             foamLit = foamAlbedo * (uAreaDiffuse * (sunFoam * sunVis) + pointDiffuse * 1.12 + uAreaAmbient * 1.15 + foamSkyFill);
         }
+    }
+
+    // ---- 7. Underside Water-to-Air Snell's Window & Total Internal Reflection ---------------
+    if (underView)
+    {
+        float sinT2 = (1.3333 * 1.3333) * max(1.0 - NdotV * NdotV, 0.0);
+        float underR;
+        if (sinT2 >= 1.0)
+        {
+            underR = 1.0;
+        }
+        else
+        {
+            float cosT = sqrt(max(1.0 - sinT2, 0.0));
+            float rs = (1.3333 * NdotV - cosT) / max(1.3333 * NdotV + cosT, 1e-5);
+            float rp = (NdotV - 1.3333 * cosT) / max(NdotV + 1.3333 * cosT, 1e-5);
+            underR = clamp(0.5 * (rs * rs + rp * rp), 0.02, 1.0);
+        }
+
+        // Inside Snell's Window: refract above-water scene with critical-ring chromatic dispersion & overhead sun glow.
+        vec3 transmittedSky = envFallback;
+        if (underR < 0.999)
+        {
+            vec2 refrOff = nView.xy * 0.045;
+            float dispW = smoothstep(0.35, 0.98, sinT2);
+            vec2 dispOff = nView.xy * (0.0035 * dispW);
+            vec2 uvG = clamp(screenUv + refrOff, vec2(0.002), vec2(0.998));
+            float zG = CxMarchZ(uFbDepth, uNearFar, uvG);
+            if (zG < vDepth - 0.02)
+            {
+                if (screenBedZ >= vDepth - 0.02)
+                {
+                    transmittedSky = texture(uFbColor, screenUv).rgb;
+                }
+                else
+                {
+                    transmittedSky = envFallback;
+                }
+            }
+            else
+            {
+                vec2 uvR = clamp(uvG + dispOff, vec2(0.002), vec2(0.998));
+                vec2 uvB = clamp(uvG - dispOff, vec2(0.002), vec2(0.998));
+                if (CxMarchZ(uFbDepth, uNearFar, uvR) < vDepth - 0.02) uvR = uvG;
+                if (CxMarchZ(uFbDepth, uNearFar, uvB) < vDepth - 0.02) uvB = uvG;
+                transmittedSky = vec3(
+                    texture(uFbColor, uvR).r,
+                    texture(uFbColor, uvG).g,
+                    texture(uFbColor, uvB).b
+                );
+            }
+
+            vec3 refrAir = refract(-V, N, 1.3333);
+            if (dot(refrAir, refrAir) > 1e-4) refrAir = normalize(refrAir);
+            else refrAir = normalize(vec3((-V).xy, max((-V).z, 0.05)));
+            float sunElev = smoothstep(0.02, 0.28, uAreaDir.z);
+            float sunThrough = pow(max(dot(V, -uAreaDir), 0.0), 48.0) * 0.85
+                             + pow(max(dot(refrAir, uAreaDir), 0.0), 32.0) * 0.65;
+            transmittedSky += uAreaDiffuse * (sunThrough * sunElev * (0.45 + 0.55 * sunVis));
+        }
+
+        // Total Internal Reflection: deep turquoise/navy underwater reflection + SSR + critical-angle caustic glint.
+        vec3 tirBase = mix(shallowBody, deepBody, 0.65) * subsurfaceLight;
+        vec3 tirReflection = tirBase;
+        if (underR > 0.25)
+        {
+            int tirIter = viewDist > 22.0 ? 5 : 7;
+            vec4 reflCoords = CxReflectionCoords(uFbDepth, uProj, uNearFar, posView, vReflect, min(rawDepth, 0.35), tirIter);
+            float reflMod = clamp(1.0 - reflCoords.w, 0.0, 1.0);
+            if (reflMod > 0.001)
+            {
+                vec2 ruv = clamp(reflCoords.xy, vec2(0.001), vec2(0.999));
+                vec2 edgeLo = smoothstep(vec2(0.0), vec2(0.05), reflCoords.xy);
+                vec2 edgeHi = smoothstep(vec2(0.0), vec2(0.05), vec2(1.0) - reflCoords.xy);
+                float edgeFade = edgeLo.x * edgeLo.y * edgeHi.x * edgeHi.y;
+                vec3 ssrCol = texture(uFbColor, ruv).rgb;
+                vec3 reflNormal = CxMarchNormal(uFbDepth, uProj, uNearFar, uPixel.xy, ruv);
+                reflMod *= edgeFade * clamp(0.28 - 3.5 * dot(reflNormal, vReflect), 0.0, 1.0);
+                tirReflection = mix(tirBase, ssrCol * vec3(0.58, 0.88, 0.94), clamp(reflMod * 0.82, 0.0, 0.85));
+            }
+        }
+
+        float critD = (sinT2 - 1.0) * 3.8;
+        float critRing = exp(-critD * critD);
+        vec3 underCaust = CxFlCaustics(vBaseXY, simT, windDir, uAreaDir.xy);
+        float sunElevTir = smoothstep(0.02, 0.28, uAreaDir.z);
+        tirReflection += underCaust
+                       * (uAreaDiffuse * (0.55 * sunElevTir) + uAreaAmbient * 0.22 + pointDiffuse * 0.35)
+                       * ((0.12 + 0.48 * critRing) * causticGain);
+
+        vec3 underLit = mix(transmittedSky, tirReflection, underR);
+        vec3 lit = mix(underLit, foamLit * vec3(0.76, 0.92, 0.96), foamAlpha * 0.55);
+
+        if (uViz == 9)  { frag = vec4(transmittedSky, 1.0); fragReact = 0.0; return; }
+        if (uViz == 10) { frag = vec4(tirReflection, 1.0); fragReact = 0.0; return; }
+        if (uViz == 11) { frag = vec4(vec3(underR), 1.0); fragReact = 0.0; return; }
+        if (uViz == 12) { frag = vec4(texture(uFbColor, screenUv).rgb, 1.0); fragReact = 0.0; return; }
+        if (uViz == 20) { frag = vec4(N * 0.5 + 0.5, 1.0); fragReact = 0.0; return; }
+        if (uCapture != 0) { frag = vec4(lit, 1.0); fragReact = 0.0; return; }
+
+        float kh = CxKeyhole(d.rot.z, vWorld, vDepth);
+        if (kh < 0.0) discard;
+
+        // Skip air fog (CxFog) on underView: underwater absorption & fog are applied by cx_flunder_fs.glsl.
+        frag = vec4(CxDisplayContent(lit * kh), d.rot.w);
+        fragReact = clamp(0.85 * kh, 0.0, 0.90);
+        return;
     }
 
     // ---- 7. Clean Glassy Composite, Shoreline Feathering & Area Border ----------------------

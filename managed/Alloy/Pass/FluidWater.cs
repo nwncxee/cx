@@ -104,6 +104,11 @@ internal sealed class FluidWaterState
     public int WetCount;
     public int WetDripCount;
 
+    public float LastFrameDt;
+    public bool CamOverWater, CamNearWater, CamUnderwaterActive;
+    public float CamWaterZ, CamLensWet, CamSubmergeFrac;
+    public uint CamLensWetMs;
+
     public nint EnsureCore()
     {
         if (Core == 0) Core = RustHost.FluidWaterNew();
@@ -136,6 +141,7 @@ internal static partial class FluidWater
     internal const string ShdPartFs = "cx_flpart_fs";
     internal const string ShdWaterVs = "cx_flwater_vs";
     internal const string ShdWaterFs = "cx_flwater_fs";
+    internal const string ShdUnderFs = "cx_flunder_fs";
 
     private const float MinPlayerSpeed = 0.15f;
     private const float MaxPlayerStep = 6f;
@@ -205,7 +211,9 @@ internal static partial class FluidWater
         s.HasPrevFocus = false;
         s.LastScene = 0;
         s.RefWaterZ = 0f;
+        s.LastFrameDt = 0f;
         ClearWetness(s);
+        ClearCameraUnderwater(s);
         s.WaterBoxCount = 0;
     }
 
@@ -294,7 +302,9 @@ internal static partial class FluidWater
         if (!Active)
         {
             s.Last.Substeps = 0;
+            s.LastFrameDt = 0f;
             if (s.WetCount > 0) ClearWetness(s);
+            ClearCameraUnderwater(s);
             return;
         }
 
@@ -312,6 +322,7 @@ internal static partial class FluidWater
             s.HasPrevFocus = false;
             s.RefWaterZ = 0f;
             ClearWetness(s);
+            ClearCameraUnderwater(s);
             if (hadPrevScene) s.WaterBoxCount = 0;
         }
 
@@ -323,6 +334,7 @@ internal static partial class FluidWater
 
         s.Last = summary;
         float wetDt = float.IsFinite(dt) ? Math.Clamp(dt, 0f, 1f) : 0f;
+        s.LastFrameDt = wetDt;
         StepWetness(s, scene, frameSeq, wetDt);
         GatherMovers(s, core, focus, float.IsFinite(dt) ? Math.Clamp(dt, 0f, 0.1f) : 0f, summary.NeedsReset != 0);
     }

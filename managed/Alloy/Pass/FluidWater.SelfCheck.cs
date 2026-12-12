@@ -35,6 +35,7 @@ internal static partial class FluidWater
             CheckMoversAndSceneReset(check);
             CheckSubdivision(check);
             CheckSubmersionWetnessAndDrips(check);
+            CheckUnderwaterCameraAndSplitLens(check);
         }
         finally
         {
@@ -431,6 +432,93 @@ internal static partial class FluidWater
             SceneDb.Objects.Free(bridgeWalker);
             SceneDb.Objects.Free(wader);
             SceneDb.Scenes.Free(sc);
+        }
+    }
+
+    private static void CheckUnderwaterCameraAndSplitLens(Checker check)
+    {
+        // Direct Rust FFI contracts: submersion fraction, 4.5 s wet-lens timer, and activation gate.
+        uint subHigh = RustHost.FluidWaterCameraSubmergeFracMilli(5_000, 2_000, 200, 650);
+        uint subHalf = RustHost.FluidWaterCameraSubmergeFracMilli(2_000, 2_000, 200, 650);
+        uint subDeep = RustHost.FluidWaterCameraSubmergeFracMilli(0, 2_000, 200, 650);
+        check.Expect(subHigh == 0u && subHalf == 500u && subDeep == 1_000u,
+            $"camera_submerge_frac_milli maps high/waterline/deep to 0/500/1000 (got {subHigh}/{subHalf}/{subDeep})");
+
+        uint soaked = RustHost.FluidWaterStepCameraLensWet(0u, 500u, 300u);
+        uint soakedCap = RustHost.FluidWaterStepCameraLensWet(soaked, 1_000u, 1_000u);
+        uint dryMid = RustHost.FluidWaterStepCameraLensWet(soaked, 0u, 2_000u);
+        uint dryEnd = RustHost.FluidWaterStepCameraLensWet(dryMid, 0u, 2_500u);
+        check.Expect(soaked == 4_500u && soakedCap == 4_500u && dryMid == 2_500u && dryEnd == 0u,
+            $"step_camera_lens_wet saturates at 4500ms and decays linearly to 0 (got {soaked}/{soakedCap}/{dryMid}/{dryEnd})");
+
+        bool dryLandOff = !RustHost.FluidWaterCameraUnderwaterActive(false, 0, 2_000, 200, 650, 0u);
+        bool dryLandWetOn = RustHost.FluidWaterCameraUnderwaterActive(false, 9_000, 2_000, 200, 650, 100u);
+        bool highOverOff = !RustHost.FluidWaterCameraUnderwaterActive(true, 5_000, 2_000, 200, 650, 0u);
+        bool nearCrestOn = RustHost.FluidWaterCameraUnderwaterActive(true, 3_000, 2_000, 200, 650, 0u);
+        check.Expect(dryLandOff && dryLandWetOn && highOverOff && nearCrestOn,
+            "camera_underwater_active respects dry-land, wet-lens runoff, and wave-crest margin");
+
+        bool wasEnabled = Water.Enabled.V;
+        bool wasFluid = Water.Fluid.V;
+        try
+        {
+            Water.Enabled.SetTransient(true);
+            Water.Fluid.SetTransient(true);
+            Reset();
+
+            const float waterZ = 2.0f;
+            const float near = 0.25f;
+            const float fovY = 1.0f;
+            ReadOnlySpan<FluidWaterBox> boxes =
+            [
+                new FluidWaterBox { MinX = 0f, MaxX = 10f, MinY = 0f, MaxY = 10f, WaterZ = waterZ },
+            ];
+            SetWaterBoxes(boxes);
+
+            // Over dry land: inactive and not near water.
+            UpdateCamera(new Vector3(25f, 5f, 1.0f), near, fovY, 0.05f);
+            check.Expect(!CameraOverWater && !CameraUnderwaterActive && !CameraNearWater
+                      && CameraSubmergeFrac == 0f && CameraLensWet == 0f,
+                $"dry-land camera stays inactive (over={CameraOverWater}, active={CameraUnderwaterActive}, near={CameraNearWater})");
+
+            // 5 m above water: over water, not underwater or near water.
+            UpdateCamera(new Vector3(5f, 5f, waterZ + 5.0f), near, fovY, 0.05f);
+            check.Expect(CameraOverWater && !CameraUnderwaterActive && !CameraNearWater
+                      && MathF.Abs(CameraWaterZ - waterZ) < 1e-4f
+                      && CameraSubmergeFrac == 0f && CameraLensWet == 0f,
+                $"camera 5m above water reports overWater without activating underwater pass (over={CameraOverWater}, active={CameraUnderwaterActive})");
+
+            // Exact water surface: split-lens active with ~0.5 submersion and soaking lens.
+            UpdateCamera(new Vector3(5f, 5f, waterZ), near, fovY, 0.1f);
+            check.Expect(CameraOverWater && CameraUnderwaterActive && CameraNearWater
+                      && MathF.Abs(CameraSubmergeFrac - 0.5f) < 1e-3f && CameraLensWet > 0f,
+                $"camera at exact water surface activates split-lens (sub={CameraSubmergeFrac:F3}, wet={CameraLensWet:F3})");
+
+            // Submerged 1.5 m below surface: fully submerged and fully soaked lens.
+            UpdateCamera(new Vector3(5f, 5f, waterZ - 1.5f), near, fovY, 0.5f);
+            check.Expect(CameraUnderwaterActive && CameraNearWater
+                      && MathF.Abs(CameraSubmergeFrac - 1f) < 1e-4f
+                      && MathF.Abs(CameraLensWet - 1f) < 1e-4f,
+                $"submerged camera saturates submerge=1 and lensWet=1 (sub={CameraSubmergeFrac:F3}, wet={CameraLensWet:F3})");
+
+            // Emerge 4 m above water: wet-lens runoff keeps pass active for 2 s, then dries cleanly to 0 by 5 s.
+            Vector3 emerged = new(5f, 5f, waterZ + 4.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            check.Expect(CameraUnderwaterActive && !CameraNearWater && CameraSubmergeFrac == 0f && CameraLensWet > 0f,
+                $"emerging camera keeps dripping lens runoff active at 2s (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            check.Expect(!CameraUnderwaterActive && CameraLensWet == 0f,
+                $"camera lens dries cleanly to 0 and deactivates after 5s dry time (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+        }
+        finally
+        {
+            Water.Enabled.SetTransient(wasEnabled);
+            Water.Fluid.SetTransient(wasFluid);
+            Reset();
         }
     }
 

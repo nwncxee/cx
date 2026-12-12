@@ -43,6 +43,13 @@ public sealed unsafe partial class AlloyRenderer
         public int PartNearFarLoc = -1, PartCubesLoc = -1;
         public FeatLoc PartFeat;
 
+        public VkProg? UnderProg;
+        public PipelineId UnderPipe;
+        public int UnderInvVpLoc = -1, UnderEyeLoc = -1, UnderNearFarLoc = -1, UnderParamsLoc = -1;
+        public int UnderCamRightLoc = -1, UnderCamUpLoc = -1;
+        public CommandList? UnderSide;
+        public bool UnderFailed;
+
         public ImageId H0, SpecA, SpecB, OceanC0, OceanC0N, OceanC1;
         public ImageId SimA, SimB;
         public int SimSize, SimPing, SimMoves, FftMoves;
@@ -75,7 +82,7 @@ public sealed unsafe partial class AlloyRenderer
         public BufferId Ubo, PartsBuf, CmdBuf;
         public long UboCap;
         public byte[] UboStage = [];
-        public int UboStride, UboBlockBytes, CurrentUboOffset;
+        public int UboStride, UboBlockBytes, CurrentUboOffset, UboFrame = -1;
 
         public SamplerId LinearClamp, LinearRepeat;
         public CommandList? SplashSide;
@@ -130,12 +137,15 @@ public sealed unsafe partial class AlloyRenderer
         s.ObsDepthProg = null;
         vk.Destroy(s.PartPipe); s.PartPipe = default;
         VkProgFree(vk, s.PartProg); s.PartProg = null;
+        vk.Destroy(s.UnderPipe); s.UnderPipe = default;
+        VkProgFree(vk, s.UnderProg); s.UnderProg = null;
         s.FftInitialized = false;
         s.FftFailed = false;
         s.ObsFailed = false;
         s.SimFailed = false;
         s.PartFailed = false;
         s.WaterFailed = false;
+        s.UnderFailed = false;
     }
 
     /// <summary>Release persistent fluid simulation textures and buffers when fluid water is turned off.</summary>
@@ -179,6 +189,7 @@ public sealed unsafe partial class AlloyRenderer
         s.SubdivReady = false;
         s.CurrentUboOffset = 0;
         s.UboBlockBytes = 0;
+        s.UboFrame = -1;
         s.WaterBoxCount = 0;
         s.DripTailFrames = 0;
         s.PartsCleared = false;
@@ -763,6 +774,7 @@ public sealed unsafe partial class AlloyRenderer
 
         s.UboStride = stride;
         s.UboBlockBytes = blockBytes;
+        s.UboFrame = _frameSeq;
         cl.UpdateBuffer(s.Ubo, 0, s.UboStage.AsSpan(0, totalUboBytes));
 
         // ---- 1. Dual-Cascade 256x256 FFT Ocean Compute Pipeline (60 Hz paced) ----------------------
@@ -1270,13 +1282,15 @@ public sealed unsafe partial class AlloyRenderer
         CullMode boundCull = (CullMode)255;
         int coalFirst = 0, coalCount = 0;
         bool drewAny = false;
+        bool nearWater = FluidWater.CameraNearWater;
 
         for (int r = 0; r < s.SubdivRunCount; r++)
         {
             ref readonly SubdivRun run = ref s.SubdivRuns[r];
             if (run.VertCount <= 0 || !FluidSphereInFrustum(planes, run.Center, run.Radius)) continue;
 
-            if (coalCount > 0 && run.Tex == boundTex && run.BlendKey == boundBlend && run.Cull == boundCull
+            CullMode effCull = nearWater ? CullMode.None : run.Cull;
+            if (coalCount > 0 && run.Tex == boundTex && run.BlendKey == boundBlend && effCull == boundCull
                 && run.FirstVert == coalFirst + coalCount)
             {
                 coalCount += run.VertCount;
@@ -1291,17 +1305,17 @@ public sealed unsafe partial class AlloyRenderer
                 coalCount = 0;
             }
 
-            if (run.Tex != boundTex || run.BlendKey != boundBlend || run.Cull != boundCull)
+            if (run.Tex != boundTex || run.BlendKey != boundBlend || effCull != boundCull)
             {
-                PipelineId pipe = VkFluidSubdivPipe(vk, s, p, run.BlendKey, run.Cull);
+                PipelineId pipe = VkFluidSubdivPipe(vk, s, p, run.BlendKey, effCull);
                 if (pipe.IsNull) continue;
                 VkBindSet(side, p, c, loose, pass, c.Slots, run.Tex, default, default, default, VkBindBy.Colour);
                 side.SetPipeline(pipe);
                 side.SetDepthState(depthState);
-                side.SetRasterState(new RasterState(run.Cull));
+                side.SetRasterState(new RasterState(effCull));
                 boundTex = run.Tex;
                 boundBlend = run.BlendKey;
-                boundCull = run.Cull;
+                boundCull = effCull;
                 Counters._batches++;
             }
 
@@ -1453,6 +1467,7 @@ public sealed unsafe partial class AlloyRenderer
         MemoryMarshal.Write(partDst, in partFb);
         s.UboBlockBytes = blockBytes;
         s.CurrentUboOffset = 0;
+        s.UboFrame = _frameSeq;
         cl.UpdateBuffer(s.Ubo, 0, partDst);
 
         cl.BeginLabel("fluid drips cs"u8);
@@ -1480,5 +1495,155 @@ public sealed unsafe partial class AlloyRenderer
         VkFluidSplashPass(vk, cl, c, in vp, in view, viewport, near, far, log);
         cl.EndLabel();
         VkWaterDone();
+    }
+
+    /// <summary>Ensure subdivided water AABBs are synced into <see cref="FluidWater"/> even before any water draw runs,
+    /// so underwater camera detection is live on frame 1 when looking straight down beneath the surface.</summary>
+    private static void VkFluidEnsureWaterBoxes(VkBackend vk, CommandList cl, VkColourState c, ExtenderLog log)
+    {
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
+        if (!s.SubdivReady && _clsEnd[(int)AlloyClass.Water] > _clsStart[(int)AlloyClass.Water])
+            VkFluidSubdivSync(vk, s, _gBlendEnd, _gWaterEnd, log);
+        else if (FluidWater.WaterBoxCount == 0 && s.WaterBoxCount > 0)
+            FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, s.WaterBoxCount));
+    }
+
+    /// <summary>Ensure the fullscreen underwater and split-lens meniscus graphics program and pipeline exist.</summary>
+    private static bool VkFluidUnderwaterEnsure(VkBackend vk, VkFluidWaterState s, ExtenderLog log)
+    {
+        if (s.UnderProg != null && !s.UnderPipe.IsNull) return true;
+        if (s.UnderFailed) return false;
+        string vsSrc = ShaderResource.Tokens(ShaderStages.Source(PostChain.ShdPostVs));
+        string fsSrc = ShaderResource.Tokens(ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"));
+        VkProgramText t = WorldDepth.Translate(vsSrc, fsSrc, VkPrograms.Units);
+        VkProg? p = VkBuild(vk, t, "fluid underwater", false, log);
+        if (p != null)
+        {
+            LooseBlock.Resolve(p.Names, () =>
+            {
+                s.UnderInvVpLoc = LooseBlock.Loc("uInvVp");
+                s.UnderEyeLoc = LooseBlock.Loc("uEye");
+                s.UnderNearFarLoc = LooseBlock.Loc("uNearFar");
+                s.UnderParamsLoc = LooseBlock.Loc("uUnderParams");
+                s.UnderCamRightLoc = LooseBlock.Loc("uUnderCamRight");
+                s.UnderCamUpLoc = LooseBlock.Loc("uUnderCamUp");
+            });
+            var d = new PipelineDesc
+            {
+                Vs = p.Vs,
+                Fs = p.Fs,
+                Topo = Topology.Triangles,
+                Raster = new RasterState(CullMode.None),
+                Depth = new DepthState(false, false),
+                Label = "vk fluid underwater",
+            };
+            d.Targets.ColorCount = 2;
+            d.Targets.Colors[0] = Format.Rgba16F;
+            d.Targets.Colors[1] = Format.R8;
+            d.Targets.Depth = Format.Unknown;
+            d.Targets.Samples = 1;
+            d.Blend[1] = ReactiveBlend(p);
+            s.UnderPipe = vk.CreatePipeline(in d);
+            if (!s.UnderPipe.IsNull) { s.UnderProg = p; return true; }
+            VkProgFree(vk, p);
+        }
+        s.UnderFailed = true;
+        log.Always("AlloyRenderer: vk fluid underwater graphics pipeline did not build (logged above) -- underwater lens skipped");
+        return false;
+    }
+
+    /// <summary>Composite physically-based underwater absorption, caustics, god-rays, suspended motes,
+    /// split-lens dome meniscus, and emerging wet-lens droplets into <c>c.Hdr</c> + <c>c.React</c>.</summary>
+    private static void VkFluidUnderwaterPass(VkBackend vk, CommandList cl, VkColourState c, int w, int h,
+                                              in Matrix4x4 view, int* viewport, float near, float far, ExtenderLog log)
+    {
+        if (_capturing || !FluidWater.Active || !FluidWater.CameraUnderwaterActive || c.MainInvVp == default)
+            return;
+        if (w <= 0 || h <= 0) return;
+        VkFluidWaterState s = _vkFluid;
+        if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
+        if (!VkFluidWaterProgramEnsure(vk, log) || !VkFluidUnderwaterEnsure(vk, s, log))
+            return;
+
+        VkWaterState ws = _vkWater;
+        if (ws.Dev != vk) _vkWater = ws = new VkWaterState { Dev = vk, View = ws.View, Proj = ws.Proj };
+        if (!VkWaterTargetsEnsure(vk, ws, w, h, log)) return;
+        if (ws.Noise.IsNull)
+            ws.Noise = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.None, Wrap.Repeat));
+        if (ws.Noise.IsNull) return;
+
+        // Ensure CxFluid UBO is fresh this frame even when no water tile ran earlier (e.g. looking straight down or surfacing).
+        if (s.Ubo.IsNull || s.UboBlockBytes == 0 || s.UboFrame != _frameSeq)
+        {
+            int blockBytes = Std140.BlockBytes<FluidBlock>();
+            if (HeldBuffer.Doubled(vk, ref s.Ubo, ref s.UboCap, blockBytes, BufferUse.Uniform, MemoryKind.Upload, "vk fluid ubo"))
+            {
+                if (s.UboStage.Length < blockBytes) s.UboStage = new byte[blockBytes];
+                FluidWater.PackBlock(out FluidBlock fb, 0, consumeReset: false);
+                fb.Counts.Z &= ~FluidWater.FlagReset;
+                Span<byte> dst = s.UboStage.AsSpan(0, blockBytes);
+                dst.Clear();
+                MemoryMarshal.Write(dst, in fb);
+                s.UboBlockBytes = blockBytes;
+                s.CurrentUboOffset = 0;
+                s.UboFrame = _frameSeq;
+                cl.UpdateBuffer(s.Ubo, 0, dst);
+            }
+        }
+
+        if (!Matrix4x4.Invert(view, out Matrix4x4 camToWorld)) return;
+        Vector3 camRight = new Vector3(camToWorld.M11, camToWorld.M12, camToWorld.M13);
+        Vector3 camUp = new Vector3(camToWorld.M21, camToWorld.M22, camToWorld.M23);
+        float rl = camRight.Length(), ul = camUp.Length();
+        camRight = rl > 1e-6f ? camRight / rl : Vector3.UnitX;
+        camUp = ul > 1e-6f ? camUp / ul : Vector3.UnitZ;
+
+        cl.BeginLabel("fluid underwater"u8);
+        var region = new ImageRegion(0, 0, 0, 0);
+        cl.CopyImage(new CopyImageCmd(c.Hdr, region, ws.Col, region, w, h, 1));
+        cl.CopyImage(new CopyImageCmd(c.Depth, region, ws.Dep, region, w, h, 1));
+        cl.ReadImages([ws.Col, ws.Dep]);
+        ws.Ready = true;
+
+        int arena0 = c.ArenaUsed;
+        VkProg p = s.UnderProg!;
+        Array.Clear(p.Block);
+        LooseBlock.Capture(p.Members, p.Block);
+        try
+        {
+            LooseBlock.Set(s.UnderInvVpLoc, c.MainInvVp);
+            LooseBlock.Set(s.UnderEyeLoc, EyePos);
+            LooseBlock.Set(s.UnderNearFarLoc, [near, far]);
+            LooseBlock.Set(s.UnderParamsLoc,
+                           FluidWater.CameraWaterZ,
+                           FluidWater.CameraLensWet,
+                           FluidWater.CameraOverWater ? 1f : 0f,
+                           FluidWater.CameraSubmergeFrac);
+            LooseBlock.Set(s.UnderCamRightLoc, camRight);
+            LooseBlock.Set(s.UnderCamUpLoc, camUp);
+            StagePass(viewport, near, far);
+        }
+        finally { LooseBlock.EndCapture(); }
+        int loose = VkArena(p.Block);
+        int pass = VkArenaPass();
+        if (loose >= 0 && pass >= 0)
+        {
+            CommandList side = s.UnderSide ??= new CommandList("vulkan fluid under", FluidSplashArenaBytes, log);
+            side.Reset();
+            side.SetViewport(0, 0, w, h);
+            side.SetPipeline(s.UnderPipe);
+            VkBindSet(side, p, c, loose, pass, c.Slots, 0, default, default, default, VkBindBy.Post);
+            side.Draw(3);
+
+            ReadOnlySpan<ColorAttachment> colors =
+            [
+                new(c.Hdr, 0, 0, LoadOp.DontCare, StoreOp.Store, default),
+                VkReactiveAttach(c),
+            ];
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors), writesDepth: false);
+        }
+        VkWaterDone();
+        cl.EndLabel();
     }
 }

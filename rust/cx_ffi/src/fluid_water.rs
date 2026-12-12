@@ -9,8 +9,9 @@ use core::mem::size_of;
 
 use cx_core::fluid_water::{
     FluidBlockRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS, MAX_SUBSTEPS_CAP,
-    MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut, pack_wet_ext2_y_f32,
-    quality_spec, step_wet_object_f32, subdiv_stride_valid, subdivide_water_triangles,
+    MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut,
+    camera_submerge_frac_milli, camera_underwater_active, pack_wet_ext2_y_f32, quality_spec,
+    step_camera_lens_wet, step_wet_object_f32, subdiv_stride_valid, subdivide_water_triangles,
     ubo_slice_offset, ubo_slice_stride,
 };
 
@@ -317,6 +318,47 @@ pub extern "C" fn cxrs_fluid_water_pack_wet_ext2y(
     wet_top_z_m: f32,
 ) -> u32 {
     pack_wet_ext2_y_f32(base_low4, level_ms, wet_top_z_m)
+}
+
+/// Compute camera lens submersion fraction in `[0..=1000]` milli-units across the near-plane + wave band.
+#[unsafe(no_mangle)]
+pub extern "C" fn cx_fluid_camera_submerge_frac_milli(
+    cam_z_mm: i32,
+    water_z_mm: i32,
+    near_half_h_mm: i32,
+    wave_amp_mm: i32,
+) -> u32 {
+    camera_submerge_frac_milli(cam_z_mm, water_z_mm, near_half_h_mm, wave_amp_mm)
+}
+
+/// Advance the emerging wet-lens droplet runoff timer (`0..=4500` ms) from lens submersion and delta time.
+#[unsafe(no_mangle)]
+pub extern "C" fn cx_fluid_step_camera_lens_wet(
+    prev_ms: u32,
+    submerged_frac_milli: u32,
+    dt_ms: u32,
+) -> u32 {
+    step_camera_lens_wet(prev_ms, submerged_frac_milli, dt_ms)
+}
+
+/// Return `1` iff underwater / split-lens / wet-lens camera post-processing should run this frame.
+#[unsafe(no_mangle)]
+pub extern "C" fn cx_fluid_camera_underwater_active(
+    over_water: u8,
+    cam_z_mm: i32,
+    water_z_mm: i32,
+    near_half_h_mm: i32,
+    wave_amp_mm: i32,
+    lens_wet_ms: u32,
+) -> u8 {
+    u8::from(camera_underwater_active(
+        over_water != 0,
+        cam_z_mm,
+        water_z_mm,
+        near_half_h_mm,
+        wave_amp_mm,
+        lens_wet_ms,
+    ))
 }
 
 #[cfg(test)]
@@ -705,6 +747,19 @@ mod tests {
             assert_eq!(packed & 0xF, 0b0101);
             assert_eq!((packed >> 4) & 63, 63);
             assert_eq!(cxrs_fluid_water_pack_wet_ext2y(0b0101, 0, wet_out.wet_top_z), 0b0101);
+
+            // Underwater camera & split-lens FFI exports.
+            assert_eq!(cx_fluid_camera_submerge_frac_milli(5_000, 2_000, 200, 650), 0);
+            assert_eq!(cx_fluid_camera_submerge_frac_milli(2_000, 2_000, 200, 650), 500);
+            assert_eq!(cx_fluid_camera_submerge_frac_milli(0, 2_000, 200, 650), 1_000);
+            let soaked = cx_fluid_step_camera_lens_wet(0, 500, 300);
+            assert_eq!(soaked, 4_500);
+            assert_eq!(cx_fluid_step_camera_lens_wet(soaked, 0, 2_000), 2_500);
+            assert_eq!(cx_fluid_step_camera_lens_wet(soaked, 0, 4_500), 0);
+            assert_eq!(cx_fluid_camera_underwater_active(0, 0, 2_000, 200, 650, 0), 0);
+            assert_eq!(cx_fluid_camera_underwater_active(0, 9_000, 2_000, 200, 650, 1), 1);
+            assert_eq!(cx_fluid_camera_underwater_active(1, 2_000, 2_000, 200, 650, 0), 1);
+            assert_eq!(cx_fluid_camera_underwater_active(1, 5_000, 2_000, 200, 650, 0), 0);
         }
     }
 }

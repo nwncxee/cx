@@ -217,6 +217,28 @@ public static unsafe partial class RustHost
         uint levelMs,
         float wetTopZM);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cx_fluid_camera_submerge_frac_milli(
+        int camZMm,
+        int waterZMm,
+        int nearHalfHMm,
+        int waveAmpMm);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cx_fluid_step_camera_lens_wet(
+        uint prevMs,
+        uint submergedFracMilli,
+        uint dtMs);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cx_fluid_camera_underwater_active(
+        byte overWater,
+        int camZMm,
+        int waterZMm,
+        int nearHalfHMm,
+        int waveAmpMm,
+        uint lensWetMs);
+
     /// <summary>Allocate a new Rust <c>FluidWaterCore</c> simulation controller.</summary>
     public static nint FluidWaterNew() => cxrs_fluid_water_new();
 
@@ -421,4 +443,28 @@ public static unsafe partial class RustHost
     /// <summary>Pack <c>d.ext2.y</c> bits preserving low-4-bit flags with 6-bit submersion wetness and 14-bit world waterline Z.</summary>
     public static uint FluidWaterPackWetExt2Y(uint baseLow4, uint levelMs, float wetTopZM)
         => cxrs_fluid_water_pack_wet_ext2y(baseLow4, levelMs, wetTopZM);
+
+    /// <summary>Compute camera lens submersion fraction in <c>[0..1000]</c> milli-units across the near-plane and wave band.</summary>
+    internal static uint FluidWaterCameraSubmergeFracMilli(int camZMm, int waterZMm, int nearHalfHMm, int waveAmpMm)
+        => cx_fluid_camera_submerge_frac_milli(camZMm, waterZMm, nearHalfHMm, waveAmpMm);
+
+    /// <summary>Step the emerging camera wet-lens droplet runoff timer (<c>0..4500</c> ms) via Verus-verified Rust.</summary>
+    internal static uint FluidWaterStepCameraLensWet(uint prevMs, uint submergedFracMilli, uint dtMs)
+        => cx_fluid_step_camera_lens_wet(prevMs, submergedFracMilli, dtMs);
+
+    /// <summary>Return true when underwater / split-lens / wet-lens camera post-processing should run this frame.</summary>
+    internal static bool FluidWaterCameraUnderwaterActive(
+        bool overWater,
+        int camZMm,
+        int waterZMm,
+        int nearHalfHMm,
+        int waveAmpMm,
+        uint lensWetMs)
+        => cx_fluid_camera_underwater_active(
+            overWater ? (byte)1 : (byte)0,
+            camZMm,
+            waterZMm,
+            nearHalfHMm,
+            waveAmpMm,
+            lensWetMs) != 0;
 }

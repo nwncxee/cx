@@ -109,6 +109,17 @@ pub const WET_EXT2_BASE_MASK: u32 = 0xFu32;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const WET_EXT2_F32_EXACT_LIMIT: u32 = 16_777_216u32;
 
+// ---- Underwater camera & half-submerged split-lens constants (Verus-verified integer domains) ----
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LENS_WET_MAX_MS: u32 = 4_500;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LENS_SOAK_RATE: u32 = 15;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const LENS_SUBMERGE_THRESHOLD_MILLI: u32 = 50;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CAM_UNDERWATER_MARGIN_MM: i32 = 200;
+
 pub const OCEAN_L0_M: f32 = 48.0;
 pub const OCEAN_L1_M: f32 = 9.0;
 pub const OCEAN_CHOP_SCALE: f32 = 1.15;
@@ -1845,6 +1856,156 @@ pub fn pack_wet_ext2_y_f32(base_low4: u32, level_ms: u32, wet_top_z_m: f32) -> u
     pack_wet_ext2_y_bits(base_low4, wet_q, top_q)
 }
 
+// ---- Verus-verified underwater camera & half-submerged split-lens controller ----
+
+/// Compute how submerged the camera lens is in `[0..=1000]` milli-units across the near-plane
+/// plus wave-amplitude transition band around `water_z_mm`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= 1_000,
+        (cam_z_mm as int) >= (water_z_mm as int)
+            + (if near_half_h_mm < 10 { 10 } else if near_half_h_mm > 2_000 { 2_000 } else { near_half_h_mm as int })
+            + (if wave_amp_mm < 0 { 0 } else if wave_amp_mm > 2_000 { 2_000 } else { wave_amp_mm as int })
+            ==> r == 0,
+        (cam_z_mm as int) <= (water_z_mm as int)
+            - (if near_half_h_mm < 10 { 10 } else if near_half_h_mm > 2_000 { 2_000 } else { near_half_h_mm as int })
+            - (if wave_amp_mm < 0 { 0 } else if wave_amp_mm > 2_000 { 2_000 } else { wave_amp_mm as int })
+            ==> r == 1_000,
+        cam_z_mm == water_z_mm ==> r == 500,
+))]
+pub fn camera_submerge_frac_milli(
+    cam_z_mm: i32,
+    water_z_mm: i32,
+    near_half_h_mm: i32,
+    wave_amp_mm: i32,
+) -> u32 {
+    let half: i32 = if near_half_h_mm < 10 {
+        10
+    } else if near_half_h_mm > 2_000 {
+        2_000
+    } else {
+        near_half_h_mm
+    };
+    let wave: i32 = if wave_amp_mm < 0 {
+        0
+    } else if wave_amp_mm > 2_000 {
+        2_000
+    } else {
+        wave_amp_mm
+    };
+    let band: i64 = (half as i64) + (wave as i64);
+    let diff: i64 = (water_z_mm as i64) - (cam_z_mm as i64);
+    if diff <= -band {
+        return 0;
+    }
+    if diff >= band {
+        return 1_000;
+    }
+    let pos: u64 = (diff + band) as u64;
+    let num: u64 = pos * 1_000u64;
+    let den: u64 = (2 * band) as u64;
+    let q: u64 = num / den;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let b: int = band as int;
+        let p: int = pos as int;
+        let n: int = num as int;
+        let dn: int = den as int;
+        assert(10 <= b && b <= 4_000);
+        assert(0 < p && p < 2 * b);
+        assert(dn == 2 * b);
+        assert(n == p * 1_000);
+        assert(0 <= n && n < 1_000 * dn);
+        assert(0 <= n / dn && n / dn <= 1_000) by (nonlinear_arith)
+            requires
+                dn > 0,
+                0 <= n && n < 1_000 * dn;
+        if cam_z_mm == water_z_mm {
+            assert(p == b);
+            assert(n == 500 * dn);
+            assert(n / dn == 500) by (nonlinear_arith)
+                requires
+                    dn > 0,
+                    n == 500 * dn;
+        }
+    }
+    q as u32
+}
+
+/// Step the emerging wet-lens droplet runoff timer (`0..=LENS_WET_MAX_MS`). Soaks rapidly when
+/// `submerged_frac_milli >= LENS_SUBMERGE_THRESHOLD_MILLI` and dries linearly over `4.5 s` once
+/// back above water.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(next =>
+    ensures
+        next <= LENS_WET_MAX_MS,
+        submerged_frac_milli >= LENS_SUBMERGE_THRESHOLD_MILLI && prev_ms <= LENS_WET_MAX_MS ==> next >= prev_ms,
+        submerged_frac_milli < LENS_SUBMERGE_THRESHOLD_MILLI && prev_ms <= LENS_WET_MAX_MS ==> next <= prev_ms,
+        submerged_frac_milli < LENS_SUBMERGE_THRESHOLD_MILLI && dt_ms >= LENS_WET_MAX_MS ==> next == 0,
+))]
+pub fn step_camera_lens_wet(prev_ms: u32, submerged_frac_milli: u32, dt_ms: u32) -> u32 {
+    let cur = if prev_ms > LENS_WET_MAX_MS {
+        LENS_WET_MAX_MS
+    } else {
+        prev_ms
+    };
+    let dt = if dt_ms > 5_000 { 5_000 } else { dt_ms };
+    if submerged_frac_milli >= LENS_SUBMERGE_THRESHOLD_MILLI {
+        let gain = dt * LENS_SOAK_RATE;
+        if cur >= LENS_WET_MAX_MS || gain >= LENS_WET_MAX_MS - cur {
+            LENS_WET_MAX_MS
+        } else {
+            cur + gain
+        }
+    } else if cur <= dt {
+        0
+    } else {
+        cur - dt
+    }
+}
+
+/// Return `true` iff underwater / split-lens / wet-lens camera post-processing should be active:
+/// whenever wet-lens runoff remains (`lens_wet_ms > 0`) or the camera is over water and below the
+/// wave-crest ceiling plus `CAM_UNDERWATER_MARGIN_MM`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(active =>
+    ensures
+        lens_wet_ms > 0 ==> active,
+        (!over_water && lens_wet_ms == 0) ==> !active,
+))]
+pub fn camera_underwater_active(
+    over_water: bool,
+    cam_z_mm: i32,
+    water_z_mm: i32,
+    near_half_h_mm: i32,
+    wave_amp_mm: i32,
+    lens_wet_ms: u32,
+) -> bool {
+    if lens_wet_ms > 0 {
+        return true;
+    }
+    if !over_water {
+        return false;
+    }
+    let half: i32 = if near_half_h_mm < 10 {
+        10
+    } else if near_half_h_mm > 2_000 {
+        2_000
+    } else {
+        near_half_h_mm
+    };
+    let wave: i32 = if wave_amp_mm < 0 {
+        0
+    } else if wave_amp_mm > 2_000 {
+        2_000
+    } else {
+        wave_amp_mm
+    };
+    (cam_z_mm as i64)
+        < (water_z_mm as i64)
+            + (half as i64)
+            + (wave as i64)
+            + (CAM_UNDERWATER_MARGIN_MM as i64)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2300,5 +2461,67 @@ mod tests {
         assert_eq!(exited.active, 1);
         assert!(exited.drip_rate > 0.95);
         assert!((exited.wet_top_z - 3.05).abs() < 1e-3);
+    }
+
+    #[test]
+    fn camera_submerge_frac_and_extremes() {
+        // band = 200 + 650 = 850 mm around water_z = 2000 mm -> [1150..2850]
+        assert_eq!(camera_submerge_frac_milli(5_000, 2_000, 200, 650), 0);
+        assert_eq!(camera_submerge_frac_milli(2_850, 2_000, 200, 650), 0);
+        assert_eq!(camera_submerge_frac_milli(2_000, 2_000, 200, 650), 500);
+        assert_eq!(camera_submerge_frac_milli(1_150, 2_000, 200, 650), 1_000);
+        assert_eq!(camera_submerge_frac_milli(-1_000, 2_000, 200, 650), 1_000);
+
+        // Linear ramp at 25% and 75% across band = 500 + 500 = 1000 mm.
+        assert_eq!(camera_submerge_frac_milli(2_500, 2_000, 500, 500), 250);
+        assert_eq!(camera_submerge_frac_milli(1_500, 2_000, 500, 500), 750);
+
+        // Clamped band extremes (near_half_h < 10 -> 10, wave < 0 -> 0; max -> 2000 + 2000).
+        assert_eq!(camera_submerge_frac_milli(2_000, 2_000, -50, -100), 500);
+        assert_eq!(camera_submerge_frac_milli(2_010, 2_000, -50, -100), 0);
+        assert_eq!(camera_submerge_frac_milli(1_990, 2_000, -50, -100), 1_000);
+        assert_eq!(camera_submerge_frac_milli(2_000, 2_000, 99_999, 99_999), 500);
+        assert_eq!(camera_submerge_frac_milli(6_000, 2_000, 99_999, 99_999), 0);
+        assert_eq!(camera_submerge_frac_milli(-2_000, 2_000, 99_999, 99_999), 1_000);
+
+        // Extreme i32 inputs never overflow.
+        assert_eq!(camera_submerge_frac_milli(i32::MAX, i32::MIN, i32::MAX, i32::MAX), 0);
+        assert_eq!(camera_submerge_frac_milli(i32::MIN, i32::MAX, i32::MIN, i32::MIN), 1_000);
+        assert_eq!(camera_submerge_frac_milli(i32::MIN, i32::MIN, i32::MIN, i32::MIN), 500);
+        assert_eq!(camera_submerge_frac_milli(i32::MAX, i32::MAX, i32::MAX, i32::MAX), 500);
+    }
+
+    #[test]
+    fn camera_lens_wet_soaks_and_dries_and_activation_holds() {
+        // Rapid soak at threshold (50 milli) saturates 4500 ms in 300 ms (15x rate).
+        let w1 = step_camera_lens_wet(0, LENS_SUBMERGE_THRESHOLD_MILLI, 100);
+        assert_eq!(w1, 1_500);
+        let w2 = step_camera_lens_wet(w1, LENS_SUBMERGE_THRESHOLD_MILLI, 200);
+        assert_eq!(w2, LENS_WET_MAX_MS);
+        assert_eq!(step_camera_lens_wet(LENS_WET_MAX_MS, 1_000, 5_000), LENS_WET_MAX_MS);
+
+        // Below threshold dries linearly over 4.5 s to 0.
+        let mut wet = LENS_WET_MAX_MS;
+        wet = step_camera_lens_wet(wet, LENS_SUBMERGE_THRESHOLD_MILLI - 1, 2_000);
+        assert_eq!(wet, 2_500);
+        wet = step_camera_lens_wet(wet, 0, 2_499);
+        assert_eq!(wet, 1);
+        wet = step_camera_lens_wet(wet, 0, 1);
+        assert_eq!(wet, 0);
+        assert_eq!(step_camera_lens_wet(0, 0, 1_000), 0);
+
+        // Oversized inputs clamp cleanly without overflow.
+        assert_eq!(step_camera_lens_wet(u32::MAX, 0, 1_000), LENS_WET_MAX_MS - 1_000);
+        assert_eq!(step_camera_lens_wet(u32::MAX, 0, u32::MAX), 0);
+        assert_eq!(step_camera_lens_wet(0, 1_000, u32::MAX), LENS_WET_MAX_MS);
+
+        // Activation gate: dry land with 0 wetness is inactive; wet lens always stays active.
+        assert!(!camera_underwater_active(false, 0, 2_000, 200, 650, 0));
+        assert!(camera_underwater_active(false, 9_000, 2_000, 200, 650, 1));
+        // Over water: ceiling is water_z + half + wave + margin = 2000 + 200 + 650 + 200 = 3050.
+        assert!(camera_underwater_active(true, 3_049, 2_000, 200, 650, 0));
+        assert!(!camera_underwater_active(true, 3_050, 2_000, 200, 650, 0));
+        assert!(!camera_underwater_active(true, i32::MAX, i32::MIN, i32::MAX, i32::MAX, 0));
+        assert!(camera_underwater_active(true, i32::MIN, i32::MAX, i32::MIN, i32::MIN, 0));
     }
 }
