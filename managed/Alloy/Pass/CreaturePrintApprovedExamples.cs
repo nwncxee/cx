@@ -504,7 +504,7 @@ internal static unsafe partial class Weather
 
         // Given a humanoid wearing tall boots whose cuffs flare to 24 cm wide 18 cm above the sole
         // When a footstep event fires
-        // Then the print keeps the sole's contour (wider at the forefoot than at the arch/heel) and is not bloated by the cuff
+        // Then the print keeps the sole's width and is not bloated by the wide upper cuff
         DbId flared = Keep(placed, Place(Biped("cx_pr_flared", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
         ModelDef flaredBoot = FlaredBoot();
         bool flaredHung = !Keep(placed, HangBoot(flared, StockLegs.Left.Foot, PrintAt + LeftDown, flaredBoot)).IsNull
@@ -513,10 +513,94 @@ internal static unsafe partial class Weather
         StepFacts flStep = OpenStep(flared, -1, TypeNormal, SizeMedium, PrintAt, 910);
         StepDown(in flStep, PrintNow);
         float foreW = Extent(PrintAt, left + new Vector2(0f, 0.04f), Vector2.UnitX);
-        float archW = Extent(PrintAt, left + new Vector2(0f, -0.03f), Vector2.UnitX);
-        float heelW = Extent(PrintAt, left + new Vector2(0f, -0.075f), Vector2.UnitX);
-        check.Expect(flaredHung && SoleUnder(PrintAt, left) && foreW < 0.13f && archW < foreW && heelW < foreW,
-                     $"a humanoid in flared boots: sole contour ignores the wide upper cuff (fore={foreW:F3}, arch={archW:F3}, heel={heelW:F3} m)");
+        float midW = Extent(PrintAt, left, Vector2.UnitX);
+        check.Expect(flaredHung && SoleUnder(PrintAt, left) && foreW < 0.13f && midW < 0.13f,
+                     $"a humanoid in flared boots: ground-contact print ignores the wide upper cuff (fore={foreW:F3}, mid={midW:F3} m)");
+
+        // Given a humanoid wearing flat pointed/spiked shoes with no heel
+        // When a footstep event fires
+        // Then the print is one continuous pointed footprint (no arch gap or fake heel dot) tapering toward the tip
+        DbId spiked = Keep(placed, Place(Biped("cx_pr_spiked", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
+        ModelDef spikedShoe = SpikedShoe();
+        bool spikedHung = !Keep(placed, HangBoot(spiked, StockLegs.Left.Foot, PrintAt + LeftDown, spikedShoe)).IsNull
+                        & !Keep(placed, HangBoot(spiked, StockLegs.Right.Foot, PrintAt + RightUp, spikedShoe)).IsNull;
+        FreshGround(snow: true, wet: false);
+        StepFacts spStep = OpenStep(spiked, -1, TypeNormal, SizeMedium, PrintAt, 911);
+        StepDown(in spStep, PrintNow);
+        float spMinCentre = 1f;
+        for (float dy = -0.09f; dy <= 0.15f; dy += 0.01f)
+            spMinCentre = MathF.Min(spMinCentre, _track != null ? TrackAt(_track, new Vector2(PrintAt.X, PrintAt.Y) + left + new Vector2(0f, dy), PrintNow, 0.01f) : 0f);
+        float spMidW = Extent(PrintAt, left + new Vector2(0f, -0.02f), Vector2.UnitX);
+        float spTipW = Extent(PrintAt, left + new Vector2(0f, 0.13f), Vector2.UnitX);
+        check.Expect(spikedHung && spMinCentre > 0.85f && spTipW > 0f && spTipW < spMidW - 0.03f
+                     && !Pressed(PrintAt, new Vector2(RightUp.X, RightUp.Y)),
+                     $"a humanoid in flat spiked shoes: one continuous pointed print with no fake heel (minCentre={spMinCentre:F2}, midW={spMidW:F3}, tipW={spTipW:F3} m)");
+
+        // Given a humanoid wearing genuinely heeled boots whose arch rises 5.5 cm above the ground
+        // When a footstep event fires
+        // Then the print presses deep at the forefoot and heel and shallow under the raised arch
+        DbId heeled = Keep(placed, Place(Biped("cx_pr_heeled", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
+        ModelDef heeledBoot = HeeledBoot();
+        bool heeledHung = !Keep(placed, HangBoot(heeled, StockLegs.Left.Foot, PrintAt + LeftDown, heeledBoot)).IsNull
+                        & !Keep(placed, HangBoot(heeled, StockLegs.Right.Foot, PrintAt + RightUp, heeledBoot)).IsNull;
+        FreshGround(snow: true, wet: false);
+        StepFacts hlStep = OpenStep(heeled, -1, TypeNormal, SizeMedium, PrintAt, 912);
+        StepDown(in hlStep, PrintNow);
+        float hlFore = _track != null ? TrackAt(_track, new Vector2(PrintAt.X, PrintAt.Y) + left + new Vector2(0f, 0.06f), PrintNow, 0.01f) : 0f;
+        float hlArch = _track != null ? TrackAt(_track, new Vector2(PrintAt.X, PrintAt.Y) + left + new Vector2(0f, -0.025f), PrintNow, 0.01f) : 0f;
+        float hlHeel = _track != null ? TrackAt(_track, new Vector2(PrintAt.X, PrintAt.Y) + left + new Vector2(0f, -0.085f), PrintNow, 0.01f) : 0f;
+        check.Expect(heeledHung && hlFore > 0.9f && hlHeel > 0.9f && hlArch < 0.35f,
+                     $"a humanoid in genuinely heeled boots: forefoot and heel press deep while the raised arch stays shallow (fore={hlFore:F2}, arch={hlArch:F2}, heel={hlHeel:F2})");
+
+        // Given a humanoid wearing a single dual-foot skinmesh boot hung only from rfoot_g (lfoot_g bare)
+        // When a footstep event fires while the left foot is planted and the right foot is lifted
+        // Then the planted left boot prints its pointed sole and the lifted right boot does not, with zero managed allocations
+        DbId dual = Keep(placed, Place(Biped("cx_pr_dual", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
+        bool dualHung = !Keep(placed, HangBoot(dual, StockLegs.Right.Foot, PrintAt + RightUp, DualSkinnedSpikedBoots(StockLegs))).IsNull;
+        FreshGround(snow: true, wet: false);
+        StepFacts dlStep = OpenStep(dual, -1, TypeNormal, SizeMedium, PrintAt, 913);
+        StepDown(in dlStep, PrintNow);
+        float dlMid = _track != null ? TrackAt(_track, new Vector2(PrintAt.X, PrintAt.Y) + left + new Vector2(0f, -0.02f), PrintNow, 0.01f) : 0f;
+        float dlTipW = Extent(PrintAt, left + new Vector2(0f, 0.13f), Vector2.UnitX);
+        float dlMidW = Extent(PrintAt, left + new Vector2(0f, -0.02f), Vector2.UnitX);
+        long dualAlloc = GC.GetAllocatedBytesForCurrentThread();
+        StepDown(in dlStep, PrintNow + 1f);
+        dualAlloc = GC.GetAllocatedBytesForCurrentThread() - dualAlloc;
+        check.Expect(dualHung && dlMid > 0.85f && dlTipW > 0f && dlTipW < dlMidW - 0.03f
+                     && !Pressed(PrintAt, new Vector2(RightUp.X, RightUp.Y)) && !SoleAhead(PrintAt) && dualAlloc == 0,
+                     $"dual-foot skinmesh boots on rfoot_g: planted left boot prints its real pointed shape with zero allocations (mid={dlMid:F2}, midW={dlMidW:F3}, tipW={dlTipW:F3}, alloc={dualAlloc})");
+
+        // Given a running humanoid whose planted spiked shoe is pitched 40 deg nose-down (toe-off) when the footstep fires
+        // When the footstep event fires
+        // Then un-tilting the foot around its contact point imprints the full pointed sole rather than a tiny toe stub
+        DbId toeOff = Keep(placed, Place(Biped("cx_pr_toeoff", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
+        DbId toeOffL = Keep(placed, HangBoot(toeOff, StockLegs.Left.Foot, PrintAt + LeftDown, spikedShoe));
+        bool toeOffHung = !toeOffL.IsNull & !Keep(placed, HangBoot(toeOff, StockLegs.Right.Foot, PrintAt + RightUp, spikedShoe)).IsNull;
+        PitchFoot(toeOff, StockLegs.Left.Foot, -40f * MathF.PI / 180f, toeOffL);
+        FreshGround(snow: true, wet: false);
+        StepFacts toStep = OpenStep(toeOff, -1, TypeNormal, SizeMedium, PrintAt, 914);
+        StepDown(in toStep, PrintNow);
+        // Find the centre of the stamped print along Y under left.X and measure its full length
+        float toRun = 0f;
+        for (float dy = -0.25f; dy <= 0.30f; dy += ExtentStep)
+            if (Pressed(PrintAt, new Vector2(left.X, left.Y + dy))) toRun += ExtentStep;
+        check.Expect(toeOffHung && toRun is > 0.22f and < 0.36f,
+                     $"a running humanoid at 40 deg toe-off: full pointed sole prints instead of a toe stub (len={toRun:F3} m)");
+
+        // Given a running humanoid in dual-foot skinned spiked boots whose planted left foot is pitched 35 deg nose-up (heel-strike)
+        // When the footstep event fires
+        // Then un-tilting the skinned foot imprints the full sole rather than a clipped heel stub
+        DbId heelStrike = Keep(placed, Place(Biped("cx_pr_heelstrike", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
+        bool hsHung = !Keep(placed, HangBoot(heelStrike, StockLegs.Right.Foot, PrintAt + RightUp, DualSkinnedSpikedBoots(StockLegs))).IsNull;
+        PitchFoot(heelStrike, StockLegs.Left.Foot, 35f * MathF.PI / 180f);
+        FreshGround(snow: true, wet: false);
+        StepFacts hsStep = OpenStep(heelStrike, -1, TypeNormal, SizeMedium, PrintAt, 915);
+        StepDown(in hsStep, PrintNow);
+        float hsRun = 0f;
+        for (float dy = -0.25f; dy <= 0.30f; dy += ExtentStep)
+            if (Pressed(PrintAt, new Vector2(left.X, left.Y + dy))) hsRun += ExtentStep;
+        check.Expect(hsHung && hsRun is > 0.22f and < 0.36f,
+                     $"a running humanoid in dual-foot skinned boots at 35 deg heel-strike: full sole prints instead of a heel stub (len={hsRun:F3} m)");
     }
 
     /// <summary>Whether a sole-sized print lies under the foot at <paramref name="rel"/>: pressed there, as long as a

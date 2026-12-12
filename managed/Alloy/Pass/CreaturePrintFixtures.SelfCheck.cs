@@ -98,6 +98,24 @@ internal static unsafe partial class Weather
             return this;
         }
 
+        /// <summary>A flat-bottomed triangular prism tapering from width <paramref name="across"/> at
+        /// <paramref name="yBase"/> to a sharp tip at <paramref name="yTip"/>, standing at <paramref name="bottom"/>.</summary>
+        public FixMesh PointedToe(Vector3 bottom, float across, float yBase, float yTip, float tall, int slot = 0)
+        {
+            uint b = (uint)_pos.Count;
+            float hw = across * 0.5f;
+            _pos.Add(bottom + new Vector3(-hw, yBase, 0f));
+            _pos.Add(bottom + new Vector3(hw, yBase, 0f));
+            _pos.Add(bottom + new Vector3(0f, yTip, 0f));
+            _pos.Add(bottom + new Vector3(-hw, yBase, tall));
+            _pos.Add(bottom + new Vector3(hw, yBase, tall));
+            _pos.Add(bottom + new Vector3(0f, yTip, tall));
+            for (int k = 0; k < 6; k++) _slot.Add((uint)slot);
+            uint[] tris = [0, 2, 1, 3, 4, 5, 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4, 2, 0, 3, 2, 3, 5];
+            foreach (uint t in tris) _idx.Add(b + t);
+            return this;
+        }
+
         public MeshDef Mesh()
         {
             Vector3[] p = _pos.ToArray();
@@ -118,6 +136,26 @@ internal static unsafe partial class Weather
             s.BindRotation = new Quaternion[bind.Length];
             s.BindTranslation = new Vector3[bind.Length];
             for (int i = 0; i < bind.Length; i++) { s.BoneNodes[i] = i; s.BindRotation[i] = Quaternion.Identity; s.BindTranslation[i] = -bind[i]; }
+            return s;
+        }
+
+        /// <summary>A grafted skin binding each vertex's slot to the host skeleton bone in <paramref name="boneNames"/>
+        /// with inverse-bind rest origins <paramref name="restOrigin"/>.</summary>
+        public SkinDef GraftedSkin(string[] boneNames, Vector3[] restOrigin)
+        {
+            var nodes = new int[boneNames.Length];
+            Array.Fill(nodes, -1);
+            var slotBind = new Matrix4x4?[boneNames.Length];
+            for (int i = 0; i < boneNames.Length; i++) slotBind[i] = Matrix4x4.CreateTranslation(-restOrigin[i]);
+            var s = new SkinDef
+            {
+                Weights = new Vector4[_pos.Count],
+                Bones = _slot.ToArray(),
+                BoneNodes = nodes,
+                BoneNames = boneNames,
+                SlotBind = slotBind,
+            };
+            Array.Fill(s.Weights, new Vector4(1f, 0f, 0f, 0f));
             return s;
         }
     }
@@ -265,6 +303,46 @@ internal static unsafe partial class Weather
         return b.Model("cx_pr_flared_boot");
     }
 
+    /// <summary>A flat pointed-toe (spiked) shoe: continuous flat sole with no heel, tapering to a sharp front spike.</summary>
+    private static ModelDef SpikedShoe()
+    {
+        var b = new FixBody();
+        MeshDef mesh = new FixMesh()
+            .Box(new Vector3(0f, -0.04f, 0f), 0.09f, 0.12f, 0.045f)
+            .PointedToe(Vector3.Zero, 0.09f, 0.02f, 0.17f, 0.045f)
+            .Mesh();
+        b.Node("shoe", 0, Vector3.Zero, mesh);
+        return b.Model("cx_pr_spiked_shoe");
+    }
+
+    /// <summary>A genuinely heeled boot: forefoot and heel rest on z = 0 while the arch bridges 5.5 cm above ground.</summary>
+    private static ModelDef HeeledBoot()
+    {
+        var b = new FixBody();
+        MeshDef mesh = new FixMesh()
+            .Box(new Vector3(0f, 0.06f, 0f), 0.10f, 0.12f, 0.05f)
+            .Box(new Vector3(0f, -0.025f, 0.055f), 0.06f, 0.06f, 0.03f)
+            .Box(new Vector3(0f, -0.085f, 0f), 0.07f, 0.07f, 0.05f)
+            .Mesh();
+        b.Node("boot", 0, Vector3.Zero, mesh);
+        return b.Model("cx_pr_heeled_boot");
+    }
+
+    /// <summary>A single skinmesh model holding BOTH right and left pointed shoes bound to <paramref name="legs"/>'s foot
+    /// bones (hung from <c>rfoot_g</c> with <c>lfoot_g</c> bare, matching modern NWN dual-foot skinmesh boots).</summary>
+    private static ModelDef DualSkinnedSpikedBoots(BipedNames legs)
+    {
+        var b = new FixBody();
+        Vector3 rRest = new(0.10f, 0f, 0f), lRest = new(-0.10f, 0f, 0f);
+        var fm = new FixMesh()
+            .Box(rRest + new Vector3(0f, -0.04f, 0f), 0.09f, 0.12f, 0.045f, slot: 0)
+            .PointedToe(rRest, 0.09f, 0.02f, 0.17f, 0.045f, slot: 0)
+            .Box(lRest + new Vector3(0f, -0.04f, 0f), 0.09f, 0.12f, 0.045f, slot: 1)
+            .PointedToe(lRest, 0.09f, 0.02f, 0.17f, 0.045f, slot: 1);
+        b.Node("boots_skin", 0, Vector3.Zero, fm.Mesh(), fm.GraftedSkin([legs.Right.Foot, legs.Left.Foot], [rRest, lRest]));
+        return b.Model("cx_pr_dual_spiked");
+    }
+
     /// <summary>Hangs <paramref name="bootModel"/> from <paramref name="body"/>'s part named <paramref name="node"/>, placed on that
     /// foot at <paramref name="at"/> in the world, as the engine composes a body part onto its node; default when it fails.</summary>
     private static DbId HangBoot(DbId body, string node, Vector3 at, ModelDef? bootModel = null)
@@ -278,7 +356,38 @@ internal static unsafe partial class Weather
         if (!SceneDb.PieceLink(body, boot)) { Unplace(boot); return default; }
         SceneDb.SetAttachTo(boot.Index, body);
         SceneDb.SetAttachPart(boot.Index, foot);
+        SceneDb.ObjSeamFlags[boot.Index] |= (uint)SeamFlag.Composed;
         return boot;
+    }
+
+    /// <summary>Poses <paramref name="body"/>'s foot part <paramref name="node"/> (and an optional rigid
+    /// <paramref name="rigidBoot"/> hung on it) with pitch <paramref name="pitchRad"/> around X while keeping its
+    /// lowest vertex on <c>z = 0</c>, simulating a running toe-off or heel-strike animation frame.</summary>
+    private static void PitchFoot(DbId body, string node, float pitchRad, DbId rigidBoot = default)
+    {
+        int foot = DbAnim.PartByName(body, node);
+        if (foot < 0) return;
+        Matrix4x4 rot = Matrix4x4.CreateRotationX(pitchRad);
+        Vector3 pos = SceneDb.PartWorld[foot].Translation;
+        // Compute lowest Z after pitching about foot origin so the tip/heel rests cleanly on z = 0
+        float minZ = 0f;
+        int checkObj = !rigidBoot.IsNull ? rigidBoot.Index : body.Index;
+        int p0 = !rigidBoot.IsNull ? SceneDb.ObjPartFirst[checkObj] : foot;
+        int p1 = !rigidBoot.IsNull ? p0 + SceneDb.ObjPartCount[checkObj] : foot + 1;
+        for (int p = p0; p < p1; p++)
+        {
+            ModelDef? m = SceneDb.PartModel[p];
+            int ni = SceneDb.PartNode[p];
+            if (m == null || (uint)ni >= (uint)m.Nodes.Length || m.Nodes[ni].Mesh is not { } mesh) continue;
+            foreach (Vector3 v in mesh.Positions) minZ = MathF.Min(minZ, Vector3.Transform(v, rot).Z);
+        }
+        Matrix4x4 posed = rot * Matrix4x4.CreateTranslation(new Vector3(pos.X, pos.Y, pos.Z - minZ));
+        SceneDb.PartWorld[foot] = posed;
+        if (!rigidBoot.IsNull)
+        {
+            int b0 = SceneDb.ObjPartFirst[rigidBoot.Index], bc = SceneDb.ObjPartCount[rigidBoot.Index];
+            for (int p = b0; p < b0 + bc; p++) SceneDb.PartWorld[p] = posed;
+        }
     }
 
     /// <summary>The plain biped's planted left sole and its lifted right one, relative to its centre.</summary>
