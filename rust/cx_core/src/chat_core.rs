@@ -2,7 +2,7 @@
 //! - `InboundChannel` (`filed_channel`)
 //! - `SpeechNotify` (`should_notify`, `truncate_notify_u16`)
 //! - `TypingSignal` (`TypingLatch`, `chat_mode_of`)
-//! - `TellRouter` (`route_tell`)
+//! - `TellRouter` (`route_tell`, `tell_tab_unread`)
 //! - `TellTarget` (`TellEchoLedger`, `resolve_tell_target_kind`)
 //! - `ChatStore` (`StoreRingState`, `ring_slot_back`, `choose_next_store_source`, `line_matches_filter`)
 //! - `ColorRunParser` (`ColorStack`, `parse_color_runs_u16`)
@@ -377,6 +377,31 @@ pub const fn route_tell(
             tab_index: 0,
         }
     }
+}
+
+/// Whether a tab starts flashing as unread when a tell lands (`TellRouter.MarkUnread`).
+/// `incoming_tell`: the line is a tell someone else sent (not the player's own echo);
+/// `is_active`: the tab is its window's showing tab; `tell_tab`: a Tell tab (Tell-only or player-pinned);
+/// `matches`: the tab's filter shows the line; `shown_on_active`: some window's showing tab already shows it.
+/// A Tell tab flashes for every tell it holds while hidden; any other tab flashes only for a tell no window shows.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (incoming_tell && !is_active && matches && (tell_tab || !shown_on_active)),
+        !incoming_tell ==> !r,
+        is_active ==> !r,
+        !matches ==> !r,
+        (incoming_tell && !is_active && matches && tell_tab) ==> r,
+        (incoming_tell && !is_active && matches && !shown_on_active) ==> r,
+))]
+pub const fn tell_tab_unread(
+    incoming_tell: bool,
+    is_active: bool,
+    tell_tab: bool,
+    matches: bool,
+    shown_on_active: bool,
+) -> bool {
+    incoming_tell && !is_active && matches && (tell_tab || !shown_on_active)
 }
 
 /// Tell target resolution precedence (`TellTarget.Resolve` / `ResolveName`):
@@ -2483,6 +2508,14 @@ mod tests {
             route_tell(TELL_OPEN_NEW_WINDOW, 0, MAX_CHAT_WINDOWS, -1, -1, 0).action,
             TELL_ROUTE_NEW_TAB
         );
+
+        // tell_tab_unread(incoming, active, tell_tab, matches, shown_on_active)
+        assert!(tell_tab_unread(true, false, true, true, true), "hidden tell tab flashes even when shown elsewhere");
+        assert!(tell_tab_unread(true, false, false, true, false), "hidden All tab flashes for an unseen tell");
+        assert!(!tell_tab_unread(true, false, false, true, true), "hidden All tab stays quiet when a window shows it");
+        assert!(!tell_tab_unread(true, true, true, true, false), "the showing tab never flashes");
+        assert!(!tell_tab_unread(false, false, true, true, false), "the player's own echo never flashes");
+        assert!(!tell_tab_unread(true, false, true, false, false), "a tab that does not show the tell never flashes");
 
         let mut ledger = TellEchoLedger::new();
         assert!(ledger.take_echo(&u16s("Me: hi")).is_none());

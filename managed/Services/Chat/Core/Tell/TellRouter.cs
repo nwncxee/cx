@@ -50,6 +50,30 @@ public static class TellRouter
         return new(action, d.WindowIndex, d.TabIndex);
     }
 
+    /// <summary>A tell someone else sent: not the player's own sent-tell echo, which carries a recipient or the local
+    /// player's ingest id (<paramref name="localId"/>, null when unknown).</summary>
+    public static bool IsIncoming(ChatLine line, uint? localId)
+        => (line.Channel & 0x002) != 0 && line.TellRecipient.Length == 0 && localId != line.PlayerId;
+
+    /// <summary>Flag the hidden tabs a tell should flash on (cold: the network thread's ingest). A Tell tab flashes for
+    /// every tell it holds while it is not showing; any other tab, such as an All tab behind a Party tab, flashes only for
+    /// a tell no window is showing, so a tell already on screen does not light up every window. <paramref name="incoming"/>
+    /// is false for the player's own sent-tell echo, which never flashes. A tab stops when it is selected.</summary>
+    public static void MarkUnread(ChatWindow[] windows, ChatLine line, bool incoming)
+    {
+        if (!incoming) return;
+        bool shownOnActive = false;
+        for (int i = 0; i < windows.Length && !shownOnActive; i++) shownOnActive = windows[i].Active.Matches(line);
+        for (int i = 0; i < windows.Length; i++)
+        {
+            var tabs = windows[i].Tabs;
+            int at = windows[i].ActiveTab;
+            for (int t = 0; t < tabs.Count; t++)
+                if (RustHost.ChatTellTabUnread(true, t == at, tabs[t].Ephemeral, tabs[t].Matches(line), shownOnActive))
+                    tabs[t].Unread = true;
+        }
+    }
+
     /// <summary>Off-device proof of the four ACs + edge cases.</summary>
     public static void SelfCheck(ExtenderLog log)
     {

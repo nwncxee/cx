@@ -119,7 +119,8 @@ public static unsafe class ChatRenderer
         }
     }
 
-    /// <summary>True when the frame's animation output is stable: residual is 0, no blink, and every span's
+    /// <summary>True when the frame's animation output is stable: residual is 0, no blink (a steady unread plate under
+    /// ui.motion off counts as stable), and every span's
     /// fade alpha is exactly 0 or 1 (not mid-transition). A stable frame's Scratch won't change across draws,
     /// so ApplyAnim can be skipped. <paramref name="opaqueCount"/> tracks how many spans are at alpha 1 — a
     /// scroll resets the per-window <c>ls</c> and flips faded spans back to opaque, changing this count.</summary>
@@ -135,7 +136,7 @@ public static unsafe class ChatRenderer
     {
         opaqueCount = 0;
         if (residual != 0f) return false;
-        if (rf.BlinkEnd > rf.BlinkStart) return false;
+        if (rf.BlinkEnd > rf.BlinkStart && UiMotion.Enabled) return false;
         if (rf.HoverEnd > rf.HoverStart && HoverT(now, rf.HoverSince) < 1f) return false;
         if (rf.LeftEnd > rf.LeftStart && HoverT(now, rf.LeftSince) < 1f) return false;
         if (rf.Scrolled || !rf.AnimEnabled) { opaqueCount = rf.Spans.Count; return true; }
@@ -165,10 +166,11 @@ public static unsafe class ChatRenderer
             int st = s.Start * Floats, en = s.End * Floats;
             for (int v = st; v < en; v += Floats) { dst[v + 1] += residual; dst[v + 7] *= a; }
         }
-        // Blink: modulate unread-tab border alpha (500ms period, on 300ms / dim 200ms).
+        // Blink: unread-tab plates flash hard (500ms period, lit 300ms / near-off 200ms). With ui.motion off they hold
+        // steady at full strength instead -- still highlighted, never flashing.
         if (f.Rf.BlinkEnd > f.Rf.BlinkStart)
         {
-            float ba = (System.Environment.TickCount64 % 500) < 300 ? 0.85f : 0.20f;
+            float ba = !UiMotion.Enabled || (System.Environment.TickCount64 % 500) < 300 ? 1f : 0.12f;
             int bs = f.Rf.BlinkStart * Floats, be = f.Rf.BlinkEnd * Floats;
             for (int v = bs; v < be; v += Floats) dst[v + 7] *= ba;
         }

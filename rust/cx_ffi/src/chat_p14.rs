@@ -10,7 +10,7 @@ use cx_core::chat_core::{
     classify_markup_u16, clean_name_u16, completer_step_index, filed_channel,
     find_completion_token_u16, line_matches_filter, lookup_snippet_u16, match_candidates_u16,
     parse_chat_command_u16, parse_color_runs_u16, parse_snippet_u16, resolve_tell_target_kind,
-    ring_slot_back, route_tell, should_notify, truncate_notify_u16, wrap_runes,
+    ring_slot_back, route_tell, should_notify, tell_tab_unread, truncate_notify_u16, wrap_runes,
 };
 use cx_core::chat_voice::{
     VoicePanelCore, VoicePanelSnapshot, VoicePressResult, VoiceReleaseResult,
@@ -215,6 +215,23 @@ pub unsafe extern "C" fn cxrs_chat_route_tell(
             existing_tab,
         );
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_chat_tell_tab_unread(
+    incoming_tell: u8,
+    is_active: u8,
+    tell_tab: u8,
+    matches: u8,
+    shown_on_active: u8,
+) -> u8 {
+    u8::from(tell_tab_unread(
+        incoming_tell != 0,
+        is_active != 0,
+        tell_tab != 0,
+        matches != 0,
+        shown_on_active != 0,
+    ))
 }
 
 #[unsafe(no_mangle)]
@@ -1223,6 +1240,11 @@ mod tests {
             cxrs_chat_route_tell(1, 1, 2, 0, -1, 0, &mut d);
             assert_eq!(d.action, 2);
             assert_eq!(d.window_index, 0);
+
+            assert_eq!(cxrs_chat_tell_tab_unread(1, 0, 1, 1, 1), 1);
+            assert_eq!(cxrs_chat_tell_tab_unread(1, 0, 0, 1, 1), 0);
+            assert_eq!(cxrs_chat_tell_tab_unread(2, 0, 0, 1, 0), 1);
+            assert_eq!(cxrs_chat_tell_tab_unread(0, 0, 1, 1, 0), 0);
 
             let mut st = StoreRingState::new();
             assert_eq!(cxrs_chat_store_advance_ring(&mut st), 0);

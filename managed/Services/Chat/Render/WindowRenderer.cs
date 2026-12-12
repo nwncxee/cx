@@ -47,8 +47,10 @@ public static partial class WindowRenderer
 
     /// <summary>The input line's text: the brightest role, as the engine's own edit boxes draw.</summary>
     private static uint EditRgb => Hi;
-    /// <summary>Unread ephemeral tab: label + pulsing underline.</summary>
+    /// <summary>A tab holding an unread tell: its whole plate and underline flash in the warning colour.</summary>
     private static uint UnreadRgb => Warn;
+    /// <summary>Alpha of an unread tab's flashing plate at the peak of its blink, relative to the colour's own.</summary>
+    private const float UnreadWash = 0.6f;
     /// <summary>Alpha of the hovered tab's Accent plate, relative to the colour's own (the active tab sits at 0.35).</summary>
     private const float HoverWash = 0.18f;
     /// <summary>Inset of the channel chip / thumb / caret inside their bands (px at scale 1).</summary>
@@ -159,12 +161,12 @@ public static partial class WindowRenderer
 
         // Panel + tab bar. The tab bar hides when auto-hide is on and the pointer is outside the window
         // (and the settings panel is closed), leaving just the background in the header band.
-        // Unread ephemeral tabs force the header visible so the blink is seen.
+        // A tab holding an unread tell forces the header visible so its flash is seen.
         // Frame: a soft shadow outside (alpha scaled by the frame colour's), the 1 px outline on the edge.
         // Native: the game's nine-sliced window art is the background, the outline and the shadow at once, and
         // each tab is a NUI button -- so a hovered tab snaps to its hot art instead of easing a wash in.
         bool hasUnread = false;
-        for (int i = 0; i < tabs.Count; i++) if (tabs[i].Unread && tabs[i].Ephemeral) { hasUnread = true; break; }
+        for (int i = 0; i < tabs.Count; i++) if (tabs[i].Unread && i != activeTab) { hasUnread = true; break; }
         if (win.ClickThrough) showGrip = false;
         bool inside = showGrip || settings.Open || hasUnread;
         bool showHeader = !win.ClickThrough && (!win.AutoHideHeader || inside), showFrame = !win.ClickThrough && (!win.AutoHideFrame || inside);
@@ -197,6 +199,17 @@ public static partial class WindowRenderer
             }
             float tabW = win.TabWFor(tabs.Count);
             float ul = 2f * chromeScale;   // the active / unread underline
+            // Unread tabs first, in one run of vertices the draw blinks: a warning-colour plate over the whole tab
+            // and a full-strength underline. Their labels draw after, outside the run, so they stay readable.
+            blinkStart = b.VertexCount;
+            for (int i = 0; i < tabs.Count; i++)
+            {
+                if (!tabs[i].Unread || i == activeTab) continue;
+                float tx = win.X + i * tabW;
+                Fill(b, tx, win.Y, tx + tabW, barBot - 1f, UnreadRgb, UnreadWash);
+                Fill(b, tx + 1f, barBot - ul, tx + tabW - 1f, barBot, UnreadRgb);
+            }
+            blinkEnd = b.VertexCount;
             for (int i = 0; i < tabs.Count; i++)
             {
                 float tx = win.X + i * tabW;
@@ -222,20 +235,13 @@ public static partial class WindowRenderer
                     if (hot) hoverEnd = b.VertexCount; else leftEnd = b.VertexCount;
                     if (hot) Bevel(b, tx, win.Y, tx + tabW, barBot - 1f, raised: true, p.TabBar.a * 0.45f);
                 }
-                // Unread ephemeral tab: gold label + an underline whose alpha the draw pulses.
-                bool unread = eph && tabs[i].Unread;
-                if (unread)
-                {
-                    if (blinkStart == 0) blinkStart = b.VertexCount;
-                    Fill(b, tx + 1f, barBot - ul, tx + tabW - 1f, barBot, UnreadRgb);
-                    blinkEnd = b.VertexCount;
-                }
+                bool unread = !on && tabs[i].Unread;   // its flashing plate drew above; the label draws at full brightness
                 bool closeX = eph && tabs.Count > 1;
                 float btns = closeX ? win.WinTabBtnW : 0f;
                 float avail = tabW - 2f * win.WinPad - btns;
                 float lw = UiText.Measure(chrome, tabs[i].Label);
                 float lx = lw < avail ? tx + win.WinPad + (avail - lw) * 0.5f : tx + win.WinPad;   // centred when it fits
-                UiText.Draw(b, chrome, tabs[i].Label, lx, win.Y + chromeBase, unread ? UnreadRgb : p.TabTextRgb,
+                UiText.Draw(b, chrome, tabs[i].Label, lx, win.Y + chromeBase, unread ? Hi : p.TabTextRgb,
                             tx + win.WinPad + avail, on || unread ? 1f : 0.62f);
                 if (closeX)
                     UiText.Draw(b, chrome, "×", tx + tabW - win.WinTabBtnW, win.Y + chromeBase, Tx2, tx + tabW);
