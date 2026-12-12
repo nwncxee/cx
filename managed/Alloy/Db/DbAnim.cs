@@ -475,10 +475,20 @@ public static unsafe partial class DbAnim
         _animAt[obj.Index] = 0;
         _dangly.WindFrame = -1;
         // The game asked for this step, possibly from inside the walk, and the gate would swallow it.
-        bool gate = _view.On;
+        bool gate = _view.On, rate = _rate.On, worldActive = _rate.WorldActive;
         _view.On = false;
-        StepObject(obj, dt, 0);
-        _view.On = gate;
+        _rate.On = false;
+        _rate.WorldActive = false;
+        try
+        {
+            StepObject(obj, dt, 0);
+        }
+        finally
+        {
+            _view.On = gate;
+            _rate.On = rate;
+            _rate.WorldActive = worldActive;
+        }
         ComposePending();
         FrameZones.Add(FrameZones.Zone.Anim, t0);
     }
@@ -507,13 +517,15 @@ public static unsafe partial class DbAnim
 
         bool held = OffView(i);
         if (!held && _rate.WorldActive && (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && SceneDb.ObjAttachTo[i].IsNull)
-            _rate.SeenCreatures++;
+            RateRecordCreature(i);
+        byte prevBand = _rate.Band[i];
         float step = held ? dt : RateStep(i, dt);
         if (step < 0f)
         {
-            // The part walk still runs: the dangly solve costs what it SIMULATES, so a stride buys it nothing,
-            // and a cloak sampled every other frame stutters where a limb pose does not.
-            PartWalk(obj);
+            // Near-crowd 1/2 objects still run PartWalk so cloaks stay smooth; far/low-rank 1/4 and 1/8
+            // objects skip PartWalk on deferred frames (except on the single frame leaving band <= 1 so
+            // DanglyDropRig/DanglyDropStock settles cloaks to rest immediately instead of freezing mid-swing).
+            if (_rate.Band[i] <= 1 || prevBand <= 1) PartWalk(obj);
             return true;
         }
         dt = step;

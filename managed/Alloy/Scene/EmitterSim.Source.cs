@@ -224,6 +224,177 @@ internal static unsafe partial class EmitterSim
         return true;
     }
 
+    /// <summary>Simulation-only snapshot using pre-resolved cull state: skips render-only channels and
+    /// mode/flag-gated tracks that <see cref="Advance"/> never reads for this emitter.</summary>
+    internal static bool FillDbForSim(in EmitterPre pre, ref Emitter e)
+    {
+        int part = pre.Part;
+        DbId obj = pre.Obj;
+        int o = obj.Index;
+        EmitterDef d = pre.Def;
+        Vector4[] rest = pre.Rest;
+        int b = pre.Block;
+        ref Matrix4x4 w = ref SceneDb.PartWorld[part];
+        Vector3 worldPos = pre.Pos;
+
+        e = default;
+        e.Part = part;
+        e.Obj = obj;
+        e.Scene = SceneDb.ObjScene[o];
+
+        int flags = (int)d.Flags;
+        int mode = d.UpdateMode;
+        int type = d.RenderType;
+        e.Flags = flags;
+        e.RenderOrder = (short)d.RenderOrder;
+        e.Chunk = d.IsChunk;
+        e.ChunkName = d.ChunkName;
+        e.Loop = d.Loop;
+        e.Trail = d.SpawnType != 0;
+        e.ConeCap = d.DeadSpace;
+        e.WindStrength = d.BlastRadius;
+        e.WindFalloff = d.BlastLength;
+        e.Mode = mode;
+        e.Type = type;
+        e.LifeInterp = 1;
+        e.BirthRate = pre.BirthRate;
+        e.Detonate = pre.Detonate;
+
+        if (b < 0)
+        {
+            e.Life = rest[ChLifeExp].X;
+            e.Gravity = rest[ChMass].X;
+            e.Spin = rest[ChParticleRot].X;
+            e.Velocity = rest[ChVelocity].X;
+            e.RandVel = rest[ChRandVel].X;
+            e.Spread = rest[ChSpread].X;
+            e.SpawnX = rest[ChXSize].X;
+            e.SpawnY = rest[ChYSize].X;
+            e.FrameStart = rest[ChFrameStart].X;
+            if ((flags & FRandom) != 0) e.FrameEnd = rest[ChFrameEnd].X;
+            if ((flags & FBounce) != 0)
+            {
+                e.Bounce = rest[ChBounceCo].X;
+                if (d.IsChunk) e.SizeStartX = rest[ChSizeStart].X;
+            }
+            if ((flags & FP2P) != 0)
+            {
+                if ((flags & FP2PSel) != 0)
+                {
+                    e.CombineTime = rest[ChCombineTime].X;
+                    e.Bezier2 = rest[ChP2PBezier2].X;
+                    e.Bezier3 = rest[ChP2PBezier3].X;
+                }
+                else
+                {
+                    e.P2pDrag = rest[ChDrag].X;
+                    e.P2pGrav = rest[ChGrav].X;
+                    e.DeadSpace = rest[ChThreshold].X;
+                }
+            }
+            if (type == 6) e.BlurLength = rest[ChBlurLength].X;
+            if (mode == ModeLightning)
+            {
+                e.BoltDelay = rest[ChLightningDelay].X;
+                e.BoltRadius = rest[ChLightningRadius].X;
+                e.ZigZag = rest[ChLightningScale].X;
+            }
+            else if (mode == ModeExplosion && d.BlastRadius != 0f)
+            {
+                Vector4 cs = rest[ChColorStart];
+                e.ColorStart = new Vector3(cs.X, cs.Y, cs.Z);
+            }
+        }
+        else
+        {
+            e.Life = Ch1(rest, b, ChLifeExp);
+            e.Gravity = Ch1(rest, b, ChMass);
+            e.Spin = Ch1(rest, b, ChParticleRot);
+            e.Velocity = Ch1(rest, b, ChVelocity);
+            e.RandVel = Ch1(rest, b, ChRandVel);
+            e.Spread = Ch1(rest, b, ChSpread);
+            e.SpawnX = Ch1(rest, b, ChXSize);
+            e.SpawnY = Ch1(rest, b, ChYSize);
+            e.FrameStart = Ch1(rest, b, ChFrameStart);
+            if ((flags & FRandom) != 0) e.FrameEnd = Ch1(rest, b, ChFrameEnd);
+            if ((flags & FBounce) != 0)
+            {
+                e.Bounce = Ch1(rest, b, ChBounceCo);
+                if (d.IsChunk) e.SizeStartX = Ch1(rest, b, ChSizeStart);
+            }
+            if ((flags & FP2P) != 0)
+            {
+                if ((flags & FP2PSel) != 0)
+                {
+                    e.CombineTime = Ch1(rest, b, ChCombineTime);
+                    e.Bezier2 = Ch1(rest, b, ChP2PBezier2);
+                    e.Bezier3 = Ch1(rest, b, ChP2PBezier3);
+                }
+                else
+                {
+                    e.P2pDrag = Ch1(rest, b, ChDrag);
+                    e.P2pGrav = Ch1(rest, b, ChGrav);
+                    e.DeadSpace = Ch1(rest, b, ChThreshold);
+                }
+            }
+            if (type == 6) e.BlurLength = Ch1(rest, b, ChBlurLength);
+            if (mode == ModeLightning)
+            {
+                e.BoltDelay = Ch1(rest, b, ChLightningDelay);
+                e.BoltRadius = Ch1(rest, b, ChLightningRadius);
+                e.ZigZag = Ch1(rest, b, ChLightningScale);
+            }
+            else if (mode == ModeExplosion && d.BlastRadius != 0f)
+            {
+                e.ColorStart = Ch3(rest, b, ChColorStart);
+            }
+        }
+
+        e.WorldPos = worldPos;
+        e.WorldRot = RotationOf(in w);
+
+        e.HasOwner = true;
+        ref Matrix4x4 ow = ref SceneDb.ObjWorld[o];
+        e.OwnerPos = ow.Translation;
+        e.OwnerRot = SceneDb.ObjRot[o];
+        e.ForceAnimated = false;
+        if (d.IsChunk || mode == ModeLightning || e.SpawnX != 0f || e.SpawnY != 0f)
+        {
+            e.Scale = ObjectBridge.ObjectAdjustedScale?.Invoke(obj) ?? SceneDb.ObjScale[o];
+            if (e.Scale <= 0f) e.Scale = 1f;
+        }
+        else
+        {
+            e.Scale = 1f;
+        }
+        e.PartScale = mode == ModeLightning && SceneDb.PartScale[part] > 0f ? SceneDb.PartScale[part] : 1f;
+        e.Faded = IsPartFaded(part);
+        e.HasTarget = pre.HasTarget;
+        if (pre.HasTarget)
+        {
+            ref Matrix4x4 tw = ref SceneDb.ObjWorld[pre.TargetObj.Index];
+            e.TargetPos = tw.Translation;
+            e.TargetRot = RotationOf(in tw);
+            DbTargets++;
+        }
+        e.ViewRadius = pre.Radius;
+
+        e.M.Pos = worldPos;
+        e.M.Orient = e.WorldRot;
+        return true;
+    }
+
+    /// <summary>Recompute ballistic view radius for an animated non-effect, non-targeted culled emitter
+    /// directly from its channel block so <c>SleepCulled</c> can refresh radius without waking.</summary>
+    private static float ViewRadiusFromBlock(NodeDef nd, int b, float wind)
+    {
+        Vector4[] rest = RestOf(nd);
+        return ViewRadiusOf(Ch1(rest, b, ChMass), Ch1(rest, b, ChLifeExp), Ch1(rest, b, ChVelocity),
+                            Ch1(rest, b, ChRandVel), wind, Ch1(rest, b, ChSizeStart), Ch1(rest, b, ChSizeEnd),
+                            Ch1(rest, b, ChSizeStartY), Ch1(rest, b, ChSizeEndY),
+                            Ch1(rest, b, ChSizeMid), Ch1(rest, b, ChSizeMidY));
+    }
+
     private static void FillDbCore(int part, DbId obj, int o, EmitterDef d, Vector4[] rest, int b,
                                    in Matrix4x4 w, Vector3 worldPos, float birthRate, bool detonate,
                                    bool hasTarget, DbId targetObj, float viewRadius, ref Emitter e)

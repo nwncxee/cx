@@ -770,7 +770,12 @@ public static unsafe partial class MeshArena
         public readonly Queue<LodJob> Pending = new();
         public readonly ConcurrentQueue<LodJob> Done = new();
         public bool Started;
+        public int Epoch;
     }
+
+    /// <summary>Monotonic stamp bumped whenever off-thread LOD simplification installs new LOD1/LOD2 runs
+    /// (or on check reset), so static batch caches and settled rows never stay pinned to LOD0.</summary>
+    public static int LodEpoch => Volatile.Read(ref _lod.Epoch);
 
     private static readonly LodState _lod = new();
 
@@ -820,7 +825,11 @@ public static unsafe partial class MeshArena
             if (j.N1 > 0 && j.I1 != null && PlaceRun(j.I1, j.N1, out rr.Off1, out rr.Cnt1, out rr.IA1)) { any = true; added += rr.Cnt1; }
             if (j.N2 > 0 && j.I2 != null && PlaceRun(j.I2, j.N2, out rr.Off2, out rr.Cnt2, out rr.IA2)) { any = true; added += rr.Cnt2; }
             if (added > 0 && cxrs_arena_book_refs(_book, j.Id) > 0) _live.Indices += added;
-            if (any) PublishOne(j.Id);
+            if (any)
+            {
+                PublishOne(j.Id);
+                Interlocked.Increment(ref _lod.Epoch);
+            }
         }
     }
 
@@ -1296,6 +1305,7 @@ public static unsafe partial class MeshArena
             _logLeft = LogCap;
             Array.Clear(_refusedBy);
             Interlocked.Increment(ref _live.ReclaimEpoch);
+            Interlocked.Increment(ref _lod.Epoch);
             Publish();
             return true;
         }

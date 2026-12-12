@@ -32,6 +32,12 @@ public static unsafe partial class DbAnim
     internal const int CrowdFullAt = 48;
     /// <summary>Minimum multiplier applied to <c>alloy.animdist</c> under heavy crowd pressure (PC always stays 1/1).</summary>
     internal const float CrowdMinScale = 0.45f;
+    /// <summary>Closest-N non-PC creature rank caps for 1/1, 1/2, and 1/4 animation rates (remainder runs at 1/8).</summary>
+    internal const int RankBand1Max = 12, RankBand2Max = 28, RankBand4Max = 48;
+    /// <summary>Preallocated per-pass non-PC root creature distance buffer capacity (zero hot-path allocations).</summary>
+    private const int RankCap = 256;
+    /// <summary>Squared <see cref="BandHyst"/> multiplier so rank hysteresis operates directly on squared distances.</summary>
+    private const float RankHystSq = (1f + BandHyst) * (1f + BandHyst);
 
     /// <summary>The band layer's whole state: the eye this pass bands against, the band and next-due pass of
     /// each object, the animation time each is holding, and the period counters.</summary>
@@ -40,16 +46,22 @@ public static unsafe partial class DbAnim
         internal readonly byte[] Band = new byte[SceneDb.MaxObjects];
         internal readonly int[] Due = new int[SceneDb.MaxObjects];
         internal readonly float[] Held = new float[SceneDb.MaxObjects];
-        internal Vector3 Eye;
+        internal readonly float[] RootDistSq = new float[RankCap];
+        internal Vector3 Eye, RankOrigin;
         internal bool On, WorldActive;
         /// <summary>World-scene animate passes, which is what a stride counts. NOT <see cref="_frame"/>: that
         /// counts every scene's animate, so with three panels open a stride of four would be one frame.</summary>
         internal int Pass, WorldPass;
         /// <summary>Player creature's root object index (0 when unknown), exempt from rate throttling.</summary>
         internal int PlayerRoot;
+        /// <summary>World scene handle last stepped; a change resets crowd rank carry-over across area edges.</summary>
+        internal uint LastSceneId;
         /// <summary>In-view active root creatures counted across the world walk, and the latched count + scale.</summary>
-        internal int SeenCreatures, LastCreatures;
+        internal int SeenCreatures, LastCreatures, RootDistN;
         internal float CrowdScale = 1f;
+        internal float Rank1MaxSq = float.PositiveInfinity;
+        internal float Rank2MaxSq = float.PositiveInfinity;
+        internal float Rank4MaxSq = float.PositiveInfinity;
         internal int Mid, Far, VeryFar, Deferred, Rigid, Walls, NoCamera;
     }
 
@@ -85,6 +97,39 @@ public static unsafe partial class DbAnim
         return 0;
     }
 
+    /// <summary>Sorts one world pass's non-PC creature squared distances in-place and latches the 1/1, 1/2,
+    /// and 1/4 rank cutoffs (<see cref="RankBand1Max"/>, <see cref="RankBand2Max"/>, <see cref="RankBand4Max"/>).
+    /// Cutoffs stay <see cref="float.PositiveInfinity"/> for any band the crowd count does not exceed. Pure.</summary>
+    internal static void ComputeRankCutoffs(
+        Span<float> distSq, out float rank1MaxSq, out float rank2MaxSq, out float rank4MaxSq)
+    {
+        int n = distSq.Length;
+        if (n <= RankBand1Max)
+        {
+            rank1MaxSq = float.PositiveInfinity;
+            rank2MaxSq = float.PositiveInfinity;
+            rank4MaxSq = float.PositiveInfinity;
+            return;
+        }
+        distSq.Sort();
+        rank1MaxSq = distSq[RankBand1Max - 1];
+        rank2MaxSq = n > RankBand2Max ? distSq[RankBand2Max - 1] : float.PositiveInfinity;
+        rank4MaxSq = n > RankBand4Max ? distSq[RankBand4Max - 1] : float.PositiveInfinity;
+    }
+
+    /// <summary>Records one active in-view root creature for crowd scaling and the next pass's closest-N rank cutoffs.</summary>
+    private static void RateRecordCreature(int i)
+    {
+        _rate.SeenCreatures++;
+        if (!_rate.On || i == _rate.PlayerRoot) return;
+        int n = _rate.RootDistN;
+        if (n >= RankCap) return;
+        float d2 = Vector3.DistanceSquared(SceneDb.ObjWorld[i].Translation, _rate.RankOrigin);
+        if (!float.IsFinite(d2) || d2 < 0f) return;
+        _rate.RootDistSq[n] = d2;
+        _rate.RootDistN = n + 1;
+    }
+
     /// <summary>Latch the eye the member walk bands against -- the WORLD view's, as <see cref="LodChoose"/>
     /// takes it, and only for the world scene, so a GUI panel's models are posed at full rate whatever the
     /// camera is doing. No knob, no world scene or no measured world view stands the whole band down.</summary>
@@ -94,16 +139,41 @@ public static unsafe partial class DbAnim
         _view.On = false;
         _rate.WorldActive = false;
         if ((uint)sceneIndex >= SceneDb.MaxScenes || !SceneDb.SceneIsWorld[sceneIndex]) return;
+        uint sceneId = SceneDb.Scenes.IdAt(sceneIndex).Value;
+        if (sceneId != _rate.LastSceneId)
+        {
+            _rate.LastSceneId = sceneId;
+            _rate.SeenCreatures = 0;
+            _rate.LastCreatures = 0;
+            _rate.RootDistN = 0;
+            _rate.Rank1MaxSq = _rate.Rank2MaxSq = _rate.Rank4MaxSq = float.PositiveInfinity;
+        }
         _rate.WorldActive = true;
         _rate.WorldPass++;
         _rate.LastCreatures = _rate.SeenCreatures;
         _rate.SeenCreatures = 0;
         _rate.CrowdScale = ChooseCrowdScale(_rate.LastCreatures);
         _rate.PlayerRoot = ResolvePlayerRoot(sceneIndex);
-        if (!(Renderer.AnimDist.V > 0f)) return;
+        int prevDistN = _rate.RootDistN;
+        _rate.RootDistN = 0;
+        if (!(Renderer.AnimDist.V > 0f))
+        {
+            _rate.Rank1MaxSq = _rate.Rank2MaxSq = _rate.Rank4MaxSq = float.PositiveInfinity;
+            return;
+        }
         ref readonly AlloyView wv = ref AlloyCamera.WorldView;
-        if (!wv.Valid || !Matrix4x4.Invert(wv.View, out Matrix4x4 inv)) { _rate.NoCamera++; return; }
+        if (!wv.Valid || !Matrix4x4.Invert(wv.View, out Matrix4x4 inv))
+        {
+            _rate.Rank1MaxSq = _rate.Rank2MaxSq = _rate.Rank4MaxSq = float.PositiveInfinity;
+            _rate.NoCamera++;
+            return;
+        }
         _rate.Eye = inv.Translation;
+        _rate.RankOrigin = _rate.PlayerRoot != 0
+            ? SceneDb.ObjWorld[_rate.PlayerRoot].Translation
+            : _rate.Eye;
+        ComputeRankCutoffs(_rate.RootDistSq.AsSpan(0, prevDistN),
+                           out _rate.Rank1MaxSq, out _rate.Rank2MaxSq, out _rate.Rank4MaxSq);
         _rate.Pass++;
         _rate.On = true;
         ViewBegin(in wv);
@@ -136,7 +206,14 @@ public static unsafe partial class DbAnim
             return dt + owed;
         }
         float near = Renderer.AnimDist.V * _rate.CrowdScale;
-        int band = ChooseRateBand4(RateDistance(rootIdx), near, near * FarBand, near * VeryFarBand, _rate.Band[i]);
+        bool isCreature = (SceneDb.ObjFlags[rootIdx] & ObjFlag.Creature) != 0;
+        float rankDistSq = isCreature
+            ? Vector3.DistanceSquared(SceneDb.ObjWorld[rootIdx].Translation, _rate.RankOrigin)
+            : 0f;
+        int band = ChooseEffectiveRateBand(
+            RateDistance(rootIdx), near, near * FarBand, near * VeryFarBand,
+            rankDistSq, _rate.Rank1MaxSq, _rate.Rank2MaxSq, _rate.Rank4MaxSq,
+            isCreature, isPlayer: false, _rate.Band[i]);
         _rate.Band[i] = (byte)band;
         if (band == 1) _rate.Mid++;
         else if (band == 2) _rate.Far++;
@@ -196,6 +273,39 @@ public static unsafe partial class DbAnim
         return dist * up < downEdge ? cur - 1 : cur;
     }
 
+    /// <summary>Four-band rank ladder over squared distances with single-step transitions and squared
+    /// <see cref="BandHyst"/> hysteresis. Handles infinite and tied rank cutoffs cleanly. Pure.</summary>
+    internal static int ChooseRankBand(
+        float distSq, float rank1MaxSq, float rank2MaxSq, float rank4MaxSq, int cur)
+    {
+        if (!(distSq >= 0f)) return 0;
+        if (cur < 0 || cur > 3) cur = 0;
+        int plain = distSq > rank4MaxSq ? 3 : distSq > rank2MaxSq ? 2 : distSq > rank1MaxSq ? 1 : 0;
+        if (plain == cur) return cur;
+        if (plain > cur)
+        {
+            float upEdgeSq = cur == 0 ? rank1MaxSq : cur == 1 ? rank2MaxSq : rank4MaxSq;
+            return distSq > upEdgeSq * RankHystSq ? cur + 1 : cur;
+        }
+        float downEdgeSq = cur == 1 ? rank1MaxSq : cur == 2 ? rank2MaxSq : rank4MaxSq;
+        return distSq * RankHystSq < downEdgeSq ? cur - 1 : cur;
+    }
+
+    /// <summary>Combines distance and closest-N creature rank rate ladders: takes the stricter band for
+    /// non-PC creatures, keeps non-creatures on the distance ladder, and stands down to band 0 for the PC
+    /// or when <c>alloy.animdist</c> is off. Pure.</summary>
+    internal static int ChooseEffectiveRateBand(
+        float dist, float near, float far, float veryFar,
+        float rankDistSq, float rank1MaxSq, float rank2MaxSq, float rank4MaxSq,
+        bool isCreature, bool isPlayer, int cur)
+    {
+        if (isPlayer || !(near > 0f) || !(far > near) || !(veryFar > far)) return 0;
+        int distBand = ChooseRateBand4(dist, near, far, veryFar, cur);
+        if (!isCreature) return distBand;
+        int rankBand = ChooseRankBand(rankDistSq, rank1MaxSq, rank2MaxSq, rank4MaxSq, cur);
+        return Math.Max(distBand, rankBand);
+    }
+
     /// <summary>Does object <paramref name="i"/> sit in the far band, where its dangly parts hang rigid at rest
     /// instead of being solved? Read by the part walk, after <see cref="RateStep"/> set the band.</summary>
     private static bool RateRestsDangly(int i) => _rate.On && _rate.Band[i] >= 2;
@@ -233,7 +343,11 @@ public static unsafe partial class DbAnim
         int f = frames > 0 ? frames : 1;
         string s = $"rate: {r.Mid / f} object(s)/frame posed at 1/{MidStride}, {r.Far / f} at 1/{FarStride}"
                  + (r.VeryFar != 0 ? $", {r.VeryFar / f} at 1/{VeryFarStride}" : "")
-                 + (r.CrowdScale < 0.99f ? $" (crowd {r.LastCreatures} -> {r.CrowdScale:F2}x dist)" : "")
+                 + (r.CrowdScale < 0.99f || float.IsFinite(r.Rank1MaxSq)
+                    ? $" (crowd {r.LastCreatures} -> {r.CrowdScale:F2}x dist"
+                      + (float.IsFinite(r.Rank1MaxSq) ? $", rank1 {MathF.Sqrt(r.Rank1MaxSq):F1}m" : "")
+                      + ")"
+                    : "")
                  + $", {r.Deferred} pose step(s) skipped, {r.Rigid / f} dangly part(s)/frame held at rest, "
                  + $"{r.Walls / f} wall push(es)/frame skipped";
         if (r.NoCamera != 0) s += $", {r.NoCamera} pass(es) with NO WORLD VIEW measured (every object at full rate)";

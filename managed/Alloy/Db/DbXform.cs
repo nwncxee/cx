@@ -29,6 +29,10 @@ public static unsafe partial class DbAnim
         public bool Dirty = true;
     }
     private static readonly ComposeIdleState _composeIdle = new();
+
+    /// <summary>Monotonic count of completed object matrix composes, including on-demand composes that do not
+    /// bump <see cref="SceneDb.Objects"/>'s mark clock.</summary>
+    internal static long TotalComposes => _composeIdle.TotalComposes;
     /// <summary>Per object: value of <see cref="SceneDb.PartPoseSeq"/> at the end of its last compose.</summary>
     private static readonly long[] _partPoseComposed = new long[SceneDb.MaxObjects];
     private static int _dirtyUpTo { set { cxrs_dirty_cursor_set_obj(_dirtyCursor, value); _composeIdle.Dirty = true; } }

@@ -43,7 +43,10 @@ internal static unsafe class DbTriggers
         public AurPartTriggerReleaseMemoryFn* Release;
         public AurPartTriggerSetHighlightFn* SetHighlight;
         public AurPartTriggerSetHighlightParamsFn* SetParams;
+        public long Version;
     }
+
+    internal static long Version => _hooks.Version;
 
     private static readonly HookState _hooks = new();
 
@@ -139,6 +142,7 @@ internal static unsafe class DbTriggers
         e.Height = MathF.Abs(trig.Height);
         e.Colour = new Vector4(trig.HighlightColour[0], trig.HighlightColour[1], trig.HighlightColour[2], trig.HighlightColour[3]);
         _live.Add(e);
+        _hooks.Version++;
         _created++;
         if (_saidCreate++ < 4)
             _log?.Info($"DbTriggers: prism {t:x} in scene {scene.Value:x} (world={SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index]}), "
@@ -157,7 +161,7 @@ internal static unsafe class DbTriggers
     private static void Remove(nint t)
     {
         for (int i = 0; i < _live.Count; i++)
-            if (_live[i].Ptr == t) { _live.RemoveAt(i); return; }
+            if (_live[i].Ptr == t) { _live.RemoveAt(i); _hooks.Version++; return; }
     }
 
     /// <summary>Off-device: register a prism directly, for the self-check.</summary>
@@ -168,9 +172,14 @@ internal static unsafe class DbTriggers
         e.Max = new Vector3(float.MinValue);
         foreach (Vector3 v in tris) { e.Min = Vector3.Min(e.Min, v); e.Max = Vector3.Max(e.Max, v); }
         _live.Add(e);
+        _hooks.Version++;
     }
 
-    internal static void ClearForCheck() => _live.Clear();
+    internal static void ClearForCheck()
+    {
+        if (_live.Count > 0) _hooks.Version++;
+        _live.Clear();
+    }
 
     /// <summary>A destroyed scene's prisms leave with it, so a release the hooks never saw does not leave a stale
     /// entry pickable or lit for the rest of the session.</summary>
@@ -178,6 +187,7 @@ internal static unsafe class DbTriggers
     {
         int before = _live.Count;
         _live.RemoveAll(e => e.Scene == scene);
+        if (_live.Count != before) _hooks.Version++;
         if (_live.Count == before) return;
         _log?.Info($"DbTriggers: {before - _live.Count} prism(s) still listed when scene {scene.Value:x} was destroyed -- dropped with it, their release was never seen");
     }

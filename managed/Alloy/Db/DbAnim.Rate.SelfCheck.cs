@@ -57,5 +57,93 @@ public static unsafe partial class DbAnim
         check.Expect(ChooseRateBand4(200f, near, far, far, 3) == 0
                      && ChooseRateBand4(200f, 0f, 0f, 0f, 3) == 0,
                      "band 4: invalid edges stand down to band 0");
+
+        RateRankBudget(check);
+    }
+
+    /// <summary>Verifies closest-N rank cutoffs, squared-distance hysteresis, distance+rank combination,
+    /// non-creature/PC exemptions, and <c>alloy.animdist 0</c> stand-down.</summary>
+    private static void RateRankBudget(Checker check)
+    {
+        const float near = 30f, far = 60f, veryFar = 90f;
+
+        // Under or at the 1/1 budget: no rank throttling.
+        ComputeRankCutoffs(Span<float>.Empty, out float r1, out float r2, out float r4);
+        check.Expect(float.IsPositiveInfinity(r1) && float.IsPositiveInfinity(r2) && float.IsPositiveInfinity(r4),
+                     "rank cutoffs: empty crowd leaves all cutoffs infinite");
+
+        Span<float> exact12 = stackalloc float[RankBand1Max];
+        for (int i = 0; i < exact12.Length; i++) exact12[i] = (i + 1) * (i + 1);
+        ComputeRankCutoffs(exact12, out r1, out r2, out r4);
+        check.Expect(float.IsPositiveInfinity(r1) && float.IsPositiveInfinity(r2) && float.IsPositiveInfinity(r4),
+                     "rank cutoffs: exact 1/1 budget leaves all cutoffs infinite");
+
+        // Medium crowd (20): only 1/1 -> 1/2 cutoff activates.
+        Span<float> med20 = stackalloc float[20];
+        for (int i = 0; i < med20.Length; i++)
+        {
+            int p = (i * 7 + 3) % 20;
+            float d = 1f + p * 0.5f;
+            med20[i] = d * d;
+        }
+        ComputeRankCutoffs(med20, out r1, out r2, out r4);
+        float exp12 = 1f + (RankBand1Max - 1) * 0.5f;
+        check.Expect(MathF.Abs(r1 - exp12 * exp12) < 1e-4f
+                     && float.IsPositiveInfinity(r2) && float.IsPositiveInfinity(r4),
+                     "rank cutoffs: 20-creature crowd activates only the 1/1 -> 1/2 threshold");
+
+        // Dense 65-creature crowd all within 10 m (distance alone would leave every creature at 1/1).
+        Span<float> dense65 = stackalloc float[65];
+        for (int i = 0; i < dense65.Length; i++)
+        {
+            int p = (i * 29 + 5) % 65;
+            float d = 0.5f + p * 0.14f; // 0.50 m .. 9.46 m
+            dense65[i] = d * d;
+        }
+        ComputeRankCutoffs(dense65, out r1, out r2, out r4);
+        float d12 = 0.5f + (RankBand1Max - 1) * 0.14f;
+        float d28 = 0.5f + (RankBand2Max - 1) * 0.14f;
+        float d48 = 0.5f + (RankBand4Max - 1) * 0.14f;
+        check.Expect(MathF.Abs(r1 - d12 * d12) < 1e-3f
+                     && MathF.Abs(r2 - d28 * d28) < 1e-3f
+                     && MathF.Abs(r4 - d48 * d48) < 1e-3f
+                     && r4 < 100f,
+                     "rank cutoffs: dense 65-creature crowd within 10 m latches 12th, 28th, and 48th thresholds");
+
+        // Hysteresis and single-step ladder on ChooseRankBand.
+        check.Expect(ChooseRankBand(r1 * 0.5f, r1, r2, r4, 0) == 0, "rank band: inside rank 12 stays 1/1");
+        check.Expect(ChooseRankBand(r1 * 1.05f, r1, r2, r4, 0) == 0,
+                     "rank band: just past rank 12 holds at 1/1 inside hysteresis");
+        check.Expect(ChooseRankBand(r1 * 1.35f, r1, r2, r4, 0) == 1,
+                     "rank band: clearing squared hysteresis rises 1/1 -> 1/2");
+        check.Expect(ChooseRankBand(r1 * 0.95f, r1, r2, r4, 1) == 1
+                     && ChooseRankBand(r1 / 1.35f, r1, r2, r4, 1) == 0,
+                     "rank band: falling 1/2 -> 1/1 respects squared hysteresis");
+        check.Expect(ChooseRankBand(r2 * 1.35f, r1, r2, r4, 1) == 2
+                     && ChooseRankBand(r4 * 1.35f, r1, r2, r4, 2) == 3,
+                     "rank band: rises cleanly into 1/4 and 1/8");
+        check.Expect(ChooseRankBand(r4 * 2f, r1, r2, r4, 0) == 1
+                     && ChooseRankBand(0f, r1, r2, r4, 3) == 2,
+                     "rank band: transitions step by at most one band per pass");
+        check.Expect(ChooseRankBand(r1 * 1.5f, r1, r1, r4, 0) == 1,
+                     "rank band: tied cutoffs still throttle instead of standing down");
+
+        // Combined distance + rank ladder, exemptions, and animdist == 0 bypass.
+        check.Expect(ChooseEffectiveRateBand(5f, near, far, veryFar, r4 * 2f, r1, r2, r4,
+                                             isCreature: true, isPlayer: false, cur: 2) == 3,
+                     "effective band: dense near crowd creature takes stricter rank band (1/8) despite dist < near");
+        check.Expect(ChooseEffectiveRateBand(75f, near, far, veryFar, 1f,
+                                             float.PositiveInfinity, float.PositiveInfinity, float.PositiveInfinity,
+                                             isCreature: true, isPlayer: false, cur: 1) == 2,
+                     "effective band: far creature in small crowd still takes distance band");
+        check.Expect(ChooseEffectiveRateBand(5f, near, far, veryFar, r4 * 2f, r1, r2, r4,
+                                             isCreature: false, isPlayer: false, cur: 0) == 0,
+                     "effective band: non-creature world objects ignore creature rank cutoffs");
+        check.Expect(ChooseEffectiveRateBand(120f, near, far, veryFar, r4 * 2f, r1, r2, r4,
+                                             isCreature: true, isPlayer: true, cur: 3) == 0,
+                     "effective band: PC is always exempt (band 0) regardless of crowd or distance");
+        check.Expect(ChooseEffectiveRateBand(5f, 0f, 0f, 0f, r4 * 2f, r1, r2, r4,
+                                             isCreature: true, isPlayer: false, cur: 3) == 0,
+                     "effective band: alloy.animdist 0 disables both distance and rank throttling");
     }
 }

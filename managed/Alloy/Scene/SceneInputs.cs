@@ -99,9 +99,85 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     /// <summary>At least one departed light is still fading out; <see cref="DbLights"/> must keep walking until it retires.</summary>
     internal static bool HasFadingLights => _ghostN > 0;
 
+    /// <summary>Cached O(1) lookup tables for <see cref="BindLightCubes"/> and <see cref="FadeDepartedLights"/>.</summary>
+    private sealed class SceneInputsState
+    {
+        public const int CubeCap = 256, CubeMask = CubeCap - 1;
+        public readonly IntPtr[] CachedCubeIds = new IntPtr[CasterPass.MaxCubes];
+        public readonly IntPtr[] CubeKeys = new IntPtr[CubeCap];
+        public readonly int[] CubeSlots = new int[CubeCap];
+        public readonly int[] CubeStamps = new int[CubeCap];
+        public int CachedCubeCount = -1;
+        public int CubeStamp;
+
+        public IntPtr[] FadeKeys = new IntPtr[64];
+        public int[] FadeStamps = new int[64];
+        public int FadeStamp;
+    }
+
+    private static readonly SceneInputsState _st = new();
+
+    private static int HashPtr(IntPtr id)
+    {
+        ulong x = (ulong)id.ToInt64() * 11400714819323198485UL;
+        return (int)(x >> 32);
+    }
+
+    private static void BuildFadeSet(int cur)
+    {
+        SceneInputsState st = _st;
+        int need = 64;
+        while (need < cur * 2) need <<= 1;
+        if (st.FadeKeys.Length < need)
+        {
+            st.FadeKeys = new IntPtr[need];
+            st.FadeStamps = new int[need];
+            st.FadeStamp = 0;
+        }
+        int stamp = ++st.FadeStamp;
+        if (stamp == 0)
+        {
+            Array.Clear(st.FadeStamps);
+            stamp = st.FadeStamp = 1;
+        }
+        int mask = st.FadeKeys.Length - 1;
+        IntPtr[] ids = FrameInputs.AreaLightId;
+        IntPtr[] keys = st.FadeKeys;
+        int[] stamps = st.FadeStamps;
+        for (int k = 0; k < cur; k++)
+        {
+            IntPtr id = ids[k];
+            int idx = HashPtr(id) & mask;
+            while (stamps[idx] == stamp)
+            {
+                if (keys[idx] == id) goto nextLight;
+                idx = (idx + 1) & mask;
+            }
+            stamps[idx] = stamp;
+            keys[idx] = id;
+        nextLight:;
+        }
+    }
+
+    private static bool InFadeSet(IntPtr id)
+    {
+        SceneInputsState st = _st;
+        int stamp = st.FadeStamp;
+        int mask = st.FadeKeys.Length - 1;
+        IntPtr[] keys = st.FadeKeys;
+        int[] stamps = st.FadeStamps;
+        int idx = HashPtr(id) & mask;
+        while (stamps[idx] == stamp)
+        {
+            if (keys[idx] == id) return true;
+            idx = (idx + 1) & mask;
+        }
+        return false;
+    }
+
     /// <summary>World edge: the last set and its ghosts are the departed area's lights, at its positions; none
     /// of them may fade out inside the next one.</summary>
-    internal static void Revoke() { _prevN = 0; _ghostN = 0; }
+    internal static void Revoke() { _prevN = 0; _ghostN = 0; _st.CachedCubeCount = -1; }
 
     /// <summary>The fade bookkeeping, headless. It is a set difference over two flat arrays with a
     /// swap-remove in the middle, and every way it can go wrong is silent -- a ghost that never retires is a
@@ -134,6 +210,18 @@ public sealed unsafe partial class SceneInputs : IExtenderService
         check.Expect(_ghostN == 1, "light 2 fades again");
         Lit(1, 2);
         check.Expect(_ghostN == 0 && FrameInputs.LightCount == 2, "a light that comes back drops its ghost");
+        Lighting.Fadeout.V = 3; _prevN = 0; _ghostN = 0;
+        // Hash-set path (cur >= 16): departed light fades, returning light drops ghost, reordered IDs don't false-fade.
+        var crowd = new int[20];
+        for (int i = 0; i < crowd.Length; i++) crowd[i] = 500 + i;
+        Lit(crowd);
+        check.Expect(_ghostN == 0 && FrameInputs.LightCount == 20, "crowd >= 16 lit cleanly");
+        var crowdMinusOne = new int[19];
+        for (int i = 0; i < crowdMinusOne.Length; i++) crowdMinusOne[i] = 500 + (crowdMinusOne.Length - i); // reversed & dropped 500
+        Lit(crowdMinusOne);
+        check.Expect(_ghostN == 1 && FrameInputs.LightCount == 20, "hash-set path fades the one departed light even when reordered");
+        Lit(crowd);
+        check.Expect(_ghostN == 0 && FrameInputs.LightCount == 20, "hash-set path drops ghost when departed light returns");
         // The load edge: more leavers than the cap in one frame is an area transition, not a torch.
         Lit(1, 2, 3, 4); Lighting.Fadeout.V = 3; _ghostN = 0;
         var many = new int[MaxGhosts + 4];
@@ -164,11 +252,29 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     private static void FadeDepartedLights()
     {
         int cur = FrameInputs.LightCount;
+        IntPtr[] areaIds = FrameInputs.AreaLightId;
+        if (_ghostN == 0 && _prevN == cur && areaIds.AsSpan(0, cur).SequenceEqual(_prevId.AsSpan(0, cur)))
+        {
+            if (cur > 0)
+            {
+                Array.Copy(FrameInputs.AreaLightPosRange, _prevPosW, cur);
+                Array.Copy(FrameInputs.AreaLightColor, _prevCol, cur);
+                Array.Copy(FrameInputs.AreaLightAmbient, _prevAmb, cur);
+            }
+            return;
+        }
+        bool useSet = cur >= 16, setBuilt = false;
         // A light that came back keeps nothing of its ghost; the live entry above is already the real one.
+        if (_ghostN > 0 && useSet)
+        {
+            BuildFadeSet(cur);
+            setBuilt = true;
+        }
         for (int i = 0; i < _ghostN; i++)
         {
             int j0 = 0;
-            if (--_ghostLeft[i] > 0 && !StillLit(_ghostId[i], cur, ref j0)) continue;
+            bool lit = useSet ? InFadeSet(_ghostId[i]) : StillLit(_ghostId[i], cur, ref j0);
+            if (--_ghostLeft[i] > 0 && !lit) continue;
             _ghostN--;
             _ghostId[i] = _ghostId[_ghostN]; _ghostPosW[i] = _ghostPosW[_ghostN];
             _ghostCol[i] = _ghostCol[_ghostN]; _ghostAmb[i] = _ghostAmb[_ghostN]; _ghostLeft[i] = _ghostLeft[_ghostN];
@@ -179,9 +285,20 @@ public sealed unsafe partial class SceneInputs : IExtenderService
             int gone = 0, j = 0;
             for (int i = 0; i < _prevN; i++)
             {
-                if (StillLit(_prevId[i], cur, ref j)) continue;
+                IntPtr id = _prevId[i];
+                if (j < cur && areaIds[j] == id) { j++; continue; }
+                if (j + 1 < cur && areaIds[j + 1] == id) { j += 2; continue; }
+                if (useSet)
+                {
+                    if (!setBuilt) { BuildFadeSet(cur); setBuilt = true; }
+                    if (InFadeSet(id)) continue;
+                }
+                else if (StillLit(id, cur, ref j))
+                {
+                    continue;
+                }
                 if (++gone > MaxGhosts - _ghostN) { _ghostN = 0; break; }
-                _ghostId[_ghostN] = _prevId[i]; _ghostPosW[_ghostN] = _prevPosW[i];
+                _ghostId[_ghostN] = id; _ghostPosW[_ghostN] = _prevPosW[i];
                 _ghostCol[_ghostN] = _prevCol[i]; _ghostAmb[_ghostN] = _prevAmb[i]; _ghostLeft[_ghostN++] = FadeFrames;
             }
         }
@@ -194,7 +311,7 @@ public sealed unsafe partial class SceneInputs : IExtenderService
             _prevAmb = new bool[cur * 2];
         }
         _prevN = cur;
-        Array.Copy(FrameInputs.AreaLightId, _prevId, cur);
+        Array.Copy(areaIds, _prevId, cur);
         Array.Copy(FrameInputs.AreaLightPosRange, _prevPosW, cur);
         Array.Copy(FrameInputs.AreaLightColor, _prevCol, cur);
         Array.Copy(FrameInputs.AreaLightAmbient, _prevAmb, cur);
@@ -247,9 +364,69 @@ public sealed unsafe partial class SceneInputs : IExtenderService
     /// bake, so the mapping and the cube contents describe the same frame.</summary>
     private static void BindLightCubes()
     {
+        int lightCount = FrameInputs.LightCount;
+        if (!CasterPass.CubesFresh || CasterPass.CubeCount <= 0)
+        {
+            if (lightCount > 0) Array.Fill(FrameInputs.AreaLightSlot, -1, 0, lightCount);
+            FrameInputs.LightsWithCube = 0;
+            return;
+        }
+        SceneInputsState st = _st;
+        IntPtr[] cubeIds = CasterPass.CubeLightId;
+        int cubeCount = Math.Min(CasterPass.CubeCount, st.CachedCubeIds.Length);
+        if (st.CachedCubeCount != cubeCount
+            || !cubeIds.AsSpan(0, cubeCount).SequenceEqual(st.CachedCubeIds.AsSpan(0, cubeCount)))
+        {
+            st.CachedCubeCount = cubeCount;
+            cubeIds.AsSpan(0, cubeCount).CopyTo(st.CachedCubeIds);
+            int stamp = ++st.CubeStamp;
+            if (stamp == 0)
+            {
+                Array.Clear(st.CubeStamps);
+                stamp = st.CubeStamp = 1;
+            }
+            IntPtr[] keys = st.CubeKeys;
+            int[] slots = st.CubeSlots;
+            int[] stamps = st.CubeStamps;
+            for (int c = 0; c < cubeCount; c++)
+            {
+                IntPtr id = cubeIds[c];
+                if (id == IntPtr.Zero) continue;
+                int idx = HashPtr(id) & SceneInputsState.CubeMask;
+                while (stamps[idx] == stamp)
+                {
+                    if (keys[idx] == id) goto nextCube;
+                    idx = (idx + 1) & SceneInputsState.CubeMask;
+                }
+                stamps[idx] = stamp;
+                keys[idx] = id;
+                slots[idx] = c;
+            nextCube:;
+            }
+        }
+        int curStamp = st.CubeStamp;
+        IntPtr[] cKeys = st.CubeKeys;
+        int[] cSlots = st.CubeSlots;
+        int[] cStamps = st.CubeStamps;
+        IntPtr[] areaIds = FrameInputs.AreaLightId;
+        int[] areaSlots = FrameInputs.AreaLightSlot;
         int bound = 0;
-        for (int i = 0; i < FrameInputs.LightCount; i++)
-            if ((FrameInputs.AreaLightSlot[i] = CasterPass.CubeSlotOf(FrameInputs.AreaLightId[i])) >= 0) bound++;
+        for (int i = 0; i < lightCount; i++)
+        {
+            IntPtr id = areaIds[i];
+            int slot = -1;
+            if (id != IntPtr.Zero)
+            {
+                int idx = HashPtr(id) & SceneInputsState.CubeMask;
+                while (cStamps[idx] == curStamp)
+                {
+                    if (cKeys[idx] == id) { slot = cSlots[idx]; break; }
+                    idx = (idx + 1) & SceneInputsState.CubeMask;
+                }
+            }
+            areaSlots[i] = slot;
+            if (slot >= 0) bound++;
+        }
         // A cube nothing binds to is written every frame and read by no one, and the receiver's -1 path
         // returns "lit" in silence -- so rendered-cube counts alone cannot tell a working shadow from an
         // absent one. This is the number that can.

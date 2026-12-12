@@ -550,6 +550,7 @@ public sealed unsafe partial class CasterPass
         ok &= ClearRunsSafe(log);
         ok &= TailAppendSafe(log);
         ok &= MoverClusterSafe(log);
+        ok &= DynBakeBudgetSafe(log);
 
         log.Info(ok
             ? "CasterPass.SelfCheck: passed"
@@ -880,5 +881,103 @@ public sealed unsafe partial class CasterPass
             HotSlots = prevHotSlots; HotSpheres = prevHotSpheres; HotEngulf = prevHotEngulf; HotRoam = prevHotRoam;
             Shadows.DynMin.V = prevDynMin;
         }
+    }
+
+    /// <summary>Verifies <see cref="SelectDynBakes"/>: per-frame dynamic page cap, near-rank bypass, unbaked and
+    /// roaming/forced bypass, clean-page skip, cadence/budget separation, and multi-frame round-robin fairness.</summary>
+    private static bool DynBakeBudgetSafe(ExtenderLog log)
+    {
+        bool ok = true;
+        Span<byte> held = stackalloc byte[MaxCubes];
+
+        // 1. Cap enforcement & near-rank bypass (even when cap < nearRanks).
+        const int n16 = 16;
+        Span<DynBakeInput> c16 = stackalloc DynBakeInput[n16];
+        Span<DynBakeAction> a16 = stackalloc DynBakeAction[n16];
+        for (int i = 0; i < n16; i++)
+            c16[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = AllFaces, Forced = false, Valid = true };
+        int baked8 = SelectDynBakes(c16, held, dynFull: n16, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a16);
+        ok &= baked8 == DynBakeCap;
+        for (int i = 0; i < n16; i++)
+            ok &= a16[i] == (i < DynBakeCap ? DynBakeAction.Bake : DynBakeAction.HoldBudget);
+        int bakedTiny = SelectDynBakes(c16, held, dynFull: n16, frameSeq: 0, bakeCap: 2, nearRanks: DynFullNear, holdMax: DynHoldMax, a16);
+        ok &= bakedTiny == DynFullNear;
+        for (int i = 0; i < n16; i++)
+            ok &= a16[i] == (i < DynFullNear ? DynBakeAction.Bake : DynBakeAction.HoldBudget);
+
+        // 2. Unbaked (!Valid) and roaming (Forced) bypass the cap without blinking, and count toward the budget.
+        const int n12 = 12;
+        Span<DynBakeInput> c12 = stackalloc DynBakeInput[n12];
+        Span<DynBakeAction> a12 = stackalloc DynBakeAction[n12];
+        for (int i = 0; i < n12; i++)
+            c12[i] = new DynBakeInput
+            {
+                Rank = i, Slot = i, Page = i, BakeMask = AllFaces,
+                Forced = i == 11, Valid = i != 10,
+            };
+        int bakedBypass = SelectDynBakes(c12, held, dynFull: n12, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a12);
+        ok &= bakedBypass == DynBakeCap
+              && a12[0] == DynBakeAction.Bake && a12[3] == DynBakeAction.Bake
+              && a12[4] == DynBakeAction.Bake && a12[5] == DynBakeAction.Bake
+              && a12[6] == DynBakeAction.HoldBudget && a12[9] == DynBakeAction.HoldBudget
+              && a12[10] == DynBakeAction.Bake && a12[11] == DynBakeAction.Bake;
+
+        // Burst of 10 unbaked/forced pages all bake immediately even past DynBakeCap.
+        for (int i = 0; i < 10; i++)
+            c12[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = AllFaces, Forced = (i & 1) == 0, Valid = (i & 1) == 0 };
+        int bakedBurst = SelectDynBakes(c12[..10], held, dynFull: n12, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a12[..10]);
+        ok &= bakedBurst == 10;
+
+        // 3. Clean valid pages skip without consuming budget; cap=0 bakes all ready candidates.
+        for (int i = 0; i < n12; i++)
+            c12[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = i < 4 ? 0 : AllFaces, Forced = false, Valid = true };
+        int bakedClean = SelectDynBakes(c12, held, dynFull: n12, frameSeq: 0, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, a12);
+        ok &= bakedClean == 8 && a12[0] == DynBakeAction.SkipClean && a12[3] == DynBakeAction.SkipClean
+              && a12[4] == DynBakeAction.Bake && a12[11] == DynBakeAction.Bake;
+        int bakedUncapped = SelectDynBakes(c16, held, dynFull: n16, frameSeq: 0, bakeCap: 0, nearRanks: DynFullNear, holdMax: DynHoldMax, a16);
+        ok &= bakedUncapped == n16;
+
+        // 4. Cadence hold vs budget-deferred priority: heldRun==0 respects cadence, heldRun>0 bypasses cadence.
+        Span<DynBakeInput> cCad = stackalloc DynBakeInput[1];
+        Span<DynBakeAction> aCad = stackalloc DynBakeAction[1];
+        cCad[0] = new DynBakeInput { Rank = 20, Slot = 0, Page = 20, BakeMask = AllFaces, Forced = false, Valid = true };
+        held[20] = 0;
+        ok &= SelectDynBakes(cCad, held, dynFull: 12, frameSeq: 1, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, aCad) == 0
+              && aCad[0] == DynBakeAction.HoldCadence;
+        held[20] = 1;
+        ok &= SelectDynBakes(cCad, held, dynFull: 12, frameSeq: 1, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, aCad) == 1
+              && aCad[0] == DynBakeAction.Bake;
+        held.Clear();
+
+        // 5. Multi-frame round-robin fairness and bounded hold latency over 20 active crowd lights.
+        const int crowdN = 20, frames = 12;
+        Span<DynBakeInput> cCrowd = stackalloc DynBakeInput[crowdN];
+        Span<DynBakeAction> aCrowd = stackalloc DynBakeAction[crowdN];
+        Span<int> counts = stackalloc int[crowdN];
+        for (int i = 0; i < crowdN; i++)
+            cCrowd[i] = new DynBakeInput { Rank = i, Slot = i, Page = i, BakeMask = AllFaces, Forced = false, Valid = true };
+        int maxHeldSeen = 0, maxFrameBaked = 0;
+        for (int f = 0; f < frames; f++)
+        {
+            int baked = SelectDynBakes(cCrowd, held, dynFull: 12, frameSeq: f, bakeCap: DynBakeCap, nearRanks: DynFullNear, holdMax: DynHoldMax, aCrowd);
+            if (baked > maxFrameBaked) maxFrameBaked = baked;
+            for (int i = 0; i < crowdN; i++)
+            {
+                if (aCrowd[i] == DynBakeAction.Bake) { counts[i]++; held[i] = 0; }
+                else if (aCrowd[i] == DynBakeAction.HoldBudget)
+                {
+                    held[i]++;
+                    if (held[i] > maxHeldSeen) maxHeldSeen = held[i];
+                }
+            }
+        }
+        bool nearEvery = true, outerFair = true;
+        for (int i = 0; i < DynFullNear; i++) nearEvery &= counts[i] == frames;
+        for (int i = DynFullNear; i < crowdN; i++) outerFair &= counts[i] >= 2;
+        ok &= nearEvery && outerFair && maxHeldSeen <= DynHoldMax && maxFrameBaked <= DynBakeCap;
+
+        if (!ok)
+            log.Info($"CasterPass.SelfCheck FAIL: dynamic cube bake budget drifted (nearEvery={nearEvery}, outerFair={outerFair}, maxHeld={maxHeldSeen}/{DynHoldMax}, maxFrame={maxFrameBaked}/{DynBakeCap})");
+        return ok;
     }
 }

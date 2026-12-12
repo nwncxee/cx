@@ -41,6 +41,13 @@ public sealed unsafe partial class AlloyRenderer
         public ulong[] CpuSecondHalf = new ulong[MaxBoneSlots >> 6];
         public ulong[] DbDirty = new ulong[MaxBoneSlots >> 6];
         public ulong[] DbPrevSeed = new ulong[MaxBoneSlots >> 6];
+        /// <summary>Per-slot 64-bone bitmasks tracking the exact matrices modified in each slot so GPU uploads and
+        /// CPU second-half catch-ups skip unchanged identity tails and idle dangly cells.</summary>
+        public ulong[] DirtyCurrMask = new ulong[MaxBoneSlots];
+        public ulong[] DirtyPrevMask = new ulong[MaxBoneSlots];
+        public ulong[] FreshMask = new ulong[MaxBoneSlots];
+        public ulong[] CpuSecondHalfMask = new ulong[MaxBoneSlots];
+        public ulong[] DbPrevSeedMask = new ulong[MaxBoneSlots];
     }
 
     private static readonly BoneState _bs = new();
@@ -74,6 +81,36 @@ public sealed unsafe partial class AlloyRenderer
         ReleaseBoneSlot(s);
     }
 
+    private static void ClearBoneSlotMasks(BoneState b, int s)
+    {
+        if ((uint)s < (uint)b.DirtyCurrMask.Length) b.DirtyCurrMask[s] = 0;
+        if ((uint)s < (uint)b.DirtyPrevMask.Length) b.DirtyPrevMask[s] = 0;
+        if ((uint)s < (uint)b.FreshMask.Length) b.FreshMask[s] = 0;
+        if ((uint)s < (uint)b.CpuSecondHalfMask.Length) b.CpuSecondHalfMask[s] = 0;
+        if ((uint)s < (uint)b.DbPrevSeedMask.Length) b.DbPrevSeedMask[s] = 0;
+    }
+
+    private static void SetBoneSlotMask(ref ulong[] slotBits, ref ulong[] boneMasks, int slot, ulong boneMask)
+    {
+        if (slot < 0 || boneMask == 0) return;
+        SetBoneBit(ref slotBits, slot);
+        if (slot >= boneMasks.Length) Array.Resize(ref boneMasks, Math.Max(slot + 1, boneMasks.Length * 2));
+        boneMasks[slot] |= boneMask;
+    }
+
+    private static void CopyBoneMask(Span<Matrix4x4> dst, ReadOnlySpan<Matrix4x4> src, ulong mask)
+    {
+        if (mask == ulong.MaxValue) { src.CopyTo(dst); return; }
+        while (mask != 0)
+        {
+            int lo = BitOperations.TrailingZeroCount(mask);
+            ulong inv = ~(mask >> lo);
+            int len = inv == 0 ? BoneCount - lo : BitOperations.TrailingZeroCount(inv);
+            src.Slice(lo, len).CopyTo(dst.Slice(lo, len));
+            mask &= lo + len >= BoneCount ? 0UL : (ulong.MaxValue << (lo + len));
+        }
+    }
+
     private static void ReleaseBoneSlot(int s)
     {
         BoneState b = _bs;
@@ -85,6 +122,7 @@ public sealed unsafe partial class AlloyRenderer
         ClearBoneBit(b.CpuSecondHalf, s);
         ClearBoneBit(b.DbDirty, s);
         ClearBoneBit(b.DbPrevSeed, s);
+        ClearBoneSlotMasks(b, s);
         if (s == _boneTop - 1) TrimBoneTop();
     }
 
@@ -101,6 +139,7 @@ public sealed unsafe partial class AlloyRenderer
             ClearBoneBit(b.CpuSecondHalf, top);
             ClearBoneBit(b.DbDirty, top);
             ClearBoneBit(b.DbPrevSeed, top);
+            ClearBoneSlotMasks(b, top);
         }
     }
 
@@ -119,7 +158,7 @@ public sealed unsafe partial class AlloyRenderer
         if ((uint)w < (uint)mask.Length) mask[w] &= ~(1UL << (slot & 63));
     }
 
-    private static void EnsureBoneBitWords(int words)
+    private static void EnsureBoneBitWords(int words, int cap)
     {
         BoneState b = _bs;
         if (b.FreeBits.Length < words) Array.Resize(ref b.FreeBits, words);
@@ -129,28 +168,38 @@ public sealed unsafe partial class AlloyRenderer
         if (b.CpuSecondHalf.Length < words) Array.Resize(ref b.CpuSecondHalf, words);
         if (b.DbDirty.Length < words) Array.Resize(ref b.DbDirty, words);
         if (b.DbPrevSeed.Length < words) Array.Resize(ref b.DbPrevSeed, words);
+        if (b.DirtyCurrMask.Length < cap) Array.Resize(ref b.DirtyCurrMask, cap);
+        if (b.DirtyPrevMask.Length < cap) Array.Resize(ref b.DirtyPrevMask, cap);
+        if (b.FreshMask.Length < cap) Array.Resize(ref b.FreshMask, cap);
+        if (b.CpuSecondHalfMask.Length < cap) Array.Resize(ref b.CpuSecondHalfMask, cap);
+        if (b.DbPrevSeedMask.Length < cap) Array.Resize(ref b.DbPrevSeedMask, cap);
     }
 
     /// <summary>Slots whose current pose was published on the previous pose frame still carry the two-frame-old
-    /// pose in the half that just rolled into <c>_boneStage</c>; copy forward any slot not overwritten again this frame.</summary>
+    /// pose in the half that just rolled into <c>_boneStage</c>; copy forward only the modified bones of any slot
+    /// not rewritten again this frame.</summary>
     private static void SyncBoneSecondHalf()
     {
         BoneState b = _bs;
         int words = Math.Min((_boneTop + 63) >> 6, b.CpuSecondHalf.Length);
         for (int w = 0; w < words; w++)
         {
-            ulong mask = b.CpuSecondHalf[w];
-            if (mask == 0) continue;
-            b.CpuSecondHalf[w] = 0;
+            ulong orig = b.CpuSecondHalf[w];
+            if (orig == 0) continue;
             ulong db = w < b.DbDirty.Length ? b.DbDirty[w] : 0;
-            mask &= ~db;
+            ulong mask = orig & ~db;
+            b.CpuSecondHalf[w] = orig & db;
             while (mask != 0)
             {
                 int bit = BitOperations.TrailingZeroCount(mask);
                 mask &= mask - 1;
                 int slot = (w << 6) + bit;
                 if (slot < _boneTop && slot < _boneStage.Length && slot < _bonePrevStage.Length && _boneOwner[slot] != -1)
-                    _boneStage.Span[slot] = _bonePrevStage.Span[slot];
+                {
+                    ulong boneMask = slot < b.CpuSecondHalfMask.Length ? b.CpuSecondHalfMask[slot] : ulong.MaxValue;
+                    if (slot < b.CpuSecondHalfMask.Length) b.CpuSecondHalfMask[slot] = 0;
+                    if (boneMask != 0) CopyBoneMask(_boneStage.Span[slot], _bonePrevStage.Span[slot], boneMask);
+                }
             }
         }
     }
@@ -173,7 +222,7 @@ public sealed unsafe partial class AlloyRenderer
         // CX-120 seam-anim: a DB palette is solved on the game thread, before this swap, so it lives in the
         // DB stage and is copied into whichever buffer THIS frame uploads -- here, the one moment both
         // buffers mean what their names say (Scene/AlloyRenderer.DbBones.cs).
-        DbBonePublish(catchup: false);
+        DbBonePublish(catchup: false, rolled: roll);
         for (int k = 0; k < _skinCount; k++)
         {
             int i = _skinOrder[k];
@@ -224,7 +273,7 @@ public sealed unsafe partial class AlloyRenderer
         if (cap == 0) cap = MaxBoneSlots;
         while (cap < want) cap *= 2;
         if (!_bonePrevStage.Grow(cap) || !_boneStage.Grow(cap)) return false;
-        EnsureBoneBitWords((cap + 63) >> 6);
+        EnsureBoneBitWords((cap + 63) >> 6, cap);
         if (_boneOwner.Length < cap) Array.Resize(ref _boneOwner, cap);
         return true;
     }
