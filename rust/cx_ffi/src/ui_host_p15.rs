@@ -135,6 +135,11 @@ pub extern "C" fn cxrs_ui_host_refresh_gate() -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_host_live_hud_hidden() -> u8 {
+    u8::from(ui_host::live_hud_hidden())
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_host_resume_from_options() -> u8 {
     u8::from(ui_host::resume_from_options())
 }

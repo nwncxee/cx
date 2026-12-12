@@ -66,6 +66,7 @@ public sealed unsafe partial class ChatService
         OnMouseWheel = OnMouseWheel,
         OnKey = (key, mods) => OnChatKey(above, key, mods),
         OnText = InsertUtf8,
+        OnFocusLost = above ? null : CancelActiveInputOnFocusLost,
         HitTestOverride = (px, py) => MouseOverUi((int)px, (int)py, above),
         PopupOpen = () => PopupOpen(above),
         EscArea = () => _settings.Open && SettingsAbove() == above ? (_settings.X, _settings.Y, _settings.W, _settings.H) : null,
@@ -166,10 +167,10 @@ public sealed unsafe partial class ChatService
         if (_wasInModule && !inModule) ResetSession();
         _wasInModule = inModule;
 
-        if (IsTyping && _layout != null && (GameGate.ScreenFade || Hidden(_layout.Focused)))
+        if (Owns(IsTyping, _settings) && _layout != null && UnusableTypingReason(_layout.Focused) is string closeWhy)
         {
-            _log?.Info(GameGate.ScreenFade ? "[chat] screen fade active -- closing typing line" : "[chat] a NUI window covers the typing line -- closing it");
-            CloseChat(false);
+            _log?.Info($"[chat] {closeWhy} -- closing typing line");
+            CloseActiveInput();
         }
 
         DesktopNotify.Poll();   // the Windows notification icon goes once the game has focus again

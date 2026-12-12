@@ -170,6 +170,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_ui_host_refresh_gate();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_host_live_hud_hidden();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_host_resume_from_options();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -419,6 +422,7 @@ public static unsafe partial class RustHost
     internal static void UiHostHandBack() => cxrs_ui_host_hand_back();
     internal static IntPtr UiHostLiveInternal() => cxrs_ui_host_live_internal();
     internal static bool UiHostRefreshGate() => cxrs_ui_host_refresh_gate() != 0;
+    internal static bool UiHostLiveHudHidden() => cxrs_ui_host_live_hud_hidden() != 0;
     internal static bool UiHostResumeFromOptions() => cxrs_ui_host_resume_from_options() != 0;
     internal static float UiHostSyncGuiScale(float currentScale) => cxrs_ui_host_sync_gui_scale(currentScale);
     internal static float UiHostWantFontPx(float fontKnob, float guiScale, float minPx, float maxPx)

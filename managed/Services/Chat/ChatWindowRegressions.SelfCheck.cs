@@ -319,6 +319,76 @@ internal static class ChatWindowRegressions
             }
         }
 
+        // Unfocused / hidden-HUD guards: chat must refuse to open while unfocused or when HUD is hidden,
+        // close immediately on focus loss, and never let Tab cycle Talk -> Shout while invisible/unfocused.
+        {
+            bool prevInGame = GameGate.InGame, prevFade = GameGate.ScreenFade, prevTyping = ChatService.IsTyping;
+            bool prevFocused = UiInputService.SetAppFocusedForCheck(true);
+            int prevTabMode = ChatKnobs.Tab.V;
+            ChatLayout? prevLayout = ChatService.UseLayout(null);
+            try
+            {
+                ChatKnobs.Tab.SetTransient(ChatKnobs.TabChannel);
+                var win = new ChatWindow(60, 40, 520, 300, new[] { new Tab("All", 0xffffffff) });
+                win.SendChannel = Channel.Talk;
+                ChatService.UseLayout(new ChatLayout(win));
+                GameGate.ScreenFade = false;
+
+                // 1. Unfocused window refuses Open().
+                GameGate.InGame = true;
+                UiInputService.SetAppFocusedForCheck(false);
+                ChatService.IsTyping = false;
+                ChatService.Open();
+                check.Expect(!ChatService.IsTyping, "Open() refused while app window is unfocused");
+
+                // 2. Hidden HUD (!GameGate.InGame) refuses Open().
+                UiInputService.SetAppFocusedForCheck(true);
+                GameGate.InGame = false;
+                ChatService.Open();
+                check.Expect(!ChatService.IsTyping, "Open() refused while HUD is hidden (!GameGate.InGame)");
+
+                // 3. Focus loss (SDL_WINDOWEVENT_FOCUS_LOST / MINIMIZED / HIDDEN) closes active typing immediately.
+                UiHost.Alone(() =>
+                {
+                    _ = ChatService.NewSurfaces();
+                    GameGate.InGame = true;
+                    UiInputService.SetAppFocusedForCheck(true);
+                    ChatService.Open();
+                    bool opened = ChatService.IsTyping;
+                    UiInputService.OnWindowEvent(UiInputService.SdlWindowFocusLost);
+                    check.Expect(opened && !ChatService.IsTyping,
+                        $"SDL_WINDOWEVENT_FOCUS_LOST closes active chat typing bar: opened={opened} typing={ChatService.IsTyping}");
+
+                    // 4. Hidden HUD while typing: Tab closes chat instead of cycling Talk -> Shout.
+                    ChatService.Open();
+                    bool opened2 = ChatService.IsTyping;
+                    GameGate.InGame = false;
+                    bool taken = UiHost.DispatchKey(0x09, 0); // SDLK_TAB
+                    check.Expect(opened2 && !taken && !ChatService.IsTyping && win.SendChannel == Channel.Talk,
+                        $"Tab while HUD is hidden closes chat without cycling channel: opened={opened2} taken={taken} typing={ChatService.IsTyping} ch={win.SendChannel}");
+
+                    // 5. Unfocused while typing: Tab closes chat instead of cycling Talk -> Shout.
+                    GameGate.InGame = true;
+                    UiInputService.SetAppFocusedForCheck(true);
+                    ChatService.Open();
+                    bool opened3 = ChatService.IsTyping;
+                    UiInputService.SetAppFocusedForCheck(false);
+                    bool takenUnfocused = UiHost.DispatchKey(0x09, 0); // SDLK_TAB
+                    check.Expect(opened3 && !takenUnfocused && !ChatService.IsTyping && win.SendChannel == Channel.Talk,
+                        $"Tab while window is unfocused closes chat without cycling channel: opened={opened3} taken={takenUnfocused} typing={ChatService.IsTyping} ch={win.SendChannel}");
+                });
+            }
+            finally
+            {
+                ChatService.IsTyping = prevTyping;
+                GameGate.InGame = prevInGame;
+                GameGate.ScreenFade = prevFade;
+                UiInputService.SetAppFocusedForCheck(prevFocused);
+                ChatKnobs.Tab.SetTransient(prevTabMode);
+                ChatService.UseLayout(prevLayout);
+            }
+        }
+
         if (check.Ok) log.Info("ChatWindowRegressions.SelfCheck: passed");
     }
 }

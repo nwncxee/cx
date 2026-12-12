@@ -114,6 +114,14 @@ public static partial class UiHost
 
     internal static void ClearPointerGrabs() => _grab.Clear();
 
+    /// <summary>Notify every registered window that the game window lost OS focus (Alt-Tab, screenshot overlay,
+    /// minimize, hide) so active typing/edit bars cancel instead of staying invisibly open.</summary>
+    internal static void NotifyFocusLost()
+    {
+        for (int i = 0; i < _windows.Count; i++)
+            _windows[i].OnFocusLost?.Invoke();
+    }
+
     /// <summary>Deliver pointer motion directly to grabbing window(s), topmost-first, without consulting non-grabbing windows.</summary>
     internal static bool DispatchGrabMotion(int x, int y) => _grab.DispatchMotion(x, y);
 
