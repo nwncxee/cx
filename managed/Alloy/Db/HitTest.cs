@@ -193,6 +193,7 @@ public static class HitTest
         bool world = SceneDb.Scenes.Valid(q.Scene) && SceneDb.SceneIsWorld[q.Scene.Index];
         if (world)
         {
+            EnsureIndex(q.Scene);
             Pass(q, statics: true, ref to, ref r);
             DbTriggers.Cast(q, ref to, ref r);
             GroundZero(q, ref to, ref r);
@@ -228,6 +229,7 @@ public static class HitTest
             DoorAlpha = true, Ground = ground,
         };
         Vector3 end = to;
+        EnsureIndex(scene);
         Pass(q, statics: true, ref end, ref r);
         GroundZero(q, ref end, ref r);
         if (r.Kind == HitKind.None) return false;
@@ -411,16 +413,767 @@ public static class HitTest
         GroundHits++;
     }
 
-    /// <summary>A world scene's pass: its static set, or its objects. Both walk the same grid and the same
-    /// per-object test; which records they admit is the only difference, which is why the engine's two
-    /// quite different walks (a BSP recursion and a gob-list loop) collapse into one here.</summary>
+    /// <summary>A world scene's pass: its static set or its dynamic objects, walked front-to-back through a
+    /// clipped 2-level spatial DDA with coarse macro-cell skipping, fine occupancy bitset, early-out tightening
+    /// on <paramref name="to"/>, and tight 3D segment-AABB rejection.</summary>
     private static void Pass(in HitQuery q, bool statics, ref Vector3 to, ref HitResult r)
     {
-        int[] cells = Candidates;
-        int n = HitGrid.Query(q.From, to, cells);
-        CellVisits += n;
-        for (int k = 0; k < n; k++) Candidate(q, statics, cells[k], ref to, ref r);
+        if (statics && !q.WalkMesh && !q.StaticPlaceables && ((q.SurfaceMask >> HitQuery.TriggerSurface) & 1) == 0)
+            return;
+        LayerGrid layer = statics ? _index.Statics : _index.Dynamics;
+        TraverseLayer(layer, q, statics, ref to, ref r);
     }
+
+    /// <summary>True when the 2-layer world hit index matches every <see cref="HitBounds"/>/<see cref="HitGrid"/>
+    /// mutation so <see cref="HitFeed"/> can apply incremental updates directly.</summary>
+    internal static bool IndexIsExact()
+    {
+        HitIndexState idx = _index;
+        return idx.Built
+            && idx.Refreshed == HitBounds.Refreshed
+            && idx.GridFiled == HitGrid.Filed
+            && idx.GridSkipped == HitGrid.RefilesSkipped
+            && idx.GridEntries == HitGrid.Entries
+            && idx.GridOversize == HitGrid.Oversize;
+    }
+
+    /// <summary>Record the current <see cref="HitBounds"/>/<see cref="HitGrid"/> stamp after incremental
+    /// updates from <see cref="HitFeed"/>.</summary>
+    internal static void IndexCommitStamp()
+    {
+        HitIndexState idx = _index;
+        if (!idx.Built) return;
+        idx.Refreshed = HitBounds.Refreshed;
+        idx.GridFiled = HitGrid.Filed;
+        idx.GridSkipped = HitGrid.RefilesSkipped;
+        idx.GridEntries = HitGrid.Entries;
+        idx.GridOversize = HitGrid.Oversize;
+    }
+
+    /// <summary>Remove object <paramref name="o"/> from whichever layer currently holds it.</summary>
+    internal static void IndexRemove(int o)
+    {
+        HitIndexState idx = _index;
+        if (!idx.Built || (uint)o >= SceneDb.MaxObjects) return;
+        RemoveFromIndex(idx, o, idx.ObjLayer[o]);
+    }
+
+    /// <summary>Incrementally file or re-file object <paramref name="o"/> (and any grafted pieces riding it
+    /// whose scene follows its root) into the static or dynamic world layer.</summary>
+    internal static void IndexUpsert(int o)
+    {
+        HitIndexState idx = _index;
+        if (!idx.Built || (uint)o >= SceneDb.MaxObjects) return;
+        UpsertSingle(idx, o);
+        if (SceneDb.Objects.LiveAt(o))
+        {
+            DbId id = SceneDb.Objects.IdAt(o);
+            foreach (DbId piece in SceneDb.Pieces(id))
+            {
+                if (SceneDb.Objects.Valid(piece)) UpsertSingle(idx, piece.Index);
+            }
+        }
+    }
+
+    private static void UpsertSingle(HitIndexState idx, int o)
+    {
+        byte prev = idx.ObjLayer[o];
+        if (!SceneDb.Objects.LiveAt(o)) { RemoveFromIndex(idx, o, prev); return; }
+        bool isStatic = SceneDb.HitObjStatic[o];
+        int own = isStatic ? o : DbAnim.GraftRoot(o);
+        DbId sc = SceneDb.ObjScene[own];
+        if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index])
+        {
+            RemoveFromIndex(idx, o, prev);
+            return;
+        }
+        Vector3 lo = SceneDb.HitObjBMin[o], hi = SceneDb.HitObjBMax[o];
+        if (lo.X > hi.X) { RemoveFromIndex(idx, o, prev); return; }
+        byte want = isStatic ? (byte)1 : (byte)2;
+        if (prev != 0 && prev != want) RemoveFromIndex(idx, o, prev);
+        LayerGrid layer = isStatic ? idx.Statics : idx.Dynamics;
+        layer.Upsert(o, lo, hi);
+        idx.ObjLayer[o] = want;
+    }
+
+    private static void RemoveFromIndex(HitIndexState idx, int o, byte prev)
+    {
+        if (prev == 1) idx.Statics.Remove(o);
+        else if (prev == 2) idx.Dynamics.Remove(o);
+        idx.ObjLayer[o] = 0;
+    }
+
+    private static void EnsureIndex(DbId scene)
+    {
+        HitIndexState idx = _index;
+        if (IndexIsExact()
+            && idx.LastWorldScene == scene.Value
+            && idx.Statics.OutOfWindowCount <= idx.Statics.RebuiltOutOfWindow + 16
+            && idx.Dynamics.OutOfWindowCount <= idx.Dynamics.RebuiltOutOfWindow + 16)
+            return;
+        RebuildIndex(idx, scene);
+    }
+
+    private static void RebuildIndex(HitIndexState idx, DbId scene)
+    {
+        idx.Statics.Clear(idx.ObjLayer);
+        idx.Dynamics.Clear(idx.ObjLayer);
+        int high = SceneDb.Objects.High;
+
+        int sMinX = int.MaxValue, sMaxX = int.MinValue, sMinY = int.MaxValue, sMaxY = int.MinValue;
+        int dMinX = int.MaxValue, dMaxX = int.MinValue, dMinY = int.MaxValue, dMaxY = int.MinValue;
+        float sInv = idx.Statics.InvCell, dInv = idx.Dynamics.InvCell;
+        int sMaxCells = idx.Statics.MaxCellsPerObj, dMaxCells = idx.Dynamics.MaxCellsPerObj;
+
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o)) continue;
+            Vector3 lo = SceneDb.HitObjBMin[o], hi = SceneDb.HitObjBMax[o];
+            if (lo.X > hi.X) continue;
+            if (!float.IsFinite(lo.X) || !float.IsFinite(hi.X) || !float.IsFinite(lo.Y) || !float.IsFinite(hi.Y)
+                || MathF.Abs(lo.X) >= 1e7f || MathF.Abs(hi.X) >= 1e7f
+                || MathF.Abs(lo.Y) >= 1e7f || MathF.Abs(hi.Y) >= 1e7f)
+                continue;
+            bool isStatic = SceneDb.HitObjStatic[o];
+            int own = isStatic ? o : DbAnim.GraftRoot(o);
+            DbId sc = SceneDb.ObjScene[own];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+            if (isStatic)
+            {
+                int x0 = (int)MathF.Floor((lo.X - EdgeEps) * sInv);
+                int y0 = (int)MathF.Floor((lo.Y - EdgeEps) * sInv);
+                int x1 = (int)MathF.Floor((hi.X + EdgeEps) * sInv);
+                int y1 = (int)MathF.Floor((hi.Y + EdgeEps) * sInv);
+                long nx = (long)x1 - x0 + 1, ny = (long)y1 - y0 + 1;
+                if (nx > 0 && ny > 0 && nx <= sMaxCells && ny <= sMaxCells && nx * ny <= sMaxCells)
+                {
+                    if (x0 < sMinX) sMinX = x0; if (x1 > sMaxX) sMaxX = x1;
+                    if (y0 < sMinY) sMinY = y0; if (y1 > sMaxY) sMaxY = y1;
+                }
+            }
+            else
+            {
+                int x0 = (int)MathF.Floor((lo.X - EdgeEps) * dInv);
+                int y0 = (int)MathF.Floor((lo.Y - EdgeEps) * dInv);
+                int x1 = (int)MathF.Floor((hi.X + EdgeEps) * dInv);
+                int y1 = (int)MathF.Floor((hi.Y + EdgeEps) * dInv);
+                long nx = (long)x1 - x0 + 1, ny = (long)y1 - y0 + 1;
+                if (nx > 0 && ny > 0 && nx <= dMaxCells && ny <= dMaxCells && nx * ny <= dMaxCells)
+                {
+                    if (x0 < dMinX) dMinX = x0; if (x1 > dMaxX) dMaxX = x1;
+                    if (y0 < dMinY) dMinY = y0; if (y1 > dMaxY) dMaxY = y1;
+                }
+            }
+        }
+
+        if (sMinX <= sMaxX) idx.Statics.SetOrigin(sMinX, sMaxX, sMinY, sMaxY);
+        if (dMinX <= dMaxX) idx.Dynamics.SetOrigin(dMinX, dMaxX, dMinY, dMaxY);
+
+        for (int o = 1; o < high; o++)
+        {
+            if (!SceneDb.Objects.LiveAt(o)) continue;
+            Vector3 lo = SceneDb.HitObjBMin[o], hi = SceneDb.HitObjBMax[o];
+            if (lo.X > hi.X) continue;
+            bool isStatic = SceneDb.HitObjStatic[o];
+            int own = isStatic ? o : DbAnim.GraftRoot(o);
+            DbId sc = SceneDb.ObjScene[own];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+            if (isStatic) { idx.Statics.Upsert(o, lo, hi); idx.ObjLayer[o] = 1; }
+            else { idx.Dynamics.Upsert(o, lo, hi); idx.ObjLayer[o] = 2; }
+        }
+
+        idx.Statics.RebuiltOutOfWindow = idx.Statics.OutOfWindowCount;
+        idx.Dynamics.RebuiltOutOfWindow = idx.Dynamics.OutOfWindowCount;
+        idx.Built = true;
+        idx.LastWorldScene = scene.Value;
+        IndexCommitStamp();
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool ClipSlab(float o, float d, float lo, float hi, ref float t0, ref float t1)
+    {
+        if (MathF.Abs(d) < 1e-12f) return o >= lo && o <= hi;
+        float inv = 1f / d;
+        float a = (lo - o) * inv, b = (hi - o) * inv;
+        if (a > b) (a, b) = (b, a);
+        if (a > t0) t0 = a;
+        if (b < t1) t1 = b;
+        return t0 <= t1;
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool ClipBox(Vector3 from, Vector3 dir, Vector3 min, Vector3 max, out float t0, out float t1)
+    {
+        t0 = 0f; t1 = 1f;
+        return ClipSlab(from.X, dir.X, min.X, max.X, ref t0, ref t1)
+            && ClipSlab(from.Y, dir.Y, min.Y, max.Y, ref t0, ref t1)
+            && ClipSlab(from.Z, dir.Z, min.Z, max.Z, ref t0, ref t1);
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void TightenStop(Vector3 origFrom, Vector3 dir, float invDirLenSq, Vector3 to, ref float tStop)
+    {
+        float tHit = invDirLenSq > 0f ? Math.Clamp(Vector3.Dot(to - origFrom, dir) * invDirLenSq, 0f, 1f) : 0f;
+        float next = tHit + 1e-5f;
+        if (next < tStop) tStop = next;
+    }
+
+    private static void TraverseLayer(LayerGrid layer, in HitQuery q, bool statics, ref Vector3 to, ref HitResult r)
+    {
+        if (layer.Count == 0) return;
+        Vector3 origFrom = q.From, origTo = to;
+        Vector3 dir = origTo - origFrom;
+        float m = q.BoxOnly ? q.BoxExpand.Length() : 0f;
+        float pad = m + EdgeEps;
+
+        if (!ClipBox(origFrom, dir, layer.Min - new Vector3(pad), layer.Max + new Vector3(pad),
+                     out float tEnter, out float tExit))
+            return;
+
+        Vector3 segMin = Vector3.Min(origFrom, to);
+        Vector3 segMax = Vector3.Max(origFrom, to);
+        float dirLenSq = Vector3.Dot(dir, dir);
+        float invDirLenSq = dirLenSq > 1e-12f ? 1f / dirLenSq : 0f;
+        float tStop = tExit;
+
+        HitIndexState idx = _index;
+        uint stamp = idx.NextStamp();
+        uint[] objStamp = idx.Stamp;
+
+        int overCount = layer.OversizeCount;
+        if (overCount > 0)
+        {
+            CellVisits++;
+            int[] over = layer.Oversize;
+            for (int i = 0; i < overCount; i++)
+            {
+                int o = over[i];
+                if (objStamp[o] == stamp) continue;
+                objStamp[o] = stamp;
+                if (TestCandidateTight(q, statics, o, pad, ref to, ref r, ref segMin, ref segMax))
+                    TightenStop(origFrom, dir, invDirLenSq, to, ref tStop);
+            }
+            if (tStop < tEnter) return;
+        }
+
+        if (layer.Count == overCount || !layer.HasOrigin) return;
+
+        int dim = layer.Dim, dimShift = layer.DimShift;
+        float cellSize = layer.CellSize, invCell = layer.InvCell;
+        int originX = layer.OriginX, originY = layer.OriginY;
+
+        float gEnter = tEnter, gExit = tStop;
+        if (!ClipSlab(origFrom.X, dir.X, originX * cellSize - pad, (originX + dim) * cellSize + pad, ref gEnter, ref gExit)
+            || !ClipSlab(origFrom.Y, dir.Y, originY * cellSize - pad, (originY + dim) * cellSize + pad, ref gEnter, ref gExit))
+            return;
+
+        int padRadius = m > 0f ? (int)MathF.Ceiling(m * invCell) : 0;
+        Vector3 p0 = origFrom + dir * gEnter;
+        Vector3 p1 = origFrom + dir * gExit;
+        int ux = (int)MathF.Floor(p0.X * invCell) - originX;
+        int uy = (int)MathF.Floor(p0.Y * invCell) - originY;
+        int uex = (int)MathF.Floor(p1.X * invCell) - originX;
+        int uey = (int)MathF.Floor(p1.Y * invCell) - originY;
+
+        if (padRadius == 0)
+        {
+            int cx = Math.Clamp(ux, 0, dim - 1);
+            int cy = Math.Clamp(uy, 0, dim - 1);
+            int ex = Math.Clamp(uex, 0, dim - 1);
+            int ey = Math.Clamp(uey, 0, dim - 1);
+
+            if (cx == ex && cy == ey)
+            {
+                int c = (cy << dimShift) | cx;
+                if ((layer.CellOcc[c >> 6] & (1UL << (c & 63))) != 0)
+                    VisitCell(layer, c, q, statics, pad, origFrom, dir, invDirLenSq,
+                              stamp, objStamp, ref to, ref r, ref segMin, ref segMax, ref tStop);
+                return;
+            }
+
+            float dx = dir.X, dy = dir.Y;
+            float adx = MathF.Abs(dx), ady = MathF.Abs(dy);
+            int sx = dx > 0f ? 1 : -1, sy = dy > 0f ? 1 : -1;
+            float stepX = adx < 1e-12f ? float.MaxValue : cellSize / adx;
+            float stepY = ady < 1e-12f ? float.MaxValue : cellSize / ady;
+            float tx = adx < 1e-12f ? float.MaxValue
+                     : (((originX + (dx > 0f ? cx + 1 : cx)) * cellSize) - origFrom.X) / dx;
+            float ty = ady < 1e-12f ? float.MaxValue
+                     : (((originY + (dy > 0f ? cy + 1 : cy)) * cellSize) - origFrom.Y) / dy;
+
+            int macroShift = layer.MacroShift, macroRowShift = layer.MacroRowShift;
+            ulong[] macroOcc = layer.MacroOcc;
+            ulong[] cellOcc = layer.CellOcc;
+            int guard = (dim << 1) + 4;
+            while (guard-- > 0)
+            {
+                int mx = cx >> macroShift, my = cy >> macroShift;
+                int mIdx = (my << macroRowShift) | mx;
+                if ((macroOcc[mIdx >> 6] & (1UL << (mIdx & 63))) == 0)
+                {
+                    float mExitX = adx < 1e-12f ? float.MaxValue
+                                 : (((originX + ((dx > 0f ? mx + 1 : mx) << macroShift)) * cellSize) - origFrom.X) / dx;
+                    float mExitY = ady < 1e-12f ? float.MaxValue
+                                 : (((originY + ((dy > 0f ? my + 1 : my) << macroShift)) * cellSize) - origFrom.Y) / dy;
+                    if (mExitX <= mExitY)
+                    {
+                        if (mExitX > tStop) break;
+                        cx = dx > 0f ? ((mx + 1) << macroShift) : (mx << macroShift) - 1;
+                        if ((uint)cx >= (uint)dim) break;
+                        int minCy = my << macroShift, maxCy = ((my + 1) << macroShift) - 1;
+                        cy = Math.Clamp((int)MathF.Floor((origFrom.Y + dy * mExitX) * invCell) - originY, minCy, maxCy);
+                        tx = (((originX + (dx > 0f ? cx + 1 : cx)) * cellSize) - origFrom.X) / dx;
+                        ty = ady < 1e-12f ? float.MaxValue
+                           : (((originY + (dy > 0f ? cy + 1 : cy)) * cellSize) - origFrom.Y) / dy;
+                    }
+                    else
+                    {
+                        if (mExitY > tStop) break;
+                        cy = dy > 0f ? ((my + 1) << macroShift) : (my << macroShift) - 1;
+                        if ((uint)cy >= (uint)dim) break;
+                        int minCx = mx << macroShift, maxCx = ((mx + 1) << macroShift) - 1;
+                        cx = Math.Clamp((int)MathF.Floor((origFrom.X + dx * mExitY) * invCell) - originX, minCx, maxCx);
+                        tx = adx < 1e-12f ? float.MaxValue
+                           : (((originX + (dx > 0f ? cx + 1 : cx)) * cellSize) - origFrom.X) / dx;
+                        ty = (((originY + (dy > 0f ? cy + 1 : cy)) * cellSize) - origFrom.Y) / dy;
+                    }
+                    continue;
+                }
+
+                int c = (cy << dimShift) | cx;
+                if ((cellOcc[c >> 6] & (1UL << (c & 63))) != 0)
+                    VisitCell(layer, c, q, statics, pad, origFrom, dir, invDirLenSq,
+                              stamp, objStamp, ref to, ref r, ref segMin, ref segMax, ref tStop);
+
+                if (cx == ex && cy == ey) break;
+                if (tx <= ty)
+                {
+                    if (tx > tStop) break;
+                    cx += sx;
+                    tx += stepX;
+                    if ((uint)cx >= (uint)dim) break;
+                }
+                else
+                {
+                    if (ty > tStop) break;
+                    cy += sy;
+                    ty += stepY;
+                    if ((uint)cy >= (uint)dim) break;
+                }
+            }
+            return;
+        }
+
+        // Expanded box pick (m > 0): widen the DDA footprint by padRadius cells so any object whose expanded
+        // box reaches the segment is guaranteed to be visited.
+        ulong[] occ = layer.CellOcc;
+        if (padRadius >= (dim >> 2))
+        {
+            int bx0 = Math.Clamp(Math.Min(ux, uex) - padRadius, 0, dim - 1);
+            int bx1 = Math.Clamp(Math.Max(ux, uex) + padRadius, 0, dim - 1);
+            int by0 = Math.Clamp(Math.Min(uy, uey) - padRadius, 0, dim - 1);
+            int by1 = Math.Clamp(Math.Max(uy, uey) + padRadius, 0, dim - 1);
+            for (int ny = by0; ny <= by1; ny++)
+            {
+                int row = ny << dimShift;
+                for (int nx = bx0; nx <= bx1; nx++)
+                {
+                    int c = row | nx;
+                    if ((occ[c >> 6] & (1UL << (c & 63))) != 0)
+                        VisitCell(layer, c, q, statics, pad, origFrom, dir, invDirLenSq,
+                                  stamp, objStamp, ref to, ref r, ref segMin, ref segMax, ref tStop);
+                }
+            }
+            return;
+        }
+
+        int minB = -padRadius, maxB = dim - 1 + padRadius;
+        ux = Math.Clamp(ux, minB, maxB);
+        uy = Math.Clamp(uy, minB, maxB);
+        uex = Math.Clamp(uex, minB, maxB);
+        uey = Math.Clamp(uey, minB, maxB);
+
+        float pdx = dir.X, pdy = dir.Y;
+        float apdx = MathF.Abs(pdx), apdy = MathF.Abs(pdy);
+        int psx = pdx > 0f ? 1 : -1, psy = pdy > 0f ? 1 : -1;
+        float pStepX = apdx < 1e-12f ? float.MaxValue : cellSize / apdx;
+        float pStepY = apdy < 1e-12f ? float.MaxValue : cellSize / apdy;
+        float ptx = apdx < 1e-12f ? float.MaxValue
+                  : (((originX + (pdx > 0f ? ux + 1 : ux)) * cellSize) - origFrom.X) / pdx;
+        float pty = apdy < 1e-12f ? float.MaxValue
+                  : (((originY + (pdy > 0f ? uy + 1 : uy)) * cellSize) - origFrom.Y) / pdy;
+        int pGuard = ((dim + (padRadius << 1)) << 1) + 8;
+        while (pGuard-- > 0)
+        {
+            int nx0 = Math.Max(0, ux - padRadius), nx1 = Math.Min(dim - 1, ux + padRadius);
+            int ny0 = Math.Max(0, uy - padRadius), ny1 = Math.Min(dim - 1, uy + padRadius);
+            for (int ny = ny0; ny <= ny1; ny++)
+            {
+                int row = ny << dimShift;
+                for (int nx = nx0; nx <= nx1; nx++)
+                {
+                    int c = row | nx;
+                    if ((occ[c >> 6] & (1UL << (c & 63))) != 0)
+                        VisitCell(layer, c, q, statics, pad, origFrom, dir, invDirLenSq,
+                                  stamp, objStamp, ref to, ref r, ref segMin, ref segMax, ref tStop);
+                }
+            }
+            if (ux == uex && uy == uey) break;
+            if (ptx <= pty)
+            {
+                if (ptx > tStop) break;
+                ux += psx;
+                ptx += pStepX;
+                if (ux < minB || ux > maxB) break;
+            }
+            else
+            {
+                if (pty > tStop) break;
+                uy += psy;
+                pty += pStepY;
+                if (uy < minB || uy > maxB) break;
+            }
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void VisitCell(LayerGrid layer, int c, in HitQuery q, bool statics, float pad,
+                                  Vector3 origFrom, Vector3 dir, float invDirLenSq,
+                                  uint stamp, uint[] objStamp,
+                                  ref Vector3 to, ref HitResult r,
+                                  ref Vector3 segMin, ref Vector3 segMax, ref float tStop)
+    {
+        CellVisits++;
+        int[] nodeObj = layer.NodeObj;
+        int[] nodeNext = layer.NodeNext;
+        for (int node = layer.CellHead[c]; node != 0; node = nodeNext[node])
+        {
+            int o = nodeObj[node];
+            if (objStamp[o] == stamp) continue;
+            objStamp[o] = stamp;
+            if (TestCandidateTight(q, statics, o, pad, ref to, ref r, ref segMin, ref segMax))
+                TightenStop(origFrom, dir, invDirLenSq, to, ref tStop);
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool TestCandidateTight(in HitQuery q, bool statics, int o, float pad,
+                                           ref Vector3 to, ref HitResult r,
+                                           ref Vector3 segMin, ref Vector3 segMax)
+    {
+        if (!SceneDb.Objects.LiveAt(o)) return false;
+        if (SceneDb.HitObjStatic[o] != statics) return false;
+        Vector3 lo = SceneDb.HitObjBMin[o], hi = SceneDb.HitObjBMax[o];
+        if (lo.X > hi.X) return false;
+        // Fast 3D segment-AABB overlap rejection (Z first: camera and floor rays reject other elevations immediately).
+        if (segMax.Z < lo.Z - pad || segMin.Z > hi.Z + pad
+            || segMax.X < lo.X - pad || segMin.X > hi.X + pad
+            || segMax.Y < lo.Y - pad || segMin.Y > hi.Y + pad)
+            return false;
+        int own = statics ? o : DbAnim.GraftRoot(o);
+        if (!statics && (!Admits(q, own) || (own != o && !SceneDb.ObjVisible[o]))) return false;
+        if (statics && SceneDb.ObjScene[o] != q.Scene) return false;
+        ObjTests++;
+        int hit = own;
+        if (!TestObject(q, statics, o, ref to, ref r, ref hit)) return false;
+        r.Kind = statics ? HitKind.Static : HitKind.Object;
+        r.Obj = SceneDb.Objects.IdAt(hit);
+        segMin = Vector3.Min(q.From, to);
+        segMax = Vector3.Max(q.From, to);
+        return true;
+    }
+
+    /// <summary>One layer of the 2-level world hit index (10 m cells for statics, 2 m cells for dynamics):
+    /// dense windowed grid with L1-resident cell and macro-cell occupancy bitsets, O(1) incremental upsert/remove,
+    /// and a fallback oversize list so out-of-window or huge objects are never missed.</summary>
+    private sealed class LayerGrid
+    {
+        public readonly float CellSize, InvCell;
+        public readonly int Dim, DimShift, MacroShift, MacroRowShift, MaxCellsPerObj;
+        public readonly int[] CellHead;
+        public readonly ulong[] CellOcc;
+        public readonly ushort[] MacroCount;
+        public readonly ulong[] MacroOcc;
+        public int[] NodeObj = new int[4096];
+        public int[] NodeNext = new int[4096];
+        public int PoolTop = 1, FreeHead;
+        public readonly byte[] State = new byte[SceneDb.MaxObjects];
+        public readonly int[] ObjX0 = new int[SceneDb.MaxObjects];
+        public readonly int[] ObjY0 = new int[SceneDb.MaxObjects];
+        public readonly int[] ObjX1 = new int[SceneDb.MaxObjects];
+        public readonly int[] ObjY1 = new int[SceneDb.MaxObjects];
+        public readonly int[] OversizePos = new int[SceneDb.MaxObjects];
+        public int[] Oversize = new int[64];
+        public int OversizeCount;
+        public int OriginX, OriginY;
+        public bool HasOrigin;
+        public Vector3 Min = new(float.MaxValue), Max = new(float.MinValue);
+        public int Count, OutOfWindowCount, RebuiltOutOfWindow;
+
+        public LayerGrid(float cellSize, int dimShift, int macroShift, int maxCellsPerObj)
+        {
+            CellSize = cellSize;
+            InvCell = 1f / cellSize;
+            DimShift = dimShift;
+            Dim = 1 << dimShift;
+            MacroShift = macroShift;
+            MacroRowShift = dimShift - macroShift;
+            MaxCellsPerObj = maxCellsPerObj;
+            int cells = Dim * Dim;
+            int macros = 1 << (MacroRowShift << 1);
+            CellHead = new int[cells];
+            CellOcc = new ulong[(cells + 63) >> 6];
+            MacroCount = new ushort[macros];
+            MacroOcc = new ulong[(macros + 63) >> 6];
+        }
+
+        public void SetOrigin(int minWX, int maxWX, int minWY, int maxWY)
+        {
+            long spanX = (long)maxWX - minWX + 1;
+            long spanY = (long)maxWY - minWY + 1;
+            OriginX = spanX <= Dim ? minWX - (int)((Dim - spanX) >> 1) : minWX;
+            OriginY = spanY <= Dim ? minWY - (int)((Dim - spanY) >> 1) : minWY;
+            HasOrigin = true;
+        }
+
+        public void Clear(byte[] objLayer)
+        {
+            for (int i = 0; i < OversizeCount; i++)
+            {
+                int o = Oversize[i];
+                State[o] = 0;
+                OversizePos[o] = 0;
+                objLayer[o] = 0;
+            }
+            for (int w = 0; w < CellOcc.Length; w++)
+            {
+                ulong bits = CellOcc[w];
+                if (bits == 0) continue;
+                CellOcc[w] = 0;
+                int baseIdx = w << 6;
+                while (bits != 0)
+                {
+                    int b = BitOperations.TrailingZeroCount(bits);
+                    int c = baseIdx + b;
+                    for (int node = CellHead[c]; node != 0; node = NodeNext[node])
+                    {
+                        int o = NodeObj[node];
+                        State[o] = 0;
+                        objLayer[o] = 0;
+                    }
+                    CellHead[c] = 0;
+                    bits &= bits - 1;
+                }
+            }
+            Array.Clear(MacroCount);
+            Array.Clear(MacroOcc);
+            PoolTop = 1;
+            FreeHead = 0;
+            OversizeCount = 0;
+            Count = 0;
+            OutOfWindowCount = 0;
+            RebuiltOutOfWindow = 0;
+            HasOrigin = false;
+            Min = new Vector3(float.MaxValue);
+            Max = new Vector3(float.MinValue);
+        }
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        private int AllocNode()
+        {
+            int n = FreeHead;
+            if (n != 0) { FreeHead = NodeNext[n]; return n; }
+            n = PoolTop++;
+            if (n >= NodeObj.Length)
+            {
+                int next = NodeObj.Length << 1;
+                Array.Resize(ref NodeObj, next);
+                Array.Resize(ref NodeNext, next);
+            }
+            return n;
+        }
+
+        public void Remove(int o)
+        {
+            byte st = State[o];
+            if (st == 0) return;
+            State[o] = 0;
+            Count--;
+            if (st >= 2)
+            {
+                if (st == 3 && OutOfWindowCount > 0) OutOfWindowCount--;
+                int pos = OversizePos[o] - 1;
+                OversizePos[o] = 0;
+                int last = --OversizeCount;
+                if (pos != last)
+                {
+                    int moved = Oversize[last];
+                    Oversize[pos] = moved;
+                    OversizePos[moved] = pos + 1;
+                }
+            }
+            else
+            {
+                int x0 = ObjX0[o], y0 = ObjY0[o], x1 = ObjX1[o], y1 = ObjY1[o];
+                for (int ly = y0; ly <= y1; ly++)
+                {
+                    int row = ly << DimShift;
+                    int my = (ly >> MacroShift) << MacroRowShift;
+                    for (int lx = x0; lx <= x1; lx++)
+                    {
+                        int c = row | lx;
+                        int prev = 0, cur = CellHead[c];
+                        while (cur != 0)
+                        {
+                            int nxt = NodeNext[cur];
+                            if (NodeObj[cur] == o)
+                            {
+                                if (prev == 0) CellHead[c] = nxt; else NodeNext[prev] = nxt;
+                                NodeNext[cur] = FreeHead;
+                                FreeHead = cur;
+                                break;
+                            }
+                            prev = cur;
+                            cur = nxt;
+                        }
+                        if (CellHead[c] == 0)
+                        {
+                            CellOcc[c >> 6] &= ~(1UL << (c & 63));
+                            int m = my | (lx >> MacroShift);
+                            if (--MacroCount[m] == 0) MacroOcc[m >> 6] &= ~(1UL << (m & 63));
+                        }
+                    }
+                }
+            }
+            if (Count == 0)
+            {
+                Min = new Vector3(float.MaxValue);
+                Max = new Vector3(float.MinValue);
+                OutOfWindowCount = 0;
+            }
+        }
+
+        public void Upsert(int o, Vector3 lo, Vector3 hi)
+        {
+            if (!(lo.X <= hi.X) || !(lo.Y <= hi.Y) || !(lo.Z <= hi.Z)) { Remove(o); return; }
+            bool finiteCoords = float.IsFinite(lo.X) && float.IsFinite(hi.X)
+                             && float.IsFinite(lo.Y) && float.IsFinite(hi.Y)
+                             && float.IsFinite(lo.Z) && float.IsFinite(hi.Z);
+            bool finite = finiteCoords
+                       && MathF.Abs(lo.X) < 1e7f && MathF.Abs(hi.X) < 1e7f
+                       && MathF.Abs(lo.Y) < 1e7f && MathF.Abs(hi.Y) < 1e7f;
+            int lx0 = 0, ly0 = 0, lx1 = 0, ly1 = 0;
+            bool inWindow = false, fitsCells = false;
+            if (finite)
+            {
+                int wx0 = (int)MathF.Floor((lo.X - EdgeEps) * InvCell);
+                int wy0 = (int)MathF.Floor((lo.Y - EdgeEps) * InvCell);
+                int wx1 = (int)MathF.Floor((hi.X + EdgeEps) * InvCell);
+                int wy1 = (int)MathF.Floor((hi.Y + EdgeEps) * InvCell);
+                if (!HasOrigin)
+                {
+                    OriginX = wx0 - (Dim >> 2);
+                    OriginY = wy0 - (Dim >> 2);
+                    HasOrigin = true;
+                }
+                lx0 = wx0 - OriginX; ly0 = wy0 - OriginY;
+                lx1 = wx1 - OriginX; ly1 = wy1 - OriginY;
+                inWindow = lx0 >= 0 && ly0 >= 0 && lx1 < Dim && ly1 < Dim;
+                long nx = (long)lx1 - lx0 + 1, ny = (long)ly1 - ly0 + 1;
+                fitsCells = inWindow && nx > 0 && ny > 0 && nx <= MaxCellsPerObj && ny <= MaxCellsPerObj
+                            && nx * ny <= MaxCellsPerObj;
+            }
+
+            byte st = State[o];
+            if (fitsCells && st == 1 && ObjX0[o] == lx0 && ObjY0[o] == ly0 && ObjX1[o] == lx1 && ObjY1[o] == ly1)
+            {
+                Min = Vector3.Min(Min, lo);
+                Max = Vector3.Max(Max, hi);
+                return;
+            }
+            if (!fitsCells && st >= 2)
+            {
+                if (finiteCoords)
+                {
+                    Min = Vector3.Min(Min, lo);
+                    Max = Vector3.Max(Max, hi);
+                }
+                byte nextSt = inWindow ? (byte)2 : (byte)3;
+                if (st != nextSt)
+                {
+                    if (st == 3 && OutOfWindowCount > 0) OutOfWindowCount--;
+                    else if (nextSt == 3) OutOfWindowCount++;
+                    State[o] = nextSt;
+                }
+                return;
+            }
+
+            if (st != 0) Remove(o);
+            if (finiteCoords)
+            {
+                Min = Vector3.Min(Min, lo);
+                Max = Vector3.Max(Max, hi);
+            }
+            Count++;
+
+            if (!fitsCells)
+            {
+                if (OversizeCount == Oversize.Length) Array.Resize(ref Oversize, Oversize.Length << 1);
+                int pos = OversizeCount++;
+                Oversize[pos] = o;
+                OversizePos[o] = pos + 1;
+                if (!inWindow) { State[o] = 3; OutOfWindowCount++; }
+                else State[o] = 2;
+                return;
+            }
+
+            ObjX0[o] = lx0; ObjY0[o] = ly0; ObjX1[o] = lx1; ObjY1[o] = ly1;
+            State[o] = 1;
+            for (int ly = ly0; ly <= ly1; ly++)
+            {
+                int row = ly << DimShift;
+                int my = (ly >> MacroShift) << MacroRowShift;
+                for (int lx = lx0; lx <= lx1; lx++)
+                {
+                    int c = row | lx;
+                    int node = AllocNode();
+                    NodeObj[node] = o;
+                    int prev = CellHead[c];
+                    NodeNext[node] = prev;
+                    CellHead[c] = node;
+                    if (prev == 0)
+                    {
+                        CellOcc[c >> 6] |= 1UL << (c & 63);
+                        int m = my | (lx >> MacroShift);
+                        if (MacroCount[m]++ == 0) MacroOcc[m >> 6] |= 1UL << (m & 63);
+                    }
+                }
+            }
+        }
+    }
+
+    private sealed class HitIndexState
+    {
+        public readonly LayerGrid Statics = new(cellSize: 10f, dimShift: 7, macroShift: 2, maxCellsPerObj: 32);
+        public readonly LayerGrid Dynamics = new(cellSize: 2f, dimShift: 8, macroShift: 3, maxCellsPerObj: 64);
+        public readonly byte[] ObjLayer = new byte[SceneDb.MaxObjects];
+        public readonly uint[] Stamp = new uint[SceneDb.MaxObjects];
+        public uint StampNow;
+        public bool Built;
+        public long Refreshed = -1, GridFiled = -1, GridSkipped = -1;
+        public int GridEntries = -1, GridOversize = -1;
+        public uint LastWorldScene;
+
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public uint NextStamp()
+        {
+            uint s = unchecked(++StampNow);
+            if (s == 0) { Array.Clear(Stamp); StampNow = s = 1; }
+            return s;
+        }
+    }
+
+    private static readonly HitIndexState _index = new();
 
     /// <summary>The object pass over a scene with no tile grid -- a GUI panel's -- as <c>Scene::HitCheckGob</c>
     /// @0x45f860 walks it: the member list in order, every hit taken, so of two at the same depth the LATER one
@@ -755,21 +1508,9 @@ public static class HitTest
     {
         Vector3 d = to - from;
         float t0 = 0f, t1 = 1f;
-        for (int i = 0; i < 3; i++)
-        {
-            float o = i == 0 ? from.X : i == 1 ? from.Y : from.Z;
-            float dd = i == 0 ? d.X : i == 1 ? d.Y : d.Z;
-            float lo = i == 0 ? min.X : i == 1 ? min.Y : min.Z;
-            float hi = i == 0 ? max.X : i == 1 ? max.Y : max.Z;
-            lo -= EdgeEps; hi += EdgeEps;
-            if (MathF.Abs(dd) < 1e-12f) { if (o < lo || o > hi) return false; continue; }
-            float a = (lo - o) / dd, b = (hi - o) / dd;
-            if (a > b) (a, b) = (b, a);
-            if (a > t0) t0 = a;
-            if (b < t1) t1 = b;
-            if (t0 > t1) return false;
-        }
-        return true;
+        if (!ClipSlab(from.X, d.X, min.X - EdgeEps, max.X + EdgeEps, ref t0, ref t1)) return false;
+        if (!ClipSlab(from.Y, d.Y, min.Y - EdgeEps, max.Y + EdgeEps, ref t0, ref t1)) return false;
+        return ClipSlab(from.Z, d.Z, min.Z - EdgeEps, max.Z + EdgeEps, ref t0, ref t1);
     }
 
     /// <summary>The engine's <c>BoxIntersect</c> with its face code: 0 miss, -1 the segment started inside,

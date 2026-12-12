@@ -61,6 +61,9 @@ public static unsafe partial class HitTestCheck
         ok &= MergedHead(log);
         ok &= ThroughWater(log);
         ok &= OneWalkmeshPerCell(log);
+        ok &= ClippedDdaParity(log);
+        ok &= SyncDedup(log);
+        ok &= SeamMemo(log);
         ok &= Bench(log);
         log.Info(ok ? "HitTest.SelfCheck: passed" : "HitTest.SelfCheck: see failures above");
     }
@@ -913,5 +916,204 @@ public static unsafe partial class HitTestCheck
         if (objs / (double)BenchRays > BenchObjects / 4.0)
             return Fail(log, $"a pick tested {objs / (double)BenchRays:F0} of {BenchObjects} objects -- the index did not narrow");
         return true;
+    }
+
+    /// <summary>Verify the clipped 2-level DDA (3D occupied-AABB clip, macro-cell skip, early-out tightening,
+    /// and expanded box picks) matches the brute-force member walk across diverse long, slanted, vertical,
+    /// out-of-bounds, and mid-ray-hit segments.</summary>
+    private static bool ClippedDdaParity(ExtenderLog log)
+    {
+        bool ok = true;
+        var world = Fixture.Build();
+        HitFeed.Fold();
+
+        // Warm the index once before measuring cell visits.
+        var warm = HitQuery.Pick(world.Scene, new Vector3(-50, 0, 0.5f), new Vector3(50, 0, 0.5f));
+        HitTest.Cast(warm, out _);
+
+        // Rays completely outside the occupied 3D AABB must skip DDA with 0 cell visits and 0 object tests.
+        long cv0 = HitTest.CellVisits, ot0 = HitTest.ObjTests;
+        var above = HitQuery.Ray(world.Scene, new Vector3(-400, 0, 50f), new Vector3(400, 0, 50f));
+        above.Ground = false;
+        if (HitTest.Cast(above, out _)) ok = Fail(log, "a ray 50m above all geometry unexpectedly hit");
+        var farSide = HitQuery.Ray(world.Scene, new Vector3(-500, 500, 0.5f), new Vector3(500, 500, 0.5f));
+        farSide.Ground = false;
+        if (HitTest.Cast(farSide, out _)) ok = Fail(log, "a ray 500m away from all geometry unexpectedly hit");
+        if (HitTest.CellVisits != cv0 || HitTest.ObjTests != ot0)
+            ok = Fail(log, $"out-of-AABB rays walked {HitTest.CellVisits - cv0} cell(s) / {HitTest.ObjTests - ot0} object(s), want 0/0");
+
+        // Early-out tightening + exterior clipping on a 1,000m ray hitting the near box at x=-10.5.
+        cv0 = HitTest.CellVisits;
+        var longHit = HitQuery.Ray(world.Scene, new Vector3(-500, 0, 0.5f), new Vector3(500, 0, 0.5f));
+        longHit.StaticPlaceables = false;
+        longHit.WalkMesh = false;
+        longHit.Ground = false;
+        if (!HitTest.Cast(longHit, out HitResult lr) || lr.Obj != world.Near)
+            ok = Fail(log, "a 1000m clipped ray did not hit the near box");
+        long hitCells = HitTest.CellVisits - cv0;
+        if (hitCells > 4)
+            ok = Fail(log, $"a 1000m ray hitting the first box visited {hitCells} cell(s), want <= 4 (clip + early-out failed)");
+
+        // Brute-force parity across 24 diverse rays (long exterior, slanted sky-to-underground, vertical,
+        // reversed, grazing, bare BoxOnly, expanded BoxOnly across 2m cell boundaries, and triangle mode).
+        (Vector3 from, Vector3 to, bool boxOnly, float expand)[] rays =
+        {
+            (new(-500, 0, 0.5f), new(500, 0, 0.5f), false, 0f),
+            (new(500, 0, 0.5f), new(-500, 0, 0.5f), false, 0f),
+            (new(-500, 0, 0.5f), new(500, 0, 0.5f), true, 0f),
+            (new(-500, 0, 0.5f), new(500, 0, 0.5f), true, 0.5f),
+            (new(120, 0, 2.2f), new(180, 0, 2.2f), true, 0f),
+            (new(120, 0, 2.2f), new(180, 0, 2.2f), true, 0.5f),
+            (new(-30, 0.85f, 0.5f), new(30, 0.85f, 0.5f), true, 0.5f),
+            (new(-30, 0.85f, 0.5f), new(30, 0.85f, 0.5f), true, 0f),
+            (new(30, -300, 0.5f), new(30, 300, 0.5f), true, 0f),
+            (new(50, 300, 0.5f), new(50, -300, 0.5f), true, 0.25f),
+            (new(90, -200, 0.5f), new(90, 200, 0.5f), false, 0f),
+            (new(130, -100, 40f), new(130, 100, -40f), true, 0f),
+            (new(130, -100, 40f), new(130, 100, -40f), false, 0f),
+            (new(0, 0, 90f), new(0, 0, -90f), true, 0f),
+            (new(0, 0, 90f), new(0, 0, -90f), false, 0f),
+            (new(-10, 0, 80f), new(-10, 0, -80f), false, 0f),
+            (new(10, 0, -20f), new(10, 0, 20f), true, 0f),
+            (new(-200, -200, 30f), new(250, 250, -30f), true, 0.5f),
+            (new(250, 250, 30f), new(-200, -200, -30f), false, 0f),
+            (new(128, -5, 0.5f), new(132, 5, 0.5f), true, 0.3f),
+            (new(199.5f, -50, 0.5f), new(199.5f, 50, 0.5f), false, 0f),
+            (new(203, -50, 0.5f), new(203, 50, 0.5f), false, 0f),
+            (new(0, 0, 0.5f), new(50, 0, 0.5f), true, 0f),
+            (new(-10.5f, -0.5f, 0.5f), new(-9.5f, 0.5f, 0.5f), false, 0f),
+        };
+        for (int i = 0; i < rays.Length; i++)
+        {
+            var (from, to, boxOnly, expand) = rays[i];
+            HitQuery q = HitQuery.Ray(world.Scene, from, to, statics: false);
+            q.SurfaceMask = HitQuery.All;
+            q.WalkMesh = false;
+            q.Ground = false;
+            q.BoxOnly = boxOnly;
+            q.BoxExpand = expand > 0f ? new Vector3(expand) : default;
+
+            SceneDb.SceneIsWorld[world.Scene.Index] = true;
+            bool hitDda = HitTest.Cast(q, out HitResult rDda);
+
+            SceneDb.SceneIsWorld[world.Scene.Index] = false;
+            bool hitBrute = HitTest.Cast(q, out HitResult rBrute);
+
+            SceneDb.SceneIsWorld[world.Scene.Index] = true;
+            if (hitDda != hitBrute || rDda.Kind != rBrute.Kind || rDda.Obj != rBrute.Obj
+                || rDda.Part != rBrute.Part || (rDda.Point - rBrute.Point).Length() > 1e-3f)
+            {
+                ok = Fail(log, $"DDA/brute-force mismatch on ray #{i} ({from}->{to}, box={boxOnly}, exp={expand}): "
+                             + $"dda=({hitDda},{rDda.Obj.Value},{rDda.Point}) vs brute=({hitBrute},{rBrute.Obj.Value},{rBrute.Point})");
+                break;
+            }
+        }
+
+        Fixture.Tear();
+        return ok;
+    }
+
+    /// <summary>Verify <see cref="HitFeed.Sync(DbId, bool)"/> deduplication: empty dirty lists after
+    /// <c>TakeDirty</c>, non-hit dirty bits, statics-only casts skipping dynamic movers, and world/GUI scene
+    /// isolation all avoid redundant folds while still folding relevant entries on demand.</summary>
+    private static bool SyncDedup(ExtenderLog log)
+    {
+        bool ok = true;
+        var world = Fixture.Build();
+        DbId gui = Fixture.NewScene();
+        SceneDb.SceneIsWorld[gui.Index] = false;
+        DbId guiObj = Fixture.GuiExtra(gui, "SyncBtn", 400, 400, 80, 24);
+
+        HitFeed.Fold();
+        SceneDb.Objects.TakeDirty();
+
+        // Empty dirty list after TakeDirty must not trigger a Sync fold.
+        long sf0 = HitFeed.SyncFolds, f0 = HitFeed.Folds, r0 = HitBounds.Refreshed;
+        HitFeed.Sync(world.Scene, wantObjects: false);
+        HitFeed.Sync(world.Scene, wantObjects: true);
+        if (HitFeed.SyncFolds != sf0 || HitFeed.Folds != f0)
+            ok = Fail(log, "HitFeed.Sync folded an empty dirty list after TakeDirty");
+
+        // Non-hit dirty bits (Material) must not trigger a Sync fold or bounds refresh.
+        SceneDb.Objects.Mark(world.Near.Index, Dirty.Material);
+        HitFeed.Sync(world.Scene, wantObjects: true);
+        if (HitFeed.SyncFolds != sf0 || HitBounds.Refreshed != r0)
+            ok = Fail(log, "HitFeed.Sync folded a Dirty.Material-only mark");
+
+        // A dynamic mover must NOT be folded by a statics-only Sync (ComputeZValue), then MUST be folded
+        // once a world object Sync arrives, and a repeated Sync must be a no-op.
+        SceneDb.Objects.Mark(world.Mid.Index, Dirty.Xform);
+        HitFeed.Sync(world.Scene, wantObjects: false);
+        if (HitFeed.SyncFolds != sf0 || HitBounds.Refreshed != r0)
+            ok = Fail(log, "a statics-only HitFeed.Sync folded a dynamic world mover");
+        HitFeed.Sync(world.Scene, wantObjects: true);
+        if (HitFeed.SyncFolds != sf0 + 1 || HitBounds.Refreshed != r0 + 1)
+            ok = Fail(log, "a world object HitFeed.Sync did not fold the pending dynamic mover");
+        HitFeed.Sync(world.Scene, wantObjects: true);
+        if (HitFeed.SyncFolds != sf0 + 1 || HitBounds.Refreshed != r0 + 1)
+            ok = Fail(log, "a repeated HitFeed.Sync re-folded an already-synced dirty tail");
+
+        // A GUI object mark must NOT be folded by a world Sync, and MUST be folded by a GUI Sync.
+        sf0 = HitFeed.SyncFolds; r0 = HitBounds.Refreshed;
+        SceneDb.Objects.Mark(guiObj.Index, Dirty.Xform);
+        HitFeed.Sync(world.Scene, wantObjects: true);
+        if (HitFeed.SyncFolds != sf0 || HitBounds.Refreshed != r0)
+            ok = Fail(log, "a world HitFeed.Sync folded a GUI panel object");
+        HitFeed.Sync(gui, wantObjects: true);
+        if (HitFeed.SyncFolds != sf0 + 1 || HitBounds.Refreshed != r0 + 1)
+            ok = Fail(log, "a GUI HitFeed.Sync did not fold the pending GUI object");
+
+        // A static object mark MUST be folded immediately by a statics-only Sync.
+        sf0 = HitFeed.SyncFolds; r0 = HitBounds.Refreshed;
+        SceneDb.Objects.Mark(world.StaticProp.Index, Dirty.Xform);
+        HitFeed.Sync(world.Scene, wantObjects: false);
+        if (HitFeed.SyncFolds != sf0 + 1 || HitBounds.Refreshed != r0 + 1)
+            ok = Fail(log, "a statics-only HitFeed.Sync did not fold a dirty static object");
+
+        Fixture.Tear();
+        return ok;
+    }
+
+    /// <summary>Verify <see cref="Seam.SeamHit.Cast"/> reuses its same-state memo for identical queries in the
+    /// same state and invalidates cleanly the moment geometry moves.</summary>
+    private static bool SeamMemo(ExtenderLog log)
+    {
+        bool ok = true;
+        var world = Fixture.Build();
+        HitFeed.Fold();
+
+        byte* rec = stackalloc byte[EngineLayout.SizeOfHitInfo];
+        for (int i = 0; i < EngineLayout.SizeOfHitInfo; i++) rec[i] = 0;
+        var hi = new CHitInfo((nint)rec);
+        hi.Gob = 0;
+        hi.SafeIndex = -1;
+        hi.BoxOnly = 1;
+        hi.SurfaceMask = unchecked((long)HitQuery.NoTriggers);
+
+        Vector3 from = new(-50, 0, 0.5f), to = new(50, 0, 0.5f);
+        Vec3 at1 = default, at2 = default, at3 = default;
+        HitKind k1 = CX.Alloy.Seam.SeamHit.Cast(world.Scene, from, to, &at1, (nint)rec, out DbId o1);
+        if (k1 != HitKind.Object || o1 != world.Near)
+            ok = Fail(log, $"first SeamHit.Cast returned ({k1}, {o1.Value}), want Object/Near");
+
+        long casts0 = HitTest.Casts, memo0 = CX.Alloy.Seam.SeamHit.MemoHits;
+        hi.Gob = 0;
+        hi.SafeIndex = -1;
+        HitKind k2 = CX.Alloy.Seam.SeamHit.Cast(world.Scene, from, to, &at2, (nint)rec, out DbId o2);
+        if (HitTest.Casts != casts0 || CX.Alloy.Seam.SeamHit.MemoHits != memo0 + 1)
+            ok = Fail(log, "identical repeated SeamHit.Cast did not hit the same-state memo");
+        if (k2 != k1 || o2 != o1 || at2.X != at1.X || at2.Y != at1.Y || at2.Z != at1.Z)
+            ok = Fail(log, "SeamHit memo returned a different result than the live cast");
+
+        // Move Near out of the ray's path: memo must invalidate and answer Mid.
+        Fixture.Move(world.Near, new Vector3(-10, 20, 0.5f));
+        hi.Gob = 0;
+        hi.SafeIndex = -1;
+        HitKind k3 = CX.Alloy.Seam.SeamHit.Cast(world.Scene, from, to, &at3, (nint)rec, out DbId o3);
+        if (HitTest.Casts != casts0 + 1 || k3 != HitKind.Object || o3 != world.Mid)
+            ok = Fail(log, $"SeamHit memo did not invalidate after move (casts +{HitTest.Casts - casts0}, got {k3}/{o3.Value}, want Mid)");
+
+        Fixture.Tear();
+        return ok;
     }
 }

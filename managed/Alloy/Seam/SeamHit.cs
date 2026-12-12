@@ -37,14 +37,62 @@ internal static unsafe class SeamHit
         _depth = depth + 1;
         try
         {
+            HitQuery q = HitQuery.Pick(scene, from, to);
+            int ignoreCount = 0;
+            nint* ignoreList = null;
+            if (info != 0)
+            {
+                var h = new CHitInfo(info);
+                q.SurfaceMask = (ulong)h.SurfaceMask;
+                q.BoxOnly = h.BoxOnly != 0;
+                q.BoxExpand = EngineBoxExpand();
+                // CHitInfo+0x00 non-zero is the engine's "statics only": Scene::HitCheck runs the BSP pass and stops.
+                q.Objects = h.Mode == 0;
+                ignoreCount = h.IgnoreCount;
+                ignoreList = (nint*)h.IgnoreList;
+                // HitPartOnBSPNode's ground arm is gated on BOTH ignore words being zero, so a record that carries
+                // an ignore list (every mouse pick: the followed creature) does not fall through to the plane.
+                q.Ground = HitTest.GroundPlane && ignoreCount == 0 && ignoreList == null;
+            }
+
             // Records created since the last fold are not in the index yet, and the engine casts MID-LOAD
             // (see HitFeed.Sync). Outermost cast only: a re-entrant one is inside the same frame's data.
-            if (depth == 0) HitFeed.Sync();
-            HitQuery q = Query(scene, from, to, info, _ignore[depth], EngineBoxExpand());
+            if (depth == 0) HitFeed.Sync(scene, q.Objects);
+
+            SeamHitState st = _state;
+            int effIgnore = q.Objects && ignoreCount > 0 && ignoreList != null ? ignoreCount : 0;
+            bool canMemo = depth == 0 && effIgnore <= MemoMaxIgnore;
+            WorldStamp stamp = default;
+            ulong ignoreHash = 0;
+            if (canMemo)
+            {
+                stamp = CaptureStamp();
+                ignoreHash = HashIgnore(ignoreList, effIgnore);
+                if (TryMemo(st, in stamp, in q, ignoreList, effIgnore, ignoreHash, out bool memoHit, out HitResult memoRes))
+                {
+                    st.MemoHits++;
+                    if (!memoHit) return HitKind.None;
+                    obj = memoRes.Obj;
+                    if (at != null) { at->X = memoRes.Point.X; at->Y = memoRes.Point.Y; at->Z = memoRes.Point.Z; }
+                    if (info != 0) HitTest.Fill(in memoRes, (byte*)info);
+                    return memoRes.Kind;
+                }
+            }
+
+            int setCount = 0;
+            if (effIgnore > 0)
+            {
+                setCount = SetIgnore(ignoreList, effIgnore, _ignore[depth], ref st.IgnoreSet[depth]);
+                if (setCount > 0) q.IgnoreBits = _ignore[depth];
+            }
+
             bool hit;
             HitResult r;
             try { hit = HitTest.Cast(in q, out r); }
-            finally { Ignore(info, _ignore[depth], false); }
+            finally { if (setCount > 0) ClearIgnore(_ignore[depth], st.IgnoreSet[depth], setCount); }
+
+            if (canMemo) SaveMemo(st, in stamp, in q, ignoreList, effIgnore, ignoreHash, hit, in r);
+
             if (!hit) return HitKind.None;
             obj = r.Obj;
             if (at != null) { at->X = r.Point.X; at->Y = r.Point.Y; at->Z = r.Point.Z; }
@@ -73,7 +121,7 @@ internal static unsafe class SeamHit
         // HitPartOnBSPNode's ground arm is gated on BOTH ignore words being zero, so a record that carries
         // an ignore list (every mouse pick: the followed creature) does not fall through to the plane.
         q.Ground = HitTest.GroundPlane && n == 0 && list == null;
-        if (n <= 0 || list == null) return q;
+        if (!q.Objects || n <= 0 || list == null) return q;
         Ignore(info, ignore, true);
         q.IgnoreBits = ignore;
         return q;
@@ -98,6 +146,215 @@ internal static unsafe class SeamHit
             else bits[o.Index >> 6] &= ~(1UL << (o.Index & 63));
         }
     }
+
+    /// <summary>Set ignore bits once and record the indices set so teardown clears only those bits without
+    /// re-reading native memory or re-resolving <see cref="Facade.ObjectId"/>.</summary>
+    private static int SetIgnore(nint* list, int n, ulong[] bits, ref int[] recorded)
+    {
+        if (n > recorded.Length)
+        {
+            int cap = recorded.Length;
+            while (cap < n) cap <<= 1;
+            recorded = new int[cap];
+        }
+        int count = 0;
+        for (int i = 0; i < n; i++)
+        {
+            DbId o = Facade.ObjectId(list[i]);
+            if (!SceneDb.Objects.Valid(o)) continue;
+            int idx = o.Index;
+            ulong mask = 1UL << (idx & 63);
+            int word = idx >> 6;
+            if ((bits[word] & mask) != 0) continue;
+            bits[word] |= mask;
+            recorded[count++] = idx;
+        }
+        return count;
+    }
+
+    private static void ClearIgnore(ulong[] bits, int[] recorded, int count)
+    {
+        for (int i = 0; i < count; i++)
+        {
+            int idx = recorded[i];
+            bits[idx >> 6] &= ~(1UL << (idx & 63));
+        }
+    }
+
+    private static ulong HashIgnore(nint* list, int n)
+    {
+        if (n <= 0 || list == null) return 0;
+        ulong h = 14695981039346656037UL;
+        for (int i = 0; i < n; i++)
+        {
+            h ^= unchecked((ulong)list[i].ToInt64());
+            h *= 1099511628211UL;
+        }
+        return h;
+    }
+
+    private struct WorldStamp
+    {
+        public long ObjClock, PartClock, SceneClock, Folds, Refreshed, GridFiled, GridSkipped;
+        public long TotalComposes, TriggerVer, TextBuilds;
+        public int DirtyTakes, GridEntries, GridOversize, Triggers;
+        public float MinDoorAlpha;
+        public bool WalkMeshDefault, GroundPlane;
+
+        public readonly bool Equals(in WorldStamp o)
+            => DirtyTakes == o.DirtyTakes
+            && ObjClock == o.ObjClock
+            && PartClock == o.PartClock
+            && SceneClock == o.SceneClock
+            && Folds == o.Folds
+            && Refreshed == o.Refreshed
+            && GridFiled == o.GridFiled
+            && GridSkipped == o.GridSkipped
+            && TotalComposes == o.TotalComposes
+            && TriggerVer == o.TriggerVer
+            && TextBuilds == o.TextBuilds
+            && GridEntries == o.GridEntries
+            && GridOversize == o.GridOversize
+            && Triggers == o.Triggers
+            && MinDoorAlpha == o.MinDoorAlpha
+            && WalkMeshDefault == o.WalkMeshDefault
+            && GroundPlane == o.GroundPlane;
+    }
+
+    private static WorldStamp CaptureStamp() => new()
+    {
+        DirtyTakes = SceneDb.Objects.DirtyTakes,
+        ObjClock = SceneDb.Objects.MarkClock,
+        PartClock = SceneDb.Parts.MarkClock,
+        SceneClock = SceneDb.Scenes.MarkClock,
+        Folds = HitFeed.Folds,
+        Refreshed = HitBounds.Refreshed,
+        GridFiled = HitGrid.Filed,
+        GridSkipped = HitGrid.RefilesSkipped,
+        TotalComposes = DbAnim.TotalComposes,
+        TriggerVer = DbTriggers.Version,
+        TextBuilds = TextObjects.Builds,
+        GridEntries = HitGrid.Entries,
+        GridOversize = HitGrid.Oversize,
+        Triggers = DbTriggers.Count,
+        MinDoorAlpha = HitTest.MinDoorAlpha,
+        WalkMeshDefault = HitTest.WalkMeshDefault,
+        GroundPlane = HitTest.GroundPlane,
+    };
+
+    /// <summary>Invalidates all cached cast memo entries (for check resets or area edges).</summary>
+    internal static void ClearMemo()
+    {
+        MemoSlot[] slots = _state.Memo;
+        for (int k = 0; k < MemoSlots; k++) slots[k].Valid = false;
+    }
+
+    private static bool TryMemo(SeamHitState st, in WorldStamp stamp, in HitQuery q,
+                                nint* ignoreList, int effIgnore, ulong ignoreHash,
+                                out bool hit, out HitResult res)
+    {
+        hit = false;
+        res = default;
+        MemoSlot[] slots = st.Memo;
+        for (int k = 0; k < MemoSlots; k++)
+        {
+            MemoSlot s = slots[k];
+            if (!s.Valid) continue;
+            if (!s.Stamp.Equals(in stamp)) continue;
+            if (s.Scene != q.Scene || s.From != q.From || s.To != q.To
+                || s.SurfaceMask != q.SurfaceMask || s.BoxOnly != q.BoxOnly
+                || s.Objects != q.Objects || s.Ground != q.Ground
+                || s.BoxExpand != q.BoxExpand
+                || s.IgnoreCount != effIgnore || s.IgnoreHash != ignoreHash)
+                continue;
+            if (effIgnore > 0)
+            {
+                bool same = true;
+                nint[] buf = s.IgnoreBuf;
+                for (int i = 0; i < effIgnore; i++)
+                    if (buf[i] != ignoreList[i]) { same = false; break; }
+                if (!same) continue;
+            }
+            if (s.Hit && !s.Result.Obj.IsNull && !SceneDb.Objects.Valid(s.Result.Obj)) continue;
+            hit = s.Hit;
+            res = s.Result;
+            return true;
+        }
+        return false;
+    }
+
+    private static void SaveMemo(SeamHitState st, in WorldStamp stamp, in HitQuery q,
+                                 nint* ignoreList, int effIgnore, ulong ignoreHash,
+                                 bool hit, in HitResult r)
+    {
+        MemoSlot s = st.Memo[st.MemoNext];
+        st.MemoNext = (st.MemoNext + 1) & (MemoSlots - 1);
+        s.Valid = true;
+        s.Stamp = stamp;
+        s.Scene = q.Scene;
+        s.From = q.From;
+        s.To = q.To;
+        s.BoxExpand = q.BoxExpand;
+        s.SurfaceMask = q.SurfaceMask;
+        s.BoxOnly = q.BoxOnly;
+        s.Objects = q.Objects;
+        s.Ground = q.Ground;
+        s.IgnoreCount = effIgnore;
+        s.IgnoreHash = ignoreHash;
+        if (effIgnore > 0)
+        {
+            if (s.IgnoreBuf.Length < effIgnore)
+            {
+                int nextCap = Math.Min(MemoMaxIgnore, Math.Max(64, Math.Max(effIgnore, s.IgnoreBuf.Length * 2)));
+                s.IgnoreBuf = new nint[nextCap];
+            }
+            for (int i = 0; i < effIgnore; i++) s.IgnoreBuf[i] = ignoreList[i];
+        }
+        s.Hit = hit;
+        s.Result = r;
+    }
+
+    private const int MemoSlots = 4, MemoMaxIgnore = 512;
+
+    private sealed class MemoSlot
+    {
+        public bool Valid, Hit;
+        public WorldStamp Stamp;
+        public DbId Scene;
+        public Vector3 From, To, BoxExpand;
+        public ulong SurfaceMask, IgnoreHash;
+        public bool BoxOnly, Objects, Ground;
+        public int IgnoreCount;
+        public nint[] IgnoreBuf = Array.Empty<nint>();
+        public HitResult Result;
+    }
+
+    private sealed class SeamHitState
+    {
+        public readonly int[][] IgnoreSet = InitIgnoreSet();
+        public readonly MemoSlot[] Memo = InitMemo();
+        public int MemoNext;
+        public long MemoHits;
+
+        private static int[][] InitIgnoreSet()
+        {
+            var a = new int[MaxDepth][];
+            for (int i = 0; i < MaxDepth; i++) a[i] = new int[64];
+            return a;
+        }
+
+        private static MemoSlot[] InitMemo()
+        {
+            var a = new MemoSlot[MemoSlots];
+            for (int i = 0; i < MemoSlots; i++) a[i] = new MemoSlot();
+            return a;
+        }
+    }
+
+    private static readonly SeamHitState _state = new();
+
+    /// <summary>Identical same-state casts answered from <see cref="SeamHit"/>'s memo.</summary>
+    internal static long MemoHits => _state.MemoHits;
 
     private static long _tooDeep;
 

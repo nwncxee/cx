@@ -65,6 +65,8 @@ public static class HitFeed
         int first = SceneDb.ObjPartFirst[i];
         for (int p = first; p < first + SceneDb.ObjPartCount[i]; p++) NotePart(p);
         SceneDb.Objects.Mark(i, Dirty.Xform | Dirty.Tree);
+        if (isStatic) _sync.StaticUpTo = 0;
+        else { _sync.WorldUpTo = 0; _sync.GuiUpTo = 0; }
     }
 
     /// <summary>Seed one part's own-space box and queue its mesh tree for the tree worker. Called by
@@ -89,15 +91,160 @@ public static class HitFeed
         SceneDb.HitPartTrigger[p] = payload;
     }
 
+    private const Dirty HitDirty = Dirty.Xform | Dirty.Tree | Dirty.Created | Dirty.Visible | Dirty.Text;
+
+    private sealed class SyncState
+    {
+        public int DirtyTakes = -1;
+        public long ReMarkClock = -1;
+        public long TotalComposes = -1;
+        public int StaticUpTo;
+        public int WorldUpTo;
+        public int GuiUpTo;
+    }
+
+    private static readonly SyncState _sync = new();
+
     /// <summary>What a CAST calls first, because the engine casts DURING an area load: the creature update
     /// after <c>CNWCArea::LoadArea</c> runs <c>CNWCCreature::ComputeZValue</c>, whose floor probe is a
     /// <c>Scene::HitCheck</c>, while <see cref="Fold"/> runs only after the message pump -- so the frame the
     /// tiles spawned in would find no floor and keep the 9.0 sentinel. Re-folds only if the dirty list grew.</summary>
-    public static void Sync()
+    public static void Sync() => Sync(default, wantObjects: true);
+
+    /// <summary>Scene- and pass-scoped incremental sync for <see cref="Seam.SeamHit.Cast"/>: walks only new
+    /// dirty-list tail entries relevant to <paramref name="scene"/> and <paramref name="wantObjects"/> so a
+    /// statics-only floor cast does not prematurely fold moving creatures before <c>DbAnim.Animate</c> and a
+    /// GUI hover does not fold world movers.</summary>
+    internal static void Sync(DbId scene, bool wantObjects)
     {
-        if (SceneDb.Objects.DirtyMark == _foldedAt) return;
-        SyncFolds++;
-        Fold();
+        DbTable objs = SceneDb.Objects;
+        int takes = objs.DirtyTakes, dirtyCount = objs.DirtyCount;
+        long reMark = objs.ReMarkClock, composes = DbAnim.TotalComposes;
+        long dirtyMark = ((long)takes << 32) | (uint)dirtyCount;
+        SyncState st = _sync;
+        if (takes != st.DirtyTakes || reMark != st.ReMarkClock || composes != st.TotalComposes)
+        {
+            st.DirtyTakes = takes;
+            st.ReMarkClock = reMark;
+            st.TotalComposes = composes;
+            st.StaticUpTo = 0;
+            st.WorldUpTo = 0;
+            st.GuiUpTo = 0;
+        }
+        if (dirtyCount == 0) { _foldedAt = dirtyMark; return; }
+
+        bool all = scene.IsNull;
+        bool world = !all && SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index];
+        int start = all ? Math.Min(st.StaticUpTo, Math.Min(st.WorldUpTo, st.GuiUpTo))
+                  : !wantObjects ? st.StaticUpTo
+                  : world ? Math.Min(st.StaticUpTo, st.WorldUpTo)
+                  : st.GuiUpTo;
+        if (start >= dirtyCount) return;
+
+        bool canInc = HitTest.IndexIsExact();
+        long before = HitBounds.Refreshed;
+        bool foldedAny = false;
+        for (int k = start; k < dirtyCount; k++)
+        {
+            int o = objs.DirtyIndex(k);
+            long mark = objs.MarkAt(o);
+            int serial = DbAnim.ComposeCount[o];
+            if (_foldMark[o] == mark && _foldCompose[o] == serial) { FoldSkipped++; continue; }
+            Dirty d = objs.DirtyAt(o);
+            bool destroyed = (d & Dirty.Destroyed) != 0;
+            if (!destroyed && (d & HitDirty) == 0)
+            {
+                _foldMark[o] = mark; _foldCompose[o] = serial;
+                continue;
+            }
+            if (!all && !destroyed)
+            {
+                if (!wantObjects)
+                {
+                    if (!SceneDb.HitObjStatic[o]) continue;
+                }
+                else if (world)
+                {
+                    if (!SceneDb.HitObjStatic[o])
+                    {
+                        int own = DbAnim.GraftRoot(o);
+                        DbId osc = SceneDb.ObjScene[own];
+                        if (!osc.IsNull && SceneDb.Scenes.Valid(osc) && !SceneDb.SceneIsWorld[osc.Index]) continue;
+                    }
+                }
+                else
+                {
+                    if (SceneDb.HitObjStatic[o]) continue;
+                    int own = DbAnim.GraftRoot(o);
+                    DbId osc = SceneDb.ObjScene[own];
+                    if (!osc.IsNull && SceneDb.Scenes.Valid(osc) && SceneDb.SceneIsWorld[osc.Index]) continue;
+                }
+            }
+            if (!foldedAny) { foldedAny = true; MeshBvh.FileFinished(); CheckArmed(); }
+            FoldEntry(o, d, mark, serial, canInc);
+        }
+
+        if (all) { st.StaticUpTo = dirtyCount; st.WorldUpTo = dirtyCount; st.GuiUpTo = dirtyCount; }
+        else if (!wantObjects) st.StaticUpTo = dirtyCount;
+        else if (world) { if (dirtyCount > st.StaticUpTo) st.StaticUpTo = dirtyCount; st.WorldUpTo = dirtyCount; }
+        else st.GuiUpTo = dirtyCount;
+
+        if (st.StaticUpTo >= dirtyCount && st.WorldUpTo >= dirtyCount && st.GuiUpTo >= dirtyCount)
+            _foldedAt = dirtyMark;
+
+        if (foldedAny)
+        {
+            SyncFolds++;
+            Folds++;
+            Refreshed += HitBounds.Refreshed - before;
+            if (canInc) HitTest.IndexCommitStamp();
+        }
+    }
+
+    private static void CheckArmed()
+    {
+        if (!Armed && SceneDb.Objects.Live > 0 && !_unarmedLogged)
+        {
+            _unarmedLogged = true;
+            _log?.Always($"HitFeed: {SceneDb.Objects.Live} object record(s) exist and HitFeed.NoteObject has "
+                       + "never been called -- every hit test will answer NOTHING. The seam (CX-120) must "
+                       + "call it on each object it creates; see HitFeed's remarks.");
+        }
+    }
+
+    private static bool FoldEntry(int o, Dirty d, long mark, int serial, bool canInc)
+    {
+        _foldMark[o] = mark; _foldCompose[o] = serial;
+        bool touched = false;
+        // Destroyed and Created can BOTH be set on one slot: a free and an alloc between two
+        // TakeDirty points OR into one dirty entry (DbTable.Mark ORs, one list entry per slot), and
+        // an AREA CHANGE is exactly that -- the old area's tiles are freed and the new area's are
+        // allocated into the same slots inside one frame. Taking the destroy and skipping the rest
+        // unfiled the NEW tile, and a static never moves again, so nothing ever marked it for a
+        // re-file: no floor at all past the first area, which is ComputeZValue's Z=9 sentinel
+        // (CX-185). DbFeed.FoldObjects' R1-2 is the same hazard one stream over.
+        if ((d & Dirty.Destroyed) != 0)
+        {
+            HitGrid.Remove(o);
+            if (canInc) HitTest.IndexRemove(o);
+            touched = true;
+            if (!SceneDb.Objects.LiveAt(o)) return true;
+            Recycled++;
+        }
+        // Dirty.Text is in the mask because a text gob's box is its own document's: the game sets a list
+        // row's box AFTER the row exists (SetMaxWidth/SetMaxHeight, or the corner pair), so a row filed at
+        // Created alone keeps the degenerate box the constructor left and is unclickable for its whole life.
+        if ((d & HitDirty) == 0) return touched;
+        // A recycled part slot keeps the previous model's own-space box until something re-derives it, so
+        // a tree change re-seeds every part of the range rather than only the degenerate ones.
+        if ((d & (Dirty.Tree | Dirty.Created)) != 0)
+        {
+            int first = SceneDb.ObjPartFirst[o];
+            for (int p = first; p < first + SceneDb.ObjPartCount[o]; p++) NotePart(p);
+        }
+        HitBounds.Refresh(o);
+        if (canInc) HitTest.IndexUpsert(o);
+        return true;
     }
 
     /// <summary>The dirty-list length the last <see cref="Fold"/> covered, for <see cref="Sync"/>.</summary>
@@ -123,53 +270,36 @@ public static class HitFeed
     {
         Folds++;
         MeshBvh.FileFinished();
-        _foldedAt = SceneDb.Objects.DirtyMark;
-        if (!Armed && SceneDb.Objects.Live > 0 && !_unarmedLogged)
-        {
-            _unarmedLogged = true;
-            _log?.Always($"HitFeed: {SceneDb.Objects.Live} object record(s) exist and HitFeed.NoteObject has "
-                       + "never been called -- every hit test will answer NOTHING. The seam (CX-120) must "
-                       + "call it on each object it creates; see HitFeed's remarks.");
-        }
+        DbTable objs = SceneDb.Objects;
+        int takes = objs.DirtyTakes, dirtyCount = objs.DirtyCount;
+        long dirtyMark = ((long)takes << 32) | (uint)dirtyCount;
+        _foldedAt = dirtyMark;
+        CheckArmed();
+        SyncState st = _sync;
+        st.DirtyTakes = takes;
+        st.ReMarkClock = objs.ReMarkClock;
+        st.TotalComposes = DbAnim.TotalComposes;
+        st.StaticUpTo = dirtyCount;
+        st.WorldUpTo = dirtyCount;
+        st.GuiUpTo = dirtyCount;
+        if (dirtyCount == 0) return;
+
+        bool canInc = HitTest.IndexIsExact();
         long before = HitBounds.Refreshed;
-        int dirtyCount = SceneDb.Objects.DirtyCount;
+        bool touched = false;
         for (int k = 0; k < dirtyCount; k++)
         {
-            int o = SceneDb.Objects.DirtyIndex(k);
-            Dirty d = SceneDb.Objects.DirtyAt(o);
-            long mark = SceneDb.Objects.MarkAt(o);
+            int o = objs.DirtyIndex(k);
+            long mark = objs.MarkAt(o);
             int serial = DbAnim.ComposeCount[o];
             // The compose count as well as the mark: a getter's on-demand compose moves the matrices this
             // reads without marking the record at all.
             if (_foldMark[o] == mark && _foldCompose[o] == serial) { FoldSkipped++; continue; }
-            _foldMark[o] = mark; _foldCompose[o] = serial;
-            // Destroyed and Created can BOTH be set on one slot: a free and an alloc between two
-            // TakeDirty points OR into one dirty entry (DbTable.Mark ORs, one list entry per slot), and
-            // an AREA CHANGE is exactly that -- the old area's tiles are freed and the new area's are
-            // allocated into the same slots inside one frame. Taking the destroy and skipping the rest
-            // unfiled the NEW tile, and a static never moves again, so nothing ever marked it for a
-            // re-file: no floor at all past the first area, which is ComputeZValue's Z=9 sentinel
-            // (CX-185). DbFeed.FoldObjects' R1-2 is the same hazard one stream over.
-            if ((d & Dirty.Destroyed) != 0)
-            {
-                HitGrid.Remove(o);
-                if (!SceneDb.Objects.LiveAt(o)) continue;
-                Recycled++;
-            }
-            // Dirty.Text is in the mask because a text gob's box is its own document's: the game sets a list
-            // row's box AFTER the row exists (SetMaxWidth/SetMaxHeight, or the corner pair), so a row filed at
-            // Created alone keeps the degenerate box the constructor left and is unclickable for its whole life.
-            if ((d & (Dirty.Xform | Dirty.Tree | Dirty.Created | Dirty.Visible | Dirty.Text)) == 0) continue;
-            // A recycled part slot keeps the previous model's own-space box until something re-derives it, so
-            // a tree change re-seeds every part of the range rather than only the degenerate ones.
-            if ((d & (Dirty.Tree | Dirty.Created)) != 0)
-            {
-                int first = SceneDb.ObjPartFirst[o];
-                for (int p = first; p < first + SceneDb.ObjPartCount[o]; p++) NotePart(p);
-            }
-            HitBounds.Refresh(o);
+            Dirty d = objs.DirtyAt(o);
+            if (FoldEntry(o, d, mark, serial, canInc)) touched = true;
         }
         Refreshed += HitBounds.Refreshed - before;
+        if (canInc && touched) HitTest.IndexCommitStamp();
     }
 
     /// <summary>One line for a status report: whether the columns have a producer, and what the fold did.</summary>
