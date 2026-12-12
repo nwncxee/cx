@@ -16,7 +16,7 @@ internal static unsafe partial class PostStack
     {
         public GuiVkProg? P;
         public bool Tried;
-        public int Dither = -1, Param = -1;
+        public int Dither = -1, Param = -1, DepthLin = -1, SharpAa = -1;
         /// <summary>The hosted chain's own terms; unused by every other stage.</summary>
         public FbPostStage.VkLocs Fb;
         /// <summary>The toon stage's terms, and the aa stage's <c>uRt</c>; unused by every other stage.</summary>
@@ -294,6 +294,13 @@ internal static unsafe partial class PostStack
                                 gamma: resolveGamma, vibrance: resolveVibrance, upscaled: fsr)) return false;
         ImageId read = s.A, write = s.B;
         int left = System.Numerics.BitOperations.PopCount((uint)live) - (fuseSharpVib ? 1 : 0);
+        Vector2 sharpDepthLin = default;
+        if (near > 0f && far > near && fovY > 0f)
+        {
+            (float depthA, float depthB) = WorldDepth.Decode(near, far);
+            sharpDepthLin = new Vector2(depthB, depthA);
+        }
+        float sharpAa = SharpAaOn(fsr, taa, (live & (1 << AaAt)) != 0) ? 1f : 0f;
         for (int i = 0; i < _stages.Length; i++)
         {
             if ((live & 1 << i) == 0) continue;
@@ -311,6 +318,11 @@ internal static unsafe partial class PostStack
             LooseBlock.Set(v.Dither, last ? PostChain.DitherLsb : 0f);
             if (fused) LooseBlock.Set(v.Param, _stages[VibranceAt].Value!());
             else if (st.Value != null) LooseBlock.Set(v.Param, st.Value());
+            if (i == SharpenAt)
+            {
+                LooseBlock.Set(v.DepthLin, sharpDepthLin);
+                LooseBlock.Set(v.SharpAa, sharpAa);
+            }
             if (st == _fbpost) FbPostStage.WriteVk(in v.Fb, last ? display : pair);
             if (v.P!.Stage >= 0)
             {
@@ -374,6 +386,8 @@ internal static unsafe partial class PostStack
         {
             v.Dither = p.Loc("uDither");
             v.Param = p.Loc("uVibrance");
+            v.DepthLin = p.Loc("uDepthLin");
+            v.SharpAa = p.Loc("uSharpAa");
         }, log);
         return v.P != null;
     }
@@ -430,6 +444,7 @@ internal static unsafe partial class PostStack
             v.Param = st.Param == null ? -1 : p.Loc(st.Param);
             if (st == _fbpost) v.Fb = FbPostStage.LocateVk();
             if (st.Name == "toon") v.Toon = ToonStage.LocateVk(p);
+            if (st.Name == "sharpen") { v.DepthLin = p.Loc("uDepthLin"); v.SharpAa = p.Loc("uSharpAa"); }
             if (st.Name == "taa") v.Wx = TaaStage.LocateWxVk(p);
             v.Rt = p.Loc("uRt");
         }, log, st == _fbpost ? FbPostStage.NativeId : -1);
