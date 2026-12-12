@@ -50,6 +50,7 @@ Read [`CODING_STANDARDS.md`](CODING_STANDARDS.md) and [`ARCHITECTURE.md`](ARCHIT
 
 ## Hard rules
 
+- **New code is Rust-only unless C# is necessary.** Write new features, services, state machines, parsers, and hook logic in `rust/` (`cx_core` for pure/Verus-verified logic, `cx_host` for live hooks/runtime, `cx_ffi` for the C ABI). Only edit `managed/` when touching an existing unmigrated C# subsystem (e.g., `Alloy/`, `Graphics/Vulkan/`, `Rhi/`), adding a thin `RustHost` bridge / `Knob<T>` declaration / self-check, or when a C#-only runtime surface makes C# unavoidable — do not add new standalone logic or services in C#.
 - **No decompiled code in the repository, ever.** Read the dump locally; write what it shows as prose, symbol names, addresses, and constants — never a quoted listing, pseudo-C, or Ghidra `param_N`/`iVarN` names.
 - **Internal planning and research notes live privately in Plane (`CX`)** via `bin/plane` ([`docs/agents/workflow.md`](docs/agents/workflow.md)), never in `docs/` or public GitHub/Discord.
 - **NEVER GUESS.** Verify engine behavior in Ghidra / the decomp.

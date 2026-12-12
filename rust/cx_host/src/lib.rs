@@ -11,6 +11,7 @@ pub mod frame;
 pub mod frame_zones;
 pub mod fs_os;
 pub mod game_gate;
+pub mod hook_points;
 pub mod hooks;
 pub mod hotkey_store;
 pub mod knobs;

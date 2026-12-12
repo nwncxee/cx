@@ -31,6 +31,7 @@ pub mod gff;
 pub mod ghost_guard;
 pub mod hit_grid;
 pub mod hook_plan;
+pub mod hook_points;
 pub mod hotkey_store;
 pub mod image_id;
 pub mod interact;

@@ -1,8 +1,6 @@
 # Coding standards
 
-The rules every change to `managed/` follows. A rule the compiler can check is a build error (ADR 0031), and the
-rest are checked in review. `AGENTS.md` holds the workflow, the hard rules, the Windows
-rule, and the gates.
+The rules every change to `managed/` follows. **New code is Rust-only (`rust/`) unless C# is necessary** — `managed/` is in active migration to Rust, so only touch C# when modifying an unmigrated subsystem (`Alloy/`, `Graphics/`, `Rhi/`), exposing a thin `RustHost` bridge / `Knob<T>` / self-check, or when a C#-only runtime surface requires it. A rule the compiler can check is a build error (ADR 0031), and the rest are checked in review. `AGENTS.md` holds the workflow, the hard rules, the Windows rule, and the gates.
 
 ## A bad pattern fails the build
 

@@ -17,6 +17,7 @@ pub mod emitter_pool;
 pub mod fluid_water;
 pub mod gff;
 pub mod hit_grid;
+pub mod hook_points;
 pub mod host;
 pub mod knobs_zones_p12;
 pub mod lightmap_pack;
