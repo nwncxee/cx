@@ -55,9 +55,30 @@ pub const UBO_ALIGN: usize = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_UBO_BLOCK_BYTES: usize = 1_048_576;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const FLUID_BLOCK_BYTES: usize = 640;
+pub const FLUID_BLOCK_BYTES: usize = 656;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLUID_PART_BYTES: usize = 48;
+
+// ---- MTR opt-in river & fluid flow parameter domains (Verus-verified) ----
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_SPACE_UV: u32 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_SPACE_LOCAL: u32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_SPACE_WORLD: u32 = 2;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_MODE_AUTO: u32 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_MODE_CALM: u32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_MODE_RIVER: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_MODE_OCEAN: u32 = 3;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_AUTO_RIVER_SPEED_MILLI: u32 = 50;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SUBDIV_MAX_DEPTH: u32 = 11;
@@ -208,7 +229,7 @@ pub struct FluidFrameSummary {
     pub _pad1: u8,
 }
 
-/// Exact 640-byte (`(8 + 32) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
+/// Exact 656-byte (`(9 + 32) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct FluidBlockRaw {
@@ -228,10 +249,22 @@ pub struct FluidBlockRaw {
     pub ocean: [f32; 4],
     /// `(obs_min_x, obs_min_y, obs_span_m, inv_obs_span)` -> `uFlObsBounds`
     pub obs_bounds: [f32; 4],
+    /// `(river_vx, river_vy, turbulence, foam_mult)` -> `uFlRiver` (focus-area river advection)
+    pub river: [f32; 4],
     /// `(world_x, world_y, world_z, radius_m)` per active mover -> `uFlMoverPos`
     pub mover_pos: [[f32; 4]; MAX_MOVERS],
     /// `(vx, vy, vz, strength)` per active mover -> `uFlMoverVel`
     pub mover_vel: [[f32; 4]; MAX_MOVERS],
+}
+
+/// Sanitized per-run MTR river/fluid flow uniforms (`uFlFlow` + `uFlFlowTune`, 32 bytes).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct FluidFlowParamsRaw {
+    /// `(dir_x, dir_y, speed_mps, flow_space)` -> `uFlFlow`
+    pub flow: [f32; 4],
+    /// `(turbulence, foam_mult, mode, has_flowmap)` -> `uFlFlowTune`
+    pub tune: [f32; 4],
 }
 
 /// Per-object submersion wetness step result returned across FFI to `FluidWater.Wetness.cs`.
@@ -1598,6 +1631,7 @@ impl FluidWaterCore {
             ],
             ocean: [OCEAN_L0_M, OCEAN_L1_M, OCEAN_CHOP_SCALE, self.water_z],
             obs_bounds: [origin_wx, origin_wy, span_f, 1.0 / span_f],
+            river: [0.0; 4],
             mover_pos: self.mover_pos,
             mover_vel: self.mover_vel,
         }
@@ -2056,6 +2090,120 @@ pub fn underwater_audio_muffle_milli(submerge_frac_milli: u32) -> u32 {
     out
 }
 
+// ---- Verus-verified MTR river & fluid flow parameter normalization ----
+
+/// Clamp an MTR `cx_fluid_flow_space` integer into `{0=uv, 1=local, 2=world}`.
+/// Out-of-range values default to `FLOW_SPACE_UV` (`0`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(s =>
+    ensures
+        s <= FLOW_SPACE_WORLD,
+        space_raw == 0 ==> s == FLOW_SPACE_UV,
+        space_raw == 1 ==> s == FLOW_SPACE_LOCAL,
+        space_raw == 2 ==> s == FLOW_SPACE_WORLD,
+        (space_raw < 0 || space_raw > 2) ==> s == FLOW_SPACE_UV,
+))]
+pub fn fluid_flow_space_clamp(space_raw: i32) -> u32 {
+    if space_raw == 1 {
+        FLOW_SPACE_LOCAL
+    } else if space_raw == 2 {
+        FLOW_SPACE_WORLD
+    } else {
+        FLOW_SPACE_UV
+    }
+}
+
+/// Resolve an MTR `cx_fluid_mode` integer into `{0=auto, 1=calm, 2=river, 3=ocean}`.
+/// When `mode_raw` is `0` (`auto`) or out-of-range and `speed_milli >= 50` (`>= 0.05 m/s`),
+/// automatically promotes to `FLOW_MODE_RIVER` (`2`) so authors only need `cx_fluid_flow`
+/// to turn a stream or waterfall into flowing river water.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(m =>
+    ensures
+        m <= FLOW_MODE_OCEAN,
+        mode_raw == 1 ==> m == FLOW_MODE_CALM,
+        mode_raw == 2 ==> m == FLOW_MODE_RIVER,
+        mode_raw == 3 ==> m == FLOW_MODE_OCEAN,
+        (mode_raw <= 0 || mode_raw > 3) && speed_milli >= FLOW_AUTO_RIVER_SPEED_MILLI ==> m == FLOW_MODE_RIVER,
+        (mode_raw <= 0 || mode_raw > 3) && speed_milli < FLOW_AUTO_RIVER_SPEED_MILLI ==> m == FLOW_MODE_AUTO,
+))]
+pub fn fluid_flow_mode_resolve(mode_raw: i32, speed_milli: u32) -> u32 {
+    if mode_raw == 1 {
+        FLOW_MODE_CALM
+    } else if mode_raw == 2 {
+        FLOW_MODE_RIVER
+    } else if mode_raw == 3 {
+        FLOW_MODE_OCEAN
+    } else if speed_milli >= FLOW_AUTO_RIVER_SPEED_MILLI {
+        FLOW_MODE_RIVER
+    } else {
+        FLOW_MODE_AUTO
+    }
+}
+
+/// Sanitize and pack developer-authored `cx_fluid_*` MTR parameters into shader-ready
+/// `uFlFlow` (`dir_x, dir_y, speed_mps, space`) and `uFlFlowTune`
+/// (`turbulence, foam_mult, mode, has_flowmap`).
+///
+/// Supports both 2-float `cx_fluid_flow <vx> <vy>` (`has_speed = false`, where magnitude is the
+/// speed in m/s) and 3-float `cx_fluid_flow <dx> <dy> <speed>` (`has_speed = true`).
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn pack_fluid_flow_params(
+    dx: f32,
+    dy: f32,
+    speed: f32,
+    has_speed: bool,
+    space_raw: i32,
+    mode_raw: i32,
+    turbulence: f32,
+    has_turbulence: bool,
+    foam_mult: f32,
+    has_foam: bool,
+    has_flowmap: bool,
+) -> FluidFlowParamsRaw {
+    let sx = sanitize_f32(dx);
+    let sy = sanitize_f32(dy);
+    let len = sqrt_f32(sx * sx + sy * sy);
+
+    let (dir_x, dir_y, raw_speed) = if has_speed {
+        let sp = clamp_f32(sanitize_f32(speed), 0.0, 8.0);
+        if len > 1e-4 {
+            (sx / len, sy / len, sp)
+        } else {
+            (0.0, 0.0, 0.0)
+        }
+    } else if len > 1e-4 {
+        (sx / len, sy / len, clamp_f32(len, 0.0, 8.0))
+    } else {
+        (0.0, 0.0, 0.0)
+    };
+
+    let speed_milli = (raw_speed * 1000.0 + 0.5) as u32;
+    let space = fluid_flow_space_clamp(space_raw);
+    let mode = fluid_flow_mode_resolve(mode_raw, speed_milli);
+
+    let default_turb = if mode == FLOW_MODE_RIVER { 0.65 } else { 1.0 };
+    let turb_val = if has_turbulence && turbulence.is_finite() {
+        clamp_f32(turbulence, 0.0, 2.0)
+    } else {
+        default_turb
+    };
+    let foam_val = if has_foam && foam_mult.is_finite() {
+        clamp_f32(foam_mult, 0.0, 2.0)
+    } else {
+        1.0
+    };
+
+    FluidFlowParamsRaw {
+        flow: [dir_x, dir_y, raw_speed, space as f32],
+        tune: [
+            turb_val,
+            foam_val,
+            mode as f32,
+            if has_flowmap { 1.0 } else { 0.0 },
+        ],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2193,11 +2341,13 @@ mod tests {
     #[test]
     fn ubo_and_subdiv_vert_layouts_match_contracts() {
         assert_eq!(size_of::<FluidBlockRaw>(), FLUID_BLOCK_BYTES);
-        assert_eq!(FLUID_BLOCK_BYTES, 640);
+        assert_eq!(FLUID_BLOCK_BYTES, 656);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, ocean), 96);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, obs_bounds), 112);
-        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_pos), 128);
-        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_vel), 384);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, river), 128);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_pos), 144);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_vel), 400);
+        assert_eq!(size_of::<FluidFlowParamsRaw>(), 32);
         assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
         assert_eq!(SUBDIV_VERT_BYTES, 36);
 
@@ -2628,5 +2778,63 @@ mod tests {
             abs_f32(total_area - 300.0) < 1e-2,
             "expected full 300 m^2 coverage with zero dropped triangles, got {total_area}"
         );
+    }
+
+    #[test]
+    fn flow_params_clamp_space_resolve_mode_and_normalize_vectors() {
+        assert_eq!(fluid_flow_space_clamp(0), FLOW_SPACE_UV);
+        assert_eq!(fluid_flow_space_clamp(1), FLOW_SPACE_LOCAL);
+        assert_eq!(fluid_flow_space_clamp(2), FLOW_SPACE_WORLD);
+        assert_eq!(fluid_flow_space_clamp(-5), FLOW_SPACE_UV);
+        assert_eq!(fluid_flow_space_clamp(99), FLOW_SPACE_UV);
+
+        // Mode auto promotes to river once speed >= 0.05 m/s; explicit modes stay sticky.
+        assert_eq!(fluid_flow_mode_resolve(0, 0), FLOW_MODE_AUTO);
+        assert_eq!(fluid_flow_mode_resolve(0, 49), FLOW_MODE_AUTO);
+        assert_eq!(fluid_flow_mode_resolve(0, 50), FLOW_MODE_RIVER);
+        assert_eq!(fluid_flow_mode_resolve(1, 3_000), FLOW_MODE_CALM);
+        assert_eq!(fluid_flow_mode_resolve(2, 0), FLOW_MODE_RIVER);
+        assert_eq!(fluid_flow_mode_resolve(3, 2_000), FLOW_MODE_OCEAN);
+        assert_eq!(fluid_flow_mode_resolve(-1, 500), FLOW_MODE_RIVER);
+        assert_eq!(fluid_flow_mode_resolve(99, 0), FLOW_MODE_AUTO);
+
+        // 2-float velocity vector (<vx vy>): magnitude is speed, auto promotes to river, default turb 0.65.
+        let p2 = pack_fluid_flow_params(0.0, -1.5, 0.0, false, 0, 0, 0.0, false, 0.0, false, false);
+        assert!((p2.flow[0] - 0.0).abs() < 1e-5);
+        assert!((p2.flow[1] - (-1.0)).abs() < 1e-5);
+        assert!((p2.flow[2] - 1.5).abs() < 1e-5);
+        assert_eq!(p2.flow[3], 0.0);
+        assert!((p2.tune[0] - 0.65).abs() < 1e-5);
+        assert_eq!(p2.tune[1], 1.0);
+        assert_eq!(p2.tune[2], 2.0);
+        assert_eq!(p2.tune[3], 0.0);
+
+        // 3-float (<dx dy speed>) normalizes direction, clamps speed/turb/foam, honors world space & flowmap.
+        let p3 = pack_fluid_flow_params(3.0, 4.0, 20.0, true, 2, 0, 5.0, true, -2.0, true, true);
+        assert!((p3.flow[0] - 0.6).abs() < 1e-5);
+        assert!((p3.flow[1] - 0.8).abs() < 1e-5);
+        assert_eq!(p3.flow[2], 8.0);
+        assert_eq!(p3.flow[3], 2.0);
+        assert_eq!(p3.tune[0], 2.0);
+        assert_eq!(p3.tune[1], 0.0);
+        assert_eq!(p3.tune[2], 2.0);
+        assert_eq!(p3.tune[3], 1.0);
+
+        // NaN/Inf inputs sanitize cleanly without producing non-finite shader uniforms.
+        let p_nan = pack_fluid_flow_params(
+            f32::NAN,
+            f32::INFINITY,
+            f32::NAN,
+            true,
+            1,
+            1,
+            f32::NAN,
+            true,
+            f32::INFINITY,
+            true,
+            false,
+        );
+        assert_eq!(p_nan.flow, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(p_nan.tune, [1.0, 1.0, 1.0, 0.0]);
     }
 }

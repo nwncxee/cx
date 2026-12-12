@@ -19,6 +19,7 @@ layout(std140, binding = 6) uniform CxFluid
     ivec4 uFlCounts;      // x = moverCount, y = particleCap, z = flags (bit 0=reset, bit 1=splashesOn, bit 2=fftReady, bit 3=obsReady, bit 4=fftReset), w = frameSeed
     vec4  uFlOcean;       // x = L0 (48.0 m), y = L1 (9.0 m), z = chopScale (1.15), w = refWaterZ (m)
     vec4  uFlObsBounds;   // xy = obstacle/depth map min XY (m), z = obsSpan (128.0 m), w = 1/obsSpan
+    vec4  uFlRiver;       // xy = focus river world velocity (m/s), z = turbulence, w = foamMult
     vec4  uFlMoverPos[16];
     vec4  uFlMoverVel[16];
 };

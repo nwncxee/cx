@@ -147,6 +147,12 @@ void main()
     float openness = obsReady ? clamp(obs.b, 0.0, 1.0) : 1.0;
     float wallEdge = obsReady ? clamp(obs.a, 0.0, 1.0) : 0.0;
 
+    // Focus-area river velocity (from MTR-authored rivers near the player), slowed by bank friction.
+    float riverBankSlow = mix(1.0, 0.42, wallEdge);
+    vec2 riverVel = uFlRiver.xy * riverBankSlow;
+    float riverSpd = length(riverVel);
+    float riverFoamMult = clamp(uFlRiver.w, 0.0, 2.0);
+
     // Sample 3D FFT ocean displacement, folding, and exact 3D orbital velocity (Vx0, Vy0, Vz0).
     vec4 oceanC0  = vec4(0.0);
     vec4 oceanC0N = vec4(0.0);
@@ -171,6 +177,20 @@ void main()
     vec4 prevC = CxRipReadPrev(tc, shift, gridN);
     float hC  = clamp(prevC.r, -0.28, 0.28);
     float vhC = clamp(prevC.g, -3.5, 3.5);
+    if (riverSpd > 0.05)
+    {
+        // Gently advect local ripple wakes downstream along the river current (strictly CFL-safe).
+        vec2 ripAdvUv = uv + vec2(shift) * invN - riverVel * (0.55 * dt * uFlOrigin.w);
+        if (ripAdvUv.x > 0.004 && ripAdvUv.x < 0.996 && ripAdvUv.y > 0.004 && ripAdvUv.y < 0.996)
+        {
+            vec2 advHV = textureLod(uFlSim, ripAdvUv, 0.0).rg;
+            if (!any(isnan(advHV)) && !any(isinf(advHV)))
+            {
+                hC  = clamp(advHV.r, -0.28, 0.28);
+                vhC = clamp(advHV.g, -3.5, 3.5);
+            }
+        }
+    }
     float hL  = CxRipReadNbH(tc - ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, invN);
     float hR  = CxRipReadNbH(tc + ivec2(1, 0), shift, gridN, hC, obsReady, refWaterZ, invN);
     float hD  = CxRipReadNbH(tc - ivec2(0, 1), shift, gridN, hC, obsReady, refWaterZ, invN);
@@ -240,7 +260,8 @@ void main()
 
         float dist = sqrt(max(d2, 1e-6));
         vec2 rad = dist > 1e-3 ? d / dist : vec2(1.0, 0.0);
-        float spd = length(mv.xy);
+        vec2 relVel = mv.xy - riverVel;
+        float spd = length(relVel);
         float gCore = exp(-d2 / (r * r * 0.52));
         float ringD = (dist - r * 1.05) / (r * 0.44);
         float gRing = exp(-ringD * ringD);
@@ -248,7 +269,7 @@ void main()
 
         if (spd > 0.15)
         {
-            vec2 fwd = mv.xy / spd;
+            vec2 fwd = relVel / spd;
             float align = dot(rad, fwd);
             // Clear 3-regime speed progression:
             //   Slow walk (< 2.1 m/s): gentle swishing V-ripples + faint ankle lace, ZERO splashes.
@@ -394,9 +415,9 @@ void main()
     }
 
     // ---- 3. Diffused Semi-Lagrangian Advected Persistent Physical Foam ----------------------
-    // Backtrace along live ocean orbital velocity + outward wall backwash with gentle 5-tap diffusion
+    // Backtrace along live river current + ocean orbital velocity + outward wall backwash with gentle 5-tap diffusion
     // so foam drifts into silky organic wisps rather than sitting in 1-texel grid blocks.
-    vec2 advVel = velXY * 0.52 + wallN * (wallEdge * 0.42);
+    vec2 advVel = (riverSpd > 0.05 ? riverVel * 0.85 : velXY * 0.52) + wallN * (wallEdge * 0.42);
     vec2 prevUv = uv + vec2(shift) * invN - advVel * (dt * uFlOrigin.w);
     float prevFoam = 0.0;
     if (prevUv.x > 0.004 && prevUv.x < 0.996 && prevUv.y > 0.004 && prevUv.y < 0.996)
@@ -411,11 +432,21 @@ void main()
     }
 
     // (i) Waves colliding with / surging past columns, wooden pilings, boulders, quays, or ship hulls.
-    if (obsReady && fftReady && wallEdge > 0.18 && openness > 0.15)
+    if (obsReady && fftReady && wallEdge > 0.18 && openness > 0.15 && riverSpd <= 0.05)
     {
         float slosh = vIntoWall * 0.90 + abs(Vz0) * 0.85 + max(Dz0 + 0.05, 0.0) * 1.65;
         if (slosh > 0.06)
             foamAdd += clamp((slosh - 0.06) * 2.4, 0.0, 2.6) * (wallEdge * openness);
+    }
+
+    // (i-b) River current colliding with upstream faces of rocks, piers, and banks -> advected wake foam trails.
+    if (obsReady && riverSpd > 0.25 && wallEdge > 0.20 && riverFoamMult > 0.01)
+    {
+        vec2 rDir = riverVel / riverSpd;
+        float rockHit = wallNLen > 1e-3 ? clamp(dot(rDir, -wallN) * 0.85 + 0.22, 0.0, 1.0) : 0.35;
+        float rTarget = clamp((riverSpd - 0.20) * 0.42 * rockHit * wallEdge * riverFoamMult, 0.0, 0.72);
+        if (rTarget > 0.04)
+            foamAdd += (rTarget * 2.2) * max(0.0, 1.0 - prevFoam / max(rTarget, 0.05));
     }
 
     // (ii) Waves washing over half-submerged beams, rocks, and ledges inside open water.

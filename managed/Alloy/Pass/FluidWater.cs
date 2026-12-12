@@ -27,6 +27,7 @@ internal struct FluidBlock
     public Int4 Counts;           // x = moverCount, y = particleCap, z = flags (bit 0 = reset, bit 1 = splashesOn, bit 2 = fftReady, bit 3 = obsReady), w = frameSeed
     public Vector4 Ocean;         // x = oceanL0 (m), y = oceanL1 (m), z = chopScale, w = refWaterZ (m)
     public Vector4 ObsBounds;     // xy = obstacle map min XY (m), z = obsSpan (128 m), w = 1 / obsSpan
+    public Vector4 River;         // xy = focus river world velocity (m/s), z = turbulence, w = foamMult
     public FluidVec4x16 MoverPos; // xyz = world pos, w = radius (m)
     public FluidVec4x16 MoverVel; // xyz = velocity (m/s), w = strength
 
@@ -35,12 +36,14 @@ internal struct FluidBlock
     {
         var b = default(FluidBlock);
         int size = Unsafe.SizeOf<FluidBlock>();
-        check.Expect(size == 640, $"FluidBlock is 640 B (got {size} B)");
+        check.Expect(size == 656, $"FluidBlock is 656 B (got {size} B)");
         check.Expect(size == Unsafe.SizeOf<CxFluidBlockRaw>(),
             $"FluidBlock ({size} B) matches Rust CxFluidBlockRaw ({Unsafe.SizeOf<CxFluidBlockRaw>()} B)");
         int oceanOff = Std140.At(ref b, ref b.Ocean);
         int obsOff = Std140.At(ref b, ref b.ObsBounds);
-        check.Expect(oceanOff == 96 && obsOff == 112, $"uFlOcean=96, uFlObsBounds=112 (got {oceanOff}, {obsOff})");
+        int riverOff = Std140.At(ref b, ref b.River);
+        check.Expect(oceanOff == 96 && obsOff == 112 && riverOff == 128,
+            $"uFlOcean=96, uFlObsBounds=112, uFlRiver=128 (got {oceanOff}, {obsOff}, {riverOff})");
         Std140.Pin(check, ShaderSource.Get("cx_fluidblk.glsl"), "CxFluid", UboSlots.Fluid, size,
         [
             ("uFlOrigin", Std140.At(ref b, ref b.Origin)),
@@ -51,17 +54,19 @@ internal struct FluidBlock
             ("uFlCounts", Std140.At(ref b, ref b.Counts)),
             ("uFlOcean", oceanOff),
             ("uFlObsBounds", obsOff),
+            ("uFlRiver", riverOff),
             ("uFlMoverPos", Std140.At(ref b, ref b.MoverPos)),
             ("uFlMoverVel", Std140.At(ref b, ref b.MoverVel)),
         ]);
     }
 }
 
-/// <summary>Cached world-space XY bounds and surface elevation of one horizontal water tile mesh,
-/// rebuilt once per area inside <c>VkFluidSubdivSync</c> for zero-allocation submersion checks.</summary>
+/// <summary>Cached world-space XY bounds, elevation, and representative world river velocity of one horizontal
+/// water tile mesh, rebuilt once per area inside <c>VkFluidSubdivSync</c> for zero-allocation checks.</summary>
 internal struct FluidWaterBox
 {
     public float MinX, MaxX, MinY, MaxY, WaterZ;
+    public float FlowVx, FlowVy, FlowTurb, FlowFoam;
 }
 
 /// <summary>Live per-object water submersion wetness and drying state tracked by <see cref="FluidWater"/>.</summary>
@@ -115,6 +120,7 @@ internal sealed class FluidWaterState
     public bool HasWaterUnion, ObsHasBounds, ObsAreaLocked, ObsBoundsDirty, ObsForceDirty;
     public float WaterUnionMinX, WaterUnionMaxX, WaterUnionMinY, WaterUnionMaxY;
     public float ObsOriginX, ObsOriginY, ObsSpanM;
+    public Vector4 FocusRiver;
 
     public nint EnsureCore()
     {
@@ -234,6 +240,68 @@ internal static partial class FluidWater
         s.ObsOriginX = 0f;
         s.ObsOriginY = 0f;
         s.ObsSpanM = ObsWorldSpanM;
+        s.FocusRiver = Vector4.Zero;
+    }
+
+    /// <summary>Resolve developer-authored <c>cx_fluid_*</c> MTR parameters into sanitized shader uniforms
+    /// (<c>uFlFlow</c>, <c>uFlFlowTune</c>) and optional <c>texture12</c> flowmap resref via Verus-verified Rust.</summary>
+    internal static void ResolveFlow(MtrDef? mtr, out Vector4 flow, out Vector4 tune, out string flowMapName)
+    {
+        if (mtr == null || !mtr.HasFluidParams)
+        {
+            flow = Vector4.Zero;
+            tune = new Vector4(1f, 1f, 0f, 0f);
+            flowMapName = "";
+            return;
+        }
+        flowMapName = mtr.FluidFlowMap;
+        CxFluidFlowParams packed = RustHost.FluidWaterPackFlowParams(
+            mtr.HasFluidFlow ? mtr.FluidFlowX : 0f,
+            mtr.HasFluidFlow ? mtr.FluidFlowY : 0f,
+            mtr.HasFluidFlowSpeed ? mtr.FluidFlowSpeed : 0f,
+            mtr.HasFluidFlowSpeed,
+            mtr.FluidFlowSpace,
+            mtr.FluidMode,
+            mtr.HasFluidTurbulence ? mtr.FluidTurbulence : 1f,
+            mtr.HasFluidTurbulence,
+            mtr.HasFluidFoam ? mtr.FluidFoam : 1f,
+            mtr.HasFluidFoam,
+            flowMapName.Length > 0);
+        flow = packed.Flow;
+        tune = packed.Tune;
+    }
+
+    /// <summary>Find the nearest flowing river box at or within 16 m of <paramref name="focus"/> so the local
+    /// ripple compute shader (<c>cx_flrip_cs</c>) advects wakes and rock-collar foam downstream. Hot: allocates nothing.</summary>
+    internal static void UpdateRiverFocus(Vector3 focus)
+    {
+        FluidWaterState s = _s;
+        int n = s.WaterBoxCount;
+        if (n <= 0 || !float.IsFinite(focus.X + focus.Y))
+        {
+            s.FocusRiver = Vector4.Zero;
+            return;
+        }
+        FluidWaterBox[] boxes = s.WaterBoxes;
+        float bestDistSq = 16f * 16f;
+        Vector4 best = Vector4.Zero;
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly FluidWaterBox b = ref boxes[i];
+            float spdSq = b.FlowVx * b.FlowVx + b.FlowVy * b.FlowVy;
+            if (spdSq < 1e-4f) continue;
+            float cx = Math.Clamp(focus.X, b.MinX, b.MaxX);
+            float cy = Math.Clamp(focus.Y, b.MinY, b.MaxY);
+            float dx = focus.X - cx, dy = focus.Y - cy;
+            float d2 = dx * dx + dy * dy;
+            if (d2 < bestDistSq)
+            {
+                bestDistSq = d2;
+                best = new Vector4(b.FlowVx, b.FlowVy, b.FlowTurb, b.FlowFoam);
+                if (d2 <= 1e-4f) break;
+            }
+        }
+        s.FocusRiver = best;
     }
 
     /// <summary>Consume and clear the pending FFT initial-spectrum (<c>h0</c>) re-synthesis flag.</summary>
@@ -464,6 +532,7 @@ internal static partial class FluidWater
             s.ObsHasBounds = false;
             s.ObsAreaLocked = false;
             s.ObsForceDirty = true;
+            s.FocusRiver = Vector4.Zero;
             if (hadPrevScene) s.WaterBoxCount = 0;
         }
 
@@ -551,6 +620,7 @@ internal static partial class FluidWater
             fb = Unsafe.BitCast<CxFluidBlockRaw, FluidBlock>(raw);
             if (s.ObsHasBounds && s.ObsSpanM > 1f)
                 fb.ObsBounds = new Vector4(s.ObsOriginX, s.ObsOriginY, s.ObsSpanM, 1f / s.ObsSpanM);
+            fb.River = s.FocusRiver;
             if (consumeReset)
             {
                 s.Last.NeedsReset = 0;

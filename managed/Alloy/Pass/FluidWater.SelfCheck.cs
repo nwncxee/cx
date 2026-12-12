@@ -30,12 +30,15 @@ internal static partial class FluidWater
             check.Expect(vertBytes == 36, $"CxFluidWaterVert is 36 B (got {vertBytes} B)");
             int wetStepBytes = Unsafe.SizeOf<CxFluidWetStep>();
             check.Expect(wetStepBytes == 32, $"CxFluidWetStep is 32 B (got {wetStepBytes} B)");
+            int flowBytes = Unsafe.SizeOf<CxFluidFlowParams>();
+            check.Expect(flowBytes == 32, $"CxFluidFlowParams is 32 B (got {flowBytes} B)");
             CheckKnobsAndQuality(check);
             CheckSnappingFftAndSubsteps(check);
             CheckMoversAndSceneReset(check);
             CheckSubdivision(check);
             CheckSubmersionWetnessAndDrips(check);
             CheckUnderwaterCameraAndSplitLens(check);
+            CheckMtrRiverFlow(check);
         }
         finally
         {
@@ -582,6 +585,68 @@ internal static partial class FluidWater
             Water.WetLens.SetTransient(wasWetLens);
             Reset();
         }
+    }
+
+    private static void CheckMtrRiverFlow(Checker check)
+    {
+        // Null/non-fluid MTR defaults to stationary auto mode (zero flow, mode=0, hasFlowMap=0).
+        ResolveFlow(null, out Vector4 f0, out Vector4 t0, out string fm0);
+        check.Expect(f0 == Vector4.Zero && t0 == new Vector4(1f, 1f, 0f, 0f) && fm0.Length == 0,
+            $"null MTR resolves to neutral stationary auto flow (flow={f0}, tune={t0})");
+
+        // 2-float velocity vector in UV space promotes mode=auto -> mode=river (2) with default turbulence 0.65.
+        ReadOnlySpan<byte> riverMtr =
+            "bitmap ttd01_water01\nparameter float cx_fluid_flow 0.0 -1.4\nparameter float cx_fluid_foam 1.25\n"u8;
+        MtrDef mRiver = MtrDef.Parse(riverMtr, "ttd01_water01");
+        ResolveFlow(mRiver, out Vector4 fR, out Vector4 tR, out string fmR);
+        check.Expect(mRiver.HasFluidParams
+                  && MathF.Abs(fR.X) < 1e-4f && MathF.Abs(fR.Y - (-1f)) < 1e-4f
+                  && MathF.Abs(fR.Z - 1.4f) < 1e-4f && fR.W == 0f
+                  && MathF.Abs(tR.X - 0.65f) < 1e-4f && MathF.Abs(tR.Y - 1.25f) < 1e-4f
+                  && tR.Z == 2f && tR.W == 0f && fmR.Length == 0,
+            $"2-float UV river MTR normalizes dir, auto-promotes river mode, and applies foam (flow={fR}, tune={tR})");
+
+        // 3-float world-space river + optional texture12 flowmap + explicit turbulence.
+        ReadOnlySpan<byte> flowMapMtr =
+            "texture12 my_river_flow\nparameter float cx_fluid_flow 3.0 4.0 2.5\nparameter int cx_fluid_flow_space 2\nparameter float cx_fluid_turbulence 1.3\n"u8;
+        MtrDef mWorld = MtrDef.Parse(flowMapMtr, "world_river");
+        ResolveFlow(mWorld, out Vector4 fW, out Vector4 tW, out string fmW);
+        check.Expect(mWorld.HasFluidParams && fmW == "my_river_flow"
+                  && MathF.Abs(fW.X - 0.6f) < 1e-4f && MathF.Abs(fW.Y - 0.8f) < 1e-4f
+                  && MathF.Abs(fW.Z - 2.5f) < 1e-4f && fW.W == 2f
+                  && MathF.Abs(tW.X - 1.3f) < 1e-4f && tW.Z == 2f && tW.W == 1f,
+            $"3-float world-space MTR + texture12 packs normalized flow and flowmap flag (flow={fW}, tune={tW}, map={fmW})");
+
+        // Explicit calm pond override (mode=1) and ocean override (mode=3).
+        MtrDef mCalm = MtrDef.Parse("parameter int cx_fluid_mode 1\n"u8, "calm_pond");
+        ResolveFlow(mCalm, out _, out Vector4 tCalm, out _);
+        MtrDef mOcean = MtrDef.Parse("parameter int cx_fluid_mode 3\n"u8, "open_ocean");
+        ResolveFlow(mOcean, out _, out Vector4 tOcean, out _);
+        check.Expect(tCalm.Z == 1f && tOcean.Z == 3f,
+            $"explicit calm (1) and ocean (3) modes stay sticky (calm={tCalm.Z}, ocean={tOcean.Z})");
+
+        // Focus river selection packs nearest flowing box velocity into FluidBlock.River.
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        ReadOnlySpan<FluidWaterBox> riverBoxes =
+        [
+            new FluidWaterBox
+            {
+                MinX = 10f, MaxX = 20f, MinY = 10f, MaxY = 20f, WaterZ = 0.5f,
+                FlowVx = 0f, FlowVy = -1.6f, FlowTurb = 0.8f, FlowFoam = 1.2f,
+            },
+        ];
+        SetWaterBoxes(riverBoxes);
+        UpdateRiverFocus(new Vector3(15f, 15f, 0.5f));
+        PackBlock(out FluidBlock bRiv, 0, consumeReset: false);
+        check.Expect(MathF.Abs(bRiv.River.X) < 1e-4f && MathF.Abs(bRiv.River.Y - (-1.6f)) < 1e-4f
+                  && MathF.Abs(bRiv.River.Z - 0.8f) < 1e-4f && MathF.Abs(bRiv.River.W - 1.2f) < 1e-4f,
+            $"UpdateRiverFocus packs focus river velocity into uFlRiver (got {bRiv.River})");
+
+        UpdateRiverFocus(new Vector3(80f, 80f, 0.5f));
+        PackBlock(out FluidBlock bDry, 0, consumeReset: false);
+        check.Expect(bDry.River == Vector4.Zero,
+            $"UpdateRiverFocus clears uFlRiver when focus is far from flowing boxes (got {bDry.River})");
     }
 
     private static float EdgeLen(CxFluidWaterVert a, CxFluidWaterVert b)

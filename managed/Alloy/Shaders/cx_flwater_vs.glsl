@@ -17,6 +17,8 @@ layout(location = 3) in float aDraw;
 #include "cx_fluidblk.glsl"
 
 uniform mat4 uVP;
+uniform vec4 uFlFlow;           // xy = unit flow dir, z = speed (m/s), w = space (0=uv, 1=local, 2=world)
+uniform vec4 uFlFlowTune;       // x = turbulence, y = foamMult, z = mode (0=auto, 1=calm, 2=river, 3=ocean), w = hasFlowMap
 uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
 uniform sampler2D uFlOceanC1;   // FFT Cascade 1: (Dz1, Sx1, Sy1, Vz0)
 uniform sampler2D uFlSim;       // Local interactive ripple/wake clipmap: (h, vh, foam, energy)
@@ -76,19 +78,31 @@ void main()
 
     vec3 disp = vec3(0.0);
     float fold = 0.0;
-    if ((uFlCounts.z & 4) != 0)
+    int flMode = int(uFlFlowTune.z + 0.5);
+    float flowSpd = max(uFlFlow.z, 0.0);
+    float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0);
+    if ((uFlCounts.z & 4) != 0 && flMode != 1 && flMode != 2)
     {
         vec4 c0 = textureLod(uFlOceanC0, baseWorld.xy / max(uFlOcean.x, 1.0), 0.0);
         vec4 c1 = textureLod(uFlOceanC1, baseWorld.xy / max(uFlOcean.y, 1.0), 0.0);
         if (any(isnan(c0)) || any(isinf(c0))) c0 = vec4(0.0);
         if (any(isnan(c1)) || any(isinf(c1))) c1 = vec4(0.0);
 
-        float openness = flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy) : 1.0;
+        float openness = flMode == 3 ? 1.0 : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy) : 1.0);
         float fetchAmp = openness;
         float chop = uFlOcean.z * clamp(0.65 + uFlWind.z * 0.45, 0.65, 1.20);
         vec3 oceanDisp = vec3(c0.x * chop, c0.y * chop, c0.z + c1.x * 0.45) * fetchAmp;
         disp = (oceanDisp + vec3(0.0, 0.0, rip.r)) * (flatFactor * distFade);
         fold = clamp(c0.w, 0.0, 1.0) * flatFactor * openness;
+    }
+    else if (flMode == 2 && flowSpd > 0.05 && flatFactor > 0.01)
+    {
+        // Subtle positive river riffle height (never clips shallow beds or narrow stream banks).
+        float simT = uFlTime.y;
+        float ph = dot(baseWorld.xy, vec2(1.45, 1.15)) - simT * (2.6 + flowSpd * 1.4);
+        float riff = (0.5 + 0.5 * sin(ph)) * (0.5 + 0.5 * cos(ph * 0.63 + baseWorld.x * 0.9 - baseWorld.y * 0.7));
+        float riffZ = riff * clamp(flowSpd * 0.012 * flowTurb, 0.0, 0.038);
+        disp = vec3(0.0, 0.0, riffZ + rip.r) * (flatFactor * distFade);
     }
     else
     {
@@ -98,7 +112,7 @@ void main()
     vWorld  = baseWorld + disp;
     vBaseXY = baseWorld.xy;
     vNrm    = baseNrm;
-    vUV     = vec2(d.rot.x * aUV.x - d.rot.y * aUV.y, d.rot.y * aUV.x + d.rot.x * aUV.y);
+    vUV     = aUV;
     vDraw   = id;
     vDispZ  = disp.z;
     vFold   = fold;

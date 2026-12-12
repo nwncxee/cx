@@ -114,6 +114,7 @@ internal static class TextureSlots
                         FluidEnv = MapBase + 4,
                         FluidObstacle = MapBase + 5,
                         FluidSolidDep = MapBase + 6,
+                        FluidFlowMap = MapBase + 6,
                         FluidWaterDep = MapBase;
     /// <summary>The scene depth the soft-particle fade and the splash contact test read.</summary>
     internal const uint SceneDepth = 15;

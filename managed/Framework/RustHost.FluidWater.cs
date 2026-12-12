@@ -57,7 +57,7 @@ public struct CxFluidMoverArray
     private Vector4 _element0;
 }
 
-/// <summary>Exact 640-byte (<c>(8 + 32) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
+/// <summary>Exact 656-byte (<c>(9 + 32) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidBlockRaw
 {
@@ -77,10 +77,22 @@ public struct CxFluidBlockRaw
     public Vector4 Ocean;
     /// <summary>(obsMinX, obsMinY, obsSpanM, invObsSpan) -> uFlObsBounds</summary>
     public Vector4 ObsBounds;
+    /// <summary>(riverVx, riverVy, turbulence, foamMult) -> uFlRiver</summary>
+    public Vector4 River;
     /// <summary>Mover world positions and radii: (x, y, z, radiusM) -> uFlMoverPos</summary>
     public CxFluidMoverArray MoverPos;
     /// <summary>Mover velocities and wake strengths: (vx, vy, vz, strength) -> uFlMoverVel</summary>
     public CxFluidMoverArray MoverVel;
+}
+
+/// <summary>Sanitized per-run MTR river/fluid flow uniforms (<c>uFlFlow</c> + <c>uFlFlowTune</c>, 32 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidFlowParams
+{
+    /// <summary>(dirX, dirY, speedMps, flowSpace) -> uFlFlow</summary>
+    public Vector4 Flow;
+    /// <summary>(turbulence, foamMult, mode, hasFlowMap) -> uFlFlowTune</summary>
+    public Vector4 Tune;
 }
 
 /// Per-object submersion wetness step output returned from Rust <c>step_wet_object_f32</c> (32 bytes).
@@ -243,6 +255,21 @@ public static unsafe partial class RustHost
         int nearHalfHMm,
         int waveAmpMm,
         uint lensWetMs);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cx_fluid_pack_flow_params(
+        float dx,
+        float dy,
+        float speed,
+        byte hasSpeed,
+        int spaceRaw,
+        int modeRaw,
+        float turbulence,
+        byte hasTurbulence,
+        float foamMult,
+        byte hasFoam,
+        byte hasFlowMap,
+        CxFluidFlowParams* outParams);
 
     /// <summary>Allocate a new Rust <c>FluidWaterCore</c> simulation controller.</summary>
     public static nint FluidWaterNew() => cxrs_fluid_water_new();
@@ -476,4 +503,35 @@ public static unsafe partial class RustHost
     /// <summary>Map camera submersion fraction (<c>0..1000</c> milli) to underwater audio muffle intensity (<c>0..1000</c> milli).</summary>
     internal static uint FluidWaterUnderwaterAudioMuffleMilli(uint submergeFracMilli)
         => cx_fluid_underwater_audio_muffle_milli(submergeFracMilli);
+
+    /// <summary>Sanitize and pack developer-authored <c>cx_fluid_*</c> MTR parameters via Verus-verified Rust.</summary>
+    internal static CxFluidFlowParams FluidWaterPackFlowParams(
+        float dx,
+        float dy,
+        float speed,
+        bool hasSpeed,
+        int spaceRaw,
+        int modeRaw,
+        float turbulence,
+        bool hasTurbulence,
+        float foamMult,
+        bool hasFoam,
+        bool hasFlowMap)
+    {
+        CxFluidFlowParams p = default;
+        _ = cx_fluid_pack_flow_params(
+            dx,
+            dy,
+            speed,
+            hasSpeed ? (byte)1 : (byte)0,
+            spaceRaw,
+            modeRaw,
+            turbulence,
+            hasTurbulence ? (byte)1 : (byte)0,
+            foamMult,
+            hasFoam ? (byte)1 : (byte)0,
+            hasFlowMap ? (byte)1 : (byte)0,
+            &p);
+        return p;
+    }
 }

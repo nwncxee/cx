@@ -1267,7 +1267,7 @@ public sealed unsafe partial class AlloyRenderer
         StandIn, TexUnit, TexUnitNoise, Diffuse, PltPal, Probe,
         SunShadow, SunDynShadow, LocalShadow, LocalDynShadow,
         LightRec, Ssao, SceneDepth, VFogVol, SkyMap, OitDepthOrCoverEsm,
-        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, WxStand, CustomName,
+        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidFlowMap, WxStand, CustomName,
     }
 
     private readonly record struct VkUboEntry(uint Binding, VkUboKind Kind);
@@ -1409,6 +1409,7 @@ public sealed unsafe partial class AlloyRenderer
             "uFlOceanC1" => VkSampledKind.FluidOceanC1,
             "uFlEnvMap" => VkSampledKind.FluidEnv,
             "uFlObstacle" => VkSampledKind.FluidObstacle,
+            "uFlFlowMap" => VkSampledKind.FluidFlowMap,
             "uWxStand" => VkSampledKind.WxStand,
             _ => VkSampledKind.CustomName,
         };

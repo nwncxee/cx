@@ -8,11 +8,12 @@ use alloc::boxed::Box;
 use core::mem::size_of;
 
 use cx_core::fluid_water::{
-    FluidBlockRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS, MAX_SUBSTEPS_CAP,
-    MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut,
-    camera_submerge_frac_milli, camera_underwater_active, pack_wet_ext2_y_f32, quality_spec,
-    step_camera_lens_wet, step_wet_object_f32, subdiv_stride_valid, subdivide_water_triangles,
-    ubo_slice_offset, ubo_slice_stride, underwater_audio_muffle_milli,
+    FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
+    MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut,
+    camera_submerge_frac_milli, camera_underwater_active, pack_fluid_flow_params,
+    pack_wet_ext2_y_f32, quality_spec, step_camera_lens_wet, step_wet_object_f32,
+    subdiv_stride_valid, subdivide_water_triangles, ubo_slice_offset, ubo_slice_stride,
+    underwater_audio_muffle_milli,
 };
 
 #[inline]
@@ -367,6 +368,44 @@ pub extern "C" fn cx_fluid_underwater_audio_muffle_milli(submerge_frac_milli: u3
     underwater_audio_muffle_milli(submerge_frac_milli)
 }
 
+/// Sanitize and pack MTR `cx_fluid_*` parameters into shader-ready `uFlFlow` and `uFlFlowTune`.
+/// Returns `1` on success, `0` when `out` is null or misaligned.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cx_fluid_pack_flow_params(
+    dx: f32,
+    dy: f32,
+    speed: f32,
+    has_speed: u8,
+    space_raw: i32,
+    mode_raw: i32,
+    turbulence: f32,
+    has_turbulence: u8,
+    foam_mult: f32,
+    has_foam: u8,
+    has_flowmap: u8,
+    out: *mut FluidFlowParamsRaw,
+) -> u8 {
+    if out.is_null() || !out.is_aligned() {
+        return 0;
+    }
+    let res = pack_fluid_flow_params(
+        dx,
+        dy,
+        speed,
+        has_speed != 0,
+        space_raw,
+        mode_raw,
+        turbulence,
+        has_turbulence != 0,
+        foam_mult,
+        has_foam != 0,
+        has_flowmap != 0,
+    );
+    unsafe { out.write(res) };
+    1
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -401,7 +440,7 @@ mod tests {
         assert_eq!(spec.snap_cells, 8);
         assert_eq!(spec.max_edge_mm, 380);
 
-        assert_eq!(FLUID_BLOCK_BYTES, 640);
+        assert_eq!(FLUID_BLOCK_BYTES, 656);
         assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
         assert_eq!(cxrs_fluid_water_ubo_stride(FLUID_BLOCK_BYTES), 768);
         assert_eq!(cxrs_fluid_water_ubo_offset(2, FLUID_BLOCK_BYTES), 1536);
@@ -769,6 +808,66 @@ mod tests {
             assert_eq!(cx_fluid_underwater_audio_muffle_milli(0), 0);
             assert_eq!(cx_fluid_underwater_audio_muffle_milli(500), 500);
             assert_eq!(cx_fluid_underwater_audio_muffle_milli(1_000), 1_000);
+
+            // MTR river/fluid flow parameter packing FFI + null/misaligned guards.
+            let mut mis_flow = MisalignedBuf::<64>::zeroed();
+            assert_eq!(
+                cx_fluid_pack_flow_params(
+                    0.0,
+                    -1.0,
+                    1.5,
+                    1,
+                    0,
+                    0,
+                    0.7,
+                    1,
+                    1.2,
+                    1,
+                    0,
+                    core::ptr::null_mut(),
+                ),
+                0
+            );
+            assert_eq!(
+                cx_fluid_pack_flow_params(
+                    0.0,
+                    -1.0,
+                    1.5,
+                    1,
+                    0,
+                    0,
+                    0.7,
+                    1,
+                    1.2,
+                    1,
+                    0,
+                    mis_flow.mut_ptr::<FluidFlowParamsRaw>(),
+                ),
+                0
+            );
+            let mut flow_out = FluidFlowParamsRaw::default();
+            assert_eq!(
+                cx_fluid_pack_flow_params(
+                    0.0,
+                    -2.0,
+                    0.0,
+                    0,
+                    0,
+                    0,
+                    0.0,
+                    0,
+                    1.3,
+                    1,
+                    1,
+                    &raw mut flow_out,
+                ),
+                1
+            );
+            assert_eq!(flow_out.flow, [0.0, -1.0, 2.0, 0.0]);
+            assert!((flow_out.tune[0] - 0.65).abs() < 1e-5);
+            assert!((flow_out.tune[1] - 1.3).abs() < 1e-5);
+            assert_eq!(flow_out.tune[2], 2.0);
+            assert_eq!(flow_out.tune[3], 1.0);
         }
     }
 }

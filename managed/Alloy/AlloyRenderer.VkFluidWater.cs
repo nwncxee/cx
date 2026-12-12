@@ -20,13 +20,14 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>One subdivided water tile run sharing texture, blend mode, and cull state, with world bounding sphere for zero-stutter frustum culling.</summary>
+    /// <summary>One subdivided water tile run sharing texture, blend mode, cull, and MTR flow state, with world bounding sphere for zero-stutter frustum culling.</summary>
     private struct SubdivRun
     {
-        public int Tex, BlendKey, FirstVert, VertCount;
+        public int Tex, BlendKey, FirstVert, VertCount, FlowMapTex;
         public CullMode Cull;
         public Vector3 Center;
         public float Radius;
+        public Vector4 Flow, FlowTune;
     }
 
     /// <summary>GPU state for the FFT ocean, interactive ripple sim, subdivided water VBO, and ballistic splash passes on one device.</summary>
@@ -35,6 +36,8 @@ public sealed unsafe partial class AlloyRenderer
         public VkBackend? Dev;
         public VkProg? WaterProg;
         public int ViewLoc = -1, ProjLoc = -1, NearFar = -1, EnvOk = -1, Splash = -1, CubeCount = -1;
+        public int FlowLoc = -1, FlowTuneLoc = -1;
+        public readonly Dictionary<string, TexId> FlowMapCache = new(StringComparer.OrdinalIgnoreCase);
 
         public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, RipCs, PartCs;
         public VkProg? PartProg;
@@ -193,6 +196,9 @@ public sealed unsafe partial class AlloyRenderer
         s.DripTailFrames = 0;
         s.PartsCleared = false;
         s.Logged = false;
+        foreach (TexId tid in s.FlowMapCache.Values)
+            if (!tid.IsNull) TexRegistry.Release(tid);
+        s.FlowMapCache.Clear();
         FluidWater.Reset();
     }
 
@@ -280,6 +286,8 @@ public sealed unsafe partial class AlloyRenderer
             s.EnvOk = LooseBlock.Loc("uEnvOk");
             s.Splash = LooseBlock.Loc("uSplash");
             s.CubeCount = LooseBlock.Loc("uLocalCubes");
+            s.FlowLoc = LooseBlock.Loc("uFlFlow");
+            s.FlowTuneLoc = LooseBlock.Loc("uFlFlowTune");
         });
         return true;
     }
@@ -297,9 +305,79 @@ public sealed unsafe partial class AlloyRenderer
         LooseBlock.Set(p.Capture, _capturing ? (_planar ? 2 : 1) : 0);
         LooseBlock.Set(s.EnvOk, w.EnvLive ? 1 : 0);
         LooseBlock.Set(s.Splash, Weather.SplashRate(_capturing));
+        LooseBlock.Set(s.FlowLoc, 0f, 0f, 0f, 0f);
+        LooseBlock.Set(s.FlowTuneLoc, 1f, 1f, 0f, 0f);
         UploadFeatureTerms(p.F, viewport);
         LooseBlock.Set(p.F.Now, VkFrameNow);
         BindPass(s.CubeCount, viewport, near, far);
+    }
+
+    /// <summary>Acquire and cache an optional MTR <c>texture12</c> flowmap resref, returning its resident texture id or 0 while loading.</summary>
+    private static int VkFluidResolveFlowMapTex(VkFluidWaterState s, string resref)
+    {
+        if (resref.Length == 0) return 0;
+        if (!s.FlowMapCache.TryGetValue(resref, out TexId id))
+        {
+            id = TexRegistry.Acquire(resref, TexKind.Plain);
+            s.FlowMapCache[resref] = id;
+        }
+        return !id.IsNull && TexRegistry.TryDrawable(id, out uint texName, out _) ? (int)texName : 0;
+    }
+
+    /// <summary>Compute representative horizontal world flow velocity <c>(vx, vy)</c> for one water mesh box so the
+    /// local ripple compute shader (<c>cx_flrip_cs</c>) advects wakes and obstacle foam in the authored river direction.</summary>
+    private static Vector2 FluidComputeBoxWorldFlow(
+        Vector4 flow, in Matrix4x4 m, float[] verts, int strideFloats, int vertCount, ushort[] indices, int idxCount)
+    {
+        float speed = flow.Z;
+        if (speed < 0.01f) return Vector2.Zero;
+        int space = (int)MathF.Round(flow.W);
+        if (space == 2) // world XY
+            return new Vector2(flow.X * speed, flow.Y * speed);
+        if (space == 1) // mesh-local XY
+        {
+            Vector3 dW = Vector3.TransformNormal(new Vector3(flow.X, flow.Y, 0f), m);
+            float len = MathF.Sqrt(dW.X * dW.X + dW.Y * dW.Y);
+            return len > 1e-4f ? new Vector2(dW.X * (speed / len), dW.Y * (speed / len)) : Vector2.Zero;
+        }
+        // space == 0 (UV space): accumulate dP/du and dP/dv over horizontal triangles.
+        if (strideFloats < 8 || idxCount < 3) return Vector2.Zero;
+        Vector2 sumDir = Vector2.Zero;
+        for (int t = 0; t + 2 < idxCount; t += 3)
+        {
+            int i0 = indices[t], i1 = indices[t + 1], i2 = indices[t + 2];
+            if ((uint)i0 >= (uint)vertCount || (uint)i1 >= (uint)vertCount || (uint)i2 >= (uint)vertCount) continue;
+            int o0 = i0 * strideFloats, o1 = i1 * strideFloats, o2 = i2 * strideFloats;
+            Vector3 p0 = Vector3.Transform(new Vector3(verts[o0], verts[o0 + 1], verts[o0 + 2]), m);
+            Vector3 p1 = Vector3.Transform(new Vector3(verts[o1], verts[o1 + 1], verts[o1 + 2]), m);
+            Vector3 p2 = Vector3.Transform(new Vector3(verts[o2], verts[o2 + 1], verts[o2 + 2]), m);
+            Vector3 e1 = p1 - p0, e2 = p2 - p0;
+            Vector3 n = Vector3.Cross(e1, e2);
+            float nLen = n.Length();
+            if (nLen <= 1e-5f || MathF.Abs(n.Z) <= 0.65f * nLen) continue;
+            float du1 = verts[o1 + 6] - verts[o0 + 6], dv1 = verts[o1 + 7] - verts[o0 + 7];
+            float du2 = verts[o2 + 6] - verts[o0 + 6], dv2 = verts[o2 + 7] - verts[o0 + 7];
+            float det = du1 * dv2 - du2 * dv1;
+            if (MathF.Abs(det) <= 1e-7f) continue;
+            float invDet = 1f / det;
+            Vector2 tW = new((dv2 * e1.X - dv1 * e2.X) * invDet, (dv2 * e1.Y - dv1 * e2.Y) * invDet);
+            Vector2 bW = new((-du2 * e1.X + du1 * e2.X) * invDet, (-du2 * e1.Y + du1 * e2.Y) * invDet);
+            float tLen = tW.Length(), bLen = bW.Length();
+            if (tLen > 1e-5f) tW /= tLen;
+            if (bLen > 1e-5f) bW /= bLen;
+            Vector2 dir = tW * flow.X + bW * flow.Y;
+            sumDir += dir * nLen;
+        }
+        float sLen = sumDir.Length();
+        return sLen > 1e-4f ? sumDir * (speed / sLen) : Vector2.Zero;
+    }
+
+    private static ulong FluidSigMixVec4(ulong h, Vector4 v)
+    {
+        h = FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.X));
+        h = FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.Y));
+        h = FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.Z));
+        return FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.W));
     }
 
     /// <summary>FNV-1a mix helper for scene water mesh subdivision signature checks.</summary>
@@ -348,11 +426,17 @@ public sealed unsafe partial class AlloyRenderer
             if (tex <= 0) tex = fallbackTex;
             int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
             uint cull = (uint)(_oNoCull[slot] ? CullMode.None : CullMode.Back);
+            FluidWater.ResolveFlow(DrawRecipe.Mtr(recipe), out Vector4 sigFlow, out Vector4 sigTune, out string sigFlowMap);
+            int sigFlowTex = sigFlowMap.Length > 0 ? VkFluidResolveFlowMapTex(s, sigFlowMap) : 0;
+            if (sigFlowTex == 0) sigTune.W = 0f;
             sig = FluidSigMix(sig, (uint)slot);
             sig = FluidSigMix(sig, (uint)range);
             sig = FluidSigMix(sig, MeshArena.SigOf(range));
             sig = FluidSigMix(sig, (uint)tex);
             sig = FluidSigMix(sig, (uint)((blendKey << 2) | (int)cull));
+            sig = FluidSigMixVec4(sig, sigFlow);
+            sig = FluidSigMixVec4(sig, sigTune);
+            sig = FluidSigMix(sig, (uint)sigFlowTex);
         }
         if (sig == s.SubdivSig && !s.SubdivVbo.IsNull && s.SubdivReady)
         {
@@ -407,6 +491,9 @@ public sealed unsafe partial class AlloyRenderer
             if (tex <= 0) tex = fallbackTex;
             int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
             CullMode cull = _oNoCull[slot] ? CullMode.None : CullMode.Back;
+            FluidWater.ResolveFlow(DrawRecipe.Mtr(recipe), out Vector4 runFlow, out Vector4 runTune, out string flowMapName);
+            int flowMapTex = flowMapName.Length > 0 ? VkFluidResolveFlowMapTex(s, flowMapName) : 0;
+            if (flowMapTex == 0) runTune.W = 0f;
 
             Matrix4x4 m = SceneDb.PartWorld[part];
             float sx = new Vector3(m.M11, m.M12, m.M13).Length();
@@ -452,6 +539,9 @@ public sealed unsafe partial class AlloyRenderer
                 }
                 if (bZCount > 0 && bMaxX > bMinX + 0.05f && bMaxY > bMinY + 0.05f)
                 {
+                    Vector2 boxFlow = runFlow.Z >= 0.01f
+                        ? FluidComputeBoxWorldFlow(runFlow, in m, s.MirrorVertScratch, strideFloats, vertCount, s.MirrorIdxScratch, idxCount)
+                        : Vector2.Zero;
                     if (boxCount >= s.WaterBoxScratch.Length)
                         Array.Resize(ref s.WaterBoxScratch, Math.Max(32, s.WaterBoxScratch.Length * 2));
                     s.WaterBoxScratch[boxCount++] = new FluidWaterBox
@@ -461,6 +551,10 @@ public sealed unsafe partial class AlloyRenderer
                         MinY = bMinY,
                         MaxY = bMaxY,
                         WaterZ = (float)(bZSum / bZCount),
+                        FlowVx = boxFlow.X,
+                        FlowVy = boxFlow.Y,
+                        FlowTurb = runTune.X,
+                        FlowFoam = runTune.Y,
                     };
                 }
             }
@@ -520,6 +614,9 @@ public sealed unsafe partial class AlloyRenderer
                     VertCount = written,
                     Center = boundsCenter,
                     Radius = boundsRad,
+                    Flow = runFlow,
+                    FlowTune = runTune,
+                    FlowMapTex = flowMapTex,
                 };
             }
         }
@@ -709,8 +806,9 @@ public sealed unsafe partial class AlloyRenderer
             s.PartsCleared = true;
         }
 
-        // 1. Sync subdivided scene water VBO FIRST so refWaterZ reflects the live water meshes.
+        // 1. Sync subdivided scene water VBO FIRST so refWaterZ and river boxes reflect the live water meshes.
         VkFluidSubdivSync(vk, s, _gBlendEnd, _gWaterEnd, log);
+        FluidWater.UpdateRiverFocus(PlayerPos);
 
         int blockBytes = Std140.BlockBytes<FluidBlock>();
         int align = Math.Max(vk.UniformAlign, FluidUboAlignFloor);
@@ -1287,11 +1385,14 @@ public sealed unsafe partial class AlloyRenderer
         side.BindVertexBuffer(s.SubdivVbo);
         var depthState = new DepthState(true, true, WorldDepth.NearerOrEqual);
 
-        int boundTex = -1, boundBlend = -1;
+        int boundTex = -1, boundBlend = -1, boundFlowMap = -1;
         CullMode boundCull = (CullMode)255;
+        Vector4 boundFlow = new(float.NaN), boundFlowTune = new(float.NaN);
+        Vector4 stagedFlow = Vector4.Zero, stagedFlowTune = new(1f, 1f, 0f, 0f);
         int coalFirst = 0, coalCount = 0;
         bool drewAny = false;
         bool nearWater = FluidWater.CameraNearWater;
+        Span<ImageBinding> flowOwn = stackalloc ImageBinding[1];
 
         for (int r = 0; r < s.SubdivRunCount; r++)
         {
@@ -1299,8 +1400,9 @@ public sealed unsafe partial class AlloyRenderer
             if (run.VertCount <= 0 || !FluidSphereInFrustum(planes, run.Center, run.Radius)) continue;
 
             CullMode effCull = nearWater ? CullMode.None : run.Cull;
-            if (coalCount > 0 && run.Tex == boundTex && run.BlendKey == boundBlend && effCull == boundCull
-                && run.FirstVert == coalFirst + coalCount)
+            bool sameState = run.Tex == boundTex && run.BlendKey == boundBlend && effCull == boundCull
+                          && run.FlowMapTex == boundFlowMap && run.Flow == boundFlow && run.FlowTune == boundFlowTune;
+            if (coalCount > 0 && sameState && run.FirstVert == coalFirst + coalCount)
             {
                 coalCount += run.VertCount;
                 continue;
@@ -1314,17 +1416,45 @@ public sealed unsafe partial class AlloyRenderer
                 coalCount = 0;
             }
 
-            if (run.Tex != boundTex || run.BlendKey != boundBlend || effCull != boundCull)
+            if (!sameState)
             {
                 PipelineId pipe = VkFluidSubdivPipe(vk, s, p, run.BlendKey, effCull);
                 if (pipe.IsNull) continue;
-                VkBindSet(side, p, c, loose, pass, c.Slots, run.Tex, default, default, default, VkBindBy.Colour);
+                if (run.Flow != stagedFlow || run.FlowTune != stagedFlowTune)
+                {
+                    LooseBlock.Capture(p.Members, p.Block);
+                    try
+                    {
+                        LooseBlock.Set(s.FlowLoc, run.Flow.X, run.Flow.Y, run.Flow.Z, run.Flow.W);
+                        LooseBlock.Set(s.FlowTuneLoc, run.FlowTune.X, run.FlowTune.Y, run.FlowTune.Z, run.FlowTune.W);
+                    }
+                    finally { LooseBlock.EndCapture(); }
+                    int nextLoose = VkArena(p.Block);
+                    if (nextLoose < 0) continue;
+                    loose = nextLoose;
+                    stagedFlow = run.Flow;
+                    stagedFlowTune = run.FlowTune;
+                }
+                ReadOnlySpan<ImageBinding> sampledOwn = default;
+                if (run.FlowMapTex != 0)
+                {
+                    ImageId fImg = VkTextures.Image(run.FlowMapTex);
+                    if (!fImg.IsNull)
+                    {
+                        flowOwn[0] = new ImageBinding(TextureSlots.FluidFlowMap, fImg, VkTextures.SamplerId(run.FlowMapTex));
+                        sampledOwn = flowOwn;
+                    }
+                }
+                VkBindSet(side, p, c, loose, pass, c.Slots, run.Tex, default, default, sampledOwn, VkBindBy.Colour);
                 side.SetPipeline(pipe);
                 side.SetDepthState(depthState);
                 side.SetRasterState(new RasterState(effCull));
                 boundTex = run.Tex;
                 boundBlend = run.BlendKey;
                 boundCull = effCull;
+                boundFlowMap = run.FlowMapTex;
+                boundFlow = run.Flow;
+                boundFlowTune = run.FlowTune;
                 Counters._batches++;
             }
 
