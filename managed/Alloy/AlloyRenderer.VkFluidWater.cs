@@ -743,10 +743,12 @@ public sealed unsafe partial class AlloyRenderer
 
         FluidBlock lastFb;
         bool hadReset = simCleared;
+        bool fftCold = !s.FftInitialized;
         if (substeps == 0)
         {
             FluidWater.PackBlock(out lastFb, 0, consumeReset: false);
             if (simCleared) lastFb.Counts.Z |= FluidWater.FlagReset;
+            if (fftCold) lastFb.Counts.Z |= FluidWater.FlagFftReset;
             hadReset |= (lastFb.Counts.Z & FluidWater.FlagReset) != 0;
             Span<byte> dst = s.UboStage.AsSpan(0, blockBytes);
             dst.Clear();
@@ -760,6 +762,7 @@ public sealed unsafe partial class AlloyRenderer
             {
                 FluidWater.PackBlock(out FluidBlock fb, k, consumeReset: k == substeps - 1);
                 if (k == 0 && simCleared) fb.Counts.Z |= FluidWater.FlagReset;
+                if (k == substeps - 1 && fftCold) fb.Counts.Z |= FluidWater.FlagFftReset;
                 if ((fb.Counts.Z & FluidWater.FlagReset) != 0) hadReset = true;
                 Span<byte> dst = s.UboStage.AsSpan(k * stride, blockBytes);
                 dst.Clear();

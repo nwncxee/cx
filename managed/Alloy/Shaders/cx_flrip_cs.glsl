@@ -422,11 +422,11 @@ void main()
         foamAdd += clamp(washDrive * 1.3, 0.10, 2.0) * (wallEdge * openness);
     }
 
-    // (iii) Breaking ocean whitecap crests (open windy seas only).
-    if (fftReady && fold > 0.28 && openness > 0.35 && uFlWind.z > 0.35)
+    // (iii) Breaking ocean whitecap crests (open windy seas only; Dz0 gate targets live crests, not trailing wakes).
+    if (fftReady && fold > 0.45 && Dz0 > 0.08 && openness > 0.35 && uFlWind.z > 0.35)
     {
-        float capBoost = clamp(smoothstep(0.35, 1.85, uFlWind.z) * openness * 1.35, 0.0, 1.5);
-        foamAdd += clamp((fold - 0.28) * 2.4, 0.0, 1.9) * capBoost;
+        float capBoost = clamp(smoothstep(0.35, 1.85, uFlWind.z) * openness * 1.15, 0.0, 1.35);
+        foamAdd += clamp((fold - 0.45) * 2.1, 0.0, 1.6) * capBoost;
     }
 
     float foam = clamp(prevFoam * exp(-0.34 * dt) * mix(0.65, 1.0, sponge) + foamAdd * dt, 0.0, 1.0);
@@ -618,11 +618,11 @@ void main()
             }
         }
 
-        // (C) High-wind breaking FFT crests: sea spray torn off steep whitecaps in genuine storms only.
-        if (fftReady && uFlWind.z > 0.85 && fold > 0.55)
+        // (C) High-wind breaking FFT crests: sea spray torn off live steep whitecaps in genuine storms only.
+        if (fftReady && uFlWind.z > 0.85 && fold > 0.62 && Dz0 > 0.12)
         {
             float r0 = CxRipRand(uvec3(uvec2(tc), seedBase + 29u));
-            float crestProb = clamp((fold - 0.45) * (uFlWind.z - 0.65) * 0.018 * uFlLook.w, 0.0, 0.022);
+            float crestProb = clamp((fold - 0.52) * (uFlWind.z - 0.65) * 0.018 * uFlLook.w, 0.0, 0.022);
             if (r0 < crestProb)
             {
                 float r1 = CxRipRand(uvec3(uvec2(tc), seedBase + 30u));

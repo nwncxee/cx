@@ -580,8 +580,18 @@ void main()
         float shoreBand = (1.0 - smoothstep(0.0, 0.38, vertDepth)) * flatFactor * min(surfEnergy, 1.0);
         float contactMask = max(shoreBand, obsEdge * (0.82 * min(surfEnergy, 1.0))) * flatFactor;
 
-        // Fast early-out skips 6-tap multi-octave lace & foam shading on calm deep open water (~70% of pixels).
-        if (advRaw > 0.03 || contactMask > 0.03 || vFold > 0.17 || flatFactor < 0.99)
+        // Per-pixel persistent FFT whitecap & trailing wake field (covers entire open sea to the horizon).
+        float seaFoam = 0.0;
+        if (fftReady && openSurf > 0.01 && flatFactor > 0.01)
+        {
+            vec2 uvFoam = (vBaseXY + foamWarp * 0.45) / max(uFlOcean.x, 1.0);
+            float pf = texture(uFlOceanC0, uvFoam).a;
+            if (!isnan(pf) && !isinf(pf))
+                seaFoam = clamp(pf, 0.0, 1.0) * openSurf;
+        }
+
+        // Fast early-out skips 6-tap multi-octave lace & foam shading on calm deep open water (~65% of pixels).
+        if (advRaw > 0.03 || contactMask > 0.03 || seaFoam > 0.08 || flatFactor < 0.99)
         {
             float lace = CxFlFoamLace(vBaseXY + foamWarp * 0.35, drift, simT);
             float advFoam = clamp(advRaw, 0.0, 1.0) * (0.58 + 0.58 * lace) * 1.15;
@@ -589,9 +599,25 @@ void main()
             float surge = clamp(0.68 + vDispZ * 3.8 + 0.28 * sin(simT * 2.2 - vertDepth * 10.0), 0.25, 1.45);
             float contactFoam = contactMask * surge * smoothstep(0.20, 0.76, lace) * 0.95;
 
-            // Source 3: Open-water FFT Jacobian breaking whitecaps scaling with live wind & basin openness.
-            float windWaveGate = clamp((0.22 + 0.85 * smoothstep(0.15, 1.65, windMag)) * openSurf, 0.0, 1.45);
-            float crestFoam = smoothstep(0.18, 0.78, vFold) * windWaveGate * smoothstep(0.24, 0.78, lace) * 0.88;
+            // Source 3: Open-sea breaking whitecap crowns + wind-stretched lingering foam trails (Langmuir veils).
+            // Non-commensurate ~90 m patch modulation erases 48 m FFT tile repetition across vast horizons.
+            float macroPatch = 0.58 + 0.62 * texture(uNoise, vBaseXY * 0.011 - windDir * (simT * 0.012)).r;
+            float seaF = clamp(seaFoam * macroPatch, 0.0, 1.25);
+            float openSeaGate = smoothstep(0.22, 0.72, openness);
+            float seaWindGate = clamp((0.42 + 0.92 * smoothstep(0.05, 1.55, windMag)) * openSeaGate, 0.0, 1.45);
+            float distFoam = mix(1.0, 0.68, smoothstep(45.0, 130.0, viewDist));
+
+            float crestElev = smoothstep(-0.04, 0.22, vDispZ);
+            float crestCrown = smoothstep(0.28, 0.80, seaF) * (0.35 + 0.65 * crestElev)
+                             * smoothstep(0.22, 0.74, lace) * seaWindGate * distFoam * 0.95;
+
+            vec2 wPerpF = vec2(-windDir.y, windDir.x);
+            vec2 pWind = vec2(dot(vBaseXY, windDir) * 0.16 - simT * 0.025, dot(vBaseXY, wPerpF) * 0.68);
+            float streakN = texture(uNoise, pWind + foamWarp * 0.18).r;
+            float streakWeb = 1.0 - abs(streakN * 2.0 - 1.0);
+            float foamVeil = smoothstep(0.09, 0.56, seaF) * smoothstep(0.28, 0.84, streakWeb * (0.55 + 0.65 * lace))
+                           * seaWindGate * distFoam * 0.52;
+            float crestFoam = max(crestCrown, foamVeil);
 
             // Source 4: Vertical waterfall cascade foam.
             float fallFoam = (1.0 - flatFactor) * (0.32 + 0.44 * lace);

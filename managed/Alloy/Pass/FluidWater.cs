@@ -126,7 +126,7 @@ internal static partial class FluidWater
     internal const int MaxParticles = 8192;
     internal const float FixedDt = 1f / 60f;
     internal const int MaxSubstepsCap = 3;
-    internal const int FlagReset = 1, FlagSplashes = 2, FlagFftReady = 4, FlagObsReady = 8;
+    internal const int FlagReset = 1, FlagSplashes = 2, FlagFftReady = 4, FlagObsReady = 8, FlagFftReset = 16;
     internal const float ObsZBelowM = 6f, ObsZAboveM = 10f;
 
     internal const string ShdFftInitCs = "cx_flfft_init_cs";
