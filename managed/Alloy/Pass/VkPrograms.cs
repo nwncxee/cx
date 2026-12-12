@@ -362,6 +362,22 @@ internal static class VkPrograms
             check.Expect(frags.TryGetValue(plain, out byte[]? a) && frags.TryGetValue(Glow(plain), out byte[]? g)
                          && !a.AsSpan().SequenceEqual(g), $"{Glow(plain)} compiles to a fragment stage of its own, apart from {plain}'s");
         }
+        VkProgramText litBlended = Text(Id.LitBlended, log, embeddedOnly: true);
+        int blAt = litBlended.Fs.IndexOf("#elif defined(CX_BLENDED_LIT)", StringComparison.Ordinal);
+        int blEnd = blAt >= 0 ? litBlended.Fs.IndexOf("\n#else\n", blAt, StringComparison.Ordinal) : -1;
+        string blWalk = blAt >= 0 && blEnd > blAt ? litBlended.Fs[blAt..blEnd] : "";
+        int blFaceCut = blWalk.IndexOf("if (tWrap <= ndlCut && cxTransl <= 0.0 && slot != -2) continue;", StringComparison.Ordinal);
+        int blGamma = blWalk.IndexOf("CxLightLinear(cs.rgb)", StringComparison.Ordinal);
+        check.Expect(litBlended.Error == null
+                     && litBlended.Fs.Contains("#define CX_BLENDED_LIT 1", StringComparison.Ordinal)
+                     && litBlended.Fs.Contains("#define CX_NO_HOT 1", StringComparison.Ordinal)
+                     && !litBlended.Fs.Contains("#define CX_GLOW_WRITE 1", StringComparison.Ordinal)
+                     && !litBlended.Fs.Contains(Programs.SunSoftDefine, StringComparison.Ordinal)
+                     && blWalk.Length > 0
+                     && !blWalk.Contains("CxLightImportance(", StringComparison.Ordinal)
+                     && blFaceCut >= 0 && blGamma > blFaceCut
+                     && blWalk.Contains("if (wantSpec)", StringComparison.Ordinal),
+            "LitBlended drops relMax pre-walk, culls back-facing lights before gamma decode, and gates bare-matte specular");
         VkProgramText litGlow = Text(Id.LitGlow, log, embeddedOnly: true);
         check.Expect(litGlow.Error == null
                      && litGlow.Fs.Contains("#define CX_BLENDED_LIT 1", StringComparison.Ordinal)

@@ -704,6 +704,7 @@ def programs(g):
         # CX-188: the deferred twin -- the same two defines Programs.WithDeferred injects, in the same place
         "clustered lit (deferred twin)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DEFERRED 1\n#define CX_GBUF_OUT 1\n", 1)),
         "clustered lit (decal layer writer)": (g["cx_ownlit_vs"], g["cx_ownlit_fs"].replace("#version 460 core\n", "#version 460 core\n#define CX_DECAL_WRITE 1\n", 1)),
+        "clustered lit (blended)": (g["cx_ownlit_vs"], define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1")),
         "clustered lit (glow)": (g["cx_ownlit_vs"], define(define(define(nosun(g["cx_ownlit_fs"]), "CX_NO_HOT 1"), "CX_BLENDED_LIT 1"), "CX_GLOW_WRITE 1")),
         "coverage layer seed": (g["cx_fullscreen_v"], g["cx_a2cseed_f"]),
         "coverage layer depth": (g["cx_fullscreen_v"], g["cx_a2cdepth_f"]),
