@@ -10,10 +10,10 @@ use core::mem::size_of;
 use cx_core::fluid_water::{
     FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
     MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut,
-    camera_submerge_frac_milli, camera_underwater_active, fluid_flow_solver_iters,
-    pack_fluid_flow_params, pack_wet_ext2_y_f32, quality_spec, step_camera_lens_wet,
-    step_wet_object_f32, subdiv_stride_valid, subdivide_water_triangles, ubo_slice_offset,
-    ubo_slice_stride, underwater_audio_muffle_milli,
+    camera_submerge_frac_milli, camera_underwater_active, count_subdiv_water_verts,
+    fluid_flow_solver_iters, pack_fluid_flow_params, pack_wet_ext2_y_f32, quality_spec,
+    step_camera_lens_wet, step_wet_object_f32, subdiv_next_edge_mm, subdiv_stride_valid,
+    subdivide_water_triangles, ubo_slice_offset, ubo_slice_stride, underwater_audio_muffle_milli,
 };
 
 #[inline]
@@ -234,6 +234,48 @@ pub unsafe extern "C" fn cxrs_fluid_water_set_obs_ready(core: *mut FluidWaterCor
     if !core.is_null() && core.is_aligned() {
         unsafe { (*core).set_obs_ready(ready != 0) };
     }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_subdiv_count(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    world_scale: f32,
+    max_edge_m: f32,
+) -> u32 {
+    if !subdiv_stride_valid(vert_stride_floats) || vert_count == 0 || index_count < 3 {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+
+    count_subdiv_water_verts(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        world_scale,
+        max_edge_m,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_subdiv_next_edge_mm(
+    cur_edge_mm: u32,
+    exact_verts: u32,
+    max_verts: u32,
+) -> u32 {
+    subdiv_next_edge_mm(cur_edge_mm, exact_verts, max_verts)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -875,6 +917,48 @@ mod tests {
             assert!((flow_out.tune[1] - 1.3).abs() < 1e-5);
             assert_eq!(flow_out.tune[2], 2.0);
             assert_eq!(flow_out.tune[3], 1.0);
+
+            // Exact dry-run subdivision counter + monotonic edge stepper FFI guards.
+            assert_eq!(
+                cxrs_fluid_water_subdiv_count(core::ptr::null(), 8, 3, valid_idx.as_ptr(), 3, 1.0, 0.5),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_subdiv_count(
+                    mis_f32.ptr::<f32>(),
+                    8,
+                    3,
+                    valid_idx.as_ptr(),
+                    3,
+                    1.0,
+                    0.5,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_subdiv_count(
+                    valid_verts.as_ptr(),
+                    8,
+                    3,
+                    mis_u16.ptr::<u16>(),
+                    3,
+                    1.0,
+                    0.5,
+                ),
+                0
+            );
+            let cnt = cxrs_fluid_water_subdiv_count(
+                valid_verts.as_ptr(),
+                8,
+                3,
+                valid_idx.as_ptr(),
+                3,
+                1.0,
+                0.5,
+            );
+            assert!(cnt >= 3 && cnt % 3 == 0);
+            assert_eq!(cxrs_fluid_water_subdiv_next_edge_mm(500, 100, 1000), 500);
+            assert!(cxrs_fluid_water_subdiv_next_edge_mm(380, 1500, 1000) > 380);
         }
     }
 }

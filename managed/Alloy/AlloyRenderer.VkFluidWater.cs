@@ -78,9 +78,12 @@ public sealed unsafe partial class AlloyRenderer
         public long SubdivVboCap;
         public ulong SubdivSig;
         public int SubdivRunCount, SubdivVertCount;
+        public float SubdivMaxEdge;
         public bool SubdivReady;
         public SubdivRun[] SubdivRuns = [];
         public CxFluidWaterVert[] SubdivVerts = [];
+        public int[] SubdivSlotScratch = [];
+        public readonly Dictionary<long, uint> SubdivCountCache = new();
         public float[] MirrorVertScratch = [];
         public ushort[] MirrorIdxScratch = [];
 
@@ -112,8 +115,9 @@ public sealed unsafe partial class AlloyRenderer
     private const int FluidSplashArenaBytes = 1 << 12;
     /// <summary>Bytes per subdivided water vertex (<see cref="CxFluidWaterVert"/>: pos3, uv2, nrm3, slot1).</summary>
     private const int FluidSubdivVertBytes = 36;
-    /// <summary>Hard cap on cached subdivided water vertices (650K verts = 23 MB) so massive ocean maps stay fast and never OOM.</summary>
-    private const int FluidSubdivMaxVerts = 650_000;
+    /// <summary>Hard cap on cached subdivided water vertices (1M verts = 37.7 MB) so large coastal+river maps
+    /// stay finely subdivided uniformly across every tile without ever starving trailing tiles.</summary>
+    private const int FluidSubdivMaxVerts = 1_048_576;
 
     private static VkFluidWaterState _vkFluid = new();
 
@@ -418,7 +422,7 @@ public sealed unsafe partial class AlloyRenderer
 
         ulong sig = FluidSigMix(14695981039346656037UL, (ulong)FluidWater.QualityTier);
         bool blend = AlloyClasses.Blends((byte)AlloyClass.Water);
-        int totalInputTris = 0;
+        int slotCount = 0;
         for (int k = wFrom; k < wTo; k++)
         {
             int slot = _order[k];
@@ -438,8 +442,9 @@ public sealed unsafe partial class AlloyRenderer
 
             int range = DrawRecipe.Range(recipe);
             if (range <= 0) continue;
-            if (MeshArenaDraw.Draw(range, 0, out int rangeIdxCount, out _, out _) && rangeIdxCount >= 3)
-                totalInputTris += rangeIdxCount / 3;
+            if (slotCount >= s.SubdivSlotScratch.Length)
+                Array.Resize(ref s.SubdivSlotScratch, Math.Max(64, s.SubdivSlotScratch.Length * 2));
+            s.SubdivSlotScratch[slotCount++] = slot;
             int tex = _recTid[slot];
             if (tex <= 0) tex = fallbackTex;
             int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
@@ -466,7 +471,6 @@ public sealed unsafe partial class AlloyRenderer
         int totalVerts = 0;
         int runCount = 0;
         int boxCount = 0;
-        int remainingInputTris = totalInputTris;
         float nearestWaterZ = 0f;
         float nearestWaterDistSq = float.MaxValue;
         Vector3 focus = PlayerPos;
@@ -474,31 +478,60 @@ public sealed unsafe partial class AlloyRenderer
         double waterZSum = 0.0;
         int waterZCount = 0;
 
-        // Scale target edge length from actual input triangle count (merged or per-tile) so large ocean/river
-        // meshes stay evenly subdivided inside FluidSubdivMaxVerts without ever starving trailing triangles.
-        float maxEdge = FluidWater.MaxEdgeMeters;
-        const float triAreaM2 = 50f;
-        float estVerts = totalInputTris * MathF.Min(triAreaM2 / MathF.Max(maxEdge * maxEdge * 0.43f, 0.02f), 1024f) * 3f;
-        if (estVerts > FluidSubdivMaxVerts * 0.72f)
-            maxEdge *= MathF.Sqrt(estVerts / (FluidSubdivMaxVerts * 0.72f));
+        // Solve for the finest UNIFORM maxEdge across all water tiles via exact Rust dry-run counts
+        // (cached per unique (range, worldScale) so shared tile meshes count once). Longest-edge
+        // bisection jumps by 2x at discrete power-of-2 thresholds; solving the exact total before
+        // emitting guarantees EVERY tile finishes at the identical maxEdge with zero starvation and
+        // zero inter-tile T-junction seam cracks.
+        uint edgeMm = (uint)Math.Clamp((int)MathF.Round(FluidWater.MaxEdgeMeters * 1000f), 10, 10_000);
+        long exactVerts = 0;
+        for (int iter = 0; iter < 24; iter++)
+        {
+            s.SubdivCountCache.Clear();
+            exactVerts = 0;
+            float tryEdge = edgeMm * 0.001f;
+            for (int si = 0; si < slotCount; si++)
+            {
+                int slot = s.SubdivSlotScratch[si];
+                int recipe = _oDbRecipe[slot];
+                int part = _oDbPart[slot];
+                int range = DrawRecipe.Range(recipe);
+                Matrix4x4 pm = SceneDb.PartWorld[part];
+                float psx = new Vector3(pm.M11, pm.M12, pm.M13).Length();
+                float psy = new Vector3(pm.M21, pm.M22, pm.M23).Length();
+                float pScale = MathF.Max(MathF.Max(psx, psy), 0.1f);
+                long cacheKey = ((long)range << 32) | (uint)BitConverter.SingleToInt32Bits(pScale);
+                if (!s.SubdivCountCache.TryGetValue(cacheKey, out uint meshVerts))
+                {
+                    meshVerts = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int sf, out int vc,
+                                                          ref s.MirrorIdxScratch, out int ic)
+                        ? RustHost.FluidWaterSubdivCount(
+                            s.MirrorVertScratch.AsSpan(0, vc * sf), sf, vc,
+                            s.MirrorIdxScratch.AsSpan(0, ic), pScale, tryEdge)
+                        : 0u;
+                    s.SubdivCountCache[cacheKey] = meshVerts;
+                }
+                exactVerts += meshVerts;
+            }
+            if (exactVerts <= FluidSubdivMaxVerts || edgeMm >= 10_000u)
+                break;
+            uint nextMm = RustHost.FluidWaterSubdivNextEdgeMm(
+                edgeMm, (uint)Math.Min(exactVerts, (long)uint.MaxValue), (uint)FluidSubdivMaxVerts);
+            if (nextMm <= edgeMm) break;
+            edgeMm = nextMm;
+        }
 
-        for (int k = wFrom; k < wTo; k++)
+        float maxEdge = edgeMm * 0.001f;
+        int needBufCap = (int)Math.Min(Math.Max(exactVerts, 4096L), (long)FluidSubdivMaxVerts);
+        if (s.SubdivVerts.Length < needBufCap)
+            Array.Resize(ref s.SubdivVerts, needBufCap);
+
+        for (int si = 0; si < slotCount; si++)
         {
             if (totalVerts >= FluidSubdivMaxVerts) break;
-            int slot = _order[k];
-            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            int slot = s.SubdivSlotScratch[si];
             int recipe = _oDbRecipe[slot];
-            if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
-            if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
             int part = _oDbPart[slot];
-            if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f) continue;
-            DbId obj = SceneDb.PartObj[part];
-            if (!SceneDb.Objects.Valid(obj)) continue;
-            int o = obj.Index;
-            if (!SceneDb.ObjVisible[o]) continue;
-            DbId sc = SceneDb.ObjScene[o];
-            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
-            if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
 
             int range = DrawRecipe.Range(recipe);
             if (range <= 0 || !MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int strideFloats,
@@ -598,19 +631,7 @@ public sealed unsafe partial class AlloyRenderer
                 ? partRad * MathF.Max(MathF.Max(sx, sy), MathF.Max(sz, 1f)) + 3.0f
                 : 0f; // 0 = always draw (no bounds available)
 
-            int meshTris = idxCount / 3;
-            remainingInputTris = Math.Max(0, remainingInputTris - meshTris);
-            int reserveVerts = remainingInputTris * 3;
-            int maxForMesh = Math.Max(0, FluidSubdivMaxVerts - totalVerts - reserveVerts);
-            int roomWanted = (int)Math.Min((long)idxCount * 2048L, maxForMesh);
-            if (roomWanted <= 0) break;
-            int needCap = totalVerts + roomWanted;
-            if (s.SubdivVerts.Length < needCap)
-            {
-                int newCap = Math.Min(FluidSubdivMaxVerts, Math.Max(needCap, Math.Max(4096, s.SubdivVerts.Length * 2)));
-                Array.Resize(ref s.SubdivVerts, newCap);
-            }
-            int avail = Math.Min(s.SubdivVerts.Length - totalVerts, maxForMesh);
+            int avail = Math.Min(s.SubdivVerts.Length, FluidSubdivMaxVerts) - totalVerts;
             if (avail <= 0) break;
 
             int firstVert = totalVerts;
@@ -664,6 +685,7 @@ public sealed unsafe partial class AlloyRenderer
             s.SubdivSig = sig;
             s.SubdivRunCount = runCount;
             s.SubdivVertCount = totalVerts;
+            s.SubdivMaxEdge = maxEdge;
             s.SubdivReady = true;
         }
         else
@@ -672,6 +694,7 @@ public sealed unsafe partial class AlloyRenderer
             s.SubdivReady = false;
             s.SubdivRunCount = 0;
             s.SubdivVertCount = 0;
+            s.SubdivMaxEdge = 0f;
         }
     }
 
@@ -1051,7 +1074,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             s.Logged = true;
             log.Always($"AlloyRenderer: Vulkan fluid water is LIVE -- dual-cascade {FluidFftN}x{FluidFftN} FFT ocean, "
-                     + $"{gridSize}x{gridSize} ripple clipmap, {s.SubdivVertCount} subdivided water verts ({s.SubdivRunCount} run(s))"
+                     + $"{gridSize}x{gridSize} ripple clipmap, {s.SubdivVertCount} subdivided water verts ({s.SubdivRunCount} run(s), edge {s.SubdivMaxEdge:F2}m)"
                      + (s.ObsCaptured ? $", {s.ObsSize}x{s.ObsSize} obstacle heightmap" : "")
                      + (FluidWater.SplashesActive ? $", up to {FluidWater.ParticleCap} GPU splash particles" : ""));
         }

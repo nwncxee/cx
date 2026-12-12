@@ -294,7 +294,13 @@ internal static partial class FluidWater
         var outVerts = new CxFluidWaterVert[16384];
 
         const float maxEdge = 0.50f;
+        uint exactCount = RustHost.FluidWaterSubdivCount(quadVerts, 8, 4, quadIdx, 1f, maxEdge);
         int written = RustHost.FluidWaterSubdivide(quadVerts, 8, 4, quadIdx, 1f, maxEdge, 7f, outVerts);
+        check.Expect(exactCount == (uint)written,
+            $"exact dry-run subdiv count matches emitted vertices ({exactCount} == {written})");
+        uint steppedMm = RustHost.FluidWaterSubdivNextEdgeMm(380u, 1_500_000u, 1_048_576u);
+        check.Expect(steppedMm > 380u && RustHost.FluidWaterSubdivNextEdgeMm(500u, 400_000u, 1_048_576u) == 500u,
+            $"uniform edge stepper strictly coarsens when over budget (380mm -> {steppedMm}mm) and holds when within budget");
         bool edgesOk = written > 6 && written % 3 == 0;
         float worstEdge = 0f;
         for (int v = 0; v < written && edgesOk; v += 3)

@@ -88,7 +88,11 @@ pub const FLOW_MODE_OCEAN: u32 = 3;
 pub const FLOW_AUTO_RIVER_SPEED_MILLI: u32 = 50;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const SUBDIV_MAX_DEPTH: u32 = 11;
+pub const SUBDIV_MAX_DEPTH: u32 = 13;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SUBDIV_MIN_EDGE_MM: u32 = 10;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SUBDIV_MAX_EDGE_MM: u32 = 10_000;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const SUBDIV_VERT_BYTES: usize = 36;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -759,6 +763,56 @@ pub fn subdiv_stride_valid(vert_stride_floats: u32) -> bool {
     vert_stride_floats >= SUBDIV_MIN_STRIDE_FLOATS
 }
 
+/// Strictly monotonic uniform edge-length coarsener (in millimetres) used by `VkFluidSubdivSync`
+/// when a scene's exact subdivided vertex count exceeds `max_verts`.
+///
+/// Steps `cur_edge_mm` up cleanly past longest-edge bisection's `sqrt(2)` power-of-2 cliff
+/// (`+20%` per step, or `+42%` when at least 2x over budget) while clamping to
+/// `[SUBDIV_MIN_EDGE_MM, SUBDIV_MAX_EDGE_MM]`, guaranteeing finite termination with zero
+/// per-tile budget starvation.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r >= SUBDIV_MIN_EDGE_MM,
+        r <= SUBDIV_MAX_EDGE_MM,
+        (exact_verts <= max_verts || max_verts == 0) ==> (
+            r == (if cur_edge_mm < SUBDIV_MIN_EDGE_MM {
+                SUBDIV_MIN_EDGE_MM
+            } else if cur_edge_mm > SUBDIV_MAX_EDGE_MM {
+                SUBDIV_MAX_EDGE_MM
+            } else {
+                cur_edge_mm
+            })
+        ),
+        (exact_verts > max_verts && max_verts > 0 && cur_edge_mm < SUBDIV_MAX_EDGE_MM) ==> (
+            r > cur_edge_mm
+        ),
+))]
+pub fn subdiv_next_edge_mm(cur_edge_mm: u32, exact_verts: u32, max_verts: u32) -> u32 {
+    let cur = if cur_edge_mm < SUBDIV_MIN_EDGE_MM {
+        SUBDIV_MIN_EDGE_MM
+    } else if cur_edge_mm > SUBDIV_MAX_EDGE_MM {
+        SUBDIV_MAX_EDGE_MM
+    } else {
+        cur_edge_mm
+    };
+    if exact_verts <= max_verts || max_verts == 0 || cur >= SUBDIV_MAX_EDGE_MM {
+        return cur;
+    }
+    let over_2x = (exact_verts as u64) >= (max_verts as u64) * 2u64;
+    let factor: u64 = if over_2x { 142u64 } else { 120u64 };
+    let scaled = ((cur as u64) * factor + 99u64) / 100u64;
+    let stepped = if scaled <= (cur as u64) {
+        (cur as u64) + 1u64
+    } else {
+        scaled
+    };
+    if stepped > (SUBDIV_MAX_EDGE_MM as u64) {
+        SUBDIV_MAX_EDGE_MM
+    } else {
+        stepped as u32
+    }
+}
+
 /// Quantized discrete FFT ocean wind-change detector (units are `round(val * 1000)`).
 /// Returns `true` iff initial spectrum synthesis has not run yet or either wind direction
 /// or wind speed drifted by more than `FFT_WIND_QUANT_THRESHOLD` (~0.025).
@@ -963,6 +1017,207 @@ fn midpoint_vert(a: &SubdivWaterVert, b: &SubdivWaterVert, draw_slot: f32) -> Su
     }
 }
 
+#[derive(Copy, Clone, Default)]
+struct SubdivWorkTri {
+    a: SubdivWaterVert,
+    b: SubdivWaterVert,
+    c: SubdivWaterVert,
+    depth: u32,
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+fn subdiv_tri_is_horizontal(v0: &SubdivWaterVert, v1: &SubdivWaterVert, v2: &SubdivWaterVert) -> bool {
+    let e1x = v1.px - v0.px;
+    let e1y = v1.py - v0.py;
+    let e1z = v1.pz - v0.pz;
+    let e2x = v2.px - v0.px;
+    let e2y = v2.py - v0.py;
+    let e2z = v2.pz - v0.pz;
+    let fnx = e1y * e2z - e1z * e2y;
+    let fny = e1z * e2x - e1x * e2z;
+    let fnz = e1x * e2y - e1y * e2x;
+    let fn_len = sqrt_f32(fnx * fnx + fny * fny + fnz * fnz);
+    let face_horiz = fn_len > 1e-8 && (abs_f32(fnz) / fn_len) > 0.75;
+
+    let anx = v0.nx + v1.nx + v2.nx;
+    let any = v0.ny + v1.ny + v2.ny;
+    let anz = v0.nz + v1.nz + v2.nz;
+    let an_len = sqrt_f32(anx * anx + any * any + anz * anz);
+    let vtx_horiz = an_len > 1e-6 && (abs_f32(anz) / an_len) > 0.75;
+
+    face_horiz || vtx_horiz
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn subdiv_pick_longest_edge(tri: &SubdivWorkTri) -> (u8, f32) {
+    let l0 = edge_len_sq(&tri.a, &tri.b);
+    let l1 = edge_len_sq(&tri.b, &tri.c);
+    let l2 = edge_len_sq(&tri.c, &tri.a);
+
+    let mut best_edge = 0u8;
+    let mut best_len_sq = l0;
+    if edge_better(l1, &tri.b, &tri.c, best_len_sq, &tri.a, &tri.b) {
+        best_edge = 1;
+        best_len_sq = l1;
+    }
+    let (b0, b1) = if best_edge == 0 {
+        (&tri.a, &tri.b)
+    } else {
+        (&tri.b, &tri.c)
+    };
+    if edge_better(l2, &tri.c, &tri.a, best_len_sq, b0, b1) {
+        best_edge = 2;
+        best_len_sq = l2;
+    }
+    (best_edge, best_len_sq)
+}
+
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn subdiv_bisect_tri(tri: &SubdivWorkTri, best_edge: u8, slot: f32) -> (SubdivWorkTri, SubdivWorkTri) {
+    let next_depth = tri.depth + 1;
+    match best_edge {
+        0 => {
+            let m = midpoint_vert(&tri.a, &tri.b, slot);
+            (
+                SubdivWorkTri { a: tri.a, b: m, c: tri.c, depth: next_depth },
+                SubdivWorkTri { a: m, b: tri.b, c: tri.c, depth: next_depth },
+            )
+        }
+        1 => {
+            let m = midpoint_vert(&tri.b, &tri.c, slot);
+            (
+                SubdivWorkTri { a: tri.a, b: tri.b, c: m, depth: next_depth },
+                SubdivWorkTri { a: tri.a, b: m, c: tri.c, depth: next_depth },
+            )
+        }
+        _ => {
+            let m = midpoint_vert(&tri.c, &tri.a, slot);
+            (
+                SubdivWorkTri { a: tri.a, b: tri.b, c: m, depth: next_depth },
+                SubdivWorkTri { a: m, b: tri.b, c: tri.c, depth: next_depth },
+            )
+        }
+    }
+}
+
+/// Exact dry-run vertex counter for `subdivide_water_triangles`.
+///
+/// Runs the identical waterfall filter, longest-edge bisection predicate, and `SUBDIV_MAX_DEPTH`
+/// termination rule without writing any vertices, so `VkFluidSubdivSync` can solve for the finest
+/// uniform `max_edge_m` that fits every water tile inside `FluidSubdivMaxVerts` with zero per-tile
+/// starvation and zero inter-tile T-junction cracks.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn count_subdiv_water_verts(
+    verts: &[f32],
+    vert_stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    world_scale: f32,
+    max_edge_m: f32,
+) -> u32 {
+    if vert_stride_floats > (u32::MAX as usize)
+        || !subdiv_stride_valid(vert_stride_floats as u32)
+        || vert_count == 0
+        || indices.len() < 3
+    {
+        return 0;
+    }
+
+    let max_verts_in_buf = verts.len() / vert_stride_floats;
+    let effective_verts = vert_count.min(max_verts_in_buf);
+    if effective_verts == 0 {
+        return 0;
+    }
+
+    let idx_len_u32 = indices.len().min(u32::MAX as usize) as u32;
+    let in_tris = subdiv_index_tri_count(idx_len_u32) as usize;
+    if in_tris == 0 {
+        return 0;
+    }
+
+    let scale = if world_scale.is_finite() && world_scale > 1e-6 {
+        world_scale
+    } else {
+        1.0
+    };
+    let max_edge = if max_edge_m.is_finite() && max_edge_m > 0.01 {
+        max_edge_m
+    } else {
+        0.5
+    };
+    let max_local_edge = max_edge / scale;
+    let max_local_edge_sq = max_local_edge * max_local_edge;
+
+    const STACK_CAP: usize = (SUBDIV_MAX_DEPTH as usize) + 5;
+    let mut stack = [SubdivWorkTri::default(); STACK_CAP];
+    let mut emitted_tris: u32 = 0;
+
+    let read_vert = |vi: usize| -> SubdivWaterVert {
+        let base = vi * vert_stride_floats;
+        SubdivWaterVert {
+            px: sanitize_f32(verts[base]),
+            py: sanitize_f32(verts[base + 1]),
+            pz: sanitize_f32(verts[base + 2]),
+            u: sanitize_f32(verts[base + 6]),
+            v: sanitize_f32(verts[base + 7]),
+            nx: sanitize_f32(verts[base + 3]),
+            ny: sanitize_f32(verts[base + 4]),
+            nz: sanitize_f32(verts[base + 5]),
+            draw_slot: 0.0,
+        }
+    };
+
+    for t in 0..in_tris {
+        let i0 = indices[t * 3] as usize;
+        let i1 = indices[t * 3 + 1] as usize;
+        let i2 = indices[t * 3 + 2] as usize;
+        if i0 >= effective_verts || i1 >= effective_verts || i2 >= effective_verts {
+            continue;
+        }
+
+        let v0 = read_vert(i0);
+        let v1 = read_vert(i1);
+        let v2 = read_vert(i2);
+
+        if !subdiv_tri_is_horizontal(&v0, &v1, &v2) {
+            emitted_tris = emitted_tris.saturating_add(1).min(SUBDIV_MAX_OUT_TRIS);
+            continue;
+        }
+
+        let mut sp = 1usize;
+        stack[0] = SubdivWorkTri {
+            a: v0,
+            b: v1,
+            c: v2,
+            depth: 0,
+        };
+
+        while sp > 0 {
+            sp -= 1;
+            let tri = stack[sp];
+            let (best_edge, best_len_sq) = subdiv_pick_longest_edge(&tri);
+
+            if tri.depth >= SUBDIV_MAX_DEPTH
+                || best_len_sq <= max_local_edge_sq
+                || sp + 2 > STACK_CAP
+            {
+                emitted_tris = emitted_tris.saturating_add(1).min(SUBDIV_MAX_OUT_TRIS);
+                continue;
+            }
+
+            let (c1, c2) = subdiv_bisect_tri(&tri, best_edge, 0.0);
+            stack[sp] = c2;
+            stack[sp + 1] = c1;
+            sp += 2;
+        }
+    }
+
+    subdiv_output_verts_for_tris(emitted_tris)
+}
+
 /// Pure `#![no_std]`, zero-allocation longest-edge midpoint bisection subdivider for NWN
 /// `AlloyClass.Water` triangle meshes (`MeshArena.Section.Mirror` layout: `pos[0..3]`,
 /// `nrm[3..6]`, `uv[6..8]`).
@@ -1027,17 +1282,9 @@ pub fn subdivide_water_triangles(
     let max_local_edge_sq = max_local_edge * max_local_edge;
     let slot = sanitize_f32(draw_slot);
 
-    #[derive(Copy, Clone, Default)]
-    struct WorkTri {
-        a: SubdivWaterVert,
-        b: SubdivWaterVert,
-        c: SubdivWaterVert,
-        depth: u32,
-    }
-
-    // LIFO DFS over binary bisection holds at most SUBDIV_MAX_DEPTH + 1 entries; 16 gives headroom.
+    // LIFO DFS over binary bisection holds at most SUBDIV_MAX_DEPTH + 1 entries; +5 gives headroom.
     const STACK_CAP: usize = (SUBDIV_MAX_DEPTH as usize) + 5;
-    let mut stack = [WorkTri::default(); STACK_CAP];
+    let mut stack = [SubdivWorkTri::default(); STACK_CAP];
     let mut emitted_tris = 0usize;
 
     let read_vert = |vi: usize| -> SubdivWaterVert {
@@ -1073,26 +1320,7 @@ pub fn subdivide_water_triangles(
         let v1 = read_vert(i1);
         let v2 = read_vert(i2);
 
-        // Check geometric face normal and average vertex normal to leave vertical waterfalls untouched.
-        let e1x = v1.px - v0.px;
-        let e1y = v1.py - v0.py;
-        let e1z = v1.pz - v0.pz;
-        let e2x = v2.px - v0.px;
-        let e2y = v2.py - v0.py;
-        let e2z = v2.pz - v0.pz;
-        let fnx = e1y * e2z - e1z * e2y;
-        let fny = e1z * e2x - e1x * e2z;
-        let fnz = e1x * e2y - e1y * e2x;
-        let fn_len = sqrt_f32(fnx * fnx + fny * fny + fnz * fnz);
-        let face_horiz = fn_len > 1e-8 && (abs_f32(fnz) / fn_len) > 0.75;
-
-        let anx = v0.nx + v1.nx + v2.nx;
-        let any = v0.ny + v1.ny + v2.ny;
-        let anz = v0.nz + v1.nz + v2.nz;
-        let an_len = sqrt_f32(anx * anx + any * any + anz * anz);
-        let vtx_horiz = an_len > 1e-6 && (abs_f32(anz) / an_len) > 0.75;
-
-        if !face_horiz && !vtx_horiz {
+        if !subdiv_tri_is_horizontal(&v0, &v1, &v2) {
             let o = emitted_tris * 3;
             out_verts[o] = v0;
             out_verts[o + 1] = v1;
@@ -1102,7 +1330,7 @@ pub fn subdivide_water_triangles(
         }
 
         let mut sp = 1usize;
-        stack[0] = WorkTri {
+        stack[0] = SubdivWorkTri {
             a: v0,
             b: v1,
             c: v2,
@@ -1115,26 +1343,7 @@ pub fn subdivide_water_triangles(
             }
             sp -= 1;
             let tri = stack[sp];
-
-            let l0 = edge_len_sq(&tri.a, &tri.b);
-            let l1 = edge_len_sq(&tri.b, &tri.c);
-            let l2 = edge_len_sq(&tri.c, &tri.a);
-
-            let mut best_edge = 0u8;
-            let mut best_len_sq = l0;
-            if edge_better(l1, &tri.b, &tri.c, best_len_sq, &tri.a, &tri.b) {
-                best_edge = 1;
-                best_len_sq = l1;
-            }
-            let (b0, b1) = if best_edge == 0 {
-                (&tri.a, &tri.b)
-            } else {
-                (&tri.b, &tri.c)
-            };
-            if edge_better(l2, &tri.c, &tri.a, best_len_sq, b0, b1) {
-                best_edge = 2;
-                best_len_sq = l2;
-            }
+            let (best_edge, best_len_sq) = subdiv_pick_longest_edge(&tri);
 
             let can_split = (emitted_tris + sp + 2 + remaining_after) <= tri_cap;
             if tri.depth >= SUBDIV_MAX_DEPTH
@@ -1150,30 +1359,7 @@ pub fn subdivide_water_triangles(
                 continue;
             }
 
-            let next_depth = tri.depth + 1;
-            let (c1, c2) = match best_edge {
-                0 => {
-                    let m = midpoint_vert(&tri.a, &tri.b, slot);
-                    (
-                        WorkTri { a: tri.a, b: m, c: tri.c, depth: next_depth },
-                        WorkTri { a: m, b: tri.b, c: tri.c, depth: next_depth },
-                    )
-                }
-                1 => {
-                    let m = midpoint_vert(&tri.b, &tri.c, slot);
-                    (
-                        WorkTri { a: tri.a, b: tri.b, c: m, depth: next_depth },
-                        WorkTri { a: tri.a, b: m, c: tri.c, depth: next_depth },
-                    )
-                }
-                _ => {
-                    let m = midpoint_vert(&tri.c, &tri.a, slot);
-                    (
-                        WorkTri { a: tri.a, b: tri.b, c: m, depth: next_depth },
-                        WorkTri { a: m, b: tri.b, c: tri.c, depth: next_depth },
-                    )
-                }
-            };
+            let (c1, c2) = subdiv_bisect_tri(&tri, best_edge, slot);
             stack[sp] = c2;
             stack[sp + 1] = c1;
             sp += 2;
@@ -2870,5 +3056,131 @@ mod tests {
         );
         assert_eq!(p_nan.flow, [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(p_nan.tune, [1.0, 1.0, 1.0, 0.0]);
+    }
+
+    #[test]
+    fn subdiv_count_matches_emit_and_uniform_budget_eliminates_tile_seam_starvation() {
+        // 10m x 10m ocean tile (2 tris).
+        let quad_verts: [f32; 4 * 8] = [
+            0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+            10.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0,
+            10.0, 10.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0,
+            0.0, 10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+        ];
+        let quad_idx: [u16; 6] = [0, 1, 2, 0, 2, 3];
+
+        // River bend tile (4 tris, 4m seam edges at x=-3.5 and y=-3.5, matching Arelith tcm02_g01).
+        let bend_verts: [f32; 6 * 8] = [
+            1.23, 4.41, 0.0, 0.0, 0.0, 1.0, 0.5, 1.0,
+            -3.5, 3.5, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0,
+            -3.5, -0.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.5,
+            -0.5, -3.5, 0.0, 0.0, 0.0, 1.0, 0.5, 0.0,
+            4.74, 1.08, 0.0, 0.0, 0.0, 1.0, 1.0, 0.5,
+            3.5, -3.5, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0,
+        ];
+        let bend_idx: [u16; 12] = [0, 1, 2, 0, 2, 3, 4, 0, 3, 5, 4, 3];
+
+        // Straight river tile (4 tris, 4m seam edges at y=-5 and y=+5, matching Arelith tcm02_g02).
+        let straight_verts: [f32; 6 * 8] = [
+            -2.0, -5.0, -0.01, 0.0, 0.0, 1.0, 0.0, 0.0,
+            2.0, -5.0, -0.01, 0.0, 0.0, 1.0, 1.0, 0.0,
+            3.0, 2.0, -0.01, 0.0, 0.0, 1.0, 1.0, 0.7,
+            -3.0, -2.0, -0.01, 0.0, 0.0, 1.0, 0.0, 0.3,
+            -2.0, 5.0, -0.01, 0.0, 0.0, 1.0, 0.0, 1.0,
+            2.0, 5.0, -0.01, 0.0, 0.0, 1.0, 1.0, 1.0,
+        ];
+        let straight_idx: [u16; 12] = [0, 1, 2, 3, 0, 2, 4, 3, 2, 5, 4, 2];
+
+        // Verify exact count == emitted vertex count across all three mesh topologies & edge targets.
+        let mut buf = alloc::vec![SubdivWaterVert::default(); 32_768];
+        for edge_m in [0.38f32, 0.50, 0.65, 0.75, 1.0] {
+            let cq = count_subdiv_water_verts(&quad_verts, 8, 4, &quad_idx, 1.0, edge_m) as usize;
+            let eq = subdivide_water_triangles(&quad_verts, 8, 4, &quad_idx, 1.0, edge_m, 1.0, &mut buf);
+            assert_eq!(cq, eq, "quad count mismatch at edge={edge_m}");
+
+            let cb = count_subdiv_water_verts(&bend_verts, 8, 6, &bend_idx, 1.0, edge_m) as usize;
+            let eb = subdivide_water_triangles(&bend_verts, 8, 6, &bend_idx, 1.0, edge_m, 2.0, &mut buf);
+            assert_eq!(cb, eb, "bend count mismatch at edge={edge_m}");
+
+            let cs = count_subdiv_water_verts(&straight_verts, 8, 6, &straight_idx, 1.0, edge_m) as usize;
+            let es = subdivide_water_triangles(&straight_verts, 8, 6, &straight_idx, 1.0, edge_m, 3.0, &mut buf);
+            assert_eq!(cs, es, "straight count mismatch at edge={edge_m}");
+        }
+
+        // Simulate the exact 116-ocean-quad + 27-river-tile coastal area under both 650K and 1M caps:
+        // the uniform exact-fit solver must converge cleanly with exact_total <= budget and identical
+        // seam vertex coordinates between rotated bend (0 deg vs 180 deg) and straight (90 deg) tiles.
+        for &budget in &[650_000u32, 1_048_576u32] {
+            let mut edge_mm = 380u32; // QUALITY_HIGH
+            let mut total: u32;
+            for _ in 0..24 {
+                let em = (edge_mm as f32) * 0.001;
+                let qv = count_subdiv_water_verts(&quad_verts, 8, 4, &quad_idx, 1.0, em);
+                let bv = count_subdiv_water_verts(&bend_verts, 8, 6, &bend_idx, 1.0, em);
+                total = qv.saturating_mul(116).saturating_add(bv.saturating_mul(27));
+                if total <= budget {
+                    break;
+                }
+                let next_mm = subdiv_next_edge_mm(edge_mm, total, budget);
+                assert!(next_mm > edge_mm);
+                edge_mm = next_mm;
+            }
+            let em = (edge_mm as f32) * 0.001;
+            let qv = count_subdiv_water_verts(&quad_verts, 8, 4, &quad_idx, 1.0, em);
+            let bv = count_subdiv_water_verts(&bend_verts, 8, 6, &bend_idx, 1.0, em);
+            total = qv.saturating_mul(116).saturating_add(bv.saturating_mul(27));
+            assert!(
+                total <= budget && total > 0,
+                "uniform solver must fit {total} <= {budget} (edge_mm={edge_mm})"
+            );
+
+            // Check seam parity at y=50.0 between bend at (16.5,46.5) rot 180 and bend at (13.5,53.5) rot 0,
+            // AND at x=10.0 between bend at (13.5,53.5) rot 0 and straight at (5.0,55.0) rot 90.
+            let eb = subdivide_water_triangles(&bend_verts, 8, 6, &bend_idx, 1.0, em, 1.0, &mut buf);
+            let mut seam_rot0: alloc::vec::Vec<i32> = buf[..eb]
+                .iter()
+                .filter(|v| abs_f32(v.py - (-3.5)) < 1e-4)
+                .map(|v| quantize_milli(13.5 + v.px))
+                .collect();
+            let mut seam_rot180: alloc::vec::Vec<i32> = buf[..eb]
+                .iter()
+                .filter(|v| abs_f32(v.py - (-3.5)) < 1e-4)
+                .map(|v| quantize_milli(16.5 - v.px))
+                .collect();
+            seam_rot0.sort_unstable();
+            seam_rot0.dedup();
+            seam_rot180.sort_unstable();
+            seam_rot180.dedup();
+            assert!(seam_rot0.len() >= 5, "seam must be finely subdivided, got {}", seam_rot0.len());
+            assert_eq!(seam_rot0, seam_rot180, "0-deg and 180-deg river bend tiles must share exact seam vertices");
+
+            let mut bend_west_seam: alloc::vec::Vec<i32> = buf[..eb]
+                .iter()
+                .filter(|v| abs_f32(v.px - (-3.5)) < 1e-4)
+                .map(|v| quantize_milli(53.5 + v.py))
+                .collect();
+            bend_west_seam.sort_unstable();
+            bend_west_seam.dedup();
+
+            let es = subdivide_water_triangles(&straight_verts, 8, 6, &straight_idx, 1.0, em, 2.0, &mut buf);
+            // rot 90 deg at (5.0, 55.0): wx = 5.0 - ly, wy = 55.0 + lx; seam at ly = -5.0 => wx = 10.0.
+            let mut straight_east_seam: alloc::vec::Vec<i32> = buf[..es]
+                .iter()
+                .filter(|v| abs_f32(v.py - (-5.0)) < 1e-4)
+                .map(|v| quantize_milli(55.0 + v.px))
+                .collect();
+            straight_east_seam.sort_unstable();
+            straight_east_seam.dedup();
+            assert_eq!(
+                bend_west_seam, straight_east_seam,
+                "bend and straight river tiles must share exact seam vertices across x=10.0"
+            );
+        }
+
+        // Edge-stepper boundary invariants.
+        assert_eq!(subdiv_next_edge_mm(500, 100_000, 1_048_576), 500);
+        assert_eq!(subdiv_next_edge_mm(5, 100_000, 1_048_576), SUBDIV_MIN_EDGE_MM);
+        assert_eq!(subdiv_next_edge_mm(99_999, 2_000_000, 1_048_576), SUBDIV_MAX_EDGE_MM);
+        assert!(subdiv_next_edge_mm(380, 1_500_000, 1_048_576) > 380);
     }
 }

@@ -203,6 +203,22 @@ public static unsafe partial class RustHost
     private static extern void cxrs_fluid_water_set_obs_ready(nint core, byte ready);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_subdiv_count(
+        float* verts,
+        uint vertStrideFloats,
+        uint vertCount,
+        ushort* indices,
+        uint indexCount,
+        float worldScale,
+        float maxEdgeM);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_subdiv_next_edge_mm(
+        uint curEdgeMm,
+        uint exactVerts,
+        uint maxVerts);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_fluid_water_subdivide(
         float* verts,
         uint vertStrideFloats,
@@ -413,6 +429,40 @@ public static unsafe partial class RustHost
     {
         if (core != 0) cxrs_fluid_water_set_obs_ready(core, ready ? (byte)1 : (byte)0);
     }
+
+    /// <summary>Count exact subdivided water vertices that <see cref="FluidWaterSubdivide"/> will emit for one mesh at
+    /// <paramref name="maxEdgeM"/> with unbounded capacity, enabling zero-starvation uniform scene budgeting.</summary>
+    public static uint FluidWaterSubdivCount(
+        ReadOnlySpan<float> verts,
+        int vertStrideFloats,
+        int vertCount,
+        ReadOnlySpan<ushort> indices,
+        float worldScale,
+        float maxEdgeM)
+    {
+        if (vertStrideFloats < 8 || vertCount <= 0 || indices.Length < 3)
+            return 0;
+        long requiredFloats = (long)vertCount * vertStrideFloats;
+        if (requiredFloats > verts.Length)
+            return 0;
+        fixed (float* vp = verts)
+        fixed (ushort* ip = indices)
+        {
+            return cxrs_fluid_water_subdiv_count(
+                vp,
+                (uint)vertStrideFloats,
+                (uint)vertCount,
+                ip,
+                (uint)indices.Length,
+                worldScale,
+                maxEdgeM);
+        }
+    }
+
+    /// <summary>Advance uniform water target edge length (in millimetres) past bisection power-of-2 cliffs when exact
+    /// scene vertices exceed budget, proved strictly monotonic and terminating in Verus.</summary>
+    public static uint FluidWaterSubdivNextEdgeMm(uint curEdgeMm, uint exactVerts, uint maxVerts)
+        => cxrs_fluid_water_subdiv_next_edge_mm(curEdgeMm, exactVerts, maxVerts);
 
     /// <summary>Subdivide water triangles via deterministic crack-free longest-edge midpoint bisection in Rust.</summary>
     public static int FluidWaterSubdivide(
