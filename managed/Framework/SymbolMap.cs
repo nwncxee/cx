@@ -510,6 +510,11 @@ internal static unsafe class SymbolMap
     /// per-channel bubble styling. ABI: <c>(this /*rdi*/, uchar channel /*esi*/)</c>.</summary>
     [Fn("void(IntPtr msg, byte channel)")]
     public const string HandleServerToPlayerChat = "_ZN11CNWCMessage24HandleServerToPlayerChatEh";
+    /// <summary>CClientExoAppInternal::HandleTooltip(int) @0x6627c0 -- runs on Tab (highlight-all) press
+    /// (<c>on != 0</c>) and release (<c>on == 0</c>). On release, vanilla's <c>CNWCArea::HiliteAreaObjects(0)</c>
+    /// zeroes creature popup-bubble decay times so tapping Tab clears active chat bubbles immediately.</summary>
+    [Fn("void(CClientExoAppInternal this, int on)")]
+    public const string HandleTooltip = "_ZN21CClientExoAppInternal13HandleTooltipEi";
     /// <summary><c>CNWCMessage::HandleServerToPlayerPlaceableUpdate_Delete()</c> @0x75f960 -- the server took a
     /// placeable out of this player's view: fades it out, and expires it after 45 s if it is still in the area
     /// (its BOOL 0) or at once if not. One caller on each build (<c>HandleServerToPlayerUpdate_Delete</c>; Windows
@@ -3305,6 +3310,7 @@ internal static unsafe class SymbolMap
         [ItemShowFeedbackBubbleText]      = At(),   // `this` = the CNWCObject subobject, flag +0x264
         [SetPopUpBubbleText] = At(),
         [HandleServerToPlayerChat] = At(),   // major 9
+        [HandleTooltip]      = At(),   // anchored by "graphics.keyholing.with-tooltip", calls HiliteAreaObjects (rva 0x7db2f0)
         [PlaceableUpdateDelete] = At(),   // __FUNCSIG__ "int __cdecl CNWCMessage::HandleServerToPlayerPlaceableUpdate_Delete(void)"
         [ShowFloatyText]     = At(),
 

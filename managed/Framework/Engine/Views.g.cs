@@ -113,6 +113,7 @@ global using unsafe ItemShowFeedbackBubbleTextFn = delegate* unmanaged<nint, voi
 global using unsafe SetPopUpBubbleTextFn = delegate* unmanaged<nint, nint, int, float, float, void>;
 global using unsafe GuiPanelUnToggleOffFn = delegate* unmanaged<nint, void>;
 global using unsafe HandleServerToPlayerChatFn = delegate* unmanaged<nint, byte, void>;
+global using unsafe HandleTooltipFn = delegate* unmanaged<nint, int, void>;
 global using unsafe PlaceableUpdateDeleteFn = delegate* unmanaged<nint, int>;
 global using unsafe ShowFloatyTextFn = delegate* unmanaged<nint, nint, CX.Engine.VectorArg, nint, int, void>;
 global using unsafe TlkSetOverrideFn = delegate* unmanaged<nint, uint, nint, void>;
@@ -1177,6 +1178,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public int FeedbackHitCheckNonHostile(IntPtr* obj, IntPtr point, int* ground, int mask) => EngineFn.FeedbackHitCheckNonHostile(Ptr, obj, point, ground, mask);
     /// <inheritdoc cref="EngineLayout.InternalFeedbackWord"/>
     public ref int FeedbackWord => ref *(int*)(Ptr + EngineLayout.InternalFeedbackWord);
+    /// <inheritdoc cref="SymbolMap.HandleTooltip"/>
+    public void HandleTooltip(int on) => EngineFn.HandleTooltip(Ptr, on);
     /// <inheritdoc cref="EngineLayout.InternalInGameGui"/>
     public ref CGuiInGame InGameGui => ref *(CGuiInGame*)(Ptr + EngineLayout.InternalInGameGui);
     /// <inheritdoc cref="EngineLayout.InternalLoadscreen"/>
@@ -5268,6 +5271,10 @@ public static unsafe class EngineFn
     private static bool _HandleServerToPlayerChatDone;
     /// <inheritdoc cref="SymbolMap.HandleServerToPlayerChat"/>
     public static HandleServerToPlayerChatFn HandleServerToPlayerChat => (HandleServerToPlayerChatFn)(_HandleServerToPlayerChatDone ? _HandleServerToPlayerChat : Resolve(ref _HandleServerToPlayerChat, ref _HandleServerToPlayerChatDone, SymbolMap.HandleServerToPlayerChat));
+    private static IntPtr _HandleTooltip;
+    private static bool _HandleTooltipDone;
+    /// <inheritdoc cref="SymbolMap.HandleTooltip"/>
+    public static HandleTooltipFn HandleTooltip => (HandleTooltipFn)(_HandleTooltipDone ? _HandleTooltip : Resolve(ref _HandleTooltip, ref _HandleTooltipDone, SymbolMap.HandleTooltip));
     private static IntPtr _PlaceableUpdateDelete;
     private static bool _PlaceableUpdateDeleteDone;
     /// <inheritdoc cref="SymbolMap.PlaceableUpdateDelete"/>
@@ -7776,6 +7783,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.HandleServerToPlayerChat"/>; returns the slot holding the next layer, or null.</summary>
     public static HandleServerToPlayerChatFn* ChainHandleServerToPlayerChat(this HookService h, HandleServerToPlayerChatFn handler, int priority) =>
         (HandleServerToPlayerChatFn*)h.Chain(SymbolMap.HandleServerToPlayerChat, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.HandleTooltip"/>; returns the original, or null.</summary>
+    public static HandleTooltipFn InstallHandleTooltip(this HookService h, HandleTooltipFn handler) =>
+        (HandleTooltipFn)h.Install(SymbolMap.HandleTooltip, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.HandleTooltip"/>; returns the slot holding the next layer, or null.</summary>
+    public static HandleTooltipFn* ChainHandleTooltip(this HookService h, HandleTooltipFn handler, int priority) =>
+        (HandleTooltipFn*)h.Chain(SymbolMap.HandleTooltip, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.PlaceableUpdateDelete"/>; returns the original, or null.</summary>
     public static PlaceableUpdateDeleteFn InstallPlaceableUpdateDelete(this HookService h, PlaceableUpdateDeleteFn handler) =>
         (PlaceableUpdateDeleteFn)h.Install(SymbolMap.PlaceableUpdateDelete, (IntPtr)handler);

@@ -25,7 +25,7 @@ use cx_host::hooks::HookManager;
 use cx_host::services::{
     combat_text::{self, NoteFloatyCb},
     dialog::{self, DialogCallbacks},
-    nameplate::{self, NoteBubbleCb, NotePlateCb},
+    nameplate::{self, DismissBubblesCb, NoteBubbleCb, NotePlateCb},
 };
 
 use crate::services::{slice_or_empty, with_ffi_host_ctx};
@@ -89,12 +89,18 @@ pub unsafe extern "C" fn cxrs_nameplate_init(
     frames: *mut FrameHost,
     note_plate_cb: usize,
     note_bubble_cb: usize,
+    dismiss_bubbles_cb: usize,
 ) -> u8 {
     let plate_cb = unsafe { opt_fn::<NotePlateCb>(note_plate_cb) };
     let bubble_cb = unsafe { opt_fn::<NoteBubbleCb>(note_bubble_cb) };
-    unsafe { with_ffi_host_ctx(hooks, frames, |ctx| nameplate::init(ctx, plate_cb, bubble_cb)) }
-        .map(u8::from)
-        .unwrap_or(0)
+    let dismiss_cb = unsafe { opt_fn::<DismissBubblesCb>(dismiss_bubbles_cb) };
+    unsafe {
+        with_ffi_host_ctx(hooks, frames, |ctx| {
+            nameplate::init(ctx, plate_cb, bubble_cb, dismiss_cb)
+        })
+    }
+    .map(u8::from)
+    .unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
@@ -1176,7 +1182,7 @@ mod tests {
     fn null_pointer_safety_across_all_exports() {
         unsafe {
             assert_eq!(cxrs_bandwords_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
-            assert_eq!(cxrs_nameplate_init(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0), 0);
+            assert_eq!(cxrs_nameplate_init(core::ptr::null_mut(), core::ptr::null_mut(), 0, 0, 0), 0);
             assert_eq!(cxrs_combat_text_init(core::ptr::null_mut(), core::ptr::null_mut(), 0), 0);
             assert_eq!(cxrs_dialog_init(core::ptr::null_mut(), core::ptr::null_mut(), core::ptr::null()), 0);
 

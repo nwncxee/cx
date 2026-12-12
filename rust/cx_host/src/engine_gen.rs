@@ -3289,6 +3289,7 @@ pub enum SymId {
     SetPopUpBubbleText,
     GuiPanelUnToggleOff,
     HandleServerToPlayerChat,
+    HandleTooltip,
     PlaceableUpdateDelete,
     ShowFloatyText,
     TlkGetSimpleString,
@@ -3869,7 +3870,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 707] = [
+pub const SYM_META: [SymMeta; 708] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3999,6 +4000,7 @@ pub const SYM_META: [SymMeta; 707] = [
     SymMeta { const_name: "SetPopUpBubbleText", linux_name: "_ZN10CNWCObject18SetPopUpBubbleTextE10CExoStringiff", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GuiPanelUnToggleOff", linux_name: "_ZN9CGuiPanel11UnToggleOffEv", win: WinSpec::Nm("?UnToggleOff@CGuiPanel@@QEAAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "HandleServerToPlayerChat", linux_name: "_ZN11CNWCMessage24HandleServerToPlayerChatEh", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "HandleTooltip", linux_name: "_ZN21CClientExoAppInternal13HandleTooltipEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PlaceableUpdateDelete", linux_name: "_ZN11CNWCMessage42HandleServerToPlayerPlaceableUpdate_DeleteEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ShowFloatyText", linux_name: "_ZN10CNWCObject14ShowFloatyTextE10CExoString6VectorS0_i", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TlkGetSimpleString", linux_name: "_ZN9CTlkTable15GetSimpleStringEj", win: WinSpec::Nm("?GetSimpleString@CTlkTable@@QEAA?AVCExoString@@I@Z"), linux_anchored: false, unique_key: true },
@@ -4580,7 +4582,7 @@ pub const SYM_META: [SymMeta; 707] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 707;
+    pub const COUNT: usize = 708;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4716,6 +4718,7 @@ impl SymId {
             "_ZN10CNWCObject18SetPopUpBubbleTextE10CExoStringiff" => Some(Self::SetPopUpBubbleText),
             "_ZN9CGuiPanel11UnToggleOffEv" => Some(Self::GuiPanelUnToggleOff),
             "_ZN11CNWCMessage24HandleServerToPlayerChatEh" => Some(Self::HandleServerToPlayerChat),
+            "_ZN21CClientExoAppInternal13HandleTooltipEi" => Some(Self::HandleTooltip),
             "_ZN11CNWCMessage42HandleServerToPlayerPlaceableUpdate_DeleteEv" => Some(Self::PlaceableUpdateDelete),
             "_ZN10CNWCObject14ShowFloatyTextE10CExoString6VectorS0_i" => Some(Self::ShowFloatyText),
             "_ZN9CTlkTable15GetSimpleStringEj" => Some(Self::TlkGetSimpleString),
@@ -5426,6 +5429,7 @@ impl SymId {
             "SetPopUpBubbleText" => Some(Self::SetPopUpBubbleText),
             "GuiPanelUnToggleOff" => Some(Self::GuiPanelUnToggleOff),
             "HandleServerToPlayerChat" => Some(Self::HandleServerToPlayerChat),
+            "HandleTooltip" => Some(Self::HandleTooltip),
             "PlaceableUpdateDelete" => Some(Self::PlaceableUpdateDelete),
             "ShowFloatyText" => Some(Self::ShowFloatyText),
             "TlkGetSimpleString" => Some(Self::TlkGetSimpleString),
@@ -8226,6 +8230,10 @@ pub mod views {
         #[inline]
         pub unsafe fn perform_default_action_on_object(&self, obj: isize) -> Option<i32> {
             super::fns::perform_default_action_on_object().map(|f| unsafe { f(self.ptr, obj) })
+        }
+        #[inline]
+        pub unsafe fn handle_tooltip(&self, on: i32) {
+            if let Some(f) = super::fns::handle_tooltip() { unsafe { f(self.ptr, on) } }
         }
         #[inline]
         pub unsafe fn update_drive_mode(&self) {
@@ -20972,6 +20980,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::HandleServerToPlayerChat);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), HandleServerToPlayerChatFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type HandleTooltipFn = unsafe extern "C" fn(isize, i32) -> ();
+    #[inline]
+    pub fn handle_tooltip() -> Option<HandleTooltipFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::HandleTooltip);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), HandleTooltipFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type PlaceableUpdateDeleteFn = unsafe extern "C" fn(isize) -> i32;
     #[inline]
     pub fn placeable_update_delete() -> Option<PlaceableUpdateDeleteFn> {
@@ -24462,6 +24476,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_handle_server_to_player_chat(&mut self, handler: fns::HandleServerToPlayerChatFn, priority: i32) -> *mut fns::HandleServerToPlayerChatFn {
         self.chain_sym(SymId::HandleServerToPlayerChat, handler as *const () as usize as isize, priority) as *mut fns::HandleServerToPlayerChatFn
+    }
+    pub unsafe fn install_handle_tooltip(&mut self, handler: fns::HandleTooltipFn) -> Option<fns::HandleTooltipFn> {
+        let t = self.install_sym(SymId::HandleTooltip, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::HandleTooltipFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_handle_tooltip(&mut self, handler: fns::HandleTooltipFn, priority: i32) -> *mut fns::HandleTooltipFn {
+        self.chain_sym(SymId::HandleTooltip, handler as *const () as usize as isize, priority) as *mut fns::HandleTooltipFn
     }
     pub unsafe fn install_placeable_update_delete(&mut self, handler: fns::PlaceableUpdateDeleteFn) -> Option<fns::PlaceableUpdateDeleteFn> {
         let t = self.install_sym(SymId::PlaceableUpdateDelete, handler as *const () as usize as isize);

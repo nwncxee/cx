@@ -346,6 +346,45 @@ public sealed partial class PlateTable
         check.Expect(te.Name == "Clarity Solforge\n[Wide-Eyed Machinist]" && te.NameLineCount == 2,
                      "and switching it on again breaks it again");
 
+        // Tab-release bubble dismiss: clears live and queued pre-Tab bubbles, preserves plain nameplates
+        // and post-Tab speech, and still fires when the pending ring is full.
+        var dis = new PlateTable();
+        dis.Apply(new Pending { Id = 41, Type = NameplateNative.TypeCreature, IsPlate = true, Name = "Guard" }, 2);
+        Entry guard = dis.Find(41)!;
+        guard.Alive = true; guard.Alpha = 1f;
+        dis.Apply(new Pending { Id = 42, Type = NameplateNative.TypeCreature, Channel = 1, DecaySec = 60f,
+                                PostedMs = 100, Name = "Bard", Runs = ColorRunParser.Parse("old song") }, 2);
+        Entry bard = dis.Find(42)!;
+        bard.Alive = true; bard.Alpha = 1f; bard.ShowBubble = true;
+        dis.Bank(new Pending { Id = 43, Type = NameplateNative.TypeCreature, Channel = 1, DecaySec = 60f,
+                               PostedMs = 150, Name = "Herald", Runs = ColorRunParser.Parse("queued before tab") });
+        dis.NoteDismissBubbles();
+        dis.Bank(new Pending { Id = 44, Type = NameplateNative.TypeCreature, Channel = 1, DecaySec = 60f,
+                               PostedMs = 200, Name = "Towncrier", Runs = ColorRunParser.Parse("spoken after tab") });
+        dis.Drain(2, 180f);
+        check.Expect(guard.Used && guard.Alive && guard.Alpha == 1f,
+                     "Tab-release dismiss leaves plain nameplates without chat bubbles untouched");
+        check.Expect(bard.LineCount == 0 && bard.TopLine == -1 && !bard.ShowBubble && !bard.Alive && bard.Alpha == 0f,
+                     "Tab-release dismiss clears live bubbles immediately without lingering alpha");
+        check.Expect(dis.Find(43) == null,
+                     "a bubble queued before Tab release is cancelled before draining");
+        Entry? after = dis.Find(44);
+        check.Expect(after != null && after.LineCount == 1 && after.Lines[0].Runes[0].Value == 's',
+                     "speech arriving after Tab release survives the drain");
+
+        // Overflow resilience: a ring packed with Tab-down plates never drops NoteDismissBubbles.
+        var packed = new PlateTable();
+        packed.Apply(new Pending { Id = 50, Type = NameplateNative.TypeCreature, Channel = 1, DecaySec = 60f,
+                                   PostedMs = 100, Name = "Speaker", Runs = ColorRunParser.Parse("hello") }, 2);
+        Entry sp = packed.Find(50)!;
+        sp.Alive = true; sp.Alpha = 1f; sp.ShowBubble = true;
+        for (uint i = 0; i < PendingRing + 8; i++)
+            packed.Bank(new Pending { Id = 100 + i, Type = NameplateNative.TypeCreature, IsPlate = true, Name = "P" });
+        packed.NoteDismissBubbles();
+        packed.Drain(2, 180f);
+        check.Expect(sp.LineCount == 0 && !sp.ShowBubble && sp.Alpha == 0f,
+                     "Tab-release dismiss still fires even when the pending ring overflowed");
+
         log.Info(check.Ok ? "PlateTable.SelfCheck: passed" : "PlateTable.SelfCheck: FAILED");
     }
 }

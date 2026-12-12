@@ -249,6 +249,7 @@ public sealed partial class PlateTable
         public byte Type;
         public byte Reaction;
         public bool IsPlate;
+        public bool Cancelled;
         public string? Name;
         public uint[]? NameColours;
         public string? Portrait;
@@ -260,6 +261,7 @@ public sealed partial class PlateTable
 
     private readonly Pending[] _pending = new Pending[PendingRing];
     private int _pendHead, _pendTail;
+    private bool _dismissPending;
     private readonly object _pendLock = new();
 
     private void Bank(in Pending p)
@@ -366,6 +368,40 @@ public sealed partial class PlateTable
         Bank(in p);
     }
 
+    /// <summary>COLD, from the <c>HandleTooltip(0)</c> hook on Tab release: dismiss all active chat bubbles
+    /// while preserving any speech that arrives afterwards. Cannot overflow the pending ring.</summary>
+    public void NoteDismissBubbles()
+    {
+        lock (_pendLock)
+        {
+            for (int i = _pendTail; i != _pendHead; i = (i + 1) % PendingRing)
+                if (!_pending[i].IsPlate) { _pending[i].Runs = null; _pending[i].Cancelled = true; }
+            _dismissPending = true;
+        }
+    }
+
+    /// <summary>Drop every live chat bubble from the table immediately, matching vanilla's Tab-release
+    /// <c>CNWCCreature::SetPopUpBubbleDecayTime(0)</c>. Plain nameplates without bubbles are untouched.</summary>
+    internal void DismissBubbles()
+    {
+        for (int i = 0; i < MaxEntries; i++)
+        {
+            Entry e = _entries[i];
+            if (!e.Used || (e.LineCount == 0 && !e.ShowBubble)) continue;
+            e.LineCount = 0;
+            e.TopLine = -1;
+            e.ShowBubble = false;
+            e.LastBubble = false;
+            e.LastH = 0f;
+            e.LastStackH = 0f;
+            e.YOff = 0f;
+            e.LastPush = 0f;
+            e.Alive = false;
+            e.Alpha = 0f;
+            for (int j = 0; j < MaxLines; j++) { e.Lines[j].Alpha = 0f; e.Lines[j].Fading = false; }
+        }
+    }
+
     /// <summary>Whether names break at their titles (<c>nameplate.titles</c>), as <see cref="Retitle"/> last heard.</summary>
     private bool _titles;
 
@@ -384,7 +420,7 @@ public sealed partial class PlateTable
     /// claims the slot next (an object whose own <c>GetPortrait</c> returns "" never overwrites it).</summary>
     public void Clear()
     {
-        lock (_pendLock) { _pendHead = 0; _pendTail = 0; }
+        lock (_pendLock) { _pendHead = 0; _pendTail = 0; _dismissPending = false; }
         for (int i = 0; i < MaxEntries; i++)
         {
             Entry e = _entries[i];
@@ -403,13 +439,22 @@ public sealed partial class PlateTable
     {
         while (true)
         {
-            Pending p;
+            bool dismiss;
+            Pending p = default;
+            bool hasPending = false;
             lock (_pendLock)
             {
-                if (_pendTail == _pendHead) return;
-                p = _pending[_pendTail];
-                _pendTail = (_pendTail + 1) % PendingRing;
+                dismiss = _dismissPending;
+                _dismissPending = false;
+                if (!dismiss && _pendTail != _pendHead)
+                {
+                    p = _pending[_pendTail];
+                    _pendTail = (_pendTail + 1) % PendingRing;
+                    hasPending = true;
+                }
             }
+            if (dismiss) { DismissBubbles(); continue; }
+            if (!hasPending) return;
             Apply(in p, queueCap, animMs);
         }
     }
@@ -438,6 +483,7 @@ public sealed partial class PlateTable
 
     private void Apply(in Pending p, int queueCap, float animMs = 0f)
     {
+        if (p.Cancelled) return;
         Entry? e = Find(p.Id) ?? Claim(p.Id);
         if (e == null) return;
         e.Type = p.Type;

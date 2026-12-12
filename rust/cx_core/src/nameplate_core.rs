@@ -306,6 +306,21 @@ pub const fn restore_bubble_mode(engine_mode: i32) -> i32 {
     }
 }
 
+/// Whether a `CClientExoAppInternal::HandleTooltip(on)` call dismisses active CX chat bubbles.
+/// Matches vanilla `CNWCArea::HiliteAreaObjects(0)`, which zeroes creature bubble decay on Tab release.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (suppressed && enabled && tooltip_on == 0),
+))]
+pub const fn should_dismiss_bubbles_on_tooltip(
+    suppressed: bool,
+    enabled: bool,
+    tooltip_on: i32,
+) -> bool {
+    suppressed && enabled && tooltip_on == 0
+}
+
 /// Whether a box takes part in overlap separation (`PlateLayout.TakesPart`).
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -1522,5 +1537,14 @@ mod tests {
         assert!(v > 0.0 && v < 10.0);
         assert_eq!(settle_offset(10.0, 50, 0.0), 0.0);
         assert_eq!(settle_offset(10.0, 0, 150.0), 10.0);
+    }
+
+    #[test]
+    fn tooltip_release_dismisses_bubbles_only_when_suppressed_and_enabled() {
+        assert!(should_dismiss_bubbles_on_tooltip(true, true, 0));
+        assert!(!should_dismiss_bubbles_on_tooltip(true, true, 1));
+        assert!(!should_dismiss_bubbles_on_tooltip(true, true, -1));
+        assert!(!should_dismiss_bubbles_on_tooltip(false, true, 0));
+        assert!(!should_dismiss_bubbles_on_tooltip(true, false, 0));
     }
 }

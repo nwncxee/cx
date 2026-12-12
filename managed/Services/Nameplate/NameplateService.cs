@@ -60,7 +60,8 @@ public sealed unsafe class NameplateService : IExtenderService
         if (!RustHost.NameplateInit(
                 hooks,
                 (nuint)(delegate* unmanaged[Cdecl]<nint, byte, void>)&OnRustNotePlate,
-                (nuint)(delegate* unmanaged[Cdecl]<nint, byte, byte*, nuint, float, int, void>)&OnRustNoteBubble))
+                (nuint)(delegate* unmanaged[Cdecl]<nint, byte, byte*, nuint, float, int, void>)&OnRustNoteBubble,
+                (nuint)(delegate* unmanaged[Cdecl]<void>)&OnRustDismissBubbles))
             return;
 
         if (!BandWords.Install(hooks))
@@ -104,6 +105,13 @@ public sealed unsafe class NameplateService : IExtenderService
                 _table.NoteBubble(obj, type, text, decaySec, channel, Environment.TickCount64);
         }
         catch (Exception e) { _log?.Info($"[nameplate] bubble note fault: {e.GetType().Name}"); }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnRustDismissBubbles()
+    {
+        try { _table.NoteDismissBubbles(); }
+        catch (Exception e) { _log?.Info($"[nameplate] bubble dismiss fault: {e.GetType().Name}"); }
     }
 
     // ---- the per-frame draw ------------------------------------------------------------------
