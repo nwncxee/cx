@@ -146,7 +146,9 @@ public sealed unsafe partial class AlloyRenderer
         check.Expect(MoverJoins((int)AlloyClass.Cutout, ownDepth: false, ownVertex: false), "a cutout part joins the sweep");
         check.Expect(!MoverJoins((int)AlloyClass.Blended, ownDepth: false, ownVertex: false), "a blended part writes no depth and stays out");
         check.Expect(MoverJoins((int)AlloyClass.Blended, ownDepth: false, ownVertex: false, blendDepth: true),
-                     "a depth-writing lit blended mover joins the sweep under VkBlendDepth");
+                     "a depth-writing blended mover (lit or unlit) joins the sweep under VkBlendDepth");
+        check.Expect(BlendLaysDepthFor(0),
+                     "plain blended batches (including unlit wings) lay depth through DepthFeat so water cannot overwrite them");
         check.Expect(MoverJoins((int)AlloyClass.Blended, ownDepth: true, ownVertex: false, hosted: true),
                      "a content pair's plain blend writes depth and joins the sweep");
         check.Expect(MoverDepthOf((int)AlloyClass.Blended, ownCoverage: false) == CompareOp.Equal, "a blended mover tests EQUAL");

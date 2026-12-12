@@ -722,6 +722,18 @@ static void uw_untrack_src_locked(ALuint src)
         if (g_alSrcs[i] == src) { g_alSrcs[i] = 0; break; }
 }
 
+/// Bind the underwater filter tracker to <paramref name="ctx"/>. Preserves sources tracked before the first
+/// underwater call (<c>g_uwCtx == NULL</c>) and only clears stale handles when OpenAL switches contexts.
+static void uw_sync_ctx_locked(ALCcontext* ctx)
+{
+    if (g_uwCtx && ctx != g_uwCtx)
+    {
+        g_uwFilter = 0;
+        memset(g_alSrcs, 0, sizeof g_alSrcs);
+    }
+    g_uwCtx = ctx;
+}
+
 /// Apply underwater 24 dB/oct cascaded Butterworth low-pass to the multi-channel Steam Audio bus.
 /// Bypassed cleanly with zero state/cost when dry (target == 0 and smoothed == 0).
 static void uw_apply_bus(float** chData, int busCh, int N, int rate, float targetU,
@@ -739,8 +751,9 @@ static void uw_apply_bus(float** chData, int busCh, int N, int rate, float targe
         }
         return;
     }
-    float fc = 18000.0f * powf(380.0f / 18000.0f, clampf(u, 0.0f, 1.0f));
-    float gain = 1.0f - 0.22f * clampf(u, 0.0f, 1.0f);
+    float uc = clampf(u, 0.0f, 1.0f);
+    float fc = 18000.0f * powf(300.0f / 18000.0f, powf(uc, 0.72f));
+    float gain = 1.0f - 0.28f * uc;
     int ch = busCh < 8 ? busCh : 8;
     for (int c = 0; c < ch; c++)
     {
@@ -765,12 +778,7 @@ static void uw_apply_al(void)
     float u;
     ALuint m0, m1, bus;
     g_lk.on();
-    if (ctx != g_uwCtx)
-    {
-        g_uwCtx = ctx;
-        g_uwFilter = 0;
-        memset(g_alSrcs, 0, sizeof g_alSrcs);
-    }
+    uw_sync_ctx_locked(ctx);
     u = g_underwater;
     m0 = g_musicSrc[0];
     m1 = g_musicSrc[1];
@@ -788,8 +796,9 @@ static void uw_apply_al(void)
         }
         if (g_uwFilter)
         {
-            p_alFilterf(g_uwFilter, AL_LOWPASS_GAIN, 1.0f - 0.25f * u);
-            p_alFilterf(g_uwFilter, AL_LOWPASS_GAINHF, powf(0.035f, u));
+            float uc = clampf(u, 0.0f, 1.0f);
+            p_alFilterf(g_uwFilter, AL_LOWPASS_GAIN, 1.0f - 0.38f * uc);
+            p_alFilterf(g_uwFilter, AL_LOWPASS_GAINHF, powf(0.006f, powf(uc, 0.75f)));
         }
     }
     ALint flt = (u > 0.005f && g_uwFilter) ? (ALint)g_uwFilter : AL_FILTER_NULL;
@@ -1759,6 +1768,7 @@ static void AL_APIENTRY sh_alSourcef(ALuint src, ALenum param, ALfloat value) no
         g_lk.on();
         int i = slot_of(src);
         if (i >= 0) g_slots[i].gain = value;
+        else uw_track_src_locked(src);
         g_lk.off();
         if (i >= 0) value = 0.0f;
     }
@@ -2502,14 +2512,16 @@ CX_EXPORT void cxa_rain(float wet)
 }
 
 /// Underwater camera audio dulling (0 dry .. 1 submerged): low-passes the 3D Steam Audio bus and all
-/// non-music OpenAL sources while keeping the active and crossfading music streams untouched. Main thread.
-CX_EXPORT void cxa_underwater(float muffle, uint32_t musicSrc0, uint32_t musicSrc1)
+/// non-music OpenAL sources (including active & crossfading ambient beds) while keeping music untouched. Main thread.
+CX_EXPORT void cxa_underwater(float muffle, uint32_t musicSrc0, uint32_t musicSrc1, uint32_t ambSrc0, uint32_t ambSrc1)
 {
     if (cxa_ld(&g_stop)) return;
     g_lk.on();
     g_underwater = clampf(muffle, 0.0f, 1.0f);
     g_musicSrc[0] = (ALuint)musicSrc0;
     g_musicSrc[1] = (ALuint)musicSrc1;
+    if (ambSrc0) uw_track_src_locked((ALuint)ambSrc0);
+    if (ambSrc1) uw_track_src_locked((ALuint)ambSrc1);
     g_lk.off();
     uw_apply_al();
 }
@@ -2802,7 +2814,7 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
     cxa_st(&g_stop, 1);
     cxa_environment(42);
     cxa_music(1.0f);
-    cxa_underwater(0.9f, 77, 88);
+    cxa_underwater(0.9f, 77, 88, 99, 0);
     cxa_device(-1, 1, 0.0f, 0);
     CXA_EXPECT(cxa_stopped() && g_envRow == 7 && g_music == 0.37f && g_underwater == 0.0f && g_musicSrc[0] == 0
                && g_devMaster == 0.65f && cxa_al_live() == 0 && cxa_ready() == 0
@@ -2810,11 +2822,24 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
     cxa_st(&g_stop, 0);
     cxa_environment(-1);
     cxa_music(0.0f);
-    cxa_underwater(0.75f, 11, 22);
+    cxa_underwater(0.75f, 11, 22, 33, 44);
     cxa_device(-1, 1, 0.0f, 0);
     CXA_EXPECT(!cxa_stopped() && g_envRow == -1 && g_music == 0.0f && g_underwater == 0.75f && g_musicSrc[0] == 11 && g_musicSrc[1] == 22
                && g_devMaster == 0.0f, "unlatched, the same calls land");
-    cxa_underwater(0.0f, 0, 0);
+    // underwater source tracker: first context bind preserves pre-tracked ambient sources; real context swap clears them
+    {
+        g_uwCtx = NULL;
+        uw_sync_ctx_locked((ALCcontext*)(uintptr_t)0x1000);
+        int found33 = 0, found44 = 0;
+        for (int i = 0; i < MaxAlSrcs; i++) { if (g_alSrcs[i] == 33) found33 = 1; if (g_alSrcs[i] == 44) found44 = 1; }
+        CXA_EXPECT(found33 && found44, "first underwater context bind preserves pre-tracked ambient sources");
+        uw_sync_ctx_locked((ALCcontext*)(uintptr_t)0x2000);
+        int anyLeft = 0;
+        for (int i = 0; i < MaxAlSrcs; i++) if (g_alSrcs[i]) anyLeft = 1;
+        CXA_EXPECT(!anyLeft, "switching OpenAL contexts clears stale tracked sources");
+        g_uwCtx = NULL;
+    }
+    cxa_underwater(0.0f, 0, 0, 0, 0);
     // underwater 24 dB/oct Butterworth low-pass: passes 100 Hz bass, strongly attenuates 6 kHz treble when submerged,
     // and stays bit-identical transparent when dry.
     {
@@ -2840,8 +2865,8 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
         uw_apply_bus(ptrs, 1, 1024, 48000, 0.0f, &sm, lp1, lp2);
         float dryPeak = 0.0f;
         for (int n = 512; n < 1024; n++) if (fabsf(buf[n]) > dryPeak) dryPeak = fabsf(buf[n]);
-        CXA_EXPECT(bassPeak > 0.70f && hiPeak < 0.02f && dryPeak > 0.99f,
-                   "underwater low-pass preserves bass, dulls highs >34 dB, and bypasses cleanly when dry");
+        CXA_EXPECT(bassPeak > 0.65f && hiPeak < 0.015f && dryPeak > 0.99f,
+                   "underwater low-pass preserves bass, dulls highs >36 dB, and bypasses cleanly when dry");
     }
     cxa_device(-1, 1, 1.0f, 0);
     CXA_EXPECT(g_devMaster == 1.0f, "cxa_device restores saved master gain");

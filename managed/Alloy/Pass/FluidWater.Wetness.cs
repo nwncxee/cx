@@ -117,6 +117,11 @@ internal static partial class FluidWater
         uint subMilli = overWater
             ? RustHost.FluidWaterCameraSubmergeFracMilli(camZMm, waterZMm, nearHalfHMm, waveAmpMm)
             : 0u;
+        // Audio uses a tighter physical ear-depth band (±20 cm around waterZ) so dry air above calm
+        // water never muffles while dipping even 14 cm below a shallow stream reaches full muffle.
+        uint audioSubMilli = overWater
+            ? RustHost.FluidWaterCameraSubmergeFracMilli(camZMm, waterZMm, 120, 80)
+            : 0u;
         uint nextWetMs = Water.WetLens.V
             ? RustHost.FluidWaterStepCameraLensWet(s.CamLensWetMs, subMilli, dtMs)
             : 0u;
@@ -128,7 +133,7 @@ internal static partial class FluidWater
         s.CamLensWetMs = nextWetMs;
         s.CamLensWet = nextWetMs * (1f / 4500f);
         s.CamSubmergeFrac = subMilli * 0.001f;
-        s.CamAudioMuffle = RustHost.FluidWaterUnderwaterAudioMuffleMilli(subMilli) * 0.001f;
+        s.CamAudioMuffle = RustHost.FluidWaterUnderwaterAudioMuffleMilli(audioSubMilli) * 0.001f;
         s.CamUnderwaterActive = active;
         s.CamNearWater = overWater && eyePos.Z < waterZ + nearHalfH + 1.15f;
     }

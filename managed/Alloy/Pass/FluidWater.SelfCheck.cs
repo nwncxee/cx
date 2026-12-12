@@ -491,12 +491,22 @@ internal static partial class FluidWater
                       && CameraSubmergeFrac == 0f && CameraLensWet == 0f,
                 $"camera 5m above water reports overWater without activating underwater pass (over={CameraOverWater}, active={CameraUnderwaterActive})");
 
+            // 25 cm above water: still over water, but dry air stays completely unmuffled (0).
+            UpdateCamera(new Vector3(5f, 5f, waterZ + 0.25f), near, fovY, 0.05f);
+            check.Expect(CameraOverWater && CameraAudioMuffle == 0f,
+                $"camera 25cm above water keeps audio muffle at 0 (muffle={CameraAudioMuffle:F3})");
+
             // Exact water surface: split-lens active with ~0.5 submersion, ~0.5 audio muffle, and soaking lens.
             UpdateCamera(new Vector3(5f, 5f, waterZ), near, fovY, 0.1f);
             check.Expect(CameraOverWater && CameraUnderwaterActive && CameraNearWater
                       && MathF.Abs(CameraSubmergeFrac - 0.5f) < 1e-3f
                       && MathF.Abs(CameraAudioMuffle - 0.5f) < 1e-3f && CameraLensWet > 0f,
                 $"camera at exact water surface activates split-lens (sub={CameraSubmergeFrac:F3}, muffle={CameraAudioMuffle:F3}, wet={CameraLensWet:F3})");
+
+            // Shallow submersion (16 cm below surface): already hits full audio muffle=1 even in shallow streams.
+            UpdateCamera(new Vector3(5f, 5f, waterZ - 0.16f), near, fovY, 0.1f);
+            check.Expect(CameraUnderwaterActive && MathF.Abs(CameraAudioMuffle - 1f) < 1e-4f,
+                $"shallow 16cm underwater camera reaches full audio muffle=1 (muffle={CameraAudioMuffle:F3})");
 
             // Submerged 1.5 m below surface: fully submerged, full audio muffle, and fully soaked lens.
             UpdateCamera(new Vector3(5f, 5f, waterZ - 1.5f), near, fovY, 0.5f);

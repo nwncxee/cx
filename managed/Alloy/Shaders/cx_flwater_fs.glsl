@@ -88,33 +88,42 @@ float CxFlFogAlpha(vec3 viewPos, float depth)
     return clamp((d - uFogParams.y) * uFogParams.w, 0.0, 1.0);
 }
 
-/// Two-octave crisp wind-driven surface ripples (0.25..0.9 m scale), strictly footprint-AA'd
-/// and scaled by basin openness + wind speed: textured & lively on open harbors, silky in tight creeks.
+/// Two-octave crisp wind-driven surface ripples (0.8..1.8 m scale), strictly footprint-AA'd
+/// and scaled by basin openness + wind speed: keeps mid-distance swells textured without waxy flatness.
 vec2 CxFlCapillarySlope(vec2 worldXY, float t, vec2 windDir, float windMag, float openness, float viewDist, float foot)
 {
-    float distAA = 1.0 - smoothstep(14.0, 40.0, viewDist);
-    if (distAA <= 1e-3) return vec2(0.0);
+    float distA = 1.0 - smoothstep(22.0, 74.0, viewDist);
+    if (distA <= 1e-3) return vec2(0.0);
+    float distB = 1.0 - smoothstep(12.0, 34.0, viewDist);
 
-    float aaA = clamp(1.0 - smoothstep(0.06, 0.22, foot), 0.0, 1.0);
-    float aaB = clamp(1.0 - smoothstep(0.03, 0.11, foot), 0.0, 1.0);
+    float aaA = clamp(1.0 - smoothstep(0.10, 0.42, foot), 0.0, 1.0) * distA;
+    float aaB = clamp(1.0 - smoothstep(0.035, 0.13, foot), 0.0, 1.0) * distB;
     vec2 wPerp = vec2(-windDir.y, windDir.x);
 
     float spd = 0.12 + 0.18 * clamp(windMag, 0.0, 2.5);
-    vec2 uvA = worldXY * 0.55 - windDir * (t * spd) + wPerp * (t * 0.04);
+    vec2 uvA = worldXY * 0.52 - windDir * (t * spd) + wPerp * (t * 0.04);
     vec2 uvB = worldXY * 1.18 - (windDir * 0.80 - wPerp * 0.60) * (t * spd * 1.50) + vec2(2.1, 3.7);
 
     const float eps = 0.034;
-    float a0 = texture(uNoise, uvA).r;
-    vec2 gA = vec2(texture(uNoise, uvA + vec2(eps, 0.0)).r - a0,
-                   texture(uNoise, uvA + vec2(0.0, eps)).r - a0) * (1.0 / eps);
+    vec2 gA = vec2(0.0);
+    if (aaA > 1e-3)
+    {
+        float a0 = texture(uNoise, uvA).r;
+        gA = vec2(texture(uNoise, uvA + vec2(eps, 0.0)).r - a0,
+                  texture(uNoise, uvA + vec2(0.0, eps)).r - a0) * (1.0 / eps);
+    }
 
-    float b0 = texture(uNoise, uvB).r;
-    vec2 gB = vec2(texture(uNoise, uvB + vec2(eps, 0.0)).r - b0,
-                   texture(uNoise, uvB + vec2(0.0, eps)).r - b0) * (1.0 / eps);
+    vec2 gB = vec2(0.0);
+    if (aaB > 1e-3)
+    {
+        float b0 = texture(uNoise, uvB).r;
+        gB = vec2(texture(uNoise, uvB + vec2(eps, 0.0)).r - b0,
+                  texture(uNoise, uvB + vec2(0.0, eps)).r - b0) * (1.0 / eps);
+    }
 
     float windW = clamp(0.42 + 0.42 * smoothstep(0.0, 1.8, windMag), 0.42, 0.95);
     float openW = mix(0.20, 1.0, openness);
-    return (gA * (0.046 * aaA) + gB * (0.026 * aaB)) * (windW * openW * distAA);
+    return (gA * (0.048 * aaA) + gB * (0.025 * aaB)) * (windW * openW);
 }
 
 /// Scrolling flow slope for tilted/vertical waterfalls only (never used on flat ocean water).
@@ -263,6 +272,7 @@ void main()
 
     float sx0 = 0.0, sy0 = 0.0;
     float sx1 = 0.0, sy1 = 0.0;
+    float detailAA = (1.0 - smoothstep(28.0, 96.0, viewDist)) * (1.0 - smoothstep(0.08, 0.36, foot));
 
     if (fftReady && flatFactor > 0.01)
     {
@@ -277,7 +287,6 @@ void main()
         }
         if (!any(isnan(c1)) && !any(isinf(c1)))
         {
-            float detailAA = (1.0 - smoothstep(18.0, 58.0, viewDist)) * (1.0 - smoothstep(0.035, 0.15, foot));
             sx1 = c1.y * (detailAA * slopeOpen);
             sy1 = c1.z * (detailAA * slopeOpen);
         }
@@ -411,12 +420,17 @@ void main()
     vec3 transmittance = exp(-sigma * optPath);
     float rawTr = dot(transmittance, vec3(0.30, 0.50, 0.20));
 
-    // ---- 3. Smooth Single-Lobe GGX Roughness with Toksvig AA & Clustered Lighting -----------
-    float rough = mix(0.024, 0.085, clamp(viewDist / 65.0, 0.0, 1.0));
+    // ---- 3. Smooth Single-Lobe GGX Roughness with Toksvig AA & Analytic Sub-Pixel Floor -----
+    // Unresolved sub-pixel capillary ripples convert into micro-roughness at distance instead of
+    // snapping back to a flat mirror-smooth wax surface.
+    float unresolvedCap = clamp(1.0 - detailAA, 0.0, 1.0)
+                        * mix(0.25, 1.0, openness)
+                        * clamp(0.45 + 0.55 * smoothstep(0.0, 1.6, windMag), 0.45, 1.0);
+    float rough = mix(0.028, 0.145, clamp(viewDist / 55.0, 0.0, 1.0));
     vec3 dNdx = dFdx(N);
     vec3 dNdy = dFdy(N);
     float nVar = clamp(dot(dNdx, dNdx) + dot(dNdy, dNdy), 0.0, 0.45);
-    rough = sqrt(clamp(rough * rough + nVar * 0.24, 0.0010, 0.30));
+    rough = sqrt(clamp(rough * rough + nVar * 0.22 + unresolvedCap * 0.024, 0.0012, 0.34));
     if (uSplash > 0.01 && flatFactor > 0.5)
         rough = CxWeatherRippleRough(rough, splashFade, 0.85, uSplash);
 
@@ -456,12 +470,19 @@ void main()
                                         : (d.emi.w < 0.5 && CxBorderDist(d.model[3].xyz) > 0.0))));
     if (waterBorder && uBorderBox.z < 1.5) subsurfaceLight *= uBorderColor.rgb;
 
-    // Rich photographic contrast: clear emerald shallows vs deep jewel-like teal/navy troughs.
+    // Rich photographic ocean body: luminous cerulean/teal in daylight while preserving exotic
+    // biome hues (lava, blood, swamp) and staying naturally dark at night via subsurfaceLight.
     vec3 baseTint = clamp(waterBase.rgb, vec3(0.03), vec3(0.95));
-    vec3 shallowBody = mix(baseTint * vec3(0.86, 1.12, 1.10), vec3(0.05, 0.24, 0.26), 0.34);
-    vec3 deepBody    = mix(baseTint * vec3(0.24, 0.46, 0.58), vec3(0.012, 0.055, 0.095), 0.58);
-    float troughContrast = mix(0.76, 1.10, smoothstep(-0.22, 0.24, vDispZ));
+    float seaBias = smoothstep(0.0, 0.18, max(baseTint.b, baseTint.g * 0.85) - baseTint.r * 0.85 + 0.12);
+    vec3 shallowBody = mix(baseTint * vec3(0.86, 1.10, 1.12), vec3(0.045, 0.28, 0.34), 0.46 * seaBias);
+    vec3 deepBody    = mix(baseTint * vec3(0.28, 0.50, 0.64), vec3(0.016, 0.115, 0.215), 0.68 * seaBias);
+    float troughContrast = mix(0.78, 1.12, smoothstep(-0.22, 0.24, vDispZ));
     vec3 bodyAlbedo = mix(shallowBody, deepBody, smoothstep(0.32, 4.2, waterDepth)) * troughContrast;
+
+    // Volumetric sunlit water-column scattering keeps midday seas vividly blue-teal even toward the horizon.
+    float daySun = smoothstep(0.05, 0.35, uAreaDir.z);
+    vec3 colScatter = mix(deepBody, shallowBody, 0.36) * uAreaDiffuse
+                    * (sunBodyVis * daySun * 0.52 * (0.45 + 0.55 * NdotV));
 
     // Backlit emerald-jade subsurface glow on raised thin 3D FFT wave crests.
     float sssDot = clamp(dot(V, normalize(-uAreaDir + N * 0.45)), 0.0, 1.0);
@@ -474,9 +495,9 @@ void main()
     vec3 sssCol = sssTint * sssLight * sssCrest * clamp(clarity * 0.52, 0.22, 1.0);
 
     vec3 visTrans = transmittance * (1.0 - CxFogFactor(vWorld, vDepth));
-    vec3 colorLiquid = mix(bodyAlbedo * subsurfaceLight, colorRefraction, visTrans) + sssCol;
+    vec3 colorLiquid = mix(bodyAlbedo * subsurfaceLight + colScatter, colorRefraction, visTrans) + sssCol;
 
-    // ---- 5. Physical Water Fresnel (F0 = 0.02 -> 1.0), Mirror SSR, Sky/Fire Reflections -----
+    // ---- 5. Rough-Surface Water Fresnel, Crisp Geometry SSR & Restrained Sky IBL ------------
     float om = 1.0 - NdotV;
     float om2 = om * om;
     float fresnel = 0.02 + 0.98 * (om2 * om2 * om);
@@ -491,29 +512,30 @@ void main()
     vec3 probeRefl = vec3(0.0);
     if (uProbeMips > 0.0)
     {
-        float pLod = clamp(rough * uProbeMips * 0.50, 0.0, max(uProbeMips - 1.0, 0.0));
-        probeRefl = textureLod(uProbe, Rprobe, pLod).rgb * clamp(uProbeGain, 0.55, 1.05);
+        float pLod = clamp(rough * uProbeMips * 0.78, 0.0, max(uProbeMips - 1.0, 0.0));
+        probeRefl = textureLod(uProbe, Rprobe, pLod).rgb * (clamp(uProbeGain, 0.50, 0.92) * 0.72);
     }
     vec3 sceneEnvRefl = vec3(0.0);
     if (uEnvOk != 0)
     {
         float envLod = clamp(rough * CX_FL_ENV_LOD_MOD + CX_FL_ENV_LOD_OFF, 0.0, CX_FL_ENV_LOD_MAX);
         vec3 envTexel = CxLinear(texture(uFlEnvMap, CxFlEnvCoords(nView, posView), envLod).rgb);
-        vec3 envLight = uAreaAmbient * 0.78 + uAreaDiffuse * (sunRaw * 0.72) + pointDiffuse * 0.62;
+        vec3 envLight = uAreaAmbient * 0.68 + uAreaDiffuse * (sunRaw * 0.58) + pointDiffuse * 0.56;
         sceneEnvRefl = envLight * envTexel;
     }
     vec3 skyFallback;
     {
         float skyUp = clamp(Rprobe.z * 0.6 + 0.4, 0.0, 1.0);
-        vec3 horizon = mix(uAreaAmbient * 0.75, uFogSkyColor * 0.88, 0.48);
-        vec3 zenith  = uAreaAmbient * 0.92 + uAreaDiffuse * 0.18;
+        vec3 horizon = mix(uAreaAmbient * 0.65, uFogSkyColor * 0.70, 0.45);
+        vec3 zenith  = uAreaAmbient * 0.78 + uAreaDiffuse * 0.14;
         skyFallback = mix(horizon, zenith, skyUp);
     }
     vec3 envFallback = uProbeMips > 0.0
-        ? max(probeRefl, sceneEnvRefl * 0.32)
-        : (uEnvOk != 0 ? sceneEnvRefl * 0.80 : skyFallback);
+        ? max(probeRefl, sceneEnvRefl * 0.28)
+        : (uEnvOk != 0 ? sceneEnvRefl * 0.70 : skyFallback);
 
     vec3 colorReflection = envFallback;
+    float ssrWeight = 0.0;
     vec3 vReflect = reflect(viewToSurf, nView);
     if (!underView && fresnel >= 0.055 && vReflect.z <= 0.78)
     {
@@ -533,7 +555,8 @@ void main()
             vec3 reflView = vec3((2.0 * ruv.x - 1.0) / uProj[0][0], (2.0 * ruv.y - 1.0) / uProj[1][1], -1.0) * reflDepth;
             reflMod *= edgeFade * (1.0 - CxFlFogAlpha(reflView, reflDepth));
             reflMod *= clamp(0.28 - 3.5 * dot(reflNormal, vReflect), 0.0, 1.0);
-            colorReflection = mix(envFallback, ssrCol, clamp(reflMod, 0.0, 1.0));
+            ssrWeight = clamp(reflMod, 0.0, 1.0);
+            colorReflection = mix(envFallback, ssrCol, ssrWeight);
         }
     }
 
@@ -693,10 +716,16 @@ void main()
     }
 
     // ---- 7. Clean Glassy Composite, Shoreline Feathering & Area Border ----------------------
-    // Scale direct specular by water's true dielectric Fresnel (F0 = 0.02 -> 1.0), NOT chrome F0 = 0.70,
-    // so unshadowed moonlight/sunlight never washes the water into a white chemical sheet.
-    float effFresnel = clamp(fresnel, 0.0, 0.78) * (1.0 - foamAlpha * 0.85);
-    vec3 waterLit = CxLitFloor(mix(colorLiquid, colorReflection, effFresnel) + directSpec * effFresnel);
+    // Rough-surface grazing Fresnel keeps distant open water predominantly rich ocean blue-teal
+    // with a clear sky sheen (never a milky sky mirror), while preserving crisp geometry/fire SSR
+    // and sparkling sun/firelight specular glints.
+    float roughMask = clamp(1.0 - rough * 1.45, 0.32, 1.0);
+    float distSkyCap = mix(0.46, 0.34, smoothstep(10.0, 55.0, viewDist));
+    float envFresnel = clamp(fresnel * roughMask * 0.68, 0.02, distSkyCap);
+    float ssrFresnel = clamp(fresnel * roughMask * 0.92, 0.04, 0.62);
+    float effFresnel = mix(envFresnel, ssrFresnel, ssrWeight) * (1.0 - foamAlpha * 0.85);
+    float specFresnel = clamp(0.04 + 0.58 * (om2 * om2), 0.04, 0.62) * (1.0 - foamAlpha * 0.85);
+    vec3 waterLit = CxLitFloor(mix(colorLiquid, colorReflection, effFresnel) + directSpec * specFresnel);
     vec3 lit = mix(waterLit, foamLit, foamAlpha);
 
     // Smooth 3 cm shoreline edge feathering so water meets stone edges cleanly with zero stair-stepping.

@@ -85,7 +85,15 @@ pub struct CxAudioApi {
     pub test_tone: Option<unsafe extern "C" fn() -> i32>,
     pub music: Option<unsafe extern "C" fn(level: f32)>,
     pub rain: Option<unsafe extern "C" fn(wet: f32)>,
-    pub underwater: Option<unsafe extern "C" fn(muffle: f32, music_src0: u32, music_src1: u32)>,
+    pub underwater: Option<
+        unsafe extern "C" fn(
+            muffle: f32,
+            music_src0: u32,
+            music_src1: u32,
+            amb_src0: u32,
+            amb_src1: u32,
+        ),
+    >,
     pub al_live: Option<unsafe extern "C" fn() -> i32>,
     pub shutdown: Option<unsafe extern "C" fn() -> i32>,
     pub resampler: Option<unsafe extern "C" fn(name: *const u8) -> i32>,
@@ -252,6 +260,8 @@ static RAIN_WET_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
 static UW_MUFFLE_BITS: AtomicU32 = AtomicU32::new(0.0f32.to_bits());
 static UW_MUSIC_SRC0: AtomicU32 = AtomicU32::new(0);
 static UW_MUSIC_SRC1: AtomicU32 = AtomicU32::new(0);
+static UW_AMB_SRC0: AtomicU32 = AtomicU32::new(0);
+static UW_AMB_SRC1: AtomicU32 = AtomicU32::new(0);
 static STATS_AT_TICKS: AtomicI64 = AtomicI64::new(0);
 
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -937,6 +947,9 @@ fn stream_al_source(src: CExoStreamingSoundSource) -> u32 {
 }
 
 fn push_underwater() {
+    if cxa_al_live_now() == 0 {
+        return;
+    }
     let muffle_fn = STATE.lock().cbs.underwater_muffle;
     let raw = muffle_fn.map(|f| unsafe { f() }).unwrap_or(0.0);
     let muffle = if raw.is_finite() {
@@ -945,10 +958,13 @@ fn push_underwater() {
         0.0
     };
     let amb = unsafe { current_ambience() };
-    let m0 = if amb.is_null() {
-        0
+    let (m0, a0) = if amb.is_null() {
+        (0, 0)
     } else {
-        stream_al_source(unsafe { amb.music() })
+        (
+            stream_al_source(unsafe { amb.music() }),
+            stream_al_source(unsafe { amb.ambient() }),
+        )
     };
     let sp0 = STREAM_SPARE[0].load(Ordering::Acquire);
     let m1 = if sp0 != 0 {
@@ -956,22 +972,32 @@ fn push_underwater() {
     } else {
         0
     };
+    let sp1 = STREAM_SPARE[1].load(Ordering::Acquire);
+    let a1 = if sp1 != 0 {
+        stream_al_source(CExoStreamingSoundSource::new(sp1))
+    } else {
+        0
+    };
     let prev = f32::from_bits(UW_MUFFLE_BITS.load(Ordering::Acquire));
-    let prev0 = UW_MUSIC_SRC0.load(Ordering::Acquire);
-    let prev1 = UW_MUSIC_SRC1.load(Ordering::Acquire);
+    let prev_m0 = UW_MUSIC_SRC0.load(Ordering::Acquire);
+    let prev_m1 = UW_MUSIC_SRC1.load(Ordering::Acquire);
+    let prev_a0 = UW_AMB_SRC0.load(Ordering::Acquire);
+    let prev_a1 = UW_AMB_SRC1.load(Ordering::Acquire);
     let changed = (muffle - prev).abs() >= 0.01
         || (muffle == 0.0 && prev != 0.0)
-        || (muffle > 0.0 && (m0 != prev0 || m1 != prev1));
+        || (muffle > 0.0 && (m0 != prev_m0 || m1 != prev_m1 || a0 != prev_a0 || a1 != prev_a1));
     if !changed {
         return;
     }
     UW_MUFFLE_BITS.store(muffle.to_bits(), Ordering::Release);
     UW_MUSIC_SRC0.store(m0, Ordering::Release);
     UW_MUSIC_SRC1.store(m1, Ordering::Release);
-    if let Some(f) =
-        unsafe { super::read_trampoline::<unsafe extern "C" fn(f32, u32, u32)>(&CXA_UNDERWATER) }
-    {
-        unsafe { f(muffle, m0, m1) };
+    UW_AMB_SRC0.store(a0, Ordering::Release);
+    UW_AMB_SRC1.store(a1, Ordering::Release);
+    if let Some(f) = unsafe {
+        super::read_trampoline::<unsafe extern "C" fn(f32, u32, u32, u32, u32)>(&CXA_UNDERWATER)
+    } {
+        unsafe { f(muffle, m0, m1, a0, a1) };
     }
 }
 
@@ -1586,6 +1612,8 @@ pub fn reset_for_test() {
     UW_MUFFLE_BITS.store(0.0f32.to_bits(), Ordering::Release);
     UW_MUSIC_SRC0.store(0, Ordering::Release);
     UW_MUSIC_SRC1.store(0, Ordering::Release);
+    UW_AMB_SRC0.store(0, Ordering::Release);
+    UW_AMB_SRC1.store(0, Ordering::Release);
     STATS_AT_TICKS.store(0, Ordering::Release);
     APP_MANAGER_SYM.store(core::ptr::null_mut(), Ordering::Release);
     STREAM_THREAD_SYM.store(core::ptr::null_mut(), Ordering::Release);
