@@ -113,7 +113,9 @@ internal static partial class FluidWater
         uint subMilli = overWater
             ? RustHost.FluidWaterCameraSubmergeFracMilli(camZMm, waterZMm, nearHalfHMm, waveAmpMm)
             : 0u;
-        uint nextWetMs = RustHost.FluidWaterStepCameraLensWet(s.CamLensWetMs, subMilli, dtMs);
+        uint nextWetMs = Water.WetLens.V
+            ? RustHost.FluidWaterStepCameraLensWet(s.CamLensWetMs, subMilli, dtMs)
+            : 0u;
         bool active = RustHost.FluidWaterCameraUnderwaterActive(
             overWater, camZMm, waterZMm, nearHalfHMm, waveAmpMm, nextWetMs);
 

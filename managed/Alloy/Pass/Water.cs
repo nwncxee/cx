@@ -8,7 +8,7 @@ namespace CX.Alloy;
 internal static class Water
 {
     internal static readonly KnobGroup G;
-    internal static readonly Knob<bool> Enabled, Fluid, Splashes;
+    internal static readonly Knob<bool> Enabled, Fluid, Splashes, WetLens;
     internal static readonly Knob<string> FluidQuality;
     internal static readonly Knob<float> Caustics, Foam, Clarity;
 
@@ -33,6 +33,9 @@ internal static class Water
             .Ladder(Quality.Effects, "Low", "Medium", "High", "High").AllowServer();
         Splashes = G.Toggle("splashes", "Water splashes & spray", true, Tier.User, Effect.Live,
             help: "GPU ballistic water droplets and shore spray from wading creatures, spell impacts, and breaking waves, wetting nearby ground on landing.")
+            .AllowServer();
+        WetLens = G.Toggle("wet_lens", "Underwater wet-lens droplets", true, Tier.User, Effect.Live,
+            help: "Water droplets and runoff streaks clinging to the camera lens for a few seconds after surfacing from underwater.")
             .AllowServer();
         Caustics = G.Slider("caustics", "Underwater caustics", 0f, 2f, 0.1f, 1f,
             tier: Tier.Advanced, effect: Effect.Live,

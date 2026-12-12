@@ -1013,6 +1013,7 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | water.fluid | Fluid water simulation | T | off | U | L | — | Replaces stock water with GPU shallow-water fluid simulation: physical waves, shore foam, refracted seabed caustics, subsurface scattering, wakes, and splashes. Off keeps stock water. |
 | water.fluid_quality | Fluid simulation detail | D | Low / Medium / High · Medium | A | L | — | Grid resolution, solver substeps, and splash particle budget for simulated fluid water. Ladders on `quality.effects`. |
 | water.splashes | Water splashes & spray | T | on | U | L | — | GPU ballistic water droplets and shore spray from wading creatures, spell impacts, and breaking waves, wetting nearby ground on landing. |
+| water.wet_lens | Underwater wet-lens droplets | T | on | U | L | — | Water droplets and runoff streaks clinging to the camera lens for a few seconds after surfacing from underwater. |
 | water.caustics | Underwater caustics | S | 0–2 step 0.1 · 1 | A | L | — | Brightness of animated light patterns refracted through waves onto submerged riverbeds and shores. 0 = off. |
 | water.foam | Shore & crest foam | S | 0–2 step 0.1 · 1 | A | L | — | Intensity of sea foam along shorelines, obstacles, wakes, and breaking wave crests. 0 = off. |
 | water.clarity | Water clarity | S | 0.2–3 step 0.1 · 1 | A | L | — | How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea. |

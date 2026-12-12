@@ -460,10 +460,13 @@ internal static partial class FluidWater
 
         bool wasEnabled = Water.Enabled.V;
         bool wasFluid = Water.Fluid.V;
+        bool wasWetLens = Water.WetLens.V;
         try
         {
+            check.Expect(Water.WetLens.Default, "water.wet_lens defaults on");
             Water.Enabled.SetTransient(true);
             Water.Fluid.SetTransient(true);
+            Water.WetLens.SetTransient(true);
             Reset();
 
             const float waterZ = 2.0f;
@@ -513,11 +516,22 @@ internal static partial class FluidWater
             UpdateCamera(emerged, near, fovY, 1.0f);
             check.Expect(!CameraUnderwaterActive && CameraLensWet == 0f,
                 $"camera lens dries cleanly to 0 and deactivates after 5s dry time (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+
+            // With water.wet_lens off, underwater & split-lens still activate, but lens wetness stays 0 and
+            // surfacing immediately turns off the underwater pass with zero droplet runoff.
+            Water.WetLens.SetTransient(false);
+            UpdateCamera(new Vector3(5f, 5f, waterZ - 1.5f), near, fovY, 0.5f);
+            check.Expect(CameraUnderwaterActive && CameraNearWater && CameraLensWet == 0f,
+                $"water.wet_lens=0 keeps underwater optics active while suppressing lens wetness (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+            UpdateCamera(emerged, near, fovY, 0.05f);
+            check.Expect(!CameraUnderwaterActive && CameraLensWet == 0f,
+                $"water.wet_lens=0 deactivates immediately upon surfacing (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
         }
         finally
         {
             Water.Enabled.SetTransient(wasEnabled);
             Water.Fluid.SetTransient(wasFluid);
+            Water.WetLens.SetTransient(wasWetLens);
             Reset();
         }
     }
