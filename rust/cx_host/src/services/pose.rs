@@ -60,6 +60,8 @@ const POSE_CROWD_SOFT_START: i32 = 12;
 const POSE_CROWD_FULL_AT: i32 = 40;
 const POSE_CROWD_MIN_DIST: f32 = 16.0;
 const POSE_HYSTERESIS: f32 = 1.5;
+const POSE_MAX_ACTIVE_BODIES: usize = 12;
+const POSE_RANK_CAP: usize = 128;
 
 const GOB_KIND_CREATURE: i32 = 5;
 const ANIM_RUN_QUEUED: u32 = 0x20;
@@ -238,6 +240,7 @@ struct PoseSlot {
     root: isize,
     stamp: i64,
     applied: bool,
+    active: bool,
     root_pos: [f32; 3],
     last_pos: [f32; 3],
     speed: f32,
@@ -326,6 +329,7 @@ impl Default for PoseSlot {
             root: 0,
             stamp: 0,
             applied: false,
+            active: false,
             root_pos: [0.0; 3],
             last_pos: [0.0; 3],
             speed: 0.0,
@@ -470,6 +474,12 @@ struct PoseState {
     crowd_count: i32,
     has_player: bool,
     player_at: i64,
+    rank_gobs: [isize; POSE_RANK_CAP],
+    rank_dist_sq: [f32; POSE_RANK_CAP],
+    rank_count: usize,
+    rank_cutoff_sq: f32,
+    rank_at: i64,
+    rank_scene: isize,
     gobs: i32,
     gated: i32,
     no_slot: i32,
@@ -496,6 +506,12 @@ impl PoseState {
             crowd_count: 0,
             has_player: false,
             player_at: 0,
+            rank_gobs: [0; POSE_RANK_CAP],
+            rank_dist_sq: [0.0; POSE_RANK_CAP],
+            rank_count: 0,
+            rank_cutoff_sq: f32::INFINITY,
+            rank_at: 0,
+            rank_scene: 0,
             gobs: 0,
             gated: 0,
             no_slot: 0,
@@ -640,6 +656,9 @@ pub fn init(ctx: &mut HostContext<'_>, db_mode: bool, vtbl: PoseDbVtable) -> boo
         st.pending_count = 0;
         st.has_player = false;
         st.player_at = 0;
+        st.rank_count = 0;
+        st.rank_cutoff_sq = f32::INFINITY;
+        st.rank_at = 0;
         st.gobs = 0;
         st.gated = 0;
         st.no_slot = 0;
@@ -1291,7 +1310,120 @@ fn effective_pose_distance(base: f32, creatures: i32) -> f32 {
     base - t * (base - min_d)
 }
 
-fn near_player(st: &mut PoseState, gob: isize, now: i64, db: bool, v: &PoseDbVtable) -> bool {
+/// Squared distance of the `max_active`-th closest non-player body seen in a pass,
+/// or `f32::INFINITY` when the visible crowd fits within the budget. Pure.
+fn rank_cutoff_dist_sq(dists_sq: &mut [f32], max_active: usize) -> f32 {
+    if max_active == 0 {
+        return 0.0;
+    }
+    if dists_sq.len() <= max_active {
+        return f32::INFINITY;
+    }
+    let (_, nth, _) = dists_sq.select_nth_unstable_by(max_active - 1, f32::total_cmp);
+    if nth.is_finite() && *nth >= 0.0 {
+        *nth
+    } else {
+        f32::INFINITY
+    }
+}
+
+/// Effective squared cutoff distance for a non-player body, combining the crowd-scaled
+/// distance knob, the closest-N rank budget cutoff, and boundary hysteresis for active slots.
+#[inline]
+fn effective_pose_cutoff_sq(
+    base_dist: f32,
+    creatures: i32,
+    rank_cutoff_sq: f32,
+    active: bool,
+) -> f32 {
+    let dist_d = effective_pose_distance(base_dist, creatures);
+    if !(dist_d > 0.0) {
+        return 0.0;
+    }
+    let rank_clamped =
+        rank_cutoff_sq.is_finite() && rank_cutoff_sq >= 0.0 && rank_cutoff_sq < dist_d * dist_d;
+    let mut d = if rank_clamped {
+        sqrt_f32(rank_cutoff_sq)
+    } else {
+        dist_d
+    };
+    if active {
+        let hyst = if rank_clamped {
+            clamp_f32(d * 0.2, 0.35, POSE_HYSTERESIS)
+        } else {
+            POSE_HYSTERESIS
+        };
+        d += hyst;
+    }
+    d * d
+}
+
+/// Records one non-player body's squared distance into the current rank window,
+/// deduplicating by gob pointer so multi-frame windows never double-count one creature.
+fn record_rank_body(st: &mut PoseState, gob: isize, dist_sq: f32) {
+    if !dist_sq.is_finite() || dist_sq < 0.0 {
+        return;
+    }
+    let n = st.rank_count;
+    for i in 0..n {
+        if st.rank_gobs[i] == gob {
+            st.rank_dist_sq[i] = dist_sq;
+            return;
+        }
+    }
+    if n < POSE_RANK_CAP {
+        st.rank_gobs[n] = gob;
+        st.rank_dist_sq[n] = dist_sq;
+        st.rank_count = n + 1;
+    }
+}
+
+/// Removes a body from the current rank window (used when `db_after` discovers an
+/// in-range creature has no legs so legless ambient/VFX bodies never claim a closest-N slot).
+fn remove_rank_body(st: &mut PoseState, gob: isize) {
+    let n = st.rank_count;
+    for i in 0..n {
+        if st.rank_gobs[i] == gob {
+            let last = n - 1;
+            st.rank_gobs[i] = st.rank_gobs[last];
+            st.rank_dist_sq[i] = st.rank_dist_sq[last];
+            st.rank_count = last;
+            return;
+        }
+    }
+}
+
+/// Latches the closest-N rank distance cutoff once per ~33 ms window so both 1/1 and
+/// rate-throttled 1/2 crowd bodies are sampled without single-frame parity wobble.
+fn latch_rank_window(st: &mut PoseState, now: i64, freq: i64) {
+    let rank_ticks = (freq / 30).max(1);
+    if st.rank_at == 0 {
+        st.rank_at = now;
+    } else if now.saturating_sub(st.rank_at) > rank_ticks {
+        st.rank_cutoff_sq = rank_cutoff_dist_sq(
+            &mut st.rank_dist_sq[..st.rank_count],
+            POSE_MAX_ACTIVE_BODIES,
+        );
+        st.rank_count = 0;
+        st.rank_at = now;
+    }
+}
+
+fn near_player(
+    st: &mut PoseState,
+    gob: isize,
+    now: i64,
+    record_body: bool,
+    db: bool,
+    v: &PoseDbVtable,
+) -> bool {
+    let cur_scene = scene_ray::world_scene();
+    if cur_scene != st.rank_scene {
+        st.rank_scene = cur_scene;
+        st.rank_count = 0;
+        st.rank_cutoff_sq = f32::INFINITY;
+        st.rank_at = 0;
+    }
     let freq = tick_frequency();
     let player_ticks = freq / 200;
     if now.saturating_sub(st.player_at) > player_ticks {
@@ -1315,19 +1447,41 @@ fn near_player(st: &mut PoseState, gob: isize, now: i64, db: bool, v: &PoseDbVta
         if st.has_player {
             let p = unsafe { CNWCObject::new(me).position() };
             st.player_pos = [p.x, p.y, p.z];
+        } else {
+            st.rank_count = 0;
+            st.rank_cutoff_sq = f32::INFINITY;
         }
     }
+    latch_rank_window(st, now, freq);
     if !st.has_player || (st.player_gob != 0 && gob == st.player_gob) {
         return true;
     }
-    let mut d = effective_pose_distance(K_DISTANCE.f32_or(30.0), st.crowd_count);
-    if let Some(si) = st.find(gob) {
-        if st.slots.as_deref().is_some_and(|sl| sl[si].applied) {
-            d += POSE_HYSTERESIS;
+    let pos = rig_position(gob, db, v);
+    let dist_sq = v3_len_sq(v3_sub(pos, st.player_pos));
+    if record_body {
+        record_rank_body(st, gob, dist_sq);
+    }
+    let slot_idx = st.find(gob);
+    let active = slot_idx.is_some_and(|si| {
+        st.slots
+            .as_deref()
+            .is_some_and(|sl| sl[si].applied || sl[si].active)
+    });
+    let cutoff_sq = effective_pose_cutoff_sq(
+        K_DISTANCE.f32_or(30.0),
+        st.crowd_count,
+        st.rank_cutoff_sq,
+        active,
+    );
+    let pass = dist_sq <= cutoff_sq;
+    if !pass {
+        if let Some(si) = slot_idx {
+            if let Some(sl) = st.slots.as_deref_mut() {
+                sl[si].active = false;
+            }
         }
     }
-    let pos = rig_position(gob, db, v);
-    v3_len_sq(v3_sub(pos, st.player_pos)) <= d * d
+    pass
 }
 
 fn save_slot(
@@ -1628,6 +1782,7 @@ fn stride_sync(
     body_slot: Option<&PoseSlot>,
     f: f32,
     lead: f32,
+    unwind: bool,
     db: bool,
     v: &PoseDbVtable,
 ) {
@@ -1637,7 +1792,7 @@ fn stride_sync(
         return;
     }
     let phase = gbool(&K_SYNC_ATTACH);
-    if !phase && f == 1.0 {
+    if !phase && f == 1.0 && !unwind {
         return;
     }
     for i in 0..n {
@@ -2751,6 +2906,7 @@ fn apply_gob(
             save_slot(s, root, kids_slice, bones, db, v);
         }
         s.applied = true;
+        s.active = true;
 
         apply_body_offset(
             s, root, root_l, adj, root_wq, scale, root_z, child_z, db, v,
@@ -2875,20 +3031,27 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
         let mut attach_slot = None;
         let copy = {
             let mut st = STATE.lock();
+            let mut was_applied = false;
             if let Some(slot_idx) = st.find(gob) {
                 let s = &mut st.slots.as_deref_mut().unwrap()[slot_idx];
+                was_applied = s.applied;
                 restore_gob_slot(s, gob, root, &bones, false, &v);
                 attach_slot = Some(slot_idx);
             }
             let bs = st.find(body);
-            let mult = bs.map_or(1.0, |i| stride_of(&st.slots.as_deref().unwrap()[i]));
-            let body_slot = bs.map(|i| st.slots.as_deref().unwrap()[i]);
-            stride_sync(gob, body, body_slot.as_ref(), mult, 0.0, false, &v);
-            let copy = root != 0
-                && any_on()
-                && (gbool(&K_SYNC_ATTACH) || bs.is_some())
+            let body_active = any_on()
                 && rig_in_view(body, false, &v)
-                && near_player(&mut st, body, t0, false, &v);
+                && near_player(&mut st, body, t0, false, false, &v);
+            if body_active || was_applied {
+                let mult = if body_active {
+                    bs.map_or(1.0, |i| stride_of(&st.slots.as_deref().unwrap()[i]))
+                } else {
+                    1.0
+                };
+                let body_slot = bs.map(|i| st.slots.as_deref().unwrap()[i]);
+                stride_sync(gob, body, body_slot.as_ref(), mult, 0.0, !body_active, false, &v);
+            }
+            let copy = root != 0 && body_active && (gbool(&K_SYNC_ATTACH) || bs.is_some());
             if attach_slot.is_none() && copy {
                 let freq = tick_frequency();
                 attach_slot = st.claim(gob, t0, freq * 30);
@@ -2938,7 +3101,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
         let in_range = found
             && any_on()
             && rig_in_view(gob, false, &v)
-            && near_player(&mut st, gob, t0, false, &v);
+            && near_player(&mut st, gob, t0, true, false, &v);
         if let Some(si) = slot_idx {
             let s = &mut st.slots.as_deref_mut().unwrap()[si];
             if in_range {
@@ -2946,6 +3109,7 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
                     stride_pre(s, gob, false, &v);
                 }
             } else {
+                s.active = false;
                 reset_stride_rates(s, gob, false, &v);
             }
         }
@@ -3006,32 +3170,69 @@ pub fn db_before(obj_id: u32, dt: f32) -> bool {
         let mut st = STATE.lock();
         let slot_idx = st.find(gob);
         if body != 0 {
+            let mut was_applied = false;
             if let Some(si) = slot_idx {
-                let bones = rig_find_bones(gob, root, body, true, creatures, &v);
                 let s = &mut st.slots.as_deref_mut().unwrap()[si];
-                restore_gob_slot(s, gob, root, &bones, true, &v);
+                was_applied = s.applied;
+                if was_applied {
+                    let bones = rig_find_bones(gob, root, body, true, creatures, &v);
+                    restore_gob_slot(s, gob, root, &bones, true, &v);
+                }
             }
-            let bs = st.find(body);
-            let mult = bs.map_or(1.0, |i| stride_of(&st.slots.as_deref().unwrap()[i]));
-            let body_slot = bs.map(|i| st.slots.as_deref().unwrap()[i]);
-            stride_sync(gob, body, body_slot.as_ref(), mult, dt, true, &v);
+            let body_active = any_on()
+                && rig_in_view(body, true, &v)
+                && near_player(&mut st, body, t0, false, true, &v);
+            if body_active || was_applied {
+                let bs = st.find(body);
+                let mult = if body_active {
+                    bs.map_or(1.0, |i| stride_of(&st.slots.as_deref().unwrap()[i]))
+                } else {
+                    1.0
+                };
+                let body_slot = bs.map(|i| st.slots.as_deref().unwrap()[i]);
+                stride_sync(gob, body, body_slot.as_ref(), mult, dt, !body_active, true, &v);
+            }
         } else if let Some(si) = slot_idx {
-            let bones = rig_find_bones(gob, root, 0, true, creatures, &v);
-            {
+            let was_applied = st.slots.as_deref().unwrap()[si].applied;
+            if was_applied {
+                let bones = rig_find_bones(gob, root, 0, true, creatures, &v);
+                {
+                    let s = &mut st.slots.as_deref_mut().unwrap()[si];
+                    restore_gob_slot(s, gob, root, &bones, true, &v);
+                }
+                let in_range = any_on()
+                    && has_legs(&bones)
+                    && rig_in_view(gob, true, &v)
+                    && near_player(&mut st, gob, t0, false, true, &v);
                 let s = &mut st.slots.as_deref_mut().unwrap()[si];
-                restore_gob_slot(s, gob, root, &bones, true, &v);
-            }
-            let in_range = any_on()
-                && has_legs(&bones)
-                && rig_in_view(gob, true, &v)
-                && near_player(&mut st, gob, t0, true, &v);
-            let s = &mut st.slots.as_deref_mut().unwrap()[si];
-            if in_range {
-                if s.root == root {
-                    stride_pre(s, gob, true, &v);
+                if in_range {
+                    if s.root == root {
+                        stride_pre(s, gob, true, &v);
+                    }
+                } else {
+                    s.active = false;
+                    reset_stride_rates(s, gob, true, &v);
                 }
             } else {
-                reset_stride_rates(s, gob, true, &v);
+                let in_range = any_on()
+                    && rig_in_view(gob, true, &v)
+                    && near_player(&mut st, gob, t0, false, true, &v);
+                if in_range {
+                    let bones = rig_find_bones(gob, root, 0, true, creatures, &v);
+                    let s = &mut st.slots.as_deref_mut().unwrap()[si];
+                    if has_legs(&bones) {
+                        if s.root == root {
+                            stride_pre(s, gob, true, &v);
+                        }
+                    } else {
+                        s.active = false;
+                        reset_stride_rates(s, gob, true, &v);
+                    }
+                } else {
+                    let s = &mut st.slots.as_deref_mut().unwrap()[si];
+                    s.active = false;
+                    reset_stride_rates(s, gob, true, &v);
+                }
             }
         }
         st.ticks += monotonic_ticks() - t0;
@@ -3062,7 +3263,7 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
             && any_on()
             && (gbool(&K_SYNC_ATTACH) || tracked)
             && rig_in_view(body, true, &v)
-            && near_player(&mut st, body, t0, true, &v);
+            && near_player(&mut st, body, t0, false, true, &v);
         if copy {
             let bones = rig_find_bones(gob, root, body, true, creatures, &v);
             let slot_idx = match st.find(gob) {
@@ -3106,36 +3307,36 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
         st.ticks += monotonic_ticks() - t0;
     } else {
         let mut bones_opt: Option<[isize; BONE_COUNT]> = None;
-        if any_on() && rig_in_view(gob, true, &v) {
+        let scene = scene_ray::world_scene();
+        if any_on() && scene != 0 && rig_in_view(gob, true, &v) && rig_in_scene(gob, scene, true, &v) {
             let in_range = {
                 let mut st = STATE.lock();
-                near_player(&mut st, gob, t0, true, &v)
+                near_player(&mut st, gob, t0, true, true, &v)
             };
             if in_range {
                 let bones = rig_find_bones(gob, root, 0, true, creatures, &v);
                 if has_legs(&bones) {
-                    let scene = scene_ray::world_scene();
-                    if scene != 0 && rig_in_scene(gob, scene, true, &v) {
-                        let si = {
-                            let mut st = STATE.lock();
-                            match st.find(gob) {
-                                Some(si) => Some(si),
-                                None => {
-                                    let freq = tick_frequency();
-                                    let c = st.claim(gob, t0, freq * 30);
-                                    if c.is_none() {
-                                        st.no_slot += 1;
-                                    }
-                                    c
+                    let si = {
+                        let mut st = STATE.lock();
+                        match st.find(gob) {
+                            Some(si) => Some(si),
+                            None => {
+                                let freq = tick_frequency();
+                                let c = st.claim(gob, t0, freq * 30);
+                                if c.is_none() {
+                                    st.no_slot += 1;
                                 }
+                                c
                             }
-                        };
-                        if let Some(idx) = si {
-                            let (play_fs, rec_out) =
-                                apply_gob(idx, gob, root, &bones, scene, dt, true, creatures, &v);
-                            post_apply_effects(gob, play_fs, rec_out, &v);
                         }
+                    };
+                    if let Some(idx) = si {
+                        let (play_fs, rec_out) =
+                            apply_gob(idx, gob, root, &bones, scene, dt, true, creatures, &v);
+                        post_apply_effects(gob, play_fs, rec_out, &v);
                     }
+                } else {
+                    remove_rank_body(&mut STATE.lock(), gob);
                 }
                 bones_opt = Some(bones);
             }
@@ -3350,7 +3551,7 @@ mod tests {
             written: 1.5,
         };
 
-        stride_sync(GOB_ATTACH, GOB_BODY, Some(&body_slot), 1.5, 0.0, true, &v);
+        stride_sync(GOB_ATTACH, GOB_BODY, Some(&body_slot), 1.5, 0.0, false, true, &v);
 
         assert_eq!(SET_RATE_CALLS.load(Ordering::Acquire), 1);
         let rate = f32::from_bits(WRITTEN_RATE_BITS.load(Ordering::Acquire));
@@ -3709,5 +3910,115 @@ mod tests {
             written: 1.25,
         };
         assert!(has_warped_rates(&rates));
+    }
+
+    #[test]
+    fn rank_cutoff_dist_sq_bounds_dense_crowds_and_ignores_order() {
+        // Empty, under-budget, and exact-budget crowds have no rank cutoff.
+        assert!(rank_cutoff_dist_sq(&mut [], POSE_MAX_ACTIVE_BODIES).is_infinite());
+        let mut under = [1.0f32, 4.0, 9.0, 16.0, 25.0];
+        assert!(rank_cutoff_dist_sq(&mut under, POSE_MAX_ACTIVE_BODIES).is_infinite());
+        let mut exact = [0.0f32; POSE_MAX_ACTIVE_BODIES];
+        for (i, d) in exact.iter_mut().enumerate() {
+            let r = (i + 1) as f32;
+            *d = r * r;
+        }
+        assert!(rank_cutoff_dist_sq(&mut exact, POSE_MAX_ACTIVE_BODIES).is_infinite());
+        assert_eq!(rank_cutoff_dist_sq(&mut under, 0), 0.0);
+
+        // Dense 60-creature crowd all within 10 m, in scrambled order.
+        let mut dense = [0.0f32; 60];
+        for i in 0..60usize {
+            let perm = (i * 37 + 11) % 60;
+            let dist = 0.5 + (perm as f32) * 0.15; // 0.50 m .. 9.35 m
+            dense[i] = dist * dist;
+        }
+        let cutoff = rank_cutoff_dist_sq(&mut dense, POSE_MAX_ACTIVE_BODIES);
+        let expected_d = 0.5 + ((POSE_MAX_ACTIVE_BODIES - 1) as f32) * 0.15;
+        assert!(
+            (cutoff - expected_d * expected_d).abs() < 1e-4,
+            "expected {}, got {cutoff}",
+            expected_d * expected_d
+        );
+        // Strictly inside 10 m and strictly tighter than POSE_CROWD_MIN_DIST (16 m).
+        assert!(cutoff < 10.0 * 10.0);
+        assert!(cutoff < POSE_CROWD_MIN_DIST * POSE_CROWD_MIN_DIST);
+    }
+
+    #[test]
+    fn effective_pose_cutoff_combines_rank_distance_and_hysteresis() {
+        // Under budget: behaves identically to crowd-scaled distance + full POSE_HYSTERESIS.
+        let base_off = effective_pose_cutoff_sq(30.0, 0, f32::INFINITY, false);
+        assert!((base_off - 900.0).abs() < 1e-3);
+        let base_on = effective_pose_cutoff_sq(30.0, 0, f32::INFINITY, true);
+        assert!((base_on - (30.0 + POSE_HYSTERESIS) * (30.0 + POSE_HYSTERESIS)).abs() < 1e-3);
+
+        // Dense 60-creature crowd with 12th creature at 4.0 m (dist_sq = 16.0).
+        let rank_off = effective_pose_cutoff_sq(30.0, 60, 16.0, false);
+        assert!((rank_off - 16.0).abs() < 1e-4);
+        let rank_on = effective_pose_cutoff_sq(30.0, 60, 16.0, true);
+        // Active slot receives positive hysteresis (0.2 * 4.0 = 0.8 m -> 4.8 m) so boundary bodies do not flap.
+        assert!(rank_on > 4.5 * 4.5 && rank_on < 5.0 * 5.0, "unexpected rank_on={rank_on}");
+
+        // Never expands past a user's smaller configured distance knob.
+        let user_small = effective_pose_cutoff_sq(3.0, 60, 25.0, false);
+        assert!((user_small - 9.0).abs() < 1e-4);
+
+        // Disabled distance knob (<= 0) yields 0 even when active.
+        assert_eq!(effective_pose_cutoff_sq(0.0, 60, 16.0, true), 0.0);
+    }
+
+    #[test]
+    fn near_player_exempts_pc_and_deduplicates_rank_bodies() {
+        const GOB_PC: isize = 0x5000;
+        const GOB_CLOSE: isize = 0x5001;
+        const GOB_FAR: isize = 0x5002;
+
+        unsafe extern "C" fn fake_position(gob: isize, out3: *mut f32) {
+            let x = match gob {
+                GOB_PC => 50.0, // even far from cached player_pos, PC must remain exempt
+                GOB_CLOSE => 2.0,
+                GOB_FAR => 8.0,
+                _ => 5.0,
+            };
+            unsafe {
+                *out3 = x;
+                *out3.add(1) = 0.0;
+                *out3.add(2) = 0.0;
+            }
+        }
+
+        let mut v = PoseDbVtable::default();
+        v.position = Some(fake_position);
+
+        let now = monotonic_ticks();
+        let freq = tick_frequency();
+        let mut st = PoseState::new();
+        st.has_player = true;
+        st.player_gob = GOB_PC;
+        st.player_pos = [0.0, 0.0, 0.0];
+        st.player_at = now;
+        st.rank_at = now;
+        st.crowd_count = 60;
+        st.rank_cutoff_sq = 16.0; // 4.0 m rank cutoff
+
+        // PC is always allowed and never consumes a non-PC rank slot.
+        assert!(near_player(&mut st, GOB_PC, now, true, true, &v));
+        assert_eq!(st.rank_count, 0);
+
+        // Close non-PC body passes and records once even when visited multiple times.
+        assert!(near_player(&mut st, GOB_CLOSE, now, true, true, &v));
+        assert!(near_player(&mut st, GOB_CLOSE, now, true, true, &v));
+        assert_eq!(st.rank_count, 1);
+
+        // Far non-PC body (8 m > 4 m rank cutoff) is rejected even though 8 m < 16 m distance min.
+        assert!(!near_player(&mut st, GOB_FAR, now, true, true, &v));
+        assert_eq!(st.rank_count, 2);
+
+        // Advancing past the ~33 ms rank window latches an empty/small crowd back to INFINITY.
+        let later = now + (freq / 30).max(1) + 1;
+        st.player_at = later;
+        assert!(near_player(&mut st, GOB_FAR, later, true, true, &v));
+        assert!(st.rank_cutoff_sq.is_infinite());
     }
 }
