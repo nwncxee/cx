@@ -144,6 +144,7 @@ internal static unsafe partial class Particles
     {
         public Emit[] Tab = new Emit[InitialEmitters];
         public int TabN;
+        public readonly int[] SlotOfPart = new int[SceneDb.MaxParts];
         /// <summary>Capture order = the engine's own back-to-front sort, which is the order the blended class
         /// has to keep. Rebuilt each capture window.</summary>
         public int[] Order = new int[InitialEmitters];
@@ -272,11 +273,19 @@ internal static unsafe partial class Particles
         if (st.OrderGen != AlloyRenderer.PassGen) { st.OrderGen = AlloyRenderer.PassGen; st.OrderN = 0; }
 
         int s = -1, free = -1, stale = -1;
-        for (int i = 0; i < st.TabN; i++)
+        if ((uint)part < (uint)st.SlotOfPart.Length)
         {
-            if (part >= 0 ? st.Tab[i].Part == part : st.Tab[i].Ptr == em && st.Tab[i].Part < 0) { s = i; break; }
-            if (st.Tab[i].Ptr == IntPtr.Zero && st.Tab[i].Part < 0) { if (free < 0) free = i; }
-            else if (stale < 0 && st.Tab[i].CapFrame < _frame - 1) stale = i;
+            int mapped = st.SlotOfPart[part] - 1;
+            if ((uint)mapped < (uint)st.TabN && st.Tab[mapped].Part == part) s = mapped;
+        }
+        if (s < 0)
+        {
+            for (int i = 0; i < st.TabN; i++)
+            {
+                if (part >= 0 ? st.Tab[i].Part == part : st.Tab[i].Ptr == em && st.Tab[i].Part < 0) { s = i; break; }
+                if (st.Tab[i].Ptr == IntPtr.Zero && st.Tab[i].Part < 0) { if (free < 0) free = i; }
+                else if (stale < 0 && st.Tab[i].CapFrame < _frame - 1) stale = i;
+            }
         }
         if (s < 0)
         {
@@ -288,12 +297,16 @@ internal static unsafe partial class Particles
             }
             else if (stale >= 0) { s = stale; _reclaimed++; }
             else { _declined++; _decFull++; return -1; }
+            int prevPart = st.Tab[s].Part;
+            if ((uint)prevPart < (uint)st.SlotOfPart.Length && st.SlotOfPart[prevPart] == s + 1)
+                st.SlotOfPart[prevPart] = 0;
             if (st.Tab[s].RecCap > 0) ReturnRecSpan(st.Tab[s].RecBase, st.Tab[s].RecCap);
             st.Tab[s].IssuedGen = -1;
             st.Tab[s].RecBase = 0; st.Tab[s].RecCap = 0; st.Tab[s].Hash = 0;
             st.Tab[s].EmissiveSettled = false;
             _captured++;
         }
+        if ((uint)part < (uint)st.SlotOfPart.Length) st.SlotOfPart[part] = s + 1;
         ref Emit e = ref st.Tab[s];
         if (!e.EmissiveSettled) e.Emissive = EmissiveOfPart(part, out e.EmissiveSettled);
         e.Ptr = em;
@@ -349,28 +362,36 @@ internal static unsafe partial class Particles
         // #261: build each emitter's records into its OWN persistent block. #288: what this loop stages for
         // the index list is one SPAN an emitter -- the list itself is written by the compute dispatch below.
         int at = 0;
-        for (int i = 0; i < st.DrawN; i++)
+        BeginTintPass();
+        try
         {
-            int k = st.Draw[i];
-            ref Emit e = ref st.Tab[st.SSlot[k]];
-            // Every entry gets a span, so an emitter that produced nothing is an EMPTY span rather than a
-            // stale one -- the compute pass walks spans by group membership, not by what was written.
-            st.Span[i * 4] = 0; st.Span[i * 4 + 1] = 0; st.Span[i * 4 + 2] = (uint)at; st.Span[i * 4 + 3] = 0;
-            if (!EnsureBlock(ref e, st.SCount[k])) { st.Wrote[i] = 0; continue; }
-            Span<ParticleRec> block = _recs.Span.Slice(e.RecBase, e.RecCap);
-            int wrote = BuildEmitter(ref e, in st.SEmitter[k], block, st.SCount[k],
-                                     camFwd, camQ, axisY, axisX, eye,
-                                     lit && st.SCls[k] == ClsBlend);
-            st.Wrote[i] = wrote;
-            if (wrote == 0) continue;
-            // Vulkan uploads packed particle records wholesale, so per-emitter FNV hashing is skipped here while keeping
-            // Hash non-zero so motion-blur freshness still tracks frame-to-frame history.
-            e.Hash = 1;
-            _blockSkips++;
-            // #288: the span, not the particles. The index list itself is filled by the compute pass below
-            // -- or, under /particles sort 0, from this same descriptor on the CPU.
-            st.Span[i * 4] = (uint)e.RecBase; st.Span[i * 4 + 1] = (uint)wrote; st.Span[i * 4 + 2] = (uint)at;
-            at += wrote;
+            for (int i = 0; i < st.DrawN; i++)
+            {
+                int k = st.Draw[i];
+                ref Emit e = ref st.Tab[st.SSlot[k]];
+                // Every entry gets a span, so an emitter that produced nothing is an EMPTY span rather than a
+                // stale one -- the compute pass walks spans by group membership, not by what was written.
+                st.Span[i * 4] = 0; st.Span[i * 4 + 1] = 0; st.Span[i * 4 + 2] = (uint)at; st.Span[i * 4 + 3] = 0;
+                if (!EnsureBlock(ref e, st.SCount[k])) { st.Wrote[i] = 0; continue; }
+                Span<ParticleRec> block = _recs.Span.Slice(e.RecBase, e.RecCap);
+                int wrote = BuildEmitter(ref e, in st.SEmitter[k], block, st.SCount[k],
+                                         camFwd, camQ, axisY, axisX, eye,
+                                         lit && st.SCls[k] == ClsBlend);
+                st.Wrote[i] = wrote;
+                if (wrote == 0) continue;
+                // Vulkan uploads packed particle records wholesale, so per-emitter FNV hashing is skipped here while keeping
+                // Hash non-zero so motion-blur freshness still tracks frame-to-frame history.
+                e.Hash = 1;
+                _blockSkips++;
+                // #288: the span, not the particles. The index list itself is filled by the compute pass below
+                // -- or, under /particles sort 0, from this same descriptor on the CPU.
+                st.Span[i * 4] = (uint)e.RecBase; st.Span[i * 4 + 1] = (uint)wrote; st.Span[i * 4 + 2] = (uint)at;
+                at += wrote;
+            }
+        }
+        finally
+        {
+            EndTintPass();
         }
         if (at == 0) return 0;
 
@@ -456,7 +477,7 @@ internal static unsafe partial class Particles
     private static bool Snapshot(in Emit slot, out Emitter e)
     {
         e = default;
-        return slot.Part >= 0 && EmitterSim.FillDb(slot.Part, ref e);
+        return slot.Part >= 0 && EmitterSim.FillDbForRender(slot.Part, ref e);
     }
 
     /// <summary>Can these two staged emitters share a draw? Texture and cull are GL state; emissive is a
@@ -1096,16 +1117,16 @@ internal static unsafe partial class Particles
     /// <summary>Drop any captured DB emitter slot holding <paramref name="part"/> and recycle its record span.</summary>
     internal static void ForgetPart(int part)
     {
-        if (part < 0) return;
         PartTableState st = _st;
-        for (int i = 0; i < st.TabN; i++)
-        {
-            if (st.Tab[i].Part != part) continue;
-            if (st.Tab[i].RecCap > 0) ReturnRecSpan(st.Tab[i].RecBase, st.Tab[i].RecCap);
-            st.Tab[i] = default;
-            st.Tab[i].Part = -1;
-            st.Tab[i].IssuedGen = -1;
-        }
+        if ((uint)part >= (uint)st.SlotOfPart.Length) return;
+        int i = st.SlotOfPart[part] - 1;
+        if (i < 0) return;
+        st.SlotOfPart[part] = 0;
+        if ((uint)i >= (uint)st.TabN || st.Tab[i].Part != part) return;
+        if (st.Tab[i].RecCap > 0) ReturnRecSpan(st.Tab[i].RecBase, st.Tab[i].RecCap);
+        st.Tab[i] = default;
+        st.Tab[i].Part = -1;
+        st.Tab[i].IssuedGen = -1;
     }
 
     /// <summary>Clear raw <see cref="Emit.Parts"/> pointers across all DB emitter slots when the simulation
@@ -1129,6 +1150,8 @@ internal static unsafe partial class Particles
         PartTableState st = _st;
         for (int i = 0; i < st.TabN; i++)
         {
+            int p = st.Tab[i].Part;
+            if ((uint)p < (uint)st.SlotOfPart.Length) st.SlotOfPart[p] = 0;
             st.Tab[i] = default;
             st.Tab[i].Part = -1;
             st.Tab[i].IssuedGen = -1;

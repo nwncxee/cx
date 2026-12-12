@@ -290,6 +290,7 @@ internal static unsafe partial class EmitterSim
 
         BothSources(check);
         ParamCacheSelfCheck(check);
+        SleepAndSceneCacheSelfCheck(check);
         RadiusSelfCheck(log);
         ParticleUploadExamples(log);
         DetonateExamples(log);
@@ -473,6 +474,196 @@ internal static unsafe partial class EmitterSim
         SceneDb.Parts.TakeDirty();
         SceneDb.Objects.TakeDirty();
         Reset();
+    }
+
+    /// <summary>Per-scene emitter cache (<c>no-scene</c> skip + wake on join), animated dormant sleep
+    /// (<c>rate0</c> / <c>Explosion</c> / stationary <c>Trail</c> staying asleep across creature motion and waking
+    /// on channel/detonate/position changes), and <see cref="FillDbForRender"/> parity.</summary>
+    private static void SleepAndSceneCacheSelfCheck(Checker check)
+    {
+        bool armed0 = Armed, en0 = Enabled.V, hasCam0 = FrameInputs.HasCamera, hasPersp0 = FrameInputs.HasPerspective;
+        float* dt0 = _dt;
+        ExtenderLog? log0 = _log;
+        int dump0 = _dbDumped, bolt0 = _dbBoltDumped, skip0 = _dbSkipDumped, skipSeen0 = _dbSkipSeenN, cenNoScene0 = _cenNoScene;
+        float fakeDt = 1f / 60f;
+
+        DbId scene = default;
+        DbId objRate0 = default, objExpl = default, objTrail = default;
+        DbId pRate0H = default, pExplH = default, pTrailH = default;
+        try
+        {
+            Reset();
+            DbInputs.Reset();
+            _log = null;
+            Armed = true;
+            Enabled.V = true;
+            _dt = &fakeDt;
+            _dbDumped = DbDumpMax;
+            _dbBoltDumped = DbDumpMax;
+            FrameInputs.HasCamera = false;
+            FrameInputs.HasPerspective = false;
+
+            scene = SceneDb.Scenes.Alloc();
+            SceneDb.SceneAnimOn[scene.Index] = true;
+
+            ModelDef mRate0 = SleepModel("cx_sleep_r0", "Fountain", spawnType: 0, rate: 0f, render: "Billboard_to_Local_Z");
+            ModelDef mExpl = SleepModel("cx_sleep_ex", "Explosion", spawnType: 0, rate: 5f);
+            ModelDef mTrail = SleepModel("cx_sleep_tr", "Fountain", spawnType: 1, rate: 10f);
+
+            objRate0 = AllocTestObj(mRate0, Vector3.Zero, out pRate0H);
+            objExpl = AllocTestObj(mExpl, new Vector3(2f, 0f, 0f), out pExplH);
+            objTrail = AllocTestObj(mTrail, new Vector3(4f, 0f, 0f), out pTrailH);
+            int pRate0 = pRate0H.Index, pExpl = pExplH.Index, pTrail = pTrailH.Index;
+
+            // FillDbForRender parity on all render-consumed fields (including Type == 1 orientation).
+            Emitter full = default, rend = default;
+            check.Expect(FillDb(pRate0, ref full) && FillDbForRender(pRate0, ref rend)
+                         && full.Type == rend.Type && full.Blend == rend.Blend && full.Life == rend.Life
+                         && full.Splat == rend.Splat && full.Tinted == rend.Tinted && full.NoCull == rend.NoCull
+                         && full.Scale == rend.Scale && full.Faded == rend.Faded
+                         && full.AlphaStart == rend.AlphaStart && full.AlphaEnd == rend.AlphaEnd
+                         && full.ColorStart == rend.ColorStart && full.ColorEnd == rend.ColorEnd
+                         && full.SizeStartX == rend.SizeStartX && full.SizeEndX == rend.SizeEndX
+                         && full.M.Pos == rend.M.Pos
+                         && MathF.Abs(full.M.Orient.W - rend.M.Orient.W) < 1e-5f,
+                "FillDbForRender agrees with FillDb on every render-consumed emitter field");
+
+            // 1. no-scene emitters are filtered out of the scene cache, then picked up immediately on DbScene.Join.
+            DbInputs.PartCreated(pRate0);
+            StepDb(scene, 100);
+            check.Expect(_tables.ScenePartCount == 0 && _dbNoScene == 1,
+                $"detached emitter stays out of per-scene cache (inScene={_tables.ScenePartCount}, noScene={_dbNoScene})");
+
+            DbScene.Join(scene, objRate0);
+            DbInputs.PartCreated(pExpl);
+            DbScene.Join(scene, objExpl);
+            DbInputs.PartCreated(pTrail);
+            DbScene.Join(scene, objTrail);
+
+            // Attach animated channel blocks (rate=0 / detonate=0) to simulate animated creature/VFX emitters.
+            DbEmitterChannels.Write(pRate0, Ctl.EmBirthRate, Vector4.Zero, 1f);
+            DbEmitterChannels.Write(pExpl, Ctl.EmDetonate, Vector4.Zero, 1f);
+
+            // Step 1: pRate0 & pExpl enroll sleep despite having animated channel blocks; pTrail seeds its slot.
+            StepDb(scene, 101);
+            check.Expect(_tables.ScenePartCount == 3 && _dbNoScene == 0,
+                "joining scene refreshes per-scene emitter cache immediately");
+            check.Expect(_tables.SleepIdxPlus1[pRate0] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pRate0] - 1].Kind == SleepRate0,
+                "animated rate0 Fountain emitter enrolls in SleepRate0");
+            check.Expect(_tables.SleepIdxPlus1[pExpl] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pExpl] - 1].Kind == SleepIdle,
+                "animated Explosion emitter with Detonate=0 enrolls in SleepIdle");
+
+            // Step 2: stationary Trail emitter now enrolls in SleepTrailIdle; moving rate0 & Expl stay asleep.
+            SceneDb.PartWorld[pRate0] = Matrix4x4.CreateTranslation(1f, 0f, 0f);
+            SceneDb.TouchPart(pRate0, Dirty.Xform);
+            SceneDb.Touch(objRate0, Dirty.Anim);
+            SceneDb.PartWorld[pExpl] = Matrix4x4.CreateTranslation(3f, 0f, 0f);
+            SceneDb.TouchPart(pExpl, Dirty.Xform);
+            SceneDb.Touch(objExpl, Dirty.Anim);
+            StepDb(scene, 102);
+            check.Expect(_tables.SleepIdxPlus1[pRate0] > 0 && _tables.SleepIdxPlus1[pExpl] > 0,
+                "moving/animating objects do not spuriously wake sleeping rate0/Explosion emitters");
+            check.Expect(_tables.SleepIdxPlus1[pTrail] > 0 && _tables.Sleep[_tables.SleepIdxPlus1[pTrail] - 1].Kind == SleepTrailIdle,
+                "stationary seeded Trail emitter enrolls in SleepTrailIdle");
+
+            // Step 3: wake all three via genuine state changes (animated birthrate, detonation, trail movement).
+            DbEmitterChannels.Write(pRate0, Ctl.EmBirthRate, new Vector4(120f, 0f, 0f, 0f), 1f);
+            DbEmitterChannels.Write(pExpl, Ctl.EmDetonate, new Vector4(1f, 0f, 0f, 0f), 1f);
+            SceneDb.PartWorld[pTrail] = Matrix4x4.CreateTranslation(5f, 0f, 0f);
+            SceneDb.TouchPart(pTrail, Dirty.Xform);
+            StepDb(scene, 103);
+
+            int sRate0 = _tables.SlotOfPart[pRate0] - 1;
+            int sExpl = _tables.SlotOfPart[pExpl] - 1;
+            int sTrail = _tables.SlotOfPart[pTrail] - 1;
+            check.Expect(_tables.SleepIdxPlus1[pRate0] == 0 && sRate0 >= 0 && _tab[sRate0].Live > 0,
+                "animated EmBirthRate > 0 wakes sleeping rate0 emitter and spawns particles on the same frame");
+            check.Expect(_tables.SleepIdxPlus1[pExpl] == 0 && sExpl >= 0 && _tab[sExpl].Live == 5,
+                "animated EmDetonate wakes sleeping Explosion emitter and fires its full burst");
+            check.Expect(_tables.SleepIdxPlus1[pTrail] == 0 && sTrail >= 0 && _tab[sTrail].Live == 10,
+                "moving a sleeping Trail emitter wakes it immediately and spawns 10 particles over 1 m");
+        }
+        finally
+        {
+            if (!scene.IsNull)
+            {
+                if (!objRate0.IsNull) DbScene.Leave(scene, objRate0);
+                if (!objExpl.IsNull) DbScene.Leave(scene, objExpl);
+                if (!objTrail.IsNull) DbScene.Leave(scene, objTrail);
+                SceneDb.SceneObjects[scene.Index]?.Clear();
+                SceneDb.Scenes.Free(scene);
+            }
+            if (!pRate0H.IsNull) { DbInputs.PartDestroyed(pRate0H.Index); SceneDb.Parts.Free(pRate0H); }
+            if (!pExplH.IsNull) { DbInputs.PartDestroyed(pExplH.Index); SceneDb.Parts.Free(pExplH); }
+            if (!pTrailH.IsNull) { DbInputs.PartDestroyed(pTrailH.Index); SceneDb.Parts.Free(pTrailH); }
+            if (!objRate0.IsNull) SceneDb.Objects.Free(objRate0);
+            if (!objExpl.IsNull) SceneDb.Objects.Free(objExpl);
+            if (!objTrail.IsNull) SceneDb.Objects.Free(objTrail);
+            SceneDb.Scenes.TakeDirty();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+            DbInputs.Reset();
+            Reset();
+            ResetPeriod();
+            Particles.ResetPeriod();
+            _cenSeen.Clear();
+            _cenNoScene = cenNoScene0;
+            _dbDumped = dump0;
+            _dbBoltDumped = bolt0;
+            _dbSkipDumped = skip0;
+            _dbSkipSeenN = skipSeen0;
+            FrameInputs.HasCamera = hasCam0;
+            FrameInputs.HasPerspective = hasPersp0;
+            Armed = armed0;
+            Enabled.V = en0;
+            _dt = dt0;
+            _log = log0;
+        }
+    }
+
+    private static DbId AllocTestObj(ModelDef m, Vector3 pos, out DbId partHandle)
+    {
+        DbId obj = SceneDb.Objects.Alloc();
+        DbFeed.InitObject(obj.Index);
+        SceneDb.ObjModel[obj.Index] = m;
+        SceneDb.ObjVisible[obj.Index] = true;
+        SceneDb.ObjScale[obj.Index] = 1f;
+        SceneDb.ObjPos[obj.Index] = pos;
+        SceneDb.ObjRot[obj.Index] = Quaternion.Identity;
+        SceneDb.ObjWorld[obj.Index] = Matrix4x4.CreateTranslation(pos);
+
+        partHandle = SceneDb.Parts.Alloc();
+        int p = partHandle.Index;
+        DbFeed.InitPart(p);
+        SceneDb.PartObj[p] = obj;
+        SceneDb.PartModel[p] = m;
+        SceneDb.PartNode[p] = 1;
+        SceneDb.PartScale[p] = 1f;
+        SceneDb.PartWorld[p] = Matrix4x4.CreateTranslation(pos);
+        SceneDb.ObjPartFirst[obj.Index] = p;
+        SceneDb.ObjPartCount[obj.Index] = 1;
+        return obj;
+    }
+
+    private static ModelDef SleepModel(string name, string update, int spawnType, float rate, string render = "Normal")
+    {
+        var m = new ModelDef { Name = name, ContentHash = (ulong)name.GetHashCode() };
+        var root = new NodeDef { Name = "root", Index = 0, Kind = NodeKind.Dummy };
+        var emit = new NodeDef
+        {
+            Name = "em", Index = 1, Parent = 0, Kind = NodeKind.Emitter,
+            Emitter = new EmitterDef { Update = update, Render = render, Blend = "Lighten", SpawnType = spawnType },
+            Controllers = new[]
+            {
+                Ctl1(Ctl.EmBirthRate, rate), Ctl1(Ctl.EmLifeExp, 2f), Ctl1(Ctl.EmVelocity, 1f),
+                Ctl1(Ctl.EmSizeStart, 0.5f), Ctl1(Ctl.EmSizeEnd, 1f), Ctl1(Ctl.EmMass, 0f),
+                Ctl1(Ctl.EmAlphaStart, 1f), Ctl1(Ctl.EmAlphaEnd, 0f),
+                Ctl3(Ctl.EmColorStart, 1f, 0.5f, 0.25f), Ctl3(Ctl.EmColorEnd, 0.25f, 0.5f, 1f),
+            },
+        };
+        m.Nodes = new[] { root, emit };
+        m.NodeByName["root"] = 0; m.NodeByName["em"] = 1;
+        return m;
     }
 
     /// <summary>Two emitter nodes on one model, with different birth rates: the only way to state "the part's

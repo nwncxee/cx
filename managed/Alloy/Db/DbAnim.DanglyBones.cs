@@ -138,6 +138,8 @@ public static unsafe partial class DbAnim
             _dangly.Joints[p] = null;
             _dangly.Walls[p] = null;
             _dangly.Stock[p] = null;
+            _dangly.Bodies[p] = null;
+            _bodyCache.WearerId[p] = 0;
         }
     }
 
@@ -156,6 +158,7 @@ public static unsafe partial class DbAnim
     /// for every part on the other path.</summary>
     private static void DanglyDropRig(int part)
     {
+        _bodyCache.WearerId[part] = 0;
         if (_danglyBones.Cell[part] == 0 && _dangly.Joints[part] == null && _dangly.Walls[part] == null
             && _dangly.Bodies[part] == null) return;
         DanglyBoneFree(part);

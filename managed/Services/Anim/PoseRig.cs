@@ -47,6 +47,7 @@ internal static unsafe class PoseRig
     {
         if (!Db) { new Part(part).Rot = q; return; }
         int p = Index(part);
+        if (SceneDb.PartRot[p] == q) return;
         SceneDb.PartRot[p] = q;
         SceneDb.TouchPart(p, Dirty.Anim);
         _wrote = true;
@@ -58,6 +59,7 @@ internal static unsafe class PoseRig
     {
         if (!Db) { new Part(part).Pos = v; return; }
         int p = Index(part);
+        if (SceneDb.PartPos[p] == v) return;
         SceneDb.PartPos[p] = v;
         SceneDb.TouchPart(p, Dirty.Anim);
         DbAnim.PoseWritten(SceneDb.PartObj[p]);

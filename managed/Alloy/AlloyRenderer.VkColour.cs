@@ -374,7 +374,7 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Slots the hand-over list seats between one pass's staging and the Vulkan frame's upload. Past
     /// it the frame sends the table whole, so it is sized for the movers a crowded area stages, not the few a
     /// quiet one does.</summary>
-    internal const int VkHandoverSeats = 1024;
+    internal const int VkHandoverSeats = 8192;
 
     /// <summary>The Vulkan frame's scene depth, which CX's windows test their world anchors against; null id before one.</summary>
     internal static ImageId VkSceneDepth => _vkc.Depth;
@@ -421,8 +421,11 @@ public sealed unsafe partial class AlloyRenderer
             if (!whole) RecordUploads.Claim(RecordWhole.Handover);
             s.DirtyAll = true; s.DirtyN = 0; return;
         }
-        Array.Copy(dirty, 0, s.Dirty, s.DirtyN, n);
-        s.DirtyN += n;
+        if (n > 0)
+        {
+            Array.Copy(dirty, 0, s.Dirty, s.DirtyN, n);
+            s.DirtyN += n;
+        }
     }
 
     /// <summary>The device's colour resources and programs, made once per device; false (Alloy failed, loudly) when one

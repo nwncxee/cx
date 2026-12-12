@@ -307,7 +307,7 @@ public static unsafe partial class DbAnim
     private static bool NeedsActive(int i)
         => !Idle(i)
         || ((SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0 && SceneDb.ObjSeamPrevPos[i] != SceneDb.ObjWorld[i].Translation)
-        || ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && SceneDb.ObjMistPrev[i] != SceneDb.ObjWorld[i].Translation);
+        || ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && !Grafted(i) && SceneDb.ObjMistPrev[i] != SceneDb.ObjWorld[i].Translation);
 
     private static void ActivePollDirty()
     {
@@ -506,6 +506,8 @@ public static unsafe partial class DbAnim
         CensusStep(i);
 
         bool held = OffView(i);
+        if (!held && _rate.WorldActive && (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && SceneDb.ObjAttachTo[i].IsNull)
+            _rate.SeenCreatures++;
         float step = held ? dt : RateStep(i, dt);
         if (step < 0f)
         {
@@ -545,12 +547,22 @@ public static unsafe partial class DbAnim
         if (!LookAtStep(obj, dt)) return false;
         if (layer && SceneDb.Objects.Valid(obj))
         {
-            // The compose clears the moved bit Finish keys the final compose and the skin on. Skip
-            // PlaceChildren on this intermediate compose so FinishTail runs PlaceChildren once.
-            bool moved = (_flags[i] & ObjAnim.Moved) != 0;
-            ComposeAsNoChildren(ComposeCause.Stepped, i);
-            if (PoseAfter(obj, dt)) Moved(i);
-            else if (moved) _flags[i] |= ObjAnim.SkinDue;
+            if (SceneDb.ObjAttachTo[i].IsNull)
+            {
+                // The compose clears the moved bit Finish keys the final compose and the skin on. Skip
+                // PlaceChildren on this intermediate compose so FinishTail runs PlaceChildren once.
+                bool moved = (_flags[i] & ObjAnim.Moved) != 0;
+                ComposeAsNoChildren(ComposeCause.Stepped, i);
+                if (PoseAfter(obj, dt)) Moved(i);
+                else if (moved) _flags[i] |= ObjAnim.SkinDue;
+            }
+            else
+            {
+                // Attached items only read local bone rotations and ObjWorld in PoseAfter, so skip the
+                // intermediate part-tree compose unless this object has never composed once.
+                if (_composeAt[i] == 0) ComposeAsNoChildren(ComposeCause.Stepped, i);
+                if (PoseAfter(obj, dt)) Moved(i);
+            }
         }
         Finish(obj);
         return true;
@@ -565,7 +577,9 @@ public static unsafe partial class DbAnim
     private static bool Idle(int i)
         => _runN[i] == 0 && _behavior[i] == 0 && !_lookAt[i].Active
         && _speedRate[i] <= 0f && _visScaleRate[i] <= 0f && !_vtLerp[i]
-        && !_hasDangly[i] && !_hasSkin[i] && !_stitch.Due[i];
+        && !_hasDangly[i]
+        && (!_hasSkin[i] || (Grafted(i) && (_flags[i] & (ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.PoseOwed)) == 0))
+        && !_stitch.Due[i];
 
     private static int _idle;
 
@@ -591,7 +605,7 @@ public static unsafe partial class DbAnim
     /// Hot, once per member per frame.</summary>
     internal static void MovedMist(int i)
     {
-        if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) == 0) return;
+        if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) == 0 || Grafted(i)) return;
         Vector3 now = SceneDb.ObjWorld[i].Translation, was = SceneDb.ObjMistPrev[i];
         SceneDb.ObjMistPrev[i] = now;
         if (was == now) return;
@@ -671,6 +685,7 @@ public static unsafe partial class DbAnim
             float s = _visScale[i], t = _visScaleTo[i], step = _visScaleRate[i] * dt;
             _visScale[i] = MathF.Abs(t - s) <= step ? t : s + MathF.CopySign(step, t - s);
             if (_visScale[i] == t) _visScaleRate[i] = 0f;
+            _anchor.VisScaleSeq++;
             Moved(i);
         }
         if (_vtLerp[i]) Moved(i);
@@ -845,6 +860,8 @@ public static unsafe partial class DbAnim
         // each by the node name it was attached to, across the whole composition as its first attach did, or
         // a rider silently stops being placed and keeps the world matrix it last had.
         Reanchor(obj);
+        AnchorBumpParts(first, n);
+        AnchorForget(i);
         Moved(i);
         SceneDb.Objects.Mark(i, Dirty.Tree);
     }
@@ -862,6 +879,7 @@ public static unsafe partial class DbAnim
             int now = CX.Alloy.Seam.ObjectSlots.PartByName(parent, name);
             if (now == SceneDb.ObjAttachPart[c]) continue;
             SceneDb.ObjAttachPart[c] = now;
+            AnchorForget(c);
             _reanchored++;
             SceneDb.Objects.Mark(c, Dirty.Xform);
         }
@@ -886,7 +904,7 @@ public static unsafe partial class DbAnim
         int i = obj.Index;
         _visScaleTo[i] = scale;
         if (over > 0f) { _visScaleRate[i] = MathF.Abs(scale - _visScale[i]) / over; ActiveAdd(i); }
-        else { _visScale[i] = scale; _visScaleRate[i] = 0f; Moved(i); }
+        else { _visScale[i] = scale; _visScaleRate[i] = 0f; _anchor.VisScaleSeq++; Moved(i); }
     }
 
     /// <summary>The scene's animate gate is seam-scene's own column (<see cref="SceneDb.SceneAnimOn"/>, set

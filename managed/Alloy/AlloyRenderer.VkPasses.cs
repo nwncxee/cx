@@ -571,39 +571,53 @@ public sealed unsafe partial class AlloyRenderer
         s.NullIndex = VkTextures.Index(OwnedTextures.NullTid());
         ReadOnlySpan<byte> rec = MemoryMarshal.AsBytes(_dData.AsSpan(0, cap));
         int rb = DrawFloats * sizeof(float), hb = TexHandles.MaterialSlots * sizeof(uint);
+        int u = 0;
+        if (!whole)
+        {
+            int nd = Math.Min(s.DirtyN, s.Dirty.Length);
+            if (nd > 1) Array.Sort(s.Dirty, 0, nd);
+            int prev = -1;
+            for (int d = 0; d < nd; d++)
+            {
+                int slot = s.Dirty[d];
+                if (slot < 0) continue;
+                if (slot >= cap) break;
+                if (slot == prev) continue;
+                s.Dirty[u++] = prev = slot;
+            }
+            if (u * 2 > cap)
+            {
+                RecordUploads.Claim(RecordWhole.Handover);
+                whole = true;
+            }
+        }
         if (whole)
         {
             for (int r = 0; r < cap; r++) VkHandles(r);
             cl.UpdateBuffer(s.Records, 0, rec);
-            cl.UpdateBuffer(s.TexH, 0, MemoryMarshal.AsBytes(s.TexHTable.AsSpan()));
+            cl.UpdateBuffer(s.TexH, 0, MemoryMarshal.AsBytes(s.TexHTable.AsSpan(0, cap * TexHandles.MaterialSlots)));
             RecordUploads.NoteWhole((long)cap * (rb + hb));
         }
         else
         {
-            const int MaxRecGap = 2, MaxTexGap = 4;
-            int nd = Math.Min(s.DirtyN, s.Dirty.Length);
-            Array.Sort(s.Dirty, 0, nd);
+            const int MaxRecGap = 8, MaxTexGap = 16;
             int runs = 0;
             long sent = 0;
-            for (int d = 0; d < nd;)
+            for (int d = 0; d < u;)
             {
                 int first = s.Dirty[d];
-                if (first >= cap) break;
                 int last = first;
-                while (++d < nd && s.Dirty[d] < cap && s.Dirty[d] <= last + 1 + MaxRecGap)
-                    if (s.Dirty[d] > last) last = s.Dirty[d];
+                while (++d < u && s.Dirty[d] <= last + 1 + MaxRecGap)
+                    last = s.Dirty[d];
                 int count = last - first + 1;
                 cl.UpdateBuffer(s.Records, (long)first * rb, rec.Slice(first * rb, count * rb));
                 sent += (long)count * rb;
                 runs++;
             }
-            int texStart = -1, texLast = -1, prevD = -1;
-            for (int d = 0; d < nd; d++)
+            int texStart = -1, texLast = -1;
+            for (int d = 0; d < u; d++)
             {
                 int r = s.Dirty[d];
-                if (r >= cap) break;
-                if (r == prevD) continue;
-                prevD = r;
                 if (!VkHandles(r)) continue;
                 if (texStart < 0) { texStart = texLast = r; }
                 else if (r <= texLast + 1 + MaxTexGap) { texLast = r; }

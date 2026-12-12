@@ -692,17 +692,17 @@ public sealed unsafe partial class CasterPass
     }
 
     /// <summary>The faces of this light's cube that hold an EVENT this frame -- a mover, a static-set flip, a
-    /// ghost -- which is what a dynamic page's content can differ by from last frame. It saturates, because
-    /// the movers really are everywhere: nearly every dangly caster of a city reports motion every frame, and
-    /// raising that threshold would freeze a swinging banner's shadow. What is cut instead is the COST.</summary>
+    /// ghost -- which is what a dynamic page's content can differ by from last frame. Reads per-owner coarse
+    /// event spheres built once per frame so multi-part crowds test one sphere per moving object.</summary>
     private static int EventFaceMask(Vector3 pos, float far)
     {
         int mask = 0;
-        for (int q = 0; q < _moverCount && mask != AllFaces; q++)
+        MoverSphere[] ev = _moverClusters.Ev;
+        int evN = _moverClusters.EvCount;
+        for (int q = 0; q < evN && mask != AllFaces; q++)
         {
-            int m = _moverIdx[q];
-            if (_liveSkinned[m] || _liveCreature[m] || _liveR[m] >= Shadows.DynMin.V)
-                mask |= FacesOf(pos, far, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]);
+            ref readonly MoverSphere s = ref ev[q];
+            mask |= FacesOf(pos, far, s.Center.X, s.Center.Y, s.Center.Z, s.Radius);
         }
         for (int q = 0; q < _sMoverCount && mask != AllFaces; q++)
         { int m = _sMoverIdx[q]; mask |= FacesOf(pos, far, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]); }
@@ -714,11 +714,12 @@ public sealed unsafe partial class CasterPass
     /// <summary>Is an event (a mover, a static-set flip, a ghost) inside this cascade's fit?</summary>
     private static bool EventInFit(Vector3 c, Vector3 dir, float radius, float margin)
     {
-        for (int q = 0; q < _moverCount; q++)
+        MoverSphere[] ev = _moverClusters.Ev;
+        int evN = _moverClusters.EvCount;
+        for (int q = 0; q < evN; q++)
         {
-            int m = _moverIdx[q];
-            if ((_liveSkinned[m] || _liveCreature[m] || _liveR[m] >= Shadows.DynMin.V)
-                && InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z, _liveR[m], dir, radius, radius + margin))
+            ref readonly MoverSphere s = ref ev[q];
+            if (InFit(s.Center.X - c.X, s.Center.Y - c.Y, s.Center.Z - c.Z, s.Radius, dir, radius, radius + margin))
                 return true;
         }
         for (int q = 0; q < _sMoverCount; q++)

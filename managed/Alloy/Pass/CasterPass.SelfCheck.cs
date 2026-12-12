@@ -549,6 +549,7 @@ public sealed unsafe partial class CasterPass
         ok &= KeySafe(log);
         ok &= ClearRunsSafe(log);
         ok &= TailAppendSafe(log);
+        ok &= MoverClusterSafe(log);
 
         log.Info(ok
             ? "CasterPass.SelfCheck: passed"
@@ -726,6 +727,158 @@ public sealed unsafe partial class CasterPass
             _liveCount = prevLive; _gN = prevGN; _gGroups = prevGroups; _gMasked = prevMasked; _gCreatures = prevCreatures;
             _dMoverCount = prevDynCount;
             _dSrcMiss = prevMiss; _dSrcExtra = prevExtra; _dSrcAudits = prevAudits;
+        }
+    }
+
+    /// <summary>Per-owner dynamic-mover aggregation, <c>shadow.dynmin</c> filtering, large-spread separation,
+    /// conservative <see cref="EventFaceMask"/> / <see cref="CubeDynSphere"/> bounds, cube key stability across
+    /// sub-mm wobble and flicker headroom, and the multi-tier dynamic cadence ladder.</summary>
+    private static bool MoverClusterSafe(ExtenderLog log)
+    {
+        const int count = 15;
+        int prevDynN = _dMoverCount, prevMoverN = _moverCount, prevSMoverN = _sMoverCount, prevGhostN = _ghostCount;
+        int prevClDyn = _moverClusters.DynCount, prevClEv = _moverClusters.EvCount;
+        long prevNan = _nanMovers;
+        long prevHotSlots = HotSlots, prevHotSpheres = HotSpheres, prevHotEngulf = HotEngulf, prevHotRoam = HotRoam;
+        float prevDynMin = Shadows.DynMin.V;
+        var svCx = new float[count]; var svCy = new float[count]; var svCz = new float[count]; var svR = new float[count];
+        var svObj = new int[count]; var svCr = new bool[count]; var svSk = new bool[count];
+        var svDIdx = new int[count]; var svMIdx = new int[count];
+        Array.Copy(_liveCx, svCx, count); Array.Copy(_liveCy, svCy, count);
+        Array.Copy(_liveCz, svCz, count); Array.Copy(_liveR, svR, count);
+        Array.Copy(_liveObj, svObj, count); Array.Copy(_liveCreature, svCr, count);
+        Array.Copy(_liveSkinned, svSk, count);
+        Array.Copy(_dMoverIdx, svDIdx, count); Array.Copy(_moverIdx, svMIdx, count);
+        try
+        {
+            void Seed(int i, int owner, bool creature, float x, float y, float z, float r)
+            {
+                _liveObj[i] = owner; _liveCreature[i] = creature; _liveSkinned[i] = false;
+                _liveCx[i] = x; _liveCy[i] = y; _liveCz[i] = z; _liveR[i] = r;
+                _dMoverIdx[i] = i; _moverIdx[i] = i;
+            }
+
+            Shadows.DynMin.V = 0.5f;
+            Seed(0, 42, true, 10f, 0f, 1f, 0.6f);          // creature 42 torso
+            Seed(1, 42, true, 10f, 0f, 1.8f, 0.3f);        // creature 42 head
+            Seed(2, 42, true, 9.4f, 0.2f, 1.2f, 0.35f);    // creature 42 arm
+            Seed(3, 42, true, 10.8f, -0.3f, 1.1f, 0.5f);   // creature 42 weapon
+            Seed(4, 42, false, 100f, 0f, 0f, 0.1f);        // sub-DynMin non-creature sharing owner 42: must drop before merge
+            Seed(5, 77, false, 2f, 2f, 1f, 0.1f);          // sub-DynMin non-creature on own owner: must drop
+            Seed(6, 88, false, 50f, 0f, 1f, 1f);           // non-creature >= DynMin: kept
+            Seed(7, 99, true, -6f, 4f, 1f, 0.2f);          // creature < DynMin: kept
+            Seed(8, 99, true, -5.5f, 4.2f, 1.4f, 0.4f);    // creature 99 sibling: merges with 7
+            Seed(9, -1, true, 0f, 8f, 1f, 0.5f);           // no owner (-1): standalone
+            Seed(10, 0, true, 0f, -8f, 1f, 0.5f);          // null owner (0): standalone
+            Seed(11, 123, true, 0f, 0f, 5f, 0.5f);         // owner 123 anchor
+            Seed(12, 123, true, 14f, 0f, 5f, 0.5f);        // owner 123 disconnected 14m away: > MaxClusterRadius -> standalone
+            Seed(13, 123, true, 0.3f, 0f, 5f, 0.2f);       // owner 123 inside anchor -> absorbed
+            Seed(14, 42, true, float.NaN, 0f, 0f, 0.5f);   // NaN mover: skipped & counted without poisoning owner 42
+
+            _dMoverCount = count; _moverCount = count; _sMoverCount = 0; _ghostCount = 0;
+            long nan0 = _nanMovers;
+            BuildMoverClusters();
+
+            // 7 expected spheres: owner 42 (1), owner 88 (1), owner 99 (1), unowned -1 (1), null 0 (1), owner 123 (2).
+            bool ok = _moverClusters.DynCount == 7 && _moverClusters.EvCount == 7 && _nanMovers == nan0 + 1;
+            for (int c = 0; c < _moverClusters.DynCount && ok; c++)
+            {
+                ref readonly MoverSphere s = ref _moverClusters.Dyn[c];
+                ok &= float.IsFinite(s.Center.X + s.Center.Y + s.Center.Z + s.Radius)
+                      && s.Radius <= MoverClusterState.MaxClusterRadius
+                      && s.Center.X < 60f;
+            }
+            int[] qual = [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12, 13];
+            for (int q = 0; q < qual.Length && ok; q++)
+            {
+                int m = qual[q];
+                var p = new Vector3(_liveCx[m], _liveCy[m], _liveCz[m]);
+                bool covered = false;
+                for (int c = 0; c < _moverClusters.DynCount && !covered; c++)
+                {
+                    ref readonly MoverSphere s = ref _moverClusters.Dyn[c];
+                    covered = Vector3.Distance(p, s.Center) + _liveR[m] <= s.Radius + 1e-4f;
+                }
+                ok &= covered;
+            }
+
+            // EventFaceMask must cover every face any qualifying constituent part touches, and ignore filtered flames.
+            int rawMask = 0;
+            for (int q = 0; q < qual.Length; q++)
+            {
+                int m = qual[q];
+                rawMask |= FacesOf(Vector3.Zero, 20f, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]);
+            }
+            int clMask = EventFaceMask(Vector3.Zero, 20f);
+            ok &= rawMask != 0 && (clMask & rawMask) == rawMask
+                  && EventFaceMask(new Vector3(100f, 0f, 0f), 5f) == 0;
+
+            // CubeDynSphere built from coarse clusters must contain every qualifying part in light reach.
+            MoverBox* box = stackalloc MoverBox[DynSpheres];
+            int boxes = 0;
+            for (int c = 0; c < _moverClusters.DynCount; c++)
+            {
+                ref readonly MoverSphere s = ref _moverClusters.Dyn[c];
+                float mr = 20f + s.Radius;
+                if (s.Center.LengthSquared() <= mr * mr)
+                    boxes = AddMoverBox(box, boxes, s.Center.X, s.Center.Y, s.Center.Z, s.Radius);
+            }
+            WriteDynSpheres(0, boxes, box, Vector3.Zero, 20f);
+            ok &= boxes == 6;   // all 7 clusters except owner 88 at x=50
+            ReadOnlySpan<Vector4> dynSph = MemoryMarshal.Cast<float, Vector4>(CubeDynSphere.AsSpan());
+            for (int q = 0; q < qual.Length && ok; q++)
+            {
+                int m = qual[q];
+                if (m == 6) continue;   // outside 20m reach
+                bool inSphere = false;
+                for (int s = 0; s < DynSpheres && !inSphere; s++)
+                {
+                    Vector4 sp = dynSph[s];
+                    if (sp.W < 0f) continue;
+                    float dx = _liveCx[m] - sp.X, dy = _liveCy[m] - sp.Y, dz = _liveCz[m] - sp.Z;
+                    inSphere = MathF.Sqrt(dx * dx + dy * dy + dz * dz) + _liveR[m] <= sp.W + 1e-3f;
+                }
+                ok &= inSphere;
+            }
+            WriteDynSpheres(0, 0, box, Vector3.Zero, 20f);
+
+            // Cube key stability (sub-mm wobble + flicker far hysteresis) and multi-tier dynamic cadence ladder.
+            IntPtr idA = (IntPtr)1, idB = (IntPtr)2;
+            ok &= !CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, new Vector3(0.5e-3f, 0f, 0f), 10f)
+                  && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, new Vector3(2e-3f, 0f, 0f), 10f)
+                  && !CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 6f)
+                  && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 4.9f)
+                  && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 10.1f)
+                  && CubeKeyChanged(false, idA, Vector3.Zero, 10f, idA, Vector3.Zero, 10f)
+                  && CubeKeyChanged(true, idA, Vector3.Zero, 10f, idB, Vector3.Zero, 10f)
+                  && CubeBakeFar(false, idA, 10f, idA, 10f) == 10f
+                  && MathF.Abs(CubeBakeFar(true, idA, 10f, idA, 11f) - 11f * CubeFarGrowPad) < 1e-4f
+                  && CubeBakeFar(true, idA, 13.75f, idA, 11f) == 13.75f
+                  && CubeBakeFar(true, idA, 13.75f, idA, 5f) == 5f;
+            int hNear = 0, hMid = 0, hFar = 0;
+            for (int f = 0; f < 4; f++)
+            {
+                if (DynCadenceHolds(11, 12, f, 0)) hNear++;
+                if (DynCadenceHolds(12, 12, f, 0)) hMid++;
+                if (DynCadenceHolds(20, 12, f, 0)) hFar++;
+            }
+            ok &= hNear == 0 && hMid == 2 && hFar == 3;
+
+            if (!ok) log.Info("CasterPass.SelfCheck FAIL: per-owner mover clustering, cube key hysteresis, or cadence ladder drifted");
+            return ok;
+        }
+        finally
+        {
+            Array.Copy(svCx, _liveCx, count); Array.Copy(svCy, _liveCy, count);
+            Array.Copy(svCz, _liveCz, count); Array.Copy(svR, _liveR, count);
+            Array.Copy(svObj, _liveObj, count); Array.Copy(svCr, _liveCreature, count);
+            Array.Copy(svSk, _liveSkinned, count);
+            Array.Copy(svDIdx, _dMoverIdx, count); Array.Copy(svMIdx, _moverIdx, count);
+            _dMoverCount = prevDynN; _moverCount = prevMoverN; _sMoverCount = prevSMoverN; _ghostCount = prevGhostN;
+            _moverClusters.DynCount = prevClDyn; _moverClusters.EvCount = prevClEv;
+            _nanMovers = prevNan;
+            HotSlots = prevHotSlots; HotSpheres = prevHotSpheres; HotEngulf = prevHotEngulf; HotRoam = prevHotRoam;
+            Shadows.DynMin.V = prevDynMin;
         }
     }
 }

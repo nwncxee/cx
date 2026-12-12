@@ -95,6 +95,71 @@ public static unsafe partial class DbAnim
         return true;
     }
 
+    /// <summary>Position and rotation tolerance for detecting an unchanged attach snap (handles antipodal <c>q</c>/<c>-q</c>).</summary>
+    private const float SnapPosEpsSq = 1e-10f;
+    private const float SnapRotDot = 0.9999995f;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool SnapPoseChanged(in Vector3 curP, in Quaternion curQ, in Vector3 p, in Quaternion q)
+        => Vector3.DistanceSquared(curP, p) > SnapPosEpsSq
+        || MathF.Abs(Quaternion.Dot(curQ, q)) < SnapRotDot;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void RecordAnchorSnap(int c, int part)
+    {
+        DbId up = SceneDb.ObjAttachTo[c];
+        if (!SceneDb.Objects.Valid(up)) return;
+        _anchor.ChildPart[c] = part;
+        _anchor.ChildGen[c] = _anchor.PartGen[part];
+        _anchor.ChildScaleGen[c] = _anchor.VisScaleSeq;
+        _anchor.ChildAttachTo[c] = up.Value;
+        _anchor.ChildMode[c] = SceneDb.ObjAttachMode[c];
+    }
+
+    /// <summary>True when attached object <paramref name="c"/> was already snapped and composed against the exact
+    /// same anchor part matrix and scale generation, so re-snapping and recomposing is a no-op.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool AnchorUnchanged(int c, int expectedParent)
+    {
+        if (BehaviourPlacing(c) || _vt[c]) return false;
+        if ((_flags[c] & (ObjAnim.Moved | ObjAnim.ChildrenDue)) != 0) return false;
+        if (_composeAt[c] != _poseGen) return false;
+        byte mode = SceneDb.ObjAttachMode[c];
+        if (mode == SceneDb.AttachGuiScale || mode == SceneDb.AttachTranslate || SceneDb.TextOffsetBehavior[c] != 0)
+            return false;
+        DbId up = SceneDb.ObjAttachTo[c];
+        if (!SceneDb.Objects.Valid(up) || _anchor.ChildAttachTo[c] != up.Value) return false;
+        int part = SceneDb.ObjAttachPart[c];
+        if (part < 0 || _anchor.ChildPart[c] != part || _anchor.ChildMode[c] != mode) return false;
+        if ((uint)part >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(part)) return false;
+        DbId owner = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(owner)) return false;
+        if (expectedParent >= 0)
+        {
+            if (owner.Index != expectedParent) return false;
+        }
+        else if (!IsCurrentRoot(owner.Index))
+        {
+            return false;
+        }
+        if (_anchor.ChildGen[c] != _anchor.PartGen[part]) return false;
+        if (!Grafted(c))
+        {
+            if (_anchor.ChildScaleGen[c] != _anchor.VisScaleSeq) return false;
+            int anc = owner.Index;
+            for (int depth = 0; depth < MaxAttach; depth++)
+            {
+                if (_vt[anc]) return false;
+                DbId next = SceneDb.ObjAttachTo[anc];
+                if (!SceneDb.Objects.Valid(next)) break;
+                anc = next.Index;
+            }
+        }
+        return SceneDb.ObjPos[c] == _fromPos[c]
+            && SceneDb.ObjRot[c] == _fromRot[c]
+            && SceneDb.ObjScale[c] == _fromScale[c];
+    }
+
     /// <summary>Place <paramref name="i"/> on the part it rides, from whichever of the two edges it has.
     /// Called at the top of the compose, before the staleness test -- which is what makes a MOVING parent
     /// recompose the child, since the move is noticed here and reported through <see cref="Moved"/>.</summary>
@@ -104,16 +169,22 @@ public static unsafe partial class DbAnim
         // offset included), and the solve runs before the pose -- but only once it is actually SOLVING: one merely
         // installed on an object nothing steps (a GUI panel whose scene never animates) is placed from here.
         if (BehaviourPlacing(i)) return;
+        if (AnchorUnchanged(i, -1)) { _childXform.Unchanged++; return; }
         if (!ResolveAttachTarget(i, out int part, out Vector3 offset)) return;
 
         DbId owner = SceneDb.PartObj[part];
         if (SceneDb.Objects.Valid(owner) && !ComposeParentGuarded(i, owner.Index)) return;
         ComputeSnapPose(i, part, in offset, out Vector3 p, out Quaternion q);
-        if (SceneDb.ObjPos[i] == p && SceneDb.ObjRot[i] == q) return;
+        if (!SnapPoseChanged(in SceneDb.ObjPos[i], in SceneDb.ObjRot[i], in p, in q))
+        {
+            RecordAnchorSnap(i, part);
+            return;
+        }
         // Through the facade, not into the columns alone: Gob::GetPosition answers the SHELL word and the
         // game's own code reads it by interior address, so a snap that moved only the column would be a lie.
         Facade.SetXform(SceneDb.Objects.IdAt(i), SceneDb.ObjFacade[i], p, q);
         RecordChildXform(i, in p, in q);
+        RecordAnchorSnap(i, part);
         Moved(i);
     }
 
@@ -359,6 +430,7 @@ public static unsafe partial class DbAnim
         public readonly Vector3[] Pos = new Vector3[SceneDb.MaxObjects];
         public readonly Quaternion[] Rot = new Quaternion[SceneDb.MaxObjects];
         public readonly bool[] Has = new bool[SceneDb.MaxObjects];
+        public long Unchanged;
     }
     private static readonly ChildXformState _childXform = new();
 
@@ -381,6 +453,7 @@ public static unsafe partial class DbAnim
     internal static void ForgetKids(int i)
     {
         UnlinkChild(i);
+        AnchorForget(i);
         _childXform.Has[i] = false;
         for (int c = _kidHead[i]; c != 0; )
         {
@@ -431,6 +504,7 @@ public static unsafe partial class DbAnim
     /// parent re-compose or a <see cref="Dirty.Xform"/> dirty-list storm across all attached children.</summary>
     private static void ComposeChild(int parent, int c)
     {
+        if (AnchorUnchanged(c, parent)) { _childXform.Unchanged++; return; }
         bool composed;
         if (BehaviourPlacing(c) || !ResolveAttachTarget(c, out int part, out Vector3 offset))
         {
@@ -441,7 +515,7 @@ public static unsafe partial class DbAnim
             DbId owner = SceneDb.PartObj[part];
             if (SceneDb.Objects.Valid(owner) && owner.Index != parent && !ComposeParentGuarded(c, owner.Index)) return;
             ComputeSnapPose(c, part, in offset, out Vector3 p, out Quaternion q);
-            if (SceneDb.ObjPos[c] != p || SceneDb.ObjRot[c] != q)
+            if (SnapPoseChanged(in SceneDb.ObjPos[c], in SceneDb.ObjRot[c], in p, in q))
             {
                 SceneDb.ObjPos[c] = p;
                 SceneDb.ObjRot[c] = q;
@@ -460,6 +534,7 @@ public static unsafe partial class DbAnim
                 }
             }
             composed = ComposeIndexCore(c, placeChildren: true);
+            RecordAnchorSnap(c, part);
         }
         if (composed && HitFeed.Armed
             && (SceneDb.Objects.DirtyAt(c) & (Dirty.Xform | Dirty.Created | Dirty.Tree | Dirty.Text)) == 0
@@ -475,6 +550,7 @@ public static unsafe partial class DbAnim
     internal static string AttachStats()
         => $"attach: {_attachSnaps} placed ({_behPlaced} off a game-installed cross-scene behaviour)"
          + (_kidPlaced == 0 ? "" : $", {_kidPlaced} carried by a parent that moved")
+         + (_childXform.Unchanged == 0 ? "" : $", {_childXform.Unchanged} skipped (unchanged anchor)")
          + Variants()
          + (_composedAnchors == 0 ? "" : $", {_composedAnchors} anchored on a GRAFTED piece of the parent")
          + (_kidDeep == 0 ? "" : $", {_kidDeep} carry(s) past the depth guard")
