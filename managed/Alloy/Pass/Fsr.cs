@@ -12,16 +12,26 @@ namespace CX.Alloy;
 /// </summary>
 internal static partial class Fsr
 {
-    /// <summary>What FSR holds across frames: the session's refusal, a pending history reset and the last size said. Replaced whole on context loss.</summary>
+    /// <summary>Session-lifetime FSR state: refusal reason, logged sizes, and cached phase counts.</summary>
+    [SessionState]
     private sealed class FsrState
     {
         public string? Refused;
-        public bool Reset = true, ScaleSaid;
+        public bool ScaleSaid;
         public (int, int, int, int) Said;
         public (int RenderW, int DisplayW, int Count) Phases;
     }
 
+    /// <summary>Per-area FSR history reset latch: zero-init (<c>ResetConsumed == false</c>) guarantees the first
+    /// dispatch after every area edge resets FSR history automatically.</summary>
+    [AreaState]
+    private struct FsrArea
+    {
+        public bool ResetConsumed;
+    }
+
     private static FsrState _s = new();
+    private static readonly AreaSlot<FsrArea> _area = new();
 
     /// <summary>FSR draws the world this frame: <c>post.aa</c> picks it, the render scale is at most 1, and nothing
     /// refused it.</summary>
@@ -72,16 +82,17 @@ internal static partial class Fsr
     /// <summary>True once after the world edge: the next dispatch starts FSR's history over.</summary>
     internal static bool TakeReset()
     {
-        bool r = _s.Reset;
-        _s.Reset = false;
-        return r;
+        ref FsrArea a = ref _area.Current;
+        if (a.ResetConsumed) return false;
+        a.ResetConsumed = true;
+        return true;
     }
 
     /// <summary>World edge, or a camera cut: the next dispatch starts FSR's history over.</summary>
-    internal static void Revoke() => _s.Reset = true;
+    internal static void Revoke() => _area.Reset();
 
     /// <summary>Context loss: the session's refusal and history start over.</summary>
-    internal static void Forget() => _s = new FsrState();
+    internal static void Forget() { _s = new FsrState(); _area.Reset(); }
 
     /// <summary>The game's frame delta in milliseconds, as FSR takes it: never past 100, and 16.7 while the engine's clock is unresolved.</summary>
     internal static float FrameMs() => FrameDelta.Ready ? MathF.Min(FrameDelta.Delta(FrameDelta.DtFloor) * 1000f, 100f) : 16.7f;

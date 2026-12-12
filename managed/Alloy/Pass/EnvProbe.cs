@@ -18,12 +18,26 @@ internal static class EnvProbe
     internal static int Size { get; private set; } = 128;
     /// <summary>Levels in the mip chain: roughness 1 maps onto the last one.</summary>
     internal static int Mips { get; private set; }
+    /// <summary>Per-area probe freshness, capture origin, and light-settle counter. Zero-init equals uncaptured
+    /// and unsettled, so advancing <see cref="AreaClock"/> automatically forces a fresh probe capture.</summary>
+    [AreaState]
+    private struct EnvProbeArea
+    {
+        public bool Ready;
+        public Vector3 Origin;
+        public bool HasLights;
+        public int Lights;
+        public int SettleFrames;
+    }
+
+    private static readonly AreaSlot<EnvProbeArea> _area = new();
+
     /// <summary>A capture has COMPLETED. Until then the Alloy pass feeds no ambient specular at all, never
     /// a half-written cube.</summary>
-    internal static bool Ready { get; private set; }
+    internal static bool Ready => _area.Current.Ready;
     /// <summary>World point the live cube was captured from: the parallax correction's centre, and the one the
     /// "has the player walked out of this probe" test measures from.</summary>
-    internal static Vector3 Origin { get; private set; }
+    internal static Vector3 Origin => _area.Current.Origin;
     /// <summary>Captures this session -- the [alloy] line prints it, and a number that climbs with the frame
     /// count is the failure this ticket's third acceptance criterion is about.</summary>
     internal static int Captures { get; private set; }
@@ -51,9 +65,6 @@ internal static class EnvProbe
     /// <summary>SSBO binding <c>cx_probe_sh</c> writes the same buffer through; the dispatch unbinds it after
     /// (<see cref="SsboSlots.ProbeSh"/> says why that is safe).</summary>
     private const uint ShOutBinding = SsboSlots.ProbeSh;
-    /// <summary>The light-settle test's memory: the area's point-light count and how many frames it has stood.</summary>
-    private sealed class SettleState { public int Lights = -1, Frames; }
-    private static SettleState _settle = new();
     /// <summary>Frames the point-light count must stand before a capture: a server streams the area's lights
     /// after it places the player, and a cube captured before they land mirrors a lamp-less world.</summary>
     private const int LightSettleFrames = 60;
@@ -61,8 +72,9 @@ internal static class EnvProbe
     /// upload; a change restarts the count.</summary>
     internal static bool LightsSettled(int count)
     {
-        if (count != _settle.Lights) { _settle.Lights = count; _settle.Frames = 0; return false; }
-        return ++_settle.Frames >= LightSettleFrames;
+        ref EnvProbeArea a = ref _area.Current;
+        if (!a.HasLights || count != a.Lights) { a.HasLights = true; a.Lights = count; a.SettleFrames = 0; return false; }
+        return ++a.SettleFrames >= LightSettleFrames;
     }
     /// <summary><c>light.probe</c>: gates <see cref="Wanted"/>, which is re-asked every frame, so the probe
     /// idles rather than un-arming and a re-enable captures at the next edge.</summary>
@@ -116,16 +128,16 @@ internal static class EnvProbe
                          && sh.Contains($"layout(std430, binding = {ShOutBinding}) writeonly buffer"),
                          "the SH9 block's two bindings match the C# side");
 
-            Ready = true;
+            ReadyForCheck(true);
             Revoke();
             check.Expect(!Ready, "the world edge drops the cube's freshness, so a new area recaptures");
-            _settle = new();
+            _area.Reset();
             bool early = LightsSettled(5);
             for (int i = 0; i < 58; i++) LightsSettled(5);
             check.Expect(!early && !LightsSettled(6) && !LightsSettled(6), "a light count that just changed is not settled");
             for (int i = 0; i < 58; i++) LightsSettled(6);
             check.Expect(LightsSettled(6), "...and one that stood sixty frames is");
-            _settle = new();
+            _area.Reset();
 
             string sky = ShaderSource.Get("cx_sky_f.glsl");
             check.Expect(sky.Contains("mix(clamp(" + VanillaShader.MainOut + ", 0.0, 1.0), vec4(0.0), isnan(" + VanillaShader.MainOut + "))")
@@ -157,9 +169,10 @@ internal static class EnvProbe
     /// <summary>Open a capture: latch what this one is of, with the cube and the faces the caller's.</summary>
     internal static void BeginVk(Vector3 eye, int frame, float far)
     {
-        Origin = eye; _lastFrame = frame;
+        ref EnvProbeArea a = ref _area.Current;
+        a.Origin = eye; _lastFrame = frame;
         _far = far > FaceNear * 4f ? far : FaceNear * 4f;
-        Ready = false;
+        a.Ready = false;
         Mips = MipsOf(Size);
     }
 
@@ -172,20 +185,20 @@ internal static class EnvProbe
     internal static void EndVk()
     {
         Captures++;
-        Ready = true;
-        _log?.Info($"EnvProbe: captured area probe #{Captures} at ({Origin.X:F0},{Origin.Y:F0},{Origin.Z:F0}) " +
+        ref EnvProbeArea a = ref _area.Current;
+        a.Ready = true;
+        _log?.Info($"EnvProbe: captured area probe #{Captures} at ({a.Origin.X:F0},{a.Origin.Y:F0},{a.Origin.Z:F0}) " +
                    $"-- {Size}px x 6 faces, {Mips} mips (Vulkan)");
     }
 
     /// <summary>A device edge: the cube went with the device, so the next capture builds a fresh one.</summary>
-    internal static void Forget() => Ready = false;
+    internal static void Forget() => _area.Reset();
 
-    /// <summary>The world edge. The cube describes an area that has gone away, and this is the only thing
-    /// that asks for a new one; the device's targets survive and the next capture reuses them.</summary>
-    internal static void Revoke() => Ready = false;
+    /// <summary>The world edge or explicit recapture trigger: drop freshness and settle state so a new probe captures.</summary>
+    internal static void Revoke() => _area.Reset();
 
     /// <summary>Sets <see cref="Ready"/> as a capture would leave it, for a self-check that puts it back after.</summary>
-    internal static void ReadyForCheck(bool ready) => Ready = ready;
+    internal static void ReadyForCheck(bool ready) => _area.Current.Ready = ready;
 
     internal static (float near, float far) FacePlanes => (FaceNear, _far);
 

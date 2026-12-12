@@ -8,6 +8,7 @@ pub mod anim_curves;
 pub mod anim_runs;
 pub mod anim_upper;
 pub mod area_settings;
+pub mod area_world;
 pub mod atlas_shelf;
 pub mod bake_cache;
 pub mod camera_drive;

@@ -121,7 +121,7 @@
 4 managed/Alloy/Pass/CullPass.cs
 1 managed/Alloy/Pass/DeferredLights.cs
 1 managed/Alloy/Pass/DepthResource.cs
-8 managed/Alloy/Pass/EnvProbe.cs
+6 managed/Alloy/Pass/EnvProbe.cs
 4 managed/Alloy/Pass/FbPostStage.cs
 4 managed/Alloy/Pass/FrameSnapshot.cs
 3 managed/Alloy/Pass/FrameTap.cs

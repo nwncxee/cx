@@ -131,7 +131,7 @@ public sealed unsafe partial class AlloyRenderer
         if (fluidReady)
         {
             VkFluidWaterStep(vk, cl, _vkc, log);
-            if ((!_vkFluid.SubdivReady || _vkFluid.SubdivRunCount <= 0) && !s.Failed)
+            if ((!_vkFluid.Area.Current.SubdivReady || _vkFluid.Area.Current.SubdivRunCount <= 0) && !s.Failed)
                 VkWaterProgramEnsure(vk, s, log);
         }
         VkColourState c = _vkc;
@@ -289,7 +289,7 @@ public sealed unsafe partial class AlloyRenderer
         BufferId slots = indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : c.Slots;
         var push = new VkBatchPush();
         bool drawFluidSubdiv = FluidWater.Active && s.NoiseReady && _vkFluid.WaterProg != null
-                            && _vkFluid.SubdivReady && _vkFluid.SubdivRunCount > 0;
+                            && _vkFluid.Area.Current.SubdivReady && _vkFluid.Area.Current.SubdivRunCount > 0;
         for (int g = from; g < to; g++)
         {
             byte cls = _gCls[g];

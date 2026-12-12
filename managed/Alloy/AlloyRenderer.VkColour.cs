@@ -1457,8 +1457,9 @@ public sealed unsafe partial class AlloyRenderer
                     ubo[nu++] = new BufferBinding(e.Binding, !s.Impulses.IsNull ? s.Impulses : s.ZeroUbo);
                     break;
                 case VkUboKind.Fluid:
-                    ubo[nu++] = !_vkFluid.Ubo.IsNull && _vkFluid.UboBlockBytes > 0
-                        ? new BufferBinding(e.Binding, _vkFluid.Ubo, _vkFluid.CurrentUboOffset, _vkFluid.UboBlockBytes)
+                    ref VkFluidArea flArea = ref _vkFluid.Area.Current;
+                    ubo[nu++] = !_vkFluid.Ubo.IsNull && flArea.UboBlockBytes > 0
+                        ? new BufferBinding(e.Binding, _vkFluid.Ubo, flArea.CurrentUboOffset, flArea.UboBlockBytes)
                         : new BufferBinding(e.Binding, s.ZeroUbo);
                     break;
                 default:

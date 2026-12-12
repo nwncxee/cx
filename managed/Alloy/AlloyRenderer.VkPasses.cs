@@ -359,7 +359,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
             if (FluidWater.SplashesActive)
             {
-                if (FluidWater.HasActiveDrips) _vkFluid.DripTailFrames = 120;
+                if (FluidWater.HasActiveDrips) _vkFluid.Area.Current.DripTailFrames = 120;
                 cl.BeginLabel("fluid splashes"u8);
                 VkFluidSplashPass(vk, cl, s, in vp, in view, viewport, near, far, log);
                 cl.EndLabel();
@@ -368,9 +368,9 @@ public sealed unsafe partial class AlloyRenderer
         }
         else if (!_capturing && FluidWater.Active)
         {
-            if (FluidWater.CameraUnderwaterActive && !_vkFluid.FftInitialized && VkFluidWaterProgramEnsure(vk, log))
+            if (FluidWater.CameraUnderwaterActive && !_vkFluid.Area.Current.FftInitialized && VkFluidWaterProgramEnsure(vk, log))
                 VkFluidWaterStep(vk, cl, s, log);
-            if (FluidWater.SplashesActive && (FluidWater.HasActiveDrips || _vkFluid.DripTailFrames > 0))
+            if (FluidWater.SplashesActive && (FluidWater.HasActiveDrips || _vkFluid.Area.Current.DripTailFrames > 0))
                 VkFluidDripOnlyPass(vk, cl, s, w, h, in vp, in view, viewport, near, far, log);
         }
         if (!_capturing && _gWaterEnd < groups)

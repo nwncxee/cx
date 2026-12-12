@@ -31,11 +31,25 @@ public sealed class PassLifecycle
     /// so this forgets rather than deletes.</summary>
     public Action? ContextLost { get; init; }
 
-    /// <summary>The world went away underneath the pass -- part table wiped, module unloaded, enrollment
-    /// re-run. Drop whatever was CAPTURED from it (part lists, VDO slots, scene pointers); the GL objects
-    /// are still valid and are not this slot's business. Two edges, not one: conflating this with context
-    /// loss is how a pass ends up half stood-down.</summary>
-    public Action? Revoke { get; init; }
+    /// <summary>The world went away underneath the pass -- part table wiped, module unloaded, area changed.
+    /// Every registered pass MUST declare how it handles this edge: a reset delegate, <see cref="AreaScoped"/>
+    /// when all per-area state lives in <see cref="AreaSlot{T}"/>, or <see cref="NoRevoke"/> with a reason for
+    /// content-keyed / stateless registrations. Making this <c>required</c> turns silent omission into a build error.</summary>
+    public required Action Revoke { get; init; }
+
+    /// <summary>Shared zero-alloc sentinel for registrations that need no manual revoke callback.</summary>
+    internal static readonly Action NoOp = static () => { };
+
+    /// <summary>All per-area state for this pass lives in <see cref="AreaSlot{T}"/>, so advancing
+    /// <see cref="AreaClock"/> resets it automatically.</summary>
+    internal static Action AreaScoped => NoOp;
+
+    /// <summary>Explicit opt-out for content-keyed or stateless registrations that capture nothing from the area.</summary>
+    internal static Action NoRevoke(string reason)
+    {
+        _ = reason;
+        return NoOp;
+    }
 
     /// <summary>One clause of the period report, given the frame count of the period.</summary>
     public Func<int, string>? Stats { get; init; }
@@ -99,10 +113,15 @@ internal sealed class PassRegistry
     internal void ContextLost()
     { for (int i = 0; i < _sealed.Length; i++) _sealed[i].ContextLost?.Invoke(); }
 
-    /// <summary>...and the world edge. Same argument: <c>GrassField.Forget</c> had NO caller at all before
-    /// this registry, so grass kept its patch table across a part-table wipe.</summary>
+    /// <summary>...and the world edge. Advances <see cref="AreaClock"/> so every <see cref="AreaSlot{T}"/> resets
+    /// automatically, then runs any explicit <see cref="PassLifecycle.Revoke"/> callbacks.</summary>
     internal void Revoke()
-    { for (int i = 0; i < _sealed.Length; i++) _sealed[i].Revoke?.Invoke(); }
+    {
+        if (ReferenceEquals(this, Global)) AreaClock.Advance();
+        for (int i = 0; i < _sealed.Length; i++)
+            if (!ReferenceEquals(_sealed[i].Revoke, PassLifecycle.NoOp))
+                _sealed[i].Revoke.Invoke();
+    }
 
     /// <summary>The period report's pass clauses, comma-joined. Cold -- once per report -- so the string
     /// building here is deliberate and never on a frame.</summary>
@@ -139,22 +158,24 @@ internal sealed class PassRegistry
         int revoked = 0;
         r.Register(new PassLifecycle { Name = "alpha", ContextLost = () => forgot++, Revoke = () => revoked++,
                                        Stats = f => $"alpha {f}" });
-        r.Register(new PassLifecycle { Name = "beta" });   // every slot null: must be skipped, not crash
-        r.Register(new PassLifecycle { Name = "gamma", ContextLost = () => forgot++, Stats = _ => "" });
+        r.Register(new PassLifecycle { Name = "beta", Revoke = PassLifecycle.NoRevoke("self-check no-op") });
+        r.Register(new PassLifecycle { Name = "gamma", ContextLost = () => forgot++, Revoke = PassLifecycle.AreaScoped, Stats = _ => "" });
 
         check.Expect(!r.Sealed && r.Count == 3, "registration counts before seal");
         check.Expect(r.Find("BETA") != null, "lookup is case-insensitive");
         check.Expect(r.Find("delta") == null, "an unregistered name finds nothing");
 
         r.Seal();
+        ulong epochBefore = AreaClock.Epoch;
         r.ContextLost();
         check.Expect(forgot == 2, $"context loss reaches every pass that has one (saw {forgot})");
         r.Revoke();
-        check.Expect(revoked == 1, $"the world edge is a SEPARATE walk, not the same one (saw {revoked})");
+        check.Expect(revoked == 1 && AreaClock.Epoch == epochBefore,
+            $"the world edge is a SEPARATE walk, skips NoOp sentinels, and a local registry does not bump global AreaClock (saw {revoked})");
         check.Expect(r.Stats(7) == "alpha 7", "stats joins the non-empty clauses only");
-        r.Attach(log); r.RunSelfChecks(log);   // all-null slots: a no-op, not a null deref
+        r.Attach(log); r.RunSelfChecks(log);   // all-null optional slots: a no-op, not a null deref
 
-        check.Expect(!r.Register(new PassLifecycle { Name = "late" }), "a post-Seal registration is refused");
+        check.Expect(!r.Register(new PassLifecycle { Name = "late", Revoke = PassLifecycle.NoRevoke("late") }), "a post-Seal registration is refused");
         check.Expect(r.Find("late") == null, "and the refused pass is not in the walk");
 
         log.Info(check.Ok ? $"PassRegistry.SelfCheck: passed" : "PassRegistry.SelfCheck: FAILED");
