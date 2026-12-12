@@ -287,11 +287,8 @@ unsafe extern "C" fn on_update_drive_mode(app: isize) {
     NO_FORWARD.store(why == DriveWhy::Active && !face && f <= 0.0, Ordering::Release);
 
     if why != DriveWhy::Active {
-        if ACTIVE.load(Ordering::Acquire) && !any_key {
-            ACTIVE.store(false, Ordering::Release);
-            if !ENGINE_ABORTS.load(Ordering::Acquire) {
-                abort_drive();
-            }
+        if ACTIVE.swap(false, Ordering::AcqRel) && !ENGINE_ABORTS.load(Ordering::Acquire) {
+            abort_drive();
         }
         if why == DriveWhy::TurnOnly {
             let t2 = keys[TURN_L];

@@ -9,17 +9,18 @@
 //! 2. Chains `CNWCMessage::HandleServerToPlayerCreatureUpdate_Update` for the player creature to clear stale
 //!    `CNWCCreature::driving` on entry whenever no drive key is held (or free camera is active), preventing
 //!    the vanilla drive sequence-echo gate from dropping server stops or click-to-move paths, while preserving
-//!    `driving` afterwards if the creature still has active waypoints in a non-forward drive animation
-//!    (sidestep/diagonal/backpedal) so `WalkUpdateLocation` does not rotate it into the travel vector.
+//!    `driving` afterwards across active drive tails (both forward walk/run, avoiding `ComputeSpeedFactor`
+//!    deceleration glide, and sidestep/diagonal/backpedal, avoiding facing rotation) unless a stop cleared the
+//!    walk or a non-drive server walk replaced the waypoints.
 
 use alloc::format;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 use cx_core::step_guard::{
-    StepLedger, StepTestMode, WAYPOINT_STRIDE, crossed_waypoint_range, is_animation_stationary,
-    is_step_2d, is_substep_2d, post_update_driving, should_clear_stale_driving, step_test_mode,
-    stop_animation,
+    StepLedger, StepTestMode, WAYPOINT_STRIDE, WaypointSnapshot, crossed_waypoint_range,
+    is_animation_stationary, is_step_2d, is_substep_2d, post_update_driving,
+    should_clear_stale_driving, step_test_mode, stop_animation, waypoints_unchanged,
 };
 
 use crate::abi::{Vec3, VectorArg};
@@ -156,6 +157,29 @@ unsafe fn player_creature_by_id(exo: isize, object_id: u32) -> Option<CNWCCreatu
 unsafe fn read_waypoint(wp_base: usize, idx: usize) -> Vec3 {
     let ptr = core::ptr::with_exposed_provenance::<Vec3>(wp_base + idx * WAYPOINT_STRIDE);
     unsafe { core::ptr::read_unaligned(ptr) }
+}
+
+#[inline]
+unsafe fn snapshot_waypoints(creature: CNWCCreature) -> WaypointSnapshot {
+    let base = unsafe { creature.waypoints() } as usize;
+    let cursor = unsafe { creature.waypoint_cursor() } as usize;
+    let count = unsafe { creature.waypoint_count() };
+    let path_from_server = unsafe { creature.path_from_server() };
+    let (last_x_bits, last_y_bits, last_z_bits) = if base != 0 && count != 0 {
+        let last = unsafe { read_waypoint(base, (count - 1) as usize) };
+        (last.x.to_bits(), last.y.to_bits(), last.z.to_bits())
+    } else {
+        (0, 0, 0)
+    };
+    WaypointSnapshot {
+        base,
+        cursor,
+        count,
+        path_from_server,
+        last_x_bits,
+        last_y_bits,
+        last_z_bits,
+    }
 }
 
 /// Tests every non-degenerate sub-segment of `before -> waypoints[start_idx..start_idx+crossed_len] -> after`
@@ -420,10 +444,12 @@ unsafe extern "C" fn on_creature_update(msg: isize, object_id: u32, flags: u32) 
 
     let mut was_driving = false;
     let mut saved_special_walk = 0.0f32;
+    let mut wp_before = WaypointSnapshot::default();
     if let Some(creature) = unsafe { player_creature_by_id(exo, object_id) } {
         if unsafe { ensure_probe(creature.ptr, intern.ptr) } {
             was_driving = unsafe { creature.driving() != 0 };
             saved_special_walk = unsafe { creature.special_walk() };
+            wp_before = unsafe { snapshot_waypoints(creature) };
             if should_clear_stale_driving(
                 was_driving,
                 unsafe { has_drive_input(intern) },
@@ -440,7 +466,8 @@ unsafe extern "C" fn on_creature_update(msg: isize, object_id: u32, flags: u32) 
         if let Some(creature) = unsafe { player_creature_by_id(exo, object_id) } {
             let driving_after = unsafe { creature.driving() != 0 };
             let anim_after = unsafe { CNWCObject::new(creature.ptr).animation() } as u16;
-            let has_waypoints_after = unsafe { creature.waypoint_count() != 0 };
+            let wp_after = unsafe { snapshot_waypoints(creature) };
+            let has_waypoints_after = wp_after.count != 0;
             let next_driving = post_update_driving(
                 was_driving,
                 driving_after,
@@ -448,6 +475,7 @@ unsafe extern "C" fn on_creature_update(msg: isize, object_id: u32, flags: u32) 
                 super::free_cam::active(),
                 anim_after,
                 has_waypoints_after,
+                waypoints_unchanged(wp_before, wp_after),
             );
             if next_driving != driving_after {
                 unsafe { creature.set_driving(i32::from(next_driving)) };
