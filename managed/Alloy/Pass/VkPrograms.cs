@@ -350,8 +350,18 @@ internal static class VkPrograms
                      && litGlow.Fs.Contains("#define CX_BLENDED_LIT 1", StringComparison.Ordinal)
                      && litGlow.Fs.Contains("#define CX_NO_HOT 1", StringComparison.Ordinal)
                      && litGlow.Fs.Contains("#define CX_GLOW_WRITE 1", StringComparison.Ordinal)
+                     && litGlow.Fs.Contains("void CxGlowMain()", StringComparison.Ordinal)
                      && !litGlow.Fs.Contains(Programs.SunSoftDefine, StringComparison.Ordinal),
-            "LitGlow uses the lean blended-lit path without soft sun or hot-light loops");
+            "LitGlow uses the ultra-lean CX_GLOW_WRITE path without soft sun or hot-light loops");
+        if (frags.TryGetValue(Id.LitGlow, out byte[]? glowSpv))
+        {
+            List<uint> glowBinds = Bindings(glowSpv);
+            check.Expect(!glowBinds.Contains(VulkanToolchain.SampledBase + AlloyRenderer.CubeUnit)
+                         && !glowBinds.Contains(VulkanToolchain.SampledBase + AlloyRenderer.SunUnit)
+                         && !glowBinds.Contains(VulkanToolchain.SampledBase + EnvProbe.ProbeUnit)
+                         && !glowBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.Ssao),
+                "LitGlow SPIR-V drops local cube shadows, sun shadows, env probe, and SSAO bindings");
+        }
         ContentVariants(check, log);
         SkyVariants(check, log);
         string splashSrc = ShaderResource.Tokens(ShaderSource.Content(ShaderStages.Source(Weather.ShdSplashCs), log));

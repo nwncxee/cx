@@ -240,4 +240,5 @@
     if (uDisplayBlend != 0) outC.rgb = CxDisplay(outC.rgb);
 #endif
     frag = CxOitOutDz(outC, cxOitDz);
+#endif
 }
