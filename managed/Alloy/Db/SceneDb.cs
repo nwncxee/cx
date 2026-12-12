@@ -608,6 +608,12 @@ public static partial class SceneDb
     /// (<c>Camera+0x4c4</c>); an angle of 0 or less is the ORTHO branch, which is every GUI camera.</summary>
     public static readonly float[] CamNear = new float[MaxCameras], CamFar = new float[MaxCameras],
                                    CamViewAngle = new float[MaxCameras];
+    /// <summary>Effective far clip the last published world view rendered with after
+    /// <c>RenderSnapshot.ReachFog</c> pushed past <see cref="CamFar"/>; 0 when no world view has
+    /// extended this camera. Kept separate from <see cref="CamFar"/> so <c>Camera::GetClipDist</c>
+    /// still hands the engine back the clip it set while <c>DbCamera.PickSegment</c> reaches every
+    /// object rendered on screen.</summary>
+    public static readonly float[] CamRenderFar = new float[MaxCameras];
     /// <summary>The object the camera rides (<c>SetFollow</c>/<c>AttachToObject</c>/<c>AttachToPart</c>) and
     /// the part index it hangs from, -1 for the object's root.</summary>
     public static readonly DbId[] CamFollow = new DbId[MaxCameras], CamAttachTo = new DbId[MaxCameras];
