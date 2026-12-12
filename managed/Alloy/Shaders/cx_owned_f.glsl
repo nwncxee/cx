@@ -1,6 +1,7 @@
 #version 460 core
 in vec2 vUV;
 flat in float vAlpha;
+flat in float vHidden;
 in vec3 vWorld;
 flat in int vDraw;
 uniform sampler2D uTex;
@@ -38,8 +39,26 @@ void main()
     if (uViz == 4) { frag = vec4(1.0, 0.0, 1.0, 1.0); return; }
     vec4 t = texture(uTex, vUV, uLodBias);
     if (uAlphaCut >= 0.0 && t.a <= uAlphaCut) discard;
-    vec3 rgb = CxOwnedAlbedo(t.rgb * uTint, CX_GLOW_WRITE != 0 || uDisplayBlend != 0);
+    bool disp = CX_GLOW_WRITE != 0 || uDisplayBlend != 0;
+    vec3 rgb = CxOwnedAlbedo(t.rgb * uTint, disp);
     // the sky's horizon band only -- an unlit PART is never fogged (vanilla compiles it FOG 0)
     if (uSkyFog > 0.0) rgb = CxFogSky(rgb, vWorld, uSkyFog);
+    // Fog of war still hides unlit parts on unexplored tiles and static placeables (vHidden == 0 everywhere else).
+    if (vHidden > 0.0)
+    {
+        float reveal = 1.0 - vHidden;
+        float dist = uFogOrigin.w > 0.0 ? distance(vWorld, uFogOrigin.xyz) : distance(vWorld, uEyePos);
+        float start = reveal * uFogParams.y;
+        float end = reveal * uFogParams.z + 0.1;
+        float f = clamp((dist - start) / max(end - start, 1e-4), 0.0, 1.0);
+        if (CX_GLOW_WRITE != 0) rgb *= (1.0 - f);
+        else
+        {
+            vec3 g = vec3(1.0 / $SRGB$);
+            vec3 target = pow(max(uFogColor.rgb * (reveal * reveal), vec3(0.0)), g);
+            if (disp) rgb = mix(rgb, target, f);
+            else rgb = pow(max(mix(pow(max(rgb, vec3(0.0)), g), target, f), vec3(0.0)), vec3($SRGB$));
+        }
+    }
     frag = CxOitOut(vec4(rgb, t.a * vAlpha));
 }

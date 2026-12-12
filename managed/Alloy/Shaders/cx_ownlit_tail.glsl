@@ -156,7 +156,7 @@
     if (cxHasUnlitPost) CxReflOut(N, 1.0, vec3(0.0));
     else
 #endif
-    CxReflOut(N, mix(rough, cxCoatRough, wxFilm), max(reflW * ((1.0 - envMix) * reflShade), reflFilm) * (kh * cxBorderThru * (1.0 - CxFogFactor(vWorld, vDepth))));
+    CxReflOut(N, mix(rough, cxCoatRough, wxFilm), max(reflW * ((1.0 - envMix) * reflShade), reflFilm) * (kh * cxBorderThru * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w))));
 #endif
 #ifdef CX_DEFERRED
     // CX-188 (ADR 0029): the record the deferred compute pass lights from, written on the uCapture == 0 path
@@ -220,7 +220,12 @@
 #endif
     vec4 outC = vec4(CxDisplayOverlays(CxFogReveal(lit * kh, vWorld, vDepth, d.ext2.w)), coverage * d.rot.w);
 #if defined(CX_CONTENT_UNLIT_POST) && defined(CX_DEFERRED)
-    if (cxHasUnlitPost) outC = vec4(max(cxUnlitPost.rgb, vec3(0.0)), cxUnlitPost.a);
+    if (cxHasUnlitPost)
+    {
+        vec3 up = max(cxUnlitPost.rgb, vec3(0.0));
+        if (d.ext2.w > 0.0) up = CxFogReveal(up, vWorld, vDepth, d.ext2.w);
+        outC = vec4(up, cxUnlitPost.a);
+    }
 #elif defined(CX_CONTENT_POST) && !defined(CX_DEFERRED)
     // CX-303: what a content stage does after its ApplyStandardShader, on the colour that call hands back in the
     // engine: lit, dissolved and fogged, in display space (CxHostPost converts both ways)

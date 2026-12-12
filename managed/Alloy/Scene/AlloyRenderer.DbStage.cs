@@ -355,13 +355,15 @@ public sealed unsafe partial class AlloyRenderer
         // an unexplored interior tile toward black (RenderDrawBucket @0x46d060: fog colour x f^2, fog end x f)
         // rather than fading its alpha, which is why this is a fog term and PartFade stays plain alpha.
         ref DrawRecordBlock r = ref _dData[i];
-        // HIDDEN, not reveal -- see RevealFloat: an unwritten lane is 0 and 0 must mean explored.
-        float hidden = 1f - SceneDb.PartReveal[part];
-        bool revealMoved = r.Ext.Ext2.W != hidden;
-        r.Ext.Ext2.W = hidden;
         float prevExt2Y = r.Ext.Ext2.Y;
+        float prevExt2W = r.Ext.Ext2.W;
         bool stale = _gate[i].RecGen != _recEpoch || _gate[i].RecEnroll != _gate[i].EnrollGen;
         if (stale) DbWriteStable(ref r, i);
+        // Write AFTER DbWriteStable (which copies p.Ext and would otherwise zero Ext2.W on stale lit records).
+        // HIDDEN, not reveal -- see RevealFloat: an unwritten lane is 0 and 0 must mean explored.
+        float hidden = 1f - SceneDb.PartReveal[part];
+        bool revealMoved = prevExt2W != hidden;
+        r.Ext.Ext2.W = hidden;
         bool wetMoved = false;
         if (lit)
         {

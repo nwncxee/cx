@@ -57,7 +57,7 @@ internal static unsafe partial class GrassField
         for (int k = 0; k < _dbListN; k++)
         {
             int part = _dbList[k];
-            if (!SceneDb.Parts.LiveAt(part)) continue;
+            if (!SceneDb.Parts.LiveAt(part) || SceneDb.PartReveal[part] <= 0f) continue;
             if (_dbFirst[k] < 0)
             {
                 if (budget <= 0) continue;

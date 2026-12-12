@@ -324,8 +324,8 @@ void main()
     ColorRefraction *= fRefractionTransparency > 0.0
         ? pow(fRefractionTransparency, max(fSurfaceNdotV, 0.0))
         : 0.0;
-    // fade the riverbed with the surface's own fog transmittance across plain, radial, and volumetric fog
-    fRefractionTransparency *= 1.0 - CxFogFactor(vWorld, vDepth);
+    // fade the riverbed with the surface's own fog transmittance across plain, radial, volumetric, and fog-of-war
+    fRefractionTransparency *= 1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w);
 
     // ---- lighting: stock's ComputeLighting, answered by the froxel walk ----------------------
     // fRoughness = 0.00025 + 0.00025*-vPosView.z under SPECULAR_DISTRIBUTION_MODEL 1, and
@@ -512,5 +512,5 @@ void main()
     // Stock's own `FragmentColor.a = 1.0`: everything behind the surface has already been
     // composited in by the refraction term, so letting the framebuffer show through counts the
     // floor twice. rot.w is below 1 only on a fading tile.
-    frag = vec4(CxDisplayContent(CxFog(lit * kh, vWorld, vDepth)), d.rot.w);
+    frag = vec4(CxDisplayContent(CxFogReveal(lit * kh, vWorld, vDepth, d.ext2.w)), d.rot.w);
 }

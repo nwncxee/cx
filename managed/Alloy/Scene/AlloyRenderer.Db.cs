@@ -1020,7 +1020,11 @@ public sealed unsafe partial class AlloyRenderer
         bool castChanged = fresh || _sphDirty.CastKey[i] != castKey;
 
         float prevExt2Y = r.Ext.Ext2.Y;
+        float prevExt2W = r.Ext.Ext2.W;
         if (fresh) DbWriteStable(ref r, i);
+        float hidden = 1f - SceneDb.PartReveal[part];
+        bool revealMoved = prevExt2W != hidden;
+        r.Ext.Ext2.W = hidden;
         bool wetMoved = false;
         if (f.Lit)
         {
@@ -1032,7 +1036,7 @@ public sealed unsafe partial class AlloyRenderer
         // stage that runs after it in the same frame sees the model already in place and would never stamp it.
         var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
         bool moved = WritePerFrame(ref r, in f, roll: true, fresh: fresh);
-        if (fresh || moved || wetMoved) MarkRecordDirty(i);
+        if (fresh || moved || revealMoved || wetMoved) MarkRecordDirty(i);
         if (casterMoved || enrolledNew) _recMovedAt[i] = _frameSeq;
         if (moverMoved) _mvMovedAt[i] = _frameSeq;
         _gate[i].RecGen = _recEpoch; _gate[i].RecEnroll = _gate[i].EnrollGen; _gate[i].RecFrame = _frameSeq;
@@ -1579,6 +1583,14 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(DbStage(slot) && !CastOk(slot), "tilefading under 1 revokes cast admission in DbStage");
             SceneDb.PartFade[pi] = 1f;
             check.Expect(DbStage(slot) && CastOk(slot), "restoring PartFade == 1 restores cast admission in DbStage");
+
+            SceneDb.PartReveal[pi] = 0f;
+            _gate[slot].RecGen = _recEpoch - 1;
+            check.Expect(DbStage(slot) && _dData[slot].Ext.Ext2.W == 1f,
+                         "fresh DbStage writes fog-of-war hidden lane after DbWriteStable without clobbering it");
+            SceneDb.PartReveal[pi] = 1f;
+            check.Expect(DbStage(slot) && _dData[slot].Ext.Ext2.W == 0f,
+                         "restoring PartReveal == 1 clears fog-of-war hidden lane in DbStage");
 
             SceneDb.ObjVisible[oi] = false;
             DbRefreshObjectCast(oi, pi, 1);

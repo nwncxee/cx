@@ -246,9 +246,9 @@ internal static unsafe partial class EmitterSim
         e.Scale = ObjectBridge.ObjectAdjustedScale?.Invoke(obj) ?? SceneDb.ObjScale[o];
         if (e.Scale <= 0f) e.Scale = 1f;
         e.PartScale = SceneDb.PartScale[part] > 0f ? SceneDb.PartScale[part] : 1f;
-        // The engine's exit is "my tile is mid-fade": PartFade carries exactly that in DB mode (the tiles
-        // stream writes fade x reveal per part), so a tile being unloaded takes its flames with it.
-        e.Faded = SceneDb.PartFade[part] < 1f;
+        // PartEmitter::AnimateParticles @0x5ac660 exits while the owning TileData's reveal (+0xc8) is below 1;
+        // PartFade (roof fade) and PartReveal (fog of war) were split into separate columns, so check both.
+        e.Faded = IsPartFaded(part);
         e.HasTarget = hasTarget;
         if (hasTarget)
         {

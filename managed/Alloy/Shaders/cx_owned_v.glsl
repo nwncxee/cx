@@ -8,6 +8,7 @@ uniform int uDrawBase;
 invariant gl_Position;
 out vec2 vUV;
 flat out float vAlpha;         // #126: the per-draw alpha multiplier, forwarded rather than re-read
+flat out float vHidden;        // fog-of-war hidden term (1 - reveal), 0 everywhere outside unexplored tiles/statics
 out vec3 vWorld;               // the sky band's ray
 flat out int vDraw;            // the record slot, which is also what the bindless rewrite samples by
 #include "cx_bone_v.glsl"
@@ -25,5 +26,6 @@ void main()
     else gl_Position = uVP * d.model * vec4(aPos, 1.0);
     vUV = vec2(d.rot.x * aUV.x - d.rot.y * aUV.y, d.rot.y * aUV.x + d.rot.x * aUV.y);
     vAlpha = d.rot.w;
+    vHidden = d.ext2.w;
     vWorld = (d.model * pos).xyz;
 }
