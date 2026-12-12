@@ -805,14 +805,15 @@ internal static unsafe partial class DrawRecipe
     /// which <c>Material::GetIsOpaque</c> @0x5c6190 reads first, and its content pair sets the alpha after lighting.</summary>
     private static bool StageBlends(MtrDef? mtr, int feat) => mtr is { Transparency: true } && ContentPrograms.SetsAlpha(feat);
 
-    /// <summary>Is this material DECLARED water, i.e. water by a term the MODEL carries? The <c>.mtr</c>'s
-    /// <c>sample_framebuffer 2</c> is the engine's second route into draw bucket 6 (the first is the
-    /// diffuse's <c>.txi</c>, read in <see cref="ClassOf"/>), and <c>AlloyCensus.IsWater</c> reads exactly
-    /// these two on the engine path, so the modes classify water on one pair of terms.</summary>
-    private static bool DeclaredWater(MeshDef mesh, MtrDef? mtr)
+    /// <summary>Is this material DECLARED water, i.e. water by a term the MODEL carries? <c>sample_framebuffer 2</c>
+    /// only routes to the water pass when the material also carries a custom shader (<see cref="ShaderFeatures.IsContent"/>):
+    /// in vanilla (<c>PartTriMesh::Draw</c> @0x5513d0), stock shaders never run <c>vswater</c>/<c>fswater</c> without a
+    /// cubemap <c>bumpyshinytexture</c>, so a stock-shader <c>sample_framebuffer 2</c> material draws lit/blended rather
+    /// than as water.</summary>
+    private static bool DeclaredWater(MeshDef mesh, MtrDef? mtr, int feat)
     {
         if (mesh.RenderHint.Equals("water", StringComparison.OrdinalIgnoreCase)) return true;
-        if (mtr != null && mtr.SampleFramebuffer == AlloyCensus.SampleFbWater) return true;
+        if (mtr != null && mtr.SampleFramebuffer == AlloyCensus.SampleFbWater && ShaderFeatures.IsContent(feat)) return true;
         return mtr != null && mtr.HasFluidParams && mtr.ShaderFs.Length == 0;
     }
 
@@ -880,7 +881,7 @@ internal static unsafe partial class DrawRecipe
             _stageBlend[r] = StageBlends(late, _feat[r]);
             _own.FaceTerms[r] = FacesOf(late);
             _content[r] = GuiContent.Key(late);
-            _declWater[r] = DeclaredWater(mesh, late);
+            _declWater[r] = DeclaredWater(mesh, late, _feat[r]);
             if (late is { SampleFramebuffer: AlloyCensus.SampleFbWater } && ShaderFeatures.IsContent(_feat[r]))
                 ContentPrograms.WantWater(_feat[r]);
         }
@@ -1005,9 +1006,9 @@ internal static unsafe partial class DrawRecipe
         _src[r] = BlendSrcAlpha; _dst[r] = additive ? BlendOne : BlendInvSrcAlpha;
         // Material::GetTexture @0x5c5810: the .mtr's texture wins wherever it states one.
         MtrDef? mtr = mtrOverride ? overrideMtr : MtrDef.Of(mesh);
-        _declWater[r] = DeclaredWater(mesh, mtr);
         // any pair the material names runs translated, unless both its halves add nothing to stock
         int feat = ContentPrograms.Register(mtr);
+        _declWater[r] = DeclaredWater(mesh, mtr, feat);
         // sample_framebuffer 2 VFX shaders (refraction/volume spells) are often short-lived: queue their pair
         // build at material intern time instead of waiting for their first drawn frame. Regular water planes
         // (renderhint water / bumpyshinytexture) stay on stock water and never run custom shaders forward.

@@ -389,6 +389,7 @@ internal static unsafe partial class TexRegistry
             _resetApplied.UnionWith(_resetNames);
             _resetNames.Clear();
         }
+        _cubeCache.ByName.Clear();
         OverrideReset.Apply(_resetApplied, reloaded);
     }
 
@@ -898,6 +899,7 @@ internal static unsafe partial class TexRegistry
     internal static void SessionBegins()
     {
         lock (_loudOnce) _loudOnce.Clear();
+        _cubeCache.ByName.Clear();
         _urg.SyncLoads = 0;
         _urg.UrgentPromotions = 0;
     }
