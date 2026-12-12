@@ -412,9 +412,12 @@ public static partial class TileBuild
             swapped++;
         }
 
-        foreach (List<DbId> list in _statics.Values)
+        foreach (KeyValuePair<(uint Scene, int X, int Y), List<DbId>> kv in _statics)
         {
-            foreach (DbId obj in list)
+            int cellTile = _byCell.TryGetValue(kv.Key, out int ct) && SceneDb.Tiles.LiveAt(ct) ? ct : -1;
+            float cellFade = cellTile >= 0 ? SceneDb.TileFade[cellTile] : 1f;
+            float cellReveal = cellTile >= 0 ? SceneDb.TileReveal[cellTile] : 1f;
+            foreach (DbId obj in kv.Value)
             {
                 if (!SceneDb.Objects.Valid(obj) || !ReferenceEquals(SceneDb.ObjModel[obj.Index], oldDef)) continue;
                 int o = obj.Index;
@@ -439,7 +442,10 @@ public static partial class TileBuild
                 _ = isWalkmesh ? PartTree.Build(obj, newDef) : PartTree.BuildTile(obj, newDef, newDef.Name + "a");
                 int p0 = SceneDb.ObjPartFirst[o], pn = SceneDb.ObjPartCount[o];
                 for (int pk = p0; pk < p0 + pn; pk++)
-                    SceneDb.PartFade[pk] = 1f;
+                {
+                    SceneDb.PartFade[pk] = SceneDb.PartMtl[pk].TileFade == TileFadeFades ? cellFade : 1f;
+                    SceneDb.PartReveal[pk] = cellReveal;
+                }
                 Seam.PartShell.Rebind(obj, savedShells, Seam.Facade.ObjectShell(obj));
                 Hold(newDef);
                 if (!isWalkmesh && plan != null)
@@ -491,6 +497,26 @@ public static partial class TileBuild
         bool border = (cellTile >= 0 && SceneDb.TileIsBorder[cellTile]) || (outsideGrid && HasBorder);
         DbId obj = NewObject(scene, def, pos, rot, place, tile: false, border: border);
         if (obj.IsNull) return default;
+        if (cellTile >= 0)
+        {
+            PublishObject(obj, SceneDb.TileFade[cellTile], SceneDb.TileReveal[cellTile]);
+            if (plan.FadeLo.Length > 0)
+            {
+                int cur = SceneDb.TileFadeBoxN[cellTile];
+                int add = Math.Min(plan.FadeLo.Length, SceneDb.TileFadeBoxStride - cur);
+                for (int f = 0; f < add; f++)
+                {
+                    Bounds(plan.FadeLo[f], plan.FadeHi[f], place,
+                           out SceneDb.TileFadeBoxLo[cellTile * SceneDb.TileFadeBoxStride + cur + f],
+                           out SceneDb.TileFadeBoxHi[cellTile * SceneDb.TileFadeBoxStride + cur + f]);
+                }
+                if (add > 0)
+                {
+                    SceneDb.TileFadeBoxN[cellTile] = (byte)(cur + add);
+                    _fadeList.Dirty = true;
+                }
+            }
+        }
         Hold(def);
         Census(plan, SceneDb.ObjPartCount[obj.Index] == 0, add: true);
         RegisterLights(default, obj, plan, place, null);

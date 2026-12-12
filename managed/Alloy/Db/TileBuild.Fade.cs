@@ -319,7 +319,9 @@ public static partial class TileBuild
 
     /// <summary>Hand the tile's two ramps to the draw, apart. The camera-occlusion fade is an ALPHA on the
     /// <c>tilefade 1</c> parts alone (<c>RenderDrawBucket</c> fades only its fade bucket); floors and walls stay
-    /// solid. The fog-of-war reveal is FOG (<c>reveal^2</c> on the fog colour) and reaches every part.</summary>
+    /// solid. The fog-of-war reveal is FOG (<c>reveal^2</c> on the fog colour) and reaches every part of the tile,
+    /// its cell's static placeables (<c>ProcessStaticParts</c> attaches them to the cell's <c>TileData</c>), and
+    /// its source-light flames (<c>SetTileFlames</c> sets their <c>Gob+0x1a8</c> to the same <c>TileData</c>).</summary>
     private static void Publish(int t)
     {
         float fade = SceneDb.TileFade[t], reveal = SceneDb.TileReveal[t];
@@ -327,7 +329,19 @@ public static partial class TileBuild
         if (_published[t] == fade && _publishedReveal[t] == reveal) return;
         _published[t] = fade;
         _publishedReveal[t] = reveal;
-        DbId obj = SceneDb.TileObj[t];
+        PublishObject(SceneDb.TileObj[t], fade, reveal);
+        var cell = CellKey(SceneDb.TileScene[t], SceneDb.TileGridX[t], SceneDb.TileGridY[t]);
+        if (_statics.TryGetValue(cell, out List<DbId>? statics))
+        {
+            for (int i = 0; i < statics.Count; i++)
+                PublishObject(statics[i], fade, reveal);
+        }
+        PublishObject(SceneDb.TileFlame1[t], fade, reveal);
+        PublishObject(SceneDb.TileFlame2[t], fade, reveal);
+    }
+
+    private static void PublishObject(DbId obj, float fade, float reveal)
+    {
         if (obj.IsNull || !SceneDb.Objects.Valid(obj)) return;
         int o = obj.Index, first = SceneDb.ObjPartFirst[o], n = SceneDb.ObjPartCount[o];
         for (int k = 0; k < n; k++)

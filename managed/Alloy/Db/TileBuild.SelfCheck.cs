@@ -159,6 +159,7 @@ public static partial class TileBuildCheck
             "a handle taken before the delete is dead the moment it happens (ADR 0028)");
 
         RampCheck(check, def);
+        StaticFogOfWarCheck(check, def);
         SettledCheck(check, def);
         FlameCheck(check, def);
         OrientCheck(check);
@@ -245,6 +246,114 @@ public static partial class TileBuildCheck
         for (int f = 0; f < 40; f++) TileBuild.TickFade(default, c, c, 0.1f, geomFadeMode: 2);
         check.Expect(SceneDb.TileFade[t] == 1f, "geom-fade mode 2 puts every tile back to opaque");
         TileBuild.ResetAll();
+    }
+
+    /// <summary>Static placeables (and tile flames) share their cell tile's fog-of-war reveal and second-story
+    /// camera fade, matching vanilla <c>ProcessStaticParts</c> / <c>SetTileFlames</c>. Covers placeables spawned
+    /// before fog-of-war, spawned after fog-of-war is already active, ramped on explore, hot-reloaded, and
+    /// isolated from explored neighbour cells.</summary>
+    private static void StaticFogOfWarCheck(Checker check, ModelDef def)
+    {
+        TileBuild.ResetAll();
+        TileBuild.InitGrid(default, 8, 8, 0, 10f);
+        TileBuild.SetTileset(Height);
+
+        ModelDef propOld = MakeModel("cxtest_fow_prop_a",
+            Quad("body", 1, 0, "cx_prop_a", -0.5f, -0.5f, 0.5f, 0.5f, 0f));
+        ModelDef propNew = MakeModel("cxtest_fow_prop_b",
+            Quad("body", 1, 0, "cx_prop_b", -0.5f, -0.5f, 0.5f, 0.5f, 0f));
+        NodeDef fadePart = Quad("roof", 2, 0, "cx_prop_a", -0.5f, -0.5f, 0.5f, 0.5f, 2f);
+        fadePart.Mesh!.TileFade = 1;
+        ModelDef fadeProp = MakeModel("cxtest_fow_fade_prop",
+            Quad("base", 1, 0, "cx_prop_a", -0.5f, -0.5f, 0.5f, 0.5f, 0f), fadePart);
+        try
+        {
+            Vector3 c = TileBuild.CellPos(AX, AY, 0);
+            Vector3 cOther = TileBuild.CellPos(AX + 1, AY, 0);
+            int t = TileBuild.Place(default, def, c, 0, 0);
+            int tOther = TileBuild.Place(default, def, cOther, 0, 0);
+            if (t < 0 || tOther < 0) { check.Expect(false, "static fog-of-war check could not place its tiles"); return; }
+
+            // 1. Placeable and flame spawned BEFORE SetFoggedByWar.
+            DbId beforeProp = TileBuild.PlaceStatic(default, propOld, c + new Vector3(1.5f, -2f, 0f), Quaternion.Identity);
+            DbId otherProp = TileBuild.PlaceStatic(default, propOld, cOther + new Vector3(1f, 1f, 0f), Quaternion.Identity);
+            DbId flame = SceneDb.Objects.Alloc();
+            DbFeed.InitObject(flame.Index);
+            SceneDb.ObjKindOf[flame.Index] = ObjKind.Model;
+            SceneDb.ObjModel[flame.Index] = propOld;
+            PartTree.Build(flame, propOld);
+            TileBuild.SetTileFlames(default, c, flame, default);
+
+            int pBefore = SceneDb.ObjPartFirst[beforeProp.Index];
+            int pOther = SceneDb.ObjPartFirst[otherProp.Index];
+            int pFlame = SceneDb.ObjPartFirst[flame.Index];
+            check.Expect(SceneDb.ObjPartCount[beforeProp.Index] > 0 && SceneDb.ObjPartCount[flame.Index] > 0,
+                         "static fog-of-war fixture objects carry parts");
+
+            SceneDb.Parts.TakeDirty();
+            TileBuild.SetFoggedByWar(default, c, true);
+            check.Expect(SceneDb.PartReveal[pBefore] == 0f && SceneDb.PartFade[pBefore] == 1f,
+                         "a static placeable spawned before fog-of-war is fogged to black, not faded");
+            check.Expect((SceneDb.Parts.DirtyAt(pBefore) & Dirty.Material) != 0,
+                         "fogging a tile marks its static placeables' parts dirty");
+            check.Expect(SceneDb.PartReveal[pFlame] == 0f,
+                         "a tile flame on a fogged tile receives PartReveal == 0");
+            check.Expect(SceneDb.PartReveal[pOther] == 1f,
+                         "a static placeable on an explored neighbour tile stays fully revealed");
+
+            // 2. Placeable spawned AFTER the cell is already fogged.
+            DbId afterProp = TileBuild.PlaceStatic(default, propOld, c + new Vector3(-2f, 1.5f, 0f), Quaternion.Identity);
+            int pAfter = SceneDb.ObjPartFirst[afterProp.Index];
+            check.Expect(SceneDb.PartReveal[pAfter] == 0f && SceneDb.PartFade[pAfter] == 1f,
+                         "a static placeable spawned into an already-fogged cell starts unrevealed");
+
+            // 3. Hot-reloading a static placeable model preserves its cell's fog-of-war reveal.
+            int swapped = TileBuild.HotReloadModel(propOld, propNew);
+            pBefore = SceneDb.ObjPartFirst[beforeProp.Index];
+            pAfter = SceneDb.ObjPartFirst[afterProp.Index];
+            pOther = SceneDb.ObjPartFirst[otherProp.Index];
+            check.Expect(swapped >= 3 && SceneDb.PartReveal[pBefore] == 0f && SceneDb.PartReveal[pAfter] == 0f
+                         && SceneDb.PartReveal[pOther] == 1f,
+                         "hot-reloading a static placeable preserves its cell's fog-of-war reveal");
+
+            // 4. Exploring the tile ramps both tile and static placeables back to 1 in lockstep.
+            TileBuild.SetFoggedByWar(default, c, false);
+            TileBuild.TickFade(default, c, c + new Vector3(0f, -30f, 12f), 0.1f, geomFadeMode: 2);
+            float mid = SceneDb.TileReveal[t];
+            check.Expect(mid > 0f && mid < 1f && SceneDb.PartReveal[pBefore] == mid && SceneDb.PartReveal[pAfter] == mid
+                         && SceneDb.PartReveal[pFlame] == mid,
+                         "exploring a tile ramps its static placeables and flames in lockstep");
+            for (int f = 0; f < 10; f++)
+                TileBuild.TickFade(default, c, c + new Vector3(0f, -30f, 12f), 0.1f, geomFadeMode: 2);
+            check.Expect(SceneDb.TileReveal[t] == 1f && SceneDb.PartReveal[pBefore] == 1f
+                         && SceneDb.PartReveal[pAfter] == 1f && SceneDb.PartReveal[pFlame] == 1f,
+                         "fully exploring a tile restores static placeables and flames to reveal == 1");
+
+            // 5. Camera roof fade reaches tilefade-1 parts on a static placeable without fading non-fade parts.
+            DbId fadeStatic = TileBuild.PlaceStatic(default, fadeProp, c, Quaternion.Identity);
+            for (int f = 0; f < 5; f++) TileBuild.TickFade(default, c, c, 0.1f, geomFadeMode: 4);
+            int pf0 = SceneDb.ObjPartFirst[fadeStatic.Index], pn = SceneDb.ObjPartCount[fadeStatic.Index];
+            bool sawFaded = false, sawSolid = false;
+            for (int k = 0; k < pn; k++)
+            {
+                int pk = pf0 + k;
+                if (SceneDb.PartMtl[pk].TileFade == 1) sawFaded |= SceneDb.PartFade[pk] == SceneDb.TileFade[t] && SceneDb.TileFade[t] < 1f;
+                else sawSolid |= SceneDb.PartFade[pk] == 1f;
+            }
+            check.Expect(sawFaded && sawSolid,
+                         "second-story camera fade reaches tilefade-1 static placeable parts and leaves solid parts at 1");
+
+            TileBuild.SetTileFlames(default, c, default, default);
+            PartTree.Free(flame);
+            SceneDb.Objects.Free(flame);
+        }
+        finally
+        {
+            TileBuild.ResetAll();
+            TileBuild.Forget(propOld);
+            TileBuild.Forget(propNew);
+            TileBuild.Forget(fadeProp);
+        }
     }
 
     /// <summary>A SETTLED tile restages nothing. The engine-side half of this is the <c>dbfeed</c> line's
@@ -912,6 +1021,31 @@ public static partial class TileBuildCheck
             new ControllerTrack { Type = Ctl.LightMultiplier, Columns = 1, Times = [0f], Values = [1f] },
         ];
         return n;
+    }
+
+    private static ModelDef MakeModel(string name, params NodeDef[] children)
+    {
+        var m = new ModelDef { Name = name, Classification = 2 };
+        var nodes = new NodeDef[children.Length + 1];
+        var kids = new int[children.Length];
+        nodes[0] = new NodeDef { Name = name, Index = 0, Parent = -1, Kind = NodeKind.Dummy, Children = kids };
+        var bmin = new Vector3(float.MaxValue);
+        var bmax = new Vector3(float.MinValue);
+        for (int i = 0; i < children.Length; i++)
+        {
+            kids[i] = i + 1;
+            nodes[i + 1] = children[i];
+            if (children[i].Mesh is MeshDef cm)
+            {
+                bmin = Vector3.Min(bmin, cm.BMin + children[i].Position);
+                bmax = Vector3.Max(bmax, cm.BMax + children[i].Position);
+            }
+        }
+        m.Nodes = nodes;
+        foreach (NodeDef nd in nodes) m.NodeByName[nd.Name] = nd.Index;
+        m.BMin = bmin;
+        m.BMax = bmax;
+        return m;
     }
 
     private static NodeDef Quad(string name, int index, int parent, string tex,

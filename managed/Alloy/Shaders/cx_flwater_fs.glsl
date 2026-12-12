@@ -723,7 +723,7 @@ void main()
                   + uAreaAmbient * 0.12;
     vec3 sssCol = sssTint * sssLight * sssCrest * clamp(clarity * 0.52, 0.22, 1.0);
 
-    vec3 visTrans = transmittance * (1.0 - CxFogFactor(vWorld, vDepth));
+    vec3 visTrans = transmittance * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w));
     vec3 colorLiquid = mix(bodyAlbedo * subsurfaceLight + colScatter, colorRefraction, visTrans) + sssCol;
 
     // ---- 5. Rough-Surface Water Fresnel, Crisp Geometry SSR & Restrained Sky IBL ------------
@@ -1048,7 +1048,7 @@ void main()
     float kh = CxKeyhole(d.rot.z, vWorld, vDepth);
     if (kh < 0.0) discard;
 
-    frag = vec4(CxDisplayContent(CxFog(lit * kh, vWorld, vDepth)), d.rot.w);
+    frag = vec4(CxDisplayContent(CxFogReveal(lit * kh, vWorld, vDepth, d.ext2.w)), d.rot.w);
     // Mark animated 3D FFT water reactive for FSR 3.1 / TAA so moving crests & reflections never ghost.
-    fragReact = clamp(mix(0.80, 0.90, max(foamAlpha, effFresnel)) * kh, 0.0, 0.90);
+    fragReact = clamp(mix(0.80, 0.90, max(foamAlpha, effFresnel)) * kh * (1.0 - CxFogRevealFactor(vWorld, vDepth, d.ext2.w)), 0.0, 0.90);
 }

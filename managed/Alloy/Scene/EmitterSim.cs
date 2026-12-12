@@ -502,6 +502,11 @@ internal static unsafe partial class EmitterSim
         _tables.SleepFreeHead = sidx;
     }
 
+    /// <summary>Matches <c>PartEmitter::AnimateParticles</c> @0x5ac660: an emitter pauses while its tile or
+    /// static placeable is roof-faded (<see cref="SceneDb.PartFade"/>) or veiled by fog of war
+    /// (<see cref="SceneDb.PartReveal"/>).</summary>
+    private static bool IsPartFaded(int part) => SceneDb.PartFade[part] < 1f || SceneDb.PartReveal[part] < 1f;
+
     private static bool TrySleepSkip(in DbEmitterHead de, bool cull, bool stepping, bool animating, bool airOn)
     {
         int part = de.Part;
@@ -514,7 +519,7 @@ internal static unsafe partial class EmitterSim
             || sl.Obj != de.Obj.Index || sl.ObjGen != de.Obj.Gen
             || sl.PartId != SceneDb.Parts.IdAt(part).Value
             || _dbDumped < DbDumpMax || (sl.Mode == ModeLightning && _dbBoltDumped < DbDumpMax)
-            || SceneDb.PartFade[part] < 1f
+            || IsPartFaded(part)
             || SceneDb.PartDetonate[part] != 0
             || (sl.Kind != SleepCulled && DbEmitterChannels.BlockOf(part) >= 0)
             || SceneDb.Parts.MarkAt(part) != sl.PartMark
@@ -582,7 +587,7 @@ internal static unsafe partial class EmitterSim
 
     private static void TryEnrollCulledSleep(int part, in EmitterPre pre, bool airOn)
     {
-        if (pre.Detonate || SceneDb.PartDetonate[part] != 0 || SceneDb.PartFade[part] < 1f)
+        if (pre.Detonate || SceneDb.PartDetonate[part] != 0 || IsPartFaded(part))
             return;
         byte kind = DbEmitterChannels.BlockOf(part) >= 0
             ? SleepCulled
@@ -611,7 +616,7 @@ internal static unsafe partial class EmitterSim
     {
         if ((uint)part >= (uint)_tables.SleepIdxPlus1.Length) return;
         if ((kind != SleepCulled && DbEmitterChannels.BlockOf(part) >= 0) || SceneDb.PartDetonate[part] != 0
-            || SceneDb.PartFade[part] < 1f)
+            || IsPartFaded(part))
             return;
         string verdict = !inView ? "culled" : kind == SleepRate0 ? "rate0" : "empty";
         if (!CensusAlreadyStamped(part, verdict)) return;
@@ -699,7 +704,7 @@ internal static unsafe partial class EmitterSim
                     return true;
                 }
             }
-            if (SceneDb.PartFade[part] < 1f)
+            if (IsPartFaded(part))
             {
                 _inView++; _fadeExit++;
                 if (Census(part, "faded") && FillDbFromPre(in pre, ref e)) CensusParams(in e);
