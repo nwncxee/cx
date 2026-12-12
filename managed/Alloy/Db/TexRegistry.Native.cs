@@ -80,6 +80,7 @@ internal static unsafe partial class TexRegistry
     [DllImport("cxrs")] private static extern void cxrs_tex_land(IntPtr table, uint id, long bytes, int hasHandle, NativeLand* o);
     [DllImport("cxrs")] private static extern void cxrs_tex_land_preview(IntPtr table, uint id, int hasHandle, NativePreview* o);
     [DllImport("cxrs")] private static extern void cxrs_tex_fail(IntPtr table, int slot, long retryAt, NativeFail* o);
+    [DllImport("cxrs")] private static extern byte cxrs_tex_retry_failed(IntPtr table, uint id, long nowMs);
     [DllImport("cxrs")] private static extern void cxrs_tex_retire(IntPtr table, int slot, NativeRetire* o);
     [DllImport("cxrs")] private static extern void cxrs_tex_detach(IntPtr table, int slot);
     [DllImport("cxrs")] private static extern int cxrs_tex_drop_handle(IntPtr table, int slot);
@@ -136,6 +137,9 @@ internal static unsafe partial class TexRegistry
         _name[i] = 0;
         _preview[i] = false;
         _urg.Queued[i] = false;
+        _busyRetry.Scheduled[i] = false;
+        _busyRetry.Urgent[i] = false;
+        _busyRetry.Attempts[i] = 0;
         FreeDeps(i);
         _resref[i] = null;
         _cov[i] = TexCoverage.Unknown;

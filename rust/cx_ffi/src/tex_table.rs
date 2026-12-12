@@ -273,6 +273,14 @@ pub unsafe extern "C" fn cxrs_tex_fail(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_tex_retry_failed(table: *mut TexTable, id: u32, now_ms: i64) -> u8 {
+    if table.is_null() {
+        return 0;
+    }
+    unsafe { (*table).retry_failed(id, now_ms) }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_tex_retire(
     table: *mut TexTable,
     slot: i32,

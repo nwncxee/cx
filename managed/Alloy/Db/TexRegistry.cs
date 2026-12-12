@@ -346,6 +346,9 @@ internal static unsafe partial class TexRegistry
     {
         _src.Loc[i] = default; _src.LooseStamp[i] = 0;
         _urg.Queued[i] = false;
+        _busyRetry.Scheduled[i] = false;
+        _busyRetry.Urgent[i] = false;
+        _busyRetry.Attempts[i] = 0;
         _kind[i] = _requestedKind[i];
         _meanOk[i] = false; _cov[i] = TexCoverage.Unknown; _holes[i] = 0; _graded[i] = 0; _pltLayers[i] = 0;
         _bumpyShiny[i] = false; _envMap[i] = false; _txiBlend[i] = 0; _txiDecal[i] = false;

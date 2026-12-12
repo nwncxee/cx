@@ -237,6 +237,8 @@ internal static unsafe partial class TexRegistry
     {
         public readonly List<BusyRetryEntry> Pending = new();
         public readonly byte[] Attempts = new byte[MaxSlots];
+        public readonly bool[] Scheduled = new bool[MaxSlots];
+        public readonly bool[] Urgent = new bool[MaxSlots];
     }
     private static readonly BusyRetryState _busyRetry = new();
     private static long _previews;
@@ -321,17 +323,38 @@ internal static unsafe partial class TexRegistry
         Offer(i, fast, urgent: false);
     }
 
-    /// <summary>Promote an in-game GUI texture still in <see cref="TexState.Loading"/> onto the urgent worker lane,
-    /// ahead of world textures, NWSync demotion, preview tails, background I/O throttling, and async transfer lag.
+    /// <summary>Promote an in-game GUI texture still in <see cref="TexState.Loading"/> (or a retry-eligible
+    /// <see cref="TexState.Failed"/> slot whose retry window has elapsed) onto the urgent worker lane, ahead of
+    /// world textures, NWSync demotion, preview tails, background I/O throttling, and async transfer lag.
+    /// Respects any active <see cref="BusyRetryState"/> backoff instead of burning retries every frame.
     /// Non-blocking; at most one urgent job is queued per slot load. Game thread.</summary>
     internal static void PromoteUrgent(TexId id)
     {
         if (Resident(id) || !Valid(id)) return;
         int i = id.Index;
-        if (_state[i] != TexState.Loading || _urg.Queued[i]) return;
+        TexState st = _state[i];
+        if (st != TexState.Loading && st != TexState.Failed) return;
+        if (st == TexState.Loading && _urg.Queued[i]) return;
         lock (_lock)
         {
-            if (!Valid(id) || _state[i] != TexState.Loading || (_name[i] != 0 && !_preview[i]) || _urg.Queued[i]) return;
+            if (!Valid(id) || (_name[i] != 0 && !_preview[i])) return;
+            if (_state[i] == TexState.Failed)
+            {
+                if (cxrs_tex_retry_failed(_tbl, id.Value, _clk.Clock.NowMs) == 0) return;
+                SyncSlotLocked(i);
+                SyncTableLocked();
+                BumpInvalidateLocked();
+            }
+            else if (_state[i] != TexState.Loading)
+            {
+                return;
+            }
+            if (_urg.Queued[i]) return;
+            if (_busyRetry.Scheduled[i])
+            {
+                _busyRetry.Urgent[i] = true;
+                return;
+            }
             _urg.Queued[i] = true;
         }
         if (!ResLocate.Ready && !ResLocate.Attach(out _))
@@ -352,7 +375,6 @@ internal static unsafe partial class TexRegistry
         if (Resident(id)) return true;
         if (!Valid(id)) return false;
         int i = id.Index;
-        if (_state[i] == TexState.Failed) return false;
 
         bool standInUpload = _urg.SyncUploadStandIn != null;
         if (!standInUpload)
@@ -369,7 +391,13 @@ internal static unsafe partial class TexRegistry
         {
             if (!Valid(id)) return false;
             if (_name[i] != 0 && !_preview[i]) return true;
-            if (_state[i] == TexState.Failed) return false;
+            if (_state[i] == TexState.Failed)
+            {
+                if (cxrs_tex_retry_failed(_tbl, id.Value, _clk.Clock.NowMs) == 0) return false;
+                SyncSlotLocked(i);
+                SyncTableLocked();
+                BumpInvalidateLocked();
+            }
             resref = _resref[i] ?? "";
             gen = _gen[i];
             rev = cxrs_tex_slot_revision(_tbl, i);
@@ -498,13 +526,15 @@ internal static unsafe partial class TexRegistry
                     _samplerWish[i] = false;
                 cxrs_tex_check_arrival(_tbl, id.Value, rev);
                 _urg.Queued[i] = false;
+                _busyRetry.Scheduled[i] = false;
+                _busyRetry.Urgent[i] = false;
+                _busyRetry.Attempts[i] = 0;
             }
             if (!standInUpload)
             {
                 FileCycle(j);
                 FileArturo(j);
             }
-            _busyRetry.Attempts[i] = 0;
             Land(id, name, j.Bytes, handle, j.Cov, IsCubeMapTarget(j.BumpyShinyTarget), j.EnvMap, j.CovWhy, j.PltLayers, j.CovHoles, j.CovGraded);
             _urg.SyncLoads++;
             return Resident(id);
@@ -921,9 +951,11 @@ internal static unsafe partial class TexRegistry
                     try { txi = System.Text.Encoding.ASCII.GetString(blob, size); }
                     finally { NativeMemory.Free(blob); }
                 }
-                else if (st == NwSyncReader.ReadStatus.Busy)
+                else if (st is NwSyncReader.ReadStatus.Busy or NwSyncReader.ReadStatus.Closed)
                 {
-                    j.Why = "NWSync store was locked reading .txi (SQLITE_BUSY)";
+                    j.Why = st == NwSyncReader.ReadStatus.Busy
+                        ? "NWSync store was locked reading .txi (SQLITE_BUSY)"
+                        : "NWSync store was transiently closed reading .txi";
                     j.Retry = true;
                     j.AutoRetry = true;
                     return false;
@@ -988,9 +1020,11 @@ internal static unsafe partial class TexRegistry
         System.Text.Encoding.ASCII.GetBytes(j.Loc.Path, name);
         if (!NwSyncReader.TryRead(name, j.Loc.ResType, out byte* data, out int size, out NwSyncReader.ReadStatus st, background: background))
         {
-            if (st == NwSyncReader.ReadStatus.Busy)
+            if (st is NwSyncReader.ReadStatus.Busy or NwSyncReader.ReadStatus.Closed)
             {
-                j.Why = "NWSync store was locked (SQLITE_BUSY)";
+                j.Why = st == NwSyncReader.ReadStatus.Busy
+                    ? "NWSync store was locked (SQLITE_BUSY)"
+                    : "NWSync store was transiently closed";
                 j.Retry = true;
                 j.AutoRetry = true;
             }
@@ -1547,6 +1581,7 @@ internal static unsafe partial class TexRegistry
     {
         TexId id = l.Id;
         if ((uint)id.Index >= MaxSlots) return;
+        bool wasUrgent;
         lock (_lock)
         {
             if (cxrs_tex_check_arrival(_tbl, id.Value, l.Revision) == 0)
@@ -1561,42 +1596,72 @@ internal static unsafe partial class TexRegistry
                 if (l.Name != 0) _graveyard.Enqueue(l.Name);
                 return;
             }
+            wasUrgent = _urg.Queued[id.Index];
             if (!l.Preview) _urg.Queued[id.Index] = false;
         }
         if (l.Why != null)
         {
-            if (l.AutoRetry && ScheduleBusyRetry(id, l.Revision)) return;
-            _busyRetry.Attempts[id.Index] = 0;
+            if (l.AutoRetry && ScheduleBusyRetry(id, l.Revision, wasUrgent)) return;
+            lock (_lock)
+            {
+                _busyRetry.Scheduled[id.Index] = false;
+                _busyRetry.Urgent[id.Index] = false;
+                _busyRetry.Attempts[id.Index] = 0;
+            }
             Fail(id.Index, l.Why, l.Retry);
         }
         else if (l.Preview)
         {
-            _busyRetry.Attempts[id.Index] = 0;
+            lock (_lock)
+            {
+                _busyRetry.Scheduled[id.Index] = false;
+                _busyRetry.Urgent[id.Index] = false;
+                _busyRetry.Attempts[id.Index] = 0;
+            }
             LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded);
             if (!_urg.Queued[id.Index]) Enqueue(id.Index);
         }
-        else { _busyRetry.Attempts[id.Index] = 0; Land(id, l.Name, l.Bytes, l.Handle, l.Cov, IsCubeMapTarget(l.BumpyShinyTarget), l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded); }
+        else
+        {
+            lock (_lock)
+            {
+                _busyRetry.Scheduled[id.Index] = false;
+                _busyRetry.Urgent[id.Index] = false;
+                _busyRetry.Attempts[id.Index] = 0;
+            }
+            Land(id, l.Name, l.Bytes, l.Handle, l.Cov, IsCubeMapTarget(l.BumpyShinyTarget), l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded);
+        }
     }
 
-    /// <summary>Defer a transient NWSync lock failure for automatic re-enqueue in <see cref="Tick"/> while keeping
-    /// the slot in <see cref="TexState.Loading"/>, up to <see cref="MaxBusyRetries"/> attempts.</summary>
-    private static bool ScheduleBusyRetry(TexId id, uint revision)
+    /// <summary>Defer a transient NWSync/upload failure for automatic re-enqueue in <see cref="Tick"/> while keeping
+    /// the slot in <see cref="TexState.Loading"/>, up to <see cref="MaxBusyRetries"/> attempts. Deduplicates
+    /// overlapping arrivals so concurrent normal + urgent failures never burn multiple attempts.</summary>
+    private static bool ScheduleBusyRetry(TexId id, uint revision, bool urgent)
     {
         int i = id.Index;
-        byte attempts = _busyRetry.Attempts[i];
-        if (attempts >= MaxBusyRetries) return false;
+        byte attempts;
         lock (_lock)
         {
             if (!CurrentImage(id, revision) || _state[i] != TexState.Loading) return false;
+            if (_busyRetry.Scheduled[i])
+            {
+                if (urgent) _busyRetry.Urgent[i] = true;
+                cxrs_tex_set_pend(_tbl, i, PendNone);
+                return true;
+            }
+            attempts = _busyRetry.Attempts[i];
+            if (attempts >= MaxBusyRetries) return false;
+            attempts++;
+            _busyRetry.Attempts[i] = attempts;
+            _busyRetry.Scheduled[i] = true;
+            _busyRetry.Urgent[i] = urgent;
             cxrs_tex_set_pend(_tbl, i, PendNone);
         }
-        attempts++;
-        _busyRetry.Attempts[i] = attempts;
         _busyRetry.Pending.Add(new BusyRetryEntry { Id = id, Revision = revision, DueMs = _clk.Clock.NowMs + BusyRetryDelayMs * attempts });
         return true;
     }
 
-    /// <summary>Re-enqueue any transient NWSync busy retries whose backoff has elapsed. Game thread.</summary>
+    /// <summary>Re-enqueue any transient busy retries whose backoff has elapsed. Game thread.</summary>
     private static void DrainBusyRetries()
     {
         List<BusyRetryEntry> list = _busyRetry.Pending;
@@ -1609,11 +1674,19 @@ internal static unsafe partial class TexRegistry
             int last = list.Count - 1;
             list[k] = list[last];
             list.RemoveAt(last);
-            bool stillLoading;
+            int idx = e.Id.Index;
+            bool stillLoading, wasUrgent;
             lock (_lock)
-                stillLoading = CurrentImage(e.Id, e.Revision) && _state[e.Id.Index] == TexState.Loading;
-            if (!stillLoading) { _busyRetry.Attempts[e.Id.Index] = 0; continue; }
-            Enqueue(e.Id.Index, priority: false);
+            {
+                _busyRetry.Scheduled[idx] = false;
+                wasUrgent = _busyRetry.Urgent[idx];
+                _busyRetry.Urgent[idx] = false;
+                stillLoading = CurrentImage(e.Id, e.Revision) && _state[idx] == TexState.Loading;
+                if (!stillLoading) _busyRetry.Attempts[idx] = 0;
+            }
+            if (!stillLoading) continue;
+            if (wasUrgent) PromoteUrgent(e.Id);
+            else Enqueue(idx, priority: false);
         }
     }
 
@@ -1805,6 +1878,9 @@ internal static unsafe partial class TexRegistry
             bool hadPreview = _preview[i];
             cxrs_tex_fail(_tbl, i, retry ? _clk.Clock.NowMs + RetryMs : 0, &o);
             _urg.Queued[i] = false;
+            _busyRetry.Scheduled[i] = false;
+            _busyRetry.Urgent[i] = false;
+            _busyRetry.Attempts[i] = 0;
             _failed++;
             MaskSettled(i);
             StreamMaskFailedLocked(i, TexId.Make(i, _gen[i]), hadPreview);
