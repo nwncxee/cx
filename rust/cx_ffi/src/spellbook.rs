@@ -1,9 +1,12 @@
 use cx_core::spellbook::{
-    DesiredSpell, LoadoutEntry, MemOp, MemSlot, QbSlotEntry, RadialSlotEntry, ascii_contains_ci,
-    classify_spell_for_target, decode_loadout, decode_qb_loadout, decode_radial,
-    effective_spell_level, encode_loadout, encode_qb_loadout, encode_radial, is_valid_single_meta,
-    meta_level_cost, pack_spell_id, plan_level_diff, quickcast_visibility, radial_cycle_page,
-    radial_hit_test, radial_key_to_wedge, radial_wedge_center, unpack_spell_id,
+    DesiredSpell, LoadoutEntry, MemOp, MemSlot, QbSlotEntry, QuickcastChromeBands,
+    RadialSlotEntry, ascii_contains_ci, classify_spell_for_target, decode_loadout,
+    decode_qb_loadout, decode_radial, effective_spell_level, encode_loadout, encode_qb_loadout,
+    encode_radial, is_valid_single_meta, meta_level_cost, pack_spell_id, plan_level_diff,
+    quickcast_adjust_scroll_offset, quickcast_chrome_bands, quickcast_content_start_y,
+    quickcast_hit_takes_pointer, quickcast_measure_content_height, quickcast_visibility,
+    quickcast_wheel_consumes, radial_cycle_page, radial_hit_test, radial_key_to_wedge,
+    radial_wedge_center, unpack_spell_id,
 };
 
 use crate::{bytes_from_raw, bytes_from_raw_mut};
@@ -215,6 +218,107 @@ pub unsafe extern "C" fn cxrs_spell_quickcast_visible(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_spell_quickcast_hit_takes_pointer(
+    in_window: u8,
+    click_through: u8,
+    locked: u8,
+    on_spell: u8,
+    on_meta_pill: u8,
+    on_visible_scrollbar: u8,
+    on_unlocked_chrome: u8,
+) -> u8 {
+    if quickcast_hit_takes_pointer(
+        in_window != 0,
+        click_through != 0,
+        locked != 0,
+        on_spell != 0,
+        on_meta_pill != 0,
+        on_visible_scrollbar != 0,
+        on_unlocked_chrome != 0,
+    ) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_spell_quickcast_wheel_consumes(
+    pointer_hits: u8,
+    click_through: u8,
+    overflows: u8,
+) -> u8 {
+    if quickcast_wheel_consumes(pointer_hits != 0, click_through != 0, overflows != 0) {
+        1
+    } else {
+        0
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_quickcast_chrome_bands(
+    content_top: f32,
+    content_bottom: f32,
+    meta_h: f32,
+    gap: f32,
+    grow_from_bottom: u8,
+    out_bands: *mut QuickcastChromeBands,
+) {
+    let b = quickcast_chrome_bands(content_top, content_bottom, meta_h, gap, grow_from_bottom != 0);
+    if !out_bands.is_null() {
+        unsafe { *out_bands = b };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_spell_quickcast_measure_content_height(
+    level_counts: *const u32,
+    level_len: u32,
+    compact: u8,
+    avail_w: f32,
+    scale: f32,
+) -> f32 {
+    let counts = unsafe { slice_from_raw(level_counts, level_len) };
+    quickcast_measure_content_height(counts, compact != 0, avail_w, scale)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_spell_quickcast_content_start_y(
+    body_y0: f32,
+    body_h: f32,
+    inner_pad: f32,
+    content_h: f32,
+    display_offset: f32,
+    grow_from_bottom: u8,
+) -> f32 {
+    quickcast_content_start_y(
+        body_y0,
+        body_h,
+        inner_pad,
+        content_h,
+        display_offset,
+        grow_from_bottom != 0,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_spell_quickcast_adjust_scroll_offset(
+    cur_offset: f32,
+    prev_max_offset: f32,
+    new_max_offset: f32,
+    grow_from_bottom: u8,
+    reset_anchor: u8,
+) -> f32 {
+    quickcast_adjust_scroll_offset(
+        cur_offset,
+        prev_max_offset,
+        new_max_offset,
+        grow_from_bottom != 0,
+        reset_anchor != 0,
+    )
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_spell_encode_loadout(
     entries: *const LoadoutEntry,
     count: u32,
@@ -375,6 +479,19 @@ mod tests {
             assert_eq!(cxrs_spell_ascii_contains_ci(hay.as_ptr(), hay.len() as u32, ndl.as_ptr(), ndl.len() as u32), 1);
             assert_eq!(cxrs_spell_ascii_contains_ci(core::ptr::null(), 0, core::ptr::null(), 0), 1);
             assert_eq!(cxrs_spell_quickcast_visible(2, 1, 0, 0, RELEVANCE_RECOMMENDED, 1), QC_HIGHLIGHTED);
+            assert_eq!(cxrs_spell_quickcast_hit_takes_pointer(1, 1, 1, 0, 0, 0, 0), 0);
+            assert_eq!(cxrs_spell_quickcast_hit_takes_pointer(1, 1, 1, 1, 0, 0, 0), 1);
+            assert_eq!(cxrs_spell_quickcast_wheel_consumes(1, 1, 0), 0);
+            assert_eq!(cxrs_spell_quickcast_wheel_consumes(1, 1, 1), 1);
+            let mut bands = QuickcastChromeBands::default();
+            cxrs_spell_quickcast_chrome_bands(10.0, 400.0, 20.0, 4.0, 1, &mut bands);
+            assert_eq!((bands.body_y0, bands.body_y1, bands.meta_y0, bands.meta_y1), (10.0, 376.0, 380.0, 400.0));
+            cxrs_spell_quickcast_chrome_bands(10.0, 400.0, 20.0, 4.0, 1, core::ptr::null_mut());
+            let counts = [0u32, 1, 0, 0, 1, 0, 0, 0, 0, 0];
+            assert_eq!(cxrs_spell_quickcast_measure_content_height(counts.as_ptr(), 10, 0, 240.0, 1.0), 102.0);
+            assert_eq!(cxrs_spell_quickcast_measure_content_height(core::ptr::null(), 0, 1, 240.0, 1.0), 0.0);
+            assert_eq!(cxrs_spell_quickcast_content_start_y(10.0, 300.0, 4.0, 102.0, 0.0, 1), 212.0);
+            assert_eq!(cxrs_spell_quickcast_adjust_scroll_offset(0.0, 0.0, 80.0, 1, 0), 80.0);
         }
     }
 

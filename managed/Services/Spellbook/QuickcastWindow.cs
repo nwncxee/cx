@@ -56,6 +56,7 @@ internal sealed class QuickcastWindow
             if (value == _activeMeta) return;
             _activeMeta = value;
             _scrollCol.Reset();
+            _scrollAnchorReset = true;
             _tip.Cut();
         }
     }
@@ -91,6 +92,10 @@ internal sealed class QuickcastWindow
     private ReadySpellEntry _spellDragEntry;
 
     private readonly ScrollColumn _scrollCol = new();
+    private float _prevMaxOffset;
+    private bool _lastGrowBottom;
+    private bool _hasScrollLayout;
+    private bool _scrollAnchorReset;
     private long _openTick;
     private long _lastFrameTick;
     private uint _flashSpellId;
@@ -132,6 +137,7 @@ internal sealed class QuickcastWindow
         long now = Stopwatch.GetTimestamp();
         _openTick = now;
         _lastFrameTick = now;
+        _scrollAnchorReset = true;
     }
 
     public void FlashSpell(uint spellId, byte meta)
@@ -154,6 +160,51 @@ internal sealed class QuickcastWindow
 
     public bool Contains(float px, float py)
         => Open && px >= X && px <= X + W && py >= Y && py <= Y + H;
+
+    /// <summary>True when Quickcast should capture pointer events at (<paramref name="px"/>, <paramref name="py"/>).
+    /// When <see cref="SpellbookKnobs.QuickcastClickThrough"/> is on, empty space, padding, and level headers pass through
+    /// so only visible spells (plus metamagic pills, visible scrollbar, and unlocked window chrome) take the pointer.</summary>
+    public bool HitTest(float px, float py)
+    {
+        if (!Contains(px, py)) return false;
+        bool clickThrough = SpellbookKnobs.QuickcastClickThrough.V;
+        if (!clickThrough) return true;
+        bool locked = SpellbookKnobs.QuickcastLocked.V;
+        return RustHost.SpellQuickcastHitTakesPointer(
+            inWindow: true,
+            clickThrough: true,
+            locked: locked,
+            onSpell: IsOnSpell(px, py),
+            onMetaPill: IsOnMetaPill(px, py),
+            onVisibleScrollbar: IsOnVisibleScrollbar(px, py),
+            onUnlockedChrome: !locked && IsOnUnlockedChrome(px, py));
+    }
+
+    private bool IsOnSpell(float px, float py)
+    {
+        if (!_bodyRect.Contains(px, py)) return false;
+        for (int i = 0; i < _hits.Count; i++)
+            if (_hits[i].Box.Contains(px, py)) return true;
+        return false;
+    }
+
+    private bool IsOnMetaPill(float px, float py)
+    {
+        if (_metaHits.Count == 0 || !_metaBarRect.Contains(px, py)) return false;
+        for (int i = 0; i < _metaHits.Count; i++)
+            if (_metaHits[i].Box.Contains(px, py)) return true;
+        return false;
+    }
+
+    private bool IsOnVisibleScrollbar(float px, float py)
+        => _scrollCol.Overflows && SpellbookKnobs.QuickcastOpacity.V > 0.005f && _scrollCol.OverBar(px, py);
+
+    private bool IsOnUnlockedChrome(float px, float py)
+        => _closeRect.Contains(px, py)
+           || _titleRect.Contains(px, py)
+           || (px >= X + W - ResizeCornerPx && py >= Y + H - ResizeCornerPx)
+           || px >= X + W - ResizeEdgePx
+           || py >= Y + H - ResizeEdgePx;
 
     public bool DragIcon(out SpellIconQuad quad)
     {
@@ -233,11 +284,12 @@ internal sealed class QuickcastWindow
         if (!Contains(x, y))
             return false;
 
-        _pressBtn = button;
         bool locked = SpellbookKnobs.QuickcastLocked.V;
+        bool clickThrough = SpellbookKnobs.QuickcastClickThrough.V;
 
         if (!locked && button == MouseLeft && _closeRect.Contains(x, y))
         {
+            _pressBtn = button;
             _pressClose = true;
             CloseWindow();
             return true;
@@ -250,6 +302,7 @@ internal sealed class QuickcastWindow
             bool bottomEdge = y >= Y + H - ResizeEdgePx;
             if (corner || rightEdge || bottomEdge)
             {
+                _pressBtn = button;
                 _resizingW = corner || rightEdge;
                 _resizingH = corner || bottomEdge;
                 _resizeStartX = x;
@@ -263,6 +316,7 @@ internal sealed class QuickcastWindow
 
         if (!locked && _titleRect.Contains(x, y))
         {
+            _pressBtn = button;
             if (button == MouseRight)
             {
                 _tip.Cut();
@@ -289,6 +343,7 @@ internal sealed class QuickcastWindow
                 {
                     MetaHitItem mh = _metaHits[i];
                     if (!mh.Box.Contains(x, y)) continue;
+                    _pressBtn = button;
                     _hasPressMeta = true;
                     _pressMetaVal = mh.Meta;
                     ActiveMeta = _activeMeta == mh.Meta ? (byte)0 : mh.Meta;
@@ -296,19 +351,27 @@ internal sealed class QuickcastWindow
                     return true;
                 }
             }
-            else if (button == MouseRight)
+            else if (!clickThrough && button == MouseRight)
             {
+                _pressBtn = button;
                 _tip.Cut();
                 OnWindowContextMenu?.Invoke(x, y);
                 return true;
             }
-            return true;
+            if (!clickThrough)
+            {
+                _pressBtn = button;
+                return true;
+            }
+            return false;
         }
 
         if (_bodyRect.Contains(x, y))
         {
-            if (button == MouseLeft && _scrollCol.MouseDown(x, y))
+            bool sbAllowed = !clickThrough || SpellbookKnobs.QuickcastOpacity.V > 0.005f;
+            if (button == MouseLeft && sbAllowed && _scrollCol.MouseDown(x, y))
             {
+                _pressBtn = button;
                 _tip.Cut();
                 return true;
             }
@@ -319,6 +382,7 @@ internal sealed class QuickcastWindow
 
                 if (button == MouseLeft)
                 {
+                    _pressBtn = button;
                     _tip.Cut();
                     _spellDragArmed = true;
                     _spellDragActive = false;
@@ -329,28 +393,44 @@ internal sealed class QuickcastWindow
                 }
                 if (button == MouseRight)
                 {
+                    _pressBtn = button;
                     _spellDragArmed = false;
                     _spellDragActive = false;
                     _tip.Cut();
                     OnSpellContextMenu?.Invoke(x, y, hit.Entry, hit.Excluded);
                     return true;
                 }
+                if (!clickThrough)
+                {
+                    _pressBtn = button;
+                    return true;
+                }
+                return false;
             }
+
+            if (clickThrough)
+                return false;
 
             if (button == MouseRight)
             {
+                _pressBtn = button;
                 _tip.Cut();
                 OnWindowContextMenu?.Invoke(x, y);
                 return true;
             }
         }
-        else if (button == MouseRight)
+        else if (!clickThrough && button == MouseRight)
         {
+            _pressBtn = button;
             _tip.Cut();
             OnWindowContextMenu?.Invoke(x, y);
             return true;
         }
 
+        if (clickThrough)
+            return false;
+
+        _pressBtn = button;
         return true;
     }
 
@@ -419,7 +499,7 @@ internal sealed class QuickcastWindow
         if (_scrollCol.MouseMove(x, y))
             return true;
 
-        if (!Contains(x, y))
+        if (!HitTest(x, y))
         {
             _hoverHitIdx = -1;
             _hoverMetaIdx = -1;
@@ -433,7 +513,10 @@ internal sealed class QuickcastWindow
     public bool MouseWheel(float dy)
     {
         if (!Open) return false;
-        if (!Contains(_mouseX, _mouseY)) return false;
+        bool hits = HitTest(_mouseX, _mouseY);
+        bool clickThrough = SpellbookKnobs.QuickcastClickThrough.V;
+        if (!RustHost.SpellQuickcastWheelConsumes(hits, clickThrough, _scrollCol.Overflows))
+            return false;
         if (_scrollCol.Overflows && dy != 0f)
         {
             int notch = dy > 0f ? 1 : -1;
@@ -613,6 +696,10 @@ internal sealed class QuickcastWindow
         {
             _scrollCol.ContentH = 0f;
             _scrollCol.Reset();
+            _prevMaxOffset = 0f;
+            _lastGrowBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+            _hasScrollLayout = true;
+            _scrollAnchorReset = false;
             _hoverHitIdx = -1;
             string emptyMsg = snap.ReadySpells.Count == 0 ? "No castable spells" : "No ready spells";
             DrawCentered(fg, small, emptyMsg, _bodyRect, Tx3, openAlpha);
@@ -622,23 +709,49 @@ internal sealed class QuickcastWindow
         }
 
         // Scrollable clipped body draw
+        bool compact = SpellbookKnobs.QuickcastCompact.V;
+        bool growBottom = SpellbookKnobs.QuickcastGrowBottom.V;
         float innerPad = 4f * s;
         float contentX0 = _bodyRect.X0 + innerPad;
-        float contentX1 = _scrollCol.Overflows
+
+        Span<uint> levelCounts = stackalloc uint[SpellbookSnapshot.MaxLevels];
+        for (int lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
+            levelCounts[lv] = (uint)_byLevel[lv].Count;
+
+        float availWNoBar = MathF.Max(20f, (_bodyRect.X1 - innerPad) - contentX0);
+        float contentH = RustHost.SpellQuickcastMeasureContentHeight(levelCounts, compact, availWNoBar, s);
+        bool overflows = _bodyRect.H > 0f && contentH > _bodyRect.H;
+        float contentX1 = overflows
             ? _bodyRect.X1 - _scrollCol.Width - 2f * s
             : _bodyRect.X1 - innerPad;
         float availW = MathF.Max(20f, contentX1 - contentX0);
+        if (overflows && compact && availW != availWNoBar)
+            contentH = RustHost.SpellQuickcastMeasureContentHeight(levelCounts, compact, availW, s);
+
+        _scrollCol.ContentH = contentH;
+        float newMax = _scrollCol.MaxOffset;
+        bool resetAnchor = _scrollAnchorReset || !_hasScrollLayout || growBottom != _lastGrowBottom;
+        if (resetAnchor || (growBottom && MathF.Abs(newMax - _prevMaxOffset) > 0.001f))
+        {
+            _scrollCol.Offset = RustHost.SpellQuickcastAdjustScrollOffset(
+                _scrollCol.Offset, _prevMaxOffset, newMax, growBottom, resetAnchor);
+            if (resetAnchor) _scrollCol.SnapSmooth();
+        }
+        _scrollCol.Clamp();
+        _prevMaxOffset = newMax;
+        _lastGrowBottom = growBottom;
+        _hasScrollLayout = true;
+        _scrollAnchorReset = false;
 
         float headerH = 18f * s;
-        bool compact = SpellbookKnobs.QuickcastCompact.V;
 
         bg.ClipX(_bodyRect.X0 + 1f, _bodyRect.X1 - 1f);
         bg.ClipY(_bodyRect.Y0 + 1f, _bodyRect.Y1 - 1f);
         fg.ClipX(_bodyRect.X0 + 1f, _bodyRect.X1 - 1f);
         fg.ClipY(_bodyRect.Y0 + 1f, _bodyRect.Y1 - 1f);
 
-        float curY = _bodyRect.Y0 + innerPad - _scrollCol.DisplayOffset;
-        float startY = curY;
+        float curY = RustHost.SpellQuickcastContentStartY(
+            _bodyRect.Y0, _bodyRect.H, innerPad, contentH, _scrollCol.DisplayOffset, growBottom);
 
         for (int lv = SpellbookSnapshot.MaxLevels - 1; lv >= 0; lv--)
         {
@@ -667,10 +780,6 @@ internal sealed class QuickcastWindow
 
         bg.ClearClip();
         fg.ClearClip();
-
-        float contentH = (curY - startY) + innerPad;
-        _scrollCol.ContentH = contentH;
-        _scrollCol.Clamp();
 
         if (_scrollCol.Overflows && frameAlpha > 0.005f)
         {
@@ -1189,17 +1298,12 @@ internal sealed class QuickcastWindow
             contentTop = _titleRect.Y1 + 5f * s;
         }
 
-        if (mH > 0f)
-        {
-            _metaBarRect = new Rect(X + pad, contentTop, X + W - pad, contentTop + mH);
-            contentTop = _metaBarRect.Y1 + 4f * s;
-        }
-        else
-        {
-            _metaBarRect = default;
-        }
-
-        _bodyRect = new Rect(X + pad, contentTop, X + W - pad, MathF.Max(contentTop, by + H - pad));
+        CxQuickcastChromeBands bands = RustHost.SpellQuickcastChromeBands(
+            contentTop, by + H - pad, mH, 4f * s, SpellbookKnobs.QuickcastGrowBottom.V);
+        _metaBarRect = bands.MetaY1 > bands.MetaY0
+            ? new Rect(X + pad, bands.MetaY0, X + W - pad, bands.MetaY1)
+            : default;
+        _bodyRect = new Rect(X + pad, bands.BodyY0, X + W - pad, bands.BodyY1);
     }
 
     private static float BaselineIn(Rect r, GlyphAtlas atlas)

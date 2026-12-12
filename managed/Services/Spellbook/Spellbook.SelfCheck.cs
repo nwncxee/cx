@@ -1795,6 +1795,208 @@ internal static class SpellbookSelfCheck
             }
         }
 
+        // 28. Quickcast grow-from-bottom (preserves level order, grows upward, anchors bottom & meta bar)
+        //     and click-through non-spells (spells clickable, empty space / headers / wheel pass through)
+        {
+            bool savedCompact = SpellbookKnobs.QuickcastCompact.V;
+            bool savedLocked = SpellbookKnobs.QuickcastLocked.V;
+            bool savedReadyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
+            bool savedGrowBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+            bool savedClickThrough = SpellbookKnobs.QuickcastClickThrough.V;
+            float savedOpacity = SpellbookKnobs.QuickcastOpacity.V;
+            string savedCtx = SpellbookKnobs.QuickcastContext.V;
+            try
+            {
+                var lv1Spell = new SpellInfo { SpellId = 107, Name = "Magic Missile", Icon = "is_mmissile", TargetType = 2, Hostile = true, Defined = true };
+                var lv4Spell = new SpellInfo { SpellId = 358, Name = "Stoneskin", Icon = "is_stone", TargetType = 3, Hostile = false, Defined = true };
+                var lv6Spell = new SpellInfo { SpellId = 601, Name = "Chain Lightning", Icon = "is_clight", TargetType = 2, Hostile = true, Defined = true };
+                SpellInfo? QcLookup(uint id) => id switch
+                {
+                    107 => lv1Spell,
+                    358 => lv4Spell,
+                    601 => lv6Spell,
+                    _ => null,
+                };
+
+                SpellbookKnobs.QuickcastCompact.Set(true);
+                SpellbookKnobs.QuickcastLocked.Set(true);
+                SpellbookKnobs.QuickcastReadyOnly.Set(true);
+                SpellbookKnobs.QuickcastContext.Set(SpellbookKnobs.ContextOff);
+                SpellbookKnobs.QuickcastOpacity.Set(0f);
+                SpellbookKnobs.QuickcastGrowBottom.Set(true);
+                SpellbookKnobs.QuickcastClickThrough.Set(true);
+
+                var qc = new QuickcastWindow { Open = true, LookupSpell = QcLookup };
+                uint castId = 0, ctxSpellId = 0;
+                int winCtxCount = 0;
+                qc.OnCast = (e, _) => castId = e.SpellId;
+                qc.OnSpellContextMenu = (_, _, e, _) => ctxSpellId = e.SpellId;
+                qc.OnWindowContextMenu = (_, _) => winCtxCount++;
+                qc.Layout(1280, 720, 1f);
+
+                var qBg = new VertexBatch(body.SolidU, body.SolidV);
+                var qFg = new VertexBatch(small.SolidU, small.SolidV);
+                var qIcons = new List<SpellIconQuad>();
+                var excl = new HashSet<uint>();
+
+                // Initial snapshot: Level 4 + Level 1 in compact mode.
+                // Body spans [qc.Y + 6, qc.Y + qc.H - 6]; bottom tile sits 4px above body bottom.
+                var snap2 = new SpellbookSnapshot();
+                snap2.ReadySpells.Add(new ReadySpellEntry(358, 0, 10, 4, 0, 0, false, 2, lv4Spell));
+                snap2.ReadySpells.Add(new ReadySpellEntry(107, 0, 10, 1, 0, 0, false, 3, lv1Spell));
+                qc.Draw(snap2, excl, null, qBg, qFg, body, small, qIcons);
+
+                float bodyY0 = qc.Y + 6f;
+                float bodyY1 = qc.Y + qc.H - 6f;
+                // Tile center X: bodyX0(X+6) + innerPad(4) + gutter(22) + gap(4) + halfTile(17) = X + 53
+                float tileX = qc.X + 53f;
+                // Bottom-most level (Level 1) ends at bodyY1 - 4; center is bodyY1 - 4 - 17 = bodyY1 - 21.
+                // Level 4 sits directly above Level 1 (34 + 6 = 40px higher), preserving descending level order.
+                float lv1Y = bodyY1 - 21f;
+                float lv4Y = lv1Y - 40f;
+
+                // Level 4 is above Level 1, both anchored at bottom; clicking each casts the right spell.
+                check.Expect(qc.HitTest(tileX, lv1Y) && qc.HitTest(tileX, lv4Y),
+                    "grow-from-bottom hits Level 1 at bottom and Level 4 directly above it");
+                bool takeLv1 = qc.MouseButton(true, 1, tileX, lv1Y, 0);
+                qc.MouseButton(false, 1, tileX, lv1Y, 0);
+                check.Expect(takeLv1 && castId == 107,
+                    $"grow-from-bottom casts Level 1 at bottom position (take={takeLv1}, cast={castId})");
+                castId = 0;
+                bool takeLv4 = qc.MouseButton(true, 1, tileX, lv4Y, 0);
+                qc.MouseButton(false, 1, tileX, lv4Y, 0);
+                check.Expect(takeLv4 && castId == 358,
+                    $"grow-from-bottom preserves descending order: Level 4 sits above Level 1 (take={takeLv4}, cast={castId})");
+
+                // Add Level 6: grows upward while Level 1 and Level 4 remain pinned at their exact Y positions.
+                snap2.ReadySpells.Add(new ReadySpellEntry(601, 0, 10, 6, 0, 0, false, 1, lv6Spell));
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(snap2, excl, null, qBg, qFg, body, small, qIcons);
+                float lv6Y = lv4Y - 40f;
+                castId = 0;
+                qc.MouseButton(true, 1, tileX, lv6Y, 0);
+                qc.MouseButton(false, 1, tileX, lv6Y, 0);
+                check.Expect(castId == 601, $"adding Level 6 grows upward above Level 4 (cast={castId})");
+                castId = 0;
+                qc.MouseButton(true, 1, tileX, lv1Y, 0);
+                qc.MouseButton(false, 1, tileX, lv1Y, 0);
+                check.Expect(castId == 107, $"Level 1 stays pinned at the exact same bottom Y after upward growth (cast={castId})");
+
+                // Click-through non-spells: empty top space, space to the right of a tile, and level gutter all pass through.
+                float emptyTopX = qc.X + 40f, emptyTopY = bodyY0 + 20f;
+                float emptyRightX = qc.X + qc.W - 20f, emptyRightY = lv1Y;
+                float gutterX = qc.X + 6f + 4f + 10f; // inside Roman numeral gutter [I]
+                check.Expect(!qc.HitTest(emptyTopX, emptyTopY)
+                          && !qc.HitTest(emptyRightX, emptyRightY)
+                          && !qc.HitTest(gutterX, lv1Y),
+                    "click-through rejects HitTest on empty top space, space beside tiles, and level gutter");
+                check.Expect(!qc.MouseMove(emptyTopX, emptyTopY)
+                          && !qc.MouseButton(true, 1, emptyTopX, emptyTopY, 0)
+                          && !qc.MouseButton(false, 1, emptyTopX, emptyTopY, 0)
+                          && !qc.MouseButton(true, 3, emptyTopX, emptyTopY, 0)
+                          && !qc.MouseButton(false, 3, emptyTopX, emptyTopY, 0)
+                          && !qc.MouseButton(true, 1, emptyRightX, emptyRightY, 0)
+                          && !qc.MouseButton(true, 1, gutterX, lv1Y, 0)
+                          && winCtxCount == 0,
+                    $"click-through passes hover, left-click, and right-click through non-spell areas without opening window menu (winCtx={winCtxCount})");
+
+                // Mouse wheel over empty space or non-overflowing spell passes through in click-through mode.
+                qc.MouseMove(emptyTopX, emptyTopY);
+                bool wheelEmpty = qc.MouseWheel(1f);
+                qc.MouseMove(tileX, lv1Y);
+                bool wheelNoOverflow = qc.MouseWheel(1f);
+                check.Expect(!wheelEmpty && !wheelNoOverflow,
+                    $"click-through passes wheel through empty space and non-overflowing spells (empty={wheelEmpty}, spell={wheelNoOverflow})");
+
+                // Right-clicking a spell still opens its spell context menu in click-through mode.
+                bool spellRmb = qc.MouseButton(true, 3, tileX, lv1Y, 0);
+                qc.MouseButton(false, 3, tileX, lv1Y, 0);
+                check.Expect(spellRmb && ctxSpellId == 107,
+                    $"click-through still opens spell context menu on right-click (rmb={spellRmb}, sid={ctxSpellId})");
+
+                // Unlocked with click-through: title bar still drags/claims pointer while empty body remains click-through.
+                SpellbookKnobs.QuickcastLocked.Set(false);
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(snap2, excl, null, qBg, qFg, body, small, qIcons);
+                check.Expect(qc.HitTest(qc.X + 40f, qc.Y + 12f) && !qc.HitTest(qc.X + 40f, qc.Y + 50f),
+                    "unlocked click-through still hits title bar while passing empty body through");
+
+                // Spontaneous metamagic bar anchors at the bottom in grow-from-bottom mode;
+                // pill clicks switch metamagic while empty space beside pills clicks through.
+                SpellbookKnobs.QuickcastLocked.Set(true);
+                var spSnap = SnapWithCosts(MetaMagicDef.Empower);
+                var sorc = new CasterClassView { MultiClassIdx = 0, ClassId = 9, ClassName = "Sorcerer", MemorizesSpells = false };
+                sorc.ClearLevels();
+                sorc.Known[1].Add(new KnownSpellItem(107, false, 1));
+                sorc.MinAbilityMet[1] = true; sorc.SpellsPerDayLeft[1] = 4;
+                sorc.MinAbilityMet[3] = true; sorc.SpellsPerDayLeft[3] = 2;
+                spSnap.Classes.Add(sorc);
+                var empMm = new SpellInfo { SpellId = 107, Name = "Magic Missile", Icon = "is_mmissile", TargetType = 2, Hostile = true, AllowedMeta = MetaMagicDef.Empower, Defined = true };
+                spSnap.ReadySpells.Add(new ReadySpellEntry(107, 0, 9, 1, 0, 0, true, 4, empMm));
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(spSnap, excl, null, qBg, qFg, body, small, qIcons);
+                float metaBottomY = bodyY1 - 9f; // center of 19px meta bar anchored at bottom
+                float firstPillX = qc.X + 6f + 10f;
+                float metaEmptyX = qc.X + qc.W - 12f;
+                check.Expect(qc.HitTest(firstPillX, metaBottomY) && !qc.HitTest(metaEmptyX, metaBottomY),
+                    "grow-from-bottom anchors metamagic bar at bottom; pills hit-test while empty meta-bar space clicks through");
+                check.Expect(!qc.MouseButton(true, 1, metaEmptyX, metaBottomY, 0),
+                    "clicking empty space in metamagic bar passes through in click-through mode");
+                float empPillX = qc.X + 6f + UiText.Measure(small, MetaMagicDef.PillLong(0)) + 8f + 3f + 8f; // inside Empower pill
+                bool empClick = qc.MouseButton(true, 1, empPillX, metaBottomY, 0);
+                qc.MouseButton(false, 1, empPillX, metaBottomY, 0);
+                check.Expect(empClick && qc.ActiveMeta == MetaMagicDef.Empower,
+                    $"clicking metamagic pill switches ActiveMeta in click-through mode (click={empClick}, meta={qc.ActiveMeta})");
+                qc.ActiveMeta = 0;
+
+                // Overflowing list in grow-from-bottom mode pins Level 0/1 to the bottom and wheel over spell scrolls.
+                var manySnap = new SpellbookSnapshot();
+                for (byte lv = 0; lv < SpellbookSnapshot.MaxLevels; lv++)
+                {
+                    for (int k = 0; k < 4; k++)
+                    {
+                        uint ovSid = (uint)(700 + lv * 10 + k);
+                        var si = new SpellInfo { SpellId = ovSid, Name = $"Spell L{lv}_{k}", Icon = "is_mmissile", Defined = true };
+                        manySnap.ReadySpells.Add(new ReadySpellEntry(ovSid, 0, 10, lv, 0, 0, false, 2, si));
+                    }
+                }
+                SpellbookKnobs.QuickcastCompact.Set(false);
+                qc.NotifyOpened();
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(manySnap, excl, null, qBg, qFg, body, small, qIcons);
+                // Bottom-most row (Level 0, last item) should sit right above body bottom (bodyY1 - 4 - 12).
+                float bottomRowX = qc.X + 40f, bottomRowY = bodyY1 - 16f;
+                castId = 0;
+                qc.MouseButton(true, 1, bottomRowX, bottomRowY, 0);
+                qc.MouseButton(false, 1, bottomRowX, bottomRowY, 0);
+                bool wheelOverflow = qc.MouseMove(bottomRowX, bottomRowY) && qc.MouseWheel(1f);
+                check.Expect(castId == 703 && wheelOverflow,
+                    $"overflowing grow-from-bottom pins lowest spell (L0_3=703) at bottom and consumes wheel on spell (cast={castId}, wheel={wheelOverflow})");
+
+                // Turning click-through off restores whole-window capture and right-click window menu.
+                SpellbookKnobs.QuickcastCompact.Set(true);
+                SpellbookKnobs.QuickcastLocked.Set(true);
+                SpellbookKnobs.QuickcastClickThrough.Set(false);
+                qBg.Clear(); qFg.Clear(); qIcons.Clear();
+                qc.Draw(snap2, excl, null, qBg, qFg, body, small, qIcons);
+                bool normalHit = qc.HitTest(emptyTopX, emptyTopY);
+                bool normalRmb = qc.MouseButton(true, 3, emptyTopX, emptyTopY, 0);
+                qc.MouseButton(false, 3, emptyTopX, emptyTopY, 0);
+                check.Expect(normalHit && normalRmb && winCtxCount == 1,
+                    $"click-through off restores whole-window hit-test and window context menu (hit={normalHit}, rmb={normalRmb}, winCtx={winCtxCount})");
+            }
+            finally
+            {
+                SpellbookKnobs.QuickcastCompact.Set(savedCompact);
+                SpellbookKnobs.QuickcastLocked.Set(savedLocked);
+                SpellbookKnobs.QuickcastReadyOnly.Set(savedReadyOnly);
+                SpellbookKnobs.QuickcastGrowBottom.Set(savedGrowBottom);
+                SpellbookKnobs.QuickcastClickThrough.Set(savedClickThrough);
+                SpellbookKnobs.QuickcastOpacity.Set(savedOpacity);
+                SpellbookKnobs.QuickcastContext.Set(savedCtx);
+            }
+        }
+
         log.Info(check.Ok ? "Spellbook.SelfCheck: passed" : "Spellbook.SelfCheck: FAILED");
     }
 

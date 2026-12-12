@@ -250,7 +250,7 @@ public sealed class SpellbookService : IExtenderService
             OnMouseMotion = (x, y) => { _s.LastMouseX = x; _s.LastMouseY = y; return !Native.ModalPanelUp() && _s.Qc.MouseMove(x, y); },
             OnMouseWheel = dy => !Native.ModalPanelUp() && _s.Qc.MouseWheel(dy),
             OnKey = (k, m) => !Native.ModalPanelUp() && HandleQcInput(_s.Qc.Key((int)k, m)),
-            HitTestOverride = (px, py) => _s.Qc.Contains(px, py) && !Native.ModalPanelUp(),
+            HitTestOverride = (px, py) => _s.Qc.HitTest(px, py) && !Native.ModalPanelUp(),
         };
         UiHost.SendToBack(_s.QcWin);
 
@@ -1259,6 +1259,8 @@ public sealed class SpellbookService : IExtenderService
     {
         bool locked = SpellbookKnobs.QuickcastLocked.V;
         bool compact = SpellbookKnobs.QuickcastCompact.V;
+        bool growBottom = SpellbookKnobs.QuickcastGrowBottom.V;
+        bool clickThrough = SpellbookKnobs.QuickcastClickThrough.V;
         bool readyOnly = SpellbookKnobs.QuickcastReadyOnly.V;
         int pct = (int)MathF.Round(Math.Clamp(SpellbookKnobs.QuickcastOpacity.V, 0f, 1f) * 100f);
         bool showQcMeta = _s.Snap.HasSpontaneousCaster && _s.Snap.OwnedMetaMask != 0;
@@ -1267,6 +1269,8 @@ public sealed class SpellbookService : IExtenderService
         {
             new(locked ? "Unlock Quickcast" : "Lock Quickcast", tag: "lock"),
             new(compact ? "List View" : "Compact Icon Grid", tag: "compact"),
+            new(growBottom ? "Grow Spells from Top" : "Grow Spells from Bottom", tag: "growbottom"),
+            new(clickThrough ? "Disable Click-Through" : "Click-Through Non-Spells", tag: "clickthrough"),
             new(readyOnly ? "Show Expended Spells" : "Ready Spells Only", tag: "readyonly"),
             new(_s.Qc.ShowExcluded ? "Hide Excluded Spells" : "Show Excluded Spells", tag: "showexcl"),
         };
@@ -1294,6 +1298,8 @@ public sealed class SpellbookService : IExtenderService
                 {
                     case "lock": SpellbookKnobs.QuickcastLocked.Set(!SpellbookKnobs.QuickcastLocked.V); break;
                     case "compact": SpellbookKnobs.QuickcastCompact.Set(!SpellbookKnobs.QuickcastCompact.V); break;
+                    case "growbottom": SpellbookKnobs.QuickcastGrowBottom.Set(!SpellbookKnobs.QuickcastGrowBottom.V); break;
+                    case "clickthrough": SpellbookKnobs.QuickcastClickThrough.Set(!SpellbookKnobs.QuickcastClickThrough.V); break;
                     case "readyonly": SpellbookKnobs.QuickcastReadyOnly.Set(!SpellbookKnobs.QuickcastReadyOnly.V); break;
                     case "showexcl": _s.Qc.ShowExcluded = !_s.Qc.ShowExcluded; break;
                     case "settings": SpellbookNative.PlaySound(SpellSounds.Button); KnobPanelService.Open(SpellbookKnobs.G); break;

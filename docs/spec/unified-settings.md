@@ -721,15 +721,17 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | spellbook.enabled | Enable the Spellbook & casting tools | T | **off** | U | L | — | Replaces the stock spellbook with a sharp, globally searchable spellbook with memorization loadouts, plus optional NWN2-style Quickcast widget and configurable multi-page Spell Radial. |
 | spellbook.size | Size | S | 0.75–3 × step 0.05 · 1 | U | L | — | Scale over the UI font scale for the spellbook, quickcast, and spell radial. |
-| spellbook.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the spellbook and spell radial windows. |
+| spellbook.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | A | L | — | Background opacity of the spellbook and spell radial windows. |
 | spellbook.abovenui | Draw above NUI | T | off | U | L | — | Draws over the server's NUI windows and takes the clicks where they overlap. Off, a NUI window covers it. |
 | spellbook.sounds | UI sound effects | T | on | U | L | — | Play crisp GUI audio cues on hover sweep, page switch, assignment, and cast. |
-| spellbook.anim | Smooth animations | T | on | U | L | — | Fast tactile command-center animations for radial bloom, hover spring, and cast pulse. |
+| spellbook.anim | Smooth animations | T | on | A | L | — | Fast tactile command-center animations for radial bloom, hover spring, and cast pulse. |
 | spellbook.quickcast | Enable Quickcast widget | T | on | U | L | Quickcast widget | Floating NWN2-style quickcast widget showing currently castable spells grouped by level with remaining uses, search, exclusions, and contextual target filtering. |
 | spellbook.qckey | Toggle Quickcast | K | unbound | U | L | Quickcast widget | Hotkey to show or hide the Quickcast widget. |
 | spellbook.qccontext | Contextual target filter | D | Off / Dim incompatible / Hide incompatible · Dim incompatible | U | L | Quickcast widget | Highlight spells suited to your current hovered or locked target and dim or hide incompatible ones. |
 | spellbook.qcreadyonly | Ready spells only | T | on | U | L | Quickcast widget | Hide spells with 0 casts remaining in the Quickcast widget. |
 | spellbook.qccompact | Compact icon grid | T | on | U | L | Quickcast widget | Show spells as a dense icon grid instead of labelled rows. |
+| spellbook.qcgrowbottom | Grow spells from bottom | T | off | U | L | Quickcast widget | Anchor spells to the bottom of the Quickcast widget so they grow upward without changing spell level order. |
+| spellbook.qcclickthrough | Click-through non-spells | T | off | U | L | Quickcast widget | Pass clicks, hover, and scroll through empty Quickcast space and headers so only spells (and active controls) capture the pointer. |
 | spellbook.qclock | Lock Quickcast window | T | off | U | L | Quickcast widget | Prevents accidentally dragging or closing the Quickcast widget. |
 | spellbook.qcopacity | Background opacity | S | 0–1 step 0.05 · 0.9 | U | L | Quickcast widget | Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque). |
 | spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting. |
