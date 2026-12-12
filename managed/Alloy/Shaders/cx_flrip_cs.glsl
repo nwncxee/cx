@@ -159,9 +159,9 @@ void main()
         if (any(isnan(oceanC1))  || any(isinf(oceanC1)))  oceanC1  = vec4(0.0);
     }
     vec2 velXY = oceanC0N.zw * openness;
-    float Dz0  = oceanC0.z * mix(0.05, 1.0, openness);
+    float Dz0  = oceanC0.z * openness;
     float fold = clamp(oceanC0.w, 0.0, 1.0) * openness;
-    float Dz1  = oceanC1.x * mix(0.05, 1.0, openness);
+    float Dz1  = oceanC1.x * openness;
     float Vz0  = oceanC1.w * openness;
 
     vec4 prevC = CxRipReadPrev(tc, shift, gridN);

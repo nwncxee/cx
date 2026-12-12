@@ -23,12 +23,14 @@ float CxObsDepthZ(sampler2D dep, ivec2 tc, float zBot, float zTop, out float raw
     return mix(zBot, zTop, rawD);
 }
 
-bool CxObsTexelIsWet(ivec2 tc, float zBot, float zTop)
+bool CxObsTexelWetDepth(ivec2 tc, float zBot, float zTop, out float depthM)
 {
     float sD, wD;
     float sZ = CxObsDepthZ(uFlSolidDep, tc, zBot, zTop, sD);
     float wZ = CxObsDepthZ(uFlWaterDep, tc, zBot, zTop, wD);
-    return (wD > 1e-4) && (sZ < wZ - 0.04);
+    bool wet = (wD > 1e-4) && (sZ < wZ - 0.04);
+    depthM = wet ? ((sD > 1e-4) ? max(wZ - sZ, 0.0) : CX_FL_OBS_Z_BELOW) : 0.0;
+    return wet;
 }
 
 void main()
@@ -109,10 +111,12 @@ void main()
         wallEdge = max(wallEdge, subEdge);
     }
 
-    // ---- 8-Direction Basin Confinement & Wind Fetch (0.00 ms runtime cost; baked once on capture) ----
-    // Cast 8 compass rays up to 16 m to measure unobstructed open-water width & fetch.
-    // Narrow creeks (2-3 m) and small ponds (5 m) have small minSpan -> openness ~ 0.02..0.12;
-    // open harbors & seas have minSpan >= 14 m even right against a quay seawall -> openness = 1.0!
+    // ---- 8-Direction Basin Confinement, Wind Fetch & Water Depth (0.00 ms runtime; baked on capture) ----
+    // Cast 8 compass rays up to 16 m to measure BOTH unobstructed horizontal fetch AND vertical water depth.
+    // Shallow fountains, reflecting pools, and ankle-deep wading streams (depth < 0.65 m) stay flat and calm
+    // regardless of diameter, preventing wave troughs from dipping below shallow basin floors, while deep
+    // harbors & coastal seas (depth >= 1.85 m, or open sea with no floor in range) retain full ocean swells.
+    float localDepth = (solidD > 1e-4) ? max(waterZ - solidZ, 0.0) : CX_FL_OBS_Z_BELOW;
     const vec2 dirs[8] = vec2[8](
         vec2( 1.0,  0.0), vec2( 0.7071068,  0.7071068),
         vec2( 0.0,  1.0), vec2(-0.7071068,  0.7071068),
@@ -124,6 +128,9 @@ void main()
     const int maxSteps = 18; // up to ~15.3 m per ray (30.6 m full span)
     float clearM[8];
     float maxFetch = 0.0;
+    float depthSum = localDepth;
+    float depthCount = 1.0;
+    float maxRayDepth = localDepth;
 
     for (int r = 0; r < 8; r++)
     {
@@ -134,12 +141,21 @@ void main()
             vec2 p = vec2(tc) + 0.5 + stepTex * float(s);
             // Leaving the clipmap while still in water means open water continues past our window.
             if (p.x < 0.0 || p.y < 0.0 || p.x >= 256.0 || p.y >= 256.0)
+            {
+                depthSum += CX_FL_OBS_Z_BELOW;
+                depthCount += 1.0;
+                maxRayDepth = CX_FL_OBS_Z_BELOW;
                 break;
-            if (!CxObsTexelIsWet(ivec2(floor(p)), zBot, zTop))
+            }
+            float stepDepth;
+            if (!CxObsTexelWetDepth(ivec2(floor(p)), zBot, zTop, stepDepth))
             {
                 dist = (float(s) - 0.5) * stepM;
                 break;
             }
+            depthSum += stepDepth;
+            depthCount += 1.0;
+            maxRayDepth = max(maxRayDepth, stepDepth);
         }
         clearM[r] = dist;
         maxFetch = max(maxFetch, dist);
@@ -160,9 +176,15 @@ void main()
     if (sp1 > sp2) { t = sp1; sp1 = sp2; sp2 = t; }
     float effSpan = sp1 * 0.35 + sp2 * 0.65;
 
+    float avgDepth = depthSum / max(depthCount, 1.0);
+    float basinDepth = mix(avgDepth, maxRayDepth, 0.35);
+    float basinDepthOpen = smoothstep(0.65, 1.85, basinDepth);
+    float localDepthOpen = smoothstep(0.18, 1.05, localDepth);
+    float depthOpen = basinDepthOpen * localDepthOpen;
+
     float widthOpen = smoothstep(4.2, 13.5, effSpan);
     float fetchOpen = smoothstep(4.5, 14.5, maxFetch);
-    float openness = clamp(widthOpen * (0.35 + 0.65 * fetchOpen), 0.0, 1.0);
+    float openness = clamp(widthOpen * (0.35 + 0.65 * fetchOpen) * depthOpen, 0.0, 1.0);
 
     vec4 outObs = vec4(waterZ, wallAngEnc, openness, wallEdge);
     if (any(isnan(outObs)) || any(isinf(outObs)))

@@ -84,7 +84,7 @@ void main()
         if (any(isnan(c1)) || any(isinf(c1))) c1 = vec4(0.0);
 
         float openness = flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy) : 1.0;
-        float fetchAmp = mix(0.04, 1.0, openness);
+        float fetchAmp = openness;
         float chop = uFlOcean.z * clamp(0.65 + uFlWind.z * 0.45, 0.65, 1.20);
         vec3 oceanDisp = vec3(c0.x * chop, c0.y * chop, c0.z + c1.x * 0.45) * fetchAmp;
         disp = (oceanDisp + vec3(0.0, 0.0, rip.r)) * (flatFactor * distFade);

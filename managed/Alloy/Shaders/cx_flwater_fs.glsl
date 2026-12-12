@@ -122,7 +122,7 @@ vec2 CxFlCapillarySlope(vec2 worldXY, float t, vec2 windDir, float windMag, floa
     }
 
     float windW = clamp(0.42 + 0.42 * smoothstep(0.0, 1.8, windMag), 0.42, 0.95);
-    float openW = mix(0.20, 1.0, openness);
+    float openW = mix(0.04, 1.0, openness);
     return (gA * (0.048 * aaA) + gB * (0.025 * aaB)) * (windW * openW);
 }
 
@@ -268,7 +268,7 @@ void main()
     vec2 foamWarp = CxFlFoamWarp(vBaseXY, drift, simT);
     float openness = 1.0;
     float obsEdge = (obsReady && flatFactor > 0.01) ? CxFlObsSample(vWorld.xy + foamWarp * 0.65, openness) : 0.0;
-    float slopeOpen = mix(0.12, 1.0, openness);
+    float slopeOpen = mix(0.025, 1.0, openness);
 
     float sx0 = 0.0, sy0 = 0.0;
     float sx1 = 0.0, sy1 = 0.0;
@@ -577,7 +577,7 @@ void main()
         float windBoost = mix(0.85, 1.35, smoothstep(0.0, 1.5, windMag));
         float surfEnergy = clamp(openSurf * windBoost, 0.0, 1.35);
         float vertDepth = waterDepth * max(baseNdotV, 0.28);
-        float shoreBand = (1.0 - smoothstep(0.0, 0.38, vertDepth)) * flatFactor * mix(0.08, 1.0, min(surfEnergy, 1.0));
+        float shoreBand = (1.0 - smoothstep(0.0, 0.38, vertDepth)) * flatFactor * min(surfEnergy, 1.0);
         float contactMask = max(shoreBand, obsEdge * (0.82 * min(surfEnergy, 1.0))) * flatFactor;
 
         // Fast early-out skips 6-tap multi-octave lace & foam shading on calm deep open water (~70% of pixels).
