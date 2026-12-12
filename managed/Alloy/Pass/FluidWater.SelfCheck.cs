@@ -1,0 +1,689 @@
+using System;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using CX.Alloy.Db;
+using CX.Framework;
+
+namespace CX.Alloy;
+
+internal static partial class FluidWater
+{
+    /// <summary>Off-device self-check for GPU fluid water CPU state: UBO layout, vertex stride,
+    /// knobs, quality tiers, FFT wind dirty tracking, clipmap snapping, substep capping,
+    /// wake movers, scene resets, and Rust water mesh subdivision.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void SelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "FluidWater.SelfCheck");
+        bool wasEnabled = Water.Enabled.V;
+        bool wasFluid = Water.Fluid.V;
+        string wasQuality = Water.FluidQuality.V;
+        bool wasSplashes = Water.Splashes.V;
+        float wasCaustics = Water.Caustics.V;
+        float wasFoam = Water.Foam.V;
+        float wasClarity = Water.Clarity.V;
+        bool wasImpOn = WorldImpulses.Enabled.V;
+        try
+        {
+            FluidBlock.Pin(check);
+            int vertBytes = Unsafe.SizeOf<CxFluidWaterVert>();
+            check.Expect(vertBytes == 36, $"CxFluidWaterVert is 36 B (got {vertBytes} B)");
+            int wetStepBytes = Unsafe.SizeOf<CxFluidWetStep>();
+            check.Expect(wetStepBytes == 32, $"CxFluidWetStep is 32 B (got {wetStepBytes} B)");
+            int flowBytes = Unsafe.SizeOf<CxFluidFlowParams>();
+            check.Expect(flowBytes == 32, $"CxFluidFlowParams is 32 B (got {flowBytes} B)");
+            CheckKnobsAndQuality(check);
+            CheckSnappingFftAndSubsteps(check);
+            CheckMoversAndSceneReset(check);
+            CheckSubdivision(check);
+            CheckSubmersionWetnessAndDrips(check);
+            CheckUnderwaterCameraAndSplitLens(check);
+            CheckMtrRiverFlow(check);
+            CheckGroundWetness(check);
+        }
+        finally
+        {
+            Water.Enabled.SetTransient(wasEnabled);
+            Water.Fluid.SetTransient(wasFluid);
+            Water.FluidQuality.SetTransient(wasQuality);
+            Water.Splashes.SetTransient(wasSplashes);
+            Water.Caustics.SetTransient(wasCaustics);
+            Water.Foam.SetTransient(wasFoam);
+            Water.Clarity.SetTransient(wasClarity);
+            WorldImpulses.Enabled.SetTransient(wasImpOn);
+            WorldImpulses.Reset();
+            Reset();
+        }
+        log.Info(check.Ok ? "FluidWater.SelfCheck: passed" : "FluidWater.SelfCheck: FAILED");
+    }
+
+    private static void CheckKnobsAndQuality(Checker check)
+    {
+        check.Expect(!Water.Fluid.Default, "water.fluid defaults off");
+        check.Expect(Water.Splashes.Default, "water.splashes defaults on");
+        check.Expect(FftTiles == 4 && FlagObsReady == 8,
+            $"FftTiles is 4 and FlagObsReady is 8 (got tiles={FftTiles}, flag={FlagObsReady})");
+        check.Expect(Water.Caustics.Default == 1f && Water.Caustics.Min == 0f && Water.Caustics.Max == 2f,
+            "water.caustics defaults to 1 over 0..2");
+        check.Expect(Water.Foam.Default == 1f && Water.Foam.Min == 0f && Water.Foam.Max == 2f,
+            "water.foam defaults to 1 over 0..2");
+        check.Expect(Water.Clarity.Default == 1f && Water.Clarity.Min == 0.2f && Water.Clarity.Max == 3f,
+            "water.clarity defaults to 1 over 0.2..3");
+        check.Expect(Water.FluidQuality.ChoiceCount == 3
+                  && Water.FluidQuality.RungValue(0) == "Low"
+                  && Water.FluidQuality.RungValue(1) == "Medium"
+                  && Water.FluidQuality.RungValue(2) == "High"
+                  && Water.FluidQuality.RungValue(3) == "High",
+            "water.fluid_quality ladders Low/Medium/High/High on effects quality");
+
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(false);
+        check.Expect(!Active && !SplashesActive, "Active and SplashesActive are false while water.fluid is off");
+        Water.Fluid.SetTransient(true);
+        Water.Splashes.SetTransient(true);
+        check.Expect(Active && SplashesActive, "Active and SplashesActive turn on live");
+        Water.Splashes.SetTransient(false);
+        check.Expect(Active && !SplashesActive, "water.splashes toggles live independently");
+        Water.Enabled.SetTransient(false);
+        check.Expect(!Active && !SplashesActive, "master water.enabled off stands fluid down");
+        Water.Enabled.SetTransient(true);
+        Water.Splashes.SetTransient(true);
+
+        Reset();
+        Water.FluidQuality.SetTransient("Low");
+        QualitySpec(out int lg, out float ls, out int lsub, out int lcap);
+        check.Expect(QualityTier == 0 && lg == 128 && ls == 32f && lsub == 1 && lcap == 2048
+                  && MathF.Abs(MaxEdgeMeters - 0.75f) < 1e-4f,
+            $"Low quality spec is 128/32/1/2048/edge 0.75m (got {lg}/{ls}/{lsub}/{lcap}/edge {MaxEdgeMeters:F2}m)");
+
+        Water.FluidQuality.SetTransient("Medium");
+        QualitySpec(out int mg, out float ms, out int msub, out int mcap);
+        check.Expect(QualityTier == 1 && mg == 256 && ms == 32f && msub == 2 && mcap == 4096
+                  && MathF.Abs(MaxEdgeMeters - 0.50f) < 1e-4f,
+            $"Medium quality spec is 256/32/2/4096/edge 0.50m (got {mg}/{ms}/{msub}/{mcap}/edge {MaxEdgeMeters:F2}m)");
+
+        Water.FluidQuality.SetTransient("High");
+        QualitySpec(out int hg, out float hs, out int hsub, out int hcap);
+        check.Expect(QualityTier == 2 && hg == 256 && hs == 64f && hsub == 2 && hcap == 8192
+                  && MathF.Abs(MaxEdgeMeters - 0.38f) < 1e-4f,
+            $"High quality spec is 256/64/2/8192/edge 0.38m (got {hg}/{hs}/{hsub}/{hcap}/edge {MaxEdgeMeters:F2}m)");
+        check.Expect(Describe().Contains("FFT 256x256", StringComparison.Ordinal),
+            $"Describe reports dual-cascade FFT dimensions (got {Describe()})");
+    }
+
+    private static void CheckSnappingFftAndSubsteps(Checker check)
+    {
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Water.FluidQuality.SetTransient("Medium"); // 256 over 32m => cellSize = 0.125m, snapCells = 16, snapWorld = 2.0m
+        Water.Splashes.SetTransient(true);
+        Reset();
+
+        var scene = new DbId(0xF101u);
+        Vector3 basePos = new(16.5f, 16.5f, 0f);
+        Frame(scene, 1, basePos, new Vector2(1f, 0f), 0.25f, 0.05f);
+        check.Expect(GridSize == 256 && ParticleCap == 4096 && PendingSubsteps == 2,
+            $"Medium caps dt=0.05s at 2 substeps (got {PendingSubsteps}, grid={GridSize}, cap={ParticleCap})");
+
+        bool initDirty = TakeFftInitDirty();
+        check.Expect(initDirty && !TakeFftInitDirty(), "initial frame marks FFT spectrum init dirty and TakeFftInitDirty clears it");
+        SetFftReady(true);
+        SetReferenceWaterZ(1.75f);
+
+        bool obsDirty = TakeObstacleCapture(out float ox, out float oy, out float oSpan, out float zBot, out float zTop);
+        check.Expect(obsDirty
+                  && !TakeObstacleCapture(out _, out _, out _, out _, out _)
+                  && MathF.Abs(oSpan - 32f) < 1e-4f
+                  && MathF.Abs(zBot - (1.75f - ObsZBelowM)) < 1e-4f
+                  && MathF.Abs(zTop - (1.75f + ObsZAboveM)) < 1e-4f,
+            $"initial reset triggers obstacle capture over 32m span and [-6,+10]m Z window (got span={oSpan}, z={zBot}..{zTop})");
+        SetObstacleReady(true);
+
+        PackBlock(out FluidBlock b0, 0, consumeReset: false);
+        PackBlock(out FluidBlock b1, 1, consumeReset: true);
+        check.Expect(FftReady && ObsReady
+                  && MathF.Abs(ox - b0.Origin.X) < 1e-4f && MathF.Abs(oy - b0.Origin.Y) < 1e-4f
+                  && (b0.Counts.Z & FlagReset) != 0
+                  && (b0.Counts.Z & FlagSplashes) != 0
+                  && (b0.Counts.Z & FlagFftReady) != 0
+                  && (b0.Counts.Z & FlagObsReady) != 0
+                  && b0.Shift.X == 0f && b0.Shift.Y == 0f
+                  && (b1.Counts.Z & FlagReset) == 0
+                  && (b1.Counts.Z & FlagFftReady) != 0
+                  && (b1.Counts.Z & FlagObsReady) != 0
+                  && b1.Shift.X == 0f && b1.Shift.Y == 0f,
+            "initial substep 0 sets FlagReset, FlagFftReady, and FlagObsReady while substep 1 clears FlagReset");
+        check.Expect(MathF.Abs(b0.Ocean.X - 48f) < 1e-4f
+                  && MathF.Abs(b0.Ocean.Y - 9f) < 1e-4f
+                  && MathF.Abs(b0.Ocean.Z - 1.15f) < 1e-4f
+                  && MathF.Abs(b0.Ocean.W - 1.75f) < 1e-4f
+                  && MathF.Abs(b0.Wind.W - 1f) < 1e-4f,
+            $"FluidBlock packs uFlOcean cascade scales, reference water Z, and wave scale (got {b0.Ocean})");
+
+        // Zero dt after reset schedules zero substeps and keeps FFT/obstacle clean under unchanged wind.
+        Frame(scene, 2, basePos, new Vector2(1f, 0f), 0f, 0f);
+        check.Expect(PendingSubsteps == 0 && !TakeFftInitDirty()
+                  && !TakeObstacleCapture(out _, out _, out _, out _, out _),
+            $"dt=0 after reset schedules 0 substeps and leaves FFT and obstacle capture clean (got {PendingSubsteps})");
+
+        // Small movement within the 2 m snap cell produces zero shift and leaves FFT/obstacle clean.
+        Frame(scene, 3, basePos + new Vector3(0.4f, 0.3f, 0f), new Vector2(1f, 0f), 0f, FixedDt);
+        PackBlock(out FluidBlock bSmall, 0, consumeReset: true);
+        check.Expect(PendingSubsteps == 1 && bSmall.Shift.X == 0f && bSmall.Shift.Y == 0f
+                  && (bSmall.Counts.Z & FlagReset) == 0 && !TakeFftInitDirty()
+                  && !TakeObstacleCapture(out _, out _, out _, out _, out _),
+            "sub-snap movement produces zero shift and does not re-dirty FFT or obstacle capture");
+
+        // Moving +2.0 m in X crosses exactly one snap cell (+16 integer texels on Medium) and dirties obstacle capture.
+        Frame(scene, 4, basePos + new Vector3(2.0f, 0.3f, 0f), new Vector2(1f, 0f), 0f, 0.05f);
+        PackBlock(out FluidBlock bSnap0, 0, consumeReset: false);
+        PackBlock(out FluidBlock bSnap1, 1, consumeReset: true);
+        check.Expect(bSnap0.Shift.X == 16f && bSnap0.Shift.Y == 0f
+                  && (bSnap0.Counts.Z & FlagReset) == 0
+                  && bSnap1.Shift.X == 0f && bSnap1.Shift.Y == 0f
+                  && !TakeFftInitDirty()
+                  && TakeObstacleCapture(out _, out _, out _, out _, out _)
+                  && !TakeObstacleCapture(out _, out _, out _, out _, out _),
+            $"2m move shifts exactly +16 texels on substep 0 ({bSnap0.Shift.X},{bSnap0.Shift.Y}), 0 on substep 1, and triggers obstacle capture");
+
+        // Changing wind direction/speed triggers FFT spectrum re-initialization and packs live wind into uFlWind.
+        Frame(scene, 5, basePos + new Vector3(2.0f, 0.3f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
+        PackBlock(out FluidBlock bWind, 0, consumeReset: true);
+        check.Expect(TakeFftInitDirty() && !TakeFftInitDirty()
+                  && MathF.Abs(bWind.Wind.Y - 1f) < 1e-4f && MathF.Abs(bWind.Wind.Z - 2f) < 1e-4f,
+            $"significant wind change marks FFT init dirty once and packs dir/speed (got {bWind.Wind})");
+
+        // Water level shift > 0.25m triggers obstacle re-capture.
+        SetReferenceWaterZ(2.5f);
+        check.Expect(TakeObstacleCapture(out _, out _, out _, out float zBot2, out float zTop2)
+                  && MathF.Abs(zBot2 - (2.5f - ObsZBelowM)) < 1e-4f
+                  && MathF.Abs(zTop2 - (2.5f + ObsZAboveM)) < 1e-4f,
+            "reference water Z shift past 0.25m marks obstacle capture dirty with updated Z range");
+
+        // Explicit MarkFftInitDirty schedules one re-synthesis.
+        MarkFftInitDirty();
+        check.Expect(TakeFftInitDirty() && !TakeFftInitDirty(),
+            "MarkFftInitDirty schedules one FFT spectrum rebuild");
+
+        // Teleporting past half the world span (> 16 m on Medium) triggers FlagReset, zeroes Shift, and dirties obstacle capture.
+        Frame(scene, 7, basePos + new Vector3(24f, 0f, 0f), new Vector2(0f, 2f), 0f, FixedDt);
+        PackBlock(out FluidBlock bJump, 0, consumeReset: true);
+        check.Expect((bJump.Counts.Z & FlagReset) != 0 && bJump.Shift.X == 0f && bJump.Shift.Y == 0f
+                  && TakeObstacleCapture(out _, out _, out _, out _, out _),
+            "teleport past half span sets FlagReset, zeroes Shift, and triggers obstacle capture");
+
+        // Decoupled 128 m obstacle bounds: area-wide lock for <= 112 m water keeps fountains covered at any player/camera distance.
+        ReadOnlySpan<FluidWaterBox> fountainBoxes =
+        [
+            new FluidWaterBox { MinX = 20f, MaxX = 32f, MinY = 20f, MaxY = 32f, WaterZ = 1.5f },
+        ];
+        SetWaterBoxes(fountainBoxes);
+        UpdateObstacleBounds(new Vector3(26f, 26f, 1.5f), new Vector3(26f, 20f, 8f));
+        bool lockedCap = TakeObstacleCapture(out float lox, out float loy, out float lspan, out _, out _);
+        PackBlock(out FluidBlock bLocked, 0, consumeReset: true);
+        check.Expect(lockedCap && MathF.Abs(lspan - ObsWorldSpanM) < 1e-4f
+                  && MathF.Abs(bLocked.ObsBounds.X - lox) < 1e-4f && MathF.Abs(bLocked.ObsBounds.Z - ObsWorldSpanM) < 1e-4f
+                  && 26f >= lox && 26f <= lox + lspan,
+            $"area water <= 112m locks 128m obstacle map around fountain center (ox={lox}, span={lspan})");
+        // Walking 50m away and zooming camera elsewhere keeps the fountain locked inside ObsBounds without re-capturing.
+        UpdateObstacleBounds(new Vector3(76f, 76f, 1.5f), new Vector3(85f, 85f, 12f));
+        check.Expect(!TakeObstacleCapture(out _, out _, out _, out _, out _),
+            "walking 50m away from an area-locked fountain keeps obstacle map locked with zero re-captures");
+
+        // Giant sea (> 112m water extent) tracks camera-weighted anchor and only re-captures past 18m drift.
+        ReadOnlySpan<FluidWaterBox> seaBoxes =
+        [
+            new FluidWaterBox { MinX = 0f, MaxX = 240f, MinY = 0f, MaxY = 240f, WaterZ = 0f },
+        ];
+        SetWaterBoxes(seaBoxes);
+        UpdateObstacleBounds(new Vector3(100f, 100f, 0f), new Vector3(100f, 100f, 10f));
+        check.Expect(TakeObstacleCapture(out float sox0, out _, out float sspan, out _, out _)
+                  && MathF.Abs(sspan - ObsWorldSpanM) < 1e-4f,
+            "giant sea (>112m) captures 128m camera-weighted obstacle map");
+        UpdateObstacleBounds(new Vector3(110f, 100f, 0f), new Vector3(110f, 100f, 10f));
+        check.Expect(!TakeObstacleCapture(out _, out _, out _, out _, out _),
+            "10m drift inside 18m deadzone does not re-capture obstacle map");
+        UpdateObstacleBounds(new Vector3(124f, 100f, 0f), new Vector3(124f, 100f, 10f));
+        check.Expect(TakeObstacleCapture(out float sox1, out _, out _, out _, out _) && sox1 > sox0 + 15f,
+            "24m drift past 18m deadzone re-centers 128m obstacle map");
+    }
+
+    private static void CheckMoversAndSceneReset(Checker check)
+    {
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Water.FluidQuality.SetTransient("High");
+        WorldImpulses.Enabled.SetTransient(true);
+        WorldImpulses.Reset();
+        Reset();
+
+        var sceneA = new DbId(0xF201u);
+        var sceneB = new DbId(0xF202u);
+
+        Frame(sceneA, 10, new Vector3(10f, 10f, 0f), Vector2.Zero, 0f, FixedDt);
+        _ = TakeFftInitDirty();
+        PackBlock(out _, 0, consumeReset: true);
+
+        // Moving player + an external walker wake should populate 2 movers.
+        WorldImpulses.WalkerWake(new Vector3(15f, 10f, 0f), new Vector3(16f, 10f, 0f));
+        Frame(sceneA, 11, new Vector3(10.5f, 10f, 0f), Vector2.UnitY, 0.5f, 0.05f);
+        PackBlock(out FluidBlock bMove, 0, consumeReset: true);
+        check.Expect(PendingSubsteps == 2 && bMove.Counts.X == 2 && bMove.MoverVel[0].X > 0.5f && bMove.Time.W == 0.5f,
+            $"High caps at 2 substeps and packs player + wake movers (substeps={PendingSubsteps}, movers={bMove.Counts.X})");
+
+        // Scene change resets sim state, marks FFT init + obstacle capture dirty, and forces a reset substep even with dt=0.
+        Frame(sceneB, 12, new Vector3(10.5f, 10f, 0f), Vector2.Zero, 0f, 0f);
+        PackBlock(out FluidBlock bScene, 0, consumeReset: true);
+        check.Expect(PendingSubsteps == 1 && (bScene.Counts.Z & FlagReset) != 0
+                  && bScene.Shift.X == 0f && bScene.Shift.Y == 0f && bScene.Time.Y == 0f
+                  && TakeFftInitDirty()
+                  && TakeObstacleCapture(out _, out _, out _, out _, out _),
+            "scene change resets simulation time, sets FlagReset, marks FFT and obstacle capture dirty, and schedules 1 init substep");
+    }
+
+    private static void CheckSubdivision(Checker check)
+    {
+        // 10m x 10m horizontal water tile (2 input triangles, 8-float mirror vertex layout).
+        float[] quadVerts =
+        [
+            0f,  0f, 1.25f,  0f, 0f, 1f,  0f, 0f,
+            10f, 0f, 1.25f,  0f, 0f, 1f,  1f, 0f,
+            10f, 10f, 1.25f, 0f, 0f, 1f,  1f, 1f,
+            0f,  10f, 1.25f, 0f, 0f, 1f,  0f, 1f,
+        ];
+        ushort[] quadIdx = [0, 1, 2, 0, 2, 3];
+        var outVerts = new CxFluidWaterVert[16384];
+
+        const float maxEdge = 0.50f;
+        uint exactCount = RustHost.FluidWaterSubdivCount(quadVerts, 8, 4, quadIdx, 1f, maxEdge);
+        int written = RustHost.FluidWaterSubdivide(quadVerts, 8, 4, quadIdx, 1f, maxEdge, 7f, outVerts);
+        check.Expect(exactCount == (uint)written,
+            $"exact dry-run subdiv count matches emitted vertices ({exactCount} == {written})");
+        uint steppedMm = RustHost.FluidWaterSubdivNextEdgeMm(380u, 1_500_000u, 1_048_576u);
+        check.Expect(steppedMm > 380u && RustHost.FluidWaterSubdivNextEdgeMm(500u, 400_000u, 1_048_576u) == 500u,
+            $"uniform edge stepper strictly coarsens when over budget (380mm -> {steppedMm}mm) and holds when within budget");
+        bool edgesOk = written > 6 && written % 3 == 0;
+        float worstEdge = 0f;
+        for (int v = 0; v < written && edgesOk; v += 3)
+        {
+            CxFluidWaterVert a = outVerts[v];
+            CxFluidWaterVert b = outVerts[v + 1];
+            CxFluidWaterVert c = outVerts[v + 2];
+            float e0 = EdgeLen(a, b);
+            float e1 = EdgeLen(b, c);
+            float e2 = EdgeLen(c, a);
+            float m = MathF.Max(e0, MathF.Max(e1, e2));
+            if (m > worstEdge) worstEdge = m;
+            if (m > maxEdge + 1e-4f || MathF.Abs(a.Pz - 1.25f) > 1e-5f || a.DrawSlot != 7f)
+                edgesOk = false;
+        }
+        check.Expect(edgesOk,
+            $"10m x 10m horizontal quad subdivides below {maxEdge:F2}m max edge (verts={written}, worstEdge={worstEdge:F3}m)");
+
+        // Vertical waterfall triangle passes through untouched (1 tri = 3 verts).
+        float[] waterfallVerts =
+        [
+            0f,  0f, 0f,   0f, -1f, 0f,  0f, 0f,
+            10f, 0f, 0f,   0f, -1f, 0f,  1f, 0f,
+            0f,  0f, 10f,  0f, -1f, 0f,  0f, 1f,
+        ];
+        ushort[] wfIdx = [0, 1, 2];
+        int wfWritten = RustHost.FluidWaterSubdivide(waterfallVerts, 8, 3, wfIdx, 1f, maxEdge, 4f, outVerts);
+        check.Expect(wfWritten == 3 && outVerts[0].DrawSlot == 4f,
+            $"vertical waterfall triangle stays unsubdivided (verts={wfWritten})");
+
+        // Tight non-multiple-of-3 output buffer truncates cleanly to a multiple of 3.
+        var tinyOut = new CxFluidWaterVert[11];
+        int tinyWritten = RustHost.FluidWaterSubdivide(quadVerts, 8, 4, quadIdx, 1f, maxEdge, 1f, tinyOut);
+        check.Expect(tinyWritten == 9, $"tiny subdivision buffer truncates to whole triangles (verts={tinyWritten})");
+    }
+
+    private static void CheckSubmersionWetnessAndDrips(Checker check)
+    {
+        // Verify ext2.y packing preserves CxOrm/CxFootprints low 4 bits and round-trips through IEEE-754 float.
+        bool packOk = true;
+        for (uint low = 0; low < 16u; low++)
+        {
+            if (RustHost.FluidWaterPackWetExt2Y(low, 0u, 3.25f) != low) packOk = false;
+            uint packed = RustHost.FluidWaterPackWetExt2Y(low, 60_000u, 2.15f);
+            uint back = (uint)(float)packed;
+            float decZ = (((int)((back >> 10) & 16383u) - 8192) * 0.05f);
+            if (packed >= (1u << 24) || back != packed || (back & 0xFu) != low
+                || ((back >> 4) & 63u) != 63u || MathF.Abs(decZ - 2.15f) > 0.051f)
+                packOk = false;
+        }
+        check.Expect(packOk, "FluidWaterPackWetExt2Y preserves bits 0..3 and round-trips 6-bit wetness + 14-bit wetTopZ in float32");
+
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        Water.Splashes.SetTransient(true);
+        Water.FluidQuality.SetTransient("Medium");
+        Reset();
+
+        DbId sc = SceneDb.Scenes.Alloc();
+        DbId wader = SceneDb.Objects.Alloc();
+        DbId bridgeWalker = SceneDb.Objects.Alloc();
+        if (sc.IsNull || wader.IsNull || bridgeWalker.IsNull)
+        {
+            if (!bridgeWalker.IsNull) SceneDb.Objects.Free(bridgeWalker);
+            if (!wader.IsNull) SceneDb.Objects.Free(wader);
+            if (!sc.IsNull) SceneDb.Scenes.Free(sc);
+            check.Expect(false, "allocated temporary SceneDb scene/objects for wetness self-check");
+            return;
+        }
+
+        int sci = sc.Index, wi = wader.Index, bi = bridgeWalker.Index;
+        DbList? prevList = SceneDb.SceneObjects[sci];
+        try
+        {
+            SceneDb.SceneIsWorld[sci] = true;
+            var list = new DbList();
+            list.Add(wader);
+            list.Add(bridgeWalker);
+            SceneDb.SceneObjects[sci] = list;
+
+            SceneDb.ObjKindOf[wi] = ObjKind.Model;
+            SceneDb.ObjScene[wi] = sc;
+            SceneDb.ObjVisible[wi] = true;
+            SceneDb.ObjFlags[wi] = ObjFlag.Creature;
+            SceneDb.ObjAttachTo[wi] = default;
+            SceneDb.ObjRunRoot[wi] = wader;
+            SceneDb.HitObjClass[wi] = 4;
+            SceneDb.ObjSphere[wi] = new Vector4(5f, 5f, 2.5f, 1.1f);
+            SceneDb.ObjWorld[wi] = Matrix4x4.CreateTranslation(5f, 5f, 1.70f); // ankle-deep in water at Z=2.0
+
+            SceneDb.ObjKindOf[bi] = ObjKind.Model;
+            SceneDb.ObjScene[bi] = sc;
+            SceneDb.ObjVisible[bi] = true;
+            SceneDb.ObjFlags[bi] = ObjFlag.Creature;
+            SceneDb.ObjAttachTo[bi] = default;
+            SceneDb.ObjRunRoot[bi] = bridgeWalker;
+            SceneDb.HitObjClass[bi] = 4;
+            SceneDb.ObjSphere[bi] = new Vector4(5f, 5f, 3.3f, 1.1f);
+            SceneDb.ObjWorld[bi] = Matrix4x4.CreateTranslation(5f, 5f, 2.50f); // dry bridge 0.5 m above water
+
+            ReadOnlySpan<FluidWaterBox> boxes = [new FluidWaterBox { MinX = 0f, MaxX = 10f, MinY = 0f, MaxY = 10f, WaterZ = 2.0f }];
+            SetWaterBoxes(boxes);
+
+            // Frame 1 (0.5 s): ankle-deep creature rapidly soaks; bridge walker stays completely dry.
+            Frame(sc, 100, new Vector3(5f, 5f, 1.70f), Vector2.Zero, 0f, 0.5f);
+            bool hasWader = TryGetWetState(wi, out float wet1, out float top1, out float drip1, out bool inW1);
+            float packedBridge = PackExt2Y(5f, bi);
+            float packedWader = PackExt2Y(5f, wi);
+            uint packedBits = (uint)(int)packedWader;
+            check.Expect(!IsObjectWet(bi) && packedBridge == 5f,
+                $"creature on dry bridge above water stays dry (packedBridge={packedBridge})");
+            check.Expect(hasWader && inW1 && MathF.Abs(wet1 - 1f) < 1e-4f && drip1 == 0f
+                      && MathF.Abs(top1 - 2.15f) < 0.02f
+                      && (packedBits & 0xFu) == 5u && ((packedBits >> 4) & 63u) == 63u,
+                $"ankle-deep wading soaks in 0.5s with waterline at waterZ+0.15m (wet={wet1:F2}, topZ={top1:F2}, inW={inW1}, drip={drip1:F2})");
+
+            // Frame 2: wade waist-deep (1.0 m below waterZ) -> relative wet line rises to 1.15 m.
+            SceneDb.ObjWorld[wi] = Matrix4x4.CreateTranslation(5f, 5f, 1.00f);
+            Frame(sc, 101, new Vector3(5f, 5f, 1.00f), Vector2.Zero, 0f, 0.1f);
+            TryGetWetState(wi, out _, out float topDeep, out _, out bool inWDeep);
+            check.Expect(inWDeep && MathF.Abs(topDeep - 2.15f) < 0.02f,
+                $"waist-deep wading raises relative wet height to 1.15m (topZ={topDeep:F2})");
+
+            // Frame 3: climb onto dry bank at Z=3.0 -> stops being inWater, starts dripping, packs negative-radius mover.
+            SceneDb.ObjWorld[wi] = Matrix4x4.CreateTranslation(15f, 5f, 3.00f);
+            Frame(sc, 102, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 0.05f);
+            TryGetWetState(wi, out float wetExit, out float topExit, out float dripExit, out bool inWExit);
+            PackBlock(out FluidBlock fbDrip, 0, consumeReset: true);
+            bool foundDripMover = false;
+            for (int m = 0; m < fbDrip.Counts.X && m < MaxMovers; m++)
+            {
+                if (fbDrip.MoverPos[m].W < -0.01f && fbDrip.MoverVel[m].Y > 0.9f && fbDrip.MoverVel[m].Z > 0.9f)
+                {
+                    foundDripMover = MathF.Abs(fbDrip.MoverPos[m].X - 15f) < 1e-3f
+                                  && MathF.Abs(fbDrip.MoverVel[m].X - 4.15f) < 0.05f;
+                    break;
+                }
+            }
+            check.Expect(!inWExit && HasActiveDrips && wetExit > 0.98f && dripExit > 0.95f
+                      && MathF.Abs(topExit - 4.15f) < 0.02f && foundDripMover,
+                $"emerging onto dry land activates dripping mover with world wetTopZ=baseZ+1.15m (wet={wetExit:F3}, topZ={topExit:F2}, drip={dripExit:F3}, mover={foundDripMover})");
+
+            // Dry for 30 s: wetness ~0.50, drip rate ~0.25 (quadratic taper).
+            for (int s = 0; s < 30; s++)
+                Frame(sc, 103 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
+            TryGetWetState(wi, out float wetMid, out _, out float dripMid, out _);
+            check.Expect(MathF.Abs(wetMid - 0.50f) < 0.03f && MathF.Abs(dripMid - 0.25f) < 0.04f && HasActiveDrips,
+                $"after 30s drying wetness is ~0.50 and drip rate tapers quadratically to ~0.25 (wet={wetMid:F3}, drip={dripMid:F3})");
+
+            // Dry for another 30 s: completely dry and evicted cleanly.
+            for (int s = 0; s < 30; s++)
+                Frame(sc, 133 + s, new Vector3(15f, 5f, 3.00f), Vector2.Zero, 0f, 1.0f);
+            check.Expect(!HasAnyWet && !HasActiveDrips && !IsObjectWet(wi) && PackExt2Y(5f, wi) == 5f,
+                $"after 60s total drying object returns cleanly to dry (wetCount={WetObjectCount}, drips={HasActiveDrips})");
+        }
+        finally
+        {
+            Reset();
+            SceneDb.SceneObjects[sci] = prevList;
+            SceneDb.SceneIsWorld[sci] = false;
+            SceneDb.ObjVisible[wi] = false;
+            SceneDb.ObjVisible[bi] = false;
+            SceneDb.ObjFlags[wi] = ObjFlag.None;
+            SceneDb.ObjFlags[bi] = ObjFlag.None;
+            SceneDb.ObjKindOf[wi] = ObjKind.Free;
+            SceneDb.ObjKindOf[bi] = ObjKind.Free;
+            SceneDb.ObjScene[wi] = default;
+            SceneDb.ObjScene[bi] = default;
+            SceneDb.ObjRunRoot[wi] = default;
+            SceneDb.ObjRunRoot[bi] = default;
+            SceneDb.HitObjClass[wi] = 0;
+            SceneDb.HitObjClass[bi] = 0;
+            SceneDb.Objects.Free(bridgeWalker);
+            SceneDb.Objects.Free(wader);
+            SceneDb.Scenes.Free(sc);
+        }
+    }
+
+    private static void CheckUnderwaterCameraAndSplitLens(Checker check)
+    {
+        // Direct Rust FFI contracts: submersion fraction, 4.5 s wet-lens timer, and activation gate.
+        uint subHigh = RustHost.FluidWaterCameraSubmergeFracMilli(5_000, 2_000, 200, 650);
+        uint subHalf = RustHost.FluidWaterCameraSubmergeFracMilli(2_000, 2_000, 200, 650);
+        uint subDeep = RustHost.FluidWaterCameraSubmergeFracMilli(0, 2_000, 200, 650);
+        check.Expect(subHigh == 0u && subHalf == 500u && subDeep == 1_000u,
+            $"camera_submerge_frac_milli maps high/waterline/deep to 0/500/1000 (got {subHigh}/{subHalf}/{subDeep})");
+
+        uint soaked = RustHost.FluidWaterStepCameraLensWet(0u, 500u, 300u);
+        uint soakedCap = RustHost.FluidWaterStepCameraLensWet(soaked, 1_000u, 1_000u);
+        uint dryMid = RustHost.FluidWaterStepCameraLensWet(soaked, 0u, 2_000u);
+        uint dryEnd = RustHost.FluidWaterStepCameraLensWet(dryMid, 0u, 2_500u);
+        check.Expect(soaked == 4_500u && soakedCap == 4_500u && dryMid == 2_500u && dryEnd == 0u,
+            $"step_camera_lens_wet saturates at 4500ms and decays linearly to 0 (got {soaked}/{soakedCap}/{dryMid}/{dryEnd})");
+
+        bool dryLandOff = !RustHost.FluidWaterCameraUnderwaterActive(false, 0, 2_000, 200, 650, 0u);
+        bool dryLandWetOn = RustHost.FluidWaterCameraUnderwaterActive(false, 9_000, 2_000, 200, 650, 100u);
+        bool highOverOff = !RustHost.FluidWaterCameraUnderwaterActive(true, 5_000, 2_000, 200, 650, 0u);
+        bool nearCrestOn = RustHost.FluidWaterCameraUnderwaterActive(true, 3_000, 2_000, 200, 650, 0u);
+        check.Expect(dryLandOff && dryLandWetOn && highOverOff && nearCrestOn,
+            "camera_underwater_active respects dry-land, wet-lens runoff, and wave-crest margin");
+
+        bool wasEnabled = Water.Enabled.V;
+        bool wasFluid = Water.Fluid.V;
+        bool wasWetLens = Water.WetLens.V;
+        try
+        {
+            check.Expect(Water.WetLens.Default, "water.wet_lens defaults on");
+            Water.Enabled.SetTransient(true);
+            Water.Fluid.SetTransient(true);
+            Water.WetLens.SetTransient(true);
+            Reset();
+
+            const float waterZ = 2.0f;
+            const float near = 0.25f;
+            const float fovY = 1.0f;
+            ReadOnlySpan<FluidWaterBox> boxes =
+            [
+                new FluidWaterBox { MinX = 0f, MaxX = 10f, MinY = 0f, MaxY = 10f, WaterZ = waterZ },
+            ];
+            SetWaterBoxes(boxes);
+
+            // Over dry land: inactive and not near water.
+            UpdateCamera(new Vector3(25f, 5f, 1.0f), near, fovY, 0.05f);
+            check.Expect(!CameraOverWater && !CameraUnderwaterActive && !CameraNearWater
+                      && CameraSubmergeFrac == 0f && CameraLensWet == 0f,
+                $"dry-land camera stays inactive (over={CameraOverWater}, active={CameraUnderwaterActive}, near={CameraNearWater})");
+
+            // 5 m above water: over water, not underwater or near water.
+            UpdateCamera(new Vector3(5f, 5f, waterZ + 5.0f), near, fovY, 0.05f);
+            check.Expect(CameraOverWater && !CameraUnderwaterActive && !CameraNearWater
+                      && MathF.Abs(CameraWaterZ - waterZ) < 1e-4f
+                      && CameraSubmergeFrac == 0f && CameraLensWet == 0f,
+                $"camera 5m above water reports overWater without activating underwater pass (over={CameraOverWater}, active={CameraUnderwaterActive})");
+
+            // 25 cm above water: still over water, but dry air stays completely unmuffled (0).
+            UpdateCamera(new Vector3(5f, 5f, waterZ + 0.25f), near, fovY, 0.05f);
+            check.Expect(CameraOverWater && CameraAudioMuffle == 0f,
+                $"camera 25cm above water keeps audio muffle at 0 (muffle={CameraAudioMuffle:F3})");
+
+            // Exact water surface: split-lens active with ~0.5 submersion, ~0.5 audio muffle, and soaking lens.
+            UpdateCamera(new Vector3(5f, 5f, waterZ), near, fovY, 0.1f);
+            check.Expect(CameraOverWater && CameraUnderwaterActive && CameraNearWater
+                      && MathF.Abs(CameraSubmergeFrac - 0.5f) < 1e-3f
+                      && MathF.Abs(CameraAudioMuffle - 0.5f) < 1e-3f && CameraLensWet > 0f,
+                $"camera at exact water surface activates split-lens (sub={CameraSubmergeFrac:F3}, muffle={CameraAudioMuffle:F3}, wet={CameraLensWet:F3})");
+
+            // Shallow submersion (16 cm below surface): already hits full audio muffle=1 even in shallow streams.
+            UpdateCamera(new Vector3(5f, 5f, waterZ - 0.16f), near, fovY, 0.1f);
+            check.Expect(CameraUnderwaterActive && MathF.Abs(CameraAudioMuffle - 1f) < 1e-4f,
+                $"shallow 16cm underwater camera reaches full audio muffle=1 (muffle={CameraAudioMuffle:F3})");
+
+            // Submerged 1.5 m below surface: fully submerged, full audio muffle, and fully soaked lens.
+            UpdateCamera(new Vector3(5f, 5f, waterZ - 1.5f), near, fovY, 0.5f);
+            check.Expect(CameraUnderwaterActive && CameraNearWater
+                      && MathF.Abs(CameraSubmergeFrac - 1f) < 1e-4f
+                      && MathF.Abs(CameraAudioMuffle - 1f) < 1e-4f
+                      && MathF.Abs(CameraLensWet - 1f) < 1e-4f,
+                $"submerged camera saturates submerge=1, muffle=1, lensWet=1 (sub={CameraSubmergeFrac:F3}, muffle={CameraAudioMuffle:F3}, wet={CameraLensWet:F3})");
+
+            // Emerge 4 m above water: wet-lens runoff keeps pass active for 2 s, then dries cleanly to 0 by 5 s.
+            Vector3 emerged = new(5f, 5f, waterZ + 4.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            check.Expect(CameraUnderwaterActive && !CameraNearWater && CameraSubmergeFrac == 0f
+                      && CameraAudioMuffle == 0f && CameraLensWet > 0f,
+                $"emerging camera drops audio muffle to 0 immediately while lens runoff stays active (active={CameraUnderwaterActive}, muffle={CameraAudioMuffle:F3}, wet={CameraLensWet:F3})");
+
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            UpdateCamera(emerged, near, fovY, 1.0f);
+            check.Expect(!CameraUnderwaterActive && CameraLensWet == 0f,
+                $"camera lens dries cleanly to 0 and deactivates after 5s dry time (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+
+            // With water.wet_lens off, underwater & split-lens still activate, but lens wetness stays 0 and
+            // surfacing immediately turns off the underwater pass with zero droplet runoff.
+            Water.WetLens.SetTransient(false);
+            UpdateCamera(new Vector3(5f, 5f, waterZ - 1.5f), near, fovY, 0.5f);
+            check.Expect(CameraUnderwaterActive && CameraNearWater && CameraLensWet == 0f,
+                $"water.wet_lens=0 keeps underwater optics active while suppressing lens wetness (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+            UpdateCamera(emerged, near, fovY, 0.05f);
+            check.Expect(!CameraUnderwaterActive && CameraLensWet == 0f,
+                $"water.wet_lens=0 deactivates immediately upon surfacing (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+        }
+        finally
+        {
+            Water.Enabled.SetTransient(wasEnabled);
+            Water.Fluid.SetTransient(wasFluid);
+            Water.WetLens.SetTransient(wasWetLens);
+            Reset();
+        }
+    }
+
+    private static void CheckMtrRiverFlow(Checker check)
+    {
+        // Null/non-fluid MTR defaults to stationary auto mode (zero flow, mode=0, hasFlowMap=0).
+        ResolveFlow(null, out Vector4 f0, out Vector4 t0, out string fm0);
+        check.Expect(f0 == Vector4.Zero && t0 == new Vector4(1f, 1f, 0f, 0f) && fm0.Length == 0,
+            $"null MTR resolves to neutral stationary auto flow (flow={f0}, tune={t0})");
+
+        // 2-float velocity vector in channel space stays in auto mode (0, openness-gated on GPU) with default turbulence 0.65.
+        ReadOnlySpan<byte> riverMtr =
+            "bitmap ttd01_water01\nparameter float cx_fluid_flow 0.0 -1.4\nparameter float cx_fluid_foam 1.25\n"u8;
+        MtrDef mRiver = MtrDef.Parse(riverMtr, "ttd01_water01");
+        ResolveFlow(mRiver, out Vector4 fR, out Vector4 tR, out string fmR);
+        check.Expect(mRiver.HasFluidParams
+                  && MathF.Abs(fR.X) < 1e-4f && MathF.Abs(fR.Y - (-1f)) < 1e-4f
+                  && MathF.Abs(fR.Z - 1.4f) < 1e-4f && fR.W == 0f
+                  && MathF.Abs(tR.X - 0.65f) < 1e-4f && MathF.Abs(tR.Y - 1.25f) < 1e-4f
+                  && tR.Z == 0f && tR.W == 0f && fmR.Length == 0,
+            $"2-float channel MTR normalizes dir, keeps auto openness-gated mode (0), and applies foam (flow={fR}, tune={tR})");
+
+        // 3-float world-space explicit river (mode=2) + optional texture12 flowmap + explicit turbulence.
+        ReadOnlySpan<byte> flowMapMtr =
+            "texture12 my_river_flow\nparameter float cx_fluid_flow 3.0 4.0 2.5\nparameter int cx_fluid_flow_space 2\nparameter int cx_fluid_mode 2\nparameter float cx_fluid_turbulence 1.3\n"u8;
+        MtrDef mWorld = MtrDef.Parse(flowMapMtr, "world_river");
+        ResolveFlow(mWorld, out Vector4 fW, out Vector4 tW, out string fmW);
+        check.Expect(mWorld.HasFluidParams && fmW == "my_river_flow"
+                  && MathF.Abs(fW.X - 0.6f) < 1e-4f && MathF.Abs(fW.Y - 0.8f) < 1e-4f
+                  && MathF.Abs(fW.Z - 2.5f) < 1e-4f && fW.W == 2f
+                  && MathF.Abs(tW.X - 1.3f) < 1e-4f && tW.Z == 2f && tW.W == 1f,
+            $"3-float world-space river MTR + texture12 packs normalized flow, forced river mode (2), and flowmap flag (flow={fW}, tune={tW}, map={fmW})");
+
+        // Explicit calm pond override (mode=1), ocean override (mode=3), UV space (3), and solver iteration bounds.
+        MtrDef mCalm = MtrDef.Parse("parameter int cx_fluid_mode 1\n"u8, "calm_pond");
+        ResolveFlow(mCalm, out _, out Vector4 tCalm, out _);
+        MtrDef mOcean = MtrDef.Parse("parameter int cx_fluid_mode 3\n"u8, "open_ocean");
+        ResolveFlow(mOcean, out _, out Vector4 tOcean, out _);
+        MtrDef mUv = MtrDef.Parse("parameter float cx_fluid_flow 0.0 -1.0 1.2\nparameter int cx_fluid_flow_space 3\n"u8, "uv_ribbon");
+        ResolveFlow(mUv, out Vector4 fUv, out _, out _);
+        int flowIters = RustHost.FluidWaterFlowSolverIters(FlowFieldSize);
+        check.Expect(tCalm.Z == 1f && tOcean.Z == 3f && fUv.W == 3f && flowIters == 96 && (flowIters & 1) == 0,
+            $"explicit calm (1), ocean (3), UV space (3), and even solver iters (96) hold (calm={tCalm.Z}, ocean={tOcean.Z}, uvSpace={fUv.W}, iters={flowIters})");
+
+        // Focus river selection packs nearest flowing box velocity into FluidBlock.River.
+        Water.Enabled.SetTransient(true);
+        Water.Fluid.SetTransient(true);
+        ReadOnlySpan<FluidWaterBox> riverBoxes =
+        [
+            new FluidWaterBox
+            {
+                MinX = 10f, MaxX = 20f, MinY = 10f, MaxY = 20f, WaterZ = 0.5f,
+                FlowVx = 0f, FlowVy = -1.6f, FlowTurb = 0.8f, FlowFoam = 1.2f,
+            },
+        ];
+        SetWaterBoxes(riverBoxes);
+        UpdateRiverFocus(new Vector3(15f, 15f, 0.5f));
+        PackBlock(out FluidBlock bRiv, 0, consumeReset: false);
+        check.Expect(MathF.Abs(bRiv.River.X) < 1e-4f && MathF.Abs(bRiv.River.Y - (-1.6f)) < 1e-4f
+                  && MathF.Abs(bRiv.River.Z - 0.8f) < 1e-4f && MathF.Abs(bRiv.River.W - 1.2f) < 1e-4f,
+            $"UpdateRiverFocus packs focus river velocity into uFlRiver (got {bRiv.River})");
+
+        UpdateRiverFocus(new Vector3(80f, 80f, 0.5f));
+        PackBlock(out FluidBlock bDry, 0, consumeReset: false);
+        check.Expect(bDry.River == Vector4.Zero,
+            $"UpdateRiverFocus clears uFlRiver when focus is far from flowing boxes (got {bDry.River})");
+    }
+
+    private static void CheckGroundWetness(Checker check)
+    {
+        string wetCs = ShaderSource.Get(ShdWetCs + ".glsl");
+        string partCs = ShaderSource.Get(ShdPartCs + ".glsl");
+        string litHead = ShaderSource.Get("cx_ownlit_head.glsl");
+        string litSplice = ShaderSource.Get("cx_wx_litsplice.glsl");
+        check.Expect(wetCs.Contains("CX_FLUID_GROUND_DRY_S = 60.0")
+                  && wetCs.Contains("layout(rg16f, binding = 0) uniform writeonly image2D uFlGroundWetOut;"),
+            "cx_flwet_cs declares RG16F ground-wetness output and 60 s drying constant");
+        check.Expect(partCs.Contains("layout(rg16f, binding = 0) uniform image2D uFlGroundWetOut;")
+                  && partCs.Contains("CxPartStampWet("),
+            "cx_flpart_cs stamps landing splashes, puddles, foam wash, and body drips into uFlGroundWetOut");
+        check.Expect(litHead.Contains($"layout(binding = {TextureSlots.FluidGroundWet}) uniform sampler2D uFlGroundWet;")
+                  && litHead.Contains("uFlOrigin"),
+            $"cx_ownlit_head declares uFlGroundWet on unit {TextureSlots.FluidGroundWet} and includes CxFluid");
+        check.Expect(litSplice.Contains("texture(uFlGroundWet,")
+                  && litSplice.Contains("d.emi.w >= -0.5 && (slots & CX_SLOT_NOWET) == 0"),
+            "cx_wx_litsplice shades wave-washed ground wetness on non-creature surfaces while honouring CX_SLOT_NOWET");
+    }
+
+    private static float EdgeLen(CxFluidWaterVert a, CxFluidWaterVert b)
+    {
+        float dx = b.Px - a.Px;
+        float dy = b.Py - a.Py;
+        float dz = b.Pz - a.Pz;
+        return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+    }
+}

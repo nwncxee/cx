@@ -14,4 +14,8 @@ public static unsafe partial class EngineLayout
     /// The constructor zeroes it and only the destructor -- an <c>atexit</c> that never joins the thread --
     /// writes 1, which is why CX writes it first.</summary>
     public static readonly int StreamThreadStop = Field<int>("CExoSoundStreamThread", "stop");
+
+    /// <summary>CExoStreamingSoundSourceInternal -&gt; OpenAL <c>ALuint</c> source handle at +0x0 on both
+    /// Linux (<c>SetVolume</c> @0x577790) and Windows (<c>Pause</c> rva 0x1df0e0).</summary>
+    public static readonly int StreamInternalSource = Field<uint>("CExoStreamingSoundSourceInternal", "source");
 }

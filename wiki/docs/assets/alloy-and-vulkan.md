@@ -10,7 +10,7 @@
 Alloy brings modern lighting, atmosphere, and GPU performance improvements to existing NWN areas and modules:
 
 - **Lighting & shadows:** Real-time shadows, physically based material response, HDR rendering, and bloom.
-- **Atmosphere & weather:** Volumetric fog, per-area air effects and ground mist, improved wind physics, rain/snow that visibly wets or covers exposed surfaces, and creature footprints on snow, sand, dirt, and mud.
+- **Atmosphere & weather:** Volumetric fog, per-area air effects and ground mist, GPU fluid water simulation, improved wind physics, rain/snow that visibly wets or covers exposed surfaces, and creature footprints on snow, sand, dirt, and mud.
 - **World & performance:** Denser grass, GPU texture streaming, and lower CPU draw overhead.
 - **Server UI extras:** Custom NUI window backgrounds/fades and custom lighting inside 3D model views.
 
@@ -40,6 +40,6 @@ When you start customizing how areas, armor, or spells look, it helps to separat
 
 ## Where to go next
 
-- Want to see one of Alloy's flagship atmosphere features in action? Read [Air and Ground Mist](air-and-ground-mist.md).
+- Want to see one of Alloy's flagship atmosphere features in action? Read [Air and Ground Mist](air-and-ground-mist.md) or [Fluid Simulation](fluid-simulation.md).
 - Want to tune how armor, stone, water, or cloth react to light and weather? Read [MTR Additions](mtr-additions.md).
 - Ready to write custom GPU effects? Jump to [Custom Shaders](../shaders/index.md).

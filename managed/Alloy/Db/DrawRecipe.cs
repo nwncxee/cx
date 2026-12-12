@@ -812,7 +812,8 @@ internal static unsafe partial class DrawRecipe
     private static bool DeclaredWater(MeshDef mesh, MtrDef? mtr)
     {
         if (mesh.RenderHint.Equals("water", StringComparison.OrdinalIgnoreCase)) return true;
-        return mtr != null && mtr.SampleFramebuffer == AlloyCensus.SampleFbWater;
+        if (mtr != null && mtr.SampleFramebuffer == AlloyCensus.SampleFbWater) return true;
+        return mtr != null && mtr.HasFluidParams && mtr.ShaderFs.Length == 0;
     }
 
     /// <summary>Re-ask the class -- and the latched bumpy-shiny half of

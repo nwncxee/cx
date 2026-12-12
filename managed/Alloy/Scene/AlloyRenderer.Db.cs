@@ -1019,12 +1019,20 @@ public sealed unsafe partial class AlloyRenderer
             | (_oCls[i] == (byte)AlloyClass.Blended && _oBone[i] >= 0 && CasterContentFeature(i, blended: true) != 0 ? (1 << 15) : 0));
         bool castChanged = fresh || _sphDirty.CastKey[i] != castKey;
 
+        float prevExt2Y = r.Ext.Ext2.Y;
         if (fresh) DbWriteStable(ref r, i);
+        bool wetMoved = false;
+        if (f.Lit)
+        {
+            float wantExt2Y = FluidWater.PackExt2Y(_oParam[i].Ext.Ext2.Y, WetRootObj(o));
+            wetMoved = prevExt2Y != wantExt2Y;
+            r.Ext.Ext2.Y = wantExt2Y;
+        }
         // #302's mover level, stamped HERE as well as in StageDbPart: this fold write consumes the move, so the
         // stage that runs after it in the same frame sees the model already in place and would never stamp it.
         var (casterMoved, moverMoved) = MoveLevels(in r.Model, in f.Model);
         bool moved = WritePerFrame(ref r, in f, roll: true, fresh: fresh);
-        if (fresh || moved) MarkRecordDirty(i);
+        if (fresh || moved || wetMoved) MarkRecordDirty(i);
         if (casterMoved || enrolledNew) _recMovedAt[i] = _frameSeq;
         if (moverMoved) _mvMovedAt[i] = _frameSeq;
         _gate[i].RecGen = _recEpoch; _gate[i].RecEnroll = _gate[i].EnrollGen; _gate[i].RecFrame = _frameSeq;

@@ -103,6 +103,19 @@ internal static class TextureSlots
     /// <summary>The standing water the deferred twin records, read by the SPLASH vertex stage at each landing point:
     /// the map block's second unit, beside <see cref="CoverDepth"/> and for its reason.</summary>
     internal const uint WxStand = MapBase + 1;
+    /// <summary>Fluid water layered interactive ripple grid, dual-cascade FFT ocean displacement/normal maps,
+    /// scene environment map, baked obstacle heightmap, and compute-only ortho depth captures on the material-map
+    /// block (<see cref="MapBase"/>..+6), which the fluid compute and water stages do not otherwise bind.
+    /// <see cref="FluidWaterDep"/> shares <see cref="MapBase"/> because only <c>cx_flobs_cs</c> reads it.</summary>
+    internal const uint FluidSim = MapBase,
+                        FluidOceanC0 = MapBase + 1,
+                        FluidOceanC0N = MapBase + 2,
+                        FluidOceanC1 = MapBase + 3,
+                        FluidEnv = MapBase + 4,
+                        FluidObstacle = MapBase + 5,
+                        FluidSolidDep = MapBase + 6,
+                        FluidFlowMap = MapBase + 6,
+                        FluidWaterDep = MapBase;
     /// <summary>The scene depth the soft-particle fade and the splash contact test read.</summary>
     internal const uint SceneDepth = 15;
     /// <summary>The three G-buffer lanes and the frame depth (ADR 0029), read by the DEFERRED COMPUTE program
@@ -166,6 +179,13 @@ internal static class TextureSlots
     /// below is spent in the lit bracket -- and declared with <c>layout(binding)</c> in <c>cx_plt.glsl</c>,
     /// which IS the unit: nothing assigns it by name.</summary>
     internal const uint PltPalette = 19;
+    /// <summary>Baked 128x128 2D Laplace channel-flow velocity field (<c>uFlFlowField</c>, RGBA16F),
+    /// read by <c>cx_flwater_fs</c> and <c>cx_flrip_cs</c> so rivers bend smoothly around banks with zero tile seams.</summary>
+    internal const uint FluidFlowField = 20;
+    /// <summary>Fluid water wave-spillage and overflow ground-wetness clipmap (<c>uFlGroundWet</c>, RG16F:
+    /// <c>R = wetness [0..1]</c>, <c>G = wetness * wetTopZ</c>), read by the lit stage alongside <see cref="WetMap"/>
+    /// so wave-washed shores, splashed quays, and overtopping puddles darken and shine while drying over 60 s.</summary>
+    internal const uint FluidGroundWet = 28;
 
     /// <summary>The volumetric fog's integrated volume (<see cref="FogVolume"/>), read by every stage that fogs, and its
     /// lighting pass's history between the two dispatches. Past the per-stage budget's indices on purpose: every unit
@@ -333,6 +353,9 @@ internal static class TextureSlots
         check.Expect(SmaaStage.BlendStageFs.Contains("uniform sampler2D uBlend;"), "uBlend (aa stage)");
         check.Expect(AlloyRenderer.OwnedLitFsHead.Contains("uniform sampler2D uSsao;"), $"{Ssao} uSsao (lit program)");
         check.Expect(AlloyRenderer.OwnedLitFsHead.Contains($"layout(binding = {LightRec}) uniform usampler2D uLightRec;"), $"{LightRec} uLightRec (lit program)");
+        check.Expect(AlloyRenderer.OwnedLitFsHead.Contains($"layout(binding = {FluidGroundWet}) uniform sampler2D uFlGroundWet;")
+          && litDecls.Contains($"layout(binding = {FluidGroundWet}) uniform sampler2D uFlGroundWet;"),
+          $"{FluidGroundWet} uFlGroundWet (lit program)");
         check.Expect(AlloyRenderer.OwnedLitFsHead.Contains("uniform sampler2D uSceneDepth;"), $"{SsaoDepth} uSceneDepth (lit program)");
         check.Expect(GrassField.GrassVs.Contains("uniform sampler2D uPushTex;"), $"{GrassPush} uPushTex (grass program)");
         check.Expect(GrassField.GrassFsHead.Contains("uniform sampler2D uGround;"), $"{GrassGround} uGround (grass program)");

@@ -335,6 +335,13 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
         cl.EndLabel();
+        if (!FluidWater.Active) VkFluidWaterRelease(vk);
+        if (!_capturing && FluidWater.Active)
+        {
+            VkFluidEnsureWaterBoxes(vk, cl, s, log);
+            float fovY = proj.M22 != 0f ? 2f * MathF.Atan(1f / MathF.Abs(proj.M22)) : 1.0f;
+            FluidWater.UpdateCamera(EyePos, near, fovY);
+        }
         if (water)
         {
             cl.BeginLabel("water"u8);
@@ -343,13 +350,28 @@ public sealed unsafe partial class AlloyRenderer
             arena0 = s.ArenaUsed;
             b = new VkBound { Fmt = -1, Tex = -1 };
             VkPassStart(side, w, h);
-            ok &= VkWaterIssue(side, ref b, _gBlendEnd, _gWaterEnd, vp, viewport, near, far, indirect);
+            ok &= VkWaterIssue(side, ref b, _gBlendEnd, _gWaterEnd, vp, viewport, near, far, indirect, out bool drewStockWater);
             if (!ok) return false;
             ReadOnlySpan<ImageId> snap = [_vkWater.Col, _vkWater.Dep];
             if (_vkWater.Ready) cl.ReadImages(snap);
-            VkFlushPass(cl, side, arena0, in forward);
-            VkWaterDone();
+            if (drewStockWater) VkFlushPass(cl, side, arena0, in forward);
+            VkFluidWaterPass(vk, cl, s, in vp, viewport, near, far, log);
             cl.EndLabel();
+            if (FluidWater.SplashesActive)
+            {
+                if (FluidWater.HasActiveDrips) _vkFluid.DripTailFrames = 120;
+                cl.BeginLabel("fluid splashes"u8);
+                VkFluidSplashPass(vk, cl, s, in vp, in view, viewport, near, far, log);
+                cl.EndLabel();
+            }
+            VkWaterDone();
+        }
+        else if (!_capturing && FluidWater.Active)
+        {
+            if (FluidWater.CameraUnderwaterActive && !_vkFluid.FftInitialized && VkFluidWaterProgramEnsure(vk, log))
+                VkFluidWaterStep(vk, cl, s, log);
+            if (FluidWater.SplashesActive && (FluidWater.HasActiveDrips || _vkFluid.DripTailFrames > 0))
+                VkFluidDripOnlyPass(vk, cl, s, w, h, in vp, in view, viewport, near, far, log);
         }
         if (!_capturing && _gWaterEnd < groups)
         {
@@ -397,6 +419,8 @@ public sealed unsafe partial class AlloyRenderer
             bool invOk = Matrix4x4.Invert(vp, out Matrix4x4 invVp);
             s.MainInvVp = invOk ? invVp : default;
             SkyInvVp = SkyDomeDrew && invOk ? invVp : default;
+            if (FluidWater.Active && FluidWater.CameraUnderwaterActive)
+                VkFluidUnderwaterPass(vk, cl, s, w, h, in view, viewport, near, far, log);
         }
         Matrix4x4 vpJ = vp, vpC = vpClean, pj = proj, vw = view;
         ToonStage.SetProj(&pj);

@@ -35,6 +35,7 @@ public sealed unsafe class SoundService : IExtenderService
             StaticSlotCount = SoundScene.StaticSlotCountPtr,
             GatherAndSendScene = SoundScene.GatherAndSendScenePtr,
             RainDensity = (nint)(delegate* unmanaged[Cdecl]<float>)&RainDensityCb,
+            UnderwaterMuffle = (nint)(delegate* unmanaged[Cdecl]<float>)&UnderwaterMuffleCb,
         };
         if (!RustHost.SoundBootInit(hooks, SoundCore.ApiTable(), cbs))
             return;
@@ -75,6 +76,10 @@ public sealed unsafe class SoundService : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static float RainDensityCb()
         => Weather.CurrentKind == Weather.Kind.Rain ? Weather.Density : 0f;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static float UnderwaterMuffleCb()
+        => FluidWater.Active ? FluidWater.CameraAudioMuffle : 0f;
 
     /// <summary>The pinned OpenAL the game is actually bound to, and Steam Audio beside it.</summary>
     private static bool Libraries(out IntPtr openal, out IntPtr phonon, out string why)

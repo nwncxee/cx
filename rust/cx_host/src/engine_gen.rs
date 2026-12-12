@@ -502,6 +502,7 @@ pub enum LayoutId {
     QuickCatChildren,
     QuickCatChildCount,
     StreamThreadStop,
+    StreamInternalSource,
     AreaTileSet,
     AreaTiles,
     TileStride,
@@ -1059,7 +1060,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1031] = [
+pub const LAYOUT_META: [LayoutMeta; 1032] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1536,6 +1537,7 @@ pub const LAYOUT_META: [LayoutMeta; 1031] = [
     LayoutMeta { row: "QuickCatChildren", class_name: "CQuickChat_Category", field_name: "children", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "QuickCatChildCount", class_name: "CQuickChat_Category", field_name: "childCount", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "StreamThreadStop", class_name: "CExoSoundStreamThread", field_name: "stop", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StreamInternalSource", class_name: "CExoStreamingSoundSourceInternal", field_name: "source", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AreaTileSet", class_name: "CNWCArea", field_name: "tileSet", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "AreaTiles", class_name: "CNWCArea", field_name: "tiles", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "TileStride", class_name: "CNWTile", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -2094,7 +2096,7 @@ pub const LAYOUT_META: [LayoutMeta; 1031] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1031;
+    pub const COUNT: usize = 1032;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2577,6 +2579,7 @@ impl LayoutId {
             "QuickCatChildren" => Some(Self::QuickCatChildren),
             "QuickCatChildCount" => Some(Self::QuickCatChildCount),
             "StreamThreadStop" => Some(Self::StreamThreadStop),
+            "StreamInternalSource" => Some(Self::StreamInternalSource),
             "AreaTileSet" => Some(Self::AreaTileSet),
             "AreaTiles" => Some(Self::AreaTiles),
             "TileStride" => Some(Self::TileStride),
@@ -9166,6 +9169,30 @@ pub mod views {
         #[inline]
         pub unsafe fn stream_set_looping(&self, r#loop: i32) {
             if let Some(f) = super::fns::stream_set_looping() { unsafe { f(self.ptr, r#loop) } }
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CExoStreamingSoundSourceInternal {
+        pub ptr: isize,
+    }
+    impl CExoStreamingSoundSourceInternal {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn source(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StreamInternalSource)) as *const u32) }
+        }
+        #[inline]
+        pub fn source_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StreamInternalSource)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_source(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StreamInternalSource)) as *mut u32, val) };
         }
     }
 

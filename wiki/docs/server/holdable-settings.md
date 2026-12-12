@@ -54,6 +54,20 @@ Servers cannot override:
 !!! note "When server-held `air.*` takes effect"
     Server-held `air.*` changes apply on the **next area entry**, while the player's own `air.enabled` toggle acts immediately. See [Air and Ground Mist](../assets/air-and-ground-mist.md).
 
+## Fluid water (`water.*`)
+
+| Key | Type & range | Default | What it sets |
+| --- | --- | --- | --- |
+| `water.fluid` | bool (`0` / `1`) | `0` | Enables GPU fluid water simulation (waves, wakes, caustics, foam, splashes, submersion wetness, underwater optics) |
+| `water.fluid_quality` | `low` / `medium` / `high` | `medium` | Ripple grid, solver substeps, splash cap, and mesh density (usually left to the player's hardware) |
+| `water.splashes` | bool (`0` / `1`) | `1` | Ballistic water droplets, shore spray, and landing puddles |
+| `water.wet_lens` | bool (`0` / `1`) | `1` | Camera wet-lens droplets and runoff streaks after surfacing |
+| `water.caustics` | float `0`–`2` | `1.0` | Underwater refracted caustic brightness (`0` = off) |
+| `water.foam` | float `0`–`2` | `1.0` | Shore, obstacle, wake, river, and breaking-wave foam intensity (`0` = off) |
+| `water.clarity` | float `0.2`–`3` | `1.0` | Water clarity / light absorption depth (`0.2` murky, `3.0` crystal clear) |
+
+See [Fluid Simulation](../assets/fluid-simulation.md) for opt-in `.mtr` river flow parameters (`cx_fluid_*` and `texture12`).
+
 ## Color grading LUTs (`lut.*`)
 
 | Key | Type & range | Default | What it sets |

@@ -143,10 +143,12 @@ public sealed unsafe partial class AlloyRenderer
         float dt = FrameDelta.Delta(0f);
         WorldImpulses.Frame(scene, DbFeed.FrameSeq, dt);
         EmitterSim.StepDb(scene, DbFeed.FrameSeq);
-        var wind = new Vector2(AlloyWind.Base.X, AlloyWind.Base.Y);
+        Vector2 wind = AlloyWind.Owned ? new Vector2(AlloyWind.Base.X, AlloyWind.Base.Y) : AreaWind();
+        if (wind.LengthSquared() < 1e-6f) wind = AreaWind();
         long tMist = FrameZones.Now;
         GroundMist.Frame(scene, DbFeed.FrameSeq, PlayerPos, FrameInputs.FogOn && h.HaveArea, h.FogAmount, dt, wind, h.Interior);
         _seamTiming.MistTicks += FrameZones.Now - tMist;
+        FluidWater.Frame(scene, DbFeed.FrameSeq, PlayerPos, wind, Weather.SplashRate(false), dt);
         long tAir = FrameZones.Now;
         AirScene.Frame(scene, DbFeed.FrameSeq, h.Interior, h.Night, dt, wind);
         _seamTiming.AirTicks += FrameZones.Now - tAir;

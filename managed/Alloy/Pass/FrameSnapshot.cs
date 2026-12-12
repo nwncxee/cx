@@ -96,7 +96,7 @@ internal static unsafe partial class FrameSnapshot
     /// <inheritdoc cref="OwnNoise"/>
     private static bool _ownNoiseAsked;
     internal static string Describe()
-        => $"water {(On ? "on" : "off")} (vanilla fswater)  noise {NoiseStanding} on unit {NoiseUnit}";
+        => $"water {(On ? "on" : "off")} ({(FluidWater.Active ? "fluid" : "vanilla fswater")})  noise {NoiseStanding} on unit {NoiseUnit}";
 
 
     /// <summary>The periodic line. <c>tod</c> is the engine clock the whole wave field's ANIMATION runs on

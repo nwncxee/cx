@@ -376,10 +376,16 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Does the blended class's depth sweep lay this batch's depth? Only through the alpha-testing
     /// feature stage (texture alpha times the per-draw multiplier against the class's 0.2), or a faded-out
-    /// surface would stamp solid depth over everything drawn after it. A WASH is in -- vanilla draws that part
-    /// alpha-tested and depth-writing in bucket 1; a content pair whose depth is its own is out, its draw moves it.</summary>
+    /// surface would stamp solid depth over everything drawn after it. Both lit and unlit world blended
+    /// batches participate (every world record carries its bindless diffuse handle), so unlit alpha-blended
+    /// character parts (e.g. shade wings) write depth and are not overwritten by water behind them. A WASH
+    /// is in -- vanilla draws that part alpha-tested and depth-writing in bucket 1; a content pair whose
+    /// depth is its own is out, its draw moves it.</summary>
+    internal static bool BlendLaysDepthFor(int feat)
+        => !ShaderFeatures.OutOfPrepass(feat);
+
     private static bool BlendLaysDepth(int g)
-        => !ShaderFeatures.OutOfPrepass(_gFeat[g]) && _gLit[g];
+        => BlendLaysDepthFor(_gFeat[g]);
 
     /// <summary>Does the feature sweep of the prepass take this batch? The cutout class, and every world-hosted
     /// content pair (deferred twin or opaque forward-only) whose depth is its own -- through the pair's depth twin,

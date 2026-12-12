@@ -209,7 +209,9 @@ public sealed unsafe partial class AlloyRenderer
         && objAlpha >= 1f
         && !DanglyPrevNow(i)
         && !SlotMoverNow(i, false, false)
-        && _batchCache.SkipStaticUntil[i] <= _frameSeq;
+        && _batchCache.SkipStaticUntil[i] <= _frameSeq
+        && (!FluidWater.HasAnyWet || !FluidWater.IsObjectWet(WetRootObj(objIdx)))
+        && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0;
 
     /// <summary>Routes Opaque..Cutout slots into 5 sub-buckets (0: Opaque !dis, 1: Opaque dis,
     /// 2: Cutout !dis !a2c, 3: Cutout dis !a2c, 4: Cutout a2c), separating static-settled candidates from
@@ -1515,7 +1517,7 @@ public sealed unsafe partial class AlloyRenderer
         if (row.Moved && MoverJoins(cls, ShaderFeatures.OutOfPrepass(feat) || (blendedHost && ContentPrograms.OwnDepth(feat)),
                                     ContentPrograms.MayMove(feat),
                                     Issue.HostedBody(lit, feat) || forwardHost || blendedHost,
-                                    _blendDepth && _prepassFeat && lit && !ContentPrograms.OwnDepth(feat)))
+                                    _blendDepth && _prepassFeat && !ContentPrograms.OwnDepth(feat)))
             NoteMoverDraw(n, row.Posed, row.Dangly, MoverDepthOf(cls, ContentPrograms.Cuts(feat)));
         CullPass.Pack(ref _dSrc[n], idxCount, _dOff[n], _dBase[n], i, cur.Groups - 1, _gStart[cur.Groups - 1],
                       idxCount1, idxOff1, idxCount2, idxOff2);

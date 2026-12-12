@@ -32,6 +32,18 @@ public sealed class MtrDef
     public bool Transparency, TwoSided, Volumetric;
     /// <summary><c>sample_framebuffer</c>: the engine parses it as an INT, not a flag.</summary>
     public int SampleFramebuffer;
+    /// <summary>Opt-in Alloy river/fluid flow parameters (<c>cx_fluid_*</c> and optional <c>texture12</c> flowmap),
+    /// ignored cleanly by vanilla NWN:EE when CX is absent.</summary>
+    public bool HasFluidParams;
+    public bool HasFluidFlow, HasFluidFlowSpeed, HasFluidTurbulence, HasFluidFoam;
+    public float FluidFlowX, FluidFlowY, FluidFlowSpeed;
+    /// <summary><c>cx_fluid_flow_space</c>: 0 = UV (default), 1 = mesh-local XY, 2 = world XY.</summary>
+    public int FluidFlowSpace;
+    /// <summary><c>cx_fluid_mode</c>: 0 = auto, 1 = calm, 2 = river, 3 = ocean.</summary>
+    public int FluidMode;
+    public float FluidTurbulence = 1f, FluidFoam = 1f;
+    /// <summary>Optional <c>texture12</c> RG flowmap (<c>RG</c>=dir, <c>B</c>=speed, <c>A</c>=foam mask).</summary>
+    public string FluidFlowMap => Textures[12].Equals("null", StringComparison.OrdinalIgnoreCase) ? "" : Textures[12];
 
     private MtrDef() { for (int i = 0; i < MaxTextures; i++) Textures[i] = ""; }
 
@@ -173,7 +185,14 @@ public sealed class MtrDef
 
         if (Is(key, "bitmap") || Is(key, "texture0")) { m.Textures[0] = Word(rest); return; }
         for (int t = 1; t < MaxTextures; t++)
-            if (Is(key, "texture" + t.ToString())) { m.Textures[t] = Word(rest); return; }
+            if (Is(key, "texture" + t.ToString()))
+            {
+                string texWord = Word(rest);
+                m.Textures[t] = texWord;
+                if (t == 12 && texWord.Length > 0 && !texWord.Equals("null", StringComparison.OrdinalIgnoreCase))
+                    m.HasFluidParams = true;
+                return;
+            }
         if (Is(key, "renderhint")) { m.RenderHint = Hint(Word(rest)); return; }
         if (Is(key, "customShaderVS")) { m.ShaderVs = Word(rest); return; }
         if (Is(key, "customShaderFS")) { m.ShaderFs = Word(rest); return; }
@@ -206,6 +225,37 @@ public sealed class MtrDef
             }
             m.Parameters.Add((pn, vals.ToArray(), Is(type, "int")));
             if (pn.Equals("NWN_ALPHA_MODE", StringComparison.OrdinalIgnoreCase) && vals.Count > 0) m.AlphaMode = (int)vals[0];
+            else if (pn.Equals("cx_fluid_flow", StringComparison.OrdinalIgnoreCase) && vals.Count >= 2)
+            {
+                m.HasFluidParams = true;
+                m.HasFluidFlow = true;
+                m.FluidFlowX = vals[0];
+                m.FluidFlowY = vals[1];
+                if (vals.Count >= 3) { m.HasFluidFlowSpeed = true; m.FluidFlowSpeed = vals[2]; }
+                else { m.HasFluidFlowSpeed = false; m.FluidFlowSpeed = 0f; }
+            }
+            else if (pn.Equals("cx_fluid_flow_space", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.FluidFlowSpace = (int)MathF.Round(vals[0]);
+            }
+            else if (pn.Equals("cx_fluid_mode", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.FluidMode = (int)MathF.Round(vals[0]);
+            }
+            else if (pn.Equals("cx_fluid_turbulence", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.HasFluidTurbulence = true;
+                m.FluidTurbulence = vals[0];
+            }
+            else if (pn.Equals("cx_fluid_foam", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+            {
+                m.HasFluidParams = true;
+                m.HasFluidFoam = true;
+                m.FluidFoam = vals[0];
+            }
         }
     }
 

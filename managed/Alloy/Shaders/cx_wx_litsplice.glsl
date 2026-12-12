@@ -248,6 +248,76 @@
                 #endif
                 }
             }
+            // Water submersion wetness (fluid water): bits 4..9 = 6-bit wetness, bits 10..23 = 14-bit world waterline Z
+            // in 5 cm steps biased by 8192 (exact 24-bit integer in f32 d.ext2.y; bits 0..3 stay CxOrm/CxFootprints).
+            int subWetQ = (int(d.ext2.y) >> 4) & 63;
+            if (subWetQ > 0 && (slots & CX_SLOT_NOWET) == 0)
+            {
+                float subWetRaw = float(subWetQ) * (1.0 / 63.0);
+                float subTopZ = (float((int(d.ext2.y) >> 10) & 16383) - 8192.0) * 0.05;
+                float subHMask = 1.0 - smoothstep(subTopZ - 0.18, subTopZ + 0.08, vWorld.z);
+                float subWet = subWetRaw * subHMask;
+                if (subWet > 0.001)
+                {
+                    float subDark = clamp(subWet * (1.0 - wxWet * 0.45), 0.0, 1.0);
+                    albedo = CxWetSoak(albedo, subDark * (1.0 - metal * 0.65));
+                    rough = mix(rough, min(rough, 0.12), subWet * 0.85);
+                    float subFilm = subWet * 0.90;
+                    if (subFilm >= wxFilm)
+                    {
+                        wxFilmRough = max(mix(0.06, 0.018, subWet), CX_ALPHA_MIN);
+                    }
+                    wxFilm = max(wxFilm, subFilm);
+                    cxFresnel = max(cxFresnel, subWet * 0.85);
+                    wxWet = max(wxWet, subWet);
+                }
+            }
+            // Fluid water wave-spillage & overflow ground wetness (60 s drying): darkens and glosses stone quays,
+            // riverbanks, beaches, pillars, and decks soaked by live wave run-up, splash droplets, foam wash, or puddles.
+            // Characters/creatures (d.emi.w < -0.5) use per-object submersion wetness above instead.
+            if (uFlOrigin.z > 0.0 && (uFlCounts.z & 8) != 0 && d.emi.w >= -0.5 && (slots & CX_SLOT_NOWET) == 0)
+            {
+                vec2 gwUv = CxFluidUv(vWorld.xy);
+                float gwEdge = CxFluidEdgeMask(gwUv);
+                if (gwEdge > 1e-3)
+                {
+                    vec2 gw = texture(uFlGroundWet, clamp(gwUv, vec2(0.002), vec2(0.998))).rg;
+                    if (gw.x > 0.004 && !any(isnan(gw)) && !any(isinf(gw)))
+                    {
+                        float gwTopZ = gw.y / gw.x;
+                        float gwHMask = 1.0 - smoothstep(gwTopZ - 0.14, gwTopZ + 0.16, vWorld.z);
+                        float gwFace = smoothstep(-0.35, 0.05, Ng.z);
+                        float gwBase = clamp(gw.x, 0.0, 1.0) * gwEdge * gwHMask * gwFace;
+                        if (gwBase > 0.004)
+                        {
+                            // Organic drying breakup so porous high spots dry slightly ahead of crevices over the 60 s curve.
+                            vec2 gwPi = floor(vWorld.xy * 0.90);
+                            vec2 gwPf = fract(vWorld.xy * 0.90);
+                            vec2 gwU  = gwPf * gwPf * (3.0 - 2.0 * gwPf);
+                            float gwN = mix(
+                                mix(fract(sin(dot(gwPi + vec2(0.0, 0.0), vec2(127.1, 311.7))) * 43758.5453),
+                                    fract(sin(dot(gwPi + vec2(1.0, 0.0), vec2(127.1, 311.7))) * 43758.5453), gwU.x),
+                                mix(fract(sin(dot(gwPi + vec2(0.0, 1.0), vec2(127.1, 311.7))) * 43758.5453),
+                                    fract(sin(dot(gwPi + vec2(1.0, 1.0), vec2(127.1, 311.7))) * 43758.5453), gwU.x), gwU.y);
+                            float gwWet = clamp(gwBase * 1.16 - gwN * 0.22 * (1.0 - gwBase), 0.0, 1.0);
+                            if (gwWet > 0.003)
+                            {
+                                float gwDark = clamp(gwWet * (1.0 - wxWet * 0.45) * mix(1.0, 0.45, wxSnow), 0.0, 1.0);
+                                albedo = CxWetSoak(albedo, gwDark * (1.0 - metal * 0.65));
+                                rough = mix(rough, min(rough, 0.10), gwWet * 0.88);
+                                float gwFilm = gwWet * mix(0.86, 0.55, wxSnow);
+                                if (gwFilm >= wxFilm)
+                                {
+                                    wxFilmRough = max(mix(0.065, 0.018, gwWet), CX_ALPHA_MIN);
+                                }
+                                wxFilm = max(wxFilm, gwFilm);
+                                cxFresnel = max(cxFresnel, gwWet * 0.82);
+                                wxWet = max(wxWet, gwWet);
+                            }
+                        }
+                    }
+                }
+            }
             if (uWxRun.w > 0.0 && wxFpMode != CX_FP_OFF && d.emi.w >= -0.5 && (slots & CX_SLOT_NOSHADOW) == 0
                 && Ng.z > 0.5 && vDepth < 34.0 && wxSnow < 0.99
                 && (d.emi.w > 0.5 || wxFpMode >= CX_FP_ON))

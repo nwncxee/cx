@@ -921,8 +921,10 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | dof.focus | Focus type | D | Player Character / Camera Pitch / Dynamic / Mouse · Camera Pitch | U | L | — | What the camera focuses on. Camera Pitch looks farther away the lower the camera sits. Dynamic reads the distance ahead of the camera. Mouse focuses on what is under the mouse. |
 | dof.neverblur | Never blur the player | T | on | U | L | — | Keeps your character inside the sharp band, wherever the focus is. |
 
-**World** — groups `grass` (340), `weather` (342), `fog` (344), `vfog` (345, *Volumetric fog*), `silhouette` (347,
-*Silhouettes*). `water` (346) declares a ChatOnly master and two diagnostics, so it has no submenu.
+**Environment** — groups `grass` (640, *Grass*), `fog` (642, *Fog*), `vfog` (644, *Volumetric fog*),
+`air` (646, *Air & dust effects*), `water` (648, *Water*; ChatOnly master with User/Advanced fluid water dials).
+`weather` (650, *Weather & storms*) sits in its own **Weather & Storms** submenu, and `silhouette` (347,
+*Silhouettes*) sits under **World**.
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
@@ -1008,6 +1010,13 @@ empty unless the device refused the effect, then "Depth of field is off for this
 | air.place | — | D | auto / none / crypt / city / forest / meadow / desert / frost / ash / swamp / coastal · auto | C | L | — | which place's air the area takes; `auto` reads its tileset and tiles. Only a hold (`cx.air.place` on an area, or a server's `PolicySet`) picks a place: the player's own value reads the area. |
 | silhouette.enabled | Silhouettes for creatures out of sight | T | **off** | U | L | — | A creature your character hears but does not see draws as a solid dark shape, so it reads apart from one under Invisibility. Off, the default, draws them see-through as the stock client does. |
 | water.enabled | Water | T | on | **C** | L | — | cfg-only: draw water (the stock water shader, reflecting the finished frame). Off, no water is drawn at all -- there is no stock water pass left behind it. |
+| water.fluid | Fluid water simulation | T | off | U | L | — | Replaces stock water with GPU shallow-water fluid simulation: physical waves, shore foam, refracted seabed caustics, subsurface scattering, wakes, and splashes. Off keeps stock water. |
+| water.fluid_quality | Fluid simulation detail | D | Low / Medium / High · Medium | A | L | — | Grid resolution, solver substeps, and splash particle budget for simulated fluid water. Ladders on `quality.effects`. |
+| water.splashes | Water splashes & spray | T | on | U | L | — | GPU ballistic water droplets and shore spray from wading creatures, spell impacts, and breaking waves, wetting nearby ground on landing. |
+| water.wet_lens | Underwater wet-lens droplets | T | on | U | L | — | Water droplets and runoff streaks clinging to the camera lens for a few seconds after surfacing from underwater. |
+| water.caustics | Underwater caustics | S | 0–2 step 0.1 · 1 | A | L | — | Brightness of animated light patterns refracted through waves onto submerged riverbeds and shores. 0 = off. |
+| water.foam | Shore & crest foam | S | 0–2 step 0.1 · 1 | A | L | — | Intensity of sea foam along shorelines, obstacles, wakes, and breaking wave crests. 0 = off. |
+| water.clarity | Water clarity | S | 0.2–3 step 0.1 · 1 | A | L | — | How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea. |
 
 **Motion** — groups `anim` (350, *Animation*), `dangly` (352, *Cloaks and hair*), `particles`
 (354, *Particles*). `emitsim` (356, *Particle simulation*, parent `particles.enabled`) is a
