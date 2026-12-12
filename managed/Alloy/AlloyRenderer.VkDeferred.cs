@@ -159,17 +159,19 @@ public sealed unsafe partial class AlloyRenderer
         bool sample = ++d.Frames % VkDefStatsPeriod == 0 && d.StatsGen == 0;
         bool debt = VkDefSlotLights(rig);
         int lights = AlloyLights.UploadedLights;
+        int shadowLights = AlloyLights.UploadedCubeLights;
         bool anyDef = lights > 0 || debt || film;
         if (!anyDef)
         {
             if (sample) d.WalkPx = d.WalkSum = d.WalkMax = 0;
             return;
         }
-        bool shadowOn = anyDef && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
+        bool shadowOn = anyDef && shadowLights > 0 && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
         int shRes = shadowOn ? div : 0;
         int tiles = VkDefTiles(Lighting.DeferredTiles.V, !VkClusterCounts.IsNull, lights);
+        int shadowTiles = VkDefTiles(Lighting.DeferredTiles.V, !VkClusterCounts.IsNull, shadowLights);
         int arena0 = s.ArenaUsed, pass = -1, looseSh = 0, looseWalk = 0, looseFilm = 0, looseDebt = 0;
-        if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, in view, rw, rh, div, lights, tiles, out looseSh, ref pass)
+        if (shadowOn && !VkDefBlocks(d.Shadow!, true, viewport, near, far, in invVp, in proj, in view, rw, rh, div, shadowLights, shadowTiles, out looseSh, ref pass)
             || debt && !VkDefBlocks(d.Debt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseDebt, ref pass)
             || anyDef && !VkDefBlocks(walk, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseWalk, ref pass, sample, moverOccOn: debt)
             || film && !VkDefBlocks(filmSt!, false, viewport, near, far, in invVp, in proj, in view, rw, rh, shRes, lights, tiles, out looseFilm, ref pass))
@@ -481,7 +483,7 @@ public sealed unsafe partial class AlloyRenderer
             UploadMaterialModel(st.L.Material);
             LooseBlock.Set(st.L.LightOcc, [Lighting.HiddenLights.V ? 1f : 0f, GlossyRough]);
             LooseBlock.Set(st.L.LmMovers, LightmapBake.MoverMode);
-            LooseBlock.Set(st.L.BinCap, Lighting.BinCap.V);
+            LooseBlock.Set(st.L.BinCap, AlloyLights.EffectiveBinCap);
             LooseBlock.Set(st.L.WalkCount, count ? 1 : 0);
             LooseBlock.Set(st.L.MoverOccOn, moverOccOn ? 1 : 0);
             LooseBlock.SetEach(st.L.SlotLight, _vkdef.SlotLight.AsSpan());

@@ -500,6 +500,51 @@ internal static unsafe class AlloyLights
           && build.Contains("float surfDist = max(length(ev) - min(r, pr.w), 0.0);")
           && FragmentLib.Contains("float CxLightFarFade(float viewDepth, float radius, float rw)"),
           "light.fardist culls distant spheres in the cluster build and fades smoothly in the light walk");
+
+        // Adaptive per-froxel cap and priority ordering: small rooms stay uncapped, explicit caps are honoured,
+        // dense crowds step down monotonically with the quality ladder (>= Med 24) with hysteresis, clamped by
+        // ClusterCap/SortCap, and cube-shadowed / ambient / bright nearby lights lead the table.
+        int maxCap = Math.Min(SortCap, ClusterCap);
+        check.Expect(EffectiveBinCapFor(0, 10) == 0 && EffectiveBinCapFor(0, AdaptiveBinCapStart) == 0
+          && EffectiveBinCapFor(0, AdaptiveBinCapEnterLo) == Math.Min(AdaptiveBinCapLo, maxCap)
+          && EffectiveBinCapFor(0, AdaptiveBinCapEnterHi) == Math.Min(AdaptiveBinCapHi, maxCap)
+          // Hysteresis: once active at Lo, hovering at 64 stays at Lo until dropping to ExitLo (56).
+          && EffectiveBinCapFor(0, AdaptiveBinCapStart, AdaptiveBinCapLo) == Math.Min(AdaptiveBinCapLo, maxCap)
+          && EffectiveBinCapFor(0, AdaptiveBinCapExitLo, AdaptiveBinCapLo) == 0
+          // Hysteresis: once active at Hi (24), hovering at 192 stays at Hi until dropping to ExitHi (176).
+          && EffectiveBinCapFor(0, AdaptiveBinCapMid, AdaptiveBinCapHi) == Math.Min(AdaptiveBinCapHi, maxCap)
+          && EffectiveBinCapFor(0, AdaptiveBinCapExitHi, AdaptiveBinCapHi) == Math.Min(AdaptiveBinCapLo, maxCap)
+          // Explicit non-zero caps (Low=16, Med=24, user values) are honoured and clamped to min(SortCap, ClusterCap).
+          && EffectiveBinCapFor(12, 500) == Math.Min(12, maxCap) && EffectiveBinCapFor(24, 10) == Math.Min(24, maxCap)
+          && EffectiveBinCapFor(SortCap + 8, 500) == maxCap,
+          "adaptive bincap is monotonic with quality ladder, has hysteresis, clamps to ClusterCap, and honours explicit caps");
+        Vector4[] sPos =
+        [
+            new(50f, 0f, 0f, 10f),   // 0: distant dim unshadowed
+            new(2f, 0f, 0f, 15f),    // 1: nearby bright unshadowed
+            new(0f, 0f, 0f, 0f),     // 2: zero-radius dropped
+            new(8f, 0f, 0f, 20f),    // 3: cube-shadowed (static)
+            new(30f, 0f, 0f, 20f),   // 4: ambient-class
+            new(1f, 0f, 0f, 18f),    // 5: cube-shadowed (nearest)
+        ];
+        Vector3[] sCol =
+        [
+            new(0.2f, 0.2f, 0.2f),
+            new(1f, 0.9f, 0.8f),
+            new(1f, 1f, 1f),
+            new(0.8f, 0.6f, 0.4f),
+            new(0.3f, 0.3f, 0.4f),
+            new(1f, 0.8f, 0.6f),
+        ];
+        int[] sSlot = [-1, -1, -1, 3, -1, 0];
+        bool[] sAmb = [false, false, false, false, true, false];
+        int[] sOrd = new int[sPos.Length];
+        float[] sKey = new float[sPos.Length];
+        int sKept = OrderLights(sPos.Length, sPos, sCol, sSlot, sAmb, Vector3.Zero, sOrd, sKey, out int sCubes);
+        check.Expect(sKept == 5 && sCubes == 2
+          && sOrd[0] == 5 && sOrd[1] == 3
+          && sOrd[2] == 4 && sOrd[3] == 1 && sOrd[4] == 0,
+          "light upload packs cube-shadowed lights first, then ambient, then brightest/nearest unshadowed lights, dropping zero-radius entries");
         log.Info(check.Ok ? "AlloyLights.SelfCheck: passed" : "AlloyLights.SelfCheck: FAILED");
         return check.Ok;
     }
@@ -529,7 +574,9 @@ internal static unsafe class AlloyLights
         public int LocDynPage = -1, LocHot = -1, LocRel = -1, LocPad = -1, LocTally = -1, LocFloor = -1;
         /// <summary>Lights the SSBO is currently sized for; a denser area re-allocates it once.</summary>
         public int SsboLights;
-        public int Uploaded, UploadFrame = -1, UploadGen;
+        public int Uploaded, UploadedCubes, AdaptiveBinCap, UploadFrame = -1, UploadGen;
+        public int[] Order = new int[InitialLights];
+        public float[] Key = new float[InitialLights];
     }
 
     private static LightsGlState _gl = new();
@@ -570,6 +617,10 @@ internal static unsafe class AlloyLights
     /// <c>uLights</c> for itself (the deferred pass's per-tile list) has to walk.</summary>
     internal static int UploadedLights => _gl.Uploaded;
 
+    /// <summary>Leading cube-shadowed light records in <see cref="Staged"/> (<c>slot &gt;= 0</c>), packed at the
+    /// front by <see cref="Upload"/> so <c>cx_defshadow_cs</c> only scans shadow-casting lights.</summary>
+    internal static int UploadedCubeLights => _gl.UploadedCubes;
+
     /// <summary>This frame's light records as <see cref="Upload"/> staged them, for a second device to mirror:
     /// the Vulkan deferred pass reads the same bytes the GL SSBO holds, from the one fill.</summary>
     internal static ReadOnlySpan<float> Staged => _stage.AsSpan(0, Math.Min(_gl.Uploaded, _stage.Length / 8) * 8);
@@ -606,6 +657,62 @@ internal static unsafe class AlloyLights
         _gl = new LightsGlState();
     }
 
+    /// <summary>Orders <paramref name="count"/> snapshot lights into <paramref name="order"/> (using
+    /// <paramref name="keys"/> as sort scratch), dropping non-positive-radius entries, partitioning every
+    /// cube-shadowed light (<c>!ambient &amp;&amp; slot &gt;= 0</c>) into the leading <paramref name="cubeCount"/>
+    /// slots, and sorting each partition strongest/nearest to <paramref name="focus"/> first (with ambient-class
+    /// lights leading the unshadowed tail). Returns the total kept count.</summary>
+    internal static int OrderLights(int count, ReadOnlySpan<Vector4> posRange, ReadOnlySpan<Vector3> color,
+                                    ReadOnlySpan<int> slot, ReadOnlySpan<bool> ambient, Vector3 focus,
+                                    int[] order, float[] keys, out int cubeCount)
+    {
+        int cubes = 0, tail = count;
+        for (int i = 0; i < count; i++)
+        {
+            if (!(posRange[i].W > 0f)) continue;
+            if (!ambient[i] && slot[i] >= 0)
+                order[cubes++] = i;
+            else
+                order[--tail] = i;
+        }
+        int otherCount = count - tail;
+        if (otherCount > 0 && tail != cubes)
+            Array.Copy(order, tail, order, cubes, otherCount);
+        int total = cubes + otherCount;
+        cubeCount = cubes;
+        if (total <= 1) return total;
+
+        static float PriorityKey(Vector4 pr, Vector3 c, bool isAmbient, Vector3 focus)
+        {
+            float luma = 0.299f * MathF.Abs(c.X) + 0.587f * MathF.Abs(c.Y) + 0.114f * MathF.Abs(c.Z);
+            float dx = pr.X - focus.X, dy = pr.Y - focus.Y, dz = pr.Z - focus.Z;
+            float d2 = dx * dx + dy * dy + dz * dz;
+            float score = luma / (0.25f + d2 / MathF.Max(pr.W * pr.W, 1e-4f));
+            if (!float.IsFinite(score)) score = 0f;
+            return isAmbient ? -1e10f - score : -score;
+        }
+
+        if (cubes > 1)
+        {
+            for (int k = 0; k < cubes; k++)
+            {
+                int idx = order[k];
+                keys[k] = PriorityKey(posRange[idx], color[idx], false, focus);
+            }
+            Array.Sort(keys, order, 0, cubes);
+        }
+        if (otherCount > 1)
+        {
+            for (int k = 0; k < otherCount; k++)
+            {
+                int idx = order[cubes + k];
+                keys[cubes + k] = PriorityKey(posRange[idx], color[idx], ambient[idx], focus);
+            }
+            Array.Sort(keys, order, cubes, otherCount);
+        }
+        return total;
+    }
+
     /// <summary>Fill + upload the light SSBO for this frame (idempotent within a frame: reflection subframes
     /// reuse the main frame's snapshot). Colours stay as the walk stored them -- the shader linearizes,
     /// exactly like the staging receiver does.</summary>
@@ -619,29 +726,38 @@ internal static unsafe class AlloyLights
         _tallyFrame = frame % TallyEvery == 0;
         int n = FrameInputs.LightCount;
         if (n * 8 > _stage.Length) _stage = new float[n * 8];
+        if (n > _gl.Order.Length) { _gl.Order = new int[n]; _gl.Key = new float[n]; }
+        Vector3 focus = FrameInputs.HasFocus ? FrameInputs.Focus
+                      : FrameInputs.HasSceneCam ? FrameInputs.SceneCamPos
+                      : FrameInputs.HasCamera ? FrameInputs.CameraPos : Vector3.Zero;
+        int kept = OrderLights(n, FrameInputs.AreaLightPosRange.AsSpan(0, n),
+                               FrameInputs.AreaLightColor.AsSpan(0, n),
+                               FrameInputs.AreaLightSlot.AsSpan(0, n),
+                               FrameInputs.AreaLightAmbient.AsSpan(0, n),
+                               focus, _gl.Order, _gl.Key, out int cubes);
         float rmin = float.MaxValue, rmax = 0f, rsum = 0f;
         Span<AreaLightRec> recs = System.Runtime.InteropServices.MemoryMarshal.Cast<float, AreaLightRec>(_stage.AsSpan());
-        fixed (float* s = _stage)
+        for (int k = 0; k < kept; k++)
         {
-            for (int i = 0; i < n; i++)
-            {
-                Vector4 pr = FrameInputs.AreaLightPosRange[i];
-                Vector3 c = FrameInputs.AreaLightColor[i];
-                rmin = MathF.Min(rmin, pr.W); rmax = MathF.Max(rmax, pr.W); rsum += pr.W;
-                ref AreaLightRec d = ref recs[i];
-                d.PosRange = pr;
-                d.Color = c;
-                // the record's spare w is this light's shadow-cube slot (#95), -1 for a light with no cube.
-                // Riding the existing pad is what keeps the cube receiver from needing a second buffer keyed
-                // the same way -- and the walk already resolved the slot by light identity.
-                d.Slot = FrameInputs.AreaLightAmbient[i] ? FrameInputs.AmbientSlot : FrameInputs.AreaLightSlot[i];
-                // #674: the static bit rides the same lane, +CX_LIGHT_STATIC; the shader decodes it with CxLightIsStatic.
-                if (FrameInputs.AreaLightStatic[i] && !FrameInputs.AreaLightAmbient[i]) d.Slot += LightStatic + LightSetStride * (FrameInputs.AreaLightSetIndex[i] + 1);
-            }
+            int i = _gl.Order[k];
+            Vector4 pr = FrameInputs.AreaLightPosRange[i];
+            Vector3 c = FrameInputs.AreaLightColor[i];
+            rmin = MathF.Min(rmin, pr.W); rmax = MathF.Max(rmax, pr.W); rsum += pr.W;
+            ref AreaLightRec d = ref recs[k];
+            d.PosRange = pr;
+            d.Color = c;
+            // the record's spare w is this light's shadow-cube slot (#95), -1 for a light with no cube.
+            // Riding the existing pad is what keeps the cube receiver from needing a second buffer keyed
+            // the same way -- and the walk already resolved the slot by light identity.
+            d.Slot = FrameInputs.AreaLightAmbient[i] ? FrameInputs.AmbientSlot : FrameInputs.AreaLightSlot[i];
+            // #674: the static bit rides the same lane, +CX_LIGHT_STATIC; the shader decodes it with CxLightIsStatic.
+            if (FrameInputs.AreaLightStatic[i] && !FrameInputs.AreaLightAmbient[i]) d.Slot += LightStatic + LightSetStride * (FrameInputs.AreaLightSetIndex[i] + 1);
         }
-        _gl.Uploaded = n;
-        LastLightCount = n;
-        _radMin = n > 0 ? rmin : 0f; _radMax = rmax; _radMean = n > 0 ? rsum / n : 0f;
+        _gl.Uploaded = kept;
+        _gl.UploadedCubes = cubes;
+        _gl.AdaptiveBinCap = EffectiveBinCapFor(0, kept, _gl.AdaptiveBinCap);
+        LastLightCount = kept;
+        _radMin = kept > 0 ? rmin : 0f; _radMax = rmax; _radMean = kept > 0 ? rsum / kept : 0f;
     }
 
 
@@ -688,7 +804,7 @@ internal static unsafe class AlloyLights
         // and the build can only ever bin a light the walk then windows out.
         _gl.Terms = new BuildTerms
         {
-            View = view, GridX = GridX, GridY = GridY, GridZ = GridZ, LightCount = _gl.Uploaded, BinCap = _binCap,
+            View = view, GridX = GridX, GridY = GridY, GridZ = GridZ, LightCount = _gl.Uploaded, BinCap = EffectiveBinCap,
             Tally = tally && _tallyFrame ? 1 : 0, ProjX = p00, ProjY = p11, Near = near, Far = far,
             Reach = _binReach, Floor = LightFloor, Gain = _gain * DayDim, LightFar = tally ? Lighting.FarDist.V : 0f,
             AttenX = _atten.X, AttenY = _atten.Y,
@@ -777,6 +893,46 @@ internal static unsafe class AlloyLights
     /// The seam risk is a light dropped in one froxel and kept in its neighbour, which draws a grid edge: the
     /// weakest kept light must be invisible for the cap to be.</summary>
     private static int _binCap => Lighting.BinCap.V;
+    /// <summary>Light-count thresholds (with enter/exit hysteresis) at which an uncapped (<c>light.bincap 0</c>)
+    /// froxel build steps down its effective per-froxel cap. Stays monotonic with the <c>Quality.Lighting</c> ladder
+    /// (<c>Low=16, Med=24, High/Ultra=0</c>): High/Ultra caps at 32 above 72 lights and 24 above 208 lights, never
+    /// dropping below Medium's 24.</summary>
+    internal const int AdaptiveBinCapStart = 64, AdaptiveBinCapEnterLo = 73, AdaptiveBinCapExitLo = 56;
+    internal const int AdaptiveBinCapMid = 192, AdaptiveBinCapEnterHi = 209, AdaptiveBinCapExitHi = 176;
+    /// <summary>Adaptive per-froxel caps above each threshold, all within <see cref="SortCap"/> and <see cref="ClusterCap"/>.</summary>
+    internal const int AdaptiveBinCapLo = 32, AdaptiveBinCapHi = 24;
+
+    /// <summary>Effective per-froxel cap for <paramref name="lightCount"/> lights: honours an explicit non-zero
+    /// <paramref name="configuredBinCap"/>, keeps <c>0</c> up to normal room counts, and steps down monotonically
+    /// with hysteresis (<paramref name="prevAdaptiveCap"/>) in dense crowds, clamped to <see cref="ClusterCap"/>.</summary>
+    internal static int EffectiveBinCapFor(int configuredBinCap, int lightCount, int prevAdaptiveCap = 0)
+    {
+        int maxCap = Math.Min(SortCap, ClusterCap);
+        if (configuredBinCap > 0) return Math.Min(configuredBinCap, maxCap);
+        int capLo = Math.Min(AdaptiveBinCapLo, maxCap);
+        int capHi = Math.Min(AdaptiveBinCapHi, maxCap);
+        if (prevAdaptiveCap > 0)
+        {
+            if (prevAdaptiveCap <= capHi)
+            {
+                if (lightCount > AdaptiveBinCapExitHi) return capHi;
+                if (lightCount > AdaptiveBinCapExitLo) return capLo;
+                return 0;
+            }
+            if (lightCount >= AdaptiveBinCapEnterHi) return capHi;
+            if (lightCount > AdaptiveBinCapExitLo) return capLo;
+            return 0;
+        }
+        if (lightCount >= AdaptiveBinCapEnterHi) return capHi;
+        if (lightCount >= AdaptiveBinCapEnterLo) return capLo;
+        return 0;
+    }
+
+    /// <summary>Effective per-froxel light cap for this frame's uploaded rig, shared by the cluster build and
+    /// the deferred tile gather.</summary>
+    internal static int EffectiveBinCap => _binCap > 0
+        ? Math.Min(_binCap, Math.Min(SortCap, ClusterCap))
+        : _gl.AdaptiveBinCap;
     /// <summary>Adjusted radius of the uploaded lights this frame -- min, mean, max -- for the period line.
     /// The plaza heatmap read 32+ lights per pixel; whether that is many lights or huge radii is this number.</summary>
     private static float _radMin, _radMean, _radMax;
@@ -787,7 +943,8 @@ internal static unsafe class AlloyLights
         $"{DescribeCurve()}, " +
         $"lights {LastLightCount} ({FrameInputs.LocalLightCount} flagged castShadows, " +
         $"{FrameInputs.LightsWithCube} with a cube; adjusted radius {_radMin:F1}/{_radMean:F1}/{_radMax:F1}u min/mean/max)" +
-        $", cluster build {LastBuildMs:F3}ms on {GridX}x{GridY}x{GridZ} (binreach {_binReach:F2}, bincap {_binCap})" +
+        $", cluster build {LastBuildMs:F3}ms on {GridX}x{GridY}x{GridZ} (binreach {_binReach:F2}, bincap " +
+        (_binCap > 0 ? _binCap.ToString(CultureInfo.InvariantCulture) : EffectiveBinCap > 0 ? $"0/auto {EffectiveBinCap}" : "0") + ")" +
         (_tallyBinned > 0
             ? $", relevance bounds: a fragment walks {100.0 * _tallyKept / _tallyBinned:F0}% of the binned entries at most and its brightest-light search {100.0 * _tallyCand / _tallyBinned:F0}% (sampled builds)"
             : "") +

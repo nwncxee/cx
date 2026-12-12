@@ -358,7 +358,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
             if (_invalidate)
             {
                 if (!_sunRan) { Array.Clear(_sunBaked); Array.Clear(_sunDynValid); Array.Clear(SunDynMask); }
-                if (!_cubeRan) { Array.Clear(_cubeBaked); Array.Clear(_cubeRoam); Array.Clear(_dynPageValid); Array.Clear(CubeDynPage); }
+                if (!_cubeRan) { Array.Clear(_cubeBaked); Array.Clear(_cubeRoam); Array.Clear(_dynPageValid); Array.Clear(_dynHeldRun); Array.Clear(CubeDynPage); }
                 if (!coverRan) _coverBaked = false;
                 if (!skyRan) _sky.Baked = false;
             }
@@ -427,7 +427,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
                    // the split bought nothing and the invalidation is too coarse; this line is that reading.
                    $"(split {(_split ? "on" : "OFF -- /shadow split 1")}: " +
                    $"{(float)_cubeBakedSlots / _frames:F1} static / {(float)_cubeDynBakedPages / _frames:F1} " +
-                   $"dynamic cube bakes ({(float)_cubeDynBakedFaces / _frames:F1} faces, {(float)_cubeDynSkipped / _frames:F1} pages held by cadence) per frame, dyn pool {DynPagesUsed()}/{_cubeDynPages} pages at " +
+                   $"dynamic cube bakes ({(float)_cubeDynBakedFaces / _frames:F1} faces, {(float)_cubeDynSkipped / _frames:F1} pages held by cadence/budget) per frame, dyn pool {DynPagesUsed()}/{_cubeDynPages} pages at " +
                    $"{_cubeDynSize}px = {_cubeDynPages * CubeFaces * (long)_cubeDynSize * _cubeDynSize * 4 / (1024 * 1024)} MB " +
                    $"beside the static array's {_cubeLights * CubeFaces * (long)_cubeSize * _cubeSize * 4 / (1024 * 1024)} MB) " +
                    $"(sun {(float)_sunBakedViews / _frames:F1} re-baked, " +
