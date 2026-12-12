@@ -9,7 +9,10 @@ use alloc::format;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-use cx_core::ui_arbiter::{KeysDownSet, NO_CURSOR, cursor_for, keys_down_new, should_turn_off_modal};
+use cx_core::ui_arbiter::{
+    KeysDownSet, NO_CURSOR, cursor_for, effective_app_focused, keys_down_new, should_turn_off_modal,
+    window_focus_transition,
+};
 use cx_core::ui_modifiers::{KeyModsState, key_mods_new};
 
 use crate::engine_gen::fns::{
@@ -76,6 +79,7 @@ static CB_FOCUS_CHANGED: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut(
 static CB_KEYDIAG_PROBE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static FOCUSED: AtomicBool = AtomicBool::new(true);
+static SEEN_SDL_KB_FOCUS: AtomicBool = AtomicBool::new(false);
 static KB_HELD: AtomicBool = AtomicBool::new(false);
 static FORCE_DEFAULT: AtomicBool = AtomicBool::new(false);
 static PREV_OVER_UI: AtomicBool = AtomicBool::new(false);
@@ -122,12 +126,47 @@ pub unsafe fn set_callbacks(cbs: &UiManagedCallbacks) {
 
 #[inline]
 pub fn app_focused() -> bool {
-    FOCUSED.load(Ordering::Acquire)
+    let tracked = FOCUSED.load(Ordering::Acquire);
+    if !tracked {
+        return false;
+    }
+    if WIN_MSG_HOOKED.load(Ordering::Acquire)
+        && let Some(get_kb) = fns::sdl_get_keyboard_focus()
+    {
+        let kb = unsafe { get_kb() } != 0;
+        if kb {
+            SEEN_SDL_KB_FOCUS.store(true, Ordering::Release);
+        }
+        return effective_app_focused(tracked, SEEN_SDL_KB_FOCUS.load(Ordering::Acquire), kb);
+    }
+    true
 }
 
 #[inline]
 pub fn set_app_focused(focused: bool) {
     FOCUSED.store(focused, Ordering::Release);
+}
+
+fn apply_window_focus_event(kind: u8) {
+    match window_focus_transition(kind) {
+        -1 => {
+            FOCUSED.store(false, Ordering::Release);
+            keys_down().lock().clear();
+            mod_on_focus_lost();
+            if let Some(cb) = unsafe { super::read_trampoline::<FocusChangedCb>(&CB_FOCUS_CHANGED) }
+            {
+                unsafe { cb(0, 0) };
+            }
+        }
+        1 => {
+            FOCUSED.store(true, Ordering::Release);
+            if let Some(cb) = unsafe { super::read_trampoline::<FocusChangedCb>(&CB_FOCUS_CHANGED) }
+            {
+                unsafe { cb(1, 0) };
+            }
+        }
+        _ => {}
+    }
 }
 
 #[inline]
@@ -147,13 +186,13 @@ pub fn win_msg_hooked() -> bool {
 
 #[inline]
 pub fn focused() -> bool {
-    FOCUSED.load(Ordering::Acquire)
+    app_focused()
 }
 
 #[inline]
 pub fn chord_gate_clear(any_owner: bool, any_suppress: bool) -> bool {
     cx_core::ui_arbiter::chord_gate_clear(
-        FOCUSED.load(Ordering::Acquire),
+        app_focused(),
         any_owner,
         any_suppress,
         sdl::nui_edit_focused(),
@@ -254,7 +293,7 @@ pub fn mod_describe_held(out_shift: &mut i32, out_ctrl: &mut i32) -> bool {
 
 unsafe extern "C" fn on_key_down(key: u32, flags: u32) -> i32 {
     let mods = sdl::raw_mods();
-    let focused = FOCUSED.load(Ordering::Acquire);
+    let focused = app_focused();
     let nui_edit = sdl::nui_edit_focused();
     let kb_mode = sdl::keyboard_mode_active();
     let nat_dlg = sdl::native_dialog_open();
@@ -274,7 +313,8 @@ unsafe extern "C" fn on_key_down(key: u32, flags: u32) -> i32 {
         };
     }
 
-    if let Some(route) = unsafe { super::read_trampoline::<RouteKeyDownCb>(&CB_KEY_DOWN) }
+    if focused
+        && let Some(route) = unsafe { super::read_trampoline::<RouteKeyDownCb>(&CB_KEY_DOWN) }
         && unsafe { route(key, mods, u8::from(nui_edit)) } != 0
     {
         return 0;
@@ -307,13 +347,16 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
         let raw = SdlRawEvent::new(ev);
         match unsafe { raw.ev_type() } {
             sdl::SDL_WINDOWEVENT => {
+                let kind = unsafe { raw.window_kind() };
+                apply_window_focus_event(kind);
                 if let Some(cb) = unsafe { super::read_trampoline::<WindowEventCb>(&CB_WINDOW_EVENT) } {
-                    unsafe { cb(raw.window_kind()) };
+                    unsafe { cb(kind) };
                 }
             }
             sdl::SDL_KEYDOWN => {
                 mod_on_key(unsafe { raw.key_mod() }, kb_mode);
-                if let Some(cb) = unsafe { super::read_trampoline::<PumpKeyDownCb>(&CB_PUMP_KEY_DOWN) }
+                if app_focused()
+                    && let Some(cb) = unsafe { super::read_trampoline::<PumpKeyDownCb>(&CB_PUMP_KEY_DOWN) }
                     && unsafe { cb(raw.sym_u(), sdl::raw_mods()) } != 0
                 {
                     return 0;
@@ -324,7 +367,8 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 keys_down().lock().release(unsafe { raw.sym_u() });
             }
             sdl::SDL_TEXTINPUT => {
-                if !sdl::nui_edit_focused()
+                if app_focused()
+                    && !sdl::nui_edit_focused()
                     && let Some(cb) = unsafe { super::read_trampoline::<TextCb>(&CB_TEXT) }
                 {
                     unsafe { cb(raw.text_ptr()) };
@@ -349,7 +393,7 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
                 let mx = unsafe { raw.mouse_x() };
                 let my = unsafe { raw.mouse_y() };
                 let gui = sdl::vanilla_gui_at(sdl::GUI_PRESS_MASK);
-                let env_clear = FOCUSED.load(Ordering::Acquire)
+                let env_clear = app_focused()
                     && !sdl::nui_edit_focused()
                     && !kb_mode
                     && !sdl::native_dialog_open();
@@ -473,6 +517,7 @@ impl RustService for UiInputRustService {
         let _ = ctx.symbols.resolve(ctx.builds, SymId::AppManager);
         let _ = ctx.symbols.resolve(ctx.builds, SymId::Nuklear);
         let _ = ctx.symbols.resolve(ctx.builds, SymId::GuiMan);
+        let _ = ctx.symbols.resolve(ctx.builds, SymId::SdlGetKeyboardFocus);
 
         let key_orig = unsafe { ctx.hooks.install_handle_wm_key_down(on_key_down) };
         super::store_opt_fn(&ORIG_KEY, key_orig);
@@ -506,5 +551,35 @@ impl RustService for UiInputRustService {
             "UiInputService: input capture not installed (Chain refused: symbol unresolved or single-owned)"
         });
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cx_core::ui_arbiter::{
+        SDL_WIN_FOCUS_GAINED, SDL_WIN_FOCUS_LOST, SDL_WIN_HIDDEN, SDL_WIN_MINIMIZED,
+    };
+
+    #[test]
+    fn sdl_window_events_drive_focus_and_clear_keys_down() {
+        let prev = FOCUSED.load(Ordering::Acquire);
+        set_app_focused(true);
+        assert!(keys_down().lock().press(0x0D));
+        apply_window_focus_event(3); // EXPOSED: must not drop focus or keys
+        assert!(app_focused());
+        assert!(keys_down().lock().contains(0x0D));
+
+        for ev in [SDL_WIN_FOCUS_LOST, SDL_WIN_MINIMIZED, SDL_WIN_HIDDEN] {
+            set_app_focused(true);
+            let _ = keys_down().lock().press(0x09);
+            apply_window_focus_event(ev);
+            assert!(!app_focused(), "event {ev} must clear focus");
+            assert!(!keys_down().lock().contains(0x09), "event {ev} must clear stuck keys");
+        }
+
+        apply_window_focus_event(SDL_WIN_FOCUS_GAINED);
+        assert!(app_focused());
+        set_app_focused(prev);
     }
 }

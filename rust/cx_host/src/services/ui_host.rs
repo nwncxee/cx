@@ -215,6 +215,18 @@ unsafe fn shown_options_panel(gui: CGuiInGame) -> isize {
     }
 }
 
+/// Live read of `CGuiInGame::toggledOff`: true when the player has hidden the HUD (`H`),
+/// avoiding the up-to-one-frame lag before `refresh_gate()` runs on render.
+pub fn live_hud_hidden() -> bool {
+    let intern_ptr = live_internal_ptr();
+    let intern = crate::engine_gen::views::CClientExoAppInternal::new(intern_ptr);
+    if intern.is_null() {
+        return false;
+    }
+    let gui = unsafe { intern.in_game_gui() };
+    !gui.is_null() && unsafe { gui.toggled_off() } != 0
+}
+
 /// Recompute `GameGate` flags from the live engine pointers and publish to `crate::game_gate`.
 /// Returns `true` on the `in_module: true -> false` transition (caller clears `ServerPolicy`).
 pub fn refresh_gate() -> bool {

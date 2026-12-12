@@ -50,6 +50,49 @@ pub const MAX_KEYS_DOWN: usize = 64;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const JSON_PREFIX_LEN: usize = 12;
 
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WIN_HIDDEN: u8 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WIN_MINIMIZED: u8 = 7;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WIN_FOCUS_GAINED: u8 = 12;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SDL_WIN_FOCUS_LOST: u8 = 13;
+
+/// Focus transition caused by an `SDL_WINDOWEVENT` subtype: `-1` on focus loss / hide / minimize,
+/// `+1` on focus gain, `0` for unrelated window events.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        (kind == SDL_WIN_HIDDEN || kind == SDL_WIN_MINIMIZED || kind == SDL_WIN_FOCUS_LOST) ==> r == -1,
+        kind == SDL_WIN_FOCUS_GAINED ==> r == 1,
+        (kind != SDL_WIN_HIDDEN && kind != SDL_WIN_MINIMIZED && kind != SDL_WIN_FOCUS_LOST && kind != SDL_WIN_FOCUS_GAINED) ==> r == 0,
+))]
+pub const fn window_focus_transition(kind: u8) -> i8 {
+    if kind == SDL_WIN_HIDDEN || kind == SDL_WIN_MINIMIZED || kind == SDL_WIN_FOCUS_LOST {
+        -1
+    } else if kind == SDL_WIN_FOCUS_GAINED {
+        1
+    } else {
+        0
+    }
+}
+
+/// Effective application keyboard focus combining event-tracked focus with live `SDL_GetKeyboardFocus`
+/// once SDL has reported a focused window at least once (so headless Xvfb without a WM stays usable).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == (tracked && (!seen_sdl_kb_focus || sdl_kb_focused)),
+))]
+pub const fn effective_app_focused(
+    tracked: bool,
+    seen_sdl_kb_focus: bool,
+    sdl_kb_focused: bool,
+) -> bool {
+    tracked && (!seen_sdl_kb_focus || sdl_kb_focused)
+}
+
 #[derive(Clone, Debug)]
 pub struct KeysDownSet {
     pub keys: [u32; MAX_KEYS_DOWN],
@@ -536,5 +579,20 @@ mod tests {
         assert!(kd.press(0x1B));
         kd.clear();
         assert!(!kd.contains(0x31));
+    }
+
+    #[test]
+    fn window_focus_transitions_and_effective_focus() {
+        assert_eq!(window_focus_transition(SDL_WIN_HIDDEN), -1);
+        assert_eq!(window_focus_transition(SDL_WIN_MINIMIZED), -1);
+        assert_eq!(window_focus_transition(SDL_WIN_FOCUS_LOST), -1);
+        assert_eq!(window_focus_transition(SDL_WIN_FOCUS_GAINED), 1);
+        assert_eq!(window_focus_transition(3), 0); // EXPOSED
+
+        assert!(effective_app_focused(true, false, false));
+        assert!(effective_app_focused(true, true, true));
+        assert!(!effective_app_focused(true, true, false));
+        assert!(!effective_app_focused(false, false, true));
+        assert!(!effective_app_focused(false, true, true));
     }
 }

@@ -76,11 +76,17 @@ public sealed unsafe class UiInputService : IExtenderService
         _pointer.EngineHeldMask = 0;
     }
 
-    /// <summary>Reset pointer-grab and NUI-held state when the window loses focus, minimises or hides (fires on both Linux and Windows).</summary>
+    private static void OnFocusLost()
+    {
+        ResetPointerState();
+        UiHost.NotifyFocusLost();
+    }
+
+    /// <summary>Reset pointer-grab, NUI-held, and typing state when the window loses focus, minimises or hides (fires on both Linux and Windows).</summary>
     internal static void OnWindowEvent(byte kind)
     {
         if (kind is SdlWindowHidden or SdlWindowMinimized or SdlWindowFocusLost)
-            ResetPointerState();
+            OnFocusLost();
         if (kind is SdlWindowHidden or SdlWindowMinimized)
             ThemeTransition.Cancel();
     }
@@ -232,8 +238,8 @@ public sealed unsafe class UiInputService : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void CbFocusChanged(byte focused, nint exoApp)
     {
-        ClientApi.LiveExoApp = exoApp;
-        if (focused == 0) ResetPointerState();
+        if (exoApp != IntPtr.Zero) ClientApi.LiveExoApp = exoApp;
+        if (focused == 0) OnFocusLost();
     }
 
     // ---- Shared Arbiter / Esc / Pointer Routing (used directly by SelfChecks too) ----
@@ -415,6 +421,8 @@ public sealed unsafe class UiInputService : IExtenderService
         => RustHost.UiGuiPointer(mx, my, vpW, vpH);
 
     internal static bool AppFocused => RustHost.UiAppFocused();
+
+    internal static bool SetAppFocusedForCheck(bool focused) => RustHost.UiSetAppFocused(focused);
 
     internal static bool NuiCovers(float x, float y) => RustHost.UiNuiCovers(x, y);
 

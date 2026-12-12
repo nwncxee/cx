@@ -300,6 +300,13 @@ pub extern "C" fn cxrs_ui_app_focused() -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_ui_set_app_focused(focused: u8) -> u8 {
+    let prev = ui_input::app_focused();
+    ui_input::set_app_focused(focused != 0);
+    u8::from(prev)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_ui_key_diag() -> u8 {
     u8::from(ui_input::key_diag())
 }

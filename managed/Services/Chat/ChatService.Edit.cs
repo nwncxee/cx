@@ -116,11 +116,16 @@ public sealed unsafe partial class ChatService
 
     /// <summary>Take the keyboard: reset the line, start SDL text input, gate gameplay keys. Targets the focused
     /// window, falling back to Main; refuses if neither has a sendable channel, and whenever the line would not
-    /// be visible (out of game, app unfocused, a NUI window over the box) -- each would eat every key unseen.
+    /// be visible (out of game, HUD hidden, app unfocused, a NUI window over the box) -- each would eat every key unseen.
     /// <paramref name="draft"/> takes back the line parked on the target tab (<c>chat.drafts</c>).</summary>
-    private static void Open(bool draft = true)
+    internal static void Open(bool draft = true)
     {
-        if (_layout == null || !GameGate.InGame || GameGate.ScreenFade) return;
+        if (_layout == null) return;
+        if (!GameGate.InGame || GameGate.ScreenFade || RustHost.UiHostLiveHudHidden())
+        {
+            _log?.Info($"[chat] open refused: inGame={GameGate.InGame} fade={GameGate.ScreenFade} hudHidden={RustHost.UiHostLiveHudHidden()}");
+            return;
+        }
         int ti = _layout.TypingWindow();
         if (ti < 0) return;
         if (ti != _layout.FocusedIndex)
@@ -144,6 +149,39 @@ public sealed unsafe partial class ChatService
         if (EngineFn.SdlStartTextInput != null) EngineFn.SdlStartTextInput();
         KeyboardMode(true);
         Rebuild();
+    }
+
+    /// <summary>Why the typing bar / settings edit box cannot be seen or safely own keyboard input right now,
+    /// or null when chat input is visible and focused.</summary>
+    internal static string? UnusableTypingReason(ChatWindow w)
+    {
+        if (!GameGate.InGame) return "out of game or HUD hidden";
+        if (GameGate.ScreenFade) return "screen fade active";
+        if (RustHost.UiHostLiveHudHidden()) return "HUD toggled off";
+        if (!UiInputService.AppFocused) return "window unfocused";
+        if (Hidden(w)) return "a NUI window covers the typing line";
+        return null;
+    }
+
+    /// <summary>Cancel any active typing bar or inline settings field edit without submitting.</summary>
+    private static void CloseActiveInput()
+    {
+        if (_settings.Editing)
+        {
+            _settings.CancelEdit();
+            SyncFieldKeyboard();
+            Rebuild();
+        }
+        if (IsTyping) CloseChat(false);
+    }
+
+    /// <summary>Window focus-loss callback: immediately close active typing/edit input so unfocused or overlay
+    /// sessions (e.g. screenshot tools) never leave chat invisibly open.</summary>
+    private static void CancelActiveInputOnFocusLost()
+    {
+        if (!Owns(IsTyping, _settings)) return;
+        _log?.Info("[chat] window lost focus -- closing typing line");
+        CloseActiveInput();
     }
 
     /// <summary>Park the live line on the tab it belongs to (<c>chat.drafts</c>). A parked line is never overwritten:
@@ -251,6 +289,11 @@ public sealed unsafe partial class ChatService
     public static void InsertUtf8(IntPtr text)
     {
         if (text == IntPtr.Zero) return;
+        if (Owns(IsTyping, _settings) && _layout != null && UnusableTypingReason(_layout.Focused) != null)
+        {
+            CloseActiveInput();
+            return;
+        }
         byte* p = (byte*)text;
         int n = 0;
         while (n < SdlTextMax && p[n] != 0) n++;
@@ -274,6 +317,12 @@ public sealed unsafe partial class ChatService
     /// field), or on Esc for the gear panel on <paramref name="above"/>'s side of NUI so band order holds.</summary>
     private static bool OnChatKey(bool above, uint key, int mods)
     {
+        if (Owns(IsTyping, _settings) && _layout != null && UnusableTypingReason(_layout.Focused) is string why)
+        {
+            _log?.Info($"[chat] key rejected ({why}) -- closing typing line");
+            CloseActiveInput();
+            return false;
+        }
         if (!Owns(IsTyping, _settings) && SettingsAbove() != above) return false;
         if (!TakesKey(key, IsTyping, _settings)) return false;
         RouteKey(key, mods);

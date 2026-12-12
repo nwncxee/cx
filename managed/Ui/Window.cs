@@ -153,6 +153,8 @@ public sealed class Window
     public Func<int, bool>? OnMouseWheel;                    // (dy) -> consumed
     public Func<uint, int, bool>? OnKey;                     // (sdlKey, sdlMods) -> consumed
     public Action<IntPtr>? OnText;                           // SDL_TEXTINPUT payload
+    /// <summary>Called when the game window loses OS focus, minimizes, or hides so typing/edit surfaces close cleanly.</summary>
+    public Action? OnFocusLost;
 
     /// <summary>Overrides the rect hit-test for cursor pick + click routing: true when the point is over this
     /// window's live UI (a service whose chrome extends outside its rect -- an open dropdown or

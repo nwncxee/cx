@@ -121,6 +121,9 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_ui_app_focused();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_ui_set_app_focused(byte focused);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_ui_key_diag();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -245,6 +248,7 @@ public static unsafe partial class RustHost
     internal static bool UiKeyboardModeActive() => cxrs_ui_keyboard_mode_active() != 0;
     internal static void UiKbGate(bool on) => cxrs_ui_kb_gate(on ? (byte)1 : (byte)0);
     internal static bool UiAppFocused() => cxrs_ui_app_focused() != 0;
+    internal static bool UiSetAppFocused(bool focused) => cxrs_ui_set_app_focused(focused ? (byte)1 : (byte)0) != 0;
     internal static bool UiKeyDiag() => cxrs_ui_key_diag() != 0;
     internal static void UiSetKeyDiag(bool on) => cxrs_ui_set_key_diag(on ? (byte)1 : (byte)0);
     internal static bool UiWinMsgHooked() => cxrs_ui_win_msg_hooked() != 0;
