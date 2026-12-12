@@ -45,6 +45,7 @@ public static unsafe class DbCamera
         SceneDb.CamRot[i] = Quaternion.Identity;
         SceneDb.CamViewX[i] = 0f; SceneDb.CamViewY[i] = 0f; SceneDb.CamViewW[i] = 0f; SceneDb.CamViewH[i] = 0f;
         SceneDb.CamNear[i] = DefaultNear; SceneDb.CamFar[i] = DefaultFar;
+        SceneDb.CamRenderFar[i] = 0f;
         SceneDb.CamViewAngle[i] = DefaultViewAngle;
         SceneDb.CamFollow[i] = default; SceneDb.CamAttachTo[i] = default; SceneDb.CamAttachPart[i] = -1;
         SceneDb.CamBehavior[i] = 0;
@@ -85,6 +86,7 @@ public static unsafe class DbCamera
         SceneDb.CamFacade[cam.Index] = 0;
         SceneDb.CamName[cam.Index] = null;
         SceneDb.CamScene[cam.Index] = default;
+        SceneDb.CamRenderFar[cam.Index] = 0f;
         SceneDb.CamBehavior[cam.Index] = 0;
         SceneDb.Cameras.Free(cam);
         _destroyed++;
@@ -97,6 +99,7 @@ public static unsafe class DbCamera
     {
         if (!SceneDb.Cameras.Valid(cam)) return;
         SceneDb.CamScene[cam.Index] = scene;
+        SceneDb.CamRenderFar[cam.Index] = 0f;
         nint shell = SceneDb.CamFacade[cam.Index];
         if (shell != 0)
             new CX.Engine.Camera(shell).Scene = new CX.Engine.Scene(SceneDb.Scenes.Valid(scene) ? SceneDb.SceneFacade[scene.Index] : 0);
@@ -388,10 +391,18 @@ public static unsafe class DbCamera
     /// <c>Camera::HitCheckViewVolumeNearest</c> @0x5a4060), so every <see cref="CullPass.Planes"/> plane is negated.</summary>
     internal static void SetViewVolume(DbId cam, in AlloyView v)
     {
-        if (!SceneDb.Cameras.Valid(cam) || !v.Valid) return;
-        Matrix4x4 m = v.View * v.Proj;
+        if (!v.Valid) return;
+        SetViewVolume(cam, in v.View, in v.Proj, PosOf(cam));
+    }
+
+    /// <summary>Fill the camera's world-space view volume from explicit view/projection matrices and eye
+    /// position, e.g. after <c>RenderSnapshot.ReachFog</c> widens a world view's far clip.</summary>
+    internal static void SetViewVolume(DbId cam, in Matrix4x4 view, in Matrix4x4 proj, Vector3 pos)
+    {
+        if (!SceneDb.Cameras.Valid(cam)) return;
+        Matrix4x4 m = view * proj;
         Span<CullPlane> p = stackalloc CullPlane[6];
-        CullPass.Planes(m, p, PosOf(cam));
+        CullPass.Planes(m, p, pos);
         int b = cam.Index * SceneDb.ViewPlanes;
         // CullPass emits left, right, bottom, top, near, far and inside-POSITIVE; the ENGINE's list -- which
         // GetViewVolume(i) must index, because the game's callers index it the engine's way -- is near, far,
@@ -441,6 +452,16 @@ public static unsafe class DbCamera
         return new Vector3(sx, sy, p.Z);
     }
 
+    /// <summary>The far distance a perspective pick or view-volume test should reach: at least the engine's
+    /// <see cref="SceneDb.CamFar"/>, widened to <see cref="SceneDb.CamRenderFar"/> when
+    /// <c>RenderSnapshot.ReachFog</c> rendered the view further than the engine's own clip.</summary>
+    internal static float PickFar(DbId cam)
+    {
+        if (!SceneDb.Cameras.Valid(cam)) return 0f;
+        int i = cam.Index;
+        return MathF.Max(SceneDb.CamFar[i], SceneDb.CamRenderFar[i]);
+    }
+
     /// <summary>The segment a screen pick casts through this camera, in world space (<c>Camera::HitCheck</c>
     /// @0x5a5e10's two arms); false means the pixel is outside the rect. The ORTHO arm is every GUI panel's:
     /// the pixel goes back through <paramref name="up"/> first, then one pixel is 0.01 GUI units along -Z.</summary>
@@ -451,15 +472,17 @@ public static unsafe class DbCamera
         if (!SceneDb.Cameras.Valid(cam)) return false;
         int i = cam.Index;
         Vector3 pos = PosOf(cam);
-        float near = SceneDb.CamNear[i], far = SceneDb.CamFar[i];
+        float near = SceneDb.CamNear[i];
         if (ViewAngleOf(cam) > 0f)
         {
+            float far = PickFar(cam);
             Vector3 dir = MouseDir(cam, px, py, vpX, vpY, vpW, vpH);
             if (dir == Vector3.Zero) return false;
             from = pos + dir * near;
             to = pos + dir * far;
             return true;
         }
+        float farOrtho = SceneDb.CamFar[i];
         float rx, ry, rw, rh, grow = 1f;
         float cw = SceneDb.CamViewW[i], ch = SceneDb.CamViewH[i];
         if (cw == 0f || ch == 0f) { rx = vpX; ry = vpY; rw = vpW; rh = vpH; }
@@ -473,7 +496,7 @@ public static unsafe class DbCamera
         float wx = (cx + 0.5f) * OrthoUnitsPerPixel + pos.X;
         float wy = (cy + 0.5f) * OrthoUnitsPerPixel + pos.Y;
         from = new Vector3(wx, wy, pos.Z - near);
-        to = new Vector3(wx, wy, pos.Z - near - far);
+        to = new Vector3(wx, wy, pos.Z - near - farOrtho);
         return true;
     }
 

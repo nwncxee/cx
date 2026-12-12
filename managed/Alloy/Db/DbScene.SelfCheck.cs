@@ -287,6 +287,8 @@ internal static unsafe class DbSceneSelfCheck
         check.Expect(Vector3.Dot(DbCamera.ViewVolume(cam, 1).Normal, tooFar) + DbCamera.ViewVolume(cam, 1).D > 0f,
                      "a point past the far clip is outside the far plane");
 
+        ReachFogPick(check, scene, cam, Vw, Vh);
+
         // A GUI camera: a view angle of 0 takes the ortho branch and the sceneGUI depth slice.
         DbId gui = DbScene.Create("sceneGUI_PNL_INV");
         DbId guiCam = DbCamera.Create(default);
@@ -385,6 +387,82 @@ internal static unsafe class DbSceneSelfCheck
         Pixel(pv, anchored, 1f, 1f, out px, out py);
         check.Expect(Near1(px, 105f) && Near1(py, 100f), "a placement mode outside 1..7 is outside ModifyGUIMatrix's gate: no GUI scale");
         DbCamera.Destroy(full);
+    }
+
+    /// <summary>When <see cref="RenderSnapshot.ReachFog"/> pushes a world view's far plane past the engine's
+    /// <c>CamFar</c> (e.g. a 45 m interior under player-origin fog with the camera 25 m back), screen picks and
+    /// the camera's view volume must reach that rendered far plane while <c>CamFar</c> itself stays untouched for
+    /// <c>Camera::GetClipDist</c>.</summary>
+    private static void ReachFogPick(Checker check, DbId scene, DbId cam, int vw, int vh)
+    {
+        bool fogEnWas = Fog.Enabled.V, originWas = Fog.Origin.V, vfogWas = VolumetricFog.Enabled.V;
+        float intIntWas = Fog.InteriorIntensity.V, intDenWas = Fog.InteriorDensity.V, heightWas = Fog.Height.V;
+        float nearWas = SceneDb.CamNear[cam.Index], farWas = SceneDb.CamFar[cam.Index];
+        DbId followWas = SceneDb.CamFollow[cam.Index];
+        DbId player = SceneDb.Objects.Alloc();
+        try
+        {
+            Fog.Enabled.V = true; Fog.Origin.V = true; VolumetricFog.Enabled.V = false;
+            Fog.InteriorIntensity.V = 1f; Fog.InteriorDensity.V = 1f; Fog.Height.V = 0f;
+
+            SceneDb.ObjPos[player.Index] = new Vector3(0f, 0f, -25f);
+            SceneDb.CamFollow[cam.Index] = player;
+            DbCamera.SetPosition(cam, Vector3.Zero);
+            DbCamera.SetOrientation(cam, Quaternion.Identity);
+            DbCamera.SetClipDist(cam, 0.1f, 45f);
+            DbCamera.BuildView(cam, 0f, 0f, vw, vh, vw, vh, default, out AlloyView bv);
+            DbCamera.SetViewVolume(cam, bv);
+
+            check.Expect(Near1(DbCamera.PickFar(cam), 45f), "before ReachFog, PickFar equals CamFar");
+            DbCamera.PickSegment(cam, vw / 2, vh / 2, 0f, 0f, vw, vh, default, out _, out Vector3 toBefore);
+            check.Expect(Near1(toBefore.Z, -45f), "before ReachFog, a centre screen pick stops at CamFar");
+
+            var vr = new RenderSnapshot.ViewRec
+            {
+                Scene = scene, Camera = cam,
+                View = bv.View, Proj = bv.Proj,
+                Near = bv.Near, Far = bv.Far, Fovy = bv.Fovy, Aspect = bv.Aspect,
+                CamPos = Vector3.Zero, CamRot = Quaternion.Identity,
+                World = true, Perspective = true,
+                Fog = new FrameHoist.ViewFog { Path = FrameHoist.ViewFog.AreaPath, On = true, Start = 35f, End = 45f, Amount = 0f },
+            };
+            RenderSnapshot.ReachFog(ref vr, interior: true);
+
+            check.Expect(Near1(vr.Far, 70f), "ReachFog pushes a 45 m interior view out to 70 m when the camera is 25 m from the player");
+            check.Expect(Near1(SceneDb.CamFar[cam.Index], 45f), "ReachFog leaves CamFar untouched so GetClipDist still returns the engine clip");
+            check.Expect(Near1(DbCamera.PickFar(cam), 70f), "PickFar widens to the rendered far plane");
+            DbCamera.PickSegment(cam, vw / 2, vh / 2, 0f, 0f, vw, vh, default, out _, out Vector3 toAfter);
+            check.Expect(Near1(toAfter.Z, -70f), "screen picks reach objects visible and Tab-highlightable past CamFar");
+
+            Plane farPlane = DbCamera.ViewVolume(cam, 1);
+            check.Expect(Vector3.Dot(farPlane.Normal, new Vector3(0f, 0f, -60f)) + farPlane.D <= 0f,
+                         "a point at 60 m is inside the camera's widened view volume");
+            check.Expect(Vector3.Dot(farPlane.Normal, new Vector3(0f, 0f, -80f)) + farPlane.D > 0f,
+                         "a point past the widened 70 m far plane is still outside it");
+
+            // Turning player-origin fog off shrinks the rendered far back to CamFar on the next publish.
+            Fog.Origin.V = false;
+            vr.Far = 45f;
+            vr.Proj = bv.Proj;
+            RenderSnapshot.ReachFog(ref vr, interior: true);
+            check.Expect(Near1(DbCamera.PickFar(cam), 45f), "when ReachFog stops extending, PickFar returns to CamFar");
+
+            // Switching scenes (area load) clears any extended render far carried over from the prior area.
+            Fog.Origin.V = true;
+            vr.Far = 45f;
+            RenderSnapshot.ReachFog(ref vr, interior: true);
+            DbCamera.AttachToScene(cam, scene);
+            check.Expect(Near1(DbCamera.PickFar(cam), 45f), "AttachToScene resets CamRenderFar so a new area starts at its own CamFar");
+        }
+        finally
+        {
+            SceneDb.Objects.Free(player);
+            SceneDb.CamFollow[cam.Index] = followWas;
+            DbCamera.SetClipDist(cam, nearWas, farWas);
+            SceneDb.CamRenderFar[cam.Index] = 0f;
+            Fog.Enabled.V = fogEnWas; Fog.Origin.V = originWas; VolumetricFog.Enabled.V = vfogWas;
+            Fog.InteriorIntensity.V = intIntWas; Fog.InteriorDensity.V = intDenWas; Fog.Height.V = heightWas;
+        }
     }
 
     private static void Pixel(in AlloyView v, in DbCamera.ViewUpscale up, float ux, float uy, out float x, out float y)

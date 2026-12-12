@@ -576,7 +576,7 @@ internal static unsafe class CameraSlots
         DbId cam = Id(self);
         if (found != null) *found = 0;
         if (cam.IsNull || from == null || to == null) return 0f;
-        float best = SceneDb.CamFar[cam.Index];
+        float best = DbCamera.PickFar(cam);
         var a = new Vector3(from->X, from->Y, from->Z);
         var b = new Vector3(to->X, to->Y, to->Z);
         Vector3 eye = DbCamera.PosOf(cam);

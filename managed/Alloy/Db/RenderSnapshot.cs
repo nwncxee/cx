@@ -182,8 +182,9 @@ public static class RenderSnapshot
     }
 
     /// <summary>A world view's far plane out to where its fog is opaque (<see cref="SceneFog.FarForFog"/>), the
-    /// projection rebuilt to match. The player is the camera's follow object, which is what the fog is measured from.</summary>
-    private static void ReachFog(ref ViewRec r, bool interior)
+    /// projection, camera view volume, and pick reach rebuilt to match. The player is the camera's follow object,
+    /// which is what the fog is measured from.</summary>
+    internal static void ReachFog(ref ViewRec r, bool interior)
     {
         DbId follow = SceneDb.Cameras.Valid(r.Camera) ? SceneDb.CamFollow[r.Camera.Index] : default;
         float toPlayer = SceneDb.Objects.Valid(follow) ? Vector3.Distance(r.CamPos, SceneDb.ObjPos[follow.Index]) : -1f;
@@ -194,9 +195,15 @@ public static class RenderSnapshot
             ? SceneFog.EffectiveStart(r.Fog.Start, r.Fog.End, radial, hasAreaAmount: true, r.Fog.Amount, density)
             : r.Fog.Start;
         float far = SceneFog.FarForFog(r.Far, r.Fog.On, start, r.Fog.End, toPlayer, intensity);
-        if (far <= r.Far) return;
-        r.Far = far;
-        r.Proj = AlloyCamera.Perspective(r.Fovy, r.Aspect, r.Near, far);
+        if (far > r.Far)
+        {
+            r.Far = far;
+            r.Proj = AlloyCamera.Perspective(r.Fovy, r.Aspect, r.Near, far);
+            if (SceneDb.Cameras.Valid(r.Camera))
+                DbCamera.SetViewVolume(r.Camera, in r.View, in r.Proj, r.CamPos);
+        }
+        if (SceneDb.Cameras.Valid(r.Camera))
+            SceneDb.CamRenderFar[r.Camera.Index] = r.Far;
     }
 
     /// <summary>seam-feed's fold: rewrite the renderer's persistent records for the frame's dirty parts. Set
