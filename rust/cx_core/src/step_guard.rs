@@ -79,25 +79,52 @@ pub fn is_animation_stationary(anim: u16) -> bool {
         || (anim >= 0x54 && anim <= 0x57))
 }
 
-/// Non-forward drive locomotion animations (`3` walk backwards, `0x4e`/`0x4f` sidestep left/right,
-/// `0x54..=0x57` diagonal walk/run) whose travel vector diverges from the creature's facing direction.
-///
-/// In `CNWCCreature::WalkUpdateLocation` (identical on Linux and Windows), `driving == 0` overwrites
-/// `facingTarget` with the waypoint travel direction and rotates the creature sideways/backwards until the
-/// walk finishes and `facingTargetB` rotates it back.
+/// Snapshot of a creature's waypoint buffer and tail coordinate taken before/after a server update to detect
+/// whether `HandleServerToPlayerCreatureUpdate_Update` replaced the active path (e.g., a new click-to-move).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WaypointSnapshot {
+    pub base: usize,
+    pub cursor: usize,
+    pub count: u16,
+    pub path_from_server: i32,
+    pub last_x_bits: u32,
+    pub last_y_bits: u32,
+    pub last_z_bits: u32,
+}
+
+#[cfg(verus_keep_ghost)]
+verus! {
+
+#[verifier::external_type_specification]
+pub struct ExWaypointSnapshot(WaypointSnapshot);
+
+} // verus!
+
+/// True when the creature had an active waypoint buffer before the server update and the update left the
+/// buffer pointer, cursor, count, origin flag, and final waypoint coordinates bit-for-bit unchanged.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r <==> (anim == 3
-            || anim == 0x4e
-            || anim == 0x4f
-            || anim == 0x54
-            || anim == 0x55
-            || anim == 0x56
-            || anim == 0x57),
+        r <==> (before.base != 0
+            && before.count != 0
+            && after.base == before.base
+            && after.cursor == before.cursor
+            && after.count == before.count
+            && after.path_from_server == before.path_from_server
+            && after.last_x_bits == before.last_x_bits
+            && after.last_y_bits == before.last_y_bits
+            && after.last_z_bits == before.last_z_bits),
 ))]
-pub fn is_drive_facing_locked_animation(anim: u16) -> bool {
-    anim == 3 || (anim >= 0x4e && anim <= 0x4f) || (anim >= 0x54 && anim <= 0x57)
+pub fn waypoints_unchanged(before: WaypointSnapshot, after: WaypointSnapshot) -> bool {
+    before.base != 0
+        && before.count != 0
+        && after.base == before.base
+        && after.cursor == before.cursor
+        && after.count == before.count
+        && after.path_from_server == before.path_from_server
+        && after.last_x_bits == before.last_x_bits
+        && after.last_y_bits == before.last_y_bits
+        && after.last_z_bits == before.last_z_bits
 }
 
 /// Chooses the stationary animation to restore when a refused step ends a walk.
@@ -188,18 +215,25 @@ pub fn should_clear_stale_driving(
 ///
 /// While a drive key is held (outside free camera), leaves the engine's post-update flag untouched.
 /// When no drive key is held (or free camera is active), `on_creature_update` cleared `driving` on entry so
-/// the sequence-echo gate cannot drop stops or click-to-move paths; after the update, `driving` stays clear
-/// unless the creature still has active waypoints in a non-forward drive animation (`3`, `0x4e`, `0x4f`,
-/// `0x54..=0x57`) that came from a drive (`was_driving || driving_after`). Preserving `driving` across that
-/// tail prevents `WalkUpdateLocation` from turning the creature into its sidestep/backpedal travel vector.
+/// the sequence-echo gate cannot drop stops or click-to-move paths; after the update, `driving` stays set
+/// while the creature still has active waypoints in any locomotion animation (`2, 3, 4, 0x4e, 0x4f,
+/// 0x54..=0x57`) and either the server packet itself carried a drive (`driving_after`) or the creature was
+/// already driving and the update left its waypoints intact (`was_driving && waypoints_unchanged`, covering
+/// smooth-arrival stops and non-movement updates). Preserving `driving` across forward walk/run drive tails
+/// keeps `WalkUpdateLocation` on its constant-speed drive branch instead of dropping into
+/// `ComputeSpeedFactor` exponential deceleration, and preserving it across sidestep/diagonal/backpedal tails
+/// keeps `WalkUpdateLocation` from rotating the creature into its travel vector; non-drive server walks
+/// (click-to-move replacing waypoints with `bDriving == 0`) keep `driving` clear.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         (any_drive_input && !free_cam_active) ==> (r == driving_after),
         (!any_drive_input || free_cam_active) ==> (r <==> (
-            (was_driving || driving_after)
+            (driving_after || (was_driving && waypoints_unchanged))
             && has_waypoints_after
-            && (anim_after == 3
+            && (anim_after == 2
+                || anim_after == 3
+                || anim_after == 4
                 || anim_after == 0x4e
                 || anim_after == 0x4f
                 || anim_after == 0x54
@@ -215,13 +249,14 @@ pub fn post_update_driving(
     free_cam_active: bool,
     anim_after: u16,
     has_waypoints_after: bool,
+    waypoints_unchanged: bool,
 ) -> bool {
     if any_drive_input && !free_cam_active {
         driving_after
     } else {
-        (was_driving || driving_after)
+        (driving_after || (was_driving && waypoints_unchanged))
             && has_waypoints_after
-            && is_drive_facing_locked_animation(anim_after)
+            && !is_animation_stationary(anim_after)
     }
 }
 
@@ -408,18 +443,6 @@ mod tests {
             assert!(!is_animation_stationary(anim), "anim {anim:#x} should be locomotion");
             assert_eq!(stop_animation(anim), IDLE_ANIM);
         }
-        for anim in [3u16, 0x4e, 0x4f, 0x54, 0x55, 0x56, 0x57] {
-            assert!(
-                is_drive_facing_locked_animation(anim),
-                "anim {anim:#x} should lock facing during drive"
-            );
-        }
-        for anim in [0u16, 1, 2, 4, 5, 0x22, 0x4d, 0x50, 0x53, 0x58] {
-            assert!(
-                !is_drive_facing_locked_animation(anim),
-                "anim {anim:#x} should not lock facing"
-            );
-        }
         for anim in [0u16, 1, 5, 0x22, 0x4d, 0x50, 0x53, 0x58] {
             assert!(is_animation_stationary(anim), "anim {anim:#x} should be stationary");
             assert_eq!(stop_animation(anim), anim);
@@ -484,31 +507,59 @@ mod tests {
     }
 
     #[test]
-    fn post_update_driving_preserves_sidestep_and_clears_stops_and_forward_walks() {
-        // Active drive input (outside free cam): keep engine's post-update value unchanged.
-        assert!(post_update_driving(false, true, true, false, 4, true));
-        assert!(!post_update_driving(true, false, true, false, 0x4f, true));
+    fn waypoint_snapshot_change_detection() {
+        let base = WaypointSnapshot {
+            base: 0x2000,
+            cursor: 0x200c,
+            count: 2,
+            path_from_server: 0,
+            last_x_bits: 10.0f32.to_bits(),
+            last_y_bits: 20.0f32.to_bits(),
+            last_z_bits: 0.0f32.to_bits(),
+        };
+        assert!(waypoints_unchanged(base, base));
+        // Empty or null before snapshot -> never treated as an unchanged drive buffer.
+        assert!(!waypoints_unchanged(WaypointSnapshot { base: 0, ..base }, WaypointSnapshot { base: 0, ..base }));
+        assert!(!waypoints_unchanged(WaypointSnapshot { count: 0, ..base }, WaypointSnapshot { count: 0, ..base }));
+        // Same-count in-place SetWayPoints overwrite (e.g., 2-point click-to-move replacing 2-point drive):
+        assert!(!waypoints_unchanged(base, WaypointSnapshot { path_from_server: 1, ..base }));
+        assert!(!waypoints_unchanged(base, WaypointSnapshot { cursor: 0x2000, ..base }));
+        assert!(!waypoints_unchanged(base, WaypointSnapshot { last_x_bits: 11.0f32.to_bits(), ..base }));
+        assert!(!waypoints_unchanged(base, WaypointSnapshot { last_y_bits: 21.0f32.to_bits(), ..base }));
+        assert!(!waypoints_unchanged(base, WaypointSnapshot { last_z_bits: 1.0f32.to_bits(), ..base }));
+        assert!(!waypoints_unchanged(base, WaypointSnapshot { count: 3, ..base }));
+        assert!(!waypoints_unchanged(base, WaypointSnapshot { base: 0x3000, ..base }));
+    }
 
-        // Key released mid-sidestep/diagonal/backpedal:
-        // - Non-movement or smooth-arrival update (was_driving=true, driving_after=false): restore driving.
-        for anim in [3u16, 0x4e, 0x4f, 0x54, 0x55, 0x56, 0x57] {
-            assert!(post_update_driving(true, false, false, false, anim, true));
-            // Late in-flight drive update (was_driving=false, driving_after=true): keep driving.
-            assert!(post_update_driving(false, true, false, false, anim, true));
-            // Same in free cam so photo mode does not spin the character mid-sidestep.
-            assert!(post_update_driving(true, false, true, true, anim, true));
+    #[test]
+    fn post_update_driving_preserves_active_drive_tails_and_clears_stops_and_clicks() {
+        // Active drive input (outside free cam): keep engine's post-update value unchanged.
+        assert!(post_update_driving(false, true, true, false, 4, true, false));
+        assert!(!post_update_driving(true, false, true, false, 0x4f, true, true));
+
+        // Key released mid-drive across ALL locomotion animations (forward walk/run + sidestep/diagonal/backpedal):
+        for anim in [2u16, 3, 4, 0x4e, 0x4f, 0x54, 0x55, 0x56, 0x57] {
+            // Non-movement or smooth-arrival update (waypoints untouched, was_driving=true, driving_after=false): restore driving.
+            assert!(post_update_driving(true, false, false, false, anim, true, true));
+            // In-flight server drive update (driving_after=true, even if waypoints refreshed): keep driving.
+            assert!(post_update_driving(true, true, false, false, anim, true, false));
+            assert!(post_update_driving(false, true, false, false, anim, true, false));
+            // Same in free cam so photo mode finishes the active drive tail cleanly.
+            assert!(post_update_driving(true, false, true, true, anim, true, true));
+            // Click-to-move / server walk replacing waypoints (bDriving=0 -> driving_after=false, waypoints_unchanged=false): clear driving!
+            assert!(!post_update_driving(true, false, false, false, anim, true, false));
+            // Non-driving walk (never driving, driving_after=false): never turn driving on.
+            assert!(!post_update_driving(false, false, false, false, anim, true, true));
             // No remaining waypoints: clear driving.
-            assert!(!post_update_driving(true, true, false, false, anim, false));
-            // Non-driving walk (e.g., short click-to-move reverse step): never turn driving on.
-            assert!(!post_update_driving(false, false, false, false, anim, true));
+            assert!(!post_update_driving(true, true, false, false, anim, false, false));
         }
 
-        // Stationary stop or forward walk/run (click-to-move or late forward drive): clear driving.
-        for anim in [0u16, 1, 2, 4] {
-            assert!(!post_update_driving(true, true, false, false, anim, true));
-            assert!(!post_update_driving(true, false, false, false, anim, true));
-            assert!(!post_update_driving(false, true, false, false, anim, true));
-            assert!(!post_update_driving(true, true, false, false, anim, false));
+        // Stationary stop: always clear driving.
+        for anim in [0u16, 1, 5, 0x22] {
+            assert!(!post_update_driving(true, true, false, false, anim, true, true));
+            assert!(!post_update_driving(true, false, false, false, anim, true, true));
+            assert!(!post_update_driving(false, true, false, false, anim, true, false));
+            assert!(!post_update_driving(true, true, false, false, anim, false, false));
         }
     }
 }
