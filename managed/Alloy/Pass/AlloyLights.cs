@@ -293,8 +293,11 @@ internal static unsafe class AlloyLights
           "the coat's lobe widens with it, its film highlights are firefly-clamped, and it takes the specular-AA kernel");
         string lit = AlloyRenderer.OwnedLitFsMain;
         int floorAt = lit.IndexOf("rough = max(rough, CX_ALPHA_MIN);", StringComparison.Ordinal);
-        check.Expect(floorAt >= 0 && floorAt < lit.IndexOf("rough = sqrt(min(rough * rough + aaKernel, 1.0));", StringComparison.Ordinal),
-          "the loop floors roughness at CX_ALPHA_MIN before the AA kernel: a 0 makes the lobe inf x 0 on every flat triangle");
+        int shadeAaAt = lit.IndexOf("aaKernel = max(aaKernel, CxSpecAAKernel(N));", StringComparison.Ordinal);
+        int roughAaAt = lit.IndexOf("rough = sqrt(min(rough * rough + aaKernel, 1.0));", StringComparison.Ordinal);
+        check.Expect(floorAt >= 0 && floorAt < shadeAaAt && shadeAaAt < roughAaAt
+          && AlloyRenderer.MaterialLib.Contains("return v >= 0.0 ? min(v, 0.18) : 0.0;"),
+          "the loop floors roughness at CX_ALPHA_MIN, folds shading-normal variance into aaKernel (bounded and NaN-safe), then widens base and coat roughness");
 
         // #140: the engine's attenuation constants, and the property that actually matters -- the curve's
         // peak is the engine's own max-intensity setting in LINEAR space. Get the sign of the exponent

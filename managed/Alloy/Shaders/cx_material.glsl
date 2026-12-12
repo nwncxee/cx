@@ -81,16 +81,16 @@ void CxSheenOf(vec4 ext1, out vec3 sheen, out float sheenRough)
 }
 
 /// Specular anti-aliasing (Kaplanyan & Hoffman 2016, Tokuyoshi's bounded form): the alpha^2 a
-/// highlight must widen by, from the screen-space variance of the surface normal, so a lobe narrower
-/// than a pixel does not crawl. The geometric normal, and taken ahead of every discard: a cutout kills
-/// quad lanes, and a derivative across a killed lane is undefined.
+/// highlight must widen by, from the screen-space variance of a normal, so a lobe narrower than a
+/// pixel does not crawl. Bounded and NaN-safe so a killed neighbour lane across a discard stays finite.
 /// CX-188: a screen derivative, so it belongs to a fragment stage -- the deferred pass reads the widened
 /// roughness off the G-buffer instead (CX_NO_SYNTH).
 #ifndef CX_NO_SYNTH
 float CxSpecAAKernel(vec3 n)
 {
     vec3 dx = dFdx(n), dy = dFdy(n);
-    return min(0.5 * (dot(dx, dx) + dot(dy, dy)), 0.18);
+    float v = 0.5 * (dot(dx, dx) + dot(dy, dy));
+    return v >= 0.0 ? min(v, 0.18) : 0.0;
 }
 #endif
 

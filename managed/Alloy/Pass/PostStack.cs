@@ -123,10 +123,14 @@ internal static unsafe partial class PostStack
 
     /// <summary>The hosted-chain stage, the one the stack drops and rebuilds on its own.</summary>
     private static readonly Stage _fbpost = Array.Find(_stages, static s => s.Name == "fbpost")!;
-    /// <summary>The taa, sharpen and vibrance stages' places in <see cref="_stages"/>.</summary>
+    /// <summary>The taa, sharpen, vibrance and aa stages' places in <see cref="_stages"/>.</summary>
     private static readonly int TaaAt = Array.FindIndex(_stages, static s => s.Name == "taa"),
                                 SharpenAt = Array.FindIndex(_stages, static s => s.Name == "sharpen"),
-                                VibranceAt = Array.FindIndex(_stages, static s => s.Name == "vibrance");
+                                VibranceAt = Array.FindIndex(_stages, static s => s.Name == "vibrance"),
+                                AaAt = Array.FindIndex(_stages, static s => s.Name == "aa");
+
+    /// <summary>True when no Alloy anti-aliaser ran or is queued this frame, so Sharpen keeps stock's built-in edge AA.</summary>
+    internal static bool SharpAaOn(bool fsr, bool taa, bool smaa) => !fsr && !taa && !smaa;
 
     internal static void Attach(ExtenderLog log)
     {
@@ -257,9 +261,9 @@ internal static unsafe partial class PostStack
     /// <summary>The sharpen and vibrance stages' resrefs (override points).</summary>
     internal const string ShdSharpenFs = "cx_sharpen_fs", ShdVibranceFs = "cx_vibrance_fs";
 
-    /// <summary>The client's Sharpen video option as Alloy's own stage -- the stock file's asymmetric
-    /// edge darkening and global lift, without its AA (the stack has SMAA/TAA) or its fog falloff (whose
-    /// uniforms could never resolve in a hosted post stage).</summary>
+    /// <summary>The client's Sharpen video option as Alloy's own stage -- stock's asymmetric edge darkening,
+    /// global lift, desktop depth attenuation, alpha-boundary guard, corner-sharpening suppression, and built-in
+    /// edge AA when no Alloy anti-aliaser runs.</summary>
     internal static string SharpenStageFs => ShaderSource.Get("cx_sharpen_f.glsl");
     /// <summary>The client's Vibrance video option as Alloy's own stage -- the stock maths, which is
     /// the definition of the effect, on the engine's own amount.</summary>
@@ -337,6 +341,18 @@ internal static unsafe partial class PostStack
               "each of the two gates is its own option bit");
             check.Expect(SharpenStageFs.Contains("CX_SH_AMOUNT = 0.065") && VibranceStageFs.Contains("uniform float uVibrance;"),
               "the two stages carry inc_postpr_shrp's amount and the engine's own Vibrance value");
+            check.Expect(SharpenStageFs.Contains("CX_SH_DEPTH_FALLOFF = 0.075")
+              && SharpenStageFs.Contains("CxDepthViewZ(")
+              && SharpenStageFs.Contains("uniform vec2 uDepthLin;")
+              && SharpenStageFs.Contains("uniform float uSharpAa;")
+              && SharpenStageFs.Contains("(1.0 - 2.0 * aaMod)")
+              && SharpenStageFs.Contains("if (c.a != ca.a) a = 0.0;"),
+              "sharpen matches stock desktop depth attenuation, alpha-edge guard, corner suppression and conditional edge AA");
+            check.Expect(SharpAaOn(fsr: false, taa: false, smaa: false)
+              && !SharpAaOn(fsr: true, taa: false, smaa: false)
+              && !SharpAaOn(fsr: false, taa: true, smaa: false)
+              && !SharpAaOn(fsr: false, taa: false, smaa: true),
+              "sharpen's built-in edge AA runs only when no Alloy anti-aliaser ran or is queued this frame");
             check.Expect(_fbpost == _stages[4], "the hosted chain is stage 4, after the four Alloy-owned effects");
             check.Expect(FbPostStage.SelfCheck(log), "the hosted chain's own checks");
             check.Expect(PostChainVk.SelfCheck(log), "the post draw's own checks");

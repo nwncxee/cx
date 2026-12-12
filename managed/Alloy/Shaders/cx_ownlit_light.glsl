@@ -8,8 +8,13 @@
     float NoV = max(dot(N, V), 0.0);
     // at 0 the lobe is inf x 0 (Smith k 0, CxSpecBase 0): NaN over every flat triangle, where aaKernel is 0 too
     rough = max(rough, CX_ALPHA_MIN);
-    // after the weather splice, so a puddle's 0.03 is widened too
-    if (uMaterial.z > 0.5) rough = sqrt(min(rough * rough + aaKernel, 1.0));
+    // after normal mapping, hosted surface overrides and weather ripples, so high-frequency shading normals
+    // widen both base and coat roughness alongside geometric curvature (cx_ownlit_synth's pre-discard aaKernel)
+    if (uMaterial.z > 0.5)
+    {
+        aaKernel = max(aaKernel, CxSpecAAKernel(N));
+        rough = sqrt(min(rough * rough + aaKernel, 1.0));
+    }
     cxCoat = 0.0; cxCoatRough = 0.0;
     CxSheenOf(d.ext1, cxSheen, cxSheenRough);
     vec3 msc = vec3(1.0);
