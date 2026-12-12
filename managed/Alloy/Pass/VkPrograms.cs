@@ -82,6 +82,7 @@ internal static class VkPrograms
             ["uFlSolidDep"] = TextureSlots.FluidSolidDep,
             ["uFlFlowMap"] = TextureSlots.FluidFlowMap,
             ["uFlFlowField"] = TextureSlots.FluidFlowField,
+            ["uFlGroundWet"] = TextureSlots.FluidGroundWet,
             ["uFlWaterDep"] = TextureSlots.FluidWaterDep,
         };
         for (int i = 0; i < TextureSlots.MapCount; i++) u[TextureSlots.MapSamplers[i]] = TextureSlots.MapBase + (uint)i;

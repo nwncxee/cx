@@ -182,6 +182,10 @@ internal static class TextureSlots
     /// <summary>Baked 128x128 2D Laplace channel-flow velocity field (<c>uFlFlowField</c>, RGBA16F),
     /// read by <c>cx_flwater_fs</c> and <c>cx_flrip_cs</c> so rivers bend smoothly around banks with zero tile seams.</summary>
     internal const uint FluidFlowField = 20;
+    /// <summary>Fluid water wave-spillage and overflow ground-wetness clipmap (<c>uFlGroundWet</c>, RG16F:
+    /// <c>R = wetness [0..1]</c>, <c>G = wetness * wetTopZ</c>), read by the lit stage alongside <see cref="WetMap"/>
+    /// so wave-washed shores, splashed quays, and overtopping puddles darken and shine while drying over 60 s.</summary>
+    internal const uint FluidGroundWet = 28;
 
     /// <summary>The volumetric fog's integrated volume (<see cref="FogVolume"/>), read by every stage that fogs, and its
     /// lighting pass's history between the two dispatches. Past the per-stage budget's indices on purpose: every unit
@@ -349,6 +353,9 @@ internal static class TextureSlots
         check.Expect(SmaaStage.BlendStageFs.Contains("uniform sampler2D uBlend;"), "uBlend (aa stage)");
         check.Expect(AlloyRenderer.OwnedLitFsHead.Contains("uniform sampler2D uSsao;"), $"{Ssao} uSsao (lit program)");
         check.Expect(AlloyRenderer.OwnedLitFsHead.Contains($"layout(binding = {LightRec}) uniform usampler2D uLightRec;"), $"{LightRec} uLightRec (lit program)");
+        check.Expect(AlloyRenderer.OwnedLitFsHead.Contains($"layout(binding = {FluidGroundWet}) uniform sampler2D uFlGroundWet;")
+          && litDecls.Contains($"layout(binding = {FluidGroundWet}) uniform sampler2D uFlGroundWet;"),
+          $"{FluidGroundWet} uFlGroundWet (lit program)");
         check.Expect(AlloyRenderer.OwnedLitFsHead.Contains("uniform sampler2D uSceneDepth;"), $"{SsaoDepth} uSceneDepth (lit program)");
         check.Expect(GrassField.GrassVs.Contains("uniform sampler2D uPushTex;"), $"{GrassPush} uPushTex (grass program)");
         check.Expect(GrassField.GrassFsHead.Contains("uniform sampler2D uGround;"), $"{GrassGround} uGround (grass program)");

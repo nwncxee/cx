@@ -1267,7 +1267,7 @@ public sealed unsafe partial class AlloyRenderer
         StandIn, TexUnit, TexUnitNoise, Diffuse, PltPal, Probe,
         SunShadow, SunDynShadow, LocalShadow, LocalDynShadow,
         LightRec, Ssao, SceneDepth, VFogVol, SkyMap, OitDepthOrCoverEsm,
-        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidFlowMap, FluidFlowField, WxStand, CustomName,
+        WaterFbColor, WaterFbDepth, WaterNoise, WaterEnvMap, FluidSim, FluidOceanC0, FluidOceanC0N, FluidOceanC1, FluidEnv, FluidObstacle, FluidFlowMap, FluidFlowField, FluidGroundWet, WxStand, CustomName,
     }
 
     private readonly record struct VkUboEntry(uint Binding, VkUboKind Kind);
@@ -1411,6 +1411,7 @@ public sealed unsafe partial class AlloyRenderer
             "uFlObstacle" => VkSampledKind.FluidObstacle,
             "uFlFlowMap" => VkSampledKind.FluidFlowMap,
             "uFlFlowField" => VkSampledKind.FluidFlowField,
+            "uFlGroundWet" => VkSampledKind.FluidGroundWet,
             "uWxStand" => VkSampledKind.WxStand,
             _ => VkSampledKind.CustomName,
         };
@@ -1650,6 +1651,10 @@ public sealed unsafe partial class AlloyRenderer
             case VkSampledKind.FluidFlowField:
                 if (VkFluidSampleFlowField() is { IsNull: false } flField)
                     return new ImageBinding(e.Binding, flField, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
+                break;
+            case VkSampledKind.FluidGroundWet:
+                if (VkFluidSampleGroundWet() is { IsNull: false } flGwet)
+                    return new ImageBinding(e.Binding, flGwet, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
                 break;
             case VkSampledKind.WxStand:
                 if (!s.G3.IsNull && s.G3Written) return new ImageBinding(e.Binding, s.G3, s.Raw);

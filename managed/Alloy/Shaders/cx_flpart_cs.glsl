@@ -10,6 +10,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #include "cx_fluidblk.glsl"
 
+layout(rg16f, binding = 0) uniform image2D uFlGroundWetOut;
 uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
 uniform sampler2D uFlSim;       // Local interactive ripple state: (h, vh, foam, energy)
 uniform sampler2D uFlObstacle;  // Top-down obstacle map: dry=(solidZ,0,0,-1), wet=(localWaterZ,wallNx,wallNy,wallEdge>=0)
@@ -94,6 +95,35 @@ bool CxPartFlatDry(vec2 worldXY, float zRef, bool obsReady)
             return false;
     }
     return true;
+}
+
+/// Stamp wave-spillage / landing droplet wetness into uFlGroundWetOut (premultiplied RG16F: R=wet, G=wet*topZ).
+void CxPartStampWetTexel(ivec2 tc, int gridN, float addWet, float topZ)
+{
+    if (tc.x < 0 || tc.y < 0 || tc.x >= gridN || tc.y >= gridN || addWet <= 0.01) return;
+    vec2 cur = imageLoad(uFlGroundWetOut, tc).rg;
+    if (any(isnan(cur)) || any(isinf(cur))) cur = vec2(0.0);
+    float curWet = clamp(cur.x, 0.0, 1.0);
+    float newWet = max(curWet, clamp(addWet, 0.0, 1.0));
+    float newTop = curWet > 1e-4 ? max(cur.y / curWet, topZ) : topZ;
+    imageStore(uFlGroundWetOut, tc, vec4(newWet, newWet * newTop, 0.0, 0.0));
+}
+
+void CxPartStampWet(vec2 worldXY, float floorZ, float centerWet, float edgeWet)
+{
+    int gridN = max(int(uFlShift.z + 0.5), 16);
+    vec2 uv = CxFluidUv(worldXY);
+    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998) return;
+    ivec2 tc = clamp(ivec2(floor(uv * float(gridN))), ivec2(0), ivec2(gridN - 1));
+    float topZ = floorZ + 0.14;
+    CxPartStampWetTexel(tc, gridN, centerWet, topZ);
+    if (edgeWet > 0.02)
+    {
+        CxPartStampWetTexel(tc + ivec2(1, 0), gridN, edgeWet, topZ);
+        CxPartStampWetTexel(tc + ivec2(-1, 0), gridN, edgeWet, topZ);
+        CxPartStampWetTexel(tc + ivec2(0, 1), gridN, edgeWet, topZ);
+        CxPartStampWetTexel(tc + ivec2(0, -1), gridN, edgeWet, topZ);
+    }
 }
 
 void main()
@@ -225,8 +255,9 @@ void main()
             {
                 if (isBodyDrip && isDry)
                 {
-                    // Body-drip landing on dry ground: small subtle damp spot (25%) or clean dissipation,
-                    // never a large wave puddle or frothy quay wash sheet.
+                    // Body-drip landing on dry ground: stamp a small damp spot into the 60 s ground wetness map
+                    // and occasionally spawn a tiny puddle speck (25%), never a large wave wash sheet.
+                    if (dt > 1e-4) CxPartStampWet(p.posAge.xy, floorZ, 0.60, 0.0);
                     float dripPick = fract(p.aux.z * 9.17 + float(id & 63u) * 0.015625);
                     bool canSpot = (!inBounds || CxPartFlatDry(p.posAge.xy, obs.r, obsReady)) && dripPick < 0.25;
                     if (canSpot)
@@ -245,6 +276,8 @@ void main()
                 }
                 else if (isDry)
                 {
+                    // Every wave splash landing on dry stone/wood/deck soaks the ground for 60 s.
+                    if (dt > 1e-4) CxPartStampWet(p.posAge.xy, obs.r, 0.94, 0.66);
                     if (CxPartFlatDry(p.posAge.xy, obs.r, obsReady))
                     {
                         // Flat dry stone quay / ship deck landing:
@@ -300,6 +333,7 @@ void main()
             else
             {
                 // Spray plume skims gently over stone or water as it dissipates.
+                if (isDry && dt > 1e-4) CxPartStampWet(p.posAge.xy, floorZ, 0.48, 0.24);
                 p.posAge.z = floorZ + 0.05;
                 p.velLife.z = max(p.velLife.z * -0.10, 0.0);
                 p.velLife.xy *= 0.84;
@@ -308,8 +342,14 @@ void main()
     }
     else if (kind < 2.5)
     {
-        // Kind 2: lingering standing water puddle stays seated flush on solidTopZ + 0.015.
+        // Kind 2: lingering standing water puddle stays seated flush on solidTopZ + 0.015 and keeps its footprint soaked.
         p.posAge.z = p.aux.w + 0.015;
+        if (dt > 1e-4 && p.posAge.w < p.velLife.w * 0.55)
+        {
+            float puddleWet = p.aux.x > 0.18 ? 0.96 : 0.62;
+            float puddleEdge = p.aux.x > 0.24 ? 0.72 : 0.0;
+            CxPartStampWet(p.posAge.xy, p.aux.w, puddleWet, puddleEdge);
+        }
     }
     else if (kind < 3.5)
     {
@@ -334,6 +374,7 @@ void main()
                 p.posAge.xy = nextXY;
                 p.aux.w = obs.r;
                 p.posAge.z = obs.r + 0.022;
+                if (dt > 1e-4) CxPartStampWet(nextXY, obs.r, 1.0, 0.84);
             }
         }
         else if (inBounds)

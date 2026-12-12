@@ -95,6 +95,11 @@ float cxWxStand = 0.0;
 layout(binding = 26) uniform usampler2D uLightRec;
 #endif
 uniform int uLightRecOn;
+// Fluid water wave-spillage & overflow ground-wetness clipmap (RG16F: R=wet, G=wet*topZ; 60 s drying).
+#ifndef CX_GLOW_WRITE
+#include "cx_fluidblk.glsl"
+layout(binding = 28) uniform sampler2D uFlGroundWet;
+#endif
 // 1 while the scene HDR target is temporarily display-encoded for vanilla-parity alpha blending.
 uniform int uDisplayBlend;
 // 1 when mover debt is inactive on this deferred frame, so G-buffer writers skip sampling uLmC.

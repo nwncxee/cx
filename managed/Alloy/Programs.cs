@@ -81,8 +81,8 @@ internal static unsafe class Programs
     /// <summary>What the owned stages ask of the driver beyond its guaranteed floor: three vertex-stage SSBO
     /// blocks (draw, draw index, bones; floor 0) and the fragment sampler budget the lit stage declares. The
     /// bind sites spend units 0..15; past them the lit stage claims by <c>layout(binding)</c> up to the
-    /// weather track map, so the honest need is that plus one.</summary>
-    internal static readonly int LitUnitsNeed = (int)Weather.TrackUnit + 1;
+    /// fluid ground-wetness clipmap, so the honest need is that plus one.</summary>
+    internal static readonly int LitUnitsNeed = (int)TextureSlots.FluidGroundWet + 1;
     /// <summary>...and what the SOFT SUN filter asks on top: two more, for the raw cascade views, the highest
     /// units Alloy binds. A driver short of these keeps the lit program -- <see cref="WithoutSunSoft"/> takes
     /// the define out so the two samplers are never declared -- and the sun falls back to its fixed cross.</summary>

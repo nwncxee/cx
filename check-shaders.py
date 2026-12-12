@@ -764,6 +764,7 @@ def programs(g):
         "fluid flow iter": (g["cx_flflow_it_cs"],),
         "fluid flow grad": (g["cx_flflow_gr_cs"],),
         "fluid ripples": (g["cx_flrip_cs"],),
+        "fluid ground wet": (g["cx_flwet_cs"],),
         "fluid particles (compute)": (g["cx_flpart_cs"],),
         "fluid splash": (g["cx_flpart_vs"], g["cx_flpart_fs"]),
         "fluid underwater": (g["cx_post_vs"], g["cx_flunder_fs"]),

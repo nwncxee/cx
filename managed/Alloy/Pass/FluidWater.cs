@@ -157,7 +157,10 @@ internal static partial class FluidWater
     internal const string ShdFlowIterCs = "cx_flflow_it_cs";
     internal const string ShdFlowGradCs = "cx_flflow_gr_cs";
     internal const string ShdRipCs = "cx_flrip_cs";
+    internal const string ShdWetCs = "cx_flwet_cs";
     internal const string ShdPartCs = "cx_flpart_cs";
+    /// <summary>Linear drying duration (seconds) for wave-washed and splash-soaked ground in <c>cx_flwet_cs</c>.</summary>
+    internal const float GroundWetDrySeconds = 60f;
     internal const string ShdPartVs = "cx_flpart_vs";
     internal const string ShdPartFs = "cx_flpart_fs";
     internal const string ShdWaterVs = "cx_flwater_vs";

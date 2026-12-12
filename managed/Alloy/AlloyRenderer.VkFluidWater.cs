@@ -39,7 +39,7 @@ public sealed unsafe partial class AlloyRenderer
         public int FlowLoc = -1, FlowTuneLoc = -1;
         public readonly Dictionary<string, TexId> FlowMapCache = new(StringComparer.OrdinalIgnoreCase);
 
-        public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, FlowIterCs, FlowGradCs, RipCs, PartCs;
+        public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, FlowIterCs, FlowGradCs, RipCs, WetCs, PartCs;
         public VkProg? PartProg;
         public PipelineId PartPipe;
         public int PartVpLoc = -1, PartViewLoc = -1, PartCamRightLoc = -1, PartCamUpLoc = -1;
@@ -55,7 +55,8 @@ public sealed unsafe partial class AlloyRenderer
 
         public ImageId H0, SpecA, SpecB, OceanC0, OceanC0N, OceanC1;
         public ImageId SimA, SimB;
-        public int SimSize, SimPing, SimMoves, FftMoves;
+        public ImageId GroundWetA, GroundWetB;
+        public int SimSize, SimPing, SimMoves, WetPing, WetMoves, FftMoves;
         public bool FftInitialized;
 
         public ImageId SolidDep, WaterDep, Obstacle;
@@ -96,7 +97,7 @@ public sealed unsafe partial class AlloyRenderer
         public CommandList? SplashSide;
         public FluidWaterBox[] WaterBoxScratch = [];
         public int WaterBoxCount, DripTailFrames;
-        public bool FftFailed, SimFailed, PartFailed, WaterFailed, Logged, PartsCleared;
+        public bool FftFailed, SimFailed, WetFailed, GroundWetStale, PartFailed, WaterFailed, Logged, PartsCleared;
     }
 
     private const int FluidFftN = FluidWater.FftSize;
@@ -138,6 +139,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref s.FlowIterCs);
         VkDefStageFree(vk, ref s.FlowGradCs);
         VkDefStageFree(vk, ref s.RipCs);
+        VkDefStageFree(vk, ref s.WetCs);
         VkDefStageFree(vk, ref s.PartCs);
         for (int f = 0; f < s.ObsPipes.Length; f++)
         {
@@ -154,6 +156,7 @@ public sealed unsafe partial class AlloyRenderer
         s.ObsFailed = false;
         s.FlowFailed = false;
         s.SimFailed = false;
+        s.WetFailed = false;
         s.PartFailed = false;
         s.WaterFailed = false;
         s.UnderFailed = false;
@@ -166,7 +169,8 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) return;
         if (s.H0.IsNull && s.SpecA.IsNull && s.SpecB.IsNull
             && s.OceanC0.IsNull && s.OceanC0N.IsNull && s.OceanC1.IsNull
-            && s.SimA.IsNull && s.SimB.IsNull && s.SolidDep.IsNull && s.WaterDep.IsNull && s.Obstacle.IsNull
+            && s.SimA.IsNull && s.SimB.IsNull && s.GroundWetA.IsNull && s.GroundWetB.IsNull
+            && s.SolidDep.IsNull && s.WaterDep.IsNull && s.Obstacle.IsNull
             && s.FlowPotA.IsNull && s.FlowPotB.IsNull && s.FlowField.IsNull
             && s.ObsSlots.IsNull && s.SubdivVbo.IsNull
             && s.Ubo.IsNull && s.PartsBuf.IsNull && s.CmdBuf.IsNull)
@@ -179,6 +183,8 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(s.OceanC1); s.OceanC1 = default;
         vk.Destroy(s.SimA); s.SimA = default;
         vk.Destroy(s.SimB); s.SimB = default;
+        vk.Destroy(s.GroundWetA); s.GroundWetA = default;
+        vk.Destroy(s.GroundWetB); s.GroundWetB = default;
         vk.Destroy(s.SolidDep); s.SolidDep = default;
         vk.Destroy(s.WaterDep); s.WaterDep = default;
         vk.Destroy(s.Obstacle); s.Obstacle = default;
@@ -193,6 +199,8 @@ public sealed unsafe partial class AlloyRenderer
         s.SimSize = 0;
         s.SimPing = 0;
         s.SimMoves = 0;
+        s.WetPing = 0;
+        s.WetMoves = 0;
         s.FftMoves = 0;
         s.FftInitialized = false;
         s.ObsSize = 0;
@@ -223,6 +231,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         FluidWater.Reset();
         _vkFluid.PartsCleared = false;
+        _vkFluid.GroundWetStale = true;
         _vkFluid.FftInitialized = false;
         _vkFluid.ObsCaptured = false;
         _vkFluid.FlowSolved = false;
@@ -271,6 +280,14 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The baked 128x128 2D Laplace channel-flow velocity field (<c>RG=unitFlow, B=speedBoost, A=wetMask</c>), or null until solved.</summary>
     private static ImageId VkFluidSampleFlowField()
         => _vkFluid.LinearClamp.IsNull || !_vkFluid.FlowSolved ? default : _vkFluid.FlowField;
+
+    /// <summary>The persistent wave-spillage ground-wetness clipmap (<c>RG16F: R=wet, G=wet*topZ</c>), or null when inactive.</summary>
+    private static ImageId VkFluidSampleGroundWet()
+    {
+        VkFluidWaterState s = _vkFluid;
+        if (s.LinearClamp.IsNull || s.WetFailed || s.GroundWetStale) return default;
+        return s.WetPing == 0 ? s.GroundWetA : s.GroundWetB;
+    }
 
     /// <summary>Ensure the fluid water surface program (<see cref="VkPrograms.Id.WaterFluid"/>), samplers, and vertex layout exist.</summary>
     private static bool VkFluidWaterProgramEnsure(VkBackend vk, ExtenderLog log)
@@ -757,6 +774,15 @@ public sealed unsafe partial class AlloyRenderer
                 log.Always("AlloyRenderer: vk fluid ripple compute stage did not build (logged above) -- interactive ripples skipped");
             }
         }
+        if (s.WetCs == null && !s.WetFailed)
+        {
+            s.WetCs = VkDefBuild(vk, FluidWater.ShdWetCs, null, "vk fluid ground wet", log);
+            if (s.WetCs == null)
+            {
+                s.WetFailed = true;
+                log.Always("AlloyRenderer: vk fluid ground-wetness compute stage did not build (logged above) -- wave-wash ground wetness skipped");
+            }
+        }
         if (FluidWater.SplashesActive && s.PartCs == null && !s.PartFailed)
         {
             s.PartCs = VkDefBuild(vk, FluidWater.ShdPartCs, null, "vk fluid particles cs", log);
@@ -838,10 +864,11 @@ public sealed unsafe partial class AlloyRenderer
             s.FlowSolved = false;
         }
 
-        // Interactive local ripple/wake ping-pong grid.
+        // Interactive local ripple/wake ping-pong grid and matching wave-spillage ground-wetness clipmap.
         int gridSize = Math.Max(FluidWater.GridSize, 16);
+        bool simResized = s.SimSize != gridSize;
         bool simCleared = false;
-        if (s.SimA.IsNull || s.SimB.IsNull || s.SimSize != gridSize)
+        if (s.SimA.IsNull || s.SimB.IsNull || simResized)
         {
             vk.Destroy(s.SimA);
             vk.Destroy(s.SimB);
@@ -862,6 +889,29 @@ public sealed unsafe partial class AlloyRenderer
             cl.ClearImage(s.SimA);
             cl.ClearImage(s.SimB);
             simCleared = true;
+        }
+
+        bool wetCleared = false;
+        if (s.GroundWetA.IsNull || s.GroundWetB.IsNull || simResized)
+        {
+            vk.Destroy(s.GroundWetA);
+            vk.Destroy(s.GroundWetB);
+            s.GroundWetA = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, gridSize, gridSize, 1, 1, 1, 1,
+                                                        ImageUse.Storage | ImageUse.Sampled | ImageUse.CopyDst, "vk fluid gwet a"));
+            s.GroundWetB = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, gridSize, gridSize, 1, 1, 1, 1,
+                                                        ImageUse.Storage | ImageUse.Sampled | ImageUse.CopyDst, "vk fluid gwet b"));
+            s.WetPing = 0;
+            s.WetMoves = 0;
+            if (s.GroundWetA.IsNull || s.GroundWetB.IsNull) return;
+            cl.ClearImage(s.GroundWetA);
+            cl.ClearImage(s.GroundWetB);
+            wetCleared = true;
+        }
+        else if (vk.MovedBack(ref s.WetMoves, s.GroundWetA, s.GroundWetB))
+        {
+            cl.ClearImage(s.GroundWetA);
+            cl.ClearImage(s.GroundWetB);
+            wetCleared = true;
         }
 
         if (s.PartsBuf.IsNull)
@@ -918,6 +968,7 @@ public sealed unsafe partial class AlloyRenderer
         FluidWater.SetObstacleReady(obsCapable && (s.ObsCaptured || needObs));
 
         FluidBlock lastFb;
+        Vector4 firstShift;
         bool hadReset = simCleared;
         bool fftCold = !s.FftInitialized;
         if (substeps == 0)
@@ -926,6 +977,7 @@ public sealed unsafe partial class AlloyRenderer
             if (simCleared) lastFb.Counts.Z |= FluidWater.FlagReset;
             if (fftCold) lastFb.Counts.Z |= FluidWater.FlagFftReset;
             hadReset |= (lastFb.Counts.Z & FluidWater.FlagReset) != 0;
+            firstShift = lastFb.Shift;
             Span<byte> dst = s.UboStage.AsSpan(0, blockBytes);
             dst.Clear();
             MemoryMarshal.Write(dst, in lastFb);
@@ -934,10 +986,12 @@ public sealed unsafe partial class AlloyRenderer
         else
         {
             lastFb = default;
+            firstShift = default;
             for (int k = 0; k < substeps; k++)
             {
                 FluidWater.PackBlock(out FluidBlock fb, k, consumeReset: k == substeps - 1);
                 if (k == 0 && simCleared) fb.Counts.Z |= FluidWater.FlagReset;
+                if (k == 0) firstShift = fb.Shift;
                 if (k == substeps - 1 && fftCold) fb.Counts.Z |= FluidWater.FlagFftReset;
                 if ((fb.Counts.Z & FluidWater.FlagReset) != 0) hadReset = true;
                 Span<byte> dst = s.UboStage.AsSpan(k * stride, blockBytes);
@@ -948,9 +1002,12 @@ public sealed unsafe partial class AlloyRenderer
             s.CurrentUboOffset = (substeps - 1) * stride;
         }
 
-        // Particle slice advances by the full frame's simulated delta (substeps * fixedDt) rather than a single substep.
+        // Ground-wetness and particle slice advances by the full frame's simulated delta (substeps * fixedDt)
+        // and carries substep 0's clipmap shift so uFlGroundWet shifts in lockstep with uFlSim.
         FluidBlock partFb = lastFb;
         partFb.Time.X = substeps > 0 ? Math.Clamp(lastFb.Time.X * substeps, 0f, 0.05f) : 0f;
+        partFb.Shift.X = firstShift.X;
+        partFb.Shift.Y = firstShift.Y;
         if (hadReset) partFb.Counts.Z |= FluidWater.FlagReset;
         Span<byte> partDst = s.UboStage.AsSpan(partSlice * stride, blockBytes);
         partDst.Clear();
@@ -1040,8 +1097,29 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
 
+        // ---- 2b. Wave-Spillage & Overflow Ground Wetness Clipmap (60 s drying) ---------------------
+        if (wetCleared && !s.GroundWetA.IsNull && !s.GroundWetB.IsNull)
+            cl.ReadImages([s.WetPing == 0 ? s.GroundWetA : s.GroundWetB]);
+
+        if ((dispatchSubsteps > 0 || wetCleared || s.GroundWetStale) && !s.WetFailed && s.WetCs != null
+            && !s.GroundWetA.IsNull && !s.GroundWetB.IsNull)
+        {
+            cl.BeginLabel("fluid ground wet"u8);
+            int wetGroups = (gridSize + FluidSimGroup - 1) / FluidSimGroup;
+            ImageId readWet = s.WetPing == 0 ? s.GroundWetA : s.GroundWetB;
+            ImageId writeWet = s.WetPing == 0 ? s.GroundWetB : s.GroundWetA;
+            ImageId curSim = s.SimPing == 0 ? s.SimA : s.SimB;
+            cl.SetPipeline(s.WetCs.Pipe);
+            VkFluidBindCompute(cl, s.WetCs, s, c, (long)partSlice * stride, blockBytes, curSim, writeWet, readWet: readWet);
+            cl.Dispatch(wetGroups, wetGroups);
+            s.WetPing ^= 1;
+            s.GroundWetStale = false;
+            cl.EndLabel();
+        }
+
         // ---- 3. GPU Ballistic Splash Particles -----------------------------------------------------
-        if (FluidWater.SplashesActive && s.PartCs != null && !s.PartsBuf.IsNull && !s.CmdBuf.IsNull)
+        if (FluidWater.SplashesActive && s.PartCs != null && !s.PartsBuf.IsNull && !s.CmdBuf.IsNull
+            && !s.GroundWetA.IsNull && !s.GroundWetB.IsNull)
         {
             cl.BeginLabel("fluid particles cs"u8);
             // Reset only the 16-byte VkDrawIndirectCommand header so uFlSpawnCursor at offset 16 persists across frames.
@@ -1051,16 +1129,19 @@ public sealed unsafe partial class AlloyRenderer
             if (partCap > 0)
             {
                 ImageId curH = s.SimPing == 0 ? s.SimA : s.SimB;
+                ImageId curWet = s.WetPing == 0 ? s.GroundWetA : s.GroundWetB;
                 cl.SetPipeline(s.PartCs.Pipe);
-                VkFluidBindCompute(cl, s.PartCs, s, c, (long)partSlice * stride, blockBytes, curH, default);
+                VkFluidBindCompute(cl, s.PartCs, s, c, (long)partSlice * stride, blockBytes, curH, curWet);
                 cl.Dispatch((partCap + FluidPartGroup - 1) / FluidPartGroup);
             }
             cl.EndLabel();
         }
 
-        Span<ImageId> readFinal = stackalloc ImageId[6];
+        Span<ImageId> readFinal = stackalloc ImageId[7];
         int nRead = 0;
         readFinal[nRead++] = s.SimPing == 0 ? s.SimA : s.SimB;
+        if (!s.GroundWetA.IsNull && !s.GroundWetB.IsNull)
+            readFinal[nRead++] = s.WetPing == 0 ? s.GroundWetA : s.GroundWetB;
         if (fftReady)
         {
             readFinal[nRead++] = s.OceanC0;
@@ -1352,11 +1433,11 @@ public sealed unsafe partial class AlloyRenderer
         s.FlowSolvedBias = biasDir;
     }
 
-    /// <summary>Bind set 0 for a fluid water compute stage (FFT ocean, channel flow, interactive ripple sim, or splash particles).</summary>
+    /// <summary>Bind set 0 for a fluid water compute stage (FFT ocean, channel flow, interactive ripple sim, ground wetness, or splash particles).</summary>
     private static void VkFluidBindCompute(CommandList cl, VkDefStage st, VkFluidWaterState s, VkColourState c,
                                            long uboOffset, int uboBytes, ImageId readSim,
                                            ImageId img0, ImageId img1 = default, ImageId img2 = default, ImageId img3 = default,
-                                           ImageId readFlow = default)
+                                           ImageId readFlow = default, ImageId readWet = default)
     {
         Span<BufferBinding> ubo = stackalloc BufferBinding[4];
         Span<BufferBinding> ssbo = stackalloc BufferBinding[4];
@@ -1411,6 +1492,8 @@ public sealed unsafe partial class AlloyRenderer
                                       ? (!readFlow.IsNull
                                           ? new ImageBinding(o.Binding, readFlow, c.Raw)
                                           : new ImageBinding(o.Binding, !s.FlowField.IsNull && s.FlowSolved ? s.FlowField : c.Tex2D, clampSmp))
+                                  : (o.Name == "uFlGroundWet" || o.Binding == TextureSlots.FluidGroundWet)
+                                      ? new ImageBinding(o.Binding, !readWet.IsNull ? readWet : c.Tex2D, clampSmp)
                                   : VkSampled(in o, c, 0);
                     break;
             }

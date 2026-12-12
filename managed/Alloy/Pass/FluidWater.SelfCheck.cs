@@ -39,6 +39,7 @@ internal static partial class FluidWater
             CheckSubmersionWetnessAndDrips(check);
             CheckUnderwaterCameraAndSplitLens(check);
             CheckMtrRiverFlow(check);
+            CheckGroundWetness(check);
         }
         finally
         {
@@ -656,6 +657,26 @@ internal static partial class FluidWater
         PackBlock(out FluidBlock bDry, 0, consumeReset: false);
         check.Expect(bDry.River == Vector4.Zero,
             $"UpdateRiverFocus clears uFlRiver when focus is far from flowing boxes (got {bDry.River})");
+    }
+
+    private static void CheckGroundWetness(Checker check)
+    {
+        string wetCs = ShaderSource.Get(ShdWetCs + ".glsl");
+        string partCs = ShaderSource.Get(ShdPartCs + ".glsl");
+        string litHead = ShaderSource.Get("cx_ownlit_head.glsl");
+        string litSplice = ShaderSource.Get("cx_wx_litsplice.glsl");
+        check.Expect(wetCs.Contains("CX_FLUID_GROUND_DRY_S = 60.0")
+                  && wetCs.Contains("layout(rg16f, binding = 0) uniform writeonly image2D uFlGroundWetOut;"),
+            "cx_flwet_cs declares RG16F ground-wetness output and 60 s drying constant");
+        check.Expect(partCs.Contains("layout(rg16f, binding = 0) uniform image2D uFlGroundWetOut;")
+                  && partCs.Contains("CxPartStampWet("),
+            "cx_flpart_cs stamps landing splashes, puddles, foam wash, and body drips into uFlGroundWetOut");
+        check.Expect(litHead.Contains($"layout(binding = {TextureSlots.FluidGroundWet}) uniform sampler2D uFlGroundWet;")
+                  && litHead.Contains("uFlOrigin"),
+            $"cx_ownlit_head declares uFlGroundWet on unit {TextureSlots.FluidGroundWet} and includes CxFluid");
+        check.Expect(litSplice.Contains("texture(uFlGroundWet,")
+                  && litSplice.Contains("d.emi.w >= -0.5 && (slots & CX_SLOT_NOWET) == 0"),
+            "cx_wx_litsplice shades wave-washed ground wetness on non-creature surfaces while honouring CX_SLOT_NOWET");
     }
 
     private static float EdgeLen(CxFluidWaterVert a, CxFluidWaterVert b)
