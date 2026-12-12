@@ -1210,7 +1210,7 @@ public sealed unsafe partial class AlloyRenderer
     /// fall back to a whole-buffer upload.</summary>
     private sealed class SphereDirtyState
     {
-        public const int Cap = 512;
+        public const int Cap = 4096;
         public readonly int[] SphA = new int[Cap];
         public readonly int[] SphB = new int[Cap];
         public int CurrBank;
