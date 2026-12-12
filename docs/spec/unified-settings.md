@@ -730,6 +730,8 @@ flow in slot order; no rows is vanilla order, *Reset layout* drops the root kind
 | spellbook.qccontext | Contextual target filter | D | Off / Dim incompatible / Hide incompatible · Dim incompatible | U | L | Quickcast widget | Highlight spells suited to your current hovered or locked target and dim or hide incompatible ones. |
 | spellbook.qcreadyonly | Ready spells only | T | on | U | L | Quickcast widget | Hide spells with 0 casts remaining in the Quickcast widget. |
 | spellbook.qccompact | Compact icon grid | T | on | U | L | Quickcast widget | Show spells as a dense icon grid instead of labelled rows. |
+| spellbook.qcgrowbottom | Grow spells from bottom | T | off | A | L | Quickcast widget | Anchor spells to the bottom of the Quickcast widget so they grow upward without changing spell level order. |
+| spellbook.qcclickthrough | Click-through non-spells | T | off | A | L | Quickcast widget | Pass clicks, hover, and scroll through empty Quickcast space and headers so only spells (and active controls) capture the pointer. |
 | spellbook.qclock | Lock Quickcast window | T | off | U | L | Quickcast widget | Prevents accidentally dragging or closing the Quickcast widget. |
 | spellbook.qcopacity | Background opacity | S | 0–1 step 0.05 · 0.9 | U | L | Quickcast widget | Background opacity of the Quickcast widget (0 = transparent background, 1 = opaque). |
 | spellbook.radial | Enable Spell Radial | T | on | U | L | Spell radial | Dedicated pie-ring spellcasting radial with custom pages, infinite-sector mouse flick casting, and 1-8 keybind casting. |

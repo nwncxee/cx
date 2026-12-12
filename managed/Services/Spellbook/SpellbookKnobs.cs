@@ -9,7 +9,7 @@ internal static class SpellbookKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, AboveNui, Placed, Sounds, Anim;
-    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastLocked, QcPlaced, QcOpen;
+    internal static readonly Knob<bool> QuickcastEnabled, QuickcastReadyOnly, QuickcastCompact, QuickcastGrowBottom, QuickcastClickThrough, QuickcastLocked, QcPlaced, QcOpen;
     internal static readonly Knob<bool> RadialEnabled;
     internal static readonly Knob<string> QuickcastKey, QuickcastContext, RadialKey, RadialContext;
     internal static readonly Knob<float> Size, Opacity, X, Y, QcX, QcY, QcW, QcH, QuickcastOpacity, RadialRadius;
@@ -57,6 +57,11 @@ internal static class SpellbookKnobs
         QuickcastCompact = G.Toggle("qccompact", "Compact icon grid", true,
             help: "Displays spells as a compact grid of icons instead of labelled rows.",
             changed: SpellbookService.Relayout).AllowServer();
+        QuickcastGrowBottom = G.Toggle("qcgrowbottom", "Grow spells from bottom", false, Tier.Advanced,
+            help: "Anchors spells to the bottom of the Quickcast widget so they grow upward without changing spell level order.",
+            changed: SpellbookService.Relayout).AllowServer();
+        QuickcastClickThrough = G.Toggle("qcclickthrough", "Click-through non-spells", false, Tier.Advanced,
+            help: "Passes clicks, hover, and scroll through empty Quickcast space and headers so only spells (and active controls) capture the pointer.").AllowServer();
         QuickcastLocked = G.Toggle("qclock", "Lock Quickcast position", false,
             help: "Prevents accidentally moving or closing the Quickcast widget.").AllowServer();
         QuickcastOpacity = G.Slider("qcopacity", "Background opacity", 0f, 1f, 0.05f, 0.90f, "",

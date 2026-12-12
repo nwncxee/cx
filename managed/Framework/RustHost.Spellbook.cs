@@ -78,6 +78,16 @@ public struct CxRadialSlotEntry
     public uint SpellId;
 }
 
+/// <summary>Vertical band coordinates for Quickcast's metamagic bar and scrollable spell body.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxQuickcastChromeBands
+{
+    public float MetaY0;
+    public float MetaY1;
+    public float BodyY0;
+    public float BodyY1;
+}
+
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -126,6 +136,29 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_spell_quickcast_visible(
         byte usesLeft, byte readyOnly, byte excluded, byte showExcluded, byte relevance, byte contextMode);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_quickcast_hit_takes_pointer(
+        byte inWindow, byte clickThrough, byte locked, byte onSpell, byte onMetaPill, byte onVisibleScrollbar, byte onUnlockedChrome);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_spell_quickcast_wheel_consumes(byte pointerHits, byte clickThrough, byte overflows);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_spell_quickcast_chrome_bands(
+        float contentTop, float contentBottom, float metaH, float gap, byte growFromBottom, CxQuickcastChromeBands* outBands);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_spell_quickcast_measure_content_height(
+        uint* levelCounts, uint levelLen, byte compact, float availW, float scale);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_spell_quickcast_content_start_y(
+        float bodyY0, float bodyH, float innerPad, float contentH, float displayOffset, byte growFromBottom);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern float cxrs_spell_quickcast_adjust_scroll_offset(
+        float curOffset, float prevMaxOffset, float newMaxOffset, byte growFromBottom, byte resetAnchor);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern uint cxrs_spell_encode_loadout(CxLoadoutEntry* entries, uint count, byte* outBuf, uint outCap);
@@ -226,6 +259,47 @@ public static unsafe partial class RustHost
         => cxrs_spell_quickcast_visible(
             usesLeft, readyOnly ? (byte)1 : (byte)0, excluded ? (byte)1 : (byte)0,
             showExcluded ? (byte)1 : (byte)0, relevance, contextMode);
+
+    /// <summary>Decide whether Quickcast captures the pointer at a point under click-through settings.</summary>
+    internal static bool SpellQuickcastHitTakesPointer(
+        bool inWindow, bool clickThrough, bool locked, bool onSpell, bool onMetaPill, bool onVisibleScrollbar, bool onUnlockedChrome)
+        => cxrs_spell_quickcast_hit_takes_pointer(
+            inWindow ? (byte)1 : (byte)0, clickThrough ? (byte)1 : (byte)0, locked ? (byte)1 : (byte)0,
+            onSpell ? (byte)1 : (byte)0, onMetaPill ? (byte)1 : (byte)0,
+            onVisibleScrollbar ? (byte)1 : (byte)0, onUnlockedChrome ? (byte)1 : (byte)0) != 0;
+
+    /// <summary>Decide whether Quickcast consumes a mouse wheel notch.</summary>
+    internal static bool SpellQuickcastWheelConsumes(bool pointerHits, bool clickThrough, bool overflows)
+        => cxrs_spell_quickcast_wheel_consumes(
+            pointerHits ? (byte)1 : (byte)0, clickThrough ? (byte)1 : (byte)0, overflows ? (byte)1 : (byte)0) != 0;
+
+    /// <summary>Partition Quickcast's interior vertically into metamagic bar and spell body bands.</summary>
+    internal static CxQuickcastChromeBands SpellQuickcastChromeBands(
+        float contentTop, float contentBottom, float metaH, float gap, bool growFromBottom)
+    {
+        CxQuickcastChromeBands bands = default;
+        cxrs_spell_quickcast_chrome_bands(contentTop, contentBottom, metaH, gap, growFromBottom ? (byte)1 : (byte)0, &bands);
+        return bands;
+    }
+
+    /// <summary>Measure Quickcast scrollable content height (including top/bottom inner padding) across levels.</summary>
+    internal static float SpellQuickcastMeasureContentHeight(
+        ReadOnlySpan<uint> levelCounts, bool compact, float availW, float scale)
+    {
+        fixed (uint* pc = levelCounts)
+            return cxrs_spell_quickcast_measure_content_height(pc, (uint)levelCounts.Length, compact ? (byte)1 : (byte)0, availW, scale);
+    }
+
+    /// <summary>Compute the Y start coordinate for Quickcast's first spell level block.</summary>
+    internal static float SpellQuickcastContentStartY(
+        float bodyY0, float bodyH, float innerPad, float contentH, float displayOffset, bool growFromBottom)
+        => cxrs_spell_quickcast_content_start_y(bodyY0, bodyH, innerPad, contentH, displayOffset, growFromBottom ? (byte)1 : (byte)0);
+
+    /// <summary>Adjust Quickcast scroll offset when content height changes or bottom-growth mode toggles.</summary>
+    internal static float SpellQuickcastAdjustScrollOffset(
+        float curOffset, float prevMaxOffset, float newMaxOffset, bool growFromBottom, bool resetAnchor)
+        => cxrs_spell_quickcast_adjust_scroll_offset(
+            curOffset, prevMaxOffset, newMaxOffset, growFromBottom ? (byte)1 : (byte)0, resetAnchor ? (byte)1 : (byte)0);
 
     /// <summary>Encode spellbook loadout entries to compact ASCII.</summary>
     internal static int SpellEncodeLoadout(ReadOnlySpan<CxLoadoutEntry> entries, Span<byte> outBuf)

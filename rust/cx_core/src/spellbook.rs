@@ -174,6 +174,15 @@ pub struct RadialSlotEntry {
     pub spell_id: u32,
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct QuickcastChromeBands {
+    pub meta_y0: f32,
+    pub meta_y1: f32,
+    pub body_y0: f32,
+    pub body_y1: f32,
+}
+
 #[cfg(verus_keep_ghost)]
 verus! {
     #[verifier::external_type_specification]
@@ -199,6 +208,9 @@ verus! {
 
     #[verifier::external_type_specification]
     pub struct ExRadialSlotEntry(RadialSlotEntry);
+
+    #[verifier::external_type_specification]
+    pub struct ExQuickcastChromeBands(QuickcastChromeBands);
 
     pub open spec fn spec_pack_spell_id(
         spell_id: u16,
@@ -493,6 +505,31 @@ verus! {
         } else {
             QC_NORMAL
         }
+    }
+
+    pub open spec fn spec_quickcast_hit_takes_pointer(
+        in_window: bool,
+        click_through: bool,
+        locked: bool,
+        on_spell: bool,
+        on_meta_pill: bool,
+        on_visible_scrollbar: bool,
+        on_unlocked_chrome: bool,
+    ) -> bool {
+        in_window
+            && (!click_through
+                || on_spell
+                || on_meta_pill
+                || on_visible_scrollbar
+                || (!locked && on_unlocked_chrome))
+    }
+
+    pub open spec fn spec_quickcast_wheel_consumes(
+        pointer_hits: bool,
+        click_through: bool,
+        overflows: bool,
+    ) -> bool {
+        pointer_hits && (overflows || !click_through)
     }
 }
 
@@ -1366,6 +1403,254 @@ pub const fn quickcast_visibility(
     } else {
         QC_NORMAL
     }
+}
+
+/// Decide whether Quickcast captures a pointer at a point inside or outside its window bounds.
+/// When `click_through` is enabled, empty background, padding, and level headers/gutters pass
+/// through; only visible spells, metamagic pills, the visible scrollbar, and unlocked window
+/// chrome (title bar / close button / resize edges) capture the pointer.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == spec_quickcast_hit_takes_pointer(
+            in_window,
+            click_through,
+            locked,
+            on_spell,
+            on_meta_pill,
+            on_visible_scrollbar,
+            on_unlocked_chrome,
+        ),
+        !in_window ==> !r,
+        (in_window && !click_through) ==> r,
+        (in_window && on_spell) ==> r,
+        (in_window && click_through && locked && !on_spell && !on_meta_pill && !on_visible_scrollbar) ==> !r,
+        (in_window && click_through && !locked && on_unlocked_chrome) ==> r,
+))]
+pub const fn quickcast_hit_takes_pointer(
+    in_window: bool,
+    click_through: bool,
+    locked: bool,
+    on_spell: bool,
+    on_meta_pill: bool,
+    on_visible_scrollbar: bool,
+    on_unlocked_chrome: bool,
+) -> bool {
+    if !in_window {
+        return false;
+    }
+    if !click_through {
+        return true;
+    }
+    on_spell || on_meta_pill || on_visible_scrollbar || (!locked && on_unlocked_chrome)
+}
+
+/// Decide whether Quickcast consumes a mouse wheel event. In click-through mode, wheel events
+/// pass through whenever the pointer is not over a hit target or the spell list does not overflow.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r == spec_quickcast_wheel_consumes(pointer_hits, click_through, overflows),
+        !pointer_hits ==> !r,
+        (pointer_hits && overflows) ==> r,
+        (pointer_hits && !click_through) ==> r,
+        (click_through && !overflows) ==> !r,
+))]
+pub const fn quickcast_wheel_consumes(
+    pointer_hits: bool,
+    click_through: bool,
+    overflows: bool,
+) -> bool {
+    pointer_hits && (overflows || !click_through)
+}
+
+/// Partition Quickcast's vertical interior (`[content_top, content_bottom]`) into the optional
+/// spontaneous metamagic bar and scrollable spell body. When `grow_from_bottom` is true, the
+/// metamagic bar sits at the bottom directly under the anchored spells; otherwise it sits at
+/// the top above the body.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn quickcast_chrome_bands(
+    content_top: f32,
+    content_bottom: f32,
+    meta_h: f32,
+    gap: f32,
+    grow_from_bottom: bool,
+) -> QuickcastChromeBands {
+    let bottom = if content_bottom > content_top {
+        content_bottom
+    } else {
+        content_top
+    };
+    if !meta_h.is_finite() || meta_h <= 0.0 {
+        return QuickcastChromeBands {
+            meta_y0: 0.0,
+            meta_y1: 0.0,
+            body_y0: content_top,
+            body_y1: bottom,
+        };
+    }
+    let g = if gap.is_finite() && gap > 0.0 { gap } else { 0.0 };
+    if grow_from_bottom {
+        let meta_y0 = (bottom - meta_h).max(content_top);
+        let body_y1 = (meta_y0 - g).max(content_top);
+        QuickcastChromeBands {
+            meta_y0,
+            meta_y1: bottom,
+            body_y0: content_top,
+            body_y1,
+        }
+    } else {
+        let meta_y1 = content_top + meta_h;
+        let body_y0 = meta_y1 + g;
+        let body_y1 = bottom.max(body_y0);
+        QuickcastChromeBands {
+            meta_y0: content_top,
+            meta_y1,
+            body_y0,
+            body_y1,
+        }
+    }
+}
+
+/// Measure total scrollable content height (including top and bottom inner padding) for
+/// Quickcast's visible per-level counts (`0..MAX_SPELL_LEVELS`). Returns `0.0` when no level
+/// has visible spells.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn quickcast_measure_content_height(
+    level_counts: &[u32],
+    compact: bool,
+    avail_w: f32,
+    scale: f32,
+) -> f32 {
+    let s = if scale.is_finite() && scale > 0.5 {
+        scale
+    } else {
+        0.5
+    };
+    let inner_pad = 4.0 * s;
+    let level_gap = 6.0 * s;
+
+    let mut span_h = 0.0f32;
+    let mut non_empty = 0u32;
+
+    if compact {
+        let tile_sz = 34.0 * s;
+        let gap = 4.0 * s;
+        let gutter_w = 22.0 * s;
+        let aw = if avail_w.is_finite() { avail_w } else { tile_sz };
+        let icons_avail_w = (aw - gutter_w - gap).max(tile_sz);
+        let raw_cols = ((icons_avail_w + gap) / (tile_sz + gap)) as i32;
+        let cols = if raw_cols < 1 { 1u32 } else { raw_cols as u32 };
+
+        for &count in level_counts {
+            if count == 0 {
+                continue;
+            }
+            let rows = count.div_ceil(cols);
+            let level_h = (rows as f32) * tile_sz + ((rows - 1) as f32) * gap;
+            if non_empty > 0 {
+                span_h += level_gap;
+            }
+            span_h += level_h;
+            non_empty += 1;
+        }
+    } else {
+        let header_h = 18.0 * s;
+        let row_h = 24.0 * s;
+        let row_gap = 2.0 * s;
+
+        for &count in level_counts {
+            if count == 0 {
+                continue;
+            }
+            let level_h =
+                header_h + 2.0 * s + (count as f32) * row_h + ((count - 1) as f32) * row_gap;
+            if non_empty > 0 {
+                span_h += level_gap;
+            }
+            span_h += level_h;
+            non_empty += 1;
+        }
+    }
+
+    if non_empty == 0 {
+        0.0
+    } else {
+        span_h + inner_pad * 2.0
+    }
+}
+
+/// Compute the starting Y coordinate for drawing Quickcast's first (highest-level) spell block.
+/// When `grow_from_bottom` is true and content fits inside `body_h`, the entire spell block is
+/// pushed to the bottom of the body so new spells grow upward without changing level ordering.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn quickcast_content_start_y(
+    body_y0: f32,
+    body_h: f32,
+    inner_pad: f32,
+    content_h: f32,
+    display_offset: f32,
+    grow_from_bottom: bool,
+) -> f32 {
+    if grow_from_bottom
+        && content_h.is_finite()
+        && body_h.is_finite()
+        && content_h > 0.0
+        && content_h < body_h
+    {
+        body_y0 + (body_h - content_h) + inner_pad
+    } else {
+        let off = if display_offset.is_finite() {
+            display_offset
+        } else {
+            0.0
+        };
+        body_y0 + inner_pad - off
+    }
+}
+
+/// Maintain the Quickcast scroll offset when content height changes or the growth direction
+/// toggles. In bottom-growth mode, anchors to the bottom on reset and preserves distance from
+/// the bottom across content-height changes.
+#[cfg_attr(verus_keep_ghost, verifier::external_body)]
+pub fn quickcast_adjust_scroll_offset(
+    cur_offset: f32,
+    prev_max_offset: f32,
+    new_max_offset: f32,
+    grow_from_bottom: bool,
+    reset_anchor: bool,
+) -> f32 {
+    let new_max = if new_max_offset.is_finite() && new_max_offset > 0.0 {
+        new_max_offset
+    } else {
+        0.0
+    };
+    if !grow_from_bottom {
+        if reset_anchor {
+            return 0.0;
+        }
+        let cur = if cur_offset.is_finite() {
+            cur_offset
+        } else {
+            0.0
+        };
+        return cur.clamp(0.0, new_max);
+    }
+    if reset_anchor {
+        return new_max;
+    }
+    let prev_max = if prev_max_offset.is_finite() && prev_max_offset > 0.0 {
+        prev_max_offset
+    } else {
+        0.0
+    };
+    let cur = if cur_offset.is_finite() {
+        cur_offset
+    } else {
+        0.0
+    };
+    let dist_from_bottom = (prev_max - cur).max(0.0);
+    (new_max - dist_from_bottom).clamp(0.0, new_max)
 }
 
 // ---------------------------------------------------------------------------
@@ -2258,6 +2543,75 @@ mod tests {
         assert_eq!(quickcast_visibility(2, false, false, false, RELEVANCE_INCOMPATIBLE, 1), QC_DIMMED);
         assert_eq!(quickcast_visibility(2, false, false, false, RELEVANCE_RECOMMENDED, 1), QC_HIGHLIGHTED);
         assert_eq!(quickcast_visibility(2, false, false, false, RELEVANCE_RECOMMENDED, 0), QC_NORMAL);
+    }
+
+    #[test]
+    fn quickcast_bottom_growth_and_click_through_logic() {
+        // Hit policy: outside window always false; click-through off captures whole window.
+        assert!(!quickcast_hit_takes_pointer(false, false, false, true, true, true, true));
+        assert!(quickcast_hit_takes_pointer(true, false, true, false, false, false, false));
+        // Click-through on & locked: only spells, meta pills, and visible scrollbar capture.
+        assert!(!quickcast_hit_takes_pointer(true, true, true, false, false, false, false));
+        assert!(!quickcast_hit_takes_pointer(true, true, true, false, false, false, true));
+        assert!(quickcast_hit_takes_pointer(true, true, true, true, false, false, false));
+        assert!(quickcast_hit_takes_pointer(true, true, true, false, true, false, false));
+        assert!(quickcast_hit_takes_pointer(true, true, true, false, false, true, false));
+        // Click-through on & unlocked: unlocked chrome (title/close/resize) captures.
+        assert!(quickcast_hit_takes_pointer(true, true, false, false, false, false, true));
+        assert!(!quickcast_hit_takes_pointer(true, true, false, false, false, false, false));
+
+        // Wheel policy
+        assert!(!quickcast_wheel_consumes(false, false, true));
+        assert!(quickcast_wheel_consumes(true, false, false));
+        assert!(!quickcast_wheel_consumes(true, true, false));
+        assert!(quickcast_wheel_consumes(true, true, true));
+
+        // Chrome bands: top vs bottom metamagic bar
+        let top_bands = quickcast_chrome_bands(10.0, 400.0, 20.0, 4.0, false);
+        assert_eq!(top_bands.meta_y0, 10.0);
+        assert_eq!(top_bands.meta_y1, 30.0);
+        assert_eq!(top_bands.body_y0, 34.0);
+        assert_eq!(top_bands.body_y1, 400.0);
+
+        let bot_bands = quickcast_chrome_bands(10.0, 400.0, 20.0, 4.0, true);
+        assert_eq!(bot_bands.body_y0, 10.0);
+        assert_eq!(bot_bands.body_y1, 376.0);
+        assert_eq!(bot_bands.meta_y0, 380.0);
+        assert_eq!(bot_bands.meta_y1, 400.0);
+
+        let no_meta = quickcast_chrome_bands(10.0, 400.0, 0.0, 4.0, true);
+        assert_eq!(no_meta.meta_y0, 0.0);
+        assert_eq!(no_meta.meta_y1, 0.0);
+        assert_eq!(no_meta.body_y0, 10.0);
+        assert_eq!(no_meta.body_y1, 400.0);
+
+        // Content height measurement (list & compact)
+        let empty = [0u32; MAX_SPELL_LEVELS];
+        assert_eq!(quickcast_measure_content_height(&empty, false, 240.0, 1.0), 0.0);
+        assert_eq!(quickcast_measure_content_height(&empty, true, 240.0, 1.0), 0.0);
+
+        let mut two_levels = [0u32; MAX_SPELL_LEVELS];
+        two_levels[1] = 1;
+        two_levels[4] = 1;
+        // List: each level = 18 + 2 + 24 = 44; two levels + 6 gap = 94; + 8 inner pads = 102
+        assert_eq!(quickcast_measure_content_height(&two_levels, false, 240.0, 1.0), 102.0);
+        // Compact: each level = 34; two levels + 6 gap = 74; + 8 inner pads = 82
+        assert_eq!(quickcast_measure_content_height(&two_levels, true, 240.0, 1.0), 82.0);
+
+        // Start Y: top-anchored vs bottom-anchored fitting & overflow continuity
+        assert_eq!(quickcast_content_start_y(10.0, 300.0, 4.0, 102.0, 0.0, false), 14.0);
+        // Bottom-anchored fitting: 10 + (300 - 102) + 4 = 212 (last item ends at 212 + 94 = 306 = 310 - 4)
+        assert_eq!(quickcast_content_start_y(10.0, 300.0, 4.0, 102.0, 0.0, true), 212.0);
+        // Bottom-anchored overflowing at MaxOffset (400 - 300 = 100): 10 + 4 - 100 = -86; end = -86 + 392 = 306 = 310 - 4
+        assert_eq!(quickcast_content_start_y(10.0, 300.0, 4.0, 400.0, 100.0, true), -86.0);
+
+        // Scroll offset adjustment across content growth/shrink and mode toggles
+        assert_eq!(quickcast_adjust_scroll_offset(0.0, 0.0, 120.0, true, true), 120.0);
+        assert_eq!(quickcast_adjust_scroll_offset(0.0, 0.0, 50.0, true, false), 50.0);
+        assert_eq!(quickcast_adjust_scroll_offset(50.0, 50.0, 90.0, true, false), 90.0);
+        assert_eq!(quickcast_adjust_scroll_offset(60.0, 90.0, 130.0, true, false), 100.0);
+        assert_eq!(quickcast_adjust_scroll_offset(0.0, 90.0, 40.0, true, false), 0.0);
+        assert_eq!(quickcast_adjust_scroll_offset(80.0, 90.0, 90.0, false, true), 0.0);
     }
 
     #[test]
