@@ -42,6 +42,7 @@ public static unsafe partial class DbAnim
             Refilled(check);
             LineModelStep(check);
             Still(check);
+            UnchangedChildCompose(check);
             GuiTailAndTextRecycle(check);
             Census(check);
             ViewGate(check, log);
@@ -862,6 +863,89 @@ public static unsafe partial class DbAnim
 
         Drop(obj);
         SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>Attached children whose anchor part matrix and ancestor visual scale did not move skip re-snap and
+    /// recompose when another part of the parent animates, while anchor movement or visual scale change recomposes
+    /// them immediately; grafted skinned pieces with no own runs stay idle instead of double-stepping.</summary>
+    private static void UnchangedChildCompose(Checker check)
+    {
+        ModelDef m = Chain();
+        DbId scene = SceneDb.Scenes.Alloc();
+        DbId parent = Subject(m, scene, out int pFirst);
+        DbId child = Subject(m, scene, out _);
+        DbId graft = Subject(m, scene, out _);
+        int p = parent.Index, c = child.Index, g = graft.Index;
+        try
+        {
+            SceneDb.ObjPos[p] = new Vector3(2f, 3f, 4f);
+            SceneDb.ObjAttachTo[c] = parent;
+            SceneDb.ObjAttachPart[c] = pFirst;
+            SceneDb.ObjAttachMode[c] = 0;
+
+            Moved(p);
+            Moved(c);
+            ComposePending();
+            SceneDb.Objects.TakeDirty();
+            _dirtyUpTo = 0;
+            SceneDb.Parts.TakeDirty();
+            _partDirtyUpTo = 0;
+            TakeComposeCounts();
+
+            // Animating a sibling/descendant part (leaf) must NOT recompose a child riding the unchanged root part.
+            int childBefore = ComposeCount[c];
+            SceneDb.PartPos[pFirst + 2] += new Vector3(1f, 0f, 0f);
+            SceneDb.Parts.Mark(pFirst + 2, Dirty.Anim);
+            ComposePending();
+            var (objects, _) = TakeComposeCounts();
+            check.Expect(objects == 1 && ComposeCount[c] == childBefore,
+                         "an attached child whose anchor part did not move skips recompose when another parent part moves");
+
+            // Moving the child's own anchor part MUST recompose the child and move it to the new anchor world position.
+            SceneDb.Parts.TakeDirty();
+            _partDirtyUpTo = 0;
+            SceneDb.PartPos[pFirst] = new Vector3(0f, 2f, 0f);
+            SceneDb.Parts.Mark(pFirst, Dirty.Anim);
+            ComposePending();
+            (objects, _) = TakeComposeCounts();
+            check.Expect(objects == 2 && ComposeCount[c] == childBefore + 1
+                         && NearV(Translation(SceneDb.ObjWorld[c]), new Vector3(2f, 5f, 4f)),
+                         "moving the child's anchor part recomposes the child to the new anchor position");
+
+            // Changing parent visual scale invalidates the unchanged-anchor fast path for non-grafted children.
+            SceneDb.Objects.TakeDirty();
+            _dirtyUpTo = 0;
+            SceneDb.Parts.TakeDirty();
+            _partDirtyUpTo = 0;
+            SetVisualScale(parent, 2.5f, 0f);
+            ComposePending();
+            check.Expect(MathF.Abs(ScaleOf(SceneDb.ObjWorld[c]) - 2.5f) < 1e-4f,
+                         "changing parent visual scale invalidates unchanged-anchor skip and updates child scale");
+
+            // Grafted skinned body pieces with no runs/pending work are idle (the host composes and skins them);
+            // non-grafted skinned objects stay active.
+            SceneDb.ObjAttachTo[g] = parent;
+            SceneDb.ObjAttachPart[g] = pFirst;
+            SceneDb.ObjSeamFlags[g] |= (uint)SeamFlag.Composed;
+            _hasSkin[g] = true;
+            _flags[g] &= ~(ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.PoseOwed);
+            check.Expect(Idle(g), "a grafted skinned piece with no own runs or pending debt is idle");
+            SceneDb.ObjSeamFlags[g] &= ~(uint)SeamFlag.Composed;
+            check.Expect(!Idle(g), "a non-grafted skinned object remains non-idle");
+        }
+        finally
+        {
+            _hasSkin[g] = false;
+            SceneDb.ObjSeamFlags[g] &= ~(uint)SeamFlag.Composed;
+            Drop(graft);
+            Drop(child);
+            Drop(parent);
+            SceneDb.Objects.TakeDirty();
+            _dirtyUpTo = 0;
+            SceneDb.Parts.TakeDirty();
+            _partDirtyUpTo = 0;
+            SceneDb.Scenes.Free(scene);
+        }
     }
 
     /// <summary>A creature's step composes its part tree ONCE. The pose layer's compose runs inside

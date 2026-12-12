@@ -305,10 +305,11 @@ public static unsafe partial class DbAnim
             _graftPosed++;
             if (xform)
             {
-                Moved(ci);
-                // The piece is a scene member of its own, so the walk reaches it -- but only the pose above gives
-                // it anything to do, and only this marks it as having moved.
-                SceneDb.Objects.Mark(ci, Dirty.Anim);
+                // The host's FinishTail composes and skins grafted pieces immediately; only non-grafted objects
+                // need adding to the active set here.
+                _flags[ci] |= ObjAnim.Moved;
+                SceneDb.Objects.Mark(ci, Dirty.Xform | Dirty.Anim);
+                if (!Grafted(ci) && NeedsActive(ci)) ActiveAdd(ci);
             }
         }
         return anyPiece;

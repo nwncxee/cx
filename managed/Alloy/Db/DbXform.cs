@@ -33,6 +33,46 @@ public static unsafe partial class DbAnim
     private static readonly long[] _partPoseComposed = new long[SceneDb.MaxObjects];
     private static int _dirtyUpTo { set { cxrs_dirty_cursor_set_obj(_dirtyCursor, value); _composeIdle.Dirty = true; } }
     private static int _partDirtyUpTo { set { cxrs_dirty_cursor_set_part(_dirtyCursor, value); _composeIdle.Dirty = true; } }
+    /// <summary>Per-part world-matrix change stamps and per-child last-snapped anchor keys so
+    /// <see cref="ComposeChild"/> and <see cref="SnapAttached"/> skip unchanged children in O(1), plus a per-root
+    /// compose counter so <see cref="DanglyBodyOf"/> skips rebuilding body capsules on rate-skipped frames.</summary>
+    private sealed class AnchorChangeState
+    {
+        public readonly uint[] PartGen = new uint[SceneDb.MaxParts];
+        public readonly int[] ChildPart = NewChildPart();
+        public readonly uint[] ChildGen = new uint[SceneDb.MaxObjects];
+        public readonly uint[] ChildScaleGen = new uint[SceneDb.MaxObjects];
+        public readonly uint[] ChildAttachTo = new uint[SceneDb.MaxObjects];
+        public readonly byte[] ChildMode = new byte[SceneDb.MaxObjects];
+        public readonly uint[] RootComposeGen = new uint[SceneDb.MaxObjects];
+        public uint Seq = 1;
+        public uint VisScaleSeq = 1;
+
+        private static int[] NewChildPart()
+        {
+            var a = new int[SceneDb.MaxObjects];
+            Array.Fill(a, -1);
+            return a;
+        }
+    }
+
+    private static readonly AnchorChangeState _anchor = new();
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void AnchorForget(int i)
+    {
+        _anchor.ChildPart[i] = -1;
+        _anchor.ChildAttachTo[i] = 0;
+    }
+
+    private static void AnchorBumpParts(int first, int n)
+    {
+        if (n <= 0) return;
+        uint seq = ++_anchor.Seq;
+        int end = Math.Min(SceneDb.MaxParts, first + n);
+        for (int p = first; p < end; p++) _anchor.PartGen[p] = seq;
+    }
+
     private static int _composed, _composedParts;
     /// <summary>Per object: how many times it has been composed. <see cref="HitFeed"/> refreshes a hit box only
     /// when this moved since its last fold.</summary>
@@ -211,6 +251,8 @@ public static unsafe partial class DbAnim
         _composeIdle.TotalComposes++;
         _census.Composes[(int)_census.Cause]++;
         ComposeCount[i]++;
+        DbId runRoot = SceneDb.ObjRunRoot[i];
+        _anchor.RootComposeGen[SceneDb.Objects.Valid(runRoot) ? runRoot.Index : i]++;
 
         Vector3 pos = SceneDb.ObjPos[i];
         Quaternion rot = SceneDb.ObjRot[i];
@@ -219,7 +261,8 @@ public static unsafe partial class DbAnim
         if (_vt[i]) ObjectBridge.ObjectVisualAdjust?.Invoke(SceneDb.Objects.IdAt(i), ref pos, ref rot, ref scale, out lerping);
         _vtLerp[i] = lerping;
         SceneDb.ObjWorld[i] = Build(scale * attach, rot, pos);
-        if (lerping || (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0)
+        if (lerping || ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && !Grafted(i))
+            || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0)
             ActiveAdd(i);
         if (!(attach > 1e-3f) && Grafted(i)) VanishedGraft(i, attach);
         Sphere(i);
@@ -227,16 +270,29 @@ public static unsafe partial class DbAnim
         if (n > 0)
         {
             Matrix4x4 root = SceneDb.ObjWorld[i];
-            // a static object's fold does not fan an anim mark out to every part: only a part this moved is restaged
+            // a static object's fold does not fan an anim mark out to every part: only a part this moved is restaged;
+            // a parent carrying attached children also tracks per-part world change stamps so unchanged riders skip snap/compose.
             bool still = (SceneDb.ObjFlags[i] & ObjFlag.Static) != 0;
+            bool hasKids = _kidHead[i] != 0;
             for (int k = 0; k < n; k++)
             {
                 int p = first + k;
                 int parent = SceneDb.PartParent[p];
                 Matrix4x4 up = parent >= 0 ? SceneDb.PartWorld[parent] : root;
                 Matrix4x4 world = Build(SceneDb.PartScale[p], SceneDb.PartRot[p], SceneDb.PartPos[p]) * up;
-                if (still && !NearMatrix(in world, in SceneDb.PartWorld[p])) SceneDb.Parts.Mark(p, Dirty.Anim);
-                SceneDb.PartWorld[p] = world;
+                if (still || hasKids)
+                {
+                    if (!NearMatrix(in world, in SceneDb.PartWorld[p]))
+                    {
+                        if (still) SceneDb.Parts.Mark(p, Dirty.Anim);
+                        if (hasKids) _anchor.PartGen[p] = ++_anchor.Seq;
+                        SceneDb.PartWorld[p] = world;
+                    }
+                }
+                else
+                {
+                    SceneDb.PartWorld[p] = world;
+                }
             }
             _composedParts += n;
         }

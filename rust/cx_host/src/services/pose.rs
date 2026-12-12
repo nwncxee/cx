@@ -56,6 +56,10 @@ const HEEL_REACH: f32 = -0.5 * PROBE_REACH;
 const RECAST: f32 = 0.03;
 const RECAST_HEIGHT: f32 = 0.02;
 const RECAST_AGE: f32 = 0.5;
+const POSE_CROWD_SOFT_START: i32 = 12;
+const POSE_CROWD_FULL_AT: i32 = 40;
+const POSE_CROWD_MIN_DIST: f32 = 16.0;
+const POSE_HYSTERESIS: f32 = 1.5;
 
 const GOB_KIND_CREATURE: i32 = 5;
 const ANIM_RUN_QUEUED: u32 = 0x20;
@@ -462,6 +466,8 @@ struct PoseState {
     pending: [PendingAttach; PENDING_COUNT],
     pending_count: usize,
     player_pos: [f32; 3],
+    player_gob: isize,
+    crowd_count: i32,
     has_player: bool,
     player_at: i64,
     gobs: i32,
@@ -486,6 +492,8 @@ impl PoseState {
             }; PENDING_COUNT],
             pending_count: 0,
             player_pos: [0.0; 3],
+            player_gob: 0,
+            crowd_count: 0,
             has_player: false,
             player_at: 0,
             gobs: 0,
@@ -1262,6 +1270,27 @@ fn owner_of(gob: isize, creatures: bool) -> isize {
     if body == gob { 0 } else { body }
 }
 
+/// Effective procedural pose radius for non-player creatures under crowd load:
+/// holds `base` up to `POSE_CROWD_SOFT_START` area creatures and tightens smoothly
+/// down to `min(base, POSE_CROWD_MIN_DIST)` by `POSE_CROWD_FULL_AT`.
+#[inline]
+fn effective_pose_distance(base: f32, creatures: i32) -> f32 {
+    if !(base > 0.0) || creatures <= POSE_CROWD_SOFT_START {
+        return base;
+    }
+    let min_d = if base < POSE_CROWD_MIN_DIST {
+        base
+    } else {
+        POSE_CROWD_MIN_DIST
+    };
+    if creatures >= POSE_CROWD_FULL_AT {
+        return min_d;
+    }
+    let t = (creatures - POSE_CROWD_SOFT_START) as f32
+        / (POSE_CROWD_FULL_AT - POSE_CROWD_SOFT_START) as f32;
+    base - t * (base - min_d)
+}
+
 fn near_player(st: &mut PoseState, gob: isize, now: i64, db: bool, v: &PoseDbVtable) -> bool {
     let freq = tick_frequency();
     let player_ticks = freq / 200;
@@ -1273,15 +1302,30 @@ fn near_player(st: &mut PoseState, gob: isize, now: i64, db: bool, v: &PoseDbVta
             0
         };
         st.has_player = me != 0;
+        st.player_gob = if me != 0 {
+            anim_bridge::gob_of_vanilla(me)
+        } else {
+            0
+        };
+        st.crowd_count = if anim_bridge::aim_ready() {
+            camera::area_creatures()
+        } else {
+            0
+        };
         if st.has_player {
             let p = unsafe { CNWCObject::new(me).position() };
             st.player_pos = [p.x, p.y, p.z];
         }
     }
-    if !st.has_player {
+    if !st.has_player || (st.player_gob != 0 && gob == st.player_gob) {
         return true;
     }
-    let d = K_DISTANCE.f32_or(30.0);
+    let mut d = effective_pose_distance(K_DISTANCE.f32_or(30.0), st.crowd_count);
+    if let Some(si) = st.find(gob) {
+        if st.slots.as_deref().is_some_and(|sl| sl[si].applied) {
+            d += POSE_HYSTERESIS;
+        }
+    }
     let pos = rig_position(gob, db, v);
     v3_len_sq(v3_sub(pos, st.player_pos)) <= d * d
 }
@@ -1552,6 +1596,22 @@ fn stride_scale(s: &mut PoseSlot, gob: isize, f: f32, db: bool, v: &PoseDbVtable
         kept += 1;
     }
     s.rates = keep;
+}
+
+#[inline]
+fn has_warped_rates(rates: &[RunRate; TRACKED_RUNS]) -> bool {
+    for r in rates {
+        if r.id != 0 && r.written != r.engine {
+            return true;
+        }
+    }
+    false
+}
+
+fn reset_stride_rates(s: &mut PoseSlot, gob: isize, db: bool, v: &PoseDbVtable) {
+    if has_warped_rates(&s.rates) {
+        stride_scale(s, gob, 1.0, db, v);
+    }
 }
 
 fn stride_pre(s: &mut PoseSlot, gob: isize, db: bool, v: &PoseDbVtable) {
@@ -2825,8 +2885,10 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
             let body_slot = bs.map(|i| st.slots.as_deref().unwrap()[i]);
             stride_sync(gob, body, body_slot.as_ref(), mult, 0.0, false, &v);
             let copy = root != 0
+                && any_on()
                 && (gbool(&K_SYNC_ATTACH) || bs.is_some())
-                && rig_in_view(body, false, &v);
+                && rig_in_view(body, false, &v)
+                && near_player(&mut st, body, t0, false, &v);
             if attach_slot.is_none() && copy {
                 let freq = tick_frequency();
                 attach_slot = st.claim(gob, t0, freq * 30);
@@ -2873,13 +2935,18 @@ unsafe extern "C" fn on_gob_animate(gob: isize, dt: f32) {
             let s = &mut st.slots.as_deref_mut().unwrap()[si];
             restore_gob_slot(s, gob, root, &bones, false, &v);
         }
-        let in_range = found && rig_in_view(gob, false, &v) && near_player(&mut st, gob, t0, false, &v);
-        if in_range {
-            if let Some(si) = slot_idx {
-                let s = &mut st.slots.as_deref_mut().unwrap()[si];
+        let in_range = found
+            && any_on()
+            && rig_in_view(gob, false, &v)
+            && near_player(&mut st, gob, t0, false, &v);
+        if let Some(si) = slot_idx {
+            let s = &mut st.slots.as_deref_mut().unwrap()[si];
+            if in_range {
                 if s.root == root {
                     stride_pre(s, gob, false, &v);
                 }
+            } else {
+                reset_stride_rates(s, gob, false, &v);
             }
         }
         (in_range, slot_idx)
@@ -2935,25 +3002,36 @@ pub fn db_before(obj_id: u32, dt: f32) -> bool {
     let creatures = CREATURES.load(Ordering::Acquire);
     let root = rig_root(gob, true, &v);
     let body = owner_of(gob, creatures);
-    let bones = rig_find_bones(gob, root, body, true, creatures, &v);
     {
         let mut st = STATE.lock();
         let slot_idx = st.find(gob);
-        if let Some(si) = slot_idx {
-            let s = &mut st.slots.as_deref_mut().unwrap()[si];
-            restore_gob_slot(s, gob, root, &bones, true, &v);
-        }
         if body != 0 {
+            if let Some(si) = slot_idx {
+                let bones = rig_find_bones(gob, root, body, true, creatures, &v);
+                let s = &mut st.slots.as_deref_mut().unwrap()[si];
+                restore_gob_slot(s, gob, root, &bones, true, &v);
+            }
             let bs = st.find(body);
             let mult = bs.map_or(1.0, |i| stride_of(&st.slots.as_deref().unwrap()[i]));
             let body_slot = bs.map(|i| st.slots.as_deref().unwrap()[i]);
             stride_sync(gob, body, body_slot.as_ref(), mult, dt, true, &v);
         } else if let Some(si) = slot_idx {
-            if has_legs(&bones) && rig_in_view(gob, true, &v) && near_player(&mut st, gob, t0, true, &v) {
+            let bones = rig_find_bones(gob, root, 0, true, creatures, &v);
+            {
                 let s = &mut st.slots.as_deref_mut().unwrap()[si];
+                restore_gob_slot(s, gob, root, &bones, true, &v);
+            }
+            let in_range = any_on()
+                && has_legs(&bones)
+                && rig_in_view(gob, true, &v)
+                && near_player(&mut st, gob, t0, true, &v);
+            let s = &mut st.slots.as_deref_mut().unwrap()[si];
+            if in_range {
                 if s.root == root {
                     stride_pre(s, gob, true, &v);
                 }
+            } else {
+                reset_stride_rates(s, gob, true, &v);
             }
         }
         st.ticks += monotonic_ticks() - t0;
@@ -2977,20 +3055,23 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
     let creatures = CREATURES.load(Ordering::Acquire);
     let root = rig_root(gob, true, &v);
     let body = owner_of(gob, creatures);
-    let bones = rig_find_bones(gob, root, body, true, creatures, &v);
     if body != 0 {
         let mut st = STATE.lock();
         let tracked = st.find(body).is_some();
-        let copy = root != 0 && (gbool(&K_SYNC_ATTACH) || tracked) && rig_in_view(body, true, &v);
-        let slot_idx = match st.find(gob) {
-            Some(si) => Some(si),
-            None if copy => {
-                let freq = tick_frequency();
-                st.claim(gob, t0, freq * 30)
-            }
-            None => None,
-        };
+        let copy = root != 0
+            && any_on()
+            && (gbool(&K_SYNC_ATTACH) || tracked)
+            && rig_in_view(body, true, &v)
+            && near_player(&mut st, body, t0, true, &v);
         if copy {
+            let bones = rig_find_bones(gob, root, body, true, creatures, &v);
+            let slot_idx = match st.find(gob) {
+                Some(si) => Some(si),
+                None => {
+                    let freq = tick_frequency();
+                    st.claim(gob, t0, freq * 30)
+                }
+            };
             if let Some(si) = slot_idx {
                 let now = monotonic_ticks();
                 let root_pos = {
@@ -3024,38 +3105,46 @@ pub fn db_after(obj_id: u32, dt: f32) -> bool {
         }
         st.ticks += monotonic_ticks() - t0;
     } else {
-        if has_legs(&bones) && rig_in_view(gob, true, &v) && any_on() {
+        let mut bones_opt: Option<[isize; BONE_COUNT]> = None;
+        if any_on() && rig_in_view(gob, true, &v) {
             let in_range = {
                 let mut st = STATE.lock();
                 near_player(&mut st, gob, t0, true, &v)
             };
             if in_range {
-                let scene = scene_ray::world_scene();
-                if scene != 0 && rig_in_scene(gob, scene, true, &v) {
-                    let si = {
-                        let mut st = STATE.lock();
-                        match st.find(gob) {
-                            Some(si) => Some(si),
-                            None => {
-                                let freq = tick_frequency();
-                                let c = st.claim(gob, t0, freq * 30);
-                                if c.is_none() {
-                                    st.no_slot += 1;
+                let bones = rig_find_bones(gob, root, 0, true, creatures, &v);
+                if has_legs(&bones) {
+                    let scene = scene_ray::world_scene();
+                    if scene != 0 && rig_in_scene(gob, scene, true, &v) {
+                        let si = {
+                            let mut st = STATE.lock();
+                            match st.find(gob) {
+                                Some(si) => Some(si),
+                                None => {
+                                    let freq = tick_frequency();
+                                    let c = st.claim(gob, t0, freq * 30);
+                                    if c.is_none() {
+                                        st.no_slot += 1;
+                                    }
+                                    c
                                 }
-                                c
                             }
+                        };
+                        if let Some(idx) = si {
+                            let (play_fs, rec_out) =
+                                apply_gob(idx, gob, root, &bones, scene, dt, true, creatures, &v);
+                            post_apply_effects(gob, play_fs, rec_out, &v);
                         }
-                    };
-                    if let Some(idx) = si {
-                        let (play_fs, rec_out) =
-                            apply_gob(idx, gob, root, &bones, scene, dt, true, creatures, &v);
-                        post_apply_effects(gob, play_fs, rec_out, &v);
                     }
                 }
+                bones_opt = Some(bones);
             }
         }
         let mut st = STATE.lock();
-        flush_pending_attachments(&mut st, gob, &bones, false, true, &v);
+        if st.pending_count > 0 {
+            let bones = bones_opt.unwrap_or_else(|| rig_find_bones(gob, root, 0, true, creatures, &v));
+            flush_pending_attachments(&mut st, gob, &bones, false, true, &v);
+        }
         st.ticks += monotonic_ticks() - t0;
     }
     v.take_wrote.is_some_and(|f| unsafe { f() != 0 })
@@ -3590,5 +3679,35 @@ mod tests {
         queue_pending_attach(&mut st, GOB_BODY, GOB_CLOAK, ci, now);
         flush_pending_attachments(&mut st, GOB_BODY, &bones, false, true, &v);
         assert!(v3_approx(ATTACH.lock().cloak_pos, [0.0, 0.0, 0.0], 1e-6));
+    }
+
+    #[test]
+    fn effective_pose_distance_scales_under_crowds() {
+        assert!((effective_pose_distance(30.0, 0) - 30.0).abs() < 1e-5);
+        assert!((effective_pose_distance(30.0, POSE_CROWD_SOFT_START) - 30.0).abs() < 1e-5);
+        let mid = effective_pose_distance(30.0, (POSE_CROWD_SOFT_START + POSE_CROWD_FULL_AT) / 2);
+        assert!((mid - 23.0).abs() < 1e-4);
+        assert!((effective_pose_distance(30.0, POSE_CROWD_FULL_AT) - POSE_CROWD_MIN_DIST).abs() < 1e-5);
+        assert!((effective_pose_distance(30.0, 100) - POSE_CROWD_MIN_DIST).abs() < 1e-5);
+        // Never expands a user's smaller configured distance.
+        assert!((effective_pose_distance(10.0, 60) - 10.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn warped_rate_detector_distinguishes_clean_and_warped_slots() {
+        let mut rates = [RunRate::default(); TRACKED_RUNS];
+        assert!(!has_warped_rates(&rates));
+        rates[0] = RunRate {
+            id: 7,
+            engine: 1.0,
+            written: 1.0,
+        };
+        assert!(!has_warped_rates(&rates));
+        rates[1] = RunRate {
+            id: 9,
+            engine: 1.0,
+            written: 1.25,
+        };
+        assert!(has_warped_rates(&rates));
     }
 }

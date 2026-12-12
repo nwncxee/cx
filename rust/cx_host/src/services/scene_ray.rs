@@ -7,14 +7,211 @@ use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, Ordering};
 
 use crate::abi::{Vec3, VectorArg};
 use crate::builds;
+use crate::clock::{monotonic_ticks, tick_frequency};
 use crate::engine_gen::views::{CHitInfo, Gob, Scene};
 use crate::engine_gen::{LayoutId, SymId, fns};
 use crate::services::{read_trampoline, store_opt_fn};
 use crate::symbols::resolve_sym;
+use crate::sync::SpinMutex;
 
 const HIT_INFO_BYTES: usize = 0x80;
 const RESET_MASK: i64 = -0x4000_0001;
 const GOB_KIND_PLACEABLE: i32 = 9;
+
+const FLOOR_CACHE_SETS: usize = 512;
+const FLOOR_CACHE_WAYS: usize = 4;
+const FLOOR_CACHE_SLOTS: usize = FLOOR_CACHE_SETS * FLOOR_CACHE_WAYS;
+const FLOOR_CELL_SIZE: f32 = 0.05;
+const FLOOR_POS_EPS: f32 = 0.02;
+const FLOOR_Z_EPS: f32 = 0.02;
+const FLOOR_TTL_SECS: i64 = 1;
+
+#[derive(Clone, Copy, Default)]
+struct FloorCacheEntry {
+    scene: isize,
+    x: f32,
+    y: f32,
+    from_z: f32,
+    to_z: f32,
+    hit: Vec3,
+    gob: isize,
+    stamp: i64,
+    is_hit: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum FloorLookup {
+    Hit(Option<(Vec3, isize)>),
+    IgnoredMatch,
+    Miss,
+}
+
+struct FloorRayCache {
+    entries: Option<Box<[FloorCacheEntry]>>,
+    last_scene: isize,
+    hits: u64,
+    misses: u64,
+}
+
+impl FloorRayCache {
+    const fn new() -> Self {
+        Self {
+            entries: None,
+            last_scene: 0,
+            hits: 0,
+            misses: 0,
+        }
+    }
+
+    fn ensure(&mut self) -> &mut [FloorCacheEntry] {
+        self.entries
+            .get_or_insert_with(|| alloc::vec![FloorCacheEntry::default(); FLOOR_CACHE_SLOTS].into_boxed_slice())
+    }
+
+    fn clear(&mut self) {
+        if let Some(entries) = self.entries.as_deref_mut() {
+            for e in entries.iter_mut() {
+                e.stamp = 0;
+            }
+        }
+        self.last_scene = 0;
+    }
+
+    #[inline]
+    fn set_base(scene: isize, x: f32, y: f32) -> usize {
+        let cx = floor_cell(x) as u32;
+        let cy = floor_cell(y) as u32;
+        let mut h = (scene as usize as u64)
+            ^ ((cx as u64).wrapping_mul(0x9E37_79B1_85EB_CA87))
+            ^ ((cy as u64).wrapping_mul(0xC2B2_AE3D_27D4_EB4F));
+        h ^= h >> 33;
+        h = h.wrapping_mul(0xFF51_AFD7_ED55_8CCD);
+        h ^= h >> 33;
+        ((h as usize) & (FLOOR_CACHE_SETS - 1)) * FLOOR_CACHE_WAYS
+    }
+
+    fn lookup(
+        &mut self,
+        scene: isize,
+        from: Vec3,
+        to: Vec3,
+        ignore: isize,
+        now: i64,
+        ttl: i64,
+    ) -> FloorLookup {
+        if scene == 0 {
+            return FloorLookup::Miss;
+        }
+        if self.last_scene != scene {
+            self.clear();
+            self.last_scene = scene;
+            return FloorLookup::Miss;
+        }
+        let base = Self::set_base(scene, from.x, from.y);
+        let entries = self.ensure();
+        for w in 0..FLOOR_CACHE_WAYS {
+            let e = &entries[base + w];
+            if e.stamp == 0 || e.scene != scene {
+                continue;
+            }
+            if now.saturating_sub(e.stamp) > ttl {
+                continue;
+            }
+            if (e.x - from.x).abs() <= FLOOR_POS_EPS
+                && (e.y - from.y).abs() <= FLOOR_POS_EPS
+                && (e.from_z - from.z).abs() <= FLOOR_Z_EPS
+                && (e.to_z - to.z).abs() <= FLOOR_Z_EPS
+            {
+                if e.is_hit && ignore != 0 && e.gob == ignore {
+                    return FloorLookup::IgnoredMatch;
+                }
+                let out = e.is_hit.then_some((e.hit, e.gob));
+                self.hits += 1;
+                return FloorLookup::Hit(out);
+            }
+        }
+        FloorLookup::Miss
+    }
+
+    fn store(
+        &mut self,
+        scene: isize,
+        from: Vec3,
+        to: Vec3,
+        result: Option<(Vec3, isize)>,
+        now: i64,
+    ) {
+        if scene == 0 {
+            return;
+        }
+        if self.last_scene != scene {
+            self.clear();
+            self.last_scene = scene;
+        }
+        let base = Self::set_base(scene, from.x, from.y);
+        let entries = self.ensure();
+        let mut victim = base;
+        let mut oldest = i64::MAX;
+        for w in 0..FLOOR_CACHE_WAYS {
+            let idx = base + w;
+            let e = &entries[idx];
+            if e.stamp == 0
+                || (e.scene == scene
+                    && (e.x - from.x).abs() <= FLOOR_POS_EPS
+                    && (e.y - from.y).abs() <= FLOOR_POS_EPS
+                    && (e.from_z - from.z).abs() <= FLOOR_Z_EPS
+                    && (e.to_z - to.z).abs() <= FLOOR_Z_EPS)
+            {
+                victim = idx;
+                break;
+            }
+            if e.stamp < oldest {
+                oldest = e.stamp;
+                victim = idx;
+            }
+        }
+        let (is_hit, hit, gob) = match result {
+            Some((h, g)) => (true, h, g),
+            None => (false, Vec3::default(), 0),
+        };
+        entries[victim] = FloorCacheEntry {
+            scene,
+            x: from.x,
+            y: from.y,
+            from_z: from.z,
+            to_z: to.z,
+            hit,
+            gob,
+            stamp: now,
+            is_hit,
+        };
+    }
+}
+
+#[inline]
+fn floor_cell(v: f32) -> i32 {
+    let q = v / FLOOR_CELL_SIZE;
+    let i = q as i32;
+    if q < i as f32 { i - 1 } else { i }
+}
+
+#[inline]
+fn is_vertical_floor_ray(from: Vec3, to: Vec3, statics: bool) -> bool {
+    statics
+        && from.x.is_finite()
+        && from.y.is_finite()
+        && from.z.is_finite()
+        && to.z.is_finite()
+        && from.x == to.x
+        && from.y == to.y
+        && from.z > to.z
+}
+
+static FLOOR_CACHE: SpinMutex<FloorRayCache> = SpinMutex::new(FloorRayCache::new());
+
+pub fn clear_floor_cache() {
+    FLOOR_CACHE.lock().clear();
+}
 
 #[repr(C, align(8))]
 struct HitInfoBlock {
@@ -54,6 +251,7 @@ pub fn set_db_callbacks(
     store_opt_fn(&DB_WORLD_CB, world_cb);
     store_opt_fn(&DB_CAST_CB, cast_cb);
     store_opt_fn(&DB_IS_TILE_CB, is_tile_cb);
+    clear_floor_cache();
 }
 
 #[inline]
@@ -123,6 +321,41 @@ pub fn world_scene() -> isize {
 }
 
 pub fn cast(
+    scene: isize,
+    from: Vec3,
+    to: Vec3,
+    ignore: isize,
+    statics: bool,
+) -> Option<(Vec3, isize)> {
+    let cacheable = scene != 0 && is_vertical_floor_ray(from, to, statics);
+    let mut now = 0i64;
+    let mut ignored_match = false;
+    if cacheable {
+        now = monotonic_ticks();
+        let ttl = tick_frequency().saturating_mul(FLOOR_TTL_SECS);
+        match FLOOR_CACHE.lock().lookup(scene, from, to, ignore, now, ttl) {
+            FloorLookup::Hit(res) => return res,
+            FloorLookup::IgnoredMatch => ignored_match = true,
+            FloorLookup::Miss => {}
+        }
+    }
+    let result = cast_uncached(scene, from, to, ignore, statics);
+    if cacheable {
+        let can_store = !ignored_match
+            && match result {
+                Some((_, gob)) => gob == 0 || is_tile(gob) || is_placeable(gob),
+                None => true,
+            };
+        let mut cache = FLOOR_CACHE.lock();
+        cache.misses += 1;
+        if can_store {
+            cache.store(scene, from, to, result, now);
+        }
+    }
+    result
+}
+
+fn cast_uncached(
     scene: isize,
     from: Vec3,
     to: Vec3,
@@ -224,5 +457,65 @@ pub fn release() {
     }
     if let Some(reset) = fns::hit_info_reset() {
         unsafe { reset(block_ptr as usize as isize, 0, RESET_MASK, 0) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn v(x: f32, y: f32, z: f32) -> Vec3 {
+        Vec3 { x, y, z }
+    }
+
+    #[test]
+    fn floor_cache_hits_and_respects_eps_and_ttl() {
+        let mut c = FloorRayCache::new();
+        let from = v(10.01, 20.02, 5.0);
+        let to = v(10.01, 20.02, -5.0);
+        let hit = Some((v(10.01, 20.02, 0.5), 42));
+        assert_eq!(c.lookup(1, from, to, 99, 100, 1000), FloorLookup::Miss);
+        c.store(1, from, to, hit, 100);
+        assert_eq!(
+            c.lookup(1, v(10.02, 20.01, 5.01), v(10.02, 20.01, -4.99), 99, 500, 1000),
+            FloorLookup::Hit(hit)
+        );
+        assert_eq!(c.hits, 1);
+        // Past TTL expires without incrementing hits.
+        assert_eq!(c.lookup(1, from, to, 99, 1200, 1000), FloorLookup::Miss);
+        assert_eq!(c.hits, 1);
+    }
+
+    #[test]
+    fn floor_cache_ignore_does_not_poison_or_count_as_hit() {
+        let mut c = FloorRayCache::new();
+        let from = v(4.0, 5.0, 3.0);
+        let to = v(4.0, 5.0, -3.0);
+        let hit = Some((v(4.0, 5.0, 0.2), 77));
+        c.store(1, from, to, hit, 100);
+        assert_eq!(c.lookup(1, from, to, 77, 200, 1000), FloorLookup::IgnoredMatch);
+        assert_eq!(c.hits, 0);
+        // Other callers still receive the cached hit intact.
+        assert_eq!(c.lookup(1, from, to, 88, 250, 1000), FloorLookup::Hit(hit));
+        assert_eq!(c.hits, 1);
+    }
+
+    #[test]
+    fn floor_cache_clears_on_scene_change() {
+        let mut c = FloorRayCache::new();
+        let from = v(1.0, 2.0, 3.0);
+        let to = v(1.0, 2.0, -3.0);
+        c.store(1, from, to, Some((v(1.0, 2.0, 0.0), 11)), 100);
+        assert_eq!(c.lookup(2, from, to, 0, 150, 1000), FloorLookup::Miss);
+        assert_eq!(c.lookup(1, from, to, 0, 160, 1000), FloorLookup::Miss);
+    }
+
+    #[test]
+    fn vertical_floor_ray_filter_rejects_slanted_and_non_static() {
+        assert!(is_vertical_floor_ray(v(1.0, 2.0, 3.0), v(1.0, 2.0, -1.0), true));
+        assert!(!is_vertical_floor_ray(v(1.0, 2.0, 3.0), v(1.0, 2.0, -1.0), false));
+        assert!(!is_vertical_floor_ray(v(1.0, 2.0, 3.0), v(1.5, 2.0, -1.0), true));
+        assert!(!is_vertical_floor_ray(v(1.0, 2.0, -1.0), v(1.0, 2.0, 3.0), true));
+        assert!(!is_vertical_floor_ray(v(f32::NAN, 2.0, 3.0), v(f32::NAN, 2.0, -1.0), true));
     }
 }
