@@ -2327,27 +2327,26 @@ pub fn fluid_flow_solver_iters(grid_size: u32) -> u32 {
 }
 
 /// Resolve an MTR `cx_fluid_mode` integer into `{0=auto, 1=calm, 2=river, 3=ocean}`.
-/// When `mode_raw` is `0` (`auto`) or out-of-range and `speed_milli >= 50` (`>= 0.05 m/s`),
-/// automatically promotes to `FLOW_MODE_RIVER` (`2`) so authors only need `cx_fluid_flow`
-/// to turn a stream or waterfall into flowing river water.
+/// `0` (`auto`, default) stays `FLOW_MODE_AUTO` even when `cx_fluid_flow` is authored so the GPU
+/// can gate river flow and ocean swells smoothly by basin `openness` (`uFlObstacle.b`): narrow
+/// channels behave as flowing rivers while open harbors and seas sharing the same `.mtr` stop
+/// reading river-specific data and run full 3D ocean swells. Explicit `1=calm`, `2=river`, and
+/// `3=ocean` remain hard overrides.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(m =>
     ensures
         m <= FLOW_MODE_OCEAN,
         mode_raw == 1 ==> m == FLOW_MODE_CALM,
         mode_raw == 2 ==> m == FLOW_MODE_RIVER,
         mode_raw == 3 ==> m == FLOW_MODE_OCEAN,
-        (mode_raw <= 0 || mode_raw > 3) && speed_milli >= FLOW_AUTO_RIVER_SPEED_MILLI ==> m == FLOW_MODE_RIVER,
-        (mode_raw <= 0 || mode_raw > 3) && speed_milli < FLOW_AUTO_RIVER_SPEED_MILLI ==> m == FLOW_MODE_AUTO,
+        (mode_raw <= 0 || mode_raw > 3) ==> m == FLOW_MODE_AUTO,
 ))]
-pub fn fluid_flow_mode_resolve(mode_raw: i32, speed_milli: u32) -> u32 {
+pub fn fluid_flow_mode_resolve(mode_raw: i32, _speed_milli: u32) -> u32 {
     if mode_raw == 1 {
         FLOW_MODE_CALM
     } else if mode_raw == 2 {
         FLOW_MODE_RIVER
     } else if mode_raw == 3 {
         FLOW_MODE_OCEAN
-    } else if speed_milli >= FLOW_AUTO_RIVER_SPEED_MILLI {
-        FLOW_MODE_RIVER
     } else {
         FLOW_MODE_AUTO
     }
@@ -2395,7 +2394,13 @@ pub fn pack_fluid_flow_params(
     let space = fluid_flow_space_clamp(space_raw);
     let mode = fluid_flow_mode_resolve(mode_raw, speed_milli);
 
-    let default_turb = if mode == FLOW_MODE_RIVER { 0.65 } else { 1.0 };
+    let default_turb = if mode == FLOW_MODE_RIVER
+        || (mode == FLOW_MODE_AUTO && (speed_milli >= FLOW_AUTO_RIVER_SPEED_MILLI || has_flowmap))
+    {
+        0.65
+    } else {
+        1.0
+    };
     let turb_val = if has_turbulence && turbulence.is_finite() {
         clamp_f32(turbulence, 0.0, 2.0)
     } else {
@@ -3008,17 +3013,17 @@ mod tests {
         assert_eq!(fluid_flow_solver_iters(256), 128);
         assert_eq!(fluid_flow_solver_iters(128) % 2, 0);
 
-        // Mode auto promotes to river once speed >= 0.05 m/s; explicit modes stay sticky.
+        // Mode auto stays auto (0) so GPU openness gates rivers vs seas on shared materials; explicit modes stay sticky.
         assert_eq!(fluid_flow_mode_resolve(0, 0), FLOW_MODE_AUTO);
         assert_eq!(fluid_flow_mode_resolve(0, 49), FLOW_MODE_AUTO);
-        assert_eq!(fluid_flow_mode_resolve(0, 50), FLOW_MODE_RIVER);
+        assert_eq!(fluid_flow_mode_resolve(0, 50), FLOW_MODE_AUTO);
         assert_eq!(fluid_flow_mode_resolve(1, 3_000), FLOW_MODE_CALM);
         assert_eq!(fluid_flow_mode_resolve(2, 0), FLOW_MODE_RIVER);
         assert_eq!(fluid_flow_mode_resolve(3, 2_000), FLOW_MODE_OCEAN);
-        assert_eq!(fluid_flow_mode_resolve(-1, 500), FLOW_MODE_RIVER);
+        assert_eq!(fluid_flow_mode_resolve(-1, 500), FLOW_MODE_AUTO);
         assert_eq!(fluid_flow_mode_resolve(99, 0), FLOW_MODE_AUTO);
 
-        // 2-float velocity vector (<vx vy>): magnitude is speed, auto promotes to river, default turb 0.65.
+        // 2-float velocity vector (<vx vy>): magnitude is speed, auto stays openness-gated (0), default turb 0.65.
         let p2 = pack_fluid_flow_params(0.0, -1.5, 0.0, false, 0, 0, 0.0, false, 0.0, false, false);
         assert!((p2.flow[0] - 0.0).abs() < 1e-5);
         assert!((p2.flow[1] - (-1.0)).abs() < 1e-5);
@@ -3026,11 +3031,11 @@ mod tests {
         assert_eq!(p2.flow[3], 0.0);
         assert!((p2.tune[0] - 0.65).abs() < 1e-5);
         assert_eq!(p2.tune[1], 1.0);
-        assert_eq!(p2.tune[2], 2.0);
+        assert_eq!(p2.tune[2], 0.0);
         assert_eq!(p2.tune[3], 0.0);
 
-        // 3-float (<dx dy speed>) normalizes direction, clamps speed/turb/foam, honors world space & flowmap.
-        let p3 = pack_fluid_flow_params(3.0, 4.0, 20.0, true, 2, 0, 5.0, true, -2.0, true, true);
+        // 3-float (<dx dy speed>) with explicit river mode (2) normalizes direction, clamps speed/turb/foam, honors world space & flowmap.
+        let p3 = pack_fluid_flow_params(3.0, 4.0, 20.0, true, 2, 2, 5.0, true, -2.0, true, true);
         assert!((p3.flow[0] - 0.6).abs() < 1e-5);
         assert!((p3.flow[1] - 0.8).abs() < 1e-5);
         assert_eq!(p3.flow[2], 8.0);

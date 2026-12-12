@@ -81,33 +81,42 @@ void main()
     int flMode = int(uFlFlowTune.z + 0.5);
     float flowSpd = max(uFlFlow.z, 0.0);
     float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0);
-    if ((uFlCounts.z & 4) != 0 && flMode != 1 && flMode != 2)
+    bool hasAuthFlow = (flowSpd > 0.05) || (uFlFlowTune.w > 0.5);
+
+    // Resolve basin openness once: in auto mode (0) with authored flow, narrow channels (openness <= 0.18)
+    // run pure river physics while open harbors/seas (openness >= 0.58) ignore river data and heave with FFT swells.
+    float openness = flMode == 3 ? 1.0
+                   : (flMode == 1 || flMode == 2) ? 0.0
+                   : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy) : 0.0);
+    float riverW = flMode == 2 ? 1.0
+                 : (flMode == 0 && hasAuthFlow) ? (1.0 - smoothstep(0.18, 0.58, openness))
+                 : 0.0;
+    float oceanAmp = (flMode == 1 || flMode == 2) ? 0.0 : openness * (1.0 - riverW);
+
+    vec3 oceanDisp = vec3(0.0);
+    if ((uFlCounts.z & 4) != 0 && oceanAmp > 1e-4)
     {
         vec4 c0 = textureLod(uFlOceanC0, baseWorld.xy / max(uFlOcean.x, 1.0), 0.0);
         vec4 c1 = textureLod(uFlOceanC1, baseWorld.xy / max(uFlOcean.y, 1.0), 0.0);
         if (any(isnan(c0)) || any(isinf(c0))) c0 = vec4(0.0);
         if (any(isnan(c1)) || any(isinf(c1))) c1 = vec4(0.0);
 
-        float openness = flMode == 3 ? 1.0 : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy) : 1.0);
-        float fetchAmp = openness;
         float chop = uFlOcean.z * clamp(0.65 + uFlWind.z * 0.45, 0.65, 1.20);
-        vec3 oceanDisp = vec3(c0.x * chop, c0.y * chop, c0.z + c1.x * 0.45) * fetchAmp;
-        disp = (oceanDisp + vec3(0.0, 0.0, rip.r)) * (flatFactor * distFade);
-        fold = clamp(c0.w, 0.0, 1.0) * flatFactor * openness;
+        oceanDisp = vec3(c0.x * chop, c0.y * chop, c0.z + c1.x * 0.45) * oceanAmp;
+        fold = clamp(c0.w, 0.0, 1.0) * flatFactor * oceanAmp;
     }
-    else if (flMode == 2 && flowSpd > 0.05 && flatFactor > 0.01)
+
+    float riffZ = 0.0;
+    if (riverW > 1e-3 && flowSpd > 0.05 && flatFactor > 0.01)
     {
         // Gentle subtle river surface heave (max ~1.8 cm, strictly positive so shallow beds never poke through).
         float simT = uFlTime.y;
         float ph = dot(baseWorld.xy, vec2(0.85, 0.72)) - simT * (1.8 + flowSpd * 0.9);
         float riff = (0.5 + 0.5 * sin(ph)) * (0.5 + 0.5 * cos(ph * 0.61 + baseWorld.x * 0.45 - baseWorld.y * 0.38));
-        float riffZ = riff * clamp(flowSpd * 0.006 * flowTurb, 0.0, 0.018);
-        disp = vec3(0.0, 0.0, riffZ + rip.r) * (flatFactor * distFade);
+        riffZ = riff * clamp(flowSpd * 0.006 * flowTurb, 0.0, 0.018) * riverW;
     }
-    else
-    {
-        disp = vec3(0.0, 0.0, rip.r) * (flatFactor * distFade);
-    }
+
+    disp = (oceanDisp + vec3(0.0, 0.0, riffZ + rip.r)) * (flatFactor * distFade);
 
     vWorld  = baseWorld + disp;
     vBaseXY = baseWorld.xy;

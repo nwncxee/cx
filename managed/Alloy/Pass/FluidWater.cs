@@ -67,6 +67,7 @@ internal struct FluidWaterBox
 {
     public float MinX, MaxX, MinY, MaxY, WaterZ;
     public float FlowVx, FlowVy, FlowTurb, FlowFoam;
+    public int FlowMode;
 }
 
 /// <summary>Live per-object water submersion wetness and drying state tracked by <see cref="FluidWater"/>.</summary>
@@ -300,7 +301,8 @@ internal static partial class FluidWater
             if (d2 < bestDistSq)
             {
                 bestDistSq = d2;
-                best = new Vector4(b.FlowVx, b.FlowVy, b.FlowTurb, b.FlowFoam);
+                float encTurb = b.FlowMode == 2 ? -MathF.Max(MathF.Abs(b.FlowTurb), 0.01f) : MathF.Abs(b.FlowTurb);
+                best = new Vector4(b.FlowVx, b.FlowVy, encTurb, b.FlowFoam);
                 if (d2 <= 1e-4f) break;
             }
         }

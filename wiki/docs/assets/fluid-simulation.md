@@ -53,7 +53,7 @@ NWN tilesets do not store river flow vectors in tile geometry, so river currents
 | --- | --- | --- | --- |
 | `cx_fluid_flow` | `parameter float cx_fluid_flow <dx> <dy>` or `<dx> <dy> <speed>` | `0 0 0` | Flow vector in m/s (`0`–`8` m/s). With 2 floats, vector length is speed; with 3 floats, `<dx> <dy>` is normalized and `<speed>` sets m/s. |
 | `cx_fluid_flow_space` | `parameter int cx_fluid_flow_space <0..3>` | `0` (`channel`) | `0` = automatic GPU 2D Laplace channel streamlines using `<dx> <dy>` as the global downstream bias (bends around corners with zero tile-rotation seams); `1` = mesh-local XY; `2` = fixed world XY; `3` = UV ribbon space (`dP/du`, `dP/dv`). |
-| `cx_fluid_mode` | `parameter int cx_fluid_mode <0..3>` | `0` (`auto`) | `0` = `auto` (river when flow speed ≥ `0.05` m/s, otherwise automatic depth/fetch); `1` = `calm` (flat mirror-calm pool/fountain); `2` = `river` (glassy flowing river with bank friction & rock-collar whitewater); `3` = `ocean` (forces full FFT ocean swells regardless of basin width). |
+| `cx_fluid_mode` | `parameter int cx_fluid_mode <0..3>` | `0` (`auto`) | `0` = `auto` (basin-openness gated: narrow channels run river flow, river mouths blend smoothly into harbor swells, and open harbors/seas stop reading river-specific data and heave with 3D ocean waves); `1` = `calm` (flat mirror-calm pool/fountain); `2` = `river` (forces glassy flowing river everywhere regardless of basin width); `3` = `ocean` (forces full FFT ocean swells regardless of basin width). |
 | `cx_fluid_turbulence` | `parameter float cx_fluid_turbulence <0..2>` | `0.65` (with flow) / `1.0` | Scales river surface riffle amplitude and rapids agitation. |
 | `cx_fluid_foam` | `parameter float cx_fluid_foam <0..2>` | `1.0` | Multiplier on river rock-collar froth, shallow rapids foam, and waterfall cascade foam. |
 | `texture12` | `texture12 <resref>` | omitted | Optional RG flowmap texture: **R/G** = flow direction (`0.5` = zero), **B** = speed multiplier (`0.5` = 1×, `1.0` = 2×), **A** = authored extra foam mask. |
@@ -92,8 +92,8 @@ parameter int cx_fluid_flow_space 3
 parameter int cx_fluid_mode 2
 ```
 
-!!! tip "Splitting river and ocean materials on custom servers"
-    Many stock NWN tilesets reuse one water texture (such as `ttr01_water01` or `tcm02_water01`) for both narrow streams and open coastal seas. On a custom server or tileset, giving rivers their own material name lets you author dedicated river speeds and rapids without affecting oceans or ponds in the same tileset.
+!!! tip "Shared water materials on stock and custom tilesets"
+    Many stock NWN tilesets reuse one water material (such as `ttr01_water01` or `tcm02_water01`) for both narrow streams and open coastal seas. Leaving `cx_fluid_mode` at its default `0` (`auto`) lets a single `.mtr` flow as a river in narrow channels while open harbors and seas automatically ignore river-specific data and run 3D ocean swells — with a seamless estuary blend at river mouths. Use explicit `cx_fluid_mode 2` only on dedicated river materials when you want even very wide open rivers to keep flowing.
 
 ### Controlling fluid water per area or server
 

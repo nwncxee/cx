@@ -149,9 +149,14 @@ void main()
     float wallEdge = obsReady ? clamp(obs.a, 0.0, 1.0) : 0.0;
 
     // Focus-area river velocity following the baked 2D Laplace channel streamlines (slowed by bank friction).
+    // In auto mode (uFlRiver.z >= 0), open harbors/seas (openness >= 0.58) stop advecting as rivers;
+    // explicit cx_fluid_mode 2 (river) encodes negative uFlRiver.z and forces river advection everywhere.
     float riverBankSlow = mix(1.0, 0.42, wallEdge);
-    float rawRiverSpd = length(uFlRiver.xy);
-    vec2 riverVel = uFlRiver.xy * riverBankSlow;
+    float ripRiverGate = (obsReady && uFlRiver.z >= 0.0)
+        ? (1.0 - smoothstep(0.18, 0.58, openness))
+        : 1.0;
+    float rawRiverSpd = length(uFlRiver.xy) * ripRiverGate;
+    vec2 riverVel = (uFlRiver.xy * ripRiverGate) * riverBankSlow;
     if (obsReady && rawRiverSpd > 0.05)
     {
         vec2 fUv = CxFluidObsUv(worldXY);
@@ -161,7 +166,8 @@ void main()
             vec4 cf = textureLod(uFlFlowField, clamp(fUv, vec2(0.004), vec2(0.996)), 0.0);
             if (!any(isnan(cf)) && !any(isinf(cf)) && dot(cf.xy, cf.xy) > 1e-4)
             {
-                vec2 curDir = normalize(mix(uFlRiver.xy / rawRiverSpd, normalize(cf.xy), fMask));
+                vec2 baseDir = uFlRiver.xy / max(length(uFlRiver.xy), 1e-4);
+                vec2 curDir = normalize(mix(baseDir, normalize(cf.xy), fMask));
                 float curSpd = rawRiverSpd * mix(1.0, clamp(cf.z, 0.72, 1.32), fMask) * riverBankSlow;
                 riverVel = curDir * curSpd;
             }

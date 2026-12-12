@@ -600,7 +600,7 @@ internal static partial class FluidWater
         check.Expect(f0 == Vector4.Zero && t0 == new Vector4(1f, 1f, 0f, 0f) && fm0.Length == 0,
             $"null MTR resolves to neutral stationary auto flow (flow={f0}, tune={t0})");
 
-        // 2-float velocity vector in UV space promotes mode=auto -> mode=river (2) with default turbulence 0.65.
+        // 2-float velocity vector in channel space stays in auto mode (0, openness-gated on GPU) with default turbulence 0.65.
         ReadOnlySpan<byte> riverMtr =
             "bitmap ttd01_water01\nparameter float cx_fluid_flow 0.0 -1.4\nparameter float cx_fluid_foam 1.25\n"u8;
         MtrDef mRiver = MtrDef.Parse(riverMtr, "ttd01_water01");
@@ -609,19 +609,19 @@ internal static partial class FluidWater
                   && MathF.Abs(fR.X) < 1e-4f && MathF.Abs(fR.Y - (-1f)) < 1e-4f
                   && MathF.Abs(fR.Z - 1.4f) < 1e-4f && fR.W == 0f
                   && MathF.Abs(tR.X - 0.65f) < 1e-4f && MathF.Abs(tR.Y - 1.25f) < 1e-4f
-                  && tR.Z == 2f && tR.W == 0f && fmR.Length == 0,
-            $"2-float UV river MTR normalizes dir, auto-promotes river mode, and applies foam (flow={fR}, tune={tR})");
+                  && tR.Z == 0f && tR.W == 0f && fmR.Length == 0,
+            $"2-float channel MTR normalizes dir, keeps auto openness-gated mode (0), and applies foam (flow={fR}, tune={tR})");
 
-        // 3-float world-space river + optional texture12 flowmap + explicit turbulence.
+        // 3-float world-space explicit river (mode=2) + optional texture12 flowmap + explicit turbulence.
         ReadOnlySpan<byte> flowMapMtr =
-            "texture12 my_river_flow\nparameter float cx_fluid_flow 3.0 4.0 2.5\nparameter int cx_fluid_flow_space 2\nparameter float cx_fluid_turbulence 1.3\n"u8;
+            "texture12 my_river_flow\nparameter float cx_fluid_flow 3.0 4.0 2.5\nparameter int cx_fluid_flow_space 2\nparameter int cx_fluid_mode 2\nparameter float cx_fluid_turbulence 1.3\n"u8;
         MtrDef mWorld = MtrDef.Parse(flowMapMtr, "world_river");
         ResolveFlow(mWorld, out Vector4 fW, out Vector4 tW, out string fmW);
         check.Expect(mWorld.HasFluidParams && fmW == "my_river_flow"
                   && MathF.Abs(fW.X - 0.6f) < 1e-4f && MathF.Abs(fW.Y - 0.8f) < 1e-4f
                   && MathF.Abs(fW.Z - 2.5f) < 1e-4f && fW.W == 2f
                   && MathF.Abs(tW.X - 1.3f) < 1e-4f && tW.Z == 2f && tW.W == 1f,
-            $"3-float world-space MTR + texture12 packs normalized flow and flowmap flag (flow={fW}, tune={tW}, map={fmW})");
+            $"3-float world-space river MTR + texture12 packs normalized flow, forced river mode (2), and flowmap flag (flow={fW}, tune={tW}, map={fmW})");
 
         // Explicit calm pond override (mode=1), ocean override (mode=3), UV space (3), and solver iteration bounds.
         MtrDef mCalm = MtrDef.Parse("parameter int cx_fluid_mode 1\n"u8, "calm_pond");

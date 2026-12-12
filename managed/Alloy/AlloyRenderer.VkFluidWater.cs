@@ -590,7 +590,9 @@ public sealed unsafe partial class AlloyRenderer
                 }
                 if (bZCount > 0 && bMaxX > bMinX + 0.05f && bMaxY > bMinY + 0.05f)
                 {
-                    Vector2 boxFlow = runFlow.Z >= 0.01f
+                    int boxMode = (int)MathF.Round(runTune.Z);
+                    bool allowFlow = boxMode != 1 && boxMode != 3 && runFlow.Z >= 0.01f;
+                    Vector2 boxFlow = allowFlow
                         ? FluidComputeBoxWorldFlow(runFlow, in m, s.MirrorVertScratch, strideFloats, vertCount, s.MirrorIdxScratch, idxCount)
                         : Vector2.Zero;
                     if (boxCount >= s.WaterBoxScratch.Length)
@@ -606,6 +608,7 @@ public sealed unsafe partial class AlloyRenderer
                         FlowVy = boxFlow.Y,
                         FlowTurb = runTune.X,
                         FlowFoam = runTune.Y,
+                        FlowMode = boxMode,
                     };
                 }
             }

@@ -344,16 +344,43 @@ void main()
     float rawDepth = max(screenBedZ - surfViewZ, 0.0);
 
     // ---- 1. Resolve MTR River / Fluid Flow Field (UV / Local / World + Optional Flowmap) ----
+    bool fftReady = (uFlCounts.z & 4) != 0;
+    bool obsReady = (uFlCounts.z & 8) != 0;
     int flMode = int(uFlFlowTune.z + 0.5);
     float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0);
     float flowFoamMult = clamp(uFlFlowTune.y, 0.0, 2.0);
     bool hasFlowMap = uFlFlowTune.w > 0.5;
     float baseFlowSpd = max(uFlFlow.z, 0.0);
+    bool hasAuthFlow = (baseFlowSpd > 0.01 || hasFlowMap);
+
+    // In auto mode (0), gate river behavior by basin openness: once openness reaches open harbor/sea
+    // range (>= 0.58), stop reading river-specific data (flow field, flowmap, river ripples/foam) so
+    // shared single-material tilesets keep oceans as oceans while narrow channels flow as rivers.
+    float riverW = flMode == 2 ? 1.0 : 0.0;
+    if (flMode == 0 && hasAuthFlow)
+    {
+        if (flatFactor <= 0.01)
+        {
+            riverW = 1.0;
+        }
+        else if (obsReady)
+        {
+            float preOpen;
+            vec2 preWallN;
+            CxFlObsSample(vBaseXY, preOpen, preWallN);
+            riverW = 1.0 - smoothstep(0.18, 0.58, preOpen);
+        }
+        else
+        {
+            riverW = 0.0;
+        }
+    }
+
     vec2 flowDir = vec2(0.0);
     float flowSpeed = 0.0;
     float flowMapFoam = 0.0;
 
-    if (baseFlowSpd > 0.01 || hasFlowMap)
+    if (hasAuthFlow && riverW > 1e-3)
     {
         vec2 localFlowDir = uFlFlow.xy;
         float speedScale = 1.0;
@@ -436,19 +463,19 @@ void main()
         if (wfl > 1e-4)
         {
             flowDir = worldFlowDir / wfl;
-            flowSpeed = clamp(baseFlowSpd * speedScale, 0.0, 8.0);
+            flowSpeed = clamp(baseFlowSpd * speedScale, 0.0, 8.0) * riverW;
         }
+        flowMapFoam *= riverW;
     }
 
     // ---- 1b. Smooth Anti-Aliased Liquid Normal (Wind/Fetch FFT + River Currents + Ripples) --
-    bool fftReady = (uFlCounts.z & 4) != 0;
-    bool obsReady = (uFlCounts.z & 8) != 0;
     float foot = max(length(fwidth(vBaseXY)), 1e-4);
 
     // Sample obstacle proximity, basin fetch openness & wall normal ONCE (zero extra fetches in the foam stage).
+    vec2 windDrift = windDir * (0.14 + 0.14 * min(windMag, 2.0));
     vec2 drift = flowSpeed > 0.05
-        ? flowDir * clamp(flowSpeed * 0.65, 0.20, 2.2)
-        : windDir * (0.14 + 0.14 * min(windMag, 2.0));
+        ? mix(windDrift, flowDir * clamp(flowSpeed * 0.65, 0.20, 2.2), riverW)
+        : windDrift;
     vec2 foamWarp = CxFlFoamWarp(vBaseXY, drift, simT);
     float openness = 1.0;
     vec2 obsWallN = vec2(0.0);
@@ -458,11 +485,14 @@ void main()
     float bankSlow = mix(1.0, 0.42, obsEdge);
     float effFlowSpeed = flowSpeed * bankSlow;
 
+    float oceanGate = 1.0 - riverW;
     float effOpenness = flMode == 1 ? 0.0
                       : flMode == 2 ? 0.0
                       : flMode == 3 ? 1.0
-                      : openness;
-    float slopeOpen = flMode == 1 ? 0.0 : (flMode == 2 ? 0.0 : mix(0.025, 1.0, effOpenness));
+                      : openness * oceanGate;
+    float slopeOpen = flMode == 1 ? 0.0
+                    : flMode == 2 ? 0.0
+                    : mix(0.025, 1.0, effOpenness) * oceanGate;
 
     float sx0 = 0.0, sy0 = 0.0;
     float sx1 = 0.0, sy1 = 0.0;
@@ -486,9 +516,9 @@ void main()
         }
     }
 
-    // Smooth wind- & fetch-scaled surface ripples (suppressed on calm/river overrides in favor of river current ripples).
-    vec2 capSlope = (flatFactor > 0.01 && flMode != 1 && flMode != 2)
-        ? CxFlCapillarySlope(vBaseXY, simT, windDir, windMag, effOpenness, viewDist, foot)
+    // Smooth wind- & fetch-scaled surface ripples (suppressed on calm/river areas in favor of river current ripples).
+    vec2 capSlope = (flatFactor > 0.01 && flMode != 1 && flMode != 2 && oceanGate > 1e-3)
+        ? CxFlCapillarySlope(vBaseXY, simT, windDir, windMag, effOpenness, viewDist, foot) * oceanGate
         : vec2(0.0);
     if (flatFactor > 0.01 && effFlowSpeed > 0.03)
         capSlope += CxFlRiverSlope(vBaseXY, simT, flowDir, effFlowSpeed, flowTurb, viewDist, foot);

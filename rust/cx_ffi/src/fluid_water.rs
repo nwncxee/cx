@@ -915,7 +915,7 @@ mod tests {
             assert_eq!(flow_out.flow, [0.0, -1.0, 2.0, 0.0]);
             assert!((flow_out.tune[0] - 0.65).abs() < 1e-5);
             assert!((flow_out.tune[1] - 1.3).abs() < 1e-5);
-            assert_eq!(flow_out.tune[2], 2.0);
+            assert_eq!(flow_out.tune[2], 0.0);
             assert_eq!(flow_out.tune[3], 1.0);
 
             // Exact dry-run subdivision counter + monotonic edge stepper FFI guards.
