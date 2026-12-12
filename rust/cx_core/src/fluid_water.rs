@@ -55,7 +55,7 @@ pub const UBO_ALIGN: usize = 256;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_UBO_BLOCK_BYTES: usize = 1_048_576;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const FLUID_BLOCK_BYTES: usize = 624;
+pub const FLUID_BLOCK_BYTES: usize = 640;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLUID_PART_BYTES: usize = 48;
 
@@ -208,7 +208,7 @@ pub struct FluidFrameSummary {
     pub _pad1: u8,
 }
 
-/// Exact 624-byte (`(7 + 32) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
+/// Exact 640-byte (`(8 + 32) * 16`) std140 UBO matching GLSL `CxFluid` (`cx_fluidblk.glsl`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct FluidBlockRaw {
@@ -226,6 +226,8 @@ pub struct FluidBlockRaw {
     pub counts: [i32; 4],
     /// `(ocean_l0_m, ocean_l1_m, chop_scale, ref_water_z)` -> `uFlOcean`
     pub ocean: [f32; 4],
+    /// `(obs_min_x, obs_min_y, obs_span_m, inv_obs_span)` -> `uFlObsBounds`
+    pub obs_bounds: [f32; 4],
     /// `(world_x, world_y, world_z, radius_m)` per active mover -> `uFlMoverPos`
     pub mover_pos: [[f32; 4]; MAX_MOVERS],
     /// `(vx, vy, vz, strength)` per active mover -> `uFlMoverVel`
@@ -1595,6 +1597,7 @@ impl FluidWaterCore {
                 seed as i32,
             ],
             ocean: [OCEAN_L0_M, OCEAN_L1_M, OCEAN_CHOP_SCALE, self.water_z],
+            obs_bounds: [origin_wx, origin_wy, span_f, 1.0 / span_f],
             mover_pos: self.mover_pos,
             mover_vel: self.mover_vel,
         }
@@ -2190,10 +2193,11 @@ mod tests {
     #[test]
     fn ubo_and_subdiv_vert_layouts_match_contracts() {
         assert_eq!(size_of::<FluidBlockRaw>(), FLUID_BLOCK_BYTES);
-        assert_eq!(FLUID_BLOCK_BYTES, 624);
+        assert_eq!(FLUID_BLOCK_BYTES, 640);
         assert_eq!(core::mem::offset_of!(FluidBlockRaw, ocean), 96);
-        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_pos), 112);
-        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_vel), 368);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, obs_bounds), 112);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_pos), 128);
+        assert_eq!(core::mem::offset_of!(FluidBlockRaw, mover_vel), 384);
         assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
         assert_eq!(SUBDIV_VERT_BYTES, 36);
 

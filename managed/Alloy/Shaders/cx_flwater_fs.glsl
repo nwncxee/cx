@@ -92,12 +92,12 @@ float CxFlFogAlpha(vec3 viewPos, float depth)
 /// and scaled by basin openness + wind speed: keeps mid-distance swells textured without waxy flatness.
 vec2 CxFlCapillarySlope(vec2 worldXY, float t, vec2 windDir, float windMag, float openness, float viewDist, float foot)
 {
-    float distA = 1.0 - smoothstep(22.0, 74.0, viewDist);
+    float distA = 1.0 - smoothstep(28.0, 92.0, viewDist);
     if (distA <= 1e-3) return vec2(0.0);
-    float distB = 1.0 - smoothstep(12.0, 34.0, viewDist);
+    float distB = 1.0 - smoothstep(16.0, 46.0, viewDist);
 
-    float aaA = clamp(1.0 - smoothstep(0.10, 0.42, foot), 0.0, 1.0) * distA;
-    float aaB = clamp(1.0 - smoothstep(0.035, 0.13, foot), 0.0, 1.0) * distB;
+    float aaA = clamp(1.0 - smoothstep(0.10, 0.46, foot), 0.0, 1.0) * distA;
+    float aaB = clamp(1.0 - smoothstep(0.035, 0.15, foot), 0.0, 1.0) * distB;
     vec2 wPerp = vec2(-windDir.y, windDir.x);
 
     float spd = 0.12 + 0.18 * clamp(windMag, 0.0, 2.5);
@@ -178,10 +178,10 @@ vec2 CxFlFoamWarp(vec2 p, vec2 drift, float t)
 float CxFlObsSample(vec2 worldXY, out float openness)
 {
     openness = 1.0;
-    vec2 uv = CxFluidUv(worldXY);
-    float mask = CxFluidEdgeMask(uv);
+    vec2 uv = CxFluidObsUv(worldXY);
+    float mask = CxFluidObsMask(uv);
     if (mask <= 1e-4) return 0.0;
-    vec2 fc = clamp(uv * 256.0 - 0.5, vec2(0.0), vec2(254.999));
+    vec2 fc = clamp(uv * CX_FL_OBS_RES - 0.5, vec2(0.0), vec2(CX_FL_OBS_RES - 1.001));
     ivec2 c0 = ivec2(floor(fc));
     vec2 f = fract(fc);
     vec4 s00 = texelFetch(uFlObstacle, c0, 0);
@@ -272,7 +272,7 @@ void main()
 
     float sx0 = 0.0, sy0 = 0.0;
     float sx1 = 0.0, sy1 = 0.0;
-    float detailAA = (1.0 - smoothstep(28.0, 96.0, viewDist)) * (1.0 - smoothstep(0.08, 0.36, foot));
+    float detailAA = (1.0 - smoothstep(34.0, 110.0, viewDist)) * (1.0 - smoothstep(0.08, 0.40, foot));
 
     if (fftReady && flatFactor > 0.01)
     {
@@ -391,7 +391,7 @@ void main()
         float shallowRefrScale = smoothstep(0.02, 0.26, rawDepth);
         vRefr = normalize(viewToSurf + (vRefr - vRefrFlat) * shallowRefrScale);
 
-        int refrIter = (rawDepth < 0.3 || viewDist > 24.0) ? 2 : 4;
+        int refrIter = rawDepth < 0.25 ? 2 : 4;
         vec4 refrCoords = CxRayIntersect(uFbDepth, uProj, uNearFar, posView, vRefr, rawDepth, CX_FL_REFR_MAX, refrIter);
         float refrMod = clamp(1.0 + 10.0 * refrCoords.w, 0.0, 1.0) * shallowRefrScale;
         vec2 refrUv = clamp(mix(screenUv, refrCoords.xy, refrMod), vec2(0.001), vec2(0.999));
@@ -539,7 +539,7 @@ void main()
     vec3 vReflect = reflect(viewToSurf, nView);
     if (!underView && fresnel >= 0.055 && vReflect.z <= 0.78)
     {
-        int reflIter = viewDist > 22.0 ? 6 : 8;
+        int reflIter = viewDist > 55.0 ? 6 : 8;
         vec4 reflCoords = CxReflectionCoords(uFbDepth, uProj, uNearFar, posView, vReflect, rawDepth, reflIter);
         float reflMod = clamp(1.0 - reflCoords.w, 0.0, 1.0);
         if (reflMod > 0.001)

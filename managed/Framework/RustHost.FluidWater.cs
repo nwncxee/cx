@@ -57,7 +57,7 @@ public struct CxFluidMoverArray
     private Vector4 _element0;
 }
 
-/// <summary>Exact 624-byte (<c>(7 + 32) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
+/// <summary>Exact 640-byte (<c>(8 + 32) * 16</c>) std140 <c>CxFluid</c> UBO matching Rust <c>FluidBlockRaw</c> and <c>cx_fluidblk.glsl</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxFluidBlockRaw
 {
@@ -75,6 +75,8 @@ public struct CxFluidBlockRaw
     public CxFluidInt4 Counts;
     /// <summary>(oceanL0M, oceanL1M, chopScale, refWaterZ) -> uFlOcean</summary>
     public Vector4 Ocean;
+    /// <summary>(obsMinX, obsMinY, obsSpanM, invObsSpan) -> uFlObsBounds</summary>
+    public Vector4 ObsBounds;
     /// <summary>Mover world positions and radii: (x, y, z, radiusM) -> uFlMoverPos</summary>
     public CxFluidMoverArray MoverPos;
     /// <summary>Mover velocities and wake strengths: (vx, vy, vz, strength) -> uFlMoverVel</summary>

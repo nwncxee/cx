@@ -94,7 +94,7 @@ public sealed unsafe partial class AlloyRenderer
     private const int FluidFftN = FluidWater.FftSize;
     private const int FluidFftAtlasH = FluidFftN * FluidWater.FftTiles;
     private const int FluidFftGroup = 16;
-    private const int FluidObsSize = 256;
+    private const int FluidObsSize = 512;
     private const int FluidObsGroup = 16;
     private const int FluidObsArenaBytes = 1 << 14;
     private const int FluidSimGroup = 16;
@@ -729,6 +729,7 @@ public sealed unsafe partial class AlloyRenderer
         if (!obsCapable) s.ObsCaptured = false;
         if (obsCapable && !s.ObsCaptured)
             FluidWater.MarkObstacleDirty();
+        FluidWater.UpdateObstacleBounds(PlayerPos, EyePos);
         float obsOx = 0f, obsOy = 0f, obsSpan = 0f, obsZBot = 0f, obsZTop = 0f;
         bool needObs = obsCapable
                     && FluidWater.TakeObstacleCapture(out obsOx, out obsOy, out obsSpan, out obsZBot, out obsZTop);

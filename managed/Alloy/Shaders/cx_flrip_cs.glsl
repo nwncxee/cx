@@ -59,9 +59,13 @@ float CxRipRand(uvec3 p)
     return float(h & 0x00ffffffu) * (1.0 / 16777216.0);
 }
 
-vec4 CxRipFetchObs(vec2 uv, float refWaterZ)
+vec4 CxRipFetchObs(vec2 simUv, float refWaterZ)
 {
-    ivec2 otc = clamp(ivec2(floor(uv * 256.0)), ivec2(0), ivec2(255));
+    vec2 wxy = uFlOrigin.xy + simUv * uFlOrigin.z;
+    vec2 obsUv = CxFluidObsUv(wxy);
+    if (obsUv.x < 0.0 || obsUv.y < 0.0 || obsUv.x > 1.0 || obsUv.y > 1.0)
+        return vec4(refWaterZ, 0.0, 1.0, 0.0);
+    ivec2 otc = clamp(ivec2(floor(obsUv * CX_FL_OBS_RES)), ivec2(0), ivec2(511));
     vec4 o = texelFetch(uFlObstacle, otc, 0);
     if (any(isnan(o)) || any(isinf(o)))
         return vec4(refWaterZ, 0.0, 0.0, 0.0);
@@ -445,12 +449,12 @@ void main()
         if (obsReady && fftReady && wallEdge > 0.38 && wallNLen > 1e-3 && openness > 0.35)
         {
             vec2 perp = vec2(-wallN.y, wallN.x);
-            float obsStep = 1.0 / 256.0;
-            vec4 obsA = CxRipFetchObs(clamp(uv - wallN * (obsStep * 1.4), vec2(0.004), vec2(0.996)), refWaterZ);
-            vec4 obsB = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.5), vec2(0.004), vec2(0.996)), refWaterZ);
-            vec4 obsC = CxRipFetchObs(clamp(uv - wallN * (obsStep * 3.8), vec2(0.004), vec2(0.996)), refWaterZ);
-            vec4 obsL = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.5) - perp * (obsStep * 2.2), vec2(0.004), vec2(0.996)), refWaterZ);
-            vec4 obsR = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.5) + perp * (obsStep * 2.2), vec2(0.004), vec2(0.996)), refWaterZ);
+            float obsStep = 0.25 * uFlOrigin.w; // 1 obstacle texel (0.25 m) expressed in sim UV units
+            vec4 obsA = CxRipFetchObs(clamp(uv - wallN * (obsStep * 1.1), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsB = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.1), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsC = CxRipFetchObs(clamp(uv - wallN * (obsStep * 3.1), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsL = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.1) - perp * (obsStep * 1.6), vec2(0.004), vec2(0.996)), refWaterZ);
+            vec4 obsR = CxRipFetchObs(clamp(uv - wallN * (obsStep * 2.1) + perp * (obsStep * 1.6), vec2(0.004), vec2(0.996)), refWaterZ);
 
             bool hasDryWall = (obsA.a < -0.5) || (obsB.a < -0.5);
             float zA = obsA.a < -0.5 ? obsA.r : (localWaterZ - CX_FL_OBS_Z_BELOW);

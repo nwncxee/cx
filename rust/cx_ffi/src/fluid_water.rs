@@ -401,7 +401,7 @@ mod tests {
         assert_eq!(spec.snap_cells, 8);
         assert_eq!(spec.max_edge_mm, 380);
 
-        assert_eq!(FLUID_BLOCK_BYTES, 624);
+        assert_eq!(FLUID_BLOCK_BYTES, 640);
         assert_eq!(size_of::<SubdivWaterVert>(), SUBDIV_VERT_BYTES);
         assert_eq!(cxrs_fluid_water_ubo_stride(FLUID_BLOCK_BYTES), 768);
         assert_eq!(cxrs_fluid_water_ubo_offset(2, FLUID_BLOCK_BYTES), 1536);

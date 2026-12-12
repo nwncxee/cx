@@ -7,31 +7,47 @@
 const int   CX_FLUID_MAX_MOVERS = 16;
 const float CX_FL_OBS_Z_BELOW   = 6.0;
 const float CX_FL_OBS_Z_ABOVE   = 10.0;
+const float CX_FL_OBS_RES       = 512.0;
 
 layout(std140, binding = 6) uniform CxFluid
 {
-    vec4  uFlOrigin;      // xy = clipmap min XY (m), z = span (m), w = 1/span
+    vec4  uFlOrigin;      // xy = ripple clipmap min XY (m), z = span (m), w = 1/span
     vec4  uFlTime;        // x = substep dt (s), y = total sim time (s), z = cellSize (m), w = rainRate (0..1)
     vec4  uFlShift;       // xy = clipmap shift in texels, z = gridSize, w = 1/gridSize
-    vec4  uFlWind;        // xy = unit wind dir, z = wind speed (0..4), w = reserved (1.0)
+    vec4  uFlWind;        // xy = unit wind dir, z = wind speed (0..4), w = waveHeightScale
     vec4  uFlLook;        // x = clarity, y = caustics, z = foam, w = splashStrength
-    ivec4 uFlCounts;      // x = moverCount, y = particleCap, z = flags (bit 0=reset, bit 1=splashesOn, bit 2=fftReady, bit 3=obsReady), w = frameSeed
+    ivec4 uFlCounts;      // x = moverCount, y = particleCap, z = flags (bit 0=reset, bit 1=splashesOn, bit 2=fftReady, bit 3=obsReady, bit 4=fftReset), w = frameSeed
     vec4  uFlOcean;       // x = L0 (48.0 m), y = L1 (9.0 m), z = chopScale (1.15), w = refWaterZ (m)
+    vec4  uFlObsBounds;   // xy = obstacle/depth map min XY (m), z = obsSpan (128.0 m), w = 1/obsSpan
     vec4  uFlMoverPos[16];
     vec4  uFlMoverVel[16];
 };
 
-/// World XY (metres) to clipmap UV in [0, 1] across uFlOrigin.xy .. uFlOrigin.xy + uFlOrigin.z.
+/// World XY (metres) to local interactive ripple clipmap UV in [0, 1].
 vec2 CxFluidUv(vec2 worldXY)
 {
     return (worldXY - uFlOrigin.xy) * uFlOrigin.w;
 }
 
-/// Smooth border taper: 0 at/outside clipmap border, 1 inside [0.08, 0.92].
+/// Smooth border taper for local interactive ripples & advected foam: wide 22% (~7 m) fade avoids any abrupt pop.
 float CxFluidEdgeMask(vec2 uv)
 {
-    vec2 lo = smoothstep(vec2(0.0), vec2(0.08), uv);
-    vec2 hi = smoothstep(vec2(0.0), vec2(0.08), vec2(1.0) - uv);
+    vec2 lo = smoothstep(vec2(0.0), vec2(0.22), uv);
+    vec2 hi = smoothstep(vec2(0.0), vec2(0.22), vec2(1.0) - uv);
+    return lo.x * lo.y * hi.x * hi.y;
+}
+
+/// World XY (metres) to 128 m area/camera obstacle & water-depth map UV in [0, 1].
+vec2 CxFluidObsUv(vec2 worldXY)
+{
+    return (worldXY - uFlObsBounds.xy) * uFlObsBounds.w;
+}
+
+/// Smooth border taper for the 128 m obstacle/depth map (~13 m gentle fade at the far 64 m rim).
+float CxFluidObsMask(vec2 uv)
+{
+    vec2 lo = smoothstep(vec2(0.0), vec2(0.10), uv);
+    vec2 hi = smoothstep(vec2(0.0), vec2(0.10), vec2(1.0) - uv);
     return lo.x * lo.y * hi.x * hi.y;
 }
 

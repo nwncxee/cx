@@ -1,23 +1,23 @@
-// Top-down solid obstacle, water-presence, and basin fetch/openness baker (256x256 RGBA16F).
+// Top-down solid obstacle, water-presence, water-depth, and basin fetch/openness baker (512x512 RGBA16F over 128 m).
 // Reconstructs solidTopZ from uFlSolidDep and authored water presence/elevation from uFlWaterDep.
 // Output encoding (unambiguous across multi-elevation areas, zero extra textures):
 //   Dry / void texels (!hasWater): R = solidTopZ (m), G = 0, B = 0, A = -1.0 (explicit dry sentinel).
 //   Wet water texels (hasWater):   R = localWaterZ (m),
 //                                  G = wallAngleEncoded (> 0.5 => wallN = vec2(cos(G-4), sin(G-4)), 0 => no wall),
-//                                  B = openness [0..1] (basin width & wind fetch: ~0 in tight ponds/creeks, 1 in open harbors/seas),
+//                                  B = openness [0..1] (basin width, wind fetch & vertical depth: ~0 in fountains/creeks, 1 in deep harbors/seas),
 //                                  A = wallEdge [0..1] (smooth isotropic circular Euclidean distance to nearest solid).
 #version 460 core
 layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(rgba16f, binding = 0) uniform writeonly image2D uFlObsOut;
-uniform sampler2D uFlSolidDep; // 256x256 D32F nearest; reversed ortho: d=1 at refWaterZ+10, d=0 at refWaterZ-6
-uniform sampler2D uFlWaterDep; // 256x256 D32F nearest; reversed ortho of non-hosted AlloyClass.Water meshes
+uniform sampler2D uFlSolidDep; // 512x512 D32F nearest; reversed ortho: d=1 at refWaterZ+10, d=0 at refWaterZ-6
+uniform sampler2D uFlWaterDep; // 512x512 D32F nearest; reversed ortho of non-hosted AlloyClass.Water meshes
 
 #include "cx_fluidblk.glsl"
 
 float CxObsDepthZ(sampler2D dep, ivec2 tc, float zBot, float zTop, out float rawD)
 {
-    rawD = texelFetch(dep, clamp(tc, ivec2(0), ivec2(255)), 0).r;
+    rawD = texelFetch(dep, clamp(tc, ivec2(0), ivec2(511)), 0).r;
     if (isnan(rawD) || isinf(rawD)) { rawD = 0.0; return zBot; }
     rawD = clamp(rawD, 0.0, 1.0);
     return mix(zBot, zTop, rawD);
@@ -36,7 +36,7 @@ bool CxObsTexelWetDepth(ivec2 tc, float zBot, float zTop, out float depthM)
 void main()
 {
     ivec2 tc = ivec2(gl_GlobalInvocationID.xy);
-    if (tc.x >= 256 || tc.y >= 256) return;
+    if (tc.x >= 512 || tc.y >= 512) return;
 
     float refZ = uFlOcean.w;
     float zBot = refZ - CX_FL_OBS_Z_BELOW;
@@ -59,18 +59,18 @@ void main()
     }
 
     vec2 grad = vec2(0.0);
-    float minDist = 4.0;
+    float minDist = 3.0;
     float occSum = 0.0;
     float occW = 0.0;
 
-    // Circular Euclidean neighborhood (r <= 3.16 texels) avoids axis-aligned square/box foam halos.
-    for (int dy = -3; dy <= 3; dy++)
+    // Circular Euclidean neighborhood (r <= 2.24 texels = ~0.56 m at 0.25 m/texel) avoids box halos.
+    for (int dy = -2; dy <= 2; dy++)
     {
-        for (int dx = -3; dx <= 3; dx++)
+        for (int dx = -2; dx <= 2; dx++)
         {
             if (dx == 0 && dy == 0) continue;
             float r2 = float(dx * dx + dy * dy);
-            if (r2 > 10.2) continue;
+            if (r2 > 5.2) continue;
 
             float nbSD, nbWD;
             float nbSZ = CxObsDepthZ(uFlSolidDep, tc + ivec2(dx, dy), zBot, zTop, nbSD);
@@ -81,7 +81,7 @@ void main()
             // Ignore empty off-map voids so map edges never emit false wall foam/splashes.
             if (nbSD <= 1e-4 && nbWD <= 1e-4) continue;
 
-            float gw = exp(-r2 * 0.34);
+            float gw = exp(-r2 * 0.55);
             occSum += nbSolid * gw;
             occW += gw;
 
@@ -89,7 +89,7 @@ void main()
             {
                 float d = sqrt(r2);
                 grad -= vec2(float(dx), float(dy)) * ((gw / d) * nbSolid);
-                float dEff = d + (1.0 - nbSolid) * 0.70;
+                float dEff = d + (1.0 - nbSolid) * 0.55;
                 minDist = min(minDist, dEff);
             }
         }
@@ -100,7 +100,7 @@ void main()
     float wallAngEnc = gLen > 1e-4 ? (atan(wallN.y, wallN.x) + 4.0) : 0.0;
 
     // Smooth isotropic radial ramp blended with Gaussian solid occupancy -> round organic contours.
-    float distEdge = smoothstep(3.05, 0.85, minDist);
+    float distEdge = smoothstep(2.25, 0.65, minDist);
     float blurEdge = smoothstep(0.02, 0.44, occSum / max(occW, 1e-4));
     float wallEdge = clamp(mix(distEdge, blurEdge, 0.40), 0.0, 1.0);
 
@@ -123,7 +123,7 @@ void main()
         vec2(-1.0,  0.0), vec2(-0.7071068, -0.7071068),
         vec2( 0.0, -1.0), vec2( 0.7071068, -0.7071068)
     );
-    float texPerM = 256.0 / max(uFlOrigin.z, 1.0);
+    float texPerM = CX_FL_OBS_RES / max(uFlObsBounds.z, 1.0);
     const float stepM = 0.85;
     const int maxSteps = 18; // up to ~15.3 m per ray (30.6 m full span)
     float clearM[8];
@@ -139,8 +139,8 @@ void main()
         for (int s = 1; s <= maxSteps; s++)
         {
             vec2 p = vec2(tc) + 0.5 + stepTex * float(s);
-            // Leaving the clipmap while still in water means open water continues past our window.
-            if (p.x < 0.0 || p.y < 0.0 || p.x >= 256.0 || p.y >= 256.0)
+            // Leaving the 128 m obstacle map while still in water means open water continues past our window.
+            if (p.x < 0.0 || p.y < 0.0 || p.x >= CX_FL_OBS_RES || p.y >= CX_FL_OBS_RES)
             {
                 depthSum += CX_FL_OBS_Z_BELOW;
                 depthCount += 1.0;

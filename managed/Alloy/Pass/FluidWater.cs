@@ -26,6 +26,7 @@ internal struct FluidBlock
     public Vector4 Look;          // x = clarity, y = caustics, z = foam, w = splashStrength (0..1)
     public Int4 Counts;           // x = moverCount, y = particleCap, z = flags (bit 0 = reset, bit 1 = splashesOn, bit 2 = fftReady, bit 3 = obsReady), w = frameSeed
     public Vector4 Ocean;         // x = oceanL0 (m), y = oceanL1 (m), z = chopScale, w = refWaterZ (m)
+    public Vector4 ObsBounds;     // xy = obstacle map min XY (m), z = obsSpan (128 m), w = 1 / obsSpan
     public FluidVec4x16 MoverPos; // xyz = world pos, w = radius (m)
     public FluidVec4x16 MoverVel; // xyz = velocity (m/s), w = strength
 
@@ -34,11 +35,12 @@ internal struct FluidBlock
     {
         var b = default(FluidBlock);
         int size = Unsafe.SizeOf<FluidBlock>();
-        check.Expect(size == 624, $"FluidBlock is 624 B (got {size} B)");
+        check.Expect(size == 640, $"FluidBlock is 640 B (got {size} B)");
         check.Expect(size == Unsafe.SizeOf<CxFluidBlockRaw>(),
             $"FluidBlock ({size} B) matches Rust CxFluidBlockRaw ({Unsafe.SizeOf<CxFluidBlockRaw>()} B)");
         int oceanOff = Std140.At(ref b, ref b.Ocean);
-        check.Expect(oceanOff == 96, $"uFlOcean offset is 96 (got {oceanOff})");
+        int obsOff = Std140.At(ref b, ref b.ObsBounds);
+        check.Expect(oceanOff == 96 && obsOff == 112, $"uFlOcean=96, uFlObsBounds=112 (got {oceanOff}, {obsOff})");
         Std140.Pin(check, ShaderSource.Get("cx_fluidblk.glsl"), "CxFluid", UboSlots.Fluid, size,
         [
             ("uFlOrigin", Std140.At(ref b, ref b.Origin)),
@@ -48,6 +50,7 @@ internal struct FluidBlock
             ("uFlLook", Std140.At(ref b, ref b.Look)),
             ("uFlCounts", Std140.At(ref b, ref b.Counts)),
             ("uFlOcean", oceanOff),
+            ("uFlObsBounds", obsOff),
             ("uFlMoverPos", Std140.At(ref b, ref b.MoverPos)),
             ("uFlMoverVel", Std140.At(ref b, ref b.MoverVel)),
         ]);
@@ -109,6 +112,10 @@ internal sealed class FluidWaterState
     public float CamWaterZ, CamLensWet, CamSubmergeFrac, CamAudioMuffle;
     public uint CamLensWetMs;
 
+    public bool HasWaterUnion, ObsHasBounds, ObsAreaLocked, ObsBoundsDirty, ObsForceDirty;
+    public float WaterUnionMinX, WaterUnionMaxX, WaterUnionMinY, WaterUnionMaxY;
+    public float ObsOriginX, ObsOriginY, ObsSpanM;
+
     public nint EnsureCore()
     {
         if (Core == 0) Core = RustHost.FluidWaterNew();
@@ -128,6 +135,10 @@ internal static partial class FluidWater
     internal const int MaxSubstepsCap = 3;
     internal const int FlagReset = 1, FlagSplashes = 2, FlagFftReady = 4, FlagObsReady = 8, FlagFftReset = 16;
     internal const float ObsZBelowM = 6f, ObsZAboveM = 10f;
+    internal const float ObsWorldSpanM = 128f;
+    private const float ObsAreaLockMaxExtentM = 112f;
+    private const float ObsRecenterDriftM = 18f;
+    private const float ObsCamShiftMaxM = 28f;
 
     internal const string ShdFftInitCs = "cx_flfft_init_cs";
     internal const string ShdFftSpecCs = "cx_flfft_spec_cs";
@@ -215,6 +226,14 @@ internal static partial class FluidWater
         ClearWetness(s);
         ClearCameraUnderwater(s);
         s.WaterBoxCount = 0;
+        s.HasWaterUnion = false;
+        s.ObsHasBounds = false;
+        s.ObsAreaLocked = false;
+        s.ObsBoundsDirty = false;
+        s.ObsForceDirty = false;
+        s.ObsOriginX = 0f;
+        s.ObsOriginY = 0f;
+        s.ObsSpanM = ObsWorldSpanM;
     }
 
     /// <summary>Consume and clear the pending FFT initial-spectrum (<c>h0</c>) re-synthesis flag.</summary>
@@ -258,17 +277,134 @@ internal static partial class FluidWater
         if (core != 0) RustHost.FluidWaterSetWaterZ(core, waterZ);
     }
 
-    /// <summary>Consume and clear a pending top-down solid obstacle capture request, returning clipmap bounds and vertical capture range.</summary>
+    /// <summary>Record the union XY bounds of all authored water meshes in the current area (called once per area
+    /// from <c>VkFluidSubdivSync</c>) so the 128 m obstacle/depth map can lock onto the whole area when it fits.</summary>
+    internal static void SetWaterUnionBounds(float minX, float maxX, float minY, float maxY)
+    {
+        FluidWaterState s = _s;
+        if (!float.IsFinite(minX + maxX + minY + maxY) || maxX <= minX || maxY <= minY)
+        {
+            s.HasWaterUnion = false;
+            return;
+        }
+        bool changed = !s.HasWaterUnion
+                    || MathF.Abs(minX - s.WaterUnionMinX) > 1f
+                    || MathF.Abs(maxX - s.WaterUnionMaxX) > 1f
+                    || MathF.Abs(minY - s.WaterUnionMinY) > 1f
+                    || MathF.Abs(maxY - s.WaterUnionMaxY) > 1f;
+        s.WaterUnionMinX = minX;
+        s.WaterUnionMaxX = maxX;
+        s.WaterUnionMinY = minY;
+        s.WaterUnionMaxY = maxY;
+        s.HasWaterUnion = true;
+        if (changed) s.ObsBoundsDirty = true;
+    }
+
+    /// <summary>Update the decoupled 128 m × 128 m obstacle/depth capture bounds. When the entire area's water
+    /// fits within 112 m × 112 m, locks once onto the area's water center (zero re-captures while walking, and
+    /// fountains/ponds never default to sea waviness at any distance). Larger seas smoothly track a camera-weighted
+    /// anchor with an 18 m deadzone so zoomed-out cameras keep nearby water covered too.</summary>
+    internal static void UpdateObstacleBounds(Vector3 playerPos, Vector3 eyePos)
+    {
+        FluidWaterState s = _s;
+        const float span = ObsWorldSpanM;
+        const float half = span * 0.5f;
+
+        if (s.HasWaterUnion)
+        {
+            float extX = s.WaterUnionMaxX - s.WaterUnionMinX;
+            float extY = s.WaterUnionMaxY - s.WaterUnionMinY;
+            if (extX <= ObsAreaLockMaxExtentM && extY <= ObsAreaLockMaxExtentM)
+            {
+                float wantOx = MathF.Floor((s.WaterUnionMinX + s.WaterUnionMaxX) * 0.5f - half);
+                float wantOy = MathF.Floor((s.WaterUnionMinY + s.WaterUnionMaxY) * 0.5f - half);
+                if (!s.ObsHasBounds || !s.ObsAreaLocked
+                    || MathF.Abs(wantOx - s.ObsOriginX) > 0.5f
+                    || MathF.Abs(wantOy - s.ObsOriginY) > 0.5f)
+                {
+                    s.ObsOriginX = wantOx;
+                    s.ObsOriginY = wantOy;
+                    s.ObsSpanM = span;
+                    s.ObsHasBounds = true;
+                    s.ObsAreaLocked = true;
+                    s.ObsBoundsDirty = true;
+                }
+                return;
+            }
+        }
+
+        Vector2 p = float.IsFinite(playerPos.X + playerPos.Y)
+            ? new Vector2(playerPos.X, playerPos.Y)
+            : new Vector2(s.Last.OriginWx + s.Last.WorldSpanM * 0.5f, s.Last.OriginWy + s.Last.WorldSpanM * 0.5f);
+        Vector2 anchor = p;
+        if (float.IsFinite(eyePos.X + eyePos.Y))
+        {
+            Vector2 d = new Vector2(eyePos.X, eyePos.Y) - p;
+            float len = d.Length();
+            if (len > ObsCamShiftMaxM) d *= ObsCamShiftMaxM / len;
+            anchor = p + d * 0.5f;
+        }
+
+        if (!s.ObsHasBounds || s.ObsAreaLocked)
+        {
+            s.ObsOriginX = MathF.Floor(anchor.X - half);
+            s.ObsOriginY = MathF.Floor(anchor.Y - half);
+            s.ObsSpanM = span;
+            s.ObsHasBounds = true;
+            s.ObsAreaLocked = false;
+            s.ObsBoundsDirty = true;
+            return;
+        }
+
+        float cx = s.ObsOriginX + s.ObsSpanM * 0.5f;
+        float cy = s.ObsOriginY + s.ObsSpanM * 0.5f;
+        float dx = anchor.X - cx, dy = anchor.Y - cy;
+        if (dx * dx + dy * dy >= ObsRecenterDriftM * ObsRecenterDriftM)
+        {
+            s.ObsOriginX = MathF.Floor(anchor.X - half);
+            s.ObsOriginY = MathF.Floor(anchor.Y - half);
+            s.ObsSpanM = span;
+            s.ObsBoundsDirty = true;
+        }
+    }
+
+    /// <summary>Consume and clear a pending top-down solid obstacle capture request, returning obstacle map bounds and vertical capture range.</summary>
     internal static bool TakeObstacleCapture(out float originX, out float originY, out float span, out float zBot, out float zTop)
     {
         FluidWaterState s = _s;
         nint core = s.EnsureCore();
-        if (core == 0 || !RustHost.FluidWaterTakeObsDirty(core))
+        bool coreDirty = core != 0 && RustHost.FluidWaterTakeObsDirty(core);
+        s.Last.ObsDirty = 0;
+
+        bool dirty;
+        if (s.ObsHasBounds)
+        {
+            // Decoupled 128 m obstacle map only re-captures when its own bounds move or an explicit force-dirty
+            // (area change, RefWaterZ shift, MarkObstacleDirty) fires — never on every 2 m ripple clipmap shift.
+            dirty = s.ObsBoundsDirty || s.ObsForceDirty;
+            s.ObsBoundsDirty = false;
+            s.ObsForceDirty = false;
+            if (!dirty)
+            {
+                originX = originY = span = zBot = zTop = 0f;
+                return false;
+            }
+            originX = s.ObsOriginX;
+            originY = s.ObsOriginY;
+            span = s.ObsSpanM;
+            zBot = s.RefWaterZ - ObsZBelowM;
+            zTop = s.RefWaterZ + ObsZAboveM;
+            return true;
+        }
+
+        dirty = coreDirty || s.ObsForceDirty || s.ObsBoundsDirty;
+        s.ObsForceDirty = false;
+        s.ObsBoundsDirty = false;
+        if (!dirty)
         {
             originX = originY = span = zBot = zTop = 0f;
             return false;
         }
-        s.Last.ObsDirty = 0;
         originX = s.Last.OriginWx;
         originY = s.Last.OriginWy;
         span = s.Last.WorldSpanM;
@@ -284,6 +420,7 @@ internal static partial class FluidWater
         nint core = s.EnsureCore();
         if (core != 0) RustHost.FluidWaterMarkObsDirty(core);
         s.Last.ObsDirty = 1;
+        s.ObsForceDirty = true;
     }
 
     /// <summary>Record whether the GPU top-down solid obstacle map is populated and safe to sample.</summary>
@@ -323,6 +460,10 @@ internal static partial class FluidWater
             s.RefWaterZ = 0f;
             ClearWetness(s);
             ClearCameraUnderwater(s);
+            s.HasWaterUnion = false;
+            s.ObsHasBounds = false;
+            s.ObsAreaLocked = false;
+            s.ObsForceDirty = true;
             if (hadPrevScene) s.WaterBoxCount = 0;
         }
 
@@ -408,6 +549,8 @@ internal static partial class FluidWater
                 out CxFluidBlockRaw raw))
         {
             fb = Unsafe.BitCast<CxFluidBlockRaw, FluidBlock>(raw);
+            if (s.ObsHasBounds && s.ObsSpanM > 1f)
+                fb.ObsBounds = new Vector4(s.ObsOriginX, s.ObsOriginY, s.ObsSpanM, 1f / s.ObsSpanM);
             if (consumeReset)
             {
                 s.Last.NeedsReset = 0;

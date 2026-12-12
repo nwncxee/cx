@@ -36,10 +36,10 @@ flat out int vDraw;
 float CxFlVsOpenness(vec2 worldXY)
 {
     if ((uFlCounts.z & 8) == 0) return 1.0;
-    vec2 uv = CxFluidUv(worldXY);
-    float mask = CxFluidEdgeMask(uv);
+    vec2 uv = CxFluidObsUv(worldXY);
+    float mask = CxFluidObsMask(uv);
     if (mask <= 1e-4) return 1.0;
-    vec2 fc = clamp(uv * 256.0 - 0.5, vec2(0.0), vec2(254.999));
+    vec2 fc = clamp(uv * CX_FL_OBS_RES - 0.5, vec2(0.0), vec2(CX_FL_OBS_RES - 1.001));
     ivec2 c0 = ivec2(floor(fc));
     vec2 f = fract(fc);
     vec4 s00 = texelFetch(uFlObstacle, c0, 0);

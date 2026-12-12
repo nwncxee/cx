@@ -71,10 +71,10 @@ float CxPartRand(uvec3 p)
 
 vec4 CxPartObs(vec2 worldXY, bool obsReady, out bool inBounds)
 {
-    vec2 uv = CxFluidUv(worldXY);
-    inBounds = obsReady && uv.x > 0.004 && uv.x < 0.996 && uv.y > 0.004 && uv.y < 0.996;
+    vec2 uv = CxFluidObsUv(worldXY);
+    inBounds = obsReady && uv.x > 0.002 && uv.x < 0.998 && uv.y > 0.002 && uv.y < 0.998;
     if (!inBounds) return vec4(uFlOcean.w, 0.0, 0.0, 0.0);
-    ivec2 otc = clamp(ivec2(floor(uv * 256.0)), ivec2(0), ivec2(255));
+    ivec2 otc = clamp(ivec2(floor(uv * CX_FL_OBS_RES)), ivec2(0), ivec2(511));
     vec4 o = texelFetch(uFlObstacle, otc, 0);
     if (any(isnan(o)) || any(isinf(o)))
         return vec4(uFlOcean.w, 0.0, 0.0, 0.0);

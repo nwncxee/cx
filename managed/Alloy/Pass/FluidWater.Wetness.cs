@@ -146,12 +146,25 @@ internal static partial class FluidWater
         if (n <= 0)
         {
             s.WaterBoxCount = 0;
+            s.HasWaterUnion = false;
             return;
         }
         if (s.WaterBoxes.Length < n)
             Array.Resize(ref s.WaterBoxes, Math.Max(32, n));
         boxes.CopyTo(s.WaterBoxes);
         s.WaterBoxCount = n;
+        float minX = float.MaxValue, maxX = float.MinValue, minY = float.MaxValue, maxY = float.MinValue;
+        for (int i = 0; i < n; i++)
+        {
+            ref readonly FluidWaterBox b = ref boxes[i];
+            if (!float.IsFinite(b.MinX + b.MaxX + b.MinY + b.MaxY)) continue;
+            if (b.MinX < minX) minX = b.MinX;
+            if (b.MaxX > maxX) maxX = b.MaxX;
+            if (b.MinY < minY) minY = b.MinY;
+            if (b.MaxY > maxY) maxY = b.MaxY;
+        }
+        if (maxX > minX && maxY > minY)
+            SetWaterUnionBounds(minX, maxX, minY, maxY);
     }
 
     /// <summary>True when root object <paramref name="rootObjIdx"/> currently has non-zero submersion wetness.</summary>

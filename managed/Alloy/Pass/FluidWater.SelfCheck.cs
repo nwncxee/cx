@@ -207,6 +207,41 @@ internal static partial class FluidWater
         check.Expect((bJump.Counts.Z & FlagReset) != 0 && bJump.Shift.X == 0f && bJump.Shift.Y == 0f
                   && TakeObstacleCapture(out _, out _, out _, out _, out _),
             "teleport past half span sets FlagReset, zeroes Shift, and triggers obstacle capture");
+
+        // Decoupled 128 m obstacle bounds: area-wide lock for <= 112 m water keeps fountains covered at any player/camera distance.
+        ReadOnlySpan<FluidWaterBox> fountainBoxes =
+        [
+            new FluidWaterBox { MinX = 20f, MaxX = 32f, MinY = 20f, MaxY = 32f, WaterZ = 1.5f },
+        ];
+        SetWaterBoxes(fountainBoxes);
+        UpdateObstacleBounds(new Vector3(26f, 26f, 1.5f), new Vector3(26f, 20f, 8f));
+        bool lockedCap = TakeObstacleCapture(out float lox, out float loy, out float lspan, out _, out _);
+        PackBlock(out FluidBlock bLocked, 0, consumeReset: true);
+        check.Expect(lockedCap && MathF.Abs(lspan - ObsWorldSpanM) < 1e-4f
+                  && MathF.Abs(bLocked.ObsBounds.X - lox) < 1e-4f && MathF.Abs(bLocked.ObsBounds.Z - ObsWorldSpanM) < 1e-4f
+                  && 26f >= lox && 26f <= lox + lspan,
+            $"area water <= 112m locks 128m obstacle map around fountain center (ox={lox}, span={lspan})");
+        // Walking 50m away and zooming camera elsewhere keeps the fountain locked inside ObsBounds without re-capturing.
+        UpdateObstacleBounds(new Vector3(76f, 76f, 1.5f), new Vector3(85f, 85f, 12f));
+        check.Expect(!TakeObstacleCapture(out _, out _, out _, out _, out _),
+            "walking 50m away from an area-locked fountain keeps obstacle map locked with zero re-captures");
+
+        // Giant sea (> 112m water extent) tracks camera-weighted anchor and only re-captures past 18m drift.
+        ReadOnlySpan<FluidWaterBox> seaBoxes =
+        [
+            new FluidWaterBox { MinX = 0f, MaxX = 240f, MinY = 0f, MaxY = 240f, WaterZ = 0f },
+        ];
+        SetWaterBoxes(seaBoxes);
+        UpdateObstacleBounds(new Vector3(100f, 100f, 0f), new Vector3(100f, 100f, 10f));
+        check.Expect(TakeObstacleCapture(out float sox0, out _, out float sspan, out _, out _)
+                  && MathF.Abs(sspan - ObsWorldSpanM) < 1e-4f,
+            "giant sea (>112m) captures 128m camera-weighted obstacle map");
+        UpdateObstacleBounds(new Vector3(110f, 100f, 0f), new Vector3(110f, 100f, 10f));
+        check.Expect(!TakeObstacleCapture(out _, out _, out _, out _, out _),
+            "10m drift inside 18m deadzone does not re-capture obstacle map");
+        UpdateObstacleBounds(new Vector3(124f, 100f, 0f), new Vector3(124f, 100f, 10f));
+        check.Expect(TakeObstacleCapture(out float sox1, out _, out _, out _, out _) && sox1 > sox0 + 15f,
+            "24m drift past 18m deadzone re-centers 128m obstacle map");
     }
 
     private static void CheckMoversAndSceneReset(Checker check)
