@@ -100,4 +100,6 @@ See [Fluid Simulation — Opt-in river and flow materials](fluid-simulation.md#o
 
 For the full materials specification — including examples and how every parameter interacts with stock `.mtr` texture slots — see [`docs/spec/materials.md`](https://github.com/nwncxee/cx/blob/main/docs/spec/materials.md).
 
+For map values, texture compression, model compilation and the faults that recur, see the [PBR & Asset Standard](pbr-asset-standard.md).
+
 Next: building server interfaces? Start with [Server NUI Primitives](../server/nui-primitives.md). Writing shaders? Head to [Custom Shaders](../shaders/index.md).

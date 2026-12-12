@@ -27,6 +27,7 @@ nav = [
     { "Fluid Simulation" = "assets/fluid-simulation.md" },
     { "Color Grading (3D LUTs)" = "assets/color-grading-luts.md" },
     { "MTR Additions" = "assets/mtr-additions.md" },
+    { "PBR & Asset Standard" = "assets/pbr-asset-standard.md" },
   ] },
   { "Server & NUI" = [
     { "Server NUI Primitives" = "server/nui-primitives.md" },
