@@ -324,6 +324,129 @@ internal static unsafe partial class Particles
         FrameInputs.BeginAreaLights(0);
         FrameInputs.AreaAmbient = ambWas; FrameInputs.AreaDiffuse = difWas;
         FrameInputs.HasAreaAmbient = amb0; FrameInputs.HasAreaDiffuse = dif0;
+
+        TintGridCheck(check);
+    }
+
+    /// <summary>Spatial grid binning parity against brute-force linear tint over a 128+ light area rig,
+    /// covering normal lamps, reachless lights, global huge-reach lights, out-of-bounds queries, saturated
+    /// daylight early-out, and subtractive darkness lights.</summary>
+    private static void TintGridCheck(Checker check)
+    {
+        bool amb0 = FrameInputs.HasAreaAmbient, dif0 = FrameInputs.HasAreaDiffuse;
+        Vector3 ambWas = FrameInputs.AreaAmbient, difWas = FrameInputs.AreaDiffuse;
+        int tintWas = _tintLights;
+        try
+        {
+            FrameInputs.HasAreaAmbient = true;
+            FrameInputs.AreaAmbient = new Vector3(0.02f, 0.02f, 0.03f);
+            FrameInputs.HasAreaDiffuse = true;
+            FrameInputs.AreaDiffuse = new Vector3(0.04f, 0.03f, 0.02f);
+
+            const int N = 128;
+            FrameInputs.BeginAreaLights(N + 2);
+            uint rng = 0x51A7BEEFu;
+            float Next01()
+            {
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                return (rng & 0xFFFFu) / 65535f;
+            }
+            for (int i = 0; i < 120; i++)
+            {
+                var p = new Vector3(Next01() * 200f, Next01() * 200f, Next01() * 6f);
+                float r = 5f + Next01() * 13f;
+                var c = new Vector3(Next01() * 0.6f, Next01() * 0.6f, Next01() * 0.6f);
+                FrameInputs.RecordAreaLight((IntPtr)(i + 1), p, r, c);
+            }
+            // Two reachless lights (r = 0).
+            FrameInputs.RecordAreaLight((IntPtr)201, new Vector3(50f, 50f, 1f), 0f, new Vector3(0.5f, 0.2f, 0.1f));
+            FrameInputs.RecordAreaLight((IntPtr)202, new Vector3(120f, 80f, 2f), 0f, new Vector3(0.1f, 0.4f, 0.3f));
+            // Two huge-radius lights routed to the global list.
+            FrameInputs.RecordAreaLight((IntPtr)203, new Vector3(100f, 100f, 2f), 160f, new Vector3(0.12f, 0.08f, 0.05f));
+            FrameInputs.RecordAreaLight((IntPtr)204, new Vector3(20f, 180f, 2f), 180f, new Vector3(0.05f, 0.09f, 0.11f));
+            // Four clustered lights at a cell edge to exercise clamping and boundary padding.
+            FrameInputs.RecordAreaLight((IntPtr)205, new Vector3(30f, 30f, 0f), 10f, new Vector3(0.6f, 0.6f, 0.6f));
+            FrameInputs.RecordAreaLight((IntPtr)206, new Vector3(30f, 30f, 0f), 10f, new Vector3(0.6f, 0.6f, 0.6f));
+            FrameInputs.RecordAreaLight((IntPtr)207, new Vector3(10f, 10f, 0f), 10f, new Vector3(0.4f, 0.1f, 0.2f));
+            FrameInputs.RecordAreaLight((IntPtr)208, new Vector3(199.9f, 199.9f, 0f), 12f, new Vector3(0.3f, 0.5f, 0.2f));
+
+            Vector3[] queries =
+            {
+                new(0f, 0f, 0f), new(10f, 10f, 0f), new(20f, 10f, 0f), new(30f, 30f, 0f),
+                new(50f, 50f, 1f), new(50.005f, 50f, 1f), new(75f, 125f, 2f), new(100f, 100f, 2f),
+                new(120f, 80f, 2f), new(150f, 40f, 1f), new(199.9f, 199.9f, 0f), new(205f, 205f, 0f),
+                new(-5f, -5f, 0f), new(500f, 500f, 0f), new(64.5f, 99.999f, 3f), new(133.3f, 177.7f, 1f),
+            };
+
+            _tintLights = 0;
+            bool parity = true;
+            BeginTintPass();
+            try
+            {
+                for (int q = 0; q < queries.Length; q++)
+                {
+                    Vector3 got = SceneTint(queries[q]);
+                    Vector3 want = RefSceneTint(queries[q]);
+                    if ((got - want).Length() > 1e-4f) parity = false;
+                }
+            }
+            finally { EndTintPass(); }
+            int samples = _tintLights;
+            check.Expect(parity, "spatial tint grid matches brute-force linear walk across 128 lights, cell edges, reachless, global, and out-of-bounds points");
+            check.Expect(samples < queries.Length * N / 3,
+                $"spatial tint grid inspects only local cell + global lights ({samples} vs {queries.Length * N} linear)");
+
+            // Saturated daylight early-out skips point-light walks when no subtractive light exists.
+            FrameInputs.AreaAmbient = new Vector3(1f, 1f, 1f);
+            FrameInputs.AreaDiffuse = new Vector3(1f, 1f, 1f);
+            _tintLights = 0;
+            BeginTintPass();
+            Vector3 day;
+            try { day = SceneTint(new Vector3(100f, 100f, 2f)); }
+            finally { EndTintPass(); }
+            check.Expect(day == Vector3.One && _tintLights == 0,
+                $"saturated daylight skips point-light sampling when no subtractive light is present ({day}, samples {_tintLights})");
+
+            // Subtractive Darkness light disables early-out and reduces tint below white.
+            FrameInputs.RecordAreaLight((IntPtr)209, new Vector3(100f, 100f, 2f), 20f, new Vector3(-2.5f, -2.5f, -2.5f));
+            Vector3 darkGot = SceneTint(new Vector3(100f, 100f, 2f));
+            Vector3 darkWant = RefSceneTint(new Vector3(100f, 100f, 2f));
+            check.Expect(darkGot.X < 0.9f && (darkGot - darkWant).Length() < 1e-4f,
+                $"subtractive light bypasses daylight early-out and matches brute-force tint ({darkGot} vs {darkWant})");
+        }
+        finally
+        {
+            EndTintPass();
+            FrameInputs.BeginAreaLights(0);
+            FrameInputs.AreaAmbient = ambWas; FrameInputs.AreaDiffuse = difWas;
+            FrameInputs.HasAreaAmbient = amb0; FrameInputs.HasAreaDiffuse = dif0;
+            _tintLights = tintWas;
+        }
+    }
+
+    private static Vector3 RefSceneTint(Vector3 origin)
+    {
+        int n = FrameInputs.LightCount;
+        Vector4[] posRange = FrameInputs.AreaLightPosRange;
+        Vector3[] colour = FrameInputs.AreaLightColor;
+        Vector3 t = Vector3.Zero;
+        for (int i = 0; i < n; i++)
+        {
+            Vector4 pr = posRange[i];
+            float dx = pr.X - origin.X, dy = pr.Y - origin.Y, dz = pr.Z - origin.Z;
+            float d = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
+            float r = pr.W, a;
+            if (d == 0f) a = r != 0f ? 1f - TintZeroDistance / r : TintPointAtten;
+            else
+            {
+                a = 1f - d / (r != 0f ? r : TintPointRange);
+                if (a < 0f) continue;
+            }
+            t += a * colour[i];
+        }
+        if (FrameInputs.HasAreaDiffuse) t += AsStored(FrameInputs.AreaDiffuse);
+        if (FrameInputs.HasAreaAmbient) t += AsStored(FrameInputs.AreaAmbient);
+        return Vector3.Min(t, Vector3.One);
     }
 
     private static void RecordAllocatorCheck(Checker check)
@@ -334,6 +457,7 @@ internal static unsafe partial class Particles
             _st.Tab[0].RecCap = 0; _st.Tab[0].RecBase = 0; _st.Tab[0].Part = 50; _st.Tab[0].PartRoom = 16;
             _st.Tab[1].RecCap = 0; _st.Tab[1].RecBase = 0; _st.Tab[1].Part = 51; _st.Tab[1].PartRoom = 16;
             _st.Tab[2].RecCap = 0; _st.Tab[2].RecBase = 0; _st.Tab[2].Part = 52; _st.Tab[2].PartRoom = 16;
+            _st.SlotOfPart[50] = 1; _st.SlotOfPart[51] = 2; _st.SlotOfPart[52] = 3;
             _st.TabN = 3;
             check.Expect(EnsureBlock(ref _st.Tab[0], 16) && EnsureBlock(ref _st.Tab[1], 16) && EnsureBlock(ref _st.Tab[2], 16),
                          "record blocks bump cleanly");
@@ -367,8 +491,8 @@ internal static unsafe partial class Particles
                          && _st.Tab[0].RecBase == r0Base && _st.Tab[0].RecCap == r0Cap,
                          "InvalidatePtrs clears raw Parts pointers while preserving record history slice");
             ForgetPart(50);
-            check.Expect(_st.Tab[0].Part == -1 && _st.Tab[0].RecCap == 0,
-                         "ForgetPart clears slot identity and releases its record block");
+            check.Expect(_st.Tab[0].Part == -1 && _st.Tab[0].RecCap == 0 && _st.SlotOfPart[50] == 0,
+                         "ForgetPart clears slot identity, part map entry, and releases its record block");
         }
         finally
         {

@@ -25,6 +25,7 @@ internal static partial class DbInputs
     {
         public int[] Part = new int[InitialLights];
         public LightDef?[] Def = new LightDef?[InitialLights];
+        public readonly int[] IndexPlus1 = new int[SceneDb.MaxParts];
         public int Count;
     }
     private static readonly LightTableState _lights = new();
@@ -43,6 +44,7 @@ internal static partial class DbInputs
     {
         public int[] Part = new int[InitialEmitters];
         public EmitterDef?[] Def = new EmitterDef?[InitialEmitters];
+        public readonly int[] IndexPlus1 = new int[SceneDb.MaxParts];
         public int Count;
     }
     private static readonly EmitterTableState _emitters = new();
@@ -59,7 +61,18 @@ internal static partial class DbInputs
     internal static uint LightRev => _lightRev;
     private static uint _lightRev = 1;
 
+    /// <summary>Bumped whenever emitter membership changes (create, destroy, reset) so <see cref="EmitterSim"/>
+    /// rebuilds its per-scene emitter list only on membership edges.</summary>
+    internal static uint EmitterRev => _emitterRev;
+    private static uint _emitterRev = 1;
+
     internal static int EmitterCount => _emitters.Count;
+
+    /// <summary>Dense backing slice of registered emitter part indices (<c>[0, EmitterCount)</c>).</summary>
+    internal static ReadOnlySpan<int> EmitterParts => _emitters.Part.AsSpan(0, _emitters.Count);
+
+    /// <summary>Dense backing slice of registered emitter definitions, parallel to <see cref="EmitterParts"/>.</summary>
+    internal static ReadOnlySpan<EmitterDef?> EmitterDefs => _emitters.Def.AsSpan(0, _emitters.Count);
 
     /// <summary>Part index of light entry <paramref name="k"/>, or -1 if out of range.</summary>
     internal static int LightPart(int k)
@@ -342,7 +355,7 @@ internal static partial class DbInputs
         if (nd.Kind == NodeKind.Light)
         {
             LightTableState t = _lights;
-            for (int k = 0; k < t.Count; k++) if (t.Part[k] == p) return;
+            if ((uint)p < (uint)t.IndexPlus1.Length && t.IndexPlus1[p] != 0) return;
             if (t.Count >= t.Part.Length)
             {
                 if (t.Part.Length >= MaxLights) { Spilled++; return; }
@@ -358,6 +371,7 @@ internal static partial class DbInputs
             int idx = t.Count;
             t.Part[idx] = p;
             t.Def[idx] = nd.Light ?? DefaultLight;
+            if ((uint)p < (uint)t.IndexPlus1.Length) t.IndexPlus1[p] = idx + 1;
             System.Threading.Volatile.Write(ref t.Count, idx + 1);
             _lightRev++;
         }
@@ -365,7 +379,7 @@ internal static partial class DbInputs
         {
             if (nd.Emitter == null) { _emitNoDef++; return; }
             EmitterTableState em = _emitters;
-            for (int k = 0; k < em.Count; k++) if (em.Part[k] == p) return;
+            if ((uint)p < (uint)em.IndexPlus1.Length && em.IndexPlus1[p] != 0) return;
             if (em.Count >= em.Part.Length)
             {
                 if (em.Part.Length >= MaxEmitters) { Spilled++; return; }
@@ -377,7 +391,11 @@ internal static partial class DbInputs
                 em.Part = nextParts;
                 em.Def = nextDefs;
             }
-            em.Part[em.Count] = p; em.Def[em.Count] = nd.Emitter; em.Count++;
+            int idx = em.Count++;
+            em.Part[idx] = p;
+            em.Def[idx] = nd.Emitter;
+            if ((uint)p < (uint)em.IndexPlus1.Length) em.IndexPlus1[p] = idx + 1;
+            _emitterRev++;
         }
     }
 
@@ -385,30 +403,45 @@ internal static partial class DbInputs
     /// and a walk of them is a walk of what is live.</summary>
     internal static void PartDestroyed(int p)
     {
+        if ((uint)p >= SceneDb.MaxParts) return;
         LightTableState t = _lights;
-        for (int k = 0; k < t.Count; k++)
-            if (t.Part[k] == p)
+        int lk = t.IndexPlus1[p] - 1;
+        if (lk >= 0 && lk < t.Count && t.Part[lk] == p)
+        {
+            t.IndexPlus1[p] = 0;
+            int last = t.Count - 1;
+            if (lk != last)
             {
-                int last = t.Count - 1;
-                t.Part[k] = t.Part[last]; t.Def[k] = t.Def[last];
-                t.Def[last] = null;
-                System.Threading.Volatile.Write(ref t.Count, last);
-                _lightRev++;
-                break;
+                int moved = t.Part[last];
+                t.Part[lk] = moved;
+                t.Def[lk] = t.Def[last];
+                if ((uint)moved < (uint)t.IndexPlus1.Length) t.IndexPlus1[moved] = lk + 1;
             }
+            t.Def[last] = null;
+            System.Threading.Volatile.Write(ref t.Count, last);
+            _lightRev++;
+        }
         EmitterTableState em = _emitters;
-        for (int k = 0; k < em.Count; k++)
-            if (em.Part[k] == p)
+        int ek = em.IndexPlus1[p] - 1;
+        if (ek >= 0 && ek < em.Count && em.Part[ek] == p)
+        {
+            em.IndexPlus1[p] = 0;
+            int last = --em.Count;
+            if (ek != last)
             {
-                int last = --em.Count;
-                em.Part[k] = em.Part[last]; em.Def[k] = em.Def[last]; em.Def[last] = null;
-                // CX-120: the emitter's two pieces of per-part state -- its animated channel block and the
-                // simulation's own slot (its particles AND its texture reference) -- are keyed by this index,
-                // and the database will re-tenant it. Released on the edge, not by a stale sweep.
-                DbEmitterChannels.Forget(p);
-                EmitterSim.ForgetDbPart(p);
-                break;
+                int moved = em.Part[last];
+                em.Part[ek] = moved;
+                em.Def[ek] = em.Def[last];
+                if ((uint)moved < (uint)em.IndexPlus1.Length) em.IndexPlus1[moved] = ek + 1;
             }
+            em.Def[last] = null;
+            _emitterRev++;
+            // CX-120: the emitter's two pieces of per-part state -- its animated channel block and the
+            // simulation's own slot (its particles AND its texture reference) -- are keyed by this index,
+            // and the database will re-tenant it. Released on the edge, not by a stale sweep.
+            DbEmitterChannels.Forget(p);
+            EmitterSim.ForgetDbPart(p);
+        }
     }
 
     /// <summary>Is part <paramref name="p"/> a LIGHT part, the way <c>Part::AsPartLight()</c> answers it --
@@ -530,10 +563,21 @@ internal static partial class DbInputs
     internal static void Reset()
     {
         LightTableState t = _lights;
-        for (int k = 0; k < t.Count; k++) t.Def[k] = null;
+        for (int k = 0; k < t.Count; k++)
+        {
+            int lp = t.Part[k];
+            if ((uint)lp < (uint)t.IndexPlus1.Length) t.IndexPlus1[lp] = 0;
+            t.Def[k] = null;
+        }
         EmitterTableState em = _emitters;
         int emitN = em.Count;
+        for (int k = 0; k < emitN; k++)
+        {
+            int ep = em.Part[k];
+            if ((uint)ep < (uint)em.IndexPlus1.Length) em.IndexPlus1[ep] = 0;
+        }
         em.Count = 0;
+        _emitterRev++;
         // Release per-part emitter state after latching Count to 0 so re-entrant PartDestroyed calls from
         // chunk cleanup do not re-walk or mutate a shrinking array mid-loop.
         for (int k = 0; k < emitN; k++)
@@ -544,6 +588,7 @@ internal static partial class DbInputs
         }
         DbEmitterChannels.ForgetAll();
         System.Threading.Volatile.Write(ref t.Count, 0);
+        _lightRev++;
         Spilled = 0; TileLights = 0; ChunkSpawnsRefused = 0;
     }
 

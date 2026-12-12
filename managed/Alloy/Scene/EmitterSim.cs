@@ -178,16 +178,20 @@ internal static unsafe partial class EmitterSim
         }
     }
 
-    private const byte SleepNone = 0, SleepIdle = 1, SleepRate0 = 2, SleepLightningNoTarget = 3, SleepCulled = 4;
+    private const byte SleepNone = 0, SleepIdle = 1, SleepRate0 = 2,
+                       SleepLightningNoTarget = 3, SleepCulled = 4, SleepTrailIdle = 5;
 
     private struct SleepEntry
     {
-        public byte Kind, Mode, RequiresSeed, WasAirOn, KnowNotMist, HasRefChild, WasInView, ExpectHasSlot, HasBirthRate, ExpectChunk;
-        public int ExpectSlot, Obj, NextFree;
-        public long PartMark, ObjMark;
+        public byte Kind, Mode, RequiresSeed, KnowNotMist, HasRefChild, WasInView,
+                    ExpectHasSlot, HasBirthRate, ExpectChunk, IsEffect, HasWind,
+                    TracksMotion, InheritsLocal, InheritsVel, HadBlock;
+        public int ExpectSlot, Obj, Node, ObjPartFirst, ObjPartCount, ObjComposeCount, NextFree;
+        public ModelDef? Model, ObjModel;
+        public long PartMark, PoseClock;
         public uint ObjGen, PartId;
-        public float Radius;
-        public Vector3 Pos;
+        public float Radius, WindLen, BirthRate;
+        public Vector3 Pos, OwnerPos;
     }
 
     private sealed class TableState
@@ -205,6 +209,12 @@ internal static unsafe partial class EmitterSim
         public readonly int[] SleepIdxPlus1 = new int[SceneDb.MaxParts];
         public SleepEntry[] Sleep = new SleepEntry[256];
         public int SleepCount, SleepFreeHead = -1;
+        public int[] SceneParts = new int[InitialEmitters];
+        public int ScenePartCount;
+        public uint SceneCacheVal, SceneCacheEmitRev;
+        public long SceneCacheSceneClock = -1;
+        public int SceneCacheDead, SceneCacheNoScene, SceneCacheOtherScene;
+        public bool SceneCacheValid;
         public bool HasStepWind;
         public float StepWind;
     }
@@ -338,37 +348,44 @@ internal static unsafe partial class EmitterSim
         bool cull = BuildViewPlanes();
 
         _chunks.DeferDepth++;
-        _tables.StepWind = AlloyWind.Base.Length();
+        float stepWind = AlloyWind.Base.Length();
+        _tables.StepWind = stepWind;
         _tables.HasStepWind = true;
         try
         {
             _tables.OrderN = 0;
             _inView = 0; _outOfView = 0;
             _dbAnim = animating; _dbScene = scene.Value;
-            _dbDead = 0; _dbDisabled = 0; _dbOtherScene = 0; _dbNoScene = 0; _dbNoDef = 0;
+            _dbDisabled = 0; _dbNoDef = 0;
             _dbRMin = float.MaxValue; _dbRMax = 0f;
             bool airOn = AirScene.On();
-            int count = DbInputs.EmitterCount;
+            EnsureSceneCache(scene);
+            _dbDead = _tables.SceneCacheDead;
+            _dbNoScene = _tables.SceneCacheNoScene;
+            _dbOtherScene = _tables.SceneCacheOtherScene;
+            int count = _tables.ScenePartCount;
+            int[] sceneParts = _tables.SceneParts;
+            uint wantScene = scene.Value;
             Emitter e = default;
             for (int k = 0; k < count; k++)
             {
-                if (!DbInputs.EmitterHead(k, out DbEmitterHead de)) { _dbDead++; continue; }
-                if (!de.Enabled) { _dbDisabled++; Census(de.Part, "disabled"); continue; }
-                // An object in another scene is another view's; the world pass is per scene (CX-120's per-view
-                // filter) and a stranger's sparks must not land in this one.
-                if (!SceneDb.Objects.Valid(de.Obj) || SceneDb.ObjScene[de.Obj.Index].Value != scene.Value)
+                int part = sceneParts[k];
+                if (!SceneDb.Parts.LiveAt(part)) { _dbDead++; _tables.SceneCacheValid = false; continue; }
+                DbId obj = SceneDb.PartObj[part];
+                if (!SceneDb.Objects.Valid(obj) || SceneDb.ObjScene[obj.Index].Value != wantScene)
                 {
-                    if (SceneDb.Objects.Valid(de.Obj) && SceneDb.ObjScene[de.Obj.Index].IsNull) _dbNoScene++;
+                    if (SceneDb.Objects.Valid(obj) && SceneDb.ObjScene[obj.Index].IsNull) _dbNoScene++;
                     else _dbOtherScene++;
-                    if (_cenNoScene < 8 && Census(de.Part, SceneDb.Objects.Valid(de.Obj)
-                            && SceneDb.ObjScene[de.Obj.Index].IsNull ? "no-scene" : "other-scene")) _cenNoScene++;
-                    DumpSkipped(de.Part, de.Obj, scene);
+                    _tables.SceneCacheValid = false;
                     continue;
                 }
-                if (TrySleepSkip(in de, cull, stepping, animating, airOn))
+                if (!SceneDb.ObjVisible[obj.Index]) { _dbDisabled++; Census(part, "disabled"); continue; }
+                if (TrySleepSkip(part, obj, cull, stepping, animating, airOn, stepWind))
                     continue;
-                if (!CullDbFast(de.Part, de.Obj, de.Pos, out EmitterPre pre))
-                { _dbNoDef++; Census(de.Part, "no-def"); continue; }
+                ref Matrix4x4 pw = ref SceneDb.PartWorld[part];
+                var pos = new Vector3(pw.M41, pw.M42, pw.M43);
+                if (!CullDbFast(part, obj, pos, out EmitterPre pre))
+                { _dbNoDef++; Census(part, "no-def"); continue; }
                 float radius = pre.Radius;
                 if (radius < _dbRMin) _dbRMin = radius;
                 if (radius > _dbRMax) _dbRMax = radius;
@@ -379,26 +396,26 @@ internal static unsafe partial class EmitterSim
                     _outOfView++;
                     bool told = dump && FillDbFromPre(in pre, ref e);
                     if (told) DumpDb(in e, false, eye);
-                    if (Census(de.Part, "culled") && (told || FillDbFromPre(in pre, ref e))) CensusParams(in e);
+                    if (Census(part, "culled") && (told || FillDbFromPre(in pre, ref e))) CensusParams(in e);
                     if (stepping && animating && !dump)
-                        TryEnrollCulledSleep(de.Part, in pre, airOn);
+                        TryEnrollCulledSleep(part, in pre, airOn, stepWind);
                     continue;
                 }
-                int mapVal = (uint)de.Part < (uint)_tables.SlotOfPart.Length ? _tables.SlotOfPart[de.Part] : 0;
+                int mapVal = (uint)part < (uint)_tables.SlotOfPart.Length ? _tables.SlotOfPart[part] : 0;
                 int existSlot = mapVal - 1;
-                bool hasSlot = (uint)existSlot < (uint)_tabN && _tab[existSlot].Part == de.Part && _tab[existSlot].Gen == de.Obj.Gen;
+                bool hasSlot = (uint)existSlot < (uint)_tabN && _tab[existSlot].Part == part && _tab[existSlot].Gen == obj.Gen;
                 bool hasLive = hasSlot && (_tab[existSlot].Live > 0 || _tab[existSlot].ChunkActive);
                 if (!dump && !hasLive && (!hasSlot || (_tab[existSlot].Opened && _tab[existSlot].Chunk == pre.Def.IsChunk))
-                    && TrySkipIdleDb(de.Part, in pre, hasSlot, existSlot, stepping, animating, ref e, out byte sleepKind))
+                    && TrySkipIdleDb(part, in pre, hasSlot, existSlot, stepping, animating, ref e, out byte sleepKind))
                 {
                     if (sleepKind != SleepNone)
-                        EnrollSleep(de.Part, in pre, sleepKind, inView: true, hasSlot, existSlot, airOn);
+                        EnrollSleep(part, in pre, sleepKind, inView: true, hasSlot, existSlot, airOn, stepWind);
                     continue;
                 }
                 FillDbFromPre(in pre, ref e);
                 if (dump) DumpDb(in e, true, eye);
                 _inView++;
-                int s = FindDb(de.Part, de.Obj.Gen);
+                int s = hasSlot ? existSlot : FindDb(part, obj.Gen);
                 if (s < 0) { _full++; continue; }
                 ref Slot slot = ref _tab[s];
                 if (!slot.Opened && !Open(ref slot, in e)) { Reset(s); _full++; continue; }
@@ -491,6 +508,62 @@ internal static unsafe partial class EmitterSim
     private const int DbDumpMax = 12;
     private static int _dbDumped;
 
+    /// <summary>Maintain a dense list of emitters attached to <paramref name="scene"/>, rebuilt only when
+    /// emitter registration or scene membership changes so detached <c>no-scene</c> emitters cost zero per frame.</summary>
+    private static void EnsureSceneCache(DbId scene)
+    {
+        TableState t = _tables;
+        uint emitRev = DbInputs.EmitterRev;
+        long sceneClock = SceneDb.Scenes.MarkClock;
+        uint want = scene.Value;
+        if (t.SceneCacheValid
+            && t.SceneCacheVal == want
+            && t.SceneCacheEmitRev == emitRev
+            && t.SceneCacheSceneClock == sceneClock)
+            return;
+
+        ReadOnlySpan<int> parts = DbInputs.EmitterParts;
+        int count = parts.Length;
+        if (t.SceneParts.Length < count)
+        {
+            int cap = t.SceneParts.Length;
+            while (cap < count && cap < MaxEmitters) cap = Math.Min(MaxEmitters, cap * 2);
+            if (cap > t.SceneParts.Length) t.SceneParts = new int[cap];
+        }
+        int n = 0, dead = 0, noScene = 0, otherScene = 0;
+        for (int k = 0; k < count; k++)
+        {
+            int p = parts[k];
+            if (!SceneDb.Parts.LiveAt(p)) { dead++; continue; }
+            DbId obj = SceneDb.PartObj[p];
+            if (!SceneDb.Objects.Valid(obj))
+            {
+                otherScene++;
+                if (_cenNoScene < 8 && Census(p, "other-scene")) _cenNoScene++;
+                DumpSkipped(p, obj, scene);
+                continue;
+            }
+            DbId objScene = SceneDb.ObjScene[obj.Index];
+            if (objScene.Value != want)
+            {
+                if (objScene.IsNull) noScene++;
+                else otherScene++;
+                if (_cenNoScene < 8 && Census(p, objScene.IsNull ? "no-scene" : "other-scene")) _cenNoScene++;
+                DumpSkipped(p, obj, scene);
+                continue;
+            }
+            if (n < t.SceneParts.Length) t.SceneParts[n++] = p;
+        }
+        t.ScenePartCount = n;
+        t.SceneCacheVal = want;
+        t.SceneCacheEmitRev = emitRev;
+        t.SceneCacheSceneClock = sceneClock;
+        t.SceneCacheDead = dead;
+        t.SceneCacheNoScene = noScene;
+        t.SceneCacheOtherScene = otherScene;
+        t.SceneCacheValid = true;
+    }
+
     private static void WakeSleep(int part)
     {
         if ((uint)part >= (uint)_tables.SleepIdxPlus1.Length) return;
@@ -507,33 +580,88 @@ internal static unsafe partial class EmitterSim
     /// (<see cref="SceneDb.PartReveal"/>).</summary>
     private static bool IsPartFaded(int part) => SceneDb.PartFade[part] < 1f || SceneDb.PartReveal[part] < 1f;
 
-    private static bool TrySleepSkip(in DbEmitterHead de, bool cull, bool stepping, bool animating, bool airOn)
+    private static bool TrySleepSkip(int part, DbId obj, bool cull, bool stepping, bool animating, bool airOn, float stepWind)
     {
-        int part = de.Part;
         if ((uint)part >= (uint)_tables.SleepIdxPlus1.Length) return false;
         int sidx = _tables.SleepIdxPlus1[part] - 1;
         if (sidx < 0) return false;
 
+        int o = obj.Index;
         ref SleepEntry sl = ref _tables.Sleep[sidx];
         if (!stepping || !animating
-            || sl.Obj != de.Obj.Index || sl.ObjGen != de.Obj.Gen
+            || sl.Obj != o || sl.ObjGen != obj.Gen
             || sl.PartId != SceneDb.Parts.IdAt(part).Value
             || _dbDumped < DbDumpMax || (sl.Mode == ModeLightning && _dbBoltDumped < DbDumpMax)
+            || !ReferenceEquals(SceneDb.PartModel[part], sl.Model)
+            || SceneDb.PartNode[part] != sl.Node
+            || !ReferenceEquals(SceneDb.ObjModel[o], sl.ObjModel)
             || IsPartFaded(part)
             || SceneDb.PartDetonate[part] != 0
-            || (sl.Kind != SleepCulled && DbEmitterChannels.BlockOf(part) >= 0)
-            || SceneDb.Parts.MarkAt(part) != sl.PartMark
-            || SceneDb.Objects.MarkAt(sl.Obj) != sl.ObjMark
-            || Vector3.DistanceSquared(de.Pos, sl.Pos) > 1e-6f
-            || (sl.Mode == ModeLightning && sl.HasRefChild != 0 && TargetObj(part, sl.Obj, out _)))
+            || (sl.HasWind != 0 && sl.IsEffect == 0 && stepWind != sl.WindLen))
         {
             WakeSleep(part);
             return false;
         }
 
+        int blk = DbEmitterChannels.BlockOf(part);
+        if (blk >= 0)
+        {
+            switch (sl.Kind)
+            {
+                case SleepRate0:
+                    if ((int)DbEmitterChannels.At(blk, _chBlock[ChBirthRate]).X > 0)
+                    { WakeSleep(part); return false; }
+                    break;
+                case SleepIdle:
+                    if (sl.Mode == ModeExplosion)
+                    {
+                        if (DbEmitterChannels.At(blk, _chBlock[ChDetonate]).X != 0f)
+                        { WakeSleep(part); return false; }
+                    }
+                    else if (sl.Mode == ModeSingle)
+                    {
+                        if ((int)DbEmitterChannels.At(blk, _chBlock[ChBirthRate]).X != 0)
+                        { WakeSleep(part); return false; }
+                    }
+                    else if (sl.Mode == ModeLightning)
+                    {
+                        if ((int)DbEmitterChannels.At(blk, _chBlock[ChBirthRate]).X > 0)
+                        { WakeSleep(part); return false; }
+                    }
+                    break;
+                case SleepLightningNoTarget:
+                    if ((int)DbEmitterChannels.At(blk, _chBlock[ChBirthRate]).X <= 0)
+                    { WakeSleep(part); return false; }
+                    break;
+                case SleepTrailIdle:
+                    if (DbEmitterChannels.At(blk, _chBlock[ChBirthRate]).X != sl.BirthRate)
+                    { WakeSleep(part); return false; }
+                    break;
+                case SleepCulled:
+                    if (sl.IsEffect == 0 && SceneDb.Parts.MarkAt(part) != sl.PartMark)
+                    { WakeSleep(part); return false; }
+                    break;
+            }
+        }
+        else if (sl.HadBlock != 0)
+        {
+            WakeSleep(part);
+            return false;
+        }
+
+        if (sl.Mode == ModeLightning || sl.HasRefChild != 0)
+        {
+            if (SceneDb.ObjPartFirst[o] != sl.ObjPartFirst || SceneDb.ObjPartCount[o] != sl.ObjPartCount
+                || (sl.HasRefChild != 0 && TargetObj(part, o, out _)))
+            {
+                WakeSleep(part);
+                return false;
+            }
+        }
+
         int mapVal = (uint)part < (uint)_tables.SlotOfPart.Length ? _tables.SlotOfPart[part] : 0;
         int existSlot = mapVal - 1;
-        bool hasSlot = (uint)existSlot < (uint)_tabN && _tab[existSlot].Part == part && _tab[existSlot].Gen == de.Obj.Gen;
+        bool hasSlot = (uint)existSlot < (uint)_tabN && _tab[existSlot].Part == part && _tab[existSlot].Gen == obj.Gen;
         if (hasSlot != (sl.ExpectHasSlot != 0)
             || (hasSlot && (existSlot != sl.ExpectSlot || !_tab[existSlot].Opened
                             || _tab[existSlot].Chunk != (sl.ExpectChunk != 0)
@@ -543,13 +671,49 @@ internal static unsafe partial class EmitterSim
             return false;
         }
 
-        bool inView = !cull || InView(sl.Pos, sl.Radius);
+        int objCompose = DbAnim.ComposeCount[o];
+        long poseClock = SceneDb.PartPoseClock[part];
+        Vector3 pos;
+        if (objCompose == sl.ObjComposeCount && poseClock == sl.PoseClock)
+        {
+            pos = sl.Pos;
+        }
+        else
+        {
+            ref Matrix4x4 pw = ref SceneDb.PartWorld[part];
+            pos = new Vector3(pw.M41, pw.M42, pw.M43);
+            float d2 = Vector3.DistanceSquared(pos, sl.Pos);
+            if (sl.Kind == SleepTrailIdle)
+            {
+                if (d2 > 1e-12f || sl.InheritsVel != 0)
+                { WakeSleep(part); return false; }
+            }
+            else if (sl.RequiresSeed != 0 || (sl.ExpectHasSlot != 0 && sl.TracksMotion != 0))
+            {
+                if (d2 > 1e-6f)
+                { WakeSleep(part); return false; }
+            }
+            else
+            {
+                sl.Pos = pos;
+                sl.ObjComposeCount = objCompose;
+                sl.PoseClock = poseClock;
+            }
+        }
+        if (sl.Kind == SleepTrailIdle && sl.InheritsLocal != 0
+            && Vector3.DistanceSquared(SceneDb.ObjWorld[o].Translation, sl.OwnerPos) > 1e-12f)
+        {
+            WakeSleep(part);
+            return false;
+        }
+
+        bool inView = !cull || InView(pos, sl.Radius);
         if (inView)
         {
             if (sl.Kind == SleepCulled
                 || (airOn && sl.KnowNotMist == 0)
                 || (sl.RequiresSeed != 0 && (!hasSlot || _tab[existSlot].Mut.Seeded == 0
-                                            || Vector3.DistanceSquared(sl.Pos, _tab[existSlot].Mut.Pos) > 1e-4f))
+                                            || Vector3.DistanceSquared(pos, _tab[existSlot].Mut.Pos) > 1e-4f))
                 || (sl.WasInView == 0 && !CensusAlreadyStamped(part, sl.Kind == SleepRate0 ? "rate0" : "empty")))
             {
                 WakeSleep(part);
@@ -558,17 +722,29 @@ internal static unsafe partial class EmitterSim
             if (sl.Radius < _dbRMin) _dbRMin = sl.Radius;
             if (sl.Radius > _dbRMax) _dbRMax = sl.Radius;
             sl.WasInView = 1;
-            if (hasSlot && sl.Mode == ModeExplosion)
+            if (hasSlot)
             {
-                _tab[existSlot].Mut.ModeClock = 0f;
-                _tab[existSlot].Mut.FastSteps = 0;
+                if (sl.Mode == ModeExplosion)
+                {
+                    _tab[existSlot].Mut.ModeClock = 0f;
+                    _tab[existSlot].Mut.FastSteps = 0;
+                }
+                else if (sl.Kind == SleepTrailIdle)
+                {
+                    _tab[existSlot].Mut.Birthing = 1;
+                }
+                if ((sl.RequiresSeed != 0 || sl.Kind == SleepTrailIdle) && _frame - _tab[existSlot].Seen >= 32)
+                {
+                    _tab[existSlot].Seen = _frame;
+                    cxrs_emitter_pool_touch_seen(_emitterPool, existSlot);
+                }
             }
             _inView++;
             if (sl.Kind == SleepRate0) _rate0++;
             else
             {
                 _idle++;
-                if (sl.Mode == ModeLightning && sl.HasBirthRate != 0) _p2pNoTarget++;
+                if (sl.Kind == SleepLightningNoTarget) _p2pNoTarget++;
             }
             return true;
         }
@@ -585,22 +761,21 @@ internal static unsafe partial class EmitterSim
         return true;
     }
 
-    private static void TryEnrollCulledSleep(int part, in EmitterPre pre, bool airOn)
+    private static void TryEnrollCulledSleep(int part, in EmitterPre pre, bool airOn, float stepWind)
     {
-        if (pre.Detonate || SceneDb.PartDetonate[part] != 0 || IsPartFaded(part))
+        if (pre.Detonate || SceneDb.PartDetonate[part] != 0 || IsPartFaded(part) || pre.HasTarget)
             return;
-        byte kind = DbEmitterChannels.BlockOf(part) >= 0
-            ? SleepCulled
-            : pre.Mode switch
-            {
-                ModeExplosion => SleepIdle,
-                ModeSingle when (int)pre.BirthRate == 0 => SleepIdle,
-                ModeFountain when (int)pre.BirthRate <= 0 => SleepRate0,
-                ModeFountain => SleepCulled,
-                ModeLightning when (int)pre.BirthRate <= 0 => SleepIdle,
-                ModeLightning when !pre.HasTarget => SleepLightningNoTarget,
-                _ => SleepNone,
-            };
+        byte kind = pre.Mode switch
+        {
+            ModeExplosion => SleepIdle,
+            ModeSingle when (int)pre.BirthRate == 0 => SleepIdle,
+            ModeSingle => SleepCulled,
+            ModeFountain when (int)pre.BirthRate <= 0 => SleepRate0,
+            ModeFountain => SleepCulled,
+            ModeLightning when (int)pre.BirthRate <= 0 => SleepIdle,
+            ModeLightning => SleepLightningNoTarget,
+            _ => SleepNone,
+        };
         if (kind == SleepNone) return;
         int mapVal = (uint)part < (uint)_tables.SlotOfPart.Length ? _tables.SlotOfPart[part] : 0;
         int existSlot = mapVal - 1;
@@ -608,15 +783,14 @@ internal static unsafe partial class EmitterSim
         if (hasSlot && (_tab[existSlot].Live > 0 || _tab[existSlot].ChunkActive
                         || !_tab[existSlot].Opened || _tab[existSlot].Chunk != pre.Def.IsChunk))
             return;
-        EnrollSleep(part, in pre, kind, inView: false, hasSlot, existSlot, airOn);
+        EnrollSleep(part, in pre, kind, inView: false, hasSlot, existSlot, airOn, stepWind);
     }
 
     private static void EnrollSleep(int part, in EmitterPre pre, byte kind, bool inView,
-                                    bool hasSlot, int existSlot, bool airOn)
+                                    bool hasSlot, int existSlot, bool airOn, float stepWind)
     {
         if ((uint)part >= (uint)_tables.SleepIdxPlus1.Length) return;
-        if ((kind != SleepCulled && DbEmitterChannels.BlockOf(part) >= 0) || SceneDb.PartDetonate[part] != 0
-            || IsPartFaded(part))
+        if (SceneDb.PartDetonate[part] != 0 || IsPartFaded(part))
             return;
         string verdict = !inView ? "culled" : kind == SleepRate0 ? "rate0" : "empty";
         if (!CensusAlreadyStamped(part, verdict)) return;
@@ -653,26 +827,42 @@ internal static unsafe partial class EmitterSim
         }
 
         int objIdx = pre.Obj.Index;
+        int flags = (int)pre.Def.Flags;
+        bool tracksMotion = pre.Def.SpawnType != 0 || (flags & (FInheritVel | FInheritLocal | FInheritPart)) != 0;
         _tables.Sleep[sidx] = new SleepEntry
         {
             Kind = kind,
             Mode = (byte)pre.Mode,
             RequiresSeed = (byte)(pre.Mode == ModeExplosion && pre.Def.BlastRadius > 0f ? 1 : 0),
-            WasAirOn = (byte)(airOn ? 1 : 0),
             KnowNotMist = (byte)(knowNotMist ? 1 : 0),
             HasRefChild = (byte)(pre.HasRefChild ? 1 : 0),
             WasInView = (byte)(inView ? 1 : 0),
             ExpectHasSlot = (byte)(hasSlot ? 1 : 0),
             HasBirthRate = (byte)((int)pre.BirthRate > 0 ? 1 : 0),
             ExpectChunk = (byte)(pre.Def.IsChunk ? 1 : 0),
+            IsEffect = (byte)(pre.IsEffect ? 1 : 0),
+            HasWind = (byte)((flags & FWind) != 0 ? 1 : 0),
+            TracksMotion = (byte)(tracksMotion ? 1 : 0),
+            InheritsLocal = (byte)((flags & FInheritLocal) != 0 ? 1 : 0),
+            InheritsVel = (byte)((flags & FInheritVel) != 0 ? 1 : 0),
+            HadBlock = (byte)(pre.Block >= 0 ? 1 : 0),
             ExpectSlot = hasSlot ? existSlot : -1,
             Obj = objIdx,
+            Node = SceneDb.PartNode[part],
+            ObjPartFirst = SceneDb.ObjPartFirst[objIdx],
+            ObjPartCount = SceneDb.ObjPartCount[objIdx],
+            ObjComposeCount = DbAnim.ComposeCount[objIdx],
+            Model = pre.Model,
+            ObjModel = SceneDb.ObjModel[objIdx],
             ObjGen = pre.Obj.Gen,
             PartId = SceneDb.Parts.IdAt(part).Value,
             PartMark = SceneDb.Parts.MarkAt(part),
-            ObjMark = SceneDb.Objects.MarkAt(objIdx),
+            PoseClock = SceneDb.PartPoseClock[part],
             Radius = pre.Radius,
+            WindLen = stepWind,
+            BirthRate = pre.BirthRate,
             Pos = pre.Pos,
+            OwnerPos = SceneDb.ObjWorld[objIdx].Translation,
         };
     }
 
@@ -736,11 +926,36 @@ internal static unsafe partial class EmitterSim
                     if (Census(part, "empty") && FillDbFromPre(in pre, ref e)) CensusParams(in e);
                     return true;
                 case ModeFountain:
-                    if ((int)pre.BirthRate > 0) return false;
-                    _inView++; _rate0++;
-                    sleepKind = SleepRate0;
-                    if (Census(part, "rate0") && FillDbFromPre(in pre, ref e)) CensusParams(in e);
-                    return true;
+                    if ((int)pre.BirthRate <= 0)
+                    {
+                        _inView++; _rate0++;
+                        sleepKind = SleepRate0;
+                        if (Census(part, "rate0") && FillDbFromPre(in pre, ref e)) CensusParams(in e);
+                        return true;
+                    }
+                    if (pre.Def.SpawnType != 0 && hasSlot)
+                    {
+                        ref Slot tr = ref _tab[existSlot];
+                        if (!tr.Chunk && tr.Opened && tr.Mut.Seeded != 0
+                            && tr.Mover == MoveStandard
+                            && Vector3.DistanceSquared(pre.Pos, tr.Mut.Pos) <= 1e-12f
+                            && (((int)pre.Def.Flags & FInheritLocal) == 0
+                                || Vector3.DistanceSquared(SceneDb.ObjWorld[pre.Obj.Index].Translation, tr.Mut.PrevWorldPos) <= 1e-12f)
+                            && (int)(pre.BirthRate * tr.Mut.P2pLeftover.Length()) == 0)
+                        {
+                            tr.Mut.Birthing = 1;
+                            if (_frame - tr.Seen >= 32)
+                            {
+                                tr.Seen = _frame;
+                                cxrs_emitter_pool_touch_seen(_emitterPool, existSlot);
+                            }
+                            _inView++; _idle++;
+                            sleepKind = SleepTrailIdle;
+                            if (Census(part, "empty") && FillDbFromPre(in pre, ref e)) CensusParams(in e);
+                            return true;
+                        }
+                    }
+                    return false;
                 case ModeLightning:
                     if ((int)pre.BirthRate > 0 && pre.HasTarget) return false;
                     if (!pre.HasTarget && (int)pre.BirthRate > 0) _p2pNoTarget++;
@@ -1375,6 +1590,7 @@ internal static unsafe partial class EmitterSim
         if (e.Trail && slot.Mode == ModeFountain)
             want = Math.Max(want, slot.Live + 1 + (int)(rate * (e.M.Pos - e.M.PrevPos + e.M.P2pLeftover).Length()));
         if (want > _capPeak) _capPeak = want;
+        if (slot.Cap > 0 && want <= slot.Cap && want <= MaxSlots) return true;
 
         cxrs_emitter_pool_set_live(_emitterPool, slot.Index, slot.Live);
         NativeGrowOutcome go;
@@ -1446,6 +1662,7 @@ internal static unsafe partial class EmitterSim
     internal static void ForgetDbPart(int part)
     {
         WakeSleep(part);
+        _tables.SceneCacheValid = false;
         if ((uint)part < (uint)_tables.CenMask.Length) _tables.CenMask[part] = 0;
         Particles.ForgetPart(part);
         int s = cxrs_emitter_pool_forget_part(_emitterPool, part);
@@ -1512,6 +1729,8 @@ internal static unsafe partial class EmitterSim
         Array.Clear(_tables.SleepIdxPlus1, 0, _tables.SleepIdxPlus1.Length);
         _tables.SleepCount = 0;
         _tables.SleepFreeHead = -1;
+        _tables.SceneCacheValid = false;
+        _tables.ScenePartCount = 0;
         _tabN = 0; _tables.OrderN = 0; _dbFrame = -1;
         // Same reason InvalidatePtrs() protects against stale raw pointers: Particles holds a raw Particle*
         // per captured emitter, and Reset drops every slot's memory at once.
