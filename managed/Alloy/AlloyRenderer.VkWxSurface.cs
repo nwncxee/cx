@@ -302,22 +302,39 @@ public sealed unsafe partial class AlloyRenderer
         }
     }
 
-    /// <summary>The print field, uploaded whole whenever a print landed since the last frame.</summary>
+    /// <summary>Maximum rows per <c>UploadRegion</c> call: 256 rows of 1024 RGBA32F texels = 4 MiB, well inside one
+    /// 8 MiB staging pool block.</summary>
+    private const int TrackUploadChunkRows = 256;
+
+    /// <summary>The print field, uploading only the dirty row spans whenever a print landed since the last frame.</summary>
     private static void VkWxTrack(VkBackend vk, VkWxSurfState s)
     {
         bool fresh = false;
+        int t = Weather.TrackSizeVk;
         if (s.Track.IsNull)
         {
-            int t = Weather.TrackSizeVk;
-            if (Weather.TrackDirtyVk(false).IsEmpty) return;
+            if (!Weather.TrackPendingVk) return;
             if (s.Print.IsNull) s.Print = vk.CreateSampler(new SamplerDesc(Filter.Nearest, Filter.Nearest, MipMode.Nearest, Wrap.Repeat));
             if (s.Print.IsNull) return;
             s.Track = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32F, t, t, 1, 1, 1, 1, ImageUse.Sampled | ImageUse.CopyDst, "vk weather prints"));
             if (s.Track.IsNull) return;
             fresh = true;
         }
-        ReadOnlySpan<TrackTexel> field = Weather.TrackDirtyVk(fresh);
-        if (!field.IsEmpty) vk.Upload(s.Track, 0, 0, MemoryMarshal.AsBytes(field));
+        ReadOnlySpan<TrackTexel> field = Weather.TakeTrackDirtyVk(fresh, out int y0, out int h0, out int y1, out int h1);
+        if (field.IsEmpty) return;
+        UploadTrackSpan(vk, s.Track, field, t, y0, h0);
+        UploadTrackSpan(vk, s.Track, field, t, y1, h1);
+    }
+
+    private static void UploadTrackSpan(VkBackend vk, ImageId img, ReadOnlySpan<TrackTexel> field, int size, int y, int rows)
+    {
+        for (int done = 0; done < rows;)
+        {
+            int n = Math.Min(rows - done, TrackUploadChunkRows);
+            int row = y + done;
+            vk.UploadRegion(img, 0, 0, row, size, n, 0, MemoryMarshal.AsBytes(field.Slice(row * size, n * size)));
+            done += n;
+        }
     }
 
     /// <summary>Open a capture into <paramref name="st"/>'s cleared loose block.</summary>

@@ -11,7 +11,7 @@
 // and uTrackBounds: live world-XY AABB so far surfaces skip all track fetches.
 layout(binding = 27) uniform sampler2D uWxTrack;
 uniform vec4 uTrackBounds;
-const int CX_TRACK_SIZE = 512;
+const int CX_TRACK_SIZE = 1024;
 const float CX_TRACK_PERIOD_M = 12.8;
 const int CX_TRACK_TILE_BIAS = 512;
 const int CX_TRACK_TILE_MASK = 1023;
@@ -55,25 +55,39 @@ float CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestK
     return d;
 }
 
+vec2 CxTrackRow(ivec2 c, int oy, float worldZ, vec3 wx, vec3 dwx, inout float bestD, inout int kind)
+{
+    vec3 r = vec3(CxTrackTexel(c + ivec2(-1, oy), worldZ, bestD, kind),
+                  CxTrackTexel(c + ivec2( 0, oy), worldZ, bestD, kind),
+                  CxTrackTexel(c + ivec2( 1, oy), worldZ, bestD, kind));
+    return vec2(dot(wx, r), dot(dwx, r));
+}
+
 /// x = the print's depth at this point (0..1), yz = its gradient per metre pointing into the print;
-/// kind = the surface kind of the deepest contributing texel. Bilinear by hand -- tile tags and heights
-/// must be compared per texel, never filtered -- and the gradient is the same four taps'.
+/// kind = the surface kind of the deepest contributing texel. 3x3 quadratic B-spline by hand -- tile tags and heights
+/// must be compared per texel, never hardware-filtered -- giving C1-continuous depth and normal gradients with zero ringing.
 vec3 CxTrack(vec3 p, out int kind)
 {
     kind = CX_TRACK_WEATHER_SNOW;
     if (uWxRun.w <= 0.0 || p.x < uTrackBounds.x || p.y < uTrackBounds.y || p.x > uTrackBounds.z || p.y > uTrackBounds.w)
         return vec3(0.0);
     const float tpm = float(CX_TRACK_SIZE) / CX_TRACK_PERIOD_M;
-    vec2 g = p.xy * tpm - 0.5;
-    ivec2 i = ivec2(floor(g));
-    vec2 f = g - vec2(i);
+    vec2 u = p.xy * tpm;
+    ivec2 c = ivec2(floor(u));
+    vec2 f = u - vec2(c) - 0.5;
+    vec2 fm = 0.5 - f;
+    vec2 fp = 0.5 + f;
+    vec3 wx  = vec3(0.5 * fm.x * fm.x, 0.75 - f.x * f.x, 0.5 * fp.x * fp.x);
+    vec3 wy  = vec3(0.5 * fm.y * fm.y, 0.75 - f.y * f.y, 0.5 * fp.y * fp.y);
+    vec3 dwx = vec3(-fm.x, -2.0 * f.x, fp.x);
+    vec3 dwy = vec3(-fm.y, -2.0 * f.y, fp.y);
     float bestD = 0.0;
-    float a = CxTrackTexel(i, p.z, bestD, kind);
-    float b = CxTrackTexel(i + ivec2(1, 0), p.z, bestD, kind);
-    float c = CxTrackTexel(i + ivec2(0, 1), p.z, bestD, kind);
-    float d = CxTrackTexel(i + ivec2(1, 1), p.z, bestD, kind);
-    return vec3(mix(mix(a, b, f.x), mix(c, d, f.x), f.y),
-                mix(b - a, d - c, f.y) * tpm, mix(c - a, d - b, f.x) * tpm);
+    vec2 r0 = CxTrackRow(c, -1, p.z, wx, dwx, bestD, kind);
+    vec2 r1 = CxTrackRow(c,  0, p.z, wx, dwx, bestD, kind);
+    vec2 r2 = CxTrackRow(c,  1, p.z, wx, dwx, bestD, kind);
+    vec3 rv = vec3(r0.x, r1.x, r2.x);
+    vec3 rx = vec3(r0.y, r1.y, r2.y);
+    return vec3(dot(wy, rv), dot(wy, rx) * tpm, dot(dwy, rv) * tpm);
 }
 
 /// Shade a footprint pressed directly into a terrain or CxFootprints-forced surface (terrain snow, sand, dirt, mud).

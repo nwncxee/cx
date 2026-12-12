@@ -253,15 +253,27 @@ internal static unsafe partial class Weather
         return b.Model("cx_pr_boot");
     }
 
-    /// <summary>Hangs a <see cref="Boot"/> from <paramref name="body"/>'s part named <paramref name="node"/>, placed on that
+    /// <summary>A tall flared boot: a sole-sized base on the ground under a wide cuff 18 cm up the ankle.</summary>
+    private static ModelDef FlaredBoot()
+    {
+        var b = new FixBody();
+        MeshDef mesh = new FixMesh()
+            .Box(Vector3.Zero, Sole.X, Sole.Y, 0.06f)
+            .Box(new Vector3(0f, 0f, 0.18f), 0.24f, 0.24f, 0.10f)
+            .Mesh();
+        b.Node("boot", 0, Vector3.Zero, mesh);
+        return b.Model("cx_pr_flared_boot");
+    }
+
+    /// <summary>Hangs <paramref name="bootModel"/> from <paramref name="body"/>'s part named <paramref name="node"/>, placed on that
     /// foot at <paramref name="at"/> in the world, as the engine composes a body part onto its node; default when it fails.</summary>
-    private static DbId HangBoot(DbId body, string node, Vector3 at)
+    private static DbId HangBoot(DbId body, string node, Vector3 at, ModelDef? bootModel = null)
     {
         if (body.IsNull) return default;
         int foot = -1, first = SceneDb.ObjPartFirst[body.Index];
         for (int p = first; p < first + SceneDb.ObjPartCount[body.Index]; p++)
             if (SceneDb.PartModel[p] is { } m && m.Nodes[SceneDb.PartNode[p]].Name == node) foot = p;
-        DbId boot = foot < 0 ? default : Place(Boot(), at);
+        DbId boot = foot < 0 ? default : Place(bootModel ?? Boot(), at);
         if (boot.IsNull) return boot;
         if (!SceneDb.PieceLink(body, boot)) { Unplace(boot); return default; }
         SceneDb.SetAttachTo(boot.Index, body);

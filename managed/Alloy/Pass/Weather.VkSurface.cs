@@ -275,15 +275,38 @@ internal static unsafe partial class Weather
         _ripBakes++;
     }
 
-    /// <summary>The print field to upload this frame, whole, or null: nothing pressed, or nothing new.
-    /// ponytail: the whole 4 MB field per dirty frame; row ranges as GL sends them if a snowy crowd shows in the frame.</summary>
-    internal static ReadOnlySpan<TrackTexel> TrackDirtyVk(bool fresh)
+    /// <summary>Whether any print rows (or a full clear) wait to upload into the Vulkan print field.</summary>
+    internal static bool TrackPendingVk => _track != null && (_vks.TrackAll || _trackHi >= _trackLo);
+
+    /// <summary>Claims the dirty row spans of the print field for Vulkan upload (up to two wrapped ranges in
+    /// <c>0..TrackSize</c>), or returns empty when nothing changed since the last frame.</summary>
+    internal static ReadOnlySpan<TrackTexel> TakeTrackDirtyVk(bool fresh, out int y0, out int h0, out int y1, out int h1)
     {
+        y0 = h0 = y1 = h1 = 0;
         if (_track == null) return default;
-        if (fresh) _vks.TrackAll = true;
-        if (!_vks.TrackAll && _trackHi < _trackLo) return default;
+        bool all = fresh || _vks.TrackAll;
+        TrackRowSpans(_trackLo, _trackHi, all, TrackSize, out y0, out h0, out y1, out h1);
+        if (h0 == 0) return default;
         _vks.TrackAll = false; _trackLo = int.MaxValue; _trackHi = int.MinValue;
         return _track;
+    }
+
+    /// <summary>Maps unwrapped dirty row range <paramref name="lo"/>..<paramref name="hi"/> (or <paramref name="all"/>)
+    /// into up to two wrapped contiguous row spans inside <c>0..<paramref name="size"/></c>.</summary>
+    internal static void TrackRowSpans(int lo, int hi, bool all, int size, out int y0, out int h0, out int y1, out int h1)
+    {
+        y0 = h0 = y1 = h1 = 0;
+        if (size <= 0) return;
+        if (all) { y0 = 0; h0 = size; return; }
+        if (hi < lo) return;
+        long count = (long)hi - lo + 1;
+        if (count >= size) { y0 = 0; h0 = size; return; }
+        int start = lo % size;
+        if (start < 0) start += size;
+        int n = (int)count;
+        int first = Math.Min(n, size - start);
+        y0 = start; h0 = first;
+        if (n > first) { y1 = 0; h1 = n - first; }
     }
 
     /// <summary>The print field's side.</summary>
