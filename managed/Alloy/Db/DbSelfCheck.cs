@@ -614,7 +614,7 @@ internal static partial class DbSelfCheck
         DbId b = NewObject();
         if (!PartTree.Build(b, model)) return false;
         int fb = SceneDb.ObjPartFirst[b.Index];
-        if (fb == fa || fb < fa + 3) return false;   // 3 parts round up to a 4-slot chunk
+        if (Math.Abs(fb - fa) < 4) return false;   // 3 parts round up to disjoint 4-slot chunks regardless of LIFO bin order
         PartTree.Free(a);
         if (SceneDb.ObjPartCount[a.Index] != 0 || SceneDb.PartModel[fa] != null) return false;
         DbId c = NewObject();

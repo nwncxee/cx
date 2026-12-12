@@ -457,7 +457,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         public BatchRow Row;
         public long PartClock, ObjClock;
-        public int RecGen, Enroll, Part, ComposeGen;
+        public int RecGen, Enroll, Part, ComposeGen, LodEpoch;
         public bool Valid;
     }
     /// <summary>One per ownership slot, so the worst case is resident rather than allocated in the walk.</summary>
@@ -477,7 +477,7 @@ public sealed unsafe partial class AlloyRenderer
             && s.RecGen == _recEpoch && g.RecGen == _recEpoch && s.Enroll == g.EnrollGen && g.RecEnroll == g.EnrollGen
             && _recTexStamp[i] == _stageTexSerial && _recTexStamp[i] != 0
             && (uint)o < (uint)SceneDb.MaxObjects && SceneDb.ObjUnseen[o].Amount == 0f && !SceneDb.ObjUnseen[o].In
-            && _oBone[i] < 0 && DbAnim.ComposeCount[o] == s.ComposeGen
+            && _oBone[i] < 0 && DbAnim.ComposeCount[o] == s.ComposeGen && s.LodEpoch == MeshArena.LodEpoch
             && SceneDb.Parts.MarkAt(part) <= s.PartClock
             && SceneDb.Objects.MarkAt(o) <= s.ObjClock
             && ((!FluidWater.HasAnyWet && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0)
@@ -519,6 +519,7 @@ public sealed unsafe partial class AlloyRenderer
         s.Row = row;
         s.PartClock = _settledAt.Part; s.ObjClock = _settledAt.Obj;
         s.RecGen = g.RecGen; s.Enroll = g.RecEnroll; s.Part = row.Item; s.ComposeGen = DbAnim.ComposeCount[o];
+        s.LodEpoch = MeshArena.LodEpoch;
         s.Valid = true;
     }
 
