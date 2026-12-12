@@ -84,6 +84,20 @@ CX reads glTF-style physically based parameters alongside stock `.mtr` fields:
 | `parameter float CxEmissiveStrength 8` | `0`–`100` | `1` | HDR multiplier on the self-illumination map (`texture5`). |
 | `parameter int NWN_ALPHA_MODE 2` | `2` | — | Draws cut-out textures with alpha-to-coverage instead of a hard `0.2` alpha cutoff (ideal for hair cards, fur, foliage, and chains). |
 
+## Fluid & river flow
+
+When Alloy's [Fluid Simulation](fluid-simulation.md) (`water.fluid`) is enabled, water materials can opt into flowing rivers, rapids, calm pools, or forced ocean swells using `cx_fluid_*` parameters and an optional `texture12` RG flowmap:
+
+```text
+parameter float cx_fluid_flow 0.65 -0.75 1.15
+parameter int cx_fluid_flow_space 0
+parameter int cx_fluid_mode 0
+parameter float cx_fluid_turbulence 0.55
+parameter float cx_fluid_foam 0.75
+```
+
+See [Fluid Simulation — Opt-in river and flow materials](fluid-simulation.md#opt-in-river-and-flow-materials-mtr) for the full parameter reference, flow spaces (`channel`, `local`, `world`, `uv`), and `texture12` flowmap layout.
+
 For the full materials specification — including examples and how every parameter interacts with stock `.mtr` texture slots — see [`docs/spec/materials.md`](https://github.com/nwncxee/cx/blob/main/docs/spec/materials.md).
 
 Next: building server interfaces? Start with [Server NUI Primitives](../server/nui-primitives.md). Writing shaders? Head to [Custom Shaders](../shaders/index.md).
