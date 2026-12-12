@@ -179,6 +179,9 @@ internal static class TextureSlots
     /// below is spent in the lit bracket -- and declared with <c>layout(binding)</c> in <c>cx_plt.glsl</c>,
     /// which IS the unit: nothing assigns it by name.</summary>
     internal const uint PltPalette = 19;
+    /// <summary>Baked 128x128 2D Laplace channel-flow velocity field (<c>uFlFlowField</c>, RGBA16F),
+    /// read by <c>cx_flwater_fs</c> and <c>cx_flrip_cs</c> so rivers bend smoothly around banks with zero tile seams.</summary>
+    internal const uint FluidFlowField = 20;
 
     /// <summary>The volumetric fog's integrated volume (<see cref="FogVolume"/>), read by every stage that fogs, and its
     /// lighting pass's history between the two dispatches. Past the per-stage budget's indices on purpose: every unit

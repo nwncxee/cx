@@ -39,7 +39,7 @@ public sealed unsafe partial class AlloyRenderer
         public int FlowLoc = -1, FlowTuneLoc = -1;
         public readonly Dictionary<string, TexId> FlowMapCache = new(StringComparer.OrdinalIgnoreCase);
 
-        public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, RipCs, PartCs;
+        public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, FlowIterCs, FlowGradCs, RipCs, PartCs;
         public VkProg? PartProg;
         public PipelineId PartPipe;
         public int PartVpLoc = -1, PartViewLoc = -1, PartCamRightLoc = -1, PartCamUpLoc = -1;
@@ -59,8 +59,10 @@ public sealed unsafe partial class AlloyRenderer
         public bool FftInitialized;
 
         public ImageId SolidDep, WaterDep, Obstacle;
-        public int ObsSize, ObsMoves;
-        public bool ObsCaptured, ObsFailed;
+        public ImageId FlowPotA, FlowPotB, FlowField;
+        public int ObsSize, ObsMoves, FlowMoves;
+        public bool ObsCaptured, ObsFailed, FlowSolved, FlowFailed;
+        public Vector2 FlowSolvedBias;
         public readonly PipelineId[] ObsPipes = new PipelineId[MeshArena.Formats];
         public VkProg? ObsDepthProg;
         public BufferId ObsSlots;
@@ -129,6 +131,8 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref s.FftVCs);
         VkDefStageFree(vk, ref s.FftPackCs);
         VkDefStageFree(vk, ref s.ObsCs);
+        VkDefStageFree(vk, ref s.FlowIterCs);
+        VkDefStageFree(vk, ref s.FlowGradCs);
         VkDefStageFree(vk, ref s.RipCs);
         VkDefStageFree(vk, ref s.PartCs);
         for (int f = 0; f < s.ObsPipes.Length; f++)
@@ -144,6 +148,7 @@ public sealed unsafe partial class AlloyRenderer
         s.FftInitialized = false;
         s.FftFailed = false;
         s.ObsFailed = false;
+        s.FlowFailed = false;
         s.SimFailed = false;
         s.PartFailed = false;
         s.WaterFailed = false;
@@ -158,6 +163,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.H0.IsNull && s.SpecA.IsNull && s.SpecB.IsNull
             && s.OceanC0.IsNull && s.OceanC0N.IsNull && s.OceanC1.IsNull
             && s.SimA.IsNull && s.SimB.IsNull && s.SolidDep.IsNull && s.WaterDep.IsNull && s.Obstacle.IsNull
+            && s.FlowPotA.IsNull && s.FlowPotB.IsNull && s.FlowField.IsNull
             && s.ObsSlots.IsNull && s.SubdivVbo.IsNull
             && s.Ubo.IsNull && s.PartsBuf.IsNull && s.CmdBuf.IsNull)
             return;
@@ -172,6 +178,9 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(s.SolidDep); s.SolidDep = default;
         vk.Destroy(s.WaterDep); s.WaterDep = default;
         vk.Destroy(s.Obstacle); s.Obstacle = default;
+        vk.Destroy(s.FlowPotA); s.FlowPotA = default;
+        vk.Destroy(s.FlowPotB); s.FlowPotB = default;
+        vk.Destroy(s.FlowField); s.FlowField = default;
         vk.Destroy(s.ObsSlots); s.ObsSlots = default; s.ObsSlotCap = 0;
         vk.Destroy(s.SubdivVbo); s.SubdivVbo = default; s.SubdivVboCap = 0;
         vk.Destroy(s.Ubo); s.Ubo = default; s.UboCap = 0;
@@ -185,6 +194,9 @@ public sealed unsafe partial class AlloyRenderer
         s.ObsSize = 0;
         s.ObsMoves = 0;
         s.ObsCaptured = false;
+        s.FlowMoves = 0;
+        s.FlowSolved = false;
+        s.FlowSolvedBias = default;
         s.SubdivSig = 0;
         s.SubdivRunCount = 0;
         s.SubdivVertCount = 0;
@@ -209,6 +221,8 @@ public sealed unsafe partial class AlloyRenderer
         _vkFluid.PartsCleared = false;
         _vkFluid.FftInitialized = false;
         _vkFluid.ObsCaptured = false;
+        _vkFluid.FlowSolved = false;
+        _vkFluid.FlowSolvedBias = default;
         _vkFluid.SubdivReady = false;
         _vkFluid.SubdivSig = 0;
         _vkFluid.SubdivRunCount = 0;
@@ -249,6 +263,10 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The solid-only top-down obstacle heightmap (<c>R=solidTopZ, G=wallNx, B=wallNy, A=wallEdge</c>), or null until captured.</summary>
     private static ImageId VkFluidSampleObstacle()
         => _vkFluid.LinearClamp.IsNull || !_vkFluid.ObsCaptured ? default : _vkFluid.Obstacle;
+
+    /// <summary>The baked 128x128 2D Laplace channel-flow velocity field (<c>RG=unitFlow, B=speedBoost, A=wetMask</c>), or null until solved.</summary>
+    private static ImageId VkFluidSampleFlowField()
+        => _vkFluid.LinearClamp.IsNull || !_vkFluid.FlowSolved ? default : _vkFluid.FlowField;
 
     /// <summary>Ensure the fluid water surface program (<see cref="VkPrograms.Id.WaterFluid"/>), samplers, and vertex layout exist.</summary>
     private static bool VkFluidWaterProgramEnsure(VkBackend vk, ExtenderLog log)
@@ -332,7 +350,7 @@ public sealed unsafe partial class AlloyRenderer
         float speed = flow.Z;
         if (speed < 0.01f) return Vector2.Zero;
         int space = (int)MathF.Round(flow.W);
-        if (space == 2) // world XY
+        if (space == 0 || space == 2) // channel global bias or raw world XY
             return new Vector2(flow.X * speed, flow.Y * speed);
         if (space == 1) // mesh-local XY
         {
@@ -340,7 +358,7 @@ public sealed unsafe partial class AlloyRenderer
             float len = MathF.Sqrt(dW.X * dW.X + dW.Y * dW.Y);
             return len > 1e-4f ? new Vector2(dW.X * (speed / len), dW.Y * (speed / len)) : Vector2.Zero;
         }
-        // space == 0 (UV space): accumulate dP/du and dP/dv over horizontal triangles.
+        // space == 3 (explicit UV ribbon space): accumulate dP/du and dP/dv over horizontal triangles.
         if (strideFloats < 8 || idxCount < 3) return Vector2.Zero;
         Vector2 sumDir = Vector2.Zero;
         for (int t = 0; t + 2 < idxCount; t += 3)
@@ -694,6 +712,16 @@ public sealed unsafe partial class AlloyRenderer
                 log.Always("AlloyRenderer: vk fluid obstacle compute stage did not build (logged above) -- obstacle heightmap skipped");
             }
         }
+        if (!s.FlowFailed && (s.FlowIterCs == null || s.FlowGradCs == null))
+        {
+            s.FlowIterCs ??= VkDefBuild(vk, FluidWater.ShdFlowIterCs, null, "vk fluid flow iter", log);
+            s.FlowGradCs ??= VkDefBuild(vk, FluidWater.ShdFlowGradCs, null, "vk fluid flow grad", log);
+            if (s.FlowIterCs == null || s.FlowGradCs == null)
+            {
+                s.FlowFailed = true;
+                log.Always("AlloyRenderer: vk fluid channel-flow compute stages did not build (logged above) -- channel flow fallback active");
+            }
+        }
         if (s.RipCs == null && !s.SimFailed)
         {
             s.RipCs = VkDefBuild(vk, FluidWater.ShdRipCs, null, "vk fluid rip", log);
@@ -759,6 +787,29 @@ public sealed unsafe partial class AlloyRenderer
                  && vk.MovedBack(ref s.ObsMoves, s.SolidDep, s.WaterDep, s.Obstacle))
         {
             s.ObsCaptured = false;
+            s.FlowSolved = false;
+        }
+
+        // Baked 128x128 2D Laplace channel potential-flow buffers (runs ONLY when obstacle map captures: 0.00 ms/frame).
+        if (!s.FlowFailed && (s.FlowPotA.IsNull || s.FlowPotB.IsNull || s.FlowField.IsNull))
+        {
+            vk.Destroy(s.FlowPotA);
+            vk.Destroy(s.FlowPotB);
+            vk.Destroy(s.FlowField);
+            const int fn = FluidWater.FlowFieldSize;
+            s.FlowPotA = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg32F, fn, fn, 1, 1, 1, 1,
+                                                      ImageUse.Storage | ImageUse.Sampled | ImageUse.CopyDst, "vk fluid flow pot a"));
+            s.FlowPotB = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg32F, fn, fn, 1, 1, 1, 1,
+                                                      ImageUse.Storage | ImageUse.Sampled, "vk fluid flow pot b"));
+            s.FlowField = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, fn, fn, 1, 1, 1, 1,
+                                                       ImageUse.Storage | ImageUse.Sampled, "vk fluid flow field"));
+            s.FlowMoves = 0;
+            s.FlowSolved = false;
+        }
+        else if (!s.FlowPotA.IsNull && !s.FlowPotB.IsNull && !s.FlowField.IsNull
+                 && vk.MovedBack(ref s.FlowMoves, s.FlowPotA, s.FlowPotB, s.FlowField))
+        {
+            s.FlowSolved = false;
         }
 
         // Interactive local ripple/wake ping-pong grid.
@@ -924,9 +975,19 @@ public sealed unsafe partial class AlloyRenderer
             }
         }
 
-        // ---- 1b. Solid-Only Top-Down Obstacle Heightmap (0.00 ms when standing still) --------------
+        // ---- 1b. Solid-Only Top-Down Obstacle Heightmap & Baked 2D Channel Flow (0.00 ms when standing still) ----
         if (needObs)
             VkFluidCaptureObstacle(vk, cl, s, c, obsOx, obsOy, obsSpan, obsZBot, obsZTop, s.CurrentUboOffset, blockBytes, log);
+
+        if (s.ObsCaptured && !s.FlowFailed && s.FlowIterCs != null && s.FlowGradCs != null
+            && !s.FlowPotA.IsNull && !s.FlowPotB.IsNull && !s.FlowField.IsNull)
+        {
+            Vector2 rawBias = new(lastFb.River.X, lastFb.River.Y);
+            float bLen = rawBias.Length();
+            Vector2 curBias = bLen > 1e-3f ? rawBias / bLen : new Vector2(0.70710678f, -0.70710678f);
+            if (needObs || !s.FlowSolved || Vector2.Dot(curBias, s.FlowSolvedBias) < 0.96f)
+                VkFluidSolveChannelFlow(cl, s, c, s.CurrentUboOffset, blockBytes, curBias);
+        }
 
         // ---- 2. Layered Interactive Ripple & Wake Sim ----------------------------------------------
         if (simCleared)
@@ -971,7 +1032,7 @@ public sealed unsafe partial class AlloyRenderer
             cl.EndLabel();
         }
 
-        Span<ImageId> readFinal = stackalloc ImageId[5];
+        Span<ImageId> readFinal = stackalloc ImageId[6];
         int nRead = 0;
         readFinal[nRead++] = s.SimPing == 0 ? s.SimA : s.SimB;
         if (fftReady)
@@ -982,6 +1043,8 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (s.ObsCaptured && !s.Obstacle.IsNull)
             readFinal[nRead++] = s.Obstacle;
+        if (s.FlowSolved && !s.FlowField.IsNull)
+            readFinal[nRead++] = s.FlowField;
         cl.ReadImages(readFinal[..nRead]);
 
         if (!s.Logged)
@@ -1231,10 +1294,43 @@ public sealed unsafe partial class AlloyRenderer
         return retry;
     }
 
-    /// <summary>Bind set 0 for a fluid water compute stage (FFT ocean, interactive ripple sim, or splash particles).</summary>
+    /// <summary>Solve smooth 2D Laplace/Screened-Poisson channel potential flow over the 128 m obstacle map
+    /// (96 Jacobi iterations on 128x128 RG32F + gradient extraction to RGBA16F; runs only on obstacle capture).</summary>
+    private static void VkFluidSolveChannelFlow(CommandList cl, VkFluidWaterState s, VkColourState c,
+                                                long uboOffset, int uboBytes, Vector2 biasDir)
+    {
+        int iters = RustHost.FluidWaterFlowSolverIters(FluidWater.FlowFieldSize);
+        int groups = FluidWater.FlowFieldSize / 16;
+
+        cl.BeginLabel("fluid channel flow"u8);
+        cl.ClearImage(s.FlowPotA);
+        cl.ReadImages([s.FlowPotA]);
+
+        cl.SetPipeline(s.FlowIterCs!.Pipe);
+        for (int k = 0; k < iters; k++)
+        {
+            ImageId rd = (k & 1) == 0 ? s.FlowPotA : s.FlowPotB;
+            ImageId wr = (k & 1) == 0 ? s.FlowPotB : s.FlowPotA;
+            VkFluidBindCompute(cl, s.FlowIterCs, s, c, uboOffset, uboBytes, default, wr, readFlow: rd);
+            cl.Dispatch(groups, groups);
+            cl.ReadImages([wr]);
+        }
+
+        cl.SetPipeline(s.FlowGradCs!.Pipe);
+        VkFluidBindCompute(cl, s.FlowGradCs, s, c, uboOffset, uboBytes, default, s.FlowField, readFlow: s.FlowPotA);
+        cl.Dispatch(groups, groups);
+        cl.ReadImages([s.FlowField]);
+        cl.EndLabel();
+
+        s.FlowSolved = true;
+        s.FlowSolvedBias = biasDir;
+    }
+
+    /// <summary>Bind set 0 for a fluid water compute stage (FFT ocean, channel flow, interactive ripple sim, or splash particles).</summary>
     private static void VkFluidBindCompute(CommandList cl, VkDefStage st, VkFluidWaterState s, VkColourState c,
                                            long uboOffset, int uboBytes, ImageId readSim,
-                                           ImageId img0, ImageId img1 = default, ImageId img2 = default, ImageId img3 = default)
+                                           ImageId img0, ImageId img1 = default, ImageId img2 = default, ImageId img3 = default,
+                                           ImageId readFlow = default)
     {
         Span<BufferBinding> ubo = stackalloc BufferBinding[4];
         Span<BufferBinding> ssbo = stackalloc BufferBinding[4];
@@ -1285,6 +1381,10 @@ public sealed unsafe partial class AlloyRenderer
                                       ? new ImageBinding(o.Binding, !s.Obstacle.IsNull && s.ObsCaptured ? s.Obstacle : c.Tex2D, clampSmp)
                                   : (o.Name == "uFlSolidDep" || o.Binding == TextureSlots.FluidSolidDep)
                                       ? new ImageBinding(o.Binding, !s.SolidDep.IsNull ? s.SolidDep : c.Tex2D, c.Raw)
+                                  : (o.Name == "uFlFlowField" || o.Binding == TextureSlots.FluidFlowField)
+                                      ? (!readFlow.IsNull
+                                          ? new ImageBinding(o.Binding, readFlow, c.Raw)
+                                          : new ImageBinding(o.Binding, !s.FlowField.IsNull && s.FlowSolved ? s.FlowField : c.Tex2D, clampSmp))
                                   : VkSampled(in o, c, 0);
                     break;
             }

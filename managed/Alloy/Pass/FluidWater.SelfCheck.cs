@@ -617,13 +617,16 @@ internal static partial class FluidWater
                   && MathF.Abs(tW.X - 1.3f) < 1e-4f && tW.Z == 2f && tW.W == 1f,
             $"3-float world-space MTR + texture12 packs normalized flow and flowmap flag (flow={fW}, tune={tW}, map={fmW})");
 
-        // Explicit calm pond override (mode=1) and ocean override (mode=3).
+        // Explicit calm pond override (mode=1), ocean override (mode=3), UV space (3), and solver iteration bounds.
         MtrDef mCalm = MtrDef.Parse("parameter int cx_fluid_mode 1\n"u8, "calm_pond");
         ResolveFlow(mCalm, out _, out Vector4 tCalm, out _);
         MtrDef mOcean = MtrDef.Parse("parameter int cx_fluid_mode 3\n"u8, "open_ocean");
         ResolveFlow(mOcean, out _, out Vector4 tOcean, out _);
-        check.Expect(tCalm.Z == 1f && tOcean.Z == 3f,
-            $"explicit calm (1) and ocean (3) modes stay sticky (calm={tCalm.Z}, ocean={tOcean.Z})");
+        MtrDef mUv = MtrDef.Parse("parameter float cx_fluid_flow 0.0 -1.0 1.2\nparameter int cx_fluid_flow_space 3\n"u8, "uv_ribbon");
+        ResolveFlow(mUv, out Vector4 fUv, out _, out _);
+        int flowIters = RustHost.FluidWaterFlowSolverIters(FlowFieldSize);
+        check.Expect(tCalm.Z == 1f && tOcean.Z == 3f && fUv.W == 3f && flowIters == 96 && (flowIters & 1) == 0,
+            $"explicit calm (1), ocean (3), UV space (3), and even solver iters (96) hold (calm={tCalm.Z}, ocean={tOcean.Z}, uvSpace={fUv.W}, iters={flowIters})");
 
         // Focus river selection packs nearest flowing box velocity into FluidBlock.River.
         Water.Enabled.SetTransient(true);

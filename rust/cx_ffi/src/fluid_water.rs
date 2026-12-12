@@ -10,10 +10,10 @@ use core::mem::size_of;
 use cx_core::fluid_water::{
     FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
     MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut,
-    camera_submerge_frac_milli, camera_underwater_active, pack_fluid_flow_params,
-    pack_wet_ext2_y_f32, quality_spec, step_camera_lens_wet, step_wet_object_f32,
-    subdiv_stride_valid, subdivide_water_triangles, ubo_slice_offset, ubo_slice_stride,
-    underwater_audio_muffle_milli,
+    camera_submerge_frac_milli, camera_underwater_active, fluid_flow_solver_iters,
+    pack_fluid_flow_params, pack_wet_ext2_y_f32, quality_spec, step_camera_lens_wet,
+    step_wet_object_f32, subdiv_stride_valid, subdivide_water_triangles, ubo_slice_offset,
+    ubo_slice_stride, underwater_audio_muffle_milli,
 };
 
 #[inline]
@@ -366,6 +366,12 @@ pub extern "C" fn cx_fluid_camera_underwater_active(
 #[unsafe(no_mangle)]
 pub extern "C" fn cx_fluid_underwater_audio_muffle_milli(submerge_frac_milli: u32) -> u32 {
     underwater_audio_muffle_milli(submerge_frac_milli)
+}
+
+/// Verified even Jacobi iteration count for the 2D Laplace channel-flow solver.
+#[unsafe(no_mangle)]
+pub extern "C" fn cx_fluid_flow_solver_iters(grid_size: u32) -> u32 {
+    fluid_flow_solver_iters(grid_size)
 }
 
 /// Sanitize and pack MTR `cx_fluid_*` parameters into shader-ready `uFlFlow` and `uFlFlowTune`.
@@ -863,6 +869,7 @@ mod tests {
                 ),
                 1
             );
+            assert_eq!(cx_fluid_flow_solver_iters(128), 96);
             assert_eq!(flow_out.flow, [0.0, -1.0, 2.0, 0.0]);
             assert!((flow_out.tune[0] - 0.65).abs() < 1e-5);
             assert!((flow_out.tune[1] - 1.3).abs() < 1e-5);

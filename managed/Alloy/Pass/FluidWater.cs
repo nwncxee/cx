@@ -136,6 +136,7 @@ internal static partial class FluidWater
     internal const int MaxMovers = 16;
     internal const int FftSize = 256;
     internal const int FftTiles = 4;
+    internal const int FlowFieldSize = 128;
     internal const int MaxParticles = 8192;
     internal const float FixedDt = 1f / 60f;
     internal const int MaxSubstepsCap = 3;
@@ -152,6 +153,8 @@ internal static partial class FluidWater
     internal const string ShdFftVCs = "cx_flfft_v_cs";
     internal const string ShdFftPackCs = "cx_flfft_pack_cs";
     internal const string ShdObsCs = "cx_flobs_cs";
+    internal const string ShdFlowIterCs = "cx_flflow_it_cs";
+    internal const string ShdFlowGradCs = "cx_flflow_gr_cs";
     internal const string ShdRipCs = "cx_flrip_cs";
     internal const string ShdPartCs = "cx_flpart_cs";
     internal const string ShdPartVs = "cx_flpart_vs";

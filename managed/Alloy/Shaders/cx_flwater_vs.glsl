@@ -97,11 +97,11 @@ void main()
     }
     else if (flMode == 2 && flowSpd > 0.05 && flatFactor > 0.01)
     {
-        // Subtle positive river riffle height (never clips shallow beds or narrow stream banks).
+        // Gentle subtle river surface heave (max ~1.8 cm, strictly positive so shallow beds never poke through).
         float simT = uFlTime.y;
-        float ph = dot(baseWorld.xy, vec2(1.45, 1.15)) - simT * (2.6 + flowSpd * 1.4);
-        float riff = (0.5 + 0.5 * sin(ph)) * (0.5 + 0.5 * cos(ph * 0.63 + baseWorld.x * 0.9 - baseWorld.y * 0.7));
-        float riffZ = riff * clamp(flowSpd * 0.012 * flowTurb, 0.0, 0.038);
+        float ph = dot(baseWorld.xy, vec2(0.85, 0.72)) - simT * (1.8 + flowSpd * 0.9);
+        float riff = (0.5 + 0.5 * sin(ph)) * (0.5 + 0.5 * cos(ph * 0.61 + baseWorld.x * 0.45 - baseWorld.y * 0.38));
+        float riffZ = riff * clamp(flowSpd * 0.006 * flowTurb, 0.0, 0.018);
         disp = vec3(0.0, 0.0, riffZ + rip.r) * (flatFactor * distFade);
     }
     else

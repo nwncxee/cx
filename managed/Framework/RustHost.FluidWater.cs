@@ -257,6 +257,9 @@ public static unsafe partial class RustHost
         uint lensWetMs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cx_fluid_flow_solver_iters(uint gridSize);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cx_fluid_pack_flow_params(
         float dx,
         float dy,
@@ -503,6 +506,10 @@ public static unsafe partial class RustHost
     /// <summary>Map camera submersion fraction (<c>0..1000</c> milli) to underwater audio muffle intensity (<c>0..1000</c> milli).</summary>
     internal static uint FluidWaterUnderwaterAudioMuffleMilli(uint submergeFracMilli)
         => cx_fluid_underwater_audio_muffle_milli(submergeFracMilli);
+
+    /// <summary>Verified even Jacobi iteration count for the 2D Laplace channel-flow solver.</summary>
+    internal static int FluidWaterFlowSolverIters(int gridSize)
+        => (int)cx_fluid_flow_solver_iters((uint)Math.Max(gridSize, 1));
 
     /// <summary>Sanitize and pack developer-authored <c>cx_fluid_*</c> MTR parameters via Verus-verified Rust.</summary>
     internal static CxFluidFlowParams FluidWaterPackFlowParams(

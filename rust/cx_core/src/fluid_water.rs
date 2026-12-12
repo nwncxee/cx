@@ -62,11 +62,18 @@ pub const FLUID_PART_BYTES: usize = 48;
 // ---- MTR opt-in river & fluid flow parameter domains (Verus-verified) ----
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const FLOW_SPACE_UV: u32 = 0;
+pub const FLOW_SPACE_CHANNEL: u32 = 0;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLOW_SPACE_LOCAL: u32 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLOW_SPACE_WORLD: u32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_SPACE_UV: u32 = 3;
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_FIELD_SIZE: u32 = 128;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const FLOW_SOLVER_ITERS: u32 = 96;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const FLOW_MODE_AUTO: u32 = 0;
@@ -2092,23 +2099,44 @@ pub fn underwater_audio_muffle_milli(submerge_frac_milli: u32) -> u32 {
 
 // ---- Verus-verified MTR river & fluid flow parameter normalization ----
 
-/// Clamp an MTR `cx_fluid_flow_space` integer into `{0=uv, 1=local, 2=world}`.
-/// Out-of-range values default to `FLOW_SPACE_UV` (`0`).
+/// Clamp an MTR `cx_fluid_flow_space` integer into `{0=channel, 1=local, 2=world, 3=uv}`.
+/// Out-of-range values default to `FLOW_SPACE_CHANNEL` (`0`), which solves smooth curved 2D
+/// potential flow along riverbanks with zero NWN tile-rotation seams.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(s =>
     ensures
-        s <= FLOW_SPACE_WORLD,
-        space_raw == 0 ==> s == FLOW_SPACE_UV,
+        s <= FLOW_SPACE_UV,
+        space_raw == 0 ==> s == FLOW_SPACE_CHANNEL,
         space_raw == 1 ==> s == FLOW_SPACE_LOCAL,
         space_raw == 2 ==> s == FLOW_SPACE_WORLD,
-        (space_raw < 0 || space_raw > 2) ==> s == FLOW_SPACE_UV,
+        space_raw == 3 ==> s == FLOW_SPACE_UV,
+        (space_raw < 0 || space_raw > 3) ==> s == FLOW_SPACE_CHANNEL,
 ))]
 pub fn fluid_flow_space_clamp(space_raw: i32) -> u32 {
     if space_raw == 1 {
         FLOW_SPACE_LOCAL
     } else if space_raw == 2 {
         FLOW_SPACE_WORLD
-    } else {
+    } else if space_raw == 3 {
         FLOW_SPACE_UV
+    } else {
+        FLOW_SPACE_CHANNEL
+    }
+}
+
+/// Verified even Jacobi iteration count for the 2D Laplace channel-flow solver so ping-pong
+/// relaxation always terminates cleanly on buffer A with bounded GPU dispatch cost.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(iters =>
+    ensures
+        iters >= 32 && iters <= 128,
+        iters % 2 == 0,
+))]
+pub fn fluid_flow_solver_iters(grid_size: u32) -> u32 {
+    if grid_size <= 64 {
+        64
+    } else if grid_size <= 128 {
+        FLOW_SOLVER_ITERS
+    } else {
+        128
     }
 }
 
@@ -2782,11 +2810,17 @@ mod tests {
 
     #[test]
     fn flow_params_clamp_space_resolve_mode_and_normalize_vectors() {
-        assert_eq!(fluid_flow_space_clamp(0), FLOW_SPACE_UV);
+        assert_eq!(fluid_flow_space_clamp(0), FLOW_SPACE_CHANNEL);
         assert_eq!(fluid_flow_space_clamp(1), FLOW_SPACE_LOCAL);
         assert_eq!(fluid_flow_space_clamp(2), FLOW_SPACE_WORLD);
-        assert_eq!(fluid_flow_space_clamp(-5), FLOW_SPACE_UV);
-        assert_eq!(fluid_flow_space_clamp(99), FLOW_SPACE_UV);
+        assert_eq!(fluid_flow_space_clamp(3), FLOW_SPACE_UV);
+        assert_eq!(fluid_flow_space_clamp(-5), FLOW_SPACE_CHANNEL);
+        assert_eq!(fluid_flow_space_clamp(99), FLOW_SPACE_CHANNEL);
+
+        assert_eq!(fluid_flow_solver_iters(64), 64);
+        assert_eq!(fluid_flow_solver_iters(128), 96);
+        assert_eq!(fluid_flow_solver_iters(256), 128);
+        assert_eq!(fluid_flow_solver_iters(128) % 2, 0);
 
         // Mode auto promotes to river once speed >= 0.05 m/s; explicit modes stay sticky.
         assert_eq!(fluid_flow_mode_resolve(0, 0), FLOW_MODE_AUTO);

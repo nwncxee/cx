@@ -39,11 +39,12 @@ uniform sampler2D uFlOceanC1;  // FFT Cascade 1 detail & vertical vel: (Dz1, Sx1
 uniform sampler2D uFlSim;      // Local interactive ripple/wake/foam clipmap: (h, vh, foam, energy)
 uniform sampler2D uFlObstacle; // Top-down solid obstacle map: (localWaterZ, wallAng, openness, wallEdge)
 uniform sampler2D uFlFlowMap;  // Optional MTR texture12 RG flowmap (RG=dir, B=speed, A=foam)
+uniform sampler2D uFlFlowField;// Baked 128x128 2D Laplace channel-flow field (RG=unitDir, B=Venturi boost, A=wet)
 
 uniform mat4 uView;
 uniform mat4 uProj;
 uniform vec2 uNearFar;
-uniform vec4 uFlFlow;          // xy = unit flow dir, z = speed (m/s), w = space (0=uv, 1=local, 2=world)
+uniform vec4 uFlFlow;          // xy = unit flow dir, z = speed (m/s), w = space (0=channel, 1=local, 2=world, 3=uv)
 uniform vec4 uFlFlowTune;      // x = turbulence, y = foamMult, z = mode (0=auto, 1=calm, 2=river, 3=ocean), w = hasFlowMap
 uniform int uEnvOk;
 uniform int uViz;
@@ -129,8 +130,10 @@ vec2 CxFlCapillarySlope(vec2 worldXY, float t, vec2 windDir, float windMag, floa
     return (gA * (0.048 * aaA) + gB * (0.025 * aaB)) * (windW * openW);
 }
 
-/// Dual-phase cycling flow-advected anisotropic river current ripples & braided eddies.
-/// Uses half-cycle phase resetting so directional currents stream indefinitely with zero texture stretching.
+/// Smooth, distortion-free dual-phase world-space advected glassy river current slopes.
+/// Advects world XY directly along the curved 2D Laplace streamline `flowDir` (never projecting
+/// worldXY onto a spatially varying basis, so 90-degree river bends have ZERO marbling or swirling),
+/// using cosine phase blending and gentle liquid-glass normal gradients (0.04..0.14 rad).
 vec2 CxFlRiverSlope(vec2 worldXY, float t, vec2 flowDir, float speed, float turb, float viewDist, float foot)
 {
     float distFade = 1.0 - smoothstep(32.0, 96.0, viewDist);
@@ -139,53 +142,64 @@ vec2 CxFlRiverSlope(vec2 worldXY, float t, vec2 flowDir, float speed, float turb
     float aaA = clamp(1.0 - smoothstep(0.09, 0.44, foot), 0.0, 1.0) * distFade;
     float aaB = clamp(1.0 - smoothstep(0.032, 0.14, foot), 0.0, 1.0) * (1.0 - smoothstep(18.0, 52.0, viewDist));
 
-    vec2 fPerp = vec2(-flowDir.y, flowDir.x);
-    // Anisotropic stream coordinates: elongated along the current, tighter across for glassy braided river lanes.
-    vec2 pStream = vec2(dot(worldXY, flowDir) * 0.42, dot(worldXY, fPerp) * 0.92);
-
-    float cycleRate = clamp(0.18 + speed * 0.16, 0.18, 0.95);
+    // Calm ~3.6 s advection cycle with smooth cosine crossfade (zero visible pulsing or texture stretching).
+    float cycleRate = clamp(0.20 + speed * 0.075, 0.20, 0.48);
     float ph0 = fract(t * cycleRate);
     float ph1 = fract(t * cycleRate + 0.5);
-    float blend = abs(2.0 * ph0 - 1.0);
-    float travel = speed / max(cycleRate, 0.1);
+    float blend = 0.5 - 0.5 * cos(6.2831853 * ph0);
+    float travel = clamp(speed / max(cycleRate, 0.15), 0.4, 4.2) * 0.52;
 
-    const float eps = 0.038;
+    // Layer 1: Broad cohesive glassy river swells (~2.4 m scale, wide eps for silky liquid curvature).
+    const float scA = 0.24;
+    const float epsA = 0.095;
     vec2 gA = vec2(0.0);
     if (aaA > 1e-3)
     {
-        vec2 q0 = pStream - vec2(ph0 * travel * 0.42, 0.0);
-        vec2 q1 = pStream - vec2(ph1 * travel * 0.42, 0.0) + vec2(3.7, 5.3);
-        float a0 = texture(uNoise, q0 * 0.58).r;
-        vec2 d0 = vec2(texture(uNoise, (q0 + vec2(eps, 0.0)) * 0.58).r - a0,
-                       texture(uNoise, (q0 + vec2(0.0, eps)) * 0.58).r - a0) * (1.0 / eps);
-        float a1 = texture(uNoise, q1 * 0.58).r;
-        vec2 d1 = vec2(texture(uNoise, (q1 + vec2(eps, 0.0)) * 0.58).r - a1,
-                       texture(uNoise, (q1 + vec2(0.0, eps)) * 0.58).r - a1) * (1.0 / eps);
+        vec2 q0 = (worldXY - flowDir * (ph0 * travel)) * scA;
+        vec2 q1 = (worldXY - flowDir * (ph1 * travel)) * scA + vec2(3.71, 5.19);
+        float a0 = texture(uNoise, q0).r;
+        vec2 d0 = vec2(texture(uNoise, q0 + vec2(epsA, 0.0)).r - a0,
+                       texture(uNoise, q0 + vec2(0.0, epsA)).r - a0) * (1.0 / epsA);
+        float a1 = texture(uNoise, q1).r;
+        vec2 d1 = vec2(texture(uNoise, q1 + vec2(epsA, 0.0)).r - a1,
+                       texture(uNoise, q1 + vec2(0.0, epsA)).r - a1) * (1.0 / epsA);
         gA = mix(d0, d1, blend) * aaA;
     }
 
+    // Layer 2: Crisp fine downstream shimmer (~0.95 m scale, slightly faster phase for natural wave dispersion).
+    const float scB = 0.58;
+    const float epsB = 0.085;
     vec2 gB = vec2(0.0);
     if (aaB > 1e-3)
     {
-        float phB0 = fract(t * cycleRate * 1.45 + 0.25);
-        float phB1 = fract(t * cycleRate * 1.45 + 0.75);
-        float bBlend = abs(2.0 * phB0 - 1.0);
-        vec2 pFine = vec2(dot(worldXY, flowDir) * 0.95, dot(worldXY, fPerp) * 1.65);
-        vec2 r0 = pFine - vec2(phB0 * travel * 0.65, 0.0) + vec2(1.9, 2.3);
-        vec2 r1 = pFine - vec2(phB1 * travel * 0.65, 0.0) + vec2(6.1, 4.7);
-        float b0 = texture(uNoise, r0 * 0.85).r;
-        vec2 e0 = vec2(texture(uNoise, (r0 + vec2(eps, 0.0)) * 0.85).r - b0,
-                       texture(uNoise, (r0 + vec2(0.0, eps)) * 0.85).r - b0) * (1.0 / eps);
-        float b1 = texture(uNoise, r1 * 0.85).r;
-        vec2 e1 = vec2(texture(uNoise, (r1 + vec2(eps, 0.0)) * 0.85).r - b1,
-                       texture(uNoise, (r1 + vec2(0.0, eps)) * 0.85).r - b1) * (1.0 / eps);
+        float phB0 = fract(t * cycleRate * 1.35 + 0.25);
+        float phB1 = fract(t * cycleRate * 1.35 + 0.75);
+        float bBlend = 0.5 - 0.5 * cos(6.2831853 * phB0);
+        float travelB = travel * 0.72;
+        vec2 fPerp = vec2(-flowDir.y, flowDir.x);
+        vec2 r0 = (worldXY - (flowDir * 0.94 + fPerp * 0.16) * (phB0 * travelB)) * scB + vec2(1.93, 2.41);
+        vec2 r1 = (worldXY - (flowDir * 0.94 - fPerp * 0.16) * (phB1 * travelB)) * scB + vec2(6.17, 4.83);
+        float b0 = texture(uNoise, r0).r;
+        vec2 e0 = vec2(texture(uNoise, r0 + vec2(epsB, 0.0)).r - b0,
+                       texture(uNoise, r0 + vec2(0.0, epsB)).r - b0) * (1.0 / epsB);
+        float b1 = texture(uNoise, r1).r;
+        vec2 e1 = vec2(texture(uNoise, r1 + vec2(epsB, 0.0)).r - b1,
+                       texture(uNoise, r1 + vec2(0.0, epsB)).r - b1) * (1.0 / epsB);
         gB = mix(e0, e1, bBlend) * aaB;
     }
 
-    vec2 localG = gA * 0.095 + gB * 0.048;
-    float amp = clamp(0.45 + speed * 0.42, 0.35, 1.85) * turb;
-    // Rotate stream-frame slope back into world XY.
-    return (flowDir * (localG.x * 0.72) + fPerp * (localG.y * 1.15)) * amp;
+    // Elongate slopes smoothly in GRADIENT space (zero coordinate distortion on bends!) and keep liquid-glass amplitude.
+    vec2 rawG = gA * 0.022 + gB * 0.011;
+    vec2 fPerp = vec2(-flowDir.y, flowDir.x);
+    float gAlong = dot(rawG, flowDir);
+    float gAcross = dot(rawG, fPerp);
+    vec2 anisoG = flowDir * (gAlong * 0.68) + fPerp * (gAcross * 1.18);
+
+    float amp = clamp(0.45 + speed * 0.34, 0.40, 1.35) * turb;
+    vec2 slope = anisoG * amp;
+    float sl = length(slope);
+    if (sl > 0.24) slope *= 0.24 / sl;
+    return slope;
 }
 
 /// Scrolling flow slope for tilted/vertical waterfalls only (never used on flat ocean water).
@@ -359,7 +373,32 @@ void main()
 
         int flowSpace = int(uFlFlow.w + 0.5);
         vec2 worldFlowDir = vec2(0.0);
-        if (flowSpace == 2)
+        if (flowSpace == 0)
+        {
+            // Channel mode (default): sample baked 2D Laplace potential-flow velocity field so rivers
+            // bend smoothly around banks, peninsulas, and piers with zero NWN tile-rotation seams.
+            vec2 fUv = CxFluidObsUv(vBaseXY);
+            float fMask = CxFluidObsMask(fUv);
+            vec2 fallbackDir = dot(localFlowDir, localFlowDir) > 1e-4 ? localFlowDir : vec2(0.70710678, -0.70710678);
+            if ((uFlCounts.z & 8) != 0 && fMask > 1e-3)
+            {
+                vec4 cf = textureLod(uFlFlowField, clamp(fUv, vec2(0.004), vec2(0.996)), 0.0);
+                if (!any(isnan(cf)) && !any(isinf(cf)) && dot(cf.xy, cf.xy) > 1e-4)
+                {
+                    worldFlowDir = mix(fallbackDir, normalize(cf.xy), fMask);
+                    speedScale *= mix(1.0, clamp(cf.z, 0.72, 1.32), fMask);
+                }
+                else
+                {
+                    worldFlowDir = fallbackDir;
+                }
+            }
+            else
+            {
+                worldFlowDir = fallbackDir;
+            }
+        }
+        else if (flowSpace == 2)
         {
             worldFlowDir = localFlowDir;
         }
@@ -370,7 +409,7 @@ void main()
         }
         else
         {
-            // Screen-space UV cotangent frame follows tile rotations & curved stream ribbons with zero extra vertex streams.
+            // space == 3 (explicit UV ribbon): screen-space cotangent frame for custom curved ribbon meshes.
             vec3 dPdx = dFdx(vWorld);
             vec3 dPdy = dFdy(vWorld);
             vec2 dUdx = dFdx(vUV);
@@ -448,8 +487,8 @@ void main()
     }
 
     // Smooth wind- & fetch-scaled surface ripples (suppressed on calm/river overrides in favor of river current ripples).
-    vec2 capSlope = (flatFactor > 0.01 && flMode != 1)
-        ? CxFlCapillarySlope(vBaseXY, simT, windDir, windMag, flMode == 2 ? 0.14 : effOpenness, viewDist, foot)
+    vec2 capSlope = (flatFactor > 0.01 && flMode != 1 && flMode != 2)
+        ? CxFlCapillarySlope(vBaseXY, simT, windDir, windMag, effOpenness, viewDist, foot)
         : vec2(0.0);
     if (flatFactor > 0.01 && effFlowSpeed > 0.03)
         capSlope += CxFlRiverSlope(vBaseXY, simT, flowDir, effFlowSpeed, flowTurb, viewDist, foot);
@@ -740,20 +779,20 @@ void main()
         float shoreBand = (1.0 - smoothstep(0.0, 0.38, vertDepth)) * flatFactor * min(surfEnergy, 1.0);
         float contactMask = max(shoreBand, obsEdge * (0.82 * min(surfEnergy, 1.0))) * flatFactor;
 
-        // Automatic river whitewater: upstream rock/pier impact collar, downstream wake, shallow Froude rapids, and flowmap mask.
+        // Automatic river whitewater: strictly where physics demands it — protruding rocks/piers facing
+        // straight into a brisk current, shallow high-speed shoals/rapids, or author-painted flowmap foam.
+        // Smooth parallel snowbanks/earth banks (dot(flowDir, -obsWallN) ~ 0) stay clean and crystal-clear!
         float riverFoamMask = 0.0;
-        if ((flowSpeed > 0.15 || flowMapFoam > 0.05) && flatFactor > 0.01)
+        if ((flowSpeed > 0.35 || flowMapFoam > 0.05) && flatFactor > 0.01)
         {
-            float spdGate = smoothstep(0.20, 1.85, flowSpeed);
             float hasWallN = dot(obsWallN, obsWallN) > 0.05 ? 1.0 : 0.0;
-            float upstreamHit = hasWallN > 0.5 ? clamp(dot(flowDir, -obsWallN) * 0.85 + 0.25, 0.0, 1.0) : 0.45;
-            float downWake = hasWallN > 0.5 ? clamp(dot(flowDir, obsWallN) * 0.65 + 0.15, 0.0, 1.0) : 0.20;
-            float bankCollar = obsEdge * (0.58 * upstreamHit + 0.32 * downWake) * spdGate;
-            float shallowRapids = (1.0 - smoothstep(0.06, 0.52, vertDepth))
-                                * smoothstep(0.55, 2.20, flowSpeed) * clamp(flowTurb, 0.2, 2.0) * 0.68;
-            float channelStreaks = smoothstep(1.35, 3.40, effFlowSpeed) * clamp(flowTurb, 0.2, 2.0) * 0.34;
-            riverFoamMask = clamp(max(max(bankCollar, shallowRapids), max(channelStreaks, flowMapFoam))
-                                  * flowFoamMult * flatFactor, 0.0, 1.25);
+            float directHit = hasWallN > 0.5 ? smoothstep(0.45, 0.86, dot(flowDir, -obsWallN)) : 0.0;
+            float rockCollar = smoothstep(0.32, 0.76, obsEdge) * directHit * smoothstep(0.95, 2.25, flowSpeed) * 0.72;
+            float shallowRapids = (1.0 - smoothstep(0.04, 0.30, vertDepth))
+                                * smoothstep(1.35, 2.75, effFlowSpeed) * clamp(flowTurb, 0.2, 2.0) * 0.45;
+            float torrentStreaks = smoothstep(2.05, 3.80, effFlowSpeed) * clamp(flowTurb, 0.2, 2.0) * 0.32;
+            riverFoamMask = clamp(max(max(rockCollar, shallowRapids), max(torrentStreaks, flowMapFoam))
+                                  * flowFoamMult * flatFactor, 0.0, 1.15);
         }
 
         // Per-pixel persistent FFT whitecap & trailing wake field (covers entire open sea to the horizon).
@@ -778,11 +817,15 @@ void main()
             float riverFoam = 0.0;
             if (riverFoamMask > 0.03)
             {
-                vec2 rPerp = vec2(-flowDir.y, flowDir.x);
-                vec2 pRiv = vec2(dot(vBaseXY, flowDir) * 0.24 - simT * max(effFlowSpeed * 0.42, 0.15),
-                                 dot(vBaseXY, rPerp) * 0.92);
-                float rStreak = 1.0 - abs(texture(uNoise, pRiv + foamWarp * 0.22).r * 2.0 - 1.0);
-                riverFoam = riverFoamMask * smoothstep(0.18, 0.78, lace * (0.58 + 0.58 * rStreak)) * 1.05;
+                // World-space advected froth wisps (never dot(vBaseXY, flowDir), so curved bends never swirl).
+                float rfPh0 = fract(simT * 0.32);
+                float rfPh1 = fract(simT * 0.32 + 0.5);
+                float rfBlend = 0.5 - 0.5 * cos(6.2831853 * rfPh0);
+                float rfTr = clamp(effFlowSpeed * 0.95, 0.3, 2.6);
+                float n0 = texture(uNoise, (vBaseXY - flowDir * (rfPh0 * rfTr)) * 0.36).r;
+                float n1 = texture(uNoise, (vBaseXY - flowDir * (rfPh1 * rfTr)) * 0.36 + vec2(3.1, 4.7)).r;
+                float rStreak = 1.0 - abs(mix(n0, n1, rfBlend) * 2.0 - 1.0);
+                riverFoam = riverFoamMask * smoothstep(0.24, 0.80, lace * (0.55 + 0.55 * rStreak)) * 0.95;
             }
 
             // Source 3: Open-sea breaking whitecap crowns + wind-stretched lingering foam trails (Langmuir veils).
@@ -811,12 +854,12 @@ void main()
             float rawFoam = clamp((max(max(advFoam, contactFoam), max(crestFoam, riverFoam)) + fallFoam) * foamGain, 0.0, 1.35);
             foamAlpha = clamp(smoothstep(0.16, 0.84, rawFoam * (0.44 + 0.88 * lace)) * min(rawFoam, 1.0), 0.0, 0.86);
 
-            // Crisp cellular foam lit by sun + ambient + warm firelight (golden-cream near braziers, silvery-white offshore).
+            // Crisp cellular foam lit by sun + ambient + warm firelight (golden-cream near braziers, clean bright white in snow/daylight).
             float sunFoam = clamp(dot(upN, uAreaDir) * 0.65 + 0.35, 0.0, 1.0);
-            float frothShade = mix(0.84, 1.14, lace);
-            vec3 foamAlbedo = mix(vec3(0.84, 0.90, 0.94), waterBase.rgb * 0.22 + vec3(0.72), 0.16) * frothShade;
-            vec3 foamSkyFill = envFallback * 0.16;
-            foamLit = foamAlbedo * (uAreaDiffuse * (sunFoam * sunVis) + pointDiffuse * 1.12 + uAreaAmbient * 1.15 + foamSkyFill);
+            float frothShade = mix(0.88, 1.14, lace);
+            vec3 foamAlbedo = mix(vec3(0.88, 0.93, 0.96), waterBase.rgb * 0.18 + vec3(0.78), 0.14) * frothShade;
+            vec3 foamSkyFill = envFallback * 0.20;
+            foamLit = foamAlbedo * (uAreaDiffuse * (sunFoam * sunVis) + pointDiffuse * 1.12 + uAreaAmbient * 1.22 + foamSkyFill);
         }
     }
 

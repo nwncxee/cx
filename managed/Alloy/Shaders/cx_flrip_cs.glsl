@@ -14,6 +14,7 @@ uniform sampler2D uFlOceanC0;   // FFT Cascade 0: (Dx0, Dy0, Dz0, fold)
 uniform sampler2D uFlOceanC0N;  // FFT Cascade 0: (sx0, sy0, Vx0, Vy0)
 uniform sampler2D uFlOceanC1;   // FFT Cascade 1: (Dz1, Sx1, Sy1, Vz0)
 uniform sampler2D uFlObstacle;  // Top-down obstacle & fetch map: dry=(solidZ,0,0,-1), wet=(localWaterZ,wallAng,openness,wallEdge>=0)
+uniform sampler2D uFlFlowField; // Baked 128x128 2D Laplace channel-flow field (RG=unitDir, B=Venturi boost, A=wet)
 
 #include "cx_fluidblk.glsl"
 #include "cx_impulses.glsl"
@@ -147,9 +148,25 @@ void main()
     float openness = obsReady ? clamp(obs.b, 0.0, 1.0) : 1.0;
     float wallEdge = obsReady ? clamp(obs.a, 0.0, 1.0) : 0.0;
 
-    // Focus-area river velocity (from MTR-authored rivers near the player), slowed by bank friction.
+    // Focus-area river velocity following the baked 2D Laplace channel streamlines (slowed by bank friction).
     float riverBankSlow = mix(1.0, 0.42, wallEdge);
+    float rawRiverSpd = length(uFlRiver.xy);
     vec2 riverVel = uFlRiver.xy * riverBankSlow;
+    if (obsReady && rawRiverSpd > 0.05)
+    {
+        vec2 fUv = CxFluidObsUv(worldXY);
+        float fMask = CxFluidObsMask(fUv);
+        if (fMask > 1e-3)
+        {
+            vec4 cf = textureLod(uFlFlowField, clamp(fUv, vec2(0.004), vec2(0.996)), 0.0);
+            if (!any(isnan(cf)) && !any(isinf(cf)) && dot(cf.xy, cf.xy) > 1e-4)
+            {
+                vec2 curDir = normalize(mix(uFlRiver.xy / rawRiverSpd, normalize(cf.xy), fMask));
+                float curSpd = rawRiverSpd * mix(1.0, clamp(cf.z, 0.72, 1.32), fMask) * riverBankSlow;
+                riverVel = curDir * curSpd;
+            }
+        }
+    }
     float riverSpd = length(riverVel);
     float riverFoamMult = clamp(uFlRiver.w, 0.0, 2.0);
 
@@ -439,14 +456,14 @@ void main()
             foamAdd += clamp((slosh - 0.06) * 2.4, 0.0, 2.6) * (wallEdge * openness);
     }
 
-    // (i-b) River current colliding with upstream faces of rocks, piers, and banks -> advected wake foam trails.
-    if (obsReady && riverSpd > 0.25 && wallEdge > 0.20 && riverFoamMult > 0.01)
+    // (i-b) Fast river current colliding head-on with protruding rocks/piers (smooth parallel banks stay clean).
+    if (obsReady && riverSpd > 0.85 && wallEdge > 0.32 && riverFoamMult > 0.01 && wallNLen > 1e-3)
     {
         vec2 rDir = riverVel / riverSpd;
-        float rockHit = wallNLen > 1e-3 ? clamp(dot(rDir, -wallN) * 0.85 + 0.22, 0.0, 1.0) : 0.35;
-        float rTarget = clamp((riverSpd - 0.20) * 0.42 * rockHit * wallEdge * riverFoamMult, 0.0, 0.72);
+        float rockHit = smoothstep(0.48, 0.88, dot(rDir, -wallN));
+        float rTarget = clamp((riverSpd - 0.80) * 0.36 * rockHit * wallEdge * riverFoamMult, 0.0, 0.62);
         if (rTarget > 0.04)
-            foamAdd += (rTarget * 2.2) * max(0.0, 1.0 - prevFoam / max(rTarget, 0.05));
+            foamAdd += (rTarget * 2.0) * max(0.0, 1.0 - prevFoam / max(rTarget, 0.05));
     }
 
     // (ii) Waves washing over half-submerged beams, rocks, and ledges inside open water.
