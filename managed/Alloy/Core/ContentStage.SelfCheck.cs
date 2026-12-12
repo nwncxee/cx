@@ -529,7 +529,8 @@ internal static partial class ContentStage
                      $"a vertex stage writing gl_Layer is not refused, or one naming it in a comment is ({layer.Refused} / {layerNote.Refused})");
         Hostile(check);
         // Helper parameter shadowing a custom uniform name must not macro-expand into a syntax error, and
-        // ApplyTargetGroundHighlighting must be provided as a guarded stub by cx_content_f.
+        // ApplyTargetGroundHighlighting must be provided as a guarded stub by cx_content_f when no server
+        // inc_target.shd preceded it, and suppressed via CX_CON_HAS_* when one already defined it ahead.
         Result shadow = Plain("cx_fixshadow");
         check.Expect(shadow.Refused == null
                      && shadow.Host.Contains("float rowSkin;")
@@ -537,6 +538,16 @@ internal static partial class ContentStage
                      && !shadow.Host.Contains("#define rowSkin ")
                      && shadow.Host.Contains("void ApplyTargetGroundHighlighting(inout vec4 c)"),
                      $"parameter-shadowing or target-highlight stub check failed: {shadow.Refused}");
+        const string SplicedTargetAhead = "vec3 ApplyColorSpace(vec3 c) { return c; }\n"
+                                        + "vec3 RevertColorSpace(vec3 c) { return c; }\n"
+                                        + "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor) {}\n";
+        Result withTarget = Translate("cx_fixture", true, FixtureText, AlloyRenderer.ContentEnvFs,
+                                      AlloyRenderer.VanillaEnvDefs, SplicedTargetAhead, 8193, 37);
+        check.Expect(withTarget.Refused == null
+                     && withTarget.Host.Contains("#define CX_CON_HAS_ApplyTargetGroundHighlighting\n")
+                     && !withTarget.Host.Contains("#define CX_CON_HAS_ApplyColorSpace\n")
+                     && !withTarget.Host.Contains("#define CX_CON_HAS_RevertColorSpace\n"),
+                     $"spliced inc_target ahead must guard ApplyTargetGroundHighlighting without suppressing color-space overloads: {withTarget.Refused}");
         // Unbalanced braces across #ifdef/#else must not prevent subsequent uniform sampler declarations from
         // being stripped, and vertex stages must map unknown sampler2D to CxConUnit(0) (not fragment-only uTex).
         Result ppv = Translate("cx_fixppbrace", false, FixtureText, AlloyRenderer.ContentEnvVs, "", "", 8193, 37);

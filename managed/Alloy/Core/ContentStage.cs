@@ -217,6 +217,20 @@ internal static partial class ContentStage
         if (ownSet.Count > 0)
             text = VanillaShader.OwnDefine.Replace(text, m => ownSet.Contains(m.Groups[1].Value) ? $"#undef {m.Groups[1].Value}\n{m.Value}" : m.Value);
         var fns = FnDef.Matches(Comments.Replace(text, " ")).Select(m => m.Groups[1].Value).Distinct().ToList();
+        if (ahead.Length > 0)
+        {
+            // Suppress guarded stubs in env (e.g. ApplyTargetGroundHighlighting from cx_content_f) when an earlier
+            // spliced region (such as a server inc_target.shd) already defined the function ahead of this region.
+            // ApplyColorSpace/RevertColorSpace stay unguarded because cx_vanenv_f only supplies their vec3 overloads
+            // while cx_conhelp adds the float/vec4 overloads.
+            var seenFn = new HashSet<string>(fns, StringComparer.Ordinal);
+            foreach (Match m in FnDef.Matches(Comments.Replace(ahead, " ")))
+            {
+                string f = m.Groups[1].Value;
+                if (f is "ApplyColorSpace" or "RevertColorSpace") continue;
+                if (env.Contains("CX_CON_HAS_" + f, StringComparison.Ordinal) && seenFn.Add(f)) fns.Add(f);
+            }
+        }
         var envDefs = VanillaShader.OwnDefine.Matches(env).Select(m => m.Groups[1].Value).Distinct().ToList();
         var sb = new StringBuilder(text.Length + env.Length + 2048);
         sb.Append(fragment ? "// ---- content stage " : "// ---- content vertex stage ").Append(resref).Append('\n');
