@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -59,7 +60,8 @@ public sealed unsafe partial class CasterPass
     /// under the <c>dynmin</c> floor: a still character is rigid parts a few decimetres across whose matrices
     /// stop, and run 17 lost its shadow to both rules (dyn pool 0/32, 0 posed casters, 4 dangly movers).</summary>
     private static readonly bool[] _liveCreature = new bool[MaxCasters];
-    /// <summary>Per live caster: the creature object it is a part of (<see cref="SceneDb"/> index), -1 for none.</summary>
+    /// <summary>Per live caster: the owning <see cref="SceneDb"/> object index (creature root when part of a
+    /// creature, else attachment run root / part object), -1 for none.</summary>
     private static readonly int[] _liveObj = new int[MaxCasters];
     /// <summary>The entry's slot stopped casting since the collect (a tile fade, a skip): it stays in the list
     /// with a zero-count draw until it turns back on or the next collect drops it.</summary>
@@ -352,9 +354,10 @@ public sealed unsafe partial class CasterPass
         _liveSlot[live] = slot;
         _liveCx[live] = f.Cx; _liveCy[live] = f.Cy; _liveCz[live] = f.Cz;
         _liveR[live] = f.R;
-        _liveObj[live] = AlloyRenderer.SlotCreatureObj(slot);
+        int creatureObj = AlloyRenderer.SlotCreatureObj(slot);
+        _liveObj[live] = creatureObj >= 0 ? creatureObj : AlloyRenderer.SlotOwnerObj(slot);
         _liveSkinned[live] = f.Skinned;
-        _liveCreature[live] = f.Skinned || _liveObj[live] >= 0;
+        _liveCreature[live] = f.Skinned || creatureObj >= 0;
         _liveIdxCount[live] = idxCount;
         _liveFirst[live] = first;
         _liveBaseVert[live] = baseVert;
@@ -477,9 +480,10 @@ public sealed unsafe partial class CasterPass
                 _liveVao[i] = f.Vao; _livePrim[i] = f.Prim; _liveItem[i] = f.Item;
                 _liveTex[i] = newTex; _liveCut[i] = newCut; _liveOpaque[i] = f.Opaque; _liveBlend[i] = f.Blended;
                 _liveFade[i] = f.Faded; _liveContent[i] = f.Content;
-                _liveObj[i] = AlloyRenderer.SlotCreatureObj(slot);
+                int creatureObj = AlloyRenderer.SlotCreatureObj(slot);
+                _liveObj[i] = creatureObj >= 0 ? creatureObj : AlloyRenderer.SlotOwnerObj(slot);
                 _liveSkinned[i] = f.Skinned;
-                _liveCreature[i] = f.Skinned || _liveObj[i] >= 0;
+                _liveCreature[i] = f.Skinned || creatureObj >= 0;
                 if (geomMoved) restage = true;
                 else if (attrMoved)
                 {
@@ -681,6 +685,132 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
+    /// <summary>One coarse world bounding sphere covering one or more moving casters of the same owner object.</summary>
+    internal struct MoverSphere
+    {
+        public Vector3 Center;
+        public float Radius;
+    }
+
+    /// <summary>Preallocated per-frame per-object mover aggregation state, collapsing multi-part moving objects
+    /// (such as ~20-part creatures) into one conservative sphere per owner before per-light cube/event scans.</summary>
+    private sealed class MoverClusterState
+    {
+        /// <summary>Maximum union sphere radius when merging sibling parts of one owner object. A part whose
+        /// merge would grow past this emits as its own sphere so disconnected parts do not inflate cones.</summary>
+        public const float MaxClusterRadius = 5f;
+
+        public readonly int[] ObjStamp = new int[SceneDb.MaxObjects];
+        public readonly int[] ObjCluster = new int[SceneDb.MaxObjects];
+        public int Stamp;
+
+        /// <summary>Coarse dynamic-mover spheres for <see cref="CubePass"/> (filtered by <c>shadow.dynmin</c>).</summary>
+        public readonly MoverSphere[] Dyn = new MoverSphere[MaxCasters];
+        public int DynCount;
+
+        /// <summary>Coarse event-mover spheres for <see cref="EventFaceMask"/> and <see cref="EventInFit"/>.</summary>
+        public readonly MoverSphere[] Ev = new MoverSphere[MaxCasters];
+        public int EvCount;
+
+        public int NextStamp()
+        {
+            int s = ++Stamp;
+            if (s == 0)
+            {
+                Array.Clear(ObjStamp);
+                Stamp = s = 1;
+            }
+            return s;
+        }
+    }
+    private static readonly MoverClusterState _moverClusters = new();
+
+    /// <summary>Collapse this frame's dynamic movers (<see cref="_dMoverIdx"/>) and event movers
+    /// (<see cref="_moverIdx"/>) into coarse per-owner bounding spheres once per frame before shadow views run.</summary>
+    private static void BuildMoverClusters()
+    {
+        float dynMin = Shadows.DynMin.V;
+        _moverClusters.DynCount = AggregateMovers(_dMoverIdx, _dMoverCount, dynMin, allowSkinned: false, countNan: true, _moverClusters.Dyn);
+        _moverClusters.EvCount = AggregateMovers(_moverIdx, _moverCount, dynMin, allowSkinned: true, countNan: false, _moverClusters.Ev);
+    }
+
+    /// <summary>Group qualifying live movers in <paramref name="srcIdx"/> by <see cref="_liveObj"/> into
+    /// conservative enclosing spheres in <paramref name="dst"/>. Parts without a valid owner or whose merge
+    /// would exceed <see cref="MoverClusterState.MaxClusterRadius"/> emit as standalone spheres.</summary>
+    private static int AggregateMovers(int[] srcIdx, int srcCount, float dynMin, bool allowSkinned, bool countNan,
+                                       MoverSphere[] dst)
+    {
+        if (srcCount <= 0) return 0;
+        MoverClusterState st = _moverClusters;
+        int stamp = st.NextStamp();
+        int[] objStamp = st.ObjStamp;
+        int[] objCluster = st.ObjCluster;
+        int outN = 0;
+        for (int q = 0; q < srcCount; q++)
+        {
+            int m = srcIdx[q];
+            float x = _liveCx[m], y = _liveCy[m], z = _liveCz[m], r = _liveR[m];
+            if (!float.IsFinite(x + y + z + r))
+            {
+                if (countNan) _nanMovers++;
+                continue;
+            }
+            // A still scene's tiny matrix movers (flames, swaying lanterns) stay out of dynamic pages and never
+            // merge into an owner's sphere; creatures always qualify.
+            if (!_liveCreature[m] && (!allowSkinned || !_liveSkinned[m]) && r < dynMin) continue;
+            int owner = _liveObj[m];
+            if ((uint)(owner - 1) >= (uint)(SceneDb.MaxObjects - 1))
+            {
+                if (outN < dst.Length) dst[outN++] = new MoverSphere { Center = new Vector3(x, y, z), Radius = r };
+                continue;
+            }
+            if (objStamp[owner] != stamp)
+            {
+                if (outN < dst.Length)
+                {
+                    objStamp[owner] = stamp;
+                    objCluster[owner] = outN;
+                    dst[outN++] = new MoverSphere { Center = new Vector3(x, y, z), Radius = r };
+                }
+                continue;
+            }
+            int ci = objCluster[owner];
+            ref MoverSphere cur = ref dst[ci];
+            float dx = x - cur.Center.X, dy = y - cur.Center.Y, dz = z - cur.Center.Z;
+            float d2 = dx * dx + dy * dy + dz * dz;
+            float r1 = cur.Radius;
+            if (r1 >= r)
+            {
+                float diff = r1 - r;
+                if (d2 <= diff * diff) continue;
+            }
+            else
+            {
+                float diff = r - r1;
+                if (d2 <= diff * diff)
+                {
+                    cur.Center = new Vector3(x, y, z);
+                    cur.Radius = r;
+                    continue;
+                }
+            }
+            float d = MathF.Sqrt(d2);
+            float rNew = 0.5f * (d + r1 + r);
+            float rPadded = rNew * 1.0001f + 1e-5f;
+            if (rPadded <= MoverClusterState.MaxClusterRadius)
+            {
+                float t = d > 1e-6f ? (rNew - r1) / d : 0f;
+                cur.Center = new Vector3(cur.Center.X + dx * t, cur.Center.Y + dy * t, cur.Center.Z + dz * t);
+                cur.Radius = rPadded;
+            }
+            else if (outN < dst.Length)
+            {
+                dst[outN++] = new MoverSphere { Center = new Vector3(x, y, z), Radius = r };
+            }
+        }
+        return outN;
+    }
+
     /// <summary>The period sums a collect or a refresh leaves behind, and the frame stamp that says the
     /// list is current.</summary>
     private static void Account()
@@ -692,6 +822,7 @@ public sealed unsafe partial class CasterPass
         _collectedAt = _frameSeq;
         Array.Copy(_dMoverIdx, _dPrevIdx, _dMoverCount);
         _dPrevCount = _dMoverCount;
+        BuildMoverClusters();
     }
 
     /// <summary>Triage, cold and one-shot: the bake's ONE placement input, checked against the engine's own

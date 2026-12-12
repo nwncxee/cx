@@ -95,6 +95,44 @@ public sealed unsafe partial class CasterPass
     private static readonly int[] _cubeMovedAt = new int[MaxCubes], _cubeMovedPrev = new int[MaxCubes];
     /// <summary>World units a light must move from its latched last position to register a move. 1mm.</summary>
     private const float RoamEpsilon = 1e-3f;
+    /// <summary>Minimum fraction of a slot's baked far plane below which a shrinking light re-bakes its static
+    /// cube to reclaim depth precision; normal flame flicker stays above this.</summary>
+    private const float CubeFarShrink = 0.5f;
+    /// <summary>Headroom multiplier applied when the same light's reach grows past its baked far plane, so a
+    /// flickering or pulsing light settles after one growth bake instead of re-baking every frame.</summary>
+    private const float CubeFarGrowPad = 1.25f;
+    /// <summary>Ranks past <c>shadow.dynfull</c> that bake dynamic pages at half rate before stepping down to
+    /// quarter rate on the farthest cube ranks.</summary>
+    private const int DynHalfRanks = 8;
+
+    /// <summary>Has this cube slot's light key moved enough from its last bake to require a static re-bake?
+    /// Position tolerates <see cref="RoamEpsilon"/> (matching the roam detector so sub-mm wobble cannot fall
+    /// into an endless static-bake loop); reach tolerates shrinking down to <see cref="CubeFarShrink"/> of the
+    /// baked far plane because the receiver reads the published far plane and every nearer depth stays exact.</summary>
+    internal static bool CubeKeyChanged(bool baked, IntPtr keyId, Vector3 keyPos, float keyFar,
+                                        IntPtr id, Vector3 pos, float far)
+        => !baked || keyId != id
+           || far > keyFar || far < keyFar * CubeFarShrink
+           || (keyPos - pos).LengthSquared() > RoamEpsilon * RoamEpsilon;
+
+    /// <summary>Far plane to bake a static cube at: exact <paramref name="far"/> on a fresh slot or steep shrink,
+    /// padded by <see cref="CubeFarGrowPad"/> when the same light's reach grows past its previous bake, and
+    /// preserving <paramref name="keyFar"/> when within the hysteresis band.</summary>
+    internal static float CubeBakeFar(bool baked, IntPtr keyId, float keyFar, IntPtr id, float far)
+        => !baked || keyId != id ? far
+         : far > keyFar ? far * CubeFarGrowPad
+         : far < keyFar * CubeFarShrink ? far
+         : keyFar;
+
+    /// <summary>Should a valid, unforced dynamic cube page hold this frame under the cadence ladder? Ranks under
+    /// <paramref name="dynFull"/> bake every frame; the next <see cref="DynHalfRanks"/> bake every 2nd frame;
+    /// farther ranks bake every 4th frame, staggered by slot.</summary>
+    internal static bool DynCadenceHolds(int rank, int dynFull, int frameSeq, int slot)
+    {
+        if (rank < dynFull) return false;
+        int mask = rank >= dynFull + DynHalfRanks ? 3 : 1;
+        return ((frameSeq + slot) & mask) != 0;
+    }
     /// <summary>The "never moved" stamp. Half of <c>int.MinValue</c> so <c>_frameSeq - stamp</c> cannot wrap
     /// negative and pass the recency term.</summary>
     private const int NeverMoved = int.MinValue / 2;
@@ -315,6 +353,8 @@ public sealed unsafe partial class CasterPass
         // pre-cull behaviour paid continuously.
         int warmBudget = 1;
         MoverBox* dynBox = stackalloc MoverBox[DynSpheres];
+        MoverSphere[] dynClusters = _moverClusters.Dyn;
+        int dynClusterN = _moverClusters.DynCount;
         CubeDynSphereGen++;
 
         // #322 review's visibility verdict, hoisted: ONE SphereInCameraFrustum per ranked light, read below
@@ -343,12 +383,11 @@ public sealed unsafe partial class CasterPass
             if (!(far > CubeNearPlane)) { _cubeBaked[slot] = false; continue; }   // no reach, nothing worth sampling
 
             // #241 term 1+2: the light itself. Position, reach and identity are the three things the recorded
-            // faces are a function of, so any of them differing is a bake -- as is a slot holding no complete
-            // bake at all (a fence timeout, a release, a fresh array).
-            // Exact on purpose: a cube face is a 90-degree perspective, so a world-space slack of one texel at
-            // reach is far/d texels for a caster at distance d. A light that moves is a roamer (below).
-            bool slotChanged = !_cubeBaked[slot] || _cubeKeyId[slot] != id || _cubeKeyFar[slot] != far
-                               || _cubeKeyPos[slot] != pos;
+            // faces are a function of; sub-mm wobble and mild flicker shrink stay on the published key so an
+            // idle flame does not bypass staticcap and re-bake six 512px faces every frame.
+            bool slotChanged = CubeKeyChanged(_cubeBaked[slot], _cubeKeyId[slot], _cubeKeyPos[slot], _cubeKeyFar[slot],
+                                              id, pos, far);
+            float bakeFar = CubeBakeFar(_cubeBaked[slot], _cubeKeyId[slot], _cubeKeyFar[slot], id, far);
             // #322 review: the visibility verdict, BEFORE any page claim. Hidden lights must not hold pool
             // pages (they never bake them, so holding one only starves a visible light into the combined
             // fallback -- a six-face re-bake every mover frame), and their split mode must not flap.
@@ -376,25 +415,23 @@ public sealed unsafe partial class CasterPass
             // The gap term at dynhold 0 would be unsatisfiable (two stamps are never equal): 1 is the floor.
             bool roam = split && !culledHere && rank < _dynRanks && _frameSeq - _cubeMovedAt[slot] <= _dynHold
                         && _cubeMovedAt[slot] - _cubeMovedPrev[slot] <= Math.Max(_dynHold, 1);
-            // #305: is a DYNAMIC caster inside this light's reach? That is what claims (and keeps) a pool
-            // page -- and, when the pool is dry, what forces the combined fallback below.
+            // #305: is a DYNAMIC caster inside this light's reach? Scans the per-owner coarse mover spheres
+            // built once per frame so multi-part crowds test one sphere per moving object instead of per part.
+            Vector3 cpos = !roam && !slotChanged ? _cubeKeyPos[slot] : pos;
+            float cfar = roam ? far : (!slotChanged ? _cubeKeyFar[slot] : bakeFar);
             bool hasDyn = roam;
             int boxes = 0;
             if (split && !off && rank < _dynRanks)
-                for (int q = 0; q < _dMoverCount; q++)
+                for (int q = 0; q < dynClusterN; q++)
                 {
-                    int m = _dMoverIdx[q];
-                    if (!float.IsFinite(_liveCx[m] + _liveCy[m] + _liveCz[m] + _liveR[m])) { _nanMovers++; continue; }
-                    // a still scene's 20 matrix movers a frame were flames and swaying lanterns (run 9): each
-                    // claimed a page under its light and turned that light HOT on every baked fragment in reach
-                    if (!_liveCreature[m] && _liveR[m] < Shadows.DynMin.V) continue;
-                    float mx = _liveCx[m] - pos.X, my = _liveCy[m] - pos.Y, mz = _liveCz[m] - pos.Z;
-                    float mr = far + _liveR[m];
+                    ref readonly MoverSphere s = ref dynClusters[q];
+                    float mx = s.Center.X - cpos.X, my = s.Center.Y - cpos.Y, mz = s.Center.Z - cpos.Z;
+                    float mr = cfar + s.Radius;
                     if (mx * mx + my * my + mz * mz > mr * mr) continue;
                     hasDyn = true;
-                    boxes = AddMoverBox(dynBox, boxes, _liveCx[m], _liveCy[m], _liveCz[m], _liveR[m]);
+                    boxes = AddMoverBox(dynBox, boxes, s.Center.X, s.Center.Y, s.Center.Z, s.Radius);
                 }
-            WriteDynSpheres(slot, roam ? 0 : boxes, dynBox, pos, far);
+            WriteDynSpheres(slot, roam ? 0 : boxes, dynBox, cpos, cfar);
             int page = _dynPageOf[slot];
             if (off && page >= 0)
             {   // hidden: the page returns to the pool now; re-entry reclaims one
@@ -428,14 +465,14 @@ public sealed unsafe partial class CasterPass
             for (int q = 0; q < evtN && !hasMover; q++)
             {
                 int m = evtIdx[q];
-                float mx = _liveCx[m] - pos.X, my = _liveCy[m] - pos.Y, mz = _liveCz[m] - pos.Z;
-                float mr = far + _liveR[m];
+                float mx = _liveCx[m] - cpos.X, my = _liveCy[m] - cpos.Y, mz = _liveCz[m] - cpos.Z;
+                float mr = cfar + _liveR[m];
                 hasMover = mx * mx + my * my + mz * mz <= mr * mr;
             }
             for (int q = 0; q < _ghostCount && !hasMover; q++)
             {
-                float mx = _ghostCx[q] - pos.X, my = _ghostCy[q] - pos.Y, mz = _ghostCz[q] - pos.Z;
-                float mr = far + _ghostR[q];
+                float mx = _ghostCx[q] - cpos.X, my = _ghostCy[q] - cpos.Y, mz = _ghostCz[q] - cpos.Z;
+                float mr = cfar + _ghostR[q];
                 hasMover = mx * mx + my * my + mz * mz <= mr * mr;
             }
             bool stale = ViewStale(invalidate, slotChanged, _cubeHadMover[slot], hasMover);
@@ -497,9 +534,9 @@ public sealed unsafe partial class CasterPass
                 for (int f = 0; f < CubeFaces && whole; f++)
                 {
                     Vector3 fwd = ShadowMath.CubeFaceForward(f);
-                    Matrix4x4 vp = ShadowMath.PointLightFaceViewProj(pos, f, CubeNearPlane, far);
+                    Matrix4x4 vp = ShadowMath.PointLightFaceViewProj(pos, f, CubeNearPlane, bakeFar);
                     whole = RenderView(CasterMap.Cubes, _cubeSize, slot * CubeFaces + f, &vp,
-                                       fwd, pos, far, 0f, point: true,
+                                       fwd, pos, bakeFar, 0f, point: true,
                                        set: combined ? CasterGather.SetAll : CasterGather.SetStatic);
                     lightCreatures += _submitCreatures;
                 }
@@ -511,11 +548,11 @@ public sealed unsafe partial class CasterPass
                 // is load-bearing: the slots past this point never ran their mover test, so this frame's
                 // evidence must not be consumed on their behalf.
                 if (!whole) { scannedAll = false; break; }
-                _cubeKeyId[slot] = id; _cubeKeyFar[slot] = far;
+                _cubeKeyId[slot] = id; _cubeKeyFar[slot] = bakeFar;
                 _cubeKeyPos[slot] = pos;
                 frameCreatures += lightCreatures;
                 if (rank == 0) { nearestCreatures = lightCreatures; nearestBaked = true; }
-                CubeLight[slot] = new CubeCaster(pos, far);
+                CubeLight[slot] = new CubeCaster(pos, bakeFar);
                 CubeLightId[slot] = id;
                 done++;
             }
@@ -527,16 +564,17 @@ public sealed unsafe partial class CasterPass
             // shadow stands, an empty face stays cleared. The page is republished whatever was baked.
             if (page >= 0)
             {
-                // From the position the receiver SAMPLES with (CubeLight): the published key, which the texel
-                // slack lets differ from pos by under a texel. A roamer publishes pos itself.
+                // From the position and reach the receiver SAMPLES with (CubeLight): the published key, which
+                // tolerates sub-mm wobble and flicker headroom. A roamer publishes (pos, far) itself.
                 Vector3 dpos = roam ? pos : _cubeKeyPos[slot];
-                int now = _dynEvents && !roam ? EventFaceMask(dpos, far) : AllFaces;
+                float dfar = roam ? far : _cubeKeyFar[slot];
+                int now = _dynEvents && !roam ? EventFaceMask(dpos, dfar) : AllFaces;
                 bool forced = invalidate || slotChanged || roam || _rxForce;
                 int bake = forced ? AllFaces : now | _dynPageMask[page];
-                // The cadence ladder: a far light's page holds one frame, carrying its events forward. Keyed on
+                // The cadence ladder: far ranks hold frames, carrying their events forward. Keyed on
                 // the FORCING terms, not on the mask -- with animated props on every face the mask is all six
                 // nearly every frame, and the first cut read only 3,8 of 28 pages held.
-                if (!forced && bake != 0 && rank >= _dynFull && _dynPageValid[page] && ((_frameSeq + slot) & 1) != 0)
+                if (!forced && bake != 0 && _dynPageValid[page] && DynCadenceHolds(rank, _dynFull, _frameSeq, slot))
                 {
                     _dynPageMask[page] = bake;
                     CubeDynPage[slot] = page + 1;
@@ -547,9 +585,9 @@ public sealed unsafe partial class CasterPass
                 for (int f = 0; f < CubeFaces && dynWhole; f++)
                 {
                     if ((bake >> f & 1) == 0) continue;
-                    Matrix4x4 vp = ShadowMath.PointLightFaceViewProj(dpos, f, CubeNearPlane, far);
+                    Matrix4x4 vp = ShadowMath.PointLightFaceViewProj(dpos, f, CubeNearPlane, dfar);
                     dynWhole = RenderView(CasterMap.CubeDyn, _cubeDynSize, page * CubeFaces + f, &vp,
-                                          ShadowMath.CubeFaceForward(f), dpos, far, 0f, point: true,
+                                          ShadowMath.CubeFaceForward(f), dpos, dfar, 0f, point: true,
                                           set: roam ? CasterGather.SetAll : CasterGather.SetDynamic, receiver: true);
                     _cubeDynBakedFaces++;
                 }

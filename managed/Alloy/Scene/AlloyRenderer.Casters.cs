@@ -355,6 +355,19 @@ public sealed unsafe partial class AlloyRenderer
     /// skinned casters at the head of its list without resolving every slot twice.</summary>
     internal static bool SlotSkinned(int slot) => _oBone[slot] >= 0;
 
+    /// <summary>The root <see cref="SceneDb"/> object index owning slot <paramref name="slot"/> (its attachment
+    /// run root when valid, else its direct part object), or -1 when unseated or orphan.</summary>
+    internal static int SlotOwnerObj(int slot)
+    {
+        if (!DbSlot(slot)) return -1;
+        int part = _oDbPart[slot];
+        if ((uint)part >= (uint)SceneDb.MaxParts) return -1;
+        DbId obj = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(obj)) return -1;
+        DbId root = SceneDb.ObjRunRoot[obj.Index];
+        return SceneDb.Objects.Valid(root) ? root.Index : obj.Index;
+    }
+
     /// <summary>The last sphere written for a slot, live or revoked. A caster that VANISHED leaves no live
     /// entry to name the views it was standing in, so its last known sphere is what invalidates them.</summary>
     /// <summary>The caster sphere's radius without its pose slack: the bound a shadow view frames on.</summary>
