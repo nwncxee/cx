@@ -109,7 +109,7 @@ public static unsafe partial class RustHost
     // ---- NameplateService + NameplateNative ----
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_nameplate_init(nint hooks, nint frames, nuint notePlateCb, nuint noteBubbleCb);
+    private static extern byte cxrs_nameplate_init(nint hooks, nint frames, nuint notePlateCb, nuint noteBubbleCb, nuint dismissBubblesCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nameplate_armed();
@@ -225,8 +225,8 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_nameplate_speaker_prefixed(byte objType);
 
-    internal static bool NameplateInit(HookService hooks, nuint notePlateCb, nuint noteBubbleCb)
-        => cxrs_nameplate_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, notePlateCb, noteBubbleCb) != 0;
+    internal static bool NameplateInit(HookService hooks, nuint notePlateCb, nuint noteBubbleCb, nuint dismissBubblesCb)
+        => cxrs_nameplate_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, notePlateCb, noteBubbleCb, dismissBubblesCb) != 0;
 
     internal static bool NameplateArmed() => cxrs_nameplate_armed() != 0;
     internal static bool NameplateSuppressing() => cxrs_nameplate_suppressing() != 0;

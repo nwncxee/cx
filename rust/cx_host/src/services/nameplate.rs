@@ -8,17 +8,17 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::nameplate_core::{
     BAND_WORDS_MAX_ROWS, BandGenTracker, TYPE_CREATURE, TYPE_ITEM, TYPE_PLACEABLE, decay,
-    effective_bubble_mode, restore_bubble_mode,
+    effective_bubble_mode, restore_bubble_mode, should_dismiss_bubbles_on_tooltip,
 };
 
 use crate::abi::Vec3;
 use crate::builds;
 use crate::engine_gen::SymId;
 use crate::engine_gen::fns::{
-    CreatureShowFeedbackBubbleTextFn, HandleServerToPlayerChatFn, ItemShowFeedbackBubbleTextFn,
-    PlaceableShowFeedbackBubbleTextFn, RulesReloadAllFn, SetChatBubbleModeFn, SetPopUpBubbleTextFn,
-    TlkClearOverridesFn, TlkCloseFileAlternateFn, TlkOpenFileAlternateFn, TlkReloadFn,
-    TlkSetOverrideFn,
+    CreatureShowFeedbackBubbleTextFn, HandleServerToPlayerChatFn, HandleTooltipFn,
+    ItemShowFeedbackBubbleTextFn, PlaceableShowFeedbackBubbleTextFn, RulesReloadAllFn,
+    SetChatBubbleModeFn, SetPopUpBubbleTextFn, TlkClearOverridesFn, TlkCloseFileAlternateFn,
+    TlkOpenFileAlternateFn, TlkReloadFn, TlkSetOverrideFn,
 };
 use crate::engine_gen::views::{
     C2DA, CClientExoApp, CGuiInGamePopUpBubble, CNWCCreature, CNWCModule, CNWCObject,
@@ -58,6 +58,9 @@ pub type NoteBubbleCb = unsafe extern "C" fn(
     channel: i32,
 );
 
+/// Managed callback dismissing active overhead chat bubbles (`_table.NoteDismissBubbles()`).
+pub type DismissBubblesCb = unsafe extern "C" fn();
+
 static K_ENABLED: KnobRef = KnobRef::new(b"nameplate.enabled");
 
 // ---- BandWords state & trampolines (6 hooks) ---------------------------------------------
@@ -91,10 +94,12 @@ static ORIG_BUBBLE_TEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut(
 static ORIG_CREATURE_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_PLACEABLE_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_ITEM_PLATE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_HANDLE_TOOLTIP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CHAT_NEXT_SLOT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static NOTE_PLATE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static NOTE_BUBBLE_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static DISMISS_BUBBLES_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 const REQUIRED_SYMS: &[SymId] = &[
     SymId::SetChatBubbleMode,
@@ -324,15 +329,17 @@ fn ensure_app_mgr_sym() -> isize {
     sym
 }
 
-/// Install the 6 nameplate/bubble hooks (`SetChatBubbleMode`, `SetPopUpBubbleText`,
-/// 3 `ShowFeedbackBubbleText` hooks, and optional chained `HandleServerToPlayerChat`).
+/// Install the nameplate/bubble hooks (`SetChatBubbleMode`, `SetPopUpBubbleText`,
+/// 3 `ShowFeedbackBubbleText` hooks, optional chained `HandleServerToPlayerChat`, and optional `HandleTooltip`).
 pub fn init(
     ctx: &mut HostContext<'_>,
     note_plate_cb: Option<NotePlateCb>,
     note_bubble_cb: Option<NoteBubbleCb>,
+    dismiss_bubbles_cb: Option<DismissBubblesCb>,
 ) -> bool {
     store_opt_fn(&NOTE_PLATE_CB, note_plate_cb);
     store_opt_fn(&NOTE_BUBBLE_CB, note_bubble_cb);
+    store_opt_fn(&DISMISS_BUBBLES_CB, dismiss_bubbles_cb);
 
     if !require_syms(ctx, REQUIRED_SYMS, "NameplateService") {
         return false;
@@ -408,6 +415,17 @@ pub fn init(
         CHAT_HOOKED.store(false, Ordering::Release);
         ctx.log
             .info("NameplateService: channel styling disabled (chat handler unhooked)");
+    }
+
+    if !store_trampoline(
+        &ORIG_HANDLE_TOOLTIP,
+        ctx.hooks.install_sym(
+            SymId::HandleTooltip,
+            on_handle_tooltip as *const () as usize as isize,
+        ),
+    ) {
+        ctx.log
+            .info("NameplateService: Tab-release bubble dismiss disabled (HandleTooltip unhooked)");
     }
 
     ARMED.store(true, Ordering::Release);
@@ -604,6 +622,20 @@ unsafe extern "C" fn on_server_chat(self_ptr: isize, channel: u8) {
         unsafe { next(self_ptr, channel) };
     }
     CHANNEL.store(prev, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn on_handle_tooltip(self_ptr: isize, on: i32) {
+    if let Some(orig) = unsafe { read_trampoline::<HandleTooltipFn>(&ORIG_HANDLE_TOOLTIP) } {
+        unsafe { orig(self_ptr, on) };
+    }
+    if should_dismiss_bubbles_on_tooltip(
+        SUPPRESSED.load(Ordering::Acquire),
+        K_ENABLED.bool_or(true),
+        on,
+    ) && let Some(cb) = unsafe { read_trampoline::<DismissBubblesCb>(&DISMISS_BUBBLES_CB) }
+    {
+        unsafe { cb() };
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,16 +1096,20 @@ pub fn reset_for_test() {
     ORIG_CREATURE_PLATE.store(core::ptr::null_mut(), Ordering::Release);
     ORIG_PLACEABLE_PLATE.store(core::ptr::null_mut(), Ordering::Release);
     ORIG_ITEM_PLATE.store(core::ptr::null_mut(), Ordering::Release);
+    ORIG_HANDLE_TOOLTIP.store(core::ptr::null_mut(), Ordering::Release);
     CHAT_NEXT_SLOT.store(core::ptr::null_mut(), Ordering::Release);
     NOTE_PLATE_CB.store(core::ptr::null_mut(), Ordering::Release);
     NOTE_BUBBLE_CB.store(core::ptr::null_mut(), Ordering::Release);
+    DISMISS_BUBBLES_CB.store(core::ptr::null_mut(), Ordering::Release);
     APP_MGR_SYM.store(core::ptr::null_mut(), Ordering::Release);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sync::SpinMutex;
 
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
     static MODE_LOG: AtomicI32 = AtomicI32::new(-99);
 
     unsafe extern "C" fn fake_set_mode(mode: i32) {
@@ -1082,6 +1118,7 @@ mod tests {
 
     #[test]
     fn band_words_generation_and_null_guards() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         assert_eq!(band_words_generation(), 0);
         band_words_stale();
@@ -1128,6 +1165,7 @@ mod tests {
 
     #[test]
     fn set_chat_bubble_mode_hook_suppression_and_restore() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         MODE_LOG.store(-99, Ordering::SeqCst);
         ORIG_SET_MODE.store(fake_set_mode as *const () as *mut c_void, Ordering::Release);
@@ -1159,5 +1197,51 @@ mod tests {
             MODE_LOG.load(Ordering::SeqCst),
             cx_core::nameplate_core::DEFAULT_ENGINE_MODE
         );
+    }
+
+    static TOOLTIP_CALLS: AtomicI32 = AtomicI32::new(0);
+    static TOOLTIP_LAST_ON: AtomicI32 = AtomicI32::new(-1);
+    static DISMISS_CALLS: AtomicI32 = AtomicI32::new(0);
+
+    unsafe extern "C" fn fake_handle_tooltip(_self: isize, on: i32) {
+        TOOLTIP_CALLS.fetch_add(1, Ordering::SeqCst);
+        TOOLTIP_LAST_ON.store(on, Ordering::SeqCst);
+    }
+
+    unsafe extern "C" fn fake_dismiss_bubbles() {
+        DISMISS_CALLS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn handle_tooltip_dismisses_bubbles_only_on_release_when_suppressed() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        TOOLTIP_CALLS.store(0, Ordering::SeqCst);
+        TOOLTIP_LAST_ON.store(-1, Ordering::SeqCst);
+        DISMISS_CALLS.store(0, Ordering::SeqCst);
+
+        ORIG_HANDLE_TOOLTIP.store(
+            fake_handle_tooltip as *const () as *mut c_void,
+            Ordering::Release,
+        );
+        store_opt_fn(&DISMISS_BUBBLES_CB, Some(fake_dismiss_bubbles as DismissBubblesCb));
+
+        // While not suppressed, Tab release forwards to the engine and does not invoke the CX callback.
+        unsafe { on_handle_tooltip(0x1000, 0) };
+        assert_eq!(TOOLTIP_CALLS.load(Ordering::SeqCst), 1);
+        assert_eq!(TOOLTIP_LAST_ON.load(Ordering::SeqCst), 0);
+        assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 0);
+
+        // Suppressed: Tab press (on=1) does NOT dismiss; Tab release (on=0) DOES dismiss.
+        SUPPRESSED.store(true, Ordering::Release);
+        unsafe { on_handle_tooltip(0x1000, 1) };
+        assert_eq!(TOOLTIP_CALLS.load(Ordering::SeqCst), 2);
+        assert_eq!(TOOLTIP_LAST_ON.load(Ordering::SeqCst), 1);
+        assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 0);
+
+        unsafe { on_handle_tooltip(0x1000, 0) };
+        assert_eq!(TOOLTIP_CALLS.load(Ordering::SeqCst), 3);
+        assert_eq!(TOOLTIP_LAST_ON.load(Ordering::SeqCst), 0);
+        assert_eq!(DISMISS_CALLS.load(Ordering::SeqCst), 1);
     }
 }
