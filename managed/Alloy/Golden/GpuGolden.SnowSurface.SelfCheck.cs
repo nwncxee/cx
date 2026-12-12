@@ -530,5 +530,78 @@ internal static partial class GpuGolden
         check.Expect(MathF.Abs(got[zw + 0]) < 1e-5f && MathF.Abs(got[zw + 2] - 1f) < 1e-5f
                   && MathF.Abs(got[zw + 3] - 0.8f) < 1e-5f && MathF.Abs(got[zw + 6] - 0.72f) < 1e-5f && MathF.Abs(got[zw + 7] - 1f) < 1e-5f,
             "surface track zero weight leaves normal, albedo, roughness and occlusion untouched");
+
+        TrackFilterSelfCheck(vk, check, log);
+    }
+
+    /// <summary>Shipped <c>cx_wx_track</c> <c>CxTrackRow</c>/<c>CxTrack</c>: verifies on GPU that the 3x3 quadratic
+    /// B-spline filter is C1-continuous across texel boundaries (no bilinear normal jump), stays bounded in [0, 1] with
+    /// zero ringing, points its gradient into the print, and skips work outside <c>uTrackBounds</c>.</summary>
+    private static void TrackFilterSelfCheck(VkBackend vk, Checker check, ExtenderLog log)
+    {
+        const int InN = 4, OutN = 4;
+        string track = ShaderSource.Get("cx_wx_track.glsl");
+        string sizeConst = Declaration(track, "const int CX_TRACK_SIZE");
+        string periodConst = Declaration(track, "const float CX_TRACK_PERIOD_M");
+        string weatherSnowConst = Declaration(track, "const int CX_TRACK_WEATHER_SNOW");
+        string sandConst = Declaration(track, "const int CX_TRACK_SAND");
+        string rowFn = Function(track, "vec2 CxTrackRow(");
+        string trackFn = Function(track, "vec3 CxTrack(");
+        bool have = sizeConst.Length > 0 && periodConst.Length > 0 && weatherSnowConst.Length > 0
+                 && sandConst.Length > 0 && rowFn.Length > 0 && trackFn.Length > 0;
+        check.Expect(have, "track filter: cx_wx_track declares size/period constants, CxTrackRow and CxTrack");
+        if (!have) return;
+
+        PipelineId pipe = vk.CreateCompute(Version + "layout(local_size_x = 1) in;\n"
+            + CaseBlocks(InN, OutN)
+            + "const vec4 uWxRun = vec4(0.0, 0.0, 10.0, 0.01);\n"
+            + "const vec4 uTrackBounds = vec4(0.0, 0.0, 1.0, 1.0);\n"
+            + sizeConst + periodConst + weatherSnowConst + sandConst
+            + "float CxTrackTexel(ivec2 g, float worldZ, inout float bestDepth, inout int bestKind)\n{\n"
+            + "    if (g.x >= 4 && g.x <= 6 && g.y >= 4 && g.y <= 6)\n"
+            + "    {\n"
+            + "        if (1.0 > bestDepth) { bestDepth = 1.0; bestKind = CX_TRACK_SAND; }\n"
+            + "        return 1.0;\n"
+            + "    }\n"
+            + "    return 0.0;\n"
+            + "}\n"
+            + rowFn + trackFn
+            + "void main()\n{\n"
+            + "    uint i = gl_WorkGroupID.x * uint(CX_GOLD_IN);\n"
+            + "    uint o = gl_WorkGroupID.x * uint(CX_GOLD_OUT);\n"
+            + "    int kind;\n"
+            + "    vec3 tr = CxTrack(vec3(uIn[i], uIn[i + 1u], uIn[i + 2u]), kind);\n"
+            + "    uOut[o + 0u] = tr.x; uOut[o + 1u] = tr.y; uOut[o + 2u] = tr.z; uOut[o + 3u] = float(kind);\n"
+            + "}\n", "golden track filter");
+
+        float tpm = Weather.TrackSize / Weather.TrackPeriodM;
+        float midY = 5.5f / tpm;
+        // 0 & 1: straddling texel seam x = 4.0/tpm (just left vs just right)
+        // 2: plateau centre x = 5.5/tpm (full depth, zero gradient)
+        // 3: far outside slab x = 2.0/tpm (exact zero, no ringing)
+        // 4: outside uTrackBounds (early-out zero)
+        float[] cases =
+        [
+            (4.0f - 0.001f) / tpm, midY, 0f, 0f,
+            (4.0f + 0.001f) / tpm, midY, 0f, 0f,
+            5.5f / tpm,            midY, 0f, 0f,
+            2.0f / tpm,            midY, 0f, 0f,
+            2.0f,                  midY, 0f, 0f,
+        ];
+        const int nCases = 5;
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, nCases, cases, nCases * OutN, "golden track filter");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "track filter: the stage was refused (logged above)");
+        if (got == null) return;
+
+        int l = 0 * OutN, r = 1 * OutN, mid = 2 * OutN, far = 3 * OutN, oob = 4 * OutN;
+        float dJump = MathF.Abs(got[r] - got[l]);
+        float gJump = MathF.Abs(got[r + 1] - got[l + 1]);
+        check.Expect(dJump < 0.003f && gJump < 0.5f && got[l + 1] > 40f && got[r + 1] > 40f,
+            FormattableString.Invariant($"track filter C1 seam: d=({got[l]:F4},{got[r]:F4}) gx=({got[l + 1]:F2},{got[r + 1]:F2}) jump={gJump:F3}"));
+        check.Expect(MathF.Abs(got[mid] - 1f) < 1e-4f && MathF.Abs(got[mid + 1]) < 1e-3f && MathF.Abs(got[mid + 2]) < 1e-3f && got[mid + 3] == 2f,
+            FormattableString.Invariant($"track filter plateau: d={got[mid]:F4}, g=({got[mid + 1]:F4},{got[mid + 2]:F4}), kind={got[mid + 3]:F0}"));
+        check.Expect(got[far] == 0f && got[far + 1] == 0f && got[oob] == 0f && got[oob + 1] == 0f,
+            "track filter zero ringing outside support and clean bounds early-out");
     }
 }

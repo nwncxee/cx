@@ -501,6 +501,22 @@ internal static unsafe partial class Weather
         check.Expect(!hovered.IsNull && SoleUnder(PrintAt, new Vector2(hoverLow.X, hoverLow.Y))
                      && !Pressed(PrintAt, new Vector2(hoverHigh.X, hoverHigh.Y)),
                      "a biped whose lower foot hovers 4 cm above its origin: only the lower foot prints");
+
+        // Given a humanoid wearing tall boots whose cuffs flare to 24 cm wide 18 cm above the sole
+        // When a footstep event fires
+        // Then the print keeps the sole's contour (wider at the forefoot than at the arch/heel) and is not bloated by the cuff
+        DbId flared = Keep(placed, Place(Biped("cx_pr_flared", StockLegs, RightUp, LeftDown, bareFeet: true), PrintAt));
+        ModelDef flaredBoot = FlaredBoot();
+        bool flaredHung = !Keep(placed, HangBoot(flared, StockLegs.Left.Foot, PrintAt + LeftDown, flaredBoot)).IsNull
+                        & !Keep(placed, HangBoot(flared, StockLegs.Right.Foot, PrintAt + RightUp, flaredBoot)).IsNull;
+        FreshGround(snow: true, wet: false);
+        StepFacts flStep = OpenStep(flared, -1, TypeNormal, SizeMedium, PrintAt, 910);
+        StepDown(in flStep, PrintNow);
+        float foreW = Extent(PrintAt, left + new Vector2(0f, 0.04f), Vector2.UnitX);
+        float archW = Extent(PrintAt, left + new Vector2(0f, -0.03f), Vector2.UnitX);
+        float heelW = Extent(PrintAt, left + new Vector2(0f, -0.075f), Vector2.UnitX);
+        check.Expect(flaredHung && SoleUnder(PrintAt, left) && foreW < 0.13f && archW < foreW && heelW < foreW,
+                     $"a humanoid in flared boots: sole contour ignores the wide upper cuff (fore={foreW:F3}, arch={archW:F3}, heel={heelW:F3} m)");
     }
 
     /// <summary>Whether a sole-sized print lies under the foot at <paramref name="rel"/>: pressed there, as long as a

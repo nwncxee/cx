@@ -24,9 +24,9 @@ internal static unsafe partial class Weather
         None = 255,
     }
 
-    /// <summary>Texels across the track texture, and the metres it repeats over: 2.5 cm a texel. Pinned to
+    /// <summary>Texels across the track texture, and the metres it repeats over: 1.25 cm a texel. Pinned to
     /// <c>cx_wx_track</c>'s CX_TRACK_SIZE / CX_TRACK_PERIOD_M (<see cref="TrackSelfCheck"/>).</summary>
-    internal const int TrackSize = 512;
+    internal const int TrackSize = 1024;
     internal const float TrackPeriodM = 12.8f;
     /// <summary>Bit-packing constants for <see cref="TrackTexel.Tag"/>, pinned to <c>cx_wx_track.glsl</c>.</summary>
     internal const int TrackTileBias = 512, TrackTileMask = 1023, TrackKindShift = 20, TrackKindMask = 7;
@@ -271,10 +271,25 @@ internal static unsafe partial class Weather
     /// heading, <c>Len</c> long and <c>Wide</c> across (half-sizes). A pad is both lobes on one centre.</summary>
     internal readonly record struct PrintShape(float ToeAt, float ToeLen, float ToeWide, float HeelAt, float HeelLen, float HeelWide)
     {
+        /// <summary>Minimum sole half-length and half-width, and maximum width/length aspect ratio so chunky boots stay sole-shaped.</summary>
+        private const float SoleMinHalfLen = 0.06f, SoleMinHalfWide = 0.03f, SoleMaxAspect = 0.50f;
+        /// <summary>Forefoot and heel lobe ratios relative to a sole's half-length and half-width.</summary>
+        private const float SoleToeAtRatio = 0.30f, SoleToeLenRatio = 0.70f;
+        private const float SoleHeelAtRatio = -0.56f, SoleHeelLenRatio = 0.44f, SoleHeelWideRatio = 0.78f;
+
         /// <summary>Metres from the centre past which no lobe reaches.</summary>
         public float Reach => MathF.Max(MathF.Max(ToeAt + ToeLen, HeelLen - HeelAt), MathF.Max(ToeWide, HeelWide));
         /// <summary>A pad <paramref name="len"/> long and <paramref name="wide"/> across (half-sizes), on the foot's centre.</summary>
         public static PrintShape Pad(float len, float wide) => new(0f, len, wide, 0f, len, wide);
+        /// <summary>A two-lobe sole <paramref name="len"/> long and <paramref name="wide"/> across (half-sizes), with a
+        /// broader forefoot, cinched arch, and narrower rounded heel; clamps wide boot bounds to a sole aspect.</summary>
+        public static PrintShape Sole(float len, float wide)
+        {
+            float l = MathF.Max(len, SoleMinHalfLen);
+            float w = Math.Clamp(wide, SoleMinHalfWide, l * SoleMaxAspect);
+            return new(l * SoleToeAtRatio, l * SoleToeLenRatio, w,
+                       l * SoleHeelAtRatio, l * SoleHeelLenRatio, w * SoleHeelWideRatio);
+        }
         /// <summary>This shape <paramref name="k"/> times its size, about the same centre.</summary>
         public PrintShape Scaled(float k) => new(ToeAt * k, ToeLen * k, ToeWide * k, HeelAt * k, HeelLen * k, HeelWide * k);
     }
@@ -300,19 +315,27 @@ internal static unsafe partial class Weather
         return shape.Scaled(k);
     }
 
+    /// <summary>Normalized ellipse radius where a print's flat floor starts beveling to zero, and the smooth-min fillet
+    /// width joining the toe and heel lobes across the arch.</summary>
+    private const float PrintFlatRadius = 0.40f, PrintArchSmooth = 0.16f;
+
     /// <summary><paramref name="shape"/>'s depth, 0..1, at <paramref name="rel"/> metres from the foot's centre along heading
-    /// <paramref name="h"/> (unit): the deeper of the toe and heel lobes, soft over their outer half.</summary>
+    /// <paramref name="h"/> (unit): toe and heel lobes smoothly joined across the arch, beveled over the outer 60%.</summary>
     internal static float PrintDepth(Vector2 rel, Vector2 h, in PrintShape shape)
     {
         float along = Vector2.Dot(rel, h), across = h.Y * rel.X - h.X * rel.Y;
-        return MathF.Max(Lobe(along - shape.ToeAt, across, shape.ToeLen, shape.ToeWide),
-                         Lobe(along - shape.HeelAt, across, shape.HeelLen, shape.HeelWide));
-        static float Lobe(float a, float c, float len, float wide)
+        float r = LobeRadius(along - shape.ToeAt, across, shape.ToeLen, shape.ToeWide);
+        if (shape.ToeAt != shape.HeelAt || shape.ToeLen != shape.HeelLen || shape.ToeWide != shape.HeelWide)
         {
-            float r = MathF.Sqrt(a * a / (len * len) + c * c / (wide * wide));
-            float t = Math.Clamp((r - 0.55f) / 0.45f, 0f, 1f);
-            return 1f - t * t * (3f - 2f * t);
+            float rHeel = LobeRadius(along - shape.HeelAt, across, shape.HeelLen, shape.HeelWide);
+            float blend = Math.Clamp(0.5f + 0.5f * (rHeel - r) / PrintArchSmooth, 0f, 1f);
+            r = rHeel + (r - rHeel) * blend - PrintArchSmooth * blend * (1f - blend);
         }
+        float t = Math.Clamp((r - PrintFlatRadius) / (1f - PrintFlatRadius), 0f, 1f);
+        return 1f - t * t * (3f - 2f * t);
+
+        static float LobeRadius(float a, float c, float len, float wide)
+            => MathF.Sqrt(a * a / (len * len) + c * c / (wide * wide));
     }
 
     /// <summary>Pack tile repeat (<paramref name="tx"/>, <paramref name="ty"/>) and <paramref name="kind"/> into one
@@ -635,6 +658,35 @@ internal static unsafe partial class Weather
           && ResolvePrintKind(false, 4, FootprintMode.Dirt) == PrintKind.Dirt
           && ResolvePrintKind(false, 4, FootprintMode.Mud) == PrintKind.Mud,
           "ResolvePrintKind honours CxFootprints off/on/typed overrides, terrain snow over weather snow, and stone fallback");
+
+        // PrintShape.Sole: clamps chunky boot aspect ratios, narrows at the arch and heel, and stays pressed along the centreline
+        PrintShape chunkySole = PrintShape.Sole(0.13f, 0.11f);
+        float soleArchMin = 1f;
+        for (float a = chunkySole.HeelAt; a <= chunkySole.ToeAt; a += 0.002f)
+            soleArchMin = MathF.Min(soleArchMin, PrintDepth(h * a, h, in chunkySole));
+        float foreEdge = PrintDepth(h * chunkySole.ToeAt + side * 0.048f, h, in chunkySole);
+        float archEdge = PrintDepth(h * -0.03f + side * 0.048f, h, in chunkySole);
+        float heelEdge = PrintDepth(h * chunkySole.HeelAt + side * 0.048f, h, in chunkySole);
+        check.Expect(chunkySole.ToeWide <= 0.13f * 0.50f + 1e-5f && chunkySole.HeelWide < chunkySole.ToeWide
+          && soleArchMin > 0.1f && foreEdge > archEdge + 0.2f && foreEdge > heelEdge + 0.1f,
+          $"PrintShape.Sole clamps wide boot bounds into a sole contour (toeW={chunkySole.ToeWide:F3}, heelW={chunkySole.HeelWide:F3}, archMin={soleArchMin:F3}, edges fore={foreEdge:F2}/arch={archEdge:F2}/heel={heelEdge:F2})");
+
+        // TrackRowSpans: maps unwrapped dirty row ranges (including negative rows and seam wraps) into 0..TrackSize upload spans
+        TrackRowSpans(10, 5, false, TrackSize, out int ey0, out int eh0, out int ey1, out int eh1);
+        TrackRowSpans(10, 25, false, TrackSize, out int iy0, out int ih0, out int iy1, out int ih1);
+        TrackRowSpans(-10, -2, false, TrackSize, out int ny0, out int nh0, out int ny1, out int nh1);
+        TrackRowSpans(-5, 4, false, TrackSize, out int wy0, out int wh0, out int wy1, out int wh1);
+        TrackRowSpans(TrackSize - 4, TrackSize + 6, false, TrackSize, out int sy0, out int sh0, out int sy1, out int sh1);
+        TrackRowSpans(10, 20, true, TrackSize, out int ay0, out int ah0, out int ay1, out int ah1);
+        TrackRowSpans(0, TrackSize + 10, false, TrackSize, out int fy0, out int fh0, out int fy1, out int fh1);
+        check.Expect(eh0 == 0 && eh1 == 0
+          && iy0 == 10 && ih0 == 16 && ih1 == 0
+          && ny0 == TrackSize - 10 && nh0 == 9 && nh1 == 0
+          && wy0 == TrackSize - 5 && wh0 == 5 && wy1 == 0 && wh1 == 5
+          && sy0 == TrackSize - 4 && sh0 == 4 && sy1 == 0 && sh1 == 7
+          && ay0 == 0 && ah0 == TrackSize && ah1 == 0
+          && fy0 == 0 && fh0 == TrackSize && fh1 == 0,
+          "TrackRowSpans wraps empty, interior, negative, seam-crossing and full-field dirty ranges accurately");
 
         _track = track; _snow = snow; _wet = wet; Enabled.V = en; _side = sides; _footNext = next; _prints = prints;
         Array.Copy(foot, _foot, FootMax);

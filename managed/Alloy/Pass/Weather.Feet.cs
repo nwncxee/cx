@@ -26,6 +26,9 @@ internal static unsafe partial class Weather
     private const float GroundDriftMax = 0.25f;
     /// <summary>The smallest half-size a pad is pressed at, so a leg tip still shows at the field's texel.</summary>
     private const float PadMinHalf = 0.03f;
+    /// <summary>Height above a foot's lowest vertex included when measuring its ground-contact sole, in metres:
+    /// captures a sole even under moderate stride pitch while rejecting flared boot cuffs and ankle shafts.</summary>
+    private const float SoleSliceHeight = 0.10f;
     /// <summary>A mounted body's hoof nodes, front left, front right, hind left, hind right: its horse's feet.</summary>
     private static readonly string[] MountHoofNodes = ["lhand_h", "rhand_h", "lfoot_h", "rfoot_h"];
     /// <summary>A horse hoof's half-sizes, along and across the heading: the hoof nodes are dummies with no mesh to measure.</summary>
@@ -62,11 +65,12 @@ internal static unsafe partial class Weather
         }
     }
 
-    /// <summary>One foot in the heading's frame: its centre along and across, its lowest point, its half-sizes.</summary>
+    /// <summary>One foot in the heading's frame: its centre along and across, its lowest point, its half-sizes,
+    /// and whether it belongs to a biped rig foot (stamped as a two-lobe sole rather than an oval pad).</summary>
     private struct Foot
     {
         public float Along, Across, Low, Len, Wide;
-        public bool Down;
+        public bool Down, Sole;
     }
 
     /// <summary>Presses a print under each planted foot of <paramref name="s"/>'s body and throws one splash at the first;
@@ -89,8 +93,8 @@ internal static unsafe partial class Weather
             PrintKind kind = ResolvePrintKind(s.Open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
             if (kind != PrintKind.None)
             {
-                PrintShape pad = PrintShape.Pad(f.Len, f.Wide);
-                pressed |= PressInto(at, f.Low, h, now, in pad, kind);
+                PrintShape shape = f.Sole ? PrintShape.Sole(f.Len, f.Wide) : PrintShape.Pad(f.Len, f.Wide);
+                pressed |= PressInto(at, f.Low, h, now, in shape, kind);
             }
             if (s.Open && !splashed) { ThrowSplash(footPos, now); splashed = true; }
         }
@@ -207,20 +211,70 @@ internal static unsafe partial class Weather
         return AddBounds(p, h, ref s) && s.ToFoot(out f);
     }
 
-    /// <summary>Rig foot part <paramref name="foot"/> of <paramref name="body"/> as a foot: its own mesh and the mesh of
-    /// every piece the body hangs from it, as a body part model (a boot) hangs from a bare foot bone.</summary>
+    /// <summary>Rig foot part <paramref name="foot"/> of <paramref name="body"/> as a biped sole: its own mesh and
+    /// every piece hung from it, measured from vertices near the bottom of the foot so flared boot cuffs and ankle
+    /// shafts never bloat the print into a circle.</summary>
     private static bool MeasureFoot(DbId body, int foot, Vector2 h, out Foot f)
     {
         f = default;
-        Span3 s = Span3.Empty;
-        bool any = AddBounds(foot, h, ref s);
+        float lowZ = float.MaxValue;
+        bool any = LowestZ(foot, ref lowZ);
         foreach (DbId c in SceneDb.Pieces(body))
         {
             if (SceneDb.ObjAttachPart[c.Index] != foot) continue;
             int first = SceneDb.ObjPartFirst[c.Index], count = SceneDb.ObjPartCount[c.Index];
-            for (int p = first; p < first + count; p++) any |= AddBounds(p, h, ref s);
+            for (int p = first; p < first + count; p++) any |= LowestZ(p, ref lowZ);
         }
-        return any && s.ToFoot(out f);
+        if (!any || !float.IsFinite(lowZ)) return false;
+        float ceilZ = lowZ + SoleSliceHeight;
+        Span3 s = Span3.Empty;
+        AddSoleBounds(foot, h, ceilZ, ref s);
+        foreach (DbId c in SceneDb.Pieces(body))
+        {
+            if (SceneDb.ObjAttachPart[c.Index] != foot) continue;
+            int first = SceneDb.ObjPartFirst[c.Index], count = SceneDb.ObjPartCount[c.Index];
+            for (int p = first; p < first + count; p++) AddSoleBounds(p, h, ceilZ, ref s);
+        }
+        if (!s.ToFoot(out f)) return false;
+        f.Sole = true;
+        return true;
+    }
+
+    /// <summary>Updates <paramref name="lowZ"/> with the lowest world Z of part <paramref name="p"/>'s mesh; false when it has no mesh.</summary>
+    private static bool LowestZ(int p, ref float lowZ)
+    {
+        ModelDef? m = SceneDb.PartModel[p];
+        int node = SceneDb.PartNode[p];
+        if (m == null || (uint)node >= (uint)m.Nodes.Length || m.Nodes[node].Mesh is not { } mesh) return false;
+        Matrix4x4 w = DbAnim.PartWorld(p);
+        Vector3[] pos = mesh.Positions;
+        if (pos.Length > 0)
+        {
+            for (int i = 0; i < pos.Length; i++)
+                lowZ = MathF.Min(lowZ, Vector3.Transform(pos[i], w).Z);
+            return true;
+        }
+        for (int k = 0; k < 8; k++)
+            lowZ = MathF.Min(lowZ, Vector3.Transform(new Vector3((k & 1) != 0 ? mesh.BMax.X : mesh.BMin.X,
+                (k & 2) != 0 ? mesh.BMax.Y : mesh.BMin.Y, (k & 4) != 0 ? mesh.BMax.Z : mesh.BMin.Z), w).Z);
+        return true;
+    }
+
+    /// <summary>Gathers part <paramref name="p"/>'s vertices at or below <paramref name="ceilZ"/> in heading
+    /// <paramref name="h"/>'s frame, falling back to its bounding box when no vertex array is present.</summary>
+    private static void AddSoleBounds(int p, Vector2 h, float ceilZ, ref Span3 s)
+    {
+        ModelDef? m = SceneDb.PartModel[p];
+        int node = SceneDb.PartNode[p];
+        if (m == null || (uint)node >= (uint)m.Nodes.Length || m.Nodes[node].Mesh is not { } mesh) return;
+        Vector3[] pos = mesh.Positions;
+        if (pos.Length == 0) { AddBounds(p, h, ref s); return; }
+        Matrix4x4 w = DbAnim.PartWorld(p);
+        for (int i = 0; i < pos.Length; i++)
+        {
+            Vector3 wp = Vector3.Transform(pos[i], w);
+            if (wp.Z <= ceilZ) s.Add(wp, h);
+        }
     }
 
     /// <summary>Takes part <paramref name="p"/>'s mesh bounds, in the world, into <paramref name="s"/>; false when it has no mesh.</summary>
