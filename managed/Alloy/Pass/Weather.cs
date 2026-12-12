@@ -68,7 +68,7 @@ internal static unsafe partial class Weather
         G = KnobGroup.Declare("weather", "Graphics", "Weather & Storms", master: "Enhanced weather",
             masterHelp: "Replaces classic rain and snow with wind-driven precipitation, roof shelter, puddles, snow cover, and thunderstorms. Turn off to restore classic weather.",
             masterChanged: MasterChanged, order: 650, title: "Weather & storms", alloyOnly: true);
-        Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
+        Enabled = G.Master!.AllowServer();
         G.Status = Describe;
 
         G.Section("Precipitation & ground");

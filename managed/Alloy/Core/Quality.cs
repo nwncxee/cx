@@ -11,15 +11,9 @@ namespace CX.Alloy;
 internal static class Quality
 {
     internal static readonly KnobGroup G;
-    /// <summary>The stored values of every area dropdown, index-aligned with the rung arrays area members pass.</summary>
+    /// <summary>The stored values of every ladder driver here, index-aligned with the rung arrays members pass.</summary>
     internal static readonly string[] Levels = { "low", "medium", "high", "ultra" };
     private static readonly string[] LevelNames = { "Low", "Medium", "High", "Ultra" };
-    /// <summary>The preset's own values: Classic below the four area levels, which every area takes as Low.
-    /// A knob that ladders on <see cref="Preset"/> passes five rungs (<see cref="Classic{T}"/>).</summary>
-    internal static readonly string[] PresetLevels = { "classic", "low", "medium", "high", "ultra" };
-    private static readonly string[] PresetNames = { "Classic", "Low", "Medium", "High", "Ultra" };
-    /// <summary>The preset index of High, the shipped defaults: what a check of a knob's shipped value reads.</summary>
-    internal static readonly int Shipped = System.Array.IndexOf(PresetLevels, "high");
     internal static readonly Knob<string> Preset, Shadows, Lighting, Reflections, Ao, Detail, Grass, Weather, Effects;
 
     static Quality()
@@ -28,8 +22,8 @@ internal static class Quality
             header: "Choose an overall preset, then fine-tune individual areas below. Click any blue dot to reset a setting.",
             alloyOnly: true);
         G.PanelStatus = Status;
-        Preset = G.Dropdown("preset", "Graphics preset", PresetLevels, "high", PresetNames,
-            help: "Sets all quality areas at once. Classic matches the original game's look; Low favors older GPUs; "
+        Preset = G.Dropdown("preset", "Graphics preset", Levels, "high", LevelNames,
+            help: "Sets all quality areas at once. Low favors older GPUs; "
                 + "Ultra maximizes shadows and reflections. Some changes need a restart.");
         G.Section("Areas");
         Shadows = Area("shadows", "Shadows", "Shadow sharpness, draw distance, softness, and how many lights cast shadows.");
@@ -43,17 +37,13 @@ internal static class Quality
     }
 
     private static Knob<string> Area(string key, string label, string help)
-        => G.Dropdown(key, label, Levels, "high", LevelNames, help: help).Ladder(Preset, "low", "low", "medium", "high", "ultra");
-
-    /// <summary>Preset rungs for a knob Classic sets: <paramref name="classic"/> under Classic, <paramref name="rest"/>
-    /// under every other preset.</summary>
-    internal static T[] Classic<T>(T classic, T rest) => new[] { classic, rest, rest, rest, rest };
+        => G.Dropdown(key, label, Levels, "high", LevelNames, help: help).Ladder(Preset, Levels);
 
     /// <summary>"High · 3 settings changed": the members (recursively) that left their rung.</summary>
     private static string Status()
     {
         int n = Changed(Preset);
-        string level = PresetNames[System.Math.Max(0, Preset.ChoiceIndex)];
+        string level = LevelNames[System.Math.Max(0, Preset.ChoiceIndex)];
         return n == 0 ? $"{level}, as set." : $"{level}, {n} setting{(n == 1 ? "" : "s")} changed from it.";
     }
 
@@ -65,25 +55,29 @@ internal static class Quality
         return n;
     }
 
-    /// <summary>Classic's rungs against the preset table its work item specifies -- hand-written literals, the oracle.
-    /// Reads rungs without setting the preset, so the player's <c>cx.cfg</c> is never touched.</summary>
+    /// <summary>Verifies the preset ladder structure and shipped defaults without mutating live config.</summary>
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log);
-        const int classic = 0, low = 1;
-        check.Expect(Preset.ChoiceCount == 5 && System.Array.IndexOf(Preset.Values, "classic") == classic, "Classic is the first of the preset's five choices");
-        foreach (Knob<string> area in new[] { Shadows, Lighting, Reflections, Ao, Detail, Grass, Weather, Effects })
-            check.Expect(area.RungValue(classic) == "low" && area.RungValue(low) == "low", $"{area.Key}: Classic takes the Low rung");
-        check.Expect(CX.Alloy.Grass.Style.RungValue(classic) == 1 && CX.Alloy.Grass.Style.RungValue(Shipped) == 0,
-          "grass.style: game textures under Classic, blades otherwise");
-        check.Expect(!CX.Alloy.Weather.Enabled.RungValue(classic) && CX.Alloy.Weather.Enabled.RungValue(Shipped), "weather.enabled: off under Classic");
-        check.Expect(!Fog.Enabled.RungValue(classic) && Fog.Enabled.RungValue(Shipped), "fog.enabled: off under Classic");
-        check.Expect(Post.Bloom.RungValue(classic) == 0f && Post.Bloom.RungValue(Shipped) == 0.06f, "post.bloom: 0 under Classic");
-        check.Expect(Post.Aa.RungValue(classic) == "smaa" && Post.Aa.RungValue(Shipped) == "fsr", "post.aa: SMAA under Classic, FSR 3.1 shipped");
-        check.Expect(Post.Tonemap.RungValue(classic) == 1 && Post.Tonemap.RungValue(Shipped) == 2, "post.tonemap: shoulder under Classic");
-        check.Expect(Post.TmKnee.RungValue(classic) == 1f && Post.TmKnee.RungValue(Shipped) == 0.8f, "post.tmknee: 1 under Classic");
-        check.Expect(!CX.Alloy.Lighting.Brdf.RungValue(classic) && CX.Alloy.Lighting.Brdf.RungValue(Shipped), "light.brdf: off under Classic");
-        // Classic leaves these to the Low area rung, which must keep them off.
+        check.Expect(Preset.ChoiceCount == Levels.Length && !Preset.TryParse("classic", out _) && Preset.Default == "high",
+          "quality.preset offers Low/Medium/High/Ultra (no Classic) and defaults to High");
+        var areas = new[] { Shadows, Lighting, Reflections, Ao, Detail, Grass, Weather, Effects };
+        check.Expect(Preset.Members?.Count == areas.Length, "quality.preset ladders only the eight area dropdowns");
+        foreach (Knob<string> area in areas)
+        {
+            bool aligned = true;
+            for (int i = 0; i < Levels.Length; i++) aligned &= area.RungValue(i) == Levels[i];
+            check.Expect(aligned, $"{area.Key}: ladders 1:1 on quality.preset");
+        }
+        check.Expect(!CX.Alloy.Grass.Style.OnLadder && CX.Alloy.Grass.Style.Default == CX.Alloy.Grass.StyleBlades,
+          "grass.style: blades by default, not laddered on preset");
+        check.Expect(!CX.Alloy.Weather.Enabled.OnLadder && CX.Alloy.Weather.Enabled.Default, "weather.enabled: on by default");
+        check.Expect(!Fog.Enabled.OnLadder && Fog.Enabled.Default, "fog.enabled: on by default");
+        check.Expect(!Post.Bloom.OnLadder && Post.Bloom.Default == 0.06f, "post.bloom: 0.06 by default");
+        check.Expect(!Post.Aa.OnLadder && Post.Aa.Default == Post.AaFsr, "post.aa: FSR 3.1 by default");
+        check.Expect(!Post.Tonemap.OnLadder && Post.Tonemap.Default == PostChain.TonemapAces, "post.tonemap: ACES by default");
+        check.Expect(!Post.TmKnee.OnLadder && Post.TmKnee.Default == 0.8f, "post.tmknee: 0.8 by default");
+        check.Expect(!CX.Alloy.Lighting.Brdf.OnLadder && CX.Alloy.Lighting.Brdf.Default, "light.brdf: on by default");
         check.Expect(!CX.Alloy.Lighting.Probe.RungValue(0) && !CX.Alloy.Lighting.Ssr.RungValue(0) && !CX.Alloy.Lighting.SsrPlanar.RungValue(0)
           && CX.Alloy.Effects.Halos.RungValue(0) == 0f, "light.probe/ssr/ssrplanar and effects.halos: off at the Low area rung");
         log.Info(check.Ok ? "Quality.SelfCheck: passed" : "Quality.SelfCheck: FAILED");
