@@ -1361,7 +1361,7 @@ fn resolve_pending() {
         CastVerdict::FireAtLock => fire_at_lock(self_ptr),
         CastVerdict::FireAtCursor => {
             STATE.lock().cursor_fires += 1;
-            mouse_look::aim_assist_resolve(self_ptr);
+            mouse_look::resolve_cursor_or_self(self_ptr);
         }
         _ => {}
     }
@@ -1431,7 +1431,7 @@ pub fn on_activate(self_ptr: isize) -> bool {
         CastVerdict::FireAtLock => fire_at_lock(self_ptr),
         CastVerdict::FireAtCursor => {
             STATE.lock().cursor_fires += 1;
-            mouse_look::aim_assist_resolve(self_ptr);
+            mouse_look::resolve_cursor_or_self(self_ptr);
         }
         CastVerdict::LeaveUp if eff_mode == CastMode::Preview => arm(self_ptr),
         _ => {}

@@ -3261,6 +3261,7 @@ pub enum SymId {
     ActivateTargetMode,
     ActionTargetLMouseDown,
     ActionTargetUpdate,
+    UpdateSpellTargetingStaticData,
     PerformDefaultActionOnObject,
     SdlGetKeyboardState,
     HiliteEnemy,
@@ -3868,7 +3869,7 @@ pub enum SymId {
     ListAddCAurPart,
 }
 
-pub const SYM_META: [SymMeta; 706] = [
+pub const SYM_META: [SymMeta; 707] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -3970,6 +3971,7 @@ pub const SYM_META: [SymMeta; 706] = [
     SymMeta { const_name: "ActivateTargetMode", linux_name: "_ZN13CActionTarget18ActivateTargetModeEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ActionTargetLMouseDown", linux_name: "_ZN13CActionTarget16HandleLMouseDownEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ActionTargetUpdate", linux_name: "_ZN13CActionTarget6UpdateEf", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "UpdateSpellTargetingStaticData", linux_name: "_ZN14SpellTargeting30UpdateSpellTargetingStaticDataEffiii", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "PerformDefaultActionOnObject", linux_name: "_ZN21CClientExoAppInternal28PerformDefaultActionOnObjectEP10CNWCObject", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SdlGetKeyboardState", linux_name: "SDL_GetKeyboardState", win: WinSpec::Nm("SDL_GetKeyboardState"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "HiliteEnemy", linux_name: "g_vCreatureEnemyHighlight", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4578,7 +4580,7 @@ pub const SYM_META: [SymMeta; 706] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 706;
+    pub const COUNT: usize = 707;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -4686,6 +4688,7 @@ impl SymId {
             "_ZN13CActionTarget18ActivateTargetModeEv" => Some(Self::ActivateTargetMode),
             "_ZN13CActionTarget16HandleLMouseDownEv" => Some(Self::ActionTargetLMouseDown),
             "_ZN13CActionTarget6UpdateEf" => Some(Self::ActionTargetUpdate),
+            "_ZN14SpellTargeting30UpdateSpellTargetingStaticDataEffiii" => Some(Self::UpdateSpellTargetingStaticData),
             "_ZN21CClientExoAppInternal28PerformDefaultActionOnObjectEP10CNWCObject" => Some(Self::PerformDefaultActionOnObject),
             "SDL_GetKeyboardState" => Some(Self::SdlGetKeyboardState),
             "g_vCreatureEnemyHighlight" => Some(Self::HiliteEnemy),
@@ -5395,6 +5398,7 @@ impl SymId {
             "ActivateTargetMode" => Some(Self::ActivateTargetMode),
             "ActionTargetLMouseDown" => Some(Self::ActionTargetLMouseDown),
             "ActionTargetUpdate" => Some(Self::ActionTargetUpdate),
+            "UpdateSpellTargetingStaticData" => Some(Self::UpdateSpellTargetingStaticData),
             "PerformDefaultActionOnObject" => Some(Self::PerformDefaultActionOnObject),
             "SdlGetKeyboardState" => Some(Self::SdlGetKeyboardState),
             "HiliteEnemy" => Some(Self::HiliteEnemy),
@@ -20860,6 +20864,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::ActionTargetUpdate);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ActionTargetUpdateFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type UpdateSpellTargetingStaticDataFn = unsafe extern "C" fn(f32, f32, i32, i32, i32) -> ();
+    #[inline]
+    pub fn update_spell_targeting_static_data() -> Option<UpdateSpellTargetingStaticDataFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::UpdateSpellTargetingStaticData);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), UpdateSpellTargetingStaticDataFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type PerformDefaultActionOnObjectFn = unsafe extern "C" fn(isize, isize) -> i32;
     #[inline]
     pub fn perform_default_action_on_object() -> Option<PerformDefaultActionOnObjectFn> {
@@ -24326,6 +24336,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_action_target_update(&mut self, handler: fns::ActionTargetUpdateFn, priority: i32) -> *mut fns::ActionTargetUpdateFn {
         self.chain_sym(SymId::ActionTargetUpdate, handler as *const () as usize as isize, priority) as *mut fns::ActionTargetUpdateFn
+    }
+    pub unsafe fn install_update_spell_targeting_static_data(&mut self, handler: fns::UpdateSpellTargetingStaticDataFn) -> Option<fns::UpdateSpellTargetingStaticDataFn> {
+        let t = self.install_sym(SymId::UpdateSpellTargetingStaticData, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::UpdateSpellTargetingStaticDataFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_update_spell_targeting_static_data(&mut self, handler: fns::UpdateSpellTargetingStaticDataFn, priority: i32) -> *mut fns::UpdateSpellTargetingStaticDataFn {
+        self.chain_sym(SymId::UpdateSpellTargetingStaticData, handler as *const () as usize as isize, priority) as *mut fns::UpdateSpellTargetingStaticDataFn
     }
     pub unsafe fn install_perform_default_action_on_object(&mut self, handler: fns::PerformDefaultActionOnObjectFn) -> Option<fns::PerformDefaultActionOnObjectFn> {
         let t = self.install_sym(SymId::PerformDefaultActionOnObject, handler as *const () as usize as isize);

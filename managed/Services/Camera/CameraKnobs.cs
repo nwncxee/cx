@@ -174,7 +174,7 @@ public sealed class CameraModeKnobs
         AssistPx = G.Slider("assistpx", "Aim assist radius", 0, 200, 5, 80, "px", Tier.ChatOnly,
                             help: "How far from the centre of the screen aim assist looks for a target. 0 turns it into the plain crosshair.").AllowServer();
         AutoTarget = G.Toggle("autotarget", "Cast at crosshair", true, Tier.Advanced,
-                              help: "Immediately casts targeted spells, feats, and items at whatever the crosshair highlights without a second click. Ground-targeted spells still let you aim.").AllowServer();
+                              help: "Immediately casts targeted spells, feats, and items at whatever the crosshair highlights without a second click. Friendly heals and buffs cast on yourself when nothing is targeted; ground-targeted spells still let you aim.").AllowServer();
         Feedback = G.Toggle("feedback", "Action feedback on the crosshair", true, Tier.ChatOnly,
                             help: "Under the action camera, the crosshair answers what you did: a pulse when an order goes out, a red ring while you are attacking, and a dot underneath while an action is still waiting to happen.").AllowServer();
         HeadTrack = G.Toggle("headtrack", "Head follows crosshair", true, Tier.Advanced,

@@ -95,6 +95,7 @@ global using unsafe SdlGetWindowFlagsFn = delegate* unmanaged<nint, uint>;
 global using unsafe ActivateTargetModeFn = delegate* unmanaged<nint, void>;
 global using unsafe ActionTargetLMouseDownFn = delegate* unmanaged<nint, void>;
 global using unsafe ActionTargetUpdateFn = delegate* unmanaged<nint, float, int>;
+global using unsafe UpdateSpellTargetingStaticDataFn = delegate* unmanaged<float, float, int, int, int, void>;
 global using unsafe PerformDefaultActionOnObjectFn = delegate* unmanaged<nint, nint, int>;
 global using unsafe SdlGetKeyboardStateFn = delegate* unmanaged<int*, byte*>;
 global using unsafe MovieShowFrameFn = delegate* unmanaged<nint, int, int, int, int, void>;
@@ -5195,6 +5196,10 @@ public static unsafe class EngineFn
     private static bool _ActionTargetUpdateDone;
     /// <inheritdoc cref="SymbolMap.ActionTargetUpdate"/>
     public static ActionTargetUpdateFn ActionTargetUpdate => (ActionTargetUpdateFn)(_ActionTargetUpdateDone ? _ActionTargetUpdate : Resolve(ref _ActionTargetUpdate, ref _ActionTargetUpdateDone, SymbolMap.ActionTargetUpdate));
+    private static IntPtr _UpdateSpellTargetingStaticData;
+    private static bool _UpdateSpellTargetingStaticDataDone;
+    /// <inheritdoc cref="SymbolMap.UpdateSpellTargetingStaticData"/>
+    public static UpdateSpellTargetingStaticDataFn UpdateSpellTargetingStaticData => (UpdateSpellTargetingStaticDataFn)(_UpdateSpellTargetingStaticDataDone ? _UpdateSpellTargetingStaticData : Resolve(ref _UpdateSpellTargetingStaticData, ref _UpdateSpellTargetingStaticDataDone, SymbolMap.UpdateSpellTargetingStaticData));
     private static IntPtr _PerformDefaultActionOnObject;
     private static bool _PerformDefaultActionOnObjectDone;
     /// <inheritdoc cref="SymbolMap.PerformDefaultActionOnObject"/>
@@ -7663,6 +7668,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.ActionTargetUpdate"/>; returns the slot holding the next layer, or null.</summary>
     public static ActionTargetUpdateFn* ChainActionTargetUpdate(this HookService h, ActionTargetUpdateFn handler, int priority) =>
         (ActionTargetUpdateFn*)h.Chain(SymbolMap.ActionTargetUpdate, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.UpdateSpellTargetingStaticData"/>; returns the original, or null.</summary>
+    public static UpdateSpellTargetingStaticDataFn InstallUpdateSpellTargetingStaticData(this HookService h, UpdateSpellTargetingStaticDataFn handler) =>
+        (UpdateSpellTargetingStaticDataFn)h.Install(SymbolMap.UpdateSpellTargetingStaticData, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.UpdateSpellTargetingStaticData"/>; returns the slot holding the next layer, or null.</summary>
+    public static UpdateSpellTargetingStaticDataFn* ChainUpdateSpellTargetingStaticData(this HookService h, UpdateSpellTargetingStaticDataFn handler, int priority) =>
+        (UpdateSpellTargetingStaticDataFn*)h.Chain(SymbolMap.UpdateSpellTargetingStaticData, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.PerformDefaultActionOnObject"/>; returns the original, or null.</summary>
     public static PerformDefaultActionOnObjectFn InstallPerformDefaultActionOnObject(this HookService h, PerformDefaultActionOnObjectFn handler) =>
         (PerformDefaultActionOnObjectFn)h.Install(SymbolMap.PerformDefaultActionOnObject, (IntPtr)handler);
