@@ -151,12 +151,13 @@ internal static unsafe class VanillaShader
             bool held = over && ask && !game && Programs.State.OverrideStub;
             string? stock = ask && !game && !held ? EngineText(resref, log) : null;
             bool regionContent = false;
+            string? ahead = (sky || content || whole) && stock != null ? sb.ToString() : null;
             string? body = stock == null ? null
                          : sky ? CX.Alloy.ContentStage.SkyRegion(!skyVs, skyVs ? resref : partner,
-                                                                  skyVs ? partner : resref, log, what, seen, src[..at])
+                                                                  skyVs ? partner : resref, log, what, seen, ahead!)
                          : content ? CX.Alloy.ContentStage.Region(!contentVs, contentVs ? resref : partner,
-                                                                  contentVs ? partner : resref, log, what, seen, src[..at])
-                         : whole ? MainText(stock, resref, log, what, seen, src[..at], ref regionContent)
+                                                                  contentVs ? partner : resref, log, what, seen, ahead!)
+                         : whole ? MainText(stock, resref, log, what, seen, ahead!, ref regionContent)
                          : Capped(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaStandardFs, ref regionContent), resref, log, what) is not { } full ? null
                          : over ? Adapted(resref, full, log, what)
                          : Validate(full, stub, resref, log, what);

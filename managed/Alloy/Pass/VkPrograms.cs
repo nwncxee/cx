@@ -421,6 +421,28 @@ internal static class VkPrograms
             check.Expect(t.Vs.Contains("cxPullMain();", StringComparison.Ordinal) == pulled,
                 $"the content {v} vertex stage {(pulled ? "is" : "is not")} pulled toward the eye");
         }
+
+        // Regression guard: when a server's inc_target.shd defines ApplyTargetGroundHighlighting ahead of
+        // cx_host_f, content programs (Forward, Deferred, Depth, CasterLayer) must still compile cleanly without
+        // colliding with cx_content_f's ApplyTargetGroundHighlighting stub.
+        const string ServerTarget = "void ApplyTargetGroundHighlighting(inout vec4 FragmentColor) { FragmentColor.rgb *= 1.0; }\n";
+        string? adapter = TargetOverride.Adapter(ServerTarget, null);
+        check.Expect(adapter != null, "TargetOverride adapts a stock-signature inc_target.shd");
+        if (adapter != null)
+        {
+            string splicedFs = fs;
+            int ovAt = splicedFs.IndexOf(VanillaShader.Override + TargetOverride.Resref, StringComparison.Ordinal);
+            int ovEnd = ovAt < 0 ? -1 : splicedFs.IndexOf("// $VANILLA-END", ovAt, StringComparison.Ordinal);
+            check.Expect(ovAt >= 0 && ovEnd > ovAt, "lit fragment stage carries the inc_target override region");
+            if (ovAt >= 0 && ovEnd > ovAt)
+            {
+                int ovEol = splicedFs.IndexOf('\n', ovAt);
+                splicedFs = splicedFs[..(ovEol + 1)] + ServerTarget + adapter + splicedFs[ovEnd..];
+                VkProgramText fwdWithTarget = ContentTranslate(vs, splicedFs, ContentVariant.Forward, -1, -1,
+                                                               "VkPrograms content fixture with inc_target Forward", log);
+                VkGlsl.Compiles(check, "VkPrograms content fixture with server inc_target Forward", fwdWithTarget);
+            }
+        }
     }
 
     /// <summary>Hosted sky pairs -- custom VS+FS, stock VS + custom FS, and a native HDR sky naming a
