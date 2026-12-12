@@ -16,7 +16,8 @@ public sealed class Tab
     /// The name is stable across relogs; the live PlayerId is resolved fresh on each send.</summary>
     public string PinnedName = "";
 
-    /// <summary>New messages arrived while this tab was not active. Cleared on focus.</summary>
+    /// <summary>A received tell landed here while this tab was not showing (<see cref="TellRouter.MarkUnread"/>): the tab
+    /// flashes until it is selected.</summary>
     public bool Unread;
 
     /// <summary>The channel last used while this tab was active, written through by

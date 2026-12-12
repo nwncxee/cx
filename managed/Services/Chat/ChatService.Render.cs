@@ -236,6 +236,8 @@ public sealed unsafe partial class ChatService
             RouteIncomingTell(line);
 
         ChatWindow[] wins = _layout.Windows;   // snapshot: concurrent add/close swaps the array
+        // Flag hidden tabs for a received tell, on every window -- not only those whose showing tab has the line.
+        TellRouter.MarkUnread(wins, line, TellRouter.IsIncoming(line, _playerResolver?.LocalIngestId()));
         int fi = _layout.FocusedIndex;
         for (int i = 0; i < wins.Length; i++)
         {
@@ -245,13 +247,6 @@ public sealed unsafe partial class ChatService
             float grow = WindowRenderer.MeasureBlock(wins[i], line, WindowAtlas(wins[i], atlas)) + WindowRenderer.MsgGap;
             if (active.ScrollPx == 0f && i == fi && wins[i].AnimEnabled && UiMotion.Enabled) ChatAnim.AddResidual(grow);
             else if (active.ScrollPx != 0f) active.ScrollPx += grow;
-
-            // Mark non-active ephemeral tabs that match this line as unread.
-            var tabs = wins[i].Tabs;
-            int at = wins[i].ActiveTab;
-            for (int ti = 0; ti < tabs.Count; ti++)
-                if (ti != at && tabs[ti].Ephemeral && tabs[ti].Matches(line))
-                    tabs[ti].Unread = true;
         }
         _ingest.Pending = true;
     }

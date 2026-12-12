@@ -164,6 +164,9 @@ public static unsafe partial class RustHost
     private static extern void cxrs_chat_route_tell(int mode, int focusedIndex, int windowCount, int firstTellsHere, int existingWin, int existingTab, RustTellDecision* outDecision);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_tell_tab_unread(byte incomingTell, byte isActive, byte tellTab, byte matches, byte shownOnActive);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_chat_tell_target_kind(byte hasTyped, byte hasPin);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -204,6 +207,10 @@ public static unsafe partial class RustHost
         cxrs_chat_route_tell(mode, focusedIndex, windowCount, firstTellsHere, existingWin, existingTab, &d);
         return d;
     }
+
+    internal static bool ChatTellTabUnread(bool incomingTell, bool isActive, bool tellTab, bool matches, bool shownOnActive)
+        => cxrs_chat_tell_tab_unread(incomingTell ? (byte)1 : (byte)0, isActive ? (byte)1 : (byte)0, tellTab ? (byte)1 : (byte)0,
+                                     matches ? (byte)1 : (byte)0, shownOnActive ? (byte)1 : (byte)0) != 0;
 
     internal static int ChatTellTargetKind(bool hasTyped, bool hasPin)
         => cxrs_chat_tell_target_kind(hasTyped ? (byte)1 : (byte)0, hasPin ? (byte)1 : (byte)0);

@@ -241,10 +241,12 @@ public sealed partial class ChatWindow
 
     /// <summary>Make tab <paramref name="i"/> active and give it back the channel last used on it, clamped to
     /// what it can send. A tab not yet typed in this session starts on <see cref="Channel.Talk"/>, clamped, rather
-    /// than inheriting whatever the tab before it was on -- a DM-only tab must not leave the next tab on DM.</summary>
+    /// than inheriting whatever the tab before it was on -- a DM-only tab must not leave the next tab on DM.
+    /// Selecting a tab, by click, a tell reply or a tab drop, stops its unread flash.</summary>
     public void SelectTab(int i)
     {
         if ((uint)i >= (uint)_tabs.Length) return;
+        _tabs[i].Unread = false;
         ActiveTab = i;
         RestoreChannel();
     }
@@ -701,7 +703,7 @@ public sealed partial class ChatWindow
                 return true;
             }
             if (tab != ActiveTab) UiSound.PlaySelect();
-            _tabs[tab].Unread = false; SelectTab(tab);
+            SelectTab(tab);
             if (!Locked) { _grab = Grab.TabHold; _dragTabIdx = tab; _gx = mx; _gy = my; }
             return true;
         }

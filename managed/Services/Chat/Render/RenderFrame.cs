@@ -33,7 +33,7 @@ public sealed class RenderFrame
     public double HoldSec, FadeSec;
     public float TauMs;
     public System.DateTime LastScroll;
-    /// <summary>Vertex range for unread-tab blink borders (start..end indices). Alpha is modulated at draw time.</summary>
+    /// <summary>Vertex range for the unread-tab flash plates and underlines (start..end indices). Alpha is modulated at draw time.</summary>
     public int BlinkStart, BlinkEnd;
     /// <summary>Vertex ranges of the tab hover plates: the entered tab eases in from <see cref="HoverSince"/>, the
     /// left tab eases out from <see cref="LeftSince"/>; both over <see cref="HoverMs"/>.</summary>
