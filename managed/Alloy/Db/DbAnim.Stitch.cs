@@ -132,6 +132,11 @@ public static unsafe partial class DbAnim
         CollectSkinned(root, parts, 0);
         for (int k = 0; k < parts.Count; k++) StitchDrop(parts[k]);
         if (parts.Count < 2) return;
+        bool crossObj = false;
+        uint firstObj = SceneDb.PartObj[parts[0]].Value;
+        for (int k = 1; k < parts.Count; k++)
+            if (SceneDb.PartObj[parts[k]].Value != firstObj) { crossObj = true; break; }
+        if (!crossObj) return;
         if (parts.Count > MaxStitchParts) { StitchRefuse($"more than {MaxStitchParts} skinned parts"); return; }
 
         var w = new Weave(parts.Count);
@@ -267,10 +272,11 @@ public static unsafe partial class DbAnim
         if (_stitch.Said >= MaxStitchSaid) return;
         _stitch.Said++;
         _log?.Info($"SkinStitch: \"{SceneDb.ObjModel[root.Index]?.Name ?? "-"}\" (o={root.Index}): {w.Healed} "
-                 + $"boundary vertices paired across {w.Pairs} part pair(s) -- {w.Gaps} had DIFFERENT skin "
+                 + $"boundary vertices healed across {w.Pairs} part pair(s) -- {w.Gaps} had DIFFERENT skin "
                  + $"weights (a GAP when posed), {w.Lines} differed in normal by up to {w.MaxAngle:F1} deg (a "
-                 + $"SHADING LINE), {w.Handed} disagreed on tangent handedness and kept their own frame. "
-                 + "Healed in the rest pose.");
+                 + $"SHADING LINE)"
+                 + (w.Creases == 0 ? "" : $", {w.Creases} kept authored normal on a hard crease")
+                 + ". Healed in the rest pose.");
     }
 
     /// <summary>The stitch's clause on the skin period line.</summary>

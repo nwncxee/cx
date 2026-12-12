@@ -477,21 +477,24 @@ public static unsafe partial class DbAnim
         return m;
     }
 
-    /// <summary>The grafted piece: "gskin" shares the body's ring but is weighted to "mid", so the ring comes
-    /// apart when "mid" moves, and "glone" is a skinned part ten metres away with no partner at all. Its
-    /// tangents point along +Y with handedness <paramref name="hand"/>, the body's along +X with +1.</summary>
+    /// <summary>The grafted piece: "gskin" shares the body's ring (45 deg normal offset, smooth seam) but is
+    /// weighted to "mid", so the ring comes apart when "mid" moves, and "glone" is a skinned part ten metres
+    /// away with no partner at all. Its tangent lies in its own tangent plane 90 deg rotated in UV from the
+    /// body's +X with handedness <paramref name="hand"/>.</summary>
     private static ModelDef StitchPiece(float hand)
     {
+        var n = new Vector3(0f, 0.70710678f, 0.70710678f);
+        var t = new Vector3(0f, 0.70710678f, -0.70710678f);
         var m = new ModelDef { Name = "cx_selfcheck_stitch_piece", AnimScale = 1f, BMin = new Vector3(-1f), BMax = new Vector3(1f) };
         m.Nodes = new[]
         {
             new NodeDef { Name = "groot", Index = 0, Parent = -1, Children = new[] { 1, 2 }, Kind = NodeKind.Dummy },
             new NodeDef { Name = "glone", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Skin,
                           Position = new Vector3(10f, 0f, 0f),
-                          Mesh = Ring(new Vector3(0f, -1f, 0f), Vector3.UnitY, Vector3.UnitY, hand),
+                          Mesh = Ring(new Vector3(0f, -1f, 0f), n, t, hand),
                           Skin = OneBone("mid") },
             new NodeDef { Name = "gskin", Index = 2, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Skin,
-                          Mesh = Ring(new Vector3(0f, -1f, 0f), Vector3.UnitY, Vector3.UnitY, hand),
+                          Mesh = Ring(new Vector3(0f, -1f, 0f), n, t, hand),
                           Skin = OneBone("mid") },
         };
         for (int i = 0; i < m.Nodes.Length; i++) m.NodeByName[m.Nodes[i].Name] = i;
@@ -545,11 +548,13 @@ public static unsafe partial class DbAnim
     /// hand-written fixture, CPU skinning off the palette columns, and the arena's own vertex bytes.</summary>
     private static void BoundaryStitch(Checker check)
     {
-        // pass 1 opposes the two rings' tangent handedness, which the packing reads as a sign and never
-        // interpolates; pass 2 gives the body a COMPILED bone map whose stated bind is not its rest pose.
+        // pass 1 opposes the two rings' tangent handedness; pass 2 gives the body a COMPILED bone map whose
+        // stated bind is not its rest pose.
         BoundaryStitch(check, 1f, false);
         BoundaryStitch(check, -1f, false);
         BoundaryStitch(check, 1f, true);
+        BoundaryStitchPreservesUvAndCreases(check);
+        BoundaryStitchSkipsSameObjectSiblings(check);
     }
 
     /// <inheritdoc cref="BoundaryStitch(Checker)"/>
@@ -612,29 +617,23 @@ public static unsafe partial class DbAnim
                          "...while an unpartnered corner of the same mesh still follows its own bone");
 
             Vector3 na = ArenaNormal(skinA, 0), nb = ArenaNormal(skinB, 0);
-            check.Expect(NearV(na, nb) && na != Vector3.Zero,
-                         $"the shared ring's normals are averaged to one in the arena ({na} against {nb})");
-            check.Expect(NearV(ArenaNormal(skinB, 2), Vector3.UnitY),
+            var wantN = new Vector3(0f, 0.38268343f, 0.92387953f); // 22.5 deg midpoint of +Z and (0,1,1)/sqrt2
+            check.Expect(NearV(na, wantN) && NearV(nb, wantN),
+                         $"the smooth shared ring's normals average to 22.5 deg in the arena ({na} against {nb})");
+            check.Expect(NearV(ArenaNormal(skinB, 2), new Vector3(0f, 0.70710678f, 0.70710678f)),
                          "...and an unpartnered vertex keeps the normal it was authored with");
 
-            // The tangent frames: +X against +Y, so the average is the diagonal -- but only where the two
-            // agree on handedness. The expected values are hand-written, read back from the arena's own
-            // packed word.
+            // Tangents are NEVER averaged across independent UV charts: each side keeps its own UV orientation
+            // and handedness, only re-orthogonalized onto the healed normal's tangent plane.
             Vector4 ta = ArenaTangent(skinA, 0), tb = ArenaTangent(skinB, 0);
-            var diagonal = new Vector3(0.70710678f, 0.70710678f, 0f);
-            if (hand > 0f)
-            {
-                check.Expect(NearT(ta, diagonal) && NearT(tb, diagonal),
-                             $"two frames of one handedness average to the diagonal ({ta} against {tb})");
-                check.Expect(ta.W == 1f && tb.W == 1f, $"...with the handedness lane still exactly +1 ({ta.W}, {tb.W})");
-            }
-            else
-            {
-                check.Expect(NearT(ta, Vector3.UnitX) && ta.W == 1f,
-                             $"frames of OPPOSITE handedness are not averaged: the body keeps +X ({ta})");
-                check.Expect(NearT(tb, Vector3.UnitY) && tb.W == -1f,
-                             $"...and the piece keeps +Y with its own -1 ({tb})");
-            }
+            var wantTb = new Vector3(0f, 0.92387953f, -0.38268343f); // (0,1,-1)/sqrt2 projected onto wantN's plane
+            check.Expect(NearT(ta, Vector3.UnitX) && ta.W == 1f,
+                         $"the body keeps its +X UV tangent and +1 handedness ({ta})");
+            check.Expect(NearT(tb, wantTb) && tb.W == hand,
+                         $"the piece re-orthogonalizes its own tangent without twisting toward +X ({tb})");
+            check.Expect(MathF.Abs(Vector3.Dot(na, new Vector3(ta.X, ta.Y, ta.Z))) < 0.01f
+                         && MathF.Abs(Vector3.Dot(nb, new Vector3(tb.X, tb.Y, tb.Z))) < 0.01f,
+                         "...leaving both tangent frames orthogonal to the healed normal");
         }
         finally { NativeMemory.Free(dst); }
 
@@ -646,6 +645,185 @@ public static unsafe partial class DbAnim
         Drop(piece);
         check.Expect(_stitch.Due[body.Index],
                      "retiring a grafted piece owes its composition a new stitch");
+        Drop(body);
+        SceneDb.Scenes.Free(scene);
+    }
+
+    /// <summary>Seam invariants: (1) matching weights and normals across rotated UV charts leave both parts
+    /// untouched; (2) unifying mismatched weights across matching normals and rotated UV charts keeps the
+    /// exact authored tangent in the arena; (3) a hard crease (&gt;60 deg) across grafted parts unifies skin
+    /// weights so no gap opens when posed, while keeping each side's crisp normal. Oracles: hand-written
+    /// tangents/normals read back from the arena and CPU-skinned positions.</summary>
+    private static void BoundaryStitchPreservesUvAndCreases(Checker check)
+    {
+        var tRot = new Vector3(0.8660254f, 0.5f, 0f);
+
+        // Case 1a: seamless neck/chest boundary with 30-deg rotated UV charts (matching weights & normals).
+        {
+            DbId scene = SceneDb.Scenes.Alloc();
+            ModelDef bm = StitchBody(false);
+            var pm = new ModelDef { Name = "cx_selfcheck_stitch_uv", AnimScale = 1f, BMin = new Vector3(-1f), BMax = new Vector3(1f) };
+            pm.Nodes = new[]
+            {
+                new NodeDef { Name = "groot", Index = 0, Parent = -1, Children = new[] { 1, 2 }, Kind = NodeKind.Dummy },
+                new NodeDef { Name = "gpad", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Dummy },
+                new NodeDef { Name = "gskin", Index = 2, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Skin,
+                              Mesh = Ring(new Vector3(0f, -1f, 0f), Vector3.UnitZ, tRot, 1f),
+                              Skin = OneBone("root") },
+            };
+            for (int i = 0; i < pm.Nodes.Length; i++) pm.NodeByName[pm.Nodes[i].Name] = i;
+
+            DbId body = Subject(bm, scene, out int bodyFirst);
+            DbId piece = Subject(pm, scene, out int pieceFirst);
+            int pi = piece.Index, skinA = bodyFirst + 2, skinB = pieceFirst + 2;
+            SceneDb.PartParent[skinA] = bodyFirst;
+            SceneDb.PartParent[skinB] = pieceFirst;
+            ScanTree(pi);
+            SceneDb.ObjSeamFlags[pi] |= (uint)SeamFlag.Composed;
+            check.Expect(SceneDb.PieceLink(body, piece), "the rotated-UV piece links onto the body");
+            SceneDb.SetAttachTo(pi, body);
+            SceneDb.SetAttachPart(pi, bodyFirst);
+            TreeChanged(body);
+            Moved(body.Index);
+            Finish(body);
+
+            check.Expect(StitchSkin(skinA) == null && StitchSkin(skinB) == null
+                         && SceneDb.PartRecipe[skinA] < 0 && SceneDb.PartRecipe[skinB] < 0,
+                         "matching weights and normals across rotated UV charts leave both parts untouched");
+
+            SceneDb.PieceDropAll(body);
+            SceneDb.ObjSeamFlags[pi] &= ~(uint)SeamFlag.Composed;
+            Drop(piece);
+            Drop(body);
+            SceneDb.Scenes.Free(scene);
+        }
+
+        // Case 1b: matching normals + 30-deg rotated UV charts with mismatched weights (publishes stitched skinB).
+        {
+            DbId scene = SceneDb.Scenes.Alloc();
+            ModelDef bm = StitchBody(false);
+            var pm = new ModelDef { Name = "cx_selfcheck_stitch_uv_gap", AnimScale = 1f, BMin = new Vector3(-1f), BMax = new Vector3(1f) };
+            pm.Nodes = new[]
+            {
+                new NodeDef { Name = "groot", Index = 0, Parent = -1, Children = new[] { 1, 2 }, Kind = NodeKind.Dummy },
+                new NodeDef { Name = "gpad", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Dummy },
+                new NodeDef { Name = "gskin", Index = 2, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Skin,
+                              Mesh = Ring(new Vector3(0f, -1f, 0f), Vector3.UnitZ, tRot, 1f),
+                              Skin = OneBone("mid") },
+            };
+            for (int i = 0; i < pm.Nodes.Length; i++) pm.NodeByName[pm.Nodes[i].Name] = i;
+
+            DbId body = Subject(bm, scene, out int bodyFirst);
+            DbId piece = Subject(pm, scene, out int pieceFirst);
+            int pi = piece.Index, skinA = bodyFirst + 2, skinB = pieceFirst + 2;
+            SceneDb.PartParent[skinA] = bodyFirst;
+            SceneDb.PartParent[skinB] = pieceFirst;
+            ScanTree(pi);
+            SceneDb.ObjSeamFlags[pi] |= (uint)SeamFlag.Composed;
+            check.Expect(SceneDb.PieceLink(body, piece), "the rotated-UV gap piece links onto the body");
+            SceneDb.SetAttachTo(pi, body);
+            SceneDb.SetAttachPart(pi, bodyFirst);
+            TreeChanged(body);
+            Moved(body.Index);
+            Finish(body);
+
+            check.Expect(StitchSkin(skinA) == null && SceneDb.PartRecipe[skinA] < 0,
+                         "the representative side needs no rewrite when normals already match");
+            check.Expect(StitchSkin(skinB) != null, "the mismatched-weight side still receives a stitched skin");
+            Vector4 tb = ArenaTangent(skinB, 0);
+            check.Expect(NearT(tb, tRot) && tb.W == 1f,
+                         $"a weight-only stitch across rotated UV charts preserves the authored tangent ({tb})");
+
+            SceneDb.PieceDropAll(body);
+            SceneDb.ObjSeamFlags[pi] &= ~(uint)SeamFlag.Composed;
+            Drop(piece);
+            Drop(body);
+            SceneDb.Scenes.Free(scene);
+        }
+
+        // Case 2: 90-deg hard crease (+Z against +Y) across grafted parts with mismatched skin weights.
+        {
+            DbId scene = SceneDb.Scenes.Alloc();
+            ModelDef bm = StitchBody(false);
+            var pm = new ModelDef { Name = "cx_selfcheck_stitch_crease", AnimScale = 1f, BMin = new Vector3(-1f), BMax = new Vector3(1f) };
+            pm.Nodes = new[]
+            {
+                new NodeDef { Name = "groot", Index = 0, Parent = -1, Children = new[] { 1, 2 }, Kind = NodeKind.Dummy },
+                new NodeDef { Name = "gpad", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Dummy },
+                new NodeDef { Name = "gskin", Index = 2, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Skin,
+                              Mesh = Ring(new Vector3(0f, -1f, 0f), Vector3.UnitY, Vector3.UnitX, 1f),
+                              Skin = OneBone("mid") },
+            };
+            for (int i = 0; i < pm.Nodes.Length; i++) pm.NodeByName[pm.Nodes[i].Name] = i;
+
+            DbId body = Subject(bm, scene, out int bodyFirst);
+            DbId piece = Subject(pm, scene, out int pieceFirst);
+            int pi = piece.Index, skinA = bodyFirst + 2, skinB = pieceFirst + 2;
+            SceneDb.PartParent[skinA] = bodyFirst;
+            SceneDb.PartParent[skinB] = pieceFirst;
+            ScanTree(pi);
+            SceneDb.ObjSeamFlags[pi] |= (uint)SeamFlag.Composed;
+            check.Expect(SceneDb.PieceLink(body, piece), "the hard-crease piece links onto the body");
+            SceneDb.SetAttachTo(pi, body);
+            SceneDb.SetAttachPart(pi, bodyFirst);
+            TreeChanged(body);
+            SceneDb.PartPos[bodyFirst + 1] = new Vector3(0f, 2f, 1f);
+            Moved(body.Index);
+            Finish(body);
+
+            BonePalette* dst = (BonePalette*)NativeMemory.Alloc((nuint)sizeof(BonePalette));
+            try
+            {
+                Vector3 a0 = PosedVertex(skinA, 0, dst), b0 = PosedVertex(skinB, 0, dst);
+                check.Expect((a0 - b0).Length() < 1e-3f,
+                             $"a hard crease still unifies skin weights so no gap opens ({a0} against {b0})");
+            }
+            finally { NativeMemory.Free(dst); }
+            check.Expect(StitchSkin(skinA) == null && SceneDb.PartRecipe[skinA] < 0
+                         && NearV(ArenaNormal(skinB, 0), Vector3.UnitY),
+                         $"...while keeping each side's authored normal across the 90-deg crease "
+                         + $"(skinB={ArenaNormal(skinB, 0)})");
+
+            SceneDb.PieceDropAll(body);
+            SceneDb.ObjSeamFlags[pi] &= ~(uint)SeamFlag.Composed;
+            Drop(piece);
+            Drop(body);
+            SceneDb.Scenes.Free(scene);
+        }
+    }
+
+    /// <summary>Sibling skinned sub-meshes inside ONE model (skin meeting hair, lashes, or undergarments in
+    /// the same MDL) are never cross-stitched. Oracle: null stitch skins and untouched part recipes.</summary>
+    private static void BoundaryStitchSkipsSameObjectSiblings(Checker check)
+    {
+        DbId scene = SceneDb.Scenes.Alloc();
+        var nSibling = new Vector3(0f, 0.70710678f, 0.70710678f);
+        var m = new ModelDef { Name = "cx_selfcheck_stitch_siblings", AnimScale = 1f, BMin = new Vector3(-1f), BMax = new Vector3(1f) };
+        m.Nodes = new[]
+        {
+            new NodeDef { Name = "root", Index = 0, Parent = -1, Children = new[] { 1, 2 }, Kind = NodeKind.Dummy },
+            new NodeDef { Name = "skin0", Index = 1, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Skin,
+                          Mesh = Ring(new Vector3(0f, 1f, 0f), Vector3.UnitZ, Vector3.UnitX, 1f),
+                          Skin = OneBone("root") },
+            new NodeDef { Name = "skin1", Index = 2, Parent = 0, Children = Array.Empty<int>(), Kind = NodeKind.Skin,
+                          Mesh = Ring(new Vector3(0f, -1f, 0f), nSibling, Vector3.UnitX, 1f),
+                          Skin = OneBone("root") },
+        };
+        for (int i = 0; i < m.Nodes.Length; i++) m.NodeByName[m.Nodes[i].Name] = i;
+
+        DbId body = Subject(m, scene, out int first);
+        int skin0 = first + 1, skin1 = first + 2;
+        SceneDb.PartParent[skin0] = first;
+        SceneDb.PartParent[skin1] = first;
+        ScanTree(body.Index);
+        TreeChanged(body);
+        Moved(body.Index);
+        Finish(body);
+
+        check.Expect(StitchSkin(skin0) == null && StitchSkin(skin1) == null
+                     && SceneDb.PartRecipe[skin0] < 0 && SceneDb.PartRecipe[skin1] < 0,
+                     "sibling sub-meshes inside one model are never cross-stitched");
+
         Drop(body);
         SceneDb.Scenes.Free(scene);
     }

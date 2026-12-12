@@ -13,7 +13,15 @@ public static unsafe partial class DbAnim
     private sealed class Weave
     {
         private const float Degree = MathF.PI / 180f;
+        /// <summary>Cosine of the sharpest dihedral angle (60 deg) whose normals are averaged across a seam.
+        /// Partners further apart than this sit on a deliberate crease (collar, armour lip, hair card) and
+        /// keep their authored normals.</summary>
+        private const float SmoothCreaseCos = 0.5f;
+        /// <summary>Dot-product floor below which a smoothed normal differs enough from the authored one to
+        /// rewrite the normal and re-orthogonalize the vertex's tangent (about 0.08 deg).</summary>
+        private const float NormalSameCos = 1f - 1e-6f;
 
+        private readonly uint[] _partObj;
         private readonly Matrix4x4[] _rest, _restInv;
         private readonly MeshDef[] _mesh;
         private readonly SkinDef[] _skin;
@@ -30,19 +38,19 @@ public static unsafe partial class DbAnim
         private readonly bool[] _pHas;
         private readonly string[] _repNames = new string[4], _mineNames = new string[4];
         private readonly float[] _repWeights = new float[4], _mineWeights = new float[4];
-        private readonly Matrix4x4?[] _repBinds = new Matrix4x4?[4];
+        private readonly Matrix4x4?[] _repBinds = new Matrix4x4?[4], _mineBinds = new Matrix4x4?[4];
 
         private int[] _vPart = new int[64], _vIdx = new int[64], _uf = new int[64];
         private Vector3[] _vPos = new Vector3[64], _vNrm = new Vector3[64];
-        private Vector4[] _vTan = new Vector4[64];
 
         internal int Count;
-        internal int Healed, Pairs, Gaps, Lines, Handed;
+        internal int Healed, Pairs, Gaps, Lines, Creases;
         internal float MaxAngle;
         private bool _anyUnion;
 
         internal Weave(int parts)
         {
+            _partObj = new uint[parts];
             _rest = new Matrix4x4[parts];
             _restInv = new Matrix4x4[parts];
             _mesh = new MeshDef[parts];
@@ -60,9 +68,8 @@ public static unsafe partial class DbAnim
             _pHas = new bool[parts];
         }
 
-        /// <summary>Read part <paramref name="part"/> into the weave: its rest transform, its bone table in
-        /// name form, and every vertex's rest position, normal and tangent -- the tangents as
-        /// <c>MtrFeed.Warm</c> leaves them, before any part tree exists. False leaves the part out of the
+        /// <summary>Read part <paramref name="part"/> into the weave: its owner object, rest transform, bone
+        /// table in name form, and every vertex's rest position and normal. False leaves the part out of the
         /// weave rather than half in it. ponytail: a frame arriving after a stitch misses the copy.</summary>
         internal bool Add(int k, int part)
         {
@@ -75,6 +82,7 @@ public static unsafe partial class DbAnim
                 return false;
             int nv = mesh.Positions.Length;
             if (skin.Weights.Length < nv || skin.BoneIndices.Length < nv * 4) return false;
+            _partObj[k] = SceneDb.PartObj[part].Value;
             _rest[k] = rest;
             _restInv[k] = inv;
             _mesh[k] = mesh;
@@ -83,7 +91,7 @@ public static unsafe partial class DbAnim
             _names[k] = new List<string>(names);
             _bind[k] = new List<Matrix4x4?>(stated);
             Grow(Count + nv);
-            bool haveN = mesh.Normals.Length >= nv, haveT = mesh.Tangents.Length >= nv;
+            bool haveN = mesh.Normals.Length >= nv;
             Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
             for (int i = 0; i < nv; i++)
             {
@@ -96,10 +104,6 @@ public static unsafe partial class DbAnim
                 lo = Vector3.Min(lo, wp);
                 hi = Vector3.Max(hi, wp);
                 _vNrm[v] = haveN ? Norm(Vector3.TransformNormal(mesh.Normals[i], rest)) : Vector3.Zero;
-                _vTan[v] = haveT
-                         ? new Vector4(Norm(Vector3.TransformNormal(AsV3(mesh.Tangents[i]), rest)),
-                                       mesh.Tangents[i].W)
-                         : Vector4.Zero;
             }
             if (nv > 0)
             {
@@ -118,7 +122,7 @@ public static unsafe partial class DbAnim
             int n = _vPart.Length;
             while (n < need) n *= 2;
             Array.Resize(ref _vPart, n); Array.Resize(ref _vIdx, n); Array.Resize(ref _uf, n);
-            Array.Resize(ref _vPos, n); Array.Resize(ref _vNrm, n); Array.Resize(ref _vTan, n);
+            Array.Resize(ref _vPos, n); Array.Resize(ref _vNrm, n);
         }
 
         /// <summary>Hash only vertices lying inside another part's inflated rest-pose AABB into the
@@ -135,7 +139,7 @@ public static unsafe partial class DbAnim
                 Vector3 aMin = _pMin[a], aMax = _pMax[a];
                 for (int b = a + 1; b < np; b++)
                 {
-                    if (!_pHas[b]) continue;
+                    if (!_pHas[b] || _partObj[a] == _partObj[b]) continue;
                     Vector3 bMin = _pMin[b], bMax = _pMax[b];
                     if (aMin.X <= bMax.X && aMax.X >= bMin.X
                         && aMin.Y <= bMax.Y && aMax.Y >= bMin.Y
@@ -201,7 +205,8 @@ public static unsafe partial class DbAnim
                     for (int ui = grid.TryGetValue(key, out int at) ? at : -1; ui >= 0; ui = next[ui])
                     {
                         int u = cand[ui];
-                        if (u != v && _vPart[u] != vp && (_vPos[u] - pos).LengthSquared() <= epsSq) Union(u, v);
+                        if (u != v && _partObj[_vPart[u]] != _partObj[vp]
+                            && (_vPos[u] - pos).LengthSquared() <= epsSq) Union(u, v);
                     }
                 }
             }
@@ -230,9 +235,9 @@ public static unsafe partial class DbAnim
             if (ra != rb) { _uf[ra < rb ? rb : ra] = ra < rb ? ra : rb; _anyUnion = true; }
         }
 
-        /// <summary>Make every group of coincident vertices one: the fullest influence set wins and is written
-        /// into each member's own table, and the normals and tangents are averaged in the rest pose. A vertex
-        /// with no partner in another part is never touched.</summary>
+        /// <summary>Make every group of coincident cross-object vertices one: the fullest influence set wins,
+        /// normals within <see cref="SmoothCreaseCos"/> are averaged in the rest pose, and each vertex keeps
+        /// its own UV-chart tangent orientation (re-orthogonalized only if its normal moved).</summary>
         internal void Heal()
         {
             if (!_anyUnion) return;
@@ -254,51 +259,63 @@ public static unsafe partial class DbAnim
             Pairs = pairs.Count;
         }
 
-        /// <summary>One group, given as a chain through <paramref name="link"/>. The tangent frame is
-        /// averaged only across partners that AGREE on handedness: w is read as a sign, never interpolated,
-        /// so frames of opposite handedness have no average and those vertices keep their own.</summary>
+        /// <summary>One group, given as a chain through <paramref name="link"/>. Only partners within
+        /// <see cref="SmoothCreaseCos"/> of a vertex's own normal enter its average, so hard creases keep
+        /// their sharp break. Tangents are never averaged across parts because each part's normal map is
+        /// baked against its own UV chart's orientation.</summary>
         private void HealGroup(int first, int[] link, HashSet<int> pairs)
         {
             int rep = -1, repN = -1, parts = 0, partMask = 0;
+            uint firstObj = _partObj[_vPart[first]];
+            bool crossObj = false;
             for (int v = first; v >= 0; v = link[v])
             {
                 int n = Influences(v, default, default);
                 if (n > repN) { repN = n; rep = v; }
                 if ((partMask & (1 << _vPart[v])) == 0) { partMask |= 1 << _vPart[v]; parts++; }
+                if (_partObj[_vPart[v]] != firstObj) crossObj = true;
             }
-            if (parts < 2 || rep < 0 || repN <= 0) return;
+            if (!crossObj || parts < 2 || rep < 0 || repN <= 0) return;
             string[] nm = _repNames;
             float[] wt = _repWeights;
             Matrix4x4?[] bd = _repBinds;
             int inf = Influences(rep, nm, wt, bd);
             if (inf <= 0) return;
-
-            Vector3 nSum = Vector3.Zero, tSum = Vector3.Zero;
-            int hand = 0;
-            bool mixed = false;
-            for (int v = first; v >= 0; v = link[v])
-            {
-                nSum += _vNrm[v];
-                float w = _vTan[v].W;
-                if (w == 0f) continue;
-                int sign = w < 0f ? -1 : 1;
-                if (hand == 0) hand = sign; else if (hand != sign) mixed = true;
-                tSum += AsV3(_vTan[v]);
-            }
-            if (mixed) Handed++;
-            Vector3 nAvg = Norm(nSum), tAvg = mixed || hand == 0 ? Vector3.Zero : Norm(tSum);
-            float repW = hand < 0 ? -1f : 1f;
             int repPart = _vPart[rep];
 
             for (int v = first; v >= 0; v = link[v])
             {
                 int k = _vPart[v];
+                uint objK = _partObj[k];
+                Vector3 nv = _vNrm[v];
+                Vector3 nSum = Vector3.Zero;
+                bool hasCrease = false;
+                if (nv != Vector3.Zero)
+                {
+                    for (int u = first; u >= 0; u = link[u])
+                    {
+                        Vector3 nu = _vNrm[u];
+                        if (nu == Vector3.Zero) continue;
+                        if (Vector3.Dot(nv, nu) >= SmoothCreaseCos) nSum += nu;
+                        else if (_partObj[_vPart[u]] != objK) hasCrease = true;
+                    }
+                }
+                Vector3 nAvg = nSum != Vector3.Zero ? Norm(nSum) : Vector3.Zero;
+                bool nChanged = nv != Vector3.Zero && nAvg != Vector3.Zero
+                             && Vector3.Dot(nv, nAvg) < NormalSameCos;
+                if (hasCrease && !nChanged) Creases++;
+                if (nChanged)
+                {
+                    float ang = MathF.Acos(Math.Clamp(Vector3.Dot(nv, nAvg), -1f, 1f));
+                    if (ang > Degree) { Lines++; MaxAngle = MathF.Max(MaxAngle, ang / Degree); }
+                }
+                bool sameInf = SameInfluences(v, repPart, nm, wt, bd, inf);
+                if (!sameInf) Gaps++;
+                if (sameInf && !nChanged) continue;
+                if (!Write(v, repPart, nm, wt, bd, inf, sameInf, nChanged, nAvg)) continue;
                 for (int u = first; u >= 0; u = link[u])
-                    if (_vPart[u] != k) pairs.Add(_vPart[u] < k ? (_vPart[u] << 8) | k : (k << 8) | _vPart[u]);
-                float ang = MathF.Acos(Math.Clamp(Vector3.Dot(_vNrm[v], nAvg), -1f, 1f));
-                if (_vNrm[v] != Vector3.Zero && ang > Degree) { Lines++; MaxAngle = MathF.Max(MaxAngle, ang / Degree); }
-                if (!SameInfluences(v, nm, wt, inf)) Gaps++;
-                if (!Write(v, repPart, nm, wt, bd, inf, nAvg, tAvg, repW)) continue;
+                    if (_partObj[_vPart[u]] != objK)
+                        pairs.Add(_vPart[u] < k ? (_vPart[u] << 8) | k : (k << 8) | _vPart[u]);
                 Healed++;
             }
         }
@@ -332,69 +349,90 @@ public static unsafe partial class DbAnim
             return n;
         }
 
-        /// <summary>Does this vertex already deform exactly as the group's representative does? If not, it
-        /// would move away from its partner under a pose -- which is the GAP half of the diagnosis.</summary>
-        private bool SameInfluences(int v, string[] names, float[] weights, int n)
+        /// <summary>Does this vertex already deform identically to the group's representative (same bone names,
+        /// weights, and binds carried into this part's space)? If not, it would move away from its partner
+        /// under a pose -- which is the GAP half of the diagnosis.</summary>
+        private bool SameInfluences(int v, int repPart, string[] names, float[] weights, Matrix4x4?[] binds, int n)
         {
+            int k = _vPart[v];
             string[] mine = _mineNames;
             float[] wt = _mineWeights;
-            if (Influences(v, mine, wt) != n) return false;
+            Matrix4x4?[] mb = _mineBinds;
+            if (Influences(v, mine, wt, mb) != n) return false;
             for (int a = 0; a < n; a++)
             {
                 bool hit = false;
                 for (int b = 0; b < n && !hit; b++)
                     hit = string.Equals(mine[a], names[b], StringComparison.OrdinalIgnoreCase)
-                          && MathF.Abs(wt[a] - weights[b]) < 1e-4f;
+                          && MathF.Abs(wt[a] - weights[b]) < 1e-4f
+                          && SameBind(mb[a], Rebind(k, repPart, binds[b]));
                 if (!hit) return false;
             }
             return true;
         }
 
-        /// <summary>Write the unified influences and the averaged frame into one vertex's own part. Each
+        private static bool SameBind(Matrix4x4? a, Matrix4x4? b)
+            => a is { } ma ? b is { } mb && Near(ma, mb) : b == null;
+
+        /// <summary>Write the unified influences and/or smoothed normal into one vertex's own part. Each
         /// influence takes the slot that already holds exactly that (bone, bind) pair and a new one otherwise,
-        /// so the slots the part's other vertices use are never rewritten. False when the table is full
-        /// (64 slots is what a palette holds), which leaves that vertex exactly as authored.</summary>
+        /// so the slots the part's other vertices use are never rewritten. When the normal moves, the vertex's
+        /// own authored tangent is re-orthogonalized onto the new tangent plane without averaging across UV
+        /// charts. False when the table is full (64 slots is what a palette holds), leaving the vertex as authored.</summary>
         private bool Write(int v, int repPart, string[] names, float[] weights, Matrix4x4?[] binds, int n,
-                           Vector3 nAvg, Vector3 tAvg, float tanW)
+                           bool sameInf, bool nChanged, Vector3 nAvg)
         {
             int k = _vPart[v], i = _vIdx[v];
-            Span<int> slot = stackalloc int[4];
-            for (int c = 0; c < n; c++)
-            {
-                int at = SlotFor(k, names[c], Rebind(k, repPart, binds[c]));
-                if (at < 0) return false;
-                slot[c] = at;
-            }
             MeshDef mesh = _mesh[k];
             SkinDef skin = _skin[k];
             int nv = mesh.Positions.Length;
-            _newIdx[k] ??= (ushort[])skin.BoneIndices.Clone();
-            _newWeight[k] ??= (Vector4[])skin.Weights.Clone();
-            ushort[] idx = _newIdx[k]!;
-            Vector4[] wgt = _newWeight[k]!;
-            Span<float> four = stackalloc float[4];
-            for (int c = 0; c < 4; c++)
+            if (!sameInf)
             {
-                idx[i * 4 + c] = (ushort)(c < n ? slot[c] : 0);
-                four[c] = c < n ? weights[c] : 0f;
-            }
-            wgt[i] = new Vector4(four[0], four[1], four[2], four[3]);
-            if (mesh.Normals.Length >= nv)
-            {
-                _newNrm[k] ??= (Vector3[])mesh.Normals.Clone();
-                _newNrm[k]![i] = Norm(Vector3.TransformNormal(nAvg, _restInv[k]));
-            }
-            if (mesh.Tangents.Length >= nv && tAvg != Vector3.Zero)
-            {
-                // A degenerate xyz is "no frame" to the packing, so a cancelled average is not written at
-                // all; the handedness lane stays exactly +1 or -1.
-                Vector3 t = Norm(Vector3.TransformNormal(tAvg, _restInv[k]));
-                if (t != Vector3.Zero)
+                Span<int> slot = stackalloc int[4];
+                for (int c = 0; c < n; c++)
                 {
-                    _newTan[k] ??= (Vector4[])mesh.Tangents.Clone();
-                    _newTan[k]![i] = new Vector4(t, tanW < 0f ? -1f : 1f);
+                    int at = SlotFor(k, names[c], Rebind(k, repPart, binds[c]));
+                    if (at < 0) return false;
+                    slot[c] = at;
+                }
+                _newIdx[k] ??= (ushort[])skin.BoneIndices.Clone();
+                _newWeight[k] ??= (Vector4[])skin.Weights.Clone();
+                ushort[] idx = _newIdx[k]!;
+                Vector4[] wgt = _newWeight[k]!;
+                Span<float> four = stackalloc float[4];
+                for (int c = 0; c < 4; c++)
+                {
+                    idx[i * 4 + c] = (ushort)(c < n ? slot[c] : 0);
+                    four[c] = c < n ? weights[c] : 0f;
+                }
+                wgt[i] = new Vector4(four[0], four[1], four[2], four[3]);
+            }
+            bool wroteN = false;
+            if (nChanged && mesh.Normals.Length >= nv)
+            {
+                Vector3 nLocal = Norm(Vector3.TransformNormal(nAvg, _restInv[k]));
+                if (nLocal != Vector3.Zero)
+                {
+                    _newNrm[k] ??= (Vector3[])mesh.Normals.Clone();
+                    _newNrm[k]![i] = nLocal;
+                    wroteN = true;
+                    if (mesh.Tangents.Length >= nv && mesh.Tangents[i].W != 0f)
+                    {
+                        // Re-orthogonalize this vertex's own tangent against nLocal while keeping its UV
+                        // orientation and handedness intact (averaging tangents across independent UV charts
+                        // twists the TBN frame relative to each part's normal map and creates a shading seam).
+                        Vector4 tAuth = mesh.Tangents[i];
+                        Vector3 tRaw = AsV3(tAuth);
+                        Vector3 tOrtho = Norm(tRaw - nLocal * Vector3.Dot(nLocal, tRaw));
+                        if (tOrtho != Vector3.Zero)
+                        {
+                            _newTan[k] ??= (Vector4[])mesh.Tangents.Clone();
+                            _newTan[k]![i] = new Vector4(tOrtho, tAuth.W < 0f ? -1f : 1f);
+                        }
+                    }
                 }
             }
+            if (sameInf && !wroteN) return false;
             _changed[k] = true;
             return true;
         }
