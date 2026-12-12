@@ -33,7 +33,7 @@ internal static class Grass
                            new[] { "Procedural blades", "Game textures" }, changed: GrassField.Rebake,
                            help: "Procedural blades draws dense 3D grass colored to match the area; Game textures uses the classic flat grass cards. "
                                + "Flowers stay classic either way.")
-                .Ladder(Quality.Preset, Quality.Classic(StyleTextures, StyleBlades)).AllowServer();
+                .AllowServer();
         Density = G.Slider("density", "Density", 0f, 4f, 0.25f, 2f,
                            help: "Amount of grass per patch compared to the original game. Higher looks fuller; lower improves performance.",
                            changed: GrassField.Rebake)

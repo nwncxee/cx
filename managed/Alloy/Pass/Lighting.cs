@@ -116,7 +116,7 @@ internal static class Lighting
         Brdf = G.Toggle("brdf", "Modern materials", true, Tier.ChatOnly,
                         help: "Energy-conserving highlights, reflections that brighten at grazing angles and fade in crevices, and the "
                             + "extra material layers (metal, clear coat, sheen, glow) a .mtr can declare for Alloy. Off is the stock shading exactly.")
-               .Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
+               .AllowServer();
         Grazing = G.Toggle("grazing", "Grazing sheen on classic materials", true, Tier.ChatOnly,
                            help: "Surfaces without a glTF material brighten at low viewing angles the way the stock renderer does. "
                                + "Off holds them at their head-on specularity. Rain still wets them.").AllowServer();

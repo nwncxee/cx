@@ -29,7 +29,7 @@ internal static class Post
         Aa = G.Dropdown("aa", "Anti-aliasing", new[] { AaFsr, AaSmaa, AaOff }, AaFsr, new[] { "FSR 3.1", "SMAA", "Off" },
                         help: "Smooths jagged edges. FSR 3.1 blends multiple frames and supports render scaling; SMAA smooths each frame cleanly; Off disables smoothing.",
                         changed: OnAa)
-             .Ladder(Quality.Preset, Quality.Classic(AaSmaa, AaFsr)).AllowServer();
+             .AllowServer();
         Scale = G.Slider("scale", "Render scale", 0.25f, 2f, 0.05f, 0.9f,
                          help: "3D resolution relative to your screen. Below 1 boosts frame rate using FSR 3.1 upscaling; above 1 sharpens the image. Menus stay full resolution.").AllowServer();
         Scale.ShowIf = static () => Aa.V == AaFsr;
@@ -48,10 +48,10 @@ internal static class Post
                              PostChain.TonemapAces,
                              help: "Controls how bright highlights compress to screen colors: ACES gives rich contrast, Shoulder stays close to classic, Neutral keeps colors balanced.",
                              format: v => v switch { PostChain.TonemapShoulder => "shoulder", PostChain.TonemapNeutral => "neutral", _ => "aces" })
-                  .Ladder(Quality.Preset, Quality.Classic(PostChain.TonemapShoulder, PostChain.TonemapAces)).AllowServer();
+                  .AllowServer();
         Bloom = G.Slider("bloom", "Bloom", 0f, 0.5f, 0.01f, 0.06f,
                          help: "Adds a soft glow around bright lights and spells. Higher increases glow strength; 0 turns bloom off.")
-                .Ladder(Quality.Preset, Quality.Classic(0f, 0.06f)).AllowServer();
+                .AllowServer();
         Threshold = G.Slider("threshold", "Bloom threshold", 0f, 4f, 0.05f, 1f, tier: Tier.Advanced,
                              help: "Minimum brightness a surface or light must reach before it blooms. Higher limits glow to only the brightest lights.").AllowServer();
         Knee = G.Slider("knee", "Bloom transition", 0f, 1f, 0.05f, 0.5f, tier: Tier.Advanced,
@@ -59,7 +59,7 @@ internal static class Post
         G.Section("");
         AcesMix = G.Slider("acesmix", "ACES mix", 0f, 1f, 0.05f, 0.5f, tier: Tier.ChatOnly, help: "Only affects ACES tone mapping.").AllowServer();
         TmKnee = G.Slider("tmknee", "Shoulder knee", 0f, 1f, 0.05f, 0.8f, tier: Tier.ChatOnly, help: "Only affects shoulder and ACES tone mapping.")
-                 .Ladder(Quality.Preset, Quality.Classic(1f, 0.8f)).AllowServer();
+                 .AllowServer();
         Dither = G.Slider("dither", "Output dither", 0f, 2f, 0.1f, 1f, tier: Tier.ChatOnly).AllowServer();
         // Never 0 (a frozen history would never converge) and never above 0.5 (the raw jitter, "an earthquake").
         TaaBlend = G.Slider("taablend", "TAA history weight", 0.02f, 0.5f, 0.01f, 0.1f, tier: Tier.ChatOnly).AllowServer();

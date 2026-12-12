@@ -19,7 +19,7 @@ internal static class Fog
             masterHelp: "Blends distance fog naturally with the sky color, sunlight glow, and height. "
                       + "Turn off to use the original flat area fog.",
             order: 642, title: "Fog", alloyOnly: true);
-        Enabled = G.Master!.Ladder(Quality.Preset, Quality.Classic(false, true)).AllowServer();
+        Enabled = G.Master!.AllowServer();
         G.Status = SceneFog.Describe;
 
         Sky = G.Slider("sky", "Sky color blend", 0f, 1f, 0.05f, 0.75f,

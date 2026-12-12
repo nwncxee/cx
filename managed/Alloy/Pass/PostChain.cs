@@ -307,7 +307,7 @@ internal static unsafe class PostChain
         {
             check.Expect(Post.G.Get("hdr") == null && Renderer.G.Get("scale") == null && Post.G.Get("scale") == Post.Scale,
               "hdr is the Renderer's boot setting, and the render scale is post.scale, beside the anti-aliasing");
-            check.Expect(Post.Tonemap.RungValue(Quality.Shipped) == TonemapAces && Post.Tonemap.RangeText() == "shoulder, aces, neutral",
+            check.Expect(Post.Tonemap.Default == TonemapAces && Post.Tonemap.FormatDefault() == "aces" && Post.Tonemap.RangeText() == "shoulder, aces, neutral",
               "the tonemap knob stores the operator index and formats its name");
             check.Expect(Post.Tonemap.TryParse("shoulder", out int tm) && tm == TonemapShoulder && Post.Tonemap.TryParse("0", out tm) && tm == TonemapShoulder
               && Post.Tonemap.TryParse("neutral", out tm) && tm == TonemapNeutral,
@@ -414,7 +414,7 @@ internal static unsafe class PostChain
 
             // The debug VIEWS default off, so /post reset (every Default) clears a stray /post viz with the rest.
             // post.aa is FSR 3.1 at render scale 0.9 -- the shipped look, and reset must put both back.
-            check.Expect(Post.Aa.RungValue(Quality.Shipped) == "fsr" && Post.Scale.Default == 0.9f && Post.Viz.Default == 0 && !Post.ClearViz.Default,
+            check.Expect(Post.Aa.Default == "fsr" && Post.Scale.Default == 0.9f && Post.Viz.Default == 0 && !Post.ClearViz.Default,
               "the debug views default OFF, and post.aa defaults to FSR 3.1 at post.scale 0.9: reset restores the shipped look");
 
             // The shoulder, in C#, mirroring the GLSL: identity below the knee, and never past 1.
