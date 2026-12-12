@@ -764,11 +764,14 @@ internal static unsafe partial class TexRegistry
     private static bool BusyRetryAndWorkerTxiCheck(ExtenderLog log)
     {
         var check = new Checker(log, "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck");
-        Clock wasClk = UseRetryClock(Clock.Stepped());
+        Clock stepped = Clock.Stepped();
+        Clock wasClk = UseRetryClock(stepped);
         var savedBusy = _busyRetry.Pending.ToArray();
         var savedWaiting = _waiting.ToArray();
+        long savedUrgPromos = _urg.UrgentPromotions;
         _busyRetry.Pending.Clear();
         TexId t = Insert("cx_busy_retry", TexKind.Plain);
+        TexId permFail = Insert("cx_busy_perm_fail", TexKind.Plain);
         int i = t.Index;
         try
         {
@@ -778,15 +781,49 @@ internal static unsafe partial class TexRegistry
                 lock (_lock) cxrs_tex_set_pend(_tbl, i, PendFlight);
                 FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
                                        "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
-                check.Expect(StateOf(t) == TexState.Loading && _busyRetry.Pending.Count == 1,
+                check.Expect(StateOf(t) == TexState.Loading && _busyRetry.Pending.Count == 1 && _busyRetry.Scheduled[i],
                              $"busy attempt {attempt} should keep slot Loading and queue backoff retry");
+
+                // Overlapping duplicate busy arrival while backoff is already scheduled must NOT burn another attempt.
+                FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
+                                       "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
+                check.Expect(_busyRetry.Pending.Count == 1 && _busyRetry.Attempts[i] == attempt,
+                             $"duplicate busy arrival on attempt {attempt} burned an extra retry ({_busyRetry.Attempts[i]}) or queued twice ({_busyRetry.Pending.Count})");
+
+                // Calling PromoteUrgent every frame (as DbGui.Parts does for HUD portraits) must respect backoff
+                // instead of burning MaxBusyRetries in 5 frames, and mark the pending retry urgent for when due.
+                long promosBefore = _urg.UrgentPromotions;
+                PromoteUrgent(t);
+                check.Expect(_urg.UrgentPromotions == promosBefore && !_urg.Queued[i] && _busyRetry.Urgent[i],
+                             $"PromoteUrgent bypassed busy backoff on attempt {attempt} (promos {_urg.UrgentPromotions - promosBefore}, queued {_urg.Queued[i]})");
+
                 _busyRetry.Pending.Clear();
+                lock (_lock) { _busyRetry.Scheduled[i] = false; _busyRetry.Urgent[i] = false; }
             }
             lock (_lock) cxrs_tex_set_pend(_tbl, i, PendFlight);
             FileArrival(new Landed(t, rev, 0, 0, 0, TexCoverage.Unknown, null, false,
                                    "NWSync store was locked (SQLITE_BUSY)", Retry: true, AutoRetry: true));
-            check.Expect(StateOf(t) == TexState.Failed && _busyRetry.Attempts[i] == 0,
-                         "exhausted busy retries should transition to Failed (retryable on Acquire)");
+            check.Expect(StateOf(t) == TexState.Failed && _busyRetry.Attempts[i] == 0 && !_busyRetry.Scheduled[i],
+                         "exhausted busy retries should transition to Failed (retryable)");
+
+            // Already-mounted GUI portraits never re-Acquire: PromoteUrgent must respect RetryMs, then resurrect
+            // the held retryable Failed slot back to Loading (preserving refs) instead of staying invisible forever.
+            int refsBefore = cxrs_tex_slot_refs(_tbl, i);
+            PromoteUrgent(t);
+            check.Expect(StateOf(t) == TexState.Failed,
+                         "PromoteUrgent resurrected a retryable Failed slot before RetryMs elapsed");
+            stepped.Step(RetryMs);
+            PromoteUrgent(t);
+            check.Expect(StateOf(t) == TexState.Loading && cxrs_tex_slot_refs(_tbl, i) == refsBefore,
+                         $"PromoteUrgent did not resurrect a held retryable Failed GUI slot after RetryMs (state={StateOf(t)}, refs={cxrs_tex_slot_refs(_tbl, i)}/{refsBefore})");
+
+            // Non-retryable Failed slot (genuine missing resource) stays Failed even after RetryMs.
+            LoadFailedOnce("cx_busy_perm_fail");
+            Fail(permFail.Index, "genuine missing resource", retry: false);
+            stepped.Step(RetryMs * 2);
+            PromoteUrgent(permFail);
+            check.Expect(StateOf(permFail) == TexState.Failed,
+                         "PromoteUrgent resurrected a non-retryable permanently Failed slot");
 
             // Stale worker .txi parse after an override reset must not overwrite the new revision's sampler/material.
             QueueReset("cx_busy_retry");
@@ -798,12 +835,16 @@ internal static unsafe partial class TexRegistry
         }
         finally
         {
+            _urg.UrgentPromotions = savedUrgPromos;
             _busyRetry.Attempts[i] = 0;
+            _busyRetry.Scheduled[i] = false;
+            _busyRetry.Urgent[i] = false;
             _busyRetry.Pending.Clear();
             foreach (BusyRetryEntry e in savedBusy) _busyRetry.Pending.Add(e);
             _waiting.Clear();
             foreach (int w in savedWaiting) _waiting.Enqueue(w);
             if (Valid(t)) Retire(i);
+            if (Valid(permFail)) Retire(permFail.Index);
             UseRetryClock(wasClk);
         }
         log.Info(check.Ok ? "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck: passed" : "TexRegistry.BusyRetryAndWorkerTxi.SelfCheck: FAILED");
