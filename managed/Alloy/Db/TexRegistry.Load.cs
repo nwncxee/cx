@@ -88,13 +88,13 @@ internal static unsafe partial class TexRegistry
         /// <summary>The image's mean colour (its own encoding), for the sky-matched fog; valid when MeanOk.</summary>
         public System.Numerics.Vector3 Mean;
         public bool MeanOk;
-        /// <summary>The slot's <c>.txi</c> names a <c>bumpyshinytexture</c>, which is the engine's own route
-        /// into the water class. Read at the offer, on the game thread. <see cref="TxiNamesBumpyShiny"/>.</summary>
-        public bool BumpyShiny;
-        /// <summary>The slot's <c>.txi</c> names an <c>envmaptexture</c>, which is what makes the engine's
-        /// material env-MAPPED (<c>Material::ParseField</c> @0x5c5850 stores it at <c>+0xd</c>,
-        /// <c>Material::HasEnvMap</c> @0x5c6180 answers for it) -- the "this is shiny 2002 content" flag the
-        /// lit stage spends the diffuse alpha as reflectivity on. <see cref="TxiNamesEnvMap"/>.</summary>
+        /// <summary>The target resref named by the slot's <c>.txi</c> <c>bumpyshinytexture</c> line, or null when
+        /// absent/commented/<c>NULL</c>. Resolved to a cubemap check (<see cref="IsCubeMapTarget"/>) on the game
+        /// thread before landing.</summary>
+        public string? BumpyShinyTarget;
+        /// <summary>The slot's <c>.txi</c> names an active <c>envmaptexture</c> (<c>Material::ParseField</c>
+        /// @0x5c5850, <c>Material::HasEnvMap</c> @0x5c6180) -- the flag the lit stage spends the diffuse alpha as
+        /// reflectivity on. <see cref="TxiNamesEnvMap"/>.</summary>
         public bool EnvMap;
         public long Bytes;
         public string? Why;
@@ -124,21 +124,94 @@ internal static unsafe partial class TexRegistry
         public Arturo? Ripple;
     }
 
-    /// <summary>Does this texture's <c>.txi</c> name a <c>bumpyshinytexture</c>? That is the water class:
-    /// <c>Material::ParseField</c> @0x5c5850 stores the name, <c>Material::HasBumpyShinyMap</c> @0x5c5ca0
-    /// answers for it, and <c>Scene::AddPartsTreeToDrawBuckets</c> @0x460880 files the part into bucket 6 on
-    /// it. Case-insensitive, as the engine's <c>strcasecmp</c> is.</summary>
-    private static bool TxiNamesBumpyShiny(string? txi)
-        => txi != null && txi.Contains("bumpyshinytexture", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Cached <c>cube 1</c> verdicts for <c>bumpyshinytexture</c> target resrefs (game thread).</summary>
+    private sealed class CubeMapCacheState
+    {
+        public readonly Dictionary<string, bool> ByName = new(StringComparer.OrdinalIgnoreCase);
+    }
+    private static readonly CubeMapCacheState _cubeCache = new();
 
-    /// <inheritdoc cref="TxiNamesBumpyShiny(string)"/>
+    /// <summary>Last non-empty argument for a <c>.txi</c> keyword, matched line-by-line on the first token as
+    /// <c>Material::ParseField</c> @0x5c5850 and <c>firstword</c> @0x546630 do (so <c>#</c>-commented lines are
+    /// ignored).</summary>
+    private static string? TxiKeywordValue(string? txi, string keyword)
+    {
+        if (txi == null) return null;
+        string? value = null;
+        foreach (string raw in txi.Split('\n'))
+        {
+            ReadOnlySpan<char> line = raw.AsSpan().Trim();
+            int sp = line.IndexOfAny(' ', '\t');
+            if (sp < 0) continue;
+            if (!line[..sp].Equals(keyword, StringComparison.OrdinalIgnoreCase)) continue;
+            ReadOnlySpan<char> val = line[(sp + 1)..].Trim();
+            int vsp = val.IndexOfAny(' ', '\t');
+            if (vsp >= 0) val = val[..vsp];
+            if (!val.IsEmpty) value = val.ToString();
+        }
+        return value;
+    }
+
+    /// <summary>Target resref named by an active <c>bumpyshinytexture</c> line, or null when absent, commented, or
+    /// <c>NULL</c> (<c>Material::ParseField</c> @0x5c5850, <c>Material::Load</c>).</summary>
+    private static string? TxiBumpyShinyTarget(string? txi)
+    {
+        string? target = TxiKeywordValue(txi, "bumpyshinytexture");
+        return target == null || target.Equals("NULL", StringComparison.OrdinalIgnoreCase) ? null : target;
+    }
+
+    /// <summary>Does <paramref name="txi"/> name an active non-<c>NULL</c> <c>envmaptexture</c>
+    /// (<c>Material::HasEnvMap</c> @0x5c6180)?</summary>
     private static bool TxiNamesEnvMap(string? txi)
-        => txi != null && txi.Contains("envmaptexture", StringComparison.OrdinalIgnoreCase);
+        => TxiKeywordValue(txi, "envmaptexture") is string v && !v.Equals("NULL", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Does <paramref name="txi"/> mark the texture as a cubemap (<c>cube 1</c> / <c>cube true</c>), as
+    /// <c>CAurTextureBasic::ParseField</c> @0x5881e0 and <c>Parse(char const*, bool&amp;)</c> @0x546900 set
+    /// <c>CAurTexture::IsCubeMap</c> @0x584430?</summary>
+    private static bool TxiIsCubeMap(string? txi)
+    {
+        if (txi == null) return false;
+        bool cube = false;
+        foreach (string raw in txi.Split('\n'))
+        {
+            ReadOnlySpan<char> line = raw.AsSpan().Trim();
+            int sp = line.IndexOfAny(' ', '\t');
+            if (sp < 0 || !line[..sp].Equals("cube", StringComparison.OrdinalIgnoreCase)) continue;
+            ReadOnlySpan<char> val = line[(sp + 1)..].Trim();
+            int vsp = val.IndexOfAny(' ', '\t');
+            if (vsp >= 0) val = val[..vsp];
+            if (val.Equals("1", StringComparison.Ordinal) || val.Equals("true", StringComparison.OrdinalIgnoreCase))
+                cube = true;
+            else if (val.Equals("0", StringComparison.Ordinal) || val.Equals("false", StringComparison.OrdinalIgnoreCase))
+                cube = false;
+        }
+        return cube;
+    }
+
+    /// <summary>Does <paramref name="target"/>'s <c>.txi</c> declare <c>cube 1</c>? Matches
+    /// <c>Material::HasBumpyShinyMap</c> @0x5c5ca0, which tests <c>CAurTexture::IsCubeMap</c> and drops non-cubemap
+    /// targets (such as 2D glass/metal reflection maps) instead of routing the material into the water pass.
+    /// Game thread.</summary>
+    private static bool IsCubeMapTarget(string? target)
+    {
+        if (string.IsNullOrEmpty(target)) return false;
+        if (_cubeCache.ByName.TryGetValue(target, out bool cached)) return cached;
+        byte[]? bytes = ReadResourceBytes(target, TextFontLoad.ResTxi, out string? why);
+        if (bytes == null)
+        {
+            if (why != null) return false;
+            _cubeCache.ByName[target] = false;
+            return false;
+        }
+        bool isCube = TxiIsCubeMap(System.Text.Encoding.ASCII.GetString(bytes));
+        _cubeCache.ByName[target] = isCube;
+        return isCube;
+    }
 
     /// <summary>What the bracket publishes back to the game thread: the slot it uploaded for, the image revision
     /// it uploaded against, and either a name and handle or the reason there is none, and whether asking again may fix it.</summary>
     private readonly record struct Landed(TexId Id, uint Revision, uint Name, ulong Handle, long Bytes,
-                                         TexCoverage Cov, bool BumpyShiny, bool EnvMap, string? Why,
+                                         TexCoverage Cov, string? BumpyShinyTarget, bool EnvMap, string? Why,
                                          bool Preview = false, string? CovWhy = null, bool Retry = false, ushort PltLayers = 0,
                                          byte Holes = 0, byte Graded = 0, bool AutoRetry = false);
 
@@ -181,7 +254,7 @@ internal static unsafe partial class TexRegistry
                                                    CX.Rhi.Format Fmt, int W, int H, int Mips, bool Grey,
                                                    CX.Rhi.SamplerDesc Sampler, string Label, long ImgBytes,
                                                    string Resref, long Bytes, TexCoverage Cov,
-                                                   bool BumpyShiny, bool EnvMap, bool Tail, string? CovWhy,
+                                                   string? BumpyShinyTarget, bool EnvMap, bool Tail, string? CovWhy,
                                                    ushort PltLayers, byte CovHoles, byte CovGraded,
                                                    System.Numerics.Vector3 Mean, bool MeanOk);
 
@@ -318,7 +391,7 @@ internal static unsafe partial class TexRegistry
             {
                 TxiSampler(i, txi);
                 TxiMaterial(i, txi, j);
-                j.BumpyShiny = TxiNamesBumpyShiny(txi);
+                j.BumpyShinyTarget = TxiBumpyShinyTarget(txi);
                 j.EnvMap = TxiNamesEnvMap(txi);
                 isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
             }
@@ -432,7 +505,7 @@ internal static unsafe partial class TexRegistry
                 FileArturo(j);
             }
             _busyRetry.Attempts[i] = 0;
-            Land(id, name, j.Bytes, handle, j.Cov, j.BumpyShiny, j.EnvMap, j.CovWhy, j.PltLayers, j.CovHoles, j.CovGraded);
+            Land(id, name, j.Bytes, handle, j.Cov, IsCubeMapTarget(j.BumpyShinyTarget), j.EnvMap, j.CovWhy, j.PltLayers, j.CovHoles, j.CovGraded);
             _urg.SyncLoads++;
             return Resident(id);
         }
@@ -502,7 +575,7 @@ internal static unsafe partial class TexRegistry
         j.Compressed = false; j.GenMips = false; j.Clamp = false; j.Nearest = false; j.Mip = true;
         j.Cov = TexCoverage.Unknown; j.CovHoles = 0; j.CovGraded = 0; j.PltLayers = 0; j.CovWhy = null;
         j.Mean = default; j.MeanOk = false;
-        j.BumpyShiny = false; j.EnvMap = false;
+        j.BumpyShinyTarget = null; j.EnvMap = false;
     }
 
     private static void Offer(int i, bool fast, bool urgent = false)
@@ -528,7 +601,7 @@ internal static unsafe partial class TexRegistry
             string? txi = ReadResourceText(resref, TextFontLoad.ResTxi);
             TxiSampler(i, txi);
             TxiMaterial(i, txi, j);
-            j.BumpyShiny = TxiNamesBumpyShiny(txi);
+            j.BumpyShinyTarget = TxiBumpyShinyTarget(txi);
             j.EnvMap = TxiNamesEnvMap(txi);
             isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
         }
@@ -874,7 +947,7 @@ internal static unsafe partial class TexRegistry
     {
         ParseTxi(txi, out byte blend, out bool decal, out j.GridX, out j.GridY, out j.Cycle, out j.Fps, out j.DataTexture);
         ParseArturo(txi, out j.Arturo);
-        j.BumpyShiny = TxiNamesBumpyShiny(txi);
+        j.BumpyShinyTarget = TxiBumpyShinyTarget(txi);
         j.EnvMap = TxiNamesEnvMap(txi);
         bool isRaw = TxiIsProcedural(j.Arturo, j.GridX, j.GridY);
         int i = j.Slot;
@@ -1119,7 +1192,7 @@ internal static unsafe partial class TexRegistry
     internal static StandInRead? ResourceStandIn
     {
         get => _resStandIn.Read;
-        set => _resStandIn.Read = value;
+        set { _resStandIn.Read = value; _cubeCache.ByName.Clear(); }
     }
 
     /// <summary>In-memory resource table lookup for a small text resource (<c>.txi</c>), without reading its bytes.</summary>
@@ -1284,7 +1357,7 @@ internal static unsafe partial class TexRegistry
                 {
                     if (!_async.Pending.Remove(_async.DoneTags[k], out AsyncPendingTex p)) continue;
                     vk.Destroy(p.Image);
-                    Publish(new Landed(p.Id, p.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, "the transfer queue refused the async upload", Retry: true));
+                    Publish(new Landed(p.Id, p.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, "the transfer queue refused the async upload", Retry: true));
                 }
                 _async.DoneTags.Clear();
                 lock (_gate) _async.Count = _async.Pending.Count;
@@ -1332,7 +1405,7 @@ internal static unsafe partial class TexRegistry
             if (!VkTextures.CompleteAsync(vk, p.Name, p.Image, p.SamplerId, p.Fmt, p.W, p.H, p.Mips, p.Grey, in sampler, p.Label, p.ImgBytes))
             {
                 vk.Destroy(p.Image);
-                Publish(new Landed(p.Id, p.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, "device changed during async upload", Retry: true));
+                Publish(new Landed(p.Id, p.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, "device changed during async upload", Retry: true));
                 continue;
             }
             if (!p.Tail)
@@ -1340,7 +1413,7 @@ internal static unsafe partial class TexRegistry
             ulong handle = MintHandle(p.Name, p.Resref);
             if (FramePump.Debug)
                 _log?.Always($"TexRegistry: [gpudebug] minted async \"{p.Resref}\" tex {p.Name} {p.W}x{p.H} levels {p.Mips} handle 0x{handle:x}");
-            Publish(new Landed(p.Id, p.Revision, p.Name, handle, p.Bytes, p.Cov, p.BumpyShiny, p.EnvMap, null, p.Tail, p.CovWhy, PltLayers: p.PltLayers, Holes: p.CovHoles, Graded: p.CovGraded));
+            Publish(new Landed(p.Id, p.Revision, p.Name, handle, p.Bytes, p.Cov, p.BumpyShinyTarget, p.EnvMap, null, p.Tail, p.CovWhy, PltLayers: p.PltLayers, Holes: p.CovHoles, Graded: p.CovGraded));
         }
         st.DoneTags.Clear();
         lock (_gate) st.Count = st.Pending.Count;
@@ -1420,7 +1493,7 @@ internal static unsafe partial class TexRegistry
         if ((uint)i >= MaxSlots) return;
         TexId id = j.Id;
         lock (_lock) if (!CurrentImage(id, j.Revision) || (_name[i] != 0 && !_preview[i])) return;
-        if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, j.Why, Retry: j.Retry, AutoRetry: j.AutoRetry)); return; }
+        if (j.Why != null) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, j.Why, Retry: j.Retry, AutoRetry: j.AutoRetry)); return; }
         if (asyncVk != null && AsyncTransferEligible(j))
         {
             uint dst = VkTextures.NewName();
@@ -1432,14 +1505,14 @@ internal static unsafe partial class TexRegistry
             {
                 if (asyncWhy != null)
                 {
-                    Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, asyncWhy, Retry: true));
+                    Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, asyncWhy, Retry: true));
                     return;
                 }
                 if (parked)
                 {
                     if (!j.Tail) lock (_lock) if (CurrentImage(id, j.Revision)) { _mean[i] = j.Mean; _meanOk[i] = j.MeanOk; }
                     ulong parkedHandle = MintHandle(dst, j.Resref);
-                    Publish(new Landed(id, j.Revision, dst, parkedHandle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
+                    Publish(new Landed(id, j.Revision, dst, parkedHandle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
                     return;
                 }
                 AsyncTransferState st = _async;
@@ -1448,7 +1521,7 @@ internal static unsafe partial class TexRegistry
                 if (tag == 0) tag = st.NextTag++;
                 st.Pending[tag] = new AsyncPendingTex(i, id, j.Revision, dst, img, sid, fmt, j.W, j.H, levels, grey,
                                                       sampler, label, imgBytes, j.Resref, j.Bytes, j.Cov,
-                                                      j.BumpyShiny, j.EnvMap, j.Tail, j.CovWhy, j.PltLayers,
+                                                      j.BumpyShinyTarget, j.EnvMap, j.Tail, j.CovWhy, j.PltLayers,
                                                       j.CovHoles, j.CovGraded, j.Mean, j.MeanOk);
                 lock (_gate) st.Count = st.Pending.Count;
                 asyncVk.TagAsyncUpload(tag);
@@ -1456,14 +1529,14 @@ internal static unsafe partial class TexRegistry
             }
         }
         uint name = Upload(j, out string? why);
-        if (name == 0) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, false, false, why ?? "the driver refused the upload", Retry: true)); return; }
+        if (name == 0) { Publish(new Landed(id, j.Revision, 0, 0, 0, TexCoverage.Unknown, null, false, why ?? "the driver refused the upload", Retry: true)); return; }
         if (!j.Tail) lock (_lock) if (CurrentImage(id, j.Revision)) { _mean[i] = j.Mean; _meanOk[i] = j.MeanOk; }
         FileCycle(j);
         FileArturo(j);
         ulong handle = MintHandle(name, j.Resref);
         if (FramePump.Debug)
             _log?.Always($"TexRegistry: [gpudebug] minted \"{j.Resref}\" tex {name} fmt 0x{j.GlFmt:x} {j.W}x{j.H} levels {j.Levels} handle 0x{handle:x}");
-        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShiny, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
+        Publish(new Landed(id, j.Revision, name, handle, j.Bytes, j.Cov, j.BumpyShinyTarget, j.EnvMap, null, j.Tail, j.CovWhy, PltLayers: j.PltLayers, Holes: j.CovHoles, Graded: j.CovGraded));
     }
 
     private static void Publish(in Landed l) { lock (_gate) _landed.Enqueue(l); }
@@ -1502,7 +1575,7 @@ internal static unsafe partial class TexRegistry
             LandPreview(id, l.Name, l.Handle, l.Cov, l.Holes, l.Graded);
             if (!_urg.Queued[id.Index]) Enqueue(id.Index);
         }
-        else { _busyRetry.Attempts[id.Index] = 0; Land(id, l.Name, l.Bytes, l.Handle, l.Cov, l.BumpyShiny, l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded); }
+        else { _busyRetry.Attempts[id.Index] = 0; Land(id, l.Name, l.Bytes, l.Handle, l.Cov, IsCubeMapTarget(l.BumpyShinyTarget), l.EnvMap, l.CovWhy, l.PltLayers, l.Holes, l.Graded); }
     }
 
     /// <summary>Defer a transient NWSync lock failure for automatic re-enqueue in <see cref="Tick"/> while keeping
@@ -1668,7 +1741,7 @@ internal static unsafe partial class TexRegistry
             if (!Valid(id)) return;
             rev = cxrs_tex_slot_revision(_tbl, id.Index);
         }
-        lock (_gate) _landed.Enqueue(new Landed(id, rev, name, handle, bytes, cov, false, false, null, Preview: preview, Holes: holes, Graded: graded));
+        lock (_gate) _landed.Enqueue(new Landed(id, rev, name, handle, bytes, cov, null, false, null, Preview: preview, Holes: holes, Graded: graded));
     }
 
     /// <summary>Allocate a loading slot through the real allocator without queuing a worker read, so an

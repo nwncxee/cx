@@ -62,6 +62,7 @@ internal static partial class DbSelfCheck
             check.Expect(PltMtrDiffuse(), "a PLT/plain replace never overrides a .mtr slot that names a texture (1:1 vanilla parity), and a separate-name material drops on Restore and reattaches on PLT replace");
             check.Expect(LateCoverage(), "a .mtr that lands after a recipe was interned re-seeds the coverage mode, which no texture serial would move");
             MaterialFaces(check);
+            SampleFbWaterClass(check);
             check.Expect(HintDecal(), "a transparencyhint makes a flat face-up sheet on a static object a ground decal, and leaves every recipe a cutout");
             check.Expect(ContentPairRecipe(), "a material naming a content pair does not take a content id, its row and the unposed sentinel, or one naming a single half takes an id");
             check.Expect(AbsentMaterialRewritesNothing(), "a material asked for early and answered ABSENT landed nothing, yet a part built while it was asked for was rewritten");
@@ -1204,6 +1205,23 @@ internal static partial class DbSelfCheck
         bool cleared = r >= 0 && DrawRecipe.Reclassify() > 0 && (DrawRecipe.Flags(r) & RecipeFlag.TwoSided) == 0;
         check.Expect(cleared, "a re-read .mtr that no longer draws back faces turns culling back on");
         ForgetFixture(model);
+    }
+
+    /// <summary><c>sample_framebuffer 2</c> only classifies as <see cref="AlloyClass.Water"/> when the material also
+    /// names a custom content shader; a stock-shader <c>sample_framebuffer 2</c> material (e.g. glass or translucent
+    /// creature .mtr without customshadervs/fs) never runs the water shader in vanilla (<c>PartTriMesh::Draw</c>
+    /// @0x5513d0).</summary>
+    private static void SampleFbWaterClass(Checker check)
+    {
+        (ModelDef stockModel, int rStock) = InternFace("sfb2_stock", "transparency 1\nsample_framebuffer 2\nrenderhint NormalAndSpecMapped\n", "");
+        bool stockNotWater = rStock >= 0 && DrawRecipe.Cls(rStock) != (int)AlloyClass.Water && !DrawRecipe.WaterContent(rStock);
+        ForgetFixture(stockModel);
+        check.Expect(stockNotWater, "a stock-shader sample_framebuffer 2 material must not classify as Water");
+
+        (ModelDef customModel, int rCustom) = InternFace("sfb2_custom", "sample_framebuffer 2\ncustomshadervs cx_sc_sfb_v\ncustomshaderfs cx_sc_sfb_f\n", "");
+        bool customWater = rCustom >= 0 && DrawRecipe.Cls(rCustom) == (int)AlloyClass.Water && DrawRecipe.WaterContent(rCustom);
+        ForgetFixture(customModel);
+        check.Expect(customWater, "a custom-shader sample_framebuffer 2 material classifies as Water so it hosts against the framebuffer copy");
     }
 
     /// <summary>Does a one-quad model whose mesh names a <c>.mtr</c> holding <paramref name="text"/> draw both faces,
