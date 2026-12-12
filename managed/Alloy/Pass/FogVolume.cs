@@ -58,26 +58,38 @@ internal static unsafe partial class FogVolume
     /// <summary>Locations of the grid and medium uniforms both passes declare (<c>cx_vfogmed.glsl</c>).</summary>
     internal struct GridLocs { internal int Size, Z, InvVp, Eye, Fwd, Med, Origin, Top; }
 
-    /// <summary>The build's own state, replaced whole on a device edge: which of the ping-pong pair this frame
-    /// writes, the history it may filter against, and the volume this frame's readers sample.</summary>
+    /// <summary>Device-lifetime froxel state that stays monotonic across areas.</summary>
+    [DeviceState]
     private sealed class FogVolumeBuildState
     {
+        public bool CurA;
+        public long Frame;
+    }
+
+    /// <summary>Per-area froxel history and flash-flush state: automatically zeroed at every area edge so
+    /// another area's volume or storm flash can never blend into the new area.</summary>
+    [AreaState]
+    private struct FogVolumeArea
+    {
         public int D;
-        public bool CurA, History;
+        public bool History;
         /// <summary>The last build carried the rain veil alone, with no haze and no lamps.</summary>
         public bool Veil;
         public Matrix4x4 PrevVp;
         public float PrevInvLog;
-        public long Frame;
         /// <summary>This frame's volume is built, for the main view whose unjittered view-projection is <see cref="Vp"/>.</summary>
         public bool Built;
         public Matrix4x4 Vp;
         public float InvLog;
         /// <summary>The near distance of the last grid built: this frame's readers' and the next build's history's.</summary>
-        public float NearZ = Near;
+        public float NearZ;
+        /// <summary>Last frame's lightning flash intensity and post-flash flush decay.</summary>
+        public float PrevStormFlash;
+        public float FlashFlush;
     }
 
     /// <summary>What outlives a context: the log, the day/night easing, the drift, the counters.</summary>
+    [SessionState]
     private sealed class FogVolumeSessionState
     {
         public ExtenderLog? Log;
@@ -91,13 +103,10 @@ internal static unsafe partial class FogVolume
         /// <summary>The world's dark tiles, as <see cref="DarkTiles"/> fills them each build.</summary>
         public readonly int[] Hidden = new int[MaskEdge];
         public Vector4 LastSun;
-        /// <summary>Last frame's lightning flash intensity and a brief post-flash flush decay so sudden flashes
-        /// neither lag on the rising edge nor linger trapped in froxel temporal history after a bolt dies.</summary>
-        public float PrevStormFlash;
-        public float FlashFlush;
     }
 
     private static FogVolumeBuildState _b = new();
+    private static readonly AreaSlot<FogVolumeArea> _area = new();
     private static FogVolumeSessionState _s = new();
     /// <summary>The mode is chosen: the far plane, the cull and the sky band follow the volume's shape rather
     /// than the ramp's.</summary>
@@ -221,14 +230,15 @@ internal static unsafe partial class FogVolume
                                  float rain, out Terms t)
     {
         t = default;
+        ref FogVolumeArea a = ref _area.Current;
         // a frame without a volume leaves last frame's medium describing a camera from frames ago
         if (!main || viewport[2] <= 0 || viewport[3] <= 0
             || !Matrix4x4.Invert(vpClean, out Matrix4x4 invVp) || !Matrix4x4.Invert(view, out Matrix4x4 camToWorld))
-        { _b.History = false; return false; }
+        { a.History = false; return false; }
         t.Rain = Math.Clamp(rain, 0f, 1f);
         t.Veil = !VolumetricFog.Enabled.V;
         // the two forms are different air: last frame's volume is not this one's history across the edge
-        if (t.Veil != _b.Veil) _b.History = false;
+        if (t.Veil != a.Veil) a.History = false;
         (t.W, t.H, t.D) = VolumetricFog.Grid;
         float dt = Tick();
         t.InvVp = invVp;
@@ -269,16 +279,17 @@ internal static unsafe partial class FogVolume
         t.Noise = new Vector2(VolumetricFog.Noise.V, 1f / MathF.Max(VolumetricFog.NoiseSize.V, 0.5f));
         t.Local = new Vector3(lightingOn && !t.Veil ? VolumetricFog.Lights.V : 0f, VolumetricFog.LightShadows.V ? 1f : 0f, VolumetricFog.Reach.V);
         t.Phase = VolumetricFog.Aniso.V;
-        t.PrevVp = _b.PrevVp;
+        t.PrevVp = a.PrevVp;
         // Drop temporal history weight on both rising and falling edges of a lightning flash (with a short post-flash
         // flush window) so flashes light the air crisply and never linger trapped in froxel history after the stroke ends.
         float flashNow = Weather.StormFlashNow;
-        float flashDelta = MathF.Abs(flashNow - _s.PrevStormFlash);
-        _s.PrevStormFlash = flashNow;
-        _s.FlashFlush = MathF.Max(MathF.Max(flashNow * 1.4f, flashDelta * 3.5f), MathF.Max(0f, _s.FlashFlush - dt * 5.5f));
-        float histWeight = VolumetricFog.Temporal.V * MathF.Max(0.12f, 1f - Math.Clamp(_s.FlashFlush, 0f, 1f));
-        t.PrevZ = new Vector4(_b.NearZ, _b.PrevInvLog, histWeight,
-                              _b.History && temporal ? ((_b.Frame & 1) == 0 ? 1f : 2f) : 0f);
+        float flashDelta = MathF.Abs(flashNow - a.PrevStormFlash);
+        a.PrevStormFlash = flashNow;
+        a.FlashFlush = MathF.Max(MathF.Max(flashNow * 1.4f, flashDelta * 3.5f), MathF.Max(0f, a.FlashFlush - dt * 5.5f));
+        float histWeight = VolumetricFog.Temporal.V * MathF.Max(0.12f, 1f - Math.Clamp(a.FlashFlush, 0f, 1f));
+        float nearZ = a.NearZ > 0f ? a.NearZ : Near;
+        t.PrevZ = new Vector4(nearZ, a.PrevInvLog, histWeight,
+                              a.History && temporal ? ((_b.Frame & 1) == 0 ? 1f : 2f) : 0f);
         return true;
     }
 
@@ -313,20 +324,21 @@ internal static unsafe partial class FogVolume
     /// <summary>A built volume: the readers' camera and slice mapping, and next frame's history.</summary>
     internal static void Finish(in Terms t, in Matrix4x4 vpClean)
     {
-        _b.Vp = vpClean; _b.InvLog = 1f / t.LogZ; _b.NearZ = t.Near; _b.D = t.D; _b.Built = true; _b.Veil = t.Veil;
-        _b.PrevVp = vpClean; _b.PrevInvLog = _b.InvLog; _b.History = true;
+        ref FogVolumeArea a = ref _area.Current;
+        a.Vp = vpClean; a.InvLog = 1f / t.LogZ; a.NearZ = t.Near; a.D = t.D; a.Built = true; a.Veil = t.Veil;
+        a.PrevVp = vpClean; a.PrevInvLog = a.InvLog; a.History = true;
         _b.CurA = !_b.CurA; _b.Frame++;
         _s.Runs++;
     }
 
     /// <summary>No volume this frame: every reader stays on the ramp.</summary>
-    internal static void NotBuilt() => _b.Built = false;
+    internal static void NotBuilt() => _area.Current.Built = false;
 
     /// <summary>This frame's volume is built: a reader that binds it fogs.</summary>
-    internal static bool Built => _b.Built;
+    internal static bool Built => _area.Current.Built;
 
     /// <summary>Monotonic fog-volume state version across built/not-built transitions inside a frame.</summary>
-    internal static long Epoch => (_b.Frame << 1) | (_b.Built ? 1L : 0L);
+    internal static long Epoch => (_b.Frame << 1) | (_area.Current.Built ? 1L : 0L);
 
     /// <summary>Which of the ping-pong pair this build writes; the other holds last frame's medium.</summary>
     internal static bool CurrentIsA => _b.CurA;
@@ -384,7 +396,8 @@ internal static unsafe partial class FogVolume
     internal static bool Horizon(out Vector3 lin)
     {
         lin = _s.LastAmbient;
-        return _b.Built && !_b.Veil;
+        ref FogVolumeArea a = ref _area.Current;
+        return a.Built && !a.Veil;
     }
 
     /// <summary>Push this frame's volume at one program (its <c>uVFog</c> and <c>uVFogVp</c>), as the whole fog or as
@@ -392,9 +405,11 @@ internal static unsafe partial class FogVolume
     /// <paramref name="capture"/> says the pass is another camera's.</summary>
     internal static void Upload(int vfog, int vfogVp, bool capture)
     {
-        bool on = _b.Built && !capture;
-        LooseBlock.Set(vfog, on ? (_b.Veil ? VeilMode : WholeMode) : 0f, _b.D, _b.NearZ, _b.InvLog);
-        if (on) LooseBlock.Set(vfogVp, _b.Vp);
+        ref FogVolumeArea a = ref _area.Current;
+        bool on = a.Built && !capture;
+        float nearZ = a.NearZ > 0f ? a.NearZ : Near;
+        LooseBlock.Set(vfog, on ? (a.Veil ? VeilMode : WholeMode) : 0f, a.D, nearZ, a.InvLog);
+        if (on) LooseBlock.Set(vfogVp, a.Vp);
     }
 
     private static GridLocs TakeGrid() => new()
@@ -404,17 +419,17 @@ internal static unsafe partial class FogVolume
         Origin = LooseBlock.Loc("uVfOrigin"), Top = LooseBlock.Loc("uVfTop"),
     };
 
-    /// <summary>A new area: last frame's medium is another place's air.</summary>
-    internal static void Revoke() => _b.History = false;
+    /// <summary>A new area or resized froxel volume: drop temporal history and flash-flush state.</summary>
+    internal static void Revoke() => _area.Reset();
 
     /// <summary>Whether the next volume blends last frame's as its history.</summary>
-    internal static bool HasHistory => _b.History;
+    internal static bool HasHistory => _area.Current.History;
 
     /// <summary>Sets the history flag as a built frame would leave it, for a self-check that puts it back after.</summary>
-    internal static void HistoryForCheck(bool history) => _b.History = history;
+    internal static void HistoryForCheck(bool history) => _area.Current.History = history;
 
     /// <summary>A device edge: the history belongs to the volumes that went with it.</summary>
-    internal static void Forget() => _b = new FogVolumeBuildState();
+    internal static void Forget() { _b = new FogVolumeBuildState(); _area.Reset(); }
 
     /// <summary>The period line's clause: nothing while the mode is off and no rain asked for the veil.</summary>
     internal static string Stats(int frames)
@@ -566,7 +581,7 @@ internal static unsafe partial class FogVolume
     {
         (int gw, int gh, int gd) = VolumetricFog.Grid;
         if (!VolumetricFog.Enabled.V)
-            return _b.Built && _b.Veil
+            return _area.Current.Built && _area.Current.Veil
                  ? $"OFF -- the fog group draws the fog; the {gw}x{gh}x{gd} froxels carry the far rain veil alone"
                  : "OFF -- the fog group draws the fog";
         Medium m = _s.Last;

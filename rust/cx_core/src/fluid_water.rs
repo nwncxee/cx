@@ -292,12 +292,12 @@ pub struct WetObjectStepOut {
     pub active: u32,
 }
 
-/// Persistent CPU controller state for the Alloy fluid water pass.
+/// Per-area fluid water simulation state: replaced whole on every reset or scene transition
+/// so no field from a departed area can leak into the next area.
 #[derive(Clone, Debug)]
-pub struct FluidWaterCore {
+pub struct FluidWaterArea {
     pub scene_id: u32,
     pub last_frame: i32,
-    pub quality_tier: u8,
     pub has_origin: bool,
     pub origin_cell_x: i32,
     pub origin_cell_y: i32,
@@ -314,10 +314,8 @@ pub struct FluidWaterCore {
     pub prev_fft_wind_spd_q: i32,
     pub obs_dirty: bool,
     pub obs_ready: bool,
-    pub wave_scale: f32,
     pub prev_fft_wave_scale_q: i32,
     pub water_z: f32,
-    pub frame_seed: u32,
     pub prev_focus: [f32; 3],
     pub has_prev_focus: bool,
     pub wind_dir: [f32; 2],
@@ -326,6 +324,61 @@ pub struct FluidWaterCore {
     pub mover_count: u32,
     pub mover_pos: [[f32; 4]; MAX_MOVERS],
     pub mover_vel: [[f32; 4]; MAX_MOVERS],
+}
+
+impl FluidWaterArea {
+    /// Clean initial state for a fresh area.
+    #[cfg_attr(verus_keep_ghost, verifier::external_body)]
+    pub const fn new() -> Self {
+        Self {
+            scene_id: 0,
+            last_frame: -1,
+            has_origin: false,
+            origin_cell_x: 0,
+            origin_cell_y: 0,
+            accum_us: 0,
+            sim_time_sec: 0.0,
+            pending_substeps: 0,
+            shift_x: 0,
+            shift_y: 0,
+            needs_reset: true,
+            fft_init_dirty: true,
+            fft_ready: false,
+            fft_wind_seeded: false,
+            prev_fft_wind_dir_q: [1000, 0],
+            prev_fft_wind_spd_q: 0,
+            obs_dirty: true,
+            obs_ready: false,
+            prev_fft_wave_scale_q: 1000,
+            water_z: 0.0,
+            prev_focus: [0.0; 3],
+            has_prev_focus: false,
+            wind_dir: [1.0, 0.0],
+            wind_speed: 0.0,
+            rain_rate: 0.0,
+            mover_count: 0,
+            mover_pos: [[0.0; 4]; MAX_MOVERS],
+            mover_vel: [[0.0; 4]; MAX_MOVERS],
+        }
+    }
+}
+
+#[cfg(not(verus_keep_ghost))]
+impl Default for FluidWaterArea {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Persistent CPU controller state for the Alloy fluid water pass.
+/// Session settings (`quality_tier`, `wave_scale`, `frame_seed`) sit apart from [`FluidWaterArea`],
+/// which is replaced whole on area reset or scene transition.
+#[derive(Clone, Debug)]
+pub struct FluidWaterCore {
+    pub quality_tier: u8,
+    pub wave_scale: f32,
+    pub frame_seed: u32,
+    pub area: FluidWaterArea,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -353,6 +406,10 @@ verus! {
     #[verifier::external_type_specification]
     #[verifier::external_body]
     pub struct ExFluidBlockRaw(FluidBlockRaw);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExFluidWaterArea(FluidWaterArea);
 
     #[verifier::external_type_specification]
     #[verifier::external_body]
@@ -1373,75 +1430,27 @@ impl FluidWaterCore {
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn new() -> Self {
         Self {
-            scene_id: 0,
-            last_frame: -1,
             quality_tier: QUALITY_MEDIUM,
-            has_origin: false,
-            origin_cell_x: 0,
-            origin_cell_y: 0,
-            accum_us: 0,
-            sim_time_sec: 0.0,
-            pending_substeps: 0,
-            shift_x: 0,
-            shift_y: 0,
-            needs_reset: true,
-            fft_init_dirty: true,
-            fft_ready: false,
-            fft_wind_seeded: false,
-            prev_fft_wind_dir_q: [1000, 0],
-            prev_fft_wind_spd_q: 0,
-            obs_dirty: true,
-            obs_ready: false,
             wave_scale: 1.0,
-            prev_fft_wave_scale_q: 1000,
-            water_z: 0.0,
             frame_seed: 1,
-            prev_focus: [0.0; 3],
-            has_prev_focus: false,
-            wind_dir: [1.0, 0.0],
-            wind_speed: 0.0,
-            rain_rate: 0.0,
-            mover_count: 0,
-            mover_pos: [[0.0; 4]; MAX_MOVERS],
-            mover_vel: [[0.0; 4]; MAX_MOVERS],
+            area: FluidWaterArea::new(),
         }
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn reset(&mut self) {
-        self.last_frame = -1;
-        self.has_origin = false;
-        self.origin_cell_x = 0;
-        self.origin_cell_y = 0;
-        self.accum_us = 0;
-        self.pending_substeps = 0;
-        self.shift_x = 0;
-        self.shift_y = 0;
-        self.needs_reset = true;
-        self.fft_init_dirty = true;
-        self.fft_ready = false;
-        self.fft_wind_seeded = false;
-        self.prev_fft_wind_dir_q = [1000, 0];
-        self.prev_fft_wind_spd_q = 0;
-        self.obs_dirty = true;
-        self.obs_ready = false;
         self.wave_scale = 1.0;
-        self.prev_fft_wave_scale_q = 1000;
-        self.water_z = 0.0;
-        self.has_prev_focus = false;
-        self.mover_count = 0;
-        self.mover_pos = [[0.0; 4]; MAX_MOVERS];
-        self.mover_vel = [[0.0; 4]; MAX_MOVERS];
+        self.area = FluidWaterArea::new();
     }
 
     /// Consume and clear the FFT spectrum re-initialization dirty flag, latching the active
     /// wave scale so unchanged settings do not trigger redundant rebuilds.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn take_fft_init_dirty(&mut self) -> bool {
-        let dirty = self.fft_init_dirty;
-        self.fft_init_dirty = false;
+        let dirty = self.area.fft_init_dirty;
+        self.area.fft_init_dirty = false;
         if dirty {
-            self.prev_fft_wave_scale_q = quantize_milli(self.wave_scale);
+            self.area.prev_fft_wave_scale_q = quantize_milli(self.wave_scale);
         }
         dirty
     }
@@ -1449,19 +1458,19 @@ impl FluidWaterCore {
     /// Mark the FFT ocean initial spectrum (`h0`) dirty (for example after GPU image recreation).
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn mark_fft_init_dirty(&mut self) {
-        self.fft_init_dirty = true;
+        self.area.fft_init_dirty = true;
     }
 
     /// Record whether the dual-cascade FFT ocean displacement/normal maps have been synthesized.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn set_fft_ready(&mut self, ready: bool) {
-        self.fft_ready = ready;
+        self.area.fft_ready = ready;
     }
 
     /// Update the scene reference water surface elevation in meters (packed into `uFlOcean.w`).
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn set_water_z(&mut self, water_z: f32) {
-        self.water_z = clamp_f32(sanitize_f32(water_z), -100_000.0, 100_000.0);
+        self.area.water_z = clamp_f32(sanitize_f32(water_z), -100_000.0, 100_000.0);
     }
 
     /// Update the wave height and energy scale multiplier (clamped to `[0.2, 3.0]`),
@@ -1472,57 +1481,57 @@ impl FluidWaterCore {
         let clamped = clamp_f32(finite, 0.2, 3.0);
         self.wave_scale = clamped;
         let scale_q = quantize_milli(clamped);
-        if fft_spectrum_dirty(0, 0, 0, self.prev_fft_wave_scale_q, 0, 0, 0, scale_q, true) {
-            self.fft_init_dirty = true;
+        if fft_spectrum_dirty(0, 0, 0, self.area.prev_fft_wave_scale_q, 0, 0, 0, scale_q, true) {
+            self.area.fft_init_dirty = true;
         }
     }
 
     /// Consume and clear the pending top-down solid obstacle capture dirty flag.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn take_obs_dirty(&mut self) -> bool {
-        let dirty = self.obs_dirty;
-        self.obs_dirty = false;
+        let dirty = self.area.obs_dirty;
+        self.area.obs_dirty = false;
         dirty
     }
 
     /// Mark the top-down solid obstacle capture dirty so the next frame refreshes it.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn mark_obs_dirty(&mut self) {
-        self.obs_dirty = true;
+        self.area.obs_dirty = true;
     }
 
     /// Record whether the GPU top-down solid obstacle height/normal map has been captured.
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn set_obs_ready(&mut self, ready: bool) {
-        self.obs_ready = ready;
+        self.area.obs_ready = ready;
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn clear_movers(&mut self) {
-        self.mover_count = 0;
-        self.mover_pos = [[0.0; 4]; MAX_MOVERS];
-        self.mover_vel = [[0.0; 4]; MAX_MOVERS];
+        self.area.mover_count = 0;
+        self.area.mover_pos = [[0.0; 4]; MAX_MOVERS];
+        self.area.mover_vel = [[0.0; 4]; MAX_MOVERS];
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
     pub fn push_mover(&mut self, pos_rad: [f32; 4], vel_str: [f32; 4]) -> bool {
-        let idx = self.mover_count as usize;
+        let idx = self.area.mover_count as usize;
         if idx >= MAX_MOVERS {
             return false;
         }
-        self.mover_pos[idx] = [
+        self.area.mover_pos[idx] = [
             sanitize_f32(pos_rad[0]),
             sanitize_f32(pos_rad[1]),
             sanitize_f32(pos_rad[2]),
             sanitize_f32(pos_rad[3]),
         ];
-        self.mover_vel[idx] = [
+        self.area.mover_vel[idx] = [
             sanitize_f32(vel_str[0]),
             sanitize_f32(vel_str[1]),
             sanitize_f32(vel_str[2]),
             sanitize_f32(vel_str[3]),
         ];
-        self.mover_count += 1;
+        self.area.mover_count += 1;
         true
     }
 
@@ -1530,13 +1539,13 @@ impl FluidWaterCore {
     pub fn set_movers(&mut self, pos: &[[f32; 4]], vel: &[[f32; 4]]) {
         let n = pos.len().min(vel.len()).min(MAX_MOVERS);
         for i in 0..n {
-            self.mover_pos[i] = [
+            self.area.mover_pos[i] = [
                 sanitize_f32(pos[i][0]),
                 sanitize_f32(pos[i][1]),
                 sanitize_f32(pos[i][2]),
                 sanitize_f32(pos[i][3]),
             ];
-            self.mover_vel[i] = [
+            self.area.mover_vel[i] = [
                 sanitize_f32(vel[i][0]),
                 sanitize_f32(vel[i][1]),
                 sanitize_f32(vel[i][2]),
@@ -1544,10 +1553,10 @@ impl FluidWaterCore {
             ];
         }
         for i in n..MAX_MOVERS {
-            self.mover_pos[i] = [0.0; 4];
-            self.mover_vel[i] = [0.0; 4];
+            self.area.mover_pos[i] = [0.0; 4];
+            self.area.mover_vel[i] = [0.0; 4];
         }
-        self.mover_count = n as u32;
+        self.area.mover_count = n as u32;
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external_body)]
@@ -1555,8 +1564,8 @@ impl FluidWaterCore {
         let spec = quality_spec(self.quality_tier);
         let cell_m = (spec.world_span_m as f32) / (spec.grid_size as f32);
         (
-            (self.origin_cell_x as f32) * cell_m,
-            (self.origin_cell_y as f32) * cell_m,
+            (self.area.origin_cell_x as f32) * cell_m,
+            (self.area.origin_cell_y as f32) * cell_m,
         )
     }
 
@@ -1579,9 +1588,9 @@ impl FluidWaterCore {
 
         // Guard duplicate calls within the same rendered frame.
         if frame_seq >= 0
-            && frame_seq == self.last_frame
-            && self.has_origin
-            && scene_id == self.scene_id
+            && frame_seq == self.area.last_frame
+            && self.area.has_origin
+            && scene_id == self.area.scene_id
             && quality_tier == self.quality_tier
         {
             let (origin_wx, origin_wy) = self.origin_world();
@@ -1595,34 +1604,30 @@ impl FluidWaterCore {
                 origin_wy,
                 shift_x: 0,
                 shift_y: 0,
-                needs_reset: u8::from(self.needs_reset),
-                fft_init_dirty: u8::from(self.fft_init_dirty),
-                fft_ready: u8::from(self.fft_ready),
+                needs_reset: u8::from(self.area.needs_reset),
+                fft_init_dirty: u8::from(self.area.fft_init_dirty),
+                fft_ready: u8::from(self.area.fft_ready),
                 quality_changed: 0,
-                obs_dirty: u8::from(self.obs_dirty),
-                obs_ready: u8::from(self.obs_ready),
+                obs_dirty: u8::from(self.area.obs_dirty),
+                obs_ready: u8::from(self.area.obs_ready),
                 _pad0: 0,
                 _pad1: 0,
             };
         }
 
-        let scene_changed = !self.has_origin || scene_id != self.scene_id;
+        let scene_changed = !self.area.has_origin || scene_id != self.area.scene_id;
         let quality_changed = quality_tier != self.quality_tier;
-        if scene_changed || quality_changed {
-            self.scene_id = scene_id;
+        if scene_changed {
+            self.area = FluidWaterArea::new();
+            self.area.scene_id = scene_id;
             self.quality_tier = quality_tier;
-            self.has_origin = false;
-            self.accum_us = 0;
-            self.needs_reset = true;
-            self.obs_dirty = true;
-            self.has_prev_focus = false;
-            if scene_changed {
-                self.sim_time_sec = 0.0;
-                self.water_z = 0.0;
-                self.fft_init_dirty = true;
-                self.fft_wind_seeded = false;
-                self.obs_ready = false;
-            }
+        } else if quality_changed {
+            self.quality_tier = quality_tier;
+            self.area.has_origin = false;
+            self.area.accum_us = 0;
+            self.area.needs_reset = true;
+            self.area.obs_dirty = true;
+            self.area.has_prev_focus = false;
             self.clear_movers();
         }
 
@@ -1634,34 +1639,34 @@ impl FluidWaterCore {
         let wy = sanitize_f32(wind_y);
         let wlen = sqrt_f32(wx * wx + wy * wy);
         if wlen > 1e-4 {
-            self.wind_dir = [wx / wlen, wy / wlen];
-            self.wind_speed = clamp_f32(wlen, 0.0, 4.0);
+            self.area.wind_dir = [wx / wlen, wy / wlen];
+            self.area.wind_speed = clamp_f32(wlen, 0.0, 4.0);
         } else {
-            self.wind_speed = 0.0;
+            self.area.wind_speed = 0.0;
         }
-        let dir_qx = quantize_milli(self.wind_dir[0]);
-        let dir_qy = quantize_milli(self.wind_dir[1]);
-        let spd_q = quantize_milli(self.wind_speed);
+        let dir_qx = quantize_milli(self.area.wind_dir[0]);
+        let dir_qy = quantize_milli(self.area.wind_dir[1]);
+        let spd_q = quantize_milli(self.area.wind_speed);
         let scale_q = quantize_milli(self.wave_scale);
         if fft_spectrum_dirty(
-            self.prev_fft_wind_dir_q[0],
-            self.prev_fft_wind_dir_q[1],
-            self.prev_fft_wind_spd_q,
-            self.prev_fft_wave_scale_q,
+            self.area.prev_fft_wind_dir_q[0],
+            self.area.prev_fft_wind_dir_q[1],
+            self.area.prev_fft_wind_spd_q,
+            self.area.prev_fft_wave_scale_q,
             dir_qx,
             dir_qy,
             spd_q,
             scale_q,
-            self.fft_wind_seeded,
+            self.area.fft_wind_seeded,
         ) {
-            self.fft_init_dirty = true;
-            self.prev_fft_wind_dir_q = [dir_qx, dir_qy];
-            self.prev_fft_wind_spd_q = spd_q;
-            self.prev_fft_wave_scale_q = scale_q;
-            self.fft_wind_seeded = true;
+            self.area.fft_init_dirty = true;
+            self.area.prev_fft_wind_dir_q = [dir_qx, dir_qy];
+            self.area.prev_fft_wind_spd_q = spd_q;
+            self.area.prev_fft_wave_scale_q = scale_q;
+            self.area.fft_wind_seeded = true;
         }
 
-        self.rain_rate = if rain_rate.is_finite() {
+        self.area.rain_rate = if rain_rate.is_finite() {
             clamp_f32(rain_rate, 0.0, 1.0)
         } else {
             0.0
@@ -1675,21 +1680,21 @@ impl FluidWaterCore {
         let raw_dt_us = (dt_clamped * 1_000_000.0 + 0.5) as u32;
 
         let accum_bound = FIXED_DT_US * MAX_SUBSTEPS_CAP - 1;
-        let cur_accum = if self.accum_us > accum_bound {
+        let cur_accum = if self.area.accum_us > accum_bound {
             accum_bound
         } else {
-            self.accum_us
+            self.area.accum_us
         };
-        let acc = step_accumulator(cur_accum, raw_dt_us, spec.max_substeps, self.needs_reset);
-        self.accum_us = acc.new_accum_us;
-        self.pending_substeps = acc.substeps;
+        let acc = step_accumulator(cur_accum, raw_dt_us, spec.max_substeps, self.area.needs_reset);
+        self.area.accum_us = acc.new_accum_us;
+        self.area.pending_substeps = acc.substeps;
 
         // Quantize ripple clipmap origin in integer grid cells snapped to `spec.snap_cells`,
         // ONLY on frames that will actually dispatch a ripple substep (or initialize/reset),
         // so >60 FPS frames with `substeps == 0` never shift `uFlOrigin` ahead of `uFlSim`
         // or drop the texel shift before `cx_flrip_cs` consumes it.
         let mut clip_reset = false;
-        if clipmap_should_step(acc.substeps, self.has_origin, self.needs_reset) {
+        if clipmap_should_step(acc.substeps, self.area.has_origin, self.area.needs_reset) {
             let cell_m = (spec.world_span_m as f32) / (spec.grid_size as f32);
             let half_m = 0.5 * (spec.world_span_m as f32);
             let snap = spec.snap_cells as i32;
@@ -1699,34 +1704,34 @@ impl FluidWaterCore {
             let target_cx = (raw_cx.div_euclid(snap) * snap).clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
             let target_cy = (raw_cy.div_euclid(snap) * snap).clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
 
-            let prev_cx = self.origin_cell_x.clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
-            let prev_cy = self.origin_cell_y.clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
+            let prev_cx = self.area.origin_cell_x.clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
+            let prev_cy = self.area.origin_cell_y.clamp(-MAX_CELL_COORD, MAX_CELL_COORD);
             let clip = step_clipmap(
-                self.has_origin,
+                self.area.has_origin,
                 prev_cx,
                 prev_cy,
                 target_cx,
                 target_cy,
                 spec.grid_size,
             );
-            self.has_origin = true;
-            self.origin_cell_x = clip.origin_cell_x;
-            self.origin_cell_y = clip.origin_cell_y;
-            self.shift_x = clip.shift_x;
-            self.shift_y = clip.shift_y;
+            self.area.has_origin = true;
+            self.area.origin_cell_x = clip.origin_cell_x;
+            self.area.origin_cell_y = clip.origin_cell_y;
+            self.area.shift_x = clip.shift_x;
+            self.area.shift_y = clip.shift_y;
             clip_reset = clip.reset;
             if clip.reset {
-                self.needs_reset = true;
-                if self.pending_substeps == 0 {
-                    self.pending_substeps = 1;
+                self.area.needs_reset = true;
+                if self.area.pending_substeps == 0 {
+                    self.area.pending_substeps = 1;
                 }
             }
-            self.obs_dirty = obs_capture_needed(self.obs_dirty, clip.moved, clip.reset);
+            self.area.obs_dirty = obs_capture_needed(self.area.obs_dirty, clip.moved, clip.reset);
         } else {
-            self.shift_x = 0;
-            self.shift_y = 0;
+            self.area.shift_x = 0;
+            self.area.shift_y = 0;
         }
-        self.sim_time_sec += dt_clamped;
+        self.area.sim_time_sec += dt_clamped;
         self.frame_seed = self
             .frame_seed
             .wrapping_mul(1_664_525)
@@ -1734,18 +1739,18 @@ impl FluidWaterCore {
 
         // Seed default player/focus wake as mover 0; callers may override via `set_movers`.
         self.clear_movers();
-        if self.has_prev_focus && !clip_reset && dt_clamped > 1e-4 {
-            let vx = (fx - self.prev_focus[0]) / dt_clamped;
-            let vy = (fy - self.prev_focus[1]) / dt_clamped;
-            let vz = (fz - self.prev_focus[2]) / dt_clamped;
+        if self.area.has_prev_focus && !clip_reset && dt_clamped > 1e-4 {
+            let vx = (fx - self.area.prev_focus[0]) / dt_clamped;
+            let vy = (fy - self.area.prev_focus[1]) / dt_clamped;
+            let vz = (fz - self.area.prev_focus[2]) / dt_clamped;
             let speed_sq = vx * vx + vy * vy;
             if speed_sq > 0.0025 && speed_sq < 400.0 {
                 self.push_mover([fx, fy, fz, 0.45], [vx, vy, vz, 1.0]);
             }
         }
-        self.prev_focus = [fx, fy, fz];
-        self.has_prev_focus = true;
-        self.last_frame = frame_seq;
+        self.area.prev_focus = [fx, fy, fz];
+        self.area.has_prev_focus = true;
+        self.area.last_frame = frame_seq;
 
         let (origin_wx, origin_wy) = self.origin_world();
         FluidFrameSummary {
@@ -1756,14 +1761,14 @@ impl FluidWaterCore {
             max_edge_mm: spec.max_edge_mm,
             origin_wx,
             origin_wy,
-            shift_x: self.shift_x,
-            shift_y: self.shift_y,
-            needs_reset: u8::from(self.needs_reset),
-            fft_init_dirty: u8::from(self.fft_init_dirty),
-            fft_ready: u8::from(self.fft_ready),
+            shift_x: self.area.shift_x,
+            shift_y: self.area.shift_y,
+            needs_reset: u8::from(self.area.needs_reset),
+            fft_init_dirty: u8::from(self.area.fft_init_dirty),
+            fft_ready: u8::from(self.area.fft_ready),
             quality_changed: u8::from(quality_changed),
-            obs_dirty: u8::from(self.obs_dirty),
-            obs_ready: u8::from(self.obs_ready),
+            obs_dirty: u8::from(self.area.obs_dirty),
+            obs_ready: u8::from(self.area.obs_ready),
             _pad0: 0,
             _pad1: 0,
         }
@@ -1784,17 +1789,17 @@ impl FluidWaterCore {
         let spec = quality_spec(self.quality_tier);
         let ctrl = substep_control(
             substep_idx,
-            self.shift_x,
-            self.shift_y,
-            self.needs_reset,
+            self.area.shift_x,
+            self.area.shift_y,
+            self.area.needs_reset,
             splashes_on,
-            self.fft_ready,
-            self.obs_ready,
+            self.area.fft_ready,
+            self.area.obs_ready,
         );
         if consume_reset {
-            self.needs_reset = false;
-            self.shift_x = 0;
-            self.shift_y = 0;
+            self.area.needs_reset = false;
+            self.area.shift_x = 0;
+            self.area.shift_y = 0;
         }
 
         let (origin_wx, origin_wy) = self.origin_world();
@@ -1807,9 +1812,9 @@ impl FluidWaterCore {
 
         FluidBlockRaw {
             origin: [origin_wx, origin_wy, span_f, 1.0 / span_f],
-            time: [FIXED_DT_SEC, self.sim_time_sec, cell_size, self.rain_rate],
+            time: [FIXED_DT_SEC, self.area.sim_time_sec, cell_size, self.area.rain_rate],
             shift: [ctrl.shift_x as f32, ctrl.shift_y as f32, grid_f, 1.0 / grid_f],
-            wind: [self.wind_dir[0], self.wind_dir[1], self.wind_speed, self.wave_scale],
+            wind: [self.area.wind_dir[0], self.area.wind_dir[1], self.area.wind_speed, self.wave_scale],
             look: [
                 sanitize_f32(clarity),
                 sanitize_f32(caustics),
@@ -1817,16 +1822,16 @@ impl FluidWaterCore {
                 sanitize_f32(splash_strength),
             ],
             counts: [
-                self.mover_count.min(MAX_MOVERS as u32) as i32,
+                self.area.mover_count.min(MAX_MOVERS as u32) as i32,
                 spec.particle_cap as i32,
                 ctrl.flags,
                 seed as i32,
             ],
-            ocean: [OCEAN_L0_M, OCEAN_L1_M, OCEAN_CHOP_SCALE, self.water_z],
+            ocean: [OCEAN_L0_M, OCEAN_L1_M, OCEAN_CHOP_SCALE, self.area.water_z],
             obs_bounds: [origin_wx, origin_wy, span_f, 1.0 / span_f],
             river: [0.0; 4],
-            mover_pos: self.mover_pos,
-            mover_vel: self.mover_vel,
+            mover_pos: self.area.mover_pos,
+            mover_vel: self.area.mover_vel,
         }
     }
 }
@@ -2792,11 +2797,18 @@ mod tests {
         assert_eq!(f3.obs_dirty, 1);
         assert_eq!(f3.substeps, 2);
 
-        // Explicit reset marks obs_dirty, clears obs_ready, and marks fft_init_dirty.
+        // Explicit reset replaces the entire FluidWaterArea whole, clearing every per-area field.
         core.reset();
-        assert!(core.obs_dirty);
-        assert!(!core.obs_ready);
-        assert!(core.fft_init_dirty);
+        assert!(core.area.obs_dirty);
+        assert!(!core.area.obs_ready);
+        assert!(core.area.fft_init_dirty);
+        assert_eq!(core.area.scene_id, 0);
+        assert_eq!(core.area.sim_time_sec, 0.0);
+        assert_eq!(core.area.water_z, 0.0);
+        assert_eq!(core.area.prev_focus, [0.0; 3]);
+        assert_eq!(core.area.wind_speed, 0.0);
+        assert_eq!(core.area.rain_rate, 0.0);
+        assert_eq!(core.area.mover_count, 0);
     }
 
     #[test]

@@ -49,6 +49,13 @@ The rules every change to `managed/` follows. **New code is Rust-only (`rust/`) 
   works in-session and vanishes on restart. Call `Set(value)` for every persisted setting, or `SetTransient(value)`
   when an unpersisted live write (live drag preview before release, fault stand-down, clamp guard inside `Changed`)
   is intentional. Movable/resizable UI windows declare and save their geometry through `CX.Ui.WindowPlacement`.
+- **Per-area state lives in `AreaSlot<T>` (CX0014), and reset handlers stay wired (CX0015).** Mark per-area value-type
+  structs `[AreaState]` (value-type fields only, zero-init = safe) and store them in `AreaSlot<T>` so `AreaClock.Advance()`
+  on `PassRegistry.Global.Revoke()` wipes every field automatically; storing an `[AreaState]` struct directly in a field
+  or giving it reference-type members is refused (CX0014). Every `PassLifecycle` registration must declare `Revoke`
+  explicitly (a handler, `PassLifecycle.AreaScoped`, or `PassLifecycle.NoRevoke(reason)`), and any static parameterless
+  `*Reset`/`*Revoke`/`*AreaEdge` method under `managed/Alloy/` with no caller or delegate registration is refused (CX0015).
+  In Rust (`rust/cx_core`), use `area_world::{AreaEpoch, AreaSlot, AreaOwned}` or a drop-and-replace `*Area` struct.
 - **A Framework container holds layout, not logic.** No Framework method takes a layout offset, a stride or a
   header size as a parameter: the offset comes from the type (a field, `sizeof(T)`, a view row). An offset the
   memory itself stores, such as nuklear's command `next`, is data and may be passed.

@@ -24,10 +24,8 @@ internal static class RenderPasses
             Attach = l => { OwnedTextures.Attach(l); KnobSurface.Note(AlloyRenderer.VramNote); },
             Install = OwnedTextures.Install,
             SelfCheck = l => { OwnedTextures.SelfCheck(l); BcnEncode.SelfCheck(l); DdsReader.SelfCheck(l); RasterReader.SelfCheck(l); TexStream.SelfCheck(l); ResSources.SelfCheck(l); TexLoad.SelfCheck(l); ModelLoad.SelfCheck(l); AlloyRenderer.SelfCheckHandles(l); AlloyRenderer.SelfCheckNameRetired(l); OwnedTextures.SelfCheckCache(l); OwnedTextures.SelfCheckDevTga(l); },
-            // #259: no Revoke. Its resources are keyed on CONTENT, so a part-table wipe
-            // invalidates nothing in them -- and since they are only ever populated at the engine's upload
-            // funnel, wiping them on an edge the engine does not rebuild across would leave every texture
-            // borrowed for the rest of the session. The engine's own DeleteTextures IS the world edge here.
+            // #259: content-keyed texture cache -- the engine's DeleteTextures is its world edge.
+            Revoke = PassLifecycle.NoRevoke("content-keyed texture cache"),
             ContextLost = OwnedTextures.ContextLost,
         }, log);
 
@@ -37,6 +35,7 @@ internal static class RenderPasses
             Name = "enginepools",
             Install = EnginePools.Install,
             SelfCheck = l => StagePool.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("session VDO capacity pin"),
         }, log);
 
         // Automatic mesh LOD: not a draw pass either -- the detail thresholds and the level picker over the
@@ -89,23 +88,21 @@ internal static class RenderPasses
         r.Register(new PassLifecycle { Name = "ssr", Revoke = AlloyRenderer.VkSsrRevoke, SelfCheck = Ssr.SelfCheck, Stats = Ssr.Stats }, log);
         // CX-29: not a pass and not Alloy's -- the pose layer runs under either renderer. Registered for its
         // clause on the [alloy] period line only.
-        r.Register(new PassLifecycle { Name = "pose", Stats = PoseService.Stats }, log);
+        r.Register(new PassLifecycle { Name = "pose", Revoke = PassLifecycle.NoRevoke("period stats clause only"), Stats = PoseService.Stats }, log);
         r.Register(new PassLifecycle
         {
             Name = "sky",
-            // The sky's GL objects are one program per custom fragment stage the content names; it captures
-            // nothing from the world, so it has no Revoke.
             Attach = SkyStage.Attach,
             SelfCheck = l => SkyStage.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("content-keyed sky programs only"),
             ContextLost = SkyStage.Forget,
             Stats = _ => SkyBox.Stats(),
         }, log);
         r.Register(new PassLifecycle
         {
             Name = "native",
-            // Content stages' native versions and the images and passes they declare, for every host (sky, material
-            // pairs, post): GL objects only, dropped at the module edge with the programs that read them.
             SelfCheck = StageResources.SelfCheck,
+            Revoke = PassLifecycle.NoRevoke("content-keyed shader stage resources"),
             ContextLost = StageResources.Forget,
             Stats = _ => StageResources.Stats(),
         }, log);
@@ -114,6 +111,7 @@ internal static class RenderPasses
             // Not a pass: the second-story fade's arithmetic, which the tile stream runs, checked first in the log.
             Name = "tilefade",
             SelfCheck = l => TileFadeRamp.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("pure math self-check only"),
         }, log);
         r.Register(new PassLifecycle
         {
@@ -131,6 +129,7 @@ internal static class RenderPasses
             Name = "border",
             Install = AreaBorder.Install,
             SelfCheck = AreaBorder.SelfCheck,
+            Revoke = PassLifecycle.NoRevoke("engine hook reads live area dimensions per frame"),
             Stats = _ => AreaBorder.Stats(),
         }, log);
         r.Register(new PassLifecycle
@@ -172,10 +171,10 @@ internal static class RenderPasses
         r.Register(new PassLifecycle
         {
             Name = "weather",
-            // No Revoke: the area's soak, map and prints reset on the engine's own area load (Weather.OnLoadArea),
-            // and the shelter cache goes with the caster cover bake it was baked from.
+            // Area soak, map, and prints reset via Weather.OnLoadArea; shelter cache follows caster cover bake.
             Install = Weather.Install,
             SelfCheck = Weather.SelfCheck,
+            Revoke = PassLifecycle.NoRevoke("resets on CNWCArea::LoadArea hook"),
             ContextLost = Weather.ContextLost,
             Stats = _ => Weather.Stats(),
         }, log);
@@ -185,6 +184,7 @@ internal static class RenderPasses
             Name = "decals",
             Attach = DecalLayer.Attach,
             SelfCheck = DecalLayer.SelfCheck,
+            Revoke = PassLifecycle.NoRevoke("frame-sized targets cleared every frame"),
             ContextLost = DecalLayer.Forget,
             Stats = DecalLayer.Stats,
         }, log);
@@ -244,6 +244,7 @@ internal static class RenderPasses
             Name = "post",
             Attach = PostChain.Attach,
             SelfCheck = l => PostChain.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("frame-sized targets and live knobs only"),
             ContextLost = PostChain.Forget,
             Stats = f => "post " + PostChain.Stats(f),
         }, log);
@@ -252,6 +253,7 @@ internal static class RenderPasses
             Name = "lut",
             Attach = LutPass.Attach,
             SelfCheck = l => LutPass.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("content-keyed LUT table"),
             ContextLost = LutPass.Forget,
             Stats = _ => LutPass.Stats(),
         }, log);
@@ -273,11 +275,13 @@ internal static class RenderPasses
         {
             Name = "idtarget",
             SelfCheck = l => IdTarget.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("frame-sized vis-ID target cleared every frame"),
         }, log);
         r.Register(new PassLifecycle
         {
             Name = "deferred",
             Attach = DeferredLights.Attach,
+            Revoke = PassLifecycle.NoRevoke("per-frame light cluster pass"),
             Stats = DeferredLights.Stats,
         }, log);
         // CX-188 step 3: the per-pixel shadow visibility record -- a frame-sized texture pair, so it goes with
@@ -285,10 +289,11 @@ internal static class RenderPasses
         r.Register(new PassLifecycle
         {
             Name = "defshadow",
+            Revoke = PassLifecycle.NoRevoke("frame-sized shadow visibility target"),
             Stats = DeferredShadows.Stats,
         }, log);
-        r.Register(new PassLifecycle { Name = "a2c", Stats = CoverageLayer.Stats }, log);
-        r.Register(new PassLifecycle { Name = "oit", Stats = OitPass.Stats }, log);
+        r.Register(new PassLifecycle { Name = "a2c", Revoke = PassLifecycle.NoRevoke("frame-sized MSAA coverage target"), Stats = CoverageLayer.Stats }, log);
+        r.Register(new PassLifecycle { Name = "oit", Revoke = PassLifecycle.NoRevoke("frame-sized OIT accum/reveal targets"), Stats = OitPass.Stats }, log);
         // The sky-visibility map. Its depth view belongs to CasterPass (an ortho caster render); what is
         // registered here is the map baked from it, and the area edge is what makes the bake another area's.
         r.Register(new PassLifecycle
@@ -304,6 +309,7 @@ internal static class RenderPasses
         r.Register(new PassLifecycle
         {
             Name = "rhi",
+            Revoke = PassLifecycle.NoRevoke("Vulkan device lifetime outlives areas"),
             ContextLost = AlloyDevice.Forget,
         }, log);
         r.Register(new PassLifecycle
@@ -334,6 +340,7 @@ internal static class RenderPasses
         r.Register(new PassLifecycle
         {
             Name = "draw",
+            Revoke = PassLifecycle.NoRevoke("AlloyRenderer.RevokeAll drives this walk"),
             ContextLost = AlloyRenderer.ContextLost,
             SelfCheck = l => { CullPass.SelfCheck(l); AlloyRenderer.EnrollSelfCheck(l); TargetShape.SelfCheck(l); TargetOverride.SelfCheck(l); },
         }, log);
@@ -346,8 +353,7 @@ internal static class RenderPasses
             Attach = NwSyncReader.Attach,
             Install = NwSyncReader.Install,
             SelfCheck = l => NwSyncReader.SelfCheck(l),
-            // No ContextLost/Revoke: it owns no GL name and captures nothing from the world. Its one lifetime
-            // edge is the manifest, and the engine announces that itself.
+            Revoke = PassLifecycle.NoRevoke("manifest lifetime announced by engine"),
             Stats = _ => NwSyncReader.Note(),
         }, log);
 
@@ -357,6 +363,7 @@ internal static class RenderPasses
             Attach = WaveAsync.Attach,
             Install = WaveAsync.Install,
             SelfCheck = l => WaveAsync.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("session async audio loader"),
             Stats = _ => WaveAsync.Note(),
         }, log);
 
@@ -392,6 +399,7 @@ internal static class RenderPasses
                 CX.Alloy.Seam.SeamFrame.Attach(l);
             },
             SelfCheck = l => CX.Alloy.Db.DbSceneSelfCheck.Run(l),
+            Revoke = PassLifecycle.NoRevoke("DbScene.Destroy drives AreaEdge directly"),
             Stats = f => Join(Join(CX.Alloy.Db.DbScene.Stats(f), CX.Alloy.Db.DbCamera.Stats(f)),
                               Join(CX.Alloy.Db.SeamDraw.Stats(f),
                                    CX.Alloy.Db.RenderSnapshot.Stats(f))),
@@ -433,9 +441,7 @@ internal static class RenderPasses
             Name = "texreg",
             Attach = l => { Db.TexRegistry.Attach(l); Db.PltColors.Attach(l); Db.PltVerify.Attach(l); Db.ContentTable.Attach(l); },
             SelfCheck = l => { Db.TexRegistry.SelfCheck(l); Seam.TexSeam.SelfCheck(l); Seam.TexSeam.TxiResetApprovedExamplesSelfCheck(l); Db.ContentTable.SelfCheck(l); },
-            // No Revoke: every slot is keyed on CONTENT (a resref, a kind, a cell), so a world edge
-            // invalidates nothing in it -- which is the whole point of the registry replacing the engine's
-            // per-area CAurTexture population.
+            Revoke = PassLifecycle.NoRevoke("content-keyed texture registry"),
             ContextLost = () => { Db.TexRegistry.ContextLost(); Db.PltPalettes.ContextLost(); Db.PltColors.ContextLost(); Db.ContentTable.ContextLost(); },
             Stats = _ => Join(Join(Db.TexRegistry.Note() + ", " + Db.PltPalettes.Note() + ", " + Db.PltColors.Note(),
                        Join(Db.PltImage.Note(), Db.ContentTable.Note())),
@@ -451,6 +457,7 @@ internal static class RenderPasses
             Name = "content",
             Attach = ContentPrograms.Attach,
             SelfCheck = l => { VanillaShader.SelfCheck(l); ContentStage.SelfCheck(l); ContentStageApprovedExamples.SelfCheck(l); ContentPrograms.SelfCheck(l); Db.ContentRows.SelfCheck(l); },
+            Revoke = PassLifecycle.NoRevoke("content-keyed shader stage programs"),
             ContextLost = ContentPrograms.ContextLost,
             Stats = _ => ContentPrograms.Note(),
         }, log);
@@ -479,6 +486,7 @@ internal static class RenderPasses
             Name = "dbanim",
             Attach = CX.Alloy.Db.DbAnim.Bind,
             SelfCheck = l => CX.Alloy.Db.DbAnim.SelfCheck(l),
+            Revoke = PassLifecycle.NoRevoke("handle-keyed animation state follows DbScene objects"),
             Stats = CX.Alloy.Db.DbAnim.Period,
         }, log);
 

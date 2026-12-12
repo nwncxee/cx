@@ -28,3 +28,7 @@ dotnet_diagnostic.CX0011.severity = error
 dotnet_diagnostic.CX0012.severity = error
 # A direct write to Knob<T>.V outside Knob and self-checks, which silently skips cx.cfg persistence.
 dotnet_diagnostic.CX0013.severity = error
+# An [AreaState] struct stored outside AreaSlot<T> or declaring a reference-type field.
+dotnet_diagnostic.CX0014.severity = error
+# A static area-reset or revoke handler under managed/Alloy/ with no caller or delegate registration.
+dotnet_diagnostic.CX0015.severity = error

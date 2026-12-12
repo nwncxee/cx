@@ -9,6 +9,7 @@ internal static partial class FogVolume
     /// <see cref="NotBuilt"/> takes it down.</summary>
     internal static void FixtureBuilt(int d)
     {
-        _b.Built = true; _b.Veil = false; _b.D = d; _b.Vp = Matrix4x4.Identity; _b.InvLog = 1f;
+        ref FogVolumeArea a = ref _area.Current;
+        a.Built = true; a.Veil = false; a.D = d; a.Vp = Matrix4x4.Identity; a.InvLog = 1f;
     }
 }

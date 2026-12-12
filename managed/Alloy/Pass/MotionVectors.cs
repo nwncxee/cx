@@ -16,19 +16,21 @@ internal static unsafe class MotionVectors
 
     private static ExtenderLog? _log;
 
-    /// <summary>The camera history, which the WORLD owns: an area transition replaces it, so the next frame
-    /// paints zero rather than a jump the length of the load screen. Context loss replaces it as well -- the
-    /// target the history was reprojected against is gone.</summary>
-    private sealed class MotionHistoryState
+    /// <summary>The camera history, which the area owns: advancing <see cref="AreaClock"/> resets every field to
+    /// <c>default</c> automatically so the first frame in a new area paints zero motion.</summary>
+    [AreaState]
+    private struct MotionHistoryArea
     {
         /// <summary>Last frame's UNJITTERED view-projection, and whether one has been taken at all.</summary>
         public Matrix4x4 PrevVp;
         public bool HasPrev;
-        public int LastSeq = -1;
+        public bool HasLastSeq;
+        public int LastSeq;
         /// <summary>This frame's clean camera, waiting for the frame's consumers: adopted once, by
         /// <see cref="RollHistory"/>, so a second armed pass in the same frame cannot roll it again.</summary>
         public Matrix4x4 PendingPrev;
-        public int PendingSeq = -1;
+        public bool HasPending;
+        public int PendingSeq;
         /// <summary>The previous camera THIS frame's field was reprojected against, held past
         /// <see cref="RollHistory"/> for the late sweep that corrects the field over grass and particles.</summary>
         public Matrix4x4 FieldPrevVp;
@@ -40,14 +42,15 @@ internal static unsafe class MotionVectors
         public bool HasClock;
         /// <summary>The frame both of the two above were taken on. A second armed pass in one frame must not
         /// re-take either: by then <see cref="RollHistory"/> has advanced the camera to this frame's.</summary>
-        public int ClockSeq = -1;
+        public bool HasClockSeq;
+        public int ClockSeq;
     }
 
     /// <summary>The wrap <c>CxClock</c> applies to the world clock, mirrored here because the previous clock
     /// rides over as the same int: across the wrap last frame's number is the larger one.</summary>
     private const int ClockWrap = 3600000;
 
-    private static MotionHistoryState _hist = new();
+    private static readonly AreaSlot<MotionHistoryArea> _hist = new();
     private static int _runs;
     /// <summary>The clean camera of the last frame's first run, for the period's camera-steadiness term: how many
     /// frames the view-projection changed at all, and the largest element change.</summary>
@@ -55,33 +58,39 @@ internal static unsafe class MotionVectors
     private static int _camSeq = -1, _camMoved, _camStill;
     private static float _camMax;
 
-    /// <inheritdoc cref="MotionHistoryState.FieldPrevVp"/>
-    internal static Matrix4x4 FieldPrevVp => _hist.FieldPrevVp;
-    /// <inheritdoc cref="MotionHistoryState.FieldPrevClock"/>
-    internal static int FieldPrevClock => _hist.FieldPrevClock;
+    /// <inheritdoc cref="MotionHistoryArea.FieldPrevVp"/>
+    internal static Matrix4x4 FieldPrevVp => _hist.Current.FieldPrevVp;
+    /// <inheritdoc cref="MotionHistoryArea.FieldPrevClock"/>
+    internal static int FieldPrevClock => _hist.Current.FieldPrevClock;
     internal static void Attach(ExtenderLog log) => _log = log;
 
-    /// <summary>World edge (area transition): the previous camera is another area's. The next frame paints
-    /// zero rather than a jump the length of the load screen.</summary>
-    internal static void Revoke() => _hist = new MotionHistoryState();
+    /// <summary>World edge or camera cut: drop the previous camera so the next frame paints zero motion.</summary>
+    internal static void Revoke() => _hist.Reset();
 
     /// <summary>The camera history for the Vulkan frame's own velocity pass: this frame
     /// queued for <see cref="RollHistory"/>, and last frame's camera returned.</summary>
     internal static Matrix4x4 NoteVk(Matrix4x4* vpClean, int frameSeq)
     {
-        if (!_hist.HasPrev) { _hist.PrevVp = *vpClean; _hist.HasPrev = true; }
+        ref MotionHistoryArea h = ref _hist.Current;
+        if (!h.HasPrev) { h.PrevVp = *vpClean; h.HasPrev = true; }
         NoteField(AlloyRenderer.TimeOfDay, frameSeq);
         if (frameSeq != _camSeq) NoteCamera(vpClean, frameSeq);
-        _hist.PendingPrev = *vpClean; _hist.PendingSeq = frameSeq;
+        h.PendingPrev = *vpClean; h.PendingSeq = frameSeq; h.HasPending = true;
         _runs++;
-        return _hist.PrevVp;
+        return h.PrevVp;
     }
 
     /// <summary>Adopt this frame's clean view-projection as the next frame's history, once per frame.</summary>
     internal static void RollHistory()
     {
-        if (_hist.PendingSeq >= 0 && _hist.PendingSeq != _hist.LastSeq) { _hist.PrevVp = _hist.PendingPrev; _hist.LastSeq = _hist.PendingSeq; }
-        _hist.PendingSeq = -1;
+        ref MotionHistoryArea h = ref _hist.Current;
+        if (h.HasPending && (!h.HasLastSeq || h.PendingSeq != h.LastSeq))
+        {
+            h.PrevVp = h.PendingPrev;
+            h.LastSeq = h.PendingSeq;
+            h.HasLastSeq = true;
+        }
+        h.HasPending = false;
     }
 
     /// <summary>Adopt the camera and the world clock this frame's field is reprojected against, ONCE per
@@ -90,14 +99,16 @@ internal static unsafe class MotionVectors
     /// frame, and the frame the clock wraps on, take a zero step rather than a whole sway period.</summary>
     internal static void NoteField(int clock, int frameSeq)
     {
-        if (frameSeq == _hist.ClockSeq) return;
-        _hist.ClockSeq = frameSeq;
-        _hist.FieldPrevVp = _hist.PrevVp;
-        int prev = _hist.HasClock ? _hist.Clock : clock;
+        ref MotionHistoryArea h = ref _hist.Current;
+        if (h.HasClockSeq && frameSeq == h.ClockSeq) return;
+        h.HasClockSeq = true;
+        h.ClockSeq = frameSeq;
+        h.FieldPrevVp = h.PrevVp;
+        int prev = h.HasClock ? h.Clock : clock;
         if (clock % ClockWrap < prev % ClockWrap) prev = clock;
-        _hist.FieldPrevClock = prev;
-        _hist.Clock = clock;
-        _hist.HasClock = true;
+        h.FieldPrevClock = prev;
+        h.Clock = clock;
+        h.HasClock = true;
     }
 
     private static void NoteCamera(Matrix4x4* vpClean, int frameSeq)
@@ -147,29 +158,29 @@ internal static unsafe class MotionVectors
           "a dangly mover (CX-26) reads its own vertex's pre-solve position, bounded by the snapshot");
         check.Expect(RendererContract.RecordSafe(AlloyRenderer.MotionVs),
           "the mover stage's CxDraw declaration does not add up to the record stride C# stages");
-        _hist.PendingPrev = Matrix4x4.CreateTranslation(1f, 0f, 0f); _hist.PendingSeq = 3; _hist.LastSeq = 2;
+        _hist.Current.PendingPrev = Matrix4x4.CreateTranslation(1f, 0f, 0f); _hist.Current.PendingSeq = 3; _hist.Current.HasPending = true; _hist.Current.LastSeq = 2; _hist.Current.HasLastSeq = true;
         RollHistory();
-        check.Expect(_hist.PrevVp.M41 == 1f && _hist.LastSeq == 3, "the history rolls once the frame's consumers are done");
-        _hist.PendingPrev = Matrix4x4.CreateTranslation(2f, 0f, 0f); _hist.PendingSeq = 3;
+        check.Expect(_hist.Current.PrevVp.M41 == 1f && _hist.Current.LastSeq == 3, "the history rolls once the frame's consumers are done");
+        _hist.Current.PendingPrev = Matrix4x4.CreateTranslation(2f, 0f, 0f); _hist.Current.PendingSeq = 3; _hist.Current.HasPending = true;
         RollHistory();
-        check.Expect(_hist.PrevVp.M41 == 1f, "...and a second pass in the same frame does not roll it again");
+        check.Expect(_hist.Current.PrevVp.M41 == 1f, "...and a second pass in the same frame does not roll it again");
         check.Expect(CameraFs.Contains("abs(prev.w) < 1e-6") && CameraFs.Contains("isnan(v)") && CameraFs.Contains("clamp(v, -uSize, uSize)"),
           "no NaN and no unbounded value leaves the stage");
         check.Expect(CameraFs.Contains("vec4(vUV * 2.0 - 1.0, d, 1.0)"), "the reversed depth is the folded projection's NDC z");
-        _hist.HasPrev = true; _hist.LastSeq = 7;
+        _hist.Current.HasPrev = true; _hist.Current.HasLastSeq = true; _hist.Current.LastSeq = 7;
         Revoke();
-        check.Expect(!_hist.HasPrev && _hist.LastSeq == -1, "Revoke drops the previous camera");
+        check.Expect(!_hist.Current.HasPrev && !_hist.Current.HasLastSeq, "Revoke drops the previous camera");
         // CX-48: the field's previous frame, off a hand-written sequence of world clocks and cameras. Every
         // expected value here is a literal from that sequence, not a second computation of the roll.
-        _hist.PrevVp = Matrix4x4.CreateTranslation(1f, 0f, 0f);
+        _hist.Current.PrevVp = Matrix4x4.CreateTranslation(1f, 0f, 0f);
         NoteField(1000, 1);
         check.Expect(FieldPrevClock == 1000, "the first frame's previous clock is its own: a zero sway step, not a jump from zero");
         check.Expect(FieldPrevVp.M41 == 1f, "...and the camera the field is reprojected against is the history's");
-        _hist.PrevVp = Matrix4x4.CreateTranslation(2f, 0f, 0f);
+        _hist.Current.PrevVp = Matrix4x4.CreateTranslation(2f, 0f, 0f);
         NoteField(1040, 2);
         check.Expect(FieldPrevClock == 1000 && FieldPrevVp.M41 == 2f, "...then the previous FRAME's clock, and the camera beside it");
         // The roll has by now advanced the camera, which is exactly what a second pass must not pick up.
-        _hist.PrevVp = Matrix4x4.CreateTranslation(9f, 0f, 0f);
+        _hist.Current.PrevVp = Matrix4x4.CreateTranslation(9f, 0f, 0f);
         NoteField(1080, 2);
         check.Expect(FieldPrevClock == 1000 && FieldPrevVp.M41 == 2f,
           "...and a second armed pass inside one frame re-takes neither the clock nor the camera");
