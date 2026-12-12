@@ -240,6 +240,9 @@ public sealed unsafe partial class AlloyRenderer
         _vkFluid.SubdivSig = 0;
         _vkFluid.SubdivRunCount = 0;
         _vkFluid.SubdivVertCount = 0;
+        _vkFluid.CurrentUboOffset = 0;
+        _vkFluid.UboBlockBytes = 0;
+        _vkFluid.UboFrame = -1;
         _vkFluid.WaterBoxCount = 0;
         _vkFluid.DripTailFrames = 0;
     }
@@ -1845,16 +1848,36 @@ public sealed unsafe partial class AlloyRenderer
         VkWaterDone();
     }
 
+    /// <summary>Sync cached water AABBs into <see cref="FluidWater"/> or clear them when the scene has no water slots.
+    /// Returns true when <see cref="VkFluidSubdivSync"/> still needs to build subdivided water meshes for this area.</summary>
+    private static bool VkFluidSyncCachedWaterBoxes(VkFluidWaterState s)
+    {
+        if (_clsEnd[(int)AlloyClass.Water] <= _clsStart[(int)AlloyClass.Water])
+        {
+            if (s.SubdivReady || s.WaterBoxCount > 0)
+            {
+                s.SubdivReady = false;
+                s.SubdivSig = 0;
+                s.SubdivRunCount = 0;
+                s.SubdivVertCount = 0;
+                s.WaterBoxCount = 0;
+            }
+            if (FluidWater.WaterBoxCount > 0) FluidWater.SetWaterBoxes(default);
+            return false;
+        }
+        if (s.SubdivReady && FluidWater.WaterBoxCount == 0 && s.WaterBoxCount > 0)
+            FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, s.WaterBoxCount));
+        return !s.SubdivReady;
+    }
+
     /// <summary>Ensure subdivided water AABBs are synced into <see cref="FluidWater"/> even before any water draw runs,
     /// so underwater camera detection is live on frame 1 when looking straight down beneath the surface.</summary>
     private static void VkFluidEnsureWaterBoxes(VkBackend vk, CommandList cl, VkColourState c, ExtenderLog log)
     {
         VkFluidWaterState s = _vkFluid;
         if (s.Dev != vk) _vkFluid = s = new VkFluidWaterState { Dev = vk };
-        if (!s.SubdivReady && _clsEnd[(int)AlloyClass.Water] > _clsStart[(int)AlloyClass.Water])
+        if (VkFluidSyncCachedWaterBoxes(s))
             VkFluidSubdivSync(vk, s, _gBlendEnd, _gWaterEnd, log);
-        else if (FluidWater.WaterBoxCount == 0 && s.WaterBoxCount > 0)
-            FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, s.WaterBoxCount));
     }
 
     /// <summary>Ensure the fullscreen underwater and split-lens meniscus graphics program and pipeline exist.</summary>

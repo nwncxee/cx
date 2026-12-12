@@ -80,7 +80,8 @@ internal static class RenderPasses
         {
             Name = "water",
             Attach = FrameSnapshot.Attach,
-            SelfCheck = l => FrameSnapshot.SelfCheck(l),
+            SelfCheck = l => { FrameSnapshot.SelfCheck(l); AlloyRenderer.SelfCheckFluidWaterReset(l); },
+            Revoke = AlloyRenderer.VkFluidWaterReset,
             Stats = FrameSnapshot.Stats,
         }, log);
         // CX-51: the screen-space reflections. The pass's targets are the device's; a module unload, a part-table wipe
