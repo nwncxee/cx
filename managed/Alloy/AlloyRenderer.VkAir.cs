@@ -42,6 +42,8 @@ public sealed unsafe partial class AlloyRenderer
         public int AirHiddenLoc = -1, AirTilesLoc = -1, AirBoundsXYLoc = -1;
         public BufferId Air;
         public readonly byte[] AirBytes = new byte[GroundMist.PackedBytes];
+        public byte[]? AirSent;
+        public bool AirSentValid;
         public int AirGen = int.MinValue, AirPlanesGen = int.MinValue;
         public long AirLastPackTicks;
         public ImageId AirNoise;
@@ -61,7 +63,144 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static VkAirState _vkAir = new();
-    private static readonly long AirPackIntervalTicks = Math.Max(Stopwatch.Frequency / 15, 1L);
+    private static readonly long AirPackIntervalTicks = Math.Max(Stopwatch.Frequency / 10, 1L);
+    private const int AirRowBytes = GroundMist.Side * GroundMist.CellBytes;
+    private const float AirDustEps = 0.003f, AirMistEps = 0.004f, AirTopEps = 0.02f;
+
+    /// <summary>True when any column in <paramref name="curRow"/> differs from the last uploaded
+    /// <paramref name="sentRow"/> by a visually noticeable amount (or crosses zero / changes floor).</summary>
+    private static bool AirRowChanged(ReadOnlySpan<byte> curRow, ReadOnlySpan<byte> sentRow)
+    {
+        if (curRow.SequenceEqual(sentRow)) return false;
+        ReadOnlySpan<GroundMist.Cell> cur = MemoryMarshal.Cast<byte, GroundMist.Cell>(curRow);
+        ReadOnlySpan<GroundMist.Cell> sent = MemoryMarshal.Cast<byte, GroundMist.Cell>(sentRow);
+        for (int x = 0; x < cur.Length; x++)
+        {
+            GroundMist.Cell a = cur[x], b = sent[x];
+            if (a.Floor != b.Floor) return true;
+            if ((a.Dust == 0f) != (b.Dust == 0f) || MathF.Abs(a.Dust - b.Dust) > AirDustEps) return true;
+            if ((a.Mist == 0f) != (b.Mist == 0f) || MathF.Abs(a.Mist - b.Mist) > AirMistEps) return true;
+            if ((a.Dust > 0f || b.Dust > 0f) && MathF.Abs(a.Top - b.Top) > AirTopEps) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Pack and upload the ground-mist / air field SSBO, filtering out sub-visible row decay against the
+    /// last transmitted bytes so steady-state updates send only the rows creatures or wind visibly disturbed.</summary>
+    private static void VkAirUploadField(CommandList cl, VkAirState s)
+    {
+        Span<GroundMist.AirSlice> cellSlices = stackalloc GroundMist.AirSlice[GroundMist.AirBandMax];
+        Span<GroundMist.AirSlice> planeSlices = stackalloc GroundMist.AirSlice[GroundMist.AirBandMax];
+        long nowTicks = Stopwatch.GetTimestamp();
+        bool throttle = s.AirLastPackTicks != 0 && (nowTicks - s.AirLastPackTicks) < AirPackIntervalTicks;
+        if (!GroundMist.Pack(ref s.AirGen, ref s.AirPlanesGen, s.AirBytes, throttle,
+                             cellSlices, out int cellSliceN, planeSlices, out int planeSliceN))
+        {
+            GroundMist.PackWind(s.AirBytes);
+            ReadOnlySpan<byte> wind = s.AirBytes.AsSpan(GroundMist.WindAt, 16);
+            if (!s.AirSentValid || !wind.SequenceEqual(s.AirSent!.AsSpan(GroundMist.WindAt, 16)))
+            {
+                cl.UpdateBuffer(s.Air, GroundMist.WindAt, wind);
+                if (s.AirSentValid) wind.CopyTo(s.AirSent!.AsSpan(GroundMist.WindAt, 16));
+            }
+            return;
+        }
+        s.AirLastPackTicks = nowTicks;
+        byte[] sent = s.AirSent ??= new byte[GroundMist.PlanesAt];
+        bool fullCells = cellSliceN == 1 && cellSlices[0].Offset == GroundMist.Head
+                         && cellSlices[0].Length == GroundMist.PlanesAt - GroundMist.Head;
+        bool fullPlanes = planeSliceN == 1 && planeSlices[0].Offset == GroundMist.PlanesAt
+                          && planeSlices[0].Length == GroundMist.PackedBytes - GroundMist.PlanesAt;
+        if (fullCells && fullPlanes)
+        {
+            cl.UpdateBuffer(s.Air, 0, s.AirBytes);
+            s.AirBytes.AsSpan(0, GroundMist.PlanesAt).CopyTo(sent);
+            s.AirSentValid = true;
+            return;
+        }
+        if (cellSliceN == 0 && planeSliceN == 0)
+        {
+            cl.UpdateBuffer(s.Air, 0, s.AirBytes.AsSpan(0, GroundMist.Head));
+            s.AirBytes.AsSpan(0, GroundMist.Head).CopyTo(sent);
+            s.AirSentValid = false;
+            return;
+        }
+        if (!s.AirSentValid)
+        {
+            // Seed the full cell region onto the GPU before arming delta filtering so un-sliced rows never
+            // leave stale GPU bytes masked by a freshly copied CPU shadow.
+            cl.UpdateBuffer(s.Air, 0, s.AirBytes.AsSpan(0, GroundMist.PlanesAt));
+            for (int k = 0; k < planeSliceN; k++)
+                cl.UpdateBuffer(s.Air, planeSlices[k].Offset, s.AirBytes.AsSpan(planeSlices[k].Offset, planeSlices[k].Length));
+            s.AirBytes.AsSpan(0, GroundMist.PlanesAt).CopyTo(sent);
+            s.AirSentValid = true;
+            return;
+        }
+
+        bool headPending = !s.AirBytes.AsSpan(0, GroundMist.Head).SequenceEqual(sent.AsSpan(0, GroundMist.Head));
+        int runStart = -1, runEnd = -1, nextRow = 0;
+        for (int k = 0; k < cellSliceN; k++)
+        {
+            int slOff = cellSlices[k].Offset - GroundMist.Head;
+            int slEnd = slOff + cellSlices[k].Length;
+            int r0 = Math.Max(slOff / AirRowBytes, nextRow);
+            int r1 = Math.Min((slEnd + AirRowBytes - 1) / AirRowBytes - 1, GroundMist.Side - 1);
+            for (int r = r0; r <= r1; r++)
+            {
+                int off = GroundMist.Head + r * AirRowBytes;
+                if (!AirRowChanged(s.AirBytes.AsSpan(off, AirRowBytes), sent.AsSpan(off, AirRowBytes))) continue;
+                if (runStart < 0)
+                {
+                    if (headPending && r > 0)
+                    {
+                        VkAirFlushHead(cl, s, sent);
+                        headPending = false;
+                    }
+                    runStart = runEnd = r;
+                }
+                else if (r <= runEnd + 2) { runEnd = r; }
+                else
+                {
+                    int startOff = headPending && runStart == 0 ? 0 : GroundMist.Head + runStart * AirRowBytes;
+                    if (startOff == 0) headPending = false;
+                    int endOff = GroundMist.Head + (runEnd + 1) * AirRowBytes;
+                    ReadOnlySpan<byte> chunk = s.AirBytes.AsSpan(startOff, endOff - startOff);
+                    cl.UpdateBuffer(s.Air, startOff, chunk);
+                    chunk.CopyTo(sent.AsSpan(startOff, endOff - startOff));
+                    runStart = runEnd = r;
+                }
+            }
+            if (r1 >= nextRow) nextRow = r1 + 1;
+        }
+        if (runStart >= 0)
+        {
+            int startOff = headPending && runStart == 0 ? 0 : GroundMist.Head + runStart * AirRowBytes;
+            if (startOff == 0) headPending = false;
+            int endOff = GroundMist.Head + (runEnd + 1) * AirRowBytes;
+            ReadOnlySpan<byte> chunk = s.AirBytes.AsSpan(startOff, endOff - startOff);
+            cl.UpdateBuffer(s.Air, startOff, chunk);
+            chunk.CopyTo(sent.AsSpan(startOff, endOff - startOff));
+        }
+        if (headPending) VkAirFlushHead(cl, s, sent);
+        for (int k = 0; k < planeSliceN; k++)
+            cl.UpdateBuffer(s.Air, planeSlices[k].Offset, s.AirBytes.AsSpan(planeSlices[k].Offset, planeSlices[k].Length));
+    }
+
+    private static void VkAirFlushHead(CommandList cl, VkAirState s, byte[] sent)
+    {
+        if (s.AirBytes.AsSpan(0, GroundMist.WindAt).SequenceEqual(sent.AsSpan(0, GroundMist.WindAt)))
+        {
+            ReadOnlySpan<byte> wind = s.AirBytes.AsSpan(GroundMist.WindAt, 16);
+            cl.UpdateBuffer(s.Air, GroundMist.WindAt, wind);
+            wind.CopyTo(sent.AsSpan(GroundMist.WindAt, 16));
+        }
+        else
+        {
+            ReadOnlySpan<byte> head = s.AirBytes.AsSpan(0, GroundMist.Head);
+            cl.UpdateBuffer(s.Air, 0, head);
+            head.CopyTo(sent.AsSpan(0, GroundMist.Head));
+        }
+    }
 
     /// <summary>Drop all compiled Vulkan air pass programs and pipelines on <paramref name="vk"/> while preserving buffers, noise and dust images.</summary>
     private static void VkAirDropPrograms(VkBackend vk)
@@ -152,39 +291,7 @@ public sealed unsafe partial class AlloyRenderer
             MemoryMarshal.Write(blkBytes, in blk);
             cl.UpdateBuffer(s.Def, 0, blkBytes);
 
-            Span<GroundMist.AirSlice> cellSlices = stackalloc GroundMist.AirSlice[GroundMist.AirBandMax];
-            Span<GroundMist.AirSlice> planeSlices = stackalloc GroundMist.AirSlice[GroundMist.AirBandMax];
-            long nowTicks = Stopwatch.GetTimestamp();
-            bool throttle = s.AirLastPackTicks != 0 && (nowTicks - s.AirLastPackTicks) < AirPackIntervalTicks;
-            if (GroundMist.Pack(ref s.AirGen, ref s.AirPlanesGen, s.AirBytes, throttle,
-                                cellSlices, out int cellSliceN, planeSlices, out int planeSliceN))
-            {
-                s.AirLastPackTicks = nowTicks;
-                if (cellSliceN == 1 && planeSliceN == 1
-                    && cellSlices[0].Offset == GroundMist.Head && cellSlices[0].Length == GroundMist.PlanesAt - GroundMist.Head
-                    && planeSlices[0].Offset == GroundMist.PlanesAt && planeSlices[0].Length == GroundMist.PackedBytes - GroundMist.PlanesAt)
-                {
-                    cl.UpdateBuffer(s.Air, 0, s.AirBytes);
-                }
-                else if (cellSliceN == 1 && planeSliceN == 0
-                         && cellSlices[0].Offset == GroundMist.Head && cellSlices[0].Length == GroundMist.PlanesAt - GroundMist.Head)
-                {
-                    cl.UpdateBuffer(s.Air, 0, s.AirBytes.AsSpan(0, GroundMist.PlanesAt));
-                }
-                else
-                {
-                    cl.UpdateBuffer(s.Air, 0, s.AirBytes.AsSpan(0, GroundMist.Head));
-                    for (int k = 0; k < cellSliceN; k++)
-                        cl.UpdateBuffer(s.Air, cellSlices[k].Offset, s.AirBytes.AsSpan(cellSlices[k].Offset, cellSlices[k].Length));
-                    for (int k = 0; k < planeSliceN; k++)
-                        cl.UpdateBuffer(s.Air, planeSlices[k].Offset, s.AirBytes.AsSpan(planeSlices[k].Offset, planeSlices[k].Length));
-                }
-            }
-            else
-            {
-                GroundMist.PackWind(s.AirBytes);
-                cl.UpdateBuffer(s.Air, GroundMist.WindAt, s.AirBytes.AsSpan(GroundMist.WindAt, 16));
-            }
+            VkAirUploadField(cl, s);
         }
 
         int arena0 = c.ArenaUsed, pass = -1, looseDust = -1;

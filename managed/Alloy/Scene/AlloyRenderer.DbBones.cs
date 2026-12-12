@@ -65,7 +65,11 @@ public sealed unsafe partial class AlloyRenderer
         if (!now.IsEmpty && prev.Length == now.Length)
         {
             now.CopyTo(prev);
-            SetBoneBit(ref _bs.DbPrevSeed, at / BoneCount);
+            int slot = at / BoneCount;
+            int off = at % BoneCount;
+            int n = now.Length;
+            ulong cellMask = n >= BoneCount ? ulong.MaxValue : (((1UL << n) - 1UL) << off);
+            SetBoneSlotMask(ref _bs.DbPrevSeed, ref _bs.DbPrevSeedMask, slot, cellMask);
         }
     }
 
@@ -100,7 +104,7 @@ public sealed unsafe partial class AlloyRenderer
     /// Called from <c>PoseSkinned</c> immediately after its swap, which is the one moment both buffers mean
     /// what their names say.
     /// </summary>
-    internal static void DbBonePublish(bool catchup = true)
+    internal static void DbBonePublish(bool catchup = true, bool rolled = true)
     {
         if (_dbStage.Length == 0 || _dbLive.Count == 0) return;
         BoneState b = _bs;
@@ -118,7 +122,11 @@ public sealed unsafe partial class AlloyRenderer
                     stale &= stale - 1;
                     int slot = (w << 6) + bit;
                     if (slot < _boneTop && slot < _boneStage.Length && slot < _bonePrevStage.Length && _boneOwner[slot] == DbBoneOwner)
-                        _bonePrevStage.Span[slot] = _boneStage.Span[slot];
+                    {
+                        ulong boneMask = slot < b.CpuSecondHalfMask.Length ? b.CpuSecondHalfMask[slot] : ulong.MaxValue;
+                        if (slot < b.CpuSecondHalfMask.Length) b.CpuSecondHalfMask[slot] = 0;
+                        if (boneMask != 0) CopyBoneMask(_bonePrevStage.Span[slot], _boneStage.Span[slot], boneMask);
+                    }
                 }
             }
         }
@@ -130,26 +138,72 @@ public sealed unsafe partial class AlloyRenderer
             b.DbDirty[w] = 0;
             ulong prevSeedMask = w < b.DbPrevSeed.Length ? b.DbPrevSeed[w] : 0;
             if (prevSeedMask != 0) b.DbPrevSeed[w] = 0;
+            ulong secondMask = rolled && w < b.CpuSecondHalf.Length ? b.CpuSecondHalf[w] : 0;
+            if ((secondMask & mask) != 0) b.CpuSecondHalf[w] = secondMask & ~mask;
             while (mask != 0)
             {
                 int bit = BitOperations.TrailingZeroCount(mask);
                 mask &= mask - 1;
                 int slot = (w << 6) + bit;
+                ulong pendingSecond = (secondMask & (1UL << bit)) != 0 && slot < b.CpuSecondHalfMask.Length
+                    ? b.CpuSecondHalfMask[slot] : 0UL;
+                if (rolled && slot < b.CpuSecondHalfMask.Length) b.CpuSecondHalfMask[slot] = 0;
+                ulong seedMask = (prevSeedMask & (1UL << bit)) != 0 && slot < b.DbPrevSeedMask.Length
+                    ? b.DbPrevSeedMask[slot] : 0UL;
+                if (slot < b.DbPrevSeedMask.Length) b.DbPrevSeedMask[slot] = 0;
                 if (slot >= _boneTop || slot >= _dbStage.Length || _boneOwner[slot] != DbBoneOwner || !EnsureBoneSlots(slot + 1))
                     continue;
                 ref BonePalette now = ref _dbStage.Span[slot];
                 ref BonePalette prev = ref _dbPrev.Span[slot];
-                bool fresh = _dbFresh.Remove(slot);
-                bool seedPrev = (prevSeedMask & (1UL << bit)) != 0;
                 // A FRESH slot's history is its own pose, or a creature's first frame smears from whatever the
                 // slot held before it.
-                if (fresh) prev = now;
-                _bonePrevStage.Span[slot] = prev;
-                _boneStage.Span[slot] = now;
-                prev = now;
-                SetBoneBit(ref b.DirtyCurr, slot);
-                SetBoneBit(ref b.CpuSecondHalf, slot);
-                if (fresh || seedPrev) SetBoneBit(ref b.Fresh, slot);
+                if (_dbFresh.Remove(slot))
+                {
+                    prev = now;
+                    _bonePrevStage.Span[slot] = now;
+                    _boneStage.Span[slot] = now;
+                    SetBoneSlotMask(ref b.DirtyCurr, ref b.DirtyCurrMask, slot, ulong.MaxValue);
+                    SetBoneSlotMask(ref b.Fresh, ref b.FreshMask, slot, ulong.MaxValue);
+                    continue;
+                }
+                // Idle or rate-skipped slots whose matrices are bit-for-bit unchanged skip all staging copies and
+                // GPU uploads; only any deferred second-half catch-up from last frame still settles in place.
+                if (seedMask == 0 && !PaletteMoved(in now, in prev))
+                {
+                    if (pendingSecond != 0)
+                    {
+                        if (catchup) CopyBoneMask(_bonePrevStage.Span[slot], prev, pendingSecond);
+                        else CopyBoneMask(_boneStage.Span[slot], prev, pendingSecond);
+                    }
+                    continue;
+                }
+                ReadOnlySpan<Matrix4x4> nowS = now;
+                Span<Matrix4x4> prevS = prev;
+                Span<Matrix4x4> dstPrevS = _bonePrevStage.Span[slot];
+                Span<Matrix4x4> dstS = _boneStage.Span[slot];
+                ulong diff = 0;
+                for (int k = 0; k < BoneCount; k++)
+                {
+                    if (MemoryMarshal.AsBytes(nowS.Slice(k, 1)).SequenceEqual(MemoryMarshal.AsBytes(prevS.Slice(k, 1))))
+                        continue;
+                    diff |= 1UL << k;
+                    if (rolled) dstPrevS[k] = prevS[k];
+                    dstS[k] = nowS[k];
+                    prevS[k] = nowS[k];
+                }
+                if (seedMask != 0)
+                {
+                    CopyBoneMask(dstPrevS, nowS, seedMask);
+                    CopyBoneMask(dstS, nowS, seedMask);
+                    CopyBoneMask(prevS, nowS, seedMask);
+                    SetBoneSlotMask(ref b.Fresh, ref b.FreshMask, slot, seedMask);
+                }
+                ulong changed = diff | seedMask;
+                ulong carry = pendingSecond & ~changed;
+                if (carry != 0) CopyBoneMask(catchup ? dstPrevS : dstS, prevS, carry);
+                if (changed != 0) SetBoneSlotMask(ref b.DirtyCurr, ref b.DirtyCurrMask, slot, changed);
+                ulong needSecond = diff & ~seedMask;
+                if (needSecond != 0) SetBoneSlotMask(ref b.CpuSecondHalf, ref b.CpuSecondHalfMask, slot, needSecond);
             }
         }
     }
