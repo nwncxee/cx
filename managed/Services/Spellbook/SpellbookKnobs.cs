@@ -33,11 +33,11 @@ internal static class SpellbookKnobs
         Size = G.Slider("size", "Window scale", 0.75f, 3f, 0.05f, 1f, "x",
             help: "Scales the spellbook, Quickcast widget, and Spell Radial relative to your UI size.",
             changed: SpellbookService.Relayout).AllowServer();
-        Opacity = G.Slider("opacity", "Background opacity", 0.25f, 1f, 0.05f, 0.97f, "",
+        Opacity = G.Slider("opacity", "Background opacity", 0.25f, 1f, 0.05f, 0.97f, "", Tier.Advanced,
             help: "Background opacity of the spellbook and spell radial windows.").AllowServer();
         Sounds = G.Toggle("sounds", "UI sound effects", true,
             help: "Plays audio feedback when hovering wedges, switching pages, assigning slots, and casting.").AllowServer();
-        Anim = G.Toggle("anim", "Smooth animations", true,
+        Anim = G.Toggle("anim", "Smooth animations", true, Tier.Advanced,
             help: "Animates radial opening, hover highlights, and cast pulses.").AllowServer();
         AboveNui = G.Toggle("abovenui", Window.AboveNuiLabel, false, help: Window.AboveNuiHelp).AllowServer();
 
@@ -57,10 +57,10 @@ internal static class SpellbookKnobs
         QuickcastCompact = G.Toggle("qccompact", "Compact icon grid", true,
             help: "Displays spells as a compact grid of icons instead of labelled rows.",
             changed: SpellbookService.Relayout).AllowServer();
-        QuickcastGrowBottom = G.Toggle("qcgrowbottom", "Grow spells from bottom", false, Tier.Advanced,
+        QuickcastGrowBottom = G.Toggle("qcgrowbottom", "Grow spells from bottom", false,
             help: "Anchors spells to the bottom of the Quickcast widget so they grow upward without changing spell level order.",
             changed: SpellbookService.Relayout).AllowServer();
-        QuickcastClickThrough = G.Toggle("qcclickthrough", "Click-through non-spells", false, Tier.Advanced,
+        QuickcastClickThrough = G.Toggle("qcclickthrough", "Click-through non-spells", false,
             help: "Passes clicks, hover, and scroll through empty Quickcast space and headers so only spells (and active controls) capture the pointer.").AllowServer();
         QuickcastLocked = G.Toggle("qclock", "Lock Quickcast position", false,
             help: "Prevents accidentally moving or closing the Quickcast widget.").AllowServer();
