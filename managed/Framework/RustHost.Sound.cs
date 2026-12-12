@@ -15,6 +15,7 @@ internal unsafe struct RustCxAudioApi
     public nint TestTone;
     public nint Music;
     public nint Rain;
+    public nint Underwater;
     public nint AlLive;
     public nint Shutdown;
     public nint Resampler;
@@ -39,6 +40,7 @@ internal struct RustSoundHostCallbacks
     public nint StaticSlotCount;
     public nint GatherAndSendScene;
     public nint RainDensity;
+    public nint UnderwaterMuffle;
 }
 
 public static unsafe partial class RustHost

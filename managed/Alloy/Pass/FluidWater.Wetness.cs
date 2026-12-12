@@ -53,6 +53,9 @@ internal static partial class FluidWater
     /// <summary>Normalized camera lens submersion fraction in <c>[0, 1]</c> across the near-plane and wave band.</summary>
     internal static float CameraSubmergeFrac => _s.CamSubmergeFrac;
 
+    /// <summary>Underwater audio low-pass muffle amount in <c>[0, 1]</c> (0 above water, 1 fully submerged).</summary>
+    internal static float CameraAudioMuffle => _s.CamAudioMuffle;
+
     private static void ClearCameraUnderwater(FluidWaterState s)
     {
         s.CamOverWater = false;
@@ -61,6 +64,7 @@ internal static partial class FluidWater
         s.CamWaterZ = 0f;
         s.CamLensWet = 0f;
         s.CamSubmergeFrac = 0f;
+        s.CamAudioMuffle = 0f;
         s.CamLensWetMs = 0u;
     }
 
@@ -124,6 +128,7 @@ internal static partial class FluidWater
         s.CamLensWetMs = nextWetMs;
         s.CamLensWet = nextWetMs * (1f / 4500f);
         s.CamSubmergeFrac = subMilli * 0.001f;
+        s.CamAudioMuffle = RustHost.FluidWaterUnderwaterAudioMuffleMilli(subMilli) * 0.001f;
         s.CamUnderwaterActive = active;
         s.CamNearWater = overWater && eyePos.Z < waterZ + nearHalfH + 1.15f;
     }

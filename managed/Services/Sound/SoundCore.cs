@@ -69,6 +69,7 @@ internal static unsafe class SoundCore
     [DllImport(Lib)] internal static extern int cxa_test_tone();
     [DllImport(Lib)] internal static extern void cxa_music(float level);
     [DllImport(Lib)] internal static extern void cxa_rain(float wet);
+    [DllImport(Lib)] internal static extern void cxa_underwater(float muffle, uint musicSrc0, uint musicSrc1);
     [DllImport(Lib)] internal static extern int cxa_al_live();
     [DllImport(Lib)] internal static extern int cxa_stopped();
     [DllImport(Lib)] internal static extern int cxa_shutdown();
@@ -144,6 +145,7 @@ internal static unsafe class SoundCore
         TestTone = (nint)(delegate* unmanaged[Cdecl]<int>)&WrapTestTone,
         Music = (nint)(delegate* unmanaged[Cdecl]<float, void>)&WrapMusic,
         Rain = (nint)(delegate* unmanaged[Cdecl]<float, void>)&WrapRain,
+        Underwater = (nint)(delegate* unmanaged[Cdecl]<float, uint, uint, void>)&WrapUnderwater,
         AlLive = (nint)(delegate* unmanaged[Cdecl]<int>)&WrapAlLive,
         Shutdown = (nint)(delegate* unmanaged[Cdecl]<int>)&WrapShutdown,
         Resampler = (nint)(delegate* unmanaged[Cdecl]<byte*, int>)&WrapResampler,
@@ -168,6 +170,7 @@ internal static unsafe class SoundCore
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static int WrapTestTone() => cxa_test_tone();
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapMusic(float level) => cxa_music(level);
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapRain(float wet) => cxa_rain(wet);
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static void WrapUnderwater(float muffle, uint m0, uint m1) => cxa_underwater(muffle, m0, m1);
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static int WrapAlLive() => cxa_al_live();
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static int WrapShutdown() => cxa_shutdown();
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })] private static unsafe int WrapResampler(byte* n) => cxa_resampler(n);

@@ -491,25 +491,28 @@ internal static partial class FluidWater
                       && CameraSubmergeFrac == 0f && CameraLensWet == 0f,
                 $"camera 5m above water reports overWater without activating underwater pass (over={CameraOverWater}, active={CameraUnderwaterActive})");
 
-            // Exact water surface: split-lens active with ~0.5 submersion and soaking lens.
+            // Exact water surface: split-lens active with ~0.5 submersion, ~0.5 audio muffle, and soaking lens.
             UpdateCamera(new Vector3(5f, 5f, waterZ), near, fovY, 0.1f);
             check.Expect(CameraOverWater && CameraUnderwaterActive && CameraNearWater
-                      && MathF.Abs(CameraSubmergeFrac - 0.5f) < 1e-3f && CameraLensWet > 0f,
-                $"camera at exact water surface activates split-lens (sub={CameraSubmergeFrac:F3}, wet={CameraLensWet:F3})");
+                      && MathF.Abs(CameraSubmergeFrac - 0.5f) < 1e-3f
+                      && MathF.Abs(CameraAudioMuffle - 0.5f) < 1e-3f && CameraLensWet > 0f,
+                $"camera at exact water surface activates split-lens (sub={CameraSubmergeFrac:F3}, muffle={CameraAudioMuffle:F3}, wet={CameraLensWet:F3})");
 
-            // Submerged 1.5 m below surface: fully submerged and fully soaked lens.
+            // Submerged 1.5 m below surface: fully submerged, full audio muffle, and fully soaked lens.
             UpdateCamera(new Vector3(5f, 5f, waterZ - 1.5f), near, fovY, 0.5f);
             check.Expect(CameraUnderwaterActive && CameraNearWater
                       && MathF.Abs(CameraSubmergeFrac - 1f) < 1e-4f
+                      && MathF.Abs(CameraAudioMuffle - 1f) < 1e-4f
                       && MathF.Abs(CameraLensWet - 1f) < 1e-4f,
-                $"submerged camera saturates submerge=1 and lensWet=1 (sub={CameraSubmergeFrac:F3}, wet={CameraLensWet:F3})");
+                $"submerged camera saturates submerge=1, muffle=1, lensWet=1 (sub={CameraSubmergeFrac:F3}, muffle={CameraAudioMuffle:F3}, wet={CameraLensWet:F3})");
 
             // Emerge 4 m above water: wet-lens runoff keeps pass active for 2 s, then dries cleanly to 0 by 5 s.
             Vector3 emerged = new(5f, 5f, waterZ + 4.0f);
             UpdateCamera(emerged, near, fovY, 1.0f);
             UpdateCamera(emerged, near, fovY, 1.0f);
-            check.Expect(CameraUnderwaterActive && !CameraNearWater && CameraSubmergeFrac == 0f && CameraLensWet > 0f,
-                $"emerging camera keeps dripping lens runoff active at 2s (active={CameraUnderwaterActive}, wet={CameraLensWet:F3})");
+            check.Expect(CameraUnderwaterActive && !CameraNearWater && CameraSubmergeFrac == 0f
+                      && CameraAudioMuffle == 0f && CameraLensWet > 0f,
+                $"emerging camera drops audio muffle to 0 immediately while lens runoff stays active (active={CameraUnderwaterActive}, muffle={CameraAudioMuffle:F3}, wet={CameraLensWet:F3})");
 
             UpdateCamera(emerged, near, fovY, 1.0f);
             UpdateCamera(emerged, near, fovY, 1.0f);

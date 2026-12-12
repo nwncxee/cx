@@ -1569,6 +1569,17 @@ public readonly unsafe partial struct CExoStreamingSoundSource(IntPtr ptr)
     public void StreamStop() => EngineFn.StreamStop(Ptr);
 }
 
+/// <summary>Typed view of an engine <c>CExoStreamingSoundSourceInternal*</c>.</summary>
+public readonly unsafe partial struct CExoStreamingSoundSourceInternal(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.StreamInternalSource"/>
+    public ref uint Source => ref *(uint*)(Ptr + EngineLayout.StreamInternalSource);
+}
+
 /// <summary>Typed view of an engine <c>CGameObject*</c>.</summary>
 public readonly unsafe partial struct CGameObject(IntPtr ptr)
 {

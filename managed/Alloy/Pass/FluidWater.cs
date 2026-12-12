@@ -106,7 +106,7 @@ internal sealed class FluidWaterState
 
     public float LastFrameDt;
     public bool CamOverWater, CamNearWater, CamUnderwaterActive;
-    public float CamWaterZ, CamLensWet, CamSubmergeFrac;
+    public float CamWaterZ, CamLensWet, CamSubmergeFrac, CamAudioMuffle;
     public uint CamLensWetMs;
 
     public nint EnsureCore()

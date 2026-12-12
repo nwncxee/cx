@@ -1017,6 +1017,9 @@ pub fn subdivide_water_triangles(
         if emitted_tris >= tri_cap {
             break;
         }
+        // Reserve 1 output triangle slot for every remaining unvisited input triangle so a tight
+        // vertex budget coarsens subdivision smoothly instead of dropping trailing triangles (holes).
+        let remaining_after = in_tris - 1 - t;
         let i0 = indices[t * 3] as usize;
         let i1 = indices[t * 3 + 1] as usize;
         let i2 = indices[t * 3 + 2] as usize;
@@ -1091,9 +1094,11 @@ pub fn subdivide_water_triangles(
                 best_len_sq = l2;
             }
 
+            let can_split = (emitted_tris + sp + 2 + remaining_after) <= tri_cap;
             if tri.depth >= SUBDIV_MAX_DEPTH
                 || best_len_sq <= max_local_edge_sq
                 || sp + 2 > STACK_CAP
+                || !can_split
             {
                 let o = emitted_tris * 3;
                 out_verts[o] = tri.a;
@@ -2006,6 +2011,48 @@ pub fn camera_underwater_active(
             + (CAM_UNDERWATER_MARGIN_MM as i64)
 }
 
+/// Map camera submersion fraction (`0..=1000` milli) to underwater audio low-pass muffle
+/// intensity (`0..=1000` milli): dry above `15%`, smooth linear dip across half-submerged
+/// (`500 -> 500`), and full underwater muffling at `>= 85%` submersion.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= 1_000,
+        submerge_frac_milli <= 150 ==> r == 0,
+        submerge_frac_milli >= 850 ==> r == 1_000,
+        submerge_frac_milli == 500 ==> r == 500,
+))]
+pub fn underwater_audio_muffle_milli(submerge_frac_milli: u32) -> u32 {
+    if submerge_frac_milli <= 150 {
+        return 0;
+    }
+    if submerge_frac_milli >= 850 {
+        return 1_000;
+    }
+    let rel: u32 = submerge_frac_milli - 150;
+    let num: u32 = rel * 1_000;
+    let out: u32 = num / 700;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        let r: int = rel as int;
+        let n: int = num as int;
+        let o: int = out as int;
+        assert(0 < r && r < 700);
+        assert(n == r * 1_000);
+        assert(o == n / 700);
+        assert(0 <= o && o <= 1_000) by (nonlinear_arith)
+            requires
+                0 < r && r < 700,
+                n == r * 1_000,
+                o == n / 700;
+        if submerge_frac_milli == 500 {
+            assert(r == 350);
+            assert(n == 350_000);
+            assert(o == 500);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2523,5 +2570,59 @@ mod tests {
         assert!(!camera_underwater_active(true, 3_050, 2_000, 200, 650, 0));
         assert!(!camera_underwater_active(true, i32::MAX, i32::MIN, i32::MAX, i32::MAX, 0));
         assert!(camera_underwater_active(true, i32::MIN, i32::MAX, i32::MIN, i32::MIN, 0));
+
+        assert_eq!(underwater_audio_muffle_milli(0), 0);
+        assert_eq!(underwater_audio_muffle_milli(150), 0);
+        assert_eq!(underwater_audio_muffle_milli(500), 500);
+        assert_eq!(underwater_audio_muffle_milli(850), 1_000);
+        assert_eq!(underwater_audio_muffle_milli(1_000), 1_000);
+        assert_eq!(underwater_audio_muffle_milli(u32::MAX), 1_000);
+        let m1 = underwater_audio_muffle_milli(300);
+        let m2 = underwater_audio_muffle_milli(700);
+        assert!(m1 > 0 && m1 < 500 && m2 > 500 && m2 < 1_000);
+    }
+
+    #[test]
+    fn subdivide_never_drops_triangles_under_tight_cap() {
+        // 6 large 10x10 m triangles (300 m^2 total area) given a tight output cap of 24 triangles
+        // (far below full subdivision): must preserve 100% of total geometric area with zero holes.
+        let mut verts = [0.0f32; 24 * 8];
+        let mut indices = [0u16; 18];
+        for t in 0..6usize {
+            let x0 = (t as f32) * 10.0;
+            let pts = [
+                (x0, 0.0, 0.0),
+                (x0 + 10.0, 0.0, 0.0),
+                (x0, 10.0, 0.0),
+            ];
+            for (k, (px, py, pz)) in pts.iter().enumerate() {
+                let vi = t * 3 + k;
+                let base = vi * 8;
+                verts[base] = *px;
+                verts[base + 1] = *py;
+                verts[base + 2] = *pz;
+                verts[base + 3] = 0.0;
+                verts[base + 4] = 0.0;
+                verts[base + 5] = 1.0;
+                verts[base + 6] = 0.0;
+                verts[base + 7] = 0.0;
+                indices[vi] = vi as u16;
+            }
+        }
+        let mut out = [SubdivWaterVert::default(); 24 * 3];
+        let written = subdivide_water_triangles(&verts, 8, 18, &indices, 1.0, 0.35, 1.0, &mut out);
+        assert!(written >= 6 * 3 && written <= 24 * 3 && written % 3 == 0);
+        let mut total_area = 0.0f32;
+        for tri in 0..(written / 3) {
+            let a = out[tri * 3];
+            let b = out[tri * 3 + 1];
+            let c = out[tri * 3 + 2];
+            let area = 0.5 * abs_f32((b.px - a.px) * (c.py - a.py) - (c.px - a.px) * (b.py - a.py));
+            total_area += area;
+        }
+        assert!(
+            abs_f32(total_area - 300.0) < 1e-2,
+            "expected full 300 m^2 coverage with zero dropped triangles, got {total_area}"
+        );
     }
 }

@@ -33,8 +33,8 @@ use crate::engine_gen::fns::{
     SoundShutDownFn, SoundSourceSetPositionFn, StreamFadeAndStopFn, WinMessageHandlerFn,
 };
 use crate::engine_gen::views::{
-    CExoSoundSourceInternal, CExoSoundStreamThread, CExoStreamingSoundSource, CKeyTableEntry,
-    CNWCAmbientSound, CNWCArea,
+    CExoSoundSourceInternal, CExoSoundStreamThread, CExoStreamingSoundSource,
+    CExoStreamingSoundSourceInternal, CKeyTableEntry, CNWCAmbientSound, CNWCArea,
 };
 use crate::engine_gen::{LayoutId, SymId};
 use crate::knobs::KnobRef;
@@ -60,12 +60,13 @@ const REQUIRED_SOUND_SYMS: [SymId; 13] = [
     SymId::StreamSetLooping,
 ];
 
-const REQUIRED_SOUND_CLASSES: [&str; 5] = [
+const REQUIRED_SOUND_CLASSES: [&str; 6] = [
     "CExoSoundSourceInternal",
     "C3DVoice",
     "C2DVoice",
     "CNWCAmbientSound",
     "CExoStreamingSoundSource",
+    "CExoStreamingSoundSourceInternal",
 ];
 
 const POST_PRESENT_PHASE: usize = PHASE_COUNT - 1;
@@ -84,6 +85,7 @@ pub struct CxAudioApi {
     pub test_tone: Option<unsafe extern "C" fn() -> i32>,
     pub music: Option<unsafe extern "C" fn(level: f32)>,
     pub rain: Option<unsafe extern "C" fn(wet: f32)>,
+    pub underwater: Option<unsafe extern "C" fn(muffle: f32, music_src0: u32, music_src1: u32)>,
     pub al_live: Option<unsafe extern "C" fn() -> i32>,
     pub shutdown: Option<unsafe extern "C" fn() -> i32>,
     pub resampler: Option<unsafe extern "C" fn(name: *const u8) -> i32>,
@@ -118,6 +120,7 @@ pub struct SoundHostCallbacks {
     pub static_slot_count: Option<unsafe extern "C" fn() -> i32>,
     pub gather_and_send_scene: Option<unsafe extern "C" fn(first: u8, mat: i32, slots: i32)>,
     pub rain_density: Option<unsafe extern "C" fn() -> f32>,
+    pub underwater_muffle: Option<unsafe extern "C" fn() -> f32>,
 }
 
 // ---- Sound knobs ----
@@ -193,6 +196,7 @@ impl SoundRuntimeState {
                 test_tone: None,
                 music: None,
                 rain: None,
+                underwater: None,
                 al_live: None,
                 shutdown: None,
                 resampler: None,
@@ -214,6 +218,7 @@ impl SoundRuntimeState {
                 static_slot_count: None,
                 gather_and_send_scene: None,
                 rain_density: None,
+                underwater_muffle: None,
             },
             pending_failure: None,
             resampler_cstr: Vec::new(),
@@ -244,6 +249,9 @@ static ROW_INTERIOR: AtomicI32 = AtomicI32::new(-1);
 static ROW_EXTERIOR: AtomicI32 = AtomicI32::new(-1);
 static LAST_ENV: AtomicI32 = AtomicI32::new(-1);
 static RAIN_WET_BITS: AtomicU32 = AtomicU32::new(1.0f32.to_bits());
+static UW_MUFFLE_BITS: AtomicU32 = AtomicU32::new(0.0f32.to_bits());
+static UW_MUSIC_SRC0: AtomicU32 = AtomicU32::new(0);
+static UW_MUSIC_SRC1: AtomicU32 = AtomicU32::new(0);
 static STATS_AT_TICKS: AtomicI64 = AtomicI64::new(0);
 
 static APP_MANAGER_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -286,6 +294,7 @@ static CXA_AL_LIVE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_ENV: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_MUSIC: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_RAIN: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static CXA_UNDERWATER: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_ATTACH: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CXA_READY: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
@@ -302,6 +311,7 @@ fn cache_hot_api(api: &CxAudioApi) {
     super::store_opt_fn(&CXA_ENV, api.environment);
     super::store_opt_fn(&CXA_MUSIC, api.music);
     super::store_opt_fn(&CXA_RAIN, api.rain);
+    super::store_opt_fn(&CXA_UNDERWATER, api.underwater);
     super::store_opt_fn(&CXA_ATTACH, api.attach);
     super::store_opt_fn(&CXA_READY, api.ready);
 }
@@ -915,6 +925,56 @@ fn push_rain() {
     }
 }
 
+fn stream_al_source(src: CExoStreamingSoundSource) -> u32 {
+    if src.is_null() {
+        return 0;
+    }
+    let internal = unsafe { src.internal() };
+    if internal == 0 {
+        return 0;
+    }
+    unsafe { CExoStreamingSoundSourceInternal::new(internal).source() }
+}
+
+fn push_underwater() {
+    let muffle_fn = STATE.lock().cbs.underwater_muffle;
+    let raw = muffle_fn.map(|f| unsafe { f() }).unwrap_or(0.0);
+    let muffle = if raw.is_finite() {
+        raw.clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let amb = unsafe { current_ambience() };
+    let m0 = if amb.is_null() {
+        0
+    } else {
+        stream_al_source(unsafe { amb.music() })
+    };
+    let sp0 = STREAM_SPARE[0].load(Ordering::Acquire);
+    let m1 = if sp0 != 0 {
+        stream_al_source(CExoStreamingSoundSource::new(sp0))
+    } else {
+        0
+    };
+    let prev = f32::from_bits(UW_MUFFLE_BITS.load(Ordering::Acquire));
+    let prev0 = UW_MUSIC_SRC0.load(Ordering::Acquire);
+    let prev1 = UW_MUSIC_SRC1.load(Ordering::Acquire);
+    let changed = (muffle - prev).abs() >= 0.01
+        || (muffle == 0.0 && prev != 0.0)
+        || (muffle > 0.0 && (m0 != prev0 || m1 != prev1));
+    if !changed {
+        return;
+    }
+    UW_MUFFLE_BITS.store(muffle.to_bits(), Ordering::Release);
+    UW_MUSIC_SRC0.store(m0, Ordering::Release);
+    UW_MUSIC_SRC1.store(m1, Ordering::Release);
+    if let Some(f) =
+        unsafe { super::read_trampoline::<unsafe extern "C" fn(f32, u32, u32)>(&CXA_UNDERWATER) }
+    {
+        unsafe { f(muffle, m0, m1) };
+    }
+}
+
 fn tick_scene() {
     let now = clock::monotonic_ticks();
     let freq = clock::tick_frequency().max(1) as f64;
@@ -1086,6 +1146,7 @@ pub unsafe extern "C" fn on_tick(_ctx: usize) {
     tick_scene();
     tick_streams();
     push_rain();
+    push_underwater();
 
     let now = clock::monotonic_ticks();
     let prev = STATS_AT_TICKS.load(Ordering::Acquire);
@@ -1522,6 +1583,9 @@ pub fn reset_for_test() {
     ROW_EXTERIOR.store(-1, Ordering::Release);
     LAST_ENV.store(-1, Ordering::Release);
     RAIN_WET_BITS.store(1.0f32.to_bits(), Ordering::Release);
+    UW_MUFFLE_BITS.store(0.0f32.to_bits(), Ordering::Release);
+    UW_MUSIC_SRC0.store(0, Ordering::Release);
+    UW_MUSIC_SRC1.store(0, Ordering::Release);
     STATS_AT_TICKS.store(0, Ordering::Release);
     APP_MANAGER_SYM.store(core::ptr::null_mut(), Ordering::Release);
     STREAM_THREAD_SYM.store(core::ptr::null_mut(), Ordering::Release);

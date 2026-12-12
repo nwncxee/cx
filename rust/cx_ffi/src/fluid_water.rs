@@ -12,7 +12,7 @@ use cx_core::fluid_water::{
     MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut,
     camera_submerge_frac_milli, camera_underwater_active, pack_wet_ext2_y_f32, quality_spec,
     step_camera_lens_wet, step_wet_object_f32, subdiv_stride_valid, subdivide_water_triangles,
-    ubo_slice_offset, ubo_slice_stride,
+    ubo_slice_offset, ubo_slice_stride, underwater_audio_muffle_milli,
 };
 
 #[inline]
@@ -359,6 +359,12 @@ pub extern "C" fn cx_fluid_camera_underwater_active(
         wave_amp_mm,
         lens_wet_ms,
     ))
+}
+
+/// Map camera submersion fraction (`0..=1000` milli) to underwater audio muffle (`0..=1000` milli).
+#[unsafe(no_mangle)]
+pub extern "C" fn cx_fluid_underwater_audio_muffle_milli(submerge_frac_milli: u32) -> u32 {
+    underwater_audio_muffle_milli(submerge_frac_milli)
 }
 
 #[cfg(test)]
@@ -760,6 +766,9 @@ mod tests {
             assert_eq!(cx_fluid_camera_underwater_active(0, 9_000, 2_000, 200, 650, 1), 1);
             assert_eq!(cx_fluid_camera_underwater_active(1, 2_000, 2_000, 200, 650, 0), 1);
             assert_eq!(cx_fluid_camera_underwater_active(1, 5_000, 2_000, 200, 650, 0), 0);
+            assert_eq!(cx_fluid_underwater_audio_muffle_milli(0), 0);
+            assert_eq!(cx_fluid_underwater_audio_muffle_milli(500), 500);
+            assert_eq!(cx_fluid_underwater_audio_muffle_milli(1_000), 1_000);
         }
     }
 }

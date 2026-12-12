@@ -352,7 +352,7 @@ void main()
     if (uSplash > 0.01 && flatFactor > 0.5)
         N = normalize(N + vec3(CxWeatherRipple(vWorld.xy, uSplash, CxWeatherImpactPx(vWorld, V), splashFade) * 0.65, 0.0));
 
-    bool underView = !gl_FrontFacing;
+    bool underView = !gl_FrontFacing && (uEyePos.z < vWorld.z + 0.15);
     vec3 upN = N;
     vec3 upBaseNrm = baseNrm;
     if (underView)

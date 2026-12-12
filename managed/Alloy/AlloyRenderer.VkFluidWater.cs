@@ -109,7 +109,6 @@ public sealed unsafe partial class AlloyRenderer
     private const int FluidSubdivVertBytes = 36;
     /// <summary>Hard cap on cached subdivided water vertices (650K verts = 23 MB) so massive ocean maps stay fast and never OOM.</summary>
     private const int FluidSubdivMaxVerts = 650_000;
-    private const int FluidSubdivPerMeshCap = 131_072;
 
     private static VkFluidWaterState _vkFluid = new();
 
@@ -323,7 +322,7 @@ public sealed unsafe partial class AlloyRenderer
 
         ulong sig = FluidSigMix(14695981039346656037UL, (ulong)FluidWater.QualityTier);
         bool blend = AlloyClasses.Blends((byte)AlloyClass.Water);
-        int totalWaterSlots = 0;
+        int totalInputTris = 0;
         for (int k = wFrom; k < wTo; k++)
         {
             int slot = _order[k];
@@ -343,6 +342,8 @@ public sealed unsafe partial class AlloyRenderer
 
             int range = DrawRecipe.Range(recipe);
             if (range <= 0) continue;
+            if (MeshArenaDraw.Draw(range, 0, out int rangeIdxCount, out _, out _) && rangeIdxCount >= 3)
+                totalInputTris += rangeIdxCount / 3;
             int tex = _recTid[slot];
             if (tex <= 0) tex = fallbackTex;
             int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
@@ -352,7 +353,6 @@ public sealed unsafe partial class AlloyRenderer
             sig = FluidSigMix(sig, MeshArena.SigOf(range));
             sig = FluidSigMix(sig, (uint)tex);
             sig = FluidSigMix(sig, (uint)((blendKey << 2) | (int)cull));
-            totalWaterSlots++;
         }
         if (sig == s.SubdivSig && !s.SubdivVbo.IsNull && s.SubdivReady)
         {
@@ -364,6 +364,7 @@ public sealed unsafe partial class AlloyRenderer
         int totalVerts = 0;
         int runCount = 0;
         int boxCount = 0;
+        int remainingInputTris = totalInputTris;
         float nearestWaterZ = 0f;
         float nearestWaterDistSq = float.MaxValue;
         Vector3 focus = PlayerPos;
@@ -371,12 +372,13 @@ public sealed unsafe partial class AlloyRenderer
         double waterZSum = 0.0;
         int waterZCount = 0;
 
-        // Scale target edge length gently on large ocean areas so every water tile stays comfortably within FluidSubdivMaxVerts.
+        // Scale target edge length from actual input triangle count (merged or per-tile) so large ocean/river
+        // meshes stay evenly subdivided inside FluidSubdivMaxVerts without ever starving trailing triangles.
         float maxEdge = FluidWater.MaxEdgeMeters;
-        const float tileAreaM2 = 100f;
-        float estVerts = totalWaterSlots * (tileAreaM2 / MathF.Max(maxEdge * maxEdge * 0.25f, 0.02f)) * 3f;
-        if (estVerts > FluidSubdivMaxVerts * 0.65f)
-            maxEdge *= MathF.Sqrt(estVerts / (FluidSubdivMaxVerts * 0.65f));
+        const float triAreaM2 = 50f;
+        float estVerts = totalInputTris * MathF.Min(triAreaM2 / MathF.Max(maxEdge * maxEdge * 0.43f, 0.02f), 1024f) * 3f;
+        if (estVerts > FluidSubdivMaxVerts * 0.72f)
+            maxEdge *= MathF.Sqrt(estVerts / (FluidSubdivMaxVerts * 0.72f));
 
         for (int k = wFrom; k < wTo; k++)
         {
@@ -484,8 +486,11 @@ public sealed unsafe partial class AlloyRenderer
                 ? partRad * MathF.Max(MathF.Max(sx, sy), MathF.Max(sz, 1f)) + 3.0f
                 : 0f; // 0 = always draw (no bounds available)
 
-            int roomWanted = Math.Min((int)Math.Min((long)idxCount * 512L, FluidSubdivPerMeshCap),
-                                      FluidSubdivMaxVerts - totalVerts);
+            int meshTris = idxCount / 3;
+            remainingInputTris = Math.Max(0, remainingInputTris - meshTris);
+            int reserveVerts = remainingInputTris * 3;
+            int maxForMesh = Math.Max(0, FluidSubdivMaxVerts - totalVerts - reserveVerts);
+            int roomWanted = (int)Math.Min((long)idxCount * 2048L, maxForMesh);
             if (roomWanted <= 0) break;
             int needCap = totalVerts + roomWanted;
             if (s.SubdivVerts.Length < needCap)
@@ -493,7 +498,7 @@ public sealed unsafe partial class AlloyRenderer
                 int newCap = Math.Min(FluidSubdivMaxVerts, Math.Max(needCap, Math.Max(4096, s.SubdivVerts.Length * 2)));
                 Array.Resize(ref s.SubdivVerts, newCap);
             }
-            int avail = Math.Min(s.SubdivVerts.Length - totalVerts, FluidSubdivMaxVerts - totalVerts);
+            int avail = Math.Min(s.SubdivVerts.Length - totalVerts, maxForMesh);
             if (avail <= 0) break;
 
             int firstVert = totalVerts;

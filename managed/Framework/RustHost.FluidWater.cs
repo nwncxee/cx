@@ -231,6 +231,9 @@ public static unsafe partial class RustHost
         uint dtMs);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cx_fluid_underwater_audio_muffle_milli(uint submergeFracMilli);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cx_fluid_camera_underwater_active(
         byte overWater,
         int camZMm,
@@ -467,4 +470,8 @@ public static unsafe partial class RustHost
             nearHalfHMm,
             waveAmpMm,
             lensWetMs) != 0;
+
+    /// <summary>Map camera submersion fraction (<c>0..1000</c> milli) to underwater audio muffle intensity (<c>0..1000</c> milli).</summary>
+    internal static uint FluidWaterUnderwaterAudioMuffleMilli(uint submergeFracMilli)
+        => cx_fluid_underwater_audio_muffle_milli(submergeFracMilli);
 }

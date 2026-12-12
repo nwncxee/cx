@@ -184,7 +184,9 @@ static LPALCMAKECONTEXTCURRENT o_alcMakeContextCurrent;
     X(LPALBUFFERCALLBACKSOFT, alBufferCallbackSOFT) X(LPALGETSTRINGISOFT, alGetStringiSOFT) \
     X(LPALGENEFFECTS, alGenEffects) X(LPALEFFECTI, alEffecti) X(LPALEFFECTF, alEffectf) X(LPALEFFECTFV, alEffectfv) \
     X(LPALGENAUXILIARYEFFECTSLOTS, alGenAuxiliaryEffectSlots) X(LPALAUXILIARYEFFECTSLOTI, alAuxiliaryEffectSloti) \
-    X(LPALAUXILIARYEFFECTSLOTF, alAuxiliaryEffectSlotf)
+    X(LPALAUXILIARYEFFECTSLOTF, alAuxiliaryEffectSlotf) \
+    X(LPALISSOURCE, alIsSource) X(LPALGENFILTERS, alGenFilters) X(LPALDELETEFILTERS, alDeleteFilters) \
+    X(LPALFILTERI, alFilteri) X(LPALFILTERF, alFilterf)
 #define CXA_DECL(t, n) static t p_##n;
 CXA_AL(CXA_DECL)
 #undef CXA_DECL
@@ -367,6 +369,19 @@ static void shelf_design(Biquad* q, float fs, float f0, float gainDb)
     q->b2 = A * ((A + 1) + (A - 1) * c - sa) / a0;
     q->a1 = 2 * ((A - 1) - (A + 1) * c) / a0;
     q->a2 = ((A + 1) - (A - 1) * c - sa) / a0;
+}
+/// RBJ 2nd-order Butterworth low-pass (Q = 1/sqrt(2)); preserves z1/z2 state so cutoff sweeps stay click-free.
+static void lowpass_design(Biquad* q, float fs, float f0)
+{
+    float fc = clampf(f0, 80.0f, fs * 0.45f);
+    float w = 2.0f * 3.14159265f * fc / fs, c = cosf(w), s = sinf(w);
+    float alpha = s * 0.70710678f;
+    float a0 = 1.0f + alpha;
+    q->b0 = 0.5f * (1.0f - c) / a0;
+    q->b1 = (1.0f - c) / a0;
+    q->b2 = q->b0;
+    q->a1 = -2.0f * c / a0;
+    q->a2 = (1.0f - alpha) / a0;
 }
 static inline float biquad(Biquad* q, float x)
 {
@@ -630,7 +645,8 @@ struct Sa
     IPLReflectionEffectParams roomParams;
     int roomValid;
     // render-thread state
-    float duck, comp;
+    float duck, comp, uwSmooth;
+    Biquad uwLp1[8], uwLp2[8];
     int reflOwner[MaxRefl];
     IPLBinauralEffect testBin;
     IPLPanningEffect testPan;
@@ -680,6 +696,117 @@ static unsigned g_busGen;
 static int g_envRow = -1;
 static ALint g_resampler = -1;   // AL_SOURCE_RESAMPLER_SOFT for the sources OpenAL still plays; -1 = its default
 static float g_devMaster = 1.0f; // AL_GAIN applied to the listener (saved so a recreated context inherits mute/master)
+static float g_underwater = 0.0f; // 0 dry .. 1 submerged camera low-pass muffle (all non-music audio)
+static ALuint g_musicSrc[2];      // active + crossfading music AL sources kept exempt from underwater dulling
+static ALuint g_uwFilter;         // AL_FILTER_LOWPASS for non-music 2D/ambient/stock OpenAL sources
+static ALCcontext* g_uwCtx;       // context owning g_uwFilter and g_alSrcs
+enum { MaxAlSrcs = 256 };
+static ALuint g_alSrcs[MaxAlSrcs];
+
+static void uw_track_src_locked(ALuint src)
+{
+    if (!src || src == g_busSrc) return;
+    int empty = -1;
+    for (int i = 0; i < MaxAlSrcs; i++)
+    {
+        if (g_alSrcs[i] == src) return;
+        if (empty < 0 && g_alSrcs[i] == 0) empty = i;
+    }
+    if (empty >= 0) g_alSrcs[empty] = src;
+}
+
+static void uw_untrack_src_locked(ALuint src)
+{
+    if (!src) return;
+    for (int i = 0; i < MaxAlSrcs; i++)
+        if (g_alSrcs[i] == src) { g_alSrcs[i] = 0; break; }
+}
+
+/// Apply underwater 24 dB/oct cascaded Butterworth low-pass to the multi-channel Steam Audio bus.
+/// Bypassed cleanly with zero state/cost when dry (target == 0 and smoothed == 0).
+static void uw_apply_bus(float** chData, int busCh, int N, int rate, float targetU,
+                         float* smoothU, Biquad lp1[8], Biquad lp2[8])
+{
+    float k = 1.0f - expf(-(float)N / (0.035f * (float)rate));
+    *smoothU += (targetU - *smoothU) * k;
+    float u = *smoothU;
+    if (u < 1e-4f && targetU < 1e-4f)
+    {
+        if (u != 0.0f)
+        {
+            *smoothU = 0.0f;
+            for (int c = 0; c < 8; c++) { lp1[c].z1 = lp1[c].z2 = 0.0f; lp2[c].z1 = lp2[c].z2 = 0.0f; }
+        }
+        return;
+    }
+    float fc = 18000.0f * powf(380.0f / 18000.0f, clampf(u, 0.0f, 1.0f));
+    float gain = 1.0f - 0.22f * clampf(u, 0.0f, 1.0f);
+    int ch = busCh < 8 ? busCh : 8;
+    for (int c = 0; c < ch; c++)
+    {
+        lowpass_design(&lp1[c], (float)rate, fc);
+        lowpass_design(&lp2[c], (float)rate, fc);
+        float* row = chData[c];
+        for (int n = 0; n < N; n++)
+            row[n] = biquad(&lp2[c], biquad(&lp1[c], row[n])) * gain;
+    }
+}
+
+/// Update the OpenAL EFX low-pass filter on all tracked non-music OpenAL sources (2D rain/ambient beds,
+/// 2D voices/SFX, and stock 3D sources when CX sound is off). Music sources stay untouched.
+static void uw_apply_al(void)
+{
+    if (!p_alcGetCurrentContext || !p_alGenFilters || !p_alFilteri || !p_alFilterf || !p_alSourcei || !p_alIsSource)
+        return;
+    ALCcontext* ctx = p_alcGetCurrentContext();
+    if (!ctx) return;
+    ALuint snap[MaxAlSrcs];
+    int nSnap = 0;
+    float u;
+    ALuint m0, m1, bus;
+    g_lk.on();
+    if (ctx != g_uwCtx)
+    {
+        g_uwCtx = ctx;
+        g_uwFilter = 0;
+        memset(g_alSrcs, 0, sizeof g_alSrcs);
+    }
+    u = g_underwater;
+    m0 = g_musicSrc[0];
+    m1 = g_musicSrc[1];
+    bus = g_busSrc;
+    for (int i = 0; i < MaxAlSrcs; i++)
+        if (g_alSrcs[i]) snap[nSnap++] = g_alSrcs[i];
+    g_lk.off();
+
+    if (u > 0.005f)
+    {
+        if (!g_uwFilter)
+        {
+            p_alGenFilters(1, &g_uwFilter);
+            if (g_uwFilter) p_alFilteri(g_uwFilter, AL_FILTER_TYPE, AL_FILTER_LOWPASS);
+        }
+        if (g_uwFilter)
+        {
+            p_alFilterf(g_uwFilter, AL_LOWPASS_GAIN, 1.0f - 0.25f * u);
+            p_alFilterf(g_uwFilter, AL_LOWPASS_GAINHF, powf(0.035f, u));
+        }
+    }
+    ALint flt = (u > 0.005f && g_uwFilter) ? (ALint)g_uwFilter : AL_FILTER_NULL;
+    for (int i = 0; i < nSnap; i++)
+    {
+        ALuint src = snap[i];
+        if (!p_alIsSource(src))
+        {
+            g_lk.on(); uw_untrack_src_locked(src); g_lk.off();
+            continue;
+        }
+        ALint want = (src == bus || src == m0 || src == m1) ? AL_FILTER_NULL : flt;
+        p_alSourcei(src, AL_DIRECT_FILTER, want);
+    }
+    if (m0 && p_alIsSource(m0)) p_alSourcei(m0, AL_DIRECT_FILTER, AL_FILTER_NULL);
+    if (m1 && p_alIsSource(m1)) p_alSourcei(m1, AL_DIRECT_FILTER, AL_FILTER_NULL);
+}
 
 static void set_err(const char* m) { snprintf(g_err, sizeof g_err, "%s", m); }
 
@@ -821,7 +948,7 @@ struct RenderView
 {
     int taken, stale, reflMode, roomValid;
     CxaConfig cfg;
-    float lp[3], lat[3], lup[3], music;
+    float lp[3], lat[3], lup[3], music, underwater;
     IPLReflectionEffectParams roomParams;
     Slot snap[MaxSlots];
 };
@@ -848,6 +975,7 @@ static int render_take(unsigned gen)
     ac_tune(w.cfg);
     if (g_testReq) { g_testReq = 0; s.testAt = 0; }
     w.music = g_music;
+    w.underwater = g_underwater;
     w.cfg.reverbGain *= g_rain;
     memcpy(w.lp, g_lpos, sizeof w.lp); memcpy(w.lat, g_lat, sizeof w.lat); memcpy(w.lup, g_lup, sizeof w.lup);
     memcpy(w.snap, g_slots, sizeof w.snap);
@@ -1197,6 +1325,9 @@ static void render_frame(unsigned gen, float* dst)
             s.testAt += N;
         }
     }
+
+    // underwater camera dulling: 24 dB/oct Butterworth low-pass on all 3D world SFX & reflections
+    uw_apply_bus(s.bus.data, s.busCh, N, s.rate, w.underwater, &s.uwSmooth, s.uwLp1, s.uwLp2);
 
     // a gentle bus compressor ahead of OpenAL's own output limiter: -12 dBFS, 3:1, 5 ms / 250 ms
     for (int n = 0; n < N; n++)
@@ -1703,6 +1834,15 @@ static void AL_APIENTRY sh_alSourcePlay(ALuint src) noexcept
         g_lk.off();
     }
     if (g_resampler >= 0) p_alSourcei(src, AL_SOURCE_RESAMPLER_SOFT, g_resampler);
+    {
+        g_lk.on();
+        uw_track_src_locked(src);
+        float uw = g_underwater;
+        ALuint m0 = g_musicSrc[0], m1 = g_musicSrc[1], flt = g_uwFilter, bus = g_busSrc;
+        g_lk.off();
+        if (p_alSourcei && src != bus)
+            p_alSourcei(src, AL_DIRECT_FILTER, (uw > 0.005f && flt && src != m0 && src != m1) ? (ALint)flt : AL_FILTER_NULL);
+    }
     o_alSourcePlay(src);
 }
 
@@ -1729,6 +1869,7 @@ static void AL_APIENTRY sh_alDeleteSources(ALsizei n, const ALuint* srcs) noexce
     g_lk.on();
     for (int k = 0; k < n; k++)
     {
+        uw_untrack_src_locked(srcs[k]);
         int i = slot_of(srcs[k]);
         if (i < 0) continue;
         blob_unref(g_slots[i].blob);
@@ -2236,8 +2377,14 @@ CX_EXPORT void cxa_config(const CxaConfig* c)
                 g_slots[i].blob = NULL; g_slots[i].src = 0; g_slots[i].stopped = 1;
             }
     g_lk.off();
-    for (int i = 0; i < n; i++) { o_alSourcef(back[i], AL_GAIN, gain[i]); o_alSourcef(back[i], AL_PITCH, 1.0f); }
+    for (int i = 0; i < n; i++)
+    {
+        o_alSourcef(back[i], AL_GAIN, gain[i]);
+        o_alSourcef(back[i], AL_PITCH, 1.0f);
+        g_lk.on(); uw_track_src_locked(back[i]); g_lk.off();
+    }
     fx_apply();
+    uw_apply_al();
 }
 
 /// The resampler OpenAL uses for the sources it still plays, by its exact AL_RESAMPLER_NAME_SOFT; "" = OpenAL's
@@ -2352,6 +2499,19 @@ CX_EXPORT void cxa_rain(float wet)
     g_rain = clampf(wet, 0.0f, 1.0f);
     g_lk.off();
     fx_apply();
+}
+
+/// Underwater camera audio dulling (0 dry .. 1 submerged): low-passes the 3D Steam Audio bus and all
+/// non-music OpenAL sources while keeping the active and crossfading music streams untouched. Main thread.
+CX_EXPORT void cxa_underwater(float muffle, uint32_t musicSrc0, uint32_t musicSrc1)
+{
+    if (cxa_ld(&g_stop)) return;
+    g_lk.on();
+    g_underwater = clampf(muffle, 0.0f, 1.0f);
+    g_musicSrc[0] = (ALuint)musicSrc0;
+    g_musicSrc[1] = (ALuint)musicSrc1;
+    g_lk.off();
+    uw_apply_al();
 }
 
 /// The engine's 3D start, bracketed by the PlaySourceOn3DVoice hook on the thread that makes it.
@@ -2642,14 +2802,47 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
     cxa_st(&g_stop, 1);
     cxa_environment(42);
     cxa_music(1.0f);
+    cxa_underwater(0.9f, 77, 88);
     cxa_device(-1, 1, 0.0f, 0);
-    CXA_EXPECT(cxa_stopped() && g_envRow == 7 && g_music == 0.37f && g_devMaster == 0.65f && cxa_al_live() == 0 && cxa_ready() == 0
+    CXA_EXPECT(cxa_stopped() && g_envRow == 7 && g_music == 0.37f && g_underwater == 0.0f && g_musicSrc[0] == 0
+               && g_devMaster == 0.65f && cxa_al_live() == 0 && cxa_ready() == 0
                && cxa_bake_tick() == 0 && cxa_test_tone() == 0, "the exit latch makes every entry point a no-op");
     cxa_st(&g_stop, 0);
     cxa_environment(-1);
     cxa_music(0.0f);
+    cxa_underwater(0.75f, 11, 22);
     cxa_device(-1, 1, 0.0f, 0);
-    CXA_EXPECT(!cxa_stopped() && g_envRow == -1 && g_music == 0.0f && g_devMaster == 0.0f, "unlatched, the same calls land");
+    CXA_EXPECT(!cxa_stopped() && g_envRow == -1 && g_music == 0.0f && g_underwater == 0.75f && g_musicSrc[0] == 11 && g_musicSrc[1] == 22
+               && g_devMaster == 0.0f, "unlatched, the same calls land");
+    cxa_underwater(0.0f, 0, 0);
+    // underwater 24 dB/oct Butterworth low-pass: passes 100 Hz bass, strongly attenuates 6 kHz treble when submerged,
+    // and stays bit-identical transparent when dry.
+    {
+        float buf[1024];
+        float* ptrs[1] = { buf };
+        Biquad lp1[8], lp2[8];
+        memset(lp1, 0, sizeof lp1);
+        memset(lp2, 0, sizeof lp2);
+        float sm = 1.0f;
+        for (int n = 0; n < 1024; n++) buf[n] = sinf(2.0f * 3.14159265f * 100.0f * (float)n / 48000.0f);
+        uw_apply_bus(ptrs, 1, 1024, 48000, 1.0f, &sm, lp1, lp2);
+        float bassPeak = 0.0f;
+        for (int n = 512; n < 1024; n++) if (fabsf(buf[n]) > bassPeak) bassPeak = fabsf(buf[n]);
+        memset(lp1, 0, sizeof lp1);
+        memset(lp2, 0, sizeof lp2);
+        sm = 1.0f;
+        for (int n = 0; n < 1024; n++) buf[n] = sinf(2.0f * 3.14159265f * 6000.0f * (float)n / 48000.0f);
+        uw_apply_bus(ptrs, 1, 1024, 48000, 1.0f, &sm, lp1, lp2);
+        float hiPeak = 0.0f;
+        for (int n = 512; n < 1024; n++) if (fabsf(buf[n]) > hiPeak) hiPeak = fabsf(buf[n]);
+        sm = 0.0f;
+        for (int n = 0; n < 1024; n++) buf[n] = sinf(2.0f * 3.14159265f * 6000.0f * (float)n / 48000.0f);
+        uw_apply_bus(ptrs, 1, 1024, 48000, 0.0f, &sm, lp1, lp2);
+        float dryPeak = 0.0f;
+        for (int n = 512; n < 1024; n++) if (fabsf(buf[n]) > dryPeak) dryPeak = fabsf(buf[n]);
+        CXA_EXPECT(bassPeak > 0.70f && hiPeak < 0.02f && dryPeak > 0.99f,
+                   "underwater low-pass preserves bass, dulls highs >34 dB, and bypasses cleanly when dry");
+    }
     cxa_device(-1, 1, 1.0f, 0);
     CXA_EXPECT(g_devMaster == 1.0f, "cxa_device restores saved master gain");
     // the lead: two mixer passes' worth of frames. Oracle: hand-worked literals
