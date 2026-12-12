@@ -60,31 +60,43 @@ internal sealed unsafe partial class VkBackend
         if (wait && _pipeCacheWriter is { IsAlive: true } busy) busy.Join();
         if (!_pipeCacheDirty || _pipeCache.IsNull) return;
         if (!wait && _pipeCacheWriter is { IsAlive: true }) return;
-        // vkGetPipelineCacheData reads the device's cache, so it takes the thread that owns the device
+        // vkGetPipelineCacheData reads the device's cache, so it takes the thread that owns the device.
+        // Stage in native memory rather than a 100+ MiB managed LOH byte[] so saving never balloons Gen2.
         nuint n = 0;
-        if (_vkd.vkGetPipelineCacheData(_pipeCache, &n, null) != VkResult.Success || n == 0) return;
-        var data = new byte[(int)n];
-        fixed (byte* p = data) if (_vkd.vkGetPipelineCacheData(_pipeCache, &n, p) != VkResult.Success) return;
-        if ((int)n < data.Length) data = data[..(int)n];
+        if (_vkd.vkGetPipelineCacheData(_pipeCache, &n, null) != VkResult.Success || n == 0 || n > int.MaxValue) return;
+        var buf = new NativeBuffer<byte>();
+        if (!buf.Take((int)n)) return;
+        if (_vkd.vkGetPipelineCacheData(_pipeCache, &n, buf.Pointer) != VkResult.Success) { buf.Free(); return; }
+        int len = (int)Math.Min(n, (nuint)buf.Length);
         _pipeCacheDirty = false;
         string path = _pipeCachePath;
         ExtenderLog log = _log;
-        if (wait) { if (!WriteCacheFile(data, path, log)) _pipeCacheDirty = true; return; }
+        if (wait)
+        {
+            try { if (!WriteCacheFile(buf.Span[..len], path, log)) _pipeCacheDirty = true; }
+            finally { buf.Free(); }
+            return;
+        }
         var t = new Thread(() =>
         {
-            // the worker inherits the frame thread's affinity, which may be pinned: cleared HERE, on the worker,
-            // so the wait: true path cannot unpin the caller for the rest of the session
-            Affinity.ClearThis();
-            if (!WriteCacheFile(data, path, log)) _pipeCacheDirty = true;
+            try
+            {
+                // the worker inherits the frame thread's affinity, which may be pinned: cleared HERE, on the worker,
+                // so the wait: true path cannot unpin the caller for the rest of the session
+                Affinity.ClearThis();
+                if (!WriteCacheFile(buf.Span[..len], path, log)) _pipeCacheDirty = true;
+            }
+            finally { buf.Free(); }
         })
         { IsBackground = true, Name = "cx-pipecache", Priority = ThreadPriority.BelowNormal };
         _pipeCacheWriter = t;
-        t.Start();
+        try { t.Start(); }
+        catch { buf.Free(); _pipeCacheDirty = true; throw; }
     }
 
     /// <summary>Put <paramref name="blob"/> at <paramref name="path"/> through a temporary beside it, so a half-written
     /// file is never the one a later session seeds the driver from. False, loudly, when it did not land.</summary>
-    internal static bool WriteCacheFile(byte[] blob, string path, ExtenderLog log)
+    internal static bool WriteCacheFile(ReadOnlySpan<byte> blob, string path, ExtenderLog log)
     {
         if (CacheFile.Write(path, blob)) return true;
         log.Always($"VkBackend: the pipeline cache was NOT saved to {path}; the next session rebuilds its pipelines");
