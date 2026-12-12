@@ -43,6 +43,7 @@
     // what the coat reflects never reaches the layer under it
     float coatT = CxCoatT(cxCoat, NoV);
     cxF0 = F0; cxSpec = spec;
+    cxHasSpecLayer = cxCoat > 0.0 || cxSheenRough > 0.0;
     cxSpecScale = CxSpecScaleOf(uMaterial.x > 0.5 ? F0 : specColor, NoV, rough, cxCoat);
     // the diffuse share: the engine's 1 - fEnvironmentSpecularity (inc_lighting.shd:549, :603-609), the
     // specularity raised toward 1 by the view Fresnel and pulled back by sqrt(roughness); a physical metal has
