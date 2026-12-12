@@ -879,7 +879,9 @@ public sealed unsafe partial class AlloyRenderer
             CompareOp func = equal ? CompareOp.Equal : split && r.SplitRan && !r.Interior ? WorldDepth.Nearer : WorldDepth.NearerOrEqual;
             bool test = !(blend && wash && !Renderer.WashTest.V);
             var depth = new DepthState(test, !equal && r.DepthMask, func);
-            push.AlphaCut = r.Targets == VkTargets.Cover ? CoverageLayer.Cut : AlloyClasses.Discard(cls);
+            push.AlphaCut = r.Targets == VkTargets.Cover ? CoverageLayer.Cut
+                          : r.Targets == VkTargets.Glow ? GlowAlphaCut(cls, _gSrc[g])
+                          : AlloyClasses.Discard(cls);
             // the batch's own AO membership, measured by the prepass exactly as the GL issue loop reads it
             push.SsaoOn = lit && SsaoPassVk.Live && !_capturing && !s.Oit ? Issue.AoWhy(g) : 0;
             push.AoDirect = push.SsaoOn > 0 ? SsaoPass.Direct : 0f;
@@ -896,6 +898,11 @@ public sealed unsafe partial class AlloyRenderer
         }
         return true;
     }
+
+    /// <summary>Alpha-discard floor for an additive glow batch: zero for <c>SrcAlpha</c> sources so fully transparent
+    /// border texels discard before lighting, and the class default (<c>-1</c>) for any other source factor.</summary>
+    internal static float GlowAlphaCut(byte cls, byte src)
+        => src == Issue.AuroraSrcAlpha ? 0f : AlloyClasses.Discard(cls);
 
     /// <summary>The colour program a batch with no content pair draws through: the glow layer's twin there, and the lean
     /// blended variant on the blended pass.</summary>

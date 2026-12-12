@@ -1,13 +1,19 @@
 #include "cx_ownlit_head.glsl"
+#ifndef CX_GLOW_WRITE
 #include "cx_localshadow.glsl"
+#endif
 #include "cx_lightfrag.glsl"
+#ifndef CX_GLOW_WRITE
 #include "cx_sunshadow.glsl"
 #include "cx_wx_lib.glsl"
 #include "cx_material.glsl"
+#endif
 #include "cx_keyfog.glsl"
 #include "cx_vanenv_f.glsl"
 #include "cx_target.glsl"
 #include "cx_hook_f.glsl"
 #include "cx_overlays.glsl"
+#ifndef CX_GLOW_WRITE
 #include "cx_host_f.glsl"
+#endif
 #include "cx_ownlit_main.glsl"

@@ -79,6 +79,9 @@ void main()
     // GLSL 4.60 §7.1.5: any stage that statically writes gl_FragDepth must write it on every non-discard path
     gl_FragDepth = gl_FragCoord.z;
 #endif
+#ifdef CX_GLOW_WRITE
+    CxGlowMain();
+#else
     if (uCapture == 2 && vWorld.z < uMirrorZ) discard;
     // inc_standard.shd:182-183: a back face's frame, march and lighting all take the flipped normal
     vec3 N = CxFaceNormal(vNrm, gl_FrontFacing);

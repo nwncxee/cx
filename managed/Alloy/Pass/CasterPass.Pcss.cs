@@ -106,6 +106,10 @@ public sealed unsafe partial class CasterPass
           "cube penumbra: the ring radius comes off the source size and the receiver/blocker depths");
         check.Expect(cube.Contains("full = n > float(ns);"),
           "cube penumbra: `full` counts the centre read on top of the ring");
+        int atTaps = cube.IndexOf("if (taps <= 0) return mix(1.0, v, uLocalFade[slot]);", System.StringComparison.Ordinal);
+        int atSearch = cube.IndexOf("CxPenumbra(uLocalShadowRaw", System.StringComparison.Ordinal);
+        check.Expect(atTaps >= 0 && atSearch > atTaps,
+          "cube filter: shadow.taps 0 returns ahead of CxPenumbra so no blocker search runs");
         return check.Ok;
     }
 }

@@ -106,13 +106,13 @@ internal static class VkPrograms
             {
                 (string v, string f) = LitTexts(log, what, embeddedOnly);
                 if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
-                else if (id == Id.LitBlended)
+                else if (id is Id.LitBlended or Id.LitGlow)
                 {
                     f = Programs.WithoutSunSoft(f);
                     f = ShaderStages.WithDefine(ShaderStages.WithDefine(f, "CX_NO_HOT 1"), "CX_BLENDED_LIT 1");
+                    if (id == Id.LitGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 }
                 else if (id == Id.Decal) f = ShaderStages.WithDefine(f, "CX_DECAL_WRITE 1");
-                else if (id == Id.LitGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 return (Final(v, log, what, false), Final(f, log, what, false));
             }
             case Id.Water:
@@ -344,6 +344,23 @@ internal static class VkPrograms
             // Then the twin's fragment stage differs: its colour goes out in display space, not linear
             check.Expect(frags.TryGetValue(plain, out byte[]? a) && frags.TryGetValue(Glow(plain), out byte[]? g)
                          && !a.AsSpan().SequenceEqual(g), $"{Glow(plain)} compiles to a fragment stage of its own, apart from {plain}'s");
+        }
+        VkProgramText litGlow = Text(Id.LitGlow, log, embeddedOnly: true);
+        check.Expect(litGlow.Error == null
+                     && litGlow.Fs.Contains("#define CX_BLENDED_LIT 1", StringComparison.Ordinal)
+                     && litGlow.Fs.Contains("#define CX_NO_HOT 1", StringComparison.Ordinal)
+                     && litGlow.Fs.Contains("#define CX_GLOW_WRITE 1", StringComparison.Ordinal)
+                     && litGlow.Fs.Contains("void CxGlowMain()", StringComparison.Ordinal)
+                     && !litGlow.Fs.Contains(Programs.SunSoftDefine, StringComparison.Ordinal),
+            "LitGlow uses the ultra-lean CX_GLOW_WRITE path without soft sun or hot-light loops");
+        if (frags.TryGetValue(Id.LitGlow, out byte[]? glowSpv))
+        {
+            List<uint> glowBinds = Bindings(glowSpv);
+            check.Expect(!glowBinds.Contains(VulkanToolchain.SampledBase + AlloyRenderer.CubeUnit)
+                         && !glowBinds.Contains(VulkanToolchain.SampledBase + AlloyRenderer.SunUnit)
+                         && !glowBinds.Contains(VulkanToolchain.SampledBase + EnvProbe.ProbeUnit)
+                         && !glowBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.Ssao),
+                "LitGlow SPIR-V drops local cube shadows, sun shadows, env probe, and SSAO bindings");
         }
         ContentVariants(check, log);
         SkyVariants(check, log);
