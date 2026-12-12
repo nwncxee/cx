@@ -18,6 +18,7 @@ List every changed file and open each one. A file you did not open is a file you
 - **ABI / Windows parity:** New hooks/offsets have `_win` entries, `EngineLayout` rows, both OS values in `managed/Framework/Builds/`, and matching `sret` argument order (`(sret, this, ...)` on Itanium vs `(this, sret, ...)` on Win64).
 - **Hot-path safety:** Frame, render, and GL-stub hooks allocate nothing; new mutable state sits in its lifetime owner; engine memory is read through typed views.
 - **No decompiled code:** No quoted listings, pseudo-C, or Ghidra `param_N`/`iVarN` identifiers anywhere in code or docs.
+- **Rust-first for new code:** Flag any new standalone logic, state machine, parser, or service added in `managed/` that belongs in `rust/` (`cx_core` / `cx_host` / `cx_ffi`); C# edits should be limited to unmigrated subsystems (`Alloy/`, `Graphics/`, `Rhi/`), thin `RustHost` bridges, `Knob<T>` declarations, self-checks, or genuinely C#-only surfaces.
 - **Rust & formal verification:** When `rust/` changes, check FFI boundary safety (`cx_ffi`/`cx_host`) and confirm Verus/Kani specs state meaningful non-vacuous postconditions rather than `requires false`, over-constrained `assume()`s, or trivial `ensures`.
 
 ## Step 2b -- The jitter walk
