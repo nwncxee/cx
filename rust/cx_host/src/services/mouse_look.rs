@@ -2,13 +2,15 @@
 //! (`MouseLookService.cs`, `AimAssist.cs`, `TargetFire.cs`, `ActionFeedback.cs`).
 
 use core::ffi::c_void;
-use core::sync::atomic::{AtomicBool, AtomicI64, AtomicIsize, AtomicPtr, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicIsize, AtomicPtr, AtomicU32, Ordering};
 
 use cx_core::camera_solve::{
-    AI_STATE_ATTACKING, ASSIST_DEPTH_PX_PER_M, CREATURE_LIFT, DOOR_LIFT, GROUND_TARGET_TYPE,
-    HEADER_BYTES, MINOR_CANCEL_ACTION, NO_POINT, OBJECT_INVALID, PLACEABLE_LIFT, TYPE_CREATURE,
-    TYPE_DOOR, TYPE_PLACEABLE, feedback_pending_count, feedback_target_offset, is_feedback_major,
-    sqrt_f32,
+    ACTION_TARGET_FIRE_HOVERED, ACTION_TARGET_FIRE_SELF, AI_STATE_ATTACKING,
+    ASSIST_DEPTH_PX_PER_M, CREATURE_LIFT, CURSOR_HEAL, CURSOR_MAGIC, DOOR_LIFT,
+    GROUND_TARGET_TYPE, HEADER_BYTES, MINOR_CANCEL_ACTION, NO_POINT, OBJECT_INVALID,
+    PLACEABLE_LIFT, TARGET_BIT_CREATURE, TYPE_CREATURE, TYPE_DOOR, TYPE_PLACEABLE,
+    decide_action_target_activate, feedback_pending_count, feedback_target_offset,
+    is_feedback_major, sqrt_f32,
 };
 use cx_core::cursor_key::{
     CursorKeyMachine, EV_KEY_DOWN, EV_KEY_UP, EV_MOUSE_DOWN, EV_MOUSE_UP,
@@ -17,6 +19,7 @@ use cx_core::cursor_key::{
 use crate::clock;
 use crate::engine_gen::views::{
     CActionTarget, CClientExoApp, CGuiInGame, CNWCArea, CNWCCreature, CNWCModule, CNWCObject,
+    CNWRules,
 };
 use crate::engine_gen::{SymId, fns};
 use crate::game_gate;
@@ -138,11 +141,14 @@ static UI_HIDE_HUD_CURSOR: KnobRef = KnobRef::new(b"ui.hidehudcursor");
 static ACTION_HELD: AtomicBool = AtomicBool::new(false);
 static CROSSHAIR_VISIBLE: AtomicBool = AtomicBool::new(false);
 static ASSIST_READY: AtomicBool = AtomicBool::new(false);
+static SPELL_META_READY: AtomicBool = AtomicBool::new(false);
 static CURSOR_READY: AtomicBool = AtomicBool::new(false);
 static TARGET_FIRE_READY: AtomicBool = AtomicBool::new(false);
 static FEEDBACK_READY: AtomicBool = AtomicBool::new(false);
 static GRADING: AtomicBool = AtomicBool::new(false);
 static TARGET_FIRE_AT: AtomicIsize = AtomicIsize::new(0);
+static PENDING_SPELL_ID: AtomicI32 = AtomicI32::new(-1);
+static ACTIVE_SELF_CAST_MODE: AtomicIsize = AtomicIsize::new(0);
 
 static ASSIST_TARGET: AtomicU32 = AtomicU32::new(0);
 static ASSIST_POINT: AtomicI64 = AtomicI64::new(NO_POINT);
@@ -152,6 +158,7 @@ static WALK_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static PICK_HOSTILE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static PICK_NON_HOSTILE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ACTIVATE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static SPELL_TARGET_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static GUI_HIT_NEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ACTION_UPDATE_ORIG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static SEND_MSG_NEXT: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -873,41 +880,153 @@ pub fn cursor_id() -> i32 {
 }
 
 #[inline]
-pub fn takes_an_object(self_ptr: isize) -> bool {
+unsafe fn allowed_pairs<'a>(self_ptr: isize) -> &'a [i32] {
     if self_ptr == 0 {
-        return false;
+        return &[];
     }
     let at = CActionTarget::new(self_ptr);
     let n = unsafe { at.allowed_count() };
     let a = unsafe { at.allowed() as *const i32 };
     if a.is_null() || n <= 0 {
-        return false;
+        return &[];
     }
-    for i in 0..(n as usize) {
-        if unsafe { *a.add(i * 2) } != GROUND_TARGET_TYPE {
-            return true;
+    unsafe { core::slice::from_raw_parts(a, (n as usize) * 2) }
+}
+
+#[inline]
+fn pairs_take_object(pairs: &[i32]) -> bool {
+    pairs.chunks_exact(2).any(|p| p[0] != GROUND_TARGET_TYPE)
+}
+
+#[inline]
+fn pairs_allow_ground(pairs: &[i32]) -> bool {
+    pairs.chunks_exact(2).any(|p| p[0] == GROUND_TARGET_TYPE)
+}
+
+#[inline]
+fn pairs_accept_type(pairs: &[i32], obj_type: i32) -> bool {
+    pairs.chunks_exact(2).any(|p| p[0] == obj_type)
+}
+
+#[inline]
+fn pairs_have_magic_cursor(pairs: &[i32]) -> bool {
+    pairs.chunks_exact(2).any(|p| p[1] == CURSOR_MAGIC)
+}
+
+/// Identifies `CGuiItemActionTarget::InitializeActionTargetHealersKit` by its unique allowed-pair
+/// signature: both `(GROUND_TARGET_TYPE, CURSOR_HEAL)` and `(TYPE_CREATURE, CURSOR_HEAL)`.
+/// DM Heal only registers `(TYPE_CREATURE, CURSOR_HEAL)` and is excluded.
+#[inline]
+fn pairs_are_healers_kit(pairs: &[i32]) -> bool {
+    let mut has_ground_heal = false;
+    let mut has_creature_heal = false;
+    for p in pairs.chunks_exact(2) {
+        if p[1] == CURSOR_HEAL {
+            if p[0] == GROUND_TARGET_TYPE {
+                has_ground_heal = true;
+            } else if p[0] == TYPE_CREATURE as i32 {
+                has_creature_heal = true;
+            }
         }
     }
-    false
+    has_ground_heal && has_creature_heal
+}
+
+#[inline]
+pub fn takes_an_object(self_ptr: isize) -> bool {
+    pairs_take_object(unsafe { allowed_pairs(self_ptr) })
 }
 
 #[inline]
 pub fn allows_ground(self_ptr: isize) -> bool {
-    if self_ptr == 0 {
+    pairs_allow_ground(unsafe { allowed_pairs(self_ptr) })
+}
+
+#[inline]
+fn accepts_target_type(self_ptr: isize, obj_type: i32) -> bool {
+    pairs_accept_type(unsafe { allowed_pairs(self_ptr) }, obj_type)
+}
+
+#[inline]
+fn has_magic_cursor(self_ptr: isize) -> bool {
+    pairs_have_magic_cursor(unsafe { allowed_pairs(self_ptr) })
+}
+
+#[inline]
+fn is_healers_kit(self_ptr: isize) -> bool {
+    pairs_are_healers_kit(unsafe { allowed_pairs(self_ptr) })
+}
+
+fn lookup_spell_meta(spell_id: i32) -> Option<(u16, bool)> {
+    if !SPELL_META_READY.load(Ordering::Acquire) || spell_id < 0 {
+        return None;
+    }
+    let rules_sym = crate::symbols::resolve_sym(SymId::Rules);
+    if rules_sym <= 0 {
+        return None;
+    }
+    let rules = unsafe {
+        core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(rules_sym as usize))
+    };
+    if rules == 0 {
+        return None;
+    }
+    let array = unsafe { CNWRules::new(rules).spell_array() };
+    if array.is_null() {
+        return None;
+    }
+    let count = unsafe { array.count() };
+    if spell_id >= count {
+        return None;
+    }
+    let spells = unsafe { array.spells() };
+    if spells.is_null() {
+        return None;
+    }
+    let spell = spells.at(spell_id as isize);
+    let target_type = unsafe { spell.target_type() };
+    let hostile = unsafe { spell.hostile_setting() != 0 };
+    Some((target_type, hostile))
+}
+
+fn has_valid_hovered_target(
+    self_ptr: isize,
+    spell_meta: Option<(u16, bool)>,
+    healers_kit: bool,
+) -> bool {
+    let hovered = hovered_oid();
+    if hovered == 0 || hovered == OBJECT_INVALID {
         return false;
     }
-    let at = CActionTarget::new(self_ptr);
-    let n = unsafe { at.allowed_count() };
-    let a = unsafe { at.allowed() as *const i32 };
-    if a.is_null() || n <= 0 {
+    let a = app();
+    if a == 0 {
         return false;
     }
-    for i in 0..(n as usize) {
-        if unsafe { *a.add(i * 2) } == GROUND_TARGET_TYPE {
-            return true;
+    let Some(go) = (unsafe { CClientExoApp::new(a).get_game_object(hovered) }) else {
+        return false;
+    };
+    if go.is_null() {
+        return false;
+    }
+    let obj = unsafe { go.as_nwc_object() };
+    if obj.is_null() {
+        return false;
+    }
+    let obj_type = unsafe { obj.r#type() };
+    if healers_kit {
+        return obj_type == TYPE_CREATURE;
+    }
+    if !accepts_target_type(self_ptr, obj_type as i32) {
+        return false;
+    }
+    if obj_type == TYPE_CREATURE {
+        if let Some((target_type, _)) = spell_meta {
+            if (target_type & TARGET_BIT_CREATURE) == 0 {
+                return false;
+            }
         }
     }
-    false
+    true
 }
 
 #[inline]
@@ -926,6 +1045,26 @@ pub fn aim_assist_resolve(self_ptr: isize) {
     if let Some(lmouse) = fns::action_target_l_mouse_down() {
         unsafe { lmouse(self_ptr) };
     }
+}
+
+/// Resolves a cursor-targeted mode (e.g. TabTarget preview release): fires at the cursor, or
+/// falls back to self in Action Camera when no valid target is hovered on a self-castable heal/buff.
+pub fn resolve_cursor_or_self(self_ptr: isize) {
+    if action_held()
+        && self_ptr != 0
+        && ACTIVE_SELF_CAST_MODE.load(Ordering::Acquire) == self_ptr
+    {
+        let healers_kit = is_healers_kit(self_ptr);
+        if !has_valid_hovered_target(self_ptr, None, healers_kit) {
+            let player = player_creature();
+            if player != 0 && target_fire_ready() {
+                ACTIVE_SELF_CAST_MODE.store(0, Ordering::Release);
+                let _ = target_fire(self_ptr, player);
+                return;
+            }
+        }
+    }
+    aim_assist_resolve(self_ptr);
 }
 
 #[inline]
@@ -1037,13 +1176,53 @@ unsafe fn CGameObject_placeable(obj_ptr: isize) -> CNWCObject {
     unsafe { crate::engine_gen::views::CGameObject::new(obj_ptr).as_nwc_placeable() }
 }
 
+unsafe extern "C" fn on_update_spell_targeting_static_data(
+    width: f32,
+    height: f32,
+    flags: i32,
+    spell_id: i32,
+    feat_id: i32,
+) {
+    PENDING_SPELL_ID.store(spell_id, Ordering::Release);
+    if let Some(orig) =
+        unsafe { read_trampoline::<fns::UpdateSpellTargetingStaticDataFn>(&SPELL_TARGET_ORIG) }
+    {
+        unsafe { orig(width, height, flags, spell_id, feat_id) };
+    }
+}
+
 unsafe extern "C" fn on_activate_target_mode(self_ptr: isize) {
     if let Some(orig) = unsafe { read_trampoline::<fns::ActivateTargetModeFn>(&ACTIVATE_ORIG) } {
         unsafe { orig(self_ptr) };
     }
+    let pending_spell = PENDING_SPELL_ID.swap(-1, Ordering::AcqRel);
     if !ASSIST_READY.load(Ordering::Acquire) || self_ptr == 0 {
+        ACTIVE_SELF_CAST_MODE.store(0, Ordering::Release);
         return;
     }
+    let spell_meta = if pending_spell >= 0 && has_magic_cursor(self_ptr) {
+        lookup_spell_meta(pending_spell)
+    } else {
+        None
+    };
+    let healers_kit = is_healers_kit(self_ptr);
+    let takes_obj = takes_an_object(self_ptr);
+    let allows_gnd = allows_ground(self_ptr);
+    let (has_spell, spell_tt, spell_hostile) = match spell_meta {
+        Some((tt, h)) => (true, tt, h),
+        None => (false, 0, false),
+    };
+    let self_eligible = decide_action_target_activate(
+        takes_obj,
+        allows_gnd,
+        false,
+        has_spell,
+        spell_tt,
+        spell_hostile,
+        healers_kit,
+        true,
+    ) == ACTION_TARGET_FIRE_SELF;
+    ACTIVE_SELF_CAST_MODE.store(if self_eligible { self_ptr } else { 0 }, Ordering::Release);
     if tab_target::on_activate(self_ptr) {
         return;
     }
@@ -1051,11 +1230,25 @@ unsafe extern "C" fn on_activate_target_mode(self_ptr: isize) {
     if !mode_auto_target(m) || !action_held() {
         return;
     }
-    let hovered = hovered_oid();
-    if !takes_an_object(self_ptr) || hovered == 0 || hovered == OBJECT_INVALID {
-        return;
+    let valid_hover = has_valid_hovered_target(self_ptr, spell_meta, healers_kit);
+    let player = player_creature();
+    match decide_action_target_activate(
+        takes_obj,
+        allows_gnd,
+        valid_hover,
+        has_spell,
+        spell_tt,
+        spell_hostile,
+        healers_kit,
+        player != 0 && target_fire_ready(),
+    ) {
+        ACTION_TARGET_FIRE_HOVERED => aim_assist_resolve(self_ptr),
+        ACTION_TARGET_FIRE_SELF => {
+            ACTIVE_SELF_CAST_MODE.store(0, Ordering::Release);
+            let _ = target_fire(self_ptr, player);
+        }
+        _ => {}
     }
-    aim_assist_resolve(self_ptr);
 }
 
 #[inline]
@@ -1410,6 +1603,32 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
                 "AimAssist",
             );
             ctx.log.info("MouseLook.assist: aim assist ticking per frame; auto-target hooks CActionTarget::ActivateTargetMode");
+            let spell_meta_ok = ctx
+                .builds
+                .require_classes(&["CNWRules", "CNWSpellArray", "CNWSpell"])
+                && ctx.symbols.resolve(ctx.builds, SymId::Rules) > 0
+                && ctx
+                    .symbols
+                    .resolve(ctx.builds, SymId::UpdateSpellTargetingStaticData)
+                    > 0;
+            if spell_meta_ok {
+                let st = ctx.hooks.install_sym(
+                    SymId::UpdateSpellTargetingStaticData,
+                    on_update_spell_targeting_static_data as *const () as usize as isize,
+                );
+                SPELL_TARGET_ORIG.store(
+                    core::ptr::with_exposed_provenance_mut(st as usize),
+                    Ordering::Release,
+                );
+                SPELL_META_READY.store(st != 0, Ordering::Release);
+                ctx.log.info(if st != 0 {
+                    "MouseLook.assist: hooked SpellTargeting::UpdateSpellTargetingStaticData -- friendly heals/buffs self-cast with no target"
+                } else {
+                    "MouseLook.assist: UpdateSpellTargetingStaticData install refused -- spell self-cast fallback inactive"
+                });
+            } else {
+                SPELL_META_READY.store(false, Ordering::Release);
+            }
         } else {
             ctx.log.info("MouseLook.assist: standing down (ActivateTargetMode install refused)");
         }
@@ -1528,11 +1747,14 @@ pub fn reset_for_test() {
     ACTION_HELD.store(false, Ordering::Release);
     CROSSHAIR_VISIBLE.store(false, Ordering::Release);
     ASSIST_READY.store(false, Ordering::Release);
+    SPELL_META_READY.store(false, Ordering::Release);
     CURSOR_READY.store(false, Ordering::Release);
     TARGET_FIRE_READY.store(false, Ordering::Release);
     FEEDBACK_READY.store(false, Ordering::Release);
     GRADING.store(false, Ordering::Release);
     TARGET_FIRE_AT.store(0, Ordering::Release);
+    PENDING_SPELL_ID.store(-1, Ordering::Release);
+    ACTIVE_SELF_CAST_MODE.store(0, Ordering::Release);
     ASSIST_TARGET.store(0, Ordering::Release);
     ASSIST_POINT.store(NO_POINT, Ordering::Release);
     NEXT_WIN_MSG.store(core::ptr::null_mut(), Ordering::Release);
@@ -1540,6 +1762,7 @@ pub fn reset_for_test() {
     PICK_HOSTILE_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     PICK_NON_HOSTILE_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     ACTIVATE_ORIG.store(core::ptr::null_mut(), Ordering::Release);
+    SPELL_TARGET_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     GUI_HIT_NEXT.store(core::ptr::null_mut(), Ordering::Release);
     ACTION_UPDATE_ORIG.store(core::ptr::null_mut(), Ordering::Release);
     SEND_MSG_NEXT.store(core::ptr::null_mut(), Ordering::Release);
@@ -1629,5 +1852,42 @@ mod tests {
         // HUD visible or knob off: crosshair is not hidden.
         assert!(!hud_crosshair_hidden_for(false, false, true, false, false, true));
         assert!(!hud_crosshair_hidden_for(true, true, true, false, false, true));
+    }
+
+    #[test]
+    fn action_target_allowed_table_helpers_classify_magic_healers_kit_and_types() {
+        // Healer's Kit: (2, 0x37), (5, 0x37), (10, 0x37), (9, 0x37)
+        let kit_pairs: [i32; 8] = [2, CURSOR_HEAL, 5, CURSOR_HEAL, 10, CURSOR_HEAL, 9, CURSOR_HEAL];
+        assert!(pairs_are_healers_kit(&kit_pairs));
+        assert!(!pairs_have_magic_cursor(&kit_pairs));
+        assert!(pairs_take_object(&kit_pairs));
+        assert!(pairs_allow_ground(&kit_pairs));
+        assert!(pairs_accept_type(&kit_pairs, TYPE_CREATURE as i32));
+
+        // DM Heal: (5, 0x37) only -- must NOT be treated as a player healer's kit.
+        let dm_heal_pairs: [i32; 2] = [5, CURSOR_HEAL];
+        assert!(!pairs_are_healers_kit(&dm_heal_pairs));
+
+        // Cure Light Wounds (0x2B): (5, 0x1d), (5, 0x1d), (6, 0x1d), (9, 0x1d) -- no Door (10), no Ground (2).
+        let cure_pairs: [i32; 8] = [5, CURSOR_MAGIC, 5, CURSOR_MAGIC, 6, CURSOR_MAGIC, 9, CURSOR_MAGIC];
+        assert!(pairs_have_magic_cursor(&cure_pairs));
+        assert!(!pairs_are_healers_kit(&cure_pairs));
+        assert!(pairs_take_object(&cure_pairs));
+        assert!(!pairs_allow_ground(&cure_pairs));
+        assert!(pairs_accept_type(&cure_pairs, TYPE_CREATURE as i32));
+        assert!(!pairs_accept_type(&cure_pairs, TYPE_DOOR as i32));
+
+        // Ground-only spell: (2, 0x1d)
+        let ground_only: [i32; 2] = [2, CURSOR_MAGIC];
+        assert!(!pairs_take_object(&ground_only));
+        assert!(pairs_allow_ground(&ground_only));
+        assert!(pairs_have_magic_cursor(&ground_only));
+
+        // Pending spell id is consumed even when ActivateTargetMode exits early.
+        PENDING_SPELL_ID.store(32, Ordering::Release);
+        ASSIST_READY.store(false, Ordering::Release);
+        unsafe { on_activate_target_mode(0) };
+        assert_eq!(PENDING_SPELL_ID.load(Ordering::Acquire), -1);
+        assert_eq!(ACTIVE_SELF_CAST_MODE.load(Ordering::Acquire), 0);
     }
 }

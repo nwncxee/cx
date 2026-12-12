@@ -119,6 +119,22 @@ pub const TYPE_PLACEABLE: u8 = 9;
 pub const TYPE_DOOR: u8 = 0x0a;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const GROUND_TARGET_TYPE: i32 = 2;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CURSOR_MAGIC: i32 = 0x1d;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CURSOR_HEAL: i32 = 0x37;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const TARGET_BIT_SELF: u16 = 0x01;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const TARGET_BIT_CREATURE: u16 = 0x02;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const TARGET_BIT_GROUND: u16 = 0x04;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ACTION_TARGET_LEAVE_UP: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ACTION_TARGET_FIRE_HOVERED: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const ACTION_TARGET_FIRE_SELF: u8 = 2;
 
 pub const GATE_NAMES: [&str; GATE_COUNT] = [
     "active",
@@ -430,6 +446,67 @@ pub const fn debounce_allows(has_prev: bool, last_ms: u64, now_ms: u64, window_m
         return true;
     }
     (now_ms - last_ms) >= window_ms
+}
+
+/// Decides how Action Camera resolves a newly activated `CActionTarget`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        !takes_object ==> r == ACTION_TARGET_LEAVE_UP,
+        takes_object && has_valid_hovered ==> r == ACTION_TARGET_FIRE_HOVERED,
+        (r == ACTION_TARGET_FIRE_SELF) ==> (
+            takes_object
+            && !has_valid_hovered
+            && has_player
+            && (is_healers_kit
+                || (has_spell
+                    && !spell_hostile
+                    && (spell_target_type & TARGET_BIT_SELF) != 0
+                    && !allows_ground
+                    && (spell_target_type & TARGET_BIT_GROUND) == 0))
+        ),
+        (takes_object && !has_valid_hovered && has_player && is_healers_kit) ==> r == ACTION_TARGET_FIRE_SELF,
+        (takes_object
+            && !has_valid_hovered
+            && has_player
+            && has_spell
+            && !spell_hostile
+            && (spell_target_type & TARGET_BIT_SELF) != 0
+            && !allows_ground
+            && (spell_target_type & TARGET_BIT_GROUND) == 0) ==> r == ACTION_TARGET_FIRE_SELF,
+        spell_hostile && !is_healers_kit ==> r != ACTION_TARGET_FIRE_SELF,
+        r == ACTION_TARGET_LEAVE_UP || r == ACTION_TARGET_FIRE_HOVERED || r == ACTION_TARGET_FIRE_SELF,
+))]
+pub const fn decide_action_target_activate(
+    takes_object: bool,
+    allows_ground: bool,
+    has_valid_hovered: bool,
+    has_spell: bool,
+    spell_target_type: u16,
+    spell_hostile: bool,
+    is_healers_kit: bool,
+    has_player: bool,
+) -> u8 {
+    if !takes_object {
+        return ACTION_TARGET_LEAVE_UP;
+    }
+    if has_valid_hovered {
+        return ACTION_TARGET_FIRE_HOVERED;
+    }
+    if !has_player {
+        return ACTION_TARGET_LEAVE_UP;
+    }
+    if is_healers_kit {
+        return ACTION_TARGET_FIRE_SELF;
+    }
+    if has_spell
+        && !spell_hostile
+        && (spell_target_type & TARGET_BIT_SELF) != 0
+        && !allows_ground
+        && (spell_target_type & TARGET_BIT_GROUND) == 0
+    {
+        return ACTION_TARGET_FIRE_SELF;
+    }
+    ACTION_TARGET_LEAVE_UP
 }
 
 pub const fn feedback_kind_name(minor: u8) -> &'static str {
@@ -952,5 +1029,71 @@ mod tests {
         assert!(debounce_allows(false, 0, 10, 250));
         assert!(!debounce_allows(true, 100, 349, 250));
         assert!(debounce_allows(true, 100, 350, 250));
+    }
+
+    #[test]
+    fn action_target_self_cast_decisions() {
+        // Cure Light Wounds / Aid / Barkskin / Bull's Strength / Haste (0x2B, non-hostile):
+        // no hovered target -> self-cast; hovered valid target -> fire at hovered.
+        assert_eq!(
+            decide_action_target_activate(true, false, false, true, 0x2b, false, false, true),
+            ACTION_TARGET_FIRE_SELF
+        );
+        assert_eq!(
+            decide_action_target_activate(true, false, true, true, 0x2b, false, false, true),
+            ACTION_TARGET_FIRE_HOVERED
+        );
+        // Lay on Hands (0x03, non-hostile): self-cast with no target.
+        assert_eq!(
+            decide_action_target_activate(true, false, false, true, 0x03, false, false, true),
+            ACTION_TARGET_FIRE_SELF
+        );
+        // Healer's Kit (allows ground + creature with heal cursor): self-cast with no target.
+        assert_eq!(
+            decide_action_target_activate(true, true, false, false, 0, false, true, true),
+            ACTION_TARGET_FIRE_SELF
+        );
+        assert_eq!(
+            decide_action_target_activate(true, true, true, false, 0, false, true, true),
+            ACTION_TARGET_FIRE_HOVERED
+        );
+        // Ground-targeted non-hostile spells (Dispel Magic / Darkness / Bless 0x2F, Player Tools 0x7F):
+        // stay open for manual ground aiming when nothing is hovered.
+        assert_eq!(
+            decide_action_target_activate(true, true, false, true, 0x2f, false, false, true),
+            ACTION_TARGET_LEAVE_UP
+        );
+        assert_eq!(
+            decide_action_target_activate(true, true, false, true, 0x7f, false, false, true),
+            ACTION_TARGET_LEAVE_UP
+        );
+        // Hostile spells (Magic Missile 0x3A, Fireball 0x3E, Mindblast 0x2B hostile=1): never self-cast.
+        assert_eq!(
+            decide_action_target_activate(true, false, false, true, 0x3a, true, false, true),
+            ACTION_TARGET_LEAVE_UP
+        );
+        assert_eq!(
+            decide_action_target_activate(true, false, false, true, 0x2b, true, false, true),
+            ACTION_TARGET_LEAVE_UP
+        );
+        // Non-self friendly spells (Raise Dead / Resurrection 0x2A): never self-cast.
+        assert_eq!(
+            decide_action_target_activate(true, false, false, true, 0x2a, false, false, true),
+            ACTION_TARGET_LEAVE_UP
+        );
+        // Non-spell non-kit target modes (Attack, Talk, Examine, Knockdown): never self-cast.
+        assert_eq!(
+            decide_action_target_activate(true, false, false, false, 0, false, false, true),
+            ACTION_TARGET_LEAVE_UP
+        );
+        // Ground-only spell or missing player creature: stay open.
+        assert_eq!(
+            decide_action_target_activate(false, true, false, true, 0x05, false, false, true),
+            ACTION_TARGET_LEAVE_UP
+        );
+        assert_eq!(
+            decide_action_target_activate(true, false, false, true, 0x2b, false, false, false),
+            ACTION_TARGET_LEAVE_UP
+        );
     }
 }

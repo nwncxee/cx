@@ -387,6 +387,12 @@ internal static unsafe class SymbolMap
     /// Returns 0; the float is not read on either build.</summary>
     [Fn("int(CActionTarget this, float dt)")]
     public const string ActionTargetUpdate = "_ZN13CActionTarget6UpdateEf";
+    /// <summary><c>SpellTargeting::UpdateSpellTargetingStaticData(float width, float height, int flags, int spellId, int featId)</c>
+    /// @0x958790 (Windows rva 0x704bd0): called immediately before <see cref="ActivateTargetMode"/> by
+    /// <c>CGuiSpellActionTarget</c>, <c>CGuiCreatureActionTarget</c> (spell-backed feats), <c>CGuiItemActionTarget</c>
+    /// (cast-spell items), and <c>CActionTargetCommandLine</c> with the live spell and feat ids.</summary>
+    [Fn("void(float width, float height, int flags, int spellId, int featId)")]
+    public const string UpdateSpellTargetingStaticData = "_ZN14SpellTargeting30UpdateSpellTargetingStaticDataEffiii";
     /// <summary>Tab-target. <c>CClientExoAppInternal::PerformDefaultActionOnObject(CNWCObject*)</c>
     /// @0x660830: the one world-click seam -- <c>PerformLButtonDownAction</c> calls it when the pick returned an
     /// object (verdict 2) and walks to the point when it answers 0, so a non-zero answer is "handled, no walk".
@@ -3164,6 +3170,7 @@ internal static unsafe class SymbolMap
         [ActivateTargetMode]      = At(),
         [ActionTargetLMouseDown]  = At(),
         [ActionTargetUpdate]      = At(),   // GetMousePos -> hit-check (mask 0xf) -> pick -> allowed scan -> SetMouseCursor
+        [UpdateSpellTargetingStaticData] = At(), // called by CGui{Spell,Creature,Item}ActionTarget and CActionTargetCommandLine right before ActivateTargetMode
         // tab-target: the click seam is the callee PerformLButtonDownAction (rva 0x6f02c0, the one caller
         // of WalkPlayerToPoint) runs on a verdict-2 pick, same type-byte switch as Linux @0x660830; the colour
         // globals are the DAT_ refs of the Windows HiliteAreaObjects (rva 0x7db2f0), per attitude branch.
