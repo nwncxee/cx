@@ -1057,7 +1057,7 @@ fn tick_scene() {
     }
 
     let n = slot_cb.map(|f| unsafe { f() }).unwrap_or(0);
-    let mut emit_empty_notice = false;
+    let mut log_empty_scene = false;
     let (should_send, first) = {
         let mut st = STATE.lock();
         if n != st.scene_count {
@@ -1068,7 +1068,7 @@ fn tick_scene() {
             let since_entered = (now - st.scene_entered_at) as f64 / freq;
             if !st.scene_said_empty && since_entered > EMPTY_SECONDS {
                 st.scene_said_empty = true;
-                emit_empty_notice = true;
+                log_empty_scene = true;
             }
             (false, false)
         } else {
@@ -1081,10 +1081,9 @@ fn tick_scene() {
         }
     };
 
-    if emit_empty_notice {
-        let _ = show_notice(
-            false,
-            "CX sound: this area has no Alloy geometry to trace (is alloy.enabled off?) -- walls, reverb and sound around corners are off here; direction and distance still work",
+    if log_empty_scene {
+        crate::log::global_info(
+            "sound: this area has no Alloy geometry to trace (is alloy.enabled off?) -- walls, reverb and sound around corners are off here; direction and distance still work",
         );
         return;
     }
