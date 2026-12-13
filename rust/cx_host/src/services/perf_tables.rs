@@ -4140,6 +4140,8 @@ mod host_hook_tests {
 
         // The buffer allocation is fallible: a size no allocator can supply is `None`, not an abort.
         assert!(try_zeroed_bytes(usize::MAX).is_none());
+        // Miri treats a request that reaches the allocator and cannot be met as a hard error.
+        #[cfg(not(miri))]
         assert!(try_zeroed_bytes(isize::MAX as usize).is_none());
         assert_eq!(try_zeroed_bytes(0).map(|b| b.len()), Some(0));
         let buf = try_zeroed_bytes(4096).expect("small buffer");
