@@ -524,32 +524,27 @@ pub const OWN_ADOPT_FRESH: u8 = 0;
 /// Continue servicing an already-adopted Rust solver.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const OWN_USE_RUST: u8 = 1;
-/// Solver was Rust-owned, but fast solve was turned off live -> replay into stock first.
-#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OWN_EVICT_TO_STOCK: u8 = 2;
 /// Forward directly to stock C++ `SolverImpl`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const OWN_PASS_STOCK: u8 = 3;
+pub const OWN_PASS_STOCK: u8 = 2;
 
 /// Pure, Verus-verified ownership transition rule for `SolverImpl` hooks.
 ///
-/// Guarantees exact biconditionals for all four return codes:
+/// Guarantees exact biconditionals for all three return codes:
 /// - Non-NUI solvers (`!is_nui_group`) always pass straight to stock.
 /// - A solver in stock bypass (`in_bypass`) never re-adopts during `addConstraint`/etc.;
 ///   only a fresh `addEditVariable` on an empty, reset (`id_tick == 1`) solver clears bypass.
 /// - A Rust-owned solver whose `id_tick` was reset back to `1` (`SetChildren` reset)
 ///   never returns `OWN_USE_RUST`: it either re-adopts fresh or passes to stock.
-/// - Live disabling (`!solve_enabled`) while still Rust-owned (`id_tick == RUST_ID_TICK_SENTINEL`)
-///   always requests `OWN_EVICT_TO_STOCK` so stock receives the solver's active edits and constraints.
+/// - `solve_enabled` (server-settable knobs) is read only at the reset/adoption point: a solver
+///   Rust already owns (`id_tick == RUST_ID_TICK_SENTINEL`) stays `OWN_USE_RUST` whatever the knob
+///   says, so a knob flip never moves a live solver's state into stock mid-layout.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r <= OWN_PASS_STOCK,
         (r == OWN_USE_RUST) <==> (
-            is_nui_group && has_rust_entry && id_tick == RUST_ID_TICK_SENTINEL && solve_enabled
-        ),
-        (r == OWN_EVICT_TO_STOCK) <==> (
-            is_nui_group && has_rust_entry && id_tick == RUST_ID_TICK_SENTINEL && !solve_enabled
+            is_nui_group && has_rust_entry && id_tick == RUST_ID_TICK_SENTINEL
         ),
         (r == OWN_ADOPT_FRESH) <==> (
             is_nui_group
@@ -585,11 +580,7 @@ pub const fn decide_ownership(
         return OWN_PASS_STOCK;
     }
     if has_rust_entry && id_tick == RUST_ID_TICK_SENTINEL {
-        return if solve_enabled {
-            OWN_USE_RUST
-        } else {
-            OWN_EVICT_TO_STOCK
-        };
+        return OWN_USE_RUST;
     }
     if !solve_enabled {
         return OWN_PASS_STOCK;
@@ -4849,7 +4840,7 @@ mod tests {
         );
         assert_eq!(
             decide_ownership(true, false, true, false, false, true, true, RUST_ID_TICK_SENTINEL),
-            OWN_EVICT_TO_STOCK
+            OWN_USE_RUST
         );
         assert_eq!(
             decide_ownership(true, true, false, true, false, true, true, 1),
@@ -6276,6 +6267,11 @@ mod tests {
                     edits_empty,
                     tick,
                 );
+                assert!(got == OWN_ADOPT_FRESH || got == OWN_USE_RUST || got == OWN_PASS_STOCK);
+                // The knob is honoured from the next reset on: off never adopts.
+                if !solve_en {
+                    assert_ne!(got, OWN_ADOPT_FRESH);
+                }
                 // Critical safety invariant: reset solver (id_tick == 1) NEVER returns OWN_USE_RUST
                 if has_rust && tick == 1 {
                     assert_ne!(got, OWN_USE_RUST);
@@ -6284,7 +6280,8 @@ mod tests {
                 let expected = if !is_nui {
                     OWN_PASS_STOCK
                 } else if has_rust && tick == RUST_ID_TICK_SENTINEL {
-                    if solve_en { OWN_USE_RUST } else { OWN_EVICT_TO_STOCK }
+                    // The knob never evicts a live Rust-owned solver.
+                    OWN_USE_RUST
                 } else if solve_en && (!in_bypass || is_add_edit) && cns_empty && edits_empty && tick == 1 {
                     OWN_ADOPT_FRESH
                 } else {
@@ -6294,6 +6291,35 @@ mod tests {
             }
         }
         assert_eq!(count, 512);
+    }
+
+    #[test]
+    fn removed_constraint_pointer_is_forgotten_for_every_kind() {
+        // A ConstraintData freed after removeConstraint may be reallocated at the same address;
+        // the new constraint must not be reported as a duplicate of the removed one.
+        let (x, y) = (0x1000usize, 0x2000usize);
+        let cases: [(&[(usize, f64)], f64, u32, f64); 3] = [
+            (&[], 0.0, OP_EQ, STRENGTH_REQUIRED),              // ConstOnly
+            (&[(y, 1.0)], -5.0, OP_EQ, STRENGTH_REQUIRED),     // Pinned (unreferenced)
+            (&[(x, 1.0), (y, -1.0)], 0.0, OP_GE, STRENGTH_REQUIRED), // Tableau
+        ];
+        for (terms, constant, op, strength) in cases {
+            let mut s = KiwiSolver::new();
+            s.add_edit_variable(x, 1000.0).unwrap();
+            let cn = 0xC0DE_0000usize;
+            s.add_constraint(cn, terms, constant, op, strength).unwrap();
+            assert_eq!(
+                s.add_constraint(cn, terms, constant, op, strength),
+                Err(SolveError::DuplicateConstraint)
+            );
+            s.remove_constraint(cn).unwrap();
+            assert!(!s.recorded_cns().contains(&cn));
+            assert_eq!(s.remove_constraint(cn), Err(SolveError::UnknownConstraint));
+            // Same address, different constraint.
+            s.add_constraint(cn, &[(x, 1.0)], -3.0, OP_GE, STRENGTH_REQUIRED).unwrap();
+            assert_eq!(s.recorded_cns().iter().filter(|&&p| p == cn).count(), 1);
+            s.remove_constraint(cn).unwrap();
+        }
     }
 
     #[test]

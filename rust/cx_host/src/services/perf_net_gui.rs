@@ -16,7 +16,7 @@ use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU8, AtomicU64, Ordering};
 
 use cx_core::gui_perf::{
     BubbleRect, BubbleSweepScratch, DEFAULT_FEEDBACK_MAX_FRAME_AGE, DEFAULT_FEEDBACK_TTL_MS,
-    FEEDBACK_MODE_DISPATCH, FEEDBACK_MODE_HOSTILE, FEEDBACK_MODE_NON_HOSTILE, FeedbackHitKey,
+    FEEDBACK_MODE_HOSTILE, FEEDBACK_MODE_NON_HOSTILE, FeedbackHitKey,
     FeedbackHitResult, GuiHitKey, HitMemoCache, MAX_BUBBLES, MAX_FEEDBACK_TTL_MS,
     bubble_from_f32, bubble_pad_for_mode, bump_bubbles_sweep_with_scratch, hash_camera_pose_bits,
 };
@@ -28,7 +28,7 @@ use crate::abi::{ExoArrayRec, Vec3, VectorArg};
 use crate::builds::{self, BuildRegistry};
 use crate::clock;
 use crate::engine_gen::views::{
-    CClientExoApp, CClientExoAppInternal, CGuiMan, CNWCObject,
+    CClientExoApp, CGuiMan, CNWCObject,
 };
 use crate::engine_gen::{LayoutId, SymId, fns};
 use crate::game_gate;
@@ -84,8 +84,6 @@ const SYM_SET_POS_SCREEN_VEC: &str = "_ZN9CGuiPanel23SetPositionScreenVectorE6Ve
 const SYM_CLEANUP_DANGLING: &str = "_ZN7CGuiMan23CleanupDanglingPointersEP10CGuiObject";
 const SYM_ADD_PANEL: &str = "_ZN7CGuiMan8AddPanelEP9CGuiPanel";
 const SYM_REMOVE_PANEL: &str = "_ZN7CGuiMan11RemovePanelEP9CGuiPanel";
-const SYM_FEEDBACK_DISPATCH: &str =
-    "_ZN21CClientExoAppInternal16FeedbackHitCheckEPP10CNWCObjectP6VectorPii";
 
 type CrcBlockFn = unsafe extern "C" fn(this: isize, data: *const u8, len: u32) -> u32;
 type UncompressMessageFn =
@@ -94,7 +92,7 @@ type BumpAllBubblesFn = unsafe extern "C" fn();
 type SetPositionScreenVectorFn = unsafe extern "C" fn(panel: isize, pos: VectorArg);
 type CleanupDanglingPointersFn = unsafe extern "C" fn(this: isize, obj: isize);
 type PanelListMutationFn = unsafe extern "C" fn(this: isize, panel: isize);
-type FeedbackDispatchFn = unsafe extern "C" fn(
+type FeedbackPickFn = unsafe extern "C" fn(
     app_internal: isize,
     obj: *mut isize,
     point: isize,
@@ -119,7 +117,6 @@ static GUI_MAN_SYM: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_CRC_BLOCK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_UNCOMPRESS: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static ORIG_BUMP_BUBBLES: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static ORIG_FB_DISPATCH: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 static NEXT_CLEANUP_DANGLING: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static NEXT_ADD_PANEL: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
@@ -265,7 +262,6 @@ pub fn reset_for_test() {
     ORIG_CRC_BLOCK.store(core::ptr::null_mut(), Ordering::Release);
     ORIG_UNCOMPRESS.store(core::ptr::null_mut(), Ordering::Release);
     ORIG_BUMP_BUBBLES.store(core::ptr::null_mut(), Ordering::Release);
-    ORIG_FB_DISPATCH.store(core::ptr::null_mut(), Ordering::Release);
     NEXT_CLEANUP_DANGLING.store(core::ptr::null_mut(), Ordering::Release);
     NEXT_ADD_PANEL.store(core::ptr::null_mut(), Ordering::Release);
     NEXT_REMOVE_PANEL.store(core::ptr::null_mut(), Ordering::Release);
@@ -944,7 +940,7 @@ unsafe fn handle_feedback_hit_core(
     point: isize,
     p3: *mut i32,
     p4: i32,
-    callee: FeedbackDispatchFn,
+    callee: FeedbackPickFn,
     env: &FeedbackEnv,
 ) -> i32 {
     if !K_FEEDBACK_MEMO.bool_or(true)
@@ -954,16 +950,6 @@ unsafe fn handle_feedback_hit_core(
         || mouse_look::action_held()
     {
         return unsafe { callee(app_internal, obj, point, p3, p4) };
-    }
-
-    // In fallback `FeedbackHitCheck` dispatch mode, skip caching while an action-target
-    // cursor is active so hostile vs non-hostile target mode transitions never alias.
-    if mode == FEEDBACK_MODE_DISPATCH && builds::global().has_offset(LayoutId::InternalActionTarget)
-    {
-        let at = unsafe { CClientExoAppInternal::new(app_internal).action_target() };
-        if !at.is_null() {
-            return unsafe { callee(app_internal, obj, point, p3, p4) };
-        }
     }
 
     let raw_ttl = K_FEEDBACK_TTL_MS.i32_or(DEFAULT_FEEDBACK_TTL_MS as i32);
@@ -1122,7 +1108,7 @@ unsafe fn handle_feedback_hit(
     point: isize,
     p3: *mut i32,
     p4: i32,
-    callee: FeedbackDispatchFn,
+    callee: FeedbackPickFn,
 ) -> i32 {
     let env = FeedbackEnv {
         in_world: game_gate::in_world(),
@@ -1170,19 +1156,6 @@ unsafe extern "C" fn on_fb_non_hostile(
             next,
         )
     }
-}
-
-unsafe extern "C" fn on_fb_dispatch(
-    app_internal: isize,
-    obj: *mut isize,
-    point: isize,
-    p3: *mut i32,
-    p4: i32,
-) -> i32 {
-    let Some(orig) = (unsafe { read_trampoline::<FeedbackDispatchFn>(&ORIG_FB_DISPATCH) }) else {
-        return 0;
-    };
-    unsafe { handle_feedback_hit(FEEDBACK_MODE_DISPATCH, app_internal, obj, point, p3, p4, orig) }
 }
 
 // ---------------------------------------------------------------------------
@@ -1390,7 +1363,10 @@ pub fn init(ctx: &mut HostContext<'_>) -> u8 {
         && ctx.builds.has_offset(LayoutId::ObjRetired)
         && ctx.symbols.resolve(ctx.builds, SymId::GetGameObject) > 0
         && ctx.symbols.resolve(ctx.builds, SymId::GetModule) > 0;
-    if fb_layout_ok {
+    // The hover-pick memo is armed only with its click invalidator (the WinMessageHandler observer),
+    // and only on the two pickers that return a verdict: their dispatcher,
+    // CClientExoAppInternal::FeedbackHitCheck, returns void and cannot be memoised by return value.
+    if fb_layout_ok && ok_win {
         let h_slot = ctx.hooks.chain_sym(
             SymId::FeedbackHitCheckHostile,
             on_fb_hostile as *const () as usize as isize,
@@ -1408,20 +1384,6 @@ pub fn init(ctx: &mut HostContext<'_>) -> u8 {
         if !nh_slot.is_null() {
             NEXT_FB_NON_HOSTILE.store(nh_slot.cast::<c_void>(), Ordering::Release);
             mask |= HOOK_BIT_FB_HIT;
-        }
-        if h_slot.is_null() && nh_slot.is_null() {
-            let disp_target = ctx.symbols.resolve_by_name(ctx.builds, SYM_FEEDBACK_DISPATCH);
-            if disp_target > 0 {
-                let mut rc = 0;
-                let orig = ctx.hooks.install_at(
-                    disp_target,
-                    on_fb_dispatch as *const () as usize as isize,
-                    &mut rc,
-                );
-                if store_trampoline(&ORIG_FB_DISPATCH, orig) {
-                    mask |= HOOK_BIT_FB_HIT;
-                }
-            }
         }
     }
 

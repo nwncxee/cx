@@ -1782,18 +1782,23 @@ unsafe fn try_service_from_manifest_fast(resman: isize, res_ptr: isize) -> Optio
                                 // decrements `m_nAvailableMemory`.
                                 let mut decoded_ok = None;
                                 if let Some(lease) = ZstdDctxLease::try_acquire(api.zstd_create) {
-                                    let mut tmp = alloc::vec![0u8; plain_len];
-                                    let written = (api.zstd_decompress)(
-                                        lease.dctx,
-                                        tmp.as_mut_ptr().cast::<c_void>(),
-                                        plain_len,
-                                        payload.as_ptr().cast_mut().cast::<c_void>(),
-                                        payload.len(),
-                                    );
-                                    drop(lease);
-                                    if written == plain_len {
-                                        decoded_ok = Some(tmp);
+                                    // The declared size comes from the blob header: allocate fallibly
+                                    // so a hostile size falls back to stock instead of aborting.
+                                    let mut tmp: Vec<u8> = Vec::new();
+                                    if tmp.try_reserve_exact(plain_len).is_ok() {
+                                        tmp.resize(plain_len, 0u8);
+                                        let written = (api.zstd_decompress)(
+                                            lease.dctx,
+                                            tmp.as_mut_ptr().cast::<c_void>(),
+                                            plain_len,
+                                            payload.as_ptr().cast_mut().cast::<c_void>(),
+                                            payload.len(),
+                                        );
+                                        if written == plain_len {
+                                            decoded_ok = Some(tmp);
+                                        }
                                     }
+                                    drop(lease);
                                 }
                                 if let Some(tmp) = decoded_ok {
                                     let prev_size = cres.size();

@@ -2079,6 +2079,14 @@ impl TriGrid2D {
         Some(Self { tris, planes, csr })
     }
 
+    /// Heap bytes held by this layer (allocated capacity of every vector).
+    pub fn heap_bytes(&self) -> usize {
+        self.tris.capacity() * core::mem::size_of::<WalkTri2D>()
+            + self.planes.capacity() * core::mem::size_of::<WalkTriPlane>()
+            + (self.csr.offsets.capacity() + self.csr.refs.capacity() + self.csr.overflow.capacity())
+                * core::mem::size_of::<u32>()
+    }
+
     /// Find the lowest-index triangle containing `(px, py)`, returning its dense local slot.
     #[inline]
     pub fn find_local(&self, px: f32, py: f32) -> Option<usize> {
@@ -2132,6 +2140,11 @@ impl TileWalkGrid {
     /// Construct a `TileWalkGrid` from validated walkable and denied triangle layers.
     pub fn new(walkable: TriGrid2D, denied: TriGrid2D) -> Self {
         Self { walkable, denied }
+    }
+
+    /// Heap bytes held by both layers, for byte-budgeted caches.
+    pub fn heap_bytes(&self) -> usize {
+        self.walkable.heap_bytes() + self.denied.heap_bytes()
     }
 
     /// Find the lowest-index walkable triangle containing `(px, py)`, or `-1`
@@ -4121,5 +4134,27 @@ mod tests {
         // Normal finite plane still returns exact height.
         let normal_z = plane_height_at_point(0.0, 0.0, 1.0, -3.5, 2.0, 4.0);
         assert!((normal_z - 3.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn heap_bytes_counts_every_vector_of_both_layers() {
+        let empty = TriGrid2D::empty();
+        assert_eq!(empty.heap_bytes(), empty.csr.offsets.capacity() * 4);
+        assert!(empty.heap_bytes() >= (GRID_CELLS + 1) * 4);
+
+        // Two triangles covering the whole tile: one ref per cell each.
+        let verts: [f32; 12] = [0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 10.0, 0.0, 0.0, 10.0, 0.0];
+        let tris: [i32; 6] = [0, 1, 2, 0, 2, 3];
+        let normals: [f32; 6] = [0.0, 0.0, 1.0, 0.0, 0.0, 1.0];
+        let layer = TriGrid2D::build_from_arrays(&verts, &tris, &normals, &[0.0, 0.0]).unwrap();
+        let expect = layer.tris.capacity() * core::mem::size_of::<WalkTri2D>()
+            + layer.planes.capacity() * core::mem::size_of::<WalkTriPlane>()
+            + (layer.csr.offsets.capacity() + layer.csr.refs.capacity() + layer.csr.overflow.capacity()) * 4;
+        assert_eq!(layer.heap_bytes(), expect);
+        assert!(layer.heap_bytes() >= 2 * (64 + 20) + (GRID_CELLS + 1) * 4 + layer.csr.refs.len() * 4);
+        assert!(layer.csr.refs.len() >= GRID_CELLS);
+
+        let grid = TileWalkGrid::new(layer.clone(), empty.clone());
+        assert_eq!(grid.heap_bytes(), layer.heap_bytes() + empty.heap_bytes());
     }
 }

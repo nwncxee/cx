@@ -73,9 +73,12 @@ pub struct ObjKey {
 }
 
 /// One lazily allocated leaf page of `PAGE_SIZE` raw object pointers (`0` = empty slot).
+/// The slot array exists only while the page holds a live slot: clearing the last one frees it.
 #[derive(Clone, Debug)]
 pub struct ObjPage {
     pub slots: Vec<usize>,
+    /// Non-zero slots in `slots` (`0` while unallocated).
+    pub live: usize,
 }
 
 /// Growable page directory covering one `(is_client, is_char_zone)` quadrant.
@@ -93,6 +96,9 @@ pub struct ObjPageTable {
     pub cli_normal: ObjPageDir,
     pub cli_char: ObjPageDir,
     pub live_count: usize,
+    /// Leaf pages currently allocated across all four directories. Host-side accounting for
+    /// its per-mirror page cap; not part of `table_wf`.
+    pub alloc_pages: usize,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -327,6 +333,20 @@ verus! {
         }
     }
 
+    pub proof fn lemma_seq_count_nonzero_zero_implies_all_zero(slots: Seq<usize>, hi: int)
+        requires
+            0 <= hi <= slots.len(),
+            spec_seq_count_nonzero(slots, hi) == 0,
+        ensures
+            forall|k: int| 0 <= k < hi ==> slots[k] == 0usize,
+        decreases hi,
+    {
+        if hi > 0 {
+            lemma_seq_count_nonzero_bounds(slots, hi - 1);
+            lemma_seq_count_nonzero_zero_implies_all_zero(slots, hi - 1);
+        }
+    }
+
     pub proof fn lemma_seq_count_nonzero_eq_prefix(a: Seq<usize>, b: Seq<usize>, hi: int)
         requires
             0 <= hi <= a.len(),
@@ -422,8 +442,13 @@ verus! {
         }
     }
 
+    /// A page is either unallocated or holds at least one live slot, so allocated leaf pages
+    /// never outnumber live objects.
     pub open spec fn page_wf(p: &ObjPage) -> bool {
-        p.slots@.len() == 0 || p.slots@.len() == PAGE_SIZE
+        (p.slots@.len() == 0 && p.live == 0usize)
+            || (p.slots@.len() == PAGE_SIZE
+                && p.live > 0usize
+                && p.live as int == spec_seq_count_nonzero(p.slots@, PAGE_SIZE as int))
     }
 
     pub open spec fn page_read(p: &ObjPage, off: int) -> usize {
@@ -444,6 +469,26 @@ verus! {
             page_read(&d.pages@[page], off)
         } else {
             0usize
+        }
+    }
+
+    pub open spec fn dir_page_allocated(d: &ObjPageDir, page: int) -> bool {
+        0 <= page && page < d.pages@.len() && d.pages@[page].slots@.len() == PAGE_SIZE
+    }
+
+    pub open spec fn table_page_allocated(t: &ObjPageTable, k: ObjKey) -> bool {
+        if !k.is_client {
+            if !k.is_char_zone {
+                dir_page_allocated(&t.srv_normal, k.page as int)
+            } else {
+                dir_page_allocated(&t.srv_char, k.page as int)
+            }
+        } else {
+            if !k.is_char_zone {
+                dir_page_allocated(&t.cli_normal, k.page as int)
+            } else {
+                dir_page_allocated(&t.cli_char, k.page as int)
+            }
         }
     }
 
@@ -578,7 +623,10 @@ pub fn reconstruct_object_id(k: ObjKey) -> u32 {
         forall|o: int| page_read(&r, o) == 0usize,
 ))]
 pub fn obj_page_empty() -> ObjPage {
-    ObjPage { slots: Vec::new() }
+    ObjPage {
+        slots: Vec::new(),
+        live: 0,
+    }
 }
 
 impl ObjPage {
@@ -615,7 +663,8 @@ impl ObjPage {
                 == spec_page_count_nonzero(old(self))
                     + (if val != 0usize { 1int } else { 0int })
                     - (if prev != 0usize { 1int } else { 0int }),
-            val == 0usize ==> final(self).slots@.len() == old(self).slots@.len(),
+            val == 0usize ==> final(self).slots@.len() <= old(self).slots@.len(),
+            val != 0usize ==> final(self).slots@.len() == PAGE_SIZE,
             forall|k: int| 0 <= k < PAGE_SIZE as int && k != off as int ==>
                 page_read(final(self), k) == page_read(old(self), k),
     ))]
@@ -632,14 +681,34 @@ impl ObjPage {
                 lemma_seq_count_nonzero_update(self.slots@, PAGE_SIZE as int, off as int, val);
             }
             self.slots[off] = val;
+            self.live = 1;
             0
         } else {
             let prev = self.slots[off];
             #[cfg(verus_keep_ghost)]
             proof! {
                 lemma_seq_count_nonzero_update(self.slots@, PAGE_SIZE as int, off as int, val);
+                lemma_seq_count_nonzero_bounds(self.slots@.update(off as int, val), PAGE_SIZE as int);
             }
             self.slots[off] = val;
+            if prev == 0 && val != 0 {
+                self.live = self.live + 1;
+            } else if prev != 0 && val == 0 {
+                self.live = self.live - 1;
+                if self.live == 0 {
+                    // Last live slot cleared: release the 32 KiB slot array.
+                    #[cfg(verus_keep_ghost)]
+                    proof! {
+                        lemma_seq_count_nonzero_zero_implies_all_zero(self.slots@, PAGE_SIZE as int);
+                        assert forall|k: int| 0 <= k < PAGE_SIZE as int && k != off as int implies
+                            old(self).slots@[k] == 0usize by {
+                            assert(self.slots@[k] == 0usize);
+                            assert(self.slots@[k] == old(self).slots@[k]);
+                        }
+                    }
+                    self.slots = Vec::new();
+                }
+            }
             prev
         }
     }
@@ -681,6 +750,16 @@ impl ObjPageDir {
         } else {
             0
         }
+    }
+
+    /// Whether leaf page `page` currently owns a slot array.
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            r == dir_page_allocated(self, page as int),
+    ))]
+    pub fn page_allocated(&self, page: usize) -> bool {
+        page < self.pages.len() && self.pages[page].slots.len() == PAGE_SIZE
     }
 
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
@@ -744,7 +823,7 @@ impl ObjPageDir {
                     + (if val != 0usize { 1int } else { 0int })
                     - (if prev != 0usize { 1int } else { 0int }),
             val == 0usize ==> forall|p: int| 0 <= p < final(self).pages@.len() ==>
-                final(self).pages@[p].slots@.len() == old(self).pages@[p].slots@.len(),
+                final(self).pages@[p].slots@.len() <= old(self).pages@[p].slots@.len(),
             forall|p2: int, o2: int|
                 (0 <= p2 < final(self).max_pages as int
                     && 0 <= o2 < PAGE_SIZE as int
@@ -768,7 +847,7 @@ impl ObjPageDir {
                 }
             }
             assert forall|p: int| 0 <= p < self.pages@.len() && val == 0usize implies
-                self.pages@[p].slots@.len() == old(self).pages@[p].slots@.len() by {
+                self.pages@[p].slots@.len() <= old(self).pages@[p].slots@.len() by {
                 if p != page as int {
                     assert(self.pages@[p] == old(self).pages@[p]);
                 }
@@ -804,7 +883,7 @@ impl ObjPageDir {
                     - (if prev != 0usize { 1int } else { 0int }),
             val == 0usize ==> final(self).pages@.len() == old(self).pages@.len(),
             val == 0usize ==> forall|p: int| 0 <= p < final(self).pages@.len() ==>
-                final(self).pages@[p].slots@.len() == old(self).pages@[p].slots@.len(),
+                final(self).pages@[p].slots@.len() <= old(self).pages@[p].slots@.len(),
             forall|p2: int, o2: int|
                 (0 <= p2 < final(self).max_pages as int
                     && 0 <= o2 < PAGE_SIZE as int
@@ -850,6 +929,7 @@ pub fn new_obj_page_table() -> ObjPageTable {
         cli_normal: obj_page_dir_new(MAX_NORMAL_PAGES),
         cli_char: obj_page_dir_new(MAX_CHAR_PAGES),
         live_count: 0,
+        alloc_pages: 0,
     }
 }
 
@@ -886,6 +966,26 @@ impl ObjPageTable {
         }
     }
 
+    /// Whether the leaf page addressed by `k` currently owns a slot array.
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            r == table_page_allocated(self, k),
+    ))]
+    fn key_page_allocated(&self, k: ObjKey) -> bool {
+        if !k.is_client {
+            if !k.is_char_zone {
+                self.srv_normal.page_allocated(k.page)
+            } else {
+                self.srv_char.page_allocated(k.page)
+            }
+        } else if !k.is_char_zone {
+            self.cli_normal.page_allocated(k.page)
+        } else {
+            self.cli_char.page_allocated(k.page)
+        }
+    }
+
     /// Insert or overwrite `id -> ptr` (`ptr == 0` delegates to [`Self::delete`] so `live_count`
     /// never drifts and zero pages are allocated). Returns previous pointer if present.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(prev =>
@@ -907,13 +1007,13 @@ impl ObjPageTable {
                 && final(self).cli_normal.pages@.len() == old(self).cli_normal.pages@.len()
                 && final(self).cli_char.pages@.len() == old(self).cli_char.pages@.len()
                 && (forall|p: int| 0 <= p < final(self).srv_normal.pages@.len() ==>
-                    final(self).srv_normal.pages@[p].slots@.len() == old(self).srv_normal.pages@[p].slots@.len())
+                    final(self).srv_normal.pages@[p].slots@.len() <= old(self).srv_normal.pages@[p].slots@.len())
                 && (forall|p: int| 0 <= p < final(self).srv_char.pages@.len() ==>
-                    final(self).srv_char.pages@[p].slots@.len() == old(self).srv_char.pages@[p].slots@.len())
+                    final(self).srv_char.pages@[p].slots@.len() <= old(self).srv_char.pages@[p].slots@.len())
                 && (forall|p: int| 0 <= p < final(self).cli_normal.pages@.len() ==>
-                    final(self).cli_normal.pages@[p].slots@.len() == old(self).cli_normal.pages@[p].slots@.len())
+                    final(self).cli_normal.pages@[p].slots@.len() <= old(self).cli_normal.pages@[p].slots@.len())
                 && (forall|p: int| 0 <= p < final(self).cli_char.pages@.len() ==>
-                    final(self).cli_char.pages@[p].slots@.len() == old(self).cli_char.pages@[p].slots@.len())
+                    final(self).cli_char.pages@[p].slots@.len() <= old(self).cli_char.pages@[p].slots@.len())
             ),
             forall|other: u32| other != id ==> table_read(final(self), other) == table_read(old(self), other),
     ))]
@@ -922,6 +1022,10 @@ impl ObjPageTable {
             return self.delete(id);
         }
         let k = decompose_object_id(id);
+        if !self.key_page_allocated(k) && self.alloc_pages < usize::MAX {
+            // A non-zero store always leaves the page allocated.
+            self.alloc_pages = self.alloc_pages + 1;
+        }
         let old_ptr = if !k.is_client {
             if !k.is_char_zone {
                 self.srv_normal.set(k.page, k.off, ptr)
@@ -954,8 +1058,8 @@ impl ObjPageTable {
         }
     }
 
-    /// Remove `id` from the page table without allocating pages or slot arrays.
-    /// Returns the removed pointer if present.
+    /// Remove `id` from the page table without allocating pages or slot arrays, freeing the
+    /// leaf page when `id` was its last live slot. Returns the removed pointer if present.
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(prev =>
         requires
             table_wf(old(self)),
@@ -971,17 +1075,18 @@ impl ObjPageTable {
             final(self).cli_normal.pages@.len() == old(self).cli_normal.pages@.len(),
             final(self).cli_char.pages@.len() == old(self).cli_char.pages@.len(),
             forall|p: int| 0 <= p < final(self).srv_normal.pages@.len() ==>
-                final(self).srv_normal.pages@[p].slots@.len() == old(self).srv_normal.pages@[p].slots@.len(),
+                final(self).srv_normal.pages@[p].slots@.len() <= old(self).srv_normal.pages@[p].slots@.len(),
             forall|p: int| 0 <= p < final(self).srv_char.pages@.len() ==>
-                final(self).srv_char.pages@[p].slots@.len() == old(self).srv_char.pages@[p].slots@.len(),
+                final(self).srv_char.pages@[p].slots@.len() <= old(self).srv_char.pages@[p].slots@.len(),
             forall|p: int| 0 <= p < final(self).cli_normal.pages@.len() ==>
-                final(self).cli_normal.pages@[p].slots@.len() == old(self).cli_normal.pages@[p].slots@.len(),
+                final(self).cli_normal.pages@[p].slots@.len() <= old(self).cli_normal.pages@[p].slots@.len(),
             forall|p: int| 0 <= p < final(self).cli_char.pages@.len() ==>
-                final(self).cli_char.pages@[p].slots@.len() == old(self).cli_char.pages@[p].slots@.len(),
+                final(self).cli_char.pages@[p].slots@.len() <= old(self).cli_char.pages@[p].slots@.len(),
             forall|other: u32| other != id ==> table_read(final(self), other) == table_read(old(self), other),
     ))]
     pub fn delete(&mut self, id: u32) -> Option<usize> {
         let k = decompose_object_id(id);
+        let was_allocated = self.key_page_allocated(k);
         let old_ptr = if !k.is_client {
             if !k.is_char_zone {
                 self.srv_normal.set(k.page, k.off, 0)
@@ -993,6 +1098,9 @@ impl ObjPageTable {
         } else {
             self.cli_char.set(k.page, k.off, 0)
         };
+        if was_allocated && !self.key_page_allocated(k) && self.alloc_pages > 0 {
+            self.alloc_pages = self.alloc_pages - 1;
+        }
         #[cfg(verus_keep_ghost)]
         proof! {
             lemma_pages_count_nonzero_nonneg(self.srv_normal.pages@, self.srv_normal.pages@.len() as int);
@@ -1037,6 +1145,7 @@ impl ObjPageTable {
         self.cli_normal.clear();
         self.cli_char.clear();
         self.live_count = 0;
+        self.alloc_pages = 0;
     }
 
     #[inline]
@@ -1046,6 +1155,16 @@ impl ObjPageTable {
     ))]
     pub fn live_count(&self) -> usize {
         self.live_count
+    }
+
+    /// Leaf pages currently allocated (`PAGE_SIZE` slots each).
+    #[inline]
+    #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+        ensures
+            r == self.alloc_pages,
+    ))]
+    pub fn alloc_pages(&self) -> usize {
+        self.alloc_pages
     }
 }
 
@@ -1559,5 +1678,153 @@ mod edge_case_tests {
         reg.clear();
         oracle.clear();
         assert!(reg.is_empty());
+    }
+
+    fn allocated_leaf_pages(tbl: &ObjPageTable) -> usize {
+        [&tbl.srv_normal, &tbl.srv_char, &tbl.cli_normal, &tbl.cli_char]
+            .iter()
+            .map(|d| d.pages.iter().filter(|p| !p.slots.is_empty()).count())
+            .sum()
+    }
+
+    /// Every allocated leaf page holds a live slot, and the counters match the slot arrays.
+    fn assert_pages_track_live_slots(tbl: &ObjPageTable) {
+        for dir in [&tbl.srv_normal, &tbl.srv_char, &tbl.cli_normal, &tbl.cli_char] {
+            for page in &dir.pages {
+                let nonzero = page.slots.iter().filter(|&&s| s != 0).count();
+                assert_eq!(page.live, nonzero);
+                if !page.slots.is_empty() {
+                    assert_eq!(page.slots.len(), PAGE_SIZE);
+                    assert!(page.live > 0, "allocated leaf page without a live slot");
+                }
+            }
+        }
+        assert_eq!(tbl.alloc_pages(), allocated_leaf_pages(tbl));
+        assert!(tbl.alloc_pages() <= tbl.live_count());
+    }
+
+    #[test]
+    fn deleting_last_live_slot_frees_its_leaf_page() {
+        let mut tbl = ObjPageTable::new();
+        assert_eq!(tbl.insert(0x1000, 0xA0), None);
+        assert_eq!(tbl.insert(0x1FFF, 0xA1), None);
+        assert_eq!(tbl.insert(0x8000_5000, 0xA2), None);
+        assert_eq!(tbl.alloc_pages(), 2);
+        assert_pages_track_live_slots(&tbl);
+
+        // Overwriting neither allocates nor frees.
+        assert_eq!(tbl.insert(0x1000, 0xB0), Some(0xA0));
+        assert_eq!(tbl.alloc_pages(), 2);
+
+        // The page survives while a neighbour on it is live.
+        assert_eq!(tbl.delete(0x1000), Some(0xB0));
+        assert_eq!(tbl.alloc_pages(), 2);
+        assert_eq!(tbl.get(0x1FFF), Some(0xA1));
+        assert_eq!(tbl.srv_normal.pages[1].slots.len(), PAGE_SIZE);
+
+        // Clearing its last live slot releases the slot array.
+        assert_eq!(tbl.delete(0x1FFF), Some(0xA1));
+        assert_eq!(tbl.alloc_pages(), 1);
+        assert!(tbl.srv_normal.pages[1].slots.is_empty());
+        assert_eq!(tbl.srv_normal.pages[1].slots.capacity(), 0);
+        assert_eq!(tbl.get(0x1FFF), None);
+        assert_eq!(tbl.get(0x1000), None);
+        assert_eq!(tbl.delete(0x1FFF), None);
+        assert_eq!(tbl.alloc_pages(), 1);
+        assert_pages_track_live_slots(&tbl);
+
+        // A freed page is reusable, and `insert(id, 0)` frees like `delete`.
+        assert_eq!(tbl.insert(0x1234, 0xC0), None);
+        assert_eq!(tbl.alloc_pages(), 2);
+        assert_eq!(tbl.get(0x1234), Some(0xC0));
+        assert_eq!(tbl.insert(0x1234, 0), Some(0xC0));
+        assert_eq!(tbl.insert(0x8000_5000, 0), Some(0xA2));
+        assert_eq!(tbl.alloc_pages(), 0);
+        assert_eq!(tbl.live_count(), 0);
+        assert_eq!(allocated_leaf_pages(&tbl), 0);
+    }
+
+    #[test]
+    fn create_destroy_churn_across_id_space_keeps_memory_bounded_by_live_objects() {
+        let mut tbl = ObjPageTable::new();
+        assert_eq!(tbl.insert(1, 0xBEEF), None);
+
+        // One object stays alive while IDs on thousands of other pages come and go.
+        let pages = if cfg!(miri) { 48usize } else { 3000usize };
+        for &is_client in &[false, true] {
+            for &is_char_zone in &[false, true] {
+                for page in 1..=pages {
+                    let id = reconstruct_object_id(ObjKey {
+                        is_client,
+                        is_char_zone,
+                        page,
+                        off: page & 0x0FFF,
+                    });
+                    assert_eq!(tbl.insert(id, 0x10_0000 + page), None);
+                    assert_eq!(tbl.alloc_pages(), 2);
+                    assert_eq!(tbl.delete(id), Some(0x10_0000 + page));
+                    assert_eq!(tbl.alloc_pages(), 1);
+                }
+            }
+        }
+        assert_eq!(allocated_leaf_pages(&tbl), 1);
+        assert_eq!(tbl.live_count(), 1);
+        assert_eq!(tbl.get(1), Some(0xBEEF));
+        assert_pages_track_live_slots(&tbl);
+
+        tbl.clear();
+        assert_eq!(tbl.alloc_pages(), 0);
+        assert_eq!(allocated_leaf_pages(&tbl), 0);
+    }
+
+    #[test]
+    fn randomized_page_reclamation_matches_btreemap_and_live_slot_invariant() {
+        let mut tbl = ObjPageTable::new();
+        let mut oracle: BTreeMap<u32, usize> = BTreeMap::new();
+
+        // Few offsets on few pages, so pages empty out and refill often.
+        let mut ids = Vec::new();
+        for &is_client in &[false, true] {
+            for &is_char_zone in &[false, true] {
+                for &page in &[0usize, 3, 9] {
+                    for &off in &[0usize, 77, 4095] {
+                        ids.push(reconstruct_object_id(ObjKey {
+                            is_client,
+                            is_char_zone,
+                            page,
+                            off,
+                        }));
+                    }
+                }
+            }
+        }
+
+        let mut state: u64 = 0xD1B5_4A32_D192_ED03;
+        let ops = if cfg!(miri) { 300usize } else { 4000usize };
+        for step in 0..ops {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let id = ids[(state as usize) % ids.len()];
+            if (state >> 40) % 5 < 2 {
+                let ptr = 0x40_0000 + step * 8;
+                assert_eq!(tbl.insert(id, ptr), oracle.insert(id, ptr), "insert step={step}");
+            } else {
+                assert_eq!(tbl.delete(id), oracle.remove(&id), "delete step={step}");
+            }
+            assert_eq!(tbl.live_count(), oracle.len(), "live_count step={step}");
+            if step % 16 == 0 {
+                assert_pages_track_live_slots(&tbl);
+                for &probe in &ids {
+                    assert_eq!(tbl.get(probe), oracle.get(&probe).copied(), "get step={step}");
+                }
+            }
+        }
+        assert_pages_track_live_slots(&tbl);
+        for id in oracle.keys().copied().collect::<Vec<_>>() {
+            assert!(tbl.delete(id).is_some());
+        }
+        assert_eq!(tbl.alloc_pages(), 0);
+        assert_eq!(allocated_leaf_pages(&tbl), 0);
     }
 }

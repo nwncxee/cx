@@ -25619,7 +25619,7 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayAddCharAtPos);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayAddCharAtPosFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
-    pub type GameObjectArrayDeleteIdFn = unsafe extern "C" fn(isize, u32) -> ();
+    pub type GameObjectArrayDeleteIdFn = unsafe extern "C" fn(isize, u32) -> u8;
     #[inline]
     pub fn game_object_array_delete_id() -> Option<GameObjectArrayDeleteIdFn> {
         let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayDeleteId);

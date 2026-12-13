@@ -1227,11 +1227,24 @@ pub struct GffStructKey {
     pub field_count: u32,
 }
 
+/// Outcome of [`GffIndexCache::probe`].
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+pub enum GffCacheProbe {
+    /// No entry for the struct.
+    Miss,
+    /// The struct was refused an index ([`GffIndexCache::insert_rejected`]).
+    Rejected,
+    /// The struct's index answered: a local field index or `GFF_NOT_FOUND`.
+    Hit(u32),
+}
+
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[derive(Clone, Debug)]
 struct GffCacheEntry {
     key: GffStructKey,
-    index: GffLabelIndex,
+    /// `None` remembers a struct whose index build was abandoned, so it is not rebuilt.
+    index: Option<GffLabelIndex>,
     last_used: u64,
 }
 
@@ -1289,22 +1302,47 @@ impl GffIndexCache {
         self.clock
     }
 
+    /// Look `(lo, hi)` up in the entry cached for `key`, telling a missing entry from a
+    /// struct that was refused an index.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
-    pub fn lookup(&mut self, key: GffStructKey, lo: u64, hi: u64) -> Option<u32> {
+    pub fn probe(&mut self, key: GffStructKey, lo: u64, hi: u64) -> GffCacheProbe {
         let mut i = 0;
         while i < self.entries.len() {
             if self.entries[i].key == key {
                 let now = self.next_timestamp();
                 self.entries[i].last_used = now;
-                return Some(self.entries[i].index.lookup_packed(lo, hi));
+                return match &self.entries[i].index {
+                    Some(index) => GffCacheProbe::Hit(index.lookup_packed(lo, hi)),
+                    None => GffCacheProbe::Rejected,
+                };
             }
             i += 1;
         }
-        None
+        GffCacheProbe::Miss
+    }
+
+    /// [`Self::probe`] reduced to the index's answer (`None` for a miss or a rejected struct).
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn lookup(&mut self, key: GffStructKey, lo: u64, hi: u64) -> Option<u32> {
+        match self.probe(key, lo, hi) {
+            GffCacheProbe::Hit(v) => Some(v),
+            GffCacheProbe::Miss | GffCacheProbe::Rejected => None,
+        }
     }
 
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn insert(&mut self, key: GffStructKey, index: GffLabelIndex) {
+        self.insert_entry(key, Some(index));
+    }
+
+    /// Remember that `key` must not be indexed; the entry takes an LRU slot like any other.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn insert_rejected(&mut self, key: GffStructKey) {
+        self.insert_entry(key, None);
+    }
+
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    fn insert_entry(&mut self, key: GffStructKey, index: Option<GffLabelIndex>) {
         if self.max_entries == 0 {
             return;
         }
@@ -1481,6 +1519,46 @@ mod tests {
         assert_eq!(cache.len(), 1);
         assert_eq!(cache.lookup(k1, a_lo, a_hi), None);
         assert_eq!(cache.lookup(k3, g_lo, g_hi), Some(3));
+    }
+
+    #[test]
+    fn cache_remembers_rejected_struct_and_replaces_it_on_insert() {
+        let key = |n: usize| GffStructKey {
+            gff_ptr: 0x1000,
+            header_ptr: 0x2000,
+            fields_ptr: 0x3000,
+            labels_ptr: 0x4000,
+            field_indices_ptr: 0x5000,
+            struct_data_offset: (n * 64) as u32,
+            field_count: 16,
+        };
+        let (lo, hi) = pack_gff_label(b"Tag");
+        let mut cache = GffIndexCache::new(2);
+        assert_eq!(cache.probe(key(0), lo, hi), GffCacheProbe::Miss);
+
+        cache.insert_rejected(key(0));
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.probe(key(0), lo, hi), GffCacheProbe::Rejected);
+        assert_eq!(cache.lookup(key(0), lo, hi), None);
+
+        // A rejected entry is an ordinary LRU entry: other keys miss, and it is evicted in turn.
+        let mut idx = GffLabelIndex::with_capacity_for(16).unwrap();
+        assert!(idx.insert_first(lo, hi, 3));
+        cache.insert(key(1), idx.clone());
+        assert_eq!(cache.probe(key(1), lo, hi), GffCacheProbe::Hit(3));
+        assert_eq!(cache.probe(key(0), lo, hi), GffCacheProbe::Rejected);
+        cache.insert(key(2), idx.clone());
+        assert_eq!(cache.len(), 2);
+        assert_eq!(cache.probe(key(1), lo, hi), GffCacheProbe::Miss);
+        assert_eq!(cache.probe(key(0), lo, hi), GffCacheProbe::Rejected);
+
+        // Inserting an index under a rejected key replaces the mark.
+        cache.insert(key(0), idx);
+        assert_eq!(cache.probe(key(0), lo, hi), GffCacheProbe::Hit(3));
+
+        cache.insert_rejected(key(2));
+        cache.invalidate_gff(0x1000);
+        assert!(cache.is_empty());
     }
 }
 

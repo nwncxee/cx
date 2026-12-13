@@ -9,14 +9,15 @@
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::sync::Arc;
-use alloc::vec;
+use alloc::vec::Vec;
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 
 use cx_core::gff_index::{
     GFF_CACHE_MAX_ENTRIES, GFF_INDEX_THRESHOLD, GFF_LABEL_BYTES, GFF_MAX_INDEX_FIELDS,
-    GFF_NOT_FOUND, GffIndexCache, GffLabelIndex, GffStructKey, gff_field_byte_offset,
-    gff_field_index_byte_offset, gff_label_byte_offset, gff_struct_byte_offset, pack_gff_label,
+    GFF_NOT_FOUND, GffCacheProbe, GffIndexCache, GffLabelIndex, GffStructKey,
+    gff_field_byte_offset, gff_field_index_byte_offset, gff_field_indices_span_valid,
+    gff_label_byte_offset, gff_label_hash_slot, gff_struct_byte_offset, pack_gff_label,
 };
 use cx_core::obj_table::{
     CLIENT_BIT, OBJ_ARRAY_BAD_ID, OBJ_ARRAY_SUCCESS, ObjPageTable, ObjTableRegistry, STRIPPED_MASK,
@@ -41,6 +42,22 @@ const MAX_SEED_NODES: usize = 1_000_000;
 
 /// Maximum buckets scanned while lazily seeding a pre-existing `CGameObjectArray`.
 const MAX_SEED_BUCKETS: usize = 4_194_304;
+
+/// Leaf pages one `CGameObjectArray` mirror may hold (32 KiB each, 64 MiB in total). A leaf page
+/// lives only while it holds a live object, but a server picks the IDs and can put every live
+/// object on its own page; past this cap the mirror is dropped and the array stays on stock.
+const OBJ_MIRROR_MAX_PAGES: usize = 2048;
+
+/// Largest `.tlk` image buffered for the fast path; a bigger file stays on stock. The stock
+/// `dialog.tlk` files are 12.2 to 13.6 MiB, so this leaves room for a custom TLK several
+/// times that size while a hostile one cannot pin `MAX_TLK_FILE_BYTES` per `CTlkFile`.
+const TLK_BUFFER_MAX_BYTES: usize = 64 * 1024 * 1024;
+const _: () = assert!(TLK_BUFFER_MAX_BYTES <= MAX_TLK_FILE_BYTES);
+
+/// Hash slots one `GffLabelIndex` build may visit per field of the struct. Labels are the
+/// server's to choose, so a build past the budget is abandoned and the struct stays on the
+/// inline scan. A table at most half full averages under 3 slots per insert.
+const GFF_BUILD_PROBES_PER_FIELD: usize = 8;
 
 /// Size in bytes of `CResRef` inside `STR_RES` (16 chars + NUL terminator).
 const STR_RES_RESREF_BYTES: usize = 17;
@@ -179,6 +196,9 @@ struct ObjCacheState {
     reg: ObjTableRegistry,
     /// Ref-counted set of `CGameObjectArray*` instances currently executing `~CGameObjectArray`.
     destroying: BTreeMap<usize, u32>,
+    /// Arrays whose mirror outgrew [`OBJ_MIRROR_MAX_PAGES`] (or could not be seeded within the
+    /// seed limits): lookups go to stock until the array is constructed, cleaned or destroyed.
+    stood_down: BTreeSet<usize>,
 }
 
 impl ObjCacheState {
@@ -186,6 +206,43 @@ impl ObjCacheState {
         Self {
             reg: ObjTableRegistry::new(),
             destroying: BTreeMap::new(),
+            stood_down: BTreeSet::new(),
+        }
+    }
+
+    #[inline]
+    fn is_stood_down(&self, array_ptr: usize) -> bool {
+        self.stood_down.contains(&array_ptr)
+    }
+
+    /// Drop `array_ptr`'s mirror and keep it on stock lookups for the rest of its life.
+    fn stand_down(&mut self, array_ptr: usize) {
+        self.reg.remove(array_ptr);
+        self.stood_down.insert(array_ptr);
+    }
+
+    /// Forget `array_ptr`'s mirror and stand-down mark after `CGameObjectArray::Clean`.
+    fn on_clean(&mut self, array_ptr: usize) {
+        self.reg.remove(array_ptr);
+        self.stood_down.remove(&array_ptr);
+    }
+
+    /// Mirror a successful engine add. `keep_existing` leaves an already mirrored ID untouched.
+    /// Server-chosen IDs can spread few objects over many leaf pages, so a mirror past the
+    /// page cap stands down.
+    fn mirror_add(&mut self, array_ptr: usize, id: u32, obj_ptr: usize, keep_existing: bool) {
+        if self.is_destroying(array_ptr) {
+            return;
+        }
+        let Some(tbl) = self.reg.get_mut(array_ptr) else {
+            return;
+        };
+        if keep_existing && tbl.get(id).is_some() {
+            return;
+        }
+        tbl.insert(id, obj_ptr);
+        if tbl.alloc_pages() > OBJ_MIRROR_MAX_PAGES {
+            self.stand_down(array_ptr);
         }
     }
 
@@ -196,12 +253,14 @@ impl ObjCacheState {
 
     fn begin_destroy(&mut self, array_ptr: usize) {
         self.reg.remove(array_ptr);
+        self.stood_down.remove(&array_ptr);
         let count = self.destroying.entry(array_ptr).or_insert(0);
         *count = count.saturating_add(1);
     }
 
     fn end_destroy(&mut self, array_ptr: usize) {
         self.reg.remove(array_ptr);
+        self.stood_down.remove(&array_ptr);
         if let Some(count) = self.destroying.get_mut(&array_ptr) {
             if *count <= 1 {
                 self.destroying.remove(&array_ptr);
@@ -213,6 +272,7 @@ impl ObjCacheState {
 
     fn on_construct(&mut self, array_ptr: usize) {
         self.destroying.remove(&array_ptr);
+        self.stood_down.remove(&array_ptr);
         self.reg.get_or_create(array_ptr).clear();
     }
 }
@@ -613,6 +673,14 @@ unsafe fn evict_file_pair(pair_ptr: *mut isize) {
     st.evict_file(f1);
 }
 
+/// `len` zero bytes, or `None` when the allocator cannot supply them.
+fn try_zeroed_bytes(len: usize) -> Option<Vec<u8>> {
+    let mut buf: Vec<u8> = Vec::new();
+    buf.try_reserve_exact(len).ok()?;
+    buf.resize(len, 0);
+    Some(buf)
+}
+
 /// Load a `CTlkFile*` (disk or memory-backed `CTlkResFile`) once into an owned [`TlkImage`].
 /// Must be called WITHOUT holding `TLK_STATE`.
 unsafe fn load_tlk_file_image(file_ptr: usize) -> Option<Arc<TlkImage>> {
@@ -629,7 +697,7 @@ unsafe fn load_tlk_file_image(file_ptr: usize) -> Option<Arc<TlkImage>> {
         return None;
     }
     let size = raw_size as usize;
-    if size > MAX_TLK_FILE_BYTES {
+    if size > TLK_BUFFER_MAX_BYTES {
         return None;
     }
 
@@ -637,7 +705,8 @@ unsafe fn load_tlk_file_image(file_ptr: usize) -> Option<Arc<TlkImage>> {
         return None;
     }
 
-    let mut buf = vec![0u8; size];
+    // Out of memory leaves the file on stock (the caller caches it as unusable).
+    let mut buf = try_zeroed_bytes(size)?;
     let got = unsafe { read_fn(file_ptr as isize, buf.as_mut_ptr().cast(), 1, size as u32) };
     if (got as usize) != size {
         return None;
@@ -1073,6 +1142,15 @@ fn init_obj_table(ctx: &mut HostContext<'_>) -> bool {
     true
 }
 
+/// Why a `CGameObjectArray` could not be seeded.
+#[derive(Copy, Clone, Debug, Eq, PartialEq)]
+enum ObjSeedError {
+    /// No bucket array yet, or a layout this build does not understand: retry on a later lookup.
+    NotReady,
+    /// Past a seed limit or the mirror page cap: the array stands down.
+    TooLarge,
+}
+
 /// Walk a `CGameObjectArray`'s live hash buckets once to build an initial [`ObjPageTable`] mirror.
 /// Buckets `0..array_size` hold IDs with bit 31 clear; buckets `array_size..allocated_buckets`
 /// hold IDs with bit 31 set (`CLIENT_BIT`).
@@ -1080,18 +1158,18 @@ unsafe fn seed_array_buckets_raw(
     buckets_ptr: usize,
     array_size: u32,
     allocated_buckets: u32,
-) -> Option<ObjPageTable> {
+) -> Result<ObjPageTable, ObjSeedError> {
     if buckets_ptr == 0 || array_size == 0 || allocated_buckets == 0 {
-        return None;
+        return Err(ObjSeedError::NotReady);
     }
     let valid_alloc =
         allocated_buckets == array_size || array_size.checked_mul(2) == Some(allocated_buckets);
     if !valid_alloc {
-        return None;
+        return Err(ObjSeedError::NotReady);
     }
     let total_buckets = allocated_buckets as usize;
     if total_buckets > MAX_SEED_BUCKETS {
-        return None;
+        return Err(ObjSeedError::TooLarge);
     }
     let half_size = array_size as usize;
     let base = core::ptr::with_exposed_provenance::<usize>(buckets_ptr);
@@ -1104,7 +1182,7 @@ unsafe fn seed_array_buckets_raw(
         let high_bit = if b >= half_size { CLIENT_BIT } else { 0 };
         while node_addr != 0 {
             if visited >= MAX_SEED_NODES {
-                return None;
+                return Err(ObjSeedError::TooLarge);
             }
             visited += 1;
 
@@ -1117,12 +1195,15 @@ unsafe fn seed_array_buckets_raw(
             let full_id = (stripped & STRIPPED_MASK) | high_bit;
             if obj_ptr != 0 {
                 tbl.insert(full_id, obj_ptr);
+                if tbl.alloc_pages() > OBJ_MIRROR_MAX_PAGES {
+                    return Err(ObjSeedError::TooLarge);
+                }
             }
             node_addr = next_node;
         }
     }
 
-    Some(tbl)
+    Ok(tbl)
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -1151,14 +1232,19 @@ impl ObjArrayOffsets {
     }
 }
 
-unsafe fn seed_array_with_offsets(array_ptr: isize, off: &ObjArrayOffsets) -> Option<ObjPageTable> {
+unsafe fn seed_array_with_offsets(
+    array_ptr: isize,
+    off: &ObjArrayOffsets,
+) -> Result<ObjPageTable, ObjSeedError> {
     if array_ptr == 0 {
-        return None;
+        return Err(ObjSeedError::NotReady);
     }
     let base = array_ptr as usize;
-    let buckets = unsafe { read_at::<isize>(base, off.buckets) }? as usize;
-    let array_size = unsafe { read_at::<u32>(base, off.array_size) }?;
-    let allocated = unsafe { read_at::<u32>(base, off.allocated_buckets) }?;
+    let read = |o: usize| unsafe { read_at::<u32>(base, o) }.ok_or(ObjSeedError::NotReady);
+    let buckets =
+        unsafe { read_at::<isize>(base, off.buckets) }.ok_or(ObjSeedError::NotReady)? as usize;
+    let array_size = read(off.array_size)?;
+    let allocated = read(off.allocated_buckets)?;
     unsafe { seed_array_buckets_raw(buckets, array_size, allocated) }
 }
 
@@ -1188,13 +1274,16 @@ unsafe fn obj_array_get_dispatch(
         NeedsSeed,
     }
 
-    // Fast hit path when `self_ptr` is already mirrored; skip mirror during teardown.
+    // Fast hit path when `self_ptr` is already mirrored; skip mirror during teardown and for
+    // an array that stood down.
     let step = {
         let st = obj_state().lock();
         if st.is_destroying(self_ptr as usize) {
             ObjLookupStep::Destroying
         } else if let Some(tbl) = st.reg.get(self_ptr as usize) {
             ObjLookupStep::Hit(tbl.get(id))
+        } else if st.is_stood_down(self_ptr as usize) {
+            ObjLookupStep::Destroying
         } else {
             ObjLookupStep::NeedsSeed
         }
@@ -1213,18 +1302,32 @@ unsafe fn obj_array_get_dispatch(
         ObjLookupStep::Hit(res) => res,
         ObjLookupStep::NeedsSeed => {
             // Pre-existing array created before hook install: seed once outside the lock.
-            let Some(seeded) = off.and_then(|o| unsafe { seed_array_with_offsets(self_ptr, o) })
-            else {
-                return if let Some(next) =
-                    unsafe { read_slot::<fns::GameObjectArrayGetGameObjectFn>(&OBJ_GET_SLOT) }
-                {
-                    unsafe { next(self_ptr, id, out_ptr) }
-                } else {
-                    OBJ_ARRAY_BAD_ID
-                };
+            let seed = match off {
+                Some(o) => unsafe { seed_array_with_offsets(self_ptr, o) },
+                None => Err(ObjSeedError::NotReady),
+            };
+            let seeded = match seed {
+                Ok(tbl) => tbl,
+                Err(why) => {
+                    if why == ObjSeedError::TooLarge {
+                        // Remember it: re-walking an oversized array on every lookup is the
+                        // cost the limits exist to avoid.
+                        let mut st = obj_state().lock();
+                        if !st.is_destroying(self_ptr as usize) {
+                            st.stand_down(self_ptr as usize);
+                        }
+                    }
+                    return if let Some(next) = unsafe {
+                        read_slot::<fns::GameObjectArrayGetGameObjectFn>(&OBJ_GET_SLOT)
+                    } {
+                        unsafe { next(self_ptr, id, out_ptr) }
+                    } else {
+                        OBJ_ARRAY_BAD_ID
+                    };
+                }
             };
             let mut st = obj_state().lock();
-            if st.is_destroying(self_ptr as usize) {
+            if st.is_destroying(self_ptr as usize) || st.is_stood_down(self_ptr as usize) {
                 drop(st);
                 return if let Some(next) =
                     unsafe { read_slot::<fns::GameObjectArrayGetGameObjectFn>(&OBJ_GET_SLOT) }
@@ -1284,12 +1387,9 @@ unsafe extern "C" fn on_obj_array_add_internal(
         && obj_ptr != 0
     {
         let assigned_id = unsafe { core::ptr::read_unaligned(id_ptr) };
-        let mut st = obj_state().lock();
-        if !st.is_destroying(self_ptr as usize)
-            && let Some(tbl) = st.reg.get_mut(self_ptr as usize)
-        {
-            tbl.insert(assigned_id, obj_ptr as usize);
-        }
+        obj_state()
+            .lock()
+            .mirror_add(self_ptr as usize, assigned_id, obj_ptr as usize, false);
     }
     rc
 }
@@ -1315,12 +1415,9 @@ unsafe extern "C" fn on_obj_array_add_external(
         && obj_ptr != 0
     {
         let assigned_id = unsafe { core::ptr::read_unaligned(id_ptr) };
-        let mut st = obj_state().lock();
-        if !st.is_destroying(self_ptr as usize)
-            && let Some(tbl) = st.reg.get_mut(self_ptr as usize)
-        {
-            tbl.insert(assigned_id, obj_ptr as usize);
-        }
+        obj_state()
+            .lock()
+            .mirror_add(self_ptr as usize, assigned_id, obj_ptr as usize, false);
     }
     rc
 }
@@ -1339,16 +1436,11 @@ unsafe extern "C" fn on_obj_array_add_at_pos(self_ptr: isize, id: u32, obj_ptr: 
         && self_ptr != 0
         && obj_ptr != 0
     {
-        let mut st = obj_state().lock();
-        if !st.is_destroying(self_ptr as usize)
-            && let Some(tbl) = st.reg.get_mut(self_ptr as usize)
-        {
-            // Preserve existing binding on duplicate-ID relocation (the relocated ID is inserted
-            // by the nested AddObjectAtPos call).
-            if tbl.get(id).is_none() {
-                tbl.insert(id, obj_ptr as usize);
-            }
-        }
+        // Preserve existing binding on duplicate-ID relocation (the relocated ID is inserted
+        // by the nested AddObjectAtPos call).
+        obj_state()
+            .lock()
+            .mirror_add(self_ptr as usize, id, obj_ptr as usize, true);
     }
     rc
 }
@@ -1367,13 +1459,9 @@ unsafe extern "C" fn on_obj_array_add_char_at_pos(self_ptr: isize, id: u32, obj_
         && self_ptr != 0
         && obj_ptr != 0
     {
-        let mut st = obj_state().lock();
-        if !st.is_destroying(self_ptr as usize)
-            && let Some(tbl) = st.reg.get_mut(self_ptr as usize)
-            && tbl.get(id).is_none()
-        {
-            tbl.insert(id, obj_ptr as usize);
-        }
+        obj_state()
+            .lock()
+            .mirror_add(self_ptr as usize, id, obj_ptr as usize, true);
     }
     rc
 }
@@ -1400,10 +1488,17 @@ unsafe extern "C" fn on_obj_array_delete_out(
     rc
 }
 
-unsafe extern "C" fn on_obj_array_delete_id(self_ptr: isize, id: u32) {
-    if let Some(next) = unsafe { read_slot::<fns::GameObjectArrayDeleteIdFn>(&OBJ_DEL_ID_SLOT) } {
-        unsafe { next(self_ptr, id) };
-    }
+/// `CGameObjectArray::Delete(unsigned int)` returns the `unsigned char` status of the two-argument
+/// overload it forwards to (the Windows export name carries the return type), so the next
+/// handler's value is passed through.
+unsafe extern "C" fn on_obj_array_delete_id(self_ptr: isize, id: u32) -> u8 {
+    let rc = if let Some(next) =
+        unsafe { read_slot::<fns::GameObjectArrayDeleteIdFn>(&OBJ_DEL_ID_SLOT) }
+    {
+        unsafe { next(self_ptr, id) }
+    } else {
+        OBJ_ARRAY_BAD_ID
+    };
 
     if OBJ_ARMED.load(Ordering::Acquire) && self_ptr != 0 {
         let mut st = obj_state().lock();
@@ -1411,6 +1506,7 @@ unsafe extern "C" fn on_obj_array_delete_id(self_ptr: isize, id: u32) {
             tbl.delete(id);
         }
     }
+    rc
 }
 
 unsafe extern "C" fn on_obj_array_clean(self_ptr: isize, count: u16) {
@@ -1418,7 +1514,7 @@ unsafe extern "C" fn on_obj_array_clean(self_ptr: isize, count: u16) {
         unsafe { next(self_ptr, count) };
     }
     if OBJ_ARMED.load(Ordering::Acquire) && self_ptr != 0 {
-        obj_state().lock().reg.remove(self_ptr as usize);
+        obj_state().lock().on_clean(self_ptr as usize);
     }
 }
 
@@ -1629,8 +1725,38 @@ unsafe fn gff_scan_struct_inline(
     GFF_NOT_FOUND
 }
 
+/// Per-process secret XORed into every label key before it reaches a [`GffLabelIndex`], on
+/// insert and on lookup alike, so colliding labels cannot be computed ahead of time. XOR is a
+/// bijection on `(lo, hi)`: distinct labels stay distinct and first-match order is unchanged.
+/// The index marks empty slots in its value array, so no key value is reserved.
+static GFF_LABEL_SEED: LazyGlobal<(u64, u64)> = LazyGlobal::new();
+
+#[inline]
+fn gff_label_seed() -> (u64, u64) {
+    *GFF_LABEL_SEED.get_or_init(crate::os_random::fresh_seed)
+}
+
+/// Slots `insert_first` visits for `(lo, hi)`: the walk from the key's home slot to the first
+/// empty slot or the key itself. Stops at `limit + 1`.
+#[inline]
+fn gff_probe_len(idx: &GffLabelIndex, lo: u64, hi: u64, limit: usize) -> usize {
+    let mut slot = gff_label_hash_slot(lo, hi, idx.cap, idx.mask);
+    let mut visited = 1usize;
+    while visited <= limit {
+        if idx.vals[slot] == GFF_NOT_FOUND || (idx.keys_lo[slot] == lo && idx.keys_hi[slot] == hi)
+        {
+            return visited;
+        }
+        slot = if slot + 1 < idx.cap { slot + 1 } else { 0 };
+        visited += 1;
+    }
+    visited
+}
+
 /// Build an open-addressed [`GffLabelIndex`] for a multi-field read-only struct in linear scan
-/// order (stopping on the first out-of-bounds entry to mirror engine behavior).
+/// order (stopping on the first out-of-bounds entry to mirror engine behavior). Keys are stored
+/// XORed with `seed`. Returns `None`, before allocating, when the struct's field-index span
+/// does not fit the table, and when the inserts visit more than `probe_budget` slots.
 unsafe fn gff_build_struct_index(
     fields_base: *const u8,
     labels_base: *const u8,
@@ -1640,11 +1766,16 @@ unsafe fn gff_build_struct_index(
     field_indices_bytes: u32,
     data_or_offset: u32,
     field_count: u32,
+    seed: (u64, u64),
+    probe_budget: usize,
 ) -> Option<GffLabelIndex> {
-    if field_indices_base.is_null() {
+    if field_indices_base.is_null()
+        || !gff_field_indices_span_valid(data_or_offset, field_count, field_indices_bytes)
+    {
         return None;
     }
     let mut idx = GffLabelIndex::with_capacity_for(field_count)?;
+    let mut probes_left = probe_budget;
     let mut local_idx = 0u32;
     while local_idx < field_count {
         let Some(idx_bo) = gff_field_index_byte_offset(
@@ -1666,6 +1797,12 @@ unsafe fn gff_build_struct_index(
             break;
         };
         let (lo, hi) = unsafe { read_raw_label_pair(labels_base, label_off) };
+        let (lo, hi) = (lo ^ seed.0, hi ^ seed.1);
+        let visited = gff_probe_len(&idx, lo, hi, probes_left);
+        if visited > probes_left {
+            return None;
+        }
+        probes_left -= visited;
         let _ = idx.insert_first(lo, hi, local_idx);
         local_idx += 1;
     }
@@ -1821,9 +1958,39 @@ unsafe fn gff_get_field_by_label_dispatch(
         field_count,
     };
 
-    if let Some(hit) = gff_state().lock().lookup(key, target_lo, target_hi) {
-        GFF_INDEX_HITS.fetch_add(1, Ordering::Relaxed);
-        return hit;
+    let inline_scan = || -> u32 {
+        GFF_INLINE_SCANS.fetch_add(1, Ordering::Relaxed);
+        unsafe {
+            gff_scan_struct_inline(
+                fields_p,
+                labels_p,
+                field_indices_p,
+                total_fields,
+                total_labels,
+                field_indices_bytes,
+                data_or_offset,
+                field_count,
+                target_lo,
+                target_hi,
+            )
+        }
+    };
+
+    // A span past the field-indices table is never indexed: the scan stops at its first
+    // out-of-bounds entry, and no table is allocated for a count the data does not back.
+    if !gff_field_indices_span_valid(data_or_offset, field_count, field_indices_bytes) {
+        return inline_scan();
+    }
+
+    let seed = gff_label_seed();
+    let (seeded_lo, seeded_hi) = (target_lo ^ seed.0, target_hi ^ seed.1);
+    match gff_state().lock().probe(key, seeded_lo, seeded_hi) {
+        GffCacheProbe::Hit(hit) => {
+            GFF_INDEX_HITS.fetch_add(1, Ordering::Relaxed);
+            return hit;
+        }
+        GffCacheProbe::Rejected => return inline_scan(),
+        GffCacheProbe::Miss => {}
     }
 
     // Build index outside SpinMutex, then publish into the bounded LRU cache.
@@ -1837,12 +2004,16 @@ unsafe fn gff_get_field_by_label_dispatch(
             field_indices_bytes,
             data_or_offset,
             field_count,
+            seed,
+            (field_count as usize).saturating_mul(GFF_BUILD_PROBES_PER_FIELD),
         )
     }) else {
-        return fallback();
+        // Over the probe budget: remember the struct so it is not rebuilt on every lookup.
+        gff_state().lock().insert_rejected(key);
+        return inline_scan();
     };
 
-    let res = idx.lookup_packed(target_lo, target_hi);
+    let res = idx.lookup_packed(seeded_lo, seeded_hi);
     gff_state().lock().insert(key, idx);
     GFF_INDEX_BUILDS.fetch_add(1, Ordering::Relaxed);
     res
@@ -2049,6 +2220,8 @@ mod tests {
                 field_indices.len() as u32,
                 0,
                 names.len() as u32,
+                (0, 0),
+                usize::MAX,
             )
         }
         .expect("build index");
@@ -2179,13 +2352,13 @@ mod edge_case_tests {
         assert_eq!(tbl.live_count(), 1);
 
         // Invalid bucket counts and null/zero inputs are rejected without dereferencing.
-        assert!(unsafe { seed_array_buckets_raw(0, 4, 4) }.is_none());
-        assert!(unsafe { seed_array_buckets_raw(srv_addr, 0, 4) }.is_none());
-        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 0) }.is_none());
-        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 2) }.is_none());
-        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 5) }.is_none());
-        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 12) }.is_none());
-        assert!(unsafe { seed_array_buckets_raw(srv_addr, (MAX_SEED_BUCKETS as u32) + 1, (MAX_SEED_BUCKETS as u32) + 1) }.is_none());
+        assert!(unsafe { seed_array_buckets_raw(0, 4, 4) }.is_err());
+        assert!(unsafe { seed_array_buckets_raw(srv_addr, 0, 4) }.is_err());
+        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 0) }.is_err());
+        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 2) }.is_err());
+        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 5) }.is_err());
+        assert!(unsafe { seed_array_buckets_raw(srv_addr, 4, 12) }.is_err());
+        assert!(unsafe { seed_array_buckets_raw(srv_addr, (MAX_SEED_BUCKETS as u32) + 1, (MAX_SEED_BUCKETS as u32) + 1) }.is_err());
     }
 
     #[test]
@@ -2353,6 +2526,8 @@ mod edge_case_tests {
                 field_indices.len() as u32,
                 0,
                 2,
+                (0, 0),
+                usize::MAX,
             )
         }
         .expect("build index");
@@ -2453,6 +2628,7 @@ mod host_hook_tests {
                 let mut obj = obj_state().lock();
                 obj.reg.clear();
                 obj.destroying.clear();
+                obj.stood_down.clear();
             }
             {
                 gff_state().lock().clear();
@@ -2557,7 +2733,12 @@ mod host_hook_tests {
         OBJ_ARRAY_SUCCESS
     }
 
-    unsafe extern "C" fn mock_obj_del_id(_self_ptr: isize, _id: u32) {}
+    /// Status the mock `Delete(id)` returns, distinct from both engine codes.
+    const MOCK_OBJ_DEL_ID_RET: u8 = 0x5C;
+
+    unsafe extern "C" fn mock_obj_del_id(_self_ptr: isize, _id: u32) -> u8 {
+        MOCK_OBJ_DEL_ID_RET
+    }
 
     unsafe extern "C" fn mock_obj_ctor(self_ptr: isize, _client_mode: i32) -> isize {
         self_ptr
@@ -2700,7 +2881,11 @@ mod host_hook_tests {
             OBJ_ARRAY_SUCCESS
         );
         assert_eq!(deleted, 0x1003);
-        unsafe { on_obj_array_delete_id(arr_ptr, 0x2B) };
+        // Delete(id) hands the next handler's status back unchanged.
+        assert_eq!(
+            unsafe { on_obj_array_delete_id(arr_ptr, 0x2B) },
+            MOCK_OBJ_DEL_ID_RET
+        );
         assert_eq!(
             unsafe { obj_array_get_dispatch(arr_ptr, 3, &raw mut out, Some(&MOCK_OBJ_OFF)) },
             OBJ_ARRAY_BAD_ID
@@ -3498,5 +3683,467 @@ mod host_hook_tests {
         assert_eq!(TLK_FETCH_ORIG_CALLS.load(Ordering::Acquire), 1);
         assert_eq!(OBJ_GET_ORIG_CALLS.load(Ordering::Acquire), 1);
         assert_eq!(GFF_ORIG_CALLS.load(Ordering::Acquire), 1);
+    }
+
+    // ---- Security bounds: mirror page cap, GFF index build budget, TLK buffer cap ---------
+
+    #[test]
+    fn obj_mirror_churn_keeps_one_leaf_page_with_knob_off() {
+        let _guard = PerfTablesTestGuard::new();
+        let _s_pos = MockHookSlot::new(&OBJ_ADD_POS_SLOT, mock_obj_add_pos as *const ());
+        let _s_del = MockHookSlot::new(&OBJ_DEL_OUT_SLOT, mock_obj_del_out as *const ());
+        let _s_did = MockHookSlot::new(&OBJ_DEL_ID_SLOT, mock_obj_del_id as *const ());
+        let _s_ctr = MockHookSlot::new(&OBJ_CTOR_SLOT, mock_obj_ctor as *const ());
+        OBJ_ARMED.store(true, Ordering::Release);
+        // The add/delete hooks mirror while `perf.obj_table` is off; the bound holds there too.
+        OBJ_ENABLED.store(false, Ordering::Release);
+
+        let arr_ptr = 0x00C0_FFEE_0000isize;
+        assert_eq!(unsafe { on_obj_array_ctor(arr_ptr, 1) }, arr_ptr);
+        assert_eq!(
+            unsafe { on_obj_array_add_at_pos(arr_ptr, 1, 0xBEEF) },
+            OBJ_ARRAY_SUCCESS
+        );
+
+        let pages = if cfg!(miri) { 24u32 } else { 5000u32 };
+        let mut deleted = 0isize;
+        for page in 1..=pages {
+            let id = (page << 12) | 7;
+            assert_eq!(
+                unsafe { on_obj_array_add_at_pos(arr_ptr, id, 0x10_0000 + page as isize) },
+                OBJ_ARRAY_SUCCESS
+            );
+            if page % 2 == 0 {
+                unsafe { on_obj_array_delete_id(arr_ptr, id) };
+            } else {
+                unsafe { on_obj_array_delete_out(arr_ptr, id, &raw mut deleted) };
+            }
+            let st = obj_state().lock();
+            assert_eq!(st.reg.get(arr_ptr as usize).map(|t| t.alloc_pages()), Some(1));
+        }
+        let st = obj_state().lock();
+        let tbl = st.reg.get(arr_ptr as usize).expect("mirror kept");
+        assert_eq!(tbl.live_count(), 1);
+        assert_eq!(tbl.get(1), Some(0xBEEF));
+        assert!(!st.is_stood_down(arr_ptr as usize));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "allocates the full page cap")]
+    fn obj_mirror_stands_down_past_page_cap_until_array_is_rebuilt() {
+        let _guard = PerfTablesTestGuard::new();
+        OBJ_GET_ORIG_CALLS.store(0, Ordering::Release);
+        let _s_get = MockHookSlot::new(&OBJ_GET_SLOT, mock_obj_get as *const ());
+        let _s_pos = MockHookSlot::new(&OBJ_ADD_POS_SLOT, mock_obj_add_pos as *const ());
+        let _s_did = MockHookSlot::new(&OBJ_DEL_ID_SLOT, mock_obj_del_id as *const ());
+        let _s_ctr = MockHookSlot::new(&OBJ_CTOR_SLOT, mock_obj_ctor as *const ());
+        OBJ_ARMED.store(true, Ordering::Release);
+
+        // No bucket array: a lookup that reaches the seeder finds nothing to walk.
+        let arr_mem = MockObjArray {
+            buckets: 0,
+            array_size: 0,
+            allocated_buckets: 0,
+        };
+        let arr_ptr = (&raw const arr_mem).expose_provenance() as isize;
+        assert_eq!(unsafe { on_obj_array_ctor(arr_ptr, 1) }, arr_ptr);
+
+        // One live object per leaf page, up to the cap: still mirrored.
+        for page in 0..OBJ_MIRROR_MAX_PAGES as u32 {
+            assert_eq!(
+                unsafe { on_obj_array_add_at_pos(arr_ptr, page << 12, 0x1000 + page as isize) },
+                OBJ_ARRAY_SUCCESS
+            );
+        }
+        assert_eq!(
+            obj_state().lock().reg.get(arr_ptr as usize).map(|t| t.alloc_pages()),
+            Some(OBJ_MIRROR_MAX_PAGES)
+        );
+        let mut out = 0isize;
+        assert_eq!(
+            unsafe { obj_array_get_dispatch(arr_ptr, 5 << 12, &raw mut out, Some(&MOCK_OBJ_OFF)) },
+            OBJ_ARRAY_SUCCESS
+        );
+        assert_eq!(out, 0x1005);
+        assert_eq!(OBJ_GET_ORIG_CALLS.load(Ordering::Acquire), 0);
+
+        // The next page drops the mirror; lookups, adds and deletes go to stock from here on.
+        let over = (OBJ_MIRROR_MAX_PAGES as u32) << 12;
+        assert_eq!(
+            unsafe { on_obj_array_add_at_pos(arr_ptr, over, 0x9000) },
+            OBJ_ARRAY_SUCCESS
+        );
+        {
+            let st = obj_state().lock();
+            assert!(st.reg.get(arr_ptr as usize).is_none());
+            assert!(st.is_stood_down(arr_ptr as usize));
+        }
+        assert_eq!(
+            unsafe { obj_array_get_dispatch(arr_ptr, 5 << 12, &raw mut out, Some(&MOCK_OBJ_OFF)) },
+            OBJ_ARRAY_SUCCESS
+        );
+        assert_eq!(out, MOCK_OBJ_FALLBACK_PTR);
+        assert_eq!(OBJ_GET_ORIG_CALLS.load(Ordering::Acquire), 1);
+        assert_eq!(stats_snapshot().obj_seeds, 0);
+        assert_eq!(
+            unsafe { on_obj_array_add_at_pos(arr_ptr, 3, 0x9003) },
+            OBJ_ARRAY_SUCCESS
+        );
+        assert_eq!(
+            unsafe { on_obj_array_delete_id(arr_ptr, over) },
+            MOCK_OBJ_DEL_ID_RET
+        );
+        assert!(obj_state().lock().reg.get(arr_ptr as usize).is_none());
+
+        // Clean forgets the mark; a fresh array at the address is mirrored again.
+        unsafe { on_obj_array_clean(arr_ptr, 0) };
+        assert!(!obj_state().lock().is_stood_down(arr_ptr as usize));
+        obj_state().lock().stand_down(arr_ptr as usize);
+        assert_eq!(unsafe { on_obj_array_ctor(arr_ptr, 1) }, arr_ptr);
+        let st = obj_state().lock();
+        assert!(!st.is_stood_down(arr_ptr as usize));
+        assert_eq!(st.reg.get(arr_ptr as usize).map(|t| t.alloc_pages()), Some(0));
+    }
+
+    #[test]
+    #[cfg_attr(miri, ignore = "allocates the full page cap")]
+    fn obj_seed_over_page_cap_stands_array_down() {
+        let _guard = PerfTablesTestGuard::new();
+        OBJ_GET_ORIG_CALLS.store(0, Ordering::Release);
+        let _s_get = MockHookSlot::new(&OBJ_GET_SLOT, mock_obj_get as *const ());
+        OBJ_ARMED.store(true, Ordering::Release);
+
+        // One chain of live objects, each on its own leaf page, one page past the cap.
+        let n = OBJ_MIRROR_MAX_PAGES + 1;
+        let mut nodes: Vec<MockObjNode> = (0..n)
+            .map(|i| MockObjNode {
+                stripped_id: (i as u32) << 12,
+                _pad: 0,
+                obj_ptr: 0x1000 + i,
+                next: 0,
+            })
+            .collect();
+        let base = nodes.as_mut_ptr();
+        for i in 0..n - 1 {
+            unsafe { (*base.add(i)).next = base.add(i + 1).expose_provenance() };
+        }
+        let mut buckets = [0usize; 4];
+        buckets[0] = base.expose_provenance();
+        let buckets_addr = buckets.as_ptr().expose_provenance();
+
+        assert_eq!(
+            unsafe { seed_array_buckets_raw(buckets_addr, 4, 4) }.err(),
+            Some(ObjSeedError::TooLarge)
+        );
+        assert_eq!(
+            unsafe { seed_array_buckets_raw(0, 4, 4) }.err(),
+            Some(ObjSeedError::NotReady)
+        );
+
+        let arr_mem = MockObjArray {
+            buckets: buckets_addr as isize,
+            array_size: 4,
+            allocated_buckets: 4,
+        };
+        let arr_ptr = (&raw const arr_mem).expose_provenance() as isize;
+        let mut out = 0isize;
+        for calls in 1..=2 {
+            assert_eq!(
+                unsafe { obj_array_get_dispatch(arr_ptr, 0, &raw mut out, Some(&MOCK_OBJ_OFF)) },
+                OBJ_ARRAY_SUCCESS
+            );
+            assert_eq!(out, MOCK_OBJ_FALLBACK_PTR);
+            assert_eq!(OBJ_GET_ORIG_CALLS.load(Ordering::Acquire), calls);
+            let st = obj_state().lock();
+            assert!(st.is_stood_down(arr_ptr as usize));
+            assert!(st.reg.get(arr_ptr as usize).is_none());
+        }
+        assert_eq!(stats_snapshot().obj_seeds, 0);
+    }
+
+    /// A read-only GFF with one struct whose fields carry the given raw 16-byte labels.
+    struct RawLabelGff {
+        header: [u8; 56],
+        structs: Vec<u8>,
+        fields: Vec<u8>,
+        labels: Vec<u8>,
+        field_indices: Vec<u8>,
+    }
+
+    impl RawLabelGff {
+        fn build(raw_labels: &[[u8; GFF_LABEL_BYTES]]) -> Self {
+            let n = raw_labels.len();
+            let mut header = [0u8; 56];
+            header[0x0c..0x10].copy_from_slice(&1u32.to_le_bytes());
+            header[0x14..0x18].copy_from_slice(&(n as u32).to_le_bytes());
+            header[0x1c..0x20].copy_from_slice(&(n as u32).to_le_bytes());
+            header[0x2c..0x30].copy_from_slice(&((n * 4) as u32).to_le_bytes());
+            let mut structs = vec![0u8; 12];
+            structs[8..12].copy_from_slice(&(n as u32).to_le_bytes());
+            let mut labels = vec![0u8; n * GFF_LABEL_BYTES];
+            let mut fields = vec![0u8; n * 12];
+            let mut field_indices = vec![0u8; n * 4];
+            for (i, raw) in raw_labels.iter().enumerate() {
+                labels[i * GFF_LABEL_BYTES..(i + 1) * GFF_LABEL_BYTES].copy_from_slice(raw);
+                fields[i * 12 + 4..i * 12 + 8].copy_from_slice(&(i as u32).to_le_bytes());
+                field_indices[i * 4..i * 4 + 4].copy_from_slice(&(i as u32).to_le_bytes());
+            }
+            Self {
+                header,
+                structs,
+                fields,
+                labels,
+                field_indices,
+            }
+        }
+
+        unsafe fn build_index(&self, seed: (u64, u64), probe_budget: usize) -> Option<GffLabelIndex> {
+            let n = (self.fields.len() / 12) as u32;
+            unsafe {
+                gff_build_struct_index(
+                    self.fields.as_ptr(),
+                    self.labels.as_ptr(),
+                    self.field_indices.as_ptr(),
+                    n,
+                    n,
+                    self.field_indices.len() as u32,
+                    0,
+                    n,
+                    seed,
+                    probe_budget,
+                )
+            }
+        }
+
+        unsafe fn inline_scan(&self, lo: u64, hi: u64) -> u32 {
+            let n = (self.fields.len() / 12) as u32;
+            unsafe {
+                gff_scan_struct_inline(
+                    self.fields.as_ptr(),
+                    self.labels.as_ptr(),
+                    self.field_indices.as_ptr(),
+                    n,
+                    n,
+                    self.field_indices.len() as u32,
+                    0,
+                    n,
+                    lo,
+                    hi,
+                )
+            }
+        }
+    }
+
+    /// `n` distinct raw labels that all land in hash slot 0 of an `n`-field index under `seed`.
+    fn colliding_raw_labels(seed: (u64, u64), n: usize) -> Vec<[u8; GFF_LABEL_BYTES]> {
+        let cap = GffLabelIndex::with_capacity_for(n as u32).expect("capacity").cap;
+        let mut out = Vec::new();
+        let mut key_lo = 1u64;
+        while out.len() < n {
+            if gff_label_hash_slot(key_lo, 0, cap, cap - 1) == 0 {
+                // The index stores `raw ^ seed`, so the raw label is `key ^ seed`.
+                let mut raw = [0u8; GFF_LABEL_BYTES];
+                raw[..8].copy_from_slice(&(key_lo ^ seed.0).to_le_bytes());
+                raw[8..].copy_from_slice(&seed.1.to_le_bytes());
+                out.push(raw);
+            }
+            key_lo += 1;
+        }
+        out
+    }
+
+    fn raw_label_pair(raw: &[u8; GFF_LABEL_BYTES]) -> (u64, u64) {
+        unsafe { read_raw_label_pair(raw.as_ptr(), 0) }
+    }
+
+    #[test]
+    fn gff_index_build_abandons_colliding_labels_and_a_secret_seed_spreads_them() {
+        const N: usize = 64;
+        let known = (0x0123_4567_89AB_CDEF_u64, 0x0F1E_2D3C_4B5A_6978_u64);
+        let secret = (0x9E37_79B9_7F4A_7C15_u64, 0xC2B2_AE3D_27D4_EB4F_u64);
+        let mut raw = colliding_raw_labels(known, N);
+        raw[40] = raw[7]; // duplicate label: the first field wins
+        let gff = RawLabelGff::build(&raw);
+        let budget = N * GFF_BUILD_PROBES_PER_FIELD;
+
+        // Labels computed against a known seed pile into one probe chain (N^2 / 2 slots).
+        assert!(unsafe { gff.build_index(known, budget) }.is_none());
+        assert!(unsafe { gff.build_index(known, N * N / 2 - N) }.is_none());
+
+        // Against a seed the label author did not know, the same labels index within budget
+        // and answer exactly like the inline scan, duplicates included.
+        let spread = unsafe { gff.build_index(secret, budget) }.expect("builds within budget");
+        // With no budget the colliding build still completes with the same answers.
+        let piled = unsafe { gff.build_index(known, usize::MAX) }.expect("unbounded build");
+        for (i, label) in raw.iter().enumerate() {
+            let (lo, hi) = raw_label_pair(label);
+            let expected = if i == 40 { 7 } else { i as u32 };
+            assert_eq!(unsafe { gff.inline_scan(lo, hi) }, expected);
+            assert_eq!(spread.lookup_packed(lo ^ secret.0, hi ^ secret.1), expected);
+            assert_eq!(piled.lookup_packed(lo ^ known.0, hi ^ known.1), expected);
+        }
+        let (lo, hi) = pack_gff_label(b"Absent");
+        assert_eq!(spread.lookup_packed(lo ^ secret.0, hi ^ secret.1), GFF_NOT_FOUND);
+    }
+
+    #[test]
+    fn gff_index_build_rejects_span_past_field_indices_table() {
+        let raw: Vec<[u8; GFF_LABEL_BYTES]> = (0..16u8).map(|i| [b'A' + i; 16]).collect();
+        let gff = RawLabelGff::build(&raw);
+        let build = |data_or_offset: u32, field_count: u32, indices_bytes: u32| unsafe {
+            gff_build_struct_index(
+                gff.fields.as_ptr(),
+                gff.labels.as_ptr(),
+                gff.field_indices.as_ptr(),
+                16,
+                16,
+                indices_bytes,
+                data_or_offset,
+                field_count,
+                (0, 0),
+                usize::MAX,
+            )
+        };
+        assert!(build(0, 16, 64).is_some());
+        // A field count the table does not back, an offset past it, and a wrapping offset.
+        assert!(build(0, GFF_MAX_INDEX_FIELDS, 64).is_none());
+        assert!(build(0, 17, 64).is_none());
+        assert!(build(4, 16, 64).is_none());
+        assert!(build(u32::MAX - 3, 16, 64).is_none());
+    }
+
+    #[test]
+    fn gff_label_seed_is_stable_within_the_process() {
+        let seed = gff_label_seed();
+        assert_eq!(seed, gff_label_seed());
+    }
+
+    #[test]
+    fn gff_hooks_remember_abandoned_build_and_skip_index_for_invalid_span() {
+        let _guard = PerfTablesTestGuard::new();
+        GFF_ORIG_CALLS.store(0, Ordering::Release);
+        let _s_get = MockHookSlot::new(&GFF_GET_FIELD_SLOT, mock_gff_get_field as *const ());
+        GFF_ARMED.store(true, Ordering::Release);
+
+        // 64 labels colliding under this process's seed, with an ordinary label at field 5.
+        const N: usize = 64;
+        let mut raw = colliding_raw_labels(gff_label_seed(), N);
+        raw[5] = [0u8; GFF_LABEL_BYTES];
+        raw[5][..3].copy_from_slice(b"Tag");
+        let mut syn = RawLabelGff::build(&raw);
+        let gff_cell = UnsafeCell::new(MockResGff {
+            header: syn.header.as_mut_ptr().expose_provenance() as isize,
+            structs: syn.structs.as_ptr().expose_provenance() as isize,
+            fields: syn.fields.as_ptr().expose_provenance() as isize,
+            labels: syn.labels.as_ptr().expose_provenance() as isize,
+            field_indices: syn.field_indices.as_ptr().expose_provenance() as isize,
+            read_only: 1,
+            _pad: 0,
+        });
+        let gff_ptr = gff_cell.get().expose_provenance() as isize;
+        let s0_idx = 0u32;
+        let s0_ptr = (&raw const s0_idx).expose_provenance() as isize;
+        let key = GffStructKey {
+            gff_ptr: gff_ptr as usize,
+            header_ptr: syn.header.as_ptr().expose_provenance(),
+            fields_ptr: syn.fields.as_ptr().expose_provenance(),
+            labels_ptr: syn.labels.as_ptr().expose_provenance(),
+            field_indices_ptr: syn.field_indices.as_ptr().expose_provenance(),
+            struct_data_offset: 0,
+            field_count: N as u32,
+        };
+        let query = |label: &[u8]| {
+            let mut c_label = label.to_vec();
+            c_label.push(0);
+            unsafe {
+                gff_get_field_by_label_dispatch(
+                    gff_ptr,
+                    s0_ptr,
+                    c_label.as_mut_ptr(),
+                    Some(&MOCK_GFF_OFF),
+                )
+            }
+        };
+
+        // The build blows its probe budget: the struct is answered by the inline scan, the
+        // refusal is cached, and later lookups do not build again.
+        assert_eq!(query(b"Tag"), 5);
+        assert_eq!(stats_snapshot().gff_index_builds, 0);
+        assert_eq!(stats_snapshot().gff_inline_scans, 1);
+        assert_eq!(gff_state().lock().probe(key, 0, 0), GffCacheProbe::Rejected);
+        assert_eq!(query(b"Absent"), GFF_NOT_FOUND);
+        assert_eq!(query(b"Tag"), 5);
+        assert_eq!(stats_snapshot().gff_index_builds, 0);
+        assert_eq!(stats_snapshot().gff_inline_scans, 3);
+        assert_eq!(gff_state().lock().len(), 1);
+
+        // A struct whose field-index span overruns the table is scanned inline and never
+        // cached or indexed.
+        invalidate_gff_ptr(gff_ptr);
+        assert!(gff_state().lock().is_empty());
+        syn.header[0x2c..0x30].copy_from_slice(&((N as u32) * 4 - 4).to_le_bytes());
+        assert_eq!(query(b"Tag"), 5);
+        assert_eq!(query(b"Absent"), GFF_NOT_FOUND);
+        assert!(gff_state().lock().is_empty());
+        assert_eq!(stats_snapshot().gff_index_builds, 0);
+        assert_eq!(stats_snapshot().gff_inline_scans, 5);
+        assert_eq!(GFF_ORIG_CALLS.load(Ordering::Acquire), 0);
+        assert_eq!(stats_snapshot().gff_fallbacks, 0);
+    }
+
+    static OVERSIZE_TLK_IO_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    unsafe extern "C" fn mock_exo_file_get_size_over_cap(_file: isize) -> i32 {
+        (TLK_BUFFER_MAX_BYTES + 1) as i32
+    }
+
+    unsafe extern "C" fn mock_exo_file_seek_beg_counting(_file: isize) -> i32 {
+        OVERSIZE_TLK_IO_CALLS.fetch_add(1, Ordering::Relaxed);
+        1
+    }
+
+    unsafe extern "C" fn mock_exo_file_read_counting(
+        _file: isize,
+        _dst: *mut c_void,
+        _elem_size: u32,
+        _count: u32,
+    ) -> u32 {
+        OVERSIZE_TLK_IO_CALLS.fetch_add(1, Ordering::Relaxed);
+        0
+    }
+
+    #[test]
+    fn tlk_image_over_buffer_cap_or_unallocatable_stays_on_stock() {
+        let _guard = PerfTablesTestGuard::new();
+        OVERSIZE_TLK_IO_CALLS.store(0, Ordering::Release);
+        FN_EXO_FILE_GET_SIZE.store(
+            (mock_exo_file_get_size_over_cap as *const c_void).cast_mut(),
+            Ordering::Release,
+        );
+        FN_EXO_FILE_SEEK_BEG.store(
+            (mock_exo_file_seek_beg_counting as *const c_void).cast_mut(),
+            Ordering::Release,
+        );
+        FN_EXO_FILE_READ.store(
+            (mock_exo_file_read_counting as *const c_void).cast_mut(),
+            Ordering::Release,
+        );
+
+        // One byte over the cap: refused before any seek, read or allocation, then cached as
+        // unusable so the fetch hook leaves the file to stock.
+        assert!(unsafe { get_or_load_tlk_image(0x7711_0000) }.is_none());
+        assert_eq!(OVERSIZE_TLK_IO_CALLS.load(Ordering::Acquire), 0);
+        assert!(matches!(
+            tlk_state().lock().files.get(&0x7711_0000),
+            Some(CachedTlkFile::Unusable)
+        ));
+
+        // The buffer allocation is fallible: a size no allocator can supply is `None`, not an abort.
+        assert!(try_zeroed_bytes(usize::MAX).is_none());
+        assert!(try_zeroed_bytes(isize::MAX as usize).is_none());
+        assert_eq!(try_zeroed_bytes(0).map(|b| b.len()), Some(0));
+        let buf = try_zeroed_bytes(4096).expect("small buffer");
+        assert_eq!(buf.len(), 4096);
+        assert!(buf.iter().all(|&b| b == 0));
     }
 }

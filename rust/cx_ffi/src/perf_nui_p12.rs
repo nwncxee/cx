@@ -80,9 +80,9 @@ pub unsafe extern "C" fn cxrs_nui_fast_solver_init(
         })
     }
     .unwrap_or(false);
-    if ok {
-        unsafe { core::ptr::write_unaligned(out_origs.cast::<[usize; 5]>(), origs) };
-    }
+    // Written on failure too: a thunk that was prepared before a later hook failed must still
+    // get its trampoline (`cx_kiwi_set_origs`), or it would drop the engine's call.
+    unsafe { core::ptr::write_unaligned(out_origs.cast::<[usize; 5]>(), origs) };
     u8::from(ok)
 }
 
@@ -520,7 +520,7 @@ mod tests {
             assert_eq!(suggest(0, 0, 42.0, null_mut()), CX_KIWI_CALL_ORIG);
             post_check(0);
 
-            // Partial-null init guards (never writes out_origs when init fails)
+            // Null-pointer guards return before touching out_origs.
             let thunks = [0x10usize, 0x20, 0x30, 0x40, 0x50];
             let mut origs = [0xAAusize; 5];
             assert_eq!(
@@ -537,6 +537,7 @@ mod tests {
                 ),
                 0
             );
+            assert_eq!(origs, [0xAAusize; 5]);
             assert_eq!(
                 cxrs_nui_fast_solver_init(
                     null_mut(),
@@ -547,7 +548,9 @@ mod tests {
                 ),
                 0
             );
-            assert_eq!(origs, [0xAAusize; 5]);
+            // A failed init still reports its trampolines (none prepared here), so the caller can
+            // always hand them to cx_kiwi_set_origs and a prepared thunk never lacks its original.
+            assert_eq!(origs, [0usize; 5]);
 
             // Unaligned thunks/origs buffers on init
             let mut raw_th = [0u8; core::mem::size_of::<[usize; 5]>() + 1];
@@ -563,7 +566,8 @@ mod tests {
                 ),
                 0
             );
-            assert!(raw_og.iter().all(|&b| b == 0x55));
+            assert_eq!(raw_og[0], 0x55);
+            assert!(raw_og[1..].iter().all(|&b| b == 0));
 
             // Non-null status (including unaligned) + reset semantics
             let mut st = NuiFastSolverStatus {

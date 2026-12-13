@@ -91,6 +91,10 @@ pub struct NameHashTable {
     pub spans: Vec<NameSpan>,
     pub buckets: Vec<i32>,
     pub hashes: Vec<u64>,
+    /// Hash seed, fixed for the table's lifetime.
+    pub seed: u64,
+    /// Linear-probe steps spent by successful [`NameHashTable::push_entry`] calls (saturating).
+    pub probe_steps: usize,
 }
 
 /// Structural fingerprint of a live `C2DA` instance used to detect reloads or pointer reuse.
@@ -152,6 +156,12 @@ pub struct TwoDaIndex {
     pub has_float_cache: bool,
     pub int_cells: Vec<TwoDaIntCell>,
     pub float_cells: Vec<TwoDaFloatCell>,
+    /// The name index could not be built for this fingerprint; the entry only records that.
+    pub names_failed: bool,
+    /// The integer cells (or the integer default) could not be cached for this fingerprint.
+    pub int_failed: bool,
+    /// The float cells could not be cached for this fingerprint.
+    pub float_failed: bool,
 }
 
 /// Outcome of [`TwoDaSlotTable::allocate_slot`].
@@ -376,43 +386,48 @@ verus! {
         (((a as int) * (b as int)) % ((u64::MAX as int) + 1)) as u64
     }
 
-    pub open spec fn spec_fnv1a_lower_prefix(bytes: Seq<u8>, len: int) -> u64
+    pub open spec fn spec_fnv1a_lower_prefix(seed: u64, bytes: Seq<u8>, len: int) -> u64
         decreases if len > 0 { len } else { 0 },
     {
         if len <= 0 {
-            0xCBF2_9CE4_8422_2325u64
+            0xCBF2_9CE4_8422_2325u64 ^ seed
         } else {
-            let prev = spec_fnv1a_lower_prefix(bytes, len - 1);
+            let prev = spec_fnv1a_lower_prefix(seed, bytes, len - 1);
             let b = spec_ascii_lower(bytes[len - 1]);
             spec_mul64(prev ^ (b as u64), 0x0000_0100_0000_01B3u64)
         }
     }
 
-    pub open spec fn spec_fnv1a_lower(bytes: Seq<u8>) -> u64 {
-        spec_fnv1a_lower_prefix(bytes, bytes.len() as int)
+    pub open spec fn spec_hash_finish(h: u64) -> u64 {
+        let x = spec_mul64(h ^ (h >> 32), 0x9E37_79B9_7F4A_7C15u64);
+        x ^ (x >> 29)
     }
 
-    pub proof fn lemma_fnv1a_lower_prefix_case_invariant(a: Seq<u8>, b: Seq<u8>, len: int)
+    pub open spec fn spec_fnv1a_lower(seed: u64, bytes: Seq<u8>) -> u64 {
+        spec_hash_finish(spec_fnv1a_lower_prefix(seed, bytes, bytes.len() as int))
+    }
+
+    pub proof fn lemma_fnv1a_lower_prefix_case_invariant(seed: u64, a: Seq<u8>, b: Seq<u8>, len: int)
         requires
             0 <= len <= a.len(),
             len <= b.len(),
             forall|i: int| 0 <= i < len ==> spec_ascii_lower(a[i]) == spec_ascii_lower(b[i]),
         ensures
-            spec_fnv1a_lower_prefix(a, len) == spec_fnv1a_lower_prefix(b, len),
+            spec_fnv1a_lower_prefix(seed, a, len) == spec_fnv1a_lower_prefix(seed, b, len),
         decreases len,
     {
         if len > 0 {
-            lemma_fnv1a_lower_prefix_case_invariant(a, b, len - 1);
+            lemma_fnv1a_lower_prefix_case_invariant(seed, a, b, len - 1);
         }
     }
 
-    pub proof fn lemma_fnv1a_lower_case_invariant(a: Seq<u8>, b: Seq<u8>)
+    pub proof fn lemma_fnv1a_lower_case_invariant(seed: u64, a: Seq<u8>, b: Seq<u8>)
         requires
             spec_eq_ignore_ascii_case(a, b),
         ensures
-            spec_fnv1a_lower(a) == spec_fnv1a_lower(b),
+            spec_fnv1a_lower(seed, a) == spec_fnv1a_lower(seed, b),
     {
-        lemma_fnv1a_lower_prefix_case_invariant(a, b, a.len() as int);
+        lemma_fnv1a_lower_prefix_case_invariant(seed, a, b, a.len() as int);
     }
 
     pub open spec fn spec_nh_home(h: u64, cap: int) -> int {
@@ -814,7 +829,7 @@ verus! {
             }
             &&& forall|s: int| 0 <= s < cap && (#[trigger] self.buckets@[s]) >= 0i32 ==> {
                 let idx = self.buckets@[s] as int;
-                let h = spec_fnv1a_lower(self.entry_seq(idx));
+                let h = spec_fnv1a_lower(self.seed, self.entry_seq(idx));
                 let home = spec_nh_home(h, cap);
                 let dist = spec_nh_dist(home, s, cap);
                 self.hashes@[s] == h
@@ -1021,14 +1036,17 @@ fn mul64_wrap(a: u64, b: u64) -> u64 {
     rem as u64
 }
 
-/// 64-bit FNV-1a hash folded to ASCII lowercase.
+/// 64-bit FNV-1a hash folded to ASCII lowercase, started from `seed` and finished with a
+/// multiply-xorshift mix so the bucket bits depend on the whole seed.
+///
+/// Labels come from the game server; a per-process random `seed` keeps their buckets unpredictable.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
-        r == spec_fnv1a_lower(bytes@),
+        r == spec_fnv1a_lower(seed, bytes@),
 ))]
-pub fn fnv1a_lower_64(bytes: &[u8]) -> u64 {
-    let mut h: u64 = 0xCBF2_9CE4_8422_2325u64;
+pub fn fnv1a_lower_64_seeded(seed: u64, bytes: &[u8]) -> u64 {
+    let mut h: u64 = 0xCBF2_9CE4_8422_2325u64 ^ seed;
     let n = bytes.len();
     let mut i: usize = 0;
     while i < n {
@@ -1037,7 +1055,7 @@ pub fn fnv1a_lower_64(bytes: &[u8]) -> u64 {
             verus_builtin::invariant([
                 i <= n,
                 n == bytes@.len(),
-                h == spec_fnv1a_lower_prefix(bytes@, i as int),
+                h == spec_fnv1a_lower_prefix(seed, bytes@, i as int),
             ]);
             verus_builtin::decreases(n - i);
         });
@@ -1045,7 +1063,8 @@ pub fn fnv1a_lower_64(bytes: &[u8]) -> u64 {
         h = mul64_wrap(h ^ (b as u64), 0x0000_0100_0000_01B3u64);
         i += 1;
     }
-    h
+    let x = mul64_wrap(h ^ (h >> 32), 0x9E37_79B9_7F4A_7C15u64);
+    x ^ (x >> 29)
 }
 
 /// Checked total cell count `num_rows * num_cols` bounded by `MAX_2DA_ROWS`, `MAX_2DA_COLS`,
@@ -1203,7 +1222,7 @@ pub fn next_pow2_table_cap(count: usize) -> Option<usize> {
     Some(cap as usize)
 }
 
-/// Construct an empty [`NameHashTable`] with power-of-two capacity `cap`.
+/// Construct an empty [`NameHashTable`] with power-of-two capacity `cap` and hash seed `0`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         MIN_HASH_CAP <= cap,
@@ -1215,11 +1234,29 @@ pub fn next_pow2_table_cap(count: usize) -> Option<usize> {
         r.buckets@.len() == cap,
 ))]
 pub fn new_name_hash_table(cap: usize) -> NameHashTable {
+    new_name_hash_table_seeded(cap, 0)
+}
+
+/// Construct an empty [`NameHashTable`] with power-of-two capacity `cap` hashing with `seed`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    requires
+        MIN_HASH_CAP <= cap,
+        cap <= MAX_HASH_CAP,
+        spec_is_pow2_u32(cap as u32),
+    ensures
+        r.wf(),
+        r.spans@.len() == 0,
+        r.buckets@.len() == cap,
+        r.seed == seed,
+))]
+pub fn new_name_hash_table_seeded(cap: usize, seed: u64) -> NameHashTable {
     NameHashTable {
         bytes: Vec::new(),
         spans: Vec::new(),
         buckets: vec![-1i32; cap],
         hashes: vec![0u64; cap],
+        seed,
+        probe_steps: 0,
     }
 }
 
@@ -1234,18 +1271,59 @@ pub fn new_name_hash_table(cap: usize) -> NameHashTable {
         }
 ))]
 pub fn name_hash_table_with_expected(expected_entries: usize) -> Option<NameHashTable> {
+    name_hash_table_with_expected_seeded(expected_entries, 0)
+}
+
+/// [`name_hash_table_with_expected`] hashing with `seed`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        match r {
+            Some(tbl) => tbl.wf()
+                && tbl.spans@.len() == 0
+                && (expected_entries as int) * 2 <= tbl.buckets@.len()
+                && tbl.seed == seed,
+            None => (expected_entries as int) * 2 > MAX_HASH_CAP as int,
+        }
+))]
+pub fn name_hash_table_with_expected_seeded(
+    expected_entries: usize,
+    seed: u64,
+) -> Option<NameHashTable> {
     let cap = match next_pow2_table_cap(expected_entries) {
         Some(c) => c,
         None => return None,
     };
-    Some(new_name_hash_table(cap))
+    Some(new_name_hash_table_seeded(cap, seed))
 }
+
+/// Probe steps allowed per expected entry before a name-index build counts as flooded.
+/// Linear probing at load `<= 0.5` averages under two steps per insert.
+pub const NAME_PROBE_BUDGET_PER_ENTRY: usize = 16;
+
+/// Flat probe allowance on top of the per-entry budget, so small tables never trip it.
+pub const NAME_PROBE_BUDGET_BASE: usize = 1024;
 
 impl NameHashTable {
     /// Allocate a [`NameHashTable`] sized for `expected_entries` with load factor `<= 0.5`.
     #[cfg_attr(verus_keep_ghost, verifier::external)]
     pub fn with_expected(expected_entries: usize) -> Option<NameHashTable> {
         name_hash_table_with_expected(expected_entries)
+    }
+
+    /// [`NameHashTable::with_expected`] hashing with `seed`.
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn with_expected_seeded(expected_entries: usize, seed: u64) -> Option<NameHashTable> {
+        name_hash_table_with_expected_seeded(expected_entries, seed)
+    }
+
+    /// True once inserts have spent more probe steps than a table sized for `expected_entries`
+    /// honest labels needs; the caller then abandons the build (colliding labels make it quadratic).
+    #[cfg_attr(verus_keep_ghost, verifier::external)]
+    pub fn probe_budget_exceeded(&self, expected_entries: usize) -> bool {
+        let budget = expected_entries
+            .saturating_mul(NAME_PROBE_BUDGET_PER_ENTRY)
+            .saturating_add(NAME_PROBE_BUDGET_BASE);
+        self.probe_steps > budget
     }
 
     /// Number of logical entries registered in the table.
@@ -1281,7 +1359,7 @@ impl NameHashTable {
     #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
         requires
             self.wf(),
-            h == spec_fnv1a_lower(name@),
+            h == spec_fnv1a_lower(self.seed, name@),
         ensures
             ({
                 let is_dup = r.0;
@@ -1332,7 +1410,7 @@ impl NameHashTable {
                     cap == self.buckets@.len(),
                     cap_u32 == cap as u32,
                     mask == sub(cap_u32, 1u32),
-                    h == spec_fnv1a_lower(name@),
+                    h == spec_fnv1a_lower(self.seed, name@),
                     (start_u32 as usize) < cap,
                     start_u32 as int == spec_nh_home(h, cap as int),
                     (slot_u32 as usize) < cap,
@@ -1379,7 +1457,7 @@ impl NameHashTable {
                     #[cfg(verus_keep_ghost)]
                     proof! {
                         if spec_eq_ignore_ascii_case(self.entry_seq(b as int), name@) {
-                            lemma_fnv1a_lower_case_invariant(self.entry_seq(b as int), name@);
+                            lemma_fnv1a_lower_case_invariant(self.seed, self.entry_seq(b as int), name@);
                         }
                     }
                 }
@@ -1429,7 +1507,7 @@ impl NameHashTable {
                         self.entry_seq(i),
                         name@,
                     );
-                    lemma_fnv1a_lower_case_invariant(self.entry_seq(bidx), name@);
+                    lemma_fnv1a_lower_case_invariant(self.seed, self.entry_seq(bidx), name@);
                     lemma_nh_cyc_surjective(start_u32 as int, cap as int, s);
                     let dist = spec_nh_dist(start_u32 as int, s, cap as int);
                     if dist < steps as int {
@@ -1480,7 +1558,7 @@ impl NameHashTable {
         let cap = self.buckets.len();
         let cap_u32 = cap as u32;
         let mask = cap_u32 - 1u32;
-        let h = fnv1a_lower_64(name);
+        let h = fnv1a_lower_64_seeded(self.seed, name);
         let start_u32 = (h as u32) & mask;
         let _ = start_u32;
         #[cfg(verus_keep_ghost)]
@@ -1489,10 +1567,14 @@ impl NameHashTable {
         }
 
         let (is_dup, slot, steps) = self.probe_insert_slot(name, h);
-        let _ = steps;
         if !is_dup && slot >= cap {
             return false;
         }
+        self.probe_steps = if steps <= usize::MAX - self.probe_steps {
+            self.probe_steps + steps
+        } else {
+            usize::MAX
+        };
         let target_slot = slot;
         let dup_slot = slot;
 
@@ -1512,12 +1594,13 @@ impl NameHashTable {
                     entry_idx == old(self).spans@.len(),
                     entry_idx < MAX_2DA_ROWS,
                     cap == old(self).buckets@.len(),
-                    h == spec_fnv1a_lower(name@),
+                    h == spec_fnv1a_lower(self.seed, name@),
                     (start_u32 as usize) < cap,
                     start_u32 as int == spec_nh_home(h, cap as int),
                     self.spans@ == old(self).spans@,
                     self.buckets@ == old(self).buckets@,
                     self.hashes@ == old(self).hashes@,
+                    self.seed == old(self).seed,
                     old(self).wf(),
                     is_dup ==> ({
                         let dup_idx = old(self).buckets@[dup_slot as int];
@@ -1564,7 +1647,7 @@ impl NameHashTable {
             if is_dup {
                 assert forall|s: int| 0 <= s < cap as int && (#[trigger] self.buckets@[s]) >= 0i32 implies {
                     let idx = self.buckets@[s] as int;
-                    let hh = spec_fnv1a_lower(self.entry_seq(idx));
+                    let hh = spec_fnv1a_lower(self.seed, self.entry_seq(idx));
                     let home = spec_nh_home(hh, cap as int);
                     let dist = spec_nh_dist(home, s, cap as int);
                     self.hashes@[s] == hh
@@ -1617,7 +1700,7 @@ impl NameHashTable {
             } else {
                 assert forall|s: int| 0 <= s < cap as int && (#[trigger] self.buckets@[s]) >= 0i32 implies {
                     let idx = self.buckets@[s] as int;
-                    let hh = spec_fnv1a_lower(self.entry_seq(idx));
+                    let hh = spec_fnv1a_lower(self.seed, self.entry_seq(idx));
                     let home = spec_nh_home(hh, cap as int);
                     let dist = spec_nh_dist(home, s, cap as int);
                     self.hashes@[s] == hh
@@ -1628,7 +1711,7 @@ impl NameHashTable {
                 } by {
                     if s == target_slot as int {
                         assert(self.entry_seq(entry_idx as int) == name@);
-                        let hh = spec_fnv1a_lower(self.entry_seq(entry_idx as int));
+                        let hh = spec_fnv1a_lower(self.seed, self.entry_seq(entry_idx as int));
                         let home = spec_nh_home(hh, cap as int);
                         let dist = spec_nh_dist(home, s, cap as int);
                         assert(hh == h);
@@ -1650,7 +1733,7 @@ impl NameHashTable {
                         let idx = self.buckets@[s] as int;
                         assert(old(self).buckets@[s] == self.buckets@[s]);
                         assert(self.entry_seq(idx) == old(self).entry_seq(idx));
-                        let hh = spec_fnv1a_lower(self.entry_seq(idx));
+                        let hh = spec_fnv1a_lower(self.seed, self.entry_seq(idx));
                         lemma_pow2_mask_lt(hh as u32, cap as u32, sub(cap as u32, 1u32));
                         let home = spec_nh_home(hh, cap as int);
                         let dist = spec_nh_dist(home, s, cap as int);
@@ -1738,7 +1821,7 @@ impl NameHashTable {
         let cap = self.buckets.len();
         let cap_u32 = cap as u32;
         let mask = cap_u32 - 1u32;
-        let h = fnv1a_lower_64(key);
+        let h = fnv1a_lower_64_seeded(self.seed, key);
         let start_u32 = (h as u32) & mask;
         let _ = start_u32;
         #[cfg(verus_keep_ghost)]
@@ -1756,7 +1839,7 @@ impl NameHashTable {
                     cap == self.buckets@.len(),
                     cap_u32 == cap as u32,
                     mask == sub(cap_u32, 1u32),
-                    h == spec_fnv1a_lower(key@),
+                    h == spec_fnv1a_lower(self.seed, key@),
                     (start_u32 as usize) < cap,
                     start_u32 as int == spec_nh_home(h, cap as int),
                     (slot_u32 as usize) < cap,
@@ -1788,7 +1871,7 @@ impl NameHashTable {
                             );
                         let bidx = self.buckets@[s] as int;
                         lemma_eq_ignore_ascii_case_trans(self.entry_seq(bidx), self.entry_seq(i), key@);
-                        lemma_fnv1a_lower_case_invariant(self.entry_seq(bidx), key@);
+                        lemma_fnv1a_lower_case_invariant(self.seed, self.entry_seq(bidx), key@);
                         lemma_nh_cyc_surjective(start_u32 as int, cap as int, s);
                         let dist = spec_nh_dist(start_u32 as int, s, cap as int);
                         if dist < steps as int {
@@ -1829,7 +1912,7 @@ impl NameHashTable {
                 #[cfg(verus_keep_ghost)]
                 proof! {
                     if spec_eq_ignore_ascii_case(self.entry_seq(b as int), key@) {
-                        lemma_fnv1a_lower_case_invariant(self.entry_seq(b as int), key@);
+                        lemma_fnv1a_lower_case_invariant(self.seed, self.entry_seq(b as int), key@);
                     }
                 }
             }
@@ -1860,7 +1943,7 @@ impl NameHashTable {
                     );
                 let bidx = self.buckets@[s] as int;
                 lemma_eq_ignore_ascii_case_trans(self.entry_seq(bidx), self.entry_seq(i), key@);
-                lemma_fnv1a_lower_case_invariant(self.entry_seq(bidx), key@);
+                lemma_fnv1a_lower_case_invariant(self.seed, self.entry_seq(bidx), key@);
                 lemma_nh_cyc_surjective(start_u32 as int, cap as int, s);
                 let dist = spec_nh_dist(start_u32 as int, s, cap as int);
                 assert(spec_nh_cyc(start_u32 as int, dist, cap as int) == s);
@@ -2685,6 +2768,9 @@ pub fn new_twoda_index(
         has_float_cache: false,
         int_cells: Vec::new(),
         float_cells: Vec::new(),
+        names_failed: false,
+        int_failed: false,
+        float_failed: false,
     }
 }
 
@@ -4743,7 +4829,7 @@ mod edge_case_tests {
         let mut nonce: u32 = 0;
         while forced.len() < 10 {
             let cand = alloc::format!("col_{nonce}").into_bytes();
-            if ((fnv1a_lower_64(&cand) as u32) & mask) == mask {
+            if ((fnv1a_lower_64_seeded(0, &cand) as u32) & mask) == mask {
                 forced.push(cand);
             }
             nonce += 1;
@@ -5155,5 +5241,93 @@ mod edge_case_tests {
         // Defense-in-depth even if a caller manually mutates float_cells after attach:
         unattached.float_cells[0].bits = 0x7F80_0001;
         assert_eq!(unattached.get_float_bits_by_row_name_col(b"0", 0), (true, 0));
+    }
+
+    #[test]
+    fn seeded_hash_keeps_case_insensitive_first_match_for_any_seed() {
+        let labels: [&[u8]; 7] = [b"Alpha", b"", b"beta", b"ALPHA", b"Gamma", b"", b"BETA"];
+        let seeds = [0u64, 1, 0x9E37_79B9_7F4A_7C15, u64::MAX];
+        for &seed in &seeds {
+            let mut tbl = NameHashTable::with_expected_seeded(labels.len(), seed).unwrap();
+            assert_eq!(tbl.seed, seed);
+            for lbl in labels {
+                assert!(tbl.push_entry(lbl));
+            }
+            assert_eq!(tbl.lookup(b"alpha"), Some(0));
+            assert_eq!(tbl.lookup(b""), Some(1));
+            assert_eq!(tbl.lookup(b"BeTa"), Some(2));
+            assert_eq!(tbl.lookup(b"gamma"), Some(4));
+            assert_eq!(tbl.lookup(b"delta"), None);
+            assert_eq!(
+                fnv1a_lower_64_seeded(seed, b"FootstepType"),
+                fnv1a_lower_64_seeded(seed, b"footsteptype")
+            );
+        }
+        // The seed changes where a label lands.
+        let differing = (0u32..64)
+            .filter(|i| {
+                let lbl = alloc::format!("row_{i}").into_bytes();
+                (fnv1a_lower_64_seeded(1, &lbl) & 0xFFFF) != (fnv1a_lower_64_seeded(2, &lbl) & 0xFFFF)
+            })
+            .count();
+        assert!(differing >= 60, "differing={differing}");
+    }
+
+    #[test]
+    fn colliding_labels_exhaust_probe_budget_only_under_the_seed_they_target() {
+        const COUNT: usize = 128;
+        let known_seed = 0x0123_4567_89AB_CDEFu64;
+        let mut flooded = NameHashTable::with_expected_seeded(COUNT, known_seed).unwrap();
+        let mask = (flooded.buckets.len() - 1) as u32;
+
+        // Labels chosen (knowing the seed) to share one home bucket.
+        let mut labels: Vec<Vec<u8>> = Vec::new();
+        let mut nonce: u32 = 0;
+        while labels.len() < COUNT {
+            let cand = alloc::format!("r{nonce}").into_bytes();
+            if ((fnv1a_lower_64_seeded(known_seed, &cand) as u32) & mask) == 7 {
+                labels.push(cand);
+            }
+            nonce += 1;
+        }
+
+        let mut tripped_at = None;
+        for (i, lbl) in labels.iter().enumerate() {
+            assert!(flooded.push_entry(lbl));
+            if tripped_at.is_none() && flooded.probe_budget_exceeded(COUNT) {
+                tripped_at = Some(i);
+            }
+        }
+        // COUNT * (COUNT - 1) / 2 steps in total; the budget trips well before the end.
+        assert_eq!(flooded.probe_steps, COUNT * (COUNT - 1) / 2);
+        assert!(tripped_at.is_some_and(|i| i < COUNT - 1), "tripped_at={tripped_at:?}");
+        // Lookups stay correct even in the flooded table.
+        assert_eq!(flooded.lookup(&labels[COUNT - 1]), Some(COUNT - 1));
+
+        // The same labels under a seed the attacker did not know spread out.
+        let mut other = NameHashTable::with_expected_seeded(COUNT, known_seed ^ 0x5555_5555_5555_5555).unwrap();
+        for lbl in &labels {
+            assert!(other.push_entry(lbl));
+        }
+        assert!(!other.probe_budget_exceeded(COUNT));
+        assert!(other.probe_steps < COUNT * NAME_PROBE_BUDGET_PER_ENTRY);
+    }
+
+    #[test]
+    fn honest_labels_stay_far_inside_probe_budget() {
+        let count = if cfg!(miri) { 300usize } else { 50_000usize };
+        for &seed in &[0u64, 0xDEAD_BEEF_0BAD_F00D, u64::MAX] {
+            let mut numeric = NameHashTable::with_expected_seeded(count, seed).unwrap();
+            let mut named = NameHashTable::with_expected_seeded(count, seed).unwrap();
+            for i in 0..count {
+                assert!(numeric.push_entry(alloc::format!("{i}").as_bytes()));
+                // Every other label repeats an earlier one, as duplicate-heavy tables do.
+                assert!(named.push_entry(alloc::format!("Row_{}", i / 2).as_bytes()));
+            }
+            assert!(numeric.probe_steps < count * 4, "seed={seed:#x} steps={}", numeric.probe_steps);
+            assert!(named.probe_steps < count * 4, "seed={seed:#x} steps={}", named.probe_steps);
+            assert!(!numeric.probe_budget_exceeded(count));
+            assert!(!named.probe_budget_exceeded(count));
+        }
     }
 }

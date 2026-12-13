@@ -4,13 +4,15 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Perf;
 
 namespace CX.Services.Nui;
 
 /// <summary>
 /// NUI layout solve thin wrapper backed by <c>cx_host::services::nui_solver</c>.
 /// Keeps per-solver symbol-to-row indexing in Rust; on Windows pairs with <see cref="KiwiOptimizeHook"/>'s
-/// C exception-safe thunk.
+/// C exception-safe thunk. With <c>perf.enabled</c> on at boot, the pure-Rust Cassowary solver
+/// (<c>cx_host::services::nui_fast_solver</c>) is installed on top and takes the NUI group solves.
 /// </summary>
 internal static unsafe class NuiSolver
 {
@@ -37,24 +39,31 @@ internal static unsafe class NuiSolver
             return;
         }
 
-        // Pure-Rust Cassowary solver replacing NUI LayoutGroup/SingleGroup solves via C exception-safe thunks.
-        RustKiwiCallbacks cbs = RustHost.NuiFastSolverCallbacks();
-        cx_kiwi_set_cbs(cbs.AddCn, cbs.RemCn, cbs.AddEdit, cbs.RemEdit, cbs.Suggest, cbs.PostCheck);
+        // The pure-Rust Cassowary solver is one of the perf.enabled CPU paths: with the master off at boot none of
+        // its hooks are installed and kiwi's five entry points stay untouched.
+        if (!EnginePerfKnobs.Enabled.Boot)
+        {
+            log.Info("NuiSolver: indexed substitute path active (perf.enabled is off: Rust Cassowary solver not installed)");
+            return;
+        }
+
+        // Replaces NUI LayoutGroup/SingleGroup solves via C exception-safe thunks.
         nuint* thunks = stackalloc nuint[5];
         nuint* origs = stackalloc nuint[5];
+        for (int i = 0; i < 5; i++) origs[i] = 0;
         cx_kiwi_get_thunks(thunks);
-        if (RustHost.NuiFastSolverInit(hooks, noticeCb, thunks, origs))
-        {
-            cx_kiwi_set_origs(origs);
-            log.Info("NuiSolver: Rust Cassowary solver active");
-        }
+        bool installed = RustHost.NuiFastSolverInit(hooks, noticeCb, thunks, origs);
+        // Trampolines first and always: a thunk prepared before a later hook failed must still reach its original.
+        // The callbacks follow only after a complete install, so a partial one is thunk -> trampoline pass-through.
+        cx_kiwi_set_origs(origs);
+        RustKiwiCallbacks cbs = installed ? RustHost.NuiFastSolverCallbacks() : default;
+        if (installed && cx_kiwi_set_cbs(cbs.AddCn, cbs.RemCn, cbs.AddEdit, cbs.RemEdit, cbs.Suggest, cbs.PostCheck) != 0)
+            log.Info("NuiSolver: Rust Cassowary solver active (perf.enabled)");
         else
-        {
-            log.Always("NuiSolver: Rust Cassowary hooks unavailable -- using indexed substitute fallback");
-        }
+            log.Always("NuiSolver: Rust Cassowary hooks unavailable -- indexed substitute path active");
     }
 
-    [DllImport("cxthunk")] private static extern void cx_kiwi_set_cbs(nuint addCn, nuint remCn, nuint addEdit, nuint remEdit, nuint suggest, nuint postCheck);
+    [DllImport("cxthunk")] private static extern int cx_kiwi_set_cbs(nuint addCn, nuint remCn, nuint addEdit, nuint remEdit, nuint suggest, nuint postCheck);
     [DllImport("cxthunk")] private static extern void cx_kiwi_get_thunks(nuint* outFive);
     [DllImport("cxthunk")] private static extern void cx_kiwi_set_origs(nuint* origFive);
 

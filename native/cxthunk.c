@@ -80,22 +80,26 @@ static cx_kiwi_ptr_f64_fn cx_kiwi_add_edit_orig, cx_kiwi_suggest_orig;
 static cx_kiwi_ptr_cb cx_kiwi_add_cn_cb, cx_kiwi_rem_cn_cb, cx_kiwi_rem_edit_cb;
 static cx_kiwi_ptr_f64_cb cx_kiwi_add_edit_cb, cx_kiwi_suggest_cb;
 static cx_kiwi_post_check_cb cx_kiwi_post_check;
+/// The solver whose stock addEditVariable/removeEditVariable is running for a CHECK_ORIG (nui.solvecheck) call, so
+/// the addConstraint/removeConstraint it issues skip the Rust shadow. A stock throw leaves it set; all it can then do
+/// is pass that solver's add/removeConstraint to stock, and the next edit or suggest thunk on the thread clears it.
 #ifdef _MSC_VER
 static __declspec(thread) void *cx_kiwi_edit_orig_solver = NULL;
 #else
 static _Thread_local void *cx_kiwi_edit_orig_solver = NULL;
 #endif
 
+/// Stock may throw on any replayed item, and then nothing below runs: this frame is unwound without a handler. So
+/// the replay keeps no state of its own. Rust dropped the solver into its bypass set before returning
+/// REPLAY_AND_ORIG, which is what makes the addConstraint that stock's addEditVariable issues pass straight through
+/// (the callback answers CALL_ORIG); the re-entrancy mark is not used here and cannot be left set by a throw.
 static void cx_kiwi_run_replay(void *solver, const cx_kiwi_replay *r)
 {
     if (!r) return;
     if (cx_kiwi_add_edit_orig)
     {
-        void *prev = cx_kiwi_edit_orig_solver;
-        cx_kiwi_edit_orig_solver = solver;
         for (size_t i = 0; i < r->edit_count; i++)
             cx_kiwi_add_edit_orig(solver, &r->edits[i].var_data, r->edits[i].val);
-        cx_kiwi_edit_orig_solver = prev;
     }
     if (cx_kiwi_add_cn_orig)
     {
@@ -208,7 +212,10 @@ static void cx_kiwi_suggest(void *solver, const void *var, double val)
     if (rc == CX_KIWI_CHECK_ORIG && cx_kiwi_post_check) cx_kiwi_post_check(solver);
 }
 
-void cx_kiwi_set_cbs(
+/// Registers the Rust callbacks; call it after cx_kiwi_set_origs and only when every hook installed. A callback may
+/// answer HANDLED or ask for a replay, which needs all five originals, so with any of them missing the callbacks are
+/// cleared and 0 is returned: each thunk that was hooked then only forwards to its trampoline.
+int cx_kiwi_set_cbs(
     cx_kiwi_ptr_cb add_cn,
     cx_kiwi_ptr_cb rem_cn,
     cx_kiwi_ptr_f64_cb add_edit,
@@ -216,12 +223,21 @@ void cx_kiwi_set_cbs(
     cx_kiwi_ptr_f64_cb suggest,
     cx_kiwi_post_check_cb post_check)
 {
+    if (!cx_kiwi_add_cn_orig || !cx_kiwi_rem_cn_orig || !cx_kiwi_add_edit_orig || !cx_kiwi_rem_edit_orig
+        || !cx_kiwi_suggest_orig || !add_cn || !rem_cn || !add_edit || !rem_edit || !suggest)
+    {
+        cx_kiwi_add_cn_cb = cx_kiwi_rem_cn_cb = cx_kiwi_rem_edit_cb = NULL;
+        cx_kiwi_add_edit_cb = cx_kiwi_suggest_cb = NULL;
+        cx_kiwi_post_check = NULL;
+        return 0;
+    }
     cx_kiwi_add_cn_cb = add_cn;
     cx_kiwi_rem_cn_cb = rem_cn;
     cx_kiwi_add_edit_cb = add_edit;
     cx_kiwi_rem_edit_cb = rem_edit;
     cx_kiwi_suggest_cb = suggest;
     cx_kiwi_post_check = post_check;
+    return 1;
 }
 
 void cx_kiwi_get_thunks(void *out_five[5])
@@ -234,6 +250,9 @@ void cx_kiwi_get_thunks(void *out_five[5])
     out_five[4] = (void *)cx_kiwi_suggest;
 }
 
+/// Stores the trampolines funchook returned, for every thunk that was prepared (null for one that was not), before
+/// the hooks commit. Always called, also when the install failed part-way: a hooked thunk without its trampoline
+/// would drop the engine's call.
 void cx_kiwi_set_origs(void *const orig_five[5])
 {
     if (!orig_five) return;

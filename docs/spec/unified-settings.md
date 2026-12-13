@@ -353,7 +353,7 @@ cx.log is always written: no setting turns it off, and a key an older CX wrote f
 | workshop.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the Mod & Asset Manager window. |
 | workshop.x / y / placed | — | S, T | window state | H | L | — | persisted Mod & Asset Manager window position |
 
-**Performance** — group `perf` (107), master `perf.enabled` (off, Restart). Sub-toggles are Advanced and Live.
+**Performance** — group `perf` (107), master `perf.enabled` (off, Restart). Sub-toggles are Advanced and Live. The master also installs the Rust NUI layout solver (hooks on kiwi's five solver entry points): with it off those hooks are absent and `nui.solve` only drives the indexed-substitute path. With it on, `nui.enabled` / `nui.solve` / `nui.solvecheck` are read when a group's solver is reset; a change never moves a solver that is mid-layout.
 
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|

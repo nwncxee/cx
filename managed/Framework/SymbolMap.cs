@@ -3170,7 +3170,7 @@ internal static unsafe class SymbolMap
     public const string GameObjectArrayAddAtPos = "_ZN16CGameObjectArray14AddObjectAtPosEjP11CGameObject";
     [Fn("byte(IntPtr self, uint id, IntPtr obj)")]
     public const string GameObjectArrayAddCharAtPos = "_ZN16CGameObjectArray23AddCharacterObjectAtPosEjP11CGameObject";
-    [Fn("void(IntPtr self, uint id)")]
+    [Fn("byte(IntPtr self, uint id)")]
     public const string GameObjectArrayDeleteId = "_ZN16CGameObjectArray6DeleteEj";
     [Fn("void(IntPtr self, ushort count)")]
     public const string GameObjectArrayClean = "_ZN16CGameObjectArray5CleanEt";

@@ -572,8 +572,8 @@ unsafe fn build_int_cells(fp: &TwoDaFingerprint) -> Option<Vec<TwoDaIntCell>> {
                     valid: true,
                     value: 0,
                 },
-                CellSlice::Bytes(b) => parse_nwn_int_cell(b),
-                CellSlice::Invalid => return None,
+                CellSlice::Bytes(b) if int_text_is_cacheable(b, true) => parse_nwn_int_cell(b),
+                CellSlice::Bytes(_) | CellSlice::Invalid => return None,
             };
             cells.push(cell);
         }
@@ -618,12 +618,107 @@ unsafe fn build_float_cells(fp: &TwoDaFingerprint) -> Option<Vec<TwoDaFloatCell>
     Some(cells)
 }
 
+/// Whether the cache's integer parse of `bytes` is what stock computes on every build.
+///
+/// `C2DA::GetINTEntry` narrows `strtol(.., 10)` to `int` and reads `0x` cells with `sscanf("%x")`.
+/// The Linux build (64-bit `long`) keeps the low 32 bits of an out-of-range value where the cache
+/// clamps, so text outside the 32-bit range, or `0x` with no hex digit after it, goes to the engine.
+fn int_text_is_cacheable(bytes: &[u8], hex_allowed: bool) -> bool {
+    let n = bytes.len();
+    if hex_allowed && n >= 3 && bytes[0] == b'0' && (bytes[1] | 0x20) == b'x' {
+        let digits = &bytes[2..];
+        let lead = digits.iter().take_while(|&&b| b == b'0').count();
+        let significant = digits[lead..]
+            .iter()
+            .take_while(|b| b.is_ascii_hexdigit())
+            .count();
+        return lead + significant > 0 && significant <= 8;
+    }
+    let mut i = 0;
+    while i < n && matches!(bytes[i], b' ' | b'\t' | b'\n' | 0x0b | 0x0c | b'\r') {
+        i += 1;
+    }
+    let mut limit = 0x7FFF_FFFFu64;
+    if i < n && bytes[i] == b'-' {
+        limit = 0x8000_0000;
+        i += 1;
+    } else if i < n && bytes[i] == b'+' {
+        i += 1;
+    }
+    let mut acc = 0u64;
+    while i < n && bytes[i].is_ascii_digit() {
+        acc = acc * 10 + u64::from(bytes[i] - b'0');
+        if acc > limit {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+// ---- Name-hash seed ----
+
+static NAME_SEED: LazyGlobal<u64> = LazyGlobal::new();
+
+/// Per-process seed for the label hash tables: row and column labels come from the game server,
+/// and a seed it cannot know keeps it from choosing labels that share a bucket.
+fn name_seed() -> u64 {
+    *NAME_SEED.get_or_init(|| {
+        let (lo, hi) = crate::os_random::fresh_seed();
+        lo ^ hi.rotate_left(32)
+    })
+}
+
+/// Build the column and row label tables. `None` when a label cannot be read or is over a limit,
+/// or when inserting them needs more probing than honest labels do.
+unsafe fn build_name_tables(fp: &TwoDaFingerprint) -> Option<(NameHashTable, NameHashTable)> {
+    let seed = name_seed();
+    let mut cols = NameHashTable::with_expected_seeded(fp.num_cols, seed)?;
+    for c in 0..fp.num_cols {
+        let addr = fp.col_label.checked_add(c.checked_mul(EXO_STR_STRIDE)?)?;
+        let bytes = unsafe { read_exo_bytes(addr) }?;
+        if !cols.push_entry(bytes) || cols.probe_budget_exceeded(fp.num_cols) {
+            return None;
+        }
+    }
+
+    let mut rows = NameHashTable::with_expected_seeded(fp.num_rows, seed)?;
+    for r in 0..fp.num_rows {
+        let addr = fp.row_label.checked_add(r.checked_mul(EXO_STR_STRIDE)?)?;
+        let bytes = unsafe { read_exo_bytes(addr) }?;
+        if !rows.push_entry(bytes) || rows.probe_budget_exceeded(fp.num_rows) {
+            return None;
+        }
+    }
+    Some((cols, rows))
+}
+
+/// Registry entry recording that `fp` has no usable name index, so later lookups go to the
+/// engine without scanning the table again.
+fn failed_index(fp: TwoDaFingerprint) -> Option<TwoDaIndex> {
+    let cols = NameHashTable::with_expected(0)?;
+    let rows = NameHashTable::with_expected(0)?;
+    let mut index = new_twoda_index(fp, 0, 0, cols, rows, 0, 0);
+    index.names_failed = true;
+    index.int_failed = true;
+    index.float_failed = true;
+    Some(index)
+}
+
 /// Build a `TwoDaIndex` from a live `C2DA` snapshot without holding any lock.
+///
+/// A part that cannot be built is recorded on the returned index (`names_failed`, `int_failed`,
+/// `float_failed`) instead of being retried by every later lookup.
 unsafe fn build_index_from_fingerprint(
     fp: TwoDaFingerprint,
     want_ints: bool,
     want_floats: bool,
 ) -> Option<TwoDaIndex> {
+    let Some((cols, rows)) = (unsafe { build_name_tables(&fp) }) else {
+        return failed_index(fp);
+    };
+
+    let mut int_default_ok = true;
     let (default_int, default_float_bits) = if fp.default_ptr != 0 && fp.default_len > 0 {
         let def_bytes = unsafe {
             core::slice::from_raw_parts(
@@ -631,6 +726,7 @@ unsafe fn build_index_from_fingerprint(
                 fp.default_len as usize,
             )
         };
+        int_default_ok = int_text_is_cacheable(def_bytes, false);
         (
             parse_nwn_int_decimal(def_bytes),
             parse_nwn_float_strtod_bits(def_bytes),
@@ -638,24 +734,6 @@ unsafe fn build_index_from_fingerprint(
     } else {
         (0, 0)
     };
-
-    let mut cols = NameHashTable::with_expected(fp.num_cols)?;
-    for c in 0..fp.num_cols {
-        let addr = fp.col_label.checked_add(c.checked_mul(EXO_STR_STRIDE)?)?;
-        let bytes = unsafe { read_exo_bytes(addr) }?;
-        if !cols.push_entry(bytes) {
-            return None;
-        }
-    }
-
-    let mut rows = NameHashTable::with_expected(fp.num_rows)?;
-    for r in 0..fp.num_rows {
-        let addr = fp.row_label.checked_add(r.checked_mul(EXO_STR_STRIDE)?)?;
-        let bytes = unsafe { read_exo_bytes(addr) }?;
-        if !rows.push_entry(bytes) {
-            return None;
-        }
-    }
 
     let mut index = new_twoda_index(
         fp,
@@ -667,17 +745,38 @@ unsafe fn build_index_from_fingerprint(
         default_float_bits,
     );
 
-    if want_ints {
-        if let Some(cells) = unsafe { build_int_cells(&fp) } {
-            let _ = index.attach_int_cells(cells);
-        }
+    // Tables over `MAX_2DA_CELLS` keep no flat cells and parse single cells on demand instead.
+    let flat_cells = checked_cell_count(fp.num_rows, fp.num_cols).is_some();
+    if !int_default_ok {
+        index.int_failed = true;
+    } else if want_ints && flat_cells {
+        let attached = match unsafe { build_int_cells(&fp) } {
+            Some(cells) => index.attach_int_cells(cells),
+            None => false,
+        };
+        index.int_failed = !attached;
     }
-    if want_floats {
-        if let Some(cells) = unsafe { build_float_cells(&fp) } {
-            let _ = index.attach_float_cells(cells);
-        }
+    if want_floats && flat_cells {
+        let attached = match unsafe { build_float_cells(&fp) } {
+            Some(cells) => index.attach_float_cells(cells),
+            None => false,
+        };
+        index.float_failed = !attached;
     }
     Some(index)
+}
+
+/// Publish a freshly built index; skipped when the registry is busy (the next lookup rebuilds).
+fn store_index(c2da_key: usize, built: TwoDaIndex) {
+    if let Some(mut reg) = registry_lock().try_lock() {
+        let res = reg.insert(c2da_key, built);
+        if res.reused_existing {
+            STAT_REBUILDS.fetch_add(1, Ordering::Relaxed);
+        }
+        if res.evicted {
+            STAT_EVICTIONS.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 }
 
 /// Parse one live cell directly when a table exceeds `MAX_2DA_CELLS` so flat cell arrays
@@ -696,11 +795,11 @@ unsafe fn parse_single_int_cell(fp: &TwoDaFingerprint, row: usize, col: usize) -
     match unsafe { read_exo_cell(cell_addr) } {
         CellSlice::Blank => Some((false, 0)),
         CellSlice::NonBlankEmpty => Some((true, 0)),
-        CellSlice::Bytes(b) => {
+        CellSlice::Bytes(b) if int_text_is_cacheable(b, true) => {
             let c = parse_nwn_int_cell(b);
             Some((c.valid, c.value))
         }
-        CellSlice::Invalid => None,
+        CellSlice::Bytes(_) | CellSlice::Invalid => None,
     }
 }
 
@@ -835,18 +934,14 @@ fn resolve_float_coords(
     (pair, f32::from_bits(idx.default_float_bits), blank_returns_true)
 }
 
-#[derive(Copy, Clone)]
-enum LookupPlan {
-    BuildFull,
-    BuildInts,
-    BuildFloats,
-}
-
 unsafe fn query_col_with_fp(c2da_key: usize, fp: TwoDaFingerprint, col_bytes: &[u8]) -> Option<i32> {
     {
         let mut reg = registry_lock().try_lock()?;
         if let Some(idx) = reg.get_touch(c2da_key) {
             if idx.fingerprint == fp {
+                if idx.names_failed {
+                    return None;
+                }
                 STAT_HITS.fetch_add(1, Ordering::Relaxed);
                 return Some(idx.col_index(col_bytes).map_or(-1, |c| c as i32));
             }
@@ -855,18 +950,13 @@ unsafe fn query_col_with_fp(c2da_key: usize, fp: TwoDaFingerprint, col_bytes: &[
 
     STAT_MISSES.fetch_add(1, Ordering::Relaxed);
     let built = unsafe { build_index_from_fingerprint(fp, false, false) }?;
-    let ans = built.col_index(col_bytes).map_or(-1, |c| c as i32);
-
-    if let Some(mut reg) = registry_lock().try_lock() {
-        let res = reg.insert(c2da_key, built);
-        if res.reused_existing {
-            STAT_REBUILDS.fetch_add(1, Ordering::Relaxed);
-        }
-        if res.evicted {
-            STAT_EVICTIONS.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-    Some(ans)
+    let ans = if built.names_failed {
+        None
+    } else {
+        Some(built.col_index(col_bytes).map_or(-1, |c| c as i32))
+    };
+    store_index(c2da_key, built);
+    ans
 }
 
 unsafe fn query_row_with_fp(c2da_key: usize, fp: TwoDaFingerprint, row_bytes: &[u8]) -> Option<i32> {
@@ -874,6 +964,9 @@ unsafe fn query_row_with_fp(c2da_key: usize, fp: TwoDaFingerprint, row_bytes: &[
         let mut reg = registry_lock().try_lock()?;
         if let Some(idx) = reg.get_touch(c2da_key) {
             if idx.fingerprint == fp {
+                if idx.names_failed {
+                    return None;
+                }
                 STAT_HITS.fetch_add(1, Ordering::Relaxed);
                 return Some(idx.row_index(row_bytes).map_or(-1, |r| r as i32));
             }
@@ -882,18 +975,13 @@ unsafe fn query_row_with_fp(c2da_key: usize, fp: TwoDaFingerprint, row_bytes: &[
 
     STAT_MISSES.fetch_add(1, Ordering::Relaxed);
     let built = unsafe { build_index_from_fingerprint(fp, false, false) }?;
-    let ans = built.row_index(row_bytes).map_or(-1, |r| r as i32);
-
-    if let Some(mut reg) = registry_lock().try_lock() {
-        let res = reg.insert(c2da_key, built);
-        if res.reused_existing {
-            STAT_REBUILDS.fetch_add(1, Ordering::Relaxed);
-        }
-        if res.evicted {
-            STAT_EVICTIONS.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-    Some(ans)
+    let ans = if built.names_failed {
+        None
+    } else {
+        Some(built.row_index(row_bytes).map_or(-1, |r| r as i32))
+    };
+    store_index(c2da_key, built);
+    ans
 }
 
 unsafe fn query_row_and_col_with_fp(
@@ -906,6 +994,9 @@ unsafe fn query_row_and_col_with_fp(
         let mut reg = registry_lock().try_lock()?;
         if let Some(idx) = reg.get_touch(c2da_key) {
             if idx.fingerprint == fp {
+                if idx.names_failed {
+                    return None;
+                }
                 STAT_HITS.fetch_add(1, Ordering::Relaxed);
                 let r = idx.row_index(row_bytes).map_or(-1, |v| v as i32);
                 let c = idx.col_index(col_bytes).map_or(-1, |v| v as i32);
@@ -916,19 +1007,15 @@ unsafe fn query_row_and_col_with_fp(
 
     STAT_MISSES.fetch_add(1, Ordering::Relaxed);
     let built = unsafe { build_index_from_fingerprint(fp, false, false) }?;
-    let r = built.row_index(row_bytes).map_or(-1, |v| v as i32);
-    let c = built.col_index(col_bytes).map_or(-1, |v| v as i32);
-
-    if let Some(mut reg) = registry_lock().try_lock() {
-        let res = reg.insert(c2da_key, built);
-        if res.reused_existing {
-            STAT_REBUILDS.fetch_add(1, Ordering::Relaxed);
-        }
-        if res.evicted {
-            STAT_EVICTIONS.fetch_add(1, Ordering::Relaxed);
-        }
-    }
-    Some((r, c))
+    let ans = if built.names_failed {
+        None
+    } else {
+        let r = built.row_index(row_bytes).map_or(-1, |v| v as i32);
+        let c = built.col_index(col_bytes).map_or(-1, |v| v as i32);
+        Some((r, c))
+    };
+    store_index(c2da_key, built);
+    ans
 }
 
 unsafe fn query_int_with_fp(
@@ -936,29 +1023,28 @@ unsafe fn query_int_with_fp(
     fp: TwoDaFingerprint,
     q: IntQuery<'_>,
 ) -> Option<(bool, i32)> {
-    let plan: LookupPlan;
+    let have_skeleton: bool;
     let mut direct_coords: Option<(Option<(usize, usize)>, i32)> = None;
 
     {
         let mut reg = registry_lock().try_lock()?;
-        if let Some(idx) = reg.get_touch(c2da_key) {
-            if idx.fingerprint == fp {
+        match reg.get_touch(c2da_key) {
+            Some(idx) if idx.fingerprint == fp => {
                 if idx.has_int_cache {
                     STAT_HITS.fetch_add(1, Ordering::Relaxed);
                     return Some(eval_int_cached(idx, q));
                 }
+                // A recorded failure sends the lookup to the engine without another scan.
+                if idx.int_failed {
+                    return None;
+                }
                 if checked_cell_count(fp.num_rows, fp.num_cols).is_none() {
                     STAT_HITS.fetch_add(1, Ordering::Relaxed);
                     direct_coords = Some(resolve_int_coords(idx, q));
-                    plan = LookupPlan::BuildInts;
-                } else {
-                    plan = LookupPlan::BuildInts;
                 }
-            } else {
-                plan = LookupPlan::BuildFull;
+                have_skeleton = true;
             }
-        } else {
-            plan = LookupPlan::BuildFull;
+            _ => have_skeleton = false,
         }
     }
 
@@ -969,43 +1055,39 @@ unsafe fn query_int_with_fp(
         };
     }
 
-    match plan {
-        LookupPlan::BuildInts => {
-            STAT_MISSES.fetch_add(1, Ordering::Relaxed);
-            let cells = unsafe { build_int_cells(&fp) }?;
-            let mut reg = registry_lock().try_lock()?;
-            if let Some(idx) = reg.get_touch_mut(c2da_key) {
-                if idx.fingerprint == fp && idx.attach_int_cells(cells) {
-                    return Some(eval_int_cached(idx, q));
-                }
-            }
-            None
+    STAT_MISSES.fetch_add(1, Ordering::Relaxed);
+    if have_skeleton {
+        let cells = unsafe { build_int_cells(&fp) };
+        let mut reg = registry_lock().try_lock()?;
+        let idx = reg.get_touch_mut(c2da_key)?;
+        if idx.fingerprint != fp {
+            return None;
         }
-        LookupPlan::BuildFull => {
-            STAT_MISSES.fetch_add(1, Ordering::Relaxed);
-            let built = unsafe { build_index_from_fingerprint(fp, true, false) }?;
-            let ans = if built.has_int_cache {
-                eval_int_cached(&built, q)
-            } else {
-                let (coords, def_int) = resolve_int_coords(&built, q);
-                match coords {
-                    Some((r, c)) => unsafe { parse_single_int_cell(&fp, r, c) }?,
-                    None => (false, def_int),
-                }
-            };
-            if let Some(mut reg) = registry_lock().try_lock() {
-                let res = reg.insert(c2da_key, built);
-                if res.reused_existing {
-                    STAT_REBUILDS.fetch_add(1, Ordering::Relaxed);
-                }
-                if res.evicted {
-                    STAT_EVICTIONS.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            Some(ans)
+        let attached = match cells {
+            Some(cells) => idx.attach_int_cells(cells),
+            None => false,
+        };
+        if !attached {
+            idx.int_failed = true;
+            return None;
         }
-        LookupPlan::BuildFloats => None,
+        return Some(eval_int_cached(idx, q));
     }
+
+    let built = unsafe { build_index_from_fingerprint(fp, true, false) }?;
+    let ans = if built.has_int_cache {
+        Some(eval_int_cached(&built, q))
+    } else if built.int_failed {
+        None
+    } else {
+        let (coords, def_int) = resolve_int_coords(&built, q);
+        match coords {
+            Some((r, c)) => unsafe { parse_single_int_cell(&fp, r, c) },
+            None => Some((false, def_int)),
+        }
+    };
+    store_index(c2da_key, built);
+    ans
 }
 
 unsafe fn query_float_with_fp(
@@ -1013,29 +1095,28 @@ unsafe fn query_float_with_fp(
     fp: TwoDaFingerprint,
     q: FloatQuery<'_>,
 ) -> Option<(bool, f32)> {
-    let plan: LookupPlan;
+    let have_skeleton: bool;
     let mut direct_coords: Option<(Option<(usize, usize)>, f32, bool)> = None;
 
     {
         let mut reg = registry_lock().try_lock()?;
-        if let Some(idx) = reg.get_touch(c2da_key) {
-            if idx.fingerprint == fp {
+        match reg.get_touch(c2da_key) {
+            Some(idx) if idx.fingerprint == fp => {
                 if idx.has_float_cache {
                     STAT_HITS.fetch_add(1, Ordering::Relaxed);
                     return Some(eval_float_cached(idx, q));
                 }
+                // A recorded failure sends the lookup to the engine without another scan.
+                if idx.float_failed {
+                    return None;
+                }
                 if checked_cell_count(fp.num_rows, fp.num_cols).is_none() {
                     STAT_HITS.fetch_add(1, Ordering::Relaxed);
                     direct_coords = Some(resolve_float_coords(idx, q));
-                    plan = LookupPlan::BuildFloats;
-                } else {
-                    plan = LookupPlan::BuildFloats;
                 }
-            } else {
-                plan = LookupPlan::BuildFull;
+                have_skeleton = true;
             }
-        } else {
-            plan = LookupPlan::BuildFull;
+            _ => have_skeleton = false,
         }
     }
 
@@ -1046,45 +1127,39 @@ unsafe fn query_float_with_fp(
         };
     }
 
-    match plan {
-        LookupPlan::BuildFloats => {
-            STAT_MISSES.fetch_add(1, Ordering::Relaxed);
-            let cells = unsafe { build_float_cells(&fp) }?;
-            let mut reg = registry_lock().try_lock()?;
-            if let Some(idx) = reg.get_touch_mut(c2da_key) {
-                if idx.fingerprint == fp && idx.attach_float_cells(cells) {
-                    return Some(eval_float_cached(idx, q));
-                }
-            }
-            None
+    STAT_MISSES.fetch_add(1, Ordering::Relaxed);
+    if have_skeleton {
+        let cells = unsafe { build_float_cells(&fp) };
+        let mut reg = registry_lock().try_lock()?;
+        let idx = reg.get_touch_mut(c2da_key)?;
+        if idx.fingerprint != fp {
+            return None;
         }
-        LookupPlan::BuildFull => {
-            STAT_MISSES.fetch_add(1, Ordering::Relaxed);
-            let built = unsafe { build_index_from_fingerprint(fp, false, true) }?;
-            let ans = if built.has_float_cache {
-                eval_float_cached(&built, q)
-            } else {
-                let (coords, def_float, blank_returns_true) = resolve_float_coords(&built, q);
-                match coords {
-                    Some((r, c)) => unsafe {
-                        parse_single_float_cell(&fp, r, c, blank_returns_true)
-                    }?,
-                    None => (false, def_float),
-                }
-            };
-            if let Some(mut reg) = registry_lock().try_lock() {
-                let res = reg.insert(c2da_key, built);
-                if res.reused_existing {
-                    STAT_REBUILDS.fetch_add(1, Ordering::Relaxed);
-                }
-                if res.evicted {
-                    STAT_EVICTIONS.fetch_add(1, Ordering::Relaxed);
-                }
-            }
-            Some(ans)
+        let attached = match cells {
+            Some(cells) => idx.attach_float_cells(cells),
+            None => false,
+        };
+        if !attached {
+            idx.float_failed = true;
+            return None;
         }
-        LookupPlan::BuildInts => None,
+        return Some(eval_float_cached(idx, q));
     }
+
+    let built = unsafe { build_index_from_fingerprint(fp, false, true) }?;
+    let ans = if built.has_float_cache {
+        Some(eval_float_cached(&built, q))
+    } else if built.float_failed {
+        None
+    } else {
+        let (coords, def_float, blank_returns_true) = resolve_float_coords(&built, q);
+        match coords {
+            Some((r, c)) => unsafe { parse_single_float_cell(&fp, r, c, blank_returns_true) },
+            None => Some((false, def_float)),
+        }
+    };
+    store_index(c2da_key, built);
+    ans
 }
 
 // ---- Lifecycle invalidation hooks ----
@@ -1430,6 +1505,8 @@ unsafe extern "C" fn on_get_float_by_row_name(
     }
 }
 
+// A label that was not found arrives as index -1: `C2DA::GetCExoStringEntry(int, int, CExoString*)`
+// (0x5438e0, Linux) rejects negative indices and takes its default-value path, as stock does.
 #[inline]
 unsafe fn call_str_by_index(this_ptr: isize, row: i32, col: i32, out_str: isize) -> Option<i32> {
     let f = unsafe { read_trampoline::<C2DAGetCExoStringEntryByIndexFn>(&FN_GET_STR_BY_INDEX) }?;
@@ -2501,5 +2578,239 @@ mod tests {
             1
         );
         assert_eq!(MOCK_COL_ORIG_CALLS.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn int_text_cacheable_only_inside_32_bit_range() {
+        // Decimal: stock narrows a 64-bit `strtol` result on Linux, so out-of-range text is deferred.
+        for ok in [
+            &b"0"[..], b"42", b"-5", b"+7", b"  12abc", b"", b"abc", b"2147483647", b"-2147483648",
+            b"0000000000000000000005", b"0x", b"1.5",
+        ] {
+            assert!(int_text_is_cacheable(ok, true), "{ok:?}");
+        }
+        for bad in [
+            &b"2147483648"[..], b"-2147483649", b"4294967297", b"99999999999999999999999",
+            b" \t-99999999999",
+        ] {
+            assert!(!int_text_is_cacheable(bad, true), "{bad:?}");
+        }
+        // Hex: at most 8 significant digits, and at least one digit after the prefix.
+        for ok in [&b"0x0"[..], b"0X2a", b"0xFFFFFFFF", b"0x00000000000001", b"0x7fffffffZZ"] {
+            assert!(int_text_is_cacheable(ok, true), "{ok:?}");
+        }
+        for bad in [&b"0x100000000"[..], b"0x1FFFFFFFF", b"0xZ", b"0x+1", b"0x\0FF"] {
+            assert!(!int_text_is_cacheable(bad, true), "{bad:?}");
+        }
+        // The default value is always read as decimal.
+        assert!(int_text_is_cacheable(b"0x1FFFFFFFF", false));
+        assert!(!int_text_is_cacheable(b"99999999999", false));
+    }
+
+    #[test]
+    fn out_of_range_int_cells_and_defaults_defer_to_engine() {
+        let _guard = TEST_SERIAL.lock();
+        clear_cache();
+        stats_reset();
+
+        // One cell stock would narrow differently: the whole int cache is refused, once.
+        let table = FakeTwoDa::new(
+            b"-1",
+            &[b"A", b"B"],
+            &[b"r0", b"r1"],
+            &[&[b"1", b"4294967297"], &[b"", b"0xFFFFFFFF"]],
+        );
+        let fp = table.fingerprint();
+        let key = (&raw const table).expose_provenance();
+        assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByIndices(0, 0)) }, None);
+        assert_eq!(stats_snapshot().misses, 1);
+        assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByIndices(0, 1)) }, None);
+        assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByIndices(9, 9)) }, None);
+        assert_eq!(stats_snapshot().misses, 1);
+        assert_eq!(unsafe { parse_single_int_cell(&fp, 0, 1) }, None);
+        assert_eq!(unsafe { parse_single_int_cell(&fp, 1, 1) }, Some((true, -1)));
+        // Names and floats of the same table are still served.
+        assert_eq!(unsafe { query_col_with_fp(key, fp, b"b") }, Some(1));
+        assert_eq!(
+            unsafe { query_float_with_fp(key, fp, FloatQuery::ByIndices(0, 0)) },
+            Some((true, 1.0))
+        );
+
+        // A default outside the 32-bit range defers every int lookup of that table.
+        let wide_default = FakeTwoDa::new(b"99999999999", &[b"A"], &[b"r0"], &[&[b"5"]]);
+        let fp2 = wide_default.fingerprint();
+        let key2 = (&raw const wide_default).expose_provenance();
+        let misses_before = stats_snapshot().misses;
+        assert_eq!(unsafe { query_int_with_fp(key2, fp2, IntQuery::ByIndices(0, 0)) }, None);
+        assert_eq!(unsafe { query_int_with_fp(key2, fp2, IntQuery::ByIndices(7, 0)) }, None);
+        assert_eq!(stats_snapshot().misses, misses_before + 1);
+
+        clear_cache();
+    }
+
+    #[test]
+    fn blank_cells_and_empty_labels_match_stock() {
+        let _guard = TEST_SERIAL.lock();
+        clear_cache();
+        stats_reset();
+
+        let table = FakeTwoDa::new(
+            b"-7",
+            &[b"A", b"", b"C"],
+            &[b"r0", b"", b""],
+            &[&[b"1", b"2", b""], &[b"", b"4", b"5"], &[b"6", b"7", b"8"]],
+        );
+        let fp = table.fingerprint();
+        let key = (&raw const table).expose_provenance();
+
+        // Stock writes 0 and returns 0 for a blank in-bounds cell (not the table default).
+        assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByIndices(0, 2)) }, Some((false, 0)));
+        assert_eq!(
+            unsafe { query_float_with_fp(key, fp, FloatQuery::ByIndices(1, 0)) },
+            Some((false, 0.0))
+        );
+        // `CExoString::CompareNoCase` accepts two empty strings: the first empty label wins.
+        assert_eq!(unsafe { query_row_with_fp(key, fp, b"") }, Some(1));
+        assert_eq!(unsafe { query_col_with_fp(key, fp, b"") }, Some(1));
+        assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByLabels(b"", b"")) }, Some((true, 4)));
+
+        clear_cache();
+    }
+
+    #[test]
+    fn failed_name_build_is_recorded_until_invalidated() {
+        let _guard = TEST_SERIAL.lock();
+        clear_cache();
+        stats_reset();
+
+        // An embedded NUL makes the row label unreadable, so no name index can be built.
+        let table = FakeTwoDa::new(b"0", &[b"A"], &[b"r0", b"bad\0label"], &[&[b"1"], &[b"2"]]);
+        let fp = table.fingerprint();
+        let key = (&raw const table).expose_provenance();
+
+        assert_eq!(unsafe { query_col_with_fp(key, fp, b"a") }, None);
+        assert_eq!(stats_snapshot().misses, 1);
+        {
+            let mut reg = registry_lock().lock();
+            let idx = reg.get_touch(key).expect("failure recorded");
+            assert!(idx.names_failed && idx.int_failed && idx.float_failed);
+        }
+
+        // Every kind of lookup now goes to the engine without scanning the table again.
+        assert_eq!(unsafe { query_col_with_fp(key, fp, b"a") }, None);
+        assert_eq!(unsafe { query_row_with_fp(key, fp, b"r0") }, None);
+        assert_eq!(unsafe { query_row_and_col_with_fp(key, fp, b"r0", b"a") }, None);
+        assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByIndices(0, 0)) }, None);
+        assert_eq!(unsafe { query_float_with_fp(key, fp, FloatQuery::ByIndices(0, 0)) }, None);
+        assert_eq!(stats_snapshot().misses, 1);
+        assert_eq!(stats_snapshot().live_tables, 1);
+
+        // The lifecycle hooks invalidate by pointer, which clears the record.
+        invalidate_ptr(key);
+        assert_eq!(unsafe { query_col_with_fp(key, fp, b"a") }, None);
+        assert_eq!(stats_snapshot().misses, 2);
+
+        // A changed fingerprint (the table was reloaded in place) is built afresh.
+        let good = FakeTwoDa::new(b"0", &[b"A"], &[b"r0", b"r1"], &[&[b"1"], &[b"2"]]);
+        let good_fp = good.fingerprint();
+        assert_eq!(unsafe { query_col_with_fp(key, good_fp, b"a") }, Some(0));
+        assert_eq!(
+            unsafe { query_int_with_fp(key, good_fp, IntQuery::ByIndices(1, 0)) },
+            Some((true, 2))
+        );
+
+        clear_cache();
+    }
+
+    #[test]
+    fn failed_cell_build_is_recorded_per_kind() {
+        let _guard = TEST_SERIAL.lock();
+        clear_cache();
+        stats_reset();
+
+        let mut table = FakeTwoDa::new(b"0", &[b"A", b"B"], &[b"r0"], &[&[b"3", b"4"]]);
+        // Cell (0, 1) claims more bytes than `MAX_CELL_STR_BYTES`, which no cell cache accepts.
+        table.rows_storage[0][1].len = (MAX_CELL_STR_BYTES + 1) as u32;
+        let fp = table.fingerprint();
+        let key = (&raw const table).expose_provenance();
+
+        // First lookup builds names and tries the int cells once.
+        assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByIndices(0, 0)) }, None);
+        assert_eq!(stats_snapshot().misses, 1);
+        for _ in 0..3 {
+            assert_eq!(unsafe { query_int_with_fp(key, fp, IntQuery::ByIndices(0, 0)) }, None);
+        }
+        assert_eq!(stats_snapshot().misses, 1);
+
+        // Names are still served; the float cells fail once on the cached skeleton, then stick.
+        assert_eq!(unsafe { query_col_with_fp(key, fp, b"b") }, Some(1));
+        assert_eq!(unsafe { query_float_with_fp(key, fp, FloatQuery::ByIndices(0, 0)) }, None);
+        assert_eq!(stats_snapshot().misses, 2);
+        for _ in 0..3 {
+            assert_eq!(unsafe { query_float_with_fp(key, fp, FloatQuery::ByIndices(0, 0)) }, None);
+        }
+        assert_eq!(stats_snapshot().misses, 2);
+        {
+            let mut reg = registry_lock().lock();
+            let idx = reg.get_touch(key).expect("skeleton cached");
+            assert!(!idx.names_failed && idx.int_failed && idx.float_failed);
+            assert!(!idx.has_int_cache && !idx.has_float_cache);
+        }
+
+        clear_cache();
+    }
+
+    #[test]
+    fn flooded_row_labels_abandon_the_name_index() {
+        let _guard = TEST_SERIAL.lock();
+        clear_cache();
+        stats_reset();
+
+        // Enough rows that sharing one bucket costs more probes than the budget allows.
+        const ROWS: usize = 80;
+        let seed = name_seed();
+        assert_eq!(seed, name_seed());
+        let mask = (NameHashTable::with_expected(ROWS).unwrap().buckets.len() - 1) as u32;
+
+        // Row labels picked, with the process seed in hand, to share one home bucket.
+        let mut labels: Vec<Vec<u8>> = Vec::new();
+        let mut nonce: u32 = 0;
+        while labels.len() < ROWS {
+            let cand = [
+                b'a' + (nonce % 26) as u8,
+                b'a' + (nonce / 26 % 26) as u8,
+                b'a' + (nonce / 676 % 26) as u8,
+                b'a' + (nonce / 17_576 % 26) as u8,
+            ];
+            let h = cx_core::twoda_cache::fnv1a_lower_64_seeded(seed, &cand);
+            if ((h as u32) & mask) == 3 {
+                labels.push(cand.to_vec());
+            }
+            nonce += 1;
+        }
+        let row_refs: Vec<&[u8]> = labels.iter().map(Vec::as_slice).collect();
+        let cell: &[u8] = b"1";
+        let row_cells: &[&[u8]] = &[cell];
+        let grid: Vec<&[&[u8]]> = alloc::vec![row_cells; ROWS];
+
+        let table = FakeTwoDa::new(b"0", &[b"A"], &row_refs, &grid);
+        let fp = table.fingerprint();
+        let key = (&raw const table).expose_provenance();
+        assert!(unsafe { build_name_tables(&fp) }.is_none());
+
+        assert_eq!(unsafe { query_row_with_fp(key, fp, &labels[0]) }, None);
+        assert_eq!(unsafe { query_row_with_fp(key, fp, &labels[1]) }, None);
+        assert_eq!(stats_snapshot().misses, 1);
+        assert!(registry_lock().lock().get_touch(key).is_some_and(|idx| idx.names_failed));
+
+        // The same number of ordinary labels builds normally.
+        let plain: Vec<Vec<u8>> = (0..ROWS).map(|i| alloc::format!("{i}").into_bytes()).collect();
+        let plain_refs: Vec<&[u8]> = plain.iter().map(Vec::as_slice).collect();
+        let plain_table = FakeTwoDa::new(b"0", &[b"A"], &plain_refs, &grid);
+        let plain_fp = plain_table.fingerprint();
+        let plain_key = (&raw const plain_table).expose_provenance();
+        assert_eq!(unsafe { query_row_with_fp(plain_key, plain_fp, b"79") }, Some(79));
+
+        clear_cache();
     }
 }

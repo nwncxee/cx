@@ -10,6 +10,27 @@
 //! (unsatisfiable layout, duplicate constraint, etc.) replays active state into
 //! stock C++ `SolverImpl` so C++ throws natively and `NuiLayoutErrors` explains
 //! the exact offending widgets with zero cross-FFI C++ unwinding.
+//!
+//! Ownership changes only at a solver's reset point (`m_id_tick == 1`, empty): the
+//! server-settable `nui.enabled` / `nui.solve` / `nui.solvecheck` knobs are read there and
+//! never move a live solver between Rust and stock. A solver error is the only eviction.
+//!
+//! Lifetime invariant (checked on the Linux build 8193.37-17 only; Windows unverified):
+//! the shadow keys constraints and variables by raw `ConstraintData*` / `VariableData*`
+//! and holds no kiwi reference. It dereferences a recorded constraint only inside a hooked
+//! call (rebuild, eviction replay), and the group keeps every such constraint alive until
+//! the solver is reset or the constraint is removed:
+//! - `Nui::Layout::LayoutGroup::SetChildren` clears the solver, calls `addEditVariable`
+//!   (where the shadow resets), and only then releases the old constraints of its own
+//!   vector and adds the new ones from that vector.
+//! - `Nui::Layout::LayoutGroup::OnGeometryChanged` calls `removeConstraint` for each scale
+//!   constraint while its vector still holds them, then adds the replacement.
+//! - `Nui::Layout::SingleGroup::SetChild` first calls the virtual `SetChildren` (reset as
+//!   above), then `addConstraint` for its two constraints while a local vector holds them,
+//!   then moves them into the group's vector; it never calls `removeConstraint`.
+//! Variables belong to the group or to its children; `SetChildren` replaces the children
+//! before it clears the solver and makes no solver call of its own in between (what a
+//! child's attach callback does was not traced).
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -18,9 +39,9 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicIsize, AtomicPtr, AtomicUsize, Ordering};
 
 use cx_core::kiwi_solver::{
-    KiwiSolver, MAX_CONSTRAINTS, MAX_ROWS, MAX_VARS, OWN_ADOPT_FRESH, OWN_EVICT_TO_STOCK,
-    OWN_PASS_STOCK, OWN_USE_RUST, RUST_ID_TICK_SENTINEL, SolveError, binary_search_row_id,
-    decide_ownership, parse_term_count,
+    KiwiSolver, MAX_CONSTRAINTS, MAX_ROWS, MAX_VARS, OWN_ADOPT_FRESH, OWN_PASS_STOCK,
+    OWN_USE_RUST, RUST_ID_TICK_SENTINEL, SolveError, binary_search_row_id, decide_ownership,
+    parse_term_count,
 };
 
 use crate::builds;
@@ -284,18 +305,79 @@ pub fn callbacks() -> KiwiCallbacks {
     }
 }
 
+/// The five lifecycle entry points, in `cx_kiwi_get_thunks` order.
+const LIFECYCLE_SYMS: [SymId; 5] = [
+    SymId::KiwiAddConstraint,
+    SymId::KiwiRemoveConstraint,
+    SymId::KiwiAddEditVariable,
+    SymId::KiwiRemoveEditVariable,
+    SymId::KiwiSuggestValue,
+];
+
+/// Every symbol that must resolve before any hook is prepared. On Linux GCC inlines
+/// `~SolverImpl` into the group destructors, so `Layoutable::~Layoutable` is the only cleanup
+/// path there and is required: without it every group ever created would leak its shadow.
+#[cfg(not(target_os = "windows"))]
+const REQUIRED_SYMS: [SymId; 9] = [
+    SymId::KiwiAddConstraint,
+    SymId::KiwiRemoveConstraint,
+    SymId::KiwiAddEditVariable,
+    SymId::KiwiRemoveEditVariable,
+    SymId::KiwiSuggestValue,
+    SymId::KiwiSolverDtor,
+    SymId::NuiLayoutGroupVtbl,
+    SymId::NuiSingleGroupVtbl,
+    SymId::NuiLayoutableDtor,
+];
+#[cfg(target_os = "windows")]
+const REQUIRED_SYMS: [SymId; 8] = [
+    SymId::KiwiAddConstraint,
+    SymId::KiwiRemoveConstraint,
+    SymId::KiwiAddEditVariable,
+    SymId::KiwiRemoveEditVariable,
+    SymId::KiwiSuggestValue,
+    SymId::KiwiSolverDtor,
+    SymId::NuiLayoutGroupVtbl,
+    SymId::NuiSingleGroupVtbl,
+];
+
+/// Prepare the five C thunks through `install`, recording each trampoline in `out_origs` as
+/// soon as its hook is prepared, so a later failure still leaves every prepared thunk with
+/// its original. Returns the index and code of the first hook that failed.
+fn install_lifecycle_hooks(
+    install: &mut dyn FnMut(SymId, isize) -> isize,
+    thunks: &[usize; 5],
+    out_origs: &mut [usize; 5],
+) -> Result<(), (usize, isize)> {
+    for i in 0..5 {
+        let orig = install(LIFECYCLE_SYMS[i], thunks[i] as isize);
+        if orig <= 0 {
+            return Err((i, orig));
+        }
+        out_origs[i] = orig as usize;
+    }
+    Ok(())
+}
+
 /// Install the 5 C thunks and destructor cleanup hooks.
 /// `thunks` holds `[add_cn, rem_cn, add_edit, rem_edit, suggest]` from `cx_kiwi_get_thunks`.
-/// On success writes the 5 trampolines to `out_origs` and returns `true`.
+///
+/// `out_origs` receives the trampoline of every thunk that was prepared, on success AND on
+/// failure (zero for one that was not): the caller must always pass it to `cx_kiwi_set_origs`,
+/// and register the callbacks (`cx_kiwi_set_cbs`) only when this returns `true`. A partial
+/// install then degrades to thunk -> trampoline pass-through instead of dropping the call.
+/// funchook fills the trampoline address at prepare time, before the hooks commit.
 pub fn init(
     ctx: &mut HostContext<'_>,
     notice_cb: Option<NoticeCb>,
     thunks: &[usize; 5],
     out_origs: &mut [usize; 5],
 ) -> bool {
+    *out_origs = [0; 5];
     store_opt_fn(&NOTICE_CB, notice_cb);
     let _ = state_lock();
 
+    // Everything that can fail without a hook is checked before the first hook is prepared.
     if thunks.iter().any(|&t| t == 0) {
         return false;
     }
@@ -309,18 +391,8 @@ pub fn init(
         "kiwi::VariableData",
         "Nui::Layout::LayoutGroup",
     ];
-    let syms = [
-        SymId::KiwiAddConstraint,
-        SymId::KiwiRemoveConstraint,
-        SymId::KiwiAddEditVariable,
-        SymId::KiwiRemoveEditVariable,
-        SymId::KiwiSuggestValue,
-        SymId::KiwiSolverDtor,
-        SymId::NuiLayoutGroupVtbl,
-        SymId::NuiSingleGroupVtbl,
-    ];
     if !super::require_classes(ctx, &classes, "NuiFastSolver")
-        || !super::require_syms(ctx, &syms, "NuiFastSolver")
+        || !super::require_syms(ctx, &REQUIRED_SYMS, "NuiFastSolver")
     {
         return false;
     }
@@ -343,7 +415,7 @@ pub fn init(
     SINGLE_VPTR.store(sv, Ordering::Release);
     GROUP_SOLVER_OFF.store(group_off as usize, Ordering::Release);
 
-    // Install destructor cleanup hooks first and require KiwiSolverDtor to succeed before arming.
+    // Cleanup hooks first: if one fails, no lifecycle thunk has been prepared at all.
     let dtor_orig = ctx
         .hooks
         .install_sym(SymId::KiwiSolverDtor, on_solver_dtor as *const () as isize);
@@ -354,36 +426,29 @@ pub fn init(
 
     #[cfg(not(target_os = "windows"))]
     {
-        if ctx.symbols.resolve(ctx.builds, SymId::NuiLayoutableDtor) != 0 {
-            let ld_orig = ctx.hooks.install_sym(
-                SymId::NuiLayoutableDtor,
-                on_layoutable_dtor as *const () as isize,
+        let ld_orig = ctx.hooks.install_sym(
+            SymId::NuiLayoutableDtor,
+            on_layoutable_dtor as *const () as isize,
+        );
+        if !store_trampoline(&LAYOUTABLE_DTOR_ORIG, ld_orig) {
+            crate::log::global_always(
+                "NuiSolver: NuiLayoutableDtor hook failed -- Rust solver disabled",
             );
-            if !store_trampoline(&LAYOUTABLE_DTOR_ORIG, ld_orig) {
-                crate::log::global_always(
-                    "NuiSolver: NuiLayoutableDtor hook failed -- Rust solver disabled",
-                );
-                return false;
-            }
+            return false;
         }
     }
 
-    let hook_syms = [
-        SymId::KiwiAddConstraint,
-        SymId::KiwiRemoveConstraint,
-        SymId::KiwiAddEditVariable,
-        SymId::KiwiRemoveEditVariable,
-        SymId::KiwiSuggestValue,
-    ];
-    for i in 0..5 {
-        let orig = ctx.hooks.install_sym(hook_syms[i], thunks[i] as isize);
-        if orig <= 0 {
-            crate::log::global_always(&format!(
-                "NuiSolver: lifecycle hook {i} failed (rc={orig}) -- Rust solver disabled"
-            ));
-            return false;
-        }
-        out_origs[i] = orig as usize;
+    let hooks = &mut *ctx.hooks;
+    if let Err((i, rc)) = install_lifecycle_hooks(
+        &mut |sym, handler| hooks.install_sym(sym, handler),
+        thunks,
+        out_origs,
+    ) {
+        // The thunks prepared so far keep their trampolines in `out_origs` and pass through.
+        crate::log::global_always(&format!(
+            "NuiSolver: lifecycle hook {i} failed (rc={rc}) -- Rust solver disabled"
+        ));
+        return false;
     }
 
     ARMED.store(true, Ordering::Release);
@@ -559,6 +624,14 @@ fn drop_shadow_for_check(st: &mut FastSolverState, solver_ptr: usize) -> i32 {
 
 /// Fill `replay` with the solver's recorded edits, constraints, and active non-zero suggestions,
 /// drop Rust ownership, restore `m_id_tick = 1`, and mark `solver_ptr` as bypassed until reset.
+/// Reached only from a solver error, never from a knob change.
+///
+/// Everything Rust-side is final before this returns, because stock may throw on any replayed
+/// item and the C thunk then never comes back: the shadow is gone, the solver is in `bypass`
+/// (so calls stock makes into the hooked entry points while replaying pass straight through,
+/// and nothing re-adopts it before its next reset), the tick is stock's, and the state lock is
+/// released by the caller's return. After such a throw stock holds a prefix of the recorded
+/// state, exactly as if it had been fed those calls itself.
 unsafe fn evict_to_stock(
     st: &mut FastSolverState,
     solver_ptr: usize,
@@ -690,38 +763,32 @@ unsafe fn rebuild_in_rust(
 }
 
 /// Resolve ownership of `solver_ptr` for an incoming lifecycle call.
-/// Returns `Ok(true)` if Rust now owns `solver_ptr` (and may be in `check_mode`),
-/// `Ok(false)` to forward straight to stock (`CX_KIWI_CALL_ORIG`),
-/// or `Err(rc)` when an eviction/replay action code must be returned immediately.
-unsafe fn prepare_solver(
-    st: &mut FastSolverState,
-    solver_ptr: usize,
-    is_add_edit: bool,
-    replay: *mut KiwiReplay,
-) -> Result<bool, i32> {
+/// Returns `true` if Rust owns `solver_ptr` (and may be in `check_mode`), `false` to forward
+/// straight to stock (`CX_KIWI_CALL_ORIG`). Never evicts: the knobs only decide adoption.
+unsafe fn prepare_solver(st: &mut FastSolverState, solver_ptr: usize, is_add_edit: bool) -> bool {
     let tid = current_thread_id();
     if st.owner_tid == 0 {
         st.owner_tid = tid;
     } else if st.owner_tid != tid {
-        return Ok(false);
+        return false;
     }
 
     let enabled = solve_enabled();
     let want_check = check_enabled();
     let Some(cns_addr) = add_off(solver_ptr, field_offset(LayoutId::KiwiCns)) else {
-        return Ok(false);
+        return false;
     };
     let Some(cns_end_addr) = add_off(solver_ptr, field_offset(LayoutId::KiwiCnsEnd)) else {
-        return Ok(false);
+        return false;
     };
     let Some(edits_addr) = add_off(solver_ptr, field_offset(LayoutId::KiwiEdits)) else {
-        return Ok(false);
+        return false;
     };
     let Some(edits_end_addr) = add_off(solver_ptr, field_offset(LayoutId::KiwiEditsEnd)) else {
-        return Ok(false);
+        return false;
     };
     let Some(id_tick_addr) = add_off(solver_ptr, field_offset(LayoutId::KiwiIdTick)) else {
-        return Ok(false);
+        return false;
     };
 
     let cns_empty = unsafe { read_unaligned_at::<usize>(cns_addr) == read_unaligned_at::<usize>(cns_end_addr) };
@@ -735,23 +802,21 @@ unsafe fn prepare_solver(
                 st.solvers.remove(&solver_ptr);
                 st.bypass.remove(&solver_ptr);
                 sync_tracked_count(st);
-                return Ok(false);
+                return false;
             }
             if !enabled || !want_check {
                 // Stock already holds full state; drop shadow and let stock continue.
                 st.solvers.remove(&solver_ptr);
                 sync_tracked_count(st);
-                return Ok(false);
+                return false;
             }
             if cns_empty && edits_empty && id_tick == 1 {
                 // LayoutGroup::SetChildren reset stock -> reset shadow too.
                 st.solvers.get_mut(&solver_ptr).unwrap().solver.reset();
             }
-            return Ok(true);
-        } else if want_check && id_tick == RUST_ID_TICK_SENTINEL {
-            // Live-enabled solvecheck while Rust-owned -> evict so stock catches up.
-            return Err(unsafe { evict_to_stock(st, solver_ptr, replay) });
+            return true;
         }
+        // A Rust-owned solver ignores a live `nui.solvecheck` flip until its next reset.
     }
 
     let has_entry = st.solvers.contains_key(&solver_ptr);
@@ -766,7 +831,7 @@ unsafe fn prepare_solver(
         if st.solvers.remove(&solver_ptr).is_some() | st.bypass.remove(&solver_ptr) {
             sync_tracked_count(st);
         }
-        return Ok(false);
+        return false;
     }
 
     let in_bypass = st.bypass.contains(&solver_ptr);
@@ -782,15 +847,14 @@ unsafe fn prepare_solver(
     );
 
     match decision {
-        OWN_USE_RUST => Ok(true),
-        OWN_EVICT_TO_STOCK => Err(unsafe { evict_to_stock(st, solver_ptr, replay) }),
+        OWN_USE_RUST => true,
         OWN_PASS_STOCK => {
             if has_entry && id_tick != RUST_ID_TICK_SENTINEL {
                 // Stale Rust entry for a solver that was reset while fast solve was off.
                 st.solvers.remove(&solver_ptr);
                 sync_tracked_count(st);
             }
-            Ok(false)
+            false
         }
         OWN_ADOPT_FRESH => {
             st.bypass.remove(&solver_ptr);
@@ -810,9 +874,9 @@ unsafe fn prepare_solver(
             if !want_check {
                 unsafe { write_unaligned_at::<u64>(id_tick_addr, RUST_ID_TICK_SENTINEL) };
             }
-            Ok(true)
+            true
         }
-        _ => Ok(false),
+        _ => false,
     }
 }
 
@@ -837,11 +901,7 @@ unsafe extern "C" fn on_add_constraint(
         return CX_KIWI_CALL_ORIG;
     }
     let mut st = state_lock().lock();
-    let owned = match unsafe { prepare_solver(&mut st, solver_ptr, false, replay) } {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    if !owned {
+    if !unsafe { prepare_solver(&mut st, solver_ptr, false) } {
         return CX_KIWI_CALL_ORIG;
     }
 
@@ -911,11 +971,7 @@ unsafe extern "C" fn on_remove_constraint(
         return CX_KIWI_CALL_ORIG;
     }
     let mut st = state_lock().lock();
-    let owned = match unsafe { prepare_solver(&mut st, solver_ptr, false, replay) } {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    if !owned {
+    if !unsafe { prepare_solver(&mut st, solver_ptr, false) } {
         return CX_KIWI_CALL_ORIG;
     }
 
@@ -975,11 +1031,7 @@ unsafe extern "C" fn on_add_edit_variable(
         return CX_KIWI_CALL_ORIG;
     }
     let mut st = state_lock().lock();
-    let owned = match unsafe { prepare_solver(&mut st, solver_ptr, true, replay) } {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    if !owned {
+    if !unsafe { prepare_solver(&mut st, solver_ptr, true) } {
         return CX_KIWI_CALL_ORIG;
     }
 
@@ -1038,11 +1090,7 @@ unsafe extern "C" fn on_remove_edit_variable(
         return CX_KIWI_CALL_ORIG;
     }
     let mut st = state_lock().lock();
-    let owned = match unsafe { prepare_solver(&mut st, solver_ptr, false, replay) } {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    if !owned {
+    if !unsafe { prepare_solver(&mut st, solver_ptr, false) } {
         return CX_KIWI_CALL_ORIG;
     }
 
@@ -1089,11 +1137,7 @@ unsafe extern "C" fn on_suggest_value(
         return CX_KIWI_CALL_ORIG;
     }
     let mut st = state_lock().lock();
-    let owned = match unsafe { prepare_solver(&mut st, solver_ptr, false, replay) } {
-        Ok(b) => b,
-        Err(rc) => return rc,
-    };
-    if !owned {
+    if !unsafe { prepare_solver(&mut st, solver_ptr, false) } {
         return CX_KIWI_CALL_ORIG;
     }
 
@@ -1230,7 +1274,9 @@ unsafe extern "C" fn on_post_check(solver_ptr: usize) {
     };
 
     if let Some((vp, rv, sv_val)) = mismatch {
-        st.solvers.clear();
+        // Only dual-run shadows can be dropped: stock holds their full state. A solver Rust
+        // owns outright has no stock state and stays Rust-owned until its next reset.
+        st.solvers.retain(|_, a| !a.check_mode);
         sync_tracked_count(&st);
         drop(st);
         emit_fail(&format!(
@@ -2039,11 +2085,14 @@ mod tests {
             CX_KIWI_HANDLED
         );
 
-        // Live-disable fast solve -> next call triggers OWN_EVICT_TO_STOCK
-        crate::knobs::bind(b"nui.solve", KnobScalarKind::Bool, 0, 0);
+        // A solver error (non-finite coefficient) is what evicts.
+        let bad = make_cn(vec![(vx.addr(), f64::NAN)], 0.0, OP_EQ as i32, STRENGTH_REQUIRED);
         let cn2 = make_cn(vec![(vx.addr(), 1.0)], -20.0, OP_GE as i32, STRENGTH_REQUIRED);
-        let rc = unsafe { on_add_constraint(s_addr, cn2.cn_ref.addr(), &mut replay) };
+        let rc = unsafe { on_add_constraint(s_addr, bad.cn_ref.addr(), &mut replay) };
         assert_eq!(rc, CX_KIWI_REPLAY_AND_ORIG);
+        // Rust owns nothing before C starts the replay (stock may throw on any item).
+        assert!(!state_lock().lock().solvers.contains_key(&s_addr));
+        assert!(state_lock().lock().bypass.contains(&s_addr));
         assert_eq!(unsafe { (*group.ptr()).solver.id_tick }, 1);
         assert_eq!(TRACKED_COUNT.load(Ordering::Acquire), 1); // in bypass
 
@@ -2059,8 +2108,8 @@ mod tests {
         assert_eq!(rs0.var_data, vx.addr());
         assert_eq!(rs0.val, 77.0);
 
-        // Re-enabling solve while bypassed does NOT re-adopt on addConstraint
-        crate::knobs::bind(b"nui.solve", KnobScalarKind::Bool, 1, 1);
+        // While bypassed, the addConstraint stock issues from inside a replayed addEditVariable
+        // (stock still empty, tick 1) passes through and does NOT re-adopt.
         let rc_after = unsafe { on_add_constraint(s_addr, cn2.cn_ref.addr(), &mut replay) };
         assert_eq!(rc_after, CX_KIWI_CALL_ORIG);
         assert_eq!(status_and_reset().fallbacks, 1);
@@ -2148,4 +2197,196 @@ mod tests {
             assert_eq!(TRACKED_COUNT.load(Ordering::Acquire), 0);
         }
     }
+    #[test]
+    fn knob_change_never_evicts_live_rust_solver_and_applies_at_next_reset() {
+        for knob in [&b"nui.solve"[..], &b"nui.enabled"[..]] {
+            let _env = TestEnv::new(false);
+            let group = make_group(FAKE_GROUP_VPTR);
+            let s_addr = solver_addr(&group);
+            let (vx, vx_ref) = make_var(0.0);
+            let mut replay = empty_replay();
+
+            assert_eq!(
+                unsafe { on_add_edit_variable(s_addr, vx_ref.addr(), 1000.0, &mut replay) },
+                CX_KIWI_HANDLED
+            );
+            let cn1 = make_cn(vec![(vx.addr(), 1.0)], -10.0, OP_GE as i32, STRENGTH_REQUIRED);
+            assert_eq!(
+                unsafe { on_add_constraint(s_addr, cn1.cn_ref.addr(), &mut replay) },
+                CX_KIWI_HANDLED
+            );
+
+            // The server flips the knob mid-session: every entry point keeps solving in Rust.
+            crate::knobs::bind(knob, KnobScalarKind::Bool, 0, 0);
+            let cn2 = make_cn(vec![(vx.addr(), 1.0)], -20.0, OP_GE as i32, STRENGTH_REQUIRED);
+            assert_eq!(
+                unsafe { on_add_constraint(s_addr, cn2.cn_ref.addr(), &mut replay) },
+                CX_KIWI_HANDLED
+            );
+            assert_eq!(
+                unsafe { on_suggest_value(s_addr, vx_ref.addr(), 77.0, &mut replay) },
+                CX_KIWI_HANDLED
+            );
+            assert_eq!(
+                unsafe { on_remove_constraint(s_addr, cn2.cn_ref.addr(), &mut replay) },
+                CX_KIWI_HANDLED
+            );
+            assert!((unsafe { (*vx.ptr()).value } - 77.0).abs() < 1e-6);
+            assert_eq!(replay.edit_count + replay.cn_count + replay.sug_count, 0);
+            assert_eq!(unsafe { (*group.ptr()).solver.id_tick }, RUST_ID_TICK_SENTINEL);
+            assert_eq!(TRACKED_COUNT.load(Ordering::Acquire), 1);
+
+            // SetChildren resets the solver: the knob is honoured from here, stock takes over.
+            unsafe { (*group.ptr()).solver.id_tick = 1 };
+            assert_eq!(
+                unsafe { on_add_edit_variable(s_addr, vx_ref.addr(), 1000.0, &mut replay) },
+                CX_KIWI_CALL_ORIG
+            );
+            assert_eq!(unsafe { (*group.ptr()).solver.id_tick }, 1);
+            assert_eq!(TRACKED_COUNT.load(Ordering::Acquire), 0);
+            assert_eq!(status_and_reset().fallbacks, 0);
+        }
+    }
+
+    #[test]
+    fn live_solvecheck_flip_and_mismatch_leave_rust_owned_solver_alone() {
+        let _env = TestEnv::new(false);
+        let owned = make_group(FAKE_GROUP_VPTR);
+        let owned_addr = solver_addr(&owned);
+        let (vx, vx_ref) = make_var(0.0);
+        let mut replay = empty_replay();
+        assert_eq!(
+            unsafe { on_add_edit_variable(owned_addr, vx_ref.addr(), 1000.0, &mut replay) },
+            CX_KIWI_HANDLED
+        );
+
+        // solvecheck turned on live: the Rust-owned solver is not evicted into stock.
+        crate::knobs::bind(b"nui.solvecheck", KnobScalarKind::Bool, 1, 1);
+        assert_eq!(
+            unsafe { on_suggest_value(owned_addr, vx_ref.addr(), 5.0, &mut replay) },
+            CX_KIWI_HANDLED
+        );
+        assert_eq!(replay.edit_count, 0);
+
+        // A second group adopted now runs dual; make its stock side disagree.
+        let dual = make_group(FAKE_GROUP_VPTR);
+        let dual_addr = solver_addr(&dual);
+        let (vy, vy_ref) = make_var(0.0);
+        unsafe {
+            assert_eq!(
+                on_add_edit_variable(dual_addr, vy_ref.addr(), 1000.0, &mut replay),
+                CX_KIWI_CHECK_ORIG
+            );
+            (*dual.ptr()).solver.id_tick = 2;
+            on_suggest_value(dual_addr, vy_ref.addr(), 42.0, &mut replay);
+        }
+        let row = RawBox::new(FakeRow {
+            _pad: 0,
+            constant: 43.0,
+        });
+        let vars = RawVec::from_vec(vec![FakeVarSymPair {
+            var_ptr: vy.addr(),
+            sym_id: 7,
+        }]);
+        let rows = RawVec::from_vec(vec![FakeRowPair {
+            sym_id: 7,
+            row_ptr: row.addr(),
+        }]);
+        unsafe {
+            (*dual.ptr()).solver.vars = vars.begin();
+            (*dual.ptr()).solver.vars_end = vars.end();
+            (*dual.ptr()).solver.rows = rows.begin();
+            (*dual.ptr()).solver.rows_end = rows.end();
+            on_post_check(dual_addr);
+        }
+        assert!(is_broken());
+
+        // The mismatch dropped the dual shadow only; the solver with no stock state is kept
+        // and keeps solving in Rust until its reset.
+        {
+            let st = state_lock().lock();
+            assert!(!st.solvers.contains_key(&dual_addr));
+            assert!(st.solvers.contains_key(&owned_addr));
+        }
+        assert_eq!(
+            unsafe { on_suggest_value(owned_addr, vx_ref.addr(), 9.0, &mut replay) },
+            CX_KIWI_HANDLED
+        );
+        assert!((unsafe { (*vx.ptr()).value } - 9.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn partial_lifecycle_install_reports_every_prepared_trampoline() {
+        let thunks = [0x10usize, 0x20, 0x30, 0x40, 0x50];
+
+        // Third hook fails: the first two trampolines are still handed out, the rest stay 0.
+        let mut origs = [0usize; 5];
+        let mut seen = Vec::new();
+        let res = install_lifecycle_hooks(
+            &mut |sym, handler| {
+                seen.push((sym as u32, handler));
+                if seen.len() == 3 { 0 } else { 0x7000 + handler }
+            },
+            &thunks,
+            &mut origs,
+        );
+        assert_eq!(res, Err((2, 0)));
+        assert_eq!(origs, [0x7010, 0x7020, 0, 0, 0]);
+        assert_eq!(seen.len(), 3, "nothing is prepared after the first failure");
+        assert_eq!(seen[0].0, SymId::KiwiAddConstraint as u32);
+        assert_eq!(seen[2], (SymId::KiwiAddEditVariable as u32, 0x30));
+
+        // A negative HookPlanErr is a failure too and is never stored as a trampoline.
+        let mut origs = [0usize; 5];
+        let res = install_lifecycle_hooks(&mut |_, _| -4, &thunks, &mut origs);
+        assert_eq!(res, Err((0, -4)));
+        assert_eq!(origs, [0; 5]);
+
+        let mut origs = [0usize; 5];
+        let res = install_lifecycle_hooks(&mut |_, handler| 0x7000 + handler, &thunks, &mut origs);
+        assert_eq!(res, Ok(()));
+        assert_eq!(origs, [0x7010, 0x7020, 0x7030, 0x7040, 0x7050]);
+    }
+
+    #[test]
+    fn required_symbols_cover_every_hook_and_the_only_cleanup_path() {
+        for sym in LIFECYCLE_SYMS {
+            assert!(REQUIRED_SYMS.contains(&sym));
+        }
+        assert!(REQUIRED_SYMS.contains(&SymId::KiwiSolverDtor));
+        // Linux has no other cleanup: without it the solver must not arm.
+        #[cfg(not(target_os = "windows"))]
+        assert!(REQUIRED_SYMS.contains(&SymId::NuiLayoutableDtor));
+        #[cfg(target_os = "windows")]
+        assert!(!REQUIRED_SYMS.contains(&SymId::NuiLayoutableDtor));
+    }
+
+    #[test]
+    fn removed_constraint_address_can_be_reused_by_a_new_constraint() {
+        let _env = TestEnv::new(false);
+        let group = make_group(FAKE_GROUP_VPTR);
+        let s_addr = solver_addr(&group);
+        let (vx, vx_ref) = make_var(0.0);
+        let mut replay = empty_replay();
+        assert_eq!(
+            unsafe { on_add_edit_variable(s_addr, vx_ref.addr(), 1000.0, &mut replay) },
+            CX_KIWI_HANDLED
+        );
+        let cn = make_cn(vec![(vx.addr(), 1.0)], -10.0, OP_GE as i32, STRENGTH_REQUIRED);
+        for floor in [10.0, 30.0] {
+            // Same ConstraintData address, new contents (freed and reallocated in the engine).
+            unsafe { (*cn.data.ptr()).constant = -floor };
+            assert_eq!(
+                unsafe { on_add_constraint(s_addr, cn.cn_ref.addr(), &mut replay) },
+                CX_KIWI_HANDLED
+            );
+            assert!((unsafe { (*vx.ptr()).value } - floor).abs() < 1e-6);
+            assert_eq!(
+                unsafe { on_remove_constraint(s_addr, cn.cn_ref.addr(), &mut replay) },
+                CX_KIWI_HANDLED
+            );
+        }
+        assert_eq!(status_and_reset().fallbacks, 0);
+    }
+
 }
