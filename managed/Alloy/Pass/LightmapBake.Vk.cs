@@ -134,7 +134,7 @@ internal static unsafe partial class LightmapBake
         if (_vkb.Dev != vk) _vkb = new BakeVkState { Dev = vk };
         if (!Enabled) { AbortReadback(); return; }
         if (capturing) return;
-        long a0 = GC.GetAllocatedBytesForCurrentThread();
+        long a0 = AllocMark.TelemetryBytes();
         _vkb.Cl = cl;
         try
         {
@@ -146,7 +146,7 @@ internal static unsafe partial class LightmapBake
             BakeVkState s = _vkb;
             if (s.Layers > 0) cl.ReadImages([s.PageA, s.PageB, s.PageC]);
         }
-        finally { _vkb.Cl = null; _allocRun += GC.GetAllocatedBytesForCurrentThread() - a0; }
+        finally { _vkb.Cl = null; _allocRun += AllocMark.TelemetryBytes() - a0; }
     }
 
     /// <summary>The sampler, the record buffer and the programs, once per device. Any refusal latches the bake

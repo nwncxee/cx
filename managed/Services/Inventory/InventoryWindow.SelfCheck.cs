@@ -547,9 +547,9 @@ internal sealed partial class InventoryWindow
             w.Emit(bu, bo, bgu, bgo, blu, blo, null, latlas, latlas, licons);
             check.Expect(blo.VertexCount - lootVerts == LoaderDots * 6, "a loot page not sent yet draws a loader");
             ClearAll(); w.Emit(bu, bo, bgu, bgo, blu, blo, lskin, latlas, latlas, licons); w.Emit(bu, bo, bgu, bgo, blu, blo, null, latlas, latlas, licons);
-            long lb = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark lb = AllocMark.Start();
             for (int i = 0; i < 20; i++) { bu.Clear(); bo.Clear(); bgu.Clear(); bgo.Clear(); blu.Clear(); blo.Clear(); w.Emit(bu, bo, bgu, bgo, blu, blo, lskin, latlas, latlas, licons); w.Emit(bu, bo, bgu, bgo, blu, blo, null, latlas, latlas, licons); }
-            check.Expect(GC.GetAllocatedBytesForCurrentThread() - lb == 0, "40 emits with the loot pane allocate nothing");
+            check.Expect(lb.Delta() == 0, "40 emits with the loot pane allocate nothing");
             w.Search = "arr";
             w.RefreshSearch();
             check.Expect(w._dim.Contains(201) && !w._dim.Contains(202), "search dims the loot too");
@@ -584,9 +584,9 @@ internal sealed partial class InventoryWindow
             check.Expect(Array.Exists(icons, q => q.Oid == 101 && q.Y < w.Y + 234f * w.S) && nIcons == 3, "an item whose top row scrolled out still draws (clipped)");
             w.Layout(1f, false, true, 4000, 4000);
             w.Top = w._target = 0f;
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark before = AllocMark.Start();
             for (int i = 0; i < 50; i++) { under.Clear(); over.Clear(); gu.Clear(); go.Clear(); lu.Clear(); lo.Clear(); w.Emit(under, over, gu, go, lu, lo, null, atlas, atlas, icons); w.Emit(under, over, gu, go, lu, lo, skin, atlas, atlas, icons); }
-            check.Expect(GC.GetAllocatedBytesForCurrentThread() - before == 0, "100 emits allocate nothing");
+            check.Expect(before.Delta() == 0, "100 emits allocate nothing");
             // At scale 3.0 with an open loot container, both backpack and loot pane shrink and clamp inside the viewport.
             l.Reset(0x501, now); l.Pages = 1; l.Title = "Chest";
             foreach (var vp in new[] { (W: 1920f, H: 1080f), (W: 1280f, H: 720f) })

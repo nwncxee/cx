@@ -314,9 +314,9 @@ public sealed partial class SettingsWindow
         {
             var vb = new VertexBatch(body.SolidU, body.SolidV);
             s.Panel.Emit(vb);
-            long alloc0 = System.GC.GetAllocatedBytesForCurrentThread();
+            AllocMark alloc0 = AllocMark.Start();
             for (int i = 0; i < 100; i++) { vb.Clear(); s.Panel.Emit(vb); }
-            long delta = System.GC.GetAllocatedBytesForCurrentThread() - alloc0;
+            long delta = alloc0.Delta();
             check.Expect(delta == 0, $"100 draws (scrolled) allocate nothing ({delta} bytes)");
         }
         s.Reset();

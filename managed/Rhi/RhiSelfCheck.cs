@@ -164,9 +164,9 @@ public static class RhiSelfCheck
 
         int grew = list.Growths;
         list.Reset();
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 8; i++) list.Draw(i + 1);
-        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        long allocated = before.Delta();
         check.Expect(allocated == 0 && list.Growths == grew, $"a warm arena records with no allocation ({allocated} bytes)");
     }
 

@@ -715,9 +715,9 @@ public sealed class MultilineTextInput
             // Steady-frame Draw allocates nothing
             var batch = new VertexBatch(atlas.SolidU, atlas.SolidV);
             ed.Draw(batch, atlas, 0f, 0f, 300f, 180f, 6f, 1f, true);
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark before = AllocMark.Start();
             for (int i = 0; i < 50; i++) { batch.Clear(); ed.Draw(batch, atlas, 0f, 0f, 300f, 180f, 6f, 1f, true); }
-            long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+            long delta = before.Delta();
             check.Expect(delta == 0, $"50 steady draws allocate nothing ({delta} bytes)");
         }
         finally

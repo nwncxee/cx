@@ -158,9 +158,9 @@ public sealed class MenuGear
         check.Expect(onCircle, "rotation keeps every corner on the box's circumcircle");
         check.Expect(MathF.Abs(v[0] - (cx + 32f)) < 0.01f && MathF.Abs(v[1] - (cy - 32f)) < 0.01f, "a quarter turn puts the top-left corner top-right");
         check.Expect(v[2] == 0.1f && v[3] == 0.1f && v[4] == IdleR && v[7] == IdleA, "top-left keeps its texcoord; idle tint at Bright 0");
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) { b.Reset(0.5f, 0.5f); gear.Tick(1f / 60f); gear.Emit(b, g1); }
-        check.Expect(GC.GetAllocatedBytesForCurrentThread() == before, "100 tick+emit rounds allocate nothing");
+        check.Expect(before.Delta() == 0, "100 tick+emit rounds allocate nothing");
 
         b.Reset(0.5f, 0.5f);
         (float bx0, float by0, float bx1, float by1) = gear.Badge;

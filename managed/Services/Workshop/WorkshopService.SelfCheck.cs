@@ -142,13 +142,13 @@ public sealed unsafe partial class WorkshopService
                 "HudToast hit-test matches drawn card bounds");
             check.Expect(HudToast.HoverAt(hitX, hitY), "HudToast.HoverAt highlights hovered toast card");
 
-            long tBefore = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark tBefore = AllocMark.Start();
             for (int i = 0; i < 100; i++)
             {
                 tvb.Reset(body.SolidU, body.SolidV);
                 HudToast.Emit(tvb, body, small, 1280f, 720f, 1f);
             }
-            long tAlloc = GC.GetAllocatedBytesForCurrentThread() - tBefore;
+            long tAlloc = tBefore.Delta();
             check.Expect(tAlloc == 0, $"100 consecutive HudToast.Emit frames with coalesced badge allocate 0 bytes ({tAlloc})");
 
             check.Expect(HudToast.DismissAt(hitX, hitY)
@@ -198,13 +198,13 @@ public sealed unsafe partial class WorkshopService
         var iconTip = new Tooltip();
         var ivb = new VertexBatch(body.SolidU, body.SolidV);
         modsIcon.Emit(ivb, modGlyph, discGlyph, small, 1280f, 720f, true, "Mod Manager", iconTip, UiChrome.FlatOnly);
-        long iBefore = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark iBefore = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             ivb.Reset(body.SolidU, body.SolidV);
             modsIcon.Emit(ivb, modGlyph, discGlyph, small, 1280f, 720f, false, "Mod Manager", iconTip, UiChrome.FlatOnly);
         }
-        long iAlloc = GC.GetAllocatedBytesForCurrentThread() - iBefore;
+        long iAlloc = iBefore.Delta();
         check.Expect(iAlloc == 0, $"100 consecutive MenuModsIcon.Emit frames allocate 0 bytes ({iAlloc})");
 
         // Shader reload state preservation & loose fresh-disk bypass.
@@ -842,13 +842,13 @@ public sealed unsafe partial class WorkshopService
             vb.Reset(body.SolidU, body.SolidV);
             win.Emit(vb);
             check.Expect(vb.VertexCount > 0, $"Emit on {view} produces vertices");
-            long beforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark beforeAlloc = AllocMark.Start();
             for (int i = 0; i < 100; i++)
             {
                 vb.Reset(body.SolidU, body.SolidV);
                 win.Emit(vb);
             }
-            long allocDelta = GC.GetAllocatedBytesForCurrentThread() - beforeAlloc;
+            long allocDelta = beforeAlloc.Delta();
             check.Expect(allocDelta == 0, $"100 consecutive Emit frames on {view} allocate nothing ({allocDelta} bytes)");
         }
 
@@ -881,13 +881,13 @@ public sealed unsafe partial class WorkshopService
         vb.Reset(body.SolidU, body.SolidV);
         win.Emit(vb);
         check.Expect(vb.VertexCount > 0, "Emit with ProfileDrop open produces vertices");
-        long dropBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark dropBeforeAlloc = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
             win.Emit(vb);
         }
-        long dropAllocDelta = GC.GetAllocatedBytesForCurrentThread() - dropBeforeAlloc;
+        long dropAllocDelta = dropBeforeAlloc.Delta();
         check.Expect(dropAllocDelta == 0, $"100 consecutive Emit frames with ProfileDrop open allocate nothing ({dropAllocDelta} bytes)");
         win.KeyDown(0x1B, 0);
         check.Expect(!win.ProfileDrop.Open && win.Open, "Escape closes ProfileDrop without closing modal");
@@ -927,13 +927,13 @@ public sealed unsafe partial class WorkshopService
             $"clicking overlap picker opens ConflictDrop with 3 choices (count={win.ConflictDrop.Choices.Length})");
         vb.Reset(body.SolidU, body.SolidV);
         win.Emit(vb);
-        long cdropBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark cdropBeforeAlloc = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
             win.Emit(vb);
         }
-        long cdropAllocDelta = GC.GetAllocatedBytesForCurrentThread() - cdropBeforeAlloc;
+        long cdropAllocDelta = cdropBeforeAlloc.Delta();
         check.Expect(cdropAllocDelta == 0, $"100 consecutive Emit frames with ConflictDrop open allocate nothing ({cdropAllocDelta} bytes)");
         win.KeyDown(0x1B, 0);
         check.Expect(!win.ConflictDrop.Open && win.Open, "Escape closes ConflictDrop without closing modal");
@@ -1056,13 +1056,13 @@ public sealed unsafe partial class WorkshopService
         string badge1 = win.ActiveRows.Count > 1 ? win.ActiveRows[1].PinBadge : "";
         check.Expect(win.SelectedUid == "ws:1001" && win.ActiveRows.Count >= 2 && badge0 == "PIN:-1" && badge1 == "PIN:+1",
             $"ModManager rows show pin badges PIN:-1 and PIN:+1 ({badge0}, {badge1})");
-        long modPinBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark modPinBeforeAlloc = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
             win.Emit(vb);
         }
-        long modPinAllocDelta = GC.GetAllocatedBytesForCurrentThread() - modPinBeforeAlloc;
+        long modPinAllocDelta = modPinBeforeAlloc.Delta();
         check.Expect(modPinAllocDelta == 0, $"100 Emit frames on ModManager with pin badges/pickers allocate nothing ({modPinAllocDelta} bytes)");
 
         win.InspOverlapControlsRect(0, true, out _, out _, out float inspRx0, out float inspRx1, out float inspRy0, out float inspRy1);
@@ -1074,13 +1074,13 @@ public sealed unsafe partial class WorkshopService
             $"Inspector overlap [x] button invokes OnClearFilePin (file={pinClearFile})");
 
         win.SetView(WorkshopWindow.ManagerView.AllOverlaps);
-        long ovPinBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark ovPinBeforeAlloc = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
             win.Emit(vb);
         }
-        long ovPinAllocDelta = GC.GetAllocatedBytesForCurrentThread() - ovPinBeforeAlloc;
+        long ovPinAllocDelta = ovPinBeforeAlloc.Delta();
         check.Expect(ovPinAllocDelta == 0, $"100 Emit frames on AllOverlaps with Pinned banner/rows allocate nothing ({ovPinAllocDelta} bytes)");
 
         win.OverlapFilterRect(4, out float pfX0, out float pfX1, out float pfY0, out float pfY1);
@@ -1183,13 +1183,13 @@ public sealed unsafe partial class WorkshopService
             vb.Reset(body.SolidU, body.SolidV);
             hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip, UiChrome.FlatOnly);
         }
-        long iconBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark iconBeforeAlloc = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
             hoveredIcon.Emit(vb, iconGlyph, iconGlyph, small, 1280f, 800f, true, "Mod Manager", hoveredTip, UiChrome.FlatOnly);
         }
-        long iconAllocDelta = GC.GetAllocatedBytesForCurrentThread() - iconBeforeAlloc;
+        long iconAllocDelta = iconBeforeAlloc.Delta();
         check.Expect(iconAllocDelta == 0, $"100 hovered MenuModsIcon.Emit frames allocate nothing ({iconAllocDelta} bytes)");
 
         bool origWsEnabled = WorkshopKnobs.UiEnabled();
@@ -1214,13 +1214,13 @@ public sealed unsafe partial class WorkshopService
             vb.Reset(body.SolidU, body.SolidV);
             win.Emit(vb);
             check.Expect(vb.VertexCount > 0, "Settings tab Emit produces vertices");
-            long padBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark padBeforeAlloc = AllocMark.Start();
             for (int i = 0; i < 100; i++)
             {
                 vb.Reset(body.SolidU, body.SolidV);
                 win.Emit(vb);
             }
-            long padAllocDelta = GC.GetAllocatedBytesForCurrentThread() - padBeforeAlloc;
+            long padAllocDelta = padBeforeAlloc.Delta();
             check.Expect(padAllocDelta == 0, $"Settings tab with padded path allocates nothing ({padAllocDelta} bytes)");
 
             WorkshopKnobs.Recursive.Set(true);
@@ -1497,13 +1497,13 @@ public sealed unsafe partial class WorkshopService
         truncWin.SetView(WorkshopWindow.ManagerView.ModManager);
         vb.Reset(body.SolidU, body.SolidV);
         truncWin.Emit(vb);
-        long truncBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark truncBeforeAlloc = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
             truncWin.Emit(vb);
         }
-        long truncAlloc = GC.GetAllocatedBytesForCurrentThread() - truncBeforeAlloc;
+        long truncAlloc = truncBeforeAlloc.Delta();
         check.Expect(truncWin.SelectedUid == "ws:3000" && truncWin.SelectedInspector.Overlaps.Length == 0 && truncAlloc == 0,
             $"truncated conflicts with 0 mod overlaps allocate 0 bytes in Emit ({truncAlloc} bytes)");
         truncWin.Close();
@@ -1542,13 +1542,13 @@ public sealed unsafe partial class WorkshopService
             "Red Metadata row and boot-off Grey Recursive row reject clicks");
         vb.Reset(body.SolidU, body.SolidV);
         gateWin.Emit(vb);
-        long gateBeforeAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark gateBeforeAlloc = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             vb.Reset(body.SolidU, body.SolidV);
             gateWin.Emit(vb);
         }
-        long gateAlloc = GC.GetAllocatedBytesForCurrentThread() - gateBeforeAlloc;
+        long gateAlloc = gateBeforeAlloc.Delta();
         check.Expect(gateAlloc == 0, $"Settings Emit with Red/Grey ADR-0062 notes allocates 0 bytes ({gateAlloc} bytes)");
         gateWin.Close();
 

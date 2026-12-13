@@ -875,9 +875,9 @@ internal static unsafe partial class NuiModelView
         ServerPolicy.Apply("model.t.*=");
         var pose = new ViewData { Pose = PoseMode.Named, PoseName = "ctaunt", PoseSpeed = 1.5f };
         check.Expect(PoseDue(pose) && !PoseDue(pose), "a named animation is due once");
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 10; i++) PoseDue(pose);
-        check.Expect(GC.GetAllocatedBytesForCurrentThread() == before, "asking again each frame allocates nothing");
+        check.Expect(before.Delta() == 0, "asking again each frame allocates nothing");
         pose.PoseSpeed = 2f;
         check.Expect(PoseDue(pose), "a new speed is due again");
         RePose(pose);

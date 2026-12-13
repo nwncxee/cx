@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Text;
+using CX.Framework;
 
 namespace CX.Alloy.Mdl;
 
@@ -730,7 +731,7 @@ donemodel cx_body
     private static void Case(Action<bool, string> expect, string what, byte[] data, bool quiet = false)
     {
         FuzzCases++;
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        long before = AllocMark.TelemetryBytes();
         try
         {
             MdlParser.Parse(data, "fuzz", out _);
@@ -740,7 +741,7 @@ donemodel cx_body
             expect(false, $"hostile input '{what}' threw {e.GetType().Name}: {e.Message}");
             return;
         }
-        long used = GC.GetAllocatedBytesForCurrentThread() - before;
+        long used = AllocMark.TelemetryBytes() - before;
         if (used > MaxBytes) expect(false, $"hostile input '{what}' allocated {used >> 20} MiB");
         if (quiet) { }
     }

@@ -108,9 +108,9 @@ internal sealed class InventoryLabelState
         state.Synced(in baseKey);
 
         state.Observe(in baseKey);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) state.Observe(in baseKey);
-        long alloc = GC.GetAllocatedBytesForCurrentThread() - before;
+        long alloc = before.Delta();
         check.Expect(alloc == 0, $"100 unchanged Observe calls allocate nothing ({alloc} B)");
 
         log.Info(check.Ok ? "InventoryLabelState.SelfCheck: passed" : "InventoryLabelState.SelfCheck: FAILED");

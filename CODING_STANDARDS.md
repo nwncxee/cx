@@ -101,6 +101,7 @@ The rules every change to `managed/` follows. **New code is Rust-only (`rust/`) 
 - **A thread blocks through `BlockingWait.Sleep(ms, why)`.** The game's main thread never blocks.
 - **No tasks.** The extender has no async path, so the `Task` and `ValueTask` types are banned.
 - **The environment is read through `HostEnv`.** A setting is a knob, never an environment variable (ADR 0025).
+- **Per-thread GC allocations are read through `AllocMark`.** Self-checks measure with `AllocMark.Start()` / `.Delta()` (flushing the thread's SOH allocation context against `dotnet/runtime#134724`); live telemetry reads `AllocMark.TelemetryBytes()`.
 
 ## Comments and file size
 

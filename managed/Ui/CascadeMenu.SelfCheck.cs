@@ -286,9 +286,9 @@ public sealed partial class CascadeMenu
         m.OpenAt(new[] { new CascadeItem("leaf") }, 100f, 100f, atlas, vpW, vpH);
         b.Reset(atlas.SolidU, atlas.SolidV); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly);
         check.Expect(withCount == b.VertexCount, $"a count wider than the room beside the label is dropped, the label still draws ({withCount} vs {b.VertexCount}, w={m.Level(0).W})");
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) { b.Clear(); m.Draw(b, atlas, 15f, in st, UiChrome.FlatOnly); m.Tick(7000 + i); }
-        long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        long delta = before.Delta();
         check.Expect(delta == 0, $"100 three-level draws + ticks allocate nothing ({delta} bytes)");
         m.Close();
         check.Expect(!m.Open && m.Icons.Length == 0 && !m.Contains(110f, 110f), "closed: nothing reported, nothing hit");

@@ -356,14 +356,14 @@ internal static partial class MeshBvhWorkerApprovedExamples
             HitFeed.NoteObject(a.Objs[0]);
             Settle();
 
-            long b0 = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark b0 = AllocMark.Start();
             for (int i = 1; i < half; i++) HitFeed.NoteObject(a.Objs[i]);
-            long treed = GC.GetAllocatedBytesForCurrentThread() - b0;
+            long treed = b0.Delta();
             check.Expect(treed == 0, $"E10 noting parts whose tree is filed allocates nothing ({treed} bytes): the measure is clean");
 
-            long b1 = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark b1 = AllocMark.Start();
             for (int i = half; i < a.Count; i++) HitFeed.NoteObject(a.Objs[i]);
-            long handed = GC.GetAllocatedBytesForCurrentThread() - b1;
+            long handed = b1.Delta();
             check.Expect(handed == 0, $"E10 handing {EntryObjects / 2} parts over {EntryMeshes} new meshes to the worker allocated {handed} bytes on the game thread");
         }
         finally { Settle(); Tear(a); }

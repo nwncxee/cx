@@ -386,9 +386,9 @@ internal static partial class GpuGolden
         {
             dev.Submit(new CommandList("golden residency quiet", 1 << 8, log));
             dev.EndAliasFrame();
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark before = AllocMark.Start();
             dev.MoveBackCheck();
-            bytes += GC.GetAllocatedBytesForCurrentThread() - before;
+            bytes += before.Delta();
         }
         check.Expect(dev.MoveBackChecks - checks == 2 * Period, $"E13: {dev.MoveBackChecks - checks} move-back checks ran over {2 * Period} frames, not one a frame");
         check.Expect(bytes == 0, $"E13: the move-back check allocated {bytes} bytes over {2 * Period} frames with nothing in system RAM");

@@ -156,9 +156,9 @@ public static class UiText
         check.Expect(DrawTyped(b, atlas, s, 0, 0f, 15f, 0x336699, float.MaxValue) == 130f, "typed text draws its tokens as typed");
         b.Clear();
         Draw(b, atlas, s, 0f, 15f, 0x336699, float.MaxValue);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int k = 0; k < 100; k++) { b.Clear(); Draw(b, atlas, s, 0f, 15f, 0x336699, float.MaxValue); Measure(atlas, s); }
-        long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        long delta = before.Delta();
         check.Expect(delta == 0, $"100 token draws allocate nothing ({delta} bytes)");
         log.Info(check.Ok ? "UiText.SelfCheck: passed" : "UiText.SelfCheck: FAILED");
     }
