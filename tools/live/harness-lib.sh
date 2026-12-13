@@ -1,4 +1,23 @@
-# Helpers run-live.sh sources, kept apart so tools/live_harness_approved_examples.sh can test them offline.
+# shellcheck shell=bash
+# Helpers run-live.sh and run-proton-live.sh source, kept apart so offline tests can exercise them directly.
+
+# Names of any game client process currently running (comma-joined), or empty.
+running_clients() {
+    local found=""
+    pgrep -x nwmain-linux >/dev/null 2>&1 && found="nwmain-linux"
+    pgrep -x 'nwmain\.exe' >/dev/null 2>&1 && found="${found:+$found,}nwmain.exe"
+    printf '%s\n' "$found"
+}
+
+# Summary value for --beside-client runs, recording whether another client was already running at start.
+beside_client_note() {
+    local other=${1:-}
+    if [ -n "$other" ]; then
+        printf 'yes (%s running at start -- not comparable for perf)\n' "$other"
+    else
+        printf 'yes (no other client at start -- not comparable for perf)\n'
+    fi
+}
 
 # Refuse a stage built before tools/live or the runtime sources changed: the old runtime and the new harness
 # disagree (where cx.log goes, what a marker says) and the run reports a hang instead of the rebuild. A

@@ -3,7 +3,7 @@
 # character, run it for N seconds, capture the evidence, shut it down, print PASS/FAIL.
 #
 #   tools/live/run-live.sh [--module NAME] [--seconds N] [--cfg 'key=value'] [--out DIR]
-#                          [--keys 'script'] [--width W] [--height H] [--boot-timeout N] [--keep]
+#                          [--keys 'script'] [--width W] [--height H] [--boot-timeout N] [--keep] [--beside-client]
 #   tools/live/run-live.sh --ladder            # the scripted verification ladder (== --module cxladder)
 #   tools/live/run-live.sh --ladder --nui-close 48   # ...and close its NUI window at 48 s
 #   tools/live/run-live.sh --nui --cfg 'nui.hitdebug=1' --keys 'sleep:...;move:x,y'   # a NUI window to point at
@@ -52,6 +52,7 @@ CAMERA_MODE=""
 OUT=""
 KEYS=""
 KEEP=0
+BESIDE_CLIENT=0
 CFG_LINES=()
 MOVE_ALIASES=()
 CHAR="${LIVE_CHAR:-fighter}"
@@ -128,6 +129,10 @@ while [ $# -gt 0 ]; do
         # is COPIED read-only into the throwaway dir -- never linked, and never written back.
         --saves)         SAVES_DIR="$2"; shift 2 ;;
         --keep)          KEEP=1; shift ;;
+        # Allow starting when another game client (not launched by this harness) is already running.
+        # Harness runs still queue on live.lock, and only this run's tagged processes are ever signalled;
+        # timing and perf numbers are not comparable while sharing the GPU.
+        --beside-client) BESIDE_CLIENT=1; shift ;;
         -h|--help)       sed -n '2,20p' "${BASH_SOURCE[0]}"; exit 0 ;;
         *) echo "run-live: unknown option $1" >&2; exit 2 ;;
     esac
@@ -164,9 +169,13 @@ if ! flock -n 9; then
     echo "run-live: another live run holds $LIVE_LOCK -- waiting for it (up to 40 min)"
 fi
 flock -w 2400 9 || { echo "run-live: waited 40 min for $LIVE_LOCK -- giving up" >&2; exit 2; }
-if pgrep -x nwmain-linux >/dev/null; then
-    echo "run-live: a client is already running (pgrep nwmain-linux) -- refusing to start a second" >&2
+other_clients=$(running_clients)
+if [ -n "$other_clients" ] && [ "$BESIDE_CLIENT" != 1 ]; then
+    echo "run-live: a client is already running ($other_clients) -- refusing to start a second (pass --beside-client to allow)" >&2
     exit 2
+fi
+if [ "$BESIDE_CLIENT" = 1 ]; then
+    echo "run-live: beside     $(beside_client_note "$other_clients")"
 fi
 
 [ -n "$OUT" ] || OUT="$ROOT/.scratch/live/$(date +%Y%m%d-%H%M%S)"
@@ -785,6 +794,9 @@ fi
     shutdown_crash_line "$crashes" "$(find "$CRASH_DIR" -name '*.nwcrash.txt' 2>/dev/null | wc -l)"
     echo "sound server    $([ "$audio_clients" = unchecked ] && echo 'unchecked (no pw-dump or jq)' || echo "${audio_clients:-not reached}")"
     echo "leftovers       ${survivors:-none}"
+    if [ "$BESIDE_CLIENT" = 1 ]; then
+        echo "beside client   $(beside_client_note "$other_clients")"
+    fi
     if [ "$LADDER" = 1 ]; then
         echo "ladder rungs   ${LADDER_STEPS:- none}"
         sed 's/^/ladder          /' "$OUT/ladder-markers.txt" 2>/dev/null
