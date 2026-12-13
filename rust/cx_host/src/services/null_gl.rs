@@ -1064,44 +1064,125 @@ pub unsafe extern "C" fn stub_get_proc(name: *const u8) -> isize {
     lookup_proc(bytes) as isize
 }
 
-/// Resolve one GL/GLX/WGL entry name to its native Rust stub function address (never zero).
+/// Canonical native stub addresses cached once per process so repeated lookups of the same stub
+/// or alias always return the exact same address (including under Miri's fn-item randomization).
+struct StubProcAddrs {
+    get_string: usize,
+    get_stringi: usize,
+    get_integerv: usize,
+    get_floatv: usize,
+    get_booleanv: usize,
+    clear_color: usize,
+    new_shader: usize,
+    new_object: usize,
+    get_shaderiv: usize,
+    get_info_log: usize,
+    get_location: usize,
+    get_block_index: usize,
+    framebuffer_status: usize,
+    fence_sync: usize,
+    client_wait_sync: usize,
+    ret_true: usize,
+    bind_buffer: usize,
+    buffer_data: usize,
+    map_buffer: usize,
+    map_buffer_range: usize,
+    delete_buffers: usize,
+    active_texture: usize,
+    bind_texture: usize,
+    pixel_storei: usize,
+    tex_parameteri: usize,
+    tex_parameterf: usize,
+    tex_parameteriv: usize,
+    tex_image_2d: usize,
+    tex_sub_image_2d: usize,
+    delete_textures: usize,
+    query_version: usize,
+    client_string: usize,
+    get_proc: usize,
+    gen_names: usize,
+    noop: usize,
+}
+
+static PROC_ADDRS: LazyGlobal<StubProcAddrs> = LazyGlobal::new();
+
+fn proc_addrs() -> &'static StubProcAddrs {
+    PROC_ADDRS.get_or_init(|| StubProcAddrs {
+        get_string: stub_get_string as *const () as usize,
+        get_stringi: stub_get_stringi as *const () as usize,
+        get_integerv: stub_get_integerv as *const () as usize,
+        get_floatv: stub_get_floatv as *const () as usize,
+        get_booleanv: stub_get_booleanv as *const () as usize,
+        clear_color: stub_clear_color as *const () as usize,
+        new_shader: stub_new_shader as *const () as usize,
+        new_object: stub_new_object as *const () as usize,
+        get_shaderiv: stub_get_shaderiv as *const () as usize,
+        get_info_log: stub_get_info_log as *const () as usize,
+        get_location: stub_get_location as *const () as usize,
+        get_block_index: stub_get_block_index as *const () as usize,
+        framebuffer_status: stub_framebuffer_status as *const () as usize,
+        fence_sync: stub_fence_sync as *const () as usize,
+        client_wait_sync: stub_client_wait_sync as *const () as usize,
+        ret_true: stub_true as *const () as usize,
+        bind_buffer: stub_bind_buffer as *const () as usize,
+        buffer_data: stub_buffer_data as *const () as usize,
+        map_buffer: stub_map_buffer as *const () as usize,
+        map_buffer_range: stub_map_buffer_range as *const () as usize,
+        delete_buffers: stub_delete_buffers as *const () as usize,
+        active_texture: stub_active_texture as *const () as usize,
+        bind_texture: stub_bind_texture as *const () as usize,
+        pixel_storei: stub_pixel_storei as *const () as usize,
+        tex_parameteri: stub_tex_parameteri as *const () as usize,
+        tex_parameterf: stub_tex_parameterf as *const () as usize,
+        tex_parameteriv: stub_tex_parameteriv as *const () as usize,
+        tex_image_2d: stub_tex_image_2d as *const () as usize,
+        tex_sub_image_2d: stub_tex_sub_image_2d as *const () as usize,
+        delete_textures: stub_delete_textures as *const () as usize,
+        query_version: stub_query_version as *const () as usize,
+        client_string: stub_client_string as *const () as usize,
+        get_proc: stub_get_proc as *const () as usize,
+        gen_names: stub_gen_names as *const () as usize,
+        noop: stub_noop as *const () as usize,
+    })
+}
+
+/// Resolve one GL/GLX/WGL entry name to its canonical native Rust stub function address (never zero).
 pub fn lookup_proc(name: &[u8]) -> usize {
+    let a = proc_addrs();
     match name {
-        b"glGetString" => stub_get_string as *const () as usize,
-        b"glGetStringi" => stub_get_stringi as *const () as usize,
-        b"glGetIntegerv" => stub_get_integerv as *const () as usize,
-        b"glGetFloatv" => stub_get_floatv as *const () as usize,
-        b"glGetBooleanv" => stub_get_booleanv as *const () as usize,
-        b"glClearColor" => stub_clear_color as *const () as usize,
-        b"glCreateShader" => stub_new_shader as *const () as usize,
-        b"glCreateProgram" => stub_new_object as *const () as usize,
-        b"glGetShaderiv" | b"glGetProgramiv" => stub_get_shaderiv as *const () as usize,
-        b"glGetShaderInfoLog" | b"glGetProgramInfoLog" => stub_get_info_log as *const () as usize,
-        b"glGetUniformLocation" | b"glGetAttribLocation" => stub_get_location as *const () as usize,
-        b"glGetUniformBlockIndex" => stub_get_block_index as *const () as usize,
-        b"glCheckFramebufferStatus" => stub_framebuffer_status as *const () as usize,
-        b"glFenceSync" => stub_fence_sync as *const () as usize,
-        b"glClientWaitSync" => stub_client_wait_sync as *const () as usize,
-        b"glUnmapBuffer" => stub_true as *const () as usize,
-        b"glBindBuffer" => stub_bind_buffer as *const () as usize,
-        b"glBufferData" => stub_buffer_data as *const () as usize,
-        b"glMapBuffer" => stub_map_buffer as *const () as usize,
-        b"glMapBufferRange" => stub_map_buffer_range as *const () as usize,
-        b"glDeleteBuffers" => stub_delete_buffers as *const () as usize,
-        b"glActiveTexture" => stub_active_texture as *const () as usize,
-        b"glBindTexture" => stub_bind_texture as *const () as usize,
-        b"glPixelStorei" => stub_pixel_storei as *const () as usize,
-        b"glTexParameteri" => stub_tex_parameteri as *const () as usize,
-        b"glTexParameterf" => stub_tex_parameterf as *const () as usize,
-        b"glTexParameteriv" => stub_tex_parameteriv as *const () as usize,
-        b"glTexImage2D" => stub_tex_image_2d as *const () as usize,
-        b"glTexSubImage2D" => stub_tex_sub_image_2d as *const () as usize,
-        b"glDeleteTextures" => stub_delete_textures as *const () as usize,
-        b"glXQueryVersion" => stub_query_version as *const () as usize,
-        b"glXGetClientString" => stub_client_string as *const () as usize,
-        b"glXGetProcAddressARB" | b"glXGetProcAddress" | b"wglGetProcAddress" => {
-            stub_get_proc as *const () as usize
-        }
+        b"glGetString" => a.get_string,
+        b"glGetStringi" => a.get_stringi,
+        b"glGetIntegerv" => a.get_integerv,
+        b"glGetFloatv" => a.get_floatv,
+        b"glGetBooleanv" => a.get_booleanv,
+        b"glClearColor" => a.clear_color,
+        b"glCreateShader" => a.new_shader,
+        b"glCreateProgram" => a.new_object,
+        b"glGetShaderiv" | b"glGetProgramiv" => a.get_shaderiv,
+        b"glGetShaderInfoLog" | b"glGetProgramInfoLog" => a.get_info_log,
+        b"glGetUniformLocation" | b"glGetAttribLocation" => a.get_location,
+        b"glGetUniformBlockIndex" => a.get_block_index,
+        b"glCheckFramebufferStatus" => a.framebuffer_status,
+        b"glFenceSync" => a.fence_sync,
+        b"glClientWaitSync" => a.client_wait_sync,
+        b"glUnmapBuffer" => a.ret_true,
+        b"glBindBuffer" => a.bind_buffer,
+        b"glBufferData" => a.buffer_data,
+        b"glMapBuffer" => a.map_buffer,
+        b"glMapBufferRange" => a.map_buffer_range,
+        b"glDeleteBuffers" => a.delete_buffers,
+        b"glActiveTexture" => a.active_texture,
+        b"glBindTexture" => a.bind_texture,
+        b"glPixelStorei" => a.pixel_storei,
+        b"glTexParameteri" => a.tex_parameteri,
+        b"glTexParameterf" => a.tex_parameterf,
+        b"glTexParameteriv" => a.tex_parameteriv,
+        b"glTexImage2D" => a.tex_image_2d,
+        b"glTexSubImage2D" => a.tex_sub_image_2d,
+        b"glDeleteTextures" => a.delete_textures,
+        b"glXQueryVersion" => a.query_version,
+        b"glXGetClientString" => a.client_string,
+        b"glXGetProcAddressARB" | b"glXGetProcAddress" | b"wglGetProcAddress" => a.get_proc,
         b"glGenTextures"
         | b"glGenBuffers"
         | b"glGenVertexArrays"
@@ -1109,8 +1190,8 @@ pub fn lookup_proc(name: &[u8]) -> usize {
         | b"glGenRenderbuffers"
         | b"glGenQueries"
         | b"glGenSamplers"
-        | b"glGenProgramPipelines" => stub_gen_names as *const () as usize,
-        _ => stub_noop as *const () as usize,
+        | b"glGenProgramPipelines" => a.gen_names,
+        _ => a.noop,
     }
 }
 
@@ -1227,10 +1308,8 @@ mod tests {
         assert_ne!(lookup_proc(b"glGetString"), 0);
         assert_ne!(lookup_proc(b"glNoSuchEntry"), 0);
         assert_ne!(lookup_proc(b"glGetString"), lookup_proc(b"glNoSuchEntry"));
-        // Miri intentionally randomizes fn-item-to-usize addresses across casts; native x86_64/Win64
-        // tests the exact pointer identity below (and NullGl.SelfCheck pins it end-to-end).
-        #[cfg(not(miri))]
-        {
+        // Canonical proc identity must hold across repeated lookups even under Miri's fn-item randomization.
+        for _ in 0..16 {
             assert_eq!(lookup_proc(b"glNoSuchEntry"), lookup_proc(b"glAnotherUnknown"));
             assert_eq!(lookup_proc(b"wglGetProcAddress"), lookup_proc(b"glXGetProcAddressARB"));
             assert_eq!(lookup_proc(b"glGenTextures"), lookup_proc(b"glGenBuffers"));

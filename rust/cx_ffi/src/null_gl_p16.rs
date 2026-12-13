@@ -414,13 +414,19 @@ mod tests {
             assert_eq!(rgba, [0.25, 0.5, 0.75, 1.0]);
             assert_eq!(cxrs_p16_nullgl_get_clear_color(ptr::null_mut()), 0);
 
-            // Proc lookup
+            // Proc lookup (repeat to deterministically catch non-canonical fn-item casts under Miri)
             let p_get = cxrs_p16_nullgl_proc(b"glGetString".as_ptr(), 11);
             let p_unk1 = cxrs_p16_nullgl_proc(b"glUnknown1".as_ptr(), 10);
-            let p_unk2 = cxrs_p16_nullgl_proc(b"glUnknown2".as_ptr(), 10);
             assert_ne!(p_get, 0);
             assert_ne!(p_get, p_unk1);
-            assert_eq!(p_unk1, p_unk2);
+            for _ in 0..16 {
+                let p_unk2 = cxrs_p16_nullgl_proc(b"glUnknown2".as_ptr(), 10);
+                assert_eq!(p_unk1, p_unk2);
+                assert_eq!(
+                    cxrs_p16_nullgl_proc(b"wglGetProcAddress".as_ptr(), 17),
+                    cxrs_p16_nullgl_proc(b"glXGetProcAddressARB".as_ptr(), 20),
+                );
+            }
 
             // Unpack RGBA8 + overlap guard
             let rgb = [1u8, 2, 3, 4, 5, 6, 0xEE, 0xEE, 7, 8, 9, 10, 11, 12, 0xEE, 0xEE];
