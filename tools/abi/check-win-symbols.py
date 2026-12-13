@@ -56,6 +56,7 @@ SRET_HANDLED = {
     "ExoResManGet":            "managed/Services/Nui/NuiItemIcons.cs (OnGetItanium / OnGetWin64, a hook)",
     "SteamGetWorkshopPathsForAlias":   "rust/cx_host/src/services/workshop.rs (on_get_workshop_paths_win64 / on_get_workshop_paths_itanium, a hook)",
     "SteamGetSubscribedWorkshopItems": "rust/cx_host/src/services/workshop.rs (on_get_subscribed_items_win64 / on_get_subscribed_items_itanium, a hook)",
+    "ResManGetOverride":               "rust/cx_host/src/services/perf_resman.rs (on_get_override_win64 / on_get_override_itanium, a hook)",
 }
 SRET_DECLARED = set(re.findall(r'\[Fn\("sret\([^"]*"\)\]\s*public const string (\w+)', SRC.read_text()))
 

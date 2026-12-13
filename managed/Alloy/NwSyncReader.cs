@@ -146,9 +146,9 @@ internal static unsafe class NwSyncReader
     /// <summary>Engine manifest, SQLite, and <c>CExoResMan::ServiceFromManifest</c> hook state.</summary>
     private sealed class EngineHookState
     {
-        public ResManAddManifestFn OrigAdd;
-        public ResManRemoveManifestFn OrigRemove;
-        public ResManServiceFromManifestFn OrigServiceFromManifest;
+        public ResManAddManifestFn* OrigAdd;
+        public ResManRemoveManifestFn* OrigRemove;
+        public ResManServiceFromManifestFn* OrigServiceFromManifest;
         public Sqlite3OpenV2Fn OrigSqliteOpen;
         public long ManifestServed;
         public long EngineDbTuned;
@@ -206,8 +206,8 @@ internal static unsafe class NwSyncReader
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         if (!_armed) return;
-        _engineHooks.OrigAdd = hooks.InstallResManAddManifest(&OnAddManifest);
-        _engineHooks.OrigRemove = hooks.InstallResManRemoveManifest(&OnRemoveManifest);
+        _engineHooks.OrigAdd = hooks.ChainResManAddManifest(&OnAddManifest, 100);
+        _engineHooks.OrigRemove = hooks.ChainResManRemoveManifest(&OnRemoveManifest, 100);
         if (_engineHooks.OrigAdd == null || _engineHooks.OrigRemove == null)
         {
             _armed = false;
@@ -217,7 +217,7 @@ internal static unsafe class NwSyncReader
         _engineHooks.OrigSqliteOpen = hooks.InstallSqlite3OpenV2(&OnSqlite3OpenV2);
         if (_engineHooks.OrigSqliteOpen == null)
             log.Info("NwSyncReader: sqlite3_open_v2 did not hook -- engine SQLite connections keep default page cache");
-        _engineHooks.OrigServiceFromManifest = hooks.InstallResManServiceFromManifest(&OnServiceFromManifest);
+        _engineHooks.OrigServiceFromManifest = hooks.ChainResManServiceFromManifest(&OnServiceFromManifest, 100);
         if (_engineHooks.OrigServiceFromManifest == null)
             log.Info("NwSyncReader: CExoResMan::ServiceFromManifest did not hook -- engine manifest demands stay on stock SQLite");
     }
@@ -259,13 +259,13 @@ internal static unsafe class NwSyncReader
     private static int OnServiceFromManifest(IntPtr resman, IntPtr res)
     {
         if (!_armed || _source == null || resman == IntPtr.Zero || res == IntPtr.Zero || EngineFn.ResManMalloc == null)
-            return _engineHooks.OrigServiceFromManifest(resman, res);
+            return (*_engineHooks.OrigServiceFromManifest)(resman, res);
         var r = new CRes(res);
         if ((r.Status & 4u) != 0 || r.KeyEntry == IntPtr.Zero)
-            return _engineHooks.OrigServiceFromManifest(resman, res);
+            return (*_engineHooks.OrigServiceFromManifest)(resman, res);
         var ke = new CKeyTableEntry(r.KeyEntry);
         if (!TryRead(ke.ResRef, ke.ResType, out byte* data, out int size, background: false))
-            return _engineHooks.OrigServiceFromManifest(resman, res);
+            return (*_engineHooks.OrigServiceFromManifest)(resman, res);
         int mallocOk;
         try
         {
@@ -292,7 +292,7 @@ internal static unsafe class NwSyncReader
     [UnmanagedCallersOnly]
     private static int OnAddManifest(IntPtr resman, IntPtr sha1, uint priority)
     {
-        int ok = _engineHooks.OrigAdd(resman, sha1, priority);
+        int ok = (*_engineHooks.OrigAdd)(resman, sha1, priority);
         // AddKeyTable @0x53b490 returns 1 only when BuildNewTable succeeded AND the table was inserted; a 0
         // means no kind-5 table exists, so there is nothing for this reader to answer for.
         if (ok != 0) Open(ReadHex(sha1));
@@ -303,7 +303,7 @@ internal static unsafe class NwSyncReader
     private static int OnRemoveManifest(IntPtr resman, IntPtr sha1)
     {
         string? hex = ReadHex(sha1);
-        int r = _engineHooks.OrigRemove(resman, sha1);
+        int r = (*_engineHooks.OrigRemove)(resman, sha1);
         if (hex != null) Close(hex);
         return r;
     }

@@ -826,7 +826,7 @@ unsafe extern "C" fn on_pick_hostile(
         return v;
     }
     let r = if let Some(orig) =
-        unsafe { read_trampoline::<fns::FeedbackHitCheckHostileFn>(&PICK_HOSTILE_ORIG) }
+        unsafe { read_slot::<fns::FeedbackHitCheckHostileFn>(&PICK_HOSTILE_ORIG) }
     {
         unsafe { orig(app_ptr, obj, point, p3, p4) }
     } else {
@@ -847,7 +847,7 @@ unsafe extern "C" fn on_pick_non_hostile(
         return v;
     }
     let r = if let Some(orig) =
-        unsafe { read_trampoline::<fns::FeedbackHitCheckNonHostileFn>(&PICK_NON_HOSTILE_ORIG) }
+        unsafe { read_slot::<fns::FeedbackHitCheckNonHostileFn>(&PICK_NON_HOSTILE_ORIG) }
     {
         unsafe { orig(app_ptr, obj, point, p3, p4) }
     } else {
@@ -1523,18 +1523,20 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
             SymId::WalkPlayerToPoint,
             on_walk_player_to_point as *const () as usize as isize,
         );
-        let ph = ctx.hooks.install_sym(
+        let ph = ctx.hooks.chain_sym(
             SymId::FeedbackHitCheckHostile,
             on_pick_hostile as *const () as usize as isize,
+            CHAIN_PRIORITY_MID,
         );
-        let pnh = ctx.hooks.install_sym(
+        let pnh = ctx.hooks.chain_sym(
             SymId::FeedbackHitCheckNonHostile,
             on_pick_non_hostile as *const () as usize as isize,
+            CHAIN_PRIORITY_MID,
         );
         WALK_ORIG.store(core::ptr::with_exposed_provenance_mut(w as usize), Ordering::Release);
-        PICK_HOSTILE_ORIG.store(core::ptr::with_exposed_provenance_mut(ph as usize), Ordering::Release);
-        PICK_NON_HOSTILE_ORIG.store(core::ptr::with_exposed_provenance_mut(pnh as usize), Ordering::Release);
-        ctx.log.info(if w == 0 || ph == 0 || pnh == 0 {
+        PICK_HOSTILE_ORIG.store(ph.cast::<c_void>(), Ordering::Release);
+        PICK_NON_HOSTILE_ORIG.store(pnh.cast::<c_void>(), Ordering::Release);
+        ctx.log.info(if w == 0 || ph.is_null() || pnh.is_null() {
             "MouseLook: action camera refusals partly unhooked (walk/pick install refused) -- click-to-move or self-pick may survive it"
         } else {
             "MouseLook: action camera hooks WalkPlayerToPoint + FeedbackHitCheck{Hostile,NonHostile}"

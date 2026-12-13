@@ -3203,7 +3203,7 @@ unsafe extern "C" fn on_add_key_table(
             return 1;
         }
     }
-    if let Some(orig) = unsafe { super::read_trampoline::<ResManAddKeyTableFn>(&ORIG_ADD_KEY_TABLE) } {
+    if let Some(orig) = unsafe { super::read_slot::<ResManAddKeyTableFn>(&ORIG_ADD_KEY_TABLE) } {
         unsafe { orig(resman, priority, alias, table_kind, allow_dyn, filter_fn) }
     } else {
         0
@@ -5659,10 +5659,13 @@ impl RustService for WorkshopRustService {
             return Err(msg);
         }
 
-        let kt_orig = ctx
-            .hooks
-            .install_sym(SymId::ResManAddKeyTable, on_add_key_table as *const () as usize as isize);
-        if store_trampoline(&ORIG_ADD_KEY_TABLE, kt_orig) {
+        let kt_slot = ctx.hooks.chain_sym(
+            SymId::ResManAddKeyTable,
+            on_add_key_table as *const () as usize as isize,
+            100,
+        );
+        ORIG_ADD_KEY_TABLE.store(kt_slot.cast::<c_void>(), Ordering::Release);
+        if !kt_slot.is_null() {
             USERPATCH_INTERCEPTED.store(true, Ordering::Release);
         } else {
             ctx.log.always(

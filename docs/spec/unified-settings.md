@@ -353,6 +353,35 @@ cx.log is always written: no setting turns it off, and a key an older CX wrote f
 | workshop.opacity | Background opacity | S | 0.25–1 step 0.05 · 0.97 | U | L | — | Background opacity of the Mod & Asset Manager window. |
 | workshop.x / y / placed | — | S, T | window state | H | L | — | persisted Mod & Asset Manager window position |
 
+**Performance** — group `perf` (107), master `perf.enabled` (off, Restart). Sub-toggles are Advanced and Live.
+
+| key | label | kind | range · default | tier | eff | section | help |
+|---|---|---|---|---|---|---|---|
+| perf.enabled | CPU optimizations | T | off | U | R | — | Enables faster client-side CPU paths for data loading, world updates, and UI responsiveness. Off leaves default client paths untouched. |
+| perf.twoda | Table lookup optimization | T | on | A | L | Data & Resources | Speeds up repeated game data table lookups. |
+| perf.resman | Resource loading optimizations | T | on | A | L | Data & Resources | Master live toggle for client resource loading optimizations. |
+| perf.resman_override | Override lookup fast path | T | on | A | L | Data & Resources | Reduces overhead when checking for resource overrides. |
+| perf.resman_index | Resource index optimization | T | on | A | L | Data & Resources | Speeds up lookups across mounted game resources. |
+| perf.resman_nwsync | NWSync read optimization | T | on | A | L | Data & Resources | Reduces per-read overhead when loading NWSync assets. |
+| perf.resman_encap | Archive read optimization | T | on | A | L | Data & Resources | Speeds up reads from encapsulated resource archives. |
+| perf.tlk | String table optimization | T | on | A | L | Data & Resources | Speeds up repeated text and string-table lookups. |
+| perf.obj_table | Object lookup optimization | T | on | A | L | Data & Resources | Speeds up client game-object lookups. |
+| perf.gff_index | Structured data optimization | T | on | A | L | Data & Resources | Speeds up repeated structured game-data lookups. |
+| perf.ai_lookat | Creature look-at optimization | T | on | A | L | World & AI | Reduces CPU work spent on nearby creature look-at updates. |
+| perf.ai_lookat_stride | Look-at update interval | S | 1–32 frames step 1 · 8 | A | L | World & AI | Update interval in frames for distant idle creatures (1 = every frame). |
+| perf.ai_noline | Movement check optimization | T | on | A | L | World & AI | Speeds up creature line-of-movement checks in crowded areas. |
+| perf.ai_setwind | Wind update optimization | T | on | A | L | World & AI | Reduces redundant per-object wind state updates. |
+| perf.walkmesh_grid | Walkmesh query optimization | T | on | A | L | World & AI | Speeds up terrain and walkmesh height queries. |
+| perf.aabb_iterative | Line-of-sight optimization | T | on | A | L | World & AI | Uses a streamlined walkmesh line-of-sight traversal. |
+| perf.defer_map_icons | Deferred map icons | T | on | A | L | World & AI | Defers minimap icon setup during area loads until needed. |
+| perf.border_index | Area border optimization | T | on | A | L | World & AI | Speeds up area border setup during area transitions. |
+| perf.net_crc | Network checksum optimization | T | on | A | L | Network & UI | Speeds up network packet checksum work. |
+| perf.net_uncompress_guard | Compressed frame pre-check | T | on | A | L | Network & UI | Adds lightweight checks on compressed network frames. |
+| perf.gui_hit_memo | UI hit-test caching | T | on | A | L | Network & UI | Reduces repeated UI hit-test work within a frame. |
+| perf.gui_feedback_memo | Hover pick caching | T | on | A | L | Network & UI | Briefly caches stationary cursor world picks. |
+| perf.gui_feedback_ttl_ms | Hover pick cache window | S | 0–100 ms step 2 · 16 | A | L | Network & UI | How long a stationary hover pick may be reused (0 disables caching). |
+| perf.gui_bubble_sweep | Floating bubble optimization | T | on | A | L | Network & UI | Speeds up layout when many chat or feedback bubbles are onscreen. |
+
 **About** — group `about` (110), no master, no value row. `PanelStatus` (and `Status`) =
 `Product.About`: product name + version (`AssemblyInformationalVersion`), author, contact, from
 the one `CX.Framework.Product` const set that `HotkeyProtocol.AbuseContact` also reads. Bare
@@ -1315,6 +1344,7 @@ is not "the stock one draws", it is "nothing draws". The caveat is what the buil
 | Tab-target | tabtarget.enabled | U · live | off (the default) = stock Tab and clicks; the lock and a pending preview cast drop on the off edge. |
 | Hotkeys | hotkeys.enabled | U · live | gate the actions, never the hooks or the advertise. |
 | Interact | interact.enabled | U · live | off = every Interact key reaches the game; no line, no sound. |
+| Engine CPU accelerations | perf.enabled | U · restart | `EnginePerfService.Initialize` returns before installing any perf hooks; stock engine paths run untouched. |
 | General, About, Preset, Lights, Ambient occlusion, Effects, Image, Free camera | none | — | the header says why. |
 
 Framework facts: the window registry is immutable after frame 1, so every live hide is a

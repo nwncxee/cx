@@ -12,6 +12,25 @@ internal struct RustNuiSolverStatus
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct RustKiwiCallbacks
+{
+    public nuint AddCn, RemCn, AddEdit, RemEdit, Suggest, PostCheck;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustNuiFastSolverStatus
+{
+    public byte Active;
+    public byte Broken;
+    public ulong Constraints;
+    public ulong FoldedPins;
+    public ulong FoldedConsts;
+    public ulong DedupedEqs;
+    public ulong Suggests;
+    public ulong Fallbacks;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct RustResSourcesSnap
 {
     public long Tex0, Tex1, Tex2, Tex3, Tex4, Tex5;
@@ -52,6 +71,16 @@ public static unsafe partial class RustHost
     private static extern void cxrs_nui_solver_status(RustNuiSolverStatus* @out);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nui_fast_solver_callbacks(RustKiwiCallbacks* @out);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nui_fast_solver_init(
+        nint hooks, nint frames, nuint noticeCb, nuint* thunks, nuint* outOrigs);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nui_fast_solver_status(RustNuiFastSolverStatus* @out);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_nui_solver_sc_new();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -84,6 +113,23 @@ public static unsafe partial class RustHost
     {
         RustNuiSolverStatus s = default;
         cxrs_nui_solver_status(&s);
+        return s;
+    }
+
+    internal static RustKiwiCallbacks NuiFastSolverCallbacks()
+    {
+        RustKiwiCallbacks c = default;
+        cxrs_nui_fast_solver_callbacks(&c);
+        return c;
+    }
+
+    internal static bool NuiFastSolverInit(HookService hooks, nuint noticeCb, nuint* thunks, nuint* outOrigs)
+        => cxrs_nui_fast_solver_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, noticeCb, thunks, outOrigs) != 0;
+
+    internal static RustNuiFastSolverStatus NuiFastSolverStatus()
+    {
+        RustNuiFastSolverStatus s = default;
+        cxrs_nui_fast_solver_status(&s);
         return s;
     }
 

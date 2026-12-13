@@ -69,6 +69,7 @@ pub mod alloy_core_p17;
 pub mod alloy_sims_p17;
 pub mod alloy_seam_p17;
 pub mod alloy_db_p17;
+pub mod perf_engine;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {

@@ -2014,6 +2014,35 @@ internal static unsafe class SymbolMap
     /// C wrapper (<c>KiwiOptimizeHook</c>), never by a managed handler.</summary>
     [Fn("void(IntPtr self, IntPtr objective)")]
     public const string KiwiOptimize = "_ZN4kiwi4impl10SolverImpl8optimizeERKNS0_3RowE";
+    /// <summary><c>kiwi::impl::SolverImpl::addConstraint(Constraint const&amp;)</c> @0x85f2e0 (Windows rva 0x33fa80).
+    /// Throws DuplicateConstraint/UnsatisfiableConstraint; hooked only through native/cxthunk.c.</summary>
+    [Fn("void(IntPtr self, IntPtr constraint)")]
+    public const string KiwiAddConstraint = "_ZN4kiwi4impl10SolverImpl13addConstraintERKNS_10ConstraintE";
+    /// <summary><c>kiwi::impl::SolverImpl::removeConstraint(Constraint const&amp;)</c> @0x85d310 (Windows rva 0x344e20).
+    /// Throws UnknownConstraint/InternalSolverError; hooked only through native/cxthunk.c.</summary>
+    [Fn("void(IntPtr self, IntPtr constraint)")]
+    public const string KiwiRemoveConstraint = "_ZN4kiwi4impl10SolverImpl16removeConstraintERKNS_10ConstraintE";
+    /// <summary><c>kiwi::impl::SolverImpl::addEditVariable(Variable const&amp;, double)</c> @0x85fb90 (Windows rva 0x33fef0).
+    /// Throws DuplicateEditVariable/BadRequiredStrength; hooked only through native/cxthunk.c.</summary>
+    [Fn("void(IntPtr self, IntPtr variable, double strength)")]
+    public const string KiwiAddEditVariable = "_ZN4kiwi4impl10SolverImpl15addEditVariableERKNS_8VariableEd";
+    /// <summary><c>kiwi::impl::SolverImpl::removeEditVariable(Variable const&amp;)</c> @0x11fdd40 (Windows rva 0x345470).
+    /// Throws UnknownEditVariable; hooked only through native/cxthunk.c.</summary>
+    [Fn("void(IntPtr self, IntPtr variable)")]
+    public const string KiwiRemoveEditVariable = "_ZN4kiwi4impl10SolverImpl18removeEditVariableERKNS_8VariableE";
+    /// <summary><c>kiwi::impl::SolverImpl::suggestValue(Variable const&amp;, double)</c> @0x85c790 (Windows rva 0x345a80).
+    /// Throws UnknownEditVariable/InternalSolverError; hooked only through native/cxthunk.c.</summary>
+    [Fn("void(IntPtr self, IntPtr variable, double value)")]
+    public const string KiwiSuggestValue = "_ZN4kiwi4impl10SolverImpl12suggestValueERKNS_8VariableEd";
+    /// <summary><c>kiwi::impl::SolverImpl::~SolverImpl()</c> @0x8554d0 (Windows rva 0x3379e0): called directly by
+    /// <c>LayoutGroup</c>/<c>SingleGroup</c> destructors on Windows.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string KiwiSolverDtor = "_ZN4kiwi4impl10SolverImplD1Ev";
+    /// <summary><c>Nui::Layout::Layoutable::~Layoutable()</c> @0x857630 (Linux base destructor): GCC inlines
+    /// <see cref="KiwiSolverDtor"/> into <c>LayoutGroup</c>/<c>SingleGroup</c> destructors on Linux, so hooking the
+    /// shared base destructor frees per-group Rust shadow solvers deterministically on window close.</summary>
+    [Fn("void(IntPtr self)")]
+    public const string NuiLayoutableDtor = "_ZN3Nui6Layout10LayoutableD2Ev";
     /// <summary><c>CrashReporter_Linux::ReportCrashToUser(char const*, char const*)</c> @0xf075b0 (Windows
     /// <c>CrashReporter_Windows</c>'s): the crash handler's last call (vtable +0x40), after the report file is closed, with
     /// the dialog's title and text. Runs inside a signal handler, so it is hooked only through native/cxthunk.c
@@ -3051,6 +3080,162 @@ internal static unsafe class SymbolMap
     [Fn("void(IntPtr list, IntPtr item)")]
     public const string ListAddCAurPart = "_ZN13CExoArrayListIP8CAurPartE3AddES1_";
 
+    // ---- engine performance acceleration seams (Tier 1 & Tier 2) ----
+    // C2DA
+    [Fn("int(IntPtr twoda, int allowMissing)")]
+    public const string C2DALoad2DArray = "_ZN4C2DA11Load2DArrayEi";
+    [Fn("void(IntPtr twoda)")]
+    public const string C2DAUnload2DArray = "_ZN4C2DA13Unload2DArrayEv";
+    [Fn("void(IntPtr twoda)")]
+    public const string C2DADtor = "_ZN4C2DAD2Ev";
+    [Fn("int(IntPtr twoda, IntPtr col)")]
+    public const string C2DAGetColumnIndex = "_ZN4C2DA14GetColumnIndexERK10CExoString";
+    [Fn("int(IntPtr twoda, IntPtr row)")]
+    public const string C2DAGetRowIndex = "_ZN4C2DA11GetRowIndexERK10CExoString";
+    [Fn("int(IntPtr twoda, int row, int col, int* outVal)")]
+    public const string C2DAGetINTEntryByIndex = "_ZN4C2DA11GetINTEntryEiiPi";
+    [Fn("int(IntPtr twoda, IntPtr row, int col, int* outVal)")]
+    public const string C2DAGetINTEntryByRowLabel = "_ZN4C2DA11GetINTEntryERK10CExoStringiPi";
+    [Fn("int(IntPtr twoda, int row, int col, float* outVal)")]
+    public const string C2DAGetFLOATEntryByIndex = "_ZN4C2DA13GetFLOATEntryEiiPf";
+    [Fn("int(IntPtr twoda, int row, IntPtr col, float* outVal)")]
+    public const string C2DAGetFLOATEntry = "_ZN4C2DA13GetFLOATEntryEiRK10CExoStringPf";
+    [Fn("int(IntPtr twoda, IntPtr row, IntPtr col, float* outVal)")]
+    public const string C2DAGetFLOATEntryByLabel = "_ZN4C2DA13GetFLOATEntryERK10CExoStringS2_Pf";
+    [Fn("int(IntPtr twoda, IntPtr row, int col, float* outVal)")]
+    public const string C2DAGetFLOATEntryByRowLabel = "_ZN4C2DA13GetFLOATEntryERK10CExoStringiPf";
+    [Fn("int(IntPtr twoda, int row, int col, IntPtr outStr)")]
+    public const string C2DAGetCExoStringEntryByIndex = "_ZN4C2DA18GetCExoStringEntryEiiP10CExoString";
+    [Fn("int(IntPtr twoda, IntPtr row, IntPtr col, IntPtr outStr)")]
+    public const string C2DAGetCExoStringEntryByLabel = "_ZN4C2DA18GetCExoStringEntryERK10CExoStringS2_PS0_";
+    [Fn("int(IntPtr twoda, IntPtr row, int col, IntPtr outStr)")]
+    public const string C2DAGetCExoStringEntryByRowLabel = "_ZN4C2DA18GetCExoStringEntryERK10CExoStringiPS0_";
+
+    // CExoResMan / CExoKeyTable / CExoEncapsulatedFile / sqlite3
+    /// <summary><c>CExoResMan::GetOverride(CResRef const&amp;, ushort)</c> returns <c>CResRef</c> by value (sret);
+    /// platform-split handlers live in <c>rust/cx_host/src/services/perf_resman.rs</c>.</summary>
+    public const string ResManGetOverride = "_ZN10CExoResMan11GetOverrideERK7CResReft";
+    [Fn("void(IntPtr resman, IntPtr orig, IntPtr repl, ushort resType)")]
+    public const string ResManAddOverride = "_ZN10CExoResMan11AddOverrideERK7CResRefS2_t";
+    [Fn("void(IntPtr resman, IntPtr orig, ushort resType)")]
+    public const string ResManRemoveOverride = "_ZN10CExoResMan14RemoveOverrideERK7CResReft";
+    [Fn("void(IntPtr resman)")]
+    public const string ResManClearOverrides = "_ZN10CExoResMan14ClearOverridesEv";
+    [Fn("IntPtr(IntPtr table, IntPtr resref, ushort resType)")]
+    public const string KeyTableFindKey = "_ZN12CExoKeyTable7FindKeyERK7CResReft";
+    [Fn("void(IntPtr table)")]
+    public const string KeyTableRebuildTable = "_ZN12CExoKeyTable12RebuildTableEv";
+    [Fn("int(IntPtr table, uint kind, IntPtr name, uint priority, int isDir, IntPtr filter)")]
+    public const string KeyTableBuildNewTable = "_ZN12CExoKeyTable13BuildNewTableEjRK10CExoStringjiPFbPS_RK7CResReftE";
+    [Fn("void(IntPtr table)")]
+    public const string KeyTableDestroyTable = "_ZN12CExoKeyTable12DestroyTableEv";
+    /// <summary>Takes 16-byte <c>RESID</c> by value (2 registers on SysV, hidden pointer on Win64);
+    /// platform-split hooks live in <c>rust/cx_host/src/services/perf_resman.rs</c>.</summary>
+    public const string KeyTableAddKey = "_ZN12CExoKeyTable6AddKeyERK7CResReft5RESIDi";
+    /// <summary>Takes 16-byte <c>RESID</c> by value; platform-split hooks live in <c>perf_resman.rs</c>.</summary>
+    public const string EncapReadResource = "_ZN20CExoEncapsulatedFile12ReadResourceE5RESIDPvjj";
+    [Fn("long(IntPtr stmt, int col)")]
+    public const string Sqlite3ColumnInt64 = "sqlite3_column_int64";
+
+    // Client AI leaves
+    [Fn("void(CNWCCreature this, uint targetOid, float maxDist)")]
+    public const string CreatureLookAt = "_ZN12CNWCCreature6LookAtEjf";
+    [Fn("void(CNWCObject this, int enabled, float intensity)")]
+    public const string ObjSetWind = "_ZN10CNWCObject7SetWindEif";
+
+    // CTlkTable / CExoFile / CGameObjectArray / CResGFF
+    [Fn("int(IntPtr self, uint strref, IntPtr outRes, int parse)")]
+    public const string TlkFetchInternal = "_ZN9CTlkTable13FetchInternalEjR7STR_RESi";
+    [Fn("void(IntPtr self, IntPtr text)")]
+    public const string TlkParseStr = "_ZN9CTlkTable8ParseStrER10CExoString";
+    [Fn("int(IntPtr self, IntPtr file)")]
+    public const string TlkOpenFile = "_ZN9CTlkTable8OpenFileE10CExoString";
+    [Fn("int(IntPtr self, IntPtr file, IntPtr* pair)")]
+    public const string TlkOpenFileInternal = "_ZN9CTlkTable8OpenFileERK10CExoStringPP8CTlkFile";
+    [Fn("void(IntPtr self, IntPtr* pair)")]
+    public const string TlkCloseFile = "_ZN9CTlkTable9CloseFileEPP8CTlkFile";
+    [Fn("void(IntPtr self)")]
+    public const string TlkDtor = "_ZN9CTlkTableD2Ev";
+    [Fn("int(IntPtr self)")]
+    public const string ExoFileGetSize = "_ZN8CExoFile7GetSizeEv";
+    [Fn("int(IntPtr self)")]
+    public const string ExoFileSeekBeginning = "_ZN8CExoFile13SeekBeginningEv";
+    [Fn("uint(IntPtr self, void* dst, uint elemSize, uint count)")]
+    public const string ExoFileRead = "_ZN8CExoFile4ReadEPvjj";
+    [Fn("byte(IntPtr self, uint id, IntPtr* outObj)")]
+    public const string GameObjectArrayGetGameObject = "_ZN16CGameObjectArray13GetGameObjectEjPP11CGameObject";
+    [Fn("byte(IntPtr self, uint* id, IntPtr obj, int isChar)")]
+    public const string GameObjectArrayAddExternal = "_ZN16CGameObjectArray17AddExternalObjectERjP11CGameObjecti";
+    [Fn("byte(IntPtr self, uint id, IntPtr obj)")]
+    public const string GameObjectArrayAddAtPos = "_ZN16CGameObjectArray14AddObjectAtPosEjP11CGameObject";
+    [Fn("byte(IntPtr self, uint id, IntPtr obj)")]
+    public const string GameObjectArrayAddCharAtPos = "_ZN16CGameObjectArray23AddCharacterObjectAtPosEjP11CGameObject";
+    [Fn("void(IntPtr self, uint id)")]
+    public const string GameObjectArrayDeleteId = "_ZN16CGameObjectArray6DeleteEj";
+    [Fn("void(IntPtr self, ushort count)")]
+    public const string GameObjectArrayClean = "_ZN16CGameObjectArray5CleanEt";
+    [Fn("IntPtr(IntPtr self, int clientMode)")]
+    public const string GameObjectArrayCtor = "_ZN16CGameObjectArrayC1Ei";
+    [Fn("void(IntPtr self)")]
+    public const string GameObjectArrayDtor = "_ZN16CGameObjectArrayD1Ev";
+    [Fn("uint(IntPtr self, IntPtr s, byte* label)")]
+    public const string ResGffGetFieldByLabel = "_ZN7CResGFF15GetFieldByLabelEP10CResStructPKc";
+    [Fn("void(IntPtr self)")]
+    public const string ResGffReleaseResource = "_ZN7CResGFF15ReleaseResourceEv";
+    [Fn("int(IntPtr self)")]
+    public const string ResGffOnResourceFreed = "_ZN7CResGFF15OnResourceFreedEv";
+    [Fn("int(IntPtr self)")]
+    public const string ResGffOnResourceServiced = "_ZN7CResGFF18OnResourceServicedEv";
+    [Fn("int(IntPtr self, byte* path)")]
+    public const string ResGffGetDataFromFile = "_ZN7CResGFF15GetDataFromFileEPKc";
+    [Fn("int(IntPtr self, void* ptr, int size, byte takeOwnership)")]
+    public const string ResGffGetDataFromPointer = "_ZN7CResGFF18GetDataFromPointerEPvib";
+    [Fn("void(IntPtr self)")]
+    public const string ResGffInitializeForWriting = "_ZN7CResGFF20InitializeForWritingEv";
+    [Fn("void(IntPtr self)")]
+    public const string ResGffDtor = "_ZN7CResGFFD1Ev";
+
+    // Walkmesh / Area load
+    [Fn("float(IntPtr mesh, VectorArg pt)")]
+    public const string WalkMeshComputeHeight = "_ZN18CNWTileSurfaceMesh13ComputeHeightE6Vector";
+    [Fn("int(IntPtr mesh, int level, int depth, float x, float y, int startTri)")]
+    public const string WalkMeshFindTriangle = "_ZN18CNWTileSurfaceMesh12FindTriangleEiiffi";
+    [Fn("int(IntPtr mesh, int flags, IntPtr node, IntPtr start, IntPtr end)")]
+    public const string WalkMeshCheckAabbOneWay = "_ZN18CNWTileSurfaceMesh19CheckAABBNodeOneWayEiP26CNWTileSurfaceMeshAABBNodeRK6VectorRS2_";
+    [Fn("long()")]
+    public const string WalkMeshGetLosMaterials = "_ZN18CNWTileSurfaceMesh15GetLOSMaterialsEv";
+    [Fn("int(IntPtr mesh)")]
+    public const string WalkMeshLoad = "_ZN18CNWTileSurfaceMesh12LoadWalkMeshEv";
+    [Fn("void(IntPtr mesh)")]
+    public const string WalkMeshLoadDefault = "_ZN18CNWTileSurfaceMesh19LoadDefaultWalkMeshEv";
+    [Fn("void(IntPtr mesh)")]
+    public const string WalkMeshDtor = "_ZN18CNWTileSurfaceMeshD1Ev";
+    [Fn("void(IntPtr panel, int x, int y, IntPtr resref)")]
+    public const string PanelAreaMapLoadIcons = "_ZN13CPanelAreaMap9LoadIconsEiiRK7CResRef";
+    [Fn("void(IntPtr panel, int flags)")]
+    public const string PanelAreaMapRefreshDisplay = "_ZN13CPanelAreaMap14RefreshDisplayEi";
+
+    // Net CRC / Uncompress / GUI bubbles / picking
+    [Fn("uint(IntPtr net, byte* data, uint len)")]
+    public const string NetCrcBlock = "_ZN17CNetLayerInternal8CRCBlockEPhj";
+    [Fn("int(IntPtr net, uint playerId, byte* data, uint len)")]
+    public const string NetUncompressMessage = "_ZN17CNetLayerInternal17UncompressMessageEjPhj";
+    [Fn("void()")]
+    public const string BubbleBumpAll = "_ZN21CGuiInGamePopUpBubble14BumpAllBubblesEv";
+    public const string ChatBubbleModeGlobal = "_ZN21CGuiInGamePopUpBubble17s_nChatBubbleModeE";
+    public const string DoBubbleBumpGlobal = "g_bDoBubbleBump";
+    public const string AllInGameBubblesList = "_ZN21CGuiInGamePopUpBubble21s_lstAllInGameBubblesE";
+    [Fn("void(IntPtr panel, VectorArg pos)")]
+    public const string GuiPanelSetPosScreenVec = "_ZN9CGuiPanel23SetPositionScreenVectorE6Vector";
+    [Fn("void(IntPtr guiMan, IntPtr obj)")]
+    public const string GuiManCleanupDangling = "_ZN7CGuiMan23CleanupDanglingPointersEP10CGuiObject";
+    [Fn("void(IntPtr guiMan, IntPtr panel)")]
+    public const string GuiManAddPanel = "_ZN7CGuiMan8AddPanelEP9CGuiPanel";
+    [Fn("void(IntPtr guiMan, IntPtr panel)")]
+    public const string GuiManRemovePanel = "_ZN7CGuiMan11RemovePanelEP9CGuiPanel";
+    [Fn("void(IntPtr intern, IntPtr* objOut, IntPtr posOut, int* kindOut, int flag)")]
+    public const string FeedbackHitCheck = "_ZN21CClientExoAppInternal16FeedbackHitCheckEPP10CNWCObjectP6VectorPii";
+
     /// <summary>A symbol's Windows resolution, in four forms and no fifth: every constant has a row, so an absence is
     /// never both "never looked" and "deliberately Linux-only". <see cref="Nm"/>/<see cref="At"/> resolve,
     /// <see cref="LinuxOnly"/> is a decision, and <see cref="Hole"/> is the only form that counts against the port.</summary>
@@ -3602,6 +3787,13 @@ internal static unsafe class SymbolMap
         [ItemLoadModel] = At(),   // not exported; the one function that tests the base item's model type and builds an item animation base
         [KiwiSubstitute] = Nm("?substitute@SolverImpl@impl@kiwi@@AEAAXAEBVSymbol@23@AEBVRow@23@@Z"),
         [KiwiOptimize] = Nm("?optimize@SolverImpl@impl@kiwi@@AEAAXAEBVRow@23@@Z"),
+        [KiwiAddConstraint] = Nm("?addConstraint@SolverImpl@impl@kiwi@@QEAAXAEBVConstraint@3@@Z"),
+        [KiwiRemoveConstraint] = Nm("?removeConstraint@SolverImpl@impl@kiwi@@QEAAXAEBVConstraint@3@@Z"),
+        [KiwiAddEditVariable] = Nm("?addEditVariable@SolverImpl@impl@kiwi@@QEAAXAEBVVariable@3@N@Z"),
+        [KiwiRemoveEditVariable] = Nm("?removeEditVariable@SolverImpl@impl@kiwi@@QEAAXAEBVVariable@3@@Z"),
+        [KiwiSuggestValue] = Nm("?suggestValue@SolverImpl@impl@kiwi@@QEAAXAEBVVariable@3@N@Z"),
+        [KiwiSolverDtor] = Nm("??1SolverImpl@impl@kiwi@@QEAA@XZ"),
+        [NuiLayoutableDtor] = LinuxOnly("GCC inlines ~SolverImpl into LayoutGroup/SingleGroup dtors on Linux; MSVC calls ??1SolverImpl directly"),
         [ReportCrashToUser] = Nm("?ReportCrashToUser@CrashReporter_Windows@@UEAAXPEBD0@Z"),
         [CrashHandlerExpose] = Nm("?CrashHandlerExpose@@YAXPEBD0_N@Z"),
         [KiwiCreateRow] = Nm("?createRow@SolverImpl@impl@kiwi@@AEAA?AV?$unique_ptr@VRow@impl@kiwi@@U?$default_delete@VRow@impl@kiwi@@@std@@@std@@AEBVConstraint@3@AEAUTag@123@@Z"),
@@ -3889,6 +4081,91 @@ internal static unsafe class SymbolMap
         [AurCreatePaletteTexture] = Nm("?AurCreatePaletteTexture@@YAXXZ"),
         [ListAddCAurObject] = Nm("?Add@?$CExoArrayList@PEAVCAurObject@@@@QEAAXPEAVCAurObject@@@Z"),
         [ListAddCAurPart]   = Nm("?Add@?$CExoArrayList@PEAVCAurPart@@@@QEAAXPEAVCAurPart@@@Z"),
+
+        // ---- engine performance acceleration seams (Tier 1 & Tier 2) ----
+        // C2DA
+        [C2DALoad2DArray]                   = Nm("?Load2DArray@C2DA@@QEAAHH@Z"),
+        [C2DAUnload2DArray]                 = Nm("?Unload2DArray@C2DA@@QEAAXXZ"),
+        [C2DADtor]                          = Nm("??1C2DA@@UEAA@XZ"),
+        [C2DAGetColumnIndex]                = Nm("?GetColumnIndex@C2DA@@QEAAHAEBVCExoString@@@Z"),
+        [C2DAGetRowIndex]                   = Nm("?GetRowIndex@C2DA@@IEAAHAEBVCExoString@@@Z"),
+        [C2DAGetINTEntryByIndex]            = Nm("?GetINTEntry@C2DA@@QEAAHHHPEAH@Z"),
+        [C2DAGetINTEntryByRowLabel]         = Nm("?GetINTEntry@C2DA@@QEAAHAEBVCExoString@@HPEAH@Z"),
+        [C2DAGetFLOATEntryByIndex]          = Nm("?GetFLOATEntry@C2DA@@QEAAHHHPEAM@Z"),
+        [C2DAGetFLOATEntry]                 = Nm("?GetFLOATEntry@C2DA@@QEAAHHAEBVCExoString@@PEAM@Z"),
+        [C2DAGetFLOATEntryByLabel]          = Nm("?GetFLOATEntry@C2DA@@QEAAHAEBVCExoString@@0PEAM@Z"),
+        [C2DAGetFLOATEntryByRowLabel]       = Nm("?GetFLOATEntry@C2DA@@QEAAHAEBVCExoString@@HPEAM@Z"),
+        [C2DAGetCExoStringEntryByIndex]     = Nm("?GetCExoStringEntry@C2DA@@QEAAHHHPEAVCExoString@@@Z"),
+        [C2DAGetCExoStringEntryByLabel]     = Nm("?GetCExoStringEntry@C2DA@@QEAAHAEBVCExoString@@0PEAV2@@Z"),
+        [C2DAGetCExoStringEntryByRowLabel]  = Nm("?GetCExoStringEntry@C2DA@@QEAAHAEBVCExoString@@HPEAV2@@Z"),
+
+        // CExoResMan / CExoKeyTable / CExoEncapsulatedFile / sqlite3
+        [ResManGetOverride]                 = Nm("?GetOverride@CExoResMan@@AEAA?AVCResRef@@AEBV2@G@Z"),
+        [ResManAddOverride]                 = Nm("?AddOverride@CExoResMan@@QEAAXAEBVCResRef@@0G@Z"),
+        [ResManRemoveOverride]              = Nm("?RemoveOverride@CExoResMan@@QEAAXAEBVCResRef@@G@Z"),
+        [ResManClearOverrides]              = Nm("?ClearOverrides@CExoResMan@@QEAAXXZ"),
+        [KeyTableFindKey]                   = Nm("?FindKey@CExoKeyTable@@QEAAPEAVCKeyTableEntry@@AEBVCResRef@@G@Z"),
+        [KeyTableRebuildTable]              = Nm("?RebuildTable@CExoKeyTable@@QEAAXXZ"),
+        [KeyTableBuildNewTable]             = Nm("?BuildNewTable@CExoKeyTable@@QEAAHIAEBVCExoString@@IHQ6A_NPEAV1@AEBVCResRef@@G@Z@Z"),
+        [KeyTableDestroyTable]              = Nm("?DestroyTable@CExoKeyTable@@QEAAXXZ"),
+        [KeyTableAddKey]                    = Nm("?AddKey@CExoKeyTable@@QEAAPEAVCKeyTableEntry@@AEBVCResRef@@GURESID@@H@Z"),
+        [EncapReadResource]                 = Nm("?ReadResource@CExoEncapsulatedFile@@UEAAIURESID@@PEAXII@Z"),
+        [Sqlite3ColumnInt64]                = Nm("sqlite3_column_int64"),
+
+        // Client AI leaves
+        [CreatureLookAt]                    = At(), // CNWCCreature::LookAt called by UpdateLookAt
+        [ObjSetWind]                        = At(), // CNWCObject::SetWind called by CNWCCreature::AIUpdate
+
+        // CTlkTable / CExoFile / CGameObjectArray / CResGFF
+        [TlkFetchInternal]                  = Nm("?FetchInternal@CTlkTable@@IEAAHIAEAUSTR_RES@@H@Z"),
+        [TlkParseStr]                       = Nm("?ParseStr@CTlkTable@@QEAAXAEAVCExoString@@@Z"),
+        [TlkOpenFile]                       = Nm("?OpenFile@CTlkTable@@QEAAHVCExoString@@@Z"),
+        [TlkOpenFileInternal]               = Nm("?OpenFile@CTlkTable@@IEAAHAEBVCExoString@@QEAPEAVCTlkFile@@@Z"),
+        [TlkCloseFile]                      = Nm("?CloseFile@CTlkTable@@IEAAXQEAPEAVCTlkFile@@@Z"),
+        [TlkDtor]                           = Nm("??1CTlkTable@@UEAA@XZ"),
+        [ExoFileGetSize]                    = Nm("?GetSize@CExoFile@@QEAAHXZ"),
+        [ExoFileSeekBeginning]              = Nm("?SeekBeginning@CExoFile@@QEAAHXZ"),
+        [ExoFileRead]                       = Nm("?Read@CExoFile@@QEAAIPEAXII@Z"),
+        [GameObjectArrayGetGameObject]      = Nm("?GetGameObject@CGameObjectArray@@QEAAEIPEAPEAVCGameObject@@@Z"),
+        [GameObjectArrayAddExternal]        = Nm("?AddExternalObject@CGameObjectArray@@QEAAEAEAIPEAVCGameObject@@H@Z"),
+        [GameObjectArrayAddAtPos]           = Nm("?AddObjectAtPos@CGameObjectArray@@QEAAEIPEAVCGameObject@@@Z"),
+        [GameObjectArrayAddCharAtPos]       = Nm("?AddCharacterObjectAtPos@CGameObjectArray@@QEAAEIPEAVCGameObject@@@Z"),
+        [GameObjectArrayDeleteId]           = Nm("?Delete@CGameObjectArray@@QEAAEI@Z"),
+        [GameObjectArrayClean]              = Nm("?Clean@CGameObjectArray@@QEAAXG@Z"),
+        [GameObjectArrayCtor]               = Nm("??0CGameObjectArray@@QEAA@H@Z"),
+        [GameObjectArrayDtor]               = Nm("??1CGameObjectArray@@QEAA@XZ"),
+        [ResGffGetFieldByLabel]             = Nm("?GetFieldByLabel@CResGFF@@IEAAIPEAVCResStruct@@PEBD@Z"),
+        [ResGffReleaseResource]             = Nm("?ReleaseResource@CResGFF@@IEAAXXZ"),
+        [ResGffOnResourceFreed]             = Nm("?OnResourceFreed@CResGFF@@UEAAHXZ"),
+        [ResGffOnResourceServiced]          = Nm("?OnResourceServiced@CResGFF@@UEAAHXZ"),
+        [ResGffGetDataFromFile]             = Nm("?GetDataFromFile@CResGFF@@QEAAHPEBD@Z"),
+        [ResGffGetDataFromPointer]          = Nm("?GetDataFromPointer@CResGFF@@QEAAHPEAXH_N@Z"),
+        [ResGffInitializeForWriting]        = Nm("?InitializeForWriting@CResGFF@@QEAAXXZ"),
+        [ResGffDtor]                        = Nm("??1CResGFF@@UEAA@XZ"),
+
+        // Walkmesh / Area load
+        [WalkMeshComputeHeight]             = Nm("?ComputeHeight@CNWTileSurfaceMesh@@QEAAMVVector@@@Z"),
+        [WalkMeshFindTriangle]              = Nm("?FindTriangle@CNWTileSurfaceMesh@@QEAAHHHMMH@Z"),
+        [WalkMeshCheckAabbOneWay]           = Nm("?CheckAABBNodeOneWay@CNWTileSurfaceMesh@@QEAAHHPEAVCNWTileSurfaceMeshAABBNode@@AEBVVector@@AEAV3@@Z"),
+        [WalkMeshGetLosMaterials]           = Nm("?GetLOSMaterials@CNWTileSurfaceMesh@@SA_JXZ"),
+        [WalkMeshLoad]                      = Nm("?LoadWalkMesh@CNWTileSurfaceMesh@@QEAAHXZ"),
+        [WalkMeshLoadDefault]               = Nm("?LoadDefaultWalkMesh@CNWTileSurfaceMesh@@QEAAXXZ"),
+        [WalkMeshDtor]                      = Nm("??1CNWTileSurfaceMesh@@UEAA@XZ"),
+        [PanelAreaMapLoadIcons]             = At(), // CPanelAreaMap::LoadIcons called from CNWCArea::LoadArea
+        [PanelAreaMapRefreshDisplay]        = At(), // CPanelAreaMap::RefreshDisplay called from CGuiInGame::ToggleMap
+
+        // Net CRC / Uncompress / GUI bubbles / picking
+        [NetCrcBlock]                       = Nm("?CRCBlock@CNetLayerInternal@@QEAAIPEAEI@Z"),
+        [NetUncompressMessage]              = Nm("?UncompressMessage@CNetLayerInternal@@QEAAHIPEAEI@Z"),
+        [BubbleBumpAll]                     = At(), // CGuiInGamePopUpBubble::BumpAllBubbles called from CGuiMan::UpdateAndRender
+        [ChatBubbleModeGlobal]              = At(), // s_nChatBubbleMode read by SetChatBubbleMode and BumpAllBubbles
+        [DoBubbleBumpGlobal]                = At(), // g_bDoBubbleBump read by BumpAllBubbles
+        [AllInGameBubblesList]              = At(), // s_lstAllInGameBubbles read by SetChatBubbleMode and BumpAllBubbles
+        [GuiPanelSetPosScreenVec]           = Nm("?SetPositionScreenVector@CGuiPanel@@QEAAXVVector@@@Z"),
+        [GuiManCleanupDangling]             = Nm("?CleanupDanglingPointers@CGuiMan@@QEAAXPEAVCGuiObject@@@Z"),
+        [GuiManAddPanel]                    = Nm("?AddPanel@CGuiMan@@QEAAXPEAVCGuiPanel@@@Z"),
+        [GuiManRemovePanel]                 = Nm("?RemovePanel@CGuiMan@@QEAAXPEAVCGuiPanel@@@Z"),
+        [FeedbackHitCheck]                  = At(), // CClientExoAppInternal::FeedbackHitCheck dispatcher above Hostile/NonHostile
     };
 
     /// <summary>Why a symbol does not resolve on Windows, in the words of its own row. A key that is missing

@@ -203,6 +203,10 @@ pub enum LayoutId {
     NuiRenderSlot,
     KiwiRows,
     KiwiRowsEnd,
+    KiwiVars,
+    KiwiVarsEnd,
+    KiwiEdits,
+    KiwiEditsEnd,
     KiwiInfeasible,
     KiwiInfeasibleEnd,
     KiwiArtificial,
@@ -228,6 +232,7 @@ pub enum LayoutId {
     KiwiTermVariable,
     KiwiTermCoefficient,
     KiwiTermStride,
+    KiwiVarValue,
     NuiChildren,
     NuiChildrenEnd,
     NuiVars,
@@ -494,6 +499,84 @@ pub enum LayoutId {
     NkFontWidth,
     NkCmdTextBackground,
     NkCmdImageColor,
+    TwoDaColumns,
+    TwoDaArrayData,
+    TwoDaRowLabel,
+    TwoDaColumnLabel,
+    TwoDaDefaultValuePtr,
+    TwoDaDefaultValueLen,
+    TwoDaLoaded,
+    ResManKeyTables,
+    ResManKeyTableCount,
+    ResManLogMissing,
+    ResManOverrides,
+    ResManOverridesElemCount,
+    KeyTableDisabled,
+    KeyTableEntryCount,
+    KeyTableEntries,
+    KeyTableId,
+    KeyEntryStride,
+    EncapFileSize,
+    EncapFileObj,
+    EncapFileLoaded,
+    EncapHeaderLoaded,
+    EncapHeader,
+    EncapHeaderEntryCount,
+    ExoFileInternal,
+    ExoFileInternalMode,
+    ExoFileInternalResolvedName,
+    CreatureLookAtSlots,
+    ObjDialogTarget,
+    ObjTalkFlagA,
+    ObjTalkFlagB,
+    StatsIsDm,
+    StatsDmVisible,
+    GameObjAsNWCCreatureSlot,
+    PlayerAsNWCDmSlot,
+    InternalPauseState,
+    TlkFileMale,
+    TlkFileFemale,
+    TlkFileAltMale,
+    TlkFileAltFemale,
+    TlkCurrentGender,
+    StrResText,
+    StrResSoundResRef,
+    StrResSoundLength,
+    GameObjArrayBuckets,
+    GameObjArraySize,
+    GameObjArrayAllocatedBuckets,
+    GffHeader,
+    GffStructs,
+    GffFields,
+    GffLabels,
+    GffFieldIndices,
+    GffReadOnly,
+    WalkMeshNumVertices,
+    WalkMeshNumTriangles,
+    WalkMeshTriangles,
+    WalkMeshTriangleMaterials,
+    WalkMeshTriangleDistances,
+    WalkMeshTriangleNormals,
+    WalkMeshVertices,
+    WalkMeshNumDeniedVertices,
+    WalkMeshDeniedVertices,
+    WalkMeshNumDeniedTriangles,
+    WalkMeshDeniedTriangles,
+    WalkMeshDeniedTriangleMaterials,
+    WalkMeshDeniedTriangleDistances,
+    WalkMeshDeniedTriangleNormals,
+    WalkMeshAabbTree,
+    WalkAabbBMin,
+    WalkAabbBMax,
+    WalkAabbLeafFace,
+    WalkAabbLeafList,
+    WalkAabbSplitPlaneBits,
+    WalkAabbLeft,
+    WalkAabbRight,
+    NetInternalCrcTable,
+    TextBubbleWidth,
+    TextBubbleHeight,
+    BubbleAnchorZ,
     InternalQuickChat,
     QuickChatCurrent,
     QuickChatPanel,
@@ -1060,7 +1143,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1032] = [
+pub const LAYOUT_META: [LayoutMeta; 1115] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1238,6 +1321,10 @@ pub const LAYOUT_META: [LayoutMeta; 1032] = [
     LayoutMeta { row: "NuiRenderSlot", class_name: "Nui::Layout::Layoutable", field_name: "vtbl.Render", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
     LayoutMeta { row: "KiwiRows", class_name: "kiwi::impl::SolverImpl", field_name: "rows", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KiwiRowsEnd", class_name: "kiwi::impl::SolverImpl", field_name: "rowsEnd", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KiwiVars", class_name: "kiwi::impl::SolverImpl", field_name: "vars", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KiwiVarsEnd", class_name: "kiwi::impl::SolverImpl", field_name: "varsEnd", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KiwiEdits", class_name: "kiwi::impl::SolverImpl", field_name: "edits", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KiwiEditsEnd", class_name: "kiwi::impl::SolverImpl", field_name: "editsEnd", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KiwiInfeasible", class_name: "kiwi::impl::SolverImpl", field_name: "infeasible", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KiwiInfeasibleEnd", class_name: "kiwi::impl::SolverImpl", field_name: "infeasibleEnd", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KiwiArtificial", class_name: "kiwi::impl::SolverImpl", field_name: "artificial", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1263,6 +1350,7 @@ pub const LAYOUT_META: [LayoutMeta; 1032] = [
     LayoutMeta { row: "KiwiTermVariable", class_name: "kiwi::Term", field_name: "variable", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KiwiTermCoefficient", class_name: "kiwi::Term", field_name: "coefficient", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "KiwiTermStride", class_name: "kiwi::Term", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KiwiVarValue", class_name: "kiwi::VariableData", field_name: "value", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiChildren", class_name: "Nui::Layout::Layoutable", field_name: "children", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiChildrenEnd", class_name: "Nui::Layout::Layoutable", field_name: "childrenEnd", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NuiVars", class_name: "Nui::Layout::Layoutable", field_name: "vars", probe: ProbeKind::None, embedded: false, count: 12 },
@@ -1529,6 +1617,84 @@ pub const LAYOUT_META: [LayoutMeta; 1032] = [
     LayoutMeta { row: "NkFontWidth", class_name: "NkUserFont", field_name: "width", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NkCmdTextBackground", class_name: "NkCommandText", field_name: "background", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "NkCmdImageColor", class_name: "NkCommandImage", field_name: "color", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDaColumns", class_name: "C2DA", field_name: "columns", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDaArrayData", class_name: "C2DA", field_name: "arrayData", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDaRowLabel", class_name: "C2DA", field_name: "rowLabel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDaColumnLabel", class_name: "C2DA", field_name: "columnLabel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDaDefaultValuePtr", class_name: "C2DA", field_name: "defaultValuePtr", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDaDefaultValueLen", class_name: "C2DA", field_name: "defaultValueLen", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TwoDaLoaded", class_name: "C2DA", field_name: "loaded", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ResManKeyTables", class_name: "CExoResMan", field_name: "keyTables", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ResManKeyTableCount", class_name: "CExoResMan", field_name: "keyTableCount", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ResManLogMissing", class_name: "CExoResMan", field_name: "logMissing", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ResManOverrides", class_name: "CExoResMan", field_name: "overrides", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ResManOverridesElemCount", class_name: "CExoResManOverrides", field_name: "elemCount", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KeyTableDisabled", class_name: "CExoKeyTable", field_name: "disabled", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KeyTableEntryCount", class_name: "CExoKeyTable", field_name: "entryCount", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KeyTableEntries", class_name: "CExoKeyTable", field_name: "entries", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KeyTableId", class_name: "CExoKeyTable", field_name: "tableId", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "KeyEntryStride", class_name: "CKeyTableEntry", field_name: "stride", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "EncapFileSize", class_name: "CExoEncapsulatedFile", field_name: "fileSize", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "EncapFileObj", class_name: "CExoEncapsulatedFile", field_name: "fileObj", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "EncapFileLoaded", class_name: "CExoEncapsulatedFile", field_name: "loaded", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "EncapHeaderLoaded", class_name: "CExoEncapsulatedFile", field_name: "headerLoaded", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "EncapHeader", class_name: "CExoEncapsulatedFile", field_name: "header", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "EncapHeaderEntryCount", class_name: "EncapsulatedHeader", field_name: "entryCount", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ExoFileInternal", class_name: "CExoFile", field_name: "internal", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ExoFileInternalMode", class_name: "CExoFileInternal", field_name: "mode", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ExoFileInternalResolvedName", class_name: "CExoFileInternal", field_name: "resolvedName", probe: ProbeKind::None, embedded: false, count: 16 },
+    LayoutMeta { row: "CreatureLookAtSlots", class_name: "CNWCCreature", field_name: "lookAtSlots", probe: ProbeKind::None, embedded: false, count: 4 },
+    LayoutMeta { row: "ObjDialogTarget", class_name: "CNWCObject", field_name: "dialogTarget", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ObjTalkFlagA", class_name: "CNWCObject", field_name: "talkFlagA", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "ObjTalkFlagB", class_name: "CNWCObject", field_name: "talkFlagB", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StatsIsDm", class_name: "CNWCCreatureStats", field_name: "isDm", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StatsDmVisible", class_name: "CNWCCreatureStats", field_name: "dmVisible", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GameObjAsNWCCreatureSlot", class_name: "CGameObject", field_name: "vtbl.AsNWCCreature", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "PlayerAsNWCDmSlot", class_name: "CNWCPlayer", field_name: "vtbl.AsNWCDungeonMaster", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
+    LayoutMeta { row: "InternalPauseState", class_name: "CClientExoAppInternal", field_name: "pauseState", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TlkFileMale", class_name: "CTlkTable", field_name: "fileMale", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TlkFileFemale", class_name: "CTlkTable", field_name: "fileFemale", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TlkFileAltMale", class_name: "CTlkTable", field_name: "fileAltMale", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TlkFileAltFemale", class_name: "CTlkTable", field_name: "fileAltFemale", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TlkCurrentGender", class_name: "CTlkTable", field_name: "currentGender", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "StrResText", class_name: "STR_RES", field_name: "text", probe: ProbeKind::None, embedded: false, count: 16 },
+    LayoutMeta { row: "StrResSoundResRef", class_name: "STR_RES", field_name: "soundResRef", probe: ProbeKind::None, embedded: false, count: 17 },
+    LayoutMeta { row: "StrResSoundLength", class_name: "STR_RES", field_name: "soundLength", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GameObjArrayBuckets", class_name: "CGameObjectArray", field_name: "buckets", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GameObjArraySize", class_name: "CGameObjectArray", field_name: "arraySize", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GameObjArrayAllocatedBuckets", class_name: "CGameObjectArray", field_name: "allocatedBuckets", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GffHeader", class_name: "CResGFF", field_name: "header", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GffStructs", class_name: "CResGFF", field_name: "structs", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GffFields", class_name: "CResGFF", field_name: "fields", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GffLabels", class_name: "CResGFF", field_name: "labels", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GffFieldIndices", class_name: "CResGFF", field_name: "fieldIndices", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "GffReadOnly", class_name: "CResGFF", field_name: "readOnly", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshNumVertices", class_name: "CNWTileSurfaceMesh", field_name: "NumVertices", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshNumTriangles", class_name: "CNWTileSurfaceMesh", field_name: "NumTriangles", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshTriangles", class_name: "CNWTileSurfaceMesh", field_name: "Triangles", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshTriangleMaterials", class_name: "CNWTileSurfaceMesh", field_name: "TriangleMaterials", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshTriangleDistances", class_name: "CNWTileSurfaceMesh", field_name: "TriangleDistances", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshTriangleNormals", class_name: "CNWTileSurfaceMesh", field_name: "TriangleNormals", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshVertices", class_name: "CNWTileSurfaceMesh", field_name: "Vertices", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshNumDeniedVertices", class_name: "CNWTileSurfaceMesh", field_name: "NumDeniedVertices", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshDeniedVertices", class_name: "CNWTileSurfaceMesh", field_name: "DeniedVertices", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshNumDeniedTriangles", class_name: "CNWTileSurfaceMesh", field_name: "NumDeniedTriangles", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshDeniedTriangles", class_name: "CNWTileSurfaceMesh", field_name: "DeniedTriangles", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshDeniedTriangleMaterials", class_name: "CNWTileSurfaceMesh", field_name: "DeniedTriangleMaterials", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshDeniedTriangleDistances", class_name: "CNWTileSurfaceMesh", field_name: "DeniedTriangleDistances", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshDeniedTriangleNormals", class_name: "CNWTileSurfaceMesh", field_name: "DeniedTriangleNormals", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkMeshAabbTree", class_name: "CNWTileSurfaceMesh", field_name: "AabbTree", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkAabbBMin", class_name: "CNWTileSurfaceMeshAABBNode", field_name: "BMin", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkAabbBMax", class_name: "CNWTileSurfaceMeshAABBNode", field_name: "BMax", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkAabbLeafFace", class_name: "CNWTileSurfaceMeshAABBNode", field_name: "LeafFace", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkAabbLeafList", class_name: "CNWTileSurfaceMeshAABBNode", field_name: "LeafList", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkAabbSplitPlaneBits", class_name: "CNWTileSurfaceMeshAABBNode", field_name: "SplitPlaneBits", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkAabbLeft", class_name: "CNWTileSurfaceMeshAABBNode", field_name: "Left", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "WalkAabbRight", class_name: "CNWTileSurfaceMeshAABBNode", field_name: "Right", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "NetInternalCrcTable", class_name: "CNetLayerInternal", field_name: "crcTable", probe: ProbeKind::None, embedded: false, count: 256 },
+    LayoutMeta { row: "TextBubbleWidth", class_name: "CGuiTextBubble", field_name: "width", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "TextBubbleHeight", class_name: "CGuiTextBubble", field_name: "height", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "BubbleAnchorZ", class_name: "CGuiInGamePopUpBubble", field_name: "anchorZ", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "InternalQuickChat", class_name: "CClientExoAppInternal", field_name: "quickChat", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "QuickChatCurrent", class_name: "CQuickChat", field_name: "current", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "QuickChatPanel", class_name: "CQuickChat", field_name: "panel", probe: ProbeKind::None, embedded: true, count: 0 },
@@ -2096,7 +2262,7 @@ pub const LAYOUT_META: [LayoutMeta; 1032] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1032;
+    pub const COUNT: usize = 1115;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2280,6 +2446,10 @@ impl LayoutId {
             "NuiRenderSlot" => Some(Self::NuiRenderSlot),
             "KiwiRows" => Some(Self::KiwiRows),
             "KiwiRowsEnd" => Some(Self::KiwiRowsEnd),
+            "KiwiVars" => Some(Self::KiwiVars),
+            "KiwiVarsEnd" => Some(Self::KiwiVarsEnd),
+            "KiwiEdits" => Some(Self::KiwiEdits),
+            "KiwiEditsEnd" => Some(Self::KiwiEditsEnd),
             "KiwiInfeasible" => Some(Self::KiwiInfeasible),
             "KiwiInfeasibleEnd" => Some(Self::KiwiInfeasibleEnd),
             "KiwiArtificial" => Some(Self::KiwiArtificial),
@@ -2305,6 +2475,7 @@ impl LayoutId {
             "KiwiTermVariable" => Some(Self::KiwiTermVariable),
             "KiwiTermCoefficient" => Some(Self::KiwiTermCoefficient),
             "KiwiTermStride" => Some(Self::KiwiTermStride),
+            "KiwiVarValue" => Some(Self::KiwiVarValue),
             "NuiChildren" => Some(Self::NuiChildren),
             "NuiChildrenEnd" => Some(Self::NuiChildrenEnd),
             "NuiVars" => Some(Self::NuiVars),
@@ -2571,6 +2742,84 @@ impl LayoutId {
             "NkFontWidth" => Some(Self::NkFontWidth),
             "NkCmdTextBackground" => Some(Self::NkCmdTextBackground),
             "NkCmdImageColor" => Some(Self::NkCmdImageColor),
+            "TwoDaColumns" => Some(Self::TwoDaColumns),
+            "TwoDaArrayData" => Some(Self::TwoDaArrayData),
+            "TwoDaRowLabel" => Some(Self::TwoDaRowLabel),
+            "TwoDaColumnLabel" => Some(Self::TwoDaColumnLabel),
+            "TwoDaDefaultValuePtr" => Some(Self::TwoDaDefaultValuePtr),
+            "TwoDaDefaultValueLen" => Some(Self::TwoDaDefaultValueLen),
+            "TwoDaLoaded" => Some(Self::TwoDaLoaded),
+            "ResManKeyTables" => Some(Self::ResManKeyTables),
+            "ResManKeyTableCount" => Some(Self::ResManKeyTableCount),
+            "ResManLogMissing" => Some(Self::ResManLogMissing),
+            "ResManOverrides" => Some(Self::ResManOverrides),
+            "ResManOverridesElemCount" => Some(Self::ResManOverridesElemCount),
+            "KeyTableDisabled" => Some(Self::KeyTableDisabled),
+            "KeyTableEntryCount" => Some(Self::KeyTableEntryCount),
+            "KeyTableEntries" => Some(Self::KeyTableEntries),
+            "KeyTableId" => Some(Self::KeyTableId),
+            "KeyEntryStride" => Some(Self::KeyEntryStride),
+            "EncapFileSize" => Some(Self::EncapFileSize),
+            "EncapFileObj" => Some(Self::EncapFileObj),
+            "EncapFileLoaded" => Some(Self::EncapFileLoaded),
+            "EncapHeaderLoaded" => Some(Self::EncapHeaderLoaded),
+            "EncapHeader" => Some(Self::EncapHeader),
+            "EncapHeaderEntryCount" => Some(Self::EncapHeaderEntryCount),
+            "ExoFileInternal" => Some(Self::ExoFileInternal),
+            "ExoFileInternalMode" => Some(Self::ExoFileInternalMode),
+            "ExoFileInternalResolvedName" => Some(Self::ExoFileInternalResolvedName),
+            "CreatureLookAtSlots" => Some(Self::CreatureLookAtSlots),
+            "ObjDialogTarget" => Some(Self::ObjDialogTarget),
+            "ObjTalkFlagA" => Some(Self::ObjTalkFlagA),
+            "ObjTalkFlagB" => Some(Self::ObjTalkFlagB),
+            "StatsIsDm" => Some(Self::StatsIsDm),
+            "StatsDmVisible" => Some(Self::StatsDmVisible),
+            "GameObjAsNWCCreatureSlot" => Some(Self::GameObjAsNWCCreatureSlot),
+            "PlayerAsNWCDmSlot" => Some(Self::PlayerAsNWCDmSlot),
+            "InternalPauseState" => Some(Self::InternalPauseState),
+            "TlkFileMale" => Some(Self::TlkFileMale),
+            "TlkFileFemale" => Some(Self::TlkFileFemale),
+            "TlkFileAltMale" => Some(Self::TlkFileAltMale),
+            "TlkFileAltFemale" => Some(Self::TlkFileAltFemale),
+            "TlkCurrentGender" => Some(Self::TlkCurrentGender),
+            "StrResText" => Some(Self::StrResText),
+            "StrResSoundResRef" => Some(Self::StrResSoundResRef),
+            "StrResSoundLength" => Some(Self::StrResSoundLength),
+            "GameObjArrayBuckets" => Some(Self::GameObjArrayBuckets),
+            "GameObjArraySize" => Some(Self::GameObjArraySize),
+            "GameObjArrayAllocatedBuckets" => Some(Self::GameObjArrayAllocatedBuckets),
+            "GffHeader" => Some(Self::GffHeader),
+            "GffStructs" => Some(Self::GffStructs),
+            "GffFields" => Some(Self::GffFields),
+            "GffLabels" => Some(Self::GffLabels),
+            "GffFieldIndices" => Some(Self::GffFieldIndices),
+            "GffReadOnly" => Some(Self::GffReadOnly),
+            "WalkMeshNumVertices" => Some(Self::WalkMeshNumVertices),
+            "WalkMeshNumTriangles" => Some(Self::WalkMeshNumTriangles),
+            "WalkMeshTriangles" => Some(Self::WalkMeshTriangles),
+            "WalkMeshTriangleMaterials" => Some(Self::WalkMeshTriangleMaterials),
+            "WalkMeshTriangleDistances" => Some(Self::WalkMeshTriangleDistances),
+            "WalkMeshTriangleNormals" => Some(Self::WalkMeshTriangleNormals),
+            "WalkMeshVertices" => Some(Self::WalkMeshVertices),
+            "WalkMeshNumDeniedVertices" => Some(Self::WalkMeshNumDeniedVertices),
+            "WalkMeshDeniedVertices" => Some(Self::WalkMeshDeniedVertices),
+            "WalkMeshNumDeniedTriangles" => Some(Self::WalkMeshNumDeniedTriangles),
+            "WalkMeshDeniedTriangles" => Some(Self::WalkMeshDeniedTriangles),
+            "WalkMeshDeniedTriangleMaterials" => Some(Self::WalkMeshDeniedTriangleMaterials),
+            "WalkMeshDeniedTriangleDistances" => Some(Self::WalkMeshDeniedTriangleDistances),
+            "WalkMeshDeniedTriangleNormals" => Some(Self::WalkMeshDeniedTriangleNormals),
+            "WalkMeshAabbTree" => Some(Self::WalkMeshAabbTree),
+            "WalkAabbBMin" => Some(Self::WalkAabbBMin),
+            "WalkAabbBMax" => Some(Self::WalkAabbBMax),
+            "WalkAabbLeafFace" => Some(Self::WalkAabbLeafFace),
+            "WalkAabbLeafList" => Some(Self::WalkAabbLeafList),
+            "WalkAabbSplitPlaneBits" => Some(Self::WalkAabbSplitPlaneBits),
+            "WalkAabbLeft" => Some(Self::WalkAabbLeft),
+            "WalkAabbRight" => Some(Self::WalkAabbRight),
+            "NetInternalCrcTable" => Some(Self::NetInternalCrcTable),
+            "TextBubbleWidth" => Some(Self::TextBubbleWidth),
+            "TextBubbleHeight" => Some(Self::TextBubbleHeight),
+            "BubbleAnchorZ" => Some(Self::BubbleAnchorZ),
             "InternalQuickChat" => Some(Self::InternalQuickChat),
             "QuickChatCurrent" => Some(Self::QuickChatCurrent),
             "QuickChatPanel" => Some(Self::QuickChatPanel),
@@ -3619,6 +3868,13 @@ pub enum SymId {
     ItemLoadModel,
     KiwiSubstitute,
     KiwiOptimize,
+    KiwiAddConstraint,
+    KiwiRemoveConstraint,
+    KiwiAddEditVariable,
+    KiwiRemoveEditVariable,
+    KiwiSuggestValue,
+    KiwiSolverDtor,
+    NuiLayoutableDtor,
     ReportCrashToUser,
     CrashHandlerExpose,
     CrashHandlerLinux,
@@ -3868,9 +4124,81 @@ pub enum SymId {
     AurCreatePaletteTexture,
     ListAddCAurObject,
     ListAddCAurPart,
+    C2DALoad2DArray,
+    C2DAUnload2DArray,
+    C2DADtor,
+    C2DAGetColumnIndex,
+    C2DAGetRowIndex,
+    C2DAGetINTEntryByIndex,
+    C2DAGetINTEntryByRowLabel,
+    C2DAGetFLOATEntryByIndex,
+    C2DAGetFLOATEntry,
+    C2DAGetFLOATEntryByLabel,
+    C2DAGetFLOATEntryByRowLabel,
+    C2DAGetCExoStringEntryByIndex,
+    C2DAGetCExoStringEntryByLabel,
+    C2DAGetCExoStringEntryByRowLabel,
+    ResManGetOverride,
+    ResManAddOverride,
+    ResManRemoveOverride,
+    ResManClearOverrides,
+    KeyTableFindKey,
+    KeyTableRebuildTable,
+    KeyTableBuildNewTable,
+    KeyTableDestroyTable,
+    KeyTableAddKey,
+    EncapReadResource,
+    Sqlite3ColumnInt64,
+    CreatureLookAt,
+    ObjSetWind,
+    TlkFetchInternal,
+    TlkParseStr,
+    TlkOpenFile,
+    TlkOpenFileInternal,
+    TlkCloseFile,
+    TlkDtor,
+    ExoFileGetSize,
+    ExoFileSeekBeginning,
+    ExoFileRead,
+    GameObjectArrayGetGameObject,
+    GameObjectArrayAddExternal,
+    GameObjectArrayAddAtPos,
+    GameObjectArrayAddCharAtPos,
+    GameObjectArrayDeleteId,
+    GameObjectArrayClean,
+    GameObjectArrayCtor,
+    GameObjectArrayDtor,
+    ResGffGetFieldByLabel,
+    ResGffReleaseResource,
+    ResGffOnResourceFreed,
+    ResGffOnResourceServiced,
+    ResGffGetDataFromFile,
+    ResGffGetDataFromPointer,
+    ResGffInitializeForWriting,
+    ResGffDtor,
+    WalkMeshComputeHeight,
+    WalkMeshFindTriangle,
+    WalkMeshCheckAabbOneWay,
+    WalkMeshGetLosMaterials,
+    WalkMeshLoad,
+    WalkMeshLoadDefault,
+    WalkMeshDtor,
+    PanelAreaMapLoadIcons,
+    PanelAreaMapRefreshDisplay,
+    NetCrcBlock,
+    NetUncompressMessage,
+    BubbleBumpAll,
+    ChatBubbleModeGlobal,
+    DoBubbleBumpGlobal,
+    AllInGameBubblesList,
+    GuiPanelSetPosScreenVec,
+    GuiManCleanupDangling,
+    GuiManAddPanel,
+    GuiManRemovePanel,
+    FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 708] = [
+pub const SYM_META: [SymMeta; 787] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4330,6 +4658,13 @@ pub const SYM_META: [SymMeta; 708] = [
     SymMeta { const_name: "ItemLoadModel", linux_name: "_ZN8CNWCItem9LoadModelE7CResRefhh", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "KiwiSubstitute", linux_name: "_ZN4kiwi4impl10SolverImpl10substituteERKNS0_6SymbolERKNS0_3RowE", win: WinSpec::Nm("?substitute@SolverImpl@impl@kiwi@@AEAAXAEBVSymbol@23@AEBVRow@23@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "KiwiOptimize", linux_name: "_ZN4kiwi4impl10SolverImpl8optimizeERKNS0_3RowE", win: WinSpec::Nm("?optimize@SolverImpl@impl@kiwi@@AEAAXAEBVRow@23@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KiwiAddConstraint", linux_name: "_ZN4kiwi4impl10SolverImpl13addConstraintERKNS_10ConstraintE", win: WinSpec::Nm("?addConstraint@SolverImpl@impl@kiwi@@QEAAXAEBVConstraint@3@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KiwiRemoveConstraint", linux_name: "_ZN4kiwi4impl10SolverImpl16removeConstraintERKNS_10ConstraintE", win: WinSpec::Nm("?removeConstraint@SolverImpl@impl@kiwi@@QEAAXAEBVConstraint@3@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KiwiAddEditVariable", linux_name: "_ZN4kiwi4impl10SolverImpl15addEditVariableERKNS_8VariableEd", win: WinSpec::Nm("?addEditVariable@SolverImpl@impl@kiwi@@QEAAXAEBVVariable@3@N@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KiwiRemoveEditVariable", linux_name: "_ZN4kiwi4impl10SolverImpl18removeEditVariableERKNS_8VariableE", win: WinSpec::Nm("?removeEditVariable@SolverImpl@impl@kiwi@@QEAAXAEBVVariable@3@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KiwiSuggestValue", linux_name: "_ZN4kiwi4impl10SolverImpl12suggestValueERKNS_8VariableEd", win: WinSpec::Nm("?suggestValue@SolverImpl@impl@kiwi@@QEAAXAEBVVariable@3@N@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KiwiSolverDtor", linux_name: "_ZN4kiwi4impl10SolverImplD1Ev", win: WinSpec::Nm("??1SolverImpl@impl@kiwi@@QEAA@XZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "NuiLayoutableDtor", linux_name: "_ZN3Nui6Layout10LayoutableD2Ev", win: WinSpec::LinuxOnly("GCC inlines ~SolverImpl into LayoutGroup/SingleGroup dtors on Linux; MSVC calls ??1SolverImpl directly"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ReportCrashToUser", linux_name: "_ZN19CrashReporter_Linux17ReportCrashToUserEPKcS1_", win: WinSpec::Nm("?ReportCrashToUser@CrashReporter_Windows@@UEAAXPEBD0@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "CrashHandlerExpose", linux_name: "_Z18CrashHandlerExposePKcS0_b", win: WinSpec::Nm("?CrashHandlerExpose@@YAXPEBD0_N@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "CrashHandlerLinux", linux_name: "_ZN19CrashReporter_Linux20InternalCrashHandlerEi", win: WinSpec::LinuxOnly("a signal handler: the Windows client crashes through its unhandled-exception filter instead"), linux_anchored: false, unique_key: true },
@@ -4579,10 +4914,82 @@ pub const SYM_META: [SymMeta; 708] = [
     SymMeta { const_name: "AurCreatePaletteTexture", linux_name: "_Z23AurCreatePaletteTexturev", win: WinSpec::Nm("?AurCreatePaletteTexture@@YAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ListAddCAurObject", linux_name: "_ZN13CExoArrayListIP10CAurObjectE3AddES1_", win: WinSpec::Nm("?Add@?$CExoArrayList@PEAVCAurObject@@@@QEAAXPEAVCAurObject@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ListAddCAurPart", linux_name: "_ZN13CExoArrayListIP8CAurPartE3AddES1_", win: WinSpec::Nm("?Add@?$CExoArrayList@PEAVCAurPart@@@@QEAAXPEAVCAurPart@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DALoad2DArray", linux_name: "_ZN4C2DA11Load2DArrayEi", win: WinSpec::Nm("?Load2DArray@C2DA@@QEAAHH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAUnload2DArray", linux_name: "_ZN4C2DA13Unload2DArrayEv", win: WinSpec::Nm("?Unload2DArray@C2DA@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DADtor", linux_name: "_ZN4C2DAD2Ev", win: WinSpec::Nm("??1C2DA@@UEAA@XZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetColumnIndex", linux_name: "_ZN4C2DA14GetColumnIndexERK10CExoString", win: WinSpec::Nm("?GetColumnIndex@C2DA@@QEAAHAEBVCExoString@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetRowIndex", linux_name: "_ZN4C2DA11GetRowIndexERK10CExoString", win: WinSpec::Nm("?GetRowIndex@C2DA@@IEAAHAEBVCExoString@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetINTEntryByIndex", linux_name: "_ZN4C2DA11GetINTEntryEiiPi", win: WinSpec::Nm("?GetINTEntry@C2DA@@QEAAHHHPEAH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetINTEntryByRowLabel", linux_name: "_ZN4C2DA11GetINTEntryERK10CExoStringiPi", win: WinSpec::Nm("?GetINTEntry@C2DA@@QEAAHAEBVCExoString@@HPEAH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetFLOATEntryByIndex", linux_name: "_ZN4C2DA13GetFLOATEntryEiiPf", win: WinSpec::Nm("?GetFLOATEntry@C2DA@@QEAAHHHPEAM@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetFLOATEntry", linux_name: "_ZN4C2DA13GetFLOATEntryEiRK10CExoStringPf", win: WinSpec::Nm("?GetFLOATEntry@C2DA@@QEAAHHAEBVCExoString@@PEAM@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetFLOATEntryByLabel", linux_name: "_ZN4C2DA13GetFLOATEntryERK10CExoStringS2_Pf", win: WinSpec::Nm("?GetFLOATEntry@C2DA@@QEAAHAEBVCExoString@@0PEAM@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetFLOATEntryByRowLabel", linux_name: "_ZN4C2DA13GetFLOATEntryERK10CExoStringiPf", win: WinSpec::Nm("?GetFLOATEntry@C2DA@@QEAAHAEBVCExoString@@HPEAM@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetCExoStringEntryByIndex", linux_name: "_ZN4C2DA18GetCExoStringEntryEiiP10CExoString", win: WinSpec::Nm("?GetCExoStringEntry@C2DA@@QEAAHHHPEAVCExoString@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetCExoStringEntryByLabel", linux_name: "_ZN4C2DA18GetCExoStringEntryERK10CExoStringS2_PS0_", win: WinSpec::Nm("?GetCExoStringEntry@C2DA@@QEAAHAEBVCExoString@@0PEAV2@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "C2DAGetCExoStringEntryByRowLabel", linux_name: "_ZN4C2DA18GetCExoStringEntryERK10CExoStringiPS0_", win: WinSpec::Nm("?GetCExoStringEntry@C2DA@@QEAAHAEBVCExoString@@HPEAV2@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResManGetOverride", linux_name: "_ZN10CExoResMan11GetOverrideERK7CResReft", win: WinSpec::Nm("?GetOverride@CExoResMan@@AEAA?AVCResRef@@AEBV2@G@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResManAddOverride", linux_name: "_ZN10CExoResMan11AddOverrideERK7CResRefS2_t", win: WinSpec::Nm("?AddOverride@CExoResMan@@QEAAXAEBVCResRef@@0G@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResManRemoveOverride", linux_name: "_ZN10CExoResMan14RemoveOverrideERK7CResReft", win: WinSpec::Nm("?RemoveOverride@CExoResMan@@QEAAXAEBVCResRef@@G@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResManClearOverrides", linux_name: "_ZN10CExoResMan14ClearOverridesEv", win: WinSpec::Nm("?ClearOverrides@CExoResMan@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KeyTableFindKey", linux_name: "_ZN12CExoKeyTable7FindKeyERK7CResReft", win: WinSpec::Nm("?FindKey@CExoKeyTable@@QEAAPEAVCKeyTableEntry@@AEBVCResRef@@G@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KeyTableRebuildTable", linux_name: "_ZN12CExoKeyTable12RebuildTableEv", win: WinSpec::Nm("?RebuildTable@CExoKeyTable@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KeyTableBuildNewTable", linux_name: "_ZN12CExoKeyTable13BuildNewTableEjRK10CExoStringjiPFbPS_RK7CResReftE", win: WinSpec::Nm("?BuildNewTable@CExoKeyTable@@QEAAHIAEBVCExoString@@IHQ6A_NPEAV1@AEBVCResRef@@G@Z@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KeyTableDestroyTable", linux_name: "_ZN12CExoKeyTable12DestroyTableEv", win: WinSpec::Nm("?DestroyTable@CExoKeyTable@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "KeyTableAddKey", linux_name: "_ZN12CExoKeyTable6AddKeyERK7CResReft5RESIDi", win: WinSpec::Nm("?AddKey@CExoKeyTable@@QEAAPEAVCKeyTableEntry@@AEBVCResRef@@GURESID@@H@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "EncapReadResource", linux_name: "_ZN20CExoEncapsulatedFile12ReadResourceE5RESIDPvjj", win: WinSpec::Nm("?ReadResource@CExoEncapsulatedFile@@UEAAIURESID@@PEAXII@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "Sqlite3ColumnInt64", linux_name: "sqlite3_column_int64", win: WinSpec::Nm("sqlite3_column_int64"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "CreatureLookAt", linux_name: "_ZN12CNWCCreature6LookAtEjf", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ObjSetWind", linux_name: "_ZN10CNWCObject7SetWindEif", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "TlkFetchInternal", linux_name: "_ZN9CTlkTable13FetchInternalEjR7STR_RESi", win: WinSpec::Nm("?FetchInternal@CTlkTable@@IEAAHIAEAUSTR_RES@@H@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "TlkParseStr", linux_name: "_ZN9CTlkTable8ParseStrER10CExoString", win: WinSpec::Nm("?ParseStr@CTlkTable@@QEAAXAEAVCExoString@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "TlkOpenFile", linux_name: "_ZN9CTlkTable8OpenFileE10CExoString", win: WinSpec::Nm("?OpenFile@CTlkTable@@QEAAHVCExoString@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "TlkOpenFileInternal", linux_name: "_ZN9CTlkTable8OpenFileERK10CExoStringPP8CTlkFile", win: WinSpec::Nm("?OpenFile@CTlkTable@@IEAAHAEBVCExoString@@QEAPEAVCTlkFile@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "TlkCloseFile", linux_name: "_ZN9CTlkTable9CloseFileEPP8CTlkFile", win: WinSpec::Nm("?CloseFile@CTlkTable@@IEAAXQEAPEAVCTlkFile@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "TlkDtor", linux_name: "_ZN9CTlkTableD2Ev", win: WinSpec::Nm("??1CTlkTable@@UEAA@XZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExoFileGetSize", linux_name: "_ZN8CExoFile7GetSizeEv", win: WinSpec::Nm("?GetSize@CExoFile@@QEAAHXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExoFileSeekBeginning", linux_name: "_ZN8CExoFile13SeekBeginningEv", win: WinSpec::Nm("?SeekBeginning@CExoFile@@QEAAHXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExoFileRead", linux_name: "_ZN8CExoFile4ReadEPvjj", win: WinSpec::Nm("?Read@CExoFile@@QEAAIPEAXII@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayGetGameObject", linux_name: "_ZN16CGameObjectArray13GetGameObjectEjPP11CGameObject", win: WinSpec::Nm("?GetGameObject@CGameObjectArray@@QEAAEIPEAPEAVCGameObject@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayAddExternal", linux_name: "_ZN16CGameObjectArray17AddExternalObjectERjP11CGameObjecti", win: WinSpec::Nm("?AddExternalObject@CGameObjectArray@@QEAAEAEAIPEAVCGameObject@@H@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayAddAtPos", linux_name: "_ZN16CGameObjectArray14AddObjectAtPosEjP11CGameObject", win: WinSpec::Nm("?AddObjectAtPos@CGameObjectArray@@QEAAEIPEAVCGameObject@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayAddCharAtPos", linux_name: "_ZN16CGameObjectArray23AddCharacterObjectAtPosEjP11CGameObject", win: WinSpec::Nm("?AddCharacterObjectAtPos@CGameObjectArray@@QEAAEIPEAVCGameObject@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayDeleteId", linux_name: "_ZN16CGameObjectArray6DeleteEj", win: WinSpec::Nm("?Delete@CGameObjectArray@@QEAAEI@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayClean", linux_name: "_ZN16CGameObjectArray5CleanEt", win: WinSpec::Nm("?Clean@CGameObjectArray@@QEAAXG@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayCtor", linux_name: "_ZN16CGameObjectArrayC1Ei", win: WinSpec::Nm("??0CGameObjectArray@@QEAA@H@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GameObjectArrayDtor", linux_name: "_ZN16CGameObjectArrayD1Ev", win: WinSpec::Nm("??1CGameObjectArray@@QEAA@XZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffGetFieldByLabel", linux_name: "_ZN7CResGFF15GetFieldByLabelEP10CResStructPKc", win: WinSpec::Nm("?GetFieldByLabel@CResGFF@@IEAAIPEAVCResStruct@@PEBD@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffReleaseResource", linux_name: "_ZN7CResGFF15ReleaseResourceEv", win: WinSpec::Nm("?ReleaseResource@CResGFF@@IEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffOnResourceFreed", linux_name: "_ZN7CResGFF15OnResourceFreedEv", win: WinSpec::Nm("?OnResourceFreed@CResGFF@@UEAAHXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffOnResourceServiced", linux_name: "_ZN7CResGFF18OnResourceServicedEv", win: WinSpec::Nm("?OnResourceServiced@CResGFF@@UEAAHXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffGetDataFromFile", linux_name: "_ZN7CResGFF15GetDataFromFileEPKc", win: WinSpec::Nm("?GetDataFromFile@CResGFF@@QEAAHPEBD@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffGetDataFromPointer", linux_name: "_ZN7CResGFF18GetDataFromPointerEPvib", win: WinSpec::Nm("?GetDataFromPointer@CResGFF@@QEAAHPEAXH_N@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffInitializeForWriting", linux_name: "_ZN7CResGFF20InitializeForWritingEv", win: WinSpec::Nm("?InitializeForWriting@CResGFF@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ResGffDtor", linux_name: "_ZN7CResGFFD1Ev", win: WinSpec::Nm("??1CResGFF@@UEAA@XZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "WalkMeshComputeHeight", linux_name: "_ZN18CNWTileSurfaceMesh13ComputeHeightE6Vector", win: WinSpec::Nm("?ComputeHeight@CNWTileSurfaceMesh@@QEAAMVVector@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "WalkMeshFindTriangle", linux_name: "_ZN18CNWTileSurfaceMesh12FindTriangleEiiffi", win: WinSpec::Nm("?FindTriangle@CNWTileSurfaceMesh@@QEAAHHHMMH@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "WalkMeshCheckAabbOneWay", linux_name: "_ZN18CNWTileSurfaceMesh19CheckAABBNodeOneWayEiP26CNWTileSurfaceMeshAABBNodeRK6VectorRS2_", win: WinSpec::Nm("?CheckAABBNodeOneWay@CNWTileSurfaceMesh@@QEAAHHPEAVCNWTileSurfaceMeshAABBNode@@AEBVVector@@AEAV3@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "WalkMeshGetLosMaterials", linux_name: "_ZN18CNWTileSurfaceMesh15GetLOSMaterialsEv", win: WinSpec::Nm("?GetLOSMaterials@CNWTileSurfaceMesh@@SA_JXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "WalkMeshLoad", linux_name: "_ZN18CNWTileSurfaceMesh12LoadWalkMeshEv", win: WinSpec::Nm("?LoadWalkMesh@CNWTileSurfaceMesh@@QEAAHXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "WalkMeshLoadDefault", linux_name: "_ZN18CNWTileSurfaceMesh19LoadDefaultWalkMeshEv", win: WinSpec::Nm("?LoadDefaultWalkMesh@CNWTileSurfaceMesh@@QEAAXXZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "WalkMeshDtor", linux_name: "_ZN18CNWTileSurfaceMeshD1Ev", win: WinSpec::Nm("??1CNWTileSurfaceMesh@@UEAA@XZ"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "PanelAreaMapLoadIcons", linux_name: "_ZN13CPanelAreaMap9LoadIconsEiiRK7CResRef", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "PanelAreaMapRefreshDisplay", linux_name: "_ZN13CPanelAreaMap14RefreshDisplayEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "NetCrcBlock", linux_name: "_ZN17CNetLayerInternal8CRCBlockEPhj", win: WinSpec::Nm("?CRCBlock@CNetLayerInternal@@QEAAIPEAEI@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "NetUncompressMessage", linux_name: "_ZN17CNetLayerInternal17UncompressMessageEjPhj", win: WinSpec::Nm("?UncompressMessage@CNetLayerInternal@@QEAAHIPEAEI@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "BubbleBumpAll", linux_name: "_ZN21CGuiInGamePopUpBubble14BumpAllBubblesEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ChatBubbleModeGlobal", linux_name: "_ZN21CGuiInGamePopUpBubble17s_nChatBubbleModeE", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "DoBubbleBumpGlobal", linux_name: "g_bDoBubbleBump", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "AllInGameBubblesList", linux_name: "_ZN21CGuiInGamePopUpBubble21s_lstAllInGameBubblesE", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiPanelSetPosScreenVec", linux_name: "_ZN9CGuiPanel23SetPositionScreenVectorE6Vector", win: WinSpec::Nm("?SetPositionScreenVector@CGuiPanel@@QEAAXVVector@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManCleanupDangling", linux_name: "_ZN7CGuiMan23CleanupDanglingPointersEP10CGuiObject", win: WinSpec::Nm("?CleanupDanglingPointers@CGuiMan@@QEAAXPEAVCGuiObject@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManAddPanel", linux_name: "_ZN7CGuiMan8AddPanelEP9CGuiPanel", win: WinSpec::Nm("?AddPanel@CGuiMan@@QEAAXPEAVCGuiPanel@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "GuiManRemovePanel", linux_name: "_ZN7CGuiMan11RemovePanelEP9CGuiPanel", win: WinSpec::Nm("?RemovePanel@CGuiMan@@QEAAXPEAVCGuiPanel@@@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "FeedbackHitCheck", linux_name: "_ZN21CClientExoAppInternal16FeedbackHitCheckEPP10CNWCObjectP6VectorPii", win: WinSpec::At, linux_anchored: false, unique_key: true },
 ];
 
 impl SymId {
-    pub const COUNT: usize = 708;
+    pub const COUNT: usize = 787;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5047,6 +5454,13 @@ impl SymId {
             "_ZN8CNWCItem9LoadModelE7CResRefhh" => Some(Self::ItemLoadModel),
             "_ZN4kiwi4impl10SolverImpl10substituteERKNS0_6SymbolERKNS0_3RowE" => Some(Self::KiwiSubstitute),
             "_ZN4kiwi4impl10SolverImpl8optimizeERKNS0_3RowE" => Some(Self::KiwiOptimize),
+            "_ZN4kiwi4impl10SolverImpl13addConstraintERKNS_10ConstraintE" => Some(Self::KiwiAddConstraint),
+            "_ZN4kiwi4impl10SolverImpl16removeConstraintERKNS_10ConstraintE" => Some(Self::KiwiRemoveConstraint),
+            "_ZN4kiwi4impl10SolverImpl15addEditVariableERKNS_8VariableEd" => Some(Self::KiwiAddEditVariable),
+            "_ZN4kiwi4impl10SolverImpl18removeEditVariableERKNS_8VariableE" => Some(Self::KiwiRemoveEditVariable),
+            "_ZN4kiwi4impl10SolverImpl12suggestValueERKNS_8VariableEd" => Some(Self::KiwiSuggestValue),
+            "_ZN4kiwi4impl10SolverImplD1Ev" => Some(Self::KiwiSolverDtor),
+            "_ZN3Nui6Layout10LayoutableD2Ev" => Some(Self::NuiLayoutableDtor),
             "_ZN19CrashReporter_Linux17ReportCrashToUserEPKcS1_" => Some(Self::ReportCrashToUser),
             "_Z18CrashHandlerExposePKcS0_b" => Some(Self::CrashHandlerExpose),
             "_ZN19CrashReporter_Linux20InternalCrashHandlerEi" => Some(Self::CrashHandlerLinux),
@@ -5295,6 +5709,78 @@ impl SymId {
             "_Z23AurCreatePaletteTexturev" => Some(Self::AurCreatePaletteTexture),
             "_ZN13CExoArrayListIP10CAurObjectE3AddES1_" => Some(Self::ListAddCAurObject),
             "_ZN13CExoArrayListIP8CAurPartE3AddES1_" => Some(Self::ListAddCAurPart),
+            "_ZN4C2DA11Load2DArrayEi" => Some(Self::C2DALoad2DArray),
+            "_ZN4C2DA13Unload2DArrayEv" => Some(Self::C2DAUnload2DArray),
+            "_ZN4C2DAD2Ev" => Some(Self::C2DADtor),
+            "_ZN4C2DA14GetColumnIndexERK10CExoString" => Some(Self::C2DAGetColumnIndex),
+            "_ZN4C2DA11GetRowIndexERK10CExoString" => Some(Self::C2DAGetRowIndex),
+            "_ZN4C2DA11GetINTEntryEiiPi" => Some(Self::C2DAGetINTEntryByIndex),
+            "_ZN4C2DA11GetINTEntryERK10CExoStringiPi" => Some(Self::C2DAGetINTEntryByRowLabel),
+            "_ZN4C2DA13GetFLOATEntryEiiPf" => Some(Self::C2DAGetFLOATEntryByIndex),
+            "_ZN4C2DA13GetFLOATEntryEiRK10CExoStringPf" => Some(Self::C2DAGetFLOATEntry),
+            "_ZN4C2DA13GetFLOATEntryERK10CExoStringS2_Pf" => Some(Self::C2DAGetFLOATEntryByLabel),
+            "_ZN4C2DA13GetFLOATEntryERK10CExoStringiPf" => Some(Self::C2DAGetFLOATEntryByRowLabel),
+            "_ZN4C2DA18GetCExoStringEntryEiiP10CExoString" => Some(Self::C2DAGetCExoStringEntryByIndex),
+            "_ZN4C2DA18GetCExoStringEntryERK10CExoStringS2_PS0_" => Some(Self::C2DAGetCExoStringEntryByLabel),
+            "_ZN4C2DA18GetCExoStringEntryERK10CExoStringiPS0_" => Some(Self::C2DAGetCExoStringEntryByRowLabel),
+            "_ZN10CExoResMan11GetOverrideERK7CResReft" => Some(Self::ResManGetOverride),
+            "_ZN10CExoResMan11AddOverrideERK7CResRefS2_t" => Some(Self::ResManAddOverride),
+            "_ZN10CExoResMan14RemoveOverrideERK7CResReft" => Some(Self::ResManRemoveOverride),
+            "_ZN10CExoResMan14ClearOverridesEv" => Some(Self::ResManClearOverrides),
+            "_ZN12CExoKeyTable7FindKeyERK7CResReft" => Some(Self::KeyTableFindKey),
+            "_ZN12CExoKeyTable12RebuildTableEv" => Some(Self::KeyTableRebuildTable),
+            "_ZN12CExoKeyTable13BuildNewTableEjRK10CExoStringjiPFbPS_RK7CResReftE" => Some(Self::KeyTableBuildNewTable),
+            "_ZN12CExoKeyTable12DestroyTableEv" => Some(Self::KeyTableDestroyTable),
+            "_ZN12CExoKeyTable6AddKeyERK7CResReft5RESIDi" => Some(Self::KeyTableAddKey),
+            "_ZN20CExoEncapsulatedFile12ReadResourceE5RESIDPvjj" => Some(Self::EncapReadResource),
+            "sqlite3_column_int64" => Some(Self::Sqlite3ColumnInt64),
+            "_ZN12CNWCCreature6LookAtEjf" => Some(Self::CreatureLookAt),
+            "_ZN10CNWCObject7SetWindEif" => Some(Self::ObjSetWind),
+            "_ZN9CTlkTable13FetchInternalEjR7STR_RESi" => Some(Self::TlkFetchInternal),
+            "_ZN9CTlkTable8ParseStrER10CExoString" => Some(Self::TlkParseStr),
+            "_ZN9CTlkTable8OpenFileE10CExoString" => Some(Self::TlkOpenFile),
+            "_ZN9CTlkTable8OpenFileERK10CExoStringPP8CTlkFile" => Some(Self::TlkOpenFileInternal),
+            "_ZN9CTlkTable9CloseFileEPP8CTlkFile" => Some(Self::TlkCloseFile),
+            "_ZN9CTlkTableD2Ev" => Some(Self::TlkDtor),
+            "_ZN8CExoFile7GetSizeEv" => Some(Self::ExoFileGetSize),
+            "_ZN8CExoFile13SeekBeginningEv" => Some(Self::ExoFileSeekBeginning),
+            "_ZN8CExoFile4ReadEPvjj" => Some(Self::ExoFileRead),
+            "_ZN16CGameObjectArray13GetGameObjectEjPP11CGameObject" => Some(Self::GameObjectArrayGetGameObject),
+            "_ZN16CGameObjectArray17AddExternalObjectERjP11CGameObjecti" => Some(Self::GameObjectArrayAddExternal),
+            "_ZN16CGameObjectArray14AddObjectAtPosEjP11CGameObject" => Some(Self::GameObjectArrayAddAtPos),
+            "_ZN16CGameObjectArray23AddCharacterObjectAtPosEjP11CGameObject" => Some(Self::GameObjectArrayAddCharAtPos),
+            "_ZN16CGameObjectArray6DeleteEj" => Some(Self::GameObjectArrayDeleteId),
+            "_ZN16CGameObjectArray5CleanEt" => Some(Self::GameObjectArrayClean),
+            "_ZN16CGameObjectArrayC1Ei" => Some(Self::GameObjectArrayCtor),
+            "_ZN16CGameObjectArrayD1Ev" => Some(Self::GameObjectArrayDtor),
+            "_ZN7CResGFF15GetFieldByLabelEP10CResStructPKc" => Some(Self::ResGffGetFieldByLabel),
+            "_ZN7CResGFF15ReleaseResourceEv" => Some(Self::ResGffReleaseResource),
+            "_ZN7CResGFF15OnResourceFreedEv" => Some(Self::ResGffOnResourceFreed),
+            "_ZN7CResGFF18OnResourceServicedEv" => Some(Self::ResGffOnResourceServiced),
+            "_ZN7CResGFF15GetDataFromFileEPKc" => Some(Self::ResGffGetDataFromFile),
+            "_ZN7CResGFF18GetDataFromPointerEPvib" => Some(Self::ResGffGetDataFromPointer),
+            "_ZN7CResGFF20InitializeForWritingEv" => Some(Self::ResGffInitializeForWriting),
+            "_ZN7CResGFFD1Ev" => Some(Self::ResGffDtor),
+            "_ZN18CNWTileSurfaceMesh13ComputeHeightE6Vector" => Some(Self::WalkMeshComputeHeight),
+            "_ZN18CNWTileSurfaceMesh12FindTriangleEiiffi" => Some(Self::WalkMeshFindTriangle),
+            "_ZN18CNWTileSurfaceMesh19CheckAABBNodeOneWayEiP26CNWTileSurfaceMeshAABBNodeRK6VectorRS2_" => Some(Self::WalkMeshCheckAabbOneWay),
+            "_ZN18CNWTileSurfaceMesh15GetLOSMaterialsEv" => Some(Self::WalkMeshGetLosMaterials),
+            "_ZN18CNWTileSurfaceMesh12LoadWalkMeshEv" => Some(Self::WalkMeshLoad),
+            "_ZN18CNWTileSurfaceMesh19LoadDefaultWalkMeshEv" => Some(Self::WalkMeshLoadDefault),
+            "_ZN18CNWTileSurfaceMeshD1Ev" => Some(Self::WalkMeshDtor),
+            "_ZN13CPanelAreaMap9LoadIconsEiiRK7CResRef" => Some(Self::PanelAreaMapLoadIcons),
+            "_ZN13CPanelAreaMap14RefreshDisplayEi" => Some(Self::PanelAreaMapRefreshDisplay),
+            "_ZN17CNetLayerInternal8CRCBlockEPhj" => Some(Self::NetCrcBlock),
+            "_ZN17CNetLayerInternal17UncompressMessageEjPhj" => Some(Self::NetUncompressMessage),
+            "_ZN21CGuiInGamePopUpBubble14BumpAllBubblesEv" => Some(Self::BubbleBumpAll),
+            "_ZN21CGuiInGamePopUpBubble17s_nChatBubbleModeE" => Some(Self::ChatBubbleModeGlobal),
+            "g_bDoBubbleBump" => Some(Self::DoBubbleBumpGlobal),
+            "_ZN21CGuiInGamePopUpBubble21s_lstAllInGameBubblesE" => Some(Self::AllInGameBubblesList),
+            "_ZN9CGuiPanel23SetPositionScreenVectorE6Vector" => Some(Self::GuiPanelSetPosScreenVec),
+            "_ZN7CGuiMan23CleanupDanglingPointersEP10CGuiObject" => Some(Self::GuiManCleanupDangling),
+            "_ZN7CGuiMan8AddPanelEP9CGuiPanel" => Some(Self::GuiManAddPanel),
+            "_ZN7CGuiMan11RemovePanelEP9CGuiPanel" => Some(Self::GuiManRemovePanel),
+            "_ZN21CClientExoAppInternal16FeedbackHitCheckEPP10CNWCObjectP6VectorPii" => Some(Self::FeedbackHitCheck),
             _ => None,
         }
     }
@@ -5759,6 +6245,13 @@ impl SymId {
             "ItemLoadModel" => Some(Self::ItemLoadModel),
             "KiwiSubstitute" => Some(Self::KiwiSubstitute),
             "KiwiOptimize" => Some(Self::KiwiOptimize),
+            "KiwiAddConstraint" => Some(Self::KiwiAddConstraint),
+            "KiwiRemoveConstraint" => Some(Self::KiwiRemoveConstraint),
+            "KiwiAddEditVariable" => Some(Self::KiwiAddEditVariable),
+            "KiwiRemoveEditVariable" => Some(Self::KiwiRemoveEditVariable),
+            "KiwiSuggestValue" => Some(Self::KiwiSuggestValue),
+            "KiwiSolverDtor" => Some(Self::KiwiSolverDtor),
+            "NuiLayoutableDtor" => Some(Self::NuiLayoutableDtor),
             "ReportCrashToUser" => Some(Self::ReportCrashToUser),
             "CrashHandlerExpose" => Some(Self::CrashHandlerExpose),
             "CrashHandlerLinux" => Some(Self::CrashHandlerLinux),
@@ -6008,6 +6501,78 @@ impl SymId {
             "AurCreatePaletteTexture" => Some(Self::AurCreatePaletteTexture),
             "ListAddCAurObject" => Some(Self::ListAddCAurObject),
             "ListAddCAurPart" => Some(Self::ListAddCAurPart),
+            "C2DALoad2DArray" => Some(Self::C2DALoad2DArray),
+            "C2DAUnload2DArray" => Some(Self::C2DAUnload2DArray),
+            "C2DADtor" => Some(Self::C2DADtor),
+            "C2DAGetColumnIndex" => Some(Self::C2DAGetColumnIndex),
+            "C2DAGetRowIndex" => Some(Self::C2DAGetRowIndex),
+            "C2DAGetINTEntryByIndex" => Some(Self::C2DAGetINTEntryByIndex),
+            "C2DAGetINTEntryByRowLabel" => Some(Self::C2DAGetINTEntryByRowLabel),
+            "C2DAGetFLOATEntryByIndex" => Some(Self::C2DAGetFLOATEntryByIndex),
+            "C2DAGetFLOATEntry" => Some(Self::C2DAGetFLOATEntry),
+            "C2DAGetFLOATEntryByLabel" => Some(Self::C2DAGetFLOATEntryByLabel),
+            "C2DAGetFLOATEntryByRowLabel" => Some(Self::C2DAGetFLOATEntryByRowLabel),
+            "C2DAGetCExoStringEntryByIndex" => Some(Self::C2DAGetCExoStringEntryByIndex),
+            "C2DAGetCExoStringEntryByLabel" => Some(Self::C2DAGetCExoStringEntryByLabel),
+            "C2DAGetCExoStringEntryByRowLabel" => Some(Self::C2DAGetCExoStringEntryByRowLabel),
+            "ResManGetOverride" => Some(Self::ResManGetOverride),
+            "ResManAddOverride" => Some(Self::ResManAddOverride),
+            "ResManRemoveOverride" => Some(Self::ResManRemoveOverride),
+            "ResManClearOverrides" => Some(Self::ResManClearOverrides),
+            "KeyTableFindKey" => Some(Self::KeyTableFindKey),
+            "KeyTableRebuildTable" => Some(Self::KeyTableRebuildTable),
+            "KeyTableBuildNewTable" => Some(Self::KeyTableBuildNewTable),
+            "KeyTableDestroyTable" => Some(Self::KeyTableDestroyTable),
+            "KeyTableAddKey" => Some(Self::KeyTableAddKey),
+            "EncapReadResource" => Some(Self::EncapReadResource),
+            "Sqlite3ColumnInt64" => Some(Self::Sqlite3ColumnInt64),
+            "CreatureLookAt" => Some(Self::CreatureLookAt),
+            "ObjSetWind" => Some(Self::ObjSetWind),
+            "TlkFetchInternal" => Some(Self::TlkFetchInternal),
+            "TlkParseStr" => Some(Self::TlkParseStr),
+            "TlkOpenFile" => Some(Self::TlkOpenFile),
+            "TlkOpenFileInternal" => Some(Self::TlkOpenFileInternal),
+            "TlkCloseFile" => Some(Self::TlkCloseFile),
+            "TlkDtor" => Some(Self::TlkDtor),
+            "ExoFileGetSize" => Some(Self::ExoFileGetSize),
+            "ExoFileSeekBeginning" => Some(Self::ExoFileSeekBeginning),
+            "ExoFileRead" => Some(Self::ExoFileRead),
+            "GameObjectArrayGetGameObject" => Some(Self::GameObjectArrayGetGameObject),
+            "GameObjectArrayAddExternal" => Some(Self::GameObjectArrayAddExternal),
+            "GameObjectArrayAddAtPos" => Some(Self::GameObjectArrayAddAtPos),
+            "GameObjectArrayAddCharAtPos" => Some(Self::GameObjectArrayAddCharAtPos),
+            "GameObjectArrayDeleteId" => Some(Self::GameObjectArrayDeleteId),
+            "GameObjectArrayClean" => Some(Self::GameObjectArrayClean),
+            "GameObjectArrayCtor" => Some(Self::GameObjectArrayCtor),
+            "GameObjectArrayDtor" => Some(Self::GameObjectArrayDtor),
+            "ResGffGetFieldByLabel" => Some(Self::ResGffGetFieldByLabel),
+            "ResGffReleaseResource" => Some(Self::ResGffReleaseResource),
+            "ResGffOnResourceFreed" => Some(Self::ResGffOnResourceFreed),
+            "ResGffOnResourceServiced" => Some(Self::ResGffOnResourceServiced),
+            "ResGffGetDataFromFile" => Some(Self::ResGffGetDataFromFile),
+            "ResGffGetDataFromPointer" => Some(Self::ResGffGetDataFromPointer),
+            "ResGffInitializeForWriting" => Some(Self::ResGffInitializeForWriting),
+            "ResGffDtor" => Some(Self::ResGffDtor),
+            "WalkMeshComputeHeight" => Some(Self::WalkMeshComputeHeight),
+            "WalkMeshFindTriangle" => Some(Self::WalkMeshFindTriangle),
+            "WalkMeshCheckAabbOneWay" => Some(Self::WalkMeshCheckAabbOneWay),
+            "WalkMeshGetLosMaterials" => Some(Self::WalkMeshGetLosMaterials),
+            "WalkMeshLoad" => Some(Self::WalkMeshLoad),
+            "WalkMeshLoadDefault" => Some(Self::WalkMeshLoadDefault),
+            "WalkMeshDtor" => Some(Self::WalkMeshDtor),
+            "PanelAreaMapLoadIcons" => Some(Self::PanelAreaMapLoadIcons),
+            "PanelAreaMapRefreshDisplay" => Some(Self::PanelAreaMapRefreshDisplay),
+            "NetCrcBlock" => Some(Self::NetCrcBlock),
+            "NetUncompressMessage" => Some(Self::NetUncompressMessage),
+            "BubbleBumpAll" => Some(Self::BubbleBumpAll),
+            "ChatBubbleModeGlobal" => Some(Self::ChatBubbleModeGlobal),
+            "DoBubbleBumpGlobal" => Some(Self::DoBubbleBumpGlobal),
+            "AllInGameBubblesList" => Some(Self::AllInGameBubblesList),
+            "GuiPanelSetPosScreenVec" => Some(Self::GuiPanelSetPosScreenVec),
+            "GuiManCleanupDangling" => Some(Self::GuiManCleanupDangling),
+            "GuiManAddPanel" => Some(Self::GuiManAddPanel),
+            "GuiManRemovePanel" => Some(Self::GuiManRemovePanel),
+            "FeedbackHitCheck" => Some(Self::FeedbackHitCheck),
             _ => None,
         }
     }
@@ -6218,6 +6783,90 @@ pub mod views {
         #[inline]
         pub unsafe fn set_rows(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaRows)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn columns(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaColumns)) as *const i32) }
+        }
+        #[inline]
+        pub fn columns_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDaColumns)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_columns(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaColumns)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn array_data(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaArrayData)) as *const isize) }
+        }
+        #[inline]
+        pub fn array_data_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDaArrayData)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_array_data(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaArrayData)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn row_label(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaRowLabel)) as *const isize) }
+        }
+        #[inline]
+        pub fn row_label_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDaRowLabel)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_row_label(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaRowLabel)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn column_label(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaColumnLabel)) as *const isize) }
+        }
+        #[inline]
+        pub fn column_label_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDaColumnLabel)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_column_label(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaColumnLabel)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn default_value_ptr(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaDefaultValuePtr)) as *const isize) }
+        }
+        #[inline]
+        pub fn default_value_ptr_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDaDefaultValuePtr)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_default_value_ptr(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaDefaultValuePtr)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn default_value_len(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaDefaultValueLen)) as *const u32) }
+        }
+        #[inline]
+        pub fn default_value_len_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDaDefaultValueLen)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_default_value_len(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaDefaultValueLen)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn loaded(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaLoaded)) as *const i32) }
+        }
+        #[inline]
+        pub fn loaded_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::TwoDaLoaded)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_loaded(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TwoDaLoaded)) as *mut i32, val) };
         }
     }
 
@@ -8020,6 +8669,18 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InternalFeedbackWord)) as *mut i32, val) };
         }
         #[inline]
+        pub unsafe fn pause_state(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InternalPauseState)) as *const u8) }
+        }
+        #[inline]
+        pub fn pause_state_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::InternalPauseState)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_pause_state(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InternalPauseState)) as *mut u8, val) };
+        }
+        #[inline]
         pub unsafe fn quick_chat(&self) -> CQuickChat {
             let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::InternalQuickChat)) as *const isize) };
             CQuickChat::new(p)
@@ -8534,6 +9195,66 @@ pub mod views {
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
         #[inline]
+        pub unsafe fn file_size(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileSize)) as *const u32) }
+        }
+        #[inline]
+        pub fn file_size_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::EncapFileSize)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_file_size(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileSize)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn file_obj(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileObj)) as *const isize) }
+        }
+        #[inline]
+        pub fn file_obj_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::EncapFileObj)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_file_obj(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileObj)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn loaded(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileLoaded)) as *const i32) }
+        }
+        #[inline]
+        pub fn loaded_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::EncapFileLoaded)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_loaded(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileLoaded)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn header_loaded(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapHeaderLoaded)) as *const i32) }
+        }
+        #[inline]
+        pub fn header_loaded_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::EncapHeaderLoaded)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_header_loaded(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapHeaderLoaded)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn header(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapHeader)) as *const isize) }
+        }
+        #[inline]
+        pub fn header_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::EncapHeader)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_header(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapHeader)) as *mut isize, val) };
+        }
+        #[inline]
         pub unsafe fn name(&self) -> isize {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileName)) as *const isize) }
         }
@@ -8556,6 +9277,59 @@ pub mod views {
         #[inline]
         pub unsafe fn set_entries(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapFileEntries)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CExoFile {
+        pub ptr: isize,
+    }
+    impl CExoFile {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn internal(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ExoFileInternal)) as *const isize) }
+        }
+        #[inline]
+        pub fn internal_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::ExoFileInternal)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_internal(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ExoFileInternal)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CExoFileInternal {
+        pub ptr: isize,
+    }
+    impl CExoFileInternal {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn mode(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ExoFileInternalMode)) as *const i32) }
+        }
+        #[inline]
+        pub fn mode_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ExoFileInternalMode)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_mode(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ExoFileInternalMode)) as *mut i32, val) };
+        }
+        pub const RESOLVED_NAME_COUNT: usize = 16;
+        #[inline]
+        pub fn resolved_name_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ExoFileInternalResolvedName)) as *mut u8
         }
     }
 
@@ -8697,6 +9471,54 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn disabled(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableDisabled)) as *const i32) }
+        }
+        #[inline]
+        pub fn disabled_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::KeyTableDisabled)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_disabled(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableDisabled)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn entry_count(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableEntryCount)) as *const u32) }
+        }
+        #[inline]
+        pub fn entry_count_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::KeyTableEntryCount)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_entry_count(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableEntryCount)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn entries(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableEntries)) as *const isize) }
+        }
+        #[inline]
+        pub fn entries_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::KeyTableEntries)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_entries(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableEntries)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn table_id(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableId)) as *const u32) }
+        }
+        #[inline]
+        pub fn table_id_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::KeyTableId)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_table_id(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableId)) as *mut u32, val) };
+        }
         #[inline]
         pub unsafe fn kind(&self) -> i32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyTableKind)) as *const i32) }
@@ -8848,6 +9670,90 @@ pub mod views {
         #[inline]
         pub unsafe fn set_entries(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResFileEntries)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CExoResMan {
+        pub ptr: isize,
+    }
+    impl CExoResMan {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn key_tables(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManKeyTables)) as *const isize) }
+        }
+        #[inline]
+        pub fn key_tables_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::ResManKeyTables)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_key_tables(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManKeyTables)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn key_table_count(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManKeyTableCount)) as *const i32) }
+        }
+        #[inline]
+        pub fn key_table_count_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ResManKeyTableCount)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_key_table_count(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManKeyTableCount)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn log_missing(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManLogMissing)) as *const u8) }
+        }
+        #[inline]
+        pub fn log_missing_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ResManLogMissing)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_log_missing(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManLogMissing)) as *mut u8, val) };
+        }
+        #[inline]
+        pub unsafe fn overrides(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManOverrides)) as *const isize) }
+        }
+        #[inline]
+        pub fn overrides_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::ResManOverrides)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_overrides(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManOverrides)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CExoResManOverrides {
+        pub ptr: isize,
+    }
+    impl CExoResManOverrides {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn elem_count(&self) -> u64 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManOverridesElemCount)) as *const u64) }
+        }
+        #[inline]
+        pub fn elem_count_ptr(&self) -> *mut u64 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ResManOverridesElemCount)) as *mut u64
+        }
+        #[inline]
+        pub unsafe fn set_elem_count(&self, val: u64) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ResManOverridesElemCount)) as *mut u64, val) };
         }
     }
 
@@ -9249,6 +10155,12 @@ pub mod views {
             unsafe { *((vtbl + off) as *const isize) }
         }
         #[inline]
+        pub unsafe fn as_nwc_creature_fn(&self) -> isize {
+            let off = crate::builds::offset(super::LayoutId::GameObjAsNWCCreatureSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
+        #[inline]
         pub unsafe fn as_nwc_object_fn(&self) -> isize {
             let off = crate::builds::offset(super::LayoutId::GameObjAsNWCObjectSlot);
             let vtbl = unsafe { *(self.ptr as *const isize) };
@@ -9281,6 +10193,13 @@ pub mod views {
             let f: unsafe extern "C" fn(isize) -> isize = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
             unsafe { f(self.ptr) }
         }
+        pub unsafe fn as_nwc_creature(&self) -> CNWCCreature {
+            let off = crate::builds::offset(super::LayoutId::GameObjAsNWCCreatureSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            let fp = unsafe { *((vtbl + off) as *const isize) };
+            let f: unsafe extern "C" fn(isize) -> isize = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
+            CNWCCreature::new(unsafe { f(self.ptr) })
+        }
         pub unsafe fn as_nwc_object(&self) -> CNWCObject {
             let off = crate::builds::offset(super::LayoutId::GameObjAsNWCObjectSlot);
             let vtbl = unsafe { *(self.ptr as *const isize) };
@@ -9294,6 +10213,54 @@ pub mod views {
             let fp = unsafe { *((vtbl + off) as *const isize) };
             let f: unsafe extern "C" fn(isize) -> isize = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
             CNWCObject::new(unsafe { f(self.ptr) })
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CGameObjectArray {
+        pub ptr: isize,
+    }
+    impl CGameObjectArray {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn buckets(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GameObjArrayBuckets)) as *const isize) }
+        }
+        #[inline]
+        pub fn buckets_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::GameObjArrayBuckets)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_buckets(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GameObjArrayBuckets)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn array_size(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GameObjArraySize)) as *const u32) }
+        }
+        #[inline]
+        pub fn array_size_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::GameObjArraySize)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_array_size(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GameObjArraySize)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn allocated_buckets(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GameObjArrayAllocatedBuckets)) as *const u32) }
+        }
+        #[inline]
+        pub fn allocated_buckets_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::GameObjArrayAllocatedBuckets)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_allocated_buckets(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GameObjArrayAllocatedBuckets)) as *mut u32, val) };
         }
     }
 
@@ -9959,6 +10926,18 @@ pub mod views {
         pub unsafe fn set_live_text(&self, val: i32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::BubbleLiveText)) as *mut i32, val) };
         }
+        #[inline]
+        pub unsafe fn anchor_z(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::BubbleAnchorZ)) as *const f32) }
+        }
+        #[inline]
+        pub fn anchor_z_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::BubbleAnchorZ)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_anchor_z(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::BubbleAnchorZ)) as *mut f32, val) };
+        }
     }
 
     #[repr(transparent)]
@@ -10506,6 +11485,30 @@ pub mod views {
         pub unsafe fn set_aur_string(&self, val_ptr: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TextBubbleString)) as *mut isize, val_ptr) };
         }
+        #[inline]
+        pub unsafe fn width(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TextBubbleWidth)) as *const f32) }
+        }
+        #[inline]
+        pub fn width_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::TextBubbleWidth)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_width(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TextBubbleWidth)) as *mut f32, val) };
+        }
+        #[inline]
+        pub unsafe fn height(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TextBubbleHeight)) as *const f32) }
+        }
+        #[inline]
+        pub fn height_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::TextBubbleHeight)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_height(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TextBubbleHeight)) as *mut f32, val) };
+        }
     }
 
     #[repr(transparent)]
@@ -10774,6 +11777,11 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub fn at(&self, i: isize) -> Self {
+            let stride = crate::builds::offset(super::LayoutId::KeyEntryStride);
+            Self::new(self.ptr + i * stride)
+        }
         #[inline]
         pub unsafe fn res_type(&self) -> u16 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KeyEntryResType)) as *const u16) }
@@ -11667,6 +12675,11 @@ pub mod views {
         pub unsafe fn set_left_hand_item(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreatureLeftHandItem)) as *mut u32, val) };
         }
+        pub const LOOK_AT_SLOTS_COUNT: usize = 4;
+        #[inline]
+        pub fn look_at_slots_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::CreatureLookAtSlots)) as *mut u32
+        }
         #[inline]
         pub unsafe fn plated(&self) -> i32 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::CreaturePlated)) as *const i32) }
@@ -12031,6 +13044,10 @@ pub mod views {
         pub unsafe fn perform_cast_sla(&self, spell_id: u32, caster_level: u8, target_oid: u32, pos: crate::abi::VectorArg) {
             if let Some(f) = super::fns::perform_cast_sla() { unsafe { f(self.ptr, spell_id, caster_level, target_oid, pos) } }
         }
+        #[inline]
+        pub unsafe fn creature_look_at(&self, target_oid: u32, max_dist: f32) {
+            if let Some(f) = super::fns::creature_look_at() { unsafe { f(self.ptr, target_oid, max_dist) } }
+        }
     }
 
     #[repr(transparent)]
@@ -12166,6 +13183,30 @@ pub mod views {
         #[inline]
         pub fn class_info(&self) -> CNWCCreatureStats_ClassInfo {
             CNWCCreatureStats_ClassInfo::new(self.ptr + crate::builds::offset(super::LayoutId::StatsClassInfo))
+        }
+        #[inline]
+        pub unsafe fn is_dm(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsIsDm)) as *const i32) }
+        }
+        #[inline]
+        pub fn is_dm_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StatsIsDm)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_is_dm(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsIsDm)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn dm_visible(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsDmVisible)) as *const i32) }
+        }
+        #[inline]
+        pub fn dm_visible_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StatsDmVisible)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_dm_visible(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StatsDmVisible)) as *mut i32, val) };
         }
         #[inline]
         pub unsafe fn first_name(&self) -> isize {
@@ -13052,6 +14093,42 @@ pub mod views {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjMaterialParams)) as *mut crate::abi::ExoArrayRec, val) };
         }
         #[inline]
+        pub unsafe fn dialog_target(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjDialogTarget)) as *const u32) }
+        }
+        #[inline]
+        pub fn dialog_target_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ObjDialogTarget)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_dialog_target(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjDialogTarget)) as *mut u32, val) };
+        }
+        #[inline]
+        pub unsafe fn talk_flag_a(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjTalkFlagA)) as *const i32) }
+        }
+        #[inline]
+        pub fn talk_flag_a_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ObjTalkFlagA)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_talk_flag_a(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjTalkFlagA)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn talk_flag_b(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjTalkFlagB)) as *const i32) }
+        }
+        #[inline]
+        pub fn talk_flag_b_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::ObjTalkFlagB)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_talk_flag_b(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjTalkFlagB)) as *mut i32, val) };
+        }
+        #[inline]
         pub unsafe fn r#type(&self) -> u8 {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::ObjType)) as *const u8) }
         }
@@ -13271,6 +14348,10 @@ pub mod views {
         pub unsafe fn obj_fade_object(&self) -> Option<i32> {
             super::fns::obj_fade_object().map(|f| unsafe { f(self.ptr) })
         }
+        #[inline]
+        pub unsafe fn obj_set_wind(&self, enabled: i32, intensity: f32) {
+            if let Some(f) = super::fns::obj_set_wind() { unsafe { f(self.ptr, enabled, intensity) } }
+        }
     }
 
     #[repr(transparent)]
@@ -13388,6 +14469,12 @@ pub mod views {
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
         #[inline]
+        pub unsafe fn as_nwc_dungeon_master_fn(&self) -> isize {
+            let off = crate::builds::offset(super::LayoutId::PlayerAsNWCDmSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            unsafe { *((vtbl + off) as *const isize) }
+        }
+        #[inline]
         pub unsafe fn creature_name(&self) -> isize {
             unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::PlayerCreatureName)) as *const isize) }
         }
@@ -13434,6 +14521,13 @@ pub mod views {
         #[inline]
         pub unsafe fn set_creature_id(&self, val: u32) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::PlayerCreatureId)) as *mut u32, val) };
+        }
+        pub unsafe fn as_nwc_dungeon_master(&self) -> isize {
+            let off = crate::builds::offset(super::LayoutId::PlayerAsNWCDmSlot);
+            let vtbl = unsafe { *(self.ptr as *const isize) };
+            let fp = unsafe { *((vtbl + off) as *const isize) };
+            let f: unsafe extern "C" fn(isize) -> isize = unsafe { core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) };
+            unsafe { f(self.ptr) }
         }
     }
 
@@ -14359,6 +15453,294 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CNWTileSurfaceMesh {
+        pub ptr: isize,
+    }
+    impl CNWTileSurfaceMesh {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn num_vertices(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumVertices)) as *const i32) }
+        }
+        #[inline]
+        pub fn num_vertices_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumVertices)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_num_vertices(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumVertices)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn num_triangles(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumTriangles)) as *const i32) }
+        }
+        #[inline]
+        pub fn num_triangles_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumTriangles)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_num_triangles(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumTriangles)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn triangles(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangles)) as *const isize) }
+        }
+        #[inline]
+        pub fn triangles_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangles)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_triangles(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangles)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn triangle_materials(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleMaterials)) as *const isize) }
+        }
+        #[inline]
+        pub fn triangle_materials_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleMaterials)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_triangle_materials(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleMaterials)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn triangle_distances(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleDistances)) as *const isize) }
+        }
+        #[inline]
+        pub fn triangle_distances_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleDistances)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_triangle_distances(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleDistances)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn triangle_normals(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleNormals)) as *const isize) }
+        }
+        #[inline]
+        pub fn triangle_normals_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleNormals)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_triangle_normals(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshTriangleNormals)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn vertices(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshVertices)) as *const isize) }
+        }
+        #[inline]
+        pub fn vertices_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshVertices)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_vertices(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshVertices)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn num_denied_vertices(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumDeniedVertices)) as *const i32) }
+        }
+        #[inline]
+        pub fn num_denied_vertices_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumDeniedVertices)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_num_denied_vertices(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumDeniedVertices)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn denied_vertices(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedVertices)) as *const isize) }
+        }
+        #[inline]
+        pub fn denied_vertices_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedVertices)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_denied_vertices(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedVertices)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn num_denied_triangles(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumDeniedTriangles)) as *const i32) }
+        }
+        #[inline]
+        pub fn num_denied_triangles_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumDeniedTriangles)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_num_denied_triangles(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshNumDeniedTriangles)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn denied_triangles(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangles)) as *const isize) }
+        }
+        #[inline]
+        pub fn denied_triangles_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangles)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_denied_triangles(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangles)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn denied_triangle_materials(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleMaterials)) as *const isize) }
+        }
+        #[inline]
+        pub fn denied_triangle_materials_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleMaterials)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_denied_triangle_materials(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleMaterials)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn denied_triangle_distances(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleDistances)) as *const isize) }
+        }
+        #[inline]
+        pub fn denied_triangle_distances_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleDistances)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_denied_triangle_distances(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleDistances)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn denied_triangle_normals(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleNormals)) as *const isize) }
+        }
+        #[inline]
+        pub fn denied_triangle_normals_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleNormals)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_denied_triangle_normals(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshDeniedTriangleNormals)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn aabb_tree(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshAabbTree)) as *const isize) }
+        }
+        #[inline]
+        pub fn aabb_tree_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkMeshAabbTree)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_aabb_tree(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkMeshAabbTree)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CNWTileSurfaceMeshAABBNode {
+        pub ptr: isize,
+    }
+    impl CNWTileSurfaceMeshAABBNode {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn b_min(&self) -> crate::abi::Vec3 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbBMin)) as *const crate::abi::Vec3) }
+        }
+        #[inline]
+        pub fn b_min_ptr(&self) -> *mut crate::abi::Vec3 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkAabbBMin)) as *mut crate::abi::Vec3
+        }
+        #[inline]
+        pub unsafe fn set_b_min(&self, val: crate::abi::Vec3) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbBMin)) as *mut crate::abi::Vec3, val) };
+        }
+        #[inline]
+        pub unsafe fn b_max(&self) -> crate::abi::Vec3 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbBMax)) as *const crate::abi::Vec3) }
+        }
+        #[inline]
+        pub fn b_max_ptr(&self) -> *mut crate::abi::Vec3 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkAabbBMax)) as *mut crate::abi::Vec3
+        }
+        #[inline]
+        pub unsafe fn set_b_max(&self, val: crate::abi::Vec3) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbBMax)) as *mut crate::abi::Vec3, val) };
+        }
+        #[inline]
+        pub unsafe fn leaf_face(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeafFace)) as *const i32) }
+        }
+        #[inline]
+        pub fn leaf_face_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeafFace)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_leaf_face(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeafFace)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn leaf_list(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeafList)) as *const i32) }
+        }
+        #[inline]
+        pub fn leaf_list_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeafList)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_leaf_list(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeafList)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn split_plane_bits(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbSplitPlaneBits)) as *const i32) }
+        }
+        #[inline]
+        pub fn split_plane_bits_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkAabbSplitPlaneBits)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_split_plane_bits(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbSplitPlaneBits)) as *mut i32, val) };
+        }
+        #[inline]
+        pub unsafe fn left(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeft)) as *const isize) }
+        }
+        #[inline]
+        pub fn left_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeft)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_left(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbLeft)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn right(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbRight)) as *const isize) }
+        }
+        #[inline]
+        pub fn right_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::WalkAabbRight)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_right(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::WalkAabbRight)) as *mut isize, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CNWVisibilityNode {
         pub ptr: isize,
     }
@@ -14414,6 +15796,23 @@ pub mod views {
         #[inline]
         pub unsafe fn net_layer_get_game_master_permision(&self) -> Option<i32> {
             super::fns::net_layer_get_game_master_permision().map(|f| unsafe { f(self.ptr) })
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct CNetLayerInternal {
+        pub ptr: isize,
+    }
+    impl CNetLayerInternal {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        pub const CRC_TABLE_COUNT: usize = 256;
+        #[inline]
+        pub fn crc_table_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::NetInternalCrcTable)) as *mut u32
         }
     }
 
@@ -15176,6 +16575,90 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct CResGFF {
+        pub ptr: isize,
+    }
+    impl CResGFF {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn header(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffHeader)) as *const isize) }
+        }
+        #[inline]
+        pub fn header_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::GffHeader)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_header(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffHeader)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn structs(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffStructs)) as *const isize) }
+        }
+        #[inline]
+        pub fn structs_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::GffStructs)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_structs(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffStructs)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn fields(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffFields)) as *const isize) }
+        }
+        #[inline]
+        pub fn fields_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::GffFields)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_fields(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffFields)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn labels(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffLabels)) as *const isize) }
+        }
+        #[inline]
+        pub fn labels_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::GffLabels)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_labels(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffLabels)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn field_indices(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffFieldIndices)) as *const isize) }
+        }
+        #[inline]
+        pub fn field_indices_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::GffFieldIndices)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_field_indices(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffFieldIndices)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn read_only(&self) -> i32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffReadOnly)) as *const i32) }
+        }
+        #[inline]
+        pub fn read_only_ptr(&self) -> *mut i32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::GffReadOnly)) as *mut i32
+        }
+        #[inline]
+        pub unsafe fn set_read_only(&self, val: i32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::GffReadOnly)) as *mut i32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct CResTGA {
         pub ptr: isize,
     }
@@ -15441,6 +16924,66 @@ pub mod views {
         pub const fn new(ptr: isize) -> Self { Self { ptr } }
         #[inline]
         pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn file_male(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileMale)) as *const isize) }
+        }
+        #[inline]
+        pub fn file_male_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TlkFileMale)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_file_male(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileMale)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn file_female(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileFemale)) as *const isize) }
+        }
+        #[inline]
+        pub fn file_female_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TlkFileFemale)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_file_female(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileFemale)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn file_alt_male(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileAltMale)) as *const isize) }
+        }
+        #[inline]
+        pub fn file_alt_male_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TlkFileAltMale)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_file_alt_male(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileAltMale)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn file_alt_female(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileAltFemale)) as *const isize) }
+        }
+        #[inline]
+        pub fn file_alt_female_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::TlkFileAltFemale)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_file_alt_female(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkFileAltFemale)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn current_gender(&self) -> u8 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkCurrentGender)) as *const u8) }
+        }
+        #[inline]
+        pub fn current_gender_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::TlkCurrentGender)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn set_current_gender(&self, val: u8) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::TlkCurrentGender)) as *mut u8, val) };
+        }
         #[inline]
         pub unsafe fn tlk_get_simple_string(&self, ret: *mut core::ffi::c_void, strref: u32) {
             unsafe { super::fns::tlk_get_simple_string(ret, self.ptr, strref) }
@@ -15838,6 +17381,30 @@ pub mod views {
         #[inline]
         pub unsafe fn camera_upscale_viewport(&self, screen_viewport: *mut f32, camera_rect: *mut f32, into: *mut f32) -> Option<u8> {
             super::fns::camera_upscale_viewport().map(|f| unsafe { f(self.ptr, screen_viewport, camera_rect, into) })
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
+    pub struct EncapsulatedHeader {
+        pub ptr: isize,
+    }
+    impl EncapsulatedHeader {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn entry_count(&self) -> u32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapHeaderEntryCount)) as *const u32) }
+        }
+        #[inline]
+        pub fn entry_count_ptr(&self) -> *mut u32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::EncapHeaderEntryCount)) as *mut u32
+        }
+        #[inline]
+        pub unsafe fn set_entry_count(&self, val: u32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::EncapHeaderEntryCount)) as *mut u32, val) };
         }
     }
 
@@ -19061,6 +20628,40 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct STR_RES {
+        pub ptr: isize,
+    }
+    impl STR_RES {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        pub const TEXT_COUNT: usize = 16;
+        #[inline]
+        pub fn text_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StrResText)) as *mut u8
+        }
+        pub const SOUND_RES_REF_COUNT: usize = 17;
+        #[inline]
+        pub fn sound_res_ref_ptr(&self) -> *mut u8 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StrResSoundResRef)) as *mut u8
+        }
+        #[inline]
+        pub unsafe fn sound_length(&self) -> f32 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StrResSoundLength)) as *const f32) }
+        }
+        #[inline]
+        pub fn sound_length_ptr(&self) -> *mut f32 {
+            (self.ptr + crate::builds::offset(super::LayoutId::StrResSoundLength)) as *mut f32
+        }
+        #[inline]
+        pub unsafe fn set_sound_length(&self, val: f32) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::StrResSoundLength)) as *mut f32, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct Scene {
         pub ptr: isize,
     }
@@ -20019,6 +21620,30 @@ pub mod views {
 
     #[repr(transparent)]
     #[derive(Copy, Clone)]
+    pub struct kiwi__VariableData {
+        pub ptr: isize,
+    }
+    impl kiwi__VariableData {
+        #[inline]
+        pub const fn new(ptr: isize) -> Self { Self { ptr } }
+        #[inline]
+        pub const fn is_null(self) -> bool { self.ptr == 0 }
+        #[inline]
+        pub unsafe fn value(&self) -> f64 {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiVarValue)) as *const f64) }
+        }
+        #[inline]
+        pub fn value_ptr(&self) -> *mut f64 {
+            (self.ptr + crate::builds::offset(super::LayoutId::KiwiVarValue)) as *mut f64
+        }
+        #[inline]
+        pub unsafe fn set_value(&self, val: f64) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiVarValue)) as *mut f64, val) };
+        }
+    }
+
+    #[repr(transparent)]
+    #[derive(Copy, Clone)]
     pub struct kiwi__impl__CnPair {
         pub ptr: isize,
     }
@@ -20148,6 +21773,54 @@ pub mod views {
         #[inline]
         pub unsafe fn set_rows_end(&self, val: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiRowsEnd)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn vars(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiVars)) as *const isize) }
+        }
+        #[inline]
+        pub fn vars_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::KiwiVars)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_vars(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiVars)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn vars_end(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiVarsEnd)) as *const isize) }
+        }
+        #[inline]
+        pub fn vars_end_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::KiwiVarsEnd)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_vars_end(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiVarsEnd)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn edits(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiEdits)) as *const isize) }
+        }
+        #[inline]
+        pub fn edits_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::KiwiEdits)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_edits(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiEdits)) as *mut isize, val) };
+        }
+        #[inline]
+        pub unsafe fn edits_end(&self) -> isize {
+            unsafe { core::ptr::read_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiEditsEnd)) as *const isize) }
+        }
+        #[inline]
+        pub fn edits_end_ptr(&self) -> *mut isize {
+            (self.ptr + crate::builds::offset(super::LayoutId::KiwiEditsEnd)) as *mut isize
+        }
+        #[inline]
+        pub unsafe fn set_edits_end(&self, val: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::builds::offset(super::LayoutId::KiwiEditsEnd)) as *mut isize, val) };
         }
         #[inline]
         pub unsafe fn infeasible(&self) -> isize {
@@ -22478,6 +24151,48 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::KiwiOptimize);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KiwiOptimizeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type KiwiAddConstraintFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn kiwi_add_constraint() -> Option<KiwiAddConstraintFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KiwiAddConstraint);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KiwiAddConstraintFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KiwiRemoveConstraintFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn kiwi_remove_constraint() -> Option<KiwiRemoveConstraintFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KiwiRemoveConstraint);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KiwiRemoveConstraintFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KiwiAddEditVariableFn = unsafe extern "C" fn(isize, isize, f64) -> ();
+    #[inline]
+    pub fn kiwi_add_edit_variable() -> Option<KiwiAddEditVariableFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KiwiAddEditVariable);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KiwiAddEditVariableFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KiwiRemoveEditVariableFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn kiwi_remove_edit_variable() -> Option<KiwiRemoveEditVariableFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KiwiRemoveEditVariable);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KiwiRemoveEditVariableFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KiwiSuggestValueFn = unsafe extern "C" fn(isize, isize, f64) -> ();
+    #[inline]
+    pub fn kiwi_suggest_value() -> Option<KiwiSuggestValueFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KiwiSuggestValue);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KiwiSuggestValueFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KiwiSolverDtorFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn kiwi_solver_dtor() -> Option<KiwiSolverDtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KiwiSolverDtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KiwiSolverDtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type NuiLayoutableDtorFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn nui_layoutable_dtor() -> Option<NuiLayoutableDtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::NuiLayoutableDtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NuiLayoutableDtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type ReportCrashToUserFn = unsafe extern "C" fn(isize, *mut u8, *mut u8) -> ();
     #[inline]
     pub fn report_crash_to_user() -> Option<ReportCrashToUserFn> {
@@ -23681,6 +25396,402 @@ pub mod fns {
     pub fn list_add_c_aur_part() -> Option<ListAddCAurPartFn> {
         let p = crate::symbols::resolve_sym(super::SymId::ListAddCAurPart);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ListAddCAurPartFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DALoad2DArrayFn = unsafe extern "C" fn(isize, i32) -> i32;
+    #[inline]
+    pub fn c2_da_load2_d_array() -> Option<C2DALoad2DArrayFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DALoad2DArray);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DALoad2DArrayFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAUnload2DArrayFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn c2_da_unload2_d_array() -> Option<C2DAUnload2DArrayFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAUnload2DArray);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAUnload2DArrayFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DADtorFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn c2_da_dtor() -> Option<C2DADtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DADtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DADtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetColumnIndexFn = unsafe extern "C" fn(isize, isize) -> i32;
+    #[inline]
+    pub fn c2_da_get_column_index() -> Option<C2DAGetColumnIndexFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetColumnIndex);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetColumnIndexFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetRowIndexFn = unsafe extern "C" fn(isize, isize) -> i32;
+    #[inline]
+    pub fn c2_da_get_row_index() -> Option<C2DAGetRowIndexFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetRowIndex);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetRowIndexFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetINTEntryByIndexFn = unsafe extern "C" fn(isize, i32, i32, *mut i32) -> i32;
+    #[inline]
+    pub fn c2_da_get_int_entry_by_index() -> Option<C2DAGetINTEntryByIndexFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetINTEntryByIndex);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetINTEntryByIndexFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetINTEntryByRowLabelFn = unsafe extern "C" fn(isize, isize, i32, *mut i32) -> i32;
+    #[inline]
+    pub fn c2_da_get_int_entry_by_row_label() -> Option<C2DAGetINTEntryByRowLabelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetINTEntryByRowLabel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetINTEntryByRowLabelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetFLOATEntryByIndexFn = unsafe extern "C" fn(isize, i32, i32, *mut f32) -> i32;
+    #[inline]
+    pub fn c2_da_get_float_entry_by_index() -> Option<C2DAGetFLOATEntryByIndexFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetFLOATEntryByIndex);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetFLOATEntryByIndexFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetFLOATEntryFn = unsafe extern "C" fn(isize, i32, isize, *mut f32) -> i32;
+    #[inline]
+    pub fn c2_da_get_float_entry() -> Option<C2DAGetFLOATEntryFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetFLOATEntry);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetFLOATEntryFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetFLOATEntryByLabelFn = unsafe extern "C" fn(isize, isize, isize, *mut f32) -> i32;
+    #[inline]
+    pub fn c2_da_get_float_entry_by_label() -> Option<C2DAGetFLOATEntryByLabelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetFLOATEntryByLabel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetFLOATEntryByLabelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetFLOATEntryByRowLabelFn = unsafe extern "C" fn(isize, isize, i32, *mut f32) -> i32;
+    #[inline]
+    pub fn c2_da_get_float_entry_by_row_label() -> Option<C2DAGetFLOATEntryByRowLabelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetFLOATEntryByRowLabel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetFLOATEntryByRowLabelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetCExoStringEntryByIndexFn = unsafe extern "C" fn(isize, i32, i32, isize) -> i32;
+    #[inline]
+    pub fn c2_da_get_c_exo_string_entry_by_index() -> Option<C2DAGetCExoStringEntryByIndexFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetCExoStringEntryByIndex);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetCExoStringEntryByIndexFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetCExoStringEntryByLabelFn = unsafe extern "C" fn(isize, isize, isize, isize) -> i32;
+    #[inline]
+    pub fn c2_da_get_c_exo_string_entry_by_label() -> Option<C2DAGetCExoStringEntryByLabelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetCExoStringEntryByLabel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetCExoStringEntryByLabelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type C2DAGetCExoStringEntryByRowLabelFn = unsafe extern "C" fn(isize, isize, i32, isize) -> i32;
+    #[inline]
+    pub fn c2_da_get_c_exo_string_entry_by_row_label() -> Option<C2DAGetCExoStringEntryByRowLabelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::C2DAGetCExoStringEntryByRowLabel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), C2DAGetCExoStringEntryByRowLabelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResManAddOverrideFn = unsafe extern "C" fn(isize, isize, isize, u16) -> ();
+    #[inline]
+    pub fn res_man_add_override() -> Option<ResManAddOverrideFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResManAddOverride);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManAddOverrideFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResManRemoveOverrideFn = unsafe extern "C" fn(isize, isize, u16) -> ();
+    #[inline]
+    pub fn res_man_remove_override() -> Option<ResManRemoveOverrideFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResManRemoveOverride);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManRemoveOverrideFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResManClearOverridesFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn res_man_clear_overrides() -> Option<ResManClearOverridesFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResManClearOverrides);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResManClearOverridesFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KeyTableFindKeyFn = unsafe extern "C" fn(isize, isize, u16) -> isize;
+    #[inline]
+    pub fn key_table_find_key() -> Option<KeyTableFindKeyFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KeyTableFindKey);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KeyTableFindKeyFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KeyTableRebuildTableFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn key_table_rebuild_table() -> Option<KeyTableRebuildTableFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KeyTableRebuildTable);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KeyTableRebuildTableFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KeyTableBuildNewTableFn = unsafe extern "C" fn(isize, u32, isize, u32, i32, isize) -> i32;
+    #[inline]
+    pub fn key_table_build_new_table() -> Option<KeyTableBuildNewTableFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KeyTableBuildNewTable);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KeyTableBuildNewTableFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type KeyTableDestroyTableFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn key_table_destroy_table() -> Option<KeyTableDestroyTableFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::KeyTableDestroyTable);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), KeyTableDestroyTableFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type Sqlite3ColumnInt64Fn = unsafe extern "C" fn(isize, i32) -> i64;
+    #[inline]
+    pub fn sqlite3_column_int64() -> Option<Sqlite3ColumnInt64Fn> {
+        let p = crate::symbols::resolve_sym(super::SymId::Sqlite3ColumnInt64);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), Sqlite3ColumnInt64Fn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type CreatureLookAtFn = unsafe extern "C" fn(isize, u32, f32) -> ();
+    #[inline]
+    pub fn creature_look_at() -> Option<CreatureLookAtFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::CreatureLookAt);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), CreatureLookAtFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ObjSetWindFn = unsafe extern "C" fn(isize, i32, f32) -> ();
+    #[inline]
+    pub fn obj_set_wind() -> Option<ObjSetWindFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ObjSetWind);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ObjSetWindFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type TlkFetchInternalFn = unsafe extern "C" fn(isize, u32, isize, i32) -> i32;
+    #[inline]
+    pub fn tlk_fetch_internal() -> Option<TlkFetchInternalFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::TlkFetchInternal);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TlkFetchInternalFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type TlkParseStrFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn tlk_parse_str() -> Option<TlkParseStrFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::TlkParseStr);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TlkParseStrFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type TlkOpenFileFn = unsafe extern "C" fn(isize, isize) -> i32;
+    #[inline]
+    pub fn tlk_open_file() -> Option<TlkOpenFileFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::TlkOpenFile);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TlkOpenFileFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type TlkOpenFileInternalFn = unsafe extern "C" fn(isize, isize, *mut isize) -> i32;
+    #[inline]
+    pub fn tlk_open_file_internal() -> Option<TlkOpenFileInternalFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::TlkOpenFileInternal);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TlkOpenFileInternalFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type TlkCloseFileFn = unsafe extern "C" fn(isize, *mut isize) -> ();
+    #[inline]
+    pub fn tlk_close_file() -> Option<TlkCloseFileFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::TlkCloseFile);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TlkCloseFileFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type TlkDtorFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn tlk_dtor() -> Option<TlkDtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::TlkDtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), TlkDtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ExoFileGetSizeFn = unsafe extern "C" fn(isize) -> i32;
+    #[inline]
+    pub fn exo_file_get_size() -> Option<ExoFileGetSizeFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ExoFileGetSize);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ExoFileGetSizeFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ExoFileSeekBeginningFn = unsafe extern "C" fn(isize) -> i32;
+    #[inline]
+    pub fn exo_file_seek_beginning() -> Option<ExoFileSeekBeginningFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ExoFileSeekBeginning);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ExoFileSeekBeginningFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ExoFileReadFn = unsafe extern "C" fn(isize, *mut core::ffi::c_void, u32, u32) -> u32;
+    #[inline]
+    pub fn exo_file_read() -> Option<ExoFileReadFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ExoFileRead);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ExoFileReadFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayGetGameObjectFn = unsafe extern "C" fn(isize, u32, *mut isize) -> u8;
+    #[inline]
+    pub fn game_object_array_get_game_object() -> Option<GameObjectArrayGetGameObjectFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayGetGameObject);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayGetGameObjectFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayAddExternalFn = unsafe extern "C" fn(isize, *mut u32, isize, i32) -> u8;
+    #[inline]
+    pub fn game_object_array_add_external() -> Option<GameObjectArrayAddExternalFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayAddExternal);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayAddExternalFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayAddAtPosFn = unsafe extern "C" fn(isize, u32, isize) -> u8;
+    #[inline]
+    pub fn game_object_array_add_at_pos() -> Option<GameObjectArrayAddAtPosFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayAddAtPos);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayAddAtPosFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayAddCharAtPosFn = unsafe extern "C" fn(isize, u32, isize) -> u8;
+    #[inline]
+    pub fn game_object_array_add_char_at_pos() -> Option<GameObjectArrayAddCharAtPosFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayAddCharAtPos);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayAddCharAtPosFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayDeleteIdFn = unsafe extern "C" fn(isize, u32) -> ();
+    #[inline]
+    pub fn game_object_array_delete_id() -> Option<GameObjectArrayDeleteIdFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayDeleteId);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayDeleteIdFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayCleanFn = unsafe extern "C" fn(isize, u16) -> ();
+    #[inline]
+    pub fn game_object_array_clean() -> Option<GameObjectArrayCleanFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayClean);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayCleanFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayCtorFn = unsafe extern "C" fn(isize, i32) -> isize;
+    #[inline]
+    pub fn game_object_array_ctor() -> Option<GameObjectArrayCtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayCtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayCtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GameObjectArrayDtorFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn game_object_array_dtor() -> Option<GameObjectArrayDtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GameObjectArrayDtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GameObjectArrayDtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffGetFieldByLabelFn = unsafe extern "C" fn(isize, isize, *mut u8) -> u32;
+    #[inline]
+    pub fn res_gff_get_field_by_label() -> Option<ResGffGetFieldByLabelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffGetFieldByLabel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffGetFieldByLabelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffReleaseResourceFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn res_gff_release_resource() -> Option<ResGffReleaseResourceFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffReleaseResource);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffReleaseResourceFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffOnResourceFreedFn = unsafe extern "C" fn(isize) -> i32;
+    #[inline]
+    pub fn res_gff_on_resource_freed() -> Option<ResGffOnResourceFreedFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffOnResourceFreed);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffOnResourceFreedFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffOnResourceServicedFn = unsafe extern "C" fn(isize) -> i32;
+    #[inline]
+    pub fn res_gff_on_resource_serviced() -> Option<ResGffOnResourceServicedFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffOnResourceServiced);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffOnResourceServicedFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffGetDataFromFileFn = unsafe extern "C" fn(isize, *mut u8) -> i32;
+    #[inline]
+    pub fn res_gff_get_data_from_file() -> Option<ResGffGetDataFromFileFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffGetDataFromFile);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffGetDataFromFileFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffGetDataFromPointerFn = unsafe extern "C" fn(isize, *mut core::ffi::c_void, i32, u8) -> i32;
+    #[inline]
+    pub fn res_gff_get_data_from_pointer() -> Option<ResGffGetDataFromPointerFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffGetDataFromPointer);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffGetDataFromPointerFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffInitializeForWritingFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn res_gff_initialize_for_writing() -> Option<ResGffInitializeForWritingFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffInitializeForWriting);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffInitializeForWritingFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type ResGffDtorFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn res_gff_dtor() -> Option<ResGffDtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::ResGffDtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ResGffDtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type WalkMeshComputeHeightFn = unsafe extern "C" fn(isize, crate::abi::VectorArg) -> f32;
+    #[inline]
+    pub fn walk_mesh_compute_height() -> Option<WalkMeshComputeHeightFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::WalkMeshComputeHeight);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), WalkMeshComputeHeightFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type WalkMeshFindTriangleFn = unsafe extern "C" fn(isize, i32, i32, f32, f32, i32) -> i32;
+    #[inline]
+    pub fn walk_mesh_find_triangle() -> Option<WalkMeshFindTriangleFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::WalkMeshFindTriangle);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), WalkMeshFindTriangleFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type WalkMeshCheckAabbOneWayFn = unsafe extern "C" fn(isize, i32, isize, isize, isize) -> i32;
+    #[inline]
+    pub fn walk_mesh_check_aabb_one_way() -> Option<WalkMeshCheckAabbOneWayFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::WalkMeshCheckAabbOneWay);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), WalkMeshCheckAabbOneWayFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type WalkMeshGetLosMaterialsFn = unsafe extern "C" fn() -> i64;
+    #[inline]
+    pub fn walk_mesh_get_los_materials() -> Option<WalkMeshGetLosMaterialsFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::WalkMeshGetLosMaterials);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), WalkMeshGetLosMaterialsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type WalkMeshLoadFn = unsafe extern "C" fn(isize) -> i32;
+    #[inline]
+    pub fn walk_mesh_load() -> Option<WalkMeshLoadFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::WalkMeshLoad);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), WalkMeshLoadFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type WalkMeshLoadDefaultFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn walk_mesh_load_default() -> Option<WalkMeshLoadDefaultFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::WalkMeshLoadDefault);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), WalkMeshLoadDefaultFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type WalkMeshDtorFn = unsafe extern "C" fn(isize) -> ();
+    #[inline]
+    pub fn walk_mesh_dtor() -> Option<WalkMeshDtorFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::WalkMeshDtor);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), WalkMeshDtorFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type PanelAreaMapLoadIconsFn = unsafe extern "C" fn(isize, i32, i32, isize) -> ();
+    #[inline]
+    pub fn panel_area_map_load_icons() -> Option<PanelAreaMapLoadIconsFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::PanelAreaMapLoadIcons);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), PanelAreaMapLoadIconsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type PanelAreaMapRefreshDisplayFn = unsafe extern "C" fn(isize, i32) -> ();
+    #[inline]
+    pub fn panel_area_map_refresh_display() -> Option<PanelAreaMapRefreshDisplayFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::PanelAreaMapRefreshDisplay);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), PanelAreaMapRefreshDisplayFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type NetCrcBlockFn = unsafe extern "C" fn(isize, *mut u8, u32) -> u32;
+    #[inline]
+    pub fn net_crc_block() -> Option<NetCrcBlockFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::NetCrcBlock);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NetCrcBlockFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type NetUncompressMessageFn = unsafe extern "C" fn(isize, u32, *mut u8, u32) -> i32;
+    #[inline]
+    pub fn net_uncompress_message() -> Option<NetUncompressMessageFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::NetUncompressMessage);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), NetUncompressMessageFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type BubbleBumpAllFn = unsafe extern "C" fn() -> ();
+    #[inline]
+    pub fn bubble_bump_all() -> Option<BubbleBumpAllFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::BubbleBumpAll);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), BubbleBumpAllFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiPanelSetPosScreenVecFn = unsafe extern "C" fn(isize, crate::abi::VectorArg) -> ();
+    #[inline]
+    pub fn gui_panel_set_pos_screen_vec() -> Option<GuiPanelSetPosScreenVecFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GuiPanelSetPosScreenVec);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiPanelSetPosScreenVecFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiManCleanupDanglingFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn gui_man_cleanup_dangling() -> Option<GuiManCleanupDanglingFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GuiManCleanupDangling);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManCleanupDanglingFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiManAddPanelFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn gui_man_add_panel() -> Option<GuiManAddPanelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GuiManAddPanel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManAddPanelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type GuiManRemovePanelFn = unsafe extern "C" fn(isize, isize) -> ();
+    #[inline]
+    pub fn gui_man_remove_panel() -> Option<GuiManRemovePanelFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::GuiManRemovePanel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GuiManRemovePanelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type FeedbackHitCheckFn = unsafe extern "C" fn(isize, *mut isize, isize, *mut i32, i32) -> ();
+    #[inline]
+    pub fn feedback_hit_check() -> Option<FeedbackHitCheckFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::FeedbackHitCheck);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), FeedbackHitCheckFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
 }
 
@@ -26212,6 +28323,55 @@ impl crate::hooks::HookManager {
     pub unsafe fn chain_kiwi_optimize(&mut self, handler: fns::KiwiOptimizeFn, priority: i32) -> *mut fns::KiwiOptimizeFn {
         self.chain_sym(SymId::KiwiOptimize, handler as *const () as usize as isize, priority) as *mut fns::KiwiOptimizeFn
     }
+    pub unsafe fn install_kiwi_add_constraint(&mut self, handler: fns::KiwiAddConstraintFn) -> Option<fns::KiwiAddConstraintFn> {
+        let t = self.install_sym(SymId::KiwiAddConstraint, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiAddConstraintFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_kiwi_add_constraint(&mut self, handler: fns::KiwiAddConstraintFn, priority: i32) -> *mut fns::KiwiAddConstraintFn {
+        self.chain_sym(SymId::KiwiAddConstraint, handler as *const () as usize as isize, priority) as *mut fns::KiwiAddConstraintFn
+    }
+    pub unsafe fn install_kiwi_remove_constraint(&mut self, handler: fns::KiwiRemoveConstraintFn) -> Option<fns::KiwiRemoveConstraintFn> {
+        let t = self.install_sym(SymId::KiwiRemoveConstraint, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiRemoveConstraintFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_kiwi_remove_constraint(&mut self, handler: fns::KiwiRemoveConstraintFn, priority: i32) -> *mut fns::KiwiRemoveConstraintFn {
+        self.chain_sym(SymId::KiwiRemoveConstraint, handler as *const () as usize as isize, priority) as *mut fns::KiwiRemoveConstraintFn
+    }
+    pub unsafe fn install_kiwi_add_edit_variable(&mut self, handler: fns::KiwiAddEditVariableFn) -> Option<fns::KiwiAddEditVariableFn> {
+        let t = self.install_sym(SymId::KiwiAddEditVariable, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiAddEditVariableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_kiwi_add_edit_variable(&mut self, handler: fns::KiwiAddEditVariableFn, priority: i32) -> *mut fns::KiwiAddEditVariableFn {
+        self.chain_sym(SymId::KiwiAddEditVariable, handler as *const () as usize as isize, priority) as *mut fns::KiwiAddEditVariableFn
+    }
+    pub unsafe fn install_kiwi_remove_edit_variable(&mut self, handler: fns::KiwiRemoveEditVariableFn) -> Option<fns::KiwiRemoveEditVariableFn> {
+        let t = self.install_sym(SymId::KiwiRemoveEditVariable, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiRemoveEditVariableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_kiwi_remove_edit_variable(&mut self, handler: fns::KiwiRemoveEditVariableFn, priority: i32) -> *mut fns::KiwiRemoveEditVariableFn {
+        self.chain_sym(SymId::KiwiRemoveEditVariable, handler as *const () as usize as isize, priority) as *mut fns::KiwiRemoveEditVariableFn
+    }
+    pub unsafe fn install_kiwi_suggest_value(&mut self, handler: fns::KiwiSuggestValueFn) -> Option<fns::KiwiSuggestValueFn> {
+        let t = self.install_sym(SymId::KiwiSuggestValue, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiSuggestValueFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_kiwi_suggest_value(&mut self, handler: fns::KiwiSuggestValueFn, priority: i32) -> *mut fns::KiwiSuggestValueFn {
+        self.chain_sym(SymId::KiwiSuggestValue, handler as *const () as usize as isize, priority) as *mut fns::KiwiSuggestValueFn
+    }
+    pub unsafe fn install_kiwi_solver_dtor(&mut self, handler: fns::KiwiSolverDtorFn) -> Option<fns::KiwiSolverDtorFn> {
+        let t = self.install_sym(SymId::KiwiSolverDtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KiwiSolverDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_kiwi_solver_dtor(&mut self, handler: fns::KiwiSolverDtorFn, priority: i32) -> *mut fns::KiwiSolverDtorFn {
+        self.chain_sym(SymId::KiwiSolverDtor, handler as *const () as usize as isize, priority) as *mut fns::KiwiSolverDtorFn
+    }
+    pub unsafe fn install_nui_layoutable_dtor(&mut self, handler: fns::NuiLayoutableDtorFn) -> Option<fns::NuiLayoutableDtorFn> {
+        let t = self.install_sym(SymId::NuiLayoutableDtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NuiLayoutableDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_nui_layoutable_dtor(&mut self, handler: fns::NuiLayoutableDtorFn, priority: i32) -> *mut fns::NuiLayoutableDtorFn {
+        self.chain_sym(SymId::NuiLayoutableDtor, handler as *const () as usize as isize, priority) as *mut fns::NuiLayoutableDtorFn
+    }
     pub unsafe fn install_report_crash_to_user(&mut self, handler: fns::ReportCrashToUserFn) -> Option<fns::ReportCrashToUserFn> {
         let t = self.install_sym(SymId::ReportCrashToUser, handler as *const () as usize as isize);
         if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ReportCrashToUserFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
@@ -27569,5 +29729,467 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_list_add_c_aur_part(&mut self, handler: fns::ListAddCAurPartFn, priority: i32) -> *mut fns::ListAddCAurPartFn {
         self.chain_sym(SymId::ListAddCAurPart, handler as *const () as usize as isize, priority) as *mut fns::ListAddCAurPartFn
+    }
+    pub unsafe fn install_c2_da_load2_d_array(&mut self, handler: fns::C2DALoad2DArrayFn) -> Option<fns::C2DALoad2DArrayFn> {
+        let t = self.install_sym(SymId::C2DALoad2DArray, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DALoad2DArrayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_load2_d_array(&mut self, handler: fns::C2DALoad2DArrayFn, priority: i32) -> *mut fns::C2DALoad2DArrayFn {
+        self.chain_sym(SymId::C2DALoad2DArray, handler as *const () as usize as isize, priority) as *mut fns::C2DALoad2DArrayFn
+    }
+    pub unsafe fn install_c2_da_unload2_d_array(&mut self, handler: fns::C2DAUnload2DArrayFn) -> Option<fns::C2DAUnload2DArrayFn> {
+        let t = self.install_sym(SymId::C2DAUnload2DArray, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAUnload2DArrayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_unload2_d_array(&mut self, handler: fns::C2DAUnload2DArrayFn, priority: i32) -> *mut fns::C2DAUnload2DArrayFn {
+        self.chain_sym(SymId::C2DAUnload2DArray, handler as *const () as usize as isize, priority) as *mut fns::C2DAUnload2DArrayFn
+    }
+    pub unsafe fn install_c2_da_dtor(&mut self, handler: fns::C2DADtorFn) -> Option<fns::C2DADtorFn> {
+        let t = self.install_sym(SymId::C2DADtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DADtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_dtor(&mut self, handler: fns::C2DADtorFn, priority: i32) -> *mut fns::C2DADtorFn {
+        self.chain_sym(SymId::C2DADtor, handler as *const () as usize as isize, priority) as *mut fns::C2DADtorFn
+    }
+    pub unsafe fn install_c2_da_get_column_index(&mut self, handler: fns::C2DAGetColumnIndexFn) -> Option<fns::C2DAGetColumnIndexFn> {
+        let t = self.install_sym(SymId::C2DAGetColumnIndex, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetColumnIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_column_index(&mut self, handler: fns::C2DAGetColumnIndexFn, priority: i32) -> *mut fns::C2DAGetColumnIndexFn {
+        self.chain_sym(SymId::C2DAGetColumnIndex, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetColumnIndexFn
+    }
+    pub unsafe fn install_c2_da_get_row_index(&mut self, handler: fns::C2DAGetRowIndexFn) -> Option<fns::C2DAGetRowIndexFn> {
+        let t = self.install_sym(SymId::C2DAGetRowIndex, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetRowIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_row_index(&mut self, handler: fns::C2DAGetRowIndexFn, priority: i32) -> *mut fns::C2DAGetRowIndexFn {
+        self.chain_sym(SymId::C2DAGetRowIndex, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetRowIndexFn
+    }
+    pub unsafe fn install_c2_da_get_int_entry_by_index(&mut self, handler: fns::C2DAGetINTEntryByIndexFn) -> Option<fns::C2DAGetINTEntryByIndexFn> {
+        let t = self.install_sym(SymId::C2DAGetINTEntryByIndex, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetINTEntryByIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_int_entry_by_index(&mut self, handler: fns::C2DAGetINTEntryByIndexFn, priority: i32) -> *mut fns::C2DAGetINTEntryByIndexFn {
+        self.chain_sym(SymId::C2DAGetINTEntryByIndex, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetINTEntryByIndexFn
+    }
+    pub unsafe fn install_c2_da_get_int_entry_by_row_label(&mut self, handler: fns::C2DAGetINTEntryByRowLabelFn) -> Option<fns::C2DAGetINTEntryByRowLabelFn> {
+        let t = self.install_sym(SymId::C2DAGetINTEntryByRowLabel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetINTEntryByRowLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_int_entry_by_row_label(&mut self, handler: fns::C2DAGetINTEntryByRowLabelFn, priority: i32) -> *mut fns::C2DAGetINTEntryByRowLabelFn {
+        self.chain_sym(SymId::C2DAGetINTEntryByRowLabel, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetINTEntryByRowLabelFn
+    }
+    pub unsafe fn install_c2_da_get_float_entry_by_index(&mut self, handler: fns::C2DAGetFLOATEntryByIndexFn) -> Option<fns::C2DAGetFLOATEntryByIndexFn> {
+        let t = self.install_sym(SymId::C2DAGetFLOATEntryByIndex, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetFLOATEntryByIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_float_entry_by_index(&mut self, handler: fns::C2DAGetFLOATEntryByIndexFn, priority: i32) -> *mut fns::C2DAGetFLOATEntryByIndexFn {
+        self.chain_sym(SymId::C2DAGetFLOATEntryByIndex, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetFLOATEntryByIndexFn
+    }
+    pub unsafe fn install_c2_da_get_float_entry(&mut self, handler: fns::C2DAGetFLOATEntryFn) -> Option<fns::C2DAGetFLOATEntryFn> {
+        let t = self.install_sym(SymId::C2DAGetFLOATEntry, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetFLOATEntryFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_float_entry(&mut self, handler: fns::C2DAGetFLOATEntryFn, priority: i32) -> *mut fns::C2DAGetFLOATEntryFn {
+        self.chain_sym(SymId::C2DAGetFLOATEntry, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetFLOATEntryFn
+    }
+    pub unsafe fn install_c2_da_get_float_entry_by_label(&mut self, handler: fns::C2DAGetFLOATEntryByLabelFn) -> Option<fns::C2DAGetFLOATEntryByLabelFn> {
+        let t = self.install_sym(SymId::C2DAGetFLOATEntryByLabel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetFLOATEntryByLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_float_entry_by_label(&mut self, handler: fns::C2DAGetFLOATEntryByLabelFn, priority: i32) -> *mut fns::C2DAGetFLOATEntryByLabelFn {
+        self.chain_sym(SymId::C2DAGetFLOATEntryByLabel, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetFLOATEntryByLabelFn
+    }
+    pub unsafe fn install_c2_da_get_float_entry_by_row_label(&mut self, handler: fns::C2DAGetFLOATEntryByRowLabelFn) -> Option<fns::C2DAGetFLOATEntryByRowLabelFn> {
+        let t = self.install_sym(SymId::C2DAGetFLOATEntryByRowLabel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetFLOATEntryByRowLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_float_entry_by_row_label(&mut self, handler: fns::C2DAGetFLOATEntryByRowLabelFn, priority: i32) -> *mut fns::C2DAGetFLOATEntryByRowLabelFn {
+        self.chain_sym(SymId::C2DAGetFLOATEntryByRowLabel, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetFLOATEntryByRowLabelFn
+    }
+    pub unsafe fn install_c2_da_get_c_exo_string_entry_by_index(&mut self, handler: fns::C2DAGetCExoStringEntryByIndexFn) -> Option<fns::C2DAGetCExoStringEntryByIndexFn> {
+        let t = self.install_sym(SymId::C2DAGetCExoStringEntryByIndex, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetCExoStringEntryByIndexFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_c_exo_string_entry_by_index(&mut self, handler: fns::C2DAGetCExoStringEntryByIndexFn, priority: i32) -> *mut fns::C2DAGetCExoStringEntryByIndexFn {
+        self.chain_sym(SymId::C2DAGetCExoStringEntryByIndex, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetCExoStringEntryByIndexFn
+    }
+    pub unsafe fn install_c2_da_get_c_exo_string_entry_by_label(&mut self, handler: fns::C2DAGetCExoStringEntryByLabelFn) -> Option<fns::C2DAGetCExoStringEntryByLabelFn> {
+        let t = self.install_sym(SymId::C2DAGetCExoStringEntryByLabel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetCExoStringEntryByLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_c_exo_string_entry_by_label(&mut self, handler: fns::C2DAGetCExoStringEntryByLabelFn, priority: i32) -> *mut fns::C2DAGetCExoStringEntryByLabelFn {
+        self.chain_sym(SymId::C2DAGetCExoStringEntryByLabel, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetCExoStringEntryByLabelFn
+    }
+    pub unsafe fn install_c2_da_get_c_exo_string_entry_by_row_label(&mut self, handler: fns::C2DAGetCExoStringEntryByRowLabelFn) -> Option<fns::C2DAGetCExoStringEntryByRowLabelFn> {
+        let t = self.install_sym(SymId::C2DAGetCExoStringEntryByRowLabel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::C2DAGetCExoStringEntryByRowLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_c2_da_get_c_exo_string_entry_by_row_label(&mut self, handler: fns::C2DAGetCExoStringEntryByRowLabelFn, priority: i32) -> *mut fns::C2DAGetCExoStringEntryByRowLabelFn {
+        self.chain_sym(SymId::C2DAGetCExoStringEntryByRowLabel, handler as *const () as usize as isize, priority) as *mut fns::C2DAGetCExoStringEntryByRowLabelFn
+    }
+    pub unsafe fn install_res_man_add_override(&mut self, handler: fns::ResManAddOverrideFn) -> Option<fns::ResManAddOverrideFn> {
+        let t = self.install_sym(SymId::ResManAddOverride, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManAddOverrideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_man_add_override(&mut self, handler: fns::ResManAddOverrideFn, priority: i32) -> *mut fns::ResManAddOverrideFn {
+        self.chain_sym(SymId::ResManAddOverride, handler as *const () as usize as isize, priority) as *mut fns::ResManAddOverrideFn
+    }
+    pub unsafe fn install_res_man_remove_override(&mut self, handler: fns::ResManRemoveOverrideFn) -> Option<fns::ResManRemoveOverrideFn> {
+        let t = self.install_sym(SymId::ResManRemoveOverride, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManRemoveOverrideFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_man_remove_override(&mut self, handler: fns::ResManRemoveOverrideFn, priority: i32) -> *mut fns::ResManRemoveOverrideFn {
+        self.chain_sym(SymId::ResManRemoveOverride, handler as *const () as usize as isize, priority) as *mut fns::ResManRemoveOverrideFn
+    }
+    pub unsafe fn install_res_man_clear_overrides(&mut self, handler: fns::ResManClearOverridesFn) -> Option<fns::ResManClearOverridesFn> {
+        let t = self.install_sym(SymId::ResManClearOverrides, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResManClearOverridesFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_man_clear_overrides(&mut self, handler: fns::ResManClearOverridesFn, priority: i32) -> *mut fns::ResManClearOverridesFn {
+        self.chain_sym(SymId::ResManClearOverrides, handler as *const () as usize as isize, priority) as *mut fns::ResManClearOverridesFn
+    }
+    pub unsafe fn install_key_table_find_key(&mut self, handler: fns::KeyTableFindKeyFn) -> Option<fns::KeyTableFindKeyFn> {
+        let t = self.install_sym(SymId::KeyTableFindKey, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyTableFindKeyFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_key_table_find_key(&mut self, handler: fns::KeyTableFindKeyFn, priority: i32) -> *mut fns::KeyTableFindKeyFn {
+        self.chain_sym(SymId::KeyTableFindKey, handler as *const () as usize as isize, priority) as *mut fns::KeyTableFindKeyFn
+    }
+    pub unsafe fn install_key_table_rebuild_table(&mut self, handler: fns::KeyTableRebuildTableFn) -> Option<fns::KeyTableRebuildTableFn> {
+        let t = self.install_sym(SymId::KeyTableRebuildTable, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyTableRebuildTableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_key_table_rebuild_table(&mut self, handler: fns::KeyTableRebuildTableFn, priority: i32) -> *mut fns::KeyTableRebuildTableFn {
+        self.chain_sym(SymId::KeyTableRebuildTable, handler as *const () as usize as isize, priority) as *mut fns::KeyTableRebuildTableFn
+    }
+    pub unsafe fn install_key_table_build_new_table(&mut self, handler: fns::KeyTableBuildNewTableFn) -> Option<fns::KeyTableBuildNewTableFn> {
+        let t = self.install_sym(SymId::KeyTableBuildNewTable, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyTableBuildNewTableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_key_table_build_new_table(&mut self, handler: fns::KeyTableBuildNewTableFn, priority: i32) -> *mut fns::KeyTableBuildNewTableFn {
+        self.chain_sym(SymId::KeyTableBuildNewTable, handler as *const () as usize as isize, priority) as *mut fns::KeyTableBuildNewTableFn
+    }
+    pub unsafe fn install_key_table_destroy_table(&mut self, handler: fns::KeyTableDestroyTableFn) -> Option<fns::KeyTableDestroyTableFn> {
+        let t = self.install_sym(SymId::KeyTableDestroyTable, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::KeyTableDestroyTableFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_key_table_destroy_table(&mut self, handler: fns::KeyTableDestroyTableFn, priority: i32) -> *mut fns::KeyTableDestroyTableFn {
+        self.chain_sym(SymId::KeyTableDestroyTable, handler as *const () as usize as isize, priority) as *mut fns::KeyTableDestroyTableFn
+    }
+    pub unsafe fn install_sqlite3_column_int64(&mut self, handler: fns::Sqlite3ColumnInt64Fn) -> Option<fns::Sqlite3ColumnInt64Fn> {
+        let t = self.install_sym(SymId::Sqlite3ColumnInt64, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::Sqlite3ColumnInt64Fn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_sqlite3_column_int64(&mut self, handler: fns::Sqlite3ColumnInt64Fn, priority: i32) -> *mut fns::Sqlite3ColumnInt64Fn {
+        self.chain_sym(SymId::Sqlite3ColumnInt64, handler as *const () as usize as isize, priority) as *mut fns::Sqlite3ColumnInt64Fn
+    }
+    pub unsafe fn install_creature_look_at(&mut self, handler: fns::CreatureLookAtFn) -> Option<fns::CreatureLookAtFn> {
+        let t = self.install_sym(SymId::CreatureLookAt, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CreatureLookAtFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_creature_look_at(&mut self, handler: fns::CreatureLookAtFn, priority: i32) -> *mut fns::CreatureLookAtFn {
+        self.chain_sym(SymId::CreatureLookAt, handler as *const () as usize as isize, priority) as *mut fns::CreatureLookAtFn
+    }
+    pub unsafe fn install_obj_set_wind(&mut self, handler: fns::ObjSetWindFn) -> Option<fns::ObjSetWindFn> {
+        let t = self.install_sym(SymId::ObjSetWind, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ObjSetWindFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_obj_set_wind(&mut self, handler: fns::ObjSetWindFn, priority: i32) -> *mut fns::ObjSetWindFn {
+        self.chain_sym(SymId::ObjSetWind, handler as *const () as usize as isize, priority) as *mut fns::ObjSetWindFn
+    }
+    pub unsafe fn install_tlk_fetch_internal(&mut self, handler: fns::TlkFetchInternalFn) -> Option<fns::TlkFetchInternalFn> {
+        let t = self.install_sym(SymId::TlkFetchInternal, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkFetchInternalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_tlk_fetch_internal(&mut self, handler: fns::TlkFetchInternalFn, priority: i32) -> *mut fns::TlkFetchInternalFn {
+        self.chain_sym(SymId::TlkFetchInternal, handler as *const () as usize as isize, priority) as *mut fns::TlkFetchInternalFn
+    }
+    pub unsafe fn install_tlk_parse_str(&mut self, handler: fns::TlkParseStrFn) -> Option<fns::TlkParseStrFn> {
+        let t = self.install_sym(SymId::TlkParseStr, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkParseStrFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_tlk_parse_str(&mut self, handler: fns::TlkParseStrFn, priority: i32) -> *mut fns::TlkParseStrFn {
+        self.chain_sym(SymId::TlkParseStr, handler as *const () as usize as isize, priority) as *mut fns::TlkParseStrFn
+    }
+    pub unsafe fn install_tlk_open_file(&mut self, handler: fns::TlkOpenFileFn) -> Option<fns::TlkOpenFileFn> {
+        let t = self.install_sym(SymId::TlkOpenFile, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkOpenFileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_tlk_open_file(&mut self, handler: fns::TlkOpenFileFn, priority: i32) -> *mut fns::TlkOpenFileFn {
+        self.chain_sym(SymId::TlkOpenFile, handler as *const () as usize as isize, priority) as *mut fns::TlkOpenFileFn
+    }
+    pub unsafe fn install_tlk_open_file_internal(&mut self, handler: fns::TlkOpenFileInternalFn) -> Option<fns::TlkOpenFileInternalFn> {
+        let t = self.install_sym(SymId::TlkOpenFileInternal, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkOpenFileInternalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_tlk_open_file_internal(&mut self, handler: fns::TlkOpenFileInternalFn, priority: i32) -> *mut fns::TlkOpenFileInternalFn {
+        self.chain_sym(SymId::TlkOpenFileInternal, handler as *const () as usize as isize, priority) as *mut fns::TlkOpenFileInternalFn
+    }
+    pub unsafe fn install_tlk_close_file(&mut self, handler: fns::TlkCloseFileFn) -> Option<fns::TlkCloseFileFn> {
+        let t = self.install_sym(SymId::TlkCloseFile, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkCloseFileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_tlk_close_file(&mut self, handler: fns::TlkCloseFileFn, priority: i32) -> *mut fns::TlkCloseFileFn {
+        self.chain_sym(SymId::TlkCloseFile, handler as *const () as usize as isize, priority) as *mut fns::TlkCloseFileFn
+    }
+    pub unsafe fn install_tlk_dtor(&mut self, handler: fns::TlkDtorFn) -> Option<fns::TlkDtorFn> {
+        let t = self.install_sym(SymId::TlkDtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::TlkDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_tlk_dtor(&mut self, handler: fns::TlkDtorFn, priority: i32) -> *mut fns::TlkDtorFn {
+        self.chain_sym(SymId::TlkDtor, handler as *const () as usize as isize, priority) as *mut fns::TlkDtorFn
+    }
+    pub unsafe fn install_exo_file_get_size(&mut self, handler: fns::ExoFileGetSizeFn) -> Option<fns::ExoFileGetSizeFn> {
+        let t = self.install_sym(SymId::ExoFileGetSize, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoFileGetSizeFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_exo_file_get_size(&mut self, handler: fns::ExoFileGetSizeFn, priority: i32) -> *mut fns::ExoFileGetSizeFn {
+        self.chain_sym(SymId::ExoFileGetSize, handler as *const () as usize as isize, priority) as *mut fns::ExoFileGetSizeFn
+    }
+    pub unsafe fn install_exo_file_seek_beginning(&mut self, handler: fns::ExoFileSeekBeginningFn) -> Option<fns::ExoFileSeekBeginningFn> {
+        let t = self.install_sym(SymId::ExoFileSeekBeginning, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoFileSeekBeginningFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_exo_file_seek_beginning(&mut self, handler: fns::ExoFileSeekBeginningFn, priority: i32) -> *mut fns::ExoFileSeekBeginningFn {
+        self.chain_sym(SymId::ExoFileSeekBeginning, handler as *const () as usize as isize, priority) as *mut fns::ExoFileSeekBeginningFn
+    }
+    pub unsafe fn install_exo_file_read(&mut self, handler: fns::ExoFileReadFn) -> Option<fns::ExoFileReadFn> {
+        let t = self.install_sym(SymId::ExoFileRead, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoFileReadFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_exo_file_read(&mut self, handler: fns::ExoFileReadFn, priority: i32) -> *mut fns::ExoFileReadFn {
+        self.chain_sym(SymId::ExoFileRead, handler as *const () as usize as isize, priority) as *mut fns::ExoFileReadFn
+    }
+    pub unsafe fn install_game_object_array_get_game_object(&mut self, handler: fns::GameObjectArrayGetGameObjectFn) -> Option<fns::GameObjectArrayGetGameObjectFn> {
+        let t = self.install_sym(SymId::GameObjectArrayGetGameObject, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayGetGameObjectFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_get_game_object(&mut self, handler: fns::GameObjectArrayGetGameObjectFn, priority: i32) -> *mut fns::GameObjectArrayGetGameObjectFn {
+        self.chain_sym(SymId::GameObjectArrayGetGameObject, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayGetGameObjectFn
+    }
+    pub unsafe fn install_game_object_array_add_external(&mut self, handler: fns::GameObjectArrayAddExternalFn) -> Option<fns::GameObjectArrayAddExternalFn> {
+        let t = self.install_sym(SymId::GameObjectArrayAddExternal, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayAddExternalFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_add_external(&mut self, handler: fns::GameObjectArrayAddExternalFn, priority: i32) -> *mut fns::GameObjectArrayAddExternalFn {
+        self.chain_sym(SymId::GameObjectArrayAddExternal, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayAddExternalFn
+    }
+    pub unsafe fn install_game_object_array_add_at_pos(&mut self, handler: fns::GameObjectArrayAddAtPosFn) -> Option<fns::GameObjectArrayAddAtPosFn> {
+        let t = self.install_sym(SymId::GameObjectArrayAddAtPos, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayAddAtPosFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_add_at_pos(&mut self, handler: fns::GameObjectArrayAddAtPosFn, priority: i32) -> *mut fns::GameObjectArrayAddAtPosFn {
+        self.chain_sym(SymId::GameObjectArrayAddAtPos, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayAddAtPosFn
+    }
+    pub unsafe fn install_game_object_array_add_char_at_pos(&mut self, handler: fns::GameObjectArrayAddCharAtPosFn) -> Option<fns::GameObjectArrayAddCharAtPosFn> {
+        let t = self.install_sym(SymId::GameObjectArrayAddCharAtPos, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayAddCharAtPosFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_add_char_at_pos(&mut self, handler: fns::GameObjectArrayAddCharAtPosFn, priority: i32) -> *mut fns::GameObjectArrayAddCharAtPosFn {
+        self.chain_sym(SymId::GameObjectArrayAddCharAtPos, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayAddCharAtPosFn
+    }
+    pub unsafe fn install_game_object_array_delete_id(&mut self, handler: fns::GameObjectArrayDeleteIdFn) -> Option<fns::GameObjectArrayDeleteIdFn> {
+        let t = self.install_sym(SymId::GameObjectArrayDeleteId, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayDeleteIdFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_delete_id(&mut self, handler: fns::GameObjectArrayDeleteIdFn, priority: i32) -> *mut fns::GameObjectArrayDeleteIdFn {
+        self.chain_sym(SymId::GameObjectArrayDeleteId, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayDeleteIdFn
+    }
+    pub unsafe fn install_game_object_array_clean(&mut self, handler: fns::GameObjectArrayCleanFn) -> Option<fns::GameObjectArrayCleanFn> {
+        let t = self.install_sym(SymId::GameObjectArrayClean, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayCleanFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_clean(&mut self, handler: fns::GameObjectArrayCleanFn, priority: i32) -> *mut fns::GameObjectArrayCleanFn {
+        self.chain_sym(SymId::GameObjectArrayClean, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayCleanFn
+    }
+    pub unsafe fn install_game_object_array_ctor(&mut self, handler: fns::GameObjectArrayCtorFn) -> Option<fns::GameObjectArrayCtorFn> {
+        let t = self.install_sym(SymId::GameObjectArrayCtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayCtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_ctor(&mut self, handler: fns::GameObjectArrayCtorFn, priority: i32) -> *mut fns::GameObjectArrayCtorFn {
+        self.chain_sym(SymId::GameObjectArrayCtor, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayCtorFn
+    }
+    pub unsafe fn install_game_object_array_dtor(&mut self, handler: fns::GameObjectArrayDtorFn) -> Option<fns::GameObjectArrayDtorFn> {
+        let t = self.install_sym(SymId::GameObjectArrayDtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GameObjectArrayDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_game_object_array_dtor(&mut self, handler: fns::GameObjectArrayDtorFn, priority: i32) -> *mut fns::GameObjectArrayDtorFn {
+        self.chain_sym(SymId::GameObjectArrayDtor, handler as *const () as usize as isize, priority) as *mut fns::GameObjectArrayDtorFn
+    }
+    pub unsafe fn install_res_gff_get_field_by_label(&mut self, handler: fns::ResGffGetFieldByLabelFn) -> Option<fns::ResGffGetFieldByLabelFn> {
+        let t = self.install_sym(SymId::ResGffGetFieldByLabel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffGetFieldByLabelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_get_field_by_label(&mut self, handler: fns::ResGffGetFieldByLabelFn, priority: i32) -> *mut fns::ResGffGetFieldByLabelFn {
+        self.chain_sym(SymId::ResGffGetFieldByLabel, handler as *const () as usize as isize, priority) as *mut fns::ResGffGetFieldByLabelFn
+    }
+    pub unsafe fn install_res_gff_release_resource(&mut self, handler: fns::ResGffReleaseResourceFn) -> Option<fns::ResGffReleaseResourceFn> {
+        let t = self.install_sym(SymId::ResGffReleaseResource, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffReleaseResourceFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_release_resource(&mut self, handler: fns::ResGffReleaseResourceFn, priority: i32) -> *mut fns::ResGffReleaseResourceFn {
+        self.chain_sym(SymId::ResGffReleaseResource, handler as *const () as usize as isize, priority) as *mut fns::ResGffReleaseResourceFn
+    }
+    pub unsafe fn install_res_gff_on_resource_freed(&mut self, handler: fns::ResGffOnResourceFreedFn) -> Option<fns::ResGffOnResourceFreedFn> {
+        let t = self.install_sym(SymId::ResGffOnResourceFreed, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffOnResourceFreedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_on_resource_freed(&mut self, handler: fns::ResGffOnResourceFreedFn, priority: i32) -> *mut fns::ResGffOnResourceFreedFn {
+        self.chain_sym(SymId::ResGffOnResourceFreed, handler as *const () as usize as isize, priority) as *mut fns::ResGffOnResourceFreedFn
+    }
+    pub unsafe fn install_res_gff_on_resource_serviced(&mut self, handler: fns::ResGffOnResourceServicedFn) -> Option<fns::ResGffOnResourceServicedFn> {
+        let t = self.install_sym(SymId::ResGffOnResourceServiced, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffOnResourceServicedFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_on_resource_serviced(&mut self, handler: fns::ResGffOnResourceServicedFn, priority: i32) -> *mut fns::ResGffOnResourceServicedFn {
+        self.chain_sym(SymId::ResGffOnResourceServiced, handler as *const () as usize as isize, priority) as *mut fns::ResGffOnResourceServicedFn
+    }
+    pub unsafe fn install_res_gff_get_data_from_file(&mut self, handler: fns::ResGffGetDataFromFileFn) -> Option<fns::ResGffGetDataFromFileFn> {
+        let t = self.install_sym(SymId::ResGffGetDataFromFile, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffGetDataFromFileFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_get_data_from_file(&mut self, handler: fns::ResGffGetDataFromFileFn, priority: i32) -> *mut fns::ResGffGetDataFromFileFn {
+        self.chain_sym(SymId::ResGffGetDataFromFile, handler as *const () as usize as isize, priority) as *mut fns::ResGffGetDataFromFileFn
+    }
+    pub unsafe fn install_res_gff_get_data_from_pointer(&mut self, handler: fns::ResGffGetDataFromPointerFn) -> Option<fns::ResGffGetDataFromPointerFn> {
+        let t = self.install_sym(SymId::ResGffGetDataFromPointer, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffGetDataFromPointerFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_get_data_from_pointer(&mut self, handler: fns::ResGffGetDataFromPointerFn, priority: i32) -> *mut fns::ResGffGetDataFromPointerFn {
+        self.chain_sym(SymId::ResGffGetDataFromPointer, handler as *const () as usize as isize, priority) as *mut fns::ResGffGetDataFromPointerFn
+    }
+    pub unsafe fn install_res_gff_initialize_for_writing(&mut self, handler: fns::ResGffInitializeForWritingFn) -> Option<fns::ResGffInitializeForWritingFn> {
+        let t = self.install_sym(SymId::ResGffInitializeForWriting, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffInitializeForWritingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_initialize_for_writing(&mut self, handler: fns::ResGffInitializeForWritingFn, priority: i32) -> *mut fns::ResGffInitializeForWritingFn {
+        self.chain_sym(SymId::ResGffInitializeForWriting, handler as *const () as usize as isize, priority) as *mut fns::ResGffInitializeForWritingFn
+    }
+    pub unsafe fn install_res_gff_dtor(&mut self, handler: fns::ResGffDtorFn) -> Option<fns::ResGffDtorFn> {
+        let t = self.install_sym(SymId::ResGffDtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ResGffDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_res_gff_dtor(&mut self, handler: fns::ResGffDtorFn, priority: i32) -> *mut fns::ResGffDtorFn {
+        self.chain_sym(SymId::ResGffDtor, handler as *const () as usize as isize, priority) as *mut fns::ResGffDtorFn
+    }
+    pub unsafe fn install_walk_mesh_compute_height(&mut self, handler: fns::WalkMeshComputeHeightFn) -> Option<fns::WalkMeshComputeHeightFn> {
+        let t = self.install_sym(SymId::WalkMeshComputeHeight, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkMeshComputeHeightFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_walk_mesh_compute_height(&mut self, handler: fns::WalkMeshComputeHeightFn, priority: i32) -> *mut fns::WalkMeshComputeHeightFn {
+        self.chain_sym(SymId::WalkMeshComputeHeight, handler as *const () as usize as isize, priority) as *mut fns::WalkMeshComputeHeightFn
+    }
+    pub unsafe fn install_walk_mesh_find_triangle(&mut self, handler: fns::WalkMeshFindTriangleFn) -> Option<fns::WalkMeshFindTriangleFn> {
+        let t = self.install_sym(SymId::WalkMeshFindTriangle, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkMeshFindTriangleFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_walk_mesh_find_triangle(&mut self, handler: fns::WalkMeshFindTriangleFn, priority: i32) -> *mut fns::WalkMeshFindTriangleFn {
+        self.chain_sym(SymId::WalkMeshFindTriangle, handler as *const () as usize as isize, priority) as *mut fns::WalkMeshFindTriangleFn
+    }
+    pub unsafe fn install_walk_mesh_check_aabb_one_way(&mut self, handler: fns::WalkMeshCheckAabbOneWayFn) -> Option<fns::WalkMeshCheckAabbOneWayFn> {
+        let t = self.install_sym(SymId::WalkMeshCheckAabbOneWay, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkMeshCheckAabbOneWayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_walk_mesh_check_aabb_one_way(&mut self, handler: fns::WalkMeshCheckAabbOneWayFn, priority: i32) -> *mut fns::WalkMeshCheckAabbOneWayFn {
+        self.chain_sym(SymId::WalkMeshCheckAabbOneWay, handler as *const () as usize as isize, priority) as *mut fns::WalkMeshCheckAabbOneWayFn
+    }
+    pub unsafe fn install_walk_mesh_get_los_materials(&mut self, handler: fns::WalkMeshGetLosMaterialsFn) -> Option<fns::WalkMeshGetLosMaterialsFn> {
+        let t = self.install_sym(SymId::WalkMeshGetLosMaterials, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkMeshGetLosMaterialsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_walk_mesh_get_los_materials(&mut self, handler: fns::WalkMeshGetLosMaterialsFn, priority: i32) -> *mut fns::WalkMeshGetLosMaterialsFn {
+        self.chain_sym(SymId::WalkMeshGetLosMaterials, handler as *const () as usize as isize, priority) as *mut fns::WalkMeshGetLosMaterialsFn
+    }
+    pub unsafe fn install_walk_mesh_load(&mut self, handler: fns::WalkMeshLoadFn) -> Option<fns::WalkMeshLoadFn> {
+        let t = self.install_sym(SymId::WalkMeshLoad, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkMeshLoadFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_walk_mesh_load(&mut self, handler: fns::WalkMeshLoadFn, priority: i32) -> *mut fns::WalkMeshLoadFn {
+        self.chain_sym(SymId::WalkMeshLoad, handler as *const () as usize as isize, priority) as *mut fns::WalkMeshLoadFn
+    }
+    pub unsafe fn install_walk_mesh_load_default(&mut self, handler: fns::WalkMeshLoadDefaultFn) -> Option<fns::WalkMeshLoadDefaultFn> {
+        let t = self.install_sym(SymId::WalkMeshLoadDefault, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkMeshLoadDefaultFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_walk_mesh_load_default(&mut self, handler: fns::WalkMeshLoadDefaultFn, priority: i32) -> *mut fns::WalkMeshLoadDefaultFn {
+        self.chain_sym(SymId::WalkMeshLoadDefault, handler as *const () as usize as isize, priority) as *mut fns::WalkMeshLoadDefaultFn
+    }
+    pub unsafe fn install_walk_mesh_dtor(&mut self, handler: fns::WalkMeshDtorFn) -> Option<fns::WalkMeshDtorFn> {
+        let t = self.install_sym(SymId::WalkMeshDtor, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::WalkMeshDtorFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_walk_mesh_dtor(&mut self, handler: fns::WalkMeshDtorFn, priority: i32) -> *mut fns::WalkMeshDtorFn {
+        self.chain_sym(SymId::WalkMeshDtor, handler as *const () as usize as isize, priority) as *mut fns::WalkMeshDtorFn
+    }
+    pub unsafe fn install_panel_area_map_load_icons(&mut self, handler: fns::PanelAreaMapLoadIconsFn) -> Option<fns::PanelAreaMapLoadIconsFn> {
+        let t = self.install_sym(SymId::PanelAreaMapLoadIcons, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PanelAreaMapLoadIconsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_panel_area_map_load_icons(&mut self, handler: fns::PanelAreaMapLoadIconsFn, priority: i32) -> *mut fns::PanelAreaMapLoadIconsFn {
+        self.chain_sym(SymId::PanelAreaMapLoadIcons, handler as *const () as usize as isize, priority) as *mut fns::PanelAreaMapLoadIconsFn
+    }
+    pub unsafe fn install_panel_area_map_refresh_display(&mut self, handler: fns::PanelAreaMapRefreshDisplayFn) -> Option<fns::PanelAreaMapRefreshDisplayFn> {
+        let t = self.install_sym(SymId::PanelAreaMapRefreshDisplay, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::PanelAreaMapRefreshDisplayFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_panel_area_map_refresh_display(&mut self, handler: fns::PanelAreaMapRefreshDisplayFn, priority: i32) -> *mut fns::PanelAreaMapRefreshDisplayFn {
+        self.chain_sym(SymId::PanelAreaMapRefreshDisplay, handler as *const () as usize as isize, priority) as *mut fns::PanelAreaMapRefreshDisplayFn
+    }
+    pub unsafe fn install_net_crc_block(&mut self, handler: fns::NetCrcBlockFn) -> Option<fns::NetCrcBlockFn> {
+        let t = self.install_sym(SymId::NetCrcBlock, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NetCrcBlockFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_net_crc_block(&mut self, handler: fns::NetCrcBlockFn, priority: i32) -> *mut fns::NetCrcBlockFn {
+        self.chain_sym(SymId::NetCrcBlock, handler as *const () as usize as isize, priority) as *mut fns::NetCrcBlockFn
+    }
+    pub unsafe fn install_net_uncompress_message(&mut self, handler: fns::NetUncompressMessageFn) -> Option<fns::NetUncompressMessageFn> {
+        let t = self.install_sym(SymId::NetUncompressMessage, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::NetUncompressMessageFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_net_uncompress_message(&mut self, handler: fns::NetUncompressMessageFn, priority: i32) -> *mut fns::NetUncompressMessageFn {
+        self.chain_sym(SymId::NetUncompressMessage, handler as *const () as usize as isize, priority) as *mut fns::NetUncompressMessageFn
+    }
+    pub unsafe fn install_bubble_bump_all(&mut self, handler: fns::BubbleBumpAllFn) -> Option<fns::BubbleBumpAllFn> {
+        let t = self.install_sym(SymId::BubbleBumpAll, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::BubbleBumpAllFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_bubble_bump_all(&mut self, handler: fns::BubbleBumpAllFn, priority: i32) -> *mut fns::BubbleBumpAllFn {
+        self.chain_sym(SymId::BubbleBumpAll, handler as *const () as usize as isize, priority) as *mut fns::BubbleBumpAllFn
+    }
+    pub unsafe fn install_gui_panel_set_pos_screen_vec(&mut self, handler: fns::GuiPanelSetPosScreenVecFn) -> Option<fns::GuiPanelSetPosScreenVecFn> {
+        let t = self.install_sym(SymId::GuiPanelSetPosScreenVec, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiPanelSetPosScreenVecFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_panel_set_pos_screen_vec(&mut self, handler: fns::GuiPanelSetPosScreenVecFn, priority: i32) -> *mut fns::GuiPanelSetPosScreenVecFn {
+        self.chain_sym(SymId::GuiPanelSetPosScreenVec, handler as *const () as usize as isize, priority) as *mut fns::GuiPanelSetPosScreenVecFn
+    }
+    pub unsafe fn install_gui_man_cleanup_dangling(&mut self, handler: fns::GuiManCleanupDanglingFn) -> Option<fns::GuiManCleanupDanglingFn> {
+        let t = self.install_sym(SymId::GuiManCleanupDangling, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManCleanupDanglingFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_cleanup_dangling(&mut self, handler: fns::GuiManCleanupDanglingFn, priority: i32) -> *mut fns::GuiManCleanupDanglingFn {
+        self.chain_sym(SymId::GuiManCleanupDangling, handler as *const () as usize as isize, priority) as *mut fns::GuiManCleanupDanglingFn
+    }
+    pub unsafe fn install_gui_man_add_panel(&mut self, handler: fns::GuiManAddPanelFn) -> Option<fns::GuiManAddPanelFn> {
+        let t = self.install_sym(SymId::GuiManAddPanel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManAddPanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_add_panel(&mut self, handler: fns::GuiManAddPanelFn, priority: i32) -> *mut fns::GuiManAddPanelFn {
+        self.chain_sym(SymId::GuiManAddPanel, handler as *const () as usize as isize, priority) as *mut fns::GuiManAddPanelFn
+    }
+    pub unsafe fn install_gui_man_remove_panel(&mut self, handler: fns::GuiManRemovePanelFn) -> Option<fns::GuiManRemovePanelFn> {
+        let t = self.install_sym(SymId::GuiManRemovePanel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::GuiManRemovePanelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_gui_man_remove_panel(&mut self, handler: fns::GuiManRemovePanelFn, priority: i32) -> *mut fns::GuiManRemovePanelFn {
+        self.chain_sym(SymId::GuiManRemovePanel, handler as *const () as usize as isize, priority) as *mut fns::GuiManRemovePanelFn
+    }
+    pub unsafe fn install_feedback_hit_check(&mut self, handler: fns::FeedbackHitCheckFn) -> Option<fns::FeedbackHitCheckFn> {
+        let t = self.install_sym(SymId::FeedbackHitCheck, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FeedbackHitCheckFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_feedback_hit_check(&mut self, handler: fns::FeedbackHitCheckFn, priority: i32) -> *mut fns::FeedbackHitCheckFn {
+        self.chain_sym(SymId::FeedbackHitCheck, handler as *const () as usize as isize, priority) as *mut fns::FeedbackHitCheckFn
     }
 }

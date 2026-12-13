@@ -10,6 +10,7 @@ use cx_host::frame::FrameHost;
 use cx_host::hooks::HookManager;
 use cx_host::services::{
     draw_stats, engine_zones::{self, ResSourcesSnap}, frame_probe, model_zones,
+    nui_fast_solver::{self, KiwiCallbacks, NuiFastSolverStatus},
     nui_solver::{self, NoticeCb, NuiSolverStatus, SelfCheckCtx}, scene_walk,
 };
 
@@ -42,11 +43,54 @@ pub unsafe extern "C" fn cxrs_nui_solver_init(
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_solver_mark_broken() {
     nui_solver::mark_broken();
+    nui_fast_solver::mark_broken();
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_nui_solver_is_broken() -> u8 {
-    u8::from(nui_solver::is_broken())
+    u8::from(nui_solver::is_broken() || nui_fast_solver::is_broken())
+}
+
+// ---- NuiFastSolver (pure-Rust Cassowary engine) ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_fast_solver_callbacks(out: *mut KiwiCallbacks) {
+    if !out.is_null() {
+        unsafe { core::ptr::write_unaligned(out, nui_fast_solver::callbacks()) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_fast_solver_init(
+    hooks: *mut HookManager,
+    frames: *mut FrameHost,
+    notice_cb: usize,
+    thunks: *const usize,
+    out_origs: *mut usize,
+) -> u8 {
+    if thunks.is_null() || out_origs.is_null() {
+        return 0;
+    }
+    let cb = unsafe { opt_fn::<NoticeCb>(notice_cb) };
+    let th = unsafe { core::ptr::read_unaligned(thunks.cast::<[usize; 5]>()) };
+    let mut origs = [0usize; 5];
+    let ok = unsafe {
+        with_ffi_host_ctx(hooks, frames, |ctx| {
+            nui_fast_solver::init(ctx, cb, &th, &mut origs)
+        })
+    }
+    .unwrap_or(false);
+    if ok {
+        unsafe { core::ptr::write_unaligned(out_origs.cast::<[usize; 5]>(), origs) };
+    }
+    u8::from(ok)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nui_fast_solver_status(out: *mut NuiFastSolverStatus) {
+    if !out.is_null() {
+        unsafe { core::ptr::write_unaligned(out, nui_fast_solver::status_and_reset()) };
+    }
 }
 
 #[unsafe(no_mangle)]
@@ -379,6 +423,19 @@ mod tests {
         unsafe {
             assert_eq!(cxrs_nui_solver_init(null_mut(), null_mut(), 0), 0);
             cxrs_nui_solver_status(null_mut());
+            let mut cbs = KiwiCallbacks::default();
+            cxrs_nui_fast_solver_callbacks(&mut cbs);
+            assert_ne!(cbs.add_cn, 0);
+            assert_ne!(cbs.rem_cn, 0);
+            assert_ne!(cbs.add_edit, 0);
+            assert_ne!(cbs.rem_edit, 0);
+            assert_ne!(cbs.suggest, 0);
+            assert_ne!(cbs.post_check, 0);
+            assert_eq!(
+                cxrs_nui_fast_solver_init(null_mut(), null_mut(), 0, core::ptr::null(), null_mut()),
+                0
+            );
+            cxrs_nui_fast_solver_status(null_mut());
             let sc = cxrs_nui_solver_sc_new();
             assert!(!sc.is_null());
             cxrs_nui_solver_sc_add(sc, 3, 5);
@@ -421,6 +478,126 @@ mod tests {
             assert_eq!(d.skip_bsp, 1);
             assert_eq!(d.skip_buckets, 1);
             assert_eq!(d.cadence, 0);
+        }
+    }
+
+    #[test]
+    fn nui_fast_solver_ffi_null_guards_callbacks_unaligned_and_broken_miri_safe() {
+        use cx_host::services::nui_fast_solver::{CX_KIWI_CALL_ORIG, KiwiReplay};
+
+        type PtrCb = unsafe extern "C" fn(usize, usize, *mut KiwiReplay) -> i32;
+        type PtrF64Cb = unsafe extern "C" fn(usize, usize, f64, *mut KiwiReplay) -> i32;
+        type PostCheckCb = unsafe extern "C" fn(usize);
+
+        unsafe {
+            // Null output guard on callbacks
+            cxrs_nui_fast_solver_callbacks(null_mut());
+
+            // Unaligned output pointer on callbacks (exercises write_unaligned under Miri)
+            let mut raw_cb_buf = [0u8; core::mem::size_of::<KiwiCallbacks>() + 1];
+            let unaligned_cb_ptr = raw_cb_buf.as_mut_ptr().add(1).cast::<KiwiCallbacks>();
+            cxrs_nui_fast_solver_callbacks(unaligned_cb_ptr);
+            let cbs = core::ptr::read_unaligned(unaligned_cb_ptr);
+            assert_ne!(cbs.add_cn, 0);
+            assert_ne!(cbs.rem_cn, 0);
+            assert_ne!(cbs.add_edit, 0);
+            assert_ne!(cbs.rem_edit, 0);
+            assert_ne!(cbs.suggest, 0);
+            assert_ne!(cbs.post_check, 0);
+
+            // Invoke all 6 callback pointers with null arguments
+            let add_cn: PtrCb = opt_fn(cbs.add_cn).expect("add_cn fn");
+            let rem_cn: PtrCb = opt_fn(cbs.rem_cn).expect("rem_cn fn");
+            let add_edit: PtrF64Cb = opt_fn(cbs.add_edit).expect("add_edit fn");
+            let rem_edit: PtrCb = opt_fn(cbs.rem_edit).expect("rem_edit fn");
+            let suggest: PtrF64Cb = opt_fn(cbs.suggest).expect("suggest fn");
+            let post_check: PostCheckCb = opt_fn(cbs.post_check).expect("post_check fn");
+
+            assert_eq!(add_cn(0, 0, null_mut()), CX_KIWI_CALL_ORIG);
+            assert_eq!(rem_cn(0, 0, null_mut()), CX_KIWI_CALL_ORIG);
+            assert_eq!(add_edit(0, 0, 100.0, null_mut()), CX_KIWI_CALL_ORIG);
+            assert_eq!(rem_edit(0, 0, null_mut()), CX_KIWI_CALL_ORIG);
+            assert_eq!(suggest(0, 0, 42.0, null_mut()), CX_KIWI_CALL_ORIG);
+            post_check(0);
+
+            // Partial-null init guards (never writes out_origs when init fails)
+            let thunks = [0x10usize, 0x20, 0x30, 0x40, 0x50];
+            let mut origs = [0xAAusize; 5];
+            assert_eq!(
+                cxrs_nui_fast_solver_init(null_mut(), null_mut(), 0, thunks.as_ptr(), null_mut()),
+                0
+            );
+            assert_eq!(
+                cxrs_nui_fast_solver_init(
+                    null_mut(),
+                    null_mut(),
+                    0,
+                    core::ptr::null(),
+                    origs.as_mut_ptr(),
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_nui_fast_solver_init(
+                    null_mut(),
+                    null_mut(),
+                    0,
+                    thunks.as_ptr(),
+                    origs.as_mut_ptr(),
+                ),
+                0
+            );
+            assert_eq!(origs, [0xAAusize; 5]);
+
+            // Unaligned thunks/origs buffers on init
+            let mut raw_th = [0u8; core::mem::size_of::<[usize; 5]>() + 1];
+            let mut raw_og = [0x55u8; core::mem::size_of::<[usize; 5]>() + 1];
+            core::ptr::write_unaligned(raw_th.as_mut_ptr().add(1).cast::<[usize; 5]>(), thunks);
+            assert_eq!(
+                cxrs_nui_fast_solver_init(
+                    null_mut(),
+                    null_mut(),
+                    0,
+                    raw_th.as_ptr().add(1).cast::<usize>(),
+                    raw_og.as_mut_ptr().add(1).cast::<usize>(),
+                ),
+                0
+            );
+            assert!(raw_og.iter().all(|&b| b == 0x55));
+
+            // Non-null status (including unaligned) + reset semantics
+            let mut st = NuiFastSolverStatus {
+                active: 9,
+                broken: 9,
+                constraints: 99,
+                folded_pins: 99,
+                folded_consts: 99,
+                deduped_eqs: 99,
+                suggests: 99,
+                fallbacks: 99,
+            };
+            cxrs_nui_fast_solver_status(&mut st);
+            assert_eq!(st.active, 0);
+            assert_eq!(st.constraints, 0);
+            assert_eq!(st.folded_pins, 0);
+            assert_eq!(st.folded_consts, 0);
+            assert_eq!(st.deduped_eqs, 0);
+            assert_eq!(st.suggests, 0);
+            assert_eq!(st.fallbacks, 0);
+
+            let mut raw_st_buf = [0xFFu8; core::mem::size_of::<NuiFastSolverStatus>() + 1];
+            let unaligned_st_ptr = raw_st_buf.as_mut_ptr().add(1).cast::<NuiFastSolverStatus>();
+            cxrs_nui_fast_solver_status(unaligned_st_ptr);
+            let st2 = core::ptr::read_unaligned(unaligned_st_ptr);
+            assert_eq!(st2.constraints, 0);
+            assert_eq!(st2.fallbacks, 0);
+
+            // mark_broken / is_broken roundtrip propagates to status.broken
+            cxrs_nui_solver_mark_broken();
+            assert_eq!(cxrs_nui_solver_is_broken(), 1);
+            let mut st3 = NuiFastSolverStatus::default();
+            cxrs_nui_fast_solver_status(&mut st3);
+            assert_eq!(st3.broken, 1);
         }
     }
 }

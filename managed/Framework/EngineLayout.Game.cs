@@ -588,6 +588,14 @@ public static unsafe partial class EngineLayout
     public static readonly int KiwiRows = Field<IntPtr>("kiwi::impl::SolverImpl", "rows");
     /// <inheritdoc cref="KiwiRows"/>
     public static readonly int KiwiRowsEnd = Field<IntPtr>("kiwi::impl::SolverImpl", "rowsEnd");
+    /// <summary>m_vars, the (VariableData*, Symbol) map walked by <c>updateVariables</c> (+0x30/+0x38 Linux, +0x40/+0x48 Windows).</summary>
+    public static readonly int KiwiVars = Field<IntPtr>("kiwi::impl::SolverImpl", "vars");
+    /// <inheritdoc cref="KiwiVars"/>
+    public static readonly int KiwiVarsEnd = Field<IntPtr>("kiwi::impl::SolverImpl", "varsEnd");
+    /// <summary>m_edits, the (VariableData*, EditInfo) map read by <c>addEditVariable</c>/<c>suggestValue</c> (+0x48/+0x50 Linux, +0x60/+0x68 Windows).</summary>
+    public static readonly int KiwiEdits = Field<IntPtr>("kiwi::impl::SolverImpl", "edits");
+    /// <inheritdoc cref="KiwiEdits"/>
+    public static readonly int KiwiEditsEnd = Field<IntPtr>("kiwi::impl::SolverImpl", "editsEnd");
     /// <summary>m_infeasible_rows, the Symbol vector <c>substitute</c> appends every negative restricted row to (begin, end):
     /// the push at 0x85b9f0 / rva 0x3459f0 reads its end and capacity.</summary>
     public static readonly int KiwiInfeasible = Field<IntPtr>("kiwi::impl::SolverImpl", "infeasible");
@@ -650,6 +658,8 @@ public static unsafe partial class EngineLayout
     public static readonly int KiwiTermCoefficient = Field<double>("kiwi::Term", "coefficient");
     /// <inheritdoc cref="KiwiTermVariable"/>
     public static readonly int KiwiTermStride = Field("kiwi::Term", "stride");
+    /// <summary>kiwi::Variable::VariableData::m_value (+0x30 on both Linux and Windows; written by <c>updateVariables</c>).</summary>
+    public static readonly int KiwiVarValue = Field<double>("kiwi::VariableData", "value");
     /// <summary>A layout element's children, a vector of shared_ptr (element, control block) -- begin, then end.</summary>
     public static readonly int NuiChildren = Field<IntPtr>("Nui::Layout::Layoutable", "children");
     /// <inheritdoc cref="NuiChildren"/>

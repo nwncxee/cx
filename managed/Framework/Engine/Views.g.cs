@@ -360,6 +360,13 @@ global using unsafe GuiViewportGetCameraFn = delegate* unmanaged<nint, nint>;
 global using unsafe NewAurObjectFn = delegate* unmanaged<byte*, byte*, nint, nint>;
 global using unsafe KiwiSubstituteFn = delegate* unmanaged<nint, nint, nint, void>;
 global using unsafe KiwiOptimizeFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe KiwiAddConstraintFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe KiwiRemoveConstraintFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe KiwiAddEditVariableFn = delegate* unmanaged<nint, nint, double, void>;
+global using unsafe KiwiRemoveEditVariableFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe KiwiSuggestValueFn = delegate* unmanaged<nint, nint, double, void>;
+global using unsafe KiwiSolverDtorFn = delegate* unmanaged<nint, void>;
+global using unsafe NuiLayoutableDtorFn = delegate* unmanaged<nint, void>;
 global using unsafe ReportCrashToUserFn = delegate* unmanaged<nint, byte*, byte*, void>;
 global using unsafe CrashHandlerExposeFn = delegate* unmanaged<byte*, byte*, bool, void>;
 global using unsafe CrashHandlerLinuxFn = delegate* unmanaged<int, void>;
@@ -554,6 +561,72 @@ global using unsafe LerpFloatRefreshFn = delegate* unmanaged<nint, void>;
 global using unsafe AurSetPaletteFn = delegate* unmanaged<int, byte*, int>;
 global using unsafe ListAddCAurObjectFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe ListAddCAurPartFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe C2DALoad2DArrayFn = delegate* unmanaged<nint, int, int>;
+global using unsafe C2DAUnload2DArrayFn = delegate* unmanaged<nint, void>;
+global using unsafe C2DADtorFn = delegate* unmanaged<nint, void>;
+global using unsafe C2DAGetColumnIndexFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe C2DAGetRowIndexFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe C2DAGetINTEntryByIndexFn = delegate* unmanaged<nint, int, int, int*, int>;
+global using unsafe C2DAGetINTEntryByRowLabelFn = delegate* unmanaged<nint, nint, int, int*, int>;
+global using unsafe C2DAGetFLOATEntryByIndexFn = delegate* unmanaged<nint, int, int, float*, int>;
+global using unsafe C2DAGetFLOATEntryFn = delegate* unmanaged<nint, int, nint, float*, int>;
+global using unsafe C2DAGetFLOATEntryByLabelFn = delegate* unmanaged<nint, nint, nint, float*, int>;
+global using unsafe C2DAGetFLOATEntryByRowLabelFn = delegate* unmanaged<nint, nint, int, float*, int>;
+global using unsafe C2DAGetCExoStringEntryByIndexFn = delegate* unmanaged<nint, int, int, nint, int>;
+global using unsafe C2DAGetCExoStringEntryByLabelFn = delegate* unmanaged<nint, nint, nint, nint, int>;
+global using unsafe C2DAGetCExoStringEntryByRowLabelFn = delegate* unmanaged<nint, nint, int, nint, int>;
+global using unsafe ResManAddOverrideFn = delegate* unmanaged<nint, nint, nint, ushort, void>;
+global using unsafe ResManRemoveOverrideFn = delegate* unmanaged<nint, nint, ushort, void>;
+global using unsafe ResManClearOverridesFn = delegate* unmanaged<nint, void>;
+global using unsafe KeyTableFindKeyFn = delegate* unmanaged<nint, nint, ushort, nint>;
+global using unsafe KeyTableRebuildTableFn = delegate* unmanaged<nint, void>;
+global using unsafe KeyTableBuildNewTableFn = delegate* unmanaged<nint, uint, nint, uint, int, nint, int>;
+global using unsafe KeyTableDestroyTableFn = delegate* unmanaged<nint, void>;
+global using unsafe Sqlite3ColumnInt64Fn = delegate* unmanaged<nint, int, long>;
+global using unsafe CreatureLookAtFn = delegate* unmanaged<nint, uint, float, void>;
+global using unsafe ObjSetWindFn = delegate* unmanaged<nint, int, float, void>;
+global using unsafe TlkFetchInternalFn = delegate* unmanaged<nint, uint, nint, int, int>;
+global using unsafe TlkParseStrFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe TlkOpenFileFn = delegate* unmanaged<nint, nint, int>;
+global using unsafe TlkOpenFileInternalFn = delegate* unmanaged<nint, nint, nint*, int>;
+global using unsafe TlkCloseFileFn = delegate* unmanaged<nint, nint*, void>;
+global using unsafe TlkDtorFn = delegate* unmanaged<nint, void>;
+global using unsafe ExoFileGetSizeFn = delegate* unmanaged<nint, int>;
+global using unsafe ExoFileSeekBeginningFn = delegate* unmanaged<nint, int>;
+global using unsafe ExoFileReadFn = delegate* unmanaged<nint, void*, uint, uint, uint>;
+global using unsafe GameObjectArrayGetGameObjectFn = delegate* unmanaged<nint, uint, nint*, byte>;
+global using unsafe GameObjectArrayAddExternalFn = delegate* unmanaged<nint, uint*, nint, int, byte>;
+global using unsafe GameObjectArrayAddAtPosFn = delegate* unmanaged<nint, uint, nint, byte>;
+global using unsafe GameObjectArrayAddCharAtPosFn = delegate* unmanaged<nint, uint, nint, byte>;
+global using unsafe GameObjectArrayDeleteIdFn = delegate* unmanaged<nint, uint, void>;
+global using unsafe GameObjectArrayCleanFn = delegate* unmanaged<nint, ushort, void>;
+global using unsafe GameObjectArrayCtorFn = delegate* unmanaged<nint, int, nint>;
+global using unsafe GameObjectArrayDtorFn = delegate* unmanaged<nint, void>;
+global using unsafe ResGffGetFieldByLabelFn = delegate* unmanaged<nint, nint, byte*, uint>;
+global using unsafe ResGffReleaseResourceFn = delegate* unmanaged<nint, void>;
+global using unsafe ResGffOnResourceFreedFn = delegate* unmanaged<nint, int>;
+global using unsafe ResGffOnResourceServicedFn = delegate* unmanaged<nint, int>;
+global using unsafe ResGffGetDataFromFileFn = delegate* unmanaged<nint, byte*, int>;
+global using unsafe ResGffGetDataFromPointerFn = delegate* unmanaged<nint, void*, int, byte, int>;
+global using unsafe ResGffInitializeForWritingFn = delegate* unmanaged<nint, void>;
+global using unsafe ResGffDtorFn = delegate* unmanaged<nint, void>;
+global using unsafe WalkMeshComputeHeightFn = delegate* unmanaged<nint, CX.Engine.VectorArg, float>;
+global using unsafe WalkMeshFindTriangleFn = delegate* unmanaged<nint, int, int, float, float, int, int>;
+global using unsafe WalkMeshCheckAabbOneWayFn = delegate* unmanaged<nint, int, nint, nint, nint, int>;
+global using unsafe WalkMeshGetLosMaterialsFn = delegate* unmanaged<long>;
+global using unsafe WalkMeshLoadFn = delegate* unmanaged<nint, int>;
+global using unsafe WalkMeshLoadDefaultFn = delegate* unmanaged<nint, void>;
+global using unsafe WalkMeshDtorFn = delegate* unmanaged<nint, void>;
+global using unsafe PanelAreaMapLoadIconsFn = delegate* unmanaged<nint, int, int, nint, void>;
+global using unsafe PanelAreaMapRefreshDisplayFn = delegate* unmanaged<nint, int, void>;
+global using unsafe NetCrcBlockFn = delegate* unmanaged<nint, byte*, uint, uint>;
+global using unsafe NetUncompressMessageFn = delegate* unmanaged<nint, uint, byte*, uint, int>;
+global using unsafe BubbleBumpAllFn = delegate* unmanaged<void>;
+global using unsafe GuiPanelSetPosScreenVecFn = delegate* unmanaged<nint, CX.Engine.VectorArg, void>;
+global using unsafe GuiManCleanupDanglingFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe GuiManAddPanelFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe GuiManRemovePanelFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe FeedbackHitCheckFn = delegate* unmanaged<nint, nint*, nint, int*, int, void>;
 using System;
 using CX.Framework;
 
@@ -619,6 +692,20 @@ public readonly unsafe partial struct C2DA(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.TwoDaArrayData"/>
+    public ref IntPtr ArrayData => ref *(IntPtr*)(Ptr + EngineLayout.TwoDaArrayData);
+    /// <inheritdoc cref="EngineLayout.TwoDaColumnLabel"/>
+    public ref IntPtr ColumnLabel => ref *(IntPtr*)(Ptr + EngineLayout.TwoDaColumnLabel);
+    /// <inheritdoc cref="EngineLayout.TwoDaColumns"/>
+    public ref int Columns => ref *(int*)(Ptr + EngineLayout.TwoDaColumns);
+    /// <inheritdoc cref="EngineLayout.TwoDaDefaultValueLen"/>
+    public ref uint DefaultValueLen => ref *(uint*)(Ptr + EngineLayout.TwoDaDefaultValueLen);
+    /// <inheritdoc cref="EngineLayout.TwoDaDefaultValuePtr"/>
+    public ref IntPtr DefaultValuePtr => ref *(IntPtr*)(Ptr + EngineLayout.TwoDaDefaultValuePtr);
+    /// <inheritdoc cref="EngineLayout.TwoDaLoaded"/>
+    public ref int Loaded => ref *(int*)(Ptr + EngineLayout.TwoDaLoaded);
+    /// <inheritdoc cref="EngineLayout.TwoDaRowLabel"/>
+    public ref IntPtr RowLabel => ref *(IntPtr*)(Ptr + EngineLayout.TwoDaRowLabel);
     /// <inheritdoc cref="EngineLayout.TwoDaRows"/>
     public ref int Rows => ref *(int*)(Ptr + EngineLayout.TwoDaRows);
 }
@@ -1191,6 +1278,8 @@ public readonly unsafe partial struct CClientExoAppInternal(IntPtr ptr)
     public ref CNetLayer NetLayer => ref *(CNetLayer*)(Ptr + EngineLayout.InternalNetLayer);
     /// <inheritdoc cref="EngineLayout.InternalOptionsPanelOpen"/>
     public ref int OptionsPanelOpen => ref *(int*)(Ptr + EngineLayout.InternalOptionsPanelOpen);
+    /// <inheritdoc cref="EngineLayout.InternalPauseState"/>
+    public ref byte PauseState => ref *(byte*)(Ptr + EngineLayout.InternalPauseState);
     /// <inheritdoc cref="SymbolMap.PerformDefaultActionOnObject"/>
     public int PerformDefaultActionOnObject(IntPtr obj) => EngineFn.PerformDefaultActionOnObject(Ptr, obj);
     /// <inheritdoc cref="EngineLayout.InternalPlayerCount"/>
@@ -1344,8 +1433,42 @@ public readonly unsafe partial struct CExoEncapsulatedFile(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.EncapFileEntries"/>
     public ref IntPtr Entries => ref *(IntPtr*)(Ptr + EngineLayout.EncapFileEntries);
+    /// <inheritdoc cref="EngineLayout.EncapFileObj"/>
+    public ref IntPtr FileObj => ref *(IntPtr*)(Ptr + EngineLayout.EncapFileObj);
+    /// <inheritdoc cref="EngineLayout.EncapFileSize"/>
+    public ref uint FileSize => ref *(uint*)(Ptr + EngineLayout.EncapFileSize);
+    /// <inheritdoc cref="EngineLayout.EncapHeader"/>
+    public ref IntPtr Header => ref *(IntPtr*)(Ptr + EngineLayout.EncapHeader);
+    /// <inheritdoc cref="EngineLayout.EncapHeaderLoaded"/>
+    public ref int HeaderLoaded => ref *(int*)(Ptr + EngineLayout.EncapHeaderLoaded);
+    /// <inheritdoc cref="EngineLayout.EncapFileLoaded"/>
+    public ref int Loaded => ref *(int*)(Ptr + EngineLayout.EncapFileLoaded);
     /// <inheritdoc cref="EngineLayout.EncapFileName"/>
     public ref IntPtr Name => ref *(IntPtr*)(Ptr + EngineLayout.EncapFileName);
+}
+
+/// <summary>Typed view of an engine <c>CExoFile*</c>.</summary>
+public readonly unsafe partial struct CExoFile(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ExoFileInternal"/>
+    public ref IntPtr Internal => ref *(IntPtr*)(Ptr + EngineLayout.ExoFileInternal);
+}
+
+/// <summary>Typed view of an engine <c>CExoFileInternal*</c>.</summary>
+public readonly unsafe partial struct CExoFileInternal(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ExoFileInternalMode"/>
+    public ref int Mode => ref *(int*)(Ptr + EngineLayout.ExoFileInternalMode);
+    /// <inheritdoc cref="EngineLayout.ExoFileInternalResolvedName"/>
+    public Span<byte> ResolvedName { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.ExoFileInternalResolvedName), 16); }
 }
 
 /// <summary>Typed view of an engine <c>CExoInput*</c>.</summary>
@@ -1407,12 +1530,20 @@ public readonly unsafe partial struct CExoKeyTable(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.KeyTableDisabled"/>
+    public ref int Disabled => ref *(int*)(Ptr + EngineLayout.KeyTableDisabled);
+    /// <inheritdoc cref="EngineLayout.KeyTableEntries"/>
+    public ref IntPtr Entries => ref *(IntPtr*)(Ptr + EngineLayout.KeyTableEntries);
+    /// <inheritdoc cref="EngineLayout.KeyTableEntryCount"/>
+    public ref uint EntryCount => ref *(uint*)(Ptr + EngineLayout.KeyTableEntryCount);
     /// <inheritdoc cref="EngineLayout.KeyTableFiles"/>
     public ref IntPtr Files => ref *(IntPtr*)(Ptr + EngineLayout.KeyTableFiles);
     /// <inheritdoc cref="EngineLayout.KeyTableKind"/>
     public ref int Kind => ref *(int*)(Ptr + EngineLayout.KeyTableKind);
     /// <inheritdoc cref="EngineLayout.KeyTableName"/>
     public ref IntPtr Name => ref *(IntPtr*)(Ptr + EngineLayout.KeyTableName);
+    /// <inheritdoc cref="EngineLayout.KeyTableId"/>
+    public ref uint TableId => ref *(uint*)(Ptr + EngineLayout.KeyTableId);
 }
 
 /// <summary>Typed view of an engine <c>CExoLinkedListInternal*</c>.</summary>
@@ -1463,6 +1594,34 @@ public readonly unsafe partial struct CExoResFile(IntPtr ptr)
     public ref IntPtr Entries => ref *(IntPtr*)(Ptr + EngineLayout.ResFileEntries);
     /// <inheritdoc cref="EngineLayout.ResFileName"/>
     public ref IntPtr Name => ref *(IntPtr*)(Ptr + EngineLayout.ResFileName);
+}
+
+/// <summary>Typed view of an engine <c>CExoResMan*</c>.</summary>
+public readonly unsafe partial struct CExoResMan(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ResManKeyTableCount"/>
+    public ref int KeyTableCount => ref *(int*)(Ptr + EngineLayout.ResManKeyTableCount);
+    /// <inheritdoc cref="EngineLayout.ResManKeyTables"/>
+    public ref IntPtr KeyTables => ref *(IntPtr*)(Ptr + EngineLayout.ResManKeyTables);
+    /// <inheritdoc cref="EngineLayout.ResManLogMissing"/>
+    public ref byte LogMissing => ref *(byte*)(Ptr + EngineLayout.ResManLogMissing);
+    /// <inheritdoc cref="EngineLayout.ResManOverrides"/>
+    public ref IntPtr Overrides => ref *(IntPtr*)(Ptr + EngineLayout.ResManOverrides);
+}
+
+/// <summary>Typed view of an engine <c>CExoResManOverrides*</c>.</summary>
+public readonly unsafe partial struct CExoResManOverrides(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.ResManOverridesElemCount"/>
+    public ref ulong ElemCount => ref *(ulong*)(Ptr + EngineLayout.ResManOverridesElemCount);
 }
 
 /// <summary>Typed view of an engine <c>CExoSoundInternal*</c>.</summary>
@@ -1592,6 +1751,10 @@ public readonly unsafe partial struct CGameObject(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GameObjAsNWCCreatureSlot"/>
+    public CNWCCreature AsNWCCreature() => new CNWCCreature(((delegate* unmanaged<IntPtr, IntPtr>)AsNWCCreatureFn)(Ptr));
+    /// <inheritdoc cref="EngineLayout.GameObjAsNWCCreatureSlot"/>
+    public IntPtr AsNWCCreatureFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.GameObjAsNWCCreatureSlot);
     /// <inheritdoc cref="EngineLayout.GameObjAsNWCDoorSlot"/>
     public IntPtr AsNWCDoor() => ((delegate* unmanaged<IntPtr, IntPtr>)AsNWCDoorFn)(Ptr);
     /// <inheritdoc cref="EngineLayout.GameObjAsNWCDoorSlot"/>
@@ -1614,6 +1777,21 @@ public readonly unsafe partial struct CGameObject(IntPtr ptr)
     public IntPtr AsNWCTriggerFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.GameObjAsNWCTriggerSlot);
     /// <inheritdoc cref="EngineLayout.GameObjType"/>
     public ref byte Type => ref *(byte*)(Ptr + EngineLayout.GameObjType);
+}
+
+/// <summary>Typed view of an engine <c>CGameObjectArray*</c>.</summary>
+public readonly unsafe partial struct CGameObjectArray(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GameObjArrayAllocatedBuckets"/>
+    public ref uint AllocatedBuckets => ref *(uint*)(Ptr + EngineLayout.GameObjArrayAllocatedBuckets);
+    /// <inheritdoc cref="EngineLayout.GameObjArraySize"/>
+    public ref uint ArraySize => ref *(uint*)(Ptr + EngineLayout.GameObjArraySize);
+    /// <inheritdoc cref="EngineLayout.GameObjArrayBuckets"/>
+    public ref IntPtr Buckets => ref *(IntPtr*)(Ptr + EngineLayout.GameObjArrayBuckets);
 }
 
 /// <summary>Typed view of an engine <c>CGuiAreaLoadscreen*</c>.</summary>
@@ -1845,6 +2023,8 @@ public readonly unsafe partial struct CGuiInGamePopUpBubble(IntPtr ptr)
     public ref float AnchorX => ref *(float*)(Ptr + EngineLayout.BubbleAnchorX);
     /// <inheritdoc cref="EngineLayout.BubbleAnchorY"/>
     public ref float AnchorY => ref *(float*)(Ptr + EngineLayout.BubbleAnchorY);
+    /// <inheritdoc cref="EngineLayout.BubbleAnchorZ"/>
+    public ref float AnchorZ => ref *(float*)(Ptr + EngineLayout.BubbleAnchorZ);
     /// <inheritdoc cref="EngineLayout.BubbleLiveText"/>
     public ref int LiveText => ref *(int*)(Ptr + EngineLayout.BubbleLiveText);
 }
@@ -2020,6 +2200,10 @@ public readonly unsafe partial struct CGuiTextBubble(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.TextBubbleString"/>
     public ref CAurString AurString => ref *(CAurString*)(Ptr + EngineLayout.TextBubbleString);
+    /// <inheritdoc cref="EngineLayout.TextBubbleHeight"/>
+    public ref float Height => ref *(float*)(Ptr + EngineLayout.TextBubbleHeight);
+    /// <inheritdoc cref="EngineLayout.TextBubbleWidth"/>
+    public ref float Width => ref *(float*)(Ptr + EngineLayout.TextBubbleWidth);
 }
 
 /// <summary>Typed view of an engine <c>CGuiViewport*</c>.</summary>
@@ -2095,6 +2279,8 @@ public readonly unsafe partial struct CKeyTableEntry(IntPtr ptr)
     public Span<byte> ResRef { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.KeyEntryResRef), 16); }
     /// <inheritdoc cref="EngineLayout.KeyEntryResType"/>
     public ref ushort ResType => ref *(ushort*)(Ptr + EngineLayout.KeyEntryResType);
+    /// <inheritdoc cref="EngineLayout.KeyEntryStride"/>
+    public CKeyTableEntry this[int i] => new(Ptr + i * EngineLayout.KeyEntryStride);
 }
 
 /// <summary>Typed view of an engine <c>CLayeredIcon*</c>.</summary>
@@ -2330,6 +2516,8 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public ref int CombatState => ref *(int*)(Ptr + EngineLayout.CreatureCombatState);
     /// <inheritdoc cref="EngineLayout.CreatureCorrectionMs"/>
     public ref uint CorrectionMs => ref *(uint*)(Ptr + EngineLayout.CreatureCorrectionMs);
+    /// <inheritdoc cref="SymbolMap.CreatureLookAt"/>
+    public void CreatureLookAt(uint targetOid, float maxDist) => EngineFn.CreatureLookAt(Ptr, targetOid, maxDist);
     /// <inheritdoc cref="SymbolMap.CreatureSetWayPoints"/>
     public void CreatureSetWayPoints(ushort count, IntPtr points) => EngineFn.CreatureSetWayPoints(Ptr, count, points);
     /// <inheritdoc cref="SymbolMap.CreatureShowFeedbackBubbleText"/>
@@ -2368,6 +2556,8 @@ public readonly unsafe partial struct CNWCCreature(IntPtr ptr)
     public ref uint LeftHandItem => ref *(uint*)(Ptr + EngineLayout.CreatureLeftHandItem);
     /// <inheritdoc cref="EngineLayout.CreatureLockTarget"/>
     public ref uint LockTarget => ref *(uint*)(Ptr + EngineLayout.CreatureLockTarget);
+    /// <inheritdoc cref="EngineLayout.CreatureLookAtSlots"/>
+    public Span<uint> LookAtSlots { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.CreatureLookAtSlots), 4); }
     /// <inheritdoc cref="EngineLayout.CreatureLootable"/>
     public ref int Lootable => ref *(int*)(Ptr + EngineLayout.CreatureLootable);
     /// <inheritdoc cref="EngineLayout.CreatureMasterId"/>
@@ -2437,6 +2627,8 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public CNWCCreatureStats_ClassInfo ClassInfo => new(Ptr + EngineLayout.StatsClassInfo);
     /// <inheritdoc cref="EngineLayout.StatsDamage"/>
     public ref byte Damage => ref *(byte*)(Ptr + EngineLayout.StatsDamage);
+    /// <inheritdoc cref="EngineLayout.StatsDmVisible"/>
+    public ref int DmVisible => ref *(int*)(Ptr + EngineLayout.StatsDmVisible);
     /// <inheritdoc cref="EngineLayout.StatsFeatsCount"/>
     public ref int FeatsCount => ref *(int*)(Ptr + EngineLayout.StatsFeatsCount);
     /// <inheritdoc cref="EngineLayout.StatsFeatsPtr"/>
@@ -2445,6 +2637,8 @@ public readonly unsafe partial struct CNWCCreatureStats(IntPtr ptr)
     public ref IntPtr FirstName => ref *(IntPtr*)(Ptr + EngineLayout.StatsFirstName);
     /// <inheritdoc cref="EngineLayout.StatsFirstNameLen"/>
     public ref uint FirstNameLen => ref *(uint*)(Ptr + EngineLayout.StatsFirstNameLen);
+    /// <inheritdoc cref="EngineLayout.StatsIsDm"/>
+    public ref int IsDm => ref *(int*)(Ptr + EngineLayout.StatsIsDm);
     /// <inheritdoc cref="EngineLayout.StatsLastName"/>
     public ref IntPtr LastName => ref *(IntPtr*)(Ptr + EngineLayout.StatsLastName);
     /// <inheritdoc cref="EngineLayout.StatsLastNameLen"/>
@@ -2649,6 +2843,8 @@ public readonly unsafe partial struct CNWCObject(IntPtr ptr)
     public ref IntPtr AreaPtr => ref *(IntPtr*)(Ptr + EngineLayout.ObjAreaPtr);
     /// <inheritdoc cref="EngineLayout.ObjBubble"/>
     public ref CGuiInGamePopUpBubble Bubble => ref *(CGuiInGamePopUpBubble*)(Ptr + EngineLayout.ObjBubble);
+    /// <inheritdoc cref="EngineLayout.ObjDialogTarget"/>
+    public ref uint DialogTarget => ref *(uint*)(Ptr + EngineLayout.ObjDialogTarget);
     /// <inheritdoc cref="EngineLayout.ObjEffects"/>
     public ref CExoLinkedListInternal Effects => ref *(CExoLinkedListInternal*)(Ptr + EngineLayout.ObjEffects);
     /// <inheritdoc cref="EngineLayout.ObjFadeAlpha"/>
@@ -2698,6 +2894,8 @@ public readonly unsafe partial struct CNWCObject(IntPtr ptr)
     public int ObjFadeObject() => EngineFn.ObjFadeObject(Ptr);
     /// <inheritdoc cref="SymbolMap.ObjSetAnimation"/>
     public int ObjSetAnimation(ushort anim) => EngineFn.ObjSetAnimation(Ptr, anim);
+    /// <inheritdoc cref="SymbolMap.ObjSetWind"/>
+    public void ObjSetWind(int enabled, float intensity) => EngineFn.ObjSetWind(Ptr, enabled, intensity);
     /// <inheritdoc cref="EngineLayout.ObjOrientation"/>
     public ref System.Numerics.Vector3 Orientation => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.ObjOrientation);
     /// <inheritdoc cref="EngineLayout.ObjOverrideLen"/>
@@ -2716,6 +2914,10 @@ public readonly unsafe partial struct CNWCObject(IntPtr ptr)
     public void ShowFloatyText(IntPtr text, VectorArg colour, IntPtr font, int background) => EngineFn.ShowFloatyText(Ptr, text, colour, font, background);
     /// <inheritdoc cref="EngineLayout.ObjStepMs"/>
     public ref uint StepMs => ref *(uint*)(Ptr + EngineLayout.ObjStepMs);
+    /// <inheritdoc cref="EngineLayout.ObjTalkFlagA"/>
+    public ref int TalkFlagA => ref *(int*)(Ptr + EngineLayout.ObjTalkFlagA);
+    /// <inheritdoc cref="EngineLayout.ObjTalkFlagB"/>
+    public ref int TalkFlagB => ref *(int*)(Ptr + EngineLayout.ObjTalkFlagB);
     /// <inheritdoc cref="EngineLayout.ObjType"/>
     public ref byte Type => ref *(byte*)(Ptr + EngineLayout.ObjType);
     /// <inheritdoc cref="EngineLayout.ObjUnHiliteSlot"/>
@@ -2760,6 +2962,10 @@ public readonly unsafe partial struct CNWCPlayer(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.PlayerAsNWCDmSlot"/>
+    public IntPtr AsNWCDungeonMaster() => ((delegate* unmanaged<IntPtr, IntPtr>)AsNWCDungeonMasterFn)(Ptr);
+    /// <inheritdoc cref="EngineLayout.PlayerAsNWCDmSlot"/>
+    public IntPtr AsNWCDungeonMasterFn => *(IntPtr*)(*(IntPtr*)Ptr + EngineLayout.PlayerAsNWCDmSlot);
     /// <inheritdoc cref="EngineLayout.PlayerCreatureId"/>
     public ref uint CreatureId => ref *(uint*)(Ptr + EngineLayout.PlayerCreatureId);
     /// <inheritdoc cref="EngineLayout.PlayerCreatureName"/>
@@ -3046,6 +3252,68 @@ public readonly unsafe partial struct CNWTileSet(IntPtr ptr)
     public IntPtr TileSetGetTileData(int id) => EngineFn.TileSetGetTileData(Ptr, id);
 }
 
+/// <summary>Typed view of an engine <c>CNWTileSurfaceMesh*</c>.</summary>
+public readonly unsafe partial struct CNWTileSurfaceMesh(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.WalkMeshAabbTree"/>
+    public ref IntPtr AabbTree => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshAabbTree);
+    /// <inheritdoc cref="EngineLayout.WalkMeshDeniedTriangleDistances"/>
+    public ref IntPtr DeniedTriangleDistances => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshDeniedTriangleDistances);
+    /// <inheritdoc cref="EngineLayout.WalkMeshDeniedTriangleMaterials"/>
+    public ref IntPtr DeniedTriangleMaterials => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshDeniedTriangleMaterials);
+    /// <inheritdoc cref="EngineLayout.WalkMeshDeniedTriangleNormals"/>
+    public ref IntPtr DeniedTriangleNormals => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshDeniedTriangleNormals);
+    /// <inheritdoc cref="EngineLayout.WalkMeshDeniedTriangles"/>
+    public ref IntPtr DeniedTriangles => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshDeniedTriangles);
+    /// <inheritdoc cref="EngineLayout.WalkMeshDeniedVertices"/>
+    public ref IntPtr DeniedVertices => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshDeniedVertices);
+    /// <inheritdoc cref="EngineLayout.WalkMeshNumDeniedTriangles"/>
+    public ref int NumDeniedTriangles => ref *(int*)(Ptr + EngineLayout.WalkMeshNumDeniedTriangles);
+    /// <inheritdoc cref="EngineLayout.WalkMeshNumDeniedVertices"/>
+    public ref int NumDeniedVertices => ref *(int*)(Ptr + EngineLayout.WalkMeshNumDeniedVertices);
+    /// <inheritdoc cref="EngineLayout.WalkMeshNumTriangles"/>
+    public ref int NumTriangles => ref *(int*)(Ptr + EngineLayout.WalkMeshNumTriangles);
+    /// <inheritdoc cref="EngineLayout.WalkMeshNumVertices"/>
+    public ref int NumVertices => ref *(int*)(Ptr + EngineLayout.WalkMeshNumVertices);
+    /// <inheritdoc cref="EngineLayout.WalkMeshTriangleDistances"/>
+    public ref IntPtr TriangleDistances => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshTriangleDistances);
+    /// <inheritdoc cref="EngineLayout.WalkMeshTriangleMaterials"/>
+    public ref IntPtr TriangleMaterials => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshTriangleMaterials);
+    /// <inheritdoc cref="EngineLayout.WalkMeshTriangleNormals"/>
+    public ref IntPtr TriangleNormals => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshTriangleNormals);
+    /// <inheritdoc cref="EngineLayout.WalkMeshTriangles"/>
+    public ref IntPtr Triangles => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshTriangles);
+    /// <inheritdoc cref="EngineLayout.WalkMeshVertices"/>
+    public ref IntPtr Vertices => ref *(IntPtr*)(Ptr + EngineLayout.WalkMeshVertices);
+}
+
+/// <summary>Typed view of an engine <c>CNWTileSurfaceMeshAABBNode*</c>.</summary>
+public readonly unsafe partial struct CNWTileSurfaceMeshAABBNode(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.WalkAabbBMax"/>
+    public ref System.Numerics.Vector3 BMax => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.WalkAabbBMax);
+    /// <inheritdoc cref="EngineLayout.WalkAabbBMin"/>
+    public ref System.Numerics.Vector3 BMin => ref *(System.Numerics.Vector3*)(Ptr + EngineLayout.WalkAabbBMin);
+    /// <inheritdoc cref="EngineLayout.WalkAabbLeafFace"/>
+    public ref int LeafFace => ref *(int*)(Ptr + EngineLayout.WalkAabbLeafFace);
+    /// <inheritdoc cref="EngineLayout.WalkAabbLeafList"/>
+    public ref int LeafList => ref *(int*)(Ptr + EngineLayout.WalkAabbLeafList);
+    /// <inheritdoc cref="EngineLayout.WalkAabbLeft"/>
+    public ref IntPtr Left => ref *(IntPtr*)(Ptr + EngineLayout.WalkAabbLeft);
+    /// <inheritdoc cref="EngineLayout.WalkAabbRight"/>
+    public ref IntPtr Right => ref *(IntPtr*)(Ptr + EngineLayout.WalkAabbRight);
+    /// <inheritdoc cref="EngineLayout.WalkAabbSplitPlaneBits"/>
+    public ref int SplitPlaneBits => ref *(int*)(Ptr + EngineLayout.WalkAabbSplitPlaneBits);
+}
+
 /// <summary>Typed view of an engine <c>CNWVisibilityNode*</c>.</summary>
 public readonly unsafe partial struct CNWVisibilityNode(IntPtr ptr)
 {
@@ -3072,6 +3340,17 @@ public readonly unsafe partial struct CNetLayer(IntPtr ptr)
     public int NetLayerGetGameMasterPermision() => EngineFn.NetLayerGetGameMasterPermision(Ptr);
     /// <inheritdoc cref="SymbolMap.NetProcessReceivedFrames"/>
     public long NetProcessReceivedFrames(int frames) => EngineFn.NetProcessReceivedFrames(Ptr, frames);
+}
+
+/// <summary>Typed view of an engine <c>CNetLayerInternal*</c>.</summary>
+public readonly unsafe partial struct CNetLayerInternal(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.NetInternalCrcTable"/>
+    public Span<uint> CrcTable { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.NetInternalCrcTable), 256); }
 }
 
 /// <summary>Typed view of an engine <c>CPanelActionQueue*</c>.</summary>
@@ -3324,6 +3603,27 @@ public readonly unsafe partial struct CRes(IntPtr ptr)
     public ref uint Status => ref *(uint*)(Ptr + EngineLayout.CResStatus);
 }
 
+/// <summary>Typed view of an engine <c>CResGFF*</c>.</summary>
+public readonly unsafe partial struct CResGFF(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.GffFieldIndices"/>
+    public ref IntPtr FieldIndices => ref *(IntPtr*)(Ptr + EngineLayout.GffFieldIndices);
+    /// <inheritdoc cref="EngineLayout.GffFields"/>
+    public ref IntPtr Fields => ref *(IntPtr*)(Ptr + EngineLayout.GffFields);
+    /// <inheritdoc cref="EngineLayout.GffHeader"/>
+    public ref IntPtr Header => ref *(IntPtr*)(Ptr + EngineLayout.GffHeader);
+    /// <inheritdoc cref="EngineLayout.GffLabels"/>
+    public ref IntPtr Labels => ref *(IntPtr*)(Ptr + EngineLayout.GffLabels);
+    /// <inheritdoc cref="EngineLayout.GffReadOnly"/>
+    public ref int ReadOnly => ref *(int*)(Ptr + EngineLayout.GffReadOnly);
+    /// <inheritdoc cref="EngineLayout.GffStructs"/>
+    public ref IntPtr Structs => ref *(IntPtr*)(Ptr + EngineLayout.GffStructs);
+}
+
 /// <summary>Typed view of an engine <c>CResTGA*</c>.</summary>
 public readonly unsafe partial struct CResTGA(IntPtr ptr)
 {
@@ -3394,6 +3694,16 @@ public readonly unsafe partial struct CTlkTable(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.TlkCurrentGender"/>
+    public ref byte CurrentGender => ref *(byte*)(Ptr + EngineLayout.TlkCurrentGender);
+    /// <inheritdoc cref="EngineLayout.TlkFileAltFemale"/>
+    public ref IntPtr FileAltFemale => ref *(IntPtr*)(Ptr + EngineLayout.TlkFileAltFemale);
+    /// <inheritdoc cref="EngineLayout.TlkFileAltMale"/>
+    public ref IntPtr FileAltMale => ref *(IntPtr*)(Ptr + EngineLayout.TlkFileAltMale);
+    /// <inheritdoc cref="EngineLayout.TlkFileFemale"/>
+    public ref IntPtr FileFemale => ref *(IntPtr*)(Ptr + EngineLayout.TlkFileFemale);
+    /// <inheritdoc cref="EngineLayout.TlkFileMale"/>
+    public ref IntPtr FileMale => ref *(IntPtr*)(Ptr + EngineLayout.TlkFileMale);
     /// <inheritdoc cref="SymbolMap.TlkGetSimpleString"/>
     public void TlkGetSimpleString(void* ret, uint strref) => EngineFn.TlkGetSimpleString(ret, Ptr, strref);
 }
@@ -3487,6 +3797,17 @@ public readonly unsafe partial struct Camera(IntPtr ptr)
     public ref float ViewX => ref *(float*)(Ptr + EngineLayout.CamViewX);
     /// <inheritdoc cref="EngineLayout.CamViewY"/>
     public ref float ViewY => ref *(float*)(Ptr + EngineLayout.CamViewY);
+}
+
+/// <summary>Typed view of an engine <c>EncapsulatedHeader*</c>.</summary>
+public readonly unsafe partial struct EncapsulatedHeader(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.EncapHeaderEntryCount"/>
+    public ref uint EntryCount => ref *(uint*)(Ptr + EngineLayout.EncapHeaderEntryCount);
 }
 
 /// <summary>Typed view of an engine <c>ErfResListEntry*</c>.</summary>
@@ -4441,6 +4762,21 @@ public readonly unsafe ref partial struct Particle(IntPtr ptr)
     public Particle this[int i] => new(Ptr + i * EngineLayout.ParticleStride);
 }
 
+/// <summary>Typed view of an engine <c>STR_RES*</c>.</summary>
+public readonly unsafe partial struct STR_RES(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.StrResSoundLength"/>
+    public ref float SoundLength => ref *(float*)(Ptr + EngineLayout.StrResSoundLength);
+    /// <inheritdoc cref="EngineLayout.StrResSoundResRef"/>
+    public Span<byte> SoundResRef { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.StrResSoundResRef), 17); }
+    /// <inheritdoc cref="EngineLayout.StrResText"/>
+    public Span<byte> Text { [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.AggressiveInlining)] get => new((void*)(Ptr + EngineLayout.StrResText), 16); }
+}
+
 /// <summary>Typed view of an engine <c>Scene*</c>.</summary>
 public readonly unsafe partial struct Scene(IntPtr ptr)
 {
@@ -4710,6 +5046,17 @@ public readonly unsafe partial struct kiwi__Term(IntPtr ptr)
     public kiwi__Term this[int i] => new(Ptr + i * EngineLayout.KiwiTermStride);
 }
 
+/// <summary>Typed view of an engine <c>kiwi__VariableData*</c>.</summary>
+public readonly unsafe partial struct kiwi__VariableData(IntPtr ptr)
+{
+    /// <summary>The engine object.</summary>
+    public readonly IntPtr Ptr = ptr;
+    /// <summary>No object.</summary>
+    public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.KiwiVarValue"/>
+    public ref double Value => ref *(double*)(Ptr + EngineLayout.KiwiVarValue);
+}
+
 /// <summary>Typed view of an engine <c>kiwi__impl__CnPair*</c>.</summary>
 public readonly unsafe partial struct kiwi__impl__CnPair(IntPtr ptr)
 {
@@ -4755,6 +5102,10 @@ public readonly unsafe partial struct kiwi__impl__SolverImpl(IntPtr ptr)
     public ref kiwi__impl__CnPair Cns => ref *(kiwi__impl__CnPair*)(Ptr + EngineLayout.KiwiCns);
     /// <inheritdoc cref="EngineLayout.KiwiCnsEnd"/>
     public ref IntPtr CnsEnd => ref *(IntPtr*)(Ptr + EngineLayout.KiwiCnsEnd);
+    /// <inheritdoc cref="EngineLayout.KiwiEdits"/>
+    public ref IntPtr Edits => ref *(IntPtr*)(Ptr + EngineLayout.KiwiEdits);
+    /// <inheritdoc cref="EngineLayout.KiwiEditsEnd"/>
+    public ref IntPtr EditsEnd => ref *(IntPtr*)(Ptr + EngineLayout.KiwiEditsEnd);
     /// <inheritdoc cref="EngineLayout.KiwiIdTick"/>
     public ref ulong IdTick => ref *(ulong*)(Ptr + EngineLayout.KiwiIdTick);
     /// <inheritdoc cref="EngineLayout.KiwiInfeasible"/>
@@ -4767,6 +5118,10 @@ public readonly unsafe partial struct kiwi__impl__SolverImpl(IntPtr ptr)
     public ref IntPtr Rows => ref *(IntPtr*)(Ptr + EngineLayout.KiwiRows);
     /// <inheritdoc cref="EngineLayout.KiwiRowsEnd"/>
     public ref IntPtr RowsEnd => ref *(IntPtr*)(Ptr + EngineLayout.KiwiRowsEnd);
+    /// <inheritdoc cref="EngineLayout.KiwiVars"/>
+    public ref IntPtr Vars => ref *(IntPtr*)(Ptr + EngineLayout.KiwiVars);
+    /// <inheritdoc cref="EngineLayout.KiwiVarsEnd"/>
+    public ref IntPtr VarsEnd => ref *(IntPtr*)(Ptr + EngineLayout.KiwiVarsEnd);
 }
 
 /// <summary>Typed view of an engine <c>kiwi__impl__SymbolPair*</c>.</summary>
@@ -6278,6 +6633,34 @@ public static unsafe class EngineFn
     private static bool _KiwiOptimizeDone;
     /// <inheritdoc cref="SymbolMap.KiwiOptimize"/>
     public static KiwiOptimizeFn KiwiOptimize => (KiwiOptimizeFn)(_KiwiOptimizeDone ? _KiwiOptimize : Resolve(ref _KiwiOptimize, ref _KiwiOptimizeDone, SymbolMap.KiwiOptimize));
+    private static IntPtr _KiwiAddConstraint;
+    private static bool _KiwiAddConstraintDone;
+    /// <inheritdoc cref="SymbolMap.KiwiAddConstraint"/>
+    public static KiwiAddConstraintFn KiwiAddConstraint => (KiwiAddConstraintFn)(_KiwiAddConstraintDone ? _KiwiAddConstraint : Resolve(ref _KiwiAddConstraint, ref _KiwiAddConstraintDone, SymbolMap.KiwiAddConstraint));
+    private static IntPtr _KiwiRemoveConstraint;
+    private static bool _KiwiRemoveConstraintDone;
+    /// <inheritdoc cref="SymbolMap.KiwiRemoveConstraint"/>
+    public static KiwiRemoveConstraintFn KiwiRemoveConstraint => (KiwiRemoveConstraintFn)(_KiwiRemoveConstraintDone ? _KiwiRemoveConstraint : Resolve(ref _KiwiRemoveConstraint, ref _KiwiRemoveConstraintDone, SymbolMap.KiwiRemoveConstraint));
+    private static IntPtr _KiwiAddEditVariable;
+    private static bool _KiwiAddEditVariableDone;
+    /// <inheritdoc cref="SymbolMap.KiwiAddEditVariable"/>
+    public static KiwiAddEditVariableFn KiwiAddEditVariable => (KiwiAddEditVariableFn)(_KiwiAddEditVariableDone ? _KiwiAddEditVariable : Resolve(ref _KiwiAddEditVariable, ref _KiwiAddEditVariableDone, SymbolMap.KiwiAddEditVariable));
+    private static IntPtr _KiwiRemoveEditVariable;
+    private static bool _KiwiRemoveEditVariableDone;
+    /// <inheritdoc cref="SymbolMap.KiwiRemoveEditVariable"/>
+    public static KiwiRemoveEditVariableFn KiwiRemoveEditVariable => (KiwiRemoveEditVariableFn)(_KiwiRemoveEditVariableDone ? _KiwiRemoveEditVariable : Resolve(ref _KiwiRemoveEditVariable, ref _KiwiRemoveEditVariableDone, SymbolMap.KiwiRemoveEditVariable));
+    private static IntPtr _KiwiSuggestValue;
+    private static bool _KiwiSuggestValueDone;
+    /// <inheritdoc cref="SymbolMap.KiwiSuggestValue"/>
+    public static KiwiSuggestValueFn KiwiSuggestValue => (KiwiSuggestValueFn)(_KiwiSuggestValueDone ? _KiwiSuggestValue : Resolve(ref _KiwiSuggestValue, ref _KiwiSuggestValueDone, SymbolMap.KiwiSuggestValue));
+    private static IntPtr _KiwiSolverDtor;
+    private static bool _KiwiSolverDtorDone;
+    /// <inheritdoc cref="SymbolMap.KiwiSolverDtor"/>
+    public static KiwiSolverDtorFn KiwiSolverDtor => (KiwiSolverDtorFn)(_KiwiSolverDtorDone ? _KiwiSolverDtor : Resolve(ref _KiwiSolverDtor, ref _KiwiSolverDtorDone, SymbolMap.KiwiSolverDtor));
+    private static IntPtr _NuiLayoutableDtor;
+    private static bool _NuiLayoutableDtorDone;
+    /// <inheritdoc cref="SymbolMap.NuiLayoutableDtor"/>
+    public static NuiLayoutableDtorFn NuiLayoutableDtor => (NuiLayoutableDtorFn)(_NuiLayoutableDtorDone ? _NuiLayoutableDtor : Resolve(ref _NuiLayoutableDtor, ref _NuiLayoutableDtorDone, SymbolMap.NuiLayoutableDtor));
     private static IntPtr _ReportCrashToUser;
     private static bool _ReportCrashToUserDone;
     /// <inheritdoc cref="SymbolMap.ReportCrashToUser"/>
@@ -7099,6 +7482,270 @@ public static unsafe class EngineFn
     private static bool _ListAddCAurPartDone;
     /// <inheritdoc cref="SymbolMap.ListAddCAurPart"/>
     public static ListAddCAurPartFn ListAddCAurPart => (ListAddCAurPartFn)(_ListAddCAurPartDone ? _ListAddCAurPart : Resolve(ref _ListAddCAurPart, ref _ListAddCAurPartDone, SymbolMap.ListAddCAurPart));
+    private static IntPtr _C2DALoad2DArray;
+    private static bool _C2DALoad2DArrayDone;
+    /// <inheritdoc cref="SymbolMap.C2DALoad2DArray"/>
+    public static C2DALoad2DArrayFn C2DALoad2DArray => (C2DALoad2DArrayFn)(_C2DALoad2DArrayDone ? _C2DALoad2DArray : Resolve(ref _C2DALoad2DArray, ref _C2DALoad2DArrayDone, SymbolMap.C2DALoad2DArray));
+    private static IntPtr _C2DAUnload2DArray;
+    private static bool _C2DAUnload2DArrayDone;
+    /// <inheritdoc cref="SymbolMap.C2DAUnload2DArray"/>
+    public static C2DAUnload2DArrayFn C2DAUnload2DArray => (C2DAUnload2DArrayFn)(_C2DAUnload2DArrayDone ? _C2DAUnload2DArray : Resolve(ref _C2DAUnload2DArray, ref _C2DAUnload2DArrayDone, SymbolMap.C2DAUnload2DArray));
+    private static IntPtr _C2DADtor;
+    private static bool _C2DADtorDone;
+    /// <inheritdoc cref="SymbolMap.C2DADtor"/>
+    public static C2DADtorFn C2DADtor => (C2DADtorFn)(_C2DADtorDone ? _C2DADtor : Resolve(ref _C2DADtor, ref _C2DADtorDone, SymbolMap.C2DADtor));
+    private static IntPtr _C2DAGetColumnIndex;
+    private static bool _C2DAGetColumnIndexDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetColumnIndex"/>
+    public static C2DAGetColumnIndexFn C2DAGetColumnIndex => (C2DAGetColumnIndexFn)(_C2DAGetColumnIndexDone ? _C2DAGetColumnIndex : Resolve(ref _C2DAGetColumnIndex, ref _C2DAGetColumnIndexDone, SymbolMap.C2DAGetColumnIndex));
+    private static IntPtr _C2DAGetRowIndex;
+    private static bool _C2DAGetRowIndexDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetRowIndex"/>
+    public static C2DAGetRowIndexFn C2DAGetRowIndex => (C2DAGetRowIndexFn)(_C2DAGetRowIndexDone ? _C2DAGetRowIndex : Resolve(ref _C2DAGetRowIndex, ref _C2DAGetRowIndexDone, SymbolMap.C2DAGetRowIndex));
+    private static IntPtr _C2DAGetINTEntryByIndex;
+    private static bool _C2DAGetINTEntryByIndexDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetINTEntryByIndex"/>
+    public static C2DAGetINTEntryByIndexFn C2DAGetINTEntryByIndex => (C2DAGetINTEntryByIndexFn)(_C2DAGetINTEntryByIndexDone ? _C2DAGetINTEntryByIndex : Resolve(ref _C2DAGetINTEntryByIndex, ref _C2DAGetINTEntryByIndexDone, SymbolMap.C2DAGetINTEntryByIndex));
+    private static IntPtr _C2DAGetINTEntryByRowLabel;
+    private static bool _C2DAGetINTEntryByRowLabelDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetINTEntryByRowLabel"/>
+    public static C2DAGetINTEntryByRowLabelFn C2DAGetINTEntryByRowLabel => (C2DAGetINTEntryByRowLabelFn)(_C2DAGetINTEntryByRowLabelDone ? _C2DAGetINTEntryByRowLabel : Resolve(ref _C2DAGetINTEntryByRowLabel, ref _C2DAGetINTEntryByRowLabelDone, SymbolMap.C2DAGetINTEntryByRowLabel));
+    private static IntPtr _C2DAGetFLOATEntryByIndex;
+    private static bool _C2DAGetFLOATEntryByIndexDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetFLOATEntryByIndex"/>
+    public static C2DAGetFLOATEntryByIndexFn C2DAGetFLOATEntryByIndex => (C2DAGetFLOATEntryByIndexFn)(_C2DAGetFLOATEntryByIndexDone ? _C2DAGetFLOATEntryByIndex : Resolve(ref _C2DAGetFLOATEntryByIndex, ref _C2DAGetFLOATEntryByIndexDone, SymbolMap.C2DAGetFLOATEntryByIndex));
+    private static IntPtr _C2DAGetFLOATEntry;
+    private static bool _C2DAGetFLOATEntryDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetFLOATEntry"/>
+    public static C2DAGetFLOATEntryFn C2DAGetFLOATEntry => (C2DAGetFLOATEntryFn)(_C2DAGetFLOATEntryDone ? _C2DAGetFLOATEntry : Resolve(ref _C2DAGetFLOATEntry, ref _C2DAGetFLOATEntryDone, SymbolMap.C2DAGetFLOATEntry));
+    private static IntPtr _C2DAGetFLOATEntryByLabel;
+    private static bool _C2DAGetFLOATEntryByLabelDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetFLOATEntryByLabel"/>
+    public static C2DAGetFLOATEntryByLabelFn C2DAGetFLOATEntryByLabel => (C2DAGetFLOATEntryByLabelFn)(_C2DAGetFLOATEntryByLabelDone ? _C2DAGetFLOATEntryByLabel : Resolve(ref _C2DAGetFLOATEntryByLabel, ref _C2DAGetFLOATEntryByLabelDone, SymbolMap.C2DAGetFLOATEntryByLabel));
+    private static IntPtr _C2DAGetFLOATEntryByRowLabel;
+    private static bool _C2DAGetFLOATEntryByRowLabelDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetFLOATEntryByRowLabel"/>
+    public static C2DAGetFLOATEntryByRowLabelFn C2DAGetFLOATEntryByRowLabel => (C2DAGetFLOATEntryByRowLabelFn)(_C2DAGetFLOATEntryByRowLabelDone ? _C2DAGetFLOATEntryByRowLabel : Resolve(ref _C2DAGetFLOATEntryByRowLabel, ref _C2DAGetFLOATEntryByRowLabelDone, SymbolMap.C2DAGetFLOATEntryByRowLabel));
+    private static IntPtr _C2DAGetCExoStringEntryByIndex;
+    private static bool _C2DAGetCExoStringEntryByIndexDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetCExoStringEntryByIndex"/>
+    public static C2DAGetCExoStringEntryByIndexFn C2DAGetCExoStringEntryByIndex => (C2DAGetCExoStringEntryByIndexFn)(_C2DAGetCExoStringEntryByIndexDone ? _C2DAGetCExoStringEntryByIndex : Resolve(ref _C2DAGetCExoStringEntryByIndex, ref _C2DAGetCExoStringEntryByIndexDone, SymbolMap.C2DAGetCExoStringEntryByIndex));
+    private static IntPtr _C2DAGetCExoStringEntryByLabel;
+    private static bool _C2DAGetCExoStringEntryByLabelDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetCExoStringEntryByLabel"/>
+    public static C2DAGetCExoStringEntryByLabelFn C2DAGetCExoStringEntryByLabel => (C2DAGetCExoStringEntryByLabelFn)(_C2DAGetCExoStringEntryByLabelDone ? _C2DAGetCExoStringEntryByLabel : Resolve(ref _C2DAGetCExoStringEntryByLabel, ref _C2DAGetCExoStringEntryByLabelDone, SymbolMap.C2DAGetCExoStringEntryByLabel));
+    private static IntPtr _C2DAGetCExoStringEntryByRowLabel;
+    private static bool _C2DAGetCExoStringEntryByRowLabelDone;
+    /// <inheritdoc cref="SymbolMap.C2DAGetCExoStringEntryByRowLabel"/>
+    public static C2DAGetCExoStringEntryByRowLabelFn C2DAGetCExoStringEntryByRowLabel => (C2DAGetCExoStringEntryByRowLabelFn)(_C2DAGetCExoStringEntryByRowLabelDone ? _C2DAGetCExoStringEntryByRowLabel : Resolve(ref _C2DAGetCExoStringEntryByRowLabel, ref _C2DAGetCExoStringEntryByRowLabelDone, SymbolMap.C2DAGetCExoStringEntryByRowLabel));
+    private static IntPtr _ResManAddOverride;
+    private static bool _ResManAddOverrideDone;
+    /// <inheritdoc cref="SymbolMap.ResManAddOverride"/>
+    public static ResManAddOverrideFn ResManAddOverride => (ResManAddOverrideFn)(_ResManAddOverrideDone ? _ResManAddOverride : Resolve(ref _ResManAddOverride, ref _ResManAddOverrideDone, SymbolMap.ResManAddOverride));
+    private static IntPtr _ResManRemoveOverride;
+    private static bool _ResManRemoveOverrideDone;
+    /// <inheritdoc cref="SymbolMap.ResManRemoveOverride"/>
+    public static ResManRemoveOverrideFn ResManRemoveOverride => (ResManRemoveOverrideFn)(_ResManRemoveOverrideDone ? _ResManRemoveOverride : Resolve(ref _ResManRemoveOverride, ref _ResManRemoveOverrideDone, SymbolMap.ResManRemoveOverride));
+    private static IntPtr _ResManClearOverrides;
+    private static bool _ResManClearOverridesDone;
+    /// <inheritdoc cref="SymbolMap.ResManClearOverrides"/>
+    public static ResManClearOverridesFn ResManClearOverrides => (ResManClearOverridesFn)(_ResManClearOverridesDone ? _ResManClearOverrides : Resolve(ref _ResManClearOverrides, ref _ResManClearOverridesDone, SymbolMap.ResManClearOverrides));
+    private static IntPtr _KeyTableFindKey;
+    private static bool _KeyTableFindKeyDone;
+    /// <inheritdoc cref="SymbolMap.KeyTableFindKey"/>
+    public static KeyTableFindKeyFn KeyTableFindKey => (KeyTableFindKeyFn)(_KeyTableFindKeyDone ? _KeyTableFindKey : Resolve(ref _KeyTableFindKey, ref _KeyTableFindKeyDone, SymbolMap.KeyTableFindKey));
+    private static IntPtr _KeyTableRebuildTable;
+    private static bool _KeyTableRebuildTableDone;
+    /// <inheritdoc cref="SymbolMap.KeyTableRebuildTable"/>
+    public static KeyTableRebuildTableFn KeyTableRebuildTable => (KeyTableRebuildTableFn)(_KeyTableRebuildTableDone ? _KeyTableRebuildTable : Resolve(ref _KeyTableRebuildTable, ref _KeyTableRebuildTableDone, SymbolMap.KeyTableRebuildTable));
+    private static IntPtr _KeyTableBuildNewTable;
+    private static bool _KeyTableBuildNewTableDone;
+    /// <inheritdoc cref="SymbolMap.KeyTableBuildNewTable"/>
+    public static KeyTableBuildNewTableFn KeyTableBuildNewTable => (KeyTableBuildNewTableFn)(_KeyTableBuildNewTableDone ? _KeyTableBuildNewTable : Resolve(ref _KeyTableBuildNewTable, ref _KeyTableBuildNewTableDone, SymbolMap.KeyTableBuildNewTable));
+    private static IntPtr _KeyTableDestroyTable;
+    private static bool _KeyTableDestroyTableDone;
+    /// <inheritdoc cref="SymbolMap.KeyTableDestroyTable"/>
+    public static KeyTableDestroyTableFn KeyTableDestroyTable => (KeyTableDestroyTableFn)(_KeyTableDestroyTableDone ? _KeyTableDestroyTable : Resolve(ref _KeyTableDestroyTable, ref _KeyTableDestroyTableDone, SymbolMap.KeyTableDestroyTable));
+    private static IntPtr _Sqlite3ColumnInt64;
+    private static bool _Sqlite3ColumnInt64Done;
+    /// <inheritdoc cref="SymbolMap.Sqlite3ColumnInt64"/>
+    public static Sqlite3ColumnInt64Fn Sqlite3ColumnInt64 => (Sqlite3ColumnInt64Fn)(_Sqlite3ColumnInt64Done ? _Sqlite3ColumnInt64 : Resolve(ref _Sqlite3ColumnInt64, ref _Sqlite3ColumnInt64Done, SymbolMap.Sqlite3ColumnInt64));
+    private static IntPtr _CreatureLookAt;
+    private static bool _CreatureLookAtDone;
+    /// <inheritdoc cref="SymbolMap.CreatureLookAt"/>
+    public static CreatureLookAtFn CreatureLookAt => (CreatureLookAtFn)(_CreatureLookAtDone ? _CreatureLookAt : Resolve(ref _CreatureLookAt, ref _CreatureLookAtDone, SymbolMap.CreatureLookAt));
+    private static IntPtr _ObjSetWind;
+    private static bool _ObjSetWindDone;
+    /// <inheritdoc cref="SymbolMap.ObjSetWind"/>
+    public static ObjSetWindFn ObjSetWind => (ObjSetWindFn)(_ObjSetWindDone ? _ObjSetWind : Resolve(ref _ObjSetWind, ref _ObjSetWindDone, SymbolMap.ObjSetWind));
+    private static IntPtr _TlkFetchInternal;
+    private static bool _TlkFetchInternalDone;
+    /// <inheritdoc cref="SymbolMap.TlkFetchInternal"/>
+    public static TlkFetchInternalFn TlkFetchInternal => (TlkFetchInternalFn)(_TlkFetchInternalDone ? _TlkFetchInternal : Resolve(ref _TlkFetchInternal, ref _TlkFetchInternalDone, SymbolMap.TlkFetchInternal));
+    private static IntPtr _TlkParseStr;
+    private static bool _TlkParseStrDone;
+    /// <inheritdoc cref="SymbolMap.TlkParseStr"/>
+    public static TlkParseStrFn TlkParseStr => (TlkParseStrFn)(_TlkParseStrDone ? _TlkParseStr : Resolve(ref _TlkParseStr, ref _TlkParseStrDone, SymbolMap.TlkParseStr));
+    private static IntPtr _TlkOpenFile;
+    private static bool _TlkOpenFileDone;
+    /// <inheritdoc cref="SymbolMap.TlkOpenFile"/>
+    public static TlkOpenFileFn TlkOpenFile => (TlkOpenFileFn)(_TlkOpenFileDone ? _TlkOpenFile : Resolve(ref _TlkOpenFile, ref _TlkOpenFileDone, SymbolMap.TlkOpenFile));
+    private static IntPtr _TlkOpenFileInternal;
+    private static bool _TlkOpenFileInternalDone;
+    /// <inheritdoc cref="SymbolMap.TlkOpenFileInternal"/>
+    public static TlkOpenFileInternalFn TlkOpenFileInternal => (TlkOpenFileInternalFn)(_TlkOpenFileInternalDone ? _TlkOpenFileInternal : Resolve(ref _TlkOpenFileInternal, ref _TlkOpenFileInternalDone, SymbolMap.TlkOpenFileInternal));
+    private static IntPtr _TlkCloseFile;
+    private static bool _TlkCloseFileDone;
+    /// <inheritdoc cref="SymbolMap.TlkCloseFile"/>
+    public static TlkCloseFileFn TlkCloseFile => (TlkCloseFileFn)(_TlkCloseFileDone ? _TlkCloseFile : Resolve(ref _TlkCloseFile, ref _TlkCloseFileDone, SymbolMap.TlkCloseFile));
+    private static IntPtr _TlkDtor;
+    private static bool _TlkDtorDone;
+    /// <inheritdoc cref="SymbolMap.TlkDtor"/>
+    public static TlkDtorFn TlkDtor => (TlkDtorFn)(_TlkDtorDone ? _TlkDtor : Resolve(ref _TlkDtor, ref _TlkDtorDone, SymbolMap.TlkDtor));
+    private static IntPtr _ExoFileGetSize;
+    private static bool _ExoFileGetSizeDone;
+    /// <inheritdoc cref="SymbolMap.ExoFileGetSize"/>
+    public static ExoFileGetSizeFn ExoFileGetSize => (ExoFileGetSizeFn)(_ExoFileGetSizeDone ? _ExoFileGetSize : Resolve(ref _ExoFileGetSize, ref _ExoFileGetSizeDone, SymbolMap.ExoFileGetSize));
+    private static IntPtr _ExoFileSeekBeginning;
+    private static bool _ExoFileSeekBeginningDone;
+    /// <inheritdoc cref="SymbolMap.ExoFileSeekBeginning"/>
+    public static ExoFileSeekBeginningFn ExoFileSeekBeginning => (ExoFileSeekBeginningFn)(_ExoFileSeekBeginningDone ? _ExoFileSeekBeginning : Resolve(ref _ExoFileSeekBeginning, ref _ExoFileSeekBeginningDone, SymbolMap.ExoFileSeekBeginning));
+    private static IntPtr _ExoFileRead;
+    private static bool _ExoFileReadDone;
+    /// <inheritdoc cref="SymbolMap.ExoFileRead"/>
+    public static ExoFileReadFn ExoFileRead => (ExoFileReadFn)(_ExoFileReadDone ? _ExoFileRead : Resolve(ref _ExoFileRead, ref _ExoFileReadDone, SymbolMap.ExoFileRead));
+    private static IntPtr _GameObjectArrayGetGameObject;
+    private static bool _GameObjectArrayGetGameObjectDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayGetGameObject"/>
+    public static GameObjectArrayGetGameObjectFn GameObjectArrayGetGameObject => (GameObjectArrayGetGameObjectFn)(_GameObjectArrayGetGameObjectDone ? _GameObjectArrayGetGameObject : Resolve(ref _GameObjectArrayGetGameObject, ref _GameObjectArrayGetGameObjectDone, SymbolMap.GameObjectArrayGetGameObject));
+    private static IntPtr _GameObjectArrayAddExternal;
+    private static bool _GameObjectArrayAddExternalDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayAddExternal"/>
+    public static GameObjectArrayAddExternalFn GameObjectArrayAddExternal => (GameObjectArrayAddExternalFn)(_GameObjectArrayAddExternalDone ? _GameObjectArrayAddExternal : Resolve(ref _GameObjectArrayAddExternal, ref _GameObjectArrayAddExternalDone, SymbolMap.GameObjectArrayAddExternal));
+    private static IntPtr _GameObjectArrayAddAtPos;
+    private static bool _GameObjectArrayAddAtPosDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayAddAtPos"/>
+    public static GameObjectArrayAddAtPosFn GameObjectArrayAddAtPos => (GameObjectArrayAddAtPosFn)(_GameObjectArrayAddAtPosDone ? _GameObjectArrayAddAtPos : Resolve(ref _GameObjectArrayAddAtPos, ref _GameObjectArrayAddAtPosDone, SymbolMap.GameObjectArrayAddAtPos));
+    private static IntPtr _GameObjectArrayAddCharAtPos;
+    private static bool _GameObjectArrayAddCharAtPosDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayAddCharAtPos"/>
+    public static GameObjectArrayAddCharAtPosFn GameObjectArrayAddCharAtPos => (GameObjectArrayAddCharAtPosFn)(_GameObjectArrayAddCharAtPosDone ? _GameObjectArrayAddCharAtPos : Resolve(ref _GameObjectArrayAddCharAtPos, ref _GameObjectArrayAddCharAtPosDone, SymbolMap.GameObjectArrayAddCharAtPos));
+    private static IntPtr _GameObjectArrayDeleteId;
+    private static bool _GameObjectArrayDeleteIdDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayDeleteId"/>
+    public static GameObjectArrayDeleteIdFn GameObjectArrayDeleteId => (GameObjectArrayDeleteIdFn)(_GameObjectArrayDeleteIdDone ? _GameObjectArrayDeleteId : Resolve(ref _GameObjectArrayDeleteId, ref _GameObjectArrayDeleteIdDone, SymbolMap.GameObjectArrayDeleteId));
+    private static IntPtr _GameObjectArrayClean;
+    private static bool _GameObjectArrayCleanDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayClean"/>
+    public static GameObjectArrayCleanFn GameObjectArrayClean => (GameObjectArrayCleanFn)(_GameObjectArrayCleanDone ? _GameObjectArrayClean : Resolve(ref _GameObjectArrayClean, ref _GameObjectArrayCleanDone, SymbolMap.GameObjectArrayClean));
+    private static IntPtr _GameObjectArrayCtor;
+    private static bool _GameObjectArrayCtorDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayCtor"/>
+    public static GameObjectArrayCtorFn GameObjectArrayCtor => (GameObjectArrayCtorFn)(_GameObjectArrayCtorDone ? _GameObjectArrayCtor : Resolve(ref _GameObjectArrayCtor, ref _GameObjectArrayCtorDone, SymbolMap.GameObjectArrayCtor));
+    private static IntPtr _GameObjectArrayDtor;
+    private static bool _GameObjectArrayDtorDone;
+    /// <inheritdoc cref="SymbolMap.GameObjectArrayDtor"/>
+    public static GameObjectArrayDtorFn GameObjectArrayDtor => (GameObjectArrayDtorFn)(_GameObjectArrayDtorDone ? _GameObjectArrayDtor : Resolve(ref _GameObjectArrayDtor, ref _GameObjectArrayDtorDone, SymbolMap.GameObjectArrayDtor));
+    private static IntPtr _ResGffGetFieldByLabel;
+    private static bool _ResGffGetFieldByLabelDone;
+    /// <inheritdoc cref="SymbolMap.ResGffGetFieldByLabel"/>
+    public static ResGffGetFieldByLabelFn ResGffGetFieldByLabel => (ResGffGetFieldByLabelFn)(_ResGffGetFieldByLabelDone ? _ResGffGetFieldByLabel : Resolve(ref _ResGffGetFieldByLabel, ref _ResGffGetFieldByLabelDone, SymbolMap.ResGffGetFieldByLabel));
+    private static IntPtr _ResGffReleaseResource;
+    private static bool _ResGffReleaseResourceDone;
+    /// <inheritdoc cref="SymbolMap.ResGffReleaseResource"/>
+    public static ResGffReleaseResourceFn ResGffReleaseResource => (ResGffReleaseResourceFn)(_ResGffReleaseResourceDone ? _ResGffReleaseResource : Resolve(ref _ResGffReleaseResource, ref _ResGffReleaseResourceDone, SymbolMap.ResGffReleaseResource));
+    private static IntPtr _ResGffOnResourceFreed;
+    private static bool _ResGffOnResourceFreedDone;
+    /// <inheritdoc cref="SymbolMap.ResGffOnResourceFreed"/>
+    public static ResGffOnResourceFreedFn ResGffOnResourceFreed => (ResGffOnResourceFreedFn)(_ResGffOnResourceFreedDone ? _ResGffOnResourceFreed : Resolve(ref _ResGffOnResourceFreed, ref _ResGffOnResourceFreedDone, SymbolMap.ResGffOnResourceFreed));
+    private static IntPtr _ResGffOnResourceServiced;
+    private static bool _ResGffOnResourceServicedDone;
+    /// <inheritdoc cref="SymbolMap.ResGffOnResourceServiced"/>
+    public static ResGffOnResourceServicedFn ResGffOnResourceServiced => (ResGffOnResourceServicedFn)(_ResGffOnResourceServicedDone ? _ResGffOnResourceServiced : Resolve(ref _ResGffOnResourceServiced, ref _ResGffOnResourceServicedDone, SymbolMap.ResGffOnResourceServiced));
+    private static IntPtr _ResGffGetDataFromFile;
+    private static bool _ResGffGetDataFromFileDone;
+    /// <inheritdoc cref="SymbolMap.ResGffGetDataFromFile"/>
+    public static ResGffGetDataFromFileFn ResGffGetDataFromFile => (ResGffGetDataFromFileFn)(_ResGffGetDataFromFileDone ? _ResGffGetDataFromFile : Resolve(ref _ResGffGetDataFromFile, ref _ResGffGetDataFromFileDone, SymbolMap.ResGffGetDataFromFile));
+    private static IntPtr _ResGffGetDataFromPointer;
+    private static bool _ResGffGetDataFromPointerDone;
+    /// <inheritdoc cref="SymbolMap.ResGffGetDataFromPointer"/>
+    public static ResGffGetDataFromPointerFn ResGffGetDataFromPointer => (ResGffGetDataFromPointerFn)(_ResGffGetDataFromPointerDone ? _ResGffGetDataFromPointer : Resolve(ref _ResGffGetDataFromPointer, ref _ResGffGetDataFromPointerDone, SymbolMap.ResGffGetDataFromPointer));
+    private static IntPtr _ResGffInitializeForWriting;
+    private static bool _ResGffInitializeForWritingDone;
+    /// <inheritdoc cref="SymbolMap.ResGffInitializeForWriting"/>
+    public static ResGffInitializeForWritingFn ResGffInitializeForWriting => (ResGffInitializeForWritingFn)(_ResGffInitializeForWritingDone ? _ResGffInitializeForWriting : Resolve(ref _ResGffInitializeForWriting, ref _ResGffInitializeForWritingDone, SymbolMap.ResGffInitializeForWriting));
+    private static IntPtr _ResGffDtor;
+    private static bool _ResGffDtorDone;
+    /// <inheritdoc cref="SymbolMap.ResGffDtor"/>
+    public static ResGffDtorFn ResGffDtor => (ResGffDtorFn)(_ResGffDtorDone ? _ResGffDtor : Resolve(ref _ResGffDtor, ref _ResGffDtorDone, SymbolMap.ResGffDtor));
+    private static IntPtr _WalkMeshComputeHeight;
+    private static bool _WalkMeshComputeHeightDone;
+    /// <inheritdoc cref="SymbolMap.WalkMeshComputeHeight"/>
+    public static WalkMeshComputeHeightFn WalkMeshComputeHeight => (WalkMeshComputeHeightFn)(_WalkMeshComputeHeightDone ? _WalkMeshComputeHeight : Resolve(ref _WalkMeshComputeHeight, ref _WalkMeshComputeHeightDone, SymbolMap.WalkMeshComputeHeight));
+    private static IntPtr _WalkMeshFindTriangle;
+    private static bool _WalkMeshFindTriangleDone;
+    /// <inheritdoc cref="SymbolMap.WalkMeshFindTriangle"/>
+    public static WalkMeshFindTriangleFn WalkMeshFindTriangle => (WalkMeshFindTriangleFn)(_WalkMeshFindTriangleDone ? _WalkMeshFindTriangle : Resolve(ref _WalkMeshFindTriangle, ref _WalkMeshFindTriangleDone, SymbolMap.WalkMeshFindTriangle));
+    private static IntPtr _WalkMeshCheckAabbOneWay;
+    private static bool _WalkMeshCheckAabbOneWayDone;
+    /// <inheritdoc cref="SymbolMap.WalkMeshCheckAabbOneWay"/>
+    public static WalkMeshCheckAabbOneWayFn WalkMeshCheckAabbOneWay => (WalkMeshCheckAabbOneWayFn)(_WalkMeshCheckAabbOneWayDone ? _WalkMeshCheckAabbOneWay : Resolve(ref _WalkMeshCheckAabbOneWay, ref _WalkMeshCheckAabbOneWayDone, SymbolMap.WalkMeshCheckAabbOneWay));
+    private static IntPtr _WalkMeshGetLosMaterials;
+    private static bool _WalkMeshGetLosMaterialsDone;
+    /// <inheritdoc cref="SymbolMap.WalkMeshGetLosMaterials"/>
+    public static WalkMeshGetLosMaterialsFn WalkMeshGetLosMaterials => (WalkMeshGetLosMaterialsFn)(_WalkMeshGetLosMaterialsDone ? _WalkMeshGetLosMaterials : Resolve(ref _WalkMeshGetLosMaterials, ref _WalkMeshGetLosMaterialsDone, SymbolMap.WalkMeshGetLosMaterials));
+    private static IntPtr _WalkMeshLoad;
+    private static bool _WalkMeshLoadDone;
+    /// <inheritdoc cref="SymbolMap.WalkMeshLoad"/>
+    public static WalkMeshLoadFn WalkMeshLoad => (WalkMeshLoadFn)(_WalkMeshLoadDone ? _WalkMeshLoad : Resolve(ref _WalkMeshLoad, ref _WalkMeshLoadDone, SymbolMap.WalkMeshLoad));
+    private static IntPtr _WalkMeshLoadDefault;
+    private static bool _WalkMeshLoadDefaultDone;
+    /// <inheritdoc cref="SymbolMap.WalkMeshLoadDefault"/>
+    public static WalkMeshLoadDefaultFn WalkMeshLoadDefault => (WalkMeshLoadDefaultFn)(_WalkMeshLoadDefaultDone ? _WalkMeshLoadDefault : Resolve(ref _WalkMeshLoadDefault, ref _WalkMeshLoadDefaultDone, SymbolMap.WalkMeshLoadDefault));
+    private static IntPtr _WalkMeshDtor;
+    private static bool _WalkMeshDtorDone;
+    /// <inheritdoc cref="SymbolMap.WalkMeshDtor"/>
+    public static WalkMeshDtorFn WalkMeshDtor => (WalkMeshDtorFn)(_WalkMeshDtorDone ? _WalkMeshDtor : Resolve(ref _WalkMeshDtor, ref _WalkMeshDtorDone, SymbolMap.WalkMeshDtor));
+    private static IntPtr _PanelAreaMapLoadIcons;
+    private static bool _PanelAreaMapLoadIconsDone;
+    /// <inheritdoc cref="SymbolMap.PanelAreaMapLoadIcons"/>
+    public static PanelAreaMapLoadIconsFn PanelAreaMapLoadIcons => (PanelAreaMapLoadIconsFn)(_PanelAreaMapLoadIconsDone ? _PanelAreaMapLoadIcons : Resolve(ref _PanelAreaMapLoadIcons, ref _PanelAreaMapLoadIconsDone, SymbolMap.PanelAreaMapLoadIcons));
+    private static IntPtr _PanelAreaMapRefreshDisplay;
+    private static bool _PanelAreaMapRefreshDisplayDone;
+    /// <inheritdoc cref="SymbolMap.PanelAreaMapRefreshDisplay"/>
+    public static PanelAreaMapRefreshDisplayFn PanelAreaMapRefreshDisplay => (PanelAreaMapRefreshDisplayFn)(_PanelAreaMapRefreshDisplayDone ? _PanelAreaMapRefreshDisplay : Resolve(ref _PanelAreaMapRefreshDisplay, ref _PanelAreaMapRefreshDisplayDone, SymbolMap.PanelAreaMapRefreshDisplay));
+    private static IntPtr _NetCrcBlock;
+    private static bool _NetCrcBlockDone;
+    /// <inheritdoc cref="SymbolMap.NetCrcBlock"/>
+    public static NetCrcBlockFn NetCrcBlock => (NetCrcBlockFn)(_NetCrcBlockDone ? _NetCrcBlock : Resolve(ref _NetCrcBlock, ref _NetCrcBlockDone, SymbolMap.NetCrcBlock));
+    private static IntPtr _NetUncompressMessage;
+    private static bool _NetUncompressMessageDone;
+    /// <inheritdoc cref="SymbolMap.NetUncompressMessage"/>
+    public static NetUncompressMessageFn NetUncompressMessage => (NetUncompressMessageFn)(_NetUncompressMessageDone ? _NetUncompressMessage : Resolve(ref _NetUncompressMessage, ref _NetUncompressMessageDone, SymbolMap.NetUncompressMessage));
+    private static IntPtr _BubbleBumpAll;
+    private static bool _BubbleBumpAllDone;
+    /// <inheritdoc cref="SymbolMap.BubbleBumpAll"/>
+    public static BubbleBumpAllFn BubbleBumpAll => (BubbleBumpAllFn)(_BubbleBumpAllDone ? _BubbleBumpAll : Resolve(ref _BubbleBumpAll, ref _BubbleBumpAllDone, SymbolMap.BubbleBumpAll));
+    private static IntPtr _GuiPanelSetPosScreenVec;
+    private static bool _GuiPanelSetPosScreenVecDone;
+    /// <inheritdoc cref="SymbolMap.GuiPanelSetPosScreenVec"/>
+    public static GuiPanelSetPosScreenVecFn GuiPanelSetPosScreenVec => (GuiPanelSetPosScreenVecFn)(_GuiPanelSetPosScreenVecDone ? _GuiPanelSetPosScreenVec : Resolve(ref _GuiPanelSetPosScreenVec, ref _GuiPanelSetPosScreenVecDone, SymbolMap.GuiPanelSetPosScreenVec));
+    private static IntPtr _GuiManCleanupDangling;
+    private static bool _GuiManCleanupDanglingDone;
+    /// <inheritdoc cref="SymbolMap.GuiManCleanupDangling"/>
+    public static GuiManCleanupDanglingFn GuiManCleanupDangling => (GuiManCleanupDanglingFn)(_GuiManCleanupDanglingDone ? _GuiManCleanupDangling : Resolve(ref _GuiManCleanupDangling, ref _GuiManCleanupDanglingDone, SymbolMap.GuiManCleanupDangling));
+    private static IntPtr _GuiManAddPanel;
+    private static bool _GuiManAddPanelDone;
+    /// <inheritdoc cref="SymbolMap.GuiManAddPanel"/>
+    public static GuiManAddPanelFn GuiManAddPanel => (GuiManAddPanelFn)(_GuiManAddPanelDone ? _GuiManAddPanel : Resolve(ref _GuiManAddPanel, ref _GuiManAddPanelDone, SymbolMap.GuiManAddPanel));
+    private static IntPtr _GuiManRemovePanel;
+    private static bool _GuiManRemovePanelDone;
+    /// <inheritdoc cref="SymbolMap.GuiManRemovePanel"/>
+    public static GuiManRemovePanelFn GuiManRemovePanel => (GuiManRemovePanelFn)(_GuiManRemovePanelDone ? _GuiManRemovePanel : Resolve(ref _GuiManRemovePanel, ref _GuiManRemovePanelDone, SymbolMap.GuiManRemovePanel));
+    private static IntPtr _FeedbackHitCheck;
+    private static bool _FeedbackHitCheckDone;
+    /// <inheritdoc cref="SymbolMap.FeedbackHitCheck"/>
+    public static FeedbackHitCheckFn FeedbackHitCheck => (FeedbackHitCheckFn)(_FeedbackHitCheckDone ? _FeedbackHitCheck : Resolve(ref _FeedbackHitCheck, ref _FeedbackHitCheckDone, SymbolMap.FeedbackHitCheck));
 }
 
 /// <summary>Typed hook installs, one pair per <c>[Fn]</c> symbol.</summary>
@@ -9270,6 +9917,48 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.KiwiOptimize"/>; returns the slot holding the next layer, or null.</summary>
     public static KiwiOptimizeFn* ChainKiwiOptimize(this HookService h, KiwiOptimizeFn handler, int priority) =>
         (KiwiOptimizeFn*)h.Chain(SymbolMap.KiwiOptimize, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KiwiAddConstraint"/>; returns the original, or null.</summary>
+    public static KiwiAddConstraintFn InstallKiwiAddConstraint(this HookService h, KiwiAddConstraintFn handler) =>
+        (KiwiAddConstraintFn)h.Install(SymbolMap.KiwiAddConstraint, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KiwiAddConstraint"/>; returns the slot holding the next layer, or null.</summary>
+    public static KiwiAddConstraintFn* ChainKiwiAddConstraint(this HookService h, KiwiAddConstraintFn handler, int priority) =>
+        (KiwiAddConstraintFn*)h.Chain(SymbolMap.KiwiAddConstraint, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KiwiRemoveConstraint"/>; returns the original, or null.</summary>
+    public static KiwiRemoveConstraintFn InstallKiwiRemoveConstraint(this HookService h, KiwiRemoveConstraintFn handler) =>
+        (KiwiRemoveConstraintFn)h.Install(SymbolMap.KiwiRemoveConstraint, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KiwiRemoveConstraint"/>; returns the slot holding the next layer, or null.</summary>
+    public static KiwiRemoveConstraintFn* ChainKiwiRemoveConstraint(this HookService h, KiwiRemoveConstraintFn handler, int priority) =>
+        (KiwiRemoveConstraintFn*)h.Chain(SymbolMap.KiwiRemoveConstraint, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KiwiAddEditVariable"/>; returns the original, or null.</summary>
+    public static KiwiAddEditVariableFn InstallKiwiAddEditVariable(this HookService h, KiwiAddEditVariableFn handler) =>
+        (KiwiAddEditVariableFn)h.Install(SymbolMap.KiwiAddEditVariable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KiwiAddEditVariable"/>; returns the slot holding the next layer, or null.</summary>
+    public static KiwiAddEditVariableFn* ChainKiwiAddEditVariable(this HookService h, KiwiAddEditVariableFn handler, int priority) =>
+        (KiwiAddEditVariableFn*)h.Chain(SymbolMap.KiwiAddEditVariable, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KiwiRemoveEditVariable"/>; returns the original, or null.</summary>
+    public static KiwiRemoveEditVariableFn InstallKiwiRemoveEditVariable(this HookService h, KiwiRemoveEditVariableFn handler) =>
+        (KiwiRemoveEditVariableFn)h.Install(SymbolMap.KiwiRemoveEditVariable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KiwiRemoveEditVariable"/>; returns the slot holding the next layer, or null.</summary>
+    public static KiwiRemoveEditVariableFn* ChainKiwiRemoveEditVariable(this HookService h, KiwiRemoveEditVariableFn handler, int priority) =>
+        (KiwiRemoveEditVariableFn*)h.Chain(SymbolMap.KiwiRemoveEditVariable, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KiwiSuggestValue"/>; returns the original, or null.</summary>
+    public static KiwiSuggestValueFn InstallKiwiSuggestValue(this HookService h, KiwiSuggestValueFn handler) =>
+        (KiwiSuggestValueFn)h.Install(SymbolMap.KiwiSuggestValue, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KiwiSuggestValue"/>; returns the slot holding the next layer, or null.</summary>
+    public static KiwiSuggestValueFn* ChainKiwiSuggestValue(this HookService h, KiwiSuggestValueFn handler, int priority) =>
+        (KiwiSuggestValueFn*)h.Chain(SymbolMap.KiwiSuggestValue, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KiwiSolverDtor"/>; returns the original, or null.</summary>
+    public static KiwiSolverDtorFn InstallKiwiSolverDtor(this HookService h, KiwiSolverDtorFn handler) =>
+        (KiwiSolverDtorFn)h.Install(SymbolMap.KiwiSolverDtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KiwiSolverDtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static KiwiSolverDtorFn* ChainKiwiSolverDtor(this HookService h, KiwiSolverDtorFn handler, int priority) =>
+        (KiwiSolverDtorFn*)h.Chain(SymbolMap.KiwiSolverDtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.NuiLayoutableDtor"/>; returns the original, or null.</summary>
+    public static NuiLayoutableDtorFn InstallNuiLayoutableDtor(this HookService h, NuiLayoutableDtorFn handler) =>
+        (NuiLayoutableDtorFn)h.Install(SymbolMap.NuiLayoutableDtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.NuiLayoutableDtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static NuiLayoutableDtorFn* ChainNuiLayoutableDtor(this HookService h, NuiLayoutableDtorFn handler, int priority) =>
+        (NuiLayoutableDtorFn*)h.Chain(SymbolMap.NuiLayoutableDtor, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ReportCrashToUser"/>; returns the original, or null.</summary>
     public static ReportCrashToUserFn InstallReportCrashToUser(this HookService h, ReportCrashToUserFn handler) =>
         (ReportCrashToUserFn)h.Install(SymbolMap.ReportCrashToUser, (IntPtr)handler);
@@ -10434,4 +11123,400 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.ListAddCAurPart"/>; returns the slot holding the next layer, or null.</summary>
     public static ListAddCAurPartFn* ChainListAddCAurPart(this HookService h, ListAddCAurPartFn handler, int priority) =>
         (ListAddCAurPartFn*)h.Chain(SymbolMap.ListAddCAurPart, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DALoad2DArray"/>; returns the original, or null.</summary>
+    public static C2DALoad2DArrayFn InstallC2DALoad2DArray(this HookService h, C2DALoad2DArrayFn handler) =>
+        (C2DALoad2DArrayFn)h.Install(SymbolMap.C2DALoad2DArray, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DALoad2DArray"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DALoad2DArrayFn* ChainC2DALoad2DArray(this HookService h, C2DALoad2DArrayFn handler, int priority) =>
+        (C2DALoad2DArrayFn*)h.Chain(SymbolMap.C2DALoad2DArray, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAUnload2DArray"/>; returns the original, or null.</summary>
+    public static C2DAUnload2DArrayFn InstallC2DAUnload2DArray(this HookService h, C2DAUnload2DArrayFn handler) =>
+        (C2DAUnload2DArrayFn)h.Install(SymbolMap.C2DAUnload2DArray, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAUnload2DArray"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAUnload2DArrayFn* ChainC2DAUnload2DArray(this HookService h, C2DAUnload2DArrayFn handler, int priority) =>
+        (C2DAUnload2DArrayFn*)h.Chain(SymbolMap.C2DAUnload2DArray, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DADtor"/>; returns the original, or null.</summary>
+    public static C2DADtorFn InstallC2DADtor(this HookService h, C2DADtorFn handler) =>
+        (C2DADtorFn)h.Install(SymbolMap.C2DADtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DADtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DADtorFn* ChainC2DADtor(this HookService h, C2DADtorFn handler, int priority) =>
+        (C2DADtorFn*)h.Chain(SymbolMap.C2DADtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetColumnIndex"/>; returns the original, or null.</summary>
+    public static C2DAGetColumnIndexFn InstallC2DAGetColumnIndex(this HookService h, C2DAGetColumnIndexFn handler) =>
+        (C2DAGetColumnIndexFn)h.Install(SymbolMap.C2DAGetColumnIndex, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetColumnIndex"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetColumnIndexFn* ChainC2DAGetColumnIndex(this HookService h, C2DAGetColumnIndexFn handler, int priority) =>
+        (C2DAGetColumnIndexFn*)h.Chain(SymbolMap.C2DAGetColumnIndex, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetRowIndex"/>; returns the original, or null.</summary>
+    public static C2DAGetRowIndexFn InstallC2DAGetRowIndex(this HookService h, C2DAGetRowIndexFn handler) =>
+        (C2DAGetRowIndexFn)h.Install(SymbolMap.C2DAGetRowIndex, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetRowIndex"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetRowIndexFn* ChainC2DAGetRowIndex(this HookService h, C2DAGetRowIndexFn handler, int priority) =>
+        (C2DAGetRowIndexFn*)h.Chain(SymbolMap.C2DAGetRowIndex, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetINTEntryByIndex"/>; returns the original, or null.</summary>
+    public static C2DAGetINTEntryByIndexFn InstallC2DAGetINTEntryByIndex(this HookService h, C2DAGetINTEntryByIndexFn handler) =>
+        (C2DAGetINTEntryByIndexFn)h.Install(SymbolMap.C2DAGetINTEntryByIndex, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetINTEntryByIndex"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetINTEntryByIndexFn* ChainC2DAGetINTEntryByIndex(this HookService h, C2DAGetINTEntryByIndexFn handler, int priority) =>
+        (C2DAGetINTEntryByIndexFn*)h.Chain(SymbolMap.C2DAGetINTEntryByIndex, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetINTEntryByRowLabel"/>; returns the original, or null.</summary>
+    public static C2DAGetINTEntryByRowLabelFn InstallC2DAGetINTEntryByRowLabel(this HookService h, C2DAGetINTEntryByRowLabelFn handler) =>
+        (C2DAGetINTEntryByRowLabelFn)h.Install(SymbolMap.C2DAGetINTEntryByRowLabel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetINTEntryByRowLabel"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetINTEntryByRowLabelFn* ChainC2DAGetINTEntryByRowLabel(this HookService h, C2DAGetINTEntryByRowLabelFn handler, int priority) =>
+        (C2DAGetINTEntryByRowLabelFn*)h.Chain(SymbolMap.C2DAGetINTEntryByRowLabel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetFLOATEntryByIndex"/>; returns the original, or null.</summary>
+    public static C2DAGetFLOATEntryByIndexFn InstallC2DAGetFLOATEntryByIndex(this HookService h, C2DAGetFLOATEntryByIndexFn handler) =>
+        (C2DAGetFLOATEntryByIndexFn)h.Install(SymbolMap.C2DAGetFLOATEntryByIndex, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetFLOATEntryByIndex"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetFLOATEntryByIndexFn* ChainC2DAGetFLOATEntryByIndex(this HookService h, C2DAGetFLOATEntryByIndexFn handler, int priority) =>
+        (C2DAGetFLOATEntryByIndexFn*)h.Chain(SymbolMap.C2DAGetFLOATEntryByIndex, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetFLOATEntry"/>; returns the original, or null.</summary>
+    public static C2DAGetFLOATEntryFn InstallC2DAGetFLOATEntry(this HookService h, C2DAGetFLOATEntryFn handler) =>
+        (C2DAGetFLOATEntryFn)h.Install(SymbolMap.C2DAGetFLOATEntry, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetFLOATEntry"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetFLOATEntryFn* ChainC2DAGetFLOATEntry(this HookService h, C2DAGetFLOATEntryFn handler, int priority) =>
+        (C2DAGetFLOATEntryFn*)h.Chain(SymbolMap.C2DAGetFLOATEntry, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetFLOATEntryByLabel"/>; returns the original, or null.</summary>
+    public static C2DAGetFLOATEntryByLabelFn InstallC2DAGetFLOATEntryByLabel(this HookService h, C2DAGetFLOATEntryByLabelFn handler) =>
+        (C2DAGetFLOATEntryByLabelFn)h.Install(SymbolMap.C2DAGetFLOATEntryByLabel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetFLOATEntryByLabel"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetFLOATEntryByLabelFn* ChainC2DAGetFLOATEntryByLabel(this HookService h, C2DAGetFLOATEntryByLabelFn handler, int priority) =>
+        (C2DAGetFLOATEntryByLabelFn*)h.Chain(SymbolMap.C2DAGetFLOATEntryByLabel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetFLOATEntryByRowLabel"/>; returns the original, or null.</summary>
+    public static C2DAGetFLOATEntryByRowLabelFn InstallC2DAGetFLOATEntryByRowLabel(this HookService h, C2DAGetFLOATEntryByRowLabelFn handler) =>
+        (C2DAGetFLOATEntryByRowLabelFn)h.Install(SymbolMap.C2DAGetFLOATEntryByRowLabel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetFLOATEntryByRowLabel"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetFLOATEntryByRowLabelFn* ChainC2DAGetFLOATEntryByRowLabel(this HookService h, C2DAGetFLOATEntryByRowLabelFn handler, int priority) =>
+        (C2DAGetFLOATEntryByRowLabelFn*)h.Chain(SymbolMap.C2DAGetFLOATEntryByRowLabel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetCExoStringEntryByIndex"/>; returns the original, or null.</summary>
+    public static C2DAGetCExoStringEntryByIndexFn InstallC2DAGetCExoStringEntryByIndex(this HookService h, C2DAGetCExoStringEntryByIndexFn handler) =>
+        (C2DAGetCExoStringEntryByIndexFn)h.Install(SymbolMap.C2DAGetCExoStringEntryByIndex, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetCExoStringEntryByIndex"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetCExoStringEntryByIndexFn* ChainC2DAGetCExoStringEntryByIndex(this HookService h, C2DAGetCExoStringEntryByIndexFn handler, int priority) =>
+        (C2DAGetCExoStringEntryByIndexFn*)h.Chain(SymbolMap.C2DAGetCExoStringEntryByIndex, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetCExoStringEntryByLabel"/>; returns the original, or null.</summary>
+    public static C2DAGetCExoStringEntryByLabelFn InstallC2DAGetCExoStringEntryByLabel(this HookService h, C2DAGetCExoStringEntryByLabelFn handler) =>
+        (C2DAGetCExoStringEntryByLabelFn)h.Install(SymbolMap.C2DAGetCExoStringEntryByLabel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetCExoStringEntryByLabel"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetCExoStringEntryByLabelFn* ChainC2DAGetCExoStringEntryByLabel(this HookService h, C2DAGetCExoStringEntryByLabelFn handler, int priority) =>
+        (C2DAGetCExoStringEntryByLabelFn*)h.Chain(SymbolMap.C2DAGetCExoStringEntryByLabel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.C2DAGetCExoStringEntryByRowLabel"/>; returns the original, or null.</summary>
+    public static C2DAGetCExoStringEntryByRowLabelFn InstallC2DAGetCExoStringEntryByRowLabel(this HookService h, C2DAGetCExoStringEntryByRowLabelFn handler) =>
+        (C2DAGetCExoStringEntryByRowLabelFn)h.Install(SymbolMap.C2DAGetCExoStringEntryByRowLabel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.C2DAGetCExoStringEntryByRowLabel"/>; returns the slot holding the next layer, or null.</summary>
+    public static C2DAGetCExoStringEntryByRowLabelFn* ChainC2DAGetCExoStringEntryByRowLabel(this HookService h, C2DAGetCExoStringEntryByRowLabelFn handler, int priority) =>
+        (C2DAGetCExoStringEntryByRowLabelFn*)h.Chain(SymbolMap.C2DAGetCExoStringEntryByRowLabel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManAddOverride"/>; returns the original, or null.</summary>
+    public static ResManAddOverrideFn InstallResManAddOverride(this HookService h, ResManAddOverrideFn handler) =>
+        (ResManAddOverrideFn)h.Install(SymbolMap.ResManAddOverride, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManAddOverride"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManAddOverrideFn* ChainResManAddOverride(this HookService h, ResManAddOverrideFn handler, int priority) =>
+        (ResManAddOverrideFn*)h.Chain(SymbolMap.ResManAddOverride, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManRemoveOverride"/>; returns the original, or null.</summary>
+    public static ResManRemoveOverrideFn InstallResManRemoveOverride(this HookService h, ResManRemoveOverrideFn handler) =>
+        (ResManRemoveOverrideFn)h.Install(SymbolMap.ResManRemoveOverride, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManRemoveOverride"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManRemoveOverrideFn* ChainResManRemoveOverride(this HookService h, ResManRemoveOverrideFn handler, int priority) =>
+        (ResManRemoveOverrideFn*)h.Chain(SymbolMap.ResManRemoveOverride, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResManClearOverrides"/>; returns the original, or null.</summary>
+    public static ResManClearOverridesFn InstallResManClearOverrides(this HookService h, ResManClearOverridesFn handler) =>
+        (ResManClearOverridesFn)h.Install(SymbolMap.ResManClearOverrides, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResManClearOverrides"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResManClearOverridesFn* ChainResManClearOverrides(this HookService h, ResManClearOverridesFn handler, int priority) =>
+        (ResManClearOverridesFn*)h.Chain(SymbolMap.ResManClearOverrides, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KeyTableFindKey"/>; returns the original, or null.</summary>
+    public static KeyTableFindKeyFn InstallKeyTableFindKey(this HookService h, KeyTableFindKeyFn handler) =>
+        (KeyTableFindKeyFn)h.Install(SymbolMap.KeyTableFindKey, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KeyTableFindKey"/>; returns the slot holding the next layer, or null.</summary>
+    public static KeyTableFindKeyFn* ChainKeyTableFindKey(this HookService h, KeyTableFindKeyFn handler, int priority) =>
+        (KeyTableFindKeyFn*)h.Chain(SymbolMap.KeyTableFindKey, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KeyTableRebuildTable"/>; returns the original, or null.</summary>
+    public static KeyTableRebuildTableFn InstallKeyTableRebuildTable(this HookService h, KeyTableRebuildTableFn handler) =>
+        (KeyTableRebuildTableFn)h.Install(SymbolMap.KeyTableRebuildTable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KeyTableRebuildTable"/>; returns the slot holding the next layer, or null.</summary>
+    public static KeyTableRebuildTableFn* ChainKeyTableRebuildTable(this HookService h, KeyTableRebuildTableFn handler, int priority) =>
+        (KeyTableRebuildTableFn*)h.Chain(SymbolMap.KeyTableRebuildTable, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KeyTableBuildNewTable"/>; returns the original, or null.</summary>
+    public static KeyTableBuildNewTableFn InstallKeyTableBuildNewTable(this HookService h, KeyTableBuildNewTableFn handler) =>
+        (KeyTableBuildNewTableFn)h.Install(SymbolMap.KeyTableBuildNewTable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KeyTableBuildNewTable"/>; returns the slot holding the next layer, or null.</summary>
+    public static KeyTableBuildNewTableFn* ChainKeyTableBuildNewTable(this HookService h, KeyTableBuildNewTableFn handler, int priority) =>
+        (KeyTableBuildNewTableFn*)h.Chain(SymbolMap.KeyTableBuildNewTable, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.KeyTableDestroyTable"/>; returns the original, or null.</summary>
+    public static KeyTableDestroyTableFn InstallKeyTableDestroyTable(this HookService h, KeyTableDestroyTableFn handler) =>
+        (KeyTableDestroyTableFn)h.Install(SymbolMap.KeyTableDestroyTable, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.KeyTableDestroyTable"/>; returns the slot holding the next layer, or null.</summary>
+    public static KeyTableDestroyTableFn* ChainKeyTableDestroyTable(this HookService h, KeyTableDestroyTableFn handler, int priority) =>
+        (KeyTableDestroyTableFn*)h.Chain(SymbolMap.KeyTableDestroyTable, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.Sqlite3ColumnInt64"/>; returns the original, or null.</summary>
+    public static Sqlite3ColumnInt64Fn InstallSqlite3ColumnInt64(this HookService h, Sqlite3ColumnInt64Fn handler) =>
+        (Sqlite3ColumnInt64Fn)h.Install(SymbolMap.Sqlite3ColumnInt64, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.Sqlite3ColumnInt64"/>; returns the slot holding the next layer, or null.</summary>
+    public static Sqlite3ColumnInt64Fn* ChainSqlite3ColumnInt64(this HookService h, Sqlite3ColumnInt64Fn handler, int priority) =>
+        (Sqlite3ColumnInt64Fn*)h.Chain(SymbolMap.Sqlite3ColumnInt64, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.CreatureLookAt"/>; returns the original, or null.</summary>
+    public static CreatureLookAtFn InstallCreatureLookAt(this HookService h, CreatureLookAtFn handler) =>
+        (CreatureLookAtFn)h.Install(SymbolMap.CreatureLookAt, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.CreatureLookAt"/>; returns the slot holding the next layer, or null.</summary>
+    public static CreatureLookAtFn* ChainCreatureLookAt(this HookService h, CreatureLookAtFn handler, int priority) =>
+        (CreatureLookAtFn*)h.Chain(SymbolMap.CreatureLookAt, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ObjSetWind"/>; returns the original, or null.</summary>
+    public static ObjSetWindFn InstallObjSetWind(this HookService h, ObjSetWindFn handler) =>
+        (ObjSetWindFn)h.Install(SymbolMap.ObjSetWind, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ObjSetWind"/>; returns the slot holding the next layer, or null.</summary>
+    public static ObjSetWindFn* ChainObjSetWind(this HookService h, ObjSetWindFn handler, int priority) =>
+        (ObjSetWindFn*)h.Chain(SymbolMap.ObjSetWind, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.TlkFetchInternal"/>; returns the original, or null.</summary>
+    public static TlkFetchInternalFn InstallTlkFetchInternal(this HookService h, TlkFetchInternalFn handler) =>
+        (TlkFetchInternalFn)h.Install(SymbolMap.TlkFetchInternal, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.TlkFetchInternal"/>; returns the slot holding the next layer, or null.</summary>
+    public static TlkFetchInternalFn* ChainTlkFetchInternal(this HookService h, TlkFetchInternalFn handler, int priority) =>
+        (TlkFetchInternalFn*)h.Chain(SymbolMap.TlkFetchInternal, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.TlkParseStr"/>; returns the original, or null.</summary>
+    public static TlkParseStrFn InstallTlkParseStr(this HookService h, TlkParseStrFn handler) =>
+        (TlkParseStrFn)h.Install(SymbolMap.TlkParseStr, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.TlkParseStr"/>; returns the slot holding the next layer, or null.</summary>
+    public static TlkParseStrFn* ChainTlkParseStr(this HookService h, TlkParseStrFn handler, int priority) =>
+        (TlkParseStrFn*)h.Chain(SymbolMap.TlkParseStr, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.TlkOpenFile"/>; returns the original, or null.</summary>
+    public static TlkOpenFileFn InstallTlkOpenFile(this HookService h, TlkOpenFileFn handler) =>
+        (TlkOpenFileFn)h.Install(SymbolMap.TlkOpenFile, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.TlkOpenFile"/>; returns the slot holding the next layer, or null.</summary>
+    public static TlkOpenFileFn* ChainTlkOpenFile(this HookService h, TlkOpenFileFn handler, int priority) =>
+        (TlkOpenFileFn*)h.Chain(SymbolMap.TlkOpenFile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.TlkOpenFileInternal"/>; returns the original, or null.</summary>
+    public static TlkOpenFileInternalFn InstallTlkOpenFileInternal(this HookService h, TlkOpenFileInternalFn handler) =>
+        (TlkOpenFileInternalFn)h.Install(SymbolMap.TlkOpenFileInternal, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.TlkOpenFileInternal"/>; returns the slot holding the next layer, or null.</summary>
+    public static TlkOpenFileInternalFn* ChainTlkOpenFileInternal(this HookService h, TlkOpenFileInternalFn handler, int priority) =>
+        (TlkOpenFileInternalFn*)h.Chain(SymbolMap.TlkOpenFileInternal, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.TlkCloseFile"/>; returns the original, or null.</summary>
+    public static TlkCloseFileFn InstallTlkCloseFile(this HookService h, TlkCloseFileFn handler) =>
+        (TlkCloseFileFn)h.Install(SymbolMap.TlkCloseFile, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.TlkCloseFile"/>; returns the slot holding the next layer, or null.</summary>
+    public static TlkCloseFileFn* ChainTlkCloseFile(this HookService h, TlkCloseFileFn handler, int priority) =>
+        (TlkCloseFileFn*)h.Chain(SymbolMap.TlkCloseFile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.TlkDtor"/>; returns the original, or null.</summary>
+    public static TlkDtorFn InstallTlkDtor(this HookService h, TlkDtorFn handler) =>
+        (TlkDtorFn)h.Install(SymbolMap.TlkDtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.TlkDtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static TlkDtorFn* ChainTlkDtor(this HookService h, TlkDtorFn handler, int priority) =>
+        (TlkDtorFn*)h.Chain(SymbolMap.TlkDtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ExoFileGetSize"/>; returns the original, or null.</summary>
+    public static ExoFileGetSizeFn InstallExoFileGetSize(this HookService h, ExoFileGetSizeFn handler) =>
+        (ExoFileGetSizeFn)h.Install(SymbolMap.ExoFileGetSize, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ExoFileGetSize"/>; returns the slot holding the next layer, or null.</summary>
+    public static ExoFileGetSizeFn* ChainExoFileGetSize(this HookService h, ExoFileGetSizeFn handler, int priority) =>
+        (ExoFileGetSizeFn*)h.Chain(SymbolMap.ExoFileGetSize, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ExoFileSeekBeginning"/>; returns the original, or null.</summary>
+    public static ExoFileSeekBeginningFn InstallExoFileSeekBeginning(this HookService h, ExoFileSeekBeginningFn handler) =>
+        (ExoFileSeekBeginningFn)h.Install(SymbolMap.ExoFileSeekBeginning, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ExoFileSeekBeginning"/>; returns the slot holding the next layer, or null.</summary>
+    public static ExoFileSeekBeginningFn* ChainExoFileSeekBeginning(this HookService h, ExoFileSeekBeginningFn handler, int priority) =>
+        (ExoFileSeekBeginningFn*)h.Chain(SymbolMap.ExoFileSeekBeginning, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ExoFileRead"/>; returns the original, or null.</summary>
+    public static ExoFileReadFn InstallExoFileRead(this HookService h, ExoFileReadFn handler) =>
+        (ExoFileReadFn)h.Install(SymbolMap.ExoFileRead, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ExoFileRead"/>; returns the slot holding the next layer, or null.</summary>
+    public static ExoFileReadFn* ChainExoFileRead(this HookService h, ExoFileReadFn handler, int priority) =>
+        (ExoFileReadFn*)h.Chain(SymbolMap.ExoFileRead, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayGetGameObject"/>; returns the original, or null.</summary>
+    public static GameObjectArrayGetGameObjectFn InstallGameObjectArrayGetGameObject(this HookService h, GameObjectArrayGetGameObjectFn handler) =>
+        (GameObjectArrayGetGameObjectFn)h.Install(SymbolMap.GameObjectArrayGetGameObject, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayGetGameObject"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayGetGameObjectFn* ChainGameObjectArrayGetGameObject(this HookService h, GameObjectArrayGetGameObjectFn handler, int priority) =>
+        (GameObjectArrayGetGameObjectFn*)h.Chain(SymbolMap.GameObjectArrayGetGameObject, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayAddExternal"/>; returns the original, or null.</summary>
+    public static GameObjectArrayAddExternalFn InstallGameObjectArrayAddExternal(this HookService h, GameObjectArrayAddExternalFn handler) =>
+        (GameObjectArrayAddExternalFn)h.Install(SymbolMap.GameObjectArrayAddExternal, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayAddExternal"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayAddExternalFn* ChainGameObjectArrayAddExternal(this HookService h, GameObjectArrayAddExternalFn handler, int priority) =>
+        (GameObjectArrayAddExternalFn*)h.Chain(SymbolMap.GameObjectArrayAddExternal, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayAddAtPos"/>; returns the original, or null.</summary>
+    public static GameObjectArrayAddAtPosFn InstallGameObjectArrayAddAtPos(this HookService h, GameObjectArrayAddAtPosFn handler) =>
+        (GameObjectArrayAddAtPosFn)h.Install(SymbolMap.GameObjectArrayAddAtPos, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayAddAtPos"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayAddAtPosFn* ChainGameObjectArrayAddAtPos(this HookService h, GameObjectArrayAddAtPosFn handler, int priority) =>
+        (GameObjectArrayAddAtPosFn*)h.Chain(SymbolMap.GameObjectArrayAddAtPos, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayAddCharAtPos"/>; returns the original, or null.</summary>
+    public static GameObjectArrayAddCharAtPosFn InstallGameObjectArrayAddCharAtPos(this HookService h, GameObjectArrayAddCharAtPosFn handler) =>
+        (GameObjectArrayAddCharAtPosFn)h.Install(SymbolMap.GameObjectArrayAddCharAtPos, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayAddCharAtPos"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayAddCharAtPosFn* ChainGameObjectArrayAddCharAtPos(this HookService h, GameObjectArrayAddCharAtPosFn handler, int priority) =>
+        (GameObjectArrayAddCharAtPosFn*)h.Chain(SymbolMap.GameObjectArrayAddCharAtPos, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayDeleteId"/>; returns the original, or null.</summary>
+    public static GameObjectArrayDeleteIdFn InstallGameObjectArrayDeleteId(this HookService h, GameObjectArrayDeleteIdFn handler) =>
+        (GameObjectArrayDeleteIdFn)h.Install(SymbolMap.GameObjectArrayDeleteId, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayDeleteId"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayDeleteIdFn* ChainGameObjectArrayDeleteId(this HookService h, GameObjectArrayDeleteIdFn handler, int priority) =>
+        (GameObjectArrayDeleteIdFn*)h.Chain(SymbolMap.GameObjectArrayDeleteId, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayClean"/>; returns the original, or null.</summary>
+    public static GameObjectArrayCleanFn InstallGameObjectArrayClean(this HookService h, GameObjectArrayCleanFn handler) =>
+        (GameObjectArrayCleanFn)h.Install(SymbolMap.GameObjectArrayClean, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayClean"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayCleanFn* ChainGameObjectArrayClean(this HookService h, GameObjectArrayCleanFn handler, int priority) =>
+        (GameObjectArrayCleanFn*)h.Chain(SymbolMap.GameObjectArrayClean, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayCtor"/>; returns the original, or null.</summary>
+    public static GameObjectArrayCtorFn InstallGameObjectArrayCtor(this HookService h, GameObjectArrayCtorFn handler) =>
+        (GameObjectArrayCtorFn)h.Install(SymbolMap.GameObjectArrayCtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayCtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayCtorFn* ChainGameObjectArrayCtor(this HookService h, GameObjectArrayCtorFn handler, int priority) =>
+        (GameObjectArrayCtorFn*)h.Chain(SymbolMap.GameObjectArrayCtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GameObjectArrayDtor"/>; returns the original, or null.</summary>
+    public static GameObjectArrayDtorFn InstallGameObjectArrayDtor(this HookService h, GameObjectArrayDtorFn handler) =>
+        (GameObjectArrayDtorFn)h.Install(SymbolMap.GameObjectArrayDtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GameObjectArrayDtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static GameObjectArrayDtorFn* ChainGameObjectArrayDtor(this HookService h, GameObjectArrayDtorFn handler, int priority) =>
+        (GameObjectArrayDtorFn*)h.Chain(SymbolMap.GameObjectArrayDtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffGetFieldByLabel"/>; returns the original, or null.</summary>
+    public static ResGffGetFieldByLabelFn InstallResGffGetFieldByLabel(this HookService h, ResGffGetFieldByLabelFn handler) =>
+        (ResGffGetFieldByLabelFn)h.Install(SymbolMap.ResGffGetFieldByLabel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffGetFieldByLabel"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffGetFieldByLabelFn* ChainResGffGetFieldByLabel(this HookService h, ResGffGetFieldByLabelFn handler, int priority) =>
+        (ResGffGetFieldByLabelFn*)h.Chain(SymbolMap.ResGffGetFieldByLabel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffReleaseResource"/>; returns the original, or null.</summary>
+    public static ResGffReleaseResourceFn InstallResGffReleaseResource(this HookService h, ResGffReleaseResourceFn handler) =>
+        (ResGffReleaseResourceFn)h.Install(SymbolMap.ResGffReleaseResource, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffReleaseResource"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffReleaseResourceFn* ChainResGffReleaseResource(this HookService h, ResGffReleaseResourceFn handler, int priority) =>
+        (ResGffReleaseResourceFn*)h.Chain(SymbolMap.ResGffReleaseResource, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffOnResourceFreed"/>; returns the original, or null.</summary>
+    public static ResGffOnResourceFreedFn InstallResGffOnResourceFreed(this HookService h, ResGffOnResourceFreedFn handler) =>
+        (ResGffOnResourceFreedFn)h.Install(SymbolMap.ResGffOnResourceFreed, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffOnResourceFreed"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffOnResourceFreedFn* ChainResGffOnResourceFreed(this HookService h, ResGffOnResourceFreedFn handler, int priority) =>
+        (ResGffOnResourceFreedFn*)h.Chain(SymbolMap.ResGffOnResourceFreed, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffOnResourceServiced"/>; returns the original, or null.</summary>
+    public static ResGffOnResourceServicedFn InstallResGffOnResourceServiced(this HookService h, ResGffOnResourceServicedFn handler) =>
+        (ResGffOnResourceServicedFn)h.Install(SymbolMap.ResGffOnResourceServiced, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffOnResourceServiced"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffOnResourceServicedFn* ChainResGffOnResourceServiced(this HookService h, ResGffOnResourceServicedFn handler, int priority) =>
+        (ResGffOnResourceServicedFn*)h.Chain(SymbolMap.ResGffOnResourceServiced, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffGetDataFromFile"/>; returns the original, or null.</summary>
+    public static ResGffGetDataFromFileFn InstallResGffGetDataFromFile(this HookService h, ResGffGetDataFromFileFn handler) =>
+        (ResGffGetDataFromFileFn)h.Install(SymbolMap.ResGffGetDataFromFile, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffGetDataFromFile"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffGetDataFromFileFn* ChainResGffGetDataFromFile(this HookService h, ResGffGetDataFromFileFn handler, int priority) =>
+        (ResGffGetDataFromFileFn*)h.Chain(SymbolMap.ResGffGetDataFromFile, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffGetDataFromPointer"/>; returns the original, or null.</summary>
+    public static ResGffGetDataFromPointerFn InstallResGffGetDataFromPointer(this HookService h, ResGffGetDataFromPointerFn handler) =>
+        (ResGffGetDataFromPointerFn)h.Install(SymbolMap.ResGffGetDataFromPointer, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffGetDataFromPointer"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffGetDataFromPointerFn* ChainResGffGetDataFromPointer(this HookService h, ResGffGetDataFromPointerFn handler, int priority) =>
+        (ResGffGetDataFromPointerFn*)h.Chain(SymbolMap.ResGffGetDataFromPointer, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffInitializeForWriting"/>; returns the original, or null.</summary>
+    public static ResGffInitializeForWritingFn InstallResGffInitializeForWriting(this HookService h, ResGffInitializeForWritingFn handler) =>
+        (ResGffInitializeForWritingFn)h.Install(SymbolMap.ResGffInitializeForWriting, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffInitializeForWriting"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffInitializeForWritingFn* ChainResGffInitializeForWriting(this HookService h, ResGffInitializeForWritingFn handler, int priority) =>
+        (ResGffInitializeForWritingFn*)h.Chain(SymbolMap.ResGffInitializeForWriting, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ResGffDtor"/>; returns the original, or null.</summary>
+    public static ResGffDtorFn InstallResGffDtor(this HookService h, ResGffDtorFn handler) =>
+        (ResGffDtorFn)h.Install(SymbolMap.ResGffDtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ResGffDtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static ResGffDtorFn* ChainResGffDtor(this HookService h, ResGffDtorFn handler, int priority) =>
+        (ResGffDtorFn*)h.Chain(SymbolMap.ResGffDtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.WalkMeshComputeHeight"/>; returns the original, or null.</summary>
+    public static WalkMeshComputeHeightFn InstallWalkMeshComputeHeight(this HookService h, WalkMeshComputeHeightFn handler) =>
+        (WalkMeshComputeHeightFn)h.Install(SymbolMap.WalkMeshComputeHeight, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.WalkMeshComputeHeight"/>; returns the slot holding the next layer, or null.</summary>
+    public static WalkMeshComputeHeightFn* ChainWalkMeshComputeHeight(this HookService h, WalkMeshComputeHeightFn handler, int priority) =>
+        (WalkMeshComputeHeightFn*)h.Chain(SymbolMap.WalkMeshComputeHeight, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.WalkMeshFindTriangle"/>; returns the original, or null.</summary>
+    public static WalkMeshFindTriangleFn InstallWalkMeshFindTriangle(this HookService h, WalkMeshFindTriangleFn handler) =>
+        (WalkMeshFindTriangleFn)h.Install(SymbolMap.WalkMeshFindTriangle, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.WalkMeshFindTriangle"/>; returns the slot holding the next layer, or null.</summary>
+    public static WalkMeshFindTriangleFn* ChainWalkMeshFindTriangle(this HookService h, WalkMeshFindTriangleFn handler, int priority) =>
+        (WalkMeshFindTriangleFn*)h.Chain(SymbolMap.WalkMeshFindTriangle, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.WalkMeshCheckAabbOneWay"/>; returns the original, or null.</summary>
+    public static WalkMeshCheckAabbOneWayFn InstallWalkMeshCheckAabbOneWay(this HookService h, WalkMeshCheckAabbOneWayFn handler) =>
+        (WalkMeshCheckAabbOneWayFn)h.Install(SymbolMap.WalkMeshCheckAabbOneWay, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.WalkMeshCheckAabbOneWay"/>; returns the slot holding the next layer, or null.</summary>
+    public static WalkMeshCheckAabbOneWayFn* ChainWalkMeshCheckAabbOneWay(this HookService h, WalkMeshCheckAabbOneWayFn handler, int priority) =>
+        (WalkMeshCheckAabbOneWayFn*)h.Chain(SymbolMap.WalkMeshCheckAabbOneWay, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.WalkMeshGetLosMaterials"/>; returns the original, or null.</summary>
+    public static WalkMeshGetLosMaterialsFn InstallWalkMeshGetLosMaterials(this HookService h, WalkMeshGetLosMaterialsFn handler) =>
+        (WalkMeshGetLosMaterialsFn)h.Install(SymbolMap.WalkMeshGetLosMaterials, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.WalkMeshGetLosMaterials"/>; returns the slot holding the next layer, or null.</summary>
+    public static WalkMeshGetLosMaterialsFn* ChainWalkMeshGetLosMaterials(this HookService h, WalkMeshGetLosMaterialsFn handler, int priority) =>
+        (WalkMeshGetLosMaterialsFn*)h.Chain(SymbolMap.WalkMeshGetLosMaterials, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.WalkMeshLoad"/>; returns the original, or null.</summary>
+    public static WalkMeshLoadFn InstallWalkMeshLoad(this HookService h, WalkMeshLoadFn handler) =>
+        (WalkMeshLoadFn)h.Install(SymbolMap.WalkMeshLoad, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.WalkMeshLoad"/>; returns the slot holding the next layer, or null.</summary>
+    public static WalkMeshLoadFn* ChainWalkMeshLoad(this HookService h, WalkMeshLoadFn handler, int priority) =>
+        (WalkMeshLoadFn*)h.Chain(SymbolMap.WalkMeshLoad, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.WalkMeshLoadDefault"/>; returns the original, or null.</summary>
+    public static WalkMeshLoadDefaultFn InstallWalkMeshLoadDefault(this HookService h, WalkMeshLoadDefaultFn handler) =>
+        (WalkMeshLoadDefaultFn)h.Install(SymbolMap.WalkMeshLoadDefault, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.WalkMeshLoadDefault"/>; returns the slot holding the next layer, or null.</summary>
+    public static WalkMeshLoadDefaultFn* ChainWalkMeshLoadDefault(this HookService h, WalkMeshLoadDefaultFn handler, int priority) =>
+        (WalkMeshLoadDefaultFn*)h.Chain(SymbolMap.WalkMeshLoadDefault, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.WalkMeshDtor"/>; returns the original, or null.</summary>
+    public static WalkMeshDtorFn InstallWalkMeshDtor(this HookService h, WalkMeshDtorFn handler) =>
+        (WalkMeshDtorFn)h.Install(SymbolMap.WalkMeshDtor, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.WalkMeshDtor"/>; returns the slot holding the next layer, or null.</summary>
+    public static WalkMeshDtorFn* ChainWalkMeshDtor(this HookService h, WalkMeshDtorFn handler, int priority) =>
+        (WalkMeshDtorFn*)h.Chain(SymbolMap.WalkMeshDtor, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.PanelAreaMapLoadIcons"/>; returns the original, or null.</summary>
+    public static PanelAreaMapLoadIconsFn InstallPanelAreaMapLoadIcons(this HookService h, PanelAreaMapLoadIconsFn handler) =>
+        (PanelAreaMapLoadIconsFn)h.Install(SymbolMap.PanelAreaMapLoadIcons, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.PanelAreaMapLoadIcons"/>; returns the slot holding the next layer, or null.</summary>
+    public static PanelAreaMapLoadIconsFn* ChainPanelAreaMapLoadIcons(this HookService h, PanelAreaMapLoadIconsFn handler, int priority) =>
+        (PanelAreaMapLoadIconsFn*)h.Chain(SymbolMap.PanelAreaMapLoadIcons, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.PanelAreaMapRefreshDisplay"/>; returns the original, or null.</summary>
+    public static PanelAreaMapRefreshDisplayFn InstallPanelAreaMapRefreshDisplay(this HookService h, PanelAreaMapRefreshDisplayFn handler) =>
+        (PanelAreaMapRefreshDisplayFn)h.Install(SymbolMap.PanelAreaMapRefreshDisplay, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.PanelAreaMapRefreshDisplay"/>; returns the slot holding the next layer, or null.</summary>
+    public static PanelAreaMapRefreshDisplayFn* ChainPanelAreaMapRefreshDisplay(this HookService h, PanelAreaMapRefreshDisplayFn handler, int priority) =>
+        (PanelAreaMapRefreshDisplayFn*)h.Chain(SymbolMap.PanelAreaMapRefreshDisplay, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.NetCrcBlock"/>; returns the original, or null.</summary>
+    public static NetCrcBlockFn InstallNetCrcBlock(this HookService h, NetCrcBlockFn handler) =>
+        (NetCrcBlockFn)h.Install(SymbolMap.NetCrcBlock, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.NetCrcBlock"/>; returns the slot holding the next layer, or null.</summary>
+    public static NetCrcBlockFn* ChainNetCrcBlock(this HookService h, NetCrcBlockFn handler, int priority) =>
+        (NetCrcBlockFn*)h.Chain(SymbolMap.NetCrcBlock, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.NetUncompressMessage"/>; returns the original, or null.</summary>
+    public static NetUncompressMessageFn InstallNetUncompressMessage(this HookService h, NetUncompressMessageFn handler) =>
+        (NetUncompressMessageFn)h.Install(SymbolMap.NetUncompressMessage, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.NetUncompressMessage"/>; returns the slot holding the next layer, or null.</summary>
+    public static NetUncompressMessageFn* ChainNetUncompressMessage(this HookService h, NetUncompressMessageFn handler, int priority) =>
+        (NetUncompressMessageFn*)h.Chain(SymbolMap.NetUncompressMessage, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.BubbleBumpAll"/>; returns the original, or null.</summary>
+    public static BubbleBumpAllFn InstallBubbleBumpAll(this HookService h, BubbleBumpAllFn handler) =>
+        (BubbleBumpAllFn)h.Install(SymbolMap.BubbleBumpAll, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.BubbleBumpAll"/>; returns the slot holding the next layer, or null.</summary>
+    public static BubbleBumpAllFn* ChainBubbleBumpAll(this HookService h, BubbleBumpAllFn handler, int priority) =>
+        (BubbleBumpAllFn*)h.Chain(SymbolMap.BubbleBumpAll, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiPanelSetPosScreenVec"/>; returns the original, or null.</summary>
+    public static GuiPanelSetPosScreenVecFn InstallGuiPanelSetPosScreenVec(this HookService h, GuiPanelSetPosScreenVecFn handler) =>
+        (GuiPanelSetPosScreenVecFn)h.Install(SymbolMap.GuiPanelSetPosScreenVec, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiPanelSetPosScreenVec"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiPanelSetPosScreenVecFn* ChainGuiPanelSetPosScreenVec(this HookService h, GuiPanelSetPosScreenVecFn handler, int priority) =>
+        (GuiPanelSetPosScreenVecFn*)h.Chain(SymbolMap.GuiPanelSetPosScreenVec, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManCleanupDangling"/>; returns the original, or null.</summary>
+    public static GuiManCleanupDanglingFn InstallGuiManCleanupDangling(this HookService h, GuiManCleanupDanglingFn handler) =>
+        (GuiManCleanupDanglingFn)h.Install(SymbolMap.GuiManCleanupDangling, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManCleanupDangling"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManCleanupDanglingFn* ChainGuiManCleanupDangling(this HookService h, GuiManCleanupDanglingFn handler, int priority) =>
+        (GuiManCleanupDanglingFn*)h.Chain(SymbolMap.GuiManCleanupDangling, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManAddPanel"/>; returns the original, or null.</summary>
+    public static GuiManAddPanelFn InstallGuiManAddPanel(this HookService h, GuiManAddPanelFn handler) =>
+        (GuiManAddPanelFn)h.Install(SymbolMap.GuiManAddPanel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManAddPanel"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManAddPanelFn* ChainGuiManAddPanel(this HookService h, GuiManAddPanelFn handler, int priority) =>
+        (GuiManAddPanelFn*)h.Chain(SymbolMap.GuiManAddPanel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.GuiManRemovePanel"/>; returns the original, or null.</summary>
+    public static GuiManRemovePanelFn InstallGuiManRemovePanel(this HookService h, GuiManRemovePanelFn handler) =>
+        (GuiManRemovePanelFn)h.Install(SymbolMap.GuiManRemovePanel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.GuiManRemovePanel"/>; returns the slot holding the next layer, or null.</summary>
+    public static GuiManRemovePanelFn* ChainGuiManRemovePanel(this HookService h, GuiManRemovePanelFn handler, int priority) =>
+        (GuiManRemovePanelFn*)h.Chain(SymbolMap.GuiManRemovePanel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.FeedbackHitCheck"/>; returns the original, or null.</summary>
+    public static FeedbackHitCheckFn InstallFeedbackHitCheck(this HookService h, FeedbackHitCheckFn handler) =>
+        (FeedbackHitCheckFn)h.Install(SymbolMap.FeedbackHitCheck, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.FeedbackHitCheck"/>; returns the slot holding the next layer, or null.</summary>
+    public static FeedbackHitCheckFn* ChainFeedbackHitCheck(this HookService h, FeedbackHitCheckFn handler, int priority) =>
+        (FeedbackHitCheckFn*)h.Chain(SymbolMap.FeedbackHitCheck, (IntPtr)handler, priority);
 }
