@@ -1642,6 +1642,111 @@ public sealed unsafe partial class WorkshopService
             "HAK source filter matches userpatch.ini archives");
         upWin.Close();
 
+        // PLT palette live hot-reload slot matching (default + custom names, case-insensitive, all-slots flag).
+        var palSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "PAL_SKIN01", "pal_tattoo01", "gui_panel" };
+        int palMask = PltPalettes.MatchingSlotsMask(palSet, all: false, PltPalettes.Default);
+        check.Expect(palMask == ((1 << 0) | (1 << 6)),
+            $"PltPalettes.MatchingSlotsMask matches skin + tattoo slots case-insensitively (mask=0x{palMask:X})");
+        check.Expect(PltPalettes.MatchingSlotsMask(new[] { "gui_panel" }, all: false, PltPalettes.Default) == 0,
+            "PltPalettes.MatchingSlotsMask returns 0 for non-palette textures");
+        check.Expect(PltPalettes.MatchingSlotsMask(null, all: true, PltPalettes.Default) == ((1 << PltPalettes.Slots) - 1),
+            "PltPalettes.MatchingSlotsMask with all=true selects all 7 slots");
+        string[] customSlots = { "pal_custom01", "pal_hair01", "pal_armor01", "pal_armor02", "pal_cloth01", "pal_leath01", "pal_tattoo01" };
+        check.Expect(PltPalettes.MatchingSlotsMask(new[] { "pal_custom01" }, all: false, customSlots) == 1,
+            "PltPalettes.MatchingSlotsMask matches server-custom palette slot names");
+        if (!PltPalettes.Loaded)
+            check.Expect(PltPalettes.ReloadMatching(palSet, all: false) == 0,
+                "PltPalettes.ReloadMatching returns 0 cleanly when palettes have not been loaded yet");
+
+        // Dev tier tab badge, unambiguous Dev Tier: ON/OFF button + 0-alloc hover tooltip, and cross-tier source chip switching.
+        bool uxDevMasterOff = false;
+        WorkshopSnapshotData BuildDevUxSnap() => new()
+        {
+            EnabledBoot = true,
+            DevMasterOff = uxDevMasterOff,
+            MountedOverrideMods = 1,
+            MountedOverrideFiles = 3,
+            MountedDevMods = uxDevMasterOff ? 0u : 1u,
+            MountedDevFiles = uxDevMasterOff ? 0u : 7u,
+            ActiveProfile = "default",
+            Profiles = new[] { "default" },
+            Mods = new[]
+            {
+                new WorkshopModEntry
+                {
+                    Id = 5001,
+                    Uid = "ovr:pal_pack",
+                    Tier = 0,
+                    Enabled = true,
+                    Mounted = true,
+                    SourceKind = 3,
+                    OverrideFiles = 3,
+                    TotalFiles = 3,
+                    DisplayTitle = "Override Pack",
+                },
+                new WorkshopModEntry
+                {
+                    Id = 6001,
+                    Uid = "dev:pal_test",
+                    Tier = 1,
+                    Enabled = true,
+                    Mounted = !uxDevMasterOff,
+                    SourceKind = 6,
+                    OverrideFiles = 7,
+                    TotalFiles = 7,
+                    DisplayTitle = "Dev Palette Folder",
+                },
+            },
+        };
+        var devUxWin = new WorkshopWindow
+        {
+            SnapshotProvider = BuildDevUxSnap,
+            OnSetDevMasterOff = off => uxDevMasterOff = off,
+        };
+        devUxWin.OpenAt(1280f, 800f, 18f, body, small);
+        devUxWin.MouseUp();
+        check.Expect(devUxWin.DevTierTabLabel == "Dev (1)" && devUxWin.DevMasterButtonLabel == "Dev Tier: ON",
+            $"active Dev package shows Dev (1) tab badge and Dev Tier: ON button (tab='{devUxWin.DevTierTabLabel}', btn='{devUxWin.DevMasterButtonLabel}')");
+        devUxWin.DevMasterBtnRect(out float uxdmx0, out float uxdmx1, out float uxdmy0, out float uxdmy1);
+        devUxWin.MouseMove((uxdmx0 + uxdmx1) * 0.5f, (uxdmy0 + uxdmy1) * 0.5f);
+        check.Expect(devUxWin.Tip.Hovering && devUxWin.Tip.Text.Contains("Development tier is ON", StringComparison.Ordinal),
+            $"hovering Dev Tier: ON shows active status tooltip ('{devUxWin.Tip.Text}')");
+        var uxVb = new VertexBatch(body.SolidU, body.SolidV);
+        devUxWin.Emit(uxVb);
+        AllocMark uxTipBefore = AllocMark.Start();
+        for (int i = 0; i < 100; i++)
+        {
+            uxVb.Reset(body.SolidU, body.SolidV);
+            devUxWin.Emit(uxVb);
+        }
+        long uxTipAlloc = uxTipBefore.Delta();
+        check.Expect(uxTipAlloc == 0, $"100 Emit frames hovering Dev Tier toggle allocate 0 bytes ({uxTipAlloc})");
+
+        // Clicking DEV chip while on Override tier switches cleanly to Dev tier instead of showing empty lists.
+        devUxWin.SourceFilterRect(4, out float uxDevX0, out float uxDevX1, out float uxDevY0, out float uxDevY1);
+        devUxWin.MouseDown((uxDevX0 + uxDevX1) * 0.5f, (uxDevY0 + uxDevY1) * 0.5f); devUxWin.MouseUp();
+        check.Expect(devUxWin.ActiveTier == 1 && devUxWin.SourceFilter == 4 && devUxWin.ActiveRows.Count == 1 && devUxWin.ActiveRows[0].Uid == "dev:pal_test",
+            $"clicking DEV chip on Override tier switches to Dev tier and shows dev:pal_test (tier={devUxWin.ActiveTier}, rows={devUxWin.ActiveRows.Count})");
+        // Clicking OVR chip while on Dev tier switches back to Override tier cleanly.
+        devUxWin.SourceFilterRect(2, out float uxOvrX0, out float uxOvrX1, out float uxOvrY0, out float uxOvrY1);
+        devUxWin.MouseDown((uxOvrX0 + uxOvrX1) * 0.5f, (uxOvrY0 + uxOvrY1) * 0.5f); devUxWin.MouseUp();
+        check.Expect(devUxWin.ActiveTier == 0 && devUxWin.SourceFilter == 2 && devUxWin.ActiveRows.Count == 1 && devUxWin.ActiveRows[0].Uid == "ovr:pal_pack",
+            $"clicking OVR chip on Dev tier switches back to Override tier (tier={devUxWin.ActiveTier}, rows={devUxWin.ActiveRows.Count})");
+        // Manual SetTier(1) clears Override-only filter (OVR) back to All.
+        devUxWin.SetTier(1);
+        check.Expect(devUxWin.ActiveTier == 1 && devUxWin.SourceFilter == 0 && devUxWin.ActiveRows.Count == 1,
+            "switching to Dev tier resets Override-only source filter back to All");
+
+        // Toggling Dev Tier: ON -> OFF updates both tab badge and button label + tooltip cleanly.
+        devUxWin.DevMasterBtnRect(out uxdmx0, out uxdmx1, out uxdmy0, out uxdmy1);
+        devUxWin.MouseDown((uxdmx0 + uxdmx1) * 0.5f, (uxdmy0 + uxdmy1) * 0.5f); devUxWin.MouseUp();
+        check.Expect(uxDevMasterOff && devUxWin.DevTierTabLabel == "Dev (OFF)" && devUxWin.DevMasterButtonLabel == "Dev Tier: OFF",
+            $"toggling Dev Tier button sets Dev (OFF) and Dev Tier: OFF (tab='{devUxWin.DevTierTabLabel}', btn='{devUxWin.DevMasterButtonLabel}')");
+        devUxWin.MouseMove((uxdmx0 + uxdmx1) * 0.5f, (uxdmy0 + uxdmy1) * 0.5f);
+        check.Expect(devUxWin.Tip.Hovering && devUxWin.Tip.Text.Contains("Development tier is OFF", StringComparison.Ordinal),
+            $"hovering Dev Tier: OFF shows paused status tooltip ('{devUxWin.Tip.Text}')");
+        devUxWin.Close();
+
         Func<string, ushort, byte[]?>? prevGrassOverride = ShaderResource.FreshLooseOverride;
         try
         {

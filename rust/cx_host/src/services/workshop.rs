@@ -740,7 +740,12 @@ fn mutate_cfg_and_flush(
     changed
 }
 
-fn build_warnings(plan: &WorkshopPlan, scan_warnings: &[String]) -> Vec<String> {
+fn build_warnings(
+    plan: &WorkshopPlan,
+    scanned: &[ScannedPackage],
+    local_override_files: &BTreeSet<String>,
+    scan_warnings: &[String],
+) -> Vec<String> {
     let mut warnings = Vec::new();
     for sw in scan_warnings {
         warnings.push(sw.clone());
@@ -797,6 +802,12 @@ fn build_warnings(plan: &WorkshopPlan, scan_warnings: &[String]) -> Vec<String> 
     for iss in &plan.dep_issues {
         warnings.push(format!("[DEP] {}", iss.message));
     }
+    for sh in cx_core::workshop::cross_tier_dev_shadows(plan, scanned, local_override_files) {
+        warnings.push(format!(
+            "[DEV] {} ({}): shadows {} Override-tier file(s) (Dev tier 70M+ always overrides Override & server files)",
+            sh.dev_title, sh.dev_uid, sh.shadowed_files
+        ));
+    }
     warnings
 }
 
@@ -823,7 +834,7 @@ fn recompute_staged_plan_unlocked() {
             &local_ovr,
             &local_dev,
         );
-        let new_warnings = build_warnings(&new_plan, &scan_warnings);
+        let new_warnings = build_warnings(&new_plan, &scanned, &local_ovr, &scan_warnings);
         drop(scanned);
         drop(user_cfg);
         drop(local_ovr);
@@ -888,7 +899,7 @@ fn recompute_plan_locked(rt: &mut WorkshopRuntime) {
         &rt.local_override_files,
         &rt.local_dev_files,
     );
-    rt.warnings = build_warnings(&rt.plan, &rt.scan_warnings);
+    rt.warnings = build_warnings(&rt.plan, &rt.scanned_cache, &rt.local_override_files, &rt.scan_warnings);
 }
 
 fn resolve_user_dir_str(exo_base: isize, fallback_cfg_dir: &str) -> String {
@@ -2409,7 +2420,7 @@ fn scan_disk_and_plan_unlocked() {
         &local_dev_files,
     );
     drop(cfg_for_plan);
-    let pre_warnings = build_warnings(&pre_plan, &scan_warnings);
+    let pre_warnings = build_warnings(&pre_plan, &scanned_pkgs, &local_override_files, &scan_warnings);
     let pre_local_bucket_files = collect_local_bucket_files(&user_dir, &exe_dir);
 
     let (retry, need_recompute_plan, pre_boot, old_plan, old_warnings) = {
@@ -6735,5 +6746,115 @@ mod tests {
         assert_eq!(pkgs2[0].uid, "patch:redirected.hak");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn dev_disable_and_master_off_emit_palette_reload_diff_and_shadow_warning() {
+        let mut rt = WorkshopRuntime::default();
+        let ovr_uid = String::from("ws:777");
+        let dev_uid = String::from("dev:palettes");
+        let ovr_pkg = ScannedPackage {
+            uid: ovr_uid.clone(),
+            uid_hash: mod_uid_hash(&ovr_uid),
+            steam_id: 777,
+            tier: ModTier::Override,
+            source_kind: ModSourceKind::WorkshopAcf,
+            is_archive: false,
+            archive_restype: 0,
+            archive_size_bytes: 0,
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: String::from("/steam/704450/777"),
+            acf_present_for_root: true,
+            acf_installed: None,
+            acf_time_updated: 1,
+            hint_title: String::from("Override Palettes"),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: alloc::vec![ScannedFile {
+                bucket: AliasBucket::Override,
+                rel_depth: 0,
+                stem_lower: String::from("pal_skin01"),
+                ext_lower: String::from("tga"),
+                exact_disk_path: String::from("/steam/704450/777/override/pal_skin01.tga"),
+                had_uppercase: false,
+                had_nested_subdir: false,
+                size_bytes: 100,
+            }],
+            misplaced_root_files: 0,
+            userpatch_index: None,
+        };
+        let dev_pkg = ScannedPackage {
+            uid: dev_uid.clone(),
+            uid_hash: mod_uid_hash(&dev_uid),
+            steam_id: 0,
+            tier: ModTier::Development,
+            source_kind: ModSourceKind::DevFolder,
+            is_archive: false,
+            archive_restype: 0,
+            archive_size_bytes: 0,
+            has_manifest: false,
+            manifest: None,
+            git_branch: String::new(),
+            install_path: String::from("/nwn/development/palettes"),
+            acf_present_for_root: true,
+            acf_installed: None,
+            acf_time_updated: 1,
+            hint_title: String::from("Dev Palettes"),
+            local_description: String::new(),
+            local_tags: String::new(),
+            files: alloc::vec![
+                ScannedFile {
+                    bucket: AliasBucket::Development,
+                    rel_depth: 0,
+                    stem_lower: String::from("pal_skin01"),
+                    ext_lower: String::from("tga"),
+                    exact_disk_path: String::from("/nwn/development/palettes/pal_skin01.tga"),
+                    had_uppercase: false,
+                    had_nested_subdir: false,
+                    size_bytes: 120,
+                },
+                ScannedFile {
+                    bucket: AliasBucket::Development,
+                    rel_depth: 0,
+                    stem_lower: String::from("pal_hair01"),
+                    ext_lower: String::from("tga"),
+                    exact_disk_path: String::from("/nwn/development/palettes/pal_hair01.tga"),
+                    had_uppercase: false,
+                    had_nested_subdir: false,
+                    size_bytes: 120,
+                },
+            ],
+            misplaced_root_files: 0,
+            userpatch_index: None,
+        };
+        rt.scanned_cache = alloc::vec![ovr_pkg, dev_pkg];
+
+        recompute_plan_locked(&mut rt);
+        assert!(rt.warnings.iter().any(|w| w.contains("[DEV]") && w.contains("shadows 1 Override-tier file(s)")));
+        let before = collect_winning_resources_locked(&rt);
+        assert_eq!(before.get(&(String::from("pal_skin01"), String::from("tga"))).unwrap().source_id, "dev:palettes");
+
+        // Disabling dev:palettes swaps pal_skin01.tga back to Override and removes pal_hair01.tga.
+        assert!(toggle_mod_uid(&mut rt.user_cfg, ModTier::Development, &dev_uid, false));
+        recompute_plan_locked(&mut rt);
+        assert!(!rt.warnings.iter().any(|w| w.contains("[DEV]")));
+        let after_dis = collect_winning_resources_locked(&rt);
+        let diff_dis = diff_winning_resources(&before, &after_dis);
+        assert!(diff_dis.iter().any(|d| d.resref_lower == "pal_skin01" && d.ext_lower == "tga" && d.action == "swapped"));
+        assert!(diff_dis.iter().any(|d| d.resref_lower == "pal_hair01" && d.ext_lower == "tga" && d.action == "removed"));
+
+        // Re-enabling dev:palettes and then pausing via dev_master_off emits the same reload diff.
+        assert!(toggle_mod_uid(&mut rt.user_cfg, ModTier::Development, &dev_uid, true));
+        recompute_plan_locked(&mut rt);
+        let before_pause = collect_winning_resources_locked(&rt);
+        assert!(core_set_dev_master_off(&mut rt.user_cfg, true));
+        recompute_plan_locked(&mut rt);
+        assert!(!rt.warnings.iter().any(|w| w.contains("[DEV]")));
+        let after_pause = collect_winning_resources_locked(&rt);
+        let diff_pause = diff_winning_resources(&before_pause, &after_pause);
+        assert!(diff_pause.iter().any(|d| d.resref_lower == "pal_skin01" && d.ext_lower == "tga" && d.action == "swapped"));
+        assert!(diff_pause.iter().any(|d| d.resref_lower == "pal_hair01" && d.ext_lower == "tga" && d.action == "removed"));
     }
 }

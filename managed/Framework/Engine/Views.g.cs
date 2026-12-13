@@ -551,6 +551,7 @@ global using unsafe WindManagerCtorFn = delegate* unmanaged<nint, void>;
 global using unsafe AuroraSetTileFoggedByWarFn = delegate* unmanaged<nint, bool, void>;
 global using unsafe SetAlphaObjectFn = delegate* unmanaged<nint, float, void>;
 global using unsafe LerpFloatRefreshFn = delegate* unmanaged<nint, void>;
+global using unsafe AurSetPaletteFn = delegate* unmanaged<int, byte*, int>;
 global using unsafe ListAddCAurObjectFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe ListAddCAurPartFn = delegate* unmanaged<nint, nint, void>;
 using System;
@@ -7086,6 +7087,10 @@ public static unsafe class EngineFn
     private static bool _LerpFloatRefreshDone;
     /// <inheritdoc cref="SymbolMap.LerpFloatRefresh"/>
     public static LerpFloatRefreshFn LerpFloatRefresh => (LerpFloatRefreshFn)(_LerpFloatRefreshDone ? _LerpFloatRefresh : Resolve(ref _LerpFloatRefresh, ref _LerpFloatRefreshDone, SymbolMap.LerpFloatRefresh));
+    private static IntPtr _AurSetPalette;
+    private static bool _AurSetPaletteDone;
+    /// <inheritdoc cref="SymbolMap.AurSetPalette"/>
+    public static AurSetPaletteFn AurSetPalette => (AurSetPaletteFn)(_AurSetPaletteDone ? _AurSetPalette : Resolve(ref _AurSetPalette, ref _AurSetPaletteDone, SymbolMap.AurSetPalette));
     private static IntPtr _ListAddCAurObject;
     private static bool _ListAddCAurObjectDone;
     /// <inheritdoc cref="SymbolMap.ListAddCAurObject"/>
@@ -10411,6 +10416,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.LerpFloatRefresh"/>; returns the slot holding the next layer, or null.</summary>
     public static LerpFloatRefreshFn* ChainLerpFloatRefresh(this HookService h, LerpFloatRefreshFn handler, int priority) =>
         (LerpFloatRefreshFn*)h.Chain(SymbolMap.LerpFloatRefresh, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.AurSetPalette"/>; returns the original, or null.</summary>
+    public static AurSetPaletteFn InstallAurSetPalette(this HookService h, AurSetPaletteFn handler) =>
+        (AurSetPaletteFn)h.Install(SymbolMap.AurSetPalette, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.AurSetPalette"/>; returns the slot holding the next layer, or null.</summary>
+    public static AurSetPaletteFn* ChainAurSetPalette(this HookService h, AurSetPaletteFn handler, int priority) =>
+        (AurSetPaletteFn*)h.Chain(SymbolMap.AurSetPalette, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.ListAddCAurObject"/>; returns the original, or null.</summary>
     public static ListAddCAurObjectFn InstallListAddCAurObject(this HookService h, ListAddCAurObjectFn handler) =>
         (ListAddCAurObjectFn)h.Install(SymbolMap.ListAddCAurObject, (IntPtr)handler);

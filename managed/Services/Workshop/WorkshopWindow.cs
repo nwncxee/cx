@@ -278,8 +278,12 @@ public sealed partial class WorkshopWindow
     private string _inactiveHeader = "Inactive (0)";
     private string _activeHeader = "Active (0 · top wins)";
     private string _profileBtnLabel = "Profile: default";
+    private string _devTierTabLabel = "Dev";
+    private string _devTierTip = "";
     private string _devWatchBtnLabel = "Watchdog: ON";
-    private string _devMasterBtnLabel = "All Dev: ON";
+    private string _devMasterBtnLabel = "Dev Tier: ON";
+    private string _devMasterTip = "";
+    private bool _hasAnyDevMods;
     private string _devWatchCountText = "Watching 0 Dev file(s)";
     private string _twoDaNoticeText = "";
     private string _conflictTruncBannerText = "";
@@ -406,6 +410,8 @@ public sealed partial class WorkshopWindow
     public byte ActiveTier => _activeTier;
     public byte SourceFilter => _sourceFilter;
     public byte OverlapFilter => _overlapFilter;
+    internal string DevTierTabLabel => _devTierTabLabel;
+    internal string DevMasterButtonLabel => _devMasterBtnLabel;
     public IReadOnlyList<ModRowVm> InactiveRows => _inactiveRows;
     public IReadOnlyList<ModRowVm> ActiveRows => _activeRows;
     public IReadOnlyList<OverlapRowVm> OverlapRows => _overlapRows;
@@ -419,6 +425,7 @@ public sealed partial class WorkshopWindow
     internal float InspectorOverlapRowTopScreenY(int idx)
         => InspectorCol.ToScreen(_inspectorOverlapsY0 + idx * _inspectorOverlapsRowH);
 
+    private const string OverrideTierTip = "Override tier (11M–13M): Steam Workshop, override/, mods/, userpatch.ini, and linked Override folders.";
     private static readonly string[] ViewNames = { "Mod Manager", "All Overlaps", "Dev & Hot-Reload", "Status & Paths", "Settings" };
     private static readonly string[] SepColorNames = { "Gold", "Blue", "Emerald", "Violet", "Crimson", "Slate" };
     private static readonly uint[] SepAccentRgb = { 0xC8963Eu, 0x4E8CD2u, 0x46A86Cu, 0x9B6CE0u, 0xCD5555u, 0x7E8C9Eu }; // not-an-offset: 24-bit RGB palette
@@ -583,6 +590,8 @@ public sealed partial class WorkshopWindow
         if (_activeTier == tier) return;
         UiSound.PlaySelect();
         _activeTier = tier;
+        if ((tier == 0 && _sourceFilter == 4) || (tier == 1 && _sourceFilter is 1 or 2 or 3))
+            _sourceFilter = 0;
         ClearTextFocus();
         _profileDeleteArmed = false;
         CancelDrag();
@@ -733,6 +742,25 @@ public sealed partial class WorkshopWindow
     private void RebuildView()
     {
         Place();
+
+        int totalDevMods = 0;
+        foreach (WorkshopModEntry m in _snap.Mods)
+            if (m.Tier == 1 && !m.IsSeparator) totalDevMods++;
+        _hasAnyDevMods = totalDevMods > 0;
+        _devTierTabLabel = totalDevMods == 0
+            ? "Dev"
+            : _snap.DevMasterOff
+                ? "Dev (OFF)"
+                : $"Dev ({_snap.MountedDevMods})";
+        _devTierTip = _snap.DevMasterOff
+            ? "Development tier (70M–71M, currently PAUSED via Dev Tier: OFF). Always overrides Override & server files when ON."
+            : $"Development tier (70M–71M, {_snap.MountedDevMods}/{totalDevMods} active). Always overrides Override & server NWSync/HAK files.";
+        _devMasterBtnLabel = _snap.DevMasterOff ? "Dev Tier: OFF" : "Dev Tier: ON";
+        _devMasterTip = _snap.DevMasterOff
+            ? "Development tier is OFF (all Dev packages paused; order preserved). Click to turn Development tier ON live."
+            : _snap.MountedDevMods > 0
+                ? $"Development tier is ON ({_snap.MountedDevMods} active package(s), {_snap.MountedDevFiles} file(s) outranking Override & server files). Click to pause all Development packages live."
+                : "Development tier is ON (0 active packages). Click to pause the Development tier live.";
 
         _summaryText = !_snap.EnabledBoot
             ? "Mod Manager off (restart after enabling)"
@@ -992,10 +1020,9 @@ public sealed partial class WorkshopWindow
                 ? $"{tierLbl} Inactive ({_inactiveRows.Count}/{_unfilteredInactiveCount + _unfilteredOrphanCount}, {_unfilteredOrphanCount} orphan)"
                 : $"{tierLbl} Inactive ({_inactiveRows.Count})";
             _activeHeader = _activeTier == 1 && _snap.DevMasterOff
-                ? "Dev Active (PAUSED — All Dev Off)"
+                ? "Dev Active (PAUSED — Dev Tier: OFF)"
                 : $"{tierLbl} Active ({visibleActiveMods}/{_unfilteredActiveModCount} · top wins)";
             _profileBtnLabel = $"Profile: {_snap.ActiveProfile}";
-            _devMasterBtnLabel = _snap.DevMasterOff ? "ALL DEV OFF" : "All Dev: ON";
 
             InactiveCol.ContentH = _inactiveRows.Count * RowH + 0.4f * Em;
             InactiveCol.Clamp();
@@ -1024,9 +1051,8 @@ public sealed partial class WorkshopWindow
             _devLinkRows.Clear();
             _devEventRows.Clear();
             _devWatchBtnLabel = _snap.HotReloadEnabled ? "Watchdog: ON" : "Watchdog: OFF";
-            _devMasterBtnLabel = _snap.DevMasterOff ? "ALL DEV OFF" : "All Dev: ON";
             _devWatchCountText = _snap.DevMasterOff
-                ? "Development tier paused (All Dev Off active — checkboxes & order preserved)"
+                ? "Development tier paused (Dev Tier: OFF — checkboxes & order preserved)"
                 : !CX.Alloy.Renderer.On
                     ? $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} event(s) (Alloy off: .shd/.mtr/.mdl live reload inactive)"
                     : $"Watching {_snap.WatchFileCount} Dev asset file(s) · {_snap.HotEvents.Length} recent event(s)";
@@ -1564,7 +1590,7 @@ public sealed partial class WorkshopWindow
             Title = stateTitle,
             Detail = $"Profile: {_snap.ActiveProfile} · Override {_snap.MountedOverrideMods} ({_snap.MountedOverrideFiles} files) · Dev {_snap.MountedDevMods} ({_snap.MountedDevFiles} files)"
                 + (_snap.PendingApply ? " · Pending Override refresh" : "")
-                + (_snap.DevMasterOff ? " · ALL DEV OFF" : ""),
+                + (_snap.DevMasterOff ? " · DEV TIER OFF" : ""),
         });
         _statusRows.Add(new StatusRowVm
         {

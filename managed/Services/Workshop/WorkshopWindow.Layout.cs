@@ -48,7 +48,7 @@ public sealed partial class WorkshopWindow
         y0 = mid - h * 0.5f;
         y1 = mid + h * 0.5f;
         float w0 = (Small != null ? UiText.Measure(Small, "Override") : 4.2f * Em) + 0.9f * Em;
-        float w1 = (Small != null ? UiText.Measure(Small, "Dev") : 2.2f * Em) + 0.9f * Em;
+        float w1 = (Small != null ? UiText.Measure(Small, _devTierTabLabel) : 2.2f * Em) + 0.9f * Em;
         float left = X + Pad;
         if (idx == 0)
         {
@@ -176,7 +176,7 @@ public sealed partial class WorkshopWindow
         float h = 1.48f * Em;
         y0 = mid - h * 0.5f;
         y1 = mid + h * 0.5f;
-        float w = (Small != null ? MathF.Max(UiText.Measure(Small, "All Dev: ON"), UiText.Measure(Small, "ALL DEV OFF")) : 6.2f * Em) + 0.9f * Em;
+        float w = (Small != null ? MathF.Max(UiText.Measure(Small, "Dev Tier: ON"), UiText.Measure(Small, "Dev Tier: OFF")) : 6.8f * Em) + 0.9f * Em;
         x1 = X + W - Pad;
         x0 = x1 - w;
     }

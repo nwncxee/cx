@@ -397,6 +397,20 @@ public sealed partial class WorkshopWindow
             SourceFilterRect(f, out float fx0, out float fx1, out float fy0, out float fy1);
             if (fx1 > fx0 + 0.5f * Em && In(mx, my, fx0, fx1, fy0, fy1))
             {
+                if (f == 4 && _activeTier != 1)
+                {
+                    SetTier(1);
+                    _sourceFilter = 4;
+                    RebuildView();
+                    return true;
+                }
+                if (f is 1 or 2 or 3 && _activeTier != 0)
+                {
+                    SetTier(0);
+                    _sourceFilter = (byte)f;
+                    RebuildView();
+                    return true;
+                }
                 UiSound.PlaySelect();
                 _sourceFilter = (byte)f;
                 RebuildView();
@@ -1359,7 +1373,7 @@ public sealed partial class WorkshopWindow
             if (In(mx, my, fx0, fx1, fy0, fy1)) { _hoverFooterBtn = i; break; }
         }
 
-        bool hoveredDisabledControl = false;
+        bool hoveredTip = false;
         if (!_dragging)
         {
             if (View == ManagerView.ModManager)
@@ -1367,7 +1381,13 @@ public sealed partial class WorkshopWindow
                 for (int t = 0; t < 2; t++)
                 {
                     TierSegmentRect(t, out float tx0, out float tx1, out float ty0, out float ty1);
-                    if (In(mx, my, tx0, tx1, ty0, ty1)) { _hoverTierBtn = t; break; }
+                    if (In(mx, my, tx0, tx1, ty0, ty1))
+                    {
+                        _hoverTierBtn = t;
+                        Tip.Hover(t == 0 ? "tier:ovr" : "tier:dev", t == 0 ? OverrideTierTip : _devTierTip, tx0, ty0, ty1);
+                        hoveredTip = true;
+                        break;
+                    }
                 }
                 Knob prioKnob = _activeTier == 1 ? WorkshopKnobs.DevPriority : WorkshopKnobs.Priority;
                 for (int p = 0; p < 2; p++)
@@ -1379,7 +1399,7 @@ public sealed partial class WorkshopWindow
                         else
                         {
                             Tip.Hover(prioKnob, KnobDisabledReason(prioKnob), px0, py0, py1);
-                            hoveredDisabledControl = true;
+                            hoveredTip = true;
                         }
                         break;
                     }
@@ -1398,7 +1418,12 @@ public sealed partial class WorkshopWindow
                 AutoSortBtnRect(out float as0, out float as1, out float asy0, out float asy1);
                 _hoverAutoSort = In(mx, my, as0, as1, asy0, asy1);
                 DevMasterBtnRect(out float dm0, out float dm1, out float dmy0, out float dmy1);
-                _hoverDevMaster = In(mx, my, dm0, dm1, dmy0, dmy1);
+                if (In(mx, my, dm0, dm1, dmy0, dmy1))
+                {
+                    _hoverDevMaster = true;
+                    Tip.Hover("dev:master", _devMasterTip, dm0, dmy0, dmy1);
+                    hoveredTip = true;
+                }
             }
             else if (View == ManagerView.AllOverlaps)
             {
@@ -1553,6 +1578,6 @@ public sealed partial class WorkshopWindow
             }
         }
 
-        if (!hoveredDisabledControl) Tip.Leave();
+        if (!hoveredTip) Tip.Leave();
     }
 }

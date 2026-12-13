@@ -48,10 +48,10 @@ public sealed partial class WorkshopWindow
                 y0 = row1Y;
                 y1 = y0 + btnH;
                 break;
-            case 1: // All Dev Off
+            case 1: // Dev Tier ON/OFF
                 DevControlBtnRect(0, out _, out float prev1, out _, out _);
                 x0 = prev1 + gap;
-                x1 = x0 + 8.0f * Em;
+                x1 = x0 + 8.6f * Em;
                 y0 = row1Y;
                 y1 = y0 + btnH;
                 break;
@@ -131,7 +131,7 @@ public sealed partial class WorkshopWindow
         DrawButtonBox(b, skin, small, _devWatchBtnLabel, b0x0, b0y0, b0x1, b0y1, active: _snap.HotReloadEnabled, hot: watchEditable && _hoverDevBtn == 0, alpha: watchEditable ? 1f : 0.45f);
 
         DevControlBtnRect(1, out float b1x0, out float b1x1, out float b1y0, out float b1y1);
-        DrawButtonBox(b, skin, small, _devMasterBtnLabel, b1x0, b1y0, b1x1, b1y1, active: _snap.DevMasterOff, hot: _hoverDevBtn == 1, warnBorder: _snap.DevMasterOff);
+        DrawButtonBox(b, skin, small, _devMasterBtnLabel, b1x0, b1y0, b1x1, b1y1, active: !_snap.DevMasterOff, hot: _hoverDevBtn == 1, warnBorder: _snap.DevMasterOff);
 
         DevControlBtnRect(2, out float b2x0, out float b2x1, out float b2y0, out float b2y1);
         string devPrioLbl = _snap.DevPriorityMode == 1 ? DevPrioPkgsLbl : DevPrioRootLbl;
@@ -384,6 +384,12 @@ public sealed partial class WorkshopWindow
             if (s == 0 && !KnobEditable(WorkshopKnobs.DevWatch))
             {
                 Tip.Hover(WorkshopKnobs.DevWatch, KnobDisabledReason(WorkshopKnobs.DevWatch), x0, y0, y1);
+                return;
+            }
+            if (s == 1)
+            {
+                _hoverDevBtn = 1;
+                Tip.Hover("dev:master", _devMasterTip, x0, y0, y1);
                 return;
             }
             if (s == 2 && !KnobEditable(WorkshopKnobs.DevPriority))

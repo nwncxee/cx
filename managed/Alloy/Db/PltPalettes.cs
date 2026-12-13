@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics;
@@ -29,6 +30,7 @@ internal static unsafe class PltPalettes
     /// <c>operator new[]</c> gave it) read black here instead of uninitialised heap.</summary>
     private static byte[] _master = Array.Empty<byte>();
     private static readonly bool[] _set = new bool[Slots];
+    private static readonly string[] _slotNames = (string[])Default.Clone();
     private static uint _tex;
     private static bool _dirty;
     private static ExtenderLog? _log;
@@ -49,6 +51,7 @@ internal static unsafe class PltPalettes
     /// <summary>Has any slot been read? False means every PLT in the scene would resolve black, which is the
     /// one state this class must not reach quietly.</summary>
     internal static bool Loaded => _loaded > 0;
+    internal static ReadOnlySpan<string> SlotNames => _slotNames;
     private static int _loaded;
     private static bool _loudEmpty;
 
@@ -70,6 +73,7 @@ internal static unsafe class PltPalettes
             _log?.Always($"PltPalettes: refuses slot {slot} (\"{resref}\") -- the engine declares {Slots}");
             return false;
         }
+        _slotNames[slot] = string.IsNullOrEmpty(resref) ? Default[slot] : resref;
         if (_master.Length == 0) _master = new byte[Height * RowBytes];
         if (!ReadTga(resref, out byte[]? rgba, out int w, out int h, out string? why))
         {
@@ -162,6 +166,51 @@ internal static unsafe class PltPalettes
         }
     }
 
+    /// <summary>Bitmask (bits 0..<see cref="Slots"/>-1) of slots whose active resref appears in
+    /// <paramref name="changedTex"/>, or all slots when <paramref name="all"/> is true.</summary>
+    internal static int MatchingSlotsMask(IReadOnlyCollection<string>? changedTex, bool all, ReadOnlySpan<string> slotNames)
+    {
+        int n = Math.Min(Slots, slotNames.Length);
+        if (all) return (1 << n) - 1;
+        if (changedTex == null || changedTex.Count == 0) return 0;
+        int mask = 0;
+        bool fastIgnoreCase = changedTex is HashSet<string> hs && ReferenceEquals(hs.Comparer, StringComparer.OrdinalIgnoreCase);
+        for (int s = 0; s < n; s++)
+        {
+            string name = slotNames[s];
+            if (string.IsNullOrEmpty(name)) continue;
+            if (fastIgnoreCase)
+            {
+                if (((HashSet<string>)changedTex).Contains(name)) mask |= 1 << s;
+                continue;
+            }
+            foreach (string c in changedTex)
+            {
+                if (string.Equals(c, name, StringComparison.OrdinalIgnoreCase))
+                {
+                    mask |= 1 << s;
+                    break;
+                }
+            }
+        }
+        return mask;
+    }
+
+    /// <summary>Re-read every loaded palette slot affected by a live mod/dev reload (<paramref name="changedTex"/>,
+    /// or all slots when <paramref name="all"/> is true). The next Alloy frame uploads the updated master palette
+    /// to the GPU and reclassifies graded PLT rows.</summary>
+    internal static int ReloadMatching(IReadOnlyCollection<string>? changedTex, bool all)
+    {
+        if (!Loaded) return 0;
+        int mask = MatchingSlotsMask(changedTex, all, _slotNames);
+        if (mask == 0) return 0;
+        int reloaded = 0;
+        for (int s = 0; s < Slots; s++)
+            if ((mask & (1 << s)) != 0 && SetPalette(s, _slotNames[s]))
+                reloaded++;
+        return reloaded;
+    }
+
     /// <summary>Is master row <paramref name="row"/> graded, any shade's alpha between the 0.2 cut and solid? Where the
     /// palette alpha is coverage (a gob with no env map) a part wearing one blends, as vanilla's does.</summary>
     internal static ReadOnlySpan<bool> GradedRows => _graded;
@@ -213,7 +262,7 @@ internal static unsafe class PltPalettes
         {
             if (!ResLocate.Find(p, PaletteResType, out IntPtr table, out IntPtr entry))
             { why = "no TGA of that name in the resource tables"; return false; }
-            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src))
+            if (!ResLocate.Locate(table, entry, resId, out loc, out why, out ResLocate.Source src, allowResident: true))
             { why ??= $"the resource is {src}"; return false; }
         }
         if (loc.Kind != KindNwSync)

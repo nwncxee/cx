@@ -23664,6 +23664,12 @@ pub mod fns {
         let p = crate::symbols::resolve_sym(super::SymId::LerpFloatRefresh);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), LerpFloatRefreshFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type AurSetPaletteFn = unsafe extern "C" fn(i32, *mut u8) -> i32;
+    #[inline]
+    pub fn aur_set_palette() -> Option<AurSetPaletteFn> {
+        let p = crate::symbols::resolve_sym(super::SymId::AurSetPalette);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), AurSetPaletteFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type ListAddCAurObjectFn = unsafe extern "C" fn(isize, isize) -> ();
     #[inline]
     pub fn list_add_c_aur_object() -> Option<ListAddCAurObjectFn> {
@@ -27542,6 +27548,13 @@ impl crate::hooks::HookManager {
     }
     pub unsafe fn chain_lerp_float_refresh(&mut self, handler: fns::LerpFloatRefreshFn, priority: i32) -> *mut fns::LerpFloatRefreshFn {
         self.chain_sym(SymId::LerpFloatRefresh, handler as *const () as usize as isize, priority) as *mut fns::LerpFloatRefreshFn
+    }
+    pub unsafe fn install_aur_set_palette(&mut self, handler: fns::AurSetPaletteFn) -> Option<fns::AurSetPaletteFn> {
+        let t = self.install_sym(SymId::AurSetPalette, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::AurSetPaletteFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_aur_set_palette(&mut self, handler: fns::AurSetPaletteFn, priority: i32) -> *mut fns::AurSetPaletteFn {
+        self.chain_sym(SymId::AurSetPalette, handler as *const () as usize as isize, priority) as *mut fns::AurSetPaletteFn
     }
     pub unsafe fn install_list_add_c_aur_object(&mut self, handler: fns::ListAddCAurObjectFn) -> Option<fns::ListAddCAurObjectFn> {
         let t = self.install_sym(SymId::ListAddCAurObject, handler as *const () as usize as isize);
