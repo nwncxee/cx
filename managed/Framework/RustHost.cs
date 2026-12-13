@@ -519,9 +519,9 @@ public static unsafe partial class RustHost
         quiet.Register(FramePhase.PrePresent, 1, QuietManagedTick, "qmgr");
         quiet.Seal();
         quiet.Run(FramePhase.PrePresent);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) quiet.Run(FramePhase.PrePresent);
-        long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        long delta = before.Delta();
         check.Expect(delta == 0, $"mixed native+managed sealed walk allocates nothing (got {delta} bytes)");
 
         check.Expect(FzFreq() == System.Diagnostics.Stopwatch.Frequency, "FzFreq matches Stopwatch.Frequency");

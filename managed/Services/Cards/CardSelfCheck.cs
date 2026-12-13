@@ -570,10 +570,10 @@ internal static class CardSelfCheck
         setClock(t1 + 7 * f / 10);
         check.Expect(q.Alpha == 1f && q.Prepare(400, 600) && Near(q.Views![0].W, 320f), "a swap inside the dwell keeps the dwell running: the card is in at 0.7 s, not 1.0 s");
 
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         NuiHit a = Hit("cellar"), b = Hit("cexx");
         for (int i = 0; i < 200; i++) { q.Update(true, in a); q.Update(true, in b); }
-        check.Expect(GC.GetAllocatedBytesForCurrentThread() - before == 0, "a prefix lookup allocates nothing");
+        check.Expect(before.Delta() == 0, "a prefix lookup allocates nothing");
 
         // @item:* wildcard prefix matching, exact @item:<hex> override, [] opt-out, MakeItemHit and HasItemCard.
         ServerPolicy.Apply("card.@item:*=" + standIn + "\ncard.@item:2a=[]");
@@ -587,14 +587,14 @@ internal static class CardSelfCheck
             "@item:* matches items with no exact card, exact @item:<hex> wins, and [] opts out");
         check.Expect(CardService.HasItemCard(0x80000099u) && CardService.HasItemCard(0x8000001fu) && !CardService.HasItemCard(0x8000002au),  // not-an-offset: client item oids
             "HasItemCard tracks @item:* and @item:<hex>, returning false for []");
-        long beforeItem = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark beforeItem = AllocMark.Start();
         for (int i = 0; i < 100; i++)
         {
             NuiHit h1 = CardService.MakeItemHit(0x80000099u, 10f, 20f, 32f, 32f);   // not-an-offset: client item oid
             _ = CardService.HasItemCard(0x80000099u);                                // not-an-offset: client item oid
             q.Update(true, in h1);
         }
-        check.Expect(GC.GetAllocatedBytesForCurrentThread() - beforeItem == 0, "MakeItemHit + HasItemCard + @item:* update allocate nothing");
+        check.Expect(beforeItem.Delta() == 0, "MakeItemHit + HasItemCard + @item:* update allocate nothing");
         CardRegistry.Reset();
         ServerPolicy.Clear();
     }
@@ -674,13 +674,13 @@ internal static class CardSelfCheck
             p.Update(true, in h);
             now += f;
             p.Prepare(800, 600);
-            long before1 = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark before1 = AllocMark.Start();
             for (int i = 0; i < 200; i++) { p.Update(true, in h); p.Prepare(800, 600); }
-            check.Expect(GC.GetAllocatedBytesForCurrentThread() - before1 == 0, "a card on show costs no allocation per frame");
+            check.Expect(before1.Delta() == 0, "a card on show costs no allocation per frame");
             NuiHit a = Hit("cell", 2), b = Hit("cell", 3), c = Hit("", -1, "@item:1f.7");
-            before1 = GC.GetAllocatedBytesForCurrentThread();
+            before1 = AllocMark.Start();
             for (int i = 0; i < 200; i++) { p.Update(true, in a); p.Update(true, in b); p.Update(true, in c); }
-            check.Expect(GC.GetAllocatedBytesForCurrentThread() - before1 == 0, "moving between elements allocates nothing: every lookup is on spans");
+            check.Expect(before1.Delta() == 0, "moving between elements allocates nothing: every lookup is on spans");
             StandIns(check, atlas, () => now, t => now = t, f);
             StyleTiming(check, atlas, () => now, t => now = t, f);
         }

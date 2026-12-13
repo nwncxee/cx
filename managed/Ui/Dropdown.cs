@@ -295,9 +295,9 @@ public sealed class Dropdown
         d.OpenAt(sizes, 5, "font", 100f, 200f, 220f, 120f, ih, 1000f);
         d.MouseMove(110f, 230f);
         d.Draw(b, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), (0.2f, 0.3f, 0.5f, 1f), 0xFFFFFF);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) { b.Clear(); d.Draw(b, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), (0.2f, 0.3f, 0.5f, 1f), 0xFFFFFF); }
-        long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        long delta = before.Delta();
         check.Expect(delta == 0, $"100 open-list draws allocate nothing ({delta} bytes)");
         check.Expect(b.VertexCount > 0, "the draw emitted geometry");
         d.Close();
@@ -331,9 +331,9 @@ public sealed class Dropdown
         d.OpenAt(sizes, 0, "font", 100f, 200f, 220f, 120f, ih, 1000f, search: true);
         d.Type("9");
         b.Clear(); d.Draw(b, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), (0.2f, 0.3f, 0.5f, 1f), 0xFFFFFF);
-        before = GC.GetAllocatedBytesForCurrentThread();
+        before = AllocMark.Start();
         for (int i = 0; i < 100; i++) { b.Clear(); d.Draw(b, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), (0.2f, 0.3f, 0.5f, 1f), 0xFFFFFF); }
-        delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        delta = before.Delta();
         check.Expect(delta == 0, $"100 filtered draws allocate nothing ({delta} bytes)");
         d.Close();
         check.Expect(!d.Searching && d.Filter.Length == 0, "close drops the search state");

@@ -351,9 +351,9 @@ internal static unsafe partial class Weather
             StepDown(in pack[i], PrintNow);
             packPrinted &= !pack[i].Body.IsNull && Pressed(at, WolfPaws[0]) && Pressed(at, WolfPaws[3]);
         }
-        long bytes = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark packMark = AllocMark.Start();
         for (int i = 0; i < pack.Length; i++) StepDown(in pack[i], PrintNow + 1f);
-        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        long bytes = packMark.Delta();
         check.Expect(packPrinted, "50 wolves: each presses its planted paws, so the measured calls do the work");
         check.Expect(bytes == 0, $"50 wolves' footfalls allocate nothing ({bytes} bytes)");
 
@@ -563,9 +563,9 @@ internal static unsafe partial class Weather
         float dlMid = _track != null ? TrackAt(_track, new Vector2(PrintAt.X, PrintAt.Y) + left + new Vector2(0f, -0.02f), PrintNow, 0.01f) : 0f;
         float dlTipW = Extent(PrintAt, left + new Vector2(0f, 0.13f), Vector2.UnitX);
         float dlMidW = Extent(PrintAt, left + new Vector2(0f, -0.02f), Vector2.UnitX);
-        long dualAlloc = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark dualMark = AllocMark.Start();
         StepDown(in dlStep, PrintNow + 1f);
-        dualAlloc = GC.GetAllocatedBytesForCurrentThread() - dualAlloc;
+        long dualAlloc = dualMark.Delta();
         check.Expect(dualHung && dlMid > 0.85f && dlTipW > 0f && dlTipW < dlMidW - 0.03f
                      && !Pressed(PrintAt, new Vector2(RightUp.X, RightUp.Y)) && !SoleAhead(PrintAt) && dualAlloc == 0,
                      $"dual-foot skinmesh boots on rfoot_g: planted left boot prints its real pointed shape with zero allocations (mid={dlMid:F2}, midW={dlMidW:F3}, tipW={dlTipW:F3}, alloc={dualAlloc})");
@@ -687,9 +687,9 @@ internal static unsafe partial class Weather
             Vector3 fl = DragonPose[DragonFirstPaw];
             flightPrinted &= !flight[i].Body.IsNull && Pressed(at, new Vector2(fl.X, fl.Y));
         }
-        long bytes = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark flightMark = AllocMark.Start();
         for (int i = 0; i < flight.Length; i++) StepDown(in flight[i], PrintNow + 1f);
-        bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+        long bytes = flightMark.Delta();
         check.Expect(flightPrinted, "20 red dragons: each presses its planted paw, so the measured calls do the work");
         check.Expect(bytes == 0, $"20 red dragons' footfalls allocate nothing ({bytes} bytes)");
 

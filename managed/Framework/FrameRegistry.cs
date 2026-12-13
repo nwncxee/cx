@@ -139,9 +139,9 @@ public sealed unsafe class FrameRegistry
         for (int i = 0; i < 4; i++) quiet.Register(FramePhase.PrePresent, i, Nop, "nop");
         quiet.Seal();
         quiet.Run(FramePhase.PrePresent);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) quiet.Run(FramePhase.PrePresent);
-        long delta = GC.GetAllocatedBytesForCurrentThread() - before;
+        long delta = before.Delta();
         check.Expect(delta == 0, $"the sealed walk allocates nothing (100 walks allocated {delta} bytes)");
 
         log.Info(check.Ok ? "FrameRegistry.SelfCheck: passed" : "FrameRegistry.SelfCheck: FAILED");

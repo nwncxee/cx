@@ -613,12 +613,13 @@ internal static unsafe class DbSceneSelfCheck
         // allocates in BOTH blocks; a one-off in at most one -- so the cleaner block is the marginal cost.
         int half = Frames / 2, threeQ = Frames * 3 / 4;
         for (int i = 0; i < half; i++) RenderSnapshot.Publish();
-        long gcWarm = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark m1 = AllocMark.Start();
         for (int i = half; i < threeQ; i++) RenderSnapshot.Publish();
-        long gcMid = GC.GetAllocatedBytesForCurrentThread();
+        long block1 = m1.Delta();
+        AllocMark m2 = AllocMark.Start();
         for (int i = threeQ; i < Frames; i++) RenderSnapshot.Publish();
-        long gcEnd = GC.GetAllocatedBytesForCurrentThread();
-        long perBlock = Math.Min(gcMid - gcWarm, gcEnd - gcMid);
+        long block2 = m2.Delta();
+        long perBlock = Math.Min(block1, block2);
 
         bool joined = consumer.Join(5000);
         check.Expect(joined, "the consumer thread drains every published frame and finishes");
@@ -628,7 +629,7 @@ internal static unsafe class DbSceneSelfCheck
         check.Expect(holding != null, "the consumer held a real frame");
         check.Expect(perBlock == 0,
                      $"the publish allocates NOTHING per frame on the game thread once warm "
-                     + $"({gcMid - gcWarm} and {gcEnd - gcMid} bytes over two blocks of {Frames / 4} publishes) -- "
+                     + $"({block1} and {block2} bytes over two blocks of {Frames / 4} publishes) -- "
                      + "a NativeAOT GC on the present boundary is a stutter");
 
         DbCamera.Destroy(cam);

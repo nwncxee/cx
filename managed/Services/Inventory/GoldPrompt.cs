@@ -340,9 +340,9 @@ internal sealed class GoldPrompt
         var b = new VertexBatch(0f, 0f);
         var atlas = new GlyphAtlas { LineHeight = 14f, Ascent = 11f };
         p.Emit(b, null, atlas, atlas);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 50; i++) { b.Clear(); p.Emit(b, null, atlas, atlas); }
-        check.Expect(GC.GetAllocatedBytesForCurrentThread() - before == 0, "a warm emit allocates nothing");
+        check.Expect(before.Delta() == 0, "a warm emit allocates nothing");
         log.Info(check.Ok ? "GoldPrompt.SelfCheck: passed" : "GoldPrompt.SelfCheck: FAILED");
     }
 }

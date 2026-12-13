@@ -193,7 +193,7 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     /// <summary>The five-digit radix over every live slot: texture key, feature/primitive, VAO sort key, wash mode, class.
-    /// When <paramref name="mode"/> is <see cref="OrderIndexMode.DynOnly"/> and cached static keys remain valid,
+    /// When <paramref name="mode"/> is not <see cref="OrderIndexMode.FullGrid"/> and cached static keys remain valid,
     /// packs and sorts only mover slots and linear-merges them with the cached static keys for identical output.</summary>
     private static void RebuildOrder(OrderIndexMode mode = OrderIndexMode.FullGrid)
     {
@@ -206,7 +206,7 @@ public sealed unsafe partial class AlloyRenderer
         if (featPrimKeys <= OrderMaxFeatPrim)
         {
             OrderSortState os = _orderSort;
-            if (mode == OrderIndexMode.DynOnly && os.StaticValid
+            if (mode != OrderIndexMode.FullGrid && os.StaticValid
                 && os.StaticKeyGenBuilt == os.StaticKeyGen && os.StaticFeatCount == featCount)
             {
                 Array.Copy(os.StaticClsCount, _clsCount, AlloyClasses.Count);
@@ -278,7 +278,8 @@ public sealed unsafe partial class AlloyRenderer
                 _orderCount = outK;
                 os.DynFastRebuilds++;
                 long tDynIdx = FrameZones.Now;
-                MarkDynOrderMoved();
+                if (mode == OrderIndexMode.DynOnly) MarkDynOrderMoved();
+                else MarkOrderRankMoved();
                 _churn.IndexTicks += FrameZones.Now - tDynIdx;
                 return;
             }
@@ -286,7 +287,9 @@ public sealed unsafe partial class AlloyRenderer
             ulong[] keysA = os.KeysA;
             int live = 0;
             ulong first = 0, diff = 0;
-            bool collectDyn = mode == OrderIndexMode.DynOnly;
+            // FullGrid rebuilds _dynList in BuildIndex; DynOnly and RankOnly both refresh it here so
+            // RoutePartsFromCache's monotonic _orderRank break never sees a stale mover order.
+            bool collectDyn = mode != OrderIndexMode.FullGrid;
             if (collectDyn) _dynN = 0;
             _moverSlots.Clear();
             Array.Clear(os.StaticClsCount);

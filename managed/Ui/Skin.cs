@@ -182,9 +182,9 @@ public sealed class Skin
         b.NineSlice(0f, 0f, 0f, 10f, 64, 64, 8, 8, 8, 8, 1f, 1f, 1f, 1f, 1f);
         check.Expect(b.VertexCount == 0, "degenerate rect emits nothing");
         b.NineSlice(0f, 0f, 100f, 50f, 64, 32, 4, 4, 4, 4, 2f, 1f, 1f, 1f, 1f);
-        long before = GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) { b.Clear(); b.NineSlice(0f, 0f, 100f, 50f, 64, 32, 4, 4, 4, 4, 2f, 1f, 1f, 1f, 1f); }
-        check.Expect(GC.GetAllocatedBytesForCurrentThread() - before == 0, "100 emits allocate nothing");
+        check.Expect(before.Delta() == 0, "100 emits allocate nothing");
         b.Clear();
         Cut(b, 0f, 0f, 10f, 40f, 16f, 16f, new SkinPart("thumb", "x", SrcX: 3, SrcW: 10, SrcH: 16, TileY: true), 1f, 1f, 1f, 1f);
         v = b.ToArray();

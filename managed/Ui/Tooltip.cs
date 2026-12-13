@@ -292,9 +292,9 @@ public sealed class Tooltip
             check.Expect(lines >= 3 && widest <= MaxW, $"the help wraps into several lines within MaxW (lines={lines}, widest={widest})");
             t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, float.MaxValue, UiChrome.FlatOnly);
             check.Expect(vb.VertexCount >= 12, "the draw emitted the box");
-            long before = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark before = AllocMark.Start();
             for (int i = 0; i < 100; i++) { vb.Clear(); t.Draw(vb, atlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, float.MaxValue, UiChrome.FlatOnly); }
-            long deltaB = GC.GetAllocatedBytesForCurrentThread() - before;
+            long deltaB = before.Delta();
             check.Expect(deltaB == 0, $"100 tooltip draws allocate nothing ({deltaB} bytes)");
             // Clamp: a box anchored at the right edge slides left to stay on-screen; one at the bottom flips above its row.
             t.Hover(bKey, "abc", 1990f, 10f, 30f); now += full;
@@ -381,13 +381,13 @@ public sealed class Tooltip
             t.Hover(c, multiCol, 100f, 10f, 30f); now += full;
             colVb.Clear();
             t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, UiChrome.FlatOnly, maxW: 120f, centered: true);
-            long beforeMulti = GC.GetAllocatedBytesForCurrentThread();
+            AllocMark beforeMulti = AllocMark.Start();
             for (int i = 0; i < 100; i++)
             {
                 colVb.Clear();
                 t.Draw(colVb, boxAtlas, 15f, (0.1f, 0.1f, 0.1f, 1f), 0xFFFFFF, 2000f, 1000f, UiChrome.FlatOnly, maxW: 120f, centered: true);
             }
-            long deltaMulti = GC.GetAllocatedBytesForCurrentThread() - beforeMulti;
+            long deltaMulti = beforeMulti.Delta();
             check.Expect(deltaMulti == 0, $"100 multi-line coloured centered tooltip draws allocate nothing ({deltaMulti} bytes)");
             t.Leave();
         }

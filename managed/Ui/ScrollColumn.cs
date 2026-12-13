@@ -213,9 +213,9 @@ public sealed class ScrollColumn
         var atlas = new GlyphAtlas { LineHeight = 20, Ascent = 15 };
         var b = new VertexBatch(atlas.SolidU, atlas.SolidV);
         sc.Draw(b, (1f, 1f, 1f, 1f));
-        long before = System.GC.GetAllocatedBytesForCurrentThread();
+        AllocMark before = AllocMark.Start();
         for (int i = 0; i < 100; i++) { b.Clear(); sc.Draw(b, (1f, 1f, 1f, 1f)); }
-        long delta = System.GC.GetAllocatedBytesForCurrentThread() - before;
+        long delta = before.Delta();
         check.Expect(delta == 0, $"100 draws allocate nothing ({delta} bytes)");
 
         NativeGeometry(check);

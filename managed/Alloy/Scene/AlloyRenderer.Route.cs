@@ -133,11 +133,17 @@ public sealed unsafe partial class AlloyRenderer
         _gridOrder.VisDynSeen = _gridOrder.VisDynGen;
     }
 
-    /// <summary>Class-only order refresh: slot membership and world boxes did not move, so <see cref="AreaGrid"/>
-    /// and <see cref="_dynList"/> stand; only <see cref="_orderRank"/> updates and the visible set re-sorts.</summary>
+    /// <summary>Class-only order refresh: static <see cref="AreaGrid"/> cells stand, while <see cref="_orderRank"/>
+    /// and <see cref="_dynList"/> update in order so fast dynamic routing stays monotonic and the visible set re-sorts.</summary>
     private static void RefreshOrderRank()
     {
-        for (int k = 0; k < _orderCount; k++) _orderRank[_order[k]] = k;
+        _dynN = 0;
+        for (int k = 0; k < _orderCount; k++)
+        {
+            int i = _order[k];
+            _orderRank[i] = k;
+            if (IsMover(i)) _dynList[_dynN++] = i;
+        }
         MarkOrderRankMoved();
     }
 

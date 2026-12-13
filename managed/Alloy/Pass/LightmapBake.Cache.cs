@@ -538,10 +538,10 @@ internal sealed unsafe class BakeCache
                 }
                 while (_in.Count > 0) batch.Add(_in.Dequeue());
             }
-            long a0 = GC.GetAllocatedBytesForCurrentThread();
+            long a0 = AllocMark.TelemetryBytes();
             try { Serve(batch); }
             catch (Exception e) { _log?.Info($"LightmapBake: the bake cache faulted -- {e.Message}"); }
-            finally { Interlocked.Add(ref Allocated, GC.GetAllocatedBytesForCurrentThread() - a0); }
+            finally { Interlocked.Add(ref Allocated, AllocMark.TelemetryBytes() - a0); }
         }
     }
 
