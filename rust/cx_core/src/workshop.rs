@@ -5194,6 +5194,88 @@ pub fn build_mods_plan(
     plan
 }
 
+/// Summary of Override-tier resources shadowed by an active Development-tier package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CrossTierDevShadow {
+    pub dev_uid: String,
+    pub dev_title: String,
+    pub shadowed_files: u32,
+}
+
+/// Counts mounted Override-tier resource filenames shadowed by each active Development-tier
+/// package (Dev 70M+ always outranks Override 11M–13M and server NWSync/HAKs).
+pub fn cross_tier_dev_shadows(
+    plan: &WorkshopPlan,
+    scanned: &[ScannedPackage],
+    local_override_files: &BTreeSet<String>,
+) -> Vec<CrossTierDevShadow> {
+    if plan.dev_master_off || plan.dev_mount_order.is_empty() {
+        return Vec::new();
+    }
+    let mut pkg_by_hash: BTreeMap<u64, &ScannedPackage> = BTreeMap::new();
+    for p in scanned {
+        pkg_by_hash.insert(p.uid_hash, p);
+    }
+    let mut ovr_keys: BTreeSet<String> = BTreeSet::new();
+    for fname in local_override_files {
+        if !plan.override_index.is_local_override_excluded(fname) {
+            ovr_keys.insert(fname.to_ascii_lowercase());
+        }
+    }
+    for uid_hash in &plan.override_mount_order {
+        let Some(pkg) = pkg_by_hash.get(uid_hash) else {
+            continue;
+        };
+        if pkg.is_archive {
+            for f in &pkg.files {
+                let key = format!("{}.{}", f.stem_lower, f.ext_lower);
+                if !plan.override_index.is_archive_file_excluded(*uid_hash, &key) {
+                    ovr_keys.insert(key);
+                }
+            }
+        } else if let Some(files) = plan.override_index.override_files_by_mod.get(uid_hash) {
+            for f in files {
+                ovr_keys.insert(f.lower_name.clone());
+            }
+        }
+    }
+    if ovr_keys.is_empty() {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    for m in &plan.mods {
+        if m.tier != ModTier::Development || !m.mounted || m.source_kind.is_separator() {
+            continue;
+        }
+        let Some(pkg) = pkg_by_hash.get(&m.id) else {
+            continue;
+        };
+        let mut dev_keys: BTreeSet<String> = BTreeSet::new();
+        if pkg.is_archive {
+            for f in &pkg.files {
+                let key = format!("{}.{}", f.stem_lower, f.ext_lower);
+                if !plan.dev_index.is_archive_file_excluded(m.id, &key) {
+                    dev_keys.insert(key);
+                }
+            }
+        } else if let Some(files) = plan.dev_index.override_files_by_mod.get(&m.id) {
+            for f in files {
+                dev_keys.insert(f.lower_name.clone());
+            }
+        }
+        let shadowed = dev_keys.iter().filter(|k| ovr_keys.contains(*k)).count() as u32;
+        if shadowed > 0 {
+            out.push(CrossTierDevShadow {
+                dev_uid: m.uid.clone(),
+                dev_title: m.display_title.clone(),
+                shadowed_files: shadowed,
+            });
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6909,5 +6991,78 @@ mod tests {
             plan_custom.mount_specs[&mod_uid_hash("ws:100")].priority
                 > plan_custom.mount_specs[&mod_uid_hash("patch:a_base.hak")].priority
         );
+    }
+
+    #[test]
+    fn cross_tier_dev_shadows_tracks_active_dev_and_clears_when_disabled_or_paused() {
+        let ovr = make_test_pkg(
+            "ws:500",
+            ModTier::Override,
+            ModSourceKind::WorkshopAcf,
+            false,
+            vec![
+                ("pal_skin01", "tga", AliasBucket::Override),
+                ("other_tex", "tga", AliasBucket::Override),
+            ],
+        );
+        let dev = make_test_pkg(
+            "dev:palettes",
+            ModTier::Development,
+            ModSourceKind::DevFolder,
+            false,
+            vec![
+                ("pal_skin01", "tga", AliasBucket::Development),
+                ("pal_hair01", "tga", AliasBucket::Development),
+                ("dev_only", "tga", AliasBucket::Development),
+            ],
+        );
+        let pkgs = vec![ovr, dev];
+        let mut local_ovr = BTreeSet::new();
+        local_ovr.insert(String::from("pal_hair01.tga"));
+        let empty = BTreeSet::new();
+
+        // Active Dev package shadows 1 Override-mod file + 1 local override/ file = 2.
+        let mut cfg = ModManagerConfig::default();
+        let plan_on = build_mods_plan(
+            &pkgs,
+            &cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &local_ovr,
+            &empty,
+        );
+        let shadows = cross_tier_dev_shadows(&plan_on, &pkgs, &local_ovr);
+        assert_eq!(shadows.len(), 1);
+        assert_eq!(shadows[0].dev_uid, "dev:palettes");
+        assert_eq!(shadows[0].shadowed_files, 2);
+
+        // Pausing Dev tier via dev_master_off unmounts Dev and clears cross-tier shadows.
+        assert!(set_dev_master_off(&mut cfg, true));
+        let plan_paused = build_mods_plan(
+            &pkgs,
+            &cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &local_ovr,
+            &empty,
+        );
+        assert!(plan_paused.dev_mount_order.is_empty());
+        assert!(plan_paused.dev_index.override_by_mod.is_empty());
+        assert!(cross_tier_dev_shadows(&plan_paused, &pkgs, &local_ovr).is_empty());
+
+        // Resuming Dev tier but disabling the individual Dev subfolder keeps it unmounted.
+        assert!(set_dev_master_off(&mut cfg, false));
+        assert!(toggle_mod_uid(&mut cfg, ModTier::Development, "dev:palettes", false));
+        let plan_disabled = build_mods_plan(
+            &pkgs,
+            &cfg,
+            PriorityMode::BelowOverride,
+            PriorityMode::BelowOverride,
+            &local_ovr,
+            &empty,
+        );
+        assert!(plan_disabled.dev_mount_order.is_empty());
+        assert!(plan_disabled.dev_index.override_by_mod.is_empty());
+        assert!(cross_tier_dev_shadows(&plan_disabled, &pkgs, &local_ovr).is_empty());
     }
 }

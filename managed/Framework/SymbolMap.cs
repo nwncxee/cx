@@ -3029,6 +3029,7 @@ internal static unsafe class SymbolMap
     /// <summary><c>AurSetPalette(int, char const*)</c> @0x485190 -- the object-free palette setter;
     /// <c>PltPalettes</c> answers it from a CPU row buffer and builds the texture in Alloy's bracket
     /// (docs/alloy-db-texture-mode.md).</summary>
+    [Fn("int(int slot, byte* resref)")]
     public const string AurSetPalette = "_Z13AurSetPaletteiPKc";
     /// <summary><c>controlpart(char*)</c> @0x5437b0 -- the console function <c>CNWCArea::SetGlobalLightAmbient</c>
     /// @0x8022d0 and <c>SetGlobalLightDiffuse</c> @0x802510 drive the area light through

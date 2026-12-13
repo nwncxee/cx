@@ -237,7 +237,7 @@ public sealed partial class WorkshopWindow
             TierSegmentRect(0, out float o0, out float o1, out float oy0, out float oy1);
             TierSegmentRect(1, out float d0, out float d1, out float dy0, out float dy1);
             DrawButtonBox(b, skin, small, "Override", o0, oy0, o1, oy1, active: _activeTier == 0, hot: _hoverTierBtn == 0);
-            DrawButtonBox(b, skin, small, "Dev", d0, dy0, d1, dy1, active: _activeTier == 1, hot: _hoverTierBtn == 1, warnBorder: _activeTier == 1 && _snap.DevMasterOff);
+            DrawButtonBox(b, skin, small, _devTierTabLabel, d0, dy0, d1, dy1, active: _activeTier == 1, hot: _hoverTierBtn == 1, warnBorder: _snap.DevMasterOff && _hasAnyDevMods);
         }
 
         SearchBoxRect(out float sx0, out float sx1, out float sy0, out float sy1);
@@ -395,7 +395,7 @@ public sealed partial class WorkshopWindow
         DrawButtonBox(b, skin, small, "Auto-Sort", as0, asy0, as1, asy1, active: false, hot: _hoverAutoSort);
 
         DevMasterBtnRect(out float dm0, out float dm1, out float dmy0, out float dmy1);
-        DrawButtonBox(b, skin, small, _devMasterBtnLabel, dm0, dmy0, dm1, dmy1, active: _snap.DevMasterOff, hot: _hoverDevMaster, warnBorder: _snap.DevMasterOff);
+        DrawButtonBox(b, skin, small, _devMasterBtnLabel, dm0, dmy0, dm1, dmy1, active: !_snap.DevMasterOff, hot: _hoverDevMaster, warnBorder: _snap.DevMasterOff);
     }
 
     private void DrawModManagerBody(VertexBatch b, Skin? skin, Skin? rowArt, GlyphAtlas body, GlyphAtlas small)
