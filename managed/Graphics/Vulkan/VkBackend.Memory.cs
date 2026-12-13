@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 using Vortice.Vulkan;
 using static Vortice.Vulkan.Vulkan;
 
@@ -23,9 +24,10 @@ internal sealed unsafe partial class VkBackend
     {
         VkPhysicalDeviceMemoryProperties mp;
         _vki.vkGetPhysicalDeviceMemoryProperties(_phys, &mp);
-        for (int i = 0; i < mp.memoryTypeCount; i++)
-            if ((mp.memoryTypes[i].propertyFlags & VkMemoryPropertyFlags.LazilyAllocated) != 0) return true;
-        return false;
+        int n = (int)mp.memoryTypeCount;
+        Span<uint> flags = stackalloc uint[n];
+        for (int i = 0; i < n; i++) flags[i] = (uint)mp.memoryTypes[i].propertyFlags;
+        return RustHost.P16VkHasLazyMemory(flags);
     }
 
     /// <summary>The refusals this device has logged or counted.</summary>
@@ -110,26 +112,17 @@ internal sealed unsafe partial class VkBackend
         if (capMib <= 0) return false;
         VkPhysicalDeviceMemoryProperties mp;
         _vki.vkGetPhysicalDeviceMemoryProperties(_phys, &mp);
-        long card = 0;
-        int last = -1;
-        for (int i = 0; i < mp.memoryHeapCount; i++)
-            if (DeviceLocal(mp, i)) { card += (long)mp.memoryHeaps[i].size; last = i; }
-        long cap = capMib << 20;
-        if (last < 0 || cap >= card)
+        int n = (int)mp.memoryHeapCount;
+        Span<ulong> sizes = stackalloc ulong[n];
+        Span<uint> flags = stackalloc uint[n];
+        for (int i = 0; i < n; i++) { sizes[i] = mp.memoryHeaps[i].size; flags[i] = (uint)mp.memoryHeaps[i].flags; }
+        RustP16VkHeapLimitResult res = RustHost.P16VkComputeHeapLimits(capMib, sizes, flags, limits, (int)VK_MAX_MEMORY_HEAPS);
+        if (res.Applied == 0)
         {
-            _log.Always($"VkBackend: {NoCapTag} -- alloy.vramcap {capMib}MiB is not below the card's {card >> 20}MiB device-local, so nothing is capped");
+            _log.Always($"VkBackend: {NoCapTag} -- alloy.vramcap {capMib}MiB is not below the card's {res.CardBytes >> 20}MiB device-local, so nothing is capped");
             return false;
         }
-        long given = 0;
-        for (int i = 0; i < (int)VK_MAX_MEMORY_HEAPS; i++)
-        {
-            limits[i] = VK_WHOLE_SIZE;
-            if (i >= mp.memoryHeapCount || !DeviceLocal(mp, i)) continue;
-            long share = i == last ? cap - given : (long)((Int128)cap * (long)mp.memoryHeaps[i].size / card) >> 20 << 20;
-            limits[i] = (ulong)share;
-            given += share;
-        }
-        _log.Always($"VkBackend: {CapTag(capMib)} -- alloy.vramcap holds the device-local heaps to {capMib}MiB of the card's {card >> 20}MiB");
+        _log.Always($"VkBackend: {CapTag(capMib)} -- alloy.vramcap holds the device-local heaps to {capMib}MiB of the card's {res.CardBytes >> 20}MiB");
         return true;
     }
 
@@ -152,14 +145,18 @@ internal sealed unsafe partial class VkBackend
         VkPhysicalDeviceMemoryProperties* props;
         Vma.vmaGetMemoryProperties(_vma, &props);
         Vma.vmaCalculateStatistics(_vma, out VmaTotalStatistics t);
-        size = 0; blocks = 0; held = 0;
-        for (int i = 0; i < props->memoryHeapCount; i++)
+        int n = (int)props->memoryHeapCount;
+        Span<ulong> sizes = stackalloc ulong[n];
+        Span<uint> flags = stackalloc uint[n];
+        for (int i = 0; i < n; i++) { sizes[i] = props->memoryHeaps[i].size; flags[i] = (uint)props->memoryHeaps[i].flags; }
+        int best = RustHost.P16VkLargestDeviceLocalHeap(sizes, flags);
+        if (best >= 0)
         {
-            if (!DeviceLocal(*props, i) || (long)props->memoryHeaps[i].size <= size) continue;
-            size = (long)props->memoryHeaps[i].size;
-            blocks = (long)t.memoryHeap[i].statistics.blockBytes;
-            held = (long)t.memoryHeap[i].statistics.allocationBytes;
+            size = (long)props->memoryHeaps[best].size;
+            blocks = (long)t.memoryHeap[best].statistics.blockBytes;
+            held = (long)t.memoryHeap[best].statistics.allocationBytes;
         }
+        else { size = 0; blocks = 0; held = 0; }
     }
 
     /// <summary>Bytes VMA holds on heaps that are not device-local: system RAM the frame's staging and mapped buffers
@@ -196,7 +193,7 @@ internal sealed unsafe partial class VkBackend
         {
             VmaAllocationInfo info;
             Vma.vmaGetAllocationInfo(_vma, a, &info);
-            string key = label.StartsWith("tex ", StringComparison.Ordinal) ? "tex" : string.Concat(System.Linq.Enumerable.Where(label, c => !char.IsAsciiDigit(c)));
+            string key = RustHost.P16VkNormalizeOwnerLabel(label);
             sum.TryGetValue(key, out (int Count, long Bytes) was);
             sum[key] = (was.Count + 1, was.Bytes + (long)info.size);
         }

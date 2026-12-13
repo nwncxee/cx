@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CX.Framework;
 using CX.Rhi;
 using Vortice.Vulkan;
 
@@ -39,10 +40,6 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The device has a transfer queue the first fills go out on.</summary>
     internal bool HasTransfer => _transfer != null;
 
-    /// <summary>Soft cap on async transfer staging in flight at once, well inside <see cref="StagingBudget"/> so
-    /// streaming textures never exhaust staging or trigger a blocking <see cref="WaitFor"/>.</summary>
-    private const ulong AsyncStagingSoftCap = 64ul << 20;
-
     private sealed class AsyncBatch
     {
         public long TransferAt;
@@ -78,11 +75,8 @@ internal sealed unsafe partial class VkBackend
     /// <summary>True when the async transfer staging lane can accept <paramref name="bytes"/> without blocking.</summary>
     internal bool HasAsyncStagingRoom(long bytes)
     {
-        if (_transfer == null) return false;
         AsyncUploadState a = _asyncUpload;
-        if (a.InFlight.Count == 0 && a.Blocks.Count == 0) return true;
-        ulong want = bytes > 0 ? (ulong)bytes : 0ul;
-        return Bounds.Inside(a.InFlightBytes + a.OpenBytes, want, AsyncStagingSoftCap);
+        return RustHost.P16VkHasAsyncStagingRoom(_transfer != null, a.InFlight.Count, a.Blocks.Count, a.InFlightBytes, a.OpenBytes, bytes);
     }
 
     /// <summary>Stage one mip level into the asynchronous transfer lane without blocking the graphics queue or
@@ -91,8 +85,7 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("UploadAsync") || _transfer == null) return false;
         if (!_images.TryGet(i.Value, out VkImg img)) return Fault("UploadAsync: stale image");
-        if (img.Group != null || (img.Desc.Use & ImageUse.Async) != 0 || img.Desc.Fmt.IsDepth()
-            || img.Layout != VkImageLayout.Undefined)
+        if (!RustHost.P16VkAsyncUploadImageEligible(img.Group != null, (ushort)img.Desc.Use, (byte)img.Desc.Fmt, (uint)img.Layout))
             return false;
         if (CopyMissing(img.Desc.Use, false) is { } why) return Fault($"UploadAsync into {img.Desc.Label}: it {why}");
         if (mip < 0 || mip >= img.Desc.Mips || bytes.Length != LevelBytes(img.Desc, mip))
@@ -139,7 +132,7 @@ internal sealed unsafe partial class VkBackend
         }
         src = b.Buffer; at = b.Used;
         if (!CopyIntoUploadBlock(b, at, bytes)) return false;
-        b.Used = (at + len + UploadAlign - 1) & ~(UploadAlign - 1);
+        b.Used = RustHost.P16VkAlignUploadCursor(at, len);
         return true;
     }
 
@@ -184,7 +177,7 @@ internal sealed unsafe partial class VkBackend
         List<UploadBlock> spare = _asyncUpload.Spare;
         for (int k = spare.Count - 1; k >= 0; k--)
         {
-            if (_submits - spare[k].At < StagingIdleSubmits) continue;
+            if (!RustHost.P16VkStagingSpareIdle(_submits, spare[k].At)) continue;
             Vma.vmaDestroyBuffer(_vma, spare[k].Buffer, spare[k].Alloc);
             spare.RemoveAt(k);
         }
@@ -324,7 +317,7 @@ internal sealed unsafe partial class VkBackend
             {
                 AsyncBatch batch = a.InFlight[finished++];
                 foreach (UploadBlock b in batch.Blocks) { b.At = _submits; a.Spare.Add(b); }
-                a.InFlightBytes = a.InFlightBytes >= batch.BlockBytes ? a.InFlightBytes - batch.BlockBytes : 0;
+                a.InFlightBytes = RustHost.P16VkAsyncInflightBytesSub(a.InFlightBytes, batch.BlockBytes);
                 bool anyLive = false;
                 foreach (ImageId id in batch.Images)
                 {
@@ -436,11 +429,19 @@ internal sealed unsafe partial class VkBackend
         img = null;
         if (p.Mips) { mipped.Add(p.Image.Value); return false; }
         if (!p.Buffer.IsNull)
-            return _buffers.TryGet(p.Buffer.Value, out VkBuf? b)
-                && cxrs_vk_barriers_buf_epoch(_barriers, b.Slot) < 0
-                && b.Desc.Memory != MemoryKind.Readback;
-        if (mipped.Contains(p.Image.Value) || !_images.TryGet(p.Image.Value, out VkImg i) || i.Layout != VkImageLayout.Undefined
-            || (i.Desc.Use & ImageUse.Async) != 0 || i.Desc.Fmt.IsDepth())
+        {
+            bool bufFound = _buffers.TryGet(p.Buffer.Value, out VkBuf? b);
+            long epoch = bufFound ? cxrs_vk_barriers_buf_epoch(_barriers, b!.Slot) : 0;
+            byte mem = bufFound ? (byte)b!.Desc.Memory : (byte)0;
+            return RustHost.P16VkFirstFillEligible(false, true, bufFound, epoch, mem, false, false, 0, 0, 0);
+        }
+        bool imgMipped = mipped.Contains(p.Image.Value);
+        VkImg? i = null;
+        bool imgFound = !imgMipped && _images.TryGet(p.Image.Value, out i);
+        uint layout = imgFound ? (uint)i!.Layout : 0;
+        ushort use = imgFound ? (ushort)i!.Desc.Use : (ushort)0;
+        byte fmt = imgFound ? (byte)i!.Desc.Fmt : (byte)0;
+        if (!RustHost.P16VkFirstFillEligible(false, false, false, 0, 0, imgMipped, imgFound, layout, use, fmt))
             return false;
         img = i;
         return true;
@@ -491,9 +492,11 @@ internal sealed unsafe partial class VkBackend
         b.newLayout = Settled(img.Desc.Use);
         b.srcQueueFamilyIndex = _transfer!.Family;
         b.dstQueueFamilyIndex = _family;
-        if (!acquire) { b.srcStageMask = VkPipelineStageFlags2.AllTransfer; b.srcAccessMask = VkAccessFlags2.TransferWrite; }
-        else if (b.newLayout == VkImageLayout.ShaderReadOnlyOptimal) { b.dstStageMask = ShaderStages | _meshStages; b.dstAccessMask = VkAccessFlags2.ShaderSampledRead; }
-        else { b.dstStageMask = VkPipelineStageFlags2.AllTransfer; b.dstAccessMask = VkAccessFlags2.TransferWrite; }
+        RustP16VkHandoverScope scope = RustHost.P16VkHandoverBarrierScope(acquire, (uint)b.newLayout, (ulong)ShaderStages, (ulong)_meshStages);
+        b.srcStageMask = (VkPipelineStageFlags2)scope.SrcStage;
+        b.srcAccessMask = (VkAccessFlags2)scope.SrcAccess;
+        b.dstStageMask = (VkPipelineStageFlags2)scope.DstStage;
+        b.dstAccessMask = (VkAccessFlags2)scope.DstAccess;
         return b;
     }
 }

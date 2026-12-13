@@ -1,3 +1,4 @@
+using CX.Framework;
 using CX.Rhi;
 
 namespace CX.Graphics.Rhi;
@@ -13,8 +14,9 @@ internal sealed unsafe partial class VkBackend
     /// viewport with it. <c>Begin</c> puts <c>0, 1</c> back for every new pass.</summary>
     private bool DepthRange(DepthRangeCmd c)
     {
-        _depthMin = c.Min;
-        _depthMax = c.Max;
+        RustP16VkDepthRangeF32 clamped = RustHost.P16VkDepthRangeClamp(c.Min, c.Max);
+        _depthMin = clamped.Min;
+        _depthMax = clamped.Max;
         return Viewport(_viewport);
     }
 }

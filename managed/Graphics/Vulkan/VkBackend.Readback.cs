@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CX.Framework;
 using CX.Rhi;
 using Vortice.Vulkan;
 
@@ -71,7 +72,7 @@ internal sealed unsafe partial class VkBackend
             _log.Always($"VkBackend: list {list.Name} asked for WhenDone on the async queue, which has no frame-end "
                       + "completion -- its work is told it never ran (logged once)");
         }
-        long at = ran && !lane ? _submits : -1;
+        long at = RustHost.P16VkWhenDoneStamp(ran, lane, _submits);
         foreach (WhenDoneCall c in _carried) _whenDone.Add((at, c));
         _carried.Clear();
     }
@@ -81,13 +82,14 @@ internal sealed unsafe partial class VkBackend
     private void RunWhenDone()
     {
         if (_whenDone.Count == 0) return;
-        Refresh();
+        long done = Refresh();
         int keep = 0;
         for (int i = 0; i < _whenDone.Count; i++)
         {
             (long at, WhenDoneCall c) = _whenDone[i];
-            if (at >= 0 && !Passed(at)) { _whenDone[keep++] = _whenDone[i]; continue; }
-            _firing.Add((c, at >= 0));
+            byte dec = RustHost.P16VkWhenDoneDecision(at, done);
+            if (dec == RustHost.P16VkWhenDoneKeep) { _whenDone[keep++] = _whenDone[i]; continue; }
+            _firing.Add((c, dec == RustHost.P16VkWhenDoneFireRan));
         }
         _whenDone.RemoveRange(keep, _whenDone.Count - keep);
         _inWhenDone = true;
@@ -108,7 +110,7 @@ internal sealed unsafe partial class VkBackend
     /// another is recorded to write them: from its <see cref="CommandList.WhenDone"/> work, or after <see cref="WaitSubmitted"/>.</summary>
     internal bool ReadMapped(BufferId b, long offset, Span<byte> dst)
     {
-        if (!_buffers.TryGet(b.Value, out VkBuf buf) || buf.Desc.Memory != MemoryKind.Readback || !Bounds.Inside(offset, dst.Length, buf.Desc.Bytes))
+        if (!_buffers.TryGet(b.Value, out VkBuf buf) || !RustHost.P16VkReadMappedValid((byte)buf.Desc.Memory, offset, dst.Length, buf.Desc.Bytes))
             return Fault("ReadMapped: stale, short or not a readback buffer");
         fixed (byte* p = dst)
             return Vma.vmaCopyAllocationToMemory(_vma, buf.Alloc, (ulong)offset, p, (ulong)dst.Length) == VkResult.Success
@@ -146,7 +148,7 @@ internal sealed unsafe partial class VkBackend
         if (!_buffers.TryGet(c.Src.Value, out VkBuf? src)) return Fault("CopyBuffer: stale source buffer");
         if (!_buffers.TryGet(c.Dst.Value, out VkBuf? dst)) return Fault("CopyBuffer: stale destination buffer");
         if (CopyMissing(src.Desc.Use, src.Desc.Memory) is { } sw) return Fault($"CopyBuffer: {src.Desc.Label} {sw}");
-        if (c.Bytes <= 0 || !Bounds.InWords(c.SrcOffset, c.Bytes, src.Desc.Bytes) || !Bounds.InWords(c.DstOffset, c.Bytes, dst.Desc.Bytes))
+        if (!RustHost.P16VkCopyBufRangeValid(c.SrcOffset, c.DstOffset, c.Bytes, src.Desc.Bytes, dst.Desc.Bytes))
             return Fault($"CopyBuffer: {c.Bytes} bytes from {src.Desc.Label} at {c.SrcOffset} to {dst.Desc.Label} at {c.DstOffset}, in whole words");
         Use(src, VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferRead);
         Use(dst, VkPipelineStageFlags2.AllTransfer, VkAccessFlags2.TransferWrite);

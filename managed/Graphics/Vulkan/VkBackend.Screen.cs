@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 using CX.Rhi;
 using Vortice.Vulkan;
 
@@ -113,8 +114,8 @@ internal sealed unsafe partial class VkBackend
     /// <paramref name="height"/> tall, as the rows from its top they cover, clipped at the top edge.</summary>
     internal static (int Y, int H) FlipRows(int height, int y, int h)
     {
-        int top = Math.Max(height - (y + h), 0);
-        return (top, Math.Max(height - y - top, 0));
+        RustP16VkFlipRowsResult r = RustHost.P16VkFlipRows(height, y, h);
+        return (r.Y, r.H);
     }
 
     /// <summary>The window's images as ids the passes target, top row first; replaces any from the last chain.</summary>

@@ -54,25 +54,16 @@ internal static unsafe class LooseBlock
         foreach (VkLoose u in loose)
         {
             if (!reflected.TryGetValue(VkGlsl.Spelling(u.Name), out var m)) continue;
-            int count = u.Count;
-            members.Add(new Member(u.Name, m.Offset, m.Size, count > 1 ? m.Size / count : 0, IntKind(u.Type)));
+            members.Add(new Member(u.Name, m.Offset, m.Size, RustHost.P16LooseArrayStride(m.Size, u.Count), IntKind(u.Type)));
         }
         return members.ToArray();
     }
 
     /// <summary>Is GLSL type <paramref name="type"/> stored as integers: <c>int</c>, <c>uint</c>, <c>bool</c> or a vector of one.</summary>
-    internal static bool IntKind(string type)
-        => type is "int" or "uint" or "bool" || type.StartsWith("ivec", StringComparison.Ordinal)
-           || type.StartsWith("uvec", StringComparison.Ordinal) || type.StartsWith("bvec", StringComparison.Ordinal);
+    internal static bool IntKind(string type) => RustHost.P16LooseIsIntKind(type);
 
     /// <summary>A block's bytes, rounded up to the alignment a uniform binding takes.</summary>
-    internal static byte[] Block(int bytes) => new byte[cxrs_loose_block_align(bytes)];
-
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_loose_block_align(int bytes);
-
-    [DllImport("cxrs"), SuppressGCTransition]
-    private static extern int cxrs_loose_member_span(int offset, int bytes, int stride, byte ints, int elem, int writeBytes, int blockLen);
+    internal static byte[] Block(int bytes) => new byte[RustHost.P16LooseBlockAlign(bytes)];
 
     /// <summary>A block table to resolve or fill against; build once per translated program.</summary>
     internal static Dictionary<string, int> Index(Member[] members)
@@ -194,7 +185,7 @@ internal static unsafe class LooseBlock
         LooseState s = _s;
         if (s.Block == null || (uint)loc >= (uint)s.Members.Length) { if (s.Block != null && loc >= 0) s.Dropped++; return default; }
         Member m = s.Members[loc];
-        int off = cxrs_loose_member_span(m.Offset, m.Bytes, m.Stride, m.Ints ? (byte)1 : (byte)0, elem, bytes, s.Block.Length);
+        int off = RustHost.P16LooseMemberSpan(m.Offset, m.Bytes, m.Stride, elem, bytes, s.Block.Length);
         if (off < 0) { s.Dropped++; return default; }
         return s.Block.AsSpan(off, bytes);
     }
