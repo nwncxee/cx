@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using CX.Framework;
 using CX.Rhi;
 using Vortice.Vulkan;
 using static Vortice.Vulkan.Vulkan;
@@ -40,9 +41,12 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Why a device reporting these features cannot run the effect, or null. AMD's blur asks the subgroup's lanes
     /// to vote and to agree on a maximum, and its depth is read through a filtering sampler.</summary>
     internal static string? DofRefusalOf(bool waves, bool linearDepth)
-        => !waves ? "this device has no subgroup vote and arithmetic operations in compute"
-         : !linearDepth ? "this device cannot filter its depth format"
-         : null;
+        => RustHost.P16VkDofRefusal(waves, linearDepth) switch
+        {
+            RustHost.P16VkDofNoSubgroupOps => "this device has no subgroup vote and arithmetic operations in compute",
+            RustHost.P16VkDofNoLinearDepth => "this device cannot filter its depth format",
+            _ => null,
+        };
 
     /// <summary><see cref="DofRefusalOf"/> as this device answers it.</summary>
     private string? DofDeviceRefusal()
@@ -50,8 +54,7 @@ internal sealed unsafe partial class VkBackend
         var p11 = new VkPhysicalDeviceVulkan11Properties();
         var p2 = new VkPhysicalDeviceProperties2 { pNext = &p11 };
         _vki.vkGetPhysicalDeviceProperties2(_phys, &p2);
-        const VkSubgroupFeatureFlags want = VkSubgroupFeatureFlags.Basic | VkSubgroupFeatureFlags.Vote | VkSubgroupFeatureFlags.Arithmetic;
-        bool waves = (p11.subgroupSupportedOperations & want) == want && (p11.subgroupSupportedStages & VkShaderStageFlags.Compute) != 0;
+        bool waves = RustHost.P16VkDofSubgroupCapsOk((uint)p11.subgroupSupportedOperations, (uint)p11.subgroupSupportedStages);
         _vki.vkGetPhysicalDeviceFormatProperties(_phys, Of(Format.D32F), out VkFormatProperties f);
         return DofRefusalOf(waves, (f.optimalTilingFeatures & VkFormatFeatureFlags.SampledImageFilterLinear) != 0);
     }
@@ -61,9 +64,10 @@ internal sealed unsafe partial class VkBackend
     internal string? DofReady(int w, int h)
     {
         DofContextState d = _dof;
-        if (d.Refused != null) return d.Refused;
-        if (d.Ctx != 0 && d.W == w && d.H == h) { d.Settle.Clear(); return null; }
-        if (d.Ctx != 0)
+        byte dec = RustHost.P16VkFfxReadyDecision(d.Refused != null, d.Ctx != 0, d.W, d.H, 0, 0, w, h, 0, 0);
+        if (dec == RustHost.P16VkFfxReadyRefused) return d.Refused;
+        if (dec == RustHost.P16VkFfxReadyKeep) { d.Settle.Clear(); return null; }
+        if (dec == RustHost.P16VkFfxReadyNeedReplace)
         {
             if (!d.Settle.Held((w, h, 0, 0))) return Settling;
             nint old = d.Ctx;
@@ -101,7 +105,7 @@ internal sealed unsafe partial class VkBackend
         Transition(color, VkImageLayout.ShaderReadOnlyOptimal, false);
         Transition(depth, VkImageLayout.ShaderReadOnlyOptimal, false);
         Transition(output, VkImageLayout.General);
-        long slot = _dof.Dispatches % _dof.Ring.Length;
+        long slot = RustHost.P16VkFfxRingSlot(_dof.Dispatches, _dof.Ring.Length);
         if (!FfxRingWait(_dof.Ring, slot)) return Fault("DepthOfField: the dispatch whose constants this one reuses never finished");
         var d = new DofDispatch
         {

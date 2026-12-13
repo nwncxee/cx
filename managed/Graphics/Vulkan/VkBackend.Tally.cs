@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using CX.Framework;
 using CX.Rhi;
 
 namespace CX.Graphics.Rhi;
@@ -32,12 +33,7 @@ internal sealed unsafe partial class VkBackend
          ("CX windows", PipeFeatures.CxWindow)];
 
     /// <summary>The <see cref="Features"/> entry pipeline <paramref name="what"/> belongs to, or -1.</summary>
-    private static int FeatureOf(string what)
-    {
-        for (int i = 0; i < Features.Length; i++)
-            if (what.StartsWith(Features[i].Prefix, StringComparison.Ordinal)) return i;
-        return -1;
-    }
+    private static int FeatureOf(string what) => RustHost.P16VkTallyFeatureOf(what);
 
     private readonly TallyState _tally = new();
 
@@ -53,12 +49,23 @@ internal sealed unsafe partial class VkBackend
         set
         {
             TallyState t = _tally;
-            if (t.UnderHold && !value) { t.LiftedAt = Stopwatch.GetTimestamp(); t.AfterLift = t.OthersAfterLift = 0; t.Missed.Clear(); t.Others.Clear(); }
-            if (!t.UnderHold && value)
+            switch (RustHost.P16VkTallyHoldTransition(t.UnderHold, value, t.LiftedAt != 0))
             {
-                if (t.LiftedAt != 0) CloseWindow(t);
-                Array.Clear(t.FeatHeld);
-                Array.Clear(t.FeatFrame);
+                case RustHost.P16VkHoldTransLift:
+                    t.LiftedAt = Stopwatch.GetTimestamp();
+                    t.AfterLift = t.OthersAfterLift = 0;
+                    t.Missed.Clear();
+                    t.Others.Clear();
+                    break;
+                case RustHost.P16VkHoldTransEnterAndClose:
+                    CloseWindow(t);
+                    Array.Clear(t.FeatHeld);
+                    Array.Clear(t.FeatFrame);
+                    break;
+                case RustHost.P16VkHoldTransEnter:
+                    Array.Clear(t.FeatHeld);
+                    Array.Clear(t.FeatFrame);
+                    break;
             }
             t.UnderHold = value;
         }
@@ -67,37 +74,36 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The window after the last lift is still open.</summary>
     private bool InWindow(TallyState t) => t.LiftedAt != 0 && Stopwatch.GetElapsedTime(t.LiftedAt).TotalSeconds < AfterLiftSeconds;
 
-    /// <summary>Labels of missed material pipelines the after-lift line names.</summary>
-    private const int MissedNamed = 5;
-
     /// <summary>One pipeline the frame thread just built, from <paramref name="since"/>; <paramref name="material"/>
     /// for one the area's prewarm owns, named <paramref name="what"/>.</summary>
     private void Tallied(long since, bool material, string what = "")
     {
         TallyState t = _tally;
         int feat = FeatureOf(what);
-        if (t.UnderHold)
+        RustP16VkTallyRecordPlan plan = RustHost.P16VkTallyRecordPipeline(
+            t.UnderHold, InWindow(t), material, feat, t.Missed.Count, t.Others.Count);
+        if (plan.IncHeld != 0)
         {
             t.Held++;
-            if (feat >= 0) t.FeatHeld[feat]++;
+            if (plan.IncFeatHeld != 0) t.FeatHeld[feat]++;
             return;
         }
-        if (feat >= 0 && InWindow(t)) t.FeatFrame[feat]++;
+        if (plan.IncFeatFrame != 0) t.FeatFrame[feat]++;
         double ms = Stopwatch.GetElapsedTime(since).TotalMilliseconds;
         t.Frame++;
         t.FrameMs += ms;
         if (ms > t.WorstMs) t.WorstMs = ms;
-        if (!material)
+        if (plan.IncMaterial != 0) t.Material++;
+        if (plan.IncAfterLift != 0)
         {
-            if (!InWindow(t)) return;
-            t.OthersAfterLift++;
-            if (t.Others.Count < MissedNamed) t.Others.Add(what);
-            return;
+            t.AfterLift++;
+            if (plan.PushMissed != 0) t.Missed.Add(what);
         }
-        t.Material++;
-        if (!InWindow(t)) return;
-        t.AfterLift++;
-        if (t.Missed.Count < MissedNamed) t.Missed.Add(what);
+        if (plan.IncOthersAfterLift != 0)
+        {
+            t.OthersAfterLift++;
+            if (plan.PushOthers != 0) t.Others.Add(what);
+        }
     }
 
     /// <summary>The by-feature line the window after a lift closes with: each <see cref="Features"/> entry's pipelines

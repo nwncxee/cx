@@ -34,10 +34,13 @@ internal sealed unsafe partial class VkBackend
     /// <summary>What holds the submit <paramref name="n"/> back, given the async and transfer counters as read: the
     /// first of its waits that has not been met, else the GPU itself.</summary>
     internal static string StallVerdict(in SubmitNote n, long asyncDone, long transferDone)
-        => n.Transfer > transferDone ? $"the TRANSFER queue has not reached {n.Transfer} (at {transferDone})"
-         : n.Async > asyncDone ? $"the ASYNC queue has not reached {n.Async} (at {asyncDone})"
-         : n.Acquire ? "its other waits are met: the window's ACQUIRE semaphore never signalled, or the GPU is still running it"
-         : "it waits on nothing unmet: the GPU is still running it, or the queue behind an earlier submit";
+        => RustHost.P16VkStallVerdict(n.Transfer, n.Async, n.Acquire, asyncDone, transferDone) switch
+        {
+            RustHost.P16VkStallTransfer => $"the TRANSFER queue has not reached {n.Transfer} (at {transferDone})",
+            RustHost.P16VkStallAsync => $"the ASYNC queue has not reached {n.Async} (at {asyncDone})",
+            RustHost.P16VkStallAcquire => "its other waits are met: the window's ACQUIRE semaphore never signalled, or the GPU is still running it",
+            _ => "it waits on nothing unmet: the GPU is still running it, or the queue behind an earlier submit",
+        };
 
     /// <summary>The report, once a session: a wait on <paramref name="sem"/> for <paramref name="value"/> ran out its
     /// limit (a null semaphore is the window's acquire).</summary>
@@ -59,12 +62,11 @@ internal sealed unsafe partial class VkBackend
         sb.Append($", held {(_held.Slot != null ? _held.Name : "none")}, {_swap.Presents} present(s)");
         _log.Always(sb.ToString());
         int shown = 0;
-        long first = st.Count > StallRing ? st.Count - StallRing : 0;
+        long first = RustHost.P16VkStallRingStart(st.Count, StallRing);
         for (long i = first; i < st.Count && shown < StallShown; i++)
         {
             ref readonly SubmitNote n = ref st.Ring[i % StallRing];
-            bool pending = n.Value != 0 ? n.Value > done : n.After >= done;
-            if (!pending) continue;
+            if (!RustHost.P16VkStallNotePending(n.Value, n.After, done)) continue;
             string id = n.Value != 0 ? $"submit {n.Value}" : $"an off-timeline submit after {n.After}";
             _log.Always($"VkBackend: [stall] {id} '{n.Name}' (acquire {n.Acquire}, async {n.Async}, transfer {n.Transfer}) -- "
                       + (shown == 0 ? StallVerdict(n, aDone, tDone) : "queued behind it"));

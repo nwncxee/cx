@@ -60,6 +60,10 @@ pub mod ui_chrome_p15;
 pub mod ui_fonts_p15;
 pub mod ui_host_p15;
 pub mod ui_widgets_p15;
+pub mod graphics_infra_p16;
+pub mod null_gl_p16;
+pub mod vk_glsl_p16;
+pub mod vk_backend_p16;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {

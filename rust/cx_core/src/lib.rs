@@ -110,3 +110,7 @@ pub mod ui_chrome_core;
 pub mod ui_fonts_core;
 pub mod ui_host_core;
 pub mod ui_widgets_core;
+pub mod graphics_infra_core;
+pub mod null_gl_core;
+pub mod vk_glsl_core;
+pub mod vk_backend_core;

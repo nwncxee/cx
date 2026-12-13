@@ -73,12 +73,10 @@ internal sealed unsafe partial class VkBackend
         {
             VkPhysicalDeviceMemoryProperties mp;
             _vki.vkGetPhysicalDeviceMemoryProperties(_phys, &mp);
-            for (int i = 0; i < mp.memoryTypeCount; i++)
-            {
-                VkMemoryPropertyFlags f = mp.memoryTypes[i].propertyFlags;
-                if ((f & VkMemoryPropertyFlags.DeviceLocal) != 0 && (f & VkMemoryPropertyFlags.HostVisible) == 0) return false;
-            }
-            return true;
+            int n = (int)mp.memoryTypeCount;
+            Span<uint> flags = stackalloc uint[n];
+            for (int i = 0; i < n; i++) flags[i] = (uint)mp.memoryTypes[i].propertyFlags;
+            return RustHost.P16VkIsUnifiedMemory(flags);
         }
     }
 
@@ -90,10 +88,11 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>The memory priority of an image made for <paramref name="use"/>; ignored without the extension.</summary>
     private static float PriorityOf(ImageUse use)
-        => (use & (ImageUse.ColorTarget | ImageUse.DepthTarget | ImageUse.Storage)) != 0 ? HighPriority : LowPriority;
+        => RustHost.P16VkImageIsHighPriority((ushort)use) ? HighPriority : LowPriority;
 
     /// <summary>The memory priority of a buffer in <paramref name="m"/>: every device buffer draws every frame.</summary>
-    private static float PriorityOf(MemoryKind m) => m == MemoryKind.Device ? HighPriority : LowPriority;
+    private static float PriorityOf(MemoryKind m)
+        => RustHost.P16VkBufferIsHighPriority((byte)m) ? HighPriority : LowPriority;
 
     /// <summary>Frames between two move-back tries: a refused move waits this long before the next.</summary>
     internal const int MoveBackPeriod = 300;
@@ -105,9 +104,11 @@ internal sealed unsafe partial class VkBackend
     {
         _moveBackChecks++;
         Residents?.FrameEnd();
-        if (_spilled.Count == 0 && !_groupsSpilled) return;
-        if (Frame < _nextMoveBack || !RoomToMoveBack()) return;
-        _nextMoveBack = Frame + MoveBackPeriod;
+        bool hasSpilled = _spilled.Count > 0 || _groupsSpilled;
+        if (!hasSpilled || Frame < _nextMoveBack) return;
+        DeviceLocalBytes(out _, out _, out long size, out _);
+        if (!RustHost.P16VkShouldTryMoveBack(hasSpilled, Frame, _nextMoveBack, DeviceBlockBytes(), size)) return;
+        _nextMoveBack = RustHost.P16VkNextMoveBackFrame(Frame);
         _moveBackTries++;
         for (int i = _spilled.Count - 1; i >= 0; i--)
             if (!_images.TryGet(_spilled[i], out VkImg img) || MoveBack(img)) _spilled.RemoveAt(i);
@@ -119,16 +120,6 @@ internal sealed unsafe partial class VkBackend
             _groupsSpilled = true;
             _shrinkDue = true;
         }
-    }
-
-    /// <summary>The share of the device-local heaps under which a spilled allocation is tried back in device memory.</summary>
-    private const double MoveBackShare = 0.8;
-
-    /// <summary>The blocks this device holds in device-local heaps are under <see cref="MoveBackShare"/> of their size.</summary>
-    private bool RoomToMoveBack()
-    {
-        DeviceLocalBytes(out _, out _, out long size, out _);
-        return DeviceBlockBytes() < size * MoveBackShare;
     }
 
     /// <summary><paramref name="img"/> remade in device memory under the same id, its old image freed once no submit
@@ -215,15 +206,16 @@ internal sealed unsafe partial class VkBackend
     /// <summary>A texture is refused there and draws its stand-in, as is an image that waits for room; what draws
     /// every frame lands in system RAM.</summary>
     private static Overflow OverflowOf(ImageUse use)
-        => (use & ImageUse.NoSpill) == 0 && PriorityOf(use) == HighPriority ? Overflow.SystemRam : Overflow.Refuse;
+        => RustHost.P16VkImageOverflowPolicy((ushort)use) == RustHost.P16VkOverflowSystemRam ? Overflow.SystemRam : Overflow.Refuse;
 
     /// <summary>A mesh buffer is refused there and its meshes keep their old buffer; any other buffer lands in system RAM.</summary>
-    private static Overflow OverflowOf(BufferUse use) => (use & (BufferUse.Vertex | BufferUse.Index)) != 0 ? Overflow.Refuse : Overflow.SystemRam;
+    private static Overflow OverflowOf(BufferUse use)
+        => RustHost.P16VkBufferOverflowPolicy((byte)use) == RustHost.P16VkOverflowSystemRam ? Overflow.SystemRam : Overflow.Refuse;
 
     /// <summary>A refusal for want of room that its owner names with its size: counted and kept as the last fault, no line here.</summary>
     private T Unplaced<T>(string why) where T : struct { _lastFault = why; _lastNoRoom = true; Fault(); return default; }
 
-    private static bool NoRoom(VkResult r) => r is VkResult.ErrorOutOfDeviceMemory or VkResult.ErrorOutOfHostMemory;
+    private static bool NoRoom(VkResult r) => RustHost.P16VkIsNoRoomResult((int)r);
 
     /// <summary><paramref name="r"/> found no room and idle textures worth about <paramref name="bytes"/> were evicted
     /// for it: the allocation is worth another try.</summary>
@@ -231,11 +223,7 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>Bytes every mip and layer of <paramref name="d"/> holds tightly packed: what placing it asks of a heap.</summary>
     internal static long ImageBytes(in ImageDesc d)
-    {
-        long n = 0;
-        for (int m = 0; m < d.Mips; m++) n += LevelBytes(d, m);
-        return n * Layers(d) * Math.Max(1, d.Samples);
-    }
+        => RustHost.P16VkImageBytes((byte)d.Kind, (byte)d.Fmt, d.W, d.H, d.D, d.Mips, d.Layers, d.Samples);
 
     /// <summary>The image in device memory, evicting idle textures between tries; then system RAM when
     /// <paramref name="o"/> lets it.</summary>

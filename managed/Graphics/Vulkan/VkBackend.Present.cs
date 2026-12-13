@@ -112,8 +112,9 @@ internal sealed unsafe partial class VkBackend
         ulong presentId = BeforeQueuePresent();
         VkResult r = QueuePresent(idx, presentId);
         AfterQueuePresent(presentId, r);
-        if (r == VkResult.ErrorOutOfDateKHR || r == VkResult.SuboptimalKHR) _swap.Stale = true;
-        else if (r != VkResult.Success) return Fault($"Present: vkQueuePresentKHR returned {r}");
+        byte action = RustHost.P16VkPresentResultAction((int)r);
+        if (action == RustHost.P16VkPresentStale) _swap.Stale = true;
+        else if (action == RustHost.P16VkPresentFault) return Fault($"Present: vkQueuePresentKHR returned {r}");
         _swap.Presents++;
         return true;
     }
@@ -158,12 +159,8 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>The engine's swap interval as a present mode: off tears (immediate, else mailbox), adaptive relaxes, any
     /// other waits for the blank. A mode the surface lacks falls to FIFO, which every surface has.</summary>
-    private static VkPresentModeKHR Mode(int interval) => interval switch
-    {
-        0 => VkPresentModeKHR.Immediate,
-        < 0 => VkPresentModeKHR.FifoRelaxed,
-        _ => VkPresentModeKHR.Fifo,
-    };
+    private static VkPresentModeKHR Mode(int interval)
+        => (VkPresentModeKHR)RustHost.P16VkPresentModeForInterval(interval);
 
     /// <summary>The surface on first ask, and a swapchain for <paramref name="mode"/> at the frame's size, remade
     /// when the window went stale or the mode or size changed. A refusal that holds is said once and holds for the
@@ -207,7 +204,7 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Does a swapchain create that returned <paramref name="r"/>, after <paramref name="waits"/> frames of
     /// refusals that may pass, refuse the window for the session?</summary>
     internal static bool CreateRefusalHolds(VkResult r, int waits)
-        => waits >= MaxWaits || r is not (VkResult.ErrorNativeWindowInUseKHR or VkResult.ErrorSurfaceLostKHR or VkResult.ErrorOutOfDateKHR);
+        => RustHost.P16VkCreateRefusalHolds((int)r, waits);
 
     /// <summary>Frames a refusal that may pass is asked again before it holds: ten seconds at 60 frames a second.</summary>
     private const int MaxWaits = 600;
@@ -225,17 +222,19 @@ internal sealed unsafe partial class VkBackend
     /// <paramref name="h"/> in <paramref name="want"/>? A dictated extent is not the frame's to change, so only the
     /// window going stale remakes that chain and the frame reaches it scaled.</summary>
     internal static bool ChainFits(in ChainShape have, VkPresentModeKHR want, int w, int h)
-        => have.Live && !have.Stale && have.Mode == want && (have.Dictated || (have.W == w && have.H == h));
+        => RustHost.P16VkChainFits(have.Live, have.Stale, have.Dictated, (int)have.Mode, have.W, have.H, (int)want, w, h);
 
     /// <summary>The extent a chain is made at over a surface whose capabilities are <paramref name="caps"/> for a
     /// frame of <paramref name="w"/> x <paramref name="h"/>: the surface's own where it dictates one
     /// (<paramref name="dictated"/>), else the frame's clamped into the bounds it allows.</summary>
     internal static VkExtent2D SurfaceExtent(in VkSurfaceCapabilitiesKHR caps, int w, int h, out bool dictated)
     {
-        dictated = caps.currentExtent.width != uint.MaxValue;
-        return dictated ? caps.currentExtent
-            : new VkExtent2D((uint)Math.Clamp(w, (int)caps.minImageExtent.width, (int)caps.maxImageExtent.width),
-                             (uint)Math.Clamp(h, (int)caps.minImageExtent.height, (int)caps.maxImageExtent.height));
+        RustP16VkSurfaceExtentPlan plan = RustHost.P16VkSurfaceExtent(
+            caps.currentExtent.width, caps.currentExtent.height,
+            caps.minImageExtent.width, caps.minImageExtent.height,
+            caps.maxImageExtent.width, caps.maxImageExtent.height, w, h);
+        dictated = plan.Dictated != 0;
+        return new VkExtent2D(plan.Width, plan.Height);
     }
 
     /// <summary>Said once per chain: the window holds a size the frame is not, so the frame reaches it through the
@@ -290,15 +289,15 @@ internal sealed unsafe partial class VkBackend
         if (SurfaceRefusal(caps.supportedUsageFlags) is string no) return no;
         VkSurfaceFormatKHR fmt = PickFormat();
         if (fmt.format == VkFormat.Undefined) return "the surface offers no 8-bit UNORM format";
-        VkPresentModeKHR mode = HasMode(want) ? want : want == VkPresentModeKHR.Immediate && HasMode(VkPresentModeKHR.Mailbox)
-                                                     ? VkPresentModeKHR.Mailbox : VkPresentModeKHR.Fifo;
+        bool hasWant = HasMode(want);
+        bool hasMailbox = !hasWant && want == VkPresentModeKHR.Immediate && HasMode(VkPresentModeKHR.Mailbox);
+        VkPresentModeKHR mode = (VkPresentModeKHR)RustHost.P16VkSelectPresentMode((int)want, hasWant, hasMailbox);
         VkExtent2D ext = SurfaceExtent(caps, w, h, out bool dictated);
         s.Empty = ext.width == 0 || ext.height == 0;
         if (s.Empty) { s.Stale = true; return null; }
         s.Dictated = dictated;
         s.SaidScaled = false;
-        uint count = Math.Max(caps.minImageCount + 1, SwapImages);
-        if (caps.maxImageCount != 0 && count > caps.maxImageCount) count = caps.maxImageCount;
+        uint count = RustHost.P16VkSwapchainImageCount(caps.minImageCount, caps.maxImageCount, SwapImages);
         VkSwapchainKHR old = s.Chain;
         bool wantLatSwap = _lat.Kind == LowLatencyKind.NvLowLatency2 && _lat.Enabled;
         var latCi = new VkSwapchainLatencyCreateInfoNV { latencyModeEnable = true };
@@ -366,9 +365,12 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>Why a surface whose images support <paramref name="usage"/> cannot take the present; null when it can.
     /// The frame draws into them, and a frame whose size is not the window's is blitted onto them.</summary>
-    internal static string? SurfaceRefusal(VkImageUsageFlags usage)
-        => (usage & VkImageUsageFlags.ColorAttachment) == 0 ? "the surface's images cannot be drawn into"
-         : (usage & VkImageUsageFlags.TransferDst) == 0 ? "the surface's images cannot be blitted into" : null;
+    internal static string? SurfaceRefusal(VkImageUsageFlags usage) => RustHost.P16VkSurfaceRefusal((uint)usage) switch
+    {
+        RustHost.P16VkSurfaceNoColorAttachment => "the surface's images cannot be drawn into",
+        RustHost.P16VkSurfaceNoTransferDst => "the surface's images cannot be blitted into",
+        _ => null,
+    };
 
     /// <summary>What the window's images are made for: drawn, blitted into, and read back where the surface allows.</summary>
     private const VkImageUsageFlags SwapUsage = VkImageUsageFlags.ColorAttachment | VkImageUsageFlags.TransferDst | VkImageUsageFlags.TransferSrc;
@@ -386,7 +388,7 @@ internal sealed unsafe partial class VkBackend
         VkSurfaceFormatKHR* f = stackalloc VkSurfaceFormatKHR[(int)n];
         _vki.vkGetPhysicalDeviceSurfaceFormatsKHR(_phys, _swap.Surface, &n, f);
         for (int i = 0; i < n; i++)
-            if (f[i].format is VkFormat.B8G8R8A8Unorm or VkFormat.R8G8B8A8Unorm && f[i].colorSpace == VkColorSpaceKHR.SrgbNonLinear)
+            if (RustHost.P16VkSurfaceFormatOk((int)f[i].format, (int)f[i].colorSpace))
                 return f[i];
         return default;
     }

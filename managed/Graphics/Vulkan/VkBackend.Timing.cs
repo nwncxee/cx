@@ -88,8 +88,8 @@ internal sealed unsafe partial class VkBackend
         if (s.Timed)
         {
             ulong* t = stackalloc ulong[2];
-            if (_vkd.vkGetQueryPoolResults(_timePool, slot * 2, 2, 16, t, 8, VkQueryResultFlags.Bit64) == VkResult.Success && t[1] >= t[0])
-                _gpuMsSum += (t[1] - t[0]) * _tickNs / 1e6;
+            if (_vkd.vkGetQueryPoolResults(_timePool, slot * 2, 2, 16, t, 8, VkQueryResultFlags.Bit64) == VkResult.Success)
+                _gpuMsSum += RustHost.P16VkTimestampDeltaMs(t[0], t[1], _tickNs);
             int pairs = ps.Count;
             if (pairs > 0 && !_passPool.IsNull)
             {
@@ -97,13 +97,12 @@ internal sealed unsafe partial class VkBackend
                 if (_vkd.vkGetQueryPoolResults(_passPool, (uint)(s.Index * PassQueriesPerSlot), (uint)(pairs * 2),
                                                (nuint)(pairs * sizeof(PassTimestampPair)), pt, 8, VkQueryResultFlags.Bit64) == VkResult.Success)
                 {
-                    double msPerTick = _tickNs / 1e6;
                     for (int i = 0; i < pairs; i++)
                     {
                         if (pt[i].End < pt[i].Begin) continue;
                         string label = ps.Names[i];
                         _passMsByLabel.TryGetValue(label, out double cur);
-                        _passMsByLabel[label] = cur + (pt[i].End - pt[i].Begin) * msPerTick;
+                        _passMsByLabel[label] = cur + RustHost.P16VkTimestampDeltaMs(pt[i].Begin, pt[i].End, _tickNs);
                     }
                 }
             }
@@ -132,45 +131,40 @@ internal sealed unsafe partial class VkBackend
 
     private void BeginPassTimestamp(ReadOnlySpan<byte> nameZ)
     {
-        if (_passLabelDepth == 0 && _passTiming)
+        PassSlot ps = _passSlots[_passSlot];
+        var st = new RustP16VkPassTsState { PairCount = ps.Count, Depth = _passLabelDepth, Active = _passLabelActive ? (byte)1 : (byte)0 };
+        RustP16VkPassTsAction act = RustHost.P16VkPassTsBegin(_passSlot, _passTiming, ref st);
+        if (act.Emit != 0)
         {
-            PassSlot ps = _passSlots[_passSlot];
-            if (ps.Count < MaxPassPairs)
-            {
-                uint q = (uint)(_passSlot * PassQueriesPerSlot + ps.Count * 2);
-                _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.TopOfPipe, _passPool, q);
-                ps.Names[ps.Count] = InternPassLabel(nameZ);
-                _passLabelActive = true;
-            }
+            _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.TopOfPipe, _passPool, act.QueryIndex);
+            ps.Names[ps.Count] = InternPassLabel(nameZ);
         }
-        _passLabelDepth++;
+        _passLabelDepth = st.Depth;
+        _passLabelActive = st.Active != 0;
     }
 
     private void EndPassTimestamp()
     {
-        if (_passLabelDepth == 0) return;
-        _passLabelDepth--;
-        if (_passLabelDepth == 0 && _passLabelActive)
-        {
-            PassSlot ps = _passSlots[_passSlot];
-            uint q = (uint)(_passSlot * PassQueriesPerSlot + ps.Count * 2 + 1);
-            _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, q);
-            ps.Count++;
-            _passLabelActive = false;
-        }
+        PassSlot ps = _passSlots[_passSlot];
+        var st = new RustP16VkPassTsState { PairCount = ps.Count, Depth = _passLabelDepth, Active = _passLabelActive ? (byte)1 : (byte)0 };
+        RustP16VkPassTsAction act = RustHost.P16VkPassTsEnd(_passSlot, ref st);
+        if (act.Emit != 0)
+            _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, act.QueryIndex);
+        ps.Count = st.PairCount;
+        _passLabelDepth = st.Depth;
+        _passLabelActive = st.Active != 0;
     }
 
     private void ClosePendingPassTimestamps()
     {
-        if (_passLabelActive)
-        {
-            PassSlot ps = _passSlots[_passSlot];
-            uint q = (uint)(_passSlot * PassQueriesPerSlot + ps.Count * 2 + 1);
-            _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, q);
-            ps.Count++;
-            _passLabelActive = false;
-        }
-        _passLabelDepth = 0;
+        PassSlot ps = _passSlots[_passSlot];
+        var st = new RustP16VkPassTsState { PairCount = ps.Count, Depth = _passLabelDepth, Active = _passLabelActive ? (byte)1 : (byte)0 };
+        RustP16VkPassTsAction act = RustHost.P16VkPassTsClosePending(_passSlot, ref st);
+        if (act.Emit != 0)
+            _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, act.QueryIndex);
+        ps.Count = st.PairCount;
+        _passLabelDepth = st.Depth;
+        _passLabelActive = st.Active != 0;
     }
 
     private static PassSlot[] MakePassSlots()
@@ -182,14 +176,10 @@ internal sealed unsafe partial class VkBackend
 
     private string InternPassLabel(ReadOnlySpan<byte> nameZ)
     {
-        while (nameZ.Length > 0 && nameZ[^1] == 0) nameZ = nameZ[..^1];
-        if (nameZ.Length == 0) return "unnamed";
-        ulong h = 14695981039346656037UL;
-        for (int i = 0; i < nameZ.Length; i++)
-        {
-            h ^= nameZ[i];
-            h *= 1099511628211UL;
-        }
+        RustP16VkFnv64TrimResult r = RustHost.P16VkFnv1a64TrimNul(nameZ);
+        if (r.TrimmedLen == 0) return "unnamed";
+        nameZ = nameZ[..(int)r.TrimmedLen];
+        ulong h = r.Hash;
         _passLabelsByHash.TryGetValue(h, out PassLabelNode? head);
         for (PassLabelNode? n = head; n != null; n = n.Next)
         {
@@ -204,9 +194,10 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Milliseconds blocked on the timeline, on the swapchain acquire, and in low-latency sleep since the last take.</summary>
     internal void TakeWaitMs(out double gpu, out double acquire, out double sleep)
     {
-        gpu = _waitTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        acquire = _acquireTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        sleep = _sleepTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        long freq = System.Diagnostics.Stopwatch.Frequency;
+        gpu = RustHost.P16VkTicksToMs(_waitTicks, freq);
+        acquire = RustHost.P16VkTicksToMs(_acquireTicks, freq);
+        sleep = RustHost.P16VkTicksToMs(_sleepTicks, freq);
         _waitTicks = _acquireTicks = _sleepTicks = 0;
     }
 
@@ -219,7 +210,7 @@ internal sealed unsafe partial class VkBackend
     internal double TakeTranslateMs(out int sets, out int made, out int retired, out int draws, out int lists, out int barriers)
     {
         sets = _setN; made = _setMadeN; retired = cxrs_vk_set_pool_take_retired(_setsPool); draws = _drawN; lists = _translateN; barriers = _barrierN;
-        double ms = _translateTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        double ms = RustHost.P16VkTicksToMs(_translateTicks, System.Diagnostics.Stopwatch.Frequency);
         _translateTicks = _frameTicksMark = 0; _setN = _setMadeN = _drawN = _translateN = _barrierN = 0;
         return ms;
     }
@@ -230,11 +221,18 @@ internal sealed unsafe partial class VkBackend
         _gpuFrames++;
         if (_opsTimed) { _opFrames++; _opsTimed = false; }
         TimeFrame = false;
-        long bytes = _inlineBytes + _stagedBytes;
-        _peakBytes = Math.Max(_peakBytes, bytes - _frameBytesMark);
-        _peakTicks = Math.Max(_peakTicks, _translateTicks - _frameTicksMark);
-        _frameBytesMark = bytes;
-        _frameTicksMark = _translateTicks;
+        var pk = new RustP16VkFramePeakState
+        {
+            FrameBytesMark = _frameBytesMark,
+            FrameTicksMark = _frameTicksMark,
+            PeakBytes = _peakBytes,
+            PeakTicks = _peakTicks,
+        };
+        RustHost.P16VkUpdateFramePeaks(_inlineBytes, _stagedBytes, _translateTicks, ref pk);
+        _frameBytesMark = pk.FrameBytesMark;
+        _frameTicksMark = pk.FrameTicksMark;
+        _peakBytes = pk.PeakBytes;
+        _peakTicks = pk.PeakTicks;
     }
 
     /// <summary>The GPU time banked since the last take per timed frame, and how many frames; 0 when none were.</summary>
@@ -314,9 +312,10 @@ internal sealed unsafe partial class VkBackend
     /// per-op clocks were read, and the most any one timed frame spent translating.</summary>
     internal void TakeOps(Span<OpCost> into, out int frames, out double peakMs)
     {
-        for (int i = 0; i < OpCount; i++) into[i] = new OpCost((Op)i, _opTicks[i] * 1000.0 / System.Diagnostics.Stopwatch.Frequency, _opN[i]);
+        long freq = System.Diagnostics.Stopwatch.Frequency;
+        for (int i = 0; i < OpCount; i++) into[i] = new OpCost((Op)i, RustHost.P16VkTicksToMs(_opTicks[i], freq), _opN[i]);
         frames = _opFrames;
-        peakMs = _peakTicks * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+        peakMs = RustHost.P16VkTicksToMs(_peakTicks, freq);
         Array.Clear(_opTicks);
         Array.Clear(_opN);
         _opFrames = 0;

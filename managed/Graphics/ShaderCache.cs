@@ -8,15 +8,6 @@ namespace CX.Graphics;
 /// <c>shaders/</c> in CX's cache folder, swept of stale entries at first use.</summary>
 internal static partial class ShaderCache
 {
-    /// <summary>Entries unused this long are swept at the session's first lookup: every CX release or shader
-    /// edit orphans the previous set.</summary>
-    private static readonly TimeSpan Stale = TimeSpan.FromDays(30);
-
-    /// <summary>How long a superseded pipeline cache blob is left alone before <see cref="Retire"/> takes it: a
-    /// machine that alternates two drivers for one GPU writes each blob within the window, so both survive.
-    /// Age never decides the blob belonging to the driver running now -- <see cref="Superseded"/> does.</summary>
-    private static readonly TimeSpan StalePipelines = TimeSpan.FromDays(7);
-
     /// <summary>What every Vulkan pipeline cache blob's name starts with; the rest of it is the driver identity
     /// the blob's own header carries, and the only identity a driver reads its data back under.</summary>
     internal const string PipelinePrefix = "vk-pipelines-";
@@ -48,7 +39,7 @@ internal static partial class ShaderCache
                 foreach (string f in Directory.EnumerateFiles(dir))
                 {
                     var about = new FileInfo(f);
-                    if (DateTime.UtcNow - about.LastWriteTimeUtc <= Stale) continue;
+                    if (!RustHost.P16ScIsStaleAge(DateTime.UtcNow - about.LastWriteTimeUtc, RustHost.ShaderStaleSecs)) continue;
                     long bytes = about.Length;
                     try { File.Delete(f); }
                     catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -70,12 +61,7 @@ internal static partial class ShaderCache
     /// <paramref name="mine"/>, the leaf the driver running now reads, is never superseded at any age; another
     /// GPU's is left to the age sweep, and one written inside the window stays, so two live ICDs both keep theirs.</summary>
     internal static bool Superseded(string leaf, string mine, TimeSpan age)
-    {
-        if (!mine.StartsWith(PipelinePrefix, StringComparison.Ordinal) || leaf == mine || age <= StalePipelines)
-            return false;
-        int gpu = mine.LastIndexOf('-') + 1;   // the name is vk-pipelines-<vendor>-<device>-<cache uuid>.bin
-        return gpu > 0 && leaf.StartsWith(mine[..gpu], StringComparison.Ordinal);
-    }
+        => RustHost.P16ScIsSuperseded(leaf, mine, age);
 
     /// <summary>Delete the blobs in <paramref name="dir"/> that <see cref="Superseded"/> answers for beside
     /// <paramref name="mine"/>, each one named with the megabytes it frees: a retired driver build's pipelines

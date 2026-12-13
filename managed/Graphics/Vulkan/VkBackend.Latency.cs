@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 using Vortice.Vulkan;
 
 namespace CX.Graphics.Rhi;
@@ -16,7 +17,6 @@ internal enum LowLatencyKind : byte
 
 internal sealed unsafe partial class VkBackend
 {
-    private const uint VendorNvidia = 0x10DE, VendorAmd = 0x1002;
     private static ReadOnlySpan<byte> NvLowLatency2Ext => "VK_NV_low_latency2\0"u8;
     private static ReadOnlySpan<byte> PresentIdExt => "VK_KHR_present_id\0"u8;
     private static ReadOnlySpan<byte> AntiLagExt => "VK_AMD_anti_lag\0"u8;
@@ -85,21 +85,15 @@ internal sealed unsafe partial class VkBackend
     /// <c>VK_AMD_anti_lag</c> requires its <c>antiLag</c> feature. Devices offering neither stay untouched.</summary>
     internal static LowLatencyKind PickLowLatency(uint vendorId, bool hasNvExt, bool hasPresentIdExt,
                                                   bool hasPresentIdFeature, bool hasAmdExt, bool hasAmdFeature)
-    {
-        bool nvOk = hasNvExt && hasPresentIdExt && hasPresentIdFeature;
-        bool amdOk = hasAmdExt && hasAmdFeature;
-        if (vendorId == VendorAmd) return amdOk ? LowLatencyKind.AmdAntiLag : nvOk ? LowLatencyKind.NvLowLatency2 : LowLatencyKind.None;
-        if (vendorId == VendorNvidia) return nvOk ? LowLatencyKind.NvLowLatency2 : amdOk ? LowLatencyKind.AmdAntiLag : LowLatencyKind.None;
-        return nvOk ? LowLatencyKind.NvLowLatency2 : amdOk ? LowLatencyKind.AmdAntiLag : LowLatencyKind.None;
-    }
+        => (LowLatencyKind)RustHost.P16VkPickLowLatency(vendorId, hasNvExt, hasPresentIdExt, hasPresentIdFeature, hasAmdExt, hasAmdFeature);
 
     /// <summary>Next strictly increasing non-zero <c>VkPresentIdKHR</c> value for the live swapchain.</summary>
     internal static ulong NextPresentId(ulong frameId, ulong lastPresentId)
-        => frameId > lastPresentId ? frameId : lastPresentId + 1;
+        => RustHost.P16VkNextPresentId(frameId, lastPresentId);
 
     /// <summary>Next monotonically non-decreasing non-zero <c>VkLatencySubmissionPresentIdNV</c> value for the graphics queue.</summary>
     internal static ulong NextSubmitPresentId(ulong frameId, ulong lastSubmitId)
-        => frameId >= lastSubmitId && frameId > 0 ? frameId : Math.Max(lastSubmitId, 1ul);
+        => RustHost.P16VkNextSubmitPresentId(frameId, lastSubmitId);
 
     /// <summary>True when <c>VK_NV_low_latency2</c> is bound to the live swapchain (markers and hardware timing reports run in both on and off sleep modes for live A/B measurement).</summary>
     private bool NvSwapArmed => _lat.Kind == LowLatencyKind.NvLowLatency2 && _lat.SwapchainArmed && _swap.Chain.IsNotNull;
@@ -112,14 +106,20 @@ internal sealed unsafe partial class VkBackend
         ulong presentId, ulong simStartUs, ulong renderSubmitEndUs, ulong gpuStartUs, ulong gpuEndUs,
         ulong minPresentId, ref ulong lastPresentId, ref ulong renderUsSum, ref ulong queueUsSum, ref int sampleCount)
     {
-        if (presentId == 0 || presentId <= lastPresentId || presentId <= minPresentId) return;
-        if (simStartUs == 0 || gpuEndUs <= simStartUs) return;
-        ulong renderUs = gpuEndUs - simStartUs;
-        ulong queueUs = renderSubmitEndUs > 0 && gpuStartUs > renderSubmitEndUs ? gpuStartUs - renderSubmitEndUs : 0;
-        lastPresentId = presentId;
-        renderUsSum += renderUs;
-        queueUsSum += queueUs;
-        sampleCount++;
+        var acc = new RustP16VkNvTimingAccum
+        {
+            LastPresentId = lastPresentId,
+            RenderUsSum = renderUsSum,
+            QueueUsSum = queueUsSum,
+            SampleCount = sampleCount,
+        };
+        if (RustHost.P16VkAccumulateNvTiming(presentId, simStartUs, renderSubmitEndUs, gpuStartUs, gpuEndUs, minPresentId, ref acc))
+        {
+            lastPresentId = acc.LastPresentId;
+            renderUsSum = acc.RenderUsSum;
+            queueUsSum = acc.QueueUsSum;
+            sampleCount = acc.SampleCount;
+        }
     }
 
     private static bool HasProc(PFN_vkVoidFunction fn) => fn.Value != null;
@@ -177,23 +177,18 @@ internal sealed unsafe partial class VkBackend
     private void SyncLowLatency(bool enabled)
     {
         _lat.Enabled = enabled;
-        if (_lat.Kind == LowLatencyKind.None) return;
-        if (_lat.Kind == LowLatencyKind.NvLowLatency2)
+        switch (RustHost.P16VkLatencySyncPlan((byte)_lat.Kind, enabled, _swap.Chain.IsNotNull, _lat.SwapchainArmed, _lat.AppliedMode))
         {
-            if (_swap.Chain.IsNull) return;
-            if (enabled && !_lat.SwapchainArmed)
-            {
-                // Swapchain was built while low-latency was off; remake it once with VkSwapchainLatencyCreateInfoNV.
+            case RustHost.P16VkLatSyncMarkSwapStale:
                 _swap.Stale = true;
-                return;
-            }
-            int want = enabled ? 1 : 0;
-            if (_lat.SwapchainArmed && _lat.AppliedMode != want)
+                break;
+            case RustHost.P16VkLatSyncApplyNvMode:
                 ApplyNvSleepMode(enabled);
-            return;
+                break;
+            case RustHost.P16VkLatSyncSendAmdOff:
+                SendAmdOff();
+                break;
         }
-        if (_lat.Kind == LowLatencyKind.AmdAntiLag && !enabled && _lat.AppliedMode == 1)
-            SendAmdOff();
     }
 
     /// <summary>Configure <c>VK_NV_low_latency2</c> sleep mode on the live swapchain.</summary>
@@ -203,7 +198,7 @@ internal sealed unsafe partial class VkBackend
         {
             lowLatencyMode = enabled,
             lowLatencyBoost = false,
-            minimumIntervalUs = 0,
+            minimumIntervalUs = RustHost.P16VkMinIntervalUs(0),
         };
         VkResult r = _vkd.vkSetLatencySleepModeNV(_swap.Chain, &mode);
         if (r != VkResult.Success)
@@ -211,13 +206,13 @@ internal sealed unsafe partial class VkBackend
             StandDownLatency($"vkSetLatencySleepModeNV returned {r}");
             return;
         }
-        if (_lat.AppliedMode != -1 && _lat.AppliedMode != (enabled ? 1 : 0))
+        RustP16VkNvModeApplied applied = RustHost.P16VkLatencyNvModeApplied(_lat.AppliedMode, enabled, _lat.FrameId);
+        if (applied.ResetTimings != 0)
         {
-            // Keep live A/B timing periods pure: ignore frames started under the previous mode.
-            _lat.TimingMinPresentId = _lat.FrameId;
+            _lat.TimingMinPresentId = applied.NewMinPresentId;
             ResetTimingAccumulators();
         }
-        _lat.AppliedMode = enabled ? 1 : 0;
+        _lat.AppliedMode = applied.NewAppliedMode;
     }
 
     private void ResetTimingAccumulators()
@@ -292,23 +287,13 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("BeginRenderSubmit")) return;
         SyncLowLatency(lowLatency);
-        if (!NvSwapArmed) return;
-        if (_lat.InSimulation)
-        {
-            MarkNv(VkLatencyMarkerNV.SimulationEnd, _lat.FrameId);
-            _lat.InSimulation = false;
-        }
-        else if (!_lat.InRenderSubmit)
-        {
-            // Keep render-submit markers, submits and present on one strictly-increasing ID on the first frame
-            // after swapchain creation or a live off -> on toggle (before LowLatencySleep has run for this frame).
-            _lat.FrameId = NextPresentId(_lat.FrameId, _lat.LastPresentId);
-        }
-        if (!_lat.InRenderSubmit)
-        {
-            MarkNv(VkLatencyMarkerNV.RendersubmitStart, _lat.FrameId);
-            _lat.InRenderSubmit = true;
-        }
+        RustP16VkBeginRenderSubmitPlan plan = RustHost.P16VkLatencyBeginRenderSubmit(
+            NvSwapArmed, _lat.InSimulation, _lat.InRenderSubmit, _lat.FrameId, _lat.LastPresentId);
+        if (plan.EmitSimEnd != 0) MarkNv(VkLatencyMarkerNV.SimulationEnd, plan.SimEndId);
+        _lat.FrameId = plan.NewFrameId;
+        _lat.InSimulation = plan.NewInSim != 0;
+        if (plan.EmitRenderStart != 0) MarkNv(VkLatencyMarkerNV.RendersubmitStart, _lat.FrameId);
+        _lat.InRenderSubmit = plan.NewInRender != 0;
     }
 
     /// <summary>Close the NV render-submit bracket once the frame's final graphics submit has been queued.</summary>
@@ -336,20 +321,21 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Emit pre-present low-latency markers and return the <c>VkPresentIdKHR</c> value (0 when none applies).</summary>
     private ulong BeforeQueuePresent()
     {
-        if (_lat.Kind == LowLatencyKind.AmdAntiLag && _lat.Enabled && _lat.AmdInputSent)
+        RustP16VkBeforePresentPlan plan = RustHost.P16VkLatencyBeforePresent(
+            (byte)_lat.Kind, _lat.Enabled, _lat.AmdInputSent, NvSwapArmed, _lat.FrameId, _lat.LastPresentId);
+        _lat.FrameId = plan.NewFrameId;
+        _lat.AmdInputSent = plan.NewAmdInputSent != 0;
+        if (plan.Action == RustHost.P16VkLatBeforeAmdPresent)
         {
             var info = new VkAntiLagPresentationInfoAMD { stage = VkAntiLagStageAMD.PresentAMD, frameIndex = _lat.FrameId };
             var data = new VkAntiLagDataAMD { mode = VkAntiLagModeAMD.OnAMD, maxFPS = 0, pPresentationInfo = &info };
             _vkd.vkAntiLagUpdateAMD(&data);
-            _lat.AmdInputSent = false;
             return 0;
         }
-        if (NvSwapArmed)
+        if (plan.Action == RustHost.P16VkLatBeforeNvPresentStart)
         {
-            ulong pid = NextPresentId(_lat.FrameId, _lat.LastPresentId);
-            _lat.FrameId = pid;
-            MarkNv(VkLatencyMarkerNV.PresentStart, pid);
-            return pid;
+            MarkNv(VkLatencyMarkerNV.PresentStart, plan.PresentId);
+            return plan.PresentId;
         }
         return 0;
     }
@@ -357,17 +343,15 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Record post-present markers and arm the next post-present sleep once a present succeeds.</summary>
     private void AfterQueuePresent(ulong presentId, VkResult r)
     {
-        bool presented = r == VkResult.Success || r == VkResult.SuboptimalKHR;
-        if (presentId != 0)
-        {
-            if (presented) _lat.LastPresentId = presentId;
-            if (NvSwapArmed) MarkNv(VkLatencyMarkerNV.PresentEnd, presentId);
-        }
-        if (presented)
+        RustP16VkAfterPresentPlan plan = RustHost.P16VkLatencyAfterPresent(
+            NvSwapArmed, _lat.CanTimings, presentId, (int)r, _lat.LastPresentId, _lat.TimingPollTick);
+        _lat.LastPresentId = plan.NewLastPresentId;
+        _lat.TimingPollTick = plan.NewPollTick;
+        if (plan.EmitPresentEnd != 0) MarkNv(VkLatencyMarkerNV.PresentEnd, presentId);
+        if (plan.Presented != 0)
         {
             _lat.PresentedSinceSleep = true;
-            if (NvSwapArmed && _lat.CanTimings && (++_lat.TimingPollTick & 31) == 0)
-                PollNvLatencyTimings();
+            if (plan.PollTimings != 0) PollNvLatencyTimings();
         }
     }
 
@@ -376,39 +360,40 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("LowLatencySleep")) return;
         SyncLowLatency(lowLatency);
-        if (_lat.Kind == LowLatencyKind.None) return;
-        if (_swap.Chain.IsNull || _swap.Empty || _swap.Stale || !_lat.PresentedSinceSleep) return;
+        bool swapReady = _swap.Chain.IsNotNull && !_swap.Empty && !_swap.Stale;
+        RustP16VkSleepPlan plan = RustHost.P16VkLatencySleepPlan(
+            (byte)_lat.Kind, lowLatency, swapReady, _lat.SwapchainArmed, NvSleepActive, _lat.PresentedSinceSleep,
+            _lat.FrameId, _lat.LastPresentId, _lat.SleepVal);
+        if (plan.Action == RustHost.P16VkLatSleepNop) return;
 
-        if (_lat.Kind == LowLatencyKind.NvLowLatency2)
+        _lat.FrameId = plan.NewFrameId;
+        _lat.PresentedSinceSleep = false;
+
+        if (plan.Action == RustHost.P16VkLatSleepNvSleepAndSim)
         {
-            if (!_lat.SwapchainArmed) return;
-            _lat.FrameId = NextPresentId(_lat.FrameId + 1, _lat.LastPresentId);
-            _lat.PresentedSinceSleep = false;
-            if (NvSleepActive)
+            VkResult r = SleepLatencyNv(plan.NextSleepVal);
+            if (r != VkResult.Success)
             {
-                ulong nextVal = _lat.SleepVal + 1;
-                VkResult r = SleepLatencyNv(nextVal);
-                if (r != VkResult.Success)
+                if (r != VkResult.ErrorDeviceLost && _swap.Chain.IsNotNull)
                 {
-                    if (r != VkResult.ErrorDeviceLost && _swap.Chain.IsNotNull)
-                    {
-                        var off = new VkLatencySleepModeInfoNV { lowLatencyMode = false, lowLatencyBoost = false, minimumIntervalUs = 0 };
-                        _vkd.vkSetLatencySleepModeNV(_swap.Chain, &off);
-                    }
-                    StandDownLatency($"vkLatencySleepNV returned {r}");
-                    return;
+                    var off = new VkLatencySleepModeInfoNV { lowLatencyMode = false, lowLatencyBoost = false, minimumIntervalUs = 0 };
+                    _vkd.vkSetLatencySleepModeNV(_swap.Chain, &off);
                 }
+                StandDownLatency($"vkLatencySleepNV returned {r}");
+                return;
             }
             MarkNv(VkLatencyMarkerNV.SimulationStart, _lat.FrameId);
             _lat.InSimulation = true;
             return;
         }
-
-        if (!lowLatency) return;
-        if (_lat.Kind == LowLatencyKind.AmdAntiLag)
+        if (plan.Action == RustHost.P16VkLatSleepNvSimOnly)
         {
-            _lat.FrameId++;
-            _lat.PresentedSinceSleep = false;
+            MarkNv(VkLatencyMarkerNV.SimulationStart, _lat.FrameId);
+            _lat.InSimulation = true;
+            return;
+        }
+        if (plan.Action == RustHost.P16VkLatSleepAmdInput)
+        {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             var info = new VkAntiLagPresentationInfoAMD { stage = VkAntiLagStageAMD.InputAMD, frameIndex = _lat.FrameId };
             var data = new VkAntiLagDataAMD { mode = VkAntiLagModeAMD.OnAMD, maxFPS = 0, pPresentationInfo = &info };

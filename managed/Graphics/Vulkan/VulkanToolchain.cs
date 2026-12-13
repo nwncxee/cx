@@ -174,7 +174,7 @@ public static unsafe partial class VulkanToolchain
         if (misses == null || misses.Count == 0) return;
         if (ResolveShaderc() is not { } api) return;
         CX.Alloy.LightmapBake.CompileNotice();
-        int workers = Math.Clamp(Math.Min(misses.Count, Environment.ProcessorCount), 1, 12);
+        int workers = RustHost.P16TcPrecompileWorkers(misses.Count, Environment.ProcessorCount);
         if (workers == 1)
         {
             IntPtr compiler = api.CompilerInitialize();
@@ -241,8 +241,7 @@ public static unsafe partial class VulkanToolchain
     {
         int srcBytes = Encoding.UTF8.GetByteCount(source);
         byte[] buf = new byte[8 + srcBytes];
-        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(0, 4), CacheVersion);
-        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(4, 4), (uint)kind);
+        RustHost.P16TcWriteCacheKeyHeader(CacheVersion, (uint)kind, buf);
         Encoding.UTF8.GetBytes(source, buf.AsSpan(8));
         return Convert.ToHexString(Sha256.HashData(buf)).ToLowerInvariant();
     }
@@ -262,78 +261,27 @@ public static unsafe partial class VulkanToolchain
     /// <summary>True when <paramref name="source"/> contains a preprocessor <c>#include</c> directive outside GLSL
     /// line and block comments. Every CX and hosted-engine include must be resolved before reaching shaderc.</summary>
     internal static bool HasUnresolvedInclude(ReadOnlySpan<char> source)
-    {
-        bool atLineStart = true;
-        int i = 0;
-        int len = source.Length;
-        while (i < len)
-        {
-            char c = source[i];
-            if (c == '/' && Bounds.Inside(i, 2, len) && source[i + 1] == '/')
-            {
-                i += 2;
-                while (i < len && source[i] != '\n') i++;
-                continue;
-            }
-            if (c == '/' && Bounds.Inside(i, 2, len) && source[i + 1] == '*')
-            {
-                i += 2;
-                while (Bounds.Inside(i, 2, len) && !(source[i] == '*' && source[i + 1] == '/'))
-                {
-                    if (source[i] == '\n') atLineStart = true;
-                    i++;
-                }
-                i = Bounds.Inside(i, 2, len) ? i + 2 : len;
-                continue;
-            }
-            if (c == '\n') { atLineStart = true; i++; continue; }
-            if (c is ' ' or '\t' or '\r') { i++; continue; }
-            if (c == '\\' && Bounds.Inside(i, 2, len) && (source[i + 1] == '\n' || (source[i + 1] == '\r' && Bounds.Inside(i, 3, len) && source[i + 2] == '\n')))
-            {
-                i += source[i + 1] == '\r' ? 3 : 2;
-                continue;
-            }
-            if (atLineStart && c == '#')
-            {
-                int j = i;
-                j++;
-                while (j < len)
-                {
-                    char d = source[j];
-                    if (d is ' ' or '\t' or '\r') { j++; continue; }
-                    if (d == '\\' && Bounds.Inside(j, 2, len) && (source[j + 1] == '\n' || (source[j + 1] == '\r' && Bounds.Inside(j, 3, len) && source[j + 2] == '\n')))
-                    {
-                        j += source[j + 1] == '\r' ? 3 : 2;
-                        continue;
-                    }
-                    if (d == '/' && Bounds.Inside(j, 2, len) && source[j + 1] == '*')
-                    {
-                        j += 2;
-                        while (Bounds.Inside(j, 2, len) && !(source[j] == '*' && source[j + 1] == '/')) j++;
-                        j = Bounds.Inside(j, 2, len) ? j + 2 : len;
-                        continue;
-                    }
-                    break;
-                }
-                if (Bounds.Inside(j, 7, len) && source.Slice(j, 7).Equals("include".AsSpan(), StringComparison.Ordinal))
-                {
-                    int after = j + 7;
-                    if (after == len || !(char.IsAsciiLetterOrDigit(source[after]) || source[after] == '_'))
-                        return true;
-                }
-                atLineStart = false;
-                i++;
-                continue;
-            }
-            atLineStart = false;
-            i++;
-        }
-        return false;
-    }
+        => RustHost.P16TcHasUnresolvedInclude(source);
 
-    /// <summary><paramref name="s"/> with each non-ASCII character as a space. GLSL allows one only in a comment.</summary>
-    private static string Ascii(string s) => System.Text.Ascii.IsValid(s) ? s
-        : string.Create(s.Length, s, static (d, src) => { for (int i = 0; i < d.Length; i++) d[i] = char.IsAscii(src[i]) ? src[i] : ' '; });
+    /// <summary>True iff packed Vulkan API version <paramref name="api"/> is at least <c>major.minor.patch</c>.</summary>
+    internal static bool VersionAtLeast(uint api, uint major, uint minor, uint patch = 0)
+        => RustHost.P16TcVersionAtLeast(api, major, minor, patch);
+
+    /// <summary>GL-style vendor label for PCI <paramref name="vendorId"/> (<c>0x10DE</c>/<c>0x1002</c>/<c>0x8086</c>).</summary>
+    internal static string VendorName(uint vendorId) => RustHost.P16TcVendorLabel(vendorId);
+
+    /// <summary>Physical device preference rank (discrete &gt; integrated &gt; virtual &gt; other).</summary>
+    internal static int DeviceRank(uint deviceType) => RustHost.P16TcDeviceRank(deviceType);
+
+    /// <summary>True iff two 16-byte Vulkan device UUID spans match byte-for-byte.</summary>
+    internal static bool UuidMatches(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b) => RustHost.P16TcUuidMatches(a, b);
+
+    /// <summary>Score a candidate physical device (<c>-1</c> when ineligible; UUID match outranks non-match).</summary>
+    internal static int ScoreDevice(uint deviceType, uint apiVersion, bool uuidMatched, bool hasRequired)
+        => RustHost.P16TcScoreDevice(deviceType, apiVersion, uuidMatched, hasRequired);
+
+    /// <summary>True iff <paramref name="bytes"/> carries a valid SPIR-V 1.6 module header.</summary>
+    internal static bool SpirvHeaderValid(ReadOnlySpan<byte> bytes) => RustHost.P16TcSpirvHeaderValid(bytes);
 
     /// <summary>The compile itself, uncached.</summary>
     private static byte[]? CompileFresh(string source, string name, ShaderKind kind, out string error)
@@ -383,7 +331,8 @@ public static unsafe partial class VulkanToolchain
             api.OptionsSetBindingBase(options, (int)UniformKind.StorageBuffer, StorageBase);
             api.OptionsSetBindingBase(options, (int)UniformKind.Image, ImageBase);
 
-            byte[] srcBytes = Encoding.UTF8.GetBytes(Ascii(source));
+            byte[] srcBytes = Encoding.UTF8.GetBytes(source);
+            RustHost.P16TcSanitizeAscii(srcBytes);
             byte[] nameBytes = Encoding.UTF8.GetBytes(name + "\0");
             byte[] entryBytes = "main\0"u8.ToArray();
             IntPtr result;

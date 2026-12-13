@@ -58,12 +58,11 @@ internal sealed unsafe partial class VkBackend
     internal void SavePipelineCache(bool wait = false)
     {
         if (wait && _pipeCacheWriter is { IsAlive: true } busy) busy.Join();
-        if (!_pipeCacheDirty || _pipeCache.IsNull) return;
-        if (!wait && _pipeCacheWriter is { IsAlive: true }) return;
+        if (!RustHost.P16VkPipelineCacheCanStartSave(_pipeCacheDirty, _pipeCache.IsNotNull, wait, _pipeCacheWriter is { IsAlive: true })) return;
         // vkGetPipelineCacheData reads the device's cache, so it takes the thread that owns the device.
         // Stage in native memory rather than a 100+ MiB managed LOH byte[] so saving never balloons Gen2.
         nuint n = 0;
-        if (_vkd.vkGetPipelineCacheData(_pipeCache, &n, null) != VkResult.Success || n == 0 || n > int.MaxValue) return;
+        if (_vkd.vkGetPipelineCacheData(_pipeCache, &n, null) != VkResult.Success || !RustHost.P16VkPipelineCacheSizeValid(n)) return;
         var buf = new NativeBuffer<byte>();
         if (!buf.Take((int)n)) return;
         if (_vkd.vkGetPipelineCacheData(_pipeCache, &n, buf.Pointer) != VkResult.Success) { buf.Free(); return; }

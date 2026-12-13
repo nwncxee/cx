@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading;
 using CX.Alloy.Mdl;
+using CX.Framework;
 using Microsoft.Win32.SafeHandles;
 
 namespace CX.Graphics;
@@ -25,18 +26,8 @@ internal static class CacheFile
 
     private static CacheFileState _st = new();
 
-    /// <summary>"CXCF" little-endian: the first four bytes of every cache file this release writes.</summary>
-    private const uint Magic = 0x46435843;   // not-an-offset: the file's first four bytes
-    /// <summary>Bumped with the header's layout.</summary>
-    private const uint Format = 1;
     /// <summary>Magic, format, payload length, payload hash.</summary>
-    private const int HeaderBytes = 24;
-
-    /// <summary>Magic and format: the part of the header that says which release wrote the file.</summary>
-    private const int IdBytes = 8;
-
-    /// <summary>What a file on disk is to this release.</summary>
-    private enum Verdict { Whole, Older, Damaged }
+    private const int HeaderBytes = RustHost.CacheHeaderBytes;
 
     /// <summary>Opens a file for writing in place of the disk; null is the disk.</summary>
     internal static Func<string, Stream>? Sink { set => _st.Sink = value; }
@@ -45,38 +36,38 @@ internal static class CacheFile
     /// (deleted, silently), or it is damaged (deleted, and counted for <see cref="Report"/>). Never throws.</summary>
     internal static byte[]? Read(string path)
     {
-        Verdict v;
+        byte v;
         byte[]? payload = null;
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
             long len = fs.Length;
-            if (len > int.MaxValue) v = Verdict.Damaged;
+            if (len > int.MaxValue) v = RustHost.CacheVerdictDamaged;
             else if (len < HeaderBytes)
             {
                 Span<byte> head = stackalloc byte[HeaderBytes];
                 int got = ReadExact(fs, head[..(int)len]);
-                v = Check(head[..got]);
+                v = RustHost.P16CfCheckFile(head[..got]);
             }
             else
             {
                 Span<byte> head = stackalloc byte[HeaderBytes];
                 int gotHead = ReadExact(fs, head);
-                v = CheckHeader(head[..gotHead], len);
-                if (v == Verdict.Whole)
+                v = RustHost.P16CfCheckHeader(head[..gotHead], len);
+                if (v == RustHost.CacheVerdictWhole)
                 {
                     int payloadLen = (int)(len - HeaderBytes);
                     byte[] buf = payloadLen == 0 ? Array.Empty<byte>() : GC.AllocateUninitializedArray<byte>(payloadLen);
                     int got = ReadExact(fs, buf);
-                    if (got == payloadLen && BinaryPrimitives.ReadUInt64LittleEndian(head[16..]) == MdlParser.ContentHash(buf))
+                    if (got == payloadLen && BinaryPrimitives.ReadUInt64LittleEndian(head[16..]) == RustHost.P16CfContentHash(buf))
                         payload = buf;
                     else
-                        v = Verdict.Damaged;
+                        v = RustHost.CacheVerdictDamaged;
                 }
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-        if (v == Verdict.Whole) return payload;
+        if (v == RustHost.CacheVerdictWhole) return payload;
         HandleBadFile(path, v);
         return null;
     }
@@ -87,28 +78,25 @@ internal static class CacheFile
     internal static bool ReadInto(string path, ref byte[]? scratch, out int offset, out int length)
     {
         offset = 0; length = 0;
-        Verdict v;
+        byte v;
         int got = 0;
         try
         {
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, FileOptions.SequentialScan);
             long len = fs.Length;
-            if (len > int.MaxValue) v = Verdict.Damaged;
-            else if (len == 0) v = Verdict.Damaged;
+            if (len > int.MaxValue) v = RustHost.CacheVerdictDamaged;
+            else if (len == 0) v = RustHost.CacheVerdictDamaged;
             else
             {
                 int need = (int)len;
                 if (scratch == null || scratch.Length < need)
-                {
-                    int cap = need >= (1 << 16) ? (int)Math.Min(int.MaxValue, (long)need + (need >> 3)) : need;
-                    scratch = GC.AllocateUninitializedArray<byte>(cap);
-                }
+                    scratch = GC.AllocateUninitializedArray<byte>(RustHost.P16CfScratchCap(need));
                 got = ReadExact(fs, scratch.AsSpan(0, need));
-                v = Check(scratch.AsSpan(0, got));
+                v = RustHost.P16CfCheckFile(scratch.AsSpan(0, got));
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
-        if (v == Verdict.Whole)
+        if (v == RustHost.CacheVerdictWhole)
         {
             offset = HeaderBytes;
             length = got - HeaderBytes;
@@ -130,48 +118,22 @@ internal static class CacheFile
         return got;
     }
 
-    private static Verdict CheckHeader(ReadOnlySpan<byte> head, long fileLen)
-    {
-        ReadOnlySpan<byte> id = head[..Math.Min(head.Length, IdBytes)];
-        if (id.IndexOfAnyExcept((byte)0) < 0) return Verdict.Damaged;
-        if (id.Length < IdBytes) return id.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(id) == Magic ? Verdict.Damaged : Verdict.Older;
-        if (!Ours(id)) return Verdict.Older;
-        if (head.Length < HeaderBytes || fileLen < HeaderBytes
-            || BinaryPrimitives.ReadUInt64LittleEndian(head[8..]) != (ulong)(fileLen - HeaderBytes))
-            return Verdict.Damaged;
-        return Verdict.Whole;
-    }
-
-    private static void HandleBadFile(string path, Verdict v)
+    private static void HandleBadFile(string path, byte v)
     {
         try { File.Delete(path); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        if (v == Verdict.Damaged)
+        if (v == RustHost.CacheVerdictDamaged)
         {
             var st = _st;
             lock (st.Damaged) { st.Damaged.Add(Path.GetFileName(path)); st.LastDamage = System.Diagnostics.Stopwatch.GetTimestamp(); }
         }
     }
 
-    /// <summary>A file of this format whose length and hash still match its payload is whole. Zeros where the header
-    /// should be (a placeholder a sync tool never filled), a file cut inside its magic and format, or this format's header
-    /// over the wrong payload is damaged; anything else was written by another release.</summary>
-    private static Verdict Check(ReadOnlySpan<byte> file)
-    {
-        Verdict hv = CheckHeader(file[..Math.Min(file.Length, HeaderBytes)], file.Length);
-        if (hv != Verdict.Whole) return hv;
-        return BinaryPrimitives.ReadUInt64LittleEndian(file[16..]) == MdlParser.ContentHash(file[HeaderBytes..]) ? Verdict.Whole : Verdict.Damaged;
-    }
-
-    /// <summary>Whether <paramref name="head"/> opens with this format's magic and format number.</summary>
-    private static bool Ours(ReadOnlySpan<byte> head) =>
-        BinaryPrimitives.ReadUInt32LittleEndian(head) == Magic && BinaryPrimitives.ReadUInt32LittleEndian(head[4..]) == Format;
-
     /// <summary>Whether <paramref name="s"/> opens with this format's header; on true it stands at the payload. For a
     /// reader that wants the start of a payload without the whole file (the bake index).</summary>
     internal static bool Framed(Stream s)
     {
         Span<byte> head = stackalloc byte[HeaderBytes];
-        return s.Read(head) == HeaderBytes && Ours(head);
+        return s.Read(head) == HeaderBytes && RustHost.P16CfIsOurs(head);
     }
 
     /// <summary>Put <paramref name="payload"/> at <paramref name="path"/> through a temporary beside it; false when it
@@ -181,10 +143,8 @@ internal static class CacheFile
         int seq = Interlocked.Increment(ref _st.WriteSeq);
         string tmp = $"{path}.{Environment.ProcessId}.{seq}.tmp";
         Span<byte> head = stackalloc byte[HeaderBytes];
-        BinaryPrimitives.WriteUInt32LittleEndian(head, Magic);
-        BinaryPrimitives.WriteUInt32LittleEndian(head[4..], Format);
-        BinaryPrimitives.WriteUInt64LittleEndian(head[8..], (ulong)payload.Length);
-        BinaryPrimitives.WriteUInt64LittleEndian(head[16..], MdlParser.ContentHash(payload));
+        ulong hash = RustHost.P16CfContentHash(payload);
+        if (!RustHost.P16CfEncodeHeader(payload.Length, hash, head)) return false;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
@@ -218,7 +178,7 @@ internal static class CacheFile
         var st = _st;
         lock (st.Damaged)
         {
-            if (st.Damaged.Count == 0 || now - st.LastDamage < Quiet) return null;
+            if (!RustHost.P16CfShouldReportDamage(st.Damaged.Count, now, st.LastDamage, Quiet)) return null;
             string line = $"CacheFile: {st.Damaged.Count} damaged cache file(s) thrown away and rebuilt: {string.Join(", ", st.Damaged)}";
             st.Damaged.Clear();
             return line;

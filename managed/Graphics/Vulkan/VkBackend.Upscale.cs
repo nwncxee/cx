@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Threading;
+using CX.Framework;
 using CX.Rhi;
 using Vortice.Vulkan;
 using static Vortice.Vulkan.Vulkan;
@@ -51,9 +52,6 @@ internal sealed unsafe partial class VkBackend
     [DllImport("cxfsr")] private static extern ulong cxfsr_vram(nint ctx);
     [DllImport("cxfsr")] private static extern void cxfsr_destroy(nint ctx);
 
-    /// <summary>Frames running a new size is asked for before a DoF or FSR context is replaced for it.</summary>
-    private const int SettleFrames = 8;
-
     /// <summary>What <see cref="DofReady"/> and <see cref="FsrReady"/> answer while the size a replacement context is for
     /// has not held yet: nothing to draw with this frame, and no refusal.</summary>
     internal const string Settling = "the window is changing size";
@@ -61,18 +59,14 @@ internal sealed unsafe partial class VkBackend
     /// <summary>The size a replacement context waits on, and the frames running it has been asked for.</summary>
     private sealed class SizeSettle
     {
-        private (int, int, int, int) _want;
-        private int _held;
+        private RustP16VkSizeSettleState _state;
 
-        /// <summary>Has <paramref name="size"/> now been asked for <see cref="SettleFrames"/> frames running?</summary>
+        /// <summary>Has <paramref name="size"/> now been asked for <c>SETTLE_FRAMES</c> frames running?</summary>
         public bool Held((int, int, int, int) size)
-        {
-            if (size != _want) { _want = size; _held = 0; }
-            return ++_held >= SettleFrames;
-        }
+            => RustHost.P16VkSizeSettleStep(ref _state, size.Item1, size.Item2, size.Item3, size.Item4);
 
         /// <summary>The context's own size was asked for: a size passed through on the way starts from nothing.</summary>
-        public void Clear() => _held = 0;
+        public void Clear() => RustHost.P16VkSizeSettleClear(ref _state);
     }
 
     /// <summary>The device's FSR context and the sizes it was made for; a refusal holds for the device's life.</summary>
@@ -97,9 +91,9 @@ internal sealed unsafe partial class VkBackend
     /// AMD FFX's compute pipeline creation overlaps with module loading instead of stalling the first world frame.</summary>
     internal void PrewarmFsr(int maxW, int maxH, int displayW, int displayH)
     {
-        if (!OnThread("PrewarmFsr") || maxW <= 0 || maxH <= 0 || displayW <= 0 || displayH <= 0) return;
+        if (!OnThread("PrewarmFsr")) return;
         FsrState f = _fsr;
-        if (f.Ctx != 0 || f.Refused != null || f.WarmThread != null) return;
+        if (!RustHost.P16VkFsrPrewarmAllowed(maxW, maxH, displayW, displayH, f.Ctx != 0, f.Refused != null, f.WarmThread != null)) return;
         FsrDevice dev = FfxDevice();
         (f.WarmMaxW, f.WarmMaxH, f.WarmDispW, f.WarmDispH) = (maxW, maxH, displayW, displayH);
         var t = new Thread(() =>
@@ -121,8 +115,10 @@ internal sealed unsafe partial class VkBackend
     internal string? FsrReady(int maxW, int maxH, int displayW, int displayH)
     {
         FsrState f = _fsr;
-        if (f.Refused != null) return f.Refused;
-        if (f.Ctx != 0 && f.MaxW == maxW && f.MaxH == maxH && f.DisplayW == displayW && f.DisplayH == displayH) { f.Settle.Clear(); return null; }
+        byte dec = RustHost.P16VkFfxReadyDecision(
+            f.Refused != null, f.Ctx != 0, f.MaxW, f.MaxH, f.DisplayW, f.DisplayH, maxW, maxH, displayW, displayH);
+        if (dec == RustHost.P16VkFfxReadyRefused) return f.Refused;
+        if (dec == RustHost.P16VkFfxReadyKeep) { f.Settle.Clear(); return null; }
         if (f.WarmThread != null)
         {
             f.WarmThread.Join();
@@ -131,7 +127,7 @@ internal sealed unsafe partial class VkBackend
             f.WarmCtx = 0;
             if (warm != 0)
             {
-                if (f.Ctx == 0 && f.WarmMaxW == maxW && f.WarmMaxH == maxH && f.WarmDispW == displayW && f.WarmDispH == displayH)
+                if (RustHost.P16VkFsrWarmMatches(f.Ctx != 0, f.WarmMaxW, f.WarmMaxH, f.WarmDispW, f.WarmDispH, maxW, maxH, displayW, displayH))
                 {
                     (f.Ctx, f.MaxW, f.MaxH, f.DisplayW, f.DisplayH) = (warm, maxW, maxH, displayW, displayH);
                     _log.Always($"VkBackend: FSR 3.1 ready{(Fp16 ? " (FP16)" : "")}, up to {maxW}x{maxH} into {displayW}x{displayH}, {cxfsr_vram(warm) / (1024.0 * 1024.0):F0} MiB of its own");
@@ -140,7 +136,7 @@ internal sealed unsafe partial class VkBackend
                 cxfsr_destroy(warm);
             }
         }
-        if (f.Ctx != 0)
+        if (dec == RustHost.P16VkFfxReadyNeedReplace)
         {
             if (!f.Settle.Held((maxW, maxH, displayW, displayH))) return Settling;
             nint old = f.Ctx;
@@ -194,7 +190,7 @@ internal sealed unsafe partial class VkBackend
         if (exposure != null) Transition(exposure, VkImageLayout.ShaderReadOnlyOptimal, false);
         if (reactive != null) Transition(reactive, VkImageLayout.ShaderReadOnlyOptimal, false);
         Transition(output, VkImageLayout.General);
-        long slot = _fsr.Dispatches % _fsr.Ring.Length;
+        long slot = RustHost.P16VkFfxRingSlot(_fsr.Dispatches, _fsr.Ring.Length);
         if (!FfxRingWait(_fsr.Ring, slot)) return Fault("Upscale: the dispatch whose FSR constants this one reuses never finished");
         var d = new FsrDispatch
         {

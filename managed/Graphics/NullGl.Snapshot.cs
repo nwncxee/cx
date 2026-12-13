@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Framework;
 using CX.Graphics.Rhi;
@@ -12,40 +13,19 @@ public sealed unsafe partial class NullGl
     /// GL_RGB with unsigned bytes.</summary>
     private const int AuroraRgb = 1;
 
-    /// <summary>After every writer of the screen, the movie's last-before-present slot included.</summary>
-    private const int SnapshotPhase = 95;
+    /// <summary>Probed by <c>NullGlRustService</c>'s native <c>PrePresent</c> participant before replaying a queued
+    /// <c>CAurora::Snapshot</c> call.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte HasVkScreen()
+        => CX.Alloy.AlloyDevice.VulkanMade is VkBackend { ScreenNow.IsNull: false } ? (byte)1 : (byte)0;
 
-    /// <summary>A screenshot with no GL waits for the frame's screen: the main loop asks between presents, when Alloy
-    /// has drawn nothing yet. A panorama renders its own faces and goes straight through.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnSnapshot(byte* path, byte pano)
+    /// <summary>Screenshots and save thumbnails with no GL: invoked by <c>NullGlRustService</c>'s
+    /// <c>RenderInterface::ReadPixelsFromBuffer</c> hook to read back Vulkan's screen in GL_RGB layout.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnReadPixelsVk(int x, int y, int w, int h, int format, byte* dst)
     {
-        NullGlState s = _s;
-        if (!s.Active || pano != 0 || path == null) { s.OrigSnapshot(path, pano); return; }
-        var name = MemoryMarshal.CreateReadOnlySpanFromNullTerminated(path);
-        s.SnapshotPath = new byte[name.Length + 1];
-        name.CopyTo(s.SnapshotPath);
-    }
-
-    /// <summary>The waiting screenshot, on the first frame with a screen to read.</summary>
-    private static void TakeSnapshot()
-    {
-        NullGlState s = _s;
-        if (s.SnapshotPath is not { } path || CX.Alloy.AlloyDevice.VulkanMade is not VkBackend { ScreenNow.IsNull: false }) return;
-        s.SnapshotPath = null;
-        fixed (byte* p = path) s.OrigSnapshot(p, 0);
-    }
-
-    /// <summary>Screenshots and save thumbnails with no GL: the screen the frame drew, read back before its present in
-    /// the engine's GL_RGB layout -- rows bottom-up, each padded to 4 bytes. A format other than RGB, no device on this
-    /// thread, or no screen drawn yet leaves the buffer as the engine allocated it and says so once.</summary>
-    [UnmanagedCallersOnly]
-    private static void OnReadPixels(uint fb, int x, int y, int w, int h, int format, byte* dst)
-    {
-        NullGlState s = _s;
-        if (!s.Active) { s.OrigReadPixels(fb, x, y, w, h, format, dst); return; }
         string? why = format != AuroraRgb ? $"format {format} is not the RGB the engine's snapshots ask for"
-                    : dst == null || w <= 0 || h <= 0 ? "an empty read" : ReadScreen(s.Log!, x, y, w, h, dst);
+                    : dst == null || w <= 0 || h <= 0 ? "an empty read" : ReadScreen(_s.Log!, x, y, w, h, dst);
         if (why != null && Fresh(7L << 32)) Say($"a snapshot read was not answered ({why}) -- the screenshot or save thumbnail is blank");
         else if (why == null && Fresh(8L << 32)) Say($"snapshots read Vulkan's screen ({w}x{h})");
     }
@@ -67,7 +47,6 @@ public sealed unsafe partial class NullGl
         int cw = Math.Min(w, d.W - x), ch = Math.Min(h, d.H - y);
         if (x < 0 || y < 0 || cw <= 0 || ch <= 0) return $"the block is outside the {d.W}x{d.H} screen";
         (int top, _) = VkBackend.FlipRows(d.H, y, ch);
-        (int r, int b) = d.Fmt == Format.Bgra8 ? (2, 0) : (0, 2);
         BufferId buf = vk.CreateBuffer(new BufferDesc((long)cw * ch * 4, BufferUse.CopyDst, MemoryKind.Readback, "snapshot readback"));
         if (buf.IsNull) return "the readback buffer was refused";
         try
@@ -78,18 +57,8 @@ public sealed unsafe partial class NullGl
             if (!vk.WaitSubmitted()) return "the copy did not land in time";
             byte[] rgba = new byte[cw * ch * 4];
             if (!vk.ReadMapped(buf, 0, rgba)) return "the readback was refused";
-            int stride = (w * 3 + 3) & ~3;
-            var to = new Span<byte>(dst, stride * h);
-            for (int j = 0; j < ch; j++)
-            {
-                int row = j * stride, from = (ch - 1 - j) * cw * 4;
-                for (int i = 0; i < cw; i++)
-                {
-                    to[row + i * 3] = rgba[from + i * 4 + r];
-                    to[row + i * 3 + 1] = rgba[from + i * 4 + 1];
-                    to[row + i * 3 + 2] = rgba[from + i * 4 + b];
-                }
-            }
+            if (!RustHost.P16NullGlSnapshotPackRgb(rgba, cw, ch, w, h, d.Fmt == Format.Bgra8, dst))
+                return "the snapshot row pack was refused";
             return null;
         }
         finally { vk.Destroy(buf); }

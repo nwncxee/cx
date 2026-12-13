@@ -29,8 +29,8 @@ internal sealed unsafe partial class VkBackend
         if (CopySizeMismatch(src.Desc.Fmt, dst.Desc.Fmt) is string size)
             return Fault($"CopyImage {src.Desc.Label} ({src.Desc.Fmt}) to {dst.Desc.Label} ({dst.Desc.Fmt}): {size}");
         // a size-compatible copy between a block format and one texel per block counts its extent in the SOURCE's texels
-        bool sc = src.Desc.Fmt.IsCompressed(), dc = dst.Desc.Fmt.IsCompressed();
-        int dw = sc == dc ? c.W : dc ? c.W * 4 : c.W / 4, dh = sc == dc ? c.H : dc ? c.H * 4 : c.H / 4;
+        RustP16VkCopyDstExtent dstExt = RustHost.P16VkCopyDstExtent((byte)src.Desc.Fmt, (byte)dst.Desc.Fmt, c.W, c.H);
+        int dw = dstExt.W, dh = dstExt.H;
         if (!Inside(src, c.From, c.W, c.H, c.D, out string why)) return Fault($"CopyImage: the source block is {why} of {src.Desc.Label}");
         if (!Inside(dst, c.To, dw, dh, c.D, out why)) return Fault($"CopyImage: the destination block is {why} of {dst.Desc.Label}");
         if (NeedsFullAliasInit(dst) && !CoversWholeMip(dst, c.To, dw, dh, c.D))
@@ -82,7 +82,7 @@ internal sealed unsafe partial class VkBackend
         if (CopyMissing(img.Desc.Use, false) is { } why)
             return Fault($"ClearDepthLayers: {img.Desc.Label} {why} -- a clear outside a pass is a transfer");
         int layers = Layers(img.Desc);
-        if (c.Layers <= 0 || !Bounds.Inside(c.First, c.Layers, layers))
+        if (!RustHost.P16VkClearDepthLayersValid(c.First, c.Layers, layers))
             return Fault($"ClearDepthLayers: layers {c.First}..{c.First + c.Layers - 1} of {img.Desc.Label}, which has {layers}");
         Transition(img, VkImageLayout.TransferDstOptimal);
         Flush();
@@ -142,7 +142,7 @@ internal sealed unsafe partial class VkBackend
         b.srcOffsets[1] = new VkOffset3D { x = c.From.X + c.From.W, y = c.From.Y + c.From.H, z = 1 };
         b.dstOffsets[0] = new VkOffset3D { x = c.To.X, y = c.To.Y, z = 0 };
         b.dstOffsets[1] = new VkOffset3D { x = c.To.X + c.To.W, y = c.To.Y + c.To.H, z = 1 };
-        VkFilter f = c.Filter == Filter.Linear && !src.Desc.Fmt.IsDepth() ? VkFilter.Linear : VkFilter.Nearest;
+        VkFilter f = RustHost.P16VkBlitFilterIsLinear(c.Filter == Filter.Linear, (byte)src.Desc.Fmt) ? VkFilter.Linear : VkFilter.Nearest;
         _vkd.vkCmdBlitImage(_cmd, src.Image, VkImageLayout.TransferSrcOptimal, dst.Image,
                             VkImageLayout.TransferDstOptimal, 1, &b, f);
         dst.Written = true;
@@ -164,54 +164,50 @@ internal sealed unsafe partial class VkBackend
     /// <summary>True when <paramref name="dst"/> is an aliased image whose next transfer write transitions from
     /// <c>VK_IMAGE_LAYOUT_UNDEFINED</c> (either claiming the lane for this frame or never initialized yet).</summary>
     private static bool NeedsFullAliasInit(VkImg dst)
-        => dst.Group is AliasGroup g && (g.Owner != dst.AliasMemberId || dst.Layout == VkImageLayout.Undefined);
+        => dst.Group is AliasGroup g && RustHost.P16VkNeedsFullAliasInit(true, g.Owner, dst.AliasMemberId, (uint)dst.Layout);
 
     /// <summary>True when the destination region covers every texel of <paramref name="at"/>'s mip (and every slice for 3D).</summary>
     private static bool CoversWholeMip(VkImg img, in ImageRegion at, int w, int h, int d)
-    {
-        int lw = Math.Max(img.Desc.W >> at.Mip, 1), lh = Math.Max(img.Desc.H >> at.Mip, 1);
-        int ld = img.Desc.Kind == ImageKind.Tex3D ? Math.Max(img.Desc.D >> at.Mip, 1) : 1;
-        return at.X == 0 && at.Y == 0 && w == lw && h == lh
-            && (img.Desc.Kind != ImageKind.Tex3D || (at.Z == 0 && d == ld));
-    }
+        => RustHost.P16VkCoversWholeMip((byte)img.Desc.Kind, img.Desc.W, img.Desc.H, img.Desc.D, at.Mip, at.X, at.Y, at.Z, w, h, d);
 
     /// <summary>Does the block fit inside <paramref name="img"/>? Validation would say so too, but a named refusal
     /// points at the pass rather than at the driver.</summary>
     private static bool Inside(VkImg img, in ImageRegion r, int w, int h, int d, out string why)
     {
-        why = "";
-        if (r.Mip < 0 || r.Mip >= img.Desc.Mips) { why = $"on mip {r.Mip}, past the {img.Desc.Mips}"; return false; }
-        int layers = img.Desc.Kind is ImageKind.Cube or ImageKind.CubeArray ? img.Desc.Layers * 6
-                   : img.Desc.Kind == ImageKind.Tex3D ? 1 : img.Desc.Layers;
-        int lw = Math.Max(img.Desc.W >> r.Mip, 1), lh = Math.Max(img.Desc.H >> r.Mip, 1);
-        int ld = img.Desc.Kind == ImageKind.Tex3D ? Math.Max(img.Desc.D >> r.Mip, 1) : 1;
-        if (img.Desc.Kind == ImageKind.Tex3D)
+        RustP16VkImageRegionCheck chk = RustHost.P16VkImageRegionInside(
+            (byte)img.Desc.Kind, img.Desc.W, img.Desc.H, img.Desc.D, img.Desc.Mips, img.Desc.Layers,
+            r.Mip, r.X, r.Y, r.Z, w, h, d);
+        switch (chk.Code)
         {
-            if (!Bounds.Inside(r.Z, d, ld)) { why = $"slices {r.Z}..{r.Z + d} of {ld}"; return false; }
+            case RustHost.P16VkRegionOk:
+                why = "";
+                return true;
+            case RustHost.P16VkRegionBadMip:
+                why = $"on mip {r.Mip}, past the {img.Desc.Mips}";
+                return false;
+            case RustHost.P16VkRegionBadSlice:
+                why = $"slices {r.Z}..{r.Z + d} of {chk.Ld}";
+                return false;
+            case RustHost.P16VkRegionBadLayer:
+                why = $"layer {r.Z} of {chk.EffLayers} with depth {d}";
+                return false;
+            default:
+                why = $"({r.X}, {r.Y}) + {w}x{h}, outside the mip's {chk.Lw}x{chk.Lh}";
+                return false;
         }
-        else if (r.Z < 0 || r.Z >= layers || d != 1) { why = $"layer {r.Z} of {layers} with depth {d}"; return false; }
-        if (!Bounds.Inside(r.X, w, lw) || !Bounds.Inside(r.Y, h, lh))
-        {
-            why = $"({r.X}, {r.Y}) + {w}x{h}, outside the mip's {lw}x{lh}";
-            return false;
-        }
-        return true;
     }
-
-    /// <summary>One texel's bytes, or one 4x4 block's for a compressed format: what a texel-for-texel copy between
-    /// two formats needs to match.</summary>
-    private static int TexelOrBlockBytes(Format f) => f.IsCompressed() ? f.BlockBytes() : TexelBytes(f);
 
     /// <summary>Why a texel-for-texel copy between these two formats is illegal, or null where it is legal: Vulkan's
     /// size compatibility, which asks only that one texel of each -- one 4x4 block where a format has them -- weigh
     /// the same, and converts nothing, so two sizes need a blit.</summary>
     private static string? CopySizeMismatch(Format src, Format dst)
-    {
-        if (TexelOrBlockBytes(src) == TexelOrBlockBytes(dst)) return null;
-        if (src.IsCompressed() != dst.IsCompressed()) return "a block is not one texel's size";
-        if (src.IsCompressed()) return "two block formats whose blocks are different sizes";
-        return "a copy converts nothing, so the two formats must be one size -- BlitImage converts";
-    }
+        => RustHost.P16VkCopySizeMismatch((byte)src, (byte)dst) switch
+        {
+            RustHost.P16VkCopySizeOk => null,
+            RustHost.P16VkCopySizeBlockVsTexel => "a block is not one texel's size",
+            RustHost.P16VkCopySizeDiffBlocks => "two block formats whose blocks are different sizes",
+            _ => "a copy converts nothing, so the two formats must be one size -- BlitImage converts",
+        };
 
     /// <summary>The copy stage's local size, as <c>cx_readback_c.glsl</c> declares it.</summary>
     private const int CopyCheckGroup = 8;
