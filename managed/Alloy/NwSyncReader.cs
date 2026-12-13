@@ -38,9 +38,6 @@ internal static unsafe class NwSyncReader
     private const int ResRefMax = 16;
     /// <summary>More shard files than any install has had; a store past this is a bug, not a bigger library.</summary>
     private const int MaxShards = 64;
-    /// <summary>The largest resource this reader will allocate for. The store's own column is an int, and the
-    /// biggest NWSync payload in the wild is a few MiB; a header claiming more is corrupt.</summary>
-    private const int MaxPlain = 256 << 20;
 
     // ---- the blob framing (CompressedBufferHandler::DecompressFromBuffer @0x54eb60) ----
     /// <summary>The <c>NSYC</c> FourCC the NWSync handler is built with, as a little-endian int.</summary>
@@ -121,31 +118,19 @@ internal static unsafe class NwSyncReader
     }
 
     private const ushort ResTypeTga = 3, ResTypeWav = 4, ResTypePlt = 6,
-                         ResTypeMdl = 2002, ResTypeWok = 2016, ResType2da = 2017, ResTypeTxi = 2022,
+                         ResTypeMdl = 2002, ResTypeWok = 2016, ResType2da = 2017,
                          ResTypeDwk = 2052, ResTypePwk = 2053, ResTypeSsf = 2060,
-                         ResTypeShd = 2069, ResTypeMtr = 2072, ResTypeLod = 2078;
-    /// <summary>Compressed blob cap for foreground media (<c>.wav</c>/<c>.tga</c>/<c>.plt</c>) entering
-    /// <see cref="CachePack"/> so portraits, footsteps, and PLT skins stay contiguous without letting multi-MiB
-    /// ambient tracks churn hot models and walkmeshes.</summary>
-    private const int MaxSmallMediaPackBytes = 2 << 20;
+                         ResTypeShd = 2069;
 
     /// <summary>Whether a foreground NWSync read of <paramref name="restype"/> should probe <see cref="CachePack"/>.
     /// Background world-texture streaming never enters the pack so tens of GiB of DDS tiles cannot evict hot
     /// models, walkmeshes, shaders, portraits, and sounds.</summary>
     internal static bool IsPackableResType(ushort restype, bool background)
-        => !background && restype is ResTypeMdl or ResTypeMtr or ResTypeWok or ResTypeDwk or ResTypePwk
-                                  or ResTypeShd or ResTypeTxi or ResType2da or ResTypeSsf or ResTypeLod
-                                  or ResTypeWav or ResTypeTga or ResTypePlt;
+        => RustHost.P17AaNwSyncIsPackableResType(restype, background);
 
     /// <summary>Whether a fetched NWSync blob should be queued into <see cref="CachePack"/>.</summary>
     internal static bool ShouldEnqueuePack(ushort restype, int blobLen, bool background)
-    {
-        if (blobLen <= 0 || blobLen > CachePack.MaxRecordBytes || !IsPackableResType(restype, background))
-            return false;
-        if (restype is ResTypeWav or ResTypeTga or ResTypePlt && blobLen > MaxSmallMediaPackBytes)
-            return false;
-        return true;
-    }
+        => RustHost.P17AaNwSyncShouldEnqueuePack(restype, blobLen, CachePack.MaxRecordBytes, background);
 
     /// <summary>Persistent content-addressed pack cache for foreground NWSync blobs so repeat creature, placeable,
     /// walkmesh, shader, portrait, and sound loads avoid random 4 KiB overflow-page chains across multi-GB SQLite shards.</summary>
@@ -177,41 +162,7 @@ internal static unsafe class NwSyncReader
 
     /// <summary>Identify <c>nwsyncmeta.sqlite3</c> and <c>nwsyncdata_*.sqlite3</c> filenames without allocating.</summary>
     internal static EngineDbKind ClassifySqlitePath(ReadOnlySpan<byte> utf8Path)
-    {
-        int start = 0;
-        for (int i = utf8Path.Length - 1; i >= 0; i--)
-        {
-            byte c = utf8Path[i];
-            if (c == (byte)'/' || c == (byte)'\\') { start = i + 1; break; }
-        }
-        ReadOnlySpan<byte> name = utf8Path[start..];
-        if (EqualsAsciiIgnoreCase(name, "nwsyncmeta.sqlite3"u8)) return EngineDbKind.Meta;
-        ReadOnlySpan<byte> prefix = "nwsyncdata_"u8;
-        ReadOnlySpan<byte> suffix = ".sqlite3"u8;
-        if (name.Length > prefix.Length + suffix.Length
-            && EqualsAsciiIgnoreCase(name[..prefix.Length], prefix)
-            && EqualsAsciiIgnoreCase(name[^suffix.Length..], suffix))
-        {
-            ReadOnlySpan<byte> mid = name[prefix.Length..^suffix.Length];
-            for (int i = 0; i < mid.Length; i++)
-                if (mid[i] is < (byte)'0' or > (byte)'9') return EngineDbKind.None;
-            return EngineDbKind.Shard;
-        }
-        return EngineDbKind.None;
-    }
-
-    private static bool EqualsAsciiIgnoreCase(ReadOnlySpan<byte> a, ReadOnlySpan<byte> b)
-    {
-        if (a.Length != b.Length) return false;
-        for (int i = 0; i < a.Length; i++)
-        {
-            byte ca = a[i], cb = b[i];
-            if (ca is >= (byte)'A' and <= (byte)'Z') ca = (byte)(ca + ('a' - 'A'));
-            if (cb is >= (byte)'A' and <= (byte)'Z') cb = (byte)(cb + ('a' - 'A'));
-            if (ca != cb) return false;
-        }
-        return true;
-    }
+        => (EngineDbKind)RustHost.P17AaNwSyncClassifySqlitePath(utf8Path);
 
     private static void EnsurePack()
     {
@@ -366,7 +317,7 @@ internal static unsafe class NwSyncReader
         if (h.Empty != 0) return null;                      // the flag is INVERTED: non-zero means no hash
         Span<byte> hex = h.Hex;
         int n = hex.IndexOf((byte)0);
-        if (n != HexLen) return null;
+        if (n != HexLen || !RustHost.P17AaNwSyncIsValidSha1Hex(hex[..HexLen])) return null;
         return System.Text.Encoding.ASCII.GetString(hex[..HexLen]);
     }
 
@@ -376,8 +327,8 @@ internal static unsafe class NwSyncReader
     /// Only the self-check passes one.</param>
     internal static void Open(string? manifestHex, string? dirOverride = null)
     {
-        if (!_armed || manifestHex is not { Length: HexLen }) return;
-        if (!_manifests.Contains(manifestHex)) _manifests.Add(manifestHex);
+        if (!_armed || !RustHost.P17AaNwSyncIsValidSha1Hex(manifestHex)) return;
+        if (!_manifests.Contains(manifestHex!)) _manifests.Add(manifestHex!);
         Publish(dirOverride);
     }
 
@@ -456,12 +407,7 @@ internal static unsafe class NwSyncReader
 
         if (resref.Length is 0 or > ResRefMax) { Bump(ref _metaMiss); status = ReadStatus.Miss; return false; }
         byte* rr = stackalloc byte[ResRefMax];
-        int rn = 0;
-        for (int i = 0; i < resref.Length && resref[i] != 0; i++)
-        {
-            byte c = resref[i];
-            rr[rn++] = (byte)(c is >= (byte)'A' and <= (byte)'Z' ? c + ('a' - 'A') : c);
-        }
+        int rn = RustHost.P17AaNwSyncNormalizeResref(resref, rr, ResRefMax);
         if (rn == 0) { Bump(ref _metaMiss); status = ReadStatus.Miss; return false; }
 
         byte* sha = stackalloc byte[HexLen + 1];
@@ -567,7 +513,7 @@ internal static unsafe class NwSyncReader
         public long BgYields;
         public Func<bool>? ExternalForeground;
 
-        public int EffectiveBgCap => BgCapOverride > 0 ? BgCapOverride : (LightmapBake.Hold ? HoldBgCap : PlayBgCap);
+        public int EffectiveBgCap => RustHost.P17AaNwSyncEffectiveBgCap(BgCapOverride, LightmapBake.Hold);
     }
 
     private const int HoldBgCap = 2;
@@ -734,8 +680,8 @@ internal static unsafe class NwSyncReader
                         {
                             byte* text = EngineFn.Sqlite3ColumnText(st, 0);
                             int n = EngineFn.Sqlite3ColumnBytes(st, 0);
-                            if (text != null && n >= 16)
-                                map.TryAdd(ShaKey(text), (byte)i);
+                            if (text != null && RustHost.P17AaNwSyncSha1PrefixU64(text, n, out ulong k))
+                                map.TryAdd(k, (byte)i);
                         }
                     }
                     finally { EngineFn.Sqlite3Finalize(st); }
@@ -752,37 +698,12 @@ internal static unsafe class NwSyncReader
         { Name = "cx-nwsync-idx", IsBackground = true, Priority = ThreadPriority.BelowNormal }.Start();
     }
 
-    /// <summary>First 16 ASCII hex chars of a 40-char SHA-1 packed into a 64-bit lookup key.</summary>
-    private static ulong ShaKey(byte* sha)
-    {
-        ulong k = 0;
-        for (int i = 0; i < 16; i++)
-        {
-            byte c = sha[i];
-            uint d = (uint)(c <= (byte)'9' ? c - (byte)'0' : (c | 0x20) - (byte)'a' + 10);
-            k = (k << 4) | (d & 0xFu);
-        }
-        return k;
-    }
-
     /// <summary>Parse all 40 ASCII hex digits of a SHA-1 into a 160-bit <see cref="CachePack.PackKey"/>.</summary>
     private static bool TryParsePackKey(byte* sha, out CachePack.PackKey key)
     {
-        ulong a = 0, b = 0;
-        uint c = 0;
-        for (int i = 0; i < HexLen; i++)
-        {
-            byte ch = sha[i];
-            uint d;
-            if (ch is >= (byte)'0' and <= (byte)'9') d = (uint)(ch - '0');
-            else if (ch is >= (byte)'a' and <= (byte)'f') d = (uint)(ch - 'a' + 10);
-            else if (ch is >= (byte)'A' and <= (byte)'F') d = (uint)(ch - 'A' + 10);
-            else { key = default; return false; }
-            if (i < 16) a = (a << 4) | d;
-            else if (i < 32) b = (b << 4) | d;
-            else c = (c << 4) | d;
-        }
-        key = new CachePack.PackKey(a, b, c);
+        if (!RustHost.P17AaNwSyncParsePackKey(sha, HexLen, out RustP17AaNwSyncPackKey pk))
+        { key = default; return false; }
+        key = new CachePack.PackKey(pk.A, pk.B, pk.C);
         return true;
     }
 
@@ -894,9 +815,9 @@ internal static unsafe class NwSyncReader
         {
             byte* text = EngineFn.Sqlite3ColumnText(st, 0);
             int n = EngineFn.Sqlite3ColumnBytes(st, 0);
-            if (text == null || n != HexLen)
+            if (text == null || n != HexLen || !RustHost.P17AaNwSyncParsePackKey(text, n, out _))
             {
-                Fail("metarow", ref _errors, $"manifest_resrefs gave a {n}-byte resref_sha1 (expected {HexLen})");
+                Fail("metarow", ref _errors, $"manifest_resrefs gave a malformed {n}-byte resref_sha1 (expected {HexLen} hex chars)");
             }
             else
             {
@@ -920,7 +841,9 @@ internal static unsafe class NwSyncReader
         len = 0;
         busy = false;
         int start = (uint)r.LastShard < (uint)r.Shards ? r.LastShard : 0;
-        if (r.Bound?.ShardIndex is { } idx && idx.TryGetValue(ShaKey(sha), out byte hinted) && hinted < r.Shards)
+        if (r.Bound?.ShardIndex is { } idx
+            && RustHost.P17AaNwSyncSha1PrefixU64(sha, HexLen, out ulong sk)
+            && idx.TryGetValue(sk, out byte hinted) && hinted < r.Shards)
             start = hinted;
         for (int step = 0; step < r.Shards; step++)
         {
@@ -955,43 +878,41 @@ internal static unsafe class NwSyncReader
     }
 
     /// <summary>SQLITE_BUSY (5) or SQLITE_LOCKED (6): the engine's own writer has the file.</summary>
-    private static bool Busy(int rc) => rc is 5 or 6;
+    private static bool Busy(int rc) => RustHost.P17AaNwSyncIsSqliteBusy(rc);
 
     /// <summary>NSYC header + the zstd provider's pair + a raw frame -&gt; the plain bytes.</summary>
     private static bool Unframe(Reader r, byte* blob, int len, out byte* data, out int size)
     {
         data = null;
         size = 0;
-        if (len < NsycHeader + ZstdSubHeader)
+        RustP17AaNsycFrameInfo info = RustHost.P17AaNwSyncValidateNsycHeader(blob, len);
+        switch (info.Err)
         {
-            Fail("short", ref _errors, $"a {len}-byte NWSync blob cannot carry its own header");
-            return false;
+            case RustHost.P17AaNsycErrOk: break;
+            case RustHost.P17AaNsycErrShort:
+            case RustHost.P17AaNsycErrEmptyFrame:
+                Fail("short", ref _errors, $"a {len}-byte NWSync blob cannot carry its own header");
+                return false;
+            case RustHost.P17AaNsycErrHeader:
+                Fail("header", ref _errors, $"NWSync blob header is magic 0x{info.Magic:x8} version {info.Version} (expected NSYC version {NsycVersion})");
+                return false;
+            case RustHost.P17AaNsycErrProvider:
+                Fail("provider", ref _errors, $"NWSync blob uses compression provider {info.Provider}; this reader implements {ProviderZstd} (zstd) only");
+                return false;
+            case RustHost.P17AaNsycErrPlainSize:
+                Fail("plainsize", ref _errors, $"NWSync blob declares a {(int)info.PlainSize}-byte resource");
+                return false;
+            case RustHost.P17AaNsycErrZstdSub:
+                Fail("zstdsub", ref _errors,
+                     $"zstd payload is tag {info.ZstdTag} dictionary {info.ZstdDict}; this reader carries no dictionary");
+                return false;
+            default:
+                Fail("header", ref _errors, $"NWSync blob failed header validation (err {info.Err})");
+                return false;
         }
-        var hdr = (NsycBlob*)blob;
-        int magic = hdr->Magic, version = hdr->Version, provider = hdr->Provider, plain = hdr->Plain;
-        if (magic != NsycMagic || version != NsycVersion)
-        {
-            Fail("header", ref _errors, $"NWSync blob header is magic 0x{magic:x8} version {version} (expected NSYC version {NsycVersion})");
-            return false;
-        }
-        if (provider != ProviderZstd)
-        {
-            Fail("provider", ref _errors, $"NWSync blob uses compression provider {provider}; this reader implements {ProviderZstd} (zstd) only");
-            return false;
-        }
-        if (plain <= 0 || plain > MaxPlain)
-        {
-            Fail("plainsize", ref _errors, $"NWSync blob declares a {plain}-byte resource");
-            return false;
-        }
-        if (hdr->ZstdTag != 1 || hdr->ZstdDict != 0)
-        {
-            Fail("zstdsub", ref _errors,
-                 $"zstd payload is tag {hdr->ZstdTag} dictionary {hdr->ZstdDict}; this reader carries no dictionary");
-            return false;
-        }
-        byte* frame = &hdr->Frame;
-        nuint frameLen = (nuint)(len - NsycHeader - ZstdSubHeader);
+        int plain = (int)info.PlainSize;
+        byte* frame = &((NsycBlob*)blob)->Frame;
+        nuint frameLen = info.FrameLen;
         byte* dst = (byte*)NativeMemory.Alloc((nuint)plain);
         long t0 = Stopwatch.GetTimestamp();
         nuint got = EngineFn.ZstdDecompressDCtx(r.Dctx, dst, (nuint)plain, frame, frameLen);

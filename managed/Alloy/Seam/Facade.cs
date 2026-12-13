@@ -20,23 +20,23 @@ public static unsafe partial class Facade
 
     /// <summary>Retires that found the shell already retired -- the base half of a destructor chain. Counted
     /// so a genuine double destroy is still visible on the period line, but not logged as a fault.</summary>
-    public static long Redundant { get; private set; }
+    public static long Redundant => RustHost.P17SmCensusSnapshot().RedundantRetires;
 
     /// <summary>Slot calls that arrived on a retired shell, and on a pointer that was never a facade. Both are
     /// counted and both are named once per slot in cx.log: a use-after-free in game code is a line, not a
     /// crash, for as long as the quarantine holds the block.</summary>
-    public static long PoisonCalls { get; private set; }
+    public static long PoisonCalls => RustHost.P17SmCensusSnapshot().PoisonCalls;
 
     /// <summary>Destructor slots that found the shell already retired by the derived destructor.</summary>
-    public static long BaseDestructors { get; private set; }
+    public static long BaseDestructors => RustHost.P17SmCensusSnapshot().BaseDestructors;
 
     /// <summary>Count a base-destructor call on a retired shell.</summary>
-    internal static void NoteBaseDestructor() => BaseDestructors++;
+    internal static void NoteBaseDestructor() => RustHost.P17SmNoteBaseDestructor();
 
     /// <summary>Set while the boot self-check is deliberately firing the refusal paths, so its lines cannot
     /// be read as findings in a live log. Off everywhere else.</summary>
     internal static bool InSelfCheck;
-    public static long AlienCalls { get; private set; }
+    public static long AlienCalls => RustHost.P17SmCensusSnapshot().AlienCalls;
 
     /// <summary>The shell behind any interface pointer the game holds -- a primary, a camera's
     /// <c>CAurObject</c> at +8, a text shell's <c>CAurString</c> at +0x4c0 -- or 0 for one carrying none of our
@@ -188,7 +188,7 @@ public static unsafe partial class Facade
         // then the base one, and CX models those as separate vtable slots on the same block -- a StringGob
         // reaches both StringSlots' and the Gob table's, a Camera both CameraSlots' and the Gob table's. So
         // the second one is expected and silent; only a SLOT call on a retired shell is the real thing.
-        if (state != SeamShell.StateLive) { Redundant++; return; }
+        if (state != SeamShell.StateLive) { RustHost.P17SmNoteRedundantRetire(); return; }
         FacadeKind kind = (FacadeKind)SeamShell.Head(shell)->Kind;
         NullSafePointers(shell, kind);
         Highlight.SetClaim(shell, false);
@@ -334,7 +334,7 @@ public static unsafe partial class Facade
 
     private static void Poison(nint shell, int logical, string member = "", string file = "")
     {
-        PoisonCalls++;
+        RustHost.P17SmNotePoisonCall();
         if (InSelfCheck)
         {
             if (SeamShell.FirstReport(shell, logical))
@@ -345,7 +345,7 @@ public static unsafe partial class Facade
         // the native stack; one line per distinct (deleter, toucher, slot) triple, however many calls follow.
         int by = SeamShell.Head(shell)->RetiredBy;
         int now = SeamCallers.Here();
-        long key = ((long)by << 40) ^ ((long)now << 16) ^ (uint)logical;
+        long key = RustHost.P17SmDanglerKey(by, now, logical);
         lock (_danglers)
         {
             if (!_danglers.Add(key)) return;
@@ -367,23 +367,22 @@ public static unsafe partial class Facade
     /// is a log flood and an interpolated string in a slot body.</summary>
     private static void Stale(nint self, int logical, string member = "", string file = "")
     {
-        PoisonCalls++;
-        StaleCalls++;
-        if ((StaleCalls & (StaleCalls - 1)) == 0)
+        RustSmPow2Count st = RustHost.P17SmNoteStaleCall();
+        if (st.ShouldLog != 0)
             Log?.Always($"seam: {SlotName(logical, member, file)} on facade 0x{self:x} whose record is gone; "
-                      + $"returned zero ({StaleCalls} so far)");
+                      + $"returned zero ({st.Count} so far)");
     }
 
     /// <summary>Slot calls that reached a live shell whose record had already been freed.</summary>
-    public static long StaleCalls { get; private set; }
+    public static long StaleCalls => RustHost.P17SmCensusSnapshot().StaleCalls;
 
     private static void Alien(nint self, int logical, string member = "", string file = "")
     {
-        AlienCalls++;
-        if ((AlienCalls & (AlienCalls - 1)) == 0)
+        RustSmPow2Count al = RustHost.P17SmNoteAlienCall();
+        if (al.ShouldLog != 0)
             Log?.Always(InSelfCheck
                 ? "seam: [self-check, on purpose] a foreign pointer did not resolve to a facade"
-                : $"seam: {SlotName(logical, member, file)} called on 0x{self:x}, which is not a CX facade; returned zero ({AlienCalls} so far)");
+                : $"seam: {SlotName(logical, member, file)} called on 0x{self:x}, which is not a CX facade; returned zero ({al.Count} so far)");
     }
 
     /// <summary>A slot's name, or for a resolution outside any slot the C# caller that asked.</summary>
@@ -449,7 +448,7 @@ public static unsafe partial class Facade
     /// or creator; a fresh object has none.</summary>
     internal static bool Crosses(DbId obj, DbId scene)
         => SceneDb.Objects.Valid(obj) && SceneDb.Scenes.Valid(scene)
-           && (SceneDb.ObjSceneKinds[obj.Index] & (SceneDb.SceneIsWorld[scene.Index] ? SeamShell.InGui : SeamShell.InWorld)) != 0;
+           && RustHost.P17SmCrossesBoundary(SceneDb.ObjSceneKinds[obj.Index], SceneDb.SceneIsWorld[scene.Index]);
 
     /// <summary>Count and name a join across the world/GUI boundary: the object, the object it rides, and who
     /// first put it in a world scene. Logged, not refused, until every crossing is accounted for.</summary>

@@ -117,10 +117,20 @@ internal static unsafe partial class ModelLoad
         if (buf.IsEmpty || cursor > (uint)buf.Length) { StandTile("the message buffer is not readable"); return; }
         if (!_tilePeeked) { PeekTiles(buf, cursor, id); return; }
 
-        _tileSeen++;
-        if (_tileSeen >= _tileTotal || _tileIds[_tileSeen] != id)
+        var st = new RustP17AaTileBlockState
+        {
+            Total = _tileTotal,
+            Seen = _tileSeen,
+            Peeked = _tilePeeked ? (byte)1 : (byte)0,
+            BlockOff = _tileBlockOff ? (byte)1 : (byte)0,
+            Stood = _tileStood,
+        };
+        byte step = RustHost.P17AaTileTrackStep(ref st, _tileIds, id);
+        _tileSeen = st.Seen;
+        if (step == RustHost.P17AaTrackMismatch)
             StandTile($"tile {_tileSeen} of {_tileTotal} arrived as id {id}, not the one read ahead");
-        else if (_tileSeen == _tileTotal - 1) ResetTiles();
+        else if (step == RustHost.P17AaTrackComplete)
+            ResetTiles();
     }
 
     /// <summary>Read the grid out of the message and offer its models in the loop's own order, so the worker
@@ -130,13 +140,12 @@ internal static unsafe partial class ModelLoad
         long t0 = Stopwatch.GetTimestamp();
         if (_tileArea == IntPtr.Zero) { StandTile("LoadArea's area never reached the read-ahead"); return; }
         var area = new CNWCArea(_tileArea);
-        long grid = (long)area.TileWidth * area.TileHeight;
-        if (grid <= 0 || grid > MaxTileRecords)
+        if (!RustHost.P17AaTilesGridCount(area.TileWidth, area.TileHeight, out int n))
         {
             StandTile($"the area reports a {area.TileWidth}x{area.TileHeight} tile grid");
             return;
         }
-        int n = (int)grid, tiles = new CNWTileSet(_tileSet).TileCount;
+        int tiles = new CNWTileSet(_tileSet).TileCount;
         if (tiles <= 0) { StandTile("the tileset reports no tiles"); return; }
         if (!WalkTiles(buf, cursor, id, false, n, tiles)
             && !WalkTiles(buf, cursor, id, true, n, tiles))
@@ -158,35 +167,15 @@ internal static unsafe partial class ModelLoad
     }
 
     /// <summary>Accept a record shape only when the id the engine was handed reads back where that shape says it
-    /// is, every record of the grid fits the buffer and names a tile the tileset has. A record is a whole number
-    /// of bytes -- <c>3*int + word + popcount(flags &amp; 0xff) * byte</c> -- where each width carries
-    /// <c>ExpectType</c>'s leading type byte or does not, one global for the whole stream.</summary>
+    /// is, every record of the grid fits the buffer and names a tile the tileset has. Delegated to the
+    /// Verus-verified Rust walker (checking <c>cursor &lt;= b.Length</c> and computing the exact FNV-1a fold).</summary>
     private static bool WalkTiles(ReadOnlySpan<byte> b, uint cursor, int id, bool typed, int n, int tiles)
     {
-        uint type = typed ? 1u : 0u;                     // ExpectType's leading byte, one per typed read
-        uint step = 4 + type, ints = (uint)TileInts * step, word = 2 + type, one = 1 + type;
-        uint len = (uint)b.Length;
-        if (cursor < ints) return false;
-        uint p = cursor - ints;
-        if (I32(b, p + type) != id) return false;
+        if (n <= 0 || n > MaxTileRecords) return false;
         if (_tileIds.Length < n) _tileIds = new int[n];
-        ulong fold = FoldSeed;
-        for (int k = 0; k < n; k++)
-        {
-            if ((ulong)p + ints + word > len) return false;
-            int t = I32(b, p + type);
-            if ((uint)t >= (uint)tiles) return false;
-            _tileIds[k] = t;
-            // the id alone would key two areas laid out of the same tiles alike, so the record's orientation
-            // and height fold in beside it
-            fold = Fold(Fold(Fold(fold, t), I32(b, p + step + type)), I32(b, p + 2 * step + type));
-            p += ints;
-            uint flags = U16(b, p + type) & (uint)TileFlagMask;
-            fold = Fold(fold, (long)flags);
-            p += word + (uint)BitOperations.PopCount(flags) * one;
-            if (p > len) return false;
-        }
-        _tileFold = fold;
+        RustP17AaTileWalkOutcome res = RustHost.P17AaTilesWalk(b, cursor, id, typed, n, tiles, _tileIds.AsSpan());
+        if (res.Ok == 0) return false;
+        _tileFold = res.Fold;
         return true;
     }
 
@@ -209,8 +198,11 @@ internal static unsafe partial class ModelLoad
     private static void StandTile(string why)
     {
         ResetTiles();
-        _tileBlockOff = true;
-        if (_tileStood++ < StandDownLogCap)
+        var st = new RustP17AaTileBlockState { Stood = _tileStood };
+        bool logIt = RustHost.P17AaTileStandDown(ref st);
+        _tileBlockOff = st.BlockOff != 0;
+        _tileStood = st.Stood;
+        if (logIt)
             _tileLog?.Always($"ModelLoad.Tiles: read-ahead STOOD DOWN -- {why}. The engine reads this area's "
                              + "tile models on the main thread, as it does without CX");
     }

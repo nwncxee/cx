@@ -114,3 +114,8 @@ pub mod graphics_infra_core;
 pub mod null_gl_core;
 pub mod vk_glsl_core;
 pub mod vk_backend_core;
+pub mod alloy_assets_core;
+pub mod alloy_core_stages;
+pub mod alloy_sims_core;
+pub mod alloy_seam_core;
+pub mod alloy_db_core;

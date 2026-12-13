@@ -34,11 +34,6 @@ internal static unsafe partial class ModelLoad
     /// <summary>The block's count is a <c>ReadWORD</c>, so its two bytes sit immediately before record 0
     /// whichever shape the stream has -- a type byte, if any, precedes them.</summary>
     private const int CountBytes = 2;
-    /// <summary>A block longer than this is not a static-placeable block; the shape is refused instead of
-    /// walked. ponytail: the biggest persistent-world areas run to a few thousand static placeables.</summary>
-    private const int MaxRecords = 20000;
-    /// <summary>How many times a refusal is written before it goes quiet.</summary>
-    private const int StandDownLogCap = 4;
 
     private static uint _rec0, _count;
     private static int _stride, _appearanceAt, _seen;
@@ -122,11 +117,23 @@ internal static unsafe partial class ModelLoad
         if (buf.IsEmpty || cursor > (uint)buf.Length) { Stand("the message buffer is not readable"); return; }
         if (!_peeked) { Peek(buf, cursor, appearance); return; }
 
-        _seen++;
-        uint at = _rec0 + (uint)_seen * (uint)_stride + (uint)_appearanceAt;
-        if (_seen >= _count || at + CountBytes > (uint)buf.Length || U16(buf, at) != appearance)
+        var st = new RustP17AaObjBlockState
+        {
+            Rec0 = _rec0,
+            Count = _count,
+            Stride = _stride,
+            AppearanceAt = _appearanceAt,
+            Seen = _seen,
+            Peeked = _peeked ? (byte)1 : (byte)0,
+            BlockOff = _blockOff ? (byte)1 : (byte)0,
+            Stood = _stood,
+        };
+        byte step = RustHost.P17AaObjTrackStep(ref st, buf, appearance);
+        _seen = st.Seen;
+        if (step == RustHost.P17AaTrackMismatch)
             Stand($"record {_seen} of {_count} arrived as appearance {appearance}, not the one read ahead");
-        else if (_seen == _count - 1) Reset();
+        else if (step == RustHost.P17AaTrackComplete)
+            Reset();
     }
 
     /// <summary>Read the block out of the message and offer its models. The engine has just read record 0, so
@@ -146,7 +153,8 @@ internal static unsafe partial class ModelLoad
         ObjectOffers = 0;
         AreaKeyObjects(FoldPlaceables(buf, rec0, count, (uint)stride, (uint)at), (int)count);
         for (uint k = 1; k < count && !_blockOff; k++)
-            OfferAppearance(U16(buf, rec0 + k * (uint)stride + (uint)at));
+            if (RustHost.P17AaObjRecordAppearance(buf, rec0, k, stride, at, out ushort app))
+                OfferAppearance(app);
         if (_blockOff) return;
         _objLog?.Info($"ModelLoad.Objects: {count} static placeable(s) ahead, {_kinds.Count} appearance(s), "
                       + $"{ObjectOffers} model(s) offered");
@@ -157,13 +165,9 @@ internal static unsafe partial class ModelLoad
     /// shape says it is and the whole block fits the buffer.</summary>
     private static bool Shape(ReadOnlySpan<byte> buf, uint cursor, ushort appearance, int stride, int at)
     {
-        uint len = (uint)buf.Length;
-        if (cursor > len || cursor < (uint)stride + CountBytes) return false;
-        uint rec0 = cursor - (uint)stride;
-        if (U16(buf, rec0 + at) != appearance) return false;
-        uint count = U16(buf, rec0 - CountBytes);
-        if (count == 0 || count > MaxRecords || (ulong)rec0 + (ulong)count * (ulong)stride > len) return false;
-        _rec0 = rec0; _stride = stride; _appearanceAt = at; _count = count;
+        RustP17AaObjShapeResult res = RustHost.P17AaObjShapeMatch(buf, cursor, appearance, stride, at);
+        if (res.Ok == 0) return false;
+        _rec0 = res.Rec0; _stride = stride; _appearanceAt = at; _count = res.Count;
         return true;
     }
 
@@ -198,8 +202,11 @@ internal static unsafe partial class ModelLoad
     private static void Stand(string why)
     {
         Reset();
-        _blockOff = true;
-        if (_stood++ < StandDownLogCap)
+        var st = new RustP17AaObjBlockState { Stood = _stood };
+        bool logIt = RustHost.P17AaObjStandDown(ref st);
+        _blockOff = st.BlockOff != 0;
+        _stood = st.Stood;
+        if (logIt)
             _objLog?.Always($"ModelLoad.Objects: read-ahead STOOD DOWN -- {why}. The engine reads this area's "
                             + "static placeable models on the main thread, as it does without CX");
     }

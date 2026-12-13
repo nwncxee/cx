@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -20,17 +21,17 @@ internal static partial class ContentStage
         var sb = new StringBuilder(text.Length);
         foreach (string line in text.Split('\n'))
         {
-            Match m = Include.Match(line);
-            if (!m.Success) { sb.Append(line).Append('\n'); continue; }
-            string name = m.Groups[1].Value;
-            if (name.Length > ResRefChars) name = name[..ResRefChars];
+            string? incName = RustHost.P17AcParseIncludeLine(line);
+            if (incName == null) { sb.Append(line).Append('\n'); continue; }
+            string name = incName.Length > ResRefChars ? incName[..ResRefChars] : incName;
             string key = name.ToLowerInvariant();
             if (Array.IndexOf(Dropped, key) >= 0) continue;
             string? body = key == "inc_standard" ? standard : chain(name);
             if (body == null && optional) continue;
             if (body == null) { missing = $"includes \"{name}\", which nothing in the resource chain supplies"; return null; }
-            if (depth + 1 >= MaxDepth || stack.Contains(key) || ++count > MaxIncludes)
+            if (!RustHost.P17AcIncludeAllowed(depth, count, stack.Contains(key), MaxDepth, MaxIncludes))
             { missing = $"its includes nest past {MaxDepth} deep, repeat, or number over {MaxIncludes} (\"{name}\")"; return null; }
+            count++;
             stack.Add(key);
             string? inner = Resolve(body, chain, standard, stack, depth + 1, ref count, out missing,
                                     optional || key == "inc_standard");
@@ -48,113 +49,44 @@ internal static partial class ContentStage
     /// Needed for dual-stage includes (<c>#if SHADER_TYPE == 1 ... void main() ... #else ... void main() ... #endif</c>)
     /// so <c>SplitMain</c> and declaration scans only see the active half.</summary>
     internal static string StageBranch(string text, bool fragment)
-    {
-        if (!text.Contains("SHADER_TYPE", StringComparison.Ordinal)) return text;
-        string[] lines = text.Split('\n');
-        var stack = new List<Cond>();
-        for (int i = 0; i < lines.Length; i++)
-        {
-            bool active = stack.Count == 0 || stack[^1].On;
-            Match d = CondLine.Match(lines[i]);
-            if (!d.Success) { if (!active) lines[i] = ""; continue; }
-            string word = d.Groups[1].Value, rest = d.Groups[2].Value;
-            if (word is "if" or "ifdef" or "ifndef")
-            {
-                bool? on = word == "if" ? EvalStageType(rest, fragment) : null;
-                stack.Add(on is { } st ? new Cond(true, active, active && st, st) : new Cond(false, active, active, false));
-                if (on != null || !active) lines[i] = "";
-                continue;
-            }
-            if (stack.Count == 0) return text;
-            Cond c = stack[^1];
-            if (word == "endif") stack.RemoveAt(stack.Count - 1);
-            else if (c.Ours && word == "else") stack[^1] = c with { On = c.Parent && !c.Taken, Taken = true };
-            else if (c.Ours && c.Taken) stack[^1] = c with { On = false };
-            else if (c.Ours)
-            {
-                bool? on = EvalStageType(rest, fragment);
-                if (on is { } st) stack[^1] = c with { On = c.Parent && st, Taken = st };
-                else
-                {
-                    stack[^1] = new Cond(false, c.Parent, c.Parent, false);
-                    if (c.Parent) { lines[i] = ElifWord.Replace(lines[i], "#${s}if", 1); continue; }
-                }
-            }
-            if (c.Ours || !c.Parent) lines[i] = "";
-        }
-        return stack.Count == 0 ? string.Join('\n', lines) : text;
-    }
-
-    private static bool? EvalStageType(string rest, bool fragment)
-    {
-        Match m = StageTypeCond.Match(rest);
-        if (!m.Success) return null;
-        int want = m.Groups[2].Value[0] - '0';
-        int cur = fragment ? 2 : 1;
-        return m.Groups[1].Value == "==" ? cur == want : cur != want;
-    }
-
-    private static readonly Regex StageTypeCond = new(@"^\s*\(?\s*SHADER_TYPE\s*(==|!=)\s*([12])\s*\)?\s*(?://.*|/\*.*)?$", RegexOptions.Compiled);
+        => RustHost.P17AcStageBranch(text, fragment);
 
     /// <summary><paramref name="text"/> with every conditional on one of <paramref name="defined"/> (all of
     /// <see cref="CxNames"/> when null) alone settled as defined: the CX branch kept, the other branch and the directives
     /// blanked, line count kept. Any other conditional stays, and so does the text whole when they do not balance.</summary>
     internal static string AlloyBranch(string text, string[]? defined = null)
     {
-        defined ??= CxNames;
-        if (!Array.Exists(defined, n => text.Contains(n, StringComparison.Ordinal))) return text;
-        string[] lines = text.Split('\n');
-        var stack = new List<Cond>();
-        for (int i = 0; i < lines.Length; i++)
+        uint mask = 0;
+        if (defined == null) mask = RustHost.P17AcCxDefAlloy | RustHost.P17AcCxDefSelfIllum;
+        else
         {
-            bool active = stack.Count == 0 || stack[^1].On;
-            Match d = CondLine.Match(lines[i]);
-            if (!d.Success) { if (!active) lines[i] = ""; continue; }
-            string word = d.Groups[1].Value, rest = d.Groups[2].Value;
-            if (word is "if" or "ifdef" or "ifndef")
+            foreach (string n in defined)
             {
-                Match m = AlloyIf.Match(rest);
-                Match nm = AlloyName.Match(rest);
-                bool? on = word == "if" ? (m.Success && Array.IndexOf(defined, m.Groups["n"].Value) >= 0 ? m.Groups[1].Length == 0 : (bool?)null)
-                         : nm.Success && Array.IndexOf(defined, nm.Groups["n"].Value) >= 0 ? word == "ifdef" : (bool?)null;
-                stack.Add(on is { } cx ? new Cond(true, active, active && cx, cx) : new Cond(false, active, active, false));
-                if (on != null || !active) lines[i] = "";
-                continue;
+                if (n == "CX_ALLOY") mask |= RustHost.P17AcCxDefAlloy;
+                else if (n == "CX_SELFILLUM") mask |= RustHost.P17AcCxDefSelfIllum;
             }
-            if (stack.Count == 0) return text;
-            Cond c = stack[^1];
-            if (word == "endif") stack.RemoveAt(stack.Count - 1);
-            else if (c.Ours && word == "else") stack[^1] = c with { On = c.Parent && !c.Taken, Taken = true };
-            else if (c.Ours && c.Taken) stack[^1] = c with { On = false };
-            else if (c.Ours)
-            {
-                // the CX branch was skipped: this #elif opens a plain conditional of its own
-                stack[^1] = new Cond(false, c.Parent, c.Parent, false);
-                if (c.Parent) { lines[i] = ElifWord.Replace(lines[i], "#${s}if", 1); continue; }
-            }
-            if (c.Ours || !c.Parent) lines[i] = "";
         }
-        return stack.Count == 0 ? string.Join('\n', lines) : text;
+        return RustHost.P17AcAlloyBranch(text, mask);
     }
-
-    /// <summary>One open conditional in <see cref="AlloyBranch"/>: is it on <c>CX_ALLOY</c>, is the text around it
-    /// emitted, is its current branch, and has a branch of it been chosen.</summary>
-    private readonly record struct Cond(bool Ours, bool Parent, bool On, bool Taken);
 
     private static readonly Regex CondLine = new(@"^\s*#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)$", RegexOptions.Compiled);
     /// <summary>The names the fragment environment defines for content to test: <c>CX_ALLOY</c> (cx_vanenv_defs) and each
     /// capability macro of cx_content_f, such as <c>CX_SELFILLUM</c> beside <c>cxSelfIllum</c>.</summary>
     private static readonly string[] CxNames = ["CX_ALLOY", "CX_SELFILLUM"];
-    private static readonly string CxNameAlt = "(?<n>" + string.Join('|', CxNames) + ")";
 
     /// <summary>The <see cref="CxNames"/> that <paramref name="defs"/> (an environment's text) <c>#define</c>s: what a
     /// stage translated against it may have settled. An environment override that predates a name leaves it to GLSL.</summary>
     internal static string[] DefinedCx(string defs)
-        => Array.FindAll(CxNames, n => Regex.IsMatch(defs, @"(?m)^[ \t]*#[ \t]*define[ \t]+" + n + @"\b"));
-    private static readonly Regex AlloyName = new(@"^\s+" + CxNameAlt + @"\s*(?://.*|/\*.*)?$", RegexOptions.Compiled);
-    private static readonly Regex ElifWord = new(@"#(?<s>\s*)elif\b", RegexOptions.Compiled);
-    private static readonly Regex AlloyIf = new(@"^\s+(!\s*)?defined\s*(?:\(\s*" + CxNameAlt + @"\s*\)|\s+" + CxNameAlt + @")\s*(?://.*|/\*.*)?$",
-                                               RegexOptions.Compiled);
+    {
+        uint mask = RustHost.P17AcDefinedCxMask(defs);
+        return mask switch
+        {
+            RustHost.P17AcCxDefAlloy | RustHost.P17AcCxDefSelfIllum => CxNames,
+            RustHost.P17AcCxDefAlloy => ["CX_ALLOY"],
+            RustHost.P17AcCxDefSelfIllum => ["CX_SELFILLUM"],
+            _ => [],
+        };
+    }
 
     /// <summary>Every name the region already has a meaning for: the macros of the environments (less the helpers'
     /// guards) and the globals they declare. A stage's own declaration of one is dropped, because it would redeclare
@@ -420,146 +352,35 @@ internal static partial class ContentStage
         }
     }
 
-    /// <summary><paramref name="text"/> with every <paramref name="use"/> match -- an identifier and its opening bracket --
-    /// replaced by <paramref name="call"/>, and the matching close bracket by a parenthesis: an index of any shape
-    /// becomes the call's argument.</summary>
-    private static string Indexed(string text, Regex use, string call)
-    {
-        var sb = new StringBuilder(text.Length);
-        int pos = 0;
-        for (Match m = use.Match(text); m.Success; m = use.Match(text, pos))
-        {
-            int depth = 1, i = m.Index + m.Length;
-            for (; i < text.Length && depth > 0; i++)
-                depth += text[i] == '[' ? 1 : text[i] == ']' ? -1 : 0;
-            if (depth != 0) break;
-            sb.Append(text, pos, m.Index - pos).Append(call).Append(text, m.Index + m.Length, i - 1 - m.Index - m.Length).Append(')');
-            pos = i;
-        }
-        return sb.Append(text, pos, text.Length - pos).ToString();
-    }
-
     /// <summary>The last <c>KEYHOLING</c> value the stage's own text defines, -1 for none (the stock default).</summary>
-    private static int Keyholing(string flat)
-    {
-        MatchCollection ms = KeyholeDefine.Matches(flat);
-        if (ms.Count == 0) return -1;
-        // a value past int's range is still not 0, which is all a caller asks of it
-        return int.TryParse(ms[^1].Groups[1].Value, out int v) ? v : int.MaxValue;
-    }
+    private static int Keyholing(string flat) => RustHost.P17AcKeyholingValue(flat);
 
     /// <summary>The 5-bit mask of stock PBR map slots (<c>CX_SLOT_NORMAL</c>..<c>CX_SLOT_ILLUM</c>) that the stage
     /// explicitly enables via <c>#define *_MAP 1</c>. In vanilla <c>inc_common.shd</c>, all five default to 0, so a
     /// custom stage that leaves a map off may bind custom data (PLT masks, palettes) on that unit.</summary>
-    private static int MapSlotBits(string flat)
-    {
-        int bits = 0;
-        if (DefineOn(NormalMapDefine, flat)) bits |= 1;
-        if (DefineOn(SpecMapDefine, flat)) bits |= 2;
-        if (DefineOn(RoughMapDefine, flat)) bits |= 4;
-        if (DefineOn(HeightMapDefine, flat)) bits |= 8;
-        if (DefineOn(SelfIllumMapDefine, flat)) bits |= 16;
-        return bits;
-    }
-
-    private static bool DefineOn(Regex rx, string flat)
-    {
-        MatchCollection ms = rx.Matches(flat);
-        return ms.Count > 0 && ms[^1].Groups[1].Value == "1";
-    }
+    internal static int MapSlotBits(string flat) => RustHost.P17AcMapSlotBits(flat);
 
     /// <summary>Does the stage write the alpha of its colour after the stock opener? A full <c>vec4(...)</c> assignment
     /// other than <c>vec4(1.0)</c> or one that hands the alpha back unchanged, or any write to a swizzle carrying
     /// <c>a</c>/<c>w</c>.</summary>
-    private static bool WritesAlpha(string flat)
-    {
-        foreach (Match m in AlphaWrite.Matches(flat))
-            if (!OpenerRhs.IsMatch(flat, m.Index + m.Length) && !KeepsAlpha(flat, m.Index + m.Length)) return true;
-        return AlphaSwizzleWrite.IsMatch(flat);
-    }
-
-    /// <summary>A write to a swizzle of the colour that carries <c>a</c>/<c>w</c>. A swizzle is at most four letters, so
-    /// the pattern reads at most four: no run of letters or spaces makes it backtrack.</summary>
-    private static readonly Regex AlphaSwizzleWrite =
-        new(@"\b(?:FragmentColor|gl_FragColor)(?>\s*)\.(?>\s*)(?=[rgbaxyzw]{0,3}[aw])[rgbaxyzw]{1,4}(?>\s*)[-+*/]?=(?!=)", RegexOptions.Compiled);
+    private static bool WritesAlpha(string flat) => RustHost.P17AcWritesAlpha(flat);
 
     /// <summary>Is the <c>vec4(</c> constructor opening at <paramref name="at"/> one whose last argument is the colour's
     /// own alpha (<c>vec4(rgb, FragmentColor.a)</c>) or a full one? Neither can open a hole the setup's cut did not.</summary>
-    private static bool KeepsAlpha(string flat, int at)
-    {
-        int depth = 1, lastComma = -1, i = at;
-        for (; i < flat.Length && depth > 0; i++)
-        {
-            char c = flat[i];
-            if (c == '(') depth++;
-            else if (c == ')') depth--;
-            else if (c == ',' && depth == 1) lastComma = i;
-        }
-        // an unclosed constructor (the text ends inside it) has no last argument to read
-        return depth == 0 && lastComma >= 0 && OwnAlpha.IsMatch(flat[(lastComma + 1)..(i - 1)]);
-    }
-
-    private static readonly Regex OwnAlpha = new(@"^\s*(?:(?:FragmentColor|gl_FragColor)\s*\.\s*[aw]|1(?:\.0*)?)\s*$", RegexOptions.Compiled);
+    private static bool KeepsAlpha(string flat, int at) => RustHost.P17AcKeepsAlpha(flat, at);
 
     /// <summary>A line with its comments blanked, carrying the block-comment state across lines.</summary>
-    private static string StripLine(string line, ref bool block)
-    {
-        var sb = new StringBuilder(line.Length);
-        for (int i = 0; i < line.Length; i++)
-        {
-            if (block)
-            {
-                if (line[i] == '*' && i + 1 < line.Length && line[i + 1] == '/') { block = false; i++; }
-                continue;
-            }
-            if (line[i] == '/' && i + 1 < line.Length && line[i + 1] == '/') break;
-            if (line[i] == '/' && i + 1 < line.Length && line[i + 1] == '*') { block = true; i++; continue; }
-            sb.Append(line[i]);
-        }
-        return sb.ToString();
-    }
+    private static string StripLine(string line, ref bool block) => RustHost.P17AcStripLineComments(line, ref block);
 
-    private static int Braces(string code)
-    {
-        int d = 0;
-        foreach (char c in code) d += c == '{' ? 1 : c == '}' ? -1 : 0;
-        return d;
-    }
+    private static int Braces(string code) => RustHost.P17AcBraceDelta(code);
 
     /// <summary>Does this stage add nothing to its stock counterpart -- defines and the engine's own includes, and a
     /// <c>main</c> that is the stock opener, the two standard calls and the hand-off? Such a half IS Alloy's own stage,
     /// so the pair needs no translation of it. Read off the stage's own text: an include of its own may add anything.</summary>
-    internal static bool StockShaped(string text, bool fragment)
-    {
-        string code = Comments.Replace(text, " ");
-        foreach (Match m in Regex.Matches(code, @"(?m)^[ \t]*#[ \t]*include[ \t]+""([^""]+)"""))
-        {
-            string n = m.Groups[1].Value.ToLowerInvariant();
-            if (n != "inc_standard" && n != "inc_scriptable" && Array.IndexOf(Dropped, n) < 0) return false;
-        }
-        code = Regex.Replace(code, @"(?m)^[ \t]*#[^\n]*", " ");
-        Match main = Regex.Match(code, @"^\s*void\s+main\s*\(\s*(?:void)?\s*\)\s*\{(.*)\}\s*$", RegexOptions.Singleline);
-        if (!main.Success) return false;
-        foreach (string s in main.Groups[1].Value.Split(';'))
-        {
-            string st = Regex.Replace(s, @"\s+", "");
-            if (st.Length == 0 || st == "ApplyStandardShader()") continue;
-            if (!fragment) return false;
-            if (st is "SetupStandardShaderInputs()" or "FragmentColor=vec4(1.0)" or "FragmentColor=vec4(1)"
-                or "FragmentColor=COLOR_WHITE" or "gl_FragColor=FragmentColor") continue;
-            return false;
-        }
-        return true;
-    }
+    internal static bool StockShaped(string text, bool fragment) => RustHost.P17AcStockShaped(text, fragment);
 
     private static readonly Regex MainFn = new(@"\bvoid\s+main\s*\(\s*(?:void)?\s*\)", RegexOptions.Compiled);
-    private static readonly Regex Include = new(@"^\s*#\s*include\s*""([^""]+)""", RegexOptions.Compiled);
-    /// <summary><c>#version</c> and <c>#extension</c> lines: the engine prepends its own version, and an extension
-    /// directive is illegal past the first declaration, which is where the region sits.</summary>
-    private static readonly Regex Directive = new(@"(?m)^[ \t]*#[ \t]*(?:version|extension)\b[^\n]*", RegexOptions.Compiled);
-    /// <summary>A GLSL comment, line or block: what a match against a stage's code blanks out first.
-    /// An unclosed block comment runs to the end of the text, as one match: left unmatched, every later <c>/*</c> would
-    /// scan to the end again.</summary>
+    /// <summary>A GLSL comment, line or block: retained for <c>ContentStage.SelfCheck.Hostile</c> and env scans.</summary>
     internal static readonly Regex Comments = new(@"//[^\n]*|/\*(?:.*?\*/|.*)", RegexOptions.Compiled | RegexOptions.Singleline);
     private const string Prec = @"(?:(?:lowp|mediump|highp)\s+)?";
     private const string Layout = @"(?:layout\s*\([^)]*\)\s*)?";
@@ -593,31 +414,12 @@ internal static partial class ContentStage
     /// <summary>An include guard (<c>#ifndef X</c> then <c>#define X</c>): left defined after the region, because the
     /// lit stage's hook region may have spliced the same file first and its guard is what keeps the copy out.</summary>
     private static readonly Regex Guard = new(@"(?m)^[ \t]*#[ \t]*ifndef[ \t]+(\w+)[ \t]*\r?\n[ \t]*#[ \t]*define[ \t]+\1\b", RegexOptions.Compiled);
-    /// <summary>A stage whose coverage the stock setup does not cut on the texel: it declares its diffuse alpha an env
-    /// level, or has no texture at all.</summary>
-    private static readonly Regex OwnCoverage = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+(?:ENVIRONMENT_MAP|NO_TEXTURE)[ \t]+1\b", RegexOptions.Compiled);
-    /// <summary>A stage that declares its diffuse alpha an env level, whatever its material says.</summary>
-    private static readonly Regex EnvStage = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+ENVIRONMENT_MAP[ \t]+1\b", RegexOptions.Compiled);
-    private static readonly Regex NormalMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+NORMAL_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
-    private static readonly Regex SpecMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+SPECULAR_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
-    private static readonly Regex RoughMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+ROUGHNESS_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
-    private static readonly Regex HeightMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+HEIGHT_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
-    private static readonly Regex SelfIllumMapDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+SELF_ILLUMINATION_MAP[ \t]+(\d+)\b", RegexOptions.Compiled);
     private static readonly Regex TexUnit0Read = new(@"\b(?:texture2D|texture)\s*\(\s*texUnit0\s*,\s*", RegexOptions.Compiled);
     private static readonly Regex TexFbColorRead = new(@"\b(?:texture2D|texture)\s*\(\s*texFBColor\s*,\s*", RegexOptions.Compiled);
     private static readonly Regex TexFbColorLodRead = new(@"\btextureLod\s*\(\s*texFBColor\s*,\s*", RegexOptions.Compiled);
     private static readonly Regex TexFbColorFetchRead = new(@"\btexelFetch\s*\(\s*texFBColor\s*,\s*", RegexOptions.Compiled);
     private static readonly Regex FragDepthUse = new(@"\bgl_FragDepth\b", RegexOptions.Compiled);
-    private static readonly Regex KeyholeDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+KEYHOLING[ \t]+(\d+)", RegexOptions.Compiled);
-    private static readonly Regex AlphaWrite = new(@"\b(?:FragmentColor|gl_FragColor)\s*=\s*vec4\s*\(", RegexOptions.Compiled);
-    private static readonly Regex OpenerRhs = new(@"\G\s*1(?:\.0*)?\s*\)", RegexOptions.Compiled);
-    /// <summary>The engine's per-light arrays, which a stage that lights itself reads.</summary>
-    private static readonly Regex LightArrays = new(@"\b(?:numLights|lightPosition|lightColor|lightDiffuse|lightAmbient|lightQuadraticAtten)\b", RegexOptions.Compiled);
-    /// <summary>One read of the engine's PLT scheme feed, <c>PLTscheme[i]</c>, up to its bracket.</summary>
-    private static readonly Regex PltSchemeOpen = new(@"\bPLTscheme\s*\[", RegexOptions.Compiled);
     /// <summary>A declaration of the engine's bone palette, which the vertex environment reads off the draw's own slice
     /// of the bone buffer instead.</summary>
     private static readonly Regex BonesDecl = new(@"(?m)^[ \t]*uniform\b[^;\n]*\bm_bones\b[^;\n]*;[^\n]*\n?", RegexOptions.Compiled);
-    /// <summary>One read of the engine's bone palette, <c>m_bones[i]</c>, up to its bracket.</summary>
-    private static readonly Regex BonesUse = new(@"\bm_bones\s*\[", RegexOptions.Compiled);
 }

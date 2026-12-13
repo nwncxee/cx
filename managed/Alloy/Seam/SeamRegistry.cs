@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using CX.Framework;
 
 namespace CX.Alloy.Seam;
 
@@ -67,14 +68,20 @@ public sealed unsafe class SeamRegistry
     /// the slot's ABI on THIS OS. Slots sharing an implementation share one logical id: one pointer, or a refusal.</summary>
     public void Slot(SeamTable table, int linuxSlot, void* impl)
     {
-        int id = SeamVtables.Logical(table, linuxSlot);
-        if (id < 0) { Refusals.Add($"{Owner}: {table}+{linuxSlot} is not a slot of that table"); return; }
-        if (impl == null) { Refusals.Add($"{Owner}: {table}+{linuxSlot} ({SeamVtables.Name(id)}) registered a null implementation"); return; }
+        int id = RustHost.P17SmVtableLogical((byte)table, linuxSlot);
         IntPtr p = (IntPtr)impl;
-        if (_impl[id] != IntPtr.Zero && _impl[id] != p)
+        IntPtr existing = (uint)id < (uint)_impl.Length ? _impl[id] : IntPtr.Zero;
+        switch (RustHost.P17SmRegistryCheckSlot(id, existing, p))
         {
-            Refusals.Add($"{Owner}: {table}+{linuxSlot} ({SeamVtables.Name(id)}) already claimed by {_implOwner[id]}");
-            return;
+            case RustHost.SmRegErrBadSlot:
+                Refusals.Add($"{Owner}: {table}+{linuxSlot} is not a slot of that table");
+                return;
+            case RustHost.SmRegErrNullImpl:
+                Refusals.Add($"{Owner}: {table}+{linuxSlot} ({SeamVtables.Name(id)}) registered a null implementation");
+                return;
+            case RustHost.SmRegErrConflict:
+                Refusals.Add($"{Owner}: {table}+{linuxSlot} ({SeamVtables.Name(id)}) already claimed by {_implOwner[id]}");
+                return;
         }
         _impl[id] = p;
         _implOwner[id] ??= Owner;
@@ -86,10 +93,23 @@ public sealed unsafe class SeamRegistry
     /// claiming one symbol is a refusal, not last-wins.</summary>
     public void ReplaceEngine(string symbol, void* handler)
     {
+        string? claimedBy = null;
         foreach (Replacement r in _replacements)
             if (r.Symbol == symbol && r.Priority == int.MinValue)
-            { Refusals.Add($"{Owner}: {symbol} already replaced by {r.Owner}"); return; }
-        _replacements.Add(new Replacement(symbol, (IntPtr)handler, int.MinValue, Owner));
+            { claimedBy = r.Owner; break; }
+        switch (RustHost.P17SmRegistryCheckReplace(symbol?.Length ?? 0, (nint)handler, claimedBy != null))
+        {
+            case RustHost.SmRegErrBadSymbol:
+                Refusals.Add($"{Owner}: ReplaceEngine called with an empty symbol name");
+                return;
+            case RustHost.SmRegErrNullImpl:
+                Refusals.Add($"{Owner}: {symbol} registered a null replacement handler");
+                return;
+            case RustHost.SmRegErrConflict:
+                Refusals.Add($"{Owner}: {symbol} already replaced by {claimedBy}");
+                return;
+        }
+        _replacements.Add(new Replacement(symbol!, (IntPtr)handler, int.MinValue, Owner));
     }
 
     /// <summary>Run <paramref name="a"/> once, after every table is built and before the hooks commit -- where

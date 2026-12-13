@@ -1,11 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 using CX.Engine;
 using CX.Framework;
-using CX.Graphics.Rhi;
 
 namespace CX.Alloy;
 
@@ -26,11 +24,9 @@ internal static unsafe class VanillaShader
     /// "a content stage looks wrong" against "Alloy's own shading looks wrong".</summary>
     private static readonly bool _hostArmed = Renderer.HostFs.Boot;
 
-    /// <summary>The marker pair. Everything between them is REPLACED by the engine's copy of the named resref
-    /// when there is one; what a stage writes there is a STUB -- the feature off -- never a copy of the file,
-    /// which would be the second implementation this bridge deletes. The stub's job is the PROGRAM: it has to
-    /// link so the rest of the stage still renders, and <c>check-shaders.py</c> validates the real file.</summary>
-    private const string Begin = "// $VANILLA ", End = "// $VANILLA-END";
+    /// <summary>The region end marker. Everything between a region marker and this line is replaced by the engine's
+    /// copy of the named resref when there is one; what a stage writes there is a stub.</summary>
+    private const string End = "// $VANILLA-END";
 
     /// <summary>The WHOLE-STAGE marker. Where a content region runs a stage as a material's body, this runs the
     /// stage ENTIRE: its <c>main()</c> is renamed <see cref="MainEntry"/> and the enclosing Alloy
@@ -47,12 +43,8 @@ internal static unsafe class VanillaShader
     /// only the enclosing stage declares, so a content local or parameter named <c>FragmentColor</c> cannot take the write.</summary>
     internal const string MainOut = "CxVanOut";
 
-    /// <summary>The enclosing stage declares <see cref="MainOut"/>; a wrapper override that does not gets its region's
-    /// output written to the working colour.</summary>
-    private static readonly Regex DeclaresMainOut = new(@"(?m)^\s*vec4\s+" + MainOut + @"\s*;", RegexOptions.Compiled);
-
     /// <summary>Does stage prefix <paramref name="ahead"/> declare <see cref="MainOut"/>?</summary>
-    internal static bool HasMainOut(string ahead) => DeclaresMainOut.IsMatch(ahead);
+    internal static bool HasMainOut(string ahead) => RustHost.P17AcHasMainOut(ahead);
 
     /// <summary>The fragment outputs a whole stage writes, as the engine's GLSL spells them.</summary>
     internal static readonly Regex FragOut = new(@"\bgl_FragColor\b|\bgl_FragData\s*\[\s*0\s*\]", RegexOptions.Compiled);
@@ -83,10 +75,6 @@ internal static unsafe class VanillaShader
     /// a content copy is spliced and then adapted (<see cref="TargetOverride"/>). Either way the resref is included.</summary>
     internal const string Override = "// $VANILLA-OVERRIDE ";
 
-    /// <summary>The common prefix of all three markers -- what the region scan searches for, so a plain and
-    /// a host region are found in document order by one search.</summary>
-    private const string Marker = "// $VANILLA";
-
     /// <summary>Replace every marked region in <paramref name="src"/> with the stock text of the resref the
     /// BEGIN marker names. A miss leaves the stub in place; nothing here can fail the compile that a
     /// missing file would not already have failed. <paramref name="host"/> false leaves every HOST region
@@ -100,51 +88,43 @@ internal static unsafe class VanillaShader
     internal static string Splice(string src, ExtenderLog? log, string what, out bool anyContent, bool fromContent = true, bool host = true)
     {
         anyContent = false;
-        int at = src.IndexOf(Marker, StringComparison.Ordinal);
-        if (at < 0) return src;
+        if (!HasSplice(src) && !src.Contains(Skip, StringComparison.Ordinal)) return src;
+        byte[] utf8 = Encoding.UTF8.GetBytes(src);
         var sb = new StringBuilder(src.Length);
         // ONE visited list for the whole compilation unit: two regions each pulling inc_scriptable would
         // otherwise declare the block twice, which is a dead stage rather than a warning.
         var seen = new List<string>();
-        int cursor = 0;
-        while (at >= 0)
+        int cursor = 0, scan = 0;
+        while (RustHost.P17AcParseSpliceMarkerBytes(utf8, scan, out RustP17AcSpliceMarker m))
         {
-            bool skyVs = string.CompareOrdinal(src, at, SkyVsMark, 0, SkyVsMark.Length) == 0;
-            bool sky = skyVs || string.CompareOrdinal(src, at, SkyMark, 0, SkyMark.Length) == 0;
-            bool contentVs = !sky && string.CompareOrdinal(src, at, ContentVsMark, 0, ContentVsMark.Length) == 0;
-            bool content = !sky && (contentVs || string.CompareOrdinal(src, at, ContentMark, 0, ContentMark.Length) == 0);
-            bool whole = !sky && !content && string.CompareOrdinal(src, at, Main, 0, Main.Length) == 0;
-            bool over = !sky && !content && !whole && string.CompareOrdinal(src, at, Override, 0, Override.Length) == 0;
-            if (!sky && !content && !whole && !over && string.CompareOrdinal(src, at, Begin, 0, Begin.Length) != 0)
+            if (m.Kind == RustHost.P17AcSpliceSkip)
             {
-                if (string.CompareOrdinal(src, at, Skip, 0, Skip.Length) == 0)
-                {
-                    int skipEol = src.IndexOf('\n', at);
-                    foreach (var n in src[(at + Skip.Length)..(skipEol < 0 ? src.Length : skipEol)].Split(' ', StringSplitOptions.RemoveEmptyEntries))
-                        seen.Add(n);
-                }
-                at = src.IndexOf(Marker, at + Marker.Length, StringComparison.Ordinal);
+                string skipLine = Encoding.UTF8.GetString(utf8, (int)m.NameAt, (int)(m.Eol - m.NameAt));
+                foreach (var n in skipLine.Split([' ', '\t', '\r'], StringSplitOptions.RemoveEmptyEntries))
+                    seen.Add(n);
+                scan = Math.Min(utf8.Length, (int)m.Eol + 1);
                 continue;
             }
-            int nameAt = at + (skyVs ? SkyVsMark.Length : sky ? SkyMark.Length
-                             : contentVs ? ContentVsMark.Length : content ? ContentMark.Length
-                             : whole ? Main.Length : over ? Override.Length : Begin.Length);
-            int eol = src.IndexOf('\n', nameAt);
-            int end = src.IndexOf(End, nameAt, StringComparison.Ordinal);
-            if (eol < 0 || end < 0) break;
-            // a content region names its own half, then the pair's other half
-            string[] names = src[nameAt..eol].Split(' ', StringSplitOptions.RemoveEmptyEntries);
-            string resref = names.Length > 0 ? names[0] : "";
-            string partner = names.Length > 1 ? names[1] : "";
-            string stub = src[(eol + 1)..end];
+            if (m.HasEnd == 0) break;
+            bool skyVs = m.Kind == RustHost.P17AcSpliceSkyVs;
+            bool sky = skyVs || m.Kind == RustHost.P17AcSpliceSky;
+            bool contentVs = m.Kind == RustHost.P17AcSpliceContentVs;
+            bool content = contentVs || m.Kind == RustHost.P17AcSpliceContent;
+            bool whole = m.Kind == RustHost.P17AcSpliceMain;
+            bool over = m.Kind == RustHost.P17AcSpliceOverride;
+            string resref = Encoding.UTF8.GetString(utf8, (int)m.ResrefStart, (int)m.ResrefLen);
+            string partner = Encoding.UTF8.GetString(utf8, (int)m.PartnerStart, (int)m.PartnerLen);
+            int bodyStart = (int)m.Eol + 1;
+            int end = (int)m.EndAt;
+            string stub = Encoding.UTF8.GetString(utf8, bodyStart, end - bodyStart);
             bool ask = fromContent && _armed && ((host && _hostArmed) || !content);
-            sb.Append(src, cursor, eol + 1 - cursor);          // keep the marker line: it names the source
+            sb.Append(Encoding.UTF8.GetString(utf8, cursor, bodyStart - cursor)); // keep the marker line: it names the source
             if (seen.Contains(resref))
             {
                 // an earlier region already included this file: its functions exist, and the stub would
                 // define them a second time
                 cursor = end;
-                at = src.IndexOf(Marker, end + End.Length, StringComparison.Ordinal);
+                scan = end + End.Length;
                 continue;
             }
             bool game = over && ask && !FromContent(resref);
@@ -184,9 +164,9 @@ internal static unsafe class VanillaShader
                             + " -- compiling the fallback stub, so whatever it carried is off");
             }
             cursor = end;
-            at = src.IndexOf(Marker, end + End.Length, StringComparison.Ordinal);
+            scan = end + End.Length;
         }
-        sb.Append(src, cursor, src.Length - cursor);
+        sb.Append(Encoding.UTF8.GetString(utf8, cursor, utf8.Length - cursor));
         return sb.ToString();
     }
 
@@ -196,15 +176,11 @@ internal static unsafe class VanillaShader
     /// region, instead of failing the whole program and taking every other region with it.</summary>
     private static string? Validate(string text, string stub, string resref, ExtenderLog? log, string what)
     {
-        foreach (Match m in StubFn.Matches(stub))
-        {
-            string name = m.Groups[1].Value;
-            if (Regex.IsMatch(text, @"\b" + name + @"\s*\(")) continue;
-            log?.Info($"{what}: {resref}.shd from the resource chain does not define {name} -- a stale copy? "
-                    + "compiling the stub for this region");
-            return null;
-        }
-        return text;
+        string? missing = RustHost.P17AcValidateStub(text, stub);
+        if (missing == null) return text;
+        log?.Info($"{what}: {resref}.shd from the resource chain does not define {missing} -- a stale copy? "
+                + "compiling the stub for this region");
+        return null;
     }
 
     /// <summary>An override region's content text with the adapter its resref needs, or null for the stub. Only
@@ -223,31 +199,12 @@ internal static unsafe class VanillaShader
     internal static bool FromContent(string resref)
         => CX.Alloy.ResLocate.WinningKind(resref, ShaderResource.ResTypeShd) is not (0 or CX.Alloy.TexLoadRead.KindBif);
 
-    private static readonly Regex FbDepthRead = new(@"\b(texture2D|texture|textureLod|texelFetch)\s*\(\s*texFBDepth\s*,", RegexOptions.Compiled);
-    private static readonly Regex FragZ = new(@"\bgl_FragCoord\s*\.\s*z\b", RegexOptions.Compiled);
-
     /// <summary>Content text <paramref name="text"/> reading GL's window depth, as the engine gives it: the world's depth is
     /// reversed, so each <c>texFBDepth</c> read goes through <c>cx_envblk</c>'s <c>CxGlDepth</c> family and a
     /// fragment's own <c>gl_FragCoord.z</c> becomes <see cref="VkGlsl.GlFragZ"/>, which the program's translation resolves.</summary>
-    internal static string GlDepth(string text)
-    {
-        text = FbDepthRead.Replace(text, m => m.Groups[1].Value switch
-        {
-            "textureLod" => "CxGlDepthLod(texFBDepth,",
-            "texelFetch" => "CxGlDepthFetch(texFBDepth,",
-            _ => "CxGlDepth(texFBDepth,",
-        });
-        return FragZ.Replace(text, VkGlsl.GlFragZ);
-    }
+    internal static string GlDepth(string text) => RustHost.P17AcGlDepth(text);
 
-    /// <summary>A function DEFINITION in stub text (name, then its parameter list, then the opening brace on
-    /// the same line) -- anchored on the brace so a line-initial <c>return Helper(x);</c> in a stub body
-    /// never becomes a name the content file is required to define.</summary>
-    private static readonly Regex StubFn = new(@"(?m)^\s*(?:\w+\s+)+(\w+)\s*\([^)]*\)\s*\{", RegexOptions.Compiled);
-    private static readonly Regex MainFn = new(@"\bvoid\s+main\s*\(\s*(?:void)?\s*\)", RegexOptions.Compiled);
     internal static readonly Regex OwnDefine = new(@"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)", RegexOptions.Compiled);
-    private static readonly Regex FovDefine =
-        new(@"(?m)^[ \t]*#[ \t]*define[ \t]+(fNDCToView|fPixelToDistanceCoeffModifier|fFOV)\b[^\n]*\n?", RegexOptions.Compiled);
 
     /// <summary>The engine's PLT scheme feed, which it hands a custom shader as <c>uniform float
     /// PLTscheme[15]</c> -- one normalised master-palette row per layer, set per MATERIAL BIND. Alloy draws a
@@ -255,32 +212,6 @@ internal static unsafe class VanillaShader
     /// row block as a function, so the declaration goes and every index becomes that call.</summary>
     internal static readonly Regex PltSchemeDecl =
         new(@"(?m)^[ \t]*uniform\b[^;\n]*\bPLTscheme\b[^;\n]*;[^\n]*\n?", RegexOptions.Compiled);
-
-    /// <summary>The declaration strip for one environment: every <c>uniform</c> line naming a macro
-    /// <paramref name="defs"/> supplies, initialiser and all (legal GLSL, and what a stage written for both
-    /// clients states so its stock half has a default). Built per environment, because a whole-stage region
-    /// sits in a stage of its own whose macros are not the lit stage's.</summary>
-    private static Regex DeclStrip(string defs)
-    {
-        string names = string.Join("|", OwnDefine.Matches(defs).Select(m => m.Groups[1].Value).Distinct());
-        // An empty alternation matches the empty string, i.e. every line -- so a defs block with no macros
-        // strips nothing rather than everything.
-        // The declared NAME is the identifier before the `=`, which is why the part ahead of it may not
-        // cross one: a macro named in an INITIALISER would otherwise strip some other declaration.
-        return names.Length == 0 ? new Regex(@"(?!)", RegexOptions.Compiled)
-             : new Regex(@"(?m)^[ \t]*uniform\b[^;=\n]*\b(?:" + names + @")[ \t]*(?:=[^;\n]*)?;[^\n]*\n?",
-                         RegexOptions.Compiled);
-    }
-
-    private static readonly Dictionary<string, Regex> _strips = new();
-    private static Regex StripFor(string defs)
-    {
-        lock (_strips)
-        {
-            if (!_strips.TryGetValue(defs, out Regex? r)) _strips[defs] = r = DeclStrip(defs);
-            return r;
-        }
-    }
 
     /// <summary>A content fragment stage rewritten to run WHOLE as a function of an Alloy stage -- the
     /// <see cref="Main"/> marker's body: the includes resolved, <c>main</c> renamed, its output redirected to <see cref="MainOut"/>.
@@ -298,30 +229,10 @@ internal static unsafe class VanillaShader
     {
         if (Capped(Includes(stock, log, what, seen, 0, AlloyRenderer.VanillaWholeFs, ref anyContent), resref, log, what) is not { } text)
             return null;
-        if (!MainFn.IsMatch(text))
-        {
+        string? transformed = RustHost.P17AcMainTextTransform(text, stock, env);
+        if (transformed == null)
             log?.Info($"{what}: {resref}.shd from the resource chain has no main() to run -- compiling the stub for this region");
-            return null;
-        }
-        text = MainFn.Replace(text, "void " + MainEntry + "()", 1);
-        text = DeclaresMainOut.IsMatch(env) ? FragOut.Replace(text, MainOut)
-                                            : CX.Alloy.ContentStage.ToWorkingColour(text);
-        text = StripFor(env).Replace(text, "");
-        var envFov = new HashSet<string>(StringComparer.Ordinal);
-        foreach (Match m in OwnDefine.Matches(env))
-        {
-            string n = m.Groups[1].Value;
-            if (n is "fNDCToView" or "fPixelToDistanceCoeffModifier" or "fFOV") envFov.Add(n);
-        }
-        if (envFov.Count > 0)
-            text = FovDefine.Replace(text, m => envFov.Contains(m.Groups[1].Value) ? "" : m.Value);
-        var own = OwnDefine.Matches(stock).Select(m => m.Groups[1].Value)
-                           .Where(n => !envFov.Contains(n)).Distinct().ToList();
-        var sb = new StringBuilder(text.Length + 512);
-        foreach (var n in own) sb.Append("#undef ").Append(n).Append('\n');
-        sb.Append(text).Append('\n');
-        foreach (var n in own) sb.Append("#undef ").Append(n).Append('\n');
-        return sb.ToString();
+        return transformed;
     }
 
     /// <summary>Per-content-edge cache of engine-chain <c>.shd</c> texts so splicing a new content pair's
@@ -351,7 +262,7 @@ internal static unsafe class VanillaShader
     {
         lock (_textCache.Gate)
         {
-            if (_textCache.Edge != edge) { _textCache.Map.Clear(); _textCache.Edge = edge; }
+            if (RustHost.P17AcEdgeCacheShouldClear(_textCache.Edge, edge)) { _textCache.Map.Clear(); _textCache.Edge = edge; }
             if (_textCache.Map.TryGetValue(resref, out string? cached)) return cached;
         }
         string? text = load(resref);
@@ -436,13 +347,7 @@ internal static unsafe class VanillaShader
 
     /// <summary>Does this source carry a marked region at all? The question a failed compile asks before it
     /// decides whether there is a stub to retry with.</summary>
-    internal static bool HasSplice(string src) => src.Contains(Begin, StringComparison.Ordinal)
-                                               || src.Contains(Override, StringComparison.Ordinal)
-                                               || src.Contains(Main, StringComparison.Ordinal)
-                                               || src.Contains(ContentMark, StringComparison.Ordinal)
-                                               || src.Contains(ContentVsMark, StringComparison.Ordinal)
-                                               || src.Contains(SkyMark, StringComparison.Ordinal)
-                                               || src.Contains(SkyVsMark, StringComparison.Ordinal);
+    internal static bool HasSplice(string src) => RustHost.P17AcHasSplice(src);
 
     /// <summary>Resolve the file's own <c>#include</c> lines against the resource chain, once each. An include
     /// is followed when the chain answers for it and dropped when it does not: a CONTENT file exists to compose
@@ -481,11 +386,14 @@ internal static unsafe class VanillaShader
         var sb = new StringBuilder(text.Length);
         foreach (var line in text.Split('\n'))
         {
-            string t = line.TrimStart();
-            if (!t.StartsWith("#include", StringComparison.Ordinal)) { sb.Append(line).Append('\n'); continue; }
-            int a = t.IndexOf('"'), b = a < 0 ? -1 : t.IndexOf('"', a + 1);
-            string? name = a >= 0 && b > a ? t[(a + 1)..b] : null;
-            if (name == null || seen.Contains(name)) continue;
+            string? name = RustHost.P17AcParseIncludeLine(line);
+            if (name == null)
+            {
+                string t = line.TrimStart();
+                if (!t.StartsWith("#include", StringComparison.Ordinal)) sb.Append(line).Append('\n');
+                continue;
+            }
+            if (seen.Contains(name)) continue;
             if (seen.Count >= MaxIncludes) { log?.Info($"{what}: include cap {MaxIncludes} reached -- {name} dropped"); continue; }
             if (depth >= MaxDepth) { log?.Info($"{what}: {name} is included {MaxDepth} deep -- dropped"); continue; }
             if (standard != null && Array.IndexOf(Supplied, name) >= 0) continue;

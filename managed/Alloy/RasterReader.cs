@@ -108,7 +108,7 @@ public sealed unsafe partial class RasterReader : IExtenderService
         var cres = new CRes(res);
         byte* raw = (byte*)cres.Data;
         // Parsed, or state the engine refuses on sight: nothing is decoded, so nothing to check.
-        if (!_armed || raw == null || tga.Parsed != 0 || tga.Header != IntPtr.Zero || tga.Pixels != IntPtr.Zero || tga.ColorMap != IntPtr.Zero)
+        if (!_armed || raw == null || cres.Size < 0 || tga.Parsed != 0 || tga.Header != IntPtr.Zero || tga.Pixels != IntPtr.Zero || tga.ColorMap != IntPtr.Zero)
             return _serviced(res);
         var bytes = new ReadOnlySpan<byte>(raw, cres.Size);
         Verdict v = Classify(bytes, raw, out Tga t, out string? why);
@@ -139,8 +139,10 @@ public sealed unsafe partial class RasterReader : IExtenderService
     {
         Verdict v = ParseTga(bytes, out t, out why);
         if (v != Verdict.Pixels) return v;
-        if (t.Bytes <= 0) { why = $"{t.W}x{t.H}: no pixels"; return Verdict.Unchecked; }
-        if (ColorMapOffset(raw) > bytes.Length) { why = $"an image id of {((TgaHeader*)raw)->IdLength} bytes runs past the file"; return Verdict.Unchecked; }
+        byte idLen = ((TgaHeader*)raw)->IdLength;
+        byte post = RustHost.P17AaRasterTgaPostClassify(t.W, t.H, t.Px, idLen, bytes.Length);
+        if (post == RustHost.P17AaRasterPostNoPixels) { why = $"{t.W}x{t.H}: no pixels"; return Verdict.Unchecked; }
+        if (post == RustHost.P17AaRasterPostIdOverrun) { why = $"an image id of {idLen} bytes runs past the file"; return Verdict.Unchecked; }
         return v;
     }
 
@@ -167,11 +169,21 @@ public sealed unsafe partial class RasterReader : IExtenderService
 
     /// <summary>Whether the engine's parse state is what <see cref="Own"/> writes for this file.</summary>
     private static bool FieldsAgree(CResTGA tga, byte* raw, int length, in Tga t)
-        => tga.Header == (IntPtr)raw && (byte*)tga.ColorMap - raw == ColorMapOffset(raw) && tga.Parsed == 1
-           && (t.Type == 10
-               ? tga.Size == t.Bytes && tga.SrcSize == length - t.Offset && tga.Compressed == 1 && tga.Owned == 1
-               : tga.Size == length - t.Offset && (byte*)tga.Pixels - raw == t.Offset && tga.Compressed == 0 && tga.Owned == 0
-                 && tga.ColorMapped == 0);
+        => RustHost.P17AaRasterTgaFieldsAgree(
+            tga.Header == (IntPtr)raw,
+            (long)tga.ColorMap - (long)raw,
+            ColorMapOffset(raw),
+            tga.Parsed,
+            t.Type,
+            tga.Size,
+            tga.SrcSize,
+            tga.Compressed,
+            tga.Owned,
+            tga.ColorMapped,
+            (long)tga.Pixels - (long)raw,
+            length,
+            t.Bytes,
+            t.Offset);
 
     /// <summary><c>OnResourceServiced</c>'s success, done by Alloy: the same fields the engine's branch for the
     /// type writes, the pixels decoded in place or into an engine <c>new[]</c> its own <c>delete[]</c> frees. A
@@ -189,18 +201,40 @@ public sealed unsafe partial class RasterReader : IExtenderService
         var before = new TgaFields(tga);
         bool fresh = t.Rle || t.Cmap != 0;
         Span<byte> resource = new(raw, bytes.Length);
-        Span<byte> pixels = fresh ? new Span<byte>((void*)_znam((nuint)(t.Bytes + TgaTagTail)), t.Bytes) : resource[t.Offset..];
+        Span<byte> pixels;
+        if (fresh)
+        {
+            byte[] scratch = new byte[t.Bytes];
+            if (!DecodeTga(bytes, t, scratch))
+            {
+                before.Restore(tga);
+                if (++_tgaEngine <= LogCap) _log?.Always($"RasterReader: TGA {Name(res)}: cxrs_tga_decode failed -- falling back to engine decode");
+                return false;
+            }
+            IntPtr alloc = _znam((nuint)(t.Bytes + TgaTagTail));
+            if (alloc == IntPtr.Zero)
+            {
+                before.Restore(tga);
+                if (++_tgaEngine <= LogCap) _log?.Always($"RasterReader: TGA {Name(res)}: engine operator new[] returned null -- falling back to engine decode");
+                return false;
+            }
+            pixels = new Span<byte>((void*)alloc, t.Bytes);
+            scratch.AsSpan().CopyTo(pixels);
+        }
+        else
+        {
+            pixels = resource[t.Offset..];
+            if (!DecodeTga(bytes, t, pixels[..t.Bytes]))
+            {
+                before.Restore(tga);
+                if (++_tgaEngine <= LogCap) _log?.Always($"RasterReader: TGA {Name(res)}: cxrs_tga_decode failed -- falling back to engine decode");
+                return false;
+            }
+        }
         byte* px = (byte*)Unsafe.AsPointer(ref MemoryMarshal.GetReference(pixels));
         if (fresh) tga.Owned = 1;
         if (t.Type == 9 || t.Rle) { tga.SrcSize = bytes.Length - t.Offset; tga.Compressed = 1; }
         if (t.Cmap != 0) tga.ColorMapped = 1;
-        if (!DecodeTga(bytes, t, pixels[..t.Bytes]))
-        {
-            if (fresh) { NativeMemory.Clear(px, (nuint)t.Bytes); }
-            before.Restore(tga);
-            if (++_tgaEngine <= LogCap) _log?.Always($"RasterReader: TGA {Name(res)}: cxrs_tga_decode failed -- falling back to engine decode");
-            return false;
-        }
         // GetTGAAttrib reads the depth off the header: the engine must see the RGB(A) this is, not the 8-bit indices.
         if (t.Cmap != 0) ((TgaHeader*)raw)->PixelBits = (byte)(t.Px * 8);
         tga.Header = (IntPtr)raw;
@@ -226,9 +260,18 @@ public sealed unsafe partial class RasterReader : IExtenderService
     {
         r = default;
         Verdict v = ParseTga(raw, out Tga t, out why);
-        if (v != Verdict.Pixels) { why ??= "the engine refuses it"; return null; }
-        if (t.Beyond && !_own) { why = "decoded differently by the engine while it owns TGA decoding"; return null; }
-        if (t.Px != 1 && t.Px != 3 && t.Px != 4) { why = $"{t.Px} bytes/pixel"; return null; }
+        byte prep = RustHost.P17AaRasterPrepareTgaEligible((byte)v, t.Beyond, _own, t.Px, t.W, t.H);
+        if (prep != RustHost.P17AaRasterPrepOk)
+        {
+            why = prep switch
+            {
+                RustHost.P17AaRasterPrepNotPixels => why ?? "the engine refuses it",
+                RustHost.P17AaRasterPrepBeyondNotOwned => "decoded differently by the engine while it owns TGA decoding",
+                RustHost.P17AaRasterPrepBadPx => $"{t.Px} bytes/pixel",
+                _ => $"{t.W}x{t.H}: no pixels or size overflow",
+            };
+            return null;
+        }
         r = new Raster(t.W, t.H, t.Px);
         byte* px = (byte*)NativeMemory.Alloc((nuint)(r.Bytes + TgaTagTail));
         if (!DecodeTga(raw, t, new Span<byte>(px, r.Bytes)))
@@ -259,28 +302,41 @@ public sealed unsafe partial class RasterReader : IExtenderService
 
     private static IntPtr Decode(byte* px, int w, int h, byte* palette, int paletteHeight, int* rows, int layers)
     {
-        // Past an int of composite bytes the spans below cannot be cut: the engine's own composite takes it.
-        if (!_armed || w <= 0 || h <= 0 || (long)w * h > int.MaxValue / 4) return _decode(px, w, h, palette, paletteHeight, rows, layers);
-        int n = w * h, top = 0;
-        string? why = layers > PltMaxLayers ? $"{layers} layers overrun the engine's 15-row cache" : null;
-        for (int i = 0; why == null && i < layers; i++)
-            if (rows[i] < 0) why = $"layer {i} names palette row {rows[i]}";
-            else top = Math.Max(top, rows[i]);
-        var pairs = new ReadOnlySpan<byte>(px, n * 2);
-        int stray = why == null ? PltStrays(pairs, layers) : -1;
-        if (stray >= 0) why = $"pixel {stray} names layer {px[2 * stray + 1]} of {layers}";
+        // Past an int of composite bytes or missing input buffers, let the engine's own composite handle it.
+        if (!_armed || px == null || palette == null || (layers > 0 && rows == null))
+            return _decode(px, w, h, palette, paletteHeight, rows, layers);
+        RustP17AaRasterPltCheck chk = RustHost.P17AaRasterValidatePltInputs(w, h, paletteHeight, rows, layers);
+        if (chk.Err == RustHost.P17AaRasterPltBadDims)
+            return _decode(px, w, h, palette, paletteHeight, rows, layers);
+        string? why = chk.Err switch
+        {
+            RustHost.P17AaRasterPltOk => null,
+            RustHost.P17AaRasterPltBadLayers => $"{layers} layers overrun the engine's 15-row cache",
+            RustHost.P17AaRasterPltNegRow => $"layer {chk.BadLayerIdx} names palette row {chk.BadRow}",
+            RustHost.P17AaRasterPltRowOob => $"layer {chk.BadLayerIdx} palette row {chk.BadRow} exceeds palette height {paletteHeight}",
+            _ => "invalid PLT inputs",
+        };
+        int n = chk.PixelCount;
+        ReadOnlySpan<byte> pairs = default;
+        if (why == null)
+        {
+            pairs = new ReadOnlySpan<byte>(px, n * 2);
+            int stray = PltStrays(pairs, layers);
+            if (stray >= 0) why = $"pixel {stray} names layer {px[2 * stray + 1]} of {layers}";
+        }
         if (why != null)
         {
             if (++(_own ? ref _pltEngine : ref _pltUnchecked) <= LogCap)
                 _log?.Info($"RasterReader: PLT {w}x{h}: {why} (the engine reads memory it does not own there) -- " + (_own ? "the engine's composite is used" : "unchecked"));
             return _decode(px, w, h, palette, paletteHeight, rows, layers);
         }
-        var pal = new ReadOnlySpan<byte>(palette, (top + 1) * PltRowBytes);
+        var pal = new ReadOnlySpan<byte>(palette, chk.PaletteBytes);
         var rowSpan = new ReadOnlySpan<int>(rows, layers);
         if (_own)
         {
             // g_nImagesDecoded, the engine's only other effect, has no reader in either binary.
             uint* buf = (uint*)_znam((nuint)n * 4);
+            if (buf == null) return _decode(px, w, h, palette, paletteHeight, rows, layers);
             DecodePlt(pairs, pal, rowSpan, new Span<uint>(buf, n));
             _pltOurs++;
             return (IntPtr)buf;
@@ -301,12 +357,7 @@ public sealed unsafe partial class RasterReader : IExtenderService
         return (IntPtr)engine;
     }
 
-    private static int FirstDiff(byte* a, byte* b, int n)
-    {
-        int i = 0;
-        while (i < n && a[i] == b[i]) i++;
-        return i;
-    }
+    private static int FirstDiff(byte* a, byte* b, int n) => RustHost.P17AaRasterFirstDiff(a, b, n);
 
     /// <summary>The resref off the resource's key entry, for the log.</summary>
     private static string Name(IntPtr res)

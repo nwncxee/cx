@@ -17,14 +17,13 @@ internal static class RendererContract
     /// <summary>A vertex stage whose depth the prepass may re-test: it computes <see cref="ClipExpr"/> and
     /// declares it invariant. The embedded stages satisfy this by construction (SelfCheck asserts it); a
     /// content override has to say so in its own text.</summary>
-    public static bool DepthSafe(string vs)
-        => vs.Contains(ClipExpr) && vs.Contains("invariant gl_Position;");
+    public static bool DepthSafe(string vs) => RustHost.P17AcDepthSafe(vs, ClipExpr);
 
     /// <summary>Does this stage's text declare the per-draw record the CPU is staging? The layout is a
     /// contract between <see cref="AlloyRenderer.DrawFloats"/> and whatever GLSL actually compiled, and a
     /// content override is a copy of that GLSL that goes stale the moment the record grows: a short
     /// declaration reads each draw's matrix and colours out of its NEIGHBOUR's record. Counted, not matched.</summary>
-    public static bool RecordSafe(string src) => ShaderContract.RecordSafe(src, "CxDraw", AlloyRenderer.DrawFloats);
+    public static bool RecordSafe(string src) => RustHost.P17AcRecordSafe(src, "CxDraw", AlloyRenderer.DrawFloats);
 
     /// <summary><c>feat.y</c> as a content recipe seeds it: the UNPOSED sentinel <c>CxSkinned</c> reads, which a 0 (the
     /// lane's own default) would turn into "posed off bone slot 0" on every static part.</summary>
@@ -46,12 +45,7 @@ internal static class RendererContract
     /// of one type read each other's texture, two of DIFFERENT types are <c>INVALID_OPERATION</c> and every
     /// lit draw is dropped. Bound samplers only (meaningless under bindless); the names are the CALLER's.</summary>
     public static bool SlotSafe(string fs, params string[] samplers)
-    {
-        var declared = VkGlsl.Opaques(fs);
-        foreach (string s in samplers)
-            if (!declared.Exists(d => d.Kind == VkBindKind.Sampled && d.Name == s)) return false;
-        return true;
-    }
+        => RustHost.P17AcSlotSafe(fs, samplers);
 
     /// <summary>The sampler guard against declarations written the ways GLSL allows. Oracle: the five
     /// hand-written stages below, each a shape a content override may use and a text match does not see.</summary>
@@ -78,13 +72,7 @@ internal static class RendererContract
     /// <c>uniform vec4 uLocalLight[64];</c> links cleanly and reads zeros -- a world with no local shadows and
     /// nothing in the log -- and one declaring a stale block reads every later member at the wrong offset.</summary>
     public static bool PassSafe(string src)
-    {
-        string? got = Std140.Members(src, "CxPass");
-        if (got != null) return got == Std140.Members(ShaderSource.Get("cx_pass.glsl"), "CxPass");
-        // every stage that read the pass terms before the block declared one of these three loose (the cube,
-        // cascade and area libraries); the cluster build's own loose uGrid / uZ are not pass terms
-        return !HasIdent(src, "uLocalLight") && !HasIdent(src, "uSunVp") && !HasIdent(src, "uAreaAmbient");
-    }
+        => RustHost.P17AcPassSafe(src, ShaderSource.Get("cx_pass.glsl"));
 
     /// <summary>Every Alloy uniform block this text reads is the one the extender fills: it declares the
     /// library's body, or names no member of it. <paramref name="embedded"/> is the shipped text
@@ -103,14 +91,7 @@ internal static class RendererContract
     /// whose shipped counterpart declares the block is refused unless it declares the same body, and no
     /// member name of it may appear loose.</summary>
     private static bool BlockSafe(string embedded, string src, string block, string lib)
-    {
-        string? want = Std140.Members(ShaderSource.Get(lib), block);
-        string? got = Std140.Members(src, block);
-        if (got != null) return got == want;
-        if (want == null || Std140.Members(embedded, block) == null) return true;
-        foreach (string m in Std140.Names(want)) if (HasIdent(src, m)) return false;
-        return true;
-    }
+        => RustHost.P17AcBlockSafe(embedded, src, block, ShaderSource.Get(lib));
 
     /// <summary>Every stage head that sets <c>CX_LIGHT_LITE</c> (ADR 0029) -- the forward consumers of the
     /// point-light walk, vertex and fragment both.</summary>
@@ -172,9 +153,7 @@ internal static class RendererContract
     /// element the draw's <c>firstInstance</c>, so a vertex stage that indexes the raw <c>gl_InstanceID</c> draws
     /// the first group's elements for every group -- silently -- and a fragment stage with no
     /// <c>uFlare</c>/<c>uTextured</c> samples the material diffuse left on unit 0.</summary>
-    public static bool FlareSafe(string vs, string fs)
-        => vs.Contains("gl_BaseInstance + gl_InstanceID")
-        && fs.Contains("uniform int uTextured;") && SlotSafe(fs, "uFlare");
+    public static bool FlareSafe(string vs, string fs) => RustHost.P17AcFlareSafe(vs, fs);
 
     /// <summary>Headless check of the one desync that fails SILENTLY: the per-draw SSBO's binding point and
     /// record stride live twice, as C# constants driving the staging writes and as literal GLSL in
@@ -709,7 +688,7 @@ internal static class RendererContract
         {
             int at = Std140.Offset(members, name, out int size);
             if (at != off) bad.Add($"{name} at {at}, C# stages {off}");
-            end = Math.Max(end, at + size);
+            end = RustHost.P17AcPinnedEndStep(end, at, size);
         }
         return end;
     }

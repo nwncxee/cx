@@ -1,10 +1,11 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy.Physics;
 
 /// <summary>The body a worn strand keeps out of: one capsule per rigid part of its wearer, in world space,
-/// refilled every frame from the parts' own boxes. Fixed capacity, so the refill allocates nothing.</summary>
+/// refilled every frame from the parts' own boxes, backed by <c>cx_core::alloy_sims_core</c>.</summary>
 public sealed class DanglyBody
 {
     public const int MaxCapsules = 32;
@@ -29,20 +30,15 @@ public sealed class DanglyBody
     /// part too thin or too long to be a limb, or once the body is full.</summary>
     public bool AddBox(Vector3 lo, Vector3 hi, in Matrix4x4 world)
     {
-        Vector3 half = (hi - lo) * 0.5f;
-        if (!(half.X >= 0f && half.Y >= 0f && half.Z >= 0f)) return false;
-        Vector3 axis = half.X >= half.Y && half.X >= half.Z ? Vector3.UnitX
-                     : half.Y >= half.Z ? Vector3.UnitY : Vector3.UnitZ;
-        float len = Vector3.Dot(half, axis);
-        float r = axis.X > 0f ? MathF.Min(half.Y, half.Z) : axis.Y > 0f ? MathF.Min(half.X, half.Z)
-                                                                     : MathF.Min(half.X, half.Y);
-        float scale = new Vector3(world.M11, world.M12, world.M13).Length();
-        if (!(r * scale >= MinRadius) || !(2f * len * scale <= MaxLength)) return false;
-        if (Count >= MaxCapsules) { Dropped++; return false; }
-        Vector3 c = (lo + hi) * 0.5f, reach = axis * (len - r);
-        A[Count] = Vector3.Transform(c - reach, world);
-        B[Count] = Vector3.Transform(c + reach, world);
-        R[Count] = r * scale;
+        RustP17DanglyBodyBoxResult res = RustHost.P17AsDanglyBodyAddBox(lo, hi, in world, Count);
+        if (res.Accepted == 0)
+        {
+            Dropped += res.Dropped;
+            return false;
+        }
+        A[Count] = res.A;
+        B[Count] = res.B;
+        R[Count] = res.Radius;
         Count++;
         return true;
     }
@@ -52,37 +48,9 @@ public sealed class DanglyBody
     /// grows from -- does not hold it.</summary>
     internal void Push(Span<Vector3> x, ReadOnlySpan<Vector3> target, ReadOnlySpan<int> parent, int nj,
                        Span<Vector3> shove)
-    {
-        for (int j = 0; j < nj; j++)
-        {
-            if (parent[j] < 0) continue;
-            for (int i = 0; i < Count; i++)
-            {
-                float rr = R[i] + Clearance;
-                if ((target[j] - Closest(A[i], B[i], target[j])).LengthSquared() < rr * rr) continue;
-                Vector3 q = Closest(A[i], B[i], x[j]);
-                Vector3 d = x[j] - q;
-                float len = d.Length();
-                if (len >= rr) continue;
-                if (len < 1e-6f)
-                {
-                    d = target[j] - q;
-                    len = d.Length();
-                    if (len < 1e-6f) continue;
-                }
-                Vector3 to = q + d * (rr / len);
-                shove[j] += to - x[j];
-                x[j] = to;
-            }
-        }
-    }
+        => RustHost.P17AsDanglyBodyPush(A, B, R, Count, x, target, parent, nj, shove);
 
     /// <summary>The point of segment <paramref name="a"/>..<paramref name="b"/> nearest <paramref name="p"/>.</summary>
     internal static Vector3 Closest(Vector3 a, Vector3 b, Vector3 p)
-    {
-        Vector3 ab = b - a;
-        float l2 = ab.LengthSquared();
-        float t = l2 > 1e-12f ? Math.Clamp(Vector3.Dot(p - a, ab) / l2, 0f, 1f) : 0f;
-        return a + ab * t;
-    }
+        => RustHost.P17AsDanglyBodyClosest(a, b, p);
 }

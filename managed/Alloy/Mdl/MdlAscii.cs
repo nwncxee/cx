@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 
 namespace CX.Alloy.Mdl;
 
@@ -113,13 +114,14 @@ internal static class MdlAscii
             return false;
         }
 
-        /// <summary><c>AurResGetData</c>: <paramref name="n"/> bytes straight off the cursor. Widened to
-        /// long, because a declared count times a stride overflows an int on a hostile file.</summary>
-        private ReadOnlySpan<byte> Blob(long n)
+        /// <summary><c>AurResGetData</c>: <paramref name="count"/> records of <paramref name="stride"/> bytes
+        /// straight off the cursor, checked in Rust without 32/64-bit integer overflow.</summary>
+        private ReadOnlySpan<byte> Blob(int count, int stride)
         {
-            if (n < 0 || _at + n > _d.Length) { _at = _d.Length; Clamped++; return default; }
-            ReadOnlySpan<byte> s = _d.Slice(_at, (int)n);
-            _at += (int)n;
+            if (!MdlAssetsNative.BlobSliceFits(_at, _d.Length, count, stride, out int bytes))
+            { _at = _d.Length; Clamped++; return default; }
+            ReadOnlySpan<byte> s = _d.Slice(_at, bytes);
+            _at += bytes;
             return s;
         }
 
@@ -138,28 +140,15 @@ internal static class MdlAscii
         /// a blob needs <paramref name="stride"/>; anything past that is counted in <see cref="Clamped"/>.</summary>
         private int Cap(int declared, int stride, bool blob)
         {
-            if (declared <= 0) return 0;
-            long room = _d.Length - _at;
-            long most = blob ? room / Math.Max(1, stride) : (room + 1) / 2;
-            if (declared <= most) return declared;
-            Clamped++;
-            return (int)Math.Max(0, most);
+            MdlAssetsNative.CapResult res = MdlAssetsNative.CapElements(declared, _d.Length - _at, stride, blob);
+            if (res.Clamped != 0) Clamped++;
+            return res.Count;
         }
 
-        private static ReadOnlySpan<byte> Skip(ReadOnlySpan<byte> s)
-        {
-            int i = 0;
-            while (i < s.Length && (s[i] == (byte)' ' || s[i] == (byte)'\t')) i++;
-            return s[i..];
-        }
+        private static ReadOnlySpan<byte> Skip(ReadOnlySpan<byte> s) => s[MdlAssetsNative.SkipBlanks(s)..];
 
         /// <summary>The engine's block terminators are raw <c>memcmp</c>s: case-sensitive and prefix-only.</summary>
-        private static bool Starts(ReadOnlySpan<byte> s, string lit)
-        {
-            if (s.Length < lit.Length) return false;
-            for (int i = 0; i < lit.Length; i++) if (s[i] != (byte)lit[i]) return false;
-            return true;
-        }
+        private static bool Starts(ReadOnlySpan<byte> s, string lit) => MdlAssetsNative.StartsWithExact(s, lit);
 
         // ---- the driver ----
 
@@ -194,60 +183,63 @@ internal static class MdlAscii
         /// <c>strcmp</c>, so these are the only spellings that work.</summary>
         private void Command(ReadOnlySpan<byte> cmd, ReadOnlySpan<byte> args)
         {
-            if (Eq(cmd, "newmodel"))
+            switch (MdlAssetsNative.ClassifyTopCommand(cmd))
             {
-                var sc = new MdlTok.Scan(args);
-                Model.StatedName = MdlTok.TextRaw(sc.Word());
-                return;
-            }
-            if (Eq(cmd, "setsupermodel"))
-            {
-                var sc = new MdlTok.Scan(args);
-                sc.Word();
-                string s = MdlTok.Text(sc.Word());
-                Model.SuperName = string.Equals(s, "null", StringComparison.OrdinalIgnoreCase) ? "" : s;
-                return;
-            }
-            if (Eq(cmd, "classification"))
-            {
-                // strcasecmp against the WHOLE argument, so a trailing word means no match at all.
-                if (MdlTok.Is(args, "tile")) Model.Classification = 2;
-                else if (MdlTok.Is(args, "character")) Model.Classification = 4;
-                else if (MdlTok.Is(args, "effect") || MdlTok.Is(args, "effects")) Model.Classification = 1;
-                else if (MdlTok.Is(args, "door")) Model.Classification = 8;
-                return;
-            }
-            if (Eq(cmd, "setanimationscale")) { Model.AnimScale = MdlTok.Flt(args, 1f); return; }
-            if (Eq(cmd, "ignorefog")) { if (MdlTok.Int(args, 0) == 1) Model.Fog = false; return; }
-            if (Eq(cmd, "beginmodelgeom")) { ImportTree(Scope.Model); return; }
-            // A tile walkmesh (.wok, restype 2016) is an ASCII model whose geometry block is spelled
-            // `beginwalkmeshgeom` -- the header is `#MAXWALKMESH ASCII` and there is no `newmodel`, so the
-            // resref is the identity, as it already is for a .mdl. The body is an ordinary `node aabb`, and
-            // ImportTree already stops on any `end`/`done` line, so `endwalkmeshgeom` needs nothing.
-            if (Eq(cmd, "beginwalkmeshgeom")) { _walkmesh = true; ImportTree(Scope.Model); return; }
-            if (Eq(cmd, "newanim"))
-            {
-                _anim = new AnimDef { Name = MdlTok.Str(args), Length = 1f, TransTime = 0.25f };
-                int firstNode = _file.Count;
-                // ParseNode numbers a node off the TREE it belongs to, and an animation is its own tree.
-                int saveCounter = _nodeCounter, saveRoot = _rootFile;
-                _nodeCounter = 0;
-                _rootFile = -1;
-                ImportTree(Scope.Anim);
-                CloseAnim(firstNode);
-                _nodeCounter = saveCounter;
-                _rootFile = saveRoot;
-                return;
+                case MdlAssetsNative.CmdNewModel:
+                {
+                    var sc = new MdlTok.Scan(args);
+                    Model.StatedName = MdlTok.TextRaw(sc.Word());
+                    return;
+                }
+                case MdlAssetsNative.CmdSetSuperModel:
+                {
+                    var sc = new MdlTok.Scan(args);
+                    sc.Word();
+                    string s = MdlTok.Text(sc.Word());
+                    Model.SuperName = string.Equals(s, "null", StringComparison.OrdinalIgnoreCase) ? "" : s;
+                    return;
+                }
+                case MdlAssetsNative.CmdClassification:
+                {
+                    // strcasecmp against the WHOLE argument, so a trailing word means no match at all.
+                    byte cls = MdlAssetsNative.ClassifyModelType(args);
+                    if (cls != 0) Model.Classification = cls;
+                    return;
+                }
+                case MdlAssetsNative.CmdSetAnimationScale:
+                    Model.AnimScale = MdlTok.Flt(args, 1f);
+                    return;
+                case MdlAssetsNative.CmdIgnoreFog:
+                    if (MdlTok.Int(args, 0) == 1) Model.Fog = false;
+                    return;
+                case MdlAssetsNative.CmdBeginModelGeom:
+                    ImportTree(Scope.Model);
+                    return;
+                // A tile walkmesh (.wok, restype 2016) is an ASCII model whose geometry block is spelled
+                // `beginwalkmeshgeom` -- the header is `#MAXWALKMESH ASCII` and there is no `newmodel`, so the
+                // resref is the identity, as it already is for a .mdl. The body is an ordinary `node aabb`, and
+                // ImportTree already stops on any `end`/`done` line, so `endwalkmeshgeom` needs nothing.
+                case MdlAssetsNative.CmdBeginWalkmeshGeom:
+                    _walkmesh = true;
+                    ImportTree(Scope.Model);
+                    return;
+                case MdlAssetsNative.CmdNewAnim:
+                {
+                    _anim = new AnimDef { Name = MdlTok.Str(args), Length = 1f, TransTime = 0.25f };
+                    int firstNode = _file.Count;
+                    // ParseNode numbers a node off the TREE it belongs to, and an animation is its own tree.
+                    int saveCounter = _nodeCounter, saveRoot = _rootFile;
+                    _nodeCounter = 0;
+                    _rootFile = -1;
+                    ImportTree(Scope.Anim);
+                    CloseAnim(firstNode);
+                    _nodeCounter = saveCounter;
+                    _rootFile = saveRoot;
+                    return;
+                }
             }
             // donemodel is an empty function; filedependancy is whitelisted but unregistered, so both are
             // no-ops, and anything else never reaches a handler at all.
-        }
-
-        private static bool Eq(ReadOnlySpan<byte> s, string lit)
-        {
-            if (s.Length != lit.Length) return false;
-            for (int i = 0; i < lit.Length; i++) if (s[i] != (byte)lit[i]) return false;
-            return true;
         }
 
         /// <summary>Hostile-input bounds on the walkmesh tree: a balanced tree over 65536 faces is 17 deep,
@@ -352,19 +344,7 @@ internal static class MdlAscii
 
         /// <summary>The node-type keywords <c>ParseNode</c> accepts. Anything else -- including
         /// <c>dummy</c> -- makes a plain node.</summary>
-        private static NodeKind TypeOf(ReadOnlySpan<byte> t)
-        {
-            if (MdlTok.Is(t, "camera")) return NodeKind.Camera;
-            if (MdlTok.Is(t, "emitter")) return NodeKind.Emitter;
-            if (MdlTok.Is(t, "light")) return NodeKind.Light;
-            if (MdlTok.Is(t, "trimesh")) return NodeKind.TriMesh;
-            if (MdlTok.Is(t, "animmesh")) return NodeKind.AnimMesh;
-            if (MdlTok.Is(t, "danglymesh")) return NodeKind.Dangly;
-            if (MdlTok.Is(t, "reference")) return NodeKind.Reference;
-            if (MdlTok.Is(t, "aabb")) return NodeKind.Aabb;
-            if (MdlTok.Is(t, "skin")) return NodeKind.Skin;
-            return NodeKind.Dummy;
-        }
+        private static NodeKind TypeOf(ReadOnlySpan<byte> t) => MdlAssetsNative.ClassifyNodeKind(t);
 
         /// <summary>Allocate a kind's payloads with the engine constructors' defaults.</summary>
         private static void Payload(NodeDef n, NodeKind kind)
@@ -511,15 +491,7 @@ internal static class MdlAscii
         /// <summary>With no split plane stated the engine derives one from the children's box centres: the
         /// dominant axis of <c>(c1.min + c1.max) - (c0.min + c0.max)</c> and its sign.</summary>
         private static int DerivePlane(AabbNode c0, AabbNode c1)
-        {
-            Vector3 d = c1.BMin + c1.BMax - (c0.BMin + c0.BMax);
-            float ax = MathF.Abs(d.X), ay = MathF.Abs(d.Y), az = MathF.Abs(d.Z);
-            // The engine's tests are strict: a tie falls through to the next axis, and a zero delta is
-            // negative (Parse(char const*, AABB*&) @0x446ed0).
-            if (ax > ay && ax > az) return d.X > 0f ? 1 : 8;
-            if (ay > az) return d.Y > 0f ? 2 : 0x10;
-            return d.Z > 0f ? 4 : 0x20;
-        }
+            => MdlAssetsNative.DeriveAabbPlane(c0.BMin, c0.BMax, c1.BMin, c1.BMax);
 
         private bool SkinField(NodeDef n, ReadOnlySpan<byte> line)
         {
@@ -575,14 +547,10 @@ internal static class MdlAscii
             if (MdlTok.Is(w, "transparencyhint")) { m.TransparencyHint = MdlTok.Int(line[16..], m.TransparencyHint); return true; }
             if (MdlTok.Is(w, "renderhint"))
             {
-                m.RenderHint = MdlTok.Str(line[10..]);
-                m.RenderHintId = m.RenderHint switch
-                {
-                    "normalandspecmapped" => 2,
-                    "normaltangents" => 3,
-                    "none" => 1,
-                    _ => 0,
-                };
+                var sc = new MdlTok.Scan(line[10..]);
+                ReadOnlySpan<byte> rh = sc.Word();
+                m.RenderHint = rh.Length == 0 ? "" : MdlTok.Text(rh);
+                m.RenderHintId = MdlAssetsNative.ClassifyRenderHint(rh);
                 return true;
             }
             if (MdlTok.Is(w, "rotatetexture")) { m.RotateTexture = MdlTok.Bool(line[13..], m.RotateTexture); return true; }
@@ -723,10 +691,11 @@ internal static class MdlAscii
         private readonly List<ControllerTrack> _ctl = new();
 
         /// <summary>Keep a parsed track, unless it is shorter or narrower than what reads it
-        /// (<see cref="MdlBinary.TrackFits"/>): that one is counted in <see cref="Clamped"/> and dropped.</summary>
+        /// (<see cref="MdlAssetsNative.TrackFits"/>): that one is counted in <see cref="Clamped"/> and dropped.</summary>
         private void Add(ControllerTrack t)
         {
-            if (!MdlBinary.TrackFits(t)) { Clamped++; return; }
+            if (!MdlAssetsNative.TrackFits(t.Type, t.Columns, t.Bezier, t.Times.Length, t.Values.Length))
+            { Clamped++; return; }
             _ctl.Add(t);
         }
 
@@ -751,6 +720,8 @@ internal static class MdlAscii
             if (bezier) cols /= 3;
             if (cols < 0) cols = 0;
             int per = bezier ? cols * 3 : cols;
+            long valCount = (long)keys.Length * per;
+            if (valCount < 0 || valCount > int.MaxValue) { Clamped++; return; }
             MdlParser.Charge((long)keys.Length * (per + 1), sizeof(float));
             var t = new ControllerTrack
             {
@@ -758,7 +729,7 @@ internal static class MdlAscii
                 Columns = cols,
                 Bezier = bezier,
                 Times = new float[keys.Length],
-                Values = new float[keys.Length * per],
+                Values = new float[(int)valCount],
             };
             for (int i = 0; i < keys.Length; i++) t.Times[i] = keys[i].V[0];
             int at = 0;
@@ -772,16 +743,8 @@ internal static class MdlAscii
         /// into <c>(1,0,0)</c>), scaled by <c>sin(a/2)</c>, and <c>w = cos(a/2)</c>.</summary>
         private static void AxisAngle(ref AurKey k, int at)
         {
-            float x = k.V[at], y = k.V[at + 1], z = k.V[at + 2], a = k.V[at + 3];
-            (float sin, float cos) = (MathF.Sin(a * 0.5f), MathF.Cos(a * 0.5f));
-            float len2 = x * x + y * y + z * z;
-            if (len2 == 0f) { x = 1f; y = 0f; z = 0f; }
-            else if (len2 != 1f && (len2 < 0.99999f || len2 > 1.00001f))
-            {
-                float s = MathF.Sqrt(1f / len2);
-                x *= s; y *= s; z *= s;
-            }
-            k.V[at] = x * sin; k.V[at + 1] = y * sin; k.V[at + 2] = z * sin; k.V[at + 3] = cos;
+            Vector4 q = MdlAssetsNative.AxisAngleToQuat(k.V[at], k.V[at + 1], k.V[at + 2], k.V[at + 3]);
+            k.V[at] = q.X; k.V[at + 1] = q.Y; k.V[at + 2] = q.Z; k.V[at + 3] = q.W;
         }
 
         /// <summary><c>Parse(char const*, AurGenericKey&amp;)</c>: one <c>sscanf</c> of ten <c>%f</c>, whose
@@ -819,7 +782,7 @@ internal static class MdlAscii
             n = Cap(declared, stride, raw);
             if (raw)
             {
-                blob = Blob((long)n * stride);
+                blob = Blob(n, stride);
                 return Form.Blob;
             }
             return Form.Lines;
@@ -1165,27 +1128,31 @@ internal static class MdlAscii
             if (root.Length == 0 || string.Equals(root, "null", StringComparison.OrdinalIgnoreCase)) return an;
             int r = Array.FindIndex(an, n => string.Equals(n.Name, root, StringComparison.Ordinal));
             if (r < 0) return an;
-            var keep = new bool[an.Length];
-            for (int i = 0; i < an.Length; i++)
+            int len = an.Length;
+            var parents = new int[len];
+            for (int i = 0; i < len; i++) parents[i] = an[i].Parent;
+            var keep = new byte[len];
+            var clear = new byte[len];
+            var remap = new int[len];
+            int keptCount = MdlAssetsNative.PruneToAnimRoot(parents, r, keep, clear, remap);
+            for (int i = 0; i < len; i++)
+                if (clear[i] != 0) an[i].Controllers = Array.Empty<ControllerTrack>();
+            if (keptCount == len)
             {
-                int hops = 0;
-                for (int p = i; p >= 0 && hops <= an.Length; p = an[p].Parent, hops++)
-                    if (p == r) { keep[i] = true; break; }
+                for (int i = 0; i < len; i++)
+                    an[i].Parent = an[i].Parent >= 0 && an[i].Parent < len ? remap[an[i].Parent] : -1;
+                return an;
             }
-            for (int p = an[r].Parent, hops = 0; p >= 0 && hops <= an.Length; p = an[p].Parent, hops++)
+            var kept = new AnimNode[keptCount];
+            int w = 0;
+            for (int i = 0; i < len; i++)
             {
-                keep[p] = true;
-                an[p].Controllers = Array.Empty<ControllerTrack>();
+                if (keep[i] == 0) continue;
+                AnimNode nd = an[i];
+                nd.Parent = nd.Parent >= 0 && nd.Parent < len ? remap[nd.Parent] : -1;
+                kept[w++] = nd;
             }
-            var remap = new int[an.Length];
-            var kept = new List<AnimNode>(an.Length);
-            for (int i = 0; i < an.Length; i++)
-            {
-                remap[i] = keep[i] ? kept.Count : -1;
-                if (keep[i]) kept.Add(an[i]);
-            }
-            foreach (AnimNode n in kept) n.Parent = n.Parent < 0 ? -1 : remap[n.Parent];
-            return kept.Count == an.Length ? an : kept.ToArray();
+            return kept;
         }
 
         /// <summary>Resolve the parent names, then flatten the tree to pre-order, which is the order a
@@ -1228,7 +1195,15 @@ internal static class MdlAscii
 
             // MdlNode::ReorderChildren runs on the whole tree once the geometry block closes, and the
             // compiled binary stores the tree in the order it leaves behind -- so it must precede the flatten.
-            for (int i = 0; i < n; i++) ReorderKids(kids[i]);
+            var isMesh = new byte[n];
+            var transHint = new int[n];
+            for (int i = 0; i < n; i++)
+            {
+                MeshDef? m = _file[i].Mesh;
+                if (m != null) { isMesh[i] = 1; transHint[i] = m.TransparencyHint; }
+            }
+            for (int i = 0; i < n; i++)
+                if (kids[i].Count > 1) MdlAssetsNative.ReorderChildren(CollectionsMarshal.AsSpan(kids[i]), isMesh, transHint);
 
             var order = new List<int>(n);
             var remap = new int[n];
@@ -1265,116 +1240,6 @@ internal static class MdlAscii
             foreach (var (node, lines) in _weights) ResolveWeights(node, lines);
         }
 
-        /// <summary><c>MdlNode::ReorderChildren</c> @0x458120: when any mesh child carries a transparency hint
-        /// of one or more, the whole child list goes through <c>std::sort</c>. Most children compare EQUAL
-        /// under the engine's comparator, so the order is whatever libstdc++'s introsort leaves -- not a stable
-        /// sort's -- so <c>__introsort_loop</c> @0x4586e0 and <c>__insertion_sort</c> @0x458490 are ported too.</summary>
-        private void ReorderKids(List<int> k)
-        {
-            int n = k.Count;
-            if (n < 1) return;
-            bool sort = false;
-            foreach (int c in k)
-                if (_file[c].Mesh is { TransparencyHint: >= 1 }) { sort = true; break; }
-            if (!sort) return;
-            int[] a = k.ToArray();
-            int depth = 2 * (31 - System.Numerics.BitOperations.LeadingZeroCount((uint)n));
-            Introsort(a, 0, n, depth);
-            // __final_insertion_sort: the whole range at 16 or fewer, else the first sixteen then unguarded.
-            if (n <= Threshold) Insertion(a, 0, n);
-            else { Insertion(a, 0, Threshold); for (int i = Threshold; i < n; i++) LinearInsert(a, i); }
-            for (int i = 0; i < n; i++) k[i] = a[i];
-        }
-
-        /// <summary>libstdc++'s <c>_S_threshold</c>: a range of this many or fewer is left to the final
-        /// insertion pass.</summary>
-        private const int Threshold = 16;
-
-        private void Introsort(int[] a, int first, int last, int depth)
-        {
-            while (last - first > Threshold)
-            {
-                // ponytail: the depth-limit heapsort fallback is not ported. It needs 2*floor(log2 n) levels
-                // of worst-case pivots, which a comparator this coarse (nearly every pair compares equal) does
-                // not produce; the final insertion pass still leaves the range sorted either way.
-                if (depth == 0) return;
-                depth--;
-                int cut = PartitionPivot(a, first, last);
-                Introsort(a, cut, last, depth);
-                last = cut;
-            }
-        }
-
-        /// <summary>The engine's comparator <c>FUN_00553470</c>: a non-mesh child sorts before a mesh child,
-        /// two meshes compare on transparency hint, and every other pair is equal.</summary>
-        private bool Less(int a, int b)
-        {
-            MeshDef? ma = _file[a].Mesh, mb = _file[b].Mesh;
-            if (ma == null && mb == null) return false;
-            if (ma != null) return mb != null && ma.TransparencyHint < mb.TransparencyHint;
-            return true;
-        }
-
-        private int PartitionPivot(int[] a, int first, int last)
-        {
-            int mid = first + (last - first) / 2;
-            MedianToFirst(a, first, first + 1, mid, last - 1);
-            return Partition(a, first + 1, last, first);
-        }
-
-        /// <summary><c>__move_median_to_first(result, a, b, c)</c>.</summary>
-        private void MedianToFirst(int[] arr, int result, int ia, int ib, int ic)
-        {
-            if (Less(arr[ia], arr[ib]))
-            {
-                if (Less(arr[ib], arr[ic])) Swap(arr, result, ib);
-                else if (Less(arr[ia], arr[ic])) Swap(arr, result, ic);
-                else Swap(arr, result, ia);
-            }
-            else if (Less(arr[ia], arr[ic])) Swap(arr, result, ia);
-            else if (Less(arr[ib], arr[ic])) Swap(arr, result, ic);
-            else Swap(arr, result, ib);
-        }
-
-        private int Partition(int[] a, int first, int last, int pivot)
-        {
-            while (true)
-            {
-                while (Less(a[first], a[pivot])) first++;
-                last--;
-                while (Less(a[pivot], a[last])) last--;
-                if (first >= last) return first;
-                Swap(a, first, last);
-                first++;
-            }
-        }
-
-        private void Insertion(int[] a, int first, int last)
-        {
-            if (first == last) return;
-            for (int i = first + 1; i < last; i++)
-            {
-                if (Less(a[i], a[first]))
-                {
-                    int v = a[i];
-                    Array.Copy(a, first, a, first + 1, i - first);
-                    a[first] = v;
-                }
-                else LinearInsert(a, i);
-            }
-        }
-
-        /// <summary><c>__unguarded_linear_insert</c>: no bound test, because the caller guarantees a sentinel
-        /// at or before <c>first</c>.</summary>
-        private void LinearInsert(int[] a, int i)
-        {
-            int v = a[i];
-            while (Less(v, a[i - 1])) { a[i] = a[i - 1]; i--; }
-            a[i] = v;
-        }
-
-        private static void Swap(int[] a, int i, int j) => (a[i], a[j]) = (a[j], a[i]);
-
         /// <summary>Pre-order flatten with an explicit stack: a hostile file can chain parents hundreds of
         /// thousands deep, and a recursive walk would take the process down with it. Nothing below
         /// <see cref="MdlBinary.MaxDepth"/> is taken, so every later recursive tree walk stays shallow.</summary>
@@ -1396,24 +1261,10 @@ internal static class MdlAscii
         }
 
         /// <summary>A `parent` loop (a names b, b names a) would hand every tree walk after this one a cycle.
-        /// Each chain is followed once; the edge that closes a loop is cut, so that node becomes a parentless
-        /// orphan and the rest of the file keeps its shape.</summary>
+        /// Delegated to the Verus-verified Rust cycle breaker.</summary>
         private void BreakParentCycles(int n)
         {
-            // 0 = not seen, 1 = on the chain being followed, 2 = known to end at a parentless node.
-            var state = new byte[n];
-            for (int i = 0; i < n; i++)
-            {
-                int at = i;
-                while (at >= 0 && state[at] == 0)
-                {
-                    state[at] = 1;
-                    int up = _parentOf[at];
-                    if (up >= 0 && state[up] == 1) { _parentOf[at] = -1; break; }
-                    at = up;
-                }
-                for (at = i; at >= 0 && state[at] == 1; at = _parentOf[at]) state[at] = 2;
-            }
+            if (n > 0) _ = MdlAssetsNative.BreakParentCycles(CollectionsMarshal.AsSpan(_parentOf)[..n]);
         }
 
         /// <summary>Turn each weight line's bone NAMES into slots into the skin's bone table, in first-seen

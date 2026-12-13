@@ -120,7 +120,7 @@ internal static unsafe class ContentPrograms
             }
             if (s.Count >= s.ById.Length)
             {
-                var grown = new Stage?[Math.Min(ShaderFeatures.MaxContent, s.ById.Length * 2)];
+                var grown = new Stage?[RustHost.P17AcContentGrowCap(s.ById.Length, ShaderFeatures.MaxContent)];
                 Array.Copy(s.ById, grown, s.Count);
                 System.Threading.Volatile.Write(ref s.ById, grown);
             }
@@ -138,25 +138,44 @@ internal static unsafe class ContentPrograms
     /// world's programs and by a GUI key's build. Over each half's OWN text, which is what
     /// <see cref="ContentStage.StockShaped"/> judges; a half the chain has not answered for is not stock.</summary>
     internal static bool StockPair(string vs, string fs, string? vsText, string? fsText)
-    {
-        // A half with a native stage beside it is never stock: the feed reads the native text first, so by the
-        // time both plain halves are known, so is whether either has one. Not gated on alloy.native: the id outlives
-        // the knob, and with it off the build finds both halves stock and draws the plain lit path, as here.
-        if (MtrFeed.ShaderText(StageResources.Prefix + vs) != null || MtrFeed.ShaderText(StageResources.Prefix + fs) != null)
-            return false;
-        return Stock(vsText, false) && Stock(fsText, true);
-    }
+        => RustHost.P17AcIsStockPair(
+            MtrFeed.ShaderText(StageResources.Prefix + vs) != null,
+            MtrFeed.ShaderText(StageResources.Prefix + fs) != null,
+            vsText, fsText);
 
     private static bool Stock(string? text, bool fragment) => text != null && ContentStage.StockShaped(text, fragment);
 
     private static Stage? Of(int feat)
     {
-        if (!ShaderFeatures.IsContent(feat)) return null;
-        int i = feat - (int)ShaderFeature.Content0;
         RegistryState r = _reg;
         int count = System.Threading.Volatile.Read(ref r.Count);
         Stage?[] byId = System.Threading.Volatile.Read(ref r.ById);
-        return (uint)i < (uint)count && (uint)i < (uint)byId.Length ? byId[i] : null;
+        int i = RustHost.P17AcContentSlotOfFeat(feat, (int)ShaderFeature.Content0, ShaderFeatures.MaxContent, count, byId.Length);
+        return i >= 0 ? byId[i] : null;
+    }
+
+    private static RustP17AcPairVerdict VerdictOf(int feat)
+    {
+        Stage? s = Of(feat);
+        var flags = s == null ? default : new RustP17AcPairFlags
+        {
+            Exists = 1,
+            Failed = s.Failed ? (byte)1 : (byte)0,
+            Plain = s.Plain ? (byte)1 : (byte)0,
+            VsStock = s.VsStock ? (byte)1 : (byte)0,
+            Cuts = s.Cuts ? (byte)1 : (byte)0,
+            SetsAlpha = s.SetsAlpha ? (byte)1 : (byte)0,
+            Moves = s.Moves ? (byte)1 : (byte)0,
+            WritesDepth = s.WritesDepth ? (byte)1 : (byte)0,
+            WaterWanted = s.WaterWanted ? (byte)1 : (byte)0,
+            BlendWanted = s.BlendWanted ? (byte)1 : (byte)0,
+            ReadsPlt = s.ReadsPlt ? (byte)1 : (byte)0,
+            NoKeyhole = s.NoKeyhole ? (byte)1 : (byte)0,
+            FactsRead = s.FactsRead ? (byte)1 : (byte)0,
+            Fwd = s.P.Fwd,
+            Def = s.P.Def,
+        };
+        return RustHost.P17AcContentPairVerdict(in flags);
     }
 
     /// <summary>Is this pair's forward program built and its body running? Render thread. Asking is what queues the
@@ -209,8 +228,7 @@ internal static unsafe class ContentPrograms
     /// <summary>True when this pair needs its lean <see cref="ContentVariant.Forward"/> program on Vulkan: a
     /// <c>sample_framebuffer 2</c> water-pass effect, a forward-only pair (no deferred twin), or a blended
     /// alpha-altering shader.</summary>
-    internal static bool IsForwardWanted(int feat)
-        => Of(feat) is { } s && (s.WaterWanted || (s.P.Fwd != 0 && (s.P.Def == 0 || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))));
+    internal static bool IsForwardWanted(int feat) => VerdictOf(feat).IsForwardWanted != 0;
 
     /// <summary>Splice the pair's halves into the lit pair and read their facts. False (logged, the stage failed) when a step refused.</summary>
     private static bool ReadHalves(Stage s)
@@ -234,19 +252,17 @@ internal static unsafe class ContentPrograms
         if (!ReadHalves(s)) return false;
         s.Wanted = wanted;
         s.FactsRead = true;
-        s.Epoch++;
+        s.Epoch = RustHost.P17AcEpochBump(s.Epoch);
         return true;
     }
 
-    private static bool Settled(Stage s) => s.Failed || s.Plain || s.P.Fwd != 0;
-
     /// <summary>Has this pair's build happened -- its programs are up, or it is the plain path, or it was refused?
     /// Until then its pipeline keys are not knowable: the twins come off its translation.</summary>
-    internal static bool Settled(int feat) => Of(feat) is { } s && Settled(s);
+    internal static bool Settled(int feat) => VerdictOf(feat).Settled != 0;
 
     /// <summary>Has this content pair settled onto the plain stock path (both halves stock-shaped, or refused/failed
     /// to build for this module)? Non-content ids also read plain; an unsettled or running pair reads false.</summary>
-    internal static bool IsPlain(int feat) => Of(feat) is null or { Plain: true } or { Failed: true };
+    internal static bool IsPlain(int feat) => VerdictOf(feat).IsPlain != 0;
 
     /// <summary>The GL program behind one of a pair's five variants, or 0 when the pair does not carry it.</summary>
     internal static uint ProgramOf(int feat, ContentVariant v)
@@ -295,13 +311,12 @@ internal static unsafe class ContentPrograms
 
     /// <summary>May this pair move its vertices -- a vertex half not known to be stock? Asked when a record's cull sphere
     /// is written, which may be before the pair builds: such a part is never frustum-culled, as a posed skin is not.</summary>
-    internal static bool MayMove(int feat) => Of(feat) is { Failed: false, VsStock: false };
+    internal static bool MayMove(int feat) => VerdictOf(feat).MayMove != 0;
 
     /// <summary>May this pair's fragment half alter coverage or alpha -- either not yet settled, or running
     /// with <see cref="Stage.Cuts"/> or <see cref="Stage.SetsAlpha"/>? Used by <see cref="AlloyRenderer.DbDecal"/>
     /// so a content pair that computes alpha or discards in its own fragment half stays out of the plain decal layer.</summary>
-    internal static bool MayAlterAlpha(int feat)
-        => Of(feat) is { } s && (!Settled(s) || (s.P.Fwd != 0 && (s.Cuts || s.SetsAlpha)));
+    internal static bool MayAlterAlpha(int feat) => VerdictOf(feat).MayAlterAlpha != 0;
 
     /// <summary>Off-device only: settle a registered content pair with explicit facts for self-checks.</summary>
     internal static void SelfCheckSettle(int feat, bool vsStock, bool cuts, bool setsAlpha, bool plain = false, bool failed = false,
@@ -309,32 +324,32 @@ internal static unsafe class ContentPrograms
     {
         if (Of(feat) is not { } s) return;
         bool wasSetsAlpha = s.SetsAlpha;
-        bool noDef = forwardOnly || writesDepth;
-        bool ownDepth = cuts || setsAlpha || !vsStock || writesDepth;
+        RustP17AcSettlePlan plan = RustHost.P17AcContentSettlePlan(
+            vsStock, cuts, setsAlpha, plain, failed, writesDepth, forwardOnly);
         s.VsStock = vsStock;
-        s.Moves = !vsStock;
+        s.Moves = plan.Moves != 0;
         s.Plain = plain;
         s.Failed = failed;
         s.Cuts = cuts;
         s.WritesDepth = writesDepth;
         s.SetsAlpha = setsAlpha;
-        s.ForwardOnly = noDef;
-        s.P = plain || failed ? new ProgramSet() : new ProgramSet
+        s.ForwardOnly = plan.NoDef != 0;
+        s.P = new ProgramSet
         {
-            Fwd = VkReady,
-            Def = noDef ? 0 : VkReady,
-            Depth = ownDepth ? VkReady : 0,
-            Cast = ownDepth ? VkReady : 0,
-            CastLayer = ownDepth ? VkReady : 0,
+            Fwd = plan.Fwd,
+            Def = plan.Def,
+            Depth = plan.Depth,
+            Cast = plan.Cast,
+            CastLayer = plan.CastLayer,
         };
-        s.Epoch++;
+        s.Epoch = RustHost.P17AcEpochBump(s.Epoch);
         NoteSettled();
         if (wasSetsAlpha != setsAlpha) Db.DrawRecipe.MaterialLanded();
     }
 
     /// <summary>Is the depth this pair's parts write its OWN -- its vertex half places them, or its fragment half cuts
     /// them or writes <c>gl_FragDepth</c> -- so the plain prepass and casters cannot stand in for it?</summary>
-    internal static bool OwnDepth(int feat) => Of(feat) is { P.Fwd: not 0 } s && (s.Cuts || s.SetsAlpha || s.Moves || s.WritesDepth);
+    internal static bool OwnDepth(int feat) => VerdictOf(feat).OwnDepth != 0;
 
     /// <summary>Does the pair read the engine's PLT scheme feed? Its records then carry the wearer's palette rows.</summary>
     internal static bool ReadsPlt(int feat) => Of(feat) is { FactsRead: true, ReadsPlt: true };
@@ -343,11 +358,11 @@ internal static unsafe class ContentPrograms
     internal static bool NoKeyhole(int feat) => Of(feat) is { P.Fwd: not 0, NoKeyhole: true };
 
     /// <summary>Has this pair a deferred twin to draw its opaque and cutout batches through?</summary>
-    internal static bool HasDeferred(int feat) => Of(feat) is { P: { Fwd: not 0, Def: not 0 } };
+    internal static bool HasDeferred(int feat) => VerdictOf(feat).HasDeferred != 0;
 
     /// <summary>Has this settled pair no deferred twin, so opaque/cutout world batches run its lean
     /// <see cref="ContentVariant.Forward"/> program with G-buffer writes masked off?</summary>
-    internal static bool IsForwardOnly(int feat) => Of(feat) is { P: { Fwd: not 0, Def: 0 } };
+    internal static bool IsForwardOnly(int feat) => VerdictOf(feat).IsForwardOnly != 0;
 
     /// <summary>The pair's parameter lanes and the layout generation they belong to, for the content-table fill.</summary>
     internal static ContentStage.Param[] Params(int feat) => Of(feat)?.Params ?? [];
@@ -392,7 +407,7 @@ internal static unsafe class ContentPrograms
             }
         }
         s.P = p;
-        s.Epoch++;
+        s.Epoch = RustHost.P17AcEpochBump(s.Epoch);
         NoteSettled();
         if (Renderer.OnVulkan)
         {
@@ -479,9 +494,10 @@ internal static unsafe class ContentPrograms
     internal static List<(string What, string Vs, string Fs, int Slot)> Twins(string vs, string fs, bool forwardOnly, bool ownDepth)
     {
         var list = new List<(string, string, string, int)>();
-        if (!forwardOnly && LitDeferred(fs))
+        byte mask = RustHost.P17AcContentTwinMask(forwardOnly, ownDepth, LitDeferred(fs));
+        if ((mask & RustHost.P17AcTwinDeferred) != 0)
             list.Add(("deferred twin", vs, CX.Alloy.Programs.WithDeferred(fs), 1));
-        if (!ownDepth) return list;
+        if ((mask & RustHost.P17AcTwinDepth) == 0) return list;
         string depthFs = ShaderStages.WithDefine(fs, "CX_DEPTH_ONLY 1");
         list.Add(("depth twin", vs, depthFs, 2));
         string castFs = ShaderStages.WithDefine(depthFs, "CX_CAST 1");
@@ -553,7 +569,7 @@ internal static unsafe class ContentPrograms
         s.FsStock = false;
         s.HostVs = ""; s.HostFs = "";
         s.NatVs = -1; s.NatFs = -1;
-        s.Epoch++;
+        s.Epoch = RustHost.P17AcEpochBump(s.Epoch);
         NoteSettled();
         if (hadSetsAlpha) Db.DrawRecipe.MaterialLanded();
     }
@@ -571,10 +587,8 @@ internal static unsafe class ContentPrograms
     internal static string? WithRegion(string lit, string lib, string mark, string own, string other, string stub)
     {
         string open = ShaderSource.LibMark + lib + "\n", close = ShaderSource.EndMark + lib + "\n";
-        int a = lit.IndexOf(open, StringComparison.Ordinal);
-        int b = a < 0 ? -1 : lit.IndexOf(close, a, StringComparison.Ordinal);
-        if (b < 0) return null;
-        return string.Concat(lit.AsSpan(0, a), mark + own + " " + other + "\n" + stub + "// $VANILLA-END\n", lit.AsSpan(b + close.Length));
+        if (!RustHost.P17AcFindLibRegion(lit, open, close, out int a, out int closeEnd)) return null;
+        return string.Concat(lit.AsSpan(0, a), mark + own + " " + other + "\n" + stub + "// $VANILLA-END\n", lit.AsSpan(closeEnd));
     }
 
     /// <summary>The libraries a content region replaces: the hosts that host nothing.</summary>

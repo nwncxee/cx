@@ -4,6 +4,8 @@ using System.Diagnostics.CodeAnalysis;
 using System.Linq;
 using System.Numerics;
 using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
@@ -16,22 +18,23 @@ namespace CX.Alloy.Seam;
 /// read once at boot); a seam that cannot install turns <see cref="Renderer.On"/> off, and the session runs vanilla.</summary>
 public sealed unsafe class SeamService : IExtenderService
 {
-    /// <summary>The seam's session verdict.</summary>
-    private sealed class SeamBootState
-    {
-        /// <summary>Alloy was requested and the seam stood down. Set on each refusal path, never while installing.</summary>
-        internal bool StoodDown;
-    }
-    private static readonly SeamBootState _boot = new();
-
     /// <summary>Alloy was requested and the seam stood down, so the seam's own boot still reads Alloy as on;
     /// <see cref="Renderer.On"/> reads it.</summary>
-    public static bool StoodDown => _boot.StoodDown;
+    public static bool StoodDown => RustHost.P17SmStoodDown();
 
     /// <summary>First: whether the seam installs is part of <see cref="Renderer.On"/>, which every other service arms on.</summary>
     public int InitOrder => -1;
 
     private static ExtenderLog? _log;
+
+    private static nint QuarantineThunkPtr => (nint)(delegate* unmanaged[Cdecl]<void>)&QuarantineThunk;
+    private static nint PeriodThunkPtr => (nint)(delegate* unmanaged[Cdecl]<void>)&PeriodThunk;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void QuarantineThunk() => Frame();
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void PeriodThunk() => EmitPeriod();
 
     [UnconditionalSuppressMessage("Trimming", "IL2026", Justification = "Assembly is rooted; nothing trimmed.")]
     [UnconditionalSuppressMessage("Trimming", "IL2067", Justification = "Assembly is rooted; parameterless ctors preserved.")]
@@ -49,7 +52,7 @@ public sealed unsafe class SeamService : IExtenderService
             log.Always("seam: the facade self-check FAILED -- the seam will not install and Alloy stands down. The shell layout, "
                      + "the per-OS slot order or the quarantine is wrong on this build, and a seam built on a "
                      + "wrong layout corrupts the game's memory rather than refusing.");
-            _boot.StoodDown = true;
+            RustHost.P17SmSetStoodDown(true);
             return;
         }
 
@@ -84,11 +87,7 @@ public sealed unsafe class SeamService : IExtenderService
         // ControlPartLightColor, which installs a controller rather than poking a field.
         SeamBridge.MaxLightRadius = DbLightSet.MaxRadius;
         SeamBridge.SetPartLightColour = DbLightSet.SetPartColour;
-        SeamBridge.PartArea = static p =>
-        {
-            System.Numerics.Vector3 d = SceneDb.PartBMax[p] - SceneDb.PartBMin[p];
-            return 2f * (d.X * d.Y + d.Y * d.Z + d.Z * d.X);
-        };
+        SeamBridge.PartArea = static p => RustHost.P17SmAabbSurfaceArea(SceneDb.PartBMin[p], SceneDb.PartBMax[p]);
 
         SceneProvider.Log = log;
         SceneProvider.Hooks = hooks;
@@ -111,26 +110,36 @@ public sealed unsafe class SeamService : IExtenderService
         // scene it got from NewCAurScene, so if CX answers one factory and the engine answers the other, the
         // engine dereferences a CX shell as a Gob -- measured: `CGuiMan::Initialize` faults at boot. A mode
         // that is half installed is not a mode, so it stands down with the missing factories named.
-        var absent = new List<string>();
-        foreach (string sym in new[] { SymbolMap.NewCAurObject, SymbolMap.NewCAurString })
+        bool hasNewObject = false, hasNewString = false;
+        foreach (SeamRegistry.Replacement rep in reg.Replacements)
         {
-            bool claimed = false;
-            foreach (SeamRegistry.Replacement rep in reg.Replacements) claimed |= rep.Symbol == sym;
-            if (!claimed) absent.Add(SymbolName(sym));
+            if (rep.Symbol == SymbolMap.NewCAurObject) hasNewObject = true;
+            else if (rep.Symbol == SymbolMap.NewCAurString) hasNewString = true;
         }
-        if (!SceneProvider.SceneHooksInstalled) absent.Add("NewCAurScene/NewCAurCamera (SceneFns)");
-        if (absent.Count > 0)
+        bool hasSceneHooks = SceneProvider.SceneHooksInstalled;
+        RustHost.P17SmFactoryReadiness(
+            selfcheckOk: true,
+            hasNewObj: hasNewObject,
+            hasNewStr: hasNewString,
+            hasSceneHooks: hasSceneHooks,
+            vtablesBuilt: true,
+            out RustSmFactoryReadiness readiness);
+        if (readiness.Ready == 0)
         {
+            var absent = new List<string>();
+            if (!hasNewObject) absent.Add(SymbolName(SymbolMap.NewCAurObject));
+            if (!hasNewString) absent.Add(SymbolName(SymbolMap.NewCAurString));
+            if (!hasSceneHooks) absent.Add("NewCAurScene/NewCAurCamera (SceneFns)");
             log.Always($"seam: no stream answers {string.Join(", ", absent)} -- STANDING DOWN, and Alloy with it: "
                      + "the engine renders. The object and scene factories have to be installed together: the game "
                      + "hands a CX object to whatever scene it was given, and an engine scene would dereference it.");
             foreach (string refusal in reg.Refusals) log.Always("seam: " + refusal);
-            _boot.StoodDown = true;
+            RustHost.P17SmSetStoodDown(true);
             return;
         }
 
         int missing = Facade.Build(reg, log);
-        if (missing < 0) { _boot.StoodDown = true; return; }
+        if (missing < 0) { RustHost.P17SmSetStoodDown(true); return; }
         foreach (Action a in reg.AfterBuild)
         {
             try { a(); }
@@ -154,9 +163,12 @@ public sealed unsafe class SeamService : IExtenderService
         foreach (string refusal in reg.Refusals) log.Always("seam: " + refusal);
         log.Info($"seam: {installed} of {reg.Replacements.Count} engine function(s) replaced, "
                + $"{reg.Refusals.Count} refusal(s), {missing} unimplemented slot(s)");
-        FrameRegistry.Global.Register(FramePhase.PostPresent, 40, Frame, "seam.quarantine", log);
         _log = log;
-        FrameRegistry.Global.Register(FramePhase.PostPresent, 41, Period, "seam.period", log);
+        if (!RustHost.P17SmInit(hooks, QuarantineThunkPtr, PeriodThunkPtr))
+        {
+            FrameRegistry.Global.Register(FramePhase.PostPresent, 40, Frame, "seam.quarantine", log);
+            FrameRegistry.Global.Register(FramePhase.PostPresent, 41, Period, "seam.period", log);
+        }
     }
 
     /// <summary>The engine factory a symbol is, for the stand-down line: the mangled name is not something a
@@ -168,16 +180,17 @@ public sealed unsafe class SeamService : IExtenderService
          : symbol == SymbolMap.NewCAurCamera ? "NewCAurCamera"
          : symbol;
 
-    private static int _periodFrames;
-    private const int PeriodFrames = 600;
-
-    /// <summary>The seam's census, once every <see cref="PeriodFrames"/> frames: the DB tables' live counts
+    /// <summary>The seam's census, once every 600 frames: the DB tables' live counts
     /// beside the shells', the outline's claims, then whatever the seam has REFUSED. A record or claim count
     /// that only grows is a lifetime bug, and this is where it shows.</summary>
     private static void Period()
     {
-        if (++_periodFrames < PeriodFrames) return;
-        _periodFrames = 0;
+        if (!RustHost.P17SmPeriodStep()) return;
+        EmitPeriod();
+    }
+
+    private static void EmitPeriod()
+    {
         // Audited BEFORE the line, so the count it names is one the object table still answers for.
         Highlight.AuditClaims();
         _log?.Info($"[seam] objects={SceneDb.Objects.Live} parts={SceneDb.Parts.Live} scenes={SceneDb.Scenes.Live} "

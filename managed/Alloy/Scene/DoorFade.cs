@@ -45,7 +45,6 @@ internal static unsafe class DoorFade
         public long ObjClock = -1, SceneClock = -1;
         public DbId[] DoorIds = new DbId[32];
         public int DoorCount;
-        public readonly int[] CacheIdxPlus1 = new int[SceneDb.MaxObjects];
         public DoorCacheEntry[] Cache = new DoorCacheEntry[32];
         public int CacheCount;
     }
@@ -104,7 +103,7 @@ internal static unsafe class DoorFade
             long afterMark = SceneDb.Objects.MarkAt(o);
             if (afterMark != oMark)
             {
-                int ci = st.CacheIdxPlus1[o] - 1;
+                int ci = RustHost.P17DbDoorCacheLookup(o);
                 if ((uint)ci < (uint)st.CacheCount)
                 {
                     st.Cache[ci].ObjMark = afterMark;
@@ -119,12 +118,28 @@ internal static unsafe class DoorFade
     {
         if (st.SceneVal != scene.Value)
         {
+            RustHost.P17DbDoorCacheReset(scene.Value);
+            st.CacheCount = 0;
+        }
+        else
+        {
             for (int k = 0; k < st.DoorCount; k++)
             {
-                int prevO = st.DoorIds[k].Index;
-                if ((uint)prevO < (uint)st.CacheIdxPlus1.Length) st.CacheIdxPlus1[prevO] = 0;
+                DbId prevId = st.DoorIds[k];
+                if (!SceneDb.Objects.Valid(prevId))
+                {
+                    int ci = RustHost.P17DbDoorCacheLookup(prevId.Index);
+                    int last = RustHost.P17DbDoorCacheActiveCount() - 1;
+                    if (ci >= 0 && RustHost.P17DbDoorCacheUntrack(prevId.Index))
+                    {
+                        if (ci < last && (uint)last < (uint)st.CacheCount)
+                            st.Cache[ci] = st.Cache[last];
+                        if ((uint)last < (uint)st.CacheCount)
+                            st.Cache[last] = default;
+                        st.CacheCount = RustHost.P17DbDoorCacheActiveCount();
+                    }
+                }
             }
-            st.CacheCount = 0;
         }
         int n = 0, mc = members.Count;
         for (int k = 0; k < mc; k++)
@@ -159,12 +174,17 @@ internal static unsafe class DoorFade
     private static bool CachedLocalBounds(DoorFadeState st, int o, long partsClockNow,
                                           out Vector3 lo, out Vector3 hi, out Vector3 pos, out Quaternion rot, out long oMark)
     {
-        int ci = st.CacheIdxPlus1[o] - 1;
+        int ci = RustHost.P17DbDoorCacheLookup(o);
         if (ci < 0)
         {
-            if (st.CacheCount == st.Cache.Length) Array.Resize(ref st.Cache, st.Cache.Length * 2);
-            ci = st.CacheCount++;
-            st.CacheIdxPlus1[o] = ci + 1;
+            ci = RustHost.P17DbDoorCacheTrack(o);
+            if (ci < 0)
+            {
+                oMark = SceneDb.Objects.MarkAt(o);
+                return LocalBounds(o, out lo, out hi, out pos, out rot);
+            }
+            if (ci >= st.Cache.Length) Array.Resize(ref st.Cache, Math.Max(ci + 1, st.Cache.Length * 2));
+            if (ci >= st.CacheCount) st.CacheCount = ci + 1;
             st.Cache[ci] = default;
         }
         ref DoorCacheEntry c = ref st.Cache[ci];
@@ -244,8 +264,8 @@ internal static unsafe class DoorFade
     }
 
     /// <summary>The engine's clamp, in its order: ceiling at 1 first, then the <c>mindooralpha</c> floor, so a
-    /// floor above 1 wins. Both branches of the original land here.</summary>
-    internal static float Clamp(float alpha, float floor) => MathF.Max(floor, MathF.Min(1f, alpha));
+    /// floor above 1 wins (NaN-safe in Rust).</summary>
+    internal static float Clamp(float alpha, float floor) => RustHost.P17DbDoorClamp(alpha, floor);
 
     /// <summary>One door object's new fade, into the two columns that carry it. The single writer on purpose:
     /// <see cref="SceneDb.HitObjFadeAlpha"/> is what the hit test gates a click on (<c>Gob::HitCheck</c>'s
@@ -302,43 +322,9 @@ internal static unsafe class DoorFade
         return len2 == 0f ? new Vector3(1f, 0f, 0f) : v * (1f / MathF.Sqrt(len2));
     }
 
-    // Outcode bits, in the order BoxIntersect @0x4b7f20 ORs them (0x467f20 disassembly, @0x4b7f20..0x4b7fbc).
-    private const int OutXLo = 0x20, OutXHi = 0x10, OutYLo = 0x08, OutYHi = 0x04, OutZLo = 0x02, OutZHi = 0x01;   // not-an-offset: the engine's own outcode bit values
-
-    /// <summary><c>BoxIntersect(A, B, min, max)</c> @0x4b7f20: which face of the box the segment A-&gt;B
-    /// enters. -1 when A is inside the box, 0 when the segment misses it, else 1..6 for -x, +x, -y, +y, -z,
-    /// +z. Cohen-Sutherland outcodes, a trivial reject on the shared bits, then one slab crossing per outcode
-    /// bit A carries, in x, y, z order -- the first crossing that lands inside the other two spans wins.</summary>
+    /// <summary><c>BoxIntersect(A, B, min, max)</c> @0x4b7f20: delegated to NaN-safe Rust <c>door_box_enter_face</c>.</summary>
     internal static int BoxEnterFace(Vector3 a, Vector3 b, Vector3 min, Vector3 max)
-    {
-        int ca = OutCode(a, min, max);
-        if (ca == 0) return -1;
-        if ((ca & OutCode(b, min, max)) != 0) return 0;
-        if ((ca & OutXLo) != 0 && Crosses(a.X, b.X, min.X, a, b, min, max, 0)) return 1;
-        if ((ca & OutXHi) != 0 && Crosses(a.X, b.X, max.X, a, b, min, max, 0)) return 2;
-        if ((ca & OutYLo) != 0 && Crosses(a.Y, b.Y, min.Y, a, b, min, max, 1)) return 3;
-        if ((ca & OutYHi) != 0 && Crosses(a.Y, b.Y, max.Y, a, b, min, max, 1)) return 4;
-        if ((ca & OutZLo) != 0 && Crosses(a.Z, b.Z, min.Z, a, b, min, max, 2)) return 5;
-        if ((ca & OutZHi) != 0 && Crosses(a.Z, b.Z, max.Z, a, b, min, max, 2)) return 6;
-        return 0;
-    }
-
-    private static int OutCode(Vector3 p, Vector3 min, Vector3 max)
-        => (p.X < min.X ? OutXLo : p.X > max.X ? OutXHi : 0)
-         | (p.Y < min.Y ? OutYLo : p.Y > max.Y ? OutYHi : 0)
-         | (p.Z < min.Z ? OutZLo : p.Z > max.Z ? OutZHi : 0);
-
-    /// <summary>Does the segment cross the <paramref name="axis"/> plane at <paramref name="plane"/> inside
-    /// the box's other two spans?</summary>
-    private static bool Crosses(float pa, float pb, float plane, Vector3 a, Vector3 b,
-                                Vector3 min, Vector3 max, int axis)
-    {
-        float t = (plane - pa) / (pb - pa);
-        Vector3 hit = a + (b - a) * t;
-        return (axis == 0 || (hit.X >= min.X && hit.X <= max.X))
-            && (axis == 1 || (hit.Y >= min.Y && hit.Y <= max.Y))
-            && (axis == 2 || (hit.Z >= min.Z && hit.Z <= max.Z));
-    }
+        => RustHost.P17DbDoorBoxEnterFace(a, b, min, max);
 
     /// <summary>Off-device (run-demo.sh): the fade integrator, the clamp and the face test. All three fail
     /// SILENTLY on the screen -- a wrong face normal picks the wrong side of the door, a wrong clamp order

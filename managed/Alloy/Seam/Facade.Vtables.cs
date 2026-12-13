@@ -23,7 +23,6 @@ public static unsafe partial class Facade
     private static bool _built;
     private static readonly nint[] _table = new nint[6];
     private static readonly nint[] _poison = new nint[6];
-    private static long _unimplementedCalls;
 
     /// <summary>One bit per word of the vtable block, set at the twelve words that are an ADDRESS POINT --
     /// what <see cref="Shell"/> tests a vptr against. A bitmap rather than a scan of <see cref="_table"/> and
@@ -33,8 +32,8 @@ public static unsafe partial class Facade
     /// <summary>Record <paramref name="point"/> as one of ours.</summary>
     private static void PointBit(nint point)
     {
-        int w = (int)((point - _tableBase) >> 3);
-        _pointBits[w >> 6] |= 1UL << (w & 63);
+        if (RustHost.P17SmPointBitCheck(point, _tableBase, TableBytes, _pointBits.Length, out RustSmPointBitCheck pt))
+            _pointBits[pt.WordIndex] |= pt.BitMask;
     }
 
     /// <summary>The address point of <paramref name="t"/>'s built table -- the value a shell's vptr carries.
@@ -59,11 +58,17 @@ public static unsafe partial class Facade
     internal static int Build(SeamRegistry reg, ExtenderLog log, bool census = true)
     {
         if (_built) return 0;
+        if (!RustHost.P17SmVtableSelfCheck(out RustSmVtableValidation vt))
+        {
+            log.Always($"seam: Rust vtable validation failed (table={vt.BadTable}, index={vt.BadIndex}) -- the seam stands down");
+            return -1;
+        }
+        bool isWindows = OperatingSystem.IsWindows();
         IntPtr[] impl = reg.Impls;
         SeamTable[] tables = { SeamTable.Gob, SeamTable.Scene, SeamTable.Camera, SeamTable.StringGob, SeamTable.CAurString, SeamTable.CameraGob };
 
-        int words = 0;
-        foreach (SeamTable t in tables) words += 2 * (2 + SeamVtables.Order(t).Length);   // live + poison twin
+        int words = RustHost.P17SmVtableLayoutWords(isWindows);
+        int liveSlots = RustHost.P17SmVtableLiveSlots(isWindows);
         // Shell's range test is what keeps a block that never existed off the (still empty) point bitmap, so
         // the byte count is the buffer's own and reads as 0 when the take is refused.
         if (!_block.TakeAligned(words, PointAlign))
@@ -131,8 +136,8 @@ public static unsafe partial class Facade
             cursor = pPoint + order.Length;
         }
         _built = true;
-        if (census) log.Info($"seam: {tables.Length} vtables built for {(OperatingSystem.IsWindows() ? "Windows" : "Linux")} slot order, "
-               + $"{words - 2 * tables.Length} slots, {missing} unimplemented, {TableBytes} bytes");
+        if (census) log.Info($"seam: {tables.Length} vtables built for {(isWindows ? "Windows" : "Linux")} slot order, "
+               + $"{liveSlots} slots, {missing} unimplemented, {TableBytes} bytes");
         return missing;
     }
 
@@ -143,10 +148,11 @@ public static unsafe partial class Facade
         _tableBase = 0; _built = false;
         _pointBits = Array.Empty<ulong>();
         Array.Clear(_table);
+        Array.Clear(_poison);
     }
 
     /// <summary>Calls that landed on a slot no stream implemented.</summary>
-    public static long UnimplementedCalls => _unimplementedCalls;
+    public static long UnimplementedCalls => RustHost.P17SmCensusSnapshot().UnimplementedCalls;
 
     /// <summary>The refusal entry point for <paramref name="t"/>'s unimplemented slots.</summary>
     private static nint Refusal(SeamTable t) => t switch
@@ -168,10 +174,10 @@ public static unsafe partial class Facade
 
     private static nint Unimplemented(nint self, SeamTable t)
     {
-        _unimplementedCalls++;
-        if ((_unimplementedCalls & (_unimplementedCalls - 1)) == 0)
+        RustSmPow2Count u = RustHost.P17SmNoteUnimplemented();
+        if (u.ShouldLog != 0)
             Log?.Always($"seam: an unimplemented {t} slot was called on 0x{self:x}; returned zero "
-                      + $"({_unimplementedCalls} so far -- the boot line for {t} names which of its slots are unimplemented)");
+                      + $"({u.Count} so far -- the boot line for {t} names which of its slots are unimplemented)");
         return 0;
     }
 
@@ -180,10 +186,10 @@ public static unsafe partial class Facade
     [UnmanagedCallersOnly]
     private static nint PoisonSret(nint self, nint sret)
     {
-        _unimplementedCalls++;
+        RustSmPow2Count u = RustHost.P17SmNoteUnimplemented();
         if (sret != 0) NativeMemory.Fill((void*)sret, 16, 0);
-        if ((_unimplementedCalls & (_unimplementedCalls - 1)) == 0)
-            Log?.Always($"seam: an unimplemented by-value slot was called on 0x{self:x}; returned zero ({_unimplementedCalls} so far)");
+        if (u.ShouldLog != 0)
+            Log?.Always($"seam: an unimplemented by-value slot was called on 0x{self:x}; returned zero ({u.Count} so far)");
         return sret;
     }
 
@@ -191,9 +197,9 @@ public static unsafe partial class Facade
     [UnmanagedCallersOnly]
     private static Quad PoisonQuad(nint self)
     {
-        _unimplementedCalls++;
-        if ((_unimplementedCalls & (_unimplementedCalls - 1)) == 0)
-            Log?.Always($"seam: an unimplemented by-value slot was called on 0x{self:x}; returned zero ({_unimplementedCalls} so far)");
+        RustSmPow2Count u = RustHost.P17SmNoteUnimplemented();
+        if (u.ShouldLog != 0)
+            Log?.Always($"seam: an unimplemented by-value slot was called on 0x{self:x}; returned zero ({u.Count} so far)");
         return default;
     }
 }

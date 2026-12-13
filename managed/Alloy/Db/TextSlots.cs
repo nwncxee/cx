@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
 using CX.Engine;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -573,12 +574,11 @@ public static partial class TextSlots
         int line = d.Caret.Line;
         if (line < 0 || line >= d.LineCount) return false;
         TextLine l = d.Lines[line];
-        int len = l.Length, col = d.Caret.Column;
-        if (len < col + count) count = len - col;
-        if (count == len) TextObjects.DeleteLine(d, line);
+        RustTextDeletePlan plan = RustHost.P17DbTextDeleteAtCaretClamp(l.Length, d.Caret.Column, count);
+        if (plan.DeleteWholeLine != 0) TextObjects.DeleteLine(d, line);
         else
         {
-            TextObjects.DeleteChars(l, col, count);
+            TextObjects.DeleteChars(l, plan.Start, plan.Count);
             TextObjects.UnWrapLines(d, d.Caret.Line);
         }
         SetCaretColumnPos(id, GetCaretColumnPos(id));
@@ -635,6 +635,7 @@ public static partial class TextSlots
         TextDoc? d = TextObjects.Of(id);
         if (d == null) return false;
         int line = d.Caret.Line;
+        if (line < 0) return false;
         if (line >= d.LineCount)
         {
             // The engine zeroes the column and the x and LEAVES the line where it is.
@@ -642,21 +643,41 @@ public static partial class TextSlots
             d.Caret.X = 0f;
             return true;
         }
-        TextLine l = d.Lines[line];
-        int len = l.Length;
-        if (column < 0)
+        int n = d.LineCount;
+        RustTextCaretWalkResult walk;
+        if (n <= 256)
         {
-            if (!SetCaretLinePos(id, line - 1)) return false;
-            return SetCaretColumnPos(id, column + d.Lines[d.Caret.Line].Length);
+            Span<int> lens = stackalloc int[n];
+            Span<byte> nls = stackalloc byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                TextLine tl = d.Lines[i];
+                lens[i] = tl.Length;
+                nls[i] = tl.Length > 0 && tl.Bytes[tl.Length - 1] == (byte)'\n' ? (byte)1 : (byte)0;
+            }
+            walk = RustHost.P17DbTextCaretColumnWalk(lens, nls, line, column, d.MaxLines);
         }
-        bool past = len < column
-                 || (column == len && column > 0 && l.Bytes[len - 1] == (byte)'\n');
-        if (past)
+        else
         {
-            if (SetCaretLinePos(id, line + 1)) return SetCaretColumnPos(id, column - len);
-            d.Caret.Column = len;
+            int[] lens = new int[n];
+            byte[] nls = new byte[n];
+            for (int i = 0; i < n; i++)
+            {
+                TextLine tl = d.Lines[i];
+                lens[i] = tl.Length;
+                nls[i] = tl.Length > 0 && tl.Bytes[tl.Length - 1] == (byte)'\n' ? (byte)1 : (byte)0;
+            }
+            walk = RustHost.P17DbTextCaretColumnWalk(lens, nls, line, column, d.MaxLines);
         }
-        else d.Caret.Column = column;
+        if (walk.Valid == 0) return false;
+        if (walk.Line != line && !SetCaretLinePos(id, walk.Line)) return false;
+        if (d.Caret.Line >= d.LineCount)
+        {
+            d.Caret.Column = 0;
+            d.Caret.X = 0f;
+            return true;
+        }
+        d.Caret.Column = walk.Col;
         TextObjects.UpdateCaret(d, d.Caret.Line, 1e6f, true);
         TextObjects.Stale(d);
         return true;
@@ -738,8 +759,7 @@ public static partial class TextSlots
     public static unsafe nint ItemArray(TextDoc d)
     {
         int n = d.LineCount;
-        int cap = 4;
-        while (cap < n) cap <<= 1;
+        int cap = RustHost.P17DbTextItemArrayCap(n);
         if (d.ItemCap < cap)
         {
             d.ItemBuf = (nint)NativeMemory.Realloc((void*)d.ItemBuf, (nuint)cap * (nuint)sizeof(nint));
@@ -772,25 +792,15 @@ public static partial class TextSlots
         d.ItemCount = 0;
         if (n > d.LineCount) return false;   // lines changed under the array; it no longer describes them
 
-        nint* a = (nint*)d.ItemBuf;
-        bool moved = false;
-        for (int i = 0; i < n; i++)
-        {
-            nint v = a[i];
-            if (v < 1 || v > n) return false;
-            if (v != i + 1) moved = true;
-        }
-        if (!moved) return false;
+        // Atomically validate the full sentinel permutation (range + uniqueness) in Rust BEFORE mutating d.Lines.
+        RustTextPermVerdict verdict = RustHost.P17DbTextValidatePermutationPtr(d.ItemBuf, n);
+        if (verdict.Valid == 0 || verdict.Moved == 0) return false;
 
+        nint* a = (nint*)d.ItemBuf;
         TextLine[] src = new TextLine[n];
         Array.Copy(d.Lines, src, n);
         for (int i = 0; i < n; i++)
-        {
-            int from = (int)a[i] - 1;
-            if (src[from] == null) return true;   // a duplicate sentinel: refuse the rest of the permutation
-            d.Lines[i] = src[from];
-            src[from] = null!;
-        }
+            d.Lines[i] = src[(int)a[i] - 1];
         return true;
     }
 }

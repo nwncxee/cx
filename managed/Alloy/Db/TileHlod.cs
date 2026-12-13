@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -598,7 +599,7 @@ internal static partial class TileHlod
         for (int slot = 0; slot < ownCount; slot++)
         {
             if (!IsEligible(slot, scene, out int cx, out int cy, out MemberCand cand)) continue;
-            int chunkKey = ((cy + 128) << 8) | (cx + 128);
+            int chunkKey = RustHost.P17DbHlodChunkKeyPack(cx, cy);
             if (!byChunk.TryGetValue(chunkKey, out List<MemberCand>? list))
             {
                 list = new List<MemberCand>(16);
@@ -617,8 +618,7 @@ internal static partial class TileHlod
             List<MemberCand> members = kv.Value;
             if (members.Count < MinChunkMembers) continue;
 
-            int cx = (kv.Key & 0xFF) - 128;
-            int cy = ((kv.Key >> 8) & 0xFF) - 128;
+            if (!RustHost.P17DbHlodChunkKeyUnpack(kv.Key, out int cx, out int cy)) continue;
 
             byMat.Clear();
             for (int i = 0; i < members.Count; i++)
@@ -640,7 +640,7 @@ internal static partial class TileHlod
                 for (int i = 0; i < group.Count; i++)
                 {
                     MemberCand mc = group[i];
-                    if (cur != null && cur.TotalVerts + mc.VertCount > MaxBucketVerts)
+                    if (cur != null && !RustHost.P17DbHlodBucketCanAdd(cur.TotalVerts, mc.VertCount, cur.TotalTris, mc.TriCount))
                     {
                         if (AcceptBucket(cur)) { st.Pending.Add(cur); chunkBuckets++; }
                         cur = null;
@@ -680,7 +680,7 @@ internal static partial class TileHlod
     }
 
     private static bool AcceptBucket(PendingBucket b)
-        => b.TotalTris >= MinChunkTris && (b.Members.Count >= 2 || b.TotalTris >= MinSingleMemberTris);
+        => RustHost.P17DbHlodAcceptBucket(b.Members.Count, b.TotalTris);
 
     private static void StepBuild(HlodState st, DbId scene, bool budgeted)
     {
@@ -1036,7 +1036,7 @@ internal static partial class TileHlod
             float proxyTag = CullPass.EncodeHlod(b.Cx, b.Cy, CullPass.HlodProxy);
             AlloyRenderer.SetSlotHlod(proxySlot, proxyTag);
 
-            int chunkKey = ((b.Cy + 128) << 8) | (b.Cx + 128);
+            int chunkKey = RustHost.P17DbHlodChunkKeyPack(b.Cx, b.Cy);
             if (!chunkLookup.TryGetValue(chunkKey, out int chunkIdx))
             {
                 chunkIdx = st.Chunks.Count;
@@ -1153,11 +1153,7 @@ internal static partial class TileHlod
     }
 
     private static int NextCap(int cur, int need)
-    {
-        int cap = cur == 0 ? 256 : cur;
-        while (cap < need) cap *= 2;
-        return cap;
-    }
+        => RustHost.P17DbHlodNextCap(cur <= 0 ? 256 : cur, need);
 
     private static void EnsureLocalCap(HlodState st, int nv, int ni)
     {

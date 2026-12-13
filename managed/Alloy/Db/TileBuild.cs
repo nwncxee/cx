@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -90,8 +91,7 @@ public static partial class TileBuild
     {
         _gridW = w;
         _gridH = h;
-        _ring = border > 0 ? Math.Min(AreaBorder.Ring, EngineRing) : 0;
-        if (border > 0 && Math.Max(w, h) >= LargeArea) _ring = Math.Min(_ring, LargeRing);
+        _ring = RustHost.P17DbTileRingForArea(w, h, border > 0, AreaBorder.Ring);
     }
 
     /// <summary>An area this many tiles along its longer side keeps only <see cref="LargeRing"/> tiles of
@@ -102,13 +102,11 @@ public static partial class TileBuild
     /// <summary>Ring tiles the engine asked for past <see cref="LargeRing"/>, not placed.</summary>
     private static int _ringSkipped;
 
-    /// <summary>Rings past the trimmed ring, by grid cell: the distance outside the area on the far axis.</summary>
+    /// <summary>Rings past the trimmed ring, by grid cell: overflow-safe check in Rust.</summary>
     private static bool PastRing(Vector3 pos)
     {
         Cell(pos, out int gx, out int gy);
-        int dx = gx < 0 ? -gx : gx >= _gridW ? gx - _gridW + 1 : 0;
-        int dy = gy < 0 ? -gy : gy >= _gridH ? gy - _gridH + 1 : 0;
-        return Math.Max(dx, dy) > _ring;
+        return RustHost.P17DbTilePastRing(gx, gy, _gridW, _gridH, _ring);
     }
 
     /// <summary>The area's tileset height step: <c>CNWTileSet::GetHeightTransition</c> @0x5e10c0, the
@@ -132,15 +130,14 @@ public static partial class TileBuild
 
     /// <summary>The world position of a grid cell, as <c>CNWTile::SetPosition</c> computes it.</summary>
     public static Vector3 CellPos(int gx, int gy, int height)
-        => new(gx * TileSize + TileHalf, gy * TileSize + TileHalf, _heightTransition * height);
-
-    /// <summary>The grid cell a world position names (the inverse of <see cref="CellPos"/>, and the key
-    /// <c>SceneBSPGetTileData</c> resolves a <c>Vector const&amp;</c> with).</summary>
-    public static void Cell(Vector3 p, out int gx, out int gy)
     {
-        gx = (int)MathF.Floor((p.X - TileHalf) / TileSize + 0.5f);
-        gy = (int)MathF.Floor((p.Y - TileHalf) / TileSize + 0.5f);
+        Vector2 xy = RustHost.P17DbTileCellPos(gx, gy);
+        return new(xy.X, xy.Y, _heightTransition * height);
     }
+
+    /// <summary>The grid cell a world position names (the inverse of <see cref="CellPos"/>, NaN-safe in Rust).</summary>
+    public static void Cell(Vector3 p, out int gx, out int gy)
+        => RustHost.P17DbTileCellFromPos(p.X, p.Y, out gx, out gy);
 
     /// <summary>The tile placement at <paramref name="p"/>, or -1. CX's <c>SceneBSPGetTileData</c>.</summary>
     public static int At(DbId scene, Vector3 p)
