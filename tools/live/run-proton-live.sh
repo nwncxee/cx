@@ -8,7 +8,7 @@
 # directory lives inside a throwaway Proton prefix, so the user's saves and nwn.ini are never opened.
 #
 #   tools/live/run-proton-live.sh [--seconds N] [--width W] [--height H] [--cfg k=v]... [--menu] [--out DIR]
-#                                 [--nui | --ladder | --showcase NAME] [--keys 'script']
+#                                 [--stage DIR] [--nui | --ladder | --showcase NAME] [--keys 'script'] [--beside-client]
 #
 # --nui hosts the fixed NUI window module of run-live.sh (tools/live/ladder/cxnui.nss) built into the prefix's user
 # directory; --ladder hosts run-live.sh's verification ladder (tools/live/ladder/cxladder.nss) the same way, and its
@@ -21,12 +21,15 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 # shellcheck source=tools/live/isolate.sh
 . "$ROOT/tools/live/isolate.sh"
+# shellcheck source=tools/live/harness-lib.sh
+. "$ROOT/tools/live/harness-lib.sh"
 NWN_DIR="${NWN_DIR:-$(python3 "$ROOT/tools/paths.py" NWN_DIR)}"
 # shellcheck source=tools/live/proton.sh
 . "$ROOT/tools/live/proton.sh"
 MODULE="The Dark Ranger's Treasure"
-WIDTH=1280; HEIGHT=720; SECONDS_TO_RUN=60; MENU=0; REUSE=0; NUI=0; KEYS=""; KEYS_AT=60; SHOWCASE=""
+WIDTH=1280; HEIGHT=720; SECONDS_TO_RUN=60; MENU=0; REUSE=0; NUI=0; KEYS=""; KEYS_AT=60; SHOWCASE=""; BESIDE_CLIENT=0
 OUT="$ROOT/.scratch/live/proton"
+STAGE_DIR=""
 CFGS=()
 
 while [ $# -gt 0 ]; do
@@ -35,6 +38,7 @@ while [ $# -gt 0 ]; do
         --width)   WIDTH="$2"; shift 2 ;;
         --height)  HEIGHT="$2"; shift 2 ;;
         --out)     OUT="$2"; shift 2 ;;
+        --stage)   STAGE_DIR="$2"; shift 2 ;;
         --module)  MODULE="$2"; shift 2 ;;
         --cfg)     CFGS+=("$2"); shift 2 ;;
         --menu)    MENU=1; shift ;;
@@ -43,22 +47,35 @@ while [ $# -gt 0 ]; do
         --ladder)  NUI=1; MODULE="cxladder"; shift ;;
         --showcase) SHOWCASE="$2"; NUI=1; MODULE="cxshow"; shift 2 ;;
         --keys)    KEYS="$2"; shift 2 ;;
+        --beside-client) BESIDE_CLIENT=1; shift ;;
         *) echo "run-proton-live: unknown option $1" >&2; exit 2 ;;
     esac
 done
 
+STAGE="${STAGE_DIR:-$ROOT/cx-windows-x64}"
 SHOW_DIR="$ROOT/tools/live/showcase"; SHOW_SRC="$SHOW_DIR/$SHOWCASE.nss"
 [ -z "$SHOWCASE" ] || [ -f "$SHOW_SRC" ] || { echo "run-proton-live: no showcase '$SHOWCASE' (needs $SHOW_SRC)" >&2; exit 2; }
 command -v gamescope >/dev/null || { echo "run-proton-live: gamescope not installed" >&2; exit 2; }
 [ -f "$NWN_DIR/bin/win32/nwmain.exe" ] || { echo "run-proton-live: no nwmain.exe under $NWN_DIR/bin/win32" >&2; exit 2; }
 proton_pick || exit 2
-[ -f "$ROOT/cx-windows-x64/version.dll" ] || { echo "run-proton-live: build-win.sh first" >&2; exit 2; }
+[ -f "$STAGE/version.dll" ] || { echo "run-proton-live: build-win.sh first" >&2; exit 2; }
 
 # The machine-wide live lock: one client on this box at a time, Linux or Windows.
 LIVE_LOCK="${XDG_CACHE_HOME:-$HOME/.cache}/cx-build-slots/live.lock"
 mkdir -p "$(dirname "$LIVE_LOCK")"
 exec 9>"$LIVE_LOCK"
+if ! flock -n 9; then
+    echo "run-proton-live: another live run holds $LIVE_LOCK -- waiting for it (up to 40 min)"
+fi
 flock -w 2400 9 || { echo "run-proton-live: waited 40 min for $LIVE_LOCK -- giving up" >&2; exit 2; }
+other_clients=$(running_clients)
+if [ -n "$other_clients" ] && [ "$BESIDE_CLIENT" != 1 ]; then
+    echo "run-proton-live: a client is already running ($other_clients) -- refusing to start a second (pass --beside-client to allow)" >&2
+    exit 2
+fi
+if [ "$BESIDE_CLIENT" = 1 ]; then
+    echo "run-proton-live: beside $(beside_client_note "$other_clients")"
+fi
 
 # --reuse keeps the Proton prefix, which costs a minute to build on every fresh run.
 [ "$REUSE" = 1 ] && [ -d "$OUT/pfx" ] || rm -rf "$OUT"
@@ -81,8 +98,8 @@ for e in "$NWN_DIR"/bin/win32/*; do
     [ "$(basename "$e")" = version.dll ] && continue
     ln -s "$e" "$GAME/bin/win32/$(basename "$e")"
 done
-cp "$ROOT/cx-windows-x64/version.dll" "$GAME/bin/win32/version.dll"
-cp "$ROOT/cx-windows-x64"/*.dll "$GAME/bin/win32/" 2>/dev/null
+cp "$STAGE/version.dll" "$GAME/bin/win32/version.dll"
+cp "$STAGE"/*.dll "$GAME/bin/win32/" 2>/dev/null
 
 # ---- the throwaway prefix, and the cx.cfg inside it -----------------------------------------------
 PFX="$OUT/pfx"; mkdir -p "$PFX"
@@ -210,5 +227,8 @@ esac
 if [ -n "$survivors" ]; then
     echo "run-proton-live: LEFTOVER process(es) outlived the run and were killed [$survivors]"
     verdict=1
+fi
+if [ "$BESIDE_CLIENT" = 1 ]; then
+    echo "run-proton-live: beside $(beside_client_note "$other_clients")"
 fi
 exit $verdict

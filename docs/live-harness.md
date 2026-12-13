@@ -12,7 +12,8 @@ runs the framework in a stub host with no GPU and no engine, cannot tell you.
     tools/live/run-live.sh --ladder                    # the scripted ladder below (70 s)
 
 Options: `--module NAME` `--seconds N` `--cfg 'key=value'` (repeatable) `--out DIR` `--keys SCRIPT`
-`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--ladder` `--camera-mode N` (0 chase, 1 top-down, 2 driving).
+`--char NAME` `--width W` `--height H` `--boot-timeout N` `--min-lit N` `--keep` `--beside-client` `--ladder` `--camera-mode N` (0 chase, 1 top-down, 2 driving).
+`--beside-client` lets a run start when another game client (`nwmain-linux` or `nwmain.exe`) the harness did not launch is already running, such as a developer's own open game. Harness runs still queue on the machine-wide `live.lock`, and only the run's own tagged processes are ever signalled or cleaned up; because the two clients share the GPU, the run notes at start and in `summary.txt` that its timing and perf numbers are not comparable.
 `--move-alias NAME` (repeatable) moves the run's folder for that `nwn.ini` alias (`NWSYNC`, `OVERRIDE`) to `$OUT/moved/` and points
 the alias there, as a player who keeps it off the default drive does. `--stage DIR` runs another staged `cx-linux-x64/`, such as an
 older build as the control for a fix.
@@ -24,7 +25,7 @@ under the player name `CX Harness` when `settings.tml` has none. It is graded as
 A `--keys` step `waitlog:<regex>:<timeout ms>` blocks until a `cx.log` line after the last match matches, so a login with uneven timing waits on the client rather than a guess; a timeout stops the script. `perf-save.sh --connect HOST:PORT --login SCRIPT` measures on a server.
 In a `--connect` run the start camera differs per login, so a fixed `scroll:` can land inside the character or do nothing. Frame a shot with several `hold:Left:700` turns and zoom notches, one shot each. Never send `key:Escape` to close chat: with chat already closed it opens the Options panel over every later shot.
 Exit code 0 is PASS, 1 is FAIL, 2 is a setup problem (no build staged, no client, a client already
-running, a stage built before `tools/live` or the runtime sources changed). It works from any worktree: it runs the `cx-linux-x64/` staged next to it, so build first.
+running without `--beside-client`, a stage built before `tools/live` or the runtime sources changed). It works from any worktree: it runs the `cx-linux-x64/` staged next to it, so build first.
 
 ## NixOS outside the Steam runtime
 
@@ -58,6 +59,7 @@ tools/live/run-proton-live.sh --nui
 ```
 
 `--ladder` and `--showcase NAME` host the same modules as `run-live.sh`, and their marks are in the run's `nwclientLog1.txt`.
+Like `run-live.sh`, `run-proton-live.sh` queues on `live.lock`, refuses by default when `nwmain-linux` or `nwmain.exe` is already running, and accepts `--beside-client` (printing the same perf warning at start and in its summary) and `--stage DIR`.
 Under Proton a shot can read back the frame from before the last one the client presented, so take the pair again before two
 shots that match exactly count as evidence.
 
@@ -438,8 +440,8 @@ on the box, not the mutant.
 
 ## Limits
 
-- **One client at a time.** The harness refuses to start if `nwmain-linux` is already running. Two
-  clients on one GPU make every timing number meaningless, and the box is shared with build agents.
+- **One client at a time.** Both `run-live.sh` and `run-proton-live.sh` refuse to start by default if `nwmain-linux` or `nwmain.exe` is already running. Two
+  clients on one GPU make every timing number meaningless, and the box is shared with build agents. Pass `--beside-client` to opt in beside an open client the harness did not launch (harness runs still queue on `live.lock`, and the run's output and summary mark it as not comparable for perf).
 - **Everything it grades on is a CX log line.** A change that breaks CX logging reads as a FAIL
   regardless of what it drew.
 - **It cannot tell you the picture is right.** It proves the client reached an area, kept presenting
