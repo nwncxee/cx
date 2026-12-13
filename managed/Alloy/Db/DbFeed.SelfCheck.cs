@@ -28,6 +28,7 @@ public static unsafe partial class DbFeed
             ContentSpillRecovery(check);
             VisibleSet(check);
             DrawOrder(check, log);
+            RankOnlyDynFastRoute(check, log);
             RecipeReuse(check);
             ContentDecalPromotion(check);
             ContentBlendedSkinnedCasterSettle(check);
@@ -584,6 +585,52 @@ public static unsafe partial class DbFeed
             check.Expect(AlloyRenderer.DbOrderSelfCheck(log, slots, cls),
                          "the DB draw order holds every seated slot once, grouped by class");
             for (int k = 0; k < 4; k++)
+            {
+                SceneDb.Parts.Free(parts[k]);
+                SceneDb.Objects.Free(objs[k]);
+            }
+            TakeFrame();
+        }
+        finally
+        {
+            AlloyRenderer.DbTableRestore(snap);
+        }
+    }
+
+    /// <summary>Reclassifying movers via <c>OrderIndexMode.RankOnly</c> (texture arrivals, PLT writes) must keep
+    /// <c>_dynList</c> ordered by <c>_orderRank</c> so <c>RoutePartsFromCache</c>'s <c>UseDynFastRoute</c> never
+    /// breaks early and drops or misroutes <c>Opaque</c>/<c>Cutout</c> movers.</summary>
+    private static void RankOnlyDynFastRoute(Checker check, ExtenderLog log)
+    {
+        AlloyRenderer.DbSnapshot snap = AlloyRenderer.DbTableSnapshot();
+        try
+        {
+            ModelDef m = TwoPartModel();
+            var objs = new DbId[6];
+            var parts = new DbId[6];
+            var moverSlots = new int[4];
+            var staticSlots = new int[2];
+            for (int k = 0; k < 6; k++)
+            {
+                objs[k] = SceneDb.Objects.Alloc();
+                parts[k] = SceneDb.Parts.Alloc();
+                SetUp(objs[k], parts[k], m, 1 + (k & 1));
+                if (k < 4) SceneDb.ObjFlags[objs[k].Index] = ObjFlag.None;
+                SceneDb.ObjSphere[objs[k].Index] = new Vector4(k * 12f, 0f, 0f, 1f);
+            }
+            TakeFrame();
+            int seated = 0;
+            for (int k = 0; k < 6; k++)
+            {
+                int s = SceneDb.PartSlot[parts[k].Index];
+                if (s >= 0) seated++;
+                if (k < 4) moverSlots[k] = s;
+                else staticSlots[k - 4] = s;
+            }
+            check.Expect(seated == 6, $"four mover and two static parts seated ({seated})");
+            check.Expect(AlloyRenderer.DbRankOnlyDynRouteSelfCheck(log, moverSlots, staticSlots),
+                         "RankOnly reclassifications keep _dynList ordered and RoutePartsFromCache routes every Opaque/Cutout mover");
+            for (int k = 0; k < 6; k++)
             {
                 SceneDb.Parts.Free(parts[k]);
                 SceneDb.Objects.Free(objs[k]);
