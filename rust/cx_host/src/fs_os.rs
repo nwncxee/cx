@@ -15,6 +15,26 @@ pub struct DirEntry {
     pub mtime_ns: i64,
 }
 
+/// Stable regular-file identity (`(st_dev, st_ino)` on Linux; `(volume_serial, file_index)` on
+/// Windows), preserved across in-directory renames and close/reopen so a logger that closes its
+/// handle between flushes can relocate its own part if another client rotates it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FileIdentity {
+    pub volume: u64,
+    pub index: u64,
+}
+
+#[inline]
+pub fn file_identity_of_path(path: &str) -> Option<FileIdentity> {
+    imp::file_identity_of_path(path)
+}
+
+#[inline]
+pub fn file_identity_of_handle(handle: isize) -> Option<FileIdentity> {
+    imp::file_identity_of_handle(handle)
+}
+
 #[inline]
 pub fn read_file_bytes(path: &str, max_bytes: usize) -> Option<Vec<u8>> {
     imp::read_file_bytes(path, max_bytes)
@@ -198,6 +218,14 @@ mod imp {
         None
     }
 
+    pub fn file_identity_of_path(_path: &str) -> Option<FileIdentity> {
+        None
+    }
+
+    pub fn file_identity_of_handle(_handle: isize) -> Option<FileIdentity> {
+        None
+    }
+
     pub fn create_dir_all(_path: &str) -> bool {
         false
     }
@@ -321,6 +349,32 @@ mod imp {
     impl StatBuf {
         const fn zeroed() -> Self {
             Self { raw: [0u8; 144] }
+        }
+
+        fn st_dev(&self) -> u64 {
+            u64::from_ne_bytes([
+                self.raw[0],
+                self.raw[1],
+                self.raw[2],
+                self.raw[3],
+                self.raw[4],
+                self.raw[5],
+                self.raw[6],
+                self.raw[7],
+            ])
+        }
+
+        fn st_ino(&self) -> u64 {
+            u64::from_ne_bytes([
+                self.raw[8],
+                self.raw[9],
+                self.raw[10],
+                self.raw[11],
+                self.raw[12],
+                self.raw[13],
+                self.raw[14],
+                self.raw[15],
+            ])
         }
 
         fn st_mode(&self) -> u32 {
@@ -512,6 +566,30 @@ mod imp {
 
     pub fn file_mtime_ns(path: &str) -> Option<i64> {
         file_stat(path).map(|(m, _)| m)
+    }
+
+    fn stat_identity(st: StatBuf) -> Option<FileIdentity> {
+        if (st.st_mode() & S_IFMT) != S_IFREG {
+            return None;
+        }
+        let volume = st.st_dev();
+        let index = st.st_ino();
+        if volume == 0 && index == 0 {
+            return None;
+        }
+        Some(FileIdentity { volume, index })
+    }
+
+    pub fn file_identity_of_path(path: &str) -> Option<FileIdentity> {
+        linux_stat(path).and_then(stat_identity)
+    }
+
+    pub fn file_identity_of_handle(handle: isize) -> Option<FileIdentity> {
+        let fd = i32::try_from(handle).ok()?;
+        if fd < 0 {
+            return None;
+        }
+        linux_fstat(fd).and_then(stat_identity)
     }
 
     pub fn create_dir_all(path: &str) -> bool {
@@ -1059,6 +1137,7 @@ mod imp {
         | FILE_NOTIFY_CHANGE_CREATION;
     const GENERIC_READ: u32 = 0x8000_0000;
     const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_READ_ATTRIBUTES: u32 = 0x0000_0080;
     const FILE_SHARE_READ: u32 = 1;
     const FILE_SHARE_WRITE: u32 = 2;
     const FILE_SHARE_DELETE: u32 = 4;
@@ -1144,6 +1223,16 @@ mod imp {
         fn size(&self) -> u64 {
             let hi = u32::from_le_bytes([self.raw[32], self.raw[33], self.raw[34], self.raw[35]]);
             let lo = u32::from_le_bytes([self.raw[36], self.raw[37], self.raw[38], self.raw[39]]);
+            ((hi as u64) << 32) | (lo as u64)
+        }
+
+        fn volume_serial(&self) -> u32 {
+            u32::from_le_bytes([self.raw[28], self.raw[29], self.raw[30], self.raw[31]])
+        }
+
+        fn file_index(&self) -> u64 {
+            let hi = u32::from_le_bytes([self.raw[44], self.raw[45], self.raw[46], self.raw[47]]);
+            let lo = u32::from_le_bytes([self.raw[48], self.raw[49], self.raw[50], self.raw[51]]);
             ((hi as u64) << 32) | (lo as u64)
         }
     }
@@ -1494,6 +1583,50 @@ mod imp {
 
     pub fn file_mtime_ns(path: &str) -> Option<i64> {
         file_stat(path).map(|(m, _)| m)
+    }
+
+    pub fn file_identity_of_handle(handle: isize) -> Option<FileIdentity> {
+        if handle == 0 || handle == INVALID_HANDLE_VALUE {
+            return None;
+        }
+        if unsafe { GetFileType(handle) } != FILE_TYPE_DISK {
+            return None;
+        }
+        let mut info = Win32ByHandleFileInfo::zeroed();
+        if unsafe { GetFileInformationByHandle(handle, &mut info) } == 0 {
+            return None;
+        }
+        if (info.attrs() & FILE_ATTRIBUTE_DIRECTORY) != 0 {
+            return None;
+        }
+        let volume = info.volume_serial() as u64;
+        let index = info.file_index();
+        if volume == 0 && index == 0 {
+            return None;
+        }
+        Some(FileIdentity { volume, index })
+    }
+
+    pub fn file_identity_of_path(path: &str) -> Option<FileIdentity> {
+        let wide = to_wide_long_nul(path);
+        // FILE_READ_ATTRIBUTES queries metadata without claiming read/write/delete share bits, so
+        // it succeeds even when another process holds an exclusive or read-only sharing lock.
+        let h = unsafe {
+            CreateFileW(
+                wide.as_ptr(),
+                FILE_READ_ATTRIBUTES,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                core::ptr::null_mut(),
+                OPEN_EXISTING,
+                FILE_ATTRIBUTE_NORMAL,
+                0,
+            )
+        };
+        if h == INVALID_HANDLE_VALUE || h == 0 {
+            return None;
+        }
+        let _guard = HandleGuard(h);
+        file_identity_of_handle(h)
     }
 
     pub fn create_dir_all(path: &str) -> bool {
@@ -2423,5 +2556,44 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
         let _ = std::fs::remove_dir_all(&target_pack);
+    }
+
+    #[test]
+    fn linux_file_identity_survives_rename_and_rejects_dirs_and_missing() {
+        use std::os::fd::AsRawFd;
+        use std::os::linux::fs::MetadataExt;
+
+        let base = format!("/tmp/cx-file-id-test-{}", crate::clock::monotonic_ticks());
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+
+        let p1 = format!("{base}/cx.log");
+        let p2 = format!("{base}/cx.1.log");
+        std::fs::write(&p1, b"first\n").unwrap();
+        let meta = std::fs::metadata(&p1).unwrap();
+        let expected = FileIdentity {
+            volume: meta.st_dev(),
+            index: meta.st_ino(),
+        };
+
+        assert_eq!(file_identity_of_path(&p1), Some(expected));
+        {
+            let f = std::fs::File::open(&p1).unwrap();
+            assert_eq!(file_identity_of_handle(f.as_raw_fd() as isize), Some(expected));
+        }
+
+        // Rename cx.log -> cx.1.log and create a fresh cx.log: identity follows the original file.
+        std::fs::rename(&p1, &p2).unwrap();
+        std::fs::write(&p1, b"second\n").unwrap();
+        assert_eq!(file_identity_of_path(&p2), Some(expected));
+        let fresh = file_identity_of_path(&p1).expect("new cx.log identity");
+        assert_ne!(fresh, expected);
+
+        // Directories, missing files, and invalid handles return None.
+        assert_eq!(file_identity_of_path(&base), None);
+        assert_eq!(file_identity_of_path(&format!("{base}/missing.log")), None);
+        assert_eq!(file_identity_of_handle(-1), None);
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
