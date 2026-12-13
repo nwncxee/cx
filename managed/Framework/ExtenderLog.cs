@@ -80,22 +80,29 @@ public sealed class ExtenderLog
         WriteQueued();
     }
 
+    private const int RetryInitialMs = 50;
+    private const int RetryMaxMs = 1000;
+
     private static void Drain()
     {
         Affinity.ClearThis();
+        int retryMs = 0;
         while (true)
         {
-            _wake.WaitOne();
-            WriteQueued();
+            if (retryMs > 0) _wake.WaitOne(retryMs);
+            else _wake.WaitOne();
+            bool pending = WriteQueued();
+            retryMs = pending ? (retryMs == 0 ? RetryInitialMs : Math.Min(retryMs * 2, RetryMaxMs)) : 0;
         }
     }
 
-    /// <summary>Write and flush everything queued, on the calling thread: the writer thread's loop, and the
-    /// synchronous paths.</summary>
-    private static void WriteQueued()
+    /// <summary>Write and flush everything queued, closing the OS log handle at the end of the batch. Returns true when
+    /// lines remain buffered because another process temporarily held a sharing lock on the log file.</summary>
+    private static bool WriteQueued()
     {
         lock (_fileLock)
         {
+            long prevPending = _parts.PendingCount;
             long n = 0;
             while (_queue.TryDequeue(out var l))
             {
@@ -104,7 +111,9 @@ public sealed class ExtenderLog
                 n++;
             }
             _parts.Flush();
-            Interlocked.Add(ref _written, n);
+            long settled = n + prevPending - _parts.PendingCount;
+            if (settled > 0) Interlocked.Add(ref _written, settled);
+            return _parts.HasPending;
         }
     }
 
@@ -115,14 +124,27 @@ public sealed class ExtenderLog
     internal static void MoveTo(string dir)
     {
         WriteQueued();
-        lock (_fileLock) _parts.MoveTo(dir);
+        lock (_fileLock)
+        {
+            long prevPending = _parts.PendingCount;
+            _parts.MoveTo(dir);
+            long settled = prevPending - _parts.PendingCount;
+            if (settled > 0) Interlocked.Add(ref _written, settled);
+        }
     }
 
     /// <summary>Everything queued so far onto disk, then cx.log as it stands copied to cx-report.log beside it.</summary>
     internal static LogParts.Saved SaveReport()
     {
         WriteQueued();
-        lock (_fileLock) return _parts.SaveReport();
+        lock (_fileLock)
+        {
+            long prevPending = _parts.PendingCount;
+            LogParts.Saved saved = _parts.SaveReport();
+            long settled = prevPending - _parts.PendingCount;
+            if (settled > 0) Interlocked.Add(ref _written, settled);
+            return saved;
+        }
     }
 
     /// <summary>Wait until every line queued before the call is on disk, or false once the writer has taken longer
@@ -139,6 +161,9 @@ public sealed class ExtenderLog
 
     /// <summary>Lines queued and not yet on disk.</summary>
     internal static long Unwritten => Interlocked.Read(ref _queued) - Interlocked.Read(ref _written);
+
+    /// <summary>Whether the logger currently holds an open OS file handle (off-device checks).</summary>
+    internal static bool IsHandleOpen { get { lock (_fileLock) return _parts.IsHandleOpen; } }
 
     /// <summary>Everything queued so far onto disk on the calling thread: the host's last word before it returns.</summary>
     public static void FlushNow() => WriteQueued();
@@ -165,10 +190,12 @@ public sealed class ExtenderLog
         string mark = $"ExtenderLog.SelfCheck: on disk before return {Environment.TickCount64}";
         log.AlwaysNow(mark);
         bool now = TailHas(mark);
-        log.Info(now && tapped && flushed && honest ? "ExtenderLog.SelfCheck: passed"
+        bool released = !IsHandleOpen;
+        log.Info(now && tapped && flushed && honest && released ? "ExtenderLog.SelfCheck: passed"
                  : !honest ? "ExtenderLog.SelfCheck: FAILED -- the log flush said done while the held writer had a line to write"
                  : !flushed ? $"ExtenderLog.SelfCheck: FAILED -- the log flush gave up with {Unwritten} line(s) not yet written"
                  : !tapped ? $"ExtenderLog.SelfCheck: FAILED -- a tapped log heard [{string.Join("|", heard)}]"
+                 : !released ? "ExtenderLog.SelfCheck: FAILED -- the log handle stayed open after Flush"
                  : "ExtenderLog.SelfCheck: FAILED -- an AlwaysNow line was not in the file when the call returned");
     }
 
@@ -177,7 +204,9 @@ public sealed class ExtenderLog
     {
         try
         {
-            using var f = new FileStream(_parts.PathOf(0), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            string path;
+            lock (_fileLock) path = _parts.ActivePath;
+            using var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             f.Seek(Math.Max(0, f.Length - 8192), SeekOrigin.Begin);
             return new StreamReader(f).ReadToEnd().Contains(text, StringComparison.Ordinal);
         }

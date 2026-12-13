@@ -72,6 +72,50 @@ pub unsafe extern "C" fn cxrs_log_keep_tail_start(ptr: *const u8, len: usize) ->
     keep_tail_start(bytes)
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fs_file_id_path(
+    path_ptr: *const u8,
+    path_len: usize,
+    out_volume: *mut u64,
+    out_index: *mut u64,
+) -> u8 {
+    let bytes = unsafe { slice_or_empty(path_ptr, path_len) };
+    if bytes.is_empty() {
+        return 0;
+    }
+    let Ok(path) = core::str::from_utf8(bytes) else {
+        return 0;
+    };
+    let Some(id) = cx_host::fs_os::file_identity_of_path(path) else {
+        return 0;
+    };
+    if !out_volume.is_null() {
+        unsafe { *out_volume = id.volume };
+    }
+    if !out_index.is_null() {
+        unsafe { *out_index = id.index };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fs_file_id_handle(
+    handle: isize,
+    out_volume: *mut u64,
+    out_index: *mut u64,
+) -> u8 {
+    let Some(id) = cx_host::fs_os::file_identity_of_handle(handle) else {
+        return 0;
+    };
+    if !out_volume.is_null() {
+        unsafe { *out_volume = id.volume };
+    }
+    if !out_index.is_null() {
+        unsafe { *out_index = id.index };
+    }
+    1
+}
+
 // ---- Image Identity ----
 
 #[unsafe(no_mangle)]
@@ -1067,6 +1111,9 @@ mod tests {
 
             assert_eq!(cxrs_log_utf8_trunc_len("x😀".as_bytes().as_ptr(), 5, 4), 1);
             assert_eq!(cxrs_log_keep_tail_start(b"abc\ndef".as_ptr(), 7), 4);
+            let (mut vol, mut idx) = (0u64, 0u64);
+            assert_eq!(cxrs_fs_file_id_path(core::ptr::null(), 0, &mut vol, &mut idx), 0);
+            assert_eq!(cxrs_fs_file_id_handle(-1, &mut vol, &mut idx), 0);
             assert_eq!(cxrs_image_is_anon_maps(b"0040-0050 r-xp 00 00:00 0".as_ptr(), 25), 1);
 
             let tsv = b"name\tt\nlinux\tk1\noffset\tC\tf\t0x10\t-\nrva\t_Zsym\t0x20\nlva\tnk_x\t0x40\n";
