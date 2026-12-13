@@ -55,13 +55,13 @@ vec2 CxDisplace(vec2 uv, mat3 tsb, vec3 V, float depth, float screenH, vec2 du1,
     uv += om.x * disp;
     disp *= mul;
     float seg = 1.0 / it;
-    float cur = (1.0 - textureGrad(uHeightTex, uv, du1, du2).r) * seg;
+    float cur = clamp((1.0 - textureGrad(uHeightTex, uv, du1, du2).r) * seg, 0.0, 1.0);
     for (int i = int(it); i > 1; i--)
     {
         float dd = 1.0 - textureGrad(uHeightTex, uv - disp * cur, du1, du2).r - cur;
-        if (dd < 0.0) { dd /= cur; seg *= 0.5; }
+        if (dd < 0.0) { dd /= max(cur, 1e-4); seg *= 0.5; }
         else dd /= max(1.0 - cur, 1e-4);
-        cur += dd * seg;
+        cur = clamp(cur + dd * seg, 0.0, 1.0);
     }
     return mix(start, uv - disp * cur, smoothstep(0.5, 4.0, steps));
 }
@@ -111,7 +111,7 @@ void main()
     // Every explicit derivative BEFORE the first discard: a killed lane leaves its quad neighbours' dFdx
     // undefined, and the anchor and keyhole discards below are per-fragment.
     float aoSlope = fwidth(gl_FragCoord.z);
-    float aaKernel = CxSpecAAKernel(normalize(vNrm));
+    float aaKernel = CxSpecAAKernel(CxFaceNormal(vNrm, true));
     vec3 dp1 = dFdx(vWorld), dp2 = dFdy(vWorld);
     vec2 du1 = dFdx(vUV), du2 = dFdy(vUV);
     CxDraw d = uDraw[vDraw];
@@ -204,11 +204,12 @@ void main()
         // gets mirrored UVs right for free.
         vec3 T, B;
         float inv;
-        if (vTan.w != 0.0)
+        float tanL2 = dot(vTan.xyz, vTan.xyz);
+        if (vTan.w != 0.0 && tanL2 > 1e-12)
         {
             // SetupTSB, inc_transform.shd:206-217: the tangent normalised and no more, the handedness on the
             // BITANGENT alone, which works out to +dP/dv, the axis the derivative frame below builds.
-            T = normalize(vTan.xyz);
+            T = vTan.xyz * inversesqrt(tanL2);
             B = cross(N, T) * vTan.w;
             inv = 1.0;
         }
@@ -265,7 +266,9 @@ void main()
             // choice actually moves, matches vanilla UNFLIPPED (+0.50 against +0.34, and the gap
             // widens the more the flip matters). Which is what the RE says too -- SetupTSB's
             // bitangent works out to +dP/dv, the same axis the frame below builds.
-            N = normalize(mat3(T * inv, B * inv, N) * nm);
+            vec3 nPert = mat3(T * inv, B * inv, N) * nm;
+            float nL2 = dot(nPert, nPert);
+            if (nL2 > 1e-12) N = nPert * inversesqrt(nL2);
         }
     }
     // inc_material.shd:312: the surface fade every light takes (cx_lightfrag), on any surface of an _nm stage, which
@@ -469,7 +472,8 @@ void main()
     if (uViz != 30 && CxHostSurface(feat))
     {
         albedo = FragmentColor.rgb;
-        N = normalize(vFragmentNormal);
+        float hL2 = dot(vFragmentNormal, vFragmentNormal);
+        if (hL2 > 1e-12) N = vFragmentNormal * inversesqrt(hL2);
         pbr = vec3(fSpecularity, fRoughness, fMetallicness);
 #ifdef CX_CONTENT_PROGRAM
         // the reflectivity is the stage's to set, as its colour is: the legacy reflection follows what it left

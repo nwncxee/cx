@@ -64,7 +64,7 @@ layout(std430, binding = 14) buffer CxDeferredStats { uint uDefStats[]; };
 const uint CX_SH_TILE_CAP = 128u;
 const float CX_SH_TILE_SLACK = 1e-3;
 
-shared uint sDrop, sMinZ, sMaxZ, sZMask, sShCount, sAnyUnbaked;
+shared uint sDrop, sMinZ, sMaxZ, sZMask, sShCount;
 shared vec4 sShPosR[CX_SH_TILE_CAP];
 shared vec4 sShLinRW[CX_SH_TILE_CAP];
 shared uint sShMeta[CX_SH_TILE_CAP];
@@ -91,7 +91,8 @@ void CxShTileBox(out vec3 lo, out vec3 hi)
 }
 
 /// <see cref="CxPointLight"/> reading pre-linearized colour and reach cutoff from the workgroup cache.
-bool CxShPointLight(vec4 pr, vec4 linRW, vec3 worldPos, vec3 N,
+/// <paramref name="conePad"/> widens the facing check by CX_SH_CONE_SIN at half resolution while leaving ndlRaw exact.
+bool CxShPointLight(vec4 pr, vec4 linRW, vec3 worldPos, vec3 N, float conePad,
                     out vec3 c, out float att, out float f2, out float ndlRaw, out float ndl)
 {
     c = vec3(0.0); att = 0.0; f2 = 0.0; ndlRaw = 0.0; ndl = 0.0;
@@ -122,12 +123,13 @@ bool CxShPointLight(vec4 pr, vec4 linRW, vec3 worldPos, vec3 N,
     vec3 L = d * invD;
     ndlRaw = dot(N, L);
     float s = uWrap <= 0.0 ? 0.0 : clamp(uWrap * uFalloff.y * invD, 0.0, 1.0);
-    ndl = CxWrap(ndlRaw, max(s, uWrapN)) * CxSurfFade(L);
+    float surfFade = cxSurfFade.w > 0.0 ? clamp((dot(cxSurfFade.xyz, L) + conePad) * cxSurfFade.w, 0.0, 1.0) : 1.0;
+    ndl = CxWrap(ndlRaw + conePad, max(s, uWrapN)) * surfFade;
     return true;
 }
 
 /// <see cref="CxShRank"/> reading only cube-casting lights pre-culled and pre-linearized in shared memory.
-uint CxShRankTile(vec3 worldPos, vec3 N, float baked, out ivec4 ks, out vec4 kn, out vec4 kw, out float rDrop)
+uint CxShRankTile(vec3 worldPos, vec3 N, float baked, float conePad, out ivec4 ks, out vec4 kn, out vec4 kw, out float rDrop)
 {
     vec4 kf = vec4(CX_RANK_NONE); ks = ivec4(-1); kn = vec4(0.0);
     int kN = CxShadowBudget(CX_SH_MAX);
@@ -140,8 +142,8 @@ uint CxShRankTile(vec3 worldPos, vec3 N, float baked, out ivec4 ks, out vec4 kn,
         if (baked > 0.5 && (meta & 0x80000000u) != 0u) continue;
         int slot = int(meta & 0x7fffffffu);
         vec3 c; float att, f2, ndlRaw, ndl;
-        if (!CxShPointLight(sShPosR[k], sShLinRW[k], worldPos, N, c, att, f2, ndlRaw, ndl)) continue;
-        if (ndl <= 0.0) continue;
+        if (!CxShPointLight(sShPosR[k], sShLinRW[k], worldPos, N, conePad, c, att, f2, ndlRaw, ndl)) continue;
+        if (!(ndl > 0.0)) continue;
         cand++;
         CxShKeep(slot, ndlRaw, CxLightRank(att, c, f2), kf, ks, kn, k5);
     }
@@ -151,7 +153,7 @@ uint CxShRankTile(vec3 worldPos, vec3 N, float baked, out ivec4 ks, out vec4 kn,
 void main()
 {
     uint lane = gl_LocalInvocationIndex;
-    if (lane == 0u) { sDrop = 0u; sMinZ = 0xffffffffu; sMaxZ = 0u; sZMask = 0u; sShCount = 0u; sAnyUnbaked = 0u; }
+    if (lane == 0u) { sDrop = 0u; sMinZ = 0xffffffffu; sMaxZ = 0u; sZMask = 0u; sShCount = 0u; }
     barrier();
 
     ivec2 r = ivec2(gl_GlobalInvocationID.xy);
@@ -229,7 +231,6 @@ void main()
 #endif
     barrier();
 
-    if (canTile && lane == 0u && (sZMask & 0x01000000u) != 0u) sAnyUnbaked = 1u;
     bool tiled = canTile && sMinZ <= sMaxZ;
     if (tiled)
     {
@@ -288,9 +289,10 @@ void main()
         else
         {
             ivec4 ks; vec4 kn, kw; float rDrop;
+            float conePad = uShRes > 1 ? CX_SH_CONE_SIN : 0.0;
             drop = useTile
-                ? CxShRankTile(worldPos, N, baked, ks, kn, kw, rDrop)
-                : CxShRank(worldPos, N, viewDepth, baked, ks, kn, kw, rDrop);
+                ? CxShRankTile(worldPos, N, baked, conePad, ks, kn, kw, rDrop)
+                : CxShRank(worldPos, N, viewDepth, baked, conePad, ks, kn, kw, rDrop);
             // the reader's bilateral upsample mixes the four interleaved rotations: 16 distinct tap
             // positions per screen 2x2 at half resolution
             vis = CxShTapRecord(ks, kn, kw, rDrop, worldPos, N, onMover, viewDepth, CxShRot(r));

@@ -112,6 +112,66 @@ internal static partial class GpuGolden
             }
         }
         vk.Destroy(pipe);
+        ParallaxPeakSelfCheck(vk, check, log, march, steps);
+    }
+
+    /// <summary>Regression golden for <c>CxDisplace</c> on height maps that reach 1.0 next to 0.96: the march must
+    /// keep <c>cur</c> within [0, 1] without dividing by zero or marching backwards above the surface.</summary>
+    private static void ParallaxPeakSelfCheck(VkBackend vk, Checker check, ExtenderLog log, string march, string steps)
+    {
+        // Step height field: 1.0 to the left of u = 0.298 (crossed during the -dx march from u = 0.30) and 0.96 elsewhere.
+        string src = Version + "layout(local_size_x = 1) in;\n" + steps
+                   + "float cxH(vec2 p) { return p.x <= 0.298 ? 1.0 : 0.96; }\n"
+                   + "#define textureGrad(t, p, a, b) vec4(cxH(p))\n" + march
+                   + CaseBlocks(DisplaceIn, DisplaceOut) + """
+                     void main()
+                     {
+                         int b = int(gl_WorkGroupID.x) * CX_GOLD_IN, o = int(gl_WorkGroupID.x) * CX_GOLD_OUT;
+                         mat3 tsb = mat3(uIn[b + 2], uIn[b + 3], uIn[b + 4], uIn[b + 5], uIn[b + 6], uIn[b + 7],
+                                         uIn[b + 8], uIn[b + 9], uIn[b + 10]);
+                         vec2 r = CxDisplace(vec2(uIn[b], uIn[b + 1]), tsb, vec3(uIn[b + 11], uIn[b + 12], uIn[b + 13]),
+                                             uIn[b + 14], uIn[b + 15], vec2(0.0), vec2(0.0), vec2(0.0), CxDisplaceCap(2));
+                         uOut[o] = r.x; uOut[o + 1] = r.y;
+                     }
+                     """;
+        PipelineId pipe = vk.CreateCompute(src, "golden parallax peak");
+        check.Expect(!pipe.IsNull, "parallax peak: stage builds");
+        if (pipe.IsNull) return;
+        // Grazing along +T (dx > 0, dy = 0): march moves u in [u0 - dx, u0].
+        // Case 0 starts on h = 0.96 right beside h = 1.0 (old code drove cur < 0, overshooting u > u0).
+        // Case 1 starts directly on h = 1.0 (cur == 0, where unguarded dd / cur divides 0 / 0).
+        DisplaceCase[] peakCases =
+        [
+            new(0.30f, 0.5f, new(1, 0, 0), new(0, 1, 0), new(0, 0, 1), new(0.9848078f, 0f, 0.1736482f), 3f, 1080f),
+            new(0.29f, 0.5f, new(1, 0, 0), new(0, 1, 0), new(0, 0, 1), new(0.9848078f, 0f, 0.1736482f), 3f, 1080f),
+        ];
+        var input = new float[peakCases.Length * DisplaceIn];
+        for (int k = 0; k < peakCases.Length; k++)
+        {
+            DisplaceCase c = peakCases[k];
+            int b = k * DisplaceIn;
+            input[b] = c.U; input[b + 1] = c.V;
+            Lanes(input, b + 2, c.T); Lanes(input, b + 5, c.B); Lanes(input, b + 8, c.N); Lanes(input, b + 11, c.Eye);
+            input[b + 14] = c.Depth; input[b + 15] = c.ScreenH;
+        }
+        float[]? got = RunCases(vk, log, pipe, peakCases.Length, input, peakCases.Length * DisplaceOut, "golden parallax peak");
+        vk.Destroy(pipe);
+        check.Expect(got != null, "parallax peak: dispatches and reads back");
+        if (got == null) return;
+        // Max positive displacement dx for Eye = (0.9848078, 0, 0.1736482): zh = 0.5868241, dx = 0.9848078 * 0.05 * (0.8263518 / zh^2 + 1) ~ 0.1674.
+        const float maxDx = 0.17f;
+        for (int k = 0; k < peakCases.Length; k++)
+        {
+            ReadOnlySpan<float> r = got.AsSpan(k * DisplaceOut, DisplaceOut);
+            float u = r[0], v = r[1];
+            DisplaceCase c = peakCases[k];
+            check.Expect(float.IsFinite(u) && float.IsFinite(v),
+                         FormattableString.Invariant($"parallax peak case {k}: finite UV ({u:G6}, {v:G6})"));
+            check.Expect(u <= c.U + 1e-6f && u >= c.U - maxDx,
+                         FormattableString.Invariant($"parallax peak case {k}: u={u:F6} stays within [{c.U - maxDx:F4}, {c.U:F4}] (no backward cur < 0 overshoot)"));
+            check.Expect(MathF.Abs(v - c.V) <= 1e-6f,
+                         FormattableString.Invariant($"parallax peak case {k}: v={v:F6} unchanged ({c.V:F4})"));
+        }
     }
 
     /// <summary>A direction's three components into the case row at <paramref name="at"/>.</summary>

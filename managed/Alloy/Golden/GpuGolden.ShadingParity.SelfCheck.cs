@@ -88,15 +88,19 @@ internal static partial class GpuGolden
         // 2: normal-mapped at -0.30 past sss 0.25 & snow off -> CxWrap=0, gate=0 (skip shadow)
         // 3: non-normal-mapped at -0.35 with raised sss 0.5 -> CxWrap=0, gate=0.15 > 0 (must sample shadow)
         // 4: normal-mapped at -0.30 with sss off & snow scatter 0.4 -> CxWrap=0, gate=0.10 > 0 (must sample shadow)
+        // 5: normal-mapped with NaN dot -> CxWrap=0 (never 1 via min(NaN, 1)), gate=0
+        // 6: non-normal-mapped with NaN dot & wrap 0.5 -> CxWrap=0, gate=0
         float[] cases =
         [
-            -0.10f, 0f, 1f, 0.25f, sssK,     0f,
-            -0.10f, 0f, 1f, 0.25f, 0f,       0f,
-            -0.30f, 0f, 1f, 0.25f, sssK,     0f,
-            -0.35f, 0f, 0f, 0.50f, sssKWide, 0f,
-            -0.30f, 0f, 1f, 0.25f, 0f,       0.40f,
+            -0.10f, 0f,    1f, 0.25f, sssK,     0f,
+            -0.10f, 0f,    1f, 0.25f, 0f,       0f,
+            -0.30f, 0f,    1f, 0.25f, sssK,     0f,
+            -0.35f, 0f,    0f, 0.50f, sssKWide, 0f,
+            -0.30f, 0f,    1f, 0.25f, 0f,       0.40f,
+            float.NaN, 0f, 1f, 0.25f, sssK,     0.40f,
+            float.NaN, 0.5f, 0f, 0.25f, sssK,   0f,
         ];
-        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, 5, cases, 10, "golden sun shadow gate");
+        float[]? got = pipe.IsNull ? null : RunCases(vk, log, pipe, 7, cases, 14, "golden sun shadow gate");
         vk.Destroy(pipe);
         check.Expect(got != null, "the CxSunShadowGate stage was refused (logged above)");
         if (got == null) return;
@@ -110,5 +114,9 @@ internal static partial class GpuGolden
                      FormattableString.Invariant($"sun shadow gate non-NM wide SSS: wrap={got[6]:F4} gate={got[7]:F4} (expected 0 / 0.15)"));
         check.Expect(got[8] == 0f && MathF.Abs(got[9] - 0.10f) < 1e-4f,
                      FormattableString.Invariant($"sun shadow gate snow scatter band: wrap={got[8]:F4} gate={got[9]:F4} (expected 0 / 0.10)"));
+        check.Expect(got[10] == 0f && got[11] == 0f,
+                     FormattableString.Invariant($"sun shadow gate normal-mapped NaN dot: wrap={got[10]:F4} gate={got[11]:F4} (expected 0 / 0)"));
+        check.Expect(got[12] == 0f && got[13] == 0f,
+                     FormattableString.Invariant($"sun shadow gate wrapped NaN dot: wrap={got[12]:F4} gate={got[13]:F4} (expected 0 / 0)"));
     }
 }

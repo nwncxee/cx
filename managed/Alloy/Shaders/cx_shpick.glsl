@@ -52,7 +52,7 @@ uint CxShFinish(vec4 kf, float k5, int kN, uint cand, inout ivec4 ks, out vec4 k
 /// kept slots (-1 = none or past the budget), <paramref name="kn"/> their raw N.L, <paramref name="kw"/> each
 /// lane's CxShFade weight, <paramref name="rDrop"/> the budget's edge score (0 = nothing dropped) and the return
 /// value the lights the budget left unshadowed (0 with no budget: those take a hardware tap instead).
-uint CxShRank(vec3 worldPos, vec3 N, float viewDepth, float baked,
+uint CxShRank(vec3 worldPos, vec3 N, float viewDepth, float baked, float conePad,
               out ivec4 ks, out vec4 kn, out vec4 kw, out float rDrop)
 {
     uint cl = CxCluster(viewDepth);
@@ -83,7 +83,13 @@ uint CxShRank(vec3 worldPos, vec3 N, float viewDepth, float baked,
         if (CxLightIsStatic(w) && baked > 0.5) continue;   // inPages, as above
         vec3 c, L; float att, f2, ndlRaw, ndl;
         if (!CxPointLight(pr, cs.rgb, worldPos, N, c, L, att, f2, ndlRaw, ndl)) continue;
-        if (ndl <= 0.0) continue;   // facing away: the walk pays for no cube fetch there either
+        if (!(ndl > 0.0) && conePad > 0.0)
+        {
+            float s = uWrap <= 0.0 ? 0.0 : clamp(uWrap * uFalloff.y / max(sqrt(f2) * pr.w, 1e-4), 0.0, 1.0);
+            float surfFade = cxSurfFade.w > 0.0 ? clamp((dot(cxSurfFade.xyz, L) + conePad) * cxSurfFade.w, 0.0, 1.0) : 1.0;
+            ndl = CxWrap(ndlRaw + conePad, max(s, uWrapN)) * surfFade;
+        }
+        if (!(ndl > 0.0)) continue;   // facing away: the walk pays for no cube fetch there either
         cand++;
         CxShKeep(slot, ndlRaw, CxLightRank(att, c, f2), kf, ks, kn, k5);
     }
