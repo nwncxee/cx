@@ -64,6 +64,11 @@ pub mod graphics_infra_p16;
 pub mod null_gl_p16;
 pub mod vk_glsl_p16;
 pub mod vk_backend_p16;
+pub mod alloy_assets_p17;
+pub mod alloy_core_p17;
+pub mod alloy_sims_p17;
+pub mod alloy_seam_p17;
+pub mod alloy_db_p17;
 
 #[cfg(not(any(test, debug_assertions)))]
 mod runtime {
@@ -158,6 +163,39 @@ pub(crate) unsafe fn bytes_from_raw_mut<'a>(ptr: *mut u8, len: usize) -> &'a mut
     } else {
         unsafe { core::slice::from_raw_parts_mut(ptr, len) }
     }
+}
+
+/// True iff byte ranges `[a_ptr, a_ptr + a_bytes)` and `[b_ptr, b_ptr + b_bytes)` do not overlap.
+/// Empty ranges (`a_bytes == 0 || b_bytes == 0`) are always disjoint.
+/// Prevents LLVM `noalias` / Rust `&mut` aliasing UB across raw FFI slice boundaries.
+#[inline]
+pub(crate) fn ranges_disjoint<A, B>(
+    a_ptr: *const A,
+    a_elems: usize,
+    b_ptr: *const B,
+    b_elems: usize,
+) -> bool {
+    if a_elems == 0 || b_elems == 0 || a_ptr.is_null() || b_ptr.is_null() {
+        return true;
+    }
+    let Some(a_bytes) = a_elems.checked_mul(core::mem::size_of::<A>()) else {
+        return false;
+    };
+    let Some(b_bytes) = b_elems.checked_mul(core::mem::size_of::<B>()) else {
+        return false;
+    };
+    if a_bytes == 0 || b_bytes == 0 {
+        return true;
+    }
+    let a_start = a_ptr.addr();
+    let b_start = b_ptr.addr();
+    let Some(a_end) = a_start.checked_add(a_bytes) else {
+        return false;
+    };
+    let Some(b_end) = b_start.checked_add(b_bytes) else {
+        return false;
+    };
+    a_end <= b_start || b_end <= a_start
 }
 
 #[cfg(test)]

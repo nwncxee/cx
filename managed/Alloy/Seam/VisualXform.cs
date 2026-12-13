@@ -29,10 +29,11 @@ public static unsafe class VisualXform
     {
         get
         {
-            if (_zero == 0)
+            int size = Size;
+            if (_zero == 0 && size > 0)
             {
-                void* b = NativeMemory.AlignedAlloc((nuint)Size, 16);
-                if (b != null) { NativeMemory.Fill(b, (nuint)Size, 0); _zero = (nint)b; }
+                void* b = NativeMemory.AlignedAlloc((nuint)size, 16);
+                if (b != null) { NativeMemory.Fill(b, (nuint)size, 0); _zero = (nint)b; }
             }
             return _zero;
         }
@@ -60,8 +61,9 @@ public static unsafe class VisualXform
     /// <c>Gob::SetVisualTransformData</c> does -- ten 0x40-byte field copies then the refresh.</summary>
     public static void Store(nint shell, nint src)
     {
-        if (shell == 0 || src == 0) return;
-        Buffer.MemoryCopy((void*)src, (void*)new Gob(shell).ScaleLerp.Ptr, Size, Size);
+        int size = Size;
+        if (shell == 0 || src == 0 || size <= 0) return;
+        Buffer.MemoryCopy((void*)src, (void*)new Gob(shell).ScaleLerp.Ptr, size, size);
         if (EngineFn.LerpFloatRefresh == null) { Warn(); return; }
         for (int i = 0; i < Count; i++) EngineFn.LerpFloatRefresh(new Gob(shell).VisualLerp(i).Ptr);
     }
@@ -75,21 +77,20 @@ public static unsafe class VisualXform
 
     /// <summary><c>Gob::GetAdjustedScale</c> uses ScaleX ONLY: ScaleY and ScaleZ are read by the game layer,
     /// never folded into the adjusted scale.</summary>
-    public static float Scale(nint shell) => Sample(shell, ScaleX, 1f);
+    public static float Scale(nint shell) => RustHost.P17SmVisualSanitizeScale(Sample(shell, ScaleX, 1f));
 
     /// <summary>The animation-speed multiplier <c>Gob::PlayAnimation</c> samples.</summary>
-    public static float AnimSpeed(nint shell) => Sample(shell, AnimationSpeed, 1f);
+    public static float AnimSpeed(nint shell) => RustHost.P17SmVisualSanitizeScale(Sample(shell, AnimationSpeed, 1f));
 
     /// <summary>The three rotate angles in the engine's own argument order: <c>YawPitchRoll(RotateX, RotateY,
     /// RotateZ)</c>. False when all three are zero, which is the engine's fast path -- the raw orientation is
     /// then the adjusted one, bit for bit.</summary>
     public static bool Angles(nint shell, out float x, out float y, out float z)
-    {
-        x = Sample(shell, RotateX, 0f);
-        y = Sample(shell, RotateY, 0f);
-        z = Sample(shell, RotateZ, 0f);
-        return x != 0f || y != 0f || z != 0f;
-    }
+        => RustHost.P17SmVisualAngles(
+            Sample(shell, RotateX, 0f),
+            Sample(shell, RotateY, 0f),
+            Sample(shell, RotateZ, 0f),
+            out x, out y, out z);
 
     /// <summary>The translate offset, which <c>Gob::GetAdjustedPosition</c> rotates by the RAW orientation (not
     /// the adjusted one) before adding to the raw position.</summary>
@@ -103,15 +104,21 @@ public static unsafe class VisualXform
     {
         lerping = false;
         if (shell == 0 || EngineFn.LerpFloatLerped == null) return;
-        for (int i = 0; i < AnimationSpeed && !lerping; i++)
+        Span<float> cur = stackalloc float[AnimationSpeed];
+        Span<float> end = stackalloc float[AnimationSpeed];
+        var gob = new Gob(shell);
+        for (int i = 0; i < AnimationSpeed; i++)
         {
-            LerpFloat r = new Gob(shell).VisualLerp(i);
-            lerping = r.LerpFloatLerped() != r.Value;
+            LerpFloat r = gob.VisualLerp(i);
+            cur[i] = r.LerpFloatLerped();
+            end[i] = r.Value;
         }
-        Vector3 t = Translate(shell);
-        if (t != Vector3.Zero) pos += Vector3.Transform(t, rot);
-        if (Angles(shell, out float x, out float y, out float z)) rot *= Rotation(x, y, z);
-        scale *= Scale(shell);
+        if (!RustHost.P17SmVisualAdjust(pos, rot, scale, cur, end, out RustSmVisualAdjust res))
+            return;
+        lerping = res.Lerping != 0;
+        pos = new Vector3(res.PosX, res.PosY, res.PosZ);
+        if (res.HasRot != 0) rot *= Rotation(res.RotX, res.RotY, res.RotZ);
+        scale = res.Scale;
     }
 
     private static void Warn()

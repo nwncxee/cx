@@ -28,10 +28,11 @@ internal static unsafe class SeamHit
         // hit handler that casts again), and a single buffer would hand the inner cast's list to the outer
         // one. HitQuery wants a DbId[], so this cannot be a stackalloc -- it is a depth-indexed pool instead,
         // which allocates nothing and is honest about its ceiling.
+        if (!RustHost.P17SmHitRayValid(from, to)) return HitKind.None;
         int depth = _depth;
         if (depth >= MaxDepth)
         {
-            _tooDeep++;
+            RustHost.P17SmNoteHitTooDeep();
             return HitKind.None;
         }
         _depth = depth + 1;
@@ -61,7 +62,7 @@ internal static unsafe class SeamHit
 
             SeamHitState st = _state;
             int effIgnore = q.Objects && ignoreCount > 0 && ignoreList != null ? ignoreCount : 0;
-            bool canMemo = depth == 0 && effIgnore <= MemoMaxIgnore;
+            bool canMemo = RustHost.P17SmHitMemoCanUse(depth, effIgnore);
             WorldStamp stamp = default;
             ulong ignoreHash = 0;
             if (canMemo)
@@ -142,8 +143,9 @@ internal static unsafe class SeamHit
         {
             DbId o = Facade.ObjectId(list[i]);
             if (!SceneDb.Objects.Valid(o)) continue;
-            if (on) bits[o.Index >> 6] |= 1UL << (o.Index & 63);
-            else bits[o.Index >> 6] &= ~(1UL << (o.Index & 63));
+            if (!RustHost.P17SmHitIgnoreBitCoords(o.Index, bits.Length, out RustSmHitIgnoreBitCoords bc)) continue;
+            if (on) bits[bc.Word] |= bc.Mask;
+            else bits[bc.Word] &= ~bc.Mask;
         }
     }
 
@@ -153,8 +155,8 @@ internal static unsafe class SeamHit
     {
         if (n > recorded.Length)
         {
-            int cap = recorded.Length;
-            while (cap < n) cap <<= 1;
+            int cap = RustHost.P17SmHitNextIgnoreCap(recorded.Length, n);
+            if (cap <= 0) return 0;
             recorded = new int[cap];
         }
         int count = 0;
@@ -163,10 +165,9 @@ internal static unsafe class SeamHit
             DbId o = Facade.ObjectId(list[i]);
             if (!SceneDb.Objects.Valid(o)) continue;
             int idx = o.Index;
-            ulong mask = 1UL << (idx & 63);
-            int word = idx >> 6;
-            if ((bits[word] & mask) != 0) continue;
-            bits[word] |= mask;
+            if (!RustHost.P17SmHitIgnoreBitCoords(idx, bits.Length, out RustSmHitIgnoreBitCoords bc)) continue;
+            if ((bits[bc.Word] & bc.Mask) != 0) continue;
+            bits[bc.Word] |= bc.Mask;
             recorded[count++] = idx;
         }
         return count;
@@ -176,22 +177,12 @@ internal static unsafe class SeamHit
     {
         for (int i = 0; i < count; i++)
         {
-            int idx = recorded[i];
-            bits[idx >> 6] &= ~(1UL << (idx & 63));
+            if (RustHost.P17SmHitIgnoreBitCoords(recorded[i], bits.Length, out RustSmHitIgnoreBitCoords bc))
+                bits[bc.Word] &= ~bc.Mask;
         }
     }
 
-    private static ulong HashIgnore(nint* list, int n)
-    {
-        if (n <= 0 || list == null) return 0;
-        ulong h = 14695981039346656037UL;
-        for (int i = 0; i < n; i++)
-        {
-            h ^= unchecked((ulong)list[i].ToInt64());
-            h *= 1099511628211UL;
-        }
-        return h;
-    }
+    private static ulong HashIgnore(nint* list, int n) => RustHost.P17SmHitIgnoreHash(list, n);
 
     private struct WorldStamp
     {
@@ -288,7 +279,7 @@ internal static unsafe class SeamHit
                                  bool hit, in HitResult r)
     {
         MemoSlot s = st.Memo[st.MemoNext];
-        st.MemoNext = (st.MemoNext + 1) & (MemoSlots - 1);
+        st.MemoNext = RustHost.P17SmHitMemoNextSlot(st.MemoNext);
         s.Valid = true;
         s.Stamp = stamp;
         s.Scene = q.Scene;
@@ -305,7 +296,7 @@ internal static unsafe class SeamHit
         {
             if (s.IgnoreBuf.Length < effIgnore)
             {
-                int nextCap = Math.Min(MemoMaxIgnore, Math.Max(64, Math.Max(effIgnore, s.IgnoreBuf.Length * 2)));
+                int nextCap = RustHost.P17SmHitMemoBufCap(s.IgnoreBuf.Length, effIgnore);
                 s.IgnoreBuf = new nint[nextCap];
             }
             for (int i = 0; i < effIgnore; i++) s.IgnoreBuf[i] = ignoreList[i];
@@ -356,8 +347,6 @@ internal static unsafe class SeamHit
     /// <summary>Identical same-state casts answered from <see cref="SeamHit"/>'s memo.</summary>
     internal static long MemoHits => _state.MemoHits;
 
-    private static long _tooDeep;
-
     /// <summary>Nested casts one thread may have in flight. Two is the engine's deepest shape; four is slack.</summary>
     private const int MaxDepth = 4;
     /// <summary><c>g_HitCheckBoxExpansion</c>, the margin <c>CClientExoAppInternal::UpdateCamera</c> @0x63fbb0 sets
@@ -381,5 +370,9 @@ internal static unsafe class SeamHit
     }
 
     /// <summary>Casts refused past <see cref="MaxDepth"/> -- counted, never silent.</summary>
-    internal static string Stats() => _tooDeep == 0 ? "" : $"hit seam: {_tooDeep} casts REFUSED (nested past {MaxDepth})";
+    internal static string Stats()
+    {
+        long tooDeep = RustHost.P17SmCensusSnapshot().HitTooDeep;
+        return tooDeep == 0 ? "" : $"hit seam: {tooDeep} casts REFUSED (nested past {MaxDepth})";
+    }
 }

@@ -50,15 +50,8 @@ internal static class MdlPost
 
     /// <summary><c>Vector::Normalize</c> @0x5b3700, quirks included: a length already within 1e-5 of one is
     /// left ALONE, a zero vector becomes <c>(1,0,0)</c>, and the scale is <c>sqrt(1/len2)</c> rather than
-    /// <c>1/sqrt(len2)</c> -- which rounds differently.</summary>
-    internal static Vector3 Normalize(Vector3 v)
-    {
-        float len2 = v.X * v.X + v.Y * v.Y + v.Z * v.Z;
-        if (len2 == 1f || (len2 >= 0.99999f && len2 <= 1.00001f)) return v;
-        if (len2 == 0f) return new Vector3(1f, 0f, 0f);
-        float s = MathF.Sqrt(1f / len2);
-        return new Vector3(v.X * s, v.Y * s, v.Z * s);
-    }
+    /// <c>1/sqrt(len2)</c> -- which rounds differently. Delegated to Rust with finite-length guards.</summary>
+    internal static Vector3 Normalize(Vector3 v) => MdlAssetsNative.NormalizeVec3(v);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static Vector3 Cross(Vector3 a, Vector3 b) =>
@@ -367,10 +360,25 @@ internal static class MdlPost
 
         // The degenerate purge compacts the face list only; the authored array keeps its length, which the
         // adjacency pass below then indexes in lockstep -- the engine's own misalignment.
-        for (int i = faces.Count - 1; i >= 0; i--)
+        // Compaction is O(F) via the Verus-verified Rust filter (avoiding O(F^2) List.RemoveAt).
+        int rawFaceCount = faces.Count;
+        if (rawFaceCount > 0)
         {
-            FaceDef fd = faces[i];
-            if (fd.V0 == fd.V1 || fd.V1 == fd.V2 || fd.V0 == fd.V2) faces.RemoveAt(i);
+            var fv0 = new int[rawFaceCount];
+            var fv1 = new int[rawFaceCount];
+            var fv2 = new int[rawFaceCount];
+            for (int i = 0; i < rawFaceCount; i++)
+            {
+                FaceDef fd = faces[i];
+                fv0[i] = fd.V0; fv1[i] = fd.V1; fv2[i] = fd.V2;
+            }
+            var keepIdx = new int[rawFaceCount];
+            int kept = MdlAssetsNative.PurgeDegenerateFaces(fv0, fv1, fv2, keepIdx);
+            if (kept < rawFaceCount)
+            {
+                for (int i = 0; i < kept; i++) faces[i] = faces[keepIdx[i]];
+                faces.RemoveRange(kept, rawFaceCount - kept);
+            }
         }
 
         int nv = order.Count;
@@ -614,7 +622,7 @@ internal static class MdlPost
             Array.Resize(ref s.Bones, total);
             for (int k = 0; k < extra.Count; k++) s.Bones[nv + k] = s.Bones[extra[k]];
         }
-        if (s.BoneIndices.Length == nv * 4)
+        if (s.BoneIndices.Length == (long)nv * 4 && (long)total * 4 <= int.MaxValue)
         {
             Array.Resize(ref s.BoneIndices, total * 4);
             for (int k = 0; k < extra.Count; k++)
@@ -647,7 +655,7 @@ internal static class MdlPost
             if (v >= 0 && v < b.Length) b2[i] = b[v];
             if (v >= 0 && v < infl.Length) in2[i] = infl[v];
             for (int j = 0; j < 4; j++)
-                if (v >= 0 && v * 4 + j < bi.Length) bi2[i * 4 + j] = bi[v * 4 + j];
+                if (MdlAssetsNative.SkinBoneSlotIndex(v, j, bi.Length, out int srcIdx)) bi2[i * 4 + j] = bi[srcIdx];
         }
         s.Weights = w2;
         s.Bones = b2;
@@ -759,34 +767,19 @@ internal static class MdlPost
     }
 
     /// <summary>Which faces touch each authored vertex, ascending: <paramref name="at"/> is the start of each
-    /// vertex's run in <paramref name="list"/>. One pass, two arrays, no per-vertex collection.</summary>
+    /// vertex's run in <paramref name="list"/>. Delegated to the Verus-verified Rust CSR builder.</summary>
     private static void BuildTouch(RawFace[] rf, int verts, out int[] at, out int[] list)
     {
-        at = new int[verts + 1];
-        for (int i = 0; i < rf.Length; i++)
-            for (int c = 0; c < 3; c++)
-            {
-                int v = VertOf(rf[i], c);
-                if (v >= 0 && v < verts) at[v + 1]++;
-            }
-        for (int v = 0; v < verts; v++) at[v + 1] += at[v];
-        list = new int[at[verts]];
-        var fill = new int[verts];
-        for (int i = 0; i < rf.Length; i++)
-            for (int c = 0; c < 3; c++)
-            {
-                int v = VertOf(rf[i], c);
-                if (v < 0 || v >= verts) continue;
-                int slot = at[v] + fill[v];
-                // A face that names the same vertex twice is listed once, which is what a scan over all
-                // faces would also see.
-                if (fill[v] != 0 && list[slot - 1] == i) continue;
-                list[slot] = i;
-                fill[v]++;
-            }
-        // Trim each run to what was filled by padding the tail with -1, which Touching skips.
-        for (int v = 0; v < verts; v++)
-            for (int k = at[v] + fill[v]; k < at[v + 1]; k++) list[k] = -1;
+        int fc = rf.Length;
+        var v0 = new int[fc];
+        var v1 = new int[fc];
+        var v2 = new int[fc];
+        for (int i = 0; i < fc; i++) { v0[i] = rf[i].V0; v1[i] = rf[i].V1; v2[i] = rf[i].V2; }
+        if (!MdlAssetsNative.BuildTouch(v0, v1, v2, verts, out at, out list))
+        {
+            at = new int[Math.Max(0, verts) + 1];
+            list = Array.Empty<int>();
+        }
     }
 
     /// <summary>The faces touching <paramref name="v"/>, ascending, or nothing when it is out of range.</summary>
@@ -875,7 +868,9 @@ internal static class MdlPost
     private static Vector3 Uv3(Vector3[] a, int i) => At(a, i);
 
     private static int Bone(SkinDef? s, int v, int k) =>
-        s != null && v >= 0 && v * 4 + k < s.BoneIndices.Length ? s.BoneIndices[v * 4 + k] : 0;
+        s != null && MdlAssetsNative.SkinBoneSlotIndex(v, k, s.BoneIndices.Length, out int idx)
+            ? s.BoneIndices[idx]
+            : 0;
 
     private static float Weight(SkinDef? s, int v, int k)
     {
@@ -886,8 +881,5 @@ internal static class MdlPost
 
     /// <summary><c>GenerateVertexData</c>'s colour packing: <c>0xff000000 | B&lt;&lt;16 | G&lt;&lt;8 | R</c>
     /// with each channel <c>(int)(f * 255 + 0.5) &amp; 0xff</c>.</summary>
-    private static uint Pack(Vector3 c) =>
-        0xFF000000u | ((uint)Round8(c.Z) << 16) | ((uint)Round8(c.Y) << 8) | (uint)Round8(c.X);
-
-    private static int Round8(float f) => (int)(f * 255f + 0.5f) & 0xFF;
+    private static uint Pack(Vector3 c) => MdlAssetsNative.PackColorRgb(c);
 }

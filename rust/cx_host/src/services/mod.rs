@@ -67,6 +67,10 @@ pub mod ui_host;
 pub mod update;
 pub mod frame_pump;
 pub mod null_gl;
+pub mod alloy_assets;
+pub mod alloy_sims;
+pub mod alloy_seam;
+pub mod alloy_db;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
 ///

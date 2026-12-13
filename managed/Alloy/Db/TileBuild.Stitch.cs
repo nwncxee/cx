@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -228,7 +229,10 @@ public static partial class TileBuild
             for (int dx = -1; dx <= 1; dx++)
             {
                 int slot = (dy + 1) * 3 + (dx + 1);
-                int t = (dx == 0 && dy == 0) ? tCenter : At(scene, gx + dx, gy + dy);
+                int t;
+                if (dx == 0 && dy == 0) t = tCenter;
+                else if (!RustHost.P17DbStitchNeighborCoord(gx, gy, dx, dy, out int nx, out int ny)) continue;
+                else t = At(scene, nx, ny);
                 if (t < 0) continue;
                 if (dx == 0 && dy == 0) centerSlot = slot;
                 else neighborTileCount++;
@@ -328,27 +332,26 @@ public static partial class TileBuild
     }
 
     private static bool OnTilePerimeter(Vector3 posW, float minX, float maxX, float minY, float maxY)
-    {
-        if (posW.X < minX - StitchBoundaryEps || posW.X > maxX + StitchBoundaryEps
-            || posW.Y < minY - StitchBoundaryEps || posW.Y > maxY + StitchBoundaryEps)
-            return false;
-
-        return MathF.Abs(posW.X - minX) <= StitchBoundaryEps
-            || MathF.Abs(posW.X - maxX) <= StitchBoundaryEps
-            || MathF.Abs(posW.Y - minY) <= StitchBoundaryEps
-            || MathF.Abs(posW.Y - maxY) <= StitchBoundaryEps;
-    }
+        => RustHost.P17DbStitchOnPerimeter(posW.X - (minX + maxX) * 0.5f, posW.Y - (minY + maxY) * 0.5f, StitchBoundaryEps);
 
     private static long CellKey3D(Vector3 p)
+        => RustHost.P17DbStitchCellKey3D(p.X, p.Y, p.Z, StitchBucketCellSize);
+
+    private static long QuantCellCoord(float v)
     {
-        long ix = (long)MathF.Floor(p.X / StitchBucketCellSize) + (1L << 20);
-        long iy = (long)MathF.Floor(p.Y / StitchBucketCellSize) + (1L << 20);
-        long iz = (long)MathF.Floor(p.Z / StitchBucketCellSize) + (1L << 20);
-        return ((ix & 0x1FFFFFL) << 42) | ((iy & 0x1FFFFFL) << 21) | (iz & 0x1FFFFFL);
+        if (!float.IsFinite(v)) return 1L << 20;
+        float biased = MathF.Floor(v / StitchBucketCellSize) + 1_048_576f;
+        if (!float.IsFinite(biased)) return 1L << 20;
+        if (biased < 0f) return 0L;
+        if (biased > 2_097_151f) return 2_097_151L;
+        return (long)biased;
     }
 
     private static long CellKey3DOffset(long baseIx, long baseIy, long baseIz)
-        => ((baseIx & 0x1FFFFFL) << 42) | ((baseIy & 0x1FFFFFL) << 21) | (baseIz & 0x1FFFFFL);
+        => RustHost.P17DbStitchCellKey3DI64(
+            (int)Math.Clamp(baseIx, 0L, 2_097_151L),
+            (int)Math.Clamp(baseIy, 0L, 2_097_151L),
+            (int)Math.Clamp(baseIz, 0L, 2_097_151L));
 
     private static void RunPass1CoincidentWeld()
     {
@@ -364,9 +367,9 @@ public static partial class TileBuild
             tileSeen[u.TileSlot] = true;
             bool matchedOtherTile = false;
 
-            long baseIx = (long)MathF.Floor(u.WorldPos.X / StitchBucketCellSize) + (1L << 20);
-            long baseIy = (long)MathF.Floor(u.WorldPos.Y / StitchBucketCellSize) + (1L << 20);
-            long baseIz = (long)MathF.Floor(u.WorldPos.Z / StitchBucketCellSize) + (1L << 20);
+            long baseIx = QuantCellCoord(u.WorldPos.X);
+            long baseIy = QuantCellCoord(u.WorldPos.Y);
+            long baseIz = QuantCellCoord(u.WorldPos.Z);
 
             for (long oz = -1; oz <= 1; oz++)
                 for (long oy = -1; oy <= 1; oy++)
@@ -421,9 +424,9 @@ public static partial class TileBuild
             int[] bIdx = np.BoundaryVertIndex;
             for (int k = 0; k + 2 < indices.Length; k += 3)
             {
-                int i0 = (int)indices[k];
-                int i1 = (int)indices[k + 1];
-                int i2 = (int)indices[k + 2];
+                uint u0 = indices[k], u1 = indices[k + 1], u2 = indices[k + 2];
+                if (!RustHost.P17DbStitchValidateTri(u0, u1, u2, bIdx.Length)) continue;
+                int i0 = (int)u0, i1 = (int)u1, i2 = (int)u2;
                 TryAddNeighborEdge(bv, bIdx[i0], bIdx[i1], minX, maxX, minY, maxY, epsVec);
                 TryAddNeighborEdge(bv, bIdx[i1], bIdx[i2], minX, maxX, minY, maxY, epsVec);
                 TryAddNeighborEdge(bv, bIdx[i2], bIdx[i0], minX, maxX, minY, maxY, epsVec);

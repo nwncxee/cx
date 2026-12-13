@@ -1,24 +1,12 @@
 using System;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Physics;
 
 public sealed partial class DanglyRig
 {
-    /// <summary>The slowest spring the solver still tracks, as <c>omega^2</c>. A node authored with no spring
-    /// at all -- tightness 0, or every moving constraint 0 -- would otherwise divide by zero here and never
-    /// return to its rest pose there, so its terms are taken at this floor instead.</summary>
-    private const float MinSpring = 0.25f;
-
-    /// <summary>Ceilings the fixed substep needs: an explicit step diverges once <c>omega * h</c> approaches
-    /// 2, and once <c>2 * zeta * omega * h</c> does. ponytail: both lift together with an implicit solve.</summary>
-    private const float MaxOmega = 120f, MaxZeta = 4f;
-
-    /// <summary>Node units of chain per Swing segment, and the grid the spec bounds it by.</summary>
-    private const float SegmentLength = 0.35f;
-    private const int MaxColumns = 4, MaxSegments = 6, MinSegments = 2;
-
     /// <summary>A Sway shorter than this (node units, anchors to moving centroid) translates: turned, a short
     /// lever amplifies a small tip offset into a large swing of the whole set.</summary>
     private const float MinBendLength = 0.25f;
@@ -29,10 +17,6 @@ public sealed partial class DanglyRig
     /// <summary>Air response per metre (section 5a): cloth, foliage, a body part. Cloth narrower than
     /// <see cref="ClothWidth"/> is cord, heavy for its area, and takes the response in proportion.</summary>
     private const float AirSwing = 1f, AirSway = 0.4f, AirJiggle = 0.1f, ClothWidth = 0.5f;
-
-    /// <summary>The class thresholds: mobility that tracks height is Sway, and what is left is Jiggle when it
-    /// is this well damped.</summary>
-    private const float SwayCorrelation = 0.5f, JiggleZeta = 0.15f;
 
     /// <summary>The authored displacement (node units) that makes a Swing a strand. Worn clothing ships 0.02 to
     /// 0.05 and long hair, braids and tails 0.1 to 0.5, so the line sits between the two.</summary>
@@ -64,14 +48,10 @@ public sealed partial class DanglyRig
         }
         rig.Mobility = mob;
 
-        float tight = float.IsFinite(dn.Tightness) && dn.Tightness > 0f ? dn.Tightness : 0f;
-        float period = float.IsFinite(dn.Period) && dn.Period > 0f ? dn.Period : 0f;
         float disp = float.IsFinite(dn.Displacement) && dn.Displacement > 0f ? dn.Displacement : 0f;
-        float cbar = moving > 0 ? (float)(csum / moving) : 0f;
-        float ct = MathF.Max(cbar * tight, MinSpring / VanillaDangly.StiffnessGain);
-        rig.Omega = MathF.Min(MathF.Sqrt(VanillaDangly.StiffnessGain * ct), MaxOmega);
-        rig.Zeta = MathF.Min(MathF.Min(VanillaDangly.DampingGain * period / (2f * rig.Omega), MaxZeta),
-                             0.5f / (DanglyJoints.SubDt * rig.Omega));
+        RustP17DanglySpringParams sp = RustHost.P17AsDanglyComputeSpring(dn.Tightness, dn.Period, moving, csum);
+        rig.Omega = sp.Omega;
+        rig.Zeta = sp.Zeta;
         if (moving == 0)
         {
             rig.Class = DanglyClass.Static;
@@ -90,10 +70,8 @@ public sealed partial class DanglyRig
         float hangLen = hang.Length();
         hang = hangLen > Tiny ? hang / hangLen : rig.RestDown;
 
-        float corr = HeightCorrelation(mob, pos);
-        rig.Class = corr > SwayCorrelation ? DanglyClass.Sway
-                  : rig.Zeta > JiggleZeta ? DanglyClass.Jiggle
-                  : DanglyClass.Swing;
+        float corr = RustHost.P17AsDanglyHeightCorr(mob, pos);
+        rig.Class = (DanglyClass)RustHost.P17AsDanglyClassify(moving, corr, rig.Zeta);
 
         var grid = new SwingGrid(rig.Class, mob, pos, anchorAt, hang);
         // Nothing to chain down: a moving set on the anchor plane jiggles in place.
@@ -173,22 +151,6 @@ public sealed partial class DanglyRig
         return n;
     }
 
-    /// <summary>Pearson correlation of mobility with node-local height over every vertex; 0 when either is
-    /// constant and the correlation is undefined.</summary>
-    private static float HeightCorrelation(float[] mob, Vector3[] pos)
-    {
-        int n = mob.Length;
-        double sm = 0, sz = 0;
-        for (int i = 0; i < n; i++) { sm += mob[i]; sz += pos[i].Z; }
-        double mm = sm / n, mz = sz / n, cov = 0, vm = 0, vz = 0;
-        for (int i = 0; i < n; i++)
-        {
-            double a = mob[i] - mm, b = pos[i].Z - mz;
-            cov += a * b; vm += a * a; vz += b * b;
-        }
-        return vm > 1e-12 && vz > 1e-12 ? (float)(cov / Math.Sqrt(vm * vz)) : 0f;
-    }
-
     /// <summary>Swing's grid over the moving set: the chain length down the hang axis, the width across its
     /// principal axis, and the column and segment counts those give. One column of one segment for the other
     /// classes, whose single joint is placed by <see cref="Joints"/> instead.</summary>
@@ -218,8 +180,9 @@ public sealed partial class DanglyRig
                 }
             LateralMin = lo;
             Width = MathF.Max(hi - lo, 0f);
-            Columns = Math.Clamp((int)MathF.Round(2f * Width / Length), 1, MaxColumns);
-            Segments = Math.Clamp((int)MathF.Round(Length / SegmentLength), MinSegments, MaxSegments);
+            RustP17DanglyGridPlan plan = RustHost.P17AsDanglyGridPlan(true, Width, Length);
+            Columns = (int)plan.Columns;
+            Segments = (int)plan.Segments;
         }
 
         /// <summary>The column's centre line, as a lateral coordinate.</summary>

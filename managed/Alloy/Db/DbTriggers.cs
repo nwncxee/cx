@@ -59,6 +59,7 @@ internal static unsafe class DbTriggers
         _hooks.Release = hooks.ChainAurPartTriggerReleaseMemory(&OnRelease, 0);
         _hooks.SetHighlight = hooks.ChainAurPartTriggerSetHighlight(&OnSetHighlight, 0);
         _hooks.SetParams = hooks.ChainAurPartTriggerSetHighlightParams(&OnSetParams, 0);
+        RustHost.P17DbTriggerInit(hooks);
         if (_hooks.Create == null || _hooks.Delete == null || _hooks.Release == null)
             log.Always("DbTriggers: a trigger hook did not chain -- area transitions can NOT be hovered in DB mode");
         else if (_hooks.SetHighlight == null || _hooks.SetParams == null)
@@ -101,7 +102,8 @@ internal static unsafe class DbTriggers
         if (Find(t) is not Entry e) return;
         e.Highlighted = on != 0;
         e.Half = half != 0;
-        e.Height = MathF.Abs(height);
+        e.Height = RustHost.P17DbTriggerSanitizeHeight(height);
+        RustHost.P17DbTriggerSetHighlight(t, e.Highlighted);
     }
 
     [UnmanagedCallersOnly]
@@ -122,7 +124,7 @@ internal static unsafe class DbTriggers
     {
         Remove(t);
         var trig = new PartTrigger(t);
-        int n = trig.TriVerts / 3 * 3;
+        int n = RustHost.P17DbTriggerTriVertCount(trig.TriVerts);
         var src = (Vector3*)trig.Tris;
         var e = new Entry { Ptr = t, Scene = scene, Payload = trig.Payload, Tris = new Vector3[src == null ? 0 : n] };
         e.Min = new Vector3(float.MaxValue);
@@ -139,9 +141,10 @@ internal static unsafe class DbTriggers
         for (int i = 0; i < np; i++) e.Outline[i] = pts[i];
         e.Highlighted = trig.Highlighted != 0;
         e.Half = trig.Half != 0;
-        e.Height = MathF.Abs(trig.Height);
+        e.Height = RustHost.P17DbTriggerSanitizeHeight(trig.Height);
         e.Colour = new Vector4(trig.HighlightColour[0], trig.HighlightColour[1], trig.HighlightColour[2], trig.HighlightColour[3]);
         _live.Add(e);
+        RustHost.P17DbTriggerUpsert(t, e.Tris.Length, e.Highlighted);
         _hooks.Version++;
         _created++;
         if (_saidCreate++ < 4)
@@ -160,6 +163,7 @@ internal static unsafe class DbTriggers
 
     private static void Remove(nint t)
     {
+        RustHost.P17DbTriggerRemove(t);
         for (int i = 0; i < _live.Count; i++)
             if (_live[i].Ptr == t) { _live.RemoveAt(i); _hooks.Version++; return; }
     }
@@ -167,11 +171,13 @@ internal static unsafe class DbTriggers
     /// <summary>Off-device: register a prism directly, for the self-check.</summary>
     internal static void AddForCheck(Vector3[] tris, DbId scene, long payload)
     {
-        var e = new Entry { Ptr = -1 - _live.Count, Scene = scene, Payload = payload, Tris = tris };
+        nint synPtr = RustHost.P17DbTriggerNextSyntheticId();
+        var e = new Entry { Ptr = synPtr, Scene = scene, Payload = payload, Tris = tris };
         e.Min = new Vector3(float.MaxValue);
         e.Max = new Vector3(float.MinValue);
         foreach (Vector3 v in tris) { e.Min = Vector3.Min(e.Min, v); e.Max = Vector3.Max(e.Max, v); }
         _live.Add(e);
+        RustHost.P17DbTriggerUpsert(synPtr, tris.Length, false);
         _hooks.Version++;
     }
 
@@ -179,6 +185,7 @@ internal static unsafe class DbTriggers
     {
         if (_live.Count > 0) _hooks.Version++;
         _live.Clear();
+        RustHost.P17DbTriggerClear();
     }
 
     /// <summary>A destroyed scene's prisms leave with it, so a release the hooks never saw does not leave a stale
@@ -186,6 +193,8 @@ internal static unsafe class DbTriggers
     internal static void SceneRevoke(DbId scene)
     {
         int before = _live.Count;
+        for (int i = 0; i < _live.Count; i++)
+            if (_live[i].Scene == scene) RustHost.P17DbTriggerRemove(_live[i].Ptr);
         _live.RemoveAll(e => e.Scene == scene);
         if (_live.Count != before) _hooks.Version++;
         if (_live.Count == before) return;
@@ -198,7 +207,7 @@ internal static unsafe class DbTriggers
     internal static void Cast(in HitQuery q, ref Vector3 to, ref HitResult r)
     {
         _asked++;
-        if ((q.SurfaceMask >> HitQuery.TriggerSurface & 1) == 0) return;
+        if (!RustHost.P17DbTriggerSurfaceAdmits(q.SurfaceMask)) return;
         _askedWithBit++;
         foreach (Entry e in _live)
         {
@@ -220,24 +229,7 @@ internal static unsafe class DbTriggers
         }
     }
 
-    /// <summary>Does the segment cross the triangle (either face)? Moller-Trumbore, bounded to the segment.</summary>
+    /// <summary>Does the segment cross the triangle (either face)? NaN-safe Moller-Trumbore in Rust.</summary>
     internal static bool Segment(Vector3 a, Vector3 b, Vector3 v0, Vector3 v1, Vector3 v2, out Vector3 hit)
-    {
-        hit = default;
-        Vector3 d = b - a, e1 = v1 - v0, e2 = v2 - v0;
-        Vector3 pv = Vector3.Cross(d, e2);
-        float det = Vector3.Dot(e1, pv);
-        if (MathF.Abs(det) < 1e-12f) return false;
-        float inv = 1f / det;
-        Vector3 tv = a - v0;
-        float u = Vector3.Dot(tv, pv) * inv;
-        if (u < -HitTest.EdgeEps || u > 1f + HitTest.EdgeEps) return false;
-        Vector3 qv = Vector3.Cross(tv, e1);
-        float v = Vector3.Dot(d, qv) * inv;
-        if (v < -HitTest.EdgeEps || u + v > 1f + HitTest.EdgeEps) return false;
-        float t = Vector3.Dot(e2, qv) * inv;
-        if (t < 0f || t > 1f) return false;
-        hit = a + d * t;
-        return true;
-    }
+        => RustHost.P17DbTriggerSegmentTri(a, b, v0, v1, v2, HitTest.EdgeEps, out hit);
 }

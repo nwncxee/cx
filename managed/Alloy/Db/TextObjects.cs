@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -328,7 +329,7 @@ public static class TextObjects
     /// <summary>Publish a new pixel grid, moving <see cref="GridGen"/> when it actually changed.</summary>
     public static void SetGuiToPixel(float v)
     {
-        if (!(v > 0f) || v == GuiToPixel) return;
+        if (!RustHost.P17DbTextGuiToPixelValid(v) || v == GuiToPixel) return;
         GuiToPixel = v;
         GridGen++;
     }
@@ -411,7 +412,7 @@ public static class TextObjects
     {
         d.Font = null;
         d.LineCount = 0;
-        d.MaxLines = maxLines < 0 ? 1 << 20 : maxLines;   // the ctor rewrites only a NEGATIVE ceiling
+        d.MaxLines = RustHost.P17DbTextMaxLinesNorm(maxLines);   // the ctor rewrites only a NEGATIVE ceiling
         d.Wrap = maxLines != 1;
         d.ColourCount = 1;
         if (d.Colours.Length < 4) d.Colours = new float[4];
@@ -453,10 +454,9 @@ public static class TextObjects
 
     // ---- layout: the port ----
 
-    /// <summary><c>CAurora::AlignGUIToPixel(float&amp;)</c> @0x436cf0 -- snap to the physical pixel grid. The
-    /// engine's hand-inlined floor agrees with <see cref="MathF.Floor"/> on every input.</summary>
+    /// <summary><c>CAurora::AlignGUIToPixel(float&amp;)</c> @0x436cf0 -- snap to the physical pixel grid (NaN-safe in Rust).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    public static float AlignToPixel(float v) => MathF.Floor(v / GuiToPixel + 0.5f) * GuiToPixel;
+    public static float AlignToPixel(float v) => RustHost.P17DbTextAlignToPixel(v, GuiToPixel);
 
     /// <summary><c>CAurFont::CalculateVisibleStringLengthAndWidth</c> @0x496700: measure <paramref name="l"/>
     /// under <paramref name="maxWidth"/>, writing its visible length, width, height and ascent; with
@@ -516,7 +516,7 @@ public static class TextObjects
     public static int WrapLines(TextDoc d, int at)
     {
         TextFont? f = d.Font;
-        if (f == null) return 0;
+        if (f == null || !RustHost.P17DbTextIndexInBounds(at, d.LineCount)) return 0;
         for (int i = at; ;)
         {
             TextLine l = d.Lines[i];
@@ -551,7 +551,7 @@ public static class TextObjects
     public static void UnWrapLines(TextDoc d, int at)
     {
         TextFont? f = d.Font;
-        if (f == null) return;
+        if (f == null || !RustHost.P17DbTextIndexInBounds(at, d.LineCount)) return;
         TextLine l = d.Lines[at];
         l.Height = 0f; l.Ascent = 0f;
         Measure(f, l, d.MaxWidth, false);
@@ -785,9 +785,9 @@ public static class TextObjects
         for (int i = at; i < d.LineCount - 1; i++) d.Lines[i] = d.Lines[i + 1];
         d.Lines[d.LineCount - 1] = gone;
         d.LineCount--;
-        int top = d.TopLine;
-        if (at < top) { top--; d.TopLine = top; }
-        if (d.LineCount < d.VisibleLines + top) d.VisibleLines = d.LineCount - top;
+        RustTextScrollPlan sc = RustHost.P17DbTextDeleteLineScrollFixup(at, d.LineCount, d.TopLine, d.VisibleLines);
+        d.TopLine = sc.TopLine;
+        d.VisibleLines = sc.VisibleLines;
         Stale(d);
     }
 
@@ -886,20 +886,19 @@ public static class TextObjects
         return pen;
     }
 
-    /// <summary>The caret's blink alpha: <c>0.25*cos(2*pi*t) + 0.75</c>, a 1 s period over [0.5, 1], from
-    /// <c>StringGob::Render</c>'s <c>CExoTimers::GetMillisecondTimer</c> term.</summary>
-    public static float CaretAlpha(uint milliseconds)
-        => (float)(Math.Cos(2.0 * Math.PI * milliseconds / 1000.0) * 0.25 + 0.75);
+    /// <summary>The caret's blink alpha: <c>0.25*cos(2*pi*t) + 0.75</c>, a 1 s period over [0.5, 1].</summary>
+    public static float CaretAlpha(uint milliseconds) => RustHost.P17DbTextCaretAlpha(milliseconds);
 
     // ---- colours ----
 
-    /// <summary><c>StringGob::SetIndexedColor</c> @0x493270: grows the table on demand.</summary>
+    /// <summary><c>StringGob::SetIndexedColor</c> @0x493270: grows the table on demand with overflow guard.</summary>
     public static void SetIndexedColour(TextDoc d, int index, float r, float g, float b, float a)
     {
-        if (index < 0) return;
+        int needLen = RustHost.P17DbTextIndexedColorLen(index);
+        if (needLen == 0) return;
         if (index >= d.ColourCount)
         {
-            if (d.Colours.Length < (index + 1) * 4) Array.Resize(ref d.Colours, (index + 1) * 4);
+            if (d.Colours.Length < needLen) Array.Resize(ref d.Colours, needLen);
             d.ColourCount = index + 1;
         }
         int o = index * 4;

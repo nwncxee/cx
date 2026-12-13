@@ -110,39 +110,30 @@ public static unsafe class SeamShell
     /// ~4 MB held at worst, which buys a detection window of a whole area's worth of destroys.</summary>
     internal const int RingSize = 1024;
 
-    private static readonly nint[,] _ring = new nint[4, RingSize];
-    private static readonly int[] _ringHead = new int[4], _ringTail = new int[4], _ringLive = new int[4];
-
     /// <summary>Shells that retired while the ring was full of blocks still inside their quarantine. Held,
     /// never dropped: the alternative is freeing a block the game may still call through.</summary>
-    public static long Overflowed { get; private set; }
-    private static System.Collections.Generic.List<nint>? _overflow;
-    /// <summary>The blocks <see cref="Held"/> counts, owned until <see cref="DropAll"/>.</summary>
+    public static long Overflowed => RustHost.P17SmCensusSnapshot().Overflowed;
+
+    /// <summary>Distinct destroying game functions already logged on the unmarked path.</summary>
     internal sealed class HeldState
     {
-        internal readonly System.Collections.Generic.List<nint> Blocks = new();
-        internal long Unmarked;
         internal readonly System.Collections.Generic.HashSet<int> Destroyers = new();
     }
-    private static HeldState _held = new();
+    private static readonly HeldState _held = new();
 
     /// <summary>Retired shells whose object was ever in a GUI scene or never in any, and scene shells never
     /// stamped a world scene. GUI code calls through pointers to things it already destroyed, so such a block is never reused
     /// or freed: nothing later, world or GUI, can sit at its address. ponytail: held for the session; a GUI-only pool needs the minter's origin.</summary>
-    public static int Held => _held.Blocks.Count;
+    public static int Held => (int)RustHost.P17SmCensusSnapshot().Held;
 
     /// <summary>Object, text and camera shells retired before their object joined any scene; held with the GUI
     /// ones, since nothing says a GUI pointer does not still reach them.</summary>
-    public static long Unmarked => _held.Unmarked;
-
-    /// <summary>Held shells at which a held set is named loudly, and again at every doubling: about five times
-    /// what one short session reached. Only a log line; a held shell is never freed.</summary>
-    private const long HeldWarnFloor = 4096;
+    public static long Unmarked => RustHost.P17SmCensusSnapshot().Unmarked;
 
     /// <summary>True when a held set that just reached <paramref name="count"/> should be named.</summary>
-    internal static bool HeldRunaway(long count) => count >= HeldWarnFloor && (count & (count - 1)) == 0;
+    internal static bool HeldRunaway(long count) => RustHost.P17SmHeldRunaway(count);
 
-    /// <summary>Name a held set that keeps growing, once per doubling past <see cref="HeldWarnFloor"/>.</summary>
+    /// <summary>Name a held set that keeps growing, once per doubling past 4096.</summary>
     internal static void NoteHeld(string what, long count)
     {
         if (HeldRunaway(count) && !Facade.InSelfCheck)
@@ -155,30 +146,27 @@ public static unsafe class SeamShell
     private const int UnmarkedLines = 64;
 
     /// <summary>The seam's own frame counter, advanced once per published frame by <see cref="Frame"/>.</summary>
-    public static uint FrameNo { get; private set; }
+    public static uint FrameNo => RustHost.P17SmFrameNo();
 
     /// <summary>Shells alive, retired-and-quarantined, and allocation/reuse counts, for the period line.</summary>
-    public static int Live { get; private set; }
-    public static int Quarantined { get; private set; }
-    public static long Allocated { get; private set; }
-    public static long Reused { get; private set; }
+    public static int Live => (int)RustHost.P17SmCensusSnapshot().Live;
+    public static int Quarantined => (int)RustHost.P17SmCensusSnapshot().Quarantined;
+    public static long Allocated => RustHost.P17SmCensusSnapshot().Allocated;
+    public static long Reused => RustHost.P17SmCensusSnapshot().Reused;
     /// <summary>Back-reference arrays the game `realloc`ed onto its own heap and we could not free
     /// (Windows: nwmain statically links its CRT and exports no `free`). Counted, never silent.
     /// ponytail: an `rva` row for the static CRT's `free` in the build file would close it.</summary>
-    public static long ForeignArraysLeaked { get; private set; }
+    public static long ForeignArraysLeaked => RustHost.P17SmCensusSnapshot().ForeignArraysLeaked;
 
     /// <summary>Advance the quarantine clock: called once per published frame.</summary>
     public static void Frame()
     {
-        FrameNo++;
+        RustHost.P17SmFrameAdvance();
         PartShell.Drain();
-        if (_overflow == null || _overflow.Count == 0) return;
-        for (int i = _overflow.Count - 1; i >= 0; i--)
+        while (true)
         {
-            nint b = _overflow[i];
-            if (FrameNo - Head(b)->RetiredAt < QuarantineFrames) continue;
-            _overflow.RemoveAt(i);
-            Quarantined--;
+            nint b = RustHost.P17SmShellPopExpiredOverflow();
+            if (b == 0) break;
             NativeMemory.AlignedFree(Headroom<SeamHeader>.BlockOf(b));
         }
     }
@@ -194,28 +182,15 @@ public static unsafe class SeamShell
     {
         int size = SeamLayout.Size(kind);
         if (size == 0) return 0;
-        int k = (int)kind;
         nint shell = 0;
-        if (_ringLive[k] == RingSize)
-        {
-            nint candidate = _ring[k, _ringTail[k]];
-            SeamHeader* h = Head(candidate);
-            if (FrameNo - h->RetiredAt >= QuarantineFrames)
-            {
-                _ring[k, _ringTail[k]] = 0;
-                _ringTail[k] = (_ringTail[k] + 1) % RingSize;
-                _ringLive[k]--;
-                Quarantined--;
-                shell = candidate;
-                Reused++;
-            }
-        }
+        if (RustHost.P17SmShellTryReuse((byte)kind, out RustSmRingReuseResult reuse))
+            shell = unchecked((nint)reuse.Shell);
         if (shell == 0)
         {
             void* block = NativeMemory.AlignedAlloc((nuint)(Headroom<SeamHeader>.Size + size), 16);
             if (block == null) return 0;
             shell = Headroom<SeamHeader>.PayloadOf(block);
-            Allocated++;
+            RustHost.P17SmShellNoteAlloc();
         }
         NativeMemory.Fill(Headroom<SeamHeader>.BlockOf(shell), (nuint)(Headroom<SeamHeader>.Size + size), 0);
         SeamHeader* head = Head(shell);
@@ -228,7 +203,6 @@ public static unsafe class SeamShell
             new StringGob(shell).SeamStringSub = Facade.Table(SeamTable.CAurString);
         else if (kind == FacadeKind.Camera)
             *(nint*)new CX.Engine.Camera(shell).GobSub = Facade.Table(SeamTable.CameraGob);
-        Live++;
         return shell;
     }
 
@@ -248,65 +222,45 @@ public static unsafe class SeamShell
     /// block's state, so every later call through its vtable takes the poison path.</summary>
     public static void Retire(nint shell)
     {
+        if (shell == 0) return;
         SeamHeader* h = Head(shell);
         if (h->Magic != Magic || h->State != StateLive) return;
+        byte kind = h->Kind;
+        byte scenes = h->Scenes;
         h->State = StateRetired;
         h->RetiredAt = FrameNo;
         h->Reported = 0;
         h->RetiredBy = SeamCallers.Here();
-        Live--;
-        if (h->Kind != (byte)FacadeKind.Scene && h->Scenes == 0) NoteUnmarked(shell, h);
-        if (h->Scenes != InWorld)
-        {
-            _held.Blocks.Add(shell);
-            NoteHeld("facade shells", _held.Blocks.Count);
+        if (!RustHost.P17SmShellRetire(shell, kind, StateLive, scenes, out RustSmRingRetireResult res)
+            || res.Action == RustHost.SmRetireIgnored)
             return;
-        }
-        int k = h->Kind & 3;
-        if (_ringLive[k] == RingSize)
+        if (res.Unmarked != 0) NoteUnmarked(shell, h);
+        switch (res.Action)
         {
-            // The ring is full, so the oldest has to go. Freeing it is only safe once the quarantine has
-            // elapsed FOR IT; when it has not, the ring is full of blocks younger than two frames, which
-            // means more than 1024 shells died in two frames. Then the ring GROWS rather than dropping one
-            // on the floor -- the earlier version wrote the evicted block back at the head and the next line
-            // overwrote that same index with the new shell, leaking it.
-            nint evicted = _ring[k, _ringTail[k]];
-            if (FrameNo - Head(evicted)->RetiredAt >= QuarantineFrames)
-            {
-                _ring[k, _ringTail[k]] = 0;
-                _ringTail[k] = (_ringTail[k] + 1) % RingSize;
-                _ringLive[k]--;
-                Quarantined--;
-                NativeMemory.AlignedFree(Headroom<SeamHeader>.BlockOf(evicted));
-            }
-            else
-            {
-                Overflowed++;
-                if ((Overflowed & (Overflowed - 1)) == 0)
-                    Facade.Log?.Always($"seam: more than {RingSize} {(FacadeKind)k} shells retired inside the "
+            case RustHost.SmRetireHeld:
+                if (res.WarnHeld != 0) NoteHeld("facade shells", Held);
+                break;
+            case RustHost.SmRetireEvictedAndRing:
+                if (res.EvictedShell != 0)
+                    NativeMemory.AlignedFree(Headroom<SeamHeader>.BlockOf(unchecked((nint)res.EvictedShell)));
+                break;
+            case RustHost.SmRetireOverflow:
+                if (res.WarnOverflow != 0)
+                    Facade.Log?.Always($"seam: more than {RingSize} {(FacadeKind)kind} shells retired inside the "
                                      + $"quarantine window -- holding {Overflowed} extra rather than freeing one early");
-                _overflow ??= new System.Collections.Generic.List<nint>();
-                _overflow.Add(shell);
-                Quarantined++;
-                return;
-            }
+                break;
         }
-        _ring[k, _ringHead[k]] = shell;
-        _ringHead[k] = (_ringHead[k] + 1) % RingSize;
-        _ringLive[k]++;
-        Quarantined++;
     }
 
-    /// <summary>Count a retire before any scene join and name the game function that destroyed it, once each.</summary>
+    /// <summary>Name the game function that destroyed an unmarked shell, once each.</summary>
     private static void NoteUnmarked(nint shell, SeamHeader* h)
     {
         HeldState st = _held;
-        st.Unmarked++;
         if (Facade.InSelfCheck || st.Destroyers.Count >= UnmarkedLines || !st.Destroyers.Add(h->RetiredBy)) return;
         var kind = (FacadeKind)h->Kind;
         string name = kind == FacadeKind.Camera ? "" : $" \"{Facade.NameOf(shell)}\"";
         Facade.Log?.Always($"seam: [unmarked] {kind}{name} destroyed by {SeamCallers.Name(h->RetiredBy)} before it "
-                         + $"joined any scene -- held like a GUI shell, never reused ({st.Unmarked} so far)");
+                         + $"joined any scene -- held like a GUI shell, never reused ({Unmarked} so far)");
     }
 
     /// <summary>Is <paramref name="shell"/> one of ours, and live? <paramref name="state"/> tells a retired
@@ -328,32 +282,24 @@ public static unsafe class SeamShell
     /// line prints once per slot and not once per call. 32 groups of logical slots share the word.</summary>
     internal static bool FirstReport(nint shell, int logical)
     {
+        if (shell == 0) return false;
         SeamHeader* h = Head(shell);
-        uint bit = 1u << (logical & 31);
-        if ((h->Reported & bit) != 0) return false;
-        h->Reported |= bit;
-        return true;
+        bool first = RustHost.P17SmFirstReportBit(h->Reported, logical, out uint nextMask);
+        h->Reported = nextMask;
+        return first;
     }
 
-    internal static void NoteForeignArray() => ForeignArraysLeaked++;
+    internal static void NoteForeignArray() => RustHost.P17SmNoteForeignArray();
 
-    /// <summary>Hand every block back at shutdown; the quarantine ring is the only owner left.</summary>
+    /// <summary>Hand every block back at shutdown; the quarantine ring, overflow and held sets are drained in Rust.</summary>
     internal static void DropAll()
     {
-        for (int k = 0; k < 4; k++)
+        while (true)
         {
-            while (_ringLive[k] > 0)
-            {
-                nint b = _ring[k, _ringTail[k]];
-                _ring[k, _ringTail[k]] = 0;
-                _ringTail[k] = (_ringTail[k] + 1) % RingSize;
-                _ringLive[k]--;
-                if (b != 0) NativeMemory.AlignedFree(Headroom<SeamHeader>.BlockOf(b));
-            }
-            _ringHead[k] = 0;
+            nint b = RustHost.P17SmShellDropAllPop();
+            if (b == 0) break;
+            NativeMemory.AlignedFree(Headroom<SeamHeader>.BlockOf(b));
         }
-        foreach (nint b in _held.Blocks) NativeMemory.AlignedFree(Headroom<SeamHeader>.BlockOf(b));
-        _held = new HeldState();
-        Quarantined = 0;
+        _held.Destroyers.Clear();
     }
 }

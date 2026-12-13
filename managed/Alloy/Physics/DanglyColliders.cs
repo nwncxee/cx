@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Physics;
 
@@ -12,15 +13,9 @@ public sealed class DanglyColliders
     /// <summary>Faces one part keeps, and joint-face pairs across them.</summary>
     public const int MaxFaces = 64, MaxPairs = 256;
 
-    /// <summary>How much of a joint's slide along a face one unit of push takes back.</summary>
-    private const float Friction = 0.5f;
-
     /// <summary>How far past a face's edges (metres) a joint still meets it, so the seam between two faces of
     /// one wall is not a gap.</summary>
     internal const float EdgeSlack = 0.02f;
-
-    /// <summary>A joint this little short of its clearance at a substep's start still counts as in front.</summary>
-    private const float Slop = 1e-3f;
 
     internal readonly Vector4[] Plane = new Vector4[MaxFaces], Edge0 = new Vector4[MaxFaces],
                                 Edge1 = new Vector4[MaxFaces], Edge2 = new Vector4[MaxFaces];
@@ -31,36 +26,10 @@ public sealed class DanglyColliders
     public int Faces, Pairs;
 
     /// <summary>Every joint this substep took into a face it rested in front of, back out to its clearance along
-    /// the face normal, its slide along the face held back by friction. A joint already short of its clearance at
-    /// the substep's start came round the face's edge, not through it, and is left where it is.</summary>
+    /// the face normal, its slide along the face held back by friction. Backed by <c>cx_core::alloy_sims_core</c>.</summary>
     internal void Push(Span<Vector3> x, ReadOnlySpan<Vector3> was, int nj)
-    {
-        for (int j = 0; j < nj && j < First.Length; j++)
-            for (int k = First[j], end = First[j] + Count[j]; k < end; k++)
-            {
-                int f = PairFace[k];
-                Vector4 pl = Plane[f];
-                var n = new Vector3(pl.X, pl.Y, pl.Z);
-                float c = PairClear[k];
-                float now = Vector3.Dot(n, x[j]) + pl.W;
-                if (now >= c) continue;
-                float then = Vector3.Dot(n, was[j]) + pl.W;
-                if (then < c - Slop) continue;
-                float t = then > now ? Math.Clamp((then - c) / (then - now), 0f, 1f) : 0f;
-                if (!Inside(f, Vector3.Lerp(was[j], x[j], t))) continue;
-                float depth = c - now;
-                Vector3 p = x[j] + n * depth;
-                Vector3 slide = p - was[j];
-                slide -= n * Vector3.Dot(slide, n);
-                float sl = slide.Length(), hold = Friction * depth;
-                p -= sl <= hold ? slide : slide * (hold / sl);
-                x[j] = p;
-            }
-    }
-
-    private bool Inside(int f, Vector3 p) => Side(Edge0[f], p) && Side(Edge1[f], p) && Side(Edge2[f], p);
-
-    private static bool Side(Vector4 e, Vector3 p) => e.X * p.X + e.Y * p.Y + e.Z * p.Z + e.W >= -EdgeSlack;
+        => RustHost.P17AsDanglyCollidersPush(
+            Plane, Edge0, Edge1, Edge2, Faces, First, Count, PairFace, PairClear, Pairs, x, was, nj);
 }
 
 /// <summary>Builds one part's <see cref="DanglyColliders"/> from the world faces the scene offers near it: per

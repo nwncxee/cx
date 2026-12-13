@@ -18,7 +18,7 @@ public static unsafe class PartShell
     /// <summary>Which slot <c>Part::GetWorld</c> is, from the measured <c>vtbl.GetWorld</c> row: Linux
     /// <c>+0x20</c> (slot 4), Windows <c>+0x18</c> (slot 3, the collapsed destructor pair). Read off the row
     /// rather than derived as "Linux minus one", so the number is this build's measurement on both OSes.</summary>
-    private static int GetWorldSlot => CX.Framework.EngineLayout.PartGetWorldSlot / sizeof(nint);
+    private static int GetWorldSlot => RustHost.P17SmPartGetWorldSlot(CX.Framework.EngineLayout.PartGetWorldSlot);
     /// <summary>Slots built. The game reaches only slot 4; the rest are the shared refusal, and the engine's
     /// own Part code never runs. 16 covers every slot any observed caller indexes.</summary>
     private const int Slots = 16;
@@ -45,10 +45,9 @@ public static unsafe class PartShell
     private const int PrefixWords = 2;
     /// <summary>The boundary an address point is taken on.</summary>
     private const int PointAlign = 64;
-    private static long _alive;
 
     /// <summary>Part shells alive, for the period line.</summary>
-    public static long Alive => _alive;
+    public static long Alive => RustHost.P17SmCensusSnapshot().PartAlive;
 
     /// <summary>Build the Part vtable. Called by the seam once the facade tables exist.</summary>
     internal static void Build()
@@ -84,6 +83,7 @@ public static unsafe class PartShell
         for (nint p = SceneDb.ObjSeamPartShells[obj.Index]; p != 0; p = Headroom<Head>.Header(p)->Next)
             if (Headroom<Head>.Header(p)->Part == part) return p;
         void* block = TakeSpare();
+        bool fromSpare = block != null;
         if (block == null) block = NativeMemory.AlignedAlloc(BlockBytes, BlockAlign);
         if (block == null) { Facade.Log?.Always("seam: no memory for a Part shell -- GetPart refused"); return 0; }
         nint shell = Headroom<Head>.PayloadOf(block);
@@ -95,7 +95,7 @@ public static unsafe class PartShell
         h->RetiredAt = 0;
         *(nint*)shell = Table;
         SceneDb.ObjSeamPartShells[obj.Index] = shell;
-        _alive++;
+        RustHost.P17SmPartNoteAlloc(fromSpare);
         return shell;
     }
 
@@ -124,7 +124,7 @@ public static unsafe class PartShell
             Head* h = Headroom<Head>.Header(p);
             nint next = h->Next;
             int part = h->Part;
-            bool inRange = count > 0 && part >= first && part < first + count;
+            bool inRange = RustHost.P17SmPartInRange(part, first, count);
             (string NodeName, byte LodTree, uint PartOwnerObj) parked = default;
             bool matchesParked = part < 0 && _pool.ParkedMeta.TryGetValue(p, out parked) && parked.PartOwnerObj == partOwnerObj.Value;
             bool belongsForeign = !inRange && !matchesParked
@@ -248,20 +248,26 @@ public static unsafe class PartShell
         if (!SceneDb.Objects.Valid(obj)) return;
         nint p = SceneDb.ObjSeamPartShells[obj.Index];
         SceneDb.ObjSeamPartShells[obj.Index] = 0;
-        bool hold = SceneDb.ObjSceneKinds[obj.Index] != SeamShell.InWorld;
+        bool hold = RustHost.P17SmPartRetirePolicy(SceneDb.ObjSceneKinds[obj.Index]) == RustHost.SmPartRetireHold;
+        uint frameNow = SeamShell.FrameNo;
         while (p != 0)
         {
             Head* h = Headroom<Head>.Header(p);
             nint next = h->Next;
             _pool.ParkedMeta.Remove(p);
             h->ObjId = 0;                      // retired: Resolve fails, GetWorld takes the poison path
-            h->RetiredAt = SeamShell.FrameNo;
-            _alive--;
+            h->RetiredAt = frameNow;
+            RustSmPow2Count retired = RustHost.P17SmPartNoteRetire(hold);
             // Held blocks stay readable for GetWorld forever, so the link must not name a block that gets freed.
-            if (hold) { h->Next = 0; SeamShell.NoteHeld("part shells", ++_held.Count); p = next; continue; }
+            if (hold)
+            {
+                h->Next = 0;
+                if (retired.ShouldLog != 0) SeamShell.NoteHeld("part shells", retired.Count);
+                p = next;
+                continue;
+            }
             h->Next = _pool.Quarantine;
             _pool.Quarantine = p;
-            _pool.Quarantined++;
             p = next;
         }
         Drain();
@@ -273,17 +279,17 @@ public static unsafe class PartShell
     {
         nint keep = 0;
         nint p = _pool.Quarantine;
+        uint frameNow = SeamShell.FrameNo;
         while (p != 0)
         {
             Head* h = Headroom<Head>.Header(p);
             nint next = h->Next;
-            if (SeamShell.FrameNo - h->RetiredAt >= SeamShell.QuarantineFrames)
+            if (RustHost.P17SmQuarantineElapsed(frameNow, h->RetiredAt))
             {
                 h->Magic = 0;
                 h->Next = _pool.Spare;
                 _pool.Spare = p;
-                _pool.Spares++;
-                _pool.Quarantined--;
+                RustHost.P17SmPartNoteDrainToSpare();
             }
             else { h->Next = keep; keep = p; }
             p = next;
@@ -302,7 +308,6 @@ public static unsafe class PartShell
         if (p == 0) return null;
         Head* h = Headroom<Head>.Header(p);
         _pool.Spare = h->Next;
-        _pool.Spares--;
         return h;
     }
 
@@ -312,25 +317,20 @@ public static unsafe class PartShell
     internal sealed class PoolState
     {
         internal nint Quarantine, Spare;
-        internal long Quarantined, Spares;
         internal readonly System.Collections.Generic.Dictionary<nint, (string NodeName, byte LodTree, uint PartOwnerObj)> ParkedMeta = new();
     }
     private static readonly PoolState _pool = new();
 
     /// <summary>Retired part shells past their quarantine, waiting to be minted again.</summary>
-    public static long Spares => _pool.Spares;
+    public static long Spares => RustHost.P17SmCensusSnapshot().PartSpares;
 
     /// <summary>Part shells held past their object's death, waiting out the quarantine.</summary>
-    public static long Quarantined => _pool.Quarantined;
-
-    /// <summary>The GUI part shells <see cref="Held"/> counts.</summary>
-    internal sealed class HeldState { internal long Count; }
-    private static readonly HeldState _held = new();
+    public static long Quarantined => RustHost.P17SmCensusSnapshot().PartQuarantined;
 
     /// <summary>Retired part shells whose object was ever in a GUI scene or never in any: a GUI layout takes its
     /// <c>Part*</c> before the join and keeps it past the death, so no later part may sit at its address.
     /// ponytail: held for the session; a GUI-only part pool would let them be reused safely.</summary>
-    public static long Held => _held.Count;
+    public static long Held => RustHost.P17SmCensusSnapshot().PartHeld;
 
     /// <summary><c>Part::GetWorld(Vector&amp;, Quaternion&amp;)</c>: both out-params are references, so they
     /// are pointers on both ABIs and the slot needs no per-OS form. The engine initialises them to
@@ -345,13 +345,16 @@ public static unsafe class PartShell
         {
             // A retired part shell, or one whose object died: the out-params keep the identity the engine
             // seeds, and the call is named once so a behaviour still driving a dead attachment is visible.
-            Head* h = Headroom<Head>.Header(self);
-            if (h->Magic == Magic && h->ObjId == 0)
+            if (self != 0)
             {
-                _afterDeath++;
-                if ((_afterDeath & (_afterDeath - 1)) == 0)
-                    Facade.Log?.Always($"seam: Part::GetWorld on a RETIRED part shell 0x{self:x} -- the game is still "
-                                     + $"driving an attachment whose object died; answered the identity ({_afterDeath} so far)");
+                Head* h = Headroom<Head>.Header(self);
+                if (h->Magic == Magic && h->ObjId == 0)
+                {
+                    RustSmPow2Count ad = RustHost.P17SmPartNoteAfterDeath();
+                    if (ad.ShouldLog != 0)
+                        Facade.Log?.Always($"seam: Part::GetWorld on a RETIRED part shell 0x{self:x} -- the game is still "
+                                         + $"driving an attachment whose object died; answered the identity ({ad.Count} so far)");
+                }
             }
             return;
         }
@@ -371,10 +374,8 @@ public static unsafe class PartShell
         o[0] = r.W; o[1] = r.X; o[2] = r.Y; o[3] = r.Z;
     }
 
-    private static long _afterDeath;
-
     /// <summary><c>Part::GetWorld</c> calls that arrived on a retired shell.</summary>
-    public static long AfterDeath => _afterDeath;
+    public static long AfterDeath => RustHost.P17SmCensusSnapshot().PartAfterDeath;
 
     [UnmanagedCallersOnly]
     private static nint Refuse(nint self)

@@ -755,7 +755,7 @@ internal static partial class DbLights
         Mix(ref h, (l.Enabled ? 1u : 0u) | (l.Static ? 2u : 0u));
     }
 
-    private static void Mix(ref ulong h, uint v) { h = (h ^ v) * 1099511628211UL; }
+    private static void Mix(ref ulong h, uint v) { h = RustHost.P17DbLightFnv1aMix(h, v); }
 
     /// <summary>One light into the frame's rig: the area-pair fork, the engine's admission tests, the
     /// adjusted radius/colour pair, and the bake's static verdict. Shared by both enumerations so a tile
@@ -777,15 +777,19 @@ internal static partial class DbLights
         bool blinded = !only.IsNull && l.Obj != only;
 
         float range = l.Radius, inten = l.Multiplier;
+        Vector3 rgb = l.Colour;
         // The two index -1 lights, picked exactly as LightManager::UpdateLights @0x4c06c0 picks them: a light
         // reaching DirectionalRange or further is the AREA pair -- kind 0 the directional diffuse (and, when
         // it reaches like one, the sun), anything else the ambient -- and the last of each wins.
-        if (range >= DirectionalRange) { if (!blinded) AreaTerm(in l, in h); return; }
-        Vector3 rgb = l.Colour;
-        if (range <= 0f || inten <= 0f || (rgb.X == 0f && rgb.Y == 0f && rgb.Z == 0f))
+        // Rust classifies NaN/Inf/non-positive/black cleanly so NaN lights can never bypass admission.
+        byte admitKind = RustHost.P17DbLightClassifyAdmit(l.Enabled, range, inten, rgb, DirectionalRange);
+        if (admitKind == RustHost.LightAdmitDir) { if (!blinded) AreaTerm(in l, in h); return; }
+        if (admitKind == RustHost.LightAdmitReject)
         {
             _skipped++;
-            if (range <= 0f) _skipReach++; else if (inten <= 0f) _skipMul++; else _skipBlack++;
+            if (!(range > 0f) || !float.IsFinite(range)) _skipReach++;
+            else if (!(inten > 0f) || !float.IsFinite(inten)) _skipMul++;
+            else _skipBlack++;
             if (l.Part >= 0 && SceneDb.PartLitAnim[l.Part] != 0) _skipAnimated++;
             bool zeroFlicker = flickered && range > 0f && inten > 0f && (baseCol.X != 0f || baseCol.Y != 0f || baseCol.Z != 0f);
             if (zeroFlicker) _cache.FlickerZeroSkipped = true;
@@ -794,8 +798,8 @@ internal static partial class DbLights
                 _cache.StaticWalkedSkip++;
                 if (tile) _cache.StaticTileSkip++;
                 _cache.StaticSkipped++;
-                if (range <= 0f) _cache.StaticSkipReach++;
-                else if (inten <= 0f) _cache.StaticSkipMul++;
+                if (!(range > 0f) || !float.IsFinite(range)) _cache.StaticSkipReach++;
+                else if (!(inten > 0f) || !float.IsFinite(inten)) _cache.StaticSkipMul++;
                 else _cache.StaticSkipBlack++;
                 if (l.Part >= 0 && SceneDb.PartLitAnim[l.Part] != 0) _cache.StaticSkipAnim++;
                 if (zeroFlicker) _cache.HadStaticFlickerZeroSkipped = true;
@@ -858,9 +862,8 @@ internal static partial class DbLights
         }
     }
 
-    /// <summary>A light with a negative channel subtracts (the Darkness spell's). Its colour reaches the shaders
-    /// signed, but it is never baked into the pages and never casts: the stock shader has no shadow term to take.</summary>
-    internal static bool Subtracts(Vector3 rgb) => rgb.X < 0f || rgb.Y < 0f || rgb.Z < 0f;
+    /// <summary>A light with a negative channel subtracts (the Darkness spell's). Delegated to NaN-safe Rust.</summary>
+    internal static bool Subtracts(Vector3 rgb) => RustHost.P17DbLightSubtracts(rgb);
 
     /// <summary>Route one area light to the term its own kind drives. The colour goes through the receiver's
     /// own gamma here (<c>AlloyLights.SrgbGamma</c>) because every consumer of <c>FrameInputs.Area*</c>
@@ -869,9 +872,9 @@ internal static partial class DbLights
     {
         bool isAmbient = DbInputs.AmbientOnly(in l);
         Vector3 c = Palette(in h, isAmbient, l.Colour);
-        var col = new Vector3(MathF.Pow(MathF.Max(c.X, 0f), AlloyLights.SrgbGamma),
-                              MathF.Pow(MathF.Max(c.Y, 0f), AlloyLights.SrgbGamma),
-                              MathF.Pow(MathF.Max(c.Z, 0f), AlloyLights.SrgbGamma));
+        var col = new Vector3(MathF.Pow(RustHost.P17DbLightAreaTermClamp(c.X), AlloyLights.SrgbGamma),
+                              MathF.Pow(RustHost.P17DbLightAreaTermClamp(c.Y), AlloyLights.SrgbGamma),
+                              MathF.Pow(RustHost.P17DbLightAreaTermClamp(c.Z), AlloyLights.SrgbGamma));
         if (isAmbient)
         {
             FrameInputs.AreaAmbient = col;
@@ -934,16 +937,7 @@ internal static partial class DbLights
     /// radius multiplier, boosted by the max colour channel when that exceeds 1, and the colour divided back
     /// down by the same max -- an overbright light spends its surplus on REACH, not on hue.</summary>
     internal static void Adjust(float range, float inten, float radiusMult, ref Vector3 rgb, out float adjR)
-    {
-        float maxc = MathF.Max(rgb.X, MathF.Max(rgb.Y, rgb.Z));
-        adjR = range * inten * radiusMult;
-        if (maxc > 1f)
-        {
-            adjR *= maxc;
-            float k = AlloyLights.OverbrightK(maxc);
-            rgb = new Vector3(rgb.X * k, rgb.Y * k, rgb.Z * k);
-        }
-    }
+        => RustHost.P17DbLightAdjust(range, inten, radiusMult, AlloyLights.OverbrightScale, ref rgb, out adjR);
 
     internal static string Stats()
         => $"dblights: {_reused} frames reused, {_walked} walked ({_tile} tile, {_deduped} deduped), {_admitted} admitted "

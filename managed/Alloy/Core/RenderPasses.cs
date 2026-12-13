@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using CX.Framework;
 using CX.Services.Anim;
 
@@ -15,10 +17,24 @@ internal static class RenderPasses
     {
         var r = PassRegistry.Global;
         if (r.Sealed) return;
+        var ids = new List<byte>(64);
+        var revokes = new List<byte>(64);
+        void Reg(PassLifecycle pass, ExtenderLog l)
+        {
+            r.Register(pass, l);
+            int pid = RustHost.P17AcPassIdOfName(pass.Name);
+            ids.Add(pid >= 0 ? (byte)pid : byte.MaxValue);
+            byte rk = pass.Revoke == null
+                ? RustHost.P17AcPassRevokeNone
+                : ReferenceEquals(pass.Revoke, PassLifecycle.NoOp)
+                    ? RustHost.P17AcPassRevokeNoRevoke
+                    : RustHost.P17AcPassRevokeExplicit;
+            revokes.Add(rk);
+        }
 
         // #211: not a pass -- the texture table every pass draws from. Registered here anyway, because what
         // it needs IS a pass lifecycle: both edges, an Attach for its boot gate, and a SelfCheck.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "ownedtex",
             Attach = l => { OwnedTextures.Attach(l); KnobSurface.Note(AlloyRenderer.VramNote); },
@@ -30,7 +46,7 @@ internal static class RenderPasses
         }, log);
 
         // Nor is this one: the shared-VDO capacity pin.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "enginepools",
             Install = EnginePools.Install,
@@ -40,7 +56,7 @@ internal static class RenderPasses
 
         // Automatic mesh LOD: not a draw pass either -- the detail thresholds and the level picker over the
         // mesh arena's generated runs. Its Revoke is the world edge: a new area's triangle tally is its own.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "meshlod",
             Attach = MeshLod.Attach,
@@ -50,7 +66,7 @@ internal static class RenderPasses
         }, log);
 
         // #673: the charter -- MeshLod's sibling with its own vertex arena and a disk ledger. Same three edges.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "meshchart",
             Attach = MeshChart.Attach,
@@ -62,7 +78,7 @@ internal static class RenderPasses
 
         // #674: the lightmap bake -- the pages, the scratch pair and the per-slot records. Revoke rewinds the
         // packing (every rect names an instance of an area that is gone); ContextLost drops the names.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "lightmap",
             Attach = LightmapBake.Attach,
@@ -75,7 +91,7 @@ internal static class RenderPasses
 
         // #129: FrameSnapshot first, because FrameGraph's own check asserts that the ownable-bucket list AGREES
         // with whether Alloy water can draw -- so water's boot knobs have to be read before that check runs.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "water",
             Attach = FrameSnapshot.Attach,
@@ -85,11 +101,11 @@ internal static class RenderPasses
         }, log);
         // CX-51: the screen-space reflections. The pass's targets are the device's; a module unload, a part-table wipe
         // and a context loss drop its history (an area hop drops it through the camera cut).
-        r.Register(new PassLifecycle { Name = "ssr", Revoke = AlloyRenderer.VkSsrRevoke, SelfCheck = Ssr.SelfCheck, Stats = Ssr.Stats }, log);
+        Reg(new PassLifecycle { Name = "ssr", Revoke = AlloyRenderer.VkSsrRevoke, SelfCheck = Ssr.SelfCheck, Stats = Ssr.Stats }, log);
         // CX-29: not a pass and not Alloy's -- the pose layer runs under either renderer. Registered for its
         // clause on the [alloy] period line only.
-        r.Register(new PassLifecycle { Name = "pose", Revoke = PassLifecycle.NoRevoke("period stats clause only"), Stats = PoseService.Stats }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle { Name = "pose", Revoke = PassLifecycle.NoRevoke("period stats clause only"), Stats = PoseService.Stats }, log);
+        Reg(new PassLifecycle
         {
             Name = "sky",
             Attach = SkyStage.Attach,
@@ -98,7 +114,7 @@ internal static class RenderPasses
             ContextLost = SkyStage.Forget,
             Stats = _ => SkyBox.Stats(),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "native",
             SelfCheck = StageResources.SelfCheck,
@@ -106,14 +122,14 @@ internal static class RenderPasses
             ContextLost = StageResources.Forget,
             Stats = _ => StageResources.Stats(),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             // Not a pass: the second-story fade's arithmetic, which the tile stream runs, checked first in the log.
             Name = "tilefade",
             SelfCheck = l => TileFadeRamp.SelfCheck(l),
             Revoke = PassLifecycle.NoRevoke("pure math self-check only"),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "grass",
             Install = GrassField.Install,
@@ -124,7 +140,7 @@ internal static class RenderPasses
             Revoke = GrassField.Forget,
             Stats = _ => GrassField.Stats(),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "border",
             Install = AreaBorder.Install,
@@ -132,7 +148,7 @@ internal static class RenderPasses
             Revoke = PassLifecycle.NoRevoke("engine hook reads live area dimensions per frame"),
             Stats = _ => AreaBorder.Stats(),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "beams",
             Install = Beams.Install,
@@ -140,7 +156,7 @@ internal static class RenderPasses
             Revoke = Beams.Forget,
             Stats = _ => Beams.Stats(),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "halos",
             Install = Halos.Install,
@@ -148,7 +164,7 @@ internal static class RenderPasses
             Revoke = Halos.Revoke,
             Stats = _ => Halos.Stats(),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             // CX-86: registered BEFORE "particles" so its SelfCheck runs first -- the pass reads the pool this
             // one owns, and a failing simulation check should be the first line in the log, not the second.
@@ -159,7 +175,7 @@ internal static class RenderPasses
             ContextLost = EmitterSim.Reset,
             Stats = f => EmitterSim.Stats(f),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "particles",
             Install = Particles.Install,
@@ -168,7 +184,7 @@ internal static class RenderPasses
             Revoke = Particles.Forget,
             Stats = f => Particles.Stats(f),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "weather",
             // Area soak, map, and prints reset via Weather.OnLoadArea; shelter cache follows caster cover bake.
@@ -179,7 +195,7 @@ internal static class RenderPasses
             Stats = _ => Weather.Stats(),
         }, log);
         // CX-273: the ground decals' layer -- two frame-sized targets and an FBO, so it goes with the context.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "decals",
             Attach = DecalLayer.Attach,
@@ -188,7 +204,7 @@ internal static class RenderPasses
             ContextLost = DecalLayer.Forget,
             Stats = DecalLayer.Stats,
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "light",
             Attach = AlloyLights.Attach,
@@ -196,7 +212,7 @@ internal static class RenderPasses
             ContextLost = AlloyLights.Forget,
             Revoke = SceneInputs.Revoke,
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "probe",
             Attach = EnvProbe.Attach,
@@ -208,7 +224,7 @@ internal static class RenderPasses
         }, log);
         // #341: the fog's TARGET, which is a look decision and therefore a set of dials -- the ramp itself
         // stays the area author's. No frame slot: every stage uploads it through UploadFeatureTerms.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "fog",
             SelfCheck = SceneFog.SelfCheck,
@@ -216,7 +232,7 @@ internal static class RenderPasses
         }, log);
         // The volumetric fog's volume: three frame-independent 3D textures and two programs, so the context takes them;
         // a new area leaves last frame's medium describing another place.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "vfog",
             Attach = FogVolume.Attach,
@@ -225,21 +241,21 @@ internal static class RenderPasses
             ContextLost = FogVolume.Forget,
             Stats = FogVolume.Stats,
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "fsr",
             SelfCheck = Fsr.SelfCheck,
             Revoke = Fsr.Revoke,
             ContextLost = Fsr.Forget,
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "dof",
             SelfCheck = DepthOfField.SelfCheck,
             Revoke = DepthOfField.Revoke,
             ContextLost = DepthOfField.Forget,
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "post",
             Attach = PostChain.Attach,
@@ -248,7 +264,7 @@ internal static class RenderPasses
             ContextLost = PostChain.Forget,
             Stats = f => "post " + PostChain.Stats(f),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "lut",
             Attach = LutPass.Attach,
@@ -261,7 +277,7 @@ internal static class RenderPasses
         // captures nothing from the world; its inputs are the engine's option globals, read per frame.
         // #388: the camera velocity target the accumulator reprojects through. Revoke resets the previous
         // view-projection so the first frame after an area transition paints zero rather than a jump.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "motion",
             Attach = MotionVectors.Attach,
@@ -271,13 +287,13 @@ internal static class RenderPasses
         }, log);
         // #493: the vis-ID target the prepass writes beside its depth; a frame-sized GL object, so it goes
         // with the context.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "idtarget",
             SelfCheck = l => IdTarget.SelfCheck(l),
             Revoke = PassLifecycle.NoRevoke("frame-sized vis-ID target cleared every frame"),
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "deferred",
             Attach = DeferredLights.Attach,
@@ -286,17 +302,17 @@ internal static class RenderPasses
         }, log);
         // CX-188 step 3: the per-pixel shadow visibility record -- a frame-sized texture pair, so it goes with
         // the context too.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "defshadow",
             Revoke = PassLifecycle.NoRevoke("frame-sized shadow visibility target"),
             Stats = DeferredShadows.Stats,
         }, log);
-        r.Register(new PassLifecycle { Name = "a2c", Revoke = PassLifecycle.NoRevoke("frame-sized MSAA coverage target"), Stats = CoverageLayer.Stats }, log);
-        r.Register(new PassLifecycle { Name = "oit", Revoke = PassLifecycle.NoRevoke("frame-sized OIT accum/reveal targets"), Stats = OitPass.Stats }, log);
+        Reg(new PassLifecycle { Name = "a2c", Revoke = PassLifecycle.NoRevoke("frame-sized MSAA coverage target"), Stats = CoverageLayer.Stats }, log);
+        Reg(new PassLifecycle { Name = "oit", Revoke = PassLifecycle.NoRevoke("frame-sized OIT accum/reveal targets"), Stats = OitPass.Stats }, log);
         // The sky-visibility map. Its depth view belongs to CasterPass (an ortho caster render); what is
         // registered here is the map baked from it, and the area edge is what makes the bake another area's.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "skyview",
             Attach = SkyView.Attach,
@@ -306,13 +322,13 @@ internal static class RenderPasses
         }, log);
         // Not a pass: the render seam's device every migrated pass records against. Registered ahead of them so
         // a lost context drops it before any of them rebuilds.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "rhi",
             Revoke = PassLifecycle.NoRevoke("Vulkan device lifetime outlives areas"),
             ContextLost = AlloyDevice.Forget,
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "ao",
             Attach = SsaoPass.Attach,
@@ -322,7 +338,7 @@ internal static class RenderPasses
             Revoke = SsaoPassVk.Revoke,
             Stats = SsaoPassVk.Stats,
         }, log);
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "poststack",
             Attach = PostStack.Attach,
@@ -337,7 +353,7 @@ internal static class RenderPasses
         // it owns those edges directly. ContextLost is in the table anyway (#209): driving the walk is no
         // reason to be absent from it, and being absent is how this pass kept its own GL names through a
         // context loss while every pass it calls dropped theirs. No Revoke -- RevokeAll IS its world edge.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "draw",
             Revoke = PassLifecycle.NoRevoke("AlloyRenderer.RevokeAll drives this walk"),
@@ -347,7 +363,7 @@ internal static class RenderPasses
         // CX-54 step 3: not a pass either -- the NWSync store, read by Alloy so a worker can fetch a manifest
         // resource without the main-thread resource manager. It wants the same four slots: a boot gate, the two
         // engine hooks that tell it which manifest is live, a check and a line on the period report.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "nwsyncread",
             Attach = NwSyncReader.Attach,
@@ -357,7 +373,7 @@ internal static class RenderPasses
             Stats = _ => NwSyncReader.Note(),
         }, log);
 
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "waveasync",
             Attach = WaveAsync.Attach,
@@ -371,7 +387,7 @@ internal static class RenderPasses
         // choice. Registered here for the same reason ownedtex is: what they need IS a pass lifecycle (a boot
         // gate, engine hooks, off-device checks, a world edge and a line on the period report). Their
         // Install runs inside PassRegistry's walk, i.e. only on a client where the Alloy pass can arm.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "view",
             Attach = l => { AlloyCamera.Attach(l); AlloyWind.Attach(l); AlloyEnvMap.Attach(l); },
@@ -387,7 +403,7 @@ internal static class RenderPasses
 
         // CX-120 seam-scene: not a draw pass -- the CX scene/camera records behind the Aurora seam and the
         // frame's view snapshot. Attach resolves the three window reads the slots need (SeamFrame).
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "scenedb",
             Attach = l =>
@@ -409,7 +425,7 @@ internal static class RenderPasses
         // draws from. Its Pump is the frame edge where frees land and both mirrors go up, so it owns a
         // ContextLost (forget the names, keep the mirrors) and no Revoke: every range is keyed on CONTENT, so
         // an area change invalidates nothing in it and the next area re-uses every mesh it shares.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "mesharena",
             Attach = l => { CX.Alloy.Db.MeshArena.Attach(l); CX.Alloy.Db.PartTree.Attach(l); },
@@ -423,7 +439,7 @@ internal static class RenderPasses
         // CX-116: not a draw pass -- the DB-side tile build. Registered here for the same reason buckets is:
         // what it needs IS a pass lifecycle (a log, off-device checks, the world edge and a line on the
         // period report).
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "dbtiles",
             Attach = CX.Alloy.Db.TileBuild.Attach,
@@ -436,7 +452,7 @@ internal static class RenderPasses
         // per-instance colour rows (ADR 0028). Registered here for ownedtex's reason: a boot gate, a
         // ContextLost, off-device checks and a line on the period report. It owns no engine hook: in Alloy
         // mode the Aurora seam (CX-120) routes the game's texture and palette calls into it.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "texreg",
             Attach = l => { Db.TexRegistry.Attach(l); Db.PltColors.Attach(l); Db.PltVerify.Attach(l); Db.ContentTable.Attach(l); },
@@ -452,7 +468,7 @@ internal static class RenderPasses
         // CX-303: the content stages -- not a pass either, the programs a material's own fragment stage runs in,
         // translated (ContentStage). Registered for a log, the off-device checks, the device loss that takes their
         // pipelines and a line on the period report.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "content",
             Attach = ContentPrograms.Attach,
@@ -467,7 +483,7 @@ internal static class RenderPasses
         // engine's own animation tables (ModelVerify). Its world edge is the area: the census is reported
         // there and the resident set is trimmed back to its budget. No ContextLost -- it owns no GL name, and
         // the arena ranges are CX-114's, handed back through ModelCache.Evicting.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "modelcache",
             Attach = l => { ModelFeed.Attach(l); ModelVerify.Attach(l); MtrFeed.Attach(l); },
@@ -481,7 +497,7 @@ internal static class RenderPasses
         // transform step over the scene database. Not a pass either -- it runs on the GAME thread, ahead of
         // everything the renderer does -- but its self-check belongs in this chain for the usual reason: a
         // sampler, an event window or a bone palette that is wrong is a misrender nothing errors on.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "dbanim",
             Attach = CX.Alloy.Db.DbAnim.Bind,
@@ -493,7 +509,7 @@ internal static class RenderPasses
         // CX-112: the parser's live check -- not a pass either, a diagnostic that compares CX's own parse of
         // every model the engine reads against the engine's tree. Its world edge is the area, where the
         // tally is reported and the next area starts clean.
-        r.Register(new PassLifecycle
+        Reg(new PassLifecycle
         {
             Name = "mdlparse",
             Install = MdlParseCheck.Install,
@@ -507,6 +523,11 @@ internal static class RenderPasses
         // these slots without changing what they mean. Folding the shadow pass in is #176's work, which is
         // where the folder seam between it and the colour passes goes away.
 
+        RustP17AcPassOrderResult verdict = RustHost.P17AcValidatePassOrder(
+            ids.ToArray(), revokes.ToArray(), AreaClock.Epoch);
+        if (verdict.Code != RustHost.P17AcPassOrderOk)
+            log.Info($"RenderPasses: pass order contract violation (code={verdict.Code}, pass={verdict.BadPassId}, idx={verdict.BadIndex})");
+
         r.Seal();
     }
 
@@ -519,6 +540,5 @@ internal static class RenderPasses
     }
 
     /// <summary>Two period-line clauses, comma-joined, with an empty one costing nothing.</summary>
-    private static string Join(string a, string b)
-        => a.Length == 0 ? b : b.Length == 0 ? a : a + ", " + b;
+    private static string Join(string a, string b) => RustHost.P17AcJoinClauses(a, b);
 }

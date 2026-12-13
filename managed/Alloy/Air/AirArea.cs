@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -9,13 +10,11 @@ using CX.Services.Anim;
 namespace CX.Alloy;
 
 /// <summary>Reads what the air's place resolver needs once an area loads: the area's tileset, flags and tile terrain,
-/// and the content's <c>cx_airplace.2da</c> merged over the code's defaults. Cold, once an area; keeps no engine pointer.</summary>
+/// and the content's <c>cx_airplace.2da</c> merged over the code's defaults, backed by
+/// <c>cx_host::services::alloy_sims::AirAreaRustService</c>.</summary>
 public sealed unsafe class AirArea : IExtenderService
 {
     private static AirAreaState _s = new();
-
-    /// <summary>Outside the tile window <c>TexStream</c> closes after the original, so the tile lookups pass straight through.</summary>
-    private const int ChainPriority = 60;
 
     /// <summary>The place table's resref and its two columns.</summary>
     private const string Table = "cx_airplace", TilesetColumn = "Tileset", PlaceColumn = "Place";
@@ -27,7 +26,7 @@ public sealed unsafe class AirArea : IExtenderService
     internal static AreaFeatures Features => _s.Features;
 
     /// <summary>True once at least one area load has populated <see cref="Features"/> (including non-tileset areas).</summary>
-    internal static bool HasLoaded => _s.HasLoaded;
+    internal static bool HasLoaded => _s.HasLoaded || RustHost.P17AsAirAreaEpochState().HasLoaded != 0;
 
     /// <summary>Where the trunks of the area loaded last stand on the ground: four on each tile whose corners hold trees.</summary>
     internal static ReadOnlySpan<Vector2> Trunks => _s.Trunks;
@@ -43,16 +42,16 @@ public sealed unsafe class AirArea : IExtenderService
                                              SymbolMap.ExoStringInit, SymbolMap.ExoStringDtor);
         _s.Rules = Native.Sym(SymbolMap.Rules);
         _s.ResMan = Native.Sym(SymbolMap.ExoResMan);
-        _s.Load = hooks.ChainAreaLoadArea(&OnLoadArea, ChainPriority);
-        if (_s.Load == null) log.Always("AirArea: the area load did not chain -- every area's air reads as an outdoor meadow with no tileset");
+        RustHost.P17AsAirAreaSetTableReady(_s.TableReady);
+        nint enterCb = (nint)(delegate* unmanaged[Cdecl]<nint, void>)&OnAreaEntered;
+        if (!RustHost.P17AsAirAreaInit(hooks, enterCb))
+            log.Always("AirArea: the area load did not chain -- every area's air reads as an outdoor meadow with no tileset");
     }
 
-    [UnmanagedCallersOnly]
-    private static int OnLoadArea(IntPtr areaPtr, IntPtr camera, IntPtr loadscreen)
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnAreaEntered(nint areaPtr)
     {
-        int ok = (*_s.Load)(areaPtr, camera, loadscreen);
-        if (ok != 0 && areaPtr != IntPtr.Zero) Enter(new CNWCArea(areaPtr));
-        return ok;
+        if (areaPtr != 0) Enter(new CNWCArea((IntPtr)areaPtr));
     }
 
     /// <summary>Cold, once an area: copy the new area's features and read the place table afresh.</summary>
@@ -64,21 +63,27 @@ public sealed unsafe class AirArea : IExtenderService
         var corners = new List<string[]>();
         var edges = new List<string[]>();
         var trunks = new List<Vector2>();
-        int count = area.TileWidth * area.TileHeight;
+        uint count = RustHost.P17AsAirTileCount(area.TileWidth, area.TileHeight);
         CNWTile tiles = area.Tiles;
         if (set != IntPtr.Zero && tiles.Ptr != IntPtr.Zero && count > 0)
-            for (int i = 0; i < count; i++)
+        {
+            uint tw = (uint)area.TileWidth;
+            for (uint i = 0; i < count; i++)
             {
-                IntPtr data = new CNWTileSet(set).TileSetGetTileData(tiles[i].Id);
+                IntPtr data = new CNWTileSet(set).TileSetGetTileData(tiles[(int)i].Id);
                 if (data == IntPtr.Zero) continue;
                 string[] named = Names(new CNWTileData(data).Corners);
                 corners.Add(named);
                 edges.Add(Names(new CNWTileData(data).Edges));
-                if (AirPlaces.Treed(named)) Seat(trunks, i % area.TileWidth, i / area.TileWidth);
+                if (AirPlaces.Treed(named) && RustHost.P17AsAirTileCoords(i, tw, out uint col, out uint row))
+                    Seat(trunks, (int)col, (int)row);
             }
+        }
         s.Trunks = trunks.ToArray();
         s.Features = AreaFeatures.Of(tileset, area.Flags, corners, edges);
         s.HasLoaded = true;
+        RustP17AirTileSummary summary = AirPlaces.Summarize(corners, edges);
+        RustHost.P17AsAirAreaCommitEnter(tileset, area.Flags, summary, s.Trunks);
         List<(string, string)>? rows = Rows();
         AirPlaces.Load(rows);
         s.Log?.Info($"AirArea: '{tileset}' flags {area.Flags}, {corners.Count} tile(s), {(rows == null ? "no cx_airplace.2da" : $"cx_airplace.2da with {rows.Count} row(s)")}");
@@ -126,11 +131,10 @@ public sealed unsafe class AirArea : IExtenderService
     }
 }
 
-/// <summary>The lifetime owner: the chain slot and the last area's features and trunks.</summary>
+/// <summary>The lifetime owner: managed handles and the last area's features and trunks.</summary>
 internal sealed unsafe class AirAreaState
 {
     internal ExtenderLog? Log;
-    internal AreaLoadAreaFn* Load;
     internal IntPtr Rules, ResMan;
     internal bool TableReady, HasLoaded;
     internal AreaFeatures Features = AreaFeatures.Of(string.Empty, 0, [], []);

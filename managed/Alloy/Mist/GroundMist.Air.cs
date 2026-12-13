@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -70,8 +71,7 @@ internal static partial class GroundMist
     }
 
     /// <summary>The air an eddy turning <paramref name="sign"/> moves at <paramref name="rel"/> from its core.</summary>
-    private static Vector2 Eddy(Vector2 rel, float sign)
-        => new Vector2(-rel.Y, rel.X) * (sign * Swirl * 2f * SwirlCore / (rel.LengthSquared() + SwirlCore * SwirlCore));
+    private static Vector2 Eddy(Vector2 rel, float sign) => RustHost.P17AsMistEddy(rel, sign);
 
     /// <summary>A blast of <paramref name="radius"/> at <paramref name="at"/> gusts the air it reached outward, unevenly
     /// by <paramref name="lobes"/>, and throws the mist it landed up.</summary>
@@ -82,9 +82,10 @@ internal static partial class GroundMist
         {
             int c = s.Queue[i];
             float dx = s.Ox + c % Side + 0.5f - at.X, dy = s.Oy + c / Side + 0.5f - at.Y, r = MathF.Sqrt(dx * dx + dy * dy);
-            if (r <= 0f || r > reach) continue;
+            if (!float.IsFinite(r) || r <= 0f || r > reach) continue;
             float n = lobes.Of(MathF.Atan2(dy, dx));
-            float gust = BlastSpeed * (1f + Ragged * n) * (r <= rim ? r / rim : (reach - r) / (reach - rim));
+            float falloff = r <= rim ? r / rim : reach > rim ? (reach - r) / (reach - rim) : 0f;
+            float gust = BlastSpeed * (1f + Ragged * n) * falloff;
             s.Vx[c] = Math.Clamp(s.Vx[c] + dx / r * gust, -MaxAir, MaxAir);
             s.Vy[c] = Math.Clamp(s.Vy[c] + dy / r * gust, -MaxAir, MaxAir);
             if (r > radius && r <= rim)
@@ -110,8 +111,7 @@ internal static partial class GroundMist
     private static bool Air(GroundMistState s, float dt)
     {
         if (!s.Air) return LiftFalls(s, dt);
-        int n = (int)MathF.Ceiling(MathF.Max(dt / AirStep, s.AirTop * dt / MaxCourant));
-        n = Math.Clamp(n, 1, 200);
+        int n = RustHost.P17AsMistAirSubsteps(dt, s.AirTop);
         float h = dt / n;
         for (int k = 0; k < n && s.Air; k++)
         {
@@ -126,119 +126,29 @@ internal static partial class GroundMist
     private static bool LiftFalls(GroundMistState s, float dt)
     {
         if (!s.Lifted) return false;
-        float keep = MathF.Exp(-dt / LiftTau);
-        bool any = false;
-        for (int c = 0; c < s.Lift.Length; c++)
-        {
-            float q = MathF.Min(s.Lift[c] * keep, s.Depth[c] * LiftCap);
-            if (q < Trace) q = 0f;
-            s.Lift[c] = q;
-            any |= q > 0f;
-        }
-        s.Lifted = any;
+        s.Lifted = RustHost.P17AsMistLiftFalls(s.Depth, s.Lift, dt);
         return true;
     }
 
-    /// <summary>One step of the air carrying the mist and its lift across each linked edge, by the edge's mean speed
-    /// from the upwind column. Nothing crosses the field's edge, a wall or a step, so the mass is kept.</summary>
+    /// <summary>One step of the air carrying the mist and its lift across each linked edge, backed by Rust.</summary>
     private static void Carry(GroundMistState s, float h)
     {
-        int x0 = Math.Max(s.Ax0 - 1, 0), x1 = Math.Min(s.Ax1 + 1, Side - 1), y0 = Math.Max(s.Ay0 - 1, 0), y1 = Math.Min(s.Ay1 + 1, Side - 1);
-        float[] dd = s.Spare, dq = s.Target;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
-            {
-                int c = y * Side + x;
-                dd[c] = 0f;
-                dq[c] = 0f;
-            }
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
-            {
-                int c = y * Side + x;
-                if (float.IsNaN(s.Floor[c])) continue;
-                if (x < x1) Edge(s, c, c + 1, LinkPosX, Hauls((s.Vx[c] + s.Vx[c + 1]) * 0.5f) * h, dd, dq);
-                if (y < y1) Edge(s, c, c + Side, LinkPosY, Hauls((s.Vy[c] + s.Vy[c + Side]) * 0.5f) * h, dd, dq);
-            }
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
-            {
-                int c = y * Side + x;
-                s.Depth[c] = MathF.Max(s.Depth[c] + dd[c], 0f);
-                s.Lift[c] = MathF.Max(s.Lift[c] + dq[c], 0f);
-                dd[c] = 0f;
-                dq[c] = 0f;
-            }
-        ExpandBox(ref s.Mx0, ref s.Mx1, ref s.My0, ref s.My1, x0, x1, y0, y1);
+        var airBox = new RustP17MistBox { X0 = s.Ax0, X1 = s.Ax1, Y0 = s.Ay0, Y1 = s.Ay1 };
+        RustP17MistBox b = RustHost.P17AsMistAirCarry(
+            s.Floor, s.Link, s.Vx, s.Vy, s.Depth, s.Lift, s.Spare, s.Target, airBox, h);
+        ExpandBox(ref s.Mx0, ref s.Mx1, ref s.My0, ref s.My1, b.X0, b.X1, b.Y0, b.Y1);
         s.UniformDepth = false;
     }
 
-    /// <summary>The speed at which air of <paramref name="v"/> across an edge hauls the mist: what it has past <see cref="Grip"/>.</summary>
-    private static float Hauls(float v) => v > Grip ? v - Grip : v < -Grip ? v + Grip : 0f;
-
-    /// <summary>The mist and lift <paramref name="u"/> of an edge carries from <paramref name="a"/> toward <paramref name="b"/>
-    /// along link bit <paramref name="linkBit"/> (negative: back), into <paramref name="dd"/> and <paramref name="dq"/>.</summary>
-    private static void Edge(GroundMistState s, int a, int b, byte linkBit, float u, float[] dd, float[] dq)
-    {
-        if (u == 0f || (s.Link[a] & linkBit) == 0) return;
-        u = Math.Clamp(u, -MaxCourant, MaxCourant);
-        int from = u > 0f ? a : b;
-        float m = MathF.Abs(u) * s.Depth[from], q = MathF.Abs(u) * s.Lift[from];
-        float sign = u > 0f ? 1f : -1f;
-        dd[a] -= sign * m; dd[b] += sign * m;
-        dq[a] -= sign * q; dq[b] += sign * q;
-    }
-
-    /// <summary>One step of the air carrying itself, back along its own motion from neighbours linked to each column,
-    /// then dragging, then the rect shrinking to the columns still moving.</summary>
+    /// <summary>One step of the air carrying itself, dragging, and shrinking its active rect, backed by Rust.</summary>
     private static void Coast(GroundMistState s, float h)
     {
-        int x0 = s.Ax0, x1 = s.Ax1, y0 = s.Ay0, y1 = s.Ay1;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
-            {
-                int c = y * Side + x;
-                float vx = s.Vx[c], vy = s.Vy[c];
-                if (float.IsNaN(s.Floor[c]) || (vx == 0f && vy == 0f)) { s.Nx[c] = 0f; s.Ny[c] = 0f; continue; }
-                float px = x - vx * h, py = y - vy * h;
-                int ix = (int)MathF.Floor(px), iy = (int)MathF.Floor(py);
-                float fx = px - ix, fy = py - iy;
-                Vector2 got = Sample(s, c, ix, iy) * ((1f - fx) * (1f - fy)) + Sample(s, c, ix + 1, iy) * (fx * (1f - fy))
-                            + Sample(s, c, ix, iy + 1) * ((1f - fx) * fy) + Sample(s, c, ix + 1, iy + 1) * (fx * fy);
-                float drag = 1f / (1f + h * (1f / AirTau + AirQuad * got.Length()));
-                s.Nx[c] = got.X * drag;
-                s.Ny[c] = got.Y * drag;
-            }
-        bool any = false;
-        float top = 0f;
-        int nx0 = Side, nx1 = -1, ny0 = Side, ny1 = -1;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
-            {
-                int c = y * Side + x;
-                float vx = s.Nx[c], vy = s.Ny[c], sp = MathF.Sqrt(vx * vx + vy * vy);
-                if (sp < AirRest) { vx = 0f; vy = 0f; }
-                else
-                {
-                    any = true;
-                    top = MathF.Max(top, sp);
-                    nx0 = Math.Min(nx0, x); nx1 = Math.Max(nx1, x); ny0 = Math.Min(ny0, y); ny1 = Math.Max(ny1, y);
-                }
-                s.Vx[c] = vx;
-                s.Vy[c] = vy;
-            }
-        s.Air = any;
-        s.AirTop = top;
-        if (any) { s.Ax0 = nx0; s.Ax1 = nx1; s.Ay0 = ny0; s.Ay1 = ny1; }
-    }
-
-    /// <summary>The air at column (<paramref name="x"/>, <paramref name="y"/>) as column <paramref name="c"/> reads it:
-    /// still past the field, over no floor, or behind a wall or a step from <paramref name="c"/>.</summary>
-    private static Vector2 Sample(GroundMistState s, int c, int x, int y)
-    {
-        if ((uint)x >= Side || (uint)y >= Side) return Vector2.Zero;
-        int at = y * Side + x;
-        return at == c || Linked(s, c, at) ? new Vector2(s.Vx[at], s.Vy[at]) : Vector2.Zero;
+        var airBox = new RustP17MistBox { X0 = s.Ax0, X1 = s.Ax1, Y0 = s.Ay0, Y1 = s.Ay1 };
+        RustP17MistCoastOut res = RustHost.P17AsMistAirCoast(
+            s.Floor, s.Gx, s.Gy, s.Vx, s.Vy, s.Nx, s.Ny, airBox, h);
+        s.Air = res.Any != 0;
+        s.AirTop = res.AirTop;
+        if (s.Air) { s.Ax0 = res.AirBox.X0; s.Ax1 = res.AirBox.X1; s.Ay0 = res.AirBox.Y0; s.Ay1 = res.AirBox.Y1; }
     }
 
     /// <summary>A blast's unevenness around its point: three lobes whose phases its position seeds.</summary>
@@ -247,16 +157,9 @@ internal static partial class GroundMist
         private readonly float _a, _b, _c;
 
         public Lobes(Vector3 at)
-        {
-            uint h = (uint)(int)MathF.Floor(at.X * 4f) * 73856093u ^ (uint)(int)MathF.Floor(at.Y * 4f) * 19349663u ^ 0x9E3779B9u;
-            h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
-            _a = (h & 0x3FF) / 1024f * MathF.Tau;
-            _b = ((h >> 10) & 0x3FF) / 1024f * MathF.Tau;
-            _c = ((h >> 20) & 0x3FF) / 1024f * MathF.Tau;
-        }
+            => RustHost.P17AsMistLobesPhases(at, out _a, out _b, out _c);
 
         /// <summary>The unevenness toward <paramref name="angle"/>, from -1 to 1.</summary>
-        public float Of(float angle)
-            => (MathF.Sin(3f * angle + _a) + 0.7f * MathF.Sin(5f * angle + _b) + 0.5f * MathF.Sin(2f * angle + _c)) / 2.2f;
+        public float Of(float angle) => RustHost.P17AsMistLobesOf(_a, _b, _c, angle);
     }
 }

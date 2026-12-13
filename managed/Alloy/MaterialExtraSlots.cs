@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -10,8 +8,9 @@ namespace CX.Alloy;
 /// <summary>
 /// <c>.mtr</c> texture slots past the engine's ceiling: <c>SharedMaterial::ParseField</c> ends at
 /// <c>texture10</c> and the storage behind it is inline and fixed, so a <c>texture11</c> line is parsed and
-/// dropped. The extra slots therefore live BESIDE the object -- a table keyed on the <c>SharedMaterial*</c>,
-/// filled under ParseField, loaded after <c>Init</c>, evicted by the destructor. The flow map stays on texture6.
+/// dropped. The extra slots therefore live BESIDE the object in the thread-safe Rust table keyed on
+/// <c>SharedMaterial*</c>, filled under ParseField, loaded after <c>Init</c>, evicted by the destructor.
+/// The flow map stays on texture6.
 /// </summary>
 public sealed unsafe class MaterialExtraSlots : IExtenderService
 {
@@ -22,33 +21,6 @@ public sealed unsafe class MaterialExtraSlots : IExtenderService
     /// <summary>16 resref bytes + NUL, the engine's own buffer size.</summary>
     private const int NameLen = 17;
 
-    /// <summary>One slot's resref, NUL-terminated.</summary>
-    [InlineArray(NameLen)]
-    private struct SlotName { private byte _e; }
-
-    /// <summary>The resref of each extra slot.</summary>
-    [InlineArray(Count)]
-    private struct SlotNames { private SlotName _e; }
-
-    /// <summary>The loaded texture of each extra slot.</summary>
-    [InlineArray(Count)]
-    private struct SlotTextures { private IntPtr _e; }
-
-    /// <summary>One material's extra slots: names as parsed, textures as loaded. Native-allocated, so the
-    /// table can hand out its address.</summary>
-    private struct Entry
-    {
-        public SlotNames Names;
-        public SlotTextures Tex;
-    }
-
-    /// <summary>Native, so the fixed buffers are addressable; freed by <see cref="Forget"/>. Every texture in it
-    /// is an ADDREF'd reference -- <c>LoadTexture</c> is <c>AurTextureGetReference</c> -- released on
-    /// <c>~SharedMaterial</c>, the same edge the engine releases its own eleven on.</summary>
-    private static readonly Dictionary<IntPtr, IntPtr> _table = new();
-    /// <summary>ponytail: one global lock. ParseField/Init/dtor are load-edge cold and the read is per owned part
-    /// per colour-cadence frame off the stage workers -- uncontended in practice.</summary>
-    private static readonly object _lock = new();
     private static SharedMaterialParseFieldFn _origParse;
     private static SharedMaterialInitFn _origInit;
     private static SharedMaterialDtorFn _origDtor;
@@ -76,13 +48,7 @@ public sealed unsafe class MaterialExtraSlots : IExtenderService
 
     /// <summary>The extra slot's texture, or null. <paramref name="n"/> is the <c>.mtr</c> index
     /// (<c>texture11</c> = 11). Borrowed like every material texture: guard before dereferencing.</summary>
-    internal static IntPtr Texture(IntPtr shared, int n)
-    {
-        int s = n - First;
-        if (shared == IntPtr.Zero || (uint)s >= Count) return IntPtr.Zero;
-        lock (_lock)
-            return _table.TryGetValue(shared, out var e) ? ((Entry*)e)->Tex[s] : IntPtr.Zero;
-    }
+    internal static IntPtr Texture(IntPtr shared, int n) => RustHost.P17AaMtrTexture(shared, n);
 
     [UnmanagedCallersOnly]
     private static void OnParseField(IntPtr shared, byte* line)
@@ -108,89 +74,44 @@ public sealed unsafe class MaterialExtraSlots : IExtenderService
     }
 
     /// <summary>One <c>.mtr</c> line after the engine has had it: <c>textureN value</c> with N in range is
-    /// kept, anything else (including N the engine owns) is ignored. Cold; allocates the entry.</summary>
+    /// kept, anything else (including N the engine owns) is ignored. Cold; allocates the entry in Rust.</summary>
     internal static void Note(IntPtr shared, byte* lineZ)
     {
-        ReadOnlySpan<byte> rest = SkipBlanks(MemoryMarshal.CreateReadOnlySpanFromNullTerminated(lineZ));
-        if (!StartsWithTexture(rest)) return;
-        rest = rest[TextureKeyword.Length..];
-        int n = 0, digits = 0;
-        while (digits < 3 && digits < rest.Length && rest[digits] >= '0' && rest[digits] <= '9') { n = n * 10 + (rest[digits] - '0'); digits++; }
-        rest = rest[digits..];
-        if (digits == 0 || (rest.Length > 0 && rest[0] != ' ' && rest[0] != '\t' && rest[0] != '\r' && rest[0] != '\n')) return;
-        int s = n - First;
-        if ((uint)s >= Count) return;
-        rest = SkipBlanks(rest);
-        lock (_lock)
-        {
-            if (!_table.TryGetValue(shared, out IntPtr ep))
-                _table[shared] = ep = (IntPtr)NativeMemory.AllocZeroed((nuint)sizeof(Entry));
-            Span<byte> dst = ((Entry*)ep)->Names[s];
-            int i = 0;
-            // sscanf("%s") shape, as ::Parse(char const*, char*) @0x446740 does it: one whitespace-delimited token.
-            while (i < NameLen - 1 && i < rest.Length && rest[i] > ' ') { dst[i] = rest[i]; i++; }
-            dst[i] = 0;
-        }
-    }
-
-    private static ReadOnlySpan<byte> SkipBlanks(ReadOnlySpan<byte> s)
-    {
-        int n = 0;
-        while (n < s.Length && (s[n] == ' ' || s[n] == '\t')) n++;
-        return s[n..];
-    }
-
-    private const string TextureKeyword = "texture";
-
-    private static bool StartsWithTexture(ReadOnlySpan<byte> s)
-    {
-        if (s.Length < TextureKeyword.Length) return false;
-        for (int i = 0; i < TextureKeyword.Length; i++) if ((s[i] | 0x20) != TextureKeyword[i]) return false;
-        return true;
+        if (shared == IntPtr.Zero || lineZ == null) return;
+        _ = RustHost.P17AaMtrNote(shared, MemoryMarshal.CreateReadOnlySpanFromNullTerminated(lineZ));
     }
 
     /// <summary>Load every named extra slot, the way <c>SharedMaterial::LoadTextureArray</c> loads the
     /// engine's; a pointer already held is released first, as its SafePointer assignment would.</summary>
     private static void Load(IntPtr shared)
     {
-        // Names are copied out so the engine's texture load (disk, NWSync) runs with the lock released: the
-        // stage workers take it per owned part, and a load edge must not stall a colour frame.
-        SlotNames names;
-        lock (_lock)
-        {
-            if (!_table.TryGetValue(shared, out var ep)) return;
-            names = ((Entry*)ep)->Names;
-        }
+        // Names are snapshotted out of Rust so the engine's texture load (disk, NWSync) runs lock-free.
+        Span<byte> flat = stackalloc byte[Count * NameLen];
+        if (!RustHost.P17AaMtrTakeNames(shared, flat)) return;
         for (int s = 0; s < Count; s++)
         {
+            Span<byte> slotName = flat.Slice(s * NameLen, NameLen);
+            if (slotName[0] == 0) continue;
             IntPtr tex;
-            fixed (byte* name = (Span<byte>)names[s])
-            {
-                if (*name == 0) continue;
+            fixed (byte* name = slotName)
                 tex = _loadTexture(name);
-            }
-            IntPtr old;
-            lock (_lock)
+            if (!RustHost.P17AaMtrStoreTex(shared, s, tex, out IntPtr old))
             {
-                if (!_table.TryGetValue(shared, out var ep)) { ReleaseIfLive(tex); return; }
-                old = ((Entry*)ep)->Tex[s];
-                ((Entry*)ep)->Tex[s] = tex;
+                ReleaseIfLive(tex);
+                return;
             }
             ReleaseIfLive(old);
         }
     }
 
-    /// <summary>The death notice: drop the entry and the references it holds. True if there was one.</summary>
     /// <summary>Evict one material's slots, releasing each texture it holds. The engine nulls its own
     /// SafePointers when a texture dies out from under them; a raw pointer here is not, so the release is skipped
     /// for a pointer that is no longer a texture (and a read goes through <see cref="AurTex"/>'s vtable guard).</summary>
     internal static bool Forget(IntPtr shared)
     {
-        IntPtr ep;
-        lock (_lock) if (!_table.Remove(shared, out ep)) return false;
-        var e = (Entry*)ep;
-        for (int s = 0; s < Count; s++) ReleaseIfLive(e->Tex[s]);
-        NativeMemory.Free(e);
+        Span<IntPtr> tex = stackalloc IntPtr[Count];
+        if (!RustHost.P17AaMtrForget(shared, tex)) return false;
+        for (int s = 0; s < Count; s++) ReleaseIfLive(tex[s]);
         return true;
     }
 
@@ -200,17 +121,7 @@ public sealed unsafe class MaterialExtraSlots : IExtenderService
     }
 
     /// <summary>Name of extra slot <paramref name="n"/> as parsed, for the self-check and diagnostics.</summary>
-    internal static string Name(IntPtr shared, int n)
-    {
-        int s = n - First;
-        if ((uint)s >= Count) return "";
-        lock (_lock)
-        {
-            if (!_table.TryGetValue(shared, out var ep)) return "";
-            fixed (byte* nm = (Span<byte>)((Entry*)ep)->Names[s])
-                return Marshal.PtrToStringAnsi((IntPtr)nm) ?? "";
-        }
-    }
+    internal static string Name(IntPtr shared, int n) => RustHost.P17AaMtrName(shared, n);
 
     /// <summary>Off-device: the parser's accept/reject line and the eviction, on synthetic keys.</summary>
     internal static bool SelfCheck(ExtenderLog log)

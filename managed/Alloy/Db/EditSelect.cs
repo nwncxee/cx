@@ -22,11 +22,8 @@ public sealed class EditSelectService : IExtenderService
 /// ponytail: no undo (vanilla has none either); add an EditBuffer-style snapshot ring if players ask.</summary>
 internal static unsafe class EditSelect
 {
-    /// <summary><c>CGuiEdit::HandleKeyPress</c>'s backspace: Linux @0x592c60 takes 0x87, Windows rva 0x1e99b0 takes 0x08.</summary>
-    private const int EngineBackspaceLinux = 0x87, EngineBackspaceWin = 0x08;  // not-an-offset: engine key code
-
     /// <summary>The <c>CGuiMan::HandleKeyPress</c> code for Backspace on <paramref name="windows"/>.</summary>
-    internal static int BackspaceKey(bool windows) => windows ? EngineBackspaceWin : EngineBackspaceLinux;
+    internal static int BackspaceKey(bool windows) => RustHost.P17DbEditBackspaceKey(windows);
 
     private const uint KeyReturn = 0x0D, KeyEsc = 0x1B, KeyBackspace = 0x08, KeyDelete = 0x7F, KeyTab = 0x09;  // not-an-offset: SDL key/event code
     private const uint KeyA = 0x61, KeyC = 0x63, KeyV = 0x76, KeyX = 0x78;  // not-an-offset: SDL key/event code
@@ -51,6 +48,7 @@ internal static unsafe class EditSelect
         _focus = hooks.ChainGuiEditSetFocus(&OnFocus, 0);
         _move = hooks.ChainGuiManHandleMouseMove(&OnMove, 0);
         bool ok = _guiMan != 0 && _down != null && _focus != null && _move != null && EngineFn.GuiManHandleKeyPress != null;
+        if (ok) RustHost.P17DbEditInit(hooks);
         log.Info(ok ? "EditSelect: game text boxes take selection, clipboard and word editing (ui.textedit)"
                     : "EditSelect: a hook or symbol did not resolve -- game text boxes keep vanilla editing");
         if (!ok) _guiMan = 0;
@@ -111,6 +109,7 @@ internal static unsafe class EditSelect
         _edit = self;
         _vtbl = *(nint*)self;
         _dragging = false;
+        RustHost.P17DbEditOnFocus(self);
         if (Active(out DbId id, out TextDoc d)) Anchor(id, d, -1);
     }
 
@@ -140,9 +139,10 @@ internal static unsafe class EditSelect
     /// edit (Backspace, Delete, paste) cannot leave a stale selection behind.</summary>
     internal static bool ClearCollapsedAnchor(TextDoc d)
     {
-        int anchor = Math.Min(d.SelAnchor, Total(d));
-        if (anchor < 0 || anchor != CaretAt(d)) return false;
-        d.SelAnchor = -1;
+        if (d.SelAnchor < 0) return false;
+        int next = RustHost.P17DbEditClearCollapsedAnchor(d.SelAnchor, CaretAt(d), Total(d));
+        if (next == d.SelAnchor) return false;
+        d.SelAnchor = next;
         TextObjects.Stale(d);
         return true;
     }
@@ -246,73 +246,78 @@ internal static unsafe class EditSelect
 
     // ---- positions: a byte offset into the joined lines (CGuiEdit::GetText's concatenation) ----
 
+    private static int FillLineLens(TextDoc d, Span<int> dst)
+    {
+        int n = Math.Min(d.LineCount, dst.Length);
+        for (int i = 0; i < n; i++) dst[i] = d.Lines[i].Length;
+        return n;
+    }
+
     /// <summary>The caret as an offset into the joined lines.</summary>
     internal static int CaretAt(TextDoc d)
     {
-        int at = 0, line = Math.Min(d.Caret.Line, d.LineCount);
-        for (int i = 0; i < line; i++) at += d.Lines[i].Length;
-        return line < d.LineCount ? at + Math.Clamp(d.Caret.Column, 0, d.Lines[line].Length) : at;
+        int n = d.LineCount;
+        if (n <= 0) return 0;
+        if (n <= 256)
+        {
+            Span<int> lens = stackalloc int[n];
+            FillLineLens(d, lens);
+            return RustHost.P17DbEditCaretAt(lens, d.Caret.Line, d.Caret.Column);
+        }
+        int[] heap = new int[n];
+        FillLineLens(d, heap);
+        return RustHost.P17DbEditCaretAt(heap, d.Caret.Line, d.Caret.Column);
     }
 
     internal static int Total(TextDoc d)
     {
-        int n = 0;
-        for (int i = 0; i < d.LineCount; i++) n += d.Lines[i].Length;
-        return n;
+        int n = d.LineCount;
+        if (n <= 0) return 0;
+        if (n <= 256)
+        {
+            Span<int> lens = stackalloc int[n];
+            FillLineLens(d, lens);
+            return RustHost.P17DbEditTotalBytes(lens);
+        }
+        int[] heap = new int[n];
+        FillLineLens(d, heap);
+        return RustHost.P17DbEditTotalBytes(heap);
     }
 
     /// <summary>Where offset <paramref name="pos"/> sits: a wrapped line's end is the next line's start, and the end
     /// after a final newline is the line one past the last, as the engine's own caret has it.</summary>
     internal static (int Line, int Col) Locate(TextDoc d, int pos)
     {
-        int at = 0;
-        for (int i = 0; i < d.LineCount; i++)
+        int n = d.LineCount;
+        if (n <= 0) return (0, 0);
+        TextLine last = d.Lines[n - 1];
+        bool lastEndsNl = last.Length > 0 && last.Bytes[last.Length - 1] == (byte)'\n';
+        if (n <= 256)
         {
-            int len = d.Lines[i].Length;
-            if (pos < at + len) return (i, Math.Max(pos - at, 0));
-            at += len;
+            Span<int> lens = stackalloc int[n];
+            FillLineLens(d, lens);
+            return RustHost.P17DbEditLocate(lens, lastEndsNl, pos);
         }
-        if (d.LineCount == 0) return (0, 0);
-        TextLine last = d.Lines[d.LineCount - 1];
-        return last.Length > 0 && last.Bytes[last.Length - 1] == (byte)'\n' ? (d.LineCount, 0) : (d.LineCount - 1, last.Length);
+        int[] heap = new int[n];
+        FillLineLens(d, heap);
+        return RustHost.P17DbEditLocate(heap, lastEndsNl, pos);
     }
 
     /// <summary>The document's lines joined, in a scratch buffer valid until the next call.</summary>
     internal static ReadOnlySpan<byte> Joined(TextDoc d)
     {
         int n = Total(d);
-        if (_joined.Length < n) _joined = new byte[Math.Max(n, _joined.Length * 2)];
+        if (_joined.Length < n) _joined = new byte[RustHost.P17DbEditNextBufCap(_joined.Length, n)];
         int at = 0;
         for (int i = 0; i < d.LineCount; i++) { d.Lines[i].Span.CopyTo(_joined.AsSpan(at)); at += d.Lines[i].Length; }
         return _joined.AsSpan(0, n);
     }
 
-    private static bool Space(byte b) => b is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\r';
-
     /// <summary>Whitespace-delimited words, as the CX chat line has them.</summary>
-    internal static int WordLeft(ReadOnlySpan<byte> s, int p)
-    {
-        while (p > 0 && Space(s[p - 1])) p--;
-        while (p > 0 && !Space(s[p - 1])) p--;
-        return p;
-    }
+    internal static int WordLeft(ReadOnlySpan<byte> s, int p) => RustHost.P17DbEditWordLeft(s, p);
 
-    internal static int WordRight(ReadOnlySpan<byte> s, int p)
-    {
-        while (p < s.Length && Space(s[p])) p++;
-        while (p < s.Length && !Space(s[p])) p++;
-        return p;
-    }
+    internal static int WordRight(ReadOnlySpan<byte> s, int p) => RustHost.P17DbEditWordRight(s, p);
 
     /// <summary>The word, or the whitespace run, under offset <paramref name="p"/> (a double-click).</summary>
-    internal static (int From, int To) WordAt(ReadOnlySpan<byte> s, int p)
-    {
-        if (s.Length == 0) return (0, 0);
-        int i = Math.Clamp(p, 0, s.Length - 1);
-        bool ws = Space(s[i]);
-        int a = i, b = i + 1;
-        while (a > 0 && Space(s[a - 1]) == ws) a--;
-        while (b < s.Length && Space(s[b]) == ws) b++;
-        return (a, b);
-    }
+    internal static (int From, int To) WordAt(ReadOnlySpan<byte> s, int p) => RustHost.P17DbEditWordAt(s, p);
 }
