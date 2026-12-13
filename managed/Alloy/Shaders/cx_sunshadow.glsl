@@ -245,9 +245,9 @@ float CxSunFilter(int i, vec3 ndc, vec3 worldPos, float slope, vec2 texel, float
 // a wrap band (notably normal-mapped faces, where CxWrap cuts at 0 while uSss still reaches -uSss.x).
 float CxSunShadowGate(float sunNdl, float sunDot, vec2 sss, float snowWrap)
 {
-    float g = sunNdl;
-    if (sss.y > 0.0) g = max(g, max(sunDot + sss.x, 0.0));
-    if (snowWrap > 0.0) g = max(g, max(sunDot + snowWrap, 0.0));
+    float g = sunNdl > 0.0 ? sunNdl : 0.0;
+    if (sss.y > 0.0 && sunDot > -sss.x) g = max(g, sunDot + sss.x);
+    if (snowWrap > 0.0 && sunDot > -snowWrap) g = max(g, sunDot + snowWrap);
     return g;
 }
 
@@ -259,20 +259,21 @@ float CxSunShadowGate(float sunNdl, float sunDot, vec2 sss, float snowWrap)
 // grazing incidence needs the extra bias, so the two must stay separate arguments.
 float CxSunShadow(vec3 worldPos, vec3 N, float ndl, float ndlRaw)
 {
-    if (uSunCascades <= 0 || ndl <= 0.0) return 1.0;
+    if (uSunCascades <= 0 || !(ndl > 0.0)) return 1.0;
+    if (any(isnan(N))) return 0.0;
     vec2 texel = 1.0 / vec2(textureSize(uSunShadow, 0).xy);
     // tan of the light-to-normal angle, the media gate folded in: a particle's camera-facing normal
     // makes the slope meaningless, so a volume keeps the constant bias alone as before. Zero where
     // the raw dot is not positive: those fragments are lit only by the WRAP, have no sun-facing
     // surface to grow acne on, and a slope pinned at max there punches the bias through doors and
     // thin casters exactly inside the band the wrapped gate exists to keep shadowable.
-    float slope = ndlRaw <= 0.0 ? 0.0
+    float slope = !(ndlRaw > 0.0) ? 0.0
                   : min(sqrt(max(1.0 - ndlRaw * ndlRaw, 0.0)) / max(ndlRaw, 0.1), CX_SUN_SLOPE_MAX)
                     * (1.0 - uSunMedia);
     for (int i = 0; i < uSunCascades; i++)
     {
         vec3 ndc = CxSunNdc(i, worldPos, N, slope);
-        if (any(greaterThan(abs(ndc.xy), vec2(CX_SUN_BORDER))) || abs(ndc.z) > 1.0) continue;
+        if (!all(lessThanEqual(abs(ndc.xy), vec2(CX_SUN_BORDER))) || !(abs(ndc.z) <= 1.0)) continue;
 #ifdef CX_SUN_SOFT
         cxSunState = 0;
 #endif

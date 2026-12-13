@@ -124,6 +124,91 @@ internal static partial class GpuGolden
             vk.Destroy(charts);
         }
         vk.Destroy(pipe);
+        GbufSanitizeSelfCheck(vk, check, log, chart);
+    }
+
+    /// <summary>Regression golden for NaN and zero normals fed into <c>CxGbufPack</c> and <c>CxShPackKey</c>:
+    /// octahedral bit packing must clamp and mask its lanes so degenerate normals cannot corrupt adjacent flags,
+    /// fade bytes or half-float depths, and must decode back to a finite unit normal.</summary>
+    private static void GbufSanitizeSelfCheck(VkBackend vk, Checker check, ExtenderLog log, string chart)
+    {
+        string src = Version + "layout(local_size_x = 1) in;\n" + chart
+                   + ShaderSource.Get("cx_gbuf.glsl") + ShaderSource.Get("cx_shrec.glsl")
+                   + CaseBlocks(10, 14) + """
+                     void main()
+                     {
+                         int b = int(gl_WorkGroupID.x) * CX_GOLD_IN, o = int(gl_WorkGroupID.x) * CX_GOLD_OUT;
+                         CxGbuf g;
+                         g.N = vec3(uIn[b], uIn[b + 1], uIn[b + 2]);
+                         g.flags = uint(uIn[b + 3]);
+                         g.viewDepth = uIn[b + 4];
+                         g.rough = 0.5; g.spec = 0.3; g.fresnel = 0.5; g.coat = 0.0; g.coatRough = 0.5;
+                         g.specC = vec3(0.04); g.slot = 0; g.specT = 1.0; g.diffT = vec3(0.5);
+                         g.lmLum = 0.0; g.lmTexel = 0.0; g.lmMover = vec4(0.0); g.lmPick = vec4(-1.0);
+                         g.lmShare = vec3(0.0); g.ambT = vec3(0.0);
+                         g.surfFade = vec4(uIn[b + 5], uIn[b + 6], uIn[b + 7], uIn[b + 8]);
+                         uvec4 w0, w1; uvec2 w2;
+                         CxGbufPack(g, w0, w1, w2);
+                         CxGbuf r;
+                         bool ok = CxGbufRead(w0, w1, g.viewDepth, 0.0, r);
+                         CxGbufFade(w2.x, r);
+                         uint sk = CxShPackKey(g.viewDepth, g.N);
+                         float rd; vec3 rn;
+                         CxShUnpackKey(sk, rd, rn);
+                         uOut[o] = ok ? 1.0 : 0.0;
+                         uOut[o + 1] = float(r.flags);
+                         uOut[o + 2] = r.N.x; uOut[o + 3] = r.N.y; uOut[o + 4] = r.N.z;
+                         uOut[o + 5] = r.surfFade.x; uOut[o + 6] = r.surfFade.y; uOut[o + 7] = r.surfFade.z; uOut[o + 8] = r.surfFade.w;
+                         uOut[o + 9] = rd;
+                         uOut[o + 10] = rn.x; uOut[o + 11] = rn.y; uOut[o + 12] = rn.z;
+                         uOut[o + 13] = float(w0.x & 255u);
+                     }
+                     """;
+        PipelineId pipe = vk.CreateCompute(src, "golden gbuf sanitize");
+        check.Expect(!pipe.IsNull, "gbuf sanitize: stage builds");
+        BufferId charts = vk.CreateBuffer(new BufferDesc(LightmapBake.RecFloats * sizeof(float) * 2,
+            BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, "golden gbuf sanitize chart"));
+        if (!pipe.IsNull && !charts.IsNull)
+        {
+            var cl = new CommandList("golden gbuf sanitize chart", 1024, log);
+            cl.ZeroBuffer(charts);
+            vk.Submit(cl);
+            float[] input =
+            [
+                float.NaN, float.NaN, float.NaN, 13f, 5.0f, float.NaN, float.NaN, float.NaN, 4.0f, 0f,
+                0f,        0f,        0f,        27f, 12.0f, 0f,       0f,        0f,        7.5f, 0f,
+            ];
+            float[]? got = RunCases(vk, log, pipe, 2, input, 28, "golden gbuf sanitize",
+                [new BufferBinding(SsboSlots.Chart, charts)]);
+            check.Expect(got != null, "gbuf sanitize: dispatches and reads back");
+            if (got != null)
+            {
+                for (int k = 0; k < 2; k++)
+                {
+                    ReadOnlySpan<float> r = got.AsSpan(k * 14, 14);
+                    float wantFlags = k == 0 ? 13f : 27f;
+                    float wantDepth = k == 0 ? 5.0f : 12.0f;
+                    float wantFade = k == 0 ? 4.0f : 7.5f;
+                    string tag = k == 0 ? "gbuf sanitize NaN" : "gbuf sanitize zero";
+                    check.Expect(r[0] == 1f, $"{tag}: record still reads at its own depth");
+                    Near(check, $"{tag}: flags uncorrupted", r[1], wantFlags, 0);
+                    Near(check, $"{tag}: raw G0 low byte uncorrupted", r[13], wantFlags, 0);
+                    check.Expect(float.IsFinite(r[2]) && float.IsFinite(r[3]) && float.IsFinite(r[4])
+                                 && Angle(r[2..5], Vector3.UnitZ) <= NormalDeg,
+                                 $"{tag}: decoded normal is finite +Z ({r[2]:F4}, {r[3]:F4}, {r[4]:F4})");
+                    check.Expect(float.IsFinite(r[5]) && float.IsFinite(r[6]) && float.IsFinite(r[7])
+                                 && Angle(r[5..8], Vector3.UnitZ) <= NormalDeg,
+                                 $"{tag}: decoded surfFade normal is finite +Z ({r[5]:F4}, {r[6]:F4}, {r[7]:F4})");
+                    Near(check, $"{tag}: surfFade.w uncorrupted", r[8], wantFade, 0.5 / 255 * 10.0 + 1e-6);
+                    Near(check, $"{tag}: CxShPackKey depth uncorrupted", r[9], wantDepth, wantDepth / 1024);
+                    check.Expect(float.IsFinite(r[10]) && float.IsFinite(r[11]) && float.IsFinite(r[12])
+                                 && Angle(r[10..13], Vector3.UnitZ) <= 1.0,
+                                 $"{tag}: CxShPackKey normal is finite +Z ({r[10]:F4}, {r[11]:F4}, {r[12]:F4})");
+                }
+            }
+        }
+        vk.Destroy(charts);
+        vk.Destroy(pipe);
     }
 
     /// <summary>One case's lanes as the stage reads them.</summary>

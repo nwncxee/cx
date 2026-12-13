@@ -84,8 +84,11 @@ vec3 CxGbUnpack9e5(uint p)
 void CxGbufPack(CxGbuf g, out uvec4 w0, out uvec4 w1, out uvec2 w2)
 {
     // the octahedral normal as two 12-bit snorms, 0 exact (a flat floor stays flat)
-    uvec2 n = uvec2(ivec2(round(clamp(CxOctEncode(g.N), -1.0, 1.0) * 2047.0)) + 2048);
-    uint coat = uint(round(clamp(g.coat, 0.0, 1.0) * 127.0)), coatR = uint(round(CxGbSq(g.coatRough) * 127.0));
+    vec2 encN = CxOctEncode(g.N);
+    if (any(isnan(encN))) encN = vec2(0.0);
+    uvec2 n = uvec2(clamp(ivec2(round(clamp(encN, -1.0, 1.0) * 2047.0)) + 2048, 0, 4095)) & 4095u;
+    uint coat = uint(clamp(int(round(clamp(g.coat, 0.0, 1.0) * 127.0)), 0, 127)) & 127u;
+    uint coatR = uint(clamp(int(round(CxGbSq(g.coatRough) * 127.0)), 0, 127)) & 127u;
     w0 = uvec4((g.flags & 255u) | (n.x << 8u) | (n.y << 20u),
                // the half fills bytes 0..1, the two unorms bytes 2..3
                packHalf2x16(vec2(g.viewDepth, 0.0)) | packUnorm4x8(vec4(0.0, 0.0, g.rough, g.spec)),
@@ -94,10 +97,12 @@ void CxGbufPack(CxGbuf g, out uvec4 w0, out uvec4 w1, out uvec2 w2)
     w1 = uvec4(CxGbPack9e5(g.diffT), CxGbPack9e5(g.lmShare), packHalf2x16(vec2(g.specT, g.lmLum)),
                packUnorm4x8(g.lmMover));
     w2 = uvec2(0u, CxGbPack9e5(g.ambT));
-    uint q = uint(round(clamp(g.surfFade.w / CX_GB_FADE_MAX, 0.0, 1.0) * 255.0));
+    uint q = uint(clamp(int(round(clamp(g.surfFade.w / CX_GB_FADE_MAX, 0.0, 1.0) * 255.0)), 0, 255)) & 255u;
     if (q != 0u)
     {
-        uvec2 ng = uvec2(ivec2(round(clamp(CxOctEncode(g.surfFade.xyz), -1.0, 1.0) * 2047.0)) + 2048);
+        vec2 encNg = CxOctEncode(g.surfFade.xyz);
+        if (any(isnan(encNg))) encNg = vec2(0.0);
+        uvec2 ng = uvec2(clamp(ivec2(round(clamp(encNg, -1.0, 1.0) * 2047.0)) + 2048, 0, 4095)) & 4095u;
         w2.x = ng.x | (ng.y << 12u) | (q << 24u);
     }
 }

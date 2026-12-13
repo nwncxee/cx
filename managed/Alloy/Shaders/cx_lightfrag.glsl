@@ -53,7 +53,10 @@ float CxSurfFadeFor(int quality, float heightAo)
 /// side of a two-sided card lights from its own side. `front` is <c>gl_FrontFacing</c>.
 vec3 CxFaceNormal(vec3 n, bool front)
 {
-    return normalize(front ? n : -n);
+    float l2 = dot(n, n);
+    if (!(l2 > 1e-12)) return vec3(0.0, 0.0, front ? 1.0 : -1.0);
+    vec3 u = n * inversesqrt(l2);
+    return front ? u : -u;
 }
 // the share of a baked light's highlight the mirror lobes carry, the pages' one lobe the rest: 0 at the ceiling,
 // 1 at half of it. A cut there swapped the baked shadow for one cube tap wherever rain crossed the ceiling.
@@ -102,7 +105,7 @@ bool cxFragNormal = false;
 float CxWrap(float ndl, float w)
 {
     float t = w <= 0.0 ? ndl : (ndl + w) / (1.0 + w);
-    if (t <= (cxFragNormal ? 0.0 : -CX_SOFTEN)) return 0.0;
+    if (!(t > (cxFragNormal ? 0.0 : -CX_SOFTEN))) return 0.0;
     return min(smoothstep(0.0, 2.0, t * (1.0 / (1.0 + CX_SOFTEN)) + CX_SOFTEN / (1.0 + CX_SOFTEN)) * 2.0, 1.0);
 }
 
@@ -113,7 +116,8 @@ bool cxHasSpecLayer = false;
 // The light a transparent surface takes from a light behind it, unshadowed: the surface would shadow itself.
 vec3 CxTranslucent(vec3 c, float att, float ndlRaw)
 {
-    return c * (att * max(-ndlRaw, 0.0) * cxTransl);
+    float back = -ndlRaw;
+    return c * (att * (back > 0.0 ? back : 0.0) * cxTransl);
 }
 
 // The area sun's diffuse on N, through the softened, wrapped dot and the light through a transparent part

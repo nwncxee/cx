@@ -41,6 +41,9 @@ const float CX_SH_DEPTH = 0.02;
 /// The cosine band a record texel's normal is weighted over: fully in at y, out at x. A crease is where an
 /// upsample without this term smears one face's shadow round the corner onto the next.
 const vec2 CX_SH_NORMAL = vec2(0.86, 0.985);
+/// Maximum |dot(N1, L) - dot(N0, L)| across a normal cone accepted by CX_SH_NORMAL (sin(acos(0.86))).
+/// At half resolution, cx_defshadow_cs keeps any light that can face a sibling inside this cone.
+const float CX_SH_CONE_SIN = 0.5103;
 
 /// The four cube slots as one word, each a byte holding the slot PLUS ONE so that 0 is "no light here".
 /// CasterPass.MaxCubes is 64, so a slot always fits a byte.
@@ -59,7 +62,9 @@ ivec4 CxShUnpackSlots(uint w)
 /// or never-written texel reads back as.
 uint CxShPackKey(float viewDepth, vec3 N)
 {
-    uvec2 o = uvec2(round(clamp(CxOctEncode(N) * 0.5 + 0.5, 0.0, 1.0) * 255.0));
+    vec2 enc = CxOctEncode(N);
+    if (any(isnan(enc))) enc = vec2(0.0);
+    uvec2 o = uvec2(clamp(ivec2(round(clamp(enc * 0.5 + 0.5, 0.0, 1.0) * 255.0)), 0, 255)) & 255u;
     return (packHalf2x16(vec2(max(viewDepth, 0.0), 0.0)) & 0xffffu) | (o.x << 16u) | (o.y << 24u);
 }
 void CxShUnpackKey(uint k, out float viewDepth, out vec3 N)
