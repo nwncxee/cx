@@ -70,6 +70,7 @@ internal static partial class GpuGolden
         SsrJoinSelfCheck(vk, check, log);
         LightmapSelfCheck(vk, check, log);
         PostSelfCheck(vk, check, log);
+        ToonSelfCheck(vk, check, log);
         FullCoverLoadSelfCheck(vk, check, log);
         MipChainSelfCheck(vk, check, log);
         CutoutMipsSelfCheck(vk, check, log);

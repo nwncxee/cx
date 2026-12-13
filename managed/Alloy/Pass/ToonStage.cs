@@ -31,6 +31,9 @@ internal static unsafe class ToonStage
     /// <summary>Stock defaults, and what the stage assumes if a slider's global is unresolved.</summary>
     private const float StockDepthEdge = 0.02f, StockColorEdge = 1f, StockHardness = 0.8f;
 
+    /// <summary>Floor for positive thresholds so a tiny non-zero slider cannot divide by a subnormal; zero disables the detector.</summary>
+    private const float MinPositiveThreshold = 1e-4f;
+
     internal static void Attach(ExtenderLog log)
     {
         _log = log;
@@ -58,16 +61,31 @@ internal static unsafe class ToonStage
     /// own sliders are the default look. No knob for the thresholds or the hardness: those are the player's
     /// own sliders (a knob the client already owns does not get a second home here).</summary>
     internal static string Describe()
-        => $"bands {Post.ToonBands.V:F0} ink {(Hardness <= 0f ? "OFF (edge hardness 0)" : Post.ToonInk.V.ToString("F2"))} "
-         + $"edge {Post.ToonEdge.V:F1}px | sliders: depth {DepthEdge:F3} colour {ColorEdge:F2} hardness {Hardness:F2}";
+    {
+        string ink = Hardness <= 0f ? "OFF (edge hardness 0)"
+                   : DepthEdge <= 0f && ColorEdge <= 0f ? "OFF (both thresholds 0)"
+                   : Post.ToonInk.V.ToString("F2");
+        string depth = DepthEdge <= 0f ? "0.000 (off)" : DepthEdge.ToString("F3");
+        string colour = ColorEdge <= 0f ? "0.00 (off)" : ColorEdge.ToString("F2");
+        return $"bands {Post.ToonBands.V:F0} ink {ink} edge {Post.ToonEdge.V:F1}px | sliders: depth {depth} colour {colour} hardness {Hardness:F2}";
+    }
+
+    /// <summary>Pure slider resolution: non-positive thresholds disable their detector (matching stock
+    /// <c>inc_postpr_toon</c>, where <c>ToonColorEdgeThreshold == 0</c> disables colour edges) instead of clamping
+    /// to a tiny divisor; positive thresholds floor at <see cref="MinPositiveThreshold"/>.</summary>
+    internal static (float Ink, float Depth, float Colour, float Hard) ResolveDials(
+        float inkKnob, float depthEdge, float colorEdge, float hardness)
+    {
+        float depth = depthEdge > 0f ? MathF.Max(depthEdge, MinPositiveThreshold) : 0f;
+        float colour = colorEdge > 0f ? MathF.Max(colorEdge, MinPositiveThreshold) : 0f;
+        float hard = hardness > 0f ? Math.Clamp(hardness, 0f, 1f) : 0f;
+        float ink = hard > 0f && (depth > 0f || colour > 0f) && inkKnob > 0f ? Math.Clamp(inkKnob, 0f, 1f) : 0f;
+        return (ink, depth, colour, hard);
+    }
 
     /// <summary>The ink, the two thresholds and the hardness as the stage reads them, off the sliders this frame.</summary>
     private static (float Ink, float Depth, float Colour, float Hard) Dials()
-    {
-        float hardness = Hardness;
-        return (hardness <= 0f ? 0f : Post.ToonInk.V, MathF.Max(DepthEdge, 1e-4f), MathF.Max(ColorEdge, 1e-4f),
-                Math.Clamp(hardness, 0f, 1f));
-    }
+        => ResolveDials(Post.ToonInk.V, DepthEdge, ColorEdge, Hardness);
 
     /// <summary>The stage's terms on its Vulkan program, -1 where the program does not read one.</summary>
     internal readonly record struct VkLocs(int Proj, int Bands, int Ink, int Edge, int DepthThresh, int ColorThresh, int Hardness);
@@ -90,8 +108,8 @@ internal static unsafe class ToonStage
         LooseBlock.Set(l.Hardness, hard);
     }
 
-    /// <summary>The stage text. Display space in, display space out; the size comes off the depth texture
-    /// (the render target's, which is also the ping-pong's under TAA upsampling) so nothing can drift.</summary>
+    /// <summary>The stage text. Display space in, display space out; depth taps step by <c>uDepth</c> texels and
+    /// colour taps step by <c>uSrc</c> texels so upscaled frames stay aligned on both.</summary>
     internal static string StageFs => ShaderSource.Get("cx_toon_f.glsl");
 
     /// <summary>Off-device: the maths that makes this better than the stock stage is the maths that is here,
@@ -117,10 +135,28 @@ internal static unsafe class ToonStage
           && StageFs.Contains("uniform float uHardness;"), "the three Toon sliders are the stage's dials");
         check.Expect(StageFs.Contains("/ (d0 * uDepthThresh)") && StageFs.Contains("/ uColorThresh"),
           "both thresholds are a residual RATIO, so the sliders mean what they say");
+        check.Expect(StageFs.Contains("if (uDepthThresh > 0.0)") && StageFs.Contains("if (uColorThresh > 0.0)"),
+          "non-positive thresholds disable their detector instead of dividing by a tiny floor");
+        check.Expect(StageFs.Contains("textureSize(uSrc, 0)"),
+          "colour taps step by uSrc texels so upscaled frames stay aligned");
         check.Expect(StageFs.Contains("mix(0.9, 0.02, uHardness)"), "hardness is the width of the ramp at the threshold");
         check.Expect(StageFs.Contains("fwidth(t)"), "the band boundary is antialiased across one fwidth");
         check.Expect(StageFs.IndexOf("uBands >= 2.0", StringComparison.Ordinal) < StageFs.IndexOf("uInk > 0.0", StringComparison.Ordinal),
           "the bands run BEFORE the ink: ink on a banded colour is one line, and it stays out of the fwidth");
+        check.Expect(ResolveDials(1f, StockDepthEdge, StockColorEdge, StockHardness) == (1f, StockDepthEdge, StockColorEdge, StockHardness),
+          "stock slider values pass through unchanged");
+        check.Expect(ResolveDials(1f, 0.02f, 0f, 1f) == (1f, 0.02f, 0f, 1f),
+          "colour-edge threshold 0 stays 0 (disabled, matching stock) instead of clamping to 1e-4");
+        check.Expect(ResolveDials(1f, 0f, 0.5f, 0.8f) == (1f, 0f, 0.5f, 0.8f),
+          "depth-edge threshold 0 stays 0 (disabled) while colour edges remain active");
+        check.Expect(ResolveDials(1f, 0f, 0f, 1f) == (0f, 0f, 0f, 1f),
+          "both thresholds 0 disables inking");
+        check.Expect(ResolveDials(1f, 0.02f, 1f, 0f) == (0f, 0.02f, 1f, 0f),
+          "hardness 0 disables inking");
+        check.Expect(ResolveDials(1f, -0.5f, float.NaN, float.NaN) == (0f, 0f, 0f, 0f),
+          "negative and NaN slider values resolve safely to 0");
+        check.Expect(ResolveDials(1f, 1e-7f, 1e-7f, 0.5f) == (1f, MinPositiveThreshold, MinPositiveThreshold, 0.5f),
+          "tiny positive thresholds still floor at MinPositiveThreshold");
         check.Expect(Post.ToonBands.Default == 1f && Post.ToonBands.Min == 1f, "bands are OFF by default -- the sliders are the default look");
         check.Expect(Post.G.Get("toonsens") == null && Post.G.Get("toondepth") == null, "the sliders have no second home under /post");
         check.Expect(Post.ToonEdge.TryParse("99", out float edge) && edge == 8f, "the edge width is clamped");
