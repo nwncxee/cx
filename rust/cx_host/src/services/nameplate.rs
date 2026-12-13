@@ -151,39 +151,46 @@ pub fn band_words_generation() -> i32 {
 
 /// Install all 6 `BandWords` invalidation hooks. Returns `true` when every hook installed.
 pub fn band_words_install(ctx: &mut HostContext<'_>) -> bool {
-    let ok1 = store_trampoline(
-        &ORIG_TLK_SET_OVERRIDE,
-        ctx.hooks.install_sym(
-            SymId::TlkSetOverride,
-            on_tlk_set_override as *const () as usize as isize,
-        ),
+    let s1 = ctx.hooks.chain_sym(
+        SymId::TlkSetOverride,
+        on_tlk_set_override as *const () as usize as isize,
+        50,
     );
-    let ok2 = store_trampoline(
-        &ORIG_TLK_CLEAR_OVERRIDES,
-        ctx.hooks.install_sym(
-            SymId::TlkClearOverrides,
-            on_tlk_clear_overrides as *const () as usize as isize,
-        ),
+    ORIG_TLK_SET_OVERRIDE.store(s1.cast::<c_void>(), Ordering::Release);
+    let ok1 = !s1.is_null();
+
+    let s2 = ctx.hooks.chain_sym(
+        SymId::TlkClearOverrides,
+        on_tlk_clear_overrides as *const () as usize as isize,
+        50,
     );
-    let ok3 = store_trampoline(
-        &ORIG_TLK_OPEN_ALT,
-        ctx.hooks.install_sym(
-            SymId::TlkOpenFileAlternate,
-            on_tlk_open_alt as *const () as usize as isize,
-        ),
+    ORIG_TLK_CLEAR_OVERRIDES.store(s2.cast::<c_void>(), Ordering::Release);
+    let ok2 = !s2.is_null();
+
+    let s3 = ctx.hooks.chain_sym(
+        SymId::TlkOpenFileAlternate,
+        on_tlk_open_alt as *const () as usize as isize,
+        50,
     );
-    let ok4 = store_trampoline(
-        &ORIG_TLK_CLOSE_ALT,
-        ctx.hooks.install_sym(
-            SymId::TlkCloseFileAlternate,
-            on_tlk_close_alt as *const () as usize as isize,
-        ),
+    ORIG_TLK_OPEN_ALT.store(s3.cast::<c_void>(), Ordering::Release);
+    let ok3 = !s3.is_null();
+
+    let s4 = ctx.hooks.chain_sym(
+        SymId::TlkCloseFileAlternate,
+        on_tlk_close_alt as *const () as usize as isize,
+        50,
     );
-    let ok5 = store_trampoline(
-        &ORIG_TLK_RELOAD,
-        ctx.hooks
-            .install_sym(SymId::TlkReload, on_tlk_reload as *const () as usize as isize),
+    ORIG_TLK_CLOSE_ALT.store(s4.cast::<c_void>(), Ordering::Release);
+    let ok4 = !s4.is_null();
+
+    let s5 = ctx.hooks.chain_sym(
+        SymId::TlkReload,
+        on_tlk_reload as *const () as usize as isize,
+        50,
     );
+    ORIG_TLK_RELOAD.store(s5.cast::<c_void>(), Ordering::Release);
+    let ok5 = !s5.is_null();
+
     let ok6 = store_trampoline(
         &ORIG_RULES_RELOAD,
         ctx.hooks.install_sym(
@@ -195,14 +202,14 @@ pub fn band_words_install(ctx: &mut HostContext<'_>) -> bool {
 }
 
 unsafe extern "C" fn on_tlk_set_override(self_ptr: isize, strref: u32, text: isize) {
-    if let Some(orig) = unsafe { read_trampoline::<TlkSetOverrideFn>(&ORIG_TLK_SET_OVERRIDE) } {
+    if let Some(orig) = unsafe { read_slot::<TlkSetOverrideFn>(&ORIG_TLK_SET_OVERRIDE) } {
         unsafe { orig(self_ptr, strref, text) };
     }
     band_words_stale();
 }
 
 unsafe extern "C" fn on_tlk_clear_overrides(self_ptr: isize) {
-    if let Some(orig) = unsafe { read_trampoline::<TlkClearOverridesFn>(&ORIG_TLK_CLEAR_OVERRIDES) }
+    if let Some(orig) = unsafe { read_slot::<TlkClearOverridesFn>(&ORIG_TLK_CLEAR_OVERRIDES) }
     {
         unsafe { orig(self_ptr) };
     }
@@ -211,7 +218,7 @@ unsafe extern "C" fn on_tlk_clear_overrides(self_ptr: isize) {
 
 unsafe extern "C" fn on_tlk_open_alt(self_ptr: isize, file: isize) -> i32 {
     let r = if let Some(orig) =
-        unsafe { read_trampoline::<TlkOpenFileAlternateFn>(&ORIG_TLK_OPEN_ALT) }
+        unsafe { read_slot::<TlkOpenFileAlternateFn>(&ORIG_TLK_OPEN_ALT) }
     {
         unsafe { orig(self_ptr, file) }
     } else {
@@ -223,7 +230,7 @@ unsafe extern "C" fn on_tlk_open_alt(self_ptr: isize, file: isize) -> i32 {
 
 unsafe extern "C" fn on_tlk_close_alt(self_ptr: isize) {
     if let Some(orig) =
-        unsafe { read_trampoline::<TlkCloseFileAlternateFn>(&ORIG_TLK_CLOSE_ALT) }
+        unsafe { read_slot::<TlkCloseFileAlternateFn>(&ORIG_TLK_CLOSE_ALT) }
     {
         unsafe { orig(self_ptr) };
     }
@@ -231,7 +238,7 @@ unsafe extern "C" fn on_tlk_close_alt(self_ptr: isize) {
 }
 
 unsafe extern "C" fn on_tlk_reload(self_ptr: isize) -> i32 {
-    let r = if let Some(orig) = unsafe { read_trampoline::<TlkReloadFn>(&ORIG_TLK_RELOAD) } {
+    let r = if let Some(orig) = unsafe { read_slot::<TlkReloadFn>(&ORIG_TLK_RELOAD) } {
         unsafe { orig(self_ptr) }
     } else {
         0

@@ -697,6 +697,10 @@ offset	Nui::Layout::Layoutable	noPush	0x50	0x50	# NuiLayoutableNoPush
 offset	Nui::Layout::Layoutable	vtbl.Render	0x28	0x20	# NuiRenderSlot
 offset	kiwi::impl::SolverImpl	rows	0x18	0x20	# KiwiRows
 offset	kiwi::impl::SolverImpl	rowsEnd	0x20	0x28	# KiwiRowsEnd
+offset	kiwi::impl::SolverImpl	vars	0x30	0x40	# KiwiVars
+offset	kiwi::impl::SolverImpl	varsEnd	0x38	0x48	# KiwiVarsEnd
+offset	kiwi::impl::SolverImpl	edits	0x48	0x60	# KiwiEdits
+offset	kiwi::impl::SolverImpl	editsEnd	0x50	0x68	# KiwiEditsEnd
 offset	kiwi::impl::SolverImpl	infeasible	0x60	0x80	# KiwiInfeasible
 offset	kiwi::impl::SolverImpl	infeasibleEnd	0x68	0x88	# KiwiInfeasibleEnd
 offset	kiwi::impl::SolverImpl	artificial	0x80	0xa0	# KiwiArtificial
@@ -722,6 +726,7 @@ offset	kiwi::ConstraintData	op	0x30	0x30	# KiwiCnOp
 offset	kiwi::Term	variable	0x0	0x0	# KiwiTermVariable
 offset	kiwi::Term	coefficient	0x8	0x8	# KiwiTermCoefficient
 offset	kiwi::Term	stride	0x10	0x10	# KiwiTermStride
+offset	kiwi::VariableData	value	0x30	0x30	# KiwiVarValue
 offset	Nui::Layout::Layoutable	children	0x8	0x8	# NuiChildren
 offset	Nui::Layout::Layoutable	childrenEnd	0x10	0x10	# NuiChildrenEnd
 offset	Nui::Layout::Layoutable	vars	0x2c8	0x3d8	# NuiVars
@@ -1386,3 +1391,92 @@ rva	_ZN10CGuiInGame14EnableGuiPanelEiij	0x6f75d0	# GuiInGameEnableGuiPanel
 rva	_ZN10CGuiInGame13PopUpGuiPanelEi	0x6f9c40	# GuiInGamePopUpGuiPanel
 rva	_ZN8CNWCArea12RemoveMapPinEj	0x7e4b00	# AreaRemoveMapPin
 rva	_ZN11CNWCMessage19WriteOBJECTIDClientEj	0x9737f0	# MsgWriteObjectIdClient
+
+# Engine performance acceleration seams (Tier 1 & Tier 2)
+offset	C2DA	columns	0x54	0x54	# TwoDaColumns
+offset	C2DA	arrayData	0x48	0x48	# TwoDaArrayData
+offset	C2DA	rowLabel	0x38	0x38	# TwoDaRowLabel
+offset	C2DA	columnLabel	0x40	0x40	# TwoDaColumnLabel
+offset	C2DA	defaultValuePtr	0x28	0x28	# TwoDaDefaultValuePtr
+offset	C2DA	defaultValueLen	0x30	0x30	# TwoDaDefaultValueLen
+offset	C2DA	loaded	0x58	0x58	# TwoDaLoaded
+offset	CExoResMan	keyTables	0x18	0x18	# ResManKeyTables
+offset	CExoResMan	keyTableCount	0x20	0x20	# ResManKeyTableCount
+offset	CExoResMan	logMissing	0x44	0x44	# ResManLogMissing
+offset	CExoResMan	overrides	0x78	0x78	# ResManOverrides
+offset	CExoResManOverrides	elemCount	0x18	0x10	# ResManOverridesElemCount (libstdc++ _Hashtable +0x18 vs MSVC _Hash _Mysize +0x10)
+offset	CExoKeyTable	disabled	0x4	0x4	# KeyTableDisabled
+offset	CExoKeyTable	entryCount	0x8	0x8	# KeyTableEntryCount
+offset	CExoKeyTable	entries	0x10	0x10	# KeyTableEntries
+offset	CExoKeyTable	tableId	0x48	0x48	# KeyTableId
+offset	CKeyTableEntry	stride	0x38	0x38	# KeyEntryStride
+offset	CExoEncapsulatedFile	fileSize	0x1c	0x1c	# EncapFileSize
+offset	CExoEncapsulatedFile	fileObj	0x20	0x20	# EncapFileObj
+offset	CExoEncapsulatedFile	loaded	0x2c	0x2c	# EncapFileLoaded
+offset	CExoEncapsulatedFile	headerLoaded	0x30	0x30	# EncapHeaderLoaded
+offset	CExoEncapsulatedFile	header	0x48	0x48	# EncapHeader
+offset	EncapsulatedHeader	entryCount	0x10	0x10	# EncapHeaderEntryCount
+offset	CExoFile	internal	0x8	0x8	# ExoFileInternal
+offset	CExoFileInternal	mode	0x8	0x8	# ExoFileInternalMode
+offset	CExoFileInternal	resolvedName	0x40	0x40	# ExoFileInternalResolvedName
+offset	CNWCCreature	lookAtSlots	0x444	0x424	# CreatureLookAtSlots
+offset	CNWCObject	dialogTarget	0xdc	0xdc	# ObjDialogTarget
+offset	CNWCObject	talkFlagA	0xe0	0xe0	# ObjTalkFlagA
+offset	CNWCObject	talkFlagB	0xe4	0xe4	# ObjTalkFlagB
+offset	CNWCCreatureStats	isDm	0x110	0x110	# StatsIsDm
+offset	CNWCCreatureStats	dmVisible	0x114	0x114	# StatsDmVisible
+offset	CGameObject	vtbl.AsNWCCreature	0x60	0x58	# GameObjAsNWCCreatureSlot
+offset	CNWCPlayer	vtbl.AsNWCDungeonMaster	0x10	0x8	# PlayerAsNWCDmSlot
+offset	CClientExoAppInternal	pauseState	0x4c8	0x4c8	# InternalPauseState
+offset	CTlkTable	fileMale	0x8	0x8	# TlkFileMale
+offset	CTlkTable	fileFemale	0x10	0x10	# TlkFileFemale
+offset	CTlkTable	fileAltMale	0x18	0x18	# TlkFileAltMale
+offset	CTlkTable	fileAltFemale	0x20	0x20	# TlkFileAltFemale
+offset	CTlkTable	currentGender	0x28	0x28	# TlkCurrentGender
+offset	STR_RES	text	0x0	0x0	# StrResText
+offset	STR_RES	soundResRef	0x10	0x10	# StrResSoundResRef
+offset	STR_RES	soundLength	0x24	0x24	# StrResSoundLength
+offset	CGameObjectArray	buckets	0x0	0x0	# GameObjArrayBuckets
+offset	CGameObjectArray	arraySize	0x1c	0x1c	# GameObjArraySize
+offset	CGameObjectArray	allocatedBuckets	0x24	0x24	# GameObjArrayAllocatedBuckets
+offset	CResGFF	header	0x78	0x78	# GffHeader
+offset	CResGFF	structs	0x88	0x88	# GffStructs
+offset	CResGFF	fields	0x98	0x98	# GffFields
+offset	CResGFF	labels	0xa8	0xa8	# GffLabels
+offset	CResGFF	fieldIndices	0xc8	0xc8	# GffFieldIndices
+offset	CResGFF	readOnly	0x104	0x104	# GffReadOnly
+offset	CNWTileSurfaceMesh	NumVertices	0x4c	0x54	# WalkMeshNumVertices
+offset	CNWTileSurfaceMesh	NumTriangles	0x5c	0x64	# WalkMeshNumTriangles
+offset	CNWTileSurfaceMesh	Triangles	0x70	0x78	# WalkMeshTriangles
+offset	CNWTileSurfaceMesh	TriangleMaterials	0x90	0x98	# WalkMeshTriangleMaterials
+offset	CNWTileSurfaceMesh	TriangleDistances	0x98	0xa0	# WalkMeshTriangleDistances
+offset	CNWTileSurfaceMesh	TriangleNormals	0xa0	0xa8	# WalkMeshTriangleNormals
+offset	CNWTileSurfaceMesh	Vertices	0xc8	0xd0	# WalkMeshVertices
+offset	CNWTileSurfaceMesh	NumDeniedVertices	0xe8	0xf0	# WalkMeshNumDeniedVertices
+offset	CNWTileSurfaceMesh	DeniedVertices	0xf0	0xf8	# WalkMeshDeniedVertices
+offset	CNWTileSurfaceMesh	NumDeniedTriangles	0xf8	0x100	# WalkMeshNumDeniedTriangles
+offset	CNWTileSurfaceMesh	DeniedTriangles	0x100	0x108	# WalkMeshDeniedTriangles
+offset	CNWTileSurfaceMesh	DeniedTriangleMaterials	0x108	0x110	# WalkMeshDeniedTriangleMaterials
+offset	CNWTileSurfaceMesh	DeniedTriangleDistances	0x110	0x118	# WalkMeshDeniedTriangleDistances
+offset	CNWTileSurfaceMesh	DeniedTriangleNormals	0x118	0x120	# WalkMeshDeniedTriangleNormals
+offset	CNWTileSurfaceMesh	AabbTree	0x120	0x128	# WalkMeshAabbTree
+offset	CNWTileSurfaceMeshAABBNode	BMin	0x0	0x0	# WalkAabbBMin
+offset	CNWTileSurfaceMeshAABBNode	BMax	0xc	0xc	# WalkAabbBMax
+offset	CNWTileSurfaceMeshAABBNode	LeafFace	0x18	0x18	# WalkAabbLeafFace
+offset	CNWTileSurfaceMeshAABBNode	LeafList	0x1c	0x1c	# WalkAabbLeafList
+offset	CNWTileSurfaceMeshAABBNode	SplitPlaneBits	0x20	0x20	# WalkAabbSplitPlaneBits
+offset	CNWTileSurfaceMeshAABBNode	Left	0x28	0x28	# WalkAabbLeft
+offset	CNWTileSurfaceMeshAABBNode	Right	0x30	0x30	# WalkAabbRight
+offset	CNetLayerInternal	crcTable	0x28a4e18	0x28a4e18	# NetInternalCrcTable
+offset	CGuiTextBubble	width	0x100	0xf8	# TextBubbleWidth
+offset	CGuiTextBubble	height	0x104	0xfc	# TextBubbleHeight
+offset	CGuiInGamePopUpBubble	anchorZ	0x15c	0x154	# BubbleAnchorZ
+rva	_ZN12CNWCCreature6LookAtEjf	0x803f20	# CreatureLookAt
+rva	_ZN10CNWCObject7SetWindEif	0x7669c0	# ObjSetWind
+rva	_ZN13CPanelAreaMap9LoadIconsEiiRK7CResRef	0x893740	# PanelAreaMapLoadIcons
+rva	_ZN13CPanelAreaMap14RefreshDisplayEi	0x893c70	# PanelAreaMapRefreshDisplay
+rva	_ZN21CGuiInGamePopUpBubble14BumpAllBubblesEv	0x6e8880	# BubbleBumpAll
+rva	_ZN21CGuiInGamePopUpBubble17s_nChatBubbleModeE	0x1296de8	# ChatBubbleModeGlobal
+rva	g_bDoBubbleBump	0x1296df0	# DoBubbleBumpGlobal
+rva	_ZN21CGuiInGamePopUpBubble21s_lstAllInGameBubblesE	0x14232f0	# AllInGameBubblesList
+rva	_ZN21CClientExoAppInternal16FeedbackHitCheckEPP10CNWCObjectP6VectorPii	0x6eada0	# FeedbackHitCheck

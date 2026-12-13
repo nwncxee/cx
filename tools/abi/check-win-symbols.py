@@ -56,6 +56,7 @@ SRET_HANDLED = {
     "ExoResManGet":            "managed/Services/Nui/NuiItemIcons.cs (OnGetItanium / OnGetWin64, a hook)",
     "SteamGetWorkshopPathsForAlias":   "rust/cx_host/src/services/workshop.rs (on_get_workshop_paths_win64 / on_get_workshop_paths_itanium, a hook)",
     "SteamGetSubscribedWorkshopItems": "rust/cx_host/src/services/workshop.rs (on_get_subscribed_items_win64 / on_get_subscribed_items_itanium, a hook)",
+    "ResManGetOverride":               "rust/cx_host/src/services/perf_resman.rs (on_get_override_win64 / on_get_override_itanium, a hook)",
 }
 SRET_DECLARED = set(re.findall(r'\[Fn\("sret\([^"]*"\)\]\s*public const string (\w+)', SRC.read_text()))
 
@@ -73,6 +74,64 @@ def returns_class_by_value(dem):
     head = re.sub(r"^(public|private|protected):\s*", "", dem.split("__cdecl")[0].strip())
     head = re.sub(r"^(virtual|static)\s+", "", head).strip()
     return bool(re.match(r"^(class|struct)\s", head)) and not head.endswith(("*", "&"))
+
+
+# A hook or call declared [Fn("void(...)")] on a function that returns a value leaves the caller's
+# return register holding whatever the hook left there; the reverse reads a register the engine never
+# set. As with sret, the MSVC mangling is where the return type is written down (Itanium drops it).
+# Only void against non-void is checked here: widths, and a class returned by value (check_sret's),
+# are not. Key = a row whose mismatch is deliberate, value = why and where it is handled.
+_TIMED = "void export declared long: the timing hook hands back the next handler's register, which no caller reads"
+RETURN_HANDLED = {
+    "ExoStringInit":            "returns CExoString& but is only ever called (never hooked), and no caller uses the reference",
+    "NetProcessReceivedFrames": _TIMED + " (rust/cx_host/src/services/engine_zones.rs)",
+    "ResManUpdate":             _TIMED + " (rust/cx_host/src/services/engine_zones.rs)",
+    "GuiUpdateAndRender":       _TIMED + " (rust/cx_host/src/services/engine_zones.rs)",
+    "ManageSceneBSP":           _TIMED + " (rust/cx_host/src/services/scene_walk.rs)",
+    "AddPartsToDrawBuckets":    _TIMED + " (rust/cx_host/src/services/scene_walk.rs)",
+    "ExoSoundPlay3DOneShot":    "void export declared IntPtr: the mute hook passes the register through or returns 0, "
+                                "which no caller reads (rust/cx_host/src/services/nui_tails.rs)",
+}
+FN_RETURN = {key: sig.split("(", 1)[0].strip()
+             for sig, key in re.findall(r'\[Fn\("([^"]*)"\)\]\s*public const string (\w+)', SRC.read_text())}
+
+
+def return_type(dem):
+    """The demangled return type, or None when the signature carries none (constructor, destructor)."""
+    if "__cdecl" not in dem:
+        return None
+    head = re.sub(r"^(public|private|protected):\s*", "", dem.split("__cdecl")[0].strip())
+    head = re.sub(r"^(virtual|static)\b\s*", "", head).strip()
+    return head or None
+
+
+def check_return(rows):
+    """Every Nm row with an [Fn] signature must agree with its mangled name on void versus non-void."""
+    bad = 0
+    checked = 0
+    seen = set()
+    for key, mangled in rows:
+        declared = FN_RETURN.get(key)
+        if declared is None or declared == "sret":
+            continue
+        dem = demangle(mangled)
+        ret = return_type(dem)
+        if ret is None or returns_class_by_value(dem):
+            continue
+        checked += 1
+        if (declared == "void") == (ret == "void"):
+            continue
+        seen.add(key)
+        if key in RETURN_HANDLED:
+            continue
+        print(f"RETURN TYPE MISMATCH  {key}: [Fn] says {declared}, the export returns {ret}\n      {dem}\n"
+              f"      Declare the real return type in SymbolMap and pass the value through any hook.")
+        bad += 1
+    for key in RETURN_HANDLED.keys() - seen:
+        print(f"STALE RETURN_HANDLED  {key} no longer disagrees on void -- drop the entry")
+        bad += 1
+    print(f"{checked} [Fn] return type(s) checked against the mangling, {bad} bad")
+    return bad
 
 
 def check_sret(rows, at_keys=frozenset()):
@@ -126,6 +185,7 @@ def main():
                 print(f"RVA MISSING OR OUT OF IMAGE  {key} -> {rva} ({build['name']})"); bad += 1
     print(f"{nm} Nm row(s), {at} At row(s), {bad} bad")
     bad += check_sret(nm_rows, {key for key, kind, _ in win if kind != "Nm"})
+    bad += check_return(nm_rows)
     return 1 if bad else 0
 
 

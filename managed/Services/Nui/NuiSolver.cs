@@ -4,13 +4,15 @@ using System.Runtime.InteropServices;
 using System.Text;
 using CX.Engine;
 using CX.Framework;
+using CX.Services.Perf;
 
 namespace CX.Services.Nui;
 
 /// <summary>
 /// NUI layout solve thin wrapper backed by <c>cx_host::services::nui_solver</c>.
 /// Keeps per-solver symbol-to-row indexing in Rust; on Windows pairs with <see cref="KiwiOptimizeHook"/>'s
-/// C exception-safe thunk.
+/// C exception-safe thunk. With <c>perf.enabled</c> on at boot, the pure-Rust Cassowary solver
+/// (<c>cx_host::services::nui_fast_solver</c>) is installed on top and takes the NUI group solves.
 /// </summary>
 internal static unsafe class NuiSolver
 {
@@ -32,8 +34,38 @@ internal static unsafe class NuiSolver
         bool optOk = !OperatingSystem.IsWindows()
             || KiwiOptimizeHook.Add(hooks, (delegate* unmanaged<IntPtr, IntPtr, void>)RustHost.NuiSolverBeforeOptimizePtr(), null);
         if (!subOk || !optOk)
+        {
             Fail("kiwi substitute/optimize did not hook");
+            return;
+        }
+
+        // The pure-Rust Cassowary solver is one of the perf.enabled CPU paths: with the master off at boot none of
+        // its hooks are installed and kiwi's five entry points stay untouched.
+        if (!EnginePerfKnobs.Enabled.Boot)
+        {
+            log.Info("NuiSolver: indexed substitute path active (perf.enabled is off: Rust Cassowary solver not installed)");
+            return;
+        }
+
+        // Replaces NUI LayoutGroup/SingleGroup solves via C exception-safe thunks.
+        nuint* thunks = stackalloc nuint[5];
+        nuint* origs = stackalloc nuint[5];
+        for (int i = 0; i < 5; i++) origs[i] = 0;
+        cx_kiwi_get_thunks(thunks);
+        bool installed = RustHost.NuiFastSolverInit(hooks, noticeCb, thunks, origs);
+        // Trampolines first and always: a thunk prepared before a later hook failed must still reach its original.
+        // The callbacks follow only after a complete install, so a partial one is thunk -> trampoline pass-through.
+        cx_kiwi_set_origs(origs);
+        RustKiwiCallbacks cbs = installed ? RustHost.NuiFastSolverCallbacks() : default;
+        if (installed && cx_kiwi_set_cbs(cbs.AddCn, cbs.RemCn, cbs.AddEdit, cbs.RemEdit, cbs.Suggest, cbs.PostCheck) != 0)
+            log.Info("NuiSolver: Rust Cassowary solver active (perf.enabled)");
+        else
+            log.Always("NuiSolver: Rust Cassowary hooks unavailable -- indexed substitute path active");
     }
+
+    [DllImport("cxthunk")] private static extern int cx_kiwi_set_cbs(nuint addCn, nuint remCn, nuint addEdit, nuint remEdit, nuint suggest, nuint postCheck);
+    [DllImport("cxthunk")] private static extern void cx_kiwi_get_thunks(nuint* outFive);
+    [DllImport("cxthunk")] private static extern void cx_kiwi_set_origs(nuint* origFive);
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnFailNotice(byte* msgPtr, nuint len)
@@ -49,15 +81,24 @@ internal static unsafe class NuiSolver
         Notice.Show(S.Log, "Faster NUI layout solving is off: " + why);
     }
 
-    /// <summary>Bare <c>/nui</c>: how many tableau rows the solves since the last ask visited, of how many.</summary>
+    /// <summary>Bare <c>/nui</c>: Rust Cassowary solver activity (or substitute-index fallback).</summary>
     internal static string Status()
     {
+        RustNuiFastSolverStatus f = RustHost.NuiFastSolverStatus();
         RustNuiSolverStatus s = RustHost.NuiSolverStatus();
-        return s.Off != 0
-            ? "Fast layout solve is off (see cx.log)."
-            : s.Total == 0
-                ? "No layout solved since the last /nui."
-                : $"Layout solve: {s.Calls:N0} substitutions visited {s.Visited:N0} of {s.Total:N0} tableau rows ({100.0 * s.Visited / s.Total:F1}%).";
+        if (s.Off != 0 || f.Broken != 0)
+            return "Fast layout solve is off (see cx.log).";
+        if (f.Active != 0)
+        {
+            if (f.Constraints == 0 && f.Suggests == 0 && s.Total == 0)
+                return "No layout solved since the last /nui.";
+            ulong folded = f.FoldedPins + f.FoldedConsts + f.DedupedEqs;
+            string extra = f.Fallbacks > 0 ? $", {f.Fallbacks:N0} stock fallback(s)" : "";
+            return $"Layout solve (Rust): {f.Constraints:N0} constraints ({folded:N0} folded/deduped), {f.Suggests:N0} resize solves{extra}.";
+        }
+        return s.Total == 0
+            ? "No layout solved since the last /nui."
+            : $"Layout solve: {s.Calls:N0} substitutions visited {s.Visited:N0} of {s.Total:N0} tableau rows ({100.0 * s.Visited / s.Total:F1}%).";
     }
 
     /// <summary>Off-device: the index over a hand-built tableau finds exactly the rows holding a symbol, drops a row the

@@ -17,6 +17,7 @@ pub mod hotkey_store;
 pub mod knobs;
 pub mod log;
 pub mod native;
+pub mod os_random;
 pub mod platform;
 pub mod policy;
 pub mod sdl;

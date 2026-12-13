@@ -36,6 +36,7 @@ pub mod nui_cx_windows;
 pub mod nui_hit_test;
 pub mod nui_layout_errors;
 pub mod nui_scrollbars;
+pub mod nui_fast_solver;
 pub mod nui_solver;
 pub mod nui_widget;
 pub mod pointer_capture;
@@ -71,6 +72,12 @@ pub mod alloy_assets;
 pub mod alloy_sims;
 pub mod alloy_seam;
 pub mod alloy_db;
+pub mod perf_twoda;
+pub mod perf_resman;
+pub mod perf_ai_leaves;
+pub mod perf_tables;
+pub mod perf_area_walk;
+pub mod perf_net_gui;
 
 /// Load a chained hook next-slot pointer (`*mut isize` stored in an [`AtomicPtr`]) as fn pointer `T`.
 ///

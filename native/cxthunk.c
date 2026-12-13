@@ -43,6 +43,226 @@ void cx_optimize_set_orig(cx_optimize_fn orig)
     cx_optimize_orig = orig;
 }
 
+/// Pure-Rust NUI Cassowary solver C++ exception-safe thunks for kiwi::impl::SolverImpl's five throwing entry points.
+/// Each Rust handler returns one of:
+///   0 (HANDLED):         Rust solved and wrote VariableData::m_value; return immediately.
+///   1 (CALL_ORIG):       Forward straight to stock C++ SolverImpl.
+///   2 (REPLAY_AND_ORIG): Replay active edits, constraints, and suggestions into stock, then run the triggering call
+///                        so stock C++ throws natively (preserving NuiLayoutErrors and zero cross-FFI unwinding).
+///   3 (CHECK_ORIG):      nui.solvecheck dual-run: call stock and invoke post_check to verify exact numeric parity.
+#define CX_KIWI_HANDLED 0
+#define CX_KIWI_CALL_ORIG 1
+#define CX_KIWI_REPLAY_AND_ORIG 2
+#define CX_KIWI_CHECK_ORIG 3
+
+typedef struct {
+    const void *var_data;
+    double val;
+} cx_kiwi_var_val;
+
+typedef struct {
+    const cx_kiwi_var_val *edits;
+    size_t edit_count;
+    const void *const *cns;
+    size_t cn_count;
+    const cx_kiwi_var_val *sugs;
+    size_t sug_count;
+} cx_kiwi_replay;
+
+typedef void (*cx_kiwi_ptr_fn)(void *solver, const void *arg);
+typedef void (*cx_kiwi_ptr_f64_fn)(void *solver, const void *arg, double val);
+typedef int (*cx_kiwi_ptr_cb)(void *solver, const void *arg, cx_kiwi_replay *replay);
+typedef int (*cx_kiwi_ptr_f64_cb)(void *solver, const void *arg, double val, cx_kiwi_replay *replay);
+typedef void (*cx_kiwi_post_check_cb)(void *solver);
+
+static cx_kiwi_ptr_fn cx_kiwi_add_cn_orig, cx_kiwi_rem_cn_orig, cx_kiwi_rem_edit_orig;
+static cx_kiwi_ptr_f64_fn cx_kiwi_add_edit_orig, cx_kiwi_suggest_orig;
+static cx_kiwi_ptr_cb cx_kiwi_add_cn_cb, cx_kiwi_rem_cn_cb, cx_kiwi_rem_edit_cb;
+static cx_kiwi_ptr_f64_cb cx_kiwi_add_edit_cb, cx_kiwi_suggest_cb;
+static cx_kiwi_post_check_cb cx_kiwi_post_check;
+/// The solver whose stock addEditVariable/removeEditVariable is running for a CHECK_ORIG (nui.solvecheck) call, so
+/// the addConstraint/removeConstraint it issues skip the Rust shadow. A stock throw leaves it set; all it can then do
+/// is pass that solver's add/removeConstraint to stock, and the next edit or suggest thunk on the thread clears it.
+#ifdef _MSC_VER
+static __declspec(thread) void *cx_kiwi_edit_orig_solver = NULL;
+#else
+static _Thread_local void *cx_kiwi_edit_orig_solver = NULL;
+#endif
+
+/// Stock may throw on any replayed item, and then nothing below runs: this frame is unwound without a handler. So
+/// the replay keeps no state of its own. Rust dropped the solver into its bypass set before returning
+/// REPLAY_AND_ORIG, which is what makes the addConstraint that stock's addEditVariable issues pass straight through
+/// (the callback answers CALL_ORIG); the re-entrancy mark is not used here and cannot be left set by a throw.
+static void cx_kiwi_run_replay(void *solver, const cx_kiwi_replay *r)
+{
+    if (!r) return;
+    if (cx_kiwi_add_edit_orig)
+    {
+        for (size_t i = 0; i < r->edit_count; i++)
+            cx_kiwi_add_edit_orig(solver, &r->edits[i].var_data, r->edits[i].val);
+    }
+    if (cx_kiwi_add_cn_orig)
+    {
+        for (size_t i = 0; i < r->cn_count; i++)
+            cx_kiwi_add_cn_orig(solver, &r->cns[i]);
+    }
+    if (cx_kiwi_suggest_orig)
+    {
+        for (size_t i = 0; i < r->sug_count; i++)
+            cx_kiwi_suggest_orig(solver, &r->sugs[i].var_data, r->sugs[i].val);
+    }
+}
+
+static void cx_kiwi_add_cn(void *solver, const void *cn)
+{
+    if ((solver && cx_kiwi_edit_orig_solver == solver) || !cx_kiwi_add_cn_cb)
+    {
+        if (cx_kiwi_add_cn_orig) cx_kiwi_add_cn_orig(solver, cn);
+        return;
+    }
+    cx_kiwi_replay r = { 0 };
+    int rc = cx_kiwi_add_cn_cb(solver, cn, &r);
+    if (rc == CX_KIWI_HANDLED) return;
+    if (rc == CX_KIWI_REPLAY_AND_ORIG) cx_kiwi_run_replay(solver, &r);
+    if (cx_kiwi_add_cn_orig) cx_kiwi_add_cn_orig(solver, cn);
+    if (rc == CX_KIWI_CHECK_ORIG && cx_kiwi_post_check) cx_kiwi_post_check(solver);
+}
+
+static void cx_kiwi_rem_cn(void *solver, const void *cn)
+{
+    if ((solver && cx_kiwi_edit_orig_solver == solver) || !cx_kiwi_rem_cn_cb)
+    {
+        if (cx_kiwi_rem_cn_orig) cx_kiwi_rem_cn_orig(solver, cn);
+        return;
+    }
+    cx_kiwi_replay r = { 0 };
+    int rc = cx_kiwi_rem_cn_cb(solver, cn, &r);
+    if (rc == CX_KIWI_HANDLED) return;
+    if (rc == CX_KIWI_REPLAY_AND_ORIG) cx_kiwi_run_replay(solver, &r);
+    if (cx_kiwi_rem_cn_orig) cx_kiwi_rem_cn_orig(solver, cn);
+    if (rc == CX_KIWI_CHECK_ORIG && cx_kiwi_post_check) cx_kiwi_post_check(solver);
+}
+
+static void cx_kiwi_add_edit(void *solver, const void *var, double strength)
+{
+    // Clear any stale re-entrancy mark left by a prior C++ exception unwind.
+    cx_kiwi_edit_orig_solver = NULL;
+    if (!cx_kiwi_add_edit_cb)
+    {
+        if (cx_kiwi_add_edit_orig) cx_kiwi_add_edit_orig(solver, var, strength);
+        return;
+    }
+    cx_kiwi_replay r = { 0 };
+    int rc = cx_kiwi_add_edit_cb(solver, var, strength, &r);
+    if (rc == CX_KIWI_HANDLED) return;
+    if (rc == CX_KIWI_REPLAY_AND_ORIG) cx_kiwi_run_replay(solver, &r);
+    if (rc == CX_KIWI_CHECK_ORIG)
+    {
+        if (cx_kiwi_add_edit_orig)
+        {
+            cx_kiwi_edit_orig_solver = solver;
+            cx_kiwi_add_edit_orig(solver, var, strength);
+            cx_kiwi_edit_orig_solver = NULL;
+        }
+        if (cx_kiwi_post_check) cx_kiwi_post_check(solver);
+        return;
+    }
+    if (cx_kiwi_add_edit_orig) cx_kiwi_add_edit_orig(solver, var, strength);
+}
+
+static void cx_kiwi_rem_edit(void *solver, const void *var)
+{
+    cx_kiwi_edit_orig_solver = NULL;
+    if (!cx_kiwi_rem_edit_cb)
+    {
+        if (cx_kiwi_rem_edit_orig) cx_kiwi_rem_edit_orig(solver, var);
+        return;
+    }
+    cx_kiwi_replay r = { 0 };
+    int rc = cx_kiwi_rem_edit_cb(solver, var, &r);
+    if (rc == CX_KIWI_HANDLED) return;
+    if (rc == CX_KIWI_REPLAY_AND_ORIG) cx_kiwi_run_replay(solver, &r);
+    if (rc == CX_KIWI_CHECK_ORIG)
+    {
+        if (cx_kiwi_rem_edit_orig)
+        {
+            cx_kiwi_edit_orig_solver = solver;
+            cx_kiwi_rem_edit_orig(solver, var);
+            cx_kiwi_edit_orig_solver = NULL;
+        }
+        if (cx_kiwi_post_check) cx_kiwi_post_check(solver);
+        return;
+    }
+    if (cx_kiwi_rem_edit_orig) cx_kiwi_rem_edit_orig(solver, var);
+}
+
+static void cx_kiwi_suggest(void *solver, const void *var, double val)
+{
+    cx_kiwi_edit_orig_solver = NULL;
+    if (!cx_kiwi_suggest_cb)
+    {
+        if (cx_kiwi_suggest_orig) cx_kiwi_suggest_orig(solver, var, val);
+        return;
+    }
+    cx_kiwi_replay r = { 0 };
+    int rc = cx_kiwi_suggest_cb(solver, var, val, &r);
+    if (rc == CX_KIWI_HANDLED) return;
+    if (rc == CX_KIWI_REPLAY_AND_ORIG) cx_kiwi_run_replay(solver, &r);
+    if (cx_kiwi_suggest_orig) cx_kiwi_suggest_orig(solver, var, val);
+    if (rc == CX_KIWI_CHECK_ORIG && cx_kiwi_post_check) cx_kiwi_post_check(solver);
+}
+
+/// Registers the Rust callbacks; call it after cx_kiwi_set_origs and only when every hook installed. A callback may
+/// answer HANDLED or ask for a replay, which needs all five originals, so with any of them missing the callbacks are
+/// cleared and 0 is returned: each thunk that was hooked then only forwards to its trampoline.
+int cx_kiwi_set_cbs(
+    cx_kiwi_ptr_cb add_cn,
+    cx_kiwi_ptr_cb rem_cn,
+    cx_kiwi_ptr_f64_cb add_edit,
+    cx_kiwi_ptr_cb rem_edit,
+    cx_kiwi_ptr_f64_cb suggest,
+    cx_kiwi_post_check_cb post_check)
+{
+    if (!cx_kiwi_add_cn_orig || !cx_kiwi_rem_cn_orig || !cx_kiwi_add_edit_orig || !cx_kiwi_rem_edit_orig
+        || !cx_kiwi_suggest_orig || !add_cn || !rem_cn || !add_edit || !rem_edit || !suggest)
+    {
+        cx_kiwi_add_cn_cb = cx_kiwi_rem_cn_cb = cx_kiwi_rem_edit_cb = NULL;
+        cx_kiwi_add_edit_cb = cx_kiwi_suggest_cb = NULL;
+        cx_kiwi_post_check = NULL;
+        return 0;
+    }
+    cx_kiwi_add_cn_cb = add_cn;
+    cx_kiwi_rem_cn_cb = rem_cn;
+    cx_kiwi_add_edit_cb = add_edit;
+    cx_kiwi_rem_edit_cb = rem_edit;
+    cx_kiwi_suggest_cb = suggest;
+    cx_kiwi_post_check = post_check;
+    return 1;
+}
+
+void cx_kiwi_get_thunks(void *out_five[5])
+{
+    if (!out_five) return;
+    out_five[0] = (void *)cx_kiwi_add_cn;
+    out_five[1] = (void *)cx_kiwi_rem_cn;
+    out_five[2] = (void *)cx_kiwi_add_edit;
+    out_five[3] = (void *)cx_kiwi_rem_edit;
+    out_five[4] = (void *)cx_kiwi_suggest;
+}
+
+/// Stores the trampolines funchook returned, for every thunk that was prepared (null for one that was not), before
+/// the hooks commit. Always called, also when the install failed part-way: a hooked thunk without its trampoline
+/// would drop the engine's call.
+void cx_kiwi_set_origs(void *const orig_five[5])
+{
+    if (!orig_five) return;
+    cx_kiwi_add_cn_orig = (cx_kiwi_ptr_fn)orig_five[0];
+    cx_kiwi_rem_cn_orig = (cx_kiwi_ptr_fn)orig_five[1];
+    cx_kiwi_add_edit_orig = (cx_kiwi_ptr_f64_fn)orig_five[2];
+    cx_kiwi_rem_edit_orig = (cx_kiwi_ptr_fn)orig_five[3];
+    cx_kiwi_suggest_orig = (cx_kiwi_ptr_f64_fn)orig_five[4];
+}
+
 /// CrashReporter_{Linux,Windows}::ReportCrashToUser(title, text): the engine's crash handler calls it last, after the
 /// report file is closed, with text that ends "- The error report file at <path>.nwcrash.txt.". The crashed thread may
 /// be a managed one, which cannot re-enter managed code, so the extender's notice is stamped here in C: on top of the

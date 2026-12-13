@@ -163,7 +163,7 @@ unsafe extern "C" fn on_update_look_at(creature: isize) {
         GOB.store(0, Ordering::Release);
         return;
     }
-    let Some(orig) = (unsafe { read_trampoline::<fns::UpdateLookAtFn>(&UPDATE_ORIG) }) else {
+    let Some(orig) = (unsafe { read_slot::<fns::UpdateLookAtFn>(&UPDATE_ORIG) }) else {
         GOB.store(0, Ordering::Release);
         return;
     };
@@ -304,13 +304,14 @@ pub fn init(ctx: &mut HostContext<'_>) -> bool {
     ) {
         return false;
     }
-    let orig = ctx.hooks.install_sym(
+    let next_update = ctx.hooks.chain_sym(
         SymId::UpdateLookAt,
         on_update_look_at as *const () as usize as isize,
+        100,
     );
-    UPDATE_ORIG.store(core::ptr::with_exposed_provenance_mut(orig as usize), Ordering::Release);
-    if orig == 0 {
-        ctx.log.info("HeadTrack: standing down (UpdateLookAt install refused)");
+    UPDATE_ORIG.store(next_update.cast::<c_void>(), Ordering::Release);
+    if next_update.is_null() {
+        ctx.log.info("HeadTrack: standing down (UpdateLookAt chain refused)");
         return false;
     }
     let next = ctx.hooks.chain_sym(
