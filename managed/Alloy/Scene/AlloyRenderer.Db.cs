@@ -1898,19 +1898,20 @@ public sealed unsafe partial class AlloyRenderer
             return di == _dynN;
         }
 
-        static bool VerifyFastRoute(int[] movers, int[] statics, int uncachedStaticSlot, out string why)
+        var cacheSlot = new BatchCacheSlot
         {
-            var slot = new BatchCacheSlot
-            {
-                Valid = true,
-                FullAreaStatic = true,
-                UseDynFastRoute = true,
-                UncachedStaticOcCount = uncachedStaticSlot >= 0 ? 1 : 0,
-            };
-            if (uncachedStaticSlot >= 0) slot.UncachedStaticOc[0] = uncachedStaticSlot;
+            Valid = true,
+            FullAreaStatic = true,
+            UseDynFastRoute = true,
+        };
+
+        bool VerifyFastRoute(int[] movers, int[] statics, int uncachedStaticSlot, out string why)
+        {
+            cacheSlot.UncachedStaticOcCount = uncachedStaticSlot >= 0 ? 1 : 0;
+            if (uncachedStaticSlot >= 0) cacheSlot.UncachedStaticOc[0] = uncachedStaticSlot;
             Span<int> dynFrom = stackalloc int[StaticCacheBuckets];
             Span<int> dynTo = stackalloc int[StaticCacheBuckets];
-            RoutePartsFromCache(slot, dynFrom, dynTo, out int dynOcCount);
+            RoutePartsFromCache(cacheSlot, dynFrom, dynTo, out int dynOcCount);
 
             int expectedOc = 0;
             for (int k = 0; k < movers.Length; k++)

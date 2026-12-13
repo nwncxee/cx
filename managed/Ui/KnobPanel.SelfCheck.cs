@@ -399,11 +399,13 @@ public sealed partial class KnobPanel
             var vb = new VertexBatch(body.SolidU, body.SolidV);
             p.Emit(vb);
             check.Expect(vb.VertexCount > 100, "the draw emitted the panel");
+            FlushAllocContext();
             long before2 = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++) { vb.Clear(); p.Emit(vb); }
             long delta = GC.GetAllocatedBytesForCurrentThread() - before2;
             check.Expect(delta == 0, $"100 draws allocate nothing ({delta} bytes)");
             g.Master.Set(false);
+            FlushAllocContext();
             before2 = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++) { vb.Clear(); p.Emit(vb); }
             delta = GC.GetAllocatedBytesForCurrentThread() - before2;
@@ -469,6 +471,7 @@ public sealed partial class KnobPanel
             p.MouseMove(ax, ay);
             var lvb = new VertexBatch(body.SolidU, body.SolidV);
             p.Emit(lvb);
+            FlushAllocContext();
             long lb = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++) { lvb.Clear(); p.Emit(lvb); }
             long ld = GC.GetAllocatedBytesForCurrentThread() - lb;
@@ -562,6 +565,7 @@ public sealed partial class KnobPanel
                 p.Key(KeyRight, CX.Engine.SdlKeymod.Ctrl | CX.Engine.SdlKeymod.Shift);
                 var kvb = new VertexBatch(body.SolidU, body.SolidV);
                 p.Emit(kvb);
+                FlushAllocContext();
                 long kb0 = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 100; i++) { kvb.Clear(); p.Emit(kvb); }
                 long kd = GC.GetAllocatedBytesForCurrentThread() - kb0;
@@ -587,6 +591,7 @@ public sealed partial class KnobPanel
                 check.Expect(p.Tip.Hovering && p.Tip.Text == "Reset to default (2)", $"hovering slider dot shows reset tooltip ({p.Tip.Text})");
                 var dvb = new VertexBatch(body.SolidU, body.SolidV);
                 p.Emit(dvb);
+                FlushAllocContext();
                 long db0 = GC.GetAllocatedBytesForCurrentThread();
                 for (int i = 0; i < 100; i++) { dvb.Clear(); p.Emit(dvb); }
                 long dd = GC.GetAllocatedBytesForCurrentThread() - db0;
@@ -804,6 +809,7 @@ public sealed partial class KnobPanel
                                  "clicking accordion expands its tools and compact swatches inline with InAccordion set");
                     var avb2 = new VertexBatch(body.SolidU, body.SolidV);
                     p.Emit(avb2);
+                    FlushAllocContext();
                     long ab0 = GC.GetAllocatedBytesForCurrentThread();
                     for (int i = 0; i < 60; i++) { avb2.Clear(); p.Emit(avb2); }
                     check.Expect(GC.GetAllocatedBytesForCurrentThread() - ab0 == 0, "60 draws with open accordion allocate nothing");
@@ -836,6 +842,7 @@ public sealed partial class KnobPanel
                     var svb = new VertexBatch(body.SolidU, body.SolidV);
                     now += Stopwatch.Frequency / 60;
                     p.Emit(svb);
+                    FlushAllocContext();
                     long sb0 = GC.GetAllocatedBytesForCurrentThread();
                     for (int i = 0; i < 60; i++) { now += Stopwatch.Frequency / 60; svb.Clear(); p.Emit(svb); }
                     long sd = GC.GetAllocatedBytesForCurrentThread() - sb0;
@@ -976,6 +983,7 @@ public sealed partial class KnobPanel
             // A modal panel closes on an off-panel press and owns it; the draw allocates nothing.
             var vb = new VertexBatch(body.SolidU, body.SolidV);
             p.Emit(vb);
+            FlushAllocContext();
             long before = GC.GetAllocatedBytesForCurrentThread();
             for (int i = 0; i < 100; i++) { vb.Clear(); p.Emit(vb); }
             long delta = GC.GetAllocatedBytesForCurrentThread() - before;
@@ -1102,4 +1110,8 @@ public sealed partial class KnobPanel
 
         log.Info(check.Ok ? "KnobPanel.SelfCheck: passed" : "KnobPanel.SelfCheck: FAILED");
     }
+
+    /// <summary>Drain any in-flight background Gen 2 GC and empty this thread's SOH allocation context before
+    /// measuring <see cref="GC.GetAllocatedBytesForCurrentThread"/> (dotnet/runtime#134724).</summary>
+    private static void FlushAllocContext() => GC.Collect(0, GCCollectionMode.Forced, blocking: true);
 }
