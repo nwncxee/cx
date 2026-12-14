@@ -43,7 +43,11 @@ public sealed unsafe partial class CasterPass
         public readonly Dictionary<int, PipelineId> Pipes = new();
     }
 
+    private readonly record struct CasterLink(int Epoch, ShaderId Vs, ShaderId Fs, string Label);
     private readonly record struct PreparedContent(ShaderId Vs, ShaderId Fs, int Epoch, string Label, int LooseAt, int EngAt);
+
+    /// <summary>Maximum concurrent asynchronous custom content caster pipeline links tracked at once.</summary>
+    private const int MaxPendingCasterLinks = 32;
 
     /// <summary>Everything the Vulkan device owns for the bake, replaced whole when the device is.</summary>
     private sealed class CasterVkState
@@ -56,6 +60,11 @@ public sealed unsafe partial class CasterPass
         /// <summary>Views the bracket queued for the colour frame to flush; 0 = nothing to bake.</summary>
         public int Queued;
         public ImageId Cascades, SunDyn, Cubes, CubeDyn, Sky, Bake;
+        /// <summary>A resize source remains addressable while the bracket still names it.</summary>
+        public ImageId PriorCubes;
+        /// <summary>True between recording cube-resize copies into <see cref="Cmds"/> and <see cref="VkFlush"/> consuming the bracket.</summary>
+        public bool CubeCopyPending;
+        public bool NewWorld;
         /// <summary>The CPU's copies of the cover layer: the one footfalls read and the one a copy lands in; the
         /// map's side and the kept square's; the view each holds; and the generation an area edge moves on so a copy in flight never takes over.</summary>
         public BufferId CoverHeld, CoverNext;
@@ -74,6 +83,7 @@ public sealed unsafe partial class CasterPass
         public VkCastProg? Plain, Mask;
         public readonly Dictionary<int, ContentPipeSet> ContentPipes = new();
         public readonly Dictionary<(int Feat, int Dither), PreparedContent> PreparedContent = new();
+        public readonly Dictionary<(int Feat, int Fmt, bool Clamp), CasterLink> Links = new();
         public readonly HashSet<int> PendingContent = new();
         /// <summary>The three cut kinds' loose blocks, one after another at the device's alignment.</summary>
         public BufferId Cuts;
@@ -115,6 +125,7 @@ public sealed unsafe partial class CasterPass
     {
         int n = _vk.Queued;
         _vk.Queued = 0;
+        _vk.CubeCopyPending = false;
         if (_vk.Plain == null && !_vk.Failed && _vk.Dev is VkBackend cVk && _log is ExtenderLog cLog)
         {
             if (!VkMakePrograms(cVk, cLog))
@@ -189,7 +200,7 @@ public sealed unsafe partial class CasterPass
         if (_vk.Dev is VkBackend vk)
         {
             VkFreeContentPipes(vk, _vk);
-            foreach (ImageId i in (ReadOnlySpan<ImageId>)[_vk.Cascades, _vk.SunDyn, _vk.Cubes, _vk.CubeDyn, _vk.Sky, _vk.Bake]) vk.Destroy(i);
+            foreach (ImageId i in (ReadOnlySpan<ImageId>)[_vk.Cascades, _vk.SunDyn, _vk.Cubes, _vk.PriorCubes, _vk.CubeDyn, _vk.Sky, _vk.Bake]) vk.Destroy(i);
         }
         _vk = new CasterVkState();
     }
@@ -209,11 +220,15 @@ public sealed unsafe partial class CasterPass
     /// <summary>The sun's moving-caster mirror, where <c>/shadow split</c> keeps one.</summary>
     internal static ImageId VkSunDynMap => _vk.SunDyn;
 
-    /// <summary>The point lights' static shadow cubes, a cube array of <see cref="MaxCubes"/> pages.</summary>
+    /// <summary>The point lights' static shadow cubes, a cube array covering every published slot.</summary>
     internal static ImageId VkCubeMap => _vk.Cubes;
 
     /// <summary>...and the moving-caster cube pool, where one is configured.</summary>
     internal static ImageId VkCubeDynMap => _vk.CubeDyn;
+
+    /// <summary>A destroyed world cannot fade any of its lights into the next one.
+    /// Leave resource retirement to the next recording, after the last bracket is consumed.</summary>
+    internal static void ForgetLocalShadows() => _vk.NewWorld = true;
 
     /// <summary>The frame's bake: open the bracket's recording. Called at the head of the shadow bracket, so a frame
     /// that bakes nothing appends nothing. False (logged) when the device refused the bake.</summary>
@@ -226,11 +241,44 @@ public sealed unsafe partial class CasterPass
         if (s.Plain == null && !VkMakePrograms(vk, log)) { s.Failed = true; return false; }
         s.Cmds ??= new CommandList("vulkan caster bake", 1 << 20, log);
         s.Cmds.Reset();
+        if (s.CubeCopyPending)
+        {
+            // Previous resize bracket was never consumed by the colour pass; re-bake static cube slots.
+            s.CubeCopyPending = false;
+            Array.Clear(_cubeBaked);
+            _invalidate = true;
+        }
+        if (!s.PriorCubes.IsNull)
+        {
+            // The previous bracket has been consumed. The backend retires its image after flight.
+            vk.Destroy(s.PriorCubes);
+            s.PriorCubes = default;
+        }
+        if (s.NewWorld)
+        {
+            s.NewWorld = false;
+            for (int j = 0; j < MaxCubes; j++) FreeCubeSlot(j);
+            Array.Clear(_cubeRoam);
+            Array.Clear(_dynPageValid);
+            Array.Clear(CubeDynPage);
+            CubeCount = 0;
+            _invalidate = true;
+            // Keep at most the initial tier. VkReserveCubes will size larger arrays from
+            // this world's occupied span, without copying faces from the previous world.
+            if (s.CubePages > LocalCubePages(1, 0, _cubeLights) && !s.Cubes.IsNull)
+            {
+                log.Info($"CasterPass: [cube-edge] retiring {s.CubePages} local shadow pages");
+                vk.Destroy(s.Cubes);
+                s.Cubes = default;
+                s.CubeSize = s.CubePages = 0;
+            }
+        }
         s.Baked = s.Chunks = 0;
         s.GrassStatic = s.GrassDyn = 0;
         if (!CasterGatherVk.Ensure(vk, log)) { s.Failed = true; return false; }
         int moves = VkMoves(vk, s);
         if (moves != s.Moves) { s.Moves = moves; _invalidate = true; }
+        if (s.Links.Count != 0) VkPollCasterLinks(s);
         if (s.PendingContent.Count > 0)
         {
             Span<int> done = stackalloc int[Math.Min(s.PendingContent.Count, 32)];
@@ -353,6 +401,7 @@ public sealed unsafe partial class CasterPass
     {
         foreach (ContentPipeSet set in s.ContentPipes.Values)
             foreach (PipelineId pipe in set.Pipes.Values) vk.Destroy(pipe);
+        s.Links.Clear();
         s.ContentPipes.Clear();
     }
 
@@ -591,9 +640,9 @@ public sealed unsafe partial class CasterPass
                 int feat = _gContent[g];
                 int cut = (int)_gCut[g];
                 int dither = DitherFor((CasterCut)cut);
-                if (s.PreparedContent.TryGetValue((feat, dither), out PreparedContent pc))
+                if (s.PreparedContent.TryGetValue((feat, dither), out PreparedContent pc)
+                    && VkTryDrawCaster(feat, in pc, fmt, clamp, out PipelineId cPipe))
                 {
-                    PipelineId cPipe = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp);
                     if (cPipe.IsNull) { _mdiSkipped++; continue; }
                     if (mode != boundMode || cut != boundCut || feat != boundTex)
                     {
@@ -740,9 +789,59 @@ public sealed unsafe partial class CasterPass
         return id;
     }
 
-    /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin.</summary>
-    private static PipelineId VkCastContentPipeline(int feat, int epoch, ShaderId vs, ShaderId fs, string label, int fmt, bool clamp)
+    /// <summary>Resolve a custom content caster pipeline without stalling the frame thread outside the loading hold.
+    /// Returns false while an asynchronous link is in flight so the draw uses the plain fallback until completion.</summary>
+    private static bool VkTryDrawCaster(int feat, in PreparedContent pc, int fmt, bool clamp, out PipelineId id)
     {
+        CasterVkState s = _vk;
+        if (!AlloyRenderer.Capturing && !s.Dev!.UnderHold)
+        {
+            var key = (feat, fmt, clamp);
+            if (s.Links.TryGetValue(key, out CasterLink old))
+            {
+                if (old.Epoch == pc.Epoch) { id = default; return false; }
+                s.Links.Remove(key);
+            }
+            if (s.Links.Count < MaxPendingCasterLinks)
+            {
+                id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, asyncOnly: true, out bool pending);
+                if (pending)
+                {
+                    s.Links.Add(key, new(pc.Epoch, pc.Vs, pc.Fs, pc.Label));
+                    return false;
+                }
+                if (!id.IsNull) return true;
+            }
+        }
+        id = VkCastContentPipeline(feat, pc.Epoch, pc.Vs, pc.Fs, pc.Label, fmt, clamp, asyncOnly: false, out _);
+        return true;
+    }
+
+    private static void VkPollCasterLinks(CasterVkState s)
+    {
+        Span<(int Feat, int Fmt, bool Clamp)> done = stackalloc (int, int, bool)[MaxPendingCasterLinks];
+        int n = 0;
+        foreach (var (key, link) in s.Links)
+        {
+            int feat = key.Feat;
+            if (ContentPrograms.Epoch(feat) == link.Epoch && ContentPrograms.ProgramOf(feat, ContentVariant.CasterLayer) != 0)
+            {
+                PipelineId id = VkCastContentPipeline(feat, link.Epoch, link.Vs, link.Fs, link.Label, key.Fmt, key.Clamp, asyncOnly: true, out bool pending);
+                if (pending) continue;
+                if (id.IsNull)
+                    VkCastContentPipeline(feat, link.Epoch, link.Vs, link.Fs, link.Label, key.Fmt, key.Clamp, asyncOnly: false, out _);
+            }
+            done[n++] = key;
+        }
+        for (int i = 0; i < n; i++) s.Links.Remove(done[i]);
+        if (n != 0) _invalidate = true;
+    }
+
+    /// <summary>Depth-only pipeline for content pair <paramref name="feat"/>'s layered caster twin.</summary>
+    private static PipelineId VkCastContentPipeline(int feat, int epoch, ShaderId vs, ShaderId fs, string label,
+                                                    int fmt, bool clamp, bool asyncOnly, out bool pending)
+    {
+        pending = false;
         CasterVkState s = _vk;
         if (!s.ContentPipes.TryGetValue(feat, out ContentPipeSet? set))
             s.ContentPipes[feat] = set = new ContentPipeSet { Epoch = epoch };
@@ -763,7 +862,12 @@ public sealed unsafe partial class CasterPass
         };
         d.Targets.Depth = Format.D32F;
         d.Targets.Samples = 1;
-        id = s.Dev!.CreatePipeline(in d);
+        if (asyncOnly)
+        {
+            if (!s.Dev!.CreatePipelineAsync(in d, out id)) return default;
+            if (id.IsNull) { pending = true; return default; }
+        }
+        else id = s.Dev!.CreatePipeline(in d);
         set.Pipes[key] = id;
         return id;
     }
@@ -819,7 +923,54 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
-    /// <summary>The image behind a queued view's target key, made at the size and layer count the knobs ask for.</summary>
+    /// <summary>Grow in tiers so a single new torch cannot force a new allocation every frame.
+    /// The budget is a count of cubes, each with six depth layers.</summary>
+    internal static int LocalCubePages(int used, int held, int limit)
+    {
+        if (used <= held) return held;
+        int pages = 8;
+        while (pages < used) pages *= 2;
+        return Math.Min(limit, pages);
+    }
+
+    /// <summary>Reserve before the first clear or bake. On growth keep existing depth, including
+    /// every fading slot the receiver can still sample. No readback and no change to the light ranking.</summary>
+    private static bool VkReserveCubes(int span)
+    {
+        var s = _vk;
+        if (!VkArmed || s.Cmds == null) return false;
+        bool sameSize = !s.Cubes.IsNull && s.CubeSize == _cubeSize;
+        if (sameSize && s.CubePages >= span) return true;
+        int pages = LocalCubePages(span, sameSize ? s.CubePages : 0, _cubeLights);
+        ImageId next = default;
+        int size = 0, count = 0;
+        if (VkArray(ref next, ref size, ref count, ImageKind.CubeArray, _cubeSize, pages,
+                    "vk light cubes", copySrc: true).IsNull) return false;
+
+        bool copiedAny = false;
+        if (sameSize)
+        {
+            for (int j = 0; j < s.CubePages; j++)
+            {
+                if (!_cubeBaked[j]) continue;
+                copiedAny = true;
+                for (int face = 0; face < CubeFaces; face++)
+                {
+                    var r = new ImageRegion(0, 0, 0, j * CubeFaces + face);
+                    s.Cmds.CopyImage(new CopyImageCmd(s.Cubes, r, next, r, size, size, 1));
+                }
+            }
+        }
+        else Array.Clear(_cubeBaked);
+        s.CubeCopyPending |= copiedAny;
+        s.PriorCubes = s.Cubes;
+        s.Cubes = next;
+        s.CubeSize = size;
+        s.CubePages = count;
+        return true;
+    }
+
+    /// <summary>The image behind a queued view's target key. CubePass already reserved the local array.</summary>
     private static ImageId VkMapOf(CasterMap map)
     {
         var s = _vk;
@@ -831,8 +982,7 @@ public sealed unsafe partial class CasterPass
                                            _mapSize, _cascades + CoverLayers, "vk sun cascades", copySrc: true),
             CasterMap.SunDyn => VkArray(ref s.SunDyn, ref s.DynSize, ref s.DynLayers, ImageKind.Tex2DArray,
                                         _mapSize, _cascades, "vk sun movers"),
-            CasterMap.Cubes => VkArray(ref s.Cubes, ref s.CubeSize, ref s.CubePages, ImageKind.CubeArray,
-                                       _cubeSize, _cubeLights, "vk light cubes"),
+            CasterMap.Cubes => s.Cubes,
             CasterMap.CubeDyn => VkArray(ref s.CubeDyn, ref s.CubeDynSize, ref s.CubeDynPages, ImageKind.CubeArray,
                                          _cubeDynSize, _cubeDynPages, "vk mover cubes"),
             CasterMap.Sky => VkArray(ref s.Sky, ref s.SkySize, ref s.SkyLayers, ImageKind.Tex2DArray, SkyView.MapSize, 1, "vk sky view"),

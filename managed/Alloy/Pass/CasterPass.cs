@@ -429,7 +429,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
                    $"{(float)_cubeBakedSlots / _frames:F1} static / {(float)_cubeDynBakedPages / _frames:F1} " +
                    $"dynamic cube bakes ({(float)_cubeDynBakedFaces / _frames:F1} faces, {(float)_cubeDynSkipped / _frames:F1} pages held by cadence/budget) per frame, dyn pool {DynPagesUsed()}/{_cubeDynPages} pages at " +
                    $"{_cubeDynSize}px = {_cubeDynPages * CubeFaces * (long)_cubeDynSize * _cubeDynSize * 4 / (1024 * 1024)} MB " +
-                   $"beside the static array's {_cubeLights * CubeFaces * (long)_cubeSize * _cubeSize * 4 / (1024 * 1024)} MB) " +
+                   $"beside the static array's {_vk.CubePages * CubeFaces * (long)_vk.CubeSize * _vk.CubeSize * 4 / (1024 * 1024)} MB, {_vk.CubePages}/{_cubeLights} pages) " +
                    $"(sun {(float)_sunBakedViews / _frames:F1} re-baked, " +
                    $"{(float)_sunSkippedViews / _frames:F1} skipped" +
                    // #306: the static re-bake rate PER CASCADE LAYER is the texel snap's measured reuse

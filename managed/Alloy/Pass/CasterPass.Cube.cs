@@ -14,7 +14,7 @@ public sealed unsafe partial class CasterPass
 {
     /// <summary>Local-light cube ceiling: how long the receiver's <c>uLocalLight</c> array is, and the most
     /// <c>shadow.cubes</c> may ask for. Raising it costs uniform slots only -- the cube array itself is
-    /// sized from the CONFIGURED count, so an unused ceiling is free.</summary>
+    /// grown to cover occupied slots, up to the configured count.</summary>
     internal const int MaxCubes = 64;
     /// <summary>Local lights that get a shadow cube (<c>shadow.cubes</c>, 0 = off) and the per-face size
     /// (<c>shadow.cubesize</c>). A cube ARRAY has no sampler ceiling -- the cost is VRAM and nothing else --
@@ -407,6 +407,18 @@ public sealed unsafe partial class CasterPass
             FreeCubeSlot(j);
         }
 
+        // Sticky slots can be sparse. Include fading lights even when no newcomer took their slot.
+        int span = _cubeLights;
+        while (span > 0 && pick[span - 1] < 0 && !_cubeBaked[span - 1]) span--;
+        if (span > 0 && !VkReserveCubes(span))
+        {
+            CubeCount = 0;
+            _cubeRan = true;
+            _cubeScanned = false;
+            _invalidate = true;
+            return;
+        }
+
         // A slot nobody claims is published INACTIVE (far = 0, id = 0) rather than compacted away: the
         // receiver reads far <= near as "lit", so holes in the slot array are free.
         for (int j = 0; j < _cubeLights; j++)
@@ -720,7 +732,7 @@ public sealed unsafe partial class CasterPass
             }
             CubeFade[j] = _cubeFade[j] * distFade;
         }
-        CubeCount = done > 0 ? _cubeLights : 0;
+        CubeCount = done > 0 ? span : 0;
         if (done > 0) _cubeStamp = _frameSeq;
         _cubeLightsSum += done;
     }
