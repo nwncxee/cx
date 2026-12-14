@@ -37,6 +37,9 @@ impl<T> SpinMutex<T> {
                 return SpinGuard { mutex: self };
             }
             while self.locked.load(Ordering::Relaxed) {
+                #[cfg(all(miri, any(test, debug_assertions)))]
+                std::thread::yield_now();
+                #[cfg(not(all(miri, any(test, debug_assertions))))]
                 core::hint::spin_loop();
             }
         }
@@ -155,6 +158,9 @@ impl<T> LazyGlobal<T> {
                 }
                 Err(_) => {
                     while self.state.load(Ordering::Acquire) == LAZY_INITING {
+                        #[cfg(all(miri, any(test, debug_assertions)))]
+                        std::thread::yield_now();
+                        #[cfg(not(all(miri, any(test, debug_assertions))))]
                         core::hint::spin_loop();
                     }
                     if let Some(v) = self.get() {

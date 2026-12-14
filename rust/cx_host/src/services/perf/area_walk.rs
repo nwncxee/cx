@@ -3017,22 +3017,45 @@ mod tests {
     fn offsets_resolve_only_from_a_complete_build_table() {
         let key = if cfg!(target_os = "windows") { "WKEY" } else { "lkey" };
 
-        let full = walk_offsets_registry(key, None, None);
+        let mut full = walk_offsets_registry(key, None, None);
         assert!(full.is_key_ok());
         assert_eq!(
             WalkMeshOffsets::resolve(&full),
             Some(WalkMeshOffsets::linux_8193_37())
         );
 
+        // Verify TSV parsing of both an omitted row and a `-` (absent) row end-to-end.
+        let missing0 = walk_offsets_registry(key, Some(0), None);
+        assert!(missing0.is_key_ok());
+        assert_eq!(WalkMeshOffsets::resolve(&missing0), None, "row 0 missing (tsv)");
+        let dashed0 = walk_offsets_registry(key, None, Some(0));
+        assert!(dashed0.is_key_ok());
+        assert_eq!(WalkMeshOffsets::resolve(&dashed0), None, "row 0 dashed (tsv)");
+
         // Any one row missing or marked absent stands the walkmesh hooks down, AABB node
-        // rows included: there is no built-in layout to fall back to.
+        // rows included: there is no built-in layout to fall back to. Mutate the parsed
+        // table in place rather than rebuilding the full 1115-row BuildRegistry 44 times.
+        let cur = full.current_index.expect("matched build");
+        assert_eq!(full.builds[cur].offsets.len(), WALK_OFFSET_ROWS.len());
         for i in 0..WALK_OFFSET_ROWS.len() {
-            let missing = walk_offsets_registry(key, Some(i), None);
-            assert!(missing.is_key_ok());
-            assert_eq!(WalkMeshOffsets::resolve(&missing), None, "row {i} missing");
-            let dashed = walk_offsets_registry(key, None, Some(i));
-            assert_eq!(WalkMeshOffsets::resolve(&dashed), None, "row {i} dashed");
+            let saved = full.builds[cur].offsets.remove(i);
+            assert_eq!(WalkMeshOffsets::resolve(&full), None, "row {i} missing");
+            full.builds[cur].offsets.insert(i, saved);
+
+            let (lin, win) = (
+                full.builds[cur].offsets[i].linux,
+                full.builds[cur].offsets[i].windows,
+            );
+            full.builds[cur].offsets[i].linux = None;
+            full.builds[cur].offsets[i].windows = None;
+            assert_eq!(WalkMeshOffsets::resolve(&full), None, "row {i} dashed");
+            full.builds[cur].offsets[i].linux = lin;
+            full.builds[cur].offsets[i].windows = win;
         }
+        assert_eq!(
+            WalkMeshOffsets::resolve(&full),
+            Some(WalkMeshOffsets::linux_8193_37())
+        );
 
         // Unknown client build: no table row at all.
         let unknown = walk_offsets_registry("some-other-build", None, None);
