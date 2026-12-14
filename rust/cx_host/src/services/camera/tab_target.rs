@@ -1928,8 +1928,11 @@ mod tests {
         assert_eq!(s.tracked[1].id, 0);
     }
 
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
+
     #[test]
     fn consume_select_hold_marks_both_hostile_and_ally_holds_and_clears_on_set_keys() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         assert!(!consume_select_hold());
         {
@@ -1954,6 +1957,7 @@ mod tests {
 
     #[test]
     fn clear_preserves_last_ai_target_while_reset_wipes_it() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         set_lock_with(10, 0x100, None, None, true);
         {
