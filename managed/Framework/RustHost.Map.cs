@@ -54,6 +54,16 @@ public struct CxMapEdgeIndicator
     public byte Pad0, Pad1, Pad2;
 }
 
+/// <summary>Outer visual margins by which drawn minimap rim controls protrude past <c>(X, Y, Size, TotalH)</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxMinimapMargins
+{
+    public float Left;
+    public float Top;
+    public float Right;
+    public float Bottom;
+}
+
 /// <summary>One breadcrumb trail vertex in world space.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxMapTrailPoint
@@ -109,6 +119,11 @@ public static unsafe partial class RustHost
     private static extern void cxrs_map_edge_indicator(
         float sx, float sy, float cx, float cy, float halfW, float halfH,
         byte isCircle, float inset, CxMapEdgeIndicator* outInd);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_map_minimap_margins(
+        float size, float scale, byte isCircle, byte labelAbove, byte rotate,
+        CxMinimapMargins* outMargins);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_map_hooks_attach(nint hooks, nint frames, CxMapCallbacks cbs);
@@ -201,6 +216,14 @@ public static unsafe partial class RustHost
         CxMapEdgeIndicator ind = default;
         cxrs_map_edge_indicator(sx, sy, cx, cy, halfW, halfH, isCircle ? (byte)1 : (byte)0, inset, &ind);
         return ind;
+    }
+
+    internal static CxMinimapMargins MapMinimapMargins(
+        float size, float scale, bool isCircle, bool labelAbove, bool rotate)
+    {
+        CxMinimapMargins m = default;
+        cxrs_map_minimap_margins(size, scale, isCircle ? (byte)1 : (byte)0, labelAbove ? (byte)1 : (byte)0, rotate ? (byte)1 : (byte)0, &m);
+        return m;
     }
 
     internal static bool MapHooksAttach(HookService hooks, in CxMapCallbacks cbs)

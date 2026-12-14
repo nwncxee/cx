@@ -62,10 +62,10 @@ public sealed unsafe class MapService : IExtenderService
     /// <summary>True while the full map or minimap is being dragged or resized (for grid-snap overlay).</summary>
     internal static bool Placing => _s.Full.Placing || _s.Minimap.Placing;
 
-    /// <summary>Live minimap bounding rect for window-to-window snapping (<see cref="Chat.ChatService.GatherSnapRects"/>).</summary>
+    /// <summary>Live minimap outer visual bounding rect for window-to-window snapping (<see cref="Chat.ChatService.GatherSnapRects"/>).</summary>
     internal static bool MinimapSnapRectOut(out (float X, float Y, float W, float H) r)
     {
-        r = (_s.Minimap.X, _s.Minimap.Y, _s.Minimap.Size, _s.Minimap.TotalH);
+        r = _s.Minimap.OuterRect;
         return CanShowMinimap() && _s.Minimap.Size > 0f;
     }
 
