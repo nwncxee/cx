@@ -64,6 +64,19 @@ public struct CxMinimapMargins
     public float Bottom;
 }
 
+/// <summary>Computed horizontal text layout for the minimap info pill (area name + optional coords/clock).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxMinimapPillLayout
+{
+    public float NameX;
+    public float NameClipX;
+    public float RightX;
+    public float RightClipX;
+    public byte DrawName;
+    public byte DrawRight;
+    public byte Pad0, Pad1;
+}
+
 /// <summary>One breadcrumb trail vertex in world space.</summary>
 [StructLayout(LayoutKind.Sequential)]
 public struct CxMapTrailPoint
@@ -124,6 +137,11 @@ public static unsafe partial class RustHost
     private static extern void cxrs_map_minimap_margins(
         float size, float scale, byte isCircle, byte labelAbove, byte rotate,
         CxMinimapMargins* outMargins);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_map_minimap_pill_layout(
+        float px0, float px1, float scale, byte gripInPill, byte gripLeft,
+        float nameW, float rightW, CxMinimapPillLayout* outLayout);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_map_hooks_attach(nint hooks, nint frames, CxMapCallbacks cbs);
@@ -224,6 +242,14 @@ public static unsafe partial class RustHost
         CxMinimapMargins m = default;
         cxrs_map_minimap_margins(size, scale, isCircle ? (byte)1 : (byte)0, labelAbove ? (byte)1 : (byte)0, rotate ? (byte)1 : (byte)0, &m);
         return m;
+    }
+
+    internal static CxMinimapPillLayout MapMinimapPillLayout(
+        float px0, float px1, float scale, bool gripInPill, bool gripLeft, float nameW, float rightW)
+    {
+        CxMinimapPillLayout layout = default;
+        cxrs_map_minimap_pill_layout(px0, px1, scale, gripInPill ? (byte)1 : (byte)0, gripLeft ? (byte)1 : (byte)0, nameW, rightW, &layout);
+        return layout;
     }
 
     internal static bool MapHooksAttach(HookService hooks, in CxMapCallbacks cbs)

@@ -361,6 +361,91 @@ pub fn minimap_outer_margins(
     }
 }
 
+/// Computed horizontal text layout for the minimap info pill (area name + optional coords/clock).
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct MinimapPillLayout {
+    pub name_x: f32,
+    pub name_clip_x: f32,
+    pub right_x: f32,
+    pub right_clip_x: f32,
+    pub draw_name: u8,
+    pub draw_right: u8,
+    pub _pad: [u8; 2],
+}
+
+const PILL_INSET: f32 = 6.0;
+const PILL_GRIP_PAD: f32 = 14.0;
+const PILL_MIN_TEXT_W: f32 = 12.0;
+const PILL_GAP: f32 = 6.0;
+const PILL_RIGHT_CLIP_SLOP: f32 = 2.0;
+
+/// Lay out the minimap info pill's title (`name_w`) and optional right-side readout (`right_w`,
+/// coords and/or clock) inside `[px0, px1]`.
+///
+/// When right-side text is drawn, the title is left-aligned beside it. When nothing else joins
+/// the title (coords and clock are off or cannot fit), the title centers inside the pill while
+/// clearing any visible resize grip only as much as needed, falling back to left-aligned clipping
+/// when the title exceeds the available width.
+pub fn minimap_pill_layout(
+    px0: f32,
+    px1: f32,
+    scale: f32,
+    grip_in_pill: bool,
+    grip_left: bool,
+    name_w: f32,
+    right_w: f32,
+) -> MinimapPillLayout {
+    if !px0.is_finite() || !px1.is_finite() || !scale.is_finite() || scale <= 0.0 || px1 <= px0 {
+        return MinimapPillLayout::default();
+    }
+    let name_w = if name_w.is_finite() && name_w > 0.0 { name_w } else { 0.0 };
+    let right_w = if right_w.is_finite() && right_w > 0.0 { right_w } else { 0.0 };
+
+    let left_pad = if grip_in_pill && grip_left { PILL_GRIP_PAD * scale } else { 0.0 };
+    let right_pad = if grip_in_pill && !grip_left { PILL_GRIP_PAD * scale } else { 0.0 };
+    let left_edge = px0 + PILL_INSET * scale + left_pad;
+    let right_edge = px1 - PILL_INSET * scale - right_pad;
+    let min_span = PILL_MIN_TEXT_W * scale;
+
+    let draw_right = right_w > 0.0 && (right_edge - right_w) > (left_edge + min_span);
+    let (right_x, right_clip_x) = if draw_right {
+        (right_edge - right_w, right_edge + PILL_RIGHT_CLIP_SLOP * scale)
+    } else {
+        (0.0, 0.0)
+    };
+
+    let name_clip_x = if draw_right {
+        right_edge - right_w - PILL_GAP * scale
+    } else {
+        right_edge
+    };
+    let draw_name = name_clip_x > (left_edge + min_span);
+    let name_x = if !draw_name {
+        0.0
+    } else if draw_right {
+        left_edge
+    } else {
+        let avail = name_clip_x - left_edge;
+        if name_w < avail {
+            let centered = (px0 + px1 - name_w) * 0.5;
+            clamp_f32(centered, left_edge, name_clip_x - name_w)
+        } else {
+            left_edge
+        }
+    };
+
+    MinimapPillLayout {
+        name_x,
+        name_clip_x: if draw_name { name_clip_x } else { 0.0 },
+        right_x,
+        right_clip_x,
+        draw_name: u8::from(draw_name),
+        draw_right: u8::from(draw_right),
+        _pad: [0; 2],
+    }
+}
+
 /// Deterministic tile hash in `[0, 1]` used to feather wavefront timings organically.
 #[inline]
 fn tile_jitter(tx: usize, ty: usize) -> f32 {
@@ -1133,5 +1218,57 @@ mod tests {
         assert_eq!(minimap_outer_margins(0.0, 1.0, true, false, false), MinimapMargins::default());
         assert_eq!(minimap_outer_margins(210.0, 0.0, true, false, false), MinimapMargins::default());
         assert_eq!(minimap_outer_margins(f32::NAN, 1.0, true, false, false), MinimapMargins::default());
+    }
+
+    #[test]
+    fn minimap_pill_layout_centers_solo_title_and_left_aligns_with_right_readout() {
+        // Solo title (no coords, no clock): centered symmetrically inside pill [4, 206].
+        let solo = minimap_pill_layout(4.0, 206.0, 1.0, false, true, 100.0, 0.0);
+        assert_eq!(solo.draw_name, 1);
+        assert_eq!(solo.draw_right, 0);
+        assert!((solo.name_x - 55.0).abs() < 1e-4, "expected centered x=55, got {}", solo.name_x);
+        assert!((solo.name_clip_x - 200.0).abs() < 1e-4);
+
+        // Hovering with resize grip on left keeps centered title stationary when it already clears the grip.
+        let hovered_clear = minimap_pill_layout(4.0, 206.0, 1.0, true, true, 100.0, 0.0);
+        assert_eq!(hovered_clear.draw_name, 1);
+        assert!((hovered_clear.name_x - 55.0).abs() < 1e-4);
+
+        // Hovering with resize grip nudges a wide solo title just enough to clear the grip without overflowing.
+        let hovered_nudge_left = minimap_pill_layout(4.0, 206.0, 1.0, true, true, 165.0, 0.0);
+        assert_eq!(hovered_nudge_left.draw_name, 1);
+        assert!((hovered_nudge_left.name_x - 24.0).abs() < 1e-4);
+        assert!(hovered_nudge_left.name_x + 165.0 <= hovered_nudge_left.name_clip_x + 1e-4);
+
+        let hovered_nudge_right = minimap_pill_layout(4.0, 206.0, 1.0, true, false, 165.0, 0.0);
+        assert_eq!(hovered_nudge_right.draw_name, 1);
+        assert!((hovered_nudge_right.name_x - 21.0).abs() < 1e-4);
+        assert!((hovered_nudge_right.name_x + 165.0 - hovered_nudge_right.name_clip_x).abs() < 1e-4);
+
+        // Oversized solo title falls back to left-aligned clipping at the right edge.
+        let overflow = minimap_pill_layout(4.0, 206.0, 1.0, false, true, 240.0, 0.0);
+        assert_eq!(overflow.draw_name, 1);
+        assert!((overflow.name_x - 10.0).abs() < 1e-4);
+        assert!((overflow.name_clip_x - 200.0).abs() < 1e-4);
+
+        // With coords/clock present and fitting: title stays left-aligned, right readout right-aligned.
+        let paired = minimap_pill_layout(4.0, 206.0, 1.0, false, true, 80.0, 50.0);
+        assert_eq!(paired.draw_name, 1);
+        assert_eq!(paired.draw_right, 1);
+        assert!((paired.name_x - 10.0).abs() < 1e-4);
+        assert!((paired.name_clip_x - 144.0).abs() < 1e-4);
+        assert!((paired.right_x - 150.0).abs() < 1e-4);
+        assert!((paired.right_clip_x - 202.0).abs() < 1e-4);
+
+        // If right text is too wide to fit alongside the title, right text drops and title centers.
+        let right_dropped = minimap_pill_layout(4.0, 140.0, 1.0, false, true, 60.0, 120.0);
+        assert_eq!(right_dropped.draw_right, 0);
+        assert_eq!(right_dropped.draw_name, 1);
+        assert!((right_dropped.name_x - 42.0).abs() < 1e-4);
+
+        // Invalid pill bounds return empty layout safely.
+        assert_eq!(minimap_pill_layout(100.0, 100.0, 1.0, false, true, 50.0, 0.0), MinimapPillLayout::default());
+        assert_eq!(minimap_pill_layout(0.0, 200.0, 0.0, false, true, 50.0, 0.0), MinimapPillLayout::default());
+        assert_eq!(minimap_pill_layout(f32::NAN, 200.0, 1.0, false, true, 50.0, 0.0), MinimapPillLayout::default());
     }
 }
