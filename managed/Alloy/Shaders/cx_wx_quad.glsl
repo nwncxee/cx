@@ -40,7 +40,7 @@ CxWxCorner CxWxQuad(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec2 corner)
     else
     {
         // a bead faces the camera, stretched only along the fall it is seen to make: o.up lies in the camera plane,
-        // so the motion-blur smear foreshortens by sin(angle(uFall, toEye)) and collapses to a bead along the fall axis
+        // so the motion-blur smear foreshortens with sin(angle(uFall, toEye)) and collapses to a bead along the fall axis
         vec3 s = cross(uFall, toEye);
         float s2 = dot(s, s);
         float sinFall = clamp(sqrt(s2), 0.0, 1.0);
@@ -49,8 +49,24 @@ CxWxCorner CxWxQuad(vec4 r0, vec4 r1, vec4 r2, vec4 r3, vec4 r4, vec2 corner)
         o.side = normalize(s);
         o.up = normalize(cross(toEye, o.side));
         float vz = max(-(uView * vec4(P, 1.0)).z, 1e-3);
-        vec3 sz = CxWxDropSize(uPxScale / vz, uSpeed * r4.w * sinFall, uKind == 3 ? 0.0 : uBlur);
+        float pxPerM = uPxScale / vz;
+        float blur = uKind == 3 ? 0.0 : uBlur;
+        float spd = uSpeed * r4.w;
+        float effSin = sinFall * (1.5 - 0.5 * sinFall);
+        vec3 fullSz = CxWxDropSize(pxPerM, spd, blur);
+        vec3 sz = CxWxDropSize(pxPerM, spd * effSin, blur);
         along = sz.x; across = sz.y; o.seed = sz.z;
+        // foreshortening concentrates shutter exposure into fewer pixels and shrinks distant drops below the disc
+        // mask's pixel-center coverage floor; widen the minimum footprint gently and conserve brightness up to a cap
+        float shorten = clamp(1.0 - along / max(fullSz.x, 1e-6), 0.0, 1.0);
+        if (shorten > 0.0)
+        {
+            float minPx = (1.0 + 0.85 * shorten) / max(pxPerM, 1e-3);
+            along = max(along, minPx);
+            across = max(across, minPx);
+            float gain = min(pow(fullSz.x / max(along, 1e-6), 0.65), 3.5);
+            o.seed = min(fullSz.z * gain, 1.35);
+        }
     }
     o.pos = P + o.up * (corner.y * along * 0.5) + o.side * (corner.x * across * 0.5);
     o.uv = corner;
