@@ -34,6 +34,10 @@ the cleanup that earned it.
   `AreaOwned<T>`), not loose top-level `Atomic*` or `static mut` globals; `AtomicPtr` trampolines and `KnobRef` keys
   are free. Counts against `rust-statics.baseline`, which may only shrink (new service files start at 0);
   `python3 tools/gates/rust-statics.py -v` lists each counted static.
+- `rust-test-locks.sh`: inside any `#[cfg(test)]` module under `rust/`, when two or more `#[test]` functions call
+  `reset_for_test()` (directly or through a local test helper), every such test must acquire a shared test mutex
+  (`static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());` / `.lock()`) so parallel `cargo test` cannot race on
+  global state.
 - `gl-confined.sh`: a file named in CX0003's `Allowed` that is not in the tree fails. The RULE -- GL only in
   the files that keep it -- is CX0003 (`tools/analyzers/EngineGl.cs`), which the compiler checks because it can
   tell a constant from an entry point and an `Init` guard from a call; this gate does the one thing the compiler

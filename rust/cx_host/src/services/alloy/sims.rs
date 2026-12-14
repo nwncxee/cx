@@ -400,8 +400,11 @@ mod tests {
         )
     }
 
+    static TEST_LOCK: SpinMutex<()> = SpinMutex::new(());
+
     #[test]
     fn behavior_rust_service_initializes_and_passes_selfcheck() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         let mut rt = test_runtime();
         let mut svc = BehaviorRustService;
@@ -413,6 +416,7 @@ mod tests {
 
     #[test]
     fn air_area_service_epochs_and_table_override_precedence() {
+        let _guard = TEST_LOCK.lock();
         reset_for_test();
         let st0 = air_area_epoch_state();
         assert_eq!(st0.epoch, 1);

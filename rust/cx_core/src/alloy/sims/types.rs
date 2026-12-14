@@ -161,7 +161,7 @@ pub const MIST_FINE_CELLS: usize = 512 * 512;
 pub const MIST_SNAP: i32 = 16;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const MIST_MAX_SOURCES: usize = 512;
+pub const MIST_MAX_SOURCES: usize = 2048;
 
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MIST_VIS_MAX_TRI_SPAN: i64 = 4096;
