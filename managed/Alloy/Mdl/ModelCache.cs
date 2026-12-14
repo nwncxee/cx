@@ -568,7 +568,7 @@ public static unsafe partial class ModelCache
         }
         j.Def.Name = j.Name;
         InsertModel(j.Def);
-        if (j.Def.SuperName.Length != 0) Prefetch(j.Def.SuperName);
+        if (j.Def.SuperName.Length != 0) Prefetch(j.Def.SuperName, urgent: j.Urgent);
     }
 
     /// <summary>Parse <paramref name="name"/> now: queue it (or join the read-ahead already in flight) and
@@ -835,6 +835,8 @@ public static unsafe partial class ModelCache
         public bool Claimed;
         /// <summary>Set by <see cref="Invalidate"/> so an in-flight parse cannot overwrite a fresh reload.</summary>
         public volatile bool Cancelled;
+        /// <summary>True when queued on the urgent lane so its supermodel prefetch inherits urgency on publish.</summary>
+        public bool Urgent;
     }
 
     /// <summary>Locate on this thread (the half that may touch the engine), then queue. Returns the job already
@@ -848,10 +850,14 @@ public static unsafe partial class ModelCache
             if (_flight.TryGetValue(name, out Job? already))
             {
                 already.Queued = true;
-                if (urgent && !already.Claimed && !already.Finished)
+                if (urgent)
                 {
-                    _urgent.Urgent.Enqueue(already);
-                    Monitor.PulseAll(Gate);
+                    already.Urgent = true;
+                    if (!already.Claimed && !already.Finished)
+                    {
+                        _urgent.Urgent.Enqueue(already);
+                        Monitor.PulseAll(Gate);
+                    }
                 }
                 return already;
             }
@@ -866,7 +872,7 @@ public static unsafe partial class ModelCache
             Say("not-located", $"ModelCache: {name}: {why}");
             return null;
         }
-        var j = new Job { Name = name, Token = token, Gen = _sourceGen };
+        var j = new Job { Name = name, Token = token, Gen = _sourceGen, Urgent = urgent };
         lock (Gate)
         {
             _flight[name] = j;

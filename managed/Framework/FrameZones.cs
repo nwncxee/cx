@@ -729,6 +729,18 @@ public static class FrameZones
         ResetAll();
         RowSelfCheck(log);
 
+        // Guard parity with Rust `cx_core::perf::cores` and `cx_core::framework::frame_zones` ordinals:
+        // inserting a top-level Zone without shifting Rust constants mis-attributes every demand/image/bcn zone.
+        bool ord = (int)Zone.Pace == 11 && (int)Zone.Nested == 12
+                && (int)Zone.Tex == 42 && (int)Zone.Demand == 43
+                && (int)Zone.DemDds == 44 && (int)Zone.DemTga == 45 && (int)Zone.DemPlt == 46
+                && (int)Zone.DemMdl == 47 && (int)Zone.DemOther == 48
+                && (int)Zone.Image == 49 && (int)Zone.TexRead == 50 && (int)Zone.TexDecode == 51
+                && (int)Zone.Bsp == 52 && (int)Zone.Buckets == 53 && (int)Zone.Bcn == 54
+                && (int)Zone.Count == 76
+                && (int)Ev.Demands == 10 && (int)Ev.MdlDemands == 14 && (int)Ev.Count == 25;
+        if (!ord) log.Info("FrameZones.SelfCheck: FAILED -- Zone/Ev ordinals drifted from Rust cx_core constants");
+
         long f = Stopwatch.Frequency;
         // Oracle: hand arithmetic. One second over 1000 frames is 1000 us a frame, over 10 creatures 100 us each.
         double each = PerCreatureUs(f, 1000, 10);
@@ -803,7 +815,7 @@ public static class FrameZones
             tb = !thr.Contains("n/a") && thr.Contains("/c");
             if (!tb) log.Info("FrameZones.SelfCheck: FAILED -- thread/box table: " + thr);
         }
-        r &= sc && tb;
+        r &= sc && tb && ord;
         log.Info(ok && s && w && t && h && r ? "FrameZones.SelfCheck: passed"
                                    : "FrameZones.SelfCheck: see failures above");
     }
