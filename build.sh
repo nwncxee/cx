@@ -104,7 +104,7 @@ if [ ! -f build/libcxsig.a ] || [ $MC/monocypher.c -nt build/libcxsig.a ] || [ $
   rm -f build/libcxsig.a && ar rcs build/libcxsig.a build/monocypher.o build/monocypher-ed25519.o
 fi
 
-# Typed engine views (managed/Framework/Engine/Views.g.cs) and Rust host engine codegen (rust/cx_host/src/engine_gen.rs)
+# Typed engine views (managed/Framework/Engine/Views.g.cs) and Rust host engine codegen (rust/cx_host/src/engine/engine_gen.rs)
 # are generated from EngineLayout*/SymbolMap/Builds BEFORE Cargo builds cx_host.
 python3 tools/engine/views.py
 

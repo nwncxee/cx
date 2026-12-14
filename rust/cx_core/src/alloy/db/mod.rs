@@ -1,0 +1,35 @@
+//! Verus-verified pure `#![no_std]` + `alloc` cores for Phase 17 Slice 5 (`alloy_db`):
+//! - `DbTriggers` & `EditSelect` (`managed/Alloy/Db/DbTriggers.cs`, `managed/Alloy/Db/EditSelect.cs`)
+//! - `DoorFade` (`managed/Alloy/Scene/DoorFade.cs`)
+//! - `TileBuild` / `TileBuild.Stitch` / `TileHlod`
+//!   (`managed/Alloy/Db/TileBuild.cs`, `TileBuild.Stitch.cs`, `TileHlod.cs`)
+//! - `DbLights` (`managed/Alloy/Db/DbLights.cs`, respecting `CxLightIsStatic` / bit 128)
+//! - `TextObjects` & `TextSlots` (`managed/Alloy/Db/TextObjects.cs`, `TextSlots.cs`)
+//!
+//! All integer, index, capacity, bijection, allocator, and state-machine logic carries non-vacuous
+//! Verus specifications (`cfg(verus_keep_ghost)`). IEEE-754 `f32`/`f64` math is cleanly separated
+//! under `verifier::external` with explicit NaN/Inf/division-by-zero guards.
+
+pub mod db_table;
+pub mod draw_recipe;
+pub mod hit_grid;
+pub mod mesh_arena;
+pub mod mesh_bvh;
+pub mod uniform_grid;
+
+pub mod door_fade;
+pub mod lights;
+pub mod text_slots;
+pub mod tile_build;
+pub mod triggers_edit;
+pub mod types;
+
+pub use door_fade::*;
+pub use lights::*;
+pub use text_slots::*;
+pub use tile_build::*;
+pub use triggers_edit::*;
+pub use types::*;
+
+#[cfg(test)]
+mod tests;

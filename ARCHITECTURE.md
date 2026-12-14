@@ -27,9 +27,11 @@ automatically, no registration. Hook handlers are `[UnmanagedCallersOnly]` stati
 has the hook + trampoline mechanics.
 
 Trampolines must be static; mutable state must not be loose. New state goes in the one **lifetime owner**
-for its lifetime -- a `static` field holding a `...State` class -- so a reset (context loss, stand-down,
-area change) replaces the object instead of remembering forty fields. `static readonly`, `const` and the
-owner field itself are free; one more loose `static` is refused by `tools/gates/statics.sh`.
+for its lifetime -- a `static` field holding a `...State` class in C#, or a `...State` / `...Hooks` / `AreaSlot<T>`
+owner in Rust (`rust/cx_host/src/services/<domain>/`) -- so a reset (context loss, stand-down, area change) replaces
+the object instead of remembering forty fields. `static readonly`, `const`, `KnobRef`, `AtomicPtr` trampolines, and
+the owner itself are free; loose mutable statics are refused by `tools/gates/statics.sh` (C#) and
+`tools/gates/rust-statics.sh` (Rust).
 
 ## Engine memory reads
 
