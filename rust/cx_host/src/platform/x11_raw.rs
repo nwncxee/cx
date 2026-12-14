@@ -13,7 +13,17 @@
 //! or XI 2.2+ is unavailable, `X11RawPointer` stays dormant and `PointerCapture` falls back
 //! cleanly to Verus-verified `PointerTrackState`.
 
-use cx_core::ui::pointer_track::{RAW_MAX_STEP, RAW_SCALE, RawAccumState};
+use cx_core::ui::pointer_track::{
+    RAW_MAX_STEP, RAW_SCALE, RawAccumState, Xi2SelectPlan, xi2_select_plan,
+};
+
+/// Build the Verus-verified root-window `XISelectEvents` plan (`XI_RawMotion` on
+/// `XIAllMasterDevices` + `XI_HierarchyChanged` on `XIAllDevices`).
+#[cfg_attr(not(all(unix, not(miri))), allow(dead_code))]
+#[inline]
+pub(crate) fn select_request_plan(on: bool) -> Xi2SelectPlan {
+    xi2_select_plan(on)
+}
 
 /// Quantize a finite `f64` valuator delta (in pixels) to 1/256-pixel fixed-point units within
 /// `[-RAW_MAX_STEP, RAW_MAX_STEP]`, rejecting NaN, infinity, or implausibly huge values.
@@ -40,7 +50,9 @@ pub(crate) fn quantize_raw_delta(v: f64) -> Option<i64> {
 mod imp {
     use core::ffi::{c_double, c_int, c_long, c_uchar, c_uint, c_ulong, c_void};
 
-    use cx_core::ui::pointer_track::{RawSourceTable, raw_source_table_new};
+    use cx_core::ui::pointer_track::{
+        RawSourceTable, XI_ALL_DEVICES, XI_HIERARCHY_CHANGED, XI_RAW_MOTION, raw_source_table_new,
+    };
 
     use super::*;
 
@@ -52,10 +64,9 @@ mod imp {
     const XI_MODE_RELATIVE: c_int = 0;
     const XI_SLAVE_POINTER: c_int = 3;
     const XI_VALUATOR_CLASS: c_int = 2;
-    const XI_ALL_DEVICES: c_int = 0;
-    const XI_ALL_MASTER_DEVICES: c_int = 1;
-    const XI_HIERARCHY_CHANGED: c_int = 11;
-    const XI_RAW_MOTION: c_int = 17;
+    const XI_ALL_DEVICES_ID: c_int = XI_ALL_DEVICES as c_int;
+    const XI_HIERARCHY_CHANGED_EV: c_int = XI_HIERARCHY_CHANGED as c_int;
+    const XI_RAW_MOTION_EV: c_int = XI_RAW_MOTION as c_int;
     const XI_POINTER_EMULATED: c_int = 1 << 16;
     const MAX_DRAIN_EVENTS: usize = 256;
 
@@ -147,6 +158,19 @@ mod imp {
     #[cfg(target_arch = "x86_64")]
     const _: () = {
         assert!(core::mem::size_of::<XEventBuf>() == 192);
+        assert!(core::mem::size_of::<XGenericEventCookie>() == 0x38);
+        assert!(core::mem::offset_of!(XGenericEventCookie, evtype) == 0x24);
+        assert!(core::mem::offset_of!(XGenericEventCookie, data) == 0x30);
+        assert!(core::mem::size_of::<XIEventMask>() == 0x10);
+        assert!(core::mem::offset_of!(XIEventMask, mask_len) == 0x04);
+        assert!(core::mem::offset_of!(XIEventMask, mask) == 0x08);
+        assert!(core::mem::size_of::<XIDeviceInfo>() == 0x28);
+        assert!(core::mem::offset_of!(XIDeviceInfo, r#use) == 0x10);
+        assert!(core::mem::offset_of!(XIDeviceInfo, enabled) == 0x18);
+        assert!(core::mem::offset_of!(XIDeviceInfo, classes) == 0x20);
+        assert!(core::mem::size_of::<XIValuatorClassInfo>() == 0x38);
+        assert!(core::mem::offset_of!(XIValuatorClassInfo, label) == 0x10);
+        assert!(core::mem::offset_of!(XIValuatorClassInfo, mode) == 0x34);
         assert!(core::mem::size_of::<XIRawEvent>() == 0x60);
         assert!(core::mem::offset_of!(XIRawEvent, deviceid) == 0x30);
         assert!(core::mem::offset_of!(XIRawEvent, sourceid) == 0x34);
@@ -323,7 +347,7 @@ mod imp {
             }
             self.sources = raw_source_table_new();
             let mut n: c_int = 0;
-            let devs = unsafe { (f.xi_query_device)(self.dpy, XI_ALL_DEVICES, &mut n) };
+            let devs = unsafe { (f.xi_query_device)(self.dpy, XI_ALL_DEVICES_ID, &mut n) };
             if devs.is_null() || n <= 0 {
                 return;
             }
@@ -366,18 +390,27 @@ mod imp {
             let Some(ref f) = self.fns else {
                 return;
             };
-            let mut mask = [0u8; 4];
-            if on {
-                mask[(XI_HIERARCHY_CHANGED as usize) >> 3] |= 1u8 << (XI_HIERARCHY_CHANGED & 7);
-                mask[(XI_RAW_MOTION as usize) >> 3] |= 1u8 << (XI_RAW_MOTION & 7);
-            }
-            let mut evmask = XIEventMask {
-                deviceid: XI_ALL_MASTER_DEVICES,
-                mask_len: mask.len() as c_int,
-                mask: mask.as_mut_ptr(),
-            };
+            let mut plan = select_request_plan(on);
+            let [e0, e1] = &mut plan.entries;
+            let mut evmasks = [
+                XIEventMask {
+                    deviceid: e0.deviceid as c_int,
+                    mask_len: e0.mask.len() as c_int,
+                    mask: e0.mask.as_mut_ptr(),
+                },
+                XIEventMask {
+                    deviceid: e1.deviceid as c_int,
+                    mask_len: e1.mask.len() as c_int,
+                    mask: e1.mask.as_mut_ptr(),
+                },
+            ];
             unsafe {
-                (f.xi_select_events)(self.dpy, self.root, &mut evmask, 1);
+                (f.xi_select_events)(
+                    self.dpy,
+                    self.root,
+                    evmasks.as_mut_ptr(),
+                    evmasks.len() as c_int,
+                );
                 (f.x_flush)(self.dpy);
             }
             self.listening = on;
@@ -400,7 +433,7 @@ mod imp {
                         && cookie.extension == self.xi_opcode
                         && unsafe { (f.x_get_event_data)(self.dpy, cookie) } != 0
                     {
-                        if cookie.evtype == XI_HIERARCHY_CHANGED {
+                        if cookie.evtype == XI_HIERARCHY_CHANGED_EV {
                             need_refresh = true;
                         }
                         unsafe { (f.x_free_event_data)(self.dpy, cookie) };
@@ -436,9 +469,9 @@ mod imp {
                     if unsafe { (f.x_get_event_data)(self.dpy, cookie) } == 0 {
                         continue;
                     }
-                    if cookie.evtype == XI_HIERARCHY_CHANGED {
+                    if cookie.evtype == XI_HIERARCHY_CHANGED_EV {
                         need_refresh = true;
-                    } else if cookie.evtype == XI_RAW_MOTION && !cookie.data.is_null() {
+                    } else if cookie.evtype == XI_RAW_MOTION_EV && !cookie.data.is_null() {
                         let raw = unsafe { &*(cookie.data.cast::<XIRawEvent>()) };
                         if (raw.flags & XI_POINTER_EMULATED) == 0
                             && self.sources.is_relative(raw.sourceid)
@@ -554,5 +587,45 @@ mod tests {
         assert_eq!(quantize_raw_delta(f64::INFINITY), None);
         assert_eq!(quantize_raw_delta(f64::NEG_INFINITY), None);
         assert_eq!(quantize_raw_delta(2_000_000.0), None);
+    }
+
+    #[test]
+    fn select_request_satisfies_xi2_protocol() {
+        use cx_core::ui::pointer_track::{
+            XI_MASK_BYTE1_HIERARCHY, XI_MASK_BYTE2_RAW_MOTION, xi2_mask_entry_valid,
+            xi2_select_plan_valid,
+        };
+
+        for on in [true, false] {
+            let plan = select_request_plan(on);
+            assert!(
+                xi2_select_plan_valid(plan),
+                "invalid XI2 event mask plan for on={on}: {:?}",
+                plan
+            );
+            let mut has_raw_motion = false;
+            let mut has_hierarchy = false;
+            for (i, e) in plan.entries.iter().copied().enumerate() {
+                assert!(
+                    xi2_mask_entry_valid(e),
+                    "invalid XI2 event mask for on={on} entry[{i}]: deviceid={} mask={:02x?}",
+                    e.deviceid,
+                    e.mask
+                );
+                if (e.mask[2] & XI_MASK_BYTE2_RAW_MOTION) != 0 {
+                    has_raw_motion = true;
+                }
+                if (e.mask[1] & XI_MASK_BYTE1_HIERARCHY) != 0 {
+                    has_hierarchy = true;
+                }
+                if !on {
+                    assert_eq!(e.mask, [0, 0, 0, 0], "clearing mask must be zeroed");
+                }
+            }
+            if on {
+                assert!(has_raw_motion, "listening request must select XI_RawMotion");
+                assert!(has_hierarchy, "listening request must select XI_HierarchyChanged");
+            }
+        }
     }
 }

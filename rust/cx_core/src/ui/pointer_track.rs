@@ -50,6 +50,38 @@ pub const RAW_MAX_STEP: i64 = 256_000_000;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const MAX_RAW_SOURCES: usize = 32;
 
+/// XInput2 fake device IDs for `XISelectEvents` (`XI2.h`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_ALL_DEVICES: i32 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_ALL_MASTER_DEVICES: i32 = 1;
+
+/// XInput2 event type numbers (`XI2.h`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_HIERARCHY_CHANGED: u8 = 11;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_RAW_MOTION: u8 = 17;
+
+/// Bitmasks inside a 4-byte XI 2.2 event mask (`XIMaskLen(XI_RawTouchEnd) == 4`).
+/// `XI_HierarchyChanged` (11) = byte 1 bit 3 (`0x08`).
+/// `XI_RawMotion` (17) = byte 2 bit 1 (`0x02`).
+/// All XI 2.2 raw events: 13..=15 (byte 1 `0xe0`), 16..=17 + 22..=23 (byte 2 `0xc3`), 24 (byte 3 `0x01`).
+/// Reserved/unnegotiated bits in XI 2.2: event 0 (byte 0 `0x01`) and events 25..=31 (byte 3 `0xfe`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_MASK_BYTE1_HIERARCHY: u8 = 0x08;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_MASK_BYTE2_RAW_MOTION: u8 = 0x02;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_MASK_BYTE0_INVALID: u8 = 0x01;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_MASK_BYTE1_RAW_EVENTS: u8 = 0xe0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_MASK_BYTE2_RAW_EVENTS: u8 = 0xc3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_MASK_BYTE3_RAW_EVENTS: u8 = 0x01;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const XI_MASK_BYTE3_INVALID_2_2: u8 = 0xfe;
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PointerTrackState {
@@ -157,6 +189,26 @@ impl Default for RawSourceTable {
     }
 }
 
+/// One `XIEventMask` entry (`deviceid` + 4-byte XI 2.2 bitmask) for `XISelectEvents`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Xi2MaskEntry {
+    pub deviceid: i32,
+    pub mask: [u8; 4],
+}
+
+/// Complete root-window `XISelectEvents` plan for `X11RawPointer`.
+///
+/// Per the XI2 protocol (`Xi/xiselectev.c:ProcXISelectEvents`), `XI_HierarchyChanged` (11) may
+/// only be selected on `XIAllDevices` (0); selecting it on `XIAllMasterDevices` (1) fails with
+/// `BadValue (0xb)`. Keeping `XI_RawMotion` on `XIAllMasterDevices` and `XI_HierarchyChanged` on
+/// `XIAllDevices` in two distinct entries satisfies the protocol on Xorg and XWayland.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Xi2SelectPlan {
+    pub entries: [Xi2MaskEntry; 2],
+}
+
 #[cfg(verus_keep_ghost)]
 verus! {
 
@@ -183,6 +235,48 @@ pub struct ExRawSourceEntry(RawSourceEntry);
 
 #[verifier::external_type_specification]
 pub struct ExRawSourceTable(RawSourceTable);
+
+#[verifier::external_type_specification]
+pub struct ExXi2MaskEntry(Xi2MaskEntry);
+
+#[verifier::external_type_specification]
+pub struct ExXi2SelectPlan(Xi2SelectPlan);
+
+pub open spec fn xi2_has_hierarchy_spec(mask: [u8; 4]) -> bool {
+    (mask@[1] & XI_MASK_BYTE1_HIERARCHY) != 0
+}
+
+pub open spec fn xi2_has_raw_motion_spec(mask: [u8; 4]) -> bool {
+    (mask@[2] & XI_MASK_BYTE2_RAW_MOTION) != 0
+}
+
+pub open spec fn xi2_has_any_raw_spec(mask: [u8; 4]) -> bool {
+    (mask@[1] & XI_MASK_BYTE1_RAW_EVENTS) != 0
+        || (mask@[2] & XI_MASK_BYTE2_RAW_EVENTS) != 0
+        || (mask@[3] & XI_MASK_BYTE3_RAW_EVENTS) != 0
+}
+
+pub open spec fn xi2_mask_is_zero_spec(mask: [u8; 4]) -> bool {
+    mask@[0] == 0 && mask@[1] == 0 && mask@[2] == 0 && mask@[3] == 0
+}
+
+/// XInput 2.2 `ProcXISelectEvents` validity rules for a root-window `XIEventMask` entry.
+pub open spec fn xi2_mask_entry_valid_spec(e: Xi2MaskEntry) -> bool {
+    e.deviceid >= 0
+        && (e.mask@[0] & XI_MASK_BYTE0_INVALID) == 0
+        && (e.mask@[3] & XI_MASK_BYTE3_INVALID_2_2) == 0
+        && (xi2_has_hierarchy_spec(e.mask) ==> e.deviceid == XI_ALL_DEVICES)
+        && (xi2_has_any_raw_spec(e.mask)
+            ==> (e.deviceid == XI_ALL_MASTER_DEVICES || e.deviceid == XI_ALL_DEVICES))
+}
+
+/// Validity of a two-entry `XISelectEvents` plan: every entry is protocol-valid and device IDs
+/// are distinct so a later entry cannot overwrite an earlier entry's mask.
+pub open spec fn xi2_select_plan_valid_spec(p: Xi2SelectPlan) -> bool {
+    xi2_mask_entry_valid_spec(p.entries@[0])
+        && xi2_mask_entry_valid_spec(p.entries@[1])
+        && p.entries@[0].deviceid != p.entries@[1].deviceid
+}
 
 pub open spec fn abs_int(v: int) -> int {
     if v < 0 { -v } else { v }
@@ -411,6 +505,105 @@ pub fn raw_source_table_new() -> RawSourceTable {
         len: 0,
         entries: [RawSourceEntry { id: 0, rel_axes: 0 }; MAX_RAW_SOURCES],
     }
+}
+
+/// Validate a single root-window `XIEventMask` entry against XI 2.2 `ProcXISelectEvents` rules.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> xi2_mask_entry_valid_spec(entry),
+))]
+pub fn xi2_mask_entry_valid(entry: Xi2MaskEntry) -> bool {
+    if entry.deviceid < 0 {
+        return false;
+    }
+    let m0 = entry.mask[0];
+    let m1 = entry.mask[1];
+    let m2 = entry.mask[2];
+    let m3 = entry.mask[3];
+    if (m0 & XI_MASK_BYTE0_INVALID) != 0 || (m3 & XI_MASK_BYTE3_INVALID_2_2) != 0 {
+        return false;
+    }
+    if (m1 & XI_MASK_BYTE1_HIERARCHY) != 0 && entry.deviceid != XI_ALL_DEVICES {
+        return false;
+    }
+    let any_raw = (m1 & XI_MASK_BYTE1_RAW_EVENTS) != 0
+        || (m2 & XI_MASK_BYTE2_RAW_EVENTS) != 0
+        || (m3 & XI_MASK_BYTE3_RAW_EVENTS) != 0;
+    if any_raw && entry.deviceid != XI_ALL_MASTER_DEVICES && entry.deviceid != XI_ALL_DEVICES {
+        return false;
+    }
+    true
+}
+
+/// Validate a two-entry `XISelectEvents` plan (all entries valid, distinct device IDs).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> xi2_select_plan_valid_spec(plan),
+))]
+pub fn xi2_select_plan_valid(plan: Xi2SelectPlan) -> bool {
+    xi2_mask_entry_valid(plan.entries[0])
+        && xi2_mask_entry_valid(plan.entries[1])
+        && plan.entries[0].deviceid != plan.entries[1].deviceid
+}
+
+/// Build the verified root-window `XISelectEvents` mask plan for enabling (`on == true`) or
+/// clearing (`on == false`) `XI_RawMotion` + `XI_HierarchyChanged`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        xi2_select_plan_valid_spec(r),
+        r.entries@[0].deviceid == XI_ALL_MASTER_DEVICES,
+        r.entries@[1].deviceid == XI_ALL_DEVICES,
+        on ==> (xi2_has_raw_motion_spec(r.entries@[0].mask)
+            && !xi2_has_hierarchy_spec(r.entries@[0].mask)
+            && xi2_has_hierarchy_spec(r.entries@[1].mask)
+            && !xi2_has_raw_motion_spec(r.entries@[1].mask)),
+        !on ==> (xi2_mask_is_zero_spec(r.entries@[0].mask)
+            && xi2_mask_is_zero_spec(r.entries@[1].mask)),
+))]
+pub fn xi2_select_plan(on: bool) -> Xi2SelectPlan {
+    let master_mask = if on {
+        [0u8, 0u8, XI_MASK_BYTE2_RAW_MOTION, 0u8]
+    } else {
+        [0u8, 0u8, 0u8, 0u8]
+    };
+    let all_mask = if on {
+        [0u8, XI_MASK_BYTE1_HIERARCHY, 0u8, 0u8]
+    } else {
+        [0u8, 0u8, 0u8, 0u8]
+    };
+    let plan = Xi2SelectPlan {
+        entries: [
+            Xi2MaskEntry {
+                deviceid: XI_ALL_MASTER_DEVICES,
+                mask: master_mask,
+            },
+            Xi2MaskEntry {
+                deviceid: XI_ALL_DEVICES,
+                mask: all_mask,
+            },
+        ],
+    };
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(plan.entries@[0].deviceid == XI_ALL_MASTER_DEVICES);
+        assert(plan.entries@[1].deviceid == XI_ALL_DEVICES);
+        if on {
+            assert((XI_MASK_BYTE2_RAW_MOTION & XI_MASK_BYTE2_RAW_MOTION) != 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE1_HIERARCHY) == 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE0_INVALID) == 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE3_INVALID_2_2) == 0) by (bit_vector);
+            assert((XI_MASK_BYTE1_HIERARCHY & XI_MASK_BYTE1_HIERARCHY) != 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE2_RAW_MOTION) == 0) by (bit_vector);
+        } else {
+            assert((0u8 & XI_MASK_BYTE0_INVALID) == 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE1_HIERARCHY) == 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE1_RAW_EVENTS) == 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE2_RAW_EVENTS) == 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE3_RAW_EVENTS) == 0) by (bit_vector);
+            assert((0u8 & XI_MASK_BYTE3_INVALID_2_2) == 0) by (bit_vector);
+        }
+    }
+    plan
 }
 
 impl PointerTrackState {
@@ -1320,5 +1513,50 @@ mod tests {
         assert_eq!((h.held, h.ask(-1), h.ask(0), h.ask(1)), (1, 0, 0, 0));
         assert_eq!(h.end(), 1);
         assert_eq!(h.held, 0);
+    }
+
+    #[test]
+    fn xi2_select_plan_satisfies_protocol_and_rejects_badvalue_variants() {
+        // Constant sanity against XISetMask(ptr, event) = ptr[event >> 3] |= 1 << (event & 7).
+        assert_eq!((XI_HIERARCHY_CHANGED >> 3, 1u8 << (XI_HIERARCHY_CHANGED & 7)), (1, XI_MASK_BYTE1_HIERARCHY));
+        assert_eq!((XI_RAW_MOTION >> 3, 1u8 << (XI_RAW_MOTION & 7)), (2, XI_MASK_BYTE2_RAW_MOTION));
+
+        // Verified plan passes both when enabling and clearing.
+        let on = xi2_select_plan(true);
+        assert!(xi2_select_plan_valid(on));
+        assert_eq!(on.entries[0], Xi2MaskEntry { deviceid: XI_ALL_MASTER_DEVICES, mask: [0, 0, 0x02, 0] });
+        assert_eq!(on.entries[1], Xi2MaskEntry { deviceid: XI_ALL_DEVICES, mask: [0, 0x08, 0, 0] });
+
+        let off = xi2_select_plan(false);
+        assert!(xi2_select_plan_valid(off));
+        assert_eq!(off.entries[0], Xi2MaskEntry { deviceid: XI_ALL_MASTER_DEVICES, mask: [0, 0, 0, 0] });
+        assert_eq!(off.entries[1], Xi2MaskEntry { deviceid: XI_ALL_DEVICES, mask: [0, 0, 0, 0] });
+
+        // Exact reported crash: XI_HierarchyChanged + XI_RawMotion on XIAllMasterDevices -> BadValue 0xb.
+        let old_buggy = Xi2MaskEntry {
+            deviceid: XI_ALL_MASTER_DEVICES,
+            mask: [0, XI_MASK_BYTE1_HIERARCHY, XI_MASK_BYTE2_RAW_MOTION, 0],
+        };
+        assert!(!xi2_mask_entry_valid(old_buggy));
+
+        // Unseen variants rejected by the same protocol validator:
+        // 1. XI_HierarchyChanged alone on XIAllMasterDevices or a specific device ID (2).
+        assert!(!xi2_mask_entry_valid(Xi2MaskEntry { deviceid: XI_ALL_MASTER_DEVICES, mask: [0, 0x08, 0, 0] }));
+        assert!(!xi2_mask_entry_valid(Xi2MaskEntry { deviceid: 2, mask: [0, 0x08, 0, 0] }));
+        // 2. XI_RawMotion or XI_RawKeyPress on a slave/specific device ID (7).
+        assert!(!xi2_mask_entry_valid(Xi2MaskEntry { deviceid: 7, mask: [0, 0, 0x02, 0] }));
+        assert!(!xi2_mask_entry_valid(Xi2MaskEntry { deviceid: 7, mask: [0, 0x20, 0, 0] }));
+        // 3. Event 0 (not an XI2 event) or XI 2.3+ / unknown bit (25..31) when negotiating XI 2.2.
+        assert!(!xi2_mask_entry_valid(Xi2MaskEntry { deviceid: XI_ALL_DEVICES, mask: [0x01, 0, 0, 0] }));
+        assert!(!xi2_mask_entry_valid(Xi2MaskEntry { deviceid: XI_ALL_DEVICES, mask: [0, 0, 0, 0x02] }));
+        // 4. Negative device ID.
+        assert!(!xi2_mask_entry_valid(Xi2MaskEntry { deviceid: -1, mask: [0, 0, 0, 0] }));
+        // 5. Duplicate device IDs in one XISelectEvents plan (second entry overwrites first).
+        assert!(!xi2_select_plan_valid(Xi2SelectPlan {
+            entries: [
+                Xi2MaskEntry { deviceid: XI_ALL_DEVICES, mask: [0, 0x08, 0, 0] },
+                Xi2MaskEntry { deviceid: XI_ALL_DEVICES, mask: [0, 0, 0x02, 0] },
+            ],
+        }));
     }
 }
