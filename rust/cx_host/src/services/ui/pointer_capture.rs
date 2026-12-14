@@ -4,24 +4,41 @@
 //! Both Linux and Windows chain `SDL_ShowCursor` so engine cursor updates stay deferred while the
 //! cursor is held hidden (during mouse-look on Linux, while HUD-hidden cursor suppression is
 //! active on either OS, or while the engine's software cursor `gui_mouse` is active on either OS).
-//! Linux tracks capture motion with `cx_core::pointer_track` (avoiding SDL 2.0.8 warp echoes);
-//! Windows uses SDL relative mouse mode (`SDL_SetRelativeMouseMode`).
+//!
+//! On Linux, relative capture reads XInput2 `XI_RawMotion` on a dedicated X11 display connection
+//! (per-`sourceid` relative gating + Verus-verified subpixel accumulation) so zero mid-drag
+//! `XWarpPointer` calls are needed once locked; when XInput2 is unavailable or an absolute pointing
+//! device is active, it falls back seamlessly to Verus-verified `PointerTrackState` (single
+//! in-flight warp, XWayland unemulated snapback recovery, cross-drag release-warp fencing).
+//! Release ordering is enforced by Verus-verified `plan_capture_end`: Linux warps back to the
+//! restore position *while still hidden and grabbed* so XWayland commits `set_cursor_position_hint`
+//! before destroying `zwp_locked_pointer_v1`; Windows exits `SDL_SetRelativeMouseMode(0)` first.
 
 use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-use cx_core::ui::pointer_track::{CursorHoldState, PointerTrackState, cursor_hold_new, pointer_track_new};
+use cx_core::ui::pointer_track::{
+    CursorHoldState, PointerTrackState, RawAccumState, cursor_hold_new, plan_capture_end,
+    pointer_track_new, raw_accum_new,
+};
 
 use crate::engine::engine_gen::{SymId, fns};
 use crate::platform::sdl::{SdlRawEvent, viewport_size};
-use crate::runtime::service::HostContext;
 use crate::platform::sync::SpinMutex;
+use crate::platform::x11_raw::X11RawPointer;
+use crate::runtime::service::HostContext;
 
 const OWN_TRACK: bool = !cfg!(target_os = "windows");
+
+/// Motions to defer fallback edge-warps at the start of a drag when XInput2 is ready, giving
+/// KWin/XWayland time to switch from `xwayland-pointer` (absolute) to `xwayland-relative-pointer`.
+const XI2_WARMUP_MOTIONS: i32 = 4;
 
 struct CaptureState {
     track: PointerTrackState,
     hold: CursorHoldState,
+    raw: X11RawPointer,
+    raw_accum: RawAccumState,
     window: isize,
     grab: i32,
     active: bool,
@@ -33,24 +50,10 @@ struct CaptureState {
 impl CaptureState {
     const fn new() -> Self {
         Self {
-            track: PointerTrackState {
-                last_x: 0,
-                last_y: 0,
-                w: 1,
-                h: 1,
-                target_x: 0,
-                target_y: 0,
-                stale: 0,
-                lost: 0,
-                warps: 0,
-                dropped: 0,
-                lost_total: 0,
-                awaiting: 0,
-                late: 0,
-                warping: 0,
-                reported: 0,
-            },
-            hold: CursorHoldState { want: 0, held: 0 },
+            track: PointerTrackState::new(),
+            hold: CursorHoldState::new(),
+            raw: X11RawPointer::new(),
+            raw_accum: RawAccumState::new(),
             window: 0,
             grab: 0,
             active: false,
@@ -94,9 +97,13 @@ pub struct PointerCaptureStats {
     pub warps: i32,
     pub dropped: i32,
     pub lost_total: i32,
+    pub snapbacks: i32,
+    pub raw_events: i32,
     pub own_track: u8,
     pub active: u8,
     pub held: u8,
+    pub raw_ready: u8,
+    pub raw_active: u8,
     pub want_shown: i32,
 }
 
@@ -111,12 +118,23 @@ fn show_raw(toggle: i32) -> i32 {
     }
 }
 
-fn window_size_for(win: isize) -> (i32, i32) {
-    let target = if win != 0 {
+fn resolve_window(win: isize) -> isize {
+    if win != 0 {
         win
     } else {
         fns::sdl_get_keyboard_focus().map_or(0, |f| unsafe { f() })
-    };
+    }
+}
+
+fn warp_in_window(win: isize, x: i32, y: i32) {
+    let target = resolve_window(win);
+    if let Some(warp_fn) = fns::sdl_warp_mouse_in_window() {
+        unsafe { warp_fn(target, x, y) };
+    }
+}
+
+fn window_size_for(win: isize) -> (i32, i32) {
+    let target = resolve_window(win);
     let (mut w, mut h) = (0i32, 0i32);
     if target != 0
         && let Some(get_sz) = fns::sdl_get_window_size()
@@ -144,6 +162,14 @@ pub fn init(ctx: &mut HostContext<'_>) {
     };
     if already {
         return;
+    }
+    if OWN_TRACK {
+        let xi_ready = STATE.lock().raw.ensure_init();
+        ctx.log.info(if xi_ready {
+            "PointerCapture: XInput2 XI_RawMotion active (no mid-drag warps; verified PointerTrack fallback)"
+        } else {
+            "PointerCapture: XInput2 unavailable -- using verified PointerTrack"
+        });
     }
     if ctx.symbols.resolve(ctx.builds, SymId::SdlShowCursor) <= 0 {
         ctx.log.info("PointerCapture: SDL_ShowCursor unresolved -- the engine's cursor can show mid-look");
@@ -254,16 +280,26 @@ pub fn set_software_cursor(active: bool) {
     sync_hold_after_change(need_acquire, release_want);
 }
 
-/// Begin capturing motion around `(x, y)`; `warped` records whether the cursor was warped to center first.
+/// Begin capturing motion around `(x, y)`; `warped` records whether the cursor is warped to center first.
 pub fn begin(x: i32, y: i32, warped: bool) {
     if !OWN_TRACK {
+        let win = resolve_window(0);
+        {
+            let mut s = STATE.lock();
+            s.active = true;
+            s.window = win;
+        }
         if let Some(rel) = fns::sdl_set_relative_mouse_mode() {
             unsafe { rel(1) };
         }
         return;
     }
     let (need_activate, need_hold, prev_win) = {
-        let s = STATE.lock();
+        let mut s = STATE.lock();
+        s.raw.ensure_init();
+        if s.raw.ready() {
+            s.raw.set_listening(true);
+        }
         (!s.active, s.hold.held == 0, s.window)
     };
     if need_activate {
@@ -274,7 +310,7 @@ pub fn begin(x: i32, y: i32, warped: bool) {
         } else {
             None
         };
-        let win = fns::sdl_get_keyboard_focus().map_or(0, |f| unsafe { f() });
+        let win = resolve_window(0);
         let grab = if win != 0 {
             let g = fns::sdl_get_window_grab().map_or(0, |f| unsafe { f(win) });
             if let Some(set_grab) = fns::sdl_set_window_grab() {
@@ -286,7 +322,9 @@ pub fn begin(x: i32, y: i32, warped: bool) {
         };
         let mut s = STATE.lock();
         s.active = true;
-        if let Some(sh) = shown && s.hold.held == 0 {
+        if let Some(sh) = shown
+            && s.hold.held == 0
+        {
             s.hold.begin(sh);
             HELD_FLAG.store(true, Ordering::Release);
         }
@@ -297,48 +335,116 @@ pub fn begin(x: i32, y: i32, warped: bool) {
     let (w, h) = window_size_for(win);
     {
         let mut s = STATE.lock();
+        s.raw_accum.reset();
         s.track.begin(x, y, w, h, warped);
+        if s.raw.ready() && !warped {
+            s.track.set_warmup_cooldown(XI2_WARMUP_MOTIONS);
+        }
     }
-    if warped && let Some(warp_fn) = fns::sdl_warp_mouse_in_window() {
-        unsafe { warp_fn(0, x, y) };
+    if warped {
+        warp_in_window(win, x, y);
     }
 }
 
-/// Release pointer capture and restore the cursor visibility (unless HUD-hidden holds it) and window grab state.
-pub fn end() {
-    if !OWN_TRACK {
-        if let Some(rel) = fns::sdl_set_relative_mouse_mode() {
-            unsafe { rel(0) };
-        }
-        return;
-    }
-    let (release_want, win, grab) = {
+fn end_inner(restore: Option<(i32, i32)>) {
+    let (plan, win, grab) = {
         let mut s = STATE.lock();
-        if !s.active {
+        let was_active = s.active;
+        if !was_active {
             return;
         }
         s.active = false;
-        let release_want =
-            if !cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden, s.software_cursor)
-                && s.hold.held != 0
-            {
-                HELD_FLAG.store(false, Ordering::Release);
-                Some(s.hold.end())
-            } else {
-                None
-            };
+        let still_held = cursor_should_hold(OWN_TRACK, s.active, s.hud_hidden, s.software_cursor);
+        let was_held = s.hold.held != 0;
+        let want_shown = if OWN_TRACK && was_held && !still_held {
+            HELD_FLAG.store(false, Ordering::Release);
+            s.hold.end()
+        } else {
+            s.hold.want
+        };
+        let plan = plan_capture_end(
+            OWN_TRACK,
+            was_active,
+            restore.is_some(),
+            still_held,
+            was_held,
+            want_shown,
+        );
+        if plan.warp_before_release != 0
+            && let Some((rx, ry)) = restore
+        {
+            s.track.arm_release_warp(rx, ry);
+        }
         let win = s.window;
         let grab = s.grab;
         s.window = 0;
-        (release_want, win, grab)
+        (plan, win, grab)
     };
-    if let Some(want) = release_want {
-        show_raw(want);
-    }
-    if win != 0
-        && let Some(set_grab) = fns::sdl_set_window_grab()
+
+    // Linux: warp BEFORE ungrabbing & unhiding so XWayland commits `set_cursor_position_hint`
+    // while `zwp_locked_pointer_v1` is still active.
+    if plan.warp_before_release != 0
+        && let Some((rx, ry)) = restore
     {
-        unsafe { set_grab(win, grab) };
+        warp_in_window(win, rx, ry);
+    }
+
+    if plan.release_grab != 0 {
+        if OWN_TRACK {
+            if win != 0
+                && let Some(set_grab) = fns::sdl_set_window_grab()
+            {
+                unsafe { set_grab(win, grab) };
+            }
+        } else if let Some(rel) = fns::sdl_set_relative_mouse_mode() {
+            unsafe { rel(0) };
+        }
+    }
+
+    if plan.restore_cursor != 0 {
+        show_raw(plan.show_value);
+    }
+
+    // Windows: warp AFTER exiting `SDL_SetRelativeMouseMode(0)`.
+    if plan.warp_after_release != 0
+        && let Some((rx, ry)) = restore
+    {
+        warp_in_window(win, rx, ry);
+    }
+
+    if OWN_TRACK {
+        let mut s = STATE.lock();
+        s.raw.set_listening(false);
+        s.raw_accum.reset();
+    }
+}
+
+/// Release pointer capture without moving the cursor to a specific restore point.
+pub fn end() {
+    end_inner(None);
+}
+
+/// Release pointer capture and restore the cursor to `(x, y)` in the Verus-verified OS order.
+pub fn end_at(x: i32, y: i32) {
+    end_inner(Some((x, y)));
+}
+
+/// Drain any queued XInput2 `XI_RawMotion` deltas while capture is active (handles motion even
+/// when the confined X11 pointer is clamped against a window border and SDL emits no `MotionNotify`).
+pub fn drain_raw() -> Option<(i32, i32)> {
+    if !OWN_TRACK {
+        return None;
+    }
+    let mut guard = STATE.lock();
+    let s = &mut *guard;
+    if !s.active || !s.raw.ready() {
+        return None;
+    }
+    let (dx, dy, _saw) = s.raw.drain(&mut s.raw_accum);
+    if dx != 0 || dy != 0 {
+        Some((dx, dy))
+    } else {
+        None
     }
 }
 
@@ -353,6 +459,30 @@ pub fn delta(ev: isize) -> Option<(i32, i32)> {
         let dy = unsafe { raw.yrel() };
         return Some((dx, dy));
     }
+
+    // Prefer XInput2 XI_RawMotion once a verified relative source has spoken in this capture.
+    let raw_out = {
+        let mut guard = STATE.lock();
+        let s = &mut *guard;
+        if s.raw.ready() {
+            let (rdx, rdy, _saw) = s.raw.drain(&mut s.raw_accum);
+            if s.raw_accum.active != 0 {
+                Some((rdx, rdy))
+            } else {
+                None
+            }
+        } else {
+            None
+        }
+    };
+    if let Some((rdx, rdy)) = raw_out {
+        return if rdx != 0 || rdy != 0 {
+            Some((rdx, rdy))
+        } else {
+            None
+        };
+    }
+
     let win = STATE.lock().window;
     let (w, h) = window_size_for(win);
     let x = unsafe { raw.mouse_x() };
@@ -361,16 +491,14 @@ pub fn delta(ev: isize) -> Option<(i32, i32)> {
         let mut s = STATE.lock();
         s.track.size(w, h);
         let res = s.track.feed(x, y);
-        let ignored = s.track.lost >= 2 && s.track.warping == 0 && s.track.reported == 0;
+        let ignored = s.track.warping == 0 && s.track.lost >= 1 && s.track.reported == 0;
         if ignored {
             s.track.reported = 1;
         }
         (res, ignored)
     };
-    if res.warp != 0
-        && let Some(warp_fn) = fns::sdl_warp_mouse_in_window()
-    {
-        unsafe { warp_fn(0, res.wx, res.wy) };
+    if res.warp != 0 {
+        warp_in_window(win, res.wx, res.wy);
     }
     if log_ignored {
         crate::runtime::log::global_info(
@@ -390,15 +518,21 @@ pub fn stats() -> PointerCaptureStats {
         warps: s.track.warps,
         dropped: s.track.dropped,
         lost_total: s.track.lost_total,
+        snapbacks: s.track.snapbacks,
+        raw_events: s.raw_accum.events,
         own_track: u8::from(OWN_TRACK),
         active: u8::from(s.active),
         held: s.hold.held,
+        raw_ready: u8::from(s.raw.ready()),
+        raw_active: s.raw_accum.active,
         want_shown: s.hold.want,
     }
 }
 
 pub fn reset_for_test() {
     let mut s = STATE.lock();
+    s.raw.shutdown();
+    s.raw_accum = raw_accum_new();
     s.track = pointer_track_new();
     s.hold = cursor_hold_new();
     s.window = 0;
@@ -494,7 +628,7 @@ mod tests {
         begin(500, 300, false);
         assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
         assert_eq!((stats().held, stats().want_shown), (1, 1));
-        end();
+        end_at(500, 300);
         assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
         assert_eq!((stats().held, stats().want_shown), (1, 1));
 
@@ -509,7 +643,7 @@ mod tests {
             begin(500, 300, false);
             assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
             set_hud_hidden(true);
-            end();
+            end_at(500, 300);
             assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
             assert_eq!((stats().held, stats().want_shown), (1, 1));
             set_hud_hidden(false);
@@ -522,7 +656,7 @@ mod tests {
             set_hud_hidden(false);
             assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
             assert_eq!(stats().held, 1);
-            end();
+            end_at(500, 300);
             assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 1);
             assert_eq!(stats().held, 0);
         }
@@ -554,7 +688,7 @@ mod tests {
         assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
         assert_eq!(stats().held, 1);
         begin(500, 300, false);
-        end();
+        end_at(500, 300);
         assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 0);
         assert_eq!(stats().held, 1);
 
@@ -578,6 +712,24 @@ mod tests {
         assert_eq!((FAKE_CURSOR_SHOWN.load(Ordering::Acquire), stats().held), (0, 0));
         assert_eq!(unsafe { on_show_cursor(1) }, 1);
         assert_eq!(FAKE_CURSOR_SHOWN.load(Ordering::Acquire), 1);
+
+        reset_for_test();
+    }
+
+    #[test]
+    fn end_at_arms_release_warp_fence_on_linux() {
+        let _guard = TEST_LOCK.lock();
+        reset_for_test();
+        FAKE_CURSOR_SHOWN.store(1, Ordering::Release);
+        let mut slot: isize = (fake_show_cursor as *const () as usize) as isize;
+        NEXT_SHOW_CURSOR.store((&raw mut slot).cast::<c_void>(), Ordering::Release);
+
+        begin(150, 500, false);
+        end_at(150, 500);
+        if OWN_TRACK {
+            let s = STATE.lock();
+            assert_eq!((s.track.release_pending, s.track.release_x, s.track.release_y), (1, 150, 500));
+        }
 
         reset_for_test();
     }

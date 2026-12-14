@@ -2,9 +2,9 @@ using CX.Framework;
 
 namespace CX.Services.Camera;
 
-/// <summary>The pointer track against the warp echoes Xwayland can lose, merge or deliver late, and the cursor hold
-/// against the engine's mid-look cursor calls. Oracle: the deltas a hand moving the cursor would produce, worked by
-/// hand for a 1920x1080 window (edge band 240 x 135, a warp's target within 270).</summary>
+/// <summary>The verified pointer track against warp echoes, XWayland unemulated snapbacks, cross-drag release-warp
+/// echoes, capture-end OS ordering, and cursor hold. Oracle: hand-worked pixel deltas for a 1920x1080 window
+/// (edge band 240 x 135, warp target tolerance 270) and 1920x1042 maximized KDE window.</summary>
 internal static class PointerTrackSelfCheck
 {
     [SelfCheckSuite(SuitePhase.BeforeServices)]
@@ -44,31 +44,28 @@ internal static class PointerTrackSelfCheck
         t.Begin(1660, 500, 1920, 1080, false);
         t.Feed(1700, 500, out _, out _, out _, out _, out _);
         bool any = false;
-        for (int i = 1; i < PointerTrack.StaleLimit; i++) any |= t.Feed(1700 + i, 502, out _, out _, out _, out _, out _);
+        for (int i = 1; i < PointerTrack.StaleLimit; i++) any |= t.Feed(1700 + (i % 40), 502, out _, out _, out _, out _, out _);
         moved = t.Feed(960, 540, out dx, out dy, out _, out _, out _);
         bool next = t.Feed(950, 541, out int ndx, out int ndy, out _, out _, out _);
         check.Expect(!any && t.Dropped == PointerTrack.StaleLimit - 1 && t.Lost == 0, $"stale edge events are dropped (dropped {t.Dropped}, lost {t.Lost})");
         check.Expect(!moved && next && ndx == -10 && ndy == 1, $"the echo turns nothing and the next move turns by itself ({dx},{dy} then {ndx},{ndy})");
 
-        // Given a warp with more queued events behind it than the stale limit
-        // When its echo lands after the warp was judged lost
-        // Then the echo turns nothing and the 3 px move after it turns 3
+        // Given a warp with more queued events behind it than the stale limit (both interior and edge)
+        // When those stale events drain
+        // Then NO second overlapping warp is ever fired (preventing double-warp snapback), and the late echo turns nothing
+        t = new PointerTrack();
         t.Begin(1660, 500, 1920, 1080, false);
         t.Feed(1700, 500, out _, out _, out _, out _, out _);
-        for (int i = 1; i <= PointerTrack.StaleLimit + 4; i++) t.Feed(1500, 540 + i, out _, out _, out _, out _, out _);
-        moved = t.Feed(960, 540, out dx, out dy, out _, out _, out _);
-        next = t.Feed(963, 540, out ndx, out _, out _, out _, out _);
-        check.Expect(!moved && next && ndx == 3, $"a late echo turns nothing ({dx},{dy} then {ndx})");
-
-        // Given the same, with the queued events at the edge
-        // When the echo lands
-        // Then it turns nothing and the move after it turns by itself
-        t.Begin(1660, 500, 1920, 1080, false);
-        t.Feed(1700, 500, out _, out _, out _, out _, out _);
-        for (int i = 1; i <= PointerTrack.StaleLimit + 4; i++) t.Feed(1700 + i, 500, out _, out _, out _, out _, out _);
+        bool overlapWarp = false;
+        for (int i = 1; i <= PointerTrack.StaleLimit + 8; i++)
+        {
+            t.Feed(1700 + (i % 40), 500, out _, out _, out warp, out _, out _);
+            overlapWarp |= warp;
+        }
         moved = t.Feed(960, 540, out dx, out _, out _, out _, out _);
         next = t.Feed(963, 540, out ndx, out _, out _, out _, out _);
-        check.Expect(!moved && next && ndx == 3, $"a late echo behind edge events turns nothing ({dx} then {ndx})");
+        check.Expect(!overlapWarp && t.Warps == 1 && !moved && next && ndx == 3,
+            $"late echo behind >StaleLimit edge events never overlaps warps (overlap {overlapWarp}, warps {t.Warps}, echo {dx}, next {ndx})");
 
         // Given two warps in one look, each with stale events and an echo
         // When the second warp's stale events would reach the limit only counted with the first's
@@ -80,36 +77,73 @@ internal static class PointerTrackSelfCheck
             t.Feed(1700, 500, out _, out _, out _, out _, out _);
             for (int i = 0; i < PointerTrack.StaleLimit / 2 + 1; i++) t.Feed(1701, 500, out _, out _, out _, out _, out _);
             t.Feed(960, 540, out _, out _, out _, out _, out _);
+            // Confirm post-warp motion near center before walking back out to the right edge.
+            t.Feed(1100, 520, out _, out _, out _, out _, out _);
+            t.Feed(1400, 510, out _, out _, out _, out _, out _);
             t.Feed(1660, 500, out _, out _, out _, out _, out _);
         }
         check.Expect(t.Lost == 0 && t.Warps == 2, $"two warps in one look count their stale events apart (lost {t.Lost}, warps {t.Warps})");
 
-        // Given a window system that loses one warp
-        // When the look reaches the edge again
-        // Then it still warps; a second lost warp in a row stops warping, and later moves turn by their own size
+        // Given XWayland echoes a warp at centre while KWin leaves the physical pointer at the edge (unemulated snapback)
+        // When the next motion arrives back at the pre-warp edge
+        // Then only the incremental delta from the edge is emitted (never the jump from centre), cooldown delays retry,
+        // and a second snapback disables warping cleanly
         t = new PointerTrack();
-        t.Begin(1660, 500, 1920, 1080, false);
-        t.Feed(1700, 500, out _, out _, out _, out _, out _);
-        for (int i = 0; i < PointerTrack.StaleLimit; i++) t.Feed(1500, 500, out _, out _, out _, out _, out _);
-        t.Feed(1700, 500, out _, out _, out warp, out _, out _);
-        check.Expect(!t.WarpsIgnored && warp, $"one lost warp keeps warping (ignored {t.WarpsIgnored}, warp {warp})");
-        for (int i = 0; i < PointerTrack.StaleLimit; i++) t.Feed(1500, 500, out _, out _, out _, out _, out _);
-        moved = t.Feed(1705, 500, out dx, out _, out warp, out _, out _);
-        check.Expect(t.WarpsIgnored && !warp && moved && dx == 205, $"two lost warps stop warping ({dx} warp {warp} ignored {t.WarpsIgnored})");
+        t.Begin(150, 500, 1920, 1042, false);
+        t.Feed(155, 500, out _, out _, out warp, out wx, out wy);
+        bool echoMoved = t.Feed(wx, wy, out _, out _, out _, out _, out _);
+        moved = t.Feed(158, 500, out dx, out dy, out bool snapWarp, out _, out _);
+        check.Expect(warp && !echoMoved && moved && dx == 3 && dy == 0 && !snapWarp && t.Snapbacks == 1 && !t.WarpsIgnored,
+            $"first XWayland snapback recovers true delta without jumping (dx {dx}, dy {dy}, snapbacks {t.Snapbacks})");
+        bool cooledWarp = false;
+        for (int i = 1; i <= PointerTrack.SnapbackCooldown; i++)
+        {
+            t.Feed(158 + i, 500, out _, out _, out warp, out _, out _);
+            cooledWarp |= warp;
+        }
+        t.Feed(158 + PointerTrack.SnapbackCooldown + 1, 500, out _, out _, out bool retryWarp, out wx, out wy);
+        t.Feed(wx, wy, out _, out _, out _, out _, out _);
+        moved = t.Feed(158 + PointerTrack.SnapbackCooldown + 4, 500, out dx, out _, out bool afterWarp, out _, out _);
+        check.Expect(!cooledWarp && retryWarp && moved && dx == 3 && !afterWarp && t.WarpsIgnored && t.Snapbacks == 2,
+            $"second XWayland snapback stops warping cleanly (cooled {cooledWarp}, retry {retryWarp}, dx {dx}, ignored {t.WarpsIgnored})");
 
-        // Given a compositor that ignores every warp
-        // When the cursor stays at the edge for more events than two warps can leave queued
-        // Then no event ever turns by the distance to the centre
+        // Given a compositor that silently drops warps without ever echoing
+        // When the cursor stays at the edge for more events than StaleLimit
+        // Then warping pauses after the single drop with zero second warp and zero center-distance jumps
         t = new PointerTrack();
         t.Begin(1660, 500, 1920, 1080, false);
         t.Feed(1700, 500, out _, out _, out _, out _, out _);
         int worst = 0;
-        for (int i = 1; i <= 2 * PointerTrack.StaleLimit + 4; i++)
+        bool extraWarp = false;
+        for (int i = 1; i <= PointerTrack.StaleLimit + 12; i++)
         {
-            t.Feed(1700 + i * 5, 500, out dx, out _, out warp, out _, out _);
+            t.Feed(1700 + i * 2, 500, out dx, out _, out warp, out _, out _);
+            extraWarp |= warp;
             if (System.Math.Abs(dx) > worst) worst = System.Math.Abs(dx);
         }
-        check.Expect(t.WarpsIgnored && worst <= 5 && !warp, $"ignored warps stop warping and never jump (worst {worst}, ignored {t.WarpsIgnored})");
+        check.Expect(t.WarpsIgnored && !extraWarp && t.Warps == 1 && worst <= 2,
+            $"silently dropped warps stop without overlapping or jumping (worst {worst}, warps {t.Warps}, ignored {t.WarpsIgnored})");
+
+        // Given Drag 1 released with a warp back to (150, 500) and Drag 2 began at (960, 521) ahead of that echo
+        // When the stale MotionNotify(150, 500) arrives during Drag 2
+        // Then it emits zero delta, and the next real motion from either side emits only its own delta
+        t = new PointerTrack();
+        t.Begin(150, 500, 1920, 1042, false);
+        t.ArmReleaseWarp(150, 500);
+        t.Begin(960, 521, 1920, 1042, false);
+        moved = t.Feed(150, 500, out dx, out dy, out warp, out _, out _);
+        next = t.Feed(154, 500, out ndx, out ndy, out _, out _, out _);
+        check.Expect(!moved && dx == 0 && dy == 0 && !warp && next && ndx == 4 && ndy == 0,
+            $"stale release-warp echo is fenced across drags (echo {dx},{dy}, next {ndx},{ndy})");
+
+        // Given the capture-end planner on Linux vs Windows
+        // Then Linux warps BEFORE ungrab/unhide (for XWayland cursor_position_hint) and Windows warps AFTER relative mode exits
+        RustCaptureEndPlan lin = RustHost.PointerCapturePlanEnd(true, true, true, false, true, 1);
+        RustCaptureEndPlan win = RustHost.PointerCapturePlanEnd(false, true, true, false, false, 1);
+        check.Expect(lin.WarpBeforeRelease == 1 && lin.WarpAfterRelease == 0 && lin.RestoreCursor == 1,
+            $"Linux capture end warps before release (before {lin.WarpBeforeRelease}, after {lin.WarpAfterRelease})");
+        check.Expect(win.WarpBeforeRelease == 0 && win.WarpAfterRelease == 1 && win.RestoreCursor == 0,
+            $"Windows capture end warps after release (before {win.WarpBeforeRelease}, after {win.WarpAfterRelease})");
 
         // Given the action camera begins by warping to the centre
         // When a move from before that warp arrives from where the cursor was

@@ -1126,6 +1126,7 @@ pub fn db_before(self_ptr: isize, dt: f32) {
     if self_ptr == 0 {
         return;
     }
+    crate::services::camera::mouse_look::pump_raw();
     let b = CAurBehaviorCameraFollow::new(self_ptr);
     if unsafe { b.target() == 0 } {
         return;
@@ -1159,6 +1160,7 @@ pub fn db_after(self_ptr: isize, dt: f32) {
 }
 
 unsafe extern "C" fn on_control(self_ptr: isize, dt: f32) -> i32 {
+    crate::services::camera::mouse_look::pump_raw();
     let b = CAurBehaviorCameraFollow::new(self_ptr);
     let target = if self_ptr != 0 { unsafe { b.target() } } else { 0 };
     if target != 0 {

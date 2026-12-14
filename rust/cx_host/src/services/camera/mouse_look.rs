@@ -483,10 +483,10 @@ fn release_drag() {
         (wl, x, y)
     };
     if was_looking {
-        pointer_capture::end();
-        if let Some(warp) = fns::sdl_warp_mouse_in_window() {
-            unsafe { warp(0, ox, oy) };
+        if let Some((dx, dy)) = pointer_capture::drain_raw() {
+            apply_delta(dx, dy);
         }
+        pointer_capture::end_at(ox, oy);
     }
 }
 
@@ -507,11 +507,11 @@ fn set_action(on: bool) {
         }
         pointer_capture::begin(cx, cy, true);
     } else {
-        pointer_capture::end();
-        let (cx, cy) = centre();
-        if let Some(warp) = fns::sdl_warp_mouse_in_window() {
-            unsafe { warp(0, cx, cy) };
+        if let Some((dx, dy)) = pointer_capture::drain_raw() {
+            apply_delta(dx, dy);
         }
+        let (cx, cy) = centre();
+        pointer_capture::end_at(cx, cy);
     }
     ACTION_HELD.store(on, Ordering::Release);
     CROSSHAIR_VISIBLE.store(on, Ordering::Release);
@@ -547,10 +547,7 @@ pub fn master_changed() {
     sync_hud_cursor();
 }
 
-fn turn(ev: isize) {
-    let Some((dx, dy)) = pointer_capture::delta(ev) else {
-        return;
-    };
+fn apply_delta(dx: i32, dy: i32) {
     let mod_ptr = module();
     if mod_ptr == 0 {
         return;
@@ -563,6 +560,24 @@ fn turn(ev: isize) {
     unsafe {
         mv.turn_camera((dx as f32) * TURN_PER_PX * k, 1);
         mv.tilt_camera((dy as f32) * TILT_PER_PX * k * inv, 1);
+    }
+}
+
+fn turn(ev: isize) {
+    let Some((dx, dy)) = pointer_capture::delta(ev) else {
+        return;
+    };
+    apply_delta(dx, dy);
+}
+
+/// Drain any queued Linux XInput2 `XI_RawMotion` deltas before the camera solves the frame, so
+/// turning continues smoothly even when the confined X11 cursor is clamped against a window edge.
+pub fn pump_raw() {
+    if !action_held() && STATE.lock().state != DragState::Looking {
+        return;
+    }
+    if let Some((dx, dy)) = pointer_capture::drain_raw() {
+        apply_delta(dx, dy);
     }
 }
 

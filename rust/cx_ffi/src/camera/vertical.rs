@@ -69,6 +69,11 @@ pub extern "C" fn cxrs_pointer_capture_end() {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_pointer_capture_end_at(x: i32, y: i32) {
+    pointer_capture::end_at(x, y);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_pointer_capture_delta(
     ev: isize,
     out_dx: *mut i32,
@@ -865,7 +870,10 @@ mod tests {
         unsafe {
             cxrs_camera_bridge_configure(core::ptr::null());
             assert_eq!(cxrs_pointer_capture_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
+            cxrs_pointer_capture_end_at(0, 0);
             cxrs_pointer_capture_stats(core::ptr::null_mut());
+            let mut pc_stats = PointerCaptureStats::default();
+            cxrs_pointer_capture_stats(&mut pc_stats);
             assert_eq!(cxrs_pointer_capture_delta(0, core::ptr::null_mut(), core::ptr::null_mut()), 0);
 
             assert_eq!(cxrs_camera_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);

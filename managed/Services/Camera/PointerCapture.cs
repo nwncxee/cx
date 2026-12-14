@@ -4,7 +4,7 @@ using CX.Framework;
 namespace CX.Services.Camera;
 
 /// <summary>The cursor capture mouse-look and the free camera turn by: one owner for hiding the cursor, grabbing the
-/// pointer and measuring its motion, now backed by <c>cx_host::services::pointer_capture</c>.</summary>
+/// pointer and measuring its motion, now backed by <c>cx_host::services::ui::pointer_capture</c>.</summary>
 internal static class PointerCapture
 {
     internal static void Init(ExtenderLog log, HookService hooks)
@@ -17,18 +17,22 @@ internal static class PointerCapture
 
     internal static void End() => RustHost.PointerCaptureEnd();
 
+    internal static void EndAt(int x, int y) => RustHost.PointerCaptureEndAt(x, y);
+
     internal static bool Delta(IntPtr ev, out int dx, out int dy) => RustHost.PointerCaptureDelta(ev, out dx, out dy);
 
     internal static string Report()
     {
         RustPointerCaptureStats s = RustHost.PointerCaptureStats();
-        return s.OwnTrack != 0
-            ? $"own pointer track ({s.Warps} warp(s), {s.Dropped} stale, {s.LostTotal} lost)"
-            : "SDL relative mode";
+        if (s.OwnTrack == 0)
+            return "SDL relative mode";
+        if (s.RawReady != 0)
+            return $"XI2 raw ({s.RawEvents} ev, fallback {s.Warps} warp(s), {s.Dropped} stale, {s.LostTotal} lost, {s.Snapbacks} snapback(s))";
+        return $"own pointer track ({s.Warps} warp(s), {s.Dropped} stale, {s.LostTotal} lost, {s.Snapbacks} snapback(s))";
     }
 }
 
-/// <summary>The engine's cursor wish while a capture hides the cursor (backed by <c>cx_core::pointer_track</c>).</summary>
+/// <summary>The engine's cursor wish while a capture hides the cursor (backed by <c>cx_core::ui::pointer_track</c>).</summary>
 internal sealed class CursorHold
 {
     private RustCursorHold _s;

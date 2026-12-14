@@ -168,6 +168,28 @@ fn gui_ptr() -> isize {
     }
 }
 
+fn apply_look_delta(dx: i32, dy: i32) {
+    let m = crate::services::camera::service::mode();
+    let free_sens = FREE_SENS.f32_or(1.0);
+    let ml_sens = mode_sens(m);
+    let inv = if mode_invert(m) { -1.0 } else { 1.0 };
+    let (vw, _) = crate::platform::sdl::viewport_size();
+    let kx = ml_sens * free_sens / (vw.max(1) as f32);
+    let mut st = STATE.lock();
+    st.yaw = wrap_deg(st.yaw + (dx as f32) * TURN_PER_PX * kx);
+    st.pitch = (st.pitch + (dy as f32) * TILT_PER_PX * kx * inv)
+        .clamp(FREE_PITCH_FLOOR, FREE_PITCH_CEIL);
+}
+
+fn pump_raw() {
+    if !STATE.lock().looking {
+        return;
+    }
+    if let Some((dx, dy)) = pointer_capture::drain_raw() {
+        apply_look_delta(dx, dy);
+    }
+}
+
 fn stop_look() {
     let (was, ox, oy) = {
         let mut s = STATE.lock();
@@ -178,10 +200,10 @@ fn stop_look() {
         (true, s.origin_x, s.origin_y)
     };
     if was {
-        pointer_capture::end();
-        if let Some(warp) = fns::sdl_warp_mouse_in_window() {
-            unsafe { warp(0, ox, oy) };
+        if let Some((dx, dy)) = pointer_capture::drain_raw() {
+            apply_look_delta(dx, dy);
         }
+        pointer_capture::end_at(ox, oy);
     }
 }
 
@@ -284,6 +306,7 @@ fn bool_axis(a: bool, b: bool) -> f32 {
     let anchor_v = unsafe { CNWCObject::new(cre).position() };
     let anchor = [anchor_v.x, anchor_v.y, anchor_v.z];
 
+    pump_raw();
     let (pos, q_roll, fov) = {
         let mut st = STATE.lock();
         let v = bool_axis(st.up, st.down);
@@ -434,16 +457,7 @@ unsafe extern "C" fn on_win_message(ev: isize) -> i32 {
             };
             if looking {
                 if let Some((dx, dy)) = pointer_capture::delta(ev) {
-                    let m = crate::services::camera::service::mode();
-                    let free_sens = FREE_SENS.f32_or(1.0);
-                    let ml_sens = mode_sens(m);
-                    let inv = if mode_invert(m) { -1.0 } else { 1.0 };
-                    let (vw, _) = crate::platform::sdl::viewport_size();
-                    let kx = ml_sens * free_sens / (vw.max(1) as f32);
-                    let mut st = STATE.lock();
-                    st.yaw = wrap_deg(st.yaw + (dx as f32) * TURN_PER_PX * kx);
-                    st.pitch = (st.pitch + (dy as f32) * TILT_PER_PX * kx * inv)
-                        .clamp(FREE_PITCH_FLOOR, FREE_PITCH_CEIL);
+                    apply_look_delta(dx, dy);
                 }
                 return 0;
             }
