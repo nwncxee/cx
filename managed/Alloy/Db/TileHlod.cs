@@ -29,6 +29,7 @@ internal static partial class TileHlod
     private const double BuildBudgetMs = 1.0;
     private const float SimplifyError = 0.012f;
     private const double SimplifyMaxShift = 0.35;
+    private const double SimplifyMaxUvErr = 0.05;
     private const ulong HlodHashSalt = 0x484C_4F44_5449_4C45UL;   // not-an-offset: "HLODTILE" hash salt, disjoint from MeshChart keys
 
     /// <summary>Recipe flags disallowed on HLOD members. Note: <see cref="RecipeFlag.Wash"/> marks any flat
@@ -832,10 +833,12 @@ internal static partial class TileHlod
         int simpI = MeshSimplify.Run(
             st.MergedIdx.AsSpan(0, mergedI),
             st.MergedPos.AsSpan(0, mergedV),
+            st.MergedUv.AsSpan(0, mergedV),
             targetTris,
             SimplifyError,
             st.SimpleIdx,
-            SimplifyMaxShift);
+            SimplifyMaxShift,
+            SimplifyMaxUvErr);
 
         bool useSimple = simpI >= 3 && simpI < mergedI && (simpI % 3) == 0;
         ReadOnlySpan<ushort> srcIdx = useSimple

@@ -29,6 +29,13 @@ const FOLDED_SEAM_DOT: f64 = -0.5;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct Vec2 {
+    pub x: f32,
+    pub y: f32,
+}
+
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct Vec3 {
     pub x: f32,
     pub y: f32,
@@ -444,6 +451,8 @@ fn is_smooth_corner(pos: &[Vec3], v: usize, n0: usize, n1: usize, max_cos: f64) 
 struct Topo<'a> {
     idx: &'a [u16],
     pos: &'a [Vec3],
+    uv: Option<&'a [Vec2]>,
+    max_uv_err2: f64,
     ox: f64,
     oy: f64,
     oz: f64,
@@ -932,6 +941,135 @@ fn flips(
     false
 }
 
+/// Returns `true` if replacing `from` with `to` on surviving triangle `(from, u, v)` either
+/// flips/collapses a non-degenerate UV triangle or shifts the affine UV mapping at `from` by
+/// more than `sqrt(max_uv_err2)`.
+#[inline]
+fn uv_distorts_tri(
+    pos: &[Vec3],
+    uv: &[Vec2],
+    from: usize,
+    to: usize,
+    u: usize,
+    v: usize,
+    max_uv_err2: f64,
+) -> bool {
+    let uf = uv[from];
+    let ut = uv[to];
+    let uu = uv[u];
+    let uv_v = uv[v];
+    if !uf.x.is_finite()
+        || !uf.y.is_finite()
+        || !ut.x.is_finite()
+        || !ut.y.is_finite()
+        || !uu.x.is_finite()
+        || !uu.y.is_finite()
+        || !uv_v.x.is_finite()
+        || !uv_v.y.is_finite()
+    {
+        return true;
+    }
+
+    let ufx = uf.x as f64;
+    let ufy = uf.y as f64;
+    let utx = ut.x as f64;
+    let uty = ut.y as f64;
+    let uux = uu.x as f64;
+    let uuy = uu.y as f64;
+    let uvx = uv_v.x as f64;
+    let uvy = uv_v.y as f64;
+
+    // 1. Reject UV winding inversion or collapse to zero UV area on non-degenerate UV triangles.
+    let area_b = (uux - ufx) * (uvy - ufy) - (uuy - ufy) * (uvx - ufx);
+    let area_a = (uux - utx) * (uvy - uty) - (uuy - uty) * (uvx - utx);
+    if area_b.abs() > 1e-8 && !(area_b * area_a > 1e-12 * area_b * area_b) {
+        return true;
+    }
+
+    // 2. Project P_from onto post-collapse triangle T_after = (P_to, P_u, P_v). Because T_before
+    //    and T_after are affine and agree at u and v, |U_from - U_after(P_from)| is the exact
+    //    L-infinity UV shift across the surviving triangle.
+    let pf = pos[from];
+    let pt = pos[to];
+    let pu = pos[u];
+    let pv = pos[v];
+    let e1x = (pu.x - pt.x) as f64;
+    let e1y = (pu.y - pt.y) as f64;
+    let e1z = (pu.z - pt.z) as f64;
+    let e2x = (pv.x - pt.x) as f64;
+    let e2y = (pv.y - pt.y) as f64;
+    let e2z = (pv.z - pt.z) as f64;
+    let nx = e1y * e2z - e1z * e2y;
+    let ny = e1z * e2x - e1x * e2z;
+    let nz = e1x * e2y - e1y * e2x;
+    let n2 = nx * nx + ny * ny + nz * nz;
+    if !(n2 >= 1e-24) {
+        return true;
+    }
+
+    let dx = (pf.x - pt.x) as f64;
+    let dy = (pf.y - pt.y) as f64;
+    let dz = (pf.z - pt.z) as f64;
+
+    let c1x = dy * e2z - dz * e2y;
+    let c1y = dz * e2x - dx * e2z;
+    let c1z = dx * e2y - dy * e2x;
+    let beta = (c1x * nx + c1y * ny + c1z * nz) / n2;
+
+    let c2x = e1y * dz - e1z * dy;
+    let c2y = e1z * dx - e1x * dz;
+    let c2z = e1x * dy - e1y * dx;
+    let gamma = (c2x * nx + c2y * ny + c2z * nz) / n2;
+
+    let pred_u = utx + beta * (uux - utx) + gamma * (uvx - utx);
+    let pred_v = uty + beta * (uuy - uty) + gamma * (uvy - uty);
+    let eu = ufx - pred_u;
+    let ev = ufy - pred_v;
+    !(eu * eu + ev * ev <= max_uv_err2)
+}
+
+/// Returns `true` if collapsing `from -> to` distorts or flips UVs on any surviving triangle
+/// incident to `from`. Always `false` when no UV buffer was supplied.
+fn uv_distorts(
+    topo: &Topo<'_>,
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
+    from: usize,
+    to: usize,
+) -> bool {
+    let Some(uv) = topo.uv else {
+        return false;
+    };
+    let mut c = head[from];
+    while c >= 0 {
+        let t = (c as usize) / 3;
+        let a = rep_find(rep, topo.idx[t * 3] as usize);
+        let b = rep_find(rep, topo.idx[t * 3 + 1] as usize);
+        let d = rep_find(rep, topo.idx[t * 3 + 2] as usize);
+        c = next[c as usize];
+        if a == b || b == d || a == d {
+            continue;
+        }
+        let (u, v) = if a == from {
+            (b, d)
+        } else if b == from {
+            (d, a)
+        } else if d == from {
+            (a, b)
+        } else {
+            continue;
+        };
+        if u == to || v == to {
+            continue;
+        }
+        if uv_distorts_tri(topo.pos, uv, from, to, u, v, topo.max_uv_err2) {
+            return true;
+        }
+    }
+    false
+}
+
 fn retired(
     idx: &[u16],
     rep: &mut [usize],
@@ -1070,6 +1208,43 @@ fn collapse_and_update(
     Some(died)
 }
 
+/// Choose the valid lower-cost direction between `(ca, b -> a)` and `(cb, a -> b)` for a
+/// symmetric edge offer, falling back to the reverse direction when the cheaper one distorts UVs.
+#[allow(clippy::too_many_arguments)]
+fn pick_symmetric_offer(
+    topo: &Topo<'_>,
+    rep: &mut [usize],
+    head: &[i32],
+    next: &[i32],
+    limit: f64,
+    ca: f64,
+    cb: f64,
+    a: usize,
+    b: usize,
+    a1: usize,
+    b1: usize,
+) -> Option<(f64, usize, usize, usize, usize)> {
+    let first_b_to_a = ca < cb;
+    let tries = if first_b_to_a {
+        [(ca, b, a, b1, a1), (cb, a, b, a1, b1)]
+    } else {
+        [(cb, a, b, a1, b1), (ca, b, a, b1, a1)]
+    };
+    for (cost, from, to, from2, to2) in tries {
+        if !(cost <= limit) {
+            continue;
+        }
+        if uv_distorts(topo, rep, head, next, from, to) {
+            continue;
+        }
+        if from2 != usize::MAX && uv_distorts(topo, rep, head, next, from2, to2) {
+            continue;
+        }
+        return Some((cost, from, to, from2, to2));
+    }
+    None
+}
+
 #[allow(clippy::too_many_arguments)]
 fn offer(
     topo: &Topo<'_>,
@@ -1097,19 +1272,28 @@ fn offer(
             let sum = Quadric::sum(&q[a], &q[b]);
             let ca = sum.at(pax, pay, paz);
             let cb = sum.at(pbx, pby, pbz);
-            if ca < cb {
-                (ca, b, a, usize::MAX, usize::MAX)
-            } else {
-                (cb, a, b, usize::MAX, usize::MAX)
-            }
+            let Some(picked) = pick_symmetric_offer(
+                topo, rep, head, next, limit, ca, cb, a, b, usize::MAX, usize::MAX,
+            ) else {
+                return n;
+            };
+            picked
         }
         (VertKind::Interior, _) => {
             let sum = Quadric::sum(&q[a], &q[b]);
-            (sum.at(pbx, pby, pbz), a, b, usize::MAX, usize::MAX)
+            let cost = sum.at(pbx, pby, pbz);
+            if !(cost <= limit) || uv_distorts(topo, rep, head, next, a, b) {
+                return n;
+            }
+            (cost, a, b, usize::MAX, usize::MAX)
         }
         (_, VertKind::Interior) => {
             let sum = Quadric::sum(&q[a], &q[b]);
-            (sum.at(pax, pay, paz), b, a, usize::MAX, usize::MAX)
+            let cost = sum.at(pax, pay, paz);
+            if !(cost <= limit) || uv_distorts(topo, rep, head, next, b, a) {
+                return n;
+            }
+            (cost, b, a, usize::MAX, usize::MAX)
         }
         (VertKind::Border, VertKind::Border) => {
             if live_edges.get(a, b) != 1 {
@@ -1118,25 +1302,34 @@ fn offer(
             let sum = Quadric::sum(&q[a], &q[b]);
             let ca = sum.at(pax, pay, paz);
             let cb = sum.at(pbx, pby, pbz);
-            if ca < cb {
-                (ca, b, a, usize::MAX, usize::MAX)
-            } else {
-                (cb, a, b, usize::MAX, usize::MAX)
-            }
+            let Some(picked) = pick_symmetric_offer(
+                topo, rep, head, next, limit, ca, cb, a, b, usize::MAX, usize::MAX,
+            ) else {
+                return n;
+            };
+            picked
         }
         (VertKind::Border, VertKind::Locked) => {
             if live_edges.get(a, b) != 1 {
                 return n;
             }
             let sum = Quadric::sum(&q[a], &q[b]);
-            (sum.at(pbx, pby, pbz), a, b, usize::MAX, usize::MAX)
+            let cost = sum.at(pbx, pby, pbz);
+            if !(cost <= limit) || uv_distorts(topo, rep, head, next, a, b) {
+                return n;
+            }
+            (cost, a, b, usize::MAX, usize::MAX)
         }
         (VertKind::Locked, VertKind::Border) => {
             if live_edges.get(a, b) != 1 {
                 return n;
             }
             let sum = Quadric::sum(&q[a], &q[b]);
-            (sum.at(pax, pay, paz), b, a, usize::MAX, usize::MAX)
+            let cost = sum.at(pax, pay, paz);
+            if !(cost <= limit) || uv_distorts(topo, rep, head, next, b, a) {
+                return n;
+            }
+            (cost, b, a, usize::MAX, usize::MAX)
         }
         (VertKind::Seam, VertKind::Seam) => {
             let a1 = topo.twin[a];
@@ -1148,11 +1341,10 @@ fn offer(
             let sum = Quadric::sum(&sum_a, &sum_b);
             let ca = sum.at(pax, pay, paz);
             let cb = sum.at(pbx, pby, pbz);
-            if ca < cb {
-                (ca, b, a, b1, a1)
-            } else {
-                (cb, a, b, a1, b1)
-            }
+            let Some(picked) = pick_symmetric_offer(topo, rep, head, next, limit, ca, cb, a, b, a1, b1) else {
+                return n;
+            };
+            picked
         }
         (VertKind::Seam, VertKind::Locked) => {
             let a1 = topo.twin[a];
@@ -1162,7 +1354,14 @@ fn offer(
             let sum_a = Quadric::sum(&q[a], &q[a1]);
             let sum_b = if b1 == b { q[b] } else { Quadric::sum(&q[b], &q[b1]) };
             let sum = Quadric::sum(&sum_a, &sum_b);
-            (sum.at(pbx, pby, pbz), a, b, a1, b1)
+            let cost = sum.at(pbx, pby, pbz);
+            if !(cost <= limit)
+                || uv_distorts(topo, rep, head, next, a, b)
+                || uv_distorts(topo, rep, head, next, a1, b1)
+            {
+                return n;
+            }
+            (cost, a, b, a1, b1)
         }
         (VertKind::Locked, VertKind::Seam) => {
             let b1 = topo.twin[b];
@@ -1172,14 +1371,18 @@ fn offer(
             let sum_b = Quadric::sum(&q[b], &q[b1]);
             let sum_a = if a1 == a { q[a] } else { Quadric::sum(&q[a], &q[a1]) };
             let sum = Quadric::sum(&sum_a, &sum_b);
-            (sum.at(pax, pay, paz), b, a, b1, a1)
+            let cost = sum.at(pax, pay, paz);
+            if !(cost <= limit)
+                || uv_distorts(topo, rep, head, next, b, a)
+                || uv_distorts(topo, rep, head, next, b1, a1)
+            {
+                return n;
+            }
+            (cost, b, a, b1, a1)
         }
         _ => return n,
     };
 
-    if !(cost <= limit) {
-        return n;
-    }
     offers.key[n] = cost;
     offers.from[n] = from;
     offers.to[n] = to;
@@ -1335,6 +1538,23 @@ pub fn simplify(
     out_idx: &mut [u16],
     max_shift: f64,
 ) -> usize {
+    simplify_with_uv(idx, pos, None, target_tris, error_limit, out_idx, max_shift, f64::INFINITY)
+}
+
+/// Simplify triangle index buffer `idx` over vertex positions `pos` and optional diffuse `uv`s
+/// towards `target_tris`, rejecting collapses that flip UV winding or exceed `max_uv_err`
+/// (in UV units) on any surviving triangle. Returns index count written, or `0`.
+#[allow(clippy::too_many_arguments)]
+pub fn simplify_with_uv(
+    idx: &[u16],
+    pos: &[Vec3],
+    uv: Option<&[Vec2]>,
+    target_tris: usize,
+    error_limit: f32,
+    out_idx: &mut [u16],
+    max_shift: f64,
+    max_uv_err: f64,
+) -> usize {
     let idx_count = idx.len();
     let vert_count = pos.len();
     if idx_count < 6
@@ -1347,6 +1567,14 @@ pub fn simplify(
     {
         return 0;
     }
+    let max_uv_err2 = if let Some(uv_slice) = uv {
+        if uv_slice.len() != vert_count || !(max_uv_err >= 0.0) {
+            return 0;
+        }
+        max_uv_err * max_uv_err
+    } else {
+        f64::INFINITY
+    };
     let tris = idx_count / 3;
     if target_tris >= tris {
         return 0;
@@ -1449,7 +1677,7 @@ pub fn simplify(
         &mut q,
     );
     let mut live_edges = idx_edges;
-    let topo = Topo { idx, pos, ox, oy, oz, pos_id, pos_count, twin, kind };
+    let topo = Topo { idx, pos, uv, max_uv_err2, ox, oy, oz, pos_id, pos_count, twin, kind };
 
     let mut offers = OfferBuf {
         key: vec![0.0f64; idx_count],
@@ -1522,7 +1750,9 @@ pub fn simplify(
                 ) {
                     continue;
                 }
-                if flips(&topo, &mut rep, &head, &next, from, to) {
+                if flips(&topo, &mut rep, &head, &next, from, to)
+                    || uv_distorts(&topo, &mut rep, &head, &next, from, to)
+                {
                     continue;
                 }
                 let Some(died) = collapse_and_update(
@@ -1591,6 +1821,8 @@ pub fn simplify(
                 }
                 if flips(&topo, &mut rep, &head, &next, from, to)
                     || flips(&topo, &mut rep, &head, &next, from2, to2)
+                    || uv_distorts(&topo, &mut rep, &head, &next, from, to)
+                    || uv_distorts(&topo, &mut rep, &head, &next, from2, to2)
                 {
                     continue;
                 }
@@ -2059,6 +2291,177 @@ mod tests {
             out[..got].iter().any(|&vi| pos[vi as usize] == corner),
             "90° UV seam corner (4,4) was collapsed"
         );
+    }
+
+    #[test]
+    fn mirrored_uv_bench_does_not_collapse_symmetry_seam() {
+        // Quadrant-mirrored flat bench top + sloped front bevel meeting along a straight 180°
+        // seam at y=0 (mirroring nw2bench3 / PLC_MC_BENCH03):
+        //   x in {-1, 0, +1}, with u mirrored (0.9 -> 0.0 -> 0.9) across x=0
+        //   y in {0, 0.25, 0.5}, with v mirrored (0.25 -> 0.5 -> 0.25) across y=0.25
+        // Without UV awareness, x=0 / y=0.25 collapse with zero geometric QEM cost into 1D stripes.
+        let mut pos = Vec::new();
+        let mut uv = Vec::new();
+        let mut idx = Vec::new();
+        let mut add = |x: f32, y: f32, z: f32, u: f32, v: f32| -> u16 {
+            let id = pos.len() as u16;
+            pos.push(Vec3 { x, y, z });
+            uv.push(Vec2 { x: u, y: v });
+            id
+        };
+        // Top 2x2 grid (z = 0.58)
+        let t00 = add(-1.0, 0.0, 0.58, 0.9, 0.25);
+        let t10 = add(0.0, 0.0, 0.58, 0.0, 0.25);
+        let t20 = add(1.0, 0.0, 0.58, 0.9, 0.25);
+        let t01 = add(-1.0, 0.25, 0.58, 0.9, 0.5);
+        let t11 = add(0.0, 0.25, 0.58, 0.0, 0.5);
+        let t21 = add(1.0, 0.25, 0.58, 0.9, 0.5);
+        let t02 = add(-1.0, 0.5, 0.58, 0.9, 0.25);
+        let t12 = add(0.0, 0.5, 0.58, 0.0, 0.25);
+        let t22 = add(1.0, 0.5, 0.58, 0.9, 0.25);
+        for (a, b, c, d) in [
+            (t00, t10, t11, t01),
+            (t10, t20, t21, t11),
+            (t01, t11, t12, t02),
+            (t11, t21, t22, t12),
+        ] {
+            idx.extend_from_slice(&[a, b, c, a, c, d]);
+        }
+        // Front bevel (split UV seam along y=0, z=0.58 -> y=-0.02, z=0.56), also mirrored in u
+        let f00 = add(-1.0, 0.0, 0.58, 0.95, 0.25);
+        let f10 = add(0.0, 0.0, 0.58, 0.02, 0.25);
+        let f20 = add(1.0, 0.0, 0.58, 0.95, 0.25);
+        let f01 = add(-1.0, -0.02, 0.56, 0.95, 0.20);
+        let f11 = add(0.0, -0.02, 0.56, 0.02, 0.20);
+        let f21 = add(1.0, -0.02, 0.56, 0.95, 0.20);
+        idx.extend_from_slice(&[
+            f01, f11, f10, f01, f10, f00,
+            f11, f21, f20, f11, f20, f10,
+        ]);
+
+        let mut out_no_uv = vec![0u16; idx.len()];
+        let got_no_uv = simplify(&idx, &pos, 2, 0.004, &mut out_no_uv, 0.35);
+        assert!(got_no_uv > 0 && got_no_uv < idx.len(), "UV-blind baseline collapses mirrored seams");
+
+        let mut out_uv = vec![0u16; idx.len()];
+        let got_uv = simplify_with_uv(&idx, &pos, Some(&uv), 2, 0.004, &mut out_uv, 0.35, 0.05);
+        assert_eq!(got_uv, 0, "UV-aware simplifier must not collapse any mirrored seam vertex");
+    }
+
+    #[test]
+    fn mirrored_uv_subdivided_panel_collapses_onto_mirror_crease() {
+        // 4x2 flat grid: x in {-2, -1, 0, 1, 2} with u = |x| / 2.0 (mirrored at x=0, linear on each half).
+        // The redundant x = +/-1 vertices should collapse onto x=0 or x=+/-2 while keeping the x=0 crease intact.
+        let mut pos = Vec::new();
+        let mut uv = Vec::new();
+        for y in 0..=2usize {
+            for x in 0..=4usize {
+                let fx = (x as f32) - 2.0;
+                let fy = y as f32;
+                pos.push(Vec3 { x: fx, y: fy, z: 0.0 });
+                uv.push(Vec2 { x: fx.abs() * 0.5, y: fy * 0.5 });
+            }
+        }
+        let mut idx = Vec::new();
+        for y in 0..2usize {
+            for x in 0..4usize {
+                let v = (y * 5 + x) as u16;
+                idx.extend_from_slice(&[v, v + 1, v + 6, v, v + 6, v + 5]);
+            }
+        }
+        let mut out = vec![0u16; idx.len()];
+        let got = simplify_with_uv(&idx, &pos, Some(&uv), 4, 0.004, &mut out, 0.35, 0.02);
+        assert!(got > 0 && got < idx.len(), "subdivided mirrored halves should simplify");
+        assert!(
+            out[..got].iter().any(|&vi| pos[vi as usize].x == 0.0 && uv[vi as usize].x == 0.0),
+            "mirror crease at x=0 must survive"
+        );
+        // Every surviving triangle must keep non-zero UV area (no smeared stripes).
+        for tri in out[..got].chunks_exact(3) {
+            let a = uv[tri[0] as usize];
+            let b = uv[tri[1] as usize];
+            let c = uv[tri[2] as usize];
+            let area = ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)).abs();
+            assert!(area > 1e-4, "surviving triangle collapsed in UV space");
+        }
+    }
+
+    #[test]
+    fn trim_sheet_uv_jump_is_preserved() {
+        // Flat strip x in [0, 0.1, 1.0], y in [0, 1] with non-uniform trim UV u in [0.0, 0.4, 0.9]
+        // (same UV winding on both halves, so flip-only would miss it).
+        let xs = [0.0f32, 0.1, 1.0];
+        let us = [0.0f32, 0.4, 0.9];
+        let mut pos = Vec::new();
+        let mut uv = Vec::new();
+        for y in 0..=1usize {
+            for i in 0..3usize {
+                pos.push(Vec3 { x: xs[i], y: y as f32, z: 0.0 });
+                uv.push(Vec2 { x: us[i], y: y as f32 });
+            }
+        }
+        let idx: [u16; 12] = [0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4];
+        let mut out = [0u16; 12];
+        assert!(simplify(&idx, &pos, 2, 0.004, &mut out, 0.35) > 0);
+        assert_eq!(
+            simplify_with_uv(&idx, &pos, Some(&uv), 2, 0.004, &mut out, 0.35, 0.05),
+            0,
+            "trim-sheet UV density jump must not collapse"
+        );
+    }
+
+    #[test]
+    fn linear_and_tiled_uvs_simplify_normally() {
+        // 8x8 flat grid with tiled UVs u in [0..4], v in [0..2]: zero affine UV error everywhere.
+        const N: usize = 8;
+        let mut pos = Vec::with_capacity(N * N);
+        let mut uv = Vec::with_capacity(N * N);
+        for y in 0..N {
+            for x in 0..N {
+                let fx = x as f32;
+                let fy = y as f32;
+                pos.push(Vec3 { x: fx, y: fy, z: 0.0 });
+                uv.push(Vec2 { x: fx * 4.0 / (N - 1) as f32, y: fy * 2.0 / (N - 1) as f32 });
+            }
+        }
+        let mut idx = Vec::new();
+        for y in 0..N - 1 {
+            for x in 0..N - 1 {
+                let v = (y * N + x) as u16;
+                idx.extend_from_slice(&[v, v + 1, v + (N as u16) + 1, v, v + (N as u16) + 1, v + (N as u16)]);
+            }
+        }
+        let mut out = vec![0u16; idx.len()];
+        let got = simplify_with_uv(&idx, &pos, Some(&uv), 2, 0.0004, &mut out, 0.08, 0.02);
+        assert_eq!(got, 6, "uniformly tiled flat sheet should reduce cleanly to 2 triangles");
+    }
+
+    #[test]
+    fn invalid_uv_inputs_are_rejected_safely() {
+        let pos = [
+            Vec3 { x: 0.0, y: 0.0, z: 0.0 },
+            Vec3 { x: 1.0, y: 0.0, z: 0.0 },
+            Vec3 { x: 2.0, y: 0.0, z: 0.0 },
+            Vec3 { x: 0.0, y: 1.0, z: 0.0 },
+            Vec3 { x: 1.0, y: 1.0, z: 0.0 },
+            Vec3 { x: 2.0, y: 1.0, z: 0.0 },
+        ];
+        let uv = [
+            Vec2 { x: 0.0, y: 0.0 },
+            Vec2 { x: 0.5, y: 0.0 },
+            Vec2 { x: 1.0, y: 0.0 },
+            Vec2 { x: 0.0, y: 1.0 },
+            Vec2 { x: 0.5, y: 1.0 },
+            Vec2 { x: 1.0, y: 1.0 },
+        ];
+        let idx: [u16; 12] = [0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4];
+        let mut out = [0u16; 12];
+        assert_eq!(simplify_with_uv(&idx, &pos, Some(&uv[..4]), 2, 0.004, &mut out, 0.35, 0.02), 0);
+        assert_eq!(simplify_with_uv(&idx, &pos, Some(&uv), 2, 0.004, &mut out, 0.35, -0.01), 0);
+        assert_eq!(simplify_with_uv(&idx, &pos, Some(&uv), 2, 0.004, &mut out, 0.35, f64::NAN), 0);
+        let mut nan_uv = uv;
+        nan_uv[1].x = f32::NAN;
+        assert_eq!(simplify_with_uv(&idx, &pos, Some(&nan_uv), 2, 0.004, &mut out, 0.35, 0.02), 0);
     }
 }
 

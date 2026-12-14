@@ -18,22 +18,34 @@ internal static unsafe class MeshSimplify
     internal const int MaxCorners = 1 << 18;
     /// <summary>The farthest (world units) a collapse may move a surface, whatever the mesh's size.</summary>
     internal const double MaxShift = 0.02;
+    /// <summary>Default maximum diffuse UV error (in UV units) an edge collapse may introduce.</summary>
+    internal const double MaxUvErr = 0.05;
 
     [DllImport("cxrs")]
     private static extern int cxrs_mesh_simplify(
-        ushort* idx, nuint idxLen, Vector3* pos, nuint posLen,
-        int targetTris, float errorLimit, ushort* outIdx, nuint outLen, double maxShift);
+        ushort* idx, nuint idxLen, Vector3* pos, nuint posLen, Vector2* uv, nuint uvLen,
+        int targetTris, float errorLimit, ushort* outIdx, nuint outLen, double maxShift, double maxUvErr);
 
     /// <summary>Simplify <paramref name="idx"/> towards <paramref name="targetTris"/> triangles and write the
     /// survivors to <paramref name="outIdx"/>. 0 = no useful reduction.</summary>
     internal static int Run(ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos,
                             int targetTris, float errorLimit, ushort[] outIdx, double maxShift = MaxShift)
+        => Run(idx, pos, ReadOnlySpan<Vector2>.Empty, targetTris, errorLimit, outIdx, maxShift, MaxUvErr);
+
+    /// <summary>UV-aware overload: when <paramref name="uv"/> is non-empty and matches <paramref name="pos"/>,
+    /// rejects collapses that flip UV winding or exceed <paramref name="maxUvErr"/> on any surviving triangle.</summary>
+    internal static int Run(ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
+                            int targetTris, float errorLimit, ushort[] outIdx,
+                            double maxShift = MaxShift, double maxUvErr = MaxUvErr)
     {
         if (outIdx == null) return 0;
+        ReadOnlySpan<Vector2> uvSpan = uv.Length == pos.Length ? uv : ReadOnlySpan<Vector2>.Empty;
         fixed (ushort* ip = idx, op = outIdx)
         fixed (Vector3* pp = pos)
+        fixed (Vector2* up = uvSpan)
             return cxrs_mesh_simplify(ip, (nuint)idx.Length, pp, (nuint)pos.Length,
-                                      targetTris, errorLimit, op, (nuint)outIdx.Length, maxShift);
+                                      uvSpan.IsEmpty ? null : up, (nuint)uvSpan.Length,
+                                      targetTris, errorLimit, op, (nuint)outIdx.Length, maxShift, maxUvErr);
     }
 
     /// <summary>Off-device: a subdivided grid simplifies to fewer non-degenerate in-range triangles; an all-border
@@ -97,6 +109,22 @@ internal static unsafe class MeshSimplify
         var sqIdx = new ushort[] { 0, 1, 2, 1, 3, 2 };
         check.Expect(Run(sqIdx, sq, 1, 1f, outIdx) == 0, "an all-border mesh was collapsed anyway");
         check.Expect(Run(idx.AsSpan(0, n), pos, 1, 0f, outIdx) == 0, "a zero error budget still collapsed a curved mesh");
+
+        // Mirrored UV strip (u: 0.9 -> 0.0 -> 0.9 across a flat x in {-1, 0, 1} bench top): geometry-only collapses it,
+        // UV-aware Run must refuse collapsing the mirror centerline.
+        var mPos = new[]
+        {
+            new Vector3(-1f, 0f, 0f), new Vector3(0f, 0f, 0f), new Vector3(1f, 0f, 0f),
+            new Vector3(-1f, 1f, 0f), new Vector3(0f, 1f, 0f), new Vector3(1f, 1f, 0f),
+        };
+        var mUv = new[]
+        {
+            new Vector2(0.9f, 0f), new Vector2(0f, 0f), new Vector2(0.9f, 0f),
+            new Vector2(0.9f, 1f), new Vector2(0f, 1f), new Vector2(0.9f, 1f),
+        };
+        var mIdx = new ushort[] { 0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4 };
+        check.Expect(Run(mIdx, mPos, mUv, 2, 0.004f, outIdx, 0.35, 0.05) == 0,
+                     "mirrored UV centerline collapsed into smeared stripes");
 
         var wall = new Vector3[verts];
         for (int v = 0; v < verts; v++)
