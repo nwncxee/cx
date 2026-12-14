@@ -8,9 +8,13 @@ namespace CX.Alloy;
 /// -- it binds through the texture's vtable slot +0x108, which carries that texture's sampler state.</summary>
 internal static unsafe partial class Particles
 {
+    internal const string FootDust3D = "3d", FootDustClassic = "classic", FootDustOff = "off";
+
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Soft, Lit, Shadows, Sort, Grid, Guard, Batch, Sampler, Diag;
     internal static readonly Knob<int> Viz;
+    internal static readonly Knob<string> FootDust;
+    internal static readonly Knob<float> FootDustStrength;
 
     static Particles()
     {
@@ -27,6 +31,17 @@ internal static unsafe partial class Particles
         Lit = G.Toggle("lit", "Lit particles", true,
                        help: "Lets smoke, dust, and mist pick up nearby sunlight, torches, and spell lighting.")
                .Ladder(Quality.Effects, false, true, true, true).AllowServer();
+        FootDust = G.Dropdown("footdust", "Footstep dust",
+                              new[] { FootDust3D, FootDustClassic, FootDustOff }, FootDust3D,
+                              new[] { "3D wisps & grains", "Classic", "Off" },
+                              help: "Dust kicked up when walking on dry dirt or sand. 3D replaces classic flat puffs with layered dust wisps and kicked grains; Classic keeps the game's original puffs; Off hides footstep dust.",
+                              changed: Weather.OnFootDustChanged)
+                    .AllowServer();
+        FootDustStrength = G.Slider("footduststrength", "Footstep dust intensity", 0f, 1f, 0.05f, 0.7f,
+                                    help: "How visible the 3D footstep dust wisps and kicked grains are on dry dirt or sand. 0 turns 3D dust off.",
+                                    changed: Weather.OnFootDustChanged)
+                            .Ladder(Quality.Effects, 0f, 0.45f, 0.7f, 1f).AllowServer();
+        FootDustStrength.ShowIf = static () => FootDust.V == FootDust3D;
         Shadows = G.Toggle("shadows", "Shadowed particles", true, Tier.ChatOnly,
                            help: "Lit particles pay the point-light shadow taps.")
                    .Ladder(Quality.Effects, false, false, true, true).AllowServer();

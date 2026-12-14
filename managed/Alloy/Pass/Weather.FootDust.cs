@@ -24,17 +24,12 @@ internal static unsafe partial class Weather
 
     private static readonly FootDustState _footDust = new();
 
-    private static void DeclareFootDustKnob(out Knob<float> footDust)
-    {
-        footDust = G.Slider("footdust", "Footstep dust", 0f, 1f, 0.05f, 0.7f, tier: Tier.Advanced,
-                            help: "Replaces classic flat dirt puffs with 3D dust wisps and kicked grains when walking on dry dirt or sand. 0 turns footstep dust off.",
-                            changed: OnFootDustChanged)
-                    .Ladder(Quality.Effects, 0f, 0.45f, 0.7f, 1f).AllowServer();
-    }
+    internal static bool FootDust3DActive
+        => Particles.FootDust.V == Particles.FootDust3D && Particles.FootDustStrength.V > 0f;
 
-    private static void OnFootDustChanged()
+    internal static void OnFootDustChanged()
     {
-        if (FootDust.V <= 0f) ResetFootDust();
+        if (!FootDust3DActive) ResetFootDust();
     }
 
     private static nint EnsureFootDustHandle()
@@ -44,16 +39,19 @@ internal static unsafe partial class Weather
         return s.Handle;
     }
 
-    /// <summary>True when Alloy replaces stock <c>fx_step_dust</c> with the 3D footstep dust system (or suppresses it
-    /// cleanly when <see cref="FootDust"/> is dialed to 0).</summary>
-    internal static bool SuppressesVanillaFootDust => !_off && Enabled.V && AlloyGate.Capable;
+    /// <summary>True when Alloy suppresses stock <c>fx_step_dust</c> emitters (in both 3D and Off modes),
+    /// independent of whether Enhanced Weather is enabled.</summary>
+    internal static bool SuppressesVanillaFootDust => SuppressesVanillaFootDustWhen(AlloyGate.Capable);
+
+    private static bool SuppressesVanillaFootDustWhen(bool alloyCapable)
+        => alloyCapable && Particles.FootDust.V != Particles.FootDustClassic;
 
     /// <summary>True when a stock <c>fx_step_dust</c> emitter model should be suppressed in favour of Alloy's footstep dust.</summary>
     internal static bool IsVanillaFootDustModel(string? modelName)
         => modelName != null && modelName.Equals("fx_step_dust", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>True when at least one live 3D footstep dust particle is waiting to draw this frame.</summary>
-    internal static bool HasFootDustParticles => !_off && Enabled.V && FootDust.V > 0f && _footDust.LiveCount > 0;
+    internal static bool HasFootDustParticles => FootDust3DActive && _footDust.LiveCount > 0;
 
     /// <summary>Clear all live footstep dust particles on area transition or disable.</summary>
     internal static void ResetFootDust()
@@ -67,7 +65,7 @@ internal static unsafe partial class Weather
     /// <summary>Emit a footfall's layered dust wisps and ballistic grit grains on dry dirt or sand.</summary>
     private static void ThrowDust(Vector3 footPos, Vector2 heading, PrintKind kind, bool open, float scale)
     {
-        if (_off || !Enabled.V || FootDust.V <= 0f) return;
+        if (!FootDust3DActive) return;
         byte surf;
         if (kind == PrintKind.Dirt) surf = FootDustDirt;
         else if (kind == PrintKind.Sand) surf = FootDustSand;
@@ -80,7 +78,7 @@ internal static unsafe partial class Weather
         nint h = EnsureFootDustHandle();
         if (h == 0) return;
         float wet = open ? WetShown : 0f;
-        RustHost.FootDustEmit(h, footPos, heading, surf, FootDust.V, scale, wet);
+        RustHost.FootDustEmit(h, footPos, heading, surf, Particles.FootDustStrength.V, scale, wet);
         _footDust.LiveCount = RustHost.FootDustCount(h);
     }
 
@@ -109,13 +107,15 @@ internal static unsafe partial class Weather
     private static void FootDustSelfCheck(Checker check)
     {
         bool offWas = _off, enWas = Enabled.V, hasFocusWas = FrameInputs.HasFocus;
-        float dustWas = FootDust.V, wetWas = _wet, wetStrWas = WetStrength.V;
+        string modeWas = Particles.FootDust.V;
+        float dustWas = Particles.FootDustStrength.V, wetWas = _wet, wetStrWas = WetStrength.V;
         _off = false;
         Enabled.V = true;
         FrameInputs.HasFocus = false;
         WetStrength.V = 1f;
         _wet = 0f;
-        FootDust.V = FootDust.Default;
+        Particles.FootDust.Set(Particles.FootDust3D);
+        Particles.FootDustStrength.Set(Particles.FootDustStrength.Default);
         ResetFootDust();
         try
         {
@@ -123,6 +123,9 @@ internal static unsafe partial class Weather
             check.Expect(IsVanillaFootDustModel("fx_step_dust") && IsVanillaFootDustModel("FX_STEP_DUST")
                          && !IsVanillaFootDustModel("fx_step_splash") && !IsVanillaFootDustModel(null),
                          "vanilla footstep dust matcher targets fx_step_dust case-insensitively");
+            check.Expect(SuppressesVanillaFootDustWhen(true) && !SuppressesVanillaFootDustWhen(false)
+                         && Particles.FootDustStrength.ShowIf != null && Particles.FootDustStrength.ShowIf(),
+                         "3D mode suppresses vanilla fx_step_dust on Alloy and shows the intensity slider");
 
             // Dry dirt emits wisps (kind 7) and grit (kind 8) with sandiness 0.
             ThrowDust(new Vector3(5f, 6f, 0f), Vector2.UnitX, PrintKind.Dirt, open: true, scale: 1f);
@@ -166,12 +169,36 @@ internal static unsafe partial class Weather
             ThrowDust(new Vector3(5f, 6f, 0f), Vector2.UnitX, PrintKind.Dirt, open: false, scale: 1f);
             check.Expect(HasFootDustParticles, "sheltered dry dirt still kicks up dust while it rains outside");
 
-            // Dialing FootDust to 0 clears live particles and suppresses further spawns.
-            FootDust.V = 0f;
-            check.Expect(!HasFootDustParticles, "setting weather.footdust to 0 clears live dust");
-            _wet = 0f;
+            // Works even when Enhanced Weather is turned off (both 3D emission and vanilla suppression).
+            ResetFootDust();
+            Enabled.V = false;
             ThrowDust(new Vector3(5f, 6f, 0f), Vector2.UnitX, PrintKind.Dirt, open: true, scale: 1f);
-            check.Expect(!HasFootDustParticles, "setting weather.footdust to 0 emits nothing");
+            check.Expect(HasFootDustParticles && SuppressesVanillaFootDustWhen(true),
+                         "3D footstep dust and vanilla suppression stay active when Enhanced Weather is off");
+
+            // Classic mode restores vanilla fx_step_dust, clears 3D particles, and hides the intensity slider.
+            Particles.FootDust.Set(Particles.FootDustClassic);
+            check.Expect(!HasFootDustParticles && !SuppressesVanillaFootDustWhen(true)
+                         && !Particles.FootDustStrength.ShowIf!(),
+                         "classic mode clears live 3D dust, stops suppressing vanilla fx_step_dust, and hides intensity");
+            ThrowDust(new Vector3(5f, 6f, 0f), Vector2.UnitX, PrintKind.Dirt, open: true, scale: 1f);
+            check.Expect(!HasFootDustParticles, "classic mode emits no 3D dust");
+
+            // Off mode hides both 3D dust and vanilla fx_step_dust even when Enhanced Weather is off.
+            Particles.FootDust.Set(Particles.FootDustOff);
+            check.Expect(!HasFootDustParticles && SuppressesVanillaFootDustWhen(true)
+                         && !Particles.FootDustStrength.ShowIf!(),
+                         "off mode suppresses vanilla fx_step_dust even when Enhanced Weather is off");
+            ThrowDust(new Vector3(5f, 6f, 0f), Vector2.UnitX, PrintKind.Dirt, open: true, scale: 1f);
+            check.Expect(!HasFootDustParticles, "off mode emits no 3D dust");
+
+            // Dialing intensity to 0 in 3D mode clears live dust and emits nothing.
+            Particles.FootDust.Set(Particles.FootDust3D);
+            ThrowDust(new Vector3(5f, 6f, 0f), Vector2.UnitX, PrintKind.Dirt, open: true, scale: 1f);
+            Particles.FootDustStrength.Set(0f);
+            check.Expect(!HasFootDustParticles, "setting particles.footduststrength to 0 clears live dust");
+            ThrowDust(new Vector3(5f, 6f, 0f), Vector2.UnitX, PrintKind.Dirt, open: true, scale: 1f);
+            check.Expect(!HasFootDustParticles, "setting particles.footduststrength to 0 emits nothing");
         }
         finally
         {
@@ -179,7 +206,8 @@ internal static unsafe partial class Weather
             _off = offWas;
             Enabled.V = enWas;
             FrameInputs.HasFocus = hasFocusWas;
-            FootDust.V = dustWas;
+            Particles.FootDust.Set(modeWas);
+            Particles.FootDustStrength.Set(dustWas);
             _wet = wetWas;
             WetStrength.V = wetStrWas;
         }

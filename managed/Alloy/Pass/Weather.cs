@@ -18,7 +18,7 @@ internal static unsafe partial class Weather
 
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled;
-    internal static readonly Knob<float> Puddles, FootDust;
+    internal static readonly Knob<float> Puddles;
     internal static readonly Knob<string> RainRows, SnowRows, SnowSkip;
     /// <summary>Chained, not installed: the model prefetch is the other consumer of this symbol. The
     /// priority only fixes the order the two read it in; both forward.</summary>
@@ -90,7 +90,6 @@ internal static unsafe partial class Weather
 
         G.Section("Footsteps");
         DeclareTrackKnobs();
-        DeclareFootDustKnob(out FootDust);
         DeclareWetStepKnob();
 
         G.Section("");

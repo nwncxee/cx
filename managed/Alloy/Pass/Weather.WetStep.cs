@@ -85,8 +85,10 @@ internal static unsafe partial class Weather
     /// few per second per walking creature.</summary>
     internal static bool Footstep(IntPtr creature)
     {
-        if (_off || !Enabled.V || creature == IntPtr.Zero) return false;
-        bool weatherSurface = !FrameInputs.Interior || (CurrentKind != Kind.None && Density > 0f) || _wet > 0f || _snow > 0f;
+        bool weatherOn = !_off && Enabled.V;
+        bool dustOn = FootDust3DActive;
+        if ((!weatherOn && !dustOn) || creature == IntPtr.Zero) return false;
+        bool weatherSurface = weatherOn && (!FrameInputs.Interior || (CurrentKind != Kind.None && Density > 0f) || _wet > 0f || _snow > 0f);
         var o = new CNWCObject(creature);
         Vector3 p = o.Position, f = o.Orientation;
         Vec3 at = new() { X = p.X, Y = p.Y, Z = p.Z };
