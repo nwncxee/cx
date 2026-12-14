@@ -1009,13 +1009,16 @@ public sealed unsafe partial class AlloyRenderer
             int blendKey = blend && r.Oit != VkOitPart.Accum ? 1 + Math.Min((int)_gSrc[g], 7) * 8 + Math.Min((int)_gDst[g], 7) : 0;
             // World passes keep deferred-capable custom shaders deferred (except blended alpha-altering fringes);
             // forward-only pairs (no deferred twin) run their lean forward variant with G-buffer writes masked off.
-            // The multisampled coverage pass has no G-buffer and does not blend.
-            // A deferred-capable pair that owns alpha still needs its forward shader here.
-            bool blendForward = !_capturing && ((blend && r.Targets == VkTargets.Forward)
-                                                || (content && r.Targets == VkTargets.Cover));
+            // The multisampled coverage pass has no G-buffer, so deferred-capable pairs also run lean forward there.
+            bool blendForward = blend && r.Targets == VkTargets.Forward && !_capturing;
             bool opaqueForward = !blend && !_capturing && r.Targets != VkTargets.Glow && r.Targets != VkTargets.Oit;
-            ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha, opaqueForward, forwardOnly);
-            if (variant == ContentVariant.Forward && blendForward) ContentPrograms.WantBlended(feat);
+            bool coveragePass = r.Targets == VkTargets.Cover && opaqueForward;
+            ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha, opaqueForward, forwardOnly, coveragePass);
+            if (variant == ContentVariant.Forward)
+            {
+                if (blendForward) ContentPrograms.WantBlended(feat);
+                if (coveragePass) ContentPrograms.WantCoverage(feat);
+            }
             VkProg? contentProg = variant is { } v ? VkContent(feat, v) : null;
             if (contentProg != null && !underHold)
             {

@@ -795,7 +795,7 @@ verus! {
             reads_plt: 1,
             no_keyhole: 1,
             facts_read: 1,
-            _pad0: 0,
+            cover_wanted: 1,
             _pad1: 0,
             _pad2: 0,
             fwd: CONTENT_VK_READY,
@@ -806,6 +806,33 @@ verus! {
         assert(mv.settled == 0);
         assert(mv.has_deferred == 0);
         assert(mv.is_forward_only == 0);
+        assert(mv.is_forward_wanted == 0);
+
+        // A deferred-capable coverage pair wants its forward variant even without Cuts/SetsAlpha.
+        let cover_pair = ContentPairFlags {
+            exists: 1,
+            failed: 0,
+            plain: 0,
+            vs_stock: 0,
+            cuts: 0,
+            sets_alpha: 0,
+            moves: 1,
+            writes_depth: 0,
+            water_wanted: 0,
+            blend_wanted: 0,
+            reads_plt: 0,
+            no_keyhole: 0,
+            facts_read: 1,
+            cover_wanted: 1,
+            _pad1: 0,
+            _pad2: 0,
+            fwd: CONTENT_VK_READY,
+            def: CONTENT_VK_READY,
+        };
+        let cv = ac_content_pair_verdict(cover_pair);
+        assert(cv.has_deferred == 1);
+        assert(cv.is_forward_wanted == 1);
+        assert(cv.is_forward_only == 0);
 
         // Twin mask never sets deferred when forward_only is true.
         let m1 = ac_content_twin_mask(true, true, true);

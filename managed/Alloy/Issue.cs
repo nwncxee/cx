@@ -111,13 +111,16 @@ internal static unsafe class Issue
 
     /// <summary>The content variant a world batch may bind in <c>VkIssue</c>: <see cref="ContentVariant.Deferred"/>
     /// inside the deferred G-buffer pass when the pair has a deferred twin; lean <see cref="ContentVariant.Forward"/>
-    /// for a blended alpha-altering pair whose coverage/alpha plain <c>LitBlended</c> cannot reproduce, or for an
-    /// opaque/cutout forward-only pair (no deferred twin) so it runs its own shader with G-buffer writes masked off.</summary>
+    /// for the multisample coverage pass (no G-buffer), for a blended alpha-altering pair whose coverage/alpha plain
+    /// <c>LitBlended</c> cannot reproduce, or for an opaque/cutout forward-only pair (no deferred twin) so it runs its
+    /// own shader with G-buffer writes masked off.</summary>
     internal static ContentVariant? WorldContentVariant(bool deferred, bool hostedDeferred,
                                                         bool blendForward = false, bool altersAlpha = false,
-                                                        bool opaqueForward = false, bool forwardOnly = false)
+                                                        bool opaqueForward = false, bool forwardOnly = false,
+                                                        bool coveragePass = false)
         => deferred ? (hostedDeferred ? ContentVariant.Deferred
                        : opaqueForward && forwardOnly ? ContentVariant.Forward : null)
+         : coveragePass && hostedDeferred ? ContentVariant.Forward
          : blendForward && altersAlpha ? ContentVariant.Forward
          : opaqueForward && forwardOnly ? ContentVariant.Forward
          : null;

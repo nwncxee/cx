@@ -119,7 +119,8 @@ internal struct RustP17AcPairFlags
     public byte ReadsPlt;
     public byte NoKeyhole;
     public byte FactsRead;
-    private byte _p0, _p1, _p2;
+    public byte CoverWanted;
+    private byte _p1, _p2;
     public uint Fwd;
     public uint Def;
 }

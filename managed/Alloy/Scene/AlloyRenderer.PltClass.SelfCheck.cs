@@ -77,6 +77,11 @@ public sealed unsafe partial class AlloyRenderer
                      "an opaque/cutout forward-only custom shader (e.g. Risenholm fsworn/fsplt) did not pick lean ContentVariant.Forward in the G-buffer pass");
         check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: false, opaqueForward: true, forwardOnly: true) == ContentVariant.Forward,
                      "an opaque/cutout forward-only custom shader did not pick lean ContentVariant.Forward on non-deferred passes (cover / viz / light.deferred 0)");
+        check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: true, altersAlpha: true, opaqueForward: true, coveragePass: true) == ContentVariant.Forward
+                     && Issue.WorldContentVariant(deferred: false, hostedDeferred: true, altersAlpha: false, opaqueForward: true, coveragePass: true) == ContentVariant.Forward
+                     && Issue.WorldContentVariant(deferred: false, hostedDeferred: false, opaqueForward: true, forwardOnly: true, coveragePass: true) == ContentVariant.Forward
+                     && Issue.WorldContentVariant(deferred: false, hostedDeferred: false, opaqueForward: true, coveragePass: true) == null,
+                     "the multisample coverage pass keeps both deferred-capable and forward-only custom pairs and leaves stock cutouts plain");
         check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: true, blendForward: true, altersAlpha: true) == ContentVariant.Forward,
                      "a blended alpha-altering custom shader (e.g. fs_plt_hair) did not pick lean ContentVariant.Forward");
         check.Expect(Issue.WorldContentVariant(deferred: false, hostedDeferred: false, blendForward: true, altersAlpha: true) == ContentVariant.Forward,

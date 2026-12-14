@@ -613,3 +613,40 @@ void main() {
 ";
     assert_eq!(ac_stage_facts(unbalanced_src.as_bytes(), unbalanced_src.as_bytes(), true, false).writes_depth, 1);
 }
+
+#[test]
+fn content_pair_verdict_cover_wanted_requests_forward_even_without_alpha_alter() {
+    let base = ContentPairFlags {
+        exists: 1,
+        facts_read: 1,
+        fwd: CONTENT_VK_READY,
+        def: CONTENT_VK_READY,
+        ..ContentPairFlags::default()
+    };
+    let plain_def = ac_content_pair_verdict(base);
+    assert_eq!(plain_def.has_deferred, 1);
+    assert_eq!(plain_def.is_forward_wanted, 0);
+
+    let blended_no_alpha = ac_content_pair_verdict(ContentPairFlags {
+        blend_wanted: 1,
+        ..base
+    });
+    assert_eq!(blended_no_alpha.is_forward_wanted, 0);
+
+    let cover_no_alpha = ac_content_pair_verdict(ContentPairFlags {
+        cover_wanted: 1,
+        moves: 1,
+        ..base
+    });
+    assert_eq!(cover_no_alpha.has_deferred, 1);
+    assert_eq!(cover_no_alpha.may_alter_alpha, 0);
+    assert_eq!(cover_no_alpha.is_forward_wanted, 1);
+
+    let missing = ac_content_pair_verdict(ContentPairFlags {
+        exists: 0,
+        cover_wanted: 1,
+        ..base
+    });
+    assert_eq!(missing.is_forward_wanted, 0);
+    assert_eq!(missing.is_plain, 1);
+}
