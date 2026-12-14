@@ -2263,21 +2263,21 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     ok
 }
 
-/// The check for font bytes a server or local override can supply (a hak, the module, NWSync, or override):
-/// a single TrueType- or OpenType/CFF-outline font at offset 0 that passes `sfnt_validate_for_stb`.
-/// Collections are refused because callers such as `CAuroraTTFTexture::GetBaseLine` start `stb_truetype` at offset 0.
-/// Callers with untrusted input must use `sfnt_validate_untrusted_font`, which also validates CFF tables and glyph budgets.
+/// The check for TrueType font bytes a server can supply (a hak, the module, NWSync): a single TrueType-outline
+/// font at offset 0 whose entire outline structure is verified by Verus via `sfnt_validate_for_stb`.
+/// Collections and CFF (`OTTO`) fonts are refused here because Verus does not verify CFF tables; callers accepting
+/// both TrueType and OpenType/CFF v1 untrusted fonts must use `sfnt_validate_untrusted_font`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
-        r ==> (spec_u32(b@, 0) == TAG_TRUETYPE || spec_u32(b@, 0) == TAG_TRUEMAC || spec_u32(b@, 0) == TAG_OTTO) && spec_font_ok(b@, 0),
+        r ==> (spec_u32(b@, 0) == TAG_TRUETYPE || spec_u32(b@, 0) == TAG_TRUEMAC) && spec_font_ok(b@, 0),
 ))]
 pub fn sfnt_validate_untrusted_for_stb(b: &[u8]) -> bool {
     if b.len() < 12 {
         return false;
     }
     let tag = read_u32_be(b, 0);
-    if tag != TAG_TRUETYPE && tag != TAG_TRUEMAC && tag != TAG_OTTO {
+    if tag != TAG_TRUETYPE && tag != TAG_TRUEMAC {
         return false;
     }
     sfnt_validate_for_stb(b, 0)
@@ -2392,6 +2392,12 @@ impl<'a> GlyfIndex<'a> {
 
 /// Most Type 2 CharString bytecode tokens evaluated for one CFF glyph.
 pub const MAX_CFF_GLYPH_OPS: u32 = 32768;
+/// Most Type 2 CharString bytecode tokens evaluated across all glyphs of one untrusted CFF font.
+pub const MAX_CFF_FONT_OPS: u64 = 1 << 25;
+/// Most CFF DICT bytes scanned across Top, Private, and FDArray DICTs of one CFF font.
+pub const MAX_CFF_DICT_BYTES: usize = 1 << 20;
+/// Most CFF INDEX offset entries scanned across all INDEX tables of one CFF font.
+pub const MAX_CFF_INDEX_ENTRIES: usize = 1 << 20;
 /// Deepest CFF Type 2 subroutine call stack accepted (`stb_truetype`'s own limit is 10).
 pub const MAX_CFF_SUBR_DEPTH: usize = 10;
 /// Most Font DICTs accepted in a CID-keyed CFF `FDArray` (FDSelect indices are 1 byte).
@@ -2419,8 +2425,12 @@ fn read_cff_off(cff: &[u8], at: usize, off_size: usize) -> Option<usize> {
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 impl CffIndex {
-    fn parse(cff: &[u8], pos: usize) -> Option<Self> {
+    fn parse(cff: &[u8], pos: usize, entry_budget: &mut usize) -> Option<Self> {
         let count = be_u16(cff, pos)? as usize;
+        if count > *entry_budget {
+            return None;
+        }
+        *entry_budget -= count;
         if count == 0 {
             let end = pos.checked_add(2)?;
             if end > cff.len() {
@@ -2495,7 +2505,8 @@ struct CffDictValues {
     fdselect: Option<i32>,
 }
 
-/// Decode one CFF DICT integer starting at `*p` inside `d`, matching `stbtt__cff_int`.
+/// Decode one CFF DICT integer starting at `*p` inside `d`, matching `stbtt__cff_int`
+/// (which zero-extends the 2-byte `0x1c` operand as unsigned `u16`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn cff_dict_int(d: &[u8], p: &mut usize) -> Option<i32> {
     let b0 = *d.get(*p)?;
@@ -2511,7 +2522,7 @@ fn cff_dict_int(d: &[u8], p: &mut usize) -> Option<i32> {
         *p += 1;
         Some(-((b0 as i32 - 251) * 256) - b1 - 108)
     } else if b0 == 28 {
-        let v = be_u16(d, *p)? as i16 as i32;
+        let v = be_u16(d, *p)? as i32;
         *p += 2;
         Some(v)
     } else if b0 == 29 {
@@ -2525,10 +2536,15 @@ fn cff_dict_int(d: &[u8], p: &mut usize) -> Option<i32> {
 
 /// Parse a CFF DICT, validating operand encoding and extracting the operators `stb_truetype` reads.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn parse_cff_dict(d: &[u8]) -> Option<CffDictValues> {
+fn parse_cff_dict(d: &[u8], dict_budget: &mut usize) -> Option<CffDictValues> {
+    if d.len() > *dict_budget {
+        return None;
+    }
+    *dict_budget -= d.len();
     let mut vals = CffDictValues::default();
     let mut ops_buf = [0i32; 48];
     let mut n_ops: usize = 0;
+    let mut saw_real = false;
     let mut p: usize = 0;
     while p < d.len() {
         let b = d[p];
@@ -2541,40 +2557,61 @@ fn parse_cff_dict(d: &[u8]) -> Option<CffDictValues> {
             } else {
                 b as u16
             };
+            // Operators stbtt__dict_get_ints reads: reject BCD reals or missing operands so our parsed values
+            // cannot diverge from stb_truetype's raw byte-slice reader.
             match op {
                 0x11 => {
-                    if vals.charstrings.is_none() && n_ops >= 1 {
+                    if vals.charstrings.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
                         vals.charstrings = Some(ops_buf[0]);
                     }
                 }
                 0x106 => {
-                    if vals.cs_type.is_none() && n_ops >= 1 {
+                    if vals.cs_type.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
                         vals.cs_type = Some(ops_buf[0]);
                     }
                 }
                 0x12 => {
-                    if vals.private.is_none() && n_ops >= 2 {
+                    if vals.private.is_none() {
+                        if saw_real || n_ops < 2 {
+                            return None;
+                        }
                         vals.private = Some((ops_buf[0], ops_buf[1]));
                     }
                 }
                 0x13 => {
-                    if vals.subrs.is_none() && n_ops >= 1 {
+                    if vals.subrs.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
                         vals.subrs = Some(ops_buf[0]);
                     }
                 }
                 0x124 => {
-                    if vals.fdarray.is_none() && n_ops >= 1 {
+                    if vals.fdarray.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
                         vals.fdarray = Some(ops_buf[0]);
                     }
                 }
                 0x125 => {
-                    if vals.fdselect.is_none() && n_ops >= 1 {
+                    if vals.fdselect.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
                         vals.fdselect = Some(ops_buf[0]);
                     }
                 }
                 _ => {}
             }
             n_ops = 0;
+            saw_real = false;
         } else if b == 30 {
             // BCD real number: consume bytes until a 0xF nibble terminates it.
             p += 1;
@@ -2585,6 +2622,7 @@ fn parse_cff_dict(d: &[u8]) -> Option<CffDictValues> {
                     break;
                 }
             }
+            saw_real = true;
             if n_ops < ops_buf.len() {
                 ops_buf[n_ops] = 0;
                 n_ops += 1;
@@ -2636,7 +2674,7 @@ impl<'a> CffFdSelect<'a> {
                     let first = be_u16(data, 3 + r * 3)? as usize;
                     let fd = data[3 + r * 3 + 2] as usize;
                     let next = be_u16(data, 3 + (r + 1) * 3)? as usize;
-                    if first < prev || next < first || fd >= fd_count {
+                    if first != prev || next <= first || fd >= fd_count {
                         return None;
                     }
                     prev = next;
@@ -2675,7 +2713,12 @@ impl<'a> CffFdSelect<'a> {
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
-fn parse_cff_private_subrs(cff: &[u8], private: Option<(i32, i32)>) -> Option<Option<CffIndex>> {
+fn parse_cff_private_subrs(
+    cff: &[u8],
+    private: Option<(i32, i32)>,
+    dict_budget: &mut usize,
+    entry_budget: &mut usize,
+) -> Option<Option<CffIndex>> {
     let Some((size, off)) = private else {
         return Some(None);
     };
@@ -2689,7 +2732,7 @@ fn parse_cff_private_subrs(cff: &[u8], private: Option<(i32, i32)>) -> Option<Op
     let size_u = size as usize;
     let end = off_u.checked_add(size_u)?;
     let priv_slice = cff.get(off_u..end)?;
-    let pv = parse_cff_dict(priv_slice)?;
+    let pv = parse_cff_dict(priv_slice, dict_budget)?;
     let Some(subrs_rel) = pv.subrs else {
         return Some(None);
     };
@@ -2700,7 +2743,7 @@ fn parse_cff_private_subrs(cff: &[u8], private: Option<(i32, i32)>) -> Option<Op
         return None;
     }
     let subrs_off = off_u.checked_add(subrs_rel as usize)?;
-    Some(Some(CffIndex::parse(cff, subrs_off)?))
+    Some(Some(CffIndex::parse(cff, subrs_off, entry_budget)?))
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -2730,6 +2773,7 @@ struct CffFont<'a> {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 struct CffGlyphEval {
     points: u32,
+    ops: u32,
     has_point: bool,
     min_x: f32,
     min_y: f32,
@@ -2760,16 +2804,19 @@ impl<'a> CffFont<'a> {
             return None;
         }
 
-        let name_idx = CffIndex::parse(cff, hdr_size)?;
-        let topdict_idx = CffIndex::parse(cff, name_idx.end)?;
+        let mut dict_budget = MAX_CFF_DICT_BYTES;
+        let mut entry_budget = MAX_CFF_INDEX_ENTRIES;
+
+        let name_idx = CffIndex::parse(cff, hdr_size, &mut entry_budget)?;
+        let topdict_idx = CffIndex::parse(cff, name_idx.end, &mut entry_budget)?;
         if topdict_idx.count == 0 {
             return None;
         }
         let topdict = topdict_idx.get(cff, 0)?;
-        let string_idx = CffIndex::parse(cff, topdict_idx.end)?;
-        let gsubrs = CffIndex::parse(cff, string_idx.end)?;
+        let string_idx = CffIndex::parse(cff, topdict_idx.end, &mut entry_budget)?;
+        let gsubrs = CffIndex::parse(cff, string_idx.end, &mut entry_budget)?;
 
-        let top = parse_cff_dict(topdict)?;
+        let top = parse_cff_dict(topdict, &mut dict_budget)?;
         if top.cs_type.unwrap_or(2) != 2 {
             return None;
         }
@@ -2777,12 +2824,12 @@ impl<'a> CffFont<'a> {
         if cs_off <= 0 {
             return None;
         }
-        let charstrings = CffIndex::parse(cff, cs_off as usize)?;
+        let charstrings = CffIndex::parse(cff, cs_off as usize, &mut entry_budget)?;
         if charstrings.count < num_glyphs {
             return None;
         }
 
-        let top_subrs = parse_cff_private_subrs(cff, top.private)?;
+        let top_subrs = parse_cff_private_subrs(cff, top.private, &mut dict_budget, &mut entry_budget)?;
         let mut fd_subrs = Vec::new();
         let mut fdselect = None;
         if let Some(fda_off) = top.fdarray {
@@ -2791,14 +2838,19 @@ impl<'a> CffFont<'a> {
                 if fda_off < 0 || fds_off <= 0 || (fds_off as usize) >= cff.len() {
                     return None;
                 }
-                let fdarray = CffIndex::parse(cff, fda_off as usize)?;
+                let fdarray = CffIndex::parse(cff, fda_off as usize, &mut entry_budget)?;
                 if fdarray.count == 0 || fdarray.count > MAX_CFF_FDS {
                     return None;
                 }
                 fd_subrs.reserve(fdarray.count);
                 for fi in 0..fdarray.count {
-                    let fdict = parse_cff_dict(fdarray.get(cff, fi)?)?;
-                    fd_subrs.push(parse_cff_private_subrs(cff, fdict.private)?);
+                    let fdict = parse_cff_dict(fdarray.get(cff, fi)?, &mut dict_budget)?;
+                    fd_subrs.push(parse_cff_private_subrs(
+                        cff,
+                        fdict.private,
+                        &mut dict_budget,
+                        &mut entry_budget,
+                    )?);
                 }
                 fdselect = Some(CffFdSelect::parse(&cff[fds_off as usize..], num_glyphs, fdarray.count)?);
             }
@@ -2841,6 +2893,7 @@ impl<'a> CffFont<'a> {
         let mut sy: f32 = 0.0;
         let mut ev = CffGlyphEval {
             points: 0,
+            ops: 0,
             has_point: false,
             min_x: 0.0,
             min_y: 0.0,
@@ -3054,6 +3107,7 @@ impl<'a> CffFont<'a> {
                     if ev.has_point && (x != sx || y != sy) && !add_pts(&mut ev, 1) {
                         return None;
                     }
+                    ev.ops = ops;
                     return Some(ev);
                 }
                 24 => {
@@ -3228,14 +3282,23 @@ pub fn sfnt_untrusted_cff_ok(b: &[u8]) -> bool {
         return false;
     }
     let reach = (line * MAX_UNTRUSTED_GLYPH_LINES) as f32;
-    let mut total: u64 = 0;
+    let mut total_pts: u64 = 0;
+    let mut total_ops: u64 = 0;
     for g in 0..cff.num_glyphs {
         let Some(ev) = cff.eval_glyph(g, MAX_UNTRUSTED_GLYPH_POINTS) else { return false };
-        total += ev.points as u64;
-        if total > MAX_UNTRUSTED_FONT_POINTS {
+        total_pts += ev.points as u64;
+        total_ops += ev.ops as u64;
+        if total_pts > MAX_UNTRUSTED_FONT_POINTS || total_ops > MAX_CFF_FONT_OPS {
             return false;
         }
-        if ev.has_point && ((ev.max_x - ev.min_x) > reach || (ev.max_y - ev.min_y) > reach) {
+        if ev.has_point
+            && ((ev.max_x - ev.min_x) > reach
+                || (ev.max_y - ev.min_y) > reach
+                || ev.min_x.abs() > reach
+                || ev.max_x.abs() > reach
+                || ev.min_y.abs() > reach
+                || ev.max_y.abs() > reach)
+        {
             return false;
         }
     }
@@ -3277,18 +3340,22 @@ pub fn sfnt_untrusted_glyphs_ok(b: &[u8]) -> bool {
     true
 }
 
-/// What server-supplied or override font bytes must pass before any of them reach `stb_truetype`: the verified
-/// structure check `sfnt_validate_untrusted_for_stb`, then either `sfnt_untrusted_cff_ok` (for `OTTO`/CFF) or
-/// `sfnt_untrusted_glyphs_ok` (for TrueType `glyf`).
+/// What server-supplied or override font bytes must pass before any of them reach `stb_truetype`:
+/// - TrueType (`0x00010000` / `true`): Verus-verified `sfnt_validate_untrusted_for_stb`, then `sfnt_untrusted_glyphs_ok`.
+/// - OpenType/CFF v1 (`OTTO`): Verus-verified `sfnt_validate_for_stb`, then full CFF structural, Type 2 CharString,
+///   and glyph/op budget validation via `sfnt_untrusted_cff_ok`.
+/// Collections (`ttcf`) and CFF2 are refused.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn sfnt_validate_untrusted_font(b: &[u8]) -> bool {
-    if !sfnt_validate_untrusted_for_stb(b) {
+    if b.len() < 12 {
         return false;
     }
-    if be_u32(b, 0) == Some(TAG_OTTO) {
-        sfnt_untrusted_cff_ok(b)
-    } else {
-        sfnt_untrusted_glyphs_ok(b)
+    match be_u32(b, 0) {
+        Some(TAG_TRUETYPE) | Some(TAG_TRUEMAC) => {
+            sfnt_validate_untrusted_for_stb(b) && sfnt_untrusted_glyphs_ok(b)
+        }
+        Some(TAG_OTTO) => sfnt_validate_for_stb(b, 0) && sfnt_untrusted_cff_ok(b),
+        _ => false,
     }
 }
 
@@ -3827,7 +3894,8 @@ mod tests {
         let cff = build_simple_cff(&[&[14], &rect, &call_glyph], &[&gsubr0], &[&lsubr0]);
         let otto = build_otto_with_cff(3, &cff, None);
         assert!(sfnt_validate_for_stb(&otto, 0));
-        assert!(sfnt_validate_untrusted_for_stb(&otto));
+        // Verus-only TrueType helper refuses OTTO; full untrusted validator accepts validated OTTO/CFF v1.
+        assert!(!sfnt_validate_untrusted_for_stb(&otto));
         assert!(sfnt_validate_untrusted_font(&otto));
         assert_eq!(sfnt_glyph_points(&otto, 0, 0), 0);
         assert_eq!(sfnt_glyph_points(&otto, 0, 1), 5); // moveto + 3 linetos + closing edge
@@ -3869,8 +3937,41 @@ mod tests {
         ];
         let huge_cff = build_simple_cff(&[&huge_cs], &[], &[]);
         let otto_huge = build_otto_with_cff(1, &huge_cff, None);
-        assert!(sfnt_validate_untrusted_for_stb(&otto_huge));
+        assert!(sfnt_validate_for_stb(&otto_huge, 0));
         assert!(!sfnt_validate_untrusted_font(&otto_huge));
+
+        // Absolute coordinate shift past reach via a single huge rmoveto must also be refused.
+        let shifted_cs: Vec<u8> = vec![
+            28, 0x7F, 0xFF, 139, 21, // rmoveto(32767, 0)
+            239, 6,                  // hlineto(100)
+            14,
+        ];
+        let shifted_cff = build_simple_cff(&[&shifted_cs], &[], &[]);
+        assert!(!sfnt_validate_untrusted_font(&build_otto_with_cff(1, &shifted_cff, None)));
+
+        // Security audit: DICT parser differentials and FDSelect/FDArray hardening.
+        let mut dict_budget = MAX_CFF_DICT_BYTES;
+        // 0x1c with high bit set (0x8000) must decode as unsigned +32768 (matching stbtt__cff_int), not -32768.
+        let d_u16 = [28u8, 0x80, 0x00, 17];
+        assert_eq!(parse_cff_dict(&d_u16, &mut dict_budget).unwrap().charstrings, Some(32768));
+        // BCD real operand before Private (0x12) or CharStrings (0x11) must be refused.
+        assert!(parse_cff_dict(&[30, 0x1f, 17], &mut dict_budget).is_none());
+        assert!(parse_cff_dict(&[139, 30, 0x1f, 18], &mut dict_budget).is_none());
+        // Missing operand on first CharStrings / Private operator followed by a duplicate must be refused.
+        assert!(parse_cff_dict(&[17, 150, 17], &mut dict_budget).is_none());
+        assert!(parse_cff_dict(&[150, 18, 150, 150, 18], &mut dict_budget).is_none());
+
+        // FDSelect Format 3: valid single range [0..2) -> FD 0 passes; empty range [0..0) refused; OOB FD refused.
+        let fds_ok = [3u8, 0, 1, 0, 0, 0, 0, 2];
+        assert!(CffFdSelect::parse(&fds_ok, 2, 1).is_some());
+        let fds_empty = [3u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2];
+        assert!(CffFdSelect::parse(&fds_empty, 2, 1).is_none());
+        let fds_bad_fd = [3u8, 0, 1, 0, 0, 1, 0, 2];
+        assert!(CffFdSelect::parse(&fds_bad_fd, 2, 1).is_none());
+
+        // Overlapping DICT budget exhaustion refused.
+        let mut tiny_budget = 4usize;
+        assert!(parse_cff_dict(&[139, 139, 139, 139, 139], &mut tiny_budget).is_none());
     }
 
     #[test]
