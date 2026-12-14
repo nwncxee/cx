@@ -66,6 +66,9 @@ internal sealed unsafe partial class VkBackend
     /// (the pool's floor block stays): ~2-4 s in play so LoadArea's 200+ MiB upload burst does not stay pinned
     /// in host-visible RAM while walking.</summary>
     private const long StagingIdleSubmits = 120;
+    /// <summary>Maximum idle staging blocks destroyed per submit in <see cref="TrimStaging"/> so post-load
+    /// bulk <c>vkFreeMemory</c>/unmap bursts are paced across frames instead of stalling one frame.</summary>
+    private const int MaxTrimBlocksPerSubmit = 1;
     /// <summary>Each staged copy starts on this boundary: a BC block, a texel of every format, and the device's
     /// optimalBufferCopyOffsetAlignment floor.</summary>
     private const ulong UploadAlign = 16;
@@ -556,18 +559,21 @@ internal sealed unsafe partial class VkBackend
         return true;
     }
 
-    /// <summary>Free the spare blocks unused for <see cref="StagingIdleSubmits"/> submits, so a load's high water goes
-    /// back to the pool's floor block once the loads stop.</summary>
+    /// <summary>Free spare blocks unused for <see cref="StagingIdleSubmits"/> submits, paced to at most
+    /// <see cref="MaxTrimBlocksPerSubmit"/> per submit so bulk <c>vkFreeMemory</c>/unmap bursts cannot hitch one frame.</summary>
     private void TrimStaging()
     {
         List<UploadBlock> spare = _upload.Spare;
-        for (int k = spare.Count - 1; k >= 0; k--)
+        int freed = 0;
+        for (int k = spare.Count - 1; k >= 0 && freed < MaxTrimBlocksPerSubmit; k--)
         {
             if (_submits - spare[k].At < StagingIdleSubmits || !Passed(spare[k].At)) continue;
             Vma.vmaDestroyBuffer(_vma, spare[k].Buffer, spare[k].Alloc);
             spare.RemoveAt(k);
+            freed++;
         }
-        TrimAsyncStaging();
+        if (freed == 0)
+            TrimAsyncStaging(MaxTrimBlocksPerSubmit);
     }
 
     /// <summary>The staging blocks held and their bytes: the pool's blocks as VMA counts them, plus the allocations of

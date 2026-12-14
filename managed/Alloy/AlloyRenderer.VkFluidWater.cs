@@ -23,11 +23,12 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>One subdivided water tile run sharing texture, blend mode, cull, and MTR flow state, with world bounding sphere for zero-stutter frustum culling.</summary>
     private struct SubdivRun
     {
-        public int Tex, BlendKey, FirstVert, VertCount, FlowMapTex;
+        public int Slot, Tex, BlendKey, FirstVert, VertCount, FlowMapTex;
         public CullMode Cull;
         public Vector3 Center;
         public float Radius;
         public Vector4 Flow, FlowTune;
+        public string FlowMapName;
     }
 
     /// <summary>Per-area fluid water state stored in <see cref="AreaSlot{T}"/>: every field defaults to a safe,
@@ -101,6 +102,7 @@ public sealed unsafe partial class AlloyRenderer
         public CxFluidWaterVert[] SubdivVerts = [];
         public int[] SubdivSlotScratch = [];
         public readonly Dictionary<long, uint> SubdivCountCache = new();
+        public readonly Dictionary<long, (int FirstVert, int VertCount)> SubdivMeshCache = new();
         public float[] MirrorVertScratch = [];
         public ushort[] MirrorIdxScratch = [];
 
@@ -410,22 +412,124 @@ public sealed unsafe partial class AlloyRenderer
         return sLen > 1e-4f ? sumDir * (speed / sLen) : Vector2.Zero;
     }
 
-    private static ulong FluidSigMixVec4(ulong h, Vector4 v)
-    {
-        h = FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.X));
-        h = FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.Y));
-        h = FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.Z));
-        return FluidSigMix(h, BitConverter.SingleToUInt32Bits(v.W));
-    }
-
     /// <summary>FNV-1a mix helper for scene water mesh subdivision signature checks.</summary>
     private static ulong FluidSigMix(ulong h, ulong v) => (h ^ v) * 1099511628211UL;
 
-    /// <summary>Subdivide all enrolled non-hosted <see cref="AlloyClass.Water"/> meshes in the scene via Rust into
-    /// a cached device vertex buffer ONCE per area/quality change (never on camera rotation or frustum shifts).</summary>
-    private static void VkFluidSubdivSync(VkBackend vk, VkFluidWaterState s, int visFrom, int visTo, ExtenderLog log)
+    /// <summary>Horizontal world scale of <paramref name="part"/>, floored at 0.1 m.</summary>
+    private static float FluidPartHorizScale(int part)
+    {
+        ref readonly Matrix4x4 pm = ref SceneDb.PartWorld[part];
+        float psx = MathF.Sqrt(pm.M11 * pm.M11 + pm.M12 * pm.M12 + pm.M13 * pm.M13);
+        float psy = MathF.Sqrt(pm.M21 * pm.M21 + pm.M22 * pm.M22 + pm.M23 * pm.M23);
+        return MathF.Max(MathF.Max(psx, psy), 0.1f);
+    }
+
+    /// <summary>Quantized millimeter scale key (immune to 1-ULP rotation noise in dynamic matrices).</summary>
+    private static uint FluidScaleKeyMm(float worldScale)
+        => (uint)Math.Clamp((int)MathF.Round(worldScale * 1000f), 100, 1_000_000);
+
+    /// <summary>Resolve a water slot's diffuse texture without requiring <c>StageDbPart</c> to have visited it first.</summary>
+    private static int VkFluidResolveSlotTex(int slot, int part, int recipe, int fallbackTex)
+    {
+        int tex = _recTid[slot];
+        if (tex > 0) return tex;
+        TexId diffuse = DbTexOf(part, recipe, 0);
+        if (!diffuse.IsNull && TexRegistry.TryDrawable(diffuse, out uint diffuseName, out _) && diffuseName != 0)
+            return (int)diffuseName;
+        return fallbackTex;
+    }
+
+    /// <summary>Draw-time live/visibility gate for a cached subdivided water run so tilefade, LOD swaps, visibility
+    /// toggles, and lazy record staging never force a full-area <c>SubdivVbo</c> rebuild.</summary>
+    private static bool VkFluidRunVisible(int slot, out int part, out int recipe)
+    {
+        part = -1;
+        recipe = -1;
+        if ((uint)slot >= (uint)_oTri.Length || _oTri[slot] == IntPtr.Zero || !DbSlot(slot)) return false;
+        if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) return false;
+        part = _oDbPart[slot];
+        if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f)
+            return false;
+        DbId obj = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        int o = obj.Index;
+        if (!SceneDb.ObjVisible[o]) return false;
+        DbId sc = SceneDb.ObjScene[o];
+        if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) return false;
+        if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) return false;
+        recipe = _oDbRecipe[slot];
+        return recipe >= 0;
+    }
+
+    /// <summary>Copy an already-subdivided mesh slice inside <paramref name="verts"/> and stamp <paramref name="slot"/>
+    /// into every vertex's <see cref="CxFluidWaterVert.DrawSlot"/> so shared water tile meshes subdivide once in Rust.</summary>
+    private static void VkFluidStampSubdivSlot(CxFluidWaterVert[] verts, int srcFirst, int dstFirst, int count, int slot)
+    {
+        verts.AsSpan(srcFirst, count).CopyTo(verts.AsSpan(dstFirst, count));
+        float slotF = slot;
+        Span<CxFluidWaterVert> dst = verts.AsSpan(dstFirst, count);
+        for (int i = 0; i < dst.Length; i++)
+            dst[i].DrawSlot = slotF;
+    }
+
+    /// <summary>Collect all live world non-hosted water slots in canonical slot order and hash only the geometry inputs
+    /// that affect <c>s.SubdivVbo</c> (quality tier, slot, mesh range/signature, quantized scale) -- never lazy
+    /// textures, frustum <c>fallbackTex</c>, <c>PartFade</c>, visibility/LOD state, or <c>_order</c> permutations.</summary>
+    private static ulong VkFluidComputeSubdivGeomSig(VkFluidWaterState s, out int slotCount)
     {
         int wFrom = _clsStart[(int)AlloyClass.Water], wTo = _clsEnd[(int)AlloyClass.Water];
+        slotCount = 0;
+        for (int k = wFrom; k < wTo; k++)
+        {
+            int slot = _order[k];
+            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            int recipe = _oDbRecipe[slot];
+            if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
+            if (_gate[slot].EnrollGen == 0) continue;
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part) || SceneDb.PartMerged[part]) continue;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            DbId sc = SceneDb.ObjScene[obj.Index];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+            if (DrawRecipe.Range(recipe) <= 0) continue;
+
+            if (slotCount >= s.SubdivSlotScratch.Length)
+                Array.Resize(ref s.SubdivSlotScratch, Math.Max(64, s.SubdivSlotScratch.Length * 2));
+            s.SubdivSlotScratch[slotCount++] = slot;
+        }
+        if (slotCount > 1)
+            Array.Sort(s.SubdivSlotScratch, 0, slotCount);
+
+        ulong sig = FluidSigMix(14695981039346656037UL, (ulong)FluidWater.QualityTier);
+        for (int si = 0; si < slotCount; si++)
+        {
+            int slot = s.SubdivSlotScratch[si];
+            int recipe = _oDbRecipe[slot];
+            int part = _oDbPart[slot];
+            int range = DrawRecipe.Range(recipe);
+            uint scaleMm = FluidScaleKeyMm(FluidPartHorizScale(part));
+            sig = FluidSigMix(sig, (uint)slot);
+            sig = FluidSigMix(sig, (uint)range);
+            sig = FluidSigMix(sig, MeshArena.SigOf(range));
+            sig = FluidSigMix(sig, scaleMm);
+        }
+        return sig;
+    }
+
+    /// <summary>Subdivide all enrolled non-hosted <see cref="AlloyClass.Water"/> meshes in the scene via Rust into
+    /// a cached device vertex buffer ONCE per area/quality change (never on camera rotation, tilefade, or frustum shifts).</summary>
+    private static void VkFluidSubdivSync(VkBackend vk, VkFluidWaterState s, int visFrom, int visTo, ExtenderLog log)
+    {
+        ulong sig = VkFluidComputeSubdivGeomSig(s, out int slotCount);
+        ref VkFluidArea a = ref s.Area.Current;
+        if (sig == a.SubdivSig && !s.SubdivVbo.IsNull && a.SubdivReady)
+        {
+            if (FluidWater.WaterBoxCount == 0 && a.WaterBoxCount > 0)
+                FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, a.WaterBoxCount));
+            return;
+        }
+
         int fallbackTex = 0;
         for (int g = visFrom; g < visTo; g++)
         {
@@ -435,55 +539,7 @@ public sealed unsafe partial class AlloyRenderer
                 break;
             }
         }
-
-        ulong sig = FluidSigMix(14695981039346656037UL, (ulong)FluidWater.QualityTier);
         bool blend = AlloyClasses.Blends((byte)AlloyClass.Water);
-        int slotCount = 0;
-        for (int k = wFrom; k < wTo; k++)
-        {
-            int slot = _order[k];
-            if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
-            int recipe = _oDbRecipe[slot];
-            if (VkWaterIsHostedContent(DrawRecipe.Feat(recipe))) continue;
-            if (_gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen) continue;
-            int part = _oDbPart[slot];
-            if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f) continue;
-            DbId obj = SceneDb.PartObj[part];
-            if (!SceneDb.Objects.Valid(obj)) continue;
-            int o = obj.Index;
-            if (!SceneDb.ObjVisible[o]) continue;
-            DbId sc = SceneDb.ObjScene[o];
-            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
-            if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
-
-            int range = DrawRecipe.Range(recipe);
-            if (range <= 0) continue;
-            if (slotCount >= s.SubdivSlotScratch.Length)
-                Array.Resize(ref s.SubdivSlotScratch, Math.Max(64, s.SubdivSlotScratch.Length * 2));
-            s.SubdivSlotScratch[slotCount++] = slot;
-            int tex = _recTid[slot];
-            if (tex <= 0) tex = fallbackTex;
-            int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
-            uint cull = (uint)(_oNoCull[slot] ? CullMode.None : CullMode.Back);
-            FluidWater.ResolveFlow(DrawRecipe.Mtr(recipe), out Vector4 sigFlow, out Vector4 sigTune, out string sigFlowMap);
-            int sigFlowTex = sigFlowMap.Length > 0 ? VkFluidResolveFlowMapTex(s, sigFlowMap) : 0;
-            if (sigFlowTex == 0) sigTune.W = 0f;
-            sig = FluidSigMix(sig, (uint)slot);
-            sig = FluidSigMix(sig, (uint)range);
-            sig = FluidSigMix(sig, MeshArena.SigOf(range));
-            sig = FluidSigMix(sig, (uint)tex);
-            sig = FluidSigMix(sig, (uint)((blendKey << 2) | (int)cull));
-            sig = FluidSigMixVec4(sig, sigFlow);
-            sig = FluidSigMixVec4(sig, sigTune);
-            sig = FluidSigMix(sig, (uint)sigFlowTex);
-        }
-        ref VkFluidArea a = ref s.Area.Current;
-        if (sig == a.SubdivSig && !s.SubdivVbo.IsNull && a.SubdivReady)
-        {
-            if (FluidWater.WaterBoxCount == 0 && a.WaterBoxCount > 0)
-                FluidWater.SetWaterBoxes(s.WaterBoxScratch.AsSpan(0, a.WaterBoxCount));
-            return;
-        }
 
         int totalVerts = 0;
         int runCount = 0;
@@ -496,7 +552,7 @@ public sealed unsafe partial class AlloyRenderer
         int waterZCount = 0;
 
         // Solve for the finest UNIFORM maxEdge across all water tiles via exact Rust dry-run counts
-        // (cached per unique (range, worldScale) so shared tile meshes count once). Longest-edge
+        // (cached per unique (range, quantized scale) so shared tile meshes count once). Longest-edge
         // bisection jumps by 2x at discrete power-of-2 thresholds; solving the exact total before
         // emitting guarantees EVERY tile finishes at the identical maxEdge with zero starvation and
         // zero inter-tile T-junction seam cracks.
@@ -513,11 +569,8 @@ public sealed unsafe partial class AlloyRenderer
                 int recipe = _oDbRecipe[slot];
                 int part = _oDbPart[slot];
                 int range = DrawRecipe.Range(recipe);
-                Matrix4x4 pm = SceneDb.PartWorld[part];
-                float psx = new Vector3(pm.M11, pm.M12, pm.M13).Length();
-                float psy = new Vector3(pm.M21, pm.M22, pm.M23).Length();
-                float pScale = MathF.Max(MathF.Max(psx, psy), 0.1f);
-                long cacheKey = ((long)range << 32) | (uint)BitConverter.SingleToInt32Bits(pScale);
+                float pScale = FluidPartHorizScale(part);
+                long cacheKey = ((long)range << 32) | FluidScaleKeyMm(pScale);
                 if (!s.SubdivCountCache.TryGetValue(cacheKey, out uint meshVerts))
                 {
                     meshVerts = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int sf, out int vc,
@@ -543,35 +596,37 @@ public sealed unsafe partial class AlloyRenderer
         if (s.SubdivVerts.Length < needBufCap)
             Array.Resize(ref s.SubdivVerts, needBufCap);
 
+        s.SubdivMeshCache.Clear();
         for (int si = 0; si < slotCount; si++)
         {
             if (totalVerts >= FluidSubdivMaxVerts) break;
             int slot = s.SubdivSlotScratch[si];
             int recipe = _oDbRecipe[slot];
             int part = _oDbPart[slot];
+            DbId obj = SceneDb.PartObj[part];
+            int o = obj.Index;
 
             int range = DrawRecipe.Range(recipe);
             if (range <= 0 || !MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int strideFloats,
                                                          out int vertCount, ref s.MirrorIdxScratch, out int idxCount))
                 continue;
 
-            int tex = _recTid[slot];
-            if (tex <= 0) tex = fallbackTex;
+            int tex = VkFluidResolveSlotTex(slot, part, recipe, fallbackTex);
             int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
             CullMode cull = _oNoCull[slot] ? CullMode.None : CullMode.Back;
             FluidWater.ResolveFlow(DrawRecipe.Mtr(recipe), out Vector4 runFlow, out Vector4 runTune, out string flowMapName);
             int flowMapTex = flowMapName.Length > 0 ? VkFluidResolveFlowMapTex(s, flowMapName) : 0;
-            if (flowMapTex == 0) runTune.W = 0f;
 
             Matrix4x4 m = SceneDb.PartWorld[part];
-            float sx = new Vector3(m.M11, m.M12, m.M13).Length();
-            float sy = new Vector3(m.M21, m.M22, m.M23).Length();
-            float sz = new Vector3(m.M31, m.M32, m.M33).Length();
+            float sx = MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12 + m.M13 * m.M13);
+            float sy = MathF.Sqrt(m.M21 * m.M21 + m.M22 * m.M22 + m.M23 * m.M23);
+            float sz = MathF.Sqrt(m.M31 * m.M31 + m.M32 * m.M32 + m.M33 * m.M33);
             float worldScale = MathF.Max(MathF.Max(sx, sy), 0.1f);
+            bool activeWaterBox = SceneDb.PartEnabled[part] && SceneDb.ObjVisible[o];
             float wz = m.Translation.Z;
             float wx = m.Translation.X;
             float wy = m.Translation.Y;
-            if (vertCount > 0 && strideFloats >= 3)
+            if (activeWaterBox && vertCount > 0 && strideFloats >= 3)
             {
                 var p0 = new Vector3(s.MirrorVertScratch[0], s.MirrorVertScratch[1], s.MirrorVertScratch[2]);
                 Vector3 wp = Vector3.Transform(p0, m);
@@ -629,7 +684,7 @@ public sealed unsafe partial class AlloyRenderer
                     };
                 }
             }
-            if (float.IsFinite(wz))
+            if (activeWaterBox && float.IsFinite(wz))
             {
                 waterZSum += wz;
                 waterZCount++;
@@ -645,20 +700,33 @@ public sealed unsafe partial class AlloyRenderer
                 }
             }
 
+            bool moving = (SceneDb.ObjFlags[o] & ObjFlag.Static) == 0;
             Vector3 boundsCenter = Vector3.Transform(SceneDb.PartCenter[part], m);
             float partRad = SceneDb.PartRadius[part];
-            float boundsRad = partRad > 0f
+            float boundsRad = !moving && partRad > 0f
                 ? partRad * MathF.Max(MathF.Max(sx, sy), MathF.Max(sz, 1f)) + 3.0f
-                : 0f; // 0 = always draw (no bounds available)
+                : 0f; // 0 = always draw (moving water or no bounds available)
 
             int avail = Math.Min(s.SubdivVerts.Length, FluidSubdivMaxVerts) - totalVerts;
             if (avail <= 0) break;
 
             int firstVert = totalVerts;
-            int written = RustHost.FluidWaterSubdivide(
-                s.MirrorVertScratch.AsSpan(0, vertCount * strideFloats), strideFloats, vertCount,
-                s.MirrorIdxScratch.AsSpan(0, idxCount), worldScale, maxEdge, (float)slot,
-                s.SubdivVerts.AsSpan(totalVerts, avail));
+            int written;
+            long meshKey = ((long)range << 32) | FluidScaleKeyMm(worldScale);
+            if (s.SubdivMeshCache.TryGetValue(meshKey, out (int FirstVert, int VertCount) cached) && cached.VertCount <= avail)
+            {
+                VkFluidStampSubdivSlot(s.SubdivVerts, cached.FirstVert, firstVert, cached.VertCount, slot);
+                written = cached.VertCount;
+            }
+            else
+            {
+                written = RustHost.FluidWaterSubdivide(
+                    s.MirrorVertScratch.AsSpan(0, vertCount * strideFloats), strideFloats, vertCount,
+                    s.MirrorIdxScratch.AsSpan(0, idxCount), worldScale, maxEdge, (float)slot,
+                    s.SubdivVerts.AsSpan(totalVerts, avail));
+                if (written > 0 && !s.SubdivMeshCache.ContainsKey(meshKey))
+                    s.SubdivMeshCache[meshKey] = (firstVert, written);
+            }
             if (written > 0)
             {
                 totalVerts += written;
@@ -666,6 +734,7 @@ public sealed unsafe partial class AlloyRenderer
                     Array.Resize(ref s.SubdivRuns, Math.Max(32, s.SubdivRuns.Length * 2));
                 s.SubdivRuns[runCount++] = new SubdivRun
                 {
+                    Slot = slot,
                     Tex = tex,
                     BlendKey = blendKey,
                     Cull = cull,
@@ -676,6 +745,7 @@ public sealed unsafe partial class AlloyRenderer
                     Flow = runFlow,
                     FlowTune = runTune,
                     FlowMapTex = flowMapTex,
+                    FlowMapName = flowMapName,
                 };
             }
         }
@@ -1901,16 +1971,39 @@ public sealed unsafe partial class AlloyRenderer
         int coalFirst = 0, coalCount = 0;
         bool drewAny = false;
         bool nearWater = FluidWater.CameraNearWater;
+        bool blend = AlloyClasses.Blends((byte)AlloyClass.Water);
+        int fallbackTex = 0;
+        for (int g = _gBlendEnd; g < _gWaterEnd; g++)
+        {
+            if (_gCls[g] == (byte)AlloyClass.Water && !VkWaterIsHostedContent(_gFeat[g]) && _gTex[g] > 0)
+            {
+                fallbackTex = _gTex[g];
+                break;
+            }
+        }
         Span<ImageBinding> flowOwn = stackalloc ImageBinding[1];
 
         for (int r = 0; r < a.SubdivRunCount; r++)
         {
-            ref readonly SubdivRun run = ref s.SubdivRuns[r];
+            ref SubdivRun run = ref s.SubdivRuns[r];
             if (run.VertCount <= 0 || !FluidSphereInFrustum(planes, run.Center, run.Radius)) continue;
+            if (!VkFluidRunVisible(run.Slot, out int part, out int recipe)) continue;
 
-            CullMode effCull = nearWater ? CullMode.None : run.Cull;
-            bool sameState = run.Tex == boundTex && run.BlendKey == boundBlend && effCull == boundCull
-                          && run.FlowMapTex == boundFlowMap && run.Flow == boundFlow && run.FlowTune == boundFlowTune;
+            int runTex = VkFluidResolveSlotTex(run.Slot, part, recipe, run.Tex > 0 ? run.Tex : fallbackTex);
+            if (runTex > 0 && runTex != run.Tex) run.Tex = runTex;
+            int runBlend = blend ? 1 + Math.Min((int)_oSrc[run.Slot], 7) * 8 + Math.Min((int)_oDst[run.Slot], 7) : 0;
+            CullMode runCull = _oNoCull[run.Slot] ? CullMode.None : CullMode.Back;
+            int runFlowMap = run.FlowMapTex;
+            if (runFlowMap == 0 && !string.IsNullOrEmpty(run.FlowMapName))
+            {
+                runFlowMap = VkFluidResolveFlowMapTex(s, run.FlowMapName);
+                if (runFlowMap != 0) run.FlowMapTex = runFlowMap;
+            }
+            Vector4 runTune = runFlowMap != 0 ? run.FlowTune : new Vector4(run.FlowTune.X, run.FlowTune.Y, run.FlowTune.Z, 0f);
+
+            CullMode effCull = nearWater ? CullMode.None : runCull;
+            bool sameState = runTex == boundTex && runBlend == boundBlend && effCull == boundCull
+                          && runFlowMap == boundFlowMap && run.Flow == boundFlow && runTune == boundFlowTune;
             if (coalCount > 0 && sameState && run.FirstVert == coalFirst + coalCount)
             {
                 coalCount += run.VertCount;
@@ -1927,43 +2020,43 @@ public sealed unsafe partial class AlloyRenderer
 
             if (!sameState)
             {
-                PipelineId pipe = VkFluidSubdivPipe(vk, s, p, run.BlendKey, effCull);
+                PipelineId pipe = VkFluidSubdivPipe(vk, s, p, runBlend, effCull);
                 if (pipe.IsNull) continue;
-                if (run.Flow != stagedFlow || run.FlowTune != stagedFlowTune)
+                if (run.Flow != stagedFlow || runTune != stagedFlowTune)
                 {
                     LooseBlock.Capture(p.Members, p.Block);
                     try
                     {
                         LooseBlock.Set(s.FlowLoc, run.Flow.X, run.Flow.Y, run.Flow.Z, run.Flow.W);
-                        LooseBlock.Set(s.FlowTuneLoc, run.FlowTune.X, run.FlowTune.Y, run.FlowTune.Z, run.FlowTune.W);
+                        LooseBlock.Set(s.FlowTuneLoc, runTune.X, runTune.Y, runTune.Z, runTune.W);
                     }
                     finally { LooseBlock.EndCapture(); }
                     int nextLoose = VkArena(p.Block);
                     if (nextLoose < 0) continue;
                     loose = nextLoose;
                     stagedFlow = run.Flow;
-                    stagedFlowTune = run.FlowTune;
+                    stagedFlowTune = runTune;
                 }
                 ReadOnlySpan<ImageBinding> sampledOwn = default;
-                if (run.FlowMapTex != 0)
+                if (runFlowMap != 0)
                 {
-                    ImageId fImg = VkTextures.Image(run.FlowMapTex);
+                    ImageId fImg = VkTextures.Image(runFlowMap);
                     if (!fImg.IsNull)
                     {
-                        flowOwn[0] = new ImageBinding(TextureSlots.FluidFlowMap, fImg, VkTextures.SamplerId(run.FlowMapTex));
+                        flowOwn[0] = new ImageBinding(TextureSlots.FluidFlowMap, fImg, VkTextures.SamplerId(runFlowMap));
                         sampledOwn = flowOwn;
                     }
                 }
-                VkBindSet(side, p, c, loose, pass, c.Slots, run.Tex, default, default, sampledOwn, VkBindBy.Colour);
+                VkBindSet(side, p, c, loose, pass, c.Slots, runTex, default, default, sampledOwn, VkBindBy.Colour);
                 side.SetPipeline(pipe);
                 side.SetDepthState(depthState);
                 side.SetRasterState(new RasterState(effCull));
-                boundTex = run.Tex;
-                boundBlend = run.BlendKey;
+                boundTex = runTex;
+                boundBlend = runBlend;
                 boundCull = effCull;
-                boundFlowMap = run.FlowMapTex;
+                boundFlowMap = runFlowMap;
                 boundFlow = run.Flow;
-                boundFlowTune = run.FlowTune;
+                boundFlowTune = runTune;
                 Counters._batches++;
             }
 
