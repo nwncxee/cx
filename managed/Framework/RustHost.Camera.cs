@@ -27,9 +27,13 @@ internal struct RustPointerCaptureStats
     public int Warps;
     public int Dropped;
     public int LostTotal;
+    public int Snapbacks;
+    public int RawEvents;
     public byte OwnTrack;
     public byte Active;
     public byte Held;
+    public byte RawReady;
+    public byte RawActive;
     public int WantShown;
 }
 
@@ -140,6 +144,9 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_pointer_capture_end();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_pointer_capture_end_at(int x, int y);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_pointer_capture_delta(nint ev, int* outDx, int* outDy);
@@ -459,6 +466,8 @@ public static unsafe partial class RustHost
         => cxrs_pointer_capture_begin(x, y, warped ? (byte)1 : (byte)0);
 
     internal static void PointerCaptureEnd() => cxrs_pointer_capture_end();
+
+    internal static void PointerCaptureEndAt(int x, int y) => cxrs_pointer_capture_end_at(x, y);
 
     internal static bool PointerCaptureDelta(nint ev, out int dx, out int dy)
     {

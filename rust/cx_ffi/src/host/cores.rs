@@ -6,7 +6,8 @@ use cx_core::services::interact::{
     nearest_on_outline, walk_point,
 };
 use cx_core::ui::pointer_track::{
-    CursorHoldState, PointerFeedResult, PointerTrackState, cursor_hold_new, pointer_track_new,
+    CaptureEndPlan, CursorHoldState, PointerFeedResult, PointerTrackState, cursor_hold_new,
+    plan_capture_end, pointer_track_new,
 };
 use cx_core::camera::tab_target::{
     Candidate, CastEvent, CastMode, DropReason, FrameRects, TargetFilter, cancel_mask_add_label,
@@ -70,6 +71,41 @@ pub unsafe extern "C" fn cxrs_pointer_track_begin(
 pub unsafe extern "C" fn cxrs_pointer_track_size(st: *mut PointerTrackState, w: i32, h: i32) {
     if !st.is_null() {
         unsafe { (*st).size(w, h) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_pointer_track_arm_release_warp(
+    st: *mut PointerTrackState,
+    rx: i32,
+    ry: i32,
+) {
+    if !st.is_null() {
+        unsafe { (*st).arm_release_warp(rx, ry) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_pointer_capture_plan_end(
+    own_track: u8,
+    was_active: u8,
+    has_restore_pos: u8,
+    still_held_after: u8,
+    was_held: u8,
+    want_shown: i32,
+    out: *mut CaptureEndPlan,
+) {
+    if !out.is_null() {
+        unsafe {
+            *out = plan_capture_end(
+                own_track != 0,
+                was_active != 0,
+                has_restore_pos != 0,
+                still_held_after != 0,
+                was_held != 0,
+                want_shown,
+            );
+        }
     }
 }
 
@@ -630,7 +666,15 @@ mod tests {
             cxrs_pointer_track_init(core::ptr::null_mut());
             cxrs_pointer_track_begin(core::ptr::null_mut(), 0, 0, 0, 0, 0);
             cxrs_pointer_track_size(core::ptr::null_mut(), 0, 0);
+            cxrs_pointer_track_arm_release_warp(core::ptr::null_mut(), 0, 0);
+            cxrs_pointer_capture_plan_end(1, 1, 1, 0, 1, 1, core::ptr::null_mut());
             assert_eq!(cxrs_pointer_track_feed(core::ptr::null_mut(), 0, 0, core::ptr::null_mut()), 0);
+
+            let mut plan = CaptureEndPlan::default();
+            cxrs_pointer_capture_plan_end(1, 1, 1, 0, 1, 1, &mut plan);
+            assert_eq!((plan.warp_before_release, plan.warp_after_release), (1, 0));
+            cxrs_pointer_capture_plan_end(0, 1, 1, 0, 0, 1, &mut plan);
+            assert_eq!((plan.warp_before_release, plan.warp_after_release), (0, 1));
 
             let mut pt = PointerTrackState::default();
             let mut res = PointerFeedResult::default();
@@ -643,6 +687,9 @@ mod tests {
             for _ in 1..STALE_LIMIT {
                 assert_eq!(cxrs_pointer_track_feed(&mut pt, 1500, 500, &mut res), 0);
             }
+            cxrs_pointer_track_arm_release_warp(&mut pt, 150, 500);
+            cxrs_pointer_track_begin(&mut pt, 960, 540, 1920, 1080, 0);
+            assert_eq!(cxrs_pointer_track_feed(&mut pt, 150, 500, &mut res), 0);
 
             cxrs_cursor_hold_init(core::ptr::null_mut());
             cxrs_cursor_hold_begin(core::ptr::null_mut(), 1);

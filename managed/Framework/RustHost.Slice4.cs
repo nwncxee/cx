@@ -8,8 +8,18 @@ namespace CX.Framework;
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustPointerTrack
 {
-    internal int LastX, LastY, W, H, TargetX, TargetY, Stale, Lost, Warps, Dropped, LostTotal;
-    internal byte Awaiting, Late, Warping, Reported;
+    internal int LastX, LastY, W, H, TargetX, TargetY, FromX, FromY, ReleaseX, ReleaseY, ReleaseTtl, Cooldown, Stale, Lost, Warps, Dropped, LostTotal, Snapbacks;
+    internal byte Phase, Awaiting, Late, Warping, ReleasePending, Reported;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustCaptureEndPlan
+{
+    internal byte WarpBeforeRelease;
+    internal byte ReleaseGrab;
+    internal byte RestoreCursor;
+    internal int ShowValue;
+    internal byte WarpAfterRelease;
 }
 
 [StructLayout(LayoutKind.Sequential)]
@@ -94,6 +104,14 @@ public static unsafe partial class RustHost
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_pointer_track_size(RustPointerTrack* st, int w, int h);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_pointer_track_arm_release_warp(RustPointerTrack* st, int rx, int ry);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_pointer_capture_plan_end(
+        byte ownTrack, byte wasActive, byte hasRestorePos, byte stillHeldAfter, byte wasHeld, int wantShown,
+        RustCaptureEndPlan* @out);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_pointer_track_feed(
@@ -238,6 +256,26 @@ public static unsafe partial class RustHost
     internal static void PointerTrackSize(ref RustPointerTrack st, int w, int h)
     {
         fixed (RustPointerTrack* p = &st) cxrs_pointer_track_size(p, w, h);
+    }
+
+    internal static void PointerTrackArmReleaseWarp(ref RustPointerTrack st, int rx, int ry)
+    {
+        fixed (RustPointerTrack* p = &st) cxrs_pointer_track_arm_release_warp(p, rx, ry);
+    }
+
+    internal static RustCaptureEndPlan PointerCapturePlanEnd(
+        bool ownTrack, bool wasActive, bool hasRestorePos, bool stillHeldAfter, bool wasHeld, int wantShown)
+    {
+        RustCaptureEndPlan plan = default;
+        cxrs_pointer_capture_plan_end(
+            ownTrack ? (byte)1 : (byte)0,
+            wasActive ? (byte)1 : (byte)0,
+            hasRestorePos ? (byte)1 : (byte)0,
+            stillHeldAfter ? (byte)1 : (byte)0,
+            wasHeld ? (byte)1 : (byte)0,
+            wantShown,
+            &plan);
+        return plan;
     }
 
     internal static bool PointerTrackFeed(
