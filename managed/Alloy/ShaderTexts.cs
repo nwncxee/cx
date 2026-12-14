@@ -13,7 +13,10 @@ internal static class ShaderTexts
     internal static string Lib(string src, ExtenderLog? log, string what)
     {
         string c = ShaderSource.Content(src, log);
-        if (ReferenceEquals(c, src) || RendererContract.BlocksSafe(src, c)) return c;
+        // A lit pair has already applied its library overrides. Reapplying one may produce a
+        // different string object with exactly the same contents. Its fallback is that same text.
+        if (string.Equals(c, src, System.StringComparison.Ordinal)) return src;
+        if (RendererContract.BlocksSafe(src, c)) return c;
         log?.Info($"{what}: a library override .shd reads a uniform block's terms outside the block -- using the embedded libraries");
         return src;
     }
@@ -30,17 +33,26 @@ internal static class ShaderTexts
     internal static bool Pair(string vsRef, string vs, string fsRef, string fs, ExtenderLog? log, string what,
                               out string vsSource, out string fsSource, out bool stagesStock)
     {
-        // a dumped stage keeps its brackets, so a library override still reaches an overridden stage
-        string? ovs = ShaderResource.Override(vsRef, log), ofs = ShaderResource.Override(fsRef, log);
-        vsSource = ShaderSource.Content(ovs ?? vs, log); fsSource = ShaderSource.Content(ofs ?? fs, log);
-        if (RendererContract.BlocksSafe(vs, vsSource) && RendererContract.BlocksSafe(fs, fsSource))
-        {
-            stagesStock = ovs == null && ofs == null;
+        (vsSource, fsSource, stagesStock) = ReadPair(vsRef, vs, fsRef, fs, log);
+        if (ValidPair(vs, fs, vsSource, fsSource, log, what))
             return ReferenceEquals(vsSource, vs) && ReferenceEquals(fsSource, fs);
-        }
-        log?.Info($"{what}: an override .shd reads a uniform block's terms outside the block -- building the embedded default");
         vsSource = vs; fsSource = fs;
         stagesStock = true;
         return true;
+    }
+
+    internal static (string Vs, string Fs, bool Stock) ReadPair(string vsRef, string vs, string fsRef, string fs,
+                                                                ExtenderLog? log)
+    {
+        // A stage override can itself carry library brackets.
+        string? ovs = ShaderResource.Override(vsRef, log), ofs = ShaderResource.Override(fsRef, log);
+        return (ShaderSource.Content(ovs ?? vs, log), ShaderSource.Content(ofs ?? fs, log), ovs == null && ofs == null);
+    }
+
+    internal static bool ValidPair(string vs, string fs, string vsSource, string fsSource, ExtenderLog? log, string what)
+    {
+        if (RendererContract.BlocksSafe(vs, vsSource) && RendererContract.BlocksSafe(fs, fsSource)) return true;
+        log?.Info($"{what}: an override .shd reads a uniform block's terms outside the block -- building the embedded default");
+        return false;
     }
 }

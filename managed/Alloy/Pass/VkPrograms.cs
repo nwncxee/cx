@@ -257,6 +257,29 @@ internal static class VkPrograms
     /// build compiles.</summary>
     internal static (string Vs, string Fs) LitPair(ExtenderLog? log) => LitTexts(log, "VkPrograms content lit pair");
 
+    // One entry owned by the content registry. Always resolve overrides first, including absent,
+    // recently edited, and nested libraries. Only identical resolved text may reuse validation and
+    // the bindless rewrite. No per-material facts, parameters or translated variants are shared.
+    internal sealed record CheckedLit(string EmbeddedVs, string EmbeddedFs, string Vs, string Fs, string BoundFs);
+
+    internal static (string Vs, string Fs) ReuseLitPair(ExtenderLog? log, ref CheckedLit? previous)
+    {
+        string embV = ShaderStages.Source(AlloyRenderer.ShdLitVs);
+        string embF = ShaderStages.Source(AlloyRenderer.ShdLitFs);
+        var (v, f, stock) = ShaderTexts.ReadPair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF, log);
+        if (stock && previous is { } hit && ReferenceEquals(embV, hit.EmbeddedVs) && ReferenceEquals(embF, hit.EmbeddedFs)
+            && v == hit.Vs && f == hit.Fs)
+            return (hit.Vs, hit.BoundFs);
+
+        previous = null;
+        if (!ShaderTexts.ValidPair(embV, embF, v, f, log, "VkPrograms content lit pair"))
+            return (embV, AlloyRenderer.BindlessFs(embV, embF));
+        if (!stock) return (v, f);
+        string bound = AlloyRenderer.BindlessFs(v, f);
+        if (v.Length + f.Length <= 1024 * 1024) previous = new(embV, embF, v, f, bound);
+        return (v, bound);
+    }
+
     /// <summary>Run the vanilla splice over a content pair's spliced texts, as <see cref="ContentText"/> will: it
     /// translates the pair's halves, and the build reads its facts off that translation.</summary>
     internal static void Splice(string vs, string fs, ExtenderLog? log, string what)

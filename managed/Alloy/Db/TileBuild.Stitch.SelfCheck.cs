@@ -51,7 +51,10 @@ public static partial class TileBuildCheck
 
             int tA = TileBuild.Place(default, modA, TileBuild.CellPos(1, 1, 0), orient: 0, border: 0);
             int tB = TileBuild.Place(default, modB, TileBuild.CellPos(2, 1, 0), orient: 1, border: 0);
+            TileBuild.StitchDue(waitForNeighbors: true);
+            check.Expect(TileBuild.PendingStitchesForCheck == 2, "Two incomplete cells wait during a viewless area load");
             TileBuild.StitchDue();
+            check.Expect(TileBuild.PendingStitchesForCheck == 0, "The first view drains incomplete cells before drawing");
 
             int pA = FirstStitchMeshPart(tA);
             int pB = FirstStitchMeshPart(tB);
@@ -144,7 +147,8 @@ public static partial class TileBuildCheck
 
             int tFlatA = TileBuild.Place(default, modFlat, TileBuild.CellPos(5, 5, 0), orient: 0, border: 0);
             TileBuild.Place(default, modFlat, TileBuild.CellPos(6, 5, 0), orient: 0, border: 0);
-            TileBuild.StitchDue();
+            for (int pass = 0; pass < 7; pass++) TileBuild.StitchDue(waitForNeighbors: true);
+            check.Expect(TileBuild.PendingStitchesForCheck == 0, "Sparse areas finish even without a view or further arrivals");
 
             int pFlatA = FirstStitchMeshPart(tFlatA);
             check.Expect(SceneDb.PartRecipe[pFlatA] < 0 || !DrawRecipe.IsDynamic(SceneDb.PartRecipe[pFlatA]),

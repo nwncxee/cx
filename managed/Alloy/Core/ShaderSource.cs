@@ -202,8 +202,14 @@ internal static class ShaderSource
             int close = src.IndexOf(end, eol, StringComparison.Ordinal);
             if (close < 0) break;
             int after = close + end.Length;
-            string inner = src[(eol + 1)..close];
             string? over = lookup(r);
+            // Do the lookup even for leaves so a changed override takes effect on the next build.
+            // Most brackets are untouched leaves. Avoid slicing potentially large library bodies.
+            if (over == null && !src.AsSpan(eol + 1, close - eol - 1).Contains(LibMark, StringComparison.Ordinal))
+            {
+                pos = after;
+                continue;
+            }
             string candidate;
             if (over != null)
             {
@@ -213,12 +219,12 @@ internal static class ShaderSource
             }
             else
             {
-                candidate = inner;
+                candidate = src[(eol + 1)..close];
             }
             string body = ContentCore(candidate, lookup, depth + 1, ref budget);
             if (budget.Exceeded) return src;
             pos = after;
-            if (over == null && ReferenceEquals(body, inner)) continue;
+            if (over == null && ReferenceEquals(body, candidate)) continue;
             int prefixLen = eol + 1 - copied;
             int addLen = prefixLen + body.Length + (body.EndsWith('\n') ? 0 : 1) + end.Length;
             if ((sb?.Length ?? 0) > MaxExpandedChars - addLen) { budget.Exceeded = true; return src; }
@@ -310,6 +316,13 @@ internal static class ShaderSource
             || !swapped.StartsWith(lit[..lit.IndexOf(LibMark + "cx_fogmix\n", StringComparison.Ordinal)], StringComparison.Ordinal)
             || !swapped.EndsWith(lit[(lit.IndexOf(EndMark + "cx_fogmix\n", StringComparison.Ordinal))..], StringComparison.Ordinal))
             bad.Add("the library swap (Content)");
+        const string leaf = "//@cx-lib cx_leaf\nold\n//@cx-end cx_leaf\n";
+        string nested = "//@cx-lib cx_outer\n" + leaf + "//@cx-end cx_outer\n" + leaf;
+        int visits = 0;
+        string same = Content(nested, _ => { visits++; return null; });
+        string changed = Content(nested, r => r == "cx_leaf" ? "new" : null);
+        if (!ReferenceEquals(same, nested) || visits != 3 || changed != nested.Replace("old", "new"))
+            bad.Add("nested and sibling libraries must both see a late leaf override");
         // exponential include/library bomb hits the expansion budget and falls back cleanly
         string bomb = string.Concat(System.Linq.Enumerable.Repeat("#include \"cx_fogmix.glsl\"\n", 8));
         string bombRes = Content(lit, r => r == "cx_fogmix" ? bomb : null, 0);

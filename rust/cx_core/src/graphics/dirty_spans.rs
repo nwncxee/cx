@@ -4,8 +4,8 @@ use vstd::prelude::*;
 pub const CAP: usize = 32;
 
 /// Half-open dirty element spans `[from, to)` pending upload to a device buffer.
-/// Merges into the first overlapping/touching span, and collapses to a single
-/// bounding span past `CAP`: more bytes than needed, never fewer.
+/// Merges into the first overlapping/touching span, or extends the nearest
+/// span past `CAP` so distant unchanged regions need no upload.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DirtySpans {
@@ -126,35 +126,42 @@ impl DirtySpans {
             return;
         }
 
-        let mut lo = from;
-        let mut hi = to;
+        // At capacity, extend the closest existing span. Retain the other gaps: they
+        // can cover most of a large vertex buffer even when very little has changed.
+        let mut nearest: usize = 0;
+        let mut gap = i64::MAX;
         let mut k: usize = 0;
         while k < n {
             #[cfg(verus_keep_ghost)]
             verus_builtin_macros::verus_proof_expr!({
                 verus_builtin::invariant([
                     k <= n,
+                    nearest < n,
                     n == self.n as usize,
                     self.wf(),
-                    lo <= from,
-                    hi >= to,
                     from < to,
-                    forall|j: int| 0 <= j < k as int ==> lo <= self.from[j] && self.to[j] <= hi,
                     *self == *old(self),
                 ]);
                 verus_builtin::decreases(n - k);
             });
-            if self.from[k] < lo {
-                lo = self.from[k];
-            }
-            if self.to[k] > hi {
-                hi = self.to[k];
+            // Widen before subtracting. A valid interval can start at i32::MIN.
+            let distance = if self.to[k] < from {
+                from as i64 - self.to[k] as i64
+            } else {
+                self.from[k] as i64 - to as i64
+            };
+            if distance < gap {
+                nearest = k;
+                gap = distance;
             }
             k += 1;
         }
-        self.from[0] = lo;
-        self.to[0] = hi;
-        self.n = 1;
+        if from < self.from[nearest] {
+            self.from[nearest] = from;
+        }
+        if to > self.to[nearest] {
+            self.to[nearest] = to;
+        }
         #[cfg(verus_keep_ghost)]
         proof! {
             assert forall|x: int| old(self).covers(x) implies self.covers(x) by {
@@ -162,10 +169,10 @@ impl DirtySpans {
                     0 <= j < (old(self).n as int)
                         && old(self).from[j] <= x
                         && x < old(self).to[j];
-                assert(self.from[0] <= x && x < self.to[0]);
+                assert(self.from[j] <= x && x < self.to[j]);
             }
             assert forall|x: int| from <= x && x < to implies self.covers(x) by {
-                assert(self.from[0] <= x && x < self.to[0]);
+                assert(self.from[nearest as int] <= x && x < self.to[nearest as int]);
             }
         }
     }
@@ -242,7 +249,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn merges_touching_and_collapses_past_cap() {
+    fn merges_touching_and_preserves_distant_gaps_past_cap() {
         let mut s = DirtySpans::new();
         s.add(10, 20);
         s.add(20, 30);
@@ -255,8 +262,39 @@ mod tests {
         }
         assert_eq!(s.n, CAP as u32);
         s.add(1000, 1005);
-        assert_eq!(s.n, 1);
-        assert_eq!((s.from[0], s.to[0]), (0, 1005));
+        assert_eq!(s.n, CAP as u32);
+        assert_eq!((s.from[31], s.to[31]), (310, 1005));
+        s.add(18, 19);
+        assert_eq!((s.from[2], s.to[2]), (18, 25));
+        s.add(i32::MIN, i32::MIN + 1);
+        s.add(i32::MAX - 1, i32::MAX);
+        assert_eq!(s.from[0], i32::MIN);
+        assert_eq!(s.to[31], i32::MAX);
+    }
+
+    #[test]
+    fn sparse_uploads_keep_all_changes_and_retry_exactly_the_refused_ranges() {
+        let mut s = DirtySpans::new();
+        let mut touched = [false; 8192];
+        for i in 0..400 {
+            let start = (i * 181) % 8184;
+            s.add(start, start + 7);
+            touched[start as usize..start as usize + 7].fill(true);
+        }
+        let mut covered = [false; 8192];
+        let mut retry = Vec::new();
+        for i in 0..s.n as usize {
+            covered[s.from[i] as usize..s.to[i] as usize].fill(true);
+            if i % 3 == 2 {
+                s.keep(retry.len(), i);
+                retry.push((s.from[i], s.to[i]));
+            }
+        }
+        assert!(touched.iter().zip(covered).all(|(&a, b)| !a || b));
+        s.cut(retry.len() as u32);
+        for (i, pair) in retry.into_iter().enumerate() {
+            assert_eq!((s.from[i], s.to[i]), pair);
+        }
     }
 
     #[test]
