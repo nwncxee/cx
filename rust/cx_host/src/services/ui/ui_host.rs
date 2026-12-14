@@ -13,7 +13,7 @@ use cx_core::ui::host::{
     gui_scale_sync, resize_schedule_step, resize_target_width, ttf_bake_params_valid_bits,
     ttf_guard_decision, ttf_resource_size_valid,
 };
-use cx_core::formats::var_font::sfnt_validate_untrusted_for_stb;
+use cx_core::formats::var_font::sfnt_validate_untrusted_font;
 
 use crate::engine::builds;
 use crate::platform::clock::{monotonic_ticks, tick_frequency};
@@ -475,6 +475,7 @@ unsafe extern "C" fn on_aurora_ttf_load(
     let mut has_res = false;
     let mut sfnt_ok = false;
     let mut res_size = 0i32;
+    let mut res_tag = 0u32;
 
     if self_ptr != 0 && can_val {
         let sym_ptr = TTF_RES_MAN_SYM.load(Ordering::Acquire);
@@ -499,7 +500,10 @@ unsafe extern "C" fn on_aurora_ttf_load(
                         size as usize,
                     )
                 };
-                sfnt_validate_untrusted_for_stb(slice)
+                if slice.len() >= 4 {
+                    res_tag = u32::from_be_bytes([slice[0], slice[1], slice[2], slice[3]]);
+                }
+                sfnt_validate_untrusted_font(slice)
             } else {
                 false
             };
@@ -514,7 +518,7 @@ unsafe extern "C" fn on_aurora_ttf_load(
             unsafe {
                 refuse_ttf(
                     out_data,
-                    &format!("TTF resource failed SFNT validation ({res_size} bytes)"),
+                    &format!("TTF resource failed SFNT validation ({res_size} bytes, tag=0x{res_tag:08x})"),
                 )
             };
             return;

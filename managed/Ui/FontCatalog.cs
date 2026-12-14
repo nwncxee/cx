@@ -254,8 +254,9 @@ internal static unsafe class Sfnt
             return VarFontNative.cxrs_sfnt_validate_for_stb(p, (nuint)b.Length, index) != 0;
     }
 
-    /// <summary>The check for font bytes a hak, the module or NWSync can supply: <see cref="ValidateForStb(byte[], int)"/>
-    /// narrowed to a single TrueType-outline font. A collection or a CFF font is refused.</summary>
+    /// <summary>The check for font bytes a hak, the module, NWSync, or a local override can supply:
+    /// <see cref="ValidateForStb(byte[], int)"/> narrowed to a single TrueType or OpenType/CFF v1 font at offset 0,
+    /// with full CFF structure/CharString validation and glyph budgets. Collections and CFF2 are refused.</summary>
     internal static bool ValidateUntrustedForStb(byte[]? b)
     {
         if (b == null || b.Length < 12 || b.Length > MaxFontBytes) return false;

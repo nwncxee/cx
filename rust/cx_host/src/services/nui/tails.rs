@@ -249,6 +249,15 @@ unsafe fn guard_ttf_datablock(ret: isize, res_type: u16) {
             core::slice::from_raw_parts(data_ptr, used)
         });
     if !valid {
+        let tag = if !data_ptr.is_null() && used >= 4 && used <= alloc {
+            let hdr = unsafe { core::slice::from_raw_parts(data_ptr, 4) };
+            u32::from_be_bytes([hdr[0], hdr[1], hdr[2], hdr[3]])
+        } else {
+            0
+        };
+        crate::runtime::log::global_always(&alloc::format!(
+            "NuiTails: refused CExoResMan::Get .ttf resource ({used} bytes, tag=0x{tag:08x}) -- failed SFNT validation"
+        ));
         unsafe { *db_slot = core::ptr::null(); }
     }
 }
