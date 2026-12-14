@@ -9,8 +9,9 @@ use cx_core::services::chat::{
     StoreRingState, TellDecision, chat_fade_alpha, chat_mode_of, choose_next_store_source,
     classify_markup_u16, clean_name_u16, completer_step_index, filed_channel,
     find_completion_token_u16, line_matches_filter, lookup_snippet_u16, match_candidates_u16,
-    parse_chat_command_u16, parse_color_runs_u16, parse_snippet_u16, resolve_tell_target_kind,
-    ring_slot_back, route_tell, should_notify, tell_tab_unread, truncate_notify_u16, wrap_runes,
+    parse_chat_command_u16, parse_color_runs_u16, parse_console_command_u16, parse_snippet_u16,
+    resolve_tell_target_kind, ring_slot_back, route_tell, should_notify, tell_tab_unread,
+    truncate_notify_u16, wrap_runes,
 };
 use cx_core::services::chat_voice::{
     VoicePanelCore, VoicePanelSnapshot, VoicePressResult, VoiceReleaseResult,
@@ -441,6 +442,36 @@ pub unsafe extern "C" fn cxrs_chat_parse_command_u16(
     }
     let s = unsafe { slice_u16_or_empty(src, src_len) };
     unsafe { *out = parse_chat_command_u16(s) };
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chat_parse_console_u16(
+    src: *const u16,
+    src_len: usize,
+    out_start: *mut u32,
+    out_len: *mut u32,
+) -> u8 {
+    let s = unsafe { slice_u16_or_empty(src, src_len) };
+    let Some(cmd) = parse_console_command_u16(s) else {
+        return 0;
+    };
+    if !out_start.is_null() {
+        unsafe { *out_start = 2 };
+    }
+    if !out_len.is_null() {
+        unsafe { *out_len = cmd.len() as u32 };
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_chat_run_console_utf8(cmd: *const u8, cmd_len: usize) -> u8 {
+    let bytes = if cmd.is_null() || cmd_len == 0 {
+        &[]
+    } else {
+        unsafe { core::slice::from_raw_parts(cmd, cmd_len) }
+    };
+    u8::from(chat::run_console_command(bytes))
 }
 
 #[unsafe(no_mangle)]
@@ -1179,6 +1210,11 @@ mod tests {
             assert_eq!(cxrs_voice_menu_init(ptr::null_mut(), ptr::null_mut(), 0), 0);
             cxrs_chat_route_tell(0, 0, 1, -1, -1, 0, ptr::null_mut());
             cxrs_chat_parse_command_u16(ptr::null(), 0, ptr::null_mut());
+            assert_eq!(
+                cxrs_chat_parse_console_u16(ptr::null(), 0, ptr::null_mut(), ptr::null_mut()),
+                0
+            );
+            assert_eq!(cxrs_chat_run_console_utf8(ptr::null(), 0), 0);
             cxrs_chat_classify_markup_u16(ptr::null(), 0, ptr::null_mut(), 0);
             assert_eq!(cxrs_chat_parse_snippet_u16(ptr::null(), 0, ptr::null_mut()), 0);
             cxrs_chat_completer_token_u16(ptr::null(), 0, 0, ptr::null_mut());
@@ -1259,6 +1295,19 @@ mod tests {
             assert_eq!(parsed.channel, 2);
             assert_eq!(parsed.rest_start, 3);
             assert_eq!(parsed.rest_len, 5);
+
+            let con: Vec<u16> = "##DebugMode 1".encode_utf16().collect();
+            let (mut c_start, mut c_len) = (0u32, 0u32);
+            assert_eq!(
+                cxrs_chat_parse_console_u16(con.as_ptr(), con.len(), &mut c_start, &mut c_len),
+                1
+            );
+            assert_eq!((c_start, c_len), (2, 11));
+            let non_con: Vec<u16> = "#DebugMode 1".encode_utf16().collect();
+            assert_eq!(
+                cxrs_chat_parse_console_u16(non_con.as_ptr(), non_con.len(), &mut c_start, &mut c_len),
+                0
+            );
         }
     }
 }

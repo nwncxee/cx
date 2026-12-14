@@ -11,13 +11,15 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::services::chat::{
-    ChatAnimState, NO_MINOR, TellEchoLedger, TypingLatch, filed_channel,
+    CH_FLAG_CONSOLE, ChatAnimState, MAX_CONSOLE_REPLY_BYTES, NO_MINOR, TellEchoLedger, TypingLatch,
+    filed_channel, format_console_reply_bytes, prepare_console_cmd_bytes,
 };
 
 #[cfg(target_os = "windows")]
 use crate::engine::engine_gen::views::{CGuiInGameChatPrompt, CGuiInGameChatWindow};
-use crate::engine::engine_gen::views::CNWCPlayer;
+use crate::engine::engine_gen::views::{CClientExoApp, CGuiInGame, CNWCPlayer};
 use crate::engine::engine_gen::{SymId, fns};
+use crate::platform::native::OwnedExoString;
 use crate::runtime::service::HostContext;
 use crate::services::{read_slot, read_trampoline, store_opt_fn, store_trampoline};
 use crate::platform::sync::SpinMutex;
@@ -401,7 +403,118 @@ pub fn init(
     let _ = unsafe { ctx.hooks.install_prep_chat_prompt_for_tell(on_open_tell) };
     let _ = unsafe { ctx.hooks.install_chat_prompt_set_focus(on_open_set_focus) };
 
+    // 5. Probe FuncInterp once for diagnostic visibility (resolved lazily on ## submit).
+    if ctx.symbols.resolve(ctx.builds, SymId::FuncInterp) > 0 {
+        ctx.log
+            .info("ChatService: console commands active (## -> FuncInterp)");
+    } else {
+        ctx.log
+            .info("ChatService: console commands unavailable (FuncInterp unresolved)");
+    }
+
     tap_ok
+}
+
+/// Append one engine `CExoString` to `CGuiInGame::AppendToMsgBuffer` on the console channel
+/// (`0x1000_0000`, `GUIINGAME_MESSAGE_CONSOLE`), handling SysV vs Win64 `CResRef` and
+/// by-value `CExoString` destruction rules.
+///
+/// # Safety
+/// `gui_ptr` must be a live `CGuiInGame*` and `append_addr` must be the resolved address of
+/// `CGuiInGame::AppendToMsgBuffer`.
+pub(crate) unsafe fn append_console_exo(gui_ptr: isize, append_addr: isize, exo: OwnedExoString) {
+    #[cfg(target_os = "windows")]
+    {
+        let append: AppendMsgWinFn = unsafe {
+            core::mem::transmute::<*const (), AppendMsgWinFn>(
+                core::ptr::with_exposed_provenance::<()>(append_addr as usize),
+            )
+        };
+        let resref = [0u8; 32];
+        unsafe { append(gui_ptr, exo.as_isize(), CH_FLAG_CONSOLE, 0, 0, resref.as_ptr()) };
+        exo.drop_shell_only();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let append: AppendMsgSysVFn = unsafe {
+            core::mem::transmute::<*const (), AppendMsgSysVFn>(
+                core::ptr::with_exposed_provenance::<()>(append_addr as usize),
+            )
+        };
+        unsafe {
+            append(
+                gui_ptr,
+                exo.as_isize(),
+                CH_FLAG_CONSOLE,
+                0,
+                0,
+                CResRef24 { a: 0, b: 0, c: 0 },
+            )
+        };
+        drop(exo);
+    }
+}
+
+/// Walk `*g_pAppManager -> CClientExoApp::Internal -> InGameGui` without introducing a global static.
+unsafe fn live_in_game_gui() -> CGuiInGame {
+    let sym = crate::engine::symbols::resolve_sym(SymId::AppManager);
+    if sym <= 0 {
+        return CGuiInGame::new(0);
+    }
+    let mgr = unsafe {
+        core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(sym as usize))
+    };
+    if mgr == 0 {
+        return CGuiInGame::new(0);
+    }
+    let app = unsafe {
+        core::ptr::read_unaligned(core::ptr::with_exposed_provenance::<isize>(mgr as usize))
+    };
+    if app == 0 {
+        return CGuiInGame::new(0);
+    }
+    let internal = unsafe { CClientExoApp::new(app).internal() };
+    if internal.is_null() {
+        return CGuiInGame::new(0);
+    }
+    unsafe { internal.in_game_gui() }
+}
+
+/// Core console-command pipeline parameterized by `func_interp` and reply emitter for unit/Miri testing.
+fn run_console_command_with<F: FnOnce(&[u8])>(
+    cmd_utf8: &[u8],
+    func_interp: fns::FuncInterpFn,
+    emit: F,
+) {
+    let raw = crate::platform::native::engine_bytes(cmd_utf8);
+    let mut cmd_buf = prepare_console_cmd_bytes(&raw);
+    let reply_ptr = unsafe { func_interp(cmd_buf.as_mut_ptr()) };
+    let (reply_raw, _) =
+        unsafe { crate::platform::native::c_chars(reply_ptr.cast_const(), MAX_CONSOLE_REPLY_BYTES) };
+    let formatted = format_console_reply_bytes(reply_raw);
+    emit(&formatted);
+}
+
+/// Execute a `##`-prefixed console command (payload after `##`, UTF-8) via `FuncInterp` and echo
+/// `"**Console**: <result>"` through `CGuiInGame::AppendToMsgBuffer` on `GUIINGAME_MESSAGE_CONSOLE`
+/// (`0x1000_0000`), matching vanilla `CGuiInGameChatPrompt::ParseChatString` while avoiding vanilla's
+/// null-pointer crash on bare `##`. Returns `true` when `FuncInterp` ran, `false` when unresolved.
+pub fn run_console_command(cmd_utf8: &[u8]) -> bool {
+    let Some(func_interp) = fns::func_interp() else {
+        crate::runtime::log::global_info(
+            "[chat] console command dropped: FuncInterp symbol unresolved",
+        );
+        return false;
+    };
+    run_console_command_with(cmd_utf8, func_interp, |formatted| {
+        let gui = unsafe { live_in_game_gui() };
+        let append_addr = crate::engine::symbols::resolve_sym(SymId::AppendToMsgBuffer);
+        if !gui.is_null() && append_addr > 0 {
+            let exo = OwnedExoString::new_raw(formatted);
+            unsafe { append_console_exo(gui.ptr, append_addr, exo) };
+        }
+    });
+    true
 }
 
 /// Current latched server chat minor (`NO_MINOR` = -1 outside `HandleServerToPlayerChat`).
@@ -511,5 +624,58 @@ mod tests {
         tell_sent(&alice, &hi);
         assert_eq!(tell_take_echo(&echo).as_deref(), Some(alice.as_slice()));
         tell_clear();
+    }
+
+    unsafe extern "C" fn fake_func_interp_echo(cmd: *mut u8) -> *mut u8 {
+        assert!(!cmd.is_null(), "FuncInterp must never receive NULL");
+        // SAFETY: `prepare_console_cmd_bytes` guarantees a NUL-terminated buffer.
+        let (bytes, _) = unsafe { crate::platform::native::c_chars(cmd.cast_const(), 8192) };
+        if bytes.is_empty() {
+            b"Function  not found\0".as_ptr().cast_mut()
+        } else if bytes == b"DebugMode 1" {
+            b"Entered Debug Mode\0".as_ptr().cast_mut()
+        } else {
+            cmd
+        }
+    }
+
+    unsafe extern "C" fn fake_func_interp_null(cmd: *mut u8) -> *mut u8 {
+        assert!(!cmd.is_null());
+        core::ptr::null_mut()
+    }
+
+    #[test]
+    fn run_console_command_pipeline_formats_and_bounds_under_miri() {
+        let mut emitted = Vec::new();
+        run_console_command_with(b"DebugMode 1", fake_func_interp_echo, |out| {
+            emitted = out.to_vec();
+        });
+        assert_eq!(emitted, b"**Console**: Entered Debug Mode");
+
+        // Bare ## -> empty payload still passes a valid NUL-terminated "" buffer, never NULL.
+        run_console_command_with(b"", fake_func_interp_echo, |out| {
+            emitted = out.to_vec();
+        });
+        assert_eq!(emitted, b"**Console**: Function  not found");
+
+        // Null return pointer from FuncInterp -> "**Console**: " without dereferencing null.
+        run_console_command_with(b"dm_god", fake_func_interp_null, |out| {
+            emitted = out.to_vec();
+        });
+        assert_eq!(emitted, b"**Console**: ");
+
+        // Oversized input is capped to MAX_CONSOLE_CMD_BYTES before FuncInterp sees it.
+        let huge = alloc::vec![b'a'; cx_core::services::chat::MAX_CONSOLE_CMD_BYTES + 500];
+        run_console_command_with(&huge, fake_func_interp_echo, |out| {
+            emitted = out.to_vec();
+        });
+        assert_eq!(
+            emitted.len(),
+            cx_core::services::chat::CONSOLE_REPLY_PREFIX.len()
+                + cx_core::services::chat::MAX_CONSOLE_CMD_BYTES
+        );
+
+        // Without an engine binary loaded, FuncInterp is unresolved and returns false safely.
+        assert!(!run_console_command(b"DebugMode 1"));
     }
 }

@@ -63,6 +63,7 @@ global using unsafe SendChatTellFn = delegate* unmanaged<nint, nint, nint, void>
 global using unsafe SendChatTellIdFn = delegate* unmanaged<nint, uint, nint, void>;
 global using unsafe SendChatPartyFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe SendChatDMFn = delegate* unmanaged<nint, nint, void>;
+global using unsafe FuncInterpFn = delegate* unmanaged<byte*, byte*>;
 global using unsafe GetPlayerByPlayerNameFn = delegate* unmanaged<nint, nint, nint>;
 global using unsafe GetPlayerByCreatureNameFn = delegate* unmanaged<nint, nint, nint>;
 global using unsafe UpdateMouseCursorAppearanceFn = delegate* unmanaged<nint, int, void>;
@@ -5432,6 +5433,10 @@ public static unsafe class EngineFn
     private static bool _SendChatDMDone;
     /// <inheritdoc cref="SymbolMap.SendChatDM"/>
     public static SendChatDMFn SendChatDM => (SendChatDMFn)(_SendChatDMDone ? _SendChatDM : Resolve(ref _SendChatDM, ref _SendChatDMDone, SymbolMap.SendChatDM));
+    private static IntPtr _FuncInterp;
+    private static bool _FuncInterpDone;
+    /// <inheritdoc cref="SymbolMap.FuncInterp"/>
+    public static FuncInterpFn FuncInterp => (FuncInterpFn)(_FuncInterpDone ? _FuncInterp : Resolve(ref _FuncInterp, ref _FuncInterpDone, SymbolMap.FuncInterp));
     private static IntPtr _GetPlayerByPlayerName;
     private static bool _GetPlayerByPlayerNameDone;
     /// <inheritdoc cref="SymbolMap.GetPlayerByPlayerName"/>
@@ -8144,6 +8149,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.SendChatDM"/>; returns the slot holding the next layer, or null.</summary>
     public static SendChatDMFn* ChainSendChatDM(this HookService h, SendChatDMFn handler, int priority) =>
         (SendChatDMFn*)h.Chain(SymbolMap.SendChatDM, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.FuncInterp"/>; returns the original, or null.</summary>
+    public static FuncInterpFn InstallFuncInterp(this HookService h, FuncInterpFn handler) =>
+        (FuncInterpFn)h.Install(SymbolMap.FuncInterp, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.FuncInterp"/>; returns the slot holding the next layer, or null.</summary>
+    public static FuncInterpFn* ChainFuncInterp(this HookService h, FuncInterpFn handler, int priority) =>
+        (FuncInterpFn*)h.Chain(SymbolMap.FuncInterp, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.GetPlayerByPlayerName"/>; returns the original, or null.</summary>
     public static GetPlayerByPlayerNameFn InstallGetPlayerByPlayerName(this HookService h, GetPlayerByPlayerNameFn handler) =>
         (GetPlayerByPlayerNameFn)h.Install(SymbolMap.GetPlayerByPlayerName, (IntPtr)handler);
