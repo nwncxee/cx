@@ -314,6 +314,92 @@ internal static class MapSelfCheck
             var mSq = mm.OuterMargins(mm.Size);
             check.Expect(mSq.Left == 0f && mSq.Right == 0f && mSq.Bottom == 0f && mSq.Top > 0f,
                          "square north-up minimap reserves top N badge margin while keeping sides and bottom flush");
+
+            // Info pill centers the area name when coords and clock are both off, and left-aligns when either joins it
+            bool savedCoords = MapKnobs.Coords.V;
+            string savedClock = MapKnobs.Clock.V;
+            try
+            {
+                MapKnobs.Shape.V = MapKnobs.ShapeCircle;
+                MapKnobs.LabelPos.V = MapKnobs.LabelAbove;
+                MapKnobs.MinimapSize.V = 210f;
+                MapKnobs.Lock.V = true;
+                mm.X = 100f; mm.Y = 100f;
+                mm.ComputeGeometry(1920, 1080);
+
+                var atlas = new CX.Ui.GlyphAtlas { LineHeight = 16, Ascent = 12 };
+                foreach (char ch in "Arcane Tower0123456789:, ·")
+                    atlas.SetTestGlyph(ch, 8f, 6, 10);
+                var pillSnap = new MapSnapshot
+                {
+                    Valid = true,
+                    AreaName = "Arcane",
+                    PlayerX = 12f,
+                    PlayerY = 34f,
+                    Hour = 9,
+                };
+                var vb = new CX.Ui.VertexBatch(atlas.SolidU, atlas.SolidV);
+                float s = CX.Ui.Metrics.Scale;
+                float px0 = mm.X + 4f * s;
+                float px1 = mm.X + mm.Size - 4f * s;
+                float nameW = CX.Ui.UiText.Measure(atlas, pillSnap.AreaName);
+                int nameVerts = pillSnap.AreaName.Length * 6;
+
+                MapKnobs.Coords.V = false;
+                MapKnobs.Clock.V = MapKnobs.ClockOff;
+                mm.DrawInfoPill(vb, CX.Ui.UiChrome.FlatOnly, atlas, pillSnap, unavailable: false, opacity: 1f, nowSec: 1.0);
+                float[] soloVerts = vb.ToArray();
+                int soloStart = (vb.VertexCount - nameVerts) * CX.Ui.VertexBatch.Floats;
+                float soloX = soloStart >= 0 && soloStart < soloVerts.Length ? soloVerts[soloStart] : -1f;
+                float expectedCenterX = RustHost.UiSnapCoord((px0 + px1 - nameW) * 0.5f, true);
+                check.Expect(soloStart >= 0 && MathF.Abs(soloX - expectedCenterX) < 0.5f,
+                             $"minimap header text centers when coords and clock are off (got {soloX}, expected {expectedCenterX})");
+
+                // Enabling clock or coords returns the title to left-aligned beside the right readout
+                MapKnobs.Clock.V = MapKnobs.ClockModule;
+                vb.Clear();
+                mm.DrawInfoPill(vb, CX.Ui.UiChrome.FlatOnly, atlas, pillSnap, unavailable: false, opacity: 1f, nowSec: 1.0);
+                float[] pairedVerts = vb.ToArray();
+                int pairedStart = (vb.VertexCount - nameVerts) * CX.Ui.VertexBatch.Floats;
+                float pairedX = pairedStart >= 0 && pairedStart < pairedVerts.Length ? pairedVerts[pairedStart] : -1f;
+                float expectedLeftX = RustHost.UiSnapCoord(px0 + 6f * s, true);
+                check.Expect(pairedStart >= 0 && MathF.Abs(pairedX - expectedLeftX) < 0.5f,
+                             $"minimap header text left-aligns when clock joins it (got {pairedX}, expected {expectedLeftX})");
+
+                // Coords-only also keeps the title left-aligned
+                MapKnobs.Clock.V = MapKnobs.ClockOff;
+                MapKnobs.Coords.V = true;
+                vb.Clear();
+                mm.DrawInfoPill(vb, CX.Ui.UiChrome.FlatOnly, atlas, pillSnap, unavailable: false, opacity: 1f, nowSec: 1.0);
+                float[] coordsVerts = vb.ToArray();
+                int coordsStart = (vb.VertexCount - nameVerts) * CX.Ui.VertexBatch.Floats;
+                float coordsX = coordsStart >= 0 && coordsStart < coordsVerts.Length ? coordsVerts[coordsStart] : -1f;
+                check.Expect(coordsStart >= 0 && MathF.Abs(coordsX - expectedLeftX) < 0.5f,
+                             $"minimap header text left-aligns when coords join it (got {coordsX}, expected {expectedLeftX})");
+
+                // Oversized solo title falls back to left-aligned clipping rather than overflowing left
+                MapKnobs.Coords.V = false;
+                pillSnap.AreaName = "Arcane Tower Arcane Tower Arcane Tower";
+                vb.Clear();
+                int preVerts = vb.VertexCount;
+                mm.DrawInfoPill(vb, CX.Ui.UiChrome.FlatOnly, atlas, pillSnap, unavailable: false, opacity: 1f, nowSec: 1.0);
+                var overflowLayout = RustHost.MapMinimapPillLayout(px0, px1, s, false, true, CX.Ui.UiText.Measure(atlas, pillSnap.AreaName), 0f);
+                check.Expect(overflowLayout.DrawName != 0 && MathF.Abs(overflowLayout.NameX - (px0 + 6f * s)) < 0.5f
+                             && vb.VertexCount > preVerts,
+                             $"oversized solo minimap title stays left-aligned at inner padding (nameX={overflowLayout.NameX})");
+
+                // Layout helper allocates nothing
+                AllocMark pillMark = AllocMark.Start();
+                for (int k = 0; k < 100; k++)
+                    _ = RustHost.MapMinimapPillLayout(px0, px1, s, false, true, nameW, 0f);
+                long pillAlloc = pillMark.Delta();
+                check.Expect(pillAlloc == 0, $"MapMinimapPillLayout allocates nothing ({pillAlloc} bytes)");
+            }
+            finally
+            {
+                MapKnobs.Coords.V = savedCoords;
+                MapKnobs.Clock.V = savedClock;
+            }
         }
         finally
         {

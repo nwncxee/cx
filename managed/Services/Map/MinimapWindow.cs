@@ -463,7 +463,7 @@ internal sealed class MinimapWindow
         }
     }
 
-    private void DrawInfoPill(VertexBatch b, Skin? skin, GlyphAtlas small, MapSnapshot snap, bool unavailable, float opacity, double nowSec)
+    internal void DrawInfoPill(VertexBatch b, Skin? skin, GlyphAtlas small, MapSnapshot snap, bool unavailable, float opacity, double nowSec)
     {
         float s = Metrics.Scale;
         float py0 = _pillY0;
@@ -495,20 +495,18 @@ internal sealed class MinimapWindow
         // Leave corner clearance only when the resize grabber occupies this end of the info pill
         bool showGrip = !MapKnobs.Lock.V && (_hoverReveal > 0.04f || _resizing);
         bool gripInPill = showGrip && (_gripTop == LabelAbove);
-        float leftPad = (gripInPill && _gripLeft) ? 14f * s : 0f;
-        float rightPad = (gripInPill && !_gripLeft) ? 14f * s : 0f;
-        float leftEdge = px0 + 6f * s + leftPad;
-        float rightEdge = px1 - 6f * s - rightPad;
         float rw = _pillRightText.Length > 0 ? UiText.Measure(small, _pillRightText) : 0f;
-        if (rw > 0f && rightEdge - rw > leftEdge + 12f * s)
-            UiText.Draw(b, small, _pillRightText, rightEdge - rw, textBase, Tx2, rightEdge + 2f * s, opacity);
 
         string titleOverride = MapPolicy.TitleOverride;
         string name = !string.IsNullOrEmpty(titleOverride) ? titleOverride
                     : (snap.Valid && !string.IsNullOrEmpty(snap.AreaName) ? snap.AreaName : "Map Unavailable");
-        float nameRight = (rw > 0f && rightEdge - rw > leftEdge + 12f * s) ? rightEdge - rw - 6f * s : rightEdge;
-        if (nameRight > leftEdge + 12f * s)
-            UiText.Draw(b, small, name, leftEdge, textBase, unavailable ? Tx2 : Tx, nameRight, opacity);
+        float nw = UiText.Measure(small, name);
+
+        CxMinimapPillLayout layout = RustHost.MapMinimapPillLayout(px0, px1, s, gripInPill, _gripLeft, nw, rw);
+        if (layout.DrawRight != 0)
+            UiText.Draw(b, small, _pillRightText, layout.RightX, textBase, Tx2, layout.RightClipX, opacity);
+        if (layout.DrawName != 0)
+            UiText.Draw(b, small, name, layout.NameX, textBase, unavailable ? Tx2 : Tx, layout.NameClipX, opacity);
     }
 
     private string FormatPillTooltip(MapSnapshot snap, bool unavailable, double nowSec)
