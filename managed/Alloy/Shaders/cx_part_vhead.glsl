@@ -17,7 +17,7 @@ out float vViewZ;
 out vec3 vWorld;
 out vec3 vNrm;
 out float vSoft;
-out vec3 vLight;            // #336: CxPartLight of ambient + sun + point at this vertex, never under 1; 1.0 when unlit
+out vec3 vLight;            // #336: CxPartLight of ambient + sun + point at this vertex (floored at 1.0 for untinted, 0.0 for m_isTinted); 1.0 when unlit
 flat out int vType;
 
 uniform int uLit;           // 0 = this draw is self-illuminated (additive, punch-through) or unlit

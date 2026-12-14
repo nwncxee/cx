@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CX.Alloy.Db;
 using CX.Engine;
 using CX.Framework;
 using CX.Graphics;
@@ -147,9 +148,10 @@ internal static unsafe partial class Particles
         check.Expect(ParticleVsHead.Contains("#define CX_CLUSTER_XY cxClusterXY")
           && ParticleVsMain.Contains("if (uLit != 0)") && ParticleVsMain.Contains("cxClusterXY = (cc.xy")
           && ParticleVsMain.Contains("CxClusteredDiffuse(") && ParticleVsMain.Contains("CxSunShadow(")
+          && ParticleVsMain.Contains("CxPartLight(") && ParticleVsMain.Contains("p.centre.w > 0.5")
           && AlloyLights.FragmentLib.Contains("#ifndef CX_CLUSTER_XY")
           && !ParticleFsMain.Contains("CxClusteredDiffuse(") && !ParticleFsMain.Contains("gl_FragCoord.xy - uTile"),
-          "the light rig runs per vertex, on a cluster tile the vertex stage computes from its own NDC");
+          "the light rig runs per vertex, on a cluster tile the vertex stage computes from its own NDC, passing m_isTinted via p.centre.w");
         check.Expect(AlloyLights.FragmentLib.Contains("vec3 CxClusteredDiffuse(")
           && AlloyLights.FragmentLib.Contains("vec3 CxLinear(")
           && AlloyLights.SunShadowLib.Contains("CxSunShadow(")
@@ -246,6 +248,7 @@ internal static unsafe partial class Particles
 
         VkUploadCheck(check);
         TintCheck(check);
+        TintedRecordCheck(check);
         RecordAllocatorCheck(check);
 
         log.Info(check.Ok ? "Particles.SelfCheck: passed" : "Particles.SelfCheck: FAILED");
@@ -497,6 +500,84 @@ internal static unsafe partial class Particles
         finally
         {
             ContextLost();
+        }
+    }
+
+    /// <summary>Verifies <see cref="BuildEmitter"/> routes <c>m_isTinted</c> to <see cref="ParticleRec.CentreW"/>
+    /// when <c>drawsLit</c> is true (without double-tinting on the CPU), applies CPU <see cref="SceneTint"/> when
+    /// <c>drawsLit</c> is false, and keeps untinted emitters at <c>CentreW == 0</c>.</summary>
+    private static void TintedRecordCheck(Checker check)
+    {
+        bool amb0 = FrameInputs.HasAreaAmbient, dif0 = FrameInputs.HasAreaDiffuse;
+        Vector3 ambWas = FrameInputs.AreaAmbient, difWas = FrameInputs.AreaDiffuse;
+        var ptBuf = stackalloc byte[0x80];
+        for (int i = 0; i < 0x80; i++) ptBuf[i] = 0;
+        IntPtr ptPtr = (IntPtr)ptBuf;
+        IntPtr* ptList = &ptPtr;
+        var mut = default(EmitMut);
+        mut.Pos = Vector3.Zero;
+        mut.Orient = new Quat { W = 1f };
+
+        int part = 0;
+        float partFadeWas = SceneDb.PartFade[part];
+        Vector4 objTintWas = SceneDb.ObjTint[0];
+        SceneDb.PartFade[part] = 1f;
+        SceneDb.ObjTint[0] = Vector4.One;
+        try
+        {
+            FrameInputs.BeginAreaLights(0);
+            FrameInputs.HasAreaAmbient = true;
+            FrameInputs.AreaAmbient = new Vector3(MathF.Pow(0.2f, AlloyLights.SrgbGamma));
+            FrameInputs.HasAreaDiffuse = false;
+
+            Emit slot = new() { Part = part, Ident = true, Parts = ptList, PartCount = 1 };
+            Emitter em = new()
+            {
+                Part = part,
+                Obj = new DbId(0),
+                Type = 2,
+                Life = 1.5f,
+                LifeInterp = 1,
+                Scale = 1f,
+                ColorStart = new Vector3(0.5f, 0.4f, 0.3f),
+                ColorEnd = new Vector3(0.5f, 0.4f, 0.3f),
+                AlphaStart = 0.7f,
+                AlphaEnd = 0f,
+                SizeStartX = 0.35f,
+                SizeEndX = 0.30f,
+                M = mut,
+                Tinted = true,
+            };
+
+            Span<ParticleRec> dst = stackalloc ParticleRec[1];
+            Vector4 camQ = new(1f, 0f, 0f, 0f);
+            int nLit = BuildEmitter(ref slot, in em, dst, 1, Vector3.UnitZ, camQ, Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ, drawsLit: true);
+            uint litCol = BitConverter.SingleToUInt32Bits(dst[0].Col);
+            uint litR = litCol & 0xffu;
+            check.Expect(nLit == 1 && dst[0].CentreW == 1f && litR == (uint)(long)(0.5f * ByteScale),
+                         $"lit m_isTinted emitter sets CentreW=1 and leaves CPU colour un-darkened (n={nLit}, w={dst[0].CentreW}, r={litR})");
+
+            int nUnlit = BuildEmitter(ref slot, in em, dst, 1, Vector3.UnitZ, camQ, Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ, drawsLit: false);
+            uint unlitCol = BitConverter.SingleToUInt32Bits(dst[0].Col);
+            uint unlitR = unlitCol & 0xffu;
+            uint wantDarkR = (uint)(long)(0.5f * 0.2f * ByteScale);
+            check.Expect(nUnlit == 1 && unlitR == wantDarkR,
+                         $"unlit m_isTinted emitter applies CPU SceneTint (n={nUnlit}, r={unlitR}, want={wantDarkR})");
+
+            em.Tinted = false;
+            int nPlain = BuildEmitter(ref slot, in em, dst, 1, Vector3.UnitZ, camQ, Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ, drawsLit: true);
+            check.Expect(nPlain == 1 && dst[0].CentreW == 0f,
+                         $"untinted emitter sets CentreW=0 so vertex lighting keeps the 1.0 floor (n={nPlain}, w={dst[0].CentreW})");
+        }
+        finally
+        {
+            SceneDb.PartFade[part] = partFadeWas;
+            SceneDb.ObjTint[0] = objTintWas;
+            FrameInputs.BeginAreaLights(0);
+            FrameInputs.AreaAmbient = ambWas;
+            FrameInputs.AreaDiffuse = difWas;
+            FrameInputs.HasAreaAmbient = amb0;
+            FrameInputs.HasAreaDiffuse = dif0;
         }
     }
 

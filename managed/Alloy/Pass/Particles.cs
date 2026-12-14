@@ -73,7 +73,7 @@ internal static unsafe partial class Particles
     private const int ClsPunch = 0, ClsBlend = 1, ClsAdd = 2, ClsCount = 3;
 
     /// <summary>One particle RECORD, in floats: seven <c>vec4</c>s, std430, <c>{pos.xyz, col} {far.xyz,
-    /// colFar} {right.xyz, soft} {up.xyz, type} {centre.xyz, -} {u0,u1,v0,v1} {prev.xyz, -}</c>, the two
+    /// colFar} {right.xyz, soft} {up.xyz, type} {centre.xyz, tinted} {u0,u1,v0,v1} {prev.xyz, -}</c>, the two
     /// colours as <c>uintBitsToFloat</c>. All WORLD space -- the build transforms the centre and the two
     /// axes, cheaper than the corners -- and <c>prev</c> is where that centre was LAST frame.</summary>
     private static readonly int RecFloats = sizeof(ParticleRec) / sizeof(float);
@@ -597,12 +597,14 @@ internal static unsafe partial class Particles
         int type = emv.Type;
         float life = emv.Life;
         bool splat = emv.Splat;
-        // #148: the CPU tint and the fragment's clustered lighting are the SAME quantity computed two ways --
-        // one sample at the emitter's origin against the whole scene's lights, versus a per-fragment walk of
-        // the cluster this fragment sits in. Applying both multiplies the scene lighting into itself, which
-        // reads as a smoke plume that goes dark the moment it is properly lit. The fragment wins; the tint
-        // stays for every path the fragment does not cover.
-        bool tinted = !drawsLit && emv.Tinted;
+        // #148: the CPU tint and the vertex light rig are the SAME quantity computed two ways -- one sample
+        // at the emitter's origin against the whole scene's lights, versus a per-vertex walk of the cluster
+        // and sun shadow this particle sits in. Applying both multiplies the scene lighting into itself.
+        // When drawsLit is true, the vertex stage handles m_isTinted via ParticleRec.CentreW (allowing
+        // scene-tinted dust/smoke to darken below 1.0 while keeping untinted fires/spells floored at 1.0);
+        // CPU SceneTint stays for every path drawsLit does not cover (particles.lit=0, punch-through, additive).
+        bool cpuTinted = !drawsLit && emv.Tinted;
+        float litTinted = emv.Tinted ? 1f : 0f;
 
         // scale: the Gob's, through the vtable slot RenderEmitter calls. No Gob means 1; in DB mode it is the
         // object's adjusted scale, which is the same quantity through ObjectBridge.
@@ -619,7 +621,7 @@ internal static unsafe partial class Particles
         // decides whether to interpolate off the DECLARED pair, before either the tint or the clamp.
         Vector3 cStart = emv.ColorStart, cEnd = emv.ColorEnd;
         bool lerpColor = cStart != cEnd;
-        if (tinted) { Vector3 tint = SceneTint(emv.M.Pos); cStart *= tint; cEnd *= tint; }
+        if (cpuTinted) { Vector3 tint = SceneTint(emv.M.Pos); cStart *= tint; cEnd *= tint; }
         cStart = Vector3.Clamp(cStart, Vector3.Zero, Vector3.One) * ByteScale;
         cEnd = Vector3.Clamp(cEnd, Vector3.Zero, Vector3.One) * ByteScale;
 
@@ -653,7 +655,7 @@ internal static unsafe partial class Particles
             int blend = emv.Blend;
             _cCls[blend == 1 ? ClsPunch : blend == 0 ? ClsBlend : ClsAdd]++;
             if (splat) _cSplat++;
-            if (tinted) _cTinted++;
+            if (emv.Tinted) _cTinted++;
             if (grid) _cGrid++;
         }
         if (gx == 0) gx = 1;
@@ -823,7 +825,7 @@ internal static unsafe partial class Particles
             }
             // Last frame's centre for THIS record slot, out of the mirror before the write overwrites it.
             ref ParticleRec rec = ref recs[written++];
-            Put(ref rec, pos, col, far, colFar, right, soft, up, vizType, centre, u0, u1, v0, v1,
+            Put(ref rec, pos, col, far, colFar, right, soft, up, vizType, centre, litTinted, u0, u1, v0, v1,
                 PrevCentre(fresh, rec.Centre, centre));
         }
         return written;
@@ -834,13 +836,13 @@ internal static unsafe partial class Particles
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void Put(ref ParticleRec p, in Vector3 pos, uint col, in Vector3 far, uint colFar,
                             in Vector3 right, float soft, in Vector3 up, float type,
-                            in Vector3 centre, float u0, float u1, float v0, float v1, in Vector3 prev)
+                            in Vector3 centre, float tinted, float u0, float u1, float v0, float v1, in Vector3 prev)
     {
         p.Pos = pos; p.Col = BitConverter.UInt32BitsToSingle(col);
         p.Far = far; p.ColFar = BitConverter.UInt32BitsToSingle(colFar);
         p.Right = right; p.Soft = soft;
         p.Up = up; p.Type = type;
-        p.Centre = centre; p.CentreW = 0f;
+        p.Centre = centre; p.CentreW = tinted;
         p.U0 = u0; p.U1 = u1; p.V0 = v0; p.V1 = v1;
         p.Prev = prev; p.PrevW = 0f;
     }

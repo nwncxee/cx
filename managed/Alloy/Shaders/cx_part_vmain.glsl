@@ -1,8 +1,11 @@
-// What the light rig at a lit particle's vertex makes of its colour. The stock client draws every particle unlit,
-// so that is the floor: a dark area leaves a particle as stock draws it, and light past 1 brightens and tints it.
-vec3 CxPartLight(vec3 rig)
+// What the light rig at a lit particle's vertex makes of its colour. Untinted emitters draw unlit in stock,
+// so 1.0 is their floor (a dark area leaves them at authored brightness and light past 1 brightens and tints).
+// Emitters with m_isTinted (e.g. fx_step_dust, smoke, debris) take scene lighting in stock via
+// LightManager::GetEmitterLighting, so they take the full light rig down to 0 and darken naturally at night
+// and in shadows instead of glowing at full brightness.
+vec3 CxPartLight(vec3 rig, bool tinted)
 {
-    return max(rig, vec3(1.0));
+    return tinted ? CxLitFloor(rig) : max(rig, vec3(1.0));
 }
 
 
@@ -67,6 +70,6 @@ void main()
         vec3 point = CxClusteredDiffuse(world, vNrm, max(-cv.z, 1e-3));
         // the 0.15 floor and the sun-facing wrap, as every other owned stage runs them (a content
         // lighting fork's term; stock's ambient is flat)
-        vLight = CxPartLight(uAreaAmbient * mix(0.15, 1.0, ndl) + sun + point);
+        vLight = CxPartLight(uAreaAmbient * mix(0.15, 1.0, ndl) + sun + point, p.centre.w > 0.5);
     }
 }
