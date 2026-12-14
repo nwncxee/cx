@@ -83,6 +83,27 @@ public static unsafe partial class TextRig
     public static GlyphAtlas? BakedFace(string typeface, float px)
         => _sheet != null && _sheet.TryFace(FontRegistry.Effective(typeface), px, out GlyphAtlas f) ? f : null;
 
+    /// <summary>Hot, alloc-free snapshot of two already-baked default-typeface faces and the atlas epoch read before
+    /// the sheet pointer. Both faces always come from the same sheet instance, and a concurrent re-bake can only leave
+    /// <paramref name="epoch"/> older than the returned faces (never newer), so the next frame re-syncs cleanly.</summary>
+    public static void BakedFacePair(float px1, float px2, out GlyphAtlas? first, out GlyphAtlas? second, out int epoch)
+        => BakedFacePair(_defaultName ?? DefaultFace, px1, px2, out first, out second, out epoch);
+
+    /// <summary>As <see cref="BakedFacePair(float, float, out GlyphAtlas?, out GlyphAtlas?, out int)"/> for <paramref name="typeface"/>.</summary>
+    public static void BakedFacePair(string typeface, float px1, float px2, out GlyphAtlas? first, out GlyphAtlas? second, out int epoch)
+    {
+        epoch = System.Threading.Volatile.Read(ref _atlasEpoch);
+        AtlasSheet? sheet = System.Threading.Volatile.Read(ref _sheet);
+        if (sheet == null)
+        {
+            first = second = null;
+            return;
+        }
+        string eff = ReferenceEquals(typeface, _defaultName) ? typeface : FontRegistry.Effective(typeface);
+        first = sheet.TryFace(eff, px1, out GlyphAtlas f1) ? f1 : sheet.Default;
+        second = sheet.TryFace(eff, px2, out GlyphAtlas f2) ? f2 : first;
+    }
+
     /// <summary>A face of the <see cref="FontRegistry"/> name <paramref name="typeface"/> at <paramref name="px"/>;
     /// see <see cref="Face(float)"/>. An unknown or refused name is the default typeface.</summary>
     public static GlyphAtlas? Face(string typeface, float px) => Face(typeface, px, SessionOwner);
@@ -116,41 +137,109 @@ public static unsafe partial class TextRig
 
     /// <summary>As <see cref="Faces(string, float, float)"/>, held by <paramref name="owner"/> until released.</summary>
     public static void Faces(string typeface, float px1, float px2, string owner)
+        => FacePair(typeface, px1, px2, owner, out _, out _, out _);
+
+    /// <summary>Ensure the default typeface is baked at both <paramref name="px1"/> and <paramref name="px2"/> in at
+    /// most one sheet re-bake, held by <paramref name="owner"/>, returning both faces and the atlas epoch from the same
+    /// live sheet under the bake lock so a second-face re-bake or background bake cannot split their UVs or epoch.</summary>
+    public static void FacePair(float px1, float px2, string owner, out GlyphAtlas? first, out GlyphAtlas? second, out int epoch)
+        => FacePair(_defaultName ?? DefaultFace, px1, px2, owner, out first, out second, out epoch);
+
+    /// <summary>As <see cref="FacePair(float, float, string, out GlyphAtlas?, out GlyphAtlas?, out int)"/> for <paramref name="typeface"/>.</summary>
+    public static void FacePair(string typeface, float px1, float px2, string owner, out GlyphAtlas? first, out GlyphAtlas? second, out int epoch)
+        => FacePairCore(typeface, px1, px2, owner,
+                        static (sheet, req) => sheet.TryAppendFace(req, out _, out _),
+                        Rebake,
+                        out first, out second, out epoch);
+
+    internal static void FacePairCore(string typeface, float px1, float px2, string owner,
+                                      Func<AtlasSheet, FaceRequest, bool> tryAppend, Func<bool> rebake,
+                                      out GlyphAtlas? first, out GlyphAtlas? second, out int epoch)
     {
         lock (_bakeLock)
         {
-            if (_log == null) { _early.Add((typeface, px1, owner)); _early.Add((typeface, px2, owner)); return; }
-            if (_sheet == null && _batchDepth == 0) return;
+            if (_log == null)
+            {
+                _early.Add((typeface, px1, owner));
+                _early.Add((typeface, px2, owner));
+                first = second = null;
+                epoch = _atlasEpoch;
+                return;
+            }
+            if (_sheet == null && _batchDepth == 0)
+            {
+                first = second = null;
+                epoch = _atlasEpoch;
+                return;
+            }
             string eff = FontRegistry.Effective(typeface);
             byte[]? bytes = FontRegistry.Bytes(eff);
-            if (bytes == null) return;
-            int added = 0;
-            var addedReqs = new List<FaceRequest>(2);
-            foreach (float px in new[] { px1, px2 })
+            if (bytes != null)
             {
-                if ((_sheet != null && _sheet.TryFace(eff, px, out _)) || Requested(eff, px)) continue;
-                var req = new FaceRequest(eff, bytes, px, Index: FontRegistry.Index(eff));
-                _requests.Add(req);
-                addedReqs.Add(req);
-                added++;
-            }
-            if (added > 0)
-            {
-                if (_batchDepth > 0)
+                int added = 0;
+                var addedReqs = new List<FaceRequest>(2);
+                for (int i = 0; i < 2; i++)
                 {
-                    _batchAppends.AddRange(addedReqs);
-                    _batchDirty = true;
-                    AddHolder(eff, px1, owner);
-                    AddHolder(eff, px2, owner);
-                    return;
+                    float px = i == 0 ? px1 : px2;
+                    if ((_sheet != null && _sheet.TryFace(eff, px, out _)) || Requested(eff, px)) continue;
+                    var req = new FaceRequest(eff, bytes, px, Index: FontRegistry.Index(eff));
+                    _requests.Add(req);
+                    addedReqs.Add(req);
+                    added++;
                 }
-                bool appended = _sheet != null;
-                foreach (FaceRequest r in addedReqs)
-                    if (appended && !_sheet!.TryAppendFace(r, out _, out _)) { appended = false; break; }
-                if (!appended && !Rebake()) { _requests.RemoveRange(_requests.Count - added, added); return; }
+                if (added > 0)
+                {
+                    if (_batchDepth > 0)
+                    {
+                        _batchAppends.AddRange(addedReqs);
+                        _batchDirty = true;
+                        AddHolder(eff, px1, owner);
+                        AddHolder(eff, px2, owner);
+                        first = second = null;
+                        epoch = _atlasEpoch;
+                        return;
+                    }
+                    bool appended = _sheet != null;
+                    foreach (FaceRequest r in addedReqs)
+                        if (appended && !tryAppend(_sheet!, r)) { appended = false; break; }
+                    if (!appended && !rebake())
+                    {
+                        for (int i = addedReqs.Count - 1; i >= 0; i--)
+                        {
+                            FaceRequest r = addedReqs[i];
+                            if (_sheet != null && _sheet.TryFace(r.Typeface, r.Px, out _)) continue;
+                            for (int k = _requests.Count - 1; k >= 1; k--)
+                                if (_requests[k].Typeface == r.Typeface && _requests[k].Px == r.Px && _requests[k].IconsOnly == r.IconsOnly)
+                                { _requests.RemoveAt(k); break; }
+                        }
+                    }
+                }
             }
-            if (_sheet != null && _sheet.TryFace(eff, px1, out _)) AddHolder(eff, px1, owner);
-            if (_sheet != null && _sheet.TryFace(eff, px2, out _)) AddHolder(eff, px2, owner);
+            AtlasSheet? sheet = _sheet;
+            epoch = _atlasEpoch;
+            if (sheet == null)
+            {
+                first = second = null;
+                return;
+            }
+            if (sheet.TryFace(eff, px1, out GlyphAtlas f1))
+            {
+                AddHolder(eff, px1, owner);
+                first = f1;
+            }
+            else
+            {
+                first = sheet.Default;
+            }
+            if (sheet.TryFace(eff, px2, out GlyphAtlas f2))
+            {
+                AddHolder(eff, px2, owner);
+                second = f2;
+            }
+            else
+            {
+                second = first;
+            }
         }
     }
 
