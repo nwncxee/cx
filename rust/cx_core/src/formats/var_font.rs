@@ -247,15 +247,28 @@ verus! {
         })
     }
 
+    /// Maximum byte advance `stb_truetype`'s format 4 binary search can add over `steps` halvings of `sr`.
+    pub open spec fn spec_cmap4_search_adv(sr: int, steps: nat) -> int
+        decreases steps,
+    {
+        if steps == 0 || sr <= 1 {
+            0
+        } else {
+            let next_sr = sr / 2;
+            next_sr * 2 + spec_cmap4_search_adv(next_sr, (steps - 1) as nat)
+        }
+    }
+
     /// `cmap` format 4: the search fields keep stb_truetype's binary search on the segment arrays (it ends at
-    /// most `(rangeShift + searchRange) / 2 - 1` segments in), and every segment is `spec_cmap4_segment_ok`.
+    /// most `(rangeShift + search_adv) / 2` segments in), and every segment is `spec_cmap4_segment_ok`.
     pub open spec fn spec_cmap4_ok(b: Seq<u8>, sub_at: int, num_glyphs: int) -> bool {
         let seg_x2 = spec_u16(b, sub_at + 6) as int;
-        let search_range = (spec_u16(b, sub_at + 8) as int) / 2 * 2;
+        let sr0 = (spec_u16(b, sub_at + 8) as int) / 2;
+        let entry_sel = spec_u16(b, sub_at + 10) as int;
         let range_shift = (spec_u16(b, sub_at + 12) as int) / 2 * 2;
         seg_x2 >= 2 && seg_x2 % 2 == 0
-            && range_shift + search_range <= seg_x2
-            && range_shift + 2 <= seg_x2
+            && entry_sel <= 32
+            && range_shift + spec_cmap4_search_adv(sr0, entry_sel as nat) + 2 <= seg_x2
             && forall|i: int| 0 <= i < seg_x2 / 2
                 ==> #[trigger] spec_cmap4_segment_ok(b, sub_at, seg_x2, i, num_glyphs)
     }
@@ -329,10 +342,22 @@ verus! {
         spec_u16(b, rec) == 0 || (spec_u16(b, rec) == 3 && (spec_u16(b, rec + 2) == 1 || spec_u16(b, rec + 2) == 10))
     }
 
-    /// Every `cmap` encoding record of the font at `at` is `spec_cmap_record_ok`.
-    pub open spec fn spec_cmap_ok(b: Seq<u8>, at: int) -> bool {
-        forall|ci: int| 0 <= ci < (spec_u16(b, spec_table_off(b, at, TAG_CMAP) + 2) as int)
-            ==> #[trigger] spec_cmap_record_ok(b, at, ci)
+    /// The last `cmap` encoding record below `n` that `stb_truetype` picks, or `-1` when none matches.
+    pub open spec fn spec_cmap_selected_below(b: Seq<u8>, at: int, n: int) -> int
+        decreases n,
+    {
+        if n <= 0 {
+            -1
+        } else if spec_cmap_record_usable(b, at, n - 1) {
+            n - 1
+        } else {
+            spec_cmap_selected_below(b, at, n - 1)
+        }
+    }
+
+    /// The `cmap` encoding record `stb_truetype` picks for the font at `at`, or `-1` when there is none.
+    pub open spec fn spec_cmap_selected(b: Seq<u8>, at: int) -> int {
+        spec_cmap_selected_below(b, at, spec_u16(b, spec_table_off(b, at, TAG_CMAP) + 2) as int)
     }
 
     /// Where glyph `g` starts inside `glyf`, as `loca` gives it in the format `head` names.
@@ -378,6 +403,7 @@ verus! {
     ///   compound glyphs is deeper than `MAX_COMPOSITE_DEPTH`, which bounds stb_truetype's recursion.
     pub open spec fn spec_font_ok(b: Seq<u8>, index: int) -> bool {
         let at = spec_font_at(b, index);
+        let sel = spec_cmap_selected(b, at);
         (spec_u32(b, 0) == TAG_TTCF ==> (
             (spec_u32(b, 4) == 0x0001_0000u32 || spec_u32(b, 4) == 0x0002_0000u32)
             && 0 <= index < (spec_u32(b, 8) as int)
@@ -388,13 +414,17 @@ verus! {
             && spec_table_off(b, at, TAG_HMTX) >= 12
             && spec_table_off(b, at, TAG_MAXP) >= 12
             && spec_table_off(b, at, TAG_CMAP) >= 12
-            && (exists|ci: int| 0 <= ci < (spec_u16(b, spec_table_off(b, at, TAG_CMAP) + 2) as int)
-                && #[trigger] spec_cmap_record_usable(b, at, ci))
-            && spec_cmap_ok(b, at)
+            && 0 <= sel
+            && sel < (spec_u16(b, spec_table_off(b, at, TAG_CMAP) + 2) as int)
+            && spec_cmap_record_ok(b, at, sel)
             && (spec_u32(b, at) != TAG_OTTO ==> (
                 spec_table_off(b, at, TAG_LOCA) >= 12
                 && spec_table_off(b, at, TAG_GLYF) >= 12
                 && exists|lv: Seq<u8>| #[trigger] spec_levels_fit(b, at, lv)
+            ))
+            && (spec_u32(b, at) == TAG_OTTO ==> (
+                spec_table_off(b, at, TAG_CFF) >= 12
+                && spec_dir_find(b, at, spec_u16(b, at + 4) as int, TAG_GLYF, 0) == spec_u16(b, at + 4) as int
             ))
     }
 
@@ -1106,6 +1136,7 @@ pub fn sfnt_header_params(num_tables: u16) -> SfntHeaderParams {
         r.is_some() ==> spec_tables_find(tables@, tag, 0) < tables.len()
             && r.unwrap().0 as int == tables[spec_tables_find(tables@, tag, 0)].off as int
             && r.unwrap().1 as int == tables[spec_tables_find(tables@, tag, 0)].len as int,
+        r.is_none() ==> spec_tables_find(tables@, tag, 0) == tables.len(),
 ))]
 fn find_sfnt_table(tables: &[SfntTableRec], tag: u32, b_len: usize) -> Option<(usize, usize)> {
     let mut i: usize = 0;
@@ -1357,12 +1388,34 @@ fn cmap_format4_ok(b: &[u8], sub_at: usize, sub_rem: usize, num_glyphs: usize, b
     if seg_x2 < 2 || seg_x2 % 2 != 0 || seg_x2 > (sub_rem - 16) / 4 {
         return None;
     }
-    // stb halves searchRange and rangeShift, then steps by twice the halves: the search ends at most
-    // (rangeShift + searchRange) / 2 - 1 segments in, so the two together must not pass the segment count.
-    let search_range = (read_u16_be(b, sub_at + 8) as usize) / 2 * 2;
+    // stb halves searchRange once before the loop, then `entrySelector` times inside the loop, adding
+    // `sr * 2` on each right branch: the search advances at most `spec_cmap4_search_adv(sr0, entry_sel)` bytes.
+    let sr0 = (read_u16_be(b, sub_at + 8) as usize) / 2;
+    let entry_sel = read_u16_be(b, sub_at + 10) as usize;
+    if entry_sel > 32 {
+        return None;
+    }
+    let mut sr = sr0;
+    let mut adv: usize = 0;
+    let mut rem: usize = entry_sel;
+    while rem > 0 && sr > 1 {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                sr <= sr0,
+                sr0 <= 32767,
+                adv + sr * 2 <= sr0 * 2,
+                adv as int + spec_cmap4_search_adv(sr as int, rem as nat)
+                    == spec_cmap4_search_adv(sr0 as int, entry_sel as nat),
+            ]);
+            verus_builtin::decreases(rem);
+        });
+        sr = sr / 2;
+        adv = adv + sr * 2;
+        rem = rem - 1;
+    }
     let range_shift = (read_u16_be(b, sub_at + 12) as usize) / 2 * 2;
-    let search_min: usize = if search_range < 2 { 2 } else { search_range };
-    if range_shift + search_min > seg_x2 {
+    if range_shift + adv + 2 > seg_x2 {
         return None;
     }
     let seg = seg_x2 / 2;
@@ -1387,10 +1440,12 @@ fn cmap_format4_ok(b: &[u8], sub_at: usize, sub_rem: usize, num_glyphs: usize, b
                 offset_rel == 16 + seg_x2 * 3,
                 left <= budget,
                 seg_x2 as int == spec_u16(b@, sub_at + 6) as int,
-                search_range as int == (spec_u16(b@, sub_at + 8) as int) / 2 * 2,
+                sr0 as int == (spec_u16(b@, sub_at + 8) as int) / 2,
+                entry_sel as int == spec_u16(b@, sub_at + 10) as int,
+                entry_sel <= 32,
                 range_shift as int == (spec_u16(b@, sub_at + 12) as int) / 2 * 2,
-                range_shift + search_range <= seg_x2,
-                range_shift + 2 <= seg_x2,
+                adv as int == spec_cmap4_search_adv(sr0 as int, entry_sel as nat),
+                range_shift + adv + 2 <= seg_x2,
                 forall|j: int| 0 <= j < i ==> #[trigger] spec_cmap4_segment_ok(b@, sub_at as int, seg_x2 as int, j, num_glyphs as int),
             ]);
             verus_builtin::decreases(seg - i);
@@ -1942,10 +1997,9 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     if cmap_tables > (cmap_len - 4) / 8 || cmap_tables > MAX_CMAP_RECORDS {
         return false;
     }
-    let mut cmap_work: usize = MAX_CMAP_WORK;
-    // Whether stb_truetype will pick a record at all: a Unicode-platform one, or a Windows Unicode one.
-    // With none its font setup fails.
-    let mut usable = false;
+    // stb_truetype picks the LAST encoding record with Unicode platform (0) or Windows Unicode (3/1 or 3/10)
+    // and never reads any other record. Select that exact record, then validate its subtable.
+    let mut selected: Option<usize> = None;
     let mut ci: usize = 0;
     while ci < cmap_tables {
         #[cfg(verus_keep_ghost)]
@@ -1957,9 +2011,10 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
                 cmap_tables <= (cmap_len - 4) / 8,
                 b.len() <= MAX_FONT_BYTES,
                 cmap_off as int == spec_table_off(b@, at as int, TAG_CMAP),
-                num_glyphs as int == spec_num_glyphs(b@, at as int),
-                forall|c: int| 0 <= c < ci ==> #[trigger] spec_cmap_record_ok(b@, at as int, c),
-                usable ==> exists|c: int| 0 <= c < ci && #[trigger] spec_cmap_record_usable(b@, at as int, c),
+                match selected {
+                    None => spec_cmap_selected_below(b@, at as int, ci as int) == -1,
+                    Some(v) => v < ci && (v as int) == spec_cmap_selected_below(b@, at as int, ci as int),
+                },
             ]);
             verus_builtin::decreases(cmap_tables - ci);
         });
@@ -1967,67 +2022,77 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
         let platform = read_u16_be(b, rec);
         let encoding = read_u16_be(b, rec + 2);
         if platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10)) {
-            usable = true;
-            #[cfg(verus_keep_ghost)]
-            proof! {
-                assert(spec_cmap_record_usable(b@, at as int, ci as int));
-            }
+            selected = Some(ci);
         }
-        let sub_rel = read_u32_be(b, rec + 4) as usize;
-        if sub_rel > cmap_len || cmap_len - sub_rel < 2 {
+        ci = ci + 1;
+    }
+    let sel = match selected {
+        Some(v) => v,
+        None => return false,
+    };
+    let sel_rec = cmap_off + 4 + sel * 8;
+    let sub_rel = read_u32_be(b, sel_rec + 4) as usize;
+    if sub_rel > cmap_len || cmap_len - sub_rel < 2 {
+        return false;
+    }
+    let sub_rem = cmap_len - sub_rel;
+    let sub_at = cmap_off + sub_rel;
+    let fmt = read_u16_be(b, sub_at);
+    // Any other format maps every code point to glyph 0 in stb_truetype.
+    let checked: Option<usize> = if fmt == 0 {
+        if sub_rem < 262 {
             return false;
         }
-        let sub_rem = cmap_len - sub_rel;
-        let sub_at = cmap_off + sub_rel;
-        let fmt = read_u16_be(b, sub_at);
-        // Any other format maps every code point to glyph 0 in stb_truetype.
-        let checked: Option<usize> = if fmt == 0 {
-            if sub_rem < 262 {
-                return false;
-            }
-            cmap_format0_ok(b, sub_at, sub_rem, num_glyphs, cmap_work)
-        } else if fmt == 4 {
-            if sub_rem < 16 {
-                return false;
-            }
-            cmap_format4_ok(b, sub_at, sub_rem, num_glyphs, cmap_work)
-        } else if fmt == 6 {
-            if sub_rem < 10 {
-                return false;
-            }
-            cmap_format6_ok(b, sub_at, sub_rem, num_glyphs, cmap_work)
-        } else if fmt == 12 || fmt == 13 {
-            if sub_rem < 16 {
-                return false;
-            }
-            cmap_format12_ok(b, sub_at, sub_rem, num_glyphs, fmt == 13, cmap_work)
-        } else {
-            Some(cmap_work)
-        };
-        cmap_work = match checked {
+        cmap_format0_ok(b, sub_at, sub_rem, num_glyphs, MAX_CMAP_WORK)
+    } else if fmt == 4 {
+        if sub_rem < 16 {
+            return false;
+        }
+        cmap_format4_ok(b, sub_at, sub_rem, num_glyphs, MAX_CMAP_WORK)
+    } else if fmt == 6 {
+        if sub_rem < 10 {
+            return false;
+        }
+        cmap_format6_ok(b, sub_at, sub_rem, num_glyphs, MAX_CMAP_WORK)
+    } else if fmt == 12 || fmt == 13 {
+        if sub_rem < 16 {
+            return false;
+        }
+        cmap_format12_ok(b, sub_at, sub_rem, num_glyphs, fmt == 13, MAX_CMAP_WORK)
+    } else {
+        Some(MAX_CMAP_WORK)
+    };
+    if checked.is_none() {
+        return false;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(sel as int == spec_cmap_selected(b@, at as int));
+        assert(spec_cmap_record_ok(b@, at as int, sel as int));
+    }
+
+    if sfnt_tag == TAG_OTTO {
+        // stb_truetype checks for a `glyf` table before checking for `CFF `, regardless of the sfnt tag.
+        if find_sfnt_table(&tables, TAG_GLYF, b.len()).is_some() {
+            return false;
+        }
+        let (cff_off, cff_len) = match find_sfnt_table(&tables, TAG_CFF, b.len()) {
             Some(v) => v,
             None => return false,
         };
         #[cfg(verus_keep_ghost)]
         proof! {
-            assert(spec_cmap_record_ok(b@, at as int, ci as int));
+            lemma_tables_find_dir(tables@, b@, at as int, TAG_GLYF, 0);
+            lemma_tables_find_dir(tables@, b@, at as int, TAG_CFF, 0);
+            let i = spec_tables_find(tables@, TAG_CFF, 0);
+            assert(tables@[i].off as int == spec_dir_off(b@, at as int, i));
+            assert(cff_off as int == spec_table_off(b@, at as int, TAG_CFF));
         }
-        ci = ci + 1;
-    }
-    if !usable {
-        return false;
-    }
-    #[cfg(verus_keep_ghost)]
-    proof! {
-        assert(spec_cmap_ok(b@, at as int));
-    }
-
-    if sfnt_tag == TAG_OTTO {
-        let (cff_off, cff_len) = match find_sfnt_table(&tables, TAG_CFF, b.len()) {
-            Some(v) => v,
-            None => return false,
-        };
-        if cff_len < 4 {
+        if cff_off < 12 || cff_len < 4 {
+            return false;
+        }
+        // Only CFF version 1 is supported by stb_truetype.
+        if b[cff_off] != 1 {
             return false;
         }
         let hdr_size = b[cff_off + 2] as usize;
@@ -2198,10 +2263,10 @@ pub fn sfnt_validate_for_stb(b: &[u8], index: i32) -> bool {
     ok
 }
 
-/// The check for font bytes a server can supply (a hak, the module, NWSync): a single TrueType-outline font
-/// that passes `sfnt_validate_for_stb`. A collection is refused because not every caller starts
-/// `stb_truetype` at the collection's own offset; CFF outlines are refused because this check does not
-/// cover CFF structures.
+/// The check for TrueType font bytes a server can supply (a hak, the module, NWSync): a single TrueType-outline
+/// font at offset 0 whose entire outline structure is verified by Verus via `sfnt_validate_for_stb`.
+/// Collections and CFF (`OTTO`) fonts are refused here because Verus does not verify CFF tables; callers accepting
+/// both TrueType and OpenType/CFF v1 untrusted fonts must use `sfnt_validate_untrusted_font`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         r ==> (b.len() >= 12 && b.len() <= MAX_FONT_BYTES),
@@ -2325,16 +2390,919 @@ impl<'a> GlyfIndex<'a> {
     }
 }
 
+/// Most Type 2 CharString bytecode tokens evaluated for one CFF glyph.
+pub const MAX_CFF_GLYPH_OPS: u32 = 32768;
+/// Most Type 2 CharString bytecode tokens evaluated across all glyphs of one untrusted CFF font.
+pub const MAX_CFF_FONT_OPS: u64 = 1 << 25;
+/// Most CFF DICT bytes scanned across Top, Private, and FDArray DICTs of one CFF font.
+pub const MAX_CFF_DICT_BYTES: usize = 1 << 20;
+/// Most CFF INDEX offset entries scanned across all INDEX tables of one CFF font.
+pub const MAX_CFF_INDEX_ENTRIES: usize = 1 << 20;
+/// Deepest CFF Type 2 subroutine call stack accepted (`stb_truetype`'s own limit is 10).
+pub const MAX_CFF_SUBR_DEPTH: usize = 10;
+/// Most Font DICTs accepted in a CID-keyed CFF `FDArray` (FDSelect indices are 1 byte).
+pub const MAX_CFF_FDS: usize = 256;
+
+/// One parsed CFF `INDEX` structure, validated so every entry lies strictly inside its `CFF ` slice.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[derive(Copy, Clone)]
+struct CffIndex {
+    end: usize,
+    count: usize,
+    off_size: usize,
+    offs_start: usize,
+    data_start: usize,
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn read_cff_off(cff: &[u8], at: usize, off_size: usize) -> Option<usize> {
+    let mut v: usize = 0;
+    for k in 0..off_size {
+        v = (v << 8) | (*cff.get(at.checked_add(k)?)? as usize);
+    }
+    Some(v)
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+impl CffIndex {
+    fn parse(cff: &[u8], pos: usize, entry_budget: &mut usize) -> Option<Self> {
+        let count = be_u16(cff, pos)? as usize;
+        if count > *entry_budget {
+            return None;
+        }
+        *entry_budget -= count;
+        if count == 0 {
+            let end = pos.checked_add(2)?;
+            if end > cff.len() {
+                return None;
+            }
+            return Some(CffIndex {
+                end,
+                count: 0,
+                off_size: 0,
+                offs_start: end,
+                data_start: end,
+            });
+        }
+        let off_size = *cff.get(pos.checked_add(2)?)? as usize;
+        if off_size == 0 || off_size > 4 {
+            return None;
+        }
+        let offs_start = pos.checked_add(3)?;
+        let offs_bytes = count.checked_add(1)?.checked_mul(off_size)?;
+        let data_start = offs_start.checked_add(offs_bytes)?;
+        if data_start > cff.len() {
+            return None;
+        }
+        let mut prev = read_cff_off(cff, offs_start, off_size)?;
+        if prev < 1 {
+            return None;
+        }
+        for k in 1..=count {
+            let cur = read_cff_off(cff, offs_start + k * off_size, off_size)?;
+            if cur < prev {
+                return None;
+            }
+            prev = cur;
+        }
+        let data_len = prev - 1;
+        let end = data_start.checked_add(data_len)?;
+        if end > cff.len() {
+            return None;
+        }
+        Some(CffIndex {
+            end,
+            count,
+            off_size,
+            offs_start,
+            data_start,
+        })
+    }
+
+    fn get<'a>(&self, cff: &'a [u8], idx: usize) -> Option<&'a [u8]> {
+        if idx >= self.count {
+            return None;
+        }
+        let o0 = read_cff_off(cff, self.offs_start + idx * self.off_size, self.off_size)?;
+        let o1 = read_cff_off(cff, self.offs_start + (idx + 1) * self.off_size, self.off_size)?;
+        if o0 < 1 || o1 < o0 {
+            return None;
+        }
+        let s = self.data_start.checked_add(o0 - 1)?;
+        let e = self.data_start.checked_add(o1 - 1)?;
+        cff.get(s..e)
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[derive(Default)]
+struct CffDictValues {
+    charstrings: Option<i32>,
+    cs_type: Option<i32>,
+    private: Option<(i32, i32)>,
+    subrs: Option<i32>,
+    fdarray: Option<i32>,
+    fdselect: Option<i32>,
+}
+
+/// Decode one CFF DICT integer starting at `*p` inside `d`, matching `stbtt__cff_int`
+/// (which zero-extends the 2-byte `0x1c` operand as unsigned `u16`).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn cff_dict_int(d: &[u8], p: &mut usize) -> Option<i32> {
+    let b0 = *d.get(*p)?;
+    *p += 1;
+    if (32..=246).contains(&b0) {
+        Some(b0 as i32 - 139)
+    } else if (247..=250).contains(&b0) {
+        let b1 = *d.get(*p)? as i32;
+        *p += 1;
+        Some((b0 as i32 - 247) * 256 + b1 + 108)
+    } else if (251..=254).contains(&b0) {
+        let b1 = *d.get(*p)? as i32;
+        *p += 1;
+        Some(-((b0 as i32 - 251) * 256) - b1 - 108)
+    } else if b0 == 28 {
+        let v = be_u16(d, *p)? as i32;
+        *p += 2;
+        Some(v)
+    } else if b0 == 29 {
+        let v = be_u32(d, *p)? as i32;
+        *p += 4;
+        Some(v)
+    } else {
+        None
+    }
+}
+
+/// Parse a CFF DICT, validating operand encoding and extracting the operators `stb_truetype` reads.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn parse_cff_dict(d: &[u8], dict_budget: &mut usize) -> Option<CffDictValues> {
+    if d.len() > *dict_budget {
+        return None;
+    }
+    *dict_budget -= d.len();
+    let mut vals = CffDictValues::default();
+    let mut ops_buf = [0i32; 48];
+    let mut n_ops: usize = 0;
+    let mut saw_real = false;
+    let mut p: usize = 0;
+    while p < d.len() {
+        let b = d[p];
+        if b < 28 {
+            p += 1;
+            let op: u16 = if b == 12 {
+                let b2 = *d.get(p)? as u16;
+                p += 1;
+                0x100 | b2
+            } else {
+                b as u16
+            };
+            // Operators stbtt__dict_get_ints reads: reject BCD reals or missing operands so our parsed values
+            // cannot diverge from stb_truetype's raw byte-slice reader.
+            match op {
+                0x11 => {
+                    if vals.charstrings.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
+                        vals.charstrings = Some(ops_buf[0]);
+                    }
+                }
+                0x106 => {
+                    if vals.cs_type.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
+                        vals.cs_type = Some(ops_buf[0]);
+                    }
+                }
+                0x12 => {
+                    if vals.private.is_none() {
+                        if saw_real || n_ops < 2 {
+                            return None;
+                        }
+                        vals.private = Some((ops_buf[0], ops_buf[1]));
+                    }
+                }
+                0x13 => {
+                    if vals.subrs.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
+                        vals.subrs = Some(ops_buf[0]);
+                    }
+                }
+                0x124 => {
+                    if vals.fdarray.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
+                        vals.fdarray = Some(ops_buf[0]);
+                    }
+                }
+                0x125 => {
+                    if vals.fdselect.is_none() {
+                        if saw_real || n_ops < 1 {
+                            return None;
+                        }
+                        vals.fdselect = Some(ops_buf[0]);
+                    }
+                }
+                _ => {}
+            }
+            n_ops = 0;
+            saw_real = false;
+        } else if b == 30 {
+            // BCD real number: consume bytes until a 0xF nibble terminates it.
+            p += 1;
+            loop {
+                let nb = *d.get(p)?;
+                p += 1;
+                if (nb & 0x0f) == 0x0f || (nb >> 4) == 0x0f {
+                    break;
+                }
+            }
+            saw_real = true;
+            if n_ops < ops_buf.len() {
+                ops_buf[n_ops] = 0;
+                n_ops += 1;
+            }
+        } else {
+            let v = cff_dict_int(d, &mut p)?;
+            if n_ops < ops_buf.len() {
+                ops_buf[n_ops] = v;
+                n_ops += 1;
+            }
+        }
+    }
+    Some(vals)
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+enum CffFdSelect<'a> {
+    Format0(&'a [u8]),
+    Format3 { data: &'a [u8], n_ranges: usize },
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+impl<'a> CffFdSelect<'a> {
+    fn parse(data: &'a [u8], num_glyphs: usize, fd_count: usize) -> Option<Self> {
+        let fmt = *data.first()?;
+        match fmt {
+            0 => {
+                if data.len() < 1usize.checked_add(num_glyphs)? {
+                    return None;
+                }
+                for g in 0..num_glyphs {
+                    if (data[1 + g] as usize) >= fd_count {
+                        return None;
+                    }
+                }
+                Some(CffFdSelect::Format0(data))
+            }
+            3 => {
+                let n_ranges = be_u16(data, 1)? as usize;
+                let need = 3usize.checked_add(n_ranges.checked_mul(3)?)?.checked_add(2)?;
+                if n_ranges == 0 || data.len() < need {
+                    return None;
+                }
+                if be_u16(data, 3)? != 0 {
+                    return None;
+                }
+                let mut prev = 0usize;
+                for r in 0..n_ranges {
+                    let first = be_u16(data, 3 + r * 3)? as usize;
+                    let fd = data[3 + r * 3 + 2] as usize;
+                    let next = be_u16(data, 3 + (r + 1) * 3)? as usize;
+                    if first != prev || next <= first || fd >= fd_count {
+                        return None;
+                    }
+                    prev = next;
+                }
+                if prev < num_glyphs {
+                    return None;
+                }
+                Some(CffFdSelect::Format3 { data, n_ranges })
+            }
+            _ => None,
+        }
+    }
+
+    fn fd_for(&self, glyph: usize) -> Option<usize> {
+        match *self {
+            CffFdSelect::Format0(d) => Some(*d.get(1 + glyph)? as usize),
+            CffFdSelect::Format3 { data, n_ranges } => {
+                let mut lo = 0usize;
+                let mut hi = n_ranges;
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    let first = be_u16(data, 3 + mid * 3)? as usize;
+                    let next = be_u16(data, 3 + (mid + 1) * 3)? as usize;
+                    if glyph < first {
+                        hi = mid;
+                    } else if glyph >= next {
+                        lo = mid + 1;
+                    } else {
+                        return Some(data[3 + mid * 3 + 2] as usize);
+                    }
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn parse_cff_private_subrs(
+    cff: &[u8],
+    private: Option<(i32, i32)>,
+    dict_budget: &mut usize,
+    entry_budget: &mut usize,
+) -> Option<Option<CffIndex>> {
+    let Some((size, off)) = private else {
+        return Some(None);
+    };
+    if size == 0 || off == 0 {
+        return Some(None);
+    }
+    if size < 0 || off < 0 {
+        return None;
+    }
+    let off_u = off as usize;
+    let size_u = size as usize;
+    let end = off_u.checked_add(size_u)?;
+    let priv_slice = cff.get(off_u..end)?;
+    let pv = parse_cff_dict(priv_slice, dict_budget)?;
+    let Some(subrs_rel) = pv.subrs else {
+        return Some(None);
+    };
+    if subrs_rel == 0 {
+        return Some(None);
+    }
+    if subrs_rel < 0 {
+        return None;
+    }
+    let subrs_off = off_u.checked_add(subrs_rel as usize)?;
+    Some(Some(CffIndex::parse(cff, subrs_off, entry_budget)?))
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[inline]
+fn cff_subr_bias(count: usize) -> i32 {
+    if count < 1240 {
+        107
+    } else if count < 33900 {
+        1131
+    } else {
+        32768
+    }
+}
+
+/// Parsed, structurally validated CFF v1 (`CFF `) table inside an `OTTO` font.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+struct CffFont<'a> {
+    cff: &'a [u8],
+    num_glyphs: usize,
+    gsubrs: CffIndex,
+    charstrings: CffIndex,
+    top_subrs: Option<CffIndex>,
+    fd_subrs: Vec<Option<CffIndex>>,
+    fdselect: Option<CffFdSelect<'a>>,
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+struct CffGlyphEval {
+    points: u32,
+    ops: u32,
+    has_point: bool,
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+impl<'a> CffFont<'a> {
+    fn new(b: &'a [u8], index: i32) -> Option<Self> {
+        let tables = sfnt_table_dir(b, index)?;
+        let find = |tag: u32| tables.iter().find(|t| t.tag == tag).map(|t| (t.off as usize, t.len as usize));
+        let (maxp, _) = find(TAG_MAXP)?;
+        let (cff_off, cff_len) = find(TAG_CFF)?;
+        if cff_off < 12 || cff_len < 4 {
+            return None;
+        }
+        let cff = b.get(cff_off..cff_off.checked_add(cff_len)?)?;
+        if cff[0] != 1 {
+            return None;
+        }
+        let hdr_size = cff[2] as usize;
+        if hdr_size < 4 || hdr_size > cff.len() {
+            return None;
+        }
+        let num_glyphs = be_u16(b, maxp + 4)? as usize;
+        if num_glyphs == 0 {
+            return None;
+        }
+
+        let mut dict_budget = MAX_CFF_DICT_BYTES;
+        let mut entry_budget = MAX_CFF_INDEX_ENTRIES;
+
+        let name_idx = CffIndex::parse(cff, hdr_size, &mut entry_budget)?;
+        let topdict_idx = CffIndex::parse(cff, name_idx.end, &mut entry_budget)?;
+        if topdict_idx.count == 0 {
+            return None;
+        }
+        let topdict = topdict_idx.get(cff, 0)?;
+        let string_idx = CffIndex::parse(cff, topdict_idx.end, &mut entry_budget)?;
+        let gsubrs = CffIndex::parse(cff, string_idx.end, &mut entry_budget)?;
+
+        let top = parse_cff_dict(topdict, &mut dict_budget)?;
+        if top.cs_type.unwrap_or(2) != 2 {
+            return None;
+        }
+        let cs_off = top.charstrings?;
+        if cs_off <= 0 {
+            return None;
+        }
+        let charstrings = CffIndex::parse(cff, cs_off as usize, &mut entry_budget)?;
+        if charstrings.count < num_glyphs {
+            return None;
+        }
+
+        let top_subrs = parse_cff_private_subrs(cff, top.private, &mut dict_budget, &mut entry_budget)?;
+        let mut fd_subrs = Vec::new();
+        let mut fdselect = None;
+        if let Some(fda_off) = top.fdarray {
+            if fda_off != 0 {
+                let fds_off = top.fdselect?;
+                if fda_off < 0 || fds_off <= 0 || (fds_off as usize) >= cff.len() {
+                    return None;
+                }
+                let fdarray = CffIndex::parse(cff, fda_off as usize, &mut entry_budget)?;
+                if fdarray.count == 0 || fdarray.count > MAX_CFF_FDS {
+                    return None;
+                }
+                fd_subrs.reserve(fdarray.count);
+                for fi in 0..fdarray.count {
+                    let fdict = parse_cff_dict(fdarray.get(cff, fi)?, &mut dict_budget)?;
+                    fd_subrs.push(parse_cff_private_subrs(
+                        cff,
+                        fdict.private,
+                        &mut dict_budget,
+                        &mut entry_budget,
+                    )?);
+                }
+                fdselect = Some(CffFdSelect::parse(&cff[fds_off as usize..], num_glyphs, fdarray.count)?);
+            }
+        }
+
+        Some(CffFont {
+            cff,
+            num_glyphs,
+            gsubrs,
+            charstrings,
+            top_subrs,
+            fd_subrs,
+            fdselect,
+        })
+    }
+
+    /// Evaluate glyph `g`'s Type 2 CharString, matching `stbtt__run_charstring`, verifying all subroutine calls,
+    /// stack bounds, op budget, and point cap while tracking its bounding box.
+    fn eval_glyph(&self, g: usize, point_cap: u32) -> Option<CffGlyphEval> {
+        let mut slice = self.charstrings.get(self.cff, g)?;
+        let mut cur: usize = 0;
+        let lsubrs = if let Some(ref fds) = self.fdselect {
+            let fd = fds.fd_for(g)?;
+            *self.fd_subrs.get(fd)?
+        } else {
+            self.top_subrs
+        };
+
+        let mut stack = [0.0f32; 48];
+        let mut sp: usize = 0;
+        let mut call_stack: [(&[u8], usize); MAX_CFF_SUBR_DEPTH] = [(&[], 0); MAX_CFF_SUBR_DEPTH];
+        let mut call_depth: usize = 0;
+        let mut n_stems: usize = 0;
+        let mut has_header = true;
+        let mut ops: u32 = 0;
+
+        let mut x: f32 = 0.0;
+        let mut y: f32 = 0.0;
+        let mut sx: f32 = 0.0;
+        let mut sy: f32 = 0.0;
+        let mut ev = CffGlyphEval {
+            points: 0,
+            ops: 0,
+            has_point: false,
+            min_x: 0.0,
+            min_y: 0.0,
+            max_x: 0.0,
+            max_y: 0.0,
+        };
+
+        let touch = |ev: &mut CffGlyphEval, px: f32, py: f32| -> bool {
+            if !px.is_finite() || !py.is_finite() {
+                return false;
+            }
+            if !ev.has_point {
+                ev.min_x = px;
+                ev.max_x = px;
+                ev.min_y = py;
+                ev.max_y = py;
+                ev.has_point = true;
+            } else {
+                if px < ev.min_x { ev.min_x = px; }
+                if px > ev.max_x { ev.max_x = px; }
+                if py < ev.min_y { ev.min_y = py; }
+                if py > ev.max_y { ev.max_y = py; }
+            }
+            true
+        };
+
+        let add_pts = |ev: &mut CffGlyphEval, delta: u32| -> bool {
+            let next = ev.points.saturating_add(delta);
+            if next > point_cap {
+                return false;
+            }
+            ev.points = next;
+            true
+        };
+
+        loop {
+            if cur >= slice.len() {
+                return None;
+            }
+            ops += 1;
+            if ops > MAX_CFF_GLYPH_OPS {
+                return None;
+            }
+            let b0 = slice[cur];
+            cur += 1;
+            match b0 {
+                1 | 3 | 18 | 23 => {
+                    n_stems = n_stems.saturating_add(sp / 2);
+                    sp = 0;
+                }
+                19 | 20 => {
+                    if has_header {
+                        n_stems = n_stems.saturating_add(sp / 2);
+                        has_header = false;
+                    }
+                    let mask_bytes = n_stems.div_ceil(8);
+                    cur = cur.checked_add(mask_bytes)?;
+                    if cur > slice.len() {
+                        return None;
+                    }
+                    sp = 0;
+                }
+                4 | 21 | 22 => {
+                    let (dx, dy) = if b0 == 21 {
+                        if sp < 2 { return None; }
+                        (stack[sp - 2], stack[sp - 1])
+                    } else if b0 == 22 {
+                        if sp < 1 { return None; }
+                        (stack[sp - 1], 0.0)
+                    } else {
+                        if sp < 1 { return None; }
+                        (0.0, stack[sp - 1])
+                    };
+                    if ev.has_point && (x != sx || y != sy) && !add_pts(&mut ev, 1) {
+                        return None;
+                    }
+                    x += dx;
+                    y += dy;
+                    sx = x;
+                    sy = y;
+                    if !touch(&mut ev, x, y) || !add_pts(&mut ev, 1) {
+                        return None;
+                    }
+                    has_header = false;
+                    sp = 0;
+                }
+                5 => {
+                    if sp < 2 { return None; }
+                    let mut i = 0;
+                    while i + 1 < sp {
+                        x += stack[i];
+                        y += stack[i + 1];
+                        if !touch(&mut ev, x, y) || !add_pts(&mut ev, 1) { return None; }
+                        i += 2;
+                    }
+                    sp = 0;
+                }
+                6 | 7 => {
+                    if sp < 1 { return None; }
+                    let mut horiz = b0 == 6;
+                    for &v in &stack[..sp] {
+                        if horiz { x += v; } else { y += v; }
+                        if !touch(&mut ev, x, y) || !add_pts(&mut ev, 1) { return None; }
+                        horiz = !horiz;
+                    }
+                    sp = 0;
+                }
+                8 => {
+                    if sp < 6 { return None; }
+                    let mut i = 0;
+                    while i + 5 < sp {
+                        let cx1 = x + stack[i];
+                        let cy1 = y + stack[i + 1];
+                        let cx2 = cx1 + stack[i + 2];
+                        let cy2 = cy1 + stack[i + 3];
+                        x = cx2 + stack[i + 4];
+                        y = cy2 + stack[i + 5];
+                        if !touch(&mut ev, cx1, cy1) || !touch(&mut ev, cx2, cy2) || !touch(&mut ev, x, y) || !add_pts(&mut ev, 3) {
+                            return None;
+                        }
+                        i += 6;
+                    }
+                    sp = 0;
+                }
+                10 | 29 => {
+                    if sp == 0 || call_depth >= MAX_CFF_SUBR_DEPTH {
+                        return None;
+                    }
+                    sp -= 1;
+                    let idx_f = stack[sp];
+                    if !idx_f.is_finite() {
+                        return None;
+                    }
+                    let idx_i = idx_f as i32;
+                    let subrs = if b0 == 10 { lsubrs? } else { self.gsubrs };
+                    let biased = idx_i.checked_add(cff_subr_bias(subrs.count))?;
+                    if biased < 0 || (biased as usize) >= subrs.count {
+                        return None;
+                    }
+                    let target = subrs.get(self.cff, biased as usize)?;
+                    if target.is_empty() {
+                        return None;
+                    }
+                    call_stack[call_depth] = (slice, cur);
+                    call_depth += 1;
+                    slice = target;
+                    cur = 0;
+                }
+                11 => {
+                    if call_depth == 0 {
+                        return None;
+                    }
+                    call_depth -= 1;
+                    (slice, cur) = call_stack[call_depth];
+                }
+                12 => {
+                    let esc = *slice.get(cur)?;
+                    cur += 1;
+                    let (c1, c2) = match esc {
+                        34 => {
+                            if sp < 7 { return None; }
+                            (
+                                (stack[0], 0.0, stack[1], stack[2], stack[3], 0.0),
+                                (stack[4], 0.0, stack[5], -stack[2], stack[6], 0.0),
+                            )
+                        }
+                        35 => {
+                            if sp < 13 { return None; }
+                            (
+                                (stack[0], stack[1], stack[2], stack[3], stack[4], stack[5]),
+                                (stack[6], stack[7], stack[8], stack[9], stack[10], stack[11]),
+                            )
+                        }
+                        36 => {
+                            if sp < 9 { return None; }
+                            (
+                                (stack[0], stack[1], stack[2], stack[3], stack[4], 0.0),
+                                (stack[5], 0.0, stack[6], stack[7], stack[8], -(stack[1] + stack[3] + stack[7])),
+                            )
+                        }
+                        37 => {
+                            if sp < 11 { return None; }
+                            let dx = stack[0] + stack[2] + stack[4] + stack[6] + stack[8];
+                            let dy = stack[1] + stack[3] + stack[5] + stack[7] + stack[9];
+                            let (dx6, dy6) = if dx.abs() > dy.abs() {
+                                (stack[10], -dy)
+                            } else {
+                                (-dx, stack[10])
+                            };
+                            (
+                                (stack[0], stack[1], stack[2], stack[3], stack[4], stack[5]),
+                                (stack[6], stack[7], stack[8], stack[9], dx6, dy6),
+                            )
+                        }
+                        _ => return None,
+                    };
+                    for (dx1, dy1, dx2, dy2, dx3, dy3) in [c1, c2] {
+                        let cx1 = x + dx1;
+                        let cy1 = y + dy1;
+                        let cx2 = cx1 + dx2;
+                        let cy2 = cy1 + dy2;
+                        x = cx2 + dx3;
+                        y = cy2 + dy3;
+                        if !touch(&mut ev, cx1, cy1) || !touch(&mut ev, cx2, cy2) || !touch(&mut ev, x, y) || !add_pts(&mut ev, 3) {
+                            return None;
+                        }
+                    }
+                    sp = 0;
+                }
+                14 => {
+                    if ev.has_point && (x != sx || y != sy) && !add_pts(&mut ev, 1) {
+                        return None;
+                    }
+                    ev.ops = ops;
+                    return Some(ev);
+                }
+                24 => {
+                    if sp < 8 { return None; }
+                    let mut i = 0;
+                    while i + 5 < sp - 2 {
+                        let cx1 = x + stack[i];
+                        let cy1 = y + stack[i + 1];
+                        let cx2 = cx1 + stack[i + 2];
+                        let cy2 = cy1 + stack[i + 3];
+                        x = cx2 + stack[i + 4];
+                        y = cy2 + stack[i + 5];
+                        if !touch(&mut ev, cx1, cy1) || !touch(&mut ev, cx2, cy2) || !touch(&mut ev, x, y) || !add_pts(&mut ev, 3) {
+                            return None;
+                        }
+                        i += 6;
+                    }
+                    if i + 2 > sp { return None; }
+                    x += stack[i];
+                    y += stack[i + 1];
+                    if !touch(&mut ev, x, y) || !add_pts(&mut ev, 1) { return None; }
+                    sp = 0;
+                }
+                25 => {
+                    if sp < 8 { return None; }
+                    let mut i = 0;
+                    while i + 1 < sp - 6 {
+                        x += stack[i];
+                        y += stack[i + 1];
+                        if !touch(&mut ev, x, y) || !add_pts(&mut ev, 1) { return None; }
+                        i += 2;
+                    }
+                    if i + 6 > sp { return None; }
+                    let cx1 = x + stack[i];
+                    let cy1 = y + stack[i + 1];
+                    let cx2 = cx1 + stack[i + 2];
+                    let cy2 = cy1 + stack[i + 3];
+                    x = cx2 + stack[i + 4];
+                    y = cy2 + stack[i + 5];
+                    if !touch(&mut ev, cx1, cy1) || !touch(&mut ev, cx2, cy2) || !touch(&mut ev, x, y) || !add_pts(&mut ev, 3) {
+                        return None;
+                    }
+                    sp = 0;
+                }
+                26 | 27 => {
+                    if sp < 4 { return None; }
+                    let mut i = 0;
+                    let mut f = 0.0f32;
+                    if (sp & 1) != 0 {
+                        f = stack[0];
+                        i = 1;
+                    }
+                    while i + 3 < sp {
+                        let (dx1, dy1, dx2, dy2, dx3, dy3) = if b0 == 27 {
+                            (stack[i], f, stack[i + 1], stack[i + 2], stack[i + 3], 0.0)
+                        } else {
+                            (f, stack[i], stack[i + 1], stack[i + 2], 0.0, stack[i + 3])
+                        };
+                        f = 0.0;
+                        let cx1 = x + dx1;
+                        let cy1 = y + dy1;
+                        let cx2 = cx1 + dx2;
+                        let cy2 = cy1 + dy2;
+                        x = cx2 + dx3;
+                        y = cy2 + dy3;
+                        if !touch(&mut ev, cx1, cy1) || !touch(&mut ev, cx2, cy2) || !touch(&mut ev, x, y) || !add_pts(&mut ev, 3) {
+                            return None;
+                        }
+                        i += 4;
+                    }
+                    sp = 0;
+                }
+                30 | 31 => {
+                    if sp < 4 { return None; }
+                    let mut i = 0;
+                    let mut vertical = b0 == 30;
+                    while i + 3 < sp {
+                        let extra = if sp - i == 5 { stack[i + 4] } else { 0.0 };
+                        let (dx1, dy1, dx2, dy2, dx3, dy3) = if vertical {
+                            (0.0, stack[i], stack[i + 1], stack[i + 2], stack[i + 3], extra)
+                        } else {
+                            (stack[i], 0.0, stack[i + 1], stack[i + 2], extra, stack[i + 3])
+                        };
+                        let cx1 = x + dx1;
+                        let cy1 = y + dy1;
+                        let cx2 = cx1 + dx2;
+                        let cy2 = cy1 + dy2;
+                        x = cx2 + dx3;
+                        y = cy2 + dy3;
+                        if !touch(&mut ev, cx1, cy1) || !touch(&mut ev, cx2, cy2) || !touch(&mut ev, x, y) || !add_pts(&mut ev, 3) {
+                            return None;
+                        }
+                        i += if sp - i == 5 { 5 } else { 4 };
+                        vertical = !vertical;
+                    }
+                    sp = 0;
+                }
+                28 => {
+                    let v = be_u16(slice, cur)? as i16 as f32;
+                    cur += 2;
+                    if sp >= stack.len() { return None; }
+                    stack[sp] = v;
+                    sp += 1;
+                }
+                32..=246 => {
+                    if sp >= stack.len() { return None; }
+                    stack[sp] = (b0 as i32 - 139) as f32;
+                    sp += 1;
+                }
+                247..=250 => {
+                    let b1 = *slice.get(cur)? as i32;
+                    cur += 1;
+                    if sp >= stack.len() { return None; }
+                    stack[sp] = ((b0 as i32 - 247) * 256 + b1 + 108) as f32;
+                    sp += 1;
+                }
+                251..=254 => {
+                    let b1 = *slice.get(cur)? as i32;
+                    cur += 1;
+                    if sp >= stack.len() { return None; }
+                    stack[sp] = (-((b0 as i32 - 251) * 256) - b1 - 108) as f32;
+                    sp += 1;
+                }
+                255 => {
+                    let v = be_u32(slice, cur)? as i32;
+                    cur += 4;
+                    if sp >= stack.len() { return None; }
+                    stack[sp] = (v as f32) / 65536.0;
+                    sp += 1;
+                }
+                _ => return None,
+            }
+        }
+    }
+}
+
 /// Glyph `glyph` of font `index` in `b`, its points as stb_truetype's distance field walks them (composites
-/// expanded); `u32::MAX` when it cannot be read. For a font that passed `sfnt_validate_for_stb`.
+/// expanded for TrueType, CharStrings evaluated for CFF); `u32::MAX` when it cannot be read.
+/// For a font that passed `sfnt_validate_for_stb`.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn sfnt_glyph_points(b: &[u8], index: i32, glyph: u32) -> u32 {
-    let Some(ix) = GlyfIndex::new(b, index) else { return u32::MAX };
-    if glyph as usize >= ix.num_glyphs {
-        return u32::MAX;
+    if let Some(ix) = GlyfIndex::new(b, index) {
+        if glyph as usize >= ix.num_glyphs {
+            return u32::MAX;
+        }
+        let mut memo = alloc::vec![None; ix.num_glyphs];
+        return ix.points(glyph as usize, 0, u32::MAX - 1, &mut memo).unwrap_or(u32::MAX);
     }
-    let mut memo = alloc::vec![None; ix.num_glyphs];
-    ix.points(glyph as usize, 0, u32::MAX - 1, &mut memo).unwrap_or(u32::MAX)
+    if let Some(cff) = CffFont::new(b, index) {
+        if glyph as usize >= cff.num_glyphs {
+            return u32::MAX;
+        }
+        return cff
+            .eval_glyph(glyph as usize, u32::MAX - 1)
+            .map(|e| e.points)
+            .unwrap_or(u32::MAX);
+    }
+    u32::MAX
+}
+
+/// Structural and glyph-budget validation for an OpenType/CFF (`OTTO`) font: validates every CFF INDEX,
+/// Top/Private/FDArray DICT, FDSelect, and Type 2 CharString (including subroutine calls) within
+/// `MAX_UNTRUSTED_GLYPH_POINTS`, `MAX_UNTRUSTED_FONT_POINTS`, and `MAX_UNTRUSTED_GLYPH_LINES`.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn sfnt_untrusted_cff_ok(b: &[u8]) -> bool {
+    let Some(cff) = CffFont::new(b, 0) else { return false };
+    let Some(tables) = sfnt_table_dir(b, 0) else { return false };
+    let Some(hhea) = tables.iter().find(|t| t.tag == TAG_HHEA).map(|t| t.off as usize) else { return false };
+    let (Some(asc), Some(desc)) = (be_u16(b, hhea + 4), be_u16(b, hhea + 6)) else { return false };
+    let line = asc as i16 as i64 - desc as i16 as i64;
+    if line <= 0 {
+        return false;
+    }
+    let reach = (line * MAX_UNTRUSTED_GLYPH_LINES) as f32;
+    let mut total_pts: u64 = 0;
+    let mut total_ops: u64 = 0;
+    for g in 0..cff.num_glyphs {
+        let Some(ev) = cff.eval_glyph(g, MAX_UNTRUSTED_GLYPH_POINTS) else { return false };
+        total_pts += ev.points as u64;
+        total_ops += ev.ops as u64;
+        if total_pts > MAX_UNTRUSTED_FONT_POINTS || total_ops > MAX_CFF_FONT_OPS {
+            return false;
+        }
+        if ev.has_point
+            && ((ev.max_x - ev.min_x) > reach
+                || (ev.max_y - ev.min_y) > reach
+                || ev.min_x.abs() > reach
+                || ev.max_x.abs() > reach
+                || ev.min_y.abs() > reach
+                || ev.max_y.abs() > reach)
+        {
+            return false;
+        }
+    }
+    true
 }
 
 /// The glyph budget for a server's font, on top of its structure: every glyph within
@@ -2372,11 +3340,23 @@ pub fn sfnt_untrusted_glyphs_ok(b: &[u8]) -> bool {
     true
 }
 
-/// What server-supplied font bytes must pass before any of them reach stb_truetype: the verified structure check
-/// `sfnt_validate_untrusted_for_stb`, then `sfnt_untrusted_glyphs_ok`'s budget.
+/// What server-supplied or override font bytes must pass before any of them reach `stb_truetype`:
+/// - TrueType (`0x00010000` / `true`): Verus-verified `sfnt_validate_untrusted_for_stb`, then `sfnt_untrusted_glyphs_ok`.
+/// - OpenType/CFF v1 (`OTTO`): Verus-verified `sfnt_validate_for_stb`, then full CFF structural, Type 2 CharString,
+///   and glyph/op budget validation via `sfnt_untrusted_cff_ok`.
+/// Collections (`ttcf`) and CFF2 are refused.
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn sfnt_validate_untrusted_font(b: &[u8]) -> bool {
-    sfnt_validate_untrusted_for_stb(b) && sfnt_untrusted_glyphs_ok(b)
+    if b.len() < 12 {
+        return false;
+    }
+    match be_u32(b, 0) {
+        Some(TAG_TRUETYPE) | Some(TAG_TRUEMAC) => {
+            sfnt_validate_untrusted_for_stb(b) && sfnt_untrusted_glyphs_ok(b)
+        }
+        Some(TAG_OTTO) => sfnt_validate_for_stb(b, 0) && sfnt_untrusted_cff_ok(b),
+        _ => false,
+    }
 }
 
 #[cfg(test)]
@@ -2782,5 +3762,261 @@ mod tests {
         otto[0..4].copy_from_slice(&TAG_OTTO.to_be_bytes());
         assert!(!sfnt_validate_untrusted_for_stb(&otto));
         assert!(!sfnt_validate_untrusted_for_stb(&[]));
+    }
+
+    fn cff_encode_index(items: &[&[u8]]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&(items.len() as u16).to_be_bytes());
+        if items.is_empty() {
+            return out;
+        }
+        out.push(4); // offSize = 4
+        let mut off: u32 = 1;
+        out.extend_from_slice(&off.to_be_bytes());
+        for it in items {
+            off += it.len() as u32;
+            out.extend_from_slice(&off.to_be_bytes());
+        }
+        for it in items {
+            out.extend_from_slice(it);
+        }
+        out
+    }
+
+    fn cff_dict_int_bytes(v: i32) -> Vec<u8> {
+        let mut out = vec![29u8];
+        out.extend_from_slice(&v.to_be_bytes());
+        out
+    }
+
+    fn build_otto_with_cff(num_glyphs: usize, cff: &[u8], extra_glyf: Option<&[u8]>) -> Vec<u8> {
+        let mut head = vec![0u8; 54];
+        head[18..20].copy_from_slice(&1000u16.to_be_bytes());
+        head[50..52].copy_from_slice(&1i16.to_be_bytes());
+        let mut hhea = vec![0u8; 36];
+        hhea[4..6].copy_from_slice(&800i16.to_be_bytes());
+        hhea[6..8].copy_from_slice(&(-200i16).to_be_bytes());
+        hhea[34..36].copy_from_slice(&1u16.to_be_bytes());
+        let mut maxp = vec![0u8; 6];
+        maxp[4..6].copy_from_slice(&(num_glyphs as u16).to_be_bytes());
+        let hmtx = vec![0u8; 4 + (num_glyphs - 1) * 2];
+        let cmap = empty_cmap();
+        let mut tables: Vec<(u32, &[u8])> = vec![
+            (TAG_CFF, cff),
+            (TAG_CMAP, &cmap),
+            (TAG_HEAD, &head),
+            (TAG_HHEA, &hhea),
+            (TAG_HMTX, &hmtx),
+            (TAG_MAXP, &maxp),
+        ];
+        if let Some(g) = extra_glyf {
+            tables.push((TAG_GLYF, g));
+        }
+        let mut out = vec![0u8; 12 + tables.len() * 16];
+        out[0..4].copy_from_slice(&TAG_OTTO.to_be_bytes());
+        out[4..6].copy_from_slice(&(tables.len() as u16).to_be_bytes());
+        for (i, &(tag, data)) in tables.iter().enumerate() {
+            let off = out.len() as u32;
+            let rec = 12 + i * 16;
+            out[rec..rec + 4].copy_from_slice(&tag.to_be_bytes());
+            out[rec + 8..rec + 12].copy_from_slice(&off.to_be_bytes());
+            out[rec + 12..rec + 16].copy_from_slice(&(data.len() as u32).to_be_bytes());
+            out.extend_from_slice(data);
+        }
+        out
+    }
+
+    fn build_simple_cff(charstrings: &[&[u8]], gsubrs: &[&[u8]], lsubrs: &[&[u8]]) -> Vec<u8> {
+        let header = [1u8, 0, 4, 4];
+        let name_idx = cff_encode_index(&[b"TestOTF"]);
+        let str_idx = cff_encode_index(&[]);
+        let gsubr_idx = cff_encode_index(gsubrs);
+        let cs_idx = cff_encode_index(charstrings);
+
+        // Private DICT + optional Local Subrs
+        let lsubr_idx = cff_encode_index(lsubrs);
+        let mut priv_dict = Vec::new();
+        if !lsubrs.is_empty() {
+            // subrs offset relative to start of Private DICT = priv_dict.len() (6 bytes: 5-byte int + 1-byte op 19)
+            priv_dict.extend_from_slice(&cff_dict_int_bytes(6));
+            priv_dict.push(19);
+        }
+
+        // Fixed-size Top DICT: charstrings (5+1) + private (5+5+1) = 17 bytes
+        let top_dict_len = if !priv_dict.is_empty() { 17 } else { 6 };
+        let top_idx_len = 2 + 1 + 2 * 4 + top_dict_len;
+        let cs_off = header.len() + name_idx.len() + top_idx_len + str_idx.len() + gsubr_idx.len();
+        let priv_off = cs_off + cs_idx.len();
+
+        let mut top_dict = Vec::new();
+        top_dict.extend_from_slice(&cff_dict_int_bytes(cs_off as i32));
+        top_dict.push(17);
+        if !priv_dict.is_empty() {
+            top_dict.extend_from_slice(&cff_dict_int_bytes(priv_dict.len() as i32));
+            top_dict.extend_from_slice(&cff_dict_int_bytes(priv_off as i32));
+            top_dict.push(18);
+        }
+        assert_eq!(top_dict.len(), top_dict_len);
+        let top_idx = cff_encode_index(&[&top_dict]);
+        assert_eq!(top_idx.len(), top_idx_len);
+
+        let mut cff = Vec::new();
+        cff.extend_from_slice(&header);
+        cff.extend_from_slice(&name_idx);
+        cff.extend_from_slice(&top_idx);
+        cff.extend_from_slice(&str_idx);
+        cff.extend_from_slice(&gsubr_idx);
+        assert_eq!(cff.len(), cs_off);
+        cff.extend_from_slice(&cs_idx);
+        assert_eq!(cff.len(), priv_off);
+        cff.extend_from_slice(&priv_dict);
+        if !lsubrs.is_empty() {
+            cff.extend_from_slice(&lsubr_idx);
+        }
+        cff
+    }
+
+    #[test]
+    fn sfnt_validate_accepts_valid_otto_cff_and_rejects_malformed_cff() {
+        // Simple rectangle glyph: rmoveto(0,0), hlineto(100), vlineto(100), hlineto(-100), endchar
+        let rect: Vec<u8> = vec![
+            139, 139, 21, // rmoveto(0, 0)
+            239, 6,       // hlineto(100)
+            239, 7,       // vlineto(100)
+            39, 6,        // hlineto(-100)
+            14,           // endchar
+        ];
+        // Glyph calling global subr 0 (-107 biased) which calls local subr 0 (-107 biased)
+        let call_glyph: Vec<u8> = vec![32, 29, 14]; // push -107, callgsubr, endchar
+        let gsubr0: Vec<u8> = vec![32, 10, 11];     // push -107, callsubr, return
+        let lsubr0: Vec<u8> = vec![139, 139, 21, 239, 6, 11]; // rmoveto(0,0), hlineto(100), return
+
+        let cff = build_simple_cff(&[&[14], &rect, &call_glyph], &[&gsubr0], &[&lsubr0]);
+        let otto = build_otto_with_cff(3, &cff, None);
+        assert!(sfnt_validate_for_stb(&otto, 0));
+        // Verus-only TrueType helper refuses OTTO; full untrusted validator accepts validated OTTO/CFF v1.
+        assert!(!sfnt_validate_untrusted_for_stb(&otto));
+        assert!(sfnt_validate_untrusted_font(&otto));
+        assert_eq!(sfnt_glyph_points(&otto, 0, 0), 0);
+        assert_eq!(sfnt_glyph_points(&otto, 0, 1), 5); // moveto + 3 linetos + closing edge
+        assert_eq!(sfnt_glyph_points(&otto, 0, 2), 3); // moveto + hlineto + closing edge
+
+        // Smuggled glyf table inside an OTTO font must be refused so stb_truetype cannot take the glyf path.
+        let smuggled = build_otto_with_cff(3, &cff, Some(&[0u8; 16]));
+        assert!(!sfnt_validate_for_stb(&smuggled, 0));
+        assert!(!sfnt_validate_untrusted_font(&smuggled));
+
+        // CFF version 2 header must be refused.
+        let mut cff2 = cff.clone();
+        cff2[0] = 2;
+        let otto_cff2 = build_otto_with_cff(3, &cff2, None);
+        assert!(!sfnt_validate_for_stb(&otto_cff2, 0));
+        assert!(!sfnt_validate_untrusted_font(&otto_cff2));
+
+        // Truncated CFF table must be refused by sfnt_validate_untrusted_font.
+        let trunc_cff = &cff[..cff.len() - 4];
+        let otto_trunc = build_otto_with_cff(3, trunc_cff, None);
+        assert!(!sfnt_validate_untrusted_font(&otto_trunc));
+
+        // Cyclic global subroutine (calls itself forever) must be refused (exceeds MAX_CFF_SUBR_DEPTH).
+        let self_subr: Vec<u8> = vec![32, 29, 11];
+        let cyclic_cff = build_simple_cff(&[&[32, 29, 14]], &[&self_subr], &[]);
+        let otto_cyclic = build_otto_with_cff(1, &cyclic_cff, None);
+        assert!(!sfnt_validate_untrusted_font(&otto_cyclic));
+
+        // CharString missing endchar must be refused.
+        let no_end_cff = build_simple_cff(&[&[139, 139, 21]], &[], &[]);
+        let otto_no_end = build_otto_with_cff(1, &no_end_cff, None);
+        assert!(!sfnt_validate_untrusted_font(&otto_no_end));
+
+        // Glyph bounding box exceeding MAX_UNTRUSTED_GLYPH_LINES (32 * 1000 = 32000) must be refused.
+        let huge_cs: Vec<u8> = vec![
+            139, 139, 21,       // rmoveto(0, 0)
+            28, 0x7F, 0xFF, 6,  // hlineto(32767) > 32000
+            14,                 // endchar
+        ];
+        let huge_cff = build_simple_cff(&[&huge_cs], &[], &[]);
+        let otto_huge = build_otto_with_cff(1, &huge_cff, None);
+        assert!(sfnt_validate_for_stb(&otto_huge, 0));
+        assert!(!sfnt_validate_untrusted_font(&otto_huge));
+
+        // Absolute coordinate shift past reach via a single huge rmoveto must also be refused.
+        let shifted_cs: Vec<u8> = vec![
+            28, 0x7F, 0xFF, 139, 21, // rmoveto(32767, 0)
+            239, 6,                  // hlineto(100)
+            14,
+        ];
+        let shifted_cff = build_simple_cff(&[&shifted_cs], &[], &[]);
+        assert!(!sfnt_validate_untrusted_font(&build_otto_with_cff(1, &shifted_cff, None)));
+
+        // Security audit: DICT parser differentials and FDSelect/FDArray hardening.
+        let mut dict_budget = MAX_CFF_DICT_BYTES;
+        // 0x1c with high bit set (0x8000) must decode as unsigned +32768 (matching stbtt__cff_int), not -32768.
+        let d_u16 = [28u8, 0x80, 0x00, 17];
+        assert_eq!(parse_cff_dict(&d_u16, &mut dict_budget).unwrap().charstrings, Some(32768));
+        // BCD real operand before Private (0x12) or CharStrings (0x11) must be refused.
+        assert!(parse_cff_dict(&[30, 0x1f, 17], &mut dict_budget).is_none());
+        assert!(parse_cff_dict(&[139, 30, 0x1f, 18], &mut dict_budget).is_none());
+        // Missing operand on first CharStrings / Private operator followed by a duplicate must be refused.
+        assert!(parse_cff_dict(&[17, 150, 17], &mut dict_budget).is_none());
+        assert!(parse_cff_dict(&[150, 18, 150, 150, 18], &mut dict_budget).is_none());
+
+        // FDSelect Format 3: valid single range [0..2) -> FD 0 passes; empty range [0..0) refused; OOB FD refused.
+        let fds_ok = [3u8, 0, 1, 0, 0, 0, 0, 2];
+        assert!(CffFdSelect::parse(&fds_ok, 2, 1).is_some());
+        let fds_empty = [3u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 2];
+        assert!(CffFdSelect::parse(&fds_empty, 2, 1).is_none());
+        let fds_bad_fd = [3u8, 0, 1, 0, 0, 1, 0, 2];
+        assert!(CffFdSelect::parse(&fds_bad_fd, 2, 1).is_none());
+
+        // Overlapping DICT budget exhaustion refused.
+        let mut tiny_budget = 4usize;
+        assert!(parse_cff_dict(&[139, 139, 139, 139, 139], &mut tiny_budget).is_none());
+    }
+
+    #[test]
+    fn sfnt_validate_ignores_unused_cmap_records_and_matches_format4_search() {
+        let two = [simple_glyph(), simple_glyph()];
+
+        // Legacy Mac Roman (platform 1, encoding 0) format 0 subtable mapping byte 0x80 -> glyph 200 (>= 2),
+        // followed by a valid Windows Unicode BMP (platform 3, encoding 1) format 6 subtable.
+        // stb_truetype only selects the Windows Unicode record and never reads platform 1.
+        let mut mac_bad = vec![0u8, 0, 1, 6, 0, 0];
+        mac_bad.extend_from_slice(&[0u8; 256]);
+        mac_bad[6 + 0x80] = 200; // out of range for 2-glyph font
+        let win_good: [u8; 12] = [0, 6, 0, 12, 0, 0, 0, 65, 0, 1, 0, 1];
+        let mut cmap = vec![0u8, 0, 0, 2]; // version 0, 2 records
+        // Record 0: platform 1, encoding 0 -> offset 20
+        cmap.extend_from_slice(&[0, 1, 0, 0, 0, 0, 0, 20]);
+        // Record 1: platform 3, encoding 1 -> offset 20 + 262 = 282
+        let win_off = (20 + mac_bad.len()) as u32;
+        cmap.extend_from_slice(&[0, 3, 0, 1]);
+        cmap.extend_from_slice(&win_off.to_be_bytes());
+        cmap.extend_from_slice(&mac_bad);
+        cmap.extend_from_slice(&win_good);
+        assert!(sfnt_validate_for_stb(&build_ttf(&two, &cmap), 0));
+
+        // Non-canonical format 4 with segCount = 3 (seg_x2 = 6), searchRange = 8, entrySelector = 1, rangeShift = 0:
+        // stb_truetype halves sr once before the loop (sr0=4) and once in the 1 iteration (sr=2 -> +4 bytes),
+        // ending at offset 4 < 6 (strictly inside the 3-segment array).
+        let mut f4_3seg = Vec::new();
+        for v in [4u16, 40, 0, 6, 8, 1, 0] {
+            f4_3seg.extend_from_slice(&v.to_be_bytes());
+        }
+        // endCount[3], reservedPad, startCount[3], idDelta[3], idRangeOffset[3]
+        for v in [
+            65u16, 66, 0xFFFF, 0,
+            65, 66, 0xFFFF,
+            1u16.wrapping_sub(65), 1u16.wrapping_sub(66), 1,
+            0, 0, 0,
+        ] {
+            f4_3seg.extend_from_slice(&v.to_be_bytes());
+        }
+        assert!(sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&f4_3seg)), 0));
+
+        // Excessive entrySelector (> 32) is refused to bound stbtt_FindGlyphIndex loop work.
+        let mut bad_sel = f4_3seg.clone();
+        bad_sel[10..12].copy_from_slice(&100u16.to_be_bytes());
+        assert!(!sfnt_validate_for_stb(&build_ttf(&two, &cmap_with(&bad_sel)), 0));
     }
 }
