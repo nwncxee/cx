@@ -20,12 +20,14 @@ pub mod fluid_water;
 pub mod air;
 pub mod anim_behavior;
 pub mod dangly;
+pub mod foot_dust;
 pub mod ground_mist;
 pub mod types;
 
 pub use air::*;
 pub use anim_behavior::*;
 pub use dangly::*;
+pub use foot_dust::*;
 pub use ground_mist::*;
 pub use types::*;
 

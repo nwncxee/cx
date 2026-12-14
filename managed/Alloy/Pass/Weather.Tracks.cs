@@ -222,6 +222,7 @@ internal static unsafe partial class Weather
         int surf = SurfaceAt(areaPtr, footPos, surface);
         PrintKind kind = ResolvePrintKind(open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
         if (kind != PrintKind.None && PressInto(at, p.Z, h, now, in shape, kind)) _prints++;
+        if (kind == PrintKind.Dirt || kind == PrintKind.Sand) ThrowDust(footPos, h, kind, open, shape.Reach / HumanSole.Reach);
         if (open) ThrowSplash(footPos, now);
     }
 

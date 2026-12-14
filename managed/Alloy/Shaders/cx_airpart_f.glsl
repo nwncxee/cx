@@ -119,6 +119,50 @@ void main()
             alpha *= exp(-r2 * 6.5) * (1.0 - smoothstep(0.45, 1.0, r));
         }
     }
+    else if (vKind == 7)
+    {
+        // Layered 3D curling footstep dust/sand wisp: three softly separating lobes with age-deepening breakup
+        // and subtle top-to-bottom dome self-shading so puffs unfold naturally into gossamer wisps.
+        if (r2 >= 1.0) discard;
+        float r = sqrt(r2);
+        float age = clamp(vExtra, 0.0, 1.0);
+        float spinDir = vSeed < 0.5 ? 1.0 : -1.0;
+        float ang = vSeed * 6.2831853 + age * spinDir * (0.85 + 0.95 * fract(vSeed * 7.13));
+        float ca = cos(ang), sa = sin(ang);
+        vec2 p = vec2(ca * vUv.x - sa * vUv.y, sa * vUv.x + ca * vUv.y);
+        float spread = mix(0.14, 0.32, age);
+        float a1 = fract(vSeed * 13.7) * 6.2831853;
+        float a2 = a1 + 2.15;
+        float a3 = a1 + 4.30;
+        vec2 c1 = vec2(cos(a1), sin(a1)) * (spread * 0.85);
+        vec2 c2 = vec2(cos(a2), sin(a2)) * spread;
+        vec2 c3 = vec2(cos(a3), sin(a3)) * (spread * 0.72);
+        vec2 d1 = p - c1, d2 = p - c2, d3 = p - c3;
+        float lobes = 0.52 * exp(-dot(d1, d1) * 4.4)
+                    + 0.42 * exp(-dot(d2, d2) * 5.2)
+                    + 0.36 * exp(-dot(d3, d3) * 5.8);
+        float breakup = 0.5 + 0.5 * sin(p.x * 5.8 + vSeed * 23.0 + age * 2.2) * cos(p.y * 6.1 - vSeed * 17.0 - age * 1.8);
+        float wisps = mix(1.0, 0.45 + 0.55 * breakup, mix(0.24, 0.58, age));
+        float edge = 1.0 - smoothstep(0.42, 1.0, r);
+        float puff = clamp(lobes * wisps * edge, 0.0, 1.0);
+        // Subtle 3D dome self-shading: brighter top crest, slightly grounded underside.
+        rgb *= mix(0.78, 1.08, smoothstep(-0.75, 0.75, vUv.y));
+        alpha *= puff;
+    }
+    else if (vKind == 8)
+    {
+        // Crisp tumbling dirt/sand grit grain kicked along a short ballistic arc.
+        if (r2 >= 1.0) discard;
+        float ang = vSeed * 6.2831853 + uNow * (5.5 + 4.5 * fract(vSeed * 7.13));
+        float ca = cos(ang), sa = sin(ang);
+        vec2 p = vec2(ca * vUv.x - sa * vUv.y, sa * vUv.x + ca * vUv.y);
+        vec2 q = vec2(p.x * (1.15 + 0.55 * fract(vSeed * 13.7)), p.y);
+        float d2 = dot(q, q);
+        if (d2 >= 1.0) discard;
+        float d = sqrt(d2);
+        float facet = 0.86 + 0.14 * sin(atan(q.y, q.x) * 3.0 + vSeed * 19.0);
+        alpha *= (1.0 - smoothstep(0.42, 0.96, d)) * facet;
+    }
     else
     {
         // Wispy tapered spindrift filament aligned with the wind velocity.
@@ -132,7 +176,7 @@ void main()
     {
         float sceneZ = CxSceneViewZ(gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0)));
         float gap = sceneZ - vViewZ;
-        float range = vKind == 3 ? 0.08 : (vKind == 5 ? 0.14 : 0.30);
+        float range = vKind == 8 ? 0.04 : (vKind == 3 ? 0.08 : (vKind == 7 ? 0.10 : (vKind == 5 ? 0.14 : 0.30)));
         float soft = clamp(gap / range, 0.0, 1.0);
         alpha *= soft * soft;
     }

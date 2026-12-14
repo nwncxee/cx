@@ -111,7 +111,7 @@ internal static unsafe partial class Weather
         int n = ReadFeet(s.Body, h, feet, out int rFoot, out int lFoot);
         if (n == 0 || !Plant(feet[..n], Vector2.Dot(new Vector2(s.At.X, s.At.Y), h), s.At.Z)) return false;
         if (!Footfall(s.Id, now, out _)) return true;
-        bool pressed = false, splashed = false;
+        bool pressed = false, splashed = false, dusted = false;
         foreach (ref readonly Foot f in feet[..n])
         {
             if (!f.Down) continue;
@@ -130,6 +130,11 @@ internal static unsafe partial class Weather
                     PrintShape pad = PrintShape.Pad(f.Len, f.Wide);
                     pressed |= PressInto(at, f.Low, h, now, in pad, kind);
                 }
+            }
+            if (!dusted && (kind == PrintKind.Dirt || kind == PrintKind.Sand))
+            {
+                ThrowDust(footPos, h, kind, s.Open, MathF.Max(f.Len, f.Wide) / 0.085f);
+                dusted = true;
             }
             if (s.Open && !splashed) { ThrowSplash(footPos, now); splashed = true; }
         }

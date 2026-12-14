@@ -231,7 +231,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.Dev != vk) _vkAir = s = new VkAirState { Dev = vk };
         int w = viewport[2], h = viewport[3];
         bool wantDust = AirScene.Lies;
-        bool wantParts = AirScene.HasParticles;
+        bool wantParts = AirScene.HasParticles || Weather.HasFootDustParticles;
         bool wantRibbons = AirScene.HasRibbons;
         if (_capturing || w <= 0 || h <= 0 || (!wantDust && !wantParts && !wantRibbons))
             return true;
@@ -248,8 +248,13 @@ public sealed unsafe partial class AlloyRenderer
 
         int ribbonCount = wantRibbons && VkAirEnsureGfx(vk, s.Ribbons, AirScene.RibbonVs, AirScene.RibbonFs, "vk air ribbons", log)
             ? AirScene.PackRibbons(s.RibbonData) : 0;
-        int partCount = wantParts && VkAirEnsureGfx(vk, s.Parts, AirScene.PartVs, AirScene.PartFs, "vk air particles", log)
-            ? AirScene.PackAllParticles(s.PartData) : 0;
+        int partCount = 0;
+        if (wantParts && VkAirEnsureGfx(vk, s.Parts, AirScene.PartVs, AirScene.PartFs, "vk air particles", log))
+        {
+            if (AirScene.HasParticles) partCount += AirScene.PackAllParticles(s.PartData);
+            if (Weather.HasFootDustParticles && partCount < s.PartData.Length)
+                partCount += Weather.PackFootDustParticles(s.PartData.AsSpan(partCount));
+        }
 
         if (!dust && ribbonCount == 0 && partCount == 0) return true;
 
@@ -497,7 +502,7 @@ public sealed unsafe partial class AlloyRenderer
             LooseBlock.Set(g.LmMoversLoc, LightmapBake.MoverMode);
             LooseBlock.Set(g.ViewLoc, view);
             LooseBlock.Set(g.ProjLoc, proj);
-            LooseBlock.Set(g.IndoorsLoc, AirScene.Indoors ? 1 : 0);
+            LooseBlock.Set(g.IndoorsLoc, (AirScene.On() ? AirScene.Indoors : FrameInputs.Interior) ? 1 : 0);
             LooseBlock.Set(g.SoftOnLoc, !c.DepthRead.IsNull ? 1 : 0);
             if (g.RibbonTintLoc >= 0) LooseBlock.Set(g.RibbonTintLoc, AirScene.RibbonTint);
             LooseBlock.Set(g.LocalMediaLoc, 1f);

@@ -81,11 +81,18 @@ void main()
         world = center + axis * (corner.x * rotPhase.w) + side * (corner.y * radius);
         N = viewDir;
     }
+    else if (kind == 7)
+    {
+        // 3D world-sized curling footstep dust/sand wisp with hemispherical volume normal.
+        world = center + (camRight * corner.x + camUp * corner.y) * radius;
+        N = CxSafeNorm(viewDir + 0.50 * (camRight * corner.x + camUp * corner.y) + vec3(0.0, 0.0, 0.35), viewDir);
+    }
     else
     {
-        // Billboards (0 = lamp mote, 1 = golden pollen, 2 = downy seed fluff, 5 = ember/firefly, 6 = sand/frost/ash/spore/spray) with energy-conserving angular floor.
-        float minR = camDist * (kind == 0 ? 0.00095 : kind == 5 ? 0.0012 : kind == 6 ? 0.0013 : (kind == 1 ? 0.0014 : 0.0016));
-        float effR = min(max(radius, minR), radius * (kind == 0 ? 1.8 : kind == 5 ? 2.0 : kind == 6 ? 2.1 : 2.2));
+        // Billboards (0 = lamp mote, 1 = golden pollen, 2 = downy seed fluff, 5 = ember/firefly,
+        // 6 = ambient grains, 8 = ballistic footstep dirt/sand grit) with energy-conserving angular floor.
+        float minR = camDist * (kind == 8 ? 0.00085 : kind == 0 ? 0.00095 : kind == 5 ? 0.0012 : kind == 6 ? 0.0013 : (kind == 1 ? 0.0014 : 0.0016));
+        float effR = min(max(radius, minR), radius * (kind == 0 ? 1.8 : kind == 8 ? 1.9 : kind == 5 ? 2.0 : kind == 6 ? 2.1 : 2.2));
         areaScale = (radius * radius) / max(effR * effR, 1e-8);
         world = center + (camRight * corner.x + camUp * corner.y) * effR;
         N = CxSafeNorm(viewDir + 0.35 * (camRight * corner.x + camUp * corner.y), viewDir);
@@ -98,8 +105,9 @@ void main()
     cxClusterXY = (cc.xy / max(cc.w, 1e-3) * 0.5 + 0.5) * vec2(uGrid.xy);
 
     vec3 lamps = CxClusteredDiffuse(center, N, max(-cv.z, 1e-3));
-    float sunVis = uIndoors != 0 ? 0.0 : CxSunShadow(center, uAreaDir, 1.0, 1.0);
-    float mie = uIndoors != 0 ? 0.0 : pow(max(dot(-viewDir, uAreaDir), 0.0), 4.0) * sunVis;
+    vec3 shPos = (kind == 7 || kind == 8) ? center + vec3(0.0, 0.0, 0.04) : center;
+    float sunVis = uIndoors != 0 ? 0.0 : CxSunShadow(shPos, uAreaDir, 1.0, 1.0);
+    float mie = uIndoors != 0 ? 0.0 : pow(max(dot(-viewDir, uAreaDir), 0.0), kind == 7 ? 3.0 : 4.0) * sunVis;
 
     vec3 lit;
     if (kind == 0)
@@ -130,6 +138,21 @@ void main()
         // Self-luminous glowing embers and fireflies (distance-fogged in the fragment stage).
         lit = vec3(1.65);
     }
+    else if (kind == 7)
+    {
+        // Soft 3D footstep dust/sand wisp: grounded ambient, shadowed sun with subtle backlit Mie rim, and nearby lamps.
+        vec3 sun = uAreaDiffuse * (sunVis * (0.50 + 0.55 * mie));
+        vec3 sky = CxAirSky(uAreaAmbient * 0.85, sun);
+        lit = CxAirLit(sky, lamps, 0.0, 1.0);
+    }
+    else if (kind == 8)
+    {
+        // Crisp ballistic dirt/sand grit grain; sunlit sand catches a subtle mineral glint as it tumbles.
+        float glint = rotPhase.w > 0.5 ? 1.0 + 0.45 * sunVis * pow(max(sin(uNow * 11.0 + rotPhase.z * 53.0), 0.0), 6.0) : 1.0;
+        vec3 sun = uAreaDiffuse * (sunVis * (0.65 + 0.40 * mie) * glint);
+        vec3 sky = CxAirSky(uAreaAmbient * 0.85, sun);
+        lit = CxAirLit(sky, lamps, 0.0, 1.0);
+    }
     else
     {
         vec3 sun = uAreaDiffuse * (sunVis * (0.45 + 1.15 * mie));
@@ -144,5 +167,5 @@ void main()
     vViewZ = viewZ;
     vSeed = rotPhase.z;
     vKind = kind;
-    vExtra = rotPhase.w;
+    vExtra = kind == 7 ? rotPhase.y : rotPhase.w;
 }

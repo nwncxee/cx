@@ -9,12 +9,14 @@
 
 #![allow(clippy::too_many_arguments)]
 
+use alloc::boxed::Box;
 use core::mem::size_of;
 
 use cx_core::alloy::sims::{
     AIR_TOKEN_UNKNOWN, AirAreaEpochState, AirLookResult, AirTileSummary, AnimKeyResult,
     DanglyBodyBoxResult, DanglyGridPlan, DanglyPartWind, DanglySpringParams, DanglyStateHeader,
-    DanglyStepParams, MIST_CELLS, Mat4F, MistBox, MistCoastOut, MistStepOut, MistVisChunkAddr,
+    DanglyStepParams, FootDustPackedRec, FootDustSim, MIST_CELLS, Mat4F, MistBox, MistCoastOut,
+    MistStepOut, MistVisChunkAddr,
     MorphFrameResult, NavBasisResult, ParentChainWalk, QuatWxyz, QuatXyzw, VanillaStateHeader,
     Vec2F, Vec3F, Vec4F, air_clamp_dust, air_classify_corner_tag, air_is_water_edge_tag,
     air_parse_cx_bool, air_parse_cx_quality, air_parse_place_token, air_tile_coords,
@@ -1458,6 +1460,83 @@ pub unsafe extern "C" fn cxrs_p17_as_beh_nav_basis(
 }
 
 // ===========================================================================
+// Footstep Dust Simulation (`cxrs_foot_dust_*`)
+// ===========================================================================
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_foot_dust_new() -> *mut FootDustSim {
+    Box::into_raw(Box::new(FootDustSim::new()))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_foot_dust_free(ptr: *mut FootDustSim) {
+    if mut_ptr_ok(ptr) {
+        unsafe { drop(Box::from_raw(ptr)) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_foot_dust_clear(ptr: *mut FootDustSim) {
+    if mut_ptr_ok(ptr) {
+        unsafe { (*ptr).clear() };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_foot_dust_emit(
+    ptr: *mut FootDustSim,
+    x: f32,
+    y: f32,
+    z: f32,
+    hx: f32,
+    hy: f32,
+    surface_kind: u8,
+    intensity: f32,
+    scale: f32,
+    wetness: f32,
+) {
+    if mut_ptr_ok(ptr) {
+        unsafe { (*ptr).emit_step([x, y, z], [hx, hy], surface_kind, intensity, scale, wetness) };
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_foot_dust_step(
+    ptr: *mut FootDustSim,
+    dt: f32,
+    wind_x: f32,
+    wind_y: f32,
+) -> u32 {
+    if !mut_ptr_ok(ptr) {
+        return 0;
+    }
+    unsafe { (*ptr).step(dt, [wind_x, wind_y]) as u32 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_foot_dust_count(ptr: *const FootDustSim) -> u32 {
+    if !ptr_ok(ptr) {
+        return 0;
+    }
+    unsafe { (*ptr).live_count() as u32 }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_foot_dust_pack(
+    ptr: *const FootDustSim,
+    out: *mut FootDustPackedRec,
+    cap: u32,
+) -> u32 {
+    if !ptr_ok(ptr) || cap == 0 {
+        return 0;
+    }
+    let Some(dst) = (unsafe { slice_from_raw_mut(out, cap as usize) }) else {
+        return 0;
+    };
+    unsafe { (*ptr).pack(dst) as u32 }
+}
+
+// ===========================================================================
 // Unit & Miri Alignment-Guard Tests
 // ===========================================================================
 
@@ -1807,6 +1886,23 @@ mod tests {
             assert_eq!(cxrs_p17_as_beh_quat_pitch(ptr::null()), 0.0);
             assert_eq!(cxrs_p17_as_beh_quat_roll(ptr::null()), 0.0);
             assert_eq!(cxrs_p17_as_beh_yaw_of(ptr::null()), 0.0);
+
+            // Footstep dust FFI round-trip + null & misaligned guards.
+            assert_eq!(cxrs_foot_dust_count(ptr::null()), 0);
+            assert_eq!(cxrs_foot_dust_step(ptr::null_mut(), 0.016, 0.0, 0.0), 0);
+            assert_eq!(cxrs_foot_dust_pack(ptr::null(), ptr::null_mut(), 8), 0);
+            let fd = cxrs_foot_dust_new();
+            assert!(!fd.is_null());
+            cxrs_foot_dust_emit(fd, 1.0, 2.0, 0.0, 1.0, 0.0, 0, 0.7, 1.0, 0.0);
+            let live = cxrs_foot_dust_step(fd, 0.05, 1.0, 0.0);
+            assert!(live > 0 && live == cxrs_foot_dust_count(fd));
+            let mut recs = [FootDustPackedRec::default(); 32];
+            let packed = cxrs_foot_dust_pack(fd, recs.as_mut_ptr(), 32);
+            assert!(packed > 0 && packed <= live);
+            assert_eq!(cxrs_foot_dust_pack(fd, ba.mut_ptr::<FootDustPackedRec>(), 1), 0);
+            cxrs_foot_dust_clear(fd);
+            assert_eq!(cxrs_foot_dust_count(fd), 0);
+            cxrs_foot_dust_free(fd);
         }
     }
 }
