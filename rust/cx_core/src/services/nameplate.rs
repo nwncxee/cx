@@ -1076,6 +1076,38 @@ pub fn line_x(col_x: f32, text_w: f32, line_w: f32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub fn measure_plate(
     name_w: f32,
+    name_lines: i32,
+    band_w: f32,
+    portrait: bool,
+    band: bool,
+    line_h: f32,
+    scale: f32,
+    pre_lines: i32,
+    post_lines: i32,
+    extra_w: f32,
+) -> PlateMetrics {
+    measure_plate_styled(
+        name_w,
+        name_lines,
+        band_w,
+        portrait,
+        band,
+        line_h,
+        scale,
+        pre_lines,
+        post_lines,
+        extra_w,
+        PAD_PX,
+        PORTRAIT_GAP_PX,
+    )
+}
+
+/// Styled variant of [`measure_plate`] allowing custom design-px padding and portrait gap.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn measure_plate_styled(
+    name_w: f32,
     mut name_lines: i32,
     band_w: f32,
     portrait: bool,
@@ -1085,9 +1117,11 @@ pub fn measure_plate(
     mut pre_lines: i32,
     mut post_lines: i32,
     extra_w: f32,
+    pad_px: f32,
+    portrait_gap_px: f32,
 ) -> PlateMetrics {
-    let pad = PAD_PX * scale;
-    let pgap = PORTRAIT_GAP_PX * scale;
+    let pad = (if pad_px > 0.0 { pad_px } else { 0.0 }) * scale;
+    let pgap = (if portrait_gap_px > 0.0 { portrait_gap_px } else { 0.0 }) * scale;
     if pre_lines < 0 {
         pre_lines = 0;
     }
@@ -1170,20 +1204,45 @@ pub fn measure_card(
     pad: f32,
     scale: f32,
 ) -> CardMetrics {
+    measure_card_styled(
+        text_w,
+        body_h,
+        name_lines,
+        portrait_lines,
+        line_h,
+        pad,
+        scale,
+        PORTRAIT_GAP_PX,
+        NAME_GAP_PX,
+    )
+}
+
+/// Styled variant of [`measure_card`] allowing custom design-px portrait gap and name/body gap.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+pub fn measure_card_styled(
+    text_w: f32,
+    body_h: f32,
+    name_lines: i32,
+    portrait_lines: i32,
+    line_h: f32,
+    pad: f32,
+    scale: f32,
+    portrait_gap_px: f32,
+    name_gap_px: f32,
+) -> CardMetrics {
+    let pgap = (if portrait_gap_px > 0.0 { portrait_gap_px } else { 0.0 }) * scale;
+    let ngap = (if name_gap_px > 0.0 { name_gap_px } else { 0.0 }) * scale;
     let ph = if portrait_lines > 0 {
         (portrait_lines as f32) * line_h
     } else {
         0.0
     };
     let pw = ph * PORTRAIT_ASPECT;
-    let col_x = pad
-        + if ph > 0.0 {
-            pw + PORTRAIT_GAP_PX * scale
-        } else {
-            0.0
-        };
+    let col_x = pad + if ph > 0.0 { pw + pgap } else { 0.0 };
     let head_h = if name_lines > 0 {
-        (name_lines as f32) * line_h + NAME_GAP_PX * scale
+        (name_lines as f32) * line_h + ngap
     } else {
         0.0
     };

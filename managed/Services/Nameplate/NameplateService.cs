@@ -46,6 +46,8 @@ public sealed unsafe class NameplateService : IExtenderService
     {
         _log = log;
         NameplateNative.UseLog(log);
+        UiCategory.Declare();   // the UI groups declare in panel order whether or not the hooks arm
+        NameplateStyleRegistry.Init(log);
         // Every pure piece self-checks BEFORE any stand-down return -- run-demo's only gate.
         SelfCheckGuard.Run("NameplateService", log, () =>
         {
@@ -53,9 +55,11 @@ public sealed unsafe class NameplateService : IExtenderService
             PlateOptionsApprovedExamples.SelfCheck(log);
             NameplateNative.SelfCheck(log);
             PlateTable.SelfCheck(log);
+            NameplateStyleRegistry.SelfCheck(log);
             DrawGateSelfCheck(log);
         });
-        UiCategory.Declare();   // the UI groups declare in panel order whether or not the hooks arm
+        Capabilities.Register("nameplate", 1, static () => RustHost.NameplateArmed() && NameplateKnobs.Enabled.V);
+        NameplateKnobs.Enabled.Changed += Capabilities.Refresh;
 
         if (!RustHost.NameplateInit(
                 hooks,
@@ -158,6 +162,22 @@ public sealed unsafe class NameplateService : IExtenderService
 
     private static readonly SpanState _spans = new();
 
+    private struct SkinBox { public float X0, Y0, X1, Y1; public uint Tint; public int Span; }
+
+    /// <summary>Lifetime owner for themed box chrome: native nine-slice skin, exterior drop-shadow vertices, and
+    /// per-span skin rects so each creature's chrome flushes under its own depth-occlusion anchor.</summary>
+    private sealed class DrawChromeState
+    {
+        public readonly ThemedSkin Skin = new();
+        public float[] ShadowVerts = new float[2048];
+        public int ShadowN;
+        public readonly int[] ShadowEnd = new int[PlateTable.MaxEntries];
+        public readonly SkinBox[] SkinBoxes = new SkinBox[PlateTable.MaxEntries * 5];
+        public int SkinBoxCount;
+    }
+
+    private static readonly DrawChromeState _chrome = new();
+
     /// <summary>The world point a plate's scene test reads: mid-body over the object's feet.</summary>
     private const float AnchorLiftM = 1f;
 
@@ -184,23 +204,13 @@ public sealed unsafe class NameplateService : IExtenderService
     private static float[] _bodies = new float[4096];
     private static int _bn;
 
-    private static readonly (float r, float g, float b, float a) PlateBg = (0.03f, 0.04f, 0.06f, 0.78f);
-    private static readonly (float r, float g, float b, float a) BubbleBg = (0.04f, 0.05f, 0.08f, 0.80f);
-
-    /// <summary>Chrome padding inside a bubble box, design px.</summary>
-    private const float BubblePadPx = 5f;
     /// <summary>Vertical gap between a bubble box and the one queued above it, design px.</summary>
     private const float BubbleGapPx = 2f;
     /// <summary>Gap between two queued lines inside one speech card, design px -- wider than
     /// <see cref="BubbleGapPx"/>, since no box edge separates them there.</summary>
     private const float CardParaGapPx = 4f;
-    /// <summary>Opacity of a queued line older than the newest, so the eye lands on what was said last.</summary>
-    private const float OlderLineAlpha = 0.65f;
     /// <summary>Vertical clearance the separation pass leaves between two overlapping boxes, design px.</summary>
     private const float SeparationGapPx = 2f;
-    /// <summary>Speech tail under a bubble box, design px. Sized off the design grid, not the atlas, so it
-    /// scales with <c>Metrics.Scale</c> exactly as the padding does.</summary>
-    private const float TailHeightPx = 9f, TailWidthPx = 12f;
     /// <summary>How far below its resting place a new plate/bubble starts, design px. It eases up from there
     /// while the entry fades in; the same residual absorbs a box that grows under a newer line.</summary>
     private const float SlideUpPx = 14f;
@@ -263,7 +273,8 @@ public sealed unsafe class NameplateService : IExtenderService
         if (want != RustHost.NameplateSuppressing()) ApplyMaster(want);
         BandWords.Refresh();
 
-        int queue = NameplateKnobs.Queue.V; float animMs = NameplateKnobs.Anim.V;
+        int queue = NameplateKnobs.Queue.V;
+        float animMs = RustHost.NameplateEffectiveAnim(NameplateKnobs.Anim.V, UiMotion.ModeByte);
         _table.Retitle(NameplateKnobs.Titles.V);
         _table.Drain(queue, animMs);   // BEFORE every early return below: the hook ring is fixed-size
 
@@ -291,6 +302,16 @@ public sealed unsafe class NameplateService : IExtenderService
         bool stackPlate = NameplateKnobs.WhileTalking.V;
         bool apart = NameplateKnobs.Apart.V;
 
+        Skin? skin = null;
+        if (background && NameplateStyleRegistry.WantsNative())
+        {
+            skin = _chrome.Skin.ArmOnly(_log);
+            if (skin == null && _chrome.Skin.Raw.Arm(_log, ""))
+                skin = _chrome.Skin.Raw;
+            skin?.Begin();
+        }
+        RustResolvedNameplateStyle style = NameplateStyleRegistry.Resolve(skin != null);
+
         // Pass 1: measure and place every box at its anchor. The slide residual is NOT folded in yet -- it is
         // applied after separation, so a box easing into place cannot perturb the overlap tests.
         for (int i = 0; i < count; i++)
@@ -301,17 +322,17 @@ public sealed unsafe class NameplateService : IExtenderService
             {
                 bool stacked = stackPlate && e.Plated && PlateHasContent(e);
                 Use(NameplateKnobs.Bubble);
-                MeasureBubble(e, bubble, scale, bubble.LineHeight, stacked, out w, out h);
+                MeasureBubble(e, bubble, scale, bubble.LineHeight, stacked, background, in style, out w, out h);
                 if (stacked)
                 {
                     Use(NameplateKnobs.Plate);
-                    MeasurePlate(e, plate, scale, plate.LineHeight, portraits, out float pw, out stackH);
+                    MeasurePlate(e, plate, scale, plate.LineHeight, portraits, in style, out float pw, out stackH);
                     _boxPlateW[i] = pw;
                     if (pw > w) w = pw;
                     h += stackH;
                 }
             }
-            else { Use(NameplateKnobs.Plate); MeasurePlate(e, plate, scale, plate.LineHeight, portraits, out w, out h); }
+            else { Use(NameplateKnobs.Plate); MeasurePlate(e, plate, scale, plate.LineHeight, portraits, in style, out w, out h); }
             _boxStackH[i] = stackH;
             PlateLayout.Place(e.AnchorX, e.AnchorY, w, h, vpW, vpH, out _boxX[i], out _boxBaseY[i]);
             // A newcomer starts a slide below its place; afterwards, GROWTH of the box (a newer line queued
@@ -320,9 +341,9 @@ public sealed unsafe class NameplateService : IExtenderService
             // NOT absorbed: the box's bottom is pinned to the anchor, so when the oldest line expires every
             // surviving line stays exactly where it was and there is no displacement to animate.
             bool landed = stackH > 0f && !e.LastBubble;
-            if (e.AnimNew) { e.AnimNew = false; e.YOff = SlideUpPx * scale; }
-            else if (!landed && e.LastH > 0f && h > e.LastH) e.YOff += h - e.LastH;
-            else if (e.ShowBubble && stackH < e.LastStackH) e.YOff -= e.LastStackH - stackH;
+            if (e.AnimNew) { e.AnimNew = false; e.YOff = animMs > 0f ? SlideUpPx * scale : 0f; }
+            else if (!landed && e.LastH > 0f && h > e.LastH) e.YOff += animMs > 0f ? h - e.LastH : 0f;
+            else if (e.ShowBubble && stackH < e.LastStackH) e.YOff -= animMs > 0f ? e.LastStackH - stackH : 0f;
             e.LastH = h; e.LastStackH = stackH; e.LastBubble = e.ShowBubble;
             _boxY[i] = _boxBaseY[i];
             _boxW[i] = w; _boxH[i] = h;
@@ -344,6 +365,7 @@ public sealed unsafe class NameplateService : IExtenderService
         {
             PlateTable.Entry e = _table.Visible[i];
             if (!e.FadingOut) PlateLayout.AbsorbPush(ref e.YOff, ref e.LastPush, _boxY[i] - _boxBaseY[i]);
+            if (animMs <= 0f) e.YOff = 0f;
             _boxY[i] = _boxBaseY[i] + e.LastPush + e.YOff;
             if (vpH <= 0f) continue;
             float maxY = vpH - _boxH[i];
@@ -354,6 +376,8 @@ public sealed unsafe class NameplateService : IExtenderService
         // Pass 2: emit. Order of emission IS draw order (no depth), so chrome before text.
         int n = 0, pn = 0;
         _spans.N = 0;
+        _chrome.ShadowN = 0;
+        _chrome.SkinBoxCount = 0;
         float su = atlas.SolidU, sv = atlas.SolidV;
         int hitN = 0;
         Hit[] hits = _hits[_hitCur ^ 1];
@@ -368,30 +392,45 @@ public sealed unsafe class NameplateService : IExtenderService
             {
                 Use(NameplateKnobs.Bubble);
                 EmitBubble(ref n, ref pn, su, sv, bubble, e, _boxX[i], _boxY[i], _boxW[i], a, scale, bubble.LineHeight,
-                           background, stackH > 0f);
+                           background, stackH > 0f, in style);
                 if (stackH > 0f)
                 {
                     FlushBodies(ref n);
                     Use(NameplateKnobs.Plate);
                     EmitPlate(ref n, ref pn, su, sv, plate, e, _boxX[i] + (_boxW[i] - _boxPlateW[i]) * 0.5f,
                               _boxY[i] + _boxH[i] - stackH, a, scale, plate.LineHeight, portraits, background,
-                              hits, ref hitN);
+                              in style, hits, ref hitN);
                 }
             }
             else
             {
                 Use(NameplateKnobs.Plate);
                 EmitPlate(ref n, ref pn, su, sv, plate, e, _boxX[i], _boxY[i], a, scale, plate.LineHeight, portraits,
-                          background, hits, ref hitN);
+                          background, in style, hits, ref hitN);
             }
             FlushBodies(ref n);
+            _chrome.ShadowEnd[_spans.N] = _chrome.ShadowN;
             _spans.End[_spans.N] = n; _spans.Entry[_spans.N++] = i;
         }
 
         float hidden = NameplateKnobs.BehindWalls.V / 100f;
-        for (int k = 0, from = 0, p = 0; k < _spans.N; from = _spans.End[k++])
+        int skinIdx = 0;
+        for (int k = 0, from = 0, sFrom = 0, p = 0; k < _spans.N; from = _spans.End[k], sFrom = _chrome.ShadowEnd[k], k++)
         {
             Anchor(_spans.Entry[k], hidden);
+            int sEnd = _chrome.ShadowEnd[k];
+            if (sEnd > sFrom)
+                TextRig.DrawBatch(_chrome.ShadowVerts.AsSpan(sFrom, sEnd - sFrom), (sEnd - sFrom) / VertexBatch.Floats);
+            if (skin != null && skinIdx < _chrome.SkinBoxCount && _chrome.SkinBoxes[skinIdx].Span == k)
+            {
+                skin.ClearBatches();
+                while (skinIdx < _chrome.SkinBoxCount && _chrome.SkinBoxes[skinIdx].Span == k)
+                {
+                    SkinBox sb = _chrome.SkinBoxes[skinIdx++];
+                    skin.Draw(NativeChrome.Frame, sb.X0, sb.Y0, sb.X1, sb.Y1, sb.Tint);
+                }
+                skin.Flush();
+            }
             int end = _spans.End[k];
             if (end > from) TextRig.DrawBatch(_verts.AsSpan(from, end - from), (end - from) / VertexBatch.Floats);
             int pEnd = PlateLayout.PortraitEnd(_spans.PortraitOf, pn, p, k);
@@ -511,7 +550,7 @@ public sealed unsafe class NameplateService : IExtenderService
     private static float TextMaxW(float scale) => NameplateKnobs.Width.V * scale;
 
     private static void MeasurePlate(PlateTable.Entry e, GlyphAtlas atlas, float scale, float lineH,
-                                     bool portraits, out float w, out float h)
+                                     bool portraits, in RustResolvedNameplateStyle style, out float w, out float h)
     {
         bool band = NameplateKnobs.HealthBand.V && e.Damage >= 0;
         string bandText = band ? PlateLayout.BandText(BandWords.Current, e.Damage) : "";
@@ -522,21 +561,22 @@ public sealed unsafe class NameplateService : IExtenderService
         OverrideLayout ov = LayoutOverride(e, atlas, scale, nameLines, band, hasBandText, bandW);
         PlateMetrics m = PlateLayout.Measure(ov.ShowName ? nameW : 0f, ov.ShowName ? nameLines : 0,
                                              bandW, portrait, ov.ShowBand, lineH, scale,
-                                             ov.PreLines, ov.PostLines, ov.ExtraW);
+                                             ov.PreLines, ov.PostLines, ov.ExtraW,
+                                             style.Pad, style.PortraitGap);
         w = m.W; h = m.H;
     }
 
     /// <param name="stacked">a nameplate is stacked under this bubble (<see cref="UseCard"/>).</param>
     private static void MeasureBubble(PlateTable.Entry e, GlyphAtlas atlas, float scale, float lineH, bool stacked,
-                                      out float w, out float h)
+                                      bool background, in RustResolvedNameplateStyle style, out float w, out float h)
     {
         if (UseCard(e, stacked, out bool name, out bool portrait))
         {
-            CardMetrics m = MeasureCardOf(e, atlas, scale, lineH, name, portrait);
-            w = m.W; h = m.H + TailH(scale);
+            CardMetrics m = MeasureCardOf(e, atlas, scale, lineH, name, portrait, background, in style);
+            w = m.W; h = m.H + TailH(scale, background, in style);
             return;
         }
-        float pad = BubblePadPx * scale, gap = BubbleGapPx * scale;
+        float pad = style.BubblePad * scale, gap = BubbleGapPx * scale;
         float maxW = TextMaxW(scale);
         w = 0f; h = 0f;
         for (int i = 0; i < e.LineCount; i++)
@@ -549,7 +589,7 @@ public sealed unsafe class NameplateService : IExtenderService
         }
         if (w <= 0f) w = pad * 2f;
         if (h <= 0f) h = lineH + pad * 2f;
-        h += TailH(scale);   // the band the tail hangs into; the box's own bottom edge stops above it
+        h += TailH(scale, background, in style);   // the band the tail hangs into; the box's own bottom edge stops above it
     }
 
     /// <summary>Whether this bubble draws as a speech card, and with which parts (<see cref="PlateLayout.CardParts"/>).</summary>
@@ -557,11 +597,14 @@ public sealed unsafe class NameplateService : IExtenderService
         => PlateLayout.CardParts(NameplateKnobs.Speaker.V, stacked, NameplateKnobs.Portraits.V, e.Name.Length != 0,
                                  e.PortraitResref.Length != 0, out name, out portrait);
 
+    private static float CardNameGapPx(bool background, in RustResolvedNameplateStyle style)
+        => background && style.DividerThick > 0f && (style.DividerRgba & 0xFFu) != 0 ? style.DividerThick + 4f : 2f;
+
     /// <summary>Wrap every queued line -- past the engine's <c>"[speaker]: "</c> prefix when the header already names
     /// the speaker -- and lay the card out around the widest of them and the header. The header is the plate's own
     /// name wrap (same lines, same cache), so a "name + title" name keeps both lines.</summary>
     private static CardMetrics MeasureCardOf(PlateTable.Entry e, GlyphAtlas atlas, float scale, float lineH,
-                                             bool name, bool portrait)
+                                             bool name, bool portrait, bool background, in RustResolvedNameplateStyle style)
     {
         float maxW = TextMaxW(scale), gap = CardParaGapPx * scale, bodyH = 0f;
         int nameLines = 0;
@@ -574,12 +617,13 @@ public sealed unsafe class NameplateService : IExtenderService
             bodyH += ln.SpanCount * lineH + (i > 0 ? gap : 0f);
         }
         return PlateLayout.MeasureCard(textW, bodyH, nameLines, portrait ? NameplateKnobs.PortraitLines.V : 0, lineH,
-                                       BubblePadPx * scale, scale);
+                                       style.BubblePad * scale, scale, style.PortraitGap, CardNameGapPx(background, in style));
     }
 
     /// <summary>The chrome the speech tail needs, or 0 when there is no box for it to hang off (the background
-    /// turned off). A plate never gets one -- it is a label, not speech.</summary>
-    private static float TailH(float scale) => NameplateKnobs.Background.V ? TailHeightPx * scale : 0f;
+    /// turned off or <c>tailh = 0</c>). A plate never gets one -- it is a label, not speech.</summary>
+    private static float TailH(float scale, bool background, in RustResolvedNameplateStyle style)
+        => background && style.TailH > 0f ? style.TailH * scale : 0f;
 
     // ---- emit --------------------------------------------------------------------------------
 
@@ -588,6 +632,15 @@ public sealed unsafe class NameplateService : IExtenderService
         while (need > _verts.Length) Array.Resize(ref _verts, _verts.Length * 2);
     }
 
+    private static void GrowBuf(ref float[] buf, int need)
+    {
+        while (need > buf.Length) Array.Resize(ref buf, buf.Length * 2);
+    }
+
+    private static void VtxBuf(float[] q, ref int n, float x, float y, float u, float v,
+                               float r, float g, float b, float a)
+    { q[n++] = x; q[n++] = y; q[n++] = u; q[n++] = v; q[n++] = r; q[n++] = g; q[n++] = b; q[n++] = a; }
+
     private static void Vtx(ref int n, float x, float y, float u, float v,
                             float r, float g, float b, float a)
     { float[] q = _verts; q[n++] = x; q[n++] = y; q[n++] = u; q[n++] = v; q[n++] = r; q[n++] = g; q[n++] = b; q[n++] = a; }
@@ -595,9 +648,180 @@ public sealed unsafe class NameplateService : IExtenderService
     private static void EmitRect(ref int n, float su, float sv, float x0, float y0, float x1, float y1,
                                  float r, float g, float b, float a)
     {
+        if (x1 <= x0 || y1 <= y0 || a <= 0f) return;
         Grow(n + 6 * VertexBatch.Floats);
         Vtx(ref n, x0, y0, su, sv, r, g, b, a); Vtx(ref n, x1, y0, su, sv, r, g, b, a); Vtx(ref n, x1, y1, su, sv, r, g, b, a);
         Vtx(ref n, x0, y0, su, sv, r, g, b, a); Vtx(ref n, x1, y1, su, sv, r, g, b, a); Vtx(ref n, x0, y1, su, sv, r, g, b, a);
+    }
+
+    private static void EmitGradRectBuf(ref float[] buf, ref int n, float su, float sv,
+                                        float x0, float y0, float x1, float y1,
+                                        (float r, float g, float b, float a) tl,
+                                        (float r, float g, float b, float a) tr,
+                                        (float r, float g, float b, float a) br,
+                                        (float r, float g, float b, float a) bl)
+    {
+        if (x1 <= x0 || y1 <= y0) return;
+        GrowBuf(ref buf, n + 6 * VertexBatch.Floats);
+        VtxBuf(buf, ref n, x0, y0, su, sv, tl.r, tl.g, tl.b, tl.a);
+        VtxBuf(buf, ref n, x1, y0, su, sv, tr.r, tr.g, tr.b, tr.a);
+        VtxBuf(buf, ref n, x1, y1, su, sv, br.r, br.g, br.b, br.a);
+        VtxBuf(buf, ref n, x0, y0, su, sv, tl.r, tl.g, tl.b, tl.a);
+        VtxBuf(buf, ref n, x1, y1, su, sv, br.r, br.g, br.b, br.a);
+        VtxBuf(buf, ref n, x0, y1, su, sv, bl.r, bl.g, bl.b, bl.a);
+    }
+
+    private static void EmitRgbaRect(ref int n, float su, float sv, float x0, float y0, float x1, float y1,
+                                     uint rgba, float alphaMul)
+    {
+        (float r, float g, float b, float ca) = RustHost.UiChromeRgbaToFloats(rgba);
+        EmitRect(ref n, su, sv, x0, y0, x1, y1, r, g, b, ca * alphaMul);
+    }
+
+    private static void EmitSolidQuad(ref int n, float su, float sv,
+                                      float x0, float y0, float x1, float y1, float x2, float y2, float x3, float y3,
+                                      float r, float g, float b, float a)
+    {
+        if (a <= 0f) return;
+        Grow(n + 6 * VertexBatch.Floats);
+        Vtx(ref n, x0, y0, su, sv, r, g, b, a); Vtx(ref n, x1, y1, su, sv, r, g, b, a); Vtx(ref n, x2, y2, su, sv, r, g, b, a);
+        Vtx(ref n, x0, y0, su, sv, r, g, b, a); Vtx(ref n, x2, y2, su, sv, r, g, b, a); Vtx(ref n, x3, y3, su, sv, r, g, b, a);
+    }
+
+    private static uint MixRgba(uint a, uint b, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        float u = 1f - t;
+        uint r = (uint)(((a >> 24) & 0xFFu) * u + ((b >> 24) & 0xFFu) * t);
+        uint g = (uint)(((a >> 16) & 0xFFu) * u + ((b >> 16) & 0xFFu) * t);
+        uint bl = (uint)(((a >> 8) & 0xFFu) * u + ((b >> 8) & 0xFFu) * t);
+        uint al = (uint)((a & 0xFFu) * u + (b & 0xFFu) * t);
+        return (r << 24) | (g << 16) | (bl << 8) | al;
+    }
+
+    /// <summary>Emit themed box chrome (exterior drop shadow, native nine-slice or flat/gradient fill, split border,
+    /// subtle raised bevel, and optional decorative corners). Zero allocations.</summary>
+    private static void EmitBoxChrome(ref int n, float su, float sv, float x0, float y0, float x1, float y1,
+                                      float a, float scale, in RustResolvedNameplateStyle style,
+                                      bool isBubble, bool hasTail, float tailBaseL, float tailBaseR)
+    {
+        if (a <= 0f || x1 <= x0 || y1 <= y0) return;
+
+        // 1. Exterior drop shadow (strictly outside the box; submitted before native skin and flat fills).
+        if (style.Shadow != 0 && style.ShadowSpread > 0f)
+        {
+            Span<RustShadowStrip> strips = stackalloc RustShadowStrip[3];
+            int sc = RustHost.UiChromeDropShadowPlan(x0, y0, x1, y1, float.MaxValue, float.MaxValue,
+                                                     a, style.ShadowSpread, scale, strips);
+            for (int i = 0; i < sc; i++)
+            {
+                ref readonly RustShadowStrip s = ref strips[i];
+                EmitGradRectBuf(ref _chrome.ShadowVerts, ref _chrome.ShadowN, su, sv,
+                                s.X0, s.Y0, s.X1, s.Y1,
+                                (0f, 0f, 0f, s.TlA), (0f, 0f, 0f, s.TrA),
+                                (0f, 0f, 0f, s.BrA), (0f, 0f, 0f, s.BlA));
+            }
+        }
+
+        // 2. Box fill + border + bevel.
+        if (style.EffectiveLook == NameplateStyleRegistry.LookNative)
+        {
+            if (_chrome.SkinBoxCount < _chrome.SkinBoxes.Length)
+                _chrome.SkinBoxes[_chrome.SkinBoxCount++] = new SkinBox
+                {
+                    X0 = x0, Y0 = y0, X1 = x1, Y1 = y1,
+                    Tint = NativeChrome.White(style.BgOpacity * a),
+                    Span = _spans.N,
+                };
+        }
+        else
+        {
+            uint bgFrom = isBubble ? style.BubbleBgFrom : style.PlateBgFrom;
+            uint bgTo = isBubble ? style.BubbleBgTo : style.PlateBgTo;
+            byte bgGrad = isBubble ? style.BubbleBgGrad : style.PlateBgGrad;
+            byte bgDir = isBubble ? style.BubbleBgDir : style.PlateBgDir;
+            if (bgGrad == 0)
+            {
+                EmitRgbaRect(ref n, su, sv, x0, y0, x1, y1, bgFrom, a);
+            }
+            else
+            {
+                var cFrom = RustHost.UiChromeRgbaToFloats(bgFrom);
+                var cTo = RustHost.UiChromeRgbaToFloats(bgTo);
+                cFrom = (cFrom.R, cFrom.G, cFrom.B, cFrom.A * a);
+                cTo = (cTo.R, cTo.G, cTo.B, cTo.A * a);
+                if (bgDir == NameplateStyleRegistry.BgDirHorizontal)
+                    EmitGradRectBuf(ref _verts, ref n, su, sv, x0, y0, x1, y1, cFrom, cTo, cTo, cFrom);
+                else if (bgDir == NameplateStyleRegistry.BgDirDiagonal)
+                {
+                    var cMid = RustHost.UiChromeRgbaToFloats(MixRgba(bgFrom, bgTo, style.DiagMix));
+                    cMid = (cMid.R, cMid.G, cMid.B, cMid.A * a);
+                    EmitGradRectBuf(ref _verts, ref n, su, sv, x0, y0, x1, y1, cFrom, cMid, cTo, cMid);
+                }
+                else
+                    EmitGradRectBuf(ref _verts, ref n, su, sv, x0, y0, x1, y1, cFrom, cFrom, cTo, cTo);
+            }
+
+            if (style.BorderW > 0f && style.SidesMask != 0 && (style.BorderRgba & 0xFFu) != 0)
+            {
+                Span<float> borderRects = stackalloc float[5 * 4];
+                int bc = RustHost.NameplateBorderWithTail(x0, y0, x1, y1, style.BorderW, scale,
+                                                          style.SidesMask, hasTail, tailBaseL, tailBaseR, borderRects);
+                for (int i = 0; i < bc; i++)
+                {
+                    int o = i * 4;
+                    EmitRgbaRect(ref n, su, sv, borderRects[o], borderRects[o + 1], borderRects[o + 2], borderRects[o + 3],
+                                 style.BorderRgba, a);
+                }
+            }
+
+            if (style.Bevel != 0)
+            {
+                Span<RustChromeFillRect> bevels = stackalloc RustChromeFillRect[4];
+                int bvc = RustHost.UiChromeBevelPlan(x0, y0, x1, y1, raised: true, a, bevels);
+                for (int i = 0; i < bvc; i++)
+                {
+                    ref readonly RustChromeFillRect rc = ref bevels[i];
+                    (float r, float g, float b) = RustHost.UiChromeRgbToFloats(rc.Rgb);
+                    // Keep the speech tail throat open if this is the bottom bevel strip.
+                    if (hasTail && tailBaseR > tailBaseL && rc.Y0 >= y1 - 3f && rc.X1 - rc.X0 > 2f)
+                    {
+                        float gl = Math.Clamp(tailBaseL, rc.X0, rc.X1);
+                        float gr = Math.Clamp(tailBaseR, rc.X0, rc.X1);
+                        if (gl > rc.X0) EmitRect(ref n, su, sv, rc.X0, rc.Y0, gl, rc.Y1, r, g, b, rc.Alpha);
+                        if (gr < rc.X1) EmitRect(ref n, su, sv, gr, rc.Y0, rc.X1, rc.Y1, r, g, b, rc.Alpha);
+                    }
+                    else
+                        EmitRect(ref n, su, sv, rc.X0, rc.Y0, rc.X1, rc.Y1, r, g, b, rc.Alpha);
+                }
+            }
+        }
+
+        // 3. Optional decorative corner brackets (server nameplatestyle.corners).
+        if ((style.CornersRgba & 0xFFu) != 0 && style.CornerLen > 0f && style.CornerW > 0f)
+        {
+            Span<float> corners = stackalloc float[8 * 4];
+            int cc = RustHost.NameplateCornerRects(x0, y0, x1, y1, style.CornerLen, style.CornerW, scale, corners);
+            for (int i = 0; i < cc; i++)
+            {
+                int o = i * 4;
+                EmitRgbaRect(ref n, su, sv, corners[o], corners[o + 1], corners[o + 2], corners[o + 3],
+                             style.CornersRgba, a);
+            }
+        }
+    }
+
+    /// <summary>1 px outer frame around a portrait quad, drawn into <see cref="_verts"/> outside the portrait rect so
+    /// the portrait never covers it or loses pixels to it.</summary>
+    private static void EmitPortraitFrame(ref int n, float su, float sv, float px, float py, float pw, float ph,
+                                          float a, in RustResolvedNameplateStyle style)
+    {
+        if (style.PortraitFrame == 0 || (style.PortraitBorderRgba & 0xFFu) == 0 || a <= 0f) return;
+        float x0 = px - 1f, y0 = py - 1f, x1 = px + pw + 1f, y1 = py + ph + 1f;
+        EmitRgbaRect(ref n, su, sv, x0, y0, x1, py, style.PortraitBorderRgba, a);
+        EmitRgbaRect(ref n, su, sv, x0, py + ph, x1, y1, style.PortraitBorderRgba, a);
+        EmitRgbaRect(ref n, su, sv, x0, py, px, py + ph, style.PortraitBorderRgba, a);
+        EmitRgbaRect(ref n, su, sv, px + pw, py, x1, py + ph, style.PortraitBorderRgba, a);
     }
 
     /// <summary>Solid-colour triangle, for the speech tail. The batch is submitted as <c>GL_TRIANGLES</c> with
@@ -810,15 +1034,16 @@ public sealed unsafe class NameplateService : IExtenderService
     /// <summary>Draw the spliced override segment -- its single wrapped line -- at the pen the plate line it
     /// continues left off at.</summary>
     private static void EmitSplice(ref int n, GlyphAtlas atlas, PlateTable.Entry e, in OverrideLayout ov,
-                                   float penX, float baseline, float a)
+                                   float penX, float baseline, float a, uint fallbackRgb)
     {
         PlateTable.BubbleLine sp = e.Paras[ov.SpliceIdx];
         // An EMPTY splice segment ("\nSneaking") keeps whatever spans the pooled line last held; it is never
         // re-wrapped, so the run count is the only honest liveness test.
         if (sp.Runes.Count == 0 || sp.SpanCount == 0) return;
         float end = EmitRuns(ref n, atlas, sp.Runes, sp.Colours, sp.Spans[0].Start, sp.Spans[0].End,
-                             penX, baseline, a, 0u, 0f, out uint tail);
+                             penX, baseline, a, fallbackRgb, 0f, out uint tail);
         if (!sp.Truncated) return;
+        if (tail == PlateLayout.Plain && fallbackRgb != 0u) tail = fallbackRgb;
         EmitString(ref n, atlas, PlateTable.Ellipsis, end, baseline,
                    ((tail >> 16) & 0xFF) / 255f, ((tail >> 8) & 0xFF) / 255f, (tail & 0xFF) / 255f, a, 0f);
     }
@@ -826,7 +1051,7 @@ public sealed unsafe class NameplateService : IExtenderService
     /// <summary>Draw a range of standalone override lines down from <paramref name="top"/>, and return the y
     /// past the last one.</summary>
     private static float EmitParas(ref int n, GlyphAtlas atlas, PlateTable.Entry e, int from, int to,
-                                   float colX, float textW, float top, float a, float lineH)
+                                   float colX, float textW, float top, float a, float lineH, uint fallbackRgb)
     {
         for (int i = from; i < to; i++)
         {
@@ -837,7 +1062,7 @@ public sealed unsafe class NameplateService : IExtenderService
                 float lw = SpanW(atlas, ln, s);
                 float lx = PlateLayout.LineX(colX, textW, lw);
                 EmitRuns(ref n, atlas, ln.Runes, ln.Colours, ln.Spans[s].Start, ln.Spans[s].End,
-                         lx, top + atlas.Ascent, a, 0u, 0f, out _);
+                         lx, top + atlas.Ascent, a, fallbackRgb, 0f, out _);
                 top += lineH;
             }
         }
@@ -846,7 +1071,8 @@ public sealed unsafe class NameplateService : IExtenderService
 
     private static void EmitPlate(ref int n, ref int pn, float su, float sv, GlyphAtlas atlas,
                                   PlateTable.Entry e, float x, float y, float a, float scale, float lineH,
-                                  bool portraits, bool background, Hit[] hits, ref int hitN)
+                                  bool portraits, bool background, in RustResolvedNameplateStyle style,
+                                  Hit[] hits, ref int hitN)
     {
         bool band = NameplateKnobs.HealthBand.V && e.Damage >= 0;
         float nameW = MeasureName(e, atlas, TextMaxW(scale), out int nameLines);
@@ -858,15 +1084,18 @@ public sealed unsafe class NameplateService : IExtenderService
         band = ov.ShowBand;
         if (!ov.ShowName) nameLines = 0;
         PlateMetrics m = PlateLayout.Measure(ov.ShowName ? nameW : 0f, nameLines, bandW, portrait, band,
-                                             lineH, scale, ov.PreLines, ov.PostLines, ov.ExtraW);
+                                             lineH, scale, ov.PreLines, ov.PostLines, ov.ExtraW,
+                                             style.Pad, style.PortraitGap);
 
-        if (background) EmitRect(ref n, su, sv, x, y, x + m.W, y + m.H, PlateBg.r, PlateBg.g, PlateBg.b, NameplateKnobs.BgOpacity.V * a);
+        if (background)
+            EmitBoxChrome(ref n, su, sv, x, y, x + m.W, y + m.H, a, scale, in style,
+                          isBubble: false, hasTail: false, 0f, 0f);
 
         (float r, float g, float b) nc = PlateLayout.ReactionColor(e.Reaction);
         float colX = x + m.NameX;
 
         // Override lines that sit above the name (prepend mode) or replace the plate outright (mode 1).
-        EmitParas(ref n, atlas, e, ov.PreFrom, ov.PreTo, colX, m.TextW, y + m.PreY, a, lineH);
+        EmitParas(ref n, atlas, e, ov.PreFrom, ov.PreTo, colX, m.TextW, y + m.PreY, a, lineH, style.TextRgb);
 
         for (int i = 0; i < nameLines; i++)
         {
@@ -876,13 +1105,13 @@ public sealed unsafe class NameplateService : IExtenderService
             bool suffixed = ov.Target == PlateSplice.NameLast && i == nameLines - 1;
             float lx = PlateLayout.LineX(colX, m.TextW, lw + (prefixed || suffixed ? ov.SpliceW : 0f));
             float by = y + m.NameY + i * lineH + atlas.Ascent;
-            if (prefixed) { EmitSplice(ref n, atlas, e, ov, lx, by, a); lx += ov.SpliceW; }
+            if (prefixed) { EmitSplice(ref n, atlas, e, ov, lx, by, a, style.TextRgb); lx += ov.SpliceW; }
             EmitNameLine(ref n, atlas, line, e.NameColours, e.NameStart[i], lx, by, nc.r, nc.g, nc.b, a);
             float penX = lx + lw;
             if (e.NameTruncated && i == nameLines - 1)
                 EmitString(ref n, atlas, PlateTable.Ellipsis,
                            lx + lw - MeasureRunes(atlas, PlateTable.Ellipsis), by, nc.r, nc.g, nc.b, a, 0f);
-            if (suffixed) EmitSplice(ref n, atlas, e, ov, penX, by, a);
+            if (suffixed) EmitSplice(ref n, atlas, e, ov, penX, by, a, style.TextRgb);
         }
 
         // The name glyphs only, never the plate box or the override -- see OnPlateClick. Every line centres in
@@ -898,17 +1127,21 @@ public sealed unsafe class NameplateService : IExtenderService
             bool spliced = ov.Target is PlateSplice.BandFirst or PlateSplice.BandLast;
             float bx = PlateLayout.LineX(x + m.BandX, m.TextW, bandW + (spliced ? ov.SpliceW : 0f));
             // A prepend that has no name line to run into runs into the band instead -- in FRONT of it.
-            if (ov.Target == PlateSplice.BandFirst) { EmitSplice(ref n, atlas, e, ov, bx, by, a); bx += ov.SpliceW; }
+            if (ov.Target == PlateSplice.BandFirst) { EmitSplice(ref n, atlas, e, ov, bx, by, a, style.TextRgb); bx += ov.SpliceW; }
             EmitNameLine(ref n, atlas, bandCap.Text, bandCap.Colours, 0, bx, by, bc.r, bc.g, bc.b, a, PlateLayout.BandUntagged);
-            if (ov.Target == PlateSplice.BandLast) EmitSplice(ref n, atlas, e, ov, bx + bandW, by, a);
+            if (ov.Target == PlateSplice.BandLast) EmitSplice(ref n, atlas, e, ov, bx + bandW, by, a, style.TextRgb);
         }
 
         // ... and the ones below it (append mode).
-        EmitParas(ref n, atlas, e, ov.PostFrom, ov.PostTo, colX, m.TextW, y + m.PostY, a, lineH);
+        EmitParas(ref n, atlas, e, ov.PostFrom, ov.PostTo, colX, m.TextW, y + m.PostY, a, lineH, style.TextRgb);
 
         if (portrait)
-            AddPortrait(ref pn, e.PortraitResref, x + m.PortraitX, y + m.PortraitY,
-                        m.PortraitSize * TextRig.PortraitAspect, m.PortraitSize, a);
+        {
+            float px = x + m.PortraitX, py = y + m.PortraitY;
+            float pw = m.PortraitSize * TextRig.PortraitAspect, ph = m.PortraitSize;
+            EmitPortraitFrame(ref n, su, sv, px, py, pw, ph, a, in style);
+            AddPortrait(ref pn, e.PortraitResref, px, py, pw, ph, a);
+        }
     }
 
     /// <summary>Queue one portrait for <see cref="DrawPortraits"/>. Past <see cref="MaxPortraitsPerFrame"/> the
@@ -926,18 +1159,19 @@ public sealed unsafe class NameplateService : IExtenderService
 
     private static void EmitBubble(ref int n, ref int pn, float su, float sv, GlyphAtlas atlas, PlateTable.Entry e,
                                    float x, float y, float w, float a, float scale, float lineH, bool background,
-                                   bool stacked)
+                                   bool stacked, in RustResolvedNameplateStyle style)
     {
         if (UseCard(e, stacked, out bool name, out bool portrait))
         {
-            EmitCard(ref n, ref pn, su, sv, atlas, e, x, y, w, a, scale, lineH, background, name, portrait);
+            EmitCard(ref n, ref pn, su, sv, atlas, e, x, y, w, a, scale, lineH, background, name, portrait, in style);
             return;
         }
-        float pad = BubblePadPx * scale, gap = BubbleGapPx * scale;
+        float pad = style.BubblePad * scale, gap = BubbleGapPx * scale;
+        float th = TailH(scale, background, in style);
         float cy = y;
         // The tail hangs off the NEWEST line's box -- the bottom-most one -- so it is the last one's geometry
         // and alpha the tail is drawn from.
-        float tailX = x, tailW = w, tailY = y, tailA = 0f;
+        float tailX = x, tailW = w, tailY = y, tailA = 0f, tailL = 0f, tailR = 0f, tailTip = 0f;
         for (int i = 0; i < e.LineCount; i++)
         {
             PlateTable.BubbleLine ln = e.Lines[i];
@@ -946,18 +1180,27 @@ public sealed unsafe class NameplateService : IExtenderService
             float bx = x + (w - bw) * 0.5f;
             // Oldest at the top, so it is also the first to fade out from under the newer lines. Each line
             // carries its OWN fade (PlateTable.ExpireLines), which is what stops a dying line from popping.
-            float la = a * ln.Alpha * (i == e.TopLine ? 1f : OlderLineAlpha);
-            tailX = bx; tailW = bw; tailY = cy + bh; tailA = la;
+            float la = a * ln.Alpha * (i == e.TopLine ? 1f : style.OlderTextAlpha);
+            bool isLast = i == e.LineCount - 1;
+            bool hasTail = isLast && background && th > 0f && la > 0f;
+            float bl = 0f, br = 0f, tipX = 0f;
+            if (hasTail)
+            {
+                PlateLayout.TailPoints(e.AnchorX, bx, bw, style.TailW * scale, pad, out bl, out br, out tipX);
+                hasTail = br > bl;
+                tailX = bx; tailW = bw; tailY = cy + bh; tailA = la; tailL = bl; tailR = br; tailTip = tipX;
+            }
             ChannelStyle st = StyleOf(ln.Channel);
             if (background)
-                EmitRect(ref n, su, sv, bx, cy, bx + bw, cy + bh,
-                         BubbleBg.r, BubbleBg.g, BubbleBg.b, NameplateKnobs.BgOpacity.V * la);
+                EmitBoxChrome(ref n, su, sv, bx, cy, bx + bw, cy + bh, la, scale, in style,
+                              isBubble: true, hasTail: hasTail, bl, br);
 
-            EmitLineSpans(ref n, atlas, ln, bx + pad, cy + pad, la, lineH, st);
+            EmitLineSpans(ref n, atlas, ln, bx + pad, cy + pad, la, lineH, st, style.TextRgb);
             cy += bh + gap;
         }
 
-        if (background) EmitTail(ref n, su, sv, e, tailX, tailW, tailY, tailA, scale);
+        if (background && th > 0f && tailR > tailL && tailA > 0f)
+            EmitTail(ref n, su, sv, tailX, tailW, tailY, tailL, tailR, tailTip, th, tailA, scale, in style);
     }
 
     /// <summary>A speech card: one box with the speaker's portrait top-left, their name as a header in the reaction
@@ -966,18 +1209,52 @@ public sealed unsafe class NameplateService : IExtenderService
     /// ones are dimmed, as in the plain boxes.</summary>
     private static void EmitCard(ref int n, ref int pn, float su, float sv, GlyphAtlas atlas, PlateTable.Entry e,
                                  float x, float y, float w, float a, float scale, float lineH, bool background,
-                                 bool name, bool portrait)
+                                 bool name, bool portrait, in RustResolvedNameplateStyle style)
     {
         if (e.TopLine < 0) return;
-        CardMetrics m = MeasureCardOf(e, atlas, scale, lineH, name, portrait);
-        float pad = BubblePadPx * scale, gap = CardParaGapPx * scale;
+        CardMetrics m = MeasureCardOf(e, atlas, scale, lineH, name, portrait, background, in style);
+        float pad = style.BubblePad * scale, gap = CardParaGapPx * scale;
         float cx = x + (w - m.W) * 0.5f;
         float boxA = a * e.Lines[e.TopLine].Alpha;
+        float th = TailH(scale, background, in style);
+        float tailL = 0f, tailR = 0f, tailTip = 0f;
+        bool hasTail = background && th > 0f && boxA > 0f;
+        if (hasTail)
+        {
+            PlateLayout.TailPoints(e.AnchorX, cx, m.W, style.TailW * scale, pad, out tailL, out tailR, out tailTip);
+            hasTail = tailR > tailL;
+        }
         if (background)
-            EmitRect(ref n, su, sv, cx, y, cx + m.W, y + m.H, BubbleBg.r, BubbleBg.g, BubbleBg.b, NameplateKnobs.BgOpacity.V * boxA);
+            EmitBoxChrome(ref n, su, sv, cx, y, cx + m.W, y + m.H, boxA, scale, in style,
+                          isBubble: true, hasTail: hasTail, tailL, tailR);
 
         float colX = cx + m.ColX;
         int nameLines = name ? e.NameLineCount : 0;
+        if (background && nameLines > 0)
+        {
+            float nameGap = CardNameGapPx(background, in style) * scale;
+            float divY = y + pad + nameLines * lineH + MathF.Round(nameGap * 0.5f);
+            float borderInset = style.EffectiveLook == NameplateStyleRegistry.LookNative
+                ? 3f * scale
+                : (style.BorderW > 0f ? MathF.Max(1f, style.BorderW * scale) : 0f);
+            if ((style.HeaderBgRgba & 0xFFu) != 0)
+            {
+                float hx0 = portrait ? MathF.Max(cx + borderInset, colX - MathF.Min(pad * 0.5f, 3f * scale)) : cx + borderInset;
+                float hx1 = cx + m.W - borderInset;
+                float hy0 = y + borderInset;
+                if (hx1 > hx0 && divY > hy0)
+                    EmitRgbaRect(ref n, su, sv, hx0, hy0, hx1, divY, style.HeaderBgRgba, boxA);
+            }
+            if (style.DividerThick > 0f && (style.DividerRgba & 0xFFu) != 0)
+            {
+                float dt = MathF.Max(1f, style.DividerThick * scale);
+                float dx0 = portrait ? colX : cx + pad;
+                float dx1 = cx + m.W - pad;
+                if (dx1 > dx0)
+                    EmitRgbaRect(ref n, su, sv, dx0, divY, dx1, divY + dt, style.DividerRgba, boxA);
+            }
+        }
+
         (float r, float g, float b) nc = PlateLayout.ReactionColor(e.Reaction);
         for (int i = 0; i < nameLines; i++)
         {
@@ -994,29 +1271,36 @@ public sealed unsafe class NameplateService : IExtenderService
         for (int i = 0; i < e.LineCount; i++)
         {
             PlateTable.BubbleLine ln = e.Lines[i];
-            float la = a * ln.Alpha * (i == e.TopLine ? 1f : OlderLineAlpha);
-            EmitLineSpans(ref n, atlas, ln, colX, top, la, lineH, StyleOf(ln.Channel));
+            float la = a * ln.Alpha * (i == e.TopLine ? 1f : style.OlderTextAlpha);
+            EmitLineSpans(ref n, atlas, ln, colX, top, la, lineH, StyleOf(ln.Channel), style.TextRgb);
             top += ln.SpanCount * lineH + gap;
         }
 
-        if (portrait) AddPortrait(ref pn, e.PortraitResref, cx + pad, y + pad, m.PortraitW, m.PortraitH, boxA);
-        if (background) EmitTail(ref n, su, sv, e, cx, m.W, y + m.H, boxA, scale);
+        if (portrait)
+        {
+            float px = cx + pad, py = y + pad;
+            EmitPortraitFrame(ref n, su, sv, px, py, m.PortraitW, m.PortraitH, boxA, in style);
+            AddPortrait(ref pn, e.PortraitResref, px, py, m.PortraitW, m.PortraitH, boxA);
+        }
+        if (hasTail)
+            EmitTail(ref n, su, sv, cx, m.W, y + m.H, tailL, tailR, tailTip, th, boxA, scale, in style);
     }
 
     /// <summary>One queued line's wrapped spans, left-aligned at <paramref name="x"/> down from <paramref name="top"/>
-    /// in its channel style. A line the wrap cut says so with an ellipsis on its last kept span rather than stopping
-    /// mid-word.</summary>
+    /// in its channel style (falling back to the theme's text colour for untagged runs). A line the wrap cut says so
+    /// with an ellipsis on its last kept span rather than stopping mid-word.</summary>
     private static void EmitLineSpans(ref int n, GlyphAtlas atlas, PlateTable.BubbleLine ln, float x, float top,
-                                      float la, float lineH, ChannelStyle st)
+                                      float la, float lineH, ChannelStyle st, uint themeTextRgb)
     {
+        uint fallbackRgb = st.Rgb != 0u ? st.Rgb : themeTextRgb;
         for (int s = 0; s < ln.SpanCount; s++)
         {
             float baseline = top + s * lineH + atlas.Ascent;
             TextWrapper.LineSpan sp = ln.Spans[s];
             float penX = EmitRuns(ref n, atlas, ln.Runes, ln.Colours, sp.Start, sp.End, x, baseline,
-                                  la * st.Alpha, st.Rgb, st.Shear, out uint tail);
+                                  la * st.Alpha, fallbackRgb, st.Shear, out uint tail);
             if (!ln.Truncated || s != ln.SpanCount - 1) continue;
-            if (tail == 0xffffffu && st.Rgb != 0u) tail = st.Rgb;
+            if (tail == PlateLayout.Plain && fallbackRgb != 0u) tail = fallbackRgb;
             EmitString(ref n, atlas, PlateTable.Ellipsis, penX, baseline,
                        ((tail >> 16) & 0xFF) / 255f, ((tail >> 8) & 0xFF) / 255f, (tail & 0xFF) / 255f,
                        la * st.Alpha, st.Shear);
@@ -1024,17 +1308,39 @@ public sealed unsafe class NameplateService : IExtenderService
     }
 
     /// <summary>The speech tail under a box whose bottom edge is at <paramref name="bottom"/>, its tip leaning toward
-    /// the speaker's anchor (<see cref="PlateLayout.TailPoints"/>).</summary>
-    private static void EmitTail(ref int n, float su, float sv, PlateTable.Entry e, float boxX, float boxW,
-                                 float bottom, float ta, float scale)
+    /// the speaker's anchor (<see cref="PlateLayout.TailPoints"/>), with themed fill and angled border legs.</summary>
+    private static void EmitTail(ref int n, float su, float sv, float boxX, float boxW, float bottom,
+                                 float bl, float br, float tipX, float th, float ta, float scale,
+                                 in RustResolvedNameplateStyle style)
     {
-        float th = TailH(scale);
-        if (th <= 0f || ta <= 0f) return;
-        PlateLayout.TailPoints(e.AnchorX, boxX, boxW, TailWidthPx * scale, BubblePadPx * scale,
-                               out float bl, out float br, out float tipX);
-        if (br > bl)
-            EmitTri(ref n, su, sv, bl, bottom, br, bottom, tipX, bottom + th,
-                    BubbleBg.r, BubbleBg.g, BubbleBg.b, NameplateKnobs.BgOpacity.V * ta);
+        if (th <= 0f || ta <= 0f || br <= bl) return;
+        uint fillRgba = style.BubbleBgFrom;
+        if (style.EffectiveLook != NameplateStyleRegistry.LookNative && style.BubbleBgGrad != 0)
+        {
+            if (style.BubbleBgDir == NameplateStyleRegistry.BgDirHorizontal && boxW > 0f)
+                fillRgba = MixRgba(style.BubbleBgFrom, style.BubbleBgTo, (tipX - boxX) / boxW);
+            else
+                fillRgba = style.BubbleBgTo;
+        }
+        (float fr, float fg, float fb, float fa) = RustHost.UiChromeRgbaToFloats(fillRgba);
+        float topY = style.EffectiveLook == NameplateStyleRegistry.LookNative ? bottom - 1f : bottom - 0.5f;
+        EmitTri(ref n, su, sv, bl, topY, br, topY, tipX, bottom + th, fr, fg, fb, fa * ta);
+
+        if (style.BorderW > 0f && (style.BorderRgba & 0xFFu) != 0)
+        {
+            float legThick = MathF.Max(1f, style.BorderW * scale);
+            Span<float> quads = stackalloc float[2 * 8];
+            int qc = RustHost.NameplateTailBorderQuads(bl, br, bottom, tipX, th, legThick, quads);
+            (float brR, float brG, float brB, float brA) = RustHost.UiChromeRgbaToFloats(style.BorderRgba);
+            for (int i = 0; i < qc; i++)
+            {
+                int o = i * 8;
+                EmitSolidQuad(ref n, su, sv,
+                              quads[o], quads[o + 1], quads[o + 2], quads[o + 3],
+                              quads[o + 4], quads[o + 5], quads[o + 6], quads[o + 7],
+                              brR, brG, brB, brA * ta);
+            }
+        }
     }
 
     // ---- channel styling ---------------------------------------------------------------------

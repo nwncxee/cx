@@ -183,6 +183,11 @@ internal static class UiCategory
           "ui.hidehudcursor is a User toggle defaulting off that syncs cursor visibility on change");
         check.Expect(KnobGroup.Find("fps.enabled") is Knob<bool> fe && fe.Persisted && !fe.Default, "fps.enabled persists and ships off");
         check.Expect(KnobGroup.Find("nameplate.probe") is KnobButton { Tier: Tier.ChatOnly } && KnobGroup.Find("nameplate.mode") == null, "nameplate.probe is the Chat-only button; mode is gone");
+        check.Expect(KnobGroup.Find("nameplate.look") is Knob<string> { Default: "auto", Tier: Tier.User }
+          && KnobGroup.Find("nameplate.padding") is Knob<string> { Default: "normal", Tier: Tier.Advanced }
+          && KnobGroup.Find("nameplate.shadow") is Knob<bool> { Default: true, Tier: Tier.Advanced }
+          && KnobGroup.Find("nameplate.portraitframe") is Knob<bool> { Default: true, Tier: Tier.Advanced },
+          "nameplate styling knobs bind with expected defaults and tiers");
         check.Expect(KnobGroup.Find("dialog.placed") is Knob<bool> { Tier: Tier.Hidden } && KnobGroup.Find("dialog.x") is Knob<float> { Tier: Tier.Hidden }, "the dialog rect is Hidden state");
         check.Expect(KnobGroup.Find("quickbar.compass") is Knob<bool> { Default: true } && KnobGroup.Find("quickbar.align") is Knob<int> { Default: 1 }, "quickbar.compass shows by default; align defaults to centre");
         check.Expect(KnobGroup.Find("combattext.enabled") is Knob<bool> { Default: true } && KnobGroup.Find("combattext.bannersize") is Knob<float> { Default: 1.3f }, "combattext rows bind");

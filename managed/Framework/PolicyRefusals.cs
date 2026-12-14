@@ -107,6 +107,7 @@ public static class PolicyRefusals
         check.Expect(got.Length == 1 && got[0].Kind == RefusalKind.Style, "releasing the cards clears the card refusal and leaves the style's");
         ServerPolicy.Apply("cardstyle=");
         check.Expect(All().Length == 0, "releasing the style clears its refusal");
+        check.Expect(KindOf("nameplatestyle") == RefusalKind.Style, "nameplatestyle classifies under RefusalKind.Style");
         ServerPolicy.Set("model.k.fitzone", "x");
         ServerPolicy.Float("model.k.fitzone", 0f);
         ServerPolicy.Set("nui.w.opacity", "y");

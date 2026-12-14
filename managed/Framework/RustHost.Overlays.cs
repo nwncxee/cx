@@ -37,6 +37,48 @@ internal struct RustChannelStyleSpec
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct RustNameplatePaintVal
+{
+    public uint V;
+    public ushort Role;
+    public ushort Pad;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustNameplateStyleSpec
+{
+    public byte Look, HasLook, BgDir, HasBgTo, BubbleBgDir, HasBubbleBg, HasBubbleBgTo, SidesMask;
+    public byte HasSides, HasBorderW, Bevel, HasBevel, Shadow, HasShadow, PortraitFrame, HasPortraitFrame;
+    public byte HasPad, HasBubblePad, HasPortraitGap, HasTailH, HasTailW, HasDividerThick, HasOlderTextAlpha, Pad0;
+
+    public RustNameplatePaintVal BgFrom, BgTo, BubbleBgFrom, BubbleBgTo;
+    public RustNameplatePaintVal Border, Corners, PortraitBorder, HeaderBg, Divider, Text;
+
+    public float DiagMix, BorderW, ShadowSpread, CornerLen, CornerW;
+    public float Pad, BubblePad, PortraitGap, TailH, TailW, DividerThick, OlderTextAlpha;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustNameplateKnobStyle
+{
+    public byte KnobLook, PaddingPreset, Shadow, PortraitFrame;
+    public float BgOpacity;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustResolvedNameplateStyle
+{
+    public byte EffectiveLook, PlateBgDir, PlateBgGrad, BubbleBgDir, BubbleBgGrad, SidesMask, Bevel, Shadow, PortraitFrame;
+    public byte Pad0, Pad1, Pad2;
+
+    public uint PlateBgFrom, PlateBgTo, BubbleBgFrom, BubbleBgTo;
+    public uint BorderRgba, CornersRgba, PortraitBorderRgba, HeaderBgRgba, DividerRgba, TextRgb;
+
+    public float DiagMix, BorderW, ShadowSpread, CornerLen, CornerW;
+    public float Pad, BubblePad, PortraitGap, TailH, TailW, DividerThick, OlderTextAlpha, BgOpacity;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct RustFloatyAdmitDecision
 {
     public byte Accepted, Evicted, Pad0, Pad1;
@@ -392,9 +434,53 @@ public static unsafe partial class RustHost
         float lineH, float scale, int preLines, int postLines, float extraW, RustPlateMetrics* outM);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_plate_measure_styled(
+        float nameW, int nameLines, float bandW, byte portrait, byte band,
+        float lineH, float scale, int preLines, int postLines, float extraW,
+        float padPx, float portraitGapPx, RustPlateMetrics* outM);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_plate_measure_card(
         float textW, float bodyH, int nameLines, int portraitLines,
         float lineH, float pad, float scale, RustCardMetrics* outM);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_plate_measure_card_styled(
+        float textW, float bodyH, int nameLines, int portraitLines,
+        float lineH, float pad, float scale, float portraitGapPx, float nameGapPx, RustCardMetrics* outM);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nameplate_style_default(RustNameplateStyleSpec* outSpec);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_nameplate_style_parse(
+        byte* src, nuint srcLen, RustNameplateStyleSpec* outSpec,
+        byte* errBuf, nuint errCap, nuint* outErrLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_nameplate_style_resolve(
+        RustNameplateStyleSpec* spec, RustNameplateKnobStyle* knobs,
+        uint* palette, nuint paletteLen, byte playerNative, byte skinArmed,
+        RustResolvedNameplateStyle* outStyle);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_nameplate_effective_anim(int animMs, byte motionMode);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nameplate_border_with_tail(
+        float x0, float y0, float x1, float y1, float borderW, float scale,
+        byte sidesMask, byte hasTail, float baseL, float baseR,
+        float* outRects, nuint outCapRects);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nameplate_corner_rects(
+        float x0, float y0, float x1, float y1, float len, float thick, float scale,
+        float* outRects, nuint outCapRects);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_nameplate_tail_border_quads(
+        float baseL, float baseR, float bottom, float tipX, float tailH, float thick,
+        float* outQuads, nuint outCapQuads);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_plate_card_parts(
@@ -490,12 +576,104 @@ public static unsafe partial class RustHost
         return m;
     }
 
+    internal static RustPlateMetrics PlateMeasureStyled(
+        float nameW, int nameLines, float bandW, bool portrait, bool band,
+        float lineH, float scale, int preLines, int postLines, float extraW,
+        float padPx, float portraitGapPx)
+    {
+        RustPlateMetrics m = default;
+        cxrs_plate_measure_styled(
+            nameW, nameLines, bandW, portrait ? (byte)1 : (byte)0, band ? (byte)1 : (byte)0,
+            lineH, scale, preLines, postLines, extraW, padPx, portraitGapPx, &m);
+        return m;
+    }
+
     internal static RustCardMetrics PlateMeasureCard(
         float textW, float bodyH, int nameLines, int portraitLines, float lineH, float pad, float scale)
     {
         RustCardMetrics m = default;
         cxrs_plate_measure_card(textW, bodyH, nameLines, portraitLines, lineH, pad, scale, &m);
         return m;
+    }
+
+    internal static RustCardMetrics PlateMeasureCardStyled(
+        float textW, float bodyH, int nameLines, int portraitLines, float lineH, float pad, float scale,
+        float portraitGapPx, float nameGapPx)
+    {
+        RustCardMetrics m = default;
+        cxrs_plate_measure_card_styled(textW, bodyH, nameLines, portraitLines, lineH, pad, scale, portraitGapPx, nameGapPx, &m);
+        return m;
+    }
+
+    internal static RustNameplateStyleSpec NameplateStyleDefault()
+    {
+        RustNameplateStyleSpec spec = default;
+        cxrs_nameplate_style_default(&spec);
+        return spec;
+    }
+
+    internal static bool NameplateStyleParse(string json, out RustNameplateStyleSpec spec, out string why)
+    {
+        spec = default;
+        byte[] bytes = Encoding.UTF8.GetBytes(json);
+        byte* errBuf = stackalloc byte[256];
+        nuint errLen = 0;
+        byte ok;
+        fixed (byte* src = bytes)
+        fixed (RustNameplateStyleSpec* outSpec = &spec)
+            ok = cxrs_nameplate_style_parse(src, (nuint)bytes.Length, outSpec, errBuf, 256, &errLen);
+        if (ok != 0)
+        {
+            why = "";
+            return true;
+        }
+        why = errLen == 0 ? "invalid style" : Encoding.UTF8.GetString(errBuf, (int)errLen);
+        return false;
+    }
+
+    internal static RustResolvedNameplateStyle NameplateStyleResolve(
+        in RustNameplateStyleSpec spec, in RustNameplateKnobStyle knobs,
+        ReadOnlySpan<uint> palette, bool playerNative, bool skinArmed)
+    {
+        RustNameplateStyleSpec s = spec;
+        RustNameplateKnobStyle k = knobs;
+        RustResolvedNameplateStyle res = default;
+        fixed (uint* p = palette)
+            cxrs_nameplate_style_resolve(&s, &k, p, (nuint)palette.Length, playerNative ? (byte)1 : (byte)0, skinArmed ? (byte)1 : (byte)0, &res);
+        return res;
+    }
+
+    internal static int NameplateEffectiveAnim(int animMs, byte motionMode)
+        => cxrs_nameplate_effective_anim(animMs, motionMode);
+
+    internal static int NameplateBorderWithTail(
+        float x0, float y0, float x1, float y1, float borderW, float scale,
+        byte sidesMask, bool hasTail, float baseL, float baseR, Span<float> outRects)
+    {
+        int capRects = outRects.Length / 4;
+        if (capRects <= 0) return 0;
+        fixed (float* p = outRects)
+            return (int)cxrs_nameplate_border_with_tail(
+                x0, y0, x1, y1, borderW, scale, sidesMask, hasTail ? (byte)1 : (byte)0,
+                baseL, baseR, p, (nuint)capRects);
+    }
+
+    internal static int NameplateCornerRects(
+        float x0, float y0, float x1, float y1, float len, float thick, float scale, Span<float> outRects)
+    {
+        int capRects = outRects.Length / 4;
+        if (capRects <= 0) return 0;
+        fixed (float* p = outRects)
+            return (int)cxrs_nameplate_corner_rects(x0, y0, x1, y1, len, thick, scale, p, (nuint)capRects);
+    }
+
+    internal static int NameplateTailBorderQuads(
+        float baseL, float baseR, float bottom, float tipX, float tailH, float thick, Span<float> outQuads)
+    {
+        int capQuads = outQuads.Length / 8;
+        if (capQuads <= 0) return 0;
+        fixed (float* p = outQuads)
+            return (int)cxrs_nameplate_tail_border_quads(baseL, baseR, bottom, tipX, tailH, thick, p, (nuint)capQuads);
     }
 
     internal static RustCardPartsResult PlateCardParts(

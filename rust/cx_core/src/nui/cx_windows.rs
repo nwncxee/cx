@@ -754,6 +754,7 @@ fn scalar(plan: &mut CxPlan, key: String, v: &JsonNode, src: &str) {
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn is_raw_json_policy_key(key: &str) -> bool {
     key.eq_ignore_ascii_case("cardstyle")
+        || key.eq_ignore_ascii_case("nameplatestyle")
         || (key.len() > 5 && key.as_bytes()[..5].eq_ignore_ascii_case(b"card."))
 }
 
@@ -1529,5 +1530,17 @@ mod tests {
         let c = clip_key(&s);
         assert!(c.ends_with("..."));
         assert!(c.len() <= CX_REFUSED_KEY_PREVIEW + 3);
+    }
+
+    #[test]
+    fn cx_policy_passes_nameplatestyle_json_verbatim() {
+        let p = translate(
+            "w1",
+            r#"{"cx_policy":{"nameplatestyle":{"look":"flat","bg":"@panelbg/cc"}}}"#,
+        );
+        assert!(p.refused.is_empty());
+        assert_eq!(p.sets.len(), 1);
+        assert_eq!(p.sets[0].key, "nameplatestyle");
+        assert_eq!(p.sets[0].value, r#"{"look":"flat","bg":"@panelbg/cc"}"#);
     }
 }

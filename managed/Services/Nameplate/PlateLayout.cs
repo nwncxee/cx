@@ -118,6 +118,17 @@ public static partial class PlateLayout
                                 m.NameX, m.NameY, m.BandX, m.BandY, m.TextW, m.PreY, m.PostY);
     }
 
+    /// <summary>Styled plate measure taking design-px <paramref name="padPx"/> and <paramref name="portraitGapPx"/>.</summary>
+    public static PlateMetrics Measure(float nameW, int nameLines, float bandW, bool portrait, bool band,
+                                       float lineH, float scale, int preLines, int postLines, float extraW,
+                                       float padPx, float portraitGapPx)
+    {
+        RustPlateMetrics m = RustHost.PlateMeasureStyled(nameW, nameLines, bandW, portrait, band, lineH, scale,
+                                                         preLines, postLines, extraW, padPx, portraitGapPx);
+        return new PlateMetrics(m.W, m.H, m.PortraitX, m.PortraitY, m.PortraitSize,
+                                m.NameX, m.NameY, m.BandX, m.BandY, m.TextW, m.PreY, m.PostY);
+    }
+
     /// <summary>Lay out a speech card: portrait left, <paramref name="nameLines"/> of header, then the body. The portrait
     /// is <paramref name="portraitLines"/> text lines tall (0 = none) whatever the body, so a one-liner still shows a
     /// readable face; <paramref name="pad"/> arrives scaled, <paramref name="scale"/> scales the rest of the chrome.</summary>
@@ -125,6 +136,15 @@ public static partial class PlateLayout
                                           float pad, float scale)
     {
         RustCardMetrics m = RustHost.PlateMeasureCard(textW, bodyH, nameLines, portraitLines, lineH, pad, scale);
+        return new CardMetrics(m.W, m.H, m.PortraitW, m.PortraitH, m.ColX, m.BodyY);
+    }
+
+    /// <summary>Styled speech card measure taking design-px <paramref name="portraitGapPx"/> and <paramref name="nameGapPx"/>.</summary>
+    public static CardMetrics MeasureCard(float textW, float bodyH, int nameLines, int portraitLines, float lineH,
+                                          float pad, float scale, float portraitGapPx, float nameGapPx)
+    {
+        RustCardMetrics m = RustHost.PlateMeasureCardStyled(textW, bodyH, nameLines, portraitLines, lineH, pad, scale,
+                                                            portraitGapPx, nameGapPx);
         return new CardMetrics(m.W, m.H, m.PortraitW, m.PortraitH, m.ColX, m.BodyY);
     }
 

@@ -11,10 +11,11 @@ internal static class NameplateKnobs
 {
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled, Portraits, Background, HealthBand, ChannelStyle, ClickToTell,
-                                        WhileTalking, Apart, Titles;
+                                        WhileTalking, Apart, Titles, Shadow, PortraitFrame;
     /// <summary>The plate names' text (<c>nameplate.font</c> / <c>typeface</c> / <c>outline</c>, the outline the old
     /// toggle's key) and the chat bubbles' (<c>nameplate.bubble*</c>).</summary>
     internal static readonly TextStyle Plate, Bubble;
+    internal static readonly Knob<string> Look, Padding;
     internal static readonly Knob<float> MaxDist, Width, FadeDist, BgOpacity;
     internal static readonly Knob<int> Queue, Lines, Anim, PortraitLines;
     /// <summary>Percent of a plate's or bubble's alpha left while the scene hides its creature; 100 = no scene test.</summary>
@@ -22,6 +23,9 @@ internal static class NameplateKnobs
     /// <summary>A mask of <see cref="SpeakerName"/> and <see cref="SpeakerPortrait"/>.</summary>
     internal static readonly Knob<int> Speaker;
     internal static readonly KnobButton Probe;
+
+    internal const string LookAuto = "auto", LookNative = "native", LookFlat = "flat", LookMinimal = "minimal";
+    internal const string PadCompact = "compact", PadNormal = "normal", PadSpacious = "spacious";
 
     /// <summary>Design-px bounds of the text wrap width (bubbles AND plate names).</summary>
     internal const float WidthMin = 120f, WidthMax = 480f;
@@ -70,9 +74,23 @@ internal static class NameplateKnobs
 
         G.Section("Visibility & style");
         Background = G.Toggle("background", "Show background box", true,
-                              help: "Draws a translucent panel behind names and chat bubbles for readability.").AllowServer();
+                              help: "Draws a themed panel behind names and chat bubbles for readability. Colours follow Interface » Theme & Fonts.").AllowServer();
+        Look = G.Dropdown("look", "Box style", new[] { LookAuto, LookNative, LookFlat, LookMinimal }, LookAuto,
+                          new[] { "Follow UI theme", "Game art", "Flat colour", "Minimal" },
+                          help: "How nameplate and chat bubble boxes are drawn. Follow UI theme matches your global Theme & Fonts setting; Minimal removes borders and drop shadows.").AllowServer();
+        Look.ShowIf = () => Background.V;
         BgOpacity = G.Slider("bgopacity", "Background opacity", 0.2f, 1f, 0.05f, 0.80f, "", Tier.Advanced,
-                             help: "Background opacity of nameplate and chat bubble boxes.").AllowServer();
+                             help: "Background opacity of themed nameplate and chat bubble boxes.").AllowServer();
+        BgOpacity.ShowIf = () => Background.V;
+        Padding = G.Dropdown("padding", "Box padding", new[] { PadCompact, PadNormal, PadSpacious }, PadNormal,
+                             new[] { "Compact", "Normal", "Spacious" }, tier: Tier.Advanced,
+                             help: "Inner spacing inside nameplate and chat bubble boxes.").AllowServer();
+        Shadow = G.Toggle("shadow", "Drop shadow", true, Tier.Advanced,
+                          help: "Draws a soft exterior drop shadow behind nameplate and chat bubble boxes.").AllowServer();
+        Shadow.ShowIf = () => Background.V && Look.V != LookMinimal;
+        PortraitFrame = G.Toggle("portraitframe", "Frame portraits", true, Tier.Advanced,
+                                 help: "Draws a thin themed border around portraits on nameplates and speech cards.").AllowServer();
+        PortraitFrame.ShowIf = () => Portraits.V || (Speaker.V & SpeakerPortrait) != 0;
         MaxDist = G.Slider("maxdist", "Visible distance", 0f, DistMax, 5f, 45f, "m",
                            help: "Maximum distance at which names and bubbles appear. Set to 0 to show at any range.").AllowServer();
         BehindWalls = G.Slider("behindwalls", "Opacity behind walls", 0, 100, 5, 100, "%",
