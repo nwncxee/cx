@@ -782,6 +782,12 @@ public sealed unsafe partial class AlloyRenderer
         if (c == null) p = null;
         else if (!c.Ok)
         {
+            if (c.StageUnitFailed)
+            {
+                string why = c.Text?.Error ?? c.Error ?? "stage unit budget exceeded";
+                StageResources.Fail(c.NativeVs, why, _log);
+                StageResources.Fail(c.NativeFs, why, _log);
+            }
             if (c.Error != null) _log.Always(c.Error);
             _log.Always($"AlloyRenderer: Vulkan {c.Label} NOT RUN (logged above) -- its parts draw the plain program");
             p = null;

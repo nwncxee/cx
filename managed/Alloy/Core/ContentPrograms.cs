@@ -44,6 +44,9 @@ internal static unsafe class ContentPrograms
         /// <see cref="ContentVariant.Forward"/> program draws the soft <c>&lt; 0.99</c> fringe.</summary>
         public bool BlendWanted;
         public string? VsSrc, FsSrc;
+        /// <summary>The pair's spliced and token-expanded forward texts (<see cref="VkPrograms.Splice"/>), reused
+        /// across every variant so <c>ShaderTexts.Lib</c> and <c>VanillaShader.Splice</c> run once per pair.</summary>
+        public string? SplicedVs, SplicedFs;
         /// <summary>The pair could not translate or build against this module. A fact about the source, kept until the
         /// module changes.</summary>
         public bool Failed;
@@ -235,10 +238,16 @@ internal static unsafe class ContentPrograms
     /// <summary>Splice the pair's halves into the lit pair and read their facts. False (logged, the stage failed) when a step refused.</summary>
     private static bool ReadHalves(Stage s)
     {
+        if (s.FactsRead && s.SplicedVs != null && s.SplicedFs != null)
+        {
+            s.Wanted = false;
+            return true;
+        }
         (string litVs, string litFs) = VkPrograms.ReuseLitPair(_reg.Log, ref _reg.LastLit);
         if (!Splice(s, litVs, litFs)) return false;
-        VkPrograms.Splice(s.VsSrc!, s.FsSrc!, _reg.Log, What(s));
+        (s.SplicedVs, s.SplicedFs) = VkPrograms.Splice(s.VsSrc!, s.FsSrc!, _reg.Log, What(s));
         if (Facts(s, out string? refused)) { s.FactsRead = true; return true; }
+        s.SplicedVs = s.SplicedFs = null;
         Fail(s, refused ?? "its halves did not translate (the lines above say why)");
         return false;
     }
@@ -288,6 +297,14 @@ internal static unsafe class ContentPrograms
     {
         if (Of(feat) is not { VsSrc: { } vs, FsSrc: { } fs } s || ProgramOf(feat, v) == 0) return null;
         // ProgramOf already checked the variant mask. Do not construct every sibling's full source.
+        return VariantText(vs, fs, v);
+    }
+
+    /// <summary>Already-spliced and token-expanded variant texts for Vulkan compilation off the main thread;
+    /// null when that variant is not built or spliced texts are unavailable.</summary>
+    internal static (string Vs, string Fs)? SplicedTexts(int feat, ContentVariant v)
+    {
+        if (Of(feat) is not { SplicedVs: { } vs, SplicedFs: { } fs } || ProgramOf(feat, v) == 0) return null;
         return VariantText(vs, fs, v);
     }
 
@@ -568,6 +585,7 @@ internal static unsafe class ContentPrograms
         s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.BlendWanted = false; s.FactsRead = false;
         s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
         s.VsSrc = null; s.FsSrc = null;
+        s.SplicedVs = null; s.SplicedFs = null;
         s.VsStock = Stock(MtrFeed.ShaderText(s.Vs), false);
         s.FsStock = false;
         s.HostVs = ""; s.HostFs = "";

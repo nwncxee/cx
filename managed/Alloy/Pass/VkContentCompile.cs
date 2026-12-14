@@ -43,15 +43,16 @@ internal static class VkContentCompile
         public bool ReadsPass { get; init; }
         public bool TexBound { get; init; }
         public string? Error { get; init; }
+        public bool StageUnitFailed { get; init; }
         public bool Ok => VsSpirv != null && FsSpirv != null && Error == null;
     }
 
     private sealed class WorkItem(int feat, int variant, int epoch, int nativeVs, int nativeFs, int gen,
-                                  string label, VkProgramText text)
+                                  string label, string splicedVs, string splicedFs)
     {
         public readonly int Feat = feat, Variant = variant, Epoch = epoch, NativeVs = nativeVs, NativeFs = nativeFs, Gen = gen;
         public readonly string Label = label;
-        public readonly VkProgramText Text = text;
+        public readonly string SplicedVs = splicedVs, SplicedFs = splicedFs;
         public bool Done;
     }
 
@@ -122,34 +123,41 @@ internal static class VkContentCompile
         log ??= KnobGroup.Log;
         string label = $"content {feat} {cv}";
         (int na, int nb) = ContentPrograms.NativeStages(feat);
-        if (VkPrograms.ContentText(feat, cv, na, nb, log) is not { } t)
-        {
-            s.Cache[key] = new CompiledContent { Feat = feat, Variant = cv, Epoch = epoch, Label = label, NativeVs = na, NativeFs = nb };
-            ready = null;
-            return true;
-        }
-        if (t.Error != null)
-        {
-            var err = new CompiledContent
-            {
-                Feat = feat, Variant = cv, Epoch = epoch, Label = label, NativeVs = na, NativeFs = nb,
-                Text = t, Error = $"AlloyRenderer: the Vulkan {label} program did not translate -- {t.Error}",
-            };
-            s.Cache[key] = err;
-            ready = err;
-            return true;
-        }
-
         int gen = Volatile.Read(ref s.Generation);
+
         if (sync)
         {
+            if (VkPrograms.ContentText(feat, cv, na, nb, log) is not { } t)
+            {
+                s.Cache[key] = new CompiledContent { Feat = feat, Variant = cv, Epoch = epoch, Label = label, NativeVs = na, NativeFs = nb };
+                ready = null;
+                return true;
+            }
+            if (t.Error != null)
+            {
+                var err = new CompiledContent
+                {
+                    Feat = feat, Variant = cv, Epoch = epoch, Label = label, NativeVs = na, NativeFs = nb,
+                    Text = t, Error = $"AlloyRenderer: the Vulkan {label} program did not translate -- {t.Error}",
+                };
+                s.Cache[key] = err;
+                ready = err;
+                return true;
+            }
             CompiledContent compiled = CompileSync(feat, cv, epoch, na, nb, label, t);
             if (Volatile.Read(ref s.Generation) == gen) s.Cache[key] = compiled;
             ready = compiled;
             return true;
         }
 
-        var item = new WorkItem(feat, variant, epoch, na, nb, gen, label, t);
+        if (ContentPrograms.SplicedTexts(feat, cv) is not { } spliced)
+        {
+            s.Cache[key] = new CompiledContent { Feat = feat, Variant = cv, Epoch = epoch, Label = label, NativeVs = na, NativeFs = nb };
+            ready = null;
+            return true;
+        }
+
+        var item = new WorkItem(feat, variant, epoch, na, nb, gen, label, spliced.Vs, spliced.Fs);
         ConcurrentQueue<WorkItem> targetQueue = cv is ContentVariant.Deferred or ContentVariant.Forward ? s.HighQueue : s.Queue;
         if (s.Pending.TryAdd(key, item))
         {
@@ -237,9 +245,20 @@ internal static class VkContentCompile
 
     private static CompiledContent CompileBackground(WorkItem w)
     {
-        byte[]? vs = CompileStageOffThread(VkBackend.Translate(w.Text.Vs), $"vk {w.Label} vs", ShaderKind.VertexShader, out string ve);
-        byte[]? fs = CompileStageOffThread(VkBackend.Translate(w.Text.Fs), $"vk {w.Label} fs", ShaderKind.FragmentShader, out string fe);
-        return FinalizeCompiled(w.Feat, (ContentVariant)w.Variant, w.Epoch, w.NativeVs, w.NativeFs, w.Label, w.Text, vs, fs, ve, fe);
+        var cv = (ContentVariant)w.Variant;
+        VkProgramText t = VkPrograms.ContentTranslateSpliced(w.SplicedVs, w.SplicedFs, cv, w.NativeVs, w.NativeFs, out bool unitFailed);
+        if (t.Error != null)
+        {
+            return new CompiledContent
+            {
+                Feat = w.Feat, Variant = cv, Epoch = w.Epoch, Label = w.Label, NativeVs = w.NativeVs, NativeFs = w.NativeFs,
+                Text = t, StageUnitFailed = unitFailed,
+                Error = $"AlloyRenderer: the Vulkan {w.Label} program did not translate -- {t.Error}",
+            };
+        }
+        byte[]? vs = CompileStageOffThread(VkBackend.Translate(t.Vs), $"vk {w.Label} vs", ShaderKind.VertexShader, out string ve);
+        byte[]? fs = CompileStageOffThread(VkBackend.Translate(t.Fs), $"vk {w.Label} fs", ShaderKind.FragmentShader, out string fe);
+        return FinalizeCompiled(w.Feat, cv, w.Epoch, w.NativeVs, w.NativeFs, w.Label, t, vs, fs, ve, fe);
     }
 
     /// <summary>Matches <see cref="VulkanToolchain.Compile"/> without invoking UI <c>CompileNotice</c> off the render thread.</summary>
