@@ -33,10 +33,13 @@ out float vDispZ;
 out float vFold;
 flat out int vDraw;
 
-/// Smooth wet-only average of basin fetch openness [0..1] so shoreline vertices next to open sea keep full waves
-/// while narrow creeks and small ponds stay calm and never clip through narrow banks.
-float CxFlVsOpenness(vec2 worldXY)
+/// Smooth wet-only average of basin fetch openness [0..1] and wall proximity [0..1].
+/// Water mesh vertices that extend slightly behind a quay wall, ship hull, or piling inherit
+/// the adjacent wet basin's openness instead of pinning to a hardcoded low amplitude, preventing
+/// water from glueing/hanging onto vertical walls or forming sharp 3D ridges across wave troughs.
+float CxFlVsOpenness(vec2 worldXY, out float wallProx)
 {
+    wallProx = 0.0;
     if ((uFlCounts.z & 8) == 0) return 1.0;
     vec2 uv = CxFluidObsUv(worldXY);
     float mask = CxFluidObsMask(uv);
@@ -48,15 +51,63 @@ float CxFlVsOpenness(vec2 worldXY)
     vec4 s10 = texelFetch(uFlObstacle, c0 + ivec2(1, 0), 0);
     vec4 s01 = texelFetch(uFlObstacle, c0 + ivec2(0, 1), 0);
     vec4 s11 = texelFetch(uFlObstacle, c0 + ivec2(1, 1), 0);
+
+    float e00 = s00.a < -0.5 ? 1.0 : clamp(s00.a, 0.0, 1.0);
+    float e10 = s10.a < -0.5 ? 1.0 : clamp(s10.a, 0.0, 1.0);
+    float e01 = s01.a < -0.5 ? 1.0 : clamp(s01.a, 0.0, 1.0);
+    float e11 = s11.a < -0.5 ? 1.0 : clamp(s11.a, 0.0, 1.0);
+    float eRaw = mix(mix(e00, e10, f.x), mix(e01, e11, f.x), f.y);
+    wallProx = (isnan(eRaw) || isinf(eRaw)) ? 0.0 : clamp(eRaw, 0.0, 1.0) * mask;
+
     float w00 = (s00.a >= -0.5) ? (1.0 - f.x) * (1.0 - f.y) : 0.0;
     float w10 = (s10.a >= -0.5) ? f.x * (1.0 - f.y) : 0.0;
     float w01 = (s01.a >= -0.5) ? (1.0 - f.x) * f.y : 0.0;
     float w11 = (s11.a >= -0.5) ? f.x * f.y : 0.0;
     float wSum = w00 + w10 + w01 + w11;
-    if (wSum <= 1e-4) return 0.15;
-    float open = (s00.b * w00 + s10.b * w10 + s01.b * w01 + s11.b * w11) / wSum;
-    if (isnan(open) || isinf(open)) return 1.0;
-    return mix(1.0, clamp(open, 0.0, 1.0), mask);
+    if (wSum > 1e-4)
+    {
+        float open = (s00.b * w00 + s10.b * w10 + s01.b * w01 + s11.b * w11) / wSum;
+        if (isnan(open) || isinf(open)) return 1.0;
+        return mix(1.0, clamp(open, 0.0, 1.0), mask);
+    }
+
+    // Dry-side vertex inside a wall, quay lip, piling, or hull: inherit the nearest adjacent wet
+    // basin's openness (up to 1.0 m = 4 texels) so triangles crossing the wall heave uniformly.
+    const ivec2 ring1[8] = ivec2[8](
+        ivec2( 2,  0), ivec2(-2,  0), ivec2( 0,  2), ivec2( 0, -2),
+        ivec2( 2,  2), ivec2(-2,  2), ivec2( 2, -2), ivec2(-2, -2)
+    );
+    float oSum = 0.0;
+    float oCnt = 0.0;
+    for (int i = 0; i < 8; i++)
+    {
+        vec4 s = texelFetch(uFlObstacle, clamp(c0 + ring1[i], ivec2(0), ivec2(511)), 0);
+        if (s.a >= -0.5 && !isnan(s.b) && !isinf(s.b))
+        {
+            oSum += clamp(s.b, 0.0, 1.0);
+            oCnt += 1.0;
+        }
+    }
+    if (oCnt > 0.5)
+        return mix(1.0, oSum / oCnt, mask);
+
+    const ivec2 ring2[8] = ivec2[8](
+        ivec2( 4,  0), ivec2(-4,  0), ivec2( 0,  4), ivec2( 0, -4),
+        ivec2( 3,  3), ivec2(-3,  3), ivec2( 3, -3), ivec2(-3, -3)
+    );
+    for (int i = 0; i < 8; i++)
+    {
+        vec4 s = texelFetch(uFlObstacle, clamp(c0 + ring2[i], ivec2(0), ivec2(511)), 0);
+        if (s.a >= -0.5 && !isnan(s.b) && !isinf(s.b))
+        {
+            oSum += clamp(s.b, 0.0, 1.0);
+            oCnt += 1.0;
+        }
+    }
+    if (oCnt > 0.5)
+        return mix(1.0, oSum / oCnt, mask);
+
+    return 0.0;
 }
 
 void main()
@@ -83,11 +134,13 @@ void main()
     float flowTurb = clamp(uFlFlowTune.x, 0.0, 2.0);
     bool hasAuthFlow = (flowSpd > 0.05) || (uFlFlowTune.w > 0.5);
 
-    // Resolve basin openness once: in auto mode (0) with authored flow, narrow channels (openness <= 0.18)
-    // run pure river physics while open harbors/seas (openness >= 0.58) ignore river data and heave with FFT swells.
+    // Resolve basin openness and wall proximity once: in auto mode (0) with authored flow, narrow
+    // channels (openness <= 0.18) run pure river physics while open harbors/seas (openness >= 0.58)
+    // ignore river data and heave with FFT swells.
+    float wallProx = 0.0;
     float openness = flMode == 3 ? 1.0
                    : (flMode == 1 || flMode == 2) ? 0.0
-                   : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy) : 0.0);
+                   : (flatFactor > 0.01 ? CxFlVsOpenness(baseWorld.xy, wallProx) : 0.0);
     float riverW = flMode == 2 ? 1.0
                  : (flMode == 0 && hasAuthFlow) ? (1.0 - smoothstep(0.18, 0.58, openness))
                  : 0.0;
@@ -101,7 +154,10 @@ void main()
         if (any(isnan(c0)) || any(isinf(c0))) c0 = vec4(0.0);
         if (any(isnan(c1)) || any(isinf(c1))) c1 = vec4(0.0);
 
-        float chop = uFlOcean.z * clamp(0.65 + uFlWind.z * 0.45, 0.65, 1.20);
+        // Keep vertical wave heave (Z) at full oceanAmp right against walls so waves rise and fall
+        // naturally along vertical quays and ship hulls without glueing; gently calm horizontal XY chop
+        // right at solid edges so flush tile boundaries never pull open gaps away from dock walls.
+        float chop = uFlOcean.z * clamp(0.65 + uFlWind.z * 0.45, 0.65, 1.20) * mix(1.0, 0.25, wallProx);
         oceanDisp = vec3(c0.x * chop, c0.y * chop, c0.z + c1.x * 0.45) * oceanAmp;
         fold = clamp(c0.w, 0.0, 1.0) * flatFactor * oceanAmp;
     }

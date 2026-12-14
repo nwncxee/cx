@@ -17,7 +17,7 @@ internal static class VkPrograms
     /// that pass down rather than failing the frame.</summary>
     internal enum Id
     {
-        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, Decal, Water, WaterFluid, HighlightMask, Motion, Grass,
+        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
@@ -84,6 +84,7 @@ internal static class VkPrograms
             ["uFlFlowField"] = TextureSlots.FluidFlowField,
             ["uFlGroundWet"] = TextureSlots.FluidGroundWet,
             ["uFlWaterDep"] = TextureSlots.FluidWaterDep,
+            ["uFlWallSlice"] = TextureSlots.FluidWallSlice,
         };
         for (int i = 0; i < TextureSlots.MapCount; i++) u[TextureSlots.MapSamplers[i]] = TextureSlots.MapBase + (uint)i;
         return u;
@@ -139,6 +140,12 @@ internal static class VkPrograms
             {
                 string embV = ShaderSource.Get(FluidWater.ShdWaterVs + ".glsl");
                 string embF = ShaderSource.Get(FluidWater.ShdWaterFs + ".glsl");
+                return (Final(embV, log, what, true), Final(embF, log, what, true));
+            }
+            case Id.FluidObs:
+            {
+                string embV = ShaderSource.Get(FluidWater.ShdObsVs + ".glsl");
+                string embF = AlloyRenderer.BindlessFs(embV, ShaderSource.Get(FluidWater.ShdObsFs + ".glsl"));
                 return (Final(embV, log, what, true), Final(embF, log, what, true));
             }
             case Id.Grass or Id.GrassBlade:

@@ -143,6 +143,7 @@ internal static partial class FluidWater
     internal const int MaxSubstepsCap = 3;
     internal const int FlagReset = 1, FlagSplashes = 2, FlagFftReady = 4, FlagObsReady = 8, FlagFftReset = 16;
     internal const float ObsZBelowM = 6f, ObsZAboveM = 10f;
+    internal const float ObsSlabAboveM = 0.60f;
     internal const float ObsWorldSpanM = 128f;
     private const float ObsAreaLockMaxExtentM = 112f;
     private const float ObsRecenterDriftM = 18f;
@@ -153,7 +154,11 @@ internal static partial class FluidWater
     internal const string ShdFftHCs = "cx_flfft_h_cs";
     internal const string ShdFftVCs = "cx_flfft_v_cs";
     internal const string ShdFftPackCs = "cx_flfft_pack_cs";
+    internal const string ShdObsVs = "cx_flobs_v";
+    internal const string ShdObsFs = "cx_flobs_f";
     internal const string ShdObsCs = "cx_flobs_cs";
+    internal const string ShdObsDiffCs = "cx_flobs_diff_cs";
+    internal const string ShdObsApplyCs = "cx_flobs_up_cs";
     internal const string ShdFlowIterCs = "cx_flflow_it_cs";
     internal const string ShdFlowGradCs = "cx_flflow_gr_cs";
     internal const string ShdRipCs = "cx_flrip_cs";
@@ -214,6 +219,9 @@ internal static partial class FluidWater
 
     /// <summary>True once the top-down solid obstacle capture map has been populated on the GPU.</summary>
     internal static bool ObsReady => _s.Last.ObsReady != 0;
+
+    /// <summary>Current reference water surface elevation in meters.</summary>
+    internal static float ReferenceWaterZ => _s.RefWaterZ;
 
     /// <summary>Resolve verified ripple grid size, world span (m), max substeps, and splash particle cap from Rust.</summary>
     internal static void QualitySpec(out int gridSize, out float worldSpan, out int maxSubsteps, out int particleCap)

@@ -4,10 +4,12 @@
 #ifndef CX_FLUID_BLOCK
 #define CX_FLUID_BLOCK
 
-const int   CX_FLUID_MAX_MOVERS = 16;
-const float CX_FL_OBS_Z_BELOW   = 6.0;
-const float CX_FL_OBS_Z_ABOVE   = 10.0;
-const float CX_FL_OBS_RES       = 512.0;
+const int   CX_FLUID_MAX_MOVERS   = 16;
+const float CX_FL_OBS_Z_BELOW     = 6.0;
+const float CX_FL_OBS_Z_ABOVE     = 10.0;
+const float CX_FL_OBS_SLAB_ABOVE  = 0.60;
+const float CX_FL_WALL_HEIGHT_MAX = 6.375;
+const float CX_FL_OBS_RES         = 512.0;
 
 layout(std140, binding = 6) uniform CxFluid
 {

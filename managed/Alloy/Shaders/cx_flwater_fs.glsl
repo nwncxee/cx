@@ -291,6 +291,24 @@ float CxFlObsSample(vec2 worldXY, out float openness, out vec2 wallN)
         float nL = length(nSum);
         if (nL > 1e-4) wallN = nSum / nL;
     }
+    else
+    {
+        // Warped shoreline lookup landed on 4 dry texels: inherit nearby wet basin openness instead
+        // of defaulting to 1.0 so calm fountain/creek rims never synthesize spurious ocean surf foam.
+        const ivec2 card[4] = ivec2[4](ivec2(2, 0), ivec2(-2, 0), ivec2(0, 2), ivec2(0, -2));
+        float oSum = 0.0;
+        float oCnt = 0.0;
+        for (int i = 0; i < 4; i++)
+        {
+            vec4 nb = texelFetch(uFlObstacle, clamp(c0 + card[i], ivec2(0), ivec2(511)), 0);
+            if (nb.a >= -0.5 && !isnan(nb.b) && !isinf(nb.b))
+            {
+                oSum += clamp(nb.b, 0.0, 1.0);
+                oCnt += 1.0;
+            }
+        }
+        openness = oCnt > 0.5 ? mix(1.0, oSum / oCnt, mask) : 0.0;
+    }
     return (isnan(e) || isinf(e)) ? 0.0 : e * mask;
 }
 
@@ -805,8 +823,11 @@ void main()
         float openSurf = smoothstep(0.10, 0.55, effOpenness);
         float windBoost = mix(0.85, 1.35, smoothstep(0.0, 1.5, windMag));
         float surfEnergy = clamp(openSurf * windBoost, 0.0, 1.35);
-        float vertDepth = waterDepth * max(baseNdotV, 0.28);
-        float shoreBand = (1.0 - smoothstep(0.0, 0.38, vertDepth)) * flatFactor * min(surfEnergy, 1.0);
+        // True unrefracted 3D vertical water depth along the view ray keeps contact foam locked tightly
+        // onto real scene geometry (ship hulls, quays, boulders) without refraction drift or 2.5D halos.
+        float rayZScale = clamp((uEyePos.z - vWorld.z) / max(surfViewZ, 0.05), 0.25, 1.0);
+        float vertDepth = rawDepth * rayZScale;
+        float shoreBand = (1.0 - smoothstep(0.0, 0.36, vertDepth)) * flatFactor * min(surfEnergy, 1.0);
         float contactMask = max(shoreBand, obsEdge * (0.82 * min(surfEnergy, 1.0))) * flatFactor;
 
         // Automatic river whitewater: strictly where physics demands it — protruding rocks/piers facing

@@ -132,10 +132,28 @@ void main()
     bool obsReady   = (uFlCounts.z & 8) != 0;
 
     // Exact nearest fetch from uFlObstacle: A < -0.5 unambiguously marks dry land / void at ANY elevation.
+    // On dry texels directly bordering wet water, mirror the adjacent wet ripple height into R (with vh=0,
+    // foam=0, energy=0) so bilinear vertex/normal reads at wall contacts observe Neumann dh/dn = 0 without
+    // pinching water height toward 0 at solid boundaries.
     vec4 obs = obsReady ? CxRipFetchObs(uv, refWaterZ) : vec4(refWaterZ, 0.0, 0.0, 0.0);
     if (obsReady && obs.a < -0.5)
     {
-        imageStore(uFlSimOut, tc, vec4(0.0));
+        const ivec2 card[4] = ivec2[4](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
+        float hSum = 0.0;
+        float hCnt = 0.0;
+        for (int i = 0; i < 4; i++)
+        {
+            ivec2 nb = tc + card[i];
+            if (nb.x < 0 || nb.y < 0 || nb.x >= gridN || nb.y >= gridN) continue;
+            vec2 nbUv = (vec2(nb) + 0.5) * invN;
+            if (CxRipFetchObs(nbUv, refWaterZ).a >= -0.5)
+            {
+                hSum += clamp(CxRipReadPrev(nb, shift, gridN).r, -0.28, 0.28);
+                hCnt += 1.0;
+            }
+        }
+        float dryH = hCnt > 0.5 ? (hSum / hCnt) : 0.0;
+        imageStore(uFlSimOut, tc, vec4(dryH, 0.0, 0.0, 0.0));
         return;
     }
 

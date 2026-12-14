@@ -104,9 +104,10 @@ internal static class TextureSlots
     /// the map block's second unit, beside <see cref="CoverDepth"/> and for its reason.</summary>
     internal const uint WxStand = MapBase + 1;
     /// <summary>Fluid water layered interactive ripple grid, dual-cascade FFT ocean displacement/normal maps,
-    /// scene environment map, baked obstacle heightmap, and compute-only ortho depth captures on the material-map
+    /// scene environment map, baked obstacle heightmap, and compute-only ortho depth/slice captures on the material-map
     /// block (<see cref="MapBase"/>..+6), which the fluid compute and water stages do not otherwise bind.
-    /// <see cref="FluidWaterDep"/> shares <see cref="MapBase"/> because only <c>cx_flobs_cs</c> reads it.</summary>
+    /// <see cref="FluidWaterDep"/> shares <see cref="MapBase"/> and <see cref="FluidWallSlice"/> shares
+    /// <see cref="MapBase"/>+1 because only the obstacle passes (<c>cx_flobs_f</c>, <c>cx_flobs_cs</c>) read them.</summary>
     internal const uint FluidSim = MapBase,
                         FluidOceanC0 = MapBase + 1,
                         FluidOceanC0N = MapBase + 2,
@@ -115,7 +116,8 @@ internal static class TextureSlots
                         FluidObstacle = MapBase + 5,
                         FluidSolidDep = MapBase + 6,
                         FluidFlowMap = MapBase + 6,
-                        FluidWaterDep = MapBase;
+                        FluidWaterDep = MapBase,
+                        FluidWallSlice = MapBase + 1;
     /// <summary>The scene depth the soft-particle fade and the splash contact test read.</summary>
     internal const uint SceneDepth = 15;
     /// <summary>The three G-buffer lanes and the frame depth (ADR 0029), read by the DEFERRED COMPUTE program

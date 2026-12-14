@@ -9,11 +9,13 @@ use core::mem::size_of;
 
 use cx_core::alloy::sims::fluid_water::{
     FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
-    MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, QualitySpec, SubdivWaterVert, WetObjectStepOut,
-    camera_submerge_frac_milli, camera_underwater_active, count_subdiv_water_verts,
-    fluid_flow_solver_iters, pack_fluid_flow_params, pack_wet_ext2_y_f32, quality_spec,
-    step_camera_lens_wet, step_wet_object_f32, subdiv_next_edge_mm, subdiv_stride_valid,
-    subdivide_water_triangles, ubo_slice_offset, ubo_slice_stride, underwater_audio_muffle_milli,
+    MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, OBS_WALL_SLICE_RES, QualitySpec, SubdivWaterVert,
+    WaterSliceBand, WetObjectStepOut, camera_submerge_frac_milli, camera_underwater_active,
+    count_subdiv_water_verts, fluid_flow_solver_iters, fluid_openness_diff_sweeps,
+    pack_fluid_flow_params,
+    pack_wet_ext2_y_f32, quality_spec, rasterize_waterline_slice_mesh, step_camera_lens_wet,
+    step_wet_object_f32, subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
+    ubo_slice_offset, ubo_slice_stride, underwater_audio_muffle_milli, wall_slice_stride_valid,
 };
 
 #[inline]
@@ -416,6 +418,12 @@ pub extern "C" fn cx_fluid_flow_solver_iters(grid_size: u32) -> u32 {
     fluid_flow_solver_iters(grid_size)
 }
 
+/// Verified full Red+Black SOR sweep count for wet-only wave diffraction openness smoothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_openness_diff_sweeps(grid_size: u32) -> u32 {
+    fluid_openness_diff_sweeps(grid_size)
+}
+
 /// Sanitize and pack MTR `cx_fluid_*` parameters into shader-ready `uFlFlow` and `uFlFlowTune`.
 /// Returns `1` on success, `0` when `out` is null or misaligned.
 #[allow(clippy::too_many_arguments)]
@@ -452,6 +460,79 @@ pub unsafe extern "C" fn cx_fluid_pack_flow_params(
     );
     unsafe { out.write(res) };
     1
+}
+
+/// Slice one solid world mesh against active water elevation bands (`Z = water_z + 0.02 m`)
+/// and supercover-rasterize exact 3D waterline wall contours into `out_mask` (`grid_res x grid_res`).
+/// Returns the number of newly heightened texels written, or `0` on invalid pointers/dimensions.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_slice_mesh(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    model_4x4: *const f32,
+    bands: *const WaterSliceBand,
+    band_count: u32,
+    obs_ox: f32,
+    obs_oy: f32,
+    obs_span: f32,
+    grid_res: u32,
+    out_mask: *mut u8,
+    out_mask_len: u32,
+) -> u32 {
+    if !wall_slice_stride_valid(vert_stride_floats)
+        || vert_count == 0
+        || index_count < 3
+        || band_count == 0
+        || grid_res == 0
+        || grid_res > OBS_WALL_SLICE_RES
+    {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(need_cells) = (grid_res as usize).checked_mul(grid_res as usize) else {
+        return 0;
+    };
+    if (out_mask_len as usize) < need_cells {
+        return 0;
+    }
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+    let Some(model_slice) = (unsafe { slice_from_raw(model_4x4, 16) }) else {
+        return 0;
+    };
+    let Some(band_slice) = (unsafe { slice_from_raw(bands, band_count as usize) }) else {
+        return 0;
+    };
+    let Some(mask_slice) = (unsafe { slice_from_raw_mut(out_mask, out_mask_len as usize) }) else {
+        return 0;
+    };
+
+    let mut model = [0.0f32; 16];
+    model.copy_from_slice(model_slice);
+
+    rasterize_waterline_slice_mesh(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        &model,
+        band_slice,
+        obs_ox,
+        obs_oy,
+        obs_span,
+        grid_res,
+        mask_slice,
+    )
 }
 
 #[cfg(test)]
@@ -912,6 +993,7 @@ mod tests {
                 1
             );
             assert_eq!(cx_fluid_flow_solver_iters(128), 96);
+            assert_eq!(cxrs_fluid_water_openness_diff_sweeps(128), 48);
             assert_eq!(flow_out.flow, [0.0, -1.0, 2.0, 0.0]);
             assert!((flow_out.tune[0] - 0.65).abs() < 1e-5);
             assert!((flow_out.tune[1] - 1.3).abs() < 1e-5);
@@ -959,6 +1041,105 @@ mod tests {
             assert!(cnt >= 3 && cnt % 3 == 0);
             assert_eq!(cxrs_fluid_water_subdiv_next_edge_mm(500, 100, 1000), 500);
             assert!(cxrs_fluid_water_subdiv_next_edge_mm(380, 1500, 1000) > 380);
+
+            // 3D waterline wall-slice FFI guards (null/misaligned/bounds) and live slice check.
+            let ident = [
+                1.0f32, 0.0, 0.0, 0.0,
+                0.0, 1.0, 0.0, 0.0,
+                0.0, 0.0, 1.0, 0.0,
+                0.0, 0.0, 0.0, 1.0,
+            ];
+            let band = WaterSliceBand {
+                min_x: 0.0,
+                max_x: 16.0,
+                min_y: 0.0,
+                max_y: 16.0,
+                water_z: 0.0,
+            };
+            let wall_verts = [
+                4.0f32, 4.0, -1.0,
+                4.0, 12.0, -1.0,
+                4.0, 12.0, 2.0,
+                4.0, 4.0, 2.0,
+            ];
+            let wall_idx = [0u16, 1, 2, 0, 2, 3];
+            let mut slice_mask = vec![0u8; 64 * 64];
+            assert_eq!(
+                cxrs_fluid_water_slice_mesh(
+                    core::ptr::null(),
+                    3,
+                    4,
+                    wall_idx.as_ptr(),
+                    6,
+                    ident.as_ptr(),
+                    &raw const band,
+                    1,
+                    0.0,
+                    0.0,
+                    16.0,
+                    64,
+                    slice_mask.as_mut_ptr(),
+                    slice_mask.len() as u32,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_slice_mesh(
+                    wall_verts.as_ptr(),
+                    3,
+                    4,
+                    wall_idx.as_ptr(),
+                    6,
+                    mis_f32.ptr::<f32>(),
+                    &raw const band,
+                    1,
+                    0.0,
+                    0.0,
+                    16.0,
+                    64,
+                    slice_mask.as_mut_ptr(),
+                    slice_mask.len() as u32,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_slice_mesh(
+                    wall_verts.as_ptr(),
+                    3,
+                    4,
+                    wall_idx.as_ptr(),
+                    6,
+                    ident.as_ptr(),
+                    &raw const band,
+                    1,
+                    0.0,
+                    0.0,
+                    16.0,
+                    64,
+                    slice_mask.as_mut_ptr(),
+                    100, // too small for 64x64
+                ),
+                0
+            );
+            let wall_stamped = cxrs_fluid_water_slice_mesh(
+                wall_verts.as_ptr(),
+                3,
+                4,
+                wall_idx.as_ptr(),
+                6,
+                ident.as_ptr(),
+                &raw const band,
+                1,
+                0.0,
+                0.0,
+                16.0,
+                64,
+                slice_mask.as_mut_ptr(),
+                slice_mask.len() as u32,
+            );
+            assert!(wall_stamped >= 30);
+            assert_eq!(slice_mask[32 * 64 + 16], 80); // x=4.0 => ix=16, height 2.0m => code 80
+            assert_eq!(slice_mask[32 * 64 + 32], 0);  // open water at x=8.0 stays 0
         }
     }
 }
