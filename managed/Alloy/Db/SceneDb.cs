@@ -680,8 +680,11 @@ public static partial class SceneDb
     /// to fill; 0 is "not resolved yet". The NAMES are not copied per part -- they live in the shared
     /// <see cref="PartMtr"/> or <see cref="PartMeshDef"/>, and <see cref="PartTexName"/> reads them.</summary>
     public static readonly int[] PartTexId = new int[MaxParts * 4];
-    /// <summary>The part's bounds in ITS OWN space, from <c>ComputePartBBox</c> over the part's geometry, and
-    /// the sphere the cull and the cast pass read.</summary>
+    /// <summary>The part's bounds in its PARENT space (<see cref="PartPos"/>/<see cref="PartRot"/> already
+    /// applied), from <c>ComputePartBBox</c> over the part's geometry. Do not transform these by
+    /// <see cref="PartWorld"/> (which also applies <see cref="PartPos"/>/<see cref="PartRot"/> and would
+    /// double-transform uncollapsed subtrees); for part-local bounds to transform by <see cref="PartWorld"/>,
+    /// use <see cref="DrawRecipe.Centre"/> and <see cref="DrawRecipe.Radius"/>.</summary>
     public static readonly Vector3[] PartBMin = new Vector3[MaxParts], PartBMax = new Vector3[MaxParts];
     public static readonly Vector3[] PartCenter = new Vector3[MaxParts];
     public static readonly float[] PartRadius = new float[MaxParts];

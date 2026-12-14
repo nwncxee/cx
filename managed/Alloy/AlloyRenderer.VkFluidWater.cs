@@ -20,13 +20,11 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>One subdivided water tile run sharing texture, blend mode, cull, and MTR flow state, with world bounding sphere for zero-stutter frustum culling.</summary>
+    /// <summary>One subdivided water tile run sharing texture, blend mode, cull, and MTR flow state.</summary>
     private struct SubdivRun
     {
         public int Slot, Tex, BlendKey, FirstVert, VertCount, FlowMapTex;
         public CullMode Cull;
-        public Vector3 Center;
-        public float Radius;
         public Vector4 Flow, FlowTune;
         public string FlowMapName;
     }
@@ -642,7 +640,6 @@ public sealed unsafe partial class AlloyRenderer
             Matrix4x4 m = SceneDb.PartWorld[part];
             float sx = MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12 + m.M13 * m.M13);
             float sy = MathF.Sqrt(m.M21 * m.M21 + m.M22 * m.M22 + m.M23 * m.M23);
-            float sz = MathF.Sqrt(m.M31 * m.M31 + m.M32 * m.M32 + m.M33 * m.M33);
             float worldScale = MathF.Max(MathF.Max(sx, sy), 0.1f);
             bool activeWaterBox = SceneDb.PartEnabled[part] && SceneDb.ObjVisible[o];
             float wz = m.Translation.Z;
@@ -722,13 +719,6 @@ public sealed unsafe partial class AlloyRenderer
                 }
             }
 
-            bool moving = (SceneDb.ObjFlags[o] & ObjFlag.Static) == 0;
-            Vector3 boundsCenter = Vector3.Transform(SceneDb.PartCenter[part], m);
-            float partRad = SceneDb.PartRadius[part];
-            float boundsRad = !moving && partRad > 0f
-                ? partRad * MathF.Max(MathF.Max(sx, sy), MathF.Max(sz, 1f)) + 3.0f
-                : 0f; // 0 = always draw (moving water or no bounds available)
-
             int avail = Math.Min(s.SubdivVerts.Length, FluidSubdivMaxVerts) - totalVerts;
             if (avail <= 0) break;
 
@@ -762,8 +752,6 @@ public sealed unsafe partial class AlloyRenderer
                     Cull = cull,
                     FirstVert = firstVert,
                     VertCount = written,
-                    Center = boundsCenter,
-                    Radius = boundsRad,
                     Flow = runFlow,
                     FlowTune = runTune,
                     FlowMapTex = flowMapTex,
@@ -1501,18 +1489,11 @@ public sealed unsafe partial class AlloyRenderer
                 int part = _oDbPart[slot];
                 if (!SceneDb.Parts.LiveAt(part)) continue;
                 ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[part];
-                float partRad = SceneDb.PartRadius[part];
-                if (partRad > 0f)
-                {
-                    Vector3 center = Vector3.Transform(SceneDb.PartCenter[part], pw);
-                    float sx2 = pw.M11 * pw.M11 + pw.M12 * pw.M12 + pw.M13 * pw.M13;
-                    float sy2 = pw.M21 * pw.M21 + pw.M22 * pw.M22 + pw.M23 * pw.M23;
-                    float sz2 = pw.M31 * pw.M31 + pw.M32 * pw.M32 + pw.M33 * pw.M33;
-                    float rad = partRad * MathF.Max(MathF.Sqrt(MathF.Max(sx2, MathF.Max(sy2, sz2))), 1f);
-                    if (center.Z + rad < zLo || center.Z - rad > zHi)
-                        continue;
-                }
-                int range = DrawRecipe.Range(_oDbRecipe[slot]);
+                int recipe = _oDbRecipe[slot];
+                if (VkFluidTryPartWorldSphere(recipe, in pw, out Vector3 center, out float rad)
+                    && (center.Z + rad < zLo || center.Z - rad > zHi))
+                    continue;
+                int range = DrawRecipe.Range(recipe);
                 if (range <= 0 || !MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int sf, out int vc,
                                                              ref s.MirrorIdxScratch, out int ic))
                     continue;
@@ -1624,15 +1605,8 @@ public sealed unsafe partial class AlloyRenderer
                 sliceEligible = (!isCutout || (rf & (RecipeFlag.Coverage | RecipeFlag.TwoSided)) == 0) ? (byte)1 : (byte)0;
             }
 
-            float partRad = SceneDb.PartRadius[part];
-            if (partRad > 0f)
+            if (VkFluidTryPartWorldSphere(recipe, in SceneDb.PartWorld[part], out Vector3 center, out float rad))
             {
-                ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[part];
-                Vector3 center = Vector3.Transform(SceneDb.PartCenter[part], pw);
-                float sx2 = pw.M11 * pw.M11 + pw.M12 * pw.M12 + pw.M13 * pw.M13;
-                float sy2 = pw.M21 * pw.M21 + pw.M22 * pw.M22 + pw.M23 * pw.M23;
-                float sz2 = pw.M31 * pw.M31 + pw.M32 * pw.M32 + pw.M33 * pw.M33;
-                float rad = partRad * MathF.Max(MathF.Sqrt(MathF.Max(sx2, MathF.Max(sy2, sz2))), 1f);
                 if (center.X + rad < minX || center.X - rad > maxX || center.Y + rad < minY || center.Y - rad > maxY)
                     continue;
             }
@@ -1924,6 +1898,32 @@ public sealed unsafe partial class AlloyRenderer
         return pipe;
     }
 
+    /// <summary>Extra world-space radius (metres) added to fluid water frustum culling for Gerstner/FFT wave displacement.</summary>
+    private const float FluidWaveCullMargin = 3.0f;
+
+    /// <summary>Compute a part's world-space bounding sphere from its part-local <see cref="DrawRecipe"/> bounds
+    /// and composed <paramref name="world"/> matrix. Never transforms <see cref="SceneDb.PartCenter"/>, which is
+    /// stored in the part's PARENT space by <see cref="PartTree.ComputeBBox"/> and would double-apply nonzero
+    /// <see cref="SceneDb.PartPos"/>/<see cref="SceneDb.PartRot"/> on uncollapsed subtrees (e.g. multi-plane
+    /// manually placed water tiles).</summary>
+    private static bool VkFluidTryPartWorldSphere(int recipe, in Matrix4x4 world, out Vector3 center, out float radius)
+    {
+        float localRad = recipe >= 0 ? DrawRecipe.Radius(recipe) : 0f;
+        if (!(localRad > 0f))
+        {
+            center = Vector3.Zero;
+            radius = 0f;
+            return false;
+        }
+        center = Vector3.Transform(DrawRecipe.Centre(recipe), world);
+        float sx2 = world.M11 * world.M11 + world.M12 * world.M12 + world.M13 * world.M13;
+        float sy2 = world.M21 * world.M21 + world.M22 * world.M22 + world.M23 * world.M23;
+        float sz2 = world.M31 * world.M31 + world.M32 * world.M32 + world.M33 * world.M33;
+        float maxScale = MathF.Sqrt(MathF.Max(sx2, MathF.Max(sy2, sz2)));
+        radius = localRad * MathF.Max(maxScale, 1f);
+        return float.IsFinite(center.X + center.Y + center.Z + radius);
+    }
+
     /// <summary>Normalize one frustum plane equation <c>(a, b, c, d)</c> from a folded reversed-Z VP matrix.</summary>
     private static Vector4 FluidNormPlane(float a, float b, float c, float d)
     {
@@ -2008,8 +2008,11 @@ public sealed unsafe partial class AlloyRenderer
         for (int r = 0; r < a.SubdivRunCount; r++)
         {
             ref SubdivRun run = ref s.SubdivRuns[r];
-            if (run.VertCount <= 0 || !FluidSphereInFrustum(planes, run.Center, run.Radius)) continue;
+            if (run.VertCount <= 0) continue;
             if (!VkFluidRunVisible(run.Slot, out int part, out int recipe)) continue;
+            if (VkFluidTryPartWorldSphere(recipe, in SceneDb.PartWorld[part], out Vector3 runCenter, out float runRad)
+                && !FluidSphereInFrustum(planes, runCenter, runRad + FluidWaveCullMargin))
+                continue;
 
             int runTex = VkFluidResolveSlotTex(run.Slot, part, recipe, run.Tex > 0 ? run.Tex : fallbackTex);
             if (runTex > 0 && runTex != run.Tex) run.Tex = runTex;
