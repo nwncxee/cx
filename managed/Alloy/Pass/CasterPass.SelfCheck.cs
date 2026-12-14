@@ -48,6 +48,18 @@ public sealed unsafe partial class CasterPass
     /// compacts the command buffer. False = do not arm, per the house rule.</summary>
     private static bool SelfCheck(ExtenderLog log)
     {
+        for (int limit = 1; limit <= MaxCubes; limit++)
+        {
+            int held = 0;
+            for (int used = 1; used <= limit; used++)
+            {
+                int pages = LocalCubePages(used, held, limit);
+                if (pages < used || pages > limit || pages < held || LocalCubePages(0, pages, limit) != pages)
+                    return false;
+                held = pages;
+            }
+        }
+        if (LocalCubePages(6, 0, 48) != 8 || LocalCubePages(17, 8, 48) != 32) return false;
         // A published cube slot IS the vec4 the receiver samples: position in xyz, reach in w. A record whose
         // fields reordered or gained padding would upload a light's reach as a coordinate and misplace every
         // cube shadow in the frame, with nothing to error on.

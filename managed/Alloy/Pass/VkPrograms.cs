@@ -195,8 +195,34 @@ internal static class VkPrograms
     /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
     internal static VkProgramText? ContentText(int feat, ContentVariant v, int nativeVs, int nativeFs, ExtenderLog? log)
     {
+        if (ContentPrograms.SplicedTexts(feat, v) is { } spliced)
+        {
+            VkProgramText translated = ContentTranslateSpliced(spliced.Vs, spliced.Fs, v, nativeVs, nativeFs, out bool unitFailed);
+            if (unitFailed && translated.Error != null)
+            {
+                StageResources.Fail(nativeVs, translated.Error, log);
+                StageResources.Fail(nativeFs, translated.Error, log);
+            }
+            return translated;
+        }
         if (ContentPrograms.Texts(feat, v) is not { } t) return null;
         return ContentTranslate(t.Vs, t.Fs, v, nativeVs, nativeFs, $"VkPrograms content {feat} {v}", log);
+    }
+
+    /// <summary>Translate already-spliced and token-expanded content texts for Vulkan. Thread-safe: performs no
+    /// engine I/O, logging, or <see cref="StageResources.Fail"/> mutation; sets <paramref name="stageUnitFailed"/>
+    /// when a native stage's image/sampler budget failed so the main thread can stand it down.</summary>
+    internal static VkProgramText ContentTranslateSpliced(string vs, string fs, ContentVariant v, int nativeVs, int nativeFs, out bool stageUnitFailed)
+    {
+        stageUnitFailed = false;
+        if (StageResources.VkUnits(Units, vs + "\n" + fs, nativeVs, nativeFs, StageResources.DrawImgUnits, out string why) is not { } units)
+        {
+            stageUnitFailed = true;
+            return new VkProgramText { Error = why };
+        }
+        // a caster twin draws into a shadow map, which keeps GL's window depth
+        return !Pulled(v) ? VkGlsl.Translate(vs, fs, units)
+             : WorldDepth.Translate(vs, fs, units, pull: Pulled(v));
     }
 
     /// <summary>A content pair's <paramref name="v"/> texts, as <see cref="ContentPrograms"/> spliced them, through the
@@ -257,13 +283,34 @@ internal static class VkPrograms
     /// build compiles.</summary>
     internal static (string Vs, string Fs) LitPair(ExtenderLog? log) => LitTexts(log, "VkPrograms content lit pair");
 
-    /// <summary>Run the vanilla splice over a content pair's spliced texts, as <see cref="ContentText"/> will: it
-    /// translates the pair's halves, and the build reads its facts off that translation.</summary>
-    internal static void Splice(string vs, string fs, ExtenderLog? log, string what)
+    // One entry owned by the content registry. Always resolve overrides first, including absent,
+    // recently edited, and nested libraries. Only identical resolved text may reuse validation and
+    // the bindless rewrite. No per-material facts, parameters or translated variants are shared.
+    internal sealed record CheckedLit(string EmbeddedVs, string EmbeddedFs, string Vs, string Fs, string BoundFs);
+
+    internal static (string Vs, string Fs) ReuseLitPair(ExtenderLog? log, ref CheckedLit? previous)
     {
-        Final(ShaderTexts.Lib(vs, log, what), log, what, true);
-        Final(ShaderTexts.Lib(fs, log, what), log, what, true);
+        string embV = ShaderStages.Source(AlloyRenderer.ShdLitVs);
+        string embF = ShaderStages.Source(AlloyRenderer.ShdLitFs);
+        var (v, f, stock) = ShaderTexts.ReadPair(AlloyRenderer.ShdLitVs, embV, AlloyRenderer.ShdLitFs, embF, log);
+        if (stock && previous is { } hit && ReferenceEquals(embV, hit.EmbeddedVs) && ReferenceEquals(embF, hit.EmbeddedFs)
+            && v == hit.Vs && f == hit.Fs)
+            return (hit.Vs, hit.BoundFs);
+
+        previous = null;
+        if (!ShaderTexts.ValidPair(embV, embF, v, f, log, "VkPrograms content lit pair"))
+            return (embV, AlloyRenderer.BindlessFs(embV, embF));
+        if (!stock) return (v, f);
+        string bound = AlloyRenderer.BindlessFs(v, f);
+        if (v.Length + f.Length <= 1024 * 1024) previous = new(embV, embF, v, f, bound);
+        return (v, bound);
     }
+
+    /// <summary>Run the vanilla splice over a content pair's spliced texts and return the expanded halves so
+    /// every variant reuses them without re-running <see cref="ShaderTexts.Lib"/> or <see cref="VanillaShader.Splice"/>.</summary>
+    internal static (string Vs, string Fs) Splice(string vs, string fs, ExtenderLog? log, string what)
+        => (Final(ShaderTexts.Lib(vs, log, what), log, what, true),
+            Final(ShaderTexts.Lib(fs, log, what), log, what, true));
 
     /// <summary>The lit pair after the stage overrides and library swaps, before the splice: what GL's lit build and
     /// its twins start from.</summary>

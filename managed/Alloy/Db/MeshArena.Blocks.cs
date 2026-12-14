@@ -84,8 +84,8 @@ public static unsafe partial class MeshArena
         _idx.Block = VmaVirtualBlock.Null;
     }
 
-    /// <summary>The element spans of one store the next pump must send, half-open. Coalescing and overflow
-    /// collapse run in <c>cxrs</c> (Verus-verified): more bytes than needed, never fewer. Allocates nothing.</summary>
+    /// <summary>The element spans of one store the next pump must send, half-open. Coalescing and nearest
+    /// span extension run in <c>cxrs</c>: more bytes than needed, never fewer. Allocates nothing.</summary>
     private sealed class Spans
     {
         private const int Cap = 32;

@@ -489,12 +489,15 @@ internal static unsafe class WaveAsync
         {
             byte c = rawRef[i];
             if (c == 0) break;
+            if (c is >= (byte)'A' and <= (byte)'Z') c = (byte)(c + ('a' - 'A'));
             dst[i] = c;
         }
         if (!ResLocate.Find(&rr, WavResType, out IntPtr table, out IntPtr entry))
             return false;
         uint* resId = stackalloc uint[ResLocate.ResIdWords];
-        return ResLocate.Locate(table, entry, resId, out loc, out _, out _, allowResident: false);
+        // OnSoundSourceSetResRef runs after NextSetResRef and OnSoundSourceInternalPlay runs with an existing
+        // CRes header on the key entry (e.Res != 0); ResLocate.Locate only reads container metadata into loc.
+        return ResLocate.Locate(table, entry, resId, out loc, out _, out _, allowResident: true);
     }
 
     private static bool TryGetCached(ResRefKey key, out byte[]? pcm)

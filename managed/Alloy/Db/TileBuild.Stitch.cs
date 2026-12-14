@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
@@ -151,24 +152,49 @@ public static partial class TileBuild
 
     internal static void DropForCheck(int t) => Drop(t);
 
-    /// <summary>Drain all queued tile neighborhoods and weld/conform tile-boundary vertex normals so adjacent
-    /// tiles agree on lighting and weather response. Zero work (and zero allocations) when no tile changed.</summary>
-    internal static void StitchDue()
+    // During a viewless area transition only, let successive tile rows share the same weld.
+    // Bound the wait for sparse grids. Any view request flushes ALL work before the fold.
+    private static bool MissingNeighbor(DbId scene, int gx, int gy)
+    {
+        if ((uint)gx >= (uint)_gridW || (uint)gy >= (uint)_gridH) return false;
+        for (int y = Math.Max(0, gy - 1); y <= Math.Min(gy + 1, _gridH - 1); y++)
+            for (int x = Math.Max(0, gx - 1); x <= Math.Min(gx + 1, _gridW - 1); x++)
+                if (At(scene, x, y) < 0) return true;
+        return false;
+    }
+
+    /// <summary>Maximum number of viewless transition pumps a cell with missing neighbors may defer stitching.</summary>
+    private const byte MaxNeighborDeferPumps = 7;
+
+    internal static int PendingStitchesForCheck => _stitch.DirtyCells.Count;
+
+    /// <summary>Weld the boundary normals of changed cells. Only a loading screen with no
+    /// requested views may leave incomplete neighborhoods pending for another pump.</summary>
+    internal static void StitchDue(bool waitForNeighbors = false)
     {
         if (_stitch.DirtyQueue.Count == 0) return;
+        int kept = 0;
         try
         {
             for (int i = 0; i < _stitch.DirtyQueue.Count; i++)
             {
                 var key = _stitch.DirtyQueue[i];
-                if (!_stitch.DirtyCells.Remove(key)) continue;
+                if (!_stitch.DirtyCells.Remove(key, out byte age)) continue;
+                if (waitForNeighbors && age < MaxNeighborDeferPumps && MissingNeighbor(key.Scene, key.Gx, key.Gy))
+                {
+                    _stitch.DirtyCells.Add(key, (byte)(age + 1));
+                    _stitch.DirtyQueue[kept++] = key;
+                    continue;
+                }
                 StitchCell(key.Scene, key.Gx, key.Gy);
             }
+            _stitch.DirtyQueue.RemoveRange(kept, _stitch.DirtyQueue.Count - kept);
         }
-        finally
+        catch
         {
             _stitch.DirtyCells.Clear();
             _stitch.DirtyQueue.Clear();
+            throw;
         }
     }
 
@@ -202,6 +228,8 @@ public static partial class TileBuild
         }
         finally
         {
+            foreach (CandidatePart part in _stitch.Parts)
+                ReturnBoundaryIndex(part.BoundaryVertIndex);
             _stitch.Parts.Clear();
             _stitch.BVerts.Clear();
             _stitch.NextVert.Clear();
@@ -251,8 +279,16 @@ public static partial class TileBuild
         for (int p = first; p < first + count; p++)
         {
             if (!TryMakeCandidatePart(p, tileSlot, out CandidatePart cp)) continue;
-            PopulateBoundaryVerts(ref cp, minX, maxX, minY, maxY);
-            _stitch.Parts.Add(cp);
+            try
+            {
+                PopulateBoundaryVerts(ref cp, minX, maxX, minY, maxY);
+                _stitch.Parts.Add(cp);
+            }
+            catch
+            {
+                ReturnBoundaryIndex(cp.BoundaryVertIndex);
+                throw;
+            }
         }
     }
 
@@ -297,14 +333,16 @@ public static partial class TileBuild
         return true;
     }
 
+    private static void ReturnBoundaryIndex(int[] index)
+    {
+        if (index.Length != 0) ArrayPool<int>.Shared.Return(index);
+    }
+
     private static void PopulateBoundaryVerts(ref CandidatePart cp, float minX, float maxX, float minY, float maxY)
     {
         Vector3[] positions = cp.Mesh.Positions;
         Vector3[] normals = cp.Mesh.Normals;
         int n = positions.Length;
-        int[] bIdx = new int[n];
-        Array.Fill(bIdx, -1);
-
         for (int v = 0; v < n; v++)
         {
             Vector3 worldPos = Vector3.Transform(positions[v], cp.World);
@@ -313,7 +351,13 @@ public static partial class TileBuild
 
             Vector3 worldNrm = SafeNormalize(Vector3.TransformNormal(normals[v], cp.InvWorldTranspose), Vector3.UnitZ);
             int bi = _stitch.BVerts.Count;
-            bIdx[v] = bi;
+            // Most parts in a nine-tile neighborhood never touch this cell's perimeter.
+            if (cp.BoundaryVertIndex.Length == 0)
+            {
+                cp.BoundaryVertIndex = ArrayPool<int>.Shared.Rent(n);
+                cp.BoundaryVertIndex.AsSpan(0, n).Fill(-1);
+            }
+            cp.BoundaryVertIndex[v] = bi;
             _stitch.BVerts.Add(new BoundaryVert
             {
                 TileSlot = cp.TileSlot,
@@ -327,8 +371,6 @@ public static partial class TileBuild
             _stitch.NextVert.Add(_stitch.Buckets.TryGetValue(cell, out int head) ? head : -1);
             _stitch.Buckets[cell] = bi;
         }
-
-        cp.BoundaryVertIndex = bIdx;
     }
 
     private static bool OnTilePerimeter(Vector3 posW, float minX, float maxX, float minY, float maxY)
@@ -422,10 +464,12 @@ public static partial class TileBuild
 
             uint[] indices = np.Mesh.Indices;
             int[] bIdx = np.BoundaryVertIndex;
+            if (bIdx.Length == 0) continue;
+            int vertices = np.Mesh.Positions.Length; // the rental can be longer than the mesh
             for (int k = 0; k + 2 < indices.Length; k += 3)
             {
                 uint u0 = indices[k], u1 = indices[k + 1], u2 = indices[k + 2];
-                if (!RustHost.P17DbStitchValidateTri(u0, u1, u2, bIdx.Length)) continue;
+                if (!RustHost.P17DbStitchValidateTri(u0, u1, u2, vertices)) continue;
                 int i0 = (int)u0, i1 = (int)u1, i2 = (int)u2;
                 TryAddNeighborEdge(bv, bIdx[i0], bIdx[i1], minX, maxX, minY, maxY, epsVec);
                 TryAddNeighborEdge(bv, bIdx[i1], bIdx[i2], minX, maxX, minY, maxY, epsVec);
@@ -529,6 +573,7 @@ public static partial class TileBuild
 
             Vector3[] origNormals = cp.Mesh.Normals;
             int[] bIdx = cp.BoundaryVertIndex;
+            if (bIdx.Length == 0) { RevertPartIfActive(cp); continue; }
             Vector3[]? newNormals = null;
             int weldedHere = 0, conformedHere = 0;
 

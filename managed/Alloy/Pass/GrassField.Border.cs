@@ -30,7 +30,10 @@ internal static unsafe partial class GrassField
     {
         public uint Scene;
         public int TilesHigh = -1;
-        public int PartsHigh = -1;
+        public int TilesLive = -1;
+        public int AabbEnrolled;
+        public int BuiltAabbEnrolled = -1;
+        public int BuildCount;
         public readonly Dictionary<string, int> TexMat = new(StringComparer.OrdinalIgnoreCase);
         public readonly HashSet<(int X, int Y)> BorderAabbCells = new();
     }
@@ -41,7 +44,10 @@ internal static unsafe partial class GrassField
     {
         _bg.Scene = 0;
         _bg.TilesHigh = -1;
-        _bg.PartsHigh = -1;
+        _bg.TilesLive = -1;
+        _bg.AabbEnrolled = 0;
+        _bg.BuiltAabbEnrolled = -1;
+        _bg.BuildCount = 0;
         _bg.TexMat.Clear();
         _bg.BorderAabbCells.Clear();
     }
@@ -84,23 +90,46 @@ internal static unsafe partial class GrassField
     private static readonly Func<int, bool> LiveMatInUse = MaterialInUse;
 
     /// <summary>Lazily learn which tile diffuse textures lie on grass walkmesh faces across this area's playable
-    /// tiles. Cold: runs at most once per area (or if new tiles/parts spawn).</summary>
+    /// tiles. Cold: runs at most once per area (or if new tiles / static walkmesh AABB parts spawn, never on dynamic
+    /// creature/VFX part spawns).</summary>
     private static void EnsureBorderTexMap(DbId scene)
     {
+        if (scene.IsNull || !AnyGrassMaterialInUse())
+        {
+            if (_bg.Scene != scene.Value)
+            {
+                _bg.Scene = scene.Value;
+                _bg.TilesHigh = -1;
+                _bg.TilesLive = -1;
+                _bg.BuiltAabbEnrolled = -1;
+                _bg.TexMat.Clear();
+                _bg.BorderAabbCells.Clear();
+            }
+            return;
+        }
+        EnsureBorderTexMap(scene, LiveMatInUse);
+    }
+
+    private static void EnsureBorderTexMap(DbId scene, Func<int, bool> matInUse)
+    {
         int tilesHigh = SceneDb.Tiles.High;
-        int partHigh = SceneDb.Parts.High;
-        if (_bg.Scene == scene.Value && _bg.TilesHigh == tilesHigh && _bg.PartsHigh == partHigh) return;
+        int tilesLive = SceneDb.Tiles.Live;
+        int aabbEnrolled = _bg.AabbEnrolled;
+        if (_bg.Scene == scene.Value && _bg.TilesHigh == tilesHigh && _bg.TilesLive == tilesLive
+            && _bg.BuiltAabbEnrolled == aabbEnrolled) return;
         _bg.Scene = scene.Value;
         _bg.TilesHigh = tilesHigh;
-        _bg.PartsHigh = partHigh;
+        _bg.TilesLive = tilesLive;
+        _bg.BuiltAabbEnrolled = aabbEnrolled;
         _bg.TexMat.Clear();
         _bg.BorderAabbCells.Clear();
-        if (scene.IsNull || !AnyGrassMaterialInUse()) return;
-        BuildBorderTexMap(scene, LiveMatInUse);
+        if (scene.IsNull) return;
+        BuildBorderTexMap(scene, matInUse);
     }
 
     private static void BuildBorderTexMap(DbId scene, Func<int, bool> matInUse)
     {
+        _bg.BuildCount++;
         int tilesHigh = SceneDb.Tiles.High;
         int partHigh = SceneDb.Parts.High;
         var aabbByCell = new Dictionary<(int X, int Y), List<GrassAabbTri>>();
@@ -193,6 +222,7 @@ internal static unsafe partial class GrassField
     {
         int triCount = m.Faces.Length > 0 ? m.Faces.Length : m.Indices.Length / 3;
         bool useFaces = m.Faces.Length > 0;
+        string? lowerTex = null;
         for (int f = 0; f < triCount; f++)
         {
             if (!TryTri(m, useFaces, f, out int i0, out int i1, out int i2)) continue;
@@ -209,7 +239,8 @@ internal static unsafe partial class GrassField
             int hitMat = MatchGrassAabb(ctr, aabbTris);
             if (hitMat < 0) continue;
             grassArea[tex0] = grassArea.GetValueOrDefault(tex0) + area;
-            var vk = (tex0.ToLowerInvariant(), hitMat);
+            lowerTex ??= tex0.ToLowerInvariant();
+            var vk = (lowerTex, hitMat);
             matVotes[vk] = matVotes.GetValueOrDefault(vk) + area;
         }
     }
@@ -451,9 +482,12 @@ internal static unsafe partial class GrassField
                 (PartKind.Aabb, Quad("null", 1), lit, lit),
             ]);
 
-            ForgetBorderGrass();
-            BuildBorderTexMap(sc, static m => m == GrassMat);
+            ForgetDb();
+            EnrolDb(sc);
+            EnsureBorderTexMap(sc, static m => m == GrassMat);
 
+            check.Expect(_bg.BuildCount == 1,
+                "first EnsureBorderTexMap builds the border grass map once");
             check.Expect(_bg.TexMat.TryGetValue("ttr01_grass02", out int learned) && learned == GrassMat,
                 "border grass inference learns textures predominantly over grass walkmesh");
             check.Expect(!_bg.TexMat.ContainsKey("ttd01_splotch04"),
@@ -468,10 +502,30 @@ internal static unsafe partial class GrassField
                 "pure-black void border meshes are rejected even when FaceDef.Surface matches a grass material");
             check.Expect(BorderMeshGrassMat(borderWokTileObj.Index, borderGrass) < 0,
                 "a border tile with a separate .wok AABB walkmesh suppresses visual-mesh border grass inference");
+
+            // Spawning a dynamic creature/placeable mesh bumps SceneDb.Parts.High but must NOT invalidate the border map.
+            AddPartObj(TileBuild.CellPos(0, 0, 0), ObjFlag.None, true,
+            [
+                (PartKind.Mesh, Quad("pmh0_chest001", 1), lit, lit),
+            ]);
+            EnrolDb(sc);
+            EnsureBorderTexMap(sc, static m => m == GrassMat);
+            check.Expect(_bg.BuildCount == 1,
+                "dynamic non-tile part spawns bumping SceneDb.Parts.High do not rebuild the border grass map");
+
+            // Spawning a new separate border .wok AABB part MUST invalidate and suppress visual-mesh inference on (-1,0).
+            AddPartObj(TileBuild.CellPos(-1, 0, 0), ObjFlag.Static | ObjFlag.Border, false,
+            [
+                (PartKind.Aabb, Quad("null", 1), lit, lit),
+            ]);
+            EnrolDb(sc);
+            EnsureBorderTexMap(sc, static m => m == GrassMat);
+            check.Expect(_bg.BuildCount == 2 && BorderMeshGrassMat(borderOpenObj.Index, borderGrass) < 0,
+                "a newly enrolled border AABB walkmesh invalidates and updates the border grass map");
         }
         finally
         {
-            ForgetBorderGrass();
+            ForgetDb();
             foreach ((int first, int count) in partRanges)
             {
                 for (int pi = first; pi < first + count; pi++)

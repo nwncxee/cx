@@ -144,7 +144,7 @@ internal static unsafe class MtrFeed
                 filed = true;
             }
         }
-        if (filed) DrawRecipe.MaterialLanded();
+        if (filed) DrawRecipe.MaterialLanded(name);
     }
 
     /// <summary>Game thread: deliver any late-material override resets queued by worker pre-reads.</summary>
@@ -374,7 +374,7 @@ internal static unsafe class MtrFeed
         }
         // A recipe interned before this read took its coverage mode and its declared-water term from a
         // material that was not there yet; this is the edge that lets the next reclassify re-ask them.
-        if (data != null) DrawRecipe.MaterialLanded();
+        if (data != null) DrawRecipe.MaterialLanded(name);
         // ...and whatever was built while it was missing works it out again; a reread is an override's own reset
         if (late) OverrideReset.Landed(name);
         return true;

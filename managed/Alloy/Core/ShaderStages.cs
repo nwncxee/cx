@@ -155,7 +155,7 @@ internal static class ShaderStages
     {
         int v = src.IndexOf("#version", StringComparison.Ordinal);
         int e = v < 0 ? -1 : src.IndexOf('\n', v);
-        return e < 0 ? src : src[..(e + 1)] + lines + src[(e + 1)..];
+        return e < 0 ? src : src.Insert(e + 1, lines);
     }
 
     /// <summary>Write every overridable stage into <paramref name="dir"/> as an editable

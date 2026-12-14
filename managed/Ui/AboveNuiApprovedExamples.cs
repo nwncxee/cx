@@ -50,6 +50,7 @@ internal static class AboveNuiApprovedExamples
     {
         var check = new Checker(log, "AboveNuiApprovedExamples.SelfCheck");
         ChatExamples(check);
+        UiHost.Alone(() => BehindGameWindows(check));
         InventoryExamples(check);
         DialogAndQuickbar(check);
         if (check.Ok) log.Info("AboveNuiApprovedExamples.SelfCheck: passed");
@@ -158,6 +159,36 @@ internal static class AboveNuiApprovedExamples
 
     /// <summary>One frame's letters into <paramref name="letters"/>, bottom to top: each window's, and N for NUI.</summary>
     private static string Drawn(StringBuilder letters) => FrameLetters.Alloy(letters, "", "");
+
+    private static void BehindGameWindows(Checker check)
+    {
+        bool behind = true;
+        var (below, above) = ChatService.NewSurfaces(() => behind);
+        int offered = 0;
+        foreach (Window chat in new[] { below, above })
+        {
+            chat.HitTestOverride = static (_, _) => true;
+            chat.PopupOpen = null;
+            chat.OnMouseButton = (_, _, _, _) => { offered++; return true; };
+            chat.OnMouseWheel = _ => { offered++; return true; };
+            check.Expect(chat.Band == UiLayer.UnderGui && chat.CoveredByNui(true), "Both chat bands go behind the game panels and NUI");
+        }
+        var panel = new UiInputService.PointerUnder(false, true, false);
+        var press = UiInputService.RoutePress(1, 150, 100, panel);
+        var release = UiInputService.RouteRelease(1, 150, 100, panel);
+        var wheel = UiInputService.RouteWheel(1, 150, 100, panel);
+        check.Expect(press == UiInputService.PointerOutcome.Engine && release == UiInputService.PointerOutcome.Engine
+            && wheel == UiInputService.PointerOutcome.Engine && offered == 0,
+            $"The overlapping game panel keeps the entire click and wheel: {press}/{release}/{wheel}, offered {offered}");
+        check.Expect(UiHost.HitTest(150, 100) != null, "Chat remains reachable outside a panel");
+        var empty = new UiInputService.PointerUnder(false, false, false);
+        var start = UiInputService.RoutePress(1, 150, 100, empty);
+        var finish = UiInputService.RouteRelease(1, 150, 100, panel);
+        check.Expect(start == UiInputService.PointerOutcome.Taken && finish == UiInputService.PointerOutcome.Taken
+            && offered == 2, "A drag started on exposed chat still releases there");
+        behind = false;
+        check.Expect(below.Layer == UiLayer.BelowNui && above.Layer == UiLayer.AboveNui, "Restoring chat order preserves each window's choice");
+    }
 
     private static void ChatExamples(Checker check)
     {

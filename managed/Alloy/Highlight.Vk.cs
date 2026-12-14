@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Alloy.Seam;
 using CX.Framework;
 
 using static CX.Alloy.AlloyRenderer;
@@ -20,6 +21,7 @@ internal static unsafe partial class Highlight
         public bool[] GlowCut = new bool[InitHlDraws];
         public readonly Vector3[] Cols = new Vector3[MaxHlRoots];
         public readonly bool[] Masked = new bool[MaxHlRoots];
+        public readonly bool[] OutlineRoot = new bool[MaxHlRoots];
         public readonly int[] TargetStamp = new int[SceneDb.MaxObjects];
         public readonly ushort[] TargetRoot = new ushort[SceneDb.MaxObjects];
         public readonly int[] GlowStamp = new int[SceneDb.MaxObjects];
@@ -87,6 +89,8 @@ internal static unsafe partial class Highlight
         }
     }
 
+    internal static bool OutlineKind(bool mixed, int kind) => !mixed || kind == EngineLayout.GobKindPlaceable;
+
     /// <summary>The outline's draws on Vulkan, gathered off the staged batches: every highlighted root the source
     /// hook claimed and its transitive propagating attachments, matched against the staged batches up to the blended
     /// class's end. A root with no masked draw is left to <see cref="StageGlowVk"/>. Returns the draws gathered.</summary>
@@ -104,14 +108,25 @@ internal static unsafe partial class Highlight
             SceneFeed.HighlightAt(dbScene, i, out _, out Vector3 c);
             s.Cols[i] = c;
         }
-        if (nGobs == 0 || !Renderer.OutlineHighlight) return 0;
+        if (nGobs == 0 || !s.OutlineActive) return 0;
+        bool mixed = Renderer.Highlight.V == "mixed";
         int stamp = NextStamp(s.TargetStamp, ref s.Stamp);
         bool any = false;
         // Mark owned roots first so an independently highlighted child keeps its own root colour.
         for (int i = 0; i < nGobs; i++)
         {
             SceneFeed.HighlightAt(dbScene, i, out DbId o, out _);
-            if (!SceneDb.Objects.Valid(o) || !OwnedHighlightDb(o)) continue;
+            s.OutlineRoot[i] = false;
+            if (!SceneDb.Objects.Valid(o)) continue;
+            if (mixed && !OutlineKind(mixed, FacadeParts.ExternalDataType(o)))
+            {
+                // Reserve an independent glow root so a parent cannot claim its attachments.
+                s.TargetStamp[o.Index] = stamp;
+                s.TargetRoot[o.Index] = 0;
+                continue;
+            }
+            if (!OwnedHighlightDb(o)) continue;
+            s.OutlineRoot[i] = true;
             s.TargetStamp[o.Index] = stamp;
             s.TargetRoot[o.Index] = (ushort)(i + 1);
             any = true;
@@ -135,8 +150,9 @@ internal static unsafe partial class Highlight
                 if (SceneDb.PartAlpha[part] <= 0f || AlloyRenderer.DbUntextured(slot)) continue;
                 DbId po = SceneDb.PartObj[part];
                 if (!SceneDb.Objects.Valid(po) || s.TargetStamp[po.Index] != stamp) continue;
-                if (s.N == s.Draw.Length && !GrowOutline(s)) return s.N;
                 int root = s.TargetRoot[po.Index] - 1;
+                if (root < 0) continue;
+                if (s.N == s.Draw.Length && !GrowOutline(s)) return s.N;
                 s.Draw[s.N] = j; s.Grp[s.N] = g; s.Root[s.N] = root; s.Cut[s.N] = _gCls[g] == (byte)AlloyClass.Cutout;
                 s.Masked[root] = true;
                 s.N++;
@@ -225,7 +241,7 @@ internal static unsafe partial class Highlight
             if (s.Masked[i]) continue;
             SceneFeed.HighlightAt(dbScene, i, out DbId root, out _);
             if (!SceneDb.Objects.Valid(root)) continue;
-            if (s.OutlineActive && OwnedHighlightDb(root))
+            if (s.OutlineActive && s.OutlineRoot[i])
             {
                 int checkStamp = NextStamp(s.GlowStamp, ref s.GlowStampSeq);
                 s.GlowStamp[root.Index] = checkStamp;
@@ -313,6 +329,9 @@ internal static unsafe partial class Highlight
     internal static bool SelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "Highlight.SelfCheck");
+        check.Expect(OutlineKind(true, EngineLayout.GobKindPlaceable), "Mixed outlines placeables");
+        check.Expect(!OutlineKind(true, EngineLayout.GobKindCreature) && !OutlineKind(true, 0), "Mixed keeps creatures and unknown roots on glow");
+        check.Expect(OutlineKind(false, EngineLayout.GobKindCreature), "The original outline mode still includes creatures");
         check.Expect(OutlineTexels(2560, 2560) == 5f, "at full scale the outline is 5 mask texels");
         check.Expect(OutlineTexels(1280, 2560) == 2.5f, "at half scale it is 2.5 mask texels, still 5 screen pixels");
 

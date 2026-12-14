@@ -377,6 +377,10 @@ public sealed unsafe class UiInputService : IExtenderService
         if (ClearEngineButton(btn))
         {
             if (btn != SdlButtonLeft) return PointerOutcome.Engine;
+            // A stock panel took the press. A window hidden beneath that panel cannot
+            // take its release. Explicit CX grabs were handled above; open popups stay in Band.Popup.
+            if (under.Gui && !under.MenuOurs && UiHost.HitTest(mx, my) is { Band: UiLayer.UnderGui })
+                return PointerOutcome.Engine;
             return UiHost.DispatchMouseButton(false, btn, mx, my) ? PointerOutcome.Taken : PointerOutcome.Engine;
         }
         if (under.Nui)

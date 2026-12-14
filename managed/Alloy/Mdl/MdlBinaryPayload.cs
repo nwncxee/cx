@@ -182,7 +182,8 @@ internal static unsafe class MdlBinaryPayload
                 int cnt = m.VertexIndexCounts[g];
                 groups[g] = !FitsU32(off, cnt, 2, raw.Length)
                     ? Array.Empty<uint>()
-                    : U16Array(raw, (int)off, cnt);
+                    : RenderIndices(raw, (int)off, cnt, m, primary: g == 0 && groupCount == 1);
+                m.VertexIndexCounts[g] = groups[g].Length;
             }
             m.VertexIndices = groups;
             if (groups.Length > 0) m.Indices = groups[0];
@@ -191,17 +192,13 @@ internal static unsafe class MdlBinaryPayload
         {
             uint ib = U(model, at + TIndexBuf);
             int ic = I(model, at + TIndexCount);
-            if (FitsU32(ib, ic, 2, raw.Length)) m.Indices = U16Array(raw, (int)ib, ic);
+            if (FitsU32(ib, ic, 2, raw.Length)) m.Indices = RenderIndices(raw, (int)ib, ic, m, primary: true);
         }
-        if (m.Indices.Length == 0 && m.Faces.Length > 0)
+        if (m.Indices.Length == 0 && m.Faces.Length > 0) m.Indices = FaceIndices(m.Faces);
+        if (m.VertexIndices.Length == 1 && m.VertexIndices[0].Length == 0)
         {
-            m.Indices = new uint[m.Faces.Length * 3];
-            for (int i = 0; i < m.Faces.Length; i++)
-            {
-                m.Indices[i * 3] = (uint)m.Faces[i].V0;
-                m.Indices[i * 3 + 1] = (uint)m.Faces[i].V1;
-                m.Indices[i * 3 + 2] = (uint)m.Faces[i].V2;
-            }
+            m.VertexIndices[0] = m.Indices;
+            m.VertexIndexCounts[0] = m.Indices.Length;
         }
         // uvSets is the engine's own count of the streams it uploaded; a set whose offset is absent came
         // back empty above, so there is nothing to reconcile -- the count is carried for the record only.
@@ -468,11 +465,45 @@ internal static unsafe class MdlBinaryPayload
         return o;
     }
 
-    private static uint[] U16Array(ReadOnlySpan<byte> s, int at, int n)
+    // A compiled mesh can have valid faces but stale draw indices. Check each group against its own
+    // positions before tile concatenation can make a bad corner point into a neighbouring mesh.
+    internal static uint[] RenderIndices(ReadOnlySpan<byte> s, int at, int n, MeshDef m, bool primary)
     {
-        var o = new uint[n];
-        for (int i = 0; i < n; i++) o[i] = (uint)U16(s, at + i * 2);
-        return o;
+        uint limit = (uint)m.Positions.Length;
+        var indices = new uint[n];
+        bool broken = n % 3 != 0;
+        for (int i = 0; i < n; i++)
+        {
+            uint index = (uint)U16(s, at + i * 2);
+            indices[i] = index;
+            broken |= index >= limit;
+        }
+        if (!broken) return indices;
+
+        // Only the primary list can fall back to the full, already sanitized face table.
+        if (primary && m.Faces.Length > 0) return FaceIndices(m.Faces);
+        int kept = 0;
+        for (int i = 0; i + 2 < n; i += 3)
+        {
+            if (indices[i] >= limit || indices[i + 1] >= limit || indices[i + 2] >= limit) continue;
+            indices[kept++] = indices[i];
+            indices[kept++] = indices[i + 1];
+            indices[kept++] = indices[i + 2];
+        }
+        Array.Resize(ref indices, kept);
+        return indices;
+    }
+
+    private static uint[] FaceIndices(FaceDef[] faces)
+    {
+        var indices = new uint[faces.Length * 3];
+        for (int i = 0; i < faces.Length; i++)
+        {
+            indices[i * 3] = (uint)faces[i].V0;
+            indices[i * 3 + 1] = (uint)faces[i].V1;
+            indices[i * 3 + 2] = (uint)faces[i].V2;
+        }
+        return indices;
     }
 
     /// <summary>Drop any face whose vertex indices fall outside <see cref="MeshDef.Positions"/> so downstream CPU

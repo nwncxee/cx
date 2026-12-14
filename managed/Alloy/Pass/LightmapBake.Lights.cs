@@ -471,6 +471,7 @@ internal static unsafe partial class LightmapBake
     [UnmanagedCallersOnly]
     private static int OnLoadArea(IntPtr area, IntPtr camera, IntPtr loadscreen)
     {
+        _hold.SentForLoad = false;
         _loadArmed = false; _loadRefused = false; _edgePending = true;
         Interlocked.Exchange(ref _areaKeyPending, 0);   // the previous area's key must not outlive its load
         int ok = (*_loadAreaSlot)(area, camera, loadscreen);

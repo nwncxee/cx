@@ -204,13 +204,16 @@ public sealed unsafe partial class AlloyRenderer
             StageFromSettled(k, i, ref c);
             return Staged;
         }
-        // The PLT stage is share-group work and a worker may not do it (ADR 0022). What else is main-only mutates
-        // shared state: a dependent registration in DbStageHandles for a texture that has not landed, and the tile diagnostic.
-        // The override counts as much as the recipe: armour reaches its PLT through ReplaceTexture, and a slot
-        // that WAS a PLT must be cleared on the main thread too -- PltColors' dirty range is unsynchronised, and
-        // a lost update leaves the GPU drawing that record with a dead tenant's rows or no PLT flag at all.
-        if (!main && (DbPartHasPlt(recipe) || TexRegistry.KindOf(DbTexOf(part, recipe, 0)) == TexKind.Plt
-                      || PltColors.Flagged(i))) return Deferred;
+        // PltColors' dirty range is unsynchronised, so mutating or clearing a slot's PLT rows stays on the main
+        // thread. When a worker verifies the slot already carries the exact target rows and flags (the steady state
+        // for moving/animating creatures), it stages the whole part in parallel without deferring.
+        TexId diffuse = DbTexOf(part, recipe, 0);
+        bool isPlt = TexRegistry.KindOf(diffuse) == TexKind.Plt;
+        bool readsPlt = !isPlt && ContentPrograms.ReadsPlt((int)_oFeat[i * 4]);
+        if (!main && (isPlt ? PltColors.NeedsStage(i, SceneDb.PartObj[part], part)
+                      : readsPlt ? PltColors.NeedsStage(i, SceneDb.PartObj[part], part, rowsOnly: true)
+                      : PltColors.Flagged(i)))
+            return Deferred;
         StageCounters snap = c;
 
         // ---- geometry: three integers off the arena, and the VAO its format shares ----
@@ -240,7 +243,6 @@ public sealed unsafe partial class AlloyRenderer
 
         // ---- textures: a handle per slot, no re-fetch and no poll ----
         int slots = _oSlots[i];
-        TexId diffuse = DbTexOf(part, recipe, 0);
         // CX-188: and on a frame no texture moved, not even that. Every answer the block below derives comes
         // from two places -- the registry's per-slot arrays (name, handle, kind, env bit, validity), which
         // only change under TexRegistry.TableSerial, and this part's own override column, which only changes
@@ -315,13 +317,17 @@ public sealed unsafe partial class AlloyRenderer
         // The PLT resolve is per INSTANCE: the atlas is one RG8 upload shared by every creature wearing it,
         // and the ten palette rows that colour it live on the part (a per-part scheme) or its object's record. Staged per draw slot here;
         // cleared when this slot's diffuse is not a PLT, so a slot that stops being one stops resolving.
-        if (TexRegistry.KindOf(diffuse) == TexKind.Plt) PltColors.Stage(i, SceneDb.PartObj[part], part);
-        // ...and for a content pair that reads the engine's PLTscheme feed the rows go up off an ORDINARY diffuse
-        // too: its stage reads the wearer's scheme while its diffuse may carry palette intensity rather than a
-        // composite. The flag says "rows, not a resolve", so nothing starts resolving.
-        else if (ContentPrograms.ReadsPlt((int)_oFeat[i * 4]))
-            PltColors.Stage(i, SceneDb.PartObj[part], part, rowsOnly: true);
-        else PltColors.Clear(i);
+        // Off the main thread we already proved above that the slot's PLT words and flags match, so no write is needed.
+        if (main)
+        {
+            if (isPlt) PltColors.Stage(i, SceneDb.PartObj[part], part);
+            // ...and for a content pair that reads the engine's PLTscheme feed the rows go up off an ORDINARY diffuse
+            // too: its stage reads the wearer's scheme while its diffuse may carry palette intensity rather than a
+            // composite. The flag says "rows, not a resolve", so nothing starts resolving.
+            else if (readsPlt)
+                PltColors.Stage(i, SceneDb.PartObj[part], part, rowsOnly: true);
+            else PltColors.Clear(i);
+        }
         if (StaleAuditArmed(i)) _saPltAt[i] = _frameSeq;
 
         // ---- the record ----

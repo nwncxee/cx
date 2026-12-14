@@ -247,6 +247,18 @@ internal sealed unsafe partial class VkBackend
     /// <summary>One pass label's accumulated GPU milliseconds since the last take.</summary>
     internal readonly record struct PassCost(string Label, double Ms);
 
+    /// <summary>Zero-alloc CPU phase ticks of the last graphics <see cref="HoldForPresent"/> / <see cref="Submit"/>
+    /// call, read by <c>VulkanFrame</c> only when a frame exceeds its slow-frame threshold.</summary>
+    internal struct SubmitPhaseTicks
+    {
+        public long SubmitHeld, Slot, SwapOpt, Flush, BeginOther, Body, Trim, Finish;
+    }
+
+    private SubmitPhaseTicks _lastHold;
+
+    /// <summary>Sub-phase ticks of the last graphics <see cref="HoldForPresent"/> or <see cref="Submit"/>.</summary>
+    internal SubmitPhaseTicks LastSubmitTicks => _lastHold;
+
     private sealed class PassSlot
     {
         public readonly string[] Names = new string[MaxPassPairs];

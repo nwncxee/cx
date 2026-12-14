@@ -142,7 +142,11 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("Submit")) return false;
         if (_inWhenDone) return Fault($"list {list.Name} was submitted from WhenDone work, which must not submit");
+        bool track = !list.Async || _async == null;
+        if (track) _lastHold = default;
+        long tPrev = track ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         SubmitHeld();
+        if (track) _lastHold.SubmitHeld = System.Diagnostics.Stopwatch.GetTimestamp() - tPrev;
         bool ran = RecordAndQueue(list, swap, beside);
         CarryWhenDone(list, ran, list.Async && _async != null);
         RunWhenDone();
@@ -154,8 +158,13 @@ internal sealed unsafe partial class VkBackend
     {
         bool lane = list.Async && _async != null;
         if (Begin(list, beside) is not Slot s) return false;
+        long tBody = !lane ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         bool ok = Body(list);
-        return Finish(s, list.Name, lane, ok, swap, beside, committed: false);
+        long tFin = !lane ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+        if (!lane) _lastHold.Body = tFin - tBody;
+        bool done = Finish(s, list.Name, lane, ok, swap, beside, committed: false);
+        if (!lane) _lastHold.Finish = System.Diagnostics.Stopwatch.GetTimestamp() - tFin;
+        return done;
     }
 
     /// <summary>A recording slot's command buffer begun for <paramref name="list"/>, with the bindless upkeep and the
@@ -165,8 +174,11 @@ internal sealed unsafe partial class VkBackend
     {
         if (_held.Slot != null) { Fault($"list {list.Name} began recording with a command buffer held for the present"); return null; }
         bool lane = list.Async && _async != null;
+        long tBeg0 = !lane ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (lane && !UploadsAhead()) return null;
+        long tSlot0 = !lane ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if ((lane ? TakeSlot(TimelineLane.Async, _async!.Slots, _async.SlotLane, _async.Pool, _async.Timeline) : TakeSlot()) is not Slot s) return null;
+        long tSlot1 = !lane ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         if (!lane) ShrinkGroups();
         if (SetsStale && !RetireSets()) return null;
         s.StageUsed = 0;
@@ -192,15 +204,30 @@ internal sealed unsafe partial class VkBackend
         // per op in an untimed frame, and bank them against it
         if (lane) { _timing = TimeFrame; _passTiming = false; }
         // the bindless upkeep, the uploads and the frame's timestamps stay on the graphics queue
+        long tOpt = 0, tFlush = 0;
         if (!lane)
         {
             TimeBegin(s);
             RecycleBindless();
+            long tOpt0 = System.Diagnostics.Stopwatch.GetTimestamp();
             SwapOptimised();
+            tOpt = System.Diagnostics.Stopwatch.GetTimestamp() - tOpt0;
         }
         BindBindless();
         InvalidateBoundSets();
-        if (!lane) FlushUploads();
+        if (!lane)
+        {
+            long tFl0 = System.Diagnostics.Stopwatch.GetTimestamp();
+            FlushUploads();
+            long tFl1 = System.Diagnostics.Stopwatch.GetTimestamp();
+            tFlush = tFl1 - tFl0;
+            long slotTicks = tSlot1 - tSlot0;
+            _lastHold.Slot = slotTicks;
+            _lastHold.SwapOpt = tOpt;
+            _lastHold.Flush = tFlush;
+            long totalBeg = tFl1 - tBeg0;
+            _lastHold.BeginOther = Math.Max(0, totalBeg - slotTicks - tOpt - tFlush);
+        }
         return s;
     }
 

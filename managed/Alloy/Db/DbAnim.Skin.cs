@@ -227,7 +227,12 @@ public static unsafe partial class DbAnim
         if (depth > 3) return;
         foreach (DbId c in SceneDb.Pieces(obj))
         {
-            if (_hasSkin[c.Index]) { ComposeObject(c); SkinObject(c); }
+            int ci = c.Index;
+            if (_hasSkin[ci])
+            {
+                if (_composeAt[ci] != _poseGen || Stale(ci)) ComposeObject(c);
+                SkinObject(c);
+            }
             SkinPieces(c, depth + 1);
         }
     }

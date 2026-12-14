@@ -170,6 +170,27 @@ internal static unsafe class PltColors
 
     // ---- the draw record's side ----
 
+    /// <summary>Read-only worker check: true when <see cref="Stage"/> would mutate <see cref="_words"/> or clear
+    /// a dead-object slot, false when the slot already carries the exact target rows and flags (so a stage worker
+    /// does not need to defer this part to the main thread).</summary>
+    internal static bool NeedsStage(int slot, DbId obj, int part = -1, bool clamp = false, bool rowsOnly = false)
+    {
+        if ((uint)slot >= (uint)Records || _words.Length == 0) return false;
+        if (!SceneDb.Objects.Valid(obj)) return Flagged(slot);
+        bool own = (uint)part < (uint)SceneDb.MaxParts && SceneDb.PartPltOwn[part];
+        ReadOnlySpan<ushort> r = (own ? SceneDb.PartPltRow : SceneDb.ObjPltRow).AsSpan((own ? part : obj.Index) * Layers, Layers);
+        ReadOnlySpan<uint> w = _words.AsSpan(slot * WordsPerRecord, WordsPerRecord);
+        uint flags = rowsOnly ? FlagRows : FlagPlt | (clamp ? FlagClamp : 0u);
+        if (w[RowWords] != flags) return true;
+        for (int k = 0; k < RowWords; k++)
+        {
+            int pair = k << 1;
+            uint packed = r[pair] | ((uint)r[pair + 1] << 16);
+            if (w[k] != packed) return true;
+        }
+        return false;
+    }
+
     /// <summary>Stage record <paramref name="slot"/>'s row word from part <paramref name="part"/>'s own rows,
     /// else object <paramref name="obj"/>'s -- for a part whose diffuse is a PLT, and with
     /// <paramref name="rowsOnly"/> for one whose SHADER reads the wearer's scheme off an ordinary diffuse.
@@ -385,14 +406,21 @@ internal static unsafe class PltColors
         const int Slot = 3;
         Clear(Slot);
         Expect(WordAt(Slot, RowWords) == 0, "a cleared record still claims to be PLT");
+        Expect(NeedsStage(Slot, obj), "an unstaged PLT record should report NeedsStage=true");
         Stage(Slot, obj);
         Expect(WordAt(Slot, RowWords) == FlagPlt, "a staged PLT record does not carry the flag");
+        Expect(!NeedsStage(Slot, obj), "a freshly staged PLT record should report NeedsStage=false");
+        Expect(NeedsStage(Slot, obj, rowsOnly: true), "changing flag mode should report NeedsStage=true");
         for (int l = 0; l < Layers; l++)
         {
             uint w = WordAt(Slot, l >> 1);
             uint got = (l & 1) == 0 ? w & 0xffff : w >> 16;
             Expect(got == Row(obj, l), $"packed row {l} is {got}, not {Row(obj, l)} -- cx_plt.glsl reads it this way");
         }
+        SetRow(obj, 2, 777);
+        Expect(NeedsStage(Slot, obj), "a live colour change should make NeedsStage=true until restaged");
+        Stage(Slot, obj);
+        Expect(!NeedsStage(Slot, obj), "restaging after a colour change should clear NeedsStage");
         Clear(Slot);
         SceneDb.Objects.Free(obj);
         SceneDb.Objects.TakeDirty();

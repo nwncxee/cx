@@ -442,7 +442,7 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>A cache hit's cell (or an adopted union's band) into the pages: A and B as block rows, C as half-res texels,
     /// each read out of a union <paramref name="uw"/> full-res texels wide from (<paramref name="ux"/>, <paramref name="uy"/>).</summary>
-    private static void VkUpload(byte[] data, int page, int x, int y, int w, int h, int ux, int uy, int uw, int uh)
+    private static void VkUpload(ReadOnlySpan<byte> data, int page, int x, int y, int w, int h, int ux, int uy, int uw, int uh)
     {
         BakeVkState s = _vkb;
         VkBackend vk = s.Dev!;
@@ -450,9 +450,9 @@ internal static unsafe partial class LightmapBake
         // a block row is uw * Block bytes apart; C is half-res (uw / 2 texels per row, 4 bytes per texel)
         int cw = w >> 1, ch = h >> 1, cuw = uw >> 1;
         int blk = (h / Block - 1) * uw * Block + w * Block, tex = ((ch - 1) * cuw + cw) * 4;
-        vk.UploadRegion(s.PageA, page, x, y, w, h, uw, data.AsSpan((int)a, blk));
-        vk.UploadRegion(s.PageB, page, x, y, w, h, uw, data.AsSpan((int)b, blk));
-        vk.UploadRegion(s.PageC, page, x >> 1, y >> 1, cw, ch, cuw, data.AsSpan((int)c, tex));
+        vk.UploadRegion(s.PageA, page, x, y, w, h, uw, data.Slice((int)a, blk));
+        vk.UploadRegion(s.PageB, page, x, y, w, h, uw, data.Slice((int)b, blk));
+        vk.UploadRegion(s.PageC, page, x >> 1, y >> 1, cw, ch, cuw, data.Slice((int)c, tex));
     }
 
     /// <summary><see cref="UploadRecords"/> on Vulkan: the whole table staged once, then the dirty range -- staged

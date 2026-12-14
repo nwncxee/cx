@@ -448,10 +448,16 @@ internal sealed unsafe partial class VkBackend
     {
         if (!OnThread("HoldForPresent")) return false;
         if (_inWhenDone) return Fault($"list {list.Name} was held from WhenDone work, which must not submit");
+        _lastHold = default;
+        long tPrev = System.Diagnostics.Stopwatch.GetTimestamp();
         SubmitHeld();
+        _lastHold.SubmitHeld = System.Diagnostics.Stopwatch.GetTimestamp() - tPrev;
         if (list.Async) return Fault($"list {list.Name} is for the async queue; only a graphics list rides the present");
         if (Begin(list, false) is not Slot s) return false;
-        if (!Body(list))
+        long tBody0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        bool ok = Body(list);
+        _lastHold.Body = System.Diagnostics.Stopwatch.GetTimestamp() - tBody0;
+        if (!ok)
         {
             Finish(s, list.Name, lane: false, ok: false, swap: -1, beside: false, committed: false);
             CarryWhenDone(list, false, false);

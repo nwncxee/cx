@@ -26,6 +26,12 @@ public static unsafe partial class DbAnim
     /// queue wrap, the event window and the dangly clamp, so past this the stride gives way rather than hand
     /// them a frame longer than the engine itself would.</summary>
     private const float MaxHeld = 0.1f;
+    /// <summary>Hard ceiling on held animation time past which an overdue reduced-rate object always flushes
+    /// regardless of <see cref="MaxOverdueFlushesPerPass"/> so distant creatures never starve at very low fps.</summary>
+    private const float MaxHeldHard = 0.25f;
+    /// <summary>Maximum off-phase reduced-rate root objects flushed early for exceeding <see cref="MaxHeld"/> in a
+    /// single world pass, preventing a single hitch frame from waking every throttled creature simultaneously.</summary>
+    private const int MaxOverdueFlushesPerPass = 6;
     /// <summary>Active in-view creature count below which <c>alloy.animdist</c> stays at full range.</summary>
     internal const int CrowdSoftStart = 16;
     /// <summary>Active in-view creature count at which crowd scaling reaches <see cref="CrowdMinScale"/>.</summary>
@@ -45,13 +51,14 @@ public static unsafe partial class DbAnim
     {
         internal readonly byte[] Band = new byte[SceneDb.MaxObjects];
         internal readonly int[] Due = new int[SceneDb.MaxObjects];
+        internal readonly int[] OverduePass = new int[SceneDb.MaxObjects];
         internal readonly float[] Held = new float[SceneDb.MaxObjects];
         internal readonly float[] RootDistSq = new float[RankCap];
         internal Vector3 Eye, RankOrigin;
         internal bool On, WorldActive;
         /// <summary>World-scene animate passes, which is what a stride counts. NOT <see cref="_frame"/>: that
         /// counts every scene's animate, so with three panels open a stride of four would be one frame.</summary>
-        internal int Pass, WorldPass;
+        internal int Pass, WorldPass, OverdueFlushes;
         /// <summary>Player creature's root object index (0 when unknown), exempt from rate throttling.</summary>
         internal int PlayerRoot;
         /// <summary>World scene handle last stepped; a change resets crowd rank carry-over across area edges.</summary>
@@ -175,6 +182,7 @@ public static unsafe partial class DbAnim
         ComputeRankCutoffs(_rate.RootDistSq.AsSpan(0, prevDistN),
                            out _rate.Rank1MaxSq, out _rate.Rank2MaxSq, out _rate.Rank4MaxSq);
         _rate.Pass++;
+        _rate.OverdueFlushes = 0;
         _rate.On = true;
         ViewBegin(in wv);
     }
@@ -221,11 +229,32 @@ public static unsafe partial class DbAnim
         int stride = band >= 3 ? VeryFarStride : band == 2 ? FarStride : band == 1 ? MidStride : 1;
         float held = _rate.Held[i];
         bool phaseDue = ((_rate.Pass + rootIdx) & (stride - 1)) == 0;
-        if (stride > 1 && _rate.Due[i] != 0 && !phaseDue && held + dt <= MaxHeld)
+        if (stride > 1 && _rate.Due[i] == 0 && !phaseDue && _rate.OverduePass[rootIdx] != _rate.Pass)
         {
-            _rate.Held[i] = held + dt;
-            _rate.Deferred++;
-            return -1f;
+            // Freshly spawned throttled roots pay their full first-frame compose/stitch/skin cost now; charge them
+            // against the off-phase flush budget so spawn bursts do not also wake 6 extra distant creatures on the same frame.
+            _rate.OverduePass[rootIdx] = _rate.Pass;
+            _rate.OverdueFlushes++;
+        }
+        else if (stride > 1 && _rate.Due[i] != 0 && !phaseDue)
+        {
+            float total = held + dt;
+            bool defer = total <= MaxHeld;
+            if (!defer && total <= MaxHeldHard && _rate.OverduePass[rootIdx] != _rate.Pass)
+            {
+                if (_rate.OverdueFlushes < MaxOverdueFlushesPerPass)
+                {
+                    _rate.OverduePass[rootIdx] = _rate.Pass;
+                    _rate.OverdueFlushes++;
+                }
+                else defer = true;
+            }
+            if (defer)
+            {
+                _rate.Held[i] = total;
+                _rate.Deferred++;
+                return -1f;
+            }
         }
         _rate.Held[i] = 0f;
         _rate.Due[i] = _rate.Pass + 1;
@@ -331,6 +360,7 @@ public static unsafe partial class DbAnim
     {
         _rate.Band[i] = 0;
         _rate.Due[i] = 0;
+        _rate.OverduePass[i] = 0;
         _rate.Held[i] = 0f;
     }
 

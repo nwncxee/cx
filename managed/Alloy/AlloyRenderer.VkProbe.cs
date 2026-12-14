@@ -27,8 +27,16 @@ public sealed unsafe partial class AlloyRenderer
         public VkDefStage? Box, Ggx, Proj;
         public SamplerId Trilinear;
         public int Size, Mips, POrigin = -1;
-        /// <summary>The published cube's move-backs as last seen.</summary>
-        public int TexMoves;
+        /// <summary>The published and scratch cubes' move-backs as last seen.</summary>
+        public int TexMoves, CapMoves;
+        /// <summary>In-progress live time-sliced capture step: -1 idle, 0..5 rendering one face into <see cref="Cap"/>,
+        /// 6 running box+GGX+SH9 filter and publishing into <see cref="Tex"/>/<see cref="Sh"/>.</summary>
+        public int SliceFace = -1;
+        public Vector3 SliceOrigin;
+        public float SliceFar;
+        public bool SliceDome;
+        public ulong SliceAreaEpoch;
+        public int SliceRevokeGen;
     }
 
     /// <summary>The GGX prefilter's push block, member for member: the level this dispatch writes, which is the only
@@ -61,8 +69,12 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>The SH9 block's bytes: nine vec4 and the capture origin.</summary>
     private const int VkProbeShBytes = 10 * 16;
-    /// <summary>Arena a capture may need: six faces of opaque binds. Less than this left, the capture waits a frame.</summary>
+    /// <summary>Arena a single-frame capture may need: six faces of opaque binds. Less than this left, the capture waits a frame.</summary>
     private const int VkProbeArenaNeed = 1 << 20;
+    /// <summary>Arena headroom required for one time-sliced probe face (1/6 of a full capture plus margin).</summary>
+    private const int VkProbeFaceArenaNeed = 256 << 10;
+    /// <summary>Number of cubemap faces captured before the filter/publish slice runs.</summary>
+    private const int VkProbeFaceCount = 6;
 
     /// <summary>Do this pass's lit stages read the probe? Not while capturing it (the planar mirror does, as on GL).</summary>
     private static bool VkProbeLive => (!_capturing || _planar) && EnvProbe.Ready && !_vkProbe.Failed && !_vkProbe.Tex.IsNull;
@@ -79,47 +91,106 @@ public sealed unsafe partial class AlloyRenderer
         => binding == UboSlots.ProbeSh && VkProbeLive ? new BufferBinding(binding, _vkProbe.Sh, 0, VkProbeShBytes) : null;
 
     /// <summary>A capture, when <see cref="EnvProbe.Wanted"/> asks for one: into <paramref name="cl"/> after the frame's own
-    /// passes, which have read the previous cube. The frame's counters and eye come back as they were.</summary>
+    /// passes, which have read the previous cube. Under a load hold (<see cref="VkBackend.UnderHold"/>) all six faces and
+    /// filter run in one frame; during live play the capture is time-sliced across seven frames (one face per frame into
+    /// <see cref="VkProbeState.Cap"/>, filter + publish on frame 6) while keeping the previous published cube live.</summary>
     private static void VkProbeCapture(VkBackend vk, CommandList cl, VkColourState c, float far, bool lightingOn, ExtenderLog log)
     {
         VkProbeState s = VkProbeOwner(vk);
         VkProbeFollow(vk, s);
-        if (!lightingOn || s.Failed || ArenaCap - c.ArenaUsed < VkProbeArenaNeed) return;
-        bool domeArrived = EnvProbe.Ready && !_probeDome && _skyN > 0;
-        if (!domeArrived && !EnvProbe.Wanted(_eyePos, _frameSeq)) return;
-        if (!ProbeLightSettled() || !EnvProbe.LightsSettled(AlloyLights.LastLightCount)) return;
-        if (!VkProbeEnsure(vk, s, log)) return;
-        EnvProbe.BeginVk(_eyePos, _frameSeq, far);
+        if (!lightingOn || s.Failed) { s.SliceFace = -1; return; }
+        if (s.SliceFace >= 0 && (s.SliceAreaEpoch != AreaClock.Epoch || s.SliceRevokeGen != EnvProbe.RevokeGen
+                                 || !EnvProbe.On || LightmapBake.Held))
+            s.SliceFace = -1;
 
+        if (s.SliceFace < 0)
+        {
+            bool domeArrived = EnvProbe.Ready && !_probeDome && _skyN > 0;
+            if (!domeArrived && !EnvProbe.Wanted(_eyePos, _frameSeq)) return;
+            if (!ProbeLightSettled() || !EnvProbe.LightsSettled(AlloyLights.LastLightCount)) return;
+            if (!VkProbeEnsure(vk, s, log)) return;
+
+            if (vk.UnderHold)
+            {
+                if (ArenaCap - c.ArenaUsed < VkProbeArenaNeed) return;
+                VkProbeCaptureAll(vk, cl, c, s, far, log);
+                return;
+            }
+            s.SliceFace = 0;
+            s.SliceOrigin = _eyePos;
+            s.SliceFar = EnvProbe.ClampFar(far);
+            s.SliceDome = _skyN > 0;
+            s.SliceAreaEpoch = AreaClock.Epoch;
+            s.SliceRevokeGen = EnvProbe.RevokeGen;
+        }
+
+        if (s.SliceFace < VkProbeFaceCount)
+        {
+            if (ArenaCap - c.ArenaUsed < VkProbeFaceArenaNeed) return;
+            int f = s.SliceFace;
+            if (!VkProbeCaptureFace(vk, cl, c, s, f, s.SliceOrigin, s.SliceFar, log))
+            {
+                s.SliceFace = -1;
+                return;
+            }
+            s.SliceDome |= _skyN > 0;
+            s.SliceFace = f + 1;
+            return;
+        }
+
+        if (ArenaCap - c.ArenaUsed < VkProbeFaceArenaNeed) return;
+        bool filtered = VkProbeFilter(cl, s, s.SliceOrigin);
+        bool sliceDome = s.SliceDome;
+        Vector3 sliceOrigin = s.SliceOrigin;
+        float sliceFar = s.SliceFar;
+        s.SliceFace = -1;
+        if (!filtered) return;
+        EnvProbe.CommitVkSlice(sliceOrigin, _frameSeq, sliceFar);
+        _probeDome = sliceDome;
+        VkProbeSayLive(s, log);
+    }
+
+    private static void VkProbeCaptureAll(VkBackend vk, CommandList cl, VkColourState c, VkProbeState s, float far, ExtenderLog log)
+    {
+        EnvProbe.BeginVk(_eyePos, _frameSeq, far);
+        (float fnear, float ffar) = EnvProbe.FacePlanes;
+        bool ok = true;
+        for (int f = 0; f < VkProbeFaceCount && ok; f++)
+            ok = VkProbeCaptureFace(vk, cl, c, s, f, EnvProbe.Origin, ffar, log);
+        if (ok) ok = VkProbeFilter(cl, s, EnvProbe.Origin);
+        if (!ok) return;
+        EnvProbe.EndVk();
+        _probeDome = _skyN > 0;
+        VkProbeSayLive(s, log);
+    }
+
+    private static bool VkProbeCaptureFace(VkBackend vk, CommandList cl, VkColourState c, VkProbeState s,
+                                           int face, Vector3 origin, float ffar, ExtenderLog log)
+    {
         long draws = Counters._draws, batches = Counters._batches;
         Vector3 eye = _eyePos;
         _capturing = true;
-        _eyePos = EnvProbe.Origin;
+        _eyePos = origin;
         bool ok = true;
         try
         {
-            (float fnear, float ffar) = EnvProbe.FacePlanes;
+            (float fnear, _) = EnvProbe.FacePlanes;
             int* faceVp = stackalloc int[4] { 0, 0, s.Size, s.Size };
             Vector3 k = ProbeClear();
             // alpha 0 = nothing there, infinitely far: the parallax correction leaves the direction alone
             var clear = new Vector4(k, 0f);
             var r = new VkRange(false, true, false, false, VkTargets.Probe, false);
             CommandList side = c.Side!;
-            for (int f = 0; f < 6 && ok; f++)
-            {
-                Matrix4x4 vp = WorldDepth.Fold(EnvProbe.FaceVp(f));
-                side.Reset();
-                int arena0 = c.ArenaUsed;
-                var b = new VkBound { Fmt = -1, Tex = -1 };
-                VkPassStart(side, s.Size, s.Size);
-                ok &= VkIssue(side, ref b, 0, _gOpaqueEnd, r, vp, faceVp, fnear, ffar, false);
-                ReadOnlySpan<ColorAttachment> colors = [new(s.Cap, 0, f, LoadOp.Clear, StoreOp.Store, clear)];
-                VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(s.Depth, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear)));
-                // the real dome behind the world, parked at this frame's camera, which is where the probe stands
-                // the next face clears this depth, and nothing else reads it
-                ok &= VkRecordSky(vk, cl, c, vp, faceVp, fnear, ffar, log, s.Cap, f, s.Depth, StoreOp.DontCare);
-            }
-            if (ok) ok = VkProbeFilter(cl, s);
+            Matrix4x4 vp = WorldDepth.Fold(EnvProbe.FaceVpAt(origin, face, ffar));
+            side.Reset();
+            int arena0 = c.ArenaUsed;
+            var b = new VkBound { Fmt = -1, Tex = -1 };
+            VkPassStart(side, s.Size, s.Size);
+            ok &= VkIssue(side, ref b, 0, _gOpaqueEnd, r, vp, faceVp, fnear, ffar, false);
+            ReadOnlySpan<ColorAttachment> colors = [new(s.Cap, 0, face, LoadOp.Clear, StoreOp.Store, clear)];
+            VkFlushPass(cl, side, arena0, new RenderPassDesc(colors, new DepthAttachment(s.Depth, 0, 0, LoadOp.Clear, StoreOp.Store, WorldDepth.Clear)));
+            // the real dome behind the world, parked at this capture's origin; the next face clears this depth
+            ok &= VkRecordSky(vk, cl, c, vp, faceVp, fnear, ffar, log, s.Cap, face, s.Depth, StoreOp.DontCare);
         }
         finally
         {
@@ -127,28 +198,27 @@ public sealed unsafe partial class AlloyRenderer
             _eyePos = eye;
             Counters._draws = draws; Counters._batches = batches;
         }
-        if (!ok) return;
-        EnvProbe.EndVk();
-        _probeDome = _skyN > 0;
-        if (!s.Live)
-        {
-            s.Live = true;
-            log.Always($"AlloyRenderer: the Vulkan environment probe is LIVE -- {s.Size}px x 6 faces, {s.Mips} mips, GGX "
-                     + "prefiltered and SH9 projected; the faces are lit as the Vulkan forward pass lights (no froxel list)");
-        }
+        return ok;
+    }
+
+    private static void VkProbeSayLive(VkProbeState s, ExtenderLog log)
+    {
+        if (s.Live) return;
+        s.Live = true;
+        log.Always($"AlloyRenderer: the Vulkan environment probe is LIVE -- {s.Size}px x 6 faces, {s.Mips} mips, GGX "
+                 + "prefiltered and SH9 projected; the faces are lit as the Vulkan forward pass lights (no froxel list)");
     }
 
     /// <summary>The box chain, the GGX levels into the published cube and the SH9 projection, then the cube handed over
     /// to the stages that sample it. False when the arena is full.</summary>
-    private static bool VkProbeFilter(CommandList cl, VkProbeState s)
+    private static bool VkProbeFilter(CommandList cl, VkProbeState s, Vector3 origin)
     {
         VkColourState c = _vkc;
         VkDefStage box = s.Box!, ggx = s.Ggx!, proj = s.Proj!;
         int arena0 = c.ArenaUsed;
         Array.Clear(proj.Block);
         LooseBlock.Capture(proj.Members, proj.Block);
-        Vector3 o = EnvProbe.Origin;
-        LooseBlock.Set(s.POrigin, [o.X, o.Y, o.Z]);
+        LooseBlock.Set(s.POrigin, [origin.X, origin.Y, origin.Z]);
         LooseBlock.EndCapture();
         int pAt = VkArena(proj.Block);
         if (pAt < 0) return false;
@@ -232,10 +302,11 @@ public sealed unsafe partial class AlloyRenderer
         return s;
     }
 
-    /// <summary>The published cube moved back to device memory and holds nothing: no stage samples it until a capture refills it.</summary>
+    /// <summary>The published or scratch cube moved back to device memory and holds nothing: revoke or cancel the in-progress slice.</summary>
     private static void VkProbeFollow(VkBackend vk, VkProbeState s)
     {
-        if (vk.MovedBack(ref s.TexMoves, s.Tex)) EnvProbe.Revoke();
+        if (vk.MovedBack(ref s.TexMoves, s.Tex)) { EnvProbe.Revoke(); s.SliceFace = -1; }
+        if (vk.MovedBack(ref s.CapMoves, s.Cap)) s.SliceFace = -1;
     }
 
     /// <summary>A capture over <paramref name="tex"/> is revoked once <paramref name="moved"/> has run between two

@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Globalization;
 using System.Collections.Generic;
 using System.Text;
@@ -13,15 +14,28 @@ namespace CX.Alloy;
 /// targets and encodes them into the screen, which the GUI then draws over and Vulkan presents.</summary>
 internal static class VulkanFrame
 {
+    /// <summary>Zero-alloc CPU phase ticks collected inside <see cref="AlloyRenderer.VkRecordFrame"/> for the
+    /// slow-frame breakdown.</summary>
+    internal struct RecordPhaseTicks
+    {
+        public long Uploads, Shadow, Lightmap, Scene, Grass, Rest, Screen, Post, Probe;
+    }
+
     private sealed class FrameState
     {
         public CommandList? Cmds;
         public bool Live;
         public int Frames;
+        public long LastSlowLogTick;
+        public RecordPhaseTicks Rec;
     }
 
     /// <summary>Frames between pipeline-cache writes: each is a no-op unless a pipeline was made since the last.</summary>
     private const int CacheSavePeriod = 600;
+    /// <summary>Wall-clock threshold (ms) for logging a per-phase breakdown of a single slow <see cref="Run"/> frame
+    /// outside the loading hold, and minimum interval (ms) between breakdown lines so area edges cannot flood the log.</summary>
+    private const double SlowFrameLogMs = 30.0;
+    private const double SlowLogCooldownMs = 1000.0;
 
     private static readonly FrameState _s = new();
 
@@ -45,6 +59,7 @@ internal static class VulkanFrame
             AlloyGate.Fail("the Vulkan frame has no backend or no screen (logged above)");
             return;
         }
+        long tFrame0 = Stopwatch.GetTimestamp();
         CommandList cl = _s.Cmds ??= new CommandList("vulkan frame", FrameArenaBytes, log);
         cl.Reset();
         vk.TimeFrame = true;
@@ -58,13 +73,17 @@ internal static class VulkanFrame
             return;
         }
         cl.EndLabel();
+        long tCull1 = Stopwatch.GetTimestamp();
+        _s.Rec = default;
         if (!AlloyRenderer.VkRecordFrame(vk, cl, default, vp, vpClean, view, proj, viewport, display, near, far,
-                                         lightingOn, perspective, groups, log))
+                                         lightingOn, perspective, groups, log, ref _s.Rec))
         {
             AlloyGate.Fail("the Vulkan colour bracket did not record (logged above)");
             return;
         }
+        long tSubmit0 = Stopwatch.GetTimestamp();
         bool submitted = FrameTap.Armed ? vk.Submit(cl) : vk.HoldForPresent(cl);
+        long tSubmit1 = Stopwatch.GetTimestamp();
         vk.TimeOps = false;
         if (!submitted)
         {
@@ -101,6 +120,27 @@ internal static class VulkanFrame
         }
         if (_s.Frames % GpuPeriod == 0) log.Always($"VulkanFrame: {vk.PipelinePeriod()}");
         PostChain.Painted();
+        long tEnd = Stopwatch.GetTimestamp();
+        if (!vk.UnderHold)
+        {
+            double toMs = 1000.0 / Stopwatch.Frequency;
+            double totalMs = (tEnd - tFrame0) * toMs;
+            if (totalMs >= SlowFrameLogMs && (_s.LastSlowLogTick == 0 || (tEnd - _s.LastSlowLogTick) * toMs >= SlowLogCooldownMs))
+            {
+                _s.LastSlowLogTick = tEnd;
+                ref readonly RecordPhaseTicks r = ref _s.Rec;
+                VkBackend.SubmitPhaseTicks h = vk.LastSubmitTicks;
+                log.Always(string.Create(CultureInfo.InvariantCulture,
+                    $"VulkanFrame: [slow] {totalMs:F1} ms = cull {(tCull1 - tFrame0) * toMs:F1} "
+                    + $"up {r.Uploads * toMs:F1} shd {r.Shadow * toMs:F1} lm {r.Lightmap * toMs:F1} "
+                    + $"scene {r.Scene * toMs:F1} grass {r.Grass * toMs:F1} rest {r.Rest * toMs:F1} "
+                    + $"scr {r.Screen * toMs:F1} post {r.Post * toMs:F1} probe {r.Probe * toMs:F1} "
+                    + $"hold {(tSubmit1 - tSubmit0) * toMs:F1} (prev {h.SubmitHeld * toMs:F1} slot {h.Slot * toMs:F1} "
+                    + $"opt {h.SwapOpt * toMs:F1} flush {h.Flush * toMs:F1} beg {h.BeginOther * toMs:F1} "
+                    + $"body {h.Body * toMs:F1} trim {h.Trim * toMs:F1} fin {h.Finish * toMs:F1}) "
+                    + $"tail {(tEnd - tSubmit1) * toMs:F1}"));
+            }
+        }
         if (!_s.Live)
         {
             _s.Live = true;

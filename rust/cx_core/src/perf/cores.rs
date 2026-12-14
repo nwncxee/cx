@@ -74,29 +74,29 @@ pub const ZONE_GUI: usize = 9;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const ZONE_SEAM: usize = 10;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_DEMAND: usize = 42;
+pub const ZONE_DEMAND: usize = 43;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_DEM_DDS: usize = 43;
+pub const ZONE_DEM_DDS: usize = 44;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_DEM_TGA: usize = 44;
+pub const ZONE_DEM_TGA: usize = 45;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_DEM_PLT: usize = 45;
+pub const ZONE_DEM_PLT: usize = 46;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_DEM_MDL: usize = 46;
+pub const ZONE_DEM_MDL: usize = 47;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_DEM_OTHER: usize = 47;
+pub const ZONE_DEM_OTHER: usize = 48;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_IMAGE: usize = 48;
+pub const ZONE_IMAGE: usize = 49;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_TEX_READ: usize = 49;
+pub const ZONE_TEX_READ: usize = 50;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_TEX_DECODE: usize = 50;
+pub const ZONE_TEX_DECODE: usize = 51;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_BSP: usize = 51;
+pub const ZONE_BSP: usize = 52;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_BUCKETS: usize = 52;
+pub const ZONE_BUCKETS: usize = 53;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
-pub const ZONE_BCN: usize = 53;
+pub const ZONE_BCN: usize = 54;
 
 // `FrameZones.Ev` ordinals from `managed/Framework/FrameZones.cs`.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -947,6 +947,10 @@ mod tests {
         assert!(!is_texture_restype(RESTYPE_MDL));
         assert_eq!(demand_zone_and_ev(RESTYPE_MDL), (ZONE_DEM_MDL, Some(EV_MDL_DEMANDS)));
         assert_eq!(demand_zone_and_ev(999), (ZONE_DEM_OTHER, None));
+        assert_eq!(ZONE_DEMAND, 43);
+        assert_eq!(ZONE_DEM_MDL, 47);
+        assert_eq!(ZONE_DEM_OTHER, 48);
+        assert_eq!(ZONE_BCN, 54);
     }
 
     #[test]
