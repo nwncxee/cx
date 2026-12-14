@@ -24,6 +24,18 @@ pub struct BuildRegistry {
     pub missing_os_count: usize,
 }
 
+#[inline]
+fn class_bloom_bit(cls: &[u8]) -> (usize, u64) {
+    let b0 = cls.first().copied().unwrap_or(0);
+    let b1 = cls.last().copied().unwrap_or(0);
+    let b2 = cls.get(cls.len() / 2).copied().unwrap_or(0);
+    let h = (b0.wrapping_mul(31)
+        ^ b1.wrapping_mul(17)
+        ^ b2.wrapping_mul(7)
+        ^ (cls.len() as u8)) as usize;
+    (h >> 6, 1u64 << (h & 63))
+}
+
 impl BuildRegistry {
     /// Load all embedded `Builds/*.tsv` tables and resolve against `identity`.
     pub fn from_embedded_with_id(identity: ImageIdentity) -> Self {
@@ -49,47 +61,70 @@ impl BuildRegistry {
         let mut missing_os_count = 0usize;
 
         if let Some(b) = current_index.map(|idx| &builds[idx]) {
-            let mut off_idx: Vec<usize> = (0..b.offsets.len()).collect();
-            off_idx.sort_by(|&a, &c| {
-                b.offsets[a]
-                    .class_name
-                    .cmp(&b.offsets[c].class_name)
-                    .then_with(|| b.offsets[a].field_name.cmp(&b.offsets[c].field_name))
-            });
+            if b.offsets.is_empty() {
+                missing_os_count = LAYOUT_META.len();
+                unresolved_win_count = LAYOUT_META.len();
+            } else {
+                let mut cls_bloom = [0u64; 4];
+                for e in &b.offsets {
+                    let (w, bit) = class_bloom_bit(e.class_name.as_slice());
+                    cls_bloom[w] |= bit;
+                }
+                let mut off_idx: Vec<usize> = (0..b.offsets.len()).collect();
+                off_idx.sort_by(|&a, &c| {
+                    b.offsets[a]
+                        .class_name
+                        .cmp(&b.offsets[c].class_name)
+                        .then_with(|| b.offsets[a].field_name.cmp(&b.offsets[c].field_name))
+                });
 
-            for (i, meta) in LAYOUT_META.iter().enumerate() {
-                let target = (meta.class_name.as_bytes(), meta.field_name.as_bytes());
-                let found = off_idx
-                    .binary_search_by(|&idx| {
-                        let e = &b.offsets[idx];
-                        (e.class_name.as_slice(), e.field_name.as_slice()).cmp(&target)
-                    })
-                    .ok()
-                    .map(|pos| &b.offsets[off_idx[pos]]);
-                let (lin, win) = found.map(|e| (e.linux, e.windows)).unwrap_or((None, None));
-                offsets_opt[i] = (lin, win);
-                let mine = if is_win { win } else { lin };
-                if win.is_none() {
-                    unresolved_win_count += 1;
+                for (i, meta) in LAYOUT_META.iter().enumerate() {
+                    let cls = meta.class_name.as_bytes();
+                    let (w, bit) = class_bloom_bit(cls);
+                    if (cls_bloom[w] & bit) == 0 {
+                        unresolved_win_count += 1;
+                        missing_os_count += 1;
+                        continue;
+                    }
+                    let target = (cls, meta.field_name.as_bytes());
+                    let found = off_idx
+                        .binary_search_by(|&idx| {
+                            let e = &b.offsets[idx];
+                            (e.class_name.as_slice(), e.field_name.as_slice()).cmp(&target)
+                        })
+                        .ok()
+                        .map(|pos| &b.offsets[off_idx[pos]]);
+                    let (lin, win) = found.map(|e| (e.linux, e.windows)).unwrap_or((None, None));
+                    offsets_opt[i] = (lin, win);
+                    let mine = if is_win { win } else { lin };
+                    if win.is_none() {
+                        unresolved_win_count += 1;
+                    }
+                    if mine.is_none() {
+                        missing_os_count += 1;
+                    }
+                    offsets[i] = mine.unwrap_or(0);
                 }
-                if mine.is_none() {
-                    missing_os_count += 1;
-                }
-                offsets[i] = mine.unwrap_or(0);
             }
 
-            let mut rva_idx: Vec<usize> = (0..b.rvas.len()).collect();
-            rva_idx.sort_by(|&a, &c| b.rvas[a].name.cmp(&b.rvas[c].name));
-            let mut lva_idx: Vec<usize> = (0..b.lvas.len()).collect();
-            lva_idx.sort_by(|&a, &c| b.lvas[a].name.cmp(&b.lvas[c].name));
-
-            for (i, meta) in SYM_META.iter().enumerate() {
-                let lname = meta.linux_name.as_bytes();
-                if let Ok(pos) = rva_idx.binary_search_by(|&idx| b.rvas[idx].name.as_slice().cmp(lname)) {
-                    rvas[i] = b.rvas[rva_idx[pos]].value;
+            if !b.rvas.is_empty() {
+                let mut rva_idx: Vec<usize> = (0..b.rvas.len()).collect();
+                rva_idx.sort_by(|&a, &c| b.rvas[a].name.cmp(&b.rvas[c].name));
+                for (i, meta) in SYM_META.iter().enumerate() {
+                    let lname = meta.linux_name.as_bytes();
+                    if let Ok(pos) = rva_idx.binary_search_by(|&idx| b.rvas[idx].name.as_slice().cmp(lname)) {
+                        rvas[i] = b.rvas[rva_idx[pos]].value;
+                    }
                 }
-                if let Ok(pos) = lva_idx.binary_search_by(|&idx| b.lvas[idx].name.as_slice().cmp(lname)) {
-                    lvas[i] = b.lvas[lva_idx[pos]].value;
+            }
+            if !b.lvas.is_empty() {
+                let mut lva_idx: Vec<usize> = (0..b.lvas.len()).collect();
+                lva_idx.sort_by(|&a, &c| b.lvas[a].name.cmp(&b.lvas[c].name));
+                for (i, meta) in SYM_META.iter().enumerate() {
+                    let lname = meta.linux_name.as_bytes();
+                    if let Ok(pos) = lva_idx.binary_search_by(|&idx| b.lvas[idx].name.as_slice().cmp(lname)) {
+                        lvas[i] = b.lvas[lva_idx[pos]].value;
+                    }
                 }
             }
         } else {
