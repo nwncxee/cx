@@ -20,6 +20,12 @@ internal struct RustQuickbarLayoutState
 }
 
 [StructLayout(LayoutKind.Sequential)]
+internal struct RustQuickbarSwapResult
+{
+    public byte Status, GotA, GotB, WantA, WantB;
+}
+
+[StructLayout(LayoutKind.Sequential)]
 internal struct RustDragStateMachine
 {
     public int SlopPx, PressX, PressY;
@@ -320,6 +326,19 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_quickbar_movable(byte slotType);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_quickbar_snapshotable(byte slotType);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern ulong cxrs_quickbar_command_sig(nint button);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_quickbar_swap(nint panel, int a, int b, RustQuickbarSwapResult* outResult);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_quickbar_put_snapshot_slot(
+        nint panel, byte slot, nint button, byte slotType, uint item, uint item2, int param, long spell, uint target);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_quickbar_suppresses_spell_bg(int baseItem);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -419,6 +438,20 @@ public static unsafe partial class RustHost
     }
 
     internal static bool QuickbarMovable(byte slotType) => cxrs_quickbar_movable(slotType) != 0;
+    internal static bool QuickbarSnapshotable(byte slotType) => cxrs_quickbar_snapshotable(slotType) != 0;
+    internal static ulong QuickbarCommandSig(IntPtr button) => cxrs_quickbar_command_sig(button);
+
+    internal static byte QuickbarSwap(IntPtr panel, int a, int b, out RustQuickbarSwapResult result)
+    {
+        RustQuickbarSwapResult r = default;
+        byte status = cxrs_quickbar_swap(panel, a, b, &r);
+        result = r;
+        return status;
+    }
+
+    internal static bool QuickbarPutSnapshotSlot(
+        IntPtr panel, byte slot, IntPtr button, byte slotType, uint item, uint item2, int param, long spell, uint target)
+        => cxrs_quickbar_put_snapshot_slot(panel, slot, button, slotType, item, item2, param, spell, target) != 0;
     internal static bool QuickbarSuppressesSpellBg(int baseItem) => cxrs_quickbar_suppresses_spell_bg(baseItem) != 0;
 
     internal static bool QuickbarCanPress(bool hasButton, bool optionsOpen, bool hasCreature, bool aiActive)

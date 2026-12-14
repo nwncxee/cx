@@ -2697,6 +2697,11 @@ internal static unsafe class SymbolMap
     public const string QuickButtonSetSpell = "_ZN15CGuiQuickButton20SetButtonSpellMenuIDEl";
     [Fn("void(IntPtr button, long spell)")]
     public const string QuickButtonSetSla = "_ZN15CGuiQuickButton25SetButtonSpellLikeAbilityEl";
+    /// <summary><c>CGuiQuickButton::SetButtonCommandFinal(CExoString const&amp; label, CExoString const&amp; command)</c>
+    /// @0x6aaae0 (Windows rva 0x861570): clears the button, sets type 0x12, copies both strings, updates the count label,
+    /// and forwards to <c>SendButtonUpdateToServer</c> (suppressed while <see cref="EngineLayout.QuickbarSendGate"/> is 0).</summary>
+    [Fn("void(IntPtr button, IntPtr label, IntPtr command)")]
+    public const string QuickButtonSetCommand = "_ZN15CGuiQuickButton21SetButtonCommandFinalERK10CExoStringS2_";
     /// <summary><c>CGuiQuickButton::HandleLeftButton()</c> @0x6ae7b0 (Windows rva 0x85c8f0, <c>ClickButton</c>'s one call): the button's action.</summary>
     [Fn("void(IntPtr button)")]
     public const string QuickButtonHandleLeftButton = "_ZN15CGuiQuickButton16HandleLeftButtonEv";
@@ -4016,6 +4021,7 @@ internal static unsafe class SymbolMap
         [QuickbarSetAssociate] = At(),
         [QuickButtonSetSpell] = At(),
         [QuickButtonSetSla] = At(),
+        [QuickButtonSetCommand] = At(),   // called by CPanelQuickBar::SetButton_Command (rva 0x869610, jump table case 0x12)
         [QuickButtonHandleLeftButton] = At(),   // ClickButton's callee on the active set's slot
         [DragSourceMoveCaptured] = At(),   // the CGuiDragSource vftable's slot 0x88
         [ItemPlayDropSound]      = At(),   // the same handler's next call

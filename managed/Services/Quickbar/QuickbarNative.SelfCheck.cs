@@ -26,6 +26,7 @@ internal static unsafe partial class QuickbarNative
             PairedItems(check, (IntPtr)mem.Pointer);
             ItemSpellBackground(check, (IntPtr)mem.Pointer);
             SpellMetamagic(check, (IntPtr)mem.Pointer);
+            CommandLineMacros(check, (IntPtr)mem.Pointer);
             PressGate(check);
             DropSlotResolution(check, (IntPtr)mem.Pointer, mem.Span);
         }
@@ -315,6 +316,68 @@ internal static unsafe partial class QuickbarNative
         QuickSlot itemSlot = Read(panel, b);
         check.Expect(itemSlot.Spell == 0 && QuickbarService.SpellMetaBadge(itemSlot) == "",
             "non-spell quickbar slot ignores Spell field and shows no metamagic badge");
+    }
+
+    /// <summary>Oracle: command-line text macros (0x12) are movable by drag, excluded from fixed-size snapshots, and
+    /// invalidate <see cref="QuickbarService.TipSignature"/> whenever either their label or command bytes change.</summary>
+    private static void CommandLineMacros(Checker check, IntPtr panel)
+    {
+        check.Expect(Movable(TypeCommandLine), "command-line text macros (0x12) are movable");
+        check.Expect(!Snapshotable(TypeCommandLine), "command-line text macros are excluded from fixed-size snapshots");
+        check.Expect(!Movable(0x13) && !Snapshotable(0x13), "DM buttons stay non-movable and non-snapshotable");
+
+        const int macroSlot = 7, featSlot = 8;
+        var qb = new CGuiQuickButton(Button(panel, macroSlot));
+        var qbFeat = new CGuiQuickButton(Button(panel, featSlot));
+        var lblA = default(NativeBuffer<byte>);
+        var lblB = default(NativeBuffer<byte>);
+        var cmdA = default(NativeBuffer<byte>);
+        var cmdB = default(NativeBuffer<byte>);
+        try
+        {
+            check.Expect(lblA.Take(16) && lblB.Take(16) && cmdA.Take(32) && cmdB.Take(32), "command-line buffers allocate");
+            Line(lblA.Span, "Sit");
+            Line(lblB.Span, "Bow");
+            Line(cmdA.Span, "/e sits");
+            Line(cmdB.Span, "/e bows");
+
+            qb.Type = TypeCommandLine;
+            qb.CommandLabel = new ExoStringRec { Buf = (byte*)lblA.Pointer, Len = 3 };
+            qb.Command = new ExoStringRec { Buf = (byte*)cmdA.Pointer, Len = 7 };
+            QuickSlot first = Read(panel, macroSlot);
+            check.Expect(first.CommandSig != 0, "command-line slot computes non-zero command signature");
+
+            qb.Command = new ExoStringRec { Buf = (byte*)cmdB.Pointer, Len = 7 };
+            QuickSlot editedCmd = Read(panel, macroSlot);
+            check.Expect(QuickbarService.TipSignature(first) != QuickbarService.TipSignature(editedCmd),
+                "editing a text macro's command invalidates TipSignature even with the same label");
+
+            qb.CommandLabel = new ExoStringRec { Buf = (byte*)lblB.Pointer, Len = 3 };
+            QuickSlot editedLbl = Read(panel, macroSlot);
+            check.Expect(QuickbarService.TipSignature(editedCmd) != QuickbarService.TipSignature(editedLbl),
+                "editing a text macro's label invalidates TipSignature");
+
+            qbFeat.Type = 4;
+            qbFeat.Param = 99;
+            Span<CxQbSlotEntry> snap = stackalloc CxQbSlotEntry[Buttons];
+            int count = ReadSnapshot(panel, snap);
+            bool sawMacro = false, sawFeat = false;
+            for (int i = 0; i < count; i++)
+            {
+                if (snap[i].Slot == macroSlot) sawMacro = true;
+                if (snap[i].Slot == featSlot && snap[i].Type == 4 && snap[i].Param == 99) sawFeat = true;
+            }
+            check.Expect(!sawMacro && sawFeat, "ReadSnapshot skips command-line macros while keeping feat slots");
+        }
+        finally
+        {
+            qb.Type = 0;
+            qb.CommandLabel = default;
+            qb.Command = default;
+            qbFeat.Type = 0;
+            qbFeat.Param = 0;
+            lblA.Free(); lblB.Free(); cmdA.Free(); cmdB.Free();
+        }
     }
 
     /// <summary>Oracle: <see cref="CanPress"/> matches <c>HandleInputEvent</c>'s quickbar hotkey gate (live button, Options shut,

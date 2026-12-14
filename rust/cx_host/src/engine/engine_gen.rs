@@ -137,6 +137,8 @@ pub enum LayoutId {
     QuickButtonTarget,
     QuickButtonIcon,
     QuickButtonCountLabel,
+    QuickButtonCommand,
+    QuickButtonCommandLabel,
     QuickbarSendGate,
     GuiObjectFlags,
     GuiObjTypeSlot,
@@ -1143,7 +1145,7 @@ pub enum LayoutId {
     MdlcModelAnimScale,
 }
 
-pub const LAYOUT_META: [LayoutMeta; 1115] = [
+pub const LAYOUT_META: [LayoutMeta; 1117] = [
     LayoutMeta { row: "ModulePredictYawImpulse", class_name: "CNWCModule", field_name: "predictYawImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "ModulePredictPitchImpulse", class_name: "CNWCModule", field_name: "predictPitchImpulse", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "RtModuleMinutesPerHour", class_name: "ShaderExposedRuntimeData", field_name: "moduleMinutesPerHour", probe: ProbeKind::None, embedded: false, count: 0 },
@@ -1255,6 +1257,8 @@ pub const LAYOUT_META: [LayoutMeta; 1115] = [
     LayoutMeta { row: "QuickButtonTarget", class_name: "CGuiQuickButton", field_name: "target", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "QuickButtonIcon", class_name: "CGuiQuickButton", field_name: "icon", probe: ProbeKind::None, embedded: false, count: 16 },
     LayoutMeta { row: "QuickButtonCountLabel", class_name: "CGuiQuickButton", field_name: "countLabel", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "QuickButtonCommand", class_name: "CGuiQuickButton", field_name: "command", probe: ProbeKind::None, embedded: false, count: 0 },
+    LayoutMeta { row: "QuickButtonCommandLabel", class_name: "CGuiQuickButton", field_name: "commandLabel", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "QuickbarSendGate", class_name: "CPanelQuickBar", field_name: "sendGate", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiObjectFlags", class_name: "CGuiObject", field_name: "flags", probe: ProbeKind::None, embedded: false, count: 0 },
     LayoutMeta { row: "GuiObjTypeSlot", class_name: "CGuiObject", field_name: "vtbl.GetGuiObjType", probe: ProbeKind::VtblSlot, embedded: false, count: 0 },
@@ -2262,7 +2266,7 @@ pub const LAYOUT_META: [LayoutMeta; 1115] = [
 ];
 
 impl LayoutId {
-    pub const COUNT: usize = 1115;
+    pub const COUNT: usize = 1117;
     #[inline]
     pub const fn meta(self) -> &'static LayoutMeta {
         &LAYOUT_META[self as usize]
@@ -2380,6 +2384,8 @@ impl LayoutId {
             "QuickButtonTarget" => Some(Self::QuickButtonTarget),
             "QuickButtonIcon" => Some(Self::QuickButtonIcon),
             "QuickButtonCountLabel" => Some(Self::QuickButtonCountLabel),
+            "QuickButtonCommand" => Some(Self::QuickButtonCommand),
+            "QuickButtonCommandLabel" => Some(Self::QuickButtonCommandLabel),
             "QuickbarSendGate" => Some(Self::QuickbarSendGate),
             "GuiObjectFlags" => Some(Self::GuiObjectFlags),
             "GuiObjTypeSlot" => Some(Self::GuiObjTypeSlot),
@@ -4045,6 +4051,7 @@ pub enum SymId {
     QuickbarSetAssociate,
     QuickButtonSetSpell,
     QuickButtonSetSla,
+    QuickButtonSetCommand,
     QuickButtonHandleLeftButton,
     DragSourceMoveCaptured,
     ItemPlayDropSound,
@@ -4198,7 +4205,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 787] = [
+pub const SYM_META: [SymMeta; 788] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4835,6 +4842,7 @@ pub const SYM_META: [SymMeta; 787] = [
     SymMeta { const_name: "QuickbarSetAssociate", linux_name: "_ZN14CPanelQuickBar26SetButton_AssociateCommandEhitj", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "QuickButtonSetSpell", linux_name: "_ZN15CGuiQuickButton20SetButtonSpellMenuIDEl", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "QuickButtonSetSla", linux_name: "_ZN15CGuiQuickButton25SetButtonSpellLikeAbilityEl", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "QuickButtonSetCommand", linux_name: "_ZN15CGuiQuickButton21SetButtonCommandFinalERK10CExoStringS2_", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "QuickButtonHandleLeftButton", linux_name: "_ZN15CGuiQuickButton16HandleLeftButtonEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "DragSourceMoveCaptured", linux_name: "_ZN14CGuiDragSource23HandleMouseMoveCapturedEii", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ItemPlayDropSound", linux_name: "_ZN8CNWCItem13PlayDropSoundEv", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4989,7 +4997,7 @@ pub const SYM_META: [SymMeta; 787] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 787;
+    pub const COUNT: usize = 788;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5631,6 +5639,7 @@ impl SymId {
             "_ZN14CPanelQuickBar26SetButton_AssociateCommandEhitj" => Some(Self::QuickbarSetAssociate),
             "_ZN15CGuiQuickButton20SetButtonSpellMenuIDEl" => Some(Self::QuickButtonSetSpell),
             "_ZN15CGuiQuickButton25SetButtonSpellLikeAbilityEl" => Some(Self::QuickButtonSetSla),
+            "_ZN15CGuiQuickButton21SetButtonCommandFinalERK10CExoStringS2_" => Some(Self::QuickButtonSetCommand),
             "_ZN15CGuiQuickButton16HandleLeftButtonEv" => Some(Self::QuickButtonHandleLeftButton),
             "_ZN14CGuiDragSource23HandleMouseMoveCapturedEii" => Some(Self::DragSourceMoveCaptured),
             "_ZN8CNWCItem13PlayDropSoundEv" => Some(Self::ItemPlayDropSound),
@@ -6422,6 +6431,7 @@ impl SymId {
             "QuickbarSetAssociate" => Some(Self::QuickbarSetAssociate),
             "QuickButtonSetSpell" => Some(Self::QuickButtonSetSpell),
             "QuickButtonSetSla" => Some(Self::QuickButtonSetSla),
+            "QuickButtonSetCommand" => Some(Self::QuickButtonSetCommand),
             "QuickButtonHandleLeftButton" => Some(Self::QuickButtonHandleLeftButton),
             "DragSourceMoveCaptured" => Some(Self::DragSourceMoveCaptured),
             "ItemPlayDropSound" => Some(Self::ItemPlayDropSound),
@@ -11422,6 +11432,24 @@ pub mod views {
         #[inline]
         pub unsafe fn set_count_label(&self, val_ptr: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::QuickButtonCountLabel)) as *mut isize, val_ptr) };
+        }
+        #[inline]
+        pub unsafe fn command(&self) -> ExoStringRec {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::QuickButtonCommand)) as *const isize) };
+            ExoStringRec::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_command(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::QuickButtonCommand)) as *mut isize, val_ptr) };
+        }
+        #[inline]
+        pub unsafe fn command_label(&self) -> ExoStringRec {
+            let p = unsafe { core::ptr::read_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::QuickButtonCommandLabel)) as *const isize) };
+            ExoStringRec::new(p)
+        }
+        #[inline]
+        pub unsafe fn set_command_label(&self, val_ptr: isize) {
+            unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::QuickButtonCommandLabel)) as *mut isize, val_ptr) };
         }
         #[inline]
         pub unsafe fn handle_trigger_tooltip_fn(&self) -> isize {
@@ -24979,6 +25007,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::QuickButtonSetSla);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), QuickButtonSetSlaFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type QuickButtonSetCommandFn = unsafe extern "C" fn(isize, isize, isize) -> ();
+    #[inline]
+    pub fn quick_button_set_command() -> Option<QuickButtonSetCommandFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::QuickButtonSetCommand);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), QuickButtonSetCommandFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type QuickButtonHandleLeftButtonFn = unsafe extern "C" fn(isize) -> ();
     #[inline]
     pub fn quick_button_handle_left_button() -> Option<QuickButtonHandleLeftButtonFn> {
@@ -29260,6 +29294,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_quick_button_set_sla(&mut self, handler: fns::QuickButtonSetSlaFn, priority: i32) -> *mut fns::QuickButtonSetSlaFn {
         self.chain_sym(SymId::QuickButtonSetSla, handler as *const () as usize as isize, priority) as *mut fns::QuickButtonSetSlaFn
+    }
+    pub unsafe fn install_quick_button_set_command(&mut self, handler: fns::QuickButtonSetCommandFn) -> Option<fns::QuickButtonSetCommandFn> {
+        let t = self.install_sym(SymId::QuickButtonSetCommand, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::QuickButtonSetCommandFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_quick_button_set_command(&mut self, handler: fns::QuickButtonSetCommandFn, priority: i32) -> *mut fns::QuickButtonSetCommandFn {
+        self.chain_sym(SymId::QuickButtonSetCommand, handler as *const () as usize as isize, priority) as *mut fns::QuickButtonSetCommandFn
     }
     pub unsafe fn install_quick_button_handle_left_button(&mut self, handler: fns::QuickButtonHandleLeftButtonFn) -> Option<fns::QuickButtonHandleLeftButtonFn> {
         let t = self.install_sym(SymId::QuickButtonHandleLeftButton, handler as *const () as usize as isize);

@@ -13,7 +13,7 @@ use cx_core::nui::items::{
 use cx_core::services::quickbar::{
     QuickbarLayoutState, aligned_gui_x, button_index_from_offset, button_of, can_press,
     dual_slot_bands, effective_scale, movable_slot_type, resolve_drop_slot, screen_rect,
-    set_of_strip, suppresses_spell_background, unpack_cast_spell_param,
+    set_of_strip, snapshot_slot_type, suppresses_spell_background, unpack_cast_spell_param,
 };
 use cx_core::services::radial::{
     IconFrame, armor_should_fallback, compose_positions, content_frac, fit_frame, fit_size,
@@ -24,7 +24,7 @@ use cx_core::services::radial::{
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::hud::quickbar::{
-    self as host_quickbar, QuickbarCatchTipCb, QuickbarHitCb, QuickbarScaleCb,
+    self as host_quickbar, QuickbarCatchTipCb, QuickbarHitCb, QuickbarScaleCb, QuickbarSwapResult,
 };
 use cx_host::services::hud::radial::{self as host_radial, RadialAreaEdgeCb, RadialOpenCb};
 
@@ -672,6 +672,48 @@ pub extern "C" fn cxrs_quickbar_movable(slot_type: u8) -> u8 {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn cxrs_quickbar_snapshotable(slot_type: u8) -> u8 {
+    u8::from(snapshot_slot_type(slot_type))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_quickbar_command_sig(button: isize) -> u64 {
+    unsafe { host_quickbar::command_button_sig(button) }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_quickbar_swap(
+    panel: isize,
+    a: i32,
+    b: i32,
+    out: *mut QuickbarSwapResult,
+) -> u8 {
+    let res = unsafe { host_quickbar::swap_slots(panel, a, b) };
+    if !out.is_null() {
+        unsafe { core::ptr::write_unaligned(out, res) };
+    }
+    res.status
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_quickbar_put_snapshot_slot(
+    panel: isize,
+    slot: u8,
+    button: isize,
+    slot_type: u8,
+    item: u32,
+    item2: u32,
+    param: i32,
+    spell: i64,
+    target: u32,
+) -> u8 {
+    u8::from(unsafe {
+        host_quickbar::put_snapshot_slot(panel, slot, button, slot_type, item, item2, param, spell, target)
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_quickbar_suppresses_spell_bg(base_item: i32) -> u8 {
     u8::from(suppresses_spell_background(base_item))
 }
@@ -1031,6 +1073,13 @@ mod tests {
         assert_eq!(offset_of!(QuickbarLayoutState, strips), 36);
         assert_eq!(offset_of!(QuickbarLayoutState, side_by_side), 40);
 
+        assert_eq!(size_of::<QuickbarSwapResult>(), 5);
+        assert_eq!(offset_of!(QuickbarSwapResult, status), 0);
+        assert_eq!(offset_of!(QuickbarSwapResult, got_a), 1);
+        assert_eq!(offset_of!(QuickbarSwapResult, got_b), 2);
+        assert_eq!(offset_of!(QuickbarSwapResult, want_a), 3);
+        assert_eq!(offset_of!(QuickbarSwapResult, want_b), 4);
+
         assert_eq!(size_of::<DragStateMachine>(), 16);
         assert_eq!(offset_of!(DragStateMachine, slop_px), 0);
         assert_eq!(offset_of!(DragStateMachine, press_x), 4);
@@ -1082,6 +1131,14 @@ mod tests {
             assert_eq!(cxrs_quickbar_slot_at(core::ptr::null(), 0.0, 0.0, 0), -1);
             cxrs_quickbar_layout(&mut qb, 1.0, 1, 0, 1, 2.0, 2.0, 2.0, 0.0, 0.0);
             assert_eq!(qb.cell_w, 72.0);
+            assert_eq!(cxrs_quickbar_movable(0x12), 1);
+            assert_eq!(cxrs_quickbar_snapshotable(0x12), 0);
+            assert_eq!(cxrs_quickbar_snapshotable(4), 1);
+            assert_eq!(cxrs_quickbar_command_sig(0), 0);
+            let mut swap_res = QuickbarSwapResult::default();
+            assert_eq!(cxrs_quickbar_swap(0, 0, 1, &mut swap_res), 0);
+            assert_eq!(cxrs_quickbar_swap(0, 0, 1, core::ptr::null_mut()), 0);
+            assert_eq!(cxrs_quickbar_put_snapshot_slot(0, 0, 0, 0x12, 0, 0, 0, 0, 0), 0);
 
             let mut sm = DragStateMachine::default();
             assert_eq!(cxrs_nui_items_drag_press(&mut sm, 1, 10, 10), 1);
