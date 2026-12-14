@@ -43,6 +43,9 @@ internal static unsafe class ContentPrograms
         /// <summary>A lit blended material uses this pair; if it alters alpha (e.g. <c>fs_plt_hair</c>), its lean
         /// <see cref="ContentVariant.Forward"/> program draws the soft <c>&lt; 0.99</c> fringe.</summary>
         public bool BlendWanted;
+        /// <summary>A lit alpha-to-coverage cutout material (<c>NWN_ALPHA_MODE 2</c>) uses this pair; the multisample
+        /// coverage pass has no G-buffer, so even deferred-capable pairs run <see cref="ContentVariant.Forward"/> there.</summary>
+        public bool CoverWanted;
         public string? VsSrc, FsSrc;
         /// <summary>The pair's spliced and token-expanded forward texts (<see cref="VkPrograms.Splice"/>), reused
         /// across every variant so <c>ShaderTexts.Lib</c> and <c>VanillaShader.Splice</c> run once per pair.</summary>
@@ -177,6 +180,7 @@ internal static unsafe class ContentPrograms
             ReadsPlt = s.ReadsPlt ? (byte)1 : (byte)0,
             NoKeyhole = s.NoKeyhole ? (byte)1 : (byte)0,
             FactsRead = s.FactsRead ? (byte)1 : (byte)0,
+            CoverWanted = s.CoverWanted ? (byte)1 : (byte)0,
             Fwd = s.P.Fwd,
             Def = s.P.Def,
         };
@@ -230,9 +234,23 @@ internal static unsafe class ContentPrograms
             VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
     }
 
+    /// <summary>Mark this pair as used by a lit alpha-to-coverage cutout material (<c>NWN_ALPHA_MODE 2</c>);
+    /// queue its lean <see cref="ContentVariant.Forward"/> SPIR-V compilation when settled on Vulkan.</summary>
+    internal static void WantCoverage(int feat)
+    {
+        if (Of(feat) is not { Failed: false, Plain: false } s) return;
+        bool was = s.CoverWanted;
+        s.CoverWanted = true;
+        if (!was && s.P.Fwd != 0 && Renderer.OnVulkan)
+            VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
+    }
+
+    /// <summary>True when a lit alpha-to-coverage cutout material requested this pair.</summary>
+    internal static bool IsCoverageWanted(int feat) => Of(feat) is { CoverWanted: true };
+
     /// <summary>True when this pair needs its lean <see cref="ContentVariant.Forward"/> program on Vulkan: a
-    /// <c>sample_framebuffer 2</c> water-pass effect, a forward-only pair (no deferred twin), or a blended
-    /// alpha-altering shader.</summary>
+    /// <c>sample_framebuffer 2</c> water-pass effect, an alpha-to-coverage cutout pair, a forward-only pair
+    /// (no deferred twin), or a blended alpha-altering shader.</summary>
     internal static bool IsForwardWanted(int feat) => VerdictOf(feat).IsForwardWanted != 0;
 
     /// <summary>Splice the pair's halves into the lit pair and read their facts. False (logged, the stage failed) when a step refused.</summary>
@@ -437,7 +455,7 @@ internal static unsafe class ContentPrograms
         if (Renderer.OnVulkan)
         {
             if (p.Def != 0) VkContentCompile.Prequeue(feat, ContentVariant.Deferred, _reg.Log);
-            if (p.Def == 0 || s.WaterWanted || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))
+            if (p.Def == 0 || s.WaterWanted || s.CoverWanted || (s.BlendWanted && (s.Cuts || s.SetsAlpha)))
                 VkContentCompile.Prequeue(feat, ContentVariant.Forward, _reg.Log);
             if (p.CastLayer != 0) VkContentCompile.Prequeue(feat, ContentVariant.CasterLayer, _reg.Log);
         }
@@ -582,7 +600,7 @@ internal static unsafe class ContentPrograms
     {
         bool hadSetsAlpha = s.SetsAlpha;
         s.P = new ProgramSet();
-        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.BlendWanted = false; s.FactsRead = false;
+        s.Failed = false; s.Plain = false; s.Cuts = false; s.Moves = false; s.WritesDepth = false; s.Wanted = false; s.WaterWanted = false; s.BlendWanted = false; s.CoverWanted = false; s.FactsRead = false;
         s.ReadsPlt = false; s.SetsAlpha = false; s.NoKeyhole = false; s.ForwardOnly = false;
         s.VsSrc = null; s.FsSrc = null;
         s.SplicedVs = null; s.SplicedFs = null;
@@ -654,10 +672,12 @@ internal static unsafe class ContentPrograms
                 bool restoreWanted = keepWanted && (s.Wanted || s.P.Fwd != 0 || s.Failed || s.Plain);
                 bool restoreWater = keepWanted && s.WaterWanted;
                 bool restoreBlend = keepWanted && s.BlendWanted;
+                bool restoreCover = keepWanted && s.CoverWanted;
                 Drop(s);
                 if (restoreWanted) s.Wanted = true;
                 if (restoreWater) s.WaterWanted = true;
                 if (restoreBlend) s.BlendWanted = true;
+                if (restoreCover) s.CoverWanted = true;
             }
         }
         ClearStockZeroNames();
@@ -778,6 +798,10 @@ internal static unsafe class ContentPrograms
             WantBlended(a);
             check.Expect(IsForwardWanted(a) && !IsWaterWanted(a) && Issue.BlendedAlphaHost(true, a),
                          "an alpha-altering deferred blended custom shader (e.g. fs_plt_hair) wants lean ContentVariant.Forward without marking water");
+            SelfCheckSettle(a, vsStock: false, cuts: false, setsAlpha: false);
+            WantCoverage(a);
+            check.Expect(IsCoverageWanted(a) && IsForwardWanted(a) && HasDeferred(a) && !MayAlterAlpha(a),
+                         "a deferred-capable coverage cutout shader wants lean ContentVariant.Forward even without Cuts or SetsAlpha");
             string sampleVs = VkGlsl.Version + "void main() {}\n";
             string sampleFs = VkGlsl.Version + "#define CX_SUN_SOFT 1\nvoid main() { CxGbufWrite(g); }\n";
             foreach (string fragment in new[] { sampleFs, "void main() { CxGbufWrite(g); }", VkGlsl.Version.TrimEnd('\n') })
@@ -796,15 +820,15 @@ internal static unsafe class ContentPrograms
             }
             int epoch0 = Epoch(lastId);
             DropSpliced(keepWanted: true);
-            check.Expect(Epoch(lastId) > epoch0 && IsWaterWanted(lastId) && _reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
-                         "DropSpliced(keepWanted: true) bumps Epoch and preserves WaterWanted and BlendWanted across content edges and hot-reload");
+            check.Expect(Epoch(lastId) > epoch0 && IsWaterWanted(lastId) && _reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted && IsCoverageWanted(a),
+                         "DropSpliced(keepWanted: true) bumps Epoch and preserves WaterWanted, BlendWanted, and CoverWanted across content edges and hot-reload");
             _reg.ByName["cx_sc_stock_v\ncx_sc_stock_f"] = 0;
             _reg.StockPairs = 1;
             int epoch1 = Epoch(lastId);
             DropSpliced();
             check.Expect(Epoch(lastId) > epoch1 && _reg.StockPairs == 0 && !_reg.ByName.ContainsKey("cx_sc_stock_v\ncx_sc_stock_f")
-                         && !IsWaterWanted(lastId) && !_reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted,
-                         "DropSpliced bumps Epoch and clears stock-0 ByName entries, WaterWanted, and BlendWanted on module unload");
+                         && !IsWaterWanted(lastId) && !_reg.ById[a - (int)ShaderFeature.Content0]!.BlendWanted && !IsCoverageWanted(a),
+                         "DropSpliced bumps Epoch and clears stock-0 ByName entries, WaterWanted, BlendWanted, and CoverWanted on module unload");
             Programs.ProgramsState savedPrograms = Programs.State;
             Programs.State = new Programs.ProgramsState();
             try

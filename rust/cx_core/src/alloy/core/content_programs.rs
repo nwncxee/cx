@@ -141,6 +141,8 @@ pub const fn ac_epoch_bump(epoch: i32) -> i32 {
             && v.may_move == 0 && v.may_alter_alpha == 0 && v.is_forward_wanted == 0
             && v.has_deferred == 0 && v.is_forward_only == 0
         ),
+        (f.exists != 0 && f.cover_wanted != 0) ==> v.is_forward_wanted == 1,
+        (f.exists != 0 && f.fwd != 0 && f.def != 0) ==> v.has_deferred == 1,
         (v.has_deferred != 0 && v.is_forward_only != 0) == false,
 ))]
 pub const fn ac_content_pair_verdict(f: ContentPairFlags) -> ContentPairVerdict {
@@ -163,6 +165,7 @@ pub const fn ac_content_pair_verdict(f: ContentPairFlags) -> ContentPairVerdict 
     let may_move_b = f.failed == 0 && f.vs_stock == 0;
     let may_alter_alpha_b = !settled_b || (f.fwd != 0 && (f.cuts != 0 || f.sets_alpha != 0));
     let is_forward_wanted_b = f.water_wanted != 0
+        || f.cover_wanted != 0
         || (f.fwd != 0
             && (f.def == 0 || (f.blend_wanted != 0 && (f.cuts != 0 || f.sets_alpha != 0))));
     let has_deferred_b = f.fwd != 0 && f.def != 0;

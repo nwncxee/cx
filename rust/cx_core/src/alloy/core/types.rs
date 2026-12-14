@@ -365,7 +365,7 @@ pub struct ContentPairFlags {
     pub reads_plt: u8,
     pub no_keyhole: u8,
     pub facts_read: u8,
-    pub _pad0: u8,
+    pub cover_wanted: u8,
     pub _pad1: u8,
     pub _pad2: u8,
     pub fwd: u32,
