@@ -46,7 +46,7 @@ internal static unsafe partial class GrassField
     private static int CollectDb(DbId scene, Matrix4x4* vp, ref int budget)
     {
         if (!SceneDb.Scenes.Valid(scene)) return 0;
-        if (_dbScene != scene.Value) { _dbScene = scene.Value; _dbListN = 0; _dbWalked = 0; }
+        if (_dbScene != scene.Value) { _dbScene = scene.Value; _dbListN = 0; _dbWalked = 0; _bg.AabbEnrolled = 0; }
         EnrolDb(scene);
         int seen = 0;
         float far = FarDist();
@@ -104,6 +104,7 @@ internal static unsafe partial class GrassField
             MeshDefHas(p, scene, out bool take);
             if (!take) continue;
             if (_dbListN >= MaxDbParts) { _dbOverflow++; break; }
+            if (SceneDb.PartKindOf[p] == PartKind.Aabb) _bg.AabbEnrolled++;
             _dbList[_dbListN] = p; _dbFirst[_dbListN] = -1; _dbCount[_dbListN] = 0;
             _dbListN++; _dbEnrolled++;
         }
