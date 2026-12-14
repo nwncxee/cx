@@ -271,6 +271,13 @@ internal static unsafe class SymbolMap
     [Fn("void(IntPtr msg, IntPtr text)")]
     public const string SendChatDM      = "_ZN11CNWCMessage36SendPlayerToServerChat_DungeonMasterE10CExoString"; // minor 0x0e
 
+    /// <summary><c>FuncInterp(char*)</c> (Linux @0x433720, Windows RVA 0x5ebf0) -- the Aurora console
+    /// interpreter called by vanilla <c>CGuiInGameChatPrompt::ParseChatString</c> on a leading <c>##</c>.
+    /// Takes a non-null NUL-terminated command string (copied into a 16 KiB stack buffer) and returns a
+    /// pointer to the engine's static result string.</summary>
+    [Fn("byte*(byte* cmd)")]
+    public const string FuncInterp      = "_Z10FuncInterpPc";
+
     /// <summary>CClientExoApp::GetPlayerByPlayerName(CExoString) -> CNWCPlayer* or null.
     /// Name→player roster lookup for Tell-pinned tabs (ADR 0002).</summary>
     [Fn("IntPtr(CClientExoApp this, IntPtr name)")]
@@ -3475,6 +3482,7 @@ internal static unsafe class SymbolMap
         [SendChatTellId]         = At(),   // minor 4, WriteBOOL(0) + WriteDWORD(id)
         [SendChatParty]          = At(),   // minor 6
         [SendChatDM]             = At(),   // minor 0xe
+        [FuncInterp]             = Nm("?FuncInterp@@YAPEBDPEAD@Z"),
 
         // --- nameplates / combat text / dialog, build 0x68e408bc. Anchors in docs/windows-symbols.md.
         //     Win64 ABI: sret comes AFTER `this` (GetSimpleString, the GetPortrait virtual); a by-value Vector

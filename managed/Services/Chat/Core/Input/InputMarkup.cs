@@ -44,6 +44,8 @@ public static class InputMarkup
         check.Expect(Classes("/s hello") == "00000000", "a plain command line is plain");
         check.Expect(Classes("/s *waves*") == "0001111111", "an emote after a command token still colours");
         check.Expect(Classes("/t hi \"x\"") == "000000222", "tell without a quoted target: the quote is speech");
+        check.Expect(Classes("##SetVar \"foo\" *bar* ((baz))") == "0000000000000000000000000000", "console command line stays plain");
+        check.Expect(Classes("#*nods*") == "0111111", "single # is not a console command; emote still colours");
         check.Expect(Classes("") == "", "empty string");
 
         log.Info(check.Ok ? "InputMarkup.SelfCheck PASS" : "InputMarkup.SelfCheck had FAILURES");

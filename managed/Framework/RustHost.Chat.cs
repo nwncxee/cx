@@ -306,6 +306,12 @@ public static unsafe partial class RustHost
     private static extern void cxrs_chat_parse_command_u16(char* src, nuint srcLen, RustParsedCommand* outCmd);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_parse_console_u16(char* src, nuint srcLen, uint* outStart, uint* outLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_chat_run_console_utf8(byte* cmd, nuint cmdLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_chat_classify_markup_u16(char* src, nuint srcLen, byte* outCls, nuint outLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -349,6 +355,25 @@ public static unsafe partial class RustHost
         fixed (char* sp = s)
             cxrs_chat_parse_command_u16(sp, (nuint)s.Length, &cmd);
         return cmd;
+    }
+
+    internal static bool ChatParseConsole(string s, out int cmdStart, out int cmdLen)
+    {
+        uint start = 0, len = 0;
+        fixed (char* sp = s)
+        {
+            byte hit = cxrs_chat_parse_console_u16(sp, (nuint)s.Length, &start, &len);
+            cmdStart = (int)start;
+            cmdLen = (int)len;
+            return hit != 0;
+        }
+    }
+
+    internal static bool ChatRunConsole(string cmd)
+    {
+        byte[] utf8 = cmd.Length == 0 ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(cmd);
+        fixed (byte* p = utf8)
+            return cxrs_chat_run_console_utf8(p, (nuint)utf8.Length) != 0;
     }
 
     internal static void ChatClassifyMarkup(string text, Span<byte> cls)

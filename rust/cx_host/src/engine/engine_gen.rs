@@ -3483,6 +3483,7 @@ pub enum SymId {
     SendChatTellId,
     SendChatParty,
     SendChatDM,
+    FuncInterp,
     GetPlayerByPlayerName,
     GetPlayerByCreatureName,
     UpdateMouseCursorAppearance,
@@ -4205,7 +4206,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 788] = [
+pub const SYM_META: [SymMeta; 789] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4274,6 +4275,7 @@ pub const SYM_META: [SymMeta; 788] = [
     SymMeta { const_name: "SendChatTellId", linux_name: "_ZN11CNWCMessage27SendPlayerToServerChat_TellEj10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendChatParty", linux_name: "_ZN11CNWCMessage28SendPlayerToServerChat_PartyE10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SendChatDM", linux_name: "_ZN11CNWCMessage36SendPlayerToServerChat_DungeonMasterE10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "FuncInterp", linux_name: "_Z10FuncInterpPc", win: WinSpec::Nm("?FuncInterp@@YAPEBDPEAD@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GetPlayerByPlayerName", linux_name: "_ZN13CClientExoApp21GetPlayerByPlayerNameE10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GetPlayerByCreatureName", linux_name: "_ZN13CClientExoApp23GetPlayerByCreatureNameE10CExoString", win: WinSpec::At, linux_anchored: false, unique_key: true },
     SymMeta { const_name: "UpdateMouseCursorAppearance", linux_name: "_ZN21CClientExoAppInternal27UpdateMouseCursorAppearanceEi", win: WinSpec::At, linux_anchored: false, unique_key: true },
@@ -4997,7 +4999,7 @@ pub const SYM_META: [SymMeta; 788] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 788;
+    pub const COUNT: usize = 789;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5072,6 +5074,7 @@ impl SymId {
             "_ZN11CNWCMessage27SendPlayerToServerChat_TellEj10CExoString" => Some(Self::SendChatTellId),
             "_ZN11CNWCMessage28SendPlayerToServerChat_PartyE10CExoString" => Some(Self::SendChatParty),
             "_ZN11CNWCMessage36SendPlayerToServerChat_DungeonMasterE10CExoString" => Some(Self::SendChatDM),
+            "_Z10FuncInterpPc" => Some(Self::FuncInterp),
             "_ZN13CClientExoApp21GetPlayerByPlayerNameE10CExoString" => Some(Self::GetPlayerByPlayerName),
             "_ZN13CClientExoApp23GetPlayerByCreatureNameE10CExoString" => Some(Self::GetPlayerByCreatureName),
             "_ZN21CClientExoAppInternal27UpdateMouseCursorAppearanceEi" => Some(Self::UpdateMouseCursorAppearance),
@@ -5863,6 +5866,7 @@ impl SymId {
             "SendChatTellId" => Some(Self::SendChatTellId),
             "SendChatParty" => Some(Self::SendChatParty),
             "SendChatDM" => Some(Self::SendChatDM),
+            "FuncInterp" => Some(Self::FuncInterp),
             "GetPlayerByPlayerName" => Some(Self::GetPlayerByPlayerName),
             "GetPlayerByCreatureName" => Some(Self::GetPlayerByCreatureName),
             "UpdateMouseCursorAppearance" => Some(Self::UpdateMouseCursorAppearance),
@@ -22381,6 +22385,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::SendChatDM);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), SendChatDMFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type FuncInterpFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
+    #[inline]
+    pub fn func_interp() -> Option<FuncInterpFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::FuncInterp);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), FuncInterpFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type GetPlayerByPlayerNameFn = unsafe extern "C" fn(isize, isize) -> isize;
     #[inline]
     pub fn get_player_by_player_name() -> Option<GetPlayerByPlayerNameFn> {
@@ -26277,6 +26287,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_send_chat_dm(&mut self, handler: fns::SendChatDMFn, priority: i32) -> *mut fns::SendChatDMFn {
         self.chain_sym(SymId::SendChatDM, handler as *const () as usize as isize, priority) as *mut fns::SendChatDMFn
+    }
+    pub unsafe fn install_func_interp(&mut self, handler: fns::FuncInterpFn) -> Option<fns::FuncInterpFn> {
+        let t = self.install_sym(SymId::FuncInterp, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::FuncInterpFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_func_interp(&mut self, handler: fns::FuncInterpFn, priority: i32) -> *mut fns::FuncInterpFn {
+        self.chain_sym(SymId::FuncInterp, handler as *const () as usize as isize, priority) as *mut fns::FuncInterpFn
     }
     pub unsafe fn install_get_player_by_player_name(&mut self, handler: fns::GetPlayerByPlayerNameFn) -> Option<fns::GetPlayerByPlayerNameFn> {
         let t = self.install_sym(SymId::GetPlayerByPlayerName, handler as *const () as usize as isize);

@@ -33,6 +33,19 @@ public static class ChatCommands
         return (ch, target, rest);
     }
 
+    /// <summary>Detect vanilla's leading <c>##</c> console-command prefix (<c>CGuiInGameChatPrompt::ParseChatString</c>)
+    /// and return the command payload after <c>##</c> (empty string for bare <c>##</c>).</summary>
+    public static bool TryParseConsole(string text, out string command)
+    {
+        if (!string.IsNullOrEmpty(text) && RustHost.ChatParseConsole(text, out int start, out int len))
+        {
+            command = len == 0 ? "" : text.Substring(start, len);
+            return true;
+        }
+        command = "";
+        return false;
+    }
+
     /// <summary>Off-device proof of the command grammar (surfaces in run-demo's cx.log).</summary>
     public static void SelfCheck(ExtenderLog log)
     {
@@ -59,6 +72,16 @@ public static class ChatCommands
         check.Expect(Parse("/tell \"A B\" hey") == (Channel.Tell, "A B", "hey"), "tell target with space");
         check.Expect(Parse("/t hi") == (Channel.Tell, null, "hi"), "tell without quotes = no target");
         check.Expect(Parse("/t \"\" hi") == (Channel.Tell, null, "\"\" hi"), "empty quotes = no target (close at 1, not >1)");
+
+        // Vanilla ## console prefix (CGuiInGameChatPrompt::ParseChatString)
+        check.Expect(TryParseConsole("##DebugMode 1", out string cc) && cc == "DebugMode 1", "## extracts console command");
+        check.Expect(TryParseConsole("## DebugMode 1", out cc) && cc == " DebugMode 1", "## preserves space after prefix for FuncInterp");
+        check.Expect(TryParseConsole("##", out cc) && cc == "", "bare ## matches with empty payload");
+        check.Expect(TryParseConsole("###foo", out cc) && cc == "#foo", "### strips only the leading ##");
+        check.Expect(!TryParseConsole("#DebugMode 1", out cc) && cc == "", "single # is not a console command");
+        check.Expect(!TryParseConsole(" ##DebugMode 1", out cc) && cc == "", "leading space before ## is plain chat");
+        check.Expect(!TryParseConsole("/s ##DebugMode 1", out cc) && cc == "", "slash before ## is not a console command");
+        check.Expect(!TryParseConsole("", out cc) && cc == "", "empty string is not a console command");
 
         log.Info(check.Ok ? "ChatCommands.SelfCheck PASS" : "ChatCommands.SelfCheck had FAILURES");
     }

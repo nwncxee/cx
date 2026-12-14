@@ -389,6 +389,36 @@ internal static class ChatWindowRegressions
             }
         }
 
+        // Submitting a vanilla ## console line intercepts before Send/AfterSubmit: leaves a non-sticky
+        // send channel untouched, clears the edit line, and keeps the command in history for Up-arrow recall.
+        {
+            bool prevTyping = ChatService.IsTyping;
+            ChatLayout? prevLayout = ChatService.UseLayout(null);
+            var prevHistory = ChatService.Edit.History;
+            string prevText = ChatService.Edit.Text;
+            try
+            {
+                var win = new ChatWindow(60, 40, 520, 300, new[] { new Tab("All", 0xffffffff) });
+                win.Active.StickyChannel = Channel.Talk;
+                win.SendChannel = Channel.Shout;
+                ChatService.UseLayout(new ChatLayout(win));
+                ChatService.IsTyping = true;
+                ChatService.Edit.Load("##DebugMode 1");
+                ChatService.CloseChat(true);
+                var hist = ChatService.Edit.History;
+                check.Expect(!ChatService.IsTyping && ChatService.Edit.Text == "" && win.SendChannel == Channel.Shout
+                             && hist.Count > 0 && hist[^1] == "##DebugMode 1",
+                    $"## submit leaves non-sticky Shout channel untouched and records history: typing={ChatService.IsTyping} ch={win.SendChannel}");
+            }
+            finally
+            {
+                ChatService.IsTyping = prevTyping;
+                ChatService.UseLayout(prevLayout);
+                ChatService.Edit.LoadHistory(prevHistory);
+                ChatService.Edit.Load(prevText);
+            }
+        }
+
         if (check.Ok) log.Info("ChatWindowRegressions.SelfCheck: passed");
     }
 }

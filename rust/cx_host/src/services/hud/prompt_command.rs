@@ -9,7 +9,6 @@ use crate::engine::engine_gen::views::{CGuiEdit, CGuiInGameChatPrompt};
 use crate::runtime::service::{HostContext, RustService};
 
 pub const ENTER_PRIORITY: i32 = 0;
-const CONSOLE_CHANNEL: u32 = 0x1000_0000;
 const MAX_LINE_BYTES: usize = 4096;
 
 pub type KnowsCb = unsafe extern "C" fn(ptr: *const u8, len: usize) -> u8;
@@ -129,44 +128,7 @@ pub fn echo(reply_utf8: &[u8]) {
 
     for line in reply_utf8.split(|&b| b == b'\n') {
         let exo = crate::platform::native::OwnedExoString::new(line);
-        #[cfg(target_os = "windows")]
-        {
-            type AppendWinFn = unsafe extern "C" fn(isize, isize, u32, u32, i32, *const u8);
-            let append: AppendWinFn = unsafe {
-                core::mem::transmute::<*const (), AppendWinFn>(
-                    core::ptr::with_exposed_provenance::<()>(append_addr as usize),
-                )
-            };
-            let resref = [0u8; 32];
-            unsafe { append(gui.ptr, exo.as_isize(), CONSOLE_CHANNEL, 0, 0, resref.as_ptr()) };
-            exo.drop_shell_only();
-        }
-        #[cfg(not(target_os = "windows"))]
-        {
-            #[repr(C)]
-            struct CResRef24 {
-                a: u64,
-                b: u64,
-                c: u64,
-            }
-            type AppendSysVFn = unsafe extern "C" fn(isize, isize, u32, u32, i32, CResRef24);
-            let append: AppendSysVFn = unsafe {
-                core::mem::transmute::<*const (), AppendSysVFn>(
-                    core::ptr::with_exposed_provenance::<()>(append_addr as usize),
-                )
-            };
-            unsafe {
-                append(
-                    gui.ptr,
-                    exo.as_isize(),
-                    CONSOLE_CHANNEL,
-                    0,
-                    0,
-                    CResRef24 { a: 0, b: 0, c: 0 },
-                )
-            };
-            drop(exo);
-        }
+        unsafe { super::chat::append_console_exo(gui.ptr, append_addr, exo) };
     }
 }
 

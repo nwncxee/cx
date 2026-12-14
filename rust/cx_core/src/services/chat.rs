@@ -48,6 +48,18 @@ pub const CH_FLAG_WHISPER: u32 = 0x008;
 pub const CH_FLAG_PARTY: u32 = 0x040;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const CH_FLAG_DM: u32 = 0x400;
+/// Console echo channel (`CGuiInGame::GUIINGAME_MESSAGE_CONSOLE`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const CH_FLAG_CONSOLE: u32 = 0x1000_0000;
+
+/// Maximum bytes forwarded to `FuncInterp(char*)` (strictly below its 16 KiB stack copy buffer).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_CONSOLE_CMD_BYTES: usize = 4096;
+/// Maximum reply bytes read back from `FuncInterp`'s static return buffer (`returnvalue`, 1 KiB).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MAX_CONSOLE_REPLY_BYTES: usize = 4096;
+/// Exact prefix vanilla `CGuiInGameChatPrompt::ParseChatString` prepends to `FuncInterp` output.
+pub const CONSOLE_REPLY_PREFIX: &[u8] = b"**Console**: ";
 
 /// Speech channels eligible for desktop notifications.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
@@ -679,6 +691,50 @@ pub const fn completer_step_index(idx: usize, len: usize, back: bool) -> usize {
     }
 }
 
+/// Whether a chat line begins with vanilla's `##` console prefix (`CGuiInGameChatPrompt::ParseChatString`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (len >= 2 && c0 == 0x23u16 && c1 == 0x23u16),
+))]
+pub const fn has_console_prefix(len: usize, c0: u16, c1: u16) -> bool {
+    len >= 2 && c0 == 0x23 && c1 == 0x23
+}
+
+/// Clamp a console command payload length to `MAX_CONSOLE_CMD_BYTES`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= MAX_CONSOLE_CMD_BYTES,
+        r <= raw_len,
+        raw_len <= MAX_CONSOLE_CMD_BYTES ==> r == raw_len,
+        raw_len > MAX_CONSOLE_CMD_BYTES ==> r == MAX_CONSOLE_CMD_BYTES,
+))]
+pub const fn clamp_console_cmd_len(raw_len: usize) -> usize {
+    if raw_len > MAX_CONSOLE_CMD_BYTES {
+        MAX_CONSOLE_CMD_BYTES
+    } else {
+        raw_len
+    }
+}
+
+/// Clamp a console reply payload length to `MAX_CONSOLE_REPLY_BYTES`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <= MAX_CONSOLE_REPLY_BYTES,
+        r <= raw_len,
+        raw_len <= MAX_CONSOLE_REPLY_BYTES ==> r == raw_len,
+        raw_len > MAX_CONSOLE_REPLY_BYTES ==> r == MAX_CONSOLE_REPLY_BYTES,
+))]
+pub const fn clamp_console_reply_len(raw_len: usize) -> usize {
+    if raw_len > MAX_CONSOLE_REPLY_BYTES {
+        MAX_CONSOLE_REPLY_BYTES
+    } else {
+        raw_len
+    }
+}
+
 // ============================================================================
 // UTF-16 & no_std math helpers (external to Verus)
 // ============================================================================
@@ -1154,6 +1210,42 @@ fn find_cmd_ws(s: &[u16], start: usize) -> Option<usize> {
     None
 }
 
+/// Parse a leading `##` console command prefix over UTF-16 code units, returning the command
+/// payload after `##` (which may be empty for bare `##`).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn parse_console_command_u16(text: &[u16]) -> Option<&[u16]> {
+    if text.len() >= 2 && has_console_prefix(text.len(), text[0], text[1]) {
+        Some(&text[2..])
+    } else {
+        None
+    }
+}
+
+/// Prepare a mutable, NUL-terminated, bounded engine-byte command buffer for `FuncInterp(char*)`.
+/// Stops at any interior NUL, caps at `MAX_CONSOLE_CMD_BYTES`, and always returns at least `[0]`
+/// so bare `##` never passes a null pointer into `FuncInterp`.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn prepare_console_cmd_bytes(raw: &[u8]) -> Vec<u8> {
+    let nul_pos = raw.iter().position(|&b| b == 0).unwrap_or(raw.len());
+    let take = clamp_console_cmd_len(nul_pos);
+    let mut out = Vec::with_capacity(take + 1);
+    out.extend_from_slice(&raw[..take]);
+    out.push(0);
+    out
+}
+
+/// Format raw engine-codepage reply bytes from `FuncInterp` as `"**Console**: <reply>"`,
+/// matching vanilla `CGuiInGameChatPrompt::ParseChatString`.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn format_console_reply_bytes(reply: &[u8]) -> Vec<u8> {
+    let nul_pos = reply.iter().position(|&b| b == 0).unwrap_or(reply.len());
+    let take = clamp_console_reply_len(nul_pos);
+    let mut out = Vec::with_capacity(CONSOLE_REPLY_PREFIX.len() + take);
+    out.extend_from_slice(CONSOLE_REPLY_PREFIX);
+    out.extend_from_slice(&reply[..take]);
+    out
+}
+
 /// Parse a leading channel slash-command over UTF-16 code units (`ChatCommands.Parse`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 pub fn parse_chat_command_u16(text: &[u16]) -> ParsedCommand {
@@ -1306,6 +1398,9 @@ pub fn classify_markup_u16(text: &[u16], out: &mut [u8]) {
     let n = text.len().min(out.len());
     for slot in &mut out[..n] {
         *slot = MARKUP_PLAIN;
+    }
+    if n >= 2 && has_console_prefix(n, text[0], text[1]) {
+        return;
     }
     let mut state = MARKUP_PLAIN;
     let mut i = if n > 0 && text[0] == b'/' as u16 {
@@ -2574,6 +2669,65 @@ mod tests {
         let mut cls = vec![0u8; m_in.len()];
         classify_markup_u16(&m_in, &mut cls);
         assert_eq!(cls, vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1]);
+
+        let con_in = u16s("##SetVar \"foo\" *bar* ((baz))");
+        let mut con_cls = vec![9u8; con_in.len()];
+        classify_markup_u16(&con_in, &mut con_cls);
+        assert!(con_cls.iter().all(|&c| c == MARKUP_PLAIN));
+
+        let single_hash = u16s("#*nods*");
+        let mut sh_cls = vec![0u8; single_hash.len()];
+        classify_markup_u16(&single_hash, &mut sh_cls);
+        assert_eq!(sh_cls, vec![0, 1, 1, 1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn console_prefix_and_buffer_cases() {
+        assert_eq!(
+            from_u16(parse_console_command_u16(&u16s("##DebugMode 1")).unwrap()),
+            "DebugMode 1"
+        );
+        assert_eq!(
+            from_u16(parse_console_command_u16(&u16s("## DebugMode 1")).unwrap()),
+            " DebugMode 1"
+        );
+        assert_eq!(
+            from_u16(parse_console_command_u16(&u16s("##")).unwrap()),
+            ""
+        );
+        assert_eq!(
+            from_u16(parse_console_command_u16(&u16s("###foo")).unwrap()),
+            "#foo"
+        );
+        assert!(parse_console_command_u16(&u16s("#DebugMode 1")).is_none());
+        assert!(parse_console_command_u16(&u16s(" ##DebugMode 1")).is_none());
+        assert!(parse_console_command_u16(&u16s("/s ##DebugMode 1")).is_none());
+        assert!(parse_console_command_u16(&u16s("")).is_none());
+
+        assert_eq!(prepare_console_cmd_bytes(b""), b"\0");
+        assert_eq!(prepare_console_cmd_bytes(b"dm_god"), b"dm_god\0");
+        assert_eq!(prepare_console_cmd_bytes(b"dm_god\0ignored"), b"dm_god\0");
+        let huge = vec![b'x'; MAX_CONSOLE_CMD_BYTES + 250];
+        let clamped = prepare_console_cmd_bytes(&huge);
+        assert_eq!(clamped.len(), MAX_CONSOLE_CMD_BYTES + 1);
+        assert_eq!(clamped[MAX_CONSOLE_CMD_BYTES], 0);
+        assert!(clamped[..MAX_CONSOLE_CMD_BYTES].iter().all(|&b| b == b'x'));
+
+        assert_eq!(format_console_reply_bytes(b""), b"**Console**: ");
+        assert_eq!(
+            format_console_reply_bytes(b"Entered Debug Mode"),
+            b"**Console**: Entered Debug Mode"
+        );
+        assert_eq!(
+            format_console_reply_bytes(b"ok\0tail"),
+            b"**Console**: ok"
+        );
+        let huge_reply = vec![b'r'; MAX_CONSOLE_REPLY_BYTES + 100];
+        let clamped_reply = format_console_reply_bytes(&huge_reply);
+        assert_eq!(
+            clamped_reply.len(),
+            CONSOLE_REPLY_PREFIX.len() + MAX_CONSOLE_REPLY_BYTES
+        );
     }
 
     #[test]

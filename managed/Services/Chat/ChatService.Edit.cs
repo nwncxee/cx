@@ -231,6 +231,12 @@ public sealed unsafe partial class ChatService
                 // job is putting the handler's answer, if any, in front of the player.
                 if (reply != null) EchoLocal(reply);
             }
+            else if (!string.IsNullOrEmpty(text) && ChatCommands.TryParseConsole(text, out string consoleCmd))
+            {
+                // Vanilla ParseChatString ## console prefix: run through FuncInterp and echo via
+                // AppendToMsgBuffer (GUIINGAME_MESSAGE_CONSOLE). Never falls through to Send().
+                RustHost.ChatRunConsole(consoleCmd);
+            }
             else if (_layout?.Focused is ChatWindow win && !string.IsNullOrEmpty(text))
             {
                 var (switchTo, tellTarget, rest) = ChatCommands.Parse(text);
