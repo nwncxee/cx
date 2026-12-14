@@ -157,6 +157,8 @@ internal static partial class FluidWater
     internal const string ShdObsVs = "cx_flobs_v";
     internal const string ShdObsFs = "cx_flobs_f";
     internal const string ShdObsCs = "cx_flobs_cs";
+    internal const string ShdObsDiffCs = "cx_flobs_diff_cs";
+    internal const string ShdObsApplyCs = "cx_flobs_up_cs";
     internal const string ShdFlowIterCs = "cx_flflow_it_cs";
     internal const string ShdFlowGradCs = "cx_flflow_gr_cs";
     internal const string ShdRipCs = "cx_flrip_cs";

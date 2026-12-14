@@ -174,6 +174,14 @@ pub const OBS_WALL_SLICE_MIN_STRIDE: u32 = 3;
 pub const OBS_WALL_SLICE_MAX_STRIDE: u32 = 64;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const OBS_WALL_SLICE_MAX_STEPS: u32 = 2_048;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_OPENNESS_DIFF_SWEEPS: u32 = 48;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_OPENNESS_DIFF_RAW_MAX_Q: u32 = 1_023;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_OPENNESS_DIFF_MASK_MAX: u32 = 15;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_OPENNESS_DIFF_META_MAX: u32 = 16_384;
 
 pub const OBS_SLAB_ABOVE_M: f32 = 0.60;
 pub const OBS_WALL_SLICE_Z_EPS_M: f32 = 0.02;
@@ -546,6 +554,27 @@ verus! {
                     && ((((low | (wet_q << 4u32)) | (top_q << 10u32)) & WET_EXT2_BASE_MASK) == low)
                     && (((((low | (wet_q << 4u32)) | (top_q << 10u32)) >> 4u32) & WET_QUANT_MAX) == wet_q)
                     && (((((low | (wet_q << 4u32)) | (top_q << 10u32)) >> 10u32) & WET_TOP_Z_MAX) == top_q)
+                )
+        ) by (bit_vector);
+    }
+
+    proof fn lemma_pack_openness_diff_meta(raw_q: u32, mask4: u32)
+        requires
+            raw_q <= OBS_OPENNESS_DIFF_RAW_MAX_Q,
+            mask4 <= OBS_OPENNESS_DIFF_MASK_MAX,
+        ensures
+            ((raw_q << 4u32) | mask4) + 1u32 >= 1u32,
+            ((raw_q << 4u32) | mask4) + 1u32 <= OBS_OPENNESS_DIFF_META_MAX,
+            (((raw_q << 4u32) | mask4) >> 4u32) == raw_q,
+            (((raw_q << 4u32) | mask4) & OBS_OPENNESS_DIFF_MASK_MAX) == mask4,
+    {
+        assert(
+            (raw_q <= OBS_OPENNESS_DIFF_RAW_MAX_Q && mask4 <= OBS_OPENNESS_DIFF_MASK_MAX)
+                ==> (
+                    ((((raw_q << 4u32) | mask4) + 1u32) >= 1u32)
+                    && ((((raw_q << 4u32) | mask4) + 1u32) <= OBS_OPENNESS_DIFF_META_MAX)
+                    && ((((raw_q << 4u32) | mask4) >> 4u32) == raw_q)
+                    && ((((raw_q << 4u32) | mask4) & OBS_OPENNESS_DIFF_MASK_MAX) == mask4)
                 )
         ) by (bit_vector);
     }
@@ -2466,6 +2495,45 @@ pub fn pack_fluid_flow_params(
 
 // ---- Verus-verified 3D waterline wall-slice encoder & supercover DDA rasterizer ----
 
+/// Verified full Red+Black SOR sweep count for wet-only screened-Poisson wave diffraction
+/// (`cx_flobs_diff_cs.glsl`) over the obstacle clipmap. Each sweep performs two half-steps
+/// (red then black), so `1 + 2 * sweeps` dispatches always terminate symmetrically on `FlowPotB`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(sweeps =>
+    ensures
+        sweeps >= 24 && sweeps <= 64,
+        grid_size == FLOW_FIELD_SIZE ==> sweeps == OBS_OPENNESS_DIFF_SWEEPS,
+))]
+pub fn fluid_openness_diff_sweeps(grid_size: u32) -> u32 {
+    if grid_size <= 64 {
+        32
+    } else if grid_size <= 128 {
+        OBS_OPENNESS_DIFF_SWEEPS
+    } else {
+        64
+    }
+}
+
+/// Pack quantized raw openness (`0..=1023`) and symmetric 4-neighbor wet-passage bitmask
+/// (`0..=15`) into an exact float32 integer `1..=16384` for `cx_flobs_diff_cs.glsl` (`RG32F.g`),
+/// leaving `0` for pass-0 seed and `>= 32768` for the dry-cell sentinel while sign encodes parity.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(packed =>
+    requires
+        raw_q <= OBS_OPENNESS_DIFF_RAW_MAX_Q,
+        mask4 <= OBS_OPENNESS_DIFF_MASK_MAX,
+    ensures
+        packed >= 1 && packed <= OBS_OPENNESS_DIFF_META_MAX,
+        (((packed - 1) as u32) >> 4u32) == raw_q,
+        (((packed - 1) as u32) & OBS_OPENNESS_DIFF_MASK_MAX) == mask4,
+))]
+pub fn pack_openness_diff_meta(raw_q: u32, mask4: u32) -> u32 {
+    let payload = (raw_q << 4u32) | mask4;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        lemma_pack_openness_diff_meta(raw_q, mask4);
+    }
+    payload + 1u32
+}
+
 /// Validate that a solid mesh vertex stride in floats can safely read `px, py, pz` (`[0..=2]`).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
     ensures
@@ -3755,5 +3823,23 @@ mod tests {
         assert_eq!(mask[32 * (grid as usize) + 48], 60);
         // Mid-channel between cliff and pier remains completely clear.
         assert_eq!(mask[32 * (grid as usize) + 34], 0);
+    }
+
+    #[test]
+    fn openness_diffraction_sweeps_and_meta_pack_round_trip() {
+        assert_eq!(fluid_openness_diff_sweeps(64), 32);
+        assert_eq!(fluid_openness_diff_sweeps(128), 48);
+        assert_eq!(fluid_openness_diff_sweeps(256), 64);
+
+        for raw_q in [0u32, 1, 511, 1_023] {
+            for mask4 in 0u32..=15 {
+                let packed = pack_openness_diff_meta(raw_q, mask4);
+                assert!((1..=OBS_OPENNESS_DIFF_META_MAX).contains(&packed));
+                assert_eq!((packed as f32) as u32, packed, "must stay exact in float32");
+                let payload = packed - 1;
+                assert_eq!(payload >> 4, raw_q);
+                assert_eq!(payload & 15, mask4);
+            }
+        }
     }
 }

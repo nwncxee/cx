@@ -140,28 +140,32 @@ void main()
         wallEdge = max(wallEdge, subEdge);
     }
 
-    // ---- 8-Direction Basin Confinement, Wind Fetch & Basin Depth (0.00 ms runtime; baked on capture) ----
-    // Step at 1.0 texel per step (0.25 m at 128 m span, 60 steps = 15 m per ray) so rays never skip
-    // across 1-texel 4-connected vertical walls (ship hulls, bridge piers, stone quays).
-    // Gate wave openness on basin-wide depth (avgDepth / maxRayDepth) rather than per-texel localDepth
-    // so shallow fountains and wading pools stay calm while deep harbor swells heave freely right up
-    // and down quay walls, ship hulls, and rocky shores without pinning or glueing onto walls.
+    // ---- 16-Direction Smooth Angular Fetch & Basin Depth (0.00 ms runtime; baked on capture) ----
+    // Cast 16 evenly spaced rays (22.5 deg apart, 1.0 texel/step = 0.25 m, 60 steps = 15 m/ray)
+    // and integrate smoothly across all 8 opposing axes (avoiding brittle order-statistic jumps
+    // that carve sharp 45-degree polygons between docked ships and piers). The subsequent wet-only
+    // Red-Black SOR diffraction pass (cx_flobs_diff_cs) propagates open-harbor wave energy smoothly
+    // around corners and into connected slips while keeping enclosed fountains and inland creeks calm.
     float localDepth = (solidD > 1e-4) ? max(waterZ - solidZ, 0.0) : CX_FL_OBS_Z_BELOW;
-    const vec2 dirs[8] = vec2[8](
-        vec2( 1.0,  0.0), vec2( 0.7071068,  0.7071068),
-        vec2( 0.0,  1.0), vec2(-0.7071068,  0.7071068),
-        vec2(-1.0,  0.0), vec2(-0.7071068, -0.7071068),
-        vec2( 0.0, -1.0), vec2( 0.7071068, -0.7071068)
+    const vec2 dirs[16] = vec2[16](
+        vec2( 1.0000000,  0.0000000), vec2( 0.9238795,  0.3826834),
+        vec2( 0.7071068,  0.7071068), vec2( 0.3826834,  0.9238795),
+        vec2( 0.0000000,  1.0000000), vec2(-0.3826834,  0.9238795),
+        vec2(-0.7071068,  0.7071068), vec2(-0.9238795,  0.3826834),
+        vec2(-1.0000000,  0.0000000), vec2(-0.9238795, -0.3826834),
+        vec2(-0.7071068, -0.7071068), vec2(-0.3826834, -0.9238795),
+        vec2( 0.0000000, -1.0000000), vec2( 0.3826834, -0.9238795),
+        vec2( 0.7071068, -0.7071068), vec2( 0.9238795, -0.3826834)
     );
     float mPerTex = max(uFlObsBounds.z, 1.0) / CX_FL_OBS_RES;
     const int maxSteps = 60; // 15.0 m per ray (30.0 m full span at 0.25 m/texel)
-    float clearM[8];
+    float clearM[16];
     float maxFetch = 0.0;
     float depthSum = localDepth;
     float depthCount = 1.0;
     float maxRayDepth = localDepth;
 
-    for (int r = 0; r < 8; r++)
+    for (int r = 0; r < 16; r++)
     {
         vec2 stepTex = dirs[r];
         float dist = float(maxSteps) * mPerTex;
@@ -190,26 +194,22 @@ void main()
         maxFetch = max(maxFetch, dist);
     }
 
-    // Compute the 4 opposing-axis diameters and sort them (s0 <= s1 <= s2 <= s3).
-    // Using a blend of s1 and s2 cleanly separates tight creeks/ponds (3 of 4 axes <= 3.5..5.5 m)
-    // from columns/bridge piers/quay corners in open harbors (2-3 axes >= 14..30 m)!
-    float sp0 = clearM[0] + clearM[4];
-    float sp1 = clearM[1] + clearM[5];
-    float sp2 = clearM[2] + clearM[6];
-    float sp3 = clearM[3] + clearM[7];
-    float t;
-    if (sp0 > sp1) { t = sp0; sp0 = sp1; sp1 = t; }
-    if (sp2 > sp3) { t = sp2; sp2 = sp3; sp3 = t; }
-    if (sp0 > sp2) { t = sp0; sp0 = sp2; sp2 = t; }
-    if (sp1 > sp3) { t = sp1; sp1 = sp3; sp3 = t; }
-    if (sp1 > sp2) { t = sp1; sp1 = sp2; sp2 = t; }
-    float effSpan = sp1 * 0.35 + sp2 * 0.65;
+    // Smooth continuous angular integration over all 8 opposing-axis diameters:
+    // keeps <= 4 m enclosed creeks and <= 5 m fountains near 0 while open harbors score 1.0
+    // with no discontinuous corner jump when a single ray clears a dock or ship hull.
+    float axOpenSum = 0.0;
+    for (int a = 0; a < 8; a++)
+    {
+        float spanM = clearM[a] + clearM[a + 8];
+        axOpenSum += smoothstep(5.0, 14.0, spanM);
+    }
+    float meanAxisOpen = axOpenSum * 0.125;
 
     float avgDepth = depthSum / max(depthCount, 1.0);
     float basinDepth = mix(avgDepth, maxRayDepth, 0.35);
     float basinDepthOpen = smoothstep(0.65, 1.85, basinDepth);
 
-    float widthOpen = smoothstep(4.2, 13.5, effSpan);
+    float widthOpen = smoothstep(0.28, 0.72, meanAxisOpen);
     float fetchOpen = smoothstep(4.5, 14.5, maxFetch);
     float openness = clamp(widthOpen * (0.35 + 0.65 * fetchOpen) * basinDepthOpen, 0.0, 1.0);
 

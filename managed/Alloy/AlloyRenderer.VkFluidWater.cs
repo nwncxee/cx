@@ -58,7 +58,7 @@ public sealed unsafe partial class AlloyRenderer
         public int FlowLoc = -1, FlowTuneLoc = -1;
         public readonly Dictionary<string, TexId> FlowMapCache = new(StringComparer.OrdinalIgnoreCase);
 
-        public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, FlowIterCs, FlowGradCs, RipCs, WetCs, PartCs;
+        public VkDefStage? FftInitCs, FftSpecCs, FftHCs, FftVCs, FftPackCs, ObsCs, ObsDiffCs, ObsApplyCs, FlowIterCs, FlowGradCs, RipCs, WetCs, PartCs;
         public VkProg? PartProg;
         public PipelineId PartPipe;
         public int PartVpLoc = -1, PartViewLoc = -1, PartCamRightLoc = -1, PartCamUpLoc = -1;
@@ -80,7 +80,7 @@ public sealed unsafe partial class AlloyRenderer
         public ImageId SolidDep, WaterDep, WallSlice, Obstacle;
         public ImageId FlowPotA, FlowPotB, FlowField;
         public int ObsSize, ObsMoves, FlowMoves;
-        public bool ObsFailed, ObsSolidFailed, FlowFailed;
+        public bool ObsFailed, ObsSolidFailed, ObsDiffFailed, FlowFailed;
         public readonly PipelineId[] ObsPipes = new PipelineId[MeshArena.Formats];
         public readonly PipelineId[] ObsSolidPipes = new PipelineId[MeshArena.Formats];
         public VkProg? ObsDepthProg, ObsSolidProg;
@@ -151,6 +151,8 @@ public sealed unsafe partial class AlloyRenderer
         VkDefStageFree(vk, ref s.FftVCs);
         VkDefStageFree(vk, ref s.FftPackCs);
         VkDefStageFree(vk, ref s.ObsCs);
+        VkDefStageFree(vk, ref s.ObsDiffCs);
+        VkDefStageFree(vk, ref s.ObsApplyCs);
         VkDefStageFree(vk, ref s.FlowIterCs);
         VkDefStageFree(vk, ref s.FlowGradCs);
         VkDefStageFree(vk, ref s.RipCs);
@@ -173,6 +175,7 @@ public sealed unsafe partial class AlloyRenderer
         s.FftFailed = false;
         s.ObsFailed = false;
         s.ObsSolidFailed = false;
+        s.ObsDiffFailed = false;
         s.FlowFailed = false;
         s.SimFailed = false;
         s.WetFailed = false;
@@ -753,6 +756,16 @@ public sealed unsafe partial class AlloyRenderer
                 log.Always("AlloyRenderer: vk fluid obstacle compute stage did not build (logged above) -- obstacle heightmap skipped");
             }
         }
+        if (!s.ObsDiffFailed && (s.ObsDiffCs == null || s.ObsApplyCs == null))
+        {
+            s.ObsDiffCs ??= VkDefBuild(vk, FluidWater.ShdObsDiffCs, null, "vk fluid obs diffuse", log);
+            s.ObsApplyCs ??= VkDefBuild(vk, FluidWater.ShdObsApplyCs, null, "vk fluid obs apply", log);
+            if (s.ObsDiffCs == null || s.ObsApplyCs == null)
+            {
+                s.ObsDiffFailed = true;
+                log.Always("AlloyRenderer: vk fluid openness diffraction compute stages did not build (logged above) -- raw 16-ray openness active");
+            }
+        }
         if (!s.FlowFailed && (s.FlowIterCs == null || s.FlowGradCs == null))
         {
             s.FlowIterCs ??= VkDefBuild(vk, FluidWater.ShdFlowIterCs, null, "vk fluid flow iter", log);
@@ -1322,12 +1335,47 @@ public sealed unsafe partial class AlloyRenderer
         VkFluidBindCompute(cl, s.ObsCs, s, c, curUboOff, blockBytes, default, s.Obstacle);
         cl.Dispatch(obsGroups, obsGroups);
         cl.ReadImages([s.Obstacle]);
+        s.Area.Current.ObsCaptured = true;
+
+        // 5. Wet-only screened-Poisson wave diffraction over openness (erases angular corner shadows
+        //    and lets open-harbor swells diffract smoothly into docked boat slips without wall leaks).
+        if (!s.ObsDiffFailed && s.ObsDiffCs != null && s.ObsApplyCs != null
+            && !s.FlowPotA.IsNull && !s.FlowPotB.IsNull)
+            VkFluidDiffuseOpenness(cl, s, c, curUboOff, blockBytes, obsGroups);
+
         cl.EndLabel();
 
-        s.Area.Current.ObsCaptured = true;
         FluidWater.SetObstacleReady(true);
         if (retryNextFrame)
             FluidWater.MarkObstacleDirty();
+    }
+
+    /// <summary>Diffuse wet-only basin openness via Red-Black SOR on <c>FlowPotA/B</c> (128x128 RG32F) and
+    /// upsample with line-of-sight wall checks back into <c>s.Obstacle.b</c> (runs only on obstacle capture).</summary>
+    private static void VkFluidDiffuseOpenness(CommandList cl, VkFluidWaterState s, VkColourState c,
+                                               long uboOffset, int uboBytes, int obsGroups)
+    {
+        int sweeps = RustHost.FluidWaterOpennessDiffSweeps(FluidWater.FlowFieldSize);
+        int passes = sweeps * 2 + 1;
+        int diffGroups = FluidWater.FlowFieldSize / 16;
+
+        cl.ClearImage(s.FlowPotA);
+        cl.ReadImages([s.FlowPotA]);
+
+        cl.SetPipeline(s.ObsDiffCs!.Pipe);
+        for (int k = 0; k < passes; k++)
+        {
+            ImageId rd = (k & 1) == 0 ? s.FlowPotA : s.FlowPotB;
+            ImageId wr = (k & 1) == 0 ? s.FlowPotB : s.FlowPotA;
+            VkFluidBindCompute(cl, s.ObsDiffCs, s, c, uboOffset, uboBytes, default, wr, readFlow: rd);
+            cl.Dispatch(diffGroups, diffGroups);
+            cl.ReadImages([wr]);
+        }
+
+        cl.SetPipeline(s.ObsApplyCs!.Pipe);
+        VkFluidBindCompute(cl, s.ObsApplyCs, s, c, uboOffset, uboBytes, default, s.Obstacle, readFlow: s.FlowPotB);
+        cl.Dispatch(obsGroups, obsGroups);
+        cl.ReadImages([s.Obstacle]);
     }
 
     /// <summary>Merge cached area water boxes into distinct elevation bands and supercover-rasterize every

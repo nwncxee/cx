@@ -718,16 +718,24 @@ internal static partial class FluidWater
         check.Expect(hullStamped >= 32 && atHull == 80 && openCell == 0,
             $"vertical ship hull slices at exact waterline x=6 (stamped={hullStamped}, atHull={atHull}, open={openCell})");
 
-        // 2. Pin shader contracts for 3D waterline capture and wall anti-glueing.
+        // 2. Pin shader contracts for 3D waterline capture, wave diffraction openness, and wall anti-glueing.
+        check.Expect(RustHost.FluidWaterOpennessDiffSweeps(FlowFieldSize) == 48,
+            $"FluidWaterOpennessDiffSweeps(128) returns 48 full Red-Black SOR sweeps (got {RustHost.FluidWaterOpennessDiffSweeps(FlowFieldSize)})");
         string obsFs = ShaderSource.Get(ShdObsFs + ".glsl");
         string obsCs = ShaderSource.Get(ShdObsCs + ".glsl");
+        string obsDiffCs = ShaderSource.Get(ShdObsDiffCs + ".glsl");
+        string obsApplyCs = ShaderSource.Get(ShdObsApplyCs + ".glsl");
         string waterVs = ShaderSource.Get(ShdWaterVs + ".glsl");
         string waterFs = ShaderSource.Get(ShdWaterFs + ".glsl");
         string ripCs = ShaderSource.Get(ShdRipCs + ".glsl");
         check.Expect(obsFs.Contains("CX_FL_OBS_SLAB_ABOVE") && obsFs.Contains("CxDiffuse("),
             "cx_flobs_f discards overhead geometry above local waterZ and alpha-tests Cutout draws");
-        check.Expect(obsCs.Contains("uFlWallSlice") && !obsCs.Contains("localDepthOpen"),
-            "cx_flobs_cs merges uFlWallSlice and gates wave openness by basin depth rather than per-texel wall-glueing localDepthOpen");
+        check.Expect(obsCs.Contains("uFlWallSlice") && !obsCs.Contains("localDepthOpen") && obsCs.Contains("meanAxisOpen"),
+            "cx_flobs_cs merges uFlWallSlice, uses smooth 16-ray angular openness, and drops per-texel localDepthOpen");
+        check.Expect(obsDiffCs.Contains("CxDiffEdgeOpen") && obsDiffCs.Contains("CX_FL_DIFF_OMEGA"),
+            "cx_flobs_diff_cs solves wet-only Red-Black SOR wave diffraction with symmetric 0.25m wall-barrier checks");
+        check.Expect(obsApplyCs.Contains("CxApplyLosWet") && obsApplyCs.Contains("uFlObsIO"),
+            "cx_flobs_up_cs upsamples diffused openness with line-of-sight wall checks into uFlObsIO");
         check.Expect(!waterVs.Contains("return 0.15;") && waterVs.Contains("ring1"),
             "cx_flwater_vs inherits adjacent wet basin openness on dry-side wall vertices instead of pinning at 0.15");
         check.Expect(waterFs.Contains("rawDepth * rayZScale"),

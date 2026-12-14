@@ -11,7 +11,8 @@ use cx_core::alloy::sims::fluid_water::{
     FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
     MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, OBS_WALL_SLICE_RES, QualitySpec, SubdivWaterVert,
     WaterSliceBand, WetObjectStepOut, camera_submerge_frac_milli, camera_underwater_active,
-    count_subdiv_water_verts, fluid_flow_solver_iters, pack_fluid_flow_params,
+    count_subdiv_water_verts, fluid_flow_solver_iters, fluid_openness_diff_sweeps,
+    pack_fluid_flow_params,
     pack_wet_ext2_y_f32, quality_spec, rasterize_waterline_slice_mesh, step_camera_lens_wet,
     step_wet_object_f32, subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
     ubo_slice_offset, ubo_slice_stride, underwater_audio_muffle_milli, wall_slice_stride_valid,
@@ -415,6 +416,12 @@ pub extern "C" fn cx_fluid_underwater_audio_muffle_milli(submerge_frac_milli: u3
 #[unsafe(no_mangle)]
 pub extern "C" fn cx_fluid_flow_solver_iters(grid_size: u32) -> u32 {
     fluid_flow_solver_iters(grid_size)
+}
+
+/// Verified full Red+Black SOR sweep count for wet-only wave diffraction openness smoothing.
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_fluid_water_openness_diff_sweeps(grid_size: u32) -> u32 {
+    fluid_openness_diff_sweeps(grid_size)
 }
 
 /// Sanitize and pack MTR `cx_fluid_*` parameters into shader-ready `uFlFlow` and `uFlFlowTune`.
@@ -986,6 +993,7 @@ mod tests {
                 1
             );
             assert_eq!(cx_fluid_flow_solver_iters(128), 96);
+            assert_eq!(cxrs_fluid_water_openness_diff_sweeps(128), 48);
             assert_eq!(flow_out.flow, [0.0, -1.0, 2.0, 0.0]);
             assert!((flow_out.tune[0] - 0.65).abs() < 1e-5);
             assert!((flow_out.tune[1] - 1.3).abs() < 1e-5);

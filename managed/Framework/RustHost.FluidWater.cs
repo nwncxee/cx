@@ -287,6 +287,9 @@ public static unsafe partial class RustHost
     private static extern uint cx_fluid_flow_solver_iters(uint gridSize);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_openness_diff_sweeps(uint gridSize);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cx_fluid_pack_flow_params(
         float dx,
         float dy,
@@ -588,6 +591,10 @@ public static unsafe partial class RustHost
     /// <summary>Verified even Jacobi iteration count for the 2D Laplace channel-flow solver.</summary>
     internal static int FluidWaterFlowSolverIters(int gridSize)
         => (int)cx_fluid_flow_solver_iters((uint)Math.Max(gridSize, 1));
+
+    /// <summary>Verified full Red+Black SOR sweep count for wet-only wave diffraction openness smoothing.</summary>
+    internal static int FluidWaterOpennessDiffSweeps(int gridSize)
+        => (int)cxrs_fluid_water_openness_diff_sweeps((uint)Math.Max(gridSize, 1));
 
     /// <summary>Sanitize and pack developer-authored <c>cx_fluid_*</c> MTR parameters via Verus-verified Rust.</summary>
     internal static CxFluidFlowParams FluidWaterPackFlowParams(
