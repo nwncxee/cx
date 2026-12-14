@@ -38,6 +38,13 @@ internal static class EnvProbe
     /// <summary>World point the live cube was captured from: the parallax correction's centre, and the one the
     /// "has the player walked out of this probe" test measures from.</summary>
     internal static Vector3 Origin => _area.Current.Origin;
+    private sealed class ProbeRevokeState { public int Gen; }
+    private static readonly ProbeRevokeState _revoke = new();
+
+    /// <summary>Monotonic counter bumped by <see cref="Revoke"/> and <see cref="Forget"/> so an in-progress
+    /// multi-frame Vulkan probe slice detects invalidation immediately.</summary>
+    internal static int RevokeGen => _revoke.Gen;
+
     /// <summary>Captures this session -- the [alloy] line prints it, and a number that climbs with the frame
     /// count is the failure this ticket's third acceptance criterion is about.</summary>
     internal static int Captures { get; private set; }
@@ -129,8 +136,14 @@ internal static class EnvProbe
                          "the SH9 block's two bindings match the C# side");
 
             ReadyForCheck(true);
+            int revBefore = RevokeGen;
             Revoke();
-            check.Expect(!Ready, "the world edge drops the cube's freshness, so a new area recaptures");
+            check.Expect(!Ready && RevokeGen == revBefore + 1, "the world edge drops the cube's freshness and bumps RevokeGen");
+            int capBefore = Captures;
+            var sliceOrigin = new Vector3(12f, 34f, 56f);
+            CommitVkSlice(sliceOrigin, 200, 300f);
+            check.Expect(Ready && Origin == sliceOrigin && Captures == capBefore + 1, "CommitVkSlice publishes origin and readiness atomically");
+            Revoke();
             _area.Reset();
             bool early = LightsSettled(5);
             for (int i = 0; i < 58; i++) LightsSettled(5);
@@ -166,12 +179,15 @@ internal static class EnvProbe
         return n;
     }
 
+    /// <summary>Clamp a capture far plane to the minimum multiple of <see cref="FaceNear"/>.</summary>
+    internal static float ClampFar(float far) => far > FaceNear * 4f ? far : FaceNear * 4f;
+
     /// <summary>Open a capture: latch what this one is of, with the cube and the faces the caller's.</summary>
     internal static void BeginVk(Vector3 eye, int frame, float far)
     {
         ref EnvProbeArea a = ref _area.Current;
         a.Origin = eye; _lastFrame = frame;
-        _far = far > FaceNear * 4f ? far : FaceNear * 4f;
+        _far = ClampFar(far);
         a.Ready = false;
         Mips = MipsOf(Size);
     }
@@ -179,6 +195,23 @@ internal static class EnvProbe
     /// <summary>Face <paramref name="face"/>'s exactly-90&deg; view-projection: the same face basis the shadow
     /// cubes render and sample with, so the reflection vector round-trips.</summary>
     internal static Matrix4x4 FaceVp(int face) => ShadowMath.PointLightFaceViewProj(Origin, face, FaceNear, _far);
+
+    /// <summary>Face <paramref name="face"/>'s view-projection for an explicit origin and far plane (used by
+    /// time-sliced live Vulkan captures while the previous published probe remains readable at <see cref="Origin"/>).</summary>
+    internal static Matrix4x4 FaceVpAt(Vector3 origin, int face, float far)
+        => ShadowMath.PointLightFaceViewProj(origin, face, FaceNear, ClampFar(far));
+
+    /// <summary>Publish a completed time-sliced Vulkan capture without ever clearing <see cref="Ready"/> while
+    /// faces were rendering into the private scratch cube.</summary>
+    internal static void CommitVkSlice(Vector3 origin, int frame, float far)
+    {
+        ref EnvProbeArea a = ref _area.Current;
+        a.Origin = origin;
+        _lastFrame = frame;
+        _far = ClampFar(far);
+        Mips = MipsOf(Size);
+        EndVk();
+    }
 
     /// <summary>Close a capture whose prefilter and SH9 the caller recorded: published. No readback -- the
     /// capture's stages clamp a non-finite colour to zero before it reaches the chain.</summary>
@@ -192,10 +225,18 @@ internal static class EnvProbe
     }
 
     /// <summary>A device edge: the cube went with the device, so the next capture builds a fresh one.</summary>
-    internal static void Forget() => _area.Reset();
+    internal static void Forget()
+    {
+        _revoke.Gen++;
+        _area.Reset();
+    }
 
     /// <summary>The world edge or explicit recapture trigger: drop freshness and settle state so a new probe captures.</summary>
-    internal static void Revoke() => _area.Reset();
+    internal static void Revoke()
+    {
+        _revoke.Gen++;
+        _area.Reset();
+    }
 
     /// <summary>Sets <see cref="Ready"/> as a capture would leave it, for a self-check that puts it back after.</summary>
     internal static void ReadyForCheck(bool ready) => _area.Current.Ready = ready;

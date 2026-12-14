@@ -85,7 +85,7 @@ internal static class MemorySettle
     {
         public long Next, SettledAt, PeriodAt, TrimmedSlack;
         public Thread? Watcher;
-        public volatile bool CanCompact = true, CompactPending, TrimPending;
+        public volatile bool CanCompact = true, CompactPending, TrimPending, DropCachesPending;
         /// <summary>Set by <see cref="Watch"/> to ask <see cref="Frame"/> for temporary <see cref="GCLatencyMode.Interactive"/>.</summary>
         public volatile bool RelaxLatency;
         /// <summary>Set by <see cref="Frame"/> once <see cref="GCSettings.LatencyMode"/> is <see cref="GCLatencyMode.Interactive"/>.</summary>
@@ -154,6 +154,11 @@ internal static class MemorySettle
             catch (Exception) { s.Mode = want; }
         }
         s.LatencyRelaxed = s.Mode == GCLatencyMode.Interactive;
+        if (s.DropCachesPending)
+        {
+            s.DropCachesPending = false;
+            dropCaches();
+        }
         bool pending = canCompact && s.CompactPending;
         if (now < s.Next)
         {
@@ -189,6 +194,14 @@ internal static class MemorySettle
 
     /// <summary>Pure: the managed heap has grown far enough past <paramref name="floor"/> to collect mid-load.</summary>
     internal static bool LoadDue(long floor, long now) => now - floor >= LoadGrowthBytes;
+
+    /// <summary>Pure: updated Tier 2 hard-ceiling baseline after a Tier 1 soft background Gen2 attempt.
+    /// When the background Gen2 GC actually completed (<paramref name="softFinished"/>), <paramref name="after"/>
+    /// reflects the true surviving live working set (e.g. newly loaded area models/meshes), so advancing
+    /// <paramref name="hardFloor"/> prevents a spurious blocking compaction freeze 250 ms later; when it timed out,
+    /// <paramref name="hardFloor"/> stays pinned so Tier 2 compaction remains the backstop.</summary>
+    internal static long NextHardFloor(long hardFloor, long after, bool softFinished)
+        => softFinished ? after : Math.Min(hardFloor, after);
 
     /// <summary>Pure: classifies in-play managed growth and host memory pressure into no action, a Tier 1
     /// non-blocking background Gen2 GC, or a Tier 2 hard-ceiling compaction.</summary>
@@ -390,6 +403,7 @@ internal static class MemorySettle
                 Compact();
                 long after = GC.GetTotalMemory(false);
                 hardFloor = softFloor = after;
+                s.DropCachesPending = true;
                 ResetRssPeak(Environment.WorkingSet, ref rssPeak, ref managedAtRssPeak, ref totalHeldAtRssPeak);
                 log?.Info($"MemorySettle: mid-load collection, managed {now / MiB} -> {after / MiB} MiB in {(Stopwatch.GetTimestamp() - t0) * 1000 / freq} ms");
                 continue;
@@ -468,7 +482,8 @@ internal static class MemorySettle
                     lastSoftDoneTick = tickNow;
                     long after = GC.GetTotalMemory(false);
                     softFloor = after;
-                    hardFloor = Math.Min(hardFloor, after);
+                    hardFloor = NextHardFloor(hardFloor, after, finished);
+                    if (finished) s.DropCachesPending = true;
                     ResetRssPeak(Environment.WorkingSet, ref rssPeak, ref managedAtRssPeak, ref totalHeldAtRssPeak);
                     long elapsedMs = (tickNow - softStartTick) * 1000 / freq;
                     log?.Info($"MemorySettle: soft bg-gc ({softReason}{(timedOut && !finished ? ", timeout" : "")}), managed {softBeforeBytes / MiB} -> {after / MiB} MiB in {elapsedMs} ms");
@@ -487,6 +502,7 @@ internal static class MemorySettle
                 Compact();
                 long after = GC.GetTotalMemory(false);
                 hardFloor = softFloor = after;
+                s.DropCachesPending = true;
                 long doneTick = Stopwatch.GetTimestamp();
                 lastSoftDoneTick = doneTick;
                 if (OperatingSystem.IsLinux())
@@ -615,6 +631,14 @@ internal static class MemorySettle
         const string psi = "some avg10=1.23 avg60=0.45 avg300=0.12 total=987654\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=100\n";
         check.Expect(ParsePsiSomeTotalUs(psi) == 987654L, "ParsePsiSomeTotalUs misread /proc/pressure/memory");
         check.Expect(ParsePsiSomeTotalUs("full avg10=0.00 total=100\n") == -1L, "ParsePsiSomeTotalUs did not return -1 without some line");
+
+        // NextHardFloor: a completed background Gen2 GC establishes the new live-set baseline; a timeout keeps hardFloor pinned.
+        check.Expect(NextHardFloor(1000 * MiB, 1455 * MiB, softFinished: true) == 1455 * MiB,
+            "completed soft bg-gc did not advance hardFloor to surviving live set");
+        check.Expect(NextHardFloor(1000 * MiB, 1455 * MiB, softFinished: false) == 1000 * MiB,
+            "timed-out soft bg-gc must not advance hardFloor past old baseline");
+        check.Expect(NextHardFloor(1455 * MiB, 1200 * MiB, softFinished: false) == 1200 * MiB,
+            "timed-out soft bg-gc with shrinking heap should lower hardFloor");
 
         log.Info(check.Ok ? "MemorySettle.SelfCheck: passed" : "MemorySettle.SelfCheck: FAILED");
     }
