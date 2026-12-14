@@ -126,34 +126,69 @@ internal static partial class GroundMistSelfCheck
         check.Expect(left == 0f && !shows, $"600 s after the emitter stops the centre holds {left} m, mist shows {shows} (want none)");
     }
 
-    /// <summary>Multi-emitter fog placeables (e.g. 3 x 25 emitters for silm_fog_50_*) fit inside the source cap;
-    /// overflow, sunken-Z, and unfloored emitters return false so vanilla sprites render instead of vanishing.</summary>
+    /// <summary>Sunken fog emitters within vertical reach feed overlying floors and suppress vanilla sprites; deeply
+    /// sunken, distant, unfloored-disc, and over-cap emitters in a floored area stay suppressed without wasting source
+    /// slots or leaking vanilla sprites; completely unfloored areas fall back to vanilla sprites.</summary>
     private static void SourceFallback(Checker check)
     {
         Lay(Flat(), Vector3.Zero, false, 0f);
         bool sunken = MistEmitters.Take("silm_fog_50_mi", "fog_001", new Vector3(0.5f, 0.5f, -2f), 5f);
-        check.Expect(!sunken && MistEmitters.Matches("silm_fog_50_mi", "fog_001"),
-            "a sunken fog emitter (>1 m below floor) falls back to vanilla sprites without failing static name matching");
+        int queuedSunken = GroundMist.QueuedSources;
+        GroundMist.Step(Frame, Vector2.Zero);
+        float sunkenMist = GroundMist.At(0.5f, 0.5f);
+        check.Expect(sunken && queuedSunken == 1 && sunkenMist > 0f && MistEmitters.Matches("silm_fog_50_mi", "fog_001"),
+            $"a sunken fog emitter (Z=-2, reach=5 under floor Z=0) suppresses vanilla sprites, queues ({queuedSunken}), and lays mist ({sunkenMist:F4} m)");
 
+        // Deeply sunken (> reach below floor), distant (outside 256 m grid), and non-finite positions stay suppressed
+        // without consuming source slots or laying mist onto unrelated floors.
+        Lay(Flat(), Vector3.Zero, false, 0f);
+        bool deepSunken = MistEmitters.Take("silm_fog_50_mi", "fog_001", new Vector3(0.5f, 0.5f, -30f), 5f);
+        bool distant = MistEmitters.Take("silm_fog_50_mi", "fog_002", new Vector3(200f, 0.5f, 0.2f), 5f);
+        bool badPos = MistEmitters.Take("silm_fog_50_mi", "fog_003", new Vector3(float.NaN, 0f, 0f), 5f);
+        int wastedSlots = GroundMist.QueuedSources;
+        GroundMist.Step(Frame, Vector2.Zero);
+        float leakedMist = GroundMist.At(0.5f, 0.5f);
+        check.Expect(deepSunken && distant && badPos && wastedSlots == 0 && leakedMist == 0f,
+            $"deeply sunken/distant/non-finite fog emitters stay suppressed without consuming slots ({wastedSlots}) or laying mist ({leakedMist:F4} m)");
+
+        // Local unfloored chasm inside a floored area: stays suppressed without consuming a source slot.
+        var island = new List<Tile>();
+        Deck(island, -10f, -10f, 10f, 10f, 0f, Stone);
+        Lay(island, Vector3.Zero, false, 0f);
+        bool overChasm = MistEmitters.Take("dag_fog_lrg", "fire!03", new Vector3(40f, 40f, 0f), 5f);
+        int chasmSlots = GroundMist.QueuedSources;
+        check.Expect(overChasm && chasmSlots == 0,
+            $"a fog emitter over a cliff/chasm in a floored area stays suppressed without queueing ({chasmSlots})");
+
+        // End-to-end EmitterSim step on a sunken silm_fog_50_mi emitter: zero live sprites with Air on, mist laid on floor.
+        Lay(Flat(), Vector3.Zero, false, 0f);
+        int[,] sunkenLive = EmitterSim.MistEmit("silm_fog_50_mi", new[] { "fog_001" }, new[] { new Vector3(0.5f, 0.5f, -2f) }, 60);
+        float simMist = GroundMist.At(0.5f, 0.5f);
+        check.Expect(sunkenLive[0, 59] == 0 && simMist > 0f,
+            $"sunken silm_fog_50_mi emits {sunkenLive[0, 59]} vanilla sprites while Air is on and lays {simMist:F4} m of mist on the floor above");
+
+        // Dense multi-emitter fog placeables fit well inside MaxSources, and overflow in a floored area stays suppressed
+        // instead of popping back into vanilla sprites on camera rotation.
+        Lay(Flat(), Vector3.Zero, false, 0f);
         int accepted = 0;
         for (int i = 0; i < 75; i++)
             if (MistEmitters.Take("silm_fog_50_mi", "fog_001", new Vector3((i % 15) * 4f - 28f, (i / 15) * 4f - 8f, 0.2f), 5f))
                 accepted++;
-        check.Expect(accepted == 75, $"75 emitters across 3 dense fog placeables are all accepted (got {accepted})");
+        check.Expect(accepted == 75 && GroundMist.QueuedSources == 75,
+            $"75 emitters across 3 dense fog placeables are all accepted and queued ({accepted}/{GroundMist.QueuedSources})");
 
-        int more = 0;
         for (int i = 75; i < GroundMist.MaxSources; i++)
-            if (GroundMist.TrySource(new Vector3(0.5f, 0.5f, 0.2f), 3f)) more++;
-        bool overflow = GroundMist.TrySource(new Vector3(0.5f, 0.5f, 0.2f), 3f);
-        check.Expect(more == GroundMist.MaxSources - 75 && !overflow,
-            $"sources fill up to MaxSources ({GroundMist.MaxSources}) and overflow returns false to keep vanilla sprites");
+            GroundMist.TrySource(new Vector3(0.5f, 0.5f, 0.2f), 3f);
+        bool overflowSuppressed = GroundMist.TrySource(new Vector3(0.5f, 0.5f, 0.2f), 3f);
+        check.Expect(overflowSuppressed && GroundMist.QueuedSources == GroundMist.MaxSources,
+            $"sources cap at MaxSources ({GroundMist.MaxSources}) while overflow stays suppressed ({overflowSuppressed}, queued={GroundMist.QueuedSources})");
         GroundMist.Step(Frame, Vector2.Zero);
 
-        // Unfloored area: no laid floor columns -> TrySource declines so vanilla sprites still draw.
+        // Completely unfloored area: no laid floor columns anywhere -> TrySource declines so vanilla sprites still draw.
         GroundMist.Reset();
         GroundMist.Follow(Vector3.Zero);
         bool unfloored = MistEmitters.Take("dag_fog_lrg", "emitter01", new Vector3(0f, 0f, 0.5f), 5f);
-        check.Expect(!unfloored, "an unfloored area declines mist takeover so vanilla fog sprites remain visible");
+        check.Expect(!unfloored, "a completely unfloored area declines mist takeover so vanilla fog sprites remain visible");
     }
 
     /// <summary>The live frame: an area's first frame keeps what came in before it, a second call in one frame

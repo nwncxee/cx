@@ -39,8 +39,9 @@ internal static partial class GroundMist
     /// <summary>The depth a mist emitter's disc fills to.</summary>
     internal const float SourceDepth = 1f;
 
-    /// <summary>The limits on an emitter disc's radius.</summary>
-    private const float MinReach = 2f, MaxReach = 10f;
+    /// <summary>The limits on an emitter disc's horizontal radius, and the maximum vertical rise above a sunken
+    /// mist emitter's origin onto an overlying floor (covering stock fog placeables sunk below hills or floors).</summary>
+    private const float MinReach = 2f, MaxReach = 10f, MaxSourceRise = 16f;
 
     /// <summary>Seconds a column takes to rise toward what lays it, and to settle once nothing does.</summary>
     private const float RiseTau = 4f, SettleTau = 20f;
@@ -61,10 +62,10 @@ internal static partial class GroundMist
     /// <summary>The highest floor step mist crosses between neighbouring columns: a deck's edge is a drop, not a slope.</summary>
     private const float MaxStep = 1f;
 
-    /// <summary>How many emitters one frame may feed; overflow emitters return false from <see cref="TrySource"/>
-    /// so their vanilla sprites draw instead of disappearing. Sized for dense multi-emitter fog placeables
-    /// (e.g. <c>silm_fog_50_*</c> carries 25 emitter nodes per placeable).</summary>
-    internal const int MaxSources = 512;
+    /// <summary>How many emitters one frame may feed into the mist field. Sized for dense multi-emitter fog
+    /// placeables (e.g. <c>silm_fog_50_*</c> carries 25 emitter nodes per placeable); excess emitters in a floored
+    /// area remain suppressed rather than popping back into vanilla sprites on camera rotation.</summary>
+    internal const int MaxSources = 2048;
 
     /// <summary>Take in one tile part's walkmesh, as the area seats it: its faces in model space under
     /// <paramref name="world"/>, each with its surfacemat.2da row. The floors of every column come from these.</summary>
@@ -741,7 +742,7 @@ internal static partial class GroundMist
         int y0 = Math.Max((int)MathF.Floor(at.Y - radius) - s.Oy, s.Fy0);
         int y1 = Math.Min((int)MathF.Ceiling(at.Y + radius) - s.Oy, s.Fy1);
         if (x0 > x1 || y0 > y1) return;
-        DiscBox(s, at, radius, x0, x1, y0, y1, s.Depth, depth, true);
+        DiscBox(s, at, radius, 1f, x0, x1, y0, y1, s.Depth, depth, true);
         ExpandBox(ref s.Mx0, ref s.Mx1, ref s.My0, ref s.My1, x0, x1, y0, y1);
         s.Any = s.Over = true;
         s.UniformDepth = false;
@@ -749,16 +750,19 @@ internal static partial class GroundMist
     }
 
     /// <summary>One frame of a mist emitter at <paramref name="at"/> reaching <paramref name="reach"/>: returns true
-    /// when accepted into the ground-mist field (suppressing vanilla sprites), or false when the source budget is full
-    /// or the laid walkmesh has no floor at or below <c>at.Z + 1</c> inside the emitter's disc (letting vanilla sprites
-    /// draw instead of vanishing).</summary>
+    /// whenever the mist field owns the area (suppressing vanilla sprites), queueing the source when its disc reaches
+    /// at least one floor column within <c>Floor &lt;= at.Z + rise</c> and source capacity allows. Returns false only
+    /// when a laid area has no floored columns at all (<c>Fx0 &gt; Fx1</c>), so completely unfloored void areas keep
+    /// vanilla fog sprites.</summary>
     internal static bool TrySource(Vector3 at, float reach)
     {
         GroundMistState s = _s;
-        if (s.Sources >= MaxSources) return false;
-        float r = Math.Clamp(reach, MinReach, MaxReach);
-        if (s.Laid && !HasFloorInDisc(s, at, r)) return false;
-        s.Source[s.Sources++] = new MistSource(at, r);
+        if (s.Laid && s.Fx0 > s.Fx1) return false;
+        if (!float.IsFinite(at.X) || !float.IsFinite(at.Y) || !float.IsFinite(at.Z)) return true;
+        float r = float.IsFinite(reach) ? Math.Clamp(reach, MinReach, MaxReach) : MinReach;
+        float rise = float.IsFinite(reach) ? Math.Clamp(reach, MinReach, MaxSourceRise) : MinReach;
+        if (s.Sources < MaxSources && (!s.Laid || HasFloorInDisc(s, at, r, rise)))
+            s.Source[s.Sources++] = new MistSource(at, r, rise);
         return true;
     }
 
@@ -767,12 +771,12 @@ internal static partial class GroundMist
     internal static void Source(Vector3 at, float reach) => TrySource(at, reach);
 
     /// <summary>True when at least one floored column in the disc of <paramref name="radius"/> around
-    /// <paramref name="at"/> passes <see cref="DiscBox"/>'s height gate (<c>Floor &lt;= at.Z + 1</c>). Checks the
+    /// <paramref name="at"/> passes <see cref="DiscBox"/>'s height gate (<c>Floor &lt;= at.Z + rise</c>). Checks the
     /// emitter's centre column first so grounded emitters return in O(1).</summary>
-    private static bool HasFloorInDisc(GroundMistState s, Vector3 at, float radius)
+    private static bool HasFloorInDisc(GroundMistState s, Vector3 at, float radius, float rise)
     {
         if (s.Fx0 > s.Fx1) return false;
-        float zLim = at.Z + 1f;
+        float zLim = at.Z + rise;
         int cx = (int)MathF.Floor(at.X) - s.Ox;
         int cy = (int)MathF.Floor(at.Y) - s.Oy;
         if ((uint)cx < Side && (uint)cy < Side)
@@ -807,11 +811,12 @@ internal static partial class GroundMist
 
     /// <summary>Into each floored column of the disc of <paramref name="radius"/> around <paramref name="at"/> inside
     /// [<paramref name="x0"/>..<paramref name="x1"/>, <paramref name="y0"/>..<paramref name="y1"/>] whose floor lies no
-    /// higher than a metre over it: <paramref name="value"/> added to <paramref name="into"/>, or raised to.</summary>
-    private static void DiscBox(GroundMistState s, Vector3 at, float radius, int x0, int x1, int y0, int y1,
+    /// higher than <paramref name="rise"/> metres over it: <paramref name="value"/> added to <paramref name="into"/>,
+    /// or raised to.</summary>
+    private static void DiscBox(GroundMistState s, Vector3 at, float radius, float rise, int x0, int x1, int y0, int y1,
                                 float[] into, float value, bool add)
     {
-        float r2 = radius * radius;
+        float r2 = radius * radius, zLim = at.Z + rise;
         for (int y = y0; y <= y1; y++)
         {
             float dy = s.Oy + y + 0.5f - at.Y;
@@ -822,7 +827,7 @@ internal static partial class GroundMist
             {
                 float dx = s.Ox + x + 0.5f - at.X;
                 int c = row + x;
-                if (dx * dx > maxDx2 || float.IsNaN(s.Floor[c]) || s.Floor[c] > at.Z + 1f) continue;
+                if (dx * dx > maxDx2 || float.IsNaN(s.Floor[c]) || s.Floor[c] > zLim) continue;
                 into[c] = add ? into[c] + value : MathF.Max(into[c], value);
             }
         }
@@ -922,7 +927,7 @@ internal static partial class GroundMist
                 int x1 = Math.Min((int)MathF.Ceiling(src.At.X + src.Reach) - s.Ox, s.Fx1);
                 int y0 = Math.Max((int)MathF.Floor(src.At.Y - src.Reach) - s.Oy, s.Fy0);
                 int y1 = Math.Min((int)MathF.Ceiling(src.At.Y + src.Reach) - s.Oy, s.Fy1);
-                if (x0 <= x1 && y0 <= y1) DiscBox(s, src.At, src.Reach, x0, x1, y0, y1, s.Target, SourceDepth, false);
+                if (x0 <= x1 && y0 <= y1) DiscBox(s, src.At, src.Reach, src.Rise, x0, x1, y0, y1, s.Target, SourceDepth, false);
             }
             (s.Tx0, s.Tx1, s.Ty0, s.Ty1) = (sx0, sx1, sy0, sy1);
         }
@@ -1357,12 +1362,15 @@ internal static partial class GroundMist
     /// <summary>Runs on each time the field's floors are laid afresh: a re-centre, a climb or a new area's walk.</summary>
     internal static int Lays => _s.Lays;
 
+    /// <summary>Number of emitters currently queued for the next <see cref="Step"/> (for self-checks).</summary>
+    internal static int QueuedSources => _s.Sources;
+
     /// <summary>The field's corner along one axis for feet at <paramref name="feet"/>: the snap they stand in, less half the side.</summary>
     internal static int CornerFor(float feet) => RustHost.P17AsMistCornerFor(feet);
 }
 
-/// <summary>One frame's mist emitter: where it stands and the radius of the disc it fills.</summary>
-internal readonly record struct MistSource(Vector3 At, float Reach);
+/// <summary>One frame's mist emitter: where it stands, the radius of the disc it fills, and how far above its origin it reaches.</summary>
+internal readonly record struct MistSource(Vector3 At, float Reach, float Rise);
 
 /// <summary>Everything the ground mist field holds for one area: its floor faces, the columns around the player and
 /// this frame's emitters.</summary>

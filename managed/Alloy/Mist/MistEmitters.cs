@@ -25,8 +25,8 @@ internal static class MistEmitters
         => Stock.Contains(model) || node.StartsWith(Mark, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>One frame of the emitter <paramref name="node"/> of <paramref name="model"/> at <paramref name="at"/>:
-    /// true when the fog takes it as mist, which it then feeds, and its sprites do not draw; false lets vanilla
-    /// sprites draw when the mist field is full or has no floor under the emitter.</summary>
+    /// true when the fog takes it as mist (suppressing its vanilla sprites); false only when Air is off, the emitter
+    /// does not match, or the area has no laid floor at all.</summary>
     internal static bool Take(string model, string node, Vector3 at, float reach)
         => AirScene.On() && Matches(model, node) && GroundMist.TrySource(at, reach);
 
