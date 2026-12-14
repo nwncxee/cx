@@ -501,8 +501,11 @@ public sealed unsafe class NameplateService : IExtenderService
     }
 
     private static bool PlateHasContent(PlateTable.Entry e)
-        => PlateLayout.HasContent(e.Name.Length != 0, NameplateKnobs.HealthBand.V && e.Damage >= 0,
-                                  e.OverrideMode, e.ParaCount);
+    {
+        bool hasBand = NameplateKnobs.HealthBand.V && e.Damage >= 0
+                       && PlateLayout.BandText(BandWords.Current, e.Damage).Length != 0;
+        return PlateLayout.HasContent(e.Name.Length != 0, hasBand, e.OverrideMode, e.ParaCount);
+    }
 
     /// <summary>The max width a plate name column and a bubble box share -- one knob, <c>nameplate.width</c>.</summary>
     private static float TextMaxW(float scale) => NameplateKnobs.Width.V * scale;
@@ -511,10 +514,12 @@ public sealed unsafe class NameplateService : IExtenderService
                                      bool portraits, out float w, out float h)
     {
         bool band = NameplateKnobs.HealthBand.V && e.Damage >= 0;
+        string bandText = band ? PlateLayout.BandText(BandWords.Current, e.Damage) : "";
+        bool hasBandText = bandText.Length != 0;
         float nameW = MeasureName(e, atlas, TextMaxW(scale), out int nameLines);
-        float bandW = band ? MeasureRunes(atlas, PlateLayout.BandText(BandWords.Current, e.Damage)) : 0f;
+        float bandW = hasBandText ? MeasureRunes(atlas, bandText) : 0f;
         bool portrait = portraits && e.PortraitResref.Length != 0;
-        OverrideLayout ov = LayoutOverride(e, atlas, scale, nameLines, band, bandW);
+        OverrideLayout ov = LayoutOverride(e, atlas, scale, nameLines, band, hasBandText, bandW);
         PlateMetrics m = PlateLayout.Measure(ov.ShowName ? nameW : 0f, ov.ShowName ? nameLines : 0,
                                              bandW, portrait, ov.ShowBand, lineH, scale,
                                              ov.PreLines, ov.PostLines, ov.ExtraW);
@@ -727,21 +732,37 @@ public sealed unsafe class NameplateService : IExtenderService
         public float SpliceW, ExtraW;
     }
 
+    /// <summary>True when <paramref name="runes"/> contains at least one non-whitespace rune. Hot, zero-alloc.</summary>
+    private static bool HasVisibleRunes(List<Rune> runes)
+    {
+        for (int i = 0; i < runes.Count; i++)
+            if (!Rune.IsWhiteSpace(runes[i])) return true;
+        return false;
+    }
+
     /// <summary>Wrap the override's lines around the placement <see cref="PlateLayout.PlaceOverride"/> chose.
     /// The splice keeps to a SINGLE line, wrapped into whatever its anchor leaves of the column: a status
     /// suffix is short, and letting it wrap would put half of it under the band and half beside it.
     /// <para>ponytail: raise that cap here if a server ever glues a paragraph onto the injury line.</para></summary>
     private static OverrideLayout LayoutOverride(PlateTable.Entry e, GlyphAtlas atlas, float scale,
-                                                 int nameLines, bool band, float bandW)
+                                                 int nameLines, bool band, bool hasBandText, float bandW)
     {
         OverrideLayout o = default;
         o.Target = PlateLayout.PlaceOverride(e.OverrideMode, e.ParaCount, nameLines, band,
                                              out o.ShowName, out o.ShowBand, out o.SpliceIdx,
                                              out o.PreFrom, out o.PreTo, out o.PostFrom, out o.PostTo);
-        if (e.OverrideMode == 0 || e.ParaCount == 0) return o;
+        if (e.OverrideMode == 0 || e.ParaCount == 0)
+        {
+            o.ShowBand = PlateLayout.BandLineVisible(o.ShowBand, hasBandText, o.Target, false);
+            return o;
+        }
+
+        bool spliceVisible = o.SpliceIdx >= 0 && HasVisibleRunes(e.Paras[o.SpliceIdx].Runes);
+        o.ShowBand = PlateLayout.BandLineVisible(o.ShowBand, hasBandText, o.Target, spliceVisible);
 
         float maxW = TextMaxW(scale);
-        if (o.SpliceIdx >= 0)
+        bool dropBandSplice = !o.ShowBand && o.Target is PlateSplice.BandFirst or PlateSplice.BandLast;
+        if (o.SpliceIdx >= 0 && !dropBandSplice)
         {
             float anchorW = o.Target switch
             {
@@ -830,9 +851,10 @@ public sealed unsafe class NameplateService : IExtenderService
         bool band = NameplateKnobs.HealthBand.V && e.Damage >= 0;
         float nameW = MeasureName(e, atlas, TextMaxW(scale), out int nameLines);
         BandCaption bandCap = band ? PlateLayout.BandEntry(BandWords.CurrentCaptions, e.Damage) : new BandCaption("", null);
-        float bandW = band ? MeasureRunes(atlas, bandCap.Text) : 0f;
+        bool hasBandText = band && bandCap.Text.Length != 0;
+        float bandW = hasBandText ? MeasureRunes(atlas, bandCap.Text) : 0f;
         bool portrait = portraits && e.PortraitResref.Length != 0;
-        OverrideLayout ov = LayoutOverride(e, atlas, scale, nameLines, band, bandW);
+        OverrideLayout ov = LayoutOverride(e, atlas, scale, nameLines, band, hasBandText, bandW);
         band = ov.ShowBand;
         if (!ov.ShowName) nameLines = 0;
         PlateMetrics m = PlateLayout.Measure(ov.ShowName ? nameW : 0f, nameLines, bandW, portrait, band,

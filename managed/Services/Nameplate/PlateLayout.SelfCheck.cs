@@ -517,9 +517,23 @@ public static partial class PlateLayout
         PlateMetrics withBlank = Measure(40f, 1, 0f, false, true, 10f, 1f);
         PlateMetrics noBand = Measure(40f, 1, 0f, false, false, 10f, 1f);
         check.Expect(Near(withBlank.W, noBand.W), "a blank band caption does not widen the plate");
-        check.Expect(Near(withBlank.H - noBand.H, 10f), "a blank band caption keeps its line, where a spliced override can sit");
+        check.Expect(Near(withBlank.H - noBand.H, 10f), "a blank band caption keeps its line when explicitly shown for a spliced override");
         PlateMetrics wideBand = Measure(40f, 1, 90f, false, true, 10f, 1f);
         check.Expect(Near(wideBand.W - withBlank.W, 50f), "a caption wider than the name widens the plate by the difference");
+
+        // ---- BandLineVisible: collapse empty damage-level lines unless a visible override sits on them ----
+        check.Expect(!BandLineVisible(false, true, PlateSplice.BandLast, true), "disabled band never reserves a line");
+        check.Expect(BandLineVisible(true, true, PlateSplice.None, false), "non-empty band caption reserves its line");
+        check.Expect(!BandLineVisible(true, false, PlateSplice.None, false), "blank band caption with no override collapses its empty line");
+        check.Expect(!BandLineVisible(true, false, PlateSplice.NameFirst, true)
+                     && !BandLineVisible(true, false, PlateSplice.NameLast, true),
+                     "blank band caption with a name-spliced override still collapses its empty line");
+        check.Expect(!BandLineVisible(true, false, PlateSplice.BandFirst, false)
+                     && !BandLineVisible(true, false, PlateSplice.BandLast, false),
+                     "blank band caption with an empty or whitespace-only band splice collapses its empty line");
+        check.Expect(BandLineVisible(true, false, PlateSplice.BandFirst, true)
+                     && BandLineVisible(true, false, PlateSplice.BandLast, true),
+                     "blank band caption keeps its line when a visible override splices onto it");
 
         var b0 = BandColor(0);
         check.Expect(Near(b0.r, 128f / 255f) && Near(b0.g, 1f) && Near(b0.b, 128f / 255f), "band 0 colour");

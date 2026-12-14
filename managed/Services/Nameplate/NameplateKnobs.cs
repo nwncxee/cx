@@ -40,8 +40,8 @@ internal static class NameplateKnobs
         G.Section("Nameplates");
         Portraits = G.Toggle("portraits", "Show portraits", true,
                              help: "Displays each creature's portrait next to its nameplate.").AllowServer();
-        HealthBand = G.Toggle("healthband", "Health colour tint", true,
-                              help: "Tints creature names based on remaining health, matching the stock game.").AllowServer();
+        HealthBand = G.Toggle("healthband", "Show damage level", true,
+                              help: "Displays each creature's damage level (such as Uninjured or Badly Wounded) beneath its name, matching the stock game. Off hides the damage level line.").AllowServer();
         Apart = G.Toggle("apart", "Prevent overlapping names", false,
                          help: "Spreads nearby nameplates apart so crowded names stay readable. Off lets them overlap like the stock game.").AllowServer();
         WhileTalking = G.Toggle("whiletalking", "Show name while talking", false,

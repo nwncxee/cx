@@ -320,6 +320,12 @@ public static partial class PlateLayout
     public static bool HasContent(bool name, bool band, int overrideMode, int paraCount)
         => RustHost.PlateHasContent(name, band, overrideMode, paraCount);
 
+    /// <summary>Whether the plate's damage-level line carries visible content and should reserve a row: true when
+    /// <paramref name="showBand"/> is set and either the damage caption is non-empty or a visible override segment
+    /// splices onto the band line (<see cref="PlateSplice.BandFirst"/> or <see cref="PlateSplice.BandLast"/>).</summary>
+    public static bool BandLineVisible(bool showBand, bool hasBandText, PlateSplice target, bool spliceHasText)
+        => RustHost.PlateBandLineVisible(showBand, hasBandText, (byte)target, spliceHasText);
+
     /// <summary>The mode-to-placement half of the <c>ObjectTextBubbleOverride</c> rule: which segment continues
     /// an existing line and which stand alone.</summary>
     public static PlateSplice PlaceOverride(int mode, int paraCount, int nameLines, bool band,
