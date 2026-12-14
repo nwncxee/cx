@@ -114,7 +114,12 @@ public sealed unsafe partial class AlloyRenderer
             // 7. Subdiv geometry signature invariance, shared-mesh slot stamping, and draw-time visibility gating.
             CheckFluidSubdivStability(check);
 
-            // 8. Re-enabling water.fluid clears session-latched failure flags so a toggle cycle can retry,
+            // 8. Uncollapsed multi-plane water placeables (e.g. <model>a subtrees with nonzero PartPos/PartRot)
+            //    must compute world bounding spheres from part-local DrawRecipe bounds, never double-transforming
+            //    parent-space SceneDb.PartCenter through PartWorld.
+            CheckFluidUncollapsedWaterBounds(check);
+
+            // 9. Re-enabling water.fluid clears session-latched failure flags so a toggle cycle can retry,
             //    and Water.Fluid.Note surfaces the surface-shader refusal while latched.
             _vkFluid.WaterFailed = true;
             _vkFluid.FftFailed = true;
@@ -356,6 +361,174 @@ public sealed unsafe partial class AlloyRenderer
                 SceneDb.Scenes.Free(worldScene);
             }
             if (model != null) DrawRecipe.Forget(model);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MeshArena.FrameEdgeForCheck();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
+        }
+    }
+
+    /// <summary>Regression check for manually placed multi-plane water tiles popping in/out during camera moves:
+    /// placeables whose water planes live under a <c>&lt;model&gt;a</c> keep-subtree retain nonzero
+    /// <see cref="SceneDb.PartPos"/>/<see cref="SceneDb.PartRot"/>, so <see cref="SceneDb.PartCenter"/> is already
+    /// in parent space. <see cref="VkFluidTryPartWorldSphere"/> must transform part-local
+    /// <see cref="DrawRecipe.Centre"/> through <see cref="SceneDb.PartWorld"/> so the frustum sphere tracks the
+    /// actual vertices instead of double-translating/rotating the tile off-screen.</summary>
+    private static void CheckFluidUncollapsedWaterBounds(Checker check)
+    {
+        DbId worldScene = default, obj = default;
+        Mdl.ModelDef? model = null;
+        try
+        {
+            worldScene = SceneDb.Scenes.Alloc();
+            SceneDb.SceneIsWorld[worldScene.Index] = true;
+
+            var meshNE = new Mdl.MeshDef
+            {
+                Positions = [new(-5f, -5f, 0f), new(5f, -5f, 0f), new(5f, 5f, 0f), new(-5f, 5f, 0f)],
+                Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+                Indices = [0u, 1u, 2u, 0u, 2u, 3u],
+                BMin = new(-5f, -5f, 0f),
+                BMax = new(5f, 5f, 0f),
+                Textures = ["", "", "", ""],
+            };
+            var meshSW = new Mdl.MeshDef
+            {
+                Positions = [new(1f, -2f, 0f), new(11f, -2f, 0f), new(11f, 8f, 0f), new(1f, 8f, 0f)],
+                Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+                Indices = [0u, 1u, 2u, 0u, 2u, 3u],
+                BMin = new(1f, -2f, 0f),
+                BMax = new(11f, 8f, 0f),
+                Textures = ["", "", "", ""],
+            };
+            model = new Mdl.ModelDef
+            {
+                Name = "cxtest_fluid_placeable_water",
+                ContentHash = 0xF101_DA44uL,
+                Nodes =
+                [
+                    new Mdl.NodeDef { Name = "cxtest_fluid_placeable_water", Index = 0, Kind = Mdl.NodeKind.Dummy, Children = [1] },
+                    new Mdl.NodeDef { Name = "cxtest_fluid_placeable_watera", Index = 1, Parent = 0, Kind = Mdl.NodeKind.Dummy, Children = [2, 3] },
+                    new Mdl.NodeDef
+                    {
+                        Name = "plane_ne", Index = 2, Parent = 1, Kind = Mdl.NodeKind.TriMesh,
+                        Position = new(15f, 15f, 1f), Orientation = Quaternion.Identity, Scale = 1f, Mesh = meshNE,
+                    },
+                    new Mdl.NodeDef
+                    {
+                        Name = "plane_sw", Index = 3, Parent = 1, Kind = Mdl.NodeKind.TriMesh,
+                        Position = new(-15f, -15f, 1f), Orientation = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI * 0.5f),
+                        Scale = 1f, Mesh = meshSW,
+                    },
+                ],
+            };
+
+            obj = SceneDb.Objects.Alloc();
+            int oi = obj.Index;
+            DbFeed.InitObject(oi);
+            SceneDb.ObjKindOf[oi] = ObjKind.Model;
+            SceneDb.ObjModel[oi] = model;
+            SceneDb.ObjScene[oi] = worldScene;
+            SceneDb.ObjFlags[oi] = ObjFlag.Static;
+            SceneDb.ObjPos[oi] = new(50f, 40f, 2f);
+            SceneDb.ObjRot[oi] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 6f);
+            SceneDb.ObjScale[oi] = 1.5f;
+            SceneDb.ObjVisible[oi] = true;
+
+            bool built = PartTree.BuildTile(obj, model, model.Name + "a");
+            check.Expect(built, "uncollapsed multi-plane water placeable built part tree");
+            if (!built) return;
+
+            DbAnim.ComposeFor(obj);
+
+            int first = SceneDb.ObjPartFirst[oi], count = SceneDb.ObjPartCount[oi];
+            int pNE = -1, pSW = -1;
+            for (int p = first; p < first + count; p++)
+            {
+                if (SceneDb.PartNode[p] == 2) pNE = p;
+                else if (SceneDb.PartNode[p] == 3) pSW = p;
+            }
+            check.Expect(pNE >= 0 && pSW >= 0 && Vector3.Distance(SceneDb.PartPos[pNE], new(15f, 15f, 1f)) < 1e-4f,
+                "keep-subtree water planes preserved nonzero PartPos without collapsing");
+            if (pNE < 0 || pSW < 0) return;
+
+            int recNE = DrawRecipe.Intern(model, 2, plan: false);
+            int recSW = DrawRecipe.Intern(model, 3, plan: false);
+            check.Expect(recNE >= 0 && recSW >= 0, "interned recipes for both uncollapsed water planes");
+            if (recNE < 0 || recSW < 0) return;
+
+            // Compute true world vertex centroids directly via PartWorld (matching cx_flwater_vs.glsl).
+            static Vector3 MeshWorldCenter(Mdl.MeshDef m, in Matrix4x4 world, out float maxVertDist)
+            {
+                Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
+                for (int i = 0; i < m.Positions.Length; i++)
+                {
+                    Vector3 wp = Vector3.Transform(m.Positions[i], world);
+                    lo = Vector3.Min(lo, wp);
+                    hi = Vector3.Max(hi, wp);
+                }
+                Vector3 c = (lo + hi) * 0.5f;
+                maxVertDist = 0f;
+                for (int i = 0; i < m.Positions.Length; i++)
+                {
+                    float d = Vector3.Distance(Vector3.Transform(m.Positions[i], world), c);
+                    if (d > maxVertDist) maxVertDist = d;
+                }
+                return c;
+            }
+
+            Vector3 trueNE = MeshWorldCenter(meshNE, in SceneDb.PartWorld[pNE], out float vertRadNE);
+            Vector3 trueSW = MeshWorldCenter(meshSW, in SceneDb.PartWorld[pSW], out float vertRadSW);
+
+            // Confirm the parent-space PartCenter bug would have displaced the cull sphere far away from the real tile.
+            Vector3 buggyNE = Vector3.Transform(SceneDb.PartCenter[pNE], SceneDb.PartWorld[pNE]);
+            check.Expect(Vector3.Distance(buggyNE, trueNE) > 25f,
+                "confirming fixture triggers >25m double-transform offset when using parent-space PartCenter");
+
+            bool okNE = VkFluidTryPartWorldSphere(recNE, in SceneDb.PartWorld[pNE], out Vector3 cNE, out float rNE);
+            bool okSW = VkFluidTryPartWorldSphere(recSW, in SceneDb.PartWorld[pSW], out Vector3 cSW, out float rSW);
+            check.Expect(okNE && Vector3.Distance(cNE, trueNE) < 1e-3f && rNE + 1e-3f >= vertRadNE,
+                "VkFluidTryPartWorldSphere matches exact world bounds for nonzero-PartPos water plane");
+            check.Expect(okSW && Vector3.Distance(cSW, trueSW) < 1e-3f && rSW + 1e-3f >= vertRadSW,
+                "VkFluidTryPartWorldSphere matches exact world bounds for rotated + local-offset water plane");
+
+            // Frustum plane oriented from the displaced phantom point back toward the real tile:
+            // plane passes just outside the true tile (keeping it visible) while excluding buggyNE.
+            Vector3 dirToTrue = Vector3.Normalize(trueNE - buggyNE);
+            Vector3 planePt = trueNE - dirToTrue * (rNE * 0.5f);
+            Span<Vector4> planes = stackalloc Vector4[6];
+            planes.Fill(new Vector4(0f, 0f, 1f, 1e6f));
+            planes[0] = new Vector4(dirToTrue, -Vector3.Dot(dirToTrue, planePt));
+            check.Expect(FluidSphereInFrustum(planes, cNE, rNE + FluidWaveCullMargin)
+                      && !FluidSphereInFrustum(planes, buggyNE, rNE + FluidWaveCullMargin),
+                "frustum culling keeps real uncollapsed water tile visible while rejecting double-transformed phantom");
+
+            // Live transform update: moving the placeable immediately moves the draw-time world sphere.
+            Vector3 shift = new(12f, -7f, 3f);
+            SceneDb.ObjPos[oi] += shift;
+            DbAnim.ComposeFor(obj);
+            bool okMoved = VkFluidTryPartWorldSphere(recNE, in SceneDb.PartWorld[pNE], out Vector3 cMoved, out _);
+            check.Expect(okMoved && Vector3.Distance(cMoved, cNE + shift) < 1e-3f,
+                "VkFluidTryPartWorldSphere tracks live PartWorld moves without requiring a SubdivVbo rebuild");
+        }
+        finally
+        {
+            if (obj.Value != 0 && SceneDb.Objects.Valid(obj))
+            {
+                PartTree.Free(obj);
+                SceneDb.Objects.Free(obj);
+            }
+            if (worldScene.Value != 0 && SceneDb.Scenes.Valid(worldScene))
+            {
+                SceneDb.SceneIsWorld[worldScene.Index] = false;
+                SceneDb.Scenes.Free(worldScene);
+            }
+            if (model != null)
+            {
+                TileBuild.Forget(model);
+                DrawRecipe.Forget(model);
+            }
             DrawRecipe.Pump();
             DrawRecipe.Pump();
             MeshArena.FrameEdgeForCheck();
