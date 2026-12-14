@@ -67,7 +67,8 @@ public static unsafe partial class MeshArena
     /// <summary>The vertex layout of format <paramref name="f"/> as the arena's VAOs bind it. Every location any
     /// arena stage declares is fed in every format, because Vulkan has no constant attribute: a format without
     /// bones feeds 8 and 9 from its position (read only behind a bone base, which such a mesh never has), and one
-    /// without UV sets 1..3 feeds them from UV 0. ponytail: GL reads (0,0) for an absent set there.</summary>
+    /// without UV sets 1..3 aliases 11..13 to UV 0 while <c>cx_content_v.glsl</c> gates them to <c>(0, 0)</c> via
+    /// <see cref="DrawRecordBlock.FeatWUvsBit"/>, matching GL's disabled-attrib default.</summary>
     internal static VertexLayoutDesc VkLayout(Fmt f)
     {
         int uvSet = CarriesUvSets(f) ? UvSetWord(f) * 4 : 24;

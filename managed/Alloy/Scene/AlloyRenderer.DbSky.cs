@@ -46,7 +46,8 @@ public sealed unsafe partial class AlloyRenderer
                 int recipe = SceneDb.PartRecipe[p];
                 if (recipe < 0) continue;
                 if (_drawN >= MaxOwned || _skyN >= MaxSkyDraws) { staged = -1; break; }
-                if (!MeshArena.Draw(DrawRecipe.Range(recipe), 0, out int baseVertex,
+                int skyRange = DrawRecipe.Range(recipe);
+                if (!MeshArena.Draw(skyRange, 0, out int baseVertex,
                                     out nint off, out int idxCount, out _) || idxCount <= 0)
                 { _dbSkyNoRange++; staged = -1; break; }
                 // A material naming its own shader stage(s) (a content sky) is hosted; a stage that will not build
@@ -89,7 +90,8 @@ public sealed unsafe partial class AlloyRenderer
                 rec.EmiR = 0f; rec.EmiG = 0f; rec.EmiB = 0f; rec.EmiW = 0f;
                 rec.PbrR = 0f; rec.PbrG = 0f; rec.PbrB = 0f;
                 rec.PbrX = 0f; rec.PbrY = 0f; rec.PbrZ = 0f; rec.PbrW = 0f;
-                rec.FeatX = 0f; rec.FeatY = -1f; rec.FeatZ = -1f; rec.FeatW = 0f;
+                rec.FeatX = 0f; rec.FeatY = -1f; rec.FeatZ = -1f;
+                rec.FeatW = DrawRecordBlock.EncodeFeatW(dangly: false, uvSets: MeshArena.CarriesUvSets(MeshArena.PubFormat(skyRange)));
                 ref SkyTexUnits tex = ref _skTex[_skyN];
                 tex[0] = (int)texName;
                 int texMask = texName != 0 ? 1 : 0;

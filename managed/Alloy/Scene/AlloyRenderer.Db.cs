@@ -1120,8 +1120,10 @@ public sealed unsafe partial class AlloyRenderer
         r.Cos = _oCos[i]; r.Sin = _oSin[i];
         int fo = i * 4;
         r.FeatZ = _oFeat[fo + 2];
-        // feat.w = -1 marks a DANGLY part for the receiver gate, exactly as the engine path's vtable probe did.
-        r.FeatW = (DrawRecipe.Flags(recipe) & RecipeFlag.Dangly) != 0 ? -1f : _oFeat[fo + 3];
+        // feat.w carries dangly in its sign (< 0) and CarriesUvSets in bit 1 of abs(feat.w).
+        bool dangly = (DrawRecipe.Flags(recipe) & RecipeFlag.Dangly) != 0;
+        bool uvSets = MeshArena.CarriesUvSets(MeshArena.PubFormat(DrawRecipe.Range(recipe)));
+        r.FeatW = DrawRecordBlock.EncodeFeatW(dangly, uvSets);
         if (!_oLit[i]) return;
         // emi.w, the contact-shadow receiver class and the snow gate: 1 tileset, 0 object, -1 creature. Up the
         // ATTACHMENT chain (CreaturePart), because a body piece, a held weapon or a creature's VFX is its own

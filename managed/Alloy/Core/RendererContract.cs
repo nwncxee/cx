@@ -430,6 +430,9 @@ internal static class RendererContract
                   // lose it and a mesh with no tangent pool reads a zero frame and its normal map inverts.
                   && OwnedLitVs.Contains($"layout(location = {LocTangent}) in vec4 aTangent;")
                   && OwnedLitVs.Contains($"layout(location = {LocPaint}) in vec4 aPaint;")
+                  && OwnedLitVs.Contains($"layout(location = {LocUvSet1}) in vec2 aUV1;")
+                  && OwnedLitVs.Contains($"layout(location = {LocUvSet1 + 1}) in vec2 aUV2;")
+                  && OwnedLitVs.Contains($"layout(location = {LocUvSet1 + 2}) in vec2 aUV3;")
                   && OwnedLitVs.Contains("out vec4 vTan;") && OwnedLitFsHead.Contains("in vec4 vTan;")
                   && OwnedLitFsMain.Contains("if (vTan.w != 0.0)")
                   && OwnedLitFsMain.Contains("B = cross(N, T) * vTan.w;")

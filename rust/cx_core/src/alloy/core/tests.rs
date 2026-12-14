@@ -547,3 +547,69 @@ fn world_impulses_pack_block_marks_only_walker_wakes_across_slot_gaps() {
         0b0000_0101
     );
 }
+
+#[test]
+fn dead_ifdef_frag_depth_is_ignored_while_live_branches_stay_conservative() {
+    let dead_src = "\
+void CxContentMain() {
+    FragmentColor = vec4(1.0);
+    SetupStandardShaderInputs();
+    ApplyStandardShader();
+    if (FragmentColor.a <= 0.001) discard;
+    FragmentColor.a = 1.0;
+#ifdef WM_TYPE0_DEPTH_SNAPSHOT
+    float d = texelFetch(texFBDepth, ivec2(gl_FragCoord.xy), 0).r;
+    if (gl_FragCoord.z > d) discard;
+    gl_FragDepth = d;
+#endif
+    FragmentColor = FragmentColor;
+}
+";
+    let dead_facts = ac_stage_facts(dead_src.as_bytes(), dead_src.as_bytes(), true, false);
+    assert_eq!(dead_facts.writes_depth, 0);
+    let dead_split = ac_split_main(dead_src, false, false);
+    assert!(dead_split.post && dead_split.alpha_post && dead_split.sets_alpha);
+
+    let dead_if_def = "\
+void main() {
+#if defined(WM_TYPE0_DEPTH_SNAPSHOT)
+    gl_FragDepth = 0.5;
+#endif
+}
+";
+    assert_eq!(ac_stage_facts(dead_if_def.as_bytes(), dead_if_def.as_bytes(), true, false).writes_depth, 0);
+
+    let defined_src = format!("#define WM_TYPE0_DEPTH_SNAPSHOT 1\n{}", dead_src);
+    let live_facts = ac_stage_facts(defined_src.as_bytes(), defined_src.as_bytes(), true, false);
+    assert_eq!(live_facts.writes_depth, 1);
+    let live_split = ac_split_main(&defined_src, false, true);
+    assert!(live_split.post && !live_split.alpha_post);
+
+    let else_src = "\
+void main() {
+#ifdef UNDEFINED_FLAG
+    float x = 1.0;
+#else
+    gl_FragDepth = 0.5;
+#endif
+}
+";
+    assert_eq!(ac_stage_facts(else_src.as_bytes(), else_src.as_bytes(), true, false).writes_depth, 1);
+
+    let host_macro_src = "\
+void main() {
+#ifdef CX_ALLOY
+    gl_FragDepth = 0.5;
+#endif
+}
+";
+    assert_eq!(ac_stage_facts(host_macro_src.as_bytes(), host_macro_src.as_bytes(), true, false).writes_depth, 1);
+
+    let unbalanced_src = "\
+void main() {
+#ifdef UNDEFINED_FLAG
+    gl_FragDepth = 0.5;
+}
+";
+    assert_eq!(ac_stage_facts(unbalanced_src.as_bytes(), unbalanced_src.as_bytes(), true, false).writes_depth, 1);
+}

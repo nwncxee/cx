@@ -13,6 +13,11 @@ layout(location = 3) in vec2 aChart;
 // back to its derivative frame. aPaint is the mesh's normalized RGBA8 vertex paint, opaque black where it has none.
 layout(location = 4) in vec4 aTangent;
 layout(location = 5) in vec4 aPaint;
+// UV sets 1..3 (AlloyRenderer.LocUvSet1 = 11..13, matching GLRender::ConnectShaderData vTcIn1..3).
+// StaticUv/SkinnedUv supply the authored sets; Static/Skinned alias to UV0 and cx_content_v gates on FeatW.
+layout(location = 11) in vec2 aUV1;
+layout(location = 12) in vec2 aUV2;
+layout(location = 13) in vec2 aUV3;
 #include "cx_drawbuf.glsl"
 #include "cx_featdecl.glsl"
 uniform mat4 uVP;

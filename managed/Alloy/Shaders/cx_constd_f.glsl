@@ -16,6 +16,18 @@
 // stock stage's coverage cut, because a content program skips Alloy's own: stock cuts the texel alpha unless the
 // STAGE declares its alpha an env level (ENVIRONMENT_MAP 1), and the stage's own defines are in force here.
 // Alloy's threshold.
+#if !defined(MATERIAL_ROUGHNESS_VALUE)
+#define MATERIAL_ROUGHNESS_VALUE fRoughness
+#endif
+#if !defined(MATERIAL_SPECULARITY_VALUE)
+#define MATERIAL_SPECULARITY_VALUE fSpecularity
+#endif
+#if !defined(MATERIAL_METALLICNESS_VALUE)
+#define MATERIAL_METALLICNESS_VALUE fMetallicness
+#endif
+#if !defined(MATERIAL_SPECULAR_COLOR_VALUE)
+#define MATERIAL_SPECULAR_COLOR_VALUE SpecularColor
+#endif
 bool CxCoverCut(float coverage, float alpha);
 void SetupStandardShaderInputs()
 {

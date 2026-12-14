@@ -64,10 +64,13 @@ mat4 cxConV, cxConVInv, cxConMv, cxConMvp, cxConProj, cxConVpGl;
 #define vCustomColor aPaint
 #define vIndex aBoneIdx
 #define vWeight aBoneWeight
-// The arena carries one UV set: the others read it, which is the set every stock model fills.
-#define vTcIn1 aUV
-#define vTcIn2 aUV
-#define vTcIn3 aUV
+// UV sets 1..3 live at locations 11..13 in StaticUv/SkinnedUv (GLRender::ConnectShaderData @0x4ce8e0).
+// Static/Skinned alias those locations to UV0 in MeshArena.VkLayout, so gate on FeatW bit 1 (CarriesUvSets)
+// to return (0, 0) for absent sets, matching GLRender::SetVertexDataObject's disabled-attrib default.
+#define CxConHasUvSets ((int(abs(cxConD.feat.w)) & 2) != 0)
+#define vTcIn1 (CxConHasUvSets ? aUV1 : vec2(0.0))
+#define vTcIn2 (CxConHasUvSets ? aUV2 : vec2(0.0))
+#define vTcIn3 (CxConHasUvSets ? aUV3 : vec2(0.0))
 // No arena stream: staticLighting is 0 under Alloy, so vColor reads GL's disabled-attrib default (0, 0, 0, 1).
 #define vColor COLOR_BLACK
 #define vStaticLightDir (vec3(0.0))
