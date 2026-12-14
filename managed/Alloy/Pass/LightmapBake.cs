@@ -531,7 +531,7 @@ internal static unsafe partial class LightmapBake
                 CellOf(r, out int cx, out int cy, out int cw, out int ch);
                 int ux = x - Gutter, uy = y - Gutter;
                 uploaded += (long)cw * ch * TexelBytes;
-                VkUpload(union.Data, r.Page, cx, cy, cw, ch, ux, uy, uw, uh);
+                VkUpload(union.Span, r.Page, cx, cy, cw, ch, ux, uy, uw, uh);
                 Land(ri, true); _pending--; adopted++;
             }
             finally { union?.Release(); }

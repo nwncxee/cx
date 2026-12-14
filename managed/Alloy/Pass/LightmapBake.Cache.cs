@@ -53,32 +53,35 @@ internal sealed unsafe class BakeCache
     /// <summary>One probe request queued in batch by <see cref="ProbeBatch"/>.</summary>
     internal readonly record struct ProbeReq(int Rect, ulong Key, int W, int H);
 
-    /// <summary>Ref-counted handle to a pooled inflated union buffer. <see cref="_blobLru"/> and each queued
-    /// <see cref="_out"/> answer hold one reference; when the last reference drops, the backing array returns to
-    /// <see cref="_unionPool"/> instead of churning 48 MiB LOH allocations during fine-tier refinement.</summary>
+    /// <summary>Ref-counted handle to a pooled native inflated union buffer. <see cref="_blobLru"/> and each queued
+    /// <see cref="_out"/> answer hold one reference; when the last reference drops, the native backing buffer returns
+    /// to <see cref="_unionPool"/> (and is returned directly to the OS via <see cref="NativeBuffer{T}.Free"/> on
+    /// eviction/idle) instead of allocating 48 MiB managed LOH arrays that trigger Gen2 GC pauses while walking.</summary>
     internal sealed class UnionBuf
     {
         private readonly BakeCache _owner;
         private int _refs;
-        internal byte[] Data;
+        private NativeBuffer<byte> _buf;
         internal readonly int Length;
 
-        internal UnionBuf(BakeCache owner, byte[] data, int length)
+        internal UnionBuf(BakeCache owner, NativeBuffer<byte> buf, int length)
         {
             _owner = owner;
-            Data = data;
+            _buf = buf;
             Length = length;
             _refs = 1;
         }
 
-        internal ReadOnlySpan<byte> Span => Data.AsSpan(0, Length);
+        internal int Capacity => _buf.Length;
+        internal nint Address => (nint)_buf.Pointer;
+        internal ReadOnlySpan<byte> Span => Length == 0 ? ReadOnlySpan<byte>.Empty : _buf.Span[..Length];
         internal void AddRef() => Interlocked.Increment(ref _refs);
 
         internal void Release()
         {
             if (Interlocked.Decrement(ref _refs) != 0) return;
-            byte[] buf = Data;
-            Data = Array.Empty<byte>();
+            NativeBuffer<byte> buf = _buf;
+            _buf = default;
             _owner.ReturnRawBuffer(buf);
         }
     }
@@ -89,13 +92,14 @@ internal sealed unsafe class BakeCache
         public Union Union;
         public UnionBuf Buf = null!;
     }
-    /// <summary>Bounds on the cache thread's in-memory inflated-blob LRU and backing buffer pool: walking refinement
-    /// waves probe many fine-tier page blobs across consecutive frames, so pooling the backing arrays eliminates
-    /// repeated 48 MiB LOH allocations while <see cref="IdleReleaseMs"/> drops them as soon as probes go quiet.</summary>
+    /// <summary>Bounds on the cache thread's in-memory inflated-blob LRU and native backing buffer pool: walking
+    /// refinement waves probe many fine-tier page blobs across consecutive frames, so native pooling eliminates
+    /// managed LOH churn while <see cref="IdleReleaseMs"/> frees the native slabs directly back to the OS once probes
+    /// stay quiet (and <see cref="Drain"/> / <see cref="ReleaseIdle"/> release them immediately).</summary>
     private const int BlobCacheMaxEntries = 4;
     private const int UnionPoolMax = BlobCacheMaxEntries + 2;
     private const long BlobCacheMaxBytes = 192L << 20;
-    private const int IdleReleaseMs = 2000;
+    private const int IdleReleaseMs = 10_000;
     /// <summary>A probe (Rect &gt;= 0), its answer (Union = the pooled union or null, X/Y/Uw/Uh place the rect in it),
     /// a write (Data = the union readback, Table = its rects), or an area-plan read/write (Area).</summary>
     private struct Job
@@ -111,7 +115,7 @@ internal sealed unsafe class BakeCache
     private readonly Queue<(ulong Key, LightmapAreaPlan? Plan)> _outArea = new();
     private readonly object _gate = new();
     private readonly object _poolGate = new();
-    private readonly List<byte[]> _unionPool = new(UnionPoolMax);
+    private readonly List<NativeBuffer<byte>> _unionPool = new(UnionPoolMax);
     private Thread? _thread;
     private ExtenderLog? _log;
     private int _writes;
@@ -403,12 +407,16 @@ internal sealed unsafe class BakeCache
         for (int i = 0; i < _blobLru.Count; i++) _blobLru[i].Buf.Release();
         _blobLru.Clear();
         _blobLruBytes = 0;
-        lock (_poolGate) _unionPool.Clear();
+        lock (_poolGate)
+        {
+            for (int i = 0; i < _unionPool.Count; i++) _unionPool[i].Free();
+            _unionPool.Clear();
+        }
         _readScratch = null;
         _writeScratch = null;
     }
 
-    private byte[]? TryPopPool(int minBytes)
+    private bool TryPopPool(int minBytes, out NativeBuffer<byte> buf)
     {
         lock (_poolGate)
         {
@@ -419,39 +427,49 @@ internal sealed unsafe class BakeCache
                 if (len < minBytes) continue;
                 if (best < 0 || len < _unionPool[best].Length) best = i;
             }
-            if (best < 0) return null;
-            byte[] buf = _unionPool[best];
+            if (best < 0) { buf = default; return false; }
+            buf = _unionPool[best];
             _unionPool.RemoveAt(best);
-            return buf;
+            return true;
         }
     }
 
-    private byte[] RentUnionBuffer(int needBytes)
+    private NativeBuffer<byte> RentUnionBuffer(int needBytes)
     {
-        if (needBytes == 0) return Array.Empty<byte>();
-        if (TryPopPool(needBytes) is { } pooled) return pooled;
+        if (needBytes <= 0) return default;
+        if (TryPopPool(needBytes, out NativeBuffer<byte> pooled)) return pooled;
         while (_blobLru.Count > 0 && (_blobLru.Count >= BlobCacheMaxEntries || _blobLruBytes + needBytes > BlobCacheMaxBytes))
         {
             BlobCacheEntry victim = _blobLru[0];
-            _blobLruBytes -= victim.Buf.Data.Length;
+            _blobLruBytes -= victim.Buf.Capacity;
             _blobLru.RemoveAt(0);
             victim.Buf.Release();
-            if (TryPopPool(needBytes) is { } recycled) return recycled;
+            if (TryPopPool(needBytes, out NativeBuffer<byte> recycled)) return recycled;
         }
-        return GC.AllocateUninitializedArray<byte>(needBytes);
+        NativeBuffer<byte> fresh = default;
+        if (!fresh.Take(needBytes))
+            throw new OutOfMemoryException($"BakeCache: native union buffer ({needBytes} bytes) refused");
+        return fresh;
     }
 
-    private void ReturnRawBuffer(byte[] buf)
+    private void ReturnRawBuffer(NativeBuffer<byte> buf)
     {
-        if (buf.Length == 0) return;
+        if (buf.Length == 0) { buf.Free(); return; }
+        NativeBuffer<byte> toFree = default;
         lock (_poolGate)
         {
             if (_unionPool.Count < UnionPoolMax) { _unionPool.Add(buf); return; }
             int smallest = 0;
             for (int i = 1; i < _unionPool.Count; i++)
                 if (_unionPool[i].Length < _unionPool[smallest].Length) smallest = i;
-            if (buf.Length > _unionPool[smallest].Length) _unionPool[smallest] = buf;
+            if (buf.Length > _unionPool[smallest].Length)
+            {
+                toFree = _unionPool[smallest];
+                _unionPool[smallest] = buf;
+            }
+            else toFree = buf;
         }
+        toFree.Free();
     }
 
     private bool TryGetCachedBlob(int file, out UnionBuf buf, out Union u)
@@ -477,13 +495,13 @@ internal sealed unsafe class BakeCache
 
     private void CacheBlob(int file, in Union u, UnionBuf buf)
     {
-        int cap = buf.Data.Length;
+        int cap = buf.Capacity;
         if (cap > BlobCacheMaxBytes) return;
         for (int i = 0; i < _blobLru.Count; i++)
         {
             if (_blobLru[i].File != file) continue;
             BlobCacheEntry old = _blobLru[i];
-            _blobLruBytes -= old.Buf.Data.Length;
+            _blobLruBytes -= old.Buf.Capacity;
             _blobLru.RemoveAt(i);
             old.Buf.Release();
             break;
@@ -491,7 +509,7 @@ internal sealed unsafe class BakeCache
         while (_blobLru.Count > 0 && (_blobLru.Count >= BlobCacheMaxEntries || _blobLruBytes + cap > BlobCacheMaxBytes))
         {
             BlobCacheEntry victim = _blobLru[0];
-            _blobLruBytes -= victim.Buf.Data.Length;
+            _blobLruBytes -= victim.Buf.Capacity;
             _blobLru.RemoveAt(0);
             victim.Buf.Release();
         }
@@ -506,7 +524,7 @@ internal sealed unsafe class BakeCache
         {
             if (_blobLru[i].File != file) continue;
             BlobCacheEntry old = _blobLru[i];
-            _blobLruBytes -= old.Buf.Data.Length;
+            _blobLruBytes -= old.Buf.Capacity;
             _blobLru.RemoveAt(i);
             old.Buf.Release();
             return;
@@ -662,13 +680,57 @@ internal sealed unsafe class BakeCache
         catch (Exception) { why = "truncation"; return null; }
     }
 
-    /// <summary>Zero-copy deserialize directly from a verified slice of <paramref name="raw"/>, optionally renting
-    /// the inflated union buffer from <paramref name="rent"/> so cache-thread probes avoid LOH churn.</summary>
-    private static byte[]? Deserialize(byte[] raw, int rawOff, int rawLen, out Union u, out Entry[]? table, out string? why,
-                                       bool needTable, Func<int, byte[]>? rent, Action<byte[]>? onFail, out int unionLen)
+    /// <summary>Zero-copy deserialize directly from a verified slice of <paramref name="raw"/> into a pooled native
+    /// buffer so cache-thread probes allocate zero bytes on the managed LOH.</summary>
+    private bool DeserializeNative(byte[] raw, int rawOff, int rawLen, out Union u, out string? why,
+                                   out NativeBuffer<byte> buf, out int unionLen)
     {
-        why = null; u = default; table = null; unionLen = 0;
-        byte[]? rented = null;
+        why = null; u = default; buf = default; unionLen = 0;
+        NativeBuffer<byte> rented = default;
+        try
+        {
+            IntPtr vec;
+            BakeCacheNative.NativeHeader nh;
+            fixed (byte* p = raw.AsSpan(rawOff, rawLen))
+                vec = BakeCacheNative.cxrs_bake_parse_cxlp(p, (nuint)rawLen, 1, out nh);
+            if (vec == IntPtr.Zero || nh.Err != BakeCacheNative.ErrOk)
+            {
+                why = nh.Err == BakeCacheNative.ErrVersion ? "version" : "truncation";
+                return false;
+            }
+            try
+            {
+                u.Page = nh.Page; u.X0 = nh.X0; u.Y0 = nh.Y0; u.W = nh.Uw; u.H = nh.Uh;
+            }
+            finally { BakeCacheNative.cxrs_bake_entries_free(vec); }
+            int bytes = nh.UnionBytes;
+            if (bytes > 0) rented = RentUnionBuffer(bytes);
+            using var payload = new MemoryStream(raw, rawOff + nh.PayloadOff, rawLen - nh.PayloadOff, writable: false);
+            using var z = new DeflateStream(payload, CompressionMode.Decompress, leaveOpen: true);
+            Span<byte> dst = bytes > 0 ? rented.Span[..bytes] : Span<byte>.Empty;
+            int got = 0;
+            while (got < bytes) { int k = z.Read(dst.Slice(got, bytes - got)); if (k <= 0) break; got += k; }
+            if (got != bytes)
+            {
+                if (rented.Length > 0) ReturnRawBuffer(rented);
+                why = "truncation";
+                return false;
+            }
+            buf = rented;
+            unionLen = bytes;
+            return true;
+        }
+        catch (Exception)
+        {
+            if (rented.Length > 0) ReturnRawBuffer(rented);
+            why = "truncation";
+            return false;
+        }
+    }
+
+    private static byte[]? Deserialize(byte[] raw, int rawOff, int rawLen, out Union u, out Entry[]? table, out string? why, bool needTable)
+    {
+        why = null; u = default; table = null;
         try
         {
             IntPtr vec;
@@ -692,34 +754,18 @@ internal sealed unsafe class BakeCache
             }
             finally { BakeCacheNative.cxrs_bake_entries_free(vec); }
             int bytes = nh.UnionBytes;
-            byte[] union = bytes == 0 ? Array.Empty<byte>()
-                         : rent != null ? (rented = rent(bytes))
-                         : GC.AllocateUninitializedArray<byte>(bytes);
+            byte[] union = bytes == 0 ? Array.Empty<byte>() : GC.AllocateUninitializedArray<byte>(bytes);
             using var payload = new MemoryStream(raw, rawOff + nh.PayloadOff, rawLen - nh.PayloadOff, writable: false);
             using var z = new DeflateStream(payload, CompressionMode.Decompress, leaveOpen: true);
             int got = 0;
             while (got < bytes) { int k = z.Read(union, got, bytes - got); if (k <= 0) break; got += k; }
-            if (got != bytes)
-            {
-                if (rented != null) onFail?.Invoke(rented);
-                why = "truncation";
-                return null;
-            }
-            unionLen = bytes;
+            if (got != bytes) { why = "truncation"; return null; }
             return union;
         }
-        catch (Exception)
-        {
-            if (rented != null) onFail?.Invoke(rented);
-            why = "truncation";
-            return null;
-        }
+        catch (Exception) { why = "truncation"; return null; }
     }
 
-    private static byte[]? Deserialize(byte[] raw, int rawOff, int rawLen, out Union u, out Entry[]? table, out string? why, bool needTable)
-        => Deserialize(raw, rawOff, rawLen, out u, out table, out why, needTable, null, null, out _);
-
-    /// <summary>Cache-thread pooled read of a single page blob, yielding disk I/O to foreground reads outside Hold.</summary>
+    /// <summary>Cache-thread pooled read of a single page blob into native memory, yielding disk I/O to foreground reads outside Hold.</summary>
     private UnionBuf? ReadBlobFilePooled(string file, out Union u)
     {
         u = default;
@@ -732,14 +778,12 @@ internal sealed unsafe class BakeCache
             try { ok = CacheFile.ReadInto(file, ref _readScratch, out off, out len); }
             finally { if (gated) NwSyncReader.ReleaseBackgroundIo(); }
             if (!ok) return null;
-            byte[]? raw = Deserialize(_readScratch!, off, len, out u, out _, out string? why, needTable: false,
-                                      RentUnionBuffer, ReturnRawBuffer, out int unionLen);
-            if (raw == null)
+            if (!DeserializeNative(_readScratch!, off, len, out u, out string? why, out NativeBuffer<byte> buf, out int unionLen))
             {
                 _log?.Info($"LightmapBake: blob {Path.GetFileName(file)} refused ({why}) -- its page re-bakes");
                 return null;
             }
-            return new UnionBuf(this, raw, unionLen);
+            return new UnionBuf(this, buf, unionLen);
         }
         catch (Exception e)
         {
@@ -949,56 +993,81 @@ internal sealed unsafe class BakeCache
             string blobPath = Path.Combine(lruDir, $"0001{Ext}");
             check.Expect(WriteBlobFile(blobPath, 3, 512, 256, uw, uh, table, union), "a page blob writes to disk for LRU check");
             var cache = new BakeCache();
-            cache.Retarget(lruDir);
-            cache.ProbeBatch([new ProbeReq(10, 0x1234, 16, 8)]);
-            cache.DrainBatchForCheck();
-            bool got1 = cache.TryTake(out int r1, out ulong k1, out UnionBuf? u1, out int x1, out int y1, out int uw1, out int uh1);
-            byte[]? d1 = u1?.Data;
-            check.Expect(got1 && r1 == 10 && k1 == 0x1234 && x1 == 8 && y1 == 4 && uw1 == uw && uh1 == uh
-                         && u1 != null && u1.Span.SequenceEqual(union) && cache.Inflates == 1,
-                "first probe inflates the page blob once and returns the rect's placement");
-            u1?.Release();
-
-            cache.ProbeBatch([new ProbeReq(11, 0x5678, 32, 4)]);
-            cache.DrainBatchForCheck();
-            bool got2 = cache.TryTake(out int r2, out ulong k2, out UnionBuf? u2, out int x2, out int y2, out int uw2, out int uh2);
-            check.Expect(got2 && r2 == 11 && k2 == 0x5678 && x2 == 0 && y2 == 12 && uw2 == uw && uh2 == uh
-                         && u2 != null && ReferenceEquals(d1, u2.Data) && cache.Inflates == 1,
-                "a subsequent probe into the same blob hits the bounded LRU with zero re-inflate");
-            u2?.Release();
-
-            // Fill past BlobCacheMaxEntries: the 5th distinct blob evicts the 1st and immediately reuses its backing array
-            for (int b = 2; b <= BlobCacheMaxEntries + 1; b++)
+            try
             {
-                ulong bKey = 0x10000UL + (ulong)b;
-                var bTable = new[] { new Entry { Key = bKey, X = 0, Y = 0, W = 16, H = 8 } };
-                string p = Path.Combine(lruDir, $"{b:D4}{Ext}");
-                check.Expect(WriteBlobFile(p, 0, 0, 0, uw, uh, bTable, union), $"extra blob {b} writes for pool reuse check");
-            }
-            cache.Retarget(lruDir);
-            byte[]? firstArr = null;
-            byte[]? fifthArr = null;
-            for (int b = 1; b <= BlobCacheMaxEntries + 1; b++)
-            {
-                ulong bKey = b == 1 ? 0x1234UL : 0x10000UL + (ulong)b;
-                cache.ProbeBatch([new ProbeReq(20 + b, bKey, 16, 8)]);
+                cache.Retarget(lruDir);
+                cache.ProbeBatch([new ProbeReq(10, 0x1234, 16, 8)]);
                 cache.DrainBatchForCheck();
-                bool okB = cache.TryTake(out _, out _, out UnionBuf? ub, out _, out _, out _, out _);
-                if (b == 1) firstArr = ub?.Data;
-                if (b == BlobCacheMaxEntries + 1) fifthArr = ub?.Data;
-                check.Expect(okB && ub != null && ub.Span.SequenceEqual(union), $"pooled probe {b} returned valid union bytes");
-                ub?.Release();
-            }
-            check.Expect(firstArr != null && ReferenceEquals(firstArr, fifthArr),
-                "evicting the oldest LRU union recycles its backing array into the next inflate with zero LOH allocation");
+                bool got1 = cache.TryTake(out int r1, out ulong k1, out UnionBuf? u1, out int x1, out int y1, out int uw1, out int uh1);
+                nint d1 = u1?.Address ?? 0;
+                check.Expect(got1 && r1 == 10 && k1 == 0x1234 && x1 == 8 && y1 == 4 && uw1 == uw && uh1 == uh
+                             && u1 != null && d1 != 0 && u1.Span.SequenceEqual(union) && cache.Inflates == 1,
+                    "first probe inflates the page blob once into native memory and returns the rect's placement");
+                u1?.Release();
 
-            cache.Drain();
-            cache.ProbeBatch([new ProbeReq(12, 0x1234, 16, 8)]);
-            cache.DrainBatchForCheck();
-            bool got3 = cache.TryTake(out int r3, out _, out UnionBuf? u3, out _, out _, out _, out _);
-            check.Expect(got3 && r3 == 12 && u3 != null && !ReferenceEquals(firstArr, u3.Data),
-                "Drain clears both the LRU and the buffer pool so stale area arrays do not stay resident");
-            u3?.Release();
+                cache.ProbeBatch([new ProbeReq(11, 0x5678, 32, 4)]);
+                cache.DrainBatchForCheck();
+                bool got2 = cache.TryTake(out int r2, out ulong k2, out UnionBuf? u2, out int x2, out int y2, out int uw2, out int uh2);
+                check.Expect(got2 && r2 == 11 && k2 == 0x5678 && x2 == 0 && y2 == 12 && uw2 == uw && uh2 == uh
+                             && u2 != null && d1 == u2.Address && cache.Inflates == 1,
+                    "a subsequent probe into the same blob hits the bounded LRU with zero re-inflate");
+                u2?.Release();
+
+                // Fill past BlobCacheMaxEntries: the 5th distinct blob evicts the 1st and immediately reuses its native buffer
+                for (int b = 2; b <= BlobCacheMaxEntries + 1; b++)
+                {
+                    ulong bKey = 0x10000UL + (ulong)b;
+                    var bTable = new[] { new Entry { Key = bKey, X = 0, Y = 0, W = 16, H = 8 } };
+                    string p = Path.Combine(lruDir, $"{b:D4}{Ext}");
+                    check.Expect(WriteBlobFile(p, 0, 0, 0, uw, uh, bTable, union), $"extra blob {b} writes for pool reuse check");
+                }
+                cache.Retarget(lruDir);
+                nint firstAddr = 0;
+                nint fifthAddr = 0;
+                for (int b = 1; b <= BlobCacheMaxEntries + 1; b++)
+                {
+                    ulong bKey = b == 1 ? 0x1234UL : 0x10000UL + (ulong)b;
+                    cache.ProbeBatch([new ProbeReq(20 + b, bKey, 16, 8)]);
+                    cache.DrainBatchForCheck();
+                    bool okB = cache.TryTake(out _, out _, out UnionBuf? ub, out _, out _, out _, out _);
+                    if (b == 1) firstAddr = ub?.Address ?? 0;
+                    if (b == BlobCacheMaxEntries + 1) fifthAddr = ub?.Address ?? 0;
+                    check.Expect(okB && ub != null && ub.Span.SequenceEqual(union), $"pooled probe {b} returned valid union bytes");
+                    ub?.Release();
+                }
+                check.Expect(firstAddr != 0 && firstAddr == fifthAddr,
+                    "evicting the oldest LRU union recycles its native buffer into the next inflate");
+
+                // Large (>85 KiB LOH threshold) union inflates off the managed heap with minimal managed allocation
+                const int lw = 256, lh = 128;   // 256*128*3 = 98304 B (past LOH threshold)
+                var bigUnion = new byte[lw * lh * LightmapBake.TexelBytes];
+                for (int i = 0; i < bigUnion.Length; i++) bigUnion[i] = (byte)(i * 13);
+                var bigTable = new[] { new Entry { Key = 0x99999UL, X = 0, Y = 0, W = 32, H = 32 } };
+                string bigPath = Path.Combine(lruDir, $"9999{Ext}");
+                check.Expect(WriteBlobFile(bigPath, 0, 0, 0, lw, lh, bigTable, bigUnion), "large blob writes for native LOH-free check");
+                cache.Retarget(lruDir);
+                cache.ProbeBatch([new ProbeReq(30, 0x1234, 16, 8)]);
+                cache.DrainBatchForCheck();
+                if (cache.TryTake(out _, out _, out UnionBuf? warm, out _, out _, out _, out _)) warm?.Release();
+                AllocMark allocMark = AllocMark.Start();
+                cache.ProbeBatch([new ProbeReq(31, 0x99999UL, 32, 32)]);
+                cache.DrainBatchForCheck();
+                long allocDelta = allocMark.Delta();
+                bool gotBig = cache.TryTake(out int rBig, out _, out UnionBuf? uBig, out _, out _, out _, out _);
+                check.Expect(gotBig && rBig == 31 && uBig != null && uBig.Span.SequenceEqual(bigUnion) && allocDelta < bigUnion.Length,
+                    $"large union ({bigUnion.Length} B) inflates into native memory off the managed LOH (managed alloc {allocDelta} B)");
+                uBig?.Release();
+
+                cache.Drain();
+                cache.DrainBatchForCheck();
+                check.Expect(!cache.HasRetainedCache(),
+                    "Drain releases both the LRU and every pooled native buffer immediately");
+            }
+            finally
+            {
+                cache.Drain();
+                cache.DrainBatchForCheck();
+            }
         }
         finally
         {
