@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using CX.Framework;
 
 namespace CX.Services.Inventory;
@@ -186,5 +187,81 @@ internal sealed partial class InventoryWindow
         for (int i = 0; i < 4; i++) server.Frame(b);
         check.Expect(server.Asked.Count == 1 && server.Asked[0] == 0,
                      $"RefreshBackpackForEquip re-asks the streamed visible page once (asked [{string.Join(" ", server.Asked)}])");
+    }
+
+    /// <summary>Server-forced <c>SelectPanel</c> (external storage transfer / unequip / pickup): cancels any superseded
+    /// in-flight request without pruning, clears <see cref="ItemGrid.Selected"/> so the next ask bounces, keeps seen
+    /// pages non-blank, and refreshes the visible page once the settle window elapses.</summary>
+    private static void ServerSelectPanelSync(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        InventoryModel m = w.Model;
+        long settle = (long)(0.35f * Stopwatch.Frequency);
+        b.Now = Stopwatch.Frequency;
+        var server = new BagServer(m);
+        m.Restart(-1);
+        w.SetPage(0);
+        server.Settle(b);
+
+        // Simulate an in-flight request for page 0 superseded by server-forced SelectPanel(1).
+        m.Ask(0, b.Now);
+        m.OnServerSelectPanel(1, b.Now);
+        bool cancelled = m.Awaiting == -1 && m.Selected == -1 && !m.Fresh[0] && !m.Blank(0);
+        w.BagView(out int f, out int l);
+        int heldBeforeSettle = m.Want(f, l, b.Now + settle / 2, 0, settle);
+        b.Now += settle;
+        int wantAfterSettle = m.Want(f, l, b.Now, 0, settle);
+        check.Expect(cancelled && heldBeforeSettle == -1 && wantAfterSettle == 0,
+                     $"server SelectPanel cancels awaiting, clears Selected for bounce, waits settle, then asks visible page (cancelled {cancelled}, before {heldBeforeSettle}, after {wantAfterSettle})");
+
+        // Refresh button (Forget) asks the visible page immediately even when Selected is an off-screen page or settle is active.
+        m.Ask(5, b.Now); m.Arrived(5);
+        m.Stale(b.Now);
+        w.SetPage(0);
+        w.ForgetPages();
+        int refreshPage = m.Want(0, 0, b.Now, 0, settle);
+        check.Expect(refreshPage == 0 && m.Selected == -1,
+                     $"Refresh asks visible page 0 immediately instead of off-screen Selected page 5 (asked {refreshPage}, selected {m.Selected})");
+    }
+
+    /// <summary>Action and dialog/store settle window: defers switching <c>SelectPanel</c> away from the streamed page
+    /// so split-stack deltas and delayed scripts complete first, debounces rapid events, then refreshes off-stream
+    /// visible pages with zero weight/gold change.</summary>
+    private static void SettleWindowSplitAndDialog(Checker check, Bench b)
+    {
+        InventoryWindow w = b.W;
+        InventoryModel m = w.Model;
+        long settle = (long)(0.35f * Stopwatch.Frequency);
+        b.Now = Stopwatch.Frequency;
+        w.Layout(1f, true, true, 4000, 4000);
+        w.Top = w._target = 3f;
+        var server = new BagServer(m);
+        m.Restart(-1);
+        server.Settle(b);
+        m.Ask(0, b.Now); m.Arrived(0);
+        m.Fresh[1] = true;
+        w.BagView(out int f, out int l);
+        m.Want(f, l, b.Now, 0, settle);
+
+        // Shift+click Split on page 0 while scrolled across pages 0..1: page 1 fetch waits for settle so page 0 stays streamed.
+        w.MarkPending(new InvAction(InvActKind.Split, Potion, X: 2));
+        int immediate = m.Want(f, l, b.Now + settle / 2, 0, settle);
+        b.Now += settle;
+        int afterSettle = m.Want(f, l, b.Now, 0, settle);
+        check.Expect(immediate == -1 && afterSettle == 1,
+                     $"split on streamed page 0 waits settle before switching SelectPanel to page 1 (immediate {immediate}, after {afterSettle})");
+
+        // Dialog / store external event while scrolled across pages 0..1 with Selected=1 refreshes page 0 after debounce.
+        m.Ask(1, b.Now); m.Arrived(1);
+        m.Fresh[0] = true;
+        m.Stale(b.Now);
+        b.Now += settle / 2;
+        // Second dialog entry mid-window debounces the fetch.
+        m.Stale(b.Now);
+        int debounced = m.Want(f, l, b.Now + settle / 2, 0, settle);
+        b.Now += settle;
+        int afterDebounce = m.Want(f, l, b.Now, 0, settle);
+        check.Expect(debounced == -1 && afterDebounce == 0,
+                     $"external dialog/store events debounce and then refresh non-streamed visible page 0 (debounced {debounced}, after {afterDebounce})");
     }
 }

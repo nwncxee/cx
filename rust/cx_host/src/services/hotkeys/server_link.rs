@@ -157,6 +157,7 @@ unsafe extern "C" fn on_inbound(self_ptr: isize, data: *mut u8, size: u32) -> u3
                 }
             }
         }
+        crate::services::hud::inventory::observe_inbound_packet(bytes);
     }
     if let Some(orig) = unsafe { crate::services::read_trampoline::<HandleServerToPlayerMessageFn>(&ORIG_INBOUND) } {
         unsafe { orig(self_ptr, data, size) }
