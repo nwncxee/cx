@@ -35,6 +35,10 @@ pub const NO_SUB_RADIAL: u8 = 255;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const PROP_CAST_SPELL: u16 = 15;
 
+/// `CGuiQuickButton` type byte for command-line text macros (`OBJECTTYPE_COMMAND_LINE`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const TYPE_COMMAND_LINE: u8 = 0x12;
+
 /// Design px constants (`QuickbarLayout`).
 pub const CELL_PX: f32 = 36.0;
 pub const GAP_PX: f32 = 2.0;
@@ -135,13 +139,66 @@ pub const fn button_of(slot_idx: i32, strips: i32, side_by_side: bool, held: i32
     ensures
         (slot_type == 0 || slot_type == 1 || slot_type == 2 || slot_type == 3 || slot_type == 4
             || slot_type == 6 || slot_type == 7 || slot_type == 8 || slot_type == 0x0a
+            || slot_type == TYPE_COMMAND_LINE
             || (0x25 <= slot_type && slot_type <= 0x2c)) <==> r,
 ))]
 pub const fn movable_slot_type(slot_type: u8) -> bool {
     matches!(
         slot_type,
+        0 | 1 | 2 | 3 | 4 | 6 | 7 | 8 | 0x0a | TYPE_COMMAND_LINE | 0x25..=0x2c
+    )
+}
+
+/// True for fixed-layout quickbar slot types that fit in `QbSlotEntry` snapshots (all movable types except
+/// string-backed command-line macros).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        (slot_type == 0 || slot_type == 1 || slot_type == 2 || slot_type == 3 || slot_type == 4
+            || slot_type == 6 || slot_type == 7 || slot_type == 8 || slot_type == 0x0a
+            || (0x25 <= slot_type && slot_type <= 0x2c)) <==> r,
+))]
+pub const fn snapshot_slot_type(slot_type: u8) -> bool {
+    matches!(
+        slot_type,
         0 | 1 | 2 | 3 | 4 | 6 | 7 | 8 | 0x0a | 0x25..=0x2c
     )
+}
+
+/// FNV-1a 64-bit signature hash over a command-line button's raw label and command bytes for tooltip cache invalidation.
+/// Mixes both slice lengths so `(label, command)` boundaries cannot collide, and never returns `0` (reserved for non-command slots).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r != 0u64,
+))]
+pub fn command_sig_hash(label: &[u8], command: &[u8]) -> u64 {
+    const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+    const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+    let ln = label.len();
+    let mut h = (FNV_OFFSET ^ (ln as u64)).wrapping_mul(FNV_PRIME);
+    let mut i: usize = 0;
+    while i < ln {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([ln == label@.len(), 0 <= i <= ln]);
+            verus_builtin::decreases(ln - i);
+        });
+        h = (h ^ (label[i] as u64)).wrapping_mul(FNV_PRIME);
+        i += 1;
+    }
+    let cn = command.len();
+    h = (h ^ (cn as u64)).wrapping_mul(FNV_PRIME);
+    let mut j: usize = 0;
+    while j < cn {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([cn == command@.len(), 0 <= j <= cn]);
+            verus_builtin::decreases(cn - j);
+        });
+        h = (h ^ (command[j] as u64)).wrapping_mul(FNV_PRIME);
+        j += 1;
+    }
+    if h == 0 { 1 } else { h }
 }
 
 /// Base item types for which vanilla `SetButtonItem` suppresses the spell background icon (including spell scrolls at 75).
@@ -517,9 +574,20 @@ mod tests {
     #[test]
     fn gating_and_slot_helpers() {
         assert!(movable_slot_type(0));
+        assert!(movable_slot_type(TYPE_COMMAND_LINE));
         assert!(movable_slot_type(0x2c));
         assert!(!movable_slot_type(5));
         assert!(!movable_slot_type(9));
+        assert!(!movable_slot_type(0x0b));
+        assert!(!movable_slot_type(0x13));
+        assert!(snapshot_slot_type(0));
+        assert!(snapshot_slot_type(0x2c));
+        assert!(!snapshot_slot_type(TYPE_COMMAND_LINE));
+        assert!(!snapshot_slot_type(0x13));
+        assert_ne!(command_sig_hash(b"Sit", b"/e sits"), command_sig_hash(b"Sit", b"/e waves"));
+        assert_ne!(command_sig_hash(b"Sit", b"/e sits"), command_sig_hash(b"Wave", b"/e sits"));
+        assert_ne!(command_sig_hash(b"ab", b"c"), command_sig_hash(b"a", b"bc"));
+        assert_eq!(command_sig_hash(b"Sit", b"/e sits"), command_sig_hash(b"Sit", b"/e sits"));
         assert!(suppresses_spell_background(75));
         assert!(!suppresses_spell_background(74));
         assert!(can_press(true, false, false, false));

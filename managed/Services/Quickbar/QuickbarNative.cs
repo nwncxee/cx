@@ -9,7 +9,7 @@ using CX.Ui;
 namespace CX.Services.Quickbar;
 
 /// <summary>What one engine quick button shows, read for the CX bar each frame.</summary>
-internal readonly record struct QuickSlot(byte Type, uint Item, uint Item2, int Param, bool Disabled, int Outline, string Icon, string Count, long Spell = 0);
+internal readonly record struct QuickSlot(byte Type, uint Item, uint Item2, int Param, bool Disabled, int Outline, string Icon, string Count, long Spell = 0, ulong CommandSig = 0);
 
 /// <summary>
 /// The engine side of the CX quickbar. The engine's <c>CPanelQuickBar</c> stays alive off-screen and keeps doing all of
@@ -48,6 +48,8 @@ internal static unsafe partial class QuickbarNative
     internal const byte TypeItem = 1;
     /// <summary><see cref="QuickSlot.Type"/> of a spell button (<c>HandleLeftButton</c>'s case 2).</summary>
     internal const byte TypeSpell = 2;
+    /// <summary><see cref="QuickSlot.Type"/> of a command-line text macro button (<c>HandleLeftButton</c>'s case 0x12).</summary>
+    internal const byte TypeCommandLine = 0x12; // not-an-offset: CGuiQuickButton type enum
     /// <summary><see cref="QuickSlot.Type"/> of a spell-like ability button (<c>HandleLeftButton</c>'s case 0x2c).</summary>
     internal const byte TypeSla = 0x2c; // not-an-offset: CGuiQuickButton type enum
     /// <summary>Item property type id for Cast Spell (<c>ITEM_PROPERTY_CAST_SPELL</c>).</summary>
@@ -73,7 +75,8 @@ internal static unsafe partial class QuickbarNative
             SymbolMap.QuickbarSetSkill, SymbolMap.QuickbarSetFeat, SymbolMap.QuickbarSetDialog, SymbolMap.QuickbarSetAttack, SymbolMap.QuickbarSetEmote,
             SymbolMap.QuickbarSetModeToggle, SymbolMap.QuickbarSetQuickChat, SymbolMap.QuickbarSetCancelPoly, SymbolMap.QuickbarSetFamiliar,
             SymbolMap.QuickbarSetExamine, SymbolMap.QuickbarSetBarter, SymbolMap.QuickbarSetRollDie, SymbolMap.QuickbarSetAssociate,
-            SymbolMap.QuickButtonSetSpell, SymbolMap.QuickButtonSetSla);
+            SymbolMap.QuickButtonSetSpell, SymbolMap.QuickButtonSetSla, SymbolMap.QuickButtonSetCommand,
+            SymbolMap.ExoStringInit, SymbolMap.ExoStringDtor);
         _s.ItemBgReady = SymbolMap.Require(log, "CX quickbar item spell background",
                                            SymbolMap.Rules, SymbolMap.GetGameObject, SymbolMap.C2DAGetINTEntry,
                                            SymbolMap.ExoStringInit, SymbolMap.ExoStringDtor)
@@ -211,8 +214,9 @@ internal static unsafe partial class QuickbarNative
         uint item = qb.ItemOid, item2 = qb.ItemOid2;
         int param = qb.Param;
         long spell = type == TypeSpell || type == TypeSla ? qb.Spell : 0;
+        ulong commandSig = type == TypeCommandLine ? RustHost.QuickbarCommandSig(p) : 0;
         string icon = type == TypeItem ? ItemSpellIcon(item, item2, param, b) : DecodeIcon(qb.Icon, b);
-        return new QuickSlot(type, item, item2, param, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, icon, Count(qb, b), spell);
+        return new QuickSlot(type, item, item2, param, (new CGuiObject(p).Flags & FlagDisabled) != 0, outline, icon, Count(qb, b), spell, commandSig);
     }
 
     /// <summary>Button <paramref name="b"/>'s icon name, lower-case: the string last decoded while <paramref name="raw"/>
@@ -377,9 +381,13 @@ internal static unsafe partial class QuickbarNative
     }
 
     /// <summary>The types a swap re-sets through their own setter: empty, item, spell, skill, feat, dialog, attack, emote,
-    /// mode, roll, familiar, associate, examine, barter, quick chat, cancel polymorph, spell-like ability. ponytail: the
-    /// command line (two owned strings) and the DM buttons stay put; copy their strings first to move them.</summary>
+    /// mode, command-line text macro, roll, familiar, associate, examine, barter, quick chat, cancel polymorph, spell-like
+    /// ability. DM buttons stay put.</summary>
     public static bool Movable(byte type) => RustHost.QuickbarMovable(type);
+
+    /// <summary>Fixed-layout slot types that fit in <see cref="CxQbSlotEntry"/> snapshots (all movable types except
+    /// string-backed command-line macros).</summary>
+    internal static bool Snapshotable(byte type) => RustHost.QuickbarSnapshotable(type);
 
     public static bool SwapReady => _s.SwapReady;
 
@@ -390,53 +398,25 @@ internal static unsafe partial class QuickbarNative
     /// with the send gate shut, then one update each. False (nothing changed) when either holds a type <see cref="Movable"/> refuses.</summary>
     public static bool Swap(int a, int b, ExtenderLog? log)
     {
-        IntPtr panel = Panel();
-        IntPtr pa = Button(panel, a), pb = Button(panel, b);
-        if (pa == IntPtr.Zero || pb == IntPtr.Zero || a == b) return false;
-        Content ca = Take(pa), cb = Take(pb);
-        if (!Movable(ca.Type) || !Movable(cb.Type)) return false;
-        var qp = new CPanelQuickBar(panel);
-        int gate = qp.SendGate;
-        qp.SendGate = 0;
-        try { Put(panel, a, pa, cb); Put(panel, b, pb, ca); }
-        finally { qp.SendGate = gate; }
-        EngineFn.QuickbarSendButton(panel, pa);
-        EngineFn.QuickbarSendButton(panel, pb);
-        if (new CGuiQuickButton(pa).Type != cb.Type || new CGuiQuickButton(pb).Type != ca.Type)
-            log?.Always($"QuickbarService: swapping buttons {a} and {b} left types {new CGuiQuickButton(pa).Type}/{new CGuiQuickButton(pb).Type}, wanted {cb.Type}/{ca.Type} -- the engine refused a setter");
+        byte status = RustHost.QuickbarSwap(Panel(), a, b, out RustQuickbarSwapResult r);
+        if (status == 0) return false;
+        if (status == 2)
+            log?.Always($"QuickbarService: swapping buttons {a} and {b} left types {r.GotA}/{r.GotB}, wanted {r.WantA}/{r.WantB} -- the engine refused a setter");
         return true;
     }
 
-    private static void Put(IntPtr panel, int slot, IntPtr p, Content c)
-    {
-        byte s = (byte)slot;
-        EngineFn.QuickbarSetEmpty(panel, s);   // SetButtonItem pairs into a slot already holding one item instead of replacing it
-        switch (c.Type)
-        {
-            case 1: EngineFn.QuickbarSetItem(panel, s, c.Item, c.Param, c.Item2); break;
-            case 2: EngineFn.QuickButtonSetSpell(p, c.Spell); break;
-            case 3: EngineFn.QuickbarSetSkill(panel, s, c.Param); break;
-            case 4: EngineFn.QuickbarSetFeat(panel, s, c.Param); break;
-            case 6: EngineFn.QuickbarSetDialog(panel, s); break;
-            case 7: EngineFn.QuickbarSetAttack(panel, s); break;
-            case 8: EngineFn.QuickbarSetEmote(panel, s, c.Param); break;
-            case 0xa: EngineFn.QuickbarSetModeToggle(panel, s, c.Param); break;
-            case 0x25: EngineFn.QuickbarSetRollDie(panel, s, c.Param); break;
-            case 0x26: EngineFn.QuickbarSetFamiliar(panel, s); break;
-            case 0x27: EngineFn.QuickbarSetAssociate(panel, s, c.Param >> 16, (ushort)c.Param, c.Target); break;
-            case 0x28: EngineFn.QuickbarSetExamine(panel, s); break;
-            case 0x29: EngineFn.QuickbarSetBarter(panel, s); break;
-            case 0x2a: EngineFn.QuickbarSetQuickChat(panel, s, c.Param); break;
-            case 0x2b: EngineFn.QuickbarSetCancelPoly(panel, s, c.Param); break;
-            case 0x2c: EngineFn.QuickButtonSetSla(p, c.Spell); break;
-        }
-    }
-
-    /// <summary>Snapshot all 36 quickbar slots that <see cref="Movable"/> supports into <paramref name="dst"/>.
+    /// <summary>Snapshot all 36 quickbar slots that <see cref="Snapshotable"/> supports into <paramref name="dst"/>.
     /// Returns the number of entries written.</summary>
     internal static int ReadSnapshot(Span<CxQbSlotEntry> dst)
     {
         IntPtr panel = Panel();
+        if (panel == IntPtr.Zero) return 0;
+        return ReadSnapshot(panel, dst);
+    }
+
+    /// <summary>Snapshot <paramref name="panel"/>'s <see cref="Snapshotable"/> slots into <paramref name="dst"/>.</summary>
+    internal static int ReadSnapshot(IntPtr panel, Span<CxQbSlotEntry> dst)
+    {
         if (panel == IntPtr.Zero) return 0;
         int n = 0;
         for (int i = 0; i < Buttons && n < dst.Length; i++)
@@ -444,7 +424,7 @@ internal static unsafe partial class QuickbarNative
             IntPtr p = Button(panel, i);
             if (p == IntPtr.Zero) continue;
             Content c = Take(p);
-            if (c.Type == 0 || !Movable(c.Type)) continue;
+            if (c.Type == 0 || !Snapshotable(c.Type)) continue;
             dst[n++] = new CxQbSlotEntry
             {
                 Slot = (byte)i,
@@ -460,7 +440,7 @@ internal static unsafe partial class QuickbarNative
     }
 
     /// <summary>Apply a saved quickbar snapshot atomically using <c>SendGate</c>, clearing slots omitted from the
-    /// snapshot (except non-movable macro/DM slots) and syncing only changed buttons to the server.</summary>
+    /// snapshot (except command-line macro and DM slots) and syncing only changed buttons to the server.</summary>
     internal static int ApplySnapshot(ReadOnlySpan<CxQbSlotEntry> entries)
     {
         if (!_s.SwapReady) return 0;
@@ -471,7 +451,7 @@ internal static unsafe partial class QuickbarNative
         for (int i = 0; i < entries.Length; i++)
         {
             ref readonly CxQbSlotEntry e = ref entries[i];
-            if (e.Slot < Buttons && Movable(e.Type))
+            if (e.Slot < Buttons && Snapshotable(e.Type))
                 target[e.Slot] = new Content(e.Type, e.Item, e.Item2, e.Param, e.Spell, e.Target);
         }
 
@@ -487,9 +467,10 @@ internal static unsafe partial class QuickbarNative
                 IntPtr p = Button(panel, i);
                 if (p == IntPtr.Zero) continue;
                 Content cur = Take(p);
-                if (!Movable(cur.Type)) continue;
+                if (!Snapshotable(cur.Type)) continue;
                 if (cur == target[i]) continue;
-                Put(panel, i, p, target[i]);
+                Content t = target[i];
+                if (!RustHost.QuickbarPutSnapshotSlot(panel, (byte)i, p, t.Type, t.Item, t.Item2, t.Param, t.Spell, t.Target)) continue;
                 changed[i] = true;
                 count++;
             }

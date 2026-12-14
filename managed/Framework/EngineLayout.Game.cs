@@ -347,6 +347,12 @@ public static unsafe partial class EngineLayout
     /// <summary>CGuiQuickButton: the count label, a <c>CAurString*</c> that <c>SetCountText</c> (nm 0x6a8b00, rva 0x86b710)
     /// makes for a non-empty count and frees to null for an empty one.</summary>
     public static readonly int QuickButtonCountLabel = Field<CX.Engine.CAurString>("CGuiQuickButton", "countLabel");
+    /// <summary>CGuiQuickButton: the command-line macro's text (<c>CExoString</c> executed by <c>ButtonActionCommandLine</c>) and
+    /// display label (<c>CExoString</c> shown on the button and tooltip), as <c>SendButtonUpdateToServer</c> (Linux nm 0x6aa2e0,
+    /// Windows rva 0x8602a0) and <c>SetButtonCommandFinal</c> (nm 0x6aaae0, rva 0x861570) read and write them.</summary>
+    public static readonly int QuickButtonCommand = Field<CX.Engine.ExoStringRec>("CGuiQuickButton", "command");
+    /// <inheritdoc cref="QuickButtonCommand"/>
+    public static readonly int QuickButtonCommandLabel = Field<CX.Engine.ExoStringRec>("CGuiQuickButton", "commandLabel");
     /// <summary>CPanelQuickBar's send gate: <c>SendButtonUpdateToServer</c> returns at 0 (the server's own set zeroes it around its writes).</summary>
     public static readonly int QuickbarSendGate = Field<int>("CPanelQuickBar", "sendGate");
     /// <summary>CGuiObject flags; bit 0 = disabled, which <c>CGuiButton::HandleLMouseDown</c> refuses on (<c>+8</c>, both builds).</summary>

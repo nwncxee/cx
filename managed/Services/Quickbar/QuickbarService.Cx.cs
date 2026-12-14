@@ -23,7 +23,7 @@ public sealed unsafe partial class QuickbarService
         public Window? Window;
         /// <summary>The other CX windows' rects, taken when a move starts: what the bar snaps flush to.</summary>
         public (float X, float Y, float W, float H)[] SnapRects = Array.Empty<(float, float, float, float)>();
-        public VertexBatch? Under, Over, TipBatch;
+        public VertexBatch? Under, Over, TipBatch, DragBatch;
         /// <summary>CX's tooltip over the bar, the button it was fetched for (-1 none) and that button's content then.</summary>
         public readonly Tooltip Tip = new();
         public int TipButton = -1;
@@ -33,7 +33,7 @@ public sealed unsafe partial class QuickbarService
         public int SlotFrom = -1;
         public float PressX, PressY;
         public bool SlotDrag, WasDown;
-        public (byte Type, uint First, uint Second, int Param, long Spell) TipSig;
+        public (byte Type, uint First, uint Second, int Param, long Spell, ulong CommandSig) TipSig;
         /// <summary>One stable key per engine button: <see cref="Tooltip"/> compares keys by reference.</summary>
         public readonly object[] TipKeys = NewKeys();
         public readonly QuickbarLayout Layout = new();
@@ -394,7 +394,8 @@ public sealed unsafe partial class QuickbarService
                 if (q.Count.Length > 0)
                 {
                     float w = UiText.Measure(text, q.Count);
-                    UiText.Draw(over, text, q.Count, Math.Max(x0 + 2f * s, x1 - 3f * s - w), y1 - 3f * s - text.LineHeight + text.Ascent, countCol, x1);
+                    float countAlpha = q.Disabled || (_cx.SlotDrag && b == _cx.SlotFrom) ? GhostAlpha : 1f;
+                    UiText.Draw(over, text, q.Count, Math.Max(x0 + 2f * s, x1 - 3f * s - w), y1 - 3f * s - text.LineHeight + text.Ascent, countCol, x1, countAlpha);
                 }
             }
             if (QuickbarKnobs.Labels.V || _cx.Binding)
@@ -436,7 +437,7 @@ public sealed unsafe partial class QuickbarService
             _cx.HoverX = x0; _cx.HoverY = y0; _cx.HoverW = x1 - x0; _cx.HoverH = y1 - y0;
             if (Cards.CardService.CoversItem(q.Item)) { _cx.Tip.Cut(); return; }
         }
-        (byte Type, uint First, uint Second, int Param, long Spell) sig = TipSignature(q);
+        (byte Type, uint First, uint Second, int Param, long Spell, ulong CommandSig) sig = TipSignature(q);
         if (hover != _cx.TipButton || sig != _cx.TipSig)
         {
             _cx.TipButton = hover; _cx.TipSig = sig;
@@ -458,7 +459,7 @@ public sealed unsafe partial class QuickbarService
                 if (to >= 0 && to != _cx.SlotFrom)
                 {
                     if (QuickbarNative.Swap(_cx.SlotFrom, to, _log)) UiSound.Play(UiSound.QuickAdd);
-                    else { UiSound.PlayError(); Notice.Show(_log, "quickbar: command-line and DM buttons cannot be moved by dragging"); }
+                    else { UiSound.PlayError(); Notice.Show(_log, "quickbar: DM buttons cannot be moved by dragging"); }
                 }
                 _cx.TipButton = -1;
             }
@@ -497,9 +498,31 @@ public sealed unsafe partial class QuickbarService
         int mx = -1, my = -1;
         if (EngineFn.SdlGetMouseState != null) EngineFn.SdlGetMouseState(&mx, &my);
         QuickSlot q = QuickbarNative.Read(QuickbarNative.Panel(), _cx.SlotFrom);
+        if (q.Type == 0) return;
         float halfW = _cx.Layout.CellW / 2f, halfH = _cx.Layout.Cell / 2f;
         if (q.Type == QuickbarNative.TypeItem) DrawItemSlot(q, mx - halfW, my - halfH, mx + halfW, my + halfH, 1f);
-        else DrawSquareIcon(q.Icon, mx - halfW, my - halfH, mx + halfW, my + halfH, 1f);
+        else if (q.Icon.Length > 0) DrawSquareIcon(q.Icon, mx - halfW, my - halfH, mx + halfW, my + halfH, 1f);
+        else DrawTextSlotDrag(q, mx - halfW, my - halfH, mx + halfW, my + halfH);
+    }
+
+    private static void DrawTextSlotDrag(in QuickSlot q, float x0, float y0, float x1, float y1)
+    {
+        GlyphAtlas? text = _cx.Text;
+        if (text == null) return;
+        VertexBatch b = _cx.DragBatch ??= new VertexBatch(text.SolidU, text.SolidV);
+        b.Reset(text.SolidU, text.SolidV);
+        b.Outline = TextStyle.HaloOf(QuickbarKnobs.Text.Outline.V, _cx.TextPx);
+        Fill(b, x0, y0, x1, y1, ListBg, 0.88f);
+        Outline(b, x0, y0, x1, y1, Accent2);
+        if (q.Count.Length > 0)
+        {
+            float pad = 2f * _cx.Layout.S;
+            float w = UiText.Measure(text, q.Count);
+            float tx = Math.Max(x0 + pad, (x0 + x1 - w) / 2f);
+            float ty = (y0 + y1 - text.LineHeight) / 2f + text.Ascent;
+            UiText.Draw(b, text, q.Count, tx, ty, Hi, x1 - pad);
+        }
+        TextRig.DrawBatch(b.AsSpan(), b.VertexCount);
     }
 
     /// <summary>The engine's dragged icon again, over the bar: the engine draws it in its GUI scene, under every CX window.
@@ -531,8 +554,8 @@ public sealed unsafe partial class QuickbarService
     }
 
     /// <summary>Content signature of a quickbar slot for tooltip cache invalidation.</summary>
-    internal static (byte Type, uint First, uint Second, int Param, long Spell) TipSignature(in QuickSlot q) =>
-        (q.Type, q.Item, q.Item2, q.Param, q.Spell);
+    internal static (byte Type, uint First, uint Second, int Param, long Spell, ulong CommandSig) TipSignature(in QuickSlot q) =>
+        (q.Type, q.Item, q.Item2, q.Param, q.Spell, q.CommandSig);
 
     /// <summary>Single-letter metamagic corner badge (E/X/M/Q/S/T) for a spell quickbar slot, or empty when none.</summary>
     internal static string SpellMetaBadge(in QuickSlot q)

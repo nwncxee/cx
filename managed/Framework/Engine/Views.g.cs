@@ -494,6 +494,7 @@ global using unsafe QuickbarSetRollDieFn = delegate* unmanaged<nint, byte, int, 
 global using unsafe QuickbarSetAssociateFn = delegate* unmanaged<nint, byte, int, ushort, uint, void>;
 global using unsafe QuickButtonSetSpellFn = delegate* unmanaged<nint, long, void>;
 global using unsafe QuickButtonSetSlaFn = delegate* unmanaged<nint, long, void>;
+global using unsafe QuickButtonSetCommandFn = delegate* unmanaged<nint, nint, nint, void>;
 global using unsafe QuickButtonHandleLeftButtonFn = delegate* unmanaged<nint, void>;
 global using unsafe ItemPlayDropSoundFn = delegate* unmanaged<nint, void>;
 global using unsafe GetInventoryPanelFn = delegate* unmanaged<nint, nint>;
@@ -2158,6 +2159,10 @@ public readonly unsafe partial struct CGuiQuickButton(IntPtr ptr)
     public readonly IntPtr Ptr = ptr;
     /// <summary>No object.</summary>
     public bool IsNull => Ptr == IntPtr.Zero;
+    /// <inheritdoc cref="EngineLayout.QuickButtonCommand"/>
+    public ref ExoStringRec Command => ref *(ExoStringRec*)(Ptr + EngineLayout.QuickButtonCommand);
+    /// <inheritdoc cref="EngineLayout.QuickButtonCommandLabel"/>
+    public ref ExoStringRec CommandLabel => ref *(ExoStringRec*)(Ptr + EngineLayout.QuickButtonCommandLabel);
     /// <inheritdoc cref="EngineLayout.QuickButtonCountLabel"/>
     public ref CAurString CountLabel => ref *(CAurString*)(Ptr + EngineLayout.QuickButtonCountLabel);
     /// <inheritdoc cref="EngineLayout.QuickButtonTipSlot"/>
@@ -7196,6 +7201,10 @@ public static unsafe class EngineFn
     private static bool _QuickButtonSetSlaDone;
     /// <inheritdoc cref="SymbolMap.QuickButtonSetSla"/>
     public static QuickButtonSetSlaFn QuickButtonSetSla => (QuickButtonSetSlaFn)(_QuickButtonSetSlaDone ? _QuickButtonSetSla : Resolve(ref _QuickButtonSetSla, ref _QuickButtonSetSlaDone, SymbolMap.QuickButtonSetSla));
+    private static IntPtr _QuickButtonSetCommand;
+    private static bool _QuickButtonSetCommandDone;
+    /// <inheritdoc cref="SymbolMap.QuickButtonSetCommand"/>
+    public static QuickButtonSetCommandFn QuickButtonSetCommand => (QuickButtonSetCommandFn)(_QuickButtonSetCommandDone ? _QuickButtonSetCommand : Resolve(ref _QuickButtonSetCommand, ref _QuickButtonSetCommandDone, SymbolMap.QuickButtonSetCommand));
     private static IntPtr _QuickButtonHandleLeftButton;
     private static bool _QuickButtonHandleLeftButtonDone;
     /// <inheritdoc cref="SymbolMap.QuickButtonHandleLeftButton"/>
@@ -10721,6 +10730,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.QuickButtonSetSla"/>; returns the slot holding the next layer, or null.</summary>
     public static QuickButtonSetSlaFn* ChainQuickButtonSetSla(this HookService h, QuickButtonSetSlaFn handler, int priority) =>
         (QuickButtonSetSlaFn*)h.Chain(SymbolMap.QuickButtonSetSla, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.QuickButtonSetCommand"/>; returns the original, or null.</summary>
+    public static QuickButtonSetCommandFn InstallQuickButtonSetCommand(this HookService h, QuickButtonSetCommandFn handler) =>
+        (QuickButtonSetCommandFn)h.Install(SymbolMap.QuickButtonSetCommand, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.QuickButtonSetCommand"/>; returns the slot holding the next layer, or null.</summary>
+    public static QuickButtonSetCommandFn* ChainQuickButtonSetCommand(this HookService h, QuickButtonSetCommandFn handler, int priority) =>
+        (QuickButtonSetCommandFn*)h.Chain(SymbolMap.QuickButtonSetCommand, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.QuickButtonHandleLeftButton"/>; returns the original, or null.</summary>
     public static QuickButtonHandleLeftButtonFn InstallQuickButtonHandleLeftButton(this HookService h, QuickButtonHandleLeftButtonFn handler) =>
         (QuickButtonHandleLeftButtonFn)h.Install(SymbolMap.QuickButtonHandleLeftButton, (IntPtr)handler);

@@ -631,6 +631,8 @@ offset	CGuiQuickButton	spell	0x130	0x110	# QuickButtonSpell
 offset	CGuiQuickButton	target	0x108	0xe8	# QuickButtonTarget
 offset	CGuiQuickButton	icon	0x13c	0x11c	# QuickButtonIcon
 offset	CGuiQuickButton	countLabel	0x158	0x138	# QuickButtonCountLabel
+offset	CGuiQuickButton	command	0x178	0x158	# QuickButtonCommand
+offset	CGuiQuickButton	commandLabel	0x188	0x168	# QuickButtonCommandLabel
 offset	CPanelQuickBar	sendGate	0x72a0	0x6518	# QuickbarSendGate
 offset	CGuiObject	flags	0x8	0x8	# GuiObjectFlags
 offset	CGuiButton	normalAnim	0xe0	0xc0	# ButtonNormalAnim
@@ -996,6 +998,7 @@ rva	_ZN14CPanelQuickBar16SetButtonRollDieEhi	0x868730	# QuickbarSetRollDie
 rva	_ZN14CPanelQuickBar26SetButton_AssociateCommandEhitj	0x8693b0	# QuickbarSetAssociate
 rva	_ZN15CGuiQuickButton20SetButtonSpellMenuIDEl	0x868e70	# QuickButtonSetSpell
 rva	_ZN15CGuiQuickButton25SetButtonSpellLikeAbilityEl	0x868bd0	# QuickButtonSetSla
+rva	_ZN15CGuiQuickButton21SetButtonCommandFinalERK10CExoStringS2_	0x861570	# QuickButtonSetCommand
 rva	_ZN15CGuiQuickButton16HandleLeftButtonEv	0x85c8f0	# QuickButtonHandleLeftButton
 rva	_ZN14CGuiDragSource23HandleMouseMoveCapturedEii	0x1eea60	# DragSourceMoveCaptured
 rva	_ZN8CNWCItem13PlayDropSoundEv	0x83ea00	# ItemPlayDropSound
