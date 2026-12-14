@@ -11,7 +11,7 @@ import csv, os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 TSV = os.path.join(ROOT, "tools/seam/aurora-seam-vtables.tsv")
 OUT = os.path.join(ROOT, "managed/Alloy/Seam/SeamVtables.g.cs")
-RS_OUT = os.path.join(ROOT, "rust/cx_host/src/seam_vtables_gen.rs")
+RS_OUT = os.path.join(ROOT, "rust/cx_host/src/engine/seam_vtables_gen.rs")
 
 THUNK = re.compile(r"^_ZT(?:hn|v0_n)\d+_(.*)$")
 DEMANGLED_THUNK = re.compile(r"^(?:non-virtual|virtual) thunk to ")

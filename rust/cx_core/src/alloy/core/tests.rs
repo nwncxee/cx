@@ -1,0 +1,472 @@
+extern crate alloc;
+
+use alloc::string::String;
+use alloc::vec;
+use alloc::vec::Vec;
+
+use super::*;
+
+#[test]
+fn blank_comments_preserves_length_newlines_and_handles_unclosed_and_nul() {
+    let src = b"a /* b\nc */ d // e\nf /* unclosed \0 tail";
+    let blank = ac_blank_comments(src);
+    assert_eq!(blank.len(), src.len());
+    for (i, &b) in src.iter().enumerate() {
+        if b == b'\n' {
+            assert_eq!(blank[i], b'\n');
+        }
+    }
+    assert!(blank.ends_with(b"            "));
+    // Unclosed comment in strip_to_space collapses to one space in linear time.
+    let s = ac_strip_comments_to_space("a /* b */ c // d\ne /* f");
+    assert_eq!(s, "a   c  \ne  ");
+}
+
+#[test]
+fn parse_build_version_handles_valid_malformed_and_overflow() {
+    assert_eq!(
+        ac_parse_build_version(b"8193.37-17"),
+        BuildVersion {
+            version: 8193,
+            revision: 37
+        }
+    );
+    assert_eq!(
+        ac_parse_build_version(b"99999999999.1"),
+        BuildVersion {
+            version: 0,
+            revision: 0
+        }
+    );
+    assert_eq!(
+        ac_parse_build_version(b"8193."),
+        BuildVersion {
+            version: 0,
+            revision: 0
+        }
+    );
+    assert_eq!(
+        ac_parse_build_version(b""),
+        BuildVersion {
+            version: 0,
+            revision: 0
+        }
+    );
+}
+
+#[test]
+fn keyholing_and_map_slot_bits_match_fixtures() {
+    assert_eq!(ac_keyholing_value(b"#define KEYHOLING 0\n"), 0);
+    assert_eq!(ac_keyholing_value(b"#define KEYHOLING 99999999999\n"), i32::MAX);
+    assert_eq!(ac_keyholing_value(b"void main() {}"), -1);
+    assert_eq!(
+        ac_map_slot_bits(b"#define NORMAL_MAP 1\n#define SPECULAR_MAP 1\n"),
+        MAP_BIT_NORMAL | MAP_BIT_SPEC
+    );
+    assert_eq!(
+        ac_map_slot_bits(b"#define NORMAL_MAP 1\n#define NORMAL_MAP 0\n"),
+        0
+    );
+}
+
+#[test]
+fn writes_alpha_and_keeps_alpha_survive_hostile_inputs() {
+    let open = b"gl_FragColor = vec4(0.0, 0.0,";
+    let at = open.len() - 9; // after `vec4(`
+    assert!(!ac_keeps_alpha(open, at));
+    let mut long_swizzle = b"FragmentColor.".to_vec();
+    long_swizzle.extend(core::iter::repeat_n(b'a', 1 << 16));
+    assert!(!ac_writes_alpha(&long_swizzle));
+    assert!(ac_writes_alpha(b"FragmentColor . ar *= x;"));
+    assert!(!ac_writes_alpha(b"FragmentColor.a == 1.0"));
+    assert!(!ac_writes_alpha(b"gl_FragColor.xyz = v;"));
+    assert!(!ac_writes_alpha(b"FragmentColor = vec4(1.0);"));
+    assert!(!ac_writes_alpha(b"gl_FragColor = vec4(col, FragmentColor.a);"));
+    assert!(ac_writes_alpha(b"gl_FragColor = vec4(FragmentColor.rgb, 0.5);"));
+}
+
+#[test]
+fn alloy_branch_and_stage_branch_match_selfcheck_fixtures() {
+    let nest = "a\n#ifndef CX_ALLOY\n#ifdef CX_ALLOY\nb\n#else\nc\n#endif\n#if X\nd\n#endif\n#else\ne\n#ifndef CX_ALLOY\nf\n#elif Y\ng\n#else\nh\n#endif\n#endif\ni";
+    let kept = "a\n\n\n\n\n\n\n\n\n\n\ne\n\n\n#if Y\ng\n#else\nh\n#endif\n\ni";
+    assert_eq!(ac_alloy_branch(nest, CX_DEF_ALLOY | CX_DEF_SELFILLUM), kept);
+    assert_eq!(
+        ac_alloy_branch("#if defined(CX_ALLOY) && FOO\nx\n#endif\n", CX_DEF_ALLOY),
+        "#if defined(CX_ALLOY) && FOO\nx\n#endif\n"
+    );
+    assert_eq!(
+        ac_alloy_branch("#ifdef CX_ALLOY\nx\n", CX_DEF_ALLOY),
+        "#ifdef CX_ALLOY\nx\n"
+    );
+    // Bug fix verification: `#elif defined(CX_ALLOY)` after `#ifndef CX_ALLOY` settles cleanly.
+    assert_eq!(
+        ac_alloy_branch("#ifndef CX_ALLOY\nold\n#elif defined(CX_ALLOY)\nnew\n#endif", CX_DEF_ALLOY),
+        "\n\n\nnew\n"
+    );
+    // StageBranch dual-stage include.
+    let dual = "#if SHADER_TYPE == 1\nvs_code\n#else\nfs_code\n#endif";
+    assert_eq!(ac_stage_branch(dual, false), "\nvs_code\n\n\n");
+    assert_eq!(ac_stage_branch(dual, true), "\n\n\nfs_code\n");
+}
+
+#[test]
+fn stock_shaped_matches_stock_vs_and_fs() {
+    let stock_vs = "// header\n#define SHADER_TYPE 1\n#define NORMAL_MAP 1\n#include \"inc_standard\"\nvoid main ()\n{\n    ApplyStandardShader();\n}\n";
+    let stock_fs = "#define SHADER_TYPE 2\n#define NORMAL_MAP 1\n#include \"inc_standard\"\nvoid main ()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    ApplyStandardShader();\n    gl_FragColor = FragmentColor;\n}\n";
+    assert!(ac_stock_shaped(stock_vs, false));
+    assert!(ac_stock_shaped(stock_fs, true));
+    assert!(!ac_stock_shaped(
+        &stock_fs.replace("inc_standard", "my_inc"),
+        true
+    ));
+    assert!(!ac_stock_shaped(
+        &stock_fs.replace("ApplyStandardShader();", "ApplyStandardShader();\n    FragmentColor.r = 1.0;"),
+        true
+    ));
+}
+
+#[test]
+fn unshadow_matches_approved_examples_e5_to_e13() {
+    // E5 local
+    let e5 = "void main()\n{\n    vec4 FragmentColor = vec4(0.25, 0.5, 0.75, 1.0);\n    gl_FragColor = FragmentColor;\n}\n";
+    let r5 = ac_to_working_colour(e5, None);
+    assert!(r5.contains("vec4 cxOwnFragmentColor = vec4(0.25, 0.5, 0.75, 1.0);"));
+    assert!(r5.contains("FragmentColor = cxOwnFragmentColor;"));
+
+    // E6 param
+    let e6 = "void Hand(vec4 FragmentColor)\n{\n    gl_FragColor = FragmentColor;\n}\n";
+    let r6 = ac_to_working_colour(e6, None);
+    assert!(r6.contains("void Hand(vec4 cxOwnFragmentColor)"));
+    assert!(r6.contains("FragmentColor = cxOwnFragmentColor;"));
+
+    // E8 unbalanced braces
+    let e8 = "void main()\n{\n    vec4 FragmentColor = vec4(1.0);\n}\n}\n";
+    assert_eq!(ac_unshadow(e8), e8);
+
+    // E9 struct member untouched
+    let e9 = "struct Layer { vec4 FragmentColor; float w; };\nvoid main() { Layer l; gl_FragColor = l.FragmentColor; }\n";
+    let r9 = ac_to_working_colour(e9, None);
+    assert!(r9.contains("struct Layer { vec4 FragmentColor; float w; };"));
+    assert!(r9.contains("FragmentColor = l.FragmentColor;"));
+
+    // E10 multi-declarator
+    let e10 = "void main()\n{\n    vec4 tint = vec4(1.0), FragmentColor = vec4(0.25);\n    gl_FragColor = FragmentColor * tint;\n}\n";
+    let r10 = ac_to_working_colour(e10, None);
+    assert!(r10.contains("vec4 tint = vec4(1.0), cxOwnFragmentColor = vec4(0.25);"));
+    assert!(r10.contains("FragmentColor = cxOwnFragmentColor * tint;"));
+
+    // E11 initializer reads global
+    let e11 = "void main()\n{\n    vec4 FragmentColor = FragmentColor * vec4(1.1);\n    gl_FragColor = FragmentColor;\n}\n";
+    let r11 = ac_to_working_colour(e11, None);
+    assert!(r11.contains("vec4 cxOwnFragmentColor = FragmentColor * vec4(1.1);"));
+    assert!(r11.contains("FragmentColor = cxOwnFragmentColor;"));
+
+    // E12 call argument untouched
+    let e12 = "void main()\n{\n    vec4 c = mix(vec4(0.0), FragmentColor, 0.5);\n    gl_FragColor = c;\n}\n";
+    let r12 = ac_to_working_colour(e12, None);
+    assert!(!r12.contains(SHADOW_NAME));
+
+    // E13 struct member read into local FragmentColor
+    let e13 = "struct Layer { vec4 FragmentColor; };\nvoid main()\n{\n    Layer l;\n    vec4 FragmentColor = l.FragmentColor;\n    gl_FragColor = FragmentColor;\n}\n";
+    let r13 = ac_to_working_colour(e13, None);
+    assert!(r13.contains("vec4 cxOwnFragmentColor = l.FragmentColor;"));
+    assert!(r13.contains("FragmentColor = cxOwnFragmentColor;"));
+}
+
+#[test]
+fn split_main_handles_post_hoist_alpha_unlit_and_deep_call_chain() {
+    // Post hoist
+    let post_src = "void CxContentMain()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n    float glow = 0.5, other = 1.0;\n    FragmentColor.rgb *= other;\n    ApplyStandardShader();\n    FragmentColor.rgb += vec3(glow);\n    FragmentColor = FragmentColor;\n}\n";
+    let r = ac_split_main(post_src, true, false);
+    assert!(r.refused.is_none());
+    assert!(r.post && !r.alpha_post && !r.unlit_post);
+    assert!(r.text.contains("float cxHoist_glow;"));
+    assert!(r.text.contains("cxHoist_glow = 0.5;"));
+    assert!(r.text.contains("float other = 1.0;"));
+    assert!(r.text.contains("FragmentColor.rgb += vec3(cxHoist_glow);"));
+
+    // Alpha-only post
+    let alpha_src = "void CxContentMain()\n{\n    ApplyStandardShader();\n    FragmentColor = vec4(FragmentColor.rgb, 0.5);\n}\n";
+    let ra = ac_split_main(alpha_src, false, false);
+    assert!(ra.post && ra.alpha_post && ra.sets_alpha && !ra.unlit_post);
+
+    // Unlit inout helper overwrite
+    let unlit_src = "void mainImage(inout vec4 fragColor)\n{\n    fragColor = vec4(vec3(0.5), 1.0);\n}\nvoid CxContentMain()\n{\n    ApplyStandardShader();\n    mainImage(FragmentColor);\n    FragmentColor = FragmentColor;\n}\n";
+    let ru = ac_split_main(unlit_src, false, false);
+    assert!(ru.post && !ru.alpha_post && ru.unlit_post && ru.sets_alpha && !ru.cuts);
+
+    // Unlit with non-1.0 alpha marks cuts
+    let cut_src = "void Paint(out vec4 fragColor) { fragColor = vec4(1.0, 0.2, 0.8, fFade); }\nvoid CxContentMain()\n{\n    ApplyStandardShader();\n    Paint(FragmentColor);\n}\n";
+    let rc = ac_split_main(cut_src, false, false);
+    assert!(rc.post && rc.unlit_post && rc.sets_alpha && rc.cuts);
+
+    // 200-deep call chain iterative worklist
+    let mut chain_read = String::from("float c200() { return FragmentColor.r; }\n");
+    let mut chain_own = String::from("float c200() { return 0.5; }\n");
+    for i in (0..200).rev() {
+        let line = alloc::format!("float c{}() {{ return c{}(); }}\n", i, i + 1);
+        chain_read.push_str(&line);
+        chain_own.push_str(&line);
+    }
+    let main_tail = "void CxContentMain()\n{\n    ApplyStandardShader();\n    FragmentColor = vec4(c0());\n}\n";
+    chain_read.push_str(main_tail);
+    chain_own.push_str(main_tail);
+    assert!(!ac_split_main(&chain_read, false, false).unlit_post);
+    assert!(ac_split_main(&chain_own, false, false).unlit_post);
+
+    // Whole stage without ApplyStandardShader
+    let whole_src = "void CxContentMain()\n{\n    FragmentColor = vec4(1.0, 0.0, 0.0, 1.0);\n}\n";
+    let rw = ac_split_main(whole_src, false, false);
+    assert!(rw.post && !rw.cuts && !rw.sets_alpha);
+    assert!(rw.text.contains("void CxContentMain()\n{\n}"));
+
+    // Unclosed main refuses gracefully
+    let bad = "void CxContentMain() { float x = 1.0;";
+    assert!(ac_split_main(bad, false, false).refused.is_some());
+}
+
+#[test]
+fn splice_marker_fixes_same_line_end_and_crlf_bugs() {
+    // Same-line END must not produce end_at < eol + 1 (C# threw ArgumentOutOfRangeException).
+    let hostile = b"// $VANILLA foo // $VANILLA-END\nstub\n";
+    let sp = ac_parse_splice_marker(hostile, 0);
+    assert_eq!(sp.kind, SPLICE_KIND_BEGIN);
+    assert_eq!(sp.has_end, 0);
+
+    // CRLF line endings trim `\r` off resref/partner cleanly.
+    let crlf = b"head\r\n// $VANILLA-CONTENT fs_a vs_b\r\nstub\r\n// $VANILLA-END\r\n";
+    let sp2 = ac_parse_splice_marker(crlf, 0);
+    assert_eq!(sp2.kind, SPLICE_KIND_CONTENT);
+    assert_eq!(sp2.has_end, 1);
+    assert_eq!(
+        &crlf[sp2.resref_start as usize..(sp2.resref_start + sp2.resref_len) as usize],
+        b"fs_a"
+    );
+    assert_eq!(
+        &crlf[sp2.partner_start as usize..(sp2.partner_start + sp2.partner_len) as usize],
+        b"vs_b"
+    );
+}
+
+#[test]
+fn world_impulses_nan_guards_coalesce_evict_and_expire() {
+    let mut core = WorldImpulsesCore::new();
+    // NaN/Inf inputs dropped cleanly.
+    assert_eq!(
+        core.blast(true, [0.0; 3], f32::NAN, f32::NAN, [0.0; 3], 1.0, 1.0, 0, 0)
+            .action,
+        IMP_BLAST_IGNORED
+    );
+    assert_eq!(
+        core.blast(
+            true,
+            [f32::INFINITY, 0.0, 0.0],
+            f32::NAN,
+            6.0,
+            [0.0; 3],
+            1.0,
+            1.0,
+            0,
+            0
+        )
+        .action,
+        IMP_BLAST_IGNORED
+    );
+    // NaN glowScale and tint channel sanitized instead of poisoning ring!
+    let b0 = core.blast(
+        true,
+        [0.0, 0.0, 0.0],
+        f32::NAN,
+        6.0,
+        [1.0, f32::NAN, 0.2],
+        f32::NAN,
+        1.0,
+        0x42,
+        ac_imp_model_hash(b"VFX_ICE"),
+    );
+    assert_eq!(b0.action, IMP_BLAST_INSERTED);
+    let blk = core.pack_block(true, 1.0, 1.0, 1.0, 1.0, false);
+    assert_eq!(blk.counts[0], 1);
+    assert!(blk.wave_tint[0][0].is_finite() && blk.wave_tint[0][1].is_finite());
+
+    // Step(NaN) must not corrupt active wave into zombie.
+    core.step(true, f32::NAN);
+    assert_eq!(ac_imp_count_live(&core.live), 1);
+    assert_eq!(core.elapsed[0], 0.0);
+
+    // Monotonic expansion and previous-frame snapshot.
+    let r0 = blk.wave_pos[0][3];
+    core.step(true, 0.12);
+    let blk1 = core.pack_block(true, 1.0, 1.0, 1.0, 1.0, false);
+    assert_eq!(blk1.counts[2], 1);
+    assert!((blk1.prev_wave_pos[0][3] - r0).abs() < 1e-4);
+    assert!(blk1.wave_pos[0][3] > r0);
+
+    // Source self-exclusion + NaN query guard.
+    let near = [blk1.wave_pos[0][3], 0.0, 0.5];
+    let v_self = core.sample_field(near, 9.5, 4.5, true, 0x42, 0);
+    assert_eq!(v_self, [0.0, 0.0, 0.0]);
+    let v_other = core.sample_field(near, 9.5, 4.5, true, 0x99, 0);
+    assert!(v_other[0] > 0.5);
+    assert_eq!(
+        core.sample_field([f32::NAN, 0.0, 0.0], 9.5, 4.5, true, 0, 0),
+        [0.0, 0.0, 0.0]
+    );
+    assert_eq!(core.gust_mask_at(true, 1.0, [f32::NAN, 0.0]), 1.0);
+    assert!(core.gust_mask_at(true, 1.0, [blk1.wave_pos[0][3] * 0.5, 0.0]) < 0.25);
+
+    // Ring eviction caps at IMP_MAX_SLOTS (8).
+    for i in 0..12 {
+        core.blast(
+            true,
+            [-60.0 + (i as f32) * 12.0, 0.0, 0.0],
+            f32::NAN,
+            5.0,
+            [0.0; 3],
+            0.25,
+            1.0,
+            0,
+            0,
+        );
+    }
+    assert_eq!(ac_imp_count_live(&core.live), IMP_MAX_SLOTS as u32);
+
+    // Expiry after 10 seconds clears all waves cleanly.
+    for _ in 0..40 {
+        core.step(true, 0.25);
+    }
+    assert_eq!(ac_imp_count_live(&core.live), 0);
+}
+
+#[test]
+fn renderer_contract_and_pass_order_validation() {
+    // RecordSafe ignores comments and non-matching types like dmat4/ivec4.
+    let ok_rec = b"struct CxDraw { /* mat4 fake; */ mat4 model; vec4 rot; ivec4 extra; };";
+    assert!(ac_record_safe(ok_rec, b"CxDraw", 20));
+    assert!(!ac_record_safe(ok_rec, b"CxDraw", 72));
+    assert!(ac_record_safe(b"void main() {}", b"CxDraw", 72));
+
+    // Std140 members strips block comments cleanly.
+    let blk = "layout(std140, binding = 0) uniform CxPass {\n /* comment */ vec4 uLocalLight[64];\n};";
+    assert_eq!(
+        ac_std140_members(blk, "CxPass").as_deref(),
+        Some("layout(std140,binding=0)uniformCxPass{vec4uLocalLight[64];")
+    );
+
+    // SlotSafe via vk_glsl_core::glsl_scan_opaques.
+    assert!(ac_slot_safe(
+        b"uniform sampler2D uA, uSrc;\nvoid main() {}",
+        &[b"uSrc"]
+    ));
+    assert!(!ac_slot_safe(
+        b"/* uniform sampler2D uSrc; */\nvoid main() {}",
+        &[b"uSrc"]
+    ));
+    assert!(!ac_slot_safe(
+        b"layout(binding = 0, rgba8) uniform image2D uSrc;\nvoid main() {}",
+        &[b"uSrc"]
+    ));
+
+    // Canonical 49-pass order passes validation.
+    let mut ids = Vec::with_capacity(PASS_COUNT);
+    let mut revs = Vec::with_capacity(PASS_COUNT);
+    for i in 0..PASS_COUNT {
+        ids.push(i as u8);
+        revs.push(PASS_REVOKE_EXPLICIT);
+    }
+    assert_eq!(ac_validate_pass_order(&ids, &revs, 1).code, PASS_ORDER_OK);
+    // Swapping particles ahead of emitsim fails dependency check.
+    ids.swap(PASS_EMITSIM as usize, PASS_PARTICLES as usize);
+    assert_eq!(
+        ac_validate_pass_order(&ids, &revs, 1).code,
+        PASS_ORDER_BAD_DEPENDENCY
+    );
+    // Missing revoke fails.
+    let bad_rev = vec![PASS_REVOKE_NONE; 1];
+    assert_eq!(
+        ac_validate_pass_order(&[PASS_OWNEDTEX], &bad_rev, 1).code,
+        PASS_ORDER_MISSING_REVOKE
+    );
+    // Zero area epoch fails.
+    assert_eq!(
+        ac_validate_pass_order(&[PASS_OWNEDTEX], &[PASS_REVOKE_NO_REVOKE], 0).code,
+        PASS_ORDER_AREA_EPOCH_ZERO
+    );
+}
+
+#[test]
+fn compound_if_with_inline_comment_and_multidecl_hoist_preserve_semantics() {
+    // Compound #if with inline /* comment */ must NOT truncate trailing `&& defined(FOO)`.
+    let compound = "#if defined(CX_ALLOY) /* alloy */ && defined(FOO)\nfloat x = 1.0;\n#endif\n";
+    assert_eq!(ac_alloy_branch(compound, CX_DEF_ALLOY), compound);
+
+    let compound_stage = "#if SHADER_TYPE == 1 /* vs */ && defined(BAR)\nfloat x = 1.0;\n#endif\n";
+    assert_eq!(ac_stage_branch(compound_stage, false), compound_stage);
+
+    // Unbalanced parens in SHADER_TYPE must NOT be treated as valid stage guard.
+    let unbalanced = "#if (SHADER_TYPE == 1\nfloat x = 1.0;\n#endif\n";
+    assert_eq!(ac_stage_branch(unbalanced, false), unbalanced);
+
+    // Directives inside /* ... */ block comments must NOT corrupt the #if stack.
+    let commented = "/*\n#ifdef CX_ALLOY\n*/\n#ifdef CX_ALLOY\nfloat ok = 1.0;\n#endif\n";
+    let settled = ac_alloy_branch(commented, CX_DEF_ALLOY);
+    assert!(settled.contains("float ok = 1.0;"));
+    assert!(settled.contains("/*"));
+    assert!(settled.contains("*/"));
+
+    // Unshadow multi-declarator preceded by #ifdef line still detects declaration.
+    let unsh = "void f() {\n#ifdef FOO\nvec4 a = vec4(0.0), FragmentColor = vec4(1.0);\n#endif\n}\n";
+    let out_unsh = ac_unshadow(unsh);
+    assert!(out_unsh.contains(SHADOW_NAME));
+
+    // SplitMain must NOT silently drop unparseable multi-dim array declarator `b[2][2]`.
+    let multi = "void CxContentMain() {\n    float a = 1.0, b[2][2];\n    ApplyStandardShader();\n    FragmentColor.rgb += vec3(a);\n}\n";
+    let sp = ac_split_main(multi, false, false);
+    assert!(sp.text.contains("b[2][2]"), "unparseable declarator was silently dropped: {}", sp.text);
+}
+
+#[test]
+fn world_impulses_coalescing_eviction_combat_and_frame_edges() {
+    let mut imp = WorldImpulsesCore::new();
+    // Wave coalescing within window & radius, plus expansion when larger.
+    let r1 = imp.blast(true, [0.0, 0.0, 0.0], 2.0, 5.0, [1.0, 1.0, 1.0], 0.5, 1.0, 10, 100);
+    assert_eq!(r1.action, IMP_BLAST_INSERTED);
+    let r2 = imp.blast(true, [0.2, 0.0, 0.0], 1.5, 4.0, [1.0, 1.0, 1.0], 0.5, 1.0, 11, 101);
+    assert_eq!(r2.action, IMP_BLAST_COALESCED);
+    let r3 = imp.blast(true, [0.1, 0.0, 0.0], 2.5, 9.0, [1.0, 1.0, 1.0], 0.5, 1.0, 12, 102);
+    assert_eq!(r3.action, IMP_BLAST_COALESCED_EXPANDED);
+
+    // NaN / Inf / <=0 dt must be a no-op (never poison active elapsed timers).
+    imp.step(true, f32::NAN);
+    imp.step(true, f32::INFINITY);
+    imp.step(true, 0.0);
+    imp.step(true, -0.5);
+    assert_eq!(ac_imp_count_live(&imp.live), 1);
+
+    // Fill remaining wave slots with staggered ages and confirm oldest slot is evicted.
+    for k in 1..IMP_MAX_SLOTS {
+        imp.step(true, 0.05);
+        let res = imp.blast(true, [(k as f32) * 10.0, 0.0, 0.0], 1.0, 5.0, [1.0; 3], 0.5, 1.0, k as u32, k as u32);
+        assert_eq!(res.action, IMP_BLAST_INSERTED);
+    }
+    assert_eq!(ac_imp_count_live(&imp.live), IMP_MAX_SLOTS as u32);
+    let ev = imp.blast(true, [200.0, 0.0, 0.0], 1.0, 5.0, [1.0; 3], 0.5, 1.0, 99, 999);
+    assert_eq!(ev.action, IMP_BLAST_INSERTED);
+    assert_eq!(ev.slot, 0); // slot 0 was the oldest!
+
+    // Combat hit below vs above heavy threshold + weapon swing NaN/zero direction guards.
+    let light = imp.combat_hit(true, true, [0.0; 3], [1.0, 0.0], 0.3, 4.0);
+    assert_eq!(light.emit_wave, 0);
+    let heavy = imp.combat_hit(true, true, [0.0; 3], [0.0, 0.0], 0.9, 4.0);
+    assert_eq!(heavy.emit_wave, 1);
+    assert!(imp.weapon_swing(true, true, [0.0; 3], [1.0, 0.0], 2.0, 4.0));
+    assert!(!imp.weapon_swing(true, true, [f32::NAN, 0.0, 0.0], [1.0, 0.0], 2.0, 4.0));
+
+    // Frame step duplicate skip + scene change clears all active waves/wakes.
+    assert_eq!(ac_imp_frame_action(1, 99, 1, 100), IMP_FRAME_STEP);
+    assert_eq!(ac_imp_frame_action(1, 100, 1, 100), IMP_FRAME_SKIP);
+    assert_eq!(ac_imp_frame_action(1, 100, 2, 100), IMP_FRAME_CLEAR_AND_STEP);
+    imp.clear_active();
+    assert_eq!(ac_imp_count_live(&imp.live), 0);
+    assert_eq!(ac_imp_count_live(&imp.wake_live), 0);
+}

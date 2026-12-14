@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emit rust/cx_host/src/engine_gen.rs from EngineLayout*.cs, SymbolMap.cs, and Builds/*.tsv.
+"""Emit rust/cx_host/src/engine/engine_gen.rs from EngineLayout*.cs, SymbolMap.cs, and Builds/*.tsv.
 
 Single-source codegen invoked by tools/engine/views.py so the Rust host foundation stays
 in lockstep with C# layout offsets, Windows symbol policies, embedded build TSVs, and [Fn]
@@ -54,16 +54,16 @@ PRIM_MAP = {
 }
 
 VALUE_MAP = {
-    'Vec3': 'crate::abi::Vec3',
-    'System.Numerics.Vector3': 'crate::abi::Vec3',
-    'Quat': 'crate::abi::Quat',
-    'System.Numerics.Matrix4x4': 'crate::abi::Matrix4x4',
-    'NkColor': 'crate::abi::NkColor',
-    'NkRect': 'crate::abi::NkRect',
-    'ExoArrayRec': 'crate::abi::ExoArrayRec',
-    'VectorArg': 'crate::abi::VectorArg',
-    'ResRef': 'crate::abi::ResRef',
-    'ResRefArg': 'crate::abi::ResRefArg',
+    'Vec3': 'crate::engine::abi::Vec3',
+    'System.Numerics.Vector3': 'crate::engine::abi::Vec3',
+    'Quat': 'crate::engine::abi::Quat',
+    'System.Numerics.Matrix4x4': 'crate::engine::abi::Matrix4x4',
+    'NkColor': 'crate::engine::abi::NkColor',
+    'NkRect': 'crate::engine::abi::NkRect',
+    'ExoArrayRec': 'crate::engine::abi::ExoArrayRec',
+    'VectorArg': 'crate::engine::abi::VectorArg',
+    'ResRef': 'crate::engine::abi::ResRef',
+    'ResRefArg': 'crate::engine::abi::ResRefArg',
 }
 
 PTR_MAP = {
@@ -76,10 +76,10 @@ PTR_MAP = {
     'uint*': '*mut u32',
     'ushort*': '*mut u16',
     'float*': '*mut f32',
-    'Vec3*': '*mut crate::abi::Vec3',
-    'System.Numerics.Vector3*': '*mut crate::abi::Vec3',
-    'Quat*': '*mut crate::abi::Quat',
-    'ResRef*': '*mut crate::abi::ResRef',
+    'Vec3*': '*mut crate::engine::abi::Vec3',
+    'System.Numerics.Vector3*': '*mut crate::engine::abi::Vec3',
+    'Quat*': '*mut crate::engine::abi::Quat',
+    'ResRef*': '*mut crate::engine::abi::ResRef',
 }
 
 
@@ -248,7 +248,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
     layout_files = sorted((root / 'managed/Framework').glob('EngineLayout*.cs'))
     sm_file = root / 'managed/Framework/SymbolMap.cs'
     build_files = sorted((root / 'managed/Framework/Builds').glob('*.tsv'))
-    out_path = root / 'rust/cx_host/src/engine_gen.rs'
+    out_path = root / 'rust/cx_host/src/engine/engine_gen.rs'
 
     rows = DECL.findall(''.join(f.read_text(encoding='utf-8') for f in layout_files))
     const_order, consts, win_map, linux_anchored, fns = parse_symbol_map(
@@ -332,7 +332,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
             class_items[cls].append(
                 f'    #[inline]\n'
                 f'    pub unsafe fn {mname}(&self) -> isize {{\n'
-                f'        let off = crate::builds::offset(super::LayoutId::{row_id});\n'
+                f'        let off = crate::engine::builds::offset(super::LayoutId::{row_id});\n'
                 f'        let vtbl = unsafe {{ *(self.ptr as *const isize) }};\n'
                 f'        unsafe {{ *((vtbl + off) as *const isize) }}\n'
                 f'    }}'
@@ -343,7 +343,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
             class_items[cls].append(
                 f'    #[inline]\n'
                 f'    pub fn at(&self, i: isize) -> Self {{\n'
-                f'        let stride = crate::builds::offset(super::LayoutId::{row_id});\n'
+                f'        let stride = crate::engine::builds::offset(super::LayoutId::{row_id});\n'
                 f'        Self::new(self.ptr + i * stride)\n'
                 f'    }}'
             )
@@ -353,7 +353,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
             continue
         t = typ.removeprefix(VIEW)
         f_snake = snake_case(field)
-        off_expr = f'crate::builds::offset(super::LayoutId::{row_id})'
+        off_expr = f'crate::engine::builds::offset(super::LayoutId::{row_id})'
 
         if embedded:
             if t not in views:
@@ -436,7 +436,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
             tail_args = ''.join(f', {a}' for a in p_args)
             class_items[cls].append(
                 f'    pub unsafe fn {mname}(&self, {decl_str}) {{\n'
-                f'        let off = crate::builds::offset(super::LayoutId::{row_id});\n'
+                f'        let off = crate::engine::builds::offset(super::LayoutId::{row_id});\n'
                 f'        let vtbl = unsafe {{ *(self.ptr as *const isize) }};\n'
                 f'        let fp = unsafe {{ *((vtbl + off) as *const isize) }};\n'
                 f'        #[cfg(target_os = "windows")]\n'
@@ -457,7 +457,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
             )
             class_items[cls].append(
                 f'    pub unsafe fn {mname}({decl_str}) -> {ret_sig} {{\n'
-                f'        let off = crate::builds::offset(super::LayoutId::{row_id});\n'
+                f'        let off = crate::engine::builds::offset(super::LayoutId::{row_id});\n'
                 f'        let vtbl = unsafe {{ *(self.ptr as *const isize) }};\n'
                 f'        let fp = unsafe {{ *((vtbl + off) as *const isize) }};\n'
                 f'        let f: unsafe extern "C" fn({all_tys}) -> {r_raw} = unsafe {{ core::mem::transmute(core::ptr::with_exposed_provenance::<()>(fp as usize)) }};\n'
@@ -491,7 +491,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
             tail_args = ''.join(f', {a}' for a in rest_args)
             fn_lines.append(
                 f'    pub unsafe fn {rs_ident(f_snake)}({decl_str}) {{\n'
-                f'        let p = crate::symbols::resolve_sym(super::SymId::{sym_variant});\n'
+                f'        let p = crate::engine::symbols::resolve_sym(super::SymId::{sym_variant});\n'
                 f'        if p == 0 {{ return; }}\n'
                 f'        #[cfg(target_os = "windows")]\n'
                 f'        unsafe {{ core::mem::transmute::<*const (), unsafe extern "C" fn({win_tys})>(core::ptr::with_exposed_provenance::<()>(p as usize))(self_ptr, ret{tail_args}) }};\n'
@@ -517,7 +517,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
             f'    pub type {fn_type} = {fn_sig};\n'
             f'    #[inline]\n'
             f'    pub fn {rs_ident(f_snake)}() -> Option<{fn_type}> {{\n'
-            f'        let p = crate::symbols::resolve_sym(super::SymId::{sym_variant});\n'
+            f'        let p = crate::engine::symbols::resolve_sym(super::SymId::{sym_variant});\n'
             f'        if p == 0 {{ None }} else {{ Some(unsafe {{ core::mem::transmute::<*const (), {fn_type}>(core::ptr::with_exposed_provenance::<()>(p as usize)) }}) }}\n'
             f'    }}'
         )
@@ -573,7 +573,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
     ]
     for p in build_files:
         key = f'builds/{p.name}'
-        rel = f'../../../managed/Framework/Builds/{p.name}'
+        rel = f'../../../../managed/Framework/Builds/{p.name}'
         out.append(f'    ({rs_str(key)}, include_str!({rs_str(rel)})),')
     out += [
         '];',
@@ -753,7 +753,7 @@ def generate(root: pathlib.Path = ROOT) -> None:
         *fn_lines,
         '}',
         '',
-        'impl crate::hooks::HookManager {',
+        'impl crate::runtime::hooks::HookManager {',
         *hook_impl_lines,
         '}',
         '',

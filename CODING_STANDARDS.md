@@ -112,3 +112,25 @@ doc over an inline comment. `ponytail:` markers may note a known ceiling and its
 
 Keep `.cs` files focused by responsibility; split overgrown files into `partial` files or sibling classes (the way
 `AlloyRenderer` is split) when a single file starts mixing distinct jobs.
+
+## Rust module layout and state ownership
+
+The Rust workspace enforces inward dependency direction at the crate boundary (`cx_core` <- `cx_host` <- `cx_ffi`):
+
+- **`rust/cx_core/src/`** (pure `#![no_std]` + `alloc`, Verus-verified domain logic) is organized by domain folder:
+  `alloy/{assets,core,db,pass,seam,sims}/`, `anim/`, `camera/`, `formats/`, `framework/`, `graphics/{rhi,vk}/`,
+  `math/`, `nui/`, `perf/`, `services/`, and `ui/`. Keep `cx_core` as one Cargo crate so `tools/verify-verus.sh`
+  verifies it in a single invocation, and split each domain into small, focused submodules rather than monolithic
+  per-phase files.
+- **Shared math lives in `cx_core::math`** (`scalar.rs`, `geom.rs`). Domain modules must import `no_std` scalar,
+  vector, and quaternion helpers from `crate::math`, never from unrelated feature modules (`nui`, `camera`, `anim`).
+- **`rust/cx_host/src/`** is split into `engine/` (ABI, build registry, symbol resolution, generated views/vtables),
+  `platform/` (clock, filesystem, OS image identity, random, SDL, sync), `runtime/` (service host, hooks, frames,
+  knobs, logging, policy), and `services/<domain>/` (`alloy/`, `anim/`, `camera/`, `graphics/`, `hotkeys/`, `hud/`,
+  `nui/`, `perf/`, `system/`, `ui/`, `workshop/`, `world/`).
+- **One lifetime owner per Rust host service (`tools/gates/rust-statics.sh`).** Put a service's mutable state in a
+  `...State` struct (`LazyGlobal<SpinMutex<FooState>>`, `SpinMutex<FooState>`, or `AreaSlot<T>` / `AreaOwned<T>` for
+  area-scoped state) and trampolines in `AtomicPtr` / `...Hooks`, rather than loose top-level `Atomic*` or `static mut`
+  globals. New service files start at baseline 0.
+- **`rust/cx_ffi/src/`** mirrors the same domain folders (`alloy/`, `anim/`, `camera/`, `formats/`, `graphics/`,
+  `host/`, `nui/`, `perf/`, `services/`, `ui/`) as thin C-ABI adapters for C# coexistence.

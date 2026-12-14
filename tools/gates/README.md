@@ -29,6 +29,11 @@ the cleanup that earned it.
   than `statics.baseline` allows fails; a static auto-property with a `set` or `init` accessor counts as one. Free:
   `static readonly`, `const`, static methods and computed properties, an `AreaSlot<T>` epoch-guarded per-area owner,
   and a lifetime owner -- a plain field whose type is a `...State` class declared under `managed/`.
+- `rust-statics.sh`: mirrors `statics.sh` for `rust/cx_host/src/services/`. A service's mutable state belongs to a
+  single lifetime owner (`LazyGlobal<SpinMutex<...State>>`, `SpinMutex<...State>`, `...Hooks`, or `AreaSlot<T>` /
+  `AreaOwned<T>`), not loose top-level `Atomic*` or `static mut` globals; `AtomicPtr` trampolines and `KnobRef` keys
+  are free. Counts against `rust-statics.baseline`, which may only shrink (new service files start at 0);
+  `python3 tools/gates/rust-statics.py -v` lists each counted static.
 - `gl-confined.sh`: a file named in CX0003's `Allowed` that is not in the tree fails. The RULE -- GL only in
   the files that keep it -- is CX0003 (`tools/analyzers/EngineGl.cs`), which the compiler checks because it can
   tell a constant from an entry point and an `Init` guard from a call; this gate does the one thing the compiler

@@ -54,9 +54,9 @@ INSTANCE = re.compile(r"@@[QAI]E[AB]A")
 SRET_HANDLED = {
     "SceneGetWindVector":      "managed/Alloy/Scene/DanglyPhysics.cs (Wind), managed/Alloy/Core/AurXform.cs (Wind)",
     "ExoResManGet":            "managed/Services/Nui/NuiItemIcons.cs (OnGetItanium / OnGetWin64, a hook)",
-    "SteamGetWorkshopPathsForAlias":   "rust/cx_host/src/services/workshop.rs (on_get_workshop_paths_win64 / on_get_workshop_paths_itanium, a hook)",
-    "SteamGetSubscribedWorkshopItems": "rust/cx_host/src/services/workshop.rs (on_get_subscribed_items_win64 / on_get_subscribed_items_itanium, a hook)",
-    "ResManGetOverride":               "rust/cx_host/src/services/perf_resman.rs (on_get_override_win64 / on_get_override_itanium, a hook)",
+    "SteamGetWorkshopPathsForAlias":   "rust/cx_host/src/services/workshop/service.rs (on_get_workshop_paths_win64 / on_get_workshop_paths_itanium, a hook)",
+    "SteamGetSubscribedWorkshopItems": "rust/cx_host/src/services/workshop/service.rs (on_get_subscribed_items_win64 / on_get_subscribed_items_itanium, a hook)",
+    "ResManGetOverride":               "rust/cx_host/src/services/perf/resman.rs (on_get_override_win64 / on_get_override_itanium, a hook)",
 }
 SRET_DECLARED = set(re.findall(r'\[Fn\("sret\([^"]*"\)\]\s*public const string (\w+)', SRC.read_text()))
 
@@ -84,13 +84,13 @@ def returns_class_by_value(dem):
 _TIMED = "void export declared long: the timing hook hands back the next handler's register, which no caller reads"
 RETURN_HANDLED = {
     "ExoStringInit":            "returns CExoString& but is only ever called (never hooked), and no caller uses the reference",
-    "NetProcessReceivedFrames": _TIMED + " (rust/cx_host/src/services/engine_zones.rs)",
-    "ResManUpdate":             _TIMED + " (rust/cx_host/src/services/engine_zones.rs)",
-    "GuiUpdateAndRender":       _TIMED + " (rust/cx_host/src/services/engine_zones.rs)",
-    "ManageSceneBSP":           _TIMED + " (rust/cx_host/src/services/scene_walk.rs)",
-    "AddPartsToDrawBuckets":    _TIMED + " (rust/cx_host/src/services/scene_walk.rs)",
+    "NetProcessReceivedFrames": _TIMED + " (rust/cx_host/src/services/perf/engine_zones.rs)",
+    "ResManUpdate":             _TIMED + " (rust/cx_host/src/services/perf/engine_zones.rs)",
+    "GuiUpdateAndRender":       _TIMED + " (rust/cx_host/src/services/perf/engine_zones.rs)",
+    "ManageSceneBSP":           _TIMED + " (rust/cx_host/src/services/perf/scene_walk.rs)",
+    "AddPartsToDrawBuckets":    _TIMED + " (rust/cx_host/src/services/perf/scene_walk.rs)",
     "ExoSoundPlay3DOneShot":    "void export declared IntPtr: the mute hook passes the register through or returns 0, "
-                                "which no caller reads (rust/cx_host/src/services/nui_tails.rs)",
+                                "which no caller reads (rust/cx_host/src/services/nui/tails.rs)",
 }
 FN_RETURN = {key: sig.split("(", 1)[0].strip()
              for sig, key in re.findall(r'\[Fn\("([^"]*)"\)\]\s*public const string (\w+)', SRC.read_text())}
