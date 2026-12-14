@@ -151,7 +151,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkLmState s = _vkLm;
         VkColourState vc = _vkc;
-        VkProg p = s.Bake!;
+        if (s.Bake is not VkProg p || s.Side is not CommandList side) return false;
         bool cover = step == 0;
         Array.Clear(p.Block);
         LooseBlock.Capture(p.Members, p.Block);
@@ -178,7 +178,6 @@ public sealed unsafe partial class AlloyRenderer
         }
         int pass = VkArena(MemoryMarshal.AsBytes(new ReadOnlySpan<PassBlock>(in blk)));
         if (loose < 0 || pass < 0) return false;
-        CommandList side = s.Side!;
         side.Reset();
         // the whole page's viewport moved left by the band: the stages keep their page-space NDC, and the columns outside clip
         side.SetViewport(-bandX, 0, LightmapBake.PageSize, LightmapBake.PageSize);
@@ -226,7 +225,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         VkLmState s = _vkLm;
         VkColourState vc = _vkc;
-        VkDefStage st = s.Enc!;
+        if (s.Enc is not VkDefStage st) return false;
         Array.Clear(st.Block);
         LooseBlock.Capture(st.Members, st.Block);
         LooseBlock.Set(s.ERegion, (ReadOnlySpan<int>)[bx, by, bw, bh]);

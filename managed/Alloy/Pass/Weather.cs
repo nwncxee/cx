@@ -173,6 +173,7 @@ internal static unsafe partial class Weather
         _area = area; Type = 0; Density = 0f; CurrentKind = Kind.None; _logged = 0f;
         ResetSurface();
         ResetStorm();
+        ResetFootDust();
         _arr.AwaitingPlacement = _arr.PlacedSlot != null;
         _arr.PlacedTicks = 0;
         int ok = _loadSlot != null ? (*_loadSlot)(area, camera, loadscreen) : 0;

@@ -1074,6 +1074,8 @@ ChatOnly master alone, so it has no submenu.
 | particles.enabled | Particles | T | on | **C** | L | — | cfg-only: draw spell effects, smoke and fire. Off, no particles are drawn at all -- nothing else draws them any more. |
 | particles.soft | Soft edges | T | on | U | L | — | Particles fade where they meet geometry instead of cutting through it. Ladders on `quality.effects`. |
 | particles.lit | Lit particles | T | on | U | L | — | Smoke and dust take the scene's light. Ladders on `quality.effects`. |
+| particles.footdust | Footstep dust | D | 3d / classic / off · 3d | U | L | — | Dust kicked up on dry dirt or sand: 3D replaces classic flat puffs with layered dust wisps and kicked grains; Classic keeps vanilla `fx_step_dust`; Off hides footstep dust. Works even when Enhanced Weather is off. |
+| particles.footduststrength | Footstep dust intensity | S | 0–1 step 0.05 · 0.7 | U | L | — | Intensity of 3D footstep dust wisps and kicked grains (shown when `particles.footdust=3d`). 0 = off. Ladders on `quality.effects`. |
 | particles.shadows / sort / grid / guard / batch / sampler / diag / viz | — | T, S | as declared | C | batch / sampler R, rest L | — | shadowed particles (ladders on `quality.effects`), the GPU sort, the batch and sampler paths, the visualiser |
 | emitsim.enabled | Simulate particles in CX | T | on | **C** | L | — | cfg-only: CX moves, spawns and retires every particle. Off, nothing steps them -- they freeze where they are. |
 | impulses.enabled | World impulses | T | on | U | L | — | Spell blasts, projectiles, and combat impacts send physical shockwaves and wakes through grass, cloth, water, particles, weather, fog, and mist. |
@@ -1296,6 +1298,7 @@ quarter.
 · `weather.filmlights` off / on / on / on.
 
 **quality.effects** → `particles.soft` off / on / on / on · `particles.lit` off / on / on / on ·
+`particles.footduststrength` 0 / 0.45 / 0.7 / 1 ·
 `particles.shadows` off / off / on / on · `effects.halos` 0 / 1 / 1 / 1 · `air.quality` low / low / medium /
 high.
 

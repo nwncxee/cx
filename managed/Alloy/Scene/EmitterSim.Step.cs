@@ -20,6 +20,11 @@ internal static unsafe partial class EmitterSim
     private static void StepOne(ref Slot slot, ref Emitter e, float dt)
     {
         if (AirScene.On() && Mist(slot.Part, in e)) { slot.Live = 0; return; }
+        if (Weather.SuppressesVanillaFootDust && Weather.IsVanillaFootDustModel(SceneDb.PartModel[slot.Part]?.Name))
+        {
+            slot.Live = 0;
+            return;
+        }
         Advance(ref slot, ref e, IntPtr.Zero, dt);
     }
 

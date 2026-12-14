@@ -23,7 +23,8 @@ struct CxParticle
     vec4 farColFar;   // xyz = far centre (world),  w = the far end's colour
     vec4 rightSoft;   // xyz = scaled right axis (world), w = particleSoftness
     vec4 upType;      // xyz = scaled up axis (world),    w = render type
-    vec4 centre;      // xyz = the particle's OWN centre, which the facing direction is taken from
+    vec4 centre;      // xyz = the particle's OWN centre, which the facing direction is taken from,
+                      // w = 1.0 when the emitter sets m_isTinted (scene-lit), 0.0 otherwise
     vec4 uv;          // u0, u1, v0, v1
     vec4 prev;        // CX-48: xyz = the centre this particle had LAST frame (its own centre where there is
                       // no previous frame to take one from), w unused

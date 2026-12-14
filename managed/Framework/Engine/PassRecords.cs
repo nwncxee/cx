@@ -195,7 +195,7 @@ public struct ParticleRec
     public float Type;
     /// <summary>Centre.</summary>
     public Vector3 Centre;
-    /// <summary>Unused lane.</summary>
+    /// <summary>Scene-tinted flag (1.0 when <c>m_isTinted</c>, 0.0 otherwise).</summary>
     public float CentreW;
     /// <summary>Texture window, left.</summary>
     public float U0;

@@ -149,15 +149,24 @@ internal static unsafe partial class LightmapBake
         finally { _vkb.Cl = null; _allocRun += AllocMark.TelemetryBytes() - a0; }
     }
 
+    /// <summary><see cref="VkLmReadyCheck"/>, made once: checking lightmap programs allocates no delegate.</summary>
+    private static readonly Func<bool> VkLmReadyLive = VkLmReadyCheck;
+
+    private static bool VkLmReadyCheck() => _vkb.Dev is VkBackend vk && _log != null && AlloyRenderer.VkLmReady(vk, _log);
+
     /// <summary>The sampler, the record buffer and the programs, once per device. Any refusal latches the bake
     /// off for the session with its reason; a cached bake is not read either, the pool being part of the build.</summary>
-    private static bool VkEnsure()
+    private static bool VkEnsure() => VkEnsure(VkLmReadyLive);
+
+    private static bool VkEnsure(Func<bool> lmReady)
     {
         BakeVkState s = _vkb;
         if (_down.Failed || s.Failed) return false;
+        // Check programs before s.Built: shader hot-reload (e.g. module/content switch) drops _vkLm programs
+        // while keeping the bake's sampler, chart buffer, and resident page arrays alive.
+        if (!lmReady()) { s.Failed = true; return _down.Fail(_log, "the Vulkan bake or encoder program was refused", "every surface keeps the real-time loop"); }
         if (s.Built) return true;
-        VkBackend vk = s.Dev!;
-        if (!AlloyRenderer.VkLmReady(vk, _log!)) { s.Failed = true; return _down.Fail(_log, "the Vulkan bake or encoder program was refused", "every surface keeps the real-time loop"); }
+        if (s.Dev is not VkBackend vk) return false;
         s.Clamp = vk.CreateSampler(new SamplerDesc(Filter.Linear, Filter.Linear, MipMode.Nearest, Wrap.Clamp));
         s.Chart = vk.CreateBuffer(new BufferDesc((long)_rec.Length * 4, BufferUse.Storage, MemoryKind.Upload, "vk lightmap records"));
         if (s.Clamp.IsNull || s.Chart.IsNull)

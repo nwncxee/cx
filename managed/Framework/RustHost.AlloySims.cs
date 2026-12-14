@@ -1003,4 +1003,43 @@ public static unsafe partial class RustHost
         cxrs_p17_as_beh_nav_basis(yawDeg, &res);
         return res;
     }
+
+    // ---- Footstep dust simulation (cx_core::alloy::sims::foot_dust) ----
+
+    [DllImport("cxrs")]
+    private static extern nint cxrs_foot_dust_new();
+
+    [DllImport("cxrs")]
+    private static extern void cxrs_foot_dust_free(nint ptr);
+
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern void cxrs_foot_dust_clear(nint ptr);
+
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern void cxrs_foot_dust_emit(nint ptr, float x, float y, float z, float hx, float hy,
+                                                   byte surfaceKind, float intensity, float scale, float wetness);
+
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern uint cxrs_foot_dust_step(nint ptr, float dt, float windX, float windY);
+
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern uint cxrs_foot_dust_count(nint ptr);
+
+    [DllImport("cxrs"), SuppressGCTransition]
+    private static extern uint cxrs_foot_dust_pack(nint ptr, void* outPtr, uint cap);
+
+    internal static nint FootDustNew() => cxrs_foot_dust_new();
+    internal static void FootDustFree(nint ptr) => cxrs_foot_dust_free(ptr);
+    internal static void FootDustClear(nint ptr) => cxrs_foot_dust_clear(ptr);
+    internal static void FootDustEmit(nint ptr, Vector3 pos, Vector2 heading, byte surfaceKind,
+                                      float intensity, float scale, float wetness)
+        => cxrs_foot_dust_emit(ptr, pos.X, pos.Y, pos.Z, heading.X, heading.Y, surfaceKind, intensity, scale, wetness);
+    internal static int FootDustStep(nint ptr, float dt, Vector2 wind)
+        => (int)cxrs_foot_dust_step(ptr, dt, wind.X, wind.Y);
+    internal static int FootDustCount(nint ptr) => (int)cxrs_foot_dust_count(ptr);
+    internal static int FootDustPack<T>(nint ptr, Span<T> dst) where T : unmanaged
+    {
+        if (ptr == 0 || dst.IsEmpty) return 0;
+        fixed (T* p = dst) return (int)cxrs_foot_dust_pack(ptr, p, (uint)dst.Length);
+    }
 }

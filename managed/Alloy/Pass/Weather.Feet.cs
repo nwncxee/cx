@@ -111,7 +111,8 @@ internal static unsafe partial class Weather
         int n = ReadFeet(s.Body, h, feet, out int rFoot, out int lFoot);
         if (n == 0 || !Plant(feet[..n], Vector2.Dot(new Vector2(s.At.X, s.At.Y), h), s.At.Z)) return false;
         if (!Footfall(s.Id, now, out _)) return true;
-        bool pressed = false, splashed = false;
+        bool weatherOn = !_off && Enabled.V;
+        bool pressed = false, splashed = false, dusted = false;
         foreach (ref readonly Foot f in feet[..n])
         {
             if (!f.Down) continue;
@@ -119,7 +120,7 @@ internal static unsafe partial class Weather
             Vector3 footPos = new(at, f.Low);
             int surf = SurfaceAt(s.AreaPtr, footPos, s.Surface);
             PrintKind kind = ResolvePrintKind(s.Open, surf, AlloyRenderer.FootprintOverrideAt(footPos));
-            if (kind != PrintKind.None)
+            if (weatherOn && kind != PrintKind.None)
             {
                 if (f.RigSide != 0 && TryPressBipedFoot(s.Body, rFoot, lFoot, f.RigSide, f.Low, at, now, kind, out bool meshPressed))
                 {
@@ -131,7 +132,12 @@ internal static unsafe partial class Weather
                     pressed |= PressInto(at, f.Low, h, now, in pad, kind);
                 }
             }
-            if (s.Open && !splashed) { ThrowSplash(footPos, now); splashed = true; }
+            if (!dusted && (kind == PrintKind.Dirt || kind == PrintKind.Sand))
+            {
+                ThrowDust(footPos, h, kind, s.Open, MathF.Max(f.Len, f.Wide) / 0.085f);
+                dusted = true;
+            }
+            if (weatherOn && s.Open && !splashed) { ThrowSplash(footPos, now); splashed = true; }
         }
         if (pressed) _prints++;
         return true;
