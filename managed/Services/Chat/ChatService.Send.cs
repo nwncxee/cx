@@ -127,6 +127,10 @@ public sealed unsafe partial class ChatService
         if (name == null)
         { if (TellLog.Allow(Environment.TickCount64, _log)) _log?.Info($"[chat] tell route: unresolvable pid=0x{line.PlayerId:x}"); return; }
 
+        // Refresh matching pinned tabs (even when auto-open is Off) and evict this ID from any other
+        // pinned tab that held it before a relog.
+        TellRouter.ReconcilePlayerId(_layout.Windows, name, line.PlayerId);
+
         TellAutoOpen mode = ChatKnobs.TellMode;
         var decision = TellRouter.Route(mode, _layout.Windows, _layout.FocusedIndex, name);
         string nameTag = PlayerIdentity.LogTag(name);
@@ -134,17 +138,7 @@ public sealed unsafe partial class ChatService
         switch (decision.Action)
         {
             case TellRoute.Exists:
-            {
-                // ponytail: refresh the stale connection-scoped PlayerId so the filter stays live after relog.
-                ChatWindow[] wins = _layout.Windows;
-                if ((uint)decision.WindowIndex < (uint)wins.Length)
-                {
-                    var tabs = wins[decision.WindowIndex].Tabs;
-                    if ((uint)decision.TabIndex < (uint)tabs.Count)
-                        tabs[decision.TabIndex].PlayerId = line.PlayerId;
-                }
                 break;
-            }
             case TellRoute.NewTab:
             {
                 ChatWindow[] wins = _layout.Windows;
@@ -202,7 +196,11 @@ public sealed unsafe partial class ChatService
         if (_layout == null) return;
         // One pin name space: whatever the caller typed or read, a live player pins under the roster's
         // character name -- the same bytes incoming-tell routing produces, or a reply opens a second tab.
-        if (playerId is uint p) name = _playerResolver?.NameOf(p) ?? name;
+        if (playerId is uint p)
+        {
+            name = _playerResolver?.NameOf(p) ?? name;
+            TellRouter.ReconcilePlayerId(_layout.Windows, name, p);
+        }
         TellAutoOpen mode = ChatKnobs.TellMode;
         if (mode == TellAutoOpen.Off)
         {
@@ -222,7 +220,12 @@ public sealed unsafe partial class ChatService
                 ChatWindow win = _layout.Windows[decision.WindowIndex];
                 var tabs = win.Tabs;
                 for (int j = 0; j < tabs.Count; j++)
-                    if (tabs[j].PinnedName == name) { win.SelectTab(j); break; }
+                    if (tabs[j].PinnedName == name)
+                    {
+                        if (tabs[j].PlayerId != playerId) { tabs[j].PlayerId = playerId; win.Dirty = true; }
+                        win.SelectTab(j);
+                        break;
+                    }
                 _layout.FocusedIndex = decision.WindowIndex;
                 win.SendChannel = Channel.Tell;
                 break;
@@ -304,8 +307,10 @@ public sealed unsafe partial class ChatService
                     // only, so full character names always miss -- keep it only as a fallback.
                     if (_playerResolver?.Resolve(tellName) is uint pid && EngineFn.SendChatTellId != null)
                     {
+                        string canon = _playerResolver.NameOf(pid) ?? tellName;
+                        if (_layout != null) TellRouter.ReconcilePlayerId(_layout.Windows, canon, pid);
                         _log?.Info($"[chat] tell SENDING via id: peer=#{PlayerIdentity.LogTag(tellName)} pid={pid}");
-                        TellTarget.Sent(_playerResolver.NameOf(pid) ?? tellName, wire);   // canonical pin name
+                        TellTarget.Sent(canon, wire);   // canonical pin name
                         EngineFn.SendChatTellId(msg, pid, exo);
                     }
                     else if (EngineFn.SendChatTell != null)

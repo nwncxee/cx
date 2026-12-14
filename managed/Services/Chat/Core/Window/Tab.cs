@@ -41,9 +41,8 @@ public sealed class Tab
     { Label = label; ChannelMask = channelMask; PlayerId = playerId; }
 
     /// <summary>Does a line show in this tab? Includes outbound Tell echoes whose recipient matches
-    /// <see cref="PinnedName"/> (two-sided conversation), and lines its sender sent under an id from before a relog.</summary>
+    /// <see cref="PinnedName"/> (two-sided conversation), and lines its sender sent under an id from before a relog.
+    /// A pinned tab with no resolved <see cref="PlayerId"/> matches only by <see cref="PinnedName"/>.</summary>
     public bool Matches(ChatLine line)
-        => (ChannelMask & line.Channel) != 0
-           && (!PlayerId.HasValue || line.PlayerId == PlayerId.Value
-               || (PinnedName.Length > 0 && (line.TellRecipient == PinnedName || line.SenderName == PinnedName)));
+        => ChatStore.MatchesLine(ChannelMask, PlayerId, PinnedName, line);
 }

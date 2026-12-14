@@ -354,34 +354,50 @@ internal static class VkTextures
         return true;
     }
 
-    /// <summary>One cell of an uncompressed sheet, tightly packed for Vulkan: four channels as RGBA8, three widened
-    /// with an opaque alpha, one as R8 (sampled grey), two as RG8; a four-bit-per-channel texel (<paramref name="nibbles"/>)
-    /// widened to RGBA8. A null sheet packs zeros, as GL's zeroed storage holds.</summary>
-    internal static unsafe byte[] Pack(byte* sheet, int rowPixels, int x0, int y0, int w, int h, int channels, bool nibbles, out Format f)
+    /// <summary>Output bytes per texel and Vulkan format for <see cref="Pack"/> / <see cref="PackInto"/>.</summary>
+    internal static int PackStride(int channels, bool nibbles, out Format f)
     {
         int outPx = channels switch { 1 => 1, 2 when !nibbles => 2, _ => 4 };
         f = outPx switch { 1 => Format.R8, 2 => Format.Rg8, _ => Format.Rgba8 };
-        byte[] px = new byte[w * h * outPx];
-        if (sheet == null) return px;
-        var src = new ReadOnlySpan<byte>(sheet, checked(rowPixels * (y0 + h) * channels));
+        return outPx;
+    }
+
+    /// <summary>One cell of an uncompressed sheet, tightly packed for Vulkan into caller-provided <paramref name="dst"/>:
+    /// four channels as RGBA8, three widened with an opaque alpha, one as R8 (sampled grey), two as RG8; a
+    /// four-bit-per-channel texel (<paramref name="nibbles"/>) widened to RGBA8. Allocates nothing.</summary>
+    internal static void PackInto(ReadOnlySpan<byte> src, int rowPixels, int x0, int y0, int w, int h, int channels, bool nibbles, Span<byte> dst, out Format f)
+    {
+        int outPx = PackStride(channels, nibbles, out f);
         for (int y = 0; y < h; y++)
         {
             int at = ((y0 + y) * rowPixels + x0) * channels, o = y * w * outPx;
             for (int x = 0; x < w; x++, o += outPx, at += channels)
                 switch (channels)
                 {
-                    case 1: px[o] = src[at]; break;
-                    case 2 when !nibbles: px[o] = src[at]; px[o + 1] = src[at + 1]; break;
-                    case 3: px[o] = src[at]; px[o + 1] = src[at + 1]; px[o + 2] = src[at + 2]; px[o + 3] = 255; break;
-                    case 4: px[o] = src[at]; px[o + 1] = src[at + 1]; px[o + 2] = src[at + 2]; px[o + 3] = src[at + 3]; break;
+                    case 1: dst[o] = src[at]; break;
+                    case 2 when !nibbles: dst[o] = src[at]; dst[o + 1] = src[at + 1]; break;
+                    case 3: dst[o] = src[at]; dst[o + 1] = src[at + 1]; dst[o + 2] = src[at + 2]; dst[o + 3] = 255; break;
+                    case 4: dst[o] = src[at]; dst[o + 1] = src[at + 1]; dst[o + 2] = src[at + 2]; dst[o + 3] = src[at + 3]; break;
                     default:
                         // 4_4_4_4: one native-endian ushort, R in the high nibble down to A in the low
                         int v = src[at] | src[at + 1] << 8;
-                        px[o] = (byte)((v >> 12) * 17); px[o + 1] = (byte)(((v >> 8) & 15) * 17);
-                        px[o + 2] = (byte)(((v >> 4) & 15) * 17); px[o + 3] = (byte)((v & 15) * 17);
+                        dst[o] = (byte)((v >> 12) * 17); dst[o + 1] = (byte)(((v >> 8) & 15) * 17);
+                        dst[o + 2] = (byte)(((v >> 4) & 15) * 17); dst[o + 3] = (byte)((v & 15) * 17);
                         break;
                 }
         }
+    }
+
+    /// <summary>One cell of an uncompressed sheet, tightly packed for Vulkan: four channels as RGBA8, three widened
+    /// with an opaque alpha, one as R8 (sampled grey), two as RG8; a four-bit-per-channel texel (<paramref name="nibbles"/>)
+    /// widened to RGBA8. A null sheet packs zeros, as GL's zeroed storage holds.</summary>
+    internal static unsafe byte[] Pack(byte* sheet, int rowPixels, int x0, int y0, int w, int h, int channels, bool nibbles, out Format f)
+    {
+        int outPx = PackStride(channels, nibbles, out f);
+        byte[] px = new byte[w * h * outPx];
+        if (sheet == null) return px;
+        var src = new ReadOnlySpan<byte>(sheet, checked(rowPixels * (y0 + h) * channels));
+        PackInto(src, rowPixels, x0, y0, w, h, channels, nibbles, px, out f);
         return px;
     }
 
@@ -423,6 +439,20 @@ internal static class VkTextures
 
     /// <summary>The mirror's image, for a bound (not bindless) read; null id when it has none or it waits for room.</summary>
     internal static ImageId Image(int gl) => Drawn(gl) is Entry e ? e.Image : default;
+
+    /// <summary>The mirror's currently seated image without marking it drawn or requesting restore when parked;
+    /// null id when it has none or waits for room. For in-place writers (flipbooks, ripples) that must not pin or
+    /// resurrect evicted VRAM entries.</summary>
+    internal static ImageId ResidentImage(uint gl) => _s.ByName.TryGetValue(gl, out Entry? e) ? e.Image : default;
+
+    /// <summary>Off-device self-check: register a parked (evicted) mirror entry for <paramref name="gl"/> with <c>Wanted == false</c>.</summary>
+    internal static void ParkForCheck(uint gl) => _s.ByName[gl] = new Entry { Label = "selfcheck_parked" };
+
+    /// <summary>Off-device self-check: whether <paramref name="gl"/>'s mirror entry has been marked wanted for restore.</summary>
+    internal static bool IsWantedForCheck(uint gl) => _s.ByName.TryGetValue(gl, out Entry? e) && e.Wanted;
+
+    /// <summary>Off-device self-check: remove a synthetic entry added by <see cref="ParkForCheck"/>.</summary>
+    internal static void UnparkForCheck(uint gl) => _s.ByName.Remove(gl);
 
     /// <summary>The sampler a bound read of <paramref name="gl"/>'s mirror goes through; null id when it has none.</summary>
     internal static SamplerId SamplerId(int gl) => _s.ByName.TryGetValue((uint)gl, out Entry? e) && !e.Image.IsNull ? e.SamplerId : default;
@@ -517,6 +547,37 @@ internal static class VkTextures
             "the sampler asks for the level its caller named -- four samples for 4, and one where the caller takes no anisotropy");
         check.Expect(!Clone(0x7FFFFFFEu, 0x7FFFFFFFu, s) && !Has(0x7FFFFFFFu),
             "cloning a missing or unseated source returns false and registers no broken target");
+
+        // ResidentImage reads seated images without marking them drawn or resurrecting parked/evicted entries.
+        const uint parkedGl = 0x7FFFFFFDu, seatedGl = 0x7FFFFFFCu, missingGl = 0x7FFFFFFBu;   // not-an-offset: synthetic GL texture names for self-check
+        var parkedEntry = new Entry { Label = "selfcheck_parked" };
+        var seatedEntry = new Entry { Image = new ImageId(7), Label = "selfcheck_seated" };
+        _s.ByName[parkedGl] = parkedEntry;
+        _s.ByName[seatedGl] = seatedEntry;
+        try
+        {
+            check.Expect(ResidentImage(missingGl).IsNull, "ResidentImage of an unknown name returns null");
+            check.Expect(ResidentImage(parkedGl).IsNull && !parkedEntry.Wanted && parkedEntry.Drawn == long.MinValue,
+                "ResidentImage on a parked entry returns null without marking it wanted or drawn");
+            check.Expect(ResidentImage(seatedGl) == new ImageId(7) && !seatedEntry.Wanted && seatedEntry.Drawn == long.MinValue,
+                "ResidentImage on a seated entry returns its ImageId without mutating Drawn or Wanted");
+        }
+        finally
+        {
+            _s.ByName.Remove(parkedGl);
+            _s.ByName.Remove(seatedGl);
+        }
+
+        // PackInto widens RGB8 cells to RGBA8 into a caller-provided buffer with zero heap allocation.
+        byte[] rgbSheet = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120];
+        byte[] cellDst = new byte[4];
+        PackInto(rgbSheet, rowPixels: 2, x0: 1, y0: 1, w: 1, h: 1, channels: 3, nibbles: false, cellDst, out Format packFmt);
+        AllocMark packMark = AllocMark.Start();
+        PackInto(rgbSheet, rowPixels: 2, x0: 1, y0: 1, w: 1, h: 1, channels: 3, nibbles: false, cellDst, out packFmt);
+        long packAlloc = packMark.Delta();
+        check.Expect(packFmt == Format.Rgba8 && cellDst[0] == 100 && cellDst[1] == 110 && cellDst[2] == 120 && cellDst[3] == 255 && packAlloc == 0,
+            $"PackInto wrote ({cellDst[0]},{cellDst[1]},{cellDst[2]},{cellDst[3]}) fmt {packFmt} alloc {packAlloc} B, expected (100,110,120,255) Rgba8 0 B");
+
         log.Info(check.Ok ? "VkTextures.SelfCheck: passed" : "VkTextures.SelfCheck: FAILED");
         return check.Ok;
     }

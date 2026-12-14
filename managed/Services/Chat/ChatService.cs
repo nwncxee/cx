@@ -74,6 +74,7 @@ public sealed unsafe partial class ChatService : IExtenderService
             WindowPickerApprovedExamples.SelfCheck(log);
             VoiceMenuRegressions.SelfCheck(log);
             ChatSaveRegressions.SelfCheck(log);
+            ChatStore.SelfCheck(log);
         });
         if (!Enabled)   // chat.enabled=0 at boot: install nothing -> the stock chat window runs
         {
@@ -84,7 +85,6 @@ public sealed unsafe partial class ChatService : IExtenderService
         SelfCheckGuard.Run("ChatService.MessageCore", log, () =>
         {
             ColorRunParser.SelfCheck(log);
-            ChatStore.SelfCheck(log);
         });
         InitRender(log, hooks);        // own SwapBuffers -> draw the window (bakes the atlas)
         InitEditControl(log);          // commands, history, player resolver

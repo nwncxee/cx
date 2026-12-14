@@ -18,13 +18,15 @@ internal static unsafe partial class TexRegistry
     /// <c>blendTranslationTable</c>; <c>default</c> and any other word leave the material's (SRC_ALPHA, ONE_MINUS_SRC_ALPHA).</summary>
     private const byte TxiBlendAdditive = 1, TxiBlendPunchthrough = 2;
 
-    /// <summary>One cycling grid: the whole decoded image kept on the CPU and the step state of the engine's controller.</summary>
+    /// <summary>One cycling grid: the whole decoded image kept on the CPU, its reusable packed cell buffer, and the
+    /// step state of the engine's controller.</summary>
     private sealed class Cycle
     {
         public int NumX, NumY, CellW, CellH, FullW, Px, Frame;
         public float Fps, Acc;
         public bool Mip;
         public byte[] Pixels = [];
+        public byte[] Cell = [];
     }
 
     private static readonly byte[] _txiBlend = new byte[MaxSlots];
@@ -139,10 +141,11 @@ internal static unsafe partial class TexRegistry
     private static void FileCycle(Job j)
     {
         if (j.Pixels == null || !j.Cycle) return;
+        int outPx = VkTextures.PackStride(j.Channels, nibbles: false, out _);
         var c = new Cycle
         {
             NumX = j.GridX, NumY = j.GridY, CellW = j.W, CellH = j.H, FullW = j.FullW, Px = j.Channels,
-            Fps = j.Fps, Mip = j.GenMips, Pixels = j.Pixels,
+            Fps = j.Fps, Mip = j.GenMips, Pixels = j.Pixels, Cell = new byte[j.W * j.H * outPx],
         };
         lock (_lock)
         {
@@ -152,48 +155,61 @@ internal static unsafe partial class TexRegistry
         }
     }
 
-    /// <summary>BRACKET, once a frame: step every resident cycle the way <c>CycleTIDTextureController::Control</c> does --
-    /// the frame's time accumulates and, once past <c>1/fps</c>, resets to 0 and the cell advances by one, wrapping at
-    /// <c>numx*numy</c>.
+    /// <summary>BRACKET, once a frame: step every actively referenced resident cycle the way
+    /// <c>CycleTIDTextureController::Control</c> does -- the frame's time accumulates and, once past <c>1/fps</c>,
+    /// resets to 0 and the cell advances by one, wrapping at <c>numx*numy</c>. Idle (zero-reference) slots pause
+    /// without stepping or touching <see cref="VkTextures"/> and resume if re-acquired.
     /// ponytail: one clock for all; the engine's steps only while the texture is bound, so an unseen flipbook pauses there.</summary>
     private static void StepCycles()
     {
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         float dt = _cycleLast == 0 ? 0f : (now - _cycleLast) / (float)System.Diagnostics.Stopwatch.Frequency;
         _cycleLast = now;
-        if (_cycling.Count == 0) return;
-        for (int k = _cycling.Count - 1; k >= 0; k--)
+        StepCycles(dt);
+    }
+
+    private static void StepCycles(float dt)
+    {
+        int count;
+        lock (_lock) count = _cycling.Count;
+        if (count == 0) return;
+        for (int k = count - 1; k >= 0; k--)
         {
-            int i = _cycling[k];
             Cycle? c; uint name;
-            lock (_lock) { c = _cycle[i]; name = _preview[i] ? 0u : _name[i]; }
-            if (c == null) { _cycling.RemoveAt(k); continue; }
+            lock (_lock)
+            {
+                if (k >= _cycling.Count) continue;
+                int i = _cycling[k];
+                c = _cycle[i];
+                if (c == null) { _cycling.RemoveAt(k); continue; }
+                name = LiveResidentNameLocked(i);
+            }
             if (name == 0) continue;
             c.Acc += dt;
             if (!(1f / c.Fps < c.Acc)) continue;
             c.Acc = 0f;
             c.Frame = (c.Frame + 1) % (c.NumX * c.NumY);
             UploadCell(name, c);
-            _cycleSteps++;
         }
     }
 
-    /// <summary>Cell <see cref="Cycle.Frame"/> out of the kept image into the slot's texture, mips regenerated.</summary>
+    /// <summary>Cell <see cref="Cycle.Frame"/> out of the kept image into the slot's texture, mips regenerated.
+    /// Skips parked/evicted mirrors without marking them drawn or wanted.</summary>
     private static void UploadCell(uint name, Cycle c)
     {
-        int x = c.Frame % c.NumX * c.CellW, y = c.Frame / c.NumX * c.CellH;
-        ImageId img = VkTextures.Image((int)name);
+        ImageId img = VkTextures.ResidentImage(name);
         if (img.IsNull || VkTextures.Device(_log) is not VkBackend vk) return;
-        byte[] px;
-        fixed (byte* sheet = c.Pixels) px = VkTextures.Pack(sheet, c.FullW, x, y, c.CellW, c.CellH, c.Px, nibbles: false, out _);
-        if (vk.Upload(img, 0, 0, px) && c.Mip) vk.GenerateMips(img);
+        int x = c.Frame % c.NumX * c.CellW, y = c.Frame / c.NumX * c.CellH;
+        VkTextures.PackInto(c.Pixels, c.FullW, x, y, c.CellW, c.CellH, c.Px, nibbles: false, c.Cell, out _);
+        if (vk.Upload(img, 0, 0, c.Cell) && c.Mip) vk.GenerateMips(img);
+        _cycleSteps++;
     }
 
     /// <summary>The cycle clause of the registry's note.</summary>
     private static string CycleNote()
     {
         int live = 0;
-        lock (_lock) foreach (int i in _cycling) if (_cycle[i] != null) live++;
+        lock (_lock) foreach (int i in _cycling) if (_cycle[i] != null && LiveResidentNameLocked(i) != 0) live++;
         return $"{live} flipbook(s) cycling ({_cycleSteps} steps)"
              + (_gridCompressed > 0 ? $", {_gridCompressed} BCn GRID(S) DRAWN WHOLE" : "");
     }

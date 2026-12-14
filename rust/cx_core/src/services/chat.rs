@@ -585,12 +585,32 @@ pub const fn choose_next_store_source(
 }
 
 /// Tab receive filter match (`ChatStore.View` & `Tab.Matches`).
+///
+/// - When `(channel_mask & line_channel) == 0`, never matches.
+/// - When unpinned (`!has_pin`) and no player filter (`!has_player_id`), matches every line on the channel.
+/// - When unpinned (`!has_pin`) with a player filter (`has_player_id`), matches iff `line_pid == filter_pid`.
+/// - When pinned (`has_pin`):
+///   - Outbound Tell echoes (`has_recip`) match strictly by recipient name (`recip_matches`), never sender or PID.
+///   - Named incoming lines (`!has_recip && has_sender`) match strictly by sender name (`sender_matches`), so a
+///     recycled session `PlayerId` never leaks another player's Tells.
+///   - Unnamed lines (`!has_recip && !has_sender`) fall back to `has_player_id && line_pid == filter_pid`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
         ((channel_mask & line_channel) == 0) ==> !r,
-        ((channel_mask & line_channel) != 0 && !has_player_id) ==> r,
-        ((channel_mask & line_channel) != 0 && has_player_id && line_pid == filter_pid) ==> r,
+        ((channel_mask & line_channel) != 0 && !has_player_id && !has_pin) ==> r,
+        ((channel_mask & line_channel) != 0 && !has_pin && has_player_id) ==> r == (line_pid == filter_pid),
+        ((channel_mask & line_channel) != 0 && has_pin && has_recip) ==> r == recip_matches,
+        ((channel_mask & line_channel) != 0 && has_pin && !has_recip && has_sender) ==> r == sender_matches,
+        ((channel_mask & line_channel) != 0 && has_pin && !has_recip && !has_sender)
+            ==> r == (has_player_id && line_pid == filter_pid),
+        r <==> ((channel_mask & line_channel) != 0
+            && ((!has_player_id && !has_pin)
+                || (!has_pin && has_player_id && line_pid == filter_pid)
+                || (has_pin
+                    && ((has_recip && recip_matches)
+                        || (!has_recip && has_sender && sender_matches)
+                        || (!has_recip && !has_sender && has_player_id && line_pid == filter_pid))))),
 ))]
 pub const fn line_matches_filter(
     channel_mask: u32,
@@ -599,16 +619,27 @@ pub const fn line_matches_filter(
     filter_pid: u32,
     line_pid: u32,
     has_pin: bool,
+    has_recip: bool,
     recip_matches: bool,
+    has_sender: bool,
     sender_matches: bool,
 ) -> bool {
     if (channel_mask & line_channel) == 0 {
         return false;
     }
-    if !has_player_id || line_pid == filter_pid {
+    if !has_player_id && !has_pin {
         return true;
     }
-    has_pin && (recip_matches || sender_matches)
+    if has_pin {
+        if has_recip {
+            return recip_matches;
+        }
+        if has_sender {
+            return sender_matches;
+        }
+        return has_player_id && line_pid == filter_pid;
+    }
+    has_player_id && line_pid == filter_pid
 }
 
 impl ColorStack {
@@ -2621,6 +2652,39 @@ mod tests {
         assert!(ledger.take_echo(&u16s("Me: hi")).is_none());
         assert_eq!(from_u16(&ledger.take_echo(&u16s("Me: sup")).unwrap()), "Carol");
         assert!(ledger.take_echo(&u16s("Me: sup")).is_none());
+    }
+
+    #[test]
+    fn line_matches_filter_cases() {
+        // Channel mismatch always rejects, regardless of pin/pid/names.
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TALK, false, 0, 17, false, false, false, false, false));
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TALK, true, 17, 17, true, true, true, true, true));
+
+        // Unpinned Tell tab (no pid, no pin) matches every Tell.
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, false, 0, 17, false, false, false, true, false));
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, false, 0, 99, false, false, false, false, false));
+
+        // Unpinned pid-only filter matches only the exact pid.
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 17, 17, false, false, false, false, false));
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 17, 99, false, true, true, true, true));
+
+        // Pinned Tell tab with unresolved pid (has_player_id=false, has_pin=true):
+        // matches incoming from pinned sender and outgoing to pinned recipient; rejects other players and unnamed lines.
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, false, 0, 42, true, false, false, true, true));
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, false, 0, 1, true, true, true, true, false));
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, false, 0, 99, true, false, false, true, false));
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, false, 0, 0, true, false, false, false, false));
+
+        // Pinned Tell tab with resolved pid (has_player_id=true, has_pin=true):
+        // - outbound echo (has_recip=true) checks recip_matches alone (never sender="Me" or stale pid);
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 42, 1, true, true, true, true, false));
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 1, 1, true, true, false, true, true));
+        // - named incoming line (has_recip=false, has_sender=true) checks sender_matches alone (ignores stale recycled pid);
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 42, 57, true, false, false, true, true));
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 17, 17, true, false, false, true, false));
+        // - unnamed line (has_recip=false, has_sender=false) falls back to exact pid match.
+        assert!(line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 42, 42, true, false, false, false, false));
+        assert!(!line_matches_filter(CH_FLAG_TELL, CH_FLAG_TELL, true, 42, 99, true, false, false, false, false));
     }
 
     #[test]

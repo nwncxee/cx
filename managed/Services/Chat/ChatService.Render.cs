@@ -470,19 +470,33 @@ public sealed unsafe partial class ChatService
         TypingSignal.Reset();               // session edge: drop the latch, never send (the connection is gone)
         KeyboardMode(false);                // drop any keyboard capture left from the old session
         _settings.Reset();                  // close + drop any half-owned press so no stray up gets eaten next session
-        if (_layout != null)
+        if (_layout != null) ResetLayoutForSession(_layout);
+    }
+
+    /// <summary>Reset per-session tab and window state across <paramref name="layout"/> at a module boundary:
+    /// clears stale session <see cref="Tab.PlayerId"/>s (while preserving <see cref="Tab.PinnedName"/>), unread
+    /// flags, scrollback, and channel memory so a recycled ID in the next session cannot leak into a pinned tab.
+    /// Idempotent and zero-alloc.</summary>
+    internal static void ResetLayoutForSession(ChatLayout layout)
+    {
+        ChatWindow[] wins = layout.Windows;
+        for (int wi = 0; wi < wins.Length; wi++)
         {
-            ChatWindow[] wins = _layout.Windows;
-            for (int wi = 0; wi < wins.Length; wi++)
+            ChatWindow w = wins[wi];
+            var wt = w.Tabs;
+            for (int ti = 0; ti < wt.Count; ti++)
             {
-                ChatWindow w = wins[wi];
-                var wt = w.Tabs; for (int ti = 0; ti < wt.Count; ti++) { wt[ti].ScrollPx = 0f; wt[ti].SendChannel = null; wt[ti].StickyChannel = Channel.Talk; }
-                w.SendChannel = Channel.Talk;
-                w.ClampSendChannel();
-                w.ChannelListOpen = false;
-                w.Dirty = true;
-                w.LastScroll = System.DateTime.MinValue;
+                wt[ti].ScrollPx = 0f;
+                wt[ti].PlayerId = null;
+                wt[ti].Unread = false;
+                wt[ti].SendChannel = null;
+                wt[ti].StickyChannel = Channel.Talk;
             }
+            w.SendChannel = Channel.Talk;
+            w.ClampSendChannel();
+            w.ChannelListOpen = false;
+            w.Dirty = true;
+            w.LastScroll = System.DateTime.MinValue;
         }
     }
 }

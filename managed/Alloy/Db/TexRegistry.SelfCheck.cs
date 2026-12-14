@@ -539,6 +539,7 @@ internal static unsafe partial class TexRegistry
         ok &= DependentDedupAndRemintCheck(log);
         ok &= BusyRetryAndWorkerTxiCheck(log);
         ok &= SyncAndUrgentCheck(log);
+        ok &= IdleAnimationCheck(log);
 
         // a handle to an evicted slot resolves to nothing: the whole reason no holder needs a death notice
         Retire(a.Index);
@@ -1005,6 +1006,162 @@ internal static unsafe partial class TexRegistry
             }
         }
         log.Info(check.Ok ? "TexRegistry.SyncAndUrgent.SelfCheck: passed" : "TexRegistry.SyncAndUrgent.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    /// <summary>Released (idle, zero-reference) flipbook and ripple slots pause without advancing state, allocating,
+    /// or touching <see cref="VkTextures"/> (so evicted VRAM stays evicted), resume cleanly when re-acquired, and
+    /// prune once retired. Oracle: explicit frame/sub-step transitions and synthetic parked mirror entries.</summary>
+    private static bool IdleAnimationCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.IdleAnimation.SelfCheck");
+        const uint cycName = 0x7FFF0001u, artName = 0x7FFF0002u, swName = 0x7FFF0003u;   // not-an-offset: synthetic GL texture names for self-check
+        int[] savedCycling, savedRunning, savedSamplerQ;
+        lock (_lock)
+        {
+            savedCycling = _cycling.ToArray();
+            savedRunning = _artState.Running.ToArray();
+            savedSamplerQ = _samplerQ.ToArray();
+            _samplerQ.Clear();
+        }
+        long savedSteps = _cycleSteps, savedWarps = _artState.Warps;
+        TexId cyc = default, art = default, sw = default;
+        try
+        {
+            cyc = Insert("cx_idle_cycle", TexKind.Plain);
+            Land(cyc, cycName, 64, handle: 0xC0FF8001u);
+            var cycle = new Cycle
+            {
+                NumX = 2, NumY = 2, CellW = 2, CellH = 2, FullW = 4, Px = 4, Fps = 10f,
+                Pixels = new byte[4 * 4 * 4], Cell = new byte[2 * 2 * 4],
+            };
+            lock (_lock)
+            {
+                _cycle[cyc.Index] = cycle;
+                if (!_cycling.Contains(cyc.Index)) _cycling.Add(cyc.Index);
+            }
+
+            art = Insert("cx_idle_arturo", TexKind.Plain);
+            Land(art, artName, 64, handle: 0xC0FF8002u);
+            var arturo = new Arturo
+            {
+                W = 4, H = 4, Aw = 2, Ah = 2, Px = 4, Speed = 20f, Sub = 1, Rng = 1u,
+                Cur = new float[4], Prev = new float[4], Next = new float[4],
+                Src = new byte[64], Out = new byte[64],
+            };
+            lock (_lock)
+            {
+                _artState.Slots[art.Index] = arturo;
+                if (!_artState.Running.Contains(art.Index)) _artState.Running.Add(art.Index);
+            }
+
+            VkTextures.ParkForCheck(cycName);
+            VkTextures.ParkForCheck(artName);
+
+            // Live resident slots advance, and touching a parked mirror never marks it Wanted for restore.
+            StepCycles(0.2f);
+            StepRipples(0.05f);
+            check.Expect(cycle.Frame == 1 && !VkTextures.IsWantedForCheck(cycName),
+                $"live flipbook stepped to frame {cycle.Frame} (wanted={VkTextures.IsWantedForCheck(cycName)}), expected frame 1 and wanted=false");
+            check.Expect(arturo.Sub == 2 && !VkTextures.IsWantedForCheck(artName),
+                $"live ripple stepped to sub {arturo.Sub} (wanted={VkTextures.IsWantedForCheck(artName)}), expected sub 2 and wanted=false");
+            lock (_lock)
+                check.Expect(LiveResidentNameLocked(cyc.Index) == cycName && LiveResidentNameLocked(art.Index) == artName,
+                    "resident animated slots did not report active names");
+
+            // Released (Idle, zero-ref) slots keep their cached name and registration, pause completely,
+            // allocate zero bytes, and never resurrect parked VRAM mirrors.
+            Release(cyc);
+            Release(art);
+            check.Expect(StateOf(cyc) == TexState.Idle && _name[cyc.Index] == cycName && cxrs_tex_slot_refs(_tbl, cyc.Index) == 0,
+                "flipbook release did not leave slot idle with its cached name");
+            check.Expect(StateOf(art) == TexState.Idle && _name[art.Index] == artName && cxrs_tex_slot_refs(_tbl, art.Index) == 0,
+                "ripple release did not leave slot idle with its cached name");
+            lock (_lock)
+                check.Expect(LiveResidentNameLocked(cyc.Index) == 0 && LiveResidentNameLocked(art.Index) == 0,
+                    "idle animated slots still reported active names");
+
+            int cFrame = cycle.Frame;
+            float cAcc = cycle.Acc;
+            int aSub = arturo.Sub;
+            float aAcc = arturo.Acc, aPhase = arturo.Phase;
+            StepCycles(0.2f);
+            StepRipples(0.05f);
+            AllocMark idleMark = AllocMark.Start();
+            StepCycles(0.2f);
+            StepRipples(0.05f);
+            long idleAlloc = idleMark.Delta();
+            check.Expect(cycle.Frame == cFrame && cycle.Acc == cAcc,
+                $"idle flipbook advanced (frame {cycle.Frame} vs {cFrame}, acc {cycle.Acc} vs {cAcc})");
+            check.Expect(arturo.Sub == aSub && arturo.Acc == aAcc && arturo.Phase == aPhase,
+                $"idle ripple advanced (sub {arturo.Sub} vs {aSub}, acc {arturo.Acc} vs {aAcc}, phase {arturo.Phase} vs {aPhase})");
+            check.Expect(!VkTextures.IsWantedForCheck(cycName) && !VkTextures.IsWantedForCheck(artName),
+                "idle animated slots marked parked VRAM mirrors wanted for restore");
+            check.Expect(idleAlloc == 0, $"stepping idle animated slots allocated {idleAlloc} bytes");
+            lock (_lock)
+                check.Expect(_cycling.Contains(cyc.Index) && _artState.Running.Contains(art.Index),
+                    "idle animated slots were dropped from their lists before retirement");
+
+            // Re-acquiring the cached idle slots resumes both animations cleanly.
+            TexId cyc2 = Insert("cx_idle_cycle", TexKind.Plain);
+            TexId art2 = Insert("cx_idle_arturo", TexKind.Plain);
+            check.Expect(cyc2.Index == cyc.Index && StateOf(cyc2) == TexState.Resident && cxrs_tex_slot_refs(_tbl, cyc2.Index) == 1,
+                "re-acquiring idle flipbook did not restore Resident state");
+            check.Expect(art2.Index == art.Index && StateOf(art2) == TexState.Resident && cxrs_tex_slot_refs(_tbl, art2.Index) == 1,
+                "re-acquiring idle ripple did not restore Resident state");
+            StepCycles(0.2f);
+            StepRipples(0.05f);
+            check.Expect(cycle.Frame == 2 && arturo.Sub == 0,
+                $"re-acquired animations did not resume cleanly (cycle frame {cycle.Frame}, ripple sub {arturo.Sub})");
+
+            // Retiring clears the controllers and prunes the slots on the next step.
+            Retire(cyc2.Index);
+            Retire(art2.Index);
+            StepCycles(0.2f);
+            StepRipples(0.05f);
+            lock (_lock)
+                check.Expect(_cycle[cyc2.Index] == null && !_cycling.Contains(cyc2.Index)
+                          && _artState.Slots[art2.Index] == null && !_artState.Running.Contains(art2.Index),
+                    "retired animated slots were not cleared and pruned");
+
+            // ApplySamplerWishes defers idle slots without cloning or resurrecting parked mirrors, and re-acquire re-enqueues the wish.
+            sw = Insert("cx_idle_sw", TexKind.Plain);
+            Land(sw, swName, 64, handle: 0xC0FF8003u);
+            VkTextures.ParkForCheck(swName);
+            RequestSampler(sw, clamp: true, nearest: null, mipmap: null);
+            Release(sw);
+            ApplySamplerWishes();
+            bool deferredIdle;
+            lock (_lock) deferredIdle = _samplerWish[sw.Index] && _samplerQ.Count == 0;
+            check.Expect(deferredIdle && !VkTextures.IsWantedForCheck(swName),
+                "ApplySamplerWishes did not defer the idle slot's sampler wish without touching VkTextures");
+            TexId sw2 = Insert("cx_idle_sw", TexKind.Plain);
+            bool requeuedOnAcquire;
+            lock (_lock) requeuedOnAcquire = sw2.Index == sw.Index && _samplerWish[sw2.Index] && _samplerQ.Contains(sw2.Index);
+            check.Expect(requeuedOnAcquire,
+                "re-acquiring an idle slot with a deferred sampler wish did not re-enqueue it");
+        }
+        finally
+        {
+            VkTextures.UnparkForCheck(cycName);
+            VkTextures.UnparkForCheck(artName);
+            VkTextures.UnparkForCheck(swName);
+            if (Valid(cyc)) Retire(cyc.Index);
+            if (Valid(art)) Retire(art.Index);
+            if (Valid(sw)) Retire(sw.Index);
+            lock (_lock)
+            {
+                _cycling.Clear();
+                foreach (int s in savedCycling) _cycling.Add(s);
+                _artState.Running.Clear();
+                foreach (int s in savedRunning) _artState.Running.Add(s);
+                _samplerQ.Clear();
+                foreach (int q in savedSamplerQ) _samplerQ.Enqueue(q);
+            }
+            _cycleSteps = savedSteps;
+            _artState.Warps = savedWarps;
+        }
+        log.Info(check.Ok ? "TexRegistry.IdleAnimation.SelfCheck: passed" : "TexRegistry.IdleAnimation.SelfCheck: FAILED");
         return check.Ok;
     }
 }

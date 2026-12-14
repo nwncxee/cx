@@ -1474,6 +1474,7 @@ internal static unsafe partial class TexRegistry
                 if (_samplerQ.Count == 0) break;
                 i = _samplerQ.Dequeue();
                 if (!_samplerWish[i] || _state[i] == TexState.Free) continue;
+                if (_state[i] == TexState.Idle || cxrs_tex_slot_refs(_tbl, i) <= 0) continue;
                 name = _name[i];
                 if (name == 0) continue;       // not uploaded yet; Upload reads _clamp/_nearest/_mipmap itself
                 clamp = _clamp[i]; nearest = _nearest[i]; mip = _mipmap[i];
@@ -1490,7 +1491,10 @@ internal static unsafe partial class TexRegistry
                 if (VkTextures.Has(name))
                     lock (_lock)
                         if (_state[i] != TexState.Free && _name[i] == name && !_samplerWish[i])
-                        { _samplerWish[i] = true; _samplerQ.Enqueue(i); }
+                        {
+                            _samplerWish[i] = true;
+                            if (_state[i] == TexState.Resident && cxrs_tex_slot_refs(_tbl, i) > 0) _samplerQ.Enqueue(i);
+                        }
                 continue;
             }
             ulong fresh = MintHandle(target, _resref[i] ?? "");

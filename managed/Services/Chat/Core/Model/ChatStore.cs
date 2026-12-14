@@ -85,10 +85,25 @@ public sealed class ChatStore
         _version = _state.Version;
     }
 
+    /// <summary>Whether <paramref name="line"/> passes a tab's channel, player-id, and pinned-name filter.
+    /// Delegates the boolean predicate to Rust (<c>cx_core::services::chat::line_matches_filter</c>).</summary>
+    internal static bool MatchesLine(uint channelMask, uint? playerId, string? tellPinName, ChatLine line)
+        => MatchesLine(channelMask, playerId.HasValue, playerId ?? 0u, !string.IsNullOrEmpty(tellPinName), tellPinName, line);
+
+    private static bool MatchesLine(uint channelMask, bool hasPid, uint filterPid, bool hasPin, string? tellPinName, ChatLine line)
+    {
+        bool hasRecip = !string.IsNullOrEmpty(line.TellRecipient);
+        bool hasSender = !string.IsNullOrEmpty(line.SenderName);
+        bool recipMatch = hasPin && hasRecip && line.TellRecipient == tellPinName;
+        bool senderMatch = hasPin && hasSender && line.SenderName == tellPinName;
+        return RustHost.ChatStoreLineMatches(channelMask, line.Channel, hasPid, filterPid, line.PlayerId, hasPin, hasRecip, recipMatch, hasSender, senderMatch);
+    }
+
     /// <summary>
     /// Fill <paramref name="dest"/> newest-first with lines matching the tab predicate, up to
     /// <c>dest.Length</c>; returns the count written. A line matches when its channel bit is set in
-    /// <paramref name="channelMask"/> and (when <paramref name="playerId"/> is given) its player id equals it.
+    /// <paramref name="channelMask"/> and (when <paramref name="playerId"/> or <paramref name="tellPinName"/>
+    /// is given) matches that player.
     /// Zero-alloc: the only "slice" is the caller-owned <paramref name="dest"/>.
     /// </summary>
     public int View(uint channelMask, uint? playerId, ChatLine[] dest, string? tellPinName = null)
@@ -96,8 +111,9 @@ public sealed class ChatStore
 
     /// <summary>
     /// As <see cref="View(uint,uint?,ChatLine[],string?)"/>, but first skips the <paramref name="skip"/> newest
-    /// matching lines. A set <paramref name="tellPinName"/> also takes the player's tells to that name and that
-    /// sender's lines from an id before a relog (<see cref="ChatLine.TellRecipient"/>, <see cref="ChatLine.SenderName"/>).
+    /// matching lines. A set <paramref name="tellPinName"/> filters to the player's tells to that name and that
+    /// sender's lines (<see cref="ChatLine.TellRecipient"/>, <see cref="ChatLine.SenderName"/>), including when
+    /// <paramref name="playerId"/> is null (unresolved or cleared across sessions).
     /// </summary>
     public int View(uint channelMask, uint? playerId, ChatLine[] dest, int skip, string? tellPinName = null)
     {
@@ -122,10 +138,7 @@ public sealed class ChatStore
             else break;
             if (line is null) continue;  // only a Clear racing ingest leaves a counted slot empty
 
-            bool needPin = hasPin && (channelMask & line.Channel) != 0 && hasPid && line.PlayerId != filterPid;
-            bool recipMatch = needPin && line.TellRecipient == tellPinName;
-            bool senderMatch = needPin && !recipMatch && line.SenderName == tellPinName;
-            if (!RustHost.ChatStoreLineMatches(channelMask, line.Channel, hasPid, filterPid, line.PlayerId, hasPin, recipMatch, senderMatch))
+            if (!MatchesLine(channelMask, hasPid, filterPid, hasPin, tellPinName, line))
                 continue;
 
             if (skipped < skip) { skipped++; continue; }
@@ -196,6 +209,48 @@ public sealed class ChatStore
         int nt3 = s3.View(0x002, 42u, buf, "Alice");
         ok &= nt3 == 2;  // still only 2 (from-alice + to-alice), not to-bob
 
+        // Pinned named Tell tab with unresolved PlayerId (null) or stale recycled PlayerId:
+        // must match only the pinned player's incoming/outgoing Tells, while unpinned Tell tabs still show all.
+        var sPin = new ChatStore();
+        var fromAlice = Line(0x002, 57, "from-alice", sender: "Alice");
+        var toAlice = Line(0x002, 1, "to-alice", tellRecip: "Alice", sender: "Me");
+        var fromBobReused = Line(0x002, 17, "from-bob-reused", sender: "Bob");
+        var toBob = Line(0x002, 1, "to-bob", tellRecip: "Bob", sender: "Me");
+        var unnamedTell = Line(0x002, 88, "unnamed-tell");
+        sPin.Append(fromAlice);
+        sPin.Append(toAlice);
+        sPin.Append(fromBobReused);
+        sPin.Append(toBob);
+        sPin.Append(unnamedTell);
+
+        // Unpinned Tell tab (null pid, no pin): shows all 5 tells.
+        ok &= sPin.View(0x002, null, buf) == 5;
+        ok &= sPin.View(0x002, null, buf, "") == 5;
+        var unpinnedTellTab = new Tab("Tell", 0x002);
+        ok &= unpinnedTellTab.Matches(fromAlice) && unpinnedTellTab.Matches(toAlice)
+              && unpinnedTellTab.Matches(fromBobReused) && unpinnedTellTab.Matches(toBob)
+              && unpinnedTellTab.Matches(unnamedTell);
+
+        // Pinned named Tell tab with unresolved (null) PlayerId: shows only Alice's incoming + outgoing.
+        int nu = sPin.View(0x002, null, buf, "Alice");
+        ok &= nu == 2 && buf[0].RawText == "to-alice" && buf[1].RawText == "from-alice";
+        var unresolvedAlice = new Tab("T:Alice", 0x002) { PinnedName = "Alice" };
+        ok &= unresolvedAlice.Matches(fromAlice) && unresolvedAlice.Matches(toAlice)
+              && !unresolvedAlice.Matches(fromBobReused) && !unresolvedAlice.Matches(toBob)
+              && !unresolvedAlice.Matches(unnamedTell);
+
+        // Pinned named Tell tab holding Alice's stale mid-session PlayerId 17 after Bob reuses 17:
+        // Bob's Tell carries SenderName="Bob" so it must not leak into Alice's tab.
+        int nsStale = sPin.View(0x002, 17u, buf, "Alice");
+        ok &= nsStale == 2 && buf[0].RawText == "to-alice" && buf[1].RawText == "from-alice";
+        var staleAlice = new Tab("T:Alice", 0x002, 17u) { PinnedName = "Alice" };
+        ok &= staleAlice.Matches(fromAlice) && staleAlice.Matches(toAlice)
+              && !staleAlice.Matches(fromBobReused) && !staleAlice.Matches(toBob);
+
+        // Outbound Tell to Bob carries SenderName="Me", TellRecipient="Bob" -- must not match a tab pinned to "Me".
+        ok &= sPin.View(0x002, null, buf, "Me") == 0;
+        ok &= !new Tab("T:Me", 0x002, 1u) { PinnedName = "Me" }.Matches(toBob);
+
         // Tell backlog caps cleanly at MaxTells, retaining the newest tells.
         var s4 = new ChatStore();
         for (int k = 0; k < MaxTells + 10; k++)
@@ -207,6 +262,6 @@ public sealed class ChatStore
         log.Info(ok ? "ChatStore.SelfCheck: passed" : "ChatStore.SelfCheck: FAILED");
     }
 
-    private static ChatLine Line(uint channel, uint playerId, string raw, string tellRecip = "") =>
-        new ChatLine(channel, "", playerId, "", Array.Empty<ColorRun>(), DateTime.UtcNow, raw, default, tellRecip);
+    private static ChatLine Line(uint channel, uint playerId, string raw, string tellRecip = "", string sender = "") =>
+        new ChatLine(channel, sender, playerId, "", Array.Empty<ColorRun>(), DateTime.UtcNow, raw, default, tellRecip);
 }
