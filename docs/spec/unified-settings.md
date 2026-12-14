@@ -543,8 +543,12 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 | key | label | kind | range · default | tier | eff | section | help |
 |---|---|---|---|---|---|---|---|
 | nameplate.enabled | Enable CX nameplates and chat bubbles | T | on | U | L | — | Names, health and speech bubbles drawn by CX: sharper text, portraits, stacked lines. Off, the stock game's names and bubbles draw. |
-| nameplate.background | Background | T | on | U | L | Nameplates and bubbles | A box behind names and bubbles, as in the stock game. |
-| nameplate.bgopacity | Background opacity | S | 0.2–1 step 0.05 · 0.8 | A | L | Nameplates and bubbles | Background opacity of nameplate and chat bubble boxes. |
+| nameplate.background | Show background box | T | on | U | L | Visibility & style | Draws a themed panel behind names and chat bubbles for readability. Colours follow Interface » Theme & Fonts. |
+| nameplate.look | Box style | D | Follow UI theme / Game art / Flat colour / Minimal · Follow UI theme | U | L | Visibility & style | How nameplate and chat bubble boxes are drawn. Follow UI theme matches your global Theme & Fonts setting; Minimal removes borders and drop shadows. |
+| nameplate.bgopacity | Background opacity | S | 0.2–1 step 0.05 · 0.8 | A | L | Visibility & style | Background opacity of themed nameplate and chat bubble boxes. |
+| nameplate.padding | Box padding | D | Compact / Normal / Spacious · Normal | A | L | Visibility & style | Inner spacing inside nameplate and chat bubble boxes. |
+| nameplate.shadow | Drop shadow | T | on | A | L | Visibility & style | Draws a soft exterior drop shadow behind nameplate and chat bubble boxes. |
+| nameplate.portraitframe | Frame portraits | T | on | A | L | Visibility & style | Draws a thin themed border around portraits on nameplates and speech cards. |
 | nameplate.maxdist | Visible distance | S | 0–100 m step 5 · 45 | U | L | Nameplates and bubbles | Names and bubbles past this distance are not drawn. 0 draws them all. |
 | nameplate.portraits | Portrait | T | on | U | L | Nameplates | A portrait beside the name. |
 | nameplate.healthband | Show damage level | T | on | U | L | Nameplates | Displays each creature's damage level (such as Uninjured or Badly Wounded) beneath its name, matching the stock game. Off hides the damage level line. |

@@ -100,6 +100,13 @@ public sealed class Skin
         }
     }
 
+    /// <summary>Clear queued geometry while keeping this frame's resolved textures and sizes (for per-anchor flushes).
+    /// Render thread; allocates nothing.</summary>
+    public void ClearBatches()
+    {
+        for (int i = 0; i < _b.Length; i++) _b[i].Clear();
+    }
+
     /// <summary>Part <paramref name="part"/> over the rect snapped to whole pixels, nine-sliced by its declared border
     /// at 1:1 (a borderless part stretches whole), tinted.</summary>
     public void Draw(int part, float x0, float y0, float x1, float y1, uint rgba = 0xffffffffu)  // not-an-offset: opaque white

@@ -99,6 +99,8 @@ public static class Theme
 
     /// <summary>The current 24-bit RGB for <paramref name="r"/>.</summary>
     public static uint Rgb(Role r) => _s.Rgba[(int)r] >> 8;
+    /// <summary>All 28 active palette slots as <c>0xRRGGBBAA</c>, zero-alloc.</summary>
+    internal static ReadOnlySpan<uint> CurrentRgba => _s.Rgba;
     /// <summary>The current palette alpha byte (0..255) for <paramref name="r"/>.</summary>
     public static byte Alpha(Role r) => (byte)(_s.Rgba[(int)r] & 0xFF);
     /// <summary>The current palette alpha (0..1) for <paramref name="r"/>.</summary>

@@ -15,11 +15,18 @@ use cx_core::services::dialog::{
 use cx_core::services::nameplate::{
     CardMetrics, CardPartsResult, ChannelStyleSpec, OverridePlacement, PlateMetrics, band_color,
     band_line_visible, bubble_alpha, card_parts, channel_bubbles, channel_style, decay,
-    distance_fade, fade_step, has_content, line_x, measure_card, measure_plate, move_toward,
-    order_by_recency, place, place_override, portrait_end, portrait_top, reaction_color, separate,
-    settle_offset, should_draw, speaker_prefix_len_u32, speaker_prefixed, split_lines_u16,
-    split_override_u16, tail_points, takes_part, to_draw_space,
+    distance_fade, fade_step, has_content, line_x, measure_card, measure_card_styled,
+    measure_plate, measure_plate_styled, move_toward, order_by_recency, place, place_override,
+    portrait_end, portrait_top, reaction_color, separate, settle_offset, should_draw,
+    speaker_prefix_len_u32, speaker_prefixed, split_lines_u16, split_override_u16, tail_points,
+    takes_part, to_draw_space,
 };
+use cx_core::services::nameplate_style::{
+    NameplateKnobStyle, NameplateStyleSpec, ResolvedNameplateStyle, border_rects_with_tail,
+    corner_rects, effective_anim_ms_i32, parse_nameplate_style_json, resolve_nameplate_style,
+    tail_border_quads,
+};
+use cx_core::ui::chrome::ROLE_COUNT;
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
 use cx_host::services::hud::combat_text::{self, NoteFloatyCb};
@@ -574,6 +581,43 @@ pub unsafe extern "C" fn cxrs_plate_measure(
 }
 
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_plate_measure_styled(
+    name_w: f32,
+    name_lines: i32,
+    band_w: f32,
+    portrait: u8,
+    band: u8,
+    line_h: f32,
+    scale: f32,
+    pre_lines: i32,
+    post_lines: i32,
+    extra_w: f32,
+    pad_px: f32,
+    portrait_gap_px: f32,
+    out: *mut PlateMetrics,
+) {
+    if !out.is_null() {
+        unsafe {
+            *out = measure_plate_styled(
+                name_w,
+                name_lines,
+                band_w,
+                portrait != 0,
+                band != 0,
+                line_h,
+                scale,
+                pre_lines,
+                post_lines,
+                extra_w,
+                pad_px,
+                portrait_gap_px,
+            );
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn cxrs_plate_measure_card(
     text_w: f32,
     body_h: f32,
@@ -589,6 +633,229 @@ pub unsafe extern "C" fn cxrs_plate_measure_card(
             *out = measure_card(text_w, body_h, name_lines, portrait_lines, line_h, pad, scale);
         }
     }
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_plate_measure_card_styled(
+    text_w: f32,
+    body_h: f32,
+    name_lines: i32,
+    portrait_lines: i32,
+    line_h: f32,
+    pad: f32,
+    scale: f32,
+    portrait_gap_px: f32,
+    name_gap_px: f32,
+    out: *mut CardMetrics,
+) {
+    if !out.is_null() {
+        unsafe {
+            *out = measure_card_styled(
+                text_w,
+                body_h,
+                name_lines,
+                portrait_lines,
+                line_h,
+                pad,
+                scale,
+                portrait_gap_px,
+                name_gap_px,
+            );
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Nameplate styling (nameplatestyle + theme/knob resolution + chrome geometry)
+// ---------------------------------------------------------------------------
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nameplate_style_default(out: *mut NameplateStyleSpec) {
+    if !out.is_null() {
+        unsafe { *out = NameplateStyleSpec::new() };
+    }
+}
+
+/// Parse UTF-8 JSON `src[0..src_len]` into `*out_spec`.
+/// Returns `1` on success, `0` on error (writing UTF-8 error message into `err_buf[0..err_cap]` and length into `*out_err_len`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nameplate_style_parse(
+    src: *const u8,
+    src_len: usize,
+    out_spec: *mut NameplateStyleSpec,
+    err_buf: *mut u8,
+    err_cap: usize,
+    out_err_len: *mut usize,
+) -> u8 {
+    let bytes = unsafe { slice_or_empty(src, src_len) };
+    let text = match core::str::from_utf8(bytes) {
+        Ok(s) => s,
+        Err(_) => {
+            let msg = b"invalid UTF-8";
+            let dst = unsafe { slice_mut_or_empty(err_buf, err_cap) };
+            let n = msg.len().min(dst.len());
+            dst[..n].copy_from_slice(&msg[..n]);
+            if !out_err_len.is_null() {
+                unsafe { *out_err_len = n };
+            }
+            return 0;
+        }
+    };
+    match parse_nameplate_style_json(text) {
+        Ok(spec) => {
+            if !out_spec.is_null() {
+                unsafe { *out_spec = spec };
+            }
+            if !out_err_len.is_null() {
+                unsafe { *out_err_len = 0 };
+            }
+            1
+        }
+        Err(why) => {
+            let msg = why.as_bytes();
+            let dst = unsafe { slice_mut_or_empty(err_buf, err_cap) };
+            let n = msg.len().min(dst.len());
+            dst[..n].copy_from_slice(&msg[..n]);
+            if !out_err_len.is_null() {
+                unsafe { *out_err_len = n };
+            }
+            0
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_nameplate_style_resolve(
+    spec: *const NameplateStyleSpec,
+    knobs: *const NameplateKnobStyle,
+    palette: *const u32,
+    palette_len: usize,
+    player_native: u8,
+    skin_armed: u8,
+    out: *mut ResolvedNameplateStyle,
+) {
+    if out.is_null() {
+        return;
+    }
+    let spec_v = if spec.is_null() {
+        NameplateStyleSpec::new()
+    } else {
+        unsafe { *spec }
+    };
+    let knobs_v = if knobs.is_null() {
+        NameplateKnobStyle::default()
+    } else {
+        unsafe { *knobs }
+    };
+    let mut pal = [0u32; ROLE_COUNT];
+    if !palette.is_null() && palette_len > 0 {
+        let src = unsafe { core::slice::from_raw_parts(palette, palette_len.min(ROLE_COUNT)) };
+        pal[..src.len()].copy_from_slice(src);
+    }
+    unsafe {
+        *out = resolve_nameplate_style(
+            &spec_v,
+            &knobs_v,
+            &pal,
+            player_native != 0,
+            skin_armed != 0,
+        );
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_nameplate_effective_anim(anim_ms: i32, motion_mode: u8) -> i32 {
+    effective_anim_ms_i32(anim_ms, motion_mode)
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_nameplate_border_with_tail(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    border_w: f32,
+    scale: f32,
+    sides_mask: u8,
+    has_tail: u8,
+    base_l: f32,
+    base_r: f32,
+    out_rects: *mut f32,
+    out_cap_rects: usize,
+) -> usize {
+    let mut buf = [[0.0f32; 4]; 5];
+    let n = border_rects_with_tail(
+        x0,
+        y0,
+        x1,
+        y1,
+        border_w,
+        scale,
+        sides_mask,
+        has_tail != 0,
+        base_l,
+        base_r,
+        &mut buf,
+    );
+    let copy_n = n.min(out_cap_rects);
+    if !out_rects.is_null() && copy_n > 0 {
+        let dst = unsafe { core::slice::from_raw_parts_mut(out_rects, copy_n * 4) };
+        for i in 0..copy_n {
+            dst[i * 4..i * 4 + 4].copy_from_slice(&buf[i]);
+        }
+    }
+    copy_n
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_nameplate_corner_rects(
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+    len: f32,
+    thick: f32,
+    scale: f32,
+    out_rects: *mut f32,
+    out_cap_rects: usize,
+) -> usize {
+    let mut buf = [[0.0f32; 4]; 8];
+    let n = corner_rects(x0, y0, x1, y1, len, thick, scale, &mut buf);
+    let copy_n = n.min(out_cap_rects);
+    if !out_rects.is_null() && copy_n > 0 {
+        let dst = unsafe { core::slice::from_raw_parts_mut(out_rects, copy_n * 4) };
+        for i in 0..copy_n {
+            dst[i * 4..i * 4 + 4].copy_from_slice(&buf[i]);
+        }
+    }
+    copy_n
+}
+
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_nameplate_tail_border_quads(
+    base_l: f32,
+    base_r: f32,
+    bottom: f32,
+    tip_x: f32,
+    tail_h: f32,
+    thick: f32,
+    out_quads: *mut f32,
+    out_cap_quads: usize,
+) -> usize {
+    let mut buf = [[0.0f32; 8]; 2];
+    let n = tail_border_quads(base_l, base_r, bottom, tip_x, tail_h, thick, &mut buf);
+    let copy_n = n.min(out_cap_quads);
+    if !out_quads.is_null() && copy_n > 0 {
+        let dst = unsafe { core::slice::from_raw_parts_mut(out_quads, copy_n * 8) };
+        for i in 0..copy_n {
+            dst[i * 8..i * 8 + 8].copy_from_slice(&buf[i]);
+        }
+    }
+    copy_n
 }
 
 #[unsafe(no_mangle)]

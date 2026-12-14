@@ -55,7 +55,7 @@ To apply or release session-scoped policy holds (such as `vfog.*`, `air.*`, `ui.
 - **No window opens:** CX intercepts `cx_policy` at construction, suppresses initialization and rendering completely, and accepts an empty or non-empty `sId` (using a stable id such as `"cx_policy"` is recommended so repeated `NuiCreate` calls replace any prior carrier window server-side).
 - **Session-scoped lifetime:** Holds applied through `cx_policy` behave identically to `PolicySet` (`0x36` / `0x47`) and **survive `NuiDestroy`**, window replacement, and area transitions until released (`null`, `""`, `<prefix>.*`, or `*`) or the next login.
 - **Three payload forms:**
-  - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, `{"bind": "name"}` for per-key live updates, or raw JSON objects/arrays for `card.*` and `cardstyle` keys (emitted verbatim without double-stringifying; `[]` opts an item/element out of cards while `null`/`""` releases the key). Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
+  - **JSON object:** `{"key": value, ...}` taking numbers, booleans (`true` -> `1`, `false` -> `0`), strings, numeric arrays (`[0, 90, 0]`), `null` / `""` to release, `{"bind": "name"}` for per-key live updates, or raw JSON objects/arrays for `card.*`, `cardstyle`, and `nameplatestyle` keys (emitted verbatim without double-stringifying; `[]` opts an item/element out of cards while `null`/`""` releases the key). Object keys are applied wildcard-first (`*`, then `<prefix>.*`, then all remaining keys) so a single call can cleanly reset a group before applying new holds.
   - **`PolicySet` string:** `{"cx_policy": "vfog.*=\nvfog.enabled=1\nvfog.haze=0.3\n"}`, parsed line-by-line in exact order.
   - **Whole-payload bind:** `{"cx_policy": {"bind": "policy"}}`, registering a persistent carrier so subsequent `NuiSetBind(oPC, nToken, "policy", ...)` calls can push either JSON objects or `PolicySet` strings (or `JsonNull()` as a no-op) without recreating the window.
 - **Refusals:** Invalid keys, unholdable knobs, out-of-range values, or malformed lines/values are recorded in `/policy` and reported back as `refused` NUI events (`element = "cx"`) while the carrier window remains open. A refusal whose cause is the player's own machine is the exception: it is listed in `/policy` but never sent (see [Events from CX](#events-from-cx)).
@@ -118,6 +118,7 @@ as device properties (`GetPlayerDeviceProperty`, names lowercase):
 | `cx_cap_policy` | `1`: headless `{"cx_policy": ...}` NUI JSON applies session-scoped policy holds without opening a window, including `PolicySet` text and `{"bind": ...}` live updates (see [Session policy without a window (`cx_policy`)](#session-policy-without-a-window-cx_policy)). Live whenever the window hooks resolved (not gated on `nui.enabled` or `nui.cxjson`, matching `PolicySet`) |
 | `cx_cap_map` | `1`: the CX area map & persistent minimap is active (`map.enabled` on and hooks resolved), supporting custom markers (`map.marker.<id>`), custom illustrated map overlays (`map.overlay` / `map.overlay.<area_resref>`), transient pings (`map.ping`), zero-polling server clock sync (`map.time`), header overrides (`map.title` / `map.subtitle`), and click/marker/ping `UiEvent`s (see [Area map & minimap](#area-map--minimap)) |
 | `cx_cap_lut` | `1`: 3D color-grading LUTs are active (Alloy capable, HDR resolve configured, and `lut.enabled` on), supporting server-shipped `.txt` (Adobe `.cube`) and `.tga` (2D strip or Hald CLUT) 3D LUTs via `lut.*` knobs, per-area `lut.area.<area_resref>` policy rules, and `cx_lut.2da` (see [Color grading (LUT)](#color-grading-lut)) |
+| `cx_cap_nameplate` | `1`: CX overhead nameplates & chat bubbles are active (`nameplate.enabled` on and hooks resolved), integrating with the active UI theme (`ui.look` / `ui.palette` / `ui.motion`) and supporting the `nameplatestyle` JSON policy key and holdable `nameplate.*` styling knobs (see [Nameplates & chat bubbles](#nameplates--chat-bubbles)) |
 
 A property is sent only while the capability is live: its hooks resolved and its knob (`nui.enabled`,
 `nui.itemicons`, `nui.cards`) is on. **Absent or `0` means the client does not draw it**; send the vanilla version (a plain
@@ -1001,6 +1002,52 @@ When a client advertises `cx_cap_lut=1`, a server can ship custom 3D color LUTs 
 4. Player's local `lut.name` knob
 
 Setting `none` at any higher level explicitly disables LUT grading without falling through to lower levels.
+
+## Nameplates & chat bubbles
+
+When a client advertises `cx_cap_nameplate=1` (`nameplate.enabled` on and hooks resolved), overhead nameplates and chat bubbles follow the player's active UI theme (`ui.look`, `ui.palette`, custom palettes, server `cxpal_*.txt` palettes, and `ui.motion`) and can be themed or styled per session via holdable `nameplate.*` knobs and the `nameplatestyle` JSON policy key (`PolicySet` or `cx_policy`).
+
+**Holdable styling knobs** (`nameplate.*`):
+
+| key | values | default | meaning |
+|---|---|---|---|
+| `nameplate.look` | `auto` \| `native` \| `flat` \| `minimal` | `auto` | Box rendering style (`auto` follows `ui.look`, `native` draws nine-slice game art, `flat` draws themed panel chrome with border/bevel, `minimal` draws a palette-tinted translucent box without border, bevel, or shadow). |
+| `nameplate.padding` | `compact` \| `normal` \| `spacious` | `normal` | Inner box padding preset (plate/bubble design px: `3/4`, `4/5`, `6/7`). |
+| `nameplate.shadow` | `0` \| `1` | `1` | Exterior grounded drop shadow behind nameplate and bubble boxes (off by default in `minimal`). |
+| `nameplate.portraitframe` | `0` \| `1` | `1` | 1 px themed border framing portraits on nameplates and speech cards. |
+| `nameplate.bgopacity` | `0.2..1.0` | `0.80` | Background opacity of themed boxes and native skin frames. |
+
+**`nameplatestyle` policy key** (JSON object, up to 4096 UTF-8 bytes; accepts raw JSON object in `cx_policy`, empty value or `null` resets to theme/knob defaults):
+
+Every colour field accepts `"#RRGGBB"`, `"#RRGGBBAA"`, `"@role"`, or `"@role/AA"` using the 28 UI palette roles (`@panelbg`, `@border`, `@headerbg`, `@colborder`, `@accent`, `@accent2`, `@tx`, `@hi`, etc.) — `@role` tokens re-resolve live whenever the player changes palette or theme. Unknown keys are ignored; invalid types, unknown roles, or bad values are refused under `[style]` and revert to defaults.
+
+| field | type / range | default | meaning |
+|---|---|---|---|
+| `look` | `"auto"` \| `"native"` \| `"flat"` \| `"minimal"` | unset (`auto`) | Overrides `nameplate.look` when not `"auto"`. Falls back from `"native"` to `"flat"` if skin art is unavailable. |
+| `bg` | colour or `{"from": colour, "to": colour, "dir": "v"\|"h"\|"d"}` | `@panelbg` × `bgopacity` | Nameplate box fill (solid or vertical/horizontal/diagonal gradient); also used by bubbles unless `bubblebg` is set. |
+| `bubblebg` | colour or `{from, to, dir}` | inherits `bg` | Chat bubble / speech card box fill and speech tail fill. |
+| `diagmix` | `0..1` | `0.5` | Middle-corner mix ratio for `"d"` diagonal gradients. |
+| `border` | colour | `@border` (`flat`/`native`), none (`minimal`) | Box border colour (and speech tail angled edge colour). |
+| `borderw` | `0..8` | `1` (`flat`/`native`), `0` (`minimal`) | Border thickness in design px. |
+| `sides` | subset of `"trbl"` (`""` = none) | `"trbl"` | Which box edges draw a border. Bottom border splits cleanly across the speech tail throat. |
+| `bevel` | bool | `true` (`flat`), `false` (`native`/`minimal`) | Subtle 1 px raised bevel inset inside flat box borders. |
+| `shadow` | bool | `nameplate.shadow` (`false` in `minimal`) | Exterior grounded drop shadow. |
+| `shadowspread` | `0..16` | `4` | Drop shadow spread in design px. |
+| `corners` | colour | unset | Optional decorative corner bracket colour. |
+| `cornerlen` | `0..24` | `6` | Corner bracket arm length in design px. |
+| `cornerw` | `0..4` | `1` | Corner bracket arm thickness in design px. |
+| `pad` | `0..24` | from `nameplate.padding` | Nameplate inner padding in design px. |
+| `bubblepad` | `0..24` | from `nameplate.padding` | Chat bubble / speech card inner padding in design px. |
+| `portraitgap` | `0..24` | `8` | Gap between portrait and text column in design px. |
+| `tailh` | `0..20` | `9` | Speech tail height in design px (`0` hides the tail). |
+| `tailw` | `0..32` | `12` | Speech tail base width in design px. |
+| `portraitframe` | bool | `nameplate.portraitframe` | 1 px border around portraits. |
+| `portraitborder` | colour | `border` or `@border` | Portrait frame colour. |
+| `headerbg` | colour | `@headerbg/70` (`flat`), `@headerbg/55` (`native`), none (`minimal`) | Subtle header band tint behind speaker name on speech cards. |
+| `divider` | colour | `@colborder` (`flat`), `@border/99` (`native`) | Rule colour separating speaker name from spoken body on speech cards. |
+| `dividerthick` | `0..4` | `1` (`flat`/`native`), `0` (`minimal`) | Speech card header divider thickness in design px (`0` hides it). |
+| `text` | colour | `@tx` | Default colour for untagged bubble and override text (never overrides inline `<cRGB>`, channel emphasis, reaction colours, or damage bands). |
+| `oldertextalpha` | `0.1..1.0` | `0.65` | Opacity multiplier for older stacked bubble lines above the newest message. |
 
 ## Example
 

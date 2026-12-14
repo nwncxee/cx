@@ -686,7 +686,9 @@ pub fn refusal_kind_of(key: &[u8]) -> RefusalKind {
         RefusalKind::Model
     } else if ascii_starts_with_ignore_case(key, b"nui.") {
         RefusalKind::Window
-    } else if ascii_starts_with_ignore_case(key, b"cardstyle") {
+    } else if ascii_starts_with_ignore_case(key, b"cardstyle")
+        || ascii_starts_with_ignore_case(key, b"nameplatestyle")
+    {
         RefusalKind::Style
     } else if ascii_starts_with_ignore_case(key, b"card.") {
         RefusalKind::Card
@@ -2043,5 +2045,12 @@ mod tests {
         s.release_prefix(b"key");
         assert_eq!(s.held_bytes, 0);
         assert_eq!(s.props.len(), 0);
+    }
+
+    #[test]
+    fn refusal_kind_classifies_nameplatestyle_as_style() {
+        assert_eq!(refusal_kind_of(b"nameplatestyle"), RefusalKind::Style);
+        assert_eq!(refusal_kind_of(b"NameplateStyle"), RefusalKind::Style);
+        assert_eq!(refusal_kind_of(b"cardstyle"), RefusalKind::Style);
     }
 }
