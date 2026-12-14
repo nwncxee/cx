@@ -229,7 +229,14 @@ public static unsafe partial class DbAnim
         int stride = band >= 3 ? VeryFarStride : band == 2 ? FarStride : band == 1 ? MidStride : 1;
         float held = _rate.Held[i];
         bool phaseDue = ((_rate.Pass + rootIdx) & (stride - 1)) == 0;
-        if (stride > 1 && _rate.Due[i] != 0 && !phaseDue)
+        if (stride > 1 && _rate.Due[i] == 0 && !phaseDue && _rate.OverduePass[rootIdx] != _rate.Pass)
+        {
+            // Freshly spawned throttled roots pay their full first-frame compose/stitch/skin cost now; charge them
+            // against the off-phase flush budget so spawn bursts do not also wake 6 extra distant creatures on the same frame.
+            _rate.OverduePass[rootIdx] = _rate.Pass;
+            _rate.OverdueFlushes++;
+        }
+        else if (stride > 1 && _rate.Due[i] != 0 && !phaseDue)
         {
             float total = held + dt;
             bool defer = total <= MaxHeld;

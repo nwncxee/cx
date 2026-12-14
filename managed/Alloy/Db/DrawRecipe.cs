@@ -273,8 +273,8 @@ internal static unsafe partial class DrawRecipe
     /// half while this is zero, so a settled area costs no re-ask at all.</summary>
     private static int _texPending;
 
-    /// <summary>Compact pending texture-wait list and diffuse-slot -&gt; recipe reverse index so <see cref="Pump"/>
-    /// and <see cref="Reclassify"/> touch only affected entries instead of scanning the full recipe table.</summary>
+    /// <summary>Compact pending texture-wait list and diffuse-slot / material-name -&gt; recipe reverse indices so
+    /// <see cref="Pump"/> and <see cref="Reclassify"/> touch only affected entries instead of scanning the full table.</summary>
     private sealed class RecipeIndexState
     {
         public readonly List<int> TexWaitList = new(256);
@@ -283,6 +283,14 @@ internal static unsafe partial class DrawRecipe
         public readonly int[] DiffSlot = FillMinus1(new int[Max]);
         public readonly int[] DiffPrev = FillMinus1(new int[Max]);
         public readonly int[] DiffNext = FillMinus1(new int[Max]);
+        public readonly Dictionary<string, int> MatHead = new(StringComparer.OrdinalIgnoreCase);
+        public readonly string?[] MatKey = new string?[Max];
+        public readonly int[] MatPrev = FillMinus1(new int[Max]);
+        public readonly int[] MatNext = FillMinus1(new int[Max]);
+        public readonly object MtrGate = new();
+        public readonly HashSet<string> MtrLanded = new(StringComparer.OrdinalIgnoreCase);
+        public readonly List<string> MtrDrain = new(32);
+        public bool MtrFull;
         public readonly bool[] HintAdditive = new bool[Max];
         public readonly List<int> CovSlots = new(64);
         public readonly List<int> Moved = new(64);
@@ -337,6 +345,7 @@ internal static unsafe partial class DrawRecipe
     private static void LinkDiffuse(int r, TexId diffuse)
     {
         UnlinkDiffuse(r);
+        UnlinkMat(r);
         if (diffuse.IsNull) return;
         int slot = diffuse.Index;
         if ((uint)slot >= (uint)TexRegistry.MaxSlots) return;
@@ -347,6 +356,34 @@ internal static unsafe partial class DrawRecipe
         idx.DiffNext[r] = head;
         if (head >= 0) idx.DiffPrev[head] = r;
         idx.DiffHead[slot] = r;
+    }
+
+    private static void UnlinkMat(int r)
+    {
+        RecipeIndexState idx = _idx;
+        string? key = idx.MatKey[r];
+        if (key == null) return;
+        int prev = idx.MatPrev[r], next = idx.MatNext[r];
+        if (prev >= 0) idx.MatNext[prev] = next;
+        else if (next >= 0) idx.MatHead[key] = next;
+        else idx.MatHead.Remove(key);
+        if (next >= 0) idx.MatPrev[next] = prev;
+        idx.MatKey[r] = null;
+        idx.MatPrev[r] = -1;
+        idx.MatNext[r] = -1;
+    }
+
+    private static void LinkMat(int r, string? name)
+    {
+        UnlinkMat(r);
+        if (string.IsNullOrEmpty(name)) return;
+        RecipeIndexState idx = _idx;
+        int head = idx.MatHead.TryGetValue(name, out int h) ? h : -1;
+        idx.MatKey[r] = name;
+        idx.MatPrev[r] = -1;
+        idx.MatNext[r] = head;
+        if (head >= 0) idx.MatPrev[head] = r;
+        idx.MatHead[name] = r;
     }
 
     /// <summary>Recipes whose class/flags/blend moved in the last <see cref="Reclassify"/> call.</summary>
@@ -435,6 +472,7 @@ internal static unsafe partial class DrawRecipe
         _own.Mtr[r] = null;
         _own.FaceTerms[r] = 0;
         UnlinkDiffuse(r);
+        UnlinkMat(r);
         for (int s = 0; s < TexSlots; s++)
         {
             int o = r * TexSlots + s;
@@ -817,8 +855,11 @@ internal static unsafe partial class DrawRecipe
         return mtr != null && mtr.HasFluidParams && mtr.ShaderFs.Length == 0;
     }
 
+    /// <summary>Maximum distinct material names queued for targeted reclassification before falling back to a full scan.</summary>
+    private const int MaxTargetedMaterials = 128;
+
     /// <summary>Re-ask the class -- and the latched bumpy-shiny half of
-    /// <see cref="RecipeFlag.RotateTexture"/> -- of every recipe whose diffuse has landed since it was
+    /// <see cref="RecipeFlag.RotateTexture"/> -- of every recipe whose diffuse or <c>.mtr</c> has landed since it was
     /// interned, and report how many MOVED. A move means the records of every part on that recipe have to be
     /// rewritten, which is what the texture's own arrival edge already marks them for.</summary>
     internal static int Reclassify()
@@ -827,16 +868,33 @@ internal static unsafe partial class DrawRecipe
         // none moved has nothing to re-ask (this walked all recipes with string compares, twice a frame).
         int serial = System.Threading.Volatile.Read(ref TexRegistry.CoverageSerial);
         int landed = System.Threading.Volatile.Read(ref _own.MtrSerial);
+        bool covMoved = serial != _classSerial;
         bool material = landed != _own.MtrSeen;
         bool waterMoved = PartTable.BumpyWaterOn != _classWater;
-        if (serial == _classSerial && !waterMoved && !material) return 0;
+        if (!covMoved && !waterMoved && !material) return 0;
         _classSerial = serial; _classWater = PartTable.BumpyWaterOn;
         _own.MtrSeen = landed;
         RecipeIndexState idx = _idx;
         idx.Moved.Clear();
         idx.MovedFull = false;
         bool hasCov = TexRegistry.TakeCovChanged(idx.CovSlots, out bool covFull);
-        bool fullWalk = material || waterMoved || covFull || !hasCov;
+        bool mtrFull = false;
+        idx.MtrDrain.Clear();
+        if (material)
+        {
+            lock (idx.MtrGate)
+            {
+                mtrFull = idx.MtrFull;
+                idx.MtrFull = false;
+                if (!mtrFull)
+                {
+                    foreach (string name in idx.MtrLanded) idx.MtrDrain.Add(name);
+                }
+                idx.MtrLanded.Clear();
+            }
+            if (!mtrFull && idx.MtrDrain.Count == 0) mtrFull = true;
+        }
+        bool fullWalk = mtrFull || waterMoved || (covMoved && (covFull || !hasCov));
         int moved = 0;
         if (!fullWalk)
         {
@@ -846,6 +904,17 @@ internal static unsafe partial class DrawRecipe
                 if ((uint)texSlot >= (uint)TexRegistry.MaxSlots) continue;
                 for (int r = idx.DiffHead[texSlot]; r >= 0; r = idx.DiffNext[r])
                     if (ReclassifyOne(r, material: false))
+                    {
+                        if (idx.Moved.Count < 256) idx.Moved.Add(r);
+                        else idx.MovedFull = true;
+                        moved++;
+                    }
+            }
+            for (int m = 0; m < idx.MtrDrain.Count; m++)
+            {
+                if (!idx.MatHead.TryGetValue(idx.MtrDrain[m], out int head)) continue;
+                for (int r = head; r >= 0; r = idx.MatNext[r])
+                    if (ReclassifyOne(r, material: true))
                     {
                         if (idx.Moved.Count < 256) idx.Moved.Add(r);
                         else idx.MovedFull = true;
@@ -943,7 +1012,22 @@ internal static unsafe partial class DrawRecipe
 
     /// <summary>The resource layer read a <c>.mtr</c> that was not cached before, so the next
     /// <see cref="Reclassify"/> re-asks the material's own terms. Called from the feed that read it.</summary>
-    internal static void MaterialLanded() => System.Threading.Interlocked.Increment(ref _own.MtrSerial);
+    /// <summary>Record that a <c>.mtr</c> resource (or content-program alpha fact when <paramref name="name"/> is null)
+    /// landed so the next <see cref="Reclassify"/> visits only the matching recipes (or all recipes when untargeted).</summary>
+    internal static void MaterialLanded(string? name = null)
+    {
+        RecipeIndexState idx = _idx;
+        lock (idx.MtrGate)
+        {
+            if (string.IsNullOrEmpty(name)) idx.MtrFull = true;
+            else if (!idx.MtrFull)
+            {
+                if (idx.MtrLanded.Count < MaxTargetedMaterials) idx.MtrLanded.Add(name);
+                else idx.MtrFull = true;
+            }
+        }
+        System.Threading.Interlocked.Increment(ref _own.MtrSerial);
+    }
 
     /// <summary>Recipes whose class moved once their diffuse's coverage was known.</summary>
     internal static int Reclassified => _own.Counts.Reclassified;
@@ -1094,6 +1178,7 @@ internal static unsafe partial class DrawRecipe
             if (!string.IsNullOrEmpty(name)) mask |= MaskBitOf(s, feat);
         }
         LinkDiffuse(r, new TexId(_texId[r * TexSlots]));
+        LinkMat(r, mtrOverride ? _own.MtrOverrideName[r] : MtrDef.NameOf(mesh));
         _slots[r] = mask;
         // The engine's second route into the tile texture rotation, and it LATCHES: SetPartTextureRotate
         // @0x561670 writes `mdlnode+0x2b9 = 1` on a material with a bumpy-shiny map, i.e. it turns the mesh's
@@ -1393,6 +1478,7 @@ internal static unsafe partial class DrawRecipe
             else if (dstWait[s] != 0) RemoveTexWait(dstBase + s);
         }
         LinkDiffuse(r, new TexId(dstTexId[0]));
+        LinkMat(r, _idx.MatKey[templateRecipe]);
         return r;
     }
 
