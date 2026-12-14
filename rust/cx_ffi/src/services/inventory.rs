@@ -440,6 +440,24 @@ pub extern "C" fn cxrs_inv_equip_seq() -> i32 {
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_inv_server_events(
+    out_panel_seq: *mut i32,
+    out_panel_page: *mut i32,
+    out_ext_seq: *mut i32,
+) {
+    let (panel_seq, panel_page, ext_seq) = inventory::server_events();
+    if !out_panel_seq.is_null() {
+        unsafe { *out_panel_seq = panel_seq };
+    }
+    if !out_panel_page.is_null() {
+        unsafe { *out_panel_page = panel_page };
+    }
+    if !out_ext_seq.is_null() {
+        unsafe { *out_ext_seq = ext_seq };
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn cxrs_inv_can_warmup(panel: isize) -> u8 {
     u8::from(inventory::can_warmup(panel))
 }
@@ -846,6 +864,7 @@ mod tests {
     fn null_pointers_are_safe() {
         unsafe {
             assert_eq!(cxrs_inv_attach(ptr::null_mut(), ptr::null_mut(), ptr::null()), 0);
+            cxrs_inv_server_events(ptr::null_mut(), ptr::null_mut(), ptr::null_mut());
             cxrs_inv_footprint_clamp(0, 0, 0, 0, 1, 1, 10, 6, ptr::null_mut(), ptr::null_mut());
             assert_eq!(cxrs_inv_fits_grid(ptr::null(), 0, 0, 0, 1, 1, INVALID_OID, 10, 6, 6), 1);
             assert_eq!(

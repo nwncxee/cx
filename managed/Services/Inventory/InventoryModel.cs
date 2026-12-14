@@ -61,7 +61,7 @@ internal class ItemGrid
     /// an action the server never answered -- ahead of everything else; -1 for none.</summary>
     private int _again = -1;
     private int _viewFirst = -1, _viewLast = -1;
-    private long _restAt;
+    private long _restAt, _settleAt;
     private readonly RustInvRect[] _rects;
     private readonly byte[] _blanks;
 
@@ -88,6 +88,7 @@ internal class ItemGrid
         Array.Clear(Fresh);
         Array.Clear(_seen);
         Selected = selected; Awaiting = Focus = _again = _viewFirst = _viewLast = -1;
+        _settleAt = 0;
     }
 
     /// <summary>Ask for page <paramref name="page"/> again, the streamed one included: it is no longer fresh, and a request
@@ -100,12 +101,36 @@ internal class ItemGrid
         if (Awaiting == page) Awaiting = -1;
     }
 
-    /// <summary>Forget what the server sent of every page, the streamed one too: each page in view is asked for again.</summary>
+    /// <summary>Forget what the server sent of every page, the streamed one too: each page in view is asked for again
+    /// immediately (with a bounce, since <see cref="Selected"/> is cleared) rather than wasting a round-trip on an
+    /// off-screen streamed page.</summary>
     public void Forget()
     {
         Array.Clear(Fresh);
-        Awaiting = Focus = _viewFirst = _viewLast = -1;
-        _again = Selected;
+        Awaiting = Focus = _again = -1;
+        Selected = -1;
+        _restAt = 0;
+        _settleAt = 0;
+    }
+
+    /// <summary>The server itself switched <c>CNWSPlayerInventoryGUI::m_nSelectedPanel</c> to <paramref name="page"/>
+    /// (during <c>AIActionRepositoryMove</c>, <c>AIActionPickUpItem</c>, or <c>RunUnequip</c>): cancel any superseded
+    /// in-flight request without pruning, stale all pages (keeping seen pages known), clear <see cref="Selected"/> so
+    /// the next ask bounces instead of being ignored by the server, and defer briefly while the server's push arrives.</summary>
+    public void OnServerSelectPanel(int page, long now = 0)
+    {
+        if ((uint)page >= (uint)Fresh.Length) return;
+        Array.Clear(Fresh);
+        Awaiting = -1;
+        Selected = -1;
+        if (now != 0) _settleAt = now;
+    }
+
+    /// <summary>Delay off-stream fetches by the caller's settle window from <paramref name="now"/> so an in-flight server
+    /// action or script can update the currently streamed page before <c>SelectPanel</c> switches away.</summary>
+    public void Defer(long now)
+    {
+        if (now != 0) _settleAt = now;
     }
 
     /// <summary>Reset page <paramref name="page"/> as never sent (tests only).</summary>
@@ -132,11 +157,14 @@ internal class ItemGrid
     }
 
     /// <summary>Forget what the server sent of every page but the streamed one (or all pages when <see cref="Focus"/> is
-    /// about to move the stream away): an item went where the server chose, which may be a page not streamed.</summary>
-    public void Stale()
+    /// about to move the stream away): an item went where the server chose, which may be a page not streamed. When
+    /// <paramref name="now"/> is non-zero, also arms the settle window so the server can finish updating the streamed
+    /// page before a non-streamed fetch switches away.</summary>
+    public void Stale(long now = 0)
     {
         bool leaving = Focus >= 0 && Focus != Selected;
         for (int p = 0; p < Fresh.Length; p++) if (leaving || p != Selected) Fresh[p] = false;
+        if (now != 0) _settleAt = now;
     }
 
     /// <summary>Mark page <paramref name="page"/> for asking next when the server streams another.</summary>
@@ -146,15 +174,14 @@ internal class ItemGrid
     }
 
     /// <summary>The page to ask for now, -1 for none: nothing while a request is in flight; else the page asked for again;
-    /// else the touched page; else, once the view has shown pages <paramref name="first"/>..<paramref name="last"/> for
-    /// <paramref name="dwell"/> ticks, the first of them not fresh. Leaving or entering a non-streamed page stales it so
-    /// switching tabs or scrolling back re-asks the server without ping-ponging pages already in view.</summary>
-    public int Want(int first, int last, long now, long dwell)
+    /// else, once any post-action <paramref name="settle"/> window has elapsed, the touched page; else, once the view has
+    /// shown pages <paramref name="first"/>..<paramref name="last"/> for <paramref name="dwell"/> ticks, the first of them
+    /// not fresh. Leaving or entering a non-streamed page stales it so switching tabs or scrolling back re-asks the server
+    /// without ping-ponging pages already in view.</summary>
+    public int Want(int first, int last, long now, long dwell, long settle = 0)
     {
         if (Awaiting >= 0) return -1;
         if (_again >= 0) { int again = _again; _again = -1; return again; }
-        if (Focus == Selected) Focus = -1;
-        if (Focus >= 0) return Focus;
         if (first != _viewFirst || last != _viewLast)
         {
             if (_viewFirst >= 0)
@@ -162,6 +189,9 @@ internal class ItemGrid
                     if (p != Selected && (p < _viewFirst || p > _viewLast || p < first || p > last)) Fresh[p] = false;
             _viewFirst = first; _viewLast = last; _restAt = now;
         }
+        if (settle > 0 && _settleAt != 0 && now - _settleAt < settle) return -1;
+        if (Focus == Selected) Focus = -1;
+        if (Focus >= 0) return Focus;
         if (now - _restAt < dwell) return -1;
         for (int p = Math.Max(0, first); p <= last && p < Fresh.Length; p++) if (!Fresh[p]) return p;
         return -1;
