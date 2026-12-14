@@ -597,6 +597,53 @@ pub fn encode_level(src: &[u8], w: u32, h: u32, bc3: bool, out: &mut [u8]) -> bo
     true
 }
 
+/// Encode only the RGB (BC1) half of each 16-byte BC3 block in `out`, leaving the existing
+/// 8-byte BC4 alpha block of every tile untouched (preserves authored DDS mipmap alpha).
+fn encode_bc3_rgb_only(src: &[u8], w: u32, h: u32, out: &mut [u8]) -> bool {
+    if w == 0 || h == 0 {
+        return false;
+    }
+    let need_src = match (w as usize)
+        .checked_mul(h as usize)
+        .and_then(|n| n.checked_mul(4))
+    {
+        Some(v) => v,
+        None => return false,
+    };
+    let need_out = match tex_coverage::bcn_level_size(w, h, 16) {
+        Some(v) => v,
+        None => return false,
+    };
+    if src.len() < need_src || out.len() < need_out {
+        return false;
+    }
+    let w_us = w as usize;
+    let h_us = h as usize;
+    let mut px = [[0u8; 4]; 16];
+    let mut o = 0usize;
+    let mut by = 0usize;
+    while by < h_us {
+        let mut bx = 0usize;
+        while bx < w_us {
+            for y in 0..4 {
+                let sy = (by + y).min(h_us - 1);
+                for x in 0..4 {
+                    let sx = (bx + x).min(w_us - 1);
+                    let at = (sy * w_us + sx) * 4;
+                    px[y * 4 + x] = [src[at], src[at + 1], src[at + 2], src[at + 3]];
+                }
+            }
+            o += 8;
+            let blk: &mut [u8; 8] = (&mut out[o..o + 8]).try_into().unwrap();
+            encode_bc1_block(&px, blk);
+            o += 8;
+            bx += 4;
+        }
+        by += 4;
+    }
+    true
+}
+
 // ============================================================================
 // Unified BCn Coverage Verdict (zero heap allocation for every format)
 // ============================================================================
@@ -801,7 +848,18 @@ fn rewrite_fits(w: u32, h: u32) -> bool {
 ///
 /// Mirrors `MipChain.Dds` (`Fmt.Bc3`): level 0 blocks stay untouched; returns `false` if no holes
 /// or invalid inputs, or past `REWRITE_MAX_TEXELS`.
-pub fn rewrite_bc3_mips(chain: &mut [u8], w: u32, h: u32, levels: u32) -> bool {
+/// - When level 0 has binary alpha or `force_coverage` is true (`.txi` `blending punchthrough`),
+///   both RGB (alpha-weighted, hole-filled) and alpha (coverage-preserved) are rewritten.
+/// - Otherwise (anti-aliased / graded alpha without `punchthrough`), only the RGB halves of
+///   levels `1..levels` are rewritten for halo-free edges; stored BC3 alpha blocks stay untouched
+///   so authored coverage-preserving DDS mipmaps are never overwritten with box-filtered alpha.
+pub fn rewrite_bc3_mips_opts(
+    chain: &mut [u8],
+    w: u32,
+    h: u32,
+    levels: u32,
+    force_coverage: bool,
+) -> bool {
     if levels < 2 || w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE || !rewrite_fits(w, h) {
         return false;
     }
@@ -840,9 +898,11 @@ pub fn rewrite_bc3_mips(chain: &mut [u8], w: u32, h: u32, levels: u32) -> bool {
     if !unpack(&chain[..lvl0_bc3], w, h, DdsFmt::Bc3 as u8, &mut work[..top_rgba]) {
         return false;
     }
-    if !mip_chain::build_cutout_chain_inplace(&mut work, w, h) {
+    let mode = mip_chain::build_cutout_chain_inplace_mode(&mut work, w, h, force_coverage);
+    if mode == 0 {
         return false;
     }
+    let rewrite_alpha = mode == 2;
 
     let mut from = top_rgba;
     let mut to = lvl0_bc3;
@@ -854,13 +914,22 @@ pub fn rewrite_bc3_mips(chain: &mut [u8], w: u32, h: u32, levels: u32) -> bool {
         if from + bytes > work.len() || to + size > chain.len() {
             return false;
         }
-        encode_level(&work[from..from + bytes], lw, lh, true, &mut chain[to..to + size]);
+        if rewrite_alpha {
+            encode_level(&work[from..from + bytes], lw, lh, true, &mut chain[to..to + size]);
+        } else {
+            encode_bc3_rgb_only(&work[from..from + bytes], lw, lh, &mut chain[to..to + size]);
+        }
         from += bytes;
         to += size;
         lw = (lw >> 1).max(1);
         lh = (lh >> 1).max(1);
     }
     true
+}
+
+/// Rewrite levels `1..levels` of a stored BC3 mip chain in place with default binary-alpha rules.
+pub fn rewrite_bc3_mips(chain: &mut [u8], w: u32, h: u32, levels: u32) -> bool {
+    rewrite_bc3_mips_opts(chain, w, h, levels, false)
 }
 
 // ============================================================================
@@ -1318,6 +1387,74 @@ mod tests {
                 assert!(dec1[i * 4] <= 83, "pale matte leaked into mip 1: red={}", dec1[i * 4]);
             }
         }
+    }
+
+    #[test]
+    fn rewrite_bc3_mips_preserves_authored_soft_alpha_and_supports_punchthrough() {
+        const SIDE: u32 = 16;
+        // Sparse anti-aliased leaf cluster on one branch region: > 0.5% soft edges and ~15%
+        // coverage so plain box mips drop well below HOLE_ALPHA while punchthrough preserves it.
+        let mut sheet = vec![0u8; (SIDE * SIDE * 4) as usize];
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                let i = ((y * SIDE + x) * 4) as usize;
+                let a = if x < 10 && y < 10 && (x + y) % 3 == 0 {
+                    255
+                } else if x < 10 && y < 10 && (x + y) % 3 == 1 && (x % 2 == 0) {
+                    140 // anti-aliased edge (> 0.5% of texels)
+                } else {
+                    0
+                };
+                if a > 0 {
+                    sheet[i..i + 4].copy_from_slice(&[60, 120, 40, a]);
+                } else {
+                    sheet[i..i + 4].copy_from_slice(&[200, 200, 200, 0]);
+                }
+            }
+        }
+        let mut total = 0usize;
+        let mut w = SIDE;
+        for _ in 0..5 {
+            total += tex_coverage::bcn_level_size(w, w, 16).unwrap();
+            w = (w >> 1).max(1);
+        }
+        let lvl0 = tex_coverage::bcn_level_size(SIDE, SIDE, 16).unwrap();
+        let lvl1 = tex_coverage::bcn_level_size(8, 8, 16).unwrap();
+
+        // Build DDS with authored coverage-preserving alpha in mip 1 (explicitly boosted to 200).
+        let mut authored_mip1 = vec![0u8; 8 * 8 * 4];
+        for px in authored_mip1.chunks_exact_mut(4) {
+            px.copy_from_slice(&[200, 200, 200, 200]);
+        }
+        let mut dds = vec![0u8; total];
+        assert!(encode_level(&sheet, SIDE, SIDE, true, &mut dds[..lvl0]));
+        assert!(encode_level(&authored_mip1, 8, 8, true, &mut dds[lvl0..lvl0 + lvl1]));
+        let saved_alpha_blocks: alloc::vec::Vec<[u8; 8]> = dds[lvl0..lvl0 + lvl1]
+            .chunks_exact(16)
+            .map(|blk| blk[..8].try_into().unwrap())
+            .collect();
+
+        // Non-punchthrough soft-alpha DDS: RGB is rewritten halo-free, stored alpha blocks stay bit-identical.
+        let mut dds_soft = dds.clone();
+        assert!(rewrite_bc3_mips_opts(&mut dds_soft, SIDE, SIDE, 5, false));
+        let after_alpha_blocks: alloc::vec::Vec<[u8; 8]> = dds_soft[lvl0..lvl0 + lvl1]
+            .chunks_exact(16)
+            .map(|blk| blk[..8].try_into().unwrap())
+            .collect();
+        assert_eq!(saved_alpha_blocks, after_alpha_blocks, "authored BC3 mip alpha was overwritten");
+        let mut dec1 = vec![0u8; 8 * 8 * 4];
+        assert!(unpack(&dds_soft[lvl0..lvl0 + lvl1], 8, 8, DdsFmt::Bc3 as u8, &mut dec1));
+        assert!(dec1[0] <= 75, "RGB halo bleed was not rewritten for soft-alpha DDS: red={}", dec1[0]);
+
+        // Explicit punchthrough (.txi `blending punchthrough`): forces coverage preservation across all mips.
+        let mut dds_punch = dds;
+        assert!(rewrite_bc3_mips_opts(&mut dds_punch, SIDE, SIDE, 5, true));
+        let lvl2_off = lvl0 + lvl1;
+        let lvl2 = tex_coverage::bcn_level_size(4, 4, 16).unwrap();
+        let mut dec2 = vec![0u8; 4 * 4 * 4];
+        assert!(unpack(&dds_punch[lvl2_off..lvl2_off + lvl2], 4, 4, DdsFmt::Bc3 as u8, &mut dec2));
+        let kept2 = dec2.chunks_exact(4).filter(|p| p[3] > HOLE_ALPHA).count();
+        assert!(kept2 > 0, "punchthrough BC3 mip 2 lost all leaf coverage");
     }
 
     #[test]
