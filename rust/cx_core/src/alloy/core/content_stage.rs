@@ -1296,6 +1296,453 @@ pub fn ac_has_alpha_discard_call(flat: &[u8]) -> bool {
     false
 }
 
+/// True iff `buf[start..end]` contains `name` as a whole ASCII identifier.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+    requires
+        start <= end,
+        end <= buf.len(),
+    ensures
+        name.len() == 0 ==> !ok,
+        name.len() > end - start ==> !ok,
+))]
+fn ac_has_ident_range(buf: &[u8], start: usize, end: usize, name: &[u8]) -> bool {
+    let nn = name.len();
+    if nn == 0 || nn > end - start {
+        return false;
+    }
+    let last = end - nn;
+    let mut i: usize = start;
+    while i <= last {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                start <= i,
+                nn >= 1,
+                i <= last + 1,
+                last == end - nn,
+                end <= buf.len(),
+                nn == name.len(),
+            ]);
+            verus_builtin::decreases(last + 1 - i);
+        });
+        if ac_starts_with_range(buf, i, end, name) {
+            let left_ok = i == start || !ac_is_ident_cont(buf[i - 1]);
+            let right_ok = i + nn == end || !ac_is_ident_cont(buf[i + nn]);
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
+/// True iff `a[a_start..a_end]` equals `b[b_start..b_end]` byte-for-byte.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+    requires
+        a_start <= a_end,
+        a_end <= a.len(),
+        b_start <= b_end,
+        b_end <= b.len(),
+    ensures (a_end - a_start != b_end - b_start) ==> !ok,
+))]
+fn ranges_eq(a: &[u8], a_start: usize, a_end: usize, b: &[u8], b_start: usize, b_end: usize) -> bool {
+    let len = a_end - a_start;
+    if len != b_end - b_start {
+        return false;
+    }
+    let mut k: usize = 0;
+    while k < len {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([
+                k <= len,
+                len == a_end - a_start,
+                len == b_end - b_start,
+                a_end <= a.len(),
+                b_end <= b.len(),
+            ]);
+            verus_builtin::decreases(len - k);
+        });
+        if a[a_start + k] != b[b_start + k] {
+            return false;
+        }
+        k += 1;
+    }
+    true
+}
+
+/// True iff `buf[start..end]` equals `lit`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    requires
+        start <= end,
+        end <= buf.len(),
+))]
+fn range_eq_lit(buf: &[u8], start: usize, end: usize, lit: &[u8]) -> bool {
+    end - start == lit.len() && ac_starts_with_range(buf, start, end, lit)
+}
+
+/// True iff the macro name `buf[start..end]` is a host, compiler, or engine prologue macro
+/// that may be defined outside the shader's own text and resolved includes.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(
+    requires
+        start <= end,
+        end <= buf.len(),
+))]
+fn is_known_host_macro_range(buf: &[u8], start: usize, end: usize) -> bool {
+    if ac_starts_with_range(buf, start, end, b"CX_")
+        || ac_starts_with_range(buf, start, end, b"GL_")
+        || ac_starts_with_range(buf, start, end, b"__")
+    {
+        return true;
+    }
+    range_eq_lit(buf, start, end, b"SHADER_TYPE")
+        || range_eq_lit(buf, start, end, b"LIGHTING")
+        || range_eq_lit(buf, start, end, b"FRAGMENT_LIGHTING")
+        || range_eq_lit(buf, start, end, b"GAMMA_CORRECTION")
+        || range_eq_lit(buf, start, end, b"SHADER_QUALITY_MODE")
+        || range_eq_lit(buf, start, end, b"KEYHOLING_ENABLED")
+        || range_eq_lit(buf, start, end, b"SHADER_DEBUG_MODE")
+        || range_eq_lit(buf, start, end, b"NO_DISCARD")
+        || range_eq_lit(buf, start, end, b"POSTPROCESSING_TYPES_ENABLED")
+        || range_eq_lit(buf, start, end, b"BUILD_VERSION")
+        || range_eq_lit(buf, start, end, b"BUILD_REVISION")
+        || range_eq_lit(buf, start, end, b"MAX_NUM_LIGHTS")
+        || range_eq_lit(buf, start, end, b"MAX_NUM_BONES")
+        || range_eq_lit(buf, start, end, b"POSITION_WORLD")
+        || range_eq_lit(buf, start, end, b"POSITION_VIEW")
+        || range_eq_lit(buf, start, end, b"SPECULAR_LIGHT")
+        || range_eq_lit(buf, start, end, b"FRAGMENT_NORMAL")
+        || range_eq_lit(buf, start, end, b"PI")
+        || range_eq_lit(buf, start, end, b"INC_STANDARD")
+        || range_eq_lit(buf, start, end, b"INC_CONFIG")
+        || range_eq_lit(buf, start, end, b"COLOR_WHITE")
+        || range_eq_lit(buf, start, end, b"COLOR_BLACK")
+        || range_eq_lit(buf, start, end, b"COLOR_GREY")
+        || range_eq_lit(buf, start, end, b"COLOR_RED")
+        || range_eq_lit(buf, start, end, b"COLOR_GREEN")
+        || range_eq_lit(buf, start, end, b"COLOR_BLUE")
+        || range_eq_lit(buf, start, end, b"COLOR_MAGENTA")
+        || range_eq_lit(buf, start, end, b"COLOR_YELLOW")
+        || range_eq_lit(buf, start, end, b"COLOR_CYAN")
+}
+
+/// True iff any line in `buf` contains `#define <name_buf[ns..ne]>`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+    requires
+        ns <= ne,
+        ne <= name_buf.len(),
+    ensures ns == ne ==> !ok,
+))]
+fn buf_defines_macro_range(buf: &[u8], name_buf: &[u8], ns: usize, ne: usize) -> bool {
+    if ns == ne {
+        return false;
+    }
+    let n = buf.len();
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([i <= n, n == buf.len(), ns < ne, ne <= name_buf.len()]);
+            verus_builtin::decreases(n - i);
+        });
+        let start = i;
+        while i < n && buf[i] != b'\n' {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([start <= i <= n, n == buf.len()]);
+                verus_builtin::decreases(n - i);
+            });
+            i += 1;
+        }
+        let mut p = start;
+        while p < i && (buf[p] == b' ' || buf[p] == b'\t') {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([start <= p <= i, i <= n, n == buf.len()]);
+                verus_builtin::decreases(i - p);
+            });
+            p += 1;
+        }
+        if p < i && buf[p] == b'#' {
+            p += 1;
+            while p < i && (buf[p] == b' ' || buf[p] == b'\t') {
+                #[cfg(verus_keep_ghost)]
+                verus_builtin_macros::verus_proof_expr!({
+                    verus_builtin::invariant([start < p <= i, i <= n, n == buf.len()]);
+                    verus_builtin::decreases(i - p);
+                });
+                p += 1;
+            }
+            if ac_starts_with_range(buf, p, i, b"define") {
+                p += 6;
+                let ws0 = p;
+                while p < i && (buf[p] == b' ' || buf[p] == b'\t') {
+                    #[cfg(verus_keep_ghost)]
+                    verus_builtin_macros::verus_proof_expr!({
+                        verus_builtin::invariant([ws0 <= p <= i, i <= n, n == buf.len()]);
+                        verus_builtin::decreases(i - p);
+                    });
+                    p += 1;
+                }
+                if p > ws0 && p < i && ac_is_ident_start(buf[p]) {
+                    let ms = p;
+                    while p < i && ac_is_ident_cont(buf[p]) {
+                        #[cfg(verus_keep_ghost)]
+                        verus_builtin_macros::verus_proof_expr!({
+                            verus_builtin::invariant([ms <= p <= i, i <= n, n == buf.len()]);
+                            verus_builtin::decreases(i - p);
+                        });
+                        p += 1;
+                    }
+                    if ranges_eq(buf, ms, p, name_buf, ns, ne) {
+                        return true;
+                    }
+                }
+            }
+        }
+        if i < n {
+            i += 1;
+        }
+    }
+    false
+}
+
+/// Classify a preprocessor conditional directive on line `buf[start..end]`:
+/// `0` = not a conditional, `1` = `#ifdef NAME` / `#if defined(NAME)` (returns `(1, ns, ne)`),
+/// `2` = other `#if` / `#ifndef`, `3` = `#else`, `4` = `#elif`, `5` = `#endif`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
+    requires
+        start <= end,
+        end <= buf.len(),
+    ensures
+        res.0 <= 5u8,
+        res.0 == 1u8 ==> (start <= res.1 && res.1 < res.2 && res.2 <= end),
+))]
+fn parse_pp_cond_range(buf: &[u8], start: usize, end: usize) -> (u8, usize, usize) {
+    let mut p = start;
+    while p < end && (buf[p] == b' ' || buf[p] == b'\t') {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([start <= p <= end, end <= buf.len()]);
+            verus_builtin::decreases(end - p);
+        });
+        p += 1;
+    }
+    if p >= end || buf[p] != b'#' {
+        return (0, 0, 0);
+    }
+    p += 1;
+    while p < end && (buf[p] == b' ' || buf[p] == b'\t') {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([start < p <= end, end <= buf.len()]);
+            verus_builtin::decreases(end - p);
+        });
+        p += 1;
+    }
+    let ws = p;
+    while p < end && ac_is_ident_cont(buf[p]) {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([start < ws, ws <= p <= end, end <= buf.len()]);
+            verus_builtin::decreases(end - p);
+        });
+        p += 1;
+    }
+    if range_eq_lit(buf, ws, p, b"ifdef") {
+        let gap = p;
+        while p < end && (buf[p] == b' ' || buf[p] == b'\t') {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([gap <= p <= end, end <= buf.len()]);
+                verus_builtin::decreases(end - p);
+            });
+            p += 1;
+        }
+        if p > gap && p < end && ac_is_ident_start(buf[p]) {
+            let ns = p;
+            while p < end && ac_is_ident_cont(buf[p]) {
+                #[cfg(verus_keep_ghost)]
+                verus_builtin_macros::verus_proof_expr!({
+                    verus_builtin::invariant([start <= ns, ns <= p <= end, end <= buf.len()]);
+                    verus_builtin::decreases(end - p);
+                });
+                p += 1;
+            }
+            let ne = p;
+            while p < end && ac_is_ascii_ws(buf[p]) {
+                #[cfg(verus_keep_ghost)]
+                verus_builtin_macros::verus_proof_expr!({
+                    verus_builtin::invariant([ne <= p <= end, end <= buf.len()]);
+                    verus_builtin::decreases(end - p);
+                });
+                p += 1;
+            }
+            if p == end && ns < ne {
+                return (1, ns, ne);
+            }
+        }
+        return (2, 0, 0);
+    }
+    if range_eq_lit(buf, ws, p, b"if") {
+        // Also recognize `#if defined(NAME)` / `#if defined NAME` with nothing else on the line.
+        let gap = p;
+        while p < end && (buf[p] == b' ' || buf[p] == b'\t') {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([gap <= p <= end, end <= buf.len()]);
+                verus_builtin::decreases(end - p);
+            });
+            p += 1;
+        }
+        if p > gap && ac_starts_with_range(buf, p, end, b"defined") {
+            let after_def = p + 7;
+            if after_def < end && !ac_is_ident_cont(buf[after_def]) {
+                p = after_def;
+                while p < end && (buf[p] == b' ' || buf[p] == b'\t') {
+                    #[cfg(verus_keep_ghost)]
+                    verus_builtin_macros::verus_proof_expr!({
+                        verus_builtin::invariant([after_def <= p <= end, end <= buf.len()]);
+                        verus_builtin::decreases(end - p);
+                    });
+                    p += 1;
+                }
+                let has_paren = p < end && buf[p] == b'(';
+                if has_paren {
+                    p += 1;
+                    while p < end && (buf[p] == b' ' || buf[p] == b'\t') {
+                        #[cfg(verus_keep_ghost)]
+                        verus_builtin_macros::verus_proof_expr!({
+                            verus_builtin::invariant([after_def < p <= end, end <= buf.len()]);
+                            verus_builtin::decreases(end - p);
+                        });
+                        p += 1;
+                    }
+                }
+                if p < end && ac_is_ident_start(buf[p]) {
+                    let ns = p;
+                    while p < end && ac_is_ident_cont(buf[p]) {
+                        #[cfg(verus_keep_ghost)]
+                        verus_builtin_macros::verus_proof_expr!({
+                            verus_builtin::invariant([start <= ns, ns <= p <= end, end <= buf.len()]);
+                            verus_builtin::decreases(end - p);
+                        });
+                        p += 1;
+                    }
+                    let ne = p;
+                    while p < end && (buf[p] == b' ' || buf[p] == b'\t') {
+                        #[cfg(verus_keep_ghost)]
+                        verus_builtin_macros::verus_proof_expr!({
+                            verus_builtin::invariant([ne <= p <= end, end <= buf.len()]);
+                            verus_builtin::decreases(end - p);
+                        });
+                        p += 1;
+                    }
+                    let mut paren_ok = !has_paren;
+                    if has_paren && p < end && buf[p] == b')' {
+                        p += 1;
+                        paren_ok = true;
+                    }
+                    while p < end && ac_is_ascii_ws(buf[p]) {
+                        #[cfg(verus_keep_ghost)]
+                        verus_builtin_macros::verus_proof_expr!({
+                            verus_builtin::invariant([ne <= p <= end, end <= buf.len()]);
+                            verus_builtin::decreases(end - p);
+                        });
+                        p += 1;
+                    }
+                    if paren_ok && p == end && ns < ne {
+                        return (1, ns, ne);
+                    }
+                }
+            }
+        }
+        return (2, 0, 0);
+    }
+    if range_eq_lit(buf, ws, p, b"ifndef") {
+        return (2, 0, 0);
+    }
+    if range_eq_lit(buf, ws, p, b"else") {
+        return (3, 0, 0);
+    }
+    if range_eq_lit(buf, ws, p, b"elif") {
+        return (4, 0, 0);
+    }
+    if range_eq_lit(buf, ws, p, b"endif") {
+        return (5, 0, 0);
+    }
+    (0, 0, 0)
+}
+
+/// True iff `flat` contains `gl_FragDepth` outside any `#ifdef NAME` / `#if defined(NAME)` block
+/// whose `NAME` is neither defined in `text`/`flat` nor a known host/engine macro.
+/// Conservatively returns `true` if conditionals are unbalanced or nested deeper than 64.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+    ensures flat.len() < 12 ==> !ok,
+))]
+pub fn ac_has_live_frag_depth(text: &[u8], flat: &[u8]) -> bool {
+    if !ac_has_ident(flat, b"gl_FragDepth") {
+        return false;
+    }
+    let mut parent_active: [bool; 64] = [true; 64];
+    let mut sp: usize = 0;
+    let mut cur_active: bool = true;
+    let n = flat.len();
+    let mut i: usize = 0;
+    while i < n {
+        #[cfg(verus_keep_ghost)]
+        verus_builtin_macros::verus_proof_expr!({
+            verus_builtin::invariant([i <= n, n == flat.len(), n >= 12, sp <= 64]);
+            verus_builtin::decreases(n - i);
+        });
+        let start = i;
+        while i < n && flat[i] != b'\n' {
+            #[cfg(verus_keep_ghost)]
+            verus_builtin_macros::verus_proof_expr!({
+                verus_builtin::invariant([start <= i <= n, n == flat.len()]);
+                verus_builtin::decreases(n - i);
+            });
+            i += 1;
+        }
+        let (kind, ns, ne) = parse_pp_cond_range(flat, start, i);
+        if kind == 1 {
+            if sp >= 64 {
+                return true;
+            }
+            let dead = !is_known_host_macro_range(flat, ns, ne)
+                && !buf_defines_macro_range(text, flat, ns, ne)
+                && !buf_defines_macro_range(flat, flat, ns, ne);
+            parent_active[sp] = cur_active;
+            cur_active = cur_active && !dead;
+            sp += 1;
+        } else if kind == 2 {
+            if sp >= 64 {
+                return true;
+            }
+            parent_active[sp] = cur_active;
+            sp += 1;
+        } else if kind == 3 || kind == 4 {
+            if sp == 0 {
+                return true;
+            }
+            cur_active = parent_active[sp - 1];
+        } else if kind == 5 {
+            if sp == 0 {
+                return true;
+            }
+            sp -= 1;
+            cur_active = parent_active[sp];
+        } else if cur_active && ac_has_ident_range(flat, start, i, b"gl_FragDepth") {
+            return true;
+        }
+        if i < n {
+            i += 1;
+        }
+    }
+    sp != 0
+}
+
 /// Extract all stage facts from comment-stripped `flat` and resolved `text` in one pass.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     ensures
@@ -1349,7 +1796,7 @@ pub fn ac_stage_facts(text: &[u8], flat: &[u8], fragment: bool, sky: bool) -> St
     } else {
         0u8
     };
-    let writes_depth = if fragment && !sky && ac_has_ident(flat, b"gl_FragDepth") {
+    let writes_depth = if fragment && !sky && ac_has_live_frag_depth(text, flat) {
         1u8
     } else {
         0u8
@@ -3635,6 +4082,72 @@ fn parse_declarator(part: &str) -> Option<(String, Option<String>, Option<String
     Some((name, arr, init))
 }
 
+/// Blank lines inside `#ifdef NAME` / `#if defined(NAME)` blocks of `slice` whose `NAME` is
+/// neither defined in `full_src` nor a known host/engine macro. Returns `slice` unchanged if
+/// conditionals are unbalanced or nested deeper than 64.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn blank_dead_ifdefs(full_src: &str, slice: &str) -> String {
+    if !slice.contains('#') {
+        return slice.to_string();
+    }
+    let full_b = full_src.as_bytes();
+    let b = slice.as_bytes();
+    let n = b.len();
+    let mut parent_active: [bool; 64] = [true; 64];
+    let mut sp: usize = 0;
+    let mut cur_active = true;
+    let mut out = String::with_capacity(n);
+    let mut i: usize = 0;
+    while i < n {
+        let start = i;
+        while i < n && b[i] != b'\n' {
+            i += 1;
+        }
+        let line_end = i;
+        let has_nl = i < n;
+        if has_nl {
+            i += 1;
+        }
+        let (kind, ns, ne) = parse_pp_cond_range(b, start, line_end);
+        if kind == 1 {
+            if sp >= 64 {
+                return slice.to_string();
+            }
+            let dead = !is_known_host_macro_range(b, ns, ne)
+                && !buf_defines_macro_range(full_b, b, ns, ne);
+            parent_active[sp] = cur_active;
+            cur_active = cur_active && !dead;
+            sp += 1;
+        } else if kind == 2 {
+            if sp >= 64 {
+                return slice.to_string();
+            }
+            parent_active[sp] = cur_active;
+            sp += 1;
+        } else if kind == 3 || kind == 4 {
+            if sp == 0 {
+                return slice.to_string();
+            }
+            cur_active = parent_active[sp - 1];
+        } else if kind == 5 {
+            if sp == 0 {
+                return slice.to_string();
+            }
+            sp -= 1;
+            cur_active = parent_active[sp];
+        } else if cur_active {
+            out.push_str(&slice[start..line_end]);
+        }
+        if has_nl {
+            out.push('\n');
+        }
+    }
+    if sp != 0 {
+        return slice.to_string();
+    }
+    out
+}
+
 /// Split a fragment half's `CxContentMain()` at its top-level `ApplyStandardShader()` call,
 /// classifying `Post`, `AlphaPost`, `UnlitPost`, `SetsAlpha`, `Cuts` and hoisting locals shared
 /// with the post body (`ContentStage.SplitMain`).
@@ -3699,7 +4212,8 @@ pub fn ac_split_main(text: &str, reads_lights: bool, writes_depth: bool) -> Spli
         None => (b0, b0),
     };
     out.post = true;
-    out.alpha_post = apply.is_some() && is_alpha_only(&blank[post_from..close]);
+    let live_post = blank_dead_ifdefs(blank, &blank[post_from..close]);
+    out.alpha_post = apply.is_some() && is_alpha_only(&live_post);
     let mut unlit_cuts = false;
     if apply.is_some() && !out.alpha_post && !reads_lights && !writes_depth {
         let fns = top_level_functions(blank);

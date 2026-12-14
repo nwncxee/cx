@@ -115,6 +115,17 @@ internal static partial class ContentStage
     /// <summary>The names a fragment half's <c>main</c> is split into, a sky fragment stage's renamed to, and a vertex half's renamed to.</summary>
     private const string PreFn = "CxContentMain", PostFn = "CxContentPost", SkyMainFn = "CxVanMain", SkyBodyFn = "CxSkyBody", VertexFn = "CxContentVertexMain";
 
+    /// <summary>Material-term macros defined by <c>cx_vanenv_defs</c> ahead of the content region. Undefining them
+    /// before a fragment stage lets <c>#ifndef MATERIAL_*_VALUE</c> guards override them before <c>inc_standard</c>,
+    /// matching vanilla <c>inc_material</c>.</summary>
+    private static readonly (string Macro, string Fallback)[] MaterialValueMacros =
+    [
+        ("MATERIAL_ROUGHNESS_VALUE", "fRoughness"),
+        ("MATERIAL_SPECULARITY_VALUE", "fSpecularity"),
+        ("MATERIAL_METALLICNESS_VALUE", "fMetallicness"),
+        ("MATERIAL_SPECULAR_COLOR_VALUE", "SpecularColor"),
+    ];
+
     /// <summary>One file-scope parameter variable emitted in place of a <c>#define</c> macro, so helper function
     /// parameters, locals, or struct fields sharing a uniform's name follow standard GLSL scoping instead of
     /// expanding into a syntax error.</summary>
@@ -243,6 +254,8 @@ internal static partial class ContentStage
         if (fragment && !sky && r.WritesDepth)
             sb.Append("float cxContentFragDepth = -1.0;\n");
         foreach (string n in undef) sb.Append("#undef ").Append(n).Append('\n');
+        if (fragment && !sky)
+            foreach (var (m, _) in MaterialValueMacros) sb.Append("#undef ").Append(m).Append('\n');
         foreach (ParamVar pv in paramVars) sb.Append(pv.Type).Append(' ').Append(pv.Name).Append(";\n");
         sb.Append(text).Append('\n');
         bool hasParams = paramVars.Count > 0;
@@ -265,6 +278,7 @@ internal static partial class ContentStage
         sb.Append("#undef BUILD_VERSION\n#undef BUILD_REVISION\n");
         if (fragment && !sky)
         {
+            foreach (var (m, _) in MaterialValueMacros) sb.Append("#undef ").Append(m).Append('\n');
             sb.Append(vanillaDefs);
             if (!vanillaDefs.EndsWith('\n')) sb.Append('\n');
             sb.Append("#define CX_CONTENT_PROGRAM 1\n");
@@ -296,6 +310,8 @@ internal static partial class ContentStage
     /// material globals read back) and, for a stage that edits the lit colour, the post body over that colour.</summary>
     private static void FragmentWrapper(StringBuilder sb, Result r, bool hasParams)
     {
+        foreach (var (m, fallback) in MaterialValueMacros)
+            sb.Append("#ifndef ").Append(m).Append("\n#define ").Append(m).Append(' ').Append(fallback).Append("\n#endif\n");
         sb.Append("void CxContentBody()\n{\n")
           .Append("    cxConUV = CxHostUV;\n")
           .Append("    cxConRow = CxContentRow(vDraw);\n");

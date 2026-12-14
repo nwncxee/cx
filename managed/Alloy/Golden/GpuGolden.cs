@@ -96,6 +96,7 @@ internal static partial class GpuGolden
         ContentClipSelfCheck(vk, check, log);
         ContentLanesSelfCheck(vk, check, log);
         ContentCasterSelfCheck(vk, check, log);
+        ContentUvSetsSelfCheck(vk, check, log);
         GuiTwinSelfCheck(vk, check, log);
         GuiTwinSpecSelfCheck(vk, check, log);
         TextBaselineSelfCheck(vk, check, log);

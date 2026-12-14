@@ -38,4 +38,14 @@ internal struct DrawRecordBlock
     public float FeatX, FeatY, FeatZ, FeatW;
     public Matrix4x4 Prev;
     public MaterialExt Ext;
+
+    /// <summary>Bit 1 of <c>int(abs(FeatW))</c>: this draw's arena mesh carries UV sets 1..3 (<see cref="Db.MeshArena.CarriesUvSets"/>).</summary>
+    internal const int FeatWUvsBit = 2;
+
+    /// <summary>Encode the dangly marker (sign: negative = dangly) and UV-set presence (<see cref="FeatWUvsBit"/>) into <see cref="FeatW"/>.</summary>
+    internal static float EncodeFeatW(bool dangly, bool uvSets)
+    {
+        int bits = (dangly ? 1 : 0) | (uvSets ? FeatWUvsBit : 0);
+        return dangly ? -bits : bits;
+    }
 }

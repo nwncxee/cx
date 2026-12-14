@@ -495,6 +495,48 @@ internal static partial class ContentStage
                      && vcol.Host.Contains("fWind = vCustomColor.r + vColor.r;")
                      && !vcol.Notes.Any(n => n.Contains("vCustomColor") || n.Contains("vColor")),
                      $"vertex stage reading vCustomColor/vColor failed translation: {vcol.Refused}");
+        // UV sets 1..3: StaticUv/SkinnedUv carry aUV1..3 at locations 11..13, while Static/Skinned read (0, 0) via FeatW.
+        check.Expect(envV.Contains("#define vTcIn1 (CxConHasUvSets ? aUV1 : vec2(0.0))", System.StringComparison.Ordinal)
+                     && envV.Contains("#define vTcIn2 (CxConHasUvSets ? aUV2 : vec2(0.0))", System.StringComparison.Ordinal)
+                     && envV.Contains("#define vTcIn3 (CxConHasUvSets ? aUV3 : vec2(0.0))", System.StringComparison.Ordinal)
+                     && !envV.Contains("#define vTcIn1 aUV", System.StringComparison.Ordinal)
+                     && !envV.Contains("#define vTcIn2 aUV", System.StringComparison.Ordinal)
+                     && !envV.Contains("#define vTcIn3 aUV", System.StringComparison.Ordinal),
+                     "cx_content_v must map vTcIn1..3 to aUV1..3 gated on CxConHasUvSets, never UV0");
+        const string MultiUvVs = "#define SHADER_TYPE 1\n#include \"inc_standard\"\nattribute vec2 vTcIn1;\n"
+                               + "attribute vec2 vTcIn2;\nattribute vec2 vTcIn3;\nvarying vec3 vMask;\nvoid main()\n{\n"
+                               + "    vMask = vec3(vTcIn1.x, vTcIn2.x, vTcIn3.x);\n    ApplyStandardShader();\n}\n";
+        Result multiUv = Translate("cx_sc_multiuv", false, n => n == "cx_sc_multiuv" ? MultiUvVs : null,
+                                   AlloyRenderer.ContentEnvVs, "", AlloyRenderer.OwnedLitVs, 8193, 37);
+        check.Expect(multiUv.Refused == null && !multiUv.Host.Contains("attribute vec2 vTcIn")
+                     && multiUv.Host.Contains("vMask = vec3(vTcIn1.x, vTcIn2.x, vTcIn3.x);")
+                     && !multiUv.Notes.Any(n => n.Contains("vTcIn")),
+                     $"vertex stage reading vTcIn1..3 failed translation: {multiUv.Refused}");
+        // #ifndef MATERIAL_SPECULAR_COLOR_VALUE before inc_standard must not be shadowed by cx_vanenv_defs,
+        // and dead #ifdef branches guarding gl_FragDepth must not force forward-only routing.
+        const string SpecAndDeadDepthFs = "uniform float wmSpec;\n#define SHADER_TYPE 2\n#define LIGHTING 1\n"
+            + "#ifndef MATERIAL_SPECULAR_COLOR_VALUE\n#define MATERIAL_SPECULAR_COLOR_VALUE vec3(clamp(wmSpec, 0.0, 1.0))\n#endif\n"
+            + "#include \"inc_standard\"\nvoid main()\n{\n    FragmentColor = vec4(1.0);\n    SetupStandardShaderInputs();\n"
+            + "    ApplyStandardShader();\n    if (FragmentColor.a <= 0.001) discard;\n    FragmentColor.a = 1.0;\n"
+            + "#ifdef WM_TYPE0_DEPTH_SNAPSHOT\n    gl_FragDepth = 0.5;\n#endif\n    gl_FragColor = FragmentColor;\n}\n";
+        Result specDead = Translate("cx_sc_specdead", true, n => n == "cx_sc_specdead" ? SpecAndDeadDepthFs : null,
+                                    AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        int undefMatBefore = specDead.Host.IndexOf("#undef MATERIAL_SPECULAR_COLOR_VALUE\n", System.StringComparison.Ordinal);
+        int stageGuardAt = specDead.Host.IndexOf("#ifndef MATERIAL_SPECULAR_COLOR_VALUE\n", System.StringComparison.Ordinal);
+        int undefMatAfter = specDead.Host.LastIndexOf("#undef MATERIAL_SPECULAR_COLOR_VALUE\n", System.StringComparison.Ordinal);
+        int restoreVanillaAt = specDead.Host.LastIndexOf("#define MATERIAL_SPECULAR_COLOR_VALUE SpecularColor", System.StringComparison.Ordinal);
+        check.Expect(specDead.Refused == null && undefMatBefore >= 0 && stageGuardAt > undefMatBefore
+                     && undefMatAfter > stageGuardAt && restoreVanillaAt > undefMatAfter
+                     && !specDead.WritesDepth && specDead.AlphaPost && !specDead.ForwardOnly
+                     && !specDead.Host.Contains("CX_CONTENT_FRAGDEPTH"),
+                     $"#ifndef MATERIAL_SPECULAR_COLOR_VALUE or dead #ifdef gl_FragDepth translation failed "
+                     + $"(refused={specDead.Refused}, writesDepth={specDead.WritesDepth}, alphaPost={specDead.AlphaPost}, fwd={specDead.ForwardOnly})");
+        Result liveDepth = Translate("cx_sc_livedepth", true,
+                                     n => n == "cx_sc_livedepth" ? "#define WM_TYPE0_DEPTH_SNAPSHOT 1\n" + SpecAndDeadDepthFs : null,
+                                     AlloyRenderer.ContentEnvFs, AlloyRenderer.VanillaEnvDefs, "", 8193, 37);
+        check.Expect(liveDepth.Refused == null && liveDepth.WritesDepth && liveDepth.ForwardOnly
+                     && liveDepth.Host.Contains("CX_CONTENT_FRAGDEPTH"),
+                     $"live #ifdef gl_FragDepth must still mark WritesDepth and ForwardOnly ({liveDepth.Refused})");
         // A post body whose overwrite calls down a 6,000-function chain: the chain's depth costs the reader walk no
         // stack. Oracle: the last link is written here to read the lit colour, or not to.
         static string Chain(string last)
