@@ -172,14 +172,16 @@ internal sealed unsafe partial class VkBackend
         return true;
     }
 
-    private void TrimAsyncStaging()
+    private void TrimAsyncStaging(int limit = MaxTrimBlocksPerSubmit)
     {
         List<UploadBlock> spare = _asyncUpload.Spare;
-        for (int k = spare.Count - 1; k >= 0; k--)
+        int freed = 0;
+        for (int k = spare.Count - 1; k >= 0 && freed < limit; k--)
         {
             if (!RustHost.P16VkStagingSpareIdle(_submits, spare[k].At)) continue;
             Vma.vmaDestroyBuffer(_vma, spare[k].Buffer, spare[k].Alloc);
             spare.RemoveAt(k);
+            freed++;
         }
     }
 
