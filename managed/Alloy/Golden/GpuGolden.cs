@@ -115,6 +115,7 @@ internal static partial class GpuGolden
         PipelineTallySelfCheck(vk, check, log);
         FeatureTallySelfCheck(vk, check, log);
         DynamicBlendSelfCheck(vk, check, log);
+        OitAliasBlendSelfCheck(vk, check, log);
         DisplayBlendSelfCheck(vk, check, log);
         PipelineLibrarySelfCheck(vk, check, log);
         LinkedVerticesSelfCheck(vk, check, log);

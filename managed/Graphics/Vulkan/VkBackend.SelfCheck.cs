@@ -56,6 +56,7 @@ internal sealed unsafe partial class VkBackend
             "a filled image settles in a layout its usage does not allow: the shader-readable one asks for the sampled "
           + "usage an upload alone does not declare");
         CheckUsageMask(check);
+        CheckAliasAndBlend(check);
         check.Expect(CopySizeMismatch(Format.Rgba16F, Format.R11G11B10F) != null && CopySizeMismatch(Format.Bc1, Format.Bc3) != null
                   && CopySizeMismatch(Format.Rgba8, Format.Bgra8) == null && CopySizeMismatch(Format.Bc1, Format.Rgba16F) == null,
             "a copy is refused between formats of unequal texel or block size alone: eight bytes into four and a BC1 block into a "
@@ -154,6 +155,66 @@ internal sealed unsafe partial class VkBackend
                   && R(ImageUse.Transient) != null && R(ImageUse.DepthTarget | ImageUse.Transient, shared: true) != null,
             "a useless or impossible image was not refused: no use at all, a transient target that is sampled, "
           + "a transient non-attachment, or a transient target in an alias lane");
+    }
+
+    /// <summary>Oracle: vulkan_core.h's create flags by hand -- CUBE_COMPATIBLE 0x10, ALIAS 0x400 -- and the
+    /// multi-attachment independent-blend rule that bakes OIT / decal / masked-MRT blend state statically.</summary>
+    private static void CheckAliasAndBlend(Checker check)
+    {
+        static uint FlagsOf(ImageKind kind, bool aliased)
+            => (uint)ImageInfo(new ImageDesc(kind, Format.R16F, 16, 16, 1, 1, 1, 1, ImageUse.Sampled | ImageUse.ColorTarget, "",
+                                             aliased ? nameof(AliasGroup) : null), null).flags;
+        check.Expect(FlagsOf(ImageKind.Tex2D, false) == 0u
+                  && FlagsOf(ImageKind.Tex2D, true) == 0x400u
+                  && FlagsOf(ImageKind.Cube, false) == 0x10u
+                  && FlagsOf(ImageKind.Cube, true) == 0x410u,
+            "ImageInfo flags: aliased images must set VK_IMAGE_CREATE_ALIAS_BIT (0x400) alongside CUBE_COMPATIBLE (0x10) when cubed");
+
+        var single = new PipelineDesc();
+        single.Targets.ColorCount = 1;
+        single.Targets.Colors[0] = Format.Rgba16F;
+        single.Blend[0] = new AttachmentBlend(true, BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha,
+                                              BlendFactor.SrcAlpha, BlendFactor.OneMinusSrcAlpha);
+        var uniformMrt = new PipelineDesc();
+        uniformMrt.Targets.ColorCount = 2;
+        uniformMrt.Targets.Colors[0] = Format.Rgba16F;
+        uniformMrt.Targets.Colors[1] = Format.Rgba16F;
+        var oitAccum = new PipelineDesc();
+        oitAccum.Targets.ColorCount = 2;
+        oitAccum.Targets.Colors[0] = Format.Rgba16F;
+        oitAccum.Targets.Colors[1] = Format.R16F;
+        oitAccum.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One);
+        oitAccum.Blend[1] = new AttachmentBlend(true, BlendFactor.Zero, BlendFactor.OneMinusSrcColor,
+                                                BlendFactor.Zero, BlendFactor.OneMinusSrcColor);
+        var oitResolve = new PipelineDesc();
+        oitResolve.Targets.ColorCount = 2;
+        oitResolve.Targets.Colors[0] = Format.Rgba16F;
+        oitResolve.Targets.Colors[1] = Format.R8;
+        oitResolve.Blend[0] = new AttachmentBlend(true, BlendFactor.OneMinusSrcAlpha, BlendFactor.SrcAlpha,
+                                                  BlendFactor.OneMinusSrcAlpha, BlendFactor.SrcAlpha);
+        oitResolve.Blend[1] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcColor,
+                                                  BlendFactor.One, BlendFactor.OneMinusSrcColor);
+        var decal = new PipelineDesc();
+        decal.Targets.ColorCount = 2;
+        decal.Targets.Colors[0] = Format.Rgba16F;
+        decal.Targets.Colors[1] = Format.Rg32F;
+        decal.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha,
+                                             BlendFactor.Zero, BlendFactor.OneMinusSrcAlpha);
+        decal.Blend[1] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendFactor.One, BlendOp.Min);
+        var maskedMrt = new PipelineDesc();
+        maskedMrt.Targets.ColorCount = 2;
+        maskedMrt.Targets.Colors[0] = Format.Rgba16F;
+        maskedMrt.Targets.Colors[1] = Format.Rgba32Ui;
+        maskedMrt.Blend[1] = new AttachmentBlend(Masked: ColorMask.All);
+
+        check.Expect(UseDynamicBlend(true, in single) && !UseDynamicBlend(false, in single) && UseDynamicBlend(true, in uniformMrt),
+            "single-attachment and uniform-blend pipelines keep dynamic blend when the device offers it");
+        check.Expect(!UseDynamicBlend(true, in oitAccum) && !UseDynamicBlend(true, in oitResolve)
+                  && !UseDynamicBlend(true, in decal) && !UseDynamicBlend(true, in maskedMrt),
+            "multi-attachment pipelines with independent per-attachment blends (OIT accum/reveal, OIT resolve, decals, masked MRT) bake blend statically");
+        check.Expect(OutputKey(in oitAccum, UseDynamicBlend(true, in oitAccum)).Contains(" baked", StringComparison.Ordinal)
+                  && OutputKey(in single, UseDynamicBlend(true, in single)).EndsWith(" dyn", StringComparison.Ordinal),
+            "output library key reflects baked blend for OIT and dynamic blend for single-attachment forward draws");
     }
 
     /// <summary>Oracle: hand-written binding strings and set handles. A set comes back only for the bindings it was
