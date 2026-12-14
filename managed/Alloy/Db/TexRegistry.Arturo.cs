@@ -238,8 +238,9 @@ internal static unsafe partial class TexRegistry
         }
     }
 
-    /// <summary>BRACKET, once a frame: step every resident ripple on the controller's own clock -- one sub-step per
-    /// 0.03 s, the phase advanced on the first of three and the warp on the third.
+    /// <summary>BRACKET, once a frame: step every actively referenced resident ripple on the controller's own clock --
+    /// one sub-step per 0.03 s, the phase advanced on the first of three and the warp on the third. Idle (zero-reference)
+    /// slots pause without stepping or touching <see cref="VkTextures"/> and resume if re-acquired.
     /// ponytail: one clock per texture and at most one sub-step a frame, so under 33 fps the ripple slows with the
     /// frame; the engine shares one clock across all of them and steps it from every bind instead.</summary>
     private static void StepRipples()
@@ -247,13 +248,26 @@ internal static unsafe partial class TexRegistry
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         float dt = _artState.Last == 0 ? 0f : (now - _artState.Last) / (float)System.Diagnostics.Stopwatch.Frequency;
         _artState.Last = now;
+        StepRipples(dt);
+    }
+
+    private static void StepRipples(float dt)
+    {
         List<int> running = _artState.Running;
-        for (int k = running.Count - 1; k >= 0; k--)
+        int count;
+        lock (_lock) count = running.Count;
+        if (count == 0) return;
+        for (int k = count - 1; k >= 0; k--)
         {
-            int i = running[k];
             Arturo? a; uint name;
-            lock (_lock) { a = _artState.Slots[i]; name = _preview[i] ? 0u : _name[i]; }
-            if (a == null) { lock (_lock) running.RemoveAt(k); continue; }
+            lock (_lock)
+            {
+                if (k >= running.Count) continue;
+                int i = running[k];
+                a = _artState.Slots[i];
+                if (a == null) { running.RemoveAt(k); continue; }
+                name = LiveResidentNameLocked(i);
+            }
             if (name == 0) continue;
             a.Acc += dt;
             if (a.Acc <= ArturoTick) continue;
@@ -268,10 +282,11 @@ internal static unsafe partial class TexRegistry
         }
     }
 
-    /// <summary>One warp into level 0 of the slot's own image, the one materials already sample, and its mips after.</summary>
+    /// <summary>One warp into level 0 of the slot's own image, the one materials already sample, and its mips after.
+    /// Skips parked/evicted mirrors without marking them drawn or wanted.</summary>
     private static void UploadWarp(uint name, Arturo a)
     {
-        ImageId img = VkTextures.Image((int)name);
+        ImageId img = VkTextures.ResidentImage(name);
         if (img.IsNull || VkTextures.Device(_log) is not VkBackend vk) return;
         a.Warp();
         if (vk.Upload(img, 0, 0, a.Out) && a.Mip) vk.GenerateMips(img);
@@ -336,7 +351,7 @@ internal static unsafe partial class TexRegistry
     private static string ArturoNote()
     {
         int live = 0;
-        lock (_lock) foreach (int i in _artState.Running) if (_artState.Slots[i] != null) live++;
+        lock (_lock) foreach (int i in _artState.Running) if (_artState.Slots[i] != null && LiveResidentNameLocked(i) != 0) live++;
         return $", {live} rippling ({_artState.Warps} warps)"
              + (_artState.Unbuilt > 0 ? $", {_artState.Unbuilt} ARTURO TEXTURE(S) NOT ANIMATED (compressed, a grid, or not a power of two)" : "")
              + (_artState.Huge > 0 ? $", {_artState.Huge} ARTURO GRID(S) CLAMPED to {ArturoGridMax}" : "")

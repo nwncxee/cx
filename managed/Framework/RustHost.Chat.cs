@@ -253,7 +253,7 @@ public static unsafe partial class RustHost
     private static extern int cxrs_chat_store_choose_source(nint tIdx, long tellMark, nuint seen, nuint size, long written);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_chat_store_line_matches(uint channelMask, uint lineChannel, byte hasPid, uint filterPid, uint linePid, byte hasPin, byte recipMatches, byte senderMatches);
+    private static extern byte cxrs_chat_store_line_matches(uint channelMask, uint lineChannel, byte hasPid, uint filterPid, uint linePid, byte hasPin, byte hasRecip, byte recipMatches, byte hasSender, byte senderMatches);
 
     internal static int ChatStoreAdvanceRing(ref RustStoreRingState state)
     {
@@ -276,8 +276,8 @@ public static unsafe partial class RustHost
     internal static int ChatStoreChooseSource(int tIdx, long tellMark, int seen, int size, long written)
         => cxrs_chat_store_choose_source(tIdx, tellMark, (nuint)seen, (nuint)size, written);
 
-    internal static bool ChatStoreLineMatches(uint channelMask, uint lineChannel, bool hasPid, uint filterPid, uint linePid, bool hasPin, bool recipMatches, bool senderMatches)
-        => cxrs_chat_store_line_matches(channelMask, lineChannel, hasPid ? (byte)1 : (byte)0, filterPid, linePid, hasPin ? (byte)1 : (byte)0, recipMatches ? (byte)1 : (byte)0, senderMatches ? (byte)1 : (byte)0) != 0;
+    internal static bool ChatStoreLineMatches(uint channelMask, uint lineChannel, bool hasPid, uint filterPid, uint linePid, bool hasPin, bool hasRecip, bool recipMatches, bool hasSender, bool senderMatches)
+        => cxrs_chat_store_line_matches(channelMask, lineChannel, hasPid ? (byte)1 : (byte)0, filterPid, linePid, hasPin ? (byte)1 : (byte)0, hasRecip ? (byte)1 : (byte)0, recipMatches ? (byte)1 : (byte)0, hasSender ? (byte)1 : (byte)0, senderMatches ? (byte)1 : (byte)0) != 0;
 
     // ---- ColorRunParser + ChatAnim + ChatCommands + InputMarkup + Snippets ----
 

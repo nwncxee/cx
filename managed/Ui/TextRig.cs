@@ -587,6 +587,10 @@ public static unsafe partial class TextRig
     internal static int AtlasEpoch => _atlasEpoch;
     private static volatile int _atlasEpoch;
 
+    /// <summary>Incremental shelf-append sequence of the current sheet (0 when headless), so cached-geometry
+    /// consumers detect newly appended faces that did not trigger a full <see cref="AtlasEpoch"/> bump.</summary>
+    internal static int SheetPatchSeq => System.Threading.Volatile.Read(ref _sheet)?.PatchSeq ?? 0;
+
     /// <summary>The frame's viewport (px), sampled once per present by the frame host (<see cref="SampleViewport"/>)
     /// and read by every UI draw and by cold consumers (the settings window clamps itself on-screen with these).
     /// 0 until the first frame draws.</summary>

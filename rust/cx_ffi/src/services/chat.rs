@@ -346,7 +346,9 @@ pub extern "C" fn cxrs_chat_store_line_matches(
     filter_pid: u32,
     line_pid: u32,
     has_pin: u8,
+    has_recip: u8,
     recip_matches: u8,
+    has_sender: u8,
     sender_matches: u8,
 ) -> u8 {
     u8::from(line_matches_filter(
@@ -356,7 +358,9 @@ pub extern "C" fn cxrs_chat_store_line_matches(
         filter_pid,
         line_pid,
         has_pin != 0,
+        has_recip != 0,
         recip_matches != 0,
+        has_sender != 0,
         sender_matches != 0,
     ))
 }
@@ -1288,6 +1292,16 @@ mod tests {
             cxrs_chat_store_clear(&mut st);
             assert_eq!(st.size, 0);
             assert_eq!(st.tell_count, 0);
+
+            // Unpinned Tell tab accepts any Tell; pinned Tell tab enforces recipient/sender name before PID fallback.
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 0, 0, 99, 0, 0, 0, 0, 0), 1);
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 0, 0, 99, 1, 0, 0, 1, 0), 0);
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 0, 0, 99, 1, 0, 0, 1, 1), 1);
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 0, 0, 1, 1, 1, 1, 1, 0), 1);
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 1, 1, 1, 1, 1, 0, 1, 1), 0);
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 1, 17, 17, 1, 0, 0, 1, 0), 0);
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 1, 42, 42, 1, 0, 0, 0, 0), 1);
+            assert_eq!(cxrs_chat_store_line_matches(0x002, 0x002, 1, 42, 99, 1, 0, 0, 0, 0), 0);
 
             let cmd: Vec<u16> = "/s hello".encode_utf16().collect();
             let mut parsed = ParsedCommand::default();

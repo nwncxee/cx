@@ -88,8 +88,8 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     private sealed class BuildScaleState
     {
-        public float Scale = float.NaN;
-        public int Vw, Vh, ThemeEpoch = -1;
+        public readonly object Sync = new();
+        public volatile bool NeedsRebuild;
         public GlyphAtlas? TestFace;
         public VertexBatch? ChromeBatch;
         public string? ScaledFaceName;
@@ -141,6 +141,8 @@ public sealed unsafe partial class DialogService : IExtenderService
         public Block NpcBlock;                                   // the laid-out npc body, for text-selection hit-testing
         public float NpcX, NpcTop, NpcW;                         // npc column: screen x, content-relative top, wrap width
         public bool NpcJustify;                                  // justify state baked into this layout (affects glyph x)
+        public float Scale;
+        public int Vw, Vh, ThemeEpoch, AtlasEpoch, SheetPatchSeq;
     }
     private readonly record struct HitRect(float X, float Y, float W, float H, int Index);
     private static volatile DialogFrame? _frame;
@@ -174,7 +176,6 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (!RustHost.DialogInit(hooks, in cbs)) return;
 
         _window = NewWindow();
-        TextRig.Rebaked += Rebuild;   // any re-bake moved every UV: the open window re-lays out on the new sheet (cold, the baking thread)
     }
 
     // Direct entry points kept for off-device EscapeSelfCheck/DialogApprovedExamples (no C# hook installed).
@@ -214,26 +215,34 @@ public sealed unsafe partial class DialogService : IExtenderService
     {
         try
         {
-            _npcText = RustHost.DecodeLatin1Bytes(textPtr, textLen);
-            _dialogId = dialogId;
-            _portraitResref = ResolvePortrait(speakerId);   // same thread ShowDialogEntry ran on -> safe
-            _speakerName = Native.EngineText(Native.ObjectName(speakerId));   // message thread, as the hook ran on
-            _replies = System.Array.Empty<Reply>();
-            _node = NodeKind.Replies;
-            _hover = -1;
-            _resize.PressedReply = -1;
-            _sel.Clear();                                    // new node -> drop any selection into stale text
-            _scroll = 0f;                                    // new node -> top
-            bool opening = !_visible;
-            _open = true;
-            _visible = true;
-            if (_window != null) _window.SuppressChords = true;   // withhold chords immediately (no first-key leak)
-            _winAlphaTarget = 1f;
-            _contentAlphaTarget = 1f;
-            if (opening) { _openGen++; UiSound.PlayOpen(); } // closed -> open: Draw restarts the window fade + stretch
-            _contentGen++;                                   // any new node: cross-fade the text in
-            _log?.Info($"[dialog] entry dlg={dialogId} spk={speakerId} name=\"{Trunc(_speakerName)}\" portrait={_portraitResref} text=\"{Trunc(_npcText)}\"");
-            Rebuild();
+            string npcText = RustHost.DecodeLatin1Bytes(textPtr, textLen);
+            string portraitResref = ResolvePortrait(speakerId);   // same thread ShowDialogEntry ran on -> safe
+            string speakerName = Native.EngineText(Native.ObjectName(speakerId));   // message thread, as the hook ran on
+            bool opening;
+            lock (_built.Sync)
+            {
+                _npcText = npcText;
+                _dialogId = dialogId;
+                _portraitResref = portraitResref;
+                _speakerName = speakerName;
+                _replies = System.Array.Empty<Reply>();
+                _node = NodeKind.Replies;
+                _hover = -1;
+                _resize.PressedReply = -1;
+                _sel.Clear();                                    // new node -> drop any selection into stale text
+                _scroll = 0f;                                    // new node -> top
+                opening = !_visible;
+                _open = true;
+                _visible = true;
+                if (_window != null) _window.SuppressChords = true;   // withhold chords immediately (no first-key leak)
+                _winAlphaTarget = 1f;
+                _contentAlphaTarget = 1f;
+                if (opening) _openGen++;                         // closed -> open: Draw restarts the window fade + stretch
+                _contentGen++;                                   // any new node: cross-fade the text in
+                RebuildLocked();
+            }
+            if (opening) UiSound.PlayOpen();
+            _log?.Info($"[dialog] entry dlg={dialogId} spk={speakerId} name=\"{Trunc(speakerName)}\" portrait={portraitResref} text=\"{Trunc(npcText)}\"");
         }
         catch (System.Exception e) { _log?.Info($"[dialog] entry hook fault: {e.Message}"); }
     }
@@ -249,17 +258,22 @@ public sealed unsafe partial class DialogService : IExtenderService
             var idx = new uint[n];
             for (int i = 0; i < n; i++)
                 RustHost.DialogReadReply(replies, indices, i, out texts[i], out idx[i]);
-            _replies = MakeReplies(texts, idx, numOldReplies);
-            _node = (NodeKind)RustHost.DialogClassifyNode(n, continueFlag);
-            _pageId = pageId;
-            _hover = -1;
-            _resize.PressedReply = -1;
-            _open = true;
-            _contentAlphaTarget = 1f;   // defensive: a replies-only refresh mustn't leave content faded to 0
-            // Replies belong to the current entry -- do NOT bump _contentGen (would restart the cross-fade).
+            Reply[] nextReplies = MakeReplies(texts, idx, numOldReplies);
+            NodeKind node = (NodeKind)RustHost.DialogClassifyNode(n, continueFlag);
+            lock (_built.Sync)
+            {
+                _replies = nextReplies;
+                _node = node;
+                _pageId = pageId;
+                _hover = -1;
+                _resize.PressedReply = -1;
+                _open = true;
+                _contentAlphaTarget = 1f;   // defensive: a replies-only refresh mustn't leave content faded to 0
+                // Replies belong to the current entry -- do NOT bump _contentGen (would restart the cross-fade).
+                RebuildLocked();
+            }
             _log?.Info($"[dialog] replies n={numReplies} old={numOldReplies} page={pageId} cont={continueFlag}" +
                        (n > 0 ? $" first=\"{Trunc(texts[0])}\"" : " (End Dialog)"));
-            Rebuild();
         }
         catch (System.Exception e) { _log?.Info($"[dialog] replies hook fault: {e.Message}"); }
     }
@@ -302,10 +316,13 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (!_open) return false;
         if (MouseLookService.ActionHeld)
         {
-            if (_hover != -1) { _hover = -1; Rebuild(); }
+            lock (_built.Sync) { if (_hover != -1) { _hover = -1; RebuildLocked(); } }
             return false;
         }
-        switch (_grab)
+        Grab grab;
+        ResizeAxis resizeAxis;
+        lock (_built.Sync) { grab = _grab; resizeAxis = _resize.Axis; }
+        switch (grab)
         {
             case Grab.Move:
             {
@@ -325,7 +342,7 @@ public sealed unsafe partial class DialogService : IExtenderService
                 float ww = DialogKnobs.W.V, mh = DialogKnobs.MaxHeight.V;
                 float sp = Chat.Core.ChatWindow.SnapPx;
                 float cx = Chat.Core.ChatWindow.SnapCX, cy = Chat.Core.ChatWindow.SnapCY;
-                if ((_resize.Axis & ResizeAxis.Right) != 0)
+                if ((resizeAxis & ResizeAxis.Right) != 0)
                 {
                     ww = System.Math.Max(MinW, _gw + (x - _gx));
                     if (sp > 0)
@@ -334,7 +351,7 @@ public sealed unsafe partial class DialogService : IExtenderService
                         ww = System.Math.Max(MinW, rx - wx);
                     }
                 }
-                else if ((_resize.Axis & ResizeAxis.Left) != 0)
+                else if ((resizeAxis & ResizeAxis.Left) != 0)
                 {
                     float right = _resize.StartX + _gw;
                     float nx = System.Math.Min(right - MinW, _resize.StartX + (x - _gx));
@@ -347,7 +364,7 @@ public sealed unsafe partial class DialogService : IExtenderService
                     wx = nx;
                     ww = right - nx;
                 }
-                if ((_resize.Axis & ResizeAxis.Bottom) != 0)
+                if ((resizeAxis & ResizeAxis.Bottom) != 0)
                 {
                     mh = System.Math.Max(DialogKnobs.MaxHMin, _gh + (y - _gy));
                     if (sp > 0)
@@ -363,13 +380,17 @@ public sealed unsafe partial class DialogService : IExtenderService
             case Grab.SelectText:
             {
                 DialogFrame? f = _frame;
-                if (f != null) { _sel.Cursor = NpcHitIndex(f, x, y); Rebuild(); }
+                if (f != null)
+                {
+                    int idx = NpcHitIndex(f, x, y);
+                    lock (_built.Sync) { _sel.Cursor = idx; RebuildLocked(); }
+                }
                 return true;
             }
             case Grab.PressReply:
             {
                 int h = HitTestContent(_frame, x, y);
-                if (h != _hover) { _hover = h; Rebuild(); }
+                lock (_built.Sync) { if (h != _hover) { _hover = h; RebuildLocked(); } }
                 return true;
             }
             case Grab.Scroll:
@@ -388,7 +409,7 @@ public sealed unsafe partial class DialogService : IExtenderService
             }
         }
         int hit = HitTestContent(_frame, x, y);
-        if (hit != _hover) { _hover = hit; Rebuild(); }
+        lock (_built.Sync) { if (hit != _hover) { _hover = hit; RebuildLocked(); } }
         return false;
     }
 
@@ -419,7 +440,15 @@ public sealed unsafe partial class DialogService : IExtenderService
             {
                 float titleH = f.TitleH;
                 bool locked = DialogKnobs.Lock.V;
-                if (OverThumb(f, x, y)) { _pressConsumed = true; _grab = Grab.Scroll; _gy = y; _gScroll = _scroll; return true; }
+                if (OverThumb(f, x, y))
+                {
+                    lock (_built.Sync)
+                    {
+                        if (!_open) return false;
+                        _grab = Grab.Scroll;
+                    }
+                    _pressConsumed = true; _gy = y; _gScroll = _scroll; return true;
+                }
                 if (ArrowStep(f, x, y) is float step and not 0f)
                 {
                     float max = System.Math.Max(0f, f.ContentH - _bodyHPub);
@@ -427,25 +456,52 @@ public sealed unsafe partial class DialogService : IExtenderService
                 }
                 if (!locked && ResizeHit(f, x, y) is var axis and not ResizeAxis.None)
                 {
-                    _pressConsumed = true; SeedRect(f); _grab = Grab.Resize; _resize.Axis = axis;
+                    SeedRect(f);
                     _gx = x; _gy = y; _resize.StartX = DialogKnobs.X.V; _gw = DialogKnobs.W.V; _gh = DialogKnobs.MaxHeight.V;
+                    lock (_built.Sync)
+                    {
+                        if (!_open) return false;
+                        _grab = Grab.Resize; _resize.Axis = axis;
+                    }
+                    _pressConsumed = true;
                     return true;
                 }
                 if (!locked && In(f.PanelX, f.PanelY, f.PanelW, titleH, x, y))
                 {
-                    _pressConsumed = true; SeedRect(f); _grab = Grab.Move; _gx = x - DialogKnobs.X.V; _gy = y - DialogKnobs.Y.V;
+                    SeedRect(f);
+                    _gx = x - DialogKnobs.X.V; _gy = y - DialogKnobs.Y.V;
                     _snapRects = Chat.Core.ChatWindow.EdgeThresh > 0
                         ? ChatService.GatherSnapRects(null, false)   // includeDialog:false -> excludes ourselves
                         : System.Array.Empty<(float, float, float, float)>();
+                    lock (_built.Sync)
+                    {
+                        if (!_open) return false;
+                        _grab = Grab.Move;
+                    }
+                    _pressConsumed = true;
                     return true;
                 }
                 int hit = HitTestContent(f, x, y);
-                if (hit >= 0) { _pressConsumed = true; _grab = Grab.PressReply; _resize.PressedReply = hit; _hover = hit; Rebuild(); return true; }
+                if (hit >= 0)
+                {
+                    lock (_built.Sync)
+                    {
+                        if (!_open) return false;
+                        _grab = Grab.PressReply; _resize.PressedReply = hit; _hover = hit; RebuildLocked();
+                    }
+                    _pressConsumed = true;
+                    return true;
+                }
                 if (OverNpcText(f, x, y))
                 {
-                    _pressConsumed = true; _grab = Grab.SelectText;
-                    _sel.Begin(NpcHitIndex(f, x, y));   // a bare click (no drag) collapses -> clears on up
-                    Rebuild(); return true;
+                    int idx = NpcHitIndex(f, x, y);
+                    lock (_built.Sync)
+                    {
+                        if (!_open) return false;
+                        _grab = Grab.SelectText; _sel.Begin(idx); RebuildLocked();
+                    }   // a bare click (no drag) collapses -> clears on up
+                    _pressConsumed = true;
+                    return true;
                 }
             }
             // Not over any target: consume only if the point is on our panel; else let it fall through so
@@ -455,15 +511,26 @@ public sealed unsafe partial class DialogService : IExtenderService
             return false;
         }
 
-        bool wasWinDrag = _grab == Grab.Move || _grab == Grab.Resize;
-        bool wasSelect = _grab == Grab.SelectText;
-        int pressedReply = _grab == Grab.PressReply ? _resize.PressedReply : -1;
-        _grab = Grab.None;
-        _resize.Axis = ResizeAxis.None;
-        _resize.PressedReply = -1;
+        bool wasWinDrag, wasSelect;
+        int pressedReply;
+        lock (_built.Sync)
+        {
+            wasWinDrag = _grab == Grab.Move || _grab == Grab.Resize;
+            wasSelect = _grab == Grab.SelectText;
+            pressedReply = _grab == Grab.PressReply ? _resize.PressedReply : -1;
+            _grab = Grab.None;
+            _resize.Axis = ResizeAxis.None;
+            _resize.PressedReply = -1;
+        }
         bool consumed = _pressConsumed; _pressConsumed = false;
         if (wasWinDrag) CommitRect();
-        if (wasSelect && _sel.Anchor == _sel.Cursor) { _sel.Clear(); Rebuild(); }   // click, not drag
+        if (wasSelect)
+        {
+            lock (_built.Sync)
+            {
+                if (_sel.Anchor == _sel.Cursor) { _sel.Clear(); RebuildLocked(); }   // click, not drag
+            }
+        }
         if (pressedReply >= 0)
         {
             if (HitTestContent(_frame, x, y) == pressedReply) Select(pressedReply);
@@ -704,21 +771,33 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     private static void Select(int displayIndex)
     {
-        Reply[] replies = _replies;
-        if ((uint)displayIndex >= (uint)replies.Length) return;
-        Reply r = replies[displayIndex];
-        if (!r.Selectable) return;
-        _resize.PressedReply = -1;
-        if (_node == NodeKind.EndDialog) { SoftClose(); return; }        // End Dialog: ends the conversation -> window fades out
+        bool endDialog;
+        uint dialogId, serverIndex, pageId;
+        lock (_built.Sync)
+        {
+            Reply[] replies = _replies;
+            if ((uint)displayIndex >= (uint)replies.Length) return;
+            Reply r = replies[displayIndex];
+            if (!r.Selectable) return;
+            _resize.PressedReply = -1;
+            endDialog = _node == NodeKind.EndDialog;
+            dialogId = _dialogId;
+            serverIndex = r.ServerIndex;
+            pageId = _pageId;
+            if (!endDialog)
+            {
+                // Mid-conversation pick: the window stays; only the current content fades out (input released) while we
+                // wait for the next node, which cross-fades its content in. The window fade is reserved for open/close.
+                _open = false;
+                _hover = -1;
+                _grab = Grab.None;
+                _resize.Axis = ResizeAxis.None;
+                _contentAlphaTarget = 0f;
+            }
+        }
+        if (endDialog) { SoftClose(); return; }        // End Dialog: ends the conversation -> window fades out
         UiSound.PlaySelect();
-        SendReply(_dialogId, r.ServerIndex, 0, _pageId);
-        // Mid-conversation pick: the window stays; only the current content fades out (input released) while we
-        // wait for the next node, which cross-fades its content in. The window fade is reserved for open/close.
-        _open = false;
-        _hover = -1;
-        _grab = Grab.None;
-        _resize.Axis = ResizeAxis.None;
-        _contentAlphaTarget = 0f;
+        SendReply(dialogId, serverIndex, 0, pageId);
     }
 
     /// <summary>Ctrl+C: copy the selected npc text to the clipboard; with no selection, the whole node's text.
@@ -731,12 +810,18 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (runes != null)
         {
             int a = 0, c = runes.Count;
-            if (_sel.Range(runes.Count, out int sa, out int sb)) { a = sa; c = sb; }
+            lock (_built.Sync)
+            {
+                if (_sel.Range(runes.Count, out int sa, out int sb)) { a = sa; c = sb; }
+            }
             var acc = new StringBuilder(c - a);
             for (int i = a; i < c; i++) acc.Append(runes[i].ToString());
             text = acc.ToString();
         }
-        else text = _npcText;
+        else
+        {
+            lock (_built.Sync) text = _npcText;
+        }
         SelectableText.Copy(text);   // framework clipboard capability; no-op on empty / unresolved symbol
     }
 
@@ -744,9 +829,18 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// sends nothing, as the server has already ended the conversation.</summary>
     private static void SendEscape()
     {
-        Reply[] reps = _replies;
-        RustDialogEscapeAction act = RustHost.DialogEscapeAction((byte)_node, reps.Length > 0, reps.Length > 0 ? reps[0].ServerIndex : 0u);
-        if (act.Send != 0) SendReply(_dialogId, act.ReplyIndex, act.IsAbort, _pageId);
+        NodeKind node;
+        Reply[] reps;
+        uint dialogId, pageId;
+        lock (_built.Sync)
+        {
+            node = _node;
+            reps = _replies;
+            dialogId = _dialogId;
+            pageId = _pageId;
+        }
+        RustDialogEscapeAction act = RustHost.DialogEscapeAction((byte)node, reps.Length > 0, reps.Length > 0 ? reps[0].ServerIndex : 0u);
+        if (act.Send != 0) SendReply(dialogId, act.ReplyIndex, act.IsAbort, pageId);
     }
 
     /// <summary>Send a reply on the live <c>CNWCMessage</c> as <c>this</c> (major 0x14 / minor 0x03); refuses
@@ -765,16 +859,20 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// the server's CloseDialog.</summary>
     private static void SoftClose()
     {
-        bool wasVisible = _visible;
-        _open = false;
-        _visible = false;
-        _node = NodeKind.Replies;
-        _winAlphaTarget = 0f;
-        _hover = -1;
-        _sel.Clear();
-        _grab = Grab.None;
-        _resize.Axis = ResizeAxis.None;
-        _resize.PressedReply = -1;
+        bool wasVisible;
+        lock (_built.Sync)
+        {
+            wasVisible = _visible;
+            _open = false;
+            _visible = false;
+            _node = NodeKind.Replies;
+            _winAlphaTarget = 0f;
+            _hover = -1;
+            _sel.Clear();
+            _grab = Grab.None;
+            _resize.Axis = ResizeAxis.None;
+            _resize.PressedReply = -1;
+        }
         if (wasVisible) UiSound.PlayClose();
     }
 
@@ -782,16 +880,22 @@ public sealed unsafe partial class DialogService : IExtenderService
     /// (mid-conversation disconnect) by ChatService, where a fade would linger past teardown.</summary>
     public static void Close()
     {
-        _open = false;
-        _visible = false;
-        _node = NodeKind.Replies;
-        _replies = System.Array.Empty<Reply>();
-        _npcText = ""; _speakerName = ""; _portraitResref = "";
-        _hover = -1; _scroll = 0f; _sel.Clear();
-        _grab = Grab.None; _resize.Axis = ResizeAxis.None; _resize.PressedReply = -1; _pressConsumed = false;
-        _frame = null;
-        _windowAlpha = 0f; _winAlphaTarget = 0f; _contentAlpha = 1f; _contentAlphaTarget = 1f;
-        _bodyH = 0f; _animPrimed = false;
+        lock (_built.Sync)
+        {
+            _open = false;
+            _visible = false;
+            _node = NodeKind.Replies;
+            _replies = System.Array.Empty<Reply>();
+            _npcText = ""; _speakerName = ""; _portraitResref = "";
+            _cachedNpcText = null; _cachedReplies = null;
+            _npcRuns = System.Array.Empty<ColorRun>(); _replyRuns = System.Array.Empty<ColorRun[]>();
+            _hover = -1; _scroll = 0f; _sel.Clear();
+            _grab = Grab.None; _resize.Axis = ResizeAxis.None; _resize.PressedReply = -1; _pressConsumed = false;
+            _frame = null;
+            _built.NeedsRebuild = false;
+            _windowAlpha = 0f; _winAlphaTarget = 0f; _contentAlpha = 1f; _contentAlphaTarget = 1f;
+            _bodyH = 0f; _animPrimed = false;
+        }
     }
 
     // ---- animation (hot thread) ---------------------------------------------------------------
@@ -830,6 +934,11 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     // ---- render (Rebuild cold; Draw hot) ------------------------------------------------------
 
+    /// <summary>Whether <paramref name="f"/>'s cached geometry went stale against live scale, viewport, theme, atlas
+    /// epoch, sheet patch sequence, or a newly appended scaled face. Checked on the hot draw path without locking or allocating.</summary>
+    private static bool NeedsFrameRebuild(DialogFrame f, float scale, int vw, int vh, int themeEpoch, int atlasEpoch, int sheetPatchSeq, bool dirty)
+        => scale != f.Scale || vw != f.Vw || vh != f.Vh || themeEpoch != f.ThemeEpoch || atlasEpoch != f.AtlasEpoch || sheetPatchSeq != f.SheetPatchSeq || dirty;
+
     /// <summary>Hot: animate + draw the overlay. Chrome (bg/border/scrollbar/grip) is emitted per-frame at the
     /// eased height into a reused buffer (zero-alloc); content is drawn clipped + scrolled + faded; the title
     /// glyphs draw un-clipped on top. This is the framework Window's content-draw slot, driven by UiHostService
@@ -842,7 +951,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         if (!ShouldDraw(GameGate.InGame, GameGate.InWorld, GameGate.OptionsOpen)) return;
         DialogFrame? f = _frame;
         if (f == null) return;
-        if (_open && (EffectiveScale != _built.Scale || TextRig.ViewportW != _built.Vw || TextRig.ViewportH != _built.Vh || Theme.Epoch != _built.ThemeEpoch))
+        if (_open && NeedsFrameRebuild(f, EffectiveScale, TextRig.ViewportW, TextRig.ViewportH, Theme.Epoch, TextRig.AtlasEpoch, TextRig.SheetPatchSeq, _built.NeedsRebuild))
         {
             Rebuild();
             f = _frame;
@@ -857,11 +966,20 @@ public sealed unsafe partial class DialogService : IExtenderService
 
         if (_windowAlpha <= 0.001f && _winAlphaTarget <= 0f && !_open)
         {
-            // Window fully faded out: retire. (!_open guards a concurrent OnShowEntry republishing the frame.)
-            _frame = null;
-            _replies = System.Array.Empty<Reply>(); _npcText = ""; _speakerName = ""; _portraitResref = "";
-            _node = NodeKind.Replies; _visible = false;
-            return;
+            // Window fully faded out: retire. Re-check under _built.Sync so a concurrent OnRustShowEntry
+            // cannot have its newly published frame or content wiped.
+            lock (_built.Sync)
+            {
+                if (!_open && _winAlphaTarget <= 0f)
+                {
+                    _frame = null;
+                    _replies = System.Array.Empty<Reply>(); _npcText = ""; _speakerName = ""; _portraitResref = "";
+                    _cachedNpcText = null; _cachedReplies = null;
+                    _npcRuns = System.Array.Empty<ColorRun>(); _replyRuns = System.Array.Empty<ColorRun[]>();
+                    _node = NodeKind.Replies; _visible = false;
+                    return;
+                }
+            }
         }
         if (_windowAlpha <= 0.001f) return;
 
@@ -1015,17 +1133,22 @@ public sealed unsafe partial class DialogService : IExtenderService
 
     private static void ReleaseScaledFace()
     {
-        string? prevName = _built.ScaledFaceName;
-        float prevPx = _built.ScaledFacePx;
-        if (prevName == null || prevPx <= 0f) return;
-        _built.ScaledFaceName = null;
-        _built.ScaledFacePx = 0f;
+        string? prevName;
+        float prevPx;
+        lock (_built.Sync)
+        {
+            prevName = _built.ScaledFaceName;
+            prevPx = _built.ScaledFacePx;
+            if (prevName == null || prevPx <= 0f) return;
+            _built.ScaledFaceName = null;
+            _built.ScaledFacePx = 0f;
+        }
         ThreadPool.QueueUserWorkItem(static a => TextRig.ReleaseFace(a.Name, a.Px, ScaledFaceOwner),
             (Name: prevName, Px: prevPx), preferLocal: false);
     }
 
     /// <summary>The window's text face: <c>dialog.font</c> / <c>dialog.typeface</c>, scaled by <c>dialog.size</c>
-    /// when following the default UI size (a miss bakes on the pool, and the re-bake rebuilds the window).</summary>
+    /// when following the default UI size (a miss bakes on the pool, and the next <see cref="Draw"/> picks it up).</summary>
     private static GlyphAtlas? Face()
     {
         if (_built.TestFace != null) return _built.TestFace;
@@ -1037,27 +1160,53 @@ public sealed unsafe partial class DialogService : IExtenderService
         float px = ScaledDefaultFacePx();
         string name = DialogKnobs.Text.FaceName;
         if (TextRig.BakedFace(name, px) is GlyphAtlas baked) return baked;
-        if (name != _built.ScaledFaceName || px != _built.ScaledFacePx)
+        bool queue = false;
+        string? prevName = null;
+        float prevPx = 0f;
+        lock (_built.Sync)
         {
-            string? prevName = _built.ScaledFaceName;
-            float prevPx = _built.ScaledFacePx;
-            _built.ScaledFaceName = name;
-            _built.ScaledFacePx = px;
+            if (name != _built.ScaledFaceName || px != _built.ScaledFacePx)
+            {
+                prevName = _built.ScaledFaceName;
+                prevPx = _built.ScaledFacePx;
+                _built.ScaledFaceName = name;
+                _built.ScaledFacePx = px;
+                queue = true;
+            }
+        }
+        if (queue)
+        {
             ThreadPool.QueueUserWorkItem(static a =>
             {
                 if (a.PrevName != null && a.PrevPx > 0f) TextRig.ReleaseFace(a.PrevName, a.PrevPx, ScaledFaceOwner);
-                TextRig.Face(a.Name, a.Px, ScaledFaceOwner);
+                if (TextRig.Face(a.Name, a.Px, ScaledFaceOwner) != null) _built.NeedsRebuild = true;
             }, (PrevName: prevName, PrevPx: prevPx, Name: name, Px: px), preferLocal: false);
         }
         return DialogKnobs.Text.Face(TextRig.Atlas);
     }
 
     /// <summary>Cold: rebuild the drawable snapshot from the captured content and publish it. Content geometry is
-    /// content-relative (y=0 at content top); Draw offsets + clips it. Runs on the message / input threads, and on
-    /// whichever thread re-baked the sheet (<see cref="TextRig.Rebaked"/>).</summary>
+    /// content-relative (y=0 at content top); Draw offsets + clips it. Serialised under <see cref="BuildScaleState.Sync"/>
+    /// so concurrent calls from the message, input, knob-setter, or render threads never race the parse cache or
+    /// publish an older frame over a newer one.</summary>
     private static void Rebuild()
     {
+        lock (_built.Sync) RebuildLocked();
+    }
+
+    private static void RebuildLocked()
+    {
         if (!_open) return;                                    // fading out: keep the last frame for Draw to fade
+
+        // Read epochs and clear NeedsRebuild before Face() so a concurrent sheet swap or face append can only leave
+        // this snapshot older (never newer), letting the next Draw re-sync cleanly on the render thread.
+        int atlasEpoch = TextRig.AtlasEpoch;
+        int sheetPatchSeq = TextRig.SheetPatchSeq;
+        int themeEpoch = Theme.Epoch;
+        float builtScale = EffectiveScale;
+        int rawVpW = TextRig.ViewportW, rawVpH = TextRig.ViewportH;
+        _built.NeedsRebuild = false;
+
         GlyphAtlas? atlas = Face();
         if (atlas == null) { _frame = null; return; }
 
@@ -1067,7 +1216,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         string portraitResref = _portraitResref;
         int hover = _hover;
 
-        int vpW = TextRig.ViewportW, vpH = TextRig.ViewportH;
+        int vpW = rawVpW, vpH = rawVpH;
         if (vpW <= 0 || vpH <= 0) { vpW = 1280; vpH = 720; }
 
         float lh = atlas.LineHeight;
@@ -1083,7 +1232,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         }
         else
         {
-            float s = EffectiveScale;
+            float s = builtScale;
             panelW = System.Math.Clamp(vpW * 0.52f, System.Math.Min(vpW, 420f * s), System.Math.Min(vpW, 820f * s));
             panelX = (vpW - panelW) * 0.5f;
         }
@@ -1102,17 +1251,35 @@ public sealed unsafe partial class DialogService : IExtenderService
         float replyTextW = textW - numGutter - scrollGutter;
 
         // Color-run parse is content-only (never changes while a page is shown); memoize on reference identity
-        // so hover/drag Rebuilds re-wrap (width-dependent) without re-parsing. A new page swaps the string/array.
-        if (!ReferenceEquals(npcText, _cachedNpcText)) { _cachedNpcText = npcText; _npcRuns = ColorRunParser.Parse(npcText); }
-        if (!ReferenceEquals(replies, _cachedReplies))
+        // so hover/drag Rebuilds re-wrap (width-dependent) without re-parsing. Fill locally before caching so a
+        // partially filled array is never published.
+        ColorRun[] npcRuns;
+        if (ReferenceEquals(npcText, _cachedNpcText))
         {
+            npcRuns = _npcRuns;
+        }
+        else
+        {
+            npcRuns = ColorRunParser.Parse(npcText);
+            _npcRuns = npcRuns;
+            _cachedNpcText = npcText;
+        }
+
+        ColorRun[][] replyRuns;
+        if (ReferenceEquals(replies, _cachedReplies) && _replyRuns.Length == replies.Length)
+        {
+            replyRuns = _replyRuns;
+        }
+        else
+        {
+            replyRuns = new ColorRun[replies.Length][];
+            for (int i = 0; i < replies.Length; i++) replyRuns[i] = ColorRunParser.Parse(replies[i].Text);
+            _replyRuns = replyRuns;
             _cachedReplies = replies;
-            _replyRuns = new ColorRun[replies.Length][];
-            for (int i = 0; i < replies.Length; i++) _replyRuns[i] = ColorRunParser.Parse(replies[i].Text);
         }
 
         // Pass 1: wrap each block; content laid out in content-relative Y (0 = content top).
-        var npc = LayoutBlock(atlas, _npcRuns, npcW);
+        var npc = LayoutBlock(atlas, npcRuns, npcW);
         float headerH = System.Math.Max(npc.Lines.Count * lh, portraitH);
         var replyBlocks = new Block[replies.Length];
 
@@ -1143,7 +1310,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         int pressedReply = _resize.PressedReply;
         for (int i = 0; i < replies.Length; i++)
         {
-            replyBlocks[i] = LayoutBlock(atlas, _replyRuns[i], replyTextW);
+            replyBlocks[i] = LayoutBlock(atlas, replyRuns[i], replyTextW);
             Block rb = replyBlocks[i];
             float rowH = rb.Lines.Count * lh;
             bool selectable = replies[i].Selectable;
@@ -1177,7 +1344,7 @@ public sealed unsafe partial class DialogService : IExtenderService
         // right to the top (y=0) and bottom (panel bottom at vpH). A taller next node re-clamps it up to stay on
         // screen. Default = a fixed slot above the bottom margin, sized for the breakpoint so the top never jumps.
         float restPanelH = titleH + System.Math.Min(contentH, maxBodyH);
-        float bottomMargin = System.Math.Min(BottomMarginPx * EffectiveScale, vpH * 0.15f);
+        float bottomMargin = System.Math.Min(BottomMarginPx * builtScale, vpH * 0.15f);
         float panelY = placed
             ? Window.ClampAxis(DialogKnobs.Y.V, restPanelH, vpH)   // framework on-screen clamp
             : System.Math.Max(0f, vpH - bottomMargin - (titleH + maxBodyH));
@@ -1198,11 +1365,9 @@ public sealed unsafe partial class DialogService : IExtenderService
             ContentH = contentH,
             PanelX = panelX, PanelY = panelY, PanelW = panelW, TitleH = titleH,
             NpcBlock = npc, NpcX = npcX, NpcTop = npcTop, NpcW = npcW, NpcJustify = justify,
+            Scale = builtScale, Vw = rawVpW, Vh = rawVpH, ThemeEpoch = themeEpoch,
+            AtlasEpoch = atlasEpoch, SheetPatchSeq = sheetPatchSeq,
         };
-        _built.Scale = EffectiveScale;
-        _built.Vw = TextRig.ViewportW;
-        _built.Vh = TextRig.ViewportH;
-        _built.ThemeEpoch = Theme.Epoch;
     }
 
     private readonly struct Block
@@ -1463,5 +1628,6 @@ public sealed unsafe partial class DialogService : IExtenderService
         log.Info(check.Ok ? "DialogService.SelfCheck: passed" : "DialogService.SelfCheck: FAILED");
         EscapeSelfCheck(log);
         EscapeApprovedExamples(log);
+        RebuildConcurrencySelfCheck(log);
     }
 }

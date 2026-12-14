@@ -255,9 +255,10 @@ internal static unsafe partial class TexRegistry
             if (Probe(key, resref, cell, out int hit, out int free))
             {
                 _hits++;
+                bool wasIdle = _state[hit] == TexState.Idle;
                 NativeAcquireHit ah = default;
                 cxrs_tex_acquire_hit(_tbl, hit, _clk.Clock.NowMs, &ah);
-                if (ah.NeedRemint != 0 && !_samplerWish[hit])
+                if ((ah.NeedRemint != 0 && !_samplerWish[hit]) || (wasIdle && _samplerWish[hit]))
                 { _samplerWish[hit] = true; _samplerQ.Enqueue(hit); }
                 if (ah.Offer != 0) offer = true;
                 SyncSlotLocked(hit);
@@ -712,6 +713,12 @@ internal static unsafe partial class TexRegistry
     /// <summary>Has this slot's texture arrived?</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     internal static bool Resident(TexId id) => Valid(id) && _name[id.Index] != 0 && !_preview[id.Index];
+
+    /// <summary>The slot's uploaded name when it is actively referenced and full-resident (not idle, free, failed,
+    /// or preview); 0 otherwise. Caller holds <see cref="_lock"/>.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static uint LiveResidentNameLocked(int i)
+        => _state[i] == TexState.Resident && cxrs_tex_slot_refs(_tbl, i) > 0 && !_preview[i] ? _name[i] : 0u;
 
     /// <summary>What the slot turned out to be. <see cref="TexKind.Plt"/> is what tells a record feed to stage
     /// the per-instance palette rows (<see cref="PltColors.Stage"/>) instead of clearing them.</summary>

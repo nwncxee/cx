@@ -602,9 +602,9 @@ static int g_testReq;   // the speaker test was asked for (under g_lk)
 static float g_music;   // the area music's audible level, 0..1 (under g_lk)
 static float g_rain = 1.0f;   // the reverb's wet scale while it rains (under g_lk)
 
-/// The reflection handoff (both under g_lk). An IR the render convolves is the simulator's own memory, so the
-/// render must be out of it while the scene is swapped: `freeze` stands its reflections down from the next frame,
-/// `hold` says the render's view may name an IR, across frames. Set under g_lk; the render lowers hold without it
+/// The reflection handoff (atomics; freeze is written under g_lk). An IR the render convolves is the simulator's own
+/// memory, so the render must be out of it while the scene is swapped: `freeze` stands its reflections down from the
+/// next frame, `hold` says the render's view may name an IR, across frames. The render lowers hold without g_lk
 /// (refl_answer), so a swap never waits on the lock the render could not get.
 static int32_t g_reflFreeze, g_reflHold;
 
@@ -996,10 +996,10 @@ static int render_take(unsigned gen)
     }
     // reflections are decided, and the room's IR taken, under the same lock the scene swap freezes them with:
     // past this point no frame can pick up an IR the swap is about to reallocate
-    w.reflMode = w.cfg.enabled && !w.stale && !g_reflFreeze && (w.cfg.reflections == 1 || w.cfg.reflections == 2) ? w.cfg.reflections : 0;
+    w.reflMode = w.cfg.enabled && !w.stale && !cxa_ld(&g_reflFreeze) && (w.cfg.reflections == 1 || w.cfg.reflections == 2) ? w.cfg.reflections : 0;
     w.roomValid = w.reflMode >= 1 && s.roomValid;
     w.roomParams = s.roomParams;
-    g_reflHold = w.reflMode >= 1;
+    cxa_st(&g_reflHold, (int32_t)(w.reflMode >= 1));
     g_lk.off();
     for (int i = 0; i < MaxSlots; i++)
     {
@@ -1524,6 +1524,10 @@ static void render_main()
         if (!raised)
         {
             raised = 1;
+            // Drop the reflection hold between frames before prio_walk(): RTKit's D-Bus round trip can block for
+            // up to a second, and a scene swap during startup should not stall waiting on it.
+            g_view.reflMode = 0;
+            cxa_st(&g_reflHold, 0);
             g_renderPrio = prio_walk(g_prioTiers, (int)(sizeof g_prioTiers / sizeof g_prioTiers[0]));
         }
         if (kept) behindSince = 0.0;
@@ -1536,6 +1540,8 @@ static void render_main()
         }
         g_wake.wait(5);
     }
+    g_view.reflMode = 0;
+    cxa_st(&g_reflHold, 0);
 }
 #ifdef _WIN32
 static DWORD WINAPI render_main_w(LPVOID) { render_main(); return 0; }
@@ -1920,34 +1926,39 @@ static ALCboolean ALC_APIENTRY sh_alcMakeContextCurrent(ALCcontext* ctx) noexcep
 
 // ---- the simulation (CX's "CX sound sim" thread) ----
 
-/// How long a scene swap waits for the render to leave its reflection section before it goes ahead anyway.
+/// How long a scene swap waits for the render to leave its reflection section before deferring the swap.
 static const double QuiesceSeconds = 2.0;
+static double g_quiesceSec = QuiesceSeconds;
 
 /// Takes every simulator-owned IR out of the render's hands, for a caller about to commit the simulator, which
 /// reallocates the state those IRs live in (phonon.h). The freeze stops the next frame from picking one up, the
 /// cleared params stop every frame after it, and the wait lets the render answer once the frame that may already
-/// be inside iplReflectionEffectApply has finished.
-static void refl_quiesce(void)
+/// be inside iplReflectionEffectApply has finished. Returns 1 once the render has handed reflections back; 0 on
+/// timeout or exit latch, leaving g_reflFreeze up so the caller defers the swap instead of committing over live IRs.
+static int refl_quiesce(void)
 {
     Sa& s = g_sa;
     g_lk.on();
-    g_reflFreeze = 1;
+    cxa_st(&g_reflFreeze, 1);
     for (int i = 0; i < MaxSlots; i++) { g_slots[i].reflIdx = -1; memset(&g_slots[i].refl, 0, sizeof g_slots[i].refl); }
     s.roomValid = 0;
     memset(&s.roomParams, 0, sizeof s.roomParams);
     g_lk.off();
+    if (cxa_ld(&g_renderLive)) g_wake.post();
     double t0 = cxa_now();
     int held = cxa_ld(&g_reflHold);
     while (held)
     {
-        cxa_sleep_ms(1);
-        held = cxa_ld(&g_reflHold);
-        if (held && cxa_now() - t0 > QuiesceSeconds)
+        if (cxa_ld(&g_stop)) return 0;
+        if (cxa_now() - t0 >= g_quiesceSec)
         {
             set_err("the sound render did not hand its reflections back for the scene swap");
-            break;
+            return 0;
         }
+        cxa_sleep_ms(1);
+        held = cxa_ld(&g_reflHold);
     }
+    return !cxa_ld(&g_stop);
 }
 
 /// Lets the render have reflections again, on the committed scene: every effect is reset first, since each holds
@@ -1959,15 +1970,54 @@ static void refl_thaw(void)
     p_iplReflectionEffectReset(s.roomRefl);
     p_iplReflectionMixerReset(s.mixer);
     g_lk.on();
-    g_reflFreeze = 0;
+    cxa_st(&g_reflFreeze, 0);
     g_lk.off();
 }
 
-static void scene_install(float* verts, int nv, int32_t* tris, int nt, int bake, int matIdx)
+/// Re-queues a scene swap whose quiesce wait timed out, unless shutting down or superseded by a newer cxa_scene()
+/// (preserving bake stickiness and freeing superseded buffers).
+static void scene_requeue(float* pv, int nv, int32_t* pt, int nt, int bake, int mat)
+{
+    int keep = 0;
+    g_lk.on();
+    if (!cxa_ld(&g_stop))
+    {
+        if (g_pendSet) g_pendBake = g_pendBake || bake;
+        else
+        {
+            g_pendVerts = pv; g_pendTris = pt; g_pendNv = nv; g_pendNt = nt;
+            g_pendBake = bake; g_pendMat = mat; g_pendSet = 1;
+            keep = 1;
+        }
+    }
+    g_lk.off();
+    if (!keep) { free(pv); free(pt); }
+}
+
+/// Re-queues a finished probe batch whose quiesce wait timed out, unless shutting down or superseded.
+static void probes_requeue(IPLProbeBatch done)
+{
+    if (!done) return;
+    int keep = 0;
+    g_lk.on();
+    if (!cxa_ld(&g_stop) && !g_bakeDone)
+    {
+        g_bakeDone = done;
+        keep = 1;
+    }
+    g_lk.off();
+    if (!keep) p_iplProbeBatchRelease(&done);
+}
+
+/// Builds the new scene (if non-empty) and swaps it into the simulator once the render has handed reflections back.
+/// Returns 1 when committed and thawed; 0 when refl_quiesce() timed out or the exit latch fired, leaving the old
+/// scene/probes intact and g_reflFreeze set so a later tick can retry safely.
+static int scene_install(float* verts, int nv, int32_t* tris, int nt, int bake, int matIdx)
 {
     Sa& s = g_sa;
     IPLScene scene = NULL;
     IPLStaticMesh mesh = NULL;
+    IPLVector3 lo = { 1e30f, 1e30f, 1e30f }, hi = { -1e30f, -1e30f, -1e30f };
     if (nv > 0 && nt > 0)
     {
         IPLSceneSettings ss;
@@ -1979,7 +2029,6 @@ static void scene_install(float* verts, int nv, int32_t* tris, int nt, int bake,
         IPLMaterial mat = g_acMats[matIdx].m;
         if (v && mi && p_iplSceneCreate(s.ctx, &ss, &scene) == IPL_STATUS_SUCCESS)
         {
-            IPLVector3 lo = { 1e30f, 1e30f, 1e30f }, hi = { -1e30f, -1e30f, -1e30f };
             for (int i = 0; i < nv; i++)
             {
                 v[i] = ipl_of(verts + i * 3);
@@ -1994,20 +2043,8 @@ static void scene_install(float* verts, int nv, int32_t* tris, int nt, int bake,
             {
                 p_iplStaticMeshAdd(mesh, scene);
                 p_iplSceneCommit(scene);
-                // one bake per area: a re-send (late placeables) keeps the probes the first one is baking
-                if (bake)
-                {
-                    IPLScene retained = p_iplSceneRetain(scene);
-                    g_lk.on();
-                    IPLScene old = g_bakeScene;
-                    g_bakeScene = retained;
-                    g_bakeMin = lo; g_bakeMax = hi;
-                    if (g_baking) p_iplPathBakerCancelBake(s.ctx);
-                    g_lk.off();
-                    if (old) p_iplSceneRelease(&old);
-                }
             }
-            else p_iplSceneRelease(&scene);
+            else { p_iplSceneRelease(&scene); scene = NULL; }
         }
         free(v); free(mi);
     }
@@ -2015,7 +2052,25 @@ static void scene_install(float* verts, int nv, int32_t* tris, int nt, int bake,
     // (SoundScene's area edge calls cxa_scene(NULL, 0, NULL, 0, 1, 0)), and skipping the call there left the
     // simulator naming a scene this function then released -- the simulator's own reference is the only thing
     // that kept it alive, which is not an invariant to lean on.
-    refl_quiesce();
+    if (!refl_quiesce())
+    {
+        if (mesh) p_iplStaticMeshRelease(&mesh);
+        if (scene) p_iplSceneRelease(&scene);
+        return 0;
+    }
+    // one bake per area: a re-send (late placeables) keeps the probes the first one is baking.
+    // Published only after refl_quiesce() succeeds so a deferred swap never starts a duplicate bake.
+    if (bake && scene)
+    {
+        IPLScene retained = p_iplSceneRetain(scene);
+        g_lk.on();
+        IPLScene old = g_bakeScene;
+        g_bakeScene = retained;
+        g_bakeMin = lo; g_bakeMax = hi;
+        if (g_baking) p_iplPathBakerCancelBake(s.ctx);
+        g_lk.off();
+        if (old) p_iplSceneRelease(&old);
+    }
     p_iplSimulatorSetScene(s.sim, scene);
     if (bake && s.probes) { p_iplSimulatorRemoveProbeBatch(s.sim, s.probes); p_iplProbeBatchRelease(&s.probes); }
     p_iplSimulatorCommit(s.sim);
@@ -2028,6 +2083,7 @@ static void scene_install(float* verts, int nv, int32_t* tris, int nt, int bake,
     g_sceneMat = scene ? matIdx : 0;
     if (bake) { g_stats.probes = 0; g_stats.bakeState = 0; }
     g_lk.off();
+    return 1;
 }
 
 static IPLDeviationModel g_deviation = { IPL_DEVIATIONTYPE_DEFAULT, NULL, NULL };
@@ -2035,7 +2091,14 @@ static IPLDeviationModel g_deviation = { IPL_DEVIATIONTYPE_DEFAULT, NULL, NULL }
 static void sim_tick(void)
 {
     Sa& s = g_sa;
-    if (!s.ready) return;
+    if (!s.ready || cxa_ld(&g_stop)) return;
+    // A prior swap froze reflections and timed out while the render still held live IRs: do not rebuild scenes,
+    // re-wait 2 s, commit, or write new reflection params until the render has lowered g_reflHold.
+    if (cxa_ld(&g_reflFreeze) && cxa_ld(&g_reflHold))
+    {
+        if (cxa_ld(&g_renderLive)) g_wake.post();
+        return;
+    }
     double t0 = cxa_now();
     static Slot snap[MaxSlots];
     CxaConfig cfg;
@@ -2057,14 +2120,28 @@ static void sim_tick(void)
         free(pv); free(pt);
         if (done) p_iplProbeBatchRelease(&done);
         if (s.scene) scene_install(NULL, 0, NULL, 0, 1, 0);
+        else if (cxa_ld(&g_reflFreeze) && !cxa_ld(&g_stop)) refl_thaw();
         return;
     }
-    if (set) { scene_install(pv, nv, pt, nt, bake, mat); free(pv); free(pt); }
+    if (set)
+    {
+        if (!scene_install(pv, nv, pt, nt, bake, mat))
+        {
+            scene_requeue(pv, nv, pt, nt, bake, mat);
+            probes_requeue(done);
+            return;
+        }
+        free(pv); free(pt);
+    }
     if (done)
     {
-        if (s.scene && cfg.pathing)
+        if (!bake && s.scene && cfg.pathing)
         {
-            refl_quiesce();
+            if (!refl_quiesce())
+            {
+                probes_requeue(done);
+                return;
+            }
             if (s.probes) { p_iplSimulatorRemoveProbeBatch(s.sim, s.probes); p_iplProbeBatchRelease(&s.probes); }
             s.probes = done;
             p_iplSimulatorAddProbeBatch(s.sim, s.probes);
@@ -2073,6 +2150,10 @@ static void sim_tick(void)
         }
         else p_iplProbeBatchRelease(&done);
     }
+    if (cxa_ld(&g_stop)) return;
+    // A deferred disable-teardown may have been cancelled by re-enabling before the render answered; now that
+    // g_reflHold is 0, thaw so reflections resume cleanly.
+    if (cxa_ld(&g_reflFreeze)) refl_thaw();
     int haveScene = s.scene != NULL;
 
     // the nearest playing voices own the per-source reflection pool; the rest share the room
@@ -2618,7 +2699,14 @@ CX_EXPORT int32_t cxa_describe(char* buf, int32_t len)
 // ---- SelfCheck: the pure pieces, headless ----
 /// Stand-ins for the Steam Audio calls render_frame makes, so its decisions run with no library loaded. They count
 /// calls and hand back what the phonon.h contract allows; the audio itself is not what these checks look at.
-struct FakeIpl { int direct, binaural, binauralTail, reflApply, reflTail, tailsLeft, interp, reflReset; };
+struct FakeIpl
+{
+    int direct, binaural, binauralTail, reflApply, reflTail, tailsLeft, interp, reflReset;
+    int mixerReset, simSetScene, simCommit, simAddProbes, simRemoveProbes;
+    int sceneCreate, sceneRelease, sceneRetain, meshCreate, meshRelease, probeRelease;
+    IPLScene lastSimScene;
+    IPLProbeBatch lastAddedProbes;
+};
 static FakeIpl g_fake;
 static IPLAudioEffectState IPLCALL fake_direct(IPLDirectEffect, IPLDirectEffectParams*, IPLAudioBuffer*, IPLAudioBuffer*) { g_fake.direct++; return IPL_AUDIOEFFECTSTATE_TAILCOMPLETE; }
 static IPLAudioEffectState IPLCALL fake_binaural(IPLBinauralEffect, IPLBinauralEffectParams* p, IPLAudioBuffer*, IPLAudioBuffer*) { g_fake.binaural++; g_fake.interp = (int)p->interpolation; return IPL_AUDIOEFFECTSTATE_TAILREMAINING; }
@@ -2632,10 +2720,24 @@ static void IPLCALL fake_reset_binaural(IPLBinauralEffect) {}
 static void IPLCALL fake_reset_panning(IPLPanningEffect) {}
 static void IPLCALL fake_reset_path(IPLPathEffect) {}
 static void IPLCALL fake_reset_refl(IPLReflectionEffect) { g_fake.reflReset++; }
+static void IPLCALL fake_reset_mixer(IPLReflectionMixer) { g_fake.mixerReset++; }
 static void IPLCALL fake_shared_inputs(IPLSimulator, IPLSimulationFlags, IPLSimulationSharedInputs*) {}
 static void IPLCALL fake_source_inputs(IPLSource, IPLSimulationFlags, IPLSimulationInputs*) {}
 static void IPLCALL fake_run(IPLSimulator) {}
 static void IPLCALL fake_outputs(IPLSource, IPLSimulationFlags, IPLSimulationOutputs* o) { o->reflections.ir = (IPLReflectionEffectIR)(uintptr_t)9; }
+static IPLerror IPLCALL fake_scene_create(IPLContext, IPLSceneSettings*, IPLScene* out) { g_fake.sceneCreate++; *out = (IPLScene)(uintptr_t)(0x100 + g_fake.sceneCreate); return IPL_STATUS_SUCCESS; }
+static IPLScene IPLCALL fake_scene_retain(IPLScene sc) { g_fake.sceneRetain++; return sc; }
+static void IPLCALL fake_scene_release(IPLScene* sc) { if (sc && *sc) { g_fake.sceneRelease++; *sc = NULL; } }
+static void IPLCALL fake_scene_commit(IPLScene) {}
+static IPLerror IPLCALL fake_mesh_create(IPLScene, IPLStaticMeshSettings*, IPLStaticMesh* out) { g_fake.meshCreate++; *out = (IPLStaticMesh)(uintptr_t)(0x200 + g_fake.meshCreate); return IPL_STATUS_SUCCESS; }
+static void IPLCALL fake_mesh_add(IPLStaticMesh, IPLScene) {}
+static void IPLCALL fake_mesh_release(IPLStaticMesh* m) { if (m && *m) { g_fake.meshRelease++; *m = NULL; } }
+static void IPLCALL fake_sim_set_scene(IPLSimulator, IPLScene sc) { g_fake.simSetScene++; g_fake.lastSimScene = sc; }
+static void IPLCALL fake_sim_commit(IPLSimulator) { g_fake.simCommit++; }
+static void IPLCALL fake_sim_add_probes(IPLSimulator, IPLProbeBatch pb) { g_fake.simAddProbes++; g_fake.lastAddedProbes = pb; }
+static void IPLCALL fake_sim_remove_probes(IPLSimulator, IPLProbeBatch) { g_fake.simRemoveProbes++; }
+static void IPLCALL fake_probe_release(IPLProbeBatch* pb) { if (pb && *pb) { g_fake.probeRelease++; *pb = NULL; } }
+static void IPLCALL fake_cancel_bake(IPLContext) {}
 static int prio_no(void) { return 0; }
 static int prio_yes(void) { return 1; }
 /// Runs render_take, or a whole frame, on a thread of its own: the lock's try is only defined against another thread's hold.
@@ -2679,11 +2781,17 @@ static float* fake_render_up(void)
     for (int i = 0; i < MaxRefl; i++) s.reflOwner[i] = -1;
     p_iplDirectEffectApply = fake_direct; p_iplBinauralEffectApply = fake_binaural; p_iplBinauralEffectGetTail = fake_binaural_tail;
     p_iplReflectionEffectApply = fake_refl; p_iplReflectionEffectGetTail = fake_refl_tail; p_iplReflectionEffectReset = fake_reset_refl;
-    p_iplReflectionMixerApply = fake_mixer; p_iplAmbisonicsDecodeEffectApply = fake_decode;
+    p_iplReflectionMixerApply = fake_mixer; p_iplReflectionMixerReset = fake_reset_mixer; p_iplAmbisonicsDecodeEffectApply = fake_decode;
     p_iplDirectEffectReset = fake_reset_direct; p_iplBinauralEffectReset = fake_reset_binaural;
     p_iplPanningEffectReset = fake_reset_panning; p_iplPathEffectReset = fake_reset_path;
     p_iplSimulatorSetSharedInputs = fake_shared_inputs; p_iplSourceSetInputs = fake_source_inputs;
-    p_iplSimulatorRunReflections = fake_run; p_iplSourceGetOutputs = fake_outputs;
+    p_iplSimulatorRunDirect = fake_run; p_iplSimulatorRunReflections = fake_run; p_iplSimulatorRunPathing = fake_run;
+    p_iplSourceGetOutputs = fake_outputs;
+    p_iplSceneCreate = fake_scene_create; p_iplSceneRetain = fake_scene_retain; p_iplSceneRelease = fake_scene_release;
+    p_iplSceneCommit = fake_scene_commit; p_iplStaticMeshCreate = fake_mesh_create; p_iplStaticMeshAdd = fake_mesh_add;
+    p_iplStaticMeshRelease = fake_mesh_release; p_iplSimulatorSetScene = fake_sim_set_scene; p_iplSimulatorCommit = fake_sim_commit;
+    p_iplSimulatorAddProbeBatch = fake_sim_add_probes; p_iplSimulatorRemoveProbeBatch = fake_sim_remove_probes;
+    p_iplProbeBatchRelease = fake_probe_release; p_iplPathBakerCancelBake = fake_cancel_bake;
     g_cfg.enabled = 1; g_cfg.duration = 2.0f; g_cfg.dupCap = 0; g_cfg.reverbGain = 1.0f;
     g_busGen = 1;
     return pool;
@@ -2692,6 +2800,11 @@ static float* fake_render_up(void)
 static void fake_render_down(float* pool)
 {
     free(pool);
+    free(g_pendVerts); free(g_pendTris);
+    g_pendVerts = NULL; g_pendTris = NULL; g_pendNv = g_pendNt = g_pendSet = g_pendBake = g_pendMat = 0;
+    g_bakeScene = NULL; g_bakeDone = NULL; g_baking = 0; g_sceneMat = 0;
+    g_quiesceSec = QuiesceSeconds;
+    g_err[0] = '\0';
     for (int i = 0; i < MaxSlots; i++) { blob_unref(g_voices[i].blob); blob_unref(g_slots[i].blob); }
     blob_drain();
     memset(&g_sa, 0, sizeof g_sa); memset(&g_view, 0, sizeof g_view); memset(g_voices, 0, sizeof g_voices);
@@ -2699,11 +2812,17 @@ static void fake_render_down(float* pool)
     g_busGen = 0; g_reflHold = 0; g_reflFreeze = 0;
     p_iplDirectEffectApply = NULL; p_iplBinauralEffectApply = NULL; p_iplBinauralEffectGetTail = NULL;
     p_iplReflectionEffectApply = NULL; p_iplReflectionEffectGetTail = NULL; p_iplReflectionEffectReset = NULL;
-    p_iplReflectionMixerApply = NULL; p_iplAmbisonicsDecodeEffectApply = NULL;
+    p_iplReflectionMixerApply = NULL; p_iplReflectionMixerReset = NULL; p_iplAmbisonicsDecodeEffectApply = NULL;
     p_iplDirectEffectReset = NULL; p_iplBinauralEffectReset = NULL;
     p_iplPanningEffectReset = NULL; p_iplPathEffectReset = NULL;
     p_iplSimulatorSetSharedInputs = NULL; p_iplSourceSetInputs = NULL;
-    p_iplSimulatorRunReflections = NULL; p_iplSourceGetOutputs = NULL;
+    p_iplSimulatorRunDirect = NULL; p_iplSimulatorRunReflections = NULL; p_iplSimulatorRunPathing = NULL;
+    p_iplSourceGetOutputs = NULL;
+    p_iplSceneCreate = NULL; p_iplSceneRetain = NULL; p_iplSceneRelease = NULL;
+    p_iplSceneCommit = NULL; p_iplStaticMeshCreate = NULL; p_iplStaticMeshAdd = NULL;
+    p_iplStaticMeshRelease = NULL; p_iplSimulatorSetScene = NULL; p_iplSimulatorCommit = NULL;
+    p_iplSimulatorAddProbeBatch = NULL; p_iplSimulatorRemoveProbeBatch = NULL;
+    p_iplProbeBatchRelease = NULL; p_iplPathBakerCancelBake = NULL;
 }
 /// Starts a one-shot of <paramref name="samples"/> samples on slot 0, the way sh_alSourcePlay would.
 static void fake_start(int samples, int reflIdx)
@@ -2801,8 +2920,7 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
     g_sa.roomValid = 1;
     g_sa.roomParams.ir = (IPLReflectionEffectIR)(uintptr_t)1;
     g_reflHold = 0;
-    refl_quiesce();
-    CXA_EXPECT(g_reflFreeze && g_slots[3].reflIdx < 0 && !g_slots[3].refl.ir && !g_sa.roomValid && !g_sa.roomParams.ir,
+    CXA_EXPECT(refl_quiesce() && g_reflFreeze && g_slots[3].reflIdx < 0 && !g_slots[3].refl.ir && !g_sa.roomValid && !g_sa.roomParams.ir,
                "a scene swap takes every simulator IR out of the render's hands");
     g_reflFreeze = 0;
     // the exit latch: once it is set, an entry point that would otherwise change state does nothing. Oracle:
@@ -3033,6 +3151,128 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
         render_frame(1, frame);
         CXA_EXPECT(g_fake.reflReset == resets + 1, "a replayed voice starts its reflection effect clean");
         fake_render_down(pool);
+
+        // A quiesce timeout defers the scene swap instead of committing/thawing over live IRs, prevents
+        // lock-miss replay of stale IRs after recovery, and completes once the render lowers g_reflHold.
+        {
+            const float triV[9] = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+            const int32_t triI[3] = { 0, 1, 2 };
+            const IPLScene oldScene = (IPLScene)(uintptr_t)0x90;
+            const IPLStaticMesh oldMesh = (IPLStaticMesh)(uintptr_t)0x91;
+            const IPLProbeBatch oldProbes = (IPLProbeBatch)(uintptr_t)0x92;
+            const IPLProbeBatch newProbes = (IPLProbeBatch)(uintptr_t)0x93;
+
+            pool = fake_render_up();
+            g_sa.ready = 1;
+            g_cfg.reflections = 1;
+            g_sa.scene = oldScene; g_sa.mesh = oldMesh; g_sa.probes = oldProbes;
+            g_sa.roomTail = 10;
+            g_view.taken = 1; g_view.reflMode = 1; g_view.roomValid = 1;
+            g_view.roomParams.ir = (IPLReflectionEffectIR)(uintptr_t)7;
+            cxa_st(&g_reflHold, 1);
+            g_quiesceSec = 0.005;
+            CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 1, 1), "cxa_scene queues geometry");
+            sim_tick();
+            CXA_EXPECT(cxa_ld(&g_reflFreeze) == 1 && g_fake.simCommit == 0 && g_fake.simSetScene == 0
+                       && g_fake.reflReset == 0 && g_fake.mixerReset == 0,
+                       "quiesce timeout keeps reflections frozen and never commits or resets over live IRs");
+            CXA_EXPECT(g_sa.scene == oldScene && g_sa.mesh == oldMesh && g_sa.probes == oldProbes
+                       && g_bakeScene == NULL && g_sa.roomValid == 0,
+                       "quiesce timeout leaves the live scene/probes intact and publishes no bake");
+            CXA_EXPECT(g_fake.sceneCreate == 1 && g_fake.sceneRelease == 1
+                       && g_fake.meshCreate == 1 && g_fake.meshRelease == 1
+                       && g_pendSet == 1 && g_pendBake == 1 && g_pendMat == 1,
+                       "quiesce timeout releases the uncommitted build and re-queues the swap");
+            // While still frozen & held, subsequent ticks do not rebuild or commit
+            sim_tick();
+            CXA_EXPECT(g_fake.sceneCreate == 1 && g_fake.simCommit == 0 && cxa_ld(&g_reflFreeze) == 1,
+                       "subsequent ticks wait passively without rebuilding while render still holds IRs");
+            // Render wakes up on a lock-contended frame: answers freeze without applying the stale IR
+            g_frameOther = 1;
+            g_lk.on();
+            take_on_other_thread();
+            g_lk.off();
+            g_frameOther = 0;
+            CXA_EXPECT(cxa_ld(&g_reflHold) == 0 && g_view.reflMode == 0 && g_fake.reflApply == 0,
+                       "render answers the deferred freeze on a lock-miss frame without touching the stale IR");
+            // Next sim_tick commits the deferred swap and thaws cleanly
+            sim_tick();
+            CXA_EXPECT(g_fake.simSetScene == 1 && g_fake.simCommit == 1 && cxa_ld(&g_reflFreeze) == 0
+                       && g_fake.reflReset == MaxRefl + 1 && g_fake.mixerReset == 1
+                       && g_sa.scene != NULL && g_sa.scene != oldScene && g_sa.probes == NULL
+                       && g_bakeScene != NULL && g_pendSet == 0 && g_sceneMat == 1 && g_stats.sceneTris == 1,
+                       "deferred scene swap commits, publishes its bake, and thaws once g_reflHold clears");
+            // A post-thaw lock-miss frame still cannot replay the stale IR from g_view
+            g_frameOther = 1;
+            g_lk.on();
+            take_on_other_thread();
+            g_lk.off();
+            g_frameOther = 0;
+            CXA_EXPECT(g_fake.reflApply == 0,
+                       "a lock-miss frame after thaw still skips reflections instead of replaying a stale IR");
+            fake_render_down(pool);
+
+            // Superseding a deferred scene preserves bake stickiness without leaking
+            pool = fake_render_up();
+            g_sa.ready = 1;
+            cxa_st(&g_reflHold, 1);
+            g_quiesceSec = 0.0;
+            CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 1, 1), "queue area-edge scene A");
+            sim_tick();
+            CXA_EXPECT(cxa_ld(&g_reflFreeze) == 1 && g_pendSet == 1 && g_pendBake == 1, "scene A deferred");
+            CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 0, 2), "supersede with scene B (bake=0)");
+            CXA_EXPECT(g_pendSet == 1 && g_pendBake == 1 && g_pendMat == 2, "superseding keeps bake sticky");
+            cxa_st(&g_reflHold, 0);
+            sim_tick();
+            CXA_EXPECT(cxa_ld(&g_reflFreeze) == 0 && g_sceneMat == 2 && g_bakeScene != NULL,
+                       "superseded scene installs with preserved bake flag");
+            fake_render_down(pool);
+
+            // Probe batch install timeout defers g_bakeDone without releasing old probes, then installs on recovery
+            pool = fake_render_up();
+            g_sa.ready = 1; g_cfg.pathing = 1;
+            g_sa.scene = oldScene; g_sa.probes = oldProbes; g_bakeDone = newProbes;
+            cxa_st(&g_reflHold, 1);
+            g_quiesceSec = 0.0;
+            sim_tick();
+            CXA_EXPECT(cxa_ld(&g_reflFreeze) == 1 && g_fake.simCommit == 0 && g_fake.simRemoveProbes == 0
+                       && g_fake.simAddProbes == 0 && g_fake.probeRelease == 0
+                       && g_sa.probes == oldProbes && g_bakeDone == newProbes,
+                       "probe install timeout defers g_bakeDone and leaves live probes intact");
+            cxa_st(&g_reflHold, 0);
+            sim_tick();
+            CXA_EXPECT(cxa_ld(&g_reflFreeze) == 0 && g_fake.simRemoveProbes == 1 && g_fake.simAddProbes == 1
+                       && g_fake.simCommit == 1 && g_sa.probes == newProbes && g_bakeDone == NULL,
+                       "deferred probe batch installs and thaws once g_reflHold clears");
+            fake_render_down(pool);
+
+            // Shutdown aborts refl_quiesce immediately even with the full 2 s budget
+            pool = fake_render_up();
+            g_quiesceSec = QuiesceSeconds;
+            cxa_st(&g_reflHold, 1);
+            cxa_st(&g_stop, 1);
+            double q0 = cxa_now();
+            int qok = refl_quiesce();
+            double qdt = cxa_now() - q0;
+            cxa_st(&g_stop, 0);
+            CXA_EXPECT(!qok && qdt < 0.25, "shutdown aborts refl_quiesce without waiting QuiesceSeconds");
+            fake_render_down(pool);
+
+            // A disable-teardown cancelled by re-enabling thaws cleanly once the render answers
+            pool = fake_render_up();
+            g_sa.ready = 1; g_sa.scene = oldScene; g_cfg.enabled = 0;
+            cxa_st(&g_reflHold, 1);
+            g_quiesceSec = 0.0;
+            sim_tick();
+            CXA_EXPECT(cxa_ld(&g_reflFreeze) == 1 && g_sa.scene == oldScene && g_fake.simCommit == 0,
+                       "disable teardown defers when render still holds IRs");
+            g_cfg.enabled = 1;
+            cxa_st(&g_reflHold, 0);
+            sim_tick();
+            CXA_EXPECT(cxa_ld(&g_reflFreeze) == 0 && g_sa.scene == oldScene && g_fake.simCommit == 0,
+                       "re-enabling after a deferred teardown thaws cleanly with the scene intact");
+            fake_render_down(pool);
+        }
         blob_drain();
     }
     snprintf(msg, (size_t)len, "ok");

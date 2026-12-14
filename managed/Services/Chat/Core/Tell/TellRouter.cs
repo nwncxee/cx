@@ -50,6 +50,32 @@ public static class TellRouter
         return new(action, d.WindowIndex, d.TabIndex);
     }
 
+    /// <summary>Reconcile pinned tabs with a live (<paramref name="speakerName"/>, <paramref name="playerId"/>)
+    /// roster observation: refreshes matching pinned tabs to <paramref name="playerId"/> and clears any other
+    /// pinned tab still holding <paramref name="playerId"/> from a prior occupant.</summary>
+    public static void ReconcilePlayerId(ChatWindow[] windows, string speakerName, uint playerId)
+    {
+        if (string.IsNullOrEmpty(speakerName)) return;
+        for (int i = 0; i < windows.Length; i++)
+        {
+            var tabs = windows[i].Tabs;
+            for (int j = 0; j < tabs.Count; j++)
+            {
+                Tab tab = tabs[j];
+                if (tab.PinnedName.Length == 0) continue;
+                if (tab.PinnedName == speakerName)
+                {
+                    if (tab.PlayerId != playerId) { tab.PlayerId = playerId; windows[i].Dirty = true; }
+                }
+                else if (tab.PlayerId == playerId)
+                {
+                    tab.PlayerId = null;
+                    windows[i].Dirty = true;
+                }
+            }
+        }
+    }
+
     /// <summary>A tell someone else sent: not the player's own sent-tell echo, which carries a recipient or the local
     /// player's ingest id (<paramref name="localId"/>, null when unknown).</summary>
     public static bool IsIncoming(ChatLine line, uint? localId)
@@ -115,6 +141,43 @@ public static class TellRouter
             full[i] = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff) });
         d = Route(TellAutoOpen.NewWindow, full, 0, "Dave");
         check.Expect(d.Action == TellRoute.NewTab, "NewWindow at cap falls back to NewTab");
+
+        // ReconcilePlayerId + ResetLayoutForSession + MarkUnread with unresolved or stale session IDs.
+        var aliceTab = new Tab("T:Alice", 0x002, 17u) { PinnedName = "Alice", Unread = true, ScrollPx = 42f };
+        var bobTab = new Tab("T:Bob", 0x002) { PinnedName = "Bob" };
+        var openTellTab = new Tab("Tell", 0x002);
+        var sessWin = new ChatWindow(0, 0, 400, 300, new[] { new Tab("All", 0xffffffff), aliceTab, bobTab, openTellTab });
+        var sessLayout = new ChatLayout(sessWin);
+
+        // Session reset drops stale PlayerId/Unread/ScrollPx while preserving PinnedName.
+        ChatService.ResetLayoutForSession(sessLayout);
+        check.Expect(aliceTab.PinnedName == "Alice" && aliceTab.PlayerId == null && !aliceTab.Unread && aliceTab.ScrollPx == 0f,
+            "ResetLayoutForSession clears stale PlayerId and Unread while keeping PinnedName");
+
+        // After reset, Bob reusing old ID 17 (even unnamed) must not match or flash Alice's tab;
+        // Bob's named Tell flashes Bob's tab and the unpinned Tell tab only.
+        var bobReusedAnon = new ChatLine(0x002, "", 17u, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "anon-17");
+        var bobNamed = new ChatLine(0x002, "Bob", 17u, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "from-bob");
+        var aliceNamed = new ChatLine(0x002, "Alice", 57u, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "from-alice");
+        var toAlice = new ChatLine(0x002, "Me", 1u, "", System.Array.Empty<ColorRun>(), System.DateTime.UtcNow, "to-alice", default, "Alice");
+        check.Expect(!aliceTab.Matches(bobReusedAnon) && !aliceTab.Matches(bobNamed),
+            "post-reset pinned tab rejects reused old ID 17");
+        check.Expect(aliceTab.Matches(aliceNamed) && aliceTab.Matches(toAlice),
+            "post-reset pinned tab still matches Alice incoming and outgoing by name");
+
+        MarkUnread(sessLayout.Windows, bobNamed, incoming: true);
+        check.Expect(!aliceTab.Unread && bobTab.Unread && openTellTab.Unread,
+            "MarkUnread does not flash unresolved Alice tab on Bob's Tell");
+
+        // ReconcilePlayerId refreshes Bob's tab to 17 and clears Alice's stale 17 if she still held it mid-session.
+        aliceTab.PlayerId = 17u;
+        bobTab.PlayerId = null;
+        ReconcilePlayerId(sessLayout.Windows, "Bob", 17u);
+        check.Expect(bobTab.PlayerId == 17u && aliceTab.PlayerId == null,
+            "ReconcilePlayerId updates Bob to 17 and evicts stale 17 from Alice");
+        ReconcilePlayerId(sessLayout.Windows, "Alice", 57u);
+        check.Expect(aliceTab.PlayerId == 57u && bobTab.PlayerId == 17u,
+            "ReconcilePlayerId refreshes Alice to 57 without disturbing Bob");
 
         log.Info(check.Ok ? "TellRouter.SelfCheck: passed" : "TellRouter.SelfCheck: FAILED");
     }
