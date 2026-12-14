@@ -203,12 +203,13 @@ public sealed unsafe partial class ChatService
             // Re-bake edge: the sheet was re-baked (ui.typeface, a per-window face) -> every cached face is stale.
             if (TextRig.AtlasEpoch != _appliedEpoch)
             {
-                _appliedEpoch = TextRig.AtlasEpoch;
+                int nextEpoch = TextRig.AtlasEpoch;
                 if (_settings.Open)
                 {
-                    GlyphAtlas? body = TextRig.BakedFace(_panelPx) ?? TextRig.Atlas;
-                    _settings.SetFaces(body, TextRig.BakedFace(_panelSmallPx) ?? body);
+                    TextRig.BakedFacePair(_panelPx, _panelSmallPx, out GlyphAtlas? body, out GlyphAtlas? small, out nextEpoch);
+                    _settings.SetFaces(body, small);
                 }
+                _appliedEpoch = nextEpoch;
                 DirtyAll();
                 Rebuild();
             }
@@ -396,8 +397,7 @@ public sealed unsafe partial class ChatService
         if (_panelPx > 0f && _panelPx != bodyPx && _panelPx != smallPx) TextRig.ReleaseFace(_panelPx, SettingsFaceOwner);
         if (_panelSmallPx > 0f && _panelSmallPx != _panelPx && _panelSmallPx != bodyPx && _panelSmallPx != smallPx) TextRig.ReleaseFace(_panelSmallPx, SettingsFaceOwner);
         _panelPx = bodyPx; _panelSmallPx = smallPx;
-        body = TextRig.Face(_panelPx, SettingsFaceOwner) ?? TextRig.Atlas;
-        small = TextRig.Face(_panelSmallPx, SettingsFaceOwner) ?? body;
+        TextRig.FacePair(_panelPx, _panelSmallPx, SettingsFaceOwner, out body, out small, out _);
     }
 
     /// <summary>Reconcile every chat window's custom face under <see cref="WindowFaceOwner"/> and release stale ones. Cold.</summary>

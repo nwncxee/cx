@@ -186,14 +186,10 @@ public sealed unsafe class TilesetGuardService : IExtenderService
                 TextRig.ReleaseFace(_s.SmallPx, FaceOwner);
             _s.BodyPx = wantBody;
             _s.SmallPx = wantSmall;
-            GlyphAtlas bodyFace = TextRig.Face(wantBody, FaceOwner) ?? TextRig.Atlas;
-            int epAfter = TextRig.AtlasEpoch;
-            GlyphAtlas smallFace = TextRig.Face(wantSmall, FaceOwner) ?? bodyFace;
-            if (TextRig.AtlasEpoch != epAfter)
-                bodyFace = TextRig.BakedFace(wantBody) ?? bodyFace;
+            TextRig.FacePair(wantBody, wantSmall, FaceOwner, out GlyphAtlas? bodyFace, out GlyphAtlas? smallFace, out int epoch);
             _s.BodyFace = bodyFace;
             _s.SmallFace = smallFace;
-            _s.AtlasEpoch = TextRig.AtlasEpoch;
+            _s.AtlasEpoch = epoch;
         }
         GlyphAtlas? body = _s.BodyFace ?? TextRig.Atlas;
         if (body == null) return;

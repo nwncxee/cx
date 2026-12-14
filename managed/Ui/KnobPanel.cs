@@ -409,7 +409,7 @@ public sealed partial class KnobPanel
     }
 
     /// <summary>Seat the columns under the header for the current X/Y.</summary>
-    private void Place()
+    internal void Place()
     {
         SyncColumnLook();
         float top = Y + HeaderH, h = H - HeaderH;
@@ -1654,7 +1654,9 @@ public sealed partial class KnobPanel
     public void Emit(VertexBatch b)
     {
         if (!Open || Body == null || Small == null) return;
+        bool wasNative = NativeArt;
         Skin? skin = Art();
+        if (NativeArt != wasNative) { Place(); Relayout(); }
         Skin? rowArt = RowArt(skin);
         skin?.Begin();
         rowArt?.Begin();

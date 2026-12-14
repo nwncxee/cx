@@ -770,14 +770,10 @@ public sealed unsafe partial class WorkshopService : IExtenderService
                 TextRig.ReleaseFace(_s.ToastSmallPx, ToastFaceOwner);
             _s.ToastBodyPx = wantBody;
             _s.ToastSmallPx = wantSmall;
-            GlyphAtlas bodyFace = TextRig.Face(wantBody, ToastFaceOwner) ?? TextRig.Atlas;
-            int epAfterBody = TextRig.AtlasEpoch;
-            GlyphAtlas smallFace = TextRig.Face(wantSmall, ToastFaceOwner) ?? bodyFace;
-            if (TextRig.AtlasEpoch != epAfterBody)
-                bodyFace = TextRig.BakedFace(wantBody) ?? bodyFace;
+            TextRig.FacePair(wantBody, wantSmall, ToastFaceOwner, out GlyphAtlas? bodyFace, out GlyphAtlas? smallFace, out int toastEpoch);
             _s.ToastBodyFace = bodyFace;
             _s.ToastSmallFace = smallFace;
-            _s.ToastEpoch = TextRig.AtlasEpoch;
+            _s.ToastEpoch = toastEpoch;
         }
         GlyphAtlas? body = _s.ToastBodyFace ?? TextRig.Atlas;
         if (body == null) return;
@@ -843,14 +839,10 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             TextRig.ReleaseFace(_s.SmallPx, FaceOwner);
         _s.FacePx = bodyPx;
         _s.SmallPx = smallPx;
-        GlyphAtlas body = TextRig.Face(_s.FacePx, FaceOwner) ?? TextRig.Atlas;
-        int epAfterBody = TextRig.AtlasEpoch;
-        GlyphAtlas small = TextRig.Face(_s.SmallPx, FaceOwner) ?? body;
-        if (TextRig.AtlasEpoch != epAfterBody)
-            body = TextRig.BakedFace(_s.FacePx) ?? body;
+        TextRig.FacePair(_s.FacePx, _s.SmallPx, FaceOwner, out GlyphAtlas? body, out GlyphAtlas? small, out int epoch);
         _s.BodyFace = body;
         _s.SmallFace = small;
-        _s.Epoch = TextRig.AtlasEpoch;
+        _s.Epoch = epoch;
     }
 
     private static void SyncRect(Window? w)
@@ -1391,11 +1383,9 @@ public sealed unsafe partial class WorkshopService : IExtenderService
             SyncKeyboardLocked(_s.HostWin);
             if (_s.Epoch != TextRig.AtlasEpoch)
             {
-                _s.BodyFace = TextRig.BakedFace(_s.FacePx) ?? TextRig.Atlas;
-                _s.SmallFace = TextRig.BakedFace(_s.SmallPx) ?? _s.BodyFace;
+                TextRig.BakedFacePair(_s.FacePx, _s.SmallPx, out _s.BodyFace, out _s.SmallFace, out _s.Epoch);
                 _s.Win.Body = _s.BodyFace;
                 _s.Win.Small = _s.SmallFace;
-                _s.Epoch = TextRig.AtlasEpoch;
                 _s.WinRelayoutDirty = true;
             }
             if (_s.WinRelayoutDirty)

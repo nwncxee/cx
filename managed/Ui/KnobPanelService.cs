@@ -95,6 +95,10 @@ public sealed unsafe class KnobPanelService : IExtenderService
             _panel.OpenAt(vw, vh, _facePx, _body, _small);
             _log?.Info($"KnobPanelService: opened {_panel.W}x{_panel.H} at ({_panel.X},{_panel.Y}) in {vw}x{vh}, face {_facePx}px");
         }
+        else
+        {
+            _panel.Rebase(vw, vh, _facePx, _body, _small);
+        }
         if (_panel.Collapsed) _panel.ToggleCollapse();
         if (at != null) _panel.Show(at);
         _hooks.BeforeOpen?.Invoke();
@@ -135,9 +139,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (_smallPx > 0f && _smallPx != _facePx && _smallPx != bodyPx && _smallPx != smallPx) TextRig.ReleaseFace(_smallPx, FaceOwner);
         _facePx = bodyPx;
         _smallPx = smallPx;
-        _body = TextRig.Face(_facePx, FaceOwner) ?? TextRig.Atlas;
-        _small = TextRig.Face(_smallPx, FaceOwner) ?? _body;
-        _epoch = TextRig.AtlasEpoch;
+        TextRig.FacePair(_facePx, _smallPx, FaceOwner, out _body, out _small, out _epoch);
         RustHost.KpServiceRecordFaces(_facePx, _smallPx, _epoch);
     }
 
@@ -187,6 +189,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
             return up;
         }
         Refit();
+        SyncEpoch();
         bool wasEditing = panel.Editing;
         if (!panel.MouseDown(x, y)) return false;
         SyncKeyboard(panel, window);
@@ -221,6 +224,26 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (!string.IsNullOrEmpty(s)) panel.EditInsert(s);
     }
 
+    /// <summary>Refresh the panel's cached faces from one live sheet when the atlas epoch moved, re-laying out if
+    /// text metrics changed or no field edit is active.</summary>
+    private static void SyncEpoch()
+    {
+        if (!RustHost.KpServiceEpochStale(TextRig.AtlasEpoch)) return;
+        GlyphAtlas? prevBody = _panel.Body, prevSmall = _panel.Small;
+        TextRig.BakedFacePair(_facePx, _smallPx, out _body, out _small, out _epoch);
+        _panel.Body = _body; _panel.Small = _small;
+        RustHost.KpServiceSetEpoch(_epoch);
+        bool metricsChanged = prevBody?.LineHeight != _body?.LineHeight
+                           || prevSmall?.LineHeight != _small?.LineHeight
+                           || prevBody?.SpaceAdvance != _body?.SpaceAdvance
+                           || prevSmall?.SpaceAdvance != _small?.SpaceAdvance;
+        if (!_panel.Editing || metricsChanged)
+        {
+            _panel.Place();
+            _panel.Relayout();
+        }
+    }
+
     /// <summary>Per frame (render thread, hot): track the viewport, re-fetch the faces by epoch, emit and upload.
     /// Allocates nothing while open and idle -- the batch is reused and the panel's text is cached. Leaving the
     /// surface the panel is open on -- a module unload, or the main menu replaced by a sub-screen or a load --
@@ -234,14 +257,7 @@ public sealed unsafe class KnobPanelService : IExtenderService
         if (!Visible) return;
         if (_panel.WaitingAny && EngineFn.SdlGetModState != null) _panel.PollHeldModifier(EngineFn.SdlGetModState());
         Refit();
-        if (RustHost.KpServiceEpochStale(TextRig.AtlasEpoch))
-        {
-            _body = TextRig.BakedFace(_facePx) ?? TextRig.Atlas;
-            _small = TextRig.BakedFace(_smallPx) ?? _body;
-            _panel.Body = _body; _panel.Small = _small;
-            _epoch = TextRig.AtlasEpoch;
-            RustHost.KpServiceSetEpoch(_epoch);
-        }
+        SyncEpoch();
         GlyphAtlas? atlas = _panel.Body;
         if (atlas == null) return;
         VertexBatch b = _batch ??= new VertexBatch(atlas.SolidU, atlas.SolidV);
