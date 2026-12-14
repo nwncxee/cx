@@ -245,6 +245,27 @@ public sealed unsafe partial class AlloyRenderer
         _vkFluid.Area.Reset();
     }
 
+    /// <summary>True when the fluid water surface shader failed to build on the active device and fell back to stock water.</summary>
+    internal static bool VkFluidWaterSurfaceFailed => _vkFluid.WaterFailed;
+
+    /// <summary>Clear session-latched fluid water build failure flags when the player explicitly re-enables
+    /// <see cref="Water.Fluid"/>, so a toggle cycle retries once instead of staying stuck failed for the session.</summary>
+    internal static void VkFluidWaterOnToggle()
+    {
+        if (!Water.Fluid.V) return;
+        VkFluidWaterState s = _vkFluid;
+        s.WaterFailed = false;
+        s.FftFailed = false;
+        s.ObsFailed = false;
+        s.ObsSolidFailed = false;
+        s.ObsDiffFailed = false;
+        s.FlowFailed = false;
+        s.SimFailed = false;
+        s.WetFailed = false;
+        s.PartFailed = false;
+        s.UnderFailed = false;
+    }
+
     /// <summary>The current readable interactive ripple/wake grid image, or null when inactive/uninitialized.</summary>
     private static ImageId VkFluidSampleSim()
     {
@@ -316,6 +337,7 @@ public sealed unsafe partial class AlloyRenderer
             s.WaterFailed = true;
             log.Always("AlloyRenderer: the Vulkan fluid water surface stage did not build (logged above) -- "
                      + "falling back to stock water");
+            Notice.Show(log, "Fluid water shader failed to build — falling back to stock water (see cx.log).");
             return false;
         }
         LooseBlock.Resolve(s.WaterProg.Names, () =>

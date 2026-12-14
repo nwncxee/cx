@@ -16,6 +16,8 @@ internal static unsafe class PartTable
     /// bumpy-shiny route to water unrecognised, so only .mtr-declared water is owned. Never a misrender:
     /// an unrecognised water part stays the engine's.</summary>
     internal static int* _bumpyWater;
+    /// <summary>True when the engine's <c>g_nEnableBumpyWater</c> global resolved on this client.</summary>
+    internal static bool BumpyWaterResolved => _bumpyWater != null;
     /// <summary>Is the engine's bumpy-shiny route into the water class live this session? The gate
     /// <c>Scene::AddPartsTreeToDrawBuckets</c> @0x460880 reads, so both scene paths classify water on one
     /// term; false where the symbol did not resolve, which leaves only <c>.mtr</c>-declared water.</summary>

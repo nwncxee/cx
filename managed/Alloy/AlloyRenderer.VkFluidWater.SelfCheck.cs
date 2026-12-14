@@ -113,6 +113,25 @@ public sealed unsafe partial class AlloyRenderer
 
             // 7. Subdiv geometry signature invariance, shared-mesh slot stamping, and draw-time visibility gating.
             CheckFluidSubdivStability(check);
+
+            // 8. Re-enabling water.fluid clears session-latched failure flags so a toggle cycle can retry,
+            //    and Water.Fluid.Note surfaces the surface-shader refusal while latched.
+            _vkFluid.WaterFailed = true;
+            _vkFluid.FftFailed = true;
+            _vkFluid.SimFailed = true;
+            _vkFluid.PartFailed = true;
+            Water.Fluid.SetTransient(true);
+            check.Expect(VkFluidWaterSurfaceFailed && !string.IsNullOrEmpty(Water.Fluid.Note?.Invoke()),
+                "Water.Fluid.Note surfaces a latched fluid water surface shader failure");
+            Water.Fluid.SetTransient(false);
+            VkFluidWaterOnToggle();
+            check.Expect(VkFluidWaterSurfaceFailed && _vkFluid.FftFailed,
+                "VkFluidWaterOnToggle while fluid is off leaves latched failure flags intact");
+            Water.Fluid.SetTransient(true);
+            VkFluidWaterOnToggle();
+            check.Expect(!VkFluidWaterSurfaceFailed && !_vkFluid.FftFailed && !_vkFluid.SimFailed && !_vkFluid.PartFailed
+                         && Water.Fluid.Note?.Invoke() == null,
+                "re-enabling water.fluid clears latched failure flags and its warning note");
         }
         finally
         {

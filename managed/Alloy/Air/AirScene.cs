@@ -357,6 +357,7 @@ internal static partial class AirScene
         if (s.HazeBorderDirty) { ExtendHaze(s, true); moved = true; }
         if (GroundMist.Corner(out _, out _, out Vector2 liveFeet)) s.Feet = liveFeet;
         Dial(s);
+        if (s.Held && !Air.Enabled.Enforced) s.Held = false;
         if (!On(s))
         {
             s.Stepped = s.Fresh = false;
@@ -723,11 +724,11 @@ internal static partial class AirScene
     /// <summary>Each part of <paramref name="v"/> wrapped into 0 up to <paramref name="span"/>.</summary>
     private static Vector2 Turn(Vector2 v, float span) => new(Turn(v.X, span), Turn(v.Y, span));
 
-    /// <summary>Is the air on in this area? A hold reads as it stood when the area was entered, so a later change waits
-    /// for the next entry; the player's own switch reads live.</summary>
+    /// <summary>Is the air on in this area? A hold active on entry stands until released or the next entry (a hold
+    /// added mid-area waits for the next entry); once released or absent, the player's own switch reads live.</summary>
     internal static bool On() => On(_s);
 
-    private static bool On(AirSceneState s) => s.Held ? s.HeldOn : Air.Enabled.Own;
+    private static bool On(AirSceneState s) => s.Held && Air.Enabled.Enforced ? s.HeldOn : Air.Enabled.Own;
 
     /// <summary>Runs on each time the air steps, across areas, so legacy callers know a frame ran.</summary>
     internal static int Gen => _s.Gen;

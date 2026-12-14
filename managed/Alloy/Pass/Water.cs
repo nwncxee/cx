@@ -25,8 +25,15 @@ internal static class Water
         G.Status = Describe;
 
         Fluid = G.Toggle("fluid", "Fluid water simulation", false, Tier.User, Effect.Live,
-            help: "Replaces stock water with GPU shallow-water fluid simulation: physical waves, shore foam, refracted seabed caustics, subsurface scattering, wakes, and splashes. Off keeps stock water.")
+            help: "Replaces stock water with GPU shallow-water fluid simulation: physical waves, shore foam, refracted seabed caustics, subsurface scattering, wakes, and splashes. Off keeps stock water.",
+            changed: AlloyRenderer.VkFluidWaterOnToggle)
             .AllowServer();
+        Fluid.Note = static () => !Fluid.V ? null
+            : AlloyRenderer.VkFluidWaterSurfaceFailed
+                ? "Fluid water shader failed to build — falling back to stock water (see cx.log)."
+            : AlloyGate.Alloy && PartTable.BumpyWaterResolved && !PartTable.BumpyWaterOn
+                ? "NWN's Shiny Water option is off — classic water tiles will not use fluid simulation."
+            : null;
         FluidQuality = G.Dropdown("fluid_quality", "Fluid simulation detail", QualityLevels, "Medium",
             tier: Tier.Advanced, effect: Effect.Live,
             help: "Grid resolution, solver substeps, and splash particle budget for simulated fluid water.")
@@ -49,6 +56,14 @@ internal static class Water
             tier: Tier.Advanced, effect: Effect.Live,
             help: "How far light penetrates before deep-water absorption takes over. Lower = murky river or swamp; higher = clear coastal sea.")
             .AllowServer();
+
+        static bool FluidOn() => Fluid.V;
+        FluidQuality.ShowIf = FluidOn;
+        Splashes.ShowIf = FluidOn;
+        WetLens.ShowIf = FluidOn;
+        Caustics.ShowIf = FluidOn;
+        Foam.ShowIf = FluidOn;
+        Clarity.ShowIf = FluidOn;
     }
 
     private static string Describe()

@@ -29,6 +29,7 @@ public sealed unsafe class ClientExit : IExtenderService
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void OnQuit()
     {
+        KnobFile.Flush();
         CX.Services.Anim.LegRecorder.Quit();
         AlloyDevice.VulkanMade?.ReleaseWindow();
     }
