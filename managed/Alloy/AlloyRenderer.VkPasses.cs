@@ -52,8 +52,10 @@ public sealed unsafe partial class AlloyRenderer
     /// and stack into <paramref name="screen"/>. False (logged) when the device refused something.</summary>
     internal static bool VkRecordFrame(VkBackend vk, CommandList cl, ImageId screen, in Matrix4x4 vp, in Matrix4x4 vpClean,
                                        in Matrix4x4 view, in Matrix4x4 proj, int* viewport, int* display, float near,
-                                       float far, bool lightingOn, bool perspective, int groups, ExtenderLog log)
+                                       float far, bool lightingOn, bool perspective, int groups, ExtenderLog log,
+                                       ref VulkanFrame.RecordPhaseTicks rec)
     {
+        long tUp0 = System.Diagnostics.Stopwatch.GetTimestamp();
         int w = viewport[2], h = viewport[3];
         if (!VkEnsure(vk, w, h, log)) return false;
         VkPrewarm(vk, log);
@@ -68,6 +70,8 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("content stages"u8);
         StageResources.VkRun(vk, cl, viewport, _capturing, log);
         cl.EndLabel();
+        long tShd0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Uploads = tShd0 - tUp0;
         cl.BeginLabel("shadow bake"u8);
         if (!VkRecordShadow(vk, cl, log)) return false;
         cl.EndLabel();
@@ -75,10 +79,14 @@ public sealed unsafe partial class AlloyRenderer
         cl.BeginLabel("weather surface"u8);
         VkWeatherSurface(vk, cl, log);
         cl.EndLabel();
+        long tLm0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Shadow = tLm0 - tShd0;
         // the lightmap's slot: its static cubes were queued by the shadow bracket and baked by the flush just above
         cl.BeginLabel("lightmap bake"u8);
         if (lightingOn) LightmapBake.VkRun(vk, cl, _capturing, _frameSeq);
         cl.EndLabel();
+        long tScene0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Lightmap = tScene0 - tLm0;
         // the froxel table every lit stage walks: ahead of the opaque class, whose forward-only parts light themselves
         cl.BeginLabel("light clusters"u8);
         VkClusterBuild(vk, cl, log);
@@ -229,9 +237,13 @@ public sealed unsafe partial class AlloyRenderer
         if (cover && !VkCoverPass(cl, s, vp, viewport, near, far, indirect, log)) return false;
         cl.EndLabel();
         // the grass class where GL's graph has it: after the deferred lights it is lit beside, before the blended one
+        long tGrass0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Scene = tGrass0 - tScene0;
         cl.BeginLabel("grass"u8);
         if (!VkGrassPass(vk, cl, s, vp, viewport, near, far, lightingOn, log)) return false;
         cl.EndLabel();
+        long tRest0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Grass = tRest0 - tGrass0;
         // the reflections at the graph's own place: after the deferred walk, before the blended class
         cl.BeginLabel("reflections"u8);
         VkSsrRun(vk, cl, vp, view, proj, viewport, near, far, lightingOn && perspective, log);
@@ -425,16 +437,23 @@ public sealed unsafe partial class AlloyRenderer
         Matrix4x4 vpJ = vp, vpC = vpClean, pj = proj, vw = view;
         ToonStage.SetProj(&pj);
         FbPostStage.SetCamera(&vw, &pj);
+        long tScr0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Rest = tScr0 - tRest0;
         if (screen.IsNull)
         {
             screen = vk.Screen();
             if (screen.IsNull) return false;
         }
+        long tPost0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Screen = tPost0 - tScr0;
         if (!VkPostTail(vk, cl, s.Hdr, s.Depth, screen, &vpJ, &vpC, view, proj, viewport, display, near, far, log)) return false;
+        long tProbe0 = System.Diagnostics.Stopwatch.GetTimestamp();
+        rec.Post = tProbe0 - tPost0;
         // the probe last: this frame's lit stages read the cube as it stood, and its faces reuse the frame's side list
         cl.BeginLabel("probe"u8);
         VkProbeCapture(vk, cl, s, far, lightingOn && perspective, log);
         cl.EndLabel();
+        rec.Probe = System.Diagnostics.Stopwatch.GetTimestamp() - tProbe0;
         if (s.Snapshot.TookMoreThanEver())
             log.Always($"AlloyRenderer: {s.Snapshot.High} scene-depth snapshot(s) in a frame at {w}x{h} -- a pass that "
                      + "samples the depth reuses the one standing until a pass writes depth again");

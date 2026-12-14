@@ -661,7 +661,9 @@ internal sealed unsafe partial class VkBackend
         UploadState u = _upload;
         foreach (UploadBlock b in u.Blocks) { b.At = Next; u.Spare.Add(b); }
         u.Blocks.Clear();
+        long tTrim = System.Diagnostics.Stopwatch.GetTimestamp();
         TrimStaging();
+        _lastHold.Trim += System.Diagnostics.Stopwatch.GetTimestamp() - tTrim;
         u.Copies.Clear();
         u.Zero.Clear();
         u.Touched.Clear();
