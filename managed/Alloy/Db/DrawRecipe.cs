@@ -925,7 +925,9 @@ internal static unsafe partial class DrawRecipe
         if (hintAdditive || TexRegistry.TxiDecal(d)) _flags[r] &= ~RecipeFlag.Lit;
         else _flags[r] |= RecipeFlag.Lit;
         _cls[r] = (byte)ClassOf(r, additive, false);
-        if (_cls[r] == (byte)AlloyClass.Blended && (_flags[r] & RecipeFlag.Lit) != 0 && ShaderFeatures.IsContent(_feat[r]))
+        // Alpha-writing coverage pairs use the same forward program as translucent fringes.
+        if ((_cls[r] == (byte)AlloyClass.Blended || AlloyClasses.Covers(_cls[r], _coverage[r]))
+            && (_flags[r] & RecipeFlag.Lit) != 0 && ShaderFeatures.IsContent(_feat[r]))
             ContentPrograms.WantBlended(_feat[r]);
         if (AlloyClasses.SoftAlphaOnly((AlloyClass)_cls[r], _stageBlend[r])) _flags[r] |= RecipeFlag.SoftAlpha;
         else _flags[r] &= ~RecipeFlag.SoftAlpha;

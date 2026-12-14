@@ -992,7 +992,8 @@ public sealed unsafe partial class AlloyRenderer
             // forward-only pairs (no deferred twin) run their lean forward variant with G-buffer writes masked off.
             bool blendForward = blend && r.Targets == VkTargets.Forward && !_capturing;
             bool opaqueForward = !blend && !_capturing && r.Targets != VkTargets.Glow && r.Targets != VkTargets.Oit;
-            ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha, opaqueForward, forwardOnly);
+            ContentVariant? variant = Issue.WorldContentVariant(deferred, content, blendForward, altersAlpha,
+                opaqueForward, forwardOnly, coveragePass: r.Targets == VkTargets.Cover && opaqueForward);
             if (variant == ContentVariant.Forward && blendForward) ContentPrograms.WantBlended(feat);
             VkProg? contentProg = variant is { } v ? VkContent(feat, v) : null;
             if (contentProg != null && !underHold)
