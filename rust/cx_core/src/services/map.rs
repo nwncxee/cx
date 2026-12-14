@@ -1,7 +1,7 @@
 //! Pure `#![no_std]` area-map and minimap math, tile-discovery choreography,
 //! breadcrumb trail ring buffer, and rim-indicator projection (`managed/Services/Map/`).
 
-use crate::math::{abs_f32, atan2_f32, clamp_f32, cos_f32, sin_f32, sqrt_f32};
+use crate::math::{abs_f32, atan2_f32, ceil_f32, clamp_f32, cos_f32, max_f32, sin_f32, sqrt_f32};
 
 /// NWN tile width and height in world metres.
 pub const TILE_METERS: f32 = 10.0;
@@ -246,6 +246,117 @@ pub fn project_edge_indicator(
             angle: atan2_f32(dy, dx),
             clamped: 1,
             _pad: [0; 3],
+        }
+    }
+}
+
+/// Outer visual protrusion beyond the minimap's nominal `(X, Y, Size, TotalH)` frame
+/// (orbiting rim micro-buttons and N/E/S/W compass badges), in screen pixels.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct MinimapMargins {
+    pub left: f32,
+    pub top: f32,
+    pub right: f32,
+    pub bottom: f32,
+}
+
+/// Angles in degrees of the circular minimap's orbiting rim micro-buttons (`M`, `+`, `-`, `P`, `R`).
+const CIRCLE_MICRO_DEGS: [f32; 5] = [-38.0, -12.0, 14.0, 142.0, 168.0];
+const CIRCLE_BEZEL_INSET: f32 = 6.0;
+const CIRCLE_MIN_INNER_R: f32 = 20.0;
+const CIRCLE_COMPASS_OFFSET: f32 = 3.0;
+const CIRCLE_NORTH_BADGE_R: f32 = 7.8;
+const CIRCLE_MICRO_ORBIT_INSET: f32 = 1.0;
+const CIRCLE_MICRO_R: f32 = 10.5;
+const SQUARE_NORTH_INSET: f32 = 2.0;
+const SQUARE_NORTH_BADGE_R: f32 = 7.5;
+const BADGE_RIM_EXTRA: f32 = 1.0;
+const INFO_PILL_SPAN: f32 = 22.0 + 3.0;
+
+/// Compute the integer-pixel outer margins by which drawn minimap rim controls
+/// (compass badges and circular rim micro-buttons) extend past `(X, Y, Size, TotalH)`.
+/// Snapping and viewport clamping use these margins so rim controls sit flush against
+/// screen edges and neighbour windows instead of clipping into them.
+pub fn minimap_outer_margins(
+    size: f32,
+    scale: f32,
+    is_circle: bool,
+    label_above: bool,
+    rotate: bool,
+) -> MinimapMargins {
+    if !size.is_finite() || !scale.is_finite() || size <= 0.0 || scale <= 0.0 {
+        return MinimapMargins::default();
+    }
+
+    let pill_span = INFO_PILL_SPAN * scale;
+    if is_circle {
+        let outer_r = size * 0.5;
+        let inner_r = max_f32(CIRCLE_MIN_INNER_R, outer_r - CIRCLE_BEZEL_INSET * scale);
+        let compass_ring_r = inner_r + CIRCLE_COMPASS_OFFSET * scale;
+        let compass_bleed = max_f32(
+            0.0,
+            compass_ring_r + CIRCLE_NORTH_BADGE_R * scale + BADGE_RIM_EXTRA - outer_r,
+        );
+
+        let orbit = outer_r - CIRCLE_MICRO_ORBIT_INSET * scale;
+        let br = CIRCLE_MICRO_R * scale;
+        let deg_to_rad = core::f32::consts::PI / 180.0;
+        let mut micro_left = 0.0f32;
+        let mut micro_right = 0.0f32;
+        let mut micro_top = 0.0f32;
+        let mut micro_bottom = 0.0f32;
+        for &deg in &CIRCLE_MICRO_DEGS {
+            let rad = deg * deg_to_rad;
+            let dx = cos_f32(rad) * orbit;
+            let dy = sin_f32(rad) * orbit;
+            micro_left = max_f32(micro_left, -dx + br - outer_r);
+            micro_right = max_f32(micro_right, dx + br - outer_r);
+            micro_top = max_f32(micro_top, -dy + br - outer_r);
+            micro_bottom = max_f32(micro_bottom, dy + br - outer_r);
+        }
+
+        let raw_top = max_f32(compass_bleed, micro_top);
+        let raw_bottom = max_f32(compass_bleed, micro_bottom);
+        let left = ceil_f32(max_f32(compass_bleed, micro_left));
+        let right = ceil_f32(max_f32(compass_bleed, micro_right));
+        let top = if label_above {
+            ceil_f32(max_f32(0.0, raw_top - pill_span))
+        } else {
+            ceil_f32(raw_top)
+        };
+        let bottom = if label_above {
+            ceil_f32(raw_bottom)
+        } else {
+            ceil_f32(max_f32(0.0, raw_bottom - pill_span))
+        };
+        MinimapMargins {
+            left,
+            top,
+            right,
+            bottom,
+        }
+    } else {
+        let sq_north = max_f32(
+            0.0,
+            SQUARE_NORTH_BADGE_R * scale + BADGE_RIM_EXTRA - SQUARE_NORTH_INSET * scale,
+        );
+        let side = if rotate { ceil_f32(sq_north) } else { 0.0 };
+        let top = if label_above {
+            ceil_f32(max_f32(0.0, sq_north - pill_span))
+        } else {
+            ceil_f32(sq_north)
+        };
+        let bottom = if rotate && label_above {
+            ceil_f32(sq_north)
+        } else {
+            0.0
+        };
+        MinimapMargins {
+            left: side,
+            top,
+            right: side,
+            bottom,
         }
     }
 }
@@ -963,5 +1074,64 @@ mod tests {
         let mut big = [TrailPoint::default(); MAX_TRAIL_POINTS];
         assert_eq!(tr.copy_out(&mut big), MAX_TRAIL_POINTS);
         assert!(big[MAX_TRAIL_POINTS - 1].wx > big[0].wx);
+    }
+
+    #[test]
+    fn minimap_outer_margins_cover_circle_rim_controls_and_leave_label_side_flush() {
+        for &scale in &[1.0f32, 1.25, 1.5] {
+            for &design_size in &[140.0f32, 210.0, 360.0] {
+                let size = design_size * scale;
+                let outer_r = size * 0.5;
+                let inner_r = max_f32(20.0, outer_r - 6.0 * scale);
+                let compass_ring_r = inner_r + 3.0 * scale;
+                let orbit = outer_r - 1.0 * scale;
+                let br = 10.5 * scale;
+                let pill_span = 25.0 * scale;
+
+                // Circle with label below: top and sides reserve clearance, bottom stays flush with info pill.
+                let below = minimap_outer_margins(size, scale, true, false, false);
+                assert_eq!(below.bottom, 0.0);
+                assert!(below.top >= compass_ring_r + 7.8 * scale + 1.0 - outer_r - 1e-4);
+                assert_eq!(below.left, below.right);
+                for &deg in &CIRCLE_MICRO_DEGS {
+                    let rad = deg * core::f32::consts::PI / 180.0;
+                    let dx = cos_f32(rad) * orbit;
+                    let dy = sin_f32(rad) * orbit;
+                    assert!(outer_r + dx + br <= size + below.right + 1e-4);
+                    assert!(outer_r + dx - br >= -below.left - 1e-4);
+                    assert!(outer_r + dy - br >= -below.top - 1e-4);
+                    assert!(outer_r + dy + br <= size + pill_span + below.bottom + 1e-4);
+                }
+
+                // Circle with label above: top stays flush with info pill, bottom reserves compass clearance.
+                let above = minimap_outer_margins(size, scale, true, true, false);
+                assert_eq!(above.top, 0.0);
+                assert_eq!(above.bottom, below.top);
+                assert_eq!(above.left, below.left);
+                assert_eq!(above.right, below.right);
+            }
+        }
+    }
+
+    #[test]
+    fn minimap_outer_margins_handle_square_modes_and_invalid_inputs() {
+        // Square North-Up with label below: only top N badge protrudes.
+        let sq_below = minimap_outer_margins(210.0, 1.0, false, false, false);
+        assert_eq!(sq_below, MinimapMargins { left: 0.0, top: 7.0, right: 0.0, bottom: 0.0 });
+
+        // Square North-Up with label above: pill sits above the square, covering top N badge.
+        let sq_above = minimap_outer_margins(210.0, 1.0, false, true, false);
+        assert_eq!(sq_above, MinimapMargins::default());
+
+        // Square rotating: N badge can orbit sides and the non-pill vertical edge.
+        let sq_rot_below = minimap_outer_margins(210.0, 1.0, false, false, true);
+        assert_eq!(sq_rot_below, MinimapMargins { left: 7.0, top: 7.0, right: 7.0, bottom: 0.0 });
+        let sq_rot_above = minimap_outer_margins(210.0, 1.0, false, true, true);
+        assert_eq!(sq_rot_above, MinimapMargins { left: 7.0, top: 0.0, right: 7.0, bottom: 7.0 });
+
+        // Non-positive or non-finite inputs return zero margins safely.
+        assert_eq!(minimap_outer_margins(0.0, 1.0, true, false, false), MinimapMargins::default());
+        assert_eq!(minimap_outer_margins(210.0, 0.0, true, false, false), MinimapMargins::default());
+        assert_eq!(minimap_outer_margins(f32::NAN, 1.0, true, false, false), MinimapMargins::default());
     }
 }

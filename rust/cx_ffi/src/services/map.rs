@@ -4,8 +4,8 @@ use alloc::boxed::Box;
 use core::mem::size_of;
 
 use cx_core::services::map::{
-    AnimStyle, EdgeIndicator, ExploreAnimator, TileUvs, TileVisual, TrailPoint, TrailRing,
-    WaveRing, project_edge_indicator, tile_uvs,
+    AnimStyle, EdgeIndicator, ExploreAnimator, MinimapMargins, TileUvs, TileVisual, TrailPoint,
+    TrailRing, WaveRing, minimap_outer_margins, project_edge_indicator, tile_uvs,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -189,6 +189,28 @@ pub unsafe extern "C" fn cxrs_map_edge_indicator(
     }
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_map_minimap_margins(
+    size: f32,
+    scale: f32,
+    is_circle: u8,
+    label_above: u8,
+    rotate: u8,
+    out_margins: *mut MinimapMargins,
+) {
+    if !out_margins.is_null() && out_margins.is_aligned() {
+        unsafe {
+            *out_margins = minimap_outer_margins(
+                size,
+                scale,
+                is_circle != 0,
+                label_above != 0,
+                rotate != 0,
+            );
+        }
+    }
+}
+
 // ---- Host hooks & engine senders ----
 
 #[unsafe(no_mangle)]
@@ -333,5 +355,9 @@ mod tests {
         unsafe { cxrs_map_edge_indicator(200.0, 100.0, 100.0, 100.0, 50.0, 50.0, 1, 5.0, &raw mut ind) };
         assert_eq!(ind.clamped, 1);
         assert!((ind.x - 145.0).abs() < 1e-3);
+
+        let mut margins = MinimapMargins::default();
+        unsafe { cxrs_map_minimap_margins(210.0, 1.0, 1, 0, 0, &raw mut margins) };
+        assert_eq!(margins, MinimapMargins { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 });
     }
 }

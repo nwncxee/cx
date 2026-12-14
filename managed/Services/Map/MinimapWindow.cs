@@ -24,6 +24,20 @@ internal sealed class MinimapWindow
 
     public float X, Y, Size = 210f;
     public float TotalH => Size + _pillH + 3f * Metrics.Scale;
+
+    /// <summary>Outer visual margins by which rim micro-buttons and compass badges protrude past <c>(X, Y, Size, TotalH)</c>.</summary>
+    public CxMinimapMargins OuterMargins(float size)
+        => RustHost.MapMinimapMargins(size, Metrics.Scale, IsCircle, LabelAbove, MapKnobs.Rotate.V);
+
+    /// <summary>Outer visual bounding rect including protruding rim controls, for viewport clamping and window snapping.</summary>
+    public (float X, float Y, float W, float H) OuterRect
+    {
+        get
+        {
+            CxMinimapMargins m = OuterMargins(Size);
+            return (X - m.Left, Y - m.Top, Size + m.Left + m.Right, TotalH + m.Top + m.Bottom);
+        }
+    }
     private float _pillH, _pillY0, _mapTopY;
     private float _cx, _cy, _innerR, _outerR;
     private float _mapX, _mapY, _mapW, _mapH;
@@ -106,10 +120,11 @@ internal sealed class MinimapWindow
         Size = MapKnobs.MinimapSize.V * s;
         _pillH = 22f * s;
         float totalH = Size + _pillH + 3f * s;
+        CxMinimapMargins m = OuterMargins(Size);
 
         MapKnobs.MinimapPlacement.ResolvePosition(vw, vh, Size, totalH,
-            MathF.Max(8f * s, vw - Size - 18f * s),
-            MathF.Max(8f * s, vh - totalH - 18f * s),
+            MathF.Max(m.Left + 8f * s, vw - Size - MathF.Max(18f * s, m.Right + 8f * s)),
+            MathF.Max(m.Top + 8f * s, vh - totalH - MathF.Max(18f * s, m.Bottom + 8f * s)),
             out X, out Y);
         ComputeGeometry(vw, vh);
     }
@@ -122,8 +137,9 @@ internal sealed class MinimapWindow
         _pillH = 22f * s;
         float gap = 3f * s;
         float totalH = Size + _pillH + gap;
-        X = Math.Clamp(X, 0f, MathF.Max(0f, vw - Size));
-        Y = Math.Clamp(Y, 0f, MathF.Max(0f, vh - totalH));
+        CxMinimapMargins m = OuterMargins(Size);
+        X = Math.Clamp(X, m.Left, MathF.Max(m.Left, vw - Size - m.Right));
+        Y = Math.Clamp(Y, m.Top, MathF.Max(m.Top, vh - totalH - m.Bottom));
 
         if (!_resizing && vw > 0 && vh > 0)
         {
@@ -569,8 +585,9 @@ internal sealed class MinimapWindow
             _resizeStartMx = mx;
             _resizeStartMy = my;
             _resizeStartSize = Size;
-            _resizeAnchorX = _gripLeft ? X + Size : X;
-            _resizeAnchorY = _gripTop ? Y + TotalH : Y;
+            CxMinimapMargins m0 = OuterMargins(Size);
+            _resizeAnchorX = _gripLeft ? (X + Size + m0.Right) : (X - m0.Left);
+            _resizeAnchorY = _gripTop ? (Y + TotalH + m0.Bottom) : (Y - m0.Top);
             _snapRects = GatherSnapRects?.Invoke() ?? Array.Empty<(float, float, float, float)>();
             return true;
         }
@@ -687,35 +704,40 @@ internal sealed class MinimapWindow
             float delta = MathF.Abs(sx) >= MathF.Abs(sy) ? sx : sy;
             float pillExtra = _pillH + 3f * s;
             float minPx = MinDesignSize * s;
-            float availW = _gripLeft ? _resizeAnchorX : (vw - _resizeAnchorX);
-            float availH = (_gripTop ? _resizeAnchorY : (vh - _resizeAnchorY)) - pillExtra;
+            float next = Math.Clamp(_resizeStartSize + delta, minPx, MaxDesignSize * s);
+            CxMinimapMargins m = OuterMargins(next);
+            float padW = m.Left + m.Right;
+            float padH = m.Top + m.Bottom;
+            float availW = (_gripLeft ? _resizeAnchorX : (vw - _resizeAnchorX)) - padW;
+            float availH = (_gripTop ? _resizeAnchorY : (vh - _resizeAnchorY)) - pillExtra - padH;
             float maxPx = MathF.Max(minPx, MathF.Min(MaxDesignSize * s, MathF.Min(availW, availH)));
-            float next = Math.Clamp(_resizeStartSize + delta, minPx, maxPx);
+            next = Math.Clamp(next, minPx, maxPx);
             if (Chat.Core.ChatWindow.EdgeThresh > 0)
             {
                 float edgeT = Chat.Core.ChatWindow.EdgeThresh;
                 if (_gripLeft)
                 {
-                    if (MathF.Abs(_resizeAnchorX - next) < edgeT)
-                        next = Math.Clamp(_resizeAnchorX, minPx, maxPx);
+                    if (MathF.Abs(_resizeAnchorX - (next + padW)) < edgeT)
+                        next = Math.Clamp(_resizeAnchorX - padW, minPx, maxPx);
                 }
-                else if (MathF.Abs(_resizeAnchorX + next - Chat.Core.ChatWindow.EdgeVpW) < edgeT)
+                else if (MathF.Abs(_resizeAnchorX + next + padW - Chat.Core.ChatWindow.EdgeVpW) < edgeT)
                 {
-                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpW - _resizeAnchorX, minPx, maxPx);
+                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpW - _resizeAnchorX - padW, minPx, maxPx);
                 }
                 if (_gripTop)
                 {
-                    if (MathF.Abs(_resizeAnchorY - (next + pillExtra)) < edgeT)
-                        next = Math.Clamp(_resizeAnchorY - pillExtra, minPx, maxPx);
+                    if (MathF.Abs(_resizeAnchorY - (next + pillExtra + padH)) < edgeT)
+                        next = Math.Clamp(_resizeAnchorY - pillExtra - padH, minPx, maxPx);
                 }
-                else if (MathF.Abs(_resizeAnchorY + next + pillExtra - Chat.Core.ChatWindow.EdgeVpH) < edgeT)
+                else if (MathF.Abs(_resizeAnchorY + next + pillExtra + padH - Chat.Core.ChatWindow.EdgeVpH) < edgeT)
                 {
-                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpH - _resizeAnchorY - pillExtra, minPx, maxPx);
+                    next = Math.Clamp(Chat.Core.ChatWindow.EdgeVpH - _resizeAnchorY - pillExtra - padH, minPx, maxPx);
                 }
             }
             Size = next;
-            if (_gripLeft) X = _resizeAnchorX - Size;
-            if (_gripTop) Y = _resizeAnchorY - (Size + pillExtra);
+            m = OuterMargins(Size);
+            X = _gripLeft ? (_resizeAnchorX - Size - m.Right) : (_resizeAnchorX + m.Left);
+            Y = _gripTop ? (_resizeAnchorY - (Size + pillExtra) - m.Bottom) : (_resizeAnchorY + m.Top);
             ComputeGeometry(vw, vh);
             return true;
         }
@@ -729,13 +751,18 @@ internal sealed class MinimapWindow
                 if (_dragMoved)
                 {
                     float totalH = TotalH;
-                    float nx = mx - _dragOffX;
-                    float ny = my - _dragOffY;
-                    Chat.Core.ChatWindow.SnapRect(ref nx, ref ny, Size, totalH);
+                    CxMinimapMargins m = OuterMargins(Size);
+                    float ox = mx - _dragOffX - m.Left;
+                    float oy = my - _dragOffY - m.Top;
+                    float ow = Size + m.Left + m.Right;
+                    float oh = totalH + m.Top + m.Bottom;
+                    Chat.Core.ChatWindow.SnapRect(ref ox, ref oy, ow, oh);
                     if (Chat.Core.ChatWindow.EdgeThresh > 0)
-                        Chat.Core.ChatWindow.SnapToRects(ref nx, ref ny, Size, totalH, _snapRects);
-                    X = Math.Clamp(nx, 0f, MathF.Max(0f, vw - Size));
-                    Y = Math.Clamp(ny, 0f, MathF.Max(0f, vh - totalH));
+                        Chat.Core.ChatWindow.SnapToRects(ref ox, ref oy, ow, oh, _snapRects);
+                    float nx = ox + m.Left;
+                    float ny = oy + m.Top;
+                    X = Math.Clamp(nx, m.Left, MathF.Max(m.Left, vw - Size - m.Right));
+                    Y = Math.Clamp(ny, m.Top, MathF.Max(m.Top, vh - totalH - m.Bottom));
                 }
             }
             return true;
