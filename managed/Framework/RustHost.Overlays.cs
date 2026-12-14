@@ -410,6 +410,10 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_plate_has_content(byte name, byte band, int overrideMode, int paraCount);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_plate_band_line_visible(
+        byte showBand, byte hasBandText, byte splice, byte spliceHasText);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_plate_place_override(
         int mode, int paraCount, int nameLines, byte band, RustOverridePlacement* outP);
 
@@ -516,6 +520,13 @@ public static unsafe partial class RustHost
 
     internal static bool PlateHasContent(bool name, bool band, int overrideMode, int paraCount)
         => cxrs_plate_has_content(name ? (byte)1 : (byte)0, band ? (byte)1 : (byte)0, overrideMode, paraCount) != 0;
+
+    internal static bool PlateBandLineVisible(bool showBand, bool hasBandText, byte splice, bool spliceHasText)
+        => cxrs_plate_band_line_visible(
+               showBand ? (byte)1 : (byte)0,
+               hasBandText ? (byte)1 : (byte)0,
+               splice,
+               spliceHasText ? (byte)1 : (byte)0) != 0;
 
     internal static RustOverridePlacement PlatePlaceOverride(int mode, int paraCount, int nameLines, bool band)
     {

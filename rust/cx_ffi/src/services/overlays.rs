@@ -14,11 +14,11 @@ use cx_core::services::dialog::{
 };
 use cx_core::services::nameplate::{
     CardMetrics, CardPartsResult, ChannelStyleSpec, OverridePlacement, PlateMetrics, band_color,
-    bubble_alpha, card_parts, channel_bubbles, channel_style, decay, distance_fade, fade_step,
-    has_content, line_x, measure_card, measure_plate, move_toward, order_by_recency, place,
-    place_override, portrait_end, portrait_top, reaction_color, separate, settle_offset,
-    should_draw, speaker_prefix_len_u32, speaker_prefixed, split_lines_u16, split_override_u16,
-    tail_points, takes_part, to_draw_space,
+    band_line_visible, bubble_alpha, card_parts, channel_bubbles, channel_style, decay,
+    distance_fade, fade_step, has_content, line_x, measure_card, measure_plate, move_toward,
+    order_by_recency, place, place_override, portrait_end, portrait_top, reaction_color, separate,
+    settle_offset, should_draw, speaker_prefix_len_u32, speaker_prefixed, split_lines_u16,
+    split_override_u16, tail_points, takes_part, to_draw_space,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -631,6 +631,21 @@ pub extern "C" fn cxrs_plate_has_content(
     para_count: i32,
 ) -> u8 {
     u8::from(has_content(name != 0, band != 0, override_mode, para_count))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_plate_band_line_visible(
+    show_band: u8,
+    has_band_text: u8,
+    splice: u8,
+    splice_has_text: u8,
+) -> u8 {
+    u8::from(band_line_visible(
+        show_band != 0,
+        has_band_text != 0,
+        splice,
+        splice_has_text != 0,
+    ))
 }
 
 #[unsafe(no_mangle)]

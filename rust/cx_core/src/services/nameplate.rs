@@ -341,6 +341,29 @@ pub const fn has_content(name: bool, band: bool, override_mode: i32, para_count:
     name || band || (override_mode != 0 && para_count != 0)
 }
 
+/// Whether a plate's damage-level line carries visible content and should reserve a row
+/// (`PlateLayout.BandLineVisible`): `true` when `show_band` is set and either the damage caption
+/// is non-empty or a visible override segment splices onto the band line (`BandFirst` / `BandLast`).
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        r <==> (
+            show_band
+            && (has_band_text || ((splice == 3u8 || splice == 4u8) && splice_has_text))
+        ),
+))]
+pub const fn band_line_visible(
+    show_band: bool,
+    has_band_text: bool,
+    splice: u8,
+    splice_has_text: bool,
+) -> bool {
+    show_band
+        && (has_band_text
+            || ((splice == 3u8 /* BandFirst */ || splice == 4u8 /* BandLast */)
+                && splice_has_text))
+}
+
 /// Clamp a damage-band index into `0..BAND_COUNT`.
 #[inline]
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
@@ -1546,5 +1569,18 @@ mod tests {
         assert!(!should_dismiss_bubbles_on_tooltip(true, true, -1));
         assert!(!should_dismiss_bubbles_on_tooltip(false, true, 0));
         assert!(!should_dismiss_bubbles_on_tooltip(true, false, 0));
+    }
+
+    #[test]
+    fn band_line_visible_collapses_empty_band_without_visible_splice() {
+        assert!(!band_line_visible(false, true, PlateSplice::BandLast as u8, true));
+        assert!(band_line_visible(true, true, PlateSplice::None as u8, false));
+        assert!(!band_line_visible(true, false, PlateSplice::None as u8, false));
+        assert!(!band_line_visible(true, false, PlateSplice::NameFirst as u8, true));
+        assert!(!band_line_visible(true, false, PlateSplice::NameLast as u8, true));
+        assert!(!band_line_visible(true, false, PlateSplice::BandFirst as u8, false));
+        assert!(!band_line_visible(true, false, PlateSplice::BandLast as u8, false));
+        assert!(band_line_visible(true, false, PlateSplice::BandFirst as u8, true));
+        assert!(band_line_visible(true, false, PlateSplice::BandLast as u8, true));
     }
 }

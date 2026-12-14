@@ -547,7 +547,7 @@ takes no pointer. *Click-through* (`w<N>.clickthrough`) is a row of every window
 | nameplate.bgopacity | Background opacity | S | 0.2–1 step 0.05 · 0.8 | A | L | Nameplates and bubbles | Background opacity of nameplate and chat bubble boxes. |
 | nameplate.maxdist | Visible distance | S | 0–100 m step 5 · 45 | U | L | Nameplates and bubbles | Names and bubbles past this distance are not drawn. 0 draws them all. |
 | nameplate.portraits | Portrait | T | on | U | L | Nameplates | A portrait beside the name. |
-| nameplate.healthband | Health colour | T | on | U | L | Nameplates | The name is tinted by the creature's health, as in the stock game. |
+| nameplate.healthband | Show damage level | T | on | U | L | Nameplates | Displays each creature's damage level (such as Uninjured or Badly Wounded) beneath its name, matching the stock game. Off hides the damage level line. |
 | nameplate.apart | Keep names apart | T | off | U | L | Nameplates | Nameplates that would overlap move apart and stack. Off, each stays over its creature and they overlap, as in the stock game. |
 | nameplate.titles | Titles on their own line | T | on | A | L | Nameplates | A long name's part in brackets, like [Wide-Eyed Machinist], goes on a line of its own. |
 | nameplate.whiletalking | Show while talking | T | off | U | L | Nameplates | Hovering or Tab still shows the nameplate of someone talking, under their bubble. The stock game hides it until they finish. |
