@@ -18,9 +18,9 @@ internal static partial class MeshChart
     /// <summary>"CXCH" little-endian.</summary>
     private const uint LedgerMagic = 0x48435843;   // not-an-offset: the file's first four bytes
     /// <summary>Bumped with the header, UV units, <see cref="AtlasTexelsPerUnit"/>, or LOD simplifier changes: an
-    /// older file misses. v4 regenerates LOD1/LOD2 with the seam-aware simplifier; v2 and v3 files still load their
-    /// cached xatlas charts without re-running xatlas and upgrade in place.</summary>
-    internal const int LedgerVersion = 4;
+    /// older file misses. v5 regenerates LOD1/LOD2 with the double-sided/seam-corner-safe simplifier; v2..v4 files
+    /// still load their cached xatlas charts without re-running xatlas and upgrade in place.</summary>
+    internal const int LedgerVersion = 5;
     private const int HeaderBytesV2 = 4 + 4 + 8 + 4 + 4 + 4 + 4 + 2 + 2;
     private const int HeaderBytes = HeaderBytesV2 + 4 + 4;
     /// <summary>Share of <see cref="Lightmap.Disk"/> reserved for <c>.bin</c> mesh charts; the rest holds page bakes.</summary>
@@ -68,9 +68,9 @@ internal static partial class MeshChart
     }
 
     /// <summary>The inverse, into a job whose input half is already filled. Returns the refusal as text
-    /// (<c>version</c>, <c>key</c>, <c>truncation</c>) or null on success; never throws. Accepts v2..v4 charts:
-    /// v2/v3 load the cached xatlas chart with <paramref name="hasLods"/> = false so LOD1/LOD2 regenerate in place;
-    /// v4 loads chart + cached LOD1/LOD2 with <paramref name="hasLods"/> = true.</summary>
+    /// (<c>version</c>, <c>key</c>, <c>truncation</c>) or null on success; never throws. Accepts v2..v5 charts:
+    /// v2..v4 load the cached xatlas chart with <paramref name="hasLods"/> = false so LOD1/LOD2 regenerate in place;
+    /// v5 loads chart + cached LOD1/LOD2 with <paramref name="hasLods"/> = true.</summary>
     internal static string? Deserialize(byte[] blob, Job j) => Deserialize(blob, j, out _);
 
     internal static string? Deserialize(byte[] blob, Job j, out bool hasLods)

@@ -1192,7 +1192,8 @@ public sealed unsafe partial class AlloyRenderer
         MarkSphereDirty(i);
     }
 
-    /// <summary>1f for small non-tile, non-creature, non-sky clutter props (<c>0 &lt; rad &lt;= 2.5m</c>), else 0f.</summary>
+    /// <summary>1f for small non-tile, non-creature, non-sky clutter props (<c>0 &lt; rad &lt;= 2.5m</c>,
+    /// and neither the owning object nor its run-root exceeds <c>2.5m</c> radius when known), else 0f.</summary>
     private static float SmallPropFlag(int i, float rad)
     {
         if (!(rad > 0f && rad <= 2.5f)) return 0f;
@@ -1200,7 +1201,11 @@ public sealed unsafe partial class AlloyRenderer
         if ((uint)part >= (uint)SceneDb.MaxParts) return 0f;
         DbId obj = SceneDb.PartObj[part];
         if (!SceneDb.Objects.Valid(obj)) return 0f;
-        if ((SceneDb.ObjFlags[obj.Index] & (ObjFlag.Tile | ObjFlag.Creature | ObjFlag.Sky)) != 0) return 0f;
+        int oi = obj.Index;
+        if ((SceneDb.ObjFlags[oi] & (ObjFlag.Tile | ObjFlag.Creature | ObjFlag.Sky)) != 0) return 0f;
+        if (SceneDb.ObjSphere[oi].W > 2.5f) return 0f;
+        DbId root = SceneDb.ObjRunRoot[oi];
+        if (SceneDb.Objects.Valid(root) && SceneDb.ObjSphere[root.Index].W > 2.5f) return 0f;
         return CreaturePart(i) ? 0f : 1f;
     }
 

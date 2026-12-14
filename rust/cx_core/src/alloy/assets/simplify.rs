@@ -20,9 +20,12 @@ const MIX: u64 = 0x9E37_79B9_7F4A_7C15;
 const W_BORDER: f64 = 16.0;
 /// Squared-distance weight (per side) for perpendicular penalty planes on 2-sided seam edges.
 const W_SEAM: f64 = 1.0;
-/// Cosine threshold between a border vertex's two incident border edges: smoother than ~32° bend
-/// (`cos <= -0.85`) is classified as `Border`; sharper bends stay `Locked` corners.
+/// Cosine threshold between a border or seam vertex's two incident boundary edges: smoother than ~32° bend
+/// (`cos <= -0.85`) is collapsible; sharper bends stay `Locked` corners.
 const BORDER_CORNER_COS: f64 = -0.85;
+/// Normal dot-product threshold below which two triangles sharing a `pc == 2` seam edge are treated as a
+/// back-to-back double-sided sheet (or razor-sharp fold >= 120°) and locked instead of collapsed as a UV seam.
+const FOLDED_SEAM_DOT: f64 = -0.5;
 
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -385,6 +388,21 @@ impl EdgeTable {
         }
         if self.keys[s] == k { self.counts[s] } else { 0 }
     }
+
+    #[inline]
+    fn find_slot(&self, a: usize, b: usize) -> Option<usize> {
+        let k = Self::key(a, b);
+        let mut s = self.slot(k);
+        while self.keys[s] != u64::MAX && self.keys[s] != k {
+            s = (s + 1) & self.mask;
+        }
+        if self.keys[s] == k { Some(s) } else { None }
+    }
+
+    #[inline]
+    fn capacity(&self) -> usize {
+        self.keys.len()
+    }
 }
 
 #[inline]
@@ -539,9 +557,17 @@ fn classify_and_penalize(
     let mut pos_non_manifold = vec![false; num_pos];
     let mut pos_border = vec![false; num_pos];
     let mut pos_twin_edge = vec![false; num_pos];
+    let mut pos_folded = vec![false; num_pos];
     let mut pos_seam_n0 = vec![usize::MAX; num_pos];
     let mut pos_seam_n1 = vec![usize::MAX; num_pos];
     let mut pos_seam_deg = vec![0u8; num_pos];
+    let mut pos_vert = vec![usize::MAX; num_pos];
+    for (v, &pid) in pos_id.iter().enumerate() {
+        if pid != usize::MAX && pos_vert[pid] == usize::MAX {
+            pos_vert[pid] = v;
+        }
+    }
+    let mut seam_first_n = vec![[f32::NAN; 3]; pos_edges.capacity()];
 
     for tri in idx.chunks_exact(3) {
         let a = tri[0] as usize;
@@ -581,16 +607,34 @@ fn classify_and_penalize(
                         q[v].add_weighted_plane(bp, W_BORDER);
                     }
                 }
-            } else if ic == 1 && pc == 2 {
-                has_seam[u] = true;
-                has_seam[v] = true;
-                record_nbr(&mut pos_seam_n0, &mut pos_seam_n1, &mut pos_seam_deg, pu, pv);
-                record_nbr(&mut pos_seam_n0, &mut pos_seam_n1, &mut pos_seam_deg, pv, pu);
+            } else if pc == 2 {
                 if !pl.is_zero() {
-                    let sp = edge_plane(pos, ox, oy, oz, u, v, pl);
-                    if !sp.is_zero() {
-                        q[u].add_weighted_plane(sp, W_SEAM);
-                        q[v].add_weighted_plane(sp, W_SEAM);
+                    if let Some(slot) = pos_edges.find_slot(pu, pv) {
+                        let prev = seam_first_n[slot];
+                        if prev[0].is_nan() {
+                            seam_first_n[slot] = [pl.nx as f32, pl.ny as f32, pl.nz as f32];
+                        } else {
+                            let dot = (prev[0] as f64) * pl.nx
+                                + (prev[1] as f64) * pl.ny
+                                + (prev[2] as f64) * pl.nz;
+                            if dot <= FOLDED_SEAM_DOT {
+                                pos_folded[pu] = true;
+                                pos_folded[pv] = true;
+                            }
+                        }
+                    }
+                }
+                if ic == 1 {
+                    has_seam[u] = true;
+                    has_seam[v] = true;
+                    record_nbr(&mut pos_seam_n0, &mut pos_seam_n1, &mut pos_seam_deg, pu, pv);
+                    record_nbr(&mut pos_seam_n0, &mut pos_seam_n1, &mut pos_seam_deg, pv, pu);
+                    if !pl.is_zero() {
+                        let sp = edge_plane(pos, ox, oy, oz, u, v, pl);
+                        if !sp.is_zero() {
+                            q[u].add_weighted_plane(sp, W_SEAM);
+                            q[v].add_weighted_plane(sp, W_SEAM);
+                        }
                     }
                 }
             }
@@ -604,7 +648,7 @@ fn classify_and_penalize(
             continue;
         }
         if pos_count[pid] == 1 {
-            if has_non_manifold[v] || has_seam[v] {
+            if has_non_manifold[v] || has_seam[v] || pos_folded[pid] {
                 kind[v] = VertKind::Locked;
             } else if has_border[v] {
                 if border_deg[v] == 2
@@ -621,8 +665,16 @@ fn classify_and_penalize(
             && !pos_non_manifold[pid]
             && !pos_border[pid]
             && !pos_twin_edge[pid]
+            && !pos_folded[pid]
             && pos_seam_deg[pid] == 2
             && twin[v] < vert_count
+            && is_smooth_corner(
+                pos,
+                v,
+                pos_vert[pos_seam_n0[pid]],
+                pos_vert[pos_seam_n1[pid]],
+                BORDER_CORNER_COS,
+            )
         {
             kind[v] = VertKind::Seam;
         } else {
@@ -1916,6 +1968,97 @@ mod tests {
         assert_eq!(et.get(20, 10), 1);
         et.dec(20, 10);
         assert_eq!(et.get(10, 20), 0);
+    }
+
+    #[test]
+    fn double_sided_leaf_cards_do_not_collapse() {
+        // 30 disconnected double-sided leaf cards (15 single-tri + 15 quad cards, front+back with
+        // identical 3D positions and opposite winding), matching NWN foliage geometry.
+        let mut pos = Vec::new();
+        let mut idx = Vec::new();
+        for i in 0..15usize {
+            let x = (i as f32) * 2.0;
+            let b = pos.len() as u16;
+            // Front tri + back tri at same 3 positions (opposite winding).
+            let tri_p = [
+                Vec3 { x, y: 0.0, z: 0.0 },
+                Vec3 { x: x + 1.0, y: 0.0, z: 0.0 },
+                Vec3 { x: x + 0.5, y: 1.0, z: 0.0 },
+            ];
+            pos.extend_from_slice(&tri_p);
+            pos.extend_from_slice(&tri_p);
+            idx.extend_from_slice(&[b, b + 1, b + 2, b + 3, b + 5, b + 4]);
+        }
+        for i in 0..15usize {
+            let x = (i as f32) * 2.0;
+            let b = pos.len() as u16;
+            // Front quad + back quad (split along opposite diagonals too).
+            let quad_p = [
+                Vec3 { x, y: 3.0, z: 0.0 },
+                Vec3 { x: x + 1.0, y: 3.0, z: 0.0 },
+                Vec3 { x: x + 1.0, y: 4.0, z: 0.0 },
+                Vec3 { x, y: 4.0, z: 0.0 },
+            ];
+            pos.extend_from_slice(&quad_p);
+            pos.extend_from_slice(&quad_p);
+            idx.extend_from_slice(&[
+                b, b + 1, b + 2, b, b + 2, b + 3,
+                b + 4, b + 7, b + 5, b + 5, b + 7, b + 6,
+            ]);
+        }
+        for i in 0..15usize {
+            let x = (i as f32) * 2.0;
+            let b = pos.len() as u16;
+            // Shared-vertex back-to-back tri (e.g. e2_oak3: (a,b,c) + (b,a,c) on identical indices).
+            pos.extend_from_slice(&[
+                Vec3 { x, y: 6.0, z: 0.0 },
+                Vec3 { x: x + 1.0, y: 6.0, z: 0.0 },
+                Vec3 { x: x + 0.5, y: 7.0, z: 0.0 },
+            ]);
+            idx.extend_from_slice(&[b, b + 1, b + 2, b + 1, b, b + 2]);
+        }
+        let mut out = vec![0u16; idx.len()];
+        assert_eq!(simplify(&idx, &pos, 10, 0.004, &mut out, 0.35), 0);
+    }
+
+    #[test]
+    fn sharp_uv_seam_corner_stays_locked() {
+        // Two coplanar charts meeting along an L-shaped UV seam:
+        // inner 4x4 chart [0..4]x[0..4] embedded inside an 8x8 sheet [0..8]x[0..8], sharing
+        // seam edges along x=4 (y in 0..4) and y=4 (x in 0..4) meeting at a 90° corner at (4,4).
+        let mut pos = Vec::new();
+        let mut idx = Vec::new();
+        let mut chart = Vec::new();
+        let mut add_quad = |x: usize, y: usize, cid: u8, grid: &mut std::collections::HashMap<(usize, usize, u8), u16>| {
+            let mut get = |gx: usize, gy: usize| -> u16 {
+                *grid.entry((gx, gy, cid)).or_insert_with(|| {
+                    let id = pos.len() as u16;
+                    pos.push(Vec3 { x: gx as f32, y: gy as f32, z: 0.0 });
+                    chart.push(cid);
+                    id
+                })
+            };
+            let v00 = get(x, y);
+            let v10 = get(x + 1, y);
+            let v01 = get(x, y + 1);
+            let v11 = get(x + 1, y + 1);
+            idx.extend_from_slice(&[v00, v10, v11, v00, v11, v01]);
+        };
+        let mut grid = std::collections::HashMap::new();
+        for y in 0..8usize {
+            for x in 0..8usize {
+                let cid = if x < 4 && y < 4 { 0 } else { 1 };
+                add_quad(x, y, cid, &mut grid);
+            }
+        }
+        let mut out = vec![0u16; idx.len()];
+        let got = simplify(&idx, &pos, 12, 0.004, &mut out, 0.35);
+        assert!(got > 0 && got < idx.len(), "flat L-seam sheet should still simplify straight spans");
+        let corner = Vec3 { x: 4.0, y: 4.0, z: 0.0 };
+        assert!(
+            out[..got].iter().any(|&vi| pos[vi as usize] == corner),
+            "90° UV seam corner (4,4) was collapsed"
+        );
     }
 }
 

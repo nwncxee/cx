@@ -16,41 +16,41 @@ internal static unsafe class MipChain
     private static extern int cxrs_mip_has_holes(byte* rgba, nuint rgbaLen);
 
     [DllImport("cxrs")]
-    private static extern int cxrs_mip_build_copy(byte* rgba, nuint rgbaLen, uint w, uint h, byte* chain, nuint chainLen);
+    private static extern int cxrs_mip_build_copy(byte* rgba, nuint rgbaLen, uint w, uint h, byte* chain, nuint chainLen, byte forceCoverage);
 
     [DllImport("cxrs")]
-    private static extern int cxrs_mip_build_inplace(byte* chain, nuint chainLen, uint w, uint h);
+    private static extern int cxrs_mip_build_inplace(byte* chain, nuint chainLen, uint w, uint h, byte forceCoverage);
 
     [DllImport("cxrs")]
-    private static extern int cxrs_mip_rewrite_bc3(byte* chain, nuint chainLen, uint w, uint h, uint levels);
+    private static extern int cxrs_mip_rewrite_bc3(byte* chain, nuint chainLen, uint w, uint h, uint levels, byte forceCoverage);
 
     /// <summary>The texel at column <paramref name="x"/>, row <paramref name="y"/> of a level <paramref name="w"/> wide.</summary>
     internal static int Cell(int w, int x, int y) => y * w + x;
 
     /// <summary>The whole RGBA8 chain of a sheet with holes; null for one with none.</summary>
-    internal static byte[]? Raster(ReadOnlySpan<byte> rgba, int w, int h)
+    internal static byte[]? Raster(ReadOnlySpan<byte> rgba, int w, int h, bool forceCoverage = false)
     {
         if (w <= 0 || h <= 0 || !HasHoles(rgba)) return null;
         long need = TexScan.ChainBytes(w, h, true);
         if (need <= 0) return null;
         var chain = new byte[need];
         fixed (byte* src = rgba, dst = chain)
-            if (cxrs_mip_build_copy(src, (nuint)rgba.Length, (uint)w, (uint)h, dst, (nuint)chain.Length) == 0)
+            if (cxrs_mip_build_copy(src, (nuint)rgba.Length, (uint)w, (uint)h, dst, (nuint)chain.Length, forceCoverage ? (byte)1 : (byte)0) == 0)
                 return null;
         return chain;
     }
 
     /// <summary>The mips of a chain buffer whose level 0 is already in it, rewritten alpha-weighted in place; false
     /// for a sheet with no holes, whose levels the caller fills its own way.</summary>
-    internal static bool Chained(Span<byte> chain, int w, int h)
+    internal static bool Chained(Span<byte> chain, int w, int h, bool forceCoverage = false)
     {
         if (w <= 0 || h <= 0) return false;
         fixed (byte* p = chain)
-            return cxrs_mip_build_inplace(p, (nuint)chain.Length, (uint)w, (uint)h) != 0;
+            return cxrs_mip_build_inplace(p, (nuint)chain.Length, (uint)w, (uint)h, forceCoverage ? (byte)1 : (byte)0) != 0;
     }
 
     /// <summary><see cref="Raster"/> into a native allocation the caller frees; null for a sheet with no holes.</summary>
-    internal static byte* RasterNative(ReadOnlySpan<byte> rgba, int w, int h, out long bytes)
+    internal static byte* RasterNative(ReadOnlySpan<byte> rgba, int w, int h, out long bytes, bool forceCoverage = false)
     {
         bytes = 0;
         if (w <= 0 || h <= 0 || !HasHoles(rgba)) return null;
@@ -60,7 +60,7 @@ internal static unsafe class MipChain
         chain.Take(checked((int)bytes));
         int ok;
         fixed (byte* src = rgba)
-            ok = cxrs_mip_build_copy(src, (nuint)rgba.Length, (uint)w, (uint)h, chain.Pointer, (nuint)bytes);
+            ok = cxrs_mip_build_copy(src, (nuint)rgba.Length, (uint)w, (uint)h, chain.Pointer, (nuint)bytes, forceCoverage ? (byte)1 : (byte)0);
         if (ok == 0) { chain.Free(); bytes = 0; return null; }
         return chain.Pointer;
     }
@@ -144,12 +144,13 @@ internal static unsafe class MipChain
     }
 
     /// <summary>A stored BC3 chain with holes, its mips rewritten in place and its level 0 blocks kept; false when it
-    /// stays as stored: no mips, no holes, or another format.</summary>
-    internal static bool Dds(Span<byte> chain, int w, int h, int levels, DdsReader.Fmt f)
+    /// stays as stored: no mips, no holes, or another format. Non-punchthrough soft-alpha chains rewrite only RGB,
+    /// leaving stored BC3 alpha blocks untouched.</summary>
+    internal static bool Dds(Span<byte> chain, int w, int h, int levels, DdsReader.Fmt f, bool forceCoverage = false)
     {
         if (levels < 2 || f != DdsReader.Fmt.Bc3 || w <= 0 || h <= 0) return false;
         fixed (byte* p = chain)
-            return cxrs_mip_rewrite_bc3(p, (nuint)chain.Length, (uint)w, (uint)h, (uint)levels) != 0;
+            return cxrs_mip_rewrite_bc3(p, (nuint)chain.Length, (uint)w, (uint)h, (uint)levels, forceCoverage ? (byte)1 : (byte)0) != 0;
     }
 
     /// <summary>Does any texel fall at or under the cut? What makes a chain worth rebuilding.</summary>
@@ -198,6 +199,9 @@ internal static unsafe class MipChain
         byte gradA = gradedChain == null ? (byte)0 : MemoryMarshal.Cast<byte, Rgba8>(gradedChain.AsSpan())[lvl1].A;
         check.Expect(binA != 64, $"binary alpha: the level under reads the box mean {binA}, so no coverage was held");
         check.Expect(gradA == 101, $"fractional alpha: the level under reads {gradA}, not the box mean 101 -- its opacity was rescaled");
+        byte[]? punchChain = Raster(soft, 8, 8, forceCoverage: true);
+        byte punchA = punchChain == null ? (byte)0 : MemoryMarshal.Cast<byte, Rgba8>(punchChain.AsSpan())[lvl1].A;
+        check.Expect(punchA != 101, $"punchthrough soft alpha: the level under reads {punchA}, not rescaled off box mean 101");
         stone.CopyTo(buf.AsSpan());
         check.Expect(!Chained(buf, 8, 8), "an opaque sheet's chain was rebuilt");
         check.Expect(!Chained(leaf, 8, 8), "a buffer holding level 0 alone was treated as a whole chain");

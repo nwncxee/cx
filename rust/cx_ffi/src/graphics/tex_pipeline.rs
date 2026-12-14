@@ -249,6 +249,7 @@ pub unsafe extern "C" fn cxrs_mip_build_copy(
     h: u32,
     chain: *mut u8,
     chain_len: usize,
+    force_coverage: u8,
 ) -> i32 {
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
         return 0;
@@ -263,7 +264,7 @@ pub unsafe extern "C" fn cxrs_mip_build_copy(
         return 0;
     }
     dst[..top_bytes].copy_from_slice(&src[..top_bytes]);
-    i32::from(mip_chain::build_cutout_chain_inplace(dst, w, h))
+    i32::from(mip_chain::build_cutout_chain_inplace_mode(dst, w, h, force_coverage != 0) != 0)
 }
 
 /// Build the full cutout mip chain in place (level 0 already at front of `chain`).
@@ -277,9 +278,10 @@ pub unsafe extern "C" fn cxrs_mip_build_inplace(
     chain_len: usize,
     w: u32,
     h: u32,
+    force_coverage: u8,
 ) -> i32 {
     let dst = unsafe { bytes_from_raw_mut(chain, chain_len) };
-    i32::from(mip_chain::build_cutout_chain_inplace(dst, w, h))
+    i32::from(mip_chain::build_cutout_chain_inplace_mode(dst, w, h, force_coverage != 0) != 0)
 }
 
 /// Rewrite levels `1..levels` of a stored BC3 mip chain in place when level 0 has alpha holes.
@@ -294,9 +296,10 @@ pub unsafe extern "C" fn cxrs_mip_rewrite_bc3(
     w: u32,
     h: u32,
     levels: u32,
+    force_coverage: u8,
 ) -> i32 {
     let dst = unsafe { bytes_from_raw_mut(chain, chain_len) };
-    i32::from(bcn::rewrite_bc3_mips(dst, w, h, levels))
+    i32::from(bcn::rewrite_bc3_mips_opts(dst, w, h, levels, force_coverage != 0))
 }
 
 /// Widen RGB (`bpp == 3`) or copy RGBA (`bpp == 4`) into `dst` (RGBA8).
@@ -442,7 +445,7 @@ mod tests {
         let total = cxrs_mip_chain_bytes(4, 4, 1) as usize;
         let mut chain = vec![0u8; total];
         let ok_m = unsafe {
-            cxrs_mip_build_copy(rgba.as_ptr(), rgba.len(), 4, 4, chain.as_mut_ptr(), chain.len())
+            cxrs_mip_build_copy(rgba.as_ptr(), rgba.len(), 4, 4, chain.as_mut_ptr(), chain.len(), 0)
         };
         assert_eq!(ok_m, 1);
         assert_eq!(unsafe { cxrs_mip_has_holes(rgba.as_ptr(), rgba.len()) }, 1);

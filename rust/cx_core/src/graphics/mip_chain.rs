@@ -860,21 +860,29 @@ pub fn build_mips_in_chain(chain: &mut [u8], layout: &ChainLayout) {
 /// Build the full cutout mip chain in place (level 0 already sits at `chain[0 .. w*h*4]`).
 ///
 /// Mirrors `MipChain.Chained` + `MipChain.Build`:
-/// - Returns `false` (leaving `chain` untouched) if dimensions are invalid, buffer is too short,
+/// - Returns `0` (leaving `chain` untouched) if dimensions are invalid, buffer is too short,
 ///   or level 0 has no holes (`A <= 51`).
 /// - Otherwise builds alpha-weighted mips, fills hole RGB from coarser levels top-down, and
-///   rescales alpha coverage on levels `1..levels` when level 0 has binary alpha.
+///   rescales alpha coverage on levels `1..levels` when `force_coverage` is set (e.g. `.txi`
+///   `blending punchthrough`) or level 0 has binary alpha.
+/// - Returns `2` when alpha coverage was rescaled (`keep_coverage_slice`), or `1` when only
+///   alpha-weighted RGB + hole fill ran (box-filtered alpha).
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ret =>
     ensures
         final(chain).len() == old(chain).len(),
 ))]
-pub fn build_cutout_chain_inplace(chain: &mut [u8], w: u32, h: u32) -> bool {
+pub fn build_cutout_chain_inplace_mode(
+    chain: &mut [u8],
+    w: u32,
+    h: u32,
+    force_coverage: bool,
+) -> u8 {
     if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
-        return false;
+        return 0;
     }
     let layout = chain_layout(w, h, true, MAX_LEVELS);
     if layout.levels == 0 || layout.total > (chain.len() as u64) {
-        return false;
+        return 0;
     }
     #[cfg(verus_keep_ghost)]
     proof! {
@@ -883,10 +891,10 @@ pub fn build_cutout_chain_inplace(chain: &mut [u8], w: u32, h: u32) -> bool {
     let top_texels: u32 = w * h;
     let top_bytes: usize = (top_texels as usize) * BPP;
     if !has_holes(&chain[0..top_bytes]) {
-        return false;
+        return 0;
     }
     let (kept, soft) = count_top_alpha(&chain[0..top_bytes]);
-    let binary = !is_soft(soft as u64, top_texels as u64);
+    let keep_cov = force_coverage || !is_soft(soft as u64, top_texels as u64);
 
     build_mips_in_chain(chain, &layout);
 
@@ -928,7 +936,7 @@ pub fn build_cutout_chain_inplace(chain: &mut [u8], w: u32, h: u32) -> bool {
         }
     }
 
-    if binary && levels >= 2 {
+    if keep_cov && levels >= 2 {
         let mut l: usize = 1;
         while l < levels {
             #[cfg(verus_keep_ghost)]
@@ -963,9 +971,19 @@ pub fn build_cutout_chain_inplace(chain: &mut [u8], w: u32, h: u32) -> bool {
             keep_coverage_slice(chain, off, level_texels as usize, want);
             l += 1;
         }
+        return 2;
     }
 
-    true
+    1
+}
+
+/// Build the full cutout mip chain in place with default binary-alpha coverage preservation.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ret =>
+    ensures
+        final(chain).len() == old(chain).len(),
+))]
+pub fn build_cutout_chain_inplace(chain: &mut [u8], w: u32, h: u32) -> bool {
+    build_cutout_chain_inplace_mode(chain, w, h, false) != 0
 }
 
 #[cfg(test)]
@@ -1026,6 +1044,11 @@ mod tests {
 
         assert!(build_cutout_chain_inplace(&mut soft, 8, 8));
         assert_eq!(soft[64 * 4 + 3], 101); // fractional alpha kept box mean
+
+        let mut punch = leaf.clone();
+        punch[4..8].copy_from_slice(&[10, 20, 30, 150]);
+        assert_eq!(build_cutout_chain_inplace_mode(&mut punch, 8, 8, true), 2);
+        assert_ne!(punch[64 * 4 + 3], 101); // punchthrough forces coverage rescale even with soft edge
 
         let mut stone = vec![0u8; total];
         for i in 0..64 {

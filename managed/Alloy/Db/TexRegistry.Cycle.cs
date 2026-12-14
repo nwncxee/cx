@@ -101,6 +101,7 @@ internal static unsafe partial class TexRegistry
     private static void TxiMaterial(int i, string? txi, Job j)
     {
         ParseTxi(txi, out byte blend, out bool decal, out j.GridX, out j.GridY, out j.Cycle, out j.Fps, out j.DataTexture);
+        j.Punchthrough = blend == TxiBlendPunchthrough;
         ParseArturo(txi, out j.Arturo);
         lock (_lock)
         {
