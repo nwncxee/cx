@@ -74,6 +74,11 @@ public sealed class Clock
         check.Expect(fired == 1, "a second set did not restart the alarm");
         c.Step(1);
         check.Expect(fired == 2, $"a restarted alarm fired {fired - 1} times at its new due time, not once");
+        a.Set(100);
+        c.Step(50);
+        a.Cancel();
+        c.Step(500);
+        check.Expect(fired == 2, $"a cancelled alarm did not fire ({fired} times)");
         check.Expect(System.Name == "the system clock" && c.Name == "a stepped clock", "the clocks' names in cx.log");
         log.Info(check.Ok ? "Clock.SelfCheck: passed" : "Clock.SelfCheck: FAILED");
     }
@@ -100,6 +105,13 @@ public sealed class Clock
         {
             if (_timer != null) _timer.Change(ms, Timeout.Infinite);
             else DueAt = _clock.NowMs + ms;
+        }
+
+        /// <summary>Disarm any pending fire on this alarm.</summary>
+        public void Cancel()
+        {
+            if (_timer != null) _timer.Change(Timeout.Infinite, Timeout.Infinite);
+            else DueAt = long.MaxValue;
         }
     }
 }

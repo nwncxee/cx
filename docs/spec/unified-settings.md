@@ -205,8 +205,8 @@ Ceiling: the day two knobs must flip together, that pair becomes one `Knob<T>` w
   with **no legacy read** of the flat name.
 - **Restart rows** show `V` with the `↻ restart` badge, amber when `V != Boot`.
 - **Retired:** `cx-camera/chat/combattext/dialog/nameplate/quickbar/ui.cfg` writers and their
-  `ToText`/`Parse` round-trips; `ConfigFile.Load/Save/Baseline`. Surviving: `ForEachPair`,
-  `ReadTextNow`, `ReadPath` (the #530 `sowx.cfg` fallback), `Ready` (HotkeyStore's gate).
+  `ToText`/`Parse` round-trips; `ConfigFile.Load/Save/Baseline/ReadPath`. Surviving: `ForEachPair`,
+  `ReadTextNow`, `Ready` (HotkeyStore's gate).
   `cx-hotkeys.cfg` keeps exactly the `[token=hex]` consent sections.
 - No migration code: there are no users yet.
 

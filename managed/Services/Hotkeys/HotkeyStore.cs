@@ -48,8 +48,7 @@ public static class HotkeyStore
         string text = "";
         try
         {
-            string readPath = ConfigFile.ReadPath("cx-hotkeys.cfg", log);
-            if (File.Exists(readPath)) text = File.ReadAllText(readPath);
+            if (File.Exists(Path)) text = File.ReadAllText(Path);
         }
         catch (Exception e) { log.Info($"HotkeyStore: load failed: {e.Message}"); }
 

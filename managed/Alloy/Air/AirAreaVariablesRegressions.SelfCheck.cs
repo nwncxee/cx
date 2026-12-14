@@ -18,7 +18,7 @@ internal static class AirAreaVariablesRegressions
         using var switches = AirFixture.Switches.Force();
         foreach (var t in new Action<Checker>[]
                  {
-                     HoldOffWaits, HoldOnWaits, OwnUnderHold, OwnLive, HeldPlaces, AutoReadsArea, MasterGreyed, DustRange, DetailLadder,
+                     HoldOffWaits, HoldOnWaits, HoldReleasedLive, OwnUnderHold, OwnLive, HeldPlaces, AutoReadsArea, MasterGreyed, DustRange, DetailLadder,
                  })
         {
             t(check);
@@ -66,6 +66,20 @@ internal static class AirAreaVariablesRegressions
         Hold((Air.Enabled.Key, "1"));
         float standing = After(3f), again = Entered();
         check.Expect(standing == 0f && again > 0f, $"a mid-area hold on: {standing:F3} m standing, {again:F3} m at the next entry (want none, some)");
+    }
+
+    // Given a crypt entered under a hold of the Air switch off while the player's own switch is on
+    // When that hold is released mid-area
+    // Then the player's own switch takes effect live instead of staying stuck off until area exit.
+    private static void HoldReleasedLive(Checker check)
+    {
+        Air.Enabled.V = true;
+        Hold((Air.Enabled.Key, "0"));
+        float held = Entered();
+        Unhold();
+        float released = After(3f);
+        check.Expect(held == 0f && released > 0f && Air.Enabled.V,
+            $"a released entry hold: {held:F3} m while held, {released:F3} m after release, switch {Air.Enabled.V} (want none, some, on)");
     }
 
     // Given a crypt entered under a hold of the Air switch off

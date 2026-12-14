@@ -80,9 +80,19 @@ internal static partial class FluidWater
         Water.Enabled.SetTransient(true);
         Water.Fluid.SetTransient(false);
         check.Expect(!Active && !SplashesActive, "Active and SplashesActive are false while water.fluid is off");
+        check.Expect(Water.Splashes.ShowIf != null && !Water.Splashes.ShowIf()
+                  && Water.WetLens.ShowIf != null && !Water.WetLens.ShowIf()
+                  && Water.FluidQuality.ShowIf != null && !Water.FluidQuality.ShowIf()
+                  && Water.Caustics.ShowIf != null && !Water.Caustics.ShowIf()
+                  && Water.Foam.ShowIf != null && !Water.Foam.ShowIf()
+                  && Water.Clarity.ShowIf != null && !Water.Clarity.ShowIf(),
+            "fluid-dependent water controls stay hidden while water.fluid is off");
         Water.Fluid.SetTransient(true);
         Water.Splashes.SetTransient(true);
         check.Expect(Active && SplashesActive, "Active and SplashesActive turn on live");
+        check.Expect(Water.Splashes.ShowIf!() && Water.WetLens.ShowIf!() && Water.FluidQuality.ShowIf!()
+                  && Water.Caustics.ShowIf!() && Water.Foam.ShowIf!() && Water.Clarity.ShowIf!(),
+            "fluid-dependent water controls become visible when water.fluid is on");
         Water.Splashes.SetTransient(false);
         check.Expect(Active && !SplashesActive, "water.splashes toggles live independently");
         Water.Enabled.SetTransient(false);
