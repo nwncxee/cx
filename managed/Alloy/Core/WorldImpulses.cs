@@ -19,7 +19,7 @@ internal struct ImpVec4x8
 [StructLayout(LayoutKind.Sequential)]
 internal struct ImpulseBlock
 {
-    public Int4 Counts;         // x = waveCount, y = wakeCount, z = prevWaveCount, w = flags (bit 0 = airWavesOn)
+    public Int4 Counts;         // x = waveCount, y = wakeCount, z = prevWaveCount, w = flags (bit 0 = airWavesOn, bits 8..15 = walkerWakeMask)
     public Vector4 Scale;       // x = master, y = grass, z = water, w = weather/fog
     public ImpVec4x8 WavePos;
     public ImpVec4x8 WaveParam;

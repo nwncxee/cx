@@ -304,10 +304,15 @@ public static unsafe partial class DbAnim
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static bool IsRootCreature(int i)
+        => (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && !Grafted(i)
+        && SceneDb.ObjAttachTo[i].IsNull && SceneDb.RiderParent(i).IsNull;
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool NeedsActive(int i)
         => !Idle(i)
         || ((SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0 && SceneDb.ObjSeamPrevPos[i] != SceneDb.ObjWorld[i].Translation)
-        || ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && !Grafted(i) && SceneDb.ObjMistPrev[i] != SceneDb.ObjWorld[i].Translation);
+        || (IsRootCreature(i) && SceneDb.ObjMistPrev[i] != SceneDb.ObjWorld[i].Translation);
 
     private static void ActivePollDirty()
     {
@@ -613,11 +618,12 @@ public static unsafe partial class DbAnim
         _gusts++;
     }
 
-    /// <summary>A creature that moved since its last step parts the ground mist and the air's dust, wind-enabled or not.
+    /// <summary>A root creature that moved since its last step parts the ground mist and the air's dust, wind-enabled or not.
+    /// Attached creature pieces (heads, helmets, cloaks, robes, VFXes) are skipped so they never emit extra wakes at head height.
     /// Hot, once per member per frame.</summary>
     internal static void MovedMist(int i)
     {
-        if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) == 0 || Grafted(i)) return;
+        if (!IsRootCreature(i)) return;
         Vector3 now = SceneDb.ObjWorld[i].Translation, was = SceneDb.ObjMistPrev[i];
         SceneDb.ObjMistPrev[i] = now;
         if (was == now) return;

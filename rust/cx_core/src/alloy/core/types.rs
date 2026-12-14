@@ -109,6 +109,13 @@ pub const WAKE_KIND_PROJECTILE: u8 = 1;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const WAKE_KIND_COMBAT: u8 = 2;
 
+/// `ImpulseBlockRaw.counts[3]` flag bits (`uImpCounts.w` in `cx_impulses.glsl`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const IMP_FLAG_AIR_WAVES: i32 = 1;
+/// Bit shift in `uImpCounts.w` for the 8-bit walker-wake mask (bit `8 + n` = packed wake `n` is a walker).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const IMP_FLAG_WALKER_WAKE_SHIFT: u32 = 8;
+
 /// `WorldImpulses.Frame` decision codes.
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const IMP_FRAME_SKIP: u8 = 0;

@@ -265,7 +265,7 @@ public static unsafe partial class DbAnim
         if (_vt[i]) ObjectBridge.ObjectVisualAdjust?.Invoke(SceneDb.Objects.IdAt(i), ref pos, ref rot, ref scale, out lerping);
         _vtLerp[i] = lerping;
         SceneDb.ObjWorld[i] = Build(scale * attach, rot, pos);
-        if (lerping || ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0 && !Grafted(i))
+        if (lerping || IsRootCreature(i)
             || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Wind) != 0)
             ActiveAdd(i);
         if (!(attach > 1e-3f) && Grafted(i)) VanishedGraft(i, attach);

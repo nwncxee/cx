@@ -5,7 +5,7 @@
 #define CX_IMPULSES_BLOCK
 layout(std140, binding = 5) uniform CxImpulses
 {
-    ivec4 uImpCounts;            // x = waveCount, y = wakeCount, z = prevWaveCount, w = flags (bit 0 = airWavesOn)
+    ivec4 uImpCounts;            // x = waveCount, y = wakeCount, z = prevWaveCount, w = flags (bit 0 = airWavesOn, bits 8..15 = walkerWakeMask)
     vec4  uImpScale;             // x = master, y = grass, z = water, w = weather/fog
     vec4  uImpWavePos[8];        // xyz = center, w = current expanding front radius (rFront)
     vec4  uImpWaveParam[8];      // x = targetR, y = cavity [0..1], z = crest [0..1], w = angular seed
@@ -161,11 +161,16 @@ float CxImpWaterRipple(vec3 pos)
     return clamp(h, -0.18, 0.18);
 }
 
-/// 3D displacement offset (metres) applied to falling rain drops and snow flakes near shockwaves and wakes.
+/// 3D displacement offset (metres) applied to falling rain drops and snow flakes near shockwaves and
+/// non-walker wakes (projectiles and combat); walking-creature wakes are ignored so player movement
+/// never repels precipitation.
 vec3 CxImpWeatherDisplace(vec3 pos, bool isSnow)
 {
     float gain = uImpScale.w;
-    if (gain <= 0.0 || (uImpCounts.x == 0 && uImpCounts.y == 0)) return vec3(0.0);
+    uint wakeCount = uint(clamp(uImpCounts.y, 0, 8));
+    uint walkerMask = (uint(uImpCounts.w) >> 8u) & 0xFFu;
+    uint weatherWakes = ((1u << wakeCount) - 1u) & ~walkerMask;
+    if (gain <= 0.0 || (uImpCounts.x <= 0 && weatherWakes == 0u)) return vec3(0.0);
     float scale = gain * (isSnow ? 1.45 : 0.85);
     vec3 disp = vec3(0.0);
     for (int i = 0; i < uImpCounts.x; i++)
@@ -187,23 +192,27 @@ vec3 CxImpWeatherDisplace(vec3 pos, bool isSnow)
         disp.xy += (radial * 1.45 + tang * (0.35 * sin(pm.w + dist))) * m;
         disp.z += 0.45 * m;
     }
-    for (int i = 0; i < uImpCounts.y; i++)
+    if (weatherWakes != 0u)
     {
-        vec4 ws = uImpWakeStart[i];
-        vec4 we = uImpWakeEnd[i];
-        vec3 seg = we.xyz - ws.xyz;
-        float segLen2 = dot(seg, seg);
-        float tProj = segLen2 > 1e-6 ? clamp(dot(pos - ws.xyz, seg) / segLen2, 0.0, 1.0) : 1.0;
-        vec3 closest = mix(ws.xyz, we.xyz, tProj);
-        vec3 off = pos - closest;
-        float outer = ws.w + 1.0;
-        float d2 = dot(off, off);
-        if (d2 >= outer * outer) continue;
-        float dist = sqrt(max(d2, 1e-8));
-        float m = (1.0 - dist / outer);
-        m = m * m * we.w * scale * 0.65;
-        vec3 radial = dist > 1e-3 ? off / dist : vec3(0.0, 0.0, 1.0);
-        disp += radial * m;
+        for (int i = 0; i < int(wakeCount); i++)
+        {
+            if ((weatherWakes & (1u << uint(i))) == 0u) continue;
+            vec4 ws = uImpWakeStart[i];
+            vec4 we = uImpWakeEnd[i];
+            vec3 seg = we.xyz - ws.xyz;
+            float segLen2 = dot(seg, seg);
+            float tProj = segLen2 > 1e-6 ? clamp(dot(pos - ws.xyz, seg) / segLen2, 0.0, 1.0) : 1.0;
+            vec3 closest = mix(ws.xyz, we.xyz, tProj);
+            vec3 off = pos - closest;
+            float outer = ws.w + 1.0;
+            float d2 = dot(off, off);
+            if (d2 >= outer * outer) continue;
+            float dist = sqrt(max(d2, 1e-8));
+            float m = (1.0 - dist / outer);
+            m = m * m * we.w * scale * 0.65;
+            vec3 radial = dist > 1e-3 ? off / dist : vec3(0.0, 0.0, 1.0);
+            disp += radial * m;
+        }
     }
     return disp;
 }

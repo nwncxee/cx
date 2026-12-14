@@ -299,11 +299,27 @@ internal static unsafe partial class EmitterSim
         if ((uint)e.Part < (uint)SceneDb.MaxParts) SceneDb.PartDetonate[e.Part] = 0;
     }
 
+    /// <summary>True when <paramref name="part"/> belongs to a creature or an attachment riding one (such as a VFX hat or headmodel).</summary>
+    private static bool IsOnCreature(int part)
+    {
+        if ((uint)part >= (uint)SceneDb.MaxParts) return false;
+        DbId obj = SceneDb.PartObj[part];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        int o = obj.Index;
+        if ((SceneDb.ObjFlags[o] & ObjFlag.Creature) != 0) return true;
+        DbId root = SceneDb.ObjRunRoot[o];
+        if (SceneDb.Objects.Valid(root) && (SceneDb.ObjFlags[root.Index] & ObjFlag.Creature) != 0) return true;
+        DbId rider = SceneDb.RiderParent(o);
+        return SceneDb.Objects.Valid(rider) && (SceneDb.ObjFlags[rider.Index] & ObjFlag.Creature) != 0;
+    }
+
     /// <summary>True when an Explosion emitter belongs to a traveling projectile (<c>vpr_*</c> or sustained fast motion)
-    /// rather than a stationary detonation or one-frame spawn jump; projectiles carve a slipstream wake instead of a blast shockwave.</summary>
+    /// rather than a stationary detonation, a creature-attached VFX, or a one-frame spawn jump; projectiles carve a
+    /// slipstream wake instead of a blast shockwave.</summary>
     private static bool IsProjectileBlast(in Emitter e, out ModelDef? model)
     {
         model = (uint)e.Part < (uint)SceneDb.MaxParts ? SceneDb.PartModel[e.Part] : null;
+        if (IsOnCreature(e.Part)) return false;
         if (model != null && model.Name.StartsWith("vpr_", StringComparison.OrdinalIgnoreCase)) return true;
         return e.M.FastSteps >= 2;
     }

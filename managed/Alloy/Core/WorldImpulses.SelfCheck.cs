@@ -111,7 +111,47 @@ internal static partial class WorldImpulses
             for (int i = 0; i < 12; i++) Blast(new Vector3(-60f + i * 12f, 0f, 0f), 5f);
             check.Expect(ActiveWaveCount == MaxSlots, $"wave ring buffer caps at MaxSlots={MaxSlots} (got {ActiveWaveCount})");
 
-            // 5. Combat hits (light vs heavy/crit) and weapon swings.
+            // 5. Combat hits (light vs heavy/crit), weapon swings, and walker-wake bitmask packing.
+            Reset();
+            WalkerWake(new Vector3(-15f, 0f, 0f), new Vector3(-14.2f, 0f, 0f));
+            ProjectileWake(new Vector3(-8f, 0f, 0f), new Vector3(-6.5f, 0f, 0f), new Vector3(1f, 0.5f, 0.1f));
+            CombatHit(new Vector3(2f, 3f, 0f), Vector2.UnitX, 0.3f);
+            PackBlock(out ImpulseBlock bWakeMask);
+            int walkerBits = (bWakeMask.Counts.W >> 8) & 0xFF;
+            check.Expect(bWakeMask.Counts.Y == 3 && (bWakeMask.Counts.W & 1) == 0 && walkerBits == 0b001,
+                $"PackBlock marks only walker wake slots in Counts.W bits 8..15 (wakes={bWakeMask.Counts.Y}, flags=0x{bWakeMask.Counts.W:X})");
+
+            // 5b. Attached creature pieces (head/helmet/cloak/VFX carrying ObjFlag.Creature) must not emit walker wakes.
+            Reset();
+            DbId body = SceneDb.Objects.Alloc();
+            DbId hat = SceneDb.Objects.Alloc();
+            try
+            {
+                DbFeed.InitObject(body.Index);
+                DbFeed.InitObject(hat.Index);
+                SceneDb.ObjFlags[body.Index] = ObjFlag.Creature;
+                SceneDb.ObjFlags[hat.Index] = ObjFlag.Creature;
+                SceneDb.SetAttachTo(hat.Index, body);
+                SceneDb.ObjMistPrev[hat.Index] = new Vector3(0f, 0f, 1.7f);
+                SceneDb.ObjWorld[hat.Index] = Matrix4x4.CreateTranslation(0.4f, 0f, 1.7f);
+                DbAnim.MovedMist(hat.Index);
+                int hatWakes = ActiveWakeCount;
+                SceneDb.ObjMistPrev[body.Index] = new Vector3(0f, 0f, 0f);
+                SceneDb.ObjWorld[body.Index] = Matrix4x4.CreateTranslation(0.4f, 0f, 0f);
+                DbAnim.MovedMist(body.Index);
+                int bodyWakes = ActiveWakeCount;
+                check.Expect(hatWakes == 0 && bodyWakes == 1,
+                    $"DbAnim.MovedMist skips attached creature children (hatWakes={hatWakes}, rootWakes={bodyWakes})");
+            }
+            finally
+            {
+                SceneDb.SetAttachTo(hat.Index, default);
+                SceneDb.ObjFlags[hat.Index] = 0;
+                SceneDb.ObjFlags[body.Index] = 0;
+                SceneDb.Objects.Free(hat);
+                SceneDb.Objects.Free(body);
+            }
+
             Reset();
             CombatHit(new Vector3(2f, 3f, 0f), Vector2.UnitX, 0.3f);
             int lightWaves = ActiveWaveCount, lightWakes = ActiveWakeCount;

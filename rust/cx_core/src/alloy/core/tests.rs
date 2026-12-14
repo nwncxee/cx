@@ -470,3 +470,80 @@ fn world_impulses_coalescing_eviction_combat_and_frame_edges() {
     assert_eq!(ac_imp_count_live(&imp.live), 0);
     assert_eq!(ac_imp_count_live(&imp.wake_live), 0);
 }
+
+#[test]
+fn world_impulses_pack_block_marks_only_walker_wakes_across_slot_gaps() {
+    let mut imp = WorldImpulsesCore::new();
+
+    // Slot 0: short-lived combat wake (will expire to create a slot gap).
+    assert!(imp.add_wake(
+        true,
+        [0.0, 0.0, 0.0],
+        [0.5, 0.0, 0.0],
+        0.85,
+        0.25,
+        [0.0; 3],
+        0.35,
+        0.5,
+        WAKE_KIND_COMBAT,
+        4.0,
+    ));
+    // Slot 1: walker wake.
+    assert!(imp.add_wake(
+        true,
+        [10.0, 0.0, 0.0],
+        [10.8, 0.0, 0.0],
+        0.90,
+        1.85,
+        [0.0; 3],
+        0.35,
+        0.65,
+        WAKE_KIND_WALKER,
+        4.0,
+    ));
+    // Slot 2: projectile wake.
+    assert!(imp.add_wake(
+        true,
+        [20.0, 0.0, 0.0],
+        [21.5, 0.0, 0.0],
+        1.35,
+        1.15,
+        [1.0, 0.4, 0.1],
+        0.75,
+        1.0,
+        WAKE_KIND_PROJECTILE,
+        6.0,
+    ));
+    // Slot 3: second walker wake.
+    assert!(imp.add_wake(
+        true,
+        [30.0, 0.0, 0.0],
+        [30.9, 0.0, 0.0],
+        0.90,
+        1.85,
+        [0.0; 3],
+        0.35,
+        0.65,
+        WAKE_KIND_WALKER,
+        4.0,
+    ));
+
+    // Expire slot 0 so packed indices shift: packed 0 = slot 1 (walker), 1 = slot 2 (proj), 2 = slot 3 (walker).
+    imp.step(true, 0.30);
+
+    let blk_air_off = imp.pack_block(true, 1.0, 1.0, 1.0, 1.0, false);
+    assert_eq!(blk_air_off.counts[1], 3);
+    assert_eq!(blk_air_off.counts[3] & IMP_FLAG_AIR_WAVES, 0);
+    assert_eq!(
+        (blk_air_off.counts[3] >> IMP_FLAG_WALKER_WAKE_SHIFT) & 0xFF,
+        0b0000_0101
+    );
+
+    let blk_air_on = imp.pack_block(true, 1.0, 1.0, 1.0, 1.0, true);
+    assert_eq!(blk_air_on.counts[1], 3);
+    assert_eq!(blk_air_on.counts[3] & IMP_FLAG_AIR_WAVES, IMP_FLAG_AIR_WAVES);
+    assert_eq!(
+        (blk_air_on.counts[3] >> IMP_FLAG_WALKER_WAKE_SHIFT) & 0xFF,
+        0b0000_0101
+    );
+}
