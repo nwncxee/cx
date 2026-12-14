@@ -60,6 +60,13 @@ internal static partial class MeshChart
               && upgradedV4.OutVerts == cube.OutVerts && upgradedV4.Out0N == cube.Out0N
               && upgradedV4.Out1N == 0 && upgradedV4.Out2N == 0,
               "a v4 chart file did not keep its cached xatlas chart while clearing stale LOD runs");
+            byte[] v5 = (byte[])blob.Clone(); BitConverter.GetBytes(5).CopyTo(v5, 4);
+            var upgradedV5 = Cube(4);
+            upgradedV5.Content = ContentKey(upgradedV5);
+            check.Expect(Deserialize(v5, upgradedV5, out bool v5Lods) == null && !v5Lods
+              && upgradedV5.OutVerts == cube.OutVerts && upgradedV5.Out0N == cube.Out0N
+              && upgradedV5.Out1N == 0 && upgradedV5.Out2N == 0,
+              "a v5 chart file did not keep its cached xatlas chart while clearing stale LOD runs");
             byte[] v1 = (byte[])blob.Clone(); BitConverter.GetBytes(1).CopyTo(v1, 4);
             check.Expect(Deserialize(v1, fresh) == "version", "a v1 file is not refused as 'version'");
             byte[] old = (byte[])blob.Clone(); BitConverter.GetBytes(LedgerVersion + 1).CopyTo(old, 4);

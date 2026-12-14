@@ -164,6 +164,7 @@ internal static unsafe partial class MeshChart
         internal float[] ChartUv = Array.Empty<float>();
         internal ushort[] Out0 = Array.Empty<ushort>(), Out1 = Array.Empty<ushort>(), Out2 = Array.Empty<ushort>();
         internal Vector3[] OutPos = Array.Empty<Vector3>();
+        internal Vector2[] OutUv = Array.Empty<Vector2>();
         /// <summary>Positions rebased to the mesh's min corner and quantised to <see cref="Grid"/> -- what the
         /// content key and xatlas see. Tile geometry arrives in WORLD space, so without the rebase every placement
         /// of one tile model is its own content; a chart is translation-invariant, so the rebased mesh's chart is
@@ -295,6 +296,7 @@ internal static unsafe partial class MeshChart
     private static void Grow(ref ushort[] a, int n) { if (a.Length < n) a = new ushort[n]; }
     private static void Grow(ref float[] a, int n) { if (a.Length < n) a = new float[n]; }
     private static void Grow(ref Vector3[] a, int n) { if (a.Length < n) a = new Vector3[n]; }
+    private static void Grow(ref Vector2[] a, int n) { if (a.Length < n) a = new Vector2[n]; }
 
     /// <summary>A worker: content key, ledger probe, xatlas on a miss, then the two LOD runs over the charted mesh.
     /// No GL and no engine memory -- everything it reads was copied at the offer, and its only calls out are xatlas
@@ -457,17 +459,24 @@ internal static unsafe partial class MeshChart
         finally { cx_chart_free(&r); }
     }
 
-    /// <summary>The charted vertices' rebased positions, gathered through the chart's cross-reference, for the
-    /// simplifier. Using <see cref="Job.Local"/> keeps generated LOD runs translation-invariant across placements.</summary>
+    /// <summary>The charted vertices' rebased positions (and diffuse UVs when present), gathered through the chart's
+    /// cross-reference, for the simplifier. Using <see cref="Job.Local"/> keeps generated LOD runs
+    /// translation-invariant across placements.</summary>
     private static void Expand(Job j)
     {
         Grow(ref j.OutPos, j.OutVerts);
         ReadOnlySpan<Vector3> src = MemoryMarshal.Cast<float, Vector3>(j.Local.AsSpan(0, j.VertCount * 3));
         for (int i = 0; i < j.OutVerts; i++) j.OutPos[i] = src[j.Xref[i]];
+        if (j.HasUv)
+        {
+            Grow(ref j.OutUv, j.OutVerts);
+            ReadOnlySpan<Vector2> srcUv = MemoryMarshal.Cast<float, Vector2>(j.Uv.AsSpan(0, j.VertCount * 2));
+            for (int i = 0; i < j.OutVerts; i++) j.OutUv[i] = srcUv[j.Xref[i]];
+        }
     }
 
     /// <summary>MeshLod's two levels over the CHARTED mesh -- simplify runs after the chart, so every level carries
-    /// chart UVs -- with MeshLod's targets, error budgets, per-level shift caps and "kept only if it saves enough"
+    /// chart UVs -- with MeshLod's targets, error budgets, per-level shift/UV caps and "kept only if it saves enough"
     /// rule. Matched 2-sided chart seams collapse in twin pairs so chart UVs stay crack-free.</summary>
     private static void Simplify(Job j)
     {
@@ -475,11 +484,14 @@ internal static unsafe partial class MeshChart
         j.Out1N = j.Out2N = 0;
         if (tris < MeshLod.MinTris) return;
         Grow(ref j.Out1, j.Out0N); Grow(ref j.Out2, j.Out0N);
-        j.Out1N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts),
-                                   (int)(tris * MeshLod.Target1), MeshLod.Error1, j.Out1, MeshLod.MaxShift1);
+        ReadOnlySpan<Vector2> uv = j.HasUv ? j.OutUv.AsSpan(0, j.OutVerts) : ReadOnlySpan<Vector2>.Empty;
+        j.Out1N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), uv,
+                                   (int)(tris * MeshLod.Target1), MeshLod.Error1, j.Out1,
+                                   MeshLod.MaxShift1, MeshLod.MaxUvErr1);
         if (j.Out1N > tris * 3 * (1f - MeshLod.MinSaving)) j.Out1N = 0;
-        j.Out2N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts),
-                                   (int)(tris * MeshLod.Target2), MeshLod.Error2, j.Out2, MeshLod.MaxShift2);
+        j.Out2N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), uv,
+                                   (int)(tris * MeshLod.Target2), MeshLod.Error2, j.Out2,
+                                   MeshLod.MaxShift2, MeshLod.MaxUvErr2);
         if (j.Out2N > tris * 3 * (1f - MeshLod.MinSaving) || j.Out2N >= j.Out1N && j.Out1N > 0) j.Out2N = 0;
     }
 

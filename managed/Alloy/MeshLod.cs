@@ -62,6 +62,8 @@ internal static class MeshLod
     internal const float Error1 = 0.0004f, Error2 = 0.004f;
     /// <summary>Maximum surface shift (world units) a collapse may cause at each generated level.</summary>
     internal const double MaxShift1 = 0.08, MaxShift2 = 0.35;
+    /// <summary>Maximum diffuse UV shift (in UV units) an edge collapse may introduce at each generated level.</summary>
+    internal const double MaxUvErr1 = 0.02, MaxUvErr2 = 0.05;
     /// <summary>Triangles under which a mesh is not worth a level of its own: two extra runs and a batch cut
     /// cost more than the triangles they save.</summary>
     internal const int MinTris = 48;

@@ -468,7 +468,7 @@ public static unsafe partial class MeshArena
         int n1 = 0, n2 = 0;
         bool asyncLod = !SelfCheckGuard.Enabled && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
         if (!asyncLod)
-            CutLods(i0, mesh.Positions, out i1, out n1, out i2, out n2);
+            CutLods(i0, mesh.Positions, mesh.Uv[0], out i1, out n1, out i2, out n2);
         int id;
         uint gen = 0;
         lock (_gate)
@@ -488,7 +488,7 @@ public static unsafe partial class MeshArena
             }
             else mesh.ArenaRefused = _live.ReclaimEpoch;
         }
-        if (asyncLod && id >= 0) QueueLodCut(id, gen, i0, mesh.Positions);
+        if (asyncLod && id >= 0) QueueLodCut(id, gen, i0, mesh.Positions, mesh.Uv[0]);
         return id;
     }
 
@@ -754,12 +754,13 @@ public static unsafe partial class MeshArena
         return MathF.Sqrt(r2);
     }
 
-    private sealed class LodJob(int id, uint gen, ushort[] i0, Vector3[] pos)
+    private sealed class LodJob(int id, uint gen, ushort[] i0, Vector3[] pos, Vector2[] uv)
     {
         public readonly int Id = id;
         public readonly uint Gen = gen;
         public readonly ushort[] I0 = i0;
         public readonly Vector3[] Pos = pos;
+        public readonly Vector2[] Uv = uv;
         public ushort[]? I1, I2;
         public int N1, N2;
     }
@@ -779,9 +780,9 @@ public static unsafe partial class MeshArena
 
     private static readonly LodState _lod = new();
 
-    private static void QueueLodCut(int id, uint gen, ushort[] i0, Vector3[] pos)
+    private static void QueueLodCut(int id, uint gen, ushort[] i0, Vector3[] pos, Vector2[] uv)
     {
-        var job = new LodJob(id, gen, i0, pos);
+        var job = new LodJob(id, gen, i0, pos, uv);
         lock (_lod.Gate)
         {
             if (!_lod.Started)
@@ -800,7 +801,7 @@ public static unsafe partial class MeshArena
                                 while (_lod.Pending.Count == 0) Monitor.Wait(_lod.Gate);
                                 j = _lod.Pending.Dequeue();
                             }
-                            CutLods(j.I0, j.Pos, out j.I1, out j.N1, out j.I2, out j.N2);
+                            CutLods(j.I0, j.Pos, j.Uv, out j.I1, out j.N1, out j.I2, out j.N2);
                             if (j.N1 > 0 || j.N2 > 0) _lod.Done.Enqueue(j);
                         }
                     })
@@ -836,16 +837,16 @@ public static unsafe partial class MeshArena
     /// <summary><see cref="MeshLod"/>'s two levels, cut ONCE per distinct mesh instead of once per part: the
     /// same targets, the same error budgets, the same "kept only if it saves enough" rule, and the same master
     /// knob (finding 23). Runs OFF <see cref="_gate"/>, on the acquiring thread.</summary>
-    private static void CutLods(ushort[] i0, Vector3[] pos, out ushort[]? o1, out int c1, out ushort[]? o2, out int c2)
+    private static void CutLods(ushort[] i0, Vector3[] pos, Vector2[] uv, out ushort[]? o1, out int c1, out ushort[]? o2, out int c2)
     {
         o1 = null; o2 = null; c1 = 0; c2 = 0;
         int n0 = i0.Length, tris = n0 / 3;
         if (tris < MeshLod.MinTris || !MeshLod.On) return;
         var a = new ushort[n0];
         var b = new ushort[n0];
-        int ca = MeshSimplify.Run(i0, pos, (int)(tris * MeshLod.Target1), MeshLod.Error1, a, MeshLod.MaxShift1);
+        int ca = MeshSimplify.Run(i0, pos, uv, (int)(tris * MeshLod.Target1), MeshLod.Error1, a, MeshLod.MaxShift1, MeshLod.MaxUvErr1);
         if (ca > tris * 3 * (1f - MeshLod.MinSaving)) ca = 0;
-        int cb = MeshSimplify.Run(i0, pos, (int)(tris * MeshLod.Target2), MeshLod.Error2, b, MeshLod.MaxShift2);
+        int cb = MeshSimplify.Run(i0, pos, uv, (int)(tris * MeshLod.Target2), MeshLod.Error2, b, MeshLod.MaxShift2, MeshLod.MaxUvErr2);
         if (cb > tris * 3 * (1f - MeshLod.MinSaving) || (cb >= ca && ca > 0)) cb = 0;
         if (ca > 0) { o1 = a; c1 = ca; }
         if (cb > 0) { o2 = b; c2 = cb; }
