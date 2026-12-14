@@ -95,8 +95,8 @@ internal static class Renderer
     /// <summary>Arm <see cref="CX.Alloy.Db.HitProbe"/>, the live hit-test instrument.</summary>
     internal static readonly Knob<bool> HitCheck;
 
-    /// <summary>The highlight mode the pass reads per frame: the stock glow, or the owned outline + fill.</summary>
-    internal static bool OutlineHighlight => Highlight.V == "outline";
+    /// <summary>Mixed mode also runs the mask pass, but only for placeable roots.</summary>
+    internal static bool OutlineHighlight => Highlight.V is "outline" or "mixed";
 
     /// <summary>The Renderer status line: which renderer this session is running, and why when it is not
     /// Alloy. The renderer is chosen once at boot (ADR 0018's amendment to ADR 0010), so the line names the
@@ -154,8 +154,9 @@ internal static class Renderer
                .Ladder(Quality.Detail, 2f, 1.5f, 1f, 0.5f).AllowServer();
 
         G.Place("Graphics", "Effects & Visuals", 660, "World & objects");
-        Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline" }, "outline",
-                               help: "How hovered and selected objects are marked: a crisp outline with a soft tint, or the classic glow.").AllowServer();
+        Highlight = G.Dropdown("highlight", "Selection highlight", new[] { "glow", "outline", "mixed" }, "outline",
+                               new[] { "Glow", "Outline", "Mixed" },
+                               help: "Mixed outlines placeables and uses classic glow for creatures and all other objects.").AllowServer();
         BorderFade = G.Toggle("borderfade", "Smooth area border fade", true,
                               help: "Gently blend edge tiles beyond the playable area into darkness or horizon haze. Off uses flat darkening.").AllowServer();
         Ghost = G.Slider("ghost", "See-through creature visibility", 1f, 3f, 0.1f, 1.2f, "×", Tier.Advanced,

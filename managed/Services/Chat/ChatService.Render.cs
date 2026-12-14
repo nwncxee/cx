@@ -40,7 +40,7 @@ public sealed unsafe partial class ChatService
         // input through the window's delegates. The chatbox owns many sub-windows internally (ChatLayout), so it
         // stays one framework Window with a hit-test override (its UI extends outside any single rect -- channel
         // lists) and self-manages focus; WantsKeyboard is driven via KeyboardMode -> RequestKeyboard.
-        _uiWindow = NewSurfaces().Below;
+        _uiWindow = NewSurfaces(static () => ChatKnobs.BehindWindows.V).Below;
         VoiceMenu.Init(log, hooks);   // after the chat surfaces: the menu draws above the main chat window
         UiHost.AddChordConsumer(new SlashChord());   // "/" opens a command line
         log.Info("ChatService: registered as a framework Window (content-draw + routed input), \"/\" opens a command line");
@@ -48,17 +48,18 @@ public sealed unsafe partial class ChatService
 
     /// <summary>Registers the two framework Windows the chatbox draws and takes input through: the one above NUI for
     /// the chat windows set to draw there, first, and the one under NUI for the rest.</summary>
-    internal static (Window Below, Window Above) NewSurfaces()
+    internal static (Window Below, Window Above) NewSurfaces(Func<bool>? behindWindows = null)
     {
-        Window above = Surface(true);
-        return (Surface(false), above);
+        Window above = Surface(true, behindWindows);
+        return (Surface(false, behindWindows), above);
     }
 
     /// <summary>The framework Window for the chat windows on <paramref name="above"/>'s side of NUI: their draw, routed
     /// input, hit-test and open lists. The settings panel goes with the focused window's side.</summary>
-    private static Window Surface(bool above) => new(0, 0, 0, 0)
+    private static Window Surface(bool above, Func<bool>? behindWindows) => new(0, 0, 0, 0)
     {
         Focusable = false,
+        DropUnderGui = behindWindows,
         Layer = above ? UiLayer.AboveNui : UiLayer.BelowNui,
         DrawContent = above ? OnFrameAbove : OnFrame,
         OnMouseButton = OnMouseButton,

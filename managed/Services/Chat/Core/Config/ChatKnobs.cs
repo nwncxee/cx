@@ -12,6 +12,7 @@ internal static class ChatKnobs
     internal static readonly Knob<bool> Enabled;
     internal static readonly Knob<int> TellOpen;
     internal static readonly Knob<bool> Notify;
+    internal static readonly Knob<bool> BehindWindows;
     internal static readonly Knob<bool> Pairs, Markup, Counter;
     internal static readonly Knob<int> Tab;
     internal static readonly Knob<bool> DelWord, Undo, Mouse, Drafts;
@@ -37,6 +38,8 @@ internal static class ChatKnobs
         TellOpen = G.Dropdown("tellopen", "When a tell arrives", new[] { 0, 1, 2 }, 0,
                               new[] { "nothing", "open a tab", "open a window" },
                               help: "Chooses whether a tell from a new player stays in the main chat, opens a new tab, or pops out its own window.").AllowServer();
+        BehindWindows = G.Toggle("behindwindows", "Keep chat behind game windows", false,
+                                 help: "Let game panels and NUI windows cover the chat and receive clicks and scrolling. Overrides Draw above NUI.");
         Notify = G.Toggle("notify", "Desktop chat notifications", false,
                           help: "Shows a desktop notification when another player speaks to you while the game is in the background. Ignores combat and server messages.");
         HistSave = G.Toggle("histsave", "Save chat history", true,
