@@ -42,14 +42,12 @@ public static class Settings
         if (Loaded) return;
         Loaded = true;
         // ReadTextNow, ungated: waiting for the engine user dir here would mean the capability gates never
-        // see their own settings. Latch _path to canonical cx.cfg so a pre-rename sowx.cfg read migrates on save.
-        string text = ConfigFile.ReadTextNow(FileName, log, out string readPath);
-        _path = EngineLink.ConfigPath(FileName);
-        Read(text);
-        Existed = File.Exists(readPath);
-        if (_values.Count > 0) log?.Info($"settings: {_values.Count} key(s) from {readPath}");
+        // see their own settings.
+        Read(ConfigFile.ReadTextNow(FileName, log, out _path));
+        Existed = File.Exists(_path);
+        if (_values.Count > 0) log?.Info($"settings: {_values.Count} key(s) from {_path}");
         // On-device only: off-device the path is the real user's, and the demo never writes it.
-        if (!File.Exists(_path) && EngineLink.InClient()) KnobFile.ArmFirstRun();
+        if (!Existed && EngineLink.InClient()) KnobFile.ArmFirstRun();
     }
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]

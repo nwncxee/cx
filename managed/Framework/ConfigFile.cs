@@ -6,10 +6,10 @@ using System.Text;
 namespace CX.Framework;
 
 /// <summary>
-/// The CX <c>*.cfg</c> read helpers: the pre-main deferral rule (<see cref="Ready"/>), the <c>sowx</c>-stem read
-/// fallback (<see cref="ReadPath"/>), the ungated read (<see cref="ReadTextNow"/>) and the flat <c>key=value</c>
-/// walk (<see cref="ForEachPair"/>). Our loader runs BEFORE the engine's entry point, when
-/// <see cref="EngineLink.UserDirectory"/> is still null, so no resolved path is cached: every read resolves per use.
+/// The CX <c>*.cfg</c> read helpers: the pre-main deferral rule (<see cref="Ready"/>), the ungated read
+/// (<see cref="ReadTextNow"/>) and the flat <c>key=value</c> walk (<see cref="ForEachPair"/>). Our loader runs
+/// BEFORE the engine's entry point, when <see cref="EngineLink.UserDirectory"/> is still null, so no resolved
+/// path is cached: every read resolves per use.
 /// </summary>
 public static class ConfigFile
 {
@@ -18,30 +18,13 @@ public static class ConfigFile
     public static bool Ready => EngineLink.UserDirectory() != null;
 
     /// <summary>Read a cfg's text WITHOUT the deferral gate, "" when absent or unreadable; <paramref name="path"/>
-    /// is the file consulted (<see cref="ReadPath"/>). Only for a decision that must be made pre-main (the boot
-    /// settings).</summary>
+    /// is <see cref="EngineLink.ConfigPath"/> for <paramref name="fileName"/>. Only for a decision that must be
+    /// made pre-main (the boot settings).</summary>
     public static string ReadTextNow(string fileName, ExtenderLog? log, out string path)
     {
-        path = ReadPath(fileName, log);
+        path = EngineLink.ConfigPath(fileName);
         try { return File.Exists(path) ? File.ReadAllText(path) : ""; }
         catch (Exception e) { log?.Info($"config: {fileName} unreadable -- {e.Message}"); return ""; }
-    }
-
-    /// <summary>The stem every cfg carried before the CX rename; a pre-rename install has its files under it.</summary>
-    private const string LegacyStem = "sowx";
-
-    /// <summary>The path a READ takes: the <c>cx</c> file when it exists, else the <c>sowx</c>-stem
-    /// sibling a pre-rename install left, else the <c>cx</c> path (absent). Saves never come here, so the
-    /// first write lands under the new stem and the legacy file stops being consulted -- one read-fallback,
-    /// not a copy step.</summary>
-    public static string ReadPath(string fileName, ExtenderLog? log)
-    {
-        string p = EngineLink.ConfigPath(fileName);
-        if (File.Exists(p) || !fileName.StartsWith("cx", StringComparison.Ordinal)) return p;
-        string legacy = EngineLink.ConfigPath(LegacyStem + fileName.Substring(2));
-        if (!File.Exists(legacy)) return p;
-        log?.Always($"config: {fileName} absent, reading pre-rename {legacy} (#530; the next save writes {fileName})");
-        return legacy;
     }
 
     [StructLayout(LayoutKind.Sequential)]
