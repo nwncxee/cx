@@ -762,6 +762,7 @@ def programs(g):
         "fluid fft v": (g["cx_flfft_v_cs"],),
         "fluid fft pack": (g["cx_flfft_pack_cs"],),
         "fluid obstacle": (g["cx_flobs_cs"],),
+        "fluid obstacle depth": (g["cx_flobs_v"], g["cx_flobs_f"]),
         "fluid flow iter": (g["cx_flflow_it_cs"],),
         "fluid flow grad": (g["cx_flflow_gr_cs"],),
         "fluid ripples": (g["cx_flrip_cs"],),

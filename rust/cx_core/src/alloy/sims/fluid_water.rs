@@ -158,6 +158,27 @@ pub const OCEAN_CHOP_SCALE: f32 = 1.15;
 pub const OBS_Z_BELOW_M: f32 = 6.0;
 pub const OBS_Z_ABOVE_M: f32 = 10.0;
 
+// ---- 3D waterline wall-slice rasterizer constants (Verus-verified integer domains) ----
+
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_WALL_SLICE_RES: u32 = 512;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_WALL_SLICE_CELLS: usize = 262_144;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_WALL_HEIGHT_STEP_MM: u32 = 25;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_WALL_HEIGHT_MAX_MM: u32 = 6_375;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_WALL_SLICE_MIN_STRIDE: u32 = 3;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_WALL_SLICE_MAX_STRIDE: u32 = 64;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const OBS_WALL_SLICE_MAX_STEPS: u32 = 2_048;
+
+pub const OBS_SLAB_ABOVE_M: f32 = 0.60;
+pub const OBS_WALL_SLICE_Z_EPS_M: f32 = 0.02;
+pub const OBS_WALL_BAND_PAD_M: f32 = 0.50;
+
 const FIXED_DT_SEC: f32 = 1.0 / 60.0;
 
 /// Verified quality tier ripple grid, coverage, substep, particle, clipmap-snap, and water mesh
@@ -292,6 +313,17 @@ pub struct WetObjectStepOut {
     pub active: u32,
 }
 
+/// World-space XY extent and elevation of one merged water level band for exact 3D waterline slicing.
+#[repr(C)]
+#[derive(Copy, Clone, Debug, Default, PartialEq)]
+pub struct WaterSliceBand {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_y: f32,
+    pub max_y: f32,
+    pub water_z: f32,
+}
+
 /// Per-area fluid water simulation state: replaced whole on every reset or scene transition
 /// so no field from a departed area can leak into the next area.
 #[derive(Clone, Debug)]
@@ -418,6 +450,10 @@ verus! {
     #[verifier::external_type_specification]
     #[verifier::external_body]
     pub struct ExWetObjectStepOut(WetObjectStepOut);
+
+    #[verifier::external_type_specification]
+    #[verifier::external_body]
+    pub struct ExWaterSliceBand(WaterSliceBand);
 
     pub open spec fn spec_ubo_slice_stride(block_bytes: int) -> int {
         let rem = block_bytes % (UBO_ALIGN as int);
@@ -2428,6 +2464,410 @@ pub fn pack_fluid_flow_params(
     }
 }
 
+// ---- Verus-verified 3D waterline wall-slice encoder & supercover DDA rasterizer ----
+
+/// Validate that a solid mesh vertex stride in floats can safely read `px, py, pz` (`[0..=2]`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(ok =>
+    ensures
+        ok == (stride_floats >= OBS_WALL_SLICE_MIN_STRIDE && stride_floats <= OBS_WALL_SLICE_MAX_STRIDE),
+))]
+pub fn wall_slice_stride_valid(stride_floats: u32) -> bool {
+    stride_floats >= OBS_WALL_SLICE_MIN_STRIDE && stride_floats <= OBS_WALL_SLICE_MAX_STRIDE
+}
+
+/// Encode a waterline-crossing triangle's wall height above water (`height_above_water_mm`)
+/// into a non-zero `R8` texel code (`1..=255`, step `25 mm`, max `6375 mm`), reserving `0`
+/// strictly for texels where no solid geometry intersects the waterline plane.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(code =>
+    ensures
+        code >= 1 && code <= 255,
+        height_above_water_mm <= 25 ==> code == 1,
+        height_above_water_mm >= (OBS_WALL_HEIGHT_MAX_MM as i32) ==> code == 255,
+))]
+pub fn encode_wall_slice_height_mm(height_above_water_mm: i32) -> u8 {
+    if height_above_water_mm <= (OBS_WALL_HEIGHT_STEP_MM as i32) {
+        1u8
+    } else if height_above_water_mm >= (OBS_WALL_HEIGHT_MAX_MM as i32) {
+        255u8
+    } else {
+        let q: u32 = ((height_above_water_mm as u32) + 12u32) / OBS_WALL_HEIGHT_STEP_MM;
+        #[cfg(verus_keep_ghost)]
+        proof! {
+            assert(25 < height_above_water_mm && height_above_water_mm < 6_375);
+            assert(37 <= (height_above_water_mm as u32) + 12u32 && (height_above_water_mm as u32) + 12u32 <= 6_386);
+            assert(1 <= q && q <= 255);
+        }
+        if q < 1u32 {
+            1u8
+        } else if q > 255u32 {
+            255u8
+        } else {
+            q as u8
+        }
+    }
+}
+
+/// Compute a bounds-proved flat index into the `grid_res x grid_res` waterline slice buffer.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(idx =>
+    requires
+        grid_res >= 1 && grid_res <= OBS_WALL_SLICE_RES,
+        ix < grid_res,
+        iy < grid_res,
+    ensures
+        idx < (grid_res as usize) * (grid_res as usize),
+        idx < OBS_WALL_SLICE_CELLS,
+))]
+pub fn wall_slice_cell_index(ix: u32, iy: u32, grid_res: u32) -> usize {
+    let x = ix as usize;
+    let y = iy as usize;
+    let n = grid_res as usize;
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(y + 1 <= n);
+        assert((y + 1) * n <= n * n) by (nonlinear_arith)
+            requires
+                y + 1 <= n,
+                n >= 1;
+        assert(y * n + n == (y + 1) * n) by (nonlinear_arith);
+        assert(y * n + x < y * n + n);
+        assert(n * n <= 512 * 512) by (nonlinear_arith)
+            requires
+                1 <= n && n <= 512;
+    }
+    y * n + x
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[inline]
+fn xform_world_pos(x: f32, y: f32, z: f32, m: &[f32; 16]) -> [f32; 3] {
+    [
+        x * m[0] + y * m[4] + z * m[8] + m[12],
+        x * m[1] + y * m[5] + z * m[9] + m[13],
+        x * m[2] + y * m[6] + z * m[10] + m[14],
+    ]
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn clip_segment_2d(
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+    min_x: f32,
+    max_x: f32,
+    min_y: f32,
+    max_y: f32,
+) -> Option<(f32, f32, f32, f32)> {
+    let dx = bx - ax;
+    let dy = by - ay;
+    let mut t0 = 0.0f32;
+    let mut t1 = 1.0f32;
+
+    let checks = [
+        (-dx, ax - min_x),
+        (dx, max_x - ax),
+        (-dy, ay - min_y),
+        (dy, max_y - ay),
+    ];
+    for (p, q) in checks {
+        if p.abs() <= 1e-12 {
+            if q < 0.0 {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0.0 {
+                if t > t1 {
+                    return None;
+                }
+                if t > t0 {
+                    t0 = t;
+                }
+            } else {
+                if t < t0 {
+                    return None;
+                }
+                if t < t1 {
+                    t1 = t;
+                }
+            }
+        }
+    }
+    if t0 > t1 {
+        return None;
+    }
+    Some((ax + t0 * dx, ay + t0 * dy, ax + t1 * dx, ay + t1 * dy))
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[allow(clippy::too_many_arguments)]
+fn stamp_supercover_segment(
+    out_mask: &mut [u8],
+    grid_res: u32,
+    obs_ox: f32,
+    obs_oy: f32,
+    inv_cell: f32,
+    ax: f32,
+    ay: f32,
+    bx: f32,
+    by: f32,
+    code: u8,
+) -> u32 {
+    let max_idx = (grid_res - 1) as i32;
+    let gx0 = (ax - obs_ox) * inv_cell;
+    let gy0 = (ay - obs_oy) * inv_cell;
+    let gx1 = (bx - obs_ox) * inv_cell;
+    let gy1 = (by - obs_oy) * inv_cell;
+    if !(gx0.is_finite() && gy0.is_finite() && gx1.is_finite() && gy1.is_finite()) {
+        return 0;
+    }
+
+    let mut ix = (floor_f32(gx0) as i32).clamp(0, max_idx);
+    let mut iy = (floor_f32(gy0) as i32).clamp(0, max_idx);
+    let end_x = (floor_f32(gx1) as i32).clamp(0, max_idx);
+    let end_y = (floor_f32(gy1) as i32).clamp(0, max_idx);
+
+    let mut stamped = 0u32;
+    let idx0 = wall_slice_cell_index(ix as u32, iy as u32, grid_res);
+    if code > out_mask[idx0] {
+        out_mask[idx0] = code;
+        stamped += 1;
+    }
+    if ix == end_x && iy == end_y {
+        return stamped;
+    }
+
+    let dx = gx1 - gx0;
+    let dy = gy1 - gy0;
+    let step_x: i32 = if dx > 0.0 {
+        1
+    } else if dx < 0.0 {
+        -1
+    } else {
+        0
+    };
+    let step_y: i32 = if dy > 0.0 {
+        1
+    } else if dy < 0.0 {
+        -1
+    } else {
+        0
+    };
+
+    let (mut t_max_x, t_delta_x) = if step_x > 0 {
+        ((((ix + 1) as f32) - gx0) / dx, 1.0 / dx)
+    } else if step_x < 0 {
+        (((ix as f32) - gx0) / dx, -1.0 / dx)
+    } else {
+        (f32::INFINITY, f32::INFINITY)
+    };
+    let (mut t_max_y, t_delta_y) = if step_y > 0 {
+        ((((iy + 1) as f32) - gy0) / dy, 1.0 / dy)
+    } else if step_y < 0 {
+        (((iy as f32) - gy0) / dy, -1.0 / dy)
+    } else {
+        (f32::INFINITY, f32::INFINITY)
+    };
+
+    for _ in 0..OBS_WALL_SLICE_MAX_STEPS {
+        if ix == end_x && iy == end_y {
+            break;
+        }
+        let move_x = step_x != 0 && ix != end_x && (step_y == 0 || iy == end_y || t_max_x <= t_max_y);
+        let move_y = step_y != 0 && iy != end_y && (step_x == 0 || ix == end_x || t_max_y <= t_max_x);
+        if !move_x && !move_y {
+            break;
+        }
+        if move_x {
+            ix += step_x;
+            t_max_x += t_delta_x;
+            if ix >= 0 && ix <= max_idx && iy >= 0 && iy <= max_idx {
+                let idx = wall_slice_cell_index(ix as u32, iy as u32, grid_res);
+                if code > out_mask[idx] {
+                    out_mask[idx] = code;
+                    stamped += 1;
+                }
+            }
+        }
+        if move_y {
+            iy += step_y;
+            t_max_y += t_delta_y;
+            if ix >= 0 && ix <= max_idx && iy >= 0 && iy <= max_idx {
+                let idx = wall_slice_cell_index(ix as u32, iy as u32, grid_res);
+                if code > out_mask[idx] {
+                    out_mask[idx] = code;
+                    stamped += 1;
+                }
+            }
+        }
+    }
+    stamped
+}
+
+/// Intersect one solid world mesh's triangles against each active water elevation band (`Z = water_z + 0.02 m`)
+/// and supercover-rasterize exact 3D waterline wall segments into `out_mask` (`grid_res x grid_res` `R8`).
+///
+/// Overhead geometry (bowsprits, yardarms, sails, bridge decks, overhanging pier planks, roofs, tree canopies)
+/// sits strictly above `Z = water_z + 0.02 m` and emits zero texels, while strictly vertical walls (quay walls,
+/// ship hulls, bridge piers, wooden pilings, cliffs) emit exact 4-connected waterline contours with encoded
+/// wall top heights.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn rasterize_waterline_slice_mesh(
+    verts: &[f32],
+    stride_floats: usize,
+    vert_count: usize,
+    indices: &[u16],
+    model: &[f32; 16],
+    bands: &[WaterSliceBand],
+    obs_ox: f32,
+    obs_oy: f32,
+    obs_span: f32,
+    grid_res: u32,
+    out_mask: &mut [u8],
+) -> u32 {
+    if grid_res == 0
+        || grid_res > OBS_WALL_SLICE_RES
+        || !wall_slice_stride_valid(stride_floats as u32)
+        || vert_count == 0
+        || indices.len() < 3
+        || bands.is_empty()
+        || !obs_ox.is_finite()
+        || !obs_oy.is_finite()
+        || !obs_span.is_finite()
+        || obs_span <= 0.1
+    {
+        return 0;
+    }
+    let Some(need_floats) = vert_count.checked_mul(stride_floats) else {
+        return 0;
+    };
+    let need_cells = (grid_res as usize) * (grid_res as usize);
+    if verts.len() < need_floats || out_mask.len() < need_cells {
+        return 0;
+    }
+    for &c in model.iter() {
+        if !c.is_finite() {
+            return 0;
+        }
+    }
+
+    let obs_max_x = obs_ox + obs_span;
+    let obs_max_y = obs_oy + obs_span;
+    let inv_cell = (grid_res as f32) / obs_span;
+    let tri_count = indices.len() / 3;
+    let mut stamped_total = 0u32;
+
+    for t in 0..tri_count {
+        let i0 = indices[t * 3] as usize;
+        let i1 = indices[t * 3 + 1] as usize;
+        let i2 = indices[t * 3 + 2] as usize;
+        if i0 >= vert_count || i1 >= vert_count || i2 >= vert_count {
+            continue;
+        }
+        let o0 = i0 * stride_floats;
+        let o1 = i1 * stride_floats;
+        let o2 = i2 * stride_floats;
+        let p0 = xform_world_pos(verts[o0], verts[o0 + 1], verts[o0 + 2], model);
+        let p1 = xform_world_pos(verts[o1], verts[o1 + 1], verts[o1 + 2], model);
+        let p2 = xform_world_pos(verts[o2], verts[o2 + 1], verts[o2 + 2], model);
+        if !(p0[0].is_finite()
+            && p0[1].is_finite()
+            && p0[2].is_finite()
+            && p1[0].is_finite()
+            && p1[1].is_finite()
+            && p1[2].is_finite()
+            && p2[0].is_finite()
+            && p2[1].is_finite()
+            && p2[2].is_finite())
+        {
+            continue;
+        }
+
+        let tri_min_x = p0[0].min(p1[0]).min(p2[0]);
+        let tri_max_x = p0[0].max(p1[0]).max(p2[0]);
+        let tri_min_y = p0[1].min(p1[1]).min(p2[1]);
+        let tri_max_y = p0[1].max(p1[1]).max(p2[1]);
+        if tri_max_x < obs_ox || tri_min_x > obs_max_x || tri_max_y < obs_oy || tri_min_y > obs_max_y
+        {
+            continue;
+        }
+        let tri_min_z = p0[2].min(p1[2]).min(p2[2]);
+        let tri_max_z = p0[2].max(p1[2]).max(p2[2]);
+
+        for band in bands {
+            if !band.water_z.is_finite()
+                || !band.min_x.is_finite()
+                || !band.max_x.is_finite()
+                || !band.min_y.is_finite()
+                || !band.max_y.is_finite()
+            {
+                continue;
+            }
+            let z_slice = band.water_z + OBS_WALL_SLICE_Z_EPS_M;
+            if tri_min_z > z_slice || tri_max_z <= z_slice {
+                continue;
+            }
+
+            let clip_min_x = obs_ox.max(band.min_x - OBS_WALL_BAND_PAD_M);
+            let clip_max_x = obs_max_x.min(band.max_x + OBS_WALL_BAND_PAD_M);
+            let clip_min_y = obs_oy.max(band.min_y - OBS_WALL_BAND_PAD_M);
+            let clip_max_y = obs_max_y.min(band.max_y + OBS_WALL_BAND_PAD_M);
+            if clip_max_x <= clip_min_x || clip_max_y <= clip_min_y {
+                continue;
+            }
+            if tri_max_x < clip_min_x
+                || tri_min_x > clip_max_x
+                || tri_max_y < clip_min_y
+                || tri_min_y > clip_max_y
+            {
+                continue;
+            }
+
+            // Partition vertices strictly on (<= z_slice) vs (> z_slice): guarantees exactly
+            // two crossing edges without division by zero or degenerate vertex-on-plane misses.
+            let d0 = p0[2] - z_slice;
+            let d1 = p1[2] - z_slice;
+            let d2 = p2[2] - z_slice;
+            let edges = [(p0, d0, p1, d1), (p1, d1, p2, d2), (p2, d2, p0, d0)];
+            let mut pts = [[0.0f32; 2]; 2];
+            let mut n_pts = 0usize;
+            for (a, da, b, db) in edges {
+                if (da <= 0.0 && db > 0.0) || (da > 0.0 && db <= 0.0) {
+                    let denom = db - da;
+                    if denom.abs() > 1e-12 && n_pts < 2 {
+                        let frac = clamp_f32(-da / denom, 0.0, 1.0);
+                        pts[n_pts] = [a[0] + frac * (b[0] - a[0]), a[1] + frac * (b[1] - a[1])];
+                        n_pts += 1;
+                    }
+                }
+            }
+            if n_pts != 2 {
+                continue;
+            }
+            let Some((cx0, cy0, cx1, cy1)) = clip_segment_2d(
+                pts[0][0],
+                pts[0][1],
+                pts[1][0],
+                pts[1][1],
+                clip_min_x,
+                clip_max_x,
+                clip_min_y,
+                clip_max_y,
+            ) else {
+                continue;
+            };
+            let wall_h_mm = meters_to_mm_i32(tri_max_z - band.water_z);
+            let code = encode_wall_slice_height_mm(wall_h_mm);
+            stamped_total = stamped_total.saturating_add(stamp_supercover_segment(
+                out_mask, grid_res, obs_ox, obs_oy, inv_cell, cx0, cy0, cx1, cy1, code,
+            ));
+        }
+    }
+
+    stamped_total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3199,5 +3639,121 @@ mod tests {
         assert_eq!(subdiv_next_edge_mm(5, 100_000, 1_048_576), SUBDIV_MIN_EDGE_MM);
         assert_eq!(subdiv_next_edge_mm(99_999, 2_000_000, 1_048_576), SUBDIV_MAX_EDGE_MM);
         assert!(subdiv_next_edge_mm(380, 1_500_000, 1_048_576) > 380);
+    }
+
+    #[test]
+    fn waterline_slice_ignores_overhangs_and_captures_vertical_hull_and_piers() {
+        // Height encoding & bounds checks.
+        assert_eq!(encode_wall_slice_height_mm(-100), 1);
+        assert_eq!(encode_wall_slice_height_mm(25), 1);
+        assert_eq!(encode_wall_slice_height_mm(1000), 40);
+        assert_eq!(encode_wall_slice_height_mm(6375), 255);
+        assert_eq!(encode_wall_slice_height_mm(20_000), 255);
+        assert!(wall_slice_stride_valid(3));
+        assert!(wall_slice_stride_valid(12));
+        assert!(!wall_slice_stride_valid(2));
+        assert!(!wall_slice_stride_valid(65));
+        assert_eq!(wall_slice_cell_index(511, 511, 512), 262_143);
+
+        let grid = 64u32;
+        let obs_ox = 0.0f32;
+        let obs_oy = 0.0f32;
+        let obs_span = 16.0f32; // 0.25 m / texel
+        let ident = [
+            1.0, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ];
+        let band = [WaterSliceBand {
+            min_x: 0.0,
+            max_x: 16.0,
+            min_y: 0.0,
+            max_y: 16.0,
+            water_z: 0.0,
+        }];
+
+        // 1. Overhanging ship bowsprit (Z = +2.2..+4.5 m), yardarm (Z = +6.0 m), bridge deck (+2.5..+3.0 m),
+        //    and deep seabed (Z = -3.0..-1.0 m) MUST emit zero waterline wall texels.
+        let overhang_verts: [f32; 36] = [
+            // Bowsprit beam sticking out over open water (Z = 2.2..4.5)
+            2.0, 8.0, 2.2,  8.0, 8.0, 4.5,  8.0, 8.6, 4.5,  2.0, 8.6, 2.2,
+            // Bridge deck floating above water (Z = 2.5..3.0)
+            4.0, 2.0, 2.5,  12.0, 2.0, 2.5,  12.0, 4.0, 3.0,  4.0, 4.0, 3.0,
+            // Deep seabed well below water (Z = -3.0..-1.0)
+            0.0, 0.0, -3.0,  16.0, 0.0, -1.0,  16.0, 16.0, -2.0,  0.0, 16.0, -3.0,
+        ];
+        let overhang_idx: [u16; 18] = [
+            0, 1, 2, 0, 2, 3,
+            4, 5, 6, 4, 6, 7,
+            8, 9, 10, 8, 10, 11,
+        ];
+        let mut mask = vec![0u8; (grid * grid) as usize];
+        let stamped_overhang = rasterize_waterline_slice_mesh(
+            &overhang_verts, 3, 12, &overhang_idx, &ident, &band,
+            obs_ox, obs_oy, obs_span, grid, &mut mask,
+        );
+        assert_eq!(stamped_overhang, 0, "overhangs and deep seabed must stamp 0 waterline texels");
+        assert!(mask.iter().all(|&b| b == 0));
+
+        // 2. Strictly vertical diagonal ship hull wall from (2, 2) to (10, 10), spanning Z = -1.5..+2.0 m.
+        //    A strictly top-down depth pass drops this wall (0 projected area); the 3D waterline slicer
+        //    must capture every texel along the 4-connected supercover line with encoded height ~2.0 m (code 80).
+        let wall_verts: [f32; 12] = [
+            2.0,  2.0, -1.5,
+            10.0, 10.0, -1.5,
+            10.0, 10.0,  2.0,
+            2.0,  2.0,  2.0,
+        ];
+        let wall_idx: [u16; 6] = [0, 1, 2, 0, 2, 3];
+        let stamped_wall = rasterize_waterline_slice_mesh(
+            &wall_verts, 3, 4, &wall_idx, &ident, &band,
+            obs_ox, obs_oy, obs_span, grid, &mut mask,
+        );
+        assert!(stamped_wall >= 32, "diagonal 8m vertical wall must stamp continuous supercover texels, got {stamped_wall}");
+        // Every cell along diagonal ix == iy in [8..40) must be marked with height ~2.0 m (code 80).
+        for c in 8..40usize {
+            let v = mask[c * (grid as usize) + c];
+            assert_eq!(v, 80, "cell ({c},{c}) expected height code 80 (2.0m), got {v}");
+        }
+        // Check 4-connectivity across the diagonal (adjacent cell (c+1, c) or (c, c+1) stamped so rays cannot slip through).
+        for c in 8..39usize {
+            let right = mask[c * (grid as usize) + (c + 1)];
+            let up = mask[(c + 1) * (grid as usize) + c];
+            assert!(
+                right > 0 || up > 0,
+                "supercover diagonal at ({c},{c}) must be 4-connected with no corner leak"
+            );
+        }
+        // Open water well away from the diagonal wall remains 0.
+        assert_eq!(mask[4 * (grid as usize) + 50], 0);
+        assert_eq!(mask[50 * (grid as usize) + 4], 0);
+
+        // 3. Multi-elevation waterfall isolation: upper pond at Z=+4.0 m in x=[0..6], lower river at Z=0.0 m in x=[8..16].
+        //    A tall cliff wall at x=5.0 spanning Z=+3.0..+6.0 m crosses the upper pond ONLY and must never stamp
+        //    into the lower river band, while a bridge pier at x=12.0 spanning Z=-1.0..+2.0 m stamps only at x=12.
+        let multi_bands = [
+            WaterSliceBand { min_x: 0.0, max_x: 6.0, min_y: 0.0, max_y: 16.0, water_z: 4.0 },
+            WaterSliceBand { min_x: 8.0, max_x: 16.0, min_y: 0.0, max_y: 16.0, water_z: 0.0 },
+        ];
+        let multi_verts: [f32; 24] = [
+            // Upper cliff at x=5.0 spanning Z=3.0..6.0 (2.0 m above upper water)
+            5.0, 2.0, 3.0,  5.0, 14.0, 3.0,  5.0, 14.0, 6.0,  5.0, 2.0, 6.0,
+            // Lower bridge pier at x=12.0 spanning Z=-1.0..+1.5 (1.5 m above lower water)
+            12.0, 6.0, -1.0,  12.0, 10.0, -1.0,  12.0, 10.0, 1.5,  12.0, 6.0, 1.5,
+        ];
+        let multi_idx: [u16; 12] = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+        mask.fill(0);
+        let stamped_multi = rasterize_waterline_slice_mesh(
+            &multi_verts, 3, 8, &multi_idx, &ident, &multi_bands,
+            obs_ox, obs_oy, obs_span, grid, &mut mask,
+        );
+        assert!(stamped_multi > 0);
+        // Upper cliff at ix=20 (x=5.0), iy=32 (y=8.0): code 80 (2.0 m above Z=4.0).
+        assert_eq!(mask[32 * (grid as usize) + 20], 80);
+        // Lower pier at ix=48 (x=12.0), iy=32 (y=8.0): code 60 (1.5 m above Z=0.0).
+        assert_eq!(mask[32 * (grid as usize) + 48], 60);
+        // Mid-channel between cliff and pier remains completely clear.
+        assert_eq!(mask[32 * (grid as usize) + 34], 0);
     }
 }

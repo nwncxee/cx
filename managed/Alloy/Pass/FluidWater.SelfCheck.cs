@@ -40,6 +40,7 @@ internal static partial class FluidWater
             CheckUnderwaterCameraAndSplitLens(check);
             CheckMtrRiverFlow(check);
             CheckGroundWetness(check);
+            CheckWaterlineGeometryAndAntiGlueing(check);
         }
         finally
         {
@@ -678,6 +679,64 @@ internal static partial class FluidWater
                   && litSplice.Contains("d.emi.w >= -0.5 && (slots & CX_SLOT_NOWET) == 0"),
             "cx_wx_litsplice shades wave-washed ground wetness on non-creature surfaces while honouring CX_SLOT_NOWET");
     }
+
+    private static void CheckWaterlineGeometryAndAntiGlueing(Checker check)
+    {
+        // 1. Verify Rust 3D waterline slicer rejects overhead ship bowsprits/yardarms/bridges
+        //    while capturing strictly vertical hull walls and bridge piers accurately.
+        const int grid = 64;
+        var mask = new byte[grid * grid];
+        ReadOnlySpan<CxFluidWaterSliceBand> band =
+        [
+            new CxFluidWaterSliceBand { MinX = 0f, MaxX = 16f, MinY = 0f, MaxY = 16f, WaterZ = 0f },
+        ];
+        Matrix4x4 ident = Matrix4x4.Identity;
+
+        // Overhanging bowsprit (Z = +2.2..+4.5 m) and bridge deck (Z = +2.6..+3.1 m): must stamp 0 texels.
+        float[] overheadVerts =
+        [
+            2f, 8f, 2.2f,  9f, 8f, 4.5f,  9f, 8.5f, 4.5f,  2f, 8.5f, 2.2f,
+            4f, 1f, 2.6f, 12f, 1f, 2.6f, 12f, 3f, 3.1f,    4f, 3f, 3.1f,
+        ];
+        ushort[] overheadIdx = [0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7];
+        int overStamped = RustHost.FluidWaterSliceMesh(overheadVerts, 3, 8, overheadIdx, in ident, band, 0f, 0f, 16f, grid, mask);
+        check.Expect(overStamped == 0,
+            $"overhanging bowsprit and bridge deck stamp 0 waterline wall texels (got {overStamped})");
+
+        // Strictly vertical hull wall along x=6.0 from y=4..12, Z=-1.5..+2.0 m: must stamp ix=24 with code 80 (2.0 m).
+        float[] hullVerts =
+        [
+            6f,  4f, -1.5f,
+            6f, 12f, -1.5f,
+            6f, 12f,  2.0f,
+            6f,  4f,  2.0f,
+        ];
+        ushort[] hullIdx = [0, 1, 2, 0, 2, 3];
+        int hullStamped = RustHost.FluidWaterSliceMesh(hullVerts, 3, 4, hullIdx, in ident, band, 0f, 0f, 16f, grid, mask);
+        byte atHull = SliceCell(mask, 24, 32, grid);
+        byte openCell = SliceCell(mask, 40, 32, grid);
+        check.Expect(hullStamped >= 32 && atHull == 80 && openCell == 0,
+            $"vertical ship hull slices at exact waterline x=6 (stamped={hullStamped}, atHull={atHull}, open={openCell})");
+
+        // 2. Pin shader contracts for 3D waterline capture and wall anti-glueing.
+        string obsFs = ShaderSource.Get(ShdObsFs + ".glsl");
+        string obsCs = ShaderSource.Get(ShdObsCs + ".glsl");
+        string waterVs = ShaderSource.Get(ShdWaterVs + ".glsl");
+        string waterFs = ShaderSource.Get(ShdWaterFs + ".glsl");
+        string ripCs = ShaderSource.Get(ShdRipCs + ".glsl");
+        check.Expect(obsFs.Contains("CX_FL_OBS_SLAB_ABOVE") && obsFs.Contains("CxDiffuse("),
+            "cx_flobs_f discards overhead geometry above local waterZ and alpha-tests Cutout draws");
+        check.Expect(obsCs.Contains("uFlWallSlice") && !obsCs.Contains("localDepthOpen"),
+            "cx_flobs_cs merges uFlWallSlice and gates wave openness by basin depth rather than per-texel wall-glueing localDepthOpen");
+        check.Expect(!waterVs.Contains("return 0.15;") && waterVs.Contains("ring1"),
+            "cx_flwater_vs inherits adjacent wet basin openness on dry-side wall vertices instead of pinning at 0.15");
+        check.Expect(waterFs.Contains("rawDepth * rayZScale"),
+            "cx_flwater_fs computes contact shoreBand from unrefracted 3D vertical depth");
+        check.Expect(ripCs.Contains("dryH"),
+            "cx_flrip_cs mirrors adjacent wet ripple height on immediate dry borders for Neumann zero-slope boundaries");
+    }
+
+    private static byte SliceCell(byte[] mask, int x, int y, int width) => mask.AsSpan(y * width, width)[x];
 
     private static float EdgeLen(CxFluidWaterVert a, CxFluidWaterVert b)
     {

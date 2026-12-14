@@ -20,11 +20,14 @@ bool CxFlCellWet(ivec2 cell)
     if (cell.x < 0 || cell.y < 0 || cell.x >= CX_FL_FLOW_N || cell.y >= CX_FL_FLOW_N)
         return false;
     ivec2 b = cell * 4;
-    if (texelFetch(uFlObstacle, b + ivec2(1, 1), 0).a >= -0.5) return true;
-    if (texelFetch(uFlObstacle, b + ivec2(2, 1), 0).a >= -0.5) return true;
-    if (texelFetch(uFlObstacle, b + ivec2(1, 2), 0).a >= -0.5) return true;
-    if (texelFetch(uFlObstacle, b + ivec2(2, 2), 0).a >= -0.5) return true;
-    return false;
+    // Require at least 3 of the 4 center texels wet so a 1-texel vertical wall (bridge pier, bulkhead)
+    // cleanly blocks potential flow while keeping narrow 2 m creeks unobstructed.
+    int wetCnt = 0;
+    if (texelFetch(uFlObstacle, b + ivec2(1, 1), 0).a >= -0.5) wetCnt++;
+    if (texelFetch(uFlObstacle, b + ivec2(2, 1), 0).a >= -0.5) wetCnt++;
+    if (texelFetch(uFlObstacle, b + ivec2(1, 2), 0).a >= -0.5) wetCnt++;
+    if (texelFetch(uFlObstacle, b + ivec2(2, 2), 0).a >= -0.5) wetCnt++;
+    return wetCnt >= 3;
 }
 
 bool CxFlCellVoid(ivec2 cell)

@@ -124,6 +124,17 @@ public struct CxFluidWaterVert
     public float DrawSlot;
 }
 
+/// <summary>Merged world-space XY extent and elevation of one water level band for exact 3D waterline wall slicing (20 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterSliceBand
+{
+    public float MinX;
+    public float MaxX;
+    public float MinY;
+    public float MaxY;
+    public float WaterZ;
+}
+
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -289,6 +300,23 @@ public static unsafe partial class RustHost
         byte hasFoam,
         byte hasFlowMap,
         CxFluidFlowParams* outParams);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_slice_mesh(
+        float* verts,
+        uint vertStrideFloats,
+        uint vertCount,
+        ushort* indices,
+        uint indexCount,
+        float* model4x4,
+        CxFluidWaterSliceBand* bands,
+        uint bandCount,
+        float obsOx,
+        float obsOy,
+        float obsSpan,
+        uint gridRes,
+        byte* outMask,
+        uint outMaskLen);
 
     /// <summary>Allocate a new Rust <c>FluidWaterCore</c> simulation controller.</summary>
     public static nint FluidWaterNew() => cxrs_fluid_water_new();
@@ -590,5 +618,50 @@ public static unsafe partial class RustHost
             hasFlowMap ? (byte)1 : (byte)0,
             &p);
         return p;
+    }
+
+    /// <summary>Slice one solid world mesh against active water elevation bands (<c>Z = waterZ + 0.02 m</c>) and
+    /// supercover-rasterize exact 3D waterline wall segments into <paramref name="outMask"/> via verified Rust.</summary>
+    public static int FluidWaterSliceMesh(
+        ReadOnlySpan<float> verts,
+        int vertStrideFloats,
+        int vertCount,
+        ReadOnlySpan<ushort> indices,
+        in Matrix4x4 model,
+        ReadOnlySpan<CxFluidWaterSliceBand> bands,
+        float obsOx,
+        float obsOy,
+        float obsSpan,
+        int gridRes,
+        Span<byte> outMask)
+    {
+        if (vertStrideFloats < 3 || vertCount <= 0 || indices.Length < 3 || bands.IsEmpty
+            || gridRes <= 0 || (long)gridRes * gridRes > outMask.Length)
+            return 0;
+        long requiredFloats = (long)vertCount * vertStrideFloats;
+        if (requiredFloats > verts.Length)
+            return 0;
+        Matrix4x4 m = model;
+        fixed (float* vp = verts)
+        fixed (ushort* ip = indices)
+        fixed (CxFluidWaterSliceBand* bp = bands)
+        fixed (byte* mp = outMask)
+        {
+            return (int)cxrs_fluid_water_slice_mesh(
+                vp,
+                (uint)vertStrideFloats,
+                (uint)vertCount,
+                ip,
+                (uint)indices.Length,
+                (float*)&m,
+                bp,
+                (uint)bands.Length,
+                obsOx,
+                obsOy,
+                obsSpan,
+                (uint)gridRes,
+                mp,
+                (uint)outMask.Length);
+        }
     }
 }
