@@ -229,7 +229,7 @@ internal sealed unsafe partial class VkBackend
             Name(VkObjectType.Pipeline, fresh.Handle, old.IsNotNull ? job.What + " (optimised)" : job.What);
             if (old.IsNotNull) Later(() => _vkd.vkDestroyPipeline(old));
         }
-        if (l.InFlight == 0 && l.WorkerCacheDirty && l.WorkerCache.IsNotNull && _pipeCache.IsNotNull)
+        if (l.InFlight == 0 && l.WorkerCacheDirty && l.WorkerCache.IsNotNull && _pipeCache.IsNotNull && !PipeCacheSaveInFlight)
         {
             l.WorkerCacheDirty = false;
             VkPipelineCache wc = l.WorkerCache;

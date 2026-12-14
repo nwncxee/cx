@@ -228,6 +228,7 @@ internal sealed unsafe partial class VkBackend
     /// <see cref="_pipeCache"/> on the frame thread and destroys the temporary caches.</summary>
     internal void MergeWarmComputeCaches()
     {
+        if (PipeCacheSaveInFlight) return;
         var list = new List<VkPipelineCache>();
         while (_warmCaches.TryTake(out VkPipelineCache c)) list.Add(c);
         if (list.Count == 0) return;
