@@ -138,12 +138,12 @@ void main()
         vec2 c2 = vec2(cos(a2), sin(a2)) * spread;
         vec2 c3 = vec2(cos(a3), sin(a3)) * (spread * 0.72);
         vec2 d1 = p - c1, d2 = p - c2, d3 = p - c3;
-        float lobes = 0.52 * exp(-dot(d1, d1) * 4.4)
-                    + 0.42 * exp(-dot(d2, d2) * 5.2)
-                    + 0.36 * exp(-dot(d3, d3) * 5.8);
+        float lobes = 0.68 * exp(-dot(d1, d1) * 4.0)
+                    + 0.56 * exp(-dot(d2, d2) * 4.8)
+                    + 0.48 * exp(-dot(d3, d3) * 5.4);
         float breakup = 0.5 + 0.5 * sin(p.x * 5.8 + vSeed * 23.0 + age * 2.2) * cos(p.y * 6.1 - vSeed * 17.0 - age * 1.8);
-        float wisps = mix(1.0, 0.45 + 0.55 * breakup, mix(0.24, 0.58, age));
-        float edge = 1.0 - smoothstep(0.42, 1.0, r);
+        float wisps = mix(1.0, 0.55 + 0.45 * breakup, mix(0.20, 0.50, age));
+        float edge = 1.0 - smoothstep(0.45, 1.0, r);
         float puff = clamp(lobes * wisps * edge, 0.0, 1.0);
         // Subtle 3D dome self-shading: brighter top crest, slightly grounded underside.
         rgb *= mix(0.78, 1.08, smoothstep(-0.75, 0.75, vUv.y));
@@ -176,7 +176,7 @@ void main()
     {
         float sceneZ = CxSceneViewZ(gl_FragCoord.xy / vec2(textureSize(uSceneDepth, 0)));
         float gap = sceneZ - vViewZ;
-        float range = vKind == 8 ? 0.04 : (vKind == 3 ? 0.08 : (vKind == 7 ? 0.10 : (vKind == 5 ? 0.14 : 0.30)));
+        float range = vKind == 8 ? 0.02 : (vKind == 7 ? 0.05 : (vKind == 3 ? 0.08 : (vKind == 5 ? 0.14 : 0.30)));
         float soft = clamp(gap / range, 0.0, 1.0);
         alpha *= soft * soft;
     }

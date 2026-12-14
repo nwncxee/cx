@@ -160,14 +160,14 @@ impl FootDustSim {
         self.rng ^= mix | 1;
 
         let wisp_count = if is_sand {
-            (2.0 + 2.5 * eff + 0.5) as usize
+            (3.0 + 2.5 * eff + 0.5) as usize
         } else {
-            (2.0 + 3.0 * eff + 0.5) as usize
+            (3.0 + 3.0 * eff + 0.5) as usize
         };
         let grit_count = if is_sand {
-            (5.0 + 7.5 * eff + 0.5) as usize
+            (6.0 + 8.0 * eff + 0.5) as usize
         } else {
-            (3.0 + 4.0 * eff + 0.5) as usize
+            (4.0 + 4.5 * eff + 0.5) as usize
         };
 
         // Layer 1: soft 3D curling dust/sand wisps
@@ -175,17 +175,17 @@ impl FootDustSim {
             let ang = ((i as f32) + self.next_f32()) * (TAU / (wisp_count.max(1) as f32));
             let ca = cos_f32(ang);
             let sa = sin_f32(ang);
-            let rad_off = (0.035 + 0.075 * self.next_f32()) * sc;
+            let rad_off = (0.040 + 0.085 * self.next_f32()) * sc;
             let ox = (rx * ca + hx * sa) * rad_off;
             let oy = (ry * ca + hy * sa) * rad_off;
-            let oz = (0.030 + 0.040 * self.next_f32()) * sc;
+            let oz = (0.048 + 0.052 * self.next_f32()) * sc;
 
-            let back_spd = (0.24 + 0.34 * self.next_f32()) * sc;
-            let out_spd = (0.14 + 0.26 * self.next_f32()) * sc;
+            let back_spd = (0.28 + 0.38 * self.next_f32()) * sc;
+            let out_spd = (0.18 + 0.30 * self.next_f32()) * sc;
             let up_spd = if is_sand {
-                (0.14 + 0.20 * self.next_f32()) * sc
+                (0.20 + 0.26 * self.next_f32()) * sc
             } else {
-                (0.18 + 0.24 * self.next_f32()) * sc
+                (0.24 + 0.28 * self.next_f32()) * sc
             };
 
             let vx = -hx * back_spd + (rx * ca + hx * sa) * out_spd;
@@ -193,28 +193,28 @@ impl FootDustSim {
 
             let tone = self.next_f32();
             let tint = if is_sand {
-                lerp3([0.22, 0.175, 0.105], [0.32, 0.255, 0.155], tone)
+                lerp3([0.30, 0.24, 0.14], [0.42, 0.34, 0.21], tone)
             } else {
-                lerp3([0.105, 0.082, 0.058], [0.175, 0.138, 0.096], tone)
+                lerp3([0.17, 0.135, 0.095], [0.26, 0.205, 0.145], tone)
             };
 
             let (life, r0, r1, alpha, grav, drag) = if is_sand {
                 (
-                    0.42 + 0.30 * self.next_f32(),
-                    (0.050 + 0.025 * self.next_f32()) * sc,
-                    (0.145 + 0.075 * self.next_f32()) * sc,
-                    (0.18 + 0.10 * self.next_f32()) * eff,
-                    -0.24,
-                    4.2 + 1.0 * self.next_f32(),
+                    0.55 + 0.33 * self.next_f32(),
+                    (0.072 + 0.036 * self.next_f32()) * sc,
+                    (0.22 + 0.10 * self.next_f32()) * sc,
+                    (0.38 + 0.14 * self.next_f32()) * eff,
+                    -0.22,
+                    3.6 + 0.9 * self.next_f32(),
                 )
             } else {
                 (
-                    0.52 + 0.34 * self.next_f32(),
-                    (0.058 + 0.030 * self.next_f32()) * sc,
-                    (0.175 + 0.085 * self.next_f32()) * sc,
-                    (0.20 + 0.11 * self.next_f32()) * eff,
-                    -0.11,
-                    3.8 + 1.1 * self.next_f32(),
+                    0.65 + 0.40 * self.next_f32(),
+                    (0.082 + 0.040 * self.next_f32()) * sc,
+                    (0.24 + 0.12 * self.next_f32()) * sc,
+                    (0.42 + 0.16 * self.next_f32()) * eff,
+                    -0.10,
+                    3.3 + 1.0 * self.next_f32(),
                 )
             };
 
@@ -259,37 +259,37 @@ impl FootDustSim {
             let oz = (0.015 + 0.025 * self.next_f32()) * sc;
 
             let horiz_spd = if is_sand {
-                (0.55 + 0.85 * self.next_f32()) * sc
+                (0.68 + 0.85 * self.next_f32()) * sc
             } else {
-                (0.40 + 0.60 * self.next_f32()) * sc
+                (0.48 + 0.65 * self.next_f32()) * sc
             };
             let up_spd = if is_sand {
-                (0.60 + 0.78 * self.next_f32()) * sc
+                (0.75 + 0.78 * self.next_f32()) * sc
             } else {
-                (0.48 + 0.60 * self.next_f32()) * sc
+                (0.62 + 0.65 * self.next_f32()) * sc
             };
 
             let tone = self.next_f32();
             let tint = if is_sand {
-                lerp3([0.24, 0.19, 0.11], [0.38, 0.30, 0.175], tone)
+                lerp3([0.32, 0.26, 0.15], [0.48, 0.38, 0.23], tone)
             } else {
-                lerp3([0.055, 0.042, 0.028], [0.115, 0.088, 0.058], tone)
+                lerp3([0.12, 0.095, 0.065], [0.20, 0.155, 0.105], tone)
             };
 
             let radius = if is_sand {
-                (0.008 + 0.007 * self.next_f32()) * clamp_f32(sc, 0.75, 1.35)
+                (0.013 + 0.010 * self.next_f32()) * clamp_f32(sc, 0.75, 1.35)
             } else {
-                (0.008 + 0.006 * self.next_f32()) * clamp_f32(sc, 0.75, 1.35)
+                (0.014 + 0.010 * self.next_f32()) * clamp_f32(sc, 0.75, 1.35)
             };
             let life = if is_sand {
-                0.24 + 0.20 * self.next_f32()
+                0.30 + 0.20 * self.next_f32()
             } else {
-                0.20 + 0.16 * self.next_f32()
+                0.28 + 0.18 * self.next_f32()
             };
             let alpha = if is_sand {
-                (0.62 + 0.24 * self.next_f32()) * eff
+                (0.78 + 0.18 * self.next_f32()) * eff
             } else {
-                (0.52 + 0.24 * self.next_f32()) * eff
+                (0.72 + 0.20 * self.next_f32()) * eff
             };
 
             let roll = self.next_f32() * TAU;
@@ -420,10 +420,10 @@ impl FootDustSim {
             } else {
                 let grow = sqrt_f32(u);
                 let r = p.radius_start + (p.radius_end - p.radius_start) * grow;
-                let fade_in = smoothstep(0.0, 0.14, u);
+                let fade_in = smoothstep(0.0, 0.09, u);
                 let rem = (1.0 - u).max(0.0);
-                // ~ (1 - u)^1.85: peaks shortly after impact, then dissolves into gossamer haze.
-                let fade_out = rem * rem / (0.15 + 0.85 * sqrt_f32(rem).max(1e-3));
+                // (1 - u)^1.5: rises crisply on impact, then dissolves into a soft wispy veil.
+                let fade_out = rem * sqrt_f32(rem);
                 (r, p.alpha_peak * fade_in * clamp01(fade_out), FOOT_DUST_PART_WISP)
             };
             if alpha <= 0.003 {
