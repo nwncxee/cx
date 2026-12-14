@@ -41,6 +41,22 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Blend is dynamic state: one pipeline serves every blend mode, and a bind restates the desc's.</summary>
     internal bool DynamicBlend { get => _canDynBlend && _dynBlendOn; set => _dynBlendOn = value; }
 
+    /// <summary>Does <paramref name="d"/> use dynamic blend state (<c>VK_EXT_extended_dynamic_state3</c>)?
+    /// Single-attachment pipelines whose blend mode varies per batch (forward washes, UI) keep dynamic blend;
+    /// multi-attachment passes with independent per-attachment blends (OIT accum/reveal, OIT resolve, decals,
+    /// G-buffer) carry fixed blend states and bake them statically so drivers with per-attachment EDS3/GPL
+    /// state quirks never mis-apply attachment 1.</summary>
+    internal static bool UseDynamicBlend(bool deviceDynamicBlend, in PipelineDesc d)
+    {
+        if (!deviceDynamicBlend) return false;
+        int n = d.Targets.ColorCount;
+        if (n <= 1) return true;
+        AttachmentBlend first = d.Blend[0];
+        for (int i = 1; i < n; i++)
+            if (d.Blend[i] != first) return false;
+        return true;
+    }
+
     /// <summary>The open line's words for the blend path the device took.</summary>
     internal static string BlendPathLine(bool dynamic)
         => dynamic ? "blend is dynamic state, one pipeline for every blend mode" : "blend is baked into each pipeline";
@@ -272,7 +288,7 @@ internal sealed unsafe partial class VkBackend
         if (!d.Gs.IsNull && !_shaders.TryGet(d.Gs.Value, out _)) return Refused<PipelineId>($"{what}: stale geometry stage");
         if (!d.Layout.IsNull && !_layouts.TryGet(d.Layout.Value, out _)) return Refused<PipelineId>($"{what}: stale vertex layout");
         if (d.Raster.DepthClamp && !_depthClamp) return Refused<PipelineId>($"{what}: this device has no depth clamp");
-        bool dyn = DynamicBlend;
+        bool dyn = UseDynamicBlend(DynamicBlend, in d);
         string key = PipeKey(d, dyn);
         if (_shared.TryGetValue(key, out PipeObj? obj) && !obj.Dead && !obj.Failed)
         {
@@ -327,7 +343,7 @@ internal sealed unsafe partial class VkBackend
         if (!d.Gs.IsNull && !_shaders.TryGet(d.Gs.Value, out _)) return Fault($"{what}: stale geometry stage");
         if (!d.Layout.IsNull && !_layouts.TryGet(d.Layout.Value, out _)) return Fault($"{what}: stale vertex layout");
         if (d.Raster.DepthClamp && !_depthClamp) return Fault($"{what}: this device has no depth clamp");
-        bool dyn = DynamicBlend;
+        bool dyn = UseDynamicBlend(DynamicBlend, in d);
         string key = PipeKey(d, dyn);
         if (_shared.TryGetValue(key, out PipeObj? obj))
         {

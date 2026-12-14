@@ -220,14 +220,18 @@ internal sealed unsafe partial class VkBackend
         return ok;
     }
 
-    /// <summary><paramref name="d"/> as Vulkan creates it, optimally tiled. A cube's layers are its faces, six per cube.</summary>
+    /// <summary><paramref name="d"/> as Vulkan creates it, optimally tiled. A cube's layers are its faces, six per cube.
+    /// Aliased images carry <c>VK_IMAGE_CREATE_ALIAS_BIT</c> so drivers (notably RADV GFX11 DCC) disable incompatible
+    /// compression and fast-clear metadata across differently-formatted lane members.</summary>
     private static VkImageCreateInfo ImageInfo(in ImageDesc d, void* next)
     {
         bool cube = d.Kind is ImageKind.Cube or ImageKind.CubeArray;
+        VkImageCreateFlags flags = cube ? VkImageCreateFlags.CubeCompatible : VkImageCreateFlags.None;
+        if (d.Alias != null) flags |= VkImageCreateFlags.Alias;
         return new VkImageCreateInfo
         {
             pNext = next, imageType = d.Kind == ImageKind.Tex3D ? VkImageType.Image3D : VkImageType.Image2D,
-            flags = cube ? VkImageCreateFlags.CubeCompatible : VkImageCreateFlags.None, format = Of(d.Fmt),
+            flags = flags, format = Of(d.Fmt),
             extent = new VkExtent3D { width = (uint)d.W, height = (uint)d.H, depth = d.Kind == ImageKind.Tex3D ? (uint)Math.Max(d.D, 1) : 1 },
             mipLevels = (uint)d.Mips, arrayLayers = (uint)(d.Kind == ImageKind.Tex3D ? 1 : cube ? d.Layers * 6 : d.Layers),
             samples = (VkSampleCountFlags)Math.Max(d.Samples, 1), tiling = VkImageTiling.Optimal,
