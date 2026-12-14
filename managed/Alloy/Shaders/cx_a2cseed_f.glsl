@@ -1,12 +1,8 @@
 #version 460 core
-// CX-189: the coverage layer's seed -- the lit frame and its depth into every sample, so the samples the
-// alpha-to-coverage draw leaves uncovered still hold the background and a box resolve IS the composite.
-uniform sampler2D uHdr;
+// CX-189: the coverage layer's depth seed -- the scene depth into every sample, so the alpha-to-coverage
+// draws test against the opaque world while the colour target stays hardware fast-cleared to zero.
 uniform sampler2D uDepth;
-out vec4 frag;
 void main()
 {
-    ivec2 p = ivec2(gl_FragCoord.xy);
-    frag = texelFetch(uHdr, p, 0);
-    gl_FragDepth = texelFetch(uDepth, p, 0).r;
+    gl_FragDepth = texelFetch(uDepth, ivec2(gl_FragCoord.xy), 0).r;
 }

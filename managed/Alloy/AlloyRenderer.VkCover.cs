@@ -9,21 +9,21 @@ namespace CX.Alloy;
 
 /// <summary>
 /// The alpha-to-coverage layer (<see cref="PassId.CoverageOwned"/>) on Vulkan: <see cref="CoverageLayer"/>'s run --
-/// every sample seeded from the lit frame and its depth, the <c>NWN_ALPHA_MODE 2</c> tail drawn forward with coverage
-/// from its alpha, its partly covered pixels into the reactive mask, then the box-resolved colour and the half-covered
-/// depth written back -- scissored to the tail's rect.
+/// the MSAA colour target fast-cleared to zero and only depth seeded from the scene, the <c>NWN_ALPHA_MODE 2</c> tail
+/// drawn forward with hardware alpha-to-coverage, then a single resolve pass compositing covered samples over the lit
+/// frame, marking partial pixels in the reactive mask, and writing back the half-covered depth -- scissored to the
+/// tail's rect.
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
-    /// <summary>The multisampled pair, the three full-screen programs and their pipelines on one device.</summary>
+    /// <summary>The multisampled pair, the two full-screen programs and their pipelines on one device.</summary>
     private sealed class VkCoverState
     {
         public VkBackend? Dev;
         public ImageId Col, Dep;
         public int W, H, Samples, Idling;
-        public GuiVkProg? Seed, Resolve, DepthBack, React;
-        public PipelineId SeedPipe, ResolvePipe, DepthPipe, ReactPipe;
-        public int USamples = -1;
+        public GuiVkProg? Seed, Resolve;
+        public PipelineId SeedPipe, ResolvePipe;
         public bool Tried, Live;
         /// <summary>This frame's run: armed, and its viewport-space rectangle.</summary>
         public bool Armed;
@@ -39,12 +39,8 @@ public sealed unsafe partial class AlloyRenderer
         if (c.Dev != vk) return;
         vk.Destroy(c.SeedPipe); c.SeedPipe = default;
         vk.Destroy(c.ResolvePipe); c.ResolvePipe = default;
-        vk.Destroy(c.DepthPipe); c.DepthPipe = default;
-        vk.Destroy(c.ReactPipe); c.ReactPipe = default;
         c.Seed?.Destroy(vk); c.Seed = null;
         c.Resolve?.Destroy(vk); c.Resolve = null;
-        c.DepthBack?.Destroy(vk); c.DepthBack = null;
-        c.React?.Destroy(vk); c.React = null;
         c.Tried = false;
     }
 
@@ -73,8 +69,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Frames with no coverage tail before the multisampled pair goes, as GL's layer frees its own.</summary>
     private const int CoverIdleFrames = 600;
 
-    /// <summary>The run, after the deferred walk lit the frame it seeds from: seed and tail in one multisampled pass,
-    /// then the resolve and the depth write-back into the frame's own pair. False only when the uniform arena is full.</summary>
+    /// <summary>The run, after the deferred walk lit the frame: depth-only seed and coverage tail in one multisampled
+    /// pass (colour target fast-cleared to zero), then one unified resolve pass for colour, reactive mask, and
+    /// half-covered depth write-back. False only when the uniform arena is full.</summary>
     private static bool VkCoverPass(CommandList cl, VkColourState s, in Matrix4x4 vp, int* viewport, float near, float far,
                                     bool indirect, ExtenderLog log)
     {
@@ -86,56 +83,45 @@ public sealed unsafe partial class AlloyRenderer
         int arena0 = s.ArenaUsed;
         VkPassStart(side, w, h);
         side.SetScissor(c.Rx, c.Ry, c.Rw, c.Rh);
-        if (!VkCoverDraw(side, s, c.Seed!, c.SeedPipe, s.Hdr, s.Depth, 0)) return false;
-        cl.ReadImages([s.Hdr, s.Depth]);
+        if (!VkCoverDraw(side, s, c.Seed!, c.SeedPipe, s.Depth, default)) return false;
+        cl.ReadImages([s.Depth]);
         VkHandOverReads(cl, s);
         var b = new VkBound { Fmt = -1, Tex = -1 };
         var cover = new VkRange(false, true, false, false, VkTargets.Cover, false, VkDecalFold);
         if (!VkIssue(side, ref b, _gA2cStart, _gOpaqueEnd, cover, vp, viewport, near, far, indirect)) return false;
-        ReadOnlySpan<ColorAttachment> ms = [new(c.Col, 0, 0, LoadOp.DontCare, StoreOp.Store, default)];
+        ReadOnlySpan<ColorAttachment> ms = [new(c.Col, 0, 0, LoadOp.Clear, StoreOp.Store, default)];
         VkFlushPass(cl, side, arena0, new RenderPassDesc(ms, new DepthAttachment(c.Dep, 0, 0, LoadOp.DontCare, StoreOp.Store, WorldDepth.Clear)));
 
-        // while the frame's depth is still the background's: the write-back below replaces it
         side.Reset();
         arena0 = s.ArenaUsed;
         side.SetViewport(0, 0, w, h);
         side.SetScissor(c.Rx, c.Ry, c.Rw, c.Rh);
-        if (!VkCoverDraw(side, s, c.React!, c.ReactPipe, c.Dep, s.Depth, 0)) return false;
-        cl.ReadImages([c.Dep, s.Depth]);
-        ReadOnlySpan<ColorAttachment> mask = [new(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(s)];
-        VkFlushPass(cl, side, arena0, new RenderPassDesc(mask));
-
-        side.Reset();
-        arena0 = s.ArenaUsed;
-        side.SetViewport(0, 0, w, h);
-        side.SetScissor(c.Rx, c.Ry, c.Rw, c.Rh);
-        if (!VkCoverDraw(side, s, c.Resolve!, c.ResolvePipe, c.Col, default, 0)) return false;
-        if (!VkCoverDraw(side, s, c.DepthBack!, c.DepthPipe, c.Dep, default, c.Samples)) return false;
+        if (!VkCoverDraw(side, s, c.Resolve!, c.ResolvePipe, c.Col, c.Dep)) return false;
         cl.ReadImages([c.Col, c.Dep]);
-        ReadOnlySpan<ColorAttachment> frame = [new(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default)];
+        ReadOnlySpan<ColorAttachment> frame = [new(s.Hdr, 0, 0, LoadOp.Load, StoreOp.Store, default), VkReactiveAttach(s)];
         VkFlushPass(cl, side, arena0, new RenderPassDesc(frame, new DepthAttachment(s.Depth, 0, 0, LoadOp.Load, StoreOp.Store, WorldDepth.Clear)));
         CoverageLayer.CountVk(c.Samples, (long)c.Rw * c.Rh, (long)w * h);
         if (!c.Live)
         {
             c.Live = true;
-            log.Always($"AlloyRenderer: the Vulkan coverage layer is LIVE -- {c.Samples}x at {w}x{h}, seeded from the lit frame, "
-                     + "box-resolved with the half-covered depth written back"
+            log.Always($"AlloyRenderer: the Vulkan coverage layer is LIVE -- {c.Samples}x at {w}x{h}, depth-seeded with "
+                     + "single-pass colour, reactive, and half-covered depth resolve"
                      + (Renderer.A2cMask.V ? "; alloy.a2cmask's shaped mask is not on Vulkan, the hardware's coverage draws it" : ""));
         }
         return true;
     }
 
-    /// <summary>One full-screen triangle of <paramref name="p"/>: its samplers bound to <paramref name="a"/> then
-    /// <paramref name="b"/> in declaration order, its <c>uSamples</c> set to <paramref name="samples"/>.</summary>
-    private static bool VkCoverDraw(CommandList side, VkColourState s, GuiVkProg p, PipelineId pipe, ImageId a, ImageId b,
-                                    int samples)
+    /// <summary>One full-screen triangle of <paramref name="p"/>: <c>uDepthMs</c> bound to <paramref name="b"/> and
+    /// any other sampler (<c>uDepth</c> or <c>uColMs</c>) bound to <paramref name="a"/>.</summary>
+    private static bool VkCoverDraw(CommandList side, VkColourState s, GuiVkProg p, PipelineId pipe, ImageId a, ImageId b)
     {
-        Array.Clear(p.Block);
-        LooseBlock.Capture(p.Members, p.Block);
-        if (p == _vkCover.DepthBack) LooseBlock.Set(_vkCover.USamples, samples);
-        LooseBlock.EndCapture();
-        int at = p.Block.Length == 0 ? 0 : VkArena(p.Block);
-        if (at < 0) return false;
+        int at = 0;
+        if (p.Block.Length > 0)
+        {
+            Array.Clear(p.Block);
+            at = VkArena(p.Block);
+            if (at < 0) return false;
+        }
         Span<BufferBinding> ubo = stackalloc BufferBinding[1];
         Span<ImageBinding> img = stackalloc ImageBinding[2];
         int nu = 0, ni = 0;
@@ -143,7 +129,8 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (op.Set != 0) continue;
             if (op.Kind == VkBindKind.UniformBlock && nu < ubo.Length) ubo[nu++] = new BufferBinding(op.Binding, s.Arena, at, p.Block.Length);
-            else if (op.Kind == VkBindKind.Sampled && ni < img.Length) { img[ni] = new ImageBinding(op.Binding, ni == 0 ? a : b, s.Raw); ni++; }
+            else if (op.Kind == VkBindKind.Sampled && ni < img.Length)
+                img[ni++] = new ImageBinding(op.Binding, op.Name == "uDepthMs" ? b : a, s.Raw);
         }
         side.SetPipeline(pipe);
         VkBindTally.Count(VkBindBy.Effects);
@@ -161,16 +148,9 @@ public sealed unsafe partial class AlloyRenderer
             c.Tried = true;
             c.Seed = PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.SeedFs, "a2c seed", _ => { }, log);
             c.Resolve = PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.ResolveFs, "a2c resolve", _ => { }, log);
-            c.DepthBack = PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.DepthFs, "a2c depth", q => c.USamples = q.Loc("uSamples"), log);
-            c.React = PostChainVk.Program(vk, PostChain.FullscreenVs, CoverageLayer.ReactFs, "a2c reactive", _ => { }, log);
-            if (c.Seed != null && c.Resolve != null && c.DepthBack != null && c.React != null)
-            {
-                c.ReactPipe = VkCoverReactPipe(vk, c.React);
-                c.ResolvePipe = VkCoverPipe(vk, c.Resolve, 1, new DepthState(), ColorMask.None, "vk a2c resolve");
-                c.DepthPipe = VkCoverPipe(vk, c.DepthBack, 1, new DepthState(true, true, WorldDepth.Nearer), ColorMask.All, "vk a2c depth");
-            }
-            if (c.Seed == null || c.Resolve == null || c.DepthBack == null || c.React == null
-                || c.ResolvePipe.IsNull || c.DepthPipe.IsNull || c.ReactPipe.IsNull)
+            if (c.Seed != null && c.Resolve != null)
+                c.ResolvePipe = VkCoverResolvePipe(vk, c.Resolve);
+            if (c.Seed == null || c.Resolve == null || c.ResolvePipe.IsNull)
             {
                 bool tried = c.Tried;
                 VkCoverDropPrograms(vk);
@@ -195,7 +175,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             if (c.SeedPipe.IsNull)
             {
-                c.SeedPipe = VkCoverPipe(vk, c.Seed, samples, new DepthState(true, true, CompareOp.Always), ColorMask.None, "vk a2c seed");
+                c.SeedPipe = VkCoverSeedPipe(vk, c.Seed, samples);
                 if (c.SeedPipe.IsNull)
                 {
                     bool tried = c.Tried;
@@ -212,7 +192,7 @@ public sealed unsafe partial class AlloyRenderer
                                              ImageUse.Sampled | ImageUse.ColorTarget, "vk a2c colour", AliasLanes.Wide));
         c.Dep = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.D32F, w, h, 1, 1, 1, samples,
                                              ImageUse.Sampled | ImageUse.DepthTarget, "vk a2c depth", AliasLanes.Second));
-        c.SeedPipe = VkCoverPipe(vk, c.Seed, samples, new DepthState(true, true, CompareOp.Always), ColorMask.None, "vk a2c seed");
+        c.SeedPipe = VkCoverSeedPipe(vk, c.Seed, samples);
         if (c.Col.IsNull || c.Dep.IsNull || c.SeedPipe.IsNull)
         {
             bool tried = c.Tried;
@@ -229,28 +209,42 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
-    /// <summary>A full-screen pipeline into the frame's colour-and-depth shape at <paramref name="samples"/>.</summary>
-    private static PipelineId VkCoverPipe(VkBackend vk, GuiVkProg p, int samples, DepthState depth, ColorMask masked, string label)
+    /// <summary>Depth-only seed pipeline into the multisampled pair: masks colour writes so <see cref="VkCoverState.Col"/>
+    /// remains hardware fast-cleared to zero until coverage draws touch it.</summary>
+    private static PipelineId VkCoverSeedPipe(VkBackend vk, GuiVkProg p, int samples)
     {
-        var d = new PipelineDesc { Vs = p.Vs, Fs = p.Fs, Depth = depth, Raster = new RasterState(CullMode.None), Label = label };
+        var d = new PipelineDesc
+        {
+            Vs = p.Vs, Fs = p.Fs,
+            Depth = new DepthState(true, true, CompareOp.Always),
+            Raster = new RasterState(CullMode.None),
+            Label = "vk a2c seed",
+        };
         d.Targets.ColorCount = 1;
         d.Targets.Colors[0] = Format.Rgba16F;
         d.Targets.Depth = Format.D32F;
         d.Targets.Samples = samples;
-        d.Blend[0] = new AttachmentBlend(Masked: masked);
+        d.Blend[0] = new AttachmentBlend(Masked: ColorMask.All);
         return vk.CreatePipeline(in d);
     }
 
-    /// <summary>The mask draw's pipeline: the scene colour attached and left alone, the layer's partial share
-    /// blended into the reactive mask beside it.</summary>
-    private static PipelineId VkCoverReactPipe(VkBackend vk, GuiVkProg p)
+    /// <summary>Unified resolve pipeline: premultiplied composite into scene colour, partial share into the reactive
+    /// mask, and half-covered depth write-back under <see cref="WorldDepth.NearerOrEqual"/>.</summary>
+    private static PipelineId VkCoverResolvePipe(VkBackend vk, GuiVkProg p)
     {
-        var d = new PipelineDesc { Vs = p.Vs, Fs = p.Fs, Raster = new RasterState(CullMode.None), Label = "vk a2c reactive" };
+        var d = new PipelineDesc
+        {
+            Vs = p.Vs, Fs = p.Fs,
+            Depth = new DepthState(true, true, WorldDepth.NearerOrEqual),
+            Raster = new RasterState(CullMode.None),
+            Label = "vk a2c resolve",
+        };
         d.Targets.ColorCount = 2;
         d.Targets.Colors[0] = Format.Rgba16F;
         d.Targets.Colors[1] = Format.R8;
+        d.Targets.Depth = Format.D32F;
         d.Targets.Samples = 1;
-        d.Blend[0] = new AttachmentBlend(Masked: ColorMask.All);
+        d.Blend[0] = new AttachmentBlend(true, BlendFactor.One, BlendFactor.OneMinusSrcAlpha, BlendFactor.Zero, BlendFactor.One);
         d.Blend[1] = ReactiveBlend(true);
         return vk.CreatePipeline(in d);
     }
