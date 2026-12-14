@@ -369,6 +369,9 @@ public static unsafe partial class RustHost
     private static extern int cxrs_inv_equip_seq();
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_inv_server_events(int* outPanelSeq, int* outPanelPage, int* outExtSeq);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_inv_can_warmup(nint panel);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -535,6 +538,15 @@ public static unsafe partial class RustHost
     internal static void InvAdopt() => cxrs_inv_adopt();
     internal static int InvBagSeq() => cxrs_inv_bag_seq();
     internal static int InvEquipSeq() => cxrs_inv_equip_seq();
+
+    internal static void InvServerEvents(out int panelSeq, out int panelPage, out int extSeq)
+    {
+        int ps = 0, pp = -1, es = 0;
+        cxrs_inv_server_events(&ps, &pp, &es);
+        panelSeq = ps;
+        panelPage = pp;
+        extSeq = es;
+    }
     internal static bool InvCanWarmup(nint panel) => cxrs_inv_can_warmup(panel) != 0;
     internal static bool InvBagArrived(int page, int since) => cxrs_inv_bag_arrived(page, since) != 0;
     internal static void InvPruneBagPage(int page, int since) => cxrs_inv_prune_bag_page(page, since);

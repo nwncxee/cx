@@ -91,6 +91,11 @@ internal static unsafe class InventoryNative
     /// <summary>The equip-slot update counter: bumped on every <c>EquipToInventorySlot</c> call.</summary>
     public static int EquipSeq => RustHost.InvEquipSeq();
 
+    /// <summary>Latest inbound server-forced <c>SelectPanel</c> sequence/page and external inventory-mutating event sequence
+    /// (store confirmation/close, dialog entry/close, barter accept/close).</summary>
+    public static void ServerEvents(out int panelSeq, out int panelPage, out int extSeq)
+        => RustHost.InvServerEvents(out panelSeq, out panelPage, out extSeq);
+
     /// <summary>Whether the player panel is idle and safe for a silent worn-slot warm-up.</summary>
     public static bool CanWarmup(IntPtr panel) => RustHost.InvCanWarmup(panel);
 

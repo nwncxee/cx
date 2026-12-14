@@ -188,6 +188,45 @@ pub const SDL_KMOD_CTRL: i32 = 0x00C0;
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
 pub const GOLD_CHIP_COUNT: usize = 6;
 
+/// Inbound server-to-player packet frame marker (`CNWCMessage::HandleServerToPlayerMessage`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_FRAME_MARKER: u8 = b'P';
+
+/// Inbound server-to-player major message types that can mutate non-streamed backpack pages
+/// or change the server's streamed backpack panel (`CNWCMessage::HandleServerToPlayerMessage`).
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_MAJOR_STORE: u8 = 0x07;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_MAJOR_GUI_INVENTORY: u8 = 0x0d;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_MAJOR_DIALOG: u8 = 0x14;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_MAJOR_BARTER: u8 = 0x23;
+
+/// Minor opcodes verified against `CNWCMessage::HandleServerToPlayer*`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_STORE_CONFIRM: u8 = 0x03;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_STORE_CLOSE: u8 = 0x06;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_GUI_INV_SELECT_PANEL: u8 = 0x02;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_DIALOG_ENTRY: u8 = 0x01;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_DIALOG_CLOSE: u8 = 0x05;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_BARTER_CLOSE: u8 = 0x04;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const MSG_BARTER_ACCEPT: u8 = 0x0a;
+
+/// Classification discriminants returned by `classify_inbound_inv_packet`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const INBOUND_INV_NONE: u8 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const INBOUND_INV_SELECT_PANEL: u8 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const INBOUND_INV_EXTERNAL_CHANGE: u8 = 2;
+
 /// Flat C-ABI item snapshot written by `cx_host` into caller-supplied buffers.
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
@@ -1381,6 +1420,47 @@ pub fn pick_reading_order_item(items: &[InvRect]) -> i32 {
     best as i32
 }
 
+/// Classify an inbound server-to-player engine packet for inventory synchronization.
+///
+/// Recognizes:
+/// - `GuiInventory / SelectPanel` (`[b'P', 0x0d, 0x02, page]` with `page < BAG_PAGES`):
+///   the server switched `CNWSPlayerInventoryGUI::m_nSelectedPanel` on its own (e.g. during
+///   `AIActionRepositoryMove`, `AIActionPickUpItem`, or `RunUnequip`).
+/// - `Store` (`ConfirmTransaction` `0x03`, `Close` `0x06`), `Dialog` (`Entry` `0x01`,
+///   `Close` `0x05`), and `Barter` (`CloseBarter` `0x04`, `AcceptTrade` `0x0a`): server-side
+///   transactions or scripted conversation actions (such as dialog containers) that may create,
+///   destroy, or move items on non-streamed backpack pages with zero weight/gold delta.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
+    ensures
+        res.0 == INBOUND_INV_NONE || res.0 == INBOUND_INV_SELECT_PANEL || res.0 == INBOUND_INV_EXTERNAL_CHANGE,
+        res.0 == INBOUND_INV_SELECT_PANEL ==> (0 <= res.1 < BAG_PAGES && bytes.len() == 4 && bytes[0] == MSG_FRAME_MARKER && bytes[1] == MSG_MAJOR_GUI_INVENTORY && bytes[2] == MSG_GUI_INV_SELECT_PANEL && bytes[3] as i32 == res.1),
+        res.0 != INBOUND_INV_SELECT_PANEL ==> res.1 == -1,
+))]
+pub fn classify_inbound_inv_packet(bytes: &[u8]) -> (u8, i32) {
+    if bytes.len() < 3 || bytes[0] != MSG_FRAME_MARKER {
+        return (INBOUND_INV_NONE, -1);
+    }
+    let major = bytes[1];
+    let minor = bytes[2];
+    if major == MSG_MAJOR_GUI_INVENTORY && minor == MSG_GUI_INV_SELECT_PANEL {
+        if bytes.len() == 4 {
+            let page = bytes[3] as i32;
+            if page < BAG_PAGES {
+                return (INBOUND_INV_SELECT_PANEL, page);
+            }
+        }
+        return (INBOUND_INV_NONE, -1);
+    }
+    if (major == MSG_MAJOR_STORE && (minor == MSG_STORE_CONFIRM || minor == MSG_STORE_CLOSE))
+        || (major == MSG_MAJOR_DIALOG && (minor == MSG_DIALOG_ENTRY || minor == MSG_DIALOG_CLOSE))
+        || (major == MSG_MAJOR_BARTER && (minor == MSG_BARTER_CLOSE || minor == MSG_BARTER_ACCEPT))
+    {
+        return (INBOUND_INV_EXTERNAL_CHANGE, -1);
+    }
+    (INBOUND_INV_NONE, -1)
+}
+
 /// Single-precision drop cell calculation matching `CGuiMultiInvbox::CalculateDropPosition`
 /// (`InventoryWindow.CentredCell`).
 #[inline]
@@ -1554,5 +1634,70 @@ mod tests {
         ];
         assert_eq!(pick_reading_order_item(&rects), 2);
         assert_eq!(pick_reading_order_item(&[]), -1);
+    }
+
+    #[test]
+    fn classify_inbound_inv_packet_recognizes_panel_store_dialog_barter() {
+        assert_eq!(classify_inbound_inv_packet(&[]), (INBOUND_INV_NONE, -1));
+        assert_eq!(classify_inbound_inv_packet(b"P\x0d"), (INBOUND_INV_NONE, -1));
+        assert_eq!(classify_inbound_inv_packet(b"X\x0d\x02\x01"), (INBOUND_INV_NONE, -1));
+
+        // Server-forced SelectPanel: exact 4-byte wire frame with page 0..BAG_PAGES-1.
+        for page in 0..BAG_PAGES as u8 {
+            assert_eq!(
+                classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_GUI_INVENTORY, MSG_GUI_INV_SELECT_PANEL, page]),
+                (INBOUND_INV_SELECT_PANEL, page as i32)
+            );
+        }
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_GUI_INVENTORY, MSG_GUI_INV_SELECT_PANEL, BAG_PAGES as u8]),
+            (INBOUND_INV_NONE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_GUI_INVENTORY, MSG_GUI_INV_SELECT_PANEL]),
+            (INBOUND_INV_NONE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_GUI_INVENTORY, MSG_GUI_INV_SELECT_PANEL, 1, 0]),
+            (INBOUND_INV_NONE, -1)
+        );
+
+        // External mutations: store confirm/close, dialog entry/close, barter accept/close.
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_STORE, MSG_STORE_CONFIRM, 0, 1]),
+            (INBOUND_INV_EXTERNAL_CHANGE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_STORE, MSG_STORE_CLOSE]),
+            (INBOUND_INV_EXTERNAL_CHANGE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_STORE, 0x04]),
+            (INBOUND_INV_NONE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_DIALOG, MSG_DIALOG_ENTRY, 1]),
+            (INBOUND_INV_EXTERNAL_CHANGE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_DIALOG, MSG_DIALOG_CLOSE]),
+            (INBOUND_INV_EXTERNAL_CHANGE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_DIALOG, 0x02]),
+            (INBOUND_INV_NONE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_BARTER, MSG_BARTER_CLOSE]),
+            (INBOUND_INV_EXTERNAL_CHANGE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_BARTER, MSG_BARTER_ACCEPT]),
+            (INBOUND_INV_EXTERNAL_CHANGE, -1)
+        );
+        assert_eq!(
+            classify_inbound_inv_packet(&[MSG_FRAME_MARKER, MSG_MAJOR_BARTER, 0x02]),
+            (INBOUND_INV_NONE, -1)
+        );
     }
 }

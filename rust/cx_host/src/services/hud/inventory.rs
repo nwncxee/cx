@@ -16,14 +16,14 @@ use core::sync::atomic::{AtomicBool, AtomicI32, AtomicPtr, Ordering};
 
 use cx_core::services::inventory::{
     ALL_ASSOCIATES_CAN_INTERACT, BAG_MAX_ITEMS, BAG_PAGES, BAG_ROWS, BARTER_BOX_TAG,
-    CAST_SPELL_PROPERTY, EQUIPPED_ITEMS_COUNT, HIT_MASK, INVALID_OID, InvItemData,
-    LOOT_COLS, LOOT_MAX_ITEMS, LOOT_MAX_PAGES, LOOT_ROWS, LabelKey, LabelState,
-    MAX_LABEL_LINES, MAX_SEEN, NO_PROPERTY, QUICK_ITEM_PROP, QUICKBAR_BUTTON_COUNT,
-    RADIAL_EQUIPPED, RADIAL_POSSESSED, SIZEOF_HIT_INFO, SLOT_COUNT, SLOT_MASKS,
-    STORE_BOX_TAG, TYPE_CREATURE, TYPE_ITEM, VERB_BARTER, VERB_DROP, VERB_NONE, VERB_USE,
-    WORLD_GROUND, WORLD_OBJECT, WorldHitData, drop_cell, drop_verb_code, flip_row,
-    gold_target_allowed, label_invalidate, label_observe, label_reset, label_synced, mix_item,
-    pack_item_flags, resolve_worn_ids,
+    CAST_SPELL_PROPERTY, EQUIPPED_ITEMS_COUNT, HIT_MASK, INBOUND_INV_EXTERNAL_CHANGE,
+    INBOUND_INV_SELECT_PANEL, INVALID_OID, InvItemData, LOOT_COLS, LOOT_MAX_ITEMS, LOOT_MAX_PAGES,
+    LOOT_ROWS, LabelKey, LabelState, MAX_LABEL_LINES, MAX_SEEN, NO_PROPERTY, QUICK_ITEM_PROP,
+    QUICKBAR_BUTTON_COUNT, RADIAL_EQUIPPED, RADIAL_POSSESSED, SIZEOF_HIT_INFO, SLOT_COUNT,
+    SLOT_MASKS, STORE_BOX_TAG, TYPE_CREATURE, TYPE_ITEM, VERB_BARTER, VERB_DROP, VERB_NONE,
+    VERB_USE, WORLD_GROUND, WORLD_OBJECT, WorldHitData, classify_inbound_inv_packet, drop_cell,
+    drop_verb_code, flip_row, gold_target_allowed, label_invalidate, label_observe, label_reset,
+    label_synced, mix_item, pack_item_flags, resolve_worn_ids,
 };
 
 use crate::engine::abi::{ResRef, ResRefArg, Vec3, VectorArg};
@@ -154,6 +154,10 @@ struct InvState {
     arrivals_seen: i32,
     arrival_oid: u32,
     arrival_page: i32,
+    // Inbound server-driven panel switches and external inventory-mutating events
+    server_panel_seq: i32,
+    server_panel_page: i32,
+    external_seq: i32,
     // Reusable stable CHitInfo scratch allocation
     hit_buf: Option<Box<AlignedHitBuf>>,
 }
@@ -180,6 +184,9 @@ impl InvState {
             arrivals_seen: 0,
             arrival_oid: INVALID_OID,
             arrival_page: 0,
+            server_panel_seq: 0,
+            server_panel_page: -1,
+            external_seq: 0,
             hit_buf: None,
         }
     }
@@ -777,6 +784,32 @@ pub fn bag_seq() -> i32 {
 #[inline]
 pub fn equip_seq() -> i32 {
     EQUIP_SEQ.load(Ordering::Acquire)
+}
+
+/// Observe an inbound server-to-player engine packet from `HandleServerToPlayerMessage`.
+/// Hot hook path: zero allocations; only acquires `STATE` on matching panel/store/dialog/barter frames.
+#[inline]
+pub fn observe_inbound_packet(bytes: &[u8]) {
+    let (kind, page) = classify_inbound_inv_packet(bytes);
+    match kind {
+        INBOUND_INV_SELECT_PANEL => {
+            let mut st = state().lock();
+            st.server_panel_page = page;
+            st.server_panel_seq = st.server_panel_seq.wrapping_add(1);
+        }
+        INBOUND_INV_EXTERNAL_CHANGE => {
+            let mut st = state().lock();
+            st.external_seq = st.external_seq.wrapping_add(1);
+        }
+        _ => {}
+    }
+}
+
+/// Read the latest server-driven panel switch sequence/page and external inventory-change sequence.
+#[inline]
+pub fn server_events() -> (i32, i32, i32) {
+    let st = state().lock();
+    (st.server_panel_seq, st.server_panel_page, st.external_seq)
 }
 
 pub fn can_warmup(panel: isize) -> bool {
@@ -2157,5 +2190,27 @@ mod tests {
         assert_eq!(&buf[..n2], b"[Rare]\nSword");
         let n3 = compose_item_tooltip(b"Sword", 3, b"\n+1d6 Fire", &mut buf);
         assert_eq!(&buf[..n3], b"Sword\n+1d6 Fire");
+    }
+
+    #[test]
+    fn observe_inbound_packet_updates_server_event_counters() {
+        let (p0, _, e0) = server_events();
+        observe_inbound_packet(b"P\x05\x01");
+        assert_eq!(server_events().0, p0);
+        assert_eq!(server_events().2, e0);
+
+        observe_inbound_packet(b"P\x0d\x02\x03");
+        let (p1, page1, e1) = server_events();
+        assert_eq!(p1, p0 + 1);
+        assert_eq!(page1, 3);
+        assert_eq!(e1, e0);
+
+        observe_inbound_packet(b"P\x14\x01\x00");
+        let (p2, _, e2) = server_events();
+        assert_eq!(p2, p1);
+        assert_eq!(e2, e1 + 1);
+
+        observe_inbound_packet(b"P\x07\x03\x00");
+        assert_eq!(server_events().2, e2 + 1);
     }
 }

@@ -33,7 +33,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
     private static bool _layoutDirty = true, _ready, _masterOff, _facesMissing;
     private const string FaceOwner = "inventory";
 
-    private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas, PositionDirty; public int EquipSeq; }
+    private sealed class ScaleState { public float AppliedScale = float.NaN; public bool ModalWas, PositionDirty; public int EquipSeq, ServerPanelSeq, ExternalSeq; }
     private static readonly ScaleState _scale = new();
 
     /// <summary>Design px of the window's two faces, × the window scale.</summary>
@@ -41,6 +41,10 @@ public sealed unsafe partial class InventoryService : IExtenderService
     /// <summary>How long a scrolled view rests on pages before the ones not sent yet are asked for: a view sweeping past costs
     /// the server nothing.</summary>
     private const float DwellSec = 0.3f;
+    /// <summary>How long an off-stream refresh waits after an action, dialog node, store confirmation, or server-forced panel
+    /// switch before sending <c>SelectPanel</c>: exceeds one 200 ms server <c>GameObjUpdate</c> interval plus RTT so the
+    /// currently streamed page receives its delta and short scripted <c>DelayCommand</c> mutations settle before switching.</summary>
+    private const float SettleSec = 0.35f;
     /// <summary>How long an asked-for page may send nothing before it counts as arrived: an empty backpack page or container
     /// sends nothing at all. The server's pass for a player is 200 or 20 ms (<c>GetGameObjectUpdateInterval</c>), doubled for
     /// a client behind, and skipped when that update is over budget -- a page that comes later still draws, only late.</summary>
@@ -196,6 +200,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
         InventoryNative.Status(true);
         _inv.Model.Restart(-1);
         _scale.EquipSeq = InventoryNative.EquipSeq;
+        InventoryNative.ServerEvents(out _scale.ServerPanelSeq, out _, out _scale.ExternalSeq);
         AskBag(_inv.Page, System.Diagnostics.Stopwatch.GetTimestamp());
     }
 
@@ -224,7 +229,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
             m.Arrived(m.Awaiting);
         }
         _inv.BagView(out int first, out int last);
-        int want = m.Want(first, last, now, _inv.Scrolled ? Ticks(DwellSec) : 0);
+        int want = m.Want(first, last, now, _inv.Scrolled ? Ticks(DwellSec) : 0, Ticks(SettleSec));
         if (want < 0) return;
         _log?.Info($"[inv] bag page {m.Selected} -> {want}");
         AskBag(want, now);
@@ -389,7 +394,7 @@ public sealed unsafe partial class InventoryService : IExtenderService
             m.Again(m.Awaiting);
         }
         _inv.LootView(out int first, out int last);
-        int want = m.Want(first, last, now, Ticks(DwellSec));
+        int want = m.Want(first, last, now, Ticks(DwellSec), Ticks(SettleSec));
         if (want < 0) return;
         RustHost.InvLootStepPlan(m.EnginePage, want, m.Pages, out bool bounce, out bool forward, out int steps);
         _log?.Info($"[inv] loot page {m.EnginePage} -> {want}");
@@ -441,8 +446,20 @@ public sealed unsafe partial class InventoryService : IExtenderService
 
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
         bool modal = Native.ModalPanelUp();
-        if (_scale.ModalWas && !modal) _inv.Model.Stale();
+        if (_scale.ModalWas && !modal) _inv.Model.Stale(now);
         _scale.ModalWas = modal;
+        InventoryNative.ServerEvents(out int serverPanelSeq, out int serverPanelPage, out int externalSeq);
+        if (serverPanelSeq != _scale.ServerPanelSeq)
+        {
+            _scale.ServerPanelSeq = serverPanelSeq;
+            _log?.Info($"[inv] server selected bag page {serverPanelPage}");
+            _inv.Model.OnServerSelectPanel(serverPanelPage, now);
+        }
+        if (externalSeq != _scale.ExternalSeq)
+        {
+            _scale.ExternalSeq = externalSeq;
+            _inv.Model.Stale(now);
+        }
         InventoryNative.Fill(_inv.Model);
         bool lootWas = _inv.LootShown;
         InventoryNative.FillLoot(_inv.Loot, panel, now, Ticks(QuietSec));

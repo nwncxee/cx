@@ -349,7 +349,7 @@ internal sealed partial class InventoryWindow
     /// and if the currently streamed page is visible and idle, ask for it again once so scripted moves on that page show.</summary>
     public void RefreshBackpackForEquip()
     {
-        Model.Stale();
+        Model.Stale(Clock());
         if (Model.Awaiting < 0 && Model.Selected >= 0)
         {
             BagView(out int first, out int last);
@@ -370,11 +370,11 @@ internal sealed partial class InventoryWindow
         if (Model.BackpackChanged(out bool equipChanged))
         {
             if (equipChanged) RefreshBackpackForEquip();
-            else Model.Stale();
+            else Model.Stale(now);
         }
         if (Loot.Open)
         {
-            if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch) Model.Stale();
+            if (_lootEpoch >= 0 && _lootEpoch != Loot.Epoch) Model.Stale(now);
             _lootEpoch = Loot.Epoch;
         }
         else _lootEpoch = -1;
@@ -893,20 +893,21 @@ internal sealed partial class InventoryWindow
     /// other backpack page goes stale.</summary>
     private void Touch(in InvAction a)
     {
+        long now = Clock();
         switch (a.Kind)
         {
             case InvActKind.Move or InvActKind.Unequip or InvActKind.Take or InvActKind.Put when a.X == AutoCell:
-                TouchAt(a.Oid); Model.Stale();
-                if (a.Kind is InvActKind.Take or InvActKind.Put) Loot.Stale();
+                TouchAt(a.Oid); Model.Stale(now);
+                if (a.Kind is InvActKind.Take or InvActKind.Put) Loot.Stale(now);
                 return;
-            case InvActKind.Buy when a.X == AutoCell: Model.Stale(); return;
-            case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(); return;
-            case InvActKind.Move or InvActKind.Unequip: Model.Touch(a.Y / InventoryModel.Rows); return;
-            case InvActKind.Put: TouchAt(a.Oid); Loot.Touch(a.Y / LootModel.Rows); Loot.Stale(); return;
-            case InvActKind.Take: TouchAt(a.Oid); Model.Touch(a.Y / InventoryModel.Rows); Loot.Stale(); return;
+            case InvActKind.Buy when a.X == AutoCell: Model.Stale(now); return;
+            case InvActKind.Buy: Model.Touch(a.Y / InventoryModel.Rows); Model.Stale(now); return;
+            case InvActKind.Move or InvActKind.Unequip: Model.Touch(a.Y / InventoryModel.Rows); Model.Defer(now); return;
+            case InvActKind.Put: TouchAt(a.Oid); Model.Defer(now); Loot.Touch(a.Y / LootModel.Rows); Loot.Stale(now); return;
+            case InvActKind.Take: TouchAt(a.Oid); Model.Touch(a.Y / InventoryModel.Rows); Model.Defer(now); Loot.Stale(now); return;
             case InvActKind.Split or InvActKind.Merge or InvActKind.Use or InvActKind.Radial or InvActKind.Aim or InvActKind.Target:
-                TouchAt(a.Oid); Model.Stale(); return;
-            case InvActKind.Drop: TouchAt(a.Oid); return;
+                TouchAt(a.Oid); Model.Stale(now); return;
+            case InvActKind.Drop: TouchAt(a.Oid); Model.Stale(now); return;
         }
     }
 

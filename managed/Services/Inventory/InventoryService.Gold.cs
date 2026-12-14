@@ -131,6 +131,7 @@ public sealed unsafe partial class InventoryService
         if (!Routed("inventory." + verb, a.Oid, a.Mask, 0, w)) return;
         InventoryNative.DropOn(verb, a.Oid, w);
         if (verb == "drop") _inv.MarkPending(a);
+        else if (verb == "use") _inv.Model.Stale(System.Diagnostics.Stopwatch.GetTimestamp());
     }
 
     /// <summary>The policy route of a world action: true = send the engine's message. <c>server</c> emits
