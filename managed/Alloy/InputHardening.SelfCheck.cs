@@ -54,6 +54,20 @@ internal static unsafe class InputHardeningSelfCheck
         check.Expect(MdlBinaryPayload.SanitizeFaces(mesh) && mesh.Faces.Length == 1 && mesh.Faces[0].V2 == 2,
             "MdlBinaryPayload.SanitizeFaces drops out-of-range face indices");
 
+        // A bad draw index can survive even when every face passed SanitizeFaces.
+        ReadOnlySpan<byte> corners = [2, 0, 0, 0, 1, 0, 0, 0, 3, 0, 2, 0, 1, 0];
+        check.Expect(MdlBinaryPayload.RenderIndices(corners, 0, 3, mesh, primary: true) is [2, 0, 1],
+            "Keep a valid draw order even when it differs from face order");
+        check.Expect(MdlBinaryPayload.RenderIndices(corners, 0, 6, mesh, primary: true) is [0, 1, 2],
+            "Restore the primary index list from validated faces when a corner equals the vertex count");
+        check.Expect(MdlBinaryPayload.RenderIndices(corners, 0, 7, mesh, primary: false) is [2, 0, 1],
+            "Secondary groups keep only complete valid triangles without expanding to the whole mesh");
+        mesh.Faces = Array.Empty<FaceDef>();
+        check.Expect(MdlBinaryPayload.RenderIndices(corners, 0, 6, mesh, primary: true) is [2, 0, 1],
+            "Without a face table discard only the broken triangle");
+        check.Expect(MdlBinaryPayload.RenderIndices(corners, 6, 3, mesh, primary: true).Length == 0,
+            "An unusable list with no faces yields no triangles");
+
         // PLT RLE pre-validation before allocating full mip chain (#23)
         byte[] badPlt = new byte[PltImage.HeaderBytes + 2];
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(badPlt.AsSpan(0, 4), PltImage.Magic);

@@ -42,6 +42,7 @@ internal static unsafe partial class LightmapBake
         public bool Active;
         public LoadscreenUpdateFn LoadscreenUpdate;
         public int StubForwards;
+        public bool SentForLoad;
     }
     private static readonly HoldState _hold = new();
     private static long _holdT0;
@@ -81,7 +82,29 @@ internal static unsafe partial class LightmapBake
     /// the immediate send.</summary>
     [UnmanagedCallersOnly]
     private static void OnSendAreaLoaded(IntPtr msg)
-        => HandleAreaLoaded(msg, Enabled && Lightmap.HoldSeconds.V > 0 && _surface != null && _hold.LoadscreenUpdate != null);
+    {
+        bool canHold = Enabled && Lightmap.HoldSeconds.V > 0 && _surface != null && _hold.LoadscreenUpdate != null;
+        // A change of controlled creature can send AreaLoaded again. A real LoadArea resets
+        // SentForLoad even when the new area reuses both the pointer and the tile key.
+        if (Enabled && _hold.SentForLoad && !Held && _loadAreaSlot != null && _loadArmed && !_loadRefused
+            && !_areaEdge && !_edgePending && !_areaChanged && !_reopen && _closed
+            && _areaKey != 0 && _areaKey == (ulong)System.Threading.Interlocked.Read(ref _areaKeyPending)
+            && _clsArea != IntPtr.Zero && SceneInputs.CurrentArea().Ptr == _clsArea)
+        {
+            ForwardSameArea(msg);
+            return;
+        }
+        _hold.SentForLoad = true;
+        HandleAreaLoaded(msg, canHold);
+    }
+
+    private static void ForwardSameArea(IntPtr msg)
+    {
+        // Keep the live light set, uploads and drain clock. Only the local panel is done.
+        LoadScreen.End();
+        Forward(msg);
+        _log?.Info("LightmapBake: [same-area] AreaLoaded forwarded with the settled world intact");
+    }
 
     private static void HandleAreaLoaded(IntPtr msg, bool canHold)
     {
@@ -230,7 +253,11 @@ internal static unsafe partial class LightmapBake
     /// marks the static set closes against -- <see cref="EndAreaEdge"/> re-arms them, so the bake restarts on
     /// the new area's inputs rather than falling back to the long walk-counted close.</summary>
     private static bool _areaEdge;
-    internal static void BeginAreaEdge() => _areaEdge = true;
+    internal static void BeginAreaEdge()
+    {
+        _areaEdge = true;
+        _hold.SentForLoad = false;
+    }
     internal static void EndAreaEdge()
     {
         _areaEdge = false; _edgePresent = FramePump.Presents; OnAreaLoaded(); StampEdge();
@@ -410,6 +437,10 @@ internal static unsafe partial class LightmapBake
         Release("selfcheck");
         check.Expect(_hold.StubForwards == 1 && !Held && !Hold,
             $"Release must end the local hold without re-sending AreaLoaded (forwards={_hold.StubForwards}, held={Held}, hold={Hold})");
+        bool beforeRepeat = _edgePending;
+        ForwardSameArea((IntPtr)1);
+        check.Expect(_hold.StubForwards == 2 && !Held && !Hold && _edgePending == beforeRepeat,
+            "a repeated send forwards once without reopening the local hold or the static light set");
         _loadedSlot = savedSlot; _areaKeyless = savedKeyless; _stHave = savedStHave; _edgePending = savedEdge;
         // CX-54: only a MINTED rect is an arrival. A shared one is what a landing texture's re-enrol always
         // produces, and counting it is what kept the hold running while textures streamed.
