@@ -167,6 +167,7 @@ internal static partial class GpuGolden
         ContentTintApprovedSelfCheck(vk, check, log);
         ContentSelfIllumSelfCheck(vk, check, log);
         RainRingSelfCheck(vk, check, log);
+        WeatherImpulseSelfCheck(vk, check, log);
         AoMapApprovedSelfCheck(vk, check, log);
         UnseenSilhouetteApprovedSelfCheck(vk, check, log);
         UnseenFadeApprovedSelfCheck(vk, check, log);
@@ -198,7 +199,8 @@ internal static partial class GpuGolden
     /// <see cref="SsboSlots.GoldenOut"/>. Null when a step was refused; <paramref name="extra"/> binds beside them.</summary>
     private static float[]? RunCases(VkBackend vk, ExtenderLog log, PipelineId pipe, int groups,
                                      ReadOnlySpan<float> input, int outFloats, string label,
-                                     ReadOnlySpan<BufferBinding> extra = default)
+                                     ReadOnlySpan<BufferBinding> extra = default,
+                                     ReadOnlySpan<BufferBinding> ubos = default)
     {
         BufferId inb = vk.CreateBuffer(new BufferDesc(Math.Max(input.Length, 1) * sizeof(float),
             BufferUse.Storage | BufferUse.CopyDst, MemoryKind.Device, label + " cases"));
@@ -215,7 +217,7 @@ internal static partial class GpuGolden
             cl.UpdateBuffer(inb, 0, MemoryMarshal.AsBytes(input));
             cl.ZeroBuffer(outb);
             cl.SetPipeline(pipe);
-            cl.BindSet(0, new BindSet(default, ssbo, default, default));
+            cl.BindSet(0, new BindSet(ubos, ssbo, default, default));
             cl.Dispatch(groups);
             var answers = new float[outFloats];
             if (vk.Submit(cl) && vk.ReadBack(outb, MemoryMarshal.AsBytes(answers.AsSpan()))) got = answers;

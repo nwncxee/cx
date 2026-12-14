@@ -203,6 +203,27 @@ pub const fn ac_imp_pack_cap(a: usize, b: usize, c: usize, d: usize, e: usize) -
     m
 }
 
+/// Bit in `uImpCounts.w` marking packed wake `slot` as a walking-creature wake.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(bit =>
+    requires slot < IMP_MAX_SLOTS,
+    ensures
+        bit != 0i32,
+        (bit & IMP_FLAG_AIR_WAVES) == 0i32,
+))]
+pub const fn ac_imp_walker_wake_bit(slot: usize) -> i32 {
+    let bit = 1i32 << (IMP_FLAG_WALKER_WAKE_SHIFT + slot as u32);
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert(
+            (1i32 << (8u32 + (slot as u32))) != 0i32
+                && ((1i32 << (8u32 + (slot as u32))) & 1i32) == 0i32
+        ) by (bit_vector)
+            requires (slot as u32) < 8u32;
+    }
+    bit
+}
+
 // ===========================================================================
 // 7. NaN/Inf-Guarded WorldImpulses Physics Core (`WorldImpulses.cs`)
 // ===========================================================================
@@ -1100,19 +1121,21 @@ impl WorldImpulsesCore {
         n
     }
 
-    /// Pack live wakes into separate output arrays (`WorldImpulses.PackWakes`).
-    pub fn pack_wakes(
+    /// Pack live wakes into separate output arrays (`WorldImpulses.PackWakes`), returning `(count, walker_mask)`
+    /// where `walker_mask` sets bit `8 + n` for each packed wake `n` emitted by a walking creature.
+    fn pack_wakes_with_mask(
         &self,
         enabled: bool,
         start: &mut [[f32; 4]],
         end: &mut [[f32; 4]],
         tint: &mut [[f32; 4]],
-    ) -> usize {
+    ) -> (usize, i32) {
         if !enabled || self.any_wakes == 0 {
-            return 0;
+            return (0, 0);
         }
         let cap = ac_imp_pack_cap(start.len(), end.len(), tint.len(), IMP_MAX_SLOTS, IMP_MAX_SLOTS);
         let mut n = 0usize;
+        let mut walker_mask = 0i32;
         for i in 0..IMP_MAX_SLOTS {
             if n >= cap {
                 break;
@@ -1143,9 +1166,23 @@ impl WorldImpulsesCore {
                 self.wake_tint[i][2] * glow_fade,
                 self.wake_crest[i],
             ];
+            if self.wake_kind[i] == WAKE_KIND_WALKER {
+                walker_mask |= ac_imp_walker_wake_bit(n);
+            }
             n += 1;
         }
-        n
+        (n, walker_mask)
+    }
+
+    /// Pack live wakes into separate output arrays (`WorldImpulses.PackWakes`).
+    pub fn pack_wakes(
+        &self,
+        enabled: bool,
+        start: &mut [[f32; 4]],
+        end: &mut [[f32; 4]],
+        tint: &mut [[f32; 4]],
+    ) -> usize {
+        self.pack_wakes_with_mask(enabled, start, end, tint).0
     }
 
     /// Pack the complete std140 `ImpulseBlockRaw` (`WorldImpulses.PackBlock`).
@@ -1175,7 +1212,12 @@ impl WorldImpulsesCore {
             &mut b.wave_reach_a,
             &mut b.wave_reach_b,
         );
-        let kn = self.pack_wakes(enabled, &mut b.wake_start, &mut b.wake_end, &mut b.wake_tint);
+        let (kn, walker_mask) = self.pack_wakes_with_mask(
+            enabled,
+            &mut b.wake_start,
+            &mut b.wake_end,
+            &mut b.wake_tint,
+        );
         let pwn = if self.prev_wave_count <= 0 {
             0
         } else if (self.prev_wave_count as usize) > IMP_MAX_SLOTS {
@@ -1187,7 +1229,7 @@ impl WorldImpulsesCore {
             b.prev_wave_pos[i] = self.prev_wave_pos[i];
             b.prev_wave_param[i] = self.prev_wave_param[i];
         }
-        let flags = i32::from(air_waves_on);
+        let flags = (if air_waves_on { IMP_FLAG_AIR_WAVES } else { 0 }) | walker_mask;
         b.counts = [wn as i32, kn as i32, pwn as i32, flags];
         let g = if grass.is_finite() { grass } else { 0.0 };
         let w = if water.is_finite() { water } else { 0.0 };
