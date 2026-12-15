@@ -58,7 +58,7 @@ internal static unsafe partial class OwnedTextures
         for (uint i = 0; i < n; i++)
         {
             uint name = names[i];
-            _engineHeld.Remove(name);
+            bool wasHeld = _engineHeld.Remove(name);
             bool ours = _owned.Contains(name);
             if (ours) { kept++; _cacheKept++; ScrubEngineBoundCache(name); }   // the GL name survives; only its INDEX entry retires below -- and the engine's cache must not say it is bound (#461)
             else
@@ -66,6 +66,7 @@ internal static unsafe partial class OwnedTextures
                 if (pass != null) pass[passN] = name;
                 passN++;
                 ForgetBorrow((int)name);
+                if (wasHeld && Renderer.OnVulkan) _vkForget.Pending.Add(name);
             }
             if (!_index.TryGetValue((int)name, out ulong key)) continue;
             _index.Remove((int)name);
@@ -88,18 +89,34 @@ internal static unsafe partial class OwnedTextures
         for (uint i = 0; i < n; i++)
         {
             int name = (int)names[i];
-            _engineHeld.Remove((uint)name);
+            bool wasHeld = _engineHeld.Remove((uint)name);
             ForgetBorrow(name);
-            if (!_index.TryGetValue(name, out ulong key)) continue;
+            if (!_index.TryGetValue(name, out ulong key))
+            {
+                if (wasHeld && Renderer.OnVulkan) _vkForget.Pending.Add((uint)name);
+                continue;
+            }
             _index.Remove(name);
             _retired++;
-            if (!_res.TryGetValue(key, out Entry e)) continue;
+            if (!_res.TryGetValue(key, out Entry e))
+            {
+                if (wasHeld && Renderer.OnVulkan) _vkForget.Pending.Add((uint)name);
+                continue;
+            }
             _res.Remove(key);
             // The engine is deleting this very name NOW (its cell was ours): a second delete from Drain lands
             // on whatever the driver has since given that name to -- immediate on Mesa, which is the
             // corrupted-UI-texture class. The handle is forgotten without GL: its texture is already gone.
-            if (e.Owned == (uint)name) { _owned.Remove(e.Owned); _stats.Remove(e.Owned); _bytes -= e.Bytes; _pendingForget.Add(e.Owned); }
-            else Discard(e);
+            if (e.Owned == (uint)name)
+            {
+                _owned.Remove(e.Owned); _stats.Remove(e.Owned); _bytes -= e.Bytes; _pendingForget.Add(e.Owned);
+                if (Renderer.OnVulkan) _vkForget.Pending.Add(e.Owned);
+            }
+            else
+            {
+                if (wasHeld && Renderer.OnVulkan) _vkForget.Pending.Add((uint)name);
+                Discard(e);
+            }
         }
     }
     /// <summary>Owned names the engine deleted itself: records marked, handle tombstoned, no GL.</summary>
@@ -110,6 +127,15 @@ internal static unsafe partial class OwnedTextures
     private static readonly List<uint>[] _deferred = MakeDeferred();
     /// <summary>Frames a retired name is held for: the depth every fenced ring in Alloy assumes.</summary>
     private const int DeferFrames = 3;
+
+    /// <summary>Owned names retired from <see cref="_engineHeld"/> whose Vulkan mirror must be forgotten after
+    /// <see cref="DeferFrames"/> drains without mutating <see cref="_index"/>.</summary>
+    private sealed class VkForgetState
+    {
+        public readonly List<uint> Pending = new(256);
+        public readonly List<uint>[] Deferred = MakeDeferred();
+    }
+    private static readonly VkForgetState _vkForget = new();
 
     /// <summary>One list per frame of the hold plus the one being filled, so the due slot is never the slot
     /// this drain writes.</summary>
@@ -165,8 +191,16 @@ internal static unsafe partial class OwnedTextures
         DropDeadHandles();
         // this drain's names are held; the ones queued DeferFrames drains ago go now
         int slot = _drainSeq++ % _deferred.Length;
-        List<uint> due = _deferred[(slot + _deferred.Length - DeferFrames) % _deferred.Length];
+        int dueSlot = (slot + _deferred.Length - DeferFrames) % _deferred.Length;
+        List<uint> due = _deferred[dueSlot];
         if (_pending.Count > 0) { _deferred[slot].AddRange(_pending); _pending.Clear(); }
+        List<uint> dueVk = _vkForget.Deferred[dueSlot];
+        if (_vkForget.Pending.Count > 0) { _vkForget.Deferred[slot].AddRange(_vkForget.Pending); _vkForget.Pending.Clear(); }
+        if (dueVk.Count > 0)
+        {
+            for (int i = 0; i < dueVk.Count; i++) VkTextures.Forget(dueVk[i]);
+            dueVk.Clear();
+        }
         if (due.Count == 0) return;
         int n = due.Count;
         bool delete = _texDelete != 0;

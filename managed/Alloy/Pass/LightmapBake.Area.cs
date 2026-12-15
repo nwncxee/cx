@@ -316,7 +316,7 @@ internal static unsafe partial class LightmapBake
         string? no = (SetHash != 0 || _closed) && !confirmed ? $"the live walk closed on another static set first ({SetHash:x16}, the plan has {plan.SetHash:x16}: {SetDiff(plan.SetPosR, plan.SetCol, plan.SetPosR.Length)})"
                    : _rectN != 0 ? $"{_rectN} rects were already minted"
                    : plan.Settings != AreaSettingsHash() ? "the bake settings moved between the load and the edge"
-                   : plan.Layers > Layers ? $"{plan.Layers} pages, past the {Layers}-page pool lightmap.vram allows"
+                   : plan.Layers > PoolLimit ? $"{plan.Layers} pages, past the {PoolLimit}-page pool lightmap.vram allows"
                    : null;
         _answerIn = false; _answerPlan = null; _areaWant = false; _areaAsked = false;
         if (no != null)
@@ -329,6 +329,13 @@ internal static unsafe partial class LightmapBake
         {
             _areaLate++;
             _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- invalid packer state; the area packs and probes its rects as on a first visit");
+            return;
+        }
+        if (plan.Layers > 0 && !VkEnsurePages(plan.Layers, exact: true))
+        {
+            cxrs_lm_packer_clear(_packer);
+            _areaLate++;
+            _log?.Always($"LightmapBake: the area bake cache for {key:x16} is REFUSED at the edge -- could not allocate {plan.Layers} resident pages");
             return;
         }
         AdoptPlan(plan);
@@ -373,7 +380,7 @@ internal static unsafe partial class LightmapBake
     {
         LightmapAreaPlan? plan = _areaPlan;
         AreaUploadState up = _areaUp;
-        if (plan == null || up.Done) return;
+        if (plan == null || up.Done || _vkb.PagesClearFrame) return;
         long t0 = Stopwatch.GetTimestamp(), wall = (long)((Hold ? HoldAreaUploadMs : AreaUploadMs) * Stopwatch.Frequency / 1000);
         while (up.Next < plan.Unions.Length && Stopwatch.GetTimestamp() - t0 < wall)
         {

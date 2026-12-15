@@ -575,6 +575,7 @@ internal static unsafe partial class LightmapBake
     private const double AdoptBudgetMs = 2.0;
     private static void Adopt()
     {
+        if (_vkb.PagesClearFrame) return;
         long uploaded = 0, budget = Hold ? HoldAdoptBytesPerFrame : AdoptBytesPerFrame;
         long t0 = Held ? Stopwatch.GetTimestamp() : 0;
         long deadline = Hold ? long.MaxValue : Stopwatch.GetTimestamp() + (long)(AdoptBudgetMs * Stopwatch.Frequency / 1000.0);
@@ -590,6 +591,7 @@ internal static unsafe partial class LightmapBake
                 ref Rect r = ref _rects[ri];
                 if (union == null) { r.State = RState.Queued; _queuedAt = _frame; continue; }
                 CellOf(r, out int cx, out int cy, out int cw, out int ch);
+                if (r.Page >= Layers && !VkEnsurePages(r.Page + 1, exact: false)) { r.State = RState.Queued; _queuedAt = _frame; continue; }
                 int ux = x - Gutter, uy = y - Gutter;
                 uploaded += (long)cw * ch * TexelBytes;
                 VkUpload(union.Span, r.Page, cx, cy, cw, ch, ux, uy, uw, uh);
@@ -612,6 +614,8 @@ internal static unsafe partial class LightmapBake
         AreaForget();
         _areaHalve = 0; _refineAt = 0;
         Repack();
+        if (_areaEdge && _vkb.Layers > 0) _vkb.AreaEdgeHeldMib = (long)_vkb.Layers * PageMiB;
+        if (_vkb.Layers > 0) VkFreePages();
         _landed = _landedHits = _refused = _pastCap = _bakeSkips = _uncached = 0; _pageMs = 0; _pageMsN = 0;
         _logLeft = LogCap; _knownLogged = false; _keyReported = false; _keyHave = false; _keyKey = 0;
         // CX-56: _loadArmed is deliberately untouched -- it says the CURRENT area's lights are all spawned,
@@ -667,7 +671,7 @@ internal static unsafe partial class LightmapBake
         Span<int> per = stackalloc int[MaxTiers]; per.Clear();
         for (int ri = 0; ri < _rectN; ri++) if (_rects[ri].State == RState.Landed) per[_rects[ri].Tier]++;
         int fine = 0, basePages = 0;
-        for (int p = 0; p < Layers; p++)
+        for (int p = 0; p < PagesUsed; p++)
         {
             byte cls = cxrs_lm_packer_page_class(_packer, p);
             if (cls == ClassFine) fine++; else if (cls == ClassBase) basePages++;

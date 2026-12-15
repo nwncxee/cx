@@ -56,6 +56,23 @@ internal static unsafe partial class GrassField
     internal const long VkRecordBytes = (long)RecordCap * InstFloats * sizeof(float);
     internal const int VkPushRes = PushRes;
 
+    /// <summary>Area-edge scatter epoch bumped by <see cref="Forget"/> so Vulkan can drop idle grass record buffers.</summary>
+    internal static long VkEpoch => _scatter.Epoch;
+
+    /// <summary>Upper-bound output bytes the last <see cref="StageVk"/> plan can write to the scatter record buffer.</summary>
+    internal static long VkRecordBytesNeeded(in VkFrame f)
+    {
+        long records = (long)f.BladeNear + f.BladeFar;
+        if (f.Slots > 0)
+        {
+            int last = f.Slots - 1;
+            int mat = _slotMat[last];
+            ReadOnlySpan<Vector4> row = MemoryMarshal.Cast<float, Vector4>(_matTable.AsSpan(mat * MatVec4 * 4, MatVec4 * 4));
+            records = Math.Max(records, (long)_slotBase[last] + (long)row[1].Z);
+        }
+        return records * InstFloats * sizeof(float);
+    }
+
     /// <summary>The Vulkan pass draws grass: switched on, the player's option on, not stood down. Off, it builds nothing.</summary>
     internal static bool VkOn => !_off && Grass.Enabled.V && !_down.Failed && !_binBucket.IsNull && *_grassEnabled != 0;
 

@@ -207,6 +207,54 @@ pub fn pool_pages(vram_mib: i32, total_mib: i64, free_mib: i64) -> i32 {
     }
 }
 
+/// Target resident Vulkan page-array depth for a demand of `need` pages when `held` pages are
+/// currently allocated and the pool ceiling is `cap`.
+///
+/// - Returns `0` when `cap == 0 || need == 0`.
+/// - Clamps `need` and `held` to `cap`.
+/// - Keeps `held` when `need <= held` (no thrashing shrink mid-area).
+/// - Uses exact `need` when `exact` is true (warm area cache `AdoptPlan`).
+/// - Otherwise (cold incremental pack) rounds up to an even step-2 tier capped at `cap`.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
+    ensures
+        (cap == 0 || need == 0) ==> r == 0,
+        r <= cap,
+        (cap > 0 && need > 0) ==> r >= (if need > cap { cap } else { need }),
+        (held <= cap && need > 0) ==> r >= held,
+        (cap > 0 && need > 0 && exact && held <= cap) ==> (
+            r == if held >= (if need > cap { cap } else { need }) {
+                held
+            } else if need > cap {
+                cap
+            } else {
+                need
+            }
+        ),
+        (cap > 0 && need > 0 && !exact && held < (if need > cap { cap } else { need })) ==> ({
+            let cn: int = if need > cap { cap as int } else { need as int };
+            let step2: int = ((cn + 1) / 2) * 2;
+            (r as int) == if step2 > cap as int { cap as int } else { step2 }
+        }),
+))]
+pub fn lightmap_pool_alloc_layers(need: u32, held: u32, cap: u32, exact: bool) -> u32 {
+    if cap == 0 || need == 0 {
+        return 0;
+    }
+    let clamped_need = if need > cap { cap } else { need };
+    let clamped_held = if held > cap { cap } else { held };
+    if clamped_need <= clamped_held {
+        return clamped_held;
+    }
+    if exact {
+        return clamped_need;
+    }
+    if clamped_need % 2 == 1 && clamped_need < cap {
+        clamped_need + 1
+    } else {
+        clamped_need
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(r =>
     requires
         0 <= h <= MAX_AREA_HALVE,
@@ -806,6 +854,35 @@ mod tests {
         assert_eq!(halves(0, 112, 107, 0), 1);
         assert_eq!(halves(0, 50, 107, 0), 0);
         assert_eq!(halves(0, 1i64 << 40, 107, 2), 2);
+    }
+
+    #[test]
+    fn pool_alloc_layers_exact_and_step2_tiers() {
+        // Zero cap or zero need stays unallocated.
+        assert_eq!(lightmap_pool_alloc_layers(0, 0, 10, false), 0);
+        assert_eq!(lightmap_pool_alloc_layers(0, 4, 10, true), 0);
+        assert_eq!(lightmap_pool_alloc_layers(3, 0, 0, false), 0);
+
+        // Cold incremental growth rounds up to even step-2 tiers, capped at cap.
+        assert_eq!(lightmap_pool_alloc_layers(1, 0, 10, false), 2);
+        assert_eq!(lightmap_pool_alloc_layers(2, 0, 10, false), 2);
+        assert_eq!(lightmap_pool_alloc_layers(2, 2, 10, false), 2);
+        assert_eq!(lightmap_pool_alloc_layers(3, 2, 10, false), 4);
+        assert_eq!(lightmap_pool_alloc_layers(5, 4, 10, false), 6);
+        assert_eq!(lightmap_pool_alloc_layers(1, 4, 10, false), 4);
+        assert_eq!(lightmap_pool_alloc_layers(5, 0, 5, false), 5);
+        assert_eq!(lightmap_pool_alloc_layers(12, 0, 5, false), 5);
+
+        // Warm area cache (exact=true) takes exact need (never shrinking below held).
+        assert_eq!(lightmap_pool_alloc_layers(1, 0, 10, true), 1);
+        assert_eq!(lightmap_pool_alloc_layers(3, 0, 10, true), 3);
+        assert_eq!(lightmap_pool_alloc_layers(6, 0, 10, true), 6);
+        assert_eq!(lightmap_pool_alloc_layers(3, 4, 10, true), 4);
+        assert_eq!(lightmap_pool_alloc_layers(12, 0, 5, true), 5);
+
+        // Extreme u32::MAX values never overflow.
+        assert_eq!(lightmap_pool_alloc_layers(u32::MAX, 0, u32::MAX, false), u32::MAX);
+        assert_eq!(lightmap_pool_alloc_layers(u32::MAX - 1, 0, u32::MAX, false), u32::MAX - 1);
     }
 
     #[test]

@@ -75,6 +75,7 @@ internal static unsafe partial class LightmapBake
 
     [DllImport("cxrs")] private static extern int cxrs_lm_cell(int n);
     [DllImport("cxrs")] private static extern int cxrs_lm_pool_pages(int vramMib, long totalMib, long freeMib);
+    [DllImport("cxrs")] private static extern uint cxrs_lm_pool_alloc_layers(uint need, uint held, uint cap, byte exact);
     [DllImport("cxrs")] private static extern int cxrs_lm_halves(long placed, long demand, long cap, int areaHalve);
     [DllImport("cxrs")] private static extern IntPtr cxrs_lm_packer_new();
     [DllImport("cxrs")] private static extern void cxrs_lm_packer_clear(IntPtr p);
@@ -389,6 +390,7 @@ internal static unsafe partial class LightmapBake
         {
             if ((k & 31) == 0 && k > 0 && PackOverBudget(Stopwatch.GetTimestamp() - t0, Stopwatch.Frequency, Hold))
             {
+                if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
                 FlushProbeBatch();
                 StampPack(placedN);
                 _toPack.RemoveRange(0, k);
@@ -423,6 +425,7 @@ internal static unsafe partial class LightmapBake
             r.State = RState.Probing; _pending++; placedN++;
             _probes.Pending.Add(new BakeCache.ProbeReq(ri, r.Key, r.W, r.H));
         }
+        if (placedN > 0 && !VkEnsurePages(PagesUsed, exact: false)) { _probes.Pending.Clear(); _toPack.Clear(); return; }
         FlushProbeBatch();
         StampPack(placedN);
         _toPack.Clear();
@@ -440,7 +443,7 @@ internal static unsafe partial class LightmapBake
     /// newcomers shrink in place; else everything repacks at the new size. False = this Pack is over.</summary>
     private static bool FitDensity()
     {
-        int fit = Layers;
+        int fit = PoolLimit;
         long cap = (long)(fit * (long)PageSize * PageSize * PackShare);
         long demand = BaseDemand();
         if (_placedArea + demand <= cap) return true;   // only the baseline's overflow halves the area: a fine rect evicts or drops
@@ -492,7 +495,7 @@ internal static unsafe partial class LightmapBake
     {
         byte cls = r.Tier < Baseline ? ClassFine : ClassBase;
         PlaceOutcome res;
-        cxrs_lm_packer_place(_packer, r.W, r.H, cls, Layers, &res);
+        cxrs_lm_packer_place(_packer, r.W, r.H, cls, PoolLimit, &res);
         if (res.Placed == 0) return false;
         r.Page = res.Page; r.X = res.X; r.Y = res.Y;
         return true;

@@ -540,8 +540,9 @@ internal static unsafe partial class TexRegistry
     }
 
     /// <summary>Bumped only when an already-settled (Resident/Failed) slot's handle or validity can change globally
-    /// (reset, retire, idle release, drop handle, clone, context loss, or retry resurrection). New allocations and
-    /// loading arrivals never bump it because waiting records carry stamp 0 and receive <see cref="MarkDependents"/>.</summary>
+    /// (reset, retire, drop handle, clone, context loss, or retry resurrection). New allocations, loading arrivals,
+    /// and refcount-0 idle transitions never bump it because waiting records carry stamp 0 and idle slots have zero
+    /// live references.</summary>
     private sealed class InvalidateSerialState { public int Value = 1; }
     private static readonly InvalidateSerialState _invalidSerial = new();
     internal static int InvalidateSerial => System.Threading.Volatile.Read(ref _invalidSerial.Value);
@@ -578,7 +579,6 @@ internal static unsafe partial class TexRegistry
                 if (_handle[o.Slot] != 0) { _dyingHandles.Enqueue(_handle[o.Slot]); _handle[o.Slot] = 0; }
                 SyncSlotLocked(o.Slot);
                 SyncTableLocked();
-                BumpInvalidateLocked();
             }
         }
     }

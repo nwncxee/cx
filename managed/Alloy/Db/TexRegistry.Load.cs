@@ -114,6 +114,9 @@ internal static unsafe partial class TexRegistry
         public bool Urgent;
         /// <summary><see cref="Data"/> is a preview tail (native, from <see cref="TryTail"/>) rather than the full chain.</summary>
         public bool Tail;
+        /// <summary><see cref="Data"/> holds compressed BCn blocks allocated directly via <see cref="NativeMemory"/>
+        /// (worker-encoded TGA or mip-capped companion DDS) rather than <see cref="DdsReader.Prepare"/> headroom.</summary>
+        public bool NativeCompressed;
         /// <summary>Short-circuited in <see cref="Work"/> because the slot already landed (e.g. via synchronous load
         /// or an urgent duplicate); <see cref="Finish"/> drops it without uploading or publishing.</summary>
         public bool Skipped;
@@ -604,7 +607,7 @@ internal static unsafe partial class TexRegistry
         j.Loc = default; j.TxiLoc = default; j.RawLoc = default;
         j.Data = null; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Retry = false; j.AutoRetry = false;
         j.W = j.H = j.Levels = 0; j.Bytes = 0; j.QueueBytes = 0; j.Channels = 0;
-        j.Fast = fast; j.Urgent = urgent; j.Tail = false; j.Skipped = false;
+        j.Fast = fast; j.Urgent = urgent; j.Tail = false; j.NativeCompressed = false; j.Skipped = false;
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
         j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Punchthrough = false; j.Arturo = default;
         j.Compressed = false; j.GenMips = false; j.Clamp = false; j.Nearest = false; j.Mip = true;
@@ -877,11 +880,12 @@ internal static unsafe partial class TexRegistry
         j.Skipped = false;
         if (j.Data != null)
         {
-            if (j.Tail) NativeMemory.Free(j.Data);
+            if (j.Tail || j.NativeCompressed) NativeMemory.Free(j.Data);
             else if (j.Kind == TexKind.Plain && j.Compressed) DdsReader.FreePrepared(j.Data);
             else NativeMemory.Free(j.Data);
             j.Data = null;
         }
+        j.NativeCompressed = false;
         lock (_gate) _pool.Push(j);
     }
 
@@ -1171,8 +1175,10 @@ internal static unsafe partial class TexRegistry
                     j.Bytes = boxBytes;
                 }
             }
+            TryEncodeTgaBcn(j);
             return;
         }
+        if (TryCapCompanionDds(j, raw)) return;
         byte* chain = DdsReader.Prepare(raw, out DdsReader.Info info, out string? dw);
         if (chain == null) { j.Why = dw ?? "the DDS was refused"; return; }
         if (info.Faces != 1) { DdsReader.FreePrepared(chain); j.Why = $"{info.Faces} faces -- a cube map is not a registry texture"; return; }
@@ -1195,6 +1201,99 @@ internal static unsafe partial class TexRegistry
         if (info.Format is DdsReader.Fmt.Bc1 or DdsReader.Fmt.Bc3)
             j.MeanOk = TexScan.MeanOfDxt(chain, info.W, info.H, info.Format == DdsReader.Fmt.Bc3, out j.Mean);
         if (j.Cuts && !j.EnvMap && !j.DataTexture) MipChain.Dds(stored, info.W, info.H, info.Present, info.Format, forceCoverage: j.Punchthrough);
+    }
+
+    /// <summary>Minimum TGA dimension eligible for worker-thread BC1/BC3 transcode.</summary>
+    private const int TgaBcnMinSide = 64;
+
+    /// <summary>Maximum dimension for PBR companion DDS maps (<c>_n</c>/<c>_s</c>/<c>_r</c>/<c>_h</c>/<c>_ao</c>,
+    /// BC4/BC5, or <c>data 1</c>) when the file carries mips below level 0.</summary>
+    private const int CompanionMaxSide = 1024;
+
+    /// <summary>Encode a static, mipped RGBA8 TGA chain to BC1/BC3 on the worker thread using
+    /// <see cref="BcnEncode.EncodeLevel"/> so it uploads compressed over the async transfer lane.</summary>
+    private static void TryEncodeTgaBcn(Job j)
+    {
+        if (!Renderer.Bcn.Boot || j.DataTexture || !j.Chained || !j.Mip || j.Urgent || j.Nearest) return;
+        if (j.FullW != 0 || j.Ripple != null || j.Pixels != null || j.Channels != 4) return;
+        if (j.W < TgaBcnMinSide || j.H < TgaBcnMinSide || (j.W & 3) != 0 || (j.H & 3) != 0) return;
+        if (j.Resref.EndsWith("_n", StringComparison.OrdinalIgnoreCase)) return;
+        bool bc3 = j.Cov != TexCoverage.Opaque || j.EnvMap;
+        long total = 0;
+        for (int l = 0, w = j.W, h = j.H; l < j.Levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
+            total += BcnEncode.LevelSize(w, h, bc3);
+        if (total <= 0 || total > int.MaxValue) return;
+        var dst = new NativeBuffer<byte>();
+        if (!dst.Take(checked((int)total))) return;
+        long srcOff = 0, dstOff = 0;
+        Span<byte> dstSpan = dst.Span;
+        for (int l = 0, w = j.W, h = j.H; l < j.Levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
+        {
+            int srcSz = w * h * 4;
+            int dstSz = BcnEncode.LevelSize(w, h, bc3);
+            BcnEncode.EncodeLevel(Level(j, srcOff, srcSz), w, h, bc3, dstSpan.Slice((int)dstOff, dstSz));
+            srcOff += srcSz;
+            dstOff += dstSz;
+        }
+        NativeMemory.Free(j.Data);
+        j.Data = dst.Pointer;
+        j.NativeCompressed = true;
+        j.Compressed = true;
+        j.Chained = false;
+        j.GenMips = false;
+        j.Channels = bc3 ? 4 : 3;
+        j.GlFmt = DdsReader.GlFormat(bc3 ? DdsReader.Fmt.Bc3 : DdsReader.Fmt.Bc1);
+        j.Bytes = total;
+    }
+
+    private static bool IsPbrCompanion(Job j, DdsReader.Fmt fmt)
+    {
+        if (j.DataTexture) return true;
+        if (fmt is DdsReader.Fmt.Bc4 or DdsReader.Fmt.Bc4S or DdsReader.Fmt.Bc5 or DdsReader.Fmt.Bc5S) return true;
+        string r = j.Resref;
+        if (string.IsNullOrEmpty(r)) return false;
+        return r.EndsWith("_n", StringComparison.OrdinalIgnoreCase)
+            || r.EndsWith("_s", StringComparison.OrdinalIgnoreCase)
+            || r.EndsWith("_r", StringComparison.OrdinalIgnoreCase)
+            || r.EndsWith("_h", StringComparison.OrdinalIgnoreCase)
+            || r.EndsWith("_ao", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Slice oversized (&gt;1024px) PBR companion DDS maps down to their first mip &lt;= 1024px, reusing the
+    /// preview-tail mip math so 2048² normal/spec/rough maps drop 4x in VRAM.</summary>
+    private static bool TryCapCompanionDds(Job j, ReadOnlySpan<byte> raw)
+    {
+        if (!DdsReader.Parse(raw, out DdsReader.Info info, out _) || info.Faces != 1 || info.Present <= 1) return false;
+        if (Math.Max(info.W, info.H) <= CompanionMaxSide || !IsPbrCompanion(j, info.Format)) return false;
+        uint fmt = DdsReader.GlFormat(info.Format);
+        if (fmt == 0 || !SliceLevel(info.W, info.H, info.Channels, CompanionMaxSide, out int first, out int w0, out int h0, out long skip)) return false;
+        if (first <= 0 || first >= info.Present) return false;
+        int levels = info.Present - first;
+        long bytes = 0;
+        for (int l = 0, w = w0, h = h0; l < levels; l++, w = Math.Max(1, w >> 1), h = Math.Max(1, h >> 1))
+            bytes += DdsReader.LevelSize(w, h, info.Channels);
+        long start = info.DataOffset + skip;
+        if (start < 0 || bytes <= 0 || bytes > int.MaxValue || start > raw.Length - bytes) return false;
+        var dst = new NativeBuffer<byte>();
+        if (!dst.Take((int)bytes)) return false;
+        raw.Slice((int)start, (int)bytes).CopyTo(dst.Span);
+        j.Data = dst.Pointer;
+        j.NativeCompressed = true;
+        j.W = w0; j.H = h0; j.Levels = levels;
+        j.Channels = info.Channels; j.GlFmt = fmt; j.Compressed = true; j.GenMips = false;
+        j.Bytes = bytes;
+        if (j.DataTexture) DataVerdict(j, $"DDS {info.Format} capped {w0}x{h0}");
+        else
+        {
+            byte[] sc = _covScratch ?? Array.Empty<byte>();
+            j.Cov = TexCoverageOf.OfBcnStats(dst.Span[..DdsReader.LevelSize(w0, h0, info.Channels)],
+                                             w0, h0, info.Format, ref sc, out j.CovHoles, out j.CovGraded);
+            j.CovWhy = TexCoverageOf.Why($"DDS {info.Format} companion {w0}x{h0}", j.Cov);
+            _covScratch = sc;
+        }
+        if (info.Format is DdsReader.Fmt.Bc1 or DdsReader.Fmt.Bc3)
+            j.MeanOk = TexScan.MeanOfDxt(j.Data, w0, h0, info.Format == DdsReader.Fmt.Bc3, out j.Mean);
+        return true;
     }
 
     /// <summary>A data texture's coverage, answered without a scan: its alpha holds values, so nothing in it cuts.</summary>
@@ -1243,10 +1342,15 @@ internal static unsafe partial class TexRegistry
     /// <summary>Where a <paramref name="w"/>x<paramref name="h"/> chain's preview starts: the level index, its size,
     /// and the bytes of the levels above it. False when level 0 is already within <see cref="PreviewSide"/>.</summary>
     internal static bool TailLevel(int w, int h, int channels, out int level, out int lw, out int lh, out long skip)
+        => SliceLevel(w, h, channels, PreviewSide, out level, out lw, out lh, out skip);
+
+    /// <summary>First mip level of a <paramref name="w"/>x<paramref name="h"/> chain whose largest side fits within
+    /// <paramref name="maxSide"/>, plus its dimensions and the byte offset of skipped higher mips.</summary>
+    internal static bool SliceLevel(int w, int h, int channels, int maxSide, out int level, out int lw, out int lh, out long skip)
     {
         level = 0; lw = w; lh = h; skip = 0;
-        if (Math.Max(w, h) <= PreviewSide) return false;
-        while (Math.Max(lw, lh) > PreviewSide)
+        if (Math.Max(w, h) <= maxSide) return false;
+        while (Math.Max(lw, lh) > maxSide)
         {
             skip += DdsReader.LevelSize(lw, lh, channels);
             lw = Math.Max(1, lw >> 1); lh = Math.Max(1, lh >> 1); level++;

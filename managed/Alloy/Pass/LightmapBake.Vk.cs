@@ -13,19 +13,33 @@ namespace CX.Alloy;
 internal static unsafe partial class LightmapBake
 {
     /// <summary>Light steps one Vulkan frame takes at most: the scratch cubes the shadow bracket bakes them into.
-    /// Halved to 8 under <see cref="VramLadder.HalfScratch"/> to stay inside tight VRAM budgets.</summary>
+    /// Halved to 8 for non-hold incremental bakes, under <see cref="VramLadder.HalfScratch"/>, or on tight VRAM budgets.</summary>
     private const int VkCubes = 16;
     private const int VkCubesHalf = 8;
-    private static int ActiveCubes => VramLadder.HalfScratch ? VkCubesHalf : VkCubes;
+    /// <summary>Minimum device-local VRAM budget (MiB) and maximum usage percentage allowed to allocate the full-width
+    /// 4096-column hold scratch; below this budget or above this usage, even hold bakes use half-width scratch.</summary>
+    private const long FullScratchBudgetMib = 10 * 1024;
+    private const long HalfScratchUsagePct = 65;
+
+    private static bool UseHalfScratch(VkBackend? vk)
+    {
+        if (VramLadder.HalfScratch || !Hold) return true;
+        if (vk != null)
+        {
+            vk.DeviceLocalBytes(out long usage, out long budget, out _, out _);
+            if (budget > 0 && ((budget >> 20) < FullScratchBudgetMib || usage * 100 > budget * HalfScratchUsagePct))
+                return true;
+        }
+        return false;
+    }
+
+    private static int ActiveCubes => UseHalfScratch(_vkb.Dev) ? VkCubesHalf : VkCubes;
     /// <summary>Encode bands per frame under the loading hold: one full page encodes in a single frame.</summary>
     private const int HoldEncodeBands = PageSize / EncodeRows;
 
-    /// <summary>Everything the Vulkan bake owns on one device, replaced whole with the device.</summary>
-    /// <summary>Frames with no bake, pending queue, or readback before their memory goes back (~30-60 s at
-    /// 60-120 fps): keeps scratch resident across walking distance refinement and AOI light re-bakes instead of
-    /// freeing and reallocating ~480 MiB every few seconds; <see cref="VramLadder"/> still frees idle scratch
-    /// immediately under VRAM pressure and <see cref="ReleaseIdle"/> frees it at the main menu.</summary>
-    private const int ScratchIdleFrames = 3600;
+    /// <summary>Frames outside load-hold with no bake, pending queue, or readback before scratch, bake cubes, and
+    /// readback memory are released (~1 s at 60 fps).</summary>
+    private const int ScratchIdleFrames = 60;
 
     /// <summary>Columns the half scratch holds: half the page and the gutters of the largest rect's cell, so every
     /// rect fits one band. Columns, not rows: a device pads an image's height to its tiles, its row pitch far less.</summary>
@@ -37,13 +51,21 @@ internal static unsafe partial class LightmapBake
         public bool Built, Failed, Live;
         public ImageId PageA, PageB, PageC, ScrA, ScrB, ScrC, ScrZ, BlkA, BlkB;
         public SamplerId Clamp;
-        public int Layers, PoolMib;
+        public int Layers, PoolLimit, PoolMib;
+        /// <summary>Resident pool MiB snapshot taken across <see cref="Revoke"/> during an area edge so
+        /// <see cref="VramLadder.AreaChanged"/> still accounts for deferred-free page memory.</summary>
+        public long AreaEdgeHeldMib;
         /// <summary>The ladder's page cap the pool was sized under; -1 for none.</summary>
         public int PoolCap = -1;
         /// <summary>The page arrays' move-back count the pool last saw: a move starts their contents over.</summary>
         public int PoolMoves;
         /// <summary>The pages were re-packed from zero: plane C's layers clear at the next frame.</summary>
         public bool ClearDue;
+        /// <summary>True on a frame whose command list recorded a clear of plane C, so host staging uploads defer by
+        /// one frame instead of running ahead of the clear at submit head.</summary>
+        public bool PagesClearFrame;
+        /// <summary>Previous page arrays kept alive through the submit that copies their layers into grown arrays.</summary>
+        public readonly List<ImageId> PriorPages = new();
         public BufferId Chart;
         public bool ChartFilled;
         /// <summary>The readback buffer, the generation of the copy last queued into it, and whether one is in flight
@@ -80,8 +102,15 @@ internal static unsafe partial class LightmapBake
     private static int Layers
     {
         get => _vkb.Layers;
-        set => _vkb.Layers = value;
+        set { _vkb.Layers = value; _vkb.PoolLimit = value; }
     }
+
+    /// <summary>Logical page ceiling for packing and area-cache adoption; resident <see cref="Layers"/> grows lazily up to this.</summary>
+    private static int PoolLimit => _vkb.PoolLimit > 0 ? _vkb.PoolLimit : _vkb.Layers;
+
+    /// <summary>Verus-verified target resident layer count for <paramref name="need"/> pages.</summary>
+    internal static int PoolAllocLayers(int need, int held, int cap, bool exact)
+        => need <= 0 || cap <= 0 ? 0 : (int)cxrs_lm_pool_alloc_layers((uint)need, (uint)Math.Max(held, 0), (uint)cap, exact ? (byte)1 : (byte)0);
 
     /// <summary>A readback's copy is queued and its submit not yet known done.</summary>
     private static bool Fenced => _vkb.ReadQueued;
@@ -132,6 +161,13 @@ internal static unsafe partial class LightmapBake
     internal static void VkRun(VkBackend vk, CommandList cl, bool capturing, int frame)
     {
         if (_vkb.Dev != vk) _vkb = new BakeVkState { Dev = vk };
+        BakeVkState st = _vkb;
+        st.PagesClearFrame = false;
+        if (st.PriorPages.Count > 0)
+        {
+            for (int i = 0; i < st.PriorPages.Count; i++) vk.Destroy(st.PriorPages[i]);
+            st.PriorPages.Clear();
+        }
         if (!Enabled) { AbortReadback(); return; }
         if (capturing) return;
         long a0 = AllocMark.TelemetryBytes();
@@ -139,7 +175,7 @@ internal static unsafe partial class LightmapBake
         try
         {
             RunInner(frame);
-            if (_bakePage >= 0 || _pending > 0 || _toPack.Count > 0 || _rekeyPending || _vkb.ReadQueued || _vkb.Draining)
+            if (Hold || _bakePage >= 0 || _pending > 0 || _toPack.Count > 0 || _rekeyPending || _vkb.ReadQueued || _vkb.Draining)
                 _vkb.ScratchIdle = 0;
             else if (++_vkb.ScratchIdle >= ScratchIdleFrames) VkFreeScratch();
             // the pages leave this slot readable: a lit bind inside the colour pass cannot place their barrier
@@ -197,7 +233,7 @@ internal static unsafe partial class LightmapBake
     {
         BakeVkState s = _vkb;
         s.ScratchIdle = 0;
-        int cols = VramLadder.HalfScratch ? HalfCols : PageSize;
+        int cols = UseHalfScratch(s.Dev) ? HalfCols : PageSize;
         if (s.Scratched && s.Cols != cols) VkFreeScratch();
         if (s.Scratched) return true;
         VkBackend vk = s.Dev!;
@@ -277,39 +313,113 @@ internal static unsafe partial class LightmapBake
     /// <summary>Pages the pool takes for <c>lightmap.vram</c> on the device as last probed, under the ladder's cap.</summary>
     internal static int PoolPagesNow() => VramLadder.PoolPages(Lightmap.Vram.V);
 
-    /// <summary>MiB the resident page pool holds.</summary>
-    internal static long PoolHeldMib => (long)_vkb.Layers * PageMiB;
+    /// <summary>MiB the resident page pool holds (preserving the pre-revoke figure across an area edge).</summary>
+    internal static long PoolHeldMib => _areaEdge ? Math.Max((long)_vkb.Layers * PageMiB, _vkb.AreaEdgeHeldMib) : (long)_vkb.Layers * PageMiB;
 
-    /// <summary><see cref="Pool"/> on Vulkan: the three page arrays, sized once per <c>lightmap.vram</c> value and
-    /// page cap the VRAM ladder gives.</summary>
+    /// <summary>Updates the logical pool ceiling from <c>lightmap.vram</c> and <see cref="VramLadder.PoolCap"/>,
+    /// handles device move-backs, and drops resident pages only if the ceiling or knob changed underneath them.
+    /// Vulkan page arrays allocate lazily in <see cref="VkEnsurePages"/> when pages are first needed.</summary>
     private static bool VkPool()
     {
         BakeVkState s = _vkb;
         VkBackend vk = s.Dev!;
-        int moves = vk.MovesOf(s.PageA) + vk.MovesOf(s.PageB) + vk.MovesOf(s.PageC);
-        if (s.Layers > 0 && moves != s.PoolMoves)
+        if (!_areaEdge) s.AreaEdgeHeldMib = 0;
+        if (s.Layers > 0)
         {
-            s.PoolMoves = moves; s.ClearDue = true;
-            Revoke();
-            _log?.Info("LightmapBake: the page pool moved back to device memory -- its pages reland from the disk cache");
+            int moves = vk.MovesOf(s.PageA) + vk.MovesOf(s.PageB) + vk.MovesOf(s.PageC);
+            if (moves != s.PoolMoves)
+            {
+                s.PoolMoves = moves;
+                s.ClearDue = true;
+                Revoke();
+                _log?.Info("LightmapBake: the page pool moved back to device memory -- its pages reland from the disk cache");
+            }
         }
-        if (s.Layers > 0 && s.PoolMib == Lightmap.Vram.V && s.PoolCap == VramLadder.PoolCap) { VkClearPages(); return true; }
-        if (s.Layers > 0) { VkFreePages(); Revoke(); }
-        int n = PoolPagesNow();
-        s.PageA = VkImage(vk, ImageKind.Tex2DArray, Format.Bc6U, PageSize, n, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap irradiance");
-        s.PageB = VkImage(vk, ImageKind.Tex2DArray, Format.Bc7, PageSize, n, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap direction");
-        s.PageC = VkImage(vk, ImageKind.Tex2DArray, Format.Rgba8, PageCSize, n,
-                          ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap mover shares");
-        if (s.PageA.IsNull || s.PageB.IsNull || s.PageC.IsNull)
+        int cap = PoolPagesNow();
+        if (s.PoolLimit > 0 && s.PoolMib == Lightmap.Vram.V && s.PoolCap == VramLadder.PoolCap && s.PoolLimit == cap)
         {
-            vk.Destroy(s.PageA); vk.Destroy(s.PageB); vk.Destroy(s.PageC);
-            s.PageA = s.PageB = s.PageC = default;
-            _log?.Always($"LightmapBake: a {n}-page pool ({n * PageMiB} MiB) was refused by the Vulkan device ({AlloyRenderer.VramFreeMib} MiB free)");
+            VkClearPages();
+            return true;
+        }
+        if (s.Layers > 0 && (s.PoolMib != Lightmap.Vram.V || s.PoolCap != VramLadder.PoolCap || s.Layers > cap))
+        {
+            VkFreePages();
+            Revoke();
+        }
+        s.PoolLimit = cap;
+        s.PoolMib = Lightmap.Vram.V;
+        s.PoolCap = VramLadder.PoolCap;
+        VkClearPages();
+        return true;
+    }
+
+    /// <summary>Ensure resident Vulkan page arrays hold at least <paramref name="need"/> layers (clamped to
+    /// <see cref="PoolLimit"/>), allocating lazily on first demand and copying layers <c>0..oldLayers</c> via
+    /// <c>CopyImage</c> on step-2 growth.</summary>
+    private static bool VkEnsurePages(int need, bool exact)
+    {
+        BakeVkState s = _vkb;
+        if (need <= 0) return true;
+        if (s.Dev is not VkBackend vk) return true;
+        int cap = s.PoolLimit > 0 ? s.PoolLimit : PoolPagesNow();
+        if (s.PoolLimit <= 0)
+        {
+            s.PoolLimit = cap;
+            s.PoolMib = Lightmap.Vram.V;
+            s.PoolCap = VramLadder.PoolCap;
+        }
+        int target = PoolAllocLayers(need, s.Layers, cap, exact);
+        if (target <= 0) return false;
+        if (target <= s.Layers) { VkClearPages(); return true; }
+        ImageId nextA = VkImage(vk, ImageKind.Tex2DArray, Format.Bc6U, PageSize, target, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap irradiance");
+        ImageId nextB = VkImage(vk, ImageKind.Tex2DArray, Format.Bc7, PageSize, target, ImageUse.Sampled | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap direction");
+        ImageId nextC = VkImage(vk, ImageKind.Tex2DArray, Format.Rgba8, PageCSize, target,
+                                ImageUse.Sampled | ImageUse.Storage | ImageUse.ColorTarget | ImageUse.CopyDst | ImageUse.CopySrc, "vk lightmap mover shares");
+        if (nextA.IsNull || nextB.IsNull || nextC.IsNull)
+        {
+            vk.Destroy(nextA); vk.Destroy(nextB); vk.Destroy(nextC);
+            _log?.Always($"LightmapBake: a {target}-page pool ({target * PageMiB} MiB) was refused by the Vulkan device ({AlloyRenderer.VramFreeMib} MiB free)");
             return _down.Fail(_log, "the page pool could not be allocated (out of video memory?)", "every surface keeps the real-time loop");
         }
-        s.Layers = n; s.PoolMib = Lightmap.Vram.V; s.PoolCap = VramLadder.PoolCap; s.ClearDue = true; s.PoolMoves = 0;
-        VkClearPages();
-        _log?.Info($"LightmapBake: page pool {n} x {PageMiB} MiB = {n * PageMiB} MiB resident on Vulkan (lightmap.vram {Lightmap.Vram.V})");
+        int oldLayers = s.Layers;
+        if (oldLayers > 0)
+        {
+            if (s.Cl != null && !s.ClearDue)
+            {
+                for (int l = 0; l < oldLayers; l++)
+                {
+                    var reg = new ImageRegion(0, 0, 0, l);
+                    s.Cl.CopyImage(new CopyImageCmd(s.PageA, reg, nextA, reg, PageSize, PageSize, 1));
+                    s.Cl.CopyImage(new CopyImageCmd(s.PageB, reg, nextB, reg, PageSize, PageSize, 1));
+                    s.Cl.CopyImage(new CopyImageCmd(s.PageC, reg, nextC, reg, PageCSize, PageCSize, 1));
+                }
+                s.PriorPages.Add(s.PageA);
+                s.PriorPages.Add(s.PageB);
+                s.PriorPages.Add(s.PageC);
+            }
+            else
+            {
+                vk.Destroy(s.PageA); vk.Destroy(s.PageB); vk.Destroy(s.PageC);
+                oldLayers = 0;
+            }
+        }
+        s.PageA = nextA; s.PageB = nextB; s.PageC = nextC;
+        s.Layers = target;
+        s.PoolMoves = vk.MovesOf(nextA) + vk.MovesOf(nextB) + vk.MovesOf(nextC);
+        if (s.Cl != null)
+        {
+            int clearFrom = s.ClearDue ? 0 : oldLayers;
+            s.ClearDue = false;
+            for (int l = clearFrom; l < target; l++)
+            {
+                ReadOnlySpan<ColorAttachment> c = [new(nextC, 0, l, LoadOp.Clear, StoreOp.Store, default)];
+                s.Cl.BeginRenderPass(new RenderPassDesc(c));
+                s.Cl.EndRenderPass();
+            }
+            if (clearFrom < target) s.PagesClearFrame = true;
+        }
+        else s.ClearDue = true;
+        _log?.Info($"LightmapBake: page pool {oldLayers} -> {target}/{cap} x {PageMiB} MiB = {target * PageMiB} MiB resident on Vulkan ({(exact ? "exact" : "lazy")}, lightmap.vram {Lightmap.Vram.V})");
         return true;
     }
 
@@ -318,7 +428,7 @@ internal static unsafe partial class LightmapBake
     private static void VkClearPages()
     {
         BakeVkState s = _vkb;
-        if (!s.ClearDue || s.Cl == null) return;
+        if (!s.ClearDue || s.Cl == null || s.Layers <= 0) return;
         s.ClearDue = false;
         for (int l = 0; l < s.Layers; l++)
         {
@@ -326,14 +436,33 @@ internal static unsafe partial class LightmapBake
             s.Cl.BeginRenderPass(new RenderPassDesc(c));
             s.Cl.EndRenderPass();
         }
+        s.PagesClearFrame = true;
     }
 
     private static void VkFreePages()
     {
         BakeVkState s = _vkb;
-        s.Dev!.Destroy(s.PageA); s.Dev.Destroy(s.PageB); s.Dev.Destroy(s.PageC);
-        _log?.Info($"LightmapBake: {s.Layers} Vulkan pages freed ({s.Layers * PageMiB} MiB)");
-        s.PageA = s.PageB = s.PageC = default; s.Layers = 0;
+        if (s.Dev != null)
+        {
+            if (s.Layers > 0)
+            {
+                if (s.Cl != null)
+                {
+                    s.PriorPages.Add(s.PageA); s.PriorPages.Add(s.PageB); s.PriorPages.Add(s.PageC);
+                }
+                else
+                {
+                    s.Dev.Destroy(s.PageA); s.Dev.Destroy(s.PageB); s.Dev.Destroy(s.PageC);
+                }
+                _log?.Info($"LightmapBake: {s.Layers} Vulkan pages freed ({s.Layers * PageMiB} MiB)");
+            }
+            if (s.Cl == null && s.PriorPages.Count > 0)
+            {
+                for (int i = 0; i < s.PriorPages.Count; i++) s.Dev.Destroy(s.PriorPages[i]);
+                s.PriorPages.Clear();
+            }
+        }
+        s.PageA = s.PageB = s.PageC = default; s.Layers = 0; s.ClearDue = false;
     }
 
     /// <summary>The page's light steps whose cubes this frame's flush baked, then its finish bands, then the next

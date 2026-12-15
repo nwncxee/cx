@@ -33,21 +33,29 @@ internal static unsafe partial class LightmapBake
         Guarded(vk, log, cube0, dyn0, () => WaitAsksOnce(check, log));
     }
 
-    /// <summary>Found: a half scratch still held when the ladder takes the half back is remade whole at the next page.
-    /// Oracle: <see cref="PageSize"/> and <see cref="HalfCols"/> columns, by hand.</summary>
+    /// <summary>Found: under load-hold, a half scratch held when the ladder takes the half back is remade whole on a
+    /// roomy device; outside load-hold, incremental bakes default to half-width scratch and 8 cubes.</summary>
     private static void WholeAfterHalf(Checker check)
     {
+        Hold = true;
         VramLadder.Period(Ladder.Past, Ladder.Budget);
         VramLadder.Period(Ladder.Past, Ladder.Budget);
         bool half = VkScratch();
-        check.Expect(half && _vkb.Cols == HalfCols, $"found: past 90% the scratch is not the half one ({_vkb.Cols} columns, not {HalfCols})");
+        check.Expect(half && _vkb.Cols == HalfCols && ActiveCubes == VkCubesHalf,
+                     $"found: past 90% the scratch is not the half one ({_vkb.Cols} columns, {ActiveCubes} cubes)");
         VramLadder.Period(Ladder.Under, Ladder.Budget);
         bool whole = VkScratch();
-        check.Expect(whole && _vkb.Cols == PageSize, $"found: under 80% the held half scratch was kept ({_vkb.Cols} columns, not {PageSize})");
+        int wantCols = CanFullScratch(_vkb.Dev!) ? PageSize : HalfCols;
+        check.Expect(whole && _vkb.Cols == wantCols,
+                     $"found: under 80% during hold the scratch took {_vkb.Cols} columns, expected {wantCols}");
+        Hold = false;
+        bool inc = VkScratch();
+        check.Expect(inc && _vkb.Cols == HalfCols && ActiveCubes == VkCubesHalf && ScratchIdleFrames == 60,
+                     $"found: non-hold incremental bake took {_vkb.Cols} columns / {ActiveCubes} cubes / idle {ScratchIdleFrames}");
     }
 
-    /// <summary>Found: a pool made before the ladder capped it is made again at the cap.
-    /// Oracle: 240 MiB is five 48 MiB pages, and the area change's room of 80 MiB is one.</summary>
+    /// <summary>Found: the pool tracks logical <see cref="PoolLimit"/> lazily at 0 resident layers until pages are
+    /// requested, grows in step-2 or exact tiers up to the cap, releases on <see cref="Revoke"/>, and obeys ladder caps.</summary>
     private static void PoolTakesCap(Checker check)
     {
         int vram = Lightmap.Vram.V;
@@ -55,12 +63,22 @@ internal static unsafe partial class LightmapBake
         try
         {
             VkPool();
-            check.Expect(_vkb.Layers == 5, $"found: precondition: a lightmap.vram of {FoundVramMib} made {_vkb.Layers} pages, not 5");
+            check.Expect(_vkb.PoolLimit == 5 && _vkb.Layers == 0,
+                         $"found: precondition: a lightmap.vram of {FoundVramMib} gave limit {_vkb.PoolLimit} / {_vkb.Layers} resident, expected 5 / 0");
+            check.Expect(VkEnsurePages(3, exact: false) && _vkb.Layers == 4,
+                         $"found: lazy step-2 request for 3 pages made {_vkb.Layers} layers, expected 4");
+            check.Expect(VkEnsurePages(5, exact: true) && _vkb.Layers == 5,
+                         $"found: exact request for 5 pages made {_vkb.Layers} layers, expected 5");
+            Revoke();
+            check.Expect(_vkb.Layers == 0, $"found: Revoke left {_vkb.Layers} resident layers instead of releasing them");
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             VramLadder.Period(Ladder.Past, Ladder.Budget);
             VramLadder.AreaChanged(Ladder.Past, Ladder.Budget, FoundVramMib);
             VkPool();
-            check.Expect(_vkb.Layers == 1, $"found: the ladder capped the pool at {VramLadder.PoolCap} pages and it kept {_vkb.Layers}, not 1");
+            check.Expect(_vkb.PoolLimit == 1 && _vkb.Layers == 0,
+                         $"found: the ladder capped the pool at {VramLadder.PoolCap} pages and got limit {_vkb.PoolLimit} / {_vkb.Layers} resident");
+            check.Expect(VkEnsurePages(3, exact: false) && _vkb.Layers == 1,
+                         $"found: requesting 3 pages under a 1-page ladder cap made {_vkb.Layers} layers, expected 1");
         }
         finally
         {

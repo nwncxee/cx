@@ -73,10 +73,12 @@ public sealed unsafe partial class CasterPass
         public int Queued;
         public ImageId Cascades, SunDyn, Cubes, CubeDyn, Sky, Bake;
         /// <summary>A resize source remains addressable while the bracket still names it.</summary>
-        public ImageId PriorCubes;
+        public ImageId PriorCubes, PriorCubeDyn;
         /// <summary>True between recording cube-resize copies into <see cref="Cmds"/> and <see cref="VkFlush"/> consuming the bracket.</summary>
         public bool CubeCopyPending;
         public bool NewWorld;
+        /// <summary>Consecutive frames with no active sun dynamic cascade; past <see cref="SunDynIdleFrames"/> releases <see cref="SunDyn"/>.</summary>
+        public int SunDynIdle;
         /// <summary>The CPU's copies of the cover layer: the one footfalls read and the one a copy lands in; the
         /// map's side and the kept square's; the view each holds; and the generation an area edge moves on so a copy in flight never takes over.</summary>
         public BufferId CoverHeld, CoverNext;
@@ -121,6 +123,10 @@ public sealed unsafe partial class CasterPass
 
     /// <summary>Cut kinds a masked stage may be bound at, as <see cref="CasterCut"/> counts them.</summary>
     private const int CutKinds = 3;
+    /// <summary>Inactive frames before <c>vk sun movers</c> (64 MiB) is released until sun cascades bake again.</summary>
+    private const int SunDynIdleFrames = 60;
+    /// <summary>Tier step for lazy <c>vk mover cubes</c> growth (8 pages = 12 MiB at 256px).</summary>
+    private const int CubeDynTier = 8;
 
     /// <summary>Is the Vulkan bake armed? Nothing stands it down but a refusal, so the layered path is the only one; one
     /// for want of heap room ends at the next move back.</summary>
@@ -218,7 +224,7 @@ public sealed unsafe partial class CasterPass
         if (_vk.Dev is VkBackend vk)
         {
             VkFreeContentPipes(vk, _vk);
-            foreach (ImageId i in (ReadOnlySpan<ImageId>)[_vk.Cascades, _vk.SunDyn, _vk.Cubes, _vk.PriorCubes, _vk.CubeDyn, _vk.Sky, _vk.Bake]) vk.Destroy(i);
+            foreach (ImageId i in (ReadOnlySpan<ImageId>)[_vk.Cascades, _vk.SunDyn, _vk.Cubes, _vk.PriorCubes, _vk.CubeDyn, _vk.PriorCubeDyn, _vk.Sky, _vk.Bake]) vk.Destroy(i);
         }
         _vk = new CasterVkState();
     }
@@ -272,6 +278,11 @@ public sealed unsafe partial class CasterPass
             vk.Destroy(s.PriorCubes);
             s.PriorCubes = default;
         }
+        if (!s.PriorCubeDyn.IsNull)
+        {
+            vk.Destroy(s.PriorCubeDyn);
+            s.PriorCubeDyn = default;
+        }
         if (s.NewWorld)
         {
             s.NewWorld = false;
@@ -281,6 +292,21 @@ public sealed unsafe partial class CasterPass
             Array.Clear(CubeDynPage);
             CubeCount = 0;
             _invalidate = true;
+            if (!s.SunDyn.IsNull)
+            {
+                vk.Destroy(s.SunDyn);
+                s.SunDyn = default;
+                s.DynSize = s.DynLayers = 0;
+                s.SunDynIdle = 0;
+                Array.Clear(_sunDynValid);
+                Array.Clear(SunDynMask);
+            }
+            if (!s.CubeDyn.IsNull)
+            {
+                vk.Destroy(s.CubeDyn);
+                s.CubeDyn = default;
+                s.CubeDynSize = s.CubeDynPages = 0;
+            }
             // Keep at most the initial tier. VkReserveCubes will size larger arrays from
             // this world's occupied span, without copying faces from the previous world.
             if (s.CubePages > LocalCubePages(1, 0, _cubeLights, _cubeSize) && !s.Cubes.IsNull)
@@ -291,6 +317,26 @@ public sealed unsafe partial class CasterPass
                 s.CubeSize = s.CubePages = 0;
             }
         }
+        if (!s.SunDyn.IsNull)
+        {
+            bool sunDynActive = FrameInputs.HasSun && !FrameInputs.Interior && CascadeCount > 0;
+            if (sunDynActive)
+            {
+                sunDynActive = false;
+                for (int i = 0; i < _cascades; i++) if (SunDynMask[i] > 0f) { sunDynActive = true; break; }
+            }
+            if (sunDynActive) s.SunDynIdle = 0;
+            else if (++s.SunDynIdle >= SunDynIdleFrames)
+            {
+                vk.Destroy(s.SunDyn);
+                s.SunDyn = default;
+                s.DynSize = s.DynLayers = 0;
+                s.SunDynIdle = 0;
+                Array.Clear(_sunDynValid);
+                Array.Clear(SunDynMask);
+            }
+        }
+        else s.SunDynIdle = 0;
         s.Baked = s.Chunks = 0;
         s.GrassStatic = s.GrassDyn = 0;
         if (!CasterGatherVk.Ensure(vk, log)) { s.Failed = true; return false; }
@@ -578,6 +624,14 @@ public sealed unsafe partial class CasterPass
     /// pass's own clear -- but it needs as many clears as it has gaps, not one per layer.</summary>
     private static bool VkFlushTarget(VkBackend vk, CommandList cl, CasterMap map, int n, int chunk)
     {
+        if (map == CasterMap.CubeDyn)
+        {
+            int needPages = 0;
+            for (int k = 0; k < n; k++)
+                if (_qMap[k] == CasterMap.CubeDyn)
+                    needPages = Math.Max(needPages, _qLayer[k] / CubeFaces + 1);
+            if (needPages > 0 && !VkReserveCubeDyn(cl, needPages)) return false;
+        }
         ImageId img = VkMapOf(map);
         if (img.IsNull) return false;
         int size = 0, views = 0;
@@ -1000,6 +1054,53 @@ public sealed unsafe partial class CasterPass
         return true;
     }
 
+    private static int CubeDynTierPages(int need, int held, int limit)
+    {
+        if (limit <= 0 || need <= 0) return 0;
+        if (need > limit) need = limit;
+        if (held >= need && held <= limit) return held;
+        int tier = ((need + CubeDynTier - 1) / CubeDynTier) * CubeDynTier;
+        return Math.Min(tier, limit);
+    }
+
+    /// <summary>Reserve the moving-caster cube array in <see cref="CubeDynTier"/>-page tiers, copying already-valid
+    /// mover pages on growth so skipped/held mover shadows survive a tier bump.</summary>
+    private static bool VkReserveCubeDyn(CommandList cl, int span)
+    {
+        var s = _vk;
+        if (!VkArmed || s.Dev == null || _cubeDynPages <= 0) return false;
+        int limit = Math.Min(_cubeDynPages, MaxCubes);
+        bool sameSize = !s.CubeDyn.IsNull && s.CubeDynSize == _cubeDynSize;
+        if (sameSize && s.CubeDynPages >= span && s.CubeDynPages <= limit) return true;
+        int pages = CubeDynTierPages(span, sameSize ? s.CubeDynPages : 0, limit);
+        if (pages <= 0) return false;
+        ImageId next = default;
+        int size = 0, count = 0;
+        if (VkArray(ref next, ref size, ref count, ImageKind.CubeArray, _cubeDynSize, pages,
+                    "vk mover cubes", copySrc: true).IsNull) return false;
+
+        if (sameSize)
+        {
+            int copyPages = Math.Min(s.CubeDynPages, count);
+            for (int p = 0; p < copyPages && p < _dynPageValid.Length; p++)
+            {
+                if (!_dynPageValid[p]) continue;
+                for (int face = 0; face < CubeFaces; face++)
+                {
+                    var r = new ImageRegion(0, 0, 0, p * CubeFaces + face);
+                    cl.CopyImage(new CopyImageCmd(s.CubeDyn, r, next, r, size, size, 1));
+                }
+            }
+        }
+        else Array.Clear(_dynPageValid);
+        if (!s.PriorCubeDyn.IsNull) s.Dev.Destroy(s.PriorCubeDyn);
+        s.PriorCubeDyn = s.CubeDyn;
+        s.CubeDyn = next;
+        s.CubeDynSize = size;
+        s.CubeDynPages = count;
+        return true;
+    }
+
     /// <summary>The image behind a queued view's target key. CubePass already reserved the local array.</summary>
     private static ImageId VkMapOf(CasterMap map)
     {
@@ -1013,8 +1114,7 @@ public sealed unsafe partial class CasterPass
             CasterMap.SunDyn => VkArray(ref s.SunDyn, ref s.DynSize, ref s.DynLayers, ImageKind.Tex2DArray,
                                         _mapSize, _cascades, "vk sun movers"),
             CasterMap.Cubes => s.Cubes,
-            CasterMap.CubeDyn => VkArray(ref s.CubeDyn, ref s.CubeDynSize, ref s.CubeDynPages, ImageKind.CubeArray,
-                                         _cubeDynSize, _cubeDynPages, "vk mover cubes"),
+            CasterMap.CubeDyn => s.CubeDyn,
             CasterMap.Sky => VkArray(ref s.Sky, ref s.SkySize, ref s.SkyLayers, ImageKind.Tex2DArray, SkyView.MapSize, 1, "vk sky view"),
             CasterMap.Bake => VkArray(ref s.Bake, ref s.BakeSize, ref s.BakeCubes, ImageKind.CubeArray, s.BakeSizeWant, s.BakeWant,
                                       "vk lightmap bake cubes"),

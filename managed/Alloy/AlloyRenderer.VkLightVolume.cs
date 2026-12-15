@@ -61,9 +61,19 @@ public sealed unsafe partial class AlloyRenderer
     private static bool VkLightVolReady(VkBackend vk, in RustLightVolumeOut v, ExtenderLog log, out bool fill)
     {
         fill = false;
-        if (v.Baked <= 0) return false;
         VkLightVolState s = _vkLightVol;
         if (s.Dev != vk) _vkLightVol = s = new VkLightVolState { Dev = vk };
+        if (v.Baked <= 0)
+        {
+            if (!s.Image.IsNull)
+            {
+                vk.Destroy(s.Image);
+                s.Image = default;
+                s.W = s.H = s.D = 0;
+                s.Filled = false;
+            }
+            return false;
+        }
         if (!s.Tried)
         {
             s.Tried = true;
