@@ -1675,7 +1675,7 @@ public sealed unsafe partial class AlloyRenderer
                     return new ImageBinding(e.Binding, flC1, !_vkFluid.LinearRepeat.IsNull ? _vkFluid.LinearRepeat : s.Linear);
                 break;
             case VkSampledKind.FluidEnv:
-                if (VkWaterTex("uEnvMap") is { IsNull: false } fle)
+                if (FluidWater.Active && VkWaterTex("uEnvMap") is { IsNull: false } fle)
                     return new ImageBinding(e.Binding, fle, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
                 break;
             case VkSampledKind.FluidObstacle:
@@ -1691,7 +1691,7 @@ public sealed unsafe partial class AlloyRenderer
                     return new ImageBinding(e.Binding, flGwet, !_vkFluid.LinearClamp.IsNull ? _vkFluid.LinearClamp : s.Linear);
                 break;
             case VkSampledKind.FluidWaterDep:
-                if (!_vkFluid.WaterDep.IsNull)
+                if (FluidWater.Active && !_vkFluid.WaterDep.IsNull)
                     return new ImageBinding(e.Binding, _vkFluid.WaterDep, s.Raw);
                 break;
             case VkSampledKind.WxStand:

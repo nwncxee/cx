@@ -75,7 +75,7 @@ public sealed unsafe partial class AlloyRenderer
         public ImageId H0, SpecA, SpecB, OceanC0, OceanC0N, OceanC1;
         public ImageId SimA, SimB;
         public ImageId GroundWetA, GroundWetB;
-        public int SimSize, SimPing, SimMoves, WetPing, WetMoves, FftMoves;
+        public int SimSize, SimPing, SimMoves, WetSize, WetPing, WetMoves, FftMoves;
 
         public ImageId SolidDep, WaterDep, WallSlice, Obstacle;
         public ImageId FlowPotA, FlowPotB, FlowField;
@@ -222,7 +222,7 @@ public sealed unsafe partial class AlloyRenderer
         vk.Destroy(s.Ubo); s.Ubo = default; s.UboCap = 0;
         vk.Destroy(s.PartsBuf); s.PartsBuf = default;
         vk.Destroy(s.CmdBuf); s.CmdBuf = default;
-        s.SimSize = 0;
+        s.SimSize = s.WetSize = 0;
         s.SimPing = 0;
         s.SimMoves = 0;
         s.WetPing = 0;
@@ -265,13 +265,20 @@ public sealed unsafe partial class AlloyRenderer
         s.WetFailed = false;
         s.PartFailed = false;
         s.UnderFailed = false;
+        s.UnderWarmAttempted = false;
     }
+
+    // Opaque draws record image bindings before the water step resizes or releases its images.
+    // Until the new pair exists, let those draws bind their zero stand-in for this frame.
+    internal static bool VkFluidGridReadable(bool active, int allocated, int requested, bool hasA, bool hasB)
+        => active && allocated == Math.Max(requested, 16) && hasA && hasB;
 
     /// <summary>The current readable interactive ripple/wake grid image, or null when inactive/uninitialized.</summary>
     private static ImageId VkFluidSampleSim()
     {
         VkFluidWaterState s = _vkFluid;
-        if (s.LinearClamp.IsNull) return default;
+        if (s.LinearClamp.IsNull || !VkFluidGridReadable(FluidWater.Active, s.SimSize,
+                FluidWater.GridSize, !s.SimA.IsNull, !s.SimB.IsNull)) return default;
         return s.SimPing == 0 ? s.SimA : s.SimB;
     }
 
@@ -279,36 +286,38 @@ public sealed unsafe partial class AlloyRenderer
     private static ImageId VkFluidSampleOceanC0()
     {
         VkFluidWaterState s = _vkFluid;
-        return s.LinearRepeat.IsNull || !s.Area.Current.FftInitialized ? default : s.OceanC0;
+        return !FluidWater.Active || s.LinearRepeat.IsNull || !s.Area.Current.FftInitialized ? default : s.OceanC0;
     }
 
     /// <summary>The repeating 256x256 FFT ocean cascade 0 slope/Jacobian map, or null when uninitialized.</summary>
     private static ImageId VkFluidSampleOceanC0N()
     {
         VkFluidWaterState s = _vkFluid;
-        return s.LinearRepeat.IsNull || !s.Area.Current.FftInitialized ? default : s.OceanC0N;
+        return !FluidWater.Active || s.LinearRepeat.IsNull || !s.Area.Current.FftInitialized ? default : s.OceanC0N;
     }
 
     /// <summary>The repeating 256x256 FFT ocean cascade 1 detail displacement/slope/fold map, or null when uninitialized.</summary>
     private static ImageId VkFluidSampleOceanC1()
     {
         VkFluidWaterState s = _vkFluid;
-        return s.LinearRepeat.IsNull || !s.Area.Current.FftInitialized ? default : s.OceanC1;
+        return !FluidWater.Active || s.LinearRepeat.IsNull || !s.Area.Current.FftInitialized ? default : s.OceanC1;
     }
 
     /// <summary>The solid-only top-down obstacle heightmap (<c>R=solidTopZ, G=wallNx, B=wallNy, A=wallEdge</c>), or null until captured.</summary>
     private static ImageId VkFluidSampleObstacle()
-        => _vkFluid.LinearClamp.IsNull || !_vkFluid.Area.Current.ObsCaptured ? default : _vkFluid.Obstacle;
+        => !FluidWater.Active || _vkFluid.LinearClamp.IsNull || !_vkFluid.Area.Current.ObsCaptured ? default : _vkFluid.Obstacle;
 
     /// <summary>The baked 128x128 2D Laplace channel-flow velocity field (<c>RG=unitFlow, B=speedBoost, A=wetMask</c>), or null until solved.</summary>
     private static ImageId VkFluidSampleFlowField()
-        => _vkFluid.LinearClamp.IsNull || !_vkFluid.Area.Current.FlowSolved ? default : _vkFluid.FlowField;
+        => !FluidWater.Active || _vkFluid.LinearClamp.IsNull || !_vkFluid.Area.Current.FlowSolved ? default : _vkFluid.FlowField;
 
     /// <summary>The persistent wave-spillage ground-wetness clipmap (<c>RG16F: R=wet, G=wet*topZ</c>), or null when inactive.</summary>
     private static ImageId VkFluidSampleGroundWet()
     {
         VkFluidWaterState s = _vkFluid;
-        if (s.LinearClamp.IsNull || s.WetFailed || !s.Area.Current.GroundWetReady) return default;
+        if (s.LinearClamp.IsNull || s.WetFailed || !s.Area.Current.GroundWetReady
+            || !VkFluidGridReadable(FluidWater.Active, s.WetSize, FluidWater.GridSize,
+                !s.GroundWetA.IsNull, !s.GroundWetB.IsNull)) return default;
         return s.WetPing == 0 ? s.GroundWetA : s.GroundWetB;
     }
 
@@ -967,16 +976,17 @@ public sealed unsafe partial class AlloyRenderer
         bool simCleared = false;
         if (s.SimA.IsNull || s.SimB.IsNull || simResized)
         {
+            s.SimSize = 0;
             vk.Destroy(s.SimA);
             vk.Destroy(s.SimB);
             s.SimA = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, gridSize, gridSize, 1, 1, 1, 1,
                                                   ImageUse.Storage | ImageUse.Sampled | ImageUse.CopyDst, "vk fluid rip a"));
             s.SimB = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba16F, gridSize, gridSize, 1, 1, 1, 1,
                                                   ImageUse.Storage | ImageUse.Sampled | ImageUse.CopyDst, "vk fluid rip b"));
-            s.SimSize = gridSize;
             s.SimPing = 0;
             s.SimMoves = 0;
             if (s.SimA.IsNull || s.SimB.IsNull) return;
+            s.SimSize = gridSize;
             cl.ClearImage(s.SimA);
             cl.ClearImage(s.SimB);
             simCleared = true;
@@ -989,8 +999,11 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         bool wetCleared = false;
-        if (s.GroundWetA.IsNull || s.GroundWetB.IsNull || simResized)
+        // The ripple allocation can fail and return early above. Track each pair independently.
+        if (s.GroundWetA.IsNull || s.GroundWetB.IsNull || s.WetSize != gridSize)
         {
+            a.GroundWetReady = false;
+            s.WetSize = 0;
             vk.Destroy(s.GroundWetA);
             vk.Destroy(s.GroundWetB);
             s.GroundWetA = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, gridSize, gridSize, 1, 1, 1, 1,
@@ -1000,6 +1013,7 @@ public sealed unsafe partial class AlloyRenderer
             s.WetPing = 0;
             s.WetMoves = 0;
             if (s.GroundWetA.IsNull || s.GroundWetB.IsNull) return;
+            s.WetSize = gridSize;
             cl.ClearImage(s.GroundWetA);
             cl.ClearImage(s.GroundWetB);
             wetCleared = true;
@@ -1461,6 +1475,37 @@ public sealed unsafe partial class AlloyRenderer
         cl.ReadImages([s.Obstacle]);
     }
 
+    // Conservative world bounds for the Rust waterline rasterizer only.
+    // The full obstacle depth pass still gets every original draw. Include its
+    // 0.50 m band padding and 0.02 m slice height, rounding outwards on all axes.
+    internal static bool MaySliceWater(Vector3 lo, Vector3 hi, in Matrix4x4 world,
+                                       ReadOnlySpan<CxFluidWaterSliceBand> bands)
+    {
+        if (bands.IsEmpty || lo.X > hi.X || lo.Y > hi.Y || lo.Z > hi.Z) return true;
+        Vector3 x = new(world.M11, world.M12, world.M13);
+        Vector3 y = new(world.M21, world.M22, world.M23);
+        Vector3 z = new(world.M31, world.M32, world.M33);
+        Vector3 t = world.Translation;
+        Vector3 min = Vector3.Min(x * lo.X, x * hi.X) + Vector3.Min(y * lo.Y, y * hi.Y)
+                    + Vector3.Min(z * lo.Z, z * hi.Z) + t;
+        Vector3 max = Vector3.Max(x * lo.X, x * hi.X) + Vector3.Max(y * lo.Y, y * hi.Y)
+                    + Vector3.Max(z * lo.Z, z * hi.Z) + t;
+        Vector3 extent = Vector3.Max(Vector3.Abs(lo), Vector3.Abs(hi));
+        Vector3 margin = (Vector3.Abs(x) * extent.X + Vector3.Abs(y) * extent.Y
+                        + Vector3.Abs(z) * extent.Z + Vector3.Abs(t)) * 0.000002f + new Vector3(0.001f);
+        min -= margin;
+        max += margin;
+        if (!float.IsFinite(min.X + min.Y + min.Z + max.X + max.Y + max.Z)) return true;
+        foreach (ref readonly var b in bands)
+        {
+            float slice = b.WaterZ + 0.02f;
+            if (min.Z > slice || max.Z < slice || max.X < b.MinX - 0.50f || min.X > b.MaxX + 0.50f
+                || max.Y < b.MinY - 0.50f || min.Y > b.MaxY + 0.50f) continue;
+            return true;
+        }
+        return false;
+    }
+
     private struct SliceWork
     {
         public int Range;
@@ -1513,6 +1558,10 @@ public sealed unsafe partial class AlloyRenderer
                     continue;
                 int range = DrawRecipe.Range(recipe);
                 if (range <= 0) continue;
+                bool rigid = (DrawRecipe.Flags(recipe) & (RecipeFlag.Dangly | RecipeFlag.AnimMesh | RecipeFlag.Skinned)) == 0;
+                if (rigid && MeshArena.Bounds(range, out Vector3 lo, out Vector3 hi, out _, out _)
+                    && !MaySliceWater(lo, hi, in pw, bands))
+                    continue;
                 if (workN >= s.SliceWorkScratch.Length)
                     Array.Resize(ref s.SliceWorkScratch, Math.Max(64, s.SliceWorkScratch.Length * 2));
                 s.SliceWorkScratch[workN++] = new SliceWork { Range = range, Part = part };
@@ -1531,7 +1580,7 @@ public sealed unsafe partial class AlloyRenderer
                 {
                     lastRange = range;
                     rangeOk = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out sf, out vc,
-                                                        ref s.MirrorIdxScratch, out ic, coarsestLod: true);
+                                                        ref s.MirrorIdxScratch, out ic, coarsestLod: true, positionsOnly: true);
                 }
                 if (!rangeOk) continue;
                 ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[s.SliceWorkScratch[i].Part];
