@@ -323,6 +323,7 @@ internal static unsafe partial class MeshChart
             j.Hit = true;
             if (hasLods) return;
             Expand(j);
+            MeshOpt.OptimizeIndices(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts));
             Simplify(j);
             LedgerSave(j);
             return;
@@ -330,6 +331,7 @@ internal static unsafe partial class MeshChart
         j.Refused = Unwrap(j);
         if (j.Refused != Refusal.None) return;
         Expand(j);
+        MeshOpt.OptimizeIndices(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts));
         Simplify(j);
         if (useLedger) LedgerSave(j);
     }
@@ -485,14 +487,8 @@ internal static unsafe partial class MeshChart
         if (tris < MeshLod.MinTris) return;
         Grow(ref j.Out1, j.Out0N); Grow(ref j.Out2, j.Out0N);
         ReadOnlySpan<Vector2> uv = j.HasUv ? j.OutUv.AsSpan(0, j.OutVerts) : ReadOnlySpan<Vector2>.Empty;
-        j.Out1N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), uv,
-                                   (int)(tris * MeshLod.Target1), MeshLod.Error1, j.Out1,
-                                   MeshLod.MaxShift1, MeshLod.MaxUvErr1);
-        if (j.Out1N > tris * 3 * (1f - MeshLod.MinSaving)) j.Out1N = 0;
-        j.Out2N = MeshSimplify.Run(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), uv,
-                                   (int)(tris * MeshLod.Target2), MeshLod.Error2, j.Out2,
-                                   MeshLod.MaxShift2, MeshLod.MaxUvErr2);
-        if (j.Out2N > tris * 3 * (1f - MeshLod.MinSaving) || j.Out2N >= j.Out1N && j.Out1N > 0) j.Out2N = 0;
+        MeshSimplify.CutLodPair(j.Out0.AsSpan(0, j.Out0N), j.OutPos.AsSpan(0, j.OutVerts), uv,
+                                j.Out1, out j.Out1N, j.Out2, out j.Out2N);
     }
 
     /// <summary>Collect what the worker finished into the arenas. Inside the frame, once a frame, before

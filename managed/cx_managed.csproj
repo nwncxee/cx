@@ -122,6 +122,11 @@
     <DirectPInvoke Include="cxatlas" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxatlas.a" />
     <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxatlas.lib" />
+    <!-- Vendored meshoptimizer (native/meshoptimizer, MIT) behind native/cxmeshopt.cpp's C entry points.
+         Uses malloc/free via MESHOPTIMIZER_ALLOC_EXPORT with -fno-exceptions/-fno-rtti, so no C++ runtime. -->
+    <DirectPInvoke Include="cxmeshopt" />
+    <NativeLibrary Condition="'$(RuntimeIdentifier)' != 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/libcxmeshopt.a" />
+    <NativeLibrary Condition="'$(RuntimeIdentifier)' == 'win-x64'" Include="$(MSBuildThisFileDirectory)../build/cxmeshopt.lib" />
     <!-- CX-57: the Steam Audio mixer (native/cxaudio.cpp). Steam Audio and OpenAL themselves are NOT linked: the
          core resolves them at run time from the libraries shipped beside us, so a missing one stands sound down
          instead of the whole extender. -->

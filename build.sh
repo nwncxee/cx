@@ -89,6 +89,26 @@ if [ ! -f build/libcxatlas.a ] || [ "$(cat build/libcxatlas.a.key 2>/dev/null)" 
   cx_cache_fetch_or_build xatlas-linux "$xatlas_key" _build_xatlas build/libcxatlas.a build/libcxatlas.a.key
 fi
 
+# Vendored meshoptimizer (native/meshoptimizer/, MIT) behind native/cxmeshopt.cpp (DirectPInvoke "cxmeshopt").
+# MESHOPTIMIZER_ALLOC_EXPORT routes allocations to malloc/free in cxmeshopt.cpp, keeping libstdc++ out of the link.
+meshopt_srcs=(native/meshoptimizer/vcacheoptimizer.cpp native/meshoptimizer/overdrawoptimizer.cpp native/meshoptimizer/vfetchoptimizer.cpp native/meshoptimizer/simplifier.cpp native/cxmeshopt.cpp)
+meshopt_key=$( { c++ --version | sed -n '1p'; sha256sum native/meshoptimizer/meshoptimizer.h "${meshopt_srcs[@]}"; } | sha256sum | cut -d' ' -f1 )
+if [ ! -f build/libcxmeshopt.a ] || [ "$(cat build/libcxmeshopt.a.key 2>/dev/null)" != "$meshopt_key" ]; then
+  _build_meshopt() {
+    echo ">> building meshoptimizer (libcxmeshopt.a)..."
+    local objs=() src base
+    mkdir -p build/meshopt
+    for src in "${meshopt_srcs[@]}"; do
+      base=$(basename "$src" .cpp)
+      c++ -std=c++14 -O2 -fPIC -fno-exceptions -fno-rtti -DNDEBUG -DMESHOPTIMIZER_ALLOC_EXPORT -c "$src" -o "build/meshopt/$base.o"
+      objs+=("build/meshopt/$base.o")
+    done
+    rm -f build/libcxmeshopt.a build/libcxmeshopt.a.key && ar rcs build/libcxmeshopt.a "${objs[@]}"
+    echo "$meshopt_key" > build/libcxmeshopt.a.key
+  }
+  cx_cache_fetch_or_build meshopt-linux "$meshopt_key" _build_meshopt build/libcxmeshopt.a build/libcxmeshopt.a.key
+fi
+
 # The C wrappers for engine functions that throw (native/cxthunk.c, DirectPInvoke "cxthunk"). Unwind tables are
 # the point: a C++ exception thrown by the wrapped function unwinds through this frame.
 if [ ! -f build/libcxthunk.a ] || [ native/cxthunk.c -nt build/libcxthunk.a ]; then

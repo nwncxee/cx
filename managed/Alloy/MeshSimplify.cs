@@ -33,19 +33,68 @@ internal static unsafe class MeshSimplify
         => Run(idx, pos, ReadOnlySpan<Vector2>.Empty, targetTris, errorLimit, outIdx, maxShift, MaxUvErr);
 
     /// <summary>UV-aware overload: when <paramref name="uv"/> is non-empty and matches <paramref name="pos"/>,
-    /// rejects collapses that flip UV winding or exceed <paramref name="maxUvErr"/> on any surviving triangle.</summary>
+    /// rejects collapses that flip UV winding or exceed <paramref name="maxUvErr"/> on any surviving triangle.
+    /// Meshes above <see cref="MaxCorners"/> (87,381 tris) bypass the legacy Rust cap via <see cref="MeshOpt"/>.</summary>
     internal static int Run(ReadOnlySpan<ushort> idx, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
                             int targetTris, float errorLimit, ushort[] outIdx,
                             double maxShift = MaxShift, double maxUvErr = MaxUvErr)
     {
         if (outIdx == null) return 0;
         ReadOnlySpan<Vector2> uvSpan = uv.Length == pos.Length ? uv : ReadOnlySpan<Vector2>.Empty;
+        if (idx.Length > MaxCorners)
+        {
+            if (errorLimit <= 0f) return 0;
+            return MeshOpt.Simplify(idx, pos, uvSpan, targetTris, Math.Max(errorLimit, 0.01f), outIdx,
+                                    MeshOpt.SimplifyOptions.Prune | MeshOpt.SimplifyOptions.ErrorClamped);
+        }
         fixed (ushort* ip = idx, op = outIdx)
         fixed (Vector3* pp = pos)
         fixed (Vector2* up = uvSpan)
             return cxrs_mesh_simplify(ip, (nuint)idx.Length, pp, (nuint)pos.Length,
                                       uvSpan.IsEmpty ? null : up, (nuint)uvSpan.Length,
                                       targetTris, errorLimit, op, (nuint)outIdx.Length, maxShift, maxUvErr);
+    }
+
+    /// <summary>Cut <see cref="MeshLod"/>'s LOD1 and LOD2 runs for one mesh, with <see cref="MeshOpt"/> fallback
+    /// for dense disconnected foliage (&gt;= <see cref="MeshOpt.FoliageFallbackMinTris"/> tris) and post-transform
+    /// vertex-cache + overdraw optimization on every surviving run.</summary>
+    internal static void CutLodPair(ReadOnlySpan<ushort> idx0, ReadOnlySpan<Vector3> pos, ReadOnlySpan<Vector2> uv,
+                                    ushort[] out1, out int n1, ushort[] out2, out int n2)
+    {
+        n1 = 0; n2 = 0;
+        int n0 = idx0.Length, tris = n0 / 3;
+        if (tris < MeshLod.MinTris) return;
+        int maxKeep = (int)(tris * 3 * (1f - MeshLod.MinSaving));
+        ReadOnlySpan<Vector2> uvSpan = uv.Length == pos.Length ? uv : ReadOnlySpan<Vector2>.Empty;
+
+        int target1 = (int)(tris * MeshLod.Target1);
+        int ca = Run(idx0, pos, uvSpan, target1, MeshLod.Error1, out1, MeshLod.MaxShift1, MeshLod.MaxUvErr1);
+        bool optA = idx0.Length > MaxCorners;
+        if ((ca <= 0 || ca > maxKeep) && tris >= MeshOpt.FoliageFallbackMinTris)
+        {
+            ca = MeshOpt.Simplify(idx0, pos, uvSpan, target1, 0.05f, out1,
+                                  MeshOpt.SimplifyOptions.Prune | MeshOpt.SimplifyOptions.ErrorClamped);
+            optA = true;
+        }
+        if (ca > maxKeep) ca = 0;
+        if (ca > 0 && !optA) MeshOpt.OptimizeIndices(out1.AsSpan(0, ca), pos);
+
+        int target2 = (int)(tris * MeshLod.Target2);
+        int cb = Run(idx0, pos, uvSpan, target2, MeshLod.Error2, out2, MeshLod.MaxShift2, MeshLod.MaxUvErr2);
+        bool optB = idx0.Length > MaxCorners;
+        if ((cb <= 0 || cb > maxKeep || (ca > 0 && cb >= ca)) && tris >= MeshOpt.FoliageFallbackMinTris)
+        {
+            cb = MeshOpt.Simplify(idx0, pos, uvSpan, target2, 0.12f, out2,
+                                  MeshOpt.SimplifyOptions.Prune | MeshOpt.SimplifyOptions.ErrorClamped);
+            optB = true;
+            if (cb <= 0 || cb > maxKeep || (ca > 0 && cb >= ca))
+                cb = MeshOpt.SimplifySloppy(idx0, pos, target2, 0.25f, out2);
+        }
+        if (cb > maxKeep || (ca > 0 && cb >= ca)) cb = 0;
+        if (cb > 0 && !optB) MeshOpt.OptimizeIndices(out2.AsSpan(0, cb), pos);
+
+        n1 = ca;
+        n2 = cb;
     }
 
     /// <summary>Off-device: a subdivided grid simplifies to fewer non-degenerate in-range triangles; an all-border
