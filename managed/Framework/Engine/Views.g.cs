@@ -394,6 +394,7 @@ global using unsafe AuroraReleaseResourceFn = delegate* unmanaged<nint, void>;
 global using unsafe FindAnimationFn = delegate* unmanaged<nint, byte*, nint>;
 global using unsafe FindAnimScaleFn = delegate* unmanaged<nint, nint, float>;
 global using unsafe BinaryFindModelFn = delegate* unmanaged<byte*, nint>;
+global using unsafe ExoLogEmitStartupInfoFn = delegate* unmanaged<void>;
 global using unsafe TileSetGetTileDataFn = delegate* unmanaged<nint, int, nint>;
 global using unsafe RadialActivateInternalFn = delegate* unmanaged<nint, void>;
 global using unsafe RadialCreateSubMenuFn = delegate* unmanaged<nint, int, int>;
@@ -6793,6 +6794,10 @@ public static unsafe class EngineFn
     private static bool _BinaryFindModelDone;
     /// <inheritdoc cref="SymbolMap.BinaryFindModel"/>
     public static BinaryFindModelFn BinaryFindModel => (BinaryFindModelFn)(_BinaryFindModelDone ? _BinaryFindModel : Resolve(ref _BinaryFindModel, ref _BinaryFindModelDone, SymbolMap.BinaryFindModel));
+    private static IntPtr _ExoLogEmitStartupInfo;
+    private static bool _ExoLogEmitStartupInfoDone;
+    /// <inheritdoc cref="SymbolMap.ExoLogEmitStartupInfo"/>
+    public static ExoLogEmitStartupInfoFn ExoLogEmitStartupInfo => (ExoLogEmitStartupInfoFn)(_ExoLogEmitStartupInfoDone ? _ExoLogEmitStartupInfo : Resolve(ref _ExoLogEmitStartupInfo, ref _ExoLogEmitStartupInfoDone, SymbolMap.ExoLogEmitStartupInfo));
     private static IntPtr _TileSetGetTileData;
     private static bool _TileSetGetTileDataDone;
     /// <inheritdoc cref="SymbolMap.TileSetGetTileData"/>
@@ -10135,6 +10140,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.BinaryFindModel"/>; returns the slot holding the next layer, or null.</summary>
     public static BinaryFindModelFn* ChainBinaryFindModel(this HookService h, BinaryFindModelFn handler, int priority) =>
         (BinaryFindModelFn*)h.Chain(SymbolMap.BinaryFindModel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.ExoLogEmitStartupInfo"/>; returns the original, or null.</summary>
+    public static ExoLogEmitStartupInfoFn InstallExoLogEmitStartupInfo(this HookService h, ExoLogEmitStartupInfoFn handler) =>
+        (ExoLogEmitStartupInfoFn)h.Install(SymbolMap.ExoLogEmitStartupInfo, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.ExoLogEmitStartupInfo"/>; returns the slot holding the next layer, or null.</summary>
+    public static ExoLogEmitStartupInfoFn* ChainExoLogEmitStartupInfo(this HookService h, ExoLogEmitStartupInfoFn handler, int priority) =>
+        (ExoLogEmitStartupInfoFn*)h.Chain(SymbolMap.ExoLogEmitStartupInfo, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.TileSetGetTileData"/>; returns the original, or null.</summary>
     public static TileSetGetTileDataFn InstallTileSetGetTileData(this HookService h, TileSetGetTileDataFn handler) =>
         (TileSetGetTileDataFn)h.Install(SymbolMap.TileSetGetTileData, (IntPtr)handler);

@@ -3920,6 +3920,7 @@ pub enum SymId {
     FindAnimScale,
     ModelTable,
     BinaryFindModel,
+    ExoLogEmitStartupInfo,
     TileSetGetTileData,
     TileDataGetModelResRef,
     RadialActivateInternal,
@@ -4206,7 +4207,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 789] = [
+pub const SYM_META: [SymMeta; 790] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4712,6 +4713,7 @@ pub const SYM_META: [SymMeta; 789] = [
     SymMeta { const_name: "FindAnimScale", linux_name: "_Z13FindAnimScaleP5ModelP9Animation", win: WinSpec::Nm("?FindAnimScale@@YAMPEAVModel@@PEAVAnimation@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ModelTable", linux_name: "Models", win: WinSpec::Nm("?Models@@3V?$List@PEAVModel@@@@A"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "BinaryFindModel", linux_name: "_Z15BinaryFindModelPKc", win: WinSpec::Nm("?BinaryFindModel@@YAPEAVModel@@PEBD@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "ExoLogEmitStartupInfo", linux_name: "_ZN6ExoLog15EmitStartupInfoEv", win: WinSpec::Nm("?EmitStartupInfo@ExoLog@@YAXXZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TileSetGetTileData", linux_name: "_ZN10CNWTileSet11GetTileDataEi", win: WinSpec::Nm("?GetTileData@CNWTileSet@@QEAAPEAVCNWTileData@@H@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TileDataGetModelResRef", linux_name: "_ZN11CNWTileData14GetModelResRefEv", win: WinSpec::Nm("?GetModelResRef@CNWTileData@@QEAA?AVCResRef@@XZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RadialActivateInternal", linux_name: "_ZN11CRadialMenu16ActivateInternalEv", win: WinSpec::Nm("?ActivateInternal@CRadialMenu@@IEAAXXZ"), linux_anchored: false, unique_key: true },
@@ -4999,7 +5001,7 @@ pub const SYM_META: [SymMeta; 789] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 789;
+    pub const COUNT: usize = 790;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5510,6 +5512,7 @@ impl SymId {
             "_Z13FindAnimScaleP5ModelP9Animation" => Some(Self::FindAnimScale),
             "Models" => Some(Self::ModelTable),
             "_Z15BinaryFindModelPKc" => Some(Self::BinaryFindModel),
+            "_ZN6ExoLog15EmitStartupInfoEv" => Some(Self::ExoLogEmitStartupInfo),
             "_ZN10CNWTileSet11GetTileDataEi" => Some(Self::TileSetGetTileData),
             "_ZN11CNWTileData14GetModelResRefEv" => Some(Self::TileDataGetModelResRef),
             "_ZN11CRadialMenu16ActivateInternalEv" => Some(Self::RadialActivateInternal),
@@ -6303,6 +6306,7 @@ impl SymId {
             "FindAnimScale" => Some(Self::FindAnimScale),
             "ModelTable" => Some(Self::ModelTable),
             "BinaryFindModel" => Some(Self::BinaryFindModel),
+            "ExoLogEmitStartupInfo" => Some(Self::ExoLogEmitStartupInfo),
             "TileSetGetTileData" => Some(Self::TileSetGetTileData),
             "TileDataGetModelResRef" => Some(Self::TileDataGetModelResRef),
             "RadialActivateInternal" => Some(Self::RadialActivateInternal),
@@ -24403,6 +24407,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::BinaryFindModel);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), BinaryFindModelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type ExoLogEmitStartupInfoFn = unsafe extern "C" fn() -> ();
+    #[inline]
+    pub fn exo_log_emit_startup_info() -> Option<ExoLogEmitStartupInfoFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::ExoLogEmitStartupInfo);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), ExoLogEmitStartupInfoFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type TileSetGetTileDataFn = unsafe extern "C" fn(isize, i32) -> isize;
     #[inline]
     pub fn tile_set_get_tile_data() -> Option<TileSetGetTileDataFn> {
@@ -28604,6 +28614,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_binary_find_model(&mut self, handler: fns::BinaryFindModelFn, priority: i32) -> *mut fns::BinaryFindModelFn {
         self.chain_sym(SymId::BinaryFindModel, handler as *const () as usize as isize, priority) as *mut fns::BinaryFindModelFn
+    }
+    pub unsafe fn install_exo_log_emit_startup_info(&mut self, handler: fns::ExoLogEmitStartupInfoFn) -> Option<fns::ExoLogEmitStartupInfoFn> {
+        let t = self.install_sym(SymId::ExoLogEmitStartupInfo, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::ExoLogEmitStartupInfoFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_exo_log_emit_startup_info(&mut self, handler: fns::ExoLogEmitStartupInfoFn, priority: i32) -> *mut fns::ExoLogEmitStartupInfoFn {
+        self.chain_sym(SymId::ExoLogEmitStartupInfo, handler as *const () as usize as isize, priority) as *mut fns::ExoLogEmitStartupInfoFn
     }
     pub unsafe fn install_tile_set_get_tile_data(&mut self, handler: fns::TileSetGetTileDataFn) -> Option<fns::TileSetGetTileDataFn> {
         let t = self.install_sym(SymId::TileSetGetTileData, handler as *const () as usize as isize);

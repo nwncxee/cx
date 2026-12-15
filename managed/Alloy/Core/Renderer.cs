@@ -19,7 +19,7 @@ internal static class Renderer
     internal static bool On => Compose(Requested, OnDevice, seamRefused: CX.Alloy.Seam.SeamService.StoodDown);
 
     /// <summary>Did the player ask for Alloy, and can Vulkan start? What the seam asks before it installs.</summary>
-    internal static bool Requested => Enabled.Boot && VulkanUp();
+    internal static bool Requested => !ModelCompile.HeadlessActive && Enabled.Boot && VulkanUp();
 
     /// <summary>A real client, not the self-check host: off-device the seam never installs, and the suites run.</summary>
     private static bool OnDevice

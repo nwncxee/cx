@@ -409,6 +409,17 @@ public static unsafe partial class ModelCache
     /// lookup after <see cref="Invalidate"/>).</summary>
     public static bool Holds(ModelDef? model) => model != null && _bySlot.ContainsKey(model);
 
+    /// <summary>Snapshot every resident model currently in the sorted name index. Main thread.</summary>
+    public static ModelDef[] SnapshotResident()
+    {
+        Drain();
+        int n = Resident;
+        if (n <= 0) return Array.Empty<ModelDef>();
+        var list = new ModelDef[n];
+        for (int i = 0; i < n; i++) list[i] = SortedDef(i);
+        return list;
+    }
+
     // ---- refcounts ----
 
     /// <summary>The engine's <c>Model::DelRef</c>, minus the delete: zero references means idle, not dead.</summary>

@@ -15,6 +15,25 @@ internal static class ModelKnobs
     internal static readonly Knob<bool> Prefetch;
     /// <summary>Compare CX's resolved animation set against the engine's, per model, and report PASS/FAIL.</summary>
     internal static readonly Knob<bool> Verify;
+    /// <summary>Dump every loaded ASCII model from Alloy's cache to the <c>MODELCOMPILER</c> folder.</summary>
+    internal static readonly KnobButton CompileAscii;
+    /// <summary>Dump every loaded model (ASCII and binary) from Alloy's cache to the <c>MODELCOMPILER</c> folder.</summary>
+    internal static readonly KnobButton CompileAll;
+    /// <summary>Compile every ASCII model visible to the engine's resource manager to the <c>MODELCOMPILER</c> folder.</summary>
+    internal static readonly KnobButton CompileAllAscii;
+    /// <summary>Compile every model (ASCII and binary) visible to the engine's resource manager to the <c>MODELCOMPILER</c> folder.</summary>
+    internal static readonly KnobButton CompileAllVisible;
+
+    private sealed class ActionHooks { public Action? OnCompileAscii, OnCompileAll, OnCompileAllAscii, OnCompileAllVisible; }
+    private static readonly ActionHooks _actions = new();
+
+    internal static void WireCompileActions(Action? onAscii, Action? onAll, Action? onAllAscii, Action? onAllVisible)
+    {
+        _actions.OnCompileAscii = onAscii;
+        _actions.OnCompileAll = onAll;
+        _actions.OnCompileAllAscii = onAllAscii;
+        _actions.OnCompileAllVisible = onAllVisible;
+    }
 
     static ModelKnobs()
     {
@@ -36,6 +55,26 @@ internal static class ModelKnobs
             help: "Diagnostic: for every model the engine also has loaded, walk its supermodel chain the "
                 + "engine's way and check that CX resolved the same animation set. Reports PASS/FAIL counts "
                 + "to cx.log. Costs a walk per model per area, so it is off unless you are chasing one.");
+
+        CompileAscii = G.Button("compileascii", "Compile loaded ASCII models",
+            static () => _actions.OnCompileAscii?.Invoke(), Tier.ChatOnly,
+            help: "Serialize every ASCII model currently resident in Alloy's model cache into NWN binary .mdl "
+                + "format in the game's modelcompiler folder (same as ##compileloadedasciimodels).");
+
+        CompileAll = G.Button("compileall", "Compile all loaded models",
+            static () => _actions.OnCompileAll?.Invoke(), Tier.ChatOnly,
+            help: "Serialize every model currently resident in Alloy's model cache into NWN binary .mdl "
+                + "format in the game's modelcompiler folder (same as ##compileloadedmodels).");
+
+        CompileAllAscii = G.Button("compileallascii", "Compile all visible ASCII models",
+            static () => _actions.OnCompileAllAscii?.Invoke(), Tier.ChatOnly,
+            help: "Enumerate every .mdl visible to the engine (BIF, HAK, Override, Workshop, Development, NWSync) "
+                + "and compile all ASCII models into binary .mdl format in modelcompiler (same as ##compileallasciimodels).");
+
+        CompileAllVisible = G.Button("compileallvisible", "Compile all visible models",
+            static () => _actions.OnCompileAllVisible?.Invoke(), Tier.ChatOnly,
+            help: "Enumerate every .mdl visible to the engine (BIF, HAK, Override, Workshop, Development, NWSync) "
+                + "and compile all models into binary .mdl format in modelcompiler (same as ##compileallmodels).");
     }
 
     private static string Describe() => ModelCache.Stats(0);

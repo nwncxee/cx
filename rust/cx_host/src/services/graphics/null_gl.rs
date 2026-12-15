@@ -574,7 +574,11 @@ unsafe extern "C" fn on_create_window(
         ACTIVE.store(act, Ordering::Release);
     }
     let is_active = ACTIVE.load(Ordering::Acquire);
-    let final_flags = window_flags_for_vulkan(flags, is_active);
+    let final_flags = if crate::services::alloy::model_compile::is_headless() {
+        crate::services::alloy::model_compile::headless_window_flags(flags)
+    } else {
+        window_flags_for_vulkan(flags, is_active)
+    };
     let window = match unsafe { crate::services::read_trampoline::<SdlCreateWindowFn>(&ORIG_WINDOW) } {
         Some(orig) => unsafe { orig(title, x, y, w, h, final_flags) },
         None => 0,

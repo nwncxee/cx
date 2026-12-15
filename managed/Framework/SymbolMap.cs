@@ -2225,6 +2225,11 @@ internal static unsafe class SymbolMap
     /// a zero, which is exactly what makes it the "the engine already has this one" test.</summary>
     [Fn("IntPtr(byte* name)")]
     public const string BinaryFindModel = "_Z15BinaryFindModelPKc";
+    /// <summary><c>ExoLog::EmitStartupInfo()</c> @0x4df3a0 -- called once in <c>main()</c> immediately after
+    /// <c>CClientExoApp::Initialize</c> (once all key tables, BIFs, HAKs, Override, Workshop, and <c>nwn.ini</c>
+    /// aliases are mounted) and ahead of <c>BeginIntro</c> / GUI / audio init. Hooked for headless model compile.</summary>
+    [Fn("void()")]
+    public const string ExoLogEmitStartupInfo = "_ZN6ExoLog15EmitStartupInfoEv";
     /// <summary><c>CNWTileSet::GetTileData(int)</c> @0x5e10d0 -- the i-th <c>CNWTileData</c> of a loaded tileset
     /// (records of 0xb8 from <c>tileset+0x58</c> / Windows <c>+0x60</c>). Logs an EXOWARNING past the count, so
     /// callers stop at <see cref="EngineLayout.TileSetTileCount"/>.</summary>
@@ -3567,6 +3572,7 @@ internal static unsafe class SymbolMap
         [AuroraGetResource] = Nm("?GetResource@CAuroraInterface@@SAPEAXPEBD0PEAH@Z"),
         [AuroraReleaseResource] = Nm("?ReleaseResource@CAuroraInterface@@SAXPEAX@Z"),
         [BinaryFindModel] = Nm("?BinaryFindModel@@YAPEAVModel@@PEBD@Z"),
+        [ExoLogEmitStartupInfo] = Nm("?EmitStartupInfo@ExoLog@@YAXXZ"),
         [ModelTable] = Nm("?Models@@3V?$List@PEAVModel@@@@A"),
         [FindAnimation] = Nm("?FindAnimation@@YAPEAVAnimation@@PEAVModel@@PEBD@Z"),
         [FindAnimScale] = Nm("?FindAnimScale@@YAMPEAVModel@@PEAVAnimation@@@Z"),
