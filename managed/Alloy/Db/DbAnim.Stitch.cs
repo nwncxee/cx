@@ -74,20 +74,19 @@ public static unsafe partial class DbAnim
 
     /// <summary>Run the stitch if this creature owes one, respecting the per-frame <see cref="StitchBudgetMs"/>
     /// cap during world <see cref="Animate"/> after the first creature of the frame so multi-creature spawn bursts
-    /// spread cleanly across frames.</summary>
-    private static void StitchIfDue(DbId obj)
+    /// spread cleanly across frames. Returns true when a stitch actually completed.</summary>
+    private static bool StitchIfDue(DbId obj)
     {
         int i = obj.Index;
-        if (!_stitch.Due[i]) return;
+        if (!_stitch.Due[i]) return false;
         if (_stitch.BudgetActive)
         {
             long budget = (long)(StitchBudgetMs * Stopwatch.Frequency / 1000.0);
             if (_stitch.FrameCount > 0 && _stitch.FrameTicks >= budget)
             {
                 _stitch.Deferred++;
-                _flags[i] |= ObjAnim.SkinDue;
                 ActiveAdd(i);
-                return;
+                return false;
             }
         }
         _stitch.Due[i] = false;
@@ -98,6 +97,7 @@ public static unsafe partial class DbAnim
             _stitch.FrameTicks += Stopwatch.GetTimestamp() - t0;
             _stitch.FrameCount++;
         }
+        return true;
     }
 
     /// <summary>Give back everything the stitch gave <paramref name="obj"/>'s own part range: the private

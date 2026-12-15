@@ -22,9 +22,10 @@ internal enum ObjAnim : uint
     Seated = 1 << 4,
     /// <summary>Something wrote this object's pose or placement since the last compose.</summary>
     Moved = 1 << 5,
-    /// <summary>The composed matrices are current but the SKIN palette taken from them is not: the pose layer's
-    /// compose ran inside the step and nothing has moved the object since. <see cref="DbAnim.Finish"/> consumes
-    /// it. Set and cleared in the same step, so it needs no lifecycle edge beyond <c>OnCreate</c>'s reset.</summary>
+    /// <summary>The composed matrices are current but the SKIN palette taken from them is not: a compose
+    /// cleared <see cref="Moved"/> before skinning ran (the pose layer's intermediate compose, a getter's
+    /// <see cref="DbAnim.ComposeFor"/> mid-step, or an external pose write). Consumed by
+    /// <see cref="DbAnim.Finish"/> or <see cref="DbAnim.Settle"/>.</summary>
     SkinDue = 1 << 6,
     /// <summary>A new object, tree or run has not been posed yet, so the view gate must not hold it at rest.</summary>
     PoseOwed = 1 << 7,
@@ -375,6 +376,7 @@ public static unsafe partial class DbAnim
         DanglyDrain();
         LodChoose(si);
         ComposePending();
+        FlushSkinDue();
         // After the world matrices and before anything consumes the dirty list: the hit test's bounds and its
         // index are folded from the same change set (CONTRACTS, the hit stream). Non-world GUI panel scenes
         // defer their dirty-object fold to Settle() (or on-demand HitFeed.Sync() on hit checks) so 1 moving UI
@@ -415,6 +417,7 @@ public static unsafe partial class DbAnim
             _partDirtyUpTo = 0;
             ComposePending();
         }
+        FlushSkinDue();
         DbTable objs = SceneDb.Objects;
         long objMark = objs.DirtyMark, objClock = objs.MarkClock, composes = _composeIdle.TotalComposes;
         if (objMark != _foldedAt || objClock != _foldStamp.Clock || composes != _foldStamp.Composes)
@@ -490,6 +493,7 @@ public static unsafe partial class DbAnim
             _rate.WorldActive = worldActive;
         }
         ComposePending();
+        FlushSkinDue();
         FrameZones.Add(FrameZones.Zone.Anim, t0);
     }
 
@@ -561,12 +565,11 @@ public static unsafe partial class DbAnim
         {
             if (SceneDb.ObjAttachTo[i].IsNull)
             {
-                // The compose clears the moved bit Finish keys the final compose and the skin on. Skip
-                // PlaceChildren on this intermediate compose so FinishTail runs PlaceChildren once.
-                bool moved = (_flags[i] & ObjAnim.Moved) != 0;
+                // Skip PlaceChildren on this intermediate compose so FinishTail runs PlaceChildren once.
+                // ComposeIndexCore transfers Moved to SkinDue whenever skinning is owed, including when an
+                // animation event callback calls ComposeFor earlier in this step.
                 ComposeAsNoChildren(ComposeCause.Stepped, i);
                 if (PoseAfter(obj, dt)) Moved(i);
-                else if (moved) _flags[i] |= ObjAnim.SkinDue;
             }
             else
             {
@@ -721,7 +724,8 @@ public static unsafe partial class DbAnim
     {
         int i = obj.Index;
         ObjAnim f = _flags[i];
-        if ((f & (ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.ChildrenDue)) == 0) return;
+        bool stitchDue = _stitch.Due[i];
+        if ((f & (ObjAnim.Moved | ObjAnim.SkinDue | ObjAnim.ChildrenDue)) == 0 && !stitchDue) return;
         // Only when the matrices are actually out of date: ObjAnim.SkinDue says they are current and only the
         // palette is owed (CX-188, the double compose).
         if ((f & ObjAnim.Moved) != 0) ComposeAs(ComposeCause.Stepped, i);
@@ -734,11 +738,13 @@ public static unsafe partial class DbAnim
                 PlaceChildren(i);
             }
         }
-        if ((f & (ObjAnim.Moved | ObjAnim.SkinDue)) == 0) return;
+        bool skinOwed = (f & (ObjAnim.Moved | ObjAnim.SkinDue)) != 0;
+        if (!skinOwed && !stitchDue) return;
         _flags[i] &= ~ObjAnim.SkinDue;
         // Before the palettes, because a stitch replaces the skin a palette is solved against. Rest-pose
         // work, so it is owed once per tree change and never per frame.
-        StitchIfDue(obj);
+        bool stitched = stitchDue && StitchIfDue(obj);
+        if (!skinOwed && !stitched) return;
         // Last, because a palette is composed world matrices read back: the pose, then the compose, then the
         // skin. The engine reached the same order by accident -- it solved inside the draw.
         SkinObject(obj);

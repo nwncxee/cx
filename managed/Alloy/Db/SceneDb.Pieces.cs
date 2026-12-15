@@ -213,6 +213,11 @@ public static partial class SceneDb
         ObjSeamAppendOwner[index] = default;
     }
 
+    /// <summary>True when object slot <paramref name="index"/> currently owns at least one appended or reference
+    /// piece.</summary>
+    internal static bool HasPieces(int index)
+        => (uint)index < MaxObjects && !ObjSeamAppendHead[index].IsNull;
+
     /// <summary>Are all of a record index's link columns clear -- it owns nothing, and is in no owner's
     /// list? What a recycled index must start as.</summary>
     internal static bool PieceLinksCleared(int index)

@@ -228,11 +228,11 @@ public static unsafe partial class DbAnim
         ComposeIndexCore(i, placeChildren);
     }
 
-    private static bool ComposeIndexCore(int i, bool placeChildren)
+    private static bool ComposeIndexCore(int i, bool placeChildren, bool forceCompose = false)
     {
         // The generation dedups within one pass; staleness is the authority, so a setter that ran after this
         // object was composed -- anybody's setter -- is still honoured.
-        if (_composeAt[i] == _poseGen && !Stale(i))
+        if (!forceCompose && _composeAt[i] == _poseGen && !Stale(i))
         {
             if (placeChildren && (_flags[i] & ObjAnim.ChildrenDue) != 0)
             {
@@ -251,7 +251,17 @@ public static unsafe partial class DbAnim
         _fromRot[i] = SceneDb.ObjRot[i];
         _fromScale[i] = SceneDb.ObjScale[i];
         _fromAttach[i] = attach;
+        bool wasMoved = (_flags[i] & ObjAnim.Moved) != 0;
         _flags[i] &= ~ObjAnim.Moved;
+        if (wasMoved)
+        {
+            if (HasSkinWork(i) || (SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0) MarkSkinDue(i);
+            if (Grafted(i))
+            {
+                int root = TreeRoot(SceneDb.Objects.IdAt(i)).Index;
+                if (root != i && HasSkinWork(root)) MarkSkinDue(root);
+            }
+        }
         _composed++;
         _composeIdle.TotalComposes++;
         _census.Composes[(int)_census.Cause]++;
