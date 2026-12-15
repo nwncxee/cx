@@ -330,6 +330,26 @@ pub struct NsycFrameInfo {
     pub frame_len: usize,
 }
 
+/// One step of a SQLite rowid lookup (`sqlite_rowid_step`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SqlitePageStep {
+    /// `SQLITE_STEP_NONE`, `SQLITE_STEP_CHILD` or `SQLITE_STEP_FOUND`.
+    pub kind: u32,
+    /// The child page to read next, or the row's first overflow page (0 when it has none).
+    pub page: u32,
+    /// How many overflow pages the row has.
+    pub pages: u32,
+}
+
+/// The lookup ended without the row: it is absent, or the page did not parse.
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SQLITE_STEP_NONE: u32 = 0;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SQLITE_STEP_CHILD: u32 = 1;
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec)]
+pub const SQLITE_STEP_FOUND: u32 = 2;
+
 /// Parsed `.mtr` extra texture line span (`texture11..14 <resref>`).
 #[repr(C)]
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq)]

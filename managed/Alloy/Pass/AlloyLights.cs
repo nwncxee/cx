@@ -558,6 +558,9 @@ internal static unsafe class AlloyLights
         /// <summary>Lights the SSBO is currently sized for; a denser area re-allocates it once.</summary>
         public int SsboLights;
         public int Uploaded, UploadedCubes, AdaptiveBinCap, UploadFrame = -1, UploadGen;
+        /// <summary>The lights the light volume holds this frame, and the froxel cap the ones left would run under.</summary>
+        public RustLightVolumeOut Volume;
+        public int LiveBinCap;
         public int[] Order = new int[InitialLights];
         public float[] Key = new float[InitialLights];
     }
@@ -603,6 +606,20 @@ internal static unsafe class AlloyLights
     /// <summary>Leading cube-shadowed light records in <see cref="Staged"/> (<c>slot &gt;= 0</c>), packed at the
     /// front by <see cref="Upload"/> so <c>cx_defshadow_cs</c> only scans shadow-casting lights.</summary>
     internal static int UploadedCubeLights => _gl.UploadedCubes;
+
+    /// <summary>The ambient-class lights that hold still, packed at the BACK of <see cref="Staged"/>: the last
+    /// <c>Baked</c> records, which the deferred pass may leave out of its walk where the light volume is bound.</summary>
+    internal static RustLightVolumeOut Volume => _gl.Volume;
+
+    /// <summary><see cref="EffectiveBinCap"/> for the lights outside <see cref="Volume"/> alone.</summary>
+    internal static int LiveBinCap => _binCap > 0 ? EffectiveBinCap : _gl.LiveBinCap;
+
+    /// <summary>What a light volume's texels depend on: the baked set and every term of the light curve. The daylight dim
+    /// only moves the faint-light cut inside the fill, so it counts in steps too coarse to refill through a dusk.</summary>
+    internal readonly record struct VolumeKey(uint Generation, float Gain, float Pow, Vector2 Atten, Vector2 Hot,
+                                              float Reach, float Floor, int DayStep);
+    internal static VolumeKey VolumeTerms => new(_gl.Volume.Generation, _gain, _falloffPow, new Vector2(_atten.X, _atten.Y),
+        new Vector2(_hot, _hotSize), ReachUniform, LightFloor, (int)(DayDim * 8f));
 
     /// <summary>This frame's light records as <see cref="Upload"/> staged them, for a second device to mirror:
     /// the Vulkan deferred pass reads the same bytes the GL SSBO holds, from the one fill.</summary>
@@ -679,6 +696,10 @@ internal static unsafe class AlloyLights
                                FrameInputs.AreaLightSlot.AsSpan(0, n),
                                FrameInputs.AreaLightAmbient.AsSpan(0, n),
                                focus, _gl.Order, _gl.Key, out int cubes);
+        _gl.Volume = RustHost.LightVolumeStep(FrameInputs.AreaLightId.AsSpan(0, n), FrameInputs.AreaLightPosRange.AsSpan(0, n),
+            FrameInputs.AreaLightColor.AsSpan(0, n),
+            System.Runtime.InteropServices.MemoryMarshal.Cast<bool, byte>(FrameInputs.AreaLightAmbient.AsSpan(0, n)),
+            ReachUniform, Lighting.TileVolume.V && Lighting.Deferred.V, _gl.Order.AsSpan(0, kept));
         float rmin = float.MaxValue, rmax = 0f, rsum = 0f;
         Span<AreaLightRec> recs = System.Runtime.InteropServices.MemoryMarshal.Cast<float, AreaLightRec>(_stage.AsSpan());
         for (int k = 0; k < kept; k++)
@@ -700,6 +721,7 @@ internal static unsafe class AlloyLights
         _gl.Uploaded = kept;
         _gl.UploadedCubes = cubes;
         _gl.AdaptiveBinCap = EffectiveBinCapFor(0, kept, _gl.AdaptiveBinCap);
+        _gl.LiveBinCap = EffectiveBinCapFor(0, _gl.Volume.Live, _gl.LiveBinCap);
         LastLightCount = kept;
         _radMin = kept > 0 ? rmin : 0f; _radMax = rmax; _radMean = kept > 0 ? rsum / kept : 0f;
     }

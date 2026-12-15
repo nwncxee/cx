@@ -81,6 +81,7 @@ internal static unsafe partial class ModelLoad
     {
         Reset();
         _blockOff = false;
+        _refusals.Clear();
         if (_saidEmpty || _objLog == null || area == 0) return;
         _saidEmpty = true;
         var a = new CNWCArea(area);
@@ -90,6 +91,57 @@ internal static unsafe partial class ModelLoad
     }
 
     private static bool _saidEmpty;
+
+    /// <summary>The static placeables the engine refused during one <c>LoadArea</c>: <c>AddPlaceableObjectStatic</c> returns 0
+    /// when the record's object id cannot be registered. An area message that arrives intact has none.</summary>
+    private sealed class RefusalTrace
+    {
+        public int Records, Refused, FirstRecord, MessageBytes;
+        public uint FirstId, Cursor;
+        public ushort FirstAppearance;
+        public string Bytes = "";
+
+        public void Clear()
+        {
+            Records = Refused = FirstRecord = MessageBytes = 0;
+            FirstId = Cursor = 0;
+            FirstAppearance = 0;
+            Bytes = "";
+        }
+    }
+
+    /// <summary>The bytes kept on each side of the message cursor at the first refusal: three records or more.</summary>
+    private const int RefusalWindow = 128;
+    private static readonly RefusalTrace _refusals = new();
+
+    private static void NoteRefusal(RefusalTrace t, uint id, ushort appearance)
+    {
+        if (t.Refused++ > 0) return;
+        t.FirstRecord = t.Records - 1;
+        t.FirstId = id;
+        t.FirstAppearance = appearance;
+        IntPtr msg = ClientApi.Message();
+        if (msg == IntPtr.Zero) return;
+        var m = new CNWMessage(msg);
+        ReadOnlySpan<byte> buf = m.Bytes;
+        t.MessageBytes = buf.Length;
+        t.Cursor = m.Cursor;
+        int at = (int)Math.Min(t.Cursor, (uint)buf.Length);
+        int from = Math.Max(0, at - RefusalWindow), to = Math.Min(buf.Length, at + RefusalWindow);
+        t.Bytes = $"{from}: {Convert.ToHexString(buf[from..to])}";
+    }
+
+    /// <summary>One line for a load that refused records, with what to compare against a good load of the same area.</summary>
+    private static void ReportRefusals()
+    {
+        RefusalTrace t = _refusals;
+        if (t.Refused == 0) return;
+        _objLog?.Always($"ModelLoad.Objects: the engine REFUSED {t.Refused} of this area's {t.Records} static placeable(s) -- their object "
+                        + "ids could not be registered, so the area message may be damaged and the load may never finish. "
+                        + $"First: record {t.FirstRecord}, id {t.FirstId:x8}, appearance {t.FirstAppearance}, read up to byte {t.Cursor} of "
+                        + $"{t.MessageBytes}. Tileset {_tilesetFold:x16}, tiles {_tileFold:x16}, static placeables {_objFold:x16}. "
+                        + $"Message bytes from {t.Bytes}");
+    }
 
     private static void Reset()
     {
@@ -103,7 +155,11 @@ internal static unsafe partial class ModelLoad
     private static int OnAddPlaceableStatic(IntPtr area, uint id, ushort appearance, VectorArg pos, VectorArg orient)
     {
         if (_objArmed && !_blockOff) Track(appearance);
-        return _origAddStatic(area, id, appearance, pos, orient);
+        int added = _origAddStatic(area, id, appearance, pos, orient);
+        RefusalTrace t = _refusals;
+        t.Records++;
+        if (added == 0) NoteRefusal(t, id, appearance);
+        return added;
     }
 
     /// <summary>Peek the block on the first record, then hold the engine to what was peeked.</summary>

@@ -14,7 +14,7 @@ internal static class Lighting
                                          Daylight, DayLow, DayHigh, Flicker, FlickerSpeed, SsrRough, Relevance, Floor, FullModel;
     internal static readonly Knob<int> Fadeout, ProbeSize, BinCap, SsrDetail, SsrPlanarRes;
     internal static readonly Knob<bool> Probe, ReachFade, HiddenLights, Brdf, Grazing, SpecAa, Ssr, SsrPlanar,
-                                        Deferred, DeferredTiles, DeferredWave, LightRec;
+                                        Deferred, DeferredTiles, DeferredWave, LightRec, TileVolume;
 
     static Lighting()
     {
@@ -99,6 +99,10 @@ internal static class Lighting
         // On a device whose subgroups offer ballot, 1 has a wave read each light index once and broadcast it, and reduce the
         // tile's depth slab before one atomic. Chat-only; VkDefPick falls back automatically when wave ops are absent.
         DeferredWave = G.Toggle("deferredwave", "deferredwave", true, Tier.ChatOnly).AllowServer();
+        TileVolume = G.Toggle("tilevolume", "Bake steady tile lights", true, Tier.ChatOnly,
+                              help: "Tile lights that hold still are added up once into a 3D map of the area, and each pixel reads the "
+                                  + "map instead of adding every light again. Lights that flicker or change stay live. Same image, faster "
+                                  + "in areas lit by many tiles.").AllowServer();
         // CX-188: the fallback light record's A/B -- allows unfurled ground decals to inherit the deferred pass's
         // surface lighting when the decal fold layer is unavailable; independent blended meshes always walk lights.
         LightRec = G.Toggle("lightrec", "lightrec", true, Tier.ChatOnly).AllowServer();

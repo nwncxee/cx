@@ -224,7 +224,7 @@ internal static partial class TileHlod
             if (SceneDb.ObjVisible[oi] != wantVis)
             {
                 SceneDb.ObjVisible[oi] = wantVis;
-                AlloyRenderer.StaticBoxGen++;
+                AlloyRenderer.StaticSetChanged();
             }
         }
     }
@@ -472,7 +472,7 @@ internal static partial class TileHlod
         }
 
         st.Dirty = true;
-        AlloyRenderer.StaticBoxGen++;
+        AlloyRenderer.StaticSetChanged();
     }
 
     private static void CheckLiveMembers(HlodState st)

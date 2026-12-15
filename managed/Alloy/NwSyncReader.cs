@@ -16,7 +16,7 @@ namespace CX.Alloy;
 /// <c>(manifestSha1, resref, restype)</c> -- so there is nothing for a worker to seek to, and this class replays
 /// that two-step query itself. Every miss is counted and the caller then reads the resource the ordinary way.
 /// </summary>
-internal static unsafe class NwSyncReader
+internal static unsafe partial class NwSyncReader
 {
     /// <summary>The alias the engine roots the store at: <c>"%s/nwsyncmeta.sqlite3"</c> / <c>"%s/nwsyncdata_%u.sqlite3"</c>
     /// over its path. <c>nwn.ini</c>'s <c>[Alias]</c> may move it anywhere; <see cref="DirName"/> under the user
@@ -106,6 +106,11 @@ internal static unsafe class NwSyncReader
         public IntPtr Meta, MetaStmt, Dctx;
         public readonly IntPtr[] ShardDb = new IntPtr[MaxShards];
         public readonly IntPtr[] ShardStmt = new IntPtr[MaxShards];
+        /// <summary>What <see cref="Prefetch"/> reads each shard through; a null file leaves that shard to SQLite alone.</summary>
+        public readonly ShardFile?[] ShardFiles = new ShardFile?[MaxShards];
+        public readonly uint[] ShardRoot = new uint[MaxShards];
+        public readonly IntPtr[] RowidStmt = new IntPtr[MaxShards];
+        public byte[]? PrefetchBuf;
         public int Shards;
         /// <summary>The manifest hex as SQLite sees it. NATIVE, not a pinned managed array: it is bound
         /// SQLITE_STATIC, so the pointer must stay put from the bind until the statement is reset -- a GC that
@@ -584,6 +589,7 @@ internal static unsafe class NwSyncReader
         lock (_io.Gate) bgYields = _io.BgYields;
         long packHits = Volatile.Read(ref _pack.Hits);
         long packQueued = Volatile.Read(ref _pack.Queued);
+        long prefetched = Volatile.Read(ref _prefetch.Blobs), prefetchedBytes = Volatile.Read(ref _prefetch.Bytes);
         long manifestServed = Volatile.Read(ref _engineHooks.ManifestServed);
         long engineTuned = Volatile.Read(ref _engineHooks.EngineDbTuned);
         return $", nwsyncread {state} ({_noteShards} shard(s), {_opens} manifest edge(s)): {_calls} call(s), {_hits} hit, " +
@@ -592,6 +598,7 @@ internal static unsafe class NwSyncReader
                $"{_staleMiss} stale, {_ambiguous} ambiguous, {_errors} error(s)" +
                (bgYields > 0 ? $", {bgYields} bg yield(s)" : "") +
                (packHits > 0 || packQueued > 0 ? $", pack {packHits} hit / {packQueued} cached" : "") +
+               (prefetched > 0 ? $", prefetch {prefetched} blob(s) / {prefetchedBytes >> 20} MiB" : "") +
                (manifestServed > 0 ? $", manifest {manifestServed} served" : "") +
                (engineTuned > 0 ? $", tuned {engineTuned} engine db(s)" : "");
     }
@@ -639,6 +646,7 @@ internal static unsafe class NwSyncReader
             if (!Prepare(db, DataSql, out IntPtr st)) { EngineFn.Sqlite3CloseV2(db); return false; }
             r.ShardDb[r.Shards] = db;
             r.ShardStmt[r.Shards] = st;
+            BindPrefetch(r, r.Shards, db, files[i]);
             r.Shards++;
         }
         if (r.Shards == 0)
@@ -713,13 +721,15 @@ internal static unsafe class NwSyncReader
         for (int i = 0; i < r.Shards; i++)
         {
             if (r.ShardStmt[i] != IntPtr.Zero) EngineFn.Sqlite3Finalize(r.ShardStmt[i]);
+            if (r.RowidStmt[i] != IntPtr.Zero) EngineFn.Sqlite3Finalize(r.RowidStmt[i]);
+            r.RowidStmt[i] = IntPtr.Zero;
+            r.ShardFiles[i] = null;
             if (r.ShardDb[i] != IntPtr.Zero) EngineFn.Sqlite3CloseV2(r.ShardDb[i]);
             r.ShardStmt[i] = IntPtr.Zero;
             r.ShardDb[i] = IntPtr.Zero;
         }
         r.Shards = 0;
-        r.Ok = false;
-        if (r.MetaStmt != IntPtr.Zero) { EngineFn.Sqlite3Finalize(r.MetaStmt); r.MetaStmt = IntPtr.Zero; }
+        r.Ok = false;        if (r.MetaStmt != IntPtr.Zero) { EngineFn.Sqlite3Finalize(r.MetaStmt); r.MetaStmt = IntPtr.Zero; }
         if (r.Meta != IntPtr.Zero) { EngineFn.Sqlite3CloseV2(r.Meta); r.Meta = IntPtr.Zero; }
         r.Bound = null;
     }
@@ -849,6 +859,7 @@ internal static unsafe class NwSyncReader
         {
             int i = start + step;
             if (i >= r.Shards) i -= r.Shards;
+            Prefetch(r, i, sha);
             IntPtr st = r.ShardStmt[i];
             EngineFn.Sqlite3Reset(st);
             EngineFn.Sqlite3BindText(st, 1, sha, HexLen, IntPtr.Zero);
@@ -1215,11 +1226,13 @@ internal static unsafe class NwSyncReader
             ok = Exec(Path.Combine(dir, MetaFile),
                       "create table if not exists manifest_resrefs (manifest_sha1 text not null, resref_sha1 text not null, " +
                       "resref text not null, restype int not null); delete from manifest_resrefs; " +
-                      $"insert into manifest_resrefs values ('{manifest}', '{sha}', '{FixtureResRef}', {FixtureResType});");
+                      $"insert into manifest_resrefs values ('{manifest}', '{sha}', '{FixtureResRef}', {FixtureResType}); " +
+                      $"insert into manifest_resrefs values ('{manifest}', '{LargeFixtureSha}', '{LargeFixtureResRef}', {FixtureResType});");
             ok &= Exec(Path.Combine(dir, "nwsyncdata_0.sqlite3"),
                        "create table if not exists resrefs (sha1 text not null primary key, data blob not null, size int not null); " +
                        "delete from resrefs; " +
-                       $"insert into resrefs values ('{sha}', x'{Convert.ToHexString(blob)}', {blob.Length});");
+                       $"insert into resrefs values ('{sha}', x'{Convert.ToHexString(blob)}', {blob.Length}); " +
+                       $"insert into resrefs values ('{LargeFixtureSha}', x'{Convert.ToHexString(LargeFixtureBlob())}', {LargeFixtureBytes});");
 
             _source = null;
             _manifests.Clear();
@@ -1238,6 +1251,7 @@ internal static unsafe class NwSyncReader
             // The store is binary-collated and the engine writes lowercase, so an upper-case resref must still hit.
             ok &= TryRead("CX_CHECK"u8, FixtureResType, out byte* up, out int un) && un == plain.Length;
             if (up != null) NativeMemory.Free(up);
+            ok &= PrefetchSelfCheck(log);
             ok &= !TryRead("cx_nope"u8, FixtureResType, out _, out _, out ReadStatus stMiss) && stMiss == ReadStatus.Miss;         // unknown resref
             ok &= !TryRead("cx_check"u8, 1, out _, out _, out ReadStatus stType) && stType == ReadStatus.Miss;                     // right resref, wrong restype
             // Exclusive lock on the meta DB: reader must surface ReadStatus.Busy instead of conflating with a missing row.
@@ -1272,6 +1286,7 @@ internal static unsafe class NwSyncReader
         finally
         {
             CloseThread();
+            DropFixtureFiles(dir);
             _manifests.Clear();
             _source = live;
             _armed = armed;

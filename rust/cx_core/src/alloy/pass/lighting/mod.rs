@@ -12,12 +12,14 @@
 pub mod alloy_lights;
 pub mod caster_pass;
 pub mod fog_lut;
+pub mod light_volume;
 pub mod lightmap_bake;
 pub mod types;
 
 pub use alloy_lights::*;
 pub use caster_pass::*;
 pub use fog_lut::*;
+pub use light_volume::*;
 pub use lightmap_bake::*;
 pub use types::*;
 

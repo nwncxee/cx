@@ -184,6 +184,9 @@ internal static class TextureSlots
     /// <summary>Baked 128x128 2D Laplace channel-flow velocity field (<c>uFlFlowField</c>, RGBA16F),
     /// read by <c>cx_flwater_fs</c> and <c>cx_flrip_cs</c> so rivers bend smoothly around banks with zero tile seams.</summary>
     internal const uint FluidFlowField = 20;
+    /// <summary>The baked tile lights' volume (<c>uLightVol</c>), read by the deferred walk alone.
+    /// <see cref="FluidGroundWet"/>'s unit on <see cref="Gbuf0"/>'s argument: no fluid stage runs in that dispatch.</summary>
+    internal const uint LightVol = FluidGroundWet;
     /// <summary>Fluid water wave-spillage and overflow ground-wetness clipmap (<c>uFlGroundWet</c>, RG16F:
     /// <c>R = wetness [0..1]</c>, <c>G = wetness * wetTopZ</c>), read by the lit stage alongside <see cref="WetMap"/>
     /// so wave-washed shores, splashed quays, and overtopping puddles darken and shine while drying over 60 s.</summary>
@@ -396,6 +399,8 @@ internal static class TextureSlots
           && deferred.Contains($"layout(binding = {ShadowKey}) uniform usampler2D uShKey;")
           && deferred.Contains($"layout(binding = {MoverOcc}) uniform sampler2D uMoverOcc;"),
           $"{ShadowVis}/{ShadowKey}/{MoverOcc} uShVis + uShKey + uMoverOcc (deferred program)");
+        check.Expect(deferred.Contains($"layout(binding = {LightVol}) uniform sampler3D uLightVol;") && DoubleClaimed(deferred) is null,
+          $"{LightVol} uLightVol (deferred program), and no two samplers on one unit: {DoubleClaimed(deferred)}");
         string defshadow = ShaderStages.Source(DeferredShadows.ShdCs);
         check.Expect(defshadow.Contains($"layout(binding = {Gbuf0}) uniform usampler2D uGb0;")
           && defshadow.Contains($"layout(binding = {GbufDepth}) uniform sampler2D uGbDepth;")

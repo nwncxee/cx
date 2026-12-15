@@ -428,3 +428,113 @@ fn mdl_break_cycles_all_topologies_nwsync_all_errors_and_raster_tga_helpers() {
     assert_eq!(raster_prepare_tga_eligible(0, false, false, 2, 16, 16), RASTER_PREP_BAD_PX);
     assert_eq!(raster_prepare_tga_eligible(0, false, false, 4, 0, 16), RASTER_PREP_EMPTY_OR_OVERFLOW);
 }
+
+/// A 512-byte table leaf holding one row: `payload` bytes long, keyed `rowid`, its overflow at page `first`.
+fn sqlite_leaf(payload: u16, rowid: u8, local: usize, first: u32) -> Vec<u8> {
+    let mut p = vec![0u8; 512];
+    p[0] = 13;
+    p[4] = 1;
+    let cell = 20usize;
+    p[8..10].copy_from_slice(&(cell as u16).to_be_bytes());
+    p[cell] = 0x80 | (payload >> 7) as u8;
+    p[cell + 1] = (payload & 0x7f) as u8;
+    p[cell + 2] = rowid;
+    p[cell + 3 + local..cell + 7 + local].copy_from_slice(&first.to_be_bytes());
+    p
+}
+
+#[test]
+fn sqlite_page_layout_accepts_only_a_real_header() {
+    let mut h = [0u8; 100];
+    h[..16].copy_from_slice(b"SQLite format 3\0");
+    h[16] = 0x10;
+    assert_eq!(sqlite_page_layout(&h), Some((4096, 4096)));
+    h[20] = 8;
+    assert_eq!(sqlite_page_layout(&h), Some((4096, 4088)));
+    h[16] = 0;
+    h[17] = 1;
+    assert_eq!(sqlite_page_layout(&h), Some((65536, 65528)));
+    h[16] = 3;
+    assert_eq!(sqlite_page_layout(&h), None);
+    h[16] = 0x10;
+    h[17] = 0;
+    h[0] = b's';
+    assert_eq!(sqlite_page_layout(&h), None);
+    assert_eq!(sqlite_page_layout(&h[..99]), None);
+}
+
+#[test]
+fn sqlite_rowid_step_walks_interior_pages_by_key() {
+    let mut p = vec![0u8; 512];
+    p[0] = 5;
+    p[4] = 2;
+    p[8..12].copy_from_slice(&30u32.to_be_bytes());
+    for (i, (child, key)) in [(10u32, 5u8), (20, 9)].into_iter().enumerate() {
+        let cell = 100 + i * 8;
+        p[12 + 2 * i..14 + 2 * i].copy_from_slice(&(cell as u16).to_be_bytes());
+        p[cell..cell + 4].copy_from_slice(&child.to_be_bytes());
+        p[cell + 4] = key;
+    }
+    for (rowid, child) in [(1, 10), (5, 10), (6, 20), (9, 20), (10, 30)] {
+        let want = SqlitePageStep { kind: SQLITE_STEP_CHILD, page: child, pages: 0 };
+        assert_eq!(sqlite_rowid_step(&p, 2, 512, rowid), want, "rowid {rowid}");
+    }
+    // Page 1 carries the database header ahead of its B-tree header.
+    let mut first = vec![0u8; 100];
+    first.extend_from_slice(&p);
+    for at in [112usize, 114] {
+        let o = be_u16(&first, at) + 100;
+        first[at..at + 2].copy_from_slice(&o.to_be_bytes());
+    }
+    assert_eq!(sqlite_rowid_step(&first, 1, 512, 6).page, 20);
+}
+
+fn be_u16(b: &[u8], at: usize) -> u16 {
+    u16::from_be_bytes([b[at], b[at + 1]])
+}
+
+#[test]
+fn sqlite_rowid_step_finds_the_overflow_chain() {
+    // Usable 512: max_local 477, min_local 39. 2000 bytes spill to 39 + 1961 % 508 = 476 local, then 3 full pages.
+    let p = sqlite_leaf(2000, 7, 476, 41);
+    let found = SqlitePageStep { kind: SQLITE_STEP_FOUND, page: 41, pages: 3 };
+    assert_eq!(sqlite_rowid_step(&p, 3, 512, 7), found);
+    assert_eq!(sqlite_rowid_step(&p, 3, 512, 8), SqlitePageStep::default());
+    // 1000 bytes would leave 492 local, past max_local, so min_local stays and 961 bytes take 2 pages.
+    let p = sqlite_leaf(1000, 7, 39, 41);
+    assert_eq!(sqlite_rowid_step(&p, 3, 512, 7), SqlitePageStep { pages: 2, ..found });
+    let p = sqlite_leaf(300, 7, 300, 0);
+    assert_eq!(sqlite_rowid_step(&p, 3, 512, 7), SqlitePageStep { page: 0, pages: 0, ..found });
+}
+
+#[test]
+fn sqlite_rowid_step_refuses_damaged_pages() {
+    let good = sqlite_leaf(2000, 7, 476, 41);
+    for cut in 0..good.len() {
+        let _ = sqlite_rowid_step(&good[..cut], 3, 512, 7);
+    }
+    let mut far = good.clone();
+    far[8..10].copy_from_slice(&0xffffu16.to_be_bytes());
+    assert_eq!(sqlite_rowid_step(&far, 3, 512, 7), SqlitePageStep::default());
+    assert_eq!(sqlite_rowid_step(&[0xff; 512], 3, 512, 7), SqlitePageStep::default());
+    assert_eq!(sqlite_rowid_step(&[], 3, 0, 7), SqlitePageStep::default());
+}
+
+#[test]
+fn sqlite_overflow_run_stops_where_the_chain_leaves_file_order() {
+    let chain = |next: &[u32]| -> Vec<u8> {
+        next.iter()
+            .flat_map(|n| {
+                let mut p = vec![0u8; 512];
+                p[..4].copy_from_slice(&n.to_be_bytes());
+                p
+            })
+            .collect()
+    };
+    assert_eq!(sqlite_overflow_run(&chain(&[42, 43, 44]), 512, 41), (3, 44));
+    assert_eq!(sqlite_overflow_run(&chain(&[42, 90, 44]), 512, 41), (2, 90));
+    assert_eq!(sqlite_overflow_run(&chain(&[42, 0, 44]), 512, 41), (2, 0));
+    assert_eq!(sqlite_overflow_run(&chain(&[42]), 512, u32::MAX), (1, 42));
+    assert_eq!(sqlite_overflow_run(&[0; 511], 512, 41), (0, 0));
+    assert_eq!(sqlite_overflow_run(&[0; 512], 0, 41), (0, 0));
+}

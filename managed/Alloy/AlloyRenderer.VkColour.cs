@@ -158,6 +158,7 @@ public sealed unsafe partial class AlloyRenderer
         VkDefDropPrograms(vk);
         VkClusterDropPrograms(vk);
         VkFogDropPrograms(vk);
+        VkLightVolDropPrograms(vk);
         VkWaterDropPrograms(vk);
         VkFluidWaterDropPrograms(vk);
         VkGrassDropPrograms(vk);
@@ -619,6 +620,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         AddDef(MoverDebt.ShdCs, VkDefWaveOr(vk, null), "vk mover debt");
         AddDef(AlloyLights.ShdClusterCs, null, "vk froxel build");
+        AddDef(ShdLightVol, null, "vk light volume fill");
         AddDef("cx_bakeenc_c", "CX_BAKEENC_LAYER 1", "vk lightmap encoder");
         AddDef("cx_probe_box_c", null, PipeFeatures.Probe + "box chain");
         AddDef("cx_probe_ggx", null, PipeFeatures.Probe + "GGX prefilter", VkProbeGgxTail());

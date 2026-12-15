@@ -56,7 +56,7 @@ internal static unsafe class DeferredLights
 
     internal static string Stats(int frames)
         => $"deferred lights {(!Lighting.Deferred.V ? "off" : Lighting.DeferredTiles.V ? "on, tiled" : "on, froxel lists")}"
-         + (Lighting.Deferred.V ? ", " + AlloyRenderer.VkDefWalked() : "")
+         + (Lighting.Deferred.V ? ", " + AlloyRenderer.VkDefWalked() + ", " + AlloyRenderer.VkLightVolStats() : "")
          + (_down.Reason.Length > 0 ? ", last refusal: " + _down.Reason : "");
 
     /// <summary>The period line's lights per pixel: <paramref name="pixels"/> deferred pixels lit on the sampled frame,

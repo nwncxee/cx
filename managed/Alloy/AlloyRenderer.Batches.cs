@@ -1309,7 +1309,7 @@ public sealed unsafe partial class AlloyRenderer
         public bool Lighting, UnlitByHandle, Capturing, Planar, SceneEnv;
         public bool OitOrderFree, OitDedupes, PrepassFeat, BlendDepth, BakeEnabled, ChartArmed, LodOn;
         public bool Prepass, DepthEqual;
-        public int RecEpoch, DbSetGen, StaticDbSetGen, StaticKeyGen, StaticBoxGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone, LodEpoch;
+        public int RecEpoch, DbSetGen, StaticDbSetGen, StaticKeyGen, StaticBatchGen, VisBuiltAt, VisIndexGen, EnrollGen, TexSerial, ChartDone, LodEpoch;
         public long HandlesZeroed, VkTexGen;
         public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
         public long BuildPartClock, BuildObjClock;
@@ -1357,6 +1357,14 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private static readonly BatchCacheState _batchCache = new();
+
+    /// <summary>Whether a pass's cached static buckets draw slot <paramref name="i"/>.</summary>
+    private static bool InStaticBatch(int i)
+    {
+        foreach (BatchCacheSlot c in _batchCache.Slots)
+            if ((c.StaticMask[i >> 6] & (1UL << (i & 63))) != 0) return true;
+        return false;
+    }
 
     private sealed class OitRangeState { public int From, To; }
     private static readonly OitRangeState _oitRange = new();
@@ -1409,7 +1417,7 @@ public sealed unsafe partial class AlloyRenderer
             || (_planar && c.MirrorZ != _mirrorZ)
             || c.SceneEnv != _sceneEnv
             || _recDirtyAll || _ownCount > _recOwnCap
-            || c.RecEpoch != _recEpoch || c.StaticBoxGen != StaticBoxGen
+            || c.RecEpoch != _recEpoch || c.StaticBatchGen != StaticBatchGen
             || c.VisIndexGen != _visIndexGen
             || (c.FullAreaStatic
                 ? (c.StaticDbSetGen != StaticDbSetGen || c.StaticKeyGen != _orderSort.StaticKeyGen)
@@ -2193,7 +2201,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.DbSetGen = DbSetGen;
             cacheSlot.StaticDbSetGen = StaticDbSetGen;
             cacheSlot.StaticKeyGen = _orderSort.StaticKeyGen;
-            cacheSlot.StaticBoxGen = StaticBoxGen;
+            cacheSlot.StaticBatchGen = StaticBatchGen;
             cacheSlot.VisBuiltAt = _visBuiltAt;
             cacheSlot.VisIndexGen = _visIndexGen;
             cacheSlot.EnrollGen = _enrollGen;

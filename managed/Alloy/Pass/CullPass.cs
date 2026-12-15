@@ -262,6 +262,7 @@ internal static unsafe class CullPass
         CullBlock.Pin(check);
         CheckResolveDrawLod(check);
         check.Ok &= Parity(log, vp, planes);
+        MovedBoundsSelfCheck(check);
         log.Info(check.Ok ? "CullPass.SelfCheck: passed" : "CullPass.SelfCheck: FAILED -- see above");
     }
 
@@ -322,6 +323,34 @@ internal static unsafe class CullPass
         r.FirstIndex1 = (uint)((long)byteOff1 / 2);
         r.IndexCount2 = (uint)idxCount2;
         r.FirstIndex2 = (uint)((long)byteOff2 / 2);
+    }
+
+    /// <summary><see cref="CullPassVk.UploadMoved{T}"/> over a busy table, by list and by scan: the mirror comes level,
+    /// near slots share a run, and far ones cost no more than themselves however many there are.</summary>
+    private static void MovedBoundsSelfCheck(Checker check)
+    {
+        const int slots = 4096, step = 32, pair = 4, movers = slots / step;
+        var now = new Sphere[slots];
+        var moved = new int[movers * 2 + 1];
+        int n = 0;
+        for (int m = 0; m < movers; m++)
+        {
+            int at = m * step, twin = at + pair;
+            now[at].Radius = now[twin].Radius = 1f + m;
+            moved[n++] = at;
+            moved[n++] = twin;
+        }
+        moved[n] = slots + step;
+        using var cl = new CX.Rhi.CommandList("moved bounds check");
+        foreach (bool all in (ReadOnlySpan<bool>)[false, true])
+        {
+            var was = new Sphere[slots];
+            int sent = CullPassVk.UploadMoved<Sphere>(cl, default, now, was, all ? default : moved, all);
+            check.Expect(sent == movers * (pair + 1), $"{movers} pairs of movers send {movers * (pair + 1)} slots (scan {all}: {sent})");
+            check.Expect(was.AsSpan().SequenceEqual(now), $"the mirror holds what was sent (scan {all})");
+            check.Expect(CullPassVk.UploadMoved<Sphere>(cl, default, now, was, all ? default : moved, all) == 0,
+                         $"a settled table sends nothing (scan {all})");
+        }
     }
 
     /// <summary>Does the compute-produced draw list agree with the CPU-staged one? A line-by-line port of

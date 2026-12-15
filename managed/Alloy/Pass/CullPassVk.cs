@@ -85,8 +85,8 @@ internal static class CullPassVk
         public readonly int[] DirtyScratch = new int[8192];
     }
 
-    /// <summary>Max unchanged slots bridged between dirty sphere/box runs (256 B / 512 B) and delta-run cap before tail upload.</summary>
-    private const int MaxBoundsGap = 16, MaxBoundsDeltaRuns = 48;
+    /// <summary>Max unchanged slots bridged between two runs of moved bounds: cheaper sent than a copy of their own.</summary>
+    private const int MaxBoundsGap = 16;
 
     private static CullVkState _s = new();
 
@@ -309,14 +309,14 @@ internal static class CullPassVk
                     dirtyPrev.CopyTo(idx);
                     dirtyCurr.CopyTo(idx.Slice(dirtyPrev.Length));
                     idx.Sort();
-                    if (!needFullSph) UploadDirtySpheres(cl, s.Sph[at], sph, s.MirrorSph[at], idx);
-                    if (!needFullBox) UploadDirtyBoxes(cl, s.Box[at], boxes.Slice(0, sph.Length), s.MirrorBox[at], idx);
+                    if (!needFullSph) UploadMoved(cl, s.Sph[at], sph, s.MirrorSph[at], idx, all: false);
+                    if (!needFullBox) UploadMoved(cl, s.Box[at], boxes.Slice(0, sph.Length), s.MirrorBox[at], idx, all: false);
                 }
             }
             else
             {
-                if (!needFullSph) DiffUploadSpheres(cl, s.Sph[at], sph, s.MirrorSph[at]);
-                if (!needFullBox) DiffUploadBoxes(cl, s.Box[at], boxes.Slice(0, sph.Length), s.MirrorBox[at]);
+                if (!needFullSph) UploadMoved(cl, s.Sph[at], sph, s.MirrorSph[at], default, all: true);
+                if (!needFullBox) UploadMoved(cl, s.Box[at], boxes.Slice(0, sph.Length), s.MirrorBox[at], default, all: true);
             }
         }
         s.SphSlots[at] = sph.Length;
@@ -325,163 +325,45 @@ internal static class CullPassVk
         return true;
     }
 
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool SphereChanged(in Sphere a, in Sphere b)
-        => a.Center != b.Center || a.Radius != b.Radius;
-
-    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static bool BoxChanged(in CullBox a, in CullBox b)
-        => a.Min != b.Min || a.Max != b.Max;
-
-    /// <summary>Upload coalesced changed sphere runs from <paramref name="sortedIdx"/> and sync <paramref name="mirror"/>.</summary>
-    private static void UploadDirtySpheres(CommandList cl, BufferId dst, ReadOnlySpan<Sphere> src, Sphere[] mirror, ReadOnlySpan<int> sortedIdx)
+    /// <summary>Upload the slots of <paramref name="src"/> that differ from <paramref name="mirror"/>, in runs that bridge
+    /// up to <see cref="MaxBoundsGap"/> unchanged ones, and bring the mirror level. <paramref name="slots"/> (ascending,
+    /// repeats and strays allowed) are the only ones looked at, unless <paramref name="all"/> asks for every slot. The gap
+    /// alone bounds the runs, as it does the record upload's: a busy frame sends what moved, never the rest of the table.
+    /// Returns the slots sent.</summary>
+    internal static int UploadMoved<T>(CommandList cl, BufferId dst, ReadOnlySpan<T> src, Span<T> mirror,
+                                       ReadOnlySpan<int> slots, bool all) where T : unmanaged
     {
-        int n = src.Length;
-        int stride = Unsafe.SizeOf<Sphere>();
-        Span<Sphere> mir = mirror.AsSpan(0, n);
-        int runStart = -1, lastDiff = -1, prev = -1, runs = 0, sentSlots = 0;
-        for (int k = 0; k < sortedIdx.Length; k++)
+        int n = src.Length, stride = Unsafe.SizeOf<T>(), sent = 0;
+        ReadOnlySpan<byte> now = MemoryMarshal.AsBytes(src);
+        Span<byte> was = MemoryMarshal.AsBytes(mirror.Slice(0, n));
+        int first = -1, last = -1;
+        for (int at = 0, slot; ; )
         {
-            int slot = sortedIdx[k];
-            if ((uint)slot >= (uint)n || slot == prev) continue;
-            prev = slot;
-            if (!SphereChanged(in src[slot], in mir[slot])) continue;
-            if (runStart < 0) { runStart = lastDiff = slot; }
-            else if (slot <= lastDiff + 1 + MaxBoundsGap) { lastDiff = slot; }
+            if (all)
+            {
+                slot = at + now.Slice(at * stride).CommonPrefixLength(was.Slice(at * stride)) / stride;
+                at = slot + 1;
+            }
             else
             {
-                int len = lastDiff - runStart + 1;
-                if (runs >= MaxBoundsDeltaRuns || (sentSlots + len) * 2 > n)
-                {
-                    src.Slice(runStart).CopyTo(mir.Slice(runStart));
-                    cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart)));
-                    return;
-                }
-                src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-                cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
-                sentSlots += len;
-                runs++;
-                runStart = lastDiff = slot;
+                slot = at < slots.Length ? slots[at++] : n;
+                if (slot < 0 || slot == last) continue;
+                if (slot < n && now.Slice(slot * stride, stride).SequenceEqual(was.Slice(slot * stride, stride))) continue;
             }
-        }
-        if (runStart >= 0)
-        {
-            int len = lastDiff - runStart + 1;
-            src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-            cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
+            if (first >= 0 && (slot >= n || slot > last + 1 + MaxBoundsGap))
+            {
+                ReadOnlySpan<byte> run = now.Slice(first * stride, (last - first + 1) * stride);
+                run.CopyTo(was.Slice(first * stride));
+                cl.UpdateBuffer(dst, (long)first * stride, run);
+                sent += last - first + 1;
+                first = -1;
+            }
+            if (slot >= n) return sent;
+            if (first < 0) first = slot;
+            last = slot;
         }
     }
 
-    /// <summary>Upload coalesced changed box runs from <paramref name="sortedIdx"/> and sync <paramref name="mirror"/>.</summary>
-    private static void UploadDirtyBoxes(CommandList cl, BufferId dst, ReadOnlySpan<CullBox> src, CullBox[] mirror, ReadOnlySpan<int> sortedIdx)
-    {
-        int n = src.Length;
-        int stride = Unsafe.SizeOf<CullBox>();
-        Span<CullBox> mir = mirror.AsSpan(0, n);
-        int runStart = -1, lastDiff = -1, prev = -1, runs = 0, sentSlots = 0;
-        for (int k = 0; k < sortedIdx.Length; k++)
-        {
-            int slot = sortedIdx[k];
-            if ((uint)slot >= (uint)n || slot == prev) continue;
-            prev = slot;
-            if (!BoxChanged(in src[slot], in mir[slot])) continue;
-            if (runStart < 0) { runStart = lastDiff = slot; }
-            else if (slot <= lastDiff + 1 + MaxBoundsGap) { lastDiff = slot; }
-            else
-            {
-                int len = lastDiff - runStart + 1;
-                if (runs >= MaxBoundsDeltaRuns || (sentSlots + len) * 2 > n)
-                {
-                    src.Slice(runStart).CopyTo(mir.Slice(runStart));
-                    cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart)));
-                    return;
-                }
-                src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-                cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
-                sentSlots += len;
-                runs++;
-                runStart = lastDiff = slot;
-            }
-        }
-        if (runStart >= 0)
-        {
-            int len = lastDiff - runStart + 1;
-            src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-            cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
-        }
-    }
-
-    /// <summary>Linear-diff <paramref name="src"/> against <paramref name="mirror"/> and upload only coalesced changed sphere runs.</summary>
-    private static void DiffUploadSpheres(CommandList cl, BufferId dst, ReadOnlySpan<Sphere> src, Sphere[] mirror)
-    {
-        int n = src.Length;
-        int stride = Unsafe.SizeOf<Sphere>();
-        Span<Sphere> mir = mirror.AsSpan(0, n);
-        int runStart = -1, lastDiff = -1, runs = 0, sentSlots = 0;
-        for (int i = 0; i < n; i++)
-        {
-            if (!SphereChanged(in src[i], in mir[i])) continue;
-            if (runStart < 0) { runStart = lastDiff = i; }
-            else if (i <= lastDiff + 1 + MaxBoundsGap) { lastDiff = i; }
-            else
-            {
-                int len = lastDiff - runStart + 1;
-                if (runs >= MaxBoundsDeltaRuns || (sentSlots + len) * 2 > n)
-                {
-                    src.Slice(runStart).CopyTo(mir.Slice(runStart));
-                    cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart)));
-                    return;
-                }
-                src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-                cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
-                sentSlots += len;
-                runs++;
-                runStart = lastDiff = i;
-            }
-        }
-        if (runStart >= 0)
-        {
-            int len = lastDiff - runStart + 1;
-            src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-            cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
-        }
-    }
-
-    /// <summary>Linear-diff <paramref name="src"/> against <paramref name="mirror"/> and upload only coalesced changed box runs.</summary>
-    private static void DiffUploadBoxes(CommandList cl, BufferId dst, ReadOnlySpan<CullBox> src, CullBox[] mirror)
-    {
-        int n = src.Length;
-        int stride = Unsafe.SizeOf<CullBox>();
-        Span<CullBox> mir = mirror.AsSpan(0, n);
-        int runStart = -1, lastDiff = -1, runs = 0, sentSlots = 0;
-        for (int i = 0; i < n; i++)
-        {
-            if (!BoxChanged(in src[i], in mir[i])) continue;
-            if (runStart < 0) { runStart = lastDiff = i; }
-            else if (i <= lastDiff + 1 + MaxBoundsGap) { lastDiff = i; }
-            else
-            {
-                int len = lastDiff - runStart + 1;
-                if (runs >= MaxBoundsDeltaRuns || (sentSlots + len) * 2 > n)
-                {
-                    src.Slice(runStart).CopyTo(mir.Slice(runStart));
-                    cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart)));
-                    return;
-                }
-                src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-                cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
-                sentSlots += len;
-                runs++;
-                runStart = lastDiff = i;
-            }
-        }
-        if (runStart >= 0)
-        {
-            int len = lastDiff - runStart + 1;
-            src.Slice(runStart, len).CopyTo(mir.Slice(runStart, len));
-            cl.UpdateBuffer(dst, (long)runStart * stride, MemoryMarshal.AsBytes(src.Slice(runStart, len)));
-        }
-    }
     /// <summary>Room for the fixture's uploads, blocks and binds; the frame's own list is <see cref="VulkanFrame"/>'s.</summary>
     private const int ArenaBytes = 4096;
     /// <summary>The mirror-plane height that clips nothing: only the planar reflection's dispatch sets one.</summary>

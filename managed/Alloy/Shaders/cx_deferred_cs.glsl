@@ -68,6 +68,19 @@ layout(rgba32ui, binding = 1) uniform writeonly uimage2D uLightRec;   // cx_gbuf
 layout(binding = 6) uniform sampler2D uMoverOcc;
 /// Non-zero when cx_moverdebt wrote half-res mover occlusion this frame: folded into walk epilogue.
 uniform int uMoverOccOn;
+/// The baked ambient-class lights (cx_lightvol_c): LINEAR colour x attenuation on a world-space grid. Their records sit
+/// past uLightCount, so neither list source names one while the volume is bound.
+layout(binding = 28) uniform sampler3D uLightVol;
+uniform vec4 uLightVolMap;   // xyz: world corner of texel (0, 0, 0); w: 1 / cell, 0 = no volume this frame
+
+/// The baked ambient-class light at <paramref name="p"/>, daylight dim applied; zero outside the grid.
+vec3 CxLightVolume(vec3 p)
+{
+    if (uLightVolMap.w <= 0.0) return vec3(0.0);
+    vec3 at = (p - uLightVolMap.xyz) * uLightVolMap.w / vec3(textureSize(uLightVol, 0));
+    if (any(lessThan(at, vec3(0.0))) || any(greaterThan(at, vec3(1.0)))) return vec3(0.0);
+    return textureLod(uLightVol, at, 0.0).rgb * uDayDim;
+}
 
 /// Depth difference, as a share of the pixel's view depth, past which a half-resolution texel has no say.
 const float CX_DEBT_DEPTH = 0.02;
@@ -487,7 +500,7 @@ void CxTileGather(uint lane, vec3 lo, vec3 hi, vec3 fcw, float fr, bool hotOn, u
                 for (uint k = lane; k < n; k += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
                 {
                     uint li = uClIdx[cl * CX_CLUSTER_CAP + k];
-                    if (li >= CX_TILE_LIGHTS) continue;
+                    if (li >= min(uint(uLightCount), CX_TILE_LIGHTS)) continue;
                     uint wIdx = li >> 5u, wBit = 1u << (li & 31u);
                     if (((sLiveBits[wIdx] | sColdBits[wIdx]) & wBit) != 0u) continue;
                     CxTileMark(int(li), lo, hi, fcw, fr, hotOn, zMask, needCold);
@@ -1085,12 +1098,18 @@ void main()
         {
             walking = true;
             float debt = uMoverOccOn != 0 && baked > 0.5 ? CxDeferredMoverOwe(p - uRect.xy, viewDepth) : 0.0;
-            if (debt > 0.0)
+            vec3 vol = CxLightVolume(h.xyz / h.w);
+            if (debt > 0.0 || vol != vec3(0.0))
             {
-                CxGbufWeights(texelFetch(uGb1, p + ivec2(int(sMaxZ >> 31u), 0), 0), g);
-                imageStore(uLightRec, p, CxLightRecPack(vec3(0.0), vec3(0.0), viewDepth, true, debt));
+                vec3 add = vol != vec3(0.0) ? CxGbufAmbT(texelFetch(uGb2, p, 0).g) * vol : vec3(0.0);
+                if (debt > 0.0)
+                {
+                    CxGbufWeights(texelFetch(uGb1, p + ivec2(int(sMaxZ >> 31u), 0), 0), g);
+                    add -= g.lmShare * debt;
+                }
+                imageStore(uLightRec, p, CxLightRecPack(vol, vec3(0.0), viewDepth, baked > 0.5, debt));
                 vec4 hdr = imageLoad(uHdr, p);
-                imageStore(uHdr, p, vec4(CxLitFloor(hdr.rgb - g.lmShare * debt), hdr.a));
+                imageStore(uHdr, p, vec4(CxLitFloor(hdr.rgb + add), hdr.a));
             }
             else
             {
@@ -1162,6 +1181,8 @@ void main()
                                      g.lmTexel, g.lmMover, g.lmPick, spec, lmSub);
             walking = true;
             walked = cxWalkN;
+            vec3 vol = CxLightVolume(worldPos);
+            acc += vol; cxAmbWalk += vol;
             float debt = uMoverOccOn != 0 && baked > 0.5 ? CxDeferredMoverOwe(p - uRect.xy, viewDepth) : 0.0;
             if (acc == vec3(0.0) && spec == vec3(0.0) && lmSub == vec3(0.0) && debt <= 0.0)
             {
