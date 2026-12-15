@@ -49,6 +49,7 @@ public static unsafe partial class DbAnim
             CrossSceneGuard(check, log);
             SkinTail(check);
             Skin(check);
+            SkinAfterMidStepCompose(check, log);
             DanglyMotions(check);
             LookAtEase(check);
             Lights(check);

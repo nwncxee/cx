@@ -515,6 +515,7 @@ public static unsafe partial class DbAnim
             DbId owner = SceneDb.PartObj[part];
             if (SceneDb.Objects.Valid(owner) && owner.Index != parent && !ComposeParentGuarded(c, owner.Index)) return;
             ComputeSnapPose(c, part, in offset, out Vector3 p, out Quaternion q);
+            bool snapMoved = false;
             if (SnapPoseChanged(in SceneDb.ObjPos[c], in SceneDb.ObjRot[c], in p, in q))
             {
                 SceneDb.ObjPos[c] = p;
@@ -526,14 +527,14 @@ public static unsafe partial class DbAnim
                     g.Position = p;
                     g.Rot = q;
                 }
-                _flags[c] |= ObjAnim.Moved;
+                snapMoved = true;
                 if ((SceneDb.ObjFlags[c] & ObjFlag.Static) != 0 || ChildXformDrifted(c, in p, in q))
                 {
                     RecordChildXform(c, in p, in q);
                     SceneDb.Objects.Mark(c, Dirty.Xform);
                 }
             }
-            composed = ComposeIndexCore(c, placeChildren: true);
+            composed = ComposeIndexCore(c, placeChildren: true, forceCompose: snapMoved);
             RecordAnchorSnap(c, part);
         }
         if (composed && HitFeed.Armed

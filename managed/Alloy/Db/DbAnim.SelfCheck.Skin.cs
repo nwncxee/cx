@@ -874,4 +874,141 @@ public static unsafe partial class DbAnim
     /// <summary>A packed tangent's direction against an expected one, inside the 10-bit lane's own step.</summary>
     private static bool NearT(Vector4 t, Vector3 want)
         => (new Vector3(t.X, t.Y, t.Z) - want).Length() < 0.01f;
+
+    /// <summary>Mid-step <see cref="ComposeFor"/> from an animation event callback (and post-animate
+    /// <see cref="PoseWritten"/> + <see cref="Settle"/>) must not leave a grafted skinmesh drawing with a
+    /// current <c>PartWorld</c> and a previous-frame bone palette; a pure rigid root move still avoids
+    /// redundant re-skinning.</summary>
+    private static void SkinAfterMidStepCompose(Checker check, ExtenderLog log)
+    {
+        ModelDef pm = Chain();
+        pm.Nodes[1].Kind = NodeKind.Skin;
+        pm.Nodes[1].Mesh = new MeshDef { Positions = new[] { Vector3.Zero } };
+        pm.Nodes[1].Skin = new SkinDef
+        {
+            BoneNodes = new[] { 0, -1, -1 },
+            BoneNodesAreMap = true,
+            BindRotation = new[] { Quaternion.Identity, Quaternion.Identity, Quaternion.Identity },
+            BindTranslation = new[] { Vector3.Zero, Vector3.Zero, Vector3.Zero },
+            Weights = new[] { new Vector4(1f, 0f, 0f, 0f) },
+            Bones = new[] { 0u },
+        };
+
+        DbId scene = SceneDb.Scenes.Alloc();
+        SetSceneGate(scene, true);
+        DbId body = Subject(Chain(), scene, out int bodyFirst);
+        DbId piece = Subject(pm, scene, out int first);
+        int bi = body.Index, pi = piece.Index, mesh = first + 1;
+        SceneDb.ObjFlags[bi] |= ObjFlag.Creature;
+        ScanTree(pi);
+        SceneDb.SetAttachTo(pi, body);
+        SceneDb.SetAttachPart(pi, bodyFirst + 1);
+        SceneDb.ObjSeamFlags[pi] |= (uint)SeamFlag.Composed;
+        check.Expect(SceneDb.PieceLink(body, piece), "the piece links onto the body for mid-step compose check");
+
+        nint shell = EventShell(check, log, body, out bool freshTables);
+        byte* any = stackalloc byte[2];
+        any[0] = (byte)'*'; any[1] = 0;
+        _composeEvent.Obj = body;
+        _composeEvent.Calls = 0;
+        Listen(shell, (nint)(delegate* unmanaged<nint, byte*, nint, void>)&OnEventCompose, any);
+
+        Vector3 SkinnedOrigin()
+        {
+            int at = SceneDb.PartBoneBase[mesh];
+            if (at < 0) return new Vector3(float.NaN);
+            Matrix4x4 b0 = AlloyRenderer.DbBoneStage(at / BoneCount)[0];
+            return Vector3.Transform(Vector3.Transform(Vector3.Zero, b0), SceneDb.PartWorld[mesh]);
+        }
+
+        var before = PoseBefore; var after = PoseAfter;
+        try
+        {
+            PlayAnimation(body, "wave", 1f, RunFlags.NoFadeIn | RunFlags.Loop, 0f);
+            // Establish initial pose and staged bone palette before the event fires (t = 0 -> 0.15).
+            _animAt[bi] = 0;
+            StepObject(body, 0.15f, 0);
+            check.Expect(SceneDb.PartBoneBase[mesh] >= 0 && NearV(SkinnedOrigin(), SceneDb.PartWorld[bodyFirst].Translation),
+                         "initial step stages a consistent bone palette on the grafted piece");
+
+            // Case 1: PoseLayer active, event callback calls ComposeFor(body) mid-step (t = 0.15 -> 0.35, crosses snd_one at 0.25).
+            PoseBefore = &LayerPaced;
+            PoseAfter = &LayerQuiet;
+            int calls0 = _composeEvent.Calls;
+            _animAt[bi] = 0;
+            StepObject(body, 0.20f, 0);
+            check.Expect(_composeEvent.Calls > calls0, "animation event callback ran ComposeFor(body) mid-step (PoseLayer on)");
+            check.Expect(NearV(SkinnedOrigin(), SceneDb.PartWorld[bodyFirst].Translation),
+                         $"grafted skinmesh palette stays synced with PartWorld after mid-step ComposeFor (PoseLayer on): "
+                         + $"got {SkinnedOrigin()}, want {SceneDb.PartWorld[bodyFirst].Translation}");
+            check.Expect((_flags[bi] & ObjAnim.SkinDue) == 0 && (_flags[pi] & ObjAnim.SkinDue) == 0,
+                         "SkinDue is consumed after mid-step ComposeFor (PoseLayer on)");
+
+            // Case 2: PoseLayer off, event callback calls ComposeFor(body) mid-step (t = 0.35 -> 1.10, crosses snd_two at 1.0).
+            PoseBefore = null;
+            PoseAfter = null;
+            calls0 = _composeEvent.Calls;
+            _animAt[bi] = 0;
+            StepObject(body, 0.75f, 0);
+            check.Expect(_composeEvent.Calls > calls0, "animation event callback ran ComposeFor(body) mid-step (PoseLayer off)");
+            check.Expect(NearV(SkinnedOrigin(), SceneDb.PartWorld[bodyFirst].Translation),
+                         $"grafted skinmesh palette stays synced with PartWorld after mid-step ComposeFor (PoseLayer off): "
+                         + $"got {SkinnedOrigin()}, want {SceneDb.PartWorld[bodyFirst].Translation}");
+            check.Expect((_flags[bi] & ObjAnim.SkinDue) == 0 && (_flags[pi] & ObjAnim.SkinDue) == 0,
+                         "SkinDue is consumed after mid-step ComposeFor (PoseLayer off)");
+
+            // Case 3: external PoseWritten(body) outside StepObject, resolved by Settle().
+            SceneDb.PartPos[bodyFirst + 1] = new Vector3(3f, 2f, 1f);
+            SceneDb.PartRot[bodyFirst + 1] = Quaternion.CreateFromAxisAngle(Vector3.UnitZ, 0.9f);
+            PoseWritten(body);
+            Settle();
+            check.Expect(NearV(SkinnedOrigin(), SceneDb.PartWorld[bodyFirst].Translation),
+                         $"Settle flushes skin palette after external PoseWritten: "
+                         + $"got {SkinnedOrigin()}, want {SceneDb.PartWorld[bodyFirst].Translation}");
+            check.Expect((_flags[bi] & ObjAnim.SkinDue) == 0 && (_flags[pi] & ObjAnim.SkinDue) == 0,
+                         "SkinDue is consumed by Settle after PoseWritten");
+
+            // Case 4: rigid root move only (e.g. rate-throttled walk) updates PartWorld without redundant re-skinning.
+            int skinned0 = _skinned;
+            SceneDb.ObjPos[bi] = new Vector3(10f, 5f, 0f);
+            SceneDb.Objects.Mark(bi, Dirty.Xform);
+            Settle();
+            check.Expect(_skinned == skinned0,
+                         $"rigid world move without pose change does not redundantly re-skin (delta {_skinned - skinned0})");
+            check.Expect(NearV(SkinnedOrigin(), SceneDb.PartWorld[bodyFirst].Translation),
+                         $"rigid world move keeps bone palette consistent with PartWorld: "
+                         + $"got {SkinnedOrigin()}, want {SceneDb.PartWorld[bodyFirst].Translation}");
+        }
+        finally
+        {
+            PoseBefore = before;
+            PoseAfter = after;
+            _composeEvent.Obj = default;
+            DropEventShell(bi, shell, freshTables);
+            Unskin(mesh);
+            SceneDb.PieceDropAll(body);
+            SceneDb.ObjSeamFlags[pi] &= ~(uint)SeamFlag.Composed;
+            SceneDb.SetAttachTo(pi, default);
+            Drop(piece);
+            Drop(body);
+            SetSceneGate(scene, false);
+            SceneDb.Scenes.Free(scene);
+        }
+    }
+
+    private sealed class ComposeEventState
+    {
+        public DbId Obj;
+        public int Calls;
+    }
+
+    private static readonly ComposeEventState _composeEvent = new();
+
+    [UnmanagedCallersOnly]
+    private static void OnEventCompose(nint self, byte* name, nint data)
+    {
+        if (_composeEvent.Obj.IsNull) return;
+        _composeEvent.Calls++;
+        ComposeFor(_composeEvent.Obj);
+    }
 }
