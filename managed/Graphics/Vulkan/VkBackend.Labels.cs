@@ -25,6 +25,7 @@ internal sealed unsafe partial class VkBackend
     private bool Label(LabelCmd h, ref CommandReader r)
     {
         ReadOnlySpan<byte> name = r.Span<byte>(h.Bytes);
+        RecordPassCrumb(name);
         if (_labels) OpenLabel(name);
         return true;
     }

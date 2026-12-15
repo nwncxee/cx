@@ -97,8 +97,11 @@ internal sealed unsafe partial class VkBackend : IDevice
         /// <summary>The device the last <see cref="Open"/> chose: its PCI vendor id and name.</summary>
         public uint VendorId;
         public string Device = "";
+        public string DriverSummary = "";
+        public string ActivePath = "";
         /// <summary>The last <see cref="Open"/> enabled VK_EXT_debug_utils on its instance.</summary>
         public bool DebugUtils;
+        public bool NoteRegistered;
         public VkPhysicalDevice ExtPhys;
         public HashSet<string>? ExtSet;
     }
@@ -112,6 +115,9 @@ internal sealed unsafe partial class VkBackend : IDevice
 
     /// <summary>The chosen device's name, empty before a probe.</summary>
     internal static string ProbedDevice => _probe.Device;
+
+    /// <summary>Compact GPU + driver fingerprint from <c>VK_KHR_driver_properties</c> (Vulkan 1.2 core), empty before probe.</summary>
+    internal static string ProbedDriverSummary => _probe.DriverSummary;
 
     private static readonly ProbeState _probe = new();
     private static readonly bool Win = OperatingSystem.IsWindows();
@@ -237,13 +243,23 @@ internal sealed unsafe partial class VkBackend : IDevice
         int best = -1;
         for (int i = 0; i < n; i++)
         {
-            string? no = Suits(vki, list[i], out uint k, out VkPhysicalDeviceFeatures f, out VkPhysicalDeviceProperties props);
+            string? no = Suits(vki, list[i], out uint k, out VkPhysicalDeviceFeatures f, out VkPhysicalDeviceProperties props, out VkPhysicalDeviceDriverProperties drv);
             if (no != null) { why ??= $"'{new string((sbyte*)props.deviceName)}' {no}"; continue; }
             int rank = Rank(props.deviceType);
             if (rank <= best) continue;
             best = rank; phys = list[i]; family = k; feats = f;
-            _probe.VendorId = props.vendorID; _probe.Device = new string((sbyte*)props.deviceName);
-            log.Info($"VkBackend: device '{new string((sbyte*)props.deviceName)}' ({props.deviceType}) Vulkan {Version(props.apiVersion)}, queue family {k}");
+            _probe.VendorId = props.vendorID;
+            _probe.Device = new string((sbyte*)props.deviceName);
+            _probe.DriverSummary = FormatDriverSummary(in props, in drv);
+            if (!_probe.NoteRegistered)
+            {
+                _probe.NoteRegistered = true;
+                Product.GpuInfo = static () => _probe.DriverSummary.Length > 0 ? _probe.DriverSummary : null;
+                KnobSurface.Note(static () => _probe.DriverSummary.Length > 0
+                    ? $"gpu: {_probe.DriverSummary}" + (_probe.ActivePath.Length > 0 ? $" [{_probe.ActivePath}]" : "")
+                    : null);
+            }
+            log.Always($"VkBackend: device {_probe.DriverSummary}, queue family {k}");
         }
         return best >= 0 ? null : why ?? "the Vulkan loader lists no usable device";
     }
@@ -252,14 +268,18 @@ internal sealed unsafe partial class VkBackend : IDevice
     private static int Rank(VkPhysicalDeviceType t)
         => t switch { VkPhysicalDeviceType.DiscreteGpu => 3, VkPhysicalDeviceType.IntegratedGpu => 2, VkPhysicalDeviceType.VirtualGpu => 1, _ => 0 };
 
-    /// <summary>Why <paramref name="d"/> cannot run the backend, or null with its graphics+compute queue family, features
-    /// and properties.</summary>
+    /// <summary>Why <paramref name="d"/> cannot run the backend, or null with its graphics+compute queue family, features,
+    /// properties and Vulkan 1.2 driver properties.</summary>
     private static string? Suits(VkInstanceApi vki, VkPhysicalDevice d, out uint family, out VkPhysicalDeviceFeatures feats,
-                                 out VkPhysicalDeviceProperties props)
+                                 out VkPhysicalDeviceProperties props, out VkPhysicalDeviceDriverProperties drv)
     {
-        family = 0; feats = default;
+        family = 0; feats = default; drv = new VkPhysicalDeviceDriverProperties();
         var p2 = new VkPhysicalDeviceProperties2();
-        vki.vkGetPhysicalDeviceProperties2(d, &p2);
+        fixed (VkPhysicalDeviceDriverProperties* dp = &drv)
+        {
+            p2.pNext = dp;
+            vki.vkGetPhysicalDeviceProperties2(d, &p2);
+        }
         props = p2.properties;
         if (Gate(props.apiVersion, n => HasExt(vki, d, System.Text.Encoding.ASCII.GetBytes(n + "\0"))) is string no) return no;
         var f11 = new VkPhysicalDeviceVulkan11Features();
@@ -390,7 +410,8 @@ internal sealed unsafe partial class VkBackend : IDevice
     /// false opens it as a device without <c>VK_EXT_mesh_shader</c> would be; <paramref name="oneQueue"/> opens no
     /// async or transfer queue, so every submit rides the graphics one; <paramref name="capMib"/> caps the device-local heaps (0 = none);
     /// <paramref name="lowLatency"/> sets the initial low-latency pacing state.</summary>
-    public static VkBackend? TryCreate(ExtenderLog log, bool meshShaders = true, bool oneQueue = false, long capMib = 0, bool lowLatency = true)
+    public static VkBackend? TryCreate(ExtenderLog log, bool meshShaders = true, bool oneQueue = false, long capMib = 0, bool lowLatency = true,
+                                       bool dynBlend = true, bool gpl = true, bool gpuDebug = false)
     {
         if (Refusal(log) is string why) { log.Always($"VkBackend: REFUSED -- {why}"); return null; }
         if (Open(log, out VkInstance inst, out VkPhysicalDevice phys, out uint family, out VkPhysicalDeviceFeatures feats) is string late)
@@ -399,7 +420,7 @@ internal sealed unsafe partial class VkBackend : IDevice
             log.Always($"VkBackend: REFUSED in Alloy's context -- {late}");
             return null;
         }
-        try { return new VkBackend(log, inst, phys, family, feats, meshShaders, oneQueue, capMib, lowLatency); }
+        try { return new VkBackend(log, inst, phys, family, feats, meshShaders, oneQueue, capMib, lowLatency, dynBlend, gpl, gpuDebug); }
         catch (InvalidOperationException e)
         {
             log.Always($"VkBackend: REFUSED -- {e.Message}");
@@ -407,7 +428,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         }
     }
 
-    private VkBackend(ExtenderLog log, VkInstance inst, VkPhysicalDevice phys, uint family, VkPhysicalDeviceFeatures has, bool meshShaders, bool oneQueue, long capMib, bool lowLatency)
+    private VkBackend(ExtenderLog log, VkInstance inst, VkPhysicalDevice phys, uint family, VkPhysicalDeviceFeatures has,
+                      bool meshShaders, bool oneQueue, long capMib, bool lowLatency, bool dynBlend, bool gplEnabled, bool gpuDebug)
     {
         _log = log;
         _thread = Environment.CurrentManagedThreadId;
@@ -462,7 +484,9 @@ internal sealed unsafe partial class VkBackend : IDevice
         feats.features.geometryShader = true;
         bool layerExt = ViewportIndex(phys) && HasExt(_vki, phys, "VK_EXT_shader_viewport_index_layer\0"u8);
         _memBudget = HasExt(_vki, phys, "VK_EXT_memory_budget\0"u8);
-        bool eds3Ext = HasExt(_vki, phys, Eds3Ext), gplExt = HasExt(_vki, phys, GplExt) && HasExt(_vki, phys, PipelineLibraryExt);
+        bool eds3Ext = dynBlend && HasExt(_vki, phys, Eds3Ext);
+        bool gplExt = gplEnabled && HasExt(_vki, phys, GplExt) && HasExt(_vki, phys, PipelineLibraryExt);
+        bool faultExt = HasExt(_vki, phys, DeviceFaultExt);
         bool meshExt = meshShaders && HasExt(_vki, phys, MeshExt);
         bool prioExt = HasExt(_vki, phys, PriorityExt);
         bool nvLatExt = HasExt(_vki, phys, NvLowLatency2Ext);
@@ -472,6 +496,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         var prioAsk = new VkPhysicalDeviceMemoryPriorityFeaturesEXT();
         var eds3 = new VkPhysicalDeviceExtendedDynamicState3FeaturesEXT();
         var gpl = new VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT();
+        var faultAsk = new VkPhysicalDeviceFaultFeaturesEXT();
         var presentIdAsk = new VkPhysicalDevicePresentIdFeaturesKHR();
         var antiLagAsk = new VkPhysicalDeviceAntiLagFeaturesAMD();
         var ask11 = new VkPhysicalDeviceVulkan11Features();
@@ -480,6 +505,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         if (meshExt) { meshAsk.pNext = chain; chain = &meshAsk; }
         if (eds3Ext) { eds3.pNext = chain; chain = &eds3; }
         if (gplExt) { gpl.pNext = chain; chain = &gpl; }
+        if (faultExt) { faultAsk.pNext = chain; chain = &faultAsk; }
         if (prioExt) { prioAsk.pNext = chain; chain = &prioAsk; }
         if (nvLatExt && presentIdExt) { presentIdAsk.pNext = chain; chain = &presentIdAsk; }
         if (amdAntiLagExt) { antiLagAsk.pNext = chain; chain = &antiLagAsk; }
@@ -504,6 +530,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         _canDynBlend = eds3Ext && eds3.extendedDynamicState3ColorBlendEnable && eds3.extendedDynamicState3ColorBlendEquation
                     && eds3.extendedDynamicState3ColorWriteMask;
         _canLibraries = gplExt && gpl.graphicsPipelineLibrary && gplProps.graphicsPipelineLibraryFastLinking;
+        bool hasDeviceFault = faultExt && faultAsk.deviceFault;
         var eds3On = new VkPhysicalDeviceExtendedDynamicState3FeaturesEXT
         {
             pNext = f11.pNext, extendedDynamicState3ColorBlendEnable = true, extendedDynamicState3ColorBlendEquation = true,
@@ -512,6 +539,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         if (_canDynBlend) f11.pNext = &eds3On;
         var gplOn = new VkPhysicalDeviceGraphicsPipelineLibraryFeaturesEXT { pNext = f11.pNext, graphicsPipelineLibrary = true };
         if (_canLibraries) f11.pNext = &gplOn;
+        var faultOn = new VkPhysicalDeviceFaultFeaturesEXT { pNext = f11.pNext, deviceFault = true };
+        if (hasDeviceFault) f11.pNext = &faultOn;
         _memPriority = prioExt && prioAsk.memoryPriority;
         var prioOn = new VkPhysicalDeviceMemoryPriorityFeaturesEXT { pNext = f11.pNext, memoryPriority = true };
         if (_memPriority) f11.pNext = &prioOn;
@@ -528,15 +557,17 @@ internal sealed unsafe partial class VkBackend : IDevice
         fixed (byte* sw = SwapchainExt)
         fixed (byte* vl = "VK_EXT_shader_viewport_index_layer\0"u8) fixed (byte* mb = "VK_EXT_memory_budget\0"u8)
         fixed (byte* e3 = Eds3Ext) fixed (byte* gl = GplExt) fixed (byte* plib = PipelineLibraryExt)
+        fixed (byte* df = DeviceFaultExt)
         fixed (byte* mx = MeshExt) fixed (byte* mp = PriorityExt)
         fixed (byte* pid = PresentIdExt) fixed (byte* nvl = NvLowLatency2Ext) fixed (byte* aal = AntiLagExt)
         {
-            byte** exts = stackalloc byte*[11] { sw, null, null, null, null, null, null, null, null, null, null };
+            byte** exts = stackalloc byte*[12] { sw, null, null, null, null, null, null, null, null, null, null, null };
             uint n = 1;
             if (layerExt) exts[n++] = vl;
             if (_memBudget) exts[n++] = mb;
             if (_canDynBlend) exts[n++] = e3;
             if (_canLibraries) { exts[n++] = gl; exts[n++] = plib; }
+            if (hasDeviceFault) exts[n++] = df;
             if (_mesh) exts[n++] = mx;
             if (_memPriority) exts[n++] = mp;
             if (latKind == LowLatencyKind.NvLowLatency2) { exts[n++] = pid; exts[n++] = nvl; }
@@ -578,6 +609,13 @@ internal sealed unsafe partial class VkBackend : IDevice
 
         OpenPipelineCache(in props);
         OpenTiming(in props);
+        OpenFault(hasDeviceFault, gpuDebug);
+        _fault.ActivePathSummary = $"dynblend={(_canDynBlend ? "on" : (dynBlend ? "unavail" : "off"))}, "
+                                 + $"gpl={(_canLibraries ? "on" : (gplEnabled ? "unavail" : "off"))}, "
+                                 + $"device_fault={(hasDeviceFault ? "on" : "off")}, "
+                                 + $"queues={(oneQueue ? "1" : $"{1 + (_async != null ? 1 : 0) + (_transfer != null ? 1 : 0)}")}, "
+                                 + $"fp16={(_fp16 ? "on" : "off")}";
+        _probe.ActivePath = _fault.ActivePathSummary;
         _setLayout = MakeSetLayout();
         (_bindlessLayout, _bindlessPool, _bindlessSet, _bindlessCap) = MakeBindless();
         // every stage translated from here on bounds its bindless indices by what this device actually seats
@@ -597,7 +635,8 @@ internal sealed unsafe partial class VkBackend : IDevice
         log.Always($"VkBackend: LIVE -- {Caps}, {_bindlessCap} bindless textures, debug labels "
                  + $"{(_labels ? "on" : "off")}, async compute {(_async != null ? $"on queue family {_async.Family}" : "on the graphics queue (no compute-only family)")}, "
                  + $"first fills {(_transfer != null ? $"on transfer queue family {_transfer.Family}" : "on the graphics queue (no copy-only family)")}, "
-                 + $"{BlendPathLine(_canDynBlend)}; {PipelinePathLine(_canLibraries)}"
+                 + $"{BlendPathLine(_canDynBlend)}{(!dynBlend ? " (alloy.dynblend=0)" : "")}; {PipelinePathLine(_canLibraries)}{(!gplEnabled ? " (alloy.gpl=0)" : "")}"
+                 + $"; device-fault {(hasDeviceFault ? "on" : "off")}"
                  + (HasLazyMemory() ? "; transient targets take lazily allocated memory" : "; no lazily allocated memory type, so a transient target takes ordinary device memory")
                  + $"; the engine block in {(VkGlsl.ScalarBlocks ? "scalar" : "std140")} layout"
                  + $"; low-latency {LowLatencyStatus}"
@@ -977,6 +1016,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         _vkd.vkDestroyPipelineLayout(_pipeLayout);
         if (_pipeCache.IsNotNull) _vkd.vkDestroyPipelineCache(_pipeCache);
         DisposeTiming();
+        DisposeFault();
         _vkd.vkDestroyDescriptorPool(new VkDescriptorPool(cxrs_vk_set_pool_current(_setsPool)));
         ulong sparePool;
         while (cxrs_vk_set_pool_pop_spare(_setsPool, &sparePool) != 0) _vkd.vkDestroyDescriptorPool(new VkDescriptorPool(sparePool));
@@ -995,6 +1035,7 @@ internal sealed unsafe partial class VkBackend : IDevice
         _vkd.vkDestroyDescriptorSetLayout(_setLayout);
         Vma.vmaDestroyAllocator(_vma);
         _vkd.vkDestroyDevice();
+        DisposeDebugMessenger();
         _vki.vkDestroyInstance();
         _log.Info("VkBackend: disposed -- the device and every object on it");
     }

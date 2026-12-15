@@ -72,7 +72,7 @@ internal static class Renderer
     internal static readonly Knob<bool> TexPreview;
     internal static readonly Knob<bool> Bcn, Hdr, OwnedTex, TexSingle, DdsRead, HandleDrop,
                                         Spirv, VanillaBridge, HostFs, OwnSkin, DumpShaders, GpuDebug, EngineZones,
-                                        Gui, Movie, OneQueue;
+                                        Gui, Movie, OneQueue, DynBlend, Gpl;
     internal static readonly Knob<int> Border, Oit, TexCache, BcnDrip, TexDelete, MaxElements, RasterRead,
                                        ClusterCap, SkipBuckets, FrameDiff, ParityDump, StaleAudit;
     /// <summary>MiB the device-local heaps are capped at, as a smaller card would be; 0 caps nothing.</summary>
@@ -184,6 +184,10 @@ internal static class Renderer
                                DrawFunnelService.DrawModeBatch, tier: Tier.ChatOnly, effect: Effect.Restart);
         OwnedTex = G.Toggle("ownedtex", "ownedtex", true, Tier.ChatOnly, Effect.Restart);
         OneQueue = G.Toggle("onequeue", "onequeue", false, Tier.ChatOnly, Effect.Restart);
+        DynBlend = G.Toggle("dynblend", "dynblend", true, Tier.ChatOnly, Effect.Restart,
+                            help: "Use VK_EXT_extended_dynamic_state3 for blend state when supported. Turn off (0) to bake blend into every pipeline when bisecting driver blend bugs.");
+        Gpl = G.Toggle("gpl", "gpl", true, Tier.ChatOnly, Effect.Restart,
+                       help: "Use VK_EXT_graphics_pipeline_library for fast pipeline linking when supported. Turn off (0) when bisecting driver pipeline/blend bugs.");
         VramCap = G.Slider("vramcap", "VRAM cap", 0, 65536, 256, 0, "MiB", Tier.ChatOnly, Effect.Restart,
                            help: "Caps the video memory the renderer may use at this many MiB, as a smaller card would; 0 caps nothing.");
         // CX-117: compare Alloy's whole PLT chain (file decode + master palette + scheme rows + resolve)
