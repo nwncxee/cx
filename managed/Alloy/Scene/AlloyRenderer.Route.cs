@@ -227,7 +227,8 @@ public sealed unsafe partial class AlloyRenderer
         int n = 0;
         for (int k = 0; k < _dynN && n < _vis.Length; k++) _vis[n++] = _dynList[k];
         int fromGrid = n;
-        n = AreaGrid.Query(_passPlanes, RouteSlackUnits + VisDriftUnits, _vis, n);
+        n = AreaGrid.Candidates(_passPlanes, RouteSlackUnits + VisDriftUnits, _vis, ref fromGrid);
+        _gridOrder.Enclosed += fromGrid - _dynN;
         n = TrimVisible(fromGrid, n);
         _visIndexed += n;
         SortVisibleByOrder(n);
@@ -674,10 +675,11 @@ public sealed unsafe partial class AlloyRenderer
         string s = $"route {(float)_routeIn / frames:F0}/frame, {(float)_routeOut / frames:F0} off-frustum untouched"
                  + $" ({(float)_routeStale / frames:F1}/frame forced by a retired texture name)"
                  + $"; texture memo: the registry serial moved on {_texSerialMoves} of {frames} frames"
+                 + $", texture retirement {_retireStats.Checks} scans / {_retireStats.Matches} matched"
                  + (_visList ? $", visible set rebuilt {_visRebuilds} of {frames} frames from "
                              + $"{AreaGrid.Occupied} cells ({AreaGrid.Filed} indexed, {AreaGrid.Unboxed} unboxed ({_unboxedEmpty} never filled), "
                              + (AreaGrid.Refused > 0 ? $"{AreaGrid.Refused} REFUSED, " : "")
-                             + $"{_dynN} on gobs, {_visIndexed / Math.Max(1, _visRebuilds)}/rebuild, {_visTrimmed / Math.Max(1, _visRebuilds)} cell-only candidates trimmed/rebuild)"
+                             + $"{_dynN} on gobs, {_visIndexed / Math.Max(1, _visRebuilds)}/rebuild, {_visTrimmed / Math.Max(1, _visRebuilds)} cell-only candidates trimmed/rebuild, {_gridOrder.Enclosed} enclosed)"
                              : ", visible set OFF") + VisAuditNote()
                  // CX-188: "asked" was the ENGINE ask, from a path that no longer exists. In DB mode the
                  // verdict is a column (SceneDb.PartDissolve, written by the dissolve step), so this counts
@@ -697,7 +699,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         _disAsked = 0;
         _routeIn = _routeOut = 0; _routeStale = 0; _texSerialMoves = 0; _visRebuilds = 0; _visIndexed = 0;
+        _retireStats.Checks = _retireStats.Matches = 0;
         _pollMissAlpha = 0;
+        _gridOrder.Enclosed = 0;
         _visTrimmed = 0; _visBoxOnly = 0; _visSlices = 0;
         ResetBatchAuditPeriod();
         _disNoLit = _disNoFeat = 0;

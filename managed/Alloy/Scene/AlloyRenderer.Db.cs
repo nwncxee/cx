@@ -122,6 +122,7 @@ public sealed unsafe partial class AlloyRenderer
     /// (refreshing only radix order and visible-set class ranges).</summary>
     private sealed class GridOrderState
     {
+        public long Enclosed;
         public int GridGen = 1;
         public int OrderGridGen;
         public int DynGen = 1;
