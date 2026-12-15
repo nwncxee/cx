@@ -59,10 +59,10 @@ public static unsafe partial class MeshArena
             ref Range r = ref _ranges[range];
             if ((uint)v >= (uint)r.NV) return false;
             Section s = _sect[(int)r.Format];
-            int o = (r.Base + v) * StrideOf[(int)r.Format];
-            if (o + StrideOf[(int)r.Format] > s.Mirror.Length) return false;
-            tangent = BitConverter.SingleToUInt32Bits(s.Mirror[o + TanWord(r.Format)]);
-            paint = BitConverter.SingleToUInt32Bits(s.Mirror[o + PaintWord(r.Format)]);
+            if ((long)(r.Base + v + 1) * StrideOf[(int)r.Format] > s.Mirror.Length) return false;
+            float[] page = s.Mirror.At(r.Base + v, out int o);
+            tangent = BitConverter.SingleToUInt32Bits(page[o + TanWord(r.Format)]);
+            paint = BitConverter.SingleToUInt32Bits(page[o + PaintWord(r.Format)]);
             return true;
         }
     }
@@ -78,10 +78,10 @@ public static unsafe partial class MeshArena
             ref Range r = ref _ranges[range];
             if ((uint)v >= (uint)r.NV || !CarriesUvSets(r.Format)) return false;
             Section s = _sect[(int)r.Format];
-            int o = (r.Base + v) * StrideOf[(int)r.Format];
-            if (o + StrideOf[(int)r.Format] > s.Mirror.Length) return false;
+            if ((long)(r.Base + v + 1) * StrideOf[(int)r.Format] > s.Mirror.Length) return false;
+            float[] page = s.Mirror.At(r.Base + v, out int o);
             int w = o + UvSetWord(r.Format) + 2 * (set - 1);
-            uv = new System.Numerics.Vector2(s.Mirror[w], s.Mirror[w + 1]);
+            uv = new System.Numerics.Vector2(page[w], page[w + 1]);
             return true;
         }
     }

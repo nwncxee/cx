@@ -106,6 +106,21 @@ public static unsafe partial class MeshArena
     /// <summary>A golden is done with its device: the arena holds no buffer of it.</summary>
     internal static void VkForgetForCheck() { lock (_gate) VkForget(); }
 
+    /// <summary>Send complete records to the existing linear buffer, splitting only at host page boundaries.</summary>
+    private static bool UploadPages<T>(VkBackend vk, BufferId buffer, MirrorPages<T> mirror, int first, int count, int stride)
+        where T : unmanaged
+    {
+        int left = count * stride;
+        while (left > 0)
+        {
+            ReadOnlySpan<T> src = mirror.Segment(first, left);
+            if (!vk.Upload(buffer, (long)first * stride * sizeof(T), MemoryMarshal.AsBytes(src))) return false;
+            first += src.Length / stride;
+            left -= src.Length;
+        }
+        return true;
+    }
+
     /// <summary><see cref="PumpVk()"/> onto <paramref name="vk"/>.</summary>
     private static void PumpVk(VkBackend vk)
     {
@@ -123,12 +138,12 @@ public static unsafe partial class MeshArena
             if (s.High == 0) continue;
             if (v.Vbo[f].IsNull || v.Capacity[f] < s.High)
             {
-                BufferId made = Grow(vk, v, v.Vbo[f], (long)s.Mirror.Length * 4, BufferUse.Vertex, $"arena {(Fmt)f} vertices");
+                BufferId made = Grow(vk, v, v.Vbo[f], (long)s.Mirror.Reserved * 4, BufferUse.Vertex, $"arena {(Fmt)f} vertices");
                 if (made.IsNull && v.Vbo[f].IsNull) continue;
                 if (!made.IsNull)
                 {
                     v.Vbo[f] = made;
-                    v.Capacity[f] = s.Mirror.Length / stride;
+                    v.Capacity[f] = s.Mirror.Reserved / stride;
                     v.Filled[f] = false;
                     s.Dirty.All(s.High);   // a new buffer holds nothing of the old one
                 }
@@ -139,8 +154,7 @@ public static unsafe partial class MeshArena
                 (int from, int to) = s.Dirty.At(k);
                 if (to > v.Capacity[f]) to = v.Capacity[f];
                 if (to <= from) continue;
-                if (vk.Upload(v.Vbo[f], (long)from * stride * 4,
-                              MemoryMarshal.AsBytes(s.Mirror.AsSpan((int)((long)from * stride), (to - from) * stride))))
+                if (UploadPages(vk, v.Vbo[f], s.Mirror, from, to - from, stride))
                     v.Filled[f] = true;
                 else s.Dirty.Keep(unsent++, k);
             }
@@ -149,12 +163,12 @@ public static unsafe partial class MeshArena
         if (_idx.High == 0) return;
         if (v.Ebo.IsNull || v.ICapacity < _idx.High)
         {
-            BufferId made = Grow(vk, v, v.Ebo, (long)_idx.Mirror.Length * 2, BufferUse.Index, "arena indices");
+            BufferId made = Grow(vk, v, v.Ebo, (long)_idx.Mirror.Reserved * 2, BufferUse.Index, "arena indices");
             if (made.IsNull && v.Ebo.IsNull) return;
             if (!made.IsNull)
             {
                 v.Ebo = made;
-                v.ICapacity = _idx.Mirror.Length;
+                v.ICapacity = _idx.Mirror.Reserved;
                 v.IFilled = false;
                 _idx.Dirty.All(_idx.High);
             }
@@ -165,7 +179,7 @@ public static unsafe partial class MeshArena
             (int from, int to) = _idx.Dirty.At(k);
             if (to > v.ICapacity) to = v.ICapacity;
             if (to <= from) continue;
-            if (vk.Upload(v.Ebo, (long)from * 2, MemoryMarshal.AsBytes(_idx.Mirror.AsSpan(from, to - from))))
+            if (UploadPages(vk, v.Ebo, _idx.Mirror, from, to - from, 1))
                 v.IFilled = true;
             else _idx.Dirty.Keep(unsentIdx++, k);
         }
@@ -179,9 +193,9 @@ public static unsafe partial class MeshArena
         VkArenaState v = _vk;
         int f = (int)rr.Format;
         if (v.Dev == null || v.Vbo[f].IsNull || !v.Filled[f] || v.Capacity[f] < rr.Base + rr.NV) return false;
-        v.Dev.Upload(v.Vbo[f], (long)rr.Base * stride * 4,
-                     MemoryMarshal.AsBytes(_sect[f].Mirror.AsSpan((int)((long)rr.Base * stride), rr.NV * stride)));
-        return true;
+        if (UploadPages(v.Dev, v.Vbo[f], _sect[f].Mirror, rr.Base, rr.NV, stride)) return true;
+        _sect[f].Dirty.Add(rr.Base, rr.Base + rr.NV);
+        return false;
     }
 
     /// <summary>What a freed place must outlive, on the backend's own free stamp -- the same one it defers its

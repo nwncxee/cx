@@ -45,7 +45,7 @@ public static unsafe partial class MeshArena
     {
         int cap = VertCap;
         var s = new Section[Formats];
-        for (int f = 0; f < Formats; f++) s[f] = new Section { Cap = cap };
+        for (int f = 0; f < Formats; f++) s[f] = new Section(StrideOf[f]) { Cap = cap };
         return s;
     }
 
@@ -246,16 +246,16 @@ public static unsafe partial class MeshArena
     /// <summary>One store the arena places in: the CPU mirror every reader and every upload reads, the
     /// virtual block that places elements in it, how far the placements reach, and the spans the next pump
     /// sends.</summary>
-    private abstract class Store<T>
+    private abstract class Store<T>(int stride, int pageShift) where T : unmanaged
     {
-        internal T[] Mirror = Array.Empty<T>();
+        internal readonly MirrorPages<T> Mirror = new(stride, pageShift);
         /// <summary>Elements the block holds, which is what it is made over on first use.</summary>
         internal long Cap;
         internal VmaVirtualBlock Block;
         /// <summary>VMA would not give this store a block, which stood Alloy down: asked once, never again.</summary>
         internal bool BlockRefused;
         /// <summary>One past the highest element any placement has reached: how far the mirror and the device
-        /// buffer must cover. Monotone -- a freed range's place stays addressable for the next tenant.</summary>
+        /// buffer must cover. Only a drained area edge can lower this mark.</summary>
         internal int High;
         internal readonly Spans Dirty = new();
 
@@ -270,13 +270,13 @@ public static unsafe partial class MeshArena
 
     /// <summary>One vertex format's store. <c>Resident</c>: both this format's vertex buffer and the shared
     /// element buffer are uploaded, so the section's geometry is on the device and a range in it can draw.</summary>
-    private sealed class Section : Store<float>
+    private sealed class Section(int stride) : Store<float>(stride, 19)
     {
         internal bool Resident;
     }
 
     /// <summary>The shared element store, which every format's ranges index out of.</summary>
-    private sealed class ElementState : Store<ushort>
+    private sealed class ElementState() : Store<ushort>(1, 22)
     {
     }
 
@@ -404,7 +404,7 @@ public static unsafe partial class MeshArena
         }
     }
 
-    /// <summary>Arena bytes the DEVICE holds: both mirrors' length, which is the size each arena buffer is
+    /// <summary>Arena bytes the DEVICE holds: both mirrors' reserved length, which is the size each arena buffer is
     /// created at, so a mirror grown since the last pump reads high by the growth. Grow-only, and at or above
     /// <see cref="PlacedBytes"/> by whatever the freed gaps and the untouched tail come to.</summary>
     internal static long HeldBytes
@@ -413,8 +413,8 @@ public static unsafe partial class MeshArena
         {
             lock (_gate)
             {
-                long b = (long)_idx.Mirror.Length * 2;
-                for (int f = 0; f < Formats; f++) b += (long)_sect[f].Mirror.Length * 4;
+                long b = (long)_idx.Mirror.Reserved * 2;
+                for (int f = 0; f < Formats; f++) b += (long)_sect[f].Mirror.Reserved * 4;
                 return b;
             }
         }
@@ -675,9 +675,9 @@ public static unsafe partial class MeshArena
         if (haveNormals) _weldedFromParse++; else _noNormals++;
         for (int i = 0; i < nv; i++)
         {
-            int o = (at + i) * stride;
+            float[] page = s.Mirror.At(at + i, out int o);
             Vector3 p = mesh.Positions[i];
-            s.Mirror[o] = p.X; s.Mirror[o + 1] = p.Y; s.Mirror[o + 2] = p.Z;
+            page[o] = p.X; page[o + 1] = p.Y; page[o + 2] = p.Z;
             bmin = Vector3.Min(bmin, p);
             bmax = Vector3.Max(bmax, p);
             // finding 11: the normals are the PARSE's, welded and smoothing-group aware once per distinct
@@ -685,29 +685,29 @@ public static unsafe partial class MeshArena
             if (i < mesh.Normals.Length)
             {
                 Vector3 n = mesh.Normals[i];
-                s.Mirror[o + 3] = n.X; s.Mirror[o + 4] = n.Y; s.Mirror[o + 5] = n.Z;
+                page[o + 3] = n.X; page[o + 4] = n.Y; page[o + 5] = n.Z;
             }
-            else { s.Mirror[o + 3] = s.Mirror[o + 4] = s.Mirror[o + 5] = 0f; }
-            if (i < uv.Length) { s.Mirror[o + 6] = uv[i].X; s.Mirror[o + 7] = uv[i].Y; }
-            else { s.Mirror[o + 6] = s.Mirror[o + 7] = 0f; }
-            s.Mirror[o + 8] = s.Mirror[o + 9] = 0f;
+            else { page[o + 3] = page[o + 4] = page[o + 5] = 0f; }
+            if (i < uv.Length) { page[o + 6] = uv[i].X; page[o + 7] = uv[i].Y; }
+            else { page[o + 6] = page[o + 7] = 0f; }
+            page[o + 8] = page[o + 9] = 0f;
             // The two packed words. A mesh with no tangent pool uploads the zero word, which is what tells
             // the lit stage to build its frame off derivatives instead.
-            s.Mirror[o + tanWord] = BitConverter.UInt32BitsToSingle(
+            page[o + tanWord] = BitConverter.UInt32BitsToSingle(
                 i < mesh.Tangents.Length ? PackTangent(mesh.Tangents[i]) : 0u);
-            s.Mirror[o + paintWord] = BitConverter.UInt32BitsToSingle(
+            page[o + paintWord] = BitConverter.UInt32BitsToSingle(
                 i < mesh.Colors.Length ? mesh.Colors[i] : PaintDefault);
             for (int k = 1; setWord >= 0 && k <= 3; k++)
             {
                 Vector2 t = i < mesh.Uv[k].Length ? mesh.Uv[k][i] : default;
-                s.Mirror[o + setWord + 2 * k - 2] = t.X; s.Mirror[o + setWord + 2 * k - 1] = t.Y;
+                page[o + setWord + 2 * k - 2] = t.X; page[o + setWord + 2 * k - 1] = t.Y;
             }
             if (skin == null) continue;
             // four bone SLOTS packed one per byte, pulled as a vec4 of 0..255 at location 8 (UNSIGNED_BYTE,
             // not normalized), and four weights at location 9
-            s.Mirror[o + 10] = BitConverter.UInt32BitsToSingle(i < skin.Bones.Length ? skin.Bones[i] : 0u);
+            page[o + 10] = BitConverter.UInt32BitsToSingle(i < skin.Bones.Length ? skin.Bones[i] : 0u);
             Vector4 w = i < skin.Weights.Length ? skin.Weights[i] : Vector4.Zero;
-            s.Mirror[o + 11] = w.X; s.Mirror[o + 12] = w.Y; s.Mirror[o + 13] = w.Z; s.Mirror[o + 14] = w.W;
+            page[o + 11] = w.X; page[o + 12] = w.Y; page[o + 13] = w.Z; page[o + 14] = w.W;
         }
 
         ref Range rr = ref _ranges[id];
@@ -892,17 +892,45 @@ public static unsafe partial class MeshArena
             if (opt1 != null) i1!.AsSpan(0, n1).CopyTo(opt1);
             ushort[]? opt2 = n2 > 0 && i2 != null ? new ushort[n2] : null;
             if (opt2 != null) i2!.AsSpan(0, n2).CopyTo(opt2);
-            if (MeshOpt.OptimizeVertexFetch(s.Mirror.AsSpan(at * stride, nv * stride),
-                                            interleaved[..(nv * stride)], nv, stride,
-                                            opt0,
-                                            opt1 != null ? opt1.AsSpan() : Span<ushort>.Empty,
-                                            opt2 != null ? opt2.AsSpan() : Span<ushort>.Empty))
+            int vertFloats = nv * stride;
+            Span<float> direct = s.Mirror.Segment(at, vertFloats);
+            if (direct.Length == vertFloats)
             {
-                r0 = opt0; r1 = opt1; r2 = opt2;
+                if (MeshOpt.OptimizeVertexFetch(direct, interleaved[..vertFloats], nv, stride,
+                                                opt0,
+                                                opt1 != null ? opt1.AsSpan() : Span<ushort>.Empty,
+                                                opt2 != null ? opt2.AsSpan() : Span<ushort>.Empty))
+                {
+                    r0 = opt0; r1 = opt1; r2 = opt2;
+                }
+                else
+                {
+                    interleaved[..vertFloats].CopyTo(direct);
+                }
             }
             else
             {
-                interleaved[..(nv * stride)].CopyTo(s.Mirror.AsSpan(at * stride));
+                float[] tmp = System.Buffers.ArrayPool<float>.Shared.Rent(vertFloats);
+                try
+                {
+                    Span<float> dst = tmp.AsSpan(0, vertFloats);
+                    if (MeshOpt.OptimizeVertexFetch(dst, interleaved[..vertFloats], nv, stride,
+                                                    opt0,
+                                                    opt1 != null ? opt1.AsSpan() : Span<ushort>.Empty,
+                                                    opt2 != null ? opt2.AsSpan() : Span<ushort>.Empty))
+                    {
+                        s.Mirror.Write(at, dst);
+                        r0 = opt0; r1 = opt1; r2 = opt2;
+                    }
+                    else
+                    {
+                        s.Mirror.Write(at, interleaved[..vertFloats]);
+                    }
+                }
+                finally
+                {
+                    System.Buffers.ArrayPool<float>.Shared.Return(tmp);
+                }
             }
 
             ref Range rr = ref _ranges[id];
@@ -1147,6 +1175,7 @@ public static unsafe partial class MeshArena
         {
             DrainFrees();
             needWait = cxrs_arena_book_flight_parked_len(_book) > 0;
+            if (!needWait) TrimMirrorsAtEdge();
         }
         if (!needWait) return;
         if (!VkFinishInFlight()) return;
@@ -1155,6 +1184,38 @@ public static unsafe partial class MeshArena
             DrainFrees();
             GiveBackUpTo(long.MaxValue);
             cxrs_arena_book_flight_clear_asks(_book);
+            TrimMirrorsAtEdge();
+        }
+    }
+
+    /// <summary>Under the arena lock after retirements. Enumerate live ranges, including all
+    /// available index LODs. A store with outstanding writes keeps its complete retry image.</summary>
+    private static void TrimMirrorsAtEdge()
+    {
+        Span<int> ends = stackalloc int[Formats];
+        ends.Clear();
+        int last = 0, high = cxrs_arena_book_high(_book);
+        for (int i = 0; i < high; i++)
+        {
+            if (!Alive(i)) continue;
+            ref readonly Range r = ref _ranges[i];
+            int format = (int)r.Format;
+            ends[format] = Math.Max(ends[format], r.Base + r.NV);
+            last = Math.Max(last, IndexEnd(r.Off0, r.Cnt0));
+            last = Math.Max(last, IndexEnd(r.Off1, r.Cnt1));
+            last = Math.Max(last, IndexEnd(r.Off2, r.Cnt2));
+        }
+        long released = TrimClean(_idx, last);
+        for (int f = 0; f < Formats; f++) released += TrimClean(_sect[f], ends[f]);
+        if (released > 0) _log?.Info($"MeshArena: [mirror-trim] released_bytes={released}");
+
+        static int IndexEnd(nint offset, int count) => count <= 0 ? 0 : checked((int)(offset / sizeof(ushort)) + count);
+        static long TrimClean<T>(Store<T> store, int used) where T : unmanaged
+        {
+            if (store.Dirty.Count != 0 || used > store.High) return 0;
+            int elements = store.Mirror.TrimTail(used);
+            if (elements > 0) store.High = used;
+            return (long)elements * sizeof(T);
         }
     }
 
@@ -1214,12 +1275,12 @@ public static unsafe partial class MeshArena
     private static void GrowMirror(Section s, int floats, int stride)
     {
         if (s.Mirror.Length >= floats) return;
-        long cap = s.Mirror.Length == 0 ? (1L << 17) * stride : s.Mirror.Length;
+        long cap = s.Mirror.Reserved == 0 ? (1L << 17) * stride : s.Mirror.Reserved;
         long step = (long)MaxVertStep * stride;
         long limit = s.Cap * stride;
         while (cap < floats) cap = cap < step ? cap * 2 : cap + step;
         if (cap > limit) cap = limit;
-        Array.Resize(ref s.Mirror, (int)cap);
+        s.Mirror.Ensure(floats / stride, (int)(cap / stride));
     }
 
     /// <summary>Place one index run in the shared element arena and copy it into the mirror; <paramref name="at"/>
@@ -1232,12 +1293,12 @@ public static unsafe partial class MeshArena
         if (!Place(_idx, n, out at, out int first)) return false;
         if (_idx.Mirror.Length < first + n)
         {
-            long cap = _idx.Mirror.Length == 0 ? 1L << 19 : _idx.Mirror.Length;
+            long cap = _idx.Mirror.Reserved == 0 ? 1L << 19 : _idx.Mirror.Reserved;
             while (cap < (long)first + n) cap = cap < MaxIdxStep ? cap * 2 : cap + MaxIdxStep;
             if (cap > _idx.Cap) cap = _idx.Cap;
-            Array.Resize(ref _idx.Mirror, (int)cap);
+            _idx.Mirror.Ensure(first + n, (int)cap);
         }
-        Array.Copy(run, 0, _idx.Mirror, first, n);
+        _idx.Mirror.Write(first, run.AsSpan(0, n));
         _idx.Placed(first, n);
         off = (nint)((long)first * 2);
         count = n;
@@ -1260,8 +1321,11 @@ public static unsafe partial class MeshArena
         int meshes = MeshCount;
         float share = meshes > 0 ? (float)holders / meshes : 0f;
         int overReleased, collisions, parked;
+        long host;
         lock (_gate)
         {
+            host = (long)_idx.Mirror.Length * 2;
+            for (int f = 0; f < Formats; f++) host += (long)_sect[f].Mirror.Length * 4;
             overReleased = cxrs_arena_book_over_released(_book);
             collisions = cxrs_arena_book_collisions(_book);
             parked = cxrs_arena_book_flight_parked_len(_book);
@@ -1275,6 +1339,7 @@ public static unsafe partial class MeshArena
                + (_heldPastEviction > 0 ? $", {_heldPastEviction} HELD PAST EVICTION" : "")
                + (collisions > 0 ? $", {collisions} content collisions" : "")
                + (parked > 0 ? $", {parked} place(s) waiting on a submit" : "")
+               + $", host mirror {Bytes(host)}"
                + DynStats();
     }
 
@@ -1424,26 +1489,32 @@ public static unsafe partial class MeshArena
                 || iStartL < 0 || iStartL + ic > _idx.Mirror.Length)
                 return false;
             int floatCount = (int)floatCountL;
-            int vStart = (int)vStartL;
             int iStart = (int)iStartL;
             if (indices.Length < ic) indices = new ushort[Math.Max(ic, indices.Length * 2)];
             if (positionsOnly)
             {
                 int posFloats = nv * 3;
                 if (verts.Length < posFloats) verts = new float[Math.Max(posFloats, verts.Length * 2)];
-                ReadOnlySpan<float> src = sec.Mirror.AsSpan(vStart, floatCount);
                 Span<float> dst = verts.AsSpan(0, posFloats);
-                for (int v = 0, sAt = 0, dAt = 0; v < nv; v++, sAt += stride, dAt += 3)
-                    src.Slice(sAt, 3).CopyTo(dst.Slice(dAt, 3));
+                int rec = rr.Base, left = nv, dAt = 0;
+                while (left > 0)
+                {
+                    ReadOnlySpan<float> seg = sec.Mirror.Segment(rec, left * stride);
+                    int segVerts = seg.Length / stride;
+                    for (int v = 0, sAt = 0; v < segVerts; v++, sAt += stride, dAt += 3)
+                        seg.Slice(sAt, 3).CopyTo(dst.Slice(dAt, 3));
+                    rec += segVerts;
+                    left -= segVerts;
+                }
                 strideFloats = 3;
             }
             else
             {
                 if (verts.Length < floatCount) verts = new float[Math.Max(floatCount, verts.Length * 2)];
-                sec.Mirror.AsSpan(vStart, floatCount).CopyTo(verts.AsSpan(0, floatCount));
+                sec.Mirror.Read(rr.Base, verts.AsSpan(0, floatCount));
                 strideFloats = stride;
             }
-            _idx.Mirror.AsSpan(iStart, ic).CopyTo(indices.AsSpan(0, ic));
+            _idx.Mirror.Read(iStart, indices.AsSpan(0, ic));
             vertCount = nv;
             idxCount = ic;
             return true;
@@ -1461,12 +1532,12 @@ public static unsafe partial class MeshArena
             ref Range r = ref _ranges[range];
             if ((uint)v >= (uint)r.NV) return false;
             Section s = _sect[(int)r.Format];
-            int o = (r.Base + v) * StrideOf[(int)r.Format];
-            if (o + StrideOf[(int)r.Format] > s.Mirror.Length) return false;
-            pos = new Vector3(s.Mirror[o], s.Mirror[o + 1], s.Mirror[o + 2]);
-            nrm = new Vector3(s.Mirror[o + 3], s.Mirror[o + 4], s.Mirror[o + 5]);
-            uv = new Vector2(s.Mirror[o + 6], s.Mirror[o + 7]);
-            chart = new Vector2(s.Mirror[o + 8], s.Mirror[o + 9]);
+            if ((long)(r.Base + v + 1) * StrideOf[(int)r.Format] > s.Mirror.Length) return false;
+            float[] page = s.Mirror.At(r.Base + v, out int o);
+            pos = new Vector3(page[o], page[o + 1], page[o + 2]);
+            nrm = new Vector3(page[o + 3], page[o + 4], page[o + 5]);
+            uv = new Vector2(page[o + 6], page[o + 7]);
+            chart = new Vector2(page[o + 8], page[o + 9]);
             return true;
         }
     }

@@ -22,6 +22,7 @@ public static partial class MeshArena
             check.Expect(ResetForCheck(), "the in-flight example left a mesh held");
             OwnBytesOnly(check);
             RefusedSpanStaysDirty(check);
+            PagedMirrorCrossPageAndTrim(check);
         }
         finally { check.Expect(ResetForCheck(), "the upload-span example left a mesh held"); }
         log.Info(check.Ok ? "MeshArena.SelfCheck: passed" : "MeshArena.SelfCheck: FAILED");
@@ -35,6 +36,42 @@ public static partial class MeshArena
         d.Keep(0, 1);
         d.Cut(1);
         check.Expect(d.Count == 1 && d.At(0) == (20, 30), $"a refused span stays dirty: one span, 20..30 (got {d.Count})");
+    }
+
+    /// <summary>Paged mirrors back only occupied pages, read/write cleanly across page boundaries, trim unused tail
+    /// pages while keeping one spare page for live data, and regrow cleanly without moving earlier records.</summary>
+    private static void PagedMirrorCrossPageAndTrim(Checker check)
+    {
+        const int Stride = 3;
+        const int Shift = 2; // 4 records per page
+        var m = new MirrorPages<float>(Stride, Shift);
+        // Reserve 16 records (4 pages) but only need 2 records -> only 1 page (4 records) backed.
+        m.Ensure(2, 16);
+        check.Expect(m.Reserved == 16 * Stride && m.Length == 4 * Stride,
+            $"lazy page backing reserves 48 floats and backs 12 (got reserved={m.Reserved}, len={m.Length})");
+        // Grow to 15 records -> all 4 pages backed (16 records).
+        m.Ensure(15, 16);
+        check.Expect(m.Length == 16 * Stride, $"grown mirror backs 48 floats (got {m.Length})");
+        // Write 6 records starting at record 2 (straddles pages 0 and 1).
+        float[] src = new float[6 * Stride];
+        for (int i = 0; i < src.Length; i++) src[i] = i + 1;
+        m.Write(2, src);
+        float[] dst = new float[src.Length];
+        m.Read(2, dst);
+        check.Expect(src.AsSpan().SequenceEqual(dst), "cross-page write/read round-trips identically");
+        // Trim to 3 live records (page 0): keeps page 0 + 1 spare page (page 1), drops pages 2 and 3.
+        int freed = m.TrimTail(3);
+        check.Expect(freed == 8 * Stride && m.Length == 8 * Stride && m.Reserved == 16 * Stride,
+            $"TrimTail(3) frees 2 tail pages while preserving reservation (freed={freed}, len={m.Length}, res={m.Reserved})");
+        // Regrow back to 14 records and verify earlier data survived and new tail is writable.
+        m.Ensure(14, 16);
+        m.Read(2, dst);
+        check.Expect(m.Length == 16 * Stride && src.AsSpan().SequenceEqual(dst),
+            "regrow after TrimTail preserves existing records");
+        // Trim to 0 live records drops all pages.
+        int freedAll = m.TrimTail(0);
+        check.Expect(freedAll == 16 * Stride && m.Length == 0 && m.Reserved == 16 * Stride,
+            $"TrimTail(0) releases all host pages (freed={freedAll}, len={m.Length})");
     }
 
     /// <summary>B's place is not handed on while the submit that could still draw it is in flight: D lands
