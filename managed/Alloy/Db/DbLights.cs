@@ -151,7 +151,7 @@ internal static partial class DbLights
         int parts = DbInputs.LightCount, lits = SceneDb.Lights.High;
 
         // When only dynamic/carried lights moved and the bake does not ask for a fresh walk, replay the
-        // cached static area rig directly without re-evaluating static world transforms or attachment chains.
+        // cached static area rig directly without re-evaluating static world transforms or CarriedByCreature.
         if (staticValid && !mustFullWalk && !LightmapBake.NeedsWalk(h.Area) && !_cache.HadStaticFlickerZeroSkipped)
         {
             if (TryPartialDynamicWalk(scene, radiusMult, in h, only, parts + lits, dynSig))

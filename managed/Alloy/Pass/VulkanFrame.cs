@@ -19,6 +19,7 @@ internal static class VulkanFrame
     internal struct RecordPhaseTicks
     {
         public long Uploads, Shadow, Lightmap, Scene, Grass, Rest, Screen, Post, Probe;
+        public long Reflections, Blend, Water, Add, Air, Particles, Weather, Mask;
     }
 
     private sealed class FrameState
@@ -135,6 +136,12 @@ internal static class VulkanFrame
                 _s.LastSlowLogTick = tEnd;
                 ref readonly RecordPhaseTicks r = ref _s.Rec;
                 VkBackend.SubmitPhaseTicks h = vk.LastSubmitTicks;
+                string restCpu = r.Rest * toMs >= 5.0
+                    ? string.Create(CultureInfo.InvariantCulture,
+                        $" [restcpu] reflections={r.Reflections * toMs:F2} blend={r.Blend * toMs:F2} water={r.Water * toMs:F2} "
+                        + $"add={r.Add * toMs:F2} air={r.Air * toMs:F2} particles={r.Particles * toMs:F2} "
+                        + $"weather={r.Weather * toMs:F2} mask={r.Mask * toMs:F2}")
+                    : "";
                 log.Always(string.Create(CultureInfo.InvariantCulture,
                     $"VulkanFrame: [slow] {totalMs:F1} ms = cull {(tCull1 - tFrame0) * toMs:F1} "
                     + $"up {r.Uploads * toMs:F1} shd {r.Shadow * toMs:F1} lm {r.Lightmap * toMs:F1} "
@@ -143,7 +150,7 @@ internal static class VulkanFrame
                     + $"hold {(tSubmit1 - tSubmit0) * toMs:F1} (prev {h.SubmitHeld * toMs:F1} slot {h.Slot * toMs:F1} "
                     + $"opt {h.SwapOpt * toMs:F1} flush {h.Flush * toMs:F1} beg {h.BeginOther * toMs:F1} "
                     + $"body {h.Body * toMs:F1} trim {h.Trim * toMs:F1} fin {h.Finish * toMs:F1}) "
-                    + $"tail {(tEnd - tSubmit1) * toMs:F1}"));
+                    + $"tail {(tEnd - tSubmit1) * toMs:F1}{restCpu}"));
             }
         }
         if (!_s.Live)
