@@ -141,6 +141,10 @@ public sealed unsafe partial class AlloyRenderer
             check.Expect(!VkFluidWaterSurfaceFailed && !_vkFluid.FftFailed && !_vkFluid.SimFailed && !_vkFluid.PartFailed
                          && Water.Fluid.Note?.Invoke() == null,
                 "re-enabling water.fluid clears latched failure flags and its warning note");
+
+            // 10. Two-level waterline wall-segment cache (L1 upright local dedup + L2 per-area world segments)
+            //     matches direct 3D mesh slicing bit-for-bit across recenters and clears cleanly on reset.
+            CheckFluidWallSliceCache(check);
         }
         finally
         {
@@ -654,6 +658,164 @@ public sealed unsafe partial class AlloyRenderer
             DrawRecipe.Pump();
             DrawRecipe.Pump();
             MeshArena.FrameEdgeForCheck();
+        }
+    }
+
+    /// <summary>Off-device regression check for the two-level waterline wall-segment cache: two upright static
+    /// wall instances sharing one mesh range deduplicate into a single L1 local slice, populate L2 per-part world
+    /// segments reused across obstacle clipmap recenters, match direct 3D slicing bit-for-bit, and clear on reset.</summary>
+    private static void CheckFluidWallSliceCache(Checker check)
+    {
+        DbId worldScene = default, objA = default, objB = default, partA = default, partB = default;
+        Mdl.ModelDef? model = null;
+        int slotA = -1, slotB = -1;
+        try
+        {
+            worldScene = SceneDb.Scenes.Alloc();
+            SceneDb.SceneIsWorld[worldScene.Index] = true;
+
+            var wallMesh = new Mdl.MeshDef
+            {
+                Positions = [new(2f, 2f, -1f), new(2f, 10f, -1f), new(2f, 10f, 2f), new(2f, 2f, 2f)],
+                Normals = [Vector3.UnitX, Vector3.UnitX, Vector3.UnitX, Vector3.UnitX],
+                Indices = [0u, 1u, 2u, 0u, 2u, 3u],
+                BMin = new(2f, 2f, -1f),
+                BMax = new(2f, 10f, 2f),
+                Textures = ["", "", "", ""],
+            };
+            model = new Mdl.ModelDef
+            {
+                Name = "cx_fluid_wall_cache_check",
+                ContentHash = 0xF101_CA5EuL,
+                Nodes =
+                [
+                    new Mdl.NodeDef { Name = "root", Index = 0, Kind = Mdl.NodeKind.Dummy },
+                    new Mdl.NodeDef { Name = "wall", Index = 1, Parent = 0, Kind = Mdl.NodeKind.TriMesh, Mesh = wallMesh },
+                ],
+            };
+            int recipe = DrawRecipe.Intern(model, 1, plan: false);
+            int range = recipe >= 0 ? DrawRecipe.Range(recipe) : -1;
+            check.Expect(recipe >= 0 && range > 0, "wall cache fixture interned a resident MeshArena range");
+            if (recipe < 0 || range <= 0) return;
+
+            int SeatWall(out DbId obj, out DbId part, Matrix4x4 world)
+            {
+                obj = SceneDb.Objects.Alloc();
+                part = SceneDb.Parts.Alloc();
+                int oi = obj.Index, pi = part.Index;
+                DbFeed.InitObject(oi);
+                DbFeed.InitPart(pi);
+                SceneDb.ObjKindOf[oi] = ObjKind.Model;
+                SceneDb.ObjModel[oi] = model;
+                SceneDb.ObjScene[oi] = worldScene;
+                SceneDb.ObjFlags[oi] = ObjFlag.Static;
+                SceneDb.ObjWorld[oi] = world;
+                SceneDb.ObjTint[oi] = Vector4.One;
+                SceneDb.ObjVisible[oi] = true;
+                SceneDb.ObjLodShown[oi] = 0;
+                SceneDb.ObjPartFirst[oi] = pi;
+                SceneDb.ObjPartCount[oi] = 1;
+                SceneDb.PartObj[pi] = obj;
+                SceneDb.PartModel[pi] = model;
+                SceneDb.PartNode[pi] = 1;
+                SceneDb.PartWorld[pi] = world;
+                SceneDb.PartEnabled[pi] = true;
+                SceneDb.PartMerged[pi] = false;
+                SceneDb.PartFade[pi] = 1f;
+                SceneDb.PartAlpha[pi] = 1f;
+                SceneDb.PartLodTree[pi] = 0;
+                DrawRecipe.Assign(pi, recipe);
+                int slot = DbSeat(pi, recipe);
+                if (slot >= 0) _gate[slot].RecEnroll = _gate[slot].EnrollGen;
+                return slot;
+            }
+
+            Matrix4x4 worldA = Matrix4x4.Identity;
+            Matrix4x4 worldB = Matrix4x4.CreateTranslation(6f, 0f, 0f);
+            slotA = SeatWall(out objA, out partA, worldA);
+            slotB = SeatWall(out objB, out partB, worldB);
+            check.Expect(slotA >= 0 && slotB >= 0, "seated two upright static wall instances sharing one range");
+            if (slotA < 0 || slotB < 0) return;
+
+            var st = new VkFluidWaterState
+            {
+                WaterBoxScratch = [new FluidWaterBox { MinX = 0f, MaxX = 24f, MinY = 0f, MaxY = 24f, WaterZ = 0f }],
+                ObsSlotList = [slotA, slotB],
+                ObsSliceEligible = [1, 1],
+                ObsStaticRigid = [1, 1],
+            };
+            st.Area.Current.WaterBoxCount = 1;
+            st.Area.Current.SubdivSig = 0xABCDul;
+
+            // First capture: cold build populates L1 (1 shared local slice) and L2 (2 world part slices).
+            VkFluidPrepareWallSlice(st, 2, 0f, 0f, 16f, 64, useBudget: false, out bool done0);
+            int worldUsed0 = st.Area.Current.WorldSegUsed;
+            check.Expect(done0 && st.LocalSegMap.Count == 1 && st.WorldPartMap.Count == 2 && worldUsed0 > 0,
+                $"two shared upright walls dedup to 1 L1 local slice and 2 L2 world slices (L1={st.LocalSegMap.Count}, L2={st.WorldPartMap.Count}, segs={worldUsed0})");
+
+            // Reference direct Rust slice at window (0, 0) and recentered window (2, 0) must match bit-for-bit.
+            float[] mVerts = [];
+            ushort[] mIdx = [];
+            bool copied = MeshArena.CopyRangeMirror(range, ref mVerts, out int sf, out int vc, ref mIdx, out int ic,
+                                                    coarsestLod: true, positionsOnly: true);
+            check.Expect(copied && sf == 3 && vc == 4 && ic == 6,
+                "MeshArena.CopyRangeMirror(positionsOnly: true) copies exact 3-float wall positions");
+            CxFluidWaterSliceBand[] refBand = [new CxFluidWaterSliceBand { MinX = 0f, MaxX = 24f, MinY = 0f, MaxY = 24f, WaterZ = 0f }];
+            byte[] refMask = new byte[64 * 64];
+            RustHost.FluidWaterSliceMesh(mVerts.AsSpan(0, vc * sf), sf, vc, mIdx.AsSpan(0, ic), in worldA, refBand, 0f, 0f, 16f, 64, refMask);
+            RustHost.FluidWaterSliceMesh(mVerts.AsSpan(0, vc * sf), sf, vc, mIdx.AsSpan(0, ic), in worldB, refBand, 0f, 0f, 16f, 64, refMask);
+            check.Expect(st.WallSliceBytes.AsSpan().SequenceEqual(refMask),
+                "cached wall slice output matches direct RustHost.FluidWaterSliceMesh bit-for-bit on cold build");
+
+            // Recenter to (2, 0): 100% L2 hit (pool sizes unchanged) and bit-for-bit match at shifted origin.
+            VkFluidPrepareWallSlice(st, 2, 2f, 0f, 16f, 64, useBudget: true, out bool done1);
+            Array.Clear(refMask);
+            RustHost.FluidWaterSliceMesh(mVerts.AsSpan(0, vc * sf), sf, vc, mIdx.AsSpan(0, ic), in worldA, refBand, 2f, 0f, 16f, 64, refMask);
+            RustHost.FluidWaterSliceMesh(mVerts.AsSpan(0, vc * sf), sf, vc, mIdx.AsSpan(0, ic), in worldB, refBand, 2f, 0f, 16f, 64, refMask);
+            check.Expect(done1 && st.Area.Current.WorldSegUsed == worldUsed0 && st.WallSliceBytes.AsSpan().SequenceEqual(refMask),
+                "recenter reuses L2 world segments with zero new extraction and matches direct slice bit-for-bit");
+
+            // Reset clears L1, L2, and pool cursors cleanly; AreaClock.Advance also invalidates caches structurally.
+            VkFluidClearWallCaches(st);
+            check.Expect(st.LocalSegMap.Count == 0 && st.WorldPartMap.Count == 0
+                         && st.Area.Current.LocalSegUsed == 0 && st.Area.Current.WorldSegUsed == 0
+                         && st.Area.Current.WallCacheSig == 0,
+                "VkFluidClearWallCaches wipes L1/L2 segment maps and pool cursors");
+
+            VkFluidPrepareWallSlice(st, 2, 0f, 0f, 16f, 64, useBudget: false, out _);
+            AreaClock.Advance();
+            st.Area.Current.WaterBoxCount = 0;
+            VkFluidPrepareWallSlice(st, 0, 0f, 0f, 16f, 64, useBudget: false, out _);
+            check.Expect(st.LocalSegMap.Count == 0 && st.WorldPartMap.Count == 0 && st.Area.Current.WorldSegUsed == 0,
+                "AreaClock.Advance structurally invalidates and clears L1/L2 wall-segment caches on next area");
+        }
+        finally
+        {
+            if (partA.Value != 0 && SceneDb.Parts.Valid(partA))
+            {
+                DrawRecipe.Assign(partA.Index, -1);
+                DbRelease(partA.Index);
+                SceneDb.Parts.Free(partA);
+            }
+            if (partB.Value != 0 && SceneDb.Parts.Valid(partB))
+            {
+                DrawRecipe.Assign(partB.Index, -1);
+                DbRelease(partB.Index);
+                SceneDb.Parts.Free(partB);
+            }
+            if (objA.Value != 0 && SceneDb.Objects.Valid(objA)) SceneDb.Objects.Free(objA);
+            if (objB.Value != 0 && SceneDb.Objects.Valid(objB)) SceneDb.Objects.Free(objB);
+            if (worldScene.Value != 0 && SceneDb.Scenes.Valid(worldScene))
+            {
+                SceneDb.SceneIsWorld[worldScene.Index] = false;
+                SceneDb.Scenes.Free(worldScene);
+            }
+            if (model != null) DrawRecipe.Forget(model);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MeshArena.FrameEdgeForCheck();
+            SceneDb.Objects.TakeDirty();
+            SceneDb.Parts.TakeDirty();
         }
     }
 }

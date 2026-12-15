@@ -10,12 +10,14 @@ use core::mem::size_of;
 use cx_core::alloy::sims::fluid_water::{
     FluidBlockRaw, FluidFlowParamsRaw, FluidFrameSummary, FluidWaterCore, MAX_MOVERS,
     MAX_SUBSTEPS_CAP, MAX_UBO_BLOCK_BYTES, OBS_WALL_SLICE_RES, QualitySpec, SubdivWaterVert,
-    WaterSliceBand, WetObjectStepOut, camera_submerge_frac_milli, camera_underwater_active,
-    count_subdiv_water_verts, fluid_flow_solver_iters, fluid_openness_diff_sweeps,
-    pack_fluid_flow_params,
-    pack_wet_ext2_y_f32, quality_spec, rasterize_waterline_slice_mesh, step_camera_lens_wet,
-    step_wet_object_f32, subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
-    ubo_slice_offset, ubo_slice_stride, underwater_audio_muffle_milli, wall_slice_stride_valid,
+    WaterSliceBand, WaterWallSegment, WetObjectStepOut, camera_submerge_frac_milli,
+    camera_underwater_active, count_subdiv_water_verts, extract_waterline_local_segments,
+    extract_waterline_world_segments, fluid_flow_solver_iters, fluid_openness_diff_sweeps,
+    pack_fluid_flow_params, pack_wet_ext2_y_f32, quality_spec, rasterize_waterline_segments,
+    rasterize_waterline_slice_mesh, step_camera_lens_wet, step_wet_object_f32,
+    subdiv_next_edge_mm, subdiv_stride_valid, subdivide_water_triangles,
+    transform_waterline_local_segments, ubo_slice_offset, ubo_slice_stride,
+    underwater_audio_muffle_milli, wall_slice_mask_ready, wall_slice_stride_valid,
 };
 
 #[inline]
@@ -533,6 +535,164 @@ pub unsafe extern "C" fn cxrs_fluid_water_slice_mesh(
         grid_res,
         mask_slice,
     )
+}
+
+/// Extract 2D mesh-local waterline contour segments for an upright solid mesh (`m10 > 0`) at `local_z_slice`.
+/// Returns the number of segments written to `out_segs`, or `0` on invalid pointers/dimensions.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_extract_local_segments(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    local_z_slice: f32,
+    local_water_z: f32,
+    z_scale: f32,
+    out_segs: *mut WaterWallSegment,
+    out_cap: u32,
+) -> u32 {
+    if !wall_slice_stride_valid(vert_stride_floats)
+        || vert_count == 0
+        || index_count < 3
+        || out_cap == 0
+    {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_segs, out_cap as usize) }) else {
+        return 0;
+    };
+    extract_waterline_local_segments(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        local_z_slice,
+        local_water_z,
+        z_scale,
+        out_slice,
+    )
+}
+
+/// Transform cached 2D mesh-local waterline segments into world XY and clip to `band` padded bounds.
+/// Returns the number of world segments written to `out_world_segs`, or `0` on invalid pointers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_transform_local_segments(
+    local_segs: *const WaterWallSegment,
+    local_count: u32,
+    model_4x4: *const f32,
+    local_z_slice: f32,
+    band: *const WaterSliceBand,
+    out_world_segs: *mut WaterWallSegment,
+    out_cap: u32,
+) -> u32 {
+    if local_count == 0 || out_cap == 0 || band.is_null() || !band.is_aligned() {
+        return 0;
+    }
+    let Some(local_slice) = (unsafe { slice_from_raw(local_segs, local_count as usize) }) else {
+        return 0;
+    };
+    let Some(model_slice) = (unsafe { slice_from_raw(model_4x4, 16) }) else {
+        return 0;
+    };
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_world_segs, out_cap as usize) }) else {
+        return 0;
+    };
+    let mut model = [0.0f32; 16];
+    model.copy_from_slice(model_slice);
+    let band_ref = unsafe { &*band };
+    transform_waterline_local_segments(local_slice, &model, local_z_slice, band_ref, out_slice)
+}
+
+/// Extract area-wide 2D world-space waterline contour segments for any solid mesh against `bands`.
+/// Returns the number of segments written to `out_segs`, or `0` on invalid pointers/dimensions.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_extract_world_segments(
+    verts: *const f32,
+    vert_stride_floats: u32,
+    vert_count: u32,
+    indices: *const u16,
+    index_count: u32,
+    model_4x4: *const f32,
+    bands: *const WaterSliceBand,
+    band_count: u32,
+    out_segs: *mut WaterWallSegment,
+    out_cap: u32,
+) -> u32 {
+    if !wall_slice_stride_valid(vert_stride_floats)
+        || vert_count == 0
+        || index_count < 3
+        || band_count == 0
+        || out_cap == 0
+    {
+        return 0;
+    }
+    let Some(total_floats) = (vert_count as usize).checked_mul(vert_stride_floats as usize) else {
+        return 0;
+    };
+    let Some(verts_slice) = (unsafe { slice_from_raw(verts, total_floats) }) else {
+        return 0;
+    };
+    let Some(idx_slice) = (unsafe { slice_from_raw(indices, index_count as usize) }) else {
+        return 0;
+    };
+    let Some(model_slice) = (unsafe { slice_from_raw(model_4x4, 16) }) else {
+        return 0;
+    };
+    let Some(band_slice) = (unsafe { slice_from_raw(bands, band_count as usize) }) else {
+        return 0;
+    };
+    let Some(out_slice) = (unsafe { slice_from_raw_mut(out_segs, out_cap as usize) }) else {
+        return 0;
+    };
+    let mut model = [0.0f32; 16];
+    model.copy_from_slice(model_slice);
+    extract_waterline_world_segments(
+        verts_slice,
+        vert_stride_floats as usize,
+        vert_count as usize,
+        idx_slice,
+        &model,
+        band_slice,
+        out_slice,
+    )
+}
+
+/// Supercover-rasterize cached world-space 2D waterline wall segments into `out_mask` (`grid_res x grid_res`).
+/// Returns the number of newly heightened texels written, or `0` on invalid pointers/dimensions.
+#[allow(clippy::too_many_arguments)]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_fluid_water_rasterize_segments(
+    segs: *const WaterWallSegment,
+    seg_count: u32,
+    obs_ox: f32,
+    obs_oy: f32,
+    obs_span: f32,
+    grid_res: u32,
+    out_mask: *mut u8,
+    out_mask_len: u32,
+) -> u32 {
+    if seg_count == 0 || !wall_slice_mask_ready(grid_res, out_mask_len as usize) {
+        return 0;
+    }
+    let Some(seg_slice) = (unsafe { slice_from_raw(segs, seg_count as usize) }) else {
+        return 0;
+    };
+    let Some(mask_slice) = (unsafe { slice_from_raw_mut(out_mask, out_mask_len as usize) }) else {
+        return 0;
+    };
+    rasterize_waterline_segments(seg_slice, obs_ox, obs_oy, obs_span, grid_res, mask_slice)
 }
 
 #[cfg(test)]
@@ -1140,6 +1300,70 @@ mod tests {
             assert!(wall_stamped >= 30);
             assert_eq!(slice_mask[32 * 64 + 16], 80); // x=4.0 => ix=16, height 2.0m => code 80
             assert_eq!(slice_mask[32 * 64 + 32], 0);  // open water at x=8.0 stays 0
+
+            // Cached segment extraction + transform + rasterization FFI guards and parity check.
+            let mut local_segs = [WaterWallSegment::default(); 16];
+            let mut world_segs = [WaterWallSegment::default(); 16];
+            let mut seg_mask = vec![0u8; 64 * 64];
+            assert_eq!(
+                cxrs_fluid_water_extract_local_segments(
+                    core::ptr::null(), 3, 4, wall_idx.as_ptr(), 6, 0.02, 0.0, 1.0,
+                    local_segs.as_mut_ptr(), 16,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_extract_world_segments(
+                    wall_verts.as_ptr(), 3, 4, wall_idx.as_ptr(), 6, mis_f32.ptr::<f32>(),
+                    &raw const band, 1, world_segs.as_mut_ptr(), 16,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_transform_local_segments(
+                    local_segs.as_ptr(), 1, ident.as_ptr(), 0.02, core::ptr::null(),
+                    world_segs.as_mut_ptr(), 16,
+                ),
+                0
+            );
+            assert_eq!(
+                cxrs_fluid_water_rasterize_segments(
+                    core::ptr::null(), 1, 0.0, 0.0, 16.0, 64,
+                    seg_mask.as_mut_ptr(), seg_mask.len() as u32,
+                ),
+                0
+            );
+            let n_loc = cxrs_fluid_water_extract_local_segments(
+                wall_verts.as_ptr(), 3, 4, wall_idx.as_ptr(), 6, 0.02, 0.0, 1.0,
+                local_segs.as_mut_ptr(), 16,
+            );
+            assert_eq!(n_loc, 2);
+            let n_wld = cxrs_fluid_water_transform_local_segments(
+                local_segs.as_ptr(), n_loc, ident.as_ptr(), 0.02, &raw const band,
+                world_segs.as_mut_ptr(), 16,
+            );
+            assert_eq!(n_wld, 2);
+            let seg_stamped = cxrs_fluid_water_rasterize_segments(
+                world_segs.as_ptr(), n_wld, 0.0, 0.0, 16.0, 64,
+                seg_mask.as_mut_ptr(), seg_mask.len() as u32,
+            );
+            assert_eq!(seg_stamped, wall_stamped);
+            assert_eq!(seg_mask, slice_mask);
+
+            let n_w2 = cxrs_fluid_water_extract_world_segments(
+                wall_verts.as_ptr(), 3, 4, wall_idx.as_ptr(), 6, ident.as_ptr(),
+                &raw const band, 1, world_segs.as_mut_ptr(), 16,
+            );
+            assert_eq!(n_w2, 2);
+            seg_mask.fill(0);
+            assert_eq!(
+                cxrs_fluid_water_rasterize_segments(
+                    world_segs.as_ptr(), n_w2, 0.0, 0.0, 16.0, 64,
+                    seg_mask.as_mut_ptr(), seg_mask.len() as u32,
+                ),
+                wall_stamped
+            );
+            assert_eq!(seg_mask, slice_mask);
         }
     }
 }

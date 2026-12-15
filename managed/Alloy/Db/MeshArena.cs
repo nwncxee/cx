@@ -227,6 +227,9 @@ public static unsafe partial class MeshArena
         /// <summary>A seated part the bake may take (<c>AlloyRenderer.DbBakeable</c>) draws this range, so
         /// it is worth charting. Only these are offered: a creature's rigid parts never bake.</summary>
         internal bool Bake;
+        /// <summary>At least one static batch-cache entry draws this range, so background LOD arrivals on it
+        /// must bump <see cref="StaticLodEpoch"/> while dynamic-only LOD arrivals leave static batches intact.</summary>
+        internal bool StaticUsed;
         /// <summary>The <see cref="MeshDef"/> keys that resolve to this range, so the free can take them out
         /// of <see cref="_byMesh"/>, which would otherwise grow for the session and pin every merged mesh's
         /// CPU arrays.</summary>
@@ -310,6 +313,7 @@ public static unsafe partial class MeshArena
         internal readonly Vector3 BMin, BMax, Center;
         internal readonly float Radius;
         internal readonly bool Live;
+        internal readonly bool StaticUsed;
         /// <summary>The tenant's identity: <see cref="Sig"/> of its content and hand-out generation.</summary>
         internal readonly ulong Sig;
         /// <summary>The vertex layout the range lives in, which is what a caller binds buffers by.</summary>
@@ -322,6 +326,7 @@ public static unsafe partial class MeshArena
             Off0 = r.Off0; Off1 = r.Off1; Off2 = r.Off2;
             BMin = r.BMin; BMax = r.BMax; Center = r.Center; Radius = r.Radius;
             Live = true;
+            StaticUsed = r.StaticUsed;
         }
     }
 
@@ -715,7 +720,7 @@ public static unsafe partial class MeshArena
         rr.BMin = bmin; rr.BMax = bmax;
         rr.Center = (bmin + bmax) * 0.5f;
         rr.Radius = Radius(mesh.Positions, rr.Center);
-        rr.Charted = false; rr.Offered = false; rr.Bake = false;
+        rr.Charted = false; rr.Offered = false; rr.Bake = false; rr.StaticUsed = false;
         rr.Keys = new List<MeshDef>(1) { mesh };
 
         if (!PlaceRun(i0, i0.Length, out rr.Off0, out rr.Cnt0, out rr.IA0))
@@ -773,11 +778,35 @@ public static unsafe partial class MeshArena
         public readonly ConcurrentQueue<LodJob> Done = new();
         public bool Started;
         public int Epoch;
+        public int StaticEpoch;
     }
 
     /// <summary>Monotonic stamp bumped whenever off-thread LOD simplification installs new LOD1/LOD2 runs
-    /// (or on check reset), so static batch caches and settled rows never stay pinned to LOD0.</summary>
+    /// (or on check reset), so settled rows never stay pinned to LOD0.</summary>
     public static int LodEpoch => Volatile.Read(ref _lod.Epoch);
+
+    /// <summary>Monotonic stamp bumped only when off-thread LOD simplification installs new LOD1/LOD2 runs on a
+    /// range marked via <see cref="MarkStaticRange"/> (or on check reset), so creature/door LOD arrivals do not
+    /// invalidate the static world batch cache.</summary>
+    public static int StaticLodEpoch => Volatile.Read(ref _lod.StaticEpoch);
+
+    /// <summary>Mark <paramref name="range"/> as used by a cached static batch so future background LOD arrivals
+    /// on it bump <see cref="StaticLodEpoch"/>. Lock-free once marked.</summary>
+    internal static void MarkStaticRange(int range)
+    {
+        if (range <= 0) return;
+        Pub?[] pub = _pub;
+        Pub? p = (uint)range < (uint)pub.Length ? pub[range] : null;
+        if (p != null && p.Live && p.StaticUsed) return;
+        lock (_gate)
+        {
+            if (range <= 0 || range >= _ranges.Length || !Alive(range)) return;
+            ref Range rr = ref _ranges[range];
+            if (rr.StaticUsed) return;
+            rr.StaticUsed = true;
+            PublishOne(range);
+        }
+    }
 
     private static readonly LodState _lod = new();
 
@@ -831,6 +860,7 @@ public static unsafe partial class MeshArena
             {
                 PublishOne(j.Id);
                 Interlocked.Increment(ref _lod.Epoch);
+                if (rr.StaticUsed) Interlocked.Increment(ref _lod.StaticEpoch);
             }
         }
     }
@@ -937,7 +967,7 @@ public static unsafe partial class MeshArena
             rr.Format = fmt; rr.Base = at; rr.NV = nv; rr.VA = va;
             rr.BMin = bmin; rr.BMax = bmax; rr.Center = (bmin + bmax) * 0.5f;
             rr.Radius = Radius2(bmin, bmax);
-            rr.Charted = true; rr.Offered = true; rr.Bake = false; rr.Keys = null;
+            rr.Charted = true; rr.Offered = true; rr.Bake = false; rr.StaticUsed = false; rr.Keys = null;
 
             if (!PlaceRun(r0, n0, out rr.Off0, out rr.Cnt0, out rr.IA0))
             {
@@ -1093,7 +1123,7 @@ public static unsafe partial class MeshArena
                 int id = (int)batch[k];
                 ref Range r = ref _ranges[id];
                 if (IsOfferable(in r)) System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount - 1);
-                r.Bake = false; r.Offered = false; r.Charted = false;
+                r.Bake = false; r.Offered = false; r.Charted = false; r.StaticUsed = false;
                 Retire(ref r);
                 if (r.Keys != null)
                 {
@@ -1389,6 +1419,7 @@ public static unsafe partial class MeshArena
             Array.Clear(_refusedBy);
             Interlocked.Increment(ref _live.ReclaimEpoch);
             Interlocked.Increment(ref _lod.Epoch);
+            Interlocked.Increment(ref _lod.StaticEpoch);
             Publish();
             return true;
         }
@@ -1496,15 +1527,26 @@ public static unsafe partial class MeshArena
                 int posFloats = nv * 3;
                 if (verts.Length < posFloats) verts = new float[Math.Max(posFloats, verts.Length * 2)];
                 Span<float> dst = verts.AsSpan(0, posFloats);
-                int rec = rr.Base, left = nv, dAt = 0;
-                while (left > 0)
+                fixed (float* dp = dst)
                 {
-                    ReadOnlySpan<float> seg = sec.Mirror.Segment(rec, left * stride);
-                    int segVerts = seg.Length / stride;
-                    for (int v = 0, sAt = 0; v < segVerts; v++, sAt += stride, dAt += 3)
-                        seg.Slice(sAt, 3).CopyTo(dst.Slice(dAt, 3));
-                    rec += segVerts;
-                    left -= segVerts;
+                    int rec = rr.Base, left = nv, dAt = 0;
+                    while (left > 0)
+                    {
+                        ReadOnlySpan<float> seg = sec.Mirror.Segment(rec, left * stride);
+                        int segVerts = seg.Length / stride;
+                        if (segVerts <= 0) break;
+                        fixed (float* sp = seg)
+                        {
+                            for (int v = 0, sAt = 0; v < segVerts; v++, sAt += stride, dAt += 3)
+                            {
+                                dp[dAt] = sp[sAt];
+                                dp[dAt + 1] = sp[sAt + 1];
+                                dp[dAt + 2] = sp[sAt + 2];
+                            }
+                        }
+                        rec += segVerts;
+                        left -= segVerts;
+                    }
                 }
                 strideFloats = 3;
             }

@@ -135,6 +135,20 @@ public struct CxFluidWaterSliceBand
     public float WaterZ;
 }
 
+/// <summary>One 2D waterline wall contour segment (local or world XY) with encoded wall height code (20 bytes).</summary>
+[StructLayout(LayoutKind.Sequential)]
+public struct CxFluidWaterWallSegment
+{
+    public float X0;
+    public float Y0;
+    public float X1;
+    public float Y1;
+    public byte Code;
+    private byte _pad0;
+    private byte _pad1;
+    private byte _pad2;
+}
+
 public static unsafe partial class RustHost
 {
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -314,6 +328,53 @@ public static unsafe partial class RustHost
         float* model4x4,
         CxFluidWaterSliceBand* bands,
         uint bandCount,
+        float obsOx,
+        float obsOy,
+        float obsSpan,
+        uint gridRes,
+        byte* outMask,
+        uint outMaskLen);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_extract_local_segments(
+        float* verts,
+        uint vertStrideFloats,
+        uint vertCount,
+        ushort* indices,
+        uint indexCount,
+        float localZSlice,
+        float localWaterZ,
+        float zScale,
+        CxFluidWaterWallSegment* outSegs,
+        uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_transform_local_segments(
+        CxFluidWaterWallSegment* localSegs,
+        uint localCount,
+        float* model4x4,
+        float localZSlice,
+        CxFluidWaterSliceBand* band,
+        CxFluidWaterWallSegment* outWorldSegs,
+        uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_extract_world_segments(
+        float* verts,
+        uint vertStrideFloats,
+        uint vertCount,
+        ushort* indices,
+        uint indexCount,
+        float* model4x4,
+        CxFluidWaterSliceBand* bands,
+        uint bandCount,
+        CxFluidWaterWallSegment* outSegs,
+        uint outCap);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_fluid_water_rasterize_segments(
+        CxFluidWaterWallSegment* segs,
+        uint segCount,
         float obsOx,
         float obsOy,
         float obsSpan,
@@ -663,6 +724,127 @@ public static unsafe partial class RustHost
                 (float*)&m,
                 bp,
                 (uint)bands.Length,
+                obsOx,
+                obsOy,
+                obsSpan,
+                (uint)gridRes,
+                mp,
+                (uint)outMask.Length);
+        }
+    }
+
+    /// <summary>Extract 2D mesh-local waterline contour segments for an upright solid mesh (<c>m10 &gt; 0</c>) at <paramref name="localZSlice"/>.</summary>
+    public static int FluidWaterExtractLocalSegments(
+        ReadOnlySpan<float> verts,
+        int vertStrideFloats,
+        int vertCount,
+        ReadOnlySpan<ushort> indices,
+        float localZSlice,
+        float localWaterZ,
+        float zScale,
+        Span<CxFluidWaterWallSegment> outSegs)
+    {
+        if (vertStrideFloats < 3 || vertCount <= 0 || indices.Length < 3 || outSegs.IsEmpty)
+            return 0;
+        long requiredFloats = (long)vertCount * vertStrideFloats;
+        if (requiredFloats > verts.Length)
+            return 0;
+        fixed (float* vp = verts)
+        fixed (ushort* ip = indices)
+        fixed (CxFluidWaterWallSegment* op = outSegs)
+        {
+            return (int)cxrs_fluid_water_extract_local_segments(
+                vp,
+                (uint)vertStrideFloats,
+                (uint)vertCount,
+                ip,
+                (uint)indices.Length,
+                localZSlice,
+                localWaterZ,
+                zScale,
+                op,
+                (uint)outSegs.Length);
+        }
+    }
+
+    /// <summary>Transform cached 2D mesh-local waterline segments for one upright instance into world XY clipped to <paramref name="band"/>.</summary>
+    public static int FluidWaterTransformLocalSegments(
+        ReadOnlySpan<CxFluidWaterWallSegment> localSegs,
+        in Matrix4x4 model,
+        float localZSlice,
+        in CxFluidWaterSliceBand band,
+        Span<CxFluidWaterWallSegment> outWorldSegs)
+    {
+        if (localSegs.IsEmpty || outWorldSegs.IsEmpty)
+            return 0;
+        Matrix4x4 m = model;
+        CxFluidWaterSliceBand b = band;
+        fixed (CxFluidWaterWallSegment* lp = localSegs)
+        fixed (CxFluidWaterWallSegment* op = outWorldSegs)
+        {
+            return (int)cxrs_fluid_water_transform_local_segments(
+                lp,
+                (uint)localSegs.Length,
+                (float*)&m,
+                localZSlice,
+                &b,
+                op,
+                (uint)outWorldSegs.Length);
+        }
+    }
+
+    /// <summary>Extract area-wide 2D world-space waterline contour segments for any solid mesh against <paramref name="bands"/>.</summary>
+    public static int FluidWaterExtractWorldSegments(
+        ReadOnlySpan<float> verts,
+        int vertStrideFloats,
+        int vertCount,
+        ReadOnlySpan<ushort> indices,
+        in Matrix4x4 model,
+        ReadOnlySpan<CxFluidWaterSliceBand> bands,
+        Span<CxFluidWaterWallSegment> outSegs)
+    {
+        if (vertStrideFloats < 3 || vertCount <= 0 || indices.Length < 3 || bands.IsEmpty || outSegs.IsEmpty)
+            return 0;
+        long requiredFloats = (long)vertCount * vertStrideFloats;
+        if (requiredFloats > verts.Length)
+            return 0;
+        Matrix4x4 m = model;
+        fixed (float* vp = verts)
+        fixed (ushort* ip = indices)
+        fixed (CxFluidWaterSliceBand* bp = bands)
+        fixed (CxFluidWaterWallSegment* op = outSegs)
+        {
+            return (int)cxrs_fluid_water_extract_world_segments(
+                vp,
+                (uint)vertStrideFloats,
+                (uint)vertCount,
+                ip,
+                (uint)indices.Length,
+                (float*)&m,
+                bp,
+                (uint)bands.Length,
+                op,
+                (uint)outSegs.Length);
+        }
+    }
+
+    /// <summary>Supercover-rasterize cached world-space 2D waterline wall segments into <paramref name="outMask"/> via verified Rust.</summary>
+    public static int FluidWaterRasterizeSegments(
+        ReadOnlySpan<CxFluidWaterWallSegment> segs,
+        float obsOx,
+        float obsOy,
+        float obsSpan,
+        int gridRes,
+        Span<byte> outMask)
+    {
+        if (segs.IsEmpty || gridRes <= 0 || (long)gridRes * gridRes > outMask.Length)
+            return 0;
+        fixed (CxFluidWaterWallSegment* sp = segs)
+        fixed (byte* mp = outMask)
+        {
+            return (int)cxrs_fluid_water_rasterize_segments(
+                sp,
+                (uint)segs.Length,
                 obsOx,
                 obsOy,
                 obsSpan,

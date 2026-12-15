@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
@@ -41,6 +42,12 @@ public sealed unsafe partial class AlloyRenderer
         public bool FftInitialized;
         public bool ObsCaptured, FlowSolved;
         public Vector2 FlowSolvedBias;
+        public Vector4 CapturedObsBounds;
+        public int ObsCandGen, ObsCandBoxGen;
+        public int ObsCandOpaqueEnd, ObsCandCutoutEnd, ObsCandWaterEnd;
+        public bool ObsCandBuilt;
+        public ulong WallCacheSig;
+        public int LocalSegUsed, WorldSegUsed;
         public ulong SubdivSig;
         public int SubdivRunCount, SubdivVertCount;
         public float SubdivMaxEdge;
@@ -48,6 +55,37 @@ public sealed unsafe partial class AlloyRenderer
         public int CurrentUboOffset, UboBlockBytes, UboFrame;
         public int WaterBoxCount, DripTailFrames;
         public bool GroundWetReady, PartsCleared;
+    }
+
+    /// <summary>Level-1 local-mesh waterline slice cache key: identical upright meshes at the same local slice height
+    /// and Z scale share one 3D triangle slice and only transform surviving 2D segments into world space.</summary>
+    private readonly struct LocalSliceKey(int range, ulong rangeSig, int localZSliceMm, int m10Mm) : IEquatable<LocalSliceKey>
+    {
+        public readonly int Range = range;
+        public readonly ulong RangeSig = rangeSig;
+        public readonly int LocalZSliceMm = localZSliceMm;
+        public readonly int M10Mm = m10Mm;
+        public bool Equals(LocalSliceKey other)
+            => Range == other.Range && RangeSig == other.RangeSig
+            && LocalZSliceMm == other.LocalZSliceMm && M10Mm == other.M10Mm;
+        public override bool Equals(object? obj) => obj is LocalSliceKey other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(Range, RangeSig, LocalZSliceMm, M10Mm);
+    }
+
+    /// <summary>Slice range inside <c>LocalSegPool</c> or <c>WorldSegPool</c>.</summary>
+    private readonly struct SegSlice(int start, int count)
+    {
+        public readonly int Start = start;
+        public readonly int Count = count;
+    }
+
+    /// <summary>Compact area-wide static obstacle candidate built once per <see cref="StaticDbSetGen"/> so obstacle
+    /// clipmap recenters scan a flat array instead of chasing <see cref="SceneDb"/>/<see cref="DrawRecipe"/> across 14k+ parts.</summary>
+    private struct ObsStaticCand
+    {
+        public int Slot, Part, Recipe, Obj, Range;
+        public float Cx, Cy, Cz, Rad;
+        public byte Fmt, SliceEligible, Rigid;
     }
 
     /// <summary>GPU state for the FFT ocean, interactive ripple sim, subdivided water VBO, and ballistic splash passes on one device.</summary>
@@ -91,10 +129,18 @@ public sealed unsafe partial class AlloyRenderer
         public BufferId ObsSlots;
         public long ObsSlotCap;
         public int[] ObsSlotList = [], ObsCount = [], ObsFirst = [], ObsBase = [];
-        public byte[] ObsFmt = [], ObsCutout = [], ObsSliceEligible = [];
+        public byte[] ObsFmt = [], ObsCutout = [], ObsSliceEligible = [], ObsStaticRigid = [];
         public int[] ObsOrderSlot = [], ObsOrderCount = [], ObsOrderFirst = [], ObsOrderBase = [];
+        public ObsStaticCand[] ObsStaticCands = [];
         public byte[] WallSliceBytes = [];
-        public CxFluidWaterSliceBand[] WallSliceBands = [];
+        public CxFluidWaterSliceBand[] AreaWaterBands = [];
+        public CxFluidWaterWallSegment[] LocalSegPool = [];
+        public CxFluidWaterWallSegment[] WorldSegPool = [];
+        public CxFluidWaterWallSegment[] SegExtractScratch = [];
+        public readonly Dictionary<LocalSliceKey, SegSlice> LocalSegMap = new();
+        public readonly Dictionary<int, SegSlice> WorldPartMap = new();
+        public SegSlice[] WarmSliceScratch = [];
+        public SliceWork[] DynSliceScratch = [];
         public CommandList? ObsSide, WaterSide;
 
         public VertexLayoutId SubdivLayout;
@@ -145,6 +191,8 @@ public sealed unsafe partial class AlloyRenderer
     private const int FluidSubdivMaxVerts = 1_048_576;
     /// <summary>Hard cap on cached dry-run subdivision count entries across area rebuilds.</summary>
     private const int FluidSubdivCountCacheCap = 4096;
+    /// <summary>Per-frame CPU budget (ms) for extracting cold static waterline wall segments while an existing obstacle map is live.</summary>
+    private const double FluidWallColdBudgetMs = 1.5;
 
     private static VkFluidWaterState _vkFluid = new();
 
@@ -242,11 +290,23 @@ public sealed unsafe partial class AlloyRenderer
         s.FlowMoves = 0;
         s.Area.Reset();
         VkFluidClearSubdivCaches(s);
+        VkFluidClearWallCaches(s);
         s.Logged = false;
         foreach (TexId tid in s.FlowMapCache.Values)
             if (!tid.IsNull) TexRegistry.Release(tid);
         s.FlowMapCache.Clear();
         FluidWater.Reset();
+    }
+
+    /// <summary>Clear the two-level waterline wall-segment caches and reset their pool cursors.</summary>
+    private static void VkFluidClearWallCaches(VkFluidWaterState s)
+    {
+        s.LocalSegMap.Clear();
+        s.WorldPartMap.Clear();
+        ref VkFluidArea a = ref s.Area.Current;
+        a.WallCacheSig = 0;
+        a.LocalSegUsed = 0;
+        a.WorldSegUsed = 0;
     }
 
     /// <summary>Reset CPU and GPU fluid water state on area transitions.</summary>
@@ -255,6 +315,7 @@ public sealed unsafe partial class AlloyRenderer
         FluidWater.Reset();
         _vkFluid.Area.Reset();
         VkFluidClearSubdivCaches(_vkFluid);
+        VkFluidClearWallCaches(_vkFluid);
     }
 
     /// <summary>Drop cached dry-run counts and subdivided local-space water meshes.</summary>
@@ -1170,7 +1231,8 @@ public sealed unsafe partial class AlloyRenderer
             return;
         if (s.UboStage.Length < totalUboBytes) s.UboStage = new byte[totalUboBytes];
 
-        // 2-4. Query obstacle capture need and publish readiness BEFORE PackBlock so uFlCounts.z bit 3 is exact.
+        // 2-4. Query obstacle capture need and run budgeted CPU wall-slice prep BEFORE PackBlock so uFlCounts.z
+        //      bit 3 and uFlObsBounds stay aligned with the live s.Obstacle whenever a recenter defers cold work.
         bool obsCapable = !s.ObsFailed && s.ObsCs != null && !s.SolidDep.IsNull && !s.WaterDep.IsNull && !s.WallSlice.IsNull && !s.Obstacle.IsNull
                        && c.Progs[(int)VkPrograms.Id.Depth] != null && !MeshArena.VkEbo.IsNull;
         if (!obsCapable) a.ObsCaptured = false;
@@ -1181,13 +1243,38 @@ public sealed unsafe partial class AlloyRenderer
         bool needObs = obsCapable
                     && FluidWater.TakeObstacleCapture(out obsOx, out obsOy, out obsSpan, out obsZBot, out obsZTop);
 
+        bool commitObs = false;
+        bool obsDeferred = false;
+        int obsOpaque = 0, obsSolid = 0, obsTotal = 0;
+        Span<int> opaqueFmtCount = stackalloc int[MeshArena.Formats];
+        Span<int> cutoutFmtCount = stackalloc int[MeshArena.Formats];
+        Span<int> waterFmtCount = stackalloc int[MeshArena.Formats];
+        if (needObs)
+        {
+            VkFluidCollectObsWindow(s, obsOx - 1f, obsOx + obsSpan + 1f, obsOy - 1f, obsOy + obsSpan + 1f,
+                                    out obsOpaque, out obsSolid, out obsTotal,
+                                    opaqueFmtCount, cutoutFmtCount, waterFmtCount);
+            VkFluidPrepareWallSlice(s, obsSolid, obsOx, obsOy, obsSpan, s.ObsSize,
+                                    useBudget: a.ObsCaptured, out bool wallComplete);
+            if (wallComplete)
+            {
+                commitObs = true;
+            }
+            else
+            {
+                obsDeferred = true;
+                FluidWater.MarkObstacleDirty();
+            }
+        }
+
         bool fftReady = !s.FftFailed
                      && s.FftInitCs != null && s.FftSpecCs != null && s.FftHCs != null
                      && s.FftVCs != null && s.FftPackCs != null
                      && !s.H0.IsNull && !s.SpecA.IsNull && !s.SpecB.IsNull
                      && !s.OceanC0.IsNull && !s.OceanC0N.IsNull && !s.OceanC1.IsNull;
         FluidWater.SetFftReady(fftReady);
-        FluidWater.SetObstacleReady(obsCapable && (a.ObsCaptured || needObs));
+        FluidWater.SetObstacleReady(obsCapable && (a.ObsCaptured || commitObs));
+        bool pinCapturedObsBounds = obsDeferred && a.ObsCaptured && a.CapturedObsBounds.Z > 1f;
 
         FluidBlock lastFb;
         Vector4 firstShift;
@@ -1196,6 +1283,7 @@ public sealed unsafe partial class AlloyRenderer
         if (substeps == 0)
         {
             FluidWater.PackBlock(out lastFb, 0, consumeReset: false);
+            if (pinCapturedObsBounds) lastFb.ObsBounds = a.CapturedObsBounds;
             if (simCleared) lastFb.Counts.Z |= FluidWater.FlagReset;
             if (fftCold) lastFb.Counts.Z |= FluidWater.FlagFftReset;
             hadReset |= (lastFb.Counts.Z & FluidWater.FlagReset) != 0;
@@ -1212,6 +1300,7 @@ public sealed unsafe partial class AlloyRenderer
             for (int k = 0; k < substeps; k++)
             {
                 FluidWater.PackBlock(out FluidBlock fb, k, consumeReset: k == substeps - 1);
+                if (pinCapturedObsBounds) fb.ObsBounds = a.CapturedObsBounds;
                 if (k == 0 && simCleared) fb.Counts.Z |= FluidWater.FlagReset;
                 if (k == 0) firstShift = fb.Shift;
                 if (k == substeps - 1 && fftCold) fb.Counts.Z |= FluidWater.FlagFftReset;
@@ -1281,8 +1370,10 @@ public sealed unsafe partial class AlloyRenderer
         }
 
         // ---- 1b. Solid-Only Top-Down Obstacle Heightmap & Baked 2D Channel Flow (0.00 ms when standing still) ----
-        if (needObs)
-            VkFluidCaptureObstacle(vk, cl, s, c, obsOx, obsOy, obsSpan, obsZBot, obsZTop, a.CurrentUboOffset, blockBytes, log);
+        if (commitObs)
+            VkFluidCaptureObstacle(vk, cl, s, c, obsOx, obsOy, obsSpan, obsZBot, obsZTop,
+                                   obsOpaque, obsSolid, obsTotal, opaqueFmtCount, cutoutFmtCount, waterFmtCount,
+                                   a.CurrentUboOffset, blockBytes, log);
 
         if (a.ObsCaptured && !s.FlowFailed && s.FlowIterCs != null && s.FlowGradCs != null
             && !s.FlowPotA.IsNull && !s.FlowPotB.IsNull && !s.FlowField.IsNull)
@@ -1290,7 +1381,7 @@ public sealed unsafe partial class AlloyRenderer
             Vector2 rawBias = new(lastFb.River.X, lastFb.River.Y);
             float bLen = rawBias.Length();
             Vector2 curBias = bLen > 1e-3f ? rawBias / bLen : new Vector2(0.70710678f, -0.70710678f);
-            if (needObs || !a.FlowSolved || Vector2.Dot(curBias, a.FlowSolvedBias) < 0.96f)
+            if (commitObs || !a.FlowSolved || Vector2.Dot(curBias, a.FlowSolvedBias) < 0.96f)
                 VkFluidSolveChannelFlow(cl, s, c, a.CurrentUboOffset, blockBytes, curBias);
         }
 
@@ -1401,14 +1492,16 @@ public sealed unsafe partial class AlloyRenderer
             -(2f * ox / safeSpan + 1f), -(2f * oy / safeSpan + 1f), -zBot / dz, 1f);
     }
 
-    /// <summary>Capture true 3D waterline obstacles: (1) authored water elevations into <c>s.WaterDep</c>,
+    /// <summary>Commit true 3D waterline obstacles: (1) authored water elevations into <c>s.WaterDep</c>,
     /// (2) waterline-clipped, alpha-tested solid seabed and low shores into <c>s.SolidDep</c> (discarding overhead
-    /// overhangs like bowsprits, sails, yardarms, bridge decks, pier planks, canopies, and roofs), (3) exact 3D
-    /// triangle-plane waterline intersections via verified Rust into <c>s.WallSlice</c> (capturing strictly vertical
-    /// quay walls, ship hulls, bridge piers, and pilings without 2.5D projection), and (4) <c>cx_flobs_cs</c> to
-    /// bake <c>s.Obstacle</c>.</summary>
+    /// overhangs like bowsprits, sails, yardarms, bridge decks, pier planks, canopies, and roofs), (3) upload the
+    /// prepared 3D waterline wall slice <c>s.WallSliceBytes</c> into <c>s.WallSlice</c>, and (4) <c>cx_flobs_cs</c>
+    /// to bake <c>s.Obstacle</c>.</summary>
     private static void VkFluidCaptureObstacle(VkBackend vk, CommandList cl, VkFluidWaterState s, VkColourState c,
                                                float obsOx, float obsOy, float obsSpan, float obsZBot, float obsZTop,
+                                               int nOpaque, int nSolid, int nTotal,
+                                               ReadOnlySpan<int> opaqueFmtCount, ReadOnlySpan<int> cutoutFmtCount,
+                                               ReadOnlySpan<int> waterFmtCount,
                                                long curUboOff, int blockBytes, ExtenderLog log)
     {
         if (s.ObsCs == null || s.SolidDep.IsNull || s.WaterDep.IsNull || s.WallSlice.IsNull || s.Obstacle.IsNull || MeshArena.VkEbo.IsNull) return;
@@ -1442,23 +1535,6 @@ public sealed unsafe partial class AlloyRenderer
                 }
             }
         }
-
-        float minX = obsOx - 1f, maxX = obsOx + obsSpan + 1f;
-        float minY = obsOy - 1f, maxY = obsOy + obsSpan + 1f;
-        int nOpaque = 0;
-        Span<int> opaqueFmtCount = stackalloc int[MeshArena.Formats];
-        VkFluidCollectObsRange(s, _clsStart[(int)AlloyClass.Opaque], _clsEnd[(int)AlloyClass.Opaque],
-                               waterPass: false, isCutout: false, minX, maxX, minY, maxY, ref nOpaque, opaqueFmtCount);
-
-        int nSolid = nOpaque;
-        Span<int> cutoutFmtCount = stackalloc int[MeshArena.Formats];
-        VkFluidCollectObsRange(s, _clsStart[(int)AlloyClass.Cutout], _clsEnd[(int)AlloyClass.Cutout],
-                               waterPass: false, isCutout: true, minX, maxX, minY, maxY, ref nSolid, cutoutFmtCount);
-
-        int nTotal = nSolid;
-        Span<int> waterFmtCount = stackalloc int[MeshArena.Formats];
-        VkFluidCollectObsRange(s, _clsStart[(int)AlloyClass.Water], _clsEnd[(int)AlloyClass.Water],
-                               waterPass: true, isCutout: false, minX, maxX, minY, maxY, ref nTotal, waterFmtCount);
 
         bool drawOk = false;
         Span<int> opaqueFmtStart = stackalloc int[MeshArena.Formats];
@@ -1531,8 +1607,8 @@ public sealed unsafe partial class AlloyRenderer
                                                     drawOk && useWaterlineSolid && nSolid > nOpaque, cutoutFmtStart, cutoutFmtCount,
                                                     s.SolidDep);
 
-        // 3. Slice 3D solid triangles against active water elevation bands in verified Rust -> s.WallSlice.
-        if (!VkFluidSliceWaterlineWalls(vk, s, nSolid, obsOx, obsOy, obsSpan, obsSize))
+        // 3. Upload the prepared 3D waterline wall slice mask into s.WallSlice.
+        if (!vk.Upload(s.WallSlice, 0, 0, s.WallSliceBytes))
             retryNextFrame = true;
 
         cl.ReadImages([s.SolidDep, s.WaterDep, s.WallSlice]);
@@ -1543,7 +1619,10 @@ public sealed unsafe partial class AlloyRenderer
         VkFluidBindCompute(cl, s.ObsCs, s, c, curUboOff, blockBytes, default, s.Obstacle);
         cl.Dispatch(obsGroups, obsGroups);
         cl.ReadImages([s.Obstacle]);
-        s.Area.Current.ObsCaptured = true;
+        ref VkFluidArea a = ref s.Area.Current;
+        a.ObsCaptured = true;
+        float safeSpan = MathF.Max(obsSpan, 0.1f);
+        a.CapturedObsBounds = new Vector4(obsOx, obsOy, safeSpan, 1f / safeSpan);
 
         // 5. Wet-only screened-Poisson wave diffraction over openness (erases angular corner shadows
         //    and lets open-harbor swells diffract smoothly into docked boat slips without wall leaks).
@@ -1629,102 +1708,32 @@ public sealed unsafe partial class AlloyRenderer
         public int Compare(SliceWork a, SliceWork b) => a.Range.CompareTo(b.Range);
     }
 
-    /// <summary>Merge cached area water boxes into distinct elevation bands and supercover-rasterize every
-    /// 3D solid triangle crossing each band's waterline plane into <c>s.WallSlice</c> via verified Rust.
-    /// Groups surviving waterline-crossing parts by mesh range and reads the coarsest available LOD once per
-    /// unique range so recentering the obstacle clipmap in dense areas never copies full LOD0 per instance.</summary>
-    private static bool VkFluidSliceWaterlineWalls(VkBackend vk, VkFluidWaterState s, int nSolid,
-                                                   float obsOx, float obsOy, float obsSpan, int obsSize)
+    private static void EnsureSegCap(ref CxFluidWaterWallSegment[] pool, int needed)
     {
-        int needBytes = obsSize * obsSize;
-        if (s.WallSliceBytes.Length != needBytes)
-            s.WallSliceBytes = new byte[needBytes];
-        else
-            Array.Clear(s.WallSliceBytes);
-
-        int bandCount = BuildWaterSliceBands(s, obsOx, obsOy, obsSpan);
-        if (bandCount > 0 && nSolid > 0)
-        {
-            ReadOnlySpan<CxFluidWaterSliceBand> bands = s.WallSliceBands.AsSpan(0, bandCount);
-            float bandMinZ = float.MaxValue, bandMaxZ = float.MinValue;
-            for (int b = 0; b < bandCount; b++)
-            {
-                if (bands[b].WaterZ < bandMinZ) bandMinZ = bands[b].WaterZ;
-                if (bands[b].WaterZ > bandMaxZ) bandMaxZ = bands[b].WaterZ;
-            }
-            float zLo = bandMinZ - 0.10f;
-            float zHi = bandMaxZ + 0.15f;
-
-            int workN = 0;
-            for (int i = 0; i < nSolid; i++)
-            {
-                if (s.ObsSliceEligible[i] == 0) continue;
-                int slot = s.ObsSlotList[i];
-                int part = _oDbPart[slot];
-                if (!SceneDb.Parts.LiveAt(part)) continue;
-                ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[part];
-                int recipe = _oDbRecipe[slot];
-                if (VkFluidTryPartWorldSphere(recipe, in pw, out Vector3 center, out float rad)
-                    && (center.Z + rad < zLo || center.Z - rad > zHi))
-                    continue;
-                int range = DrawRecipe.Range(recipe);
-                if (range <= 0) continue;
-                bool rigid = (DrawRecipe.Flags(recipe) & (RecipeFlag.Dangly | RecipeFlag.AnimMesh | RecipeFlag.Skinned)) == 0;
-                if (rigid && MeshArena.Bounds(range, out Vector3 lo, out Vector3 hi, out _, out _)
-                    && !MaySliceWater(lo, hi, in pw, bands))
-                    continue;
-                if (workN >= s.SliceWorkScratch.Length)
-                    Array.Resize(ref s.SliceWorkScratch, Math.Max(64, s.SliceWorkScratch.Length * 2));
-                s.SliceWorkScratch[workN++] = new SliceWork { Range = range, Part = part };
-            }
-
-            if (workN > 1)
-                Array.Sort(s.SliceWorkScratch, 0, workN, SliceWorkComparer.Instance);
-
-            int lastRange = -1;
-            bool rangeOk = false;
-            int sf = 0, vc = 0, ic = 0;
-            for (int i = 0; i < workN; i++)
-            {
-                int range = s.SliceWorkScratch[i].Range;
-                if (range != lastRange)
-                {
-                    lastRange = range;
-                    rangeOk = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out sf, out vc,
-                                                        ref s.MirrorIdxScratch, out ic, coarsestLod: true, positionsOnly: true);
-                }
-                if (!rangeOk) continue;
-                ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[s.SliceWorkScratch[i].Part];
-                RustHost.FluidWaterSliceMesh(
-                    s.MirrorVertScratch.AsSpan(0, vc * sf), sf, vc,
-                    s.MirrorIdxScratch.AsSpan(0, ic), in pw, bands,
-                    obsOx, obsOy, obsSpan, obsSize, s.WallSliceBytes);
-            }
-        }
-        return vk.Upload(s.WallSlice, 0, 0, s.WallSliceBytes);
+        if (pool.Length >= needed) return;
+        int cap = Math.Max(256, pool.Length * 2);
+        while (cap < needed) cap *= 2;
+        Array.Resize(ref pool, cap);
     }
 
-    /// <summary>Merge horizontal area water boxes overlapping the obstacle capture window into distinct water
-    /// elevation bands (within 0.15 m Z tolerance), falling back to a single reference band if no boxes exist.</summary>
-    private static int BuildWaterSliceBands(VkFluidWaterState s, float obsOx, float obsOy, float obsSpan)
+    /// <summary>Merge all horizontal area water boxes into distinct area-wide elevation bands (within 0.15 m Z tolerance)
+    /// and compute a deterministic signature so the two-level static waterline segment cache stays valid across clipmap recenters.</summary>
+    private static int BuildAreaWaterSliceBands(VkFluidWaterState s, out ulong bandsHash)
     {
         const int MaxBands = 32;
-        if (s.WallSliceBands.Length < MaxBands)
-            s.WallSliceBands = new CxFluidWaterSliceBand[MaxBands];
+        if (s.AreaWaterBands.Length < MaxBands)
+            s.AreaWaterBands = new CxFluidWaterSliceBand[MaxBands];
         int count = 0;
-        float obsMaxX = obsOx + obsSpan;
-        float obsMaxY = obsOy + obsSpan;
         int boxN = s.Area.Current.WaterBoxCount;
         FluidWaterBox[] boxes = s.WaterBoxScratch;
         for (int i = 0; i < boxN && i < boxes.Length; i++)
         {
             ref readonly FluidWaterBox b = ref boxes[i];
             if (!float.IsFinite(b.MinX + b.MaxX + b.MinY + b.MaxY + b.WaterZ)) continue;
-            if (b.MaxX < obsOx || b.MinX > obsMaxX || b.MaxY < obsOy || b.MinY > obsMaxY) continue;
             int merged = -1;
             for (int k = 0; k < count; k++)
             {
-                if (MathF.Abs(s.WallSliceBands[k].WaterZ - b.WaterZ) <= 0.15f)
+                if (MathF.Abs(s.AreaWaterBands[k].WaterZ - b.WaterZ) <= 0.15f)
                 {
                     merged = k;
                     break;
@@ -1732,7 +1741,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             if (merged >= 0)
             {
-                ref CxFluidWaterSliceBand dst = ref s.WallSliceBands[merged];
+                ref CxFluidWaterSliceBand dst = ref s.AreaWaterBands[merged];
                 if (b.MinX < dst.MinX) dst.MinX = b.MinX;
                 if (b.MaxX > dst.MaxX) dst.MaxX = b.MaxX;
                 if (b.MinY < dst.MinY) dst.MinY = b.MinY;
@@ -1740,7 +1749,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             else if (count < MaxBands)
             {
-                s.WallSliceBands[count++] = new CxFluidWaterSliceBand
+                s.AreaWaterBands[count++] = new CxFluidWaterSliceBand
                 {
                     MinX = b.MinX,
                     MaxX = b.MaxX,
@@ -1752,28 +1761,476 @@ public sealed unsafe partial class AlloyRenderer
         }
         if (count == 0)
         {
-            s.WallSliceBands[0] = new CxFluidWaterSliceBand
+            s.AreaWaterBands[0] = new CxFluidWaterSliceBand
             {
-                MinX = obsOx,
-                MaxX = obsMaxX,
-                MinY = obsOy,
-                MaxY = obsMaxY,
+                MinX = -1e5f,
+                MaxX = 1e5f,
+                MinY = -1e5f,
+                MaxY = 1e5f,
                 WaterZ = FluidWater.ReferenceWaterZ,
             };
             count = 1;
         }
+        ulong h = FluidSigMix(14695981039346656037UL, (uint)count);
+        for (int k = 0; k < count; k++)
+        {
+            ref readonly CxFluidWaterSliceBand b = ref s.AreaWaterBands[k];
+            h = FluidSigMix(h, (uint)(int)MathF.Round(b.WaterZ * 1000f));
+            h = FluidSigMix(h, (uint)(int)MathF.Round(Math.Clamp(b.MinX, -1e5f, 1e5f) * 10f));
+            h = FluidSigMix(h, (uint)(int)MathF.Round(Math.Clamp(b.MaxX, -1e5f, 1e5f) * 10f));
+            h = FluidSigMix(h, (uint)(int)MathF.Round(Math.Clamp(b.MinY, -1e5f, 1e5f) * 10f));
+            h = FluidSigMix(h, (uint)(int)MathF.Round(Math.Clamp(b.MaxY, -1e5f, 1e5f) * 10f));
+        }
+        bandsHash = h;
         return count;
     }
 
-    /// <summary>Collect world-scene parts from <c>_order[from..to)</c> overlapping the obstacle clipmap XY box.</summary>
-    private static void VkFluidCollectObsRange(VkFluidWaterState s, int from, int to, bool waterPass, bool isCutout,
-                                               float minX, float maxX, float minY, float maxY,
-                                               ref int n, Span<int> fmtCount)
+    /// <summary>Ensure the two-level waterline segment cache matches the current area geometry and water bands.</summary>
+    private static void VkFluidEnsureWallCache(VkFluidWaterState s, ulong bandsHash)
+    {
+        ref VkFluidArea a = ref s.Area.Current;
+        ulong sig = FluidSigMix(14695981039346656037UL, a.SubdivSig);
+        sig = FluidSigMix(sig, bandsHash);
+        sig = FluidSigMix(sig, (uint)StaticDbSetGen);
+        sig = FluidSigMix(sig, (uint)StaticBoxGen);
+        if (sig == 0) sig = 1;
+        if (a.WallCacheSig == sig) return;
+        VkFluidClearWallCaches(s);
+        a.WallCacheSig = sig;
+    }
+
+    /// <summary>Prepare <c>s.WallSliceBytes</c> for the current obstacle window using a two-level area segment cache:
+    /// Level 1 deduplicates upright local mesh slices by <c>(range, rangeSig, localZMm, m10Mm)</c>, and Level 2 caches
+    /// static parts' world 2D waterline segments per area so subsequent clipmap recenters only call
+    /// <see cref="RustHost.FluidWaterRasterizeSegments"/>. When <paramref name="useBudget"/> is true, cold static
+    /// extraction pauses after <see cref="FluidWallColdBudgetMs"/> and sets <paramref name="complete"/> false so the
+    /// live obstacle map stays active with zero frame hitch until the cold queue drains.</summary>
+    private static void VkFluidPrepareWallSlice(VkFluidWaterState s, int nSolid,
+                                                float obsOx, float obsOy, float obsSpan, int obsSize,
+                                                bool useBudget, out bool complete)
+    {
+        complete = true;
+        int needBytes = obsSize * obsSize;
+        int bandCount = BuildAreaWaterSliceBands(s, out ulong bandsHash);
+        VkFluidEnsureWallCache(s, bandsHash);
+
+        if (bandCount <= 0 || nSolid <= 0)
+        {
+            if (s.WallSliceBytes.Length != needBytes) s.WallSliceBytes = new byte[needBytes];
+            else Array.Clear(s.WallSliceBytes);
+            return;
+        }
+
+        ReadOnlySpan<CxFluidWaterSliceBand> bands = s.AreaWaterBands.AsSpan(0, bandCount);
+        float bandMinZ = float.MaxValue, bandMaxZ = float.MinValue;
+        for (int b = 0; b < bandCount; b++)
+        {
+            if (bands[b].WaterZ < bandMinZ) bandMinZ = bands[b].WaterZ;
+            if (bands[b].WaterZ > bandMaxZ) bandMaxZ = bands[b].WaterZ;
+        }
+        float zLo = bandMinZ - 0.10f;
+        float zHi = bandMaxZ + 0.15f;
+
+        int warmN = 0, coldN = 0, dynN = 0;
+        for (int i = 0; i < nSolid; i++)
+        {
+            if (s.ObsSliceEligible[i] == 0) continue;
+            int slot = s.ObsSlotList[i];
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part)) continue;
+            if (s.ObsStaticRigid[i] != 0 && s.WorldPartMap.TryGetValue(part, out SegSlice cachedSlice))
+            {
+                if (cachedSlice.Count > 0)
+                {
+                    if (warmN >= s.WarmSliceScratch.Length)
+                        Array.Resize(ref s.WarmSliceScratch, Math.Max(64, s.WarmSliceScratch.Length * 2));
+                    s.WarmSliceScratch[warmN++] = cachedSlice;
+                }
+                continue;
+            }
+            ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[part];
+            int recipe = _oDbRecipe[slot];
+            if (VkFluidTryPartWorldSphere(recipe, in pw, out Vector3 center, out float rad)
+                && (center.Z + rad < zLo || center.Z - rad > zHi))
+            {
+                if (s.ObsStaticRigid[i] != 0) s.WorldPartMap[part] = default;
+                continue;
+            }
+            int range = DrawRecipe.Range(recipe);
+            if (range <= 0) continue;
+            bool rigid = (DrawRecipe.Flags(recipe) & (RecipeFlag.Dangly | RecipeFlag.AnimMesh | RecipeFlag.Skinned)) == 0;
+            if (rigid && MeshArena.Bounds(range, out Vector3 lo, out Vector3 hi, out _, out _)
+                && !MaySliceWater(lo, hi, in pw, bands))
+            {
+                if (s.ObsStaticRigid[i] != 0) s.WorldPartMap[part] = default;
+                continue;
+            }
+            if (s.ObsStaticRigid[i] != 0)
+            {
+                if (coldN >= s.SliceWorkScratch.Length)
+                    Array.Resize(ref s.SliceWorkScratch, Math.Max(64, s.SliceWorkScratch.Length * 2));
+                s.SliceWorkScratch[coldN++] = new SliceWork { Range = range, Part = part };
+            }
+            else
+            {
+                if (dynN >= s.DynSliceScratch.Length)
+                    Array.Resize(ref s.DynSliceScratch, Math.Max(32, s.DynSliceScratch.Length * 2));
+                s.DynSliceScratch[dynN++] = new SliceWork { Range = range, Part = part };
+            }
+        }
+
+        if (coldN > 0)
+        {
+            if (coldN > 1)
+                Array.Sort(s.SliceWorkScratch, 0, coldN, SliceWorkComparer.Instance);
+
+            long deadlineTicks = useBudget
+                ? Stopwatch.GetTimestamp() + Math.Max(1L, (long)(Stopwatch.Frequency * (FluidWallColdBudgetMs / 1000.0)))
+                : long.MaxValue;
+            int lastRange = -1;
+            bool rangeOk = false;
+            int sf = 0, vc = 0, ic = 0;
+            ref VkFluidArea a = ref s.Area.Current;
+
+            for (int i = 0; i < coldN; i++)
+            {
+                if (useBudget && i > 0 && Stopwatch.GetTimestamp() >= deadlineTicks)
+                {
+                    complete = false;
+                    break;
+                }
+                int range = s.SliceWorkScratch[i].Range;
+                int part = s.SliceWorkScratch[i].Part;
+                ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[part];
+                ulong rangeSig = MeshArena.SigOf(range);
+                int worldStart = a.WorldSegUsed;
+                bool partExtracted = true;
+
+                bool upright = pw.M13 == 0f && pw.M23 == 0f && pw.M33 > 1e-4f && pw.M33 < 1e4f
+                            && float.IsFinite(pw.M33) && float.IsFinite(pw.M43);
+                if (upright)
+                {
+                    bool hasBounds = MeshArena.Bounds(range, out Vector3 bLo, out Vector3 bHi, out _, out _);
+                    int m10Mm = (int)MathF.Round(pw.M33 * 1000f);
+                    for (int b = 0; b < bandCount; b++)
+                    {
+                        ref readonly CxFluidWaterSliceBand band = ref bands[b];
+                        if (hasBounds && !MaySliceWater(bLo, bHi, in pw, bands.Slice(b, 1)))
+                            continue;
+                        float zSlice = band.WaterZ + 0.02f;
+                        float localZSlice = (zSlice - pw.M43) / pw.M33;
+                        float localWaterZ = (band.WaterZ - pw.M43) / pw.M33;
+                        if (!float.IsFinite(localZSlice) || !float.IsFinite(localWaterZ)
+                            || MathF.Abs(localZSlice) > 1e4f)
+                        {
+                            partExtracted = false;
+                            break;
+                        }
+                        var key = new LocalSliceKey(range, rangeSig, (int)MathF.Round(localZSlice * 1000f), m10Mm);
+                        if (!s.LocalSegMap.TryGetValue(key, out SegSlice localSlice))
+                        {
+                            if (range != lastRange)
+                            {
+                                lastRange = range;
+                                rangeOk = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out sf, out vc,
+                                                                    ref s.MirrorIdxScratch, out ic, coarsestLod: true, positionsOnly: true);
+                            }
+                            if (!rangeOk)
+                            {
+                                partExtracted = false;
+                                break;
+                            }
+                            int maxLocal = Math.Max(64, ic / 3);
+                            EnsureSegCap(ref s.SegExtractScratch, maxLocal);
+                            int nLoc = RustHost.FluidWaterExtractLocalSegments(
+                                s.MirrorVertScratch.AsSpan(0, vc * sf), sf, vc,
+                                s.MirrorIdxScratch.AsSpan(0, ic),
+                                localZSlice, localWaterZ, pw.M33,
+                                s.SegExtractScratch.AsSpan(0, maxLocal));
+                            if (nLoc > 0)
+                            {
+                                int locStart = a.LocalSegUsed;
+                                EnsureSegCap(ref s.LocalSegPool, locStart + nLoc);
+                                s.SegExtractScratch.AsSpan(0, nLoc).CopyTo(s.LocalSegPool.AsSpan(locStart, nLoc));
+                                a.LocalSegUsed = locStart + nLoc;
+                                localSlice = new SegSlice(locStart, nLoc);
+                            }
+                            else
+                            {
+                                localSlice = default;
+                            }
+                            s.LocalSegMap[key] = localSlice;
+                        }
+                        if (localSlice.Count > 0)
+                        {
+                            EnsureSegCap(ref s.WorldSegPool, a.WorldSegUsed + localSlice.Count);
+                            int nWld = RustHost.FluidWaterTransformLocalSegments(
+                                s.LocalSegPool.AsSpan(localSlice.Start, localSlice.Count),
+                                in pw, localZSlice, in band,
+                                s.WorldSegPool.AsSpan(a.WorldSegUsed, localSlice.Count));
+                            a.WorldSegUsed += nWld;
+                        }
+                    }
+                }
+                else
+                {
+                    if (range != lastRange)
+                    {
+                        lastRange = range;
+                        rangeOk = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out sf, out vc,
+                                                            ref s.MirrorIdxScratch, out ic, coarsestLod: true, positionsOnly: true);
+                    }
+                    if (!rangeOk)
+                    {
+                        partExtracted = false;
+                    }
+                    else
+                    {
+                        int maxWorld = Math.Max(64, (ic / 3) * bandCount);
+                        EnsureSegCap(ref s.SegExtractScratch, maxWorld);
+                        int nWld = RustHost.FluidWaterExtractWorldSegments(
+                            s.MirrorVertScratch.AsSpan(0, vc * sf), sf, vc,
+                            s.MirrorIdxScratch.AsSpan(0, ic), in pw, bands,
+                            s.SegExtractScratch.AsSpan(0, maxWorld));
+                        if (nWld > 0)
+                        {
+                            EnsureSegCap(ref s.WorldSegPool, a.WorldSegUsed + nWld);
+                            s.SegExtractScratch.AsSpan(0, nWld).CopyTo(s.WorldSegPool.AsSpan(a.WorldSegUsed, nWld));
+                            a.WorldSegUsed += nWld;
+                        }
+                    }
+                }
+
+                if (!partExtracted) continue;
+                var partSlice = new SegSlice(worldStart, a.WorldSegUsed - worldStart);
+                s.WorldPartMap[part] = partSlice;
+                if (partSlice.Count > 0)
+                {
+                    if (warmN >= s.WarmSliceScratch.Length)
+                        Array.Resize(ref s.WarmSliceScratch, Math.Max(64, s.WarmSliceScratch.Length * 2));
+                    s.WarmSliceScratch[warmN++] = partSlice;
+                }
+            }
+        }
+
+        if (!complete) return;
+
+        if (s.WallSliceBytes.Length != needBytes)
+            s.WallSliceBytes = new byte[needBytes];
+        else
+            Array.Clear(s.WallSliceBytes);
+
+        for (int w = 0; w < warmN; w++)
+        {
+            SegSlice sl = s.WarmSliceScratch[w];
+            RustHost.FluidWaterRasterizeSegments(
+                s.WorldSegPool.AsSpan(sl.Start, sl.Count),
+                obsOx, obsOy, obsSpan, obsSize, s.WallSliceBytes);
+        }
+
+        if (dynN > 0)
+        {
+            if (dynN > 1)
+                Array.Sort(s.DynSliceScratch, 0, dynN, SliceWorkComparer.Instance);
+            int lastRange = -1;
+            bool rangeOk = false;
+            int sf = 0, vc = 0, ic = 0;
+            for (int i = 0; i < dynN; i++)
+            {
+                int range = s.DynSliceScratch[i].Range;
+                if (range != lastRange)
+                {
+                    lastRange = range;
+                    rangeOk = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out sf, out vc,
+                                                        ref s.MirrorIdxScratch, out ic, coarsestLod: true, positionsOnly: true);
+                }
+                if (!rangeOk) continue;
+                ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[s.DynSliceScratch[i].Part];
+                RustHost.FluidWaterSliceMesh(
+                    s.MirrorVertScratch.AsSpan(0, vc * sf), sf, vc,
+                    s.MirrorIdxScratch.AsSpan(0, ic), in pw, bands,
+                    obsOx, obsOy, obsSpan, obsSize, s.WallSliceBytes);
+            }
+        }
+    }
+
+    /// <summary>Append one obstacle draw entry to the per-capture scratch arrays.</summary>
+    private static void VkFluidAppendObsDraw(VkFluidWaterState s, int slot, int fmt, bool isCutout,
+                                             byte sliceEligible, byte staticRigid,
+                                             int idxCount, nint off, int baseVert,
+                                             ref int n, Span<int> fmtCount)
+    {
+        if (n >= s.ObsSlotList.Length)
+        {
+            int cap = Math.Max(64, s.ObsSlotList.Length * 2);
+            Array.Resize(ref s.ObsSlotList, cap);
+            Array.Resize(ref s.ObsFmt, cap);
+            Array.Resize(ref s.ObsCutout, cap);
+            Array.Resize(ref s.ObsSliceEligible, cap);
+            Array.Resize(ref s.ObsStaticRigid, cap);
+            Array.Resize(ref s.ObsCount, cap);
+            Array.Resize(ref s.ObsFirst, cap);
+            Array.Resize(ref s.ObsBase, cap);
+        }
+        s.ObsSlotList[n] = slot;
+        s.ObsFmt[n] = (byte)fmt;
+        s.ObsCutout[n] = isCutout ? (byte)1 : (byte)0;
+        s.ObsSliceEligible[n] = sliceEligible;
+        s.ObsStaticRigid[n] = staticRigid;
+        s.ObsCount[n] = idxCount;
+        s.ObsFirst[n] = (int)((long)off / sizeof(ushort));
+        s.ObsBase[n] = baseVert;
+        fmtCount[fmt]++;
+        n++;
+    }
+
+    /// <summary>Build the compact area-wide static obstacle candidate list once per <see cref="StaticDbSetGen"/>
+    /// so obstacle clipmap recenters scan sequential candidate structs instead of walking all 14k+ scene parts.</summary>
+    private static void VkFluidEnsureObsStaticCands(VkFluidWaterState s)
+    {
+        ref VkFluidArea a = ref s.Area.Current;
+        if (a.ObsCandBuilt && a.ObsCandGen == StaticDbSetGen && a.ObsCandBoxGen == StaticBoxGen)
+            return;
+        int n = 0;
+        VkFluidAppendStaticCandRange(s, _clsStart[(int)AlloyClass.Opaque], _clsEnd[(int)AlloyClass.Opaque],
+                                     waterPass: false, isCutout: false, ref n);
+        a.ObsCandOpaqueEnd = n;
+        VkFluidAppendStaticCandRange(s, _clsStart[(int)AlloyClass.Cutout], _clsEnd[(int)AlloyClass.Cutout],
+                                     waterPass: false, isCutout: true, ref n);
+        a.ObsCandCutoutEnd = n;
+        VkFluidAppendStaticCandRange(s, _clsStart[(int)AlloyClass.Water], _clsEnd[(int)AlloyClass.Water],
+                                     waterPass: true, isCutout: false, ref n);
+        a.ObsCandWaterEnd = n;
+        a.ObsCandGen = StaticDbSetGen;
+        a.ObsCandBoxGen = StaticBoxGen;
+        a.ObsCandBuilt = true;
+    }
+
+    private static void VkFluidAppendStaticCandRange(VkFluidWaterState s, int from, int to,
+                                                     bool waterPass, bool isCutout, ref int n)
     {
         for (int k = from; k < to; k++)
         {
             int slot = _order[k];
             if (_oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
+            int recipe = _oDbRecipe[slot];
+            if (waterPass)
+            {
+                if (!VkWaterShedsCover(_oCls[slot], _oDst[slot])) continue;
+                if (ContentPrograms.IsWaterWanted(DrawRecipe.Feat(recipe))) continue;
+            }
+            int part = _oDbPart[slot];
+            if (!SceneDb.Parts.LiveAt(part) || SceneDb.PartMerged[part]) continue;
+            DbId obj = SceneDb.PartObj[part];
+            if (!SceneDb.Objects.Valid(obj)) continue;
+            int o = obj.Index;
+            ObjFlag flags = SceneDb.ObjFlags[o];
+            if ((flags & ObjFlag.Static) == 0
+                || (flags & (ObjFlag.Sky | ObjFlag.Creature | ObjFlag.Gui | ObjFlag.FogTint)) != 0)
+                continue;
+            DbId sc = SceneDb.ObjScene[o];
+            if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
+
+            byte sliceEligible = 0;
+            byte rigid = 0;
+            if (!waterPass)
+            {
+                RecipeFlag rf = DrawRecipe.Flags(recipe);
+                if ((rf & RecipeFlag.Wash) != 0) continue;
+                if (((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0) continue;
+                sliceEligible = (!isCutout || (rf & (RecipeFlag.Coverage | RecipeFlag.TwoSided)) == 0) ? (byte)1 : (byte)0;
+                rigid = (rf & (RecipeFlag.Dangly | RecipeFlag.AnimMesh | RecipeFlag.Skinned)) == 0 ? (byte)1 : (byte)0;
+            }
+
+            int range = DrawRecipe.Range(recipe);
+            if (range < 0) continue;
+            int fmt = (int)MeshArena.FormatOf(range);
+            if ((uint)fmt >= MeshArena.Formats) continue;
+
+            float cx = 0f, cy = 0f, cz = 0f, rad = -1f;
+            if (VkFluidTryPartWorldSphere(recipe, in SceneDb.PartWorld[part], out Vector3 center, out float r))
+            {
+                cx = center.X; cy = center.Y; cz = center.Z; rad = r;
+            }
+            else
+            {
+                Vector4 objSph = SceneDb.ObjSphere[o];
+                if (objSph.W > 0f) { cx = objSph.X; cy = objSph.Y; cz = objSph.Z; rad = objSph.W; }
+            }
+
+            if (n >= s.ObsStaticCands.Length)
+                Array.Resize(ref s.ObsStaticCands, Math.Max(128, s.ObsStaticCands.Length * 2));
+            s.ObsStaticCands[n++] = new ObsStaticCand
+            {
+                Slot = slot, Part = part, Recipe = recipe, Obj = o, Range = range,
+                Cx = cx, Cy = cy, Cz = cz, Rad = rad,
+                Fmt = (byte)fmt, SliceEligible = sliceEligible, Rigid = rigid,
+            };
+        }
+    }
+
+    /// <summary>Collect static (via cached <c>ObsStaticCands</c>) and dynamic (via <c>_dynList</c>) world obstacle
+    /// parts overlapping the 128 m obstacle clipmap XY box across Opaque, Cutout, and Water classes.</summary>
+    private static void VkFluidCollectObsWindow(VkFluidWaterState s, float minX, float maxX, float minY, float maxY,
+                                                out int nOpaque, out int nSolid, out int nTotal,
+                                                Span<int> opaqueFmtCount, Span<int> cutoutFmtCount, Span<int> waterFmtCount)
+    {
+        VkFluidEnsureObsStaticCands(s);
+        ref readonly VkFluidArea a = ref s.Area.Current;
+        int n = 0;
+
+        VkFluidCollectStaticCandSlice(s, 0, a.ObsCandOpaqueEnd, isCutout: false, minX, maxX, minY, maxY, ref n, opaqueFmtCount);
+        VkFluidCollectDynObsClass(s, AlloyClass.Opaque, waterPass: false, isCutout: false, minX, maxX, minY, maxY, ref n, opaqueFmtCount);
+        nOpaque = n;
+
+        VkFluidCollectStaticCandSlice(s, a.ObsCandOpaqueEnd, a.ObsCandCutoutEnd, isCutout: true, minX, maxX, minY, maxY, ref n, cutoutFmtCount);
+        VkFluidCollectDynObsClass(s, AlloyClass.Cutout, waterPass: false, isCutout: true, minX, maxX, minY, maxY, ref n, cutoutFmtCount);
+        nSolid = n;
+
+        VkFluidCollectStaticCandSlice(s, a.ObsCandCutoutEnd, a.ObsCandWaterEnd, isCutout: false, minX, maxX, minY, maxY, ref n, waterFmtCount);
+        VkFluidCollectDynObsClass(s, AlloyClass.Water, waterPass: true, isCutout: false, minX, maxX, minY, maxY, ref n, waterFmtCount);
+        nTotal = n;
+    }
+
+    private static void VkFluidCollectStaticCandSlice(VkFluidWaterState s, int from, int to, bool isCutout,
+                                                      float minX, float maxX, float minY, float maxY,
+                                                      ref int n, Span<int> fmtCount)
+    {
+        ObsStaticCand[] cands = s.ObsStaticCands;
+        for (int k = from; k < to; k++)
+        {
+            ref readonly ObsStaticCand cand = ref cands[k];
+            if (cand.Rad >= 0f
+                && (cand.Cx + cand.Rad < minX || cand.Cx - cand.Rad > maxX
+                    || cand.Cy + cand.Rad < minY || cand.Cy - cand.Rad > maxY))
+                continue;
+            int slot = cand.Slot;
+            if (_oTri[slot] == IntPtr.Zero || _gate[slot].EnrollGen == 0 || _gate[slot].RecEnroll != _gate[slot].EnrollGen)
+                continue;
+            int part = cand.Part;
+            if (!SceneDb.Parts.LiveAt(part) || !SceneDb.PartEnabled[part] || SceneDb.PartMerged[part] || SceneDb.PartFade[part] <= 0f)
+                continue;
+            int o = cand.Obj;
+            if (!SceneDb.Objects.LiveAt(o) || !SceneDb.ObjVisible[o]) continue;
+            if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
+            if (!MeshArenaDraw.Draw(cand.Range, 0, out int idxCount, out nint off, out int baseVert) || idxCount <= 0) continue;
+            if (MeshArena.VkVbo((MeshArena.Fmt)cand.Fmt).IsNull) continue;
+            VkFluidAppendObsDraw(s, slot, cand.Fmt, isCutout, cand.SliceEligible, cand.Rigid,
+                                 idxCount, off, baseVert, ref n, fmtCount);
+        }
+    }
+
+    private static void VkFluidCollectDynObsClass(VkFluidWaterState s, AlloyClass cls, bool waterPass, bool isCutout,
+                                                  float minX, float maxX, float minY, float maxY,
+                                                  ref int n, Span<int> fmtCount)
+    {
+        byte targetCls = (byte)cls;
+        int[] dyn = _dynList;
+        int dynN = _dynN;
+        for (int k = 0; k < dynN; k++)
+        {
+            int slot = dyn[k];
+            if (_oCls[slot] != targetCls || _oTri[slot] == IntPtr.Zero || !DbSlot(slot)) continue;
             int recipe = _oDbRecipe[slot];
             if (waterPass)
             {
@@ -1787,7 +2244,9 @@ public sealed unsafe partial class AlloyRenderer
             if (!SceneDb.Objects.Valid(obj)) continue;
             int o = obj.Index;
             ObjFlag flags = SceneDb.ObjFlags[o];
-            if (!SceneDb.ObjVisible[o] || (flags & (ObjFlag.Sky | ObjFlag.Creature | ObjFlag.Gui | ObjFlag.FogTint)) != 0) continue;
+            if (!SceneDb.ObjVisible[o]
+                || (flags & (ObjFlag.Static | ObjFlag.Sky | ObjFlag.Creature | ObjFlag.Gui | ObjFlag.FogTint)) != 0)
+                continue;
             DbId sc = SceneDb.ObjScene[o];
             if (!SceneDb.Scenes.Valid(sc) || !SceneDb.SceneIsWorld[sc.Index]) continue;
             if (SceneDb.LodHidden(SceneDb.PartLodTree[part], SceneDb.ObjLodShown[o])) continue;
@@ -1796,10 +2255,8 @@ public sealed unsafe partial class AlloyRenderer
             if (!waterPass)
             {
                 RecipeFlag rf = DrawRecipe.Flags(recipe);
-                // Flat sheet decals / shadow washes and VFX models are never solid 3D water walls.
                 if ((rf & RecipeFlag.Wash) != 0) continue;
                 if (((SceneDb.PartModel[part]?.Classification ?? 0) & HitTest.ClassEffect) != 0) continue;
-                // Slice all Opaque solid geometry plus solid 3D Cutout meshes (excluding alpha foliage/rigging cards).
                 sliceEligible = (!isCutout || (rf & (RecipeFlag.Coverage | RecipeFlag.TwoSided)) == 0) ? (byte)1 : (byte)0;
             }
 
@@ -1822,26 +2279,8 @@ public sealed unsafe partial class AlloyRenderer
             int fmt = (int)MeshArena.FormatOf(range);
             if ((uint)fmt >= MeshArena.Formats || MeshArena.VkVbo((MeshArena.Fmt)fmt).IsNull) continue;
 
-            if (n >= s.ObsSlotList.Length)
-            {
-                int cap = Math.Max(64, s.ObsSlotList.Length * 2);
-                Array.Resize(ref s.ObsSlotList, cap);
-                Array.Resize(ref s.ObsFmt, cap);
-                Array.Resize(ref s.ObsCutout, cap);
-                Array.Resize(ref s.ObsSliceEligible, cap);
-                Array.Resize(ref s.ObsCount, cap);
-                Array.Resize(ref s.ObsFirst, cap);
-                Array.Resize(ref s.ObsBase, cap);
-            }
-            s.ObsSlotList[n] = slot;
-            s.ObsFmt[n] = (byte)fmt;
-            s.ObsCutout[n] = isCutout ? (byte)1 : (byte)0;
-            s.ObsSliceEligible[n] = sliceEligible;
-            s.ObsCount[n] = idxCount;
-            s.ObsFirst[n] = (int)((long)off / sizeof(ushort));
-            s.ObsBase[n] = baseVert;
-            fmtCount[fmt]++;
-            n++;
+            VkFluidAppendObsDraw(s, slot, fmt, isCutout, sliceEligible, staticRigid: 0,
+                                 idxCount, off, baseVert, ref n, fmtCount);
         }
     }
 

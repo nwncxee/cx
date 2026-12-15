@@ -210,7 +210,11 @@ public sealed unsafe partial class AlloyRenderer
     }
 
     private const int StaticCacheBuckets = 5;
-    private const int MaxFastUncachedStatic = 256;
+    private const int MaxFastUncachedStatic = 2048;
+    private const int MaxGpuCullDynCount = 2048;
+    private const int StaticDenyCooldown1 = 120;
+    private const int StaticDenyCooldown2 = 600;
+    private const int StaticDenyPermanent = int.MaxValue;
 
     private static bool IsStaticCacheCandidate(int i, int objIdx, float fade, float objAlpha)
         => _oDbPart[i] >= 0
@@ -225,25 +229,72 @@ public sealed unsafe partial class AlloyRenderer
         && (!FluidWater.HasAnyWet || !FluidWater.IsObjectWet(WetRootObj(objIdx)))
         && ((int)_dData[i].Ext.Ext2.Y >> 4) == 0;
 
+    /// <summary>Escalate a volatile static slot's cache-exclusion backoff (<c>120 -> 600 -> area-permanent</c>)
+    /// so animated/dangly/keyhole static parts stay in the dynamic route instead of repeatedly nuking the static cache.</summary>
+    private static void DemoteStaticSlot(int slot)
+    {
+        int eg = _gate[slot].EnrollGen;
+        if (_batchCache.SkipStaticEnroll[slot] != eg)
+        {
+            _batchCache.SkipStaticEnroll[slot] = eg;
+            _batchCache.SkipStaticStrikes[slot] = 0;
+        }
+        byte strikes = _batchCache.SkipStaticStrikes[slot];
+        if (strikes == 0)
+        {
+            _batchCache.SkipStaticStrikes[slot] = 1;
+            _batchCache.SkipStaticUntil[slot] = _frameSeq + StaticDenyCooldown1;
+        }
+        else if (strikes == 1)
+        {
+            _batchCache.SkipStaticStrikes[slot] = 2;
+            _batchCache.SkipStaticUntil[slot] = _frameSeq + StaticDenyCooldown2;
+        }
+        else
+        {
+            _batchCache.SkipStaticStrikes[slot] = 3;
+            _batchCache.SkipStaticUntil[slot] = StaticDenyPermanent;
+        }
+    }
+
     // When the deny period expires during a recapture, don't admit a still
     // changing part only to invalidate the whole area on its next edit.
     private static bool CoolingStatic(int slot, int owner)
     {
+        int eg = _gate[slot].EnrollGen;
+        if (_batchCache.SkipStaticEnroll[slot] != eg)
+        {
+            _batchCache.SkipStaticEnroll[slot] = eg;
+            _batchCache.SkipStaticUntil[slot] = 0;
+            _batchCache.SkipStaticStrikes[slot] = 0;
+            return false;
+        }
         int until = _batchCache.SkipStaticUntil[slot];
         if (until == 0) return false;
-        if (until > _frameSeq) return true;
+        if (until == StaticDenyPermanent || until > _frameSeq) return true;
         bool changed = _batchCache.TrackMain
             && (SceneDb.Parts.MarkAt(_oDbPart[slot]) > _batchCache.LastPart
                 || SceneDb.Objects.MarkAt(owner) > _batchCache.LastOwner);
-        _batchCache.SkipStaticUntil[slot] = changed ? _frameSeq + StaticDenyCooldown : 0;
-        return changed;
+        if (changed)
+        {
+            DemoteStaticSlot(slot);
+            return true;
+        }
+        _batchCache.SkipStaticUntil[slot] = 0;
+        return false;
     }
 
     private static void NoteUncachedStatic(int slot, ref int count)
     {
         if (count <= MaxFastUncachedStatic)
         {
-            if (count < MaxFastUncachedStatic) _batchCache.UncachedStaticScratch[count] = slot;
+            if (count < MaxFastUncachedStatic)
+            {
+                if (count >= _batchCache.UncachedStaticScratch.Length)
+                    Array.Resize(ref _batchCache.UncachedStaticScratch,
+                                 Math.Min(MaxFastUncachedStatic, Math.Max(256, _batchCache.UncachedStaticScratch.Length * 2)));
+                _batchCache.UncachedStaticScratch[count] = slot;
+            }
             count++;
         }
     }
@@ -256,11 +307,13 @@ public sealed unsafe partial class AlloyRenderer
     private static int RoutePartsForStaticCache(Span<int> staticFrom, Span<int> staticTo,
                                               Span<int> dynFrom, Span<int> dynTo,
                                               out int uncachedStaticCount,
-                                              bool fullAreaStatic = false)
+                                              bool fullAreaStatic = false,
+                                              bool gpuCull = false)
     {
         int nb = 0;
         uncachedStaticCount = 0;
         bool free = OitPass.OrderFree;
+        bool skipDynFrustum = gpuCull && fullAreaStatic && _dynN <= MaxGpuCullDynCount;
         Span<int> sc = stackalloc int[StaticCacheBuckets];
         Span<int> dc = stackalloc int[StaticCacheBuckets];
         for (int c = (int)AlloyClass.Opaque; c <= (int)AlloyClass.Cutout; c++)
@@ -292,7 +345,7 @@ public sealed unsafe partial class AlloyRenderer
                     if (!isStaticObj)
                     {
                         if (nonMover) NoteUncachedStatic(i, ref uncachedStaticCount);
-                        if (!RouteWanted(i)) continue;
+                        if (!skipDynFrustum && !RouteWanted(i)) continue;
                         if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dynDis, out _, out _)) continue;
                         bool dynA2c = c == (int)AlloyClass.Cutout && _oA2c[i];
                         int db = c == (int)AlloyClass.Opaque ? (dynDis ? 1 : 0) : dynA2c ? 4 : (dynDis ? 3 : 2);
@@ -330,7 +383,7 @@ public sealed unsafe partial class AlloyRenderer
                     else
                     {
                         NoteUncachedStatic(i, ref uncachedStaticCount);
-                        if (RouteWanted(i))
+                        if ((skipDynFrustum && (_dynN + uncachedStaticCount) <= MaxGpuCullDynCount) || RouteWanted(i))
                         {
                             int idx = dc[b]++;
                             _batchCache.DynRanks[b][idx] = i;
@@ -409,7 +462,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Still-camera / GPU-cull fast route: skips slots present in <paramref name="c"/>'s verified static
     /// buckets, walking only movers and the tiny set of uncached static slots when <see cref="BatchCacheSlot.UseDynFastRoute"/>
     /// holds, and routing dynamic/unstable slots into <c>_pass[0..dynRouted)</c>.</summary>
-    private static int RoutePartsFromCache(BatchCacheSlot c, Span<int> dynFrom, Span<int> dynTo, out int dynOcCount, bool skipVis = false)
+    private static int RoutePartsFromCache(BatchCacheSlot c, Span<int> dynFrom, Span<int> dynTo,
+                                           out int dynOcCount, bool skipVis = false, bool gpuCull = false)
     {
         int nb = 0;
         bool free = OitPass.OrderFree;
@@ -420,6 +474,9 @@ public sealed unsafe partial class AlloyRenderer
             int dynN = _dynN;
             int[] uc = c.UncachedStaticOc;
             int ucN = c.UncachedStaticOcCount;
+            // When GPU culling is active and Dyn[0..4] is bounded, skip CPU frustum-culling of Dyn[0..4]
+            // so camera pans never shift Static[1..4] offsets or trigger 150-265 KB cull-source re-uploads.
+            bool skipDynFrustum = gpuCull && (dynN + ucN) <= MaxGpuCullDynCount;
             int di = 0, ui = 0, seq = 0;
             for (int cl = (int)AlloyClass.Opaque; cl <= (int)AlloyClass.Cutout; cl++)
             {
@@ -431,7 +488,7 @@ public sealed unsafe partial class AlloyRenderer
                         int slot = dyn[di];
                         if (_orderRank[slot] >= clsEnd) break;
                         int k = seq++;
-                        if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
+                        if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx, skipFrustum: skipDynFrustum)) continue;
                         bool samp = (k & (ChaseEvery - 1)) == 0;
                         long tFade = samp ? FrameZones.Now : 0;
                         if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float _, out float _))
@@ -458,7 +515,7 @@ public sealed unsafe partial class AlloyRenderer
                         else if (uRank < clsEnd) slot = uc[ui++];
                         else break;
                         int k = seq++;
-                        if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx)) continue;
+                        if (!RouteLive(slot, k, out int i, out IntPtr _, out int part, out int objIdx, skipFrustum: skipDynFrustum)) continue;
                         bool samp = (k & (ChaseEvery - 1)) == 0;
                         long tFade = samp ? FrameZones.Now : 0;
                         if (!EvalSolidRoute(i, part, objIdx, free, ref nb, out bool dis, out float _, out float _))
@@ -537,14 +594,15 @@ public sealed unsafe partial class AlloyRenderer
     /// skip a vacated one, and REVOKE a failed identity, so every dereference the frame makes from here on
     /// sits behind one verdict and the staging walk does not re-check. Behind the FRUSTUM GATE too: a slot
     /// this pass cannot see keeps last frame's record untouched (see <see cref="RouteWanted"/>).</summary>
-    private static bool RouteLive(int slot, int k, out int i, out IntPtr tri, out int part, out int objIdx)
+    private static bool RouteLive(int slot, int k, out int i, out IntPtr tri, out int part, out int objIdx,
+                                  bool skipFrustum = false)
     {
         // The Route sample -- taken on the slots the gate rejects, which is the walk's O(world) half
         bool samp = (k & (ChaseEvery - 1)) == 0;
         long t0 = samp ? FrameZones.Now : 0;
         i = slot;
         tri = _oTri[i];
-        if (tri == IntPtr.Zero || !RouteWanted(i))
+        if (tri == IntPtr.Zero || (!skipFrustum && !RouteWanted(i)))
         {
             if (samp) FrameZones.AddSampled(FrameZones.Zone.Route, t0, ChaseEvery);
             part = -1; objIdx = -1;
@@ -1256,8 +1314,6 @@ public sealed unsafe partial class AlloyRenderer
         return check.Ok;
     }
 
-    private const int StaticDenyCooldown = 120;
-
     private struct StaticWatch
     {
         public int Slot, Part;
@@ -1375,7 +1431,7 @@ public sealed unsafe partial class AlloyRenderer
         public int DissolveClock, WetClock, AnimLodGen;
         public long HandlesZeroed, VkTexGen;
         public float Ghost, MirrorZ, LodScale, LodPx1, LodPx2, LodBias;
-        public long BuildPartClock, BuildObjClock;
+        public long BuildPartClock, BuildObjClock, BuildPartRawClock, BuildObjRawClock;
         public Vector3 EyePos, FocusPos, LastEye;
         public readonly CullPlane[] Planes = new CullPlane[6];
         public readonly CullPlane[] LastPlanes = new CullPlane[6];
@@ -1388,8 +1444,10 @@ public sealed unsafe partial class AlloyRenderer
         public StaticWatch[] Watch = Array.Empty<StaticWatch>();
         public ObjWatch[] ObjWatch = Array.Empty<ObjWatch>();
         public int[] StaticOcSlots = Array.Empty<int>();
-        public readonly int[] UncachedStaticOc = new int[MaxFastUncachedStatic];
+        public int[] UncachedStaticOc = new int[256];
         public readonly ulong[] StaticMask = new ulong[(MaxOwned + 63) >> 6];
+        public readonly ulong[] StaticDisMask = new ulong[(MaxOwned + 63) >> 6];
+        public readonly ulong[] StaticObjMask = new ulong[(SceneDb.MaxObjects + 63) >> 6];
         public readonly StaticBucketCache[] Buckets =
         {
             new(), new(), new(), new(), new()
@@ -1400,9 +1458,10 @@ public sealed unsafe partial class AlloyRenderer
     {
         public int PassFrameSeq = -1, PassInFrame, CacheTick, ObjBuildTick;
         public uint MainScene;
+        public ulong MainAreaEpoch;
         public long LastPart, LastOwner;
         public bool TrackMain;
-        public readonly int[] Retrying = new int[MaxFastUncachedStatic];
+        public int[] Retrying = new int[256];
         public readonly BatchCacheSlot[] Slots = { new(), new() };
         public readonly int[][] StaticRanks =
         {
@@ -1414,6 +1473,8 @@ public sealed unsafe partial class AlloyRenderer
         };
         public readonly bool[] StaticA2cDis = new bool[MaxOwned], DynA2cDis = new bool[MaxOwned];
         public readonly int[] SkipStaticUntil = new int[MaxOwned];
+        public readonly byte[] SkipStaticStrikes = new byte[MaxOwned];
+        public readonly int[] SkipStaticEnroll = new int[MaxOwned];
         public readonly StaticWatch[] WatchScratch = new StaticWatch[MaxOwned];
         public ObjWatch[] ObjWatchScratch = new ObjWatch[512];
         public readonly int[] ObjSeenTick = new int[SceneDb.MaxObjects];
@@ -1428,7 +1489,7 @@ public sealed unsafe partial class AlloyRenderer
             }
             return ObjBuildTick;
         }
-        public readonly int[] UncachedStaticScratch = new int[MaxFastUncachedStatic];
+        public int[] UncachedStaticScratch = new int[256];
         public readonly int[] OcSlotScratch = new int[MaxOwned];
         public readonly byte[] DLvlScratch = new byte[MaxOwned];
         public readonly CachedEnrol[] EnrolScratch = new CachedEnrol[MaxOwned];
@@ -1511,34 +1572,46 @@ public sealed unsafe partial class AlloyRenderer
                 : (c.DbSetGen != DbSetGen || c.EnrollGen != _enrollGen || c.VisBuiltAt != _visBuiltAt))
             || c.TexSerial != TexRegistry.InvalidateSerial
             || _texStalePending
-            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.MutateGen
+            || c.HandlesZeroed != HandlesZeroed || c.VkTexGen != VkTextures.WorldMutateGen
             || c.OitOrderFree != OitPass.OrderFree || c.OitDedupes != OitPass.Dedupes
             || c.PrepassFeat != _prepassFeat || c.BlendDepth != _blendDepth || c.Ghost != Renderer.Ghost.V
             || c.Prepass != _depthPrepass || c.DepthEqual != _depthEqual
             || c.BakeEnabled != LightmapBake.Enabled
             || c.NoStaticLights != LightmapBake.NoStaticLights
             || c.ChartArmed != MeshChart.Armed || c.ChartDone != MeshChart.Done || MeshChart.InFlight != 0
-            || c.LodOn != MeshLod.On || c.LodEpoch != MeshArena.LodEpoch
+            || c.LodOn != MeshLod.On || c.LodEpoch != MeshArena.StaticLodEpoch
             || (!c.FullAreaStatic && (c.LodScale != _lodScale
                                       || c.LodPx1 != Lod.Px1.V || c.LodPx2 != Lod.Px2.V || c.LodBias != Lod.Bias.V
                                       || Vector3.DistanceSquared(_eyePos, c.EyePos) > 1e-8f
                                       || !SamePassPlanes(c.Planes, _eyePos))))
             return false;
 
-        bool partMoved = SceneDb.Parts.MarkClock != c.BuildPartClock;
-        bool dissolveChanged = DbKeyhole.DissolveClock != c.DissolveClock;
-        bool objMoved = SceneDb.Objects.MarkClock != c.BuildObjClock;
+        long curStaticPart = SceneDb.Parts.StaticMarkClock;
+        long curStaticObj = SceneDb.Objects.StaticMarkClock;
+        long curRawPart = SceneDb.Parts.MarkClock;
+        long curRawObj = SceneDb.Objects.MarkClock;
+        int curDissolve = DbKeyhole.DissolveClock;
+
+        long partDelta = unchecked(curStaticPart - c.BuildPartClock);
+        long objDelta = unchecked(curStaticObj - c.BuildObjClock);
+        uint disDelta = unchecked((uint)(curDissolve - c.DissolveClock));
+
+        bool partMoved = partDelta != 0;
+        bool partOverflow = (ulong)partDelta > (ulong)DbTable.StaticDirtyRingCap;
+        bool objMoved = objDelta != 0;
+        bool objOverflow = (ulong)objDelta > (ulong)DbTable.StaticDirtyRingCap;
+        bool dissolveChanged = disDelta != 0;
+        bool dissolveOverflow = disDelta > (uint)DbKeyhole.DissolveRingCap;
         bool lodChanged = DbAnim.LodGen != c.AnimLodGen;
         bool wetChanged = FluidWater.HasAnyWet && FluidWater.WetClock != c.WetClock;
         bool unseenAny = Unseen.HasAny;
-        long bPart = c.BuildPartClock, bObj = c.BuildObjClock;
-        int until = _frameSeq + StaticDenyCooldown;
+        long bPartRaw = c.BuildPartRawClock, bObjRaw = c.BuildObjRawClock;
         StaticWatch[] ws = c.Watch;
         int wc = c.WatchCount;
         bool ok = true;
 
         int firstDirty = -1, dirtyTick = 0;
-        if (objMoved || lodChanged || wetChanged || unseenAny)
+        if (lodChanged || wetChanged || unseenAny || objOverflow)
         {
             ObjWatch[] ows = c.ObjWatch;
             int oc = c.ObjWatchCount;
@@ -1548,11 +1621,29 @@ public sealed unsafe partial class AlloyRenderer
                 int o = ow.Obj;
                 bool dirtyObj = !SceneDb.Objects.Valid(ow.ObjId)
                              || (lodChanged && SceneDb.ObjLodShown[o] != ow.LodShown)
-                             || (objMoved && SceneDb.Objects.MarkAt(o) > bObj)
+                             || (objMoved && SceneDb.Objects.MarkAt(o) > bObjRaw)
                              || (wetChanged && FluidWater.IsObjectWet(ow.WetRoot))
                              || (unseenAny && (SceneDb.ObjUnseen[ow.WetRoot].Amount != 0f || SceneDb.ObjUnseen[ow.WetRoot].In));
                 if (!dirtyObj) continue;
                 if (firstDirty < 0) { firstDirty = o; continue; }
+                if (dirtyTick == 0)
+                {
+                    dirtyTick = _batchCache.NextObjectTick();
+                    _batchCache.ObjSeenTick[firstDirty] = dirtyTick;
+                }
+                _batchCache.ObjSeenTick[o] = dirtyTick;
+            }
+        }
+        else if (objMoved)
+        {
+            ulong[] objMask = c.StaticObjMask;
+            for (long seq = unchecked(c.BuildObjClock + 1); seq != unchecked(curStaticObj + 1); seq = unchecked(seq + 1))
+            {
+                int o = SceneDb.Objects.StaticDirtyAt(seq);
+                if ((uint)o >= (uint)SceneDb.MaxObjects || (objMask[o >> 6] & (1UL << (o & 63))) == 0)
+                    continue;
+                if (firstDirty < 0) { firstDirty = o; continue; }
+                if (firstDirty == o && dirtyTick == 0) continue;
                 if (dirtyTick == 0)
                 {
                     dirtyTick = _batchCache.NextObjectTick();
@@ -1569,7 +1660,7 @@ public sealed unsafe partial class AlloyRenderer
             ok = false;
             for (int w = 0; w < wc; w++)
                 if (SceneDb.PartObj[ws[w].Part].Index == firstDirty)
-                    _batchCache.SkipStaticUntil[ws[w].Slot] = until;
+                    DemoteStaticSlot(ws[w].Slot);
         }
         else if (dirtyTick != 0)
         {
@@ -1578,20 +1669,59 @@ public sealed unsafe partial class AlloyRenderer
             {
                 int owner = SceneDb.PartObj[ws[w].Part].Index;
                 if ((uint)owner < (uint)_batchCache.ObjSeenTick.Length && _batchCache.ObjSeenTick[owner] == dirtyTick)
-                    _batchCache.SkipStaticUntil[ws[w].Slot] = until;
+                    DemoteStaticSlot(ws[w].Slot);
             }
         }
 
-        // StaticWatch is sorted by ascending Part index at capture time so MarkAt and PartDissolve stream sequentially.
-        if (partMoved && dissolveChanged)
+        // Fast ring-driven part & dissolve checks avoid scanning 13k+ static parts when only volatile uncached
+        // parts ticked or a handful of roofs toggled; overflow falls back to the sequential StaticWatch scan.
+        if (!partOverflow && !dissolveOverflow)
+        {
+            ulong[] staticMask = c.StaticMask;
+            if (partMoved)
+            {
+                for (long seq = unchecked(c.BuildPartClock + 1); seq != unchecked(curStaticPart + 1); seq = unchecked(seq + 1))
+                {
+                    int p = SceneDb.Parts.StaticDirtyAt(seq);
+                    if ((uint)p >= (uint)SceneDb.MaxParts) continue;
+                    int slot = SceneDb.PartSlot[p];
+                    if ((uint)slot < (uint)MaxOwned && (staticMask[slot >> 6] & (1UL << (slot & 63))) != 0)
+                    {
+                        DemoteStaticSlot(slot);
+                        ok = false;
+                    }
+                }
+            }
+            if (dissolveChanged)
+            {
+                ulong[] disMask = c.StaticDisMask;
+                int baseSeq = c.DissolveClock;
+                for (uint j = 0; j < disDelta; j++)
+                {
+                    int p = DbKeyhole.DissolveRingAt(unchecked(baseSeq + 1 + (int)j));
+                    if ((uint)p >= (uint)SceneDb.MaxParts) continue;
+                    int slot = SceneDb.PartSlot[p];
+                    if ((uint)slot >= (uint)MaxOwned || (staticMask[slot >> 6] & (1UL << (slot & 63))) == 0)
+                        continue;
+                    bool nowLt1 = SceneDb.PartDissolve[p] < 1f;
+                    bool wasLt1 = (disMask[slot >> 6] & (1UL << (slot & 63))) != 0;
+                    if (nowLt1 != wasLt1 && CanCutSlot(slot))
+                    {
+                        DemoteStaticSlot(slot);
+                        ok = false;
+                    }
+                }
+            }
+        }
+        else if (partMoved && dissolveChanged)
         {
             for (int w = 0; w < wc; w++)
             {
                 ref StaticWatch s = ref ws[w];
                 int p = s.Part;
-                if (SceneDb.Parts.MarkAt(p) > bPart || ChangedCut(in s))
+                if (SceneDb.Parts.MarkAt(p) > bPartRaw || ChangedCut(in s))
                 {
-                    _batchCache.SkipStaticUntil[s.Slot] = until;
+                    DemoteStaticSlot(s.Slot);
                     ok = false;
                 }
             }
@@ -1601,9 +1731,9 @@ public sealed unsafe partial class AlloyRenderer
             for (int w = 0; w < wc; w++)
             {
                 ref StaticWatch s = ref ws[w];
-                if (SceneDb.Parts.MarkAt(s.Part) > bPart)
+                if (SceneDb.Parts.MarkAt(s.Part) > bPartRaw)
                 {
-                    _batchCache.SkipStaticUntil[s.Slot] = until;
+                    DemoteStaticSlot(s.Slot);
                     ok = false;
                 }
             }
@@ -1615,10 +1745,21 @@ public sealed unsafe partial class AlloyRenderer
                 ref StaticWatch s = ref ws[w];
                 if (ChangedCut(in s))
                 {
-                    _batchCache.SkipStaticUntil[s.Slot] = until;
+                    DemoteStaticSlot(s.Slot);
                     ok = false;
                 }
             }
+        }
+
+        if (ok)
+        {
+            c.BuildPartClock = curStaticPart;
+            c.BuildObjClock = curStaticObj;
+            c.BuildPartRawClock = curRawPart;
+            c.BuildObjRawClock = curRawObj;
+            c.DissolveClock = curDissolve;
+            if (wetChanged) c.WetClock = FluidWater.WetClock;
+            if (lodChanged) c.AnimLodGen = DbAnim.LodGen;
         }
         return ok;
     }
@@ -2076,7 +2217,7 @@ public sealed unsafe partial class AlloyRenderer
         {
             Span<int> dynFrom = stackalloc int[StaticCacheBuckets];
             Span<int> dynTo = stackalloc int[StaticCacheBuckets];
-            int dynRouted = RoutePartsFromCache(cacheSlot, dynFrom, dynTo, out int dynOcCount, skipVis: tryFastCache);
+            int dynRouted = RoutePartsFromCache(cacheSlot, dynFrom, dynTo, out int dynOcCount, skipVis: tryFastCache, gpuCull: gpuCull);
             if (_stageThreads > 0 && dynRouted >= MinStageParallel)
                 StagePool.Prewake(Math.Min(_stageThreads, StagePool.MaxChunks - 1) + 1);
             _stageDispatch.LastRouted = dynRouted;
@@ -2161,13 +2302,18 @@ public sealed unsafe partial class AlloyRenderer
         if (cacheSlot != null)
         {
             // A preview or reflection must not reset the main scene's deny periods.
-            _batchCache.TrackMain = captureFullArea && _batchCache.MainScene == _dbPassScene.Value;
+            ulong curArea = AreaClock.Epoch;
+            _batchCache.TrackMain = captureFullArea && _batchCache.MainScene == _dbPassScene.Value
+                                 && _batchCache.MainAreaEpoch == curArea;
             if (captureFullArea && !_batchCache.TrackMain)
             {
                 _batchCache.MainScene = _dbPassScene.Value;
+                _batchCache.MainAreaEpoch = curArea;
                 _batchCache.LastPart = SceneDb.Parts.MarkClock;
                 _batchCache.LastOwner = SceneDb.Objects.MarkClock;
                 Array.Clear(_batchCache.SkipStaticUntil);
+                Array.Clear(_batchCache.SkipStaticStrikes);
+                Array.Clear(_batchCache.SkipStaticEnroll);
             }
             cacheSlot.LastEye = _eyePos;
             Array.Copy(_passPlanes, cacheSlot.LastPlanes, 6);
@@ -2180,7 +2326,7 @@ public sealed unsafe partial class AlloyRenderer
         Span<int> dyFrom = stackalloc int[StaticCacheBuckets];
         Span<int> dyTo = stackalloc int[StaticCacheBuckets];
         int uncachedStaticCount = 0;
-        int routed = capturing ? RoutePartsForStaticCache(stFrom, stTo, dyFrom, dyTo, out uncachedStaticCount, captureFullArea) : RouteParts(prepare: false);
+        int routed = capturing ? RoutePartsForStaticCache(stFrom, stTo, dyFrom, dyTo, out uncachedStaticCount, captureFullArea, gpuCull) : RouteParts(prepare: false);
         _stageDispatch.LastRouted = routed;
         FrameZones.Add(FrameZones.Zone.Scan, tScan);
 
@@ -2218,6 +2364,8 @@ public sealed unsafe partial class AlloyRenderer
         int watchN = 0, objWatchN = 0, ocSlotN = 0;
         int objTick = _batchCache.NextObjectTick();
         Array.Clear(cacheSlot!.StaticMask, 0, cacheSlot.StaticMask.Length);
+        Array.Clear(cacheSlot.StaticDisMask, 0, cacheSlot.StaticDisMask.Length);
+        Array.Clear(cacheSlot.StaticObjMask, 0, cacheSlot.StaticObjMask.Length);
         Span<long> cutBy0 = stackalloc long[Counters.CutTermCount];
         for (int b = 0; b < StaticCacheBuckets; b++)
         {
@@ -2242,12 +2390,18 @@ public sealed unsafe partial class AlloyRenderer
                     ref BatchRow row = ref _bRow[k];
                     if (row.Moved || row.Posed || row.Dangly)
                     {
-                        _batchCache.SkipStaticUntil[row.Slot] = _frameSeq + StaticDenyCooldown;
+                        DemoteStaticSlot(row.Slot);
                         captureValid = false;
                     }
                     else if (_gate[row.Slot].TexStale || _recTexStamp[row.Slot] != _stageTexSerial || _recTexStamp[row.Slot] == 0)
                     {
-                        if (pendingRows < MaxFastUncachedStatic) _batchCache.Retrying[pendingRows] = row.Slot;
+                        if (pendingRows < MaxFastUncachedStatic)
+                        {
+                            if (pendingRows >= _batchCache.Retrying.Length)
+                                Array.Resize(ref _batchCache.Retrying,
+                                             Math.Min(MaxFastUncachedStatic, Math.Max(256, _batchCache.Retrying.Length * 2)));
+                            _batchCache.Retrying[pendingRows] = row.Slot;
+                        }
                         pendingRows++;
                         captureValid = false;
                     }
@@ -2259,18 +2413,25 @@ public sealed unsafe partial class AlloyRenderer
                     DbId obj = SceneDb.PartObj[part];
                     int o = obj.Index;
                     _batchCache.DLvlScratch[dlvlN++] = (byte)Math.Clamp(drawnOut, 0, 255);
+                    if (rangeOut > 0) MeshArena.MarkStaticRange(rangeOut);
                     if (chartedOut)
+                    {
+                        int lodRange = MeshChart.RangeOf(MeshChart.DbSlot, rangeOut);
+                        if (lodRange > 0) MeshArena.MarkStaticRange(lodRange);
                         _batchCache.EnrolScratch[enrolN++] = new CachedEnrol { Slot = slot, Range = rangeOut, IdxCount = idxCountOut };
+                    }
+                    bool disLt1 = SceneDb.PartDissolve[part] < 1f;
                     _batchCache.WatchScratch[watchN++] = new StaticWatch
                     {
                         Slot = slot,
                         Part = part,
                         CanCut = CanCutSlot(slot),
-                        DissolveLt1 = SceneDb.PartDissolve[part] < 1f ? (byte)1 : (byte)0,
+                        DissolveLt1 = disLt1 ? (byte)1 : (byte)0,
                     };
                     if (_batchCache.ObjSeenTick[o] != objTick)
                     {
                         _batchCache.ObjSeenTick[o] = objTick;
+                        cacheSlot.StaticObjMask[o >> 6] |= 1UL << (o & 63);
                         if (objWatchN >= _batchCache.ObjWatchScratch.Length)
                             Array.Resize(ref _batchCache.ObjWatchScratch, _batchCache.ObjWatchScratch.Length * 2);
                         _batchCache.ObjWatchScratch[objWatchN++] = new ObjWatch
@@ -2283,6 +2444,7 @@ public sealed unsafe partial class AlloyRenderer
                     }
                     _batchCache.OcSlotScratch[ocSlotN++] = slot;
                     cacheSlot.StaticMask[slot >> 6] |= 1UL << (slot & 63);
+                    if (disLt1) cacheSlot.StaticDisMask[slot >> 6] |= 1UL << (slot & 63);
                     ref Sphere sp = ref _dSph[slot];
                     if (sp.Radius < NeverCull)
                     {
@@ -2330,7 +2492,11 @@ public sealed unsafe partial class AlloyRenderer
         if (captureFullArea && pendingRows > 0 && pendingRows <= MaxFastUncachedStatic
             && uncachedStaticCount <= MaxFastUncachedStatic - pendingRows)
             for (int j = 0; j < pendingRows; j++)
-                _batchCache.SkipStaticUntil[_batchCache.Retrying[j]] = _frameSeq + StaticDenyCooldown;
+            {
+                int rSlot = _batchCache.Retrying[j];
+                _batchCache.SkipStaticEnroll[rSlot] = _gate[rSlot].EnrollGen;
+                _batchCache.SkipStaticUntil[rSlot] = _frameSeq + StaticDenyCooldown1;
+            }
         if (captureValid && MeshChart.Offered == offersBefore && MeshChart.InFlight == 0)
         {
             if (watchN > cacheSlot.Watch.Length)
@@ -2347,6 +2513,8 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.StaticOcCount = ocSlotN;
             if (captureFullArea && uncachedStaticCount <= MaxFastUncachedStatic)
             {
+                if (uncachedStaticCount > cacheSlot.UncachedStaticOc.Length)
+                    cacheSlot.UncachedStaticOc = new int[Math.Min(MaxFastUncachedStatic, Math.Max(256, Math.Max(uncachedStaticCount, cacheSlot.UncachedStaticOc.Length * 2)))];
                 if (uncachedStaticCount > 0)
                     Array.Copy(_batchCache.UncachedStaticScratch, 0, cacheSlot.UncachedStaticOc, 0, uncachedStaticCount);
                 cacheSlot.UncachedStaticOcCount = uncachedStaticCount;
@@ -2357,15 +2525,17 @@ public sealed unsafe partial class AlloyRenderer
                 cacheSlot.UncachedStaticOcCount = 0;
                 cacheSlot.UseDynFastRoute = false;
             }
-            cacheSlot.BuildPartClock = SceneDb.Parts.MarkClock;
-            cacheSlot.BuildObjClock = SceneDb.Objects.MarkClock;
+            cacheSlot.BuildPartClock = SceneDb.Parts.StaticMarkClock;
+            cacheSlot.BuildObjClock = SceneDb.Objects.StaticMarkClock;
+            cacheSlot.BuildPartRawClock = SceneDb.Parts.MarkClock;
+            cacheSlot.BuildObjRawClock = SceneDb.Objects.MarkClock;
             cacheSlot.DissolveClock = DbKeyhole.DissolveClock;
             cacheSlot.WetClock = FluidWater.WetClock;
             cacheSlot.AnimLodGen = DbAnim.LodGen;
             if (captureFullArea)
             {
-                _batchCache.LastPart = cacheSlot.BuildPartClock;
-                _batchCache.LastOwner = cacheSlot.BuildObjClock;
+                _batchCache.LastPart = cacheSlot.BuildPartRawClock;
+                _batchCache.LastOwner = cacheSlot.BuildObjRawClock;
             }
             cacheSlot.SceneVal = _dbPassScene.Value;
             cacheSlot.Lighting = lightingOn;
@@ -2384,7 +2554,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.EnrollGen = _enrollGen;
             cacheSlot.TexSerial = _stageTexSerial;
             cacheSlot.HandlesZeroed = HandlesZeroed;
-            cacheSlot.VkTexGen = VkTextures.MutateGen;
+            cacheSlot.VkTexGen = VkTextures.WorldMutateGen;
             cacheSlot.OitOrderFree = OitPass.OrderFree;
             cacheSlot.OitDedupes = OitPass.Dedupes;
             cacheSlot.PrepassFeat = _prepassFeat;
@@ -2396,7 +2566,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.ChartArmed = chartArmed;
             cacheSlot.NoStaticLights = LightmapBake.NoStaticLights;
             cacheSlot.ChartDone = MeshChart.Done;
-            cacheSlot.LodEpoch = MeshArena.LodEpoch;
+            cacheSlot.LodEpoch = MeshArena.StaticLodEpoch;
             cacheSlot.LodOn = lodOn;
             cacheSlot.LodScale = _lodScale;
             cacheSlot.LodPx1 = Lod.Px1.V;
