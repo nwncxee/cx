@@ -10,6 +10,7 @@
 //! Verus specifications (`cfg(verus_keep_ghost)`). IEEE-754 `f32`/`f64` math is cleanly separated
 //! under `verifier::external` with explicit NaN/Inf/division-by-zero guards.
 
+pub mod anim;
 pub mod db_table;
 pub mod draw_recipe;
 pub mod hit_grid;

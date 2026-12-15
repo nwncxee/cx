@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
+using CX.Framework;
 using CX.Services.Anim;
 
 namespace CX.Alloy.Db;
@@ -113,15 +114,7 @@ public static unsafe partial class DbAnim
     {
         if (_inverse.TryGetValue(b, out int[]? inv)) return inv;
         inv = new int[b.Model.Nodes.Length];
-        for (int i = 0; i < inv.Length; i++) inv[i] = -1;
-        int[] map = b.Node;
-        for (int a = 0; a < map.Length; a++)
-        {
-            int n = map[a];
-            // First writer wins, as the engine's parent-scoped match does: two animation nodes cannot bind the
-            // same model node, and if a parser ever emits that, the earlier node is the one the match chose.
-            if ((uint)n < (uint)inv.Length && inv[n] < 0) inv[n] = a;
-        }
+        RustHost.P18DbAnimBuildInverse(b.Node, inv);
         _inverse.Add(b, inv);
         return inv;
     }
@@ -361,7 +354,7 @@ public static unsafe partial class DbAnim
             {
                 Vector3 v = SampleVector(c, t) * posScale;
                 Vector3 was = SceneDb.PartPos[p];
-                Vector3 now = w >= 1f ? v : v * w + was * (1f - w);
+                Vector3 now = RustHost.P18DbAnimBlendVec3(was, v, w);
                 if (now == was) return false;
                 SceneDb.PartPos[p] = now;
                 xform = true;
@@ -371,7 +364,7 @@ public static unsafe partial class DbAnim
             {
                 Quaternion q = SampleQuat(c, t);
                 Quaternion was = SceneDb.PartRot[p];
-                Quaternion now = w >= 1f ? q : Slerp(was, q, w);
+                Quaternion now = RustHost.P18DbAnimBlendQuat(was, q, w);
                 if (now == was) return false;
                 SceneDb.PartRot[p] = now;
                 xform = true;
@@ -381,7 +374,7 @@ public static unsafe partial class DbAnim
             {
                 float v = SampleFloat(c, t);
                 float was = SceneDb.PartScale[p];
-                float now = w >= 1f ? v : w * v + (1f - w) * was;
+                float now = RustHost.P18DbAnimBlendScalar(was, v, w);
                 if (now == was) return false;
                 SceneDb.PartScale[p] = now;
                 xform = true;
@@ -410,7 +403,7 @@ public static unsafe partial class DbAnim
                         byte nextFlags = (byte)(prevFlags | LitColour | (c.Times.Length > 1 ? LitKeyed : 0));
                         Vector3 was = (prevFlags & LitColour) != 0 ? SceneDb.PartLitColour[p] : Rest3(p, Ctl.LightColor, Vector3.One);
                         Vector3 v = SampleVector(c, t);
-                        Vector3 now = w >= 1f ? v : v * w + was * (1f - w);
+                        Vector3 now = RustHost.P18DbAnimBlendVec3(was, v, w);
                         if (nextFlags == prevFlags && now == was) return false;
                         SceneDb.PartLitAnim[p] = nextFlags;
                         SceneDb.PartLitColour[p] = now;
@@ -427,7 +420,7 @@ public static unsafe partial class DbAnim
                         byte nextFlags = (byte)(prevFlags | LitRadius | (c.Times.Length > 1 ? LitKeyed : 0));
                         float was = (prevFlags & LitRadius) != 0 ? SceneDb.PartLitRadius[p] : Rest1(p, Ctl.LightRadius, 1f);
                         float v = SampleFloat(c, t);
-                        float now = w >= 1f ? v : w * v + (1f - w) * was;
+                        float now = RustHost.P18DbAnimBlendScalar(was, v, w);
                         if (nextFlags == prevFlags && now == was) return false;
                         SceneDb.PartLitAnim[p] = nextFlags;
                         SceneDb.PartLitRadius[p] = now;
@@ -444,7 +437,7 @@ public static unsafe partial class DbAnim
                         byte nextFlags = (byte)(prevFlags | LitMul | (c.Times.Length > 1 ? LitKeyed : 0));
                         float was = (prevFlags & LitMul) != 0 ? SceneDb.PartLitMul[p] : Rest1(p, Ctl.LightMultiplier, 1f);
                         float v = SampleFloat(c, t);
-                        float now = w >= 1f ? v : w * v + (1f - w) * was;
+                        float now = RustHost.P18DbAnimBlendScalar(was, v, w);
                         if (nextFlags == prevFlags && now == was) return false;
                         SceneDb.PartLitAnim[p] = nextFlags;
                         SceneDb.PartLitMul[p] = now;
@@ -474,7 +467,7 @@ public static unsafe partial class DbAnim
                     case CtlAlpha:
                     {
                         float v = SampleFloat(c, t), was = SceneDb.PartAlpha[p];
-                        float now = w >= 1f ? v : w * v + (1f - w) * was;
+                        float now = RustHost.P18DbAnimBlendScalar(was, v, w);
                         if (now == was) return false;
                         SceneDb.PartAlpha[p] = now;
                         SceneDb.Parts.Mark(p, Dirty.Material);
@@ -483,7 +476,7 @@ public static unsafe partial class DbAnim
                     case CtlSelfIllum:
                     {
                         Vector3 v = SampleVector(c, t), was = SceneDb.PartSelfIllum[p];
-                        Vector3 now = w >= 1f ? v : v * w + was * (1f - w);
+                        Vector3 now = RustHost.P18DbAnimBlendVec3(was, v, w);
                         if (now == was) return false;
                         SceneDb.PartSelfIllum[p] = now;
                         SceneDb.Parts.Mark(p, Dirty.Material);
@@ -611,7 +604,7 @@ public static unsafe partial class DbAnim
     /// this only keeps a track built some other way from indexing past its own values.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool Holds(ControllerTrack c, int n, int st, int cols) =>
-        c.Columns >= cols && (long)n * st <= c.Values.Length;
+        RustHost.P18DbAnimControllerHolds(n, c.Columns, c.Bezier, c.Values.Length, cols);
 
     /// <summary>Rows per key: three for a Bezier track (value, in-tangent, out-tangent), one otherwise.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
@@ -629,8 +622,7 @@ public static unsafe partial class DbAnim
     private static float Bezier(float p0, float outT, float p3, float inT, float t)
     {
         _bezier++;
-        float u = 1f - t, p1 = p0 + outT, p2 = p3 + inT;
-        return p0 * u * u * u + 3f * p1 * u * u * t + 3f * p2 * u * t * t + p3 * t * t * t;
+        return RustHost.P18DbAnimBezier(p0, outT, p3, inT, t);
     }
 
     /// <summary><c>slerp</c> @0x5b6500, transcribed so the blend is bit-identical: the

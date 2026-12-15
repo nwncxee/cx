@@ -196,12 +196,7 @@ public static unsafe partial class DbAnim
     private static readonly AnimSerialState _serial = new();
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static int NextPass()
-    {
-        int p = ++_frame;
-        if (p == 0) p = ++_frame;
-        return p;
-    }
+    private static int NextPass() => _frame = RustHost.P18DbAnimNextPass(_frame);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int AdvanceScenePass(DbId scene)
@@ -676,8 +671,8 @@ public static unsafe partial class DbAnim
     {
         int i = obj.Index;
         DbId scene = SceneDb.ObjScene[i];
-        if (SceneDb.Scenes.Valid(scene) && !SceneGate(scene) && (_flags[i] & ObjAnim.Forced) == 0) return false;
-        return (_flags[i] & ObjAnim.Animating) != 0;
+        bool valid = SceneDb.Scenes.Valid(scene);
+        return RustHost.P18DbAnimGatesAllow(valid, valid && SceneGate(scene), (uint)_flags[i]);
     }
 
     /// <summary>The time a synchronised object advances by: its attach parent's own rate, so a head, a cloak
@@ -694,17 +689,20 @@ public static unsafe partial class DbAnim
     {
         if (_speedRate[i] > 0f)
         {
-            float s = _speed[i], t = _speedTo[i], step = _speedRate[i] * dt;
-            _speed[i] = MathF.Abs(t - s) <= step ? t : s + MathF.CopySign(step, t - s);
-            if (_speed[i] == t) _speedRate[i] = 0f;
+            RustP18AnimRampOut r = RustHost.P18DbAnimRampStep(_speed[i], _speedTo[i], _speedRate[i], dt);
+            _speed[i] = r.Value;
+            _speedRate[i] = r.Rate;
         }
         if (_visScaleRate[i] > 0f)
         {
-            float s = _visScale[i], t = _visScaleTo[i], step = _visScaleRate[i] * dt;
-            _visScale[i] = MathF.Abs(t - s) <= step ? t : s + MathF.CopySign(step, t - s);
-            if (_visScale[i] == t) _visScaleRate[i] = 0f;
-            _anchor.VisScaleSeq++;
-            Moved(i);
+            RustP18AnimRampOut r = RustHost.P18DbAnimRampStep(_visScale[i], _visScaleTo[i], _visScaleRate[i], dt);
+            _visScale[i] = r.Value;
+            _visScaleRate[i] = r.Rate;
+            if (r.Changed != 0)
+            {
+                _anchor.VisScaleSeq++;
+                Moved(i);
+            }
         }
         if (_vtLerp[i]) Moved(i);
     }
@@ -920,9 +918,12 @@ public static unsafe partial class DbAnim
     {
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
-        _visScaleTo[i] = scale;
-        if (over > 0f) { _visScaleRate[i] = MathF.Abs(scale - _visScale[i]) / over; ActiveAdd(i); }
-        else { _visScale[i] = scale; _visScaleRate[i] = 0f; _anchor.VisScaleSeq++; Moved(i); }
+        RustP18AnimVisScaleOut v = RustHost.P18DbAnimVisScaleSetup(_visScale[i], scale, over);
+        _visScale[i] = v.Value;
+        _visScaleTo[i] = v.Target;
+        _visScaleRate[i] = v.Rate;
+        if (v.Immediate == 0) ActiveAdd(i);
+        else { _anchor.VisScaleSeq++; Moved(i); }
     }
 
     /// <summary>The scene's animate gate is seam-scene's own column (<see cref="SceneDb.SceneAnimOn"/>, set

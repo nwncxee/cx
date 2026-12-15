@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -204,7 +205,7 @@ public static unsafe partial class DbAnim
             animScale = ModelCache.FindAnimScale(_addIn[i] ?? SceneDb.ObjModel[i], null);
         }
 
-        float fade = MathF.Min(fadeTime < 0f ? 0f : fadeTime, anim.Length);
+        float fade = RustHost.P18DbAnimClampFade(fadeTime, anim.Length);
 
         int idx;
         if ((flags & RunFlags.AddIn) != 0) idx = 0;
@@ -231,10 +232,7 @@ public static unsafe partial class DbAnim
         {
             // The starting time, in the engine's order: the sign of the speed picks an end, and a non-zero
             // fade time then overrides it outright.
-            if (speed == 0f) _rTime[s] = 0f;
-            else if (speed < 0f) _rTime[s] = anim.Length + 1e-5f;
-            else _rTime[s] = -1e-5f;   // not-an-offset: the engine's 0xb727c5ac, one step before key 0
-            if (fade != 0f) _rTime[s] = fade;
+            _rTime[s] = RustHost.P18DbAnimPlayInitTime(speed, anim.Length, fade);
             if ((flags & RunFlags.NoFadeIn) == 0) { _rBlend[s] = 0f; _rFade[s] = anim.TransTime; }
         }
 
@@ -321,42 +319,10 @@ public static unsafe partial class DbAnim
             int fl = _rFlags[s];
             if ((fl & RunFlags.Queued) != 0) continue;
             float rate = _rRate[s];
-            _rPrev[s] = _rTime[s];
-            float t = _rTime[s] + dt * rate;
-            _rTime[s] = t;
-            float w = 0f;
-
-            if ((fl & RunFlags.FadeOut) == 0)
-            {
-                if (t < 0f && rate <= 0f)
-                {
-                    if ((fl & RunFlags.Loop) != 0)
-                    {
-                        Lifecycle(obj, LoopPrefix, anim);
-                        if (!SceneDb.Objects.Valid(obj)) return false;
-                        if (!Still(obj, k, anim, out s)) continue;
-                        t = _rTime[s]; fl = _rFlags[s];
-                    }
-                    t += anim.Length;
-                    if (t < 0f) { _rTime[s] = 0f; t = 0f; } else _rTime[s] = t;
-                }
-                float len = anim.Length;
-                if (t <= len || _rRate[s] < 0f) w = _rBlend[s];
-                else
-                {
-                    if ((fl & RunFlags.Loop) != 0)
-                    {
-                        Lifecycle(obj, LoopPrefix, anim);
-                        if (!SceneDb.Objects.Valid(obj)) return false;
-                        if (!Still(obj, k, anim, out s)) continue;
-                        t = _rTime[s]; fl = _rFlags[s]; len = anim.Length;
-                    }
-                    w = _rBlend[s];
-                    _rTime[s] = t - len;
-                    if (t - len > anim.Length) _rTime[s] = anim.Length;
-                }
-            }
-            else if (_rDone[s] != 0)
+            RustP18AnimAdvancePhase ph = RustHost.P18DbAnimAdvancePhase1(
+                _rTime[s], rate, _rBlend[s], fl, _rDone[s], dt, anim.Length);
+            _rPrev[s] = ph.Prev;
+            if (ph.RemoveAndDone != 0)
             {
                 // Removed FIRST, then the event -- so a handler that walks the queue cannot see the run it is
                 // being told about.
@@ -365,51 +331,62 @@ public static unsafe partial class DbAnim
                 if (!SceneDb.Objects.Valid(obj)) return false;
                 continue;
             }
+            float w = ph.Weight;
+            if (ph.WrapEvent != 0)
+            {
+                float safeDt = float.IsFinite(dt) && dt > 0f ? dt : 0f;
+                float safeRate = float.IsFinite(rate) ? rate : 0f;
+                float rawT = ph.Prev + safeDt * safeRate;
+                _rTime[s] = rawT;
+                Lifecycle(obj, LoopPrefix, anim);
+                if (!SceneDb.Objects.Valid(obj)) return false;
+                if (!Still(obj, k, anim, out s)) continue;
+                fl = _rFlags[s];
+                float afterT = _rTime[s];
+                if (afterT == rawT)
+                {
+                    _rTime[s] = ph.Time;
+                    w = _rBlend[s];
+                }
+                else if (ph.WrapEvent == 1)
+                {
+                    float wt = afterT + anim.Length;
+                    _rTime[s] = wt < 0f ? 0f : wt;
+                    w = _rBlend[s];
+                }
+                else
+                {
+                    float len = anim.Length;
+                    float wt = afterT - len;
+                    _rTime[s] = wt > len ? len : wt;
+                    w = _rBlend[s];
+                }
+            }
             else
             {
-                bool ramp = false;
-                if (t >= 0f || rate > 0f)
-                {
-                    if (t > anim.Length && rate >= 0f) _rTime[s] = anim.Length;
-                    else if ((fl & RunFlags.FadeNow) == 0) { w = _rBlend[s]; ramp = true; }
-                }
-                else _rTime[s] = 0f;
-
-                if (!ramp)
+                _rTime[s] = ph.Time;
+                if (ph.NeedStartQueued != 0)
                 {
                     if (k > 0 && !StartQueued(obj, k - 1)) return false;
                     if (!Still(obj, k, anim, out s)) continue;
                     fl = _rFlags[s];
-                    float ft = _rFade[s];
-                    w = _rBlend[s] - (ft <= 0f ? 2f : (dt + dt) / ft);
-                    _rBlend[s] = w;
-                    if (!(w > 0f))
-                    {
-                        _rBlend[s] = 0f;
-                        _rDone[s] = 1;
-                        // A zero fade time is "no fade": the run plays at full weight for this one frame and
-                        // is removed on the next visit.
-                        if (ft == 0f) { _rBlend[s] = 1f; w = 1f; } else w = 0f;
-                    }
+                    RustP18AnimAdvancePhase dec = RustHost.P18DbAnimAdvanceFadeDecrement(_rBlend[s], _rFade[s], dt);
+                    _rBlend[s] = dec.Blend;
+                    _rDone[s] = dec.Done;
+                    w = dec.Weight;
                 }
             }
 
             // The weight ramp. Reached from every path above, including the fade-out one while its weight is
             // still positive -- which is why the effective fade-out step is dt/fadeTime and not 2*dt/fadeTime.
-            if (_rDone[s] == 0 && w < 1f)
+            RustP18AnimWeightRampOut wr = RustHost.P18DbAnimWeightRamp(w, _rBlend[s], _rFade[s], dt, _rDone[s], fl);
+            _rBlend[s] = wr.Blend;
+            w = wr.Weight;
+            if (wr.Crossfaded != 0) _crossfades++;
+            if (wr.EvictOlder != 0)
             {
-                float step = _rFade[s] > 0f ? dt / _rFade[s] : 1f;
-                w += step;
-                if (w <= 1f) { _rBlend[s] = w; _crossfades++; }
-                else
-                {
-                    _rBlend[s] = 1f;
-                    w = 1f;
-                    if ((fl & RunFlags.AddIn) == 0)
-                        while (_runN[i] > k + 1) Remove(i, k + 1);
-                    fl = _rFlags[s];
-                    w = _rBlend[s];
-                }
+                while (_runN[i] > k + 1) Remove(i, k + 1);
+                w = _rBlend[s];
             }
 
             // The FIELD, not the rate cached at the top: an event fired above may have changed it.
@@ -557,30 +534,9 @@ public static unsafe partial class DbAnim
             _rAnim[s] = next;
             _rPosScale[s] = scale;
             bool loop = (_rFlags[s] & RunFlags.Loop) != 0;
-            if (next.Length <= 0f)
-            {
-                _rTime[s] = 0f;
-                _rPrev[s] = 0f;
-            }
-            else if (loop)
-            {
-                if (_rTime[s] < 0f)
-                {
-                    _rTime[s] = 0f;
-                    _rPrev[s] = 0f;
-                }
-                else
-                {
-                    float t = _rTime[s] % next.Length;
-                    _rTime[s] = t;
-                    _rPrev[s] = t;
-                }
-            }
-            else
-            {
-                _rTime[s] = Math.Clamp(_rTime[s], 0f, next.Length);
-                _rPrev[s] = Math.Clamp(_rPrev[s], 0f, next.Length);
-            }
+            RustP18AnimRebindOut rb = RustHost.P18DbAnimRebindTime(_rTime[s], _rPrev[s], next.Length, loop);
+            _rTime[s] = rb.Time;
+            _rPrev[s] = rb.Prev;
         }
         _flags[i] |= ObjAnim.PoseOwed;
     }

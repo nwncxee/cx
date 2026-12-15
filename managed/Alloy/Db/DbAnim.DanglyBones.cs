@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Physics;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -48,24 +49,12 @@ public static unsafe partial class DbAnim
 
     /// <summary>The cell a rig of <paramref name="bones"/> bones takes: the smallest power of two of at least
     /// two that holds it, or 0 for a rig past a whole palette -- refused, never clipped.</summary>
-    private static int DanglyCellFor(int bones)
-    {
-        if (bones <= 0 || bones > BoneCount) return 0;
-        int cell = 2;
-        while (cell < bones) cell <<= 1;
-        return cell;
-    }
+    private static int DanglyCellFor(int bones) => RustHost.P18DbAnimDanglyCellFor(bones);
 
     /// <summary>The rig's largest excursion in node units: the cage times <c>dangly.cage</c> for a rig whose
     /// bones translate, the chord its longest arm sweeps through the cone for one whose segments turn.</summary>
     private static float DanglyReach(DanglyRig rig)
-    {
-        if (!rig.Shear) return 2f * rig.Arm * MathF.Sin(0.5f * rig.Cone);
-        float r = 0f;
-        float[] cap = rig.JointCap;
-        for (int j = 0; j < cap.Length; j++) if (cap[j] > r) r = cap[j];
-        return r * Dangly.Cage.V;
-    }
+        => RustHost.P18DbAnimDanglyReach(rig.Shear, rig.Arm, rig.Cone, rig.JointCap, Dangly.Cage.V);
 
     /// <summary>The absolute bone index of <paramref name="part"/>'s cell, or -1 when the rig is bigger than a
     /// palette or the renderer's bone stage will not grow. Idempotent: a part already holding a cell of the

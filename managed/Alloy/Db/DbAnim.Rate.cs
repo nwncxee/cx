@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -83,12 +84,7 @@ public static unsafe partial class DbAnim
 
     /// <summary>Adaptive distance multiplier for <c>alloy.animdist</c> based on active in-view creature count. Pure.</summary>
     internal static float ChooseCrowdScale(int activeCreatures)
-    {
-        if (activeCreatures <= CrowdSoftStart) return 1f;
-        if (activeCreatures >= CrowdFullAt) return CrowdMinScale;
-        float t = (activeCreatures - CrowdSoftStart) / (float)(CrowdFullAt - CrowdSoftStart);
-        return 1f - t * (1f - CrowdMinScale);
-    }
+        => RustHost.P18DbAnimRateCrowdScale(activeCreatures);
 
     private static int ResolvePlayerRoot(int sceneIndex)
     {
@@ -110,18 +106,10 @@ public static unsafe partial class DbAnim
     internal static void ComputeRankCutoffs(
         Span<float> distSq, out float rank1MaxSq, out float rank2MaxSq, out float rank4MaxSq)
     {
-        int n = distSq.Length;
-        if (n <= RankBand1Max)
-        {
-            rank1MaxSq = float.PositiveInfinity;
-            rank2MaxSq = float.PositiveInfinity;
-            rank4MaxSq = float.PositiveInfinity;
-            return;
-        }
-        distSq.Sort();
-        rank1MaxSq = distSq[RankBand1Max - 1];
-        rank2MaxSq = n > RankBand2Max ? distSq[RankBand2Max - 1] : float.PositiveInfinity;
-        rank4MaxSq = n > RankBand4Max ? distSq[RankBand4Max - 1] : float.PositiveInfinity;
+        RustP18RateRankCutoffs c = RustHost.P18DbAnimRateComputeRankCutoffs(distSq);
+        rank1MaxSq = c.Rank1MaxSq;
+        rank2MaxSq = c.Rank2MaxSq;
+        rank4MaxSq = c.Rank4MaxSq;
     }
 
     /// <summary>Records one active in-view root creature for crowd scaling and the next pass's closest-N rank cutoffs.</summary>
@@ -226,39 +214,23 @@ public static unsafe partial class DbAnim
         if (band == 1) _rate.Mid++;
         else if (band == 2) _rate.Far++;
         else if (band >= 3) _rate.VeryFar++;
-        int stride = band >= 3 ? VeryFarStride : band == 2 ? FarStride : band == 1 ? MidStride : 1;
-        float held = _rate.Held[i];
-        bool phaseDue = ((_rate.Pass + rootIdx) & (stride - 1)) == 0;
-        if (stride > 1 && _rate.Due[i] == 0 && !phaseDue && _rate.OverduePass[rootIdx] != _rate.Pass)
+        RustP18RateStepOut rs = RustHost.P18DbAnimRateStepTime(
+            dt, _rate.Held[i], band, _rate.Due[i], _rate.Pass, rootIdx,
+            _rate.OverduePass[rootIdx] == _rate.Pass, _rate.OverdueFlushes);
+        if (rs.Action == RustHost.P18RateActDefer)
         {
-            // Freshly spawned throttled roots pay their full first-frame compose/stitch/skin cost now; charge them
-            // against the off-phase flush budget so spawn bursts do not also wake 6 extra distant creatures on the same frame.
+            _rate.Held[i] = rs.NextHeld;
+            _rate.Deferred++;
+            return -1f;
+        }
+        if (rs.Action == RustHost.P18RateActRunChargeOverdue)
+        {
             _rate.OverduePass[rootIdx] = _rate.Pass;
             _rate.OverdueFlushes++;
         }
-        else if (stride > 1 && _rate.Due[i] != 0 && !phaseDue)
-        {
-            float total = held + dt;
-            bool defer = total <= MaxHeld;
-            if (!defer && total <= MaxHeldHard && _rate.OverduePass[rootIdx] != _rate.Pass)
-            {
-                if (_rate.OverdueFlushes < MaxOverdueFlushesPerPass)
-                {
-                    _rate.OverduePass[rootIdx] = _rate.Pass;
-                    _rate.OverdueFlushes++;
-                }
-                else defer = true;
-            }
-            if (defer)
-            {
-                _rate.Held[i] = total;
-                _rate.Deferred++;
-                return -1f;
-            }
-        }
         _rate.Held[i] = 0f;
         _rate.Due[i] = _rate.Pass + 1;
-        return dt + held;
+        return rs.StepDt;
     }
 
     /// <summary>How far object <paramref name="i"/>'s geometry is from the eye: its cull sphere's distance less
@@ -275,50 +247,17 @@ public static unsafe partial class DbAnim
     /// most one band per call -- <see cref="ChooseLod"/>'s shape, for the same reason: popping on a boundary is
     /// the bug. Rising needs <c>dist &gt; E (1+h)</c>, falling needs <c>dist (1+h) &lt; E</c>. Pure.</summary>
     internal static int ChooseRateBand(float dist, float near, float far, int cur)
-    {
-        if (!(near > 0f) || !(far > near) || !(dist >= 0f)) return 0;
-        if (cur < 0 || cur > 2) return 0;
-        int plain = dist > far ? 2 : dist > near ? 1 : 0;
-        if (plain == cur) return cur;
-        float up = 1f + BandHyst;
-        if (plain > cur) return dist > (cur == 0 ? near : far) * up ? cur + 1 : cur;
-        return dist * up < (cur == 1 ? near : far) ? cur - 1 : cur;
-    }
+        => RustHost.P18DbAnimRateChooseBand3(dist, near, far, cur);
 
     /// <summary>Four-band rate ladder (1/1, 1/2, 1/4, 1/8) with single-step transitions and 15% hysteresis. Pure.</summary>
     internal static int ChooseRateBand4(float dist, float near, float far, float veryFar, int cur)
-    {
-        if (!(near > 0f) || !(far > near) || !(veryFar > far) || !(dist >= 0f)) return 0;
-        if (cur < 0 || cur > 3) return 0;
-        int plain = dist > veryFar ? 3 : dist > far ? 2 : dist > near ? 1 : 0;
-        if (plain == cur) return cur;
-        float up = 1f + BandHyst;
-        if (plain > cur)
-        {
-            float edge = cur == 0 ? near : cur == 1 ? far : veryFar;
-            return dist > edge * up ? cur + 1 : cur;
-        }
-        float downEdge = cur == 1 ? near : cur == 2 ? far : veryFar;
-        return dist * up < downEdge ? cur - 1 : cur;
-    }
+        => RustHost.P18DbAnimRateChooseBand4(dist, near, far, veryFar, cur);
 
     /// <summary>Four-band rank ladder over squared distances with single-step transitions and squared
     /// <see cref="BandHyst"/> hysteresis. Handles infinite and tied rank cutoffs cleanly. Pure.</summary>
     internal static int ChooseRankBand(
         float distSq, float rank1MaxSq, float rank2MaxSq, float rank4MaxSq, int cur)
-    {
-        if (!(distSq >= 0f)) return 0;
-        if (cur < 0 || cur > 3) cur = 0;
-        int plain = distSq > rank4MaxSq ? 3 : distSq > rank2MaxSq ? 2 : distSq > rank1MaxSq ? 1 : 0;
-        if (plain == cur) return cur;
-        if (plain > cur)
-        {
-            float upEdgeSq = cur == 0 ? rank1MaxSq : cur == 1 ? rank2MaxSq : rank4MaxSq;
-            return distSq > upEdgeSq * RankHystSq ? cur + 1 : cur;
-        }
-        float downEdgeSq = cur == 1 ? rank1MaxSq : cur == 2 ? rank2MaxSq : rank4MaxSq;
-        return distSq * RankHystSq < downEdgeSq ? cur - 1 : cur;
-    }
+        => RustHost.P18DbAnimRateChooseRankBand(distSq, rank1MaxSq, rank2MaxSq, rank4MaxSq, cur);
 
     /// <summary>Combines distance and closest-N creature rank rate ladders: takes the stricter band for
     /// non-PC creatures, keeps non-creatures on the distance ladder, and stands down to band 0 for the PC
@@ -327,17 +266,13 @@ public static unsafe partial class DbAnim
         float dist, float near, float far, float veryFar,
         float rankDistSq, float rank1MaxSq, float rank2MaxSq, float rank4MaxSq,
         bool isCreature, bool isPlayer, int cur)
-    {
-        if (isPlayer || !(near > 0f) || !(far > near) || !(veryFar > far)) return 0;
-        int distBand = ChooseRateBand4(dist, near, far, veryFar, cur);
-        if (!isCreature) return distBand;
-        int rankBand = ChooseRankBand(rankDistSq, rank1MaxSq, rank2MaxSq, rank4MaxSq, cur);
-        return Math.Max(distBand, rankBand);
-    }
+        => RustHost.P18DbAnimRateChooseEffectiveBand(
+            dist, near, far, veryFar, rankDistSq, rank1MaxSq, rank2MaxSq, rank4MaxSq,
+            isCreature, isPlayer, cur);
 
     /// <summary>Does object <paramref name="i"/> sit in the far band, where its dangly parts hang rigid at rest
     /// instead of being solved? Read by the part walk, after <see cref="RateStep"/> set the band.</summary>
-    private static bool RateRestsDangly(int i) => _rate.On && _rate.Band[i] >= 2;
+    private static bool RateRestsDangly(int i) => RustHost.P18DbAnimRateRestsDangly(_rate.On, _rate.Band[i]);
 
     /// <summary>Is <paramref name="part"/> near enough for its wall collision to be gathered and pushed
     /// against? Counted when it is not, because the push is a measurable share of the dangly solve.</summary>

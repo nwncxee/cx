@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using CX.Alloy.Mdl;
 using CX.Alloy.Physics;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -136,8 +137,8 @@ public static unsafe partial class DbAnim
             int node = SceneDb.PartNode[p];
             if (m == null || (uint)node >= (uint)m.Nodes.Length) return false;
             NodeDef n = m.Nodes[node];
-            if (MathF.Abs(Quaternion.Dot(SceneDb.PartRot[p], n.Orientation)) < PoseCosHalf) return true;
-            if (Vector3.DistanceSquared(SceneDb.PartPos[p], n.Position) > PoseMove * PoseMove) return true;
+            if (RustHost.P18DbAnimDanglyPosedCheck(SceneDb.PartRot[p], n.Orientation, SceneDb.PartPos[p], n.Position))
+                return true;
             p = up;
         }
         return false;
@@ -145,23 +146,14 @@ public static unsafe partial class DbAnim
 
     /// <summary>Every vertex of <paramref name="cur"/> hangs within <see cref="PoseSettle"/> of its rest.</summary>
     private static bool DanglyNearRest(ReadOnlySpan<Vector3> cur, ReadOnlySpan<Vector3> rest)
-    {
-        int n = Math.Min(cur.Length, rest.Length);
-        for (int i = 0; i < n; i++)
-            if (Vector3.DistanceSquared(cur[i], rest[i]) > PoseSettle * PoseSettle) return false;
-        return true;
-    }
+        => RustHost.P18DbAnimDanglyNearRest(cur, rest);
 
     /// <summary>The motion one part takes (spec section 4): the node's class, unless something stands the
     /// rigged path down -- no rig at all, stock motion, the kind's own knob off, no skinning path, or an
     /// animation holding the part off its rest pose. A Static node has no moving vertex, so it is drawn at rest.</summary>
     private static DanglyPath ChooseDangly(DanglyClass cls, bool hasRig, bool auto, bool kindOn, bool skinning,
                                            bool posed = false)
-    {
-        if (!hasRig) return DanglyPath.Vanilla;
-        if (cls == DanglyClass.Static) return DanglyPath.Rest;
-        return auto && kindOn && skinning && !posed ? DanglyPath.Rigged : DanglyPath.Vanilla;
-    }
+        => (DanglyPath)RustHost.P18DbAnimDanglyChoosePath((byte)cls, hasRig, auto, kindOn, skinning, posed);
 
     /// <summary>Is this class's own knob on?</summary>
     private static bool KindOn(DanglyClass cls) => cls switch
@@ -340,16 +332,9 @@ public static unsafe partial class DbAnim
     {
         DanglyFade? f = _dangly.Fade[part];
         if (f == null || !(f.Left > 0f)) return 0f;
-        float before = f.Left / HandOverFade;
-        if (float.IsFinite(dt) && dt > 0f) f.Left -= dt;
-        float k = MathF.Max(f.Left, 0f) / HandOverFade, far = 0f;
-        int n = Math.Min(dst.Length, f.Excess.Length);
-        for (int i = 0; i < n; i++)
-        {
-            dst[i] += f.Excess[i] * k;
-            far = MathF.Max(far, f.Excess[i].Length());
-        }
-        return far * (before - k);
+        RustP18DanglyFadeOut res = RustHost.P18DbAnimDanglyFadeStep(f.Left, dt, f.Excess, dst);
+        f.Left = res.NextLeft;
+        return res.MoveDist;
     }
 
     /// <summary>The wind the stock solve reads at a part: the engine's own plus global world impulses, finite-checked.
@@ -370,13 +355,8 @@ public static unsafe partial class DbAnim
     {
         if (!windy) return Vector3.Zero;
         Vector3 b = AlloyWind.Owned ? AlloyWind.Base : Vector3.Zero;
-        var flat = new Vector2(b.X, b.Y);
-        float area = float.IsFinite(flat.X) && float.IsFinite(flat.Y) ? flat.Length() : 0f;
-        float units = MathF.Max(area, FrameInputs.Interior ? 0f : Dangly.Breeze.V);
-        if (!(units > 0f)) return Vector3.Zero;
-        float t = clock * BreezeTurn;
-        Vector2 dir = area > 1e-4f ? flat / area : new Vector2(MathF.Cos(t), MathF.Sin(t));
-        return new Vector3(dir * (units * DanglyAir.SpeedPerUnit), 0f);
+        return RustHost.P18DbAnimDanglyMeanWind(
+            windy, FrameInputs.Interior, b.X, b.Y, Dangly.Breeze.V, clock, DanglyAir.SpeedPerUnit);
     }
 
     /// <summary>Hoist clock and mean wind once per scene animate when not pinned for self-checks.</summary>

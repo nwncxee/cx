@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Numerics;
 using CX.Alloy.Mdl;
 using CX.Alloy.Physics;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -71,19 +72,17 @@ public static unsafe partial class DbAnim
     private static long WallTicks(double seconds) => (long)(seconds * Stopwatch.Frequency);
 
     private static bool WallPoseHeld(in Matrix4x4 a, in Matrix4x4 b)
-    {
-        for (int r = 0; r < 4; r++)
-            for (int c = 0; c < 4; c++)
-                if (MathF.Abs(a[r, c] - b[r, c]) > WallPoseSlack) return false;
-        return true;
-    }
+        => RustHost.P18DbAnimDanglyWallPoseHeld(in a, in b);
 
     /// <summary>Is there gather time left in this window? The window opens on the first ask after it closed.</summary>
     private static bool WallBudgetLeft(long now)
     {
         DanglyState d = _dangly;
-        if (now - d.WallWindowAt >= WallTicks(WallWindow)) { d.WallWindowAt = now; d.WallSpent = 0; }
-        return d.WallSpent < WallTicks(WallBudget);
+        RustP18WallBudgetPlan plan = RustHost.P18DbAnimDanglyWallBudgetCheck(
+            now, d.WallWindowAt, d.WallSpent, WallTicks(WallWindow), WallTicks(WallBudget));
+        d.WallWindowAt = plan.NextWindowAt;
+        d.WallSpent = plan.NextSpent;
+        return plan.Allowed != 0;
     }
 
     /// <summary>Gather <paramref name="w"/> for <paramref name="part"/> at <paramref name="world"/>: every collider
@@ -158,33 +157,22 @@ public static unsafe partial class DbAnim
     /// door or an effect.</summary>
     private static bool WallSource(int o)
     {
-        if (SceneDb.ObjKindOf[o] != ObjKind.Model || !SceneDb.ObjVisible[o]) return false;
-        if ((SceneDb.ObjFlags[o] & ObjFlag.Creature) != 0 || !SceneDb.ObjAttachTo[o].IsNull) return false;
         byte cls = SceneDb.ObjModel[o]?.Classification ?? 0;
-        return (cls & (HitTest.ClassEffect | HitTest.ClassDoor)) == 0;
+        return RustHost.P18DbAnimDanglyWallSourceOk(
+            SceneDb.ObjKindOf[o] == ObjKind.Model,
+            SceneDb.ObjVisible[o],
+            (SceneDb.ObjFlags[o] & ObjFlag.Creature) != 0,
+            !SceneDb.ObjAttachTo[o].IsNull,
+            cls);
     }
 
     private static bool SphereTouches(Vector4 s, Vector3 lo, Vector3 hi)
-    {
-        var c = new Vector3(s.X, s.Y, s.Z);
-        Vector3 d = Vector3.Max(Vector3.Zero, Vector3.Max(lo - c, c - hi));
-        return Vector3.Dot(d, d) <= s.W * s.W;
-    }
+        => RustHost.P18DbAnimDanglySphereTouches(s, lo, hi);
 
     /// <summary>Fast conservative world-AABB test of model box <paramref name="bmin"/>..<paramref name="bmax"/>
     /// placed by <paramref name="w"/> against <paramref name="lo"/>..<paramref name="hi"/> without matrix inversion.</summary>
     internal static bool PartBoxTouches(Vector3 bmin, Vector3 bmax, in Matrix4x4 w, Vector3 lo, Vector3 hi)
-    {
-        Vector3 c = (bmin + bmax) * 0.5f;
-        Vector3 h = (bmax - bmin) * 0.5f;
-        Vector3 wc = Vector3.Transform(c, w);
-        float ex = MathF.Abs(w.M11) * h.X + MathF.Abs(w.M21) * h.Y + MathF.Abs(w.M31) * h.Z;
-        float ey = MathF.Abs(w.M12) * h.X + MathF.Abs(w.M22) * h.Y + MathF.Abs(w.M32) * h.Z;
-        float ez = MathF.Abs(w.M13) * h.X + MathF.Abs(w.M23) * h.Y + MathF.Abs(w.M33) * h.Z;
-        return wc.X - ex <= hi.X && wc.X + ex >= lo.X
-            && wc.Y - ey <= hi.Y && wc.Y + ey >= lo.Y
-            && wc.Z - ez <= hi.Z && wc.Z + ez >= lo.Z;
-    }
+        => RustHost.P18DbAnimDanglyPartBoxTouches(bmin, bmax, in w, lo, hi);
 
     /// <summary>Offer the gather the faces of part <paramref name="p"/>'s drawn mesh in its reach, in world space
     /// and wound front-face counter-clockwise.</summary>

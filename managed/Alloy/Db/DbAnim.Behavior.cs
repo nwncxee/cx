@@ -360,22 +360,16 @@ public static unsafe partial class DbAnim
         if (r < 0) return false;
         if (r == 0) return true;
         int o = obj.Index;
-        Quat q = Q(SceneDb.ObjRot[o]);
-        float yaw = BehaviorMath.Yaw(q), pitch = BehaviorMath.Pitch(q), roll = BehaviorMath.Roll(q);
         var nav = new CAurBehaviorNavigate((IntPtr)beh);
-        yaw += nav.YawRate * dt; nav.YawRate = 0f;
-        pitch += nav.PitchRate * dt; nav.PitchRate = 0f;
-        if (pitch <= 0f) pitch = 0f;
-        (Vector3 fwd, Vector3 right) = BehaviorSolvers.NavBasis(yaw);
-        Vector3 p = SceneDb.ObjPos[o];
-        if (nav.Forward != 0f) p = new Vector3(fwd.X * nav.Forward * dt + p.X, fwd.Y * nav.Forward * dt + p.Y, p.Z);
-        nav.Forward = 0f;
-        if (nav.Strafe != 0f) p += right * (nav.Strafe * dt);
-        nav.Strafe = 0f;
-        nav.Spare = 0f;
-        SceneDb.ObjPos[o] = p;
-        SceneDb.ObjRot[o] = N(BehaviorMath.YawPitchRoll(yaw, pitch, roll));
-        Moved(o);
+        float yr = nav.YawRate, pr = nav.PitchRate, fwd = nav.Forward, stf = nav.Strafe;
+        nav.YawRate = 0f; nav.PitchRate = 0f; nav.Forward = 0f; nav.Strafe = 0f; nav.Spare = 0f;
+        RustP18BehaviorPoseOut res = RustHost.P18DbAnimBehNavigate(SceneDb.ObjPos[o], SceneDb.ObjRot[o], yr, pr, fwd, stf, dt);
+        if (res.Changed != 0)
+        {
+            SceneDb.ObjPos[o] = res.Pos;
+            SceneDb.ObjRot[o] = res.Rot;
+            Moved(o);
+        }
         return true;
     }
 
@@ -439,23 +433,13 @@ public static unsafe partial class DbAnim
         DbId target = Facade.ObjectId(cb.Target.Ptr);
         if (target.IsNull) { ClearBehavior(o); return true; }
         var st = new CAurBehaviorCameraOnAStick((IntPtr)beh);
-        Vector3 cam = SceneDb.ObjPos[o], tgt = SceneDb.ObjPos[target.Index];
-        float height = st.Height, stick = st.Length;
-        Vector3 d = new(tgt.X - cam.X, tgt.Y - cam.Y, 0f);
-        float len = d.Length();
-        if (len <= 0f || stick == 0f) return true;
-        float push = (len - stick) / stick * dt * st.Gain;
-        Vector3 want = new(cam.X + d.X / len * push, cam.Y + d.Y / len * push, height);
-        Vector3 dir = st.Dir, aim = d;
-        if (st.Mode != 0 && dir.Length() > 0f)
-        {
-            float back = new Vector3(tgt.X - want.X, tgt.Y - want.Y, 0f).Length();
-            want = new Vector3(tgt.X - back * dir.X, tgt.Y - back * dir.Y, height);
-            aim = dir;
-        }
-        SceneDb.ObjRot[o] = N(BehaviorMath.YawPitchRoll(BehaviorMath.YawOf(aim), st.Pitch, 0f));
-        SceneDb.ObjPos[o] = want;
-        st.Last = want;
+        RustP18BehaviorPoseOut res = RustHost.P18DbAnimBehOnAStick(
+            SceneDb.ObjPos[o], SceneDb.ObjPos[target.Index],
+            st.Height, st.Length, st.Gain, st.Pitch, st.Mode, st.Dir, dt);
+        if (res.Changed == 0) return true;
+        SceneDb.ObjRot[o] = res.Rot;
+        SceneDb.ObjPos[o] = res.Pos;
+        st.Last = res.Pos;
         Moved(o);
         return true;
     }
@@ -521,14 +505,12 @@ public static unsafe partial class DbAnim
 
     /// <summary>A <c>CAurBehaviorCrossSceneAttach</c>(WithOffset): the GUI layout's attach (<c>GuiAurAttachToObject</c> @0x68b050).</summary>
     internal static bool IsCrossSceneAttach(nint beh)
-        => beh != 0 && Kind(beh) is DbBehaviorKind.CrossSceneAttach or DbBehaviorKind.CrossSceneAttachOffset;
+        => beh != 0 && RustHost.P18DbAnimBehIsCrossSceneAttach((int)Kind(beh));
 
     /// <summary>Is this one of the behaviours that place an object on a parent's part? Only those carry the
     /// <c>DieWithoutParent</c> field at <c>+0x3c</c>, so only those may be read for it.</summary>
     private static bool AttachFamily(DbBehaviorKind k)
-        => k is DbBehaviorKind.Attach or DbBehaviorKind.AttachTranslate or DbBehaviorKind.AttachRotate
-             or DbBehaviorKind.AttachNoOrientation or DbBehaviorKind.AttachGuiScale
-             or DbBehaviorKind.CrossSceneAttach or DbBehaviorKind.CrossSceneAttachOffset;
+        => RustHost.P18DbAnimBehIsAttachFamily((int)k);
 
     /// <summary>Per child: the parent its attach BEHAVIOUR named, last time it solved. The engine's own
     /// linkage -- <c>UpdateScenesAttach</c> is registered on the parent and carries the behaviour, whose
