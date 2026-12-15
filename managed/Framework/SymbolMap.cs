@@ -996,6 +996,12 @@ internal static unsafe class SymbolMap
     /// (FRAGMENT_LIGHTING=1), so <c>EnableLights</c> is the live arm and <c>EnableLightsDynamicOnly</c> is
     /// dead. Read, never written -- the shim replicates RSP's gate rather than assuming its value.</summary>
     public const string FullDynamicLighting = "g_bFullDynamicLighting";
+    /// <summary><c>LightManager::GetLensFlareLights()</c> @0x4c1d80 -- returns the frame's flare-light list
+    /// (<c>CExoArrayList&lt;PartLight*&gt;*</c>) consumed by <c>Scene::RenderLensFlares</c>. Hooked by
+    /// <c>HalosRustService</c> so disabling light halos suppresses vanilla lens flares without altering
+    /// <c>RenderInterface</c> state.</summary>
+    [Fn("IntPtr(LightManager this)")]
+    public const string LightManagerGetLensFlareLights = "_ZN12LightManager18GetLensFlareLightsEv";
     /// <summary><c>AurPartTriggerCreate(scene, points, n, snap, colour, data)</c> @0x4da840: an area transition's
     /// prism, filed into the scene's BSP -- which a DB-mode scene does not have, so <see cref="CX.Alloy.Db.DbTriggers"/>
     /// chains it to keep its own list.</summary>
@@ -3753,6 +3759,7 @@ internal static unsafe class SymbolMap
         [QuickbarReposition] = At(),
         [ReloadGrass] = Nm("?ReloadGrass@Scene@@UEAAXXZ"),
         [RenderDrawBucket] = Nm("?RenderDrawBucket@Scene@@QEAAXH@Z"),
+        [LightManagerGetLensFlareLights] = Nm("?GetLensFlareLights@LightManager@@QEAAAEAV?$List@PEAVPartLight@@@@XZ"),
         [ComputeStaticLighting] = Nm("?ComputeStaticLighting@CAurScene@@UEAAXXZ"),
         [ResManDemand] = Nm("?Demand@CExoResMan@@QEAAPEAXPEAVCRes@@@Z"),
         [ResManServiceFromManifest] = Nm("?ServiceFromManifest@CExoResMan@@AEAAHPEAVCRes@@@Z"),

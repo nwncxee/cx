@@ -84,6 +84,18 @@ public static unsafe partial class RustHost
     private static extern byte cxrs_areasettings_init(nint hooks, nint frames, nint enterCb);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_halos_init(nint hooks, nint frames);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_halos_set_enabled(byte enabled);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_halos_is_enabled();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_halos_is_armed();
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern nint cxrs_areasettings_read_git(byte* rawPtr, nuint rawLen, byte* outPacked, nuint cap, byte* outErr, nuint errCap, nuint* outErrLen);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
@@ -183,6 +195,18 @@ public static unsafe partial class RustHost
 
     internal static bool AreaSettingsInit(HookService hooks, nint enterCb)
         => cxrs_areasettings_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, enterCb) != 0;
+
+    internal static bool HalosInit(HookService hooks)
+        => cxrs_halos_init(hooks.RustHandle, FrameRegistry.Global.RustHandle) != 0;
+
+    internal static void HalosSetEnabled(bool enabled)
+        => cxrs_halos_set_enabled(enabled ? (byte)1 : (byte)0);
+
+    internal static bool HalosIsEnabled()
+        => cxrs_halos_is_enabled() != 0;
+
+    internal static bool HalosIsArmed()
+        => cxrs_halos_is_armed() != 0;
 
     internal static List<(string Key, string Value)> AreaSettingsReadGit(byte[] raw)
     {

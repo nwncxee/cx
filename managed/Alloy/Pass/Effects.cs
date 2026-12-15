@@ -3,8 +3,9 @@ using CX.Framework;
 namespace CX.Alloy;
 
 /// <summary>The <c>effects</c> group (spec §4.3): the sky, beam and halo passes' storage, one group because
-/// each is one toggle. The halo toggle and its gain are ONE row (ADR 0030) -- <see cref="Halos"/> is the
-/// brightness and 0 is the pass off -- because "halos on, at zero brightness" is a state no player means.</summary>
+/// each is one toggle. <see cref="Halos"/> controls Alloy halo brightness (0 also disables the pass);
+/// <see cref="CX.Services.Halos.HalosKnobs.Enabled"/> is the cross-renderer master toggle for both Alloy and
+/// the stock OpenGL renderer.</summary>
 internal static class Effects
 {
     internal static readonly KnobGroup G;
@@ -14,15 +15,15 @@ internal static class Effects
     internal static readonly Knob<int> HaloViz;
 
     /// <summary>Is the halo pass drawing at all?</summary>
-    internal static bool HalosOn => Halos.V > 0f;
+    internal static bool HalosOn => CX.Services.Halos.HalosKnobs.Enabled.V && Halos.V > 0f;
 
     static Effects()
     {
-        G = KnobGroup.Declare("effects", "Graphics", "Lighting", order: 624, title: "Light halos", alloyOnly: true);
+        G = KnobGroup.Declare("effects", "Graphics", "Lighting", parent: "halos.enabled", order: 624, title: "Light halos", alloyOnly: true);
         G.Status = static () => $"{SkyBox.Stats()} | {CX.Alloy.Beams.Stats()} | halos {CX.Alloy.Halos.Describe()}";
 
-        Halos = G.Slider("halos", "Light halos", 0f, 4f, 0.1f, 1f,
-                         help: "Brightness of soft glowing halos around torches and flaring lights. 1 matches the classic intensity; 0 turns halos off.")
+        Halos = G.Slider("halos", "Light halo brightness", 0f, 4f, 0.1f, 1f,
+                         help: "Brightness of soft glowing halos around torches and flaring lights in Alloy. 1 matches the classic intensity; 0 turns halos off.")
                  .Ladder(Quality.Effects, 0f, 1f, 1f, 1f).AllowServer();
         G.Section("");
         Sky = G.Toggle("sky", "Alloy sky", true, Tier.ChatOnly,
