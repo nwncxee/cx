@@ -114,6 +114,10 @@ public sealed unsafe partial class AlloyRenderer
             // 7. Subdiv geometry signature invariance, shared-mesh slot stamping, and draw-time visibility gating.
             CheckFluidSubdivStability(check);
 
+            // 7b. Persistent count and subdivided-mesh cache hit/invalidation across SubdivSig rebuilds,
+            //     edgeMm changes, MeshArena rangeSig changes, AreaClock advances, and VkFluidWaterReset.
+            CheckFluidSubdivCache(check);
+
             // 8. Uncollapsed multi-plane water placeables (e.g. <model>a subtrees with nonzero PartPos/PartRot)
             //    must compute world bounding spheres from part-local DrawRecipe bounds, never double-transforming
             //    parent-space SceneDb.PartCenter through PartWorld.
@@ -534,6 +538,122 @@ public sealed unsafe partial class AlloyRenderer
             MeshArena.FrameEdgeForCheck();
             SceneDb.Objects.TakeDirty();
             SceneDb.Parts.TakeDirty();
+        }
+    }
+
+    /// <summary>Regression check for the persistent fluid-water subdivision count and mesh caches: streaming a new
+    /// water tile mid-play must hit both caches for unchanged meshes (zero redundant Rust subdivision), while
+    /// <c>edgeMm</c> changes, <c>MeshArena</c> tenant signature changes, <see cref="AreaClock.Advance"/>, and
+    /// <see cref="VkFluidWaterReset"/> invalidate cleanly.</summary>
+    private static void CheckFluidSubdivCache(Checker check)
+    {
+        Mdl.ModelDef? model = null;
+        try
+        {
+            var mesh = new Mdl.MeshDef
+            {
+                Positions = [new(-5f, -5f, 0f), new(5f, -5f, 0f), new(5f, 5f, 0f), new(-5f, 5f, 0f)],
+                Normals = [Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ, Vector3.UnitZ],
+                Indices = [0u, 1u, 2u, 0u, 2u, 3u],
+                BMin = new(-5f, -5f, 0f),
+                BMax = new(5f, 5f, 0f),
+                Textures = ["", "", "", ""],
+            };
+            model = new Mdl.ModelDef
+            {
+                Name = "cx_fluid_subdiv_cache_check",
+                ContentHash = 0xF101_CA01uL,
+                Nodes =
+                [
+                    new Mdl.NodeDef { Name = "root", Index = 0, Kind = Mdl.NodeKind.Dummy },
+                    new Mdl.NodeDef { Name = "water", Index = 1, Parent = 0, Kind = Mdl.NodeKind.TriMesh, Mesh = mesh },
+                ],
+            };
+            int recipe = DrawRecipe.Intern(model, 1, plan: false);
+            int range = recipe >= 0 ? DrawRecipe.Range(recipe) : -1;
+            ulong rangeSig = range > 0 ? MeshArena.SigOf(range) : 0;
+            check.Expect(range > 0 && rangeSig != 0,
+                "fluid subdiv cache fixture interned a live MeshArena range with a nonzero tenant signature");
+            if (range <= 0 || rangeSig == 0) return;
+
+            var st = new VkFluidWaterState();
+            int lastRange = -1, stride = 0, vc = 0, ic = 0;
+            ulong lastSig = 0;
+            const uint scaleMm = 1000u, edgeA = 2500u, edgeB = 5000u;
+
+            // 1. Count cache: miss then hit across repeated rebuilds for the same (range, rangeSig, scaleMm, edgeMm).
+            uint c0 = VkFluidGetOrCountSubdiv(st, range, rangeSig, scaleMm, edgeA,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool hit0);
+            uint c1 = VkFluidGetOrCountSubdiv(st, range, rangeSig, scaleMm, edgeA,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool hit1);
+            check.Expect(!hit0 && hit1 && c0 > 6u && c1 == c0,
+                $"SubdivCountCache misses first then hits identically across rebuilds (got c0={c0}, c1={c1}, hit0={hit0}, hit1={hit1})");
+
+            // 2. Mesh cache: miss then hit for a different slot; stamped vertices must match fresh Rust output bit-for-bit.
+            st.SubdivVerts = new CxFluidWaterVert[c0 * 2];
+            int w0 = VkFluidEmitOrStampSubdivSlot(st, range, rangeSig, scaleMm, edgeA, slot: 11, firstVert: 0, avail: (int)c0,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool mHit0);
+            int w1 = VkFluidEmitOrStampSubdivSlot(st, range, rangeSig, scaleMm, edgeA, slot: 27, firstVert: w0, avail: (int)c0,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool mHit1);
+            bool stampedExact = !mHit0 && mHit1 && w0 == (int)c0 && w1 == w0 && st.SubdivMeshCacheVerts == w0;
+            for (int i = 0; stampedExact && i < w0; i++)
+            {
+                ref readonly CxFluidWaterVert a = ref st.SubdivVerts[i];
+                ref readonly CxFluidWaterVert b = ref st.SubdivVerts[w0 + i];
+                stampedExact = a.Px == b.Px && a.Py == b.Py && a.Pz == b.Pz
+                            && a.U == b.U && a.V == b.V
+                            && a.Nx == b.Nx && a.Ny == b.Ny && a.Nz == b.Nz
+                            && a.DrawSlot == 11f && b.DrawSlot == 27f;
+            }
+            check.Expect(stampedExact,
+                "SubdivMeshCache serves unchanged water meshes across rebuilds and stamps the caller's DrawSlot bit-for-bit");
+
+            // 3. Tenant signature change (MeshArena range recycled) must miss both caches rather than returning stale geometry.
+            ulong recycledSig = rangeSig ^ 0x0001_0000_0000_0000uL;
+            uint cRecycled = VkFluidGetOrCountSubdiv(st, range, recycledSig, scaleMm, edgeA,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool hitRecycledCount);
+            int wRecycled = VkFluidEmitOrStampSubdivSlot(st, range, recycledSig, scaleMm, edgeA, slot: 31, firstVert: 0, avail: (int)c0,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool hitRecycledMesh);
+            check.Expect(!hitRecycledCount && !hitRecycledMesh && cRecycled == c0 && wRecycled == w0,
+                "changing MeshArena tenant signature misses both SubdivCountCache and SubdivMeshCache");
+
+            // 4. Changing uniform edgeMm clears stale-edge entries from SubdivMeshCache while keeping count cache entries.
+            uint cB = VkFluidGetOrCountSubdiv(st, range, rangeSig, scaleMm, edgeB,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool hitCountB);
+            int wB = VkFluidEmitOrStampSubdivSlot(st, range, rangeSig, scaleMm, edgeB, slot: 11, firstVert: 0, avail: (int)c0,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool hitMeshB);
+            check.Expect(!hitCountB && !hitMeshB && cB > 0u && cB < c0 && wB == (int)cB
+                         && st.SubdivMeshCacheEdgeMm == edgeB && st.SubdivMeshCache.Count == 1 && st.SubdivMeshCacheVerts == wB,
+                $"changing uniform edgeMm evicts old-edge SubdivMeshCache entries (got cB={cB}, wB={wB}, entries={st.SubdivMeshCache.Count})");
+
+            // 5. AreaClock.Advance automatically invalidates both caches on next access.
+            AreaClock.Advance();
+            uint cAfterEpoch = VkFluidGetOrCountSubdiv(st, range, rangeSig, scaleMm, edgeB,
+                ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out bool hitAfterEpoch);
+            check.Expect(!hitAfterEpoch && cAfterEpoch == cB && st.SubdivMeshCache.Count == 0 && st.SubdivMeshCacheVerts == 0,
+                "AreaClock.Advance automatically invalidates both SubdivCountCache and SubdivMeshCache");
+
+            // 6. VkFluidWaterReset clears the live _vkFluid caches immediately.
+            VkFluidWaterState prev = _vkFluid;
+            try
+            {
+                _vkFluid = st;
+                int wBeforeReset = VkFluidEmitOrStampSubdivSlot(st, range, rangeSig, scaleMm, edgeB, slot: 11, firstVert: 0, avail: (int)c0,
+                    ref lastRange, ref lastSig, ref stride, ref vc, ref ic, out _);
+                check.Expect(wBeforeReset == (int)cB && st.SubdivCountCache.Count > 0 && st.SubdivMeshCache.Count > 0,
+                    "live _vkFluid holds populated subdiv caches ahead of VkFluidWaterReset");
+                VkFluidWaterReset();
+                check.Expect(st.SubdivCountCache.Count == 0 && st.SubdivMeshCache.Count == 0 && st.SubdivMeshCacheVerts == 0,
+                    "VkFluidWaterReset clears both persistent subdiv caches");
+            }
+            finally { _vkFluid = prev; }
+        }
+        finally
+        {
+            if (model != null) DrawRecipe.Forget(model);
+            DrawRecipe.Pump();
+            DrawRecipe.Pump();
+            MeshArena.FrameEdgeForCheck();
         }
     }
 }

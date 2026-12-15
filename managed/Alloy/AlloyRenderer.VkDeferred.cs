@@ -217,7 +217,7 @@ public sealed unsafe partial class AlloyRenderer
             if (fillVol) VkLightVolFill(cl, in v, looseVol, pass, slots, log);
             if (shadowOn)
             {
-                cl.BeginLabel("shadow record"u8);
+                cl.BeginLabel("def shadow"u8);
                 cl.SetPipeline(d.Shadow!.Pipe);
                 VkDefBindSet(cl, d.Shadow, d.ShVis, d.ShKey, looseSh, pass, slots);
                 cl.Dispatch((rw + VkShGroup - 1) / VkShGroup, (rh + VkShGroup - 1) / VkShGroup);
@@ -226,13 +226,13 @@ public sealed unsafe partial class AlloyRenderer
             if (debt)
             {
                 // Run ahead of walk alongside shadow record so walk folds half-res occlusion directly into HDR + LightRec.
-                cl.BeginLabel("mover debt"u8);
+                cl.BeginLabel("def debt"u8);
                 cl.SetPipeline(d.Debt!.Pipe);
                 VkDefBindSet(cl, d.Debt, d.MoverOcc, default, looseDebt, pass, slots);
                 cl.Dispatch(((w + 1) / 2 + VkDefGroup - 1) / VkDefGroup, ((h + 1) / 2 + VkDefGroup - 1) / VkDefGroup);
                 cl.EndLabel();
             }
-            cl.BeginLabel("walk"u8);
+            cl.BeginLabel("def walk"u8);
             cl.SetPipeline(walk.Pipe);
             VkDefBindSet(cl, walk, s.Hdr, lightRecord, looseWalk, pass, slots, shadowOn: shadowOn, moverOccOn: debt,
                          lightVol: vol ? _vkLightVol.Image : default);
@@ -242,7 +242,7 @@ public sealed unsafe partial class AlloyRenderer
             if (film)
             {
                 // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
-                cl.BeginLabel("film"u8);
+                cl.BeginLabel("def film"u8);
                 cl.SetPipeline(filmSt!.Pipe);
                 VkDefBindSet(cl, filmSt, s.Hdr, lightRecord, looseFilm, pass, slots, shadowOn: false);
                 cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);

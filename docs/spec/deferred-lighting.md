@@ -43,7 +43,7 @@ A ground decal is not lit at all. `AlloyRenderer.DbDecal` marks a lit, plainly a
 alpha-tested cover, even one drawing blended: a cover hides its ground's relief and material as well as its colour,
 and a fold keeps both -- see washes below); the blended run puts those first, and before the opaque pass `DecalLayer` draws them with the lit stage built as
 `CX_DECAL_WRITE`, which stops at the albedo. A fragment lying on the prepassed surface (`CxDecalOn`: at most
-0.1 m above it, plus 0.1% of view depth, measured as height off the surface so a grazing view does not stretch it;
+0.1 m above it, plus 0.005% of view depth, measured as height off the surface so a grazing view does not stretch it;
 one-sided, so a surface standing over the decal -- a foot on it -- is never taken for its ground) over-blends `albedo * coverage` into an RGBA16F layer whose alpha is the share
 of the surface left showing, and writes an RG32F pair under `MIN`: the prepass depth it was judged on, and the
 nearest decal's view depth. Every other fragment is discarded there. In the opaque pass, the cutout pass and the
