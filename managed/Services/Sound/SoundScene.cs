@@ -27,6 +27,7 @@ internal static unsafe class SoundScene
         public ExtenderLog? Log;
         public readonly List<float> Verts = new();
         public readonly List<int> Tris = new();
+        public readonly AlloyRenderer.AcousticScratch Scratch = new();
     }
 
     private static readonly SoundSceneState _s = new();
@@ -45,14 +46,14 @@ internal static unsafe class SoundScene
         _s.Verts.Clear();
         _s.Tris.Clear();
         long t0 = Stopwatch.GetTimestamp();
-        int count = AlloyRenderer.GatherStatic(_s.Verts, _s.Tris, MinTriArea);
+        int count = AlloyRenderer.GatherStatic(_s.Verts, _s.Tris, MinTriArea, _s.Scratch);
         fixed (float* pv = CollectionsMarshal.AsSpan(_s.Verts))
         fixed (int* pt = CollectionsMarshal.AsSpan(_s.Tris))
             SoundCore.cxa_scene(pv, _s.Verts.Count / 3, pt, count, first != 0 ? 1 : 0, mat);
         double elapsedMs = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
         string matName = (uint)mat < (uint)MaterialNames.Length ? MaterialNames[mat] : MaterialNames[0];
         _s.Log?.Info($"sound: acoustic scene {(first != 0 ? "sent" : "re-sent")} -- {count} triangles over {MinTriArea} m², "
-                  + $"{_s.Verts.Count / 3} vertices from {slots} static slots, {matName}, gathered in {elapsedMs:F1} ms");
+                  + $"{_s.Verts.Count / 3} vertices from {slots} static slots, {matName}, gathered in {elapsedMs:F1} ms, source vertices {_s.Scratch.SourceVertices}");
         _s.Verts.Clear();
         _s.Tris.Clear();
     }

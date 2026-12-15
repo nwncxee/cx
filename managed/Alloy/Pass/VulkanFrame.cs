@@ -175,7 +175,10 @@ internal static class VulkanFrame
         double rest = 0;
         for (int k = 0; k < passes.Count; k++)
         {
-            if (k >= TopPassCount) { rest += passes[k].Ms; continue; }
+            // Split shadow targets are opt-in. Include the small ones in a trace too, even if
+            // trace was turned off between command recording and the timing report.
+            if (k >= TopPassCount && !(passes[k].Label.StartsWith("shadow ", StringComparison.Ordinal)
+                && passes[k].Label != "shadow bake")) { rest += passes[k].Ms; continue; }
             if (sb.Length > 0) sb.Append(", ");
             sb.Append(CultureInfo.InvariantCulture, $"{passes[k].Label} {passes[k].Ms / frames:F2}");
         }

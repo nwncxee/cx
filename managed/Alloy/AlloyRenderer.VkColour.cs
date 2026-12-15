@@ -667,6 +667,15 @@ public sealed unsafe partial class AlloyRenderer
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoFs), VkPrograms.Units, "vk SSAO visibility");
         AddPair(postVs, ShaderStages.Source(SsaoPass.ShdSsaoBlurFs), VkPrograms.Units, "vk SSAO blur");
         AddPair(PostChain.FullscreenVs, SsaoPass.AccumFs, VkPrograms.Units, "vk SSAO accumulate");
+        // Both coverage programs are embedded and use no content-stage images. Match
+        // PostChainVk.Program's tokens and bindings without creating targets or touching history.
+        void AddSkyCoverage(string file, string label)
+        {
+            string fs = ShaderResource.Tokens(ShaderSource.Get(file));
+            AddPair(ShaderResource.Tokens(PostChain.FullscreenVs), fs, PostChainVk.UnitsFor(fs), label);
+        }
+        AddSkyCoverage(PostStack.SkyCoverFs, "vk post sky coverage");
+        AddSkyCoverage(PostStack.DofSkyFs, "vk post dof sky coverage");
         // Thunderstorm sky & bolt stages (use WorldDepth.Translate so SPIR-V cache keys match BuildStorm*Prog).
         void AddWorldPair(string vsGlsl, string fsGlsl, IReadOnlyDictionary<string, uint> units, string label)
         {

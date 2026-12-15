@@ -72,9 +72,14 @@ public sealed unsafe partial class AlloyRenderer
         cl.EndLabel();
         long tShd0 = System.Diagnostics.Stopwatch.GetTimestamp();
         rec.Uploads = tShd0 - tUp0;
-        cl.BeginLabel("shadow bake"u8);
-        if (!VkRecordShadow(vk, cl, log)) return false;
-        cl.EndLabel();
+        if (!VkRecordShadow(cl)) return false;
+        VkSkyFollow(vk);
+        if (CasterPass.VkSkyTake(out ImageId sky, out var skyFit))
+        {
+            cl.BeginLabel("sky bake"u8);
+            VkSkyBake(vk, cl, sky, in skyFit, log);
+            cl.EndLabel();
+        }
         // the weather's surface maps off the cover layer the bake just landed, ahead of every stage that reads them
         cl.BeginLabel("weather surface"u8);
         VkWeatherSurface(vk, cl, log);
