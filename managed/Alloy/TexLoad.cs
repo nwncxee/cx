@@ -73,6 +73,8 @@ internal static unsafe partial class TexLoad
         public RasterReader.Raster Tga;
         public string? Why;
         public long Ticks;
+        public int MapLimit;
+        public bool MapSkipped;
         public uint R0, R1, R2, R3;
         public long LooseGen;
         public long AllGen;
@@ -93,7 +95,7 @@ internal static unsafe partial class TexLoad
         public ushort ResType;
         public uint R0, R1, R2, R3;
         public long Bytes, Drip, LooseGen, AllGen;
-        public bool IsLoose;
+        public bool IsLoose, MapIcon;
     }
 
     // ---- lifecycle ----
@@ -119,7 +121,7 @@ internal static unsafe partial class TexLoad
 
     internal static string Note()
         => !_armed ? "" : $"; texload: {_hits} served ({_tgaHits} TGA), {_misses} missed, {_ready} ready, {_bytes >> 20} MiB read, {_workTicks / (Stopwatch.Frequency / 1000)} ms on cx-load"
-                          + $" (offered {_offered}, {_neither} neither DDS nor TGA, {_resident} resident, {_nwsync} from NWSync, {_refused} REFUSED, {_full} past the queue/hold cap, {_late} still reading at the hand-back, {_swept} swept)";
+                          + $" (offered {_offered}, {_neither} neither DDS nor TGA, {_resident} resident, {_nwsync} from NWSync, {_refused} REFUSED, {_full} past the queue/hold cap, {_late} still reading at the hand-back, {_swept} swept) map_ready={_icons.Ready} map_served={_icons.Served}";
 
     // ---- the offer, main thread ----
 
@@ -133,11 +135,52 @@ internal static unsafe partial class TexLoad
         OfferTicks += Stopwatch.GetTimestamp() - t0;
     }
 
+    internal const int MapBudget = 32 << 20;
+    private sealed class IconReadState { public long Served, Ready; }
+    private static readonly IconReadState _icons = new();
+
+    // Tile icons are requested outside Material.InitializeTextures. Use the same
+    // worker and resource-identity checks, only for small, known-size archive entries.
+    internal static bool OfferMapIcon(ReadOnlySpan<byte> icon, ref int budget)
+    {
+        if (!_armed || !TexStream.InTransition || !DdsReader.OwnsRelease
+            || icon.Length != ShaderResource.ResRefBytes || icon[0] == 0) return false;
+        Span<byte> name = stackalloc byte[ShaderResource.ResRefBytes + 1];
+        icon.CopyTo(name);
+        name[^1] = 0;
+        int before = budget;
+        fixed (byte* p = name)
+            OfferName(p, IntPtr.Zero, ref budget);
+        return budget < before;
+    }
+
+    internal static int MapReservation(int stored, int budget)
+    {
+        if (stored <= 0 || stored > 128 * 1024) return 0;
+        int bytes = stored * 2 + 256;
+        return bytes <= budget ? bytes : 0;
+    }
+
+    internal static bool MapFits(ReadOnlySpan<byte> raw, bool dds, int limit)
+    {
+        if (dds) return DdsReader.Parse(raw, out var i, out _) && i.Faces == 1
+            && i.ChainBytes <= limit - DdsReader.PrefixBytes;
+        return RasterReader.ParseTga(raw, out var t, out _) == RasterReader.Verdict.Pixels
+            && (long)t.W * t.H * t.Px <= limit - RasterReader.TgaTagTail;
+    }
+
     private static void OfferOne(IntPtr basic)
     {
         if (!_armed || basic == IntPtr.Zero || new CAurTextureBasic(basic).Schemes != IntPtr.Zero) return;   // a scheme is PLT, left to the engine
         byte* name = NameOf(basic);
         if (name == null || *name == 0) return;
+        int ignored = 0;
+        OfferName(name, basic, ref ignored);
+    }
+
+    private static void OfferName(byte* name, IntPtr basic, ref int budget)
+    {
+        bool map = basic == IntPtr.Zero;
         long key = (long)ResLocate.Key(name);
         if (_jobs.Entries.ContainsKey(key)) return;
         _offered++;
@@ -145,6 +188,7 @@ internal static unsafe partial class TexLoad
         ushort rt = Winner(name, out IntPtr table, out IntPtr entry);
         if (rt != DdsResType && rt != TgaResType)
         {
+            if (map) return;
             _neither++;
             _neitherKeys.Add(key);
             if (TexStream.InTransition && ++_diagNeither <= DiagCap) _log?.Info($"TexLoad: [diag] offered {Marshal.PtrToStringAnsi((IntPtr)name)} (requested {Marshal.PtrToStringAnsi((IntPtr)Unsafe.AsPointer(ref new CAurTextureBasic(basic).Name))}): neither DDS nor TGA wins -- {Race(name)}");
@@ -157,14 +201,24 @@ internal static unsafe partial class TexLoad
             if (++_refused <= LogCap) _log?.Always($"TexLoad: {Marshal.PtrToStringAnsi((IntPtr)name)}: {why} -- the engine reads it");
             return;
         }
+        int limit = 0;
+        if (map)
+        {
+            if (loc.Kind is not (KindErf or KindBif) || loc.Compressed
+                || (rt == TgaResType && (_rasterSlot == null || _engRaster == null))) return;
+            limit = MapReservation(loc.StoredSize, budget);
+            if (limit == 0 || _held > MaxHeldBytes - limit) return;
+            budget -= limit;
+        }
         LoadJob j = _jobs.Rent();
+        j.MapLimit = limit; j.MapSkipped = false;
         j.Key = key; j.Sig = loc.TableId; j.Loc = loc; j.Data = null; j.Why = null; j.Ticks = 0;
         j.LooseGen = Volatile.Read(ref _loose.Gen);
         j.AllGen = Volatile.Read(ref _loose.AllGen);
         j.R0 = resId[0]; j.R1 = resId[1]; j.R2 = resId[2]; j.R3 = resId[3];
         _jobs.Start("cx-load", Worker);
         _jobs.Offer(j, key, loc.TableId);
-        _jobs.Entries[key] = new LoadEntry { Sig = loc.TableId, ResType = rt, IsLoose = loc.Kind == KindLoose, LooseGen = j.LooseGen, AllGen = j.AllGen };
+        _jobs.Entries[key] = new LoadEntry { MapIcon = map, Sig = loc.TableId, ResType = rt, IsLoose = loc.Kind == KindLoose, LooseGen = j.LooseGen, AllGen = j.AllGen };
     }
 
     /// <summary>Drop any cached/in-flight loose texture prefetches so hot-reloaded loose DDS/TGA files are not served stale.</summary>
@@ -315,6 +369,11 @@ internal static unsafe partial class TexLoad
 
     private static void Prepare(LoadJob j, ReadOnlySpan<byte> raw)
     {
+        if (j.MapLimit > 0 && !MapFits(raw, j.Loc.ResType == DdsResType, j.MapLimit))
+        {
+            j.MapSkipped = true;
+            return;
+        }
         if (j.Loc.ResType == TgaResType) j.Data = RasterReader.PrepareTga(raw, out j.Tga, out j.Why);
         else j.Data = DdsReader.Prepare(raw, out j.Info, out j.Why);
     }
@@ -363,24 +422,24 @@ internal static unsafe partial class TexLoad
                 {
                     _jobs.Entries.Remove(j.Key);   // the engine reads it, and a later offer may try again
                 }
-                if (++_refused <= LogCap) _log?.Always($"TexLoad: {j.Loc.Path}+{j.Loc.Offset}: {j.Why ?? "no bytes"} -- the engine reads it");
+                if (!j.MapSkipped && ++_refused <= LogCap) _log?.Always($"TexLoad: {j.Loc.Path}+{j.Loc.Offset}: {j.Why ?? "no bytes"} -- the engine reads it");
             }
             else
             {
                 bool tga = j.Loc.ResType == TgaResType;
                 bool isLoose = j.Loc.Kind == KindLoose;
                 long bytes = tga ? j.Tga.Bytes + RasterReader.TgaTagTail : DdsReader.PrefixBytes + j.Info.ChainBytes;
-                var e = new LoadEntry { Sig = j.Sig, Data = (IntPtr)j.Data, Info = j.Info, Tga = j.Tga, ResType = j.Loc.ResType,
+                var e = new LoadEntry { MapIcon = j.MapLimit > 0, Sig = j.Sig, Data = (IntPtr)j.Data, Info = j.Info, Tga = j.Tga, ResType = j.Loc.ResType,
                                         Bytes = bytes, Drip = _drip, LooseGen = j.LooseGen, AllGen = j.AllGen, IsLoose = isLoose,
                                         R0 = j.R0, R1 = j.R1, R2 = j.R2, R3 = j.R3 };
                 if (j.AllGen == Volatile.Read(ref _loose.AllGen)
                     && (!isLoose || j.LooseGen == Volatile.Read(ref _loose.Gen))
                     && _jobs.File(j.Key, j.Sig, e))
-                { _held += bytes; _bytes += bytes; _ready++; }
+                { _held += bytes; _bytes += bytes; _ready++; if (e.MapIcon) _icons.Ready++; }
                 else Free(e);
             }
             _workTicks += j.Ticks;
-            j.Data = null; j.Loc = default; j.Why = null;
+            j.Data = null; j.Loc = default; j.Why = null; j.MapLimit = 0; j.MapSkipped = false;
             _jobs.Recycle(j);
         }
     }
@@ -446,7 +505,8 @@ internal static unsafe partial class TexLoad
         }
         _jobs.Entries.Remove(key);
         _held -= e.Bytes;
-        if (!StillAt((byte*)name, e) || e.AllGen != Volatile.Read(ref _loose.AllGen) || (e.IsLoose && e.LooseGen != Volatile.Read(ref _loose.Gen)))
+        if ((e.MapIcon && Winner((byte*)name, out _, out _) != resType)
+            || !StillAt((byte*)name, e) || e.AllGen != Volatile.Read(ref _loose.AllGen) || (e.IsLoose && e.LooseGen != Volatile.Read(ref _loose.Gen)))
         {
             Free(e);
             _misses++;
@@ -454,6 +514,7 @@ internal static unsafe partial class TexLoad
             return null;
         }
         _hits++;
+        if (e.MapIcon) _icons.Served++;
         return (byte*)e.Data;
     }
 

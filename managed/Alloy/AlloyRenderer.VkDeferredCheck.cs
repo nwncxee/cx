@@ -35,6 +35,10 @@ public sealed unsafe partial class AlloyRenderer
     internal static void VkDeferredSelfCheck(ExtenderLog log)
     {
         var check = new Checker(log, "AlloyRenderer.VkDeferredSelfCheck");
+        check.Expect(!NeedsSurfaceRecords(0, false, false, false) && NeedsSurfaceRecords(1, false, false, false)
+            && NeedsSurfaceRecords(0, true, false, false) && NeedsSurfaceRecords(0, false, true, false)
+            && NeedsSurfaceRecords(0, false, false, true),
+            "only a frame with no light, film, debt or tile volume can discard the three surface records");
         for (int mask = 0; mask < 64; mask++)
         {
             bool reader = NeedsDecalRecord((mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, (mask & 8) != 0);

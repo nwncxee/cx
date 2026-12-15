@@ -171,7 +171,7 @@ public sealed unsafe partial class AlloyRenderer
         bool vol = walk.L.LightVolMap >= 0 && VkDefTiles(Lighting.DeferredTiles.V, table, v.Live) != 0
                 && VkLightVolReady(vk, in v, log, out fillVol);
         if (vol) lights = v.Live;
-        bool anyDef = lights > 0 || debt || film || vol;
+        bool anyDef = NeedsSurfaceRecords(lights, debt, film, vol);
         if (!anyDef)
         {
             if (sample) d.WalkPx = d.WalkSum = d.WalkMax = 0;
@@ -179,7 +179,7 @@ public sealed unsafe partial class AlloyRenderer
         }
         bool shadowOn = anyDef && shadowLights > 0 && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
         bool record = FullLightRecord(VkNeedsDecalRecord, walk.External, film && filmSt!.External, w, h);
-        if (!VkDefTargets(vk, w, h, rw, rh, record, log)) return;
+        if (!VkDefTargets(vk, w, h, rw, rh, record, shadowOn, debt, log)) return;
         ImageId lightRecord = record ? d.LightRec : d.UnusedRecord;
         int shRes = shadowOn ? div : 0;
         int tiles = VkDefTiles(Lighting.DeferredTiles.V, table, lights);
@@ -382,12 +382,17 @@ public sealed unsafe partial class AlloyRenderer
         return true;
     }
 
+    /// <summary>The only consumers of the three surface records are the walk, its shadow pass, mover debt and the baked tile-light volume.</summary>
+    internal static bool NeedsSurfaceRecords(int lights, bool debt, bool film, bool vol = false)
+        => lights > 0 || debt || film || vol;
+
     /// <summary>Only the embedded stages understand a 1x1 stand-in. A true 1x1 viewport writes normally.</summary>
     internal static bool FullLightRecord(bool reader, bool externalWalk, bool externalFilm, int w, int h)
         => reader || externalWalk || externalFilm || (w == 1 && h == 1);
 
     /// <summary>Keep the full record on standby across intermittent fallback draws to avoid reallocation.</summary>
-    private static bool VkDefTargets(VkBackend vk, int w, int h, int rw, int rh, bool record, ExtenderLog log)
+    private static bool VkDefTargets(VkBackend vk, int w, int h, int rw, int rh, bool record,
+                                     bool shadow, bool debt, ExtenderLog log)
     {
         VkDeferredState d = _vkdef;
         if (!record && d.UnusedRecord.IsNull)
@@ -400,14 +405,14 @@ public sealed unsafe partial class AlloyRenderer
                                                       ImageUse.Storage | ImageUse.Sampled, "vk light record"));
             d.W = w; d.H = h;
         }
-        if (d.MoverOcc.IsNull || d.OccW != w || d.OccH != h)
+        if (debt && (d.MoverOcc.IsNull || d.OccW != w || d.OccH != h))
         {
             vk.Destroy(d.MoverOcc);
             d.MoverOcc = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rg16F, (w + 1) / 2, (h + 1) / 2, 1, 1, 1, 1,
                                                       ImageUse.Storage | ImageUse.Sampled, "vk mover occlusion"));
             d.OccW = w; d.OccH = h;
         }
-        if (d.ShVis.IsNull || d.ShW != rw || d.ShH != rh)
+        if (shadow && (d.ShVis.IsNull || d.ShKey.IsNull || d.ShW != rw || d.ShH != rh))
         {
             vk.Destroy(d.ShVis); vk.Destroy(d.ShKey);
             d.ShVis = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba8, rw, rh, 1, 1, 1, 1,
@@ -417,7 +422,8 @@ public sealed unsafe partial class AlloyRenderer
             d.ShW = rw; d.ShH = rh;
             log.Info($"AlloyRenderer: the Vulkan visibility record is {rw}x{rh} (shadow.deferredres)");
         }
-        if ((record ? d.LightRec : d.UnusedRecord).IsNull || d.ShVis.IsNull || d.ShKey.IsNull)
+        if ((record ? d.LightRec : d.UnusedRecord).IsNull
+            || (shadow && (d.ShVis.IsNull || d.ShKey.IsNull)) || (debt && d.MoverOcc.IsNull))
         {
             d.Failed = true;
             log.Always($"AlloyRenderer: a Vulkan deferred record image at {w}x{h} was REFUSED (logged above) -- "

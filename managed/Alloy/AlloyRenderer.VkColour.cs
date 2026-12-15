@@ -700,6 +700,7 @@ public sealed unsafe partial class AlloyRenderer
         AddWorldPair(ShaderStages.Source(Weather.ShdStormVs), ShaderStages.Source(Weather.ShdStormFs), VkPrograms.Units, "vk storm bolts");
         AddWorldPair(ShaderSource.Get(FluidWater.ShdPartVs + ".glsl"), ShaderSource.Get(FluidWater.ShdPartFs + ".glsl"), VkPrograms.Units, "vk fluid splash");
         AddWorldPair(postVs, ShaderSource.Get(FluidWater.ShdUnderFs + ".glsl"), VkPrograms.Units, "vk fluid underwater");
+        AddWorldPair(ShaderSource.Get("cx_gobglow_v.glsl"), ShaderSource.Get("cx_gobglow_f.glsl"), VkPrograms.Units, "vk highlight glow");
         VulkanToolchain.PrecompileBatch(CollectionsMarshal.AsSpan(batch));
         var compSpirvs = new List<byte[]>(32);
         for (int i = 0; i < batch.Count; i++)

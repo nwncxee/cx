@@ -54,7 +54,7 @@ internal static unsafe partial class ModelLoad
             SelfCheckAreaKey(log);
         });
         if (!SymbolMap.Require(log, "ModelLoad.Tiles", SymbolMap.TileSetGetTileData)
-            || !EngineLayout.Require(log, "ModelLoad.Tiles", "CNWMessage", "CNWCArea", "CNWTileSet"))
+            || !EngineLayout.Require(log, "ModelLoad.Tiles", "CNWMessage", "CNWCArea", "CNWTileSet", "CNWTileData"))
             return;
         _tileGetDataSlot = hooks.ChainTileSetGetTileData(&OnTileGetData, 100);
         if (_tileGetDataSlot == null)
@@ -160,7 +160,8 @@ internal static unsafe partial class ModelLoad
         _tilesPeeked += n;
         TileOffers = 0;
         byte* resref = stackalloc byte[ResRefChars + 2];   // GetModelResRef writes all 17 bytes of the CResRef
-        for (int k = 0; k < n; k++) OfferTileModel(_tileIds[k], resref);
+        int budget = TexLoad.MapBudget, icons = 0;
+        for (int k = 0; k < n; k++) OfferTileModel(_tileIds[k], resref, ref budget, ref icons);
         OfferTicks += Stopwatch.GetTimestamp() - t0;
         _tileLog?.Info($"ModelLoad.Tiles: {n} tile(s) ahead, {_tileKinds.Count} distinct, {TileOffers} model(s) offered");
         if (n == 1) ResetTiles();
@@ -181,13 +182,15 @@ internal static unsafe partial class ModelLoad
 
     /// <summary>One tile id -&gt; its <c>CNWTileData</c> -&gt; its model resref -&gt; an offer. Repeats cost
     /// nothing.</summary>
-    private static void OfferTileModel(int id, byte* resref)
+    private static void OfferTileModel(int id, byte* resref, ref int budget, ref int icons)
     {
         if (!_tileKinds.Add(id)) return;
         // the trampoline, not the hooked entry: the read-ahead's own lookups are not records of the loop
         IntPtr td = _tileGetDataSlot != null ? (*_tileGetDataSlot)(_tileSet, id) : new CNWTileSet(_tileSet).TileSetGetTileData(id);
         if (td == IntPtr.Zero) return;
-        new CNWTileData(td).TileDataGetModelResRef(resref);
+        var data = new CNWTileData(td);
+        if (icons < 1024 && budget > 0 && TexLoad.OfferMapIcon(data.MapIcon, ref budget)) icons++;
+        data.TileDataGetModelResRef(resref);
         resref[ResRefChars] = 0;   // a CResRef's 17th byte is its buffered LENGTH, not a terminator
         OfferOne(resref);
         TileOffers++;

@@ -227,10 +227,10 @@ internal static unsafe partial class TexRegistry
     private static int _fastPending;
 
     /// <summary>Total decoded payload bytes waiting in <see cref="_outFast"/> for upload throttling.</summary>
-    private sealed class FastOutState { public long Bytes; }
+    private sealed class FastOutState { public long Bytes; public bool Yielded; }
     private static readonly FastOutState _outFastState = new();
     /// <summary>Total decoded payload bytes waiting in <see cref="_out"/> for native RAM backpressure.</summary>
-    private sealed class FullOutState { public long Bytes; }
+    private sealed class FullOutState { public long Bytes; public bool Yielded; }
     private static readonly FullOutState _outState = new();
 
     /// <summary>Automatic bounded backoff retries for transient NWSync lock failures (<c>SQLITE_BUSY</c>) so
@@ -1336,6 +1336,12 @@ internal static unsafe partial class TexRegistry
 
     // ---- the frame's deferred work ----
 
+    // The first job in each lane used to bypass the shared time and byte limits.
+    // Yield a world lane once, never an urgent UI job or the only pending upload.
+    private static bool YieldUpload(bool hold, bool yielded, bool prior, long remaining, long size,
+                                    long elapsed, long budget)
+        => !hold && !yielded && prior && (elapsed >= budget || size > remaining);
+
     /// <summary>The frame's own point: delete what retired, upload what the worker finished and mint its
     /// handle. Nothing else mints a bindless handle, and nothing else here touches the table or the engine:
     /// the result goes to <see cref="_landed"/> for <see cref="Tick"/> to file.</summary>
@@ -1346,6 +1352,7 @@ internal static unsafe partial class TexRegistry
         // frame's earliest point at which the renderer's tables may be touched.
         // Only names queued BEFORE the handle drain: a name's handle is queued ahead of it, so each of these
         // has gone non-resident before its delete.
+        long drainStart = System.Diagnostics.Stopwatch.GetTimestamp();
         int graves;
         lock (_lock) graves = _graveyard.Count;
         ZeroDyingHandles();
@@ -1369,7 +1376,6 @@ internal static unsafe partial class TexRegistry
         long totalByteCap = hold ? 256L << 20 : TotalBytesPerFrame;
         long urgentBytes = 0, fastBytes = 0, fullBytes = 0, totalBytes = 0;
         bool wokeUrgent = false, wokeFast = false, wokeFull = false;
-        long drainStart = System.Diagnostics.Stopwatch.GetTimestamp();
         long drainBudget = hold ? long.MaxValue : (long)(UploadBudgetMs * System.Diagnostics.Stopwatch.Frequency / 1000.0);
         for (int n = 0; n < urgentCap && urgentBytes < urgentByteCap && totalBytes < totalByteCap; n++)
         {
@@ -1393,8 +1399,16 @@ internal static unsafe partial class TexRegistry
             Job j;
             lock (_gate)
             {
-                if (_outFast.Count == 0) break;
+                if (_outFast.Count == 0) { _outFastState.Yielded = false; break; }
                 if (useAsync && (n > 0 || _async.Count > 0) && !vk!.HasAsyncStagingRoom(_outFast.Peek().Bytes)) break;
+                if (YieldUpload(hold, n == 0 && _outFastState.Yielded, wokeUrgent || wokeFast,
+                                totalByteCap - totalBytes, _outFast.Peek().Bytes,
+                                System.Diagnostics.Stopwatch.GetTimestamp() - drainStart, drainBudget))
+                {
+                    if (n == 0) _outFastState.Yielded = true;
+                    break;
+                }
+                _outFastState.Yielded = false;
                 j = _outFast.Dequeue();
                 _fastPending--;
                 _outFastState.Bytes = Math.Max(0, _outFastState.Bytes - j.QueueBytes);
@@ -1410,8 +1424,16 @@ internal static unsafe partial class TexRegistry
             Job j;
             lock (_gate)
             {
-                if (_out.Count == 0) break;
+                if (_out.Count == 0) { _outState.Yielded = false; break; }
                 if (useAsync && (n > 0 || _async.Count > 0) && !vk!.HasAsyncStagingRoom(_out.Peek().Bytes)) break;
+                if (YieldUpload(hold, n == 0 && _outState.Yielded, wokeUrgent || wokeFast || wokeFull,
+                                totalByteCap - totalBytes, _out.Peek().Bytes,
+                                System.Diagnostics.Stopwatch.GetTimestamp() - drainStart, drainBudget))
+                {
+                    if (n == 0) _outState.Yielded = true;
+                    break;
+                }
+                _outState.Yielded = false;
                 j = _out.Dequeue();
                 _pending--;
                 _outState.Bytes = Math.Max(0, _outState.Bytes - j.QueueBytes);

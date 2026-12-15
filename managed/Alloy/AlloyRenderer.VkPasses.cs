@@ -36,6 +36,7 @@ public sealed unsafe partial class AlloyRenderer
     {
         cl.BeginLabel("post"u8);
         if (!PostStack.RecordVk(vk, cl, hdr, depth, vp, vpClean, viewport, display, near, far, proj.M34 != 0f ? 2f * MathF.Atan(1f / proj.M22) : 0f, log)) return false;
+        VkWarmGlow(vk, screen, log);
         VkHighlightComposite(cl, screen, depth, *vpClean, display, log);
         if (!VkGlowPass(vk, cl, _vkc, screen, view, proj, display, log)) return false;
         TriggerHighlight.DrawVk(vk, cl, screen, depth, *vpClean, display, log);
@@ -196,9 +197,13 @@ public sealed unsafe partial class AlloyRenderer
         if (gbuf)
         {
             n = wantG3 ? ColourTargets : ColourTargets - 1;
-            colors[GbufFirst] = new ColorAttachment(s.G0, 0, 0, LoadOp.Clear, StoreOp.Store, default);
-            colors[GbufFirst + 1] = new ColorAttachment(s.G1, 0, 0, LoadOp.DontCare, StoreOp.Store, default);
-            colors[GbufFirst + 2] = new ColorAttachment(s.G2, 0, 0, LoadOp.DontCare, StoreOp.Store, default);
+            // The rig was staged before the prepass. UploadedLights covers live and baked tile-volume lights.
+            // Keep the pipeline and the independent HDR, depth, SSR and standing-water attachments unchanged.
+            bool keep = _capturing || viz != 0 || NeedsSurfaceRecords(AlloyLights.UploadedLights, s.MoverDebt, Weather.Film, AlloyLights.Volume.Baked > 0);
+            StoreOp store = keep ? StoreOp.Store : StoreOp.DontCare;
+            colors[GbufFirst] = new ColorAttachment(s.G0, 0, 0, keep ? LoadOp.Clear : LoadOp.DontCare, store, default);
+            colors[GbufFirst + 1] = new ColorAttachment(s.G1, 0, 0, LoadOp.DontCare, store, default);
+            colors[GbufFirst + 2] = new ColorAttachment(s.G2, 0, 0, LoadOp.DontCare, store, default);
             if (wantG3) colors[GbufFirst + 3] = new ColorAttachment(s.G3, 0, 0, LoadOp.Clear, StoreOp.Store, default);
             if (refl) VkSsrAttachments(colors);
         }
