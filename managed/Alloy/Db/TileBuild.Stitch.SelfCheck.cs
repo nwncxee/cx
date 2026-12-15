@@ -11,6 +11,20 @@ public static partial class TileBuildCheck
 {
     private static void BoundaryStitchCheck(Checker check)
     {
+        bool same = true;
+        ReadOnlySpan<float> edges = [-7f, -5.031f, -5.03f, -5f, -4.97f, 0f, 4.93f, 4.97f, 5f,
+                                     5.03f, 5.031f, 9f, float.NaN, float.PositiveInfinity];
+        foreach (float x in edges)
+            foreach (float y in edges)
+                same &= TileBuild.OnTilePerimeter(x, y) == RustHost.P17DbStitchOnPerimeter(x, y, 0.03f);
+        check.Expect(same, "Tile perimeter broad phase agrees with Rust across both sides and invalid coordinates");
+        ReadOnlySpan<int> coordinates = [-1, 0, 1, 683, 1048576, 2097150, 2097151, 2097152];
+        foreach (int i in coordinates)
+            foreach (int j in coordinates)
+                foreach (int k in coordinates)
+                    same &= TileBuild.CellKey3DOffset(i, j, k) == RustHost.P17DbStitchCellKey3DI64(
+                        Math.Clamp(i, 0, 2097151), Math.Clamp(j, 0, 2097151), Math.Clamp(k, 0, 2097151));
+        check.Expect(same, "All neighbour key lanes including quantizer saturation agree with Rust");
         TileBuild.ResetAll();
         TileBuild.BorderWindow(false);
         TileBuild.InitGrid(default, 8, 8, 0, cellSize: 10f);
