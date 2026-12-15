@@ -394,6 +394,9 @@ global using unsafe AuroraReleaseResourceFn = delegate* unmanaged<nint, void>;
 global using unsafe FindAnimationFn = delegate* unmanaged<nint, byte*, nint>;
 global using unsafe FindAnimScaleFn = delegate* unmanaged<nint, nint, float>;
 global using unsafe BinaryFindModelFn = delegate* unmanaged<byte*, nint>;
+global using unsafe CompileLoadedAsciiModelsFn = delegate* unmanaged<byte*, byte*>;
+global using unsafe CompileLoadedModelsFn = delegate* unmanaged<byte*, byte*>;
+global using unsafe CompileModelFn = delegate* unmanaged<byte*, byte*>;
 global using unsafe TileSetGetTileDataFn = delegate* unmanaged<nint, int, nint>;
 global using unsafe RadialActivateInternalFn = delegate* unmanaged<nint, void>;
 global using unsafe RadialCreateSubMenuFn = delegate* unmanaged<nint, int, int>;
@@ -6793,6 +6796,18 @@ public static unsafe class EngineFn
     private static bool _BinaryFindModelDone;
     /// <inheritdoc cref="SymbolMap.BinaryFindModel"/>
     public static BinaryFindModelFn BinaryFindModel => (BinaryFindModelFn)(_BinaryFindModelDone ? _BinaryFindModel : Resolve(ref _BinaryFindModel, ref _BinaryFindModelDone, SymbolMap.BinaryFindModel));
+    private static IntPtr _CompileLoadedAsciiModels;
+    private static bool _CompileLoadedAsciiModelsDone;
+    /// <inheritdoc cref="SymbolMap.CompileLoadedAsciiModels"/>
+    public static CompileLoadedAsciiModelsFn CompileLoadedAsciiModels => (CompileLoadedAsciiModelsFn)(_CompileLoadedAsciiModelsDone ? _CompileLoadedAsciiModels : Resolve(ref _CompileLoadedAsciiModels, ref _CompileLoadedAsciiModelsDone, SymbolMap.CompileLoadedAsciiModels));
+    private static IntPtr _CompileLoadedModels;
+    private static bool _CompileLoadedModelsDone;
+    /// <inheritdoc cref="SymbolMap.CompileLoadedModels"/>
+    public static CompileLoadedModelsFn CompileLoadedModels => (CompileLoadedModelsFn)(_CompileLoadedModelsDone ? _CompileLoadedModels : Resolve(ref _CompileLoadedModels, ref _CompileLoadedModelsDone, SymbolMap.CompileLoadedModels));
+    private static IntPtr _CompileModel;
+    private static bool _CompileModelDone;
+    /// <inheritdoc cref="SymbolMap.CompileModel"/>
+    public static CompileModelFn CompileModel => (CompileModelFn)(_CompileModelDone ? _CompileModel : Resolve(ref _CompileModel, ref _CompileModelDone, SymbolMap.CompileModel));
     private static IntPtr _TileSetGetTileData;
     private static bool _TileSetGetTileDataDone;
     /// <inheritdoc cref="SymbolMap.TileSetGetTileData"/>
@@ -10135,6 +10150,24 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.BinaryFindModel"/>; returns the slot holding the next layer, or null.</summary>
     public static BinaryFindModelFn* ChainBinaryFindModel(this HookService h, BinaryFindModelFn handler, int priority) =>
         (BinaryFindModelFn*)h.Chain(SymbolMap.BinaryFindModel, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.CompileLoadedAsciiModels"/>; returns the original, or null.</summary>
+    public static CompileLoadedAsciiModelsFn InstallCompileLoadedAsciiModels(this HookService h, CompileLoadedAsciiModelsFn handler) =>
+        (CompileLoadedAsciiModelsFn)h.Install(SymbolMap.CompileLoadedAsciiModels, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.CompileLoadedAsciiModels"/>; returns the slot holding the next layer, or null.</summary>
+    public static CompileLoadedAsciiModelsFn* ChainCompileLoadedAsciiModels(this HookService h, CompileLoadedAsciiModelsFn handler, int priority) =>
+        (CompileLoadedAsciiModelsFn*)h.Chain(SymbolMap.CompileLoadedAsciiModels, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.CompileLoadedModels"/>; returns the original, or null.</summary>
+    public static CompileLoadedModelsFn InstallCompileLoadedModels(this HookService h, CompileLoadedModelsFn handler) =>
+        (CompileLoadedModelsFn)h.Install(SymbolMap.CompileLoadedModels, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.CompileLoadedModels"/>; returns the slot holding the next layer, or null.</summary>
+    public static CompileLoadedModelsFn* ChainCompileLoadedModels(this HookService h, CompileLoadedModelsFn handler, int priority) =>
+        (CompileLoadedModelsFn*)h.Chain(SymbolMap.CompileLoadedModels, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.CompileModel"/>; returns the original, or null.</summary>
+    public static CompileModelFn InstallCompileModel(this HookService h, CompileModelFn handler) =>
+        (CompileModelFn)h.Install(SymbolMap.CompileModel, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.CompileModel"/>; returns the slot holding the next layer, or null.</summary>
+    public static CompileModelFn* ChainCompileModel(this HookService h, CompileModelFn handler, int priority) =>
+        (CompileModelFn*)h.Chain(SymbolMap.CompileModel, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.TileSetGetTileData"/>; returns the original, or null.</summary>
     public static TileSetGetTileDataFn InstallTileSetGetTileData(this HookService h, TileSetGetTileDataFn handler) =>
         (TileSetGetTileDataFn)h.Install(SymbolMap.TileSetGetTileData, (IntPtr)handler);

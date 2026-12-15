@@ -3920,6 +3920,9 @@ pub enum SymId {
     FindAnimScale,
     ModelTable,
     BinaryFindModel,
+    CompileLoadedAsciiModels,
+    CompileLoadedModels,
+    CompileModel,
     TileSetGetTileData,
     TileDataGetModelResRef,
     RadialActivateInternal,
@@ -4206,7 +4209,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 789] = [
+pub const SYM_META: [SymMeta; 792] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4712,6 +4715,9 @@ pub const SYM_META: [SymMeta; 789] = [
     SymMeta { const_name: "FindAnimScale", linux_name: "_Z13FindAnimScaleP5ModelP9Animation", win: WinSpec::Nm("?FindAnimScale@@YAMPEAVModel@@PEAVAnimation@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "ModelTable", linux_name: "Models", win: WinSpec::Nm("?Models@@3V?$List@PEAVModel@@@@A"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "BinaryFindModel", linux_name: "_Z15BinaryFindModelPKc", win: WinSpec::Nm("?BinaryFindModel@@YAPEAVModel@@PEBD@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "CompileLoadedAsciiModels", linux_name: "_Z24compileloadedasciimodelsPc", win: WinSpec::Nm("?compileloadedasciimodels@@YAPEBDPEAD@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "CompileLoadedModels", linux_name: "_Z19compileloadedmodelsPc", win: WinSpec::Nm("?compileloadedmodels@@YAPEBDPEAD@Z"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "CompileModel", linux_name: "_Z12compilemodelPc", win: WinSpec::Nm("?compilemodel@@YAPEBDPEAD@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TileSetGetTileData", linux_name: "_ZN10CNWTileSet11GetTileDataEi", win: WinSpec::Nm("?GetTileData@CNWTileSet@@QEAAPEAVCNWTileData@@H@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "TileDataGetModelResRef", linux_name: "_ZN11CNWTileData14GetModelResRefEv", win: WinSpec::Nm("?GetModelResRef@CNWTileData@@QEAA?AVCResRef@@XZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "RadialActivateInternal", linux_name: "_ZN11CRadialMenu16ActivateInternalEv", win: WinSpec::Nm("?ActivateInternal@CRadialMenu@@IEAAXXZ"), linux_anchored: false, unique_key: true },
@@ -4999,7 +5005,7 @@ pub const SYM_META: [SymMeta; 789] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 789;
+    pub const COUNT: usize = 792;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5510,6 +5516,9 @@ impl SymId {
             "_Z13FindAnimScaleP5ModelP9Animation" => Some(Self::FindAnimScale),
             "Models" => Some(Self::ModelTable),
             "_Z15BinaryFindModelPKc" => Some(Self::BinaryFindModel),
+            "_Z24compileloadedasciimodelsPc" => Some(Self::CompileLoadedAsciiModels),
+            "_Z19compileloadedmodelsPc" => Some(Self::CompileLoadedModels),
+            "_Z12compilemodelPc" => Some(Self::CompileModel),
             "_ZN10CNWTileSet11GetTileDataEi" => Some(Self::TileSetGetTileData),
             "_ZN11CNWTileData14GetModelResRefEv" => Some(Self::TileDataGetModelResRef),
             "_ZN11CRadialMenu16ActivateInternalEv" => Some(Self::RadialActivateInternal),
@@ -6303,6 +6312,9 @@ impl SymId {
             "FindAnimScale" => Some(Self::FindAnimScale),
             "ModelTable" => Some(Self::ModelTable),
             "BinaryFindModel" => Some(Self::BinaryFindModel),
+            "CompileLoadedAsciiModels" => Some(Self::CompileLoadedAsciiModels),
+            "CompileLoadedModels" => Some(Self::CompileLoadedModels),
+            "CompileModel" => Some(Self::CompileModel),
             "TileSetGetTileData" => Some(Self::TileSetGetTileData),
             "TileDataGetModelResRef" => Some(Self::TileDataGetModelResRef),
             "RadialActivateInternal" => Some(Self::RadialActivateInternal),
@@ -24403,6 +24415,24 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::BinaryFindModel);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), BinaryFindModelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type CompileLoadedAsciiModelsFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
+    #[inline]
+    pub fn compile_loaded_ascii_models() -> Option<CompileLoadedAsciiModelsFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::CompileLoadedAsciiModels);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), CompileLoadedAsciiModelsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type CompileLoadedModelsFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
+    #[inline]
+    pub fn compile_loaded_models() -> Option<CompileLoadedModelsFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::CompileLoadedModels);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), CompileLoadedModelsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
+    pub type CompileModelFn = unsafe extern "C" fn(*mut u8) -> *mut u8;
+    #[inline]
+    pub fn compile_model() -> Option<CompileModelFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::CompileModel);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), CompileModelFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type TileSetGetTileDataFn = unsafe extern "C" fn(isize, i32) -> isize;
     #[inline]
     pub fn tile_set_get_tile_data() -> Option<TileSetGetTileDataFn> {
@@ -28604,6 +28634,27 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_binary_find_model(&mut self, handler: fns::BinaryFindModelFn, priority: i32) -> *mut fns::BinaryFindModelFn {
         self.chain_sym(SymId::BinaryFindModel, handler as *const () as usize as isize, priority) as *mut fns::BinaryFindModelFn
+    }
+    pub unsafe fn install_compile_loaded_ascii_models(&mut self, handler: fns::CompileLoadedAsciiModelsFn) -> Option<fns::CompileLoadedAsciiModelsFn> {
+        let t = self.install_sym(SymId::CompileLoadedAsciiModels, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CompileLoadedAsciiModelsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_compile_loaded_ascii_models(&mut self, handler: fns::CompileLoadedAsciiModelsFn, priority: i32) -> *mut fns::CompileLoadedAsciiModelsFn {
+        self.chain_sym(SymId::CompileLoadedAsciiModels, handler as *const () as usize as isize, priority) as *mut fns::CompileLoadedAsciiModelsFn
+    }
+    pub unsafe fn install_compile_loaded_models(&mut self, handler: fns::CompileLoadedModelsFn) -> Option<fns::CompileLoadedModelsFn> {
+        let t = self.install_sym(SymId::CompileLoadedModels, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CompileLoadedModelsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_compile_loaded_models(&mut self, handler: fns::CompileLoadedModelsFn, priority: i32) -> *mut fns::CompileLoadedModelsFn {
+        self.chain_sym(SymId::CompileLoadedModels, handler as *const () as usize as isize, priority) as *mut fns::CompileLoadedModelsFn
+    }
+    pub unsafe fn install_compile_model(&mut self, handler: fns::CompileModelFn) -> Option<fns::CompileModelFn> {
+        let t = self.install_sym(SymId::CompileModel, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::CompileModelFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_compile_model(&mut self, handler: fns::CompileModelFn, priority: i32) -> *mut fns::CompileModelFn {
+        self.chain_sym(SymId::CompileModel, handler as *const () as usize as isize, priority) as *mut fns::CompileModelFn
     }
     pub unsafe fn install_tile_set_get_tile_data(&mut self, handler: fns::TileSetGetTileDataFn) -> Option<fns::TileSetGetTileDataFn> {
         let t = self.install_sym(SymId::TileSetGetTileData, handler as *const () as usize as isize);

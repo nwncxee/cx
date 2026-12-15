@@ -1,0 +1,266 @@
+using System;
+using System.IO;
+using System.Numerics;
+using System.Text;
+using CX.Alloy.Mdl;
+using CX.Framework;
+
+namespace CX.Alloy;
+
+/// <summary>Off-device round-trip self-check for <see cref="ModelCompile"/>: ASCII parse -> binary compile ->
+/// binary parse -> field-by-field parity across meshes, standalone skins, dangly, lights, emitters, references,
+/// animations, and atomic file output.</summary>
+internal static class ModelCompileSelfCheck
+{
+    private const string SampleAscii = """
+        # MAXMODEL ASCII
+        newmodel cx_compile_test
+        setsupermodel cx_compile_test NULL
+        classification Character
+        setanimationscale 1.25
+        beginmodelgeom cx_compile_test
+        node dummy cx_compile_test
+          parent NULL
+        endnode
+        node trimesh body_mesh
+          parent cx_compile_test
+          position 1.0 2.0 3.0
+          orientation 0.0 0.0 1.0 0.0
+          diffuse 0.8 0.7 0.6
+          ambient 0.2 0.2 0.2
+          specular 0.1 0.1 0.1
+          shininess 16.0
+          bitmap tex_body
+          materialname mat_body
+          renderhint NormalAndSpecMapped
+          verts 3
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 1.0 0.0
+          tverts 3
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 1.0 0.0
+          faces 1
+            0 1 2 1 0 1 2 0
+        endnode
+        node skin cloak_skin
+          parent cx_compile_test
+          position 0.0 0.5 1.0
+          bitmap tex_cloak
+          verts 3
+            0.0 0.0 0.0
+            0.5 0.0 0.0
+            0.0 0.5 0.0
+          tverts 3
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 1.0 0.0
+          faces 1
+            0 1 2 1 0 1 2 0
+          weights 3
+            cx_compile_test 1.0
+            body_mesh 0.5 cx_compile_test 0.5
+            body_mesh 1.0
+        endnode
+        node danglymesh sash_dangly
+          parent cx_compile_test
+          bitmap tex_sash
+          displacement 0.4
+          tightness 1.2
+          period 1.5
+          verts 3
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 1.0 0.0
+          tverts 3
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 1.0 0.0
+          faces 1
+            0 1 2 1 0 1 2 0
+          constraints 3
+            0.0
+            128.0
+            255.0
+        endnode
+        node light torch_light
+          parent cx_compile_test
+          position 0.0 0.0 2.0
+          color 1.0 0.8 0.4
+          radius 8.0
+          multiplier 1.5
+          lightpriority 3
+          isdynamic 1
+          shadow 1
+        endnode
+        node emitter spark_emit
+          parent cx_compile_test
+          update Fountain
+          render Normal
+          blend Additive
+          texture fx_spark
+          xgrid 2
+          ygrid 2
+          birthrate 12.0
+          lifeExp 1.5
+        endnode
+        node reference hand_ref
+          parent cx_compile_test
+          refModel plc_torch
+          reattachable 1
+        endnode
+        endmodelgeom cx_compile_test
+        newanim cwalk cx_compile_test
+          length 1.2
+          transtime 0.25
+          animroot cx_compile_test
+          event 0.5 snd_footstep
+          node dummy cx_compile_test
+            parent NULL
+            positionkey
+              0.0 0.0 0.0 0.0
+              1.2 0.0 1.0 0.0
+            endlist
+          endnode
+        doneanim cwalk cx_compile_test
+        donemodel cx_compile_test
+        """;
+
+    private const string GraftedAscii = """
+        newmodel cx_graft_test
+        setsupermodel cx_graft_test c_human
+        classification Character
+        beginmodelgeom cx_graft_test
+        node dummy cx_graft_test
+          parent NULL
+        endnode
+        node skin chest_g
+          parent cx_graft_test
+          bitmap tex_chest
+          verts 3
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 1.0 0.0
+          tverts 3
+            0.0 0.0 0.0
+            1.0 0.0 0.0
+            0.0 1.0 0.0
+          faces 1
+            0 1 2 1 0 1 2 0
+          weights 3
+            pelvis_g 1.0
+            torso_g 1.0
+            pelvis_g 0.5 torso_g 0.5
+        endnode
+        endmodelgeom cx_graft_test
+        donemodel cx_graft_test
+        """;
+
+    internal static void Run(ExtenderLog log)
+    {
+        var check = new Checker(log, "ModelCompile.SelfCheck");
+
+        ModelDef? ascii = MdlParser.Parse(Encoding.ASCII.GetBytes(SampleAscii), "cx_compile_test", out string? parseErr);
+        check.Expect(ascii != null && parseErr == null && ascii.FromAscii,
+            $"sample ASCII parse failed: {parseErr}");
+        if (ascii == null) return;
+
+        bool ok = ModelCompile.Serialize(ascii, out byte[]? bin, out string? serErr);
+        check.Expect(ok && bin != null && bin.Length > 12,
+            $"serialize failed: {serErr}");
+        if (!ok || bin == null) return;
+
+        ModelDef? round = MdlParser.Parse(bin, "cx_compile_test", out string? binErr);
+        check.Expect(round != null && binErr == null && !round.FromAscii && round.Refusals == 0,
+            $"binary round-trip parse failed: {binErr}, refusals={round?.Refusals} ({round?.RefusalNote})");
+        if (round == null) return;
+
+        check.Expect(round.StatedName == "cx_compile_test", $"stated name mismatch: {round.StatedName}");
+        check.Expect(round.Classification == ascii.Classification && MathF.Abs(round.AnimScale - 1.25f) < 1e-4f,
+            $"header mismatch: cls={round.Classification}, animScale={round.AnimScale}");
+        check.Expect(round.Nodes.Length == ascii.Nodes.Length,
+            $"node count mismatch: {round.Nodes.Length} vs {ascii.Nodes.Length}");
+
+        // TriMesh node parity (including material name, tangents, faces, positions).
+        int bi = round.Find("body_mesh");
+        check.Expect(bi >= 0 && round.Nodes[bi].Mesh != null, "body_mesh missing after round-trip");
+        if (bi >= 0 && round.Nodes[bi].Mesh is { } bm)
+        {
+            check.Expect(bm.Positions.Length == 3 && bm.Faces.Length == 1 && bm.Indices.Length == 3,
+                $"body_mesh geom mismatch: v={bm.Positions.Length} f={bm.Faces.Length} i={bm.Indices.Length}");
+            check.Expect(bm.Textures[0] == "tex_body" && bm.MaterialName == "mat_body",
+                $"body_mesh mat mismatch: tex0={bm.Textures[0]} mat={bm.MaterialName}");
+            check.Expect(bm.Tangents.Length == 3, $"body_mesh tangents lost: {bm.Tangents.Length}");
+        }
+
+        // Standalone ASCII skin compiled to binary bone map + inverse bind pose.
+        int si = round.Find("cloak_skin");
+        check.Expect(si >= 0 && round.Nodes[si].Skin != null, "cloak_skin missing after round-trip");
+        if (si >= 0 && round.Nodes[si].Skin is { } sk)
+        {
+            check.Expect(sk.BoneNodesAreMap && sk.BoneNodes.Length == round.Nodes.Length,
+                $"skin bone map mismatch: isMap={sk.BoneNodesAreMap} len={sk.BoneNodes.Length}");
+            check.Expect(sk.BindRotation.Length == round.Nodes.Length && sk.BindTranslation.Length == round.Nodes.Length,
+                $"skin bind pose mismatch: q={sk.BindRotation.Length} t={sk.BindTranslation.Length}");
+            check.Expect(sk.Weights.Length == 3 && MathF.Abs(sk.Weights[1].X - 0.5f) < 1e-4f,
+                $"skin weights mismatch: len={sk.Weights.Length}");
+        }
+
+        // Dangly, Light, Emitter, Reference parity.
+        int di = round.Find("sash_dangly");
+        check.Expect(di >= 0 && round.Nodes[di].Dangly is { Constraints.Length: 3 } dg
+            && MathF.Abs(dg.Displacement - 0.4f) < 1e-4f, "dangly round-trip mismatch");
+
+        int li = round.Find("torch_light");
+        check.Expect(li >= 0 && round.Nodes[li].Light is { Priority: 3, Dynamic: true, Shadow: true },
+            "light round-trip mismatch");
+
+        int ei = round.Find("spark_emit");
+        check.Expect(ei >= 0 && round.Nodes[ei].Emitter is { XGrid: 2, YGrid: 2 } em
+            && em.Update.Equals("Fountain", StringComparison.OrdinalIgnoreCase)
+            && em.Texture.Equals("fx_spark", StringComparison.OrdinalIgnoreCase),
+            "emitter round-trip mismatch");
+
+        int ri = round.Find("hand_ref");
+        check.Expect(ri >= 0 && round.Nodes[ri].Reference is { Reattachable: true } rf
+            && rf.Model.Equals("plc_torch", StringComparison.OrdinalIgnoreCase),
+            "reference round-trip mismatch");
+
+        // Animation + event + controller parity.
+        check.Expect(round.Anims.Length == 1 && round.Anims[0].Name == "cwalk"
+            && round.Anims[0].Events.Length == 1 && round.Anims[0].Events[0].Name == "snd_footstep"
+            && round.Anims[0].Nodes.Length == 1 && round.Anims[0].Nodes[0].Controllers.Length >= 1,
+            "animation round-trip mismatch");
+
+        // Grafted skinmesh with external skeleton bones and no live SceneDb instance must refuse loudly.
+        ModelDef? grafted = MdlParser.Parse(Encoding.ASCII.GetBytes(GraftedAscii), "cx_graft_test", out _);
+        check.Expect(grafted != null, "grafted ASCII fixture failed to parse");
+        if (grafted != null)
+        {
+            bool gOk = ModelCompile.Serialize(grafted, out _, out string? gErr);
+            check.Expect(!gOk && gErr != null && gErr.Contains("skinmeshes not yet initialized", StringComparison.Ordinal),
+                $"expected uninitialized skinmesh refusal, got ok={gOk} err={gErr}");
+        }
+
+        // Atomic write to a temp folder and read-back verification.
+        string tmpDir = Path.Combine(Path.GetTempPath(), $"cx_mdl_compile_sc_{Guid.NewGuid():N}");
+        try
+        {
+            bool wOk = ModelCompile.CompileAndWrite(ascii, tmpDir, out string? path, out string? wErr);
+            check.Expect(wOk && path != null && File.Exists(path), $"CompileAndWrite failed: {wErr}");
+            if (wOk && path != null && File.Exists(path))
+            {
+                byte[] disk = File.ReadAllBytes(path);
+                check.Expect(disk.Length == bin.Length, $"written byte length mismatch: {disk.Length} vs {bin.Length}");
+            }
+        }
+        finally
+        {
+            try { if (Directory.Exists(tmpDir)) Directory.Delete(tmpDir, recursive: true); }
+            catch (IOException) { }
+        }
+
+        if (check.Ok) log.Info("ModelCompile.SelfCheck: passed");
+    }
+}

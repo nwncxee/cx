@@ -2225,6 +2225,19 @@ internal static unsafe class SymbolMap
     /// a zero, which is exactly what makes it the "the engine already has this one" test.</summary>
     [Fn("IntPtr(byte* name)")]
     public const string BinaryFindModel = "_Z15BinaryFindModelPKc";
+    /// <summary><c>compileloadedasciimodels(char*)</c> @0x4486b0 -- console command behind
+    /// <c>##compileloadedasciimodels</c>: compiles every loaded ASCII model to the <c>MODELCOMPILER</c> alias
+    /// folder and returns a static status string.</summary>
+    [Fn("byte*(byte* arg)")]
+    public const string CompileLoadedAsciiModels = "_Z24compileloadedasciimodelsPc";
+    /// <summary><c>compileloadedmodels(char*)</c> @0x4486d0 -- console command behind
+    /// <c>##compileloadedmodels</c>: compiles every loaded model to <c>MODELCOMPILER</c>.</summary>
+    [Fn("byte*(byte* arg)")]
+    public const string CompileLoadedModels = "_Z19compileloadedmodelsPc";
+    /// <summary><c>compilemodel(char*)</c> @0x44ce80 -- console command behind <c>##compilemodel &lt;name&gt;</c>:
+    /// loads and compiles one named model to <c>MODELCOMPILER</c>.</summary>
+    [Fn("byte*(byte* arg)")]
+    public const string CompileModel = "_Z12compilemodelPc";
     /// <summary><c>CNWTileSet::GetTileData(int)</c> @0x5e10d0 -- the i-th <c>CNWTileData</c> of a loaded tileset
     /// (records of 0xb8 from <c>tileset+0x58</c> / Windows <c>+0x60</c>). Logs an EXOWARNING past the count, so
     /// callers stop at <see cref="EngineLayout.TileSetTileCount"/>.</summary>
@@ -3567,6 +3580,9 @@ internal static unsafe class SymbolMap
         [AuroraGetResource] = Nm("?GetResource@CAuroraInterface@@SAPEAXPEBD0PEAH@Z"),
         [AuroraReleaseResource] = Nm("?ReleaseResource@CAuroraInterface@@SAXPEAX@Z"),
         [BinaryFindModel] = Nm("?BinaryFindModel@@YAPEAVModel@@PEBD@Z"),
+        [CompileLoadedAsciiModels] = Nm("?compileloadedasciimodels@@YAPEBDPEAD@Z"),
+        [CompileLoadedModels] = Nm("?compileloadedmodels@@YAPEBDPEAD@Z"),
+        [CompileModel] = Nm("?compilemodel@@YAPEBDPEAD@Z"),
         [ModelTable] = Nm("?Models@@3V?$List@PEAVModel@@@@A"),
         [FindAnimation] = Nm("?FindAnimation@@YAPEAVAnimation@@PEAVModel@@PEBD@Z"),
         [FindAnimScale] = Nm("?FindAnimScale@@YAMPEAVModel@@PEAVAnimation@@@Z"),

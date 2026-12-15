@@ -1,0 +1,1114 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using CX.Alloy.Db;
+using CX.Alloy.Mdl;
+using CX.Framework;
+
+namespace CX.Alloy;
+
+/// <summary>
+/// Compiles Alloy's in-memory <see cref="ModelDef"/> trees back into NWN:EE's binary <c>.mdl</c> format
+/// (backing <c>##compileloadedasciimodels</c>, <c>##compileloadedmodels</c>, <c>##compilemodel &lt;name&gt;</c>,
+/// and <c>/models compileascii</c> / <c>/models compileall</c>). Serialization, hook ownership, alias
+/// resolution, and atomic disk writes live in Rust (<c>cx_core::formats::mdl_binary_write</c> and
+/// <c>cx_host::services::alloy::model_compile</c>); this file is the thin <see cref="ModelDef"/> bridge.
+/// </summary>
+internal static unsafe class ModelCompile
+{
+    private const byte ModeLoadedAscii = 0;
+    private const byte ModeLoadedAll = 1;
+    private const byte ModeSingle = 2;
+    private const int MaxRestHops = 256;
+    private const int MaxSkinSlots = 64;
+    private const int ErrBufBytes = 256;
+    private const int PathBufBytes = 1024;
+
+    private sealed class CompileState
+    {
+        public ExtenderLog? Log;
+    }
+
+    private static readonly CompileState _st = new();
+
+    // ---- Rust FFI structs matching rust/cx_ffi/src/formats/mdl_binary_write.rs ----
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MeshHdr
+    {
+        public Vector3 BMin, BMax;
+        public float Radius;
+        public Vector3 Average, Diffuse, Ambient, Specular;
+        public float Shininess;
+        public int TransparencyHint, RenderHintId, TileFade;
+        public float SurfaceArea;
+        public byte Shadow, Beaming, Render, RotateTexture;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FaceRec
+    {
+        public Vector3 PlaneNormal;
+        public float PlaneDistance;
+        public int Surface;
+        public short Adj0, Adj1, Adj2;
+        public ushort V0, V1, V2;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct BoneIdx4
+    {
+        public short B0, B1, B2, B3;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct AabbRec
+    {
+        public Vector3 BMin, BMax;
+        public int Left, Right, Face, Plane;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LightHdr
+    {
+        public float FlareRadius;
+        public int Priority;
+        public byte AmbientOnly, Dynamic, AffectDynamic, Shadow, GenerateFlare, Fading, Pad0, Pad1;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct EmitterHdr
+    {
+        public float DeadSpace, BlastRadius, BlastLength;
+        public int XGrid, YGrid, SpawnType;
+        public uint Flags;
+        public short RenderOrder;
+        public byte TwoSidedTex, LoopFlag;
+    }
+
+    // ---- Rust FFI imports ----
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_mdl_compile_init(nint hooks, nint frames, nuint cb);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_mdl_compile_get_dir(byte* outBuf, nuint outCap);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_mdl_compile_write_file(
+        byte* namePtr, nuint nameLen, byte* dataPtr, nuint dataLen,
+        byte* dirPtr, nuint dirLen,
+        byte* outPath, nuint outPathCap, byte* errBuf, nuint errCap);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern IntPtr cxrs_mdlw_new(
+        byte* name, nuint nameLen, byte* superName, nuint superLen,
+        byte classification, byte fog, float animScale,
+        float* bmin, float* bmax, float radius, uint nodeIdNext);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_free(IntPtr b);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_mdlw_add_anim(
+        IntPtr b, byte* name, nuint nameLen, float length, float transTime, byte* animRoot, nuint animRootLen);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_add_anim_event(
+        IntPtr b, int animIdx, float time, byte* name, nuint nameLen);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern int cxrs_mdlw_add_node(
+        IntPtr b, int animIdx, byte* name, nuint nameLen, byte inheritColor, int partNumber,
+        uint contentFlags, int* children, nuint childCount);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_add_controller(
+        IntPtr b, int animIdx, int nodeIdx, uint ctlType, byte columns, byte bezier,
+        float* times, nuint keys, float* values, nuint valCount);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_mesh(
+        IntPtr b, int animIdx, int nodeIdx, MeshHdr* hdr,
+        byte* tex0, nuint tex0Len, byte* tex1, nuint tex1Len, byte* tex2, nuint tex2Len,
+        byte* matName, nuint matLen,
+        FaceRec* faces, nuint faceCount,
+        Vector3* positions, nuint posCount,
+        Vector3* normals, nuint nrmCount,
+        Vector4* tangents, nuint tanCount,
+        uint* colors, nuint colCount,
+        uint* leftover, nuint leftoverCount);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_mesh_uv(
+        IntPtr b, int animIdx, int nodeIdx, uint set, Vector2* uvs, nuint count);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_add_mesh_index_group(
+        IntPtr b, int animIdx, int nodeIdx, ushort* indices, nuint count);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_skin(
+        IntPtr b, int nodeIdx,
+        Vector4* weights, nuint wCount,
+        BoneIdx4* boneIndices, nuint biVertCount,
+        short* boneMap, nuint bmCount,
+        Quaternion* qbone, nuint qCount,
+        Vector3* tbone, nuint tCount,
+        int* constIdx, nuint cCount,
+        short* slotToPart);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_dangly(
+        IntPtr b, int nodeIdx, float* constraints, nuint count,
+        float displacement, float tightness, float period);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_animmesh(
+        IntPtr b, int animIdx, int nodeIdx, float samplePeriod, uint vertFrames, uint uvFrames,
+        Vector3* flatVerts, nuint fvCount, Vector2* flatUvs, nuint fuCount);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_aabb(IntPtr b, int nodeIdx, AabbRec* nodes, nuint count);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_light(
+        IntPtr b, int nodeIdx, LightHdr* hdr,
+        float* sizes, nuint sizesN, float* pos, nuint posN, Vector3* colors, nuint colN);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_add_light_flare_tex(IntPtr b, int nodeIdx, byte* tex, nuint texLen);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_emitter(
+        IntPtr b, int nodeIdx, EmitterHdr* hdr,
+        byte* update, nuint updateLen, byte* render, nuint renderLen, byte* blend, nuint blendLen,
+        byte* texture, nuint textureLen, byte* chunkName, nuint chunkLen);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_set_reference(
+        IntPtr b, int nodeIdx, byte* model, nuint modelLen, byte reattachable);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_mdlw_finish(IntPtr b, out IntPtr outBytes, byte* errBuf, nuint errCap);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte* cxrs_mdlw_bytes_ptr(IntPtr buf);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern nuint cxrs_mdlw_bytes_len(IntPtr buf);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern void cxrs_mdlw_bytes_free(IntPtr buf);
+
+    // ---- lifecycle ----
+
+    /// <summary>Record the log and wire <c>/models compileascii</c> / <c>/models compileall</c>.</summary>
+    internal static void Attach(ExtenderLog log)
+    {
+        _st.Log = log;
+        ModelKnobs.WireCompileActions(
+            static () => RunButton(asciiOnly: true),
+            static () => RunButton(asciiOnly: false));
+    }
+
+    /// <summary>Install the Rust hooks on <c>compileloadedasciimodels</c>, <c>compileloadedmodels</c>, and
+    /// <c>compilemodel</c>.</summary>
+    internal static void Install(ExtenderLog log, HookService hooks)
+    {
+        _st.Log = log;
+        nint cb = (nint)(delegate* unmanaged[Cdecl]<byte, byte*, nuint, byte*, nuint, byte>)&OnCompileHook;
+        if (cxrs_mdl_compile_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, unchecked((nuint)cb)) == 0)
+            log.Info("ModelCompile: Rust hook initialization failed -- ##compile* commands stay vanilla");
+    }
+
+    private static void RunButton(bool asciiOnly)
+    {
+        string reply = CompileLoaded(asciiOnly).TrimEnd('\r', '\n');
+        _st.Log?.Always($"[models] {reply}");
+        KnobGroup.Log?.Info($"[models] {reply}");
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte OnCompileHook(byte mode, byte* argPtr, nuint argLen, byte* replyBuf, nuint replyCap)
+    {
+        if (!Renderer.On || ModelCache.Source == null) return 0;
+        try
+        {
+            string reply = mode switch
+            {
+                ModeLoadedAscii => CompileLoaded(asciiOnly: true),
+                ModeLoadedAll => CompileLoaded(asciiOnly: false),
+                ModeSingle => CompileSingle(ReadUtf8(argPtr, argLen)),
+                _ => "",
+            };
+            WriteReply(reply, replyBuf, replyCap);
+            return 1;
+        }
+        catch (Exception e)
+        {
+            string msg = $"Model compile error: {e.Message}\n";
+            _st.Log?.Always($"ModelCompile: exception during mode {mode}: {e.Message}");
+            WriteReply(msg, replyBuf, replyCap);
+            return 1;
+        }
+    }
+
+    // ---- command handlers ----
+
+    internal static string CompileLoaded(bool asciiOnly)
+    {
+        ModelDef[] resident = ModelCache.SnapshotResident();
+        int compiled = 0, skipped = 0;
+        string? outDir = ResolveDir();
+
+        foreach (ModelDef def in resident)
+        {
+            if (def.Name.EndsWith(ModelFeed.WokSuffix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (asciiOnly && !def.FromAscii) continue;
+
+            if (CompileAndWrite(def, dirOverride: null, out string? fullPath, out string? why))
+            {
+                compiled++;
+                _st.Log?.Info($"ModelCompile: compiled {def.Name} -> {fullPath}");
+            }
+            else
+            {
+                skipped++;
+                _st.Log?.Always($"ModelCompile: skipped {def.Name} -- {why}");
+            }
+        }
+
+        string tail = skipped > 0 ? $" ({skipped} skipped; see cx.log)" : "";
+        string where = string.IsNullOrEmpty(outDir) ? "" : $" -> {outDir}";
+        string summary = $"Success: Compiled {compiled} models{tail}{where}.\n";
+        _st.Log?.Always($"ModelCompile: {summary.TrimEnd()}");
+        return summary;
+    }
+
+    internal static string CompileSingle(string rawArg)
+    {
+        string name = rawArg.Trim();
+        if (name.Length == 0) return "Syntax: compilemodel <name>";
+        if (name.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) && name.Length > 4)
+            name = name[..^4];
+
+        bool acquired = false;
+        ModelDef? def = ModelCache.FindModel(name);
+        if (def == null)
+        {
+            def = ModelCache.Acquire(name, out _);
+            acquired = def != null;
+        }
+        if (def == null) return "Error: Model could not be loaded";
+
+        try
+        {
+            if (CompileAndWrite(def, dirOverride: null, out string? fullPath, out string? why))
+            {
+                _st.Log?.Always($"ModelCompile: compiled {def.Name} -> {fullPath}");
+                return $"Successfully compiled model {def.Name}.\n";
+            }
+            string msg = $"Model compile error: {def.Name} {why}\n";
+            _st.Log?.Always($"ModelCompile: {msg.TrimEnd()}");
+            return msg;
+        }
+        finally
+        {
+            if (acquired) ModelCache.Release(def);
+        }
+    }
+
+    internal static string? ResolveDir()
+    {
+        byte* buf = stackalloc byte[PathBufBytes];
+        nuint n = cxrs_mdl_compile_get_dir(buf, PathBufBytes);
+        return n == 0 ? null : ReadUtf8(buf, n);
+    }
+
+    /// <summary>Serialize <paramref name="def"/> to binary MDL bytes and write atomically to disk.</summary>
+    internal static bool CompileAndWrite(ModelDef def, string? dirOverride, out string? fullPath, out string? error)
+    {
+        fullPath = null;
+        if (!Serialize(def, out byte[]? bytes, out error) || bytes == null) return false;
+        return WriteFile(def.Name.Length > 0 ? def.Name : def.StatedName, bytes, dirOverride, out fullPath, out error);
+    }
+
+    internal static bool WriteFile(string modelName, byte[] data, string? dirOverride, out string? fullPath, out string? error)
+    {
+        fullPath = null;
+        error = null;
+        byte[] nameUtf8 = Encoding.UTF8.GetBytes(modelName);
+        byte[] dirUtf8 = string.IsNullOrEmpty(dirOverride) ? Array.Empty<byte>() : Encoding.UTF8.GetBytes(dirOverride);
+        byte* pathBuf = stackalloc byte[PathBufBytes];
+        byte* errBuf = stackalloc byte[ErrBufBytes];
+        pathBuf[0] = 0;
+        errBuf[0] = 0;
+        fixed (byte* np = nameUtf8)
+        fixed (byte* dp = data)
+        fixed (byte* dirp = dirUtf8)
+        {
+            byte ok = cxrs_mdl_compile_write_file(
+                np, (nuint)nameUtf8.Length,
+                dp, (nuint)data.Length,
+                dirUtf8.Length == 0 ? null : dirp, (nuint)dirUtf8.Length,
+                pathBuf, PathBufBytes,
+                errBuf, ErrBufBytes);
+            if (ok == 0)
+            {
+                error = ReadCString(errBuf, ErrBufBytes);
+                return false;
+            }
+            fullPath = ReadCString(pathBuf, PathBufBytes);
+            return true;
+        }
+    }
+
+    // ---- ModelDef -> Rust MdlWriteBuilder -> binary .mdl bytes ----
+
+    /// <summary>Serialize <paramref name="def"/> into NWN:EE's binary <c>.mdl</c> format via Rust.</summary>
+    internal static bool Serialize(ModelDef def, out byte[]? bytes, out string? error)
+    {
+        bytes = null;
+        error = null;
+        if (def.Nodes.Length == 0) { error = "has no nodes."; return false; }
+
+        string stated = def.StatedName.Length > 0 ? def.StatedName : def.Name;
+        byte[] nameUtf8 = Encoding.UTF8.GetBytes(stated);
+        byte[] superUtf8 = Encoding.UTF8.GetBytes(def.SuperName);
+        float* bmin = stackalloc float[3];
+        float* bmax = stackalloc float[3];
+        bmin[0] = def.BMin.X; bmin[1] = def.BMin.Y; bmin[2] = def.BMin.Z;
+        bmax[0] = def.BMax.X; bmax[1] = def.BMax.Y; bmax[2] = def.BMax.Z;
+
+        IntPtr builder;
+        fixed (byte* np = nameUtf8)
+        fixed (byte* sp = superUtf8)
+        {
+            builder = cxrs_mdlw_new(
+                np, (nuint)nameUtf8.Length,
+                sp, (nuint)superUtf8.Length,
+                def.Classification,
+                def.Fog ? (byte)1 : (byte)0,
+                def.AnimScale,
+                bmin, bmax, def.Radius,
+                (uint)Math.Max(0, def.NodeIdNext));
+        }
+        if (builder == IntPtr.Zero) { error = "builder allocation failed."; return false; }
+
+        try
+        {
+            // Emit geometry nodes (same indices 0..Nodes.Length-1).
+            for (int i = 0; i < def.Nodes.Length; i++)
+            {
+                NodeDef n = def.Nodes[i];
+                uint flags = n.ContentFlags != 0 ? n.ContentFlags : MdlBinary.FlagsOf(n.Kind);
+                int idx = AddNode(builder, -1, n.Name, n.InheritColor, n.PartNumber, flags, n.Children);
+                if (idx < 0) { error = $"could not add node {n.Name}."; return false; }
+
+                AddControllers(builder, -1, idx, n.Controllers);
+
+                if (n.Kind != NodeKind.Trigger && n.Mesh != null)
+                {
+                    if (!SetMesh(builder, -1, idx, n.Mesh, out error)) return false;
+                }
+                if (n.Skin != null)
+                {
+                    if (!SetSkin(builder, def, i, n.Skin, n.Mesh?.Positions.Length ?? 0, out error)) return false;
+                }
+                if (n.Dangly != null) SetDangly(builder, idx, n.Dangly);
+                if (n.AnimMesh != null) SetAnimMesh(builder, -1, idx, n.AnimMesh);
+                if (n.Aabb != null) SetAabb(builder, idx, n.Aabb);
+                if (n.Light != null) SetLight(builder, idx, n.Light);
+                if (n.Emitter != null) SetEmitter(builder, idx, n.Emitter);
+                if (n.Reference != null) SetReference(builder, idx, n.Reference);
+            }
+
+            // Emit animations + events + anim node trees.
+            for (int a = 0; a < def.Anims.Length; a++)
+            {
+                AnimDef anim = def.Anims[a];
+                byte[] aname = Encoding.UTF8.GetBytes(anim.Name);
+                byte[] aroot = Encoding.UTF8.GetBytes(anim.AnimRoot);
+                int animIdx;
+                fixed (byte* anp = aname)
+                fixed (byte* arp = aroot)
+                {
+                    animIdx = cxrs_mdlw_add_anim(
+                        builder, anp, (nuint)aname.Length, anim.Length, anim.TransTime, arp, (nuint)aroot.Length);
+                }
+                if (animIdx < 0) { error = $"could not add animation {anim.Name}."; return false; }
+
+                foreach (AnimEvent ev in anim.Events)
+                {
+                    byte[] en = Encoding.UTF8.GetBytes(ev.Name ?? "");
+                    fixed (byte* ep = en)
+                        cxrs_mdlw_add_anim_event(builder, animIdx, ev.Time, ep, (nuint)en.Length);
+                }
+
+                if (anim.Nodes.Length > 0)
+                {
+                    int[][] animChildren = BuildAnimChildren(anim.Nodes);
+                    for (int ni = 0; ni < anim.Nodes.Length; ni++)
+                    {
+                        AnimNode an = anim.Nodes[ni];
+                        bool isAnimMesh = an.AnimMesh != null;
+                        uint flags = MdlBinary.FlagsOf(isAnimMesh ? NodeKind.AnimMesh : NodeKind.Dummy);
+                        int partNum = def.Find(an.Name) is int found && found >= 0 ? def.Nodes[found].PartNumber : ni;
+                        int idx = AddNode(builder, animIdx, an.Name, false, partNum, flags, animChildren[ni]);
+                        if (idx < 0) { error = $"could not add animation node {an.Name}."; return false; }
+                        AddControllers(builder, animIdx, idx, an.Controllers);
+                        if (isAnimMesh && an.AnimMesh != null)
+                        {
+                            SetAnimMesh(builder, animIdx, idx, an.AnimMesh);
+                            // Populate base positions/normals for frame 0 so vanilla readers see a valid vertex count.
+                            int nv = an.AnimMesh.Positions.Length > 0 ? an.AnimMesh.Positions[0].Length
+                                   : an.AnimMesh.Uvs.Length > 0 ? an.AnimMesh.Uvs[0].Length : 0;
+                            if (nv > 0)
+                            {
+                                var stub = new MeshDef
+                                {
+                                    Positions = an.AnimMesh.Positions.Length > 0 ? an.AnimMesh.Positions[0] : new Vector3[nv],
+                                    Normals = an.AnimMesh.Normals.Length > 0 ? an.AnimMesh.Normals[0] : Array.Empty<Vector3>(),
+                                    Render = true,
+                                    Shadow = true,
+                                };
+                                if (!SetMesh(builder, animIdx, idx, stub, out error)) return false;
+                            }
+                        }
+                    }
+                }
+            }
+
+            byte* errBuf = stackalloc byte[ErrBufBytes];
+            errBuf[0] = 0;
+            if (cxrs_mdlw_finish(builder, out IntPtr outBuf, errBuf, ErrBufBytes) == 0 || outBuf == IntPtr.Zero)
+            {
+                error = ReadCString(errBuf, ErrBufBytes);
+                return false;
+            }
+            try
+            {
+                nuint len = cxrs_mdlw_bytes_len(outBuf);
+                byte* ptr = cxrs_mdlw_bytes_ptr(outBuf);
+                bytes = new byte[(int)len];
+                if (len > 0 && ptr != null) Marshal.Copy((IntPtr)ptr, bytes, 0, (int)len);
+                return true;
+            }
+            finally
+            {
+                cxrs_mdlw_bytes_free(outBuf);
+            }
+        }
+        finally
+        {
+            cxrs_mdlw_free(builder);
+        }
+    }
+
+    private static int[][] BuildAnimChildren(AnimNode[] nodes)
+    {
+        var lists = new List<int>[nodes.Length];
+        for (int i = 0; i < nodes.Length; i++) lists[i] = new List<int>();
+        for (int i = 1; i < nodes.Length; i++)
+        {
+            int p = nodes[i].Parent;
+            if ((uint)p < (uint)nodes.Length && p != i) lists[p].Add(i);
+            else lists[0].Add(i);
+        }
+        var res = new int[nodes.Length][];
+        for (int i = 0; i < nodes.Length; i++) res[i] = lists[i].Count == 0 ? Array.Empty<int>() : lists[i].ToArray();
+        return res;
+    }
+
+    private static int AddNode(IntPtr builder, int animIdx, string name, bool inheritColor, int partNumber,
+                               uint contentFlags, int[] children)
+    {
+        byte[] nb = Encoding.UTF8.GetBytes(name ?? "");
+        fixed (byte* np = nb)
+        fixed (int* cp = children)
+        {
+            return cxrs_mdlw_add_node(
+                builder, animIdx, np, (nuint)nb.Length,
+                inheritColor ? (byte)1 : (byte)0,
+                partNumber, contentFlags,
+                children.Length == 0 ? null : cp, (nuint)children.Length);
+        }
+    }
+
+    private static void AddControllers(IntPtr builder, int animIdx, int nodeIdx, ControllerTrack[] tracks)
+    {
+        foreach (ControllerTrack t in tracks)
+        {
+            fixed (float* tp = t.Times)
+            fixed (float* vp = t.Values)
+            {
+                cxrs_mdlw_add_controller(
+                    builder, animIdx, nodeIdx,
+                    (uint)t.Type, (byte)t.Columns, t.Bezier ? (byte)1 : (byte)0,
+                    t.Times.Length == 0 ? null : tp, (nuint)t.Times.Length,
+                    t.Values.Length == 0 ? null : vp, (nuint)t.Values.Length);
+            }
+        }
+    }
+
+    private static bool SetMesh(IntPtr builder, int animIdx, int nodeIdx, MeshDef m, out string? error)
+    {
+        error = null;
+        if (m.Positions.Length > ushort.MaxValue)
+        {
+            error = $"mesh exceeds 65535 vertices ({m.Positions.Length}).";
+            return false;
+        }
+        var hdr = new MeshHdr
+        {
+            BMin = m.BMin,
+            BMax = m.BMax,
+            Radius = m.Radius,
+            Average = m.Average,
+            Diffuse = m.Diffuse,
+            Ambient = m.Ambient,
+            Specular = m.Specular,
+            Shininess = m.Shininess,
+            TransparencyHint = m.TransparencyHint,
+            RenderHintId = m.RenderHintId,
+            TileFade = m.TileFade,
+            SurfaceArea = m.SurfaceArea,
+            Shadow = m.Shadow ? (byte)1 : (byte)0,
+            Beaming = m.Beaming ? (byte)1 : (byte)0,
+            Render = m.Render ? (byte)1 : (byte)0,
+            RotateTexture = m.RotateTexture ? (byte)1 : (byte)0,
+        };
+
+        FaceRec[] faces = m.Faces.Length == 0 ? Array.Empty<FaceRec>() : new FaceRec[m.Faces.Length];
+        for (int i = 0; i < faces.Length; i++)
+        {
+            FaceDef f = m.Faces[i];
+            faces[i] = new FaceRec
+            {
+                PlaneNormal = f.PlaneNormal,
+                PlaneDistance = f.PlaneDistance,
+                Surface = f.Surface,
+                Adj0 = (short)f.Adj0,
+                Adj1 = (short)f.Adj1,
+                Adj2 = (short)f.Adj2,
+                V0 = (ushort)f.V0,
+                V1 = (ushort)f.V1,
+                V2 = (ushort)f.V2,
+            };
+        }
+
+        byte[] t0 = Encoding.UTF8.GetBytes(m.Textures.Length > 0 ? m.Textures[0] ?? "" : "");
+        byte[] t1 = Encoding.UTF8.GetBytes(m.Textures.Length > 1 ? m.Textures[1] ?? "" : "");
+        byte[] t2 = Encoding.UTF8.GetBytes(m.Textures.Length > 2 ? m.Textures[2] ?? "" : "");
+        byte[] mat = Encoding.UTF8.GetBytes(m.MaterialName ?? "");
+
+        fixed (byte* p0 = t0)
+        fixed (byte* p1 = t1)
+        fixed (byte* p2 = t2)
+        fixed (byte* pm = mat)
+        fixed (FaceRec* pf = faces)
+        fixed (Vector3* ppos = m.Positions)
+        fixed (Vector3* pnrm = m.Normals)
+        fixed (Vector4* ptan = m.Tangents)
+        fixed (uint* pcol = m.Colors)
+        fixed (uint* pleft = m.LeftoverFaces)
+        {
+            cxrs_mdlw_set_mesh(
+                builder, animIdx, nodeIdx, &hdr,
+                p0, (nuint)t0.Length, p1, (nuint)t1.Length, p2, (nuint)t2.Length, pm, (nuint)mat.Length,
+                faces.Length == 0 ? null : pf, (nuint)faces.Length,
+                m.Positions.Length == 0 ? null : ppos, (nuint)m.Positions.Length,
+                m.Normals.Length == 0 ? null : pnrm, (nuint)m.Normals.Length,
+                m.Tangents.Length == 0 ? null : ptan, (nuint)m.Tangents.Length,
+                m.Colors.Length == 0 ? null : pcol, (nuint)m.Colors.Length,
+                m.LeftoverFaces.Length == 0 ? null : pleft, (nuint)m.LeftoverFaces.Length);
+        }
+
+        for (int s = 0; s < 4 && s < m.Uv.Length; s++)
+        {
+            Vector2[] uv = m.Uv[s];
+            if (uv.Length == 0) continue;
+            fixed (Vector2* pu = uv)
+                cxrs_mdlw_set_mesh_uv(builder, animIdx, nodeIdx, (uint)s, pu, (nuint)uv.Length);
+        }
+
+        if (m.VertexIndices.Length > 0)
+        {
+            for (int g = 0; g < m.VertexIndices.Length; g++)
+            {
+                uint[] grp = m.VertexIndices[g];
+                var u16 = new ushort[grp.Length];
+                for (int i = 0; i < grp.Length; i++) u16[i] = (ushort)grp[i];
+                fixed (ushort* pi = u16)
+                    cxrs_mdlw_add_mesh_index_group(builder, animIdx, nodeIdx, u16.Length == 0 ? null : pi, (nuint)u16.Length);
+            }
+        }
+        else if (m.Indices.Length > 0)
+        {
+            var u16 = new ushort[m.Indices.Length];
+            for (int i = 0; i < m.Indices.Length; i++) u16[i] = (ushort)m.Indices[i];
+            fixed (ushort* pi = u16)
+                cxrs_mdlw_add_mesh_index_group(builder, animIdx, nodeIdx, pi, (nuint)u16.Length);
+        }
+        return true;
+    }
+
+    private static bool SetSkin(IntPtr builder, ModelDef def, int nodeIdx, SkinDef s, int verts, out string? error)
+    {
+        error = null;
+        if (s.BoneNodesAreMap)
+        {
+            var boneMap = new short[s.BoneNodes.Length];
+            short* s2p = stackalloc short[MaxSkinSlots];
+            for (int i = 0; i < MaxSkinSlots; i++) s2p[i] = 0;
+            for (int i = 0; i < boneMap.Length; i++)
+            {
+                int slot = s.BoneNodes[i];
+                boneMap[i] = (short)slot;
+                if ((uint)slot < MaxSkinSlots) s2p[slot] = (short)i;
+            }
+            var bi = new BoneIdx4[verts];
+            int srcPos = 0;
+            for (int v = 0; v < verts; v++)
+            {
+                bi[v] = new BoneIdx4
+                {
+                    B0 = srcPos < s.BoneIndices.Length ? unchecked((short)s.BoneIndices[srcPos++]) : (short)-1,
+                    B1 = srcPos < s.BoneIndices.Length ? unchecked((short)s.BoneIndices[srcPos++]) : (short)-1,
+                    B2 = srcPos < s.BoneIndices.Length ? unchecked((short)s.BoneIndices[srcPos++]) : (short)-1,
+                    B3 = srcPos < s.BoneIndices.Length ? unchecked((short)s.BoneIndices[srcPos++]) : (short)-1,
+                };
+            }
+
+            PushSkin(builder, nodeIdx, s.Weights, bi, boneMap, s.BindRotation, s.BindTranslation, s.BoneConstantIndices, s2p);
+            return true;
+        }
+
+        // ASCII skin: resolve bone names and inverse bind poses from a live SceneDb instance (handling grafted
+        // creature pieces whose bones live on the root skeleton), or directly from the model's own tree when
+        // every bone is local.
+        if (!TryBuildAsciiSkin(def, nodeIdx, s, verts,
+                out Vector4[] weights, out BoneIdx4[] boneIndices, out short[] boneMapOut,
+                out Quaternion[] qbone, out Vector3[] tbone, out int[] constIdx, out short[] slotToPart,
+                out error))
+        {
+            return false;
+        }
+
+        fixed (short* s2p = slotToPart)
+            PushSkin(builder, nodeIdx, weights, boneIndices, boneMapOut, qbone, tbone, constIdx, s2p);
+        return true;
+    }
+
+    private static void PushSkin(IntPtr builder, int nodeIdx,
+        Vector4[] weights, BoneIdx4[] boneIndices, short[] boneMap,
+        Quaternion[] qbone, Vector3[] tbone, int[] constIdx, short* slotToPart)
+    {
+        fixed (Vector4* pw = weights)
+        fixed (BoneIdx4* pbi = boneIndices)
+        fixed (short* pbm = boneMap)
+        fixed (Quaternion* pq = qbone)
+        fixed (Vector3* pt = tbone)
+        fixed (int* pc = constIdx)
+        {
+            cxrs_mdlw_set_skin(
+                builder, nodeIdx,
+                weights.Length == 0 ? null : pw, (nuint)weights.Length,
+                boneIndices.Length == 0 ? null : pbi, (nuint)boneIndices.Length,
+                boneMap.Length == 0 ? null : pbm, (nuint)boneMap.Length,
+                qbone.Length == 0 ? null : pq, (nuint)qbone.Length,
+                tbone.Length == 0 ? null : pt, (nuint)tbone.Length,
+                constIdx.Length == 0 ? null : pc, (nuint)constIdx.Length,
+                slotToPart);
+        }
+    }
+
+    /// <summary>Resolve an ASCII skin's bone map and inverse bind poses into the compiled binary form, matching
+    /// <c>PartSkin::PostProcess</c>: prefers a live <see cref="SceneDb"/> instance (required for grafted creature
+    /// pieces), and falls back to the model's own rest skeleton for standalone rigs.</summary>
+    private static bool TryBuildAsciiSkin(
+        ModelDef def, int nodeIdx, SkinDef s, int verts,
+        out Vector4[] weights, out BoneIdx4[] boneIndices, out short[] boneMap,
+        out Quaternion[] qbone, out Vector3[] tbone, out int[] constIdx, out short[] slotToPart,
+        out string? error)
+    {
+        weights = Array.Empty<Vector4>();
+        boneIndices = Array.Empty<BoneIdx4>();
+        boneMap = Array.Empty<short>();
+        qbone = Array.Empty<Quaternion>();
+        tbone = Array.Empty<Vector3>();
+        constIdx = Array.Empty<int>();
+        slotToPart = new short[MaxSkinSlots];
+        error = null;
+
+        int livePart = FindLiveSkinPart(def, nodeIdx);
+        int partCount;
+        Dictionary<string, int> nameToPart;
+        Matrix4x4 meshRest;
+        Matrix4x4[] boneRests;
+
+        if (livePart >= 0 && TryGatherLiveSkeleton(livePart, out meshRest, out partCount, out nameToPart, out boneRests))
+        {
+            // Live instance found in SceneDb: use the composition root's inline part list.
+        }
+        else if (AllBonesLocal(def, s))
+        {
+            partCount = def.Nodes.Length;
+            meshRest = RestWorldOfNode(def, nodeIdx);
+            nameToPart = new Dictionary<string, int>(partCount, StringComparer.OrdinalIgnoreCase);
+            boneRests = new Matrix4x4[partCount];
+            for (int i = 0; i < partCount; i++)
+            {
+                nameToPart.TryAdd(def.Nodes[i].Name, i);
+                boneRests[i] = RestWorldOfNode(def, i);
+            }
+        }
+        else
+        {
+            error = "contains skinmeshes not yet initialized. Correct by calling the function with the skinmeshed model in view.";
+            return false;
+        }
+
+        boneMap = new short[partCount];
+        Array.Fill(boneMap, (short)-1);
+        qbone = new Quaternion[partCount];
+        tbone = new Vector3[partCount];
+        constIdx = s.BoneConstantIndices.Length == partCount ? s.BoneConstantIndices : new int[partCount];
+
+        bool useStatedBind = s.BindRotation.Length >= partCount && s.BindTranslation.Length >= partCount;
+        for (int i = 0; i < partCount; i++)
+        {
+            if (useStatedBind)
+            {
+                qbone[i] = s.BindRotation[i];
+                tbone[i] = s.BindTranslation[i];
+            }
+            else if (Matrix4x4.Invert(boneRests[i], out Matrix4x4 inv))
+            {
+                Matrix4x4 bind = meshRest * inv;
+                qbone[i] = NormalizeQuat(Quaternion.CreateFromRotationMatrix(bind));
+                tbone[i] = bind.Translation;
+            }
+            else
+            {
+                qbone[i] = Quaternion.Identity;
+                tbone[i] = Vector3.Zero;
+            }
+        }
+
+        // Map each ASCII slot to its part index in the resolved skeleton.
+        var asciiSlotToPart = new int[s.BoneNames.Length];
+        for (int i = 0; i < s.BoneNames.Length; i++)
+        {
+            string bname = s.BoneNames[i];
+            if (string.IsNullOrEmpty(bname)) asciiSlotToPart[i] = -1;
+            else if (string.Equals(bname, "root", StringComparison.OrdinalIgnoreCase)) asciiSlotToPart[i] = 0;
+            else asciiSlotToPart[i] = nameToPart.TryGetValue(bname, out int pi) ? pi : -1;
+        }
+
+        weights = new Vector4[verts];
+        boneIndices = new BoneIdx4[verts];
+        short nextBinSlot = 0;
+        int srcSlotPos = 0;
+        for (int v = 0; v < verts; v++)
+        {
+            Vector4 w = v < s.Weights.Length ? s.Weights[v] : Vector4.Zero;
+            int infl = v < s.Influences.Length ? s.Influences[v] : 4;
+            Span<float> wv = [w.X, w.Y, w.Z, w.W];
+            Span<float> outW = stackalloc float[4];
+            Span<short> outBi = stackalloc short[4];
+            for (int k = 0; k < 4; k++)
+            {
+                short outIdx = -1;
+                float wk = k < infl ? wv[k] : 0f;
+                outW[k] = wk;
+                int asciiSlot = srcSlotPos < s.BoneIndices.Length ? s.BoneIndices[srcSlotPos] : -1;
+                srcSlotPos++;
+                if (wk != 0f)
+                {
+                    int pIdx = (uint)asciiSlot < (uint)asciiSlotToPart.Length ? asciiSlotToPart[asciiSlot] : -1;
+                    if ((uint)pIdx < (uint)partCount)
+                    {
+                        short binSlot = boneMap[pIdx];
+                        if (binSlot < 0)
+                        {
+                            binSlot = nextBinSlot++;
+                            boneMap[pIdx] = binSlot;
+                            if ((uint)binSlot < MaxSkinSlots) slotToPart[binSlot] = (short)pIdx;
+                        }
+                        outIdx = binSlot;
+                    }
+                }
+                outBi[k] = outIdx;
+            }
+            weights[v] = new Vector4(outW[0], outW[1], outW[2], outW[3]);
+            boneIndices[v] = new BoneIdx4 { B0 = outBi[0], B1 = outBi[1], B2 = outBi[2], B3 = outBi[3] };
+        }
+
+        return true;
+    }
+
+    private static bool AllBonesLocal(ModelDef def, SkinDef s)
+    {
+        for (int i = 0; i < s.BoneNames.Length; i++)
+        {
+            string b = s.BoneNames[i];
+            if (string.IsNullOrEmpty(b) || string.Equals(b, "root", StringComparison.OrdinalIgnoreCase)) continue;
+            if (def.Find(b) < 0) return false;
+        }
+        return true;
+    }
+
+    private static int FindLiveSkinPart(ModelDef def, int nodeIdx)
+    {
+        int high = SceneDb.Parts.High;
+        for (int p = 1; p < high; p++)
+        {
+            if (SceneDb.Parts.LiveAt(p) && SceneDb.PartNode[p] == nodeIdx && ReferenceEquals(SceneDb.PartModel[p], def))
+                return p;
+        }
+        return -1;
+    }
+
+    private static bool TryGatherLiveSkeleton(
+        int skinPart, out Matrix4x4 meshRest, out int partCount,
+        out Dictionary<string, int> nameToPart, out Matrix4x4[] boneRests)
+    {
+        meshRest = Matrix4x4.Identity;
+        partCount = 0;
+        nameToPart = null!;
+        boneRests = Array.Empty<Matrix4x4>();
+
+        DbId obj = SceneDb.PartObj[skinPart];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        DbId root = obj;
+        for (int hop = 0; hop < 8 && (SceneDb.ObjSeamFlags[root.Index] & (uint)SeamFlag.Composed) != 0
+                          && SceneDb.Objects.Valid(SceneDb.ObjAttachTo[root.Index]); hop++)
+            root = SceneDb.ObjAttachTo[root.Index];
+
+        int first = SceneDb.ObjPartFirst[root.Index];
+        int count = SceneDb.ObjPartCount[root.Index];
+        if (count <= 0 || first <= 0 || first + count > SceneDb.MaxParts) return false;
+        if (!RestWorldOfPart(skinPart, out meshRest)) return false;
+
+        partCount = count;
+        nameToPart = new Dictionary<string, int>(count, StringComparer.OrdinalIgnoreCase);
+        boneRests = new Matrix4x4[count];
+        for (int k = 0; k < count; k++)
+        {
+            int p = first + k;
+            ModelDef? pm = SceneDb.PartModel[p];
+            int pn = SceneDb.PartNode[p];
+            if (pm != null && (uint)pn < (uint)pm.Nodes.Length)
+                nameToPart.TryAdd(pm.Nodes[pn].Name, k);
+            boneRests[k] = RestWorldOfPart(p, out Matrix4x4 bw) ? bw : Matrix4x4.Identity;
+        }
+        return true;
+    }
+
+    private static bool RestWorldOfPart(int part, out Matrix4x4 world)
+    {
+        world = Matrix4x4.Identity;
+        for (int p = part, hop = 0; hop < MaxRestHops; hop++)
+        {
+            if ((uint)p >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(p)) return false;
+            ModelDef? m = SceneDb.PartModel[p];
+            int node = SceneDb.PartNode[p];
+            if (m == null || (uint)node >= (uint)m.Nodes.Length) return false;
+            NodeDef nd = m.Nodes[node];
+            world *= Matrix4x4.CreateScale(nd.Scale) * Matrix4x4.CreateFromQuaternion(nd.Orientation)
+                   * Matrix4x4.CreateTranslation(nd.Position);
+            int up = SceneDb.PartParent[p];
+            if (up >= 0) { p = up; continue; }
+            DbId obj = SceneDb.PartObj[p];
+            if (!SceneDb.Objects.Valid(obj)
+                || (SceneDb.ObjSeamFlags[obj.Index] & (uint)SeamFlag.Composed) == 0
+                || !SceneDb.Objects.Valid(SceneDb.ObjAttachTo[obj.Index])) return true;
+            int at = SceneDb.ObjAttachPart[obj.Index];
+            if (at < 0) return true;
+            p = at;
+        }
+        return false;
+    }
+
+    private static Matrix4x4 RestWorldOfNode(ModelDef model, int node)
+    {
+        Matrix4x4 w = Matrix4x4.Identity;
+        for (int at = node, hop = 0; at >= 0 && at < model.Nodes.Length && hop < MaxRestHops; at = model.Nodes[at].Parent, hop++)
+        {
+            NodeDef nd = model.Nodes[at];
+            w *= Matrix4x4.CreateScale(nd.Scale) * Matrix4x4.CreateFromQuaternion(nd.Orientation)
+               * Matrix4x4.CreateTranslation(nd.Position);
+        }
+        return w;
+    }
+
+    private static Quaternion NormalizeQuat(Quaternion q)
+    {
+        float lsq = q.LengthSquared();
+        if (lsq <= 0f) return Quaternion.Identity;
+        float inv = 1f / MathF.Sqrt(lsq);
+        return new Quaternion(q.X * inv, q.Y * inv, q.Z * inv, q.W * inv);
+    }
+
+    private static void SetDangly(IntPtr builder, int nodeIdx, DanglyDef d)
+    {
+        fixed (float* pc = d.Constraints)
+            cxrs_mdlw_set_dangly(builder, nodeIdx, d.Constraints.Length == 0 ? null : pc,
+                (nuint)d.Constraints.Length, d.Displacement, d.Tightness, d.Period);
+    }
+
+    private static void SetAnimMesh(IntPtr builder, int animIdx, int nodeIdx, AnimMeshDef am)
+    {
+        int vf = am.Positions.Length;
+        int tf = am.Uvs.Length;
+        int nv = vf > 0 ? am.Positions[0].Length : (tf > 0 ? am.Uvs[0].Length : 0);
+
+        Vector3[] flatV = vf > 0 && nv > 0 ? new Vector3[nv * vf] : Array.Empty<Vector3>();
+        if (flatV.Length > 0)
+        {
+            int dst = 0;
+            for (int v = 0; v < nv; v++)
+                for (int f = 0; f < vf; f++)
+                    flatV[dst++] = v < am.Positions[f].Length ? am.Positions[f][v] : Vector3.Zero;
+        }
+
+        Vector2[] flatU = tf > 0 && nv > 0 ? new Vector2[nv * tf] : Array.Empty<Vector2>();
+        if (flatU.Length > 0)
+        {
+            int dst = 0;
+            for (int v = 0; v < nv; v++)
+                for (int f = 0; f < tf; f++)
+                    flatU[dst++] = v < am.Uvs[f].Length ? am.Uvs[f][v] : Vector2.Zero;
+        }
+
+        fixed (Vector3* pv = flatV)
+        fixed (Vector2* pu = flatU)
+        {
+            cxrs_mdlw_set_animmesh(
+                builder, animIdx, nodeIdx, am.SamplePeriod,
+                (uint)vf, (uint)tf,
+                flatV.Length == 0 ? null : pv, (nuint)flatV.Length,
+                flatU.Length == 0 ? null : pu, (nuint)flatU.Length);
+        }
+    }
+
+    private static void SetAabb(IntPtr builder, int nodeIdx, AabbDef aabb)
+    {
+        if (aabb.Tree.Length == 0) return;
+        var recs = new AabbRec[aabb.Tree.Length];
+        for (int i = 0; i < recs.Length; i++)
+        {
+            AabbNode n = aabb.Tree[i];
+            recs[i] = new AabbRec { BMin = n.BMin, BMax = n.BMax, Left = n.Left, Right = n.Right, Face = n.Face, Plane = n.Plane };
+        }
+        fixed (AabbRec* pa = recs)
+            cxrs_mdlw_set_aabb(builder, nodeIdx, pa, (nuint)recs.Length);
+    }
+
+    private static void SetLight(IntPtr builder, int nodeIdx, LightDef l)
+    {
+        var hdr = new LightHdr
+        {
+            FlareRadius = l.FlareRadius,
+            Priority = l.Priority,
+            AmbientOnly = l.AmbientOnly ? (byte)1 : (byte)0,
+            Dynamic = l.Dynamic ? (byte)1 : (byte)0,
+            AffectDynamic = l.AffectDynamic ? (byte)1 : (byte)0,
+            Shadow = l.Shadow ? (byte)1 : (byte)0,
+            GenerateFlare = l.GenerateFlare ? (byte)1 : (byte)0,
+            Fading = l.Fading ? (byte)1 : (byte)0,
+        };
+        fixed (float* ps = l.FlareSizes)
+        fixed (float* pp = l.FlarePositions)
+        fixed (Vector3* pc = l.FlareColors)
+        {
+            cxrs_mdlw_set_light(
+                builder, nodeIdx, &hdr,
+                l.FlareSizes.Length == 0 ? null : ps, (nuint)l.FlareSizes.Length,
+                l.FlarePositions.Length == 0 ? null : pp, (nuint)l.FlarePositions.Length,
+                l.FlareColors.Length == 0 ? null : pc, (nuint)l.FlareColors.Length);
+        }
+        foreach (string tex in l.FlareTextures)
+        {
+            byte[] tb = Encoding.UTF8.GetBytes(tex ?? "");
+            fixed (byte* pt = tb)
+                cxrs_mdlw_add_light_flare_tex(builder, nodeIdx, pt, (nuint)tb.Length);
+        }
+    }
+
+    private static void SetEmitter(IntPtr builder, int nodeIdx, EmitterDef e)
+    {
+        var hdr = new EmitterHdr
+        {
+            DeadSpace = e.DeadSpace,
+            BlastRadius = e.BlastRadius,
+            BlastLength = e.BlastLength,
+            XGrid = e.XGrid,
+            YGrid = e.YGrid,
+            SpawnType = e.SpawnType,
+            Flags = e.Flags,
+            RenderOrder = (short)e.RenderOrder,
+            TwoSidedTex = e.TwoSidedTex ? (byte)1 : (byte)0,
+            LoopFlag = e.Loop ? (byte)1 : (byte)0,
+        };
+        byte[] u = Encoding.UTF8.GetBytes(e.Update ?? "");
+        byte[] r = Encoding.UTF8.GetBytes(e.Render ?? "");
+        byte[] bl = Encoding.UTF8.GetBytes(e.Blend ?? "");
+        byte[] t = Encoding.UTF8.GetBytes(e.Texture ?? "");
+        byte[] ch = Encoding.UTF8.GetBytes(e.ChunkName ?? "");
+        fixed (byte* pu = u)
+        fixed (byte* pr = r)
+        fixed (byte* pbl = bl)
+        fixed (byte* pt = t)
+        fixed (byte* pch = ch)
+        {
+            cxrs_mdlw_set_emitter(
+                builder, nodeIdx, &hdr,
+                pu, (nuint)u.Length, pr, (nuint)r.Length, pbl, (nuint)bl.Length,
+                pt, (nuint)t.Length, pch, (nuint)ch.Length);
+        }
+    }
+
+    private static void SetReference(IntPtr builder, int nodeIdx, ReferenceDef r)
+    {
+        byte[] mb = Encoding.UTF8.GetBytes(r.Model ?? "");
+        fixed (byte* pm = mb)
+            cxrs_mdlw_set_reference(builder, nodeIdx, pm, (nuint)mb.Length, r.Reattachable ? (byte)1 : (byte)0);
+    }
+
+    // ---- byte-buffer helpers (CX0001-clean: indexed loads/stores, no raw pointer arithmetic) ----
+
+    private static string ReadUtf8(byte* ptr, nuint len)
+    {
+        if (ptr == null || len == 0) return "";
+        int n = (int)Math.Min(len, 4096u);
+        var buf = new byte[n];
+        for (int i = 0; i < n; i++) buf[i] = ptr[i];
+        return Encoding.UTF8.GetString(buf);
+    }
+
+    private static string ReadCString(byte* ptr, int cap)
+    {
+        if (ptr == null || cap <= 0) return "";
+        int n = 0;
+        while (n < cap && ptr[n] != 0) n++;
+        if (n == 0) return "";
+        var buf = new byte[n];
+        for (int i = 0; i < n; i++) buf[i] = ptr[i];
+        return Encoding.UTF8.GetString(buf);
+    }
+
+    private static void WriteReply(string msg, byte* dst, nuint cap)
+    {
+        if (dst == null || cap == 0) return;
+        byte[] bytes = Encoding.UTF8.GetBytes(msg);
+        int max = (int)Math.Min((ulong)(cap - 1), (ulong)bytes.Length);
+        for (int i = 0; i < max; i++) dst[i] = bytes[i];
+        dst[max] = 0;
+    }
+}

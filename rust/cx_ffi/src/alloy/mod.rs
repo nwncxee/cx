@@ -14,6 +14,7 @@ pub mod lightmap_pack;
 pub mod mesh_arena;
 pub mod mesh_bvh;
 pub mod model_cache;
+pub mod model_compile;
 pub mod pass_env;
 pub mod pass_light;
 pub mod scene_sim;
