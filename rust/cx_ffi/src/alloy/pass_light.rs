@@ -13,31 +13,31 @@ use core::mem::size_of;
 use cx_core::alloy::pass::lighting::{
     CASTER_MAX_CUBES, CasterAdmitOut, CasterCombinedOut, CasterDrawCmd, CasterDynBakeInput,
     CasterTelemetrySnapshot, FogMediumOut, FogSunShareOut, FogTileMaskOut, LightAttenPair,
-    LightOrderOut, LightPerspectiveOut, LmHoldEvalOut, LutCubeHeaderOut, LutFadeStatePod,
-    LutFadeStepOut, LutPolicyChoice, Vec3Out, caster_admit_classify, caster_batch_key,
-    caster_charge_bake_index, caster_clear_runs, caster_combined_mode_transition,
-    caster_cube_bake_far, caster_cube_key_changed, caster_degrade_counts, caster_drain_reserve,
-    caster_dyn_cadence_holds, caster_face_bit_set, caster_face_culls, caster_faces_of,
-    caster_gather_cmd_bytes, caster_gather_src_uints, caster_gather_tri_word, caster_hot_pad,
-    caster_in_fit, caster_local_cube_pages, caster_select_dyn_bakes,
-    caster_should_consume_invalidate, caster_stage_of_key, caster_static_cap_holds,
-    caster_sun_dyn_cadence_holds, caster_validate_indirect_cmd, caster_view_stale, fog_ambient,
-    fog_jitter, fog_medium_for, fog_opaque_distance, fog_outside_dark, fog_runs, fog_sun_share,
-    fog_tile_mask_build, fog_tile_mask_set_bit, fog_wall_span, fog_zoom, lights_bounds_ok,
-    lights_cluster_dispatch_groups, lights_cluster_index, lights_day_dim, lights_decode_set_index,
-    lights_decode_slot, lights_effective_bin_cap, lights_is_static_word, lights_latch_atten,
-    lights_order, lights_overbright_k, lights_pack_slot_word, lights_sphere_alpha,
-    lights_sphere_energy, lights_sphere_peak, lights_sss_k, lights_try_perspective,
-    lm_bake_fraction, lm_band_rows, lm_baseline_ready, lm_claims_in, lm_copy_per, lm_desired_tier,
-    lm_dominant_phase, lm_drained, lm_drift_can_reclose, lm_fnv1a_mix, lm_halve_key,
-    lm_held_wait_continues, lm_hold_can_follow, lm_hold_cap_seconds, lm_hold_step_verdict,
-    lm_idle_out, lm_in_window, lm_is_blob_name, lm_key_sample_beats, lm_pack_over_budget,
-    lm_quantize, lm_rect_density, lm_should_hold_loadscreen, lm_slice_end, lm_tier_radius_scale,
-    lm_union_places, lm_validate_area_union, lm_validate_readback_bytes, lut_cube_float_count,
-    lut_cube_texel_count, lut_hald_cube_size, lut_is_none, lut_parse_cube, lut_policy_can_insert,
-    lut_policy_select, lut_sanitize_resref, lut_step_fade, lut_tga_is_strip,
-    scene_fog_effective_start, scene_fog_far_for_fog, scene_fog_is_black_sky,
-    scene_fog_opaque_distance,
+    LightOrderOut, LightPerspectiveOut, LightSnapshot, LightVolumeOut, LmHoldEvalOut,
+    LutCubeHeaderOut, LutFadeStatePod, LutFadeStepOut, LutPolicyChoice, Vec3Out,
+    caster_admit_classify, caster_batch_key, caster_charge_bake_index, caster_clear_runs,
+    caster_combined_mode_transition, caster_cube_bake_far, caster_cube_key_changed,
+    caster_degrade_counts, caster_drain_reserve, caster_dyn_cadence_holds, caster_face_bit_set,
+    caster_face_culls, caster_faces_of, caster_gather_cmd_bytes, caster_gather_src_uints,
+    caster_gather_tri_word, caster_hot_pad, caster_in_fit, caster_local_cube_pages,
+    caster_select_dyn_bakes, caster_should_consume_invalidate, caster_stage_of_key,
+    caster_static_cap_holds, caster_sun_dyn_cadence_holds, caster_validate_indirect_cmd,
+    caster_view_stale, fog_ambient, fog_jitter, fog_medium_for, fog_opaque_distance,
+    fog_outside_dark, fog_runs, fog_sun_share, fog_tile_mask_build, fog_tile_mask_set_bit,
+    fog_wall_span, fog_zoom, lights_bounds_ok, lights_cluster_dispatch_groups,
+    lights_cluster_index, lights_day_dim, lights_decode_set_index, lights_decode_slot,
+    lights_effective_bin_cap, lights_is_static_word, lights_latch_atten, lights_order,
+    lights_overbright_k, lights_pack_slot_word, lights_sphere_alpha, lights_sphere_energy,
+    lights_sphere_peak, lights_sss_k, lights_try_perspective, lm_bake_fraction, lm_band_rows,
+    lm_baseline_ready, lm_claims_in, lm_copy_per, lm_desired_tier, lm_dominant_phase, lm_drained,
+    lm_drift_can_reclose, lm_fnv1a_mix, lm_halve_key, lm_held_wait_continues, lm_hold_can_follow,
+    lm_hold_cap_seconds, lm_hold_step_verdict, lm_idle_out, lm_in_window, lm_is_blob_name,
+    lm_key_sample_beats, lm_pack_over_budget, lm_quantize, lm_rect_density,
+    lm_should_hold_loadscreen, lm_slice_end, lm_tier_radius_scale, lm_union_places,
+    lm_validate_area_union, lm_validate_readback_bytes, lut_cube_float_count, lut_cube_texel_count,
+    lut_hald_cube_size, lut_is_none, lut_parse_cube, lut_policy_can_insert, lut_policy_select,
+    lut_sanitize_resref, lut_step_fade, lut_tga_is_strip, scene_fog_effective_start,
+    scene_fog_far_for_fog, scene_fog_is_black_sky, scene_fog_opaque_distance,
 };
 use cx_host::runtime::frame::FrameHost;
 use cx_host::runtime::hooks::HookManager;
@@ -50,6 +50,8 @@ use cx_host::services::alloy::caster_pass::{
     caster_pass_reset_area, caster_pass_set_frame_seq, caster_pass_snapshot,
     caster_pass_take_period_telemetry, caster_pass_tick_frame,
 };
+
+use cx_host::services::alloy::light_volume::light_volume_step;
 
 use crate::host::services::init_rust_service;
 use crate::{bytes_from_raw, bytes_from_raw_mut, ranges_disjoint};
@@ -606,7 +608,15 @@ pub extern "C" fn cxrs_p18_pass_light_caster_in_fit(
     reach: f32,
     along: f32,
 ) -> u8 {
-    u8::from(caster_in_fit(dx, dy, dz, r, [dir_x, dir_y, dir_z], reach, along))
+    u8::from(caster_in_fit(
+        dx,
+        dy,
+        dz,
+        r,
+        [dir_x, dir_y, dir_z],
+        reach,
+        along,
+    ))
 }
 
 #[unsafe(no_mangle)]
@@ -704,10 +714,7 @@ pub extern "C" fn cxrs_p18_pass_light_lm_should_hold_loadscreen(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lm_baseline_ready(
-    bake_ready: u8,
-    textures_in: u8,
-) -> u8 {
+pub extern "C" fn cxrs_p18_pass_light_lm_baseline_ready(bake_ready: u8, textures_in: u8) -> u8 {
     u8::from(lm_baseline_ready(bake_ready != 0, textures_in != 0))
 }
 
@@ -802,20 +809,12 @@ pub extern "C" fn cxrs_p18_pass_light_lm_copy_per(hold: u8) -> i64 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lm_rect_density(
-    knob: i32,
-    interior: u8,
-    tile: u8,
-) -> i32 {
+pub extern "C" fn cxrs_p18_pass_light_lm_rect_density(knob: i32, interior: u8, tile: u8) -> i32 {
     lm_rect_density(knob, interior != 0, tile != 0)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lm_key_sample_beats(
-    have: u8,
-    held: u64,
-    key: u64,
-) -> u8 {
+pub extern "C" fn cxrs_p18_pass_light_lm_key_sample_beats(have: u8, held: u64, key: u64) -> u8 {
     u8::from(lm_key_sample_beats(have != 0, held, key))
 }
 
@@ -858,10 +857,7 @@ pub extern "C" fn cxrs_p18_pass_light_lm_validate_readback_bytes(w: i32, h: i32)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cxrs_p18_pass_light_lm_is_blob_name(
-    ptr: *const u8,
-    len: usize,
-) -> u8 {
+pub unsafe extern "C" fn cxrs_p18_pass_light_lm_is_blob_name(ptr: *const u8, len: usize) -> u8 {
     let Some(bytes) = (unsafe { checked_bytes(ptr, len) }) else {
         return 0;
     };
@@ -874,11 +870,7 @@ pub extern "C" fn cxrs_p18_pass_light_lm_tier_radius_scale(tier: i32) -> i32 {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lm_desired_tier(
-    dist: f32,
-    near: f32,
-    baseline: i32,
-) -> i32 {
+pub extern "C" fn cxrs_p18_pass_light_lm_desired_tier(dist: f32, near: f32, baseline: i32) -> i32 {
     lm_desired_tier(dist, near, baseline)
 }
 
@@ -1064,10 +1056,7 @@ pub extern "C" fn cxrs_p18_pass_light_lights_day_dim(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn cxrs_p18_pass_light_lights_overbright_k(
-    maxc: f32,
-    overbright_scale: f32,
-) -> f32 {
+pub extern "C" fn cxrs_p18_pass_light_lights_overbright_k(maxc: f32, overbright_scale: f32) -> f32 {
     lights_overbright_k(maxc, overbright_scale)
 }
 
@@ -1166,6 +1155,58 @@ pub unsafe extern "C" fn cxrs_p18_pass_light_lights_order(
         scratch_keys,
     );
     unsafe { *out_counts = res };
+    1
+}
+
+/// Step the light volume's baked set over this frame's lights and move the baked ones to the back of `order`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn cxrs_light_volume_step(
+    count: usize,
+    ids_ptr: *const u64,
+    pos_ranges_ptr: *const [f32; 4],
+    colors_ptr: *const [f32; 3],
+    ambients_ptr: *const u8,
+    reach: f32,
+    enabled: u8,
+    order_ptr: *mut i32,
+    order_len: usize,
+    out: *mut LightVolumeOut,
+) -> u8 {
+    if !mut_ptr_ok(out) || count > i32::MAX as usize || order_len > count {
+        return 0;
+    }
+    if !ranges_disjoint(order_ptr, order_len, ids_ptr, count)
+        || !ranges_disjoint(order_ptr, order_len, pos_ranges_ptr, count)
+        || !ranges_disjoint(order_ptr, order_len, colors_ptr, count)
+        || !ranges_disjoint(order_ptr, order_len, ambients_ptr, count)
+        || !ranges_disjoint(out, 1, order_ptr, order_len)
+    {
+        return 0;
+    }
+    let Some(ids) = (unsafe { slice_from_raw(ids_ptr, count) }) else {
+        return 0;
+    };
+    let Some(pos_ranges) = (unsafe { slice_from_raw(pos_ranges_ptr, count) }) else {
+        return 0;
+    };
+    let Some(colors) = (unsafe { slice_from_raw(colors_ptr, count) }) else {
+        return 0;
+    };
+    let Some(ambients) = (unsafe { checked_bytes(ambients_ptr, count) }) else {
+        return 0;
+    };
+    let Some(order) = (unsafe { slice_from_raw_mut(order_ptr, order_len) }) else {
+        return 0;
+    };
+    let lights = LightSnapshot {
+        ids,
+        pos_ranges,
+        colors,
+        ambients,
+    };
+    let res = light_volume_step(lights, reach, enabled != 0, order);
+    unsafe { *out = res };
     1
 }
 

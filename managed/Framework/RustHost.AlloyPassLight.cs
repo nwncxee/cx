@@ -87,6 +87,20 @@ internal struct RustLightOrderOut
     public int CubeCount;
 }
 
+/// <summary>The light volume's verdict for one frame, matching `cx_core::alloy::pass::lighting::LightVolumeOut`.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustLightVolumeOut
+{
+    /// <summary>World corner of texel (0, 0, 0), and the cell edge in metres.</summary>
+    public Vector3 Origin;
+    public float Cell;
+    public int Width, Height, Depth;
+    /// <summary>Lights left at the front of the order (walked) and moved to its back (in the volume).</summary>
+    public int Live, Baked;
+    /// <summary>Changes whenever the baked set or its grid does.</summary>
+    public uint Generation;
+}
+
 /// <summary>Fog tile-mask summary matching `cx_core::alloy::pass::lighting::FogTileMaskOut`.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustFogTileMaskOut
@@ -592,6 +606,12 @@ public static unsafe partial class RustHost
         float fx, float fy, float fz,
         int* outOrderPtr, float* scratchKeysPtr, RustLightOrderOut* outCounts);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    [SuppressGCTransition]
+    private static extern byte cxrs_light_volume_step(
+        nuint count, ulong* idsPtr, Vector4* posRangesPtr, Vector3* colorsPtr, byte* ambientsPtr,
+        float reach, byte enabled, int* orderPtr, nuint orderLen, RustLightVolumeOut* outVolume);
+
     // =======================================================================
     // 4. FogVolume, FogVolume.TileMask & SceneFog
     // =======================================================================
@@ -1076,6 +1096,27 @@ public static unsafe partial class RustHost
         {
             cxrs_p18_pass_light_lights_order(
                 (nuint)count, pp, cp, sp, ap, focus.X, focus.Y, focus.Z, op, kp, &o);
+        }
+        return o;
+    }
+
+    /// <summary>Step the light volume's baked set over this frame's lights and move the baked ones to the back of
+    /// <paramref name="order"/>. <paramref name="reach"/> is the share of a light's radius that lights (0 = all of it).</summary>
+    internal static RustLightVolumeOut LightVolumeStep(
+        ReadOnlySpan<IntPtr> ids, ReadOnlySpan<Vector4> posRanges, ReadOnlySpan<Vector3> colors,
+        ReadOnlySpan<byte> ambients, float reach, bool enabled, Span<int> order)
+    {
+        int count = Math.Min(Math.Min(ids.Length, posRanges.Length), Math.Min(colors.Length, ambients.Length));
+        RustLightVolumeOut o = default;
+        fixed (IntPtr* ip = ids)
+        fixed (Vector4* pp = posRanges)
+        fixed (Vector3* cp = colors)
+        fixed (byte* ap = ambients)
+        fixed (int* op = order)
+        {
+            if (cxrs_light_volume_step((nuint)count, (ulong*)ip, pp, cp, ap, reach, enabled ? (byte)1 : (byte)0,
+                                       op, (nuint)order.Length, &o) == 0)
+                o = new RustLightVolumeOut { Live = order.Length };
         }
         return o;
     }

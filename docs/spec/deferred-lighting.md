@@ -197,6 +197,24 @@ worldPos is reconstructed from the prepass depth with the inverse of the JITTERE
 rasterised with; viewDepth is the linear view depth (the forward stage's `vDepth = gl_Position.w`). At the
 cluster-list phase (step 2a) this is bit-for-bit the forward loop's arithmetic on the same inputs.
 
+## The light volume (`light.tilevolume`)
+
+An ambient-class light (a tile light) adds `colour x attenuation` to `acc` and `cxAmbWalk` alike: no N.L, no shadow, no
+view term, and never a share in the lightmap pages (the feed marks no ambient-class light static). The sum of the ones
+that hold still is therefore a function of world position alone, so it is added up once into a 3D texture and each pixel takes one
+sample of it, scaled by `uDayDim`, in place of walking those lights.
+
+- **Which lights**: `LightVolumeSet` (`cx_core::alloy::pass::lighting`) bakes an ambient-class light once its position,
+  range and colour have held still for 30 frames. One that changes or leaves the feed is out the same frame and waits
+  four times as long before its next bake, up to 3600 frames, so a flickering light stays in the walk. A negative light is never baked.
+- **The grid**: 0.4 m cells over the baked lights' reach, coarser (to 1 m) where that passes 8M texels (64 MiB of
+  RGBA16F). An area that needs coarser still, or a device that refuses the image, keeps every light in the walk.
+- **The records**: `AlloyLights.Upload` packs the baked lights at the back of the light table. The walk and the film
+  dispatch take the count in front of them; every other reader (forward and blended surfaces, water, fog) sees the whole table.
+- **The fill** is `cx_lightvol_c`, through `CxPointLight` itself, when the set, its grid or a term of the light curve changes.
+- **Deviations from the walk**: the sample is trilinear, so a light's rim is smoothed over a cell; `light.fardist` does
+  not fade a baked light with distance, and `light.relevance` does not drop it beside a brighter one.
+
 ## Where `lmSub` comes from (step 4)
 
 The deferred stage defines **`CX_NO_HOT`**, so `CxClusteredLightLm`'s HOT branch is not merely unbranched but

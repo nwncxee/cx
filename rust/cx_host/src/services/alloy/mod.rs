@@ -2,6 +2,7 @@ pub mod assets;
 pub mod caster_pass;
 pub mod db;
 pub mod hit_test;
+pub mod light_volume;
 pub mod misc_services;
 pub mod model_compile;
 pub mod scene_inputs;

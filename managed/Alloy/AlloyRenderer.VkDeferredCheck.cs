@@ -23,7 +23,7 @@ public sealed unsafe partial class AlloyRenderer
                               TextureSlots.LocalShadowDyn, TextureSlots.LocalShadowRaw, TextureSlots.LocalShadowDynRaw,
                               LightmapBake.UnitA, LightmapBake.UnitB, LightmapBake.UnitC,
                               TextureSlots.SunShadow, TextureSlots.SunShadowDyn, TextureSlots.SunShadowRaw,
-                              TextureSlots.SunShadowDynRaw, TextureSlots.VFog]),
+                              TextureSlots.SunShadowDynRaw, TextureSlots.VFog, TextureSlots.LightVol]),
         (VkBindKind.StorageImage, [0, 1]),
     ];
 
