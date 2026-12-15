@@ -224,11 +224,11 @@ public sealed unsafe partial class AlloyRenderer
             al.EndLabel();
             if (!vk.Submit(al) || !vk.SubmitAlongside(cl)) return false;
         }
-        // ...and then ADR 0029's two dispatches, at the graph's own place: after the cutout pass and the sky,
+        // ...and then ADR 0029's dispatches, at the graph's own place: after the cutout pass and the sky,
         // before the blended one. A sky pixel has no G-buffer record, so the walk leaves it alone.
-        cl.BeginLabel("deferred lights"u8);
+        // Only outer labels receive Vulkan GPU timestamps, so VkDeferred emits its own top-level labels
+        // ("light volume", "def shadow", "def debt", "def walk", "def film") directly.
         VkDeferred(vk, cl, vp, view, proj, viewport, near, far, indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, log);
-        cl.EndLabel();
         // the passes the reactive mask covers, the coverage layer's first, add their own coverage, so it starts at zero
         cl.BeginLabel("reactive clear"u8);
         VkReactiveBegin(cl, s, log);

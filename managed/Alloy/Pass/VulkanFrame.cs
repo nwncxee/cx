@@ -175,22 +175,64 @@ internal static class VulkanFrame
     private const int TopUploadCount = 4;
 
     private static string? TopPasses(VkBackend vk, int frames)
+        => FormatTopPasses(vk.TakePassMs(), frames);
+
+    internal static string? FormatTopPasses(IReadOnlyList<VkBackend.PassCost> passes, int frames)
     {
-        List<VkBackend.PassCost> passes = vk.TakePassMs();
-        if (passes.Count == 0) return null;
+        if (passes.Count == 0 || frames <= 0) return null;
         var sb = new StringBuilder();
         double rest = 0;
         for (int k = 0; k < passes.Count; k++)
         {
-            // Split shadow targets are opt-in. Include the small ones in a trace too, even if
-            // trace was turned off between command recording and the timing report.
-            if (k >= TopPassCount && !(passes[k].Label.StartsWith("shadow ", StringComparison.Ordinal)
-                && passes[k].Label != "shadow bake")) { rest += passes[k].Ms; continue; }
+            // Split shadow targets and deferred lighting sub-passes are always shown so small
+            // breakdowns (e.g. def debt, def film) are never hidden inside "other".
+            string label = passes[k].Label;
+            bool alwaysShow = (label.StartsWith("shadow ", StringComparison.Ordinal) && label != "shadow bake")
+                || label.StartsWith("def ", StringComparison.Ordinal);
+            if (k >= TopPassCount && !alwaysShow) { rest += passes[k].Ms; continue; }
             if (sb.Length > 0) sb.Append(", ");
-            sb.Append(CultureInfo.InvariantCulture, $"{passes[k].Label} {passes[k].Ms / frames:F2}");
+            sb.Append(CultureInfo.InvariantCulture, $"{label} {passes[k].Ms / frames:F2}");
         }
         if (rest > 0) sb.Append(CultureInfo.InvariantCulture, $", other {rest / frames:F2}");
         return sb.ToString();
+    }
+
+    /// <summary>Off-device check that <c>[vkpass]</c> keeps deferred sub-pass labels visible even beyond
+    /// <see cref="TopPassCount"/> while folding unrelated small passes into <c>other</c>.</summary>
+    [SelfCheckSuite(SuitePhase.BeforeServices)]
+    internal static void TopPassesSelfCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "VulkanFrame.TopPassesSelfCheck");
+        var passes = new List<VkBackend.PassCost>
+        {
+            new("G-buffer", 200),
+            new("def walk", 180),
+            new("water", 150),
+            new("def shadow", 120),
+            new("post", 100),
+            new("prepass", 90),
+            new("blended", 80),
+            new("AO", 70),
+            new("grass", 60),
+            new("reflections", 50),
+            new("sky", 40),
+            new("air", 30),
+            new("def debt", 20),
+            new("def film", 10),
+            new("beams", 5),
+            new("halos", 5),
+        };
+        string? line = FormatTopPasses(passes, 100);
+        check.Expect(line != null
+                     && line.Contains("def walk 1.80", StringComparison.Ordinal)
+                     && line.Contains("def shadow 1.20", StringComparison.Ordinal)
+                     && line.Contains("def debt 0.20", StringComparison.Ordinal)
+                     && line.Contains("def film 0.10", StringComparison.Ordinal)
+                     && line.Contains("other 0.10", StringComparison.Ordinal)
+                     && !line.Contains("beams", StringComparison.Ordinal)
+                     && !line.Contains("halos", StringComparison.Ordinal),
+            $"deferred sub-passes stay visible past TopPassCount while unrelated small passes fold into other (got: {line})");
+        log.Info(check.Ok ? "VulkanFrame.TopPassesSelfCheck: passed" : "VulkanFrame.TopPassesSelfCheck: FAILED");
     }
 
     /// <summary>The ops that cost the most translation time over the last <paramref name="frames"/>, each with its
