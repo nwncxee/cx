@@ -687,6 +687,11 @@ static IPLScene g_bakeScene;     // retained, waiting for the bake thread
 static IPLVector3 g_bakeMin, g_bakeMax;
 static IPLProbeBatch g_bakeDone; // finished, waiting for the sim thread
 static int g_baking;
+/// Which area the hand-offs above belong to (#347). Probes carry no area of their own, so a bake that ends after
+/// the player left would otherwise path the next area's sounds through the last one's walls. g_areaGen counts
+/// cxa_scene's bake sends (the area edge's empty one and the area's first geometry); a bake keeps the count it
+/// was queued under, and its probes are dropped at publish and again at install once the count has moved on.
+static unsigned g_areaGen, g_bakeGen, g_bakeDoneGen;
 
 // ---- the bus ----
 static ALuint g_busSrc, g_busBuf, g_fxSlot, g_fxEffect;
@@ -1994,15 +1999,16 @@ static void scene_requeue(float* pv, int nv, int32_t* pt, int nt, int bake, int 
     if (!keep) { free(pv); free(pt); }
 }
 
-/// Re-queues a finished probe batch whose quiesce wait timed out, unless shutting down or superseded.
-static void probes_requeue(IPLProbeBatch done)
+/// Re-queues a finished probe batch whose quiesce wait timed out, unless shutting down, superseded, or baked
+/// for an area the player has since left (<paramref name="gen"/> is the g_areaGen it was baked under).
+static void probes_requeue(IPLProbeBatch done, unsigned gen)
 {
     if (!done) return;
     int keep = 0;
     g_lk.on();
-    if (!cxa_ld(&g_stop) && !g_bakeDone)
+    if (!cxa_ld(&g_stop) && !g_bakeDone && gen == g_areaGen)
     {
-        g_bakeDone = done;
+        g_bakeDone = done; g_bakeDoneGen = gen;
         keep = 1;
     }
     g_lk.off();
@@ -2011,8 +2017,9 @@ static void probes_requeue(IPLProbeBatch done)
 
 /// Builds the new scene (if non-empty) and swaps it into the simulator once the render has handed reflections back.
 /// Returns 1 when committed and thawed; 0 when refl_quiesce() timed out or the exit latch fired, leaving the old
-/// scene/probes intact and g_reflFreeze set so a later tick can retry safely.
-static int scene_install(float* verts, int nv, int32_t* tris, int nt, int bake, int matIdx)
+/// scene/probes intact and g_reflFreeze set so a later tick can retry safely. <paramref name="gen"/> is the
+/// g_areaGen the geometry was dequeued under, which its bake carries.
+static int scene_install(float* verts, int nv, int32_t* tris, int nt, int bake, int matIdx, unsigned gen)
 {
     Sa& s = g_sa;
     IPLScene scene = NULL;
@@ -2065,7 +2072,7 @@ static int scene_install(float* verts, int nv, int32_t* tris, int nt, int bake, 
         IPLScene retained = p_iplSceneRetain(scene);
         g_lk.on();
         IPLScene old = g_bakeScene;
-        g_bakeScene = retained;
+        g_bakeScene = retained; g_bakeGen = gen;
         g_bakeMin = lo; g_bakeMax = hi;
         if (g_baking) p_iplPathBakerCancelBake(s.ctx);
         g_lk.off();
@@ -2105,30 +2112,35 @@ static void sim_tick(void)
     float lp[3], lat[3], lup[3];
     float* pv = NULL; int32_t* pt = NULL; int nv = 0, nt = 0, set = 0, bake = 0, mat = 0;
     IPLProbeBatch done = NULL;
+    unsigned gen, doneGen = 0;
     g_lk.on();
     cfg = g_cfg;
     ac_tune(cfg);
     memcpy(lp, g_lpos, sizeof lp); memcpy(lat, g_lat, sizeof lat); memcpy(lup, g_lup, sizeof lup);
     memcpy(snap, g_slots, sizeof snap);
     if (g_pendSet) { pv = g_pendVerts; pt = g_pendTris; nv = g_pendNv; nt = g_pendNt; bake = g_pendBake; mat = g_pendMat; set = 1; g_pendVerts = NULL; g_pendTris = NULL; g_pendSet = 0; }
-    if (g_bakeDone) { done = g_bakeDone; g_bakeDone = NULL; }
+    if (g_bakeDone) { done = g_bakeDone; g_bakeDone = NULL; doneGen = g_bakeDoneGen; }
+    gen = g_areaGen;
     g_lk.off();
+    // #347: probes baked for an area the player has left. An area edge that lands after this read comes with a
+    // bake send of its own, whose install takes the live probes down, so the read needs no second look.
+    if (done && doneGen != gen) p_iplProbeBatchRelease(&done);
     // master off stops the feature, not just the mix: the pending scene is dropped and an installed one torn
     // down, so no Steam Audio work (and no acoustic scene) outlives the toggle (ADR 0025)
     if (!cfg.enabled)
     {
         free(pv); free(pt);
         if (done) p_iplProbeBatchRelease(&done);
-        if (s.scene) scene_install(NULL, 0, NULL, 0, 1, 0);
+        if (s.scene) scene_install(NULL, 0, NULL, 0, 1, 0, gen);
         else if (cxa_ld(&g_reflFreeze) && !cxa_ld(&g_stop)) refl_thaw();
         return;
     }
     if (set)
     {
-        if (!scene_install(pv, nv, pt, nt, bake, mat))
+        if (!scene_install(pv, nv, pt, nt, bake, mat, gen))
         {
             scene_requeue(pv, nv, pt, nt, bake, mat);
-            probes_requeue(done);
+            probes_requeue(done, doneGen);
             return;
         }
         free(pv); free(pt);
@@ -2139,7 +2151,7 @@ static void sim_tick(void)
         {
             if (!refl_quiesce())
             {
-                probes_requeue(done);
+                probes_requeue(done, doneGen);
                 return;
             }
             if (s.probes) { p_iplSimulatorRemoveProbeBatch(s.sim, s.probes); p_iplProbeBatchRelease(&s.probes); }
@@ -2319,6 +2331,30 @@ CX_EXPORT void cxa_sim_tick(void)
     cxa_dec(&g_inside);
 }
 
+/// Hands a finished bake to the sim thread, or drops it: <paramref name="ok"/> is whether it produced paths,
+/// <paramref name="n"/> its probe count and <paramref name="gen"/> the g_areaGen its scene was queued under.
+/// Dropped when a newer bake is already waiting, and (#347) when the area has changed since -- an area edge
+/// queues no bake of its own until the new area's geometry is built, so "nothing newer waits" does not mean
+/// the probes still belong to the area the listener stands in.
+static void bake_finish(IPLProbeBatch batch, int ok, int n, unsigned gen)
+{
+    IPLProbeBatch replaced = NULL;
+    g_lk.on();
+    int superseded = g_bakeScene != NULL;
+    int stale = gen != g_areaGen;
+    g_baking = 0;
+    if (ok && !superseded && !stale)
+    {
+        replaced = g_bakeDone;
+        g_bakeDone = batch; g_bakeDoneGen = gen; batch = NULL;
+        g_stats.probes = n; g_stats.bakeState = 2;
+    }
+    else if (!superseded) g_stats.bakeState = !stale && n == 0 ? 3 : 0;
+    g_lk.off();
+    if (replaced) p_iplProbeBatchRelease(&replaced);
+    if (batch) p_iplProbeBatchRelease(&batch);
+}
+
 /// One bake if one is waiting: probes on a 4 m floor grid over the area, paths between every pair in sight.
 /// 1 when it did work, 0 when idle.
 static int32_t bake_tick(void)
@@ -2328,9 +2364,10 @@ static int32_t bake_tick(void)
     IPLScene scene = NULL;
     IPLVector3 lo = { 0, 0, 0 }, hi = { 0, 0, 0 };
     int pathing;
+    unsigned gen = 0;
     g_lk.on();
     pathing = g_cfg.pathing && g_cfg.enabled;
-    if (g_bakeScene && pathing) { scene = g_bakeScene; g_bakeScene = NULL; lo = g_bakeMin; hi = g_bakeMax; g_baking = 1; g_stats.bakeState = 1; }
+    if (g_bakeScene && pathing) { scene = g_bakeScene; g_bakeScene = NULL; gen = g_bakeGen; lo = g_bakeMin; hi = g_bakeMax; g_baking = 1; g_stats.bakeState = 1; }
     g_lk.off();
     if (!scene) return 0;
     IPLProbeArray arr = NULL;
@@ -2369,20 +2406,7 @@ static int32_t bake_tick(void)
     }
     if (arr) p_iplProbeArrayRelease(&arr);
     p_iplSceneRelease(&scene);
-    IPLProbeBatch replaced = NULL;
-    g_lk.on();
-    int superseded = g_bakeScene != NULL;
-    g_baking = 0;
-    if (ok && !superseded)
-    {
-        replaced = g_bakeDone;
-        g_bakeDone = batch; batch = NULL;
-        g_stats.probes = n; g_stats.bakeState = 2;
-    }
-    else if (!superseded) g_stats.bakeState = n == 0 ? 3 : 0;
-    g_lk.off();
-    if (replaced) p_iplProbeBatchRelease(&replaced);
-    if (batch) p_iplProbeBatchRelease(&batch);
+    bake_finish(batch, ok, n, gen);
     return 1;
 }
 
@@ -2652,6 +2676,7 @@ CX_EXPORT int32_t cxa_scene(const float* verts, int32_t nv, const int32_t* tris,
     // bake is sticky while a set waits: a send that overtakes the area edge's must not swallow the edge's
     // probe teardown, or the new area paths through the last one's probes
     g_pendBake = g_pendSet ? (g_pendBake || bake) : bake;
+    if (bake) g_areaGen++;
     g_pendVerts = v; g_pendTris = t; g_pendNv = v ? nv : 0; g_pendNt = t ? nt : 0; g_pendSet = 1;
     g_pendMat = material >= 0 && material < AcMatCount ? material : 0;
     g_lk.off();
@@ -2803,6 +2828,7 @@ static void fake_render_down(float* pool)
     free(g_pendVerts); free(g_pendTris);
     g_pendVerts = NULL; g_pendTris = NULL; g_pendNv = g_pendNt = g_pendSet = g_pendBake = g_pendMat = 0;
     g_bakeScene = NULL; g_bakeDone = NULL; g_baking = 0; g_sceneMat = 0;
+    g_areaGen = g_bakeGen = g_bakeDoneGen = 0;
     g_quiesceSec = QuiesceSeconds;
     g_err[0] = '\0';
     for (int i = 0; i < MaxSlots; i++) { blob_unref(g_voices[i].blob); blob_unref(g_slots[i].blob); }
@@ -3245,6 +3271,80 @@ CX_EXPORT int32_t cxa_selfcheck(char* msg, int32_t len)
                        && g_fake.simCommit == 1 && g_sa.probes == newProbes && g_bakeDone == NULL,
                        "deferred probe batch installs and thaws once g_reflHold clears");
             fake_render_down(pool);
+
+            // #347: a bake that ends after the player left its area never reaches the next area's simulator.
+            // The stand-ins hand out no probe batches, so the bake's end is bake_finish() called as bake_tick
+            // calls it, with the area count the bake was queued under.
+            {
+                const IPLProbeBatch probesA = (IPLProbeBatch)(uintptr_t)0xA1;
+                const IPLProbeBatch probesA2 = (IPLProbeBatch)(uintptr_t)0xA2;
+                const IPLProbeBatch probesB = (IPLProbeBatch)(uintptr_t)0xB1;
+
+                // Timing 1: A's bake ends between the area edge and B's first tick, B's geometry waiting.
+                pool = fake_render_up();
+                g_sa.ready = 1; g_cfg.pathing = 1;
+                CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 1, 1), "area A's first geometry");
+                sim_tick();
+                unsigned genA = g_bakeGen;
+                CXA_EXPECT(g_bakeScene != NULL && genA == g_areaGen, "A's bake is queued under A's area count");
+                g_bakeScene = NULL; g_baking = 1;   // the bake thread takes it
+                CXA_EXPECT(cxa_scene(NULL, 0, NULL, 0, 1, 0), "the area edge's empty scene");
+                sim_tick();
+                CXA_EXPECT(g_sa.scene == NULL && g_bakeScene == NULL, "the edge clears the scene and queues no bake");
+                CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 1, 2), "area B's first geometry waits");
+                bake_finish(probesA, 1, 36, genA);
+                CXA_EXPECT(g_bakeDone == NULL && g_fake.probeRelease == 1 && g_stats.bakeState == 0 && g_baking == 0,
+                           "A's bake ending with B's geometry waiting is dropped at publish");
+                sim_tick();
+                CXA_EXPECT(g_sa.scene != NULL && g_sa.probes == NULL && g_fake.simAddProbes == 0,
+                           "B's first tick attaches no probes of A's");
+                fake_render_down(pool);
+
+                // Timing 2: A's bake ends while B's scene is being built -- after B's geometry was sent and before
+                // B's own bake is queued, so nothing newer waits yet and only the area count tells them apart.
+                pool = fake_render_up();
+                g_sa.ready = 1; g_cfg.pathing = 1;
+                CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 1, 1), "area A's first geometry");
+                sim_tick();
+                genA = g_bakeGen;
+                g_bakeScene = NULL; g_baking = 1;
+                CXA_EXPECT(cxa_scene(NULL, 0, NULL, 0, 1, 0), "the area edge's empty scene");
+                sim_tick();
+                CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 1, 2), "area B's first geometry");
+                bake_finish(probesA, 1, 36, genA);
+                CXA_EXPECT(g_bakeDone == NULL && g_fake.probeRelease == 1, "A's bake is dropped once B's geometry is sent");
+                // the same end landing a moment earlier, already published when B's edge arrives: the install
+                // side drops it, on B's first tick and on every later one
+                g_bakeDone = probesA2; g_bakeDoneGen = genA;
+                sim_tick();
+                CXA_EXPECT(g_sa.scene != NULL && g_bakeScene != NULL && g_bakeGen == g_areaGen && g_bakeDone == NULL
+                           && g_sa.probes == NULL && g_fake.simAddProbes == 0 && g_fake.probeRelease == 2,
+                           "probes published for A are released on B's first tick, not attached");
+                g_bakeScene = NULL; g_baking = 1;   // B's bake runs; a stray A batch surfaces on B's second tick
+                g_bakeDone = probesA; g_bakeDoneGen = genA;
+                sim_tick();
+                CXA_EXPECT(g_sa.probes == NULL && g_fake.simAddProbes == 0 && g_bakeDone == NULL && g_fake.probeRelease == 3,
+                           "probes of A's never attach on B's second tick");
+
+                // B's own bake attaches, and a same-area geometry re-send (late placeables, bake=0) keeps both
+                // the live probes and a bake still running for this area.
+                bake_finish(probesB, 1, 36, g_bakeGen);
+                CXA_EXPECT(g_bakeDone == probesB && g_stats.bakeState == 2 && g_stats.probes == 36, "B's own bake publishes");
+                sim_tick();
+                CXA_EXPECT(g_sa.probes == probesB && g_fake.simAddProbes == 1 && g_fake.lastAddedProbes == probesB,
+                           "B's own probes attach");
+                unsigned genB = g_areaGen;
+                CXA_EXPECT(cxa_scene(triV, 3, triI, 1, 0, 2), "same-area geometry re-send");
+                CXA_EXPECT(g_areaGen == genB, "a re-send is not an area edge");
+                sim_tick();
+                CXA_EXPECT(g_sa.probes == probesB && g_fake.simRemoveProbes == 0, "a re-send keeps the area's probes");
+                g_baking = 1;
+                bake_finish(probesA2, 1, 36, genB);
+                CXA_EXPECT(g_bakeDone == probesA2, "a bake that ends after a same-area re-send still publishes");
+                sim_tick();
+                CXA_EXPECT(g_sa.probes == probesA2 && g_fake.simAddProbes == 2, "and replaces the area's probes");
+                fake_render_down(pool);
+            }
 
             // Shutdown aborts refl_quiesce immediately even with the full 2 s budget
             pool = fake_render_up();
