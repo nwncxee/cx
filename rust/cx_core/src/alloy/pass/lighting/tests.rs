@@ -1,0 +1,422 @@
+use super::*;
+use alloc::vec;
+
+// ===========================================================================
+// 1. CasterPass & CasterGather Tests
+// ===========================================================================
+
+#[test]
+fn caster_view_stale_charge_and_consume_invariants() {
+    assert!(caster_view_stale(true, false, false, false));
+    assert!(caster_view_stale(false, true, false, false));
+    assert!(caster_view_stale(false, false, true, false));
+    assert!(caster_view_stale(false, false, false, true));
+    assert!(!caster_view_stale(false, false, false, false));
+
+    assert!(caster_degrade_counts(true, false, false));
+    assert!(caster_degrade_counts(false, true, false));
+    assert!(caster_degrade_counts(false, false, true));
+    assert!(!caster_degrade_counts(false, false, false));
+
+    // ChargeBake priority: blanket > key > mover.
+    assert_eq!(caster_charge_bake_index(CASTER_WHY_SUN, true, true), 0);
+    assert_eq!(caster_charge_bake_index(CASTER_WHY_SUN, false, true), 1);
+    assert_eq!(caster_charge_bake_index(CASTER_WHY_SUN, false, false), 2);
+    assert_eq!(caster_charge_bake_index(CASTER_WHY_CUBE, true, true), 3);
+    assert_eq!(caster_charge_bake_index(CASTER_WHY_CUBE, false, true), 4);
+    assert_eq!(caster_charge_bake_index(CASTER_WHY_CUBE, false, false), 5);
+
+    // ShouldConsumeInvalidate matching CasterPass.SelfCheck.
+    assert!(caster_should_consume_invalidate(true, false, false, false, false, true, false));
+    assert!(caster_should_consume_invalidate(true, false, false, false, false, false, true));
+    assert!(!caster_should_consume_invalidate(false, false, false, false, false, true, false));
+    assert!(!caster_should_consume_invalidate(true, false, false, false, false, false, false));
+    assert!(!caster_should_consume_invalidate(true, true, false, false, false, true, false));
+    assert!(!caster_should_consume_invalidate(true, false, false, true, false, true, false));
+}
+
+#[test]
+fn caster_cadence_ladder_and_overflow_safety() {
+    let mut h_near = 0;
+    let mut h_mid = 0;
+    let mut h_far = 0;
+    for f in 0..4 {
+        if caster_dyn_cadence_holds(11, 12, f, 0) {
+            h_near += 1;
+        }
+        if caster_dyn_cadence_holds(12, 12, f, 0) {
+            h_mid += 1;
+        }
+        if caster_dyn_cadence_holds(20, 12, f, 0) {
+            h_far += 1;
+        }
+    }
+    assert_eq!((h_near, h_mid, h_far), (0, 2, 3));
+
+    // Adversarial: dynFull = i32::MAX must NOT overflow dynFull + 8 into negative!
+    assert!(!caster_dyn_cadence_holds(i32::MAX - 1, i32::MAX, 1, 0));
+    assert!(caster_dyn_cadence_holds(i32::MAX, i32::MAX, 1, 0));
+    assert!(!caster_dyn_cadence_holds(i32::MAX, i32::MAX, 2, 0));
+
+    // Adversarial: frame_seq + slot near i32::MAX must not panic or overflow.
+    let _ = caster_dyn_cadence_holds(20, 12, i32::MAX, i32::MAX);
+    let _ = caster_dyn_cadence_holds(20, 12, i32::MIN, i32::MIN);
+
+    // Static cap never starves past StaticHoldMax.
+    assert!(caster_static_cap_holds(2, 2, true, false, false, 7));
+    assert!(!caster_static_cap_holds(2, 2, true, false, false, CASTER_STATIC_HOLD_MAX));
+    assert!(!caster_static_cap_holds(2, 2, true, true, false, 0));
+    assert!(!caster_static_cap_holds(2, 2, true, false, true, 0));
+    assert!(!caster_static_cap_holds(0, 10, true, false, false, 0));
+}
+
+#[test]
+fn caster_combined_mode_select_dyn_bakes_and_admit() {
+    // Pool exhausted with movers forces combined + rekey.
+    let t1 = caster_combined_mode_transition(true, true, -1, false, false);
+    assert_eq!((t1.combined, t1.force_rekey), (1, 1));
+    // Hidden slot keeps stored mode without rekeying.
+    let t2 = caster_combined_mode_transition(true, true, -1, true, false);
+    assert_eq!((t2.combined, t2.force_rekey), (0, 0));
+    // Recovering a pool page leaves combined and forces rekey.
+    let t3 = caster_combined_mode_transition(true, true, 3, false, true);
+    assert_eq!((t3.combined, t3.force_rekey), (0, 1));
+
+    // SelectDynBakes round-robin + near bypass + OOB page guard.
+    let mut cands = [CasterDynBakeInput::default(); 16];
+    let mut actions = [0u8; 16];
+    let held = [0u8; CASTER_MAX_CUBES];
+    for i in 0..16 {
+        cands[i] = CasterDynBakeInput {
+            rank: i as i32,
+            slot: i as i32,
+            page: i as i32,
+            bake_mask: CASTER_ALL_FACES,
+            forced: 0,
+            valid: 1,
+            _pad0: 0,
+            _pad1: 0,
+        };
+    }
+    let baked = caster_select_dyn_bakes(
+        &cands,
+        &held,
+        16,
+        0,
+        CASTER_DYN_BAKE_CAP,
+        CASTER_DYN_FULL_NEAR,
+        CASTER_DYN_HOLD_MAX,
+        &mut actions,
+    );
+    assert_eq!(baked, CASTER_DYN_BAKE_CAP);
+    for i in 0..16 {
+        assert_eq!(
+            actions[i],
+            if i < CASTER_DYN_BAKE_CAP as usize {
+                DYN_ACT_BAKE
+            } else {
+                DYN_ACT_HOLD_BUDGET
+            }
+        );
+    }
+
+    // Negative / out-of-range page must not panic.
+    let bad = [CasterDynBakeInput {
+        rank: 10,
+        slot: 0,
+        page: -99,
+        bake_mask: CASTER_ALL_FACES,
+        forced: 0,
+        valid: 1,
+        _pad0: 0,
+        _pad1: 0,
+    }];
+    let mut bad_act = [0u8; 1];
+    assert_eq!(caster_select_dyn_bakes(&bad, &held, 12, 0, 8, 4, 4, &mut bad_act), 1);
+    assert_eq!(bad_act[0], DYN_ACT_BAKE);
+
+    // Drain reserve clamps negative fade_slots safely.
+    assert_eq!(caster_drain_reserve(10, -5, 32), 0);
+    assert_eq!(caster_drain_reserve(10, 50, 32), 31);
+    assert_eq!(caster_drain_reserve(0, 4, 32), 0);
+
+    // LocalCubePages matching CasterPass.SelfCheck.
+    assert_eq!(caster_local_cube_pages(6, 0, 48), 8);
+    assert_eq!(caster_local_cube_pages(17, 8, 48), 32);
+
+    // Admit overflow safety with NeverMoved / i32::MIN.
+    let a = caster_admit_classify(false, false, false, false, false, false, 10, 4, i32::MIN, 0);
+    assert_eq!((a.mover, a.dyn_now, a.static_event), (0, 0, 0));
+}
+
+#[test]
+fn caster_geometry_nan_safety_and_batch_keys() {
+    // CubeKeyChanged must return true (stale) on NaN pos or far!
+    assert!(caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [f32::NAN, 0.0, 0.0], 10.0));
+    assert!(caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [0.0; 3], f32::NAN));
+    assert!(!caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [0.5e-3, 0.0, 0.0], 10.0));
+    assert!(caster_cube_key_changed(true, 1, [0.0; 3], 10.0, 1, [2e-3, 0.0, 0.0], 10.0));
+
+    // HotPad zero-size and NaN protection.
+    assert!(caster_hot_pad(10.0, 0).is_finite());
+    assert!(caster_hot_pad(f32::NAN, 256).is_finite());
+
+    // FaceCulls & FacesOf matching CasterPass.SelfCheck + NaN safety.
+    assert!(!caster_face_culls(3.0, 1.0, 0.0)); // diagonal (1,1,1)
+    assert!(caster_face_culls(100.0, -10.0, 0.0));
+    assert!(caster_face_culls(101.0, 1.0, 0.0));
+    assert_eq!(caster_faces_of([0.0; 3], 10.0, 20.0, 0.0, 0.0, 1.0), 0);
+    assert_eq!(caster_faces_of([0.0; 3], 10.0, 5.0, 0.0, 0.0, 0.1), 1);
+    assert_eq!(caster_faces_of([0.0; 3], 10.0, 0.0, -5.0, 0.0, 0.1), 8);
+    assert_eq!(caster_faces_of([0.0; 3], 10.0, 0.0, 0.0, 0.0, 1.0), CASTER_ALL_FACES);
+    assert_eq!(caster_faces_of([0.0; 3], 10.0, f32::NAN, 0.0, 0.0, 1.0), 0);
+
+    // Indirect command wraparound rejected.
+    let wrap_cmd = CasterDrawCmd {
+        count: 100,
+        instance_count: 1,
+        first_index: u32::MAX - 10,
+        base_vertex: 0,
+        base_instance: 0,
+    };
+    assert!(!caster_validate_indirect_cmd(&wrap_cmd, u32::MAX, 1024, false, 64));
+
+    // Batch key roundtrip & ordering.
+    let k0 = caster_batch_key(0, 1, 7, 4, 0);
+    let k1 = caster_batch_key(1, 1, 7, 4, 0);
+    let k2 = caster_batch_key(2, 3, 7, 4, 42);
+    let k3 = caster_batch_key(3, 1, 7, 4, 42);
+    assert!(k0 < k1 && k1 < k2 && k2 < k3);
+    assert_eq!(caster_stage_of_key(k2), 2);
+
+    // ClearRuns deduplication & minimal merging.
+    let mut layers = [7, 7, 8, 2, 0, 1];
+    let mut first = [0i32; 6];
+    let mut count = [0i32; 6];
+    let runs = caster_clear_runs(&mut layers, &mut first, &mut count);
+    assert_eq!(runs, 2);
+    assert_eq!((first[0], count[0]), (0, 3));
+    assert_eq!((first[1], count[1]), (7, 2));
+}
+
+// ===========================================================================
+// 2. LightmapBake Tests
+// ===========================================================================
+
+#[test]
+fn lightmap_hold_band_slice_and_union_fixes() {
+    // Fix 1: Drained with quiet_from = i32::MIN must NOT wrap negative!
+    assert!(!lm_drained(100, i32::MAX, 16, 99.0, 0.5));
+    assert!(lm_drained(100, i32::MIN, 16, 0.0, 0.5));
+    assert!(!lm_drained(100, 90, 16, 0.1, 0.5));
+    assert!(lm_drained(106, 90, 16, 0.1, 0.5));
+    assert!(lm_drained(95, 90, 16, 0.6, 0.5));
+
+    // Fix 2: BandRows with w <= 0 or row >= h safely returns 0 instead of div-by-zero / infinite loop.
+    assert_eq!(lm_band_rows(0, 4096, 0), 0);
+    assert_eq!(lm_band_rows(-16, 4096, 0), 0);
+    assert_eq!(lm_band_rows(4096, 4096, 4096), 0);
+    assert_eq!(lm_band_rows(4096, 4096, 0), 340);
+    assert_eq!(lm_band_rows(4096, 4096, 4080), 16);
+    assert_eq!(lm_band_rows(16, 16, 0), 16);
+    let mut row = 0;
+    let mut bands = 0;
+    while row < 4096 {
+        let step = lm_band_rows(4096, 4096, row);
+        assert!(step > 0);
+        row += step;
+        bands += 1;
+    }
+    assert_eq!(bands, 13);
+
+    // Fix 3: SliceEnd overflow safety near i64::MAX.
+    assert_eq!(lm_slice_end(i64::MAX - 5, i64::MAX, 100), i64::MAX);
+    assert_eq!(lm_slice_end(90, 100, 30), 100);
+
+    // Fix 4: ClaimsIn overflow safety.
+    assert!(lm_claims_in(true, i32::MAX, i32::MAX));
+    assert!(!lm_claims_in(true, 4, 10));
+    assert!(lm_claims_in(true, 5, 10));
+
+    // Fix 5: PackOverBudget with frequency <= 0 returns false.
+    assert!(!lm_pack_over_budget(1000, 0, false));
+    assert!(!lm_pack_over_budget(1000, -1, false));
+    assert!(lm_pack_over_budget(3000, 1_000_000, false));
+    assert!(!lm_pack_over_budget(3000, 1_000_000, true));
+
+    // Blob name validation blocks path traversal & uppercase.
+    assert!(lm_is_blob_name(b"0123456789abcdef.lmp"));
+    assert!(!lm_is_blob_name(b"0123456789ABCDEF.lmp"));
+    assert!(!lm_is_blob_name(b"../56789abcdef01.lmp"));
+    assert!(!lm_is_blob_name(b"short.lmp"));
+
+    // Area union validation rejects zero width/height and unaligned coords.
+    assert!(lm_validate_area_union(0, 4, 16, 32, 256, 128));
+    assert!(!lm_validate_area_union(0, 4, 16, 32, 0, 128));
+    assert!(!lm_validate_area_union(0, 4, 15, 32, 256, 128));
+    assert!(!lm_validate_area_union(4, 4, 0, 0, 64, 64));
+
+    // BakeFraction bounds & zero denominator.
+    assert_eq!(lm_bake_fraction(0, 9, 0), 0.0);
+    assert_eq!(lm_bake_fraction(0, 4, 4), 0.5);
+    assert_eq!(lm_bake_fraction(1, 4, 4), 1.0);
+
+    // Dominant phase.
+    assert_eq!(lm_dominant_phase(&[1, 5, 3]), 1);
+    assert_eq!(lm_dominant_phase(&[5, 1, 3]), 0);
+    assert_eq!(lm_dominant_phase(&[]), 0);
+}
+
+// ===========================================================================
+// 3. AlloyLights Tests
+// ===========================================================================
+
+#[test]
+fn alloy_lights_atten_hysteresis_ordering_and_slot_word() {
+    // Fix: tiny minIntensity or huge cutoffMult overflowing to +Inf must be rejected!
+    let inf_att = lights_latch_atten(1e-30, 1.5, 1e20);
+    assert_eq!(inf_att.valid, 0);
+    let inv_att = lights_latch_atten(2.0, 1.0, 1.0);
+    assert_eq!(inv_att.valid, 0);
+    let ok_att = lights_latch_atten(0.5, 1.5, 1.0);
+    assert_eq!(ok_att.valid, 1);
+    assert!(((1.0 / ok_att.mi) - 1.5f32.powf(2.2)).abs() < 1e-3);
+
+    // SssK negative/NaN guard.
+    assert!((lights_sss_k(0.38) - 0.6262).abs() < 1e-3);
+    assert_eq!(lights_sss_k(-1.0), 1.0);
+    assert_eq!(lights_sss_k(f32::NAN), 1.0);
+
+    // Adaptive bin cap hysteresis matching AlloyLights.SelfCheck.
+    assert_eq!(lights_effective_bin_cap(0, 10, 0, 64), 0);
+    assert_eq!(lights_effective_bin_cap(0, LIGHTS_ADAPTIVE_ENTER_LO, 0, 64), 32);
+    assert_eq!(lights_effective_bin_cap(0, LIGHTS_ADAPTIVE_ENTER_HI, 0, 64), 24);
+    assert_eq!(lights_effective_bin_cap(0, LIGHTS_ADAPTIVE_START, 32, 64), 32);
+    assert_eq!(lights_effective_bin_cap(0, LIGHTS_ADAPTIVE_EXIT_LO, 32, 64), 0);
+    assert_eq!(lights_effective_bin_cap(0, LIGHTS_ADAPTIVE_MID, 24, 64), 24);
+    assert_eq!(lights_effective_bin_cap(0, LIGHTS_ADAPTIVE_EXIT_HI, 24, 64), 32);
+
+    // Static bit-128 roundtrip.
+    let w = lights_pack_slot_word(5, true, false, 12);
+    assert!(lights_is_static_word(w));
+    assert_eq!(lights_decode_slot(w), 5);
+    assert_eq!(lights_decode_set_index(w), 12);
+    assert!(!lights_is_static_word(lights_pack_slot_word(5, true, true, 12)));
+
+    // Light ranking matching AlloyLights.SelfCheck lines 521-547.
+    let pos = [
+        [50.0, 0.0, 0.0, 10.0],
+        [2.0, 0.0, 0.0, 15.0],
+        [0.0, 0.0, 0.0, 0.0],
+        [8.0, 0.0, 0.0, 20.0],
+        [30.0, 0.0, 0.0, 20.0],
+        [1.0, 0.0, 0.0, 18.0],
+    ];
+    let col = [
+        [0.2, 0.2, 0.2],
+        [1.0, 0.9, 0.8],
+        [1.0, 1.0, 1.0],
+        [0.8, 0.6, 0.4],
+        [0.3, 0.3, 0.4],
+        [1.0, 0.8, 0.6],
+    ];
+    let slots = [-1, -1, -1, 3, -1, 0];
+    let amb = [0u8, 0, 0, 0, 1, 0];
+    let mut ord = [0i32; 6];
+    let mut keys = [0.0f32; 6];
+    let res = lights_order(&pos, &col, &slots, &amb, [0.0; 3], &mut ord, &mut keys);
+    assert_eq!((res.kept, res.cube_count), (5, 2));
+    assert_eq!(&ord[..5], &[5, 3, 4, 1, 0]);
+}
+
+// ===========================================================================
+// 4. FogVolume, SceneFog & LUT Tests
+// ===========================================================================
+
+#[test]
+fn fog_medium_tile_mask_and_nan_safety() {
+    // MediumFor oracle from FogVolume.SelfCheck.
+    let m = fog_medium_for(true, 15.0, 60.0, 0.0, 0.12, -1.0, 1.0);
+    assert!((m.haze * 60.0 - 0.552620).abs() < 1e-4);
+    let opaque = fog_opaque_distance(true, 15.0, 60.0, 0.12, -1.0, 1.0);
+    assert!((opaque - 63.068).abs() < 0.02);
+
+    // Negative start & extreme negative start stay finite and exact.
+    let neg = fog_medium_for(true, -200.0, 45.0, 0.0, 0.12, -1.0, 1.0);
+    assert!(neg.wall.is_finite() && neg.wall > 0.0);
+
+    // Adversarial NaN/Inf/zero inputs must never produce NaN!
+    let nan_m = fog_medium_for(true, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN, f32::NAN);
+    assert!(nan_m.haze.is_finite() && nan_m.wall.is_finite());
+    assert!(fog_opaque_distance(true, f32::NAN, 60.0, 0.12, -1.0, f32::NAN).is_infinite());
+    assert!(scene_fog_opaque_distance(false, true, 15.0, 60.0, 0.12, 0.0, 0.0, -1.0, f32::NAN).is_infinite());
+
+    // TileMask boundary bits (including bit 31) and OOB rejection.
+    let mut rows = [0u32; 32];
+    let live = [1u8, 1, 1, 1];
+    let border = [0u8, 0, 0, 1];
+    let gx = [0, 31, 32, 5];
+    let gy = [0, 31, 0, 5];
+    let fogged = [1u8, 1, 1, 1];
+    let blank = [0u8, 0, 0, 0];
+    let tm = fog_tile_mask_build(&live, &border, &gx, &gy, &fogged, &blank, &mut rows);
+    assert_eq!((tm.any, tm.w, tm.h), (1, 32, 32));
+    assert_eq!(rows[0], 1u32);
+    assert_eq!(rows[31], 1u32 << 31);
+}
+
+#[test]
+fn lut_parser_sanitizer_policy_and_crossfade() {
+    // Valid 2x2x2 .cube with UTF-8 BOM and custom domain.
+    let cube_bytes = b"\xEF\xBB\xBF# Comment\r\nTITLE \"Swap\"\r\nDOMAIN_MIN 0.1 0.1 0.1\r\nDOMAIN_MAX 0.9 0.9 0.9\r\nLUT_3D_SIZE 2\r\n0 0 0\r\n0 1 0\r\n0 0 1\r\n0 1 1\r\n1 0 0\r\n1 1 0\r\n1 0 1\r\n1 1 1\r\n";
+    let mut rgb = vec![0.0f32; 8 * 3];
+    let hdr = lut_parse_cube(cube_bytes, Some(&mut rgb));
+    assert_eq!(hdr.err, LUT_ERR_OK);
+    assert_eq!((hdr.size, hdr.entry_count), (2, 8));
+    assert!((hdr.scale_x - 0.625).abs() < 1e-5);
+    assert!((hdr.bias_x - 0.1875).abs() < 1e-5);
+    assert_eq!(&rgb[3..6], &[0.0, 1.0, 0.0]);
+    assert_eq!(&rgb[12..15], &[1.0, 0.0, 0.0]);
+
+    // Malformed .cube files: 1D, size overflow, NaN triple, degenerate domain, HDR Half-overflow clamping.
+    assert_eq!(lut_parse_cube(b"LUT_1D_SIZE 256\n0 0 0\n", None).err, LUT_ERR_1D_UNSUPPORTED);
+    assert_eq!(lut_parse_cube(b"LUT_3D_SIZE 99999999\n", None).err, LUT_ERR_BAD_SIZE);
+    assert_eq!(lut_parse_cube(b"LUT_3D_SIZE 2\nNaN 0 0\n", None).err, LUT_ERR_BAD_TRIPLE);
+    assert_eq!(
+        lut_parse_cube(
+            b"DOMAIN_MIN 0 0 0\nDOMAIN_MAX 1e-38 1 1\nLUT_3D_SIZE 2\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n",
+            None
+        ).err,
+        LUT_ERR_INVERTED_DOMAIN
+    );
+    // Extreme finite float > 65504 clamps to LUT_HALF_MAX instead of becoming Half::INFINITY.
+    let mut hdr_rgb = vec![0.0f32; 8 * 3];
+    let hdr_ok = lut_parse_cube(
+        b"LUT_3D_SIZE 2\n1e20 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n0 0 0\n",
+        Some(&mut hdr_rgb),
+    );
+    assert_eq!(hdr_ok.err, LUT_ERR_OK);
+    assert_eq!(hdr_rgb[0], LUT_HALF_MAX);
+
+    // ResRef sanitizer & Hald CLUT.
+    let mut buf = [0u8; 16];
+    let n = lut_sanitize_resref(b"  AR_Crypt_01 \n", &mut buf);
+    assert_eq!(&buf[..n], b"ar_crypt_01");
+    assert_eq!(lut_sanitize_resref(b"has spaces", &mut buf), 0);
+    assert_eq!(lut_hald_cube_size(512, 512), 64);
+    assert_eq!(lut_hald_cube_size(20, 10), 0);
+    assert!(lut_tga_is_strip(256, 16));
+
+    // Crossfade state machine + NaN immunity.
+    let mut st = LutFadeStatePod::default();
+    let s0 = lut_step_fade(&mut st, 1, 1.0, 1.0, 10.0);
+    assert_eq!(s0.cur_id, 1);
+    assert!((s0.cur_w - 1.0).abs() < 1e-5);
+    let _ = lut_step_fade(&mut st, 2, 0.8, 0.2, 10.0);
+    let s1 = lut_step_fade(&mut st, 2, 0.8, 0.2, 10.1);
+    assert_eq!((s1.cur_id, s1.prev_id), (2, 1));
+    assert!((s1.cur_w - 0.4).abs() < 1e-5 && (s1.prev_w - 0.5).abs() < 1e-5);
+    // Inject NaN time and NaN strength — weights must stay finite and bounded in [0, 1].
+    let s_nan = lut_step_fade(&mut st, 2, f32::NAN, f32::NAN, f64::NAN);
+    assert!(s_nan.cur_w.is_finite() && s_nan.prev_w.is_finite() && s_nan.cur_w + s_nan.prev_w <= 1.0);
+}

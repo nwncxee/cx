@@ -83,7 +83,7 @@ internal static unsafe class CasterGather
     internal const int CountExtra = 1 + MeshLod.Levels;
     /// <summary>Where one level's triangle tally sits in the count buffer -- past the per-batch counts and
     /// the receiver word. The one expression: both dispatches spell it and <see cref="Sample"/> reads it.</summary>
-    internal static int TriWord(int groups, int level) => groups + 1 + level;
+    internal static int TriWord(int groups, int level) => RustHost.P18PassLightCasterGatherTriWord(groups, level);
     /// <summary>Command/count buffer pairs rotated per VIEW, against a write-after-read: view K's indirect
     /// draws source their commands from one pair while view K+Rotation's dispatch rewrites it. Reusing a pair
     /// R views later leaves R-1 symmetric barriers standing between the last read and the rewrite, so 2 is the

@@ -144,44 +144,20 @@ public sealed unsafe partial class CasterPass
                                        Span<DynBakeAction> actions)
     {
         int n = cands.Length;
-        int baked = 0;
+        if (n <= 0 || n > MaxCubes || actions.Length < n) return 0;
+        Span<RustCasterDynBakeInput> rc = stackalloc RustCasterDynBakeInput[n];
+        Span<byte> ra = stackalloc byte[n];
         for (int i = 0; i < n; i++)
         {
             ref readonly DynBakeInput c = ref cands[i];
-            if (c.BakeMask == 0 && c.Valid) { actions[i] = DynBakeAction.SkipClean; continue; }
-            byte held = heldRun[c.Page];
-            bool cadenceHold = !c.Forced && c.Valid && held == 0 && DynCadenceHolds(c.Rank, dynFull, frameSeq, c.Slot);
-            bool nearBypass = c.Rank < nearRanks && !cadenceHold;
-            bool mustBake = c.Forced || !c.Valid || nearBypass || (holdMax > 0 && held >= holdMax);
-            if (mustBake) { actions[i] = DynBakeAction.Bake; baked++; }
-            else if (cadenceHold) actions[i] = DynBakeAction.HoldCadence;
-            else actions[i] = DynBakeAction.HoldBudget;
-        }
-        if (bakeCap <= 0)
-        {
-            for (int i = 0; i < n; i++)
-                if (actions[i] == DynBakeAction.HoldBudget) { actions[i] = DynBakeAction.Bake; baked++; }
-            return baked;
-        }
-        while (baked < bakeCap)
-        {
-            int best = -1;
-            byte bestHeld = 0;
-            int bestRank = int.MaxValue;
-            for (int i = 0; i < n; i++)
+            rc[i] = new RustCasterDynBakeInput
             {
-                if (actions[i] != DynBakeAction.HoldBudget) continue;
-                ref readonly DynBakeInput c = ref cands[i];
-                byte h = heldRun[c.Page];
-                if (best < 0 || h > bestHeld || (h == bestHeld && c.Rank < bestRank))
-                {
-                    best = i; bestHeld = h; bestRank = c.Rank;
-                }
-            }
-            if (best < 0) break;
-            actions[best] = DynBakeAction.Bake;
-            baked++;
+                Rank = c.Rank, Slot = c.Slot, Page = c.Page, BakeMask = c.BakeMask,
+                Forced = c.Forced ? (byte)1 : (byte)0, Valid = c.Valid ? (byte)1 : (byte)0,
+            };
         }
+        int baked = RustHost.P18PassLightCasterSelectDynBakes(rc, heldRun, dynFull, frameSeq, bakeCap, nearRanks, holdMax, ra);
+        for (int i = 0; i < n; i++) actions[i] = (DynBakeAction)ra[i];
         return baked;
     }
 
@@ -191,28 +167,19 @@ public sealed unsafe partial class CasterPass
     /// baked far plane because the receiver reads the published far plane and every nearer depth stays exact.</summary>
     internal static bool CubeKeyChanged(bool baked, IntPtr keyId, Vector3 keyPos, float keyFar,
                                         IntPtr id, Vector3 pos, float far)
-        => !baked || keyId != id
-           || far > keyFar || far < keyFar * CubeFarShrink
-           || (keyPos - pos).LengthSquared() > RoamEpsilon * RoamEpsilon;
+        => RustHost.P18PassLightCasterCubeKeyChanged(baked, unchecked((nuint)keyId), keyPos, keyFar, unchecked((nuint)id), pos, far);
 
     /// <summary>Far plane to bake a static cube at: exact <paramref name="far"/> on a fresh slot or steep shrink,
     /// padded by <see cref="CubeFarGrowPad"/> when the same light's reach grows past its previous bake, and
     /// preserving <paramref name="keyFar"/> when within the hysteresis band.</summary>
     internal static float CubeBakeFar(bool baked, IntPtr keyId, float keyFar, IntPtr id, float far)
-        => !baked || keyId != id ? far
-         : far > keyFar ? far * CubeFarGrowPad
-         : far < keyFar * CubeFarShrink ? far
-         : keyFar;
+        => RustHost.P18PassLightCasterCubeBakeFar(baked, unchecked((nuint)keyId), keyFar, unchecked((nuint)id), far);
 
     /// <summary>Should a valid, unforced dynamic cube page hold this frame under the cadence ladder? Ranks under
     /// <paramref name="dynFull"/> bake every frame; the next <see cref="DynHalfRanks"/> bake every 2nd frame;
     /// farther ranks bake every 4th frame, staggered by slot.</summary>
     internal static bool DynCadenceHolds(int rank, int dynFull, int frameSeq, int slot)
-    {
-        if (rank < dynFull) return false;
-        int mask = rank >= dynFull + DynHalfRanks ? 3 : 1;
-        return ((frameSeq + slot) & mask) != 0;
-    }
+        => RustHost.P18PassLightCasterDynCadenceHolds(rank, dynFull, frameSeq, slot);
     /// <summary>The "never moved" stamp. Half of <c>int.MinValue</c> so <c>_frameSeq - stamp</c> cannot wrap
     /// negative and pass the recency term.</summary>
     private const int NeverMoved = int.MinValue / 2;
@@ -294,6 +261,7 @@ public sealed unsafe partial class CasterPass
         _cubeBaked[j] = false; _cubeKeyId[j] = IntPtr.Zero; _cubeHadMover[j] = false;
         _cubeCombined[j] = false;
         if (_dynPageOf[j] >= 0) { int p = _dynPageOf[j]; _dynPageSlot[p] = -1; _dynHeldRun[p] = 0; _dynPageOf[j] = -1; }
+        RustHost.P18PassLightCasterFreeCubeSlot(j);
     }
 
     /// <summary>Cube slot holding <paramref name="id"/>'s shadow, or -1. Called once per area light from the
@@ -353,7 +321,7 @@ public sealed unsafe partial class CasterPass
         }
 
         // the drain reserve: the ranking's tail gives up its slots to lights on the way out
-        int reserve = _fadeFrames > 0 ? Math.Min(_fadeSlots, _cubeLights - 1) : 0;
+        int reserve = RustHost.P18PassLightCasterDrainReserve(_fadeFrames, _fadeSlots, _cubeLights);
         if (have > _cubeLights - reserve) have = _cubeLights - reserve;
         // #241: STICKY slots. Slot used to be rank in the nearest-first sort, so a walking player reshuffled
         // every light's slot every frame and the predicate's slot term would have fired on all of them -- the
@@ -547,9 +515,9 @@ public sealed unsafe partial class CasterPass
             // per-slot fallback to pre-split behaviour. A mode change re-keys the slot, or a mover baked in
             // while combined would outlive the mode. A HIDDEN slot keeps its stored mode: the state nobody
             // sampled must not mark the slot changed.
-            bool combined = !split || (hasDyn && page < 0);
-            if (off) combined = _cubeCombined[slot];
-            else if (_cubeCombined[slot] != combined) { slotChanged = true; _cubeCombined[slot] = combined; }
+            RustCasterCombinedOut comb = RustHost.P18PassLightCasterCombinedTransition(split, hasDyn, page, off, _cubeCombined[slot]);
+            bool combined = comb.Combined != 0;
+            if (comb.ForceRekey != 0) { slotChanged = true; _cubeCombined[slot] = combined; }
 
             // #241 term 3: a mover inside this light's reach -- under the split (#305), a STATIC-SET EVENT:
             // continuous motion lives in the dynamic page and must not re-bake the room. Scanned EVERY frame
@@ -612,7 +580,7 @@ public sealed unsafe partial class CasterPass
                 CubeLightId[slot] = id;
                 done++;
             }
-            else if (_staticCap > 0 && staticBaked >= _staticCap && _cubeBaked[slot] && !slotChanged && !invalidate && _cubeHeldRun[slot] < StaticHoldMax)
+            else if (RustHost.P18PassLightCasterStaticCapHolds(_staticCap, staticBaked, _cubeBaked[slot], slotChanged, invalidate, _cubeHeldRun[slot]))
             {   // Held for the cap: the standing page stays published; hadMover = true is what carries the staleness.
                 _cubeRoam[slot] = false; _cubeHadMover[slot] = true; _cubeHeldRun[slot]++;
                 _cubeHeldSlots++; FrameZones.Count(FrameZones.Ev.CubeHeld);
@@ -733,7 +701,7 @@ public sealed unsafe partial class CasterPass
             CubeFade[j] = _cubeFade[j] * distFade;
         }
         CubeCount = done > 0 ? span : 0;
-        if (done > 0) _cubeStamp = _frameSeq;
+        if (done > 0) { _cubeStamp = _frameSeq; RustHost.P18PassLightCasterMarkCubeFresh(); }
         _cubeLightsSum += done;
     }
 
@@ -786,7 +754,7 @@ public sealed unsafe partial class CasterPass
     /// <summary>The slack a mover sphere <paramref name="d"/> metres from its light is published with: everything
     /// the shadow read can reach past the sphere's own cone. It was a flat 0.3 m, three times a rat's radius --
     /// a rat under a torch turned ten times its own shadow's area hot.</summary>
-    internal static float HotPad(float d) => HotPadM + 2f * HotPadTexels / _cubeDynSize * d;
+    internal static float HotPad(float d) => RustHost.P18PassLightCasterHotPad(d, _cubeDynSize);
 
     /// <summary>Hot-path census since boot: slots publishing mover spheres, the spheres, the spheres whose light
     /// stands inside their own cone's apex reach (every fragment in the light's range is hot), roaming slots.

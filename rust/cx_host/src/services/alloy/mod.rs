@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod caster_pass;
 pub mod db;
 pub mod hit_test;
 pub mod scene_inputs;

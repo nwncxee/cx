@@ -131,8 +131,8 @@ internal static unsafe partial class LightmapBake
     private static int _cslEdges;
 
     private const ulong FnvOffset = 14695981039346656037UL, FnvPrime = 1099511628211UL;
-    private static ulong Mix(ulong h, long v) { h ^= (ulong)v; return h * FnvPrime; }
-    private static long Q(float v, float step) => (long)MathF.Round(v / step);
+    private static ulong Mix(ulong h, long v) => RustHost.P18PassLightLmFnv1aMix(h, v);
+    private static long Q(float v, float step) => RustHost.P18PassLightLmQuantize(v, step);
 
     /// <summary>The static lights of this area by quantised position and reach, filled by the walks before the
     /// set closes and read-only after.</summary>
@@ -269,25 +269,22 @@ internal static unsafe partial class LightmapBake
     /// Callers ask only while the set is not already reopening.</summary>
     private static bool Reclose(bool freshRemoval = false)
     {
-        if (freshRemoval)
+        if (!RustHost.P18PassLightLmDriftCanReclose(freshRemoval, _drift.Closes, _drift.RemovalCloses))
         {
-            if (_drift.RemovalCloses >= MaxRemovalCloses)
+            if (freshRemoval)
             {
                 if (!_drift.RemovalSaid) _log?.Always($"LightmapBake: static lights keep leaving after the close -- {MaxRemovalCloses} removal re-closes this area already, the set stays as it stands");
                 _drift.RemovalSaid = true;
-                return false;
             }
-            _drift.RemovalCloses++;
-            _reopen = true;
-            return true;
-        }
-        if (_drift.Closes >= MaxDriftCloses)
-        {
-            if (!_drift.Said) _log?.Always($"LightmapBake: the static lights keep changing after the close -- {MaxDriftCloses} re-closes this area already, the set stays as it stands");
-            _drift.Said = true;
+            else
+            {
+                if (!_drift.Said) _log?.Always($"LightmapBake: the static lights keep changing after the close -- {MaxDriftCloses} re-closes this area already, the set stays as it stands");
+                _drift.Said = true;
+            }
             return false;
         }
-        _drift.Closes++;
+        if (freshRemoval) _drift.RemovalCloses++;
+        else _drift.Closes++;
         _reopen = true;
         return true;
     }

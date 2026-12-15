@@ -125,7 +125,7 @@ internal sealed class LightmapAreaPlan
             for (int i = 0; i < un; i++)
             {
                 var u = new BakeCache.Union { File = b.ReadString(), Page = b.ReadInt32(), X0 = b.ReadInt32(), Y0 = b.ReadInt32(), W = b.ReadInt32(), H = b.ReadInt32() };
-                if (!IsBlobName(u.File) || (uint)u.Page >= p.Layers) { why = "truncation"; return null; }
+                if (!IsBlobName(u.File) || !RustHost.P18PassLightLmValidateAreaUnion(u.Page, p.Layers, u.X0, u.Y0, u.W, u.H)) { why = "truncation"; return null; }
                 p.Unions[i] = u;
             }
             int rn = b.ReadInt32();
@@ -160,12 +160,7 @@ internal sealed class LightmapAreaPlan
     /// <summary>True for exactly the name <see cref="BakeCache.Save"/> mints (16 lowercase hex digits and
     /// <see cref="BakeCache.Ext"/>), so a plan can never name <c>..</c> or a path the cache folder does not hold.</summary>
     internal static bool IsBlobName(string file)
-    {
-        if (file.Length != BlobNameDigits + BakeCache.Ext.Length || !file.EndsWith(BakeCache.Ext, StringComparison.Ordinal)) return false;
-        for (int i = 0; i < BlobNameDigits; i++)
-            if (!char.IsAsciiHexDigitLower(file[i])) return false;
-        return true;
-    }
+        => RustHost.P18PassLightLmIsBlobName(file);
 }
 
 internal static unsafe partial class LightmapBake
@@ -202,7 +197,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>Pure: rows of a <paramref name="w"/>-wide union the band starting at <paramref name="row"/>
     /// uploads -- whole block rows, at least one, never past <paramref name="h"/>.</summary>
     internal static int BandRows(int w, int h, int row)
-        => (int)Math.Min(h - row, Math.Max(Block, AreaBandBytes / ((long)w * TexelBytes) & ~(long)(Block - 1)));
+        => RustHost.P18PassLightLmBandRows(w, h, row);
 
     /// <summary>The read-aheads have folded this area at <c>LoadArea</c>'s return: post the plan read to
     /// <c>cx-lmcache</c> now, so the inflate runs in the seconds before the AreaLoaded send rather than
@@ -301,7 +296,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>The silent hold's ceiling: a plan naming parts this visit never spawns must not stall the entry.</summary>
     private const float SilentCapSeconds = 3f;
     /// <summary>Half the plan claimed; <see cref="BaselineIn"/> adds the quiet window past the last claim.</summary>
-    private static bool ClaimsIn => !_silentHold || _areaClaimed * 2 >= _areaBase;
+    private static bool ClaimsIn => RustHost.P18PassLightLmClaimsIn(_silentHold, _areaClaimed, _areaBase);
 
     private static void Claimed(int ri)
     {
@@ -473,7 +468,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>Whether a union's table entry names the rect the plan placed there: same page, same size, and
     /// the entry's union-relative origin IS the rect's page origin. Pure.</summary>
     internal static bool UnionPlaces(in BakeCache.Union u, in BakeCache.Entry e, int page, int x, int y, int w, int h)
-        => page == u.Page && w == e.W && h == e.H && x == u.X0 + e.X && y == u.Y0 + e.Y;
+        => RustHost.P18PassLightLmUnionPlaces(u.Page, u.X0, u.Y0, e.X, e.Y, e.W, e.H, page, x, y, w, h);
 
     /// <summary>The plan built and waiting for the pages a snapshot still has to read back.</summary>
     private static LightmapAreaPlan? _areaPlanOut;

@@ -57,12 +57,7 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Pure: the index of the largest entry -- which phase dominated the frame.</summary>
-    private static int Dominant(long[] t)
-    {
-        int arg = 0;
-        for (int i = 1; i < t.Length; i++) if (t[i] > t[arg]) arg = i;
-        return arg;
-    }
+    private static int Dominant(long[] t) => RustHost.P18PassLightLmDominantPhase(t);
 
     /// <summary>Fold this frame's phase split into the worst-frame record.</summary>
     private static void PhaseFrameEnd()
