@@ -679,6 +679,30 @@ pub fn grass_cull_rect_field(field: &mut [u8], gx: f32, gy: f32, hx: f32, hy: f3
     }
 }
 
+/// Grow `foot` over the world XY of every vertex of `pos` at or below world height `z_top`
+/// (`GrassField.GroundFoot`): what an object stands on rather than what it overhangs. `world` is a
+/// row-vector (`v * M`) matrix; a vertex that lands non-finite is skipped.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn grass_ground_foot(pos: &[EnvVec3], world: &EnvMat4, z_top: f32, foot: &mut GroundFoot) {
+    let m = &world.m;
+    for v in pos {
+        let z = v.x * m[2] + v.y * m[6] + v.z * m[10] + m[14];
+        if !(z <= z_top) {
+            continue;
+        }
+        let x = v.x * m[0] + v.y * m[4] + v.z * m[8] + m[12];
+        let y = v.x * m[1] + v.y * m[5] + v.z * m[9] + m[13];
+        if !x.is_finite() || !y.is_finite() {
+            continue;
+        }
+        foot.min_x = min_f32(foot.min_x, x);
+        foot.min_y = min_f32(foot.min_y, y);
+        foot.max_x = max_f32(foot.max_x, x);
+        foot.max_y = max_f32(foot.max_y, y);
+        foot.count = foot.count.saturating_add(1);
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 fn atlas_is_foreign(r: f32, g: f32, b: f32) -> bool {
     let mx = max_f32(r, max_f32(g, b));

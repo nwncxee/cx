@@ -197,6 +197,17 @@ internal static unsafe partial class GrassField
         Array.Copy(cells0, _mask.Cell, cells0.Length);
         _mask.OriginX = float.NaN;
 
+        // The footprint an object culls under is what it stands on: a trunk's ring, never the canopy above it.
+        Vector3[] tree = { new(-0.5f, -0.4f, 0f), new(0.5f, 0.4f, 0.9f), new(-6f, -7f, 5f), new(6f, 7f, 9f) };
+        Matrix4x4 treeAt = Matrix4x4.CreateTranslation(100f, 200f, 10f);
+        RustP18GroundFoot trunk = RustP18GroundFoot.Empty;
+        RustHost.P18EnvGrassGroundFoot(tree, treeAt, 11.5f, ref trunk);
+        check.Expect(trunk.Count == 2 && trunk.MinX == 99.5f && trunk.MaxX == 100.5f && trunk.MinY == 199.6f && trunk.MaxY == 200.4f,
+          "a tree's ground footprint is its trunk, in world space, and leaves the canopy out");
+        RustP18GroundFoot air = RustP18GroundFoot.Empty;
+        RustHost.P18EnvGrassGroundFoot(tree, treeAt, 9f, ref air);
+        check.Expect(air.Count == 0, "...and geometry wholly above the band has no footprint at all");
+
         // Spatial query parity: with DbGrid populated, WalkPushers accepts the exact same near static + creature
         // pushers as the full scan while skipping far-away static objects.
         PushGridParitySelfCheck(check);
@@ -255,6 +266,7 @@ internal static unsafe partial class GrassField
                 CX.Alloy.Db.SceneDb.ObjFlags[i] = flags;
                 CX.Alloy.Db.SceneDb.ObjAttachTo[i] = default;
                 CX.Alloy.Db.SceneDb.HitObjClass[i] = 0;
+                CX.Alloy.Db.SceneDb.ObjPartCount[i] = 0;
                 CX.Alloy.Db.SceneDb.ObjPos[i] = pos;
                 CX.Alloy.Db.SceneDb.HitObjBMin[i] = pos - new Vector3(half);
                 CX.Alloy.Db.SceneDb.HitObjBMax[i] = pos + new Vector3(half);

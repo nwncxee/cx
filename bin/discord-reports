@@ -196,7 +196,7 @@ def main():
             threads.update({t["id"]: t for t in page["threads"]})
             if not page.get("has_more") or not page["threads"]:
                 break
-            before = "&before=" + page["threads"][-1]["thread_metadata"]["archive_timestamp"]
+            before = "&before=" + urllib.parse.quote(page["threads"][-1]["thread_metadata"]["archive_timestamp"])
         for t in sorted(threads.values(), key=lambda t: int(t["id"]), reverse=True):
             last = t.get("last_message_id") or t["id"]
             if a.since and time.strftime("%Y-%m-%d", time.gmtime(((int(last) >> 22) + DISCORD_EPOCH_MS) / 1000)) < a.since:
