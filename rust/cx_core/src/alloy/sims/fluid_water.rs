@@ -2605,14 +2605,181 @@ pub fn wall_slice_cell_index(ix: u32, iy: u32, grid_res: u32) -> usize {
     y * n + x
 }
 
+/// Compute bounds-proved flat float offsets `(o0, o1, o2)` into `verts` for one triangle's three vertices.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(res =>
+    requires
+        stride_floats >= OBS_WALL_SLICE_MIN_STRIDE as usize,
+        stride_floats <= OBS_WALL_SLICE_MAX_STRIDE as usize,
+        vert_count <= (usize::MAX / (OBS_WALL_SLICE_MAX_STRIDE as usize)),
+        verts_len >= vert_count * stride_floats,
+    ensures
+        match res {
+            Some((o0, o1, o2)) =>
+                o0 + 2 < verts_len
+                && o1 + 2 < verts_len
+                && o2 + 2 < verts_len
+                && o0 == (i0 as usize) * stride_floats
+                && o1 == (i1 as usize) * stride_floats
+                && o2 == (i2 as usize) * stride_floats,
+            None =>
+                (i0 as usize) >= vert_count
+                || (i1 as usize) >= vert_count
+                || (i2 as usize) >= vert_count,
+        },
+))]
+pub fn wall_slice_tri_vertex_offsets(
+    i0: u16,
+    i1: u16,
+    i2: u16,
+    vert_count: usize,
+    stride_floats: usize,
+    verts_len: usize,
+) -> Option<(usize, usize, usize)> {
+    let _ = verts_len;
+    let u0 = i0 as usize;
+    let u1 = i1 as usize;
+    let u2 = i2 as usize;
+    if u0 >= vert_count || u1 >= vert_count || u2 >= vert_count {
+        return None;
+    }
+    #[cfg(verus_keep_ghost)]
+    proof! {
+        assert((u0 + 1) * stride_floats <= vert_count * stride_floats) by (nonlinear_arith)
+            requires u0 + 1 <= vert_count, stride_floats >= 3;
+        assert(u0 * stride_floats + stride_floats == (u0 + 1) * stride_floats) by (nonlinear_arith);
+        assert((u1 + 1) * stride_floats <= vert_count * stride_floats) by (nonlinear_arith)
+            requires u1 + 1 <= vert_count, stride_floats >= 3;
+        assert(u1 * stride_floats + stride_floats == (u1 + 1) * stride_floats) by (nonlinear_arith);
+        assert((u2 + 1) * stride_floats <= vert_count * stride_floats) by (nonlinear_arith)
+            requires u2 + 1 <= vert_count, stride_floats >= 3;
+        assert(u2 * stride_floats + stride_floats == (u2 + 1) * stride_floats) by (nonlinear_arith);
+    }
+    Some((u0 * stride_floats, u1 * stride_floats, u2 * stride_floats))
+}
+
+/// Soundness of the Z-first triangle rejection envelope: if `tri_min_z > env_max_z` or
+/// `tri_max_z <= env_min_z`, no band slice height `band_zs[k]` inside `[env_min_z, env_max_z]`
+/// satisfies the crossing test `tri_min_z <= z && tri_max_z > z`.
+#[inline]
+#[cfg_attr(verus_keep_ghost, verus_builtin_macros::verus_spec(reject =>
+    requires
+        tri_min_z <= tri_max_z,
+        env_min_z <= env_max_z,
+        forall|k: int| 0 <= k < band_zs.len() ==> env_min_z <= band_zs@[k] && band_zs@[k] <= env_max_z,
+    ensures
+        reject == (tri_min_z > env_max_z || tri_max_z <= env_min_z),
+        reject ==> forall|k: int| 0 <= k < band_zs.len() ==> !(tri_min_z <= band_zs@[k] && tri_max_z > band_zs@[k]),
+))]
+pub fn wall_slice_z_envelope_rejects(
+    tri_min_z: i64,
+    tri_max_z: i64,
+    env_min_z: i64,
+    env_max_z: i64,
+    band_zs: &[i64],
+) -> bool {
+    let _ = band_zs;
+    tri_min_z > env_max_z || tri_max_z <= env_min_z
+}
+
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[inline]
-fn xform_world_pos(x: f32, y: f32, z: f32, m: &[f32; 16]) -> [f32; 3] {
-    [
+fn xform_world_xy(x: f32, y: f32, z: f32, m: &[f32; 16]) -> (f32, f32) {
+    (
         x * m[0] + y * m[4] + z * m[8] + m[12],
         x * m[1] + y * m[5] + z * m[9] + m[13],
-        x * m[2] + y * m[6] + z * m[10] + m[14],
-    ]
+    )
+}
+
+#[derive(Copy, Clone)]
+struct ActiveSliceBand {
+    z_slice: f32,
+    water_z: f32,
+    clip_min_x: f32,
+    clip_max_x: f32,
+    clip_min_y: f32,
+    clip_max_y: f32,
+}
+
+impl ActiveSliceBand {
+    const ZERO: Self = Self {
+        z_slice: 0.0,
+        water_z: 0.0,
+        clip_min_x: 0.0,
+        clip_max_x: 0.0,
+        clip_min_y: 0.0,
+        clip_max_y: 0.0,
+    };
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[inline]
+#[allow(clippy::too_many_arguments)]
+fn stamp_tri_against_band(
+    p0: [f32; 3],
+    p1: [f32; 3],
+    p2: [f32; 3],
+    tri_min_x: f32,
+    tri_max_x: f32,
+    tri_min_y: f32,
+    tri_max_y: f32,
+    tri_min_z: f32,
+    tri_max_z: f32,
+    band: ActiveSliceBand,
+    obs_ox: f32,
+    obs_oy: f32,
+    inv_cell: f32,
+    grid_res: u32,
+    out_mask: &mut [u8],
+) -> u32 {
+    if tri_min_z > band.z_slice || tri_max_z <= band.z_slice {
+        return 0;
+    }
+    if tri_max_x < band.clip_min_x
+        || tri_min_x > band.clip_max_x
+        || tri_max_y < band.clip_min_y
+        || tri_min_y > band.clip_max_y
+    {
+        return 0;
+    }
+    // Partition vertices strictly on (<= z_slice) vs (> z_slice): guarantees exactly
+    // two crossing edges without division by zero or degenerate vertex-on-plane misses.
+    let d0 = p0[2] - band.z_slice;
+    let d1 = p1[2] - band.z_slice;
+    let d2 = p2[2] - band.z_slice;
+    let edges = [(p0, d0, p1, d1), (p1, d1, p2, d2), (p2, d2, p0, d0)];
+    let mut pts = [[0.0f32; 2]; 2];
+    let mut n_pts = 0usize;
+    for (a, da, b, db) in edges {
+        if (da <= 0.0 && db > 0.0) || (da > 0.0 && db <= 0.0) {
+            let denom = db - da;
+            if denom.abs() > 1e-12 && n_pts < 2 {
+                let frac = clamp_f32(-da / denom, 0.0, 1.0);
+                pts[n_pts] = [a[0] + frac * (b[0] - a[0]), a[1] + frac * (b[1] - a[1])];
+                n_pts += 1;
+            }
+        }
+    }
+    if n_pts != 2 {
+        return 0;
+    }
+    let Some((cx0, cy0, cx1, cy1)) = clip_segment_2d(
+        pts[0][0],
+        pts[0][1],
+        pts[1][0],
+        pts[1][1],
+        band.clip_min_x,
+        band.clip_max_x,
+        band.clip_min_y,
+        band.clip_max_y,
+    ) else {
+        return 0;
+    };
+    let wall_h_mm = meters_to_mm_i32(tri_max_z - band.water_z);
+    let code = encode_wall_slice_height_mm(wall_h_mm);
+    stamp_supercover_segment(
+        out_mask, grid_res, obs_ox, obs_oy, inv_cell, cx0, cy0, cx1, cy1, code,
+    )
 }
 
 #[cfg_attr(verus_keep_ghost, verifier::external)]
@@ -2822,114 +2989,204 @@ pub fn rasterize_waterline_slice_mesh(
 
     let obs_max_x = obs_ox + obs_span;
     let obs_max_y = obs_oy + obs_span;
-    let inv_cell = (grid_res as f32) / obs_span;
-    let tri_count = indices.len() / 3;
-    let mut stamped_total = 0u32;
 
-    for t in 0..tri_count {
-        let i0 = indices[t * 3] as usize;
-        let i1 = indices[t * 3 + 1] as usize;
-        let i2 = indices[t * 3 + 2] as usize;
-        if i0 >= vert_count || i1 >= vert_count || i2 >= vert_count {
-            continue;
-        }
-        let o0 = i0 * stride_floats;
-        let o1 = i1 * stride_floats;
-        let o2 = i2 * stride_floats;
-        let p0 = xform_world_pos(verts[o0], verts[o0 + 1], verts[o0 + 2], model);
-        let p1 = xform_world_pos(verts[o1], verts[o1 + 1], verts[o1 + 2], model);
-        let p2 = xform_world_pos(verts[o2], verts[o2 + 1], verts[o2 + 2], model);
-        if !(p0[0].is_finite()
-            && p0[1].is_finite()
-            && p0[2].is_finite()
-            && p1[0].is_finite()
-            && p1[1].is_finite()
-            && p1[2].is_finite()
-            && p2[0].is_finite()
-            && p2[1].is_finite()
-            && p2[2].is_finite())
+    // Pre-filter and clip water bands once per mesh so the inner triangle loop does zero
+    // redundant band validation/clamping and can reject non-crossing triangles by Z first.
+    const STACK_BANDS: usize = 16;
+    let mut active = [ActiveSliceBand::ZERO; STACK_BANDS];
+    let mut active_count = 0usize;
+    let mut overflow = false;
+    let mut env_min_z = f32::INFINITY;
+    let mut env_max_z = f32::NEG_INFINITY;
+    let mut env_min_x = f32::INFINITY;
+    let mut env_max_x = f32::NEG_INFINITY;
+    let mut env_min_y = f32::INFINITY;
+    let mut env_max_y = f32::NEG_INFINITY;
+
+    for band in bands {
+        if !band.water_z.is_finite()
+            || !band.min_x.is_finite()
+            || !band.max_x.is_finite()
+            || !band.min_y.is_finite()
+            || !band.max_y.is_finite()
         {
             continue;
         }
-
-        let tri_min_x = p0[0].min(p1[0]).min(p2[0]);
-        let tri_max_x = p0[0].max(p1[0]).max(p2[0]);
-        let tri_min_y = p0[1].min(p1[1]).min(p2[1]);
-        let tri_max_y = p0[1].max(p1[1]).max(p2[1]);
-        if tri_max_x < obs_ox || tri_min_x > obs_max_x || tri_max_y < obs_oy || tri_min_y > obs_max_y
-        {
+        let z_slice = band.water_z + OBS_WALL_SLICE_Z_EPS_M;
+        if !z_slice.is_finite() {
             continue;
         }
-        let tri_min_z = p0[2].min(p1[2]).min(p2[2]);
-        let tri_max_z = p0[2].max(p1[2]).max(p2[2]);
-
-        for band in bands {
-            if !band.water_z.is_finite()
-                || !band.min_x.is_finite()
-                || !band.max_x.is_finite()
-                || !band.min_y.is_finite()
-                || !band.max_y.is_finite()
-            {
-                continue;
-            }
-            let z_slice = band.water_z + OBS_WALL_SLICE_Z_EPS_M;
-            if tri_min_z > z_slice || tri_max_z <= z_slice {
-                continue;
-            }
-
-            let clip_min_x = obs_ox.max(band.min_x - OBS_WALL_BAND_PAD_M);
-            let clip_max_x = obs_max_x.min(band.max_x + OBS_WALL_BAND_PAD_M);
-            let clip_min_y = obs_oy.max(band.min_y - OBS_WALL_BAND_PAD_M);
-            let clip_max_y = obs_max_y.min(band.max_y + OBS_WALL_BAND_PAD_M);
-            if clip_max_x <= clip_min_x || clip_max_y <= clip_min_y {
-                continue;
-            }
-            if tri_max_x < clip_min_x
-                || tri_min_x > clip_max_x
-                || tri_max_y < clip_min_y
-                || tri_min_y > clip_max_y
-            {
-                continue;
-            }
-
-            // Partition vertices strictly on (<= z_slice) vs (> z_slice): guarantees exactly
-            // two crossing edges without division by zero or degenerate vertex-on-plane misses.
-            let d0 = p0[2] - z_slice;
-            let d1 = p1[2] - z_slice;
-            let d2 = p2[2] - z_slice;
-            let edges = [(p0, d0, p1, d1), (p1, d1, p2, d2), (p2, d2, p0, d0)];
-            let mut pts = [[0.0f32; 2]; 2];
-            let mut n_pts = 0usize;
-            for (a, da, b, db) in edges {
-                if (da <= 0.0 && db > 0.0) || (da > 0.0 && db <= 0.0) {
-                    let denom = db - da;
-                    if denom.abs() > 1e-12 && n_pts < 2 {
-                        let frac = clamp_f32(-da / denom, 0.0, 1.0);
-                        pts[n_pts] = [a[0] + frac * (b[0] - a[0]), a[1] + frac * (b[1] - a[1])];
-                        n_pts += 1;
-                    }
-                }
-            }
-            if n_pts != 2 {
-                continue;
-            }
-            let Some((cx0, cy0, cx1, cy1)) = clip_segment_2d(
-                pts[0][0],
-                pts[0][1],
-                pts[1][0],
-                pts[1][1],
+        let clip_min_x = obs_ox.max(band.min_x - OBS_WALL_BAND_PAD_M);
+        let clip_max_x = obs_max_x.min(band.max_x + OBS_WALL_BAND_PAD_M);
+        let clip_min_y = obs_oy.max(band.min_y - OBS_WALL_BAND_PAD_M);
+        let clip_max_y = obs_max_y.min(band.max_y + OBS_WALL_BAND_PAD_M);
+        if clip_max_x <= clip_min_x || clip_max_y <= clip_min_y {
+            continue;
+        }
+        if z_slice < env_min_z {
+            env_min_z = z_slice;
+        }
+        if z_slice > env_max_z {
+            env_max_z = z_slice;
+        }
+        if clip_min_x < env_min_x {
+            env_min_x = clip_min_x;
+        }
+        if clip_max_x > env_max_x {
+            env_max_x = clip_max_x;
+        }
+        if clip_min_y < env_min_y {
+            env_min_y = clip_min_y;
+        }
+        if clip_max_y > env_max_y {
+            env_max_y = clip_max_y;
+        }
+        if active_count < STACK_BANDS {
+            active[active_count] = ActiveSliceBand {
+                z_slice,
+                water_z: band.water_z,
                 clip_min_x,
                 clip_max_x,
                 clip_min_y,
                 clip_max_y,
-            ) else {
-                continue;
             };
-            let wall_h_mm = meters_to_mm_i32(tri_max_z - band.water_z);
-            let code = encode_wall_slice_height_mm(wall_h_mm);
-            stamped_total = stamped_total.saturating_add(stamp_supercover_segment(
-                out_mask, grid_res, obs_ox, obs_oy, inv_cell, cx0, cy0, cx1, cy1, code,
-            ));
+        } else {
+            overflow = true;
+        }
+        active_count += 1;
+    }
+    if active_count == 0 {
+        return 0;
+    }
+
+    let inv_cell = (grid_res as f32) / obs_span;
+    let tri_count = indices.len() / 3;
+    let upright = model[2] == 0.0 && model[6] == 0.0;
+    let m2 = model[2];
+    let m6 = model[6];
+    let m10 = model[10];
+    let m14 = model[14];
+    let mut stamped_total = 0u32;
+
+    for t in 0..tri_count {
+        let Some((o0, o1, o2)) = wall_slice_tri_vertex_offsets(
+            indices[t * 3],
+            indices[t * 3 + 1],
+            indices[t * 3 + 2],
+            vert_count,
+            stride_floats,
+            verts.len(),
+        ) else {
+            continue;
+        };
+
+        // Compute world Z first (1 FMA per vertex for upright tiles/placeables) and reject
+        // triangles whose Z span misses every active waterline slice before transforming X/Y.
+        let (z0, z1, z2) = if upright {
+            (
+                verts[o0 + 2] * m10 + m14,
+                verts[o1 + 2] * m10 + m14,
+                verts[o2 + 2] * m10 + m14,
+            )
+        } else {
+            (
+                verts[o0] * m2 + verts[o0 + 1] * m6 + verts[o0 + 2] * m10 + m14,
+                verts[o1] * m2 + verts[o1 + 1] * m6 + verts[o1 + 2] * m10 + m14,
+                verts[o2] * m2 + verts[o2 + 1] * m6 + verts[o2 + 2] * m10 + m14,
+            )
+        };
+        if !(z0.is_finite() && z1.is_finite() && z2.is_finite()) {
+            continue;
+        }
+        let tri_min_z = z0.min(z1).min(z2);
+        let tri_max_z = z0.max(z1).max(z2);
+        if tri_min_z > env_max_z || tri_max_z <= env_min_z {
+            continue;
+        }
+        if !overflow && active_count > 1 {
+            let mut crosses_any = false;
+            let mut k = 0usize;
+            while k < active_count {
+                let zs = active[k].z_slice;
+                if tri_min_z <= zs && tri_max_z > zs {
+                    crosses_any = true;
+                    break;
+                }
+                k += 1;
+            }
+            if !crosses_any {
+                continue;
+            }
+        }
+
+        let (x0, y0) = xform_world_xy(verts[o0], verts[o0 + 1], verts[o0 + 2], model);
+        let (x1, y1) = xform_world_xy(verts[o1], verts[o1 + 1], verts[o1 + 2], model);
+        let (x2, y2) = xform_world_xy(verts[o2], verts[o2 + 1], verts[o2 + 2], model);
+        if !(x0.is_finite()
+            && y0.is_finite()
+            && x1.is_finite()
+            && y1.is_finite()
+            && x2.is_finite()
+            && y2.is_finite())
+        {
+            continue;
+        }
+
+        let tri_min_x = x0.min(x1).min(x2);
+        let tri_max_x = x0.max(x1).max(x2);
+        let tri_min_y = y0.min(y1).min(y2);
+        let tri_max_y = y0.max(y1).max(y2);
+        if tri_max_x < env_min_x
+            || tri_min_x > env_max_x
+            || tri_max_y < env_min_y
+            || tri_min_y > env_max_y
+        {
+            continue;
+        }
+
+        let p0 = [x0, y0, z0];
+        let p1 = [x1, y1, z1];
+        let p2 = [x2, y2, z2];
+        if !overflow {
+            let mut k = 0usize;
+            while k < active_count {
+                stamped_total = stamped_total.saturating_add(stamp_tri_against_band(
+                    p0, p1, p2, tri_min_x, tri_max_x, tri_min_y, tri_max_y, tri_min_z, tri_max_z,
+                    active[k], obs_ox, obs_oy, inv_cell, grid_res, out_mask,
+                ));
+                k += 1;
+            }
+        } else {
+            for band in bands {
+                if !band.water_z.is_finite()
+                    || !band.min_x.is_finite()
+                    || !band.max_x.is_finite()
+                    || !band.min_y.is_finite()
+                    || !band.max_y.is_finite()
+                {
+                    continue;
+                }
+                let z_slice = band.water_z + OBS_WALL_SLICE_Z_EPS_M;
+                let clip_min_x = obs_ox.max(band.min_x - OBS_WALL_BAND_PAD_M);
+                let clip_max_x = obs_max_x.min(band.max_x + OBS_WALL_BAND_PAD_M);
+                let clip_min_y = obs_oy.max(band.min_y - OBS_WALL_BAND_PAD_M);
+                let clip_max_y = obs_max_y.min(band.max_y + OBS_WALL_BAND_PAD_M);
+                if clip_max_x <= clip_min_x || clip_max_y <= clip_min_y {
+                    continue;
+                }
+                let b = ActiveSliceBand {
+                    z_slice,
+                    water_z: band.water_z,
+                    clip_min_x,
+                    clip_max_x,
+                    clip_min_y,
+                    clip_max_y,
+                };
+                stamped_total = stamped_total.saturating_add(stamp_tri_against_band(
+                    p0, p1, p2, tri_min_x, tri_max_x, tri_min_y, tri_max_y, tri_min_z, tri_max_z,
+                    b, obs_ox, obs_oy, inv_cell, grid_res, out_mask,
+                ));
+            }
         }
     }
 
@@ -3823,6 +4080,123 @@ mod tests {
         assert_eq!(mask[32 * (grid as usize) + 48], 60);
         // Mid-channel between cliff and pier remains completely clear.
         assert_eq!(mask[32 * (grid as usize) + 34], 0);
+    }
+
+    #[test]
+    fn waterline_slice_z_first_upright_tilted_overflow_and_nan_match_reference() {
+        // Verus-verified helpers direct unit coverage.
+        assert_eq!(wall_slice_tri_vertex_offsets(0, 1, 2, 3, 3, 9), Some((0, 3, 6)));
+        assert_eq!(wall_slice_tri_vertex_offsets(0, 1, 3, 3, 3, 9), None);
+        let band_zs = [0i64, 25, 50];
+        assert!(wall_slice_z_envelope_rejects(100, 200, 0, 50, &band_zs));
+        assert!(wall_slice_z_envelope_rejects(-200, 0, 0, 50, &band_zs));
+        assert!(!wall_slice_z_envelope_rejects(-200, 1, 0, 50, &band_zs));
+
+        // Reference unoptimized rasterizer using full 4x4 transform on every triangle.
+        fn reference_slice(
+            verts: &[f32],
+            stride: usize,
+            vc: usize,
+            idx: &[u16],
+            m: &[f32; 16],
+            bands: &[WaterSliceBand],
+            obs_ox: f32,
+            obs_oy: f32,
+            obs_span: f32,
+            grid_res: u32,
+            out_mask: &mut [u8],
+        ) -> u32 {
+            let obs_max_x = obs_ox + obs_span;
+            let obs_max_y = obs_oy + obs_span;
+            let inv_cell = (grid_res as f32) / obs_span;
+            let mut total = 0u32;
+            for t in 0..(idx.len() / 3) {
+                let (i0, i1, i2) = (idx[t * 3] as usize, idx[t * 3 + 1] as usize, idx[t * 3 + 2] as usize);
+                if i0 >= vc || i1 >= vc || i2 >= vc { continue; }
+                let xf = |o: usize| [
+                    verts[o] * m[0] + verts[o + 1] * m[4] + verts[o + 2] * m[8] + m[12],
+                    verts[o] * m[1] + verts[o + 1] * m[5] + verts[o + 2] * m[9] + m[13],
+                    verts[o] * m[2] + verts[o + 1] * m[6] + verts[o + 2] * m[10] + m[14],
+                ];
+                let (p0, p1, p2) = (xf(i0 * stride), xf(i1 * stride), xf(i2 * stride));
+                if !p0.iter().chain(p1.iter()).chain(p2.iter()).all(|v| v.is_finite()) { continue; }
+                let tri_min_x = p0[0].min(p1[0]).min(p2[0]);
+                let tri_max_x = p0[0].max(p1[0]).max(p2[0]);
+                let tri_min_y = p0[1].min(p1[1]).min(p2[1]);
+                let tri_max_y = p0[1].max(p1[1]).max(p2[1]);
+                if tri_max_x < obs_ox || tri_min_x > obs_max_x || tri_max_y < obs_oy || tri_min_y > obs_max_y { continue; }
+                let tri_min_z = p0[2].min(p1[2]).min(p2[2]);
+                let tri_max_z = p0[2].max(p1[2]).max(p2[2]);
+                for band in bands {
+                    if !(band.water_z.is_finite() && band.min_x.is_finite() && band.max_x.is_finite() && band.min_y.is_finite() && band.max_y.is_finite()) { continue; }
+                    let clip_min_x = obs_ox.max(band.min_x - OBS_WALL_BAND_PAD_M);
+                    let clip_max_x = obs_max_x.min(band.max_x + OBS_WALL_BAND_PAD_M);
+                    let clip_min_y = obs_oy.max(band.min_y - OBS_WALL_BAND_PAD_M);
+                    let clip_max_y = obs_max_y.min(band.max_y + OBS_WALL_BAND_PAD_M);
+                    if clip_max_x <= clip_min_x || clip_max_y <= clip_min_y { continue; }
+                    let b = ActiveSliceBand {
+                        z_slice: band.water_z + OBS_WALL_SLICE_Z_EPS_M,
+                        water_z: band.water_z,
+                        clip_min_x, clip_max_x, clip_min_y, clip_max_y,
+                    };
+                    total = total.saturating_add(stamp_tri_against_band(
+                        p0, p1, p2, tri_min_x, tri_max_x, tri_min_y, tri_max_y, tri_min_z, tri_max_z,
+                        b, obs_ox, obs_oy, inv_cell, grid_res, out_mask,
+                    ));
+                }
+            }
+            total
+        }
+
+        let verts: [f32; 33] = [
+            // Upright crossing quad
+            1.0, 2.0, -1.0,  7.0, 5.0, -1.0,  7.0, 5.0, 2.5,  1.0, 2.0, 2.5,
+            // Exact waterline boundary (z == 0.02) and high roof
+            2.0, 2.0, 0.02,  6.0, 2.0, 0.02,  6.0, 6.0, 0.02,
+            // NaN X vertex with valid Z (must be rejected identically!)
+            f32::NAN, 3.0, -1.0,  5.0, 3.0, 1.5,  5.0, 6.0, 1.5,
+            // Inf Z vertex
+            3.0, 3.0, f32::INFINITY,
+        ];
+        let idx: [u16; 15] = [0, 1, 2, 0, 2, 3, 4, 5, 6, 7, 8, 9, 0, 1, 10];
+        let upright_rot = [
+            0.0, 1.0, 0.0, 0.0,
+            -1.0, 0.0, 0.0, 0.0,
+            0.0, 0.0, 1.5, 0.0,
+            10.0, 2.0, 0.5, 1.0,
+        ];
+        let tilted = [
+            0.866_025_4, 0.0, 0.5, 0.0,
+            0.0, 1.0, 0.25, 0.0,
+            -0.5, 0.0, 0.866_025_4, 0.0,
+            3.0, 4.0, -0.2, 1.0,
+        ];
+        // Both <= 16 bands (stack path) and 18 bands (overflow path).
+        let mut many_bands = vec![];
+        for b in 0..18 {
+            many_bands.push(WaterSliceBand {
+                min_x: 0.0,
+                max_x: 16.0,
+                min_y: 0.0,
+                max_y: 16.0,
+                water_z: -1.0 + (b as f32) * 0.25,
+            });
+        }
+
+        for model in [upright_rot, tilted] {
+            for band_slice in [&many_bands[..3], &many_bands[..18]] {
+                let mut fast_mask = vec![0u8; 64 * 64];
+                let mut ref_mask = vec![0u8; 64 * 64];
+                let fast_n = rasterize_waterline_slice_mesh(
+                    &verts, 3, 11, &idx, &model, band_slice, 0.0, 0.0, 16.0, 64, &mut fast_mask,
+                );
+                let ref_n = reference_slice(
+                    &verts, 3, 11, &idx, &model, band_slice, 0.0, 0.0, 16.0, 64, &mut ref_mask,
+                );
+                assert_eq!(fast_n, ref_n, "stamped count must match reference");
+                assert_eq!(fast_mask, ref_mask, "rasterized mask must be bit-identical to reference");
+            }
+        }
     }
 
     #[test]
