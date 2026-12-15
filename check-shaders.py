@@ -795,6 +795,7 @@ def programs(g):
         "deferred lights (wave lockstep)": (g["cx_deferred_cs"].replace("#version 460 core\n", "#version 460 core\n#define CX_WALK_WAVE 1\n", 1),),
         "deferred lights (film pass, wave lockstep)": (g["cx_deferred_cs"].replace("#version 460 core\n", "#version 460 core\n#define CX_FILM_PASS 1\n#define CX_WALK_WAVE 1\n", 1),),
         "deferred shadow record": (g["cx_defshadow_cs"],),
+        "deferred shadow record (wave lockstep)": (define(g["cx_defshadow_cs"], "CX_WALK_WAVE 1"),),
         "light volume fill": (g["cx_lightvol_c"],),
         "mover debt": (g["cx_moverdebt"],),
         "mover apply": (g["cx_moverapply"],),
@@ -852,6 +853,7 @@ def check_early_z(progs):
             return sorted({m.group(0).split("(")[0].strip() for m in SIDE_EFFECTS.finditer(r.stdout)})
         bad = 0
         for name, want in (("clustered lit", False), ("clustered lit (deferred twin)", False),
+                           ("clustered lit (no soft sun, deferred twin)", False),
                            ("clustered lit (deferred twin, deferred sun)", False),
                            ("owned water", False), ("fluid water", False), ("grass blades", False)):
             got = effects(name)

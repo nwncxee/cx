@@ -152,6 +152,14 @@ vec4 CxSnowFieldSample(vec3 worldPos, vec3 N, float fallback, bool useField, boo
 {
     if (uCoverVp[3][3] == 0.0) return vec4(1.0, 0.0, 0.0, 0.0);
     if (!useField || uCoverEsmP.z < 0.5) return vec4(CxWetOpenFast(worldPos, N, fallback), 0.0, 0.0, 0.0);
+    // Level top surfaces read the cached shelter/drift map in one hardware compare + one bilinear fetch
+    // instead of 4-12 manual RGBA32F texelFetch(uCoverEsm) calls; roofs/overhangs/slopes fall through below.
+    vec2 topUv;
+    if (N.z >= CX_WX_TOP_UP && CxWxTop(worldPos, topUv))
+    {
+        vec4 sh = textureLod(uWxShelter, topUv, 0.0);
+        return wantDrift ? sh : vec4(sh.x, 0.0, 0.0, 0.0);
+    }
     vec4 clip = uCoverVp * vec4(worldPos, 1.0);
     vec3 ndc = clip.xyz / clip.w;
     if (any(greaterThan(abs(ndc.xy), vec2(1.0))) || abs(ndc.z) > 1.0) return vec4(fallback, 0.0, 0.0, 0.0);

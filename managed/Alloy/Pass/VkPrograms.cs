@@ -17,7 +17,7 @@ internal static class VkPrograms
     /// that pass down rather than failing the frame.</summary>
     internal enum Id
     {
-        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
+        Fullbright, Lit, LitDeferred, LitBlended, Depth, DepthKey, DepthFeat, FullbrightGlow, LitGlow, SkyDome, LitDeferredNoSun, LitDeferredNoSoft, Decal, Water, WaterFluid, FluidObs, HighlightMask, Motion, Grass,
         GrassBlade, GrassDepth, GrassBladeDepth, GrassMotion, GrassBladeMotion,
     }
 
@@ -114,7 +114,7 @@ internal static class VkPrograms
                 if (id == Id.FullbrightGlow) f = ShaderStages.WithDefine(f, GlowWrite);
                 return (Final(v, log, what, true), Final(f, log, what, true));
             }
-            case Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitBlended or Id.LitGlow or Id.Decal:
+            case Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.LitGlow or Id.Decal:
             {
                 (string v, string f) = LitTexts(log, what, embeddedOnly);
                 if (id == Id.LitDeferred) f = Programs.WithDeferred(f);
@@ -122,6 +122,10 @@ internal static class VkPrograms
                 {
                     f = Programs.WithoutSunSoft(f);
                     f = ShaderStages.WithDefine(Programs.WithDeferred(f), "CX_DEFERRED_SUN 1");
+                }
+                else if (id == Id.LitDeferredNoSoft)
+                {
+                    f = Programs.WithDeferred(Programs.WithoutSunSoft(f));
                 }
                 else if (id is Id.LitBlended or Id.LitGlow)
                 {
@@ -194,7 +198,7 @@ internal static class VkPrograms
     /// <summary>Does program <paramref name="id"/> draw wash batches, and so take <see cref="WorldDepth.Pull"/>? The
     /// colour phase's programs, the alpha-tested depth stage (for blended front/back depth sweeps), and the highlight
     /// mask; the prepass pushes zero pull.</summary>
-    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitBlended or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
+    internal static bool Pulled(Id id) => id is Id.Fullbright or Id.Lit or Id.LitDeferred or Id.LitDeferredNoSun or Id.LitDeferredNoSoft or Id.LitBlended or Id.DepthFeat or Id.FullbrightGlow or Id.LitGlow or Id.HighlightMask;
 
     /// <summary>Content pair <paramref name="feat"/>'s <paramref name="v"/> program translated for Vulkan, from the text
     /// its GL program compiled (library swaps, then the hosted splice); null when that variant is not built on GL.</summary>
@@ -357,7 +361,7 @@ internal static class VkPrograms
 
     /// <summary>The programs whose vertex stage takes the wash's pull, written out from the spec: those that draw a
     /// wash's colour or blended depth, and the highlight mask that tests against its depth.</summary>
-    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitDeferredNoSun, Id.LitBlended, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
+    private static readonly Id[] PulledIds = [Id.Fullbright, Id.Lit, Id.LitDeferred, Id.LitDeferredNoSun, Id.LitDeferredNoSoft, Id.LitBlended, Id.DepthFeat, Id.FullbrightGlow, Id.LitGlow, Id.HighlightMask];
 
     /// <summary>Every program here, translated and compiled for Vulkan 1.3, its loose block reflected. Oracles:
     /// shaderc's verdict on each stage; the push block's offsets against the hand-written 0, 4 .. 28 its eight
@@ -469,6 +473,31 @@ internal static class VkPrograms
                          && !noSunBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.SunShadowDynRaw),
                 "LitDeferredNoSun SPIR-V drops dynamic sun shadow and raw PCSS cascade bindings");
         }
+        VkProgramText litDefNoSoft = Text(Id.LitDeferredNoSoft, log, embeddedOnly: true);
+        check.Expect(litDefNoSoft.Error == null
+                     && litDefNoSoft.Fs.Contains("#define CX_DEFERRED 1", StringComparison.Ordinal)
+                     && litDefNoSoft.Fs.Contains("#define CX_GBUF_OUT 1", StringComparison.Ordinal)
+                     && !litDefNoSoft.Fs.Contains("#define CX_DEFERRED_SUN 1", StringComparison.Ordinal)
+                     && !litDefNoSoft.Fs.Contains(Programs.SunSoftDefine, StringComparison.Ordinal),
+            "LitDeferredNoSoft keeps inline sun/snow probe terms while stripping CX_SUN_SOFT");
+        if (frags.TryGetValue(Id.LitDeferredNoSoft, out byte[]? noSoftSpv))
+        {
+            List<uint> noSoftBinds = Bindings(noSoftSpv);
+            check.Expect(!noSoftBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.SunShadowRaw)
+                         && !noSoftBinds.Contains(VulkanToolchain.SampledBase + TextureSlots.SunShadowDynRaw),
+                "LitDeferredNoSoft SPIR-V drops raw PCSS cascade bindings");
+        }
+        VkProgramText oitResolve = VkGlsl.Translate(PostChain.FullscreenVs, OitPass.OitResolveFs, PostChainVk.UnitsFor(OitPass.OitResolveFs));
+        check.Expect(oitResolve.Error == null, $"VkPrograms oit resolve translates cleanly ({oitResolve.Error})");
+        VkGlsl.Compiles(check, "VkPrograms oit resolve", oitResolve);
+        string oitReactFs = ShaderStages.WithDefine(OitPass.OitResolveFs, "CX_OIT_REACT_ONLY 1");
+        VkProgramText oitReact = VkGlsl.Translate(PostChain.FullscreenVs, oitReactFs, PostChainVk.UnitsFor(oitReactFs));
+        check.Expect(oitReact.Error == null, $"VkPrograms oit resolve (reactive) translates cleanly ({oitReact.Error})");
+        VkGlsl.Compiles(check, "VkPrograms oit resolve (reactive)", oitReact);
+        string oitCsSrc = ShaderStages.WithDefine(ShaderResource.Tokens(ShaderSource.Get("cx_oitresolve_cs.glsl")), "CX_OITRESOLVE_GROUP 16");
+        byte[]? oitCsSpv = VulkanToolchain.Compile(VkBackend.Translate(oitCsSrc), "vk oit resolve compute check",
+                                                   ShaderKind.ComputeShader, out string oitCsErr);
+        check.Expect(oitCsSpv != null, $"cx_oitresolve_cs translates and compiles to SPIR-V ({oitCsErr})");
         ContentVariants(check, log);
         SkyVariants(check, log);
         string splashSrc = ShaderResource.Tokens(ShaderSource.Content(ShaderStages.Source(Weather.ShdSplashCs), log));

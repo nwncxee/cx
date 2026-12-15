@@ -175,11 +175,32 @@ internal static partial class DbInputs
     /// <summary>Hops walked up <see cref="SceneDb.ObjAttachTo"/> to test creature ownership, matching the engine's chain bound.</summary>
     private const int MaxAttachHops = 8;
     private const int MaxAnimChain = 16;
-    private static readonly ConditionalWeakTable<ModelDef, bool[]> _animLitKeyed = new();
+
+    /// <summary>Per-model cache of animations that carry multi-key light tracks, split by animation name so
+    /// dormant toggle animations (<c>on2off</c>, <c>off2on</c>, <c>activate</c>, <c>deactivate</c>, etc.) do not
+    /// disqualify stationary lamps from static lightmap baking while idle.</summary>
+    private sealed class AnimLitInfo
+    {
+        public readonly bool[] AnyKeyed;
+        public readonly bool[]? DefaultKeyed;
+        public readonly bool[]? UnnamedKeyed;
+        public readonly (string Name, bool[] Nodes)[] Entries;
+
+        public AnimLitInfo(bool[] anyKeyed, bool[]? defaultKeyed, bool[]? unnamedKeyed, (string Name, bool[] Nodes)[] entries)
+        {
+            AnyKeyed = anyKeyed;
+            DefaultKeyed = defaultKeyed;
+            UnnamedKeyed = unnamedKeyed;
+            Entries = entries;
+        }
+    }
+
+    private static readonly ConditionalWeakTable<ModelDef, AnimLitInfo> _animLitKeyed = new();
 
     /// <summary>True when <paramref name="p"/> is driven by a multi-key light track either already posed onto
-    /// <see cref="SceneDb.PartLitAnim"/>, on its rest node, or on any <see cref="AnimDef"/> in its model's
-    /// supermodel chain (catching off-view animations before <c>DbAnim</c> first poses them).</summary>
+    /// <see cref="SceneDb.PartLitAnim"/>, on its rest node, or on an actively playing (or default-idle)
+    /// <see cref="AnimDef"/> in its model's supermodel chain (catching off-view looping animations before
+    /// <c>DbAnim</c> first poses them without disqualifying lamps for dormant toggle animations).</summary>
     private static bool HasAnimatedLight(int p)
     {
         if (DbAnim.LitMoving(p)) return true;
@@ -187,13 +208,31 @@ internal static partial class DbInputs
         ModelDef? m = SceneDb.PartModel[p];
         int node = SceneDb.PartNode[p];
         if (m == null || (uint)node >= (uint)m.Nodes.Length) return false;
-        return _animLitKeyed.GetValue(m, ComputeAnimLitKeyed)[node];
+        AnimLitInfo info = _animLitKeyed.GetValue(m, ComputeAnimLitKeyed);
+        if ((uint)node >= (uint)info.AnyKeyed.Length || !info.AnyKeyed[node]) return false;
+        if (info.UnnamedKeyed != null && info.UnnamedKeyed[node]) return true;
+        DbId obj = SceneDb.PartObj[p];
+        if (!SceneDb.Objects.Valid(obj)) return false;
+        string? curAnim = DbAnim.CurrentAnimation(obj);
+        if (curAnim == null && info.DefaultKeyed != null && info.DefaultKeyed[node]) return true;
+        foreach (var (name, nodes) in info.Entries)
+        {
+            if (!nodes[node]) continue;
+            if ((curAnim != null && string.Equals(name, curAnim, StringComparison.OrdinalIgnoreCase))
+                || DbAnim.GetAnimation(obj, name, out _, out _) != 0)
+                return true;
+        }
+        return false;
     }
 
-    private static bool[] ComputeAnimLitKeyed(ModelDef model)
+    private static AnimLitInfo ComputeAnimLitKeyed(ModelDef model)
     {
-        bool[] keyed = new bool[model.Nodes.Length];
-        if (keyed.Length == 0) return keyed;
+        int nodeCount = model.Nodes.Length;
+        bool[] anyKeyed = new bool[nodeCount];
+        if (nodeCount == 0) return new AnimLitInfo(anyKeyed, null, null, []);
+        bool[]? defaultKeyed = null;
+        bool[]? unnamedKeyed = null;
+        var entries = new List<(string Name, bool[] Nodes)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         ModelDef? cur = model;
         for (int hop = 0; hop < MaxAnimChain && cur != null; hop++, cur = cur.Super)
@@ -207,15 +246,32 @@ internal static partial class DbInputs
                     any = HasMultiKeyLightTrack(anodes[a].Controllers);
                 if (!any) continue;
                 int[] map = ModelCache.Bind(model, anim).Node;
+                bool[]? animNodes = null;
                 for (int a = 0; a < map.Length && a < anodes.Length; a++)
                 {
                     int mn = map[a];
-                    if ((uint)mn < (uint)keyed.Length && !keyed[mn] && HasMultiKeyLightTrack(anodes[a].Controllers))
-                        keyed[mn] = true;
+                    if ((uint)mn >= (uint)nodeCount || !HasMultiKeyLightTrack(anodes[a].Controllers)) continue;
+                    anyKeyed[mn] = true;
+                    if (anim.Name.Length == 0)
+                    {
+                        unnamedKeyed ??= new bool[nodeCount];
+                        unnamedKeyed[mn] = true;
+                    }
+                    else
+                    {
+                        animNodes ??= new bool[nodeCount];
+                        animNodes[mn] = true;
+                    }
+                }
+                if (animNodes != null)
+                {
+                    entries.Add((anim.Name, animNodes));
+                    if (string.Equals(anim.Name, "default", StringComparison.OrdinalIgnoreCase))
+                        defaultKeyed = animNodes;
                 }
             }
         }
-        return keyed;
+        return new AnimLitInfo(anyKeyed, defaultKeyed, unnamedKeyed, entries.ToArray());
     }
 
     private static bool HasMultiKeyLightTrack(ControllerTrack[] tracks)

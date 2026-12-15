@@ -190,7 +190,8 @@ public sealed unsafe partial class AlloyRenderer
             {
                 if (op.Set != 0) continue;
                 if (op.Kind == VkBindKind.UniformBlock && nu < ubo.Length) ubo[nu++] = new BufferBinding(op.Binding, s.Arena, at, p.Block.Length);
-                else if (op.Kind == VkBindKind.Sampled && ni < img.Length) img[ni++] = new ImageBinding(op.Binding, o.Reveal, s.Raw);
+                else if (op.Kind == VkBindKind.Sampled && ni < img.Length)
+                    img[ni++] = new ImageBinding(op.Binding, op.Name == "uAccum" ? o.Accum : o.Reveal, s.Raw);
             }
             side.SetPipeline(o.ReactPipe);
             side.SetViewport(0, 0, w, h);

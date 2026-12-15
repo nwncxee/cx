@@ -129,14 +129,26 @@ public sealed unsafe partial class AlloyRenderer
         s.GbufWritten = gbuf;
         s.G3Written = wantG3;
         s.MoverDebt = gbuf && VkMoverDebtActive();
-        // Dedicated deferred sun pass on dry/rain outdoor frames; snow frames keep sun inline in LitDeferred
-        // so snow scatter/sparkle and SnowSurfaceSelfCheck stay bit-exact.
-        bool sunDeferred = gbuf && !_capturing && viz == 0 && CasterPass.CascadesFresh && CasterPass.CascadeCount > 0
-                        && Weather.SnowShown <= 0f
-                        && !(Weather.Enabled.V && Weather.CurrentKind == Weather.Kind.Snow && Weather.Density > 0f)
-                        && Weather.Viz.V == 0
+        // Dedicated deferred sun pass on dry/rain outdoor frames with active cascades and non-zero sun diffuse;
+        // dry/rain zero-sun nights bind LitDeferredNoSun directly with no cx_defsun_cs dispatch; any remaining
+        // CascadeCount == 0 frame (snowy nights, Tavern, interiors) binds LitDeferredNoSoft to strip CX_SUN_SOFT
+        // while keeping inline sun and snow probe terms (powder rim + point-light sparkle) bit-exact.
+        bool hasCascades = CasterPass.CascadesFresh && CasterPass.CascadeCount > 0;
+        bool hasSunDiffuse = (FrameInputs.HasAreaDiffuse && FrameInputs.AreaDiffuse != Vector3.Zero)
+                          || Weather.StormFlashDiffuse != Vector3.Zero;
+        bool hasSnow = Weather.SnowShown > 0f
+                    || (Weather.Enabled.V && Weather.CurrentKind == Weather.Kind.Snow && Weather.Density > 0f);
+        bool sunDeferred = gbuf && !_capturing && viz == 0 && hasCascades && hasSunDiffuse
+                        && !hasSnow && Weather.Viz.V == 0
                         && VkDefSunReady(vk, cl, s, log);
+        bool noSunGbuf = !sunDeferred && gbuf && !_capturing && viz == 0 && !hasSunDiffuse
+                      && !hasSnow && Weather.Viz.V == 0
+                      && VkDefNoSunGbufReady(vk, s, log);
+        bool noSoftGbuf = !sunDeferred && !noSunGbuf && gbuf && !_capturing && viz == 0 && !hasCascades
+                       && VkDefNoSoftGbufReady(vk, s, log);
         _vkdef.SunActive = sunDeferred;
+        _vkdef.SunGbufActive = sunDeferred || noSunGbuf;
+        _vkdef.NoSoftGbufActive = noSoftGbuf;
 
         VkIdBegin(vk, w, h, log);
         cl.BeginLabel("prepass"u8);
@@ -238,9 +250,9 @@ public sealed unsafe partial class AlloyRenderer
             if (!vk.Submit(al) || !vk.SubmitAlongside(cl)) return false;
         }
         // ...and then ADR 0029's dispatches, at the graph's own place: after the cutout pass and the sky,
-        // before the blended one. A sky pixel has no G-buffer record, so the walk leaves it alone.
+        // before the blended one. A sky pixel has no G-buffer record, so both passes leave it alone.
         // Only outer labels receive Vulkan GPU timestamps, so VkDeferred emits its own top-level labels
-        // ("light volume", "def shadow", "def debt", "def walk", "def film") directly.
+        // ("deferred sun", "light volume", "def shadow", "def debt", "def walk", "def film") directly.
         VkDeferred(vk, cl, vp, view, proj, viewport, near, far, indirect ? CullPassVk.Slots(CullPassVk.PhaseColour) : s.Slots, log);
         // the passes the reactive mask covers, the coverage layer's first, add their own coverage, so it starts at zero
         cl.BeginLabel("reactive clear"u8);
@@ -1093,8 +1105,10 @@ public sealed unsafe partial class AlloyRenderer
                 && Issue.SkipPlainBlendedFallback(content, altersAlpha, ContentPrograms.MayMove(feat), split && r.SplitRan))
                 continue;
             VkProg p = contentProg
-                       ?? (deferred && _vkdef.SunActive && r.Targets != VkTargets.Glow && _vkdef.SunGbuf != null
+                       ?? (deferred && r.Targets != VkTargets.Glow && _vkdef.SunGbufActive && _vkdef.SunGbuf != null
                            ? _vkdef.SunGbuf
+                           : deferred && r.Targets != VkTargets.Glow && _vkdef.NoSoftGbufActive && _vkdef.NoSoftGbuf != null
+                           ? _vkdef.NoSoftGbuf
                            : s.Progs[(int)VkPlainProgram(lit, deferred, r.Targets == VkTargets.Glow, blend && !_capturing)]!);
             bool equal = r.MatchDepth && _gPrepassed[g] && !(ShaderFeatures.OutOfPrepass(feat) && contentProg == null);
             bool wash = WashPulls(_gWash[g]) && !equal;
