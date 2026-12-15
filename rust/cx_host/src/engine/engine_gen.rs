@@ -3657,6 +3657,7 @@ pub enum SymId {
     GlRenderVertexData,
     GlRenderVertexStreamData,
     FullDynamicLighting,
+    LightManagerGetLensFlareLights,
     AurPartTriggerCreate,
     AurPartTriggerDelete,
     AurPartTriggerReleaseMemory,
@@ -4207,7 +4208,7 @@ pub enum SymId {
     FeedbackHitCheck,
 }
 
-pub const SYM_META: [SymMeta; 790] = [
+pub const SYM_META: [SymMeta; 791] = [
     SymMeta { const_name: "HandleWMKeyDown", linux_name: "_Z22HandleWMKeyDownMessagejj", win: WinSpec::Nm("?HandleWMKeyDownMessage@@YAHII@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "WinMessageHandler", linux_name: "_Z17WinMessageHandlerP9SDL_Event", win: WinSpec::Nm("?WinMessageHandler@@YAHPEATSDL_Event@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "SwapBuffers", linux_name: "_ZN8GLRender11SwapBuffersEP10SDL_Window", win: WinSpec::Nm("?SwapBuffers@GLRender@@CAXPEAUSDL_Window@@@Z"), linux_anchored: false, unique_key: true },
@@ -4450,6 +4451,7 @@ pub const SYM_META: [SymMeta; 790] = [
     SymMeta { const_name: "GlRenderVertexData", linux_name: "_ZN8GLRender16RenderVertexDataEP16VertexDataObjectjN6Aurora20AuroraPrimitiveTypesEjj", win: WinSpec::Nm("?RenderVertexData@GLRender@@CAXPEAVVertexDataObject@@IW4AuroraPrimitiveTypes@Aurora@@II@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "GlRenderVertexStreamData", linux_name: "_ZN8GLRender22RenderVertexStreamDataEP22VertexStreamDataObjectN6Aurora20AuroraPrimitiveTypesEjj", win: WinSpec::Nm("?RenderVertexStreamData@GLRender@@CAXPEAVVertexStreamDataObject@@W4AuroraPrimitiveTypes@Aurora@@II@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "FullDynamicLighting", linux_name: "g_bFullDynamicLighting", win: WinSpec::Nm("?g_bFullDynamicLighting@@3HA"), linux_anchored: false, unique_key: true },
+    SymMeta { const_name: "LightManagerGetLensFlareLights", linux_name: "_ZN12LightManager18GetLensFlareLightsEv", win: WinSpec::Nm("?GetLensFlareLights@LightManager@@QEAAAEAV?$List@PEAVPartLight@@@@XZ"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AurPartTriggerCreate", linux_name: "_Z20AurPartTriggerCreateP9CAurSceneP6VectoriiPfPv", win: WinSpec::Nm("?AurPartTriggerCreate@@YAPEAVPartTrigger@@PEAVCAurScene@@PEAVVector@@HHPEAMPEAX@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AurPartTriggerDelete", linux_name: "_Z20AurPartTriggerDeleteP9CAurSceneP11PartTrigger", win: WinSpec::Nm("?AurPartTriggerDelete@@YAXPEAVCAurScene@@PEAVPartTrigger@@@Z"), linux_anchored: false, unique_key: true },
     SymMeta { const_name: "AurPartTriggerReleaseMemory", linux_name: "_Z27AurPartTriggerReleaseMemoryP11PartTrigger", win: WinSpec::Nm("?AurPartTriggerReleaseMemory@@YAXPEAVPartTrigger@@@Z"), linux_anchored: false, unique_key: true },
@@ -5001,7 +5003,7 @@ pub const SYM_META: [SymMeta; 790] = [
 ];
 
 impl SymId {
-    pub const COUNT: usize = 790;
+    pub const COUNT: usize = 791;
     #[inline]
     pub const fn meta(self) -> &'static SymMeta {
         &SYM_META[self as usize]
@@ -5250,6 +5252,7 @@ impl SymId {
             "_ZN8GLRender16RenderVertexDataEP16VertexDataObjectjN6Aurora20AuroraPrimitiveTypesEjj" => Some(Self::GlRenderVertexData),
             "_ZN8GLRender22RenderVertexStreamDataEP22VertexStreamDataObjectN6Aurora20AuroraPrimitiveTypesEjj" => Some(Self::GlRenderVertexStreamData),
             "g_bFullDynamicLighting" => Some(Self::FullDynamicLighting),
+            "_ZN12LightManager18GetLensFlareLightsEv" => Some(Self::LightManagerGetLensFlareLights),
             "_Z20AurPartTriggerCreateP9CAurSceneP6VectoriiPfPv" => Some(Self::AurPartTriggerCreate),
             "_Z20AurPartTriggerDeleteP9CAurSceneP11PartTrigger" => Some(Self::AurPartTriggerDelete),
             "_Z27AurPartTriggerReleaseMemoryP11PartTrigger" => Some(Self::AurPartTriggerReleaseMemory),
@@ -6043,6 +6046,7 @@ impl SymId {
             "GlRenderVertexData" => Some(Self::GlRenderVertexData),
             "GlRenderVertexStreamData" => Some(Self::GlRenderVertexStreamData),
             "FullDynamicLighting" => Some(Self::FullDynamicLighting),
+            "LightManagerGetLensFlareLights" => Some(Self::LightManagerGetLensFlareLights),
             "AurPartTriggerCreate" => Some(Self::AurPartTriggerCreate),
             "AurPartTriggerDelete" => Some(Self::AurPartTriggerDelete),
             "AurPartTriggerReleaseMemory" => Some(Self::AurPartTriggerReleaseMemory),
@@ -18129,6 +18133,10 @@ pub mod views {
         pub unsafe fn set_area_diffuse(&self, val_ptr: isize) {
             unsafe { core::ptr::write_unaligned((self.ptr + crate::engine::builds::offset(super::LayoutId::LmAreaDiffuse)) as *mut isize, val_ptr) };
         }
+        #[inline]
+        pub unsafe fn light_manager_get_lens_flare_lights(&self) -> Option<isize> {
+            super::fns::light_manager_get_lens_flare_lights().map(|f| unsafe { f(self.ptr) })
+        }
     }
 
     #[repr(transparent)]
@@ -23231,6 +23239,12 @@ pub mod fns {
         let p = crate::engine::symbols::resolve_sym(super::SymId::GlRenderVertexStreamData);
         if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), GlRenderVertexStreamDataFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
     }
+    pub type LightManagerGetLensFlareLightsFn = unsafe extern "C" fn(isize) -> isize;
+    #[inline]
+    pub fn light_manager_get_lens_flare_lights() -> Option<LightManagerGetLensFlareLightsFn> {
+        let p = crate::engine::symbols::resolve_sym(super::SymId::LightManagerGetLensFlareLights);
+        if p == 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), LightManagerGetLensFlareLightsFn>(core::ptr::with_exposed_provenance::<()>(p as usize)) }) }
+    }
     pub type AurPartTriggerCreateFn = unsafe extern "C" fn(isize, isize, i32, i32, isize, isize) -> isize;
     #[inline]
     pub fn aur_part_trigger_create() -> Option<AurPartTriggerCreateFn> {
@@ -27270,6 +27284,13 @@ impl crate::runtime::hooks::HookManager {
     }
     pub unsafe fn chain_gl_render_vertex_stream_data(&mut self, handler: fns::GlRenderVertexStreamDataFn, priority: i32) -> *mut fns::GlRenderVertexStreamDataFn {
         self.chain_sym(SymId::GlRenderVertexStreamData, handler as *const () as usize as isize, priority) as *mut fns::GlRenderVertexStreamDataFn
+    }
+    pub unsafe fn install_light_manager_get_lens_flare_lights(&mut self, handler: fns::LightManagerGetLensFlareLightsFn) -> Option<fns::LightManagerGetLensFlareLightsFn> {
+        let t = self.install_sym(SymId::LightManagerGetLensFlareLights, handler as *const () as usize as isize);
+        if t <= 0 { None } else { Some(unsafe { core::mem::transmute::<*const (), fns::LightManagerGetLensFlareLightsFn>(core::ptr::with_exposed_provenance::<()>(t as usize)) }) }
+    }
+    pub unsafe fn chain_light_manager_get_lens_flare_lights(&mut self, handler: fns::LightManagerGetLensFlareLightsFn, priority: i32) -> *mut fns::LightManagerGetLensFlareLightsFn {
+        self.chain_sym(SymId::LightManagerGetLensFlareLights, handler as *const () as usize as isize, priority) as *mut fns::LightManagerGetLensFlareLightsFn
     }
     pub unsafe fn install_aur_part_trigger_create(&mut self, handler: fns::AurPartTriggerCreateFn) -> Option<fns::AurPartTriggerCreateFn> {
         let t = self.install_sym(SymId::AurPartTriggerCreate, handler as *const () as usize as isize);

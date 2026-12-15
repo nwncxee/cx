@@ -332,6 +332,7 @@ its own, and *no CX* is an uninstall."
 |---|---|---|---|---|---|---|---|
 | general.commands | Enable chat commands | T | off | U | L | — | Lets `/grass`, `/shadow` and the other CX commands work in chat. Off, they go to the server like any other text — some servers use the same names. `/settings` always works. |
 | general.hookdebug / pin / resizeat / frametimes / steplog | — | T, S | as declared | C | R, `frametimes` and `steplog` L | — | funchook trace, main-thread affinity, the timed window resize, the per-frame time list in the log, and the step guard's refusals and player position in the log |
+| halos.enabled | Light halos | T | on | U | L | — | Group `halos` (104), shared under General » General. Shows glowing halos and lens flares around torches and bright lights. Turn off to disable light halos in both Alloy and the stock OpenGL renderer. |
 
 cx.log is always written: no setting turns it off, and a key an older CX wrote for that is dropped when cx.cfg is read.
 
@@ -927,7 +928,7 @@ so it adds no submenu content.
 | lightmap.gi | Baked indirect bounce | S | 0–1 step 0.05 · 0.35 | A | L | — | Strength of baked 1-bounce indirect fill and static crevice occlusion in shadowed areas. 0 is direct static lighting only; a change re-bakes the area. |
 | lightmap.movers | Creature shadows from baked lights | T | on | A | L | — | A creature standing under a baked light casts its shadow on the baked surface. Off is cheaper. |
 | lightmap.vram / window / near / tiers / hold / movertaps / disk | — | T, S | as declared | C | L | — | the page pool's memory budget, the baked radius round the player, the density tiers, the loading hold, the creature-shadow diagnostic, the chart cache size |
-| effects.halos | Light halos | S | 0–4 step 0.1 · 1 | U | L | — | Brightness of the glow around the lights that flare in vanilla. 1 is vanilla's; 0 draws no halos. Ladders on `quality.effects`. |
+| effects.halos | Light halo brightness | S | 0–4 step 0.1 · 1 | U | L | — | Brightness of the glow around the lights that flare in Alloy. 1 is vanilla's; 0 draws no halos. Parents on `halos.enabled` and ladders on `quality.effects`. |
 | effects.sky / beams / halosize / haloviz | — | T, S | as declared | C | L | — | the sky dome, the light shafts, the halo's size as a multiple of vanilla's flare, the halo visualiser |
 | lighttrace.enabled | Trace every area-light change to cx.log | T | off | **C** | L | — | cfg-only diagnostic for area builders: every light, direction and fog packet the server sends, every day/night state change and transition, the lightning flash, and once a second the colours the engine applied to the area's sun next to the ones Alloy rendered -- all under the `[lighttrace]` prefix. Off costs nothing per frame. |
 

@@ -202,6 +202,7 @@ global using unsafe ComputeStaticLightingFn = delegate* unmanaged<nint, void>;
 global using unsafe RenderDrawBucketFn = delegate* unmanaged<nint, int, void>;
 global using unsafe GlRenderVertexDataFn = delegate* unmanaged<nint, uint, uint, uint, uint, void>;
 global using unsafe GlRenderVertexStreamDataFn = delegate* unmanaged<nint, uint, uint, uint, void>;
+global using unsafe LightManagerGetLensFlareLightsFn = delegate* unmanaged<nint, nint>;
 global using unsafe AurPartTriggerCreateFn = delegate* unmanaged<nint, nint, int, int, nint, nint, nint>;
 global using unsafe AurPartTriggerDeleteFn = delegate* unmanaged<nint, nint, void>;
 global using unsafe AurPartTriggerReleaseMemoryFn = delegate* unmanaged<nint, void>;
@@ -3971,6 +3972,8 @@ public readonly unsafe partial struct LightManager(IntPtr ptr)
     public bool IsNull => Ptr == IntPtr.Zero;
     /// <inheritdoc cref="EngineLayout.LmAreaDiffuse"/>
     public ref PartLight AreaDiffuse => ref *(PartLight*)(Ptr + EngineLayout.LmAreaDiffuse);
+    /// <inheritdoc cref="SymbolMap.LightManagerGetLensFlareLights"/>
+    public IntPtr LightManagerGetLensFlareLights() => EngineFn.LightManagerGetLensFlareLights(Ptr);
 }
 
 /// <summary>Typed view of an engine <c>LookAtAnimation*</c>.</summary>
@@ -5999,6 +6002,10 @@ public static unsafe class EngineFn
     private static bool _GlRenderVertexStreamDataDone;
     /// <inheritdoc cref="SymbolMap.GlRenderVertexStreamData"/>
     public static GlRenderVertexStreamDataFn GlRenderVertexStreamData => (GlRenderVertexStreamDataFn)(_GlRenderVertexStreamDataDone ? _GlRenderVertexStreamData : Resolve(ref _GlRenderVertexStreamData, ref _GlRenderVertexStreamDataDone, SymbolMap.GlRenderVertexStreamData));
+    private static IntPtr _LightManagerGetLensFlareLights;
+    private static bool _LightManagerGetLensFlareLightsDone;
+    /// <inheritdoc cref="SymbolMap.LightManagerGetLensFlareLights"/>
+    public static LightManagerGetLensFlareLightsFn LightManagerGetLensFlareLights => (LightManagerGetLensFlareLightsFn)(_LightManagerGetLensFlareLightsDone ? _LightManagerGetLensFlareLights : Resolve(ref _LightManagerGetLensFlareLights, ref _LightManagerGetLensFlareLightsDone, SymbolMap.LightManagerGetLensFlareLights));
     private static IntPtr _AurPartTriggerCreate;
     private static bool _AurPartTriggerCreateDone;
     /// <inheritdoc cref="SymbolMap.AurPartTriggerCreate"/>
@@ -8988,6 +8995,12 @@ public static unsafe class EngineHooks
     /// <summary>Chains onto <see cref="SymbolMap.GlRenderVertexStreamData"/>; returns the slot holding the next layer, or null.</summary>
     public static GlRenderVertexStreamDataFn* ChainGlRenderVertexStreamData(this HookService h, GlRenderVertexStreamDataFn handler, int priority) =>
         (GlRenderVertexStreamDataFn*)h.Chain(SymbolMap.GlRenderVertexStreamData, (IntPtr)handler, priority);
+    /// <summary>Hooks <see cref="SymbolMap.LightManagerGetLensFlareLights"/>; returns the original, or null.</summary>
+    public static LightManagerGetLensFlareLightsFn InstallLightManagerGetLensFlareLights(this HookService h, LightManagerGetLensFlareLightsFn handler) =>
+        (LightManagerGetLensFlareLightsFn)h.Install(SymbolMap.LightManagerGetLensFlareLights, (IntPtr)handler);
+    /// <summary>Chains onto <see cref="SymbolMap.LightManagerGetLensFlareLights"/>; returns the slot holding the next layer, or null.</summary>
+    public static LightManagerGetLensFlareLightsFn* ChainLightManagerGetLensFlareLights(this HookService h, LightManagerGetLensFlareLightsFn handler, int priority) =>
+        (LightManagerGetLensFlareLightsFn*)h.Chain(SymbolMap.LightManagerGetLensFlareLights, (IntPtr)handler, priority);
     /// <summary>Hooks <see cref="SymbolMap.AurPartTriggerCreate"/>; returns the original, or null.</summary>
     public static AurPartTriggerCreateFn InstallAurPartTriggerCreate(this HookService h, AurPartTriggerCreateFn handler) =>
         (AurPartTriggerCreateFn)h.Install(SymbolMap.AurPartTriggerCreate, (IntPtr)handler);

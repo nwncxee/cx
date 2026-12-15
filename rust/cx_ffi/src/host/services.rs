@@ -17,6 +17,10 @@ use cx_host::runtime::log::{LogSink, global_always, global_info};
 use cx_host::runtime::service::init_single_service;
 use cx_host::services::world::area_settings::{AreaEnterCb, AreaSettingsRustService};
 use cx_host::services::world::day_night::DayNightRustService;
+use cx_host::services::world::halos::{
+    HalosRustService, is_armed as halos_is_armed, is_enabled as halos_is_enabled,
+    set_enabled as halos_set_enabled,
+};
 use cx_host::services::hotkeys::handshake::{
     HotkeyHandshakeRustService, LoginAcceptedCb, set_abuse_contact, set_accepted_callback,
 };
@@ -589,6 +593,29 @@ pub unsafe extern "C" fn cxrs_update_parse_manifest(
     unsafe { copy_out(&packed, out_packed, cap, core::ptr::null_mut()) as isize }
 }
 
+// ---- Light Halos ----
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_halos_init(hooks: *mut HookManager, frames: *mut FrameHost) -> u8 {
+    let mut svc = HalosRustService;
+    unsafe { init_rust_service(&mut svc, hooks, frames) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_halos_set_enabled(enabled: u8) {
+    halos_set_enabled(enabled != 0);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_halos_is_enabled() -> u8 {
+    u8::from(halos_is_enabled())
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn cxrs_halos_is_armed() -> u8 {
+    u8::from(halos_is_armed())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -754,5 +781,19 @@ mod tests {
             assert!(need > 0);
             assert_eq!(cxrs_update_parse_manifest(b"bad".as_ptr(), 3, core::ptr::null_mut(), 0), -1);
         }
+    }
+
+    #[test]
+    fn services_ffi_halos_is_null_safe_and_miri_clean() {
+        let prev = cxrs_halos_is_enabled();
+        unsafe {
+            assert_eq!(cxrs_halos_init(core::ptr::null_mut(), core::ptr::null_mut()), 0);
+        }
+        cxrs_halos_set_enabled(0);
+        assert_eq!(cxrs_halos_is_enabled(), 0);
+        cxrs_halos_set_enabled(1);
+        assert_eq!(cxrs_halos_is_enabled(), 1);
+        let _ = cxrs_halos_is_armed();
+        cxrs_halos_set_enabled(prev);
     }
 }
