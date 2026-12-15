@@ -114,10 +114,18 @@ internal static unsafe class NuiWindows
 
     /// <summary>True when <paramref name="win"/> draws engine chrome (title bar, border or body fill) before its first content clip.</summary>
     internal static bool HasChrome(byte* mem, ulong allocated, NkWindow win)
+        => HasChrome(mem, allocated, win, out _);
+
+    /// <summary>True when <paramref name="win"/> draws engine chrome before its first content clip; <paramref name="chromeBottom"/>
+    /// is the lowest bottom edge (<c>y + h</c>) of filled-rect and image chrome commands seen before that clip, or
+    /// <see cref="float.NaN"/> when none carried bounds. For a collapsed (<c>NK_WINDOW_MINIMIZED</c>) window, only the title bar
+    /// draws before the clip, so <paramref name="chromeBottom"/> gives the collapsed bar's bottom edge.</summary>
+    internal static bool HasChrome(byte* mem, ulong allocated, NkWindow win, out float chromeBottom)
     {
+        chromeBottom = float.NaN;
         ulong end = Math.Min(win.BufEnd, allocated);
         if (end <= win.BufBegin) return false;
-        return FindChromeEnd(new NkQueue(mem), win, end, out _);
+        return FindChromeEnd(new NkQueue(mem), win, end, out _, out chromeBottom);
     }
 
     /// <summary>Effective chrome opacity for a framed window's exterior drop shadow. Returns 0 when server policy hides chrome
@@ -350,8 +358,12 @@ internal static unsafe class NuiWindows
     /// rectangle once more. A window with no such commands before its first scissor (no title bar, border or fill) has no chrome, and what
     /// follows is the server's. The chrome ends at that content fill, or at the scissor when no fill follows it.</summary>
     private static bool FindChromeEnd(NkQueue queue, NkWindow win, ulong end, out ulong at)
+        => FindChromeEnd(queue, win, end, out at, out _);
+
+    private static bool FindChromeEnd(NkQueue queue, NkWindow win, ulong end, out ulong at, out float chromeBottom)
     {
         at = 0;
+        chromeBottom = float.NaN;
         ulong off = win.BufBegin;
         NkCommand cmd = queue.Begin(win);
         bool drawn = false;
@@ -370,6 +382,24 @@ internal static unsafe class NuiWindows
                     if (fill.X == clip.X && fill.Y == clip.Y && fill.W == clip.W && fill.H == clip.H) at = next;
                 }
                 return true;
+            }
+            if (type == CmdRectFilled)
+            {
+                var fill = new NkCommandRectFilled(cmd.Ptr);
+                if (fill.W > 0 && fill.H > 0)
+                {
+                    float bottom = fill.Y + fill.H;
+                    if (float.IsNaN(chromeBottom) || bottom > chromeBottom) chromeBottom = bottom;
+                }
+            }
+            else if (type == CmdImage)
+            {
+                var img = new NkCommandImage(cmd.Ptr);
+                if (img.W > 0 && img.H > 0)
+                {
+                    float bottom = img.Y + img.H;
+                    if (float.IsNaN(chromeBottom) || bottom > chromeBottom) chromeBottom = bottom;
+                }
             }
             drawn = true;
             if (next <= off) break;
@@ -459,6 +489,24 @@ internal static unsafe class NuiWindows
                 wnd.BufBegin = 0; wnd.BufEnd = 3 * S;
                 check.Expect(!HasChrome(mem, 8 * S, wnd), "HasChrome returns false for a borderless window starting at a clip");
                 check.Expect(ScaleWindow(mem, 8 * S, (IntPtr)win, 1f, 0f) == 0 && AlphaAt(q, 1, 0x1a) == 255, "a transparent window starts at a clip: its first fill is the server's, even at the window's size");
+
+                // Collapsed header chrome extent tracks the lowest filled-rect / 9-slice image before the first clip.
+                Array.Clear(q);
+                Head(q, 0, 17); Box(q, 0, 0x10, 100, 200, 300, 6);
+                Head(q, 1, 17); Box(q, 1, 0x10, 100, 206, 300, 14);
+                Head(q, 2, 17); Box(q, 2, 0x10, 100, 220, 300, 6);
+                Head(q, 3, 16);
+                Head(q, 4, 1);
+                wnd.BufBegin = 0; wnd.BufEnd = 5 * S;
+                check.Expect(HasChrome(mem, 8 * S, wnd, out float bottom) && bottom == 226f,
+                    $"HasChrome reports 9-slice header bottom before first clip (got {bottom})");
+                // Text-only commands before the clip leave chromeBottom as NaN.
+                Array.Clear(q);
+                Head(q, 0, 16);
+                Head(q, 1, 1);
+                wnd.BufBegin = 0; wnd.BufEnd = 2 * S;
+                check.Expect(HasChrome(mem, 8 * S, wnd, out float noBox) && float.IsNaN(noBox),
+                    "HasChrome leaves chromeBottom NaN when no filled rect or image precedes the clip");
 
                 // Player nui.opacity scales chrome alpha via AnyKeys() even without server policy keys.
                 float savedOpacity = CX.Services.Nui.NuiKnobs.WindowOpacity.V;

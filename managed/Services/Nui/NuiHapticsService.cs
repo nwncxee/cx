@@ -24,6 +24,8 @@ internal static unsafe class NuiHapticsService
 
     /// <summary><c>NK_WINDOW_HIDDEN | NK_WINDOW_CLOSED</c>, matching <c>cx_core::nui_hit::WIN_OUT_OF_PLAY</c>.</summary>
     private const uint WinOutOfPlay = 0x4400;   // not-an-offset: nk_window_flags
+    /// <summary><c>NK_WINDOW_MINIMIZED</c>: collapsed to its title bar while <c>win.Bounds</c> retains the uncollapsed height.</summary>
+    private const uint WinMinimized = 0x10000;  // not-an-offset: nk_window_flags NK_WINDOW_MINIMIZED
     private const int MaxWalk = 256;
     private const int MaxTracked = 64;
     private const int WarmupFrames = 3;
@@ -178,11 +180,17 @@ internal static unsafe class NuiHapticsService
             if (wantShadows && _s.FramedCount < MaxTracked)
             {
                 float bx = win.Bounds[0], by = win.Bounds[1], bw = win.Bounds[2], bh = win.Bounds[3];
-                if (ShadowBounds(bx, by, bw, bh) && NuiWindows.HasChrome(mem, allocated, win))
+                bool minimized = (win.Flags & WinMinimized) != 0;
+                if ((minimized || ShadowBounds(bx, by, bw, bh))
+                    && NuiWindows.HasChrome(mem, allocated, win, out float chromeBottom))
                 {
-                    float alpha = NuiWindows.ShadowAlpha(win, hash, now);
-                    if (alpha > 0.05f)
-                        _s.Framed[_s.FramedCount++] = new FramedRect { X = bx, Y = by, W = bw, H = bh, Alpha = alpha };
+                    if (minimized) bh = chromeBottom - by;
+                    if (ShadowBounds(bx, by, bw, bh))
+                    {
+                        float alpha = NuiWindows.ShadowAlpha(win, hash, now);
+                        if (alpha > 0.05f)
+                            _s.Framed[_s.FramedCount++] = new FramedRect { X = bx, Y = by, W = bw, H = bh, Alpha = alpha };
+                    }
                 }
             }
         }
@@ -519,6 +527,46 @@ internal static unsafe class NuiHapticsService
                 SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
                 check.Expect(soundCount == 3, "nui.sounds=false silences window close sound");
                 NuiKnobs.NuiSounds.SetTransient(true);
+
+                // Collapsed (NK_WINDOW_MINIMIZED) window shrinks its shadow to the drawn title bar height
+                // instead of retaining the uncollapsed win.Bounds height, and does not emit open/close sounds.
+                var queue = new NkQueue(mem);
+                var hdrFill = new NkCommandRectFilled(queue.Begin(w1).Ptr);
+                hdrFill.X = 50; hdrFill.Y = 60; hdrFill.W = 240; hdrFill.H = 26;
+                w1.Flags = WinMinimized;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                check.Expect(_s.FramedCount == 1 && _s.Framed[0].X == 50f && _s.Framed[0].Y == 60f
+                    && _s.Framed[0].W == 240f && _s.Framed[0].H == 26f,
+                    $"collapsed framed window shadows only its title bar (got count={_s.FramedCount}, h={(_s.FramedCount > 0 ? _s.Framed[0].H : -1f)})");
+                check.Expect(soundCount == 3, "collapsing a window does not emit open/close sounds");
+
+                // Collapsed 9-slice image header uses the bottommost slice before the first scissor.
+                WriteCmd(q, 5, 17, 6);
+                WriteCmd(q, 6, 17, 7);
+                WriteCmd(q, 7, 1, 8);
+                w1.BufBegin = 5 * CmdSlot; w1.BufEnd = 8 * CmdSlot;
+                NkCommand img0Cmd = queue.Begin(w1);
+                var img0 = new NkCommandImage(img0Cmd.Ptr);
+                img0.X = 50; img0.Y = 60; img0.W = 240; img0.H = 8;
+                var img1 = new NkCommandImage(queue.After(img0Cmd).Ptr);
+                img1.X = 50; img1.Y = 68; img1.W = 240; img1.H = 20;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                check.Expect(_s.FramedCount == 1 && _s.Framed[0].H == 28f,
+                    $"collapsed 9-slice header shadows to bottommost image slice (got count={_s.FramedCount}, h={(_s.FramedCount > 0 ? _s.Framed[0].H : -1f)})");
+
+                // Collapsed window with no header rect/image before the clip gets no shadow rather than full bounds.
+                WriteCmd(q, 5, 16, 6);
+                WriteCmd(q, 6, 1, 7);
+                w1.BufBegin = 5 * CmdSlot; w1.BufEnd = 7 * CmdSlot;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                check.Expect(_s.FramedCount == 0, "collapsed window without header rect/image emits no full-height shadow");
+
+                // Uncollapsing restores the full window shadow without emitting a reopen sound.
+                w1.BufBegin = 0; w1.BufEnd = 3 * CmdSlot;
+                w1.Flags = 0;
+                SnapshotContext(ctxBuf, trackSounds: true, fakeNow);
+                check.Expect(_s.FramedCount == 1 && _s.Framed[0].H == 180f && soundCount == 3,
+                    $"uncollapsing restores full window shadow height (got count={_s.FramedCount}, h={(_s.FramedCount > 0 ? _s.Framed[0].H : -1f)})");
             }
 
             // 2. Press feedback state machine & sound gating.
