@@ -484,10 +484,18 @@ internal static unsafe partial class LightmapBake
         _loadArmed = true; EndWalk();
         check.Expect(_closed, "a lightless area never closes its static set on the first walk past LoadArea");
         check.Expect(SetHash == 0 && _setN == 0, "a lightless close armed the bake");
+        check.Expect(!MeshChart.HasRoom(), "a closed empty set still accepts draw-time chart jobs");
+        _edgePending = true;
+        check.Expect(MeshChart.HasRoom(), "the previous empty set blocked the next area's first chart");
+        _edgePending = false;
+        SetHash = 1;
+        check.Expect(MeshChart.HasRoom(), "a closed lit set blocked its charts");
+        SetHash = 0;
         check.Expect(BaselineIn, "a closed lightless set does not release the hold");
         // ...and a light still blending its animation in holds the close open, up to the ceiling
         Reopen(); _stN = 0; CensusUnsettled = 1; _walks = 1; EndWalk();
         check.Expect(!_closed, "a static light still blending did not hold the close open");
+        check.Expect(MeshChart.HasRoom(), "a reopened set cannot seed the light census");
         _walks = BlendCeiling; EndWalk();
         check.Expect(_closed, "the blend wait has no ceiling: one stuck blend would hold the loading screen to its cap");
         check.Expect(!BaselineReady(false, true) && !BaselineReady(true, false) && BaselineReady(true, true),

@@ -169,6 +169,7 @@ internal static partial class DbInputs
     {
         if (SceneDb.LitDynamic[lit]) return false;
         int lp = SceneDb.LitPart[lit];
+        if (SceneDb.LitTile[lit].IsNull && TransientLightOwner(SceneDb.LitObj[lit], lp)) return false;
         return lp < 0 || !SceneDb.Parts.LiveAt(lp) || !HasAnimatedLight(lp) && DbAnim.Settled(SceneDb.PartObj[lp]);
     }
 
@@ -227,30 +228,34 @@ internal static partial class DbInputs
     }
 
     /// <summary>The bake's static verdict for an object light: any
-    /// light present at the close that is not carried by a creature (directly or via attachment) and that no
+    /// light present at the close that belongs to neither a creature nor an effect and that no
     /// multi-key track drives, once its object's runs have settled -- a placeable's lamp included, Static flag or not.</summary>
     private static bool ObjLitStatic(int p)
     {
         DbId o = SceneDb.PartObj[p];
-        if (!SceneDb.Objects.Valid(o) || CarriedByCreature(o)) return false;
+        if (TransientLightOwner(o, p)) return false;
         return !HasAnimatedLight(p) && DbAnim.Settled(o);
     }
 
-    /// <summary>True when <paramref name="o"/> or any attachment ancestor up to <see cref="MaxAttachHops"/> hops is a creature.</summary>
-    private static bool CarriedByCreature(DbId o)
+    /// <summary>An effect can sit still for its entire life. A spell or a light carried through
+    /// another model stays live even at rest. Incomplete attachment chains are not proof of a fixed source.</summary>
+    internal static bool TransientLightOwner(DbId o, int part)
     {
+        const byte live = HitTest.ClassEffect | HitTest.ClassCharacter;
+        if (part >= 0 && SceneDb.Parts.LiveAt(part) && SceneDb.PartModel[part] is { } partModel
+            && (partModel.Classification & live) != 0) return true;
         DbId cur = o;
         for (int hop = 0; hop <= MaxAttachHops && SceneDb.Objects.Valid(cur); hop++)
         {
             int i = cur.Index;
-            if ((SceneDb.ObjFlags[i] & ObjFlag.Creature) != 0
-                || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0)
+            if ((SceneDb.ObjFlags[i] & (ObjFlag.Creature | ObjFlag.Gui | ObjFlag.Sky)) != 0
+                || (SceneDb.ObjSeamFlags[i] & (uint)SeamFlag.Character) != 0
+                || (SceneDb.ObjModel[i] is { } model && (model.Classification & live) != 0))
                 return true;
-            DbId next = SceneDb.ObjAttachTo[i];
-            if (next.IsNull || next.Value == cur.Value) break;
-            cur = next;
+            cur = SceneDb.ObjAttachTo[i];
+            if (cur.IsNull) return false;
         }
-        return false;
+        return true;
     }
 
     /// <summary>Is this light's record ambient-only? The <see cref="SceneDb.Lights"/> table states it; a

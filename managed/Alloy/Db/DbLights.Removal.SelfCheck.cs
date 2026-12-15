@@ -145,6 +145,15 @@ internal static partial class DbLights
                          "a light attached to a SeamFlag.Character object is dynamic, not static");
             check.Expect(TryLightForPart(pPlc.Index, out DbLight lPlc) && lPlc.Static,
                          "a settled light attached to a placeable remains static");
+            var effect = StaticLightModel();
+            effect.Classification = HitTest.ClassEffect;
+            SceneDb.ObjModel[placeable.Index] = effect;
+            check.Expect(TryLightForPart(pPlc.Index, out lPlc) && !lPlc.Static,
+                         "a stationary effect parent keeps the attached lamp live");
+            SceneDb.ObjModel[placeable.Index] = null;
+            SceneDb.PartModel[pPlc.Index] = effect;
+            check.Expect(TryLightForPart(pPlc.Index, out lPlc) && !lPlc.Static,
+                         "a spell model carried by a settled placeable stays live");
         }
         finally
         {

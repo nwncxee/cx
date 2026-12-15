@@ -1305,6 +1305,7 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class BatchCacheSlot
     {
         public bool Valid, FullAreaStatic, UseDynFastRoute;
+        public bool NoStaticLights;
         public uint SceneVal;
         public bool Lighting, UnlitByHandle, Capturing, Planar, SceneEnv;
         public bool OitOrderFree, OitDedupes, PrepassFeat, BlendDepth, BakeEnabled, ChartArmed, LodOn;
@@ -1429,6 +1430,7 @@ public sealed unsafe partial class AlloyRenderer
             || c.PrepassFeat != _prepassFeat || c.BlendDepth != _blendDepth || c.Ghost != Renderer.Ghost.V
             || c.Prepass != _depthPrepass || c.DepthEqual != _depthEqual
             || c.BakeEnabled != LightmapBake.Enabled
+            || c.NoStaticLights != LightmapBake.NoStaticLights
             || c.ChartArmed != MeshChart.Armed || c.ChartDone != MeshChart.Done || MeshChart.InFlight != 0
             || c.LodOn != MeshLod.On || c.LodEpoch != MeshArena.LodEpoch
             || (!c.FullAreaStatic && (c.LodScale != _lodScale
@@ -2217,6 +2219,7 @@ public sealed unsafe partial class AlloyRenderer
             cacheSlot.DepthEqual = _depthEqual;
             cacheSlot.BakeEnabled = LightmapBake.Enabled;
             cacheSlot.ChartArmed = chartArmed;
+            cacheSlot.NoStaticLights = LightmapBake.NoStaticLights;
             cacheSlot.ChartDone = MeshChart.Done;
             cacheSlot.LodEpoch = MeshArena.LodEpoch;
             cacheSlot.LodOn = lodOn;

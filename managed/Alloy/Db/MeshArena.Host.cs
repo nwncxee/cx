@@ -133,6 +133,22 @@ public static unsafe partial class MeshArena
         }
     }
 
+    /// <summary>Let a later light census re-offer a mesh whose chart became unnecessary.
+    /// A recycled range or a chart's own output must keep its current owner's marks.</summary>
+    internal static void ReturnBakeOffer(int range, ulong signature)
+    {
+        lock (_gate)
+        {
+            if (!Alive(range)) return;
+            ref Range r = ref _ranges[range];
+            if (r.Charted || !r.Offered
+                || Sig(cxrs_arena_book_content(_book, range), cxrs_arena_book_gen(_book, range)) != signature) return;
+            r.Offered = false;
+            if (IsOfferable(in r))
+                System.Threading.Volatile.Write(ref _offer.UnofferedCount, _offer.UnofferedCount + 1);
+        }
+    }
+
     /// <summary>Every offer mark goes back. The mark means "this range is the charter's already", which a world
     /// edge undoes: <see cref="CX.Alloy.MeshChart.Revoke"/> drops every chart entry, so a range that kept its mark
     /// would never be offered again and the next area would never chart. A CHARTED range keeps its mark -- it is

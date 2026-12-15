@@ -45,6 +45,7 @@ internal static partial class DbSelfCheck
             check.Expect(BBox(), "ComputePartBBox: the geometry through the part's own pose with all three corners rounded to 0.001, zeroed only for a part with no faces -- never for one that does not render");
             check.Expect(Ranges(), "part ranges: a freed chunk is reused by the next tree of its size class, and a tree past the table is a counted refusal");
             check.Expect(ArenaDedup(), "mesh arena: two objects over one mesh are ONE range with two references, and the last release frees it at the frame edge");
+            check.Expect(ChartRetry(), "an aborted chart can be retried only by the original mesh");
             check.Expect(ArenaReuse(), "mesh arena: a freed range's place -- its vertices and its index run -- is handed to the next mesh that fits, and no other range moves");
             check.Expect(ArenaStreams(), "mesh arena: the packed tangent and paint words round-trip, sit last in both formats, and land at the locations the lit vertex stage declares");
             check.Expect(ArenaStreamIdentity(), "mesh arena: two meshes that differ only in their tangent frame or their paint are different content, so they get ranges of their own");
@@ -704,6 +705,33 @@ internal static partial class DbSelfCheck
         if (bare >= 0) MeshArena.Release(bare);
         MeshArena.FrameEdgeForCheck();
         return ok;
+    }
+
+    private static bool ChartRetry()
+    {
+        Reset();
+        int r = MeshArena.Acquire(Quad("retry"));
+        if (r < 0) return false;
+        try
+        {
+            if (!MeshArena.HostMeshSize(r, out _, out _, out ulong content, out uint gen, out _)) return false;
+            ulong sig = MeshArena.Sig(content, gen);
+            int cursor = 0;
+            MeshArena.WantBake(r);
+            MeshArena.MarkOffered(r);
+            MeshArena.ReturnBakeOffer(r, sig ^ 1UL);
+            if (MeshArena.NextOfferable(ref cursor) != -1) return false;
+            MeshArena.ReturnBakeOffer(r, sig);
+            MeshArena.ReturnBakeOffer(r, sig);
+            if (MeshArena.NextOfferable(ref cursor) != r) return false;
+            MeshArena.MarkOffered(r);
+            return MeshArena.NextOfferable(ref cursor) == -1;
+        }
+        finally
+        {
+            MeshArena.Release(r);
+            MeshArena.FrameEdgeForCheck();
+        }
     }
 
     /// <summary>The packed words are part of the arena's CONTENT identity, so a mesh that differs only in

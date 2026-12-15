@@ -199,19 +199,19 @@ internal static unsafe partial class LightmapBake
                                   bool isStatic, out int setIndex)
     {
         setIndex = -1;
-        ulong key = Mix(Mix(Mix(Mix(FnvOffset, Q(pos.X, 0.05f)), Q(pos.Y, 0.05f)), Q(pos.Z, 0.05f)), Q(adjR, 0.05f));
-        if (ambient) { CensusDynamic++; return false; }
+        // A live spell can share a lamp's position and radius. Look up a shared bake
+        // key only after the caller has certified this particular light as static.
+        if (ambient || !isStatic) { CensusDynamic++; return false; }
         // CX-120: a STATIC light is lit from a baked page and from nowhere else -- the live loop passes over
         // it on purpose. Calling one static where no page can ever exist is therefore the same as switching
         // it off: nothing enrols, so no rect is ever minted (see LightmapBake.Hold's NoRectSource). Every
         // light stays dynamic until the arena ranges are charted, which is what keeps the tiles lit
         // meanwhile. Self-retiring: the first chart offered ends it.
         if (!Produces) { CensusDynamic++; return false; }
-        if (!_closed && _seen.ContainsKey(key)) { CensusStatic++; setIndex = SetIndexOf(id, pos, adjR); return true; }
         if (_closed)
         {
-            // only a static light near its OWN entry is baked; one stacked on another's key never was
-            if (isStatic && _seenPtr.TryGetValue(id, out int at) && Near(_stPosR[at], pos, adjR))
+            // Only a light near its own entry was baked.
+            if (_seenPtr.TryGetValue(id, out int at) && Near(_stPosR[at], pos, adjR))
             {
                 Drifted(id, at, pos, adjR, color);
                 CensusStatic++; setIndex = SetIndexOf(id, pos, adjR); return true;
@@ -219,7 +219,8 @@ internal static unsafe partial class LightmapBake
             CensusDynamic++;
             return false;
         }
-        if (!isStatic) { CensusDynamic++; return false; }
+        ulong key = Mix(Mix(Mix(Mix(FnvOffset, Q(pos.X, 0.05f)), Q(pos.Y, 0.05f)), Q(pos.Z, 0.05f)), Q(adjR, 0.05f));
+        if (_seen.ContainsKey(key)) { CensusStatic++; setIndex = SetIndexOf(id, pos, adjR); return true; }
         CensusStatic++;
         if (_stN == _stPosR.Length)
         {
