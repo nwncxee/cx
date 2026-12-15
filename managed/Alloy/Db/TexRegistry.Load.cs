@@ -100,6 +100,8 @@ internal static unsafe partial class TexRegistry
         /// reflectivity on. <see cref="TxiNamesEnvMap"/>.</summary>
         public bool EnvMap;
         public long Bytes;
+        /// <summary>Retained CPU memory bytes (native + managed) charged against the output queue backpressure cap.</summary>
+        public long QueueBytes;
         public string? Why;
         /// <summary>Failure was transient (e.g. NWSync SQLITE_BUSY) and should retry rather than sticking on the white stand-in.</summary>
         public bool Retry;
@@ -601,7 +603,7 @@ internal static unsafe partial class TexRegistry
         j.Slot = i; j.Gen = gen; j.Revision = rev; j.Resref = resref; j.Kind = kind;
         j.Loc = default; j.TxiLoc = default; j.RawLoc = default;
         j.Data = null; j.Chained = false; j.Cuts = cuts; j.Why = null; j.Retry = false; j.AutoRetry = false;
-        j.W = j.H = j.Levels = 0; j.Bytes = 0; j.Channels = 0;
+        j.W = j.H = j.Levels = 0; j.Bytes = 0; j.QueueBytes = 0; j.Channels = 0;
         j.Fast = fast; j.Urgent = urgent; j.Tail = false; j.Skipped = false;
         j.Pixels = null; j.FullW = 0; j.Ripple = null;
         j.GridX = 1; j.GridY = 1; j.Cycle = false; j.Fps = 1f; j.DataTexture = false; j.Punchthrough = false; j.Arturo = default;
@@ -863,7 +865,12 @@ internal static unsafe partial class TexRegistry
     private static void Recycle(Job j)
     {
         j.Revision = 0;
+        j.QueueBytes = 0;
         j.Why = null;
+        j.CovWhy = null;
+        j.BumpyShinyTarget = null;
+        j.Pixels = null;
+        j.Ripple = null;
         j.Retry = false;
         j.AutoRetry = false;
         j.Urgent = false;
@@ -909,14 +916,30 @@ internal static unsafe partial class TexRegistry
                     }
                     try { Work(j); }
                     catch (Exception e) { j.Why = $"{e.GetType().Name}: {e.Message}"; }
+                    long qBytes = QueueCharge(j);
+                    j.QueueBytes = qBytes;
                     lock (_gate)
                     {
-                        if (j.Urgent) { _urg.Out.Enqueue(j); _urg.OutBytes += j.Bytes; }
-                        else if (j.Fast) { _outFast.Enqueue(j); _outFastState.Bytes += j.Bytes; }
-                        else { _out.Enqueue(j); _outState.Bytes += j.Bytes; }
+                        if (j.Urgent) { _urg.Out.Enqueue(j); _urg.OutBytes += qBytes; }
+                        else if (j.Fast) { _outFast.Enqueue(j); _outFastState.Bytes += qBytes; }
+                        else { _out.Enqueue(j); _outState.Bytes += qBytes; }
                     }
                 }
             }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = w == 0 ? "cx-tex" : $"cx-tex-{w}" }.Start();
+    }
+
+    /// <summary>Total CPU bytes held by a queued <see cref="Job"/> (native <see cref="Job.Data"/> plus any managed
+    /// <see cref="Job.Pixels"/> sheet or <see cref="Job.Ripple"/> buffers). Used for output-queue backpressure so a
+    /// cut grid whose <see cref="Job.Bytes"/> shrinks to one cell for GPU upload throttling still charges its full
+    /// retained buffers.</summary>
+    private static long QueueCharge(Job j)
+    {
+        long nativeBytes = j.Data != null
+            ? (j.FullW > 0 && j.Pixels != null ? j.Pixels.LongLength : j.Bytes)
+            : 0;
+        long managedBytes = (j.Pixels?.LongLength ?? 0)
+            + (j.Ripple != null ? (long)j.Ripple.Src.Length + j.Ripple.Out.Length : 0);
+        return Math.Max(j.Bytes, nativeBytes + managedBytes);
     }
 
     /// <summary>The worker: read and decode. No GL, no engine memory -- everything it reads was copied for it
@@ -1343,7 +1366,7 @@ internal static unsafe partial class TexRegistry
                 if (_urg.Out.Count == 0) break;
                 j = _urg.Out.Dequeue();
                 _urg.Pending--;
-                _urg.OutBytes = Math.Max(0, _urg.OutBytes - j.Bytes);
+                _urg.OutBytes = Math.Max(0, _urg.OutBytes - j.QueueBytes);
                 wokeUrgent = true;
             }
             urgentBytes += j.Bytes;
@@ -1360,7 +1383,7 @@ internal static unsafe partial class TexRegistry
                 if (useAsync && (n > 0 || _async.Count > 0) && !vk!.HasAsyncStagingRoom(_outFast.Peek().Bytes)) break;
                 j = _outFast.Dequeue();
                 _fastPending--;
-                _outFastState.Bytes = Math.Max(0, _outFastState.Bytes - j.Bytes);
+                _outFastState.Bytes = Math.Max(0, _outFastState.Bytes - j.QueueBytes);
                 wokeFast = true;
             }
             fastBytes += j.Bytes;
@@ -1377,7 +1400,7 @@ internal static unsafe partial class TexRegistry
                 if (useAsync && (n > 0 || _async.Count > 0) && !vk!.HasAsyncStagingRoom(_out.Peek().Bytes)) break;
                 j = _out.Dequeue();
                 _pending--;
-                _outState.Bytes = Math.Max(0, _outState.Bytes - j.Bytes);
+                _outState.Bytes = Math.Max(0, _outState.Bytes - j.QueueBytes);
                 wokeFull = true;
             }
             fullBytes += j.Bytes;

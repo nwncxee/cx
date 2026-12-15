@@ -745,10 +745,44 @@ pub fn cycle(
             return if *ring_count > 0 { ring[0] } else { held };
         }
     } else {
+        let mut compacted = false;
         let mut k = 0;
-        while k < n && *ring_count < ring.len() {
-            if index_of_ring(ring, *ring_count, ok[k].id) < 0 {
-                ring[*ring_count] = ok[k].id;
+        while k < n {
+            let cand_id = ok[k].id;
+            if index_of_ring(ring, *ring_count, cand_id) < 0 {
+                if *ring_count >= ring.len() && !compacted {
+                    compacted = true;
+                    let mut w = 0usize;
+                    let mut r = 0usize;
+                    while r < *ring_count {
+                        let rid = ring[r];
+                        let mut alive = rid == held;
+                        if !alive {
+                            let mut m = 0usize;
+                            while m < n {
+                                if ok[m].id == rid {
+                                    alive = true;
+                                    break;
+                                }
+                                m += 1;
+                            }
+                        }
+                        if alive {
+                            ring[w] = rid;
+                            w += 1;
+                        }
+                        r += 1;
+                    }
+                    *ring_count = w;
+                    at = index_of_ring(ring, *ring_count, held);
+                    if at < 0 {
+                        return if *ring_count > 0 { ring[0] } else { held };
+                    }
+                }
+                if *ring_count >= ring.len() {
+                    break;
+                }
+                ring[*ring_count] = cand_id;
                 *ring_count += 1;
             }
             k += 1;
@@ -1065,5 +1099,82 @@ mod tests {
         assert_eq!(pick_nearest_hostile(&pack, 0, 3.0, 10), 0);
         // Empty list returns 0
         assert_eq!(pick_nearest_hostile(&[], 0, 30.0, 10), 0);
+    }
+
+    #[test]
+    fn cycle_compacts_departed_ids_when_ring_fills() {
+        let mut ring = [0u32; MAX_CANDIDATES];
+        let mut rc = 0usize;
+
+        // Acquire ID 1, then step through overlapping pairs [1,2]..[63,64] so the ring fills to 64.
+        let mut held = cycle(
+            &[c(1, 10.0, 5.0, true, TYPE_CREATURE, false)],
+            TargetFilter::Hostile,
+            false,
+            30.0,
+            0,
+            false,
+            &mut ring,
+            &mut rc,
+        );
+        assert_eq!(held, 1);
+        for id in 1u32..64 {
+            let pair = [
+                c(id, 10.0, 5.0, true, TYPE_CREATURE, false),
+                c(id + 1, 20.0, 5.0, true, TYPE_CREATURE, false),
+            ];
+            held = cycle(&pair, TargetFilter::Hostile, false, 30.0, held, false, &mut ring, &mut rc);
+            assert_eq!(held, id + 1);
+        }
+        assert_eq!(rc, MAX_CANDIDATES);
+
+        // With 64 held and newcomer 65 live, both forward and reverse cycling must compact departed IDs and select 65.
+        let pair_fwd = [
+            c(64, 10.0, 5.0, true, TYPE_CREATURE, false),
+            c(65, 20.0, 5.0, true, TYPE_CREATURE, false),
+        ];
+        let mut ring_rev = ring;
+        let mut rc_rev = rc;
+        assert_eq!(cycle(&pair_fwd, TargetFilter::Hostile, false, 30.0, 64, false, &mut ring, &mut rc), 65);
+        assert_eq!(&ring[..rc], &[64, 65]);
+        assert_eq!(cycle(&pair_fwd, TargetFilter::Hostile, false, 30.0, 64, true, &mut ring_rev, &mut rc_rev), 65);
+        assert_eq!(&ring_rev[..rc_rev], &[64, 65]);
+
+        // Compaction preserves the relative order of surviving live targets and anchors held even if held is no longer in ok.
+        let mut full = [0u32; MAX_CANDIDATES];
+        for i in 0..MAX_CANDIDATES {
+            full[i] = (i as u32) + 1;
+        }
+        let mut full_rc = MAX_CANDIDATES;
+        let survivors = [
+            c(10, 30.0, 5.0, true, TYPE_CREATURE, false),
+            c(30, 10.0, 5.0, true, TYPE_CREATURE, false),
+            c(64, 20.0, 5.0, true, TYPE_CREATURE, false),
+            c(65, 40.0, 5.0, true, TYPE_CREATURE, false),
+        ];
+        assert_eq!(cycle(&survivors, TargetFilter::Hostile, false, 30.0, 30, false, &mut full, &mut full_rc), 64);
+        assert_eq!(&full[..full_rc], &[10, 30, 64, 65]);
+        assert_eq!(cycle(&survivors, TargetFilter::Hostile, false, 30.0, 30, true, &mut full, &mut full_rc), 10);
+
+        // Full ring with held absent from live candidates still anchors held and selects newcomer.
+        let mut offscreen = [0u32; MAX_CANDIDATES];
+        for i in 0..MAX_CANDIDATES {
+            offscreen[i] = (i as u32) + 1;
+        }
+        let mut off_rc = MAX_CANDIDATES;
+        let only_new = [c(65, 10.0, 5.0, true, TYPE_CREATURE, false)];
+        assert_eq!(cycle(&only_new, TargetFilter::Hostile, false, 30.0, 64, false, &mut offscreen, &mut off_rc), 65);
+        assert_eq!(&offscreen[..off_rc], &[64, 65]);
+
+        // Full ring of all-live targets (smaller caller ring) terminates cleanly without panicking or looping.
+        let mut tiny = [1u32, 2u32];
+        let mut tiny_rc = 2usize;
+        let three = [
+            c(1, 10.0, 5.0, true, TYPE_CREATURE, false),
+            c(2, 20.0, 5.0, true, TYPE_CREATURE, false),
+            c(3, 30.0, 5.0, true, TYPE_CREATURE, false),
+        ];
+        assert_eq!(cycle(&three, TargetFilter::Hostile, false, 30.0, 1, false, &mut tiny, &mut tiny_rc), 2);
+        assert_eq!(&tiny[..tiny_rc], &[1, 2]);
     }
 }

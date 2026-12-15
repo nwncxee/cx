@@ -630,11 +630,13 @@ internal sealed unsafe partial class VkBackend
             else if (!p.Mips && _images.TryGet(p.Image.Value, out VkImg img)) Transition(img, VkImageLayout.TransferDstOptimal);
         }
         Flush();
+        u.Seen.Clear();
         foreach (PendingCopy p in u.Copies)
         {
             if (!p.Buffer.IsNull)
             {
                 if (!_buffers.TryGet(p.Buffer.Value, out VkBuf? b)) continue;
+                if (!u.Seen.Add(p.Buffer.Value)) { CopyOrder(_cmd); u.Seen.Clear(); u.Seen.Add(p.Buffer.Value); }
                 var region = new VkBufferCopy { srcOffset = p.SrcOffset, dstOffset = (ulong)p.DstOffset, size = p.Bytes };
                 _vkd.vkCmdCopyBuffer(_cmd, p.Src, b.Buffer, 1, &region);
                 continue;

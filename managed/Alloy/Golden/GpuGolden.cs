@@ -33,6 +33,7 @@ internal static partial class GpuGolden
         if (vk == null) { check.Skip("the device the goldens would run on was refused"); return; }
         try { Run(vk, check, log); }
         finally { vk.Dispose(); }
+        TransferOneQueueRefill(check, log);
         log.Info(check.Ok ? "GpuGolden.SelfCheck: passed" : "GpuGolden.SelfCheck: FAILED");
     }
 
