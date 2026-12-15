@@ -26,53 +26,27 @@ internal static class TileFadeRamp
 
     /// <summary>The plane maths on its own, so the SelfCheck can pin it to numbers.</summary>
     internal static bool Plane(Vector3 target, Vector3 camPos, out float nx, out float ny, out float d)
-    {
-        nx = 0f; ny = 0f; d = 0f;
-        Vector3 delta = target - camPos;
-        float len = delta.Length();
-        if (!(len > 1e-4f)) return false;
-        Vector3 u = delta / len;
-        float flat = MathF.Sqrt(u.X * u.X + u.Y * u.Y);
-        if (flat < MinHorizontal) return false;
-        float inv = 1f / flat;
-        nx = u.X * inv; ny = u.Y * inv;
-        d = -(target.X * nx + target.Y * ny);
-        return true;
-    }
+        => RustHost.P18SceneTileFadePlane(target, camPos, out nx, out ny, out d);
 
     /// <summary><c>TwoDBoxAbovePlane</c> @0x47a0b0: all FOUR corners of the XY rectangle strictly on the
     /// plane's positive side. Four and not two -- a box straddling the plane diagonally passes a
     /// min/max-only test.</summary>
     internal static bool TwoDBoxAbovePlane(float minX, float minY, float maxX, float maxY,
                                            float nx, float ny, float d)
-    {
-        float a = minX * nx, b = minY * ny, c = maxX * nx, e = maxY * ny;
-        return a + b + d > 0f && c + e + d > 0f && e + a + d > 0f && c + b + d > 0f;
-    }
+        => RustHost.P18SceneTileFadeBoxAbove(minX, minY, maxX, maxY, nx, ny, d);
 
     /// <summary>One tile's fade step: <c>HandleFadingOutBucket</c> @0x47f870 and
     /// <c>HandleFadingInBucket</c> @0x47f670, term for term. The counter moves only while it is inside the
     /// band, so it is bounded at +/-(0.1 + dt), and switching intent restarts it from 0 rather than from the
     /// other end -- which is what makes the debounce symmetric.</summary>
     internal static void Step(ref float fade, ref float acc, bool fadingOut, float dt)
-    {
-        if (fadingOut)
-        {
-            if (acc <= Hysteresis) acc = MathF.Max(acc, 0f) + dt;
-            if (acc > Hysteresis) fade = MathF.Max(0f, fade - dt * Rate);
-        }
-        else
-        {
-            if (acc >= -Hysteresis) acc = MathF.Min(acc, 0f) - dt;
-            if (acc < -Hysteresis) fade = MathF.Min(1f, fade + dt * Rate);
-        }
-    }
+        => RustHost.P18SceneTileFadeStep(ref fade, ref acc, fadingOut, dt);
 
     /// <summary><c>ProcessTriMeshParts</c> @0x480d40's gate: does a <c>tilefade 1</c> part take its tile's factor
     /// this frame? Never under "never"; always under "always"; under "automatic" only while the occlusion plane
     /// stands (a follow target, and a camera not looking straight down) -- otherwise the roof draws opaque.
     /// </summary>
-    internal static bool FadeLive(int mode, bool planeOk) => (mode == ModeAuto && planeOk) || mode == ModeAlways;
+    internal static bool FadeLive(int mode, bool planeOk) => RustHost.P18SceneTileFadeLive(mode, planeOk);
 
     /// <summary>Off-device: the plane, the four-corner box test and the debounced ramp, pinned to numbers
     /// derived from the decompilation rather than from this implementation.</summary>

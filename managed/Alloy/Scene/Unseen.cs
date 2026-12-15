@@ -67,7 +67,7 @@ internal static unsafe partial class Unseen
     }
 
     /// <summary>Do these perception marks make a silhouette?</summary>
-    private static bool Silhouetted(byte marks) => (marks & (Seen | Invisible)) == 0 && (marks & Heard) != 0;
+    private static bool Silhouetted(byte marks) => RustHost.P18SceneUnseenSilhouetted(marks);
 
     /// <summary>The silhouette <paramref name="obj"/> is part of. A creature's pieces and everything riding it answer as it does.</summary>
     private static Dim DimOf(int obj)
@@ -87,14 +87,12 @@ internal static unsafe partial class Unseen
         Dim d = DimOf(obj);
         if (d.Amount <= 0f) return engineAlpha;
         Look look = _look.Look;
-        float solid = MathF.Min(1f, engineAlpha / EngineAlpha), from = d.In ? solid : engineAlpha;
-        float body = from * (1f - d.Amount) + solid * look.Opacity * d.Amount;
-        if (lit) return body;
-        return look.Glow ? from * (1f - d.Amount) + solid * d.Amount : body * (1f - d.Amount);
+        return RustHost.P18SceneUnseenAlpha(d.Amount, d.In, engineAlpha, lit, look.Opacity, look.Glow);
     }
 
     /// <summary>The slot-mask bits that carry a silhouette amount.</summary>
-    internal static int SlotMask(float amount) => (int)MathF.Round(Math.Clamp(amount, 0f, 1f) * AlloyRenderer.SilhouetteLevels) << AlloyRenderer.SilhouetteShift;
+    internal static int SlotMask(float amount)
+        => RustHost.P18SceneUnseenSlotMask(amount, AlloyRenderer.SilhouetteLevels, AlloyRenderer.SilhouetteShift);
 
     /// <summary>The slot mask a lit part of <paramref name="obj"/> carries.</summary>
     internal static int Slots(int obj, int slots) => slots | SlotMask(DimOf(obj).Amount);
@@ -130,14 +128,13 @@ internal static unsafe partial class Unseen
             s.Marks[s.Count++] = new Mark(seen.Oid, seen.Root, Array.IndexOf(s.Known, seen.Oid, 0, s.KnownCount) < 0 ? 1f : 0f);
         }
 
-        float step = seconds / FadeSeconds;
         int kept = 0;
         for (int k = 0; k < s.Count; k++)
         {
             Mark m = s.Marks[k];
             if (!SceneDb.Objects.Valid(m.Root)) continue;
             bool heading = Stays(m, sights);
-            m.Amount = heading ? MathF.Min(1f, m.Amount + step) : MathF.Max(0f, m.Amount - step);
+            m.Amount = RustHost.P18SceneUnseenFadeStep(m.Amount, heading, seconds);
             if (!heading && m.Amount <= 0f) { SceneDb.ObjUnseen[m.Root.Index] = default; continue; }
             SceneDb.ObjUnseen[m.Root.Index] = new Dim(m.Amount, heading);
             s.Marks[kept++] = m;

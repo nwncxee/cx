@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using CX.Framework;
 
 namespace CX.Alloy;
@@ -11,42 +10,19 @@ internal static class TargetOverride
     /// <summary>The resref the override region names.</summary>
     internal const string Resref = "inc_target";
 
-    /// <summary>A precision qualifier a parameter may carry.</summary>
-    private const string Prec = @"(?:(?:lowp|mediump|highp)\s+)?";
-
-    /// <summary>The engine's own entry point, which stock <c>inc_standard.shd</c> calls once on the working colour,
-    /// before it reverts the colour space.</summary>
-    private static readonly Regex Stock = new(@"\bvoid\s+ApplyTargetGroundHighlighting\s*\(\s*inout\s+" + Prec + @"vec4\s+\w+\s*\)",
-                                              RegexOptions.Compiled);
-
-    /// <summary>The SPLIT a content copy may make of it, so the strength is read before the scene is recoloured
-    /// and laid over after: a strength with no arguments, then an apply of a colour at that strength.</summary>
-    private static readonly Regex SplitStrength = new(@"\bfloat\s+GetTargetGroundHighlightStrength\s*\(\s*(?:void)?\s*\)",
-                                                      RegexOptions.Compiled);
-    private static readonly Regex SplitApply = new(@"\bvoid\s+ApplyTargetGroundHighlight\s*\(\s*inout\s+" + Prec + @"vec4\s+\w+\s*,\s*"
-                                                   + @"(?:in\s+)?" + Prec + @"float\s+\w+\s*\)", RegexOptions.Compiled);
-
-    /// <summary>A call of the split's strength: what an <c>inc_standard.shd</c> that runs the split does.</summary>
-    private static readonly Regex CallsSplit = new(@"\bGetTargetGroundHighlightStrength\s*\(", RegexOptions.Compiled);
-
     /// <summary>The adapter for <paramref name="text"/> under the winning <paramref name="standard"/>, or null -- the
     /// region then compiles Alloy's own. The entry point is the one that <c>inc_standard.shd</c> calls, as under
     /// vanilla, and <paramref name="text"/> must define it outside a comment.</summary>
-    internal static string? Adapter(string text, string? standard)
+    internal static string? Adapter(string text, string? standard) => RustHost.P18SceneTargetOverrideClassify(text, standard) switch
     {
-        string code = ContentStage.Comments.Replace(text, " ");
-        if (standard != null && CallsSplit.IsMatch(ContentStage.Comments.Replace(standard, " ")))
-            return SplitStrength.IsMatch(code) && SplitApply.IsMatch(code)
-                 ? "float CxTargetStrength() { return GetTargetGroundHighlightStrength(); }\n"
-                 + "void CxTargetApply(inout vec4 c, float s) { ApplyTargetGroundHighlight(c, s); }\n"
-                 : null;
+        2 => "float CxTargetStrength() { return GetTargetGroundHighlightStrength(); }\n"
+           + "void CxTargetApply(inout vec4 c, float s) { ApplyTargetGroundHighlight(c, s); }\n",
         // CxTargetApply gets display colour, and the stock entry point runs on the working colour
-        return Stock.IsMatch(code)
-             ? "float CxTargetStrength() { return 1.0; }\n"
-             + "void CxTargetApply(inout vec4 c, float s) { c.rgb = ApplyColorSpace(c.rgb); ApplyTargetGroundHighlighting(c); "
-             + "c.rgb = RevertColorSpace(c.rgb); }\n"
-             : null;
-    }
+        1 => "float CxTargetStrength() { return 1.0; }\n"
+           + "void CxTargetApply(inout vec4 c, float s) { c.rgb = ApplyColorSpace(c.rgb); ApplyTargetGroundHighlighting(c); "
+           + "c.rgb = RevertColorSpace(c.rgb); }\n",
+        _ => null,
+    };
 
     /// <summary>Oracle: hand-written (content, inc_standard) pairs and the entry-point names vanilla's stage calls --
     /// stock <c>inc_standard.shd</c> calls <c>ApplyTargetGroundHighlighting</c> before <c>RevertColorSpace</c>, a split

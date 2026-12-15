@@ -30,9 +30,6 @@ internal struct AlloyView
 /// latched by this class's own hook and valid for the whole frame.</summary>
 internal static unsafe class AlloyCamera
 {
-    /// <summary>Degrees to radians, halved: <c>aurMatrixStack::Perspective</c> @0x4db1d0 computes
-    /// <c>tanf(fovDeg * 0.017453292f * 0.5f)</c>.</summary>
-    private const float HalfFovToRad = MathF.PI / 360f;
     /// <summary><c>Camera::RenderScene</c>'s ortho extent: <c>cam+0x4c8 = viewportHeight * 0.01</c>, and the
     /// ortho box is then <c>(0, aspect*h, 0, h)</c>.</summary>
     private const float OrthoUnitsPerPixel = 0.01f;
@@ -248,41 +245,18 @@ internal static unsafe class AlloyCamera
     /// <c>[-1, 1]</c> depth mapping; <c>Matrix4x4.CreatePerspectiveFieldOfView</c> builds the D3D
     /// <c>[0, 1]</c> one and is the wrong matrix here, which is why this is written out.</summary>
     internal static Matrix4x4 Perspective(float fovyDegrees, float aspect, float near, float far)
-    {
-        var m = new Matrix4x4();
-        float t = MathF.Tan(fovyDegrees * HalfFovToRad);
-        if (t <= 0f || aspect <= 0f || far == near) return m;
-        m.M11 = 1f / (aspect * t);
-        m.M22 = 1f / t;
-        m.M33 = -(far + near) / (far - near);
-        m.M34 = -1f;
-        m.M43 = -(2f * far * near) / (far - near);
-        return m;
-    }
+        => RustHost.P18SceneCamPerspective(fovyDegrees, aspect, near, far);
 
     /// <summary><c>aurMatrixStack::Orthographic</c> @0x4db320, i.e. plain <c>glOrtho</c>.</summary>
     internal static Matrix4x4 Ortho(float l, float r, float b, float t, float near, float far)
-    {
-        var m = new Matrix4x4();
-        if (r == l || t == b || far == near) return m;
-        m.M11 = 2f / (r - l);
-        m.M22 = 2f / (t - b);
-        m.M33 = -2f / (far - near);
-        m.M41 = -(r + l) / (r - l);
-        m.M42 = -(t + b) / (t - b);
-        m.M43 = -(far + near) / (far - near);
-        m.M44 = 1f;
-        return m;
-    }
+        => RustHost.P18SceneCamOrtho(l, r, b, t, near, far);
 
     /// <summary><c>GLRender::SetViewTransform</c> @0x4c90c0: identity, the two viewport scales, the camera
     /// rotation's CONJUGATE (<c>operator-</c> @0x5b5d50 negates only <c>w</c>, which is the same rotation as
     /// the conjugate), then a translate by <c>-pos</c>. The engine applies each as a local transform, which on
     /// this side -- row-vector, over the engine's own byte layout -- is a left-multiply.</summary>
     internal static Matrix4x4 ViewOf(Vector3 pos, Quaternion rot, float xScale, float yScale)
-        => Matrix4x4.CreateTranslation(-pos)
-         * Matrix4x4.CreateFromQuaternion(Quaternion.Conjugate(rot))
-         * Matrix4x4.CreateScale(xScale, yScale, 1f);
+        => RustHost.P18SceneCamViewOf(pos, rot, xScale, yScale);
 
     /// <summary><c>GLRender::SetViewPortLight</c> @0x4cb4b0's two scales, computed from the rect the view is
     /// about to use rather than read out of <c>m_fViewportXScale/YScale</c>: a viewport that spills past the
@@ -290,38 +264,19 @@ internal static unsafe class AlloyCamera
     /// preceding GUI view leak into the world view, which never writes them.</summary>
     internal static void ViewportScales(int x, int y, int w, int h, int screenW, int screenH,
                                         out float xScale, out float yScale)
-    {
-        xScale = 1f; yScale = 1f;
-        if (h + y > screenH && screenH - y > 0) yScale = (float)h / (screenH - y);
-        if (w + x > screenW && screenW - x > 0) xScale = (float)w / (screenW - x);
-    }
+        => RustHost.P18SceneCamViewportScales(x, y, w, h, screenW, screenH, out xScale, out yScale);
 
     /// <summary><c>Camera::RenderScene</c>'s depth decision: a <c>sceneGUI</c>-prefixed scene -- or ANY camera
     /// whose view angle is exactly 0 -- shares one depth buffer split by range, with five named overlays in
     /// front; everything else owns [0, 1]. <see cref="GuiCapture.DepthOf"/> makes the same call from the scene
     /// alone, which is why it could not see the view-angle term; here the camera is in hand.</summary>
     internal static void DepthRange(byte* sceneName, float fovy, out float near, out float far)
-    {
-        bool gui = fovy == 0f || (sceneName != null && Prefix(sceneName, "sceneGUI"u8));
-        if (!gui) { near = 0f; far = 1f; return; }
-        bool front = AfterNui(sceneName)
-                  || (sceneName != null
-                      && (Prefix(sceneName, "sceneGUI_pnl_vidopts"u8) || Prefix(sceneName, "sceneGUI_PNL_CONNECTSTAT"u8)
-                          || Prefix(sceneName, "sceneGUI_PNL_UTIL_OK"u8)));
-        near = front ? GuiFrontNear : GuiBackNear;
-        far = front ? GuiFrontFar : GuiBackFar;
-    }
+        => RustHost.P18SceneCamDepthRange(sceneName, fovy, out near, out far);
 
     /// <summary>One of the two scenes <c>CGuiMan::UpdateAndRender</c> draws after NUI: <c>sceneGUI_Overlay</c>, then the
     /// cursor's <c>sceneGUI_MouseOverlay</c>. Two of the five front-depth names; <see cref="DepthRange"/> asks this for them.</summary>
     internal static bool AfterNui(byte* sceneName)
-        => sceneName != null && (Prefix(sceneName, "sceneGUI_MouseOverlay"u8) || Prefix(sceneName, "sceneGUI_Overlay"u8));
-
-    private static bool Prefix(byte* s, ReadOnlySpan<byte> want)
-    {
-        for (int i = 0; i < want.Length; i++) if (s[i] != want[i]) return false;
-        return true;
-    }
+        => RustHost.P18SceneCamAfterNui(sceneName);
 
     // ---- frame edge and instruments --------------------------------------------------------------------
 

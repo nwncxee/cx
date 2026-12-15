@@ -278,11 +278,9 @@ internal static unsafe partial class EmitterSim
     /// <summary>Clamp a birth burst to what the block can still hold, counting what that costs.</summary>
     private static int Room(ref Slot slot, int births)
     {
-        int room = slot.Cap - slot.Live;
-        if (room < 0) room = 0;
-        if (births <= room) return births;
-        CapLost(births - room);
-        return room;
+        RustP18EmitRoomOut rm = RustHost.P18SceneEmitRoom(slot.Cap, slot.Live, births);
+        if (rm.Lost > 0) CapLost(rm.Lost);
+        return rm.Admitted;
     }
 
     internal static void Install(ExtenderLog log, HookService hooks)
@@ -1688,8 +1686,7 @@ internal static unsafe partial class EmitterSim
         slot.Gob = (IntPtr)(nint)e.Obj.Value;
         slot.Order = e.RenderOrder;
         slot.Mode = e.Mode;
-        slot.Mover = (e.Flags & FP2P) == 0 ? MoveStandard
-                   : (e.Flags & FP2PSel) != 0 ? MoveBezier : MoveGrav;
+        slot.Mover = RustHost.P18SceneEmitSelectMover(e.Flags);
         slot.Chunk = e.Chunk;
         // Start async texture decode as soon as the slot opens rather than waiting until after the first spawn.
         if (!slot.Chunk && slot.Part >= 0) TexOf(ref slot, slot.Part);
@@ -1731,17 +1728,7 @@ internal static unsafe partial class EmitterSim
     /// <summary>The block one emitter's parameters can fill THIS step: its standing population plus the
     /// largest burst its mode can add in one step.</summary>
     private static int Want(int mode, float rate, float life, float dt)
-    {
-        float l = MathF.Max(life, 0f);
-        int want = mode switch
-        {
-            ModeSingle => 1,
-            ModeLightning => (int)rate,
-            ModeExplosion => (int)rate + (int)(rate * l) + 1,
-            _ => (int)(rate * l) + 1 + 1 + (int)(dt * rate),
-        };
-        return want < 1 ? 1 : want;
-    }
+        => RustHost.P18SceneEmitWant(mode, rate, life, dt);
 
     /// <summary>Power-of-two block size clamped to <c>[1, MaxSlots]</c>, backed by the Verus-verified pool.</summary>
     private static int Block(int want) => (int)cxrs_emitter_round_block(want, MaxSlots);

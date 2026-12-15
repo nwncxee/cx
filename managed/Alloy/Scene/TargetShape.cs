@@ -23,69 +23,26 @@ internal static class TargetShape
     internal enum Where { Outside, Interior, Rim }
 
     /// <summary>Signed distance to a box, negative inside.</summary>
-    internal static float SdBox(Vector3 p, Vector3 b)
-    {
-        Vector3 q = Vector3.Abs(p) - b;
-        return Vector3.Max(q, Vector3.Zero).Length() + MathF.Min(MathF.Max(q.X, MathF.Max(q.Y, q.Z)), 0f);
-    }
+    internal static float SdBox(Vector3 p, Vector3 b) => RustHost.P18SceneTargetShapeSdBox(p, b);
 
     /// <summary>Signed distance to a cone of slant height <paramref name="h"/> and half-angle
     /// (<paramref name="sin"/>, <paramref name="cos"/>), apex at the origin and opening toward -y, in the
     /// (radius, axis) plane.</summary>
     internal static float SdCone(Vector2 w, float sin, float cos, float h)
-    {
-        Vector2 q = h * new Vector2(sin / cos, -1f);
-        Vector2 a = w - q * Math.Clamp(Vector2.Dot(w, q) / Vector2.Dot(q, q), 0f, 1f);
-        Vector2 b = w - q * new Vector2(Math.Clamp(w.X / q.X, 0f, 1f), 1f);
-        float k = MathF.Sign(q.Y);
-        float s = MathF.Max(k * (w.X * q.Y - w.Y * q.X), k * (w.Y - q.Y));
-        return MathF.Sqrt(MathF.Min(Vector2.Dot(a, a), Vector2.Dot(b, b))) * MathF.Sign(s);
-    }
-
-    /// <summary>The 60-degree cone every NWN cone spell projects, as (sin, cos) of its half-angle.</summary>
-    private const float ConeSin = 0.5f, ConeCos = 0.86602540f;
+        => RustHost.P18SceneTargetShapeSdCone(w, sin, cos, h);
 
     /// <summary>The signed distance from <paramref name="world"/> to the shape, negative inside; +infinity
     /// for a shape that draws nothing. <paramref name="caster"/> and <paramref name="cursor"/> are the two
     /// world points the engine hands the shader (<c>playerPosition</c> and <c>targetWorldCoords</c>).</summary>
     internal static float Distance(int shape, Vector3 world, Vector3 caster, Vector3 cursor,
                                   float sizeX, float sizeY, float range, bool onSelf)
-    {
-        Vector3 toCaster = caster - cursor;
-        float reach = toCaster.Length();
-        Vector3 axis = reach > 1e-4f ? toCaster / reach : Vector3.UnitY;
-        Vector2 flat = new(axis.X, axis.Y);
-        Vector2 axis2 = flat.Length() > 1e-4f ? Vector2.Normalize(flat) : Vector2.UnitY;
-        float over = MathF.Max(reach - range, 0f);
-
-        Vector3 origin = onSelf ? caster : cursor;
-        if (onSelf) origin -= axis * ((shape == Rect ? sizeX * 0.5f : 0f) + over);
-
-        Vector3 d = world - origin;
-        Vector3 lp = new(axis2.Y * d.X - axis2.X * d.Y, d.X * axis2.X + d.Y * axis2.Y, d.Z);
-
-        switch (shape)
-        {
-            case Sphere: return lp.Length() - sizeX;
-            case Rect: return SdBox(lp, new Vector3(sizeY * 0.5f, sizeX * 0.5f, MathF.Max(1f, MathF.Abs(toCaster.Z))));
-            case Cone: return SdCone(new Vector2(MathF.Sqrt(lp.X * lp.X + lp.Z * lp.Z), lp.Y), ConeSin, ConeCos, sizeX);
-            case HSphere:
-            {
-                float r = lp.Length();
-                return MathF.Max(r - sizeY, sizeX - r);
-            }
-            default: return float.PositiveInfinity;
-        }
-    }
+        => RustHost.P18SceneTargetShapeDistance(shape, world, caster, cursor, sizeX, sizeY, range, onSelf);
 
     /// <summary>...and the same distance as the three things the shader paints, with the outline at its
     /// world-space floor (the shader widens it to a fragment and a half, which has no meaning here).</summary>
     internal static Where Classify(int shape, Vector3 world, Vector3 caster, Vector3 cursor,
                                    float sizeX, float sizeY, float range, bool onSelf)
-    {
-        float sd = Distance(shape, world, caster, cursor, sizeX, sizeY, range, onSelf);
-        return sd > 0f ? Where.Outside : sd > -Edge ? Where.Rim : Where.Interior;
-    }
+        => (Where)RustHost.P18SceneTargetShapeClassify(shape, world, caster, cursor, sizeX, sizeY, range, onSelf);
 
     /// <summary>Off-device: every shape's frame, laid out from a caster at the origin with the cursor due
     /// north of it, so "toward the cursor" is +y in world terms and the shape's own -y.</summary>

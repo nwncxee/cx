@@ -17,14 +17,7 @@ internal static unsafe class AlloyWind
     /// <summary>The noise field is 16x16 (<c>fillNoiseField</c>'s <c>float (*)[16]</c>) and every lookup is
     /// masked into it, so a position cannot leave the field.</summary>
     private const int Dim = 16, Cells = Dim * Dim, Mask = Dim - 1;
-    /// <summary>The octave count and the amplitude numerator <c>fillNoiseField</c> uses:
-    /// <c>rand() % (500 / (16 / step))</c> over <c>/1000</c>, for step 16, 8, 4, 2, 1.</summary>
-    private const int Octaves = 5, NoiseNumer = 500, NoiseDenom = 1000;
-    /// <summary>The half-field offset <c>GetGlobalWind</c> takes its YAW sample at.</summary>
-    private const int YawOffset = 8;
-    /// <summary>Cells per world unit in a noise lookup: <c>abs((int)pos.x * 4) &amp; 15</c>.</summary>
-    private const int CellsPerUnit = 4;
-    /// <summary>Live point sources Alloy holds (24 bytes each, so 96 KiB) -- a ceiling, not vanilla's growing
+    /// <summary>Live point sources Alloy holds (28 bytes each) -- a ceiling, not vanilla's growing
     /// <c>CExoArrayList</c>: <c>Gob::Animate</c> registers one per MOVED creature per frame with a life of
     /// <c>magnitude(delta)</c>, roughly three frames at 60 fps, so this is a thousand simultaneous movers. Over
     /// it the newest is dropped and counted, never a silent grow; <see cref="PointWind"/> walks it per sample.</summary>
@@ -32,18 +25,6 @@ internal static unsafe class AlloyWind
     /// <summary>Fallbacks for the tuning fields when the Scene has no WindManager to read them from. The
     /// default ctor's values @0x491b90: 130.0 yaw, 0.0 pitch, 0.5 s period.</summary>
     private const float DefaultMaxYaw = 130f, DefaultMaxPitch = 0f, DefaultPeriod = 0.5f;
-    /// <summary>Below this a point source's direction is undefined. The engine divides by it anyway and
-    /// returns NaN; Alloy skips the source (listed as a deliberate difference).</summary>
-    private const float MinDist = 1e-4f;
-
-    /// <summary>One live gust. The five fields of the engine's <c>PointSourceWind</c> (stride 0x1c: pos, radius at
-    /// +0x0c, original life at +0x10, remaining life at +0x14, strength at +0x18) -- the original life is what a
-    /// content stage reads as <c>windPointSourcesDuration</c>.</summary>
-    private struct Source
-    {
-        internal Vector3 Pos;
-        internal float Radius, Life, Strength, Duration;
-    }
 
     private static ExtenderLog? _log;
     private static IntPtr _origAdd;
@@ -53,7 +34,7 @@ internal static unsafe class AlloyWind
     /// "did a world frame tick me this frame".</summary>
     private static int _frameSeq, _tickedSeq = -1;
     private static long _lateTicks;
-    private static readonly Source[] _src = new Source[MaxSources];
+    private static readonly RustP18WindSourceRec[] _src = new RustP18WindSourceRec[MaxSources];
     private static float[] _fieldA = new float[Cells];
     private static float[] _fieldB = new float[Cells];
     private static int _count;
@@ -141,14 +122,14 @@ internal static unsafe class AlloyWind
 
     private static void Add(Vector3 pos, float radius, float life, float strength)
     {
-        if (radius <= 0f || life < 0f) return;   // a source with no reach or no life is never sampled
+        if (!RustHost.P18SceneWindSourceValid(pos, radius, life, strength)) return;   // a source with no reach, no life, or non-finite parameters is never sampled
         if (_count >= MaxSources)
         {
             _dropped++;
             if (!_said) { _said = true; _log?.Always($"AlloyWind: more than {MaxSources} live wind sources -- the newest are NOT FELT (totals on /view)"); }
             return;
         }
-        ref Source s = ref _src[_count++];
+        ref RustP18WindSourceRec s = ref _src[_count++];
         s.Pos = pos; s.Radius = radius; s.Life = life; s.Strength = strength; s.Duration = life;
         _added++;
     }
@@ -162,7 +143,7 @@ internal static unsafe class AlloyWind
         int n = Math.Min(_count, pos.Length);
         for (int i = 0; i < n; i++)
         {
-            ref Source s = ref _src[i];
+            ref RustP18WindSourceRec s = ref _src[i];
             pos[i] = s.Pos; radius[i] = s.Radius; duration[i] = s.Duration; intensity[i] = s.Strength;
             remaining[i] = Math.Max(s.Life, 0f);
         }
@@ -202,17 +183,17 @@ internal static unsafe class AlloyWind
         _ticks++;
         ReadTuning(windManager);
         if (!float.IsFinite(dt) || dt < 0f) dt = 0f;
-        _accum += dt;
-        if (_accum > _period)
+        RustP18WindClockOut clk = RustHost.P18SceneWindClockTick(_accum, _period, dt);
+        if (clk.Swapped != 0)
         {
             // The engine swaps the pair and refills the one that just became B, so A is the field the last
             // period converged ON and the blend runs 0 -> 1 into fresh noise with no discontinuity.
             (_fieldA, _fieldB) = (_fieldB, _fieldA);
             Fill(_fieldB);
-            _accum = 0f;
             _swaps++;
         }
-        _t = _period > 0f ? _accum / _period : 0f;
+        _accum = clk.Accum;
+        _t = clk.T;
         for (int i = 0; i < _count; )
         {
             _src[i].Life -= dt;
@@ -251,33 +232,7 @@ internal static unsafe class AlloyWind
     /// draw per block added to every cell of it, amplitude <c>rand() % (500 / (16 / step)) / 1000</c>; sums to
     /// roughly [0, 0.97], mean near 0.48. DIFFERENCE from vanilla: the draws are Alloy's own splitmix64, so the
     /// field is a different field of the same shape and the engine's global PRNG sequence is left alone.</summary>
-    private static void Fill(float[] f)
-    {
-        Array.Clear(f);
-        int step = Dim;
-        for (int o = 0; o < Octaves; o++, step >>= 1)
-        {
-            int amp = NoiseNumer / (Dim / step);
-            for (int by = 0; by + step <= Dim; by += step)
-                for (int bx = 0; bx + step <= Dim; bx += step)
-                {
-                    float v = (int)(Next() % (ulong)amp) / (float)NoiseDenom;
-                    for (int y = by; y < by + step; y++)
-                        for (int x = bx; x < bx + step; x++)
-                            f[y * Dim + x] += v;
-                }
-        }
-    }
-
-    /// <summary>splitmix64. Deterministic, seedable for the SelfCheck, and it touches no engine state.</summary>
-    private static ulong Next()
-    {
-        _rng += 0x9e3779b97f4a7c15ul;
-        ulong z = _rng;
-        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ul;
-        z = (z ^ (z >> 27)) * 0x94d049bb133111ebul;
-        return z ^ (z >> 31);
-    }
+    private static void Fill(float[] f) => RustHost.P18SceneWindFillField(ref _rng, f);
 
     /// <summary>The blended field at a cell, the one expression <c>GetGlobalWind</c> repeats three times.</summary>
     private static float N(int ix, int iy)
@@ -296,11 +251,7 @@ internal static unsafe class AlloyWind
 
     /// <summary>The cell a coordinate falls in: <c>abs((int)v * 4) &amp; 15</c>, truncating toward zero the
     /// way the engine's cvttss2si does. The <c>abs</c> means a position and its mirror share a cell.</summary>
-    private static int Cell(float v)
-    {
-        int i = (int)v * CellsPerUnit;
-        return (i < 0 ? -i : i) & Mask;
-    }
+    private static int Cell(float v) => RustHost.P18SceneWindCell(v);
 
     // ---- the evaluation ---------------------------------------------------------------------------------
 
@@ -309,43 +260,11 @@ internal static unsafe class AlloyWind
     /// per particle, per dangly vertex -- and allocation-free. The engine's asymmetry is kept: the BASE term is
     /// a displacement over <paramref name="dt"/>, the point-source term is not.</summary>
     internal static Vector3 Wind(Vector3 at, float dt)
-    {
-        int ix = Cell(at.X), iy = Cell(at.Y);
-        float n = N(ix, iy);
-        Vector3 pre = PointWind(at) + _base * (dt * n);
-        // The engine passes the angle straight to sincosf without halving, so the quaternion turns by TWICE
-        // it. Kept, because the deviation limit (130 by default) is calibrated against that.
-        float yaw = _maxYaw != 0f ? (2f * N(ix + YawOffset, iy + YawOffset) - 1f) * (1f - n) * _maxYaw : 0f;
-        // ...and the PITCH sample reads the field transposed (row iy, column ix), which the yaw sample does
-        // not. Deliberate in the disassembly, so deliberate here.
-        float pitch = _maxPitch != 0f ? (2f * N(iy, ix) - 1f) * _maxPitch : 0f;
-        if (yaw == 0f && pitch == 0f) return pre;
-        var qYaw = new Quaternion(0f, 0f, MathF.Sin(yaw), MathF.Cos(yaw));
-        var qPitch = new Quaternion(MathF.Sin(pitch), 0f, 0f, MathF.Cos(pitch));
-        return Vector3.Transform(pre, qYaw * qPitch);
-    }
+        => RustHost.P18SceneWindEval(at, dt, _fieldA, _fieldB, _t, _base, _maxYaw, _maxPitch, _src.AsSpan(0, _count));
 
     /// <summary><c>WindManager::pointSourceWindVector</c> @0x4907d0: every source whose sphere contains
     /// <paramref name="at"/> pushes away from itself, linearly to nothing at its own radius.</summary>
-    private static Vector3 PointWind(Vector3 at)
-    {
-        Vector3 sum = default;
-        for (int i = 0; i < _count; i++)
-        {
-            ref Source s = ref _src[i];
-            Vector3 d = at - s.Pos;
-            float r = s.Radius;
-            // The engine's own three-axis reject before the distance, kept: it is what makes a crowd of
-            // sources cheap, and dropping it would change nothing but the cost.
-            if (MathF.Abs(d.X) > r || MathF.Abs(d.Y) > r || MathF.Abs(d.Z) > r) continue;
-            float len2 = d.LengthSquared();
-            if (len2 >= r * r) continue;
-            float len = MathF.Sqrt(len2);
-            if (len < MinDist) continue;
-            sum += d * (((r - len) * s.Strength / r) / len);
-        }
-        return sum;
-    }
+    private static Vector3 PointWind(Vector3 at) => RustHost.P18SceneWindPoint(at, _src.AsSpan(0, _count));
 
     /// <summary>Drop every source and restart the clock: a module or area edge, where the gobs that
     /// registered them are gone.</summary>

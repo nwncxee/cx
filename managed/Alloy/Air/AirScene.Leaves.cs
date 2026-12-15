@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -58,7 +59,8 @@ internal static partial class AirScene
         l.Clock += dt;
         GroundMist.Corner(out _, out _, out Vector2 feet);
         if (!(Vector2.Distance(feet, l.NearAt) <= NearMove)) Gather(l, feet);
-        for (l.Due += dt * LeafRate * (1f + LeafPerSpeed * s.Speed); l.Due >= 1f; l.Due -= 1f) Loose(s, l);
+        int loosed = RustHost.P18SceneAirLeafAdvance(ref l.Due, dt, s.Speed);
+        for (int k = 0; k < loosed; k++) Loose(s, l);
         AirFront f = s.Front;
         Vector3 air = new(s.Drift * LeafShare + (f.Live ? f.Dir * (RacePerSpeed * f.Strength) : Vector2.Zero), -LeafFall);
         float follow = 1f - MathF.Exp(-dt / (f.Live ? RaceTau : FollowTau)), fade = MathF.Exp(-dt / KickTau);
