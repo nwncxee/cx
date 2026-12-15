@@ -72,6 +72,15 @@ internal struct RustP17AaNsycFrameInfo
     public nuint FrameLen;
 }
 
+/// <summary>One step of a SQLite rowid lookup matching <c>cx_core::alloy::assets::SqlitePageStep</c>.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP17AaSqlitePageStep
+{
+    public uint Kind;
+    public uint Page;
+    public uint Pages;
+}
+
 /// <summary>Parsed <c>.mtr</c> extra texture line matching <c>cx_core::alloy_assets_core::MtrExtraSlotParse</c>.</summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP17AaMtrExtraSlotParse
@@ -362,6 +371,16 @@ public static unsafe partial class RustHost
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p17_aa_nwsync_is_sqlite_busy(int rc);
 
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_p17_aa_sqlite_page_layout(byte* header, nuint len, uint* outPageSize, uint* outUsable);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_p17_aa_sqlite_rowid_step(
+        byte* page, nuint len, uint pageNo, uint usable, long rowid, RustP17AaSqlitePageStep* outStep);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern uint cxrs_p17_aa_sqlite_overflow_run(byte* buf, nuint len, uint pageSize, uint first, uint* outNext);
+
     internal static bool P17AaNwSyncIsValidSha1Hex(ReadOnlySpan<byte> sha)
     {
         fixed (byte* p = sha) return cxrs_p17_aa_nwsync_is_valid_sha1_hex(p, (nuint)sha.Length) != 0;
@@ -429,6 +448,39 @@ public static unsafe partial class RustHost
 
     internal static bool P17AaNwSyncIsSqliteBusy(int rc)
         => cxrs_p17_aa_nwsync_is_sqlite_busy(rc) != 0;
+
+    /// <summary>The length of the header <see cref="P17AaSqlitePageLayout"/> reads.</summary>
+    internal const int P17AaSqliteHeaderBytes = 100;
+    internal const uint P17AaSqliteStepChild = 1, P17AaSqliteStepFound = 2;
+
+    internal static bool P17AaSqlitePageLayout(ReadOnlySpan<byte> header, out uint pageSize, out uint usable)
+    {
+        uint ps = 0, us = 0;
+        fixed (byte* p = header)
+        {
+            bool ok = cxrs_p17_aa_sqlite_page_layout(p, (nuint)header.Length, &ps, &us) != 0;
+            pageSize = ps; usable = us;
+            return ok;
+        }
+    }
+
+    internal static RustP17AaSqlitePageStep P17AaSqliteRowidStep(ReadOnlySpan<byte> page, uint pageNo, uint usable, long rowid)
+    {
+        RustP17AaSqlitePageStep step = default;
+        fixed (byte* p = page) _ = cxrs_p17_aa_sqlite_rowid_step(p, (nuint)page.Length, pageNo, usable, rowid, &step);
+        return step;
+    }
+
+    internal static uint P17AaSqliteOverflowRun(ReadOnlySpan<byte> pages, uint pageSize, uint first, out uint next)
+    {
+        uint n = 0;
+        fixed (byte* p = pages)
+        {
+            uint count = cxrs_p17_aa_sqlite_overflow_run(p, (nuint)pages.Length, pageSize, first, &n);
+            next = n;
+            return count;
+        }
+    }
 
     // ---- 3. MaterialExtraSlots (`cxrs_p17_aa_mtr_*`) ----
 

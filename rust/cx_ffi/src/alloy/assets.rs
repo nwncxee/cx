@@ -12,8 +12,8 @@ use core::mem::size_of;
 use cx_core::alloy::assets::{
     MTR_EXTRA_COUNT, MTR_NAME_BUF, MdlCapResult, MdlIntScan, MdlLineSpan, MdlWordSpan,
     MtrExtraSlotParse, MtrParamParse, NsycFrameInfo, NwSyncPackKey, ObjBlockState, ObjShapeResult,
-    RasterPltCheck, TileBlockState, TileWalkOutcome, mdl_axis_angle_to_quat, mdl_blob_slice_fits,
-    mdl_break_parent_cycles, mdl_build_touch_counts, mdl_build_touch_fill, mdl_cap_elements,
+    RasterPltCheck, SqlitePageStep, TileBlockState, TileWalkOutcome, mdl_axis_angle_to_quat,
+    mdl_blob_slice_fits, mdl_break_parent_cycles, mdl_build_touch_counts, mdl_build_touch_fill, mdl_cap_elements,
     mdl_classify_model_type, mdl_classify_node_kind, mdl_classify_render_hint,
     mdl_classify_top_command, mdl_count_words, mdl_cstr_len, mdl_derive_aabb_plane,
     mdl_eq_ascii_icase, mdl_first_word_end, mdl_float_prefix_end, mdl_is_sep, mdl_is_space,
@@ -27,7 +27,8 @@ use cx_core::alloy::assets::{
     nwsync_sha1_prefix_u64, nwsync_should_enqueue_pack, nwsync_validate_nsyc_header,
     obj_record_appearance, obj_shape_match, obj_stand_down, obj_track_step, raster_first_diff,
     raster_prepare_tga_eligible, raster_tga_fields_agree, raster_tga_post_classify,
-    raster_validate_plt_inputs, tile_stand_down, tile_track_step, tiles_grid_count, tiles_walk,
+    raster_validate_plt_inputs, sqlite_overflow_run, sqlite_page_layout, sqlite_rowid_step,
+    tile_stand_down, tile_track_step, tiles_grid_count, tiles_walk,
 };
 use cx_host::services::alloy::assets as host_aa;
 
@@ -732,6 +733,69 @@ pub extern "C" fn cxrs_p17_aa_nwsync_effective_bg_cap(override_cap: i32, hold: u
     nwsync_effective_bg_cap(override_cap, hold != 0)
 }
 
+/// A database header's page size and usable bytes per page; 0 when the bytes are not a SQLite 3 header.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p17_aa_sqlite_page_layout(
+    header: *const u8,
+    len: usize,
+    out_page_size: *mut u32,
+    out_usable: *mut u32,
+) -> u8 {
+    if !mut_ptr_ok(out_page_size) || !mut_ptr_ok(out_usable) {
+        return 0;
+    }
+    let Some((page, usable)) =
+        (unsafe { slice_from_raw(header, len) }).and_then(sqlite_page_layout)
+    else {
+        return 0;
+    };
+    unsafe {
+        *out_page_size = page;
+        *out_usable = usable;
+    }
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p17_aa_sqlite_rowid_step(
+    page: *const u8,
+    len: usize,
+    page_no: u32,
+    usable: u32,
+    rowid: i64,
+    out: *mut SqlitePageStep,
+) -> u8 {
+    if !mut_ptr_ok(out) {
+        return 0;
+    }
+    let Some(b) = (unsafe { slice_from_raw(page, len) }) else {
+        return 0;
+    };
+    let step = sqlite_rowid_step(b, page_no, usable, rowid);
+    unsafe { *out = step };
+    1
+}
+
+/// Returns how many pages of `buf` run on in file order and writes the page after them.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p17_aa_sqlite_overflow_run(
+    buf: *const u8,
+    len: usize,
+    page_size: u32,
+    first: u32,
+    out_next: *mut u32,
+) -> u32 {
+    if !mut_ptr_ok(out_next) {
+        return 0;
+    }
+    let Some(b) = (unsafe { slice_from_raw(buf, len) }) else {
+        return 0;
+    };
+    let (count, next) = sqlite_overflow_run(b, page_size, first);
+    unsafe { *out_next = next };
+    count
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn cxrs_p17_aa_nwsync_is_sqlite_busy(rc: i32) -> u8 {
     u8::from(nwsync_is_sqlite_busy(rc))
@@ -1174,6 +1238,11 @@ mod tests {
             assert_eq!(cxrs_p17_aa_nwsync_sha1_prefix_u64(sample.as_ptr(), sample.len(), mis.mut_ptr::<u64>()), 0);
             assert_eq!(cxrs_p17_aa_nwsync_parse_pack_key(sample.as_ptr(), sample.len(), mis.mut_ptr::<NwSyncPackKey>()), 0);
             assert_eq!(cxrs_p17_aa_nwsync_validate_nsyc_header(sample.as_ptr(), sample.len(), mis.mut_ptr::<NsycFrameInfo>()), 0);
+
+            let mut page = 0u32;
+            assert_eq!(cxrs_p17_aa_sqlite_page_layout(sample.as_ptr(), sample.len(), mis.mut_ptr::<u32>(), &mut page), 0);
+            assert_eq!(cxrs_p17_aa_sqlite_rowid_step(sample.as_ptr(), sample.len(), 2, 4096, 1, mis.mut_ptr::<SqlitePageStep>()), 0);
+            assert_eq!(cxrs_p17_aa_sqlite_overflow_run(sample.as_ptr(), sample.len(), 4096, 2, mis.mut_ptr::<u32>()), 0);
 
             assert_eq!(cxrs_p17_aa_mtr_parse_extra_texture_line(sample.as_ptr(), sample.len(), mis.mut_ptr::<MtrExtraSlotParse>()), 0);
             assert_eq!(cxrs_p17_aa_mtr_parse_cx_parameter_line(sample.as_ptr(), sample.len(), mis.mut_ptr::<MtrParamParse>()), 0);

@@ -464,3 +464,151 @@ pub const fn nwsync_effective_bg_cap(override_cap: i32, hold: bool) -> i32 {
 pub const fn nwsync_is_sqlite_busy(rc: i32) -> bool {
     rc == 5 || rc == 6
 }
+
+// ===========================================================================
+// SQLite record location: where a shard keeps one row's blob, so the reader can fetch it in one request
+// ===========================================================================
+
+/// The database header's length, and the part of page 1 that comes before its own B-tree header.
+pub const SQLITE_HEADER_BYTES: usize = 100;
+const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+const SQLITE_TABLE_INTERIOR: u8 = 5;
+const SQLITE_TABLE_LEAF: u8 = 13;
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn be16_at(b: &[u8], at: usize) -> Option<u32> {
+    let s = b.get(at..at.checked_add(2)?)?;
+    Some(u32::from(u16::from_be_bytes([s[0], s[1]])))
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn be32_at(b: &[u8], at: usize) -> Option<u32> {
+    let s = b.get(at..at.checked_add(4)?)?;
+    Some(u32::from_be_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+/// SQLite's variable-length integer at `at`: the value and the offset past it.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn sqlite_varint(b: &[u8], at: usize) -> Option<(u64, usize)> {
+    let mut v: u64 = 0;
+    for i in 0..9usize {
+        let pos = at.checked_add(i)?;
+        let x = *b.get(pos)?;
+        if i == 8 {
+            return Some(((v << 8) | u64::from(x), pos + 1));
+        }
+        v = (v << 7) | u64::from(x & 0x7f);
+        if x & 0x80 == 0 {
+            return Some((v, pos + 1));
+        }
+    }
+    None
+}
+
+/// The page size and the usable bytes per page from a database's first 100 bytes, or `None` when they are not a
+/// SQLite 3 header.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn sqlite_page_layout(header: &[u8]) -> Option<(u32, u32)> {
+    if header.len() < SQLITE_HEADER_BYTES || !header.starts_with(SQLITE_MAGIC) {
+        return None;
+    }
+    let page = match be16_at(header, 16)? {
+        1 => 65536,
+        n => n,
+    };
+    let usable = page.checked_sub(u32::from(header[20]))?;
+    (page.is_power_of_two() && page >= 512 && usable >= 480).then_some((page, usable))
+}
+
+/// One step of a rowid lookup through a table B-tree. `page` holds page `page_no`.
+/// Every offset is bounds-checked: a page caught mid-write ends the lookup instead of being trusted.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn sqlite_rowid_step(page: &[u8], page_no: u32, usable: u32, rowid: i64) -> SqlitePageStep {
+    sqlite_rowid_step_inner(page, page_no, usable, rowid).unwrap_or_default()
+}
+
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+fn sqlite_rowid_step_inner(
+    page: &[u8],
+    page_no: u32,
+    usable: u32,
+    rowid: i64,
+) -> Option<SqlitePageStep> {
+    let h = if page_no == 1 { SQLITE_HEADER_BYTES } else { 0 };
+    let kind = *page.get(h)?;
+    let cells = be16_at(page, h + 3)? as usize;
+    let (pointers, key_skip) = match kind {
+        SQLITE_TABLE_INTERIOR => (h + 12, 4),
+        SQLITE_TABLE_LEAF => (h + 8, 0),
+        _ => return None,
+    };
+    let cell = |i: usize| be16_at(page, pointers + 2 * i).map(|o| o as usize);
+    let key = |i: usize| -> Option<i64> {
+        let mut at = cell(i)? + key_skip;
+        if kind == SQLITE_TABLE_LEAF {
+            at = sqlite_varint(page, at)?.1;
+        }
+        Some(sqlite_varint(page, at)?.0 as i64)
+    };
+    let (mut lo, mut hi) = (0usize, cells);
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if key(mid)? < rowid {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    if kind == SQLITE_TABLE_INTERIOR {
+        let child = if lo < cells {
+            be32_at(page, cell(lo)?)?
+        } else {
+            be32_at(page, h + 8)?
+        };
+        return (child != 0).then_some(SqlitePageStep {
+            kind: SQLITE_STEP_CHILD,
+            page: child,
+            pages: 0,
+        });
+    }
+    if lo == cells || key(lo)? != rowid {
+        return None;
+    }
+    let (payload, at) = sqlite_varint(page, cell(lo)?)?;
+    let (_, body) = sqlite_varint(page, at)?;
+    let (payload, usable) = (u32::try_from(payload).ok()?, usable.max(480));
+    let max_local = usable - 35;
+    if payload <= max_local {
+        return Some(SqlitePageStep { kind: SQLITE_STEP_FOUND, page: 0, pages: 0 });
+    }
+    // The file format's own split: the leaf keeps between min_local and max_local bytes, and the overflow
+    // pages after the first come out full.
+    let min_local = (usable - 12) * 32 / 255 - 23;
+    let spill = min_local + (payload - min_local) % (usable - 4);
+    let local = if spill <= max_local { spill } else { min_local };
+    let first = be32_at(page, body.checked_add(local as usize)?)?;
+    (first != 0).then_some(SqlitePageStep {
+        kind: SQLITE_STEP_FOUND,
+        page: first,
+        pages: (payload - local).div_ceil(usable - 4),
+    })
+}
+
+/// How many pages at the start of `buf` continue one overflow chain in file order, beginning at `first`, and the
+/// page the chain goes to after them (0 at its end).
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+pub fn sqlite_overflow_run(buf: &[u8], page_size: u32, first: u32) -> (u32, u32) {
+    if page_size < 4 {
+        return (0, 0);
+    }
+    let (mut count, mut at) = (0u32, first);
+    for page in buf.chunks_exact(page_size as usize) {
+        let next = u32::from_be_bytes([page[0], page[1], page[2], page[3]]);
+        count += 1;
+        if next == 0 || at.checked_add(1) != Some(next) {
+            return (count, next);
+        }
+        at = next;
+    }
+    (count, if count == 0 { 0 } else { at })
+}
