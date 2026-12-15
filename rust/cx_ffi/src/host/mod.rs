@@ -7,3 +7,4 @@ pub mod service_closure;
 pub mod services;
 pub mod services_host;
 pub mod sshsig;
+pub mod tracy;

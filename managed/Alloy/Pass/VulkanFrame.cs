@@ -60,6 +60,9 @@ internal static class VulkanFrame
             return;
         }
         long tFrame0 = Stopwatch.GetTimestamp();
+        ulong tracyFrame = RustHost.TracyZoneBegin("Alloy.Frame"u8);
+        try
+        {
         CommandList cl = _s.Cmds ??= new CommandList("vulkan frame", FrameArenaBytes, log);
         cl.Reset();
         vk.TimeFrame = true;
@@ -121,6 +124,8 @@ internal static class VulkanFrame
         if (_s.Frames % GpuPeriod == 0) log.Always($"VulkanFrame: {vk.PipelinePeriod()}");
         PostChain.Painted();
         long tEnd = Stopwatch.GetTimestamp();
+        if (tracyFrame != 0)
+            RustHost.TracyPlot("Alloy CPU ms\0"u8, (tEnd - tFrame0) * (1000.0 / Stopwatch.Frequency));
         if (!vk.UnderHold)
         {
             double toMs = 1000.0 / Stopwatch.Frequency;
@@ -147,6 +152,11 @@ internal static class VulkanFrame
             log.Always("VulkanFrame: LIVE -- Vulkan bakes the shadow maps, culls, draws the prepass with its vis-ID "
                      + "target, the AO estimate, the decal layer, the G-buffer, the sky and the opaque, cutout and blended "
                      + "batches, and shades the deferred point lights; Vulkan presents the screen itself");
+        }
+        }
+        finally
+        {
+            RustHost.TracyZoneEnd(tracyFrame);
         }
     }
 

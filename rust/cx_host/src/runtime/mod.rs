@@ -8,3 +8,4 @@ pub mod knobs;
 pub mod log;
 pub mod policy;
 pub mod service;
+pub mod tracy;
