@@ -35,8 +35,9 @@ internal static partial class GpuGolden
         }
     }
 
-    /// <summary>Two fills of one new buffer's same bytes before any submit land in the order made: the read gives the
-    /// second. Oracle: the hand-written patterns.</summary>
+    /// <summary>Two fills of one buffer's same bytes before any submit land in the order made: the read gives the
+    /// second, both on a fresh buffer (transfer queue when present) and on an already-used buffer (graphics queue
+    /// <c>FlushUploads</c>). Oracle: the hand-written patterns.</summary>
     private static void TransferRefill(VkBackend vk, Checker check)
     {
         BufferId buf = vk.CreateBuffer(new BufferDesc(64, BufferUse.Vertex | BufferUse.CopyDst | BufferUse.CopySrc, MemoryKind.Device, "golden transfer refill"));
@@ -49,7 +50,24 @@ internal static partial class GpuGolden
                     && vk.Submit(new CommandList("golden transfer frame")) && vk.ReadBack(buf, got);
             check.Expect(ran, "transfer refill: a fill, the frame or the read was refused");
             check.Expect(got.AsSpan().SequenceEqual(second), "transfer refill: the buffer does not read back the later of two fills");
+
+            // Second pair on the now-used buffer: FirstFill is false, so both copies flush on the graphics queue.
+            byte[] third = TransferBytes(64, 73), fourth = TransferBytes(64, 219);
+            bool ranGfx = vk.Upload(buf, 0, third) && vk.Upload(buf, 0, fourth)
+                    && vk.Submit(new CommandList("golden graphics refill frame")) && vk.ReadBack(buf, got);
+            check.Expect(ranGfx, "transfer refill (graphics queue): a fill, the frame or the read was refused");
+            check.Expect(got.AsSpan().SequenceEqual(fourth), "transfer refill (graphics queue): the buffer does not read back the later of two fills");
         }
         finally { vk.Destroy(buf); }
+    }
+
+    /// <summary>One-queue device (<c>oneQueue: true</c>): overlapping buffer uploads flush on the graphics queue with
+    /// an explicit transfer write-after-write barrier between repeated destinations. Oracle: hand-written patterns.</summary>
+    private static void TransferOneQueueRefill(Checker check, ExtenderLog log)
+    {
+        VkBackend? one = VkBackend.TryCreate(log, oneQueue: true);
+        if (one == null) { check.Expect(false, "one-queue transfer refill: oneQueue device creation was refused"); return; }
+        try { TransferRefill(one, check); }
+        finally { one.Dispose(); }
     }
 }

@@ -540,6 +540,7 @@ internal static unsafe partial class TexRegistry
         ok &= BusyRetryAndWorkerTxiCheck(log);
         ok &= SyncAndUrgentCheck(log);
         ok &= IdleAnimationCheck(log);
+        ok &= RecycleDropsManagedBuffersCheck(log);
 
         // a handle to an evicted slot resolves to nothing: the whole reason no holder needs a death notice
         Retire(a.Index);
@@ -1163,5 +1164,100 @@ internal static unsafe partial class TexRegistry
         }
         log.Info(check.Ok ? "TexRegistry.IdleAnimation.SelfCheck: passed" : "TexRegistry.IdleAnimation.SelfCheck: FAILED");
         return check.Ok;
+    }
+
+    /// <summary>Recycled jobs release their managed <c>Pixels</c>/<c>Ripple</c> references immediately without
+    /// waiting for the next rent, while a live animation that took ownership of the buffer keeps it alive.</summary>
+    private static bool RecycleDropsManagedBuffersCheck(ExtenderLog log)
+    {
+        var check = new Checker(log, "TexRegistry.Recycle.SelfCheck");
+        (WeakReference pixRef, WeakReference ripRef, WeakReference livePixRef, Cycle keepLive) = RecycleJobsForCheck();
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+        check.Expect(!pixRef.IsAlive, "a recycled job's unowned Pixels array must be collectable without another rent");
+        check.Expect(!ripRef.IsAlive, "a recycled job's unowned Ripple state must be collectable without another rent");
+        check.Expect(livePixRef.IsAlive && keepLive.Pixels.Length == 4096,
+            "a live Cycle that took ownership of a job's Pixels array must stay alive after Recycle");
+        GC.KeepAlive(keepLive);
+        Job rented = Rent();
+        try
+        {
+            check.Expect(rented.Pixels == null && rented.Ripple == null,
+                "a pooled job must hold null Pixels and Ripple references");
+        }
+        finally { Recycle(rented); }
+
+        // #359: CutGrid keeps the full native sheet in j.Data and copies it into j.Pixels while shrinking j.Bytes
+        // to one cell; queue backpressure must charge both retained buffers rather than one cell.
+        byte[] tga = new byte[18 + 16 * 16 * 4];
+        tga[2] = 2;
+        BinaryPrimitives.WriteUInt16LittleEndian(tga.AsSpan(12), 16);
+        BinaryPrimitives.WriteUInt16LittleEndian(tga.AsSpan(14), 16);
+        tga[16] = 32;
+        Job grid = Rent();
+        try
+        {
+            ResetJob(grid, 0, 1, 1, "cx_grid_charge", TexKind.Plain, cuts: false, fast: true, urgent: false);
+            grid.Loc = new TexLoadRead.TexLocation(0, 0, "cx_grid_charge", 0, tga.Length, tga.Length, false, TgaResType);
+            grid.GridX = 4;
+            grid.GridY = 4;
+            Decode(grid, tga);
+            check.Expect(grid.Why == null && grid.Bytes == 4 * 4 * 4,
+                $"a 4x4 grid of a 16x16 RGBA TGA uploads one 64 B cell (why={grid.Why}, bytes={grid.Bytes})");
+            check.Expect(QueueCharge(grid) == 2L * 16 * 16 * 4,
+                $"a 4x4 grid charges both native and managed full-sheet buffers (2048 B, got {QueueCharge(grid)})");
+        }
+        finally { Recycle(grid); }
+
+        Job plain = Rent();
+        try
+        {
+            ResetJob(plain, 0, 1, 1, "cx_plain_charge", TexKind.Plain, cuts: false, fast: true, urgent: false);
+            plain.Loc = new TexLoadRead.TexLocation(0, 0, "cx_plain_charge", 0, tga.Length, tga.Length, false, TgaResType);
+            plain.Mip = false;
+            Decode(plain, tga);
+            check.Expect(plain.Why == null && plain.Bytes == 16 * 16 * 4 && QueueCharge(plain) == 16 * 16 * 4,
+                $"a 1x1 16x16 RGBA TGA charges its 1024 B native buffer (why={plain.Why}, bytes={plain.Bytes}, charge={QueueCharge(plain)})");
+        }
+        finally { Recycle(plain); }
+
+        Job empty = Rent();
+        try
+        {
+            ResetJob(empty, 0, 1, 1, "cx_empty_charge", TexKind.Plain, cuts: false, fast: true, urgent: false);
+            check.Expect(QueueCharge(empty) == 0, $"an empty/failed job charges 0 B (got {QueueCharge(empty)})");
+        }
+        finally { Recycle(empty); }
+
+        log.Info(check.Ok ? "TexRegistry.Recycle.SelfCheck: passed" : "TexRegistry.Recycle.SelfCheck: FAILED");
+        return check.Ok;
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static (WeakReference Pix, WeakReference Rip, WeakReference LivePix, Cycle KeepLive) RecycleJobsForCheck()
+    {
+        Job unowned = Rent();
+        var unownedPixels = new byte[4096];
+        var unownedRipple = new Arturo
+        {
+            W = 4, H = 4, Aw = 2, Ah = 2, Px = 4, Speed = 1f,
+            Cur = new float[4], Prev = new float[4], Next = new float[4],
+            Src = new byte[64], Out = new byte[64],
+        };
+        unowned.Pixels = unownedPixels;
+        unowned.Ripple = unownedRipple;
+        var pixRef = new WeakReference(unownedPixels);
+        var ripRef = new WeakReference(unownedRipple);
+        Recycle(unowned);
+
+        Job owned = Rent();
+        var livePixels = new byte[4096];
+        owned.Pixels = livePixels;
+        var keepLive = new Cycle { Pixels = livePixels };
+        var livePixRef = new WeakReference(livePixels);
+        Recycle(owned);
+
+        return (pixRef, ripRef, livePixRef, keepLive);
     }
 }

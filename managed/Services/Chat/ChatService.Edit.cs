@@ -224,7 +224,6 @@ public sealed unsafe partial class ChatService
         if (submit)
         {
             string text = Edit.Submit();
-            if (text.Length > 0 && ChatKnobs.HistSave.V) HistoryFile.SaveAsync(_histPath, Edit.History, _log);
             if (!string.IsNullOrEmpty(text) && CommandRegistry.Global.TryDispatch(text, out string? reply))
             {
                 // Handled by whichever service registered it -- don't send. The chat service's only remaining
@@ -255,6 +254,7 @@ public sealed unsafe partial class ChatService
                 }
                 win.AfterSubmit(sendCh, sent, ChatKnobs.IsSticky);
             }
+            if (text.Length > 0 && ChatKnobs.HistSave.V) HistoryFile.SaveAsync(_histPath, Edit.History, _log);
         }
         else { ParkDraft(); Edit.Clear(); }
         _typingTab = null;
