@@ -108,6 +108,20 @@ internal static unsafe class DecalLayer
           "the full cut tests the alpha sampled before the early discard, the one the depth prepass tested");
         check.Expect(synth.Contains("earlyA = texture(uTex, vUV, uLodBias).a;\n#if !defined(CX_CONTENT_OWN_ALPHA) && !defined(CX_CONTENT_ENVMAP)\n"),
           "a content stage's program takes that sample too: its cut must test the alpha its depth prepass tested");
+        // D32F reversed-Z decal height tolerance: tight enough that a 1 cm rug above a ground decal never folds
+        // the lower decal at gameplay distances, while still well above D32F ULP + large-coordinate rounding.
+        const float tolM = 0.1f, tol = 5e-5f;
+        check.Expect(head.Contains("const float CX_DECAL_TOL_M = 0.1, CX_DECAL_TOL = 5e-5;"),
+          "cx_ownlit_head declares the D32F-tight CX_DECAL_TOL (5e-5), not the 24-bit GL 0.001 margin");
+        static bool EvalDecalOn(float s, float h)
+        {
+            float eps = tol * s;
+            return h > -eps && h < tolM + eps;
+        }
+        check.Expect(!EvalDecalOn(10f, -0.01f) && !EvalDecalOn(15f, -0.01f) && !EvalDecalOn(50f, -0.01f) && !EvalDecalOn(100f, -0.01f),
+          "a 1 cm rug standing over a ground decal never folds the lower decal from 10 m through 100 m");
+        check.Expect(EvalDecalOn(3f, -3e-5f) && EvalDecalOn(10f, -3e-5f) && EvalDecalOn(10f, 0.05f) && !EvalDecalOn(10f, 0.15f),
+          "coplanar decals within D32F/large-coord rounding and decals <= 0.1 m above fold cleanly, while higher sheets do not");
         log.Info(check.Ok ? "DecalLayer.SelfCheck: passed" : "DecalLayer.SelfCheck: FAILED");
     }
 }

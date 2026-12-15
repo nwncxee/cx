@@ -115,8 +115,9 @@ layout(rgba16f, binding = 6) readonly uniform image2D uDecalLayer;
 layout(rg32f, binding = 7) readonly uniform image2D uDecalSurf;
 #endif
 /// How high above a surface a decal may lie and still fold into it: metres, plus a share of view depth for the
-/// depth buffer's own precision.
-const float CX_DECAL_TOL_M = 0.1, CX_DECAL_TOL = 0.001;
+/// reversed-Z D32F depth buffer's own precision (5e-5 = 0.5 mm at 10 m, ~400x D32F ULP; keeps ~1 cm rugs from
+/// folding lower decals as distance grows).
+const float CX_DECAL_TOL_M = 0.1, CX_DECAL_TOL = 5e-5;
 /// The window depth no decal takes: uDecalSurf clears to it where no writer reached the pixel, and a fragment
 /// at it lies on the world's near plane. Not a far plane -- the world's is 0.
 const float CX_DECAL_UNWRITTEN = 1.0;
