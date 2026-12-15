@@ -254,6 +254,13 @@ internal static class ObjectTex
         if ((uint)from.Index < SceneDb.MaxObjects) SetEnvMapIn(child, SceneDb.ObjEnvMap[from.Index], 0);
     }
 
+    private sealed class EnvLogState
+    {
+        public int Left = 8;
+    }
+
+    private static readonly EnvLogState _envLog = new();
+
     /// <summary>The object, then every piece <c>Gob::Append</c> grafted onto it: one gob's env map covered a
     /// creature's torso, arms and cloak, each of which is a child object here.</summary>
     private static void SetEnvMapIn(DbId obj, string? name, int depth)
@@ -265,8 +272,13 @@ internal static class ObjectTex
             SceneDb.ObjEnvMap[i] = name;
             // The stage memoises the env bit per record, so the records that read it have to be told.
             SceneDb.Touch(obj, Dirty.Texture);
-            Facade.Log?.Info($"seam: env map {(name == null ? "cleared" : $"\"{name}\"")} on o={i} -- kept in "
-                             + "its own column; material slot 3 stays the roughness map");
+            if (_envLog.Left > 0)
+            {
+                int rem = --_envLog.Left;
+                Facade.Log?.Info($"seam: env map {(name == null ? "cleared" : $"\"{name}\"")} on o={i} -- kept in "
+                                 + "its own column; material slot 3 stays the roughness map"
+                                 + (rem == 0 ? " (further env-map bindings are muted)" : ""));
+            }
         }
         foreach (DbId c in SceneDb.Pieces(obj)) SetEnvMapIn(c, name, depth + 1);
     }

@@ -1391,10 +1391,11 @@ public static unsafe partial class MeshArena
         lock (_gate) return Alive(range) ? (_ranges[range].Base, _ranges[range].Off0, _ranges[range].Cnt0) : (-1, 0, 0);
     }
 
-    /// <summary>Copy one live range's LOD-0 CPU vertex mirror and index run into caller-owned scratch arrays
-    /// for offline/one-time geometry subdivision (e.g. fluid water). Returns false if the range is dead or empty.</summary>
+    /// <summary>Copy one live range's CPU vertex mirror and index run (LOD-0, or coarsest available LOD when
+    /// <paramref name="coarsestLod"/> is true) into caller-owned scratch arrays for geometry subdivision or slicing.
+    /// Returns false if the range is dead or empty.</summary>
     internal static bool CopyRangeMirror(int range, ref float[] verts, out int strideFloats, out int vertCount,
-                                         ref ushort[] indices, out int idxCount)
+                                         ref ushort[] indices, out int idxCount, bool coarsestLod = false)
     {
         strideFloats = 0;
         vertCount = 0;
@@ -1409,8 +1410,14 @@ public static unsafe partial class MeshArena
             int nv = rr.NV;
             long floatCountL = (long)nv * stride;
             long vStartL = (long)rr.Base * stride;
-            long iStartL = (long)rr.Off0 / sizeof(ushort);
+            nint idxOff = rr.Off0;
             int ic = rr.Cnt0;
+            if (coarsestLod)
+            {
+                if (rr.Cnt2 > 0) { idxOff = rr.Off2; ic = rr.Cnt2; }
+                else if (rr.Cnt1 > 0) { idxOff = rr.Off1; ic = rr.Cnt1; }
+            }
+            long iStartL = (long)idxOff / sizeof(ushort);
             if (floatCountL <= 0 || vStartL < 0 || vStartL + floatCountL > sec.Mirror.Length
                 || iStartL < 0 || iStartL + ic > _idx.Mirror.Length)
                 return false;
