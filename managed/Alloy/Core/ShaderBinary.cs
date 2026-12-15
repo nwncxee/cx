@@ -38,8 +38,19 @@ internal static class ShaderBinary
     /// <paramref name="error"/> set only when that compile failed; a refused module builds the stock stage.</summary>
     internal static byte[]? Stage(string? resref, ShaderStage stage, IReadOnlyList<VkOpaque> binds, string source,
                                   string label, ExtenderLog? log, out string error)
+        => Stage(resref, stage, binds, source, label, log, out error, out _);
+
+    /// <summary>Report an accepted binary so passes can preserve its full image extents.</summary>
+    internal static byte[]? Stage(string? resref, ShaderStage stage, IReadOnlyList<VkOpaque> binds, string source,
+                                  string label, ExtenderLog? log, out string error, out bool binary)
     {
-        if (resref != null && Module(resref, stage, binds, label, log) is { } m) { error = ""; return m; }
+        if (resref != null && Module(resref, stage, binds, label, log) is { } m)
+        {
+            binary = true;
+            error = "";
+            return m;
+        }
+        binary = false;
         return VulkanToolchain.Compile(source, label, Kind(stage), out error);
     }
 

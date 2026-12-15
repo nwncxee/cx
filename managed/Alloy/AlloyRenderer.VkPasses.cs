@@ -526,9 +526,16 @@ public sealed unsafe partial class AlloyRenderer
 
     /// <summary>Only unfurled ground decals may borrow the deferred pass's surface lighting record when the decal
     /// fold layer is unavailable; independent blended meshes (hair, glass, veils) evaluate their own lighting.</summary>
-    private static bool VkFallbackDecalRecord
-        => _vkdef.Wrote && Lighting.LightRec.V && !_capturing && !_vkDecals.Live
-           && _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd];
+    private static bool VkNeedsDecalRecord
+        => NeedsDecalRecord(Lighting.LightRec.V, _capturing, _vkDecals.Live,
+                            _gOpaqueEnd < _gBlendEnd && _gDecal[_gOpaqueEnd]);
+
+    /// <summary>A blended ground decal may need the walk's answer only when the fold layer did not take it.</summary>
+    internal static bool NeedsDecalRecord(bool enabled, bool capture, bool folded, bool hasDecal)
+        => enabled && !capture && !folded && hasDecal;
+
+    /// <summary>The writer and the blended reader use the same test, and only this frame may supply it.</summary>
+    private static bool VkFallbackDecalRecord => _vkdef.Wrote && VkNeedsDecalRecord;
 
     /// <summary>The <see cref="VkOitPart.Hosted"/> pass range derived from the forward blended range: keeps
     /// <c>DepthMask = true</c> so non-additive OIT sit-outs (e.g. two-sided <c>fs_plt_hair</c> fringes below

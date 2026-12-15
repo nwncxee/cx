@@ -23,6 +23,8 @@ public sealed unsafe partial class AlloyRenderer
     private sealed class VkDefStage
     {
         public PipelineId Pipe;
+        /// <summary>A supplied shader may write every pixel regardless of who reads it.</summary>
+        public bool External;
         public VkOpaque[] Opaques = [];
         public VkDefBindPlan? Plan;
         public LooseBlock.Member[] Members = [];
@@ -72,6 +74,8 @@ public sealed unsafe partial class AlloyRenderer
         public bool WaveNoted;
         /// <summary>The light record the walk writes, and the visibility record's two lanes.</summary>
         public ImageId LightRec, ShVis, ShKey, MoverOcc;
+        /// <summary>A valid storage binding for the embedded walk when no batch needs its record.</summary>
+        public ImageId UnusedRecord;
         public int W, H, ShW, ShH, OccW, OccH;
         public DeferredBlock Blk;
     }
@@ -147,7 +151,7 @@ public sealed unsafe partial class AlloyRenderer
         Vector3 eye = camToWorld.Translation;
         int div = Math.Max(Shadows.DeferredRes.V, 1);
         int rw = (w + div - 1) / div, rh = (h + div - 1) / div;
-        if (!VkDefEnsure(vk, cl, w, h, rw, rh, log)) return;
+        if (!VkDefEnsure(vk, cl, log)) return;
         (VkDefStage shipped, VkDefStage? filmSt) = VkDefPick(vk, log);
         bool film = Weather.Film && filmSt != null;
         VkDefStage walk = VkDefWalk(vk, shipped, log);
@@ -174,6 +178,9 @@ public sealed unsafe partial class AlloyRenderer
             return;
         }
         bool shadowOn = anyDef && shadowLights > 0 && CasterPass.CubesFresh && CasterPass.CubeCount > 0 && AlloyLights.ShadowCap > 0f && AlloyLights.ShadowPerPixel > 0f;
+        bool record = FullLightRecord(VkNeedsDecalRecord, walk.External, film && filmSt!.External, w, h);
+        if (!VkDefTargets(vk, w, h, rw, rh, record, log)) return;
+        ImageId lightRecord = record ? d.LightRec : d.UnusedRecord;
         int shRes = shadowOn ? div : 0;
         int tiles = VkDefTiles(Lighting.DeferredTiles.V, table, lights);
         int shadowTiles = VkDefTiles(Lighting.DeferredTiles.V, table, shadowLights);
@@ -227,17 +234,17 @@ public sealed unsafe partial class AlloyRenderer
             }
             cl.BeginLabel("walk"u8);
             cl.SetPipeline(walk.Pipe);
-            VkDefBindSet(cl, walk, s.Hdr, d.LightRec, looseWalk, pass, slots, shadowOn: shadowOn, moverOccOn: debt,
+            VkDefBindSet(cl, walk, s.Hdr, lightRecord, looseWalk, pass, slots, shadowOn: shadowOn, moverOccOn: debt,
                          lightVol: vol ? _vkLightVol.Image : default);
             cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
             cl.EndLabel();
-            d.Wrote = true;
+            d.Wrote = record;
             if (film)
             {
                 // the film's highlights on top: a linear term of the same pixel, so a second read-modify-write is exact
                 cl.BeginLabel("film"u8);
                 cl.SetPipeline(filmSt!.Pipe);
-                VkDefBindSet(cl, filmSt, s.Hdr, d.LightRec, looseFilm, pass, slots, shadowOn: false);
+                VkDefBindSet(cl, filmSt, s.Hdr, lightRecord, looseFilm, pass, slots, shadowOn: false);
                 cl.Dispatch((w + VkDefGroup - 1) / VkDefGroup, (h + VkDefGroup - 1) / VkDefGroup);
                 cl.EndLabel();
             }
@@ -340,9 +347,9 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>The period line's lights per pixel, off the last sampled frame.</summary>
     internal static string VkDefWalked() => DeferredLights.WalkedText(_vkdef.WalkPx, _vkdef.WalkSum, _vkdef.WalkMax);
 
-    /// <summary>The device's stages, buffers and record images. False (the path stood down, loudly) when one was
+    /// <summary>The device's stages and buffers. False (the path stood down, loudly) when one was
     /// refused: a deferred frame with no walk would leave every twin-drawn surface unlit by its point lights.</summary>
-    private static bool VkDefEnsure(VkBackend vk, CommandList cl, int w, int h, int rw, int rh, ExtenderLog log)
+    private static bool VkDefEnsure(VkBackend vk, CommandList cl, ExtenderLog log)
     {
         VkDeferredState d = _vkdef;
         if (d.Shadow == null)
@@ -372,7 +379,21 @@ public sealed unsafe partial class AlloyRenderer
             }
             if (zeroStats) cl.ZeroBuffer(d.Stats);
         }
-        if (d.LightRec.IsNull || d.W != w || d.H != h)
+        return true;
+    }
+
+    /// <summary>Only the embedded stages understand a 1x1 stand-in. A true 1x1 viewport writes normally.</summary>
+    internal static bool FullLightRecord(bool reader, bool externalWalk, bool externalFilm, int w, int h)
+        => reader || externalWalk || externalFilm || (w == 1 && h == 1);
+
+    /// <summary>Keep the full record on standby across intermittent fallback draws to avoid reallocation.</summary>
+    private static bool VkDefTargets(VkBackend vk, int w, int h, int rw, int rh, bool record, ExtenderLog log)
+    {
+        VkDeferredState d = _vkdef;
+        if (!record && d.UnusedRecord.IsNull)
+            d.UnusedRecord = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32Ui, 1, 1, 1, 1, 1, 1,
+                                                          ImageUse.Storage | ImageUse.Sampled, "vk unused light record"));
+        if (record && (d.LightRec.IsNull || d.W != w || d.H != h))
         {
             vk.Destroy(d.LightRec);
             d.LightRec = vk.CreateImage(new ImageDesc(ImageKind.Tex2D, Format.Rgba32Ui, w, h, 1, 1, 1, 1,
@@ -396,7 +417,7 @@ public sealed unsafe partial class AlloyRenderer
             d.ShW = rw; d.ShH = rh;
             log.Info($"AlloyRenderer: the Vulkan visibility record is {rw}x{rh} (shadow.deferredres)");
         }
-        if (d.LightRec.IsNull || d.ShVis.IsNull || d.ShKey.IsNull)
+        if ((record ? d.LightRec : d.UnusedRecord).IsNull || d.ShVis.IsNull || d.ShKey.IsNull)
         {
             d.Failed = true;
             log.Always($"AlloyRenderer: a Vulkan deferred record image at {w}x{h} was REFUSED (logged above) -- "
@@ -747,6 +768,7 @@ public sealed unsafe partial class AlloyRenderer
         if (VkDefText(resref, define, label, log, content, out fromContent, pushTail) is not ({ } t, { } src)) return null;
         // a SPIR-V stand-in is for the stage as shipped: the wave define alone leaves its contract as it was
         VkDefStage? st = VkDefCompile(vk, t, src, label, log, define is null || define == VkDefWave || define == VkAirDiv ? resref : null);
+        if (st != null) st.External |= fromContent;
         if (st != null || !fromContent) return st;
         log.Always($"AlloyRenderer: {label}'s override did not build (logged above) -- building the embedded stage");
         NotePassShaderFallback(label);
@@ -761,9 +783,9 @@ public sealed unsafe partial class AlloyRenderer
     {
         if (t.Error != null) { log.Always($"AlloyRenderer: {label} did not translate -- {t.Error}"); return null; }
         byte[]? spirv = ShaderBinary.Stage(binRef, ShaderStage.Compute, t.Opaques, VkBackend.Translate(t.Cs),
-                                           label, log, out string e);
+                                           label, log, out string e, out bool binary);
         if (spirv == null) { log.Always($"AlloyRenderer: {label} did not compile -- {e}"); return null; }
-        var st = new VkDefStage { Opaques = t.Opaques.ToArray() };
+        var st = new VkDefStage { Opaques = t.Opaques.ToArray(), External = binary };
         st.Pipe = vk.CreateCompute(spirv, label);
         if (st.Pipe.IsNull) return null;
         st.Plan = VkDefBindPlan.Build(st.Opaques);
