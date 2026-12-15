@@ -9,6 +9,7 @@ internal sealed unsafe partial class VkBackend
 {
     private const byte SlotReuse = 0, SlotAlloc = 1, SlotWait = 2;
     private const byte ClaimFaultNone = 0, ClaimFaultReadAfterLost = 1, ClaimFaultDiscardUnread = 2;
+    private const byte UseFlagOrdered = 1, UseFlagHasPending = 2;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativeGraphicsSubmitPlan
@@ -153,6 +154,8 @@ internal sealed unsafe partial class VkBackend
     [DllImport("cxrs"), SuppressGCTransition] private static extern int cxrs_vk_barriers_queue_raw(IntPtr b, NativeImageBarrierRec* rec);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_barriers_transition_image(IntPtr b, ulong imageHandle, uint aspectMask, uint oldLayout, uint toLayout, byte written, byte window, byte claimed, long barBatch, int barAt, NativeTransitionResult* outRes);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_barriers_use_buffer(IntPtr b, uint slot, ulong stages, ulong access, byte rendering);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_vk_barriers_use_buffer_checked(IntPtr b, uint slot, ulong stages, ulong access, byte rendering);
+    [DllImport("cxrs"), SuppressGCTransition] private static extern byte cxrs_vk_barriers_use_buffers(IntPtr b, uint* slots, ulong* stages, ulong* accesses, nuint len, byte rendering);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_barriers_order(IntPtr b);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_barriers_host_read(IntPtr b);
     [DllImport("cxrs"), SuppressGCTransition] private static extern void cxrs_vk_barriers_prepare_flush(IntPtr b, byte onAsync, NativeFlushSummary* outSummary);

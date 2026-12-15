@@ -32,9 +32,10 @@ internal sealed unsafe partial class VkBackend
     /// <summary><c>vkCmdPipelineBarrier2</c> calls in the submits' recordings since the last take.</summary>
     private int _barrierN;
 
-    /// <summary>The compute bind set's buffers (with their access) and storage images, applied at each dispatch.</summary>
+    /// <summary>The compute bind set's buffers (with their binding slot and storage kind) and storage images, applied at each dispatch.</summary>
     private readonly VkBuf[] _cBufs = new VkBuf[UniformSlots + StorageSlots];
-    private readonly VkAccessFlags2[] _cAccess = new VkAccessFlags2[UniformSlots + StorageSlots];
+    private readonly uint[] _cBindSlot = new uint[UniformSlots + StorageSlots];
+    private readonly bool[] _cIsStorage = new bool[UniformSlots + StorageSlots];
     private readonly VkImg[] _cImgs = new VkImg[ImageSlots];
     private int _cBufN, _cImgN;
 
@@ -100,6 +101,19 @@ internal sealed unsafe partial class VkBackend
     /// <summary>Note <paramref name="b"/> used by <paramref name="stages"/> with <paramref name="access"/> by the next command.</summary>
     private void Use(VkBuf b, VkPipelineStageFlags2 stages, VkAccessFlags2 access)
         => cxrs_vk_barriers_use_buffer(_barriers, b.Slot, (ulong)stages, (ulong)access, (byte)(_rendering ? 1 : 0));
+
+    /// <summary>Note <paramref name="b"/> used and return <see cref="UseFlagOrdered"/> | <see cref="UseFlagHasPending"/>.</summary>
+    private byte UseChecked(VkBuf b, VkPipelineStageFlags2 stages, VkAccessFlags2 access)
+        => cxrs_vk_barriers_use_buffer_checked(_barriers, b.Slot, (ulong)stages, (ulong)access, (byte)(_rendering ? 1 : 0));
+
+    /// <summary>Note a batch of buffer uses in one FFI call and return <see cref="UseFlagOrdered"/> | <see cref="UseFlagHasPending"/>.</summary>
+    private byte UseBuffers(ReadOnlySpan<uint> slots, ReadOnlySpan<ulong> stages, ReadOnlySpan<ulong> accesses)
+    {
+        fixed (uint* sp = slots)
+        fixed (ulong* stp = stages)
+        fixed (ulong* acp = accesses)
+            return cxrs_vk_barriers_use_buffers(_barriers, sp, stp, acp, (nuint)slots.Length, (byte)(_rendering ? 1 : 0));
+    }
 
     /// <summary>Order every buffer access of the epoch before every one after it, and open the next epoch.</summary>
     private void Order() => cxrs_vk_barriers_order(_barriers);

@@ -163,7 +163,8 @@ internal sealed unsafe partial class VkBackend
         if (OnThread("CreateCompute") && _warmCompute.TryRemove(ComputeWarmKey(spirv), out VkPipeline pre))
         {
             Name(VkObjectType.Pipeline, pre.Handle, label);
-            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pre, null), true, default, default)));
+            uint writeMask = VkSpirv.WritableStorageMask(spirv, VulkanToolchain.StorageBase);
+            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pre, null), true, default, default, WritableStorageMask: writeMask)));
         }
         ShaderId cs = CreateShader(ShaderStage.Compute, spirv, label);
         if (cs.IsNull) return default;
@@ -278,7 +279,7 @@ internal sealed unsafe partial class VkBackend
                 return Refused<PipelineId>($"{what}: vkCreateComputePipelines refused");
             Tallied(since, false, what);
             Name(VkObjectType.Pipeline, pipe.Handle, what);
-            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pipe, null), true, default, default)));
+            return new PipelineId(_pipelines.Add(new VkPipe(new PipeObj(pipe, null), true, default, default, WritableStorageMask: cs.WritableStorageMask)));
         }
         bool mesh = !d.Ms.IsNull;
         if (mesh && !_mesh) return Refused<PipelineId>($"{what}: a mesh pipeline on a device without mesh shaders ({_meshWhy})");

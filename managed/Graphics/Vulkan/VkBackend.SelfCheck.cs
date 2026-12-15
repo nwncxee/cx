@@ -97,6 +97,7 @@ internal sealed unsafe partial class VkBackend
         CheckAsyncFamily(check);
         CheckTransferFamily(check);
         CheckToAsync(check);
+        CheckReadOnlySsboBarriers(check);
         if (Native.Sym(SymbolMap.AppManager) != IntPtr.Zero)
         {
             check.Skip("on-device: the pilot's stages compile at the device's first pipeline, not at boot");
@@ -131,6 +132,7 @@ internal sealed unsafe partial class VkBackend
         Stage(check, "cx_ssaoblur_fs", ShaderKind.FragmentShader, [0, 1, 51]);
         Stage(check, "cx_cull_c", ShaderKind.ComputeShader, [12, 51, 72, 73, 74, 75, 76, 77, 78, 79]);
         Stage(check, "cx_cullsort_c", ShaderKind.ComputeShader, [51, 72, 74, 75, 77]);
+        CheckSpirvWritableStorageMask(check);
         check.Expect(CX.Alloy.ShaderSource.Get("cx_cull_c.glsl").Contains($"layout(binding = {CX.Alloy.CullPass.PyramidUnit}) uniform sampler2D uPyramid;"),
             "the cull stage's pyramid sampler sits on the unit both backends bind it to");
         log.Info(check.Ok ? "VkBackend.SelfCheck: passed" : "VkBackend.SelfCheck: FAILED");
@@ -300,6 +302,68 @@ internal sealed unsafe partial class VkBackend
             "ALL_TRANSFER|FRAGMENT 0x1080 with SHADER_STORAGE_WRITE 2^34 and TRANSFER_WRITE 0x1000 is ALL_TRANSFER with TRANSFER_WRITE alone");
         check.Expect(Cut(0x400, 0x100) == (0, 0), "COLOR_ATTACHMENT_OUTPUT 0x400 with its write 0x100 is nothing on a compute queue");
         check.Expect(Cut(0x10000, 0x18000) == (0x10000, 0x18000), "ALL_COMMANDS 0x10000 with MEMORY_READ|WRITE 0x18000 stays whole");
+    }
+
+    /// <summary>Off-device: read-only SSBO binds do not trigger spurious barriers on read-after-read while writable
+    /// SSBO binds still trigger write-after-read and read-after-write barriers, and SPIR-V inspection distinguishes
+    /// <c>readonly buffer</c> from writable <c>buffer</c> / <c>writeonly buffer</c>.</summary>
+    private static void CheckReadOnlySsboBarriers(Checker check)
+    {
+        IntPtr bars = cxrs_vk_barriers_new(0);
+        try
+        {
+            cxrs_vk_barriers_reset_buf(bars, 1);
+            cxrs_vk_barriers_reset_buf(bars, 2);
+            uint* slots = stackalloc uint[2] { 1u, 2u };
+            ulong* stages = stackalloc ulong[2] { (ulong)DrawStages, (ulong)DrawStages };
+            ulong* roAccess = stackalloc ulong[2] { (ulong)VkAccessFlags2.ShaderStorageRead, (ulong)VkAccessFlags2.ShaderStorageRead };
+            byte f0 = cxrs_vk_barriers_use_buffers(bars, slots, stages, roAccess, 2, 0);
+            byte f1 = cxrs_vk_barriers_use_buffers(bars, slots, stages, roAccess, 2, 0);
+            check.Expect(f0 == 0 && f1 == 0 && cxrs_vk_barriers_epoch(bars) == 0,
+                "repeated read-only SSBO binds must not trigger an epoch order or pending memory barrier");
+
+            byte fWar = cxrs_vk_barriers_use_buffer_checked(bars, 1u, (ulong)VkPipelineStageFlags2.ComputeShader, (ulong)StorageAccess, 0);
+            check.Expect(fWar == (UseFlagOrdered | UseFlagHasPending) && cxrs_vk_barriers_epoch(bars) == 1,
+                "a writable SSBO bind after a read must order and queue a memory barrier (WAR)");
+            cxrs_vk_barriers_drop(bars);
+
+            byte fRaw = cxrs_vk_barriers_use_buffer_checked(bars, 1u, (ulong)DrawStages, (ulong)VkAccessFlags2.ShaderStorageRead, 0);
+            check.Expect(fRaw == (UseFlagOrdered | UseFlagHasPending) && cxrs_vk_barriers_epoch(bars) == 2,
+                "a read-only SSBO bind after a write must order and queue a memory barrier (RAW)");
+            cxrs_vk_barriers_drop(bars);
+
+            byte fRar = cxrs_vk_barriers_use_buffer_checked(bars, 1u, (ulong)VkPipelineStageFlags2.ComputeShader, (ulong)VkAccessFlags2.ShaderStorageRead, 0);
+            check.Expect(fRar == 0 && cxrs_vk_barriers_epoch(bars) == 2,
+                "a second read-only SSBO bind in the post-write epoch must not re-order");
+        }
+        finally
+        {
+            cxrs_vk_barriers_free(bars);
+        }
+    }
+
+    private static void CheckSpirvWritableStorageMask(Checker check)
+    {
+        const string src = """
+            #version 450
+            layout(local_size_x = 1) in;
+            layout(std430, binding = 0) readonly buffer RoA { vec4 a1; vec4 a2[]; };
+            layout(std430, binding = 1) buffer RwB { uint b[]; };
+            layout(std430, binding = 2) writeonly buffer WoC { uint c[]; };
+            layout(std430, binding = 3) readonly buffer RoD { uint d[]; };
+            void main() { b[0] = uint(a1.x + a2[0].x) + d[0]; c[0] = b[0]; }
+            """;
+        byte[]? spv = VulkanToolchain.Compile(src, "vk-ssbo-ro-check", ShaderKind.ComputeShader, out string err);
+        if (spv != null)
+        {
+            uint mask = VkSpirv.WritableStorageMask(spv, VulkanToolchain.StorageBase);
+            check.Expect(mask == ((1u << 1) | (1u << 2)),
+                $"SPIR-V writable storage mask expected 0x6 (slots 1,2 writable; slots 0,3 readonly), got 0x{mask:x}");
+        }
+        else
+        {
+            check.Expect(false, $"vk-ssbo-ro-check failed to compile ({err})");
+        }
     }
 
     private static bool ScopeIs(VkImageLayout l, ulong stages, ulong access)
