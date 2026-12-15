@@ -58,6 +58,9 @@ internal static unsafe partial class Unseen
 
     private static UnseenState _s = new();
 
+    /// <summary>True when at least one creature currently has a non-default entry in <see cref="SceneDb.ObjUnseen"/>.</summary>
+    internal static bool HasAny => _s.Count > 0;
+
     /// <summary>Forget every silhouette: an area change or a stand-down.</summary>
     internal static void Reset()
     {

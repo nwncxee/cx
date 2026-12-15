@@ -73,8 +73,11 @@ internal static unsafe class DbKeyhole
         for (int k = 0; k < st.DissolvedCount; k++)
         {
             int p = st.DissolvedParts[k];
-            if ((uint)p < (uint)SceneDb.MaxParts && SceneDb.Parts.LiveAt(p))
+            if ((uint)p < (uint)SceneDb.MaxParts && SceneDb.Parts.LiveAt(p) && SceneDb.PartDissolve[p] != 1f)
+            {
                 SceneDb.PartDissolve[p] = 1f;
+                st.DissolveClock++;
+            }
         }
         st.DissolvedCount = 0;
 
@@ -87,7 +90,11 @@ internal static unsafe class DbKeyhole
             for (int k = 0; k < n; k++)
             {
                 int part = slotPart[order[k]];
-                if (part >= 0) SceneDb.PartDissolve[part] = 1f;
+                if (part >= 0 && SceneDb.PartDissolve[part] != 1f)
+                {
+                    SceneDb.PartDissolve[part] = 1f;
+                    st.DissolveClock++;
+                }
             }
         }
 
@@ -112,7 +119,7 @@ internal static unsafe class DbKeyhole
                 if (st.CandNext[c] < 0)
                 {
                     int part = st.CandPart[c];
-                    SceneDb.PartDissolve[part] = 0f;
+                    if (SceneDb.PartDissolve[part] != 0f) { SceneDb.PartDissolve[part] = 0f; st.DissolveClock++; }
                     _cut++;
                     RecordDissolved(st, part);
                     continue;
@@ -121,7 +128,7 @@ internal static unsafe class DbKeyhole
                 {
                     int slot = st.CandSlot[c], part = st.CandPart[c];
                     if (!PartTable.KeyholeDissolvesBox(in AlloyRenderer._oBox[slot], on, plane, cut)) continue;
-                    SceneDb.PartDissolve[part] = 0f;
+                    if (SceneDb.PartDissolve[part] != 0f) { SceneDb.PartDissolve[part] = 0f; st.DissolveClock++; }
                     _cut++;
                     RecordDissolved(st, part);
                 }
@@ -152,7 +159,7 @@ internal static unsafe class DbKeyhole
     {
         public int TopoSet = -1, TopoBox = -1, TopoLod = -1, TopoN = -1;
         public int[]? TopoOrder, TopoSlotPart;
-        public int ObjCount, CandCount, DissolvedCount;
+        public int ObjCount, CandCount, DissolvedCount, DissolveClock;
         public int[] ObjIdx = new int[256], ObjHead = new int[256];
         public Box[] ObjBox = new Box[256];
         public int[] CandSlot = new int[1024], CandPart = new int[1024], CandNext = new int[1024];
@@ -161,6 +168,9 @@ internal static unsafe class DbKeyhole
     }
 
     private static readonly KeyholeCacheState _cache = new();
+
+    /// <summary>Monotonic clock bumped whenever <see cref="SceneDb.PartDissolve"/> actually changes value.</summary>
+    internal static int DissolveClock => _cache.DissolveClock;
 
     private static void RecordDissolved(KeyholeCacheState st, int part)
     {
@@ -180,7 +190,7 @@ internal static unsafe class DbKeyhole
             int i = order[k];
             int part = slotPart[i];
             if (part < 0) continue;
-            SceneDb.PartDissolve[part] = 1f;
+            if (SceneDb.PartDissolve[part] != 1f) { SceneDb.PartDissolve[part] = 1f; st.DissolveClock++; }
             DbId obj = SceneDb.PartObj[part];
             if (!SceneDb.Objects.Valid(obj)) continue;
             int o = obj.Index;

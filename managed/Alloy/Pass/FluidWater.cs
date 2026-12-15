@@ -112,6 +112,7 @@ internal sealed class FluidWaterState
     public readonly uint[] WetUpperByObj = new uint[SceneDb.MaxObjects];
     public int WetCount;
     public int WetDripCount;
+    public int WetClock;
 
     public float LastFrameDt;
     public bool CamOverWater, CamNearWater, CamUnderwaterActive;

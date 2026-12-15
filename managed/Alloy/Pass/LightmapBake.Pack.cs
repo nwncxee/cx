@@ -171,6 +171,7 @@ internal static unsafe partial class LightmapBake
         IntPtr me = CX.Services.Camera.CameraService.PlayerCreature();
         _win.On = me != IntPtr.Zero;
         if (_win.On) _win.C = new CX.Engine.CNWCObject(me).Position;
+        SyncWinEpoch();
     }
 
     /// <summary>Pure: does a rect's sphere reach into the window of <paramref name="radius"/> round <paramref name="centre"/>?</summary>
@@ -225,6 +226,7 @@ internal static unsafe partial class LightmapBake
                 Enrol(i, vao, item, want);
                 if (_slotRect[i] == -1) { _slotRect[i] = ri; o.Add(i); }
             }
+            TouchEnrolEpoch();
         }
     }
 
@@ -268,6 +270,7 @@ internal static unsafe partial class LightmapBake
             }
             Kill(ri); _evicted++; n++;
         }
+        TouchEnrolEpoch();
         // CX-102: the page's shelves re-open, so its texels are the next rect's -- a landing stashed off this
         // page would read someone else's pixels into its own keys' blob
         if (_defW > 0 && _defPage == best) { _uncached += _defRects.Count; _defW = 0; _defRects.Clear(); }
@@ -307,6 +310,7 @@ internal static unsafe partial class LightmapBake
             if (_slotRect[i] != ri) changed++;
         }
         _log?.Info($"LightmapBake: re-keyed (static set {SetHash:x16}) -- {changed} instances re-bake");
+        TouchEnrolEpoch();
     }
 
     /// <summary>Forget every rect and the packing; the pool stays, cleared, so no gap a later readback files
@@ -317,6 +321,7 @@ internal static unsafe partial class LightmapBake
         for (int i = 0; i < _rec.Length; i += RecFloats) if (_rec[i] >= 0f) { _rec[i] = -1f; _dirtyLo = 0; _dirtyHi = _slotRect.Length - 1; }
         _rectN = 0; _byKey.Clear(); _toPack.Clear(); _free.Clear(); _pending = 0; _placedArea = 0;
         cxrs_lm_packer_clear(_packer); _refineCursor = 0;
+        TouchEnrolEpoch();
         AbortBake();
         AreaSnapAbandon();   // the packing goes here: a plan waiting on one more readback is written as it stands
         if (_vkb.Layers > 0) _vkb.ClearDue = true;
