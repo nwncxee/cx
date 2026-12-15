@@ -285,6 +285,116 @@ internal static class ModelCompileSelfCheck
             }
         }
 
+        // MDL conformance checks: 16-byte emitter chunkName (MDL-BIN-006), Latin-1 node names (MDL-BIN-007),
+        // DFS duplicate parent resolution (MDL-NODE-002), case-sensitive animroot + pre-pruning node count
+        // (MDL-NODE-045), and path-based animation node numbering + types (MDL-NODE-040/041/044).
+        const string ConformanceAscii = """
+            newmodel cx_conf
+            setsupermodel cx_conf NULL
+            classification Effect
+            beginmodelgeom cx_conf
+            node dummy cx_conf
+              parent NULL
+            endnode
+            node dummy armL
+              parent cx_conf
+            endnode
+            node dummy armR
+              parent cx_conf
+            endnode
+            node dummy hook
+              parent armR
+            endnode
+            node dummy hook
+              parent armL
+            endnode
+            node dummy c1
+              parent hook
+            endnode
+            node emitter chunky
+              parent cx_conf
+              update Single
+              render Normal
+              blend Normal
+              chunkName zspec_chunk_abcd
+              twosidedtex 1
+              detonate
+            endnode
+            node dummy pestañas
+              parent cx_conf
+            endnode
+            endmodelgeom cx_conf
+            newanim prune cx_conf
+              length 1.0
+              transtime 0.25
+              animroot armL
+              node dummy cx_conf
+                parent NULL
+              endnode
+              node dummy armL
+                parent cx_conf
+              endnode
+              node dummy armR
+                parent cx_conf
+              endnode
+              node trimesh extra_mesh
+                parent armL
+                alpha 0.5
+              endnode
+            doneanim prune cx_conf
+            newanim casemiss cx_conf
+              length 1.0
+              transtime 0.25
+              animroot ARML
+              node dummy cx_conf
+                parent NULL
+              endnode
+              node dummy armL
+                parent cx_conf
+              endnode
+              node dummy armR
+                parent cx_conf
+              endnode
+            doneanim casemiss cx_conf
+            donemodel cx_conf
+            """;
+        ModelDef? conf = MdlParser.Parse(Encoding.Latin1.GetBytes(ConformanceAscii), "cx_conf", out string? confErr);
+        check.Expect(conf != null && confErr == null, $"conformance fixture parse failed: {confErr}");
+        if (conf != null)
+        {
+            if (ModelCompile.Serialize(conf, out byte[]? confBin, out string? cSerErr) && confBin != null)
+            {
+                ModelDef? confRound = MdlParser.Parse(confBin, "cx_conf", out string? crErr);
+                check.Expect(confRound != null && crErr == null && !confRound.FromAscii,
+                    $"conformance round-trip parse failed: {crErr}");
+                if (confRound != null)
+                {
+                    int c1Idx = confRound.Find("c1");
+                    int armLIdx = confRound.Find("armL");
+                    check.Expect(c1Idx >= 0 && armLIdx >= 0
+                        && confRound.Nodes[c1Idx].Parent >= 0
+                        && confRound.Nodes[confRound.Nodes[c1Idx].Parent].Parent == armLIdx,
+                        "MDL-NODE-002: c1 did not attach to hook under armL via DFS");
+                    int chunkIdx = confRound.Find("chunky");
+                    check.Expect(chunkIdx >= 0 && confRound.Nodes[chunkIdx].Emitter is { TwoSidedTex: true } ce
+                        && ce.ChunkName.Equals("zspec_chunk_abcd", StringComparison.OrdinalIgnoreCase),
+                        $"MDL-BIN-006: 16-byte chunkName mismatch: '{confRound.Nodes[chunkIdx].Emitter?.ChunkName}'");
+                    check.Expect(confRound.Find("pestañas") >= 0,
+                        "MDL-BIN-007: Latin-1 node name 'pestañas' lost across binary round-trip");
+                    check.Expect(confRound.Anims.Length == 2
+                        && confRound.Anims[0].RawNodeCount == 4 && confRound.Anims[0].Nodes.Length == 3
+                        && confRound.Anims[0].Nodes[2].PartNumber == -1 && confRound.Anims[0].Nodes[2].Kind == NodeKind.TriMesh,
+                        "MDL-NODE-040/044/045: pruned animation node_count, part number, or kind mismatch");
+                    check.Expect(confRound.Anims[1].AnimRoot == "ARML" && confRound.Anims[1].Nodes.Length == 3,
+                        $"MDL-NODE-045: case-sensitive animroot mismatch: root='{confRound.Anims[1].AnimRoot}' nodes={confRound.Anims[1].Nodes.Length}");
+                }
+            }
+            else
+            {
+                check.Expect(false, $"conformance fixture serialize failed: {cSerErr}");
+            }
+        }
+
         // Atomic write to a temp folder and read-back verification.
         string tmpDir = Path.Combine(Path.GetTempPath(), $"cx_mdl_compile_sc_{Guid.NewGuid():N}");
         try

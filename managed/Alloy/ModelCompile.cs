@@ -202,7 +202,8 @@ internal static unsafe class ModelCompile
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern int cxrs_mdlw_add_anim(
-        IntPtr b, byte* name, nuint nameLen, float length, float transTime, byte* animRoot, nuint animRootLen);
+        IntPtr b, byte* name, nuint nameLen, float length, float transTime, byte* animRoot, nuint animRootLen,
+        uint nodeCount);
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern void cxrs_mdlw_add_anim_event(
@@ -694,20 +695,20 @@ internal static unsafe class ModelCompile
         if (def.Nodes.Length == 0) { error = "has no nodes."; return false; }
 
         string stated = def.StatedName.Length > 0 ? def.StatedName : def.Name;
-        byte[] nameUtf8 = Encoding.UTF8.GetBytes(stated);
-        byte[] superUtf8 = Encoding.UTF8.GetBytes(def.SuperName);
+        byte[] nameBytes = EncodeMdl(stated);
+        byte[] superBytes = EncodeMdl(def.SuperName);
         float* bmin = stackalloc float[3];
         float* bmax = stackalloc float[3];
         bmin[0] = def.BMin.X; bmin[1] = def.BMin.Y; bmin[2] = def.BMin.Z;
         bmax[0] = def.BMax.X; bmax[1] = def.BMax.Y; bmax[2] = def.BMax.Z;
 
         IntPtr builder;
-        fixed (byte* np = nameUtf8)
-        fixed (byte* sp = superUtf8)
+        fixed (byte* np = nameBytes)
+        fixed (byte* sp = superBytes)
         {
             builder = cxrs_mdlw_new(
-                np, (nuint)nameUtf8.Length,
-                sp, (nuint)superUtf8.Length,
+                np, (nuint)nameBytes.Length,
+                sp, (nuint)superBytes.Length,
                 def.Classification,
                 def.Fog ? (byte)1 : (byte)0,
                 def.AnimScale,
@@ -748,20 +749,22 @@ internal static unsafe class ModelCompile
             for (int a = 0; a < def.Anims.Length; a++)
             {
                 AnimDef anim = def.Anims[a];
-                byte[] aname = Encoding.UTF8.GetBytes(anim.Name);
-                byte[] aroot = Encoding.UTF8.GetBytes(anim.AnimRoot);
+                byte[] aname = EncodeMdl(anim.Name);
+                byte[] aroot = EncodeMdl(anim.AnimRoot);
+                uint animNodeCount = (uint)(anim.RawNodeCount > 0 ? anim.RawNodeCount : anim.Nodes.Length);
                 int animIdx;
                 fixed (byte* anp = aname)
                 fixed (byte* arp = aroot)
                 {
                     animIdx = cxrs_mdlw_add_anim(
-                        builder, anp, (nuint)aname.Length, anim.Length, anim.TransTime, arp, (nuint)aroot.Length);
+                        builder, anp, (nuint)aname.Length, anim.Length, anim.TransTime,
+                        arp, (nuint)aroot.Length, animNodeCount);
                 }
                 if (animIdx < 0) { error = $"could not add animation {anim.Name}."; return false; }
 
                 foreach (AnimEvent ev in anim.Events)
                 {
-                    byte[] en = Encoding.UTF8.GetBytes(ev.Name ?? "");
+                    byte[] en = EncodeMdl(ev.Name);
                     fixed (byte* ep = en)
                         cxrs_mdlw_add_anim_event(builder, animIdx, ev.Time, ep, (nuint)en.Length);
                 }
@@ -769,12 +772,18 @@ internal static unsafe class ModelCompile
                 if (anim.Nodes.Length > 0)
                 {
                     int[][] animChildren = BuildAnimChildren(anim.Nodes);
+                    ResolveAnimNodes(def, anim.Nodes, animChildren, out int[] geomMatch, out int[] animPartNums);
                     for (int ni = 0; ni < anim.Nodes.Length; ni++)
                     {
                         AnimNode an = anim.Nodes[ni];
                         bool isAnimMesh = an.AnimMesh != null;
-                        uint flags = MdlBinary.FlagsOf(isAnimMesh ? NodeKind.AnimMesh : NodeKind.Dummy);
-                        int partNum = def.Find(an.Name) is int found && found >= 0 ? def.Nodes[found].PartNumber : ni;
+                        // MDL-NODE-041 / MDL-NODE-044: matched animation nodes take the geometry node's type;
+                        // unmatched animation nodes keep their own declared type word.
+                        NodeKind anKind = isAnimMesh ? NodeKind.AnimMesh
+                                        : geomMatch[ni] >= 0 ? def.Nodes[geomMatch[ni]].Kind
+                                        : an.Kind;
+                        uint flags = MdlBinary.FlagsOf(anKind);
+                        int partNum = !def.FromAscii && an.PartNumber != int.MinValue ? an.PartNumber : animPartNums[ni];
                         int idx = AddNode(builder, animIdx, an.Name, false, partNum, flags, animChildren[ni]);
                         if (idx < 0) { error = $"could not add animation node {an.Name}."; return false; }
                         AddControllers(builder, animIdx, idx, an.Controllers);
@@ -841,10 +850,78 @@ internal static unsafe class ModelCompile
         return res;
     }
 
+    /// <summary>MDL-NODE-040: walk an animation's node tree top-down against the model's geometry tree
+    /// child by child (case-insensitive; roots always match). A matched path takes its geometry node's
+    /// part number; an unmatched child of a matched parent gets -1; an unmatched descendant of an
+    /// unmatched parent gets its pre-pruning declaration index in the animation.</summary>
+    private static void ResolveAnimNodes(
+        ModelDef def, AnimNode[] nodes, int[][] animChildren,
+        out int[] geomMatch, out int[] partNums)
+    {
+        int n = nodes.Length;
+        geomMatch = new int[n];
+        partNums = new int[n];
+        Array.Fill(geomMatch, -1);
+        for (int i = 0; i < n; i++) partNums[i] = nodes[i].DeclaredIndex >= 0 ? nodes[i].DeclaredIndex : i;
+        if (n == 0 || def.Nodes.Length == 0) return;
+
+        geomMatch[0] = 0;
+        partNums[0] = def.Nodes[0].PartNumber;
+        var visited = new bool[n];
+        var stack = new Stack<int>();
+        stack.Push(0);
+        visited[0] = true;
+
+        while (stack.Count > 0)
+        {
+            int p = stack.Pop();
+            int gp = geomMatch[p];
+            int[] gKids = gp >= 0 ? def.Nodes[gp].Children : Array.Empty<int>();
+            int[] aKids = animChildren[p];
+            for (int k = 0; k < aKids.Length; k++)
+            {
+                int c = aKids[k];
+                if ((uint)c >= (uint)n || visited[c]) continue;
+                visited[c] = true;
+                if (gp >= 0)
+                {
+                    int found = -1;
+                    string cname = nodes[c].Name;
+                    for (int g = 0; g < gKids.Length; g++)
+                    {
+                        int gc = gKids[g];
+                        if ((uint)gc < (uint)def.Nodes.Length
+                            && string.Equals(def.Nodes[gc].Name, cname, StringComparison.OrdinalIgnoreCase))
+                        {
+                            found = gc;
+                            break;
+                        }
+                    }
+                    if (found >= 0)
+                    {
+                        geomMatch[c] = found;
+                        partNums[c] = def.Nodes[found].PartNumber;
+                    }
+                    else
+                    {
+                        geomMatch[c] = -1;
+                        partNums[c] = -1;
+                    }
+                }
+                else
+                {
+                    geomMatch[c] = -1;
+                    partNums[c] = nodes[c].DeclaredIndex >= 0 ? nodes[c].DeclaredIndex : c;
+                }
+                stack.Push(c);
+            }
+        }
+    }
+
     private static int AddNode(IntPtr builder, int animIdx, string name, bool inheritColor, int partNumber,
                                uint contentFlags, int[] children)
     {
-        byte[] nb = Encoding.UTF8.GetBytes(name ?? "");
+        byte[] nb = EncodeMdl(name);
         fixed (byte* np = nb)
         fixed (int* cp = children)
         {
@@ -860,12 +937,13 @@ internal static unsafe class ModelCompile
     {
         foreach (ControllerTrack t in tracks)
         {
+            byte colByte = t.EmptySingle && !t.Bezier ? (byte)0xff : (byte)t.Columns;
             fixed (float* tp = t.Times)
             fixed (float* vp = t.Values)
             {
                 cxrs_mdlw_add_controller(
                     builder, animIdx, nodeIdx,
-                    (uint)t.Type, (byte)t.Columns, t.Bezier ? (byte)1 : (byte)0,
+                    (uint)t.Type, colByte, t.Bezier ? (byte)1 : (byte)0,
                     t.Times.Length == 0 ? null : tp, (nuint)t.Times.Length,
                     t.Values.Length == 0 ? null : vp, (nuint)t.Values.Length);
             }
@@ -918,10 +996,10 @@ internal static unsafe class ModelCompile
             };
         }
 
-        byte[] t0 = Encoding.UTF8.GetBytes(m.Textures.Length > 0 ? m.Textures[0] ?? "" : "");
-        byte[] t1 = Encoding.UTF8.GetBytes(m.Textures.Length > 1 ? m.Textures[1] ?? "" : "");
-        byte[] t2 = Encoding.UTF8.GetBytes(m.Textures.Length > 2 ? m.Textures[2] ?? "" : "");
-        byte[] mat = Encoding.UTF8.GetBytes(m.MaterialName ?? "");
+        byte[] t0 = EncodeMdl(m.Textures.Length > 0 ? m.Textures[0] : "");
+        byte[] t1 = EncodeMdl(m.Textures.Length > 1 ? m.Textures[1] : "");
+        byte[] t2 = EncodeMdl(m.Textures.Length > 2 ? m.Textures[2] : "");
+        byte[] mat = EncodeMdl(m.MaterialName);
 
         fixed (byte* p0 = t0)
         fixed (byte* p1 = t1)
@@ -1142,29 +1220,28 @@ internal static unsafe class ModelCompile
             Span<float> wv = [w.X, w.Y, w.Z, w.W];
             Span<float> outW = stackalloc float[4];
             Span<short> outBi = stackalloc short[4];
+            outW.Clear();
+            outBi.Fill(-1);
+            int dstSlot = 0;
             for (int k = 0; k < 4; k++)
             {
-                short outIdx = -1;
                 float wk = k < infl ? wv[k] : 0f;
-                outW[k] = wk;
                 int asciiSlot = srcSlotPos < s.BoneIndices.Length ? s.BoneIndices[srcSlotPos] : -1;
                 srcSlotPos++;
-                if (wk != 0f)
+                if (wk == 0f) continue;
+                int pIdx = (uint)asciiSlot < (uint)asciiSlotToPart.Length ? asciiSlotToPart[asciiSlot] : -1;
+                // MDL-SKIN-014: drop influences whose bone matches no tree position without advancing slot.
+                if ((uint)pIdx >= (uint)partCount) continue;
+                short binSlot = boneMap[pIdx];
+                if (binSlot < 0)
                 {
-                    int pIdx = (uint)asciiSlot < (uint)asciiSlotToPart.Length ? asciiSlotToPart[asciiSlot] : -1;
-                    if ((uint)pIdx < (uint)partCount)
-                    {
-                        short binSlot = boneMap[pIdx];
-                        if (binSlot < 0)
-                        {
-                            binSlot = nextBinSlot++;
-                            boneMap[pIdx] = binSlot;
-                            if ((uint)binSlot < MaxSkinSlots) slotToPart[binSlot] = (short)pIdx;
-                        }
-                        outIdx = binSlot;
-                    }
+                    binSlot = nextBinSlot++;
+                    boneMap[pIdx] = binSlot;
+                    if ((uint)binSlot < MaxSkinSlots) slotToPart[binSlot] = (short)pIdx;
                 }
-                outBi[k] = outIdx;
+                outW[dstSlot] = wk;
+                outBi[dstSlot] = binSlot;
+                dstSlot++;
             }
             weights[v] = new Vector4(outW[0], outW[1], outW[2], outW[3]);
             boneIndices[v] = new BoneIdx4 { B0 = outBi[0], B1 = outBi[1], B2 = outBi[2], B3 = outBi[3] };
@@ -1185,19 +1262,49 @@ internal static unsafe class ModelCompile
 
         for (ModelDef? sup = def.Super; sup != null; sup = sup.Super)
         {
-            if (sup.Nodes.Length == 0 || !AllBonesLocal(sup, s)) continue;
-            partCount = sup.Nodes.Length;
-            meshRest = RestWorldOfNode(def, nodeIdx);
-            nameToPart = new Dictionary<string, int>(partCount, StringComparer.OrdinalIgnoreCase);
-            boneRests = new Matrix4x4[partCount];
-            for (int i = 0; i < partCount; i++)
-            {
-                nameToPart.TryAdd(sup.Nodes[i].Name, i);
-                boneRests[i] = RestWorldOfNode(sup, i);
-            }
-            return true;
+            if (TryBuildSkeletonFromModel(def, nodeIdx, sup, s, out meshRest, out partCount, out nameToPart, out boneRests))
+                return true;
+        }
+
+        // MDL-SKIN-012 / MDL-SKIN-040: body parts (`p<race><gender><pheno>_<slot><num>`, e.g. pmh0_chest001)
+        // declare `setsupermodel ... NULL` and bind against their creature skeleton (`pmh0`).
+        string nm = def.Name.Length > 0 ? def.Name : def.StatedName;
+        int sep = nm.IndexOf('_');
+        if (sep >= 3 && sep <= 8 && (nm[0] == 'p' || nm[0] == 'P'))
+        {
+            string skelName = nm[..sep];
+            ModelDef? skel = ModelCache.FindModel(skelName);
+            if (skel == null && ModelCache.Source != null
+                && ModelFeed.TryParseFresh(skelName, asciiOnly: false, out ModelDef? parsed, out _, out _))
+                skel = parsed;
+            if (skel != null
+                && TryBuildSkeletonFromModel(def, nodeIdx, skel, s, out meshRest, out partCount, out nameToPart, out boneRests))
+                return true;
         }
         return false;
+    }
+
+    private static bool TryBuildSkeletonFromModel(
+        ModelDef def, int nodeIdx, ModelDef skel, SkinDef s,
+        out Matrix4x4 meshRest, out int partCount,
+        out Dictionary<string, int> nameToPart, out Matrix4x4[] boneRests)
+    {
+        meshRest = Matrix4x4.Identity;
+        partCount = 0;
+        nameToPart = null!;
+        boneRests = Array.Empty<Matrix4x4>();
+        if (skel.Nodes.Length == 0 || !AllBonesLocal(skel, s)) return false;
+
+        partCount = skel.Nodes.Length;
+        meshRest = RestWorldOfNode(def, nodeIdx);
+        nameToPart = new Dictionary<string, int>(partCount, StringComparer.OrdinalIgnoreCase);
+        boneRests = new Matrix4x4[partCount];
+        for (int i = 0; i < partCount; i++)
+        {
+            nameToPart.TryAdd(skel.Nodes[i].Name, i);
+            boneRests[i] = RestWorldOfNode(skel, i);
+        }
+        return true;
     }
 
     private static bool AllBonesLocal(ModelDef def, SkinDef s)
@@ -1383,7 +1490,7 @@ internal static unsafe class ModelCompile
         }
         foreach (string tex in l.FlareTextures)
         {
-            byte[] tb = Encoding.UTF8.GetBytes(tex ?? "");
+            byte[] tb = EncodeMdl(tex);
             fixed (byte* pt = tb)
                 cxrs_mdlw_add_light_flare_tex(builder, nodeIdx, pt, (nuint)tb.Length);
         }
@@ -1404,11 +1511,11 @@ internal static unsafe class ModelCompile
             TwoSidedTex = e.TwoSidedTex ? (byte)1 : (byte)0,
             LoopFlag = e.Loop ? (byte)1 : (byte)0,
         };
-        byte[] u = Encoding.UTF8.GetBytes(e.Update ?? "");
-        byte[] r = Encoding.UTF8.GetBytes(e.Render ?? "");
-        byte[] bl = Encoding.UTF8.GetBytes(e.Blend ?? "");
-        byte[] t = Encoding.UTF8.GetBytes(e.Texture ?? "");
-        byte[] ch = Encoding.UTF8.GetBytes(e.ChunkName ?? "");
+        byte[] u = EncodeMdl(e.Update);
+        byte[] r = EncodeMdl(e.Render);
+        byte[] bl = EncodeMdl(e.Blend);
+        byte[] t = EncodeMdl(e.Texture);
+        byte[] ch = EncodeMdl(e.ChunkName);
         fixed (byte* pu = u)
         fixed (byte* pr = r)
         fixed (byte* pbl = bl)
@@ -1424,10 +1531,15 @@ internal static unsafe class ModelCompile
 
     private static void SetReference(IntPtr builder, int nodeIdx, ReferenceDef r)
     {
-        byte[] mb = Encoding.UTF8.GetBytes(r.Model ?? "");
+        byte[] mb = EncodeMdl(r.Model);
         fixed (byte* pm = mb)
             cxrs_mdlw_set_reference(builder, nodeIdx, pm, (nuint)mb.Length, r.Reattachable ? (byte)1 : (byte)0);
     }
+
+    /// <summary>Encode an MDL string to its 1-to-1 single-byte representation (Latin-1/CP1252, MDL-BIN-007),
+    /// matching <see cref="MdlTok.TextRaw"/> without UTF-8 expansion.</summary>
+    private static byte[] EncodeMdl(string? s) =>
+        string.IsNullOrEmpty(s) ? Array.Empty<byte>() : Encoding.Latin1.GetBytes(s);
 
     // ---- byte-buffer helpers (CX0001-clean: indexed loads/stores, no raw pointer arithmetic) ----
 

@@ -3,7 +3,6 @@
 extern crate alloc;
 
 use alloc::boxed::Box;
-use alloc::string::String;
 use alloc::vec::Vec;
 
 use cx_core::formats::mdl_binary_write::{
@@ -110,9 +109,9 @@ pub struct MdlWEmitterHdr {
     pub loop_flag: u8,
 }
 
-unsafe fn str_from_raw(ptr: *const u8, len: usize) -> String {
-    let raw = unsafe { bytes_from_raw(ptr, len) };
-    String::from(core::str::from_utf8(raw).unwrap_or(""))
+/// Copy raw single-byte MDL string bytes (Latin-1/CP1252, MDL-BIN-007) without UTF-8 re-encoding.
+unsafe fn raw_str_bytes(ptr: *const u8, len: usize) -> Vec<u8> {
+    unsafe { bytes_from_raw(ptr, len) }.to_vec()
 }
 
 fn node_mut(b: &mut MdlWriteBuilder, anim_idx: i32, node_idx: i32) -> Option<&mut MdlWriteNode> {
@@ -166,8 +165,8 @@ pub unsafe extern "C" fn cxrs_mdlw_new(
         [0.0; 3]
     };
     let model = MdlWriteModel {
-        stated_name: unsafe { str_from_raw(name, name_len) },
-        super_name: unsafe { str_from_raw(super_name, super_len) },
+        stated_name: unsafe { raw_str_bytes(name, name_len) },
+        super_name: unsafe { raw_str_bytes(super_name, super_len) },
         classification,
         fog: fog != 0,
         anim_scale,
@@ -197,6 +196,7 @@ pub unsafe extern "C" fn cxrs_mdlw_add_anim(
     trans_time: f32,
     anim_root: *const u8,
     anim_root_len: usize,
+    node_count: u32,
 ) -> i32 {
     if !mut_ptr_ok(b) {
         return -1;
@@ -204,10 +204,11 @@ pub unsafe extern "C" fn cxrs_mdlw_add_anim(
     let builder = unsafe { &mut *b };
     let idx = builder.model.anims.len();
     builder.model.anims.push(MdlWriteAnim {
-        name: unsafe { str_from_raw(name, name_len) },
+        name: unsafe { raw_str_bytes(name, name_len) },
         length,
         trans_time,
-        anim_root: unsafe { str_from_raw(anim_root, anim_root_len) },
+        anim_root: unsafe { raw_str_bytes(anim_root, anim_root_len) },
+        node_count,
         events: Vec::new(),
         nodes: Vec::new(),
     });
@@ -229,7 +230,7 @@ pub unsafe extern "C" fn cxrs_mdlw_add_anim_event(
     if let Some(anim) = builder.model.anims.get_mut(anim_idx as usize) {
         anim.events.push(MdlWriteEvent {
             time,
-            name: unsafe { str_from_raw(name, name_len) },
+            name: unsafe { raw_str_bytes(name, name_len) },
         });
     }
 }
@@ -256,7 +257,7 @@ pub unsafe extern "C" fn cxrs_mdlw_add_node(
         .filter_map(|&c| usize::try_from(c).ok())
         .collect();
     let node = MdlWriteNode {
-        name: unsafe { str_from_raw(name, name_len) },
+        name: unsafe { raw_str_bytes(name, name_len) },
         inherit_color: inherit_color != 0,
         part_number,
         content_flags,
@@ -371,11 +372,11 @@ pub unsafe extern "C" fn cxrs_mdlw_set_mesh(
         rotate_texture: h.rotate_texture != 0,
         surface_area: h.surface_area,
         textures: [
-            unsafe { str_from_raw(tex0, tex0_len) },
-            unsafe { str_from_raw(tex1, tex1_len) },
-            unsafe { str_from_raw(tex2, tex2_len) },
+            unsafe { raw_str_bytes(tex0, tex0_len) },
+            unsafe { raw_str_bytes(tex1, tex1_len) },
+            unsafe { raw_str_bytes(tex2, tex2_len) },
         ],
-        material_name: unsafe { str_from_raw(mat_name, mat_len) },
+        material_name: unsafe { raw_str_bytes(mat_name, mat_len) },
         faces: face_vec,
         positions: unsafe { slice_from_raw(positions, pos_count) }.to_vec(),
         normals: unsafe { slice_from_raw(normals, nrm_count) }.to_vec(),
@@ -599,7 +600,7 @@ pub unsafe extern "C" fn cxrs_mdlw_add_light_flare_tex(
     let Some(light) = node_mut(builder, -1, node_idx).and_then(|n| n.light.as_mut()) else {
         return;
     };
-    light.flare_textures.push(unsafe { str_from_raw(tex, tex_len) });
+    light.flare_textures.push(unsafe { raw_str_bytes(tex, tex_len) });
 }
 
 #[unsafe(no_mangle)]
@@ -633,11 +634,11 @@ pub unsafe extern "C" fn cxrs_mdlw_set_emitter(
         x_grid: h.x_grid,
         y_grid: h.y_grid,
         spawn_type: h.spawn_type,
-        update: unsafe { str_from_raw(update, update_len) },
-        render: unsafe { str_from_raw(render, render_len) },
-        blend: unsafe { str_from_raw(blend, blend_len) },
-        texture: unsafe { str_from_raw(texture, texture_len) },
-        chunk_name: unsafe { str_from_raw(chunk_name, chunk_len) },
+        update: unsafe { raw_str_bytes(update, update_len) },
+        render: unsafe { raw_str_bytes(render, render_len) },
+        blend: unsafe { raw_str_bytes(blend, blend_len) },
+        texture: unsafe { raw_str_bytes(texture, texture_len) },
+        chunk_name: unsafe { raw_str_bytes(chunk_name, chunk_len) },
         two_sided_tex: h.two_sided_tex != 0,
         loop_flag: h.loop_flag != 0,
         render_order: h.render_order,
@@ -661,7 +662,7 @@ pub unsafe extern "C" fn cxrs_mdlw_set_reference(
         return;
     };
     node.reference = Some(MdlWriteReference {
-        model: unsafe { str_from_raw(model, model_len) },
+        model: unsafe { raw_str_bytes(model, model_len) },
         reattachable: reattachable != 0,
     });
 }

@@ -476,7 +476,9 @@ internal static unsafe class ModelFeed
                 return false;
             }
 
-            def = MdlParser.Parse(raw, t.Name, out why);
+            bool prevSync = MtrFeed.SetThreadSyncHint(true);
+            try { def = MdlParser.Parse(raw, t.Name, out why); }
+            finally { MtrFeed.SetThreadSyncHint(prevSync); }
             return def != null;
         }
         finally

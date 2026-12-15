@@ -46,6 +46,8 @@ internal static unsafe class MtrFeed
         public int Gen;
         public readonly Queue<string> Late = new();
         public readonly ThreadLocal<Dictionary<string, int>?> Hints = new();
+        /// <summary>Main-thread synchronous <see cref="Hint"/> opt-in for batch model compilation (MDL-MESH-041).</summary>
+        public readonly ThreadLocal<bool> SyncHint = new();
     }
     private static readonly WorkerMtrState _worker = new();
     private static readonly Queue<string> _want = new();
@@ -206,13 +208,31 @@ internal static unsafe class MtrFeed
     /// exists and could not be read: the cache keeps what it held, and the caller asks again later.</summary>
     private static bool Reread(string name) => !_armed || Read(name, keepUnreadable: true);
 
-    /// <summary>Parse worker: the hint, or 0 and a queued read.</summary>
+    /// <summary>Main thread only: opt the calling thread into synchronous <c>.mtr</c> reads inside
+    /// <see cref="Hint"/> (returns the previous state). Background parse workers keep async queueing.</summary>
+    internal static bool SetThreadSyncHint(bool enabled)
+    {
+        bool prev = _worker.SyncHint.Value;
+        _worker.SyncHint.Value = enabled;
+        return prev;
+    }
+
+    /// <summary>Parse worker (or synchronous main-thread compile): the hint, or 0 and a queued read.</summary>
     private static int Hint(string name)
     {
         if (name.Length == 0) return 0;
         lock (Gate)
         {
             if (_hint.TryGetValue(name, out int h)) return h;
+        }
+        if (_armed && _worker.SyncHint.Value)
+        {
+            Read(name, keepUnreadable: false);
+            lock (Gate)
+            {
+                if (_hint.TryGetValue(name, out int synced)) return synced;
+            }
+            return 0;
         }
         Dictionary<string, int>? workerHints = _worker.Hints.Value;
         if (workerHints != null && workerHints.TryGetValue(name, out int wh)) return wh;

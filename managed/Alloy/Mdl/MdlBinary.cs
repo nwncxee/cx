@@ -221,7 +221,8 @@ internal static unsafe class MdlBinary
             Name = Resref(model.Slice(at + MName, 64)),
             Length = F(model, at + AnimLength),
             TransTime = F(model, at + AnimTransTime),
-            AnimRoot = Resref(model.Slice(at + AnimRoot, 64)),
+            AnimRoot = Text(model.Slice(at + AnimRoot, 64)),
+            RawNodeCount = I(model, at + MNodeCount),
         };
         if (plan.EventCount > 0)
         {
@@ -251,6 +252,9 @@ internal static unsafe class MdlBinary
                     an[i] = new AnimNode
                     {
                         Name = list[i].Name,
+                        Kind = list[i].Kind,
+                        DeclaredIndex = i,
+                        PartNumber = list[i].PartNumber,
                         Parent = list[i].Parent,
                         Controllers = list[i].Controllers,
                         AnimMesh = list[i].AnimMesh,

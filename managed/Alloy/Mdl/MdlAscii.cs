@@ -299,7 +299,8 @@ internal static class MdlAscii
             }
             if (MdlTok.Is(w, "length")) a.Length = MdlTok.Flt(line[6..], a.Length);
             else if (MdlTok.Is(w, "transtime")) a.TransTime = MdlTok.Flt(line[9..], a.TransTime);
-            else if (MdlTok.Is(w, "animroot")) a.AnimRoot = MdlTok.Str(line[8..]);
+            // MDL-NODE-045: animroot is matched case-sensitively and stored verbatim in binary headers.
+            else if (MdlTok.Is(w, "animroot")) a.AnimRoot = MdlTok.TextRaw(MdlTok.Word(line[8..], 0));
         }
 
         // ---- nodes ----
@@ -410,8 +411,15 @@ internal static class MdlAscii
             if (Starts(line, "parent"))
             {
                 string p = MdlTok.Str(line[6..]);
-                if (string.Equals(p, "null", StringComparison.OrdinalIgnoreCase)) _rootFile = me;
-                else _parentName[me] = p;
+                if (string.Equals(p, "null", StringComparison.OrdinalIgnoreCase))
+                {
+                    _rootFile = me;
+                    _parentName[me] = "\0";
+                }
+                else
+                {
+                    _parentName[me] = p;
+                }
             }
         }
 
@@ -705,7 +713,7 @@ internal static class MdlAscii
         {
             AurKey k = ParseKey(args);
             if (k.N == 4) AxisAngle(ref k, 0);
-            var t = new ControllerTrack { Type = id, Columns = k.N, Times = new[] { 0f }, Values = new float[Math.Max(0, k.N)] };
+            var t = new ControllerTrack { Type = id, Columns = k.N, EmptySingle = k.N == 0, Times = new[] { 0f }, Values = new float[Math.Max(0, k.N)] };
             for (int i = 0; i < k.N; i++) t.Values[i] = k.V[i];
             Add(t);
         }
@@ -1098,26 +1106,92 @@ internal static class MdlAscii
             _events.Clear();
             int count = _file.Count - firstNode;
             var an = new AnimNode[Math.Max(0, count)];
-            var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < an.Length; i++)
             {
                 NodeDef nd = _file[firstNode + i];
                 if (nd.Kind == NodeKind.AnimMesh) MdlPost.AnimFrames(nd);
-                an[i] = new AnimNode { Name = nd.Name, Controllers = nd.Controllers, AnimMesh = nd.AnimMesh };
-                byName.TryAdd(nd.Name, i);
+                an[i] = new AnimNode
+                {
+                    Name = nd.Name,
+                    Kind = nd.Kind,
+                    DeclaredIndex = i,
+                    Controllers = nd.Controllers,
+                    AnimMesh = nd.AnimMesh,
+                };
             }
-            // The animation-to-node binding is parent-scoped (CX-113), so every track carries its parent.
-            for (int i = 0; i < an.Length; i++)
+            // MDL-NODE-002: resolve parent links depth-first in the animation tree built so far.
+            if (an.Length > 0)
             {
-                string p = _parentName[firstNode + i];
-                an[i].Parent = p.Length != 0 && byName.TryGetValue(p, out int pi) && pi != i ? pi : -1;
+                var animParents = new int[an.Length];
+                var animKids = new List<int>[an.Length];
+                for (int i = 0; i < an.Length; i++) animKids[i] = new List<int>();
+                var names = new string[an.Length];
+                for (int i = 0; i < an.Length; i++) names[i] = an[i].Name;
+                ResolveParentsDfs(names, _parentName, firstNode, an.Length, animParents, animKids);
+                for (int i = 0; i < an.Length; i++) an[i].Parent = animParents[i];
             }
+            // MDL-NODE-042 / MDL-NODE-045: header node_count stays the pre-pruning count.
+            a.RawNodeCount = an.Length;
             a.Nodes = PruneToAnimRoot(an, a.AnimRoot);
             _file.RemoveRange(firstNode, count);
             _parentOf.RemoveRange(firstNode, count);
             _parentName.RemoveRange(firstNode, count);
             _anims.Add(a);
             _anim = null;
+        }
+
+        /// <summary>Resolve parent links incrementally in declaration order matching <c>FindMdlNode</c>
+        /// (MDL-NODE-002): each <c>parent NULL</c> becomes the current root, and each named <c>parent</c>
+        /// searches depth-first pre-order from that root across the tree built so far (falling back to an
+        /// O(1) dictionary lookup while no duplicate node names or multiple roots have occurred).</summary>
+        private static void ResolveParentsDfs(
+            string[] names, List<string> parentNames, int parentBase, int count,
+            int[] parentOut, List<int>[] kids)
+        {
+            var firstByName = new Dictionary<string, int>(count, StringComparer.OrdinalIgnoreCase);
+            bool useDfs = false;
+            int curRoot = -1;
+            var stack = new Stack<int>();
+
+            for (int i = 0; i < count; i++)
+            {
+                string p = parentNames[parentBase + i];
+                int pi = -1;
+                if (p == "\0")
+                {
+                    if (curRoot >= 0) useDfs = true;
+                    curRoot = i;
+                }
+                else if (p.Length == 0)
+                {
+                    // Missing parent line (e.g. unparsed uppercase `PARENT`): leave unparented without moving curRoot.
+                }
+                else if (!useDfs)
+                {
+                    if (firstByName.TryGetValue(p, out int cand) && cand != i) pi = cand;
+                }
+                else if (curRoot >= 0)
+                {
+                    stack.Clear();
+                    stack.Push(curRoot);
+                    while (stack.Count > 0)
+                    {
+                        int cur = stack.Pop();
+                        if (cur != i && string.Equals(names[cur], p, StringComparison.OrdinalIgnoreCase))
+                        {
+                            pi = cur;
+                            break;
+                        }
+                        List<int> ck = kids[cur];
+                        for (int c = ck.Count - 1; c >= 0; c--) stack.Push(ck[c]);
+                    }
+                }
+                parentOut[i] = pi;
+                if (pi >= 0) kids[pi].Add(i);
+
+                string nm = names[i];
+                if (!firstByName.TryAdd(nm, i)) useDfs = true;
+            }
         }
 
         /// <summary><c>Animation::PostProcess</c> @0x553600: an animroot scopes the animation to its subtree --
@@ -1174,18 +1248,15 @@ internal static class MdlAscii
                 Model.NodeIdNext = _nodeCounter;
                 return;
             }
-            var byName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-            for (int i = 0; i < n; i++) byName.TryAdd(_file[i].Name, i);
+            var parentArr = new int[n];
             var kids = new List<int>[n];
-            for (int i = 0; i < n; i++) kids[i] = new List<int>();
-            for (int i = 0; i < n; i++)
-            {
-                string p = _parentName[i];
-                if (p.Length == 0) continue;
-                if (!byName.TryGetValue(p, out int pi) || pi == i) continue;
-                _parentOf[i] = pi;
-            }
+            var names = new string[n];
+            for (int i = 0; i < n; i++) { kids[i] = new List<int>(); names[i] = _file[i].Name; }
+            ResolveParentsDfs(names, _parentName, 0, n, parentArr, kids);
+            for (int i = 0; i < n; i++) _parentOf[i] = parentArr[i];
             BreakParentCycles(n);
+            // Rebuild kids after cycle breaking (usually a no-op; preserves exact DFS child order).
+            for (int i = 0; i < n; i++) kids[i].Clear();
             for (int i = 0; i < n; i++) if (_parentOf[i] >= 0) kids[_parentOf[i]].Add(i);
             if (_rootFile < 0)
             {

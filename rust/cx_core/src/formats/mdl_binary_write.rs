@@ -276,8 +276,9 @@ pub fn sanitize_mdl_stem(raw: &str) -> Option<String> {
 
 #[derive(Clone, Debug, Default)]
 pub struct MdlWriteModel {
-    pub stated_name: String,
-    pub super_name: String,
+    /// Raw single-byte MDL string (Latin-1/CP1252, MDL-BIN-007).
+    pub stated_name: Vec<u8>,
+    pub super_name: Vec<u8>,
     pub classification: u8,
     pub fog: bool,
     pub anim_scale: f32,
@@ -291,10 +292,13 @@ pub struct MdlWriteModel {
 
 #[derive(Clone, Debug, Default)]
 pub struct MdlWriteAnim {
-    pub name: String,
+    pub name: Vec<u8>,
     pub length: f32,
     pub trans_time: f32,
-    pub anim_root: String,
+    pub anim_root: Vec<u8>,
+    /// Pre-pruning node count written to the animation geometry header (MDL-NODE-042 / MDL-NODE-045).
+    /// When 0, falls back to `nodes.len()`.
+    pub node_count: u32,
     pub events: Vec<MdlWriteEvent>,
     pub nodes: Vec<MdlWriteNode>,
 }
@@ -302,12 +306,12 @@ pub struct MdlWriteAnim {
 #[derive(Clone, Debug, Default)]
 pub struct MdlWriteEvent {
     pub time: f32,
-    pub name: String,
+    pub name: Vec<u8>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct MdlWriteNode {
-    pub name: String,
+    pub name: Vec<u8>,
     pub inherit_color: bool,
     pub part_number: i32,
     pub content_flags: u32,
@@ -359,8 +363,8 @@ pub struct MdlWriteMesh {
     pub tile_fade: i32,
     pub rotate_texture: bool,
     pub surface_area: f32,
-    pub textures: [String; 3],
-    pub material_name: String,
+    pub textures: [Vec<u8>; 3],
+    pub material_name: Vec<u8>,
     pub faces: Vec<MdlWriteFace>,
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
@@ -446,7 +450,7 @@ pub struct MdlWriteLight {
     pub flare_sizes: Vec<f32>,
     pub flare_positions: Vec<f32>,
     pub flare_colors: Vec<[f32; 3]>,
-    pub flare_textures: Vec<String>,
+    pub flare_textures: Vec<Vec<u8>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -457,11 +461,11 @@ pub struct MdlWriteEmitter {
     pub x_grid: i32,
     pub y_grid: i32,
     pub spawn_type: i32,
-    pub update: String,
-    pub render: String,
-    pub blend: String,
-    pub texture: String,
-    pub chunk_name: String,
+    pub update: Vec<u8>,
+    pub render: Vec<u8>,
+    pub blend: Vec<u8>,
+    pub texture: Vec<u8>,
+    pub chunk_name: Vec<u8>,
     pub two_sided_tex: bool,
     pub loop_flag: bool,
     pub render_order: i16,
@@ -470,7 +474,7 @@ pub struct MdlWriteEmitter {
 
 #[derive(Clone, Debug, Default)]
 pub struct MdlWriteReference {
-    pub model: String,
+    pub model: Vec<u8>,
     pub reattachable: bool,
 }
 
@@ -563,13 +567,21 @@ impl Writer {
         self.put_f32(off + 8, v[2]);
     }
 
-    fn put_fixed_str(&mut self, off: usize, width: usize, s: &str) {
+    fn put_fixed_bytes(&mut self, off: usize, width: usize, bytes: &[u8]) {
         let dst = &mut self.model[off..off + width];
         dst.fill(0);
-        let bytes = s.as_bytes();
-        // Reserve one trailing NUL byte when width > 0 so C string readers never overrun.
+        // Reserve one trailing NUL byte when width > 0 so C string readers never overrun (MDL-BIN-007).
         let max_copy = width.saturating_sub(1);
         let n = bytes.len().min(max_copy);
+        dst[..n].copy_from_slice(&bytes[..n]);
+    }
+
+    /// Write a fixed-width byte field that may fill all `width` bytes with no trailing NUL
+    /// (required for emitter `chunkName`, MDL-BIN-006).
+    fn put_fixed_bytes_full(&mut self, off: usize, width: usize, bytes: &[u8]) {
+        let dst = &mut self.model[off..off + width];
+        dst.fill(0);
+        let n = bytes.len().min(width);
         dst[..n].copy_from_slice(&bytes[..n]);
     }
 
@@ -588,7 +600,7 @@ impl Writer {
         }
 
         let hdr = self.alloc_model(MODEL_HEADER_BYTES)?;
-        self.put_fixed_str(hdr + 0x08, 64, &m.stated_name);
+        self.put_fixed_bytes(hdr + 0x08, 64, &m.stated_name);
         let node_count = if m.node_id_next > 0 {
             m.node_id_next
         } else {
@@ -609,12 +621,12 @@ impl Writer {
         self.put_vec3(hdr + 0x94, m.bmax);
         self.put_f32(hdr + 0xa0, m.radius);
         self.put_f32(hdr + 0xa4, m.anim_scale);
-        let super_str = if m.super_name.is_empty() {
-            "NULL"
+        let super_bytes: &[u8] = if m.super_name.is_empty() {
+            b"NULL"
         } else {
-            m.super_name.as_str()
+            m.super_name.as_slice()
         };
-        self.put_fixed_str(hdr + 0xa8, 64, super_str);
+        self.put_fixed_bytes(hdr + 0xa8, 64, super_bytes);
 
         for (i, anim) in m.anims.iter().enumerate() {
             let anim_off = self.write_anim(anim)?;
@@ -632,12 +644,17 @@ impl Writer {
             return Err(MdlWriteError::TooManyNodes);
         }
         let hdr = self.alloc_model(ANIM_HEADER_FULL_BYTES)?;
-        self.put_fixed_str(hdr + 0x08, 64, &anim.name);
-        self.put_u32(hdr + 0x4c, anim.nodes.len() as u32);
+        self.put_fixed_bytes(hdr + 0x08, 64, &anim.name);
+        let hdr_node_count = if anim.node_count > 0 {
+            anim.node_count
+        } else {
+            anim.nodes.len() as u32
+        };
+        self.put_u32(hdr + 0x4c, hdr_node_count);
         self.put_u8(hdr + M_GEOM_TYPE, GEOM_ANIMATION);
         self.put_f32(hdr + 0x70, anim.length);
         self.put_f32(hdr + 0x74, anim.trans_time);
-        self.put_fixed_str(hdr + 0x78, 64, &anim.anim_root);
+        self.put_fixed_bytes(hdr + 0x78, 64, &anim.anim_root);
 
         if !anim.events.is_empty() {
             let ev_count =
@@ -648,7 +665,7 @@ impl Writer {
             for (i, ev) in anim.events.iter().enumerate() {
                 let r = ev_off + i * EVENT_BYTES;
                 self.put_f32(r, ev.time);
-                self.put_fixed_str(r + 4, 32, &ev.name);
+                self.put_fixed_bytes(r + 4, 32, &ev.name);
             }
         }
 
@@ -698,14 +715,14 @@ impl Writer {
         // Common node header (0x70 bytes).
         self.put_u32(base + 0x18, u32::from(n.inherit_color));
         self.put_i32(base + 0x1c, n.part_number);
-        self.put_fixed_str(base + 0x20, 32, &n.name);
+        self.put_fixed_bytes(base + 0x20, 32, &n.name);
         self.put_u32(base + N_TYPE, kind);
 
         // Node-type-specific header fields and payloads (matching FUN_005bb790).
         match kind {
             NODE_REFERENCE => {
                 if let Some(r) = n.reference.as_ref() {
-                    self.put_fixed_str(base + 0x70, 64, &r.model);
+                    self.put_fixed_bytes(base + 0x70, 64, &r.model);
                     self.put_u32(base + 0xb0, u32::from(r.reattachable));
                 }
             }
@@ -817,7 +834,7 @@ impl Writer {
             let tbl = self.alloc_model(l.flare_textures.len() * 4)?;
             self.put_array_header(base + 0xa4, tbl as u32, n);
             for (i, tex) in l.flare_textures.iter().enumerate() {
-                let s_off = self.push_model_bytes(tex.as_bytes())?;
+                let s_off = self.push_model_bytes(tex.as_slice())?;
                 self.push_model_bytes(&[0u8])?;
                 self.put_u32(tbl + i * 4, s_off);
             }
@@ -859,11 +876,11 @@ impl Writer {
         self.put_i32(base + 0x7c, e.x_grid);
         self.put_i32(base + 0x80, e.y_grid);
         self.put_i32(base + 0x84, e.spawn_type);
-        self.put_fixed_str(base + 0x88, 32, &e.update);
-        self.put_fixed_str(base + 0xa8, 32, &e.render);
-        self.put_fixed_str(base + 0xc8, 32, &e.blend);
-        self.put_fixed_str(base + 0xe8, 64, &e.texture);
-        self.put_fixed_str(base + 0x128, 16, &e.chunk_name);
+        self.put_fixed_bytes(base + 0x88, 32, &e.update);
+        self.put_fixed_bytes(base + 0xa8, 32, &e.render);
+        self.put_fixed_bytes(base + 0xc8, 32, &e.blend);
+        self.put_fixed_bytes(base + 0xe8, 64, &e.texture);
+        self.put_fixed_bytes_full(base + 0x128, 16, &e.chunk_name);
         self.put_u32(base + 0x138, u32::from(e.two_sided_tex));
         self.put_u32(base + 0x13c, u32::from(e.loop_flag));
         self.put_i16(base + 0x140, e.render_order);
@@ -1045,21 +1062,19 @@ impl Writer {
         self.put_u32(base + 0x224, PRIM_TRIANGLES);
         self.put_u16(base + 0x230, verts);
         let nv = verts as usize;
-        let pos_off = self.raw_pos()?;
         if nv > 0 {
+            let pos_off = self.raw_pos()?;
             let zeros = vec![0u8; nv * 12];
             self.push_raw_bytes(&zeros)?;
-        }
-        self.put_u32(base + 0x22c, pos_off);
-        let nrm_off = self.raw_pos()?;
-        if nv > 0 {
+            self.put_u32(base + 0x22c, pos_off);
+            let nrm_off = self.raw_pos()?;
             for _ in 0..nv {
                 self.push_raw_bytes(&0.0f32.to_le_bytes())?;
                 self.push_raw_bytes(&0.0f32.to_le_bytes())?;
                 self.push_raw_bytes(&1.0f32.to_le_bytes())?;
             }
+            self.put_u32(base + 0x244, nrm_off);
         }
-        self.put_u32(base + 0x244, nrm_off);
         Ok(())
     }
 
@@ -1098,10 +1113,10 @@ impl Writer {
         self.put_u32(base + 0xdc, u32::from(m.render));
         self.put_i32(base + 0xe0, m.transparency_hint);
         self.put_i32(base + 0xe4, m.render_hint_id);
-        self.put_fixed_str(base + 0xe8, 64, &m.textures[0]);
-        self.put_fixed_str(base + 0x128, 64, &m.textures[1]);
-        self.put_fixed_str(base + 0x168, 64, &m.textures[2]);
-        self.put_fixed_str(base + 0x1a8, 64, &m.material_name);
+        self.put_fixed_bytes(base + 0xe8, 64, &m.textures[0]);
+        self.put_fixed_bytes(base + 0x128, 64, &m.textures[1]);
+        self.put_fixed_bytes(base + 0x168, 64, &m.textures[2]);
+        self.put_fixed_bytes(base + 0x1a8, 64, &m.material_name);
         self.put_i32(base + 0x1e8, m.tile_fade);
         self.put_u32(base + 0x224, PRIM_TRIANGLES);
         self.put_u16(base + 0x230, vert_count);
@@ -1254,7 +1269,13 @@ impl Writer {
         let mut floats: Vec<f32> = Vec::new();
 
         for ctl in controllers {
-            let cols = (ctl.columns & CTL_COLUMNS) as usize;
+            // Static bare `detonate` lines encode column byte 0xff with zero value floats (MDL-CTRL-012).
+            let is_empty_single = ctl.columns == 0xff && !ctl.bezier;
+            let cols = if is_empty_single {
+                0usize
+            } else {
+                (ctl.columns & CTL_COLUMNS) as usize
+            };
             let per = if ctl.bezier { cols * 3 } else { cols };
             let keys = ctl.times.len();
             let keys_u16 = u16::try_from(keys).map_err(|_| MdlWriteError::TooManyControllerFloats)?;
@@ -1279,7 +1300,11 @@ impl Writer {
             rec[4..6].copy_from_slice(&keys_u16.to_le_bytes());
             rec[6..8].copy_from_slice(&time_start.to_le_bytes());
             rec[8..10].copy_from_slice(&data_start.to_le_bytes());
-            rec[10] = (ctl.columns & CTL_COLUMNS) | if ctl.bezier { CTL_BEZIER } else { 0 };
+            rec[10] = if is_empty_single {
+                0xff
+            } else {
+                (ctl.columns & CTL_COLUMNS) | if ctl.bezier { CTL_BEZIER } else { 0 }
+            };
             rec[11] = 0;
             records.push(rec);
         }
@@ -1399,11 +1424,11 @@ mod tests {
             rotate_texture: true,
             surface_area: 4.5,
             textures: [
-                String::from("tex_diff"),
-                String::from("tex_nrm"),
-                String::from("tex_spec"),
+                b"tex_diff".to_vec(),
+                b"tex_nrm".to_vec(),
+                b"tex_spec".to_vec(),
             ],
-            material_name: String::from("mat_custom"),
+            material_name: b"mat_custom".to_vec(),
             faces: vec![MdlWriteFace {
                 plane_normal: [0.0, 0.0, 1.0],
                 plane_distance: 0.0,
@@ -1429,8 +1454,8 @@ mod tests {
     #[test]
     fn round_trip_all_node_kinds_and_anims() {
         let mut model = MdlWriteModel {
-            stated_name: String::from("cx_test_all"),
-            super_name: String::from("c_super"),
+            stated_name: b"cx_test_all".to_vec(),
+            super_name: b"c_super".to_vec(),
             classification: 2,
             fog: true,
             anim_scale: 1.25,
@@ -1440,7 +1465,7 @@ mod tests {
             node_id_next: 11,
             nodes: vec![
                 MdlWriteNode {
-                    name: String::from("root"),
+                    name: b"root".to_vec(),
                     part_number: 0,
                     content_flags: NODE_DUMMY,
                     children: vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
@@ -1463,14 +1488,14 @@ mod tests {
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("mesh_node"),
+                    name: b"mesh_node".to_vec(),
                     part_number: 1,
                     content_flags: NODE_TRIMESH,
                     mesh: Some(sample_mesh()),
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("skin_node"),
+                    name: b"skin_node".to_vec(),
                     part_number: 2,
                     content_flags: NODE_SKIN,
                     mesh: Some(sample_mesh()),
@@ -1490,7 +1515,7 @@ mod tests {
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("dangly_node"),
+                    name: b"dangly_node".to_vec(),
                     part_number: 3,
                     content_flags: NODE_DANGLY,
                     mesh: Some(sample_mesh()),
@@ -1503,7 +1528,7 @@ mod tests {
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("animmesh_node"),
+                    name: b"animmesh_node".to_vec(),
                     part_number: 4,
                     content_flags: NODE_ANIMMESH,
                     mesh: Some(sample_mesh()),
@@ -1517,7 +1542,7 @@ mod tests {
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("aabb_node"),
+                    name: b"aabb_node".to_vec(),
                     part_number: 5,
                     content_flags: NODE_AABB,
                     mesh: Some(sample_mesh()),
@@ -1544,7 +1569,7 @@ mod tests {
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("light_node"),
+                    name: b"light_node".to_vec(),
                     part_number: 6,
                     content_flags: NODE_LIGHT,
                     light: Some(MdlWriteLight {
@@ -1559,12 +1584,12 @@ mod tests {
                         flare_sizes: vec![1.0, 2.0],
                         flare_positions: vec![0.0, 0.5],
                         flare_colors: vec![[1.0, 0.5, 0.25], [0.2, 0.4, 0.8]],
-                        flare_textures: vec![String::from("fx_flare0"), String::from("fx_flare1")],
+                        flare_textures: vec![b"fx_flare0".to_vec(), b"fx_flare1".to_vec()],
                     }),
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("emit_node"),
+                    name: b"emit_node".to_vec(),
                     part_number: 7,
                     content_flags: NODE_EMITTER,
                     emitter: Some(MdlWriteEmitter {
@@ -1574,11 +1599,11 @@ mod tests {
                         x_grid: 2,
                         y_grid: 2,
                         spawn_type: 1,
-                        update: String::from("Fountain"),
-                        render: String::from("Normal"),
-                        blend: String::from("Additive"),
-                        texture: String::from("fx_spark"),
-                        chunk_name: String::new(),
+                        update: b"Fountain".to_vec(),
+                        render: b"Normal".to_vec(),
+                        blend: b"Additive".to_vec(),
+                        texture: b"fx_spark".to_vec(),
+                        chunk_name: b"zspec_chunk_abcd".to_vec(),
                         two_sided_tex: true,
                         loop_flag: true,
                         render_order: 4,
@@ -1587,39 +1612,40 @@ mod tests {
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("ref_node"),
+                    name: b"ref_node".to_vec(),
                     part_number: 8,
                     content_flags: NODE_REFERENCE,
                     reference: Some(MdlWriteReference {
-                        model: String::from("plc_torch"),
+                        model: b"plc_torch".to_vec(),
                         reattachable: true,
                     }),
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("cam_node"),
+                    name: b"pesta\xf1as".to_vec(),
                     part_number: 9,
                     content_flags: NODE_CAMERA,
                     ..Default::default()
                 },
                 MdlWriteNode {
-                    name: String::from("trig_node"),
+                    name: b"trig_node".to_vec(),
                     part_number: 10,
                     content_flags: NODE_TRIGGER,
                     ..Default::default()
                 },
             ],
             anims: vec![MdlWriteAnim {
-                name: String::from("cwalk"),
+                name: b"cwalk".to_vec(),
                 length: 1.5,
                 trans_time: 0.25,
-                anim_root: String::from("root"),
+                anim_root: b"ROOT".to_vec(),
+                node_count: 4,
                 events: vec![MdlWriteEvent {
                     time: 0.4,
-                    name: String::from("snd_footstep"),
+                    name: b"snd_footstep".to_vec(),
                 }],
                 nodes: vec![MdlWriteNode {
-                    name: String::from("root"),
+                    name: b"root".to_vec(),
                     part_number: 0,
                     content_flags: NODE_DUMMY,
                     controllers: vec![MdlWriteController {
@@ -1699,8 +1725,19 @@ mod tests {
         assert_eq!(aabb_plan[0].left, 1);
         assert_eq!(aabb_plan[0].right, -1);
 
+        // Verify 16-byte emitter chunkName without NUL truncation (MDL-BIN-006),
+        // raw Latin-1 node name preservation (MDL-BIN-007), and animation node_count (MDL-NODE-045).
+        let emit_at = walk.nodes[7].at as usize;
+        assert_eq!(&mdata[emit_at + 0x128..emit_at + 0x138], b"zspec_chunk_abcd");
+        assert_eq!(le_u32(mdata, emit_at + 0x138), 1); // two_sided_tex intact right after chunk_name
+        let lat_at = walk.nodes[9].at as usize;
+        assert_eq!(&mdata[lat_at + 0x20..lat_at + 0x28], b"pesta\xf1as");
+        assert_eq!(mdata[lat_at + 0x28], 0);
+
         // Verify animation header + event + bezier controller.
         let anim_at = le_i32(mdata, wrap.anim_at as usize);
+        assert_eq!(le_u32(mdata, anim_at as usize + 0x4c), 4);
+        assert_eq!(&mdata[anim_at as usize + 0x78..anim_at as usize + 0x7c], b"ROOT");
         let aplan = validate_anim(mdata, anim_at);
         assert_eq!(aplan.ok, 1);
         assert_eq!(aplan.event_count, 1);

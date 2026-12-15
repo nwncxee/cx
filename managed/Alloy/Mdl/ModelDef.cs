@@ -151,6 +151,9 @@ public sealed class ControllerTrack
     public int Type;
     public int Columns;
     public bool Bezier;
+    /// <summary>True when parsed from an ASCII single-value controller line with zero float values
+    /// (e.g. a bare <c>detonate</c> line on an emitter, which writes column byte <c>0xff</c> per MDL-CTRL-012).</summary>
+    public bool EmptySingle;
     public float[] Times = Array.Empty<float>();
     public float[] Values = Array.Empty<float>();
     /// <summary>Lazy immutable cache of Hermite slopes (3-col) or SQUAD control quaternions (4-col), matching
@@ -696,6 +699,9 @@ public sealed class AnimDef
     public string Name = "";
     public float Length, TransTime;
     public string AnimRoot = "";
+    /// <summary>Pre-pruning node count from the ASCII animation block or binary animation header
+    /// (MDL-NODE-042 / MDL-NODE-045).</summary>
+    public int RawNodeCount;
     public AnimEvent[] Events = Array.Empty<AnimEvent>();
     public AnimNode[] Nodes = Array.Empty<AnimNode>();
 }
@@ -710,6 +716,11 @@ public struct AnimEvent
 public sealed class AnimNode
 {
     public string Name = "";
+    public NodeKind Kind = NodeKind.Dummy;
+    /// <summary>0-based declaration index in the animation block before <c>animroot</c> pruning (MDL-NODE-040).</summary>
+    public int DeclaredIndex = -1;
+    /// <summary>Stored binary part number when parsed from a binary <c>.mdl</c> (<see cref="int.MinValue"/> for ASCII).</summary>
+    public int PartNumber = int.MinValue;
     public ControllerTrack[] Controllers = Array.Empty<ControllerTrack>();
     public AnimMeshDef? AnimMesh;
     /// <summary>This node's parent in <see cref="AnimDef.Nodes"/>, -1 for the animation's root. The animation
