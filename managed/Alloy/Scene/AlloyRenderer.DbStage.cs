@@ -682,7 +682,11 @@ public sealed unsafe partial class AlloyRenderer
         ref Box held = ref _oBox[i];
         if (held.Min != lo || held.Max != hi)
         {
-            if (StaticBoxMoved(i, in held, in lo, in hi)) _staticBox.Gen++;
+            if (StaticBoxMoved(i, in held, in lo, in hi))
+            {
+                _staticBox.Gen++;
+                if (InStaticBatch(i)) _staticBox.BatchGen++;
+            }
             held.Min = lo; held.Max = hi;
             BoxGen++;
         }
@@ -711,13 +715,21 @@ public sealed unsafe partial class AlloyRenderer
             || MathF.Abs(prev.Max.Y - hi.Y) > StaticBoxEps || MathF.Abs(prev.Max.Z - hi.Z) > StaticBoxEps;
     }
 
-    private sealed class StaticBoxGenState { public int Gen; }
+    private sealed class StaticBoxGenState { public int Gen, BatchGen; }
     private static readonly StaticBoxGenState _staticBox = new();
 
     /// <summary>Bumped when a tile or static part's <see cref="_oBox"/> moves past <see cref="StaticBoxEps"/>;
     /// what <c>DbKeyhole</c> reads instead of <see cref="BoxGen"/> so moving creatures do not re-sweep static
     /// keyhole columns every frame.</summary>
     internal static int StaticBoxGen { get => _staticBox.Gen; set => _staticBox.Gen = value; }
+
+    /// <summary><see cref="StaticBoxGen"/> for the batch cache alone: only a box of a slot it HOLDS counts. A tile's
+    /// animated parts (a swaying mast, a flag) move theirs every few frames and are routed live, so counting them
+    /// threw the whole area's batches away each time.</summary>
+    private static int StaticBatchGen => _staticBox.BatchGen;
+
+    /// <summary>The static draw set changed under its readers by something other than a part's own move.</summary>
+    internal static void StaticSetChanged() { _staticBox.Gen++; _staticBox.BatchGen++; }
 
     /// <summary>Bumped wherever a slot's <see cref="_oBox"/> actually CHANGES -- which is
     /// <see cref="DbWriteWorldBox"/> and nothing else -- so a reader whose answer is a function of those boxes
