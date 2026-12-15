@@ -2199,7 +2199,7 @@ mod tests {
         assert_eq!(server_events().0, p0);
         assert_eq!(server_events().2, e0);
 
-        observe_inbound_packet(b"P\x0d\x02\x03");
+        observe_inbound_packet(b"P\x0d\x02\x08\x00\x00\x00\x03\x60");
         let (p1, page1, e1) = server_events();
         assert_eq!(p1, p0 + 1);
         assert_eq!(page1, 3);
