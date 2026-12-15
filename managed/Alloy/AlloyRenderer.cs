@@ -254,6 +254,10 @@ public sealed unsafe partial class AlloyRenderer : IExtenderService
         // #165: ahead of every stand-down and every check below -- /alloy reports the renderer for a
         // misrendering session, so it must exist even in a session whose renderer never armed.
         RenderCommands.Register();
+        // ModelCompile hooks install ahead of the Alloy stand-down so headless CLI compile mode works
+        // without Vulkan/GPU, while normal vanilla sessions fall through to the engine's handlers.
+        ModelCompile.Attach(log);
+        ModelCompile.Install(log, hooks);
         // Up here with the other unconditional checks, ahead of every stand-down: the scenery predicate and
         // the record contract every path submits from are ours and depend on no engine symbol, so a build
         // that never arms still reports whether the arithmetic it ships is right.

@@ -13,26 +13,108 @@ namespace CX.Alloy;
 /// <summary>
 /// Compiles Alloy's in-memory <see cref="ModelDef"/> trees back into NWN:EE's binary <c>.mdl</c> format
 /// (backing <c>##compileloadedasciimodels</c>, <c>##compileloadedmodels</c>, <c>##compilemodel &lt;name&gt;</c>,
-/// and <c>/models compileascii</c> / <c>/models compileall</c>). Serialization, hook ownership, alias
-/// resolution, and atomic disk writes live in Rust (<c>cx_core::formats::mdl_binary_write</c> and
-/// <c>cx_host::services::alloy::model_compile</c>); this file is the thin <see cref="ModelDef"/> bridge.
+/// <c>##compileallasciimodels</c>, <c>##compileallmodels</c>, headless CLI batch mode, and the <c>/models compile*</c>
+/// buttons). Serialization, CLI parsing, hook ownership, alias resolution, and atomic disk writes live in Rust
+/// (<c>cx_core::formats::mdl_binary_write</c> and <c>cx_host::services::alloy::model_compile</c>); this file is
+/// the thin <see cref="ModelDef"/> bridge.
 /// </summary>
 internal static unsafe class ModelCompile
 {
+    private const byte ModeNone = 255;
     private const byte ModeLoadedAscii = 0;
     private const byte ModeLoadedAll = 1;
     private const byte ModeSingle = 2;
+    private const byte ModeAllAscii = 3;
+    private const byte ModeAllVisible = 4;
+    private const ushort ModelResType = 2002;
     private const int MaxRestHops = 256;
+    private const int MaxSuperDepth = 16;
     private const int MaxSkinSlots = 64;
     private const int ErrBufBytes = 256;
     private const int PathBufBytes = 1024;
+    private const int ModelsBufBytes = 16384;
 
     private sealed class CompileState
     {
         public ExtenderLog? Log;
+        public bool HeadlessParsed;
+        public byte HeadlessMode = ModeNone;
+        public string? HeadlessOutDir;
+        public string[] HeadlessModels = Array.Empty<string>();
     }
 
     private static readonly CompileState _st = new();
+
+    /// <summary>True when the process was launched with headless model-compile CLI flags
+    /// (<c>--compile-model</c>, <c>--compile-all-ascii</c>, <c>--compile-all</c>,
+    /// <c>--compile-loaded-ascii</c>, <c>--compile-loaded</c>, or the bare command names).
+    /// Lazily parsed on first check so <see cref="Renderer.Requested"/> and <see cref="CX.Graphics.NullGl"/>
+    /// observe it before <see cref="Attach"/> runs.</summary>
+    internal static bool HeadlessActive
+    {
+        get
+        {
+            EnsureHeadlessParsed();
+            return _st.HeadlessMode != ModeNone;
+        }
+    }
+
+    private static void EnsureHeadlessParsed()
+    {
+        if (_st.HeadlessParsed) return;
+        _st.HeadlessParsed = true;
+
+        byte[] fallbackArgv = Array.Empty<byte>();
+        try
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            if (args.Length > 0)
+            {
+                var sb = new StringBuilder();
+                for (int i = 0; i < args.Length; i++)
+                {
+                    sb.Append(args[i]);
+                    sb.Append('\0');
+                }
+                fallbackArgv = Encoding.UTF8.GetBytes(sb.ToString());
+            }
+        }
+        catch
+        {
+            // Linux NativeAOT shared libraries fall back to /proc/self/cmdline inside Rust.
+        }
+
+        byte[] dirBuf = new byte[PathBufBytes];
+        byte[] modelsBuf = new byte[ModelsBufBytes];
+        byte mode;
+        fixed (byte* ap = fallbackArgv)
+        fixed (byte* dp = dirBuf)
+        fixed (byte* mp = modelsBuf)
+        {
+            mode = cxrs_mdl_compile_detect_headless(
+                fallbackArgv.Length == 0 ? null : ap, (nuint)fallbackArgv.Length,
+                dp, (nuint)dirBuf.Length,
+                mp, (nuint)modelsBuf.Length);
+        }
+
+        _st.HeadlessMode = mode;
+        if (mode == ModeNone) return;
+
+        int dirLen = Array.IndexOf(dirBuf, (byte)0);
+        if (dirLen < 0) dirLen = dirBuf.Length;
+        _st.HeadlessOutDir = dirLen > 0 ? Encoding.UTF8.GetString(dirBuf, 0, dirLen) : null;
+
+        var models = new List<string>();
+        int pos = 0;
+        while (pos < modelsBuf.Length && modelsBuf[pos] != 0)
+        {
+            int end = pos;
+            while (end < modelsBuf.Length && modelsBuf[end] != 0) end++;
+            if (end > pos) models.Add(Encoding.UTF8.GetString(modelsBuf, pos, end - pos));
+            pos = end + 1;
+        }
+        _st.HeadlessModels = models.Count == 0 ? Array.Empty<string>() : models.ToArray();
+    }
 
     // ---- Rust FFI structs matching rust/cx_ffi/src/formats/mdl_binary_write.rs ----
 
@@ -92,7 +174,13 @@ internal static unsafe class ModelCompile
     // ---- Rust FFI imports ----
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
-    private static extern byte cxrs_mdl_compile_init(nint hooks, nint frames, nuint cb);
+    private static extern byte cxrs_mdl_compile_init(nint hooks, nint frames, nuint cb, nuint headlessCb);
+
+    [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_mdl_compile_detect_headless(
+        byte* fallbackNulArgv, nuint fallbackNulArgvLen,
+        byte* outDirBuf, nuint outDirCap,
+        byte* outModelsBuf, nuint outModelsCap);
 
     [DllImport("cxrs", CallingConvention = CallingConvention.Cdecl)]
     private static extern nuint cxrs_mdl_compile_get_dir(byte* outBuf, nuint outCap);
@@ -206,28 +294,42 @@ internal static unsafe class ModelCompile
 
     // ---- lifecycle ----
 
-    /// <summary>Record the log and wire <c>/models compileascii</c> / <c>/models compileall</c>.</summary>
+    /// <summary>Record the log, trigger headless CLI detection, and wire <c>/models compile*</c> buttons.</summary>
     internal static void Attach(ExtenderLog log)
     {
         _st.Log = log;
+        EnsureHeadlessParsed();
         ModelKnobs.WireCompileActions(
-            static () => RunButton(asciiOnly: true),
-            static () => RunButton(asciiOnly: false));
+            static () => RunButtonLoaded(asciiOnly: true),
+            static () => RunButtonLoaded(asciiOnly: false),
+            static () => RunButtonVisible(asciiOnly: true),
+            static () => RunButtonVisible(asciiOnly: false));
     }
 
-    /// <summary>Install the Rust hooks on <c>compileloadedasciimodels</c>, <c>compileloadedmodels</c>, and
-    /// <c>compilemodel</c>.</summary>
+    /// <summary>Install the Rust hooks on <c>FuncInterp</c> (all five <c>compile*</c> console commands)
+    /// and <c>ExoLog::EmitStartupInfo</c> (headless CLI entry).</summary>
     internal static void Install(ExtenderLog log, HookService hooks)
     {
         _st.Log = log;
+        EnsureHeadlessParsed();
         nint cb = (nint)(delegate* unmanaged[Cdecl]<byte, byte*, nuint, byte*, nuint, byte>)&OnCompileHook;
-        if (cxrs_mdl_compile_init(hooks.RustHandle, FrameRegistry.Global.RustHandle, unchecked((nuint)cb)) == 0)
+        nint headlessCb = (nint)(delegate* unmanaged[Cdecl]<void>)&OnHeadlessStartupInfo;
+        if (cxrs_mdl_compile_init(
+                hooks.RustHandle, FrameRegistry.Global.RustHandle,
+                unchecked((nuint)cb), unchecked((nuint)headlessCb)) == 0)
             log.Info("ModelCompile: Rust hook initialization failed -- ##compile* commands stay vanilla");
     }
 
-    private static void RunButton(bool asciiOnly)
+    private static void RunButtonLoaded(bool asciiOnly)
     {
-        string reply = CompileLoaded(asciiOnly).TrimEnd('\r', '\n');
+        string reply = CompileLoaded(asciiOnly, dirOverride: null).TrimEnd('\r', '\n');
+        _st.Log?.Always($"[models] {reply}");
+        KnobGroup.Log?.Info($"[models] {reply}");
+    }
+
+    private static void RunButtonVisible(bool asciiOnly)
+    {
+        string reply = CompileAllVisible(asciiOnly, dirOverride: null, toStdout: false, out _).TrimEnd('\r', '\n');
         _st.Log?.Always($"[models] {reply}");
         KnobGroup.Log?.Info($"[models] {reply}");
     }
@@ -235,14 +337,26 @@ internal static unsafe class ModelCompile
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte OnCompileHook(byte mode, byte* argPtr, nuint argLen, byte* replyBuf, nuint replyCap)
     {
-        if (!Renderer.On || ModelCache.Source == null) return 0;
+        bool isExtra = mode is ModeAllAscii or ModeAllVisible;
+        if (!Renderer.On && !HeadlessActive)
+        {
+            if (!isExtra) return 0;
+            if (_st.Log != null && ModelCache.Source == null)
+            {
+                MtrFeed.Attach(_st.Log);
+                ModelFeed.Attach(_st.Log);
+            }
+        }
+        if (ModelCache.Source == null) return 0;
         try
         {
             string reply = mode switch
             {
-                ModeLoadedAscii => CompileLoaded(asciiOnly: true),
-                ModeLoadedAll => CompileLoaded(asciiOnly: false),
-                ModeSingle => CompileSingle(ReadUtf8(argPtr, argLen)),
+                ModeLoadedAscii => CompileLoaded(asciiOnly: true, dirOverride: null),
+                ModeLoadedAll => CompileLoaded(asciiOnly: false, dirOverride: null),
+                ModeSingle => CompileSingle(ReadUtf8(argPtr, argLen), dirOverride: null, out _),
+                ModeAllAscii => CompileAllVisible(asciiOnly: true, dirOverride: null, toStdout: false, out _),
+                ModeAllVisible => CompileAllVisible(asciiOnly: false, dirOverride: null, toStdout: false, out _),
                 _ => "",
             };
             WriteReply(reply, replyBuf, replyCap);
@@ -257,20 +371,95 @@ internal static unsafe class ModelCompile
         }
     }
 
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void OnHeadlessStartupInfo()
+    {
+        int exitCode = 1;
+        ExtenderLog log = _st.Log ?? new ExtenderLog();
+        try
+        {
+            UserFolders.Settle(log);
+            MtrFeed.Attach(log);
+            ModelFeed.Attach(log);
+
+            byte mode = _st.HeadlessMode;
+            string? outDir = _st.HeadlessOutDir;
+            log.Always($"ModelCompile: headless startup mode={mode} outDir={outDir ?? "<MODELCOMPILER>"}");
+
+            switch (mode)
+            {
+                case ModeSingle:
+                {
+                    if (_st.HeadlessModels.Length == 0)
+                    {
+                        Console.Error.WriteLine("Syntax: --compile-model <name>");
+                        exitCode = 1;
+                        break;
+                    }
+                    int failures = 0;
+                    var superCache = new Dictionary<string, ModelDef?>(StringComparer.OrdinalIgnoreCase);
+                    foreach (string raw in _st.HeadlessModels)
+                    {
+                        string reply = CompileSingleHeadless(raw, outDir, superCache, out bool ok);
+                        (ok ? Console.Out : Console.Error).Write(reply);
+                        if (!reply.EndsWith('\n')) (ok ? Console.Out : Console.Error).WriteLine();
+                        if (!ok) failures++;
+                    }
+                    exitCode = failures == 0 ? 0 : 1;
+                    break;
+                }
+                case ModeAllAscii:
+                case ModeAllVisible:
+                {
+                    string summary = CompileAllVisible(asciiOnly: mode == ModeAllAscii, outDir, toStdout: true, out bool ok);
+                    Console.Out.Write(summary);
+                    if (!summary.EndsWith('\n')) Console.Out.WriteLine();
+                    exitCode = ok ? 0 : 1;
+                    break;
+                }
+                case ModeLoadedAscii:
+                case ModeLoadedAll:
+                {
+                    string summary = CompileLoaded(asciiOnly: mode == ModeLoadedAscii, outDir);
+                    Console.Out.Write(summary);
+                    if (!summary.EndsWith('\n')) Console.Out.WriteLine();
+                    exitCode = 0;
+                    break;
+                }
+                default:
+                    exitCode = 1;
+                    break;
+            }
+        }
+        catch (Exception e)
+        {
+            log.Always($"ModelCompile: headless fatal error: {e}");
+            Console.Error.WriteLine($"ModelCompile: fatal error: {e.Message}");
+            exitCode = 1;
+        }
+        finally
+        {
+            Console.Out.Flush();
+            Console.Error.Flush();
+            ExtenderLog.FlushNow();
+        }
+        Environment.Exit(exitCode);
+    }
+
     // ---- command handlers ----
 
-    internal static string CompileLoaded(bool asciiOnly)
+    internal static string CompileLoaded(bool asciiOnly, string? dirOverride = null)
     {
         ModelDef[] resident = ModelCache.SnapshotResident();
         int compiled = 0, skipped = 0;
-        string? outDir = ResolveDir();
+        string? outDir = string.IsNullOrEmpty(dirOverride) ? ResolveDir() : dirOverride;
 
         foreach (ModelDef def in resident)
         {
             if (def.Name.EndsWith(ModelFeed.WokSuffix, StringComparison.OrdinalIgnoreCase)) continue;
             if (asciiOnly && !def.FromAscii) continue;
 
-            if (CompileAndWrite(def, dirOverride: null, out string? fullPath, out string? why))
+            if (CompileAndWrite(def, dirOverride, out string? fullPath, out string? why))
             {
                 compiled++;
                 _st.Log?.Info($"ModelCompile: compiled {def.Name} -> {fullPath}");
@@ -289,8 +478,9 @@ internal static unsafe class ModelCompile
         return summary;
     }
 
-    internal static string CompileSingle(string rawArg)
+    internal static string CompileSingle(string rawArg, string? dirOverride, out bool succeeded)
     {
+        succeeded = false;
         string name = rawArg.Trim();
         if (name.Length == 0) return "Syntax: compilemodel <name>";
         if (name.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) && name.Length > 4)
@@ -307,8 +497,9 @@ internal static unsafe class ModelCompile
 
         try
         {
-            if (CompileAndWrite(def, dirOverride: null, out string? fullPath, out string? why))
+            if (CompileAndWrite(def, dirOverride, out string? fullPath, out string? why))
             {
+                succeeded = true;
                 _st.Log?.Always($"ModelCompile: compiled {def.Name} -> {fullPath}");
                 return $"Successfully compiled model {def.Name}.\n";
             }
@@ -319,6 +510,132 @@ internal static unsafe class ModelCompile
         finally
         {
             if (acquired) ModelCache.Release(def);
+        }
+    }
+
+    /// <summary>Synchronous main-thread single-model compile for headless CLI mode (avoids spinning up
+    /// <see cref="ModelCache"/> worker threads before <see cref="Environment.Exit"/>).</summary>
+    private static string CompileSingleHeadless(
+        string rawArg, string? dirOverride, Dictionary<string, ModelDef?> superCache, out bool succeeded)
+    {
+        succeeded = false;
+        string name = rawArg.Trim();
+        if (name.Length == 0) return "Syntax: compilemodel <name>\n";
+        if (name.EndsWith(".mdl", StringComparison.OrdinalIgnoreCase) && name.Length > 4)
+            name = name[..^4];
+
+        if (!ModelFeed.TryParseFresh(name, asciiOnly: false, out ModelDef? def, out _, out string? parseErr) || def == null)
+        {
+            string err = $"Error: Model '{name}' could not be loaded ({parseErr ?? "not found"}).\n";
+            _st.Log?.Always($"ModelCompile: {err.TrimEnd()}");
+            return err;
+        }
+        if (def.Name.Length == 0) def.Name = name.ToLowerInvariant();
+        ResolveSuperChain(def, superCache, depth: 0);
+        if (MtrFeed.Armed) MtrFeed.Pump(32);
+
+        if (CompileAndWrite(def, dirOverride, out string? fullPath, out string? why))
+        {
+            succeeded = true;
+            _st.Log?.Always($"ModelCompile: compiled {def.Name} -> {fullPath}");
+            return $"Successfully compiled model {def.Name} -> {fullPath}.\n";
+        }
+        string msg = $"Model compile error: {def.Name} {why}\n";
+        _st.Log?.Always($"ModelCompile: {msg.TrimEnd()}");
+        return msg;
+    }
+
+    /// <summary>Enumerate every <c>.mdl</c> resource visible to <c>CExoResMan</c> (BIF, HAK, Override, Workshop,
+    /// Development, NWSync) and compile each matching model directly without bloating <see cref="ModelCache"/>.</summary>
+    internal static string CompileAllVisible(bool asciiOnly, string? dirOverride, bool toStdout, out bool ok)
+    {
+        ok = false;
+        List<string> resrefs = ResLocate.OfType(ModelResType);
+        if (resrefs.Count == 0)
+        {
+            const string none = "Error: No models visible in resource manager.\n";
+            _st.Log?.Always($"ModelCompile: {none.TrimEnd()}");
+            return none;
+        }
+
+        string? outDir = string.IsNullOrEmpty(dirOverride) ? ResolveDir() : dirOverride;
+        var superCache = new Dictionary<string, ModelDef?>(StringComparer.OrdinalIgnoreCase);
+        int compiled = 0, skippedBinary = 0, failed = 0;
+
+        for (int i = 0; i < resrefs.Count; i++)
+        {
+            string resref = resrefs[i];
+            if (resref.Length == 0 || resref.EndsWith(ModelFeed.WokSuffix, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            ModelDef? def = ModelCache.FindModel(resref);
+            if (def != null)
+            {
+                if (asciiOnly && !def.FromAscii) { skippedBinary++; continue; }
+            }
+            else
+            {
+                if (!ModelFeed.TryParseFresh(resref, asciiOnly, out def, out bool wasBinary, out string? parseErr) || def == null)
+                {
+                    if (wasBinary) { skippedBinary++; continue; }
+                    failed++;
+                    _st.Log?.Always($"ModelCompile: skipped {resref} -- {parseErr ?? "parse failed"}");
+                    continue;
+                }
+                if (def.Name.Length == 0) def.Name = resref;
+                ResolveSuperChain(def, superCache, depth: 0);
+                if (MtrFeed.Armed) MtrFeed.Pump(32);
+            }
+
+            if (CompileAndWrite(def, dirOverride, out string? fullPath, out string? why))
+            {
+                compiled++;
+                _st.Log?.Info($"ModelCompile: compiled {def.Name} -> {fullPath}");
+            }
+            else
+            {
+                failed++;
+                _st.Log?.Always($"ModelCompile: skipped {def.Name} -- {why}");
+            }
+
+            if (toStdout && ((i + 1) % 500 == 0))
+                Console.Error.WriteLine($"ModelCompile: {i + 1}/{resrefs.Count} scanned ({compiled} compiled, {skippedBinary} binary, {failed} skipped)...");
+        }
+
+        ok = true;
+        string binNote = asciiOnly && skippedBinary > 0 ? $", {skippedBinary} binary ignored" : "";
+        string skipNote = failed > 0 ? $", {failed} skipped; see cx.log" : "";
+        string detail = (binNote.Length > 0 || skipNote.Length > 0) ? $" ({(binNote + skipNote).TrimStart(',', ' ')})" : "";
+        string where = string.IsNullOrEmpty(outDir) ? "" : $" -> {outDir}";
+        string summary = $"Success: Compiled {compiled} of {resrefs.Count} visible models{detail}{where}.\n";
+        _st.Log?.Always($"ModelCompile: {summary.TrimEnd()}");
+        return summary;
+    }
+
+    private static void ResolveSuperChain(ModelDef def, Dictionary<string, ModelDef?> superCache, int depth)
+    {
+        if (depth >= MaxSuperDepth || def.Super != null) return;
+        string supName = def.SuperName;
+        if (string.IsNullOrEmpty(supName) || supName.Equals("NULL", StringComparison.OrdinalIgnoreCase)) return;
+        if (supName.Equals(def.Name, StringComparison.OrdinalIgnoreCase)) return;
+
+        if (!superCache.TryGetValue(supName, out ModelDef? sup))
+        {
+            superCache[supName] = null; // sentinel breaks supermodel cycles
+            sup = ModelCache.FindModel(supName);
+            if (sup == null && ModelFeed.TryParseFresh(supName, asciiOnly: false, out ModelDef? parsed, out _, out _) && parsed != null)
+            {
+                if (parsed.Name.Length == 0) parsed.Name = supName.ToLowerInvariant();
+                ResolveSuperChain(parsed, superCache, depth + 1);
+                sup = parsed;
+            }
+            superCache[supName] = sup;
+        }
+
+        if (sup != null)
+        {
+            def.Super = sup;
+            if (!def.NodeIdsSynced) MdlPost.Resync(def, sup);
         }
     }
 
@@ -767,6 +1084,10 @@ internal static unsafe class ModelCompile
                 boneRests[i] = RestWorldOfNode(def, i);
             }
         }
+        else if (TryGatherSuperSkeleton(def, nodeIdx, s, out meshRest, out partCount, out nameToPart, out boneRests))
+        {
+            // Grafted ASCII piece not spawned in SceneDb: resolve bones and inverse bind poses from its supermodel skeleton.
+        }
         else
         {
             error = "contains skinmeshes not yet initialized. Correct by calling the function with the skinmeshed model in view.";
@@ -850,6 +1171,33 @@ internal static unsafe class ModelCompile
         }
 
         return true;
+    }
+
+    private static bool TryGatherSuperSkeleton(
+        ModelDef def, int nodeIdx, SkinDef s,
+        out Matrix4x4 meshRest, out int partCount,
+        out Dictionary<string, int> nameToPart, out Matrix4x4[] boneRests)
+    {
+        meshRest = Matrix4x4.Identity;
+        partCount = 0;
+        nameToPart = null!;
+        boneRests = Array.Empty<Matrix4x4>();
+
+        for (ModelDef? sup = def.Super; sup != null; sup = sup.Super)
+        {
+            if (sup.Nodes.Length == 0 || !AllBonesLocal(sup, s)) continue;
+            partCount = sup.Nodes.Length;
+            meshRest = RestWorldOfNode(def, nodeIdx);
+            nameToPart = new Dictionary<string, int>(partCount, StringComparer.OrdinalIgnoreCase);
+            boneRests = new Matrix4x4[partCount];
+            for (int i = 0; i < partCount; i++)
+            {
+                nameToPart.TryAdd(sup.Nodes[i].Name, i);
+                boneRests[i] = RestWorldOfNode(sup, i);
+            }
+            return true;
+        }
+        return false;
     }
 
     private static bool AllBonesLocal(ModelDef def, SkinDef s)

@@ -1096,7 +1096,7 @@ surface. Their rows:
 |---|---|---|---|---|---|---|---|
 | view.cameraloop / wind | — | T | on / on | C | L | — | CX derives each view's viewport, projection and depth range from the camera itself, and runs the wind clock and noise field; off hands either back to the engine |
 | models.budget / prefetch / verify | — | T, S | 192 MiB / off / off | C | L | — | the parsed-model memory kept after the last user lets go, the parse-ahead on the area message, and the animation-set comparison against the engine |
-| models.compileascii / compileall | — | B | — | C | — | — | dump resident ASCII models or all resident models from Alloy's cache to the game's `MODELCOMPILER` folder as binary `.mdl` files (mirrors `##compileloadedasciimodels` / `##compileloadedmodels`) |
+| models.compileascii / compileall / compileallascii / compileallvisible | — | B | — | C | — | — | dump resident or all engine-visible models (ASCII-only or all) to the game's `MODELCOMPILER` folder as binary `.mdl` files (mirrors `##compileloadedasciimodels`, `##compileloadedmodels`, `##compileallasciimodels`, `##compileallmodels`) |
 | mdl.check | — | T | off | C | L | — | parse every model the engine reads a second time and compare the two trees node for node |
 
 ### 4.4 Audio

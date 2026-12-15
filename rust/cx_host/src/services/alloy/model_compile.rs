@@ -1,7 +1,10 @@
 //! Pure-Rust hook owner and output-directory writer for Alloy compiled model dumping:
-//! hooks `compileloadedasciimodels`, `compileloadedmodels`, and `compilemodel` so vanilla's
-//! `##compileloadedasciimodels`, `##compileloadedmodels`, and `##compilemodel <name>` console
-//! commands serialize models directly out of Alloy's `ModelCache` to `<MODELCOMPILER>/<name>.mdl`.
+//! - chains `FuncInterp` to intercept `compileloadedasciimodels`, `compileloadedmodels`,
+//!   `compilemodel <name>`, `compileallasciimodels`, and `compileallmodels` in both the `~`
+//!   console and `##` chat (falling through to vanilla when Alloy is stood down for stock commands)
+//! - hooks `ExoLog::EmitStartupInfo` so headless CLI compile runs execute immediately after
+//!   `CClientExoApp::Initialize` (once all BIF/HAK/Override/Workshop tables and aliases are mounted)
+//!   and exit before GUI/audio/render startup.
 
 extern crate alloc;
 
@@ -11,28 +14,33 @@ use alloc::string::String;
 use core::ffi::c_void;
 use core::sync::atomic::AtomicPtr;
 
-use cx_core::formats::mdl_binary_write::sanitize_mdl_stem;
+use cx_core::formats::mdl_binary_write::{
+    COMPILE_MODE_ALL_ASCII, COMPILE_MODE_ALL_VISIBLE, COMPILE_MODE_LOADED_ALL,
+    COMPILE_MODE_LOADED_ASCII, COMPILE_MODE_SINGLE, match_console_cmd, sanitize_mdl_stem,
+};
 
 use crate::engine::engine_gen::views::CExoBase;
 use crate::engine::engine_gen::{SymId, fns};
 use crate::engine::symbols;
-use crate::platform::{fs_os, native};
 use crate::platform::sync::{LazyGlobal, SpinMutex};
+use crate::platform::{fs_os, native};
 use crate::runtime::service::{HostContext, RustService};
-use crate::services::{read_trampoline, store_opt_fn, store_trampoline};
+use crate::services::{read_slot, read_trampoline, store_opt_fn, store_trampoline};
 
-/// Compile command mode passed to the managed callback.
-pub const MODE_LOADED_ASCII: u8 = 0;
-pub const MODE_LOADED_ALL: u8 = 1;
-pub const MODE_SINGLE: u8 = 2;
+/// Compile command mode constants passed to the managed callback.
+pub const MODE_LOADED_ASCII: u8 = COMPILE_MODE_LOADED_ASCII;
+pub const MODE_LOADED_ALL: u8 = COMPILE_MODE_LOADED_ALL;
+pub const MODE_SINGLE: u8 = COMPILE_MODE_SINGLE;
+pub const MODE_ALL_ASCII: u8 = COMPILE_MODE_ALL_ASCII;
+pub const MODE_ALL_VISIBLE: u8 = COMPILE_MODE_ALL_VISIBLE;
 
 /// Capacity of the static NUL-terminated console reply buffer returned to `FuncInterp`.
 pub const REPLY_BUF_CAP: usize = 512;
 
-/// Maximum argument bytes read from `compilemodel(char*)`.
-const MAX_ARG_BYTES: usize = 256;
+/// Maximum argument bytes read from `compilemodel(char*)` / `FuncInterp(char*)`.
+const MAX_ARG_BYTES: usize = 512;
 
-/// Managed callback invoked by the three `compile*` console-command hooks.
+/// Managed callback invoked by the `compile*` console-command hooks and `FuncInterp` chain.
 ///
 /// Writes a NUL-terminated reply into `reply_buf[..reply_cap]` and returns `1` when Alloy handled
 /// the command, or `0` to fall through to the engine's original handler (e.g., when Alloy stood down).
@@ -43,6 +51,9 @@ pub type ModelCompileCb = unsafe extern "C" fn(
     reply_buf: *mut u8,
     reply_cap: usize,
 ) -> u8;
+
+/// Managed callback invoked once inside `ExoLog::EmitStartupInfo` when headless compile mode is active.
+pub type HeadlessCompileCb = unsafe extern "C" fn();
 
 /// Heap-pinned NUL-terminated C-string buffer whose address stays stable across mutex unlocks
 /// (required because `FuncInterp` reads the returned `const char*` after our hook returns).
@@ -85,6 +96,8 @@ impl Drop for ReplySlot {
 struct ModelCompileState {
     reply: ReplySlot,
     installed: bool,
+    headless: bool,
+    headless_ran: bool,
 }
 
 impl ModelCompileState {
@@ -92,28 +105,60 @@ impl ModelCompileState {
         Self {
             reply: ReplySlot::new(),
             installed: false,
+            headless: false,
+            headless_ran: false,
         }
     }
 }
 
 static STATE: LazyGlobal<SpinMutex<ModelCompileState>> = LazyGlobal::new();
-static ORIG_ASCII: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static ORIG_ALL: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
-static ORIG_ONE: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static NEXT_FUNC_INTERP: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static ORIG_STARTUP_INFO: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 static CALLBACK: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+static HEADLESS_CB: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
 
 #[inline]
 fn state_lock() -> &'static SpinMutex<ModelCompileState> {
     STATE.get_or_init(|| SpinMutex::new(ModelCompileState::new()))
 }
 
-/// Register the managed callback that compiles models from `ModelCache`.
+/// Register the managed callback that compiles models from `ModelCache` / `CExoResMan`.
 pub fn set_callback(cb: Option<ModelCompileCb>) {
     store_opt_fn(&CALLBACK, cb);
 }
 
-/// Live `RustService` owning the `compileloadedasciimodels`, `compileloadedmodels`, and
-/// `compilemodel` console-command hooks.
+/// Register the managed headless runner invoked right after `CClientExoApp::Initialize`.
+pub fn set_headless_callback(cb: Option<HeadlessCompileCb>) {
+    store_opt_fn(&HEADLESS_CB, cb);
+}
+
+/// Mark whether this process is running in headless model-compile mode.
+pub fn set_headless(active: bool) {
+    let mut st = state_lock().lock();
+    st.headless = active;
+    if !active {
+        st.headless_ran = false;
+    }
+}
+
+/// True when the process was launched with headless model-compile CLI flags.
+pub fn is_headless() -> bool {
+    state_lock().lock().headless
+}
+
+/// SDL window flags sanitized for headless compile mode: strip OpenGL/Vulkan/fullscreen bits and
+/// force `SDL_WINDOW_HIDDEN` so no visible window or GPU context is created.
+pub const fn headless_window_flags(flags: u32) -> u32 {
+    const SDL_WINDOW_FULLSCREEN: u32 = 0x0000_0001;
+    const SDL_WINDOW_OPENGL: u32 = 0x0000_0002;
+    const SDL_WINDOW_HIDDEN: u32 = 0x0000_0008;
+    const SDL_WINDOW_FULLSCREEN_DESKTOP: u32 = 0x0000_1000;
+    const SDL_WINDOW_VULKAN: u32 = 0x1000_0000;
+    (flags & !(SDL_WINDOW_FULLSCREEN | SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_VULKAN))
+        | SDL_WINDOW_HIDDEN
+}
+
+/// Live `RustService` owning the `compile*`, `FuncInterp`, and `ExoLog::EmitStartupInfo` hooks.
 pub struct ModelCompileRustService;
 
 impl RustService for ModelCompileRustService {
@@ -131,83 +176,95 @@ impl RustService for ModelCompileRustService {
             return Ok(());
         }
 
-        let ok_ascii = store_trampoline(
-            &ORIG_ASCII,
-            ctx.hooks.install_sym(
-                SymId::CompileLoadedAsciiModels,
-                on_compile_loaded_ascii as *const () as usize as isize,
-            ),
+        let func_slot = ctx.hooks.chain_sym(
+            SymId::FuncInterp,
+            on_func_interp as *const () as usize as isize,
+            0,
         );
-        let ok_all = store_trampoline(
-            &ORIG_ALL,
-            ctx.hooks.install_sym(
-                SymId::CompileLoadedModels,
-                on_compile_loaded_all as *const () as usize as isize,
-            ),
-        );
-        let ok_one = store_trampoline(
-            &ORIG_ONE,
-            ctx.hooks.install_sym(
-                SymId::CompileModel,
-                on_compile_one as *const () as usize as isize,
-            ),
-        );
+        let ok_func = !func_slot.is_null();
+        NEXT_FUNC_INTERP.store(func_slot.cast::<c_void>(), core::sync::atomic::Ordering::Release);
 
-        st.installed = ok_ascii || ok_all || ok_one;
+        let ok_startup = if st.headless {
+            store_trampoline(
+                &ORIG_STARTUP_INFO,
+                ctx.hooks.install_sym(
+                    SymId::ExoLogEmitStartupInfo,
+                    on_emit_startup_info as *const () as usize as isize,
+                ),
+            )
+        } else {
+            false
+        };
+
+        st.installed = ok_func || ok_startup;
         ctx.log.info(&format!(
-            "ModelCompile: hooks ascii={} all={} single={}",
-            if ok_ascii { "ok" } else { "miss" },
-            if ok_all { "ok" } else { "miss" },
-            if ok_one { "ok" } else { "miss" },
+            "ModelCompile: hooks funcinterp={} headless={}",
+            if ok_func { "ok" } else { "miss" },
+            if st.headless {
+                if ok_startup { "armed" } else { "miss" }
+            } else {
+                "off"
+            },
         ));
         Ok(())
     }
 }
 
-unsafe fn dispatch_hook(
-    mode: u8,
-    arg: *mut u8,
-    orig_slot: &AtomicPtr<c_void>,
-) -> *mut u8 {
-    if let Some(cb) = unsafe { read_trampoline::<ModelCompileCb>(&CALLBACK) } {
-        let (arg_bytes, _) = unsafe { native::c_chars(arg.cast_const(), MAX_ARG_BYTES) };
-        let mut local_reply = [0u8; REPLY_BUF_CAP];
-        let handled = unsafe {
-            cb(
-                mode,
-                arg_bytes.as_ptr(),
-                arg_bytes.len(),
-                local_reply.as_mut_ptr(),
-                REPLY_BUF_CAP,
-            )
-        };
-        if handled != 0 {
-            let len = local_reply
-                .iter()
-                .position(|&b| b == 0)
-                .unwrap_or(REPLY_BUF_CAP - 1);
-            let mut st = state_lock().lock();
-            return st.reply.write_bytes(&local_reply[..len]);
+unsafe extern "C" fn on_func_interp(cmd: *mut u8) -> *mut u8 {
+    if !cmd.is_null() {
+        let (raw, _) = unsafe { native::c_chars(cmd.cast_const(), MAX_ARG_BYTES) };
+        if let Ok(text) = core::str::from_utf8(raw) {
+            if let Some((mode, arg)) = match_console_cmd(text) {
+                if let Some(cb) = unsafe { read_trampoline::<ModelCompileCb>(&CALLBACK) } {
+                    let arg_bytes = arg.as_bytes();
+                    let mut local_reply = [0u8; REPLY_BUF_CAP];
+                    let handled = unsafe {
+                        cb(
+                            mode,
+                            arg_bytes.as_ptr(),
+                            arg_bytes.len(),
+                            local_reply.as_mut_ptr(),
+                            REPLY_BUF_CAP,
+                        )
+                    };
+                    if handled != 0 {
+                        let len = local_reply
+                            .iter()
+                            .position(|&b| b == 0)
+                            .unwrap_or(REPLY_BUF_CAP - 1);
+                        let mut st = state_lock().lock();
+                        return st.reply.write_bytes(&local_reply[..len]);
+                    }
+                }
+            }
         }
     }
-    if let Some(orig) = unsafe { read_trampoline::<fns::CompileModelFn>(orig_slot) } {
-        unsafe { orig(arg) }
+    if let Some(next) = unsafe { read_slot::<fns::FuncInterpFn>(&NEXT_FUNC_INTERP) } {
+        unsafe { next(cmd) }
     } else {
         let mut st = state_lock().lock();
         st.reply.write_bytes(b"")
     }
 }
 
-unsafe extern "C" fn on_compile_loaded_ascii(arg: *mut u8) -> *mut u8 {
-    unsafe { dispatch_hook(MODE_LOADED_ASCII, arg, &ORIG_ASCII) }
-}
-
-unsafe extern "C" fn on_compile_loaded_all(arg: *mut u8) -> *mut u8 {
-    unsafe { dispatch_hook(MODE_LOADED_ALL, arg, &ORIG_ALL) }
-}
-
-unsafe extern "C" fn on_compile_one(arg: *mut u8) -> *mut u8 {
-    unsafe { dispatch_hook(MODE_SINGLE, arg, &ORIG_ONE) }
+unsafe extern "C" fn on_emit_startup_info() {
+    if let Some(orig) = unsafe { read_trampoline::<fns::ExoLogEmitStartupInfoFn>(&ORIG_STARTUP_INFO) } {
+        unsafe { orig() };
+    }
+    let run = {
+        let mut st = state_lock().lock();
+        if st.headless && !st.headless_ran {
+            st.headless_ran = true;
+            true
+        } else {
+            false
+        }
+    };
+    if run {
+        if let Some(cb) = unsafe { read_trampoline::<HeadlessCompileCb>(&HEADLESS_CB) } {
+            unsafe { cb() };
+        }
+    }
 }
 
 #[inline]
@@ -342,14 +399,32 @@ mod tests {
     }
 
     #[test]
-    fn hook_dispatch_writes_nul_terminated_reply() {
+    fn func_interp_dispatch_handles_all_five_compile_commands() {
         set_callback(Some(test_cb));
-        let mut arg = *b"c_dragon\0";
-        let ptr = unsafe { on_compile_one(arg.as_mut_ptr()) };
-        assert!(!ptr.is_null());
-        let (bytes, _) = unsafe { native::c_chars(ptr.cast_const(), REPLY_BUF_CAP) };
-        assert_eq!(bytes, b"mode=2 arg=c_dragon\n");
+
+        let cases: &[(&[u8], &[u8])] = &[
+            (b"compileloadedasciimodels\0", b"mode=0 arg=\n"),
+            (b"compileloadedmodels\0", b"mode=1 arg=\n"),
+            (b"compilemodel c_drgred\0", b"mode=2 arg=c_drgred\n"),
+            (b"compileallasciimodels\0", b"mode=3 arg=\n"),
+            (b"compileallmodels\0", b"mode=4 arg=\n"),
+        ];
+        for (input, expected) in cases {
+            let mut buf = input.to_vec();
+            let ptr = unsafe { on_func_interp(buf.as_mut_ptr()) };
+            assert!(!ptr.is_null());
+            let (bytes, _) = unsafe { native::c_chars(ptr.cast_const(), REPLY_BUF_CAP) };
+            assert_eq!(bytes, *expected);
+        }
+
         set_callback(None);
+    }
+
+    #[test]
+    fn headless_window_flags_strips_gpu_and_fullscreen_and_hides() {
+        let f = headless_window_flags(0x1000_1003);
+        assert_eq!(f & 0x0000_0008, 0x0000_0008); // HIDDEN
+        assert_eq!(f & 0x1000_1003, 0); // no OPENGL/VULKAN/FULLSCREEN
     }
 
     #[test]

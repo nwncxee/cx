@@ -127,6 +127,26 @@ internal static class ModelCompileSelfCheck
         donemodel cx_compile_test
         """;
 
+    private const string SuperSkeletonAscii = """
+        newmodel c_human
+        setsupermodel c_human NULL
+        classification Character
+        beginmodelgeom c_human
+        node dummy c_human
+          parent NULL
+        endnode
+        node dummy pelvis_g
+          parent c_human
+          position 0.0 0.0 0.9
+        endnode
+        node dummy torso_g
+          parent pelvis_g
+          position 0.0 0.0 0.4
+        endnode
+        endmodelgeom c_human
+        donemodel c_human
+        """;
+
     private const string GraftedAscii = """
         newmodel cx_graft_test
         setsupermodel cx_graft_test c_human
@@ -233,7 +253,8 @@ internal static class ModelCompileSelfCheck
             && round.Anims[0].Nodes.Length == 1 && round.Anims[0].Nodes[0].Controllers.Length >= 1,
             "animation round-trip mismatch");
 
-        // Grafted skinmesh with external skeleton bones and no live SceneDb instance must refuse loudly.
+        // Grafted skinmesh with external skeleton bones and no live SceneDb instance or Super must refuse loudly,
+        // and must succeed once its supermodel skeleton is attached.
         ModelDef? grafted = MdlParser.Parse(Encoding.ASCII.GetBytes(GraftedAscii), "cx_graft_test", out _);
         check.Expect(grafted != null, "grafted ASCII fixture failed to parse");
         if (grafted != null)
@@ -241,6 +262,27 @@ internal static class ModelCompileSelfCheck
             bool gOk = ModelCompile.Serialize(grafted, out _, out string? gErr);
             check.Expect(!gOk && gErr != null && gErr.Contains("skinmeshes not yet initialized", StringComparison.Ordinal),
                 $"expected uninitialized skinmesh refusal, got ok={gOk} err={gErr}");
+
+            ModelDef? superSkel = MdlParser.Parse(Encoding.ASCII.GetBytes(SuperSkeletonAscii), "c_human", out _);
+            check.Expect(superSkel != null, "supermodel skeleton fixture failed to parse");
+            if (superSkel != null)
+            {
+                grafted.Super = superSkel;
+                bool supOk = ModelCompile.Serialize(grafted, out byte[]? supBin, out string? supErr);
+                check.Expect(supOk && supBin != null && supBin.Length > 12,
+                    $"grafted skinmesh with Super should compile: err={supErr}");
+                if (supOk && supBin != null)
+                {
+                    ModelDef? supRound = MdlParser.Parse(supBin, "cx_graft_test", out string? srErr);
+                    int chestIdx = supRound?.Find("chest_g") ?? -1;
+                    check.Expect(supRound != null && srErr == null && !supRound.FromAscii
+                        && chestIdx >= 0 && supRound.Nodes[chestIdx].Skin is { BoneNodesAreMap: true } gsk
+                        && gsk.BoneNodes.Length == superSkel.Nodes.Length
+                        && gsk.BindTranslation.Length == superSkel.Nodes.Length
+                        && MathF.Abs(gsk.BindTranslation[2].Z + 1.3f) < 1e-3f,
+                        $"grafted supermodel skin round-trip mismatch: err={srErr}");
+                }
+            }
         }
 
         // Atomic write to a temp folder and read-back verification.

@@ -486,8 +486,8 @@ internal static class RenderPasses
         Reg(new PassLifecycle
         {
             Name = "modelcache",
-            Attach = l => { ModelFeed.Attach(l); ModelVerify.Attach(l); MtrFeed.Attach(l); ModelCompile.Attach(l); },
-            Install = (l, h) => { Seam.CreaturePrefetch.Install(l, h); ModelCompile.Install(l, h); },
+            Attach = l => { ModelFeed.Attach(l); ModelVerify.Attach(l); MtrFeed.Attach(l); },
+            Install = Seam.CreaturePrefetch.Install,
             SelfCheck = l => { CX.Alloy.Mdl.ModelCache.SelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsSelfCheck(l); CX.Alloy.Mdl.ModelCache.IdleModelsFoundSelfCheck(l); Seam.CreaturePrefetch.SelfCheck(l); ModelCompileSelfCheck.Run(l); },
             Revoke = CX.Alloy.Db.DrawRecipe.AreaEdge,
             Stats = f => Join(Join(Join(CX.Alloy.Mdl.ModelCache.Stats(f), ModelFeed.Note()), MtrFeed.Stats()), Seam.CreaturePrefetch.Stats()),

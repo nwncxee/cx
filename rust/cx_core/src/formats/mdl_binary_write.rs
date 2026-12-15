@@ -84,6 +84,166 @@ impl MdlWriteError {
     }
 }
 
+/// Mode constants shared between `cx_core`, `cx_host`, `cx_ffi`, and managed `ModelCompile`.
+pub const COMPILE_MODE_NONE: u8 = 255;
+pub const COMPILE_MODE_LOADED_ASCII: u8 = 0;
+pub const COMPILE_MODE_LOADED_ALL: u8 = 1;
+pub const COMPILE_MODE_SINGLE: u8 = 2;
+pub const COMPILE_MODE_ALL_ASCII: u8 = 3;
+pub const COMPILE_MODE_ALL_VISIBLE: u8 = 4;
+
+/// Match all CX-handled model compile console commands on a raw `FuncInterp` input line:
+/// `compileloadedasciimodels`, `compileloadedmodels`, `compilemodel <name>`,
+/// `compileallasciimodels`, and `compileallmodels`.
+///
+/// Routing all five through `FuncInterp` avoids patching `_Z12compilemodelPc`'s 5-byte short-jump
+/// prologue (which funchook refuses to relocate) while working identically for both `~` console and
+/// `##` chat on Linux and Windows.
+pub fn match_console_cmd(raw: &str) -> Option<(u8, &str)> {
+    let trimmed = raw.trim_start();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let tok_end = trimmed
+        .bytes()
+        .position(|b| b.is_ascii_whitespace() || b == b'=')
+        .unwrap_or(trimmed.len());
+    let cmd = &trimmed[..tok_end];
+    let rest = trimmed[tok_end..]
+        .trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '=')
+        .trim_end();
+    if cmd.eq_ignore_ascii_case("compileloadedasciimodels") {
+        Some((COMPILE_MODE_LOADED_ASCII, rest))
+    } else if cmd.eq_ignore_ascii_case("compileloadedmodels") {
+        Some((COMPILE_MODE_LOADED_ALL, rest))
+    } else if cmd.eq_ignore_ascii_case("compilemodel") {
+        Some((COMPILE_MODE_SINGLE, rest))
+    } else if cmd.eq_ignore_ascii_case("compileallasciimodels") {
+        Some((COMPILE_MODE_ALL_ASCII, rest))
+    } else if cmd.eq_ignore_ascii_case("compileallmodels") {
+        Some((COMPILE_MODE_ALL_VISIBLE, rest))
+    } else {
+        None
+    }
+}
+
+/// Parsed headless compile request from process CLI arguments.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct HeadlessCompilePlan {
+    pub mode: u8,
+    pub models: Vec<String>,
+    pub out_dir: Option<String>,
+}
+
+impl HeadlessCompilePlan {
+    pub fn active(&self) -> bool {
+        self.mode != COMPILE_MODE_NONE
+    }
+}
+
+/// Parse process command-line arguments (skipping `argv[0]`) for headless model compilation flags.
+///
+/// Recognizes both CX flags (`--compile-model <name>`, `--compile-all-ascii`, `--compile-all`,
+/// `--compile-loaded-ascii`, `--compile-loaded`, `--compile-out <dir>`) and stock console-command
+/// names (`compilemodel <name>`, `compileallasciimodels`, `compileallmodels`,
+/// `compileloadedasciimodels`, `compileloadedmodels`).
+pub fn parse_headless_compile_args<I, S>(args: I) -> HeadlessCompilePlan
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let items: Vec<String> = args
+        .into_iter()
+        .map(|s| String::from(s.as_ref()))
+        .collect();
+    let mut plan = HeadlessCompilePlan {
+        mode: COMPILE_MODE_NONE,
+        models: Vec::new(),
+        out_dir: None,
+    };
+    let mut i = 1usize; // skip argv[0]
+    while i < items.len() {
+        let a = items[i].as_str();
+        if let Some(rest) = a
+            .strip_prefix("--compile-out=")
+            .or_else(|| a.strip_prefix("-compile-out="))
+        {
+            if !rest.is_empty() {
+                plan.out_dir = Some(String::from(rest));
+            }
+            i += 1;
+            continue;
+        }
+        if a.eq_ignore_ascii_case("--compile-out") || a.eq_ignore_ascii_case("-compile-out") {
+            if i + 1 < items.len() && !items[i + 1].is_empty() {
+                plan.out_dir = Some(items[i + 1].clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(rest) = a
+            .strip_prefix("--compile-model=")
+            .or_else(|| a.strip_prefix("-compile-model="))
+        {
+            plan.mode = COMPILE_MODE_SINGLE;
+            if !rest.is_empty() {
+                plan.models.push(String::from(rest));
+            }
+            i += 1;
+            continue;
+        }
+        if a.eq_ignore_ascii_case("--compile-model")
+            || a.eq_ignore_ascii_case("-compile-model")
+            || a.eq_ignore_ascii_case("compilemodel")
+        {
+            plan.mode = COMPILE_MODE_SINGLE;
+            if i + 1 < items.len() && !items[i + 1].starts_with('-') {
+                plan.models.push(items[i + 1].clone());
+                i += 2;
+            } else {
+                i += 1;
+            }
+            continue;
+        }
+        if a.eq_ignore_ascii_case("--compile-all-ascii")
+            || a.eq_ignore_ascii_case("-compile-all-ascii")
+            || a.eq_ignore_ascii_case("compileallasciimodels")
+        {
+            plan.mode = COMPILE_MODE_ALL_ASCII;
+            i += 1;
+            continue;
+        }
+        if a.eq_ignore_ascii_case("--compile-all")
+            || a.eq_ignore_ascii_case("-compile-all")
+            || a.eq_ignore_ascii_case("compileallmodels")
+        {
+            plan.mode = COMPILE_MODE_ALL_VISIBLE;
+            i += 1;
+            continue;
+        }
+        if a.eq_ignore_ascii_case("--compile-loaded-ascii")
+            || a.eq_ignore_ascii_case("-compile-loaded-ascii")
+            || a.eq_ignore_ascii_case("compileloadedasciimodels")
+        {
+            plan.mode = COMPILE_MODE_LOADED_ASCII;
+            i += 1;
+            continue;
+        }
+        if a.eq_ignore_ascii_case("--compile-loaded")
+            || a.eq_ignore_ascii_case("-compile-loaded")
+            || a.eq_ignore_ascii_case("compileloadedmodels")
+        {
+            plan.mode = COMPILE_MODE_LOADED_ALL;
+            i += 1;
+            continue;
+        }
+        i += 1;
+    }
+    plan
+}
+
 /// Sanitize a model name or user argument into a safe lowercase filename stem (no `.mdl`, no path
 /// separators or traversal, non-empty, not `"null"`, at most 64 ASCII bytes).
 pub fn sanitize_mdl_stem(raw: &str) -> Option<String> {
@@ -1569,5 +1729,70 @@ mod tests {
         assert_eq!(sanitize_mdl_stem("a\\b"), None);
         assert_eq!(sanitize_mdl_stem(".."), None);
         assert_eq!(sanitize_mdl_stem("foo:bar"), None);
+    }
+
+    #[test]
+    fn match_console_cmd_recognizes_all_compile_commands() {
+        assert_eq!(
+            match_console_cmd("compileloadedasciimodels"),
+            Some((COMPILE_MODE_LOADED_ASCII, ""))
+        );
+        assert_eq!(
+            match_console_cmd("compileloadedmodels"),
+            Some((COMPILE_MODE_LOADED_ALL, ""))
+        );
+        assert_eq!(
+            match_console_cmd("compilemodel c_drgred "),
+            Some((COMPILE_MODE_SINGLE, "c_drgred"))
+        );
+        assert_eq!(
+            match_console_cmd("CompileModel=pmh0_chest001"),
+            Some((COMPILE_MODE_SINGLE, "pmh0_chest001"))
+        );
+        assert_eq!(
+            match_console_cmd("compilemodel"),
+            Some((COMPILE_MODE_SINGLE, ""))
+        );
+        assert_eq!(
+            match_console_cmd("  CompileAllAsciiModels  "),
+            Some((COMPILE_MODE_ALL_ASCII, ""))
+        );
+        assert_eq!(
+            match_console_cmd("compileallmodels"),
+            Some((COMPILE_MODE_ALL_VISIBLE, ""))
+        );
+        assert_eq!(match_console_cmd("DebugMode 1"), None);
+        assert_eq!(match_console_cmd(""), None);
+    }
+
+    #[test]
+    fn parse_headless_compile_args_handles_flags_and_stock_syntax() {
+        let p = parse_headless_compile_args([
+            "nwmain-linux",
+            "-userdirectory",
+            "/tmp/u",
+            "--compile-all-ascii",
+            "--compile-out",
+            "/tmp/out",
+        ]);
+        assert!(p.active());
+        assert_eq!(p.mode, COMPILE_MODE_ALL_ASCII);
+        assert_eq!(p.out_dir.as_deref(), Some("/tmp/out"));
+
+        let p2 = parse_headless_compile_args([
+            "nwmain.exe",
+            "compilemodel",
+            "c_dragon",
+            "--compile-model=plc_torch",
+            "--compile-out=/tmp/o2",
+        ]);
+        assert!(p2.active());
+        assert_eq!(p2.mode, COMPILE_MODE_SINGLE);
+        assert_eq!(p2.models, vec!["c_dragon", "plc_torch"]);
+        assert_eq!(p2.out_dir.as_deref(), Some("/tmp/o2"));
+
+        let p3 = parse_headless_compile_args(["nwmain-linux", "-dmc"]);
+        assert!(!p3.active());
+        assert_eq!(p3.mode, COMPILE_MODE_NONE);
     }
 }

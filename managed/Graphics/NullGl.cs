@@ -62,6 +62,18 @@ public sealed unsafe partial class NullGl : IExtenderService
     {
         ExtenderLog? log = _s.Log;
         if (log == null) return 0;
+        if (CX.Alloy.ModelCompile.HeadlessActive)
+        {
+            string? hErr = Patch(out int hPatched);
+            if (hErr != null)
+            {
+                log.Always($"NullGl: headless model-compile GL stub patch failed ({hErr})");
+                return 0;
+            }
+            RustHost.P16NullGlArmStrings("NWNCX:EE", "Headless Model Compiler");
+            log.Info($"NullGl: headless model-compile mode -- {hPatched} GL import(s) stubbed, no GPU/GL context");
+            return hPatched;
+        }
         if (AlloyPresentRefusal(CX.Alloy.Renderer.On, CX.Alloy.AlloyRenderer.ArmedForFrame,
                                 CX.Alloy.GuiPass.Armed, CX.Alloy.ScreenOwner.Armed) is string whyOff)
         {
