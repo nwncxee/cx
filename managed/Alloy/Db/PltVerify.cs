@@ -93,7 +93,9 @@ internal static unsafe class PltVerify
             { Skip(name, $"Alloy read {pw}x{ph} where the engine built {w}x{h}"); return; }
             ReadOnlySpan<byte> master = PltPalettes.Master;
             if (master.Length == 0) { Skip(name, "Alloy's master palette is empty"); return; }
-            var engine = new ReadOnlySpan<byte>((void*)b.Image, w * h * 4);
+            if (!RustHost.P18SaPltVerifyPixelBytes(w, h, out nuint imgBytes))
+            { Skip(name, $"PLT dimensions {w}x{h} overflow RGBA buffer"); return; }
+            var engine = new ReadOnlySpan<byte>((void*)b.Image, (int)imgBytes);
             long n = (long)w * h, bad = 0, firstAt = -1;
             uint gotFirst = 0, wantFirst = 0;
             for (long i = 0; i < n; i++)

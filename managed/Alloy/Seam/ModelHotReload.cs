@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Seam;
 
@@ -629,19 +630,19 @@ public static class ModelHotReload
             if (string.IsNullOrEmpty(name)) continue;
             byte lod = SceneDb.PartLodTree[p];
             int idx = -1;
-            for (int k = 0; k < snaps.Length; k++)
+            if (snaps.Length > 0)
             {
-                if (!snaps[k].Consumed && snaps[k].LodTree == lod
-                    && string.Equals(snaps[k].NodeName, name, StringComparison.OrdinalIgnoreCase))
-                { idx = k; break; }
-            }
-            if (idx < 0)
-            {
+                Span<byte> lods = snaps.Length <= 64 ? stackalloc byte[snaps.Length] : new byte[snaps.Length];
+                Span<byte> cons = snaps.Length <= 64 ? stackalloc byte[snaps.Length] : new byte[snaps.Length];
+                Span<byte> matches = snaps.Length <= 64 ? stackalloc byte[snaps.Length] : new byte[snaps.Length];
                 for (int k = 0; k < snaps.Length; k++)
                 {
-                    if (!snaps[k].Consumed && string.Equals(snaps[k].NodeName, name, StringComparison.OrdinalIgnoreCase))
-                    { idx = k; break; }
+                    lods[k] = snaps[k].LodTree;
+                    cons[k] = snaps[k].Consumed ? (byte)1 : (byte)0;
+                    matches[k] = string.Equals(snaps[k].NodeName, name, StringComparison.OrdinalIgnoreCase) ? (byte)1 : (byte)0;
                 }
+                if (RustHost.P18SaHotReloadMatchPartSnap(lod, lods, cons, matches, out RustSaHotReloadPartMatch m) && m.Matched != 0)
+                    idx = m.SnapIdx;
             }
             if (idx < 0) continue;
 

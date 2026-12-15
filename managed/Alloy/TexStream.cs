@@ -136,8 +136,7 @@ internal static unsafe class TexStream
     /// its own builds there anyway) and zero under the lightmap hold, which is itself a per-frame drain clock: a
     /// millisecond spent building there stretches the hold, so the work is paid at a worse rate, not saved.
     /// <see cref="LoadingMs"/> covers the segment to the AreaLoaded send, <see cref="PlacedMs"/> a placed player.</summary>
-    private static int BudgetMs => _inLoadArea || LightmapBake.Held ? 0
-                                 : _t.Active && _t.Placed == 0 ? LoadingMs : PlacedMs;
+    private static int BudgetMs => RustHost.P18SaTexStreamBudgetMs(_inLoadArea, LightmapBake.Held, _t.Active, _t.Placed);
 
     private static long Now() => Stopwatch.GetTimestamp();
     private static void BuildOne(IntPtr basic) { _world.Remove(basic); EngineFn.AurTextureBuildAndStoreTexture(basic); }
@@ -152,7 +151,7 @@ internal static unsafe class TexStream
                               delegate*<IntPtr, void> build, delegate*<void> engineDrain, IntPtr[] hold)
     {
         int n0 = q.Count;
-        if (n0 > hold.Length) { int all = Buildable(q); engineDrain(); return -all; }
+        if (!RustHost.P18SaTexStreamCanHold(n0, hold.Length)) { int all = Buildable(q); engineDrain(); return -all; }
         // the ones that may not wait, out of the queue in order; the deferrable ones close up behind them
         int w = 0, m = 0;
         for (int i = 0; i < n0; i++)
@@ -293,7 +292,7 @@ internal static unsafe class TexStream
     internal static bool InTransition => _t.Active;
 
     /// <summary>The segment a drain now belongs to: inside LoadArea, to the send, under the hold, after placement.</summary>
-    private static int Segment => _inLoadArea ? 0 : _t.Sent == 0 ? 1 : _t.Placed == 0 ? 2 : 3;
+    private static int Segment => RustHost.P18SaTexStreamSegment(_inLoadArea, _t.Sent, _t.Placed);
 
     private static void Account(long ticks, int built, long read, long decode, long upload)
     {

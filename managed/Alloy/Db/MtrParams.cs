@@ -91,15 +91,15 @@ internal static class MtrParams
     private static bool Ext(string name, float[] p, ref ParamRow param)
     {
         ref MaterialExt x = ref param.Ext;
-        float v = Math.Clamp(p[0], 0f, 1f);
+        float v = RustHost.P18SaMtrClampExtUnit(p[0]);
         if (Is(name, "CxMetallic")) x.Ext0.X = v;
         else if (Is(name, "CxRoughness")) x.Ext0.Y = v;
         else if (Is(name, "CxClearcoat")) x.Ext0.Z = v;
         else if (Is(name, "CxClearcoatRoughness")) x.Ext0.W = v;
         else if (Is(name, "CxSheenColor") && p.Length >= 3)
-        { x.Ext1.X = v; x.Ext1.Y = Math.Clamp(p[1], 0f, 1f); x.Ext1.Z = Math.Clamp(p[2], 0f, 1f); }
+        { x.Ext1.X = v; x.Ext1.Y = RustHost.P18SaMtrClampExtUnit(p[1]); x.Ext1.Z = RustHost.P18SaMtrClampExtUnit(p[2]); }
         else if (Is(name, "CxSheenRoughness")) x.Ext1.W = v;
-        else if (Is(name, "CxEmissiveStrength")) x.Ext2.X = Math.Clamp(p[0], 0f, MaxEmissiveStrength);
+        else if (Is(name, "CxEmissiveStrength")) x.Ext2.X = RustHost.P18SaMtrClampEmissive(p[0]);
         else if (Is(name, "CxOrm")) param.SetOrm(p[0] > 0.5f);
         else return false;
         return true;

@@ -147,8 +147,11 @@ internal static unsafe class PltColors
     /// than trusted: a scheme integer comes from content.</summary>
     private static int Clamp(int row)
     {
-        if ((uint)row < PltPalettes.Height) return row;
-        _clamped++;
+        if (RustHost.P18SaPltClampRow(row, out RustSaPltClampResult r))
+        {
+            if (r.Clamped != 0) _clamped++;
+            return r.Row;
+        }
         return row < 0 ? 0 : PltPalettes.Height - 1;
     }
     private static long _clamped;
@@ -210,14 +213,18 @@ internal static unsafe class PltColors
         int at = own ? part * Layers : obj.Index * Layers, b = slot * WordsPerRecord;
         ushort[] r = own ? SceneDb.PartPltRow : SceneDb.ObjPltRow;
         bool changed = false;
-        for (int k = 0; k < RowWords; k++)
+        fixed (ushort* pRows = &r[at])
         {
-            uint w = r[at + k * 2] | ((uint)r[at + k * 2 + 1] << 16);
-            if (_words[b + k] == w) continue;
-            _words[b + k] = w; changed = true;
+            if (RustHost.P18SaPltPackRecordWords(pRows, clamp, rowsOnly, out RustSaPltRecordPack pack))
+            {
+                for (int k = 0; k < WordsPerRecord; k++)
+                {
+                    uint w = pack.Words[k];
+                    if (_words[b + k] == w) continue;
+                    _words[b + k] = w; changed = true;
+                }
+            }
         }
-        uint flags = rowsOnly ? FlagRows : FlagPlt | (clamp ? FlagClamp : 0u);
-        if (_words[b + RowWords] != flags) { _words[b + RowWords] = flags; changed = true; }
         if (changed) { _everPlt = true; Touch(slot); }
     }
 
@@ -297,7 +304,9 @@ internal static unsafe class PltColors
 
     /// <summary>The rows word a record carries, for the self-check and the live verifier.</summary>
     internal static uint WordAt(int slot, int word)
-        => (uint)slot < (uint)Records && _words.Length != 0 ? _words[slot * WordsPerRecord + word] : 0;
+        => RustHost.P18SaPltWordIndex(slot, word, Records, _words.Length, out RustSaPltWordIndexCheck idx) && idx.Valid != 0
+            ? _words[(int)idx.FlatIdx]
+            : 0u;
 
     /// <summary>Push the records written since the last call and bind the block. In Alloy's bracket; uploads
     /// only the touched span, so a still scene costs one bind. On Vulkan it only counts a send for that frame.</summary>

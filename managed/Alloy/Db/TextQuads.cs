@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 using CX.Graphics;
 
 namespace CX.Alloy.Db;
@@ -63,9 +64,16 @@ public static class TextQuads
         for (int i = Math.Max(d.TopLine, 0); i < last; i++) glyphBudget += d.Lines[i].VisibleLength;
         glyphBudget += 2;                                    // the caret, on a visible line or one past the last
         glyphBudget += Math.Max(last - Math.Max(d.TopLine, 0), 0);   // a selection box a visible line
-        int need = glyphBudget * VertsPerGlyph * VertFloats;
-        if (q.Quads.Length < need) q.Quads = new float[Math.Max(need, 1024)];
-        if (q.Runs.Length < glyphBudget + 8) q.Runs = new (int, int, float, float, float, float)[glyphBudget + 8];
+        if (!RustHost.P18SaTextQuadsAllocPlan(glyphBudget, out RustSaTextQuadAllocPlan plan) || plan.Ok == 0)
+        {
+            q.QuadVerts = 0; q.RunCount = 0; q.CaretRun = -1; q.SelRun = -1; q.AttachedCount = 0;
+            d.PublishQuads(q);
+            return false;
+        }
+        int need = (int)plan.QuadFloats;
+        int runCap = (int)plan.RunCap;
+        if (q.Quads.Length < need) q.Quads = new float[need];
+        if (q.Runs.Length < runCap) q.Runs = new (int, int, float, float, float, float)[runCap];
 
         float yTop = f.BaselineHeight + f.SpacingB;
         float yBottom = f.BaselineHeight - f.FontHeight + f.SpacingB;
@@ -265,19 +273,15 @@ public static class TextQuads
     /// the same line across adjacent baseline rows (#524). Perspective and rotated transforms pass through untouched.</summary>
     public static Matrix4x4 SnapOrtho(in Matrix4x4 mvp, int viewW, int viewH)
     {
-        if (viewW <= 0 || viewH <= 0) return mvp;
-        if (mvp.M11 == 0f || mvp.M22 == 0f || mvp.M12 != 0f || mvp.M21 != 0f || mvp.M31 != 0f || mvp.M32 != 0f
-            || mvp.M14 != 0f || mvp.M24 != 0f || mvp.M34 != 0f || MathF.Abs(mvp.M44 - 1f) >= 1e-5f)
-            return mvp;
-        float xPx = (mvp.M41 * 0.5f + 0.5f) * viewW;
-        float yPx = (mvp.M42 * 0.5f + 0.5f) * viewH;
-        if (!float.IsFinite(xPx) || !float.IsFinite(yPx)) return mvp;
-        Matrix4x4 s = mvp;
-        float xSnap = MathF.Floor(xPx + 0.5f) + (s.M11 >= 0f ? -0.25f : 0.25f);
-        float ySnap = MathF.Floor(yPx + 0.5f) + (s.M22 >= 0f ? 0.25f : -0.25f);
-        s.M41 = xSnap * (2f / viewW) - 1f;
-        s.M42 = ySnap * (2f / viewH) - 1f;
-        return s;
+        unsafe
+        {
+            Matrix4x4 local = mvp;
+            if (!RustHost.P18SaTextQuadsSnapOrtho((float*)&local, viewW, viewH, out RustSaSnapOrthoResult r) || r.Snapped == 0)
+                return mvp;
+            local.M41 = r.M41;
+            local.M42 = r.M42;
+            return local;
+        }
     }
 
     /// <summary>One glyph: the engine's six vertices in its order and winding

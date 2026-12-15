@@ -18,6 +18,7 @@ pub mod pass_env;
 pub mod pass_light;
 pub mod scene_sim;
 pub mod seam;
+pub mod seam_assets;
 pub mod simplify;
 pub mod sims;
 pub mod uniform_grid;

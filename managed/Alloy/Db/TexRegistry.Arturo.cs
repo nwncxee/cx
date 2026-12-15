@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using CX.Framework;
 using CX.Graphics;
 using CX.Graphics.Rhi;
@@ -160,33 +161,15 @@ internal static unsafe partial class TexRegistry
     /// <c>proceduretype</c> of another kind takes the ripple away.</summary>
     internal static void ParseArturo(string? txi, out ArturoTxi a)
     {
-        a = Defaults();
-        if (txi == null) return;
-        foreach (string raw in txi.Split('\n'))
+        a = new ArturoTxi { GridW = ArturoGrid, GridH = ArturoGrid, Angle = 1, Amplitude = 5f, Speed = 1f };
+        if (string.IsNullOrEmpty(txi)) return;
+        byte[] utf8 = Encoding.UTF8.GetBytes(txi);
+        if (!RustHost.P18SaTxiParseArturo(utf8, out RustSaArturoTxiParse r)) return;
+        a = new ArturoTxi
         {
-            ReadOnlySpan<char> line = raw.AsSpan().Trim();
-            int sp = line.IndexOfAny(' ', '\t');
-            if (sp < 0) continue;
-            ReadOnlySpan<char> key = line[..sp], val = line[(sp + 1)..].Trim();
-            int vsp = val.IndexOfAny(' ', '\t');
-            if (vsp >= 0) val = val[..vsp];
-            if (key.Equals("proceduretype", StringComparison.OrdinalIgnoreCase))
-            { a = Defaults(); a.On = val.Equals("arturo", StringComparison.Ordinal); }
-            else if (!a.On) continue;
-            else if (key.Equals("arturowidth", StringComparison.OrdinalIgnoreCase)) Int(val, ref a.GridW);
-            else if (key.Equals("arturoheight", StringComparison.OrdinalIgnoreCase)) Int(val, ref a.GridH);
-            else if (key.Equals("distort", StringComparison.OrdinalIgnoreCase)) Int(val, ref a.Distort);
-            else if (key.Equals("distortangle", StringComparison.OrdinalIgnoreCase)) Int(val, ref a.Angle);
-            else if (key.Equals("distortionamplitude", StringComparison.OrdinalIgnoreCase)) Flt(val, ref a.Amplitude);
-            else if (key.Equals("speed", StringComparison.OrdinalIgnoreCase)) Flt(val, ref a.Speed);
-        }
-
-        static ArturoTxi Defaults() => new() { GridW = ArturoGrid, GridH = ArturoGrid, Angle = 1, Amplitude = 5f, Speed = 1f };
-        static void Int(ReadOnlySpan<char> v, ref int f) { if (int.TryParse(v, out int n)) f = n; }
-        static void Flt(ReadOnlySpan<char> v, ref float f)
-        {
-            if (float.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float n)) f = n;
-        }
+            GridW = r.GridW, GridH = r.GridH, Distort = r.Distort, Angle = r.Angle,
+            Amplitude = r.Amplitude, Speed = r.Speed, On = r.On != 0,
+        };
     }
 
     /// <summary>Does this <c>.txi</c> put a controller on the texture? <c>AurGetImageWrapper</c> @0x584cc0
@@ -196,7 +179,7 @@ internal static unsafe partial class TexRegistry
 
     /// <summary>Is <paramref name="n"/> a power of two? The warp wraps with a mask, so an image that is not cannot
     /// be fetched through.</summary>
-    private static bool Pow2(int n) => n > 0 && (n & (n - 1)) == 0;
+    private static bool Pow2(int n) => RustHost.P18SaArturoIsPow2(n);
 
     /// <summary>WORKER: a rippling texture keeps its image and the buffers the step runs in, so the bracket allocates
     /// nothing. A BCn or grid image stands out, counted at the file: a controller is what sends vanilla's down the
@@ -205,7 +188,7 @@ internal static unsafe partial class TexRegistry
     {
         if (!j.Arturo.On || j.Arturo.Distort == 0 || j.Pixels != null || j.Compressed || j.Data == null) return;
         if (j.Channels < 1 || !Pow2(j.W) || !Pow2(j.H)) return;
-        int aw = Math.Clamp(j.Arturo.GridW, 1, ArturoGridMax), ah = Math.Clamp(j.Arturo.GridH, 1, ArturoGridMax);
+        int aw = RustHost.P18SaArturoClampGrid(j.Arturo.GridW), ah = RustHost.P18SaArturoClampGrid(j.Arturo.GridH);
         if (aw != j.Arturo.GridW || ah != j.Arturo.GridH) System.Threading.Interlocked.Increment(ref _artState.Huge);
         byte[] src = VkTextures.Pack(j.Data, j.W, 0, 0, j.W, j.H, j.Channels, nibbles: false, out _);
         var a = new Arturo
@@ -269,16 +252,13 @@ internal static unsafe partial class TexRegistry
                 name = LiveResidentNameLocked(i);
             }
             if (name == 0) continue;
-            a.Acc += dt;
-            if (a.Acc <= ArturoTick) continue;
-            a.Acc -= MathF.Floor(a.Acc / ArturoTick) * ArturoTick;
-            a.Sub = (a.Sub + 1) % 3;
-            if (a.Sub == 0)
-            {
-                a.Phase += a.Speed * dt * 1.5f;
-                if (a.Phase > 1f) { a.Wave(); a.Phase -= MathF.Floor(a.Phase); }
-            }
-            else if (a.Sub == 2) UploadWarp(name, a);
+            if (!RustHost.P18SaArturoStepClock(a.Acc, dt, a.Sub, a.Phase, a.Speed, out RustSaArturoStepResult step))
+                continue;
+            a.Acc = step.NextAcc;
+            a.Phase = step.NextPhase;
+            a.Sub = step.NextSub;
+            if (step.DoWave != 0) a.Wave();
+            if (step.DoWarp != 0) UploadWarp(name, a);
         }
     }
 

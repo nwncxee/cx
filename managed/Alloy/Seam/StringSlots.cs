@@ -420,11 +420,15 @@ public sealed unsafe class StringSlots : ISeamProvider
         if (id.IsNull) return 0;
         ReadOnlySpan<byte> src = TextSlots.GetTextLine(id, line);
         LineRingState r = _lines;
-        int i = r.Next;
-        r.Next = (i + 1) % LineRingState.Size;
-        if (src.Length + 1 > r.Cap[i])
+        int curSlot = r.Next % LineRingState.Size;
+        if (!RustHost.P18SaStringLineRingPlan(r.Next, r.Cap[curSlot], src.Length, out RustSaLineRingSlotPlan plan)
+            || plan.Ok == 0)
+            return 0;
+        int i = (int)plan.Slot;
+        r.Next = (int)plan.Next;
+        int want = (int)plan.AllocCap;
+        if (want > r.Cap[i])
         {
-            int want = Math.Max(256, src.Length + 1);
             void* b = NativeMemory.Realloc((void*)r.Buf[i], (nuint)want);
             if (b == null) return 0;
             r.Buf[i] = (nint)b;

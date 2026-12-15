@@ -99,12 +99,12 @@ internal static unsafe class TexScan
             else { LastRefusedFormat = fmt; return false; }
             return true;
         }
-        int bpp = t.GetBPP(), nx = Math.Max(t.GetNumX(), 1), ny = Math.Max(t.GetNumY(), 1);
-        int cw = w / nx, ch = h / ny;
-        if (cw <= 0 || ch <= 0 || cell < 0 || cell >= nx * ny || bpp < 1 || bpp > 4) return false;
-        int x0 = (cell % nx) * cw, y0 = (cell / nx) * ch;
-        long stride = (long)w * bpp;
-        var image = new ReadOnlySpan<byte>(px, (int)(stride * h));
+        int bpp = t.GetBPP(), nx = t.GetNumX(), ny = t.GetNumY();
+        if (!RustHost.P18SaTexScanCellBounds(w, h, bpp, nx, ny, cell, out RustSaTexScanCellBounds cb) || cb.Valid == 0)
+            return false;
+        int cw = cb.Cw, ch = cb.Ch, x0 = cb.X0, y0 = cb.Y0;
+        long stride = (long)cb.Stride;
+        var image = new ReadOnlySpan<byte>(px, (int)cb.ImageBytes);
         ScanRaw(image, stride, bpp, x0, y0, cw, ch, cut, ref r);
         r.W = cw; r.H = ch;
         if (wantPixels && bpp >= 3)
@@ -232,7 +232,9 @@ internal static unsafe class TexScan
 
     /// <summary>The top level of a BC1/BC3 image that begins <paramref name="hdr"/> bytes into <paramref name="image"/>.</summary>
     private static ReadOnlySpan<byte> DxtTop(byte* image, int hdr, int w, int h, bool dxt5)
-        => new ReadOnlySpan<byte>(image, hdr + ((w + 3) / 4) * ((h + 3) / 4) * (dxt5 ? 16 : 8)).Slice(hdr);
+        => RustHost.P18SaTexScanDxtBytes(hdr, w, h, dxt5, out nuint total)
+            ? new ReadOnlySpan<byte>(image, (int)total).Slice(hdr)
+            : ReadOnlySpan<byte>.Empty;
 
     /// <summary>Full-resolution alpha count and strided mean colour via <c>cxrs</c>.</summary>
     private static void ScanRaw(ReadOnlySpan<byte> px, long stride, int bpp, int x0, int y0, int cw, int ch, int cut, ref Result r)

@@ -1,5 +1,6 @@
 using System;
 using System.Globalization;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -27,7 +28,7 @@ public static class TextFontLoad
 
     /// <summary>The packed glyph index that fills TTF font slot <paramref name="slot"/>: slot 0 takes
     /// <see cref="TtfCaretSource"/> (<c>'|'</c>), every other slot takes itself.</summary>
-    public static int TtfSlotSource(int slot) => slot == 0 ? TtfCaretSource : slot;
+    public static int TtfSlotSource(int slot) => RustHost.P18SaTextTtfSlotSource(slot);
 
     /// <summary>The ctor defaults of <c>CAurFontInfo</c> @0x485640, which a <c>.txi</c> may override. Verified
     /// against the rodata symbols <c>initContrast</c>/<c>initOutlineBrightness</c>/<c>initOutlineOpacity</c>.</summary>
@@ -65,33 +66,22 @@ public static class TextFontLoad
     /// preserving power-of-two sides and pixel area.</summary>
     public static void FitAtlasSize(float pixelSize, int glyphs, int maxWidth, out int width, out int height)
     {
-        AtlasSize(pixelSize, glyphs, out width, out height);
-        while (width > maxWidth && height < maxWidth)
+        if (RustHost.P18SaTextFitAtlasSize(pixelSize, glyphs, maxWidth, out RustSaAtlasSizeResult sz) && sz.Ok != 0)
         {
-            width >>= 1;
-            height <<= 1;
+            width = sz.Width; height = sz.Height;
+            return;
         }
+        width = 1; height = 1;
     }
 
     /// <summary>The engine's doubling loop: 1 for anything below 2, else the first power of two at or above
     /// <paramref name="v"/>.</summary>
-    public static int NextPow2(int v)
-    {
-        if ((uint)v < 2) return 1;
-        int p = 1;
-        while ((uint)p < (uint)v) p *= 2;
-        return p;
-    }
+    public static int NextPow2(int v) => RustHost.P18SaTextNextPow2(v);
 
     /// <summary>How far the packed atlas can be cropped: the largest shift <c>s</c> for which every glyph's
     /// right edge still fits in <c>width &gt;&gt; s</c>. <c>Load</c>'s loop walks <c>s</c> up while
     /// <c>maxX1 &lt; width &gt;&gt; (s+1)</c> holds, then copies each row down to the narrower stride.</summary>
-    public static int CropWidth(int width, int maxX1)
-    {
-        int s = 0;
-        while (maxX1 < width >> (s + 1)) s++;
-        return width >> s;
-    }
+    public static int CropWidth(int width, int maxX1) => RustHost.P18SaTextCropWidth(width, maxX1);
 
     /// <summary>One glyph's packed box, the fields of <c>stbtt_packedchar</c> (28 bytes) the UV derivation
     /// reads.</summary>
@@ -106,13 +96,14 @@ public static class TextFontLoad
                                    out float ulU, out float ulV, out float ulZ,
                                    out float lrU, out float lrV, out float lrZ)
     {
-        float w = width, h = height, b = baseline;
-        ulU = (p.X0 - 0.5f) / w;
-        ulV = (p.Y0 - (p.YOff + b - 0.5f)) / h;
-        ulZ = (p.XOff - 0.5f) / w;
-        lrU = (p.X1 + 1.5f) / w;
-        lrV = (pixelSize - b - p.YOff2 + 0.5f + p.Y1) / h;
-        lrZ = p.XAdvance / w;
+        if (RustHost.P18SaTextGlyphCoords(p.X0, p.Y0, p.X1, p.Y1, p.XOff, p.YOff, p.XAdvance, p.YOff2,
+                                          width, height, baseline, pixelSize, out RustSaGlyphCoordsResult c) && c.Ok != 0)
+        {
+            ulU = c.UlU; ulV = c.UlV; ulZ = c.UlZ;
+            lrU = c.LrU; lrV = c.LrV; lrZ = c.LrZ;
+            return;
+        }
+        ulU = ulV = ulZ = lrU = lrV = lrZ = 0f;
     }
 
     /// <summary>Texels of <see cref="GlyphCoords"/>'s v range that fall outside the glyph's own cell, above and
@@ -122,10 +113,12 @@ public static class TextFontLoad
     public static void GlyphTrim(in Packed p, int height, float ulV, float lrV,
                                  out float topTexels, out float botTexels)
     {
-        const int Halo = 1;
-        float top = ulV * height, bottom = lrV * height;
-        topTexels = MathF.Max(0f, p.Y0 - (AtlasPadding - Halo) - top);
-        botTexels = MathF.Max(0f, bottom - (p.Y1 + AtlasPadding - Halo));
+        if (RustHost.P18SaTextGlyphTrim(p.Y0, p.Y1, height, ulV, lrV, out RustSaGlyphTrimResult t))
+        {
+            topTexels = t.TopTexels; botTexels = t.BotTexels;
+            return;
+        }
+        topTexels = 0f; botTexels = 0f;
     }
 
     /// <summary><c>CAuroraTTFTexture::EnhanceCharacter</c> @0x1132810: the coverage bitmap becomes a luminance
@@ -136,32 +129,14 @@ public static class TextFontLoad
                                float contrast, float outlineBrightness, float outlineOpacity,
                                out byte lum, out byte alpha)
     {
-        const float Diag = 0.70710677f;
-        uint i = (uint)index, w = (uint)width, n = (uint)total;
-        float c = src[index];
-        float s = c;
-        if (w + 1 <= i) s += src[(int)(i - w - 1)] * Diag;
-        if (w <= i) s += src[(int)(i - w)];
-        if (w - 1 <= i) s += src[(int)(i - w + 1)] * Diag;
-        if (i != 0) s += src[(int)(i - 1)];
-        if (i + 1 < n) s += src[(int)(i + 1)];
-        uint d = i + w;
-        if (d - 1 < n) s += src[(int)(d - 1)] * Diag;
-        if (d < n) s += src[(int)d];
-        if (d + 1 < n) s += src[(int)(d + 1)] * Diag;
-
-        float blur = s * contrast / 255f;
-        float core = contrast * c / 255f;
-        if (blur > 1f) blur = 1f;
-        float inv;
-        if (core <= 1f) inv = 1f - core;
-        else { core = 1f; inv = 0f; }
-        float outline = blur * outlineOpacity * inv;
-        float a = core + outline;
-        float l = a <= 0f ? 0f : core / a;
-        float o = outline <= 0f ? 0f : outline * outlineBrightness / a;
-        lum = (byte)(int)((l + o) * 255f + 0.49f);
-        alpha = (byte)(int)(a * 255f + 0.49f);
+        int n = Math.Clamp(total, 0, src.Length);
+        if (RustHost.P18SaTextEnhancePixel(src[..n], width, index, contrast, outlineBrightness, outlineOpacity,
+                                           out RustSaEnhancePixelResult ep) && ep.Ok != 0)
+        {
+            lum = ep.Lum; alpha = ep.Alpha;
+            return;
+        }
+        lum = 0; alpha = 0;
     }
 
     /// <summary>The metrics <c>LoadFromTTF</c> writes back onto the font once the atlas exists. The GUI scale

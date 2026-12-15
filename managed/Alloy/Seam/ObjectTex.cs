@@ -1,6 +1,7 @@
 using System;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Seam;
 
@@ -18,10 +19,12 @@ internal static class ObjectTex
     internal static int Replace(DbId obj, string? from, string? to, int slot = 0, bool subtree = false,
                                 ReadOnlySpan<int> rows = default, TexKind kind = TexKind.Auto)
     {
-        if (string.IsNullOrEmpty(to) || (uint)slot >= PartSlots.Slots) return 0;
-        bool isPlt = kind == TexKind.Plt || !rows.IsEmpty || subtree;
-        MtrDef? toMtr = !isPlt && slot == 0 ? MtrDef.ResolveImmediate(to) : null;
-        var v = new Replacer { From = from, To = to, ToMtr = toMtr, Rows = rows, Kind = kind, IsPlt = isPlt };
+        if (!RustHost.P18SaObjTexClassifyReplace(slot, to?.Length ?? 0, !rows.IsEmpty, subtree, (byte)kind, out RustSaObjectTexReplaceMode mode)
+            || mode.Valid == 0)
+            return 0;
+        bool isPlt = mode.IsPlt != 0;
+        MtrDef? toMtr = mode.UseMtr != 0 ? MtrDef.ResolveImmediate(to!) : null;
+        var v = new Replacer { From = from, To = to!, ToMtr = toMtr, Rows = rows, Kind = kind, IsPlt = isPlt };
         return PartSlots.ForEach(obj, slot, grafts: true, ref v);
     }
 

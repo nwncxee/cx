@@ -1,5 +1,6 @@
 using System.Numerics;
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -25,9 +26,9 @@ internal readonly unsafe struct MoviePlate
     /// clip-space quad, and the GUI scale it multiplies into both terms cancels, so it is not a term here.</summary>
     internal static MoviePlate Fit(int frameW, int frameH, int screenW, int screenH)
     {
-        float a = (float)frameW / screenW, b = (float)frameH / screenH;
-        float m = a > b ? a : b;
-        return new MoviePlate(a / m, b / m);
+        if (RustHost.P18SaMoviePlateFit(frameW, frameH, screenW, screenH, out RustSaMoviePlateFit fit) && fit.Valid != 0)
+            return new MoviePlate(fit.Sx, fit.Sy);
+        return new MoviePlate(0f, 0f);
     }
 }
 
@@ -41,6 +42,11 @@ public sealed unsafe partial class MovieService : IExtenderService
     private static ExtenderLog? _log;
     private static MovieShowFrameFn _orig;
 
+    private static nint DrawPendingThunkPtr => (nint)(delegate* unmanaged[Cdecl]<void>)&DrawPendingThunk;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void DrawPendingThunk() => DrawPending();
+
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
@@ -53,36 +59,24 @@ public sealed unsafe partial class MovieService : IExtenderService
         if (_orig == null)
         { log.Info("Movies: CExoMoviePlayerInternal::ShowFrame did not install -- the engine keeps the movie draw"); return; }
         MovieFrame.Install(log, hooks);
-        FrameRegistry.Global.Register(FramePhase.PrePresent, LastBeforePresent, DrawPending, "Movie.frame", log);
-        FrameRegistry.Global.Register(FramePhase.PostPresent, 5, AgePresent, "Movie.onscreen", log);
+        if (!RustHost.P18SaMovieInit(hooks, DrawPendingThunkPtr))
+        {
+            FrameRegistry.Global.Register(FramePhase.PrePresent, LastBeforePresent, DrawPending, "Movie.frame", log);
+            FrameRegistry.Global.Register(FramePhase.PostPresent, 5, AgePresent, "Movie.onscreen", log);
+        }
         log.Info("Movies: Alloy draws the movie frame from the decode, into the present "
                + "image (the engine keeps the decode, the pacing and the present)");
     }
 
     // ---- "a movie owns the screen" ----
 
-    /// <summary>Presents since the last movie frame was drawn, saturating. Two, not one: the roll-call runs
-    /// before the present it belongs to, so "this present" is not yet a count.</summary>
-    private static int _idle = Stale;
-    private const int Stale = 2;
-
     /// <summary>Is a movie covering the screen? While one is, <see cref="UiHostService"/> holds the window
     /// roll-call back -- chat over a cinematic is not a feature. The engine's own <c>CGuiMan</c> site is
     /// already gated on <c>GetIsPlayingMovie()</c>; this flag is what stops <c>UiHostService.OnSwap</c>'s
     /// present-time roll-call, which on Windows is the only one there is, landing on top of the movie.</summary>
-    internal static bool OnScreen => _idle < Stale;
+    internal static bool OnScreen => RustHost.P18SaMovieOnScreen();
 
-    private static void AgePresent() { if (_idle < Stale) _idle++; }
-
-    /// <summary>The <c>ShowFrame</c> call the coming present owes. <c>CExoMoviePlayerInternal::RenderFrame</c>
-    /// swaps in the same call that showed the frame, so <see cref="Self"/> is alive when it is drawn.</summary>
-    private sealed class PendingState
-    {
-        internal IntPtr Self;
-        internal int FrameW, FrameH, TexW, TexH;
-        internal bool Due;
-    }
-    private static PendingState _pending = new();
+    private static void AgePresent() => RustHost.P18SaMovieAgePresent();
 
     /// <summary>After every other <c>PrePresent</c> participant: a module's movie plays over a loaded area, the
     /// engine still asks for the world view, and Alloy composites that view into the present image at the
@@ -91,34 +85,58 @@ public sealed unsafe partial class MovieService : IExtenderService
 
     [UnmanagedCallersOnly]
     private static void OnShowFrame(IntPtr self, int frameW, int frameH, int texW, int texH)
-    {
-        _idle = 0;
-        PendingState p = _pending;
-        p.Self = self; p.FrameW = frameW; p.FrameH = frameH; p.TexW = texW; p.TexH = texH; p.Due = true;
-    }
+        => RustHost.P18SaMovieRecordShowFrame(unchecked((nuint)(nint)self), frameW, frameH, texW, texH);
 
     private static void DrawPending()
     {
-        PendingState p = _pending;
-        if (!p.Due) return;
-        p.Due = false;
-        if (Renderer.OnVulkan && NullGl.Active)
-        {
-            // the engine's quad is GL, which nothing on Vulkan presents: Vulkan draws the movie or nothing does
-            if (!Renderer.Movie.V && !_s.KnobSaid)
-            {
-                _s.KnobSaid = true;
-                _log?.Always("Movies: alloy.movie 0 hands the movie to the engine's GL quad, which a Vulkan session never "
-                           + "presents -- Vulkan draws the movie regardless");
-            }
-            Draw(p.FrameW, p.FrameH, p.TexW, p.TexH);
+        if (!RustHost.P18SaMovieTakePending(out RustSaMoviePendingFrame p) || p.Due == 0) return;
+        bool hasSyms = ScreenW != null && ScreenH != null;
+        int sw = hasSyms ? *ScreenW : 0;
+        int sh = hasSyms ? *ScreenH : 0;
+        bool onVk = Renderer.OnVulkan && NullGl.Active;
+        if (!RustHost.P18SaMovieEvaluateDraw(p, hasSyms, sw, sh, onVk, ScreenOwner.Armed, Renderer.Movie.V, out RustSaMovieDrawDecision dec))
             return;
+        if (dec.WarnKnobIgnored != 0)
+        {
+            _log?.Always("Movies: alloy.movie 0 hands the movie to the engine's GL quad, which a Vulkan session never "
+                       + "presents -- Vulkan draws the movie regardless");
         }
-        if (ScreenOwner.Armed && Renderer.Movie.V && Draw(p.FrameW, p.FrameH, p.TexW, p.TexH)) return;
+        switch (dec.Action)
+        {
+            case RustHost.SaMovieDecisionSkip:
+                return;
+            case RustHost.SaMovieDecisionStandBadDims:
+                Stand($"the decoder handed us a {p.FrameW}x{p.FrameH} frame in a {p.TexW}x{p.TexH} texture");
+                if (!onVk) FallbackEngine(p);
+                return;
+            case RustHost.SaMovieDecisionStandNoSyms:
+                Stand("g_nScreenWidth/Height did not resolve");
+                if (!onVk) FallbackEngine(p);
+                return;
+            case RustHost.SaMovieDecisionNotYetNoScreen:
+                NotYet(ref _s.SaidNoScreen, $"the engine's screen size reads {sw}x{sh}");
+                if (!onVk) FallbackEngine(p);
+                return;
+            case RustHost.SaMovieDecisionDrawAlloy:
+                if (DrawVk(p.FrameW, p.FrameH, sw, sh))
+                {
+                    RustHost.P18SaMovieNoteDrawn();
+                    return;
+                }
+                if (!onVk) FallbackEngine(p);
+                return;
+            case RustHost.SaMovieDecisionFallbackEngine:
+                FallbackEngine(p);
+                return;
+        }
+    }
+
+    private static void FallbackEngine(in RustSaMoviePendingFrame p)
+    {
         // The engine draws this frame, in its own context and over the screen: its quad opens with Clear(1),
         // so ScreenOwner must let that one through.
         ScreenOwner.EngineFrame = true;
-        if (_orig != null) _orig(p.Self, p.FrameW, p.FrameH, p.TexW, p.TexH);
+        if (_orig != null) _orig(unchecked((IntPtr)(nint)p.SelfPtr), p.FrameW, p.FrameH, p.TexW, p.TexH);
         ScreenOwner.EngineFrame = false;
     }
 
@@ -129,7 +147,7 @@ public sealed unsafe partial class MovieService : IExtenderService
     /// <see cref="ContextLost"/> drops the names alone, so a device that went does not un-say a refusal.</summary>
     private sealed class MovieDrawState
     {
-        internal bool Stood, Announced, SaidNoContext, SaidNoScreen, KnobSaid;
+        internal bool SaidNoContext, SaidNoScreen;
     }
 
     private static readonly MovieDrawState _s = new();
@@ -144,9 +162,8 @@ public sealed unsafe partial class MovieService : IExtenderService
     /// the session, rather than re-failing per frame behind one stale log line.</summary>
     private static bool Stand(string why)
     {
-        MovieDrawState s = _s;
-        if (s.Stood) return false;
-        s.Stood = true;
+        if (RustHost.P18SaMovieIsStood()) return false;
+        RustHost.P18SaMovieSetStood(true);
         _log?.Always($"Movies: Vulkan cannot draw this movie -- {why}. NO movie is drawn for the rest of the "
                    + "session: the screen holds its last frame while one plays");
         return false;
@@ -161,21 +178,5 @@ public sealed unsafe partial class MovieService : IExtenderService
         said = true;
         _log?.Always($"Movies: {why} -- the movie is NOT DRAWN until Vulkan can take it");
         return false;
-    }
-
-    /// <summary>Put the frame on the screen: the upload, the quad and the hand-back blit. False = the engine's
-    /// own quad should draw this frame instead.</summary>
-    private static bool Draw(int frameW, int frameH, int texW, int texH)
-    {
-        if (_log == null || _s.Stood) return false;
-        if (frameW <= 0 || frameH <= 0 || texW < frameW || texH < frameH)
-            return Stand($"the decoder handed us a {frameW}x{frameH} frame in a {texW}x{texH} texture");
-        // The engine's own window size, read up front: ShowFrame's ortho is built from it and the present
-        // image is sized to it, where the live viewport is whatever the last pass left. A zero
-        // READ is transient -- the engine sizes its window late -- so only the symbols are fatal.
-        if (ScreenW == null || ScreenH == null) return Stand("g_nScreenWidth/Height did not resolve");
-        int w = *ScreenW, h = *ScreenH;
-        if (w <= 0 || h <= 0) return NotYet(ref _s.SaidNoScreen, $"the engine's screen size reads {w}x{h}");
-        return DrawVk(frameW, frameH, w, h);
     }
 }
