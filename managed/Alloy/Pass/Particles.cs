@@ -58,13 +58,13 @@ internal static unsafe partial class Particles
     /// does the same, and the reason is geometric: those quads are pinned to a plane rather than facing the
     /// camera, so the depth gap under them is their own orientation and fading on it would eat the decal.
     /// </summary>
-    private static bool SoftSuppressed(bool splat, int type) => splat || type == 1 || type == 2;
+    private static bool SoftSuppressed(bool splat, int type) => RustHost.P18EnvPartSoftSuppressed(splat, type);
 
     /// <summary>The softness the stage pushes for one emitter: the collapsed <c>5 / min(S, 1)</c>, or 0 where
     /// it is suppressed or the emitter reaches no size at all. The one definition, so the SelfCheck can call
     /// it rather than restate it.</summary>
     internal static float SoftnessFor(bool splat, int type, float sMax)
-        => SoftSuppressed(splat, type) || sMax <= 0f ? 0f : SoftScale / MathF.Min(sMax, 1f);
+        => RustHost.P18EnvPartSoftnessFor(splat, type, sMax);
 
     /// <summary>Blend classes, in the order the Alloy pass draws them -- which is NOT the engine's single
     /// back-to-front order. Punch-through first is free: it writes depth and discards, so the blended classes
@@ -94,8 +94,6 @@ internal static unsafe partial class Particles
     private const int MinRecs = 1024;
     /// <summary>The record buffer's hard sanity ceiling (~1.8 GB at 112 B/rec), never hit under normal scenes.</summary>
     internal const int MaxRecs = 1 << 24;
-
-    private struct RecSpan { public int At, Len; }
 
     /// <summary>One captured emitter. Only the identity and the transform are held; everything the build
     /// reads is re-read off the live emitter at draw time.</summary>
@@ -168,13 +166,14 @@ internal static unsafe partial class Particles
         public float[] GEmis = new float[InitialGroups];
         public IntPtr[] GTexObj = new IntPtr[InitialGroups];
         public bool[] GDb = new bool[InitialGroups];
+        public RustP18PartGroupDesc[] GDesc = new RustP18PartGroupDesc[InitialGroups];
 
         public int[] Wrote = new int[InitialEmitters];
         public uint[] Span = new uint[InitialEmitters * 4];
         public int[] Draw = new int[InitialEmitters];
         public int DrawN;
 
-        public RecSpan[] RecFree = new RecSpan[64];
+        public RustP18RecSpan[] RecFree = new RustP18RecSpan[64];
         public int RecFreeN;
     }
 
@@ -455,7 +454,7 @@ internal static unsafe partial class Particles
         int type = e.Type;
         // Type 3 pairs each particle with the NEXT one, so the last has no partner and the loop runs one
         // short. The engine does the same subtraction.
-        count = slot.PartCount - (type == 3 ? 1 : 0);
+        count = RustHost.P18EnvPartEffectiveCount(slot.PartCount, type);
         if (count < 1 || e.Life == 0f) { _decEmpty++; return false; }
         if (slot.Parts == null) { _decEmpty++; return false; }
 
@@ -466,7 +465,7 @@ internal static unsafe partial class Particles
         tex = (int)slot.DbTex;
         texObj = (IntPtr)slot.DbTex;
 
-        cls = e.Blend == 1 ? ClsPunch : e.Blend == 0 ? ClsBlend : ClsAdd;
+        cls = RustHost.P18EnvPartBlendClass(e.Blend);
         cull = !e.NoCull ? 1 : 0;
         return true;
     }
@@ -480,13 +479,6 @@ internal static unsafe partial class Particles
         return slot.Part >= 0 && EmitterSim.FillDbForRender(slot.Part, ref e);
     }
 
-    /// <summary>Can these two staged emitters share a draw? Texture and cull are GL state; emissive is a
-    /// uniform, and a uniform that varies inside a draw is one that has to cut it. Exact float compare is
-    /// right here -- both values came out of the same parsed record or are both the literal 1.0.</summary>
-    private static bool SameGroup(PartTableState st, int a, int b)
-        => st.STexObj[a] == st.STexObj[b] && st.SCull[a] == st.SCull[b] && st.SEmis[a] == st.SEmis[b]
-        && st.SDb[a] == st.SDb[b];
-
     /// <summary>Build the draw order and its groups. Punch-through and additive gather by (texture, cull)
     /// across the whole screen, which is legal because neither class depends on order; the blended remainder
     /// keeps the engine's back-to-front sequence and merges only ADJACENT runs, the most that can be done
@@ -494,64 +486,35 @@ internal static unsafe partial class Particles
     private static int Group(int n)
     {
         PartTableState st = _st;
-        int g = 0, at = 0;
         st.DrawN = 0;
-        if (!Batch.Boot)
+        if (n <= 0) return 0;
+        int cap = Math.Min(n, MaxGroups);
+        if (cap > st.GFirst.Length) EnsureGroupCap(cap);
+        int maxG = Math.Min(st.GFirst.Length, MaxGroups);
+        RustHost.P18EnvPartGroupEmitters(
+            st.SCls.AsSpan(0, n),
+            MemoryMarshal.Cast<IntPtr, ulong>(st.STexObj.AsSpan(0, n)),
+            st.SCull.AsSpan(0, n),
+            MemoryMarshal.Cast<float, uint>(st.SEmis.AsSpan(0, n)),
+            MemoryMarshal.Cast<bool, byte>(st.SDb.AsSpan(0, n)),
+            n, Batch.Boot,
+            MemoryMarshal.Cast<bool, byte>(st.STaken.AsSpan(0, n)),
+            st.Draw.AsSpan(0, n),
+            st.GDesc.AsSpan(0, maxG),
+            out int g, out int at);
+        for (int k = 0; k < g; k++)
         {
-            for (int i = 0; i < n; i++)
-            {
-                if (st.STaken[i]) continue;
-                if (g >= st.GFirst.Length)
-                {
-                    if (g >= MaxGroups) break;
-                    EnsureGroupCap(g + 1);
-                }
-                int first0 = at;
-                st.Draw[at++] = i; st.STaken[i] = true;
-                for (int j = i + 1; j < n && !st.STaken[j] && st.SCls[j] == st.SCls[i] && SameGroup(st, j, i); j++)
-                { st.Draw[at++] = j; st.STaken[j] = true; }
-                st.GFirst[g] = first0; st.GCount[g] = at - first0;
-                st.GTex[g] = st.STex[i]; st.GTexObj[g] = st.STexObj[i]; st.GDb[g] = st.SDb[i];
-                st.GCls[g] = st.SCls[i]; st.GCull[g] = st.SCull[i]; st.GEmis[g] = st.SEmis[i];
-                g++;
-            }
-            if (at < n) _overflow++;
-            st.DrawN = at;
-            return g;
+            ref readonly RustP18PartGroupDesc gd = ref st.GDesc[k];
+            int i = gd.FirstEmitter;
+            st.GFirst[k] = gd.First;
+            st.GCount[k] = gd.Count;
+            st.GTex[k] = st.STex[i];
+            st.GTexObj[k] = st.STexObj[i];
+            st.GDb[k] = st.SDb[i];
+            st.GCls[k] = gd.Cls;
+            st.GCull[k] = st.SCull[i];
+            st.GEmis[k] = st.SEmis[i];
         }
-        for (int cls = 0; cls < ClsCount && g < MaxGroups; cls++)
-        {
-            for (int i = 0; i < n; i++)
-            {
-                if (st.STaken[i] || st.SCls[i] != cls) continue;
-                if (g >= st.GFirst.Length)
-                {
-                    if (g >= MaxGroups) break;
-                    EnsureGroupCap(g + 1);
-                }
-                int first = at;
-                st.Draw[at++] = i; st.STaken[i] = true;
-                if (cls == ClsBlend)
-                {
-                    // adjacent-run merge, in capture order
-                    for (int j = i + 1; j < n && st.SCls[j] == cls && !st.STaken[j]
-                                        && SameGroup(st, j, i); j++)
-                    { st.Draw[at++] = j; st.STaken[j] = true; }
-                }
-                else
-                {
-                    for (int j = i + 1; j < n; j++)
-                        if (!st.STaken[j] && st.SCls[j] == cls && SameGroup(st, j, i))
-                        { st.Draw[at++] = j; st.STaken[j] = true; }
-                }
-                st.GFirst[g] = first; st.GCount[g] = at - first;
-                st.GTex[g] = st.STex[i]; st.GTexObj[g] = st.STexObj[i]; st.GDb[g] = st.SDb[i];
-                st.GCls[g] = cls; st.GCull[g] = st.SCull[i]; st.GEmis[g] = st.SEmis[i];
-                g++;
-            }
-        }
-        // Only a real drop counts. Landing exactly ON the cap with every emitter placed is a full table,
-        // not an overflow, and counting it would put a permanent warning on a frame that lost nothing.
         if (at < n) _overflow++;
         st.DrawN = at;
         return g;
@@ -565,26 +528,20 @@ internal static unsafe partial class Particles
     /// pose over rather than a camera pointer, because the database path has no camera object.</summary>
     private static void Basis(in Quaternion c, out Vector3 fwd, out Vector4 q, out Vector3 axisY, out Vector3 axisX)
     {
-        float w = c.W, x = c.X, y = c.Y, z = c.Z;
-        q = new Vector4(w, x, y, z);
-        fwd = AxisZ(w, x, y, z);
-        axisY = new Vector3(2f * (x * y - z * w), 1f - 2f * (x * x + z * z), 2f * (y * z + x * w));
-        axisX = AxisX(w, x, y, z);
+        RustP18PartBasisOut b = RustHost.P18EnvPartBasis(c);
+        fwd = b.Fwd;
+        q = b.Q;
+        axisY = b.AxisY;
+        axisX = b.AxisX;
     }
 
-    private static Vector3 AxisX(float w, float x, float y, float z)
-        => new(1f - 2f * (y * y + z * z), 2f * (x * y + w * z), 2f * (x * z - w * y));
+    private static Vector3 AxisX(float w, float x, float y, float z) => RustHost.P18EnvPartAxisX(w, x, y, z);
 
-    private static Vector3 AxisZ(float w, float x, float y, float z)
-        => new(2f * (x * z + w * y), 2f * (y * z - w * x), 1f - 2f * (x * x + y * y));
+    private static Vector3 AxisZ(float w, float x, float y, float z) => RustHost.P18EnvPartAxisZ(w, x, y, z);
 
     /// <summary>Hamilton product, (w, x, y, z) in and out -- the engine's <c>Quaternion::operator*</c>.
     /// </summary>
-    private static Vector4 QMul(in Vector4 a, in Vector4 b)
-        => new(a.X * b.X - a.Y * b.Y - a.Z * b.Z - a.W * b.W,
-               a.X * b.Y + a.Y * b.X + a.Z * b.W - a.W * b.Z,
-               a.X * b.Z - a.Y * b.W + a.Z * b.X + a.W * b.Y,
-               a.X * b.W + a.Y * b.Z - a.Z * b.Y + a.W * b.X);
+    private static Vector4 QMul(in Vector4 a, in Vector4 b) => RustHost.P18EnvPartQMul(a, b);
 
     /// <summary>Port of <c>PartEmitter::RenderEmitter</c>'s build loop: six vertices per particle, written
     /// in the engine's own order and layout. Returns the vertex count written.
@@ -603,8 +560,9 @@ internal static unsafe partial class Particles
         // When drawsLit is true, the vertex stage handles m_isTinted via ParticleRec.CentreW (allowing
         // scene-tinted dust/smoke to darken below 1.0 while keeping untinted fires/spells floored at 1.0);
         // CPU SceneTint stays for every path drawsLit does not cover (particles.lit=0, punch-through, additive).
-        bool cpuTinted = !drawsLit && emv.Tinted;
-        float litTinted = emv.Tinted ? 1f : 0f;
+        RustP18PartTintModeOut tintMode = RustHost.P18EnvPartResolveTintMode(drawsLit, emv.Tinted);
+        bool cpuTinted = tintMode.CpuTinted != 0;
+        float litTinted = tintMode.LitCentreW;
 
         // scale: the Gob's, through the vtable slot RenderEmitter calls. No Gob means 1; in DB mode it is the
         // object's adjusted scale, which is the same quantity through ObjectBridge.
@@ -716,7 +674,7 @@ internal static unsafe partial class Particles
             uint cr = (uint)(long)cStart.X, cg = (uint)(long)cStart.Y, cb = (uint)(long)cStart.Z;
             if (life > 0f)
             {
-                t = MathF.Min(1f, (byAge ? pt.Age : i) * rate);
+                t = Math.Clamp((byAge ? pt.Age : i) * rate, 0f, 1f);
                 float it = 1f - t;
                 if (lerpColor)
                 {
@@ -883,7 +841,7 @@ internal static unsafe partial class Particles
         if (mtr != null)
             foreach ((string name, float[] values, bool isInt) in mtr.Parameters)
                 if (!isInt && values.Length > 0 && name.Equals(EmissiveParam, StringComparison.OrdinalIgnoreCase)) v = values[0];
-        return v <= 0f ? 1f : MathF.Min(v, MaxEmissive);
+        return RustHost.P18EnvPartEmissiveClamp(v);
     }
 
     private static float Sat(float x) => x < 0f ? 0f : x > 1f ? 1f : x;
@@ -891,17 +849,13 @@ internal static unsafe partial class Particles
     /// <summary>Normalise, or hand back zero. A degenerate axis (a zero-size emitter, a quad whose up-vector
     /// came out parallel to its right) would otherwise put a NaN in the packed normal and, through the
     /// shading, in the fragment.</summary>
-    private static Vector3 Norm(Vector3 v)
-    {
-        float len = v.LengthSquared();
-        return len > 0f ? v * (1f / MathF.Sqrt(len)) : Vector3.Zero;
-    }
+    private static Vector3 Norm(Vector3 v) => RustHost.P18EnvPartNorm3(v);
 
     /// <summary>Guard on the motion normalisation: a zero-length delta would otherwise divide by zero and
     /// make every corner of the quad NaN, which takes the WHOLE emitter's draw with it rather than one
     /// particle. Zero instead collapses that one quad to a point -- degenerate, invisible, and harmless, and
     /// the engine's own <c>fast_rsqrt</c> path is degenerate at zero too.</summary>
-    private static float Rsqrt(float x) => x > 0f ? 1f / MathF.Sqrt(x) : 0f;
+    private static float Rsqrt(float x) => RustHost.P18EnvPartRsqrt(x);
 
     /// <summary>UV-grid animation, including the frame ADVANCE -- which is a WRITE back into the particle
     /// (<c>+0x44</c> frame index, <c>+0x48</c> the age it last stepped at). Owning the vertex build means
@@ -911,63 +865,23 @@ internal static unsafe partial class Particles
                               float du, float dv, int gx, int cells,
                               out float u0, out float u1, out float v0, out float v1)
     {
-        int idx = pt.Frame;
-        float f = idx;
-        if (period != 0f && frameStart != frameEnd)
+        int gy = gx > 0 ? Math.Max(1, cells / gx) : 1;
+        RustP18PartFrameOut res = RustHost.P18EnvPartUvFrame(
+            pt.Frame, pt.FrameTime, pt.Age, period, frameStart, frameEnd, gx, gy, Guard.V);
+        if (res.Advanced != 0)
         {
-            float elapsed = pt.Age - pt.FrameTime;
-            if (elapsed >= period)
-            {
-                if (frameStart <= frameEnd)
-                {
-                    idx += (int)(elapsed / period);
-                    if (idx > frameEnd) idx = (int)frameStart;
-                }
-                else
-                {
-                    idx += (int)(-elapsed / period);
-                    if (idx < frameEnd) idx = (int)frameStart;
-                }
-                pt.Frame = idx;
-                pt.FrameTime = pt.Age;
-                f = idx;
-            }
+            pt.Frame = res.NextFrame;
+            pt.FrameTime = res.NextFrameTime;
         }
-        if (Guard.V)
-        {
-            // CONTAINMENT, and the engine does not do it. The engine does not have to: it advances this
-            // index every frame of every emitter's life, from the frame the particle is born. This pass
-            // starts advancing an index it inherited mid-life, from a capture, after an area change or a
-            // table reclaim -- so an index outside the frames the emitter actually declared is reachable
-            // here and unreachable there, and the cell it lands on is some other effect's artwork.
-            // The atlas bound always; the DECLARED range only when the emitter declared one. Equal ends
-            // mean "this emitter does not animate", and its per-particle index is then a free choice the
-            // model made -- a random frame per particle is a real authoring idiom. Clamping to the range
-            // there would collapse every particle onto one cell, which is a different bug of my own making.
-            float lo = 0f, hi = cells - 1;
-            if (frameStart != frameEnd)
-            {
-                lo = MathF.Max(lo, MathF.Min(frameStart, frameEnd));
-                hi = MathF.Min(hi, MathF.Max(frameStart, frameEnd));
-            }
-            if (hi < lo) hi = lo;
-            f = f < lo ? lo : f > hi ? hi : f;
-        }
-        float row = MathF.Floor(f * du);
-        u0 = (f - gx * row) * du;
-        u1 = du + u0;
-        v1 = 1f - row * dv;
-        v0 = v1 - dv;
-        if (Guard.V)
-        {
-            float iu = du * CellInset, iv = dv * CellInset;
-            u0 += iu; u1 -= iu; v0 += iv; v1 -= iv;
-        }
+        u0 = res.U0;
+        u1 = res.U1;
+        v0 = res.V0;
+        v1 = res.V1;
     }
 
     /// <summary>May the depth sort reorder this group? The whole of the ordering rule, in one place so that
     /// <see cref="SelfCheck"/> pins the SAME predicate the pass stages rather than a restatement of it.</summary>
-    private static bool WillSort(int cls, int parts) => cls == ClsBlend && parts > 1 && parts <= SortCap;
+    private static bool WillSort(int cls, int parts) => RustHost.P18EnvPartWillSort(cls, parts);
 
     /// <summary>The persistent record buffer, with room for <paramref name="room"/> more records, and the per-frame
     /// index list for <paramref name="parts"/>. Growth is by doubling and keeps every block's records, so each
@@ -1008,12 +922,7 @@ internal static unsafe partial class Particles
         st.GTex = GrowArr(st.GTex, keep, cap); st.GCls = GrowArr(st.GCls, keep, cap);
         st.GCull = GrowArr(st.GCull, keep, cap); st.GEmis = GrowArr(st.GEmis, keep, cap);
         st.GTexObj = GrowArr(st.GTexObj, keep, cap); st.GDb = GrowArr(st.GDb, keep, cap);
-    }
-
-    private static void RemoveRecFreeAt(PartTableState st, int idx)
-    {
-        int last = --st.RecFreeN;
-        for (int k = idx; k < last; k++) st.RecFree[k] = st.RecFree[k + 1];
+        st.GDesc = GrowArr(st.GDesc, keep, cap);
     }
 
     /// <summary>Return a detached record slice to the sorted, coalesced free list (or shrink _recTop).</summary>
@@ -1021,47 +930,15 @@ internal static unsafe partial class Particles
     {
         if (len <= 0) return;
         PartTableState st = _st;
-        int n = st.RecFreeN;
-        int i = 0;
-        while (i < n && st.RecFree[i].At < at) i++;
-        if (i > 0 && st.RecFree[i - 1].At + st.RecFree[i - 1].Len == at)
-        {
-            at = st.RecFree[i - 1].At;
-            len += st.RecFree[i - 1].Len;
-            i--;
-            RemoveRecFreeAt(st, i);
-            n = st.RecFreeN;
-        }
-        if (i < n && at + len == st.RecFree[i].At)
-        {
-            len += st.RecFree[i].Len;
-            RemoveRecFreeAt(st, i);
-        }
-        if (at + len == _recTop)
-        {
-            _recTop = at;
-            return;
-        }
         if (st.RecFreeN >= st.RecFree.Length)
             st.RecFree = GrowArr(st.RecFree, st.RecFreeN, st.RecFree.Length * 2);
-        for (int k = st.RecFreeN; k > i; k--) st.RecFree[k] = st.RecFree[k - 1];
-        st.RecFree[i] = new RecSpan { At = at, Len = len };
-        st.RecFreeN++;
+        RustHost.P18EnvPartReturnRecSpan(st.RecFree, ref st.RecFreeN, ref _recTop, at, len);
     }
 
     private static int TakeRecSpan(int want)
     {
         PartTableState st = _st;
-        for (int i = 0; i < st.RecFreeN; i++)
-        {
-            RecSpan f = st.RecFree[i];
-            if (f.Len < want) continue;
-            int at = f.At;
-            if (f.Len == want) RemoveRecFreeAt(st, i);
-            else st.RecFree[i] = new RecSpan { At = f.At + want, Len = f.Len - want };
-            return at;
-        }
-        return -1;
+        return RustHost.P18EnvPartTakeRecSpan(st.RecFree, ref st.RecFreeN, _recTop, want);
     }
 
     /// <summary>The persistent record buffer, with room for <paramref name="room"/> more records, and the per-frame
@@ -1072,19 +949,16 @@ internal static unsafe partial class Particles
         if (parts <= 0 || parts > MaxRecs) { if (parts > MaxRecs) _overflow++; return false; }
         if (_idx.Length < parts)
         {
-            int want = _idx.Length > 0 ? _idx.Length : MinRecs;
-            while (want < parts) want *= 2;
-            if (!_idx.Take(want)) return false;
+            int want = RustHost.P18EnvPartNextBufCap(_idx.Length, parts);
+            if (want <= 0 || !_idx.Take(want)) return false;
         }
         // The record store is sized off the ALLOCATOR's high-water mark, not off this frame's particle
         // count: blocks are persistent, so an emitter that went off screen still owns its slice.
         if (_recs.Length < _recTop + room)
         {
             long need = (long)_recTop + room;
-            if (need > MaxRecs) { _overflow++; return false; }
-            int want = _recs.Length > 0 ? _recs.Length : MinRecs;
-            while (want < need && want < MaxRecs) want = Math.Min(MaxRecs, want * 2);
-            if (want < need || !_recs.Grow(want)) { _overflow++; return false; }
+            int want = RustHost.P18EnvPartNextBufCap(_recs.Length, need);
+            if (want <= 0 || want < need || !_recs.Grow(want)) { _overflow++; return false; }
         }
         return true;   // Vulkan uploads the CPU records itself
     }
@@ -1102,9 +976,8 @@ internal static unsafe partial class Particles
             if (_recTop + cap > _recs.Length)
             {
                 long need = (long)_recTop + cap;
-                int next = _recs.Length > 0 ? _recs.Length : MinRecs;
-                while (next < need && next < MaxRecs) next = Math.Min(MaxRecs, next * 2);
-                if (need > MaxRecs || next < need || !_recs.Grow(next)) { _declined++; _decFull++; return false; }
+                int next = RustHost.P18EnvPartNextBufCap(_recs.Length, need);
+                if (next <= 0 || next < need || !_recs.Grow(next)) { _declined++; _decFull++; return false; }
             }
             at = _recTop;
             _recTop += cap;

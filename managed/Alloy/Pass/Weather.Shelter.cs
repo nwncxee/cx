@@ -28,10 +28,7 @@ internal static unsafe partial class Weather
     /// <summary>The rain shelter bake's parameters now: uv per metre, the disk radius and the breakup (snow drift
     /// now evaluates smoothly off the bimodal snow field).</summary>
     private static Vector4 ShelterParams()
-    {
-        float radius = MathF.Max(CoverRange.V, 1f);
-        return new Vector4(0.5f / radius, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V, 0f);
-    }
+        => RustHost.P18EnvWeatherShelterParams(CoverRange.V, CoverSoft.V, EdgeBreak.V);
 
     /// <summary>Per lit / grass program bind: whether the cache belongs to the cover view the stage is reading.</summary>
     private static void UploadCache(int locCache, bool cover)

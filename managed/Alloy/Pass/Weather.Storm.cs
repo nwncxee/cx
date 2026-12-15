@@ -239,7 +239,7 @@ internal static unsafe partial class Weather
 
     /// <summary>Effective lightning chance (0..100) for the current area: override knob if non-zero, else area's own.</summary>
     internal static int EffectiveStormChance
-        => StormChance.V > 0 ? StormChance.V : FrameInputs.ChanceLightning;
+        => RustHost.P18EnvStormEffectiveChance(StormChance.V, FrameInputs.ChanceLightning);
 
     private static bool StormBaseActive
         => !_off && Enabled.V && StormEnabled.V && !_arr.AwaitingPlacement;
@@ -332,22 +332,15 @@ internal static unsafe partial class Weather
             return;
         }
 
-        s.Clock += dt;
-        float target = active ? Math.Clamp(Density * (0.45f + 0.55f * (chance / 100f)), 0f, 1f) : 0f;
-        if (active && s.Strength == 0f && (_wet >= 0.95f || _snow >= 0.95f) && Arrive.V)
-            s.Strength = target;
-        else if (dt > 0f)
-        {
-            float tau = target > s.Strength ? StormRampInSec : StormRampOutSec;
-            float alpha = MathF.Min(dt / tau, 1f);
-            s.Strength += (target - s.Strength) * alpha;
-            if (s.Strength < 0.001f && target == 0f) s.Strength = 0f;
-        }
+        float safeDt = float.IsFinite(dt) && dt > 0f ? dt : 0f;
+        s.Clock += safeDt;
+        s.Strength = RustHost.P18EnvStormStepStrength(
+            s.Strength, active, Density, chance, safeDt, (_wet >= 0.95f || _snow >= 0.95f) && Arrive.V);
 
         // Lightning scheduling while actively storming
-        if (active && dt > 0f)
+        if (active && safeDt > 0f)
         {
-            s.NextCheckSec -= dt;
+            s.NextCheckSec -= safeDt;
             if (s.NextCheckSec <= 0f)
             {
                 float pace = Math.Clamp(1.0f - 0.25f * (chance / 100f), 0.72f, 1.0f);
@@ -360,7 +353,7 @@ internal static unsafe partial class Weather
         // Advance active lightning strike envelope
         if (s.StrikeActive)
         {
-            s.StrikeAge += dt;
+            s.StrikeAge += safeDt;
             if (s.StrikeAge >= s.StrikeDuration)
             {
                 s.StrikeActive = false;
@@ -478,70 +471,44 @@ internal static unsafe partial class Weather
     /// <summary>Evaluates multi-stroke return-stroke envelope and derives coherent world/sky/fog illumination.</summary>
     internal static void EvaluateLighting(StormState s)
     {
-        float mood = s.Strength * StormMood.V;
-        s.SunDim = 1f - 0.42f * mood;
-        s.AmbientTint = Vector3.Lerp(Vector3.One, new Vector3(0.76f, 0.84f, 0.96f), 0.34f * mood);
-        s.FogTint = Vector3.Lerp(Vector3.One, new Vector3(0.72f, 0.80f, 0.93f), 0.28f * mood);
-
-        bool snow = CurrentKind == Kind.Snow;
         StormTintSnapshot tint = CurrentStormTint;
-        DeriveLightningPalette(tint.Valid, tint.Linear, snow, out Vector3 peakCol, out Vector3 tailCol);
-        s.FlashTailColor = tailCol;
-
-        if (!s.StrikeActive)
-        {
-            s.FlashIntensity = 0f;
-            s.BoltIntensity = 0f;
-            s.SkyFlashIntensity = 0f;
-            s.AfterglowShare = 0f;
-            s.FlashColor = peakCol;
-            s.FlashAmbient = default;
-            s.FlashDiffuse = default;
-            s.FlashFog = default;
-            return;
-        }
-
-        float age = s.StrikeAge;
-        // Brief stepped-leader pre-glow right before the first return stroke
-        float leader = age < 0.03f ? 0.14f * MathF.Sin(age / 0.03f * MathF.PI) : 0f;
-        float flash = leader;
-        float bolt = leader * 0.55f;
-        for (int i = 0; i < s.StrokeCount; i++)
+        int sc = Math.Clamp(s.StrokeCount, 0, MaxStrokes);
+        Span<RustP18StormStrokeDef> strokes = stackalloc RustP18StormStrokeDef[MaxStrokes];
+        for (int i = 0; i < sc; i++)
         {
             StrokeDef st = s.Strokes[i];
-            if (age < st.Start) continue;
-            float dt = age - st.Start;
-            float rise = Math.Clamp(dt / 0.008f, 0f, 1f);
-            float f = st.Peak * rise * MathF.Exp(-dt / st.FlashTau);
-            float b = st.Peak * rise * MathF.Exp(-dt / st.BoltTau);
-            flash = MathF.Max(flash, f);
-            bolt = MathF.Max(bolt, b);
+            strokes[i] = new RustP18StormStrokeDef
+            {
+                Start = st.Start, Peak = st.Peak, FlashTau = st.FlashTau, BoltTau = st.BoltTau,
+            };
         }
-
-        // Smooth fade to zero right at the end of duration so there is never a pop
-        float tailFade = 1f - SmoothStep(s.StrikeDuration - 0.08f, s.StrikeDuration, age);
-        flash *= tailFade;
-        bolt *= tailFade;
-
-        // Distance attenuation: close strikes dramatically flood the area; distant ones flash mainly the clouds/horizon
-        float distAtten = 1f / (1f + MathF.Pow(MathF.Max(s.StrikeDistance - 35f, 0f) / 85f, 1.45f));
-        float sheetWorldScale = s.StrikeIsSheet ? 0.58f : 1.0f;
-        float flashDial = StormFlash.V;
-
-        // Color temperature shifts from incandescent peak hue to rich saturated tail hue during cooling afterglow
-        float coolT = 1f - Math.Clamp(flash * 1.25f, 0f, 1f);
-        s.FlashColor = Vector3.Lerp(peakCol, tailCol, coolT);
-        s.AfterglowShare = coolT;
-
-        float worldFlash = flash * distAtten * sheetWorldScale * flashDial;
-        s.FlashIntensity = worldFlash;
-        s.BoltIntensity = bolt * (0.35f + 0.65f * MathF.Min(flashDial, 1.5f));
-        s.SkyFlashIntensity = flash * (s.StrikeIsSheet ? 1.15f : 1.0f) * (0.30f + 0.70f * distAtten) * MathF.Min(flashDial, 1.6f);
-
-        // Linear HDR additions for CxPass & fog: strong enough to transform night scenes without flat white clipping
-        s.FlashAmbient = s.FlashColor * (worldFlash * 0.52f);
-        s.FlashDiffuse = s.FlashColor * (worldFlash * 1.35f);
-        s.FlashFog = s.FlashColor * (worldFlash * 0.38f);
+        RustP18StormEvalIn evIn = new()
+        {
+            Strength = s.Strength,
+            StormMood = StormMood.V,
+            StormFlash = StormFlash.V,
+            StrikeAge = s.StrikeAge,
+            StrikeDuration = s.StrikeDuration,
+            StrikeDistance = s.StrikeDistance,
+            TintLinear = tint.Linear,
+            StrikeActive = s.StrikeActive ? (byte)1 : (byte)0,
+            StrikeIsSheet = s.StrikeIsSheet ? (byte)1 : (byte)0,
+            IsSnow = CurrentKind == Kind.Snow ? (byte)1 : (byte)0,
+            HasTint = tint.Valid ? (byte)1 : (byte)0,
+        };
+        RustP18StormEvalOut res = RustHost.P18EnvStormEvaluateLighting(in evIn, strokes[..sc]);
+        s.SunDim = res.SunDim;
+        s.AmbientTint = res.AmbientTint;
+        s.FogTint = res.FogTint;
+        s.FlashColor = res.FlashColor;
+        s.FlashTailColor = res.FlashTailColor;
+        s.FlashIntensity = res.FlashIntensity;
+        s.BoltIntensity = res.BoltIntensity;
+        s.SkyFlashIntensity = res.SkyFlashIntensity;
+        s.AfterglowShare = res.AfterglowShare;
+        s.FlashAmbient = res.FlashAmbient;
+        s.FlashDiffuse = res.FlashDiffuse;
+        s.FlashFog = res.FlashFog;
     }
 
     private static void ClearFlashOutputs(StormState s)
@@ -562,170 +529,23 @@ internal static unsafe partial class Weather
     // ---- 3D Fractal Lightning Tree Generator (zero allocation) -------------------------------------------
 
     private static void BuildForkedBolt(StormState s, Vector3 top, Vector3 bottom, float dist)
-    {
-        float trunkLen = Vector3.Distance(top, bottom);
-        float baseWidth = MathF.Max(0.28f, dist * 0.0044f);
-        SubdividePolyline(s, s.ScratchPts, TrunkLevels, top, bottom, trunkLen * 0.17f);
-
-        int trunkCount = 1 << TrunkLevels;
-        for (int i = 0; i < trunkCount; i++)
-        {
-            float t0 = i / (float)trunkCount;
-            float t1 = (i + 1) / (float)trunkCount;
-            float w0 = baseWidth * (1.10f - 0.35f * t0);
-            float w1 = baseWidth * (1.10f - 0.35f * t1);
-            AppendSeg(s, s.ScratchPts[i], w0, s.ScratchPts[i + 1], w1, 1.0f, 0f, t0, NextFloat(s));
-        }
-
-        // Primary branches forking off upper & middle trunk nodes
-        int branches = 5 + (int)(NextFloat(s) * 4f);
-        for (int b = 0; b < branches; b++)
-        {
-            int node = 3 + (int)(NextFloat(s) * (trunkCount - 9));
-            Vector3 start = s.ScratchPts[node];
-            float frac = node / (float)trunkCount;
-            float len = trunkLen * (0.24f + NextFloat(s) * 0.24f) * (1.05f - 0.45f * frac);
-            float az = NextFloat(s) * MathF.Tau;
-            float down = -(0.58f + NextFloat(s) * 0.30f);
-            float horiz = MathF.Sqrt(MathF.Max(1f - down * down, 0.05f));
-            Vector3 dir = new(MathF.Cos(az) * horiz, MathF.Sin(az) * horiz, down);
-            Vector3 end = start + dir * len;
-            SubdividePolyline(s, s.BranchPts, BranchLevels, start, end, len * 0.22f);
-
-            int bCount = 1 << BranchLevels;
-            float bWidth = baseWidth * (0.48f + NextFloat(s) * 0.16f);
-            float bBright = 0.62f + NextFloat(s) * 0.26f;
-            for (int i = 0; i < bCount; i++)
-            {
-                float u0 = i / (float)bCount;
-                float u1 = (i + 1) / (float)bCount;
-                AppendSeg(s, s.BranchPts[i], bWidth * (1f - 0.68f * u0),
-                          s.BranchPts[i + 1], bWidth * (1f - 0.68f * u1),
-                          bBright * (1f - 0.62f * u0), 1f, u0, NextFloat(s));
-            }
-
-            // Secondary twigs off this primary branch
-            int twigs = 1 + (NextFloat(s) < 0.55f ? 1 : 0);
-            for (int tw = 0; tw < twigs; tw++)
-            {
-                int bNode = 1 + (int)(NextFloat(s) * (bCount - 3));
-                Vector3 tStart = s.BranchPts[bNode];
-                float tLen = len * (0.28f + NextFloat(s) * 0.25f);
-                float tAz = az + (NextFloat(s) < 0.5f ? -1f : 1f) * (0.45f + NextFloat(s) * 0.65f);
-                float tDown = -(0.45f + NextFloat(s) * 0.40f);
-                float tHoriz = MathF.Sqrt(MathF.Max(1f - tDown * tDown, 0.05f));
-                Vector3 tEnd = tStart + new Vector3(MathF.Cos(tAz) * tHoriz, MathF.Sin(tAz) * tHoriz, tDown) * tLen;
-                SubdividePolyline(s, s.TwigPts, TwigLevels, tStart, tEnd, tLen * 0.24f);
-
-                int tCount = 1 << TwigLevels;
-                float tWidth = bWidth * 0.45f;
-                for (int i = 0; i < tCount; i++)
-                {
-                    float v0 = i / (float)tCount;
-                    float v1 = (i + 1) / (float)tCount;
-                    AppendSeg(s, s.TwigPts[i], tWidth * (1f - 0.72f * v0),
-                              s.TwigPts[i + 1], tWidth * (1f - 0.72f * v1),
-                              0.44f * (1f - 0.65f * v0), 2f, v0, NextFloat(s));
-                }
-            }
-        }
-    }
+        => s.SegCount = RustHost.P18EnvStormBuildForkedBolt(
+            ref s.Rng, top, bottom, dist, MemoryMarshal.Cast<StormSegRec, RustP18StormSegRec>(s.Segs.AsSpan()));
 
     private static void BuildCloudCrawler(StormState s, Vector3 p0, Vector3 p1, float dist)
-    {
-        float len = Vector3.Distance(p0, p1);
-        float baseWidth = MathF.Max(0.24f, dist * 0.0038f);
-        SubdividePolyline(s, s.ScratchPts, TrunkLevels - 1, p0, p1, len * 0.20f);
-        int count = 1 << (TrunkLevels - 1);
-        for (int i = 0; i < count; i++)
-        {
-            float t0 = i / (float)count;
-            float t1 = (i + 1) / (float)count;
-            float env0 = MathF.Sin(t0 * MathF.PI);
-            float env1 = MathF.Sin(t1 * MathF.PI);
-            AppendSeg(s, s.ScratchPts[i], baseWidth * (0.35f + 0.65f * env0),
-                      s.ScratchPts[i + 1], baseWidth * (0.35f + 0.65f * env1),
-                      0.55f * (0.35f + 0.65f * env0), 1f, t0, NextFloat(s));
-        }
-
-        int branches = 3 + (int)(NextFloat(s) * 3f);
-        for (int b = 0; b < branches; b++)
-        {
-            int node = 2 + (int)(NextFloat(s) * (count - 4));
-            Vector3 start = s.ScratchPts[node];
-            float az = NextFloat(s) * MathF.Tau;
-            float bLen = len * (0.18f + NextFloat(s) * 0.20f);
-            Vector3 end = start + new Vector3(MathF.Cos(az) * bLen, MathF.Sin(az) * bLen, (NextFloat(s) - 0.65f) * bLen * 0.35f);
-            SubdividePolyline(s, s.BranchPts, BranchLevels - 1, start, end, bLen * 0.24f);
-            int bCount = 1 << (BranchLevels - 1);
-            for (int i = 0; i < bCount; i++)
-            {
-                float u0 = i / (float)bCount;
-                float u1 = (i + 1) / (float)bCount;
-                AppendSeg(s, s.BranchPts[i], baseWidth * 0.42f * (1f - 0.7f * u0),
-                          s.BranchPts[i + 1], baseWidth * 0.42f * (1f - 0.7f * u1),
-                          0.36f * (1f - 0.7f * u0), 2f, u0, NextFloat(s));
-            }
-        }
-    }
-
-    private static void SubdividePolyline(StormState s, Vector3[] pts, int levels, Vector3 a, Vector3 b, float disp)
-    {
-        int n = 1 << levels;
-        pts[0] = a;
-        pts[n] = b;
-        Vector3 axis = b - a;
-        float alen = axis.Length();
-        axis = alen > 1e-4f ? axis / alen : Vector3.UnitZ;
-        Vector3 refUp = MathF.Abs(axis.Z) < 0.92f ? Vector3.UnitZ : Vector3.UnitX;
-        Vector3 sideA = Vector3.Normalize(Vector3.Cross(axis, refUp));
-        Vector3 sideB = Vector3.Cross(axis, sideA);
-
-        float amp = disp;
-        for (int step = n; step >= 2; step >>= 1)
-        {
-            int half = step >> 1;
-            for (int i = 0; i < n; i += step)
-            {
-                Vector3 mid = (pts[i] + pts[i + step]) * 0.5f;
-                float rx = (NextFloat(s) - 0.5f) * 2f;
-                float ry = (NextFloat(s) - 0.5f) * 2f;
-                float rz = (NextFloat(s) - 0.5f) * 0.35f;
-                pts[i + half] = mid + sideA * (rx * amp) + sideB * (ry * amp) + axis * (rz * amp);
-            }
-            amp *= 0.54f;
-        }
-    }
-
-    private static void AppendSeg(StormState s, Vector3 a, float wa, Vector3 b, float wb, float bright, float order, float along, float seed)
-    {
-        if (s.SegCount >= MaxStormSegs) return;
-        s.Segs[s.SegCount++] = new StormSegRec
-        {
-            PosWidthA = new Vector4(a, wa),
-            PosWidthB = new Vector4(b, wb),
-            Meta = new Vector4(bright, order, along, seed),
-        };
-    }
+        => s.SegCount = RustHost.P18EnvStormBuildCloudCrawler(
+            ref s.Rng, p0, p1, dist, MemoryMarshal.Cast<StormSegRec, RustP18StormSegRec>(s.Segs.AsSpan()));
 
     private static uint NextU32(StormState s)
     {
-        uint x = s.Rng;
-        if (x == 0) x = 0x9E3779B9u;
-        x ^= x << 13;
-        x ^= x >> 17;
-        x ^= x << 5;
+        uint x = RustHost.P18EnvStormNextU32(s.Rng);
         s.Rng = x;
         return x;
     }
 
     private static float NextFloat(StormState s) => (NextU32(s) & 0xFFFFFFu) * (1f / 16777216f);
 
-    private static float SmoothStep(float e0, float e1, float x)
-    {
-        float t = Math.Clamp((x - e0) / MathF.Max(e1 - e0, 1e-5f), 0f, 1f);
-        return t * t * (3f - 2f * t);
-    }
+    private static float SmoothStep(float e0, float e1, float x) => RustHost.P18EnvStormSmoothStep(e0, e1, x);
 
     private static string StormStats()
     {

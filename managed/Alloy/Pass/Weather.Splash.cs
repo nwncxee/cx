@@ -73,26 +73,20 @@ internal static unsafe partial class Weather
     /// at the impacts knob under the shared instance budget. Split out so the self-check can drive it without
     /// a live cover bake.</summary>
     private static int SplashWanted()
-        => Impacts.V <= 0f || CurrentKind != Kind.Rain || Density <= 0f ? 0
-         : Math.Min((int)(MaxCount.V * SplashShare * Impacts.V * Density * DensityScale.V), MaxSplashes);
+        => RustHost.P18EnvSplashWanted(Impacts.V, CurrentKind == Kind.Rain, Density, MaxCount.V, DensityScale.V);
 
     /// <summary>Fold this frame's centre into the smoothed velocity the stage back-dates each crown's birth with.</summary>
     private static Vector2 SplashVelocity(Vector2 c)
     {
-        float dt = _splashT - _splashWasT;
-        if (dt < 0f) dt += SplashLifeSec * SplashWrapSlices;
-        if (_splashWasT >= 0f && dt > 1e-4f && dt < 0.5f)
-        {
-            Vector2 v = (c - _splashWasC) / dt;
-            _splashVel = v.Length() > SplashVelMax ? Vector2.Zero : Vector2.Lerp(_splashVel, v, MathF.Min(dt / SplashVelTau, 1f));
-        }
-        else if (dt >= 0.5f) _splashVel = Vector2.Zero;
-        _splashWasC = c;
-        _splashWasT = _splashT;
-        return _splashVel;
+        RustP18SplashVelState st = new() { Vel = _splashVel, WasC = _splashWasC, WasT = _splashWasT };
+        Vector2 v = RustHost.P18EnvSplashVelocityStep(ref st, c, _splashT);
+        _splashVel = st.Vel;
+        _splashWasC = st.WasC;
+        _splashWasT = st.WasT;
+        return v;
     }
 
-    private static void SplashTick(float dt) => _splashT = (_splashT + dt) % (SplashLifeSec * SplashWrapSlices);
+    private static void SplashTick(float dt) => _splashT = RustHost.P18EnvSplashTick(_splashT, dt);
 
     /// <summary>Stages only the draw-side uniforms when <see cref="WriteSplashVk"/> already populated the compute pre-pass.</summary>
     internal static void WriteSplashDrawVk(in SpLoc l, Matrix4x4* view, Matrix4x4* proj, int* viewport, Vector3 eye, bool lit)

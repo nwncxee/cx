@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -32,7 +33,7 @@ internal static partial class Halos
         => new() { ViewProj = view * proj, ProjTerms = new Vector4(proj.M11, proj.M22, proj.M33, proj.M43), Count = count, Step = step };
 
     /// <summary>How far a fade travels over a frame of <paramref name="dt"/> seconds.</summary>
-    internal static float FadeStep(float dt) => FlareRate * MathF.Max(dt, FlareDtFloor);
+    internal static float FadeStep(float dt) => RustHost.P18EnvHaloFadeStep(dt);
 
     /// <summary><paramref name="key"/>'s fade slot: the next free one the first time this area stages the light, the
     /// same one after, so a light that leaves the population and returns keeps its fade.</summary>

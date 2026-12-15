@@ -1,4 +1,5 @@
 using CX.Alloy.Db;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -32,7 +33,7 @@ internal static partial class Beams
         // Bounded by the table's high-water mark, not by its capacity: the walk is one flag test per part slot
         // ever allocated, and it runs only on a set edge.
         int top = SceneDb.Parts.High;
-        for (int p = 0; p < top && _count < MaxBeams; p++)
+        for (int p = 0; p < top && RustHost.P18EnvBeamCanEnroll(_count); p++)
         {
             if (!SceneDb.Parts.LiveAt(p)) continue;
             int recipe = SceneDb.PartRecipe[p];

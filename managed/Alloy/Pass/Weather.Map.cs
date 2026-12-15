@@ -98,13 +98,9 @@ internal static unsafe partial class Weather
     /// the texels per metre that actually results. 0 = no area extent yet, so no map.</summary>
     internal static int MapFit(Vector2 extent, float texelsPerMetre, out float tpm)
     {
-        tpm = 0f;
-        float span = MathF.Max(extent.X, extent.Y);
-        if (!(span > 0f)) return 0;
-        int size = (int)MathF.Ceiling(span * MathF.Max(texelsPerMetre, 0.1f));
-        size = Math.Clamp(size, MapSizeMin, MapSizeMax);
-        tpm = size / span;
-        return size;
+        RustP18MapFitOut fit = RustHost.P18EnvMapFit(extent, texelsPerMetre);
+        tpm = fit.Tpm;
+        return fit.Size;
     }
 
     /// <summary>The three reads every consumer of the map makes; composed into the lit stage (through
@@ -181,13 +177,7 @@ internal static unsafe partial class Weather
     /// <paramref name="k"/> extra exponent leaves of an albedo of luminance <paramref name="lum"/>. Never
     /// under <see cref="SoakFloor"/>, which is the whole point: the bare power it replaced ran a blade's
     /// 0.05 albedo to 0.0025 at the top of the darkening knob, which is black.</summary>
-    internal static float SoakFactor(float lum, float k)
-    {
-        if (k <= 0f) return 1f;
-        lum = Math.Clamp(lum, 1e-3f, 0.999f);
-        float kMax = MathF.Log2(SoakFloor) / MathF.Log2(lum);
-        return MathF.Pow(lum, MathF.Min(k, kMax));
-    }
+    internal static float SoakFactor(float lum, float k) => RustHost.P18EnvMapSoakFactor(lum, k);
 
     /// <summary>R5: the bounded soak and the reimagined shelter edge -- the maths in C#, the wiring in the
     /// stages that read them.</summary>

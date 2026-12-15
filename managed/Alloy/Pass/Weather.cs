@@ -53,9 +53,8 @@ internal static unsafe partial class Weather
     internal static float Density;
     /// <summary>The share of one whole rain the far veil in the fog froxels carries: the area's density times the
     /// density dial, halved for snow as the lattice's own instance count is, and 0 wherever Alloy draws nothing.</summary>
-    internal static float VeilShare => _off || _failed || !Enabled.V
-                                    || CurrentKind == Kind.None || Density <= 0f
-        ? 0f : Math.Clamp(Density * DensityScale.V * (CurrentKind == Kind.Snow ? 0.5f : 1f), 0f, 1f);
+    internal static float VeilShare => RustHost.P18EnvWeatherVeilShare(
+        !_off && !_failed && Enabled.V, (byte)CurrentKind, Density, DensityScale.V);
 
     /// <summary>The area object the state belongs to, as of the last area load.</summary>
     private static IntPtr _area;
@@ -129,16 +128,12 @@ internal static unsafe partial class Weather
     private static void ParseRows()
     {
         Array.Clear(_kinds);
-        Fill(RainRows.V, Kind.Rain);
-        Fill(SnowRows.V, Kind.Snow);
-        static void Fill(string rows, Kind k)
-        {
-            foreach (string t in rows.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))
-                if (int.TryParse(t, out int r) && r > 0 && r < 32) _kinds[r] = k;
-        }
+        Span<byte> kb = MemoryMarshal.Cast<Kind, byte>(_kinds.AsSpan());
+        RustHost.P18EnvWeatherParseRowList(RainRows.V, (byte)Kind.Rain, kb);
+        RustHost.P18EnvWeatherParseRowList(SnowRows.V, (byte)Kind.Snow, kb);
     }
 
-    internal static Kind KindOf(byte type) => type < _kinds.Length ? _kinds[type] : Kind.None;
+    internal static Kind KindOf(byte type) => (Kind)RustHost.P18EnvWeatherKindOf(MemoryMarshal.Cast<Kind, byte>(_kinds), type);
 
     internal static void Install(ExtenderLog log, HookService hooks)
     {
@@ -201,7 +196,7 @@ internal static unsafe partial class Weather
         if (_origSet == null) return 0;
         if (_loadSlot == null) _area = area;
         long now = Stopwatch.GetTimestamp();
-        float d = Math.Clamp(density, 0f, 100f) / 100f;
+        float d = RustHost.P18EnvWeatherClampDensityPct(density);
         // While awaiting placement or right after it, a server stop-ramp (type 0 on a silenced weather) or kind switch
         // overrides stale pre-OnAreaEnter weather from ClientArea: drop the provisional cover and cancel the phantom ramp.
         bool earlySwitch = Type != 0
