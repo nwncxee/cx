@@ -484,10 +484,7 @@ public static partial class PartTree
     }
 
     /// <summary><c>Round(Vector const&amp;, float)</c> @0x460dc0, per component.</summary>
-    private static Vector3 Round(Vector3 v) => new(
-        MathF.Floor(v.X / BBoxGrid + 0.5f) * BBoxGrid,
-        MathF.Floor(v.Y / BBoxGrid + 0.5f) * BBoxGrid,
-        MathF.Floor(v.Z / BBoxGrid + 0.5f) * BBoxGrid);
+    private static Vector3 Round(Vector3 v) => RustHost.P18DbSceneXformRoundBBox(v, BBoxGrid);
 
     // ---------------------------------------------------------------- CollapsePartTree
 
@@ -540,7 +537,7 @@ public static partial class PartTree
     private static bool Under(int p, int root, int first)
     {
         int hop = 0;
-        for (int q = SceneDb.PartParent[p]; q >= first; hop++, q = SceneDb.PartParent[q])
+        for (int q = SceneDb.PartParent[p]; q >= first && q < SceneDb.MaxParts; hop++, q = SceneDb.PartParent[q])
         {
             if (q == root) return true;
             if (hop >= MaxHops)
@@ -602,10 +599,6 @@ public static partial class PartTree
                                 _mtl.ToLowerInvariant(), _hint, _fade, _streams, _diffuse);
     }
 
-    /// <summary>The engine's 16-bit index ceiling on a merged bucket: <c>CreatePartBuckets</c> refuses a
-    /// member whose vertices would take the bucket's total to 65535 or past it.</summary>
-    private const int MergeVertexCeiling = 0xffff;   // not-an-offset: the engine's 16-bit index ceiling
-
     /// <summary><c>CombineParts</c> @0x473d30: the eligible mesh parts are bucketed by <see cref="MergeKey"/>,
     /// each bucket's first part absorbs the others' geometry as ONE new <see cref="MeshDef"/>, and every
     /// absorbed part is marked merged away -- the engine's <c>part+0x96 = 0</c>
@@ -630,7 +623,7 @@ public static partial class PartTree
             MeshDef mesh = SceneDb.PartMeshDef[p]!;
             if (mesh.Positions.Length == 0) continue;
             var key = new MergeKey(p);
-            if (heads.TryGetValue(key, out int head) && verts[head] + mesh.Positions.Length < MergeVertexCeiling)
+            if (heads.TryGetValue(key, out int head) && RustHost.P18DbScenePartMergeCanAdd(verts[head], mesh.Positions.Length))
             {
                 members[head].Add(p);
                 verts[head] += mesh.Positions.Length;

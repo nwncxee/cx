@@ -50,9 +50,7 @@ internal static class ContentRows
     /// line takes an <c>int</c>, a one-value <c>float</c> line a <c>float</c>, any longer one a <c>vec4</c>
     /// (<c>GLRender::SetUniforms</c> @0x4ccbf0); the engine refuses an upload that does not fit the type.</summary>
     internal static bool Fits(ContentStage.ParamKind kind, bool isInt, int count)
-        => count >= 1 && (isInt ? kind is ContentStage.ParamKind.Int or ContentStage.ParamKind.Bool
-                         : count == 1 ? kind is ContentStage.ParamKind.Float or ContentStage.ParamKind.Bool
-                         : kind == ContentStage.ParamKind.Vec4);
+        => RustHost.P18DbSceneContentParamFits((byte)kind, isInt, count);
 
     /// <summary>An object's override string, read under the entry's own type, as the engine's synthetic re-parse
     /// does: an int takes its first token, a one-value float its first token, any other float as many as scan
@@ -64,11 +62,11 @@ internal static class ContentRows
         if (isInt)
             return int.TryParse(tok[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) ? [i] : null;
         if (count == 1)
-            return float.TryParse(tok[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float f) ? [f] : null;
+            return float.TryParse(tok[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float f) && float.IsFinite(f) ? [f] : null;
         var vals = new List<float>(4);
         foreach (string t in tok)
         {
-            if (vals.Count == 4 || !float.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out float v)) break;
+            if (vals.Count == 4 || !float.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out float v) || !float.IsFinite(v)) break;
             vals.Add(v);
         }
         return vals.Count == 0 ? null : vals.ToArray();

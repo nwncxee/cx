@@ -94,8 +94,7 @@ public static unsafe partial class DbFeed
             // whose poses changed, so fanning Dirty.Anim from PlayAnimation/LookAt/Advance would force every
             // part of an animated creature or object through FoldOnePart even when only one node moved.
             // Static objects also omit Xform because compose marks only parts whose world matrix moved.
-            Dirty pass = d & (Dirty.Created | Dirty.Material | Dirty.Texture | Dirty.Tree
-                              | ((SceneDb.ObjFlags[o] & ObjFlag.Static) != 0 ? Dirty.None : Dirty.Xform));
+            Dirty pass = (Dirty)RustHost.P18DbSceneFeedPassMask((uint)d, (SceneDb.ObjFlags[o] & ObjFlag.Static) != 0);
             if (sceneChanged && !_inSelfCheck && count > 0
                 && SceneDb.Scenes.Valid(_seatedScene[o]) && SceneDb.SceneIsWorld[_seatedScene[o].Index]
                 && SceneDb.PartSlot[first] < 0)
@@ -258,13 +257,9 @@ public static unsafe partial class DbFeed
     /// <see cref="SceneDb.MaxParts"/> is a caller's bug; it is clamped and counted rather than walked.</summary>
     private static int ClampRange(int o, int first, int count)
     {
-        if (first < 0 || count < 0 || (long)first + count > SceneDb.MaxParts)
-        {
-            BadRange++;
-            if (first < 0 || first >= SceneDb.MaxParts) return 0;
-            return Math.Min(count < 0 ? 0 : count, SceneDb.MaxParts - first);
-        }
-        return count;
+        RustPartRangeClamped r = RustHost.P18DbSceneClampPartRange(first, count, SceneDb.MaxParts);
+        if (r.Bad != 0) BadRange++;
+        return r.Count;
     }
 
     /// <summary>Part ranges that ran off the table.</summary>
@@ -322,7 +317,7 @@ public static unsafe partial class DbFeed
 
     private static void ReleaseRangeOutside(int o, int first, int count)
     {
-        int wasFirst = _seatedFirst[o], wasCount = _seatedCount[o];
+        int wasFirst = _seatedFirst[o], wasCount = ClampRange(o, wasFirst, _seatedCount[o]);
         for (int p = wasFirst; p < wasFirst + wasCount; p++)
         {
             if (p >= first && p < first + count) continue;
@@ -361,7 +356,7 @@ public static unsafe partial class DbFeed
             if (!SceneDb.ObjVisible[o]) continue;
             if (SceneDb.ObjScene[o].Value != scene.Value) continue;
             byte shown = SceneDb.ObjLodShown[o];
-            int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
+            int first = SceneDb.ObjPartFirst[o], count = ClampRange(o, first, SceneDb.ObjPartCount[o]);
             for (int p = first; p < first + count && _visSlotN < _visSlot.Length; p++)
             {
                 if (!SceneDb.Parts.LiveAt(p)) continue;

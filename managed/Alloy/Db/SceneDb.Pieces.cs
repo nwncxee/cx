@@ -135,7 +135,7 @@ public static partial class SceneDb
         // Every LINK on the list, live or not: a dead handle whose index has been recycled is exactly the one
         // that rings it, and the walk stops at a dead link rather than reading past it.
         DbId at = ObjSeamAppendHead[parent.Index];
-        for (int n = 0; n < PieceWalkCap && !at.IsNull; n++)
+        for (int n = 0; n < PieceWalkCap && !at.IsNull && (uint)at.Index < MaxObjects; n++)
         {
             if (at.Index == piece.Index)
             {

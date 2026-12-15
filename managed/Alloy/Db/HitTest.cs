@@ -242,13 +242,7 @@ public static class HitTest
     /// floor misses made the instrument read 28 failures where the real one was a single spot. The engine's
     /// probe is a vertical segment that descends, so that is the test.</summary>
     private static bool IsFloorProbe(in HitQuery q)
-    {
-        if (q.Objects || !q.WalkMesh) return false;
-        Vector3 d = q.To - q.From;
-        if (d.Z >= 0f) return false;
-        float horiz = MathF.Sqrt(d.X * d.X + d.Y * d.Y);
-        return -d.Z > horiz;
-    }
+        => RustHost.P18DbSceneHitIsFloorProbe(q.Objects, q.WalkMesh, q.From, q.To);
 
     /// <summary>Floor casts answered, and the first few per scene named in full. A statics-only cast is
     /// <c>ComputeZValue</c>'s shape, and its answer is what decides whether the engine keeps its Z=9
@@ -397,17 +391,13 @@ public static class HitTest
     /// answer, since the plane is global and nearest-wins has already shortened past anything above it.</summary>
     private static void GroundZero(in HitQuery q, ref Vector3 to, ref HitResult r)
     {
-        if (!q.Ground || !q.WalkMesh) return;
-        if (q.From.Z <= 0f || to.Z >= 0f) return;
-        float t = q.From.Z / (q.From.Z - to.Z);
-        Vector3 p = Vector3.Lerp(q.From, to, t);
-        to = p;
+        if (!RustHost.P18DbSceneHitGroundZero(q.From, ref to, q.Ground, q.WalkMesh)) return;
         r.Kind = HitKind.Static;
         r.Obj = default;
         r.Part = -1;
         r.Face = -1;
         r.Surface = -1;
-        r.LocalPoint = p;
+        r.LocalPoint = to;
         // planelineintersection against the plane {normal (0,0,1), d 0}: the engine writes that normal.
         r.Normal = Vector3.UnitZ;
         GroundHits++;
@@ -591,15 +581,7 @@ public static class HitTest
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool ClipSlab(float o, float d, float lo, float hi, ref float t0, ref float t1)
-    {
-        if (MathF.Abs(d) < 1e-12f) return o >= lo && o <= hi;
-        float inv = 1f / d;
-        float a = (lo - o) * inv, b = (hi - o) * inv;
-        if (a > b) (a, b) = (b, a);
-        if (a > t0) t0 = a;
-        if (b < t1) t1 = b;
-        return t0 <= t1;
-    }
+        => RustHost.P18DbSceneHitClipSlab(o, d, lo, hi, ref t0, ref t1);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool ClipBox(Vector3 from, Vector3 dir, Vector3 min, Vector3 max, out float t0, out float t1)
@@ -929,10 +911,8 @@ public static class HitTest
 
         public void SetOrigin(int minWX, int maxWX, int minWY, int maxWY)
         {
-            long spanX = (long)maxWX - minWX + 1;
-            long spanY = (long)maxWY - minWY + 1;
-            OriginX = spanX <= Dim ? minWX - (int)((Dim - spanX) >> 1) : minWX;
-            OriginY = spanY <= Dim ? minWY - (int)((Dim - spanY) >> 1) : minWY;
+            OriginX = RustHost.P18DbSceneHitLayerOrigin(minWX, maxWX, Dim);
+            OriginY = RustHost.P18DbSceneHitLayerOrigin(minWY, maxWY, Dim);
             HasOrigin = true;
         }
 
@@ -986,7 +966,7 @@ public static class HitTest
             n = PoolTop++;
             if (n >= NodeObj.Length)
             {
-                int next = NodeObj.Length << 1;
+                int next = RustHost.P18DbSceneHitNextPoolCap(NodeObj.Length);
                 Array.Resize(ref NodeObj, next);
                 Array.Resize(ref NodeNext, next);
             }
@@ -1004,12 +984,15 @@ public static class HitTest
                 if (st == 3 && OutOfWindowCount > 0) OutOfWindowCount--;
                 int pos = OversizePos[o] - 1;
                 OversizePos[o] = 0;
-                int last = --OversizeCount;
-                if (pos != last)
+                if (pos >= 0 && OversizeCount > 0)
                 {
-                    int moved = Oversize[last];
-                    Oversize[pos] = moved;
-                    OversizePos[moved] = pos + 1;
+                    int last = --OversizeCount;
+                    if (pos < last)
+                    {
+                        int moved = Oversize[last];
+                        Oversize[pos] = moved;
+                        OversizePos[moved] = pos + 1;
+                    }
                 }
             }
             else
@@ -1118,7 +1101,7 @@ public static class HitTest
 
             if (!fitsCells)
             {
-                if (OversizeCount == Oversize.Length) Array.Resize(ref Oversize, Oversize.Length << 1);
+                if (OversizeCount == Oversize.Length) Array.Resize(ref Oversize, RustHost.P18DbSceneHitNextPoolCap(Oversize.Length));
                 int pos = OversizeCount++;
                 Oversize[pos] = o;
                 OversizePos[o] = pos + 1;
@@ -1220,11 +1203,12 @@ public static class HitTest
         // Scene::HitCheckGob @0x45f860: an object at or below zero alpha is not in the pick at all.
         if (SceneDb.HitObjAlpha[o] <= 0f) return false;
         if (q.DoorAlpha && (cls & ClassDoor) != 0 && SceneDb.HitObjFadeAlpha[o] <= MinDoorAlpha) return false;
-        if (q.IgnoreBits != null && (q.IgnoreBits[o >> 6] & (1UL << (o & 63))) != 0) return false;
+        if (q.IgnoreBits != null && RustHost.P18DbSceneHitIgnoreBitTest(q.IgnoreBits, o)) return false;
         if (q.Ignore != null)
         {
             DbId id = SceneDb.Objects.IdAt(o);
-            for (int i = 0; i < q.IgnoreCount; i++) if (q.Ignore[i] == id) return false;
+            int n = Math.Min(q.IgnoreCount, q.Ignore.Length);
+            for (int i = 0; i < n; i++) if (q.Ignore[i] == id) return false;
         }
         return true;
     }
@@ -1255,10 +1239,11 @@ public static class HitTest
         }
 
         bool any = false;
-        int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
-        for (int p = first; p < first + count; p++)
+        RustPartRangeClamped rng = RustHost.P18DbSceneClampPartRange(
+            SceneDb.ObjPartFirst[o], SceneDb.ObjPartCount[o], SceneDb.MaxParts);
+        for (int p = rng.First; p < rng.First + rng.Count; p++)
         {
-            if (SceneDb.PartMerged[p] || !SubtreeEnabled(first, p)) continue;
+            if (SceneDb.PartMerged[p] || !SubtreeEnabled(rng.First, p)) continue;
             if (TestPart(q, statics, p, ref to, ref r)) { any = true; r.Part = p; }
         }
         return any;
@@ -1274,12 +1259,7 @@ public static class HitTest
         Matrix4x4 w = SceneDb.ObjWorld[o];
         if (!Matrix4x4.Invert(w, out Matrix4x4 inv)) return false;
         Vector3 a = Vector3.Transform(q.From, inv), b = Vector3.Transform(to, inv);
-        float dz = b.Z - a.Z;
-        if (MathF.Abs(dz) < 1e-12f) return false;
-        float t = -a.Z / dz;
-        if (t < 0f || t > 1f) return false;
-        Vector3 p = a + (b - a) * t;
-        if (p.X < lo.X - EdgeEps || p.X > hi.X + EdgeEps || p.Y < lo.Y - EdgeEps || p.Y > hi.Y + EdgeEps)
+        if (!RustHost.P18DbSceneHitTestTextQuadLocal(a, b, lo, hi, EdgeEps, out Vector3 p))
             return false;
         // No part, so no part-space point, no face and no surface: the engine's own answer for a quad hit
         // (its ClearOutput zeroes all three and HitCheck writes only the world point).
@@ -1311,11 +1291,13 @@ public static class HitTest
             lq.From = Vector3.Transform(q.From, inv);
             Vector3 lto = Vector3.Transform(to, inv);
             lq.To = lto;
-            int m = model.Index, first = SceneDb.ObjPartFirst[m], count = SceneDb.ObjPartCount[m];
+            int m = model.Index;
+            RustPartRangeClamped rng = RustHost.P18DbSceneClampPartRange(
+                SceneDb.ObjPartFirst[m], SceneDb.ObjPartCount[m], SceneDb.MaxParts);
             bool any = false;
-            for (int p = first; p < first + count; p++)
+            for (int p = rng.First; p < rng.First + rng.Count; p++)
             {
-                if (SceneDb.PartMerged[p] || !SubtreeEnabled(first, p)) continue;
+                if (SceneDb.PartMerged[p] || !SubtreeEnabled(rng.First, p)) continue;
                 if (TestPart(lq, false, p, ref lto, ref r)) { any = true; r.Part = p; }
             }
             if (!any) continue;
@@ -1339,12 +1321,15 @@ public static class HitTest
     /// is re-derived rather than kept in a column.</summary>
     private static bool SubtreeEnabled(int first, int p)
     {
-        for (int i = p; i >= first; i = SceneDb.PartParent[i])
+        int i = p;
+        for (int hops = 0; hops < 64 && i >= first && i < SceneDb.MaxParts; hops++)
         {
             if (!SceneDb.PartEnabled[i]) return false;
-            if (SceneDb.PartParent[i] < 0) break;
+            int par = SceneDb.PartParent[i];
+            if (par < 0) return true;
+            i = par;
         }
-        return true;
+        return i < first;
     }
 
     /// <summary>One part: the segment into part space, the part's own bounds, then its geometry -- the
@@ -1505,100 +1490,33 @@ public static class HitTest
     /// the box at all.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool BoxHit(Vector3 from, Vector3 to, Vector3 min, Vector3 max)
-    {
-        Vector3 d = to - from;
-        float t0 = 0f, t1 = 1f;
-        if (!ClipSlab(from.X, d.X, min.X - EdgeEps, max.X + EdgeEps, ref t0, ref t1)) return false;
-        if (!ClipSlab(from.Y, d.Y, min.Y - EdgeEps, max.Y + EdgeEps, ref t0, ref t1)) return false;
-        return ClipSlab(from.Z, d.Z, min.Z - EdgeEps, max.Z + EdgeEps, ref t0, ref t1);
-    }
+        => RustHost.P18DbSceneHitBoxHit(from, to, min, max, EdgeEps);
 
     /// <summary>The engine's <c>BoxIntersect</c> with its face code: 0 miss, -1 the segment started inside,
     /// else 1..6 naming the face (axis <c>(code-1)/2</c>, sign +1 when <c>(code-1)&amp;1</c>), which is how
     /// <c>PartTriMesh::HitCheckGeom</c>'s box arm gets a normal. <paramref name="to"/> is shortened to the
     /// entry point on a face hit, ON the face plane as the engine writes it; left alone on an inside hit.</summary>
     public static int BoxFace(Vector3 from, ref Vector3 to, Vector3 min, Vector3 max, out Vector3 normal)
-    {
-        normal = default;
-        if (from.X >= min.X && from.X <= max.X && from.Y >= min.Y && from.Y <= max.Y
-            && from.Z >= min.Z && from.Z <= max.Z) return -1;
-        Vector3 d = to - from;
-        float best = float.MaxValue;
-        int code = 0;
-        for (int i = 0; i < 3; i++)
-        {
-            float o = i == 0 ? from.X : i == 1 ? from.Y : from.Z;
-            float dd = i == 0 ? d.X : i == 1 ? d.Y : d.Z;
-            if (MathF.Abs(dd) < 1e-12f) continue;
-            for (int s = 0; s < 2; s++)
-            {
-                float plane = s == 0 ? (i == 0 ? min.X : i == 1 ? min.Y : min.Z)
-                                     : (i == 0 ? max.X : i == 1 ? max.Y : max.Z);
-                float t = (plane - o) / dd;
-                if (t < 0f || t > 1f || t >= best) continue;
-                Vector3 h = from + d * t;
-                if (i != 0 && (h.X < min.X || h.X > max.X)) continue;
-                if (i != 1 && (h.Y < min.Y || h.Y > max.Y)) continue;
-                if (i != 2 && (h.Z < min.Z || h.Z > max.Z)) continue;
-                best = t;
-                code = i * 2 + s + 1;
-                normal = i == 0 ? new Vector3(s == 0 ? -1f : 1f, 0, 0)
-                       : i == 1 ? new Vector3(0, s == 0 ? -1f : 1f, 0)
-                                : new Vector3(0, 0, s == 0 ? -1f : 1f);
-            }
-        }
-        if (code == 0) return 0;
-        Vector3 at = from + d * best;
-        // The face's own coordinate, exactly: a coplanar box tested next must tie at t = 1, not miss by an ulp.
-        int axis = (code - 1) / 2;
-        float face = ((code - 1) & 1) == 0 ? (axis == 0 ? min.X : axis == 1 ? min.Y : min.Z)
-                                         : (axis == 0 ? max.X : axis == 1 ? max.Y : max.Z);
-        if (axis == 0) at.X = face; else if (axis == 1) at.Y = face; else at.Z = face;
-        to = at;
-        return code;
-    }
+        => RustHost.P18DbSceneHitBoxFace(from, ref to, min, max, out normal);
 
     /// <summary>The engine's <c>SphereIntersect(from, to, centre, radius)</c>: does the segment touch the
     /// sphere. A non-positive radius never rejects (an object whose sphere was never computed).</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public static bool SphereHit(Vector3 from, Vector3 to, Vector3 c, float radius)
-    {
-        if (radius <= 0f) return true;
-        Vector3 d = to - from, m = from - c;
-        float dd = Vector3.Dot(d, d);
-        float t = dd <= 1e-12f ? 0f : Math.Clamp(-Vector3.Dot(m, d) / dd, 0f, 1f);
-        Vector3 q = m + d * t;
-        return Vector3.Dot(q, q) <= radius * radius;
-    }
+        => RustHost.P18DbSceneHitSphereHit(from, to, c, radius);
 
     /// <summary>The engine's <c>polyhit</c> (@0x5b71a0, the precomputed-plane overload) for one triangle,
     /// shortening <paramref name="to"/> to the hit. ONE-SIDED, as the engine's is: the segment must start on
     /// or in front of the plane and end on or behind it, so a back face is never hit -- which is why a pick
     /// inside a building does not catch the far wall.</summary>
     public static bool PolyHit(Vector3 a, Vector3 b, Vector3 c, Vector3 from, ref Vector3 to)
-    {
-        Vector3 n = Vector3.Cross(b - a, c - a);
-        float len = n.Length();
-        if (len < 1e-8f) return false;
-        return PolyHit(a, b, c, n / len, -Vector3.Dot(n / len, a), from, ref to);
-    }
+        => RustHost.P18DbSceneHitPolyHit(a, b, c, from, ref to, EdgeEps);
 
     /// <summary>...with the face's STORED plane, which is what the engine passes (the 7-argument
     /// <c>polyhit</c> takes <c>face+0</c> as the normal and <c>face+0xc</c> as the distance and never
     /// re-derives them). Cheaper, and sign-correct by construction rather than by winding.</summary>
     public static bool PolyHit(Vector3 a, Vector3 b, Vector3 c, Vector3 n, float d, Vector3 from, ref Vector3 to)
-    {
-        float f0 = Vector3.Dot(n, from) + d, f1 = Vector3.Dot(n, to) + d;
-        if (f0 < 0f || f1 > 0f || f0 == f1) return false;
-        float t = f0 / (f0 - f1);
-        Vector3 h = from + (to - from) * t;
-        if (n.LengthSquared() < 1e-16f) return false;
-        if (Vector3.Dot(Vector3.Cross(b - a, h - a), n) < -EdgeEps) return false;
-        if (Vector3.Dot(Vector3.Cross(c - b, h - b), n) < -EdgeEps) return false;
-        if (Vector3.Dot(Vector3.Cross(a - c, h - c), n) < -EdgeEps) return false;
-        to = h;
-        return true;
-    }
+        => RustHost.P18DbSceneHitPolyHitPlane(a, b, c, n, d, from, ref to, EdgeEps);
 
     /// <summary>Fill a game-visible <c>CHitInfo</c> at <paramref name="info"/> from <paramref name="r"/> as the
     /// engine does: the OUTPUT fields only, the caller's inputs left as the game set them. <c>+0x48</c> takes
@@ -1611,7 +1529,7 @@ public static class HitTest
         h.Point = r.Point;
         h.LocalPoint = r.LocalPoint;
         h.Normal = r.Normal;
-        h.Surface = r.Surface >= 0 ? 1L << (r.Surface & 63) : 0L;
+        h.Surface = (long)RustHost.P18DbSceneHitSurfaceBit(r.Surface);
         h.Face = r.Face;
         // Vanilla leaves the object pointer NULL on a class-1 (static) hit: Scene::HitCheck assigns the
         // SafePointer from HitCheckGob's return, which is zero unless the object pass took the hit.

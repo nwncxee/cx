@@ -62,8 +62,9 @@ public static class HitFeed
         // here because a zero would read as "fully transparent" and take the object out of every pick.
         if (SceneDb.HitObjAlpha[i] <= 0f) SceneDb.HitObjAlpha[i] = 1f;
         if (SceneDb.HitObjFadeAlpha[i] <= 0f) SceneDb.HitObjFadeAlpha[i] = 1f;
-        int first = SceneDb.ObjPartFirst[i];
-        for (int p = first; p < first + SceneDb.ObjPartCount[i]; p++) NotePart(p);
+        RustPartRangeClamped rng = RustHost.P18DbSceneClampPartRange(
+            SceneDb.ObjPartFirst[i], SceneDb.ObjPartCount[i], SceneDb.MaxParts);
+        for (int p = rng.First; p < rng.First + rng.Count; p++) NotePart(p);
         SceneDb.Objects.Mark(i, Dirty.Xform | Dirty.Tree);
         if (isStatic) _sync.StaticUpTo = 0;
         else { _sync.WorldUpTo = 0; _sync.GuiUpTo = 0; }
@@ -122,7 +123,12 @@ public static class HitFeed
         long reMark = objs.ReMarkClock, composes = DbAnim.TotalComposes;
         long dirtyMark = ((long)takes << 32) | (uint)dirtyCount;
         SyncState st = _sync;
-        if (takes != st.DirtyTakes || reMark != st.ReMarkClock || composes != st.TotalComposes)
+        bool all = scene.IsNull;
+        bool world = !all && SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index];
+        RustHitSyncPlan plan = RustHost.P18DbSceneHitSyncPlan(
+            takes, reMark, composes, st.DirtyTakes, st.ReMarkClock, st.TotalComposes,
+            st.StaticUpTo, st.WorldUpTo, st.GuiUpTo, all, wantObjects, world);
+        if (plan.ResetCursors != 0)
         {
             st.DirtyTakes = takes;
             st.ReMarkClock = reMark;
@@ -132,13 +138,7 @@ public static class HitFeed
             st.GuiUpTo = 0;
         }
         if (dirtyCount == 0) { _foldedAt = dirtyMark; return; }
-
-        bool all = scene.IsNull;
-        bool world = !all && SceneDb.Scenes.Valid(scene) && SceneDb.SceneIsWorld[scene.Index];
-        int start = all ? Math.Min(st.StaticUpTo, Math.Min(st.WorldUpTo, st.GuiUpTo))
-                  : !wantObjects ? st.StaticUpTo
-                  : world ? Math.Min(st.StaticUpTo, st.WorldUpTo)
-                  : st.GuiUpTo;
+        int start = plan.Start;
         if (start >= dirtyCount) return;
 
         bool canInc = HitTest.IndexIsExact();
@@ -239,8 +239,9 @@ public static class HitFeed
         // a tree change re-seeds every part of the range rather than only the degenerate ones.
         if ((d & (Dirty.Tree | Dirty.Created)) != 0)
         {
-            int first = SceneDb.ObjPartFirst[o];
-            for (int p = first; p < first + SceneDb.ObjPartCount[o]; p++) NotePart(p);
+            RustPartRangeClamped rng = RustHost.P18DbSceneClampPartRange(
+                SceneDb.ObjPartFirst[o], SceneDb.ObjPartCount[o], SceneDb.MaxParts);
+            for (int p = rng.First; p < rng.First + rng.Count; p++) NotePart(p);
         }
         HitBounds.Refresh(o);
         if (canInc) HitTest.IndexUpsert(o);

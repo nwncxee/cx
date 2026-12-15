@@ -142,19 +142,8 @@ internal static unsafe class DbKeyhole
         if (!SceneDb.Objects.Valid(follow)) return false;
         Vector3 eye = DbCamera.PosOf(camera);
         Vector3 target = SceneDb.ObjPos[follow.Index];
-        if (!float.IsFinite(eye.X) || !float.IsFinite(eye.Y) || !float.IsFinite(eye.Z)
-         || !float.IsFinite(target.X) || !float.IsFinite(target.Y) || !float.IsFinite(target.Z)
-         || !float.IsFinite(cut))
-            return false;
-        float dist = (target - eye).Length();
-        float fovDeg = Math.Clamp(DbCamera.ViewAngleOf(camera), 15f, 120f);
-        float margin = MathF.Max(4f, dist * MathF.Tan(fovDeg * (MathF.PI / 360f)) * 1.25f + 4f);
-        minX = MathF.Min(eye.X, target.X) - margin;
-        maxX = MathF.Max(eye.X, target.X) + margin;
-        minY = MathF.Min(eye.Y, target.Y) - margin;
-        maxY = MathF.Max(eye.Y, target.Y) + margin;
-        maxZ = MathF.Max(eye.Z, target.Z) + margin;
-        return true;
+        return RustHost.P18DbSceneKeyholeCorridor(eye, target, DbCamera.ViewAngleOf(camera), cut,
+                                                  out minX, out maxX, out minY, out maxY, out maxZ);
     }
 
     private const int SmallSweepLimit = 16;
@@ -355,10 +344,7 @@ internal static unsafe class DbKeyhole
     /// <summary>The camera's pitch in degrees for an eye at <paramref name="eye"/> looking at <paramref name="player"/>, as the
     /// engine's <c>cameraPitch</c> counts it: 0 looks straight down, 90 is level.</summary>
     internal static float PitchOf(Vector3 eye, Vector3 player)
-    {
-        Vector3 d = eye - player;
-        return float.RadiansToDegrees(MathF.Atan2(MathF.Sqrt(d.X * d.X + d.Y * d.Y), d.Z));
-    }
+        => RustHost.P18DbSceneKeyholePitchDeg(eye, player);
 
     /// <summary>The pitch's convention. Oracle: the engine's <c>cameraPitch</c>, which the renderer takes from the camera
     /// orientation's pitch, and the stock <c>inc_postpr_dof</c>, which pushes its focus out most at 90: 0 is straight down.</summary>

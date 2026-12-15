@@ -44,11 +44,19 @@ internal static unsafe class HitProbe
         if (!Renderer.HitCheck.Boot) return;
         _bspCount = (int*)Native.Sym(SymbolMap.HitCheckBspNodeCount);
         _minDoorAlpha = (float*)Native.Sym(SymbolMap.MinDoorAlpha);
-        if (_minDoorAlpha != null) HitTest.MinDoorAlpha = *_minDoorAlpha;
+        if (_minDoorAlpha != null)
+        {
+            HitTest.MinDoorAlpha = *_minDoorAlpha;
+            RustHost.P18DbSceneHitSetMinDoorAlpha(HitTest.MinDoorAlpha);
+        }
         // The engine's own default for the walkmesh gate, read rather than assumed: it is 1 in .data, and a
         // build that shipped it as 0 would make every click-to-move pick miss the ground.
         int* bsp = (int*)Native.Sym(SymbolMap.HitcheckStaticBsp);
-        if (bsp != null) HitTest.WalkMeshDefault = *bsp != 0;
+        if (bsp != null)
+        {
+            HitTest.WalkMeshDefault = *bsp != 0;
+            RustHost.P18DbSceneHitSetWalkMeshDefault(HitTest.WalkMeshDefault);
+        }
         _staticBsp = bsp;
         _staticTri = (int*)Native.Sym(SymbolMap.HitcheckStaticTrimesh);
         _groundPlane = (int*)Native.Sym(SymbolMap.EnableNonBspGroundHit);
@@ -94,11 +102,9 @@ internal static unsafe class HitProbe
     /// guessed from the caller, because the caller is unknowable from inside the funnel.</summary>
     private static Kind Bucket(nint info)
     {
-        if (info == 0) return Kind.Ray;
+        if (info == 0) return (Kind)RustHost.P18DbSceneHitProbeBucket(false, 0, 0);
         var h = new CHitInfo(info);
-        if (h.BoxOnly != 0) return Kind.Pick;
-        if (h.Mode != 0) return Kind.Ground;
-        return Kind.Ray;
+        return (Kind)RustHost.P18DbSceneHitProbeBucket(true, h.BoxOnly != 0 ? (byte)1 : (byte)0, h.Mode);
     }
 
     private static ComputeZValueFn _origZ;

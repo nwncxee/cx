@@ -8,16 +8,14 @@ namespace CX.Alloy.Db;
 /// when the game asks for one, through the Aurora seam.</summary>
 public sealed class HitTestService : IExtenderService
 {
-    /// <summary>Frames between <c>[hitprobe]</c> lines -- the same 900 the other Alloy period lines use.</summary>
-    private const int LogEvery = 900;
     private static ExtenderLog? _log;
-    private static int _frames;
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
         _log = log;
         HitTest.Log = log;
         HitFeed.Logger(log);
+        RustHost.P18DbSceneHitInit(hooks);
         // Ahead of every symbol gate: the cast is pure logic over the DB columns, and the stub host is the
         // only place it is ever checked. It builds and frees records in the real tables, which is safe HERE
         // and nowhere else -- see HitTestCheck.Run's own precondition.
@@ -34,8 +32,7 @@ public sealed class HitTestService : IExtenderService
 
     private static void Period()
     {
-        if (++_frames < LogEvery) return;
-        _frames = 0;
+        if (!RustHost.P18DbSceneHitPeriodTick()) return;
         if (_log != null) HitTestCheck.Pump(_log);
         string s = HitProbe.Period();
         if (s.Length > 0) _log?.Info(s);

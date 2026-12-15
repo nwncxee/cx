@@ -3,6 +3,7 @@ pub mod bake_cache;
 pub mod content_pool;
 pub mod core;
 pub mod db;
+pub mod db_scene;
 pub mod db_table;
 pub mod draw_recipe;
 pub mod emitter_pool;

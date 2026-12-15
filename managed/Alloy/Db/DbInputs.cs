@@ -542,16 +542,20 @@ internal static partial class DbInputs
         ulong h = m != null ? m.ContentHash : 0;
         h = Mix(h, (ulong)(uint)SceneDb.PartNode[p]);
         Matrix4x4 w = SceneDb.PartWorld[p];
-        h = Mix(h, Quantise(w.M11)); h = Mix(h, Quantise(w.M12)); h = Mix(h, Quantise(w.M13));
-        h = Mix(h, Quantise(w.M21)); h = Mix(h, Quantise(w.M22)); h = Mix(h, Quantise(w.M23));
-        h = Mix(h, Quantise(w.M31)); h = Mix(h, Quantise(w.M32)); h = Mix(h, Quantise(w.M33));
-        h = Mix(h, Quantise(w.M41)); h = Mix(h, Quantise(w.M42)); h = Mix(h, Quantise(w.M43));
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M11);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M12);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M13);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M21);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M22);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M23);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M31);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M32);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M33);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M41);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M42);
+        h = RustHost.P18DbSceneInputsQuantiseMix(h, w.M43);
         return h;
     }
-
-    /// <summary>One tenth of a millimetre, which is the record's own <c>MoveStep</c>: a placement that does not
-    /// move the record must not move the bake either.</summary>
-    private static ulong Quantise(float v) => (ulong)(long)MathF.Round(v * 10000f);
 
     private static ulong Mix(ulong h, ulong v)
     {
