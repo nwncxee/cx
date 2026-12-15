@@ -90,6 +90,7 @@ internal static unsafe partial class ModelLoad
     internal static void OnLoadAreaEnd(IntPtr area, bool ok)
     {
         if (!_armed) return;
+        ReportRefusals();
         var a = new CNWCArea(area);
         SceneInputs.LatchAtten();
         long grid = area == IntPtr.Zero ? 0 : (long)a.TileWidth * a.TileHeight;
