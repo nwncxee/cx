@@ -20,6 +20,10 @@ namespace CX.Alloy;
 /// </summary>
 public sealed unsafe partial class AlloyRenderer
 {
+    /// <summary>Persistent subdivision cache key: mesh arena range + tenant signature (guards against range
+    /// recycling/eviction), quantized horizontal world scale (mm), and uniform target edge length (mm).</summary>
+    private readonly record struct SubdivCacheKey(int Range, ulong RangeSig, uint ScaleMm, uint EdgeMm);
+
     /// <summary>One subdivided water tile run sharing texture, blend mode, cull, and MTR flow state.</summary>
     private struct SubdivRun
     {
@@ -100,8 +104,11 @@ public sealed unsafe partial class AlloyRenderer
         public SubdivRun[] SubdivRuns = [];
         public CxFluidWaterVert[] SubdivVerts = [];
         public int[] SubdivSlotScratch = [];
-        public readonly Dictionary<long, uint> SubdivCountCache = new();
-        public readonly Dictionary<long, (int FirstVert, int VertCount)> SubdivMeshCache = new();
+        public readonly Dictionary<SubdivCacheKey, uint> SubdivCountCache = new();
+        public readonly Dictionary<SubdivCacheKey, CxFluidWaterVert[]> SubdivMeshCache = new();
+        public int SubdivMeshCacheVerts;
+        public uint SubdivMeshCacheEdgeMm;
+        public ulong SubdivCacheEpoch;
         public float[] MirrorVertScratch = [];
         public ushort[] MirrorIdxScratch = [];
         public SliceWork[] SliceWorkScratch = [];
@@ -136,6 +143,8 @@ public sealed unsafe partial class AlloyRenderer
     /// <summary>Hard cap on cached subdivided water vertices (1M verts = 37.7 MB) so large coastal+river maps
     /// stay finely subdivided uniformly across every tile without ever starving trailing tiles.</summary>
     private const int FluidSubdivMaxVerts = 1_048_576;
+    /// <summary>Hard cap on cached dry-run subdivision count entries across area rebuilds.</summary>
+    private const int FluidSubdivCountCacheCap = 4096;
 
     private static VkFluidWaterState _vkFluid = new();
 
@@ -232,6 +241,7 @@ public sealed unsafe partial class AlloyRenderer
         s.ObsMoves = 0;
         s.FlowMoves = 0;
         s.Area.Reset();
+        VkFluidClearSubdivCaches(s);
         s.Logged = false;
         foreach (TexId tid in s.FlowMapCache.Values)
             if (!tid.IsNull) TexRegistry.Release(tid);
@@ -244,6 +254,26 @@ public sealed unsafe partial class AlloyRenderer
     {
         FluidWater.Reset();
         _vkFluid.Area.Reset();
+        VkFluidClearSubdivCaches(_vkFluid);
+    }
+
+    /// <summary>Drop cached dry-run counts and subdivided local-space water meshes.</summary>
+    private static void VkFluidClearSubdivCaches(VkFluidWaterState s)
+    {
+        s.SubdivCountCache.Clear();
+        s.SubdivMeshCache.Clear();
+        s.SubdivMeshCacheVerts = 0;
+        s.SubdivMeshCacheEdgeMm = 0;
+        s.SubdivCacheEpoch = 0;
+    }
+
+    /// <summary>Invalidate persistent subdivision caches whenever <see cref="AreaClock"/> has advanced to a new area.</summary>
+    private static void VkFluidSyncSubdivCacheEpoch(VkFluidWaterState s)
+    {
+        ulong epoch = AreaClock.Epoch;
+        if (s.SubdivCacheEpoch == epoch) return;
+        VkFluidClearSubdivCaches(s);
+        s.SubdivCacheEpoch = epoch;
     }
 
     /// <summary>True when the fluid water surface shader failed to build on the active device and fell back to stock water.</summary>
@@ -493,15 +523,117 @@ public sealed unsafe partial class AlloyRenderer
         return recipe >= 0;
     }
 
-    /// <summary>Copy an already-subdivided mesh slice inside <paramref name="verts"/> and stamp <paramref name="slot"/>
+    /// <summary>Copy an already-subdivided mesh slice into <paramref name="dstVerts"/> and stamp <paramref name="slot"/>
     /// into every vertex's <see cref="CxFluidWaterVert.DrawSlot"/> so shared water tile meshes subdivide once in Rust.</summary>
-    private static void VkFluidStampSubdivSlot(CxFluidWaterVert[] verts, int srcFirst, int dstFirst, int count, int slot)
+    private static void VkFluidStampSubdivSlot(ReadOnlySpan<CxFluidWaterVert> src, CxFluidWaterVert[] dstVerts, int dstFirst, int slot)
     {
-        verts.AsSpan(srcFirst, count).CopyTo(verts.AsSpan(dstFirst, count));
+        src.CopyTo(dstVerts.AsSpan(dstFirst, src.Length));
         float slotF = slot;
-        Span<CxFluidWaterVert> dst = verts.AsSpan(dstFirst, count);
+        Span<CxFluidWaterVert> dst = dstVerts.AsSpan(dstFirst, src.Length);
         for (int i = 0; i < dst.Length; i++)
             dst[i].DrawSlot = slotF;
+    }
+
+    /// <summary>Copy an already-subdivided mesh slice inside <paramref name="verts"/> and stamp <paramref name="slot"/>
+    /// into every vertex's <see cref="CxFluidWaterVert.DrawSlot"/>.</summary>
+    private static void VkFluidStampSubdivSlot(CxFluidWaterVert[] verts, int srcFirst, int dstFirst, int count, int slot)
+        => VkFluidStampSubdivSlot(verts.AsSpan(srcFirst, count), verts, dstFirst, slot);
+
+    /// <summary>Ensure <c>s.MirrorVertScratch</c> and <c>s.MirrorIdxScratch</c> hold <paramref name="range"/>,
+    /// skipping <see cref="MeshArena.CopyRangeMirror"/> when the same live tenant is already loaded.</summary>
+    private static bool VkFluidEnsureRangeMirror(VkFluidWaterState s, int range, ulong rangeSig,
+                                                 ref int lastRange, ref ulong lastSig,
+                                                 ref int strideFloats, ref int vertCount, ref int idxCount)
+    {
+        if (range <= 0 || rangeSig == 0) return false;
+        if (lastRange == range && lastSig == rangeSig) return true;
+        if (!MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out strideFloats, out vertCount,
+                                       ref s.MirrorIdxScratch, out idxCount))
+        {
+            lastRange = -1;
+            lastSig = 0;
+            return false;
+        }
+        lastRange = range;
+        lastSig = rangeSig;
+        return true;
+    }
+
+    /// <summary>Return the exact subdivided vertex count for <paramref name="range"/> at (<paramref name="scaleMm"/>,
+    /// <paramref name="edgeMm"/>), serving unchanged water meshes from <c>s.SubdivCountCache</c> across rebuilds.</summary>
+    private static uint VkFluidGetOrCountSubdiv(VkFluidWaterState s, int range, ulong rangeSig, uint scaleMm, uint edgeMm,
+                                                ref int lastMirrorRange, ref ulong lastMirrorSig,
+                                                ref int strideFloats, ref int vertCount, ref int idxCount,
+                                                out bool cacheHit)
+    {
+        VkFluidSyncSubdivCacheEpoch(s);
+        if (range <= 0 || rangeSig == 0) { cacheHit = false; return 0u; }
+        var key = new SubdivCacheKey(range, rangeSig, scaleMm, edgeMm);
+        if (s.SubdivCountCache.TryGetValue(key, out uint cached))
+        {
+            cacheHit = true;
+            return cached;
+        }
+        cacheHit = false;
+        uint meshVerts = VkFluidEnsureRangeMirror(s, range, rangeSig, ref lastMirrorRange, ref lastMirrorSig,
+                                                  ref strideFloats, ref vertCount, ref idxCount)
+            ? RustHost.FluidWaterSubdivCount(
+                s.MirrorVertScratch.AsSpan(0, vertCount * strideFloats), strideFloats, vertCount,
+                s.MirrorIdxScratch.AsSpan(0, idxCount), scaleMm * 0.001f, edgeMm * 0.001f)
+            : 0u;
+        if (s.SubdivCountCache.Count >= FluidSubdivCountCacheCap)
+            s.SubdivCountCache.Clear();
+        s.SubdivCountCache[key] = meshVerts;
+        return meshVerts;
+    }
+
+    /// <summary>Drop cached local-space subdivided meshes if the converged uniform <paramref name="edgeMm"/> changed,
+    /// keeping only the active uniform edge level resident in RAM.</summary>
+    private static void VkFluidPrepareSubdivMeshCache(VkFluidWaterState s, uint edgeMm)
+    {
+        VkFluidSyncSubdivCacheEpoch(s);
+        if (s.SubdivMeshCacheEdgeMm == edgeMm) return;
+        s.SubdivMeshCache.Clear();
+        s.SubdivMeshCacheVerts = 0;
+        s.SubdivMeshCacheEdgeMm = edgeMm;
+    }
+
+    /// <summary>Emit subdivided vertices for <paramref name="slot"/> into <c>s.SubdivVerts</c> at
+    /// <paramref name="firstVert"/>, stamping from <c>s.SubdivMeshCache</c> on hit and calling Rust only on miss.</summary>
+    private static int VkFluidEmitOrStampSubdivSlot(VkFluidWaterState s, int range, ulong rangeSig, uint scaleMm,
+                                                    uint edgeMm, int slot, int firstVert, int avail,
+                                                    ref int lastMirrorRange, ref ulong lastMirrorSig,
+                                                    ref int strideFloats, ref int vertCount, ref int idxCount,
+                                                    out bool cacheHit)
+    {
+        VkFluidPrepareSubdivMeshCache(s, edgeMm);
+        if (range <= 0 || rangeSig == 0 || avail <= 0) { cacheHit = false; return 0; }
+        var key = new SubdivCacheKey(range, rangeSig, scaleMm, edgeMm);
+        if (s.SubdivMeshCache.TryGetValue(key, out CxFluidWaterVert[]? cached) && cached.Length <= avail)
+        {
+            VkFluidStampSubdivSlot(cached, s.SubdivVerts, firstVert, slot);
+            cacheHit = true;
+            return cached.Length;
+        }
+        cacheHit = false;
+        if (!VkFluidEnsureRangeMirror(s, range, rangeSig, ref lastMirrorRange, ref lastMirrorSig,
+                                      ref strideFloats, ref vertCount, ref idxCount))
+            return 0;
+        int written = RustHost.FluidWaterSubdivide(
+            s.MirrorVertScratch.AsSpan(0, vertCount * strideFloats), strideFloats, vertCount,
+            s.MirrorIdxScratch.AsSpan(0, idxCount), scaleMm * 0.001f, edgeMm * 0.001f, (float)slot,
+            s.SubdivVerts.AsSpan(firstVert, avail));
+        if (written > 0 && written <= FluidSubdivMaxVerts && !s.SubdivMeshCache.ContainsKey(key))
+        {
+            if (s.SubdivMeshCacheVerts + written > FluidSubdivMaxVerts)
+            {
+                s.SubdivMeshCache.Clear();
+                s.SubdivMeshCacheVerts = 0;
+            }
+            s.SubdivMeshCache[key] = s.SubdivVerts.AsSpan(firstVert, written).ToArray();
+            s.SubdivMeshCacheVerts += written;
+        }
+        return written;
     }
 
     /// <summary>Collect all live world non-hosted water slots in canonical slot order and hash only the geometry inputs
@@ -584,36 +716,28 @@ public sealed unsafe partial class AlloyRenderer
         int waterZCount = 0;
 
         // Solve for the finest UNIFORM maxEdge across all water tiles via exact Rust dry-run counts
-        // (cached per unique (range, quantized scale) so shared tile meshes count once). Longest-edge
-        // bisection jumps by 2x at discrete power-of-2 thresholds; solving the exact total before
-        // emitting guarantees EVERY tile finishes at the identical maxEdge with zero starvation and
-        // zero inter-tile T-junction seam cracks.
+        // (cached persistently per (range, rangeSig, scaleMm, edgeMm) across SubdivSig rebuilds so
+        // streaming a new water tile mid-play never re-counts existing tiles). Longest-edge bisection
+        // jumps by 2x at discrete power-of-2 thresholds; solving the exact total before emitting
+        // guarantees EVERY tile finishes at the identical maxEdge with zero starvation and zero seam cracks.
+        VkFluidSyncSubdivCacheEpoch(s);
+        int lastMirrorRange = -1, mirrorStride = 0, mirrorVertCount = 0, mirrorIdxCount = 0;
+        ulong lastMirrorSig = 0;
         uint edgeMm = (uint)Math.Clamp((int)MathF.Round(FluidWater.MaxEdgeMeters * 1000f), 10, 10_000);
         long exactVerts = 0;
         for (int iter = 0; iter < 24; iter++)
         {
-            s.SubdivCountCache.Clear();
             exactVerts = 0;
-            float tryEdge = edgeMm * 0.001f;
             for (int si = 0; si < slotCount; si++)
             {
                 int slot = s.SubdivSlotScratch[si];
                 int recipe = _oDbRecipe[slot];
                 int part = _oDbPart[slot];
                 int range = DrawRecipe.Range(recipe);
-                float pScale = FluidPartHorizScale(part);
-                long cacheKey = ((long)range << 32) | FluidScaleKeyMm(pScale);
-                if (!s.SubdivCountCache.TryGetValue(cacheKey, out uint meshVerts))
-                {
-                    meshVerts = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int sf, out int vc,
-                                                          ref s.MirrorIdxScratch, out int ic)
-                        ? RustHost.FluidWaterSubdivCount(
-                            s.MirrorVertScratch.AsSpan(0, vc * sf), sf, vc,
-                            s.MirrorIdxScratch.AsSpan(0, ic), pScale, tryEdge)
-                        : 0u;
-                    s.SubdivCountCache[cacheKey] = meshVerts;
-                }
-                exactVerts += meshVerts;
+                ulong rangeSig = MeshArena.SigOf(range);
+                uint scaleMm = FluidScaleKeyMm(FluidPartHorizScale(part));
+                exactVerts += VkFluidGetOrCountSubdiv(s, range, rangeSig, scaleMm, edgeMm,
+                    ref lastMirrorRange, ref lastMirrorSig, ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount, out _);
             }
             if (exactVerts <= FluidSubdivMaxVerts || edgeMm >= 10_000u)
                 break;
@@ -628,7 +752,7 @@ public sealed unsafe partial class AlloyRenderer
         if (s.SubdivVerts.Length < needBufCap)
             Array.Resize(ref s.SubdivVerts, needBufCap);
 
-        s.SubdivMeshCache.Clear();
+        VkFluidPrepareSubdivMeshCache(s, edgeMm);
         for (int si = 0; si < slotCount; si++)
         {
             if (totalVerts >= FluidSubdivMaxVerts) break;
@@ -639,9 +763,8 @@ public sealed unsafe partial class AlloyRenderer
             int o = obj.Index;
 
             int range = DrawRecipe.Range(recipe);
-            if (range <= 0 || !MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int strideFloats,
-                                                         out int vertCount, ref s.MirrorIdxScratch, out int idxCount))
-                continue;
+            ulong rangeSig = MeshArena.SigOf(range);
+            if (range <= 0 || rangeSig == 0) continue;
 
             int tex = VkFluidResolveSlotTex(slot, part, recipe, fallbackTex);
             int blendKey = blend ? 1 + Math.Min((int)_oSrc[slot], 7) * 8 + Math.Min((int)_oDst[slot], 7) : 0;
@@ -652,12 +775,14 @@ public sealed unsafe partial class AlloyRenderer
             Matrix4x4 m = SceneDb.PartWorld[part];
             float sx = MathF.Sqrt(m.M11 * m.M11 + m.M12 * m.M12 + m.M13 * m.M13);
             float sy = MathF.Sqrt(m.M21 * m.M21 + m.M22 * m.M22 + m.M23 * m.M23);
-            float worldScale = MathF.Max(MathF.Max(sx, sy), 0.1f);
+            uint scaleMm = FluidScaleKeyMm(MathF.Max(MathF.Max(sx, sy), 0.1f));
             bool activeWaterBox = SceneDb.PartEnabled[part] && SceneDb.ObjVisible[o];
             float wz = m.Translation.Z;
             float wx = m.Translation.X;
             float wy = m.Translation.Y;
-            if (activeWaterBox && vertCount > 0 && strideFloats >= 3)
+            if (activeWaterBox && VkFluidEnsureRangeMirror(s, range, rangeSig, ref lastMirrorRange, ref lastMirrorSig,
+                                                           ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount)
+                && mirrorVertCount > 0 && mirrorStride >= 3)
             {
                 var p0 = new Vector3(s.MirrorVertScratch[0], s.MirrorVertScratch[1], s.MirrorVertScratch[2]);
                 Vector3 wp = Vector3.Transform(p0, m);
@@ -671,10 +796,10 @@ public sealed unsafe partial class AlloyRenderer
                 float bMinY = float.MaxValue, bMaxY = float.MinValue;
                 double bZSum = 0.0;
                 int bZCount = 0;
-                for (int v = 0; v < vertCount; v++)
+                for (int v = 0; v < mirrorVertCount; v++)
                 {
-                    int vo = v * strideFloats;
-                    if (strideFloats >= 6)
+                    int vo = v * mirrorStride;
+                    if (mirrorStride >= 6)
                     {
                         var nLocal = new Vector3(s.MirrorVertScratch[vo + 3], s.MirrorVertScratch[vo + 4], s.MirrorVertScratch[vo + 5]);
                         Vector3 nWorld = Vector3.TransformNormal(nLocal, m);
@@ -696,7 +821,7 @@ public sealed unsafe partial class AlloyRenderer
                     int boxMode = (int)MathF.Round(runTune.Z);
                     bool allowFlow = boxMode != 1 && boxMode != 3 && runFlow.Z >= 0.01f;
                     Vector2 boxFlow = allowFlow
-                        ? FluidComputeBoxWorldFlow(runFlow, in m, s.MirrorVertScratch, strideFloats, vertCount, s.MirrorIdxScratch, idxCount)
+                        ? FluidComputeBoxWorldFlow(runFlow, in m, s.MirrorVertScratch, mirrorStride, mirrorVertCount, s.MirrorIdxScratch, mirrorIdxCount)
                         : Vector2.Zero;
                     if (boxCount >= s.WaterBoxScratch.Length)
                         Array.Resize(ref s.WaterBoxScratch, Math.Max(32, s.WaterBoxScratch.Length * 2));
@@ -735,22 +860,8 @@ public sealed unsafe partial class AlloyRenderer
             if (avail <= 0) break;
 
             int firstVert = totalVerts;
-            int written;
-            long meshKey = ((long)range << 32) | FluidScaleKeyMm(worldScale);
-            if (s.SubdivMeshCache.TryGetValue(meshKey, out (int FirstVert, int VertCount) cached) && cached.VertCount <= avail)
-            {
-                VkFluidStampSubdivSlot(s.SubdivVerts, cached.FirstVert, firstVert, cached.VertCount, slot);
-                written = cached.VertCount;
-            }
-            else
-            {
-                written = RustHost.FluidWaterSubdivide(
-                    s.MirrorVertScratch.AsSpan(0, vertCount * strideFloats), strideFloats, vertCount,
-                    s.MirrorIdxScratch.AsSpan(0, idxCount), worldScale, maxEdge, (float)slot,
-                    s.SubdivVerts.AsSpan(totalVerts, avail));
-                if (written > 0 && !s.SubdivMeshCache.ContainsKey(meshKey))
-                    s.SubdivMeshCache[meshKey] = (firstVert, written);
-            }
+            int written = VkFluidEmitOrStampSubdivSlot(s, range, rangeSig, scaleMm, edgeMm, slot, firstVert, avail,
+                ref lastMirrorRange, ref lastMirrorSig, ref mirrorStride, ref mirrorVertCount, ref mirrorIdxCount, out _);
             if (written > 0)
             {
                 totalVerts += written;
