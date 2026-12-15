@@ -73,6 +73,7 @@ internal sealed unsafe partial class VkBackend
             shown++;
         }
         if (shown == 0) _log.Always("VkBackend: [stall] no graphics submit is unfinished -- the wait is on another queue or the window");
+        ReportDeviceFault(deviceLost: false);
     }
 
     /// <summary>Approved-spec: the verdict names the first unmet wait. Oracles: hand-written notes and counters.</summary>

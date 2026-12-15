@@ -139,6 +139,7 @@ internal sealed unsafe partial class VkBackend
         }
         VkResult waited = WaitForLane(lane, sem, pick.WaitValue);
         if (waited == VkResult.Success) return slots[(int)pick.Idx];
+        if (waited == VkResult.ErrorDeviceLost) ReportDeviceFault(deviceLost: true);
         Fault(waited == VkResult.ErrorDeviceLost
             ? "the device was LOST running an earlier submit -- a GPU fault in a recorded pass"
             : $"no recording slot came free ({waited}) -- a semaphore never signalled, or the GPU is stuck");
@@ -193,6 +194,10 @@ internal sealed unsafe partial class VkBackend
             NoteSubmit(new SubmitNote(plan.SignalValue, _submits, wait.IsNotNull, plan.JoinAsync, plan.JoinTransfer, _stall.Name));
             cxrs_vk_timeline_commit_graphics(_tl, &plan);
         }
+        else if (r == VkResult.ErrorDeviceLost)
+        {
+            ReportDeviceFault(deviceLost: true);
+        }
         return r;
     }
 
@@ -213,6 +218,7 @@ internal sealed unsafe partial class VkBackend
         };
         VkResult r = _vkd.vkQueueSubmit2(a.Queue, 1, &si, default);
         if (r == VkResult.Success) cxrs_vk_timeline_commit_async(_tl);
+        else if (r == VkResult.ErrorDeviceLost) ReportDeviceFault(deviceLost: true);
         return r;
     }
 
@@ -224,6 +230,7 @@ internal sealed unsafe partial class VkBackend
         var sig = new VkSemaphoreSubmitInfo { semaphore = t.Timeline, value = (ulong)sigVal, stageMask = VkPipelineStageFlags2.AllCommands };
         var si = new VkSubmitInfo2 { commandBufferInfoCount = 1, pCommandBufferInfos = &cbi, signalSemaphoreInfoCount = 1, pSignalSemaphoreInfos = &sig };
         VkResult r = _vkd.vkQueueSubmit2(t.Queue, 1, &si, default);
+        if (r == VkResult.ErrorDeviceLost) ReportDeviceFault(deviceLost: true);
         signalled = r == VkResult.Success ? cxrs_vk_timeline_commit_transfer(_tl) : 0;
         return r;
     }
@@ -237,6 +244,7 @@ internal sealed unsafe partial class VkBackend
         var sig = new VkSemaphoreSubmitInfo { semaphore = t.Timeline, value = (ulong)sigVal, stageMask = VkPipelineStageFlags2.AllCommands };
         var si = new VkSubmitInfo2 { commandBufferInfoCount = 1, pCommandBufferInfos = &cbi, signalSemaphoreInfoCount = 1, pSignalSemaphoreInfos = &sig };
         VkResult r = _vkd.vkQueueSubmit2(t.Queue, 1, &si, default);
+        if (r == VkResult.ErrorDeviceLost) ReportDeviceFault(deviceLost: true);
         signalled = r == VkResult.Success ? cxrs_vk_timeline_commit_async_transfer(_tl) : 0;
         return r;
     }

@@ -57,6 +57,9 @@ public static partial class General
         About.Button("savelog", "Save my log for a bug report", LogReport.Press,
             help: "Saves a frozen cx-report.log snapshot next to cx.log and copies its path. Attach cx-report.log instead of "
                 + "cx.log so uploads don't fail while the game is running.");
+        About.Button("savebundle", "Save bug report (.zip)", LogReport.PressBundle,
+            help: "Saves a single cx-bugreport.zip next to cx.log containing cx-report.log, your settings + GPU/driver info, "
+                + "and the latest framedump (if any), and copies its path.");
 
         CommandRegistry.Global.Register("/settings", "open the CX settings panel", OpenSettings, exempt: true);
     }

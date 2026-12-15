@@ -103,6 +103,7 @@ public sealed unsafe partial class AlloyRenderer
         public readonly Dictionary<long, (int FirstVert, int VertCount)> SubdivMeshCache = new();
         public float[] MirrorVertScratch = [];
         public ushort[] MirrorIdxScratch = [];
+        public SliceWork[] SliceWorkScratch = [];
 
         public BufferId Ubo, PartsBuf, CmdBuf;
         public long UboCap;
@@ -1458,8 +1459,22 @@ public sealed unsafe partial class AlloyRenderer
         cl.ReadImages([s.Obstacle]);
     }
 
+    private struct SliceWork
+    {
+        public int Range;
+        public int Part;
+    }
+
+    private sealed class SliceWorkComparer : IComparer<SliceWork>
+    {
+        public static readonly SliceWorkComparer Instance = new();
+        public int Compare(SliceWork a, SliceWork b) => a.Range.CompareTo(b.Range);
+    }
+
     /// <summary>Merge cached area water boxes into distinct elevation bands and supercover-rasterize every
-    /// 3D solid triangle crossing each band's waterline plane into <c>s.WallSlice</c> via verified Rust.</summary>
+    /// 3D solid triangle crossing each band's waterline plane into <c>s.WallSlice</c> via verified Rust.
+    /// Groups surviving waterline-crossing parts by mesh range and reads the coarsest available LOD once per
+    /// unique range so recentering the obstacle clipmap in dense areas never copies full LOD0 per instance.</summary>
     private static bool VkFluidSliceWaterlineWalls(VkBackend vk, VkFluidWaterState s, int nSolid,
                                                    float obsOx, float obsOy, float obsSpan, int obsSize)
     {
@@ -1482,6 +1497,7 @@ public sealed unsafe partial class AlloyRenderer
             float zLo = bandMinZ - 0.10f;
             float zHi = bandMaxZ + 0.15f;
 
+            int workN = 0;
             for (int i = 0; i < nSolid; i++)
             {
                 if (s.ObsSliceEligible[i] == 0) continue;
@@ -1494,9 +1510,29 @@ public sealed unsafe partial class AlloyRenderer
                     && (center.Z + rad < zLo || center.Z - rad > zHi))
                     continue;
                 int range = DrawRecipe.Range(recipe);
-                if (range <= 0 || !MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out int sf, out int vc,
-                                                             ref s.MirrorIdxScratch, out int ic))
-                    continue;
+                if (range <= 0) continue;
+                if (workN >= s.SliceWorkScratch.Length)
+                    Array.Resize(ref s.SliceWorkScratch, Math.Max(64, s.SliceWorkScratch.Length * 2));
+                s.SliceWorkScratch[workN++] = new SliceWork { Range = range, Part = part };
+            }
+
+            if (workN > 1)
+                Array.Sort(s.SliceWorkScratch, 0, workN, SliceWorkComparer.Instance);
+
+            int lastRange = -1;
+            bool rangeOk = false;
+            int sf = 0, vc = 0, ic = 0;
+            for (int i = 0; i < workN; i++)
+            {
+                int range = s.SliceWorkScratch[i].Range;
+                if (range != lastRange)
+                {
+                    lastRange = range;
+                    rangeOk = MeshArena.CopyRangeMirror(range, ref s.MirrorVertScratch, out sf, out vc,
+                                                        ref s.MirrorIdxScratch, out ic, coarsestLod: true);
+                }
+                if (!rangeOk) continue;
+                ref readonly Matrix4x4 pw = ref SceneDb.PartWorld[s.SliceWorkScratch[i].Part];
                 RustHost.FluidWaterSliceMesh(
                     s.MirrorVertScratch.AsSpan(0, vc * sf), sf, vc,
                     s.MirrorIdxScratch.AsSpan(0, ic), in pw, bands,

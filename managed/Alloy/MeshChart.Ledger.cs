@@ -18,9 +18,9 @@ internal static partial class MeshChart
     /// <summary>"CXCH" little-endian.</summary>
     private const uint LedgerMagic = 0x48435843;   // not-an-offset: the file's first four bytes
     /// <summary>Bumped with the header, UV units, <see cref="AtlasTexelsPerUnit"/>, or LOD simplifier changes: an
-    /// older file misses. v6 regenerates LOD1/LOD2 with UV-distortion/foldover protection; v2..v5 files still load
-    /// their cached xatlas charts without re-running xatlas and upgrade in place.</summary>
-    internal const int LedgerVersion = 6;
+    /// older file misses. v7 adds meshoptimizer vertex-cache/overdraw ordering and foliage/92k-tri LODs; v2..v6
+    /// files still load their cached xatlas charts without re-running xatlas and upgrade in place.</summary>
+    internal const int LedgerVersion = 7;
     private const int HeaderBytesV2 = 4 + 4 + 8 + 4 + 4 + 4 + 4 + 2 + 2;
     private const int HeaderBytes = HeaderBytesV2 + 4 + 4;
     /// <summary>Share of <see cref="Lightmap.Disk"/> reserved for <c>.bin</c> mesh charts; the rest holds page bakes.</summary>

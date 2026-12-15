@@ -17,7 +17,27 @@ public static class Product
     public static readonly string Version = Assembly.GetExecutingAssembly()
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "unknown";
 
-    /// <summary>The About status lines: name + version, author, contact. The releases URL is the group's link
-    /// row, which the bare command prints beneath these (spec §4.1's four lines).</summary>
-    public static string About() => $"{Name} {Version}\nauthor: {Author}\ncontact: {Contact}";
+    private sealed class ProductState
+    {
+        public Func<string?>? GpuInfo;
+    }
+
+    private static readonly ProductState _state = new();
+
+    /// <summary>Optional GPU + driver fingerprint supplied once the Vulkan backend probes a device, shown in About.</summary>
+    public static Func<string?>? GpuInfo
+    {
+        get => _state.GpuInfo;
+        set => _state.GpuInfo = value;
+    }
+
+    /// <summary>The About status lines: name + version, author, contact, and (when Vulkan probed) GPU + driver.
+    /// The releases URL is the group's link row, which the bare command prints beneath these.</summary>
+    public static string About()
+    {
+        string? gpu = _state.GpuInfo?.Invoke();
+        return gpu is { Length: > 0 }
+            ? $"{Name} {Version}\nauthor: {Author}\ncontact: {Contact}\ngpu: {gpu}"
+            : $"{Name} {Version}\nauthor: {Author}\ncontact: {Contact}";
+    }
 }

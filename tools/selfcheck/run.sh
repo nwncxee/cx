@@ -100,6 +100,7 @@ if [ ! -f "$native/libfunchook.so" ]; then
     || { echo ">> could not build funchook shared" >&2; exit 2; }
 fi
 shim cxatlas libcxatlas.a
+shim cxmeshopt libcxmeshopt.a
 shim cxthunk libcxthunk.a
 shim cxsig libcxsig.a
 shim cxaudio libcxaudio.a

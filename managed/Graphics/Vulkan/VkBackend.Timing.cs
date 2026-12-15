@@ -19,8 +19,10 @@ internal sealed unsafe partial class VkBackend
 
     /// <summary>Maximum top-level pass timestamp pairs recorded per graphics submit slot.</summary>
     private const int MaxPassPairs = 64, PassQueriesPerSlot = MaxPassPairs * 2;
+    private const byte TracyGpuCtxGraphics = 1;
     private int _passSlot, _passLabelDepth;
-    private bool _passLabelActive;
+    private bool _passLabelActive, _tracyWasConn;
+    private uint _tracyConnGen;
     private readonly PassSlot[] _passSlots = MakePassSlots();
     private readonly Dictionary<ulong, PassLabelNode> _passLabelsByHash = [];
     private readonly Dictionary<string, double> _passMsByLabel = [];
@@ -87,9 +89,24 @@ internal sealed unsafe partial class VkBackend
         uint slot = (uint)s.Index;
         if (s.Timed)
         {
+            bool tracy = RustHost.TracyConnected();
+            if (!tracy) _tracyWasConn = false;
             ulong* t = stackalloc ulong[2];
             if (_vkd.vkGetQueryPoolResults(_timePool, slot * 2, 2, 16, t, 8, VkQueryResultFlags.Bit64) == VkResult.Success)
-                _gpuMsSum += RustHost.P16VkTimestampDeltaMs(t[0], t[1], _tickNs);
+            {
+                double gpuMs = RustHost.P16VkTimestampDeltaMs(t[0], t[1], _tickNs);
+                _gpuMsSum += gpuMs;
+                if (tracy)
+                {
+                    if (!_tracyWasConn)
+                    {
+                        _tracyConnGen++;
+                        RustHost.TracyGpuNewContext(TracyGpuCtxGraphics, (long)t[0], (float)_tickNs, "Alloy Graphics"u8);
+                        _tracyWasConn = true;
+                    }
+                    RustHost.TracyPlot("Alloy GPU ms\0"u8, gpuMs);
+                }
+            }
             int pairs = ps.Count;
             if (pairs > 0 && !_passPool.IsNull)
             {
@@ -97,18 +114,29 @@ internal sealed unsafe partial class VkBackend
                 if (_vkd.vkGetQueryPoolResults(_passPool, (uint)(s.Index * PassQueriesPerSlot), (uint)(pairs * 2),
                                                (nuint)(pairs * sizeof(PassTimestampPair)), pt, 8, VkQueryResultFlags.Bit64) == VkResult.Success)
                 {
+                    bool sendTracy = tracy && _tracyWasConn && ps.TracyGen == _tracyConnGen && ps.TracyPairs > 0;
+                    int tracyN = sendTracy ? Math.Min(pairs, ps.TracyPairs) : 0;
+                    uint slotBase = (uint)(s.Index * PassQueriesPerSlot);
                     for (int i = 0; i < pairs; i++)
                     {
                         if (pt[i].End < pt[i].Begin) continue;
                         string label = ps.Names[i];
                         _passMsByLabel.TryGetValue(label, out double cur);
                         _passMsByLabel[label] = cur + RustHost.P16VkTimestampDeltaMs(pt[i].Begin, pt[i].End, _tickNs);
+                        if (i < tracyN)
+                        {
+                            ushort q0 = (ushort)(slotBase + (uint)(i * 2));
+                            RustHost.TracyGpuTime(TracyGpuCtxGraphics, q0, (long)pt[i].Begin);
+                            RustHost.TracyGpuTime(TracyGpuCtxGraphics, (ushort)(q0 + 1), (long)pt[i].End);
+                        }
                     }
                 }
             }
             s.Timed = false;
         }
         ps.Count = 0;
+        ps.TracyPairs = 0;
+        ps.TracyGen = 0;
         if (!_timing) return;
         _vkd.vkCmdResetQueryPool(_cmd, _timePool, slot * 2, 2);
         _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.TopOfPipe, _timePool, slot * 2);
@@ -138,6 +166,12 @@ internal sealed unsafe partial class VkBackend
         {
             _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.TopOfPipe, _passPool, act.QueryIndex);
             ps.Names[ps.Count] = InternPassLabel(nameZ);
+            if (_tracyWasConn)
+            {
+                if (ps.Count == 0) { ps.TracyGen = _tracyConnGen; ps.TracyPairs = 0; }
+                if (ps.TracyGen == _tracyConnGen)
+                    RustHost.TracyGpuZoneBegin(TracyGpuCtxGraphics, (ushort)act.QueryIndex, nameZ);
+            }
         }
         _passLabelDepth = st.Depth;
         _passLabelActive = st.Active != 0;
@@ -149,7 +183,14 @@ internal sealed unsafe partial class VkBackend
         var st = new RustP16VkPassTsState { PairCount = ps.Count, Depth = _passLabelDepth, Active = _passLabelActive ? (byte)1 : (byte)0 };
         RustP16VkPassTsAction act = RustHost.P16VkPassTsEnd(_passSlot, ref st);
         if (act.Emit != 0)
+        {
             _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, act.QueryIndex);
+            if (_tracyWasConn && ps.TracyGen == _tracyConnGen)
+            {
+                RustHost.TracyGpuZoneEnd(TracyGpuCtxGraphics, (ushort)act.QueryIndex);
+                ps.TracyPairs++;
+            }
+        }
         ps.Count = st.PairCount;
         _passLabelDepth = st.Depth;
         _passLabelActive = st.Active != 0;
@@ -161,7 +202,14 @@ internal sealed unsafe partial class VkBackend
         var st = new RustP16VkPassTsState { PairCount = ps.Count, Depth = _passLabelDepth, Active = _passLabelActive ? (byte)1 : (byte)0 };
         RustP16VkPassTsAction act = RustHost.P16VkPassTsClosePending(_passSlot, ref st);
         if (act.Emit != 0)
+        {
             _vkd.vkCmdWriteTimestamp(_cmd, VkPipelineStageFlags.BottomOfPipe, _passPool, act.QueryIndex);
+            if (_tracyWasConn && ps.TracyGen == _tracyConnGen)
+            {
+                RustHost.TracyGpuZoneEnd(TracyGpuCtxGraphics, (ushort)act.QueryIndex);
+                ps.TracyPairs++;
+            }
+        }
         ps.Count = st.PairCount;
         _passLabelDepth = st.Depth;
         _passLabelActive = st.Active != 0;
@@ -263,6 +311,8 @@ internal sealed unsafe partial class VkBackend
     {
         public readonly string[] Names = new string[MaxPassPairs];
         public int Count;
+        public uint TracyGen;
+        public int TracyPairs;
     }
 
     private sealed class PassLabelNode(byte[] utf8, string text, PassLabelNode? next)

@@ -169,11 +169,16 @@ void main()
 #if defined(CX_BLENDED_LIT) && !defined(CX_CONTENT_PROGRAM)
     // A layer lying past 0.55 behind the front blended surface (uOitDepth) takes under 0.14% of CxOitOut's weight,
     // so its lit colour cannot show: it hands over its revealage at the alpha the tail would write, and nothing else.
-    if (uOit != 0 && uViz == 0 && earlyA >= 0.0)
+    // Env-mapped draws (non-PLT) always have coverage 1.0 (alpha is reflectivity), so they qualify without a diffuse tap.
+    if (uOit != 0 && uViz == 0)
     {
-        float fd = texelFetch(uOitDepth, ivec2(gl_FragCoord.xy), 0).r;
-        cxOitDz = fd > gl_FragCoord.z && fd > 1e-6 ? (1.0 - gl_FragCoord.z / fd) / max(gl_FragCoord.w, 1e-5) : 0.0;
-        if (cxOitDz > CX_OIT_BURIED) { frag = vec4(0.0); oReveal = clamp(earlyA * d.rot.w, 0.0, 1.0); return; }
+        float buriedA = earlyA >= 0.0 ? earlyA : ((slots & CX_SLOT_ENV) != 0 && !CxPltOn(vDraw) ? 1.0 : -1.0);
+        if (buriedA >= 0.0)
+        {
+            float fd = texelFetch(uOitDepth, ivec2(gl_FragCoord.xy), 0).r;
+            cxOitDz = fd > gl_FragCoord.z && fd > 1e-6 ? (1.0 - gl_FragCoord.z / fd) / max(gl_FragCoord.w, 1e-5) : 0.0;
+            if (cxOitDz > CX_OIT_BURIED) { frag = vec4(0.0); oReveal = clamp(buriedA * d.rot.w, 0.0, 1.0); return; }
+        }
     }
 #endif
     vec2 uv = vUV;

@@ -91,6 +91,20 @@ if [ ! -f build/cxatlas.lib ] || [ native/xatlas/xatlas.cpp -nt build/cxatlas.li
   llvm-lib -out:build/cxatlas.lib build/xatlas_win.obj build/cxatlas_win.obj
 fi
 
+# Vendored meshoptimizer (see build.sh); /MT to match NativeAOT's static CRT.
+meshopt_srcs=(native/meshoptimizer/vcacheoptimizer.cpp native/meshoptimizer/overdrawoptimizer.cpp native/meshoptimizer/vfetchoptimizer.cpp native/meshoptimizer/simplifier.cpp native/cxmeshopt.cpp)
+if [ ! -f build/cxmeshopt.lib ] || [ native/cxmeshopt.cpp -nt build/cxmeshopt.lib ] || [ native/meshoptimizer/simplifier.cpp -nt build/cxmeshopt.lib ]; then
+  echo ">> building meshoptimizer (cxmeshopt.lib, clang-cl cross)..."
+  mkdir -p build/meshopt_win
+  objs=()
+  for src in "${meshopt_srcs[@]}"; do
+    base=$(basename "$src" .cpp)
+    clang-cl -c -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -DMESHOPTIMIZER_ALLOC_EXPORT $WINC "$src" -Fo:"build/meshopt_win/$base.obj"
+    objs+=("build/meshopt_win/$base.obj")
+  done
+  llvm-lib -out:build/cxmeshopt.lib "${objs[@]}"
+fi
+
 # CX-394: FSR 3.1 (see build.sh), the same sources and shaders; MSVC's CRT has the names native/ffx/compat.h fills in.
 bash tools/ffx/prepare.sh python3 glslang
 if [ ! -f build/cxfsr.lib ] || [ native/ffx/cxfsr.cpp -nt build/cxfsr.lib ] || [ build/ffx/shaders/.stamp -nt build/cxfsr.lib ]; then

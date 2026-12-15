@@ -154,6 +154,7 @@ internal static class MeshLod
     internal static bool SelfCheck(ExtenderLog log)
     {
         if (!MeshSimplify.SelfCheck(log)) return false;
+        if (!MeshOpt.SelfCheck(log)) return false;
         var check = new Checker(log);
 
         // CX-50: the colour draw's level substitution, over two REAL arena ranges. The oracle is the fixture:

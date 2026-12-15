@@ -464,6 +464,7 @@ public static unsafe partial class MeshArena
             if (r > 0) { Take(r, mesh); return r; }
         }
         ushort[] i0 = Indices16(mesh);
+        MeshOpt.OptimizeIndices(i0, mesh.Positions);
         ushort[]? i1 = null, i2 = null;
         int n1 = 0, n2 = 0;
         bool asyncLod = !SelfCheckGuard.Enabled && i0.Length / 3 >= MeshLod.MinTris && MeshLod.On;
@@ -844,10 +845,7 @@ public static unsafe partial class MeshArena
         if (tris < MeshLod.MinTris || !MeshLod.On) return;
         var a = new ushort[n0];
         var b = new ushort[n0];
-        int ca = MeshSimplify.Run(i0, pos, uv, (int)(tris * MeshLod.Target1), MeshLod.Error1, a, MeshLod.MaxShift1, MeshLod.MaxUvErr1);
-        if (ca > tris * 3 * (1f - MeshLod.MinSaving)) ca = 0;
-        int cb = MeshSimplify.Run(i0, pos, uv, (int)(tris * MeshLod.Target2), MeshLod.Error2, b, MeshLod.MaxShift2, MeshLod.MaxUvErr2);
-        if (cb > tris * 3 * (1f - MeshLod.MinSaving) || (cb >= ca && ca > 0)) cb = 0;
+        MeshSimplify.CutLodPair(i0, pos, uv, a, out int ca, b, out int cb);
         if (ca > 0) { o1 = a; c1 = ca; }
         if (cb > 0) { o2 = b; c2 = cb; }
     }
@@ -886,7 +884,26 @@ public static unsafe partial class MeshArena
             if (id < 0) { Unplace(s.Block, ref va); return Refuse(Refusal.Table); }
 
             GrowMirror(s, (at + nv) * stride, stride);
-            interleaved[..(nv * stride)].CopyTo(s.Mirror.AsSpan(at * stride));
+            ushort[] r0 = i0;
+            ushort[]? r1 = i1, r2 = i2;
+            var opt0 = new ushort[n0];
+            i0.AsSpan(0, n0).CopyTo(opt0);
+            ushort[]? opt1 = n1 > 0 && i1 != null ? new ushort[n1] : null;
+            if (opt1 != null) i1!.AsSpan(0, n1).CopyTo(opt1);
+            ushort[]? opt2 = n2 > 0 && i2 != null ? new ushort[n2] : null;
+            if (opt2 != null) i2!.AsSpan(0, n2).CopyTo(opt2);
+            if (MeshOpt.OptimizeVertexFetch(s.Mirror.AsSpan(at * stride, nv * stride),
+                                            interleaved[..(nv * stride)], nv, stride,
+                                            opt0,
+                                            opt1 != null ? opt1.AsSpan() : Span<ushort>.Empty,
+                                            opt2 != null ? opt2.AsSpan() : Span<ushort>.Empty))
+            {
+                r0 = opt0; r1 = opt1; r2 = opt2;
+            }
+            else
+            {
+                interleaved[..(nv * stride)].CopyTo(s.Mirror.AsSpan(at * stride));
+            }
 
             ref Range rr = ref _ranges[id];
             rr.Format = fmt; rr.Base = at; rr.NV = nv; rr.VA = va;
@@ -894,7 +911,7 @@ public static unsafe partial class MeshArena
             rr.Radius = Radius2(bmin, bmax);
             rr.Charted = true; rr.Offered = true; rr.Bake = false; rr.Keys = null;
 
-            if (!PlaceRun(i0, n0, out rr.Off0, out rr.Cnt0, out rr.IA0))
+            if (!PlaceRun(r0, n0, out rr.Off0, out rr.Cnt0, out rr.IA0))
             {
                 Unplace(s.Block, ref rr.VA);
                 cxrs_arena_book_abort_slot(_book, id);
@@ -903,8 +920,8 @@ public static unsafe partial class MeshArena
             // only now that the range is really filed: an upload of a gap nothing owns is state for no mesh
             s.Placed(at, nv);
             rr.Off1 = rr.Off2 = 0; rr.Cnt1 = rr.Cnt2 = 0;
-            if (n1 > 0 && i1 != null) PlaceRun(i1, n1, out rr.Off1, out rr.Cnt1, out rr.IA1);
-            if (n2 > 0 && i2 != null) PlaceRun(i2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
+            if (n1 > 0 && r1 != null) PlaceRun(r1, n1, out rr.Off1, out rr.Cnt1, out rr.IA1);
+            if (n2 > 0 && r2 != null) PlaceRun(r2, n2, out rr.Off2, out rr.Cnt2, out rr.IA2);
 
             cxrs_arena_book_commit_content(_book, id, key, content, nv, n0);
             LiveDelta(in rr, +1);
@@ -1374,10 +1391,11 @@ public static unsafe partial class MeshArena
         lock (_gate) return Alive(range) ? (_ranges[range].Base, _ranges[range].Off0, _ranges[range].Cnt0) : (-1, 0, 0);
     }
 
-    /// <summary>Copy one live range's LOD-0 CPU vertex mirror and index run into caller-owned scratch arrays
-    /// for offline/one-time geometry subdivision (e.g. fluid water). Returns false if the range is dead or empty.</summary>
+    /// <summary>Copy one live range's CPU vertex mirror and index run (LOD-0, or coarsest available LOD when
+    /// <paramref name="coarsestLod"/> is true) into caller-owned scratch arrays for geometry subdivision or slicing.
+    /// Returns false if the range is dead or empty.</summary>
     internal static bool CopyRangeMirror(int range, ref float[] verts, out int strideFloats, out int vertCount,
-                                         ref ushort[] indices, out int idxCount)
+                                         ref ushort[] indices, out int idxCount, bool coarsestLod = false)
     {
         strideFloats = 0;
         vertCount = 0;
@@ -1392,8 +1410,14 @@ public static unsafe partial class MeshArena
             int nv = rr.NV;
             long floatCountL = (long)nv * stride;
             long vStartL = (long)rr.Base * stride;
-            long iStartL = (long)rr.Off0 / sizeof(ushort);
+            nint idxOff = rr.Off0;
             int ic = rr.Cnt0;
+            if (coarsestLod)
+            {
+                if (rr.Cnt2 > 0) { idxOff = rr.Off2; ic = rr.Cnt2; }
+                else if (rr.Cnt1 > 0) { idxOff = rr.Off1; ic = rr.Cnt1; }
+            }
+            long iStartL = (long)idxOff / sizeof(ushort);
             if (floatCountL <= 0 || vStartL < 0 || vStartL + floatCountL > sec.Mirror.Length
                 || iStartL < 0 || iStartL + ic > _idx.Mirror.Length)
                 return false;

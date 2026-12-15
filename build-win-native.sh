@@ -48,6 +48,23 @@ if [ ! -f build/cxatlas.lib ] || [ "$(cat build/cxatlas.lib.key 2>/dev/null)" !=
   echo "$xatlas_key" > build/cxatlas.lib.key
 fi
 
+# Vendored meshoptimizer (see build.sh); /MT to match NativeAOT's static CRT.
+meshopt_srcs=(native/meshoptimizer/vcacheoptimizer.cpp native/meshoptimizer/overdrawoptimizer.cpp native/meshoptimizer/vfetchoptimizer.cpp native/meshoptimizer/simplifier.cpp native/cxmeshopt.cpp)
+meshopt_key=$( { { cl 2>&1 || true; } | sed -n '1p'; sha256sum native/meshoptimizer/meshoptimizer.h "${meshopt_srcs[@]}"; } | sha256sum | cut -d' ' -f1 )
+if [ ! -f build/cxmeshopt.lib ] || [ "$(cat build/cxmeshopt.lib.key 2>/dev/null)" != "$meshopt_key" ]; then
+  echo ">> building meshoptimizer (cxmeshopt.lib, MSVC)..."
+  mkdir -p build/meshopt_win
+  objs=()
+  for src in "${meshopt_srcs[@]}"; do
+    base=$(basename "$src" .cpp)
+    cl -nologo -c -O2 -MT -GS- -EHs-c- -GR- -DNDEBUG -DMESHOPTIMIZER_ALLOC_EXPORT "$src" -Fo"build/meshopt_win/$base.obj"
+    objs+=("build/meshopt_win/$base.obj")
+  done
+  rm -f build/cxmeshopt.lib build/cxmeshopt.lib.key
+  lib -nologo -out:build/cxmeshopt.lib "${objs[@]}"
+  echo "$meshopt_key" > build/cxmeshopt.lib.key
+fi
+
 # CX-57: the pinned audio runtime and the mixer (see build-win.sh).
 python tools/deps.py openal-src build/deps
 python tools/deps.py openal-win build/deps/win
