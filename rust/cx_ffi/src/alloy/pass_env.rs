@@ -16,7 +16,7 @@ use core::mem::size_of;
 
 use cx_core::alloy::pass::env::{
     BeamDirOut, ClosestTriOut, CoverDirStatePod, EnvMat4, EnvVec2, EnvVec3, EnvVec4, FootPod,
-    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, MapFitOut, PartBasisOut, PartFrameOut,
+    GRASS_MASK_CELLS, GRASS_PUSH_BYTES, GrassAtlasCellPod, GroundFoot, MapFitOut, PartBasisOut, PartFrameOut,
     PartGroupDesc, PartTintModeOut, PrintShapePod, PushBounds, RecSpan, SplashVelState,
     StormColorParsed, StormEvalIn, StormEvalOut, StormPaletteOut, StormSegRec, StormStrokeDef,
     SurfaceIntegrators, TRACK_CELLS, TrackRowSpanOut, TrackTagUnpacked, TrackTexelAddr,
@@ -25,7 +25,7 @@ use cx_core::alloy::pass::env::{
     beam_direction_of_light, beam_sanitize_alpha, feet_closest_point_on_tri_2d, feet_plant,
     foot_ring_next, foot_side_bucket, grass_atlas_classify, grass_blades_for_face,
     grass_border_point_in_tri_2d, grass_box_distance, grass_box_far, grass_box_visible,
-    grass_cull_bounds, grass_cull_rect_field, grass_frustum_planes, grass_hash,
+    grass_cull_bounds, grass_cull_rect_field, grass_frustum_planes, grass_ground_foot, grass_hash,
     grass_horizon_far_dist, grass_keep, grass_on_grass, grass_rnd, grass_snow_thin_share,
     grass_sphere_visible, grass_splat_bounds, grass_splat_field, grass_split_groups,
     grass_take_record_budget, halo_batch_sort_indices, halo_elements_count, halo_fade_advance,
@@ -1428,6 +1428,24 @@ pub unsafe extern "C" fn cxrs_p18_pass_env_grass_cull_bounds(
         return 0;
     }
     unsafe { *out = grass_cull_bounds(gx, gy, hx, hy) };
+    1
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cxrs_p18_pass_env_grass_ground_foot(
+    pos_ptr: *const EnvVec3,
+    pos_len: usize,
+    world: *const EnvMat4,
+    z_top: f32,
+    foot: *mut GroundFoot,
+) -> u8 {
+    if !ptr_ok(world) || !mut_ptr_ok(foot) {
+        return 0;
+    }
+    let Some(pos) = (unsafe { slice_from_raw(pos_ptr, pos_len) }) else {
+        return 0;
+    };
+    grass_ground_foot(pos, unsafe { &*world }, z_top, unsafe { &mut *foot });
     1
 }
 

@@ -423,6 +423,34 @@ fn grass_field_budgets_push_border_and_atlas() {
     assert!(!grass_on_grass(&mask, 0, 0, 7, 30));
     assert!(!grass_on_grass(&mask, -100, -100, -50, -50));
 
+    // Ground footprint: a trunk under a wide canopy leaves the canopy out, wherever the tree stands.
+    let tree = [
+        EnvVec3 { x: -0.5, y: -0.4, z: 0.0 },
+        EnvVec3 { x: 0.5, y: 0.4, z: 0.9 },
+        EnvVec3 { x: -6.0, y: -7.0, z: 5.0 },
+        EnvVec3 { x: 6.0, y: 7.0, z: 9.0 },
+        EnvVec3 { x: f32::NAN, y: 0.0, z: 0.0 },
+    ];
+    let mut at = EnvMat4 { m: [0.0; 16] };
+    at.m[0] = 1.0;
+    at.m[5] = 1.0;
+    at.m[10] = 1.0;
+    at.m[15] = 1.0;
+    at.m[12] = 100.0;
+    at.m[13] = 200.0;
+    at.m[14] = 10.0;
+    let mut foot = GroundFoot::EMPTY;
+    grass_ground_foot(&tree, &at, 11.5, &mut foot);
+    assert_eq!(foot.count, 2);
+    assert_eq!((foot.min_x, foot.max_x, foot.min_y, foot.max_y), (99.5, 100.5, 199.6, 200.4));
+    grass_ground_foot(&tree, &at, 30.0, &mut foot);
+    assert_eq!(foot.count, 6);
+    assert_eq!((foot.min_x, foot.max_x, foot.min_y, foot.max_y), (94.0, 106.0, 193.0, 207.0));
+    let mut none = GroundFoot::EMPTY;
+    grass_ground_foot(&tree, &at, 9.0, &mut none);
+    grass_ground_foot(&tree, &at, f32::NAN, &mut none);
+    assert_eq!(none, GroundFoot::EMPTY);
+
     // GrassAtlas: empty sheet, tiny sheet, synthetic blades & flowers
     let mut cells = [GrassAtlasCellPod::default(); 4];
     grass_atlas_classify(&[], 0, 0, &mut cells);

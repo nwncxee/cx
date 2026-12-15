@@ -32,6 +32,15 @@ internal struct RustP18PushBounds
     public int X0, Y0, X1, Y1;
 }
 
+/// <summary><c>GroundFoot</c>: the world XY box of the vertices an object stands on; <c>Count</c> 0 is empty.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct RustP18GroundFoot
+{
+    public float MinX, MinY, MaxX, MaxY;
+    public uint Count;
+    internal static RustP18GroundFoot Empty => new() { MinX = float.MaxValue, MinY = float.MaxValue, MaxX = float.MinValue, MaxY = float.MinValue };
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal struct RustP18RecSpan
 {
@@ -1098,6 +1107,10 @@ public static unsafe partial class RustHost
         float gx, float gy, float hx, float hy, RustP18PushBounds* outBounds);
 
     [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
+    private static extern byte cxrs_p18_pass_env_grass_ground_foot(
+        Vector3* posPtr, nuint posLen, Matrix4x4* world, float zTop, RustP18GroundFoot* foot);
+
+    [DllImport(Lib, CallingConvention = CallingConvention.Cdecl)]
     private static extern byte cxrs_p18_pass_env_grass_splat_field(
         byte* fieldPtr, nuint fieldLen, float gx, float gy, float rTex);
 
@@ -1202,6 +1215,14 @@ public static unsafe partial class RustHost
         RustP18PushBounds b = default;
         cxrs_p18_pass_env_grass_cull_bounds(gx, gy, hx, hy, &b);
         return b;
+    }
+
+    /// <summary>Grows <paramref name="foot"/> over the world XY of the vertices at or below <paramref name="zTop"/>.</summary>
+    internal static void P18EnvGrassGroundFoot(ReadOnlySpan<Vector3> pos, Matrix4x4 world, float zTop, ref RustP18GroundFoot foot)
+    {
+        fixed (Vector3* pp = pos)
+        fixed (RustP18GroundFoot* fp = &foot)
+            cxrs_p18_pass_env_grass_ground_foot(pp, (nuint)pos.Length, &world, zTop, fp);
     }
 
     internal static void P18EnvGrassSplatField(Span<byte> field, float gx, float gy, float rTex)

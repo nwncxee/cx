@@ -431,6 +431,24 @@ pub struct EnvMat4 {
     pub m: [f32; 16],
 }
 
+/// World XY box of the vertices an object stands on (`GrassField.GroundFoot`); `count == 0` is empty.
+#[cfg_attr(verus_keep_ghost, verifier::external)]
+#[repr(C)]
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct GroundFoot {
+    pub min_x: f32,
+    pub min_y: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+    pub count: u32,
+}
+
+impl GroundFoot {
+    /// The empty box `grass_ground_foot` grows from.
+    pub const EMPTY: Self =
+        Self { min_x: f32::MAX, min_y: f32::MAX, max_x: f32::MIN, max_y: f32::MIN, count: 0 };
+}
+
 /// One lightning return stroke envelope (`Weather.StrokeDef`).
 #[cfg_attr(verus_keep_ghost, verifier::external)]
 #[repr(C)]

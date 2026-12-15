@@ -217,8 +217,10 @@ internal static unsafe partial class GrassField
         float hx = 0f, hy = 0f;
         if (cullOn && !creature)
         {
-            hx = (hi.X - lo.X) * 0.5f * shrink;
-            hy = (hi.Y - lo.Y) * 0.5f * shrink;
+            hx = (hi.X - lo.X) * 0.5f;
+            hy = (hi.Y - lo.Y) * 0.5f;
+            if (GroundFoot(i, lo, hi, Grass.CullHeight.V, out Vector4 foot)) { c.X = foot.X; c.Y = foot.Y; hx = foot.Z; hy = foot.W; }
+            hx *= shrink; hy *= shrink;
             if (cap > 0f) { hx = MathF.Min(hx, cap); hy = MathF.Min(hy, cap); }
             if (!(hx > 0.01f) || !(hy > 0.01f) || hx > 500f || hy > 500f) { hx = 0f; hy = 0f; }
         }

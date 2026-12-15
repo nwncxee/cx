@@ -14,7 +14,7 @@ internal static class Grass
     internal static readonly KnobGroup G;
     internal static readonly Knob<bool> Enabled;
     internal static readonly Knob<float> Density, Far, Wind, Push, WindSpeed, Lod, LodMin, LodWidth, LodHeight, Shade,
-                                         CastWidth, PushRadius, PushExtent, CullShrink, CullMax, Edge, RootAo, GTint,
+                                         CastWidth, PushRadius, PushExtent, CullShrink, CullMax, CullHeight, Edge, RootAo, GTint,
                                          SnowThin, SnowFall, SnowLook, Backlight, Sheen,
                                          BladeDensity, Width, Clump, BladeLod;
     internal static readonly Knob<int> Style, Shadow, Tuft, GViz, HorizonPatches;
@@ -79,6 +79,8 @@ internal static class Grass
         Cull = G.Toggle("cull", "Clear grass under objects", true, Tier.ChatOnly).AllowServer();
         CullShrink = G.Slider("cullshrink", "Object footprint scale", 0f, 2f, 0.05f, 0.8f, tier: Tier.ChatOnly).AllowServer();
         CullMax = G.Slider("cullmax", "Footprint cap", 0f, 20f, 0.5f, 0f, "m", Tier.ChatOnly).AllowServer();
+        CullHeight = G.Slider("cullheight", "Footprint height", 0f, 10f, 0.25f, 1.5f, "m", Tier.ChatOnly,
+                              help: "Only the lowest part of an object, this tall from its base, clears grass: a tree clears under its trunk, not under its canopy. 0 clears under the whole object.").AllowServer();
         Tuft = G.Slider("tuft", "Blades per tuft", 1, 8, 1, 3, tier: Tier.ChatOnly).AllowServer();
         Edge = G.Slider("edge", "Edge ramp width", 0f, 4f, 0.1f, 2f, tier: Tier.ChatOnly).AllowServer();
         RootAo = G.Slider("rootao", "Root darkening", 0f, 1f, 0.05f, 0f, tier: Tier.ChatOnly).AllowServer();
