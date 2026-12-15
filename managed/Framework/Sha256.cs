@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace CX.Framework;
 
@@ -24,29 +25,116 @@ public static class Sha256
     private static readonly uint[] H0 =
         [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]; // not-an-offset: FIPS 180-4 constants
 
+    [InlineArray(8)]
+    private struct State8 { private uint _e0; }
+
+    [InlineArray(64)]
+    private struct Block64 { private byte _e0; }
+
     /// <summary>The 32-byte SHA-256 digest of <paramref name="data"/>.</summary>
     public static byte[] HashData(ReadOnlySpan<byte> data)
     {
-        uint[] h = [.. H0];
-        Span<uint> w = stackalloc uint[64];
-        int tail = data.Length % 64;
-        int padded = data.Length - tail + (tail < 56 ? 64 : 128);
-        Span<byte> last = stackalloc byte[128];
-        data[^tail..].CopyTo(last);
-        last[tail] = 0x80; // not-an-offset: the padding's leading one bit
-        BinaryPrimitives.WriteUInt64BigEndian(last.Slice(padded - data.Length + tail - 8, 8), (ulong)data.Length * 8);
-        for (int at = 0; at < padded; at += 64)
-        {
-            ReadOnlySpan<byte> block = at + 64 <= data.Length - tail ? data.Slice(at, 64) : last.Slice(at - (data.Length - tail), 64);
-            Compress(h, block, w);
-        }
         var digest = new byte[32];
-        for (int i = 0; i < 8; i++) BinaryPrimitives.WriteUInt32BigEndian(digest.AsSpan(i * 4, 4), h[i]);
+        HashData(data, digest);
         return digest;
     }
 
+    /// <summary>Writes the 32-byte SHA-256 digest of <paramref name="data"/> into <paramref name="destination"/>
+    /// without heap allocation.</summary>
+    public static void HashData(ReadOnlySpan<byte> data, Span<byte> destination)
+    {
+        if (destination.Length < 32)
+            throw new ArgumentException("SHA-256 digest requires 32 bytes.", nameof(destination));
+        Span<uint> h = stackalloc uint[8];
+        H0.CopyTo(h);
+        Span<uint> w = stackalloc uint[64];
+        int tail = data.Length % 64;
+        int full = data.Length - tail;
+        for (int at = 0; at < full; at += 64)
+            Compress(h, data.Slice(at, 64), w);
+        int padded = tail < 56 ? 64 : 128;
+        Span<byte> last = stackalloc byte[128];
+        last.Slice(0, padded).Clear();
+        if (tail > 0) data.Slice(full, tail).CopyTo(last);
+        last[tail] = 0x80; // not-an-offset: the padding's leading one bit
+        BinaryPrimitives.WriteUInt64BigEndian(last.Slice(padded - 8, 8), (ulong)data.Length * 8);
+        Compress(h, last.Slice(0, 64), w);
+        if (padded == 128) Compress(h, last.Slice(64, 64), w);
+        for (int i = 0; i < 8; i++) BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(i * 4, 4), h[i]);
+    }
+
+    /// <summary>Zero-allocation incremental SHA-256 hasher for multi-span inputs. Works identically on Linux
+    /// and Windows without loading OpenSSL.</summary>
+    public struct Streamer
+    {
+        private State8 _h;
+        private Block64 _buf;
+        private ulong _total;
+        private int _len;
+
+        public Streamer()
+        {
+            Span<uint> h = _h;
+            H0.CopyTo(h);
+        }
+
+        public static Streamer Create() => new();
+
+        public void Append(ReadOnlySpan<byte> data)
+        {
+            if (data.IsEmpty) return;
+            _total += (ulong)data.Length;
+            Span<uint> h = _h;
+            Span<byte> buf = _buf;
+            Span<uint> w = stackalloc uint[64];
+            int offset = 0;
+            if (_len > 0)
+            {
+                int take = Math.Min(64 - _len, data.Length);
+                data.Slice(0, take).CopyTo(buf.Slice(_len));
+                _len += take;
+                offset += take;
+                if (_len == 64)
+                {
+                    Compress(h, buf, w);
+                    _len = 0;
+                }
+            }
+            while (data.Length - offset >= 64)
+            {
+                Compress(h, data.Slice(offset, 64), w);
+                offset += 64;
+            }
+            int rem = data.Length - offset;
+            if (rem > 0)
+            {
+                data.Slice(offset, rem).CopyTo(buf);
+                _len = rem;
+            }
+        }
+
+        public void Finish(Span<byte> destination)
+        {
+            if (destination.Length < 32)
+                throw new ArgumentException("SHA-256 digest requires 32 bytes.", nameof(destination));
+            Span<uint> h = _h;
+            Span<byte> buf = _buf;
+            Span<uint> w = stackalloc uint[64];
+            int tail = _len;
+            int padded = tail < 56 ? 64 : 128;
+            Span<byte> last = stackalloc byte[128];
+            last.Slice(0, padded).Clear();
+            if (tail > 0) buf.Slice(0, tail).CopyTo(last);
+            last[tail] = 0x80; // not-an-offset: the padding's leading one bit
+            BinaryPrimitives.WriteUInt64BigEndian(last.Slice(padded - 8, 8), _total * 8);
+            Compress(h, last.Slice(0, 64), w);
+            if (padded == 128) Compress(h, last.Slice(64, 64), w);
+            for (int i = 0; i < 8; i++) BinaryPrimitives.WriteUInt32BigEndian(destination.Slice(i * 4, 4), h[i]);
+        }
+    }
+
     /// <summary>Fold one 64-byte <paramref name="block"/> into <paramref name="h"/>, with <paramref name="w"/> as the message schedule.</summary>
-    private static void Compress(uint[] h, ReadOnlySpan<byte> block, Span<uint> w)
+    private static void Compress(Span<uint> h, ReadOnlySpan<byte> block, Span<uint> w)
     {
         for (int t = 0; t < 16; t++) w[t] = BinaryPrimitives.ReadUInt32BigEndian(block.Slice(t * 4, 4));
         for (int t = 16; t < 64; t++)

@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -246,11 +247,21 @@ public static unsafe partial class VulkanToolchain
     /// exact UTF-8 source text.</summary>
     private static string CacheKey(string source, ShaderKind kind)
     {
-        int srcBytes = Encoding.UTF8.GetByteCount(source);
-        byte[] buf = new byte[8 + srcBytes];
-        RustHost.P16TcWriteCacheKeyHeader(CacheVersion, (uint)kind, buf);
-        Encoding.UTF8.GetBytes(source, buf.AsSpan(8));
-        return Convert.ToHexString(Sha256.HashData(buf)).ToLowerInvariant();
+        int total = 8 + Encoding.UTF8.GetByteCount(source);
+        byte[] buf = ArrayPool<byte>.Shared.Rent(total);
+        try
+        {
+            Span<byte> span = buf.AsSpan(0, total);
+            RustHost.P16TcWriteCacheKeyHeader(CacheVersion, (uint)kind, span);
+            Encoding.UTF8.GetBytes(source, span.Slice(8));
+            Span<byte> digest = stackalloc byte[32];
+            Sha256.HashData(span, digest);
+            return Convert.ToHexStringLower(digest);
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buf);
+        }
     }
 
     /// <summary>A cached module, touched so the sweep keeps it; null when there is none, or CacheFile refused the file.</summary>
