@@ -251,20 +251,25 @@ internal static unsafe class CasterGather
                 {
                     float dSq = dot(d, d);
                     offAxis = dSq > (uReach + r) * (uReach + r);
-                    offEnds = CxFaceCulls(dSq, t, r);
+                    if (offAxis) return;
+                    offEnds = CxFaceCulls(d, dSq, t, r);
+                    if (offEnds) return;
                     // the tangent cone from the light, out to its reach; a light inside the caster keeps it
-                    float dist = sqrt(dSq);
-                    if (dist <= r) rx = false;
-                    else { float k = 1.0 / (dist - r); r0 = r * dist * k; r1 = r * uReach * k; p1 = uFocus + d * (uReach / dist); }
+                    if (rx)
+                    {
+                        float dist = sqrt(dSq);
+                        if (dist <= r) rx = false;
+                        else { float k = 1.0 / (dist - r); r0 = r * dist * k; r1 = r * uReach * k; p1 = uFocus + d * (uReach / dist); }
+                    }
                 }
                 else
                 {
                     vec3 perp = d - t * uDir;
                     offAxis = dot(perp, perp) > (uReach + r) * (uReach + r);
                     offEnds = abs(t) > uAlong + r;
-                    p1 = s.xyz + uDir * max(0.0, uAlong - t);
+                    if (offAxis || offEnds) return;
+                    if (rx) p1 = s.xyz + uDir * max(0.0, uAlong - t);
                 }
-                if (offAxis || offEnds) return;
                 if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }
             }
         """ + LodPick("uFocus", "uPoint != 0", "uLodR1", "uLodR2") + """
@@ -323,19 +328,24 @@ internal static unsafe class CasterGather
                 {
                     float dSq = dot(d, d);
                     offAxis = dSq > (reach + r) * (reach + r);
-                    offEnds = CxFaceCulls(dSq, t, r);
-                    float dist = sqrt(dSq);
-                    if (dist <= r) rx = false;
-                    else { float k = 1.0 / (dist - r); r0 = r * dist * k; r1 = r * reach * k; p1 = uViewTbl[vi].a.xyz + d * (reach / dist); }
+                    if (offAxis) return;
+                    offEnds = CxFaceCulls(d, dSq, t, r);
+                    if (offEnds) return;
+                    if (rx)
+                    {
+                        float dist = sqrt(dSq);
+                        if (dist <= r) rx = false;
+                        else { float k = 1.0 / (dist - r); r0 = r * dist * k; r1 = r * reach * k; p1 = uViewTbl[vi].a.xyz + d * (reach / dist); }
+                    }
                 }
                 else
                 {
                     vec3 perp = d - t * dir;
                     offAxis = dot(perp, perp) > (reach + r) * (reach + r);
                     offEnds = abs(t) > uViewTbl[vi].b.w + r;
-                    p1 = s.xyz + dir * max(0.0, uViewTbl[vi].b.w - t);
+                    if (offAxis || offEnds) return;
+                    if (rx) p1 = s.xyz + dir * max(0.0, uViewTbl[vi].b.w - t);
                 }
-                if (offAxis || offEnds) return;
                 if (rx && CxShadowMisses(s.xyz, r0, p1, r1)) { atomicAdd(uCnt[uGroups], 1u); return; }
             }
         """ + LodPick("uViewTbl[vi].a.xyz", "vc.y != 0.0", "uViewTbl[vi].d.x", "uViewTbl[vi].d.y") + """

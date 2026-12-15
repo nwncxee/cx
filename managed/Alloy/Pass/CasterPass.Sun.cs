@@ -252,23 +252,17 @@ public sealed unsafe partial class CasterPass
             // a mover shadow that blinks for a frame, never one that lies.
             if (!combined)
             {
-                bool hasDyn = false;
-                for (int q = 0; q < _dMoverCount && !hasDyn; q++)
-                {
-                    int m = _dMoverIdx[q];
-                    hasDyn = InFit(_liveCx[m] - c.X, _liveCy[m] - c.Y, _liveCz[m] - c.Z,
-                                   _liveR[m], dir, radius, radius + margin);
-                }
+                bool hasDyn = grass || AnyInFit(_dMoverIdx, _dMoverCount, c, dir, radius, margin);
                 // #336: the layer's content is the dynamic SET, which changes on an EVENT in the fit -- a
                 // mover, a membership flip, a ghost -- and on a fit matrix it was not baked under. A held-
                 // still caster keeps the layer SAMPLED, not re-baked. Grass casts here (wind sway), throttled
                 // to every 4th frame when grass is the only dynamic trigger on the cascade.
-                hasDyn |= grass;
                 if (!hasDyn || !_sunBaked[i]) _sunDynValid[i] = false;
                 else
                 {
                     bool sameFit = !invalidate && !_rxForce && _sunDynValid[i] && _sunDynVp[i] == vp;
-                    bool noEvent = sameFit && _dynEvents && !EventInFit(c, dir, radius, margin);
+                    // Same fit, same event spheres: staticEvt already tested all ghosts and _sMoverIdx.
+                    bool noEvent = sameFit && _dynEvents && !staticEvt && !MovingEventInFit(c, dir, radius, margin);
                     if (noEvent && (!grass || (_frameSeq & 3) != 0))
                     { SunDynMask[i] = 1f; if (grass) _sunDynSkipped++; }
                     // The cadence ladder: a far cascade's dynamic layer holds one frame under the same fit

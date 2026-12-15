@@ -696,7 +696,7 @@ public sealed unsafe partial class CasterPass
         public readonly MoverSphere[] Dyn = new MoverSphere[MaxCasters];
         public int DynCount;
 
-        /// <summary>Coarse event-mover spheres for <see cref="EventFaceMask"/> and <see cref="EventInFit"/>.</summary>
+        /// <summary>Coarse event-mover spheres for <see cref="EventFaceMask"/> and <see cref="MovingEventInFit"/>.</summary>
         public readonly MoverSphere[] Ev = new MoverSphere[MaxCasters];
         public int EvCount;
 
