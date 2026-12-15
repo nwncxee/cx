@@ -237,49 +237,50 @@ internal static unsafe partial class LutPass
         LutAreaRule? tableWildcard,
         out bool invalidEnforcedName)
     {
-        invalidEnforcedName = false;
-        float defStrength = Math.Clamp(knobStrength, 0f, 1f);
-        float defFade = Math.Clamp(knobFade, 0f, 10f);
+        float defStrength = float.IsFinite(knobStrength) ? Math.Clamp(knobStrength, 0f, 1f) : 0f;
+        float defFade = float.IsFinite(knobFade) ? Math.Clamp(knobFade, 0f, 10f) : 0f;
+        bool knobIsNone = LutFormat.IsNone(knobName);
+        string cleanKnob = knobIsNone ? "" : LutFormat.SanitizeResRef(knobName);
 
-        if (!enabled)
-            return new("", 0f, defFade, "disabled", null);
+        RustLutPolicyChoice choice = RustHost.P18PassLightLutPolicySelect(
+            enabled,
+            policyAreaRule.HasValue, policyAreaRule is { ResRef.Length: > 0 },
+            knobEnforced, knobIsNone, cleanKnob.Length > 0,
+            tableAreaRule.HasValue, tableAreaRule is { ResRef.Length: > 0 },
+            tableWildcard.HasValue, tableWildcard is { ResRef.Length: > 0 });
+        invalidEnforcedName = choice.InvalidEnforced != 0;
 
-        if (policyAreaRule is { } pr)
+        switch (choice.SourceCode)
         {
-            string key = LutPolicy.AreaPolicyKey(areaResRef);
-            return new(pr.ResRef, pr.Strength ?? defStrength, pr.Fade ?? defFade,
-                       pr.ResRef.Length == 0 ? "policy:area(none)" : "policy:area", key);
-        }
-
-        if (knobEnforced)
-        {
-            if (LutFormat.IsNone(knobName))
-                return new("", 0f, defFade, "policy:global(none)", "lut.name");
-            string clean = LutFormat.SanitizeResRef(knobName);
-            if (clean.Length == 0)
+            case 0: return new("", 0f, defFade, "disabled", null);
+            case 1:
+            case 2:
             {
-                invalidEnforcedName = true;
-                return new("", 0f, defFade, "policy:global(invalid)", "lut.name");
+                LutAreaRule pr = policyAreaRule!.Value;
+                return new(pr.ResRef, pr.Strength ?? defStrength, pr.Fade ?? defFade,
+                           choice.SourceCode == 2 ? "policy:area(none)" : "policy:area",
+                           LutPolicy.AreaPolicyKey(areaResRef));
             }
-            return new(clean, defStrength, defFade, "policy:global", "lut.name");
+            case 3: return new(cleanKnob, defStrength, defFade, "policy:global", "lut.name");
+            case 4: return new("", 0f, defFade, "policy:global(none)", "lut.name");
+            case 5: return new("", 0f, defFade, "policy:global(invalid)", "lut.name");
+            case 6:
+            case 7:
+            {
+                LutAreaRule tr = tableAreaRule!.Value;
+                return new(tr.ResRef, tr.Strength ?? defStrength, tr.Fade ?? defFade,
+                           choice.SourceCode == 7 ? "cx_lut.2da:area(none)" : "cx_lut.2da:area", null);
+            }
+            case 8:
+            case 9:
+            {
+                LutAreaRule wr = tableWildcard!.Value;
+                return new(wr.ResRef, wr.Strength ?? defStrength, wr.Fade ?? defFade,
+                           choice.SourceCode == 9 ? "cx_lut.2da:*(none)" : "cx_lut.2da:*", null);
+            }
+            case 10: return new(cleanKnob, defStrength, defFade, "player", null);
+            default: return new("", 0f, defFade, "none", null);
         }
-
-        if (tableAreaRule is { } tr)
-            return new(tr.ResRef, tr.Strength ?? defStrength, tr.Fade ?? defFade,
-                       tr.ResRef.Length == 0 ? "cx_lut.2da:area(none)" : "cx_lut.2da:area", null);
-
-        if (tableWildcard is { } wr)
-            return new(wr.ResRef, wr.Strength ?? defStrength, wr.Fade ?? defFade,
-                       wr.ResRef.Length == 0 ? "cx_lut.2da:*(none)" : "cx_lut.2da:*", null);
-
-        if (!LutFormat.IsNone(knobName))
-        {
-            string clean = LutFormat.SanitizeResRef(knobName);
-            if (clean.Length > 0)
-                return new(clean, defStrength, defFade, "player", null);
-        }
-
-        return new("", 0f, defFade, "none", null);
     }
 
     /// <summary>Load a LUT cube from the NWN resource chain by resref, trying <c>.txt</c> (<c>.cube</c>) then <c>.tga</c>.
@@ -317,109 +318,56 @@ internal static unsafe partial class LutPass
     internal static void StepFade(ref LutFadeState f, LutCube? wantCube, float wantStrength, float fadeSec, double nowSec,
                                   out LutCube? curCube, out float curW, out LutCube? prevCube, out float prevW)
     {
-        float clampedStrength = wantCube != null ? Math.Clamp(wantStrength, 0f, 1f) : 0f;
-        float clampedFade = Math.Clamp(fadeSec, 0f, 10f);
-
-        // Evaluate weights at the current moment before checking for a target change.
-        float evalT = f.Duration <= 0f ? 1f : SmoothStep(f.Elapsed / f.Duration);
-        float nowCurW = f.CurCube != null ? f.CurStartW + (f.CurTargetW - f.CurStartW) * evalT : 0f;
-        float nowPrevW = f.PrevCube != null ? f.PrevStartW * (1f - evalT) : 0f;
-
-        bool targetChanged = !f.HasTarget
-            || !ReferenceEquals(wantCube, f.LastWantCube)
-            || MathF.Abs(clampedStrength - f.LastWantStrength) > 1e-5f;
-
-        if (targetChanged)
+        LutCube? slot1 = null, slot2 = null, slot3 = null, slot4 = null;
+        ulong IdOf(LutCube? c)
         {
-            bool first = !f.HasTarget;
-            f.HasTarget = true;
-            f.LastWantCube = wantCube;
-            f.LastWantStrength = clampedStrength;
-
-            if (first || clampedFade <= 0f)
-            {
-                f.PrevCube = null;
-                f.PrevStartW = 0f;
-                f.CurCube = wantCube;
-                f.CurStartW = clampedStrength;
-                f.CurTargetW = clampedStrength;
-                f.Elapsed = 0f;
-                f.Duration = 0f;
-            }
-            else if (ReferenceEquals(wantCube, f.CurCube))
-            {
-                f.PrevStartW = nowPrevW;
-                if (nowPrevW <= 1e-5f) f.PrevCube = null;
-                f.CurStartW = nowCurW;
-                f.CurTargetW = clampedStrength;
-                f.Elapsed = 0f;
-                f.Duration = clampedFade;
-            }
-            else if (wantCube != null && ReferenceEquals(wantCube, f.PrevCube))
-            {
-                // Seamless reversal mid-crossfade back toward the outgoing LUT.
-                LutCube? oldCur = f.CurCube;
-                f.CurCube = f.PrevCube;
-                f.CurStartW = nowPrevW;
-                f.CurTargetW = clampedStrength;
-                f.PrevCube = nowCurW > 1e-5f ? oldCur : null;
-                f.PrevStartW = f.PrevCube != null ? nowCurW : 0f;
-                f.Elapsed = 0f;
-                f.Duration = clampedFade;
-            }
-            else
-            {
-                if (f.CurCube != null && nowCurW >= nowPrevW && nowCurW > 1e-5f)
-                {
-                    f.PrevCube = f.CurCube;
-                    f.PrevStartW = nowCurW;
-                }
-                else if (f.PrevCube != null && nowPrevW > 1e-5f)
-                {
-                    f.PrevStartW = nowPrevW;
-                }
-                else
-                {
-                    f.PrevCube = null;
-                    f.PrevStartW = 0f;
-                }
-                f.CurCube = wantCube;
-                f.CurStartW = 0f;
-                f.CurTargetW = clampedStrength;
-                f.Elapsed = 0f;
-                f.Duration = clampedFade;
-            }
+            if (c == null) return 0;
+            if (ReferenceEquals(c, slot1)) return 1;
+            if (ReferenceEquals(c, slot2)) return 2;
+            if (ReferenceEquals(c, slot3)) return 3;
+            if (ReferenceEquals(c, slot4)) return 4;
+            if (slot1 == null) { slot1 = c; return 1; }
+            if (slot2 == null) { slot2 = c; return 2; }
+            if (slot3 == null) { slot3 = c; return 3; }
+            slot4 = c; return 4;
         }
+        LutCube? CubeOf(ulong id) => id switch { 1 => slot1, 2 => slot2, 3 => slot3, 4 => slot4, _ => null };
 
-        if (f.HasTime && f.Duration > 0f)
+        var pod = new RustLutFadeStatePod
         {
-            double dt = Math.Clamp(nowSec - f.LastSec, 0.0, MaxStepDt);
-            f.Elapsed = MathF.Min(f.Elapsed + (float)dt, f.Duration);
-        }
-        f.LastSec = nowSec;
-        f.HasTime = true;
+            CurId = IdOf(f.CurCube),
+            PrevId = IdOf(f.PrevCube),
+            LastWantId = IdOf(f.LastWantCube),
+            LastSec = f.LastSec,
+            CurStartW = f.CurStartW,
+            CurTargetW = f.CurTargetW,
+            PrevStartW = f.PrevStartW,
+            LastWantStrength = f.LastWantStrength,
+            Elapsed = f.Elapsed,
+            Duration = f.Duration,
+            HasTarget = f.HasTarget ? (byte)1 : (byte)0,
+            HasTime = f.HasTime ? (byte)1 : (byte)0,
+        };
+        ulong wantId = IdOf(wantCube);
+        RustLutFadeStepOut step = RustHost.P18PassLightLutStepFade(ref pod, wantId, wantStrength, fadeSec, nowSec);
 
-        float t = f.Duration <= 0f ? 1f : SmoothStep(f.Elapsed / f.Duration);
-        curW = f.CurCube != null ? f.CurStartW + (f.CurTargetW - f.CurStartW) * t : 0f;
-        prevW = f.PrevCube != null ? f.PrevStartW * (1f - t) : 0f;
+        f.CurCube = CubeOf(pod.CurId);
+        f.PrevCube = CubeOf(pod.PrevId);
+        f.LastWantCube = CubeOf(pod.LastWantId);
+        f.LastSec = pod.LastSec;
+        f.CurStartW = pod.CurStartW;
+        f.CurTargetW = pod.CurTargetW;
+        f.PrevStartW = pod.PrevStartW;
+        f.LastWantStrength = pod.LastWantStrength;
+        f.Elapsed = pod.Elapsed;
+        f.Duration = pod.Duration;
+        f.HasTarget = pod.HasTarget != 0;
+        f.HasTime = pod.HasTime != 0;
 
-        // Defensive clamp so total LUT weight never exceeds 1.
-        float sum = curW + prevW;
-        if (sum > 1f) { float inv = 1f / sum; curW *= inv; prevW *= inv; }
-
-        curCube = curW > 1e-5f ? f.CurCube : null;
-        prevCube = prevW > 1e-5f ? f.PrevCube : null;
-        if (curCube == null) curW = 0f;
-        if (prevCube == null) prevW = 0f;
-
-        if (t >= 1f)
-        {
-            f.PrevCube = null;
-            f.PrevStartW = 0f;
-            f.CurStartW = f.CurTargetW;
-            f.Duration = 0f;
-            f.Elapsed = 0f;
-        }
+        curCube = CubeOf(step.CurId);
+        curW = step.CurW;
+        prevCube = CubeOf(step.PrevId);
+        prevW = step.PrevW;
     }
 
     /// <summary>Vulkan render thread: uploads any newly active 3D LUT and returns this frame's resolve bindings.
@@ -583,11 +531,5 @@ internal static unsafe partial class LutPass
         int n = 0;
         while (n < raw.Length && raw[n] != 0) n++;
         return n == 0 ? "" : Encoding.ASCII.GetString(raw[..n]).Trim().ToLowerInvariant();
-    }
-
-    private static float SmoothStep(float x)
-    {
-        float t = Math.Clamp(x, 0f, 1f);
-        return t * t * (3f - 2f * t);
     }
 }

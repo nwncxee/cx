@@ -93,55 +93,30 @@ internal static unsafe partial class Weather
     /// <see cref="SnowAngle"/> changes.</summary>
     private sealed class CoverDirState
     {
-        public Vector3 SnowDir, RainDir;
-        public Vector2 SnowHoriz;
-        public float SnowTilt;
-        public bool HasSnow, HasRain;
+        public RustP18CoverDirState Pod;
     }
     private static CoverDirState _coverDir = new();
-    private const float SnowDirCosTol = 0.9659258f;   // cos 15° horizontal azimuth deadband
-    private const float RainDirCosTol = 0.9996573f;   // cos 1.5° fall vector deadband
 
-    private static void ResetCoverDir() { _coverDir.HasSnow = false; _coverDir.HasRain = false; }
+    private static void ResetCoverDir() { _coverDir.Pod.HasSnow = 0; _coverDir.Pod.HasRain = 0; }
 
     /// <summary>The cover map's bake direction: rain's wind-leaning fall vector, but a fixed small tilt into
     /// the wind while snow falls or lies -- the leaning vector snowed the lee side of every wall and left the
     /// windward roof edge bare. Settled snow sits near where the sky is overhead; the tilt is the reach under
     /// an eave.</summary>
-    internal static Vector3 CoverDir
-    {
-        get
-        {
-            CoverDirState c = _coverDir;
-            if (!(CurrentKind == Kind.Snow || (CurrentKind == Kind.None && _snow > 0f)))
-            {
-                if (!c.HasRain || Vector3.Dot(_fall, c.RainDir) < RainDirCosTol) { c.RainDir = _fall; c.HasRain = true; }
-                return c.RainDir;
-            }
-            Vector2 h = new(_fall.X, _fall.Y);
-            h = h.LengthSquared() < 1e-6f ? Vector2.UnitX : Vector2.Normalize(h);
-            float tilt = SnowAngle.V;
-            if (!c.HasSnow || MathF.Abs(tilt - c.SnowTilt) > 0.01f || Vector2.Dot(h, c.SnowHoriz) < SnowDirCosTol)
-            {
-                float a = tilt * MathF.PI / 180f;
-                c.SnowHoriz = h; c.SnowTilt = tilt; c.HasSnow = true;
-                c.SnowDir = new Vector3(h.X * MathF.Sin(a), h.Y * MathF.Sin(a), -MathF.Cos(a));
-            }
-            return c.SnowDir;
-        }
-    }
+    internal static Vector3 CoverDir => RustHost.P18EnvWeatherCoverDirUpdate(
+        CurrentKind == Kind.Snow || (CurrentKind == Kind.None && _snow > 0f),
+        _fall, SnowAngle.V, ref _coverDir.Pod);
 
     private static void Tick(Vector2 wind)
     {
         long now = Stopwatch.GetTimestamp();
         float dt = _ticks == 0 ? 0f : MathF.Min((float)(now - _ticks) / Stopwatch.Frequency, 0.1f);
         _ticks = now;
-        Vector3 f = new(wind.X * WindLean.V, wind.Y * WindLean.V, -1f);
-        _fall = Vector3.Normalize(f);
+        _fall = RustHost.P18EnvWeatherComputeFall(wind, WindLean.V);
         float speed = CurrentKind == Kind.Snow ? SnowSpeed.V : RainSpeed.V;
-        double wrap = PhaseWrap;
-        _phase = (_phase + dt * speed) % wrap;
-        _wobble = (_wobble + dt) % WobbleWrap;
+        RustP18WeatherPhaseOut stepped = RustHost.P18EnvWeatherStepPhase(_phase, _wobble, dt, speed);
+        _phase = stepped.Phase;
+        _wobble = stepped.Wobble;
         SplashTick(dt);
     }
 
@@ -160,11 +135,11 @@ internal static unsafe partial class Weather
 
     /// <summary>Where the fall, the drips and the crowns draw under <paramref name="fsr"/> or <paramref name="taa"/>: after
     /// the resolve that would otherwise smear them over the ground, or in the scene when neither runs.</summary>
-    internal static Site DrawsWhere(bool fsr, bool taa) => fsr ? Site.AfterUpscale : taa ? Site.AfterTaa : Site.Scene;
+    internal static Site DrawsWhere(bool fsr, bool taa) => (Site)RustHost.P18EnvWeatherDrawsWhere(fsr, taa);
 
     /// <summary>Whether the frame records rain's own motion: only when TAA resolves a frame the rain was drawn into, which
     /// is the session its after-the-resolve pipeline was refused (<paramref name="late"/> false).</summary>
-    internal static bool MotionWanted(bool fsr, bool taa, bool late) => taa && !fsr && !late;
+    internal static bool MotionWanted(bool fsr, bool taa, bool late) => RustHost.P18EnvWeatherMotionWanted(fsr, taa, late);
 
     internal static void ContextLost() => MapLost();
     internal static void ResetPeriod() => _drawn = 0;

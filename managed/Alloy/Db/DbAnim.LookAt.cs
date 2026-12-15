@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -62,9 +63,10 @@ public static unsafe partial class DbAnim
         s.Target = target;
         s.Head = head;
         s.TargetPart = at;
-        s.YawLimit = MathF.Min(MathF.Abs(yawLimitDeg), LimitMax);
-        s.PitchLimit = MathF.Min(MathF.Abs(pitchLimitDeg), LimitMax);
-        s.MaxDist = MathF.Abs(maxDistance);
+        RustP18LookAtLimits lim = RustHost.P18DbAnimLookAtLimits(yawLimitDeg, pitchLimitDeg, maxDistance);
+        s.YawLimit = lim.YawLimit;
+        s.PitchLimit = lim.PitchLimit;
+        s.MaxDist = lim.MaxDist;
         // a new look starts from the head as it is now, and a look begun while one is fading picks up there
         if (!s.Active || s.Ending) s.Rot = SceneDb.PartRot[head];
         s.Active = true;
@@ -91,11 +93,12 @@ public static unsafe partial class DbAnim
         int i = obj.Index;
         ref LookAtState s = ref _lookAt[i];
         if (!s.Active) return true;
-        float ease = Math.Clamp(dt / LookEase, 0f, 1f);
+        float ease = RustHost.P18DbAnimLookAtEase(dt);
         if (s.Ending)
         {
-            s.Weight -= ease;
-            if (s.Weight <= 0f || (uint)s.Head >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(s.Head))
+            RustP18LookAtFadeOut f = RustHost.P18DbAnimLookAtFadeStep(s.Weight, dt);
+            s.Weight = f.Weight;
+            if (f.Finished != 0 || (uint)s.Head >= (uint)SceneDb.MaxParts || !SceneDb.Parts.LiveAt(s.Head))
             { s.Active = false; s.Ending = false; Moved(i); return true; }
             SceneDb.PartRot[s.Head] = Slerp(SceneDb.PartRot[s.Head], s.Rot, s.Weight);
             SceneDb.TouchPart(s.Head, Dirty.Anim);
@@ -123,12 +126,7 @@ public static unsafe partial class DbAnim
             Vector3 at = Vector3.Transform(Translation(SceneDb.PartWorld[s.TargetPart]), upInv);
             if (!Angles(at - SceneDb.PartPos[head], out yaw, out pitch)) return true;
         }
-        yaw = Math.Clamp(yaw, -s.YawLimit, s.YawLimit);
-        pitch = Math.Clamp(pitch, -s.PitchLimit, s.PitchLimit);
-
-        CX.Engine.Quat q = BehaviorMath.Mul(BehaviorMath.YawPitchRoll(yaw, 0f, 0f),
-                                            BehaviorMath.YawPitchRoll(0f, pitch, 0f));
-        s.Rot = Slerp(s.Rot, new Quaternion(q.X, q.Y, q.Z, q.W), ease);
+        s.Rot = RustHost.P18DbAnimLookAtStepRot(s.Rot, yaw, pitch, s.YawLimit, s.PitchLimit, ease);
         SceneDb.PartRot[head] = s.Rot;
         SceneDb.TouchPart(head, Dirty.Anim);
         Moved(i);
@@ -144,13 +142,7 @@ public static unsafe partial class DbAnim
 
     /// <summary>Yaw (0 faces +Y, the engine's convention throughout) and pitch (the elevation) of a direction, in degrees.</summary>
     private static bool Angles(Vector3 d, out float yaw, out float pitch)
-    {
-        yaw = pitch = 0f;
-        if (d.Length() < 1e-4f) return false;
-        yaw = MathF.Atan2(-d.X, d.Y) * (180f / MathF.PI);
-        pitch = MathF.Atan2(d.Z, MathF.Sqrt(d.X * d.X + d.Y * d.Y)) * (180f / MathF.PI);
-        return true;
-    }
+        => RustHost.P18DbAnimLookAtAngles(d, out yaw, out pitch);
 
     /// <summary>Head tracking's measure (<c>HeadTrackService</c>, which in DB mode has no
     /// <c>LookAtAnimation::Control</c> to chain): a world direction's yaw and pitch in the frame the step

@@ -558,39 +558,27 @@ public sealed unsafe partial class CasterPass
     private static void Admit(int live, int slot, bool skinned, bool appeared, bool recMoved, bool dangly,
                               bool creature)
     {
-        // A rig-POSED dangly is not a creature's skin: its own measured verdict (dangly) decides. Here, so
-        // both Collect and Refresh agree.
-        if (AlloyRenderer.SlotIsDangly(slot)) skinned = false;
-        bool mover = true;
-        if (skinned) _mvBone++;
-        else if (appeared) { _mvAppear++; FrameZones.Count(FrameZones.Ev.Appeared); }
-        else if (recMoved) { _mvMatrix++; _mvMatrixR += _liveR[live]; if (_liveR[live] > _mvMatrixRMax) { _mvMatrixRMax = _liveR[live]; _mvMatrixRMaxSlot = slot; } }
-        else if (dangly) _mvDangly++;
-        else mover = false;
-        if (mover) { _moverIdx[_moverCount++] = live; MoverFrames++; }
-        // #336: _dynStamp is the frame the caster last MOVED; it stays dynamic for _dynHold frames after.
-        // MoveHits distinguishes continuously animated props (which saturate at 2) from newly-loaded static
-        // casters so off-cadence frames under DbAnim.Rate or flat keyframes keep a 180-frame hold without
-        // blocking HeldStill for LightmapBake.
-        bool moving = skinned || dangly || recMoved;
-        int last = _dynStamp[slot];
-        int prevHold = _dynHold > 0 && _held.MoveHits[slot] >= 2 ? Math.Max(_dynHold, 180) : _dynHold;
-        // the same rule as dyn below, or a creature part with a stale stamp reads as a set flip EVERY frame:
-        // run 19 re-baked 4.8 static cube slots a frame off those events (shadows GPU 7.9 ms, 47 fps)
-        bool wasDyn = !appeared && (creature || _frameSeq - 1 - last <= prevHold);
-        if (appeared || !wasDyn) _held.MoveHits[slot] = 0;
-        if (moving)
+        RustCasterAdmitOut res = RustHost.P18PassLightCasterAdmitClassify(
+            AlloyRenderer.SlotIsDangly(slot), skinned, appeared, recMoved, dangly, creature,
+            _frameSeq, _dynHold, _dynStamp[slot], _held.MoveHits[slot]);
+        switch (res.MoverReason)
         {
-            _dynStamp[slot] = _frameSeq;
-            last = _frameSeq;
-            if (_held.MoveHits[slot] < 2) _held.MoveHits[slot]++;
+            case 1: _mvBone++; break;
+            case 2: _mvAppear++; FrameZones.Count(FrameZones.Ev.Appeared); break;
+            case 3:
+                _mvMatrix++; _mvMatrixR += _liveR[live];
+                if (_liveR[live] > _mvMatrixRMax) { _mvMatrixRMax = _liveR[live]; _mvMatrixRMaxSlot = slot; }
+                break;
+            case 4: _mvDangly++; break;
         }
-        int hold = _dynHold > 0 && _held.MoveHits[slot] >= 2 ? Math.Max(_dynHold, 180) : _dynHold;
-        bool dyn = creature || _frameSeq - last <= hold;
+        if (res.Mover != 0) { _moverIdx[_moverCount++] = live; MoverFrames++; }
+        _dynStamp[slot] = res.NewDynStamp;
+        _held.MoveHits[slot] = res.NewMoveHits;
+        bool dyn = res.DynNow != 0;
         _liveDyn[live] = dyn;
         if (dyn) _dMoverIdx[_dMoverCount++] = live;
-        if (dyn && !moving && !creature && _held.MoveHits[slot] < 2) _held.N++;
-        if (appeared || dyn != wasDyn) { _sMoverIdx[_sMoverCount++] = live; if (!appeared) FrameZones.Count(FrameZones.Ev.DynFlip); }
+        if (res.HeldStill != 0) _held.N++;
+        if (res.StaticEvent != 0) { _sMoverIdx[_sMoverCount++] = live; if (!appeared) FrameZones.Count(FrameZones.Ev.DynFlip); }
         _liveStamp[slot] = _frameSeq;
     }
 

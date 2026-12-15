@@ -21,7 +21,7 @@ public static unsafe partial class DbAnim
         // A handler may play an animation, whose eviction announces a `done` to the same handler, which plays
         // another... The engine has that shape too and answers it with a stack overflow; a named refusal is
         // the better answer, and 16 is far past anything content does on purpose.
-        if (_eventDepth >= MaxEventDepth)
+        if (!RustHost.P18DbAnimEventDepthOk(_eventDepth))
         {
             _events.Storms++;
             if (!_events.StormSaid)
@@ -103,49 +103,17 @@ public static unsafe partial class DbAnim
     private static bool FireEvents(DbId obj, AnimDef anim, float from, float to, bool reverse)
     {
         AnimEvent[] ev = anim.Events;
-        if (ev.Length == 0) return true;
+        int n = ev.Length;
+        if (n == 0) return true;
         AnimNames? names = Names(anim);
         if (names == null) return true;
-        if (!reverse)
+        Span<float> times = n <= 64 ? stackalloc float[n] : new float[n];
+        Span<uint> hits = n <= 64 ? stackalloc uint[n] : new uint[n];
+        for (int i = 0; i < n; i++) times[i] = ev[i].Time;
+        int fired = RustHost.P18DbAnimEventCollectWindow(times, from, to, reverse, hits);
+        for (int k = 0; k < fired; k++)
         {
-            if (from > to)
-            {
-                // The wrap, as the engine's tail recursion does it: the tail of the cycle, then the head.
-                if (!FireWindow(obj, ev, names, from, Far, false)) return false;
-                from = Near;
-            }
-            return FireWindow(obj, ev, names, from, to, false);
-        }
-        if (from < to)
-        {
-            if (!FireWindow(obj, ev, names, from, Near, true)) return false;
-            from = Far;
-        }
-        return FireWindow(obj, ev, names, from, to, true);
-    }
-
-    /// <summary>The engine's "past either end" sentinels, used verbatim so a wrapped window splits at the same
-    /// places.</summary>
-    private const float Far = 1e9f, Near = -1e9f;
-
-    private static bool FireWindow(DbId obj, AnimEvent[] ev, AnimNames names, float from, float to, bool reverse)
-    {
-        if (!reverse)
-        {
-            for (int i = 0; i < ev.Length; i++)
-            {
-                float at = ev[i].Time;
-                if (!(at <= to && from < at)) continue;
-                EventFire(obj, names.Event(i), 0);
-                if (!SceneDb.Objects.Valid(obj)) return false;
-            }
-            return true;
-        }
-        for (int i = ev.Length - 1; i >= 0; i--)
-        {
-            float at = ev[i].Time;
-            if (!(to <= at && at < from)) continue;
-            EventFire(obj, names.Event(i), 0);
+            EventFire(obj, names.Event((int)hits[k]), 0);
             if (!SceneDb.Objects.Valid(obj)) return false;
         }
         return true;

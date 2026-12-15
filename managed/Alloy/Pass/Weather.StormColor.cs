@@ -377,27 +377,9 @@ internal static unsafe partial class Weather
     /// (or CX's natural electric blue-white -> indigo default when untinted).</summary>
     internal static void DeriveLightningPalette(bool hasTint, Vector3 tintLinear, bool snow, out Vector3 peakCol, out Vector3 tailCol)
     {
-        if (!hasTint)
-        {
-            peakCol = snow ? new Vector3(0.84f, 0.94f, 1.0f) : new Vector3(0.88f, 0.93f, 1.0f);
-            tailCol = snow ? new Vector3(0.42f, 0.68f, 1.0f) : new Vector3(0.40f, 0.56f, 1.0f);
-            return;
-        }
-        Vector3 clamped = Vector3.Max(tintLinear, Vector3.Zero);
-        float maxC = MathF.Max(clamped.X, MathF.Max(clamped.Y, clamped.Z));
-        if (maxC <= 1e-4f)
-        {
-            peakCol = new Vector3(0.88f, 0.93f, 1.0f);
-            tailCol = new Vector3(0.40f, 0.56f, 1.0f);
-            return;
-        }
-        Vector3 pure = clamped / maxC;
-        // Peak: incandescent hot-shifted toward white while clearly expressing the authored hue.
-        peakCol = Vector3.Lerp(pure, Vector3.One, 0.38f);
-        // Tail & halo: deeply saturated pure hue for rich colored backlit clouds and plasma corona.
-        Vector3 deep = new(MathF.Pow(pure.X, 1.35f), MathF.Pow(pure.Y, 1.35f), MathF.Pow(pure.Z, 1.35f));
-        float dMax = MathF.Max(deep.X, MathF.Max(deep.Y, deep.Z));
-        tailCol = dMax > 1e-4f ? deep / dMax : pure;
+        RustP18StormPaletteOut pal = RustHost.P18EnvStormDerivePalette(hasTint, tintLinear, snow);
+        peakCol = pal.Peak;
+        tailCol = pal.Tail;
     }
 
     /// <summary>Extracts a chromatic lightning tint (in linear space) and primary texture resref from a parsed
@@ -469,71 +451,9 @@ internal static unsafe partial class Weather
     /// <summary>Parses a user/server <c>weather.stormcolor</c> string (<c>auto</c>, named preset, <c>#RRGGBB</c>,
     /// <c>#RGB</c>, or <c>r,g,b</c>) into linear RGB. Returns false for <c>auto</c>/empty/invalid.</summary>
     internal static bool TryParseStormColor(string? text, out Vector3 linearRgb)
-    {
-        linearRgb = default;
-        if (string.IsNullOrWhiteSpace(text)) return false;
-        string s = text.Trim();
-        if (s.Equals("auto", StringComparison.OrdinalIgnoreCase) || s.Equals("default", StringComparison.OrdinalIgnoreCase))
-            return false;
+        => RustHost.P18EnvStormTryParseColor(text, out linearRgb);
 
-        // Named atmospheric presets (display sRGB)
-        Vector3? named = s.ToLowerInvariant() switch
-        {
-            "blue" => new Vector3(0.45f, 0.68f, 1.0f),
-            "cyan" or "ice" or "teal" => new Vector3(0.30f, 0.92f, 1.0f),
-            "red" or "crimson" or "blood" => new Vector3(1.0f, 0.18f, 0.12f),
-            "orange" or "fire" => new Vector3(1.0f, 0.48f, 0.12f),
-            "gold" or "amber" or "yellow" => new Vector3(1.0f, 0.80f, 0.22f),
-            "green" or "fel" or "emerald" or "acid" => new Vector3(0.22f, 1.0f, 0.34f),
-            "purple" or "violet" or "shadow" => new Vector3(0.68f, 0.28f, 1.0f),
-            "magenta" or "pink" => new Vector3(1.0f, 0.25f, 0.82f),
-            "white" => new Vector3(1.0f, 1.0f, 1.0f),
-            _ => null,
-        };
-        if (named is { } nc) { linearRgb = ToLinear(nc); return true; }
-
-        // Hex (#RRGGBB, RRGGBB, #RGB)
-        string hex = s.StartsWith('#') ? s[1..] : s;
-        if (hex.Length == 6 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb24))
-        {
-            Vector3 disp = new(((rgb24 >> 16) & 0xFF) / 255f, ((rgb24 >> 8) & 0xFF) / 255f, (rgb24 & 0xFF) / 255f);
-            if (MathF.Max(disp.X, MathF.Max(disp.Y, disp.Z)) <= 0.01f) return false;
-            linearRgb = ToLinear(disp);
-            return true;
-        }
-        if (hex.Length == 3 && uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb12))
-        {
-            Vector3 disp = new(((rgb12 >> 8) & 0xF) / 15f, ((rgb12 >> 4) & 0xF) / 15f, (rgb12 & 0xF) / 15f);
-            if (MathF.Max(disp.X, MathF.Max(disp.Y, disp.Z)) <= 0.01f) return false;
-            linearRgb = ToLinear(disp);
-            return true;
-        }
-
-        // Comma-separated RGB (0..1 or 0..255)
-        string[] parts = s.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Length == 3
-            && float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float r)
-            && float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float g)
-            && float.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out float b)
-            && float.IsFinite(r) && float.IsFinite(g) && float.IsFinite(b))
-        {
-            if (r > 1f || g > 1f || b > 1f) { r /= 255f; g /= 255f; b /= 255f; }
-            Vector3 disp = Vector3.Clamp(new Vector3(r, g, b), Vector3.Zero, Vector3.One);
-            if (MathF.Max(disp.X, MathF.Max(disp.Y, disp.Z)) <= 0.01f) return false;
-            linearRgb = ToLinear(disp);
-            return true;
-        }
-
-        return false;
-    }
-
-    private static bool IsChromatic(Vector3 disp)
-    {
-        float max = MathF.Max(disp.X, MathF.Max(disp.Y, disp.Z));
-        if (max <= MinTintBright) return false;
-        float min = MathF.Min(disp.X, MathF.Min(disp.Y, disp.Z));
-        return (max - min) / max > MinTintChroma;
-    }
+    private static bool IsChromatic(Vector3 disp) => RustHost.P18EnvStormIsChromatic(disp);
 
     private static Vector3 ToLinear(Vector3 disp) => new(
         MathF.Pow(MathF.Max(disp.X, 0f), AlloyLights.SrgbGamma),

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Text;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -67,12 +69,17 @@ public static class TextFonts
     /// case-SENSITIVE on the <c>"ttf"</c> prefix, like the engine's <c>strncmp</c>/<c>strcasecmp</c> pair.</summary>
     public static string Remap(string name)
     {
-        if (name.StartsWith("ttf", StringComparison.Ordinal)) return name;
-        if (string.Equals(name, "fnt_galahad14", StringComparison.OrdinalIgnoreCase)) return "ttf fnt_maintext 17";
-        if (string.Equals(name, "fnt_console", StringComparison.OrdinalIgnoreCase)) return Default;
-        if (string.Equals(name, "fnt_floaty_smal", StringComparison.OrdinalIgnoreCase))
-            return LargeDialogFont ? DialogLarge : Default;
-        return Default;
+        if (string.IsNullOrEmpty(name)) return Default;
+        if (name.Length > 64) return name.StartsWith("ttf", StringComparison.Ordinal) ? name : Default;
+        Span<byte> buf = stackalloc byte[256];
+        int n = Encoding.UTF8.GetBytes(name, buf);
+        return RustHost.P18SaTextRemapFontName(buf[..n], LargeDialogFont) switch
+        {
+            RustHost.SaFontRemapKeepTtf => name,
+            RustHost.SaFontRemapGalahad => "ttf fnt_maintext 17",
+            RustHost.SaFontRemapDialogLarge => DialogLarge,
+            _ => Default,
+        };
     }
 
     /// <summary>A password variant: the engine deep-copies the font's info and replaces glyphs 1..numchars-1 with

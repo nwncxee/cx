@@ -3,6 +3,7 @@ using System.Numerics;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Engine;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -622,7 +623,7 @@ internal static unsafe partial class EmitterSim
     /// <summary><c>CalculateRadius</c>'s three arms: an effect model's fixed <see cref="EffectRadius"/>, else the distance
     /// to the p2p target, else the ballistic reach widened to cover every live chunk object.</summary>
     internal static float RadiusArm(bool effect, bool aimed, float targetDist, float ballistic, float chunkReach)
-        => effect ? EffectRadius : aimed ? targetDist : MathF.Max(ballistic, chunkReach);
+        => RustHost.P18SceneEmitRadiusArm(effect, aimed, targetDist, ballistic, chunkReach);
 
     /// <summary>The furthest a live chunk object of part <paramref name="part"/>'s slot reaches from <paramref name="pos"/>:
     /// its distance plus its cull sphere's radius. Zero for an emitter that throws no chunks.</summary>
@@ -648,15 +649,8 @@ internal static unsafe partial class EmitterSim
     internal static float ViewRadiusOf(float mass, float life, float vel, float randVel, float wind,
                                        float sizeStartX, float sizeEndX, float sizeStartY, float sizeEndY,
                                        float sizeMid, float sizeMidY)
-    {
-        float accel = MathF.Abs(mass * Gravity);
-        float l = MathF.Max(life, 0f);
-        float travel = accel * 0.5f * l * l + (vel + randVel + wind) * l;
-        float hx = MathF.Max(sizeMid, MathF.Max(sizeEndX, sizeStartX)) * 0.5f;
-        float hy = MathF.Max(sizeMidY, MathF.Max(sizeEndY, sizeStartY)) * 0.5f;
-        if (hy <= 0f) hy = hx;
-        return travel + MathF.Sqrt(hx * hx + hy * hy);
-    }
+        => RustHost.P18SceneEmitViewRadius(mass, life, vel, randVel, wind,
+                                           sizeStartX, sizeEndX, sizeStartY, sizeEndY, sizeMid, sizeMidY);
 
     // ---- the parameter cache (CX-188) ------------------------------------------------------------------
 

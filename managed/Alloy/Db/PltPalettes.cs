@@ -98,24 +98,7 @@ internal static unsafe class PltPalettes
     /// is the TOP row of the image. Pure: the off-device check calls it.</summary>
     internal static void Compose(Span<byte> master, int slot, ReadOnlySpan<byte> rgba, int w, int h)
     {
-        int baseOff = slot * RowsPerSlot * RowBytes;
-        Span<byte> dstSlot = master.Slice(baseOff, RowsPerSlot * RowBytes);
-        // The whole slot first: a re-SetPalette with a shorter or narrower file must not leave the previous
-        // one's rows behind. (Vanilla does -- ImageCopy is a flat memcpy into a buffer operator new[] never
-        // zeroed, and the grow path copies the old contents forward.)
-        dstSlot.Clear();
-        // ImageCopy is a flat memcpy of w*h*bpp, not a row-by-row blit, so the destination stride IS the
-        // source width. Only a 256-wide palette lands on the master's row boundaries, which every shipped
-        // one is; a narrower file would shear in the engine exactly as it shears here.
-        int rows = Math.Min(h, RowsPerSlot * RowBytes / Math.Max(w * Bpp, 1));
-        int rowSrc = w * Bpp;
-        for (int y = 0; y < rows; y++)
-        {
-            int src = (h - 1 - y) * rowSrc;                 // ImageFlipY: master row 0 is the LAST stored row
-            int dst = y * rowSrc;
-            if (dst + rowSrc > dstSlot.Length) break;
-            rgba.Slice(src, rowSrc).CopyTo(dstSlot.Slice(dst, rowSrc));
-        }
+        RustHost.P18SaPltComposeSlot(master, slot, rgba, w, h);
     }
 
     /// <summary>The engine's <c>AurCreatePaletteTexture</c>: one texture out of the buffer. Called again
@@ -221,12 +204,7 @@ internal static unsafe class PltPalettes
 
     /// <summary>Does one RGBA8 master row hold a shade the 0.2 cut keeps and the split's 0.99 solid test does not, an
     /// alpha of 52..252?</summary>
-    internal static bool GradedRow(ReadOnlySpan<byte> rgba)
-    {
-        for (int x = AlphaByte; x < rgba.Length; x += Bpp)
-            if (rgba[x] is > CutAlpha and < SolidAlpha) return true;
-        return false;
-    }
+    internal static bool GradedRow(ReadOnlySpan<byte> rgba) => RustHost.P18SaPltRowIsGraded(rgba);
     private const int AlphaByte = 3;
     private const byte CutAlpha = 51, SolidAlpha = 253;
 

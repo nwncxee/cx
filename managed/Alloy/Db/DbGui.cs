@@ -54,8 +54,10 @@ internal static unsafe class DbGui
         // unlink over thousands of entries.
         if (!IsGuiScene(scene)) return;
         // R1-13: and the test is per SCENE, not per object -- an object listed in panel A would otherwise be
-        // silently refused when it joined panel B, and keep painting in A.
+        // silently refused when it joined panel B, and keep painting in A. Unlink from any previous GUI scene
+        // first so overwriting _objNext[o] cannot sever the old scene's list or leak _listed.
         if (_listedIn[o] == s + 1) return;
+        if (_listedIn[o] != 0) Left(o, DbId.Make(_listedIn[o] - 1, 0));
         _listedIn[o] = s + 1;
         _objNext[o] = -1;
         if (_sceneLast[s] < 0) _sceneFirst[s] = o; else _objNext[_sceneLast[s]] = o;
@@ -239,7 +241,7 @@ internal static unsafe class DbGui
     /// the load-screen panel itself, or any pre-game native GUI before a module is entered (main menu, server
     /// connect dialog, character list, character creation — where the engine can block right after frame 0).</summary>
     internal static bool ShouldSyncTextures(bool loadScreen, bool inModule, bool loadPanel)
-        => loadScreen || loadPanel || !inModule;
+        => RustHost.P18DbSceneGuiSyncTextures(loadScreen, inModule, loadPanel);
 
     private static TexId DiffuseTexId(int p, int recipe)
     {
@@ -512,16 +514,12 @@ internal static unsafe class DbGui
     /// <summary>The ambient and colour lanes of a server-lit draw: the light's own ambient and colour, each scaled by the
     /// object's tint, the colour lane's alpha carrying the part's opacity.</summary>
     internal static void ServerLanes(in CX.Services.Nui.ModelLight l, Vector4 tint, float alpha, out Vector4 ambient, out Vector4 colour)
-    {
-        var t = new Vector3(tint.X, tint.Y, tint.Z);
-        ambient = new Vector4(l.Ambient * t, 1f);
-        colour = new Vector4(l.Color * t, alpha);
-    }
+        => RustHost.P18DbSceneGuiServerLanes(l.Ambient, l.Color, tint, alpha, out ambient, out colour);
 
     /// <summary>Whether a texel's alpha is coverage on a GUI part. A lit scene's (a doll's) PLT or env-mapped part
     /// draws in the engine's opaque bucket, where that alpha is reflectivity; an unlit control keeps its alpha.</summary>
     internal static bool TexelAlphaIsCoverage(bool litScene, bool plt, bool envMapped)
-        => !(litScene && (plt || envMapped));
+        => RustHost.P18DbSceneGuiAlphaIsCoverage(litScene, plt, envMapped);
 
     /// <summary>Does the texture this part actually binds resolve through the master palette? The override
     /// is asked first, exactly as <see cref="Texture"/> binds it -- an item icon arrives as a
@@ -583,16 +581,10 @@ internal static unsafe class DbGui
     /// tests are. The bubble panels are <c>sceneGUI_PNL_BUBBLE&lt;w&gt;_&lt;h&gt;</c>, one per bubble size.</summary>
     private static bool Prefix(byte* s, ReadOnlySpan<byte> want)
     {
-        for (int i = 0; i < want.Length; i++)
-        {
-            byte x = s[i];
-            if (x == 0) return false;
-            if (x >= 'A' && x <= 'Z') x += 32;
-            byte y = want[i];
-            if (y >= 'A' && y <= 'Z') y += 32;
-            if (x != y) return false;
-        }
-        return true;
+        if (s == null) return false;
+        int len = 0;
+        while (len < want.Length && s[len] != 0) len++;
+        return RustHost.P18DbSceneGuiPrefixEq(s, len, want);
     }
 
     /// <summary>A text object's layout box, which is the other half of where its glyphs land: TextQuads

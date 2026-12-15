@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
+using System.Text;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -224,7 +226,8 @@ public sealed class MtrDef
                 tail = e < 0 ? default : tail[(e + 1)..];
             }
             m.Parameters.Add((pn, vals.ToArray(), Is(type, "int")));
-            if (pn.Equals("NWN_ALPHA_MODE", StringComparison.OrdinalIgnoreCase) && vals.Count > 0) m.AlphaMode = (int)vals[0];
+            if (pn.Equals("NWN_ALPHA_MODE", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
+                m.AlphaMode = RustHost.P18SaMtrSanitizeIntParam(vals[0], false, m.AlphaMode);
             else if (pn.Equals("cx_fluid_flow", StringComparison.OrdinalIgnoreCase) && vals.Count >= 2)
             {
                 m.HasFluidParams = true;
@@ -237,12 +240,12 @@ public sealed class MtrDef
             else if (pn.Equals("cx_fluid_flow_space", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
             {
                 m.HasFluidParams = true;
-                m.FluidFlowSpace = (int)MathF.Round(vals[0]);
+                m.FluidFlowSpace = RustHost.P18SaMtrSanitizeIntParam(vals[0], true, m.FluidFlowSpace);
             }
             else if (pn.Equals("cx_fluid_mode", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
             {
                 m.HasFluidParams = true;
-                m.FluidMode = (int)MathF.Round(vals[0]);
+                m.FluidMode = RustHost.P18SaMtrSanitizeIntParam(vals[0], true, m.FluidMode);
             }
             else if (pn.Equals("cx_fluid_turbulence", StringComparison.OrdinalIgnoreCase) && vals.Count > 0)
             {
@@ -273,8 +276,10 @@ public sealed class MtrDef
     private static void Flag(ReadOnlySpan<char> s, ref bool v)
     {
         string w = Word(s);
-        if (w.Equals("true", StringComparison.OrdinalIgnoreCase) || w == "1") v = true;
-        else if (w.Equals("false", StringComparison.OrdinalIgnoreCase) || w == "0") v = false;
+        if (w.Length == 0 || w.Length > 32) return;
+        Span<byte> buf = stackalloc byte[128];
+        int n = Encoding.UTF8.GetBytes(w, buf);
+        v = RustHost.P18SaMtrParseFlag(buf[..n], v);
     }
 
     /// <summary><c>Parse(char const*, int&amp;)</c> @0x446790: <c>%d</c> first, then <c>TRUE</c>/<c>FALSE</c>
@@ -292,7 +297,10 @@ public sealed class MtrDef
     /// <summary><c>SharedMaterial::ExtractRenderHint</c> @0x5c5410, exactly: an unrecognised hint is 0, and
     /// the explicit <c>none</c> is 1 -- the engine distinguishes them, so this does too.</summary>
     public static int Hint(string s)
-        => s.Equals("normalandspecmapped", StringComparison.OrdinalIgnoreCase) ? 2
-         : s.Equals("normaltangents", StringComparison.OrdinalIgnoreCase) ? 3
-         : s.Equals("none", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+    {
+        if (string.IsNullOrEmpty(s) || s.Length > 64) return 0;
+        Span<byte> buf = stackalloc byte[256];
+        int n = Encoding.UTF8.GetBytes(s, buf);
+        return RustHost.P18SaMtrExtractRenderHint(buf[..n]);
+    }
 }

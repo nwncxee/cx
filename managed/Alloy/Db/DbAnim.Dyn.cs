@@ -204,20 +204,15 @@ public static unsafe partial class DbAnim
         int n = dst.Length;
         if (n == 0) return;
 
-        float period = mesh.SamplePeriod;
-        // Exact-zero test, as the engine's: a zero period parks every morph on frame 0.
-        int f = period == 0f ? 0 : (int)(t / period);
-        if (f < 0) f = 0;
+        RustP18DynMorphPlan plan = RustHost.P18DbAnimDynMorphPlan(t, mesh.SamplePeriod, frames.Length, uvFrames.Length);
         float u = 1f - w;
         bool moved = false;
 
         if (frames.Length != 0)
         {
-            int vf = frames.Length;
-            bool lerp = false;
-            if (f < vf - 1) lerp = true;
-            else if (f >= vf) f = vf - 1;
-            float a = lerp ? t / period - f : 0f;
+            int f = plan.PosFrame;
+            bool lerp = plan.LerpPos != 0;
+            float a = plan.PosAlpha;
             Vector3[] k0 = frames[f];
             Vector3[] k1 = lerp ? frames[f + 1] : k0;
             // Both frames, not just the first: a model whose morph frames differ in length would index past
@@ -239,13 +234,11 @@ public static unsafe partial class DbAnim
             if (!uvDst.IsEmpty)
             {
                 bool uvMoved = false;
-                int tf = uvFrames.Length;
-                // f arrives already clamped by the position pool, which is the engine's own order.
-                bool lerp = f < tf - 1;
-                if (f >= tf) f = tf - 1;
-                float a = lerp ? t / period - f : 0f;
-                Vector2[] k0 = uvFrames[f];
-                Vector2[] k1 = lerp ? uvFrames[f + 1] : k0;
+                int uf = plan.UvFrame;
+                bool lerp = plan.LerpUv != 0;
+                float a = plan.UvAlpha;
+                Vector2[] k0 = uvFrames[uf];
+                Vector2[] k1 = lerp ? uvFrames[uf + 1] : k0;
                 int verts = Math.Min(n, Math.Min(k0.Length, k1.Length));
                 for (int v = 0; v < verts; v++)
                 {
@@ -297,12 +290,7 @@ public static unsafe partial class DbAnim
     }
 
     /// <summary>splitmix64's finalizer: turns an index into well-spread bits.</summary>
-    private static ulong Mix(ulong z)
-    {
-        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9UL;
-        z = (z ^ (z >> 27)) * 0x94d049bb133111ebUL;
-        return z ^ (z >> 31);
-    }
+    private static ulong Mix(ulong z) => RustHost.P18DbAnimDynSplitMix64(z);
 
     /// <summary>True once a part got its own arena range, which is the OTHER way the solved vertices
     /// reach the screen (and the one that needs nothing from the feed).</summary>

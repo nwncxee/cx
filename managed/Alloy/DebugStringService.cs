@@ -1,4 +1,5 @@
 using System;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
@@ -35,7 +36,6 @@ public sealed unsafe class DebugStringService : IExtenderService
 
     private static readonly Post[] _cur = new Post[MaxStrings];
     private static readonly byte[] _curText = new byte[MaxStrings * MaxBytes];
-    private static int _curN;
 
     /// <summary>What <see cref="_batch"/> was baked from, so an unchanged layer re-draws the same vertices.</summary>
     private static readonly Post[] _was = new Post[MaxStrings];
@@ -47,13 +47,17 @@ public sealed unsafe class DebugStringService : IExtenderService
     private static readonly VertexBatch _batch = new(0f, 0f);
     private static ExtenderLog? _log;
     private static AurPrintStringFn _orig;
-    private static bool _armed, _overflowed;
     /// <summary>The face px last asked of <see cref="TextRig.Face(float)"/>: a miss bakes, so it is asked once.</summary>
     private static float _askedPx;
     private const string FaceOwner = "debugconsole";
     /// <summary>The layer draws in the system monospace face, one glyph centred per engine cell: the console's
     /// <c>_</c> cursor, posted at column len+2, then lands right after the line. False = the UI face's own advances.</summary>
     private static bool _mono;
+
+    private static nint ConsumeThunkPtr => (nint)(delegate* unmanaged[Cdecl]<void>)&ConsumeThunk;
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void ConsumeThunk() => Consume();
 
     public void Initialize(ExtenderLog log, HookService hooks)
     {
@@ -68,8 +72,9 @@ public sealed unsafe class DebugStringService : IExtenderService
             return;
         }
         new Window(0, 0, 0, 0) { Focusable = false, Layer = UiLayer.AboveNui, AboveScreenFade = true, DrawContent = Draw };
-        FrameRegistry.Global.Register(FramePhase.PrePresent, 60, Consume, "Alloy.debugstrings", log);
-        _armed = true;
+        if (!RustHost.P18SaDebugInit(hooks, ConsumeThunkPtr))
+            FrameRegistry.Global.Register(FramePhase.PrePresent, 60, Consume, "Alloy.debugstrings", log);
+        RustHost.P18SaDebugSetArmed(true);
         log.Info("DebugStringService: armed -- in Alloy mode AurPrintString is swallowed and the posted-string "
                + "layer is drawn by CX's 2D text");
     }
@@ -84,7 +89,7 @@ public sealed unsafe class DebugStringService : IExtenderService
     private static void OnAurPrintString(byte* text, int col, int row, float r, float g, float b, float a, byte* font)
     {
         // The GUI is Alloy's at the menus too, where the world verdict is Idle -- the strings follow the GUI.
-        if (!_armed || !(AlloyGate.Alloy || GuiPass.Capturing))
+        if (!RustHost.P18SaDebugIsArmed() || !(AlloyGate.Alloy || GuiPass.Capturing))
         {
             if (_orig != null) _orig(text, col, row, r, g, b, a, font);
             return;
@@ -97,27 +102,33 @@ public sealed unsafe class DebugStringService : IExtenderService
     private static void Capture(byte* text, int col, int row, float r, float g, float b, float a)
     {
         if (text == null || *text == 0) return;
-        if (_curN >= MaxStrings)
+        int full = 0;
+        while (full < PostedTextCap && text[full] != 0) full++;
+        if (full == 0) return;
+        if (!RustHost.P18SaDebugCapture(text, full, col, row, r, g, b, a, out RustSaDebugCaptureOutcome cap))
+            return;
+        if (cap.Status == RustHost.SaDebugCapOverflow)
         {
-            if (!_overflowed)
+            if (cap.FirstOverflow != 0)
             {
-                _overflowed = true;
                 _log?.Always($"[debugstrings] more than {MaxStrings} posted strings in one frame -- the rest are "
                            + "DROPPED, not drawn by the engine either");
             }
             return;
         }
-        int full = 0;
-        while (full < PostedTextCap && text[full] != 0) full++;
-        int n = full < MaxBytes ? full : MaxBytes;
-        int at = _curN * MaxBytes;
+        if (cap.Status != RustHost.SaDebugCapAccepted) return;
+        int idx = (int)cap.SlotIdx;
+        int n = (int)cap.StoredLen;
+        int at = idx * MaxBytes;
         for (int i = 0; i < n; i++) _curText[at + i] = text[i];
-        _cur[_curN] = new Post
+        _cur[idx] = new Post
         {
-            Col = col, Row = row, Len = n, Full = full,
-            R = r, G = g, B = b, A = a < 0f ? 0f : a > 1f ? 1f : a,
+            Col = col, Row = row, Len = n, Full = (int)cap.FullLen,
+            R = RustHost.P18SaDebugSanitizeChannel(r),
+            G = RustHost.P18SaDebugSanitizeChannel(g),
+            B = RustHost.P18SaDebugSanitizeChannel(b),
+            A = RustHost.P18SaDebugClampAlpha(a),
         };
-        _curN++;
     }
 
     /// <summary>Vanilla's own text ceiling: <c>PostedString</c> holds <c>strncpy(.., 0x3ff)</c>.</summary>
@@ -132,42 +143,31 @@ public sealed unsafe class DebugStringService : IExtenderService
     internal static bool Place(int col, int row, int len, float vw, float vh, float gui,
                               out float x, out float yTop, out float cellH)
     {
-        cellH = CellH * gui;
-        x = 0f; yTop = 0f;
-        if (gui <= 0f || vw < MinW || vh < MinH) return false;
-        float cellW = CellW * gui;
-        int rows = (int)(vh / cellH), cols = (int)(vw / cellW);
-        if (rows <= 0 || cols <= 0) return false;
-        if (row >= rows) row = rows - 1;
-        if (row < 0) { row += rows; if (row < 0) row = 0; }
-        if (col < 0) col = cols + col - len + 1;
-        if (col + len > cols) col = cols - len;
-        if (col < 0) col = 0;
-        x = col * cellW;
-        yTop = row * cellH;
-        return true;
+        if (RustHost.P18SaDebugPlace(col, row, len, vw, vh, gui, out RustSaDebugPlaceResult r) && r.Ok != 0)
+        {
+            x = r.X; yTop = r.YTop; cellH = r.CellH;
+            return true;
+        }
+        x = 0f; yTop = 0f; cellH = float.IsFinite(gui) ? CellH * gui : 0f;
+        return false;
     }
 
     /// <summary>The face the layer is drawn in: vanilla's own, <c>fnt_console</c> remapped to <c>fnt_default 14</c>
     /// times the GUI scale -- the full 14px row pitch, as the engine draws it. 0.8 of it was unreadable.</summary>
-    internal static float FacePx(float gui)
-    {
-        float px = MathF.Round(CellH * gui);
-        return px < 8f ? 8f : px > TextRig.AtlasMaxPx ? TextRig.AtlasMaxPx : px;
-    }
+    internal static float FacePx(float gui) => RustHost.P18SaDebugFacePx(gui, TextRig.AtlasMaxPx);
 
     // ---- the draw ----------------------------------------------------------------------------
 
     /// <summary>The frame's capture is spent once its frame is drawn -- vanilla's layer is re-issued from scratch
     /// every frame too.</summary>
-    private static void Consume() => _curN = 0;
+    private static void Consume() => RustHost.P18SaDebugConsumeOnly(out _);
 
     /// <summary>The posted-string layer as an above-NUI window: every string the engine asked for this frame, over
     /// the panels, NUI and CX's below-NUI windows.</summary>
     private static void Draw()
     {
-        int n = _curN;
-        if (!_armed) return;
+        int n = (int)RustHost.P18SaDebugCount();
+        if (!RustHost.P18SaDebugIsArmed()) return;
         if (n == 0)
         {
             if (_wasN != 0) { _batch.Clear(); _wasN = 0; }
@@ -290,11 +290,10 @@ public sealed unsafe class DebugStringService : IExtenderService
         check.Expect(FacePx(2f) > FacePx(1f), "the face follows the GUI scale");
 
         // The capture ring: truncation, the full length the grid clamps against, and the ceiling.
-        int keptN = _curN; bool keptOverflow = _overflowed;
-        _curN = 0; _overflowed = false;
+        RustHost.P18SaDebugReset();
         byte* s = stackalloc byte[4]; s[0] = (byte)'a'; s[1] = 0xC7; s[2] = (byte)'z'; s[3] = 0;
         Capture(s, 2, 3, 1f, 0.5f, 0.25f, 2f);
-        check.Expect(_curN == 1 && _cur[0].Len == 3 && _cur[0].Full == 3 && _cur[0].Col == 2 && _cur[0].Row == 3,
+        check.Expect(RustHost.P18SaDebugCount() == 1 && _cur[0].Len == 3 && _cur[0].Full == 3 && _cur[0].Col == 2 && _cur[0].Row == 3,
                      "a captured string keeps its text, column and row");
         check.Expect(_curText[0] == (byte)'a' && _curText[1] == 0xC7 && _curText[2] == (byte)'z',
                      "codepage bytes are stored verbatim -- a byte is its own codepoint");
@@ -302,16 +301,16 @@ public sealed unsafe class DebugStringService : IExtenderService
         byte* empty = stackalloc byte[1]; empty[0] = 0;
         Capture(empty, 0, 0, 1f, 1f, 1f, 1f);
         Capture(null, 0, 0, 1f, 1f, 1f, 1f);
-        check.Expect(_curN == 1, "an empty or null string is not captured");
+        check.Expect(RustHost.P18SaDebugCount() == 1, "an empty or null string is not captured");
         ExtenderLog? live = _log; _log = null;   // the ceiling says so loudly: not into a headless run's log
-        for (int i = _curN; i < MaxStrings + 4; i++) Capture(s, 0, i, 1f, 1f, 1f, 1f);
+        for (int i = (int)RustHost.P18SaDebugCount(); i < MaxStrings + 4; i++) Capture(s, 0, i, 1f, 1f, 1f, 1f);
         _log = live;
-        check.Expect(_curN == MaxStrings && _overflowed, "the ring stops at its ceiling and says so");
+        check.Expect(RustHost.P18SaDebugCount() == MaxStrings && RustHost.P18SaDebugOverflowed(), "the ring stops at its ceiling and says so");
 
         // The outline: a thin halo is 8 black quads under each glyph's body, and a changed outline alone re-bakes.
         var face = new GlyphAtlas();
         face.Store('a', new Glyph { W = 4, H = 4, U1 = 1f, V1 = 1f, Advance = 10f });
-        _curN = 0;
+        RustHost.P18SaDebugReset();
         Capture(s, 0, 0, 1f, 1f, 1f, 1f);
         Bake(1, face, w, h, 1f, 1f);
         check.Expect(_batch.VertexCount == 6 * (8 + 1), $"a thin outline lays 8 halo quads under the one glyph ({_batch.VertexCount} verts)");
@@ -319,7 +318,7 @@ public sealed unsafe class DebugStringService : IExtenderService
         Bake(1, face, w, h, 1f, 0f);
         check.Expect(_batch.VertexCount == 6, "outline off: the body alone");
         _batch.Clear(); _batch.Outline = 0f; _wasN = -1; _wasAtlas = null;
-        _curN = keptN; _overflowed = keptOverflow;
+        RustHost.P18SaDebugReset();
 
         log.Info(check.Ok ? "DebugStringService.SelfCheck: passed" : "DebugStringService.SelfCheck: FAILED");
     }

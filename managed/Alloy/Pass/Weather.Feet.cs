@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Framework;
 using CX.Services.Anim;
 
 namespace CX.Alloy;
@@ -709,77 +710,9 @@ internal static unsafe partial class Weather
     /// barycentric-interpolated world height <paramref name="z"/> (preferring lowest Z on degenerate vertical faces).</summary>
     private static void ClosestPointOnTri2D(float px, float py, Vector3 a, Vector3 b, Vector3 c, out float d2, out float z)
     {
-        float abx = b.X - a.X, aby = b.Y - a.Y;
-        float acx = c.X - a.X, acy = c.Y - a.Y;
-        if (MathF.Abs(abx * acy - aby * acx) < 1e-9f)
-        {
-            ClosestOnSeg2D(px, py, a, b, out d2, out z);
-            ClosestOnSeg2D(px, py, b, c, out float d2bc, out float zbc);
-            if (d2bc < d2 - 1e-9f || (MathF.Abs(d2bc - d2) <= 1e-9f && zbc < z)) { d2 = d2bc; z = zbc; }
-            ClosestOnSeg2D(px, py, c, a, out float d2ca, out float zca);
-            if (d2ca < d2 - 1e-9f || (MathF.Abs(d2ca - d2) <= 1e-9f && zca < z)) { d2 = d2ca; z = zca; }
-            return;
-        }
-        float apx = px - a.X, apy = py - a.Y;
-        float d1 = abx * apx + aby * apy, d2v = acx * apx + acy * apy;
-        if (d1 <= 0f && d2v <= 0f) { d2 = apx * apx + apy * apy; z = a.Z; return; }
-
-        float bpx = px - b.X, bpy = py - b.Y;
-        float d3 = abx * bpx + aby * bpy, d4 = acx * bpx + acy * bpy;
-        if (d3 >= 0f && d4 <= d3) { d2 = bpx * bpx + bpy * bpy; z = b.Z; return; }
-
-        float vc = d1 * d4 - d3 * d2v;
-        if (vc <= 0f && d1 >= 0f && d3 <= 0f)
-        {
-            float v = d1 != d3 ? d1 / (d1 - d3) : 0f;
-            float dx = px - (a.X + v * abx), dy = py - (a.Y + v * aby);
-            d2 = dx * dx + dy * dy; z = a.Z + v * (b.Z - a.Z); return;
-        }
-
-        float cpx = px - c.X, cpy = py - c.Y;
-        float d5 = abx * cpx + aby * cpy, d6 = acx * cpx + acy * cpy;
-        if (d6 >= 0f && d5 <= d6) { d2 = cpx * cpx + cpy * cpy; z = c.Z; return; }
-
-        float vb = d5 * d2v - d1 * d6;
-        if (vb <= 0f && d2v >= 0f && d6 <= 0f)
-        {
-            float w = d2v != d6 ? d2v / (d2v - d6) : 0f;
-            float dx = px - (a.X + w * acx), dy = py - (a.Y + w * acy);
-            d2 = dx * dx + dy * dy; z = a.Z + w * (c.Z - a.Z); return;
-        }
-
-        float va = d3 * d6 - d5 * d4;
-        if (va <= 0f && (d4 - d3) >= 0f && (d5 - d6) >= 0f)
-        {
-            float denomEdge = (d4 - d3) + (d5 - d6);
-            float w = denomEdge != 0f ? (d4 - d3) / denomEdge : 0f;
-            float dx = px - (b.X + w * (c.X - b.X)), dy = py - (b.Y + w * (c.Y - b.Y));
-            d2 = dx * dx + dy * dy; z = b.Z + w * (c.Z - b.Z); return;
-        }
-
-        float denom = va + vb + vc;
-        if (denom <= 1e-12f) { d2 = apx * apx + apy * apy; z = MathF.Min(a.Z, MathF.Min(b.Z, c.Z)); return; }
-        float inv = 1f / denom;
-        float bv = vb * inv, bw = vc * inv, bu = 1f - bv - bw;
-        d2 = 0f;
-        z = bu * a.Z + bv * b.Z + bw * c.Z;
-
-        static void ClosestOnSeg2D(float px, float py, Vector3 p0, Vector3 p1, out float segD2, out float segZ)
-        {
-            float ex = p1.X - p0.X, ey = p1.Y - p0.Y;
-            float lenSq = ex * ex + ey * ey;
-            if (lenSq <= 1e-12f)
-            {
-                float dx0 = px - p0.X, dy0 = py - p0.Y;
-                segD2 = dx0 * dx0 + dy0 * dy0;
-                segZ = MathF.Min(p0.Z, p1.Z);
-                return;
-            }
-            float t = Math.Clamp(((px - p0.X) * ex + (py - p0.Y) * ey) / lenSq, 0f, 1f);
-            float dx = px - (p0.X + ex * t), dy = py - (p0.Y + ey * t);
-            segD2 = dx * dx + dy * dy;
-            segZ = p0.Z + (p1.Z - p0.Z) * t;
-        }
+        RustP18ClosestTriOut res = RustHost.P18EnvFeetClosestPointOnTri2D(px, py, a, b, c);
+        d2 = res.D2;
+        z = res.Z;
     }
 
     /// <summary>Takes part <paramref name="p"/>'s mesh bounds, in the world, into <paramref name="s"/>; false when it has no mesh.</summary>
@@ -802,54 +735,22 @@ internal static unsafe partial class Weather
     /// ponytail: no slope across the heading is read; read the walkmesh's normal under the creature if one shows.</summary>
     private static bool Plant(Span<Foot> feet, float centre, float ground)
     {
-        int most = 0;
-        for (int c = -1; c < feet.Length; c++)
-            if (Grade(feet, c, centre, ground, out float g)) most = Math.Max(most, PlantedCount(feet, centre, ground, g));
-        int need = Math.Min(most, StanceFeet);
-        bool found = false;
-        float grade = 0f;
-        for (int c = -1; c < feet.Length && need > 0; c++)
-            if (Grade(feet, c, centre, ground, out float g) && PlantedCount(feet, centre, ground, g) >= need
-                && (!found || MathF.Abs(g) < MathF.Abs(grade))) { found = true; grade = g; }
-        if (found)
+        if (feet.IsEmpty) return false;
+        Span<RustP18FootPod> pods = feet.Length <= FeetMax
+            ? stackalloc RustP18FootPod[feet.Length]
+            : new RustP18FootPod[feet.Length];
+        for (int i = 0; i < feet.Length; i++)
         {
-            for (int i = 0; i < feet.Length; i++)
-                feet[i].Down = feet[i].Low - ground - grade * (feet[i].Along - centre) < PlantedTol;
-            return true;
+            ref readonly Foot f = ref feet[i];
+            pods[i] = new RustP18FootPod
+            {
+                Along = f.Along, Across = f.Across, Low = f.Low, Len = f.Len, Wide = f.Wide,
+                Down = f.Down ? (byte)1 : (byte)0, RigSide = f.RigSide,
+            };
         }
-        float low = float.MaxValue;
-        for (int i = 0; i < feet.Length; i++) low = MathF.Min(low, feet[i].Low);
-        if (!float.IsFinite(low) || MathF.Abs(low - ground) > GroundDriftMax)
-        {
-            for (int i = 0; i < feet.Length; i++) feet[i].Down = false;
-            return false;
-        }
-        for (int i = 0; i < feet.Length; i++) feet[i].Down = feet[i].Low - low < PlantedTol;
-        return true;
-    }
-
-    /// <summary>The grade the ground line takes through foot <paramref name="c"/>, flat for -1; false for a foot too near
-    /// the centre to set one, or a grade steeper than <see cref="GradeMax"/>.</summary>
-    private static bool Grade(ReadOnlySpan<Foot> feet, int c, float centre, float ground, out float g)
-    {
-        g = 0f;
-        if (c < 0) return true;
-        float run = feet[c].Along - centre;
-        if (MathF.Abs(run) < GradeRunMin) return false;
-        g = (feet[c].Low - ground) / run;
-        return MathF.Abs(g) <= GradeMax;
-    }
-
-    /// <summary>How many feet stand on the ground line at grade <paramref name="g"/>; 0 when one sinks below it.</summary>
-    private static int PlantedCount(ReadOnlySpan<Foot> feet, float centre, float ground, float g)
-    {
-        int n = 0;
-        foreach (ref readonly Foot f in feet)
-        {
-            float over = f.Low - ground - g * (f.Along - centre);
-            if (over < -PlantedTol) return 0;
-            if (over < PlantedTol) n++;
-        }
-        return n;
+        bool ok = RustHost.P18EnvFeetPlant(pods, centre, ground);
+        for (int i = 0; i < feet.Length; i++)
+            feet[i].Down = pods[i].Down != 0;
+        return ok;
     }
 }

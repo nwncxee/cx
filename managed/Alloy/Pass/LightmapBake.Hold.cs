@@ -64,15 +64,17 @@ internal static unsafe partial class LightmapBake
     /// observer and <c>CGuiAreaLoadscreen::Update</c> hooks are installed, baking is enabled, and
     /// <c>lightmap.hold</c> is non-zero.</summary>
     internal static bool HoldCanFollow(bool loadedHooked, bool loadscreenHooked, bool enabled, int holdSeconds)
-        => loadedHooked && loadscreenHooked && enabled && holdSeconds > 0;
+        => RustHost.P18PassLightLmHoldCanFollow(loadedHooked, loadscreenHooked, enabled, holdSeconds);
 
     /// <summary>Pure predicate for <see cref="OnLoadscreenUpdate"/>: pause the engine's loading screen only while a
     /// local hold is active AND the panel has already entered its waiting-for-player phase (never freeze fade-in or
     /// fade-out).</summary>
-    internal static bool ShouldHoldLoadscreen(bool held, int waitingForPlayer) => held && waitingForPlayer != 0;
+    internal static bool ShouldHoldLoadscreen(bool held, int waitingForPlayer)
+        => RustHost.P18PassLightLmShouldHoldLoadscreen(held, waitingForPlayer);
 
     /// <summary>The effective ceiling of a local hold in seconds.</summary>
-    internal static float HoldCapSeconds(int holdSeconds) => MathF.Min(MathF.Max(holdSeconds, 0), CapSeconds);
+    internal static float HoldCapSeconds(int holdSeconds)
+        => RustHost.P18PassLightLmHoldCapSeconds(holdSeconds);
 
     /// <summary>The local loading-screen hold is up (never blocks <c>SendPlayerToServerArea_AreaLoaded</c>).</summary>
     internal static bool Held => _hold.Active;
@@ -162,7 +164,8 @@ internal static unsafe partial class LightmapBake
     private static bool TexturesIn => !Renderer.On || TexRegistry.FastInFlight == 0;
 
     /// <summary>True when both the bake baseline and queued fast-path textures have landed.</summary>
-    internal static bool BaselineReady(bool bakeReady, bool texturesIn) => bakeReady && texturesIn;
+    internal static bool BaselineReady(bool bakeReady, bool texturesIn)
+        => RustHost.P18PassLightLmBaselineReady(bakeReady, texturesIn);
 
     /// <summary>Nothing left to enrol, pack or bake, for a quiet window past the last arrival -- or a set that
     /// closed with no static light (SetHash 0): nothing to bake, nothing to wait for. A <c>LoadArea</c> the
@@ -183,7 +186,7 @@ internal static unsafe partial class LightmapBake
     /// a sweep is frames -- and the seconds are its ceiling. A clock never touched
     /// (<see cref="int.MaxValue"/>) is not drained on either arm: nothing has arrived yet.</summary>
     internal static bool Drained(int frame, int quietFrom, int windowFrames, float since, float windowSeconds)
-        => quietFrom != int.MaxValue && (frame - quietFrom >= windowFrames || since >= windowSeconds);
+        => RustHost.P18PassLightLmDrained(frame, quietFrom, windowFrames, since, windowSeconds);
 
     /// <summary>The idle exit's wall-clock arm, and now its ceiling: the login send fires before the world scene
     /// exists (nothing renders until the player is placed -- 2026-09-21's log held 23 s over an empty frame), and
@@ -203,7 +206,8 @@ internal static unsafe partial class LightmapBake
     /// <summary>The idle exit's verdict: presents with no pass behind them OR the clock, the two arms
     /// <see cref="Drained"/> carries and for the same reason -- the count is what the exit MEANS, and the
     /// seconds are its ceiling so a stretched frame costs the hold wall clock rather than multiplying it.</summary>
-    private static bool IdleOut(int presents, float since) => presents >= IdlePresents || since >= IdleSeconds;
+    private static bool IdleOut(int presents, float since)
+        => RustHost.P18PassLightLmIdleOut(presents, since);
 
     /// <summary>The hold is waiting for rects that cannot arrive: a rect is minted from a CHARTED draw, and a
     /// draw that comes out of the mesh arena carries no chart -- so the lights closed a static set, the set
@@ -311,12 +315,22 @@ internal static unsafe partial class LightmapBake
         if (MeshChart.Done != _chartsSeen) { _chartsSeen = MeshChart.Done; Arrived(WhyChart); }
         StampTick();
         float s = HeldSeconds;
-        if (BaselineIn) { Release(_loadRefused ? "the engine refused the area load" : SetHash == 0 ? "no static light -- nothing to bake" : _silentHold ? $"baseline in, silent -- {_areaClaimed} of {_areaBase} baseline rects claimed" : "baseline in"); return; }
-        if (IdleUnderHold && IdleOut(_holdPresents, s)) { Release($"Alloy idle under the hold -- no scene yet after {_holdPresents} presents"); return; }
-        if (NoRectSource) { NoRectSourceNotice(); Release("no receiver geometry -- the bake has nothing to bake ONTO"); return; }
-        if (s >= HoldCapSeconds(Lightmap.HoldSeconds.V)) { Release("cap"); return; }
-        if (!Enabled) { Release("bake stood down"); return; }
-        if (_silentHold) { if (s >= SilentCapSeconds) Release($"silent hold ceiling -- {_areaClaimed} of {_areaBase} baseline rects claimed"); return; }
+        RustLmHoldEvalOut verdict = RustHost.P18PassLightLmHoldStepVerdict(
+            BaselineIn, IdleUnderHold, IdleOut(_holdPresents, s), NoRectSource,
+            s >= HoldCapSeconds(Lightmap.HoldSeconds.V), Enabled, _silentHold, s >= SilentCapSeconds);
+        if (verdict.ShouldRelease != 0)
+        {
+            switch (verdict.Reason)
+            {
+                case 1: Release(_loadRefused ? "the engine refused the area load" : SetHash == 0 ? "no static light -- nothing to bake" : _silentHold ? $"baseline in, silent -- {_areaClaimed} of {_areaBase} baseline rects claimed" : "baseline in"); return;
+                case 2: Release($"Alloy idle under the hold -- no scene yet after {_holdPresents} presents"); return;
+                case 3: NoRectSourceNotice(); Release("no receiver geometry -- the bake has nothing to bake ONTO"); return;
+                case 4: Release("cap"); return;
+                case 5: Release("bake stood down"); return;
+                case 6: Release($"silent hold ceiling -- {_areaClaimed} of {_areaBase} baseline rects claimed"); return;
+            }
+        }
+        if (_silentHold) return;
         _skipOpen = true;
         bool bakeDone = (_closed || _areaAdopted) && !_edgePending
             && (SetHash == 0 || _rectN > 0 && AreaUploadsIn && MeshChart.InFlight == 0 && _toPack.Count == 0 && _pending == 0 && _bakePage < 0);
@@ -337,7 +351,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>The hold's two sub-phases as one 0..1 term: charts fill the first half, pages the second. Without
     /// the split the bar would stall at the charts' full mark while the pages counted up from zero.</summary>
     internal static float BakeFraction(int phase, int n, int m)
-        => (Math.Clamp(phase, 0, 1) + (m > 0 ? Math.Clamp(n / (float)m, 0f, 1f) : 0f)) * 0.5f;
+        => RustHost.P18PassLightLmBakeFraction(phase, n, m);
 
     /// <summary>The present "Compiling shaders" last went up in: once per present, the screen keeps it until the next.</summary>
     private static int _noticeAt = -1;

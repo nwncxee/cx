@@ -114,7 +114,7 @@ internal static unsafe partial class FogVolume
 
     /// <summary>Does the froxel pass run this frame: the fog knob draws the volume, or it is raining and the far
     /// rain veil needs the froxels. Pure, so a golden judges the same choice the pass makes.</summary>
-    internal static bool Runs(bool raining, bool vfogOn) => vfogOn || raining;
+    internal static bool Runs(bool raining, bool vfogOn) => RustHost.P18PassLightFogRuns(raining, vfogOn);
 
     internal static void Attach(ExtenderLog log) => _s.Log = log;
 
@@ -124,70 +124,34 @@ internal static unsafe partial class FogVolume
     /// <see cref="AirFloor"/>). Every distance stretches by <see cref="Zoom"/> of <paramref name="eyeToPlayer"/>.</summary>
     internal static Medium MediumFor(bool on, float start, float end, float far, float haze, float eyeToPlayer, float intensity = 1f)
     {
-        float k = MathF.Max(intensity, 0f);
-        if (k <= 0f) return new Medium(0f, 0f, 0f, 1f);
-        float zoom = Zoom(eyeToPlayer);
-        start *= zoom; end *= zoom;
-        float tau = -MathF.Log(EndTransmittance) * k;
-        float h = Math.Clamp(haze, 0f, MaxHaze);
-        if (!on || end <= 0f) return new Medium(h * tau / (MathF.Max(far, AirFloor) * zoom), 0f, 0f, 1f);
-        float e = MathF.Max(end, MinRamp), s = MathF.Min(start, e - MinRamp);
-        return new Medium(h * tau / e, (1f - h) * tau / WallSpan(s, e), s, e);
+        RustFogMediumOut m = RustHost.P18PassLightFogMediumFor(on, start, end, far, haze, eyeToPlayer, intensity);
+        return new Medium(m.Haze, m.Wall, m.Start, m.End);
     }
 
-    /// <summary>Exact integral of <c>smoothstep(s, e, r)</c> from <c>r = 0</c> to <c>r = e</c> for any
-    /// <c>s &lt;= e - MinRamp</c>, including negative <paramref name="s"/> (dense fog where <c>FogAmount &gt; 30</c>).
-    /// For <c>s &gt;= 0</c> this reduces to <c>0.5 * (e - s)</c>; for <c>s &lt; 0</c>, factoring out
-    /// <c>(1 - u0) = e / (e - s)</c> avoids cancellation as <c>u0 -&gt; 1</c>.</summary>
-    private static float WallSpan(float s, float e)
-    {
-        if (s >= 0f) return 0.5f * (e - s);
-        float u0 = -s / (e - s);
-        return 0.5f * e * (1f + u0 + u0 * u0 - u0 * u0 * u0);
-    }
+    private static float WallSpan(float s, float e) => RustHost.P18PassLightFogWallSpan(s, e);
 
     /// <summary>How far the fog's lengths stretch for a camera <paramref name="eyeToPlayer"/> metres from the player
     /// (negative: no player): 1 inside <see cref="ZoomLimit"/>, then in proportion, so a camera zoomed out past the
     /// limit never looks through the wall at the player and frames the same fog it framed at the limit.</summary>
-    private static float Zoom(float eyeToPlayer) => MathF.Max(1f, eyeToPlayer / ZoomLimit);
+    private static float Zoom(float eyeToPlayer) => RustHost.P18PassLightFogZoom(eyeToPlayer);
 
     /// <summary>The distance from the player past which the fog hides everything below the eye: where the wall alone
     /// spends the whole opacity, since the haze thins with height and the bank is whole below the eye. Infinity with
     /// no area fog or zero intensity.</summary>
     internal static float OpaqueDistance(bool on, float start, float end, float haze, float eyeToPlayer, float intensity = 1f)
-    {
-        Medium m = MediumFor(on, start, end, 0f, haze, eyeToPlayer, intensity);
-        if (m.Wall <= 0f) return float.PositiveInfinity;
-        float tau = -MathF.Log(EndTransmittance);
-        float rem = tau - m.Wall * WallSpan(m.Start, m.End);
-        return rem <= 0f ? m.End : m.End + rem / m.Wall;
-    }
+        => RustHost.P18PassLightFogOpaqueDistance(on, start, end, haze, eyeToPlayer, intensity);
 
     /// <summary>The light the medium scatters from every direction, LINEAR: the area's fog colour, pulled toward the
     /// sky's average by <paramref name="skyMix"/> in display/perceptual space where a dome was read; with no area fog
     /// the sky or the area ambient.</summary>
     internal static Vector3 Ambient(bool fogOn, Vector3 fogDisplay, bool haveSky, Vector3 sky, Vector3 areaAmbient, float skyMix)
-    {
-        if (!fogOn) return haveSky ? sky : areaAmbient;
-        if (!haveSky || skyMix <= 0f) return new Vector3(Lin(fogDisplay.X), Lin(fogDisplay.Y), Lin(fogDisplay.Z));
-        if (skyMix >= 1f) return sky;
-        var skyDisp = new Vector3(Disp(sky.X), Disp(sky.Y), Disp(sky.Z));
-        Vector3 mixed = Vector3.Lerp(fogDisplay, skyDisp, skyMix);
-        return new Vector3(Lin(mixed.X), Lin(mixed.Y), Lin(mixed.Z));
-    }
+        => RustHost.P18PassLightFogAmbient(fogOn, fogDisplay, haveSky, sky, areaAmbient, skyMix);
 
     /// <summary>The share (w) of the medium's light that arrives as the sun's beam, and the sun's hue times it (xyz): the
     /// fog colour is the lit fog averaged over view directions, so a beam gains what its shade loses. Scales with <paramref name="day"/> (0 = the
     /// moon, which lights no air) and the sun's luminance up to 1; nothing indoors, under blind lights or unread.</summary>
     internal static Vector4 SunShare(bool interior, bool blind, bool haveDiffuse, Vector3 diffuse, float day, float strength)
-    {
-        if (interior || blind || !haveDiffuse) return default;
-        Vector3 d = diffuse * AlloyLights.SunScale;
-        float lum = 0.2126f * d.X + 0.7152f * d.Y + 0.0722f * d.Z;
-        if (lum <= 1e-4f) return default;
-        float k = Math.Clamp(strength, 0f, 1f) * day * MathF.Min(lum, 1f);
-        return new Vector4(Vector3.Min(d / lum, new Vector3(MaxHue)) * k, k);
-    }
+        => RustHost.P18PassLightFogSunShare(interior, blind, haveDiffuse, diffuse, AlloyLights.SunScale, day, strength);
 
     private static float Lin(float v) => MathF.Pow(MathF.Max(v, 0f), AlloyLights.SrgbGamma);
     private static float Disp(float v) => MathF.Pow(MathF.Max(v, 0f), 1f / AlloyLights.SrgbGamma);
@@ -384,11 +348,7 @@ internal static unsafe partial class FogVolume
 
     /// <summary>Frame <paramref name="f"/>'s sample point inside its froxel: the R2 sequence across, the golden ratio's
     /// along the slice -- low-discrepancy, so a few frames already cover the froxel evenly.</summary>
-    private static Vector3 Jitter(long f)
-    {
-        double x = 0.5 + f * 0.7548776662466927, y = 0.5 + f * 0.5698402909980532, z = 0.5 + f * 0.6180339887498949;
-        return new Vector3((float)(x - Math.Floor(x)) - 0.5f, (float)(y - Math.Floor(y)) - 0.5f, (float)(z - Math.Floor(z)));
-    }
+    private static Vector3 Jitter(long f) => RustHost.P18PassLightFogJitter(f);
 
     /// <summary>The LINEAR light fully fogged geometry converges to, averaged over view directions, while this frame's
     /// volume is the whole fog: the area's fog colour as the medium scatters it. False under the veil alone, where

@@ -65,7 +65,8 @@ internal static unsafe partial class GrassField
     /// <summary>One face's blade count: the tileset's authored number scaled by the density dial, truncated,
     /// and capped. The one definition, so the SelfCheck can call it rather than restate the arithmetic.
     /// </summary>
-    private static int BladesForFace(int authored, float per) => Math.Min((int)(authored * per), MaxBladesPerFace);
+    private static int BladesForFace(int authored, float per)
+        => RustHost.P18EnvGrassBladesForFace(authored, per);
     /// <summary><see cref="SceneDb.HitObjClass"/>'s "effect" value: spell VFX and target reticles, which are
     /// drawn over the grass rather than standing in it.</summary>
     private const byte ModelClassEffect = 1;
@@ -573,7 +574,7 @@ internal static unsafe partial class GrassField
     /// <summary>Share of the blades gone by rank: the cover's thinning, or while snow falls the
     /// <see cref="Grass.SnowFall"/> cut scaled by the falling density, whichever takes more.</summary>
     internal static float SnowThinShare(float cover, float falling)
-        => MathF.Max(cover * Grass.SnowThin.V, falling * (1f - Grass.SnowFall.V));
+        => RustHost.P18EnvGrassSnowThinShare(cover, falling, Grass.SnowThin.V, Grass.SnowFall.V);
 
     /// <summary>The uniforms both grass programs read: camera, ladder, fade, wind, push map, feature terms.</summary>
     private static void SharedUniforms(in Loc loc, in AlloyRenderer.FeatLoc feat, Matrix4x4* vp, Vector3* eye,
@@ -617,88 +618,37 @@ internal static unsafe partial class GrassField
     /// when <paramref name="totalVisible"/> exceeds <paramref name="budget"/>, never dropping below
     /// <c>max(lod, HorizonMinFar)</c> (or <paramref name="farDist"/> if smaller).</summary>
     internal static float HorizonFarDist(float farDist, float lod, int budget, int totalVisible, int nearCount, ReadOnlySpan<int> hist)
-    {
-        if (budget <= 0 || totalVisible <= budget) return farDist;
-        float floorFar = MathF.Min(MathF.Max(lod, HorizonMinFar), farDist);
-        float span = farDist - floorFar;
-        if (span <= 0f || hist.Length == 0) return farDist;
-        if (nearCount >= budget) return floorFar;
-        int acc = nearCount;
-        float step = span / hist.Length;
-        for (int b = 0; b < hist.Length; b++)
-        {
-            int c = hist[b];
-            if (acc + c <= budget) { acc += c; continue; }
-            float frac = (float)(budget - acc) / c;
-            return floorFar + (b + frac) * step;
-        }
-        return farDist;
-    }
+        => RustHost.P18EnvGrassHorizonFarDist(farDist, lod, budget, totalVisible, nearCount, hist);
 
     /// <summary>The fraction of a patch's blades drawn at distance <paramref name="d"/>: all of them inside
     /// <see cref="Grass.Lod"/>, then <c>(lod/d)^2</c> -- the screen area a patch covers falls with the square
     /// of its distance, so this holds the blades PER PIXEL constant -- floored at <see cref="Grass.LodMin"/>.
     /// The vertex stage's <c>CxGrassKeep</c> is this function character for character.</summary>
     internal static float Keep(float d)
-    {
-        if (d <= Grass.Lod.V) return 1f;
-        float r = Grass.Lod.V / d;
-        return MathF.Max(Grass.LodMin.V, r * r);
-    }
+        => RustHost.P18EnvGrassKeep(d, Grass.Lod.V, Grass.LodMin.V);
 
     // ---- culling maths -----------------------------------------------------------------------
 
     /// <summary>The six frustum planes of a row-vector <c>clip = v * VP</c> matrix (the convention every owned
     /// stage uses): each plane is a COLUMN of VP added to or subtracted from the w column.</summary>
     internal static void Frustum(in Matrix4x4 m, Span<Vector4> planes)
-    {
-        Vector4 w = new(m.M14, m.M24, m.M34, m.M44);
-        for (int i = 0; i < 6; i++)
-        {
-            Vector4 col = (i >> 1) switch
-            {
-                0 => new Vector4(m.M11, m.M21, m.M31, m.M41),
-                1 => new Vector4(m.M12, m.M22, m.M32, m.M42),
-                _ => new Vector4(m.M13, m.M23, m.M33, m.M43),
-            };
-            planes[i] = (i & 1) == 0 ? w + col : w - col;
-        }
-    }
+        => RustHost.P18EnvGrassFrustumPlanes(in m, planes);
 
     /// <summary>Is the AABB on the inside of every plane? The "positive vertex" test: only the corner furthest
     /// along each plane's normal can save the box, so one dot product per plane decides it.</summary>
     internal static bool Visible(Vector3 min, Vector3 max, ReadOnlySpan<Vector4> planes)
-    {
-        for (int i = 0; i < 6; i++)
-        {
-            float nx = planes[i].X, ny = planes[i].Y, nz = planes[i].Z, d = planes[i].W;
-            float px = nx >= 0f ? max.X : min.X;
-            float py = ny >= 0f ? max.Y : min.Y;
-            float pz = nz >= 0f ? max.Z : min.Z;
-            if (nx * px + ny * py + nz * pz + d < 0f) return false;
-        }
-        return true;
-    }
+        => RustHost.P18EnvGrassBoxVisible(min, max, planes);
 
     /// <summary>Distance from a point to the nearest point of the box, 0 inside it.</summary>
     internal static float BoxDistance(Vector3 min, Vector3 max, Vector3 p)
-    {
-        float dx = MathF.Max(MathF.Max(min.X - p.X, 0f), p.X - max.X);
-        float dy = MathF.Max(MathF.Max(min.Y - p.Y, 0f), p.Y - max.Y);
-        float dz = MathF.Max(MathF.Max(min.Z - p.Z, 0f), p.Z - max.Z);
-        return MathF.Sqrt(dx * dx + dy * dy + dz * dz);
-    }
+        => RustHost.P18EnvGrassBoxDistance(min, max, p);
 
     /// <summary>A cheap integer avalanche (Murmur-style finalizer). Deterministic across runs and platforms,
     /// which is what the scatter needs -- <c>Random</c> is neither, and the engine's <c>srand</c>/<c>rand</c>
     /// is process-global state we must not perturb.</summary>
-    internal static uint Hash(uint x)
-    {
-        x ^= x >> 16; x *= 0x7feb352d; x ^= x >> 15; x *= 0x846ca68b; x ^= x >> 16;
-        return x;
-    }
+    internal static uint Hash(uint x) => RustHost.P18EnvGrassHash(x);
 
-    internal static float Rnd(ref uint st) { st = Hash(st + 0x9e3779b9u); return (st >> 8) * (1f / 16777216f); }
+    internal static float Rnd(ref uint st) => RustHost.P18EnvGrassRnd(ref st);
 
     // ---- live tuning (/grass) ----------------------------------------------------------------
 

@@ -66,7 +66,7 @@ internal static unsafe class SceneFog
 
     /// <summary>True when a linear sky-dome mean is effectively pure black (void skybox).</summary>
     internal static bool IsBlackSky(Vector3 linear)
-        => MathF.Max(linear.X, MathF.Max(linear.Y, linear.Z)) <= BlackSkyMax;
+        => RustHost.P18PassLightSceneFogIsBlackSky(linear);
 
     /// <summary>Fold one staged sky part into this frame's average: the dome part's texture is a registry
     /// slot, whose mean the loader took off the decoded image. Called for every part that is NOT the
@@ -163,12 +163,7 @@ internal static unsafe class SceneFog
     /// (<c>min(30 - fogAmount * density, fogEnd - 1.01)</c>) stays zoom-invariant without pulling clear-area fog to
     /// 10 m around the player's feet.</summary>
     internal static float EffectiveStart(float start, float end, bool radial, bool hasAreaAmount, float fogAmount, float density = 1f)
-    {
-        if (!hasAreaAmount) return start;
-        float scaled = fogAmount * MathF.Max(density, 0f);
-        if (radial) return MathF.Min(RadialRefCamDist + AreaStartOffset - scaled, end - MinAreaRamp);
-        return density == 1f ? start : MathF.Min(start - (scaled - fogAmount), end - MinAreaRamp);
-    }
+        => RustHost.P18PassLightSceneFogEffectiveStart(start, end, radial, hasAreaAmount, fogAmount, density);
 
     /// <inheritdoc cref="EffectiveStart(float, float, bool, bool, float, float)"/>
     internal static float EffectiveStart(float start, float end, bool radial)
@@ -194,27 +189,14 @@ internal static unsafe class SceneFog
     }
 
     private static float OpaqueDistance(bool on, float start, float end, float eyeToPlayer, float intensity = 1f)
-    {
-        if (FogVolume.On) return FogVolume.OpaqueDistance(on, start, end, VolumetricFog.Haze.V, eyeToPlayer, intensity);
-        if (!on || end <= 0f || intensity <= 0f) return float.PositiveInfinity;
-        float span = end - start;
-        if (span <= 0f) return end;
-        if (HeightK <= 0f && intensity == 1f) return end;
-        float effSpan = span / intensity;
-        float opaque = HeightK <= 0f ? start + effSpan : start + effSpan * MathF.Exp(HeightK * MathF.Max(CullZ, 0f));
-        return MathF.Max(opaque, 0f);
-    }
+        => RustHost.P18PassLightSceneFogOpaqueDistance(FogVolume.On, on, start, end, VolumetricFog.Haze.V, HeightK, CullZ, eyeToPlayer, intensity);
 
     /// <summary>A world view's far plane, pushed out to where its fog is opaque. The engine puts the far plane at the
     /// fog's end, which hides the cut under full fog in its own metric, view depth; measured from the player, a point
     /// on that plane is up to <paramref name="eyeToPlayer"/> nearer and would be cut while still showing. Negative
     /// <paramref name="eyeToPlayer"/> = no player, and the fog is measured from the eye like the engine's.</summary>
     internal static float FarForFog(float far, bool on, float start, float end, float eyeToPlayer, float intensity = 1f)
-    {
-        if (!OriginPlayer || eyeToPlayer < 0f) return far;
-        float opaque = OpaqueDistance(on, start, end, eyeToPlayer, intensity);
-        return float.IsInfinity(opaque) ? far : MathF.Max(far, opaque + eyeToPlayer);
-    }
+        => RustHost.P18PassLightSceneFogFarForFog(far, OriginPlayer, FogVolume.On, on, start, end, VolumetricFog.Haze.V, HeightK, CullZ, eyeToPlayer, intensity);
 
     /// <summary>Where the fog is measured from. <paramref name="radial"/> is true when it is the player's
     /// feet (a sphere); false means the engine's view depth and the point returned is the pass eye, which is

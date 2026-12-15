@@ -1,5 +1,6 @@
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -115,7 +116,7 @@ public static unsafe partial class DbAnim
     private static bool ReachesView(Vector3 c, float r)
     {
         ViewGateState g = _view;
-        float run = MathF.Min(g.LongestShadow, (2f * r + ShadowDrop) / MathF.Max(-g.Sun.Z, 1e-3f));
+        float run = RustHost.P18DbAnimViewGateSunRun(g.LongestShadow, r, g.Sun.Z);
         if (ShadowMath.ShadowReaches(g.Planes, c, r, c + g.Sun * run, r)) return true;
         for (int k = 0; k < g.LampCount; k++)
         {

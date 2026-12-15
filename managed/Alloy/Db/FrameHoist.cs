@@ -111,35 +111,32 @@ public struct FrameHoist
     internal static void FoldFog(DbId scene, in FrameHoist h, out ViewFog fog)
     {
         fog = default;
-        // The AREA's own scene first: the fog words land in whatever object sits at CNWCArea+0x248, so
-        // reading them there needs no FindScene lookup by name.
-        if (h.HaveArea && h.HaveAreaScene)
+        bool valid = SceneDb.Scenes.Valid(scene);
+        int i = valid ? scene.Index : 0;
+        nint shell = valid ? SceneDb.SceneFacade[i] : 0;
+        bool colOn = valid && SceneDb.SceneFogOn[i];
+        bool shellOn = !(h.HaveArea && h.HaveAreaScene) && shell != 0 && new Scene(shell).FogEnable != 0;
+        RustHoistFogSelect sel = RustHost.P18DbSceneHoistSelectFog(
+            h.HaveArea, h.HaveAreaScene, valid, shell != 0, colOn, shellOn);
+        fog.Path = sel.Path;
+        fog.On = sel.On != 0;
+        if (!fog.On) return;
+        if (sel.Path == ViewFog.AreaPath)
         {
-            fog.Path = ViewFog.AreaPath;
-            fog.On = true;   // amount 0 included: the engine still fogs past its clip distance
             fog.Start = h.AreaFogStart;
             fog.End = h.AreaFogEnd;
             fog.Amount = h.FogAmount;
             fog.Colour = h.FogColour;
             return;
         }
-        if (!SceneDb.Scenes.Valid(scene)) return;
-        int i = scene.Index;
-        nint shell = SceneDb.SceneFacade[i];
-        if (shell == 0)
+        if (sel.Path == 2)
         {
-            fog.Path = 2;
-            fog.On = SceneDb.SceneFogOn[i];
-            if (!fog.On) return;
             fog.Start = SceneDb.SceneFogNear[i];
             fog.End = SceneDb.SceneFogFar[i];
             fog.Colour = SceneDb.SceneFogColor[i];
             return;
         }
-        fog.Path = 3;
         var sc = new Scene(shell);
-        fog.On = sc.FogEnable != 0;
-        if (!fog.On) return;
         fog.Start = sc.FogStart;
         fog.End = sc.FogEnd;
         fog.Colour = sc.FogColor;

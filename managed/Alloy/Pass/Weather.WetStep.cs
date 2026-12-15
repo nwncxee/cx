@@ -127,7 +127,7 @@ internal static unsafe partial class Weather
     /// <summary>True when the creature's footstep type, its own over its appearance's, puts feet on the ground: unset
     /// (-1 both) and the no-feet rows press nothing.</summary>
     private static bool Grounded(in StepFacts s)
-        => (s.OwnType != -1 ? s.OwnType : s.AppearanceType) is not (-1 or FootNone or FootWingA or FootWingB or FootInvisibleHorse);
+        => RustHost.P18EnvWetStepGrounded(s.OwnType, s.AppearanceType);
 
     /// <summary>The creature's step facts, its type and size read where <c>PlayFootstep</c> reads them; a normal
     /// walker's while the step's tables are not reachable.</summary>
@@ -173,13 +173,11 @@ internal static unsafe partial class Weather
     /// <summary>The footstepsounds.2da row a step plays: the creature's own type over its appearance's, a soft step's
     /// row 3, and -1 when neither names one.</summary>
     internal static int StepRow(in StepFacts s)
-    {
-        int row = s.OwnType != -1 ? s.OwnType : s.AppearanceType;
-        return row == -1 ? -1 : s.Soft ? SoftStepRow : row;
-    }
+        => RustHost.P18EnvWetStepRow(s.OwnType, s.AppearanceType, s.Soft);
 
     /// <summary>The sound priority group a step plays in: the player's own, small for size categories 1 to 3, else large.</summary>
-    internal static byte StepGroup(in StepFacts s, bool player) => player ? GroupPlayer : (uint)(s.Size - 1) < 3 ? GroupSmall : GroupLarge;
+    internal static byte StepGroup(in StepFacts s, bool player)
+        => RustHost.P18EnvWetStepGroup(s.Size, player);
 
     /// <summary>The footstepsounds.2da row a soft step plays.</summary>
     private const int SoftStepRow = 3;
@@ -191,11 +189,8 @@ internal static unsafe partial class Weather
     /// <summary>What a footfall on <paramref name="surface"/> sounds of. Only dry-sounding ground open to the sky
     /// changes its sound.</summary>
     private static StepKind ChooseStep(bool open, int surface)
-    {
-        if (!open || (uint)surface >= 64 || (DrySurfaces & (1UL << surface)) == 0) return StepKind.Engine;
-        if (SnowFootsteps.V && SnowShown > SnowStepMin) return StepKind.Snow;
-        return WetSteps.V && WetShown > WetStepMin ? StepKind.Puddles : StepKind.Engine;
-    }
+        => (StepKind)RustHost.P18EnvWetStepChoose(
+            open, surface, SnowFootsteps.V, SnowShown > SnowStepMin, WetSteps.V, WetShown > WetStepMin);
 
     /// <summary>The footstepsounds.2da column <paramref name="kind"/> plays, one of three by <paramref name="pick"/>.</summary>
     private static ReadOnlySpan<byte> StepColumnName(StepKind kind, int pick)

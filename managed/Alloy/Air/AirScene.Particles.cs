@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -20,14 +21,12 @@ internal static partial class AirScene
     internal const string PartVs = "cx_airpart_v", PartFs = "cx_airpart_f";
     internal const int MaxPackedParts = 2048;
 
-    private const float QualityLowScale = 0.35f, QualityMedScale = 0.75f, QualityHighScale = 1.0f;
-
     /// <summary>True when any visual particle class (motes, pollen/fluff, leaves, spindrift, or ambient preset grains) will draw.</summary>
     internal static bool HasParticles => _s.Laid && On(_s) && (Floats || Glinting || Falling || HasSkitter || HasDrift || HasAmbient);
 
-    private static float QualityScale
-        => Air.Quality.V == Air.Levels[0] ? QualityLowScale
-         : Air.Quality.V == Air.Levels[2] ? QualityHighScale : QualityMedScale;
+    private static byte QualityLevel
+        => Air.Quality.V == Air.Levels[0] ? (byte)0
+         : Air.Quality.V == Air.Levels[2] ? (byte)2 : (byte)1;
 
     /// <summary>Pack all active air particle classes into <paramref name="into"/>. Hot: allocates nothing.</summary>
     internal static int PackAllParticles(Span<AirPartRec> into)
@@ -35,7 +34,7 @@ internal static partial class AirScene
         AirSceneState s = _s;
         if (!s.Laid || !On(s) || into.Length == 0) return 0;
         int cap = Math.Min(into.Length, MaxPackedParts);
-        float q = QualityScale;
+        RustP18AirQualityBudgetOut budget = RustHost.P18SceneAirQualityBudget(QualityLevel);
         Vector2 feet = GroundMist.Corner(out _, out _, out Vector2 liveFeet) ? liveFeet : s.Feet;
         int n = 0;
 
@@ -43,14 +42,13 @@ internal static partial class AirScene
         if (Floats)
         {
             AirMotes m = s.Motes;
-            int keepPerLamp = Math.Max(1, (int)MathF.Round(PerLamp * q));
+            int keepPerLamp = (int)budget.KeepPerLamp;
             for (int i = 0; i < m.Lamps * PerLamp && n < cap; i++)
             {
                 if (m.Dark[i] || (i % PerLamp) >= keepPerLamp) continue;
                 if (s.Indoors && IsDarkTile(s, m.Pos[i].X, m.Pos[i].Y)) continue;
                 int l = i / PerLamp;
-                float edge = (m.LampReach[l] - Vector3.Distance(m.Pos[i], m.LampAt[l])) / (MoteEdge * m.LampReach[l]);
-                float glow = Math.Clamp(MathF.Min((m.Clock - m.Born[i]) / MoteFadeIn, edge), 0f, 1f);
+                float glow = RustHost.P18SceneAirMoteGlow(m.Clock, m.Born[i], Vector3.Distance(m.Pos[i], m.LampAt[l]), m.LampReach[l]);
                 if (glow <= 0.005f) continue;
                 float seed = Hash((uint)i * 0x9E3779B1u ^ 0x4B1C3u, 0);
                 float tone = Hash((uint)i * 0x9E3779B1u ^ 0x4B1C3u, 1);
@@ -69,7 +67,7 @@ internal static partial class AirScene
         if (Glinting)
         {
             AirPollen g = s.Pollen;
-            int bucket = Math.Max(1, (int)MathF.Round(6f * q));
+            int bucket = (int)budget.PollenBucket;
             for (int i = 0; i < MaxPollen && n < cap; i++)
             {
                 if (g.Dark[i] || (i % 20) >= bucket) continue;
@@ -137,8 +135,8 @@ internal static partial class AirScene
         {
             AirSpindrift d = s.Spindrift;
             Vector3 driftCol = DriftTint(s.Look.Place);
-            int stride = q < 0.5f ? 3 : q < 0.9f ? 4 : 1;
-            int keepMod = q < 0.5f ? 1 : 3;
+            int stride = (int)budget.DriftStride;
+            int keepMod = (int)budget.DriftKeepMod;
             for (int i = 0; i < MaxDrift && n < cap; i++)
             {
                 if (!d.Live[i]) continue;
@@ -163,7 +161,7 @@ internal static partial class AirScene
         if (HasAmbient)
         {
             AirAmbient a = s.Ambient;
-            int bucket = Math.Max(1, (int)MathF.Round(10f * q));
+            int bucket = (int)budget.AmbientBucket;
             for (int i = 0; i < MaxAmbient && n < cap; i++)
             {
                 if (a.Dark[i] || (i % 10) >= bucket) continue;
@@ -265,21 +263,7 @@ internal static partial class AirScene
         }
     }
 
-    private static Vector3 DriftTint(AirPlace place) => place switch
-    {
-        AirPlace.Desert => new(0.96f, 0.82f, 0.58f),
-        AirPlace.Frost => new(0.88f, 0.95f, 1.00f),
-        AirPlace.Ash => new(0.72f, 0.52f, 0.40f),
-        AirPlace.Swamp => new(0.74f, 0.88f, 0.72f),
-        AirPlace.Coastal => new(0.86f, 0.95f, 1.00f),
-        _ => new(0.86f, 0.91f, 0.97f),
-    };
+    private static Vector3 DriftTint(AirPlace place) => RustHost.P18SceneAirDriftTint((byte)place);
 
-    private static Vector3 LeafTint(float seed) => seed switch
-    {
-        < 0.42f => Vector3.Lerp(new Vector3(0.09f, 0.16f, 0.05f), new Vector3(0.15f, 0.21f, 0.06f), seed / 0.42f),
-        < 0.72f => Vector3.Lerp(new Vector3(0.24f, 0.18f, 0.06f), new Vector3(0.18f, 0.13f, 0.05f), (seed - 0.42f) / 0.30f),
-        < 0.90f => Vector3.Lerp(new Vector3(0.26f, 0.11f, 0.04f), new Vector3(0.20f, 0.09f, 0.04f), (seed - 0.72f) / 0.18f),
-        _ => new Vector3(0.14f, 0.09f, 0.04f),
-    };
+    private static Vector3 LeafTint(float seed) => RustHost.P18SceneAirLeafTint(seed);
 }

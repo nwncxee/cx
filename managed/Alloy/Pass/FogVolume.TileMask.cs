@@ -1,5 +1,7 @@
 using System;
+using System.Runtime.InteropServices;
 using CX.Alloy.Db;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -16,6 +18,7 @@ internal static unsafe partial class FogVolume
     {
         rows.Clear();
         if (scene.IsNull) return default;
+        Span<uint> urows = MemoryMarshal.Cast<int, uint>(rows);
         int w = 0, h = 0;
         bool any = false;
         for (int t = 1; t < SceneDb.Tiles.High; t++)
@@ -26,8 +29,7 @@ internal static unsafe partial class FogVolume
             w = Math.Max(w, gx + 1);
             h = Math.Max(h, gy + 1);
             if (!SceneDb.TileFogged[t] && !SceneDb.TileBlank[t]) continue;
-            rows[gy] |= 1 << gx;
-            any = true;
+            if (RustHost.P18PassLightFogTileMaskSetBit(urows, gx, gy)) any = true;
         }
         return any ? (w, h) : default;
     }

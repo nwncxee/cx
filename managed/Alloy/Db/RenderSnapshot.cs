@@ -195,10 +195,11 @@ public static class RenderSnapshot
             ? SceneFog.EffectiveStart(r.Fog.Start, r.Fog.End, radial, hasAreaAmount: true, r.Fog.Amount, density)
             : r.Fog.Start;
         float far = SceneFog.FarForFog(r.Far, r.Fog.On, start, r.Fog.End, toPlayer, intensity);
-        if (far > r.Far)
+        float nextFar = RustHost.P18DbSceneSnapReachFar(r.Far, far);
+        if (nextFar > r.Far)
         {
-            r.Far = far;
-            r.Proj = AlloyCamera.Perspective(r.Fovy, r.Aspect, r.Near, far);
+            r.Far = nextFar;
+            r.Proj = AlloyCamera.Perspective(r.Fovy, r.Aspect, r.Near, nextFar);
             if (SceneDb.Cameras.Valid(r.Camera))
                 DbCamera.SetViewVolume(r.Camera, in r.View, in r.Proj, r.CamPos);
         }

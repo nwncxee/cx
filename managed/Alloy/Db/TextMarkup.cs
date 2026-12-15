@@ -1,4 +1,5 @@
 using System;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -32,28 +33,24 @@ public static class TextMarkup
     /// <paramref name="r"/>..<paramref name="a"/> carry the CURRENT colour in and the new one out.</summary>
     public static int Process(ReadOnlySpan<byte> s, int at, ref float r, ref float g, ref float b, ref float a)
     {
-        if (At(s, at + 1) == (byte)'/')
+        uint tok = RustHost.P18SaTextMarkupClassify(s, at);
+        if (tok == 4)
         {
-            if (At(s, at + 2) != (byte)'c') return 0;
             _index = (_index + Depth - 1) % Depth;
             int o = _index * 4;
             r = Stack[o]; g = Stack[o + 1]; b = Stack[o + 2]; a = Stack[o + 3];
             return 4;
         }
-        if (At(s, at + 1) != (byte)'c') return 0;
-        byte cr = At(s, at + 2), cg = At(s, at + 3), cb = At(s, at + 4);
-        if (cr == 0 || cg == 0 || cb == 0) return 0;
-        if (At(s, at + 5) != (byte)'>') return 0;
-        int p = _index * 4;
-        Stack[p] = r; Stack[p + 1] = g; Stack[p + 2] = b; Stack[p + 3] = a;
-        _index = (_index + 1) % Depth;
-        r = cr / 255f; g = cg / 255f; b = cb / 255f; a = 1f;   // the engine forces alpha to 1
-        return 6;
+        if (tok == 6)
+        {
+            int p = _index * 4;
+            Stack[p] = r; Stack[p + 1] = g; Stack[p + 2] = b; Stack[p + 3] = a;
+            _index = (_index + 1) % Depth;
+            r = s[at + 2] / 255f; g = s[at + 3] / 255f; b = s[at + 4] / 255f; a = 1f;   // the engine forces alpha to 1
+            return 6;
+        }
+        return 0;
     }
-
-    /// <summary>The engine parses a NUL-terminated buffer, so a read past the end is a zero byte, which aborts
-    /// the token. A span has no terminator, so one is supplied here.</summary>
-    private static byte At(ReadOnlySpan<byte> s, int k) => (uint)k < (uint)s.Length ? s[k] : (byte)0;
 
     /// <summary>The measuring entry: the measure pass runs the same parser -- and so mutates the same global
     /// ring, exactly as the engine does -- but never uses the colour it produces.</summary>

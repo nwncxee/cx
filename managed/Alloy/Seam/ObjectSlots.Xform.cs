@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Engine;
+using CX.Framework;
 
 namespace CX.Alloy.Seam;
 
@@ -248,13 +249,21 @@ public sealed unsafe partial class ObjectSlots
     /// <see cref="SceneDb.ObjScale"/> in step.</summary>
     internal static byte ApplyScale(DbId id, nint shell, float scale, int type)
     {
-        if (!SceneDb.Objects.Valid(id) || (uint)type >= 2 || SceneDb.ObjModel[id.Index] == null) return 0;
-        float final = scale;
+        if (!SceneDb.Objects.Valid(id)) return 0;
+        bool hasModel = SceneDb.ObjModel[id.Index] != null;
+        float ch0 = 1f, ch1 = 1f;
+        if (shell != 0)
+        {
+            Span<float> cur = new Gob(shell).ScaleChannels;
+            ch0 = cur[0]; ch1 = cur[1];
+        }
+        if (!RustHost.P18SaObjApplyScaleChannel(ch0, ch1, scale, type, hasModel, out RustSaScaleChannelResult res) || res.Ok == 0)
+            return 0;
+        float final = shell != 0 ? res.FinalScale : scale;
         if (shell != 0)
         {
             Span<float> ch = new Gob(shell).ScaleChannels;
-            ch[type] = scale;
-            final = ch[0] * ch[1];
+            ch[0] = res.Ch0; ch[1] = res.Ch1;
             new Gob(shell).ScaleBase = final;
         }
         SceneDb.ObjScale[id.Index] = final;

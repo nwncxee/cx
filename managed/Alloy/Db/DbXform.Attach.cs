@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using CX.Alloy.Seam;
 using CX.Engine;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -101,8 +102,7 @@ public static unsafe partial class DbAnim
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static bool SnapPoseChanged(in Vector3 curP, in Quaternion curQ, in Vector3 p, in Quaternion q)
-        => Vector3.DistanceSquared(curP, p) > SnapPosEpsSq
-        || MathF.Abs(Quaternion.Dot(curQ, q)) < SnapRotDot;
+        => RustHost.P18DbSceneXformSnapChanged(in curP, in curQ, in p, in q, SnapPosEpsSq, SnapRotDot);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void RecordAnchorSnap(int c, int part)
@@ -411,7 +411,7 @@ public static unsafe partial class DbAnim
         {
             if (_kidHead[p] == child) _kidHead[p] = _kidNext[child];
             else
-                for (int at = _kidHead[p]; at != 0; at = _kidNext[at])
+                for (int at = _kidHead[p], hops = 0; at != 0 && (uint)at < SceneDb.MaxObjects && hops < SceneDb.MaxObjects; at = _kidNext[at], hops++)
                     if (_kidNext[at] == child) { _kidNext[at] = _kidNext[child]; break; }
         }
         _kidNext[child] = 0;

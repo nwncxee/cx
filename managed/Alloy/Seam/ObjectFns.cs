@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using System.Text;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Engine;
@@ -192,34 +193,29 @@ public sealed unsafe class ObjectFns : ISeamProvider
     /// <summary>The <c>.lod</c> resource type <c>NewCAurObject</c> asks <c>CExoResMan</c> for.</summary>
     internal const ushort LodResType = 0x81e;   // not-an-offset: a resource type id
 
-    private static readonly string[] LeftBodyTokens = ["_footl", "_shinl", "_legl", "_bicepl", "_forearml", "_handl", "_shol"];
-
     /// <summary>Map a left-side humanoid body part resref (e.g. <c>pmh0_footl001</c>) to its symmetric right-side twin
     /// (<c>pmh0_footr001</c>) so <c>CreateBodyParts</c> overlaps right-part fetching with left-part parsing.</summary>
     internal static bool TryTwinBodyPart(string resref, out string twin)
     {
         twin = "";
-        int u = resref.LastIndexOf('_');
-        if (u <= 0) return false;
-        ReadOnlySpan<char> tail = resref.AsSpan(u);
-        for (int i = 0; i < LeftBodyTokens.Length; i++)
+        if (string.IsNullOrEmpty(resref) || resref.Length > 256) return false;
+        Span<byte> buf = stackalloc byte[resref.Length];
+        for (int i = 0; i < resref.Length; i++)
         {
-            string tok = LeftBodyTokens[i];
-            if (tail.Length <= tok.Length || !tail.StartsWith(tok.AsSpan(), StringComparison.OrdinalIgnoreCase)) continue;
-            bool digits = true;
-            for (int k = tok.Length; k < tail.Length; k++)
-                if ((uint)(tail[k] - '0') > 9u) { digits = false; break; }
-            if (!digits) return false;
-            int sideIdx = u + tok.Length - 1;
-            char rep = resref[sideIdx] == 'L' ? 'R' : 'r';
-            twin = string.Create(resref.Length, (resref, sideIdx, rep), static (dst, st) =>
-            {
-                st.resref.AsSpan().CopyTo(dst);
-                dst[st.sideIdx] = st.rep;
-            });
-            return true;
+            char c = resref[i];
+            if (c > 0x7f) return false;
+            buf[i] = (byte)c;
         }
-        return false;
+        if (!RustHost.P18SaObjTryTwinBodyPart(buf, out RustSaTwinBodyPartResult res) || res.Matched == 0)
+            return false;
+        int sideIdx = (int)res.SideIdx;
+        char rep = (char)res.RepByte;
+        twin = string.Create(resref.Length, (resref, sideIdx, rep), static (dst, st) =>
+        {
+            st.resref.AsSpan().CopyTo(dst);
+            dst[st.sideIdx] = st.rep;
+        });
+        return true;
     }
 
     /// <summary><c>NewCAurObject</c>'s <c>sscanf("%63s\n%f%63s\n%f%63s")</c> over a <c>.lod</c>: level-0 model,
@@ -228,17 +224,14 @@ public sealed unsafe class ObjectFns : ISeamProvider
     internal static void ParseLod(string? text, out string m0, out float d1, out string m1, out float d2, out string m2)
     {
         m0 = m1 = m2 = ""; d1 = d2 = LodNoSwitch;
-        string[] t = text?.Split((char[]?)null, 5, StringSplitOptions.RemoveEmptyEntries) ?? [];
-        static bool F(string[] t, int k, ref float d)
-        {
-            if (k >= t.Length || !float.TryParse(t[k], System.Globalization.NumberStyles.Float,
-                                                 System.Globalization.CultureInfo.InvariantCulture, out float v)) return false;
-            d = v;
-            return true;
-        }
-        static string S(string[] t, int k) => k < t.Length ? t[k].Split((char[]?)null)[0] : "";
-        if ((m0 = S(t, 0)).Length == 0 || !F(t, 1, ref d1) || (m1 = S(t, 2)).Length == 0 || !F(t, 3, ref d2)) return;
-        m2 = S(t, 4);
+        if (string.IsNullOrEmpty(text)) return;
+        byte[] utf8 = Encoding.UTF8.GetBytes(text);
+        if (!RustHost.P18SaObjParseLodTokens(utf8, out RustSaLodParseResult r)) return;
+        if (r.Fields >= 1) m0 = Encoding.UTF8.GetString(utf8, (int)r.M0Start, (int)r.M0Len);
+        if (r.Fields >= 2) d1 = r.D1;
+        if (r.Fields >= 3) m1 = Encoding.UTF8.GetString(utf8, (int)r.M1Start, (int)r.M1Len);
+        if (r.Fields >= 4) d2 = r.D2;
+        if (r.Fields >= 5) m2 = Encoding.UTF8.GetString(utf8, (int)r.M2Start, (int)r.M2Len);
     }
 
     /// <summary>The LOD switch distance <c>NewCAurObject</c> pre-seeds both channels with (99999.0f) when the

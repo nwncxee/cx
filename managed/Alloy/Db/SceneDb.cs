@@ -4,6 +4,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -900,7 +901,7 @@ public static partial class SceneDb
     /// level-0 tree of an object that HAS alternates is 1, so it can hide). Read through <see cref="LodHidden"/>.</summary>
     public static readonly byte[] PartLodTree = new byte[MaxParts];
     /// <summary>A part of tree <paramref name="tree"/> is skipped while its object shows LOD level <paramref name="shown"/>.</summary>
-    public static bool LodHidden(byte tree, byte shown) => tree != 0 && tree != shown + 1;
+    public static bool LodHidden(byte tree, byte shown) => RustHost.P18DbScenePartLodHidden(tree, shown);
     /// <summary>The fade multiplier the tile this part stands on, or the door it belongs to, currently applies
     /// (1 = no fade). Written by the tiles stream's tile-fade ramp and by the hit stream's door fade; the feed
     /// only multiplies it in, so neither costs the draw a tile dereference.</summary>
@@ -1036,6 +1037,7 @@ public sealed class DbList
 
     public void RemoveAt(int at)
     {
+        if (!RustHost.P18DbSceneDbListRemoveInBounds(at, Count)) return;
         for (int i = at; i < Count - 1; i++)
         {
             _a[i] = _a[i + 1];
@@ -1052,11 +1054,11 @@ public sealed class DbList
     {
         int at = IndexOf(id);
         if (at < 0) return;
-        if (to > at) to--;
+        RustDbListMovePlan plan = RustHost.P18DbSceneDbListMovePlan(at, to, Count);
+        if (plan.Valid == 0) return;
+        to = plan.To;
         Vector4 aux = _aux != null ? _aux[at] : default;
         RemoveAt(at);
-        if (to > Count) to = Count;
-        if (to < 0) to = 0;
         if (Count == _a.Length)
         {
             Array.Resize(ref _a, _a.Length * 2);
@@ -1089,6 +1091,8 @@ public sealed unsafe class DbLines
 
     public void Set(Vector3* pts, uint* cols, int* strips, int nPts, int nStrips)
     {
+        if (pts == null || nPts < 0) nPts = 0;
+        if (strips == null || nStrips < 0) nStrips = 0;
         if (Points.Length < nPts) { Points = new Vector3[nPts]; Colors = new uint[nPts]; }
         if (Strips.Length < nStrips) Strips = new int[nStrips];
         for (int i = 0; i < nPts; i++) { Points[i] = pts[i]; Colors[i] = cols != null ? cols[i] : 0xFFFFFFFFu; }

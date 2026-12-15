@@ -96,14 +96,10 @@ internal static unsafe class ResLocate
     /// re-proved at the hand-back -- so a collision costs a miss, not the wrong resource.</summary>
     internal static ulong Key(byte* name)
     {
-        const ulong Prime = 0x100000001B3UL;   // not-an-offset: FNV-1a 64 prime
-        ulong h = 0xCBF29CE484222325UL;        // not-an-offset: FNV-1a 64 basis
-        for (int k = 0; name[k] != 0; k++)
-        {
-            uint c = name[k]; if (c - 'A' < 26) c += 32;
-            h = (h ^ c) * Prime;
-        }
-        return h;
+        if (name == null) return 0xCBF29CE484222325UL;
+        int len = 0;
+        while (len < MaxPathChars && name[len] != 0) len++;
+        return RustHost.P18SaResLocateFnv1aLower(name, len);
     }
 
     /// <summary>The engine's own lookup for <paramref name="name"/> at <paramref name="resType"/>: true with the
@@ -259,12 +255,17 @@ internal static unsafe class ResLocate
     {
         byte* dir = (byte*)t.Name;
         if (dir == null) return null;
+        int dirLen = 0;
+        while (dirLen < MaxPathChars && dir[dirLen] != 0) dirLen++;
+        Span<byte> rr = e.ResRef;
+        if (!RustHost.P18SaResLocateLoosePathPlan(dir, dirLen, rr, out RustSaResLoosePathResult plan)
+            || plan.Ok == 0)
+            return null;
         byte* buf = stackalloc byte[MaxPathChars];
         int n = 0;
-        for (int k = 0; dir[k] != 0 && n < MaxPathChars - ResRefChars - 2; k++) buf[n++] = dir[k];
-        if (n > 0 && buf[n - 1] != (byte)'/' && buf[n - 1] != (byte)':') buf[n++] = (byte)'/';
-        Span<byte> rr = e.ResRef;
-        for (int i = 0; i < rr.Length && rr[i] != 0; i++) buf[n++] = rr[i];
+        for (int k = 0; k < (int)plan.DirCopyLen; k++) buf[n++] = dir[k];
+        if (plan.NeedSep != 0) buf[n++] = (byte)'/';
+        for (int i = 0; i < (int)plan.ResrefCopyLen; i++) buf[n++] = rr[i];
         buf[n] = 0;
         // A CExoString is {char* buf; int len; int cap}; ResolveFileName only reads it, so a forged shell serves.
         ExoStringRec shell = new() { Buf = buf, Len = (uint)n };

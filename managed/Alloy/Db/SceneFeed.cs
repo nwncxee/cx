@@ -42,9 +42,6 @@ public static class SceneFeed
         return true;
     }
 
-    /// <summary>Zero-distance stand-in, reachless-light falloff and fallback range from
-    /// <c>LightManager::GetEmitterLighting</c> @0x5c1970.</summary>
-    private const float ZeroDistance = 1e-6f, PointAtten = 0.9999f, PointRange = 0.01f;
     /// <summary>Maximum composed-child hops walked when matching an excluded object's part tree.</summary>
     private const int MaxComposedHops = 8;
 
@@ -73,19 +70,8 @@ public static class SceneFeed
         {
             if (hasExclude && OwnedBy(LightOwner(ids[k]), exclude)) continue;
             Vector4 pr = posRange[k];
-            float dx = pr.X - focus.X, dy = pr.Y - focus.Y, dz = pr.Z - focus.Z;
-            float d = MathF.Sqrt(dx * dx + dy * dy + dz * dz);
-            float r = pr.W, a;
-            if (d == 0f)
-            {
-                if (r != 0f) { a = 1f - ZeroDistance / r; if (a < 0f) continue; }
-                else a = PointAtten;
-            }
-            else
-            {
-                a = 1f - d / (r != 0f ? r : PointRange);
-                if (a < 0f) continue;
-            }
+            if (!RustHost.P18DbSceneLightAtten(pr.X - focus.X, pr.Y - focus.Y, pr.Z - focus.Z, pr.W, out float a))
+                continue;
             c += a * colour[k];
         }
         if (FrameInputs.HasAreaDiffuse) c += AsStored(FrameInputs.AreaDiffuse);
@@ -245,8 +231,8 @@ public static class SceneFeed
         }
 
         /// <summary>A NaN arriving or leaving counts once; a NaN staying does not repeat.</summary>
-        private static bool Moved(float now, float said, float step) =>
-            float.IsNaN(now) != float.IsNaN(said) || Math.Abs(now - said) >= step;
+        private static bool Moved(float now, float said, float step)
+            => RustHost.P18DbSceneHoistFogMoved(now, said, step);
     }
 
     /// <summary>One line whenever the fog's source, switch, colour, far range or sky term changes, printing the area's

@@ -14,11 +14,6 @@ public static unsafe class DbCamera
     /// <summary>The ortho extent <c>Camera::RenderScene</c> derives: <c>cam+0x4c8 = viewportHeight * 0.01</c>,
     /// and the box is then <c>(0, aspect*h, 0, h)</c>.</summary>
     private const float OrthoUnitsPerPixel = 0.01f;
-    /// <summary>Degrees to radians, halved -- the engine's own constant, <c>fovDeg * 0.017453292f * 0.5f</c>.</summary>
-    private const float HalfFovToRad = MathF.PI / 360f;
-    /// <summary><c>Camera::UpscaleViewport</c>'s first test: a game UI scale this close to 1 is no scale at all
-    /// (@0x5a44b0), and the same epsilon gates <c>MapToScreen</c>'s and <c>MouseDir</c>'s rect division.</summary>
-    private const float UpscaleEpsilon = 0.09f;
 
     private static ExtenderLog? _log;
     private static long _created, _destroyed, _refused, _views;
@@ -189,8 +184,8 @@ public static unsafe class DbCamera
         int i = cam.Index;
         SceneDb.CamViewX[i] = x;
         SceneDb.CamViewY[i] = y;
-        SceneDb.CamViewW[i] = w <= 0f ? 1f : w;
-        SceneDb.CamViewH[i] = h <= 0f ? 1f : h;
+        SceneDb.CamViewW[i] = RustHost.P18DbSceneCamSanitizeExtent(w);
+        SceneDb.CamViewH[i] = RustHost.P18DbSceneCamSanitizeExtent(h);
         SceneDb.CamVolumeSet[i] = false;
         SceneDb.TouchCam(cam, Dirty.Xform);
     }
@@ -231,15 +226,10 @@ public static unsafe class DbCamera
         if (!SceneDb.Cameras.Valid(cam)) return;
         int i = cam.Index;
         float cw = SceneDb.CamViewW[i], ch = SceneDb.CamViewH[i];
-        // The engine's own test is "EITHER extent is zero" (Camera::MapToScreen @0x5a3d60), not "both".
-        if (cw != 0f || ch != 0f) { x = SceneDb.CamViewX[i]; y = SceneDb.CamViewY[i]; w = cw; h = ch; }
-        // ...and the UI-scale shrink is applied AFTER that choice, to whichever rect was taken -- the engine
-        // puts it past the GetViewPort fallback's label, so a camera with no rect of its own is scaled too.
-        if (MathF.Abs(guiScale - 1f) < UpscaleEpsilon) return;
-        x += (w - w / guiScale) * 0.5f;
-        y += (h - h / guiScale) * 0.5f;
-        w /= guiScale;
-        h /= guiScale;
+        RustCamRectF32 r = RustHost.P18DbSceneCamRect(
+            cw != 0f || ch != 0f, SceneDb.CamViewX[i], SceneDb.CamViewY[i], cw, ch,
+            vpX, vpY, vpW, vpH, guiScale);
+        x = r.X; y = r.Y; w = r.W; h = r.H;
     }
 
     /// <summary>Where this camera actually is. In the engine a <c>Camera</c> IS-A <c>Gob</c> and there is ONE
@@ -359,9 +349,8 @@ public static unsafe class DbCamera
     /// rect. The character sheet's resize viewport is (0, y, 8192, h) -- drawn uncut, it was scaled twice.</summary>
     internal static void ClipToScreen(ref AlloyView v, int screenW, int screenH)
     {
-        if (screenW <= 0 || screenH <= 0) return;
-        if (v.Y + v.H > screenH && screenH - v.Y > 0) v.H = screenH - v.Y;
-        if (v.X + v.W > screenW && screenW - v.X > 0) v.W = screenW - v.X;
+        RustCamClipRect c = RustHost.P18DbSceneCamClipToScreen(v.X, v.Y, v.W, v.H, screenW, screenH);
+        v.X = c.X; v.Y = c.Y; v.W = c.W; v.H = c.H;
     }
 
     /// <summary><c>Camera::RenderScene</c>'s depth decision over a DB scene's NAME, the same test
@@ -371,15 +360,7 @@ public static unsafe class DbCamera
     public static void DepthRange(DbId scene, float fovy, out float near, out float far)
     {
         string name = SceneDb.Scenes.Valid(scene) ? SceneDb.SceneName[scene.Index] : "";
-        bool gui = fovy == 0f || name.StartsWith("sceneGUI", StringComparison.Ordinal);
-        if (!gui) { near = 0f; far = 1f; return; }
-        bool front = name.StartsWith("sceneGUI_MouseOverlay", StringComparison.Ordinal)
-                  || name.StartsWith("sceneGUI_Overlay", StringComparison.Ordinal)
-                  || name.StartsWith("sceneGUI_pnl_vidopts", StringComparison.Ordinal)
-                  || name.StartsWith("sceneGUI_PNL_CONNECTSTAT", StringComparison.Ordinal)
-                  || name.StartsWith("sceneGUI_PNL_UTIL_OK", StringComparison.Ordinal);
-        near = front ? GuiFrontNear : GuiBackNear;
-        far = front ? GuiFrontFar : GuiBackFar;
+        RustHost.P18DbSceneCamDepthRange(fovy == 0f, name, out near, out far);
     }
 
     /// <summary>The depth slices <c>Camera::RenderScene</c> @0x4a82e9 hands a view.</summary>
@@ -437,19 +418,10 @@ public static unsafe class DbCamera
                                       float vpX, float vpY, float vpW, float vpH, float guiScale)
     {
         if (!SceneDb.Cameras.Valid(cam)) return default;
-        int i = cam.Index;
         float fov = ViewAngleOf(cam);
         if (fov <= 0f) return default;
         Rect(cam, vpX, vpY, vpW, vpH, guiScale, out float rx, out float ry, out float rw, out float rh);
-        Vector3 p = Vector3.Transform(world - PosOf(cam), Quaternion.Conjugate(RotOf(cam)));
-        if (p.Z == 0f) return default;   // the engine's own denominator test: equality with zero, no sign test
-        float t = -1f / p.Z;
-        float half = rh * 0.5f;
-        float scale = half / MathF.Tan(fov * HalfFovToRad);
-        float sx = p.X * t * scale + rw * 0.5f + rx;
-        float sy = p.Y * t * scale + half + ry;
-        if (normalized) { sx /= rw; sy = 1f - sy / rh; }
-        return new Vector3(sx, sy, p.Z);
+        return RustHost.P18DbSceneCamMapToScreen(world, PosOf(cam), RotOf(cam), fov, rx, ry, rw, rh, normalized);
     }
 
     /// <summary>The far distance a perspective pick or view-volume test should reach: at least the engine's
@@ -459,7 +431,7 @@ public static unsafe class DbCamera
     {
         if (!SceneDb.Cameras.Valid(cam)) return 0f;
         int i = cam.Index;
-        return MathF.Max(SceneDb.CamFar[i], SceneDb.CamRenderFar[i]);
+        return RustHost.P18DbSceneCamPickFar(SceneDb.CamFar[i], SceneDb.CamRenderFar[i]);
     }
 
     /// <summary>The segment a screen pick casts through this camera, in world space (<c>Camera::HitCheck</c>
@@ -487,17 +459,9 @@ public static unsafe class DbCamera
         float cw = SceneDb.CamViewW[i], ch = SceneDb.CamViewH[i];
         if (cw == 0f || ch == 0f) { rx = vpX; ry = vpY; rw = vpW; rh = vpH; }
         else { rx = SceneDb.CamViewX[i]; ry = SceneDb.CamViewY[i]; rw = cw; rh = ch; if (up.Valid) grow = up.Scale; }
-        if (rw <= 0f || rh <= 0f) return false;
-        float sx = px, sy = py;
-        // Camera::ScreenToUpscaledScene: the pixel back through ModifyGUIMatrix, by the PICK offset.
-        if (HasGuiModel(in up)) { sx = sx / up.Scale + up.PickX; sy = sy / up.Scale + up.PickY; }
-        float cx = sx - rx, cy = sy - ry;
-        if (cx < 0f || cy < 0f || cx >= rw * grow || cy >= rh * grow) return false;
-        float wx = (cx + 0.5f) * OrthoUnitsPerPixel + pos.X;
-        float wy = (cy + 0.5f) * OrthoUnitsPerPixel + pos.Y;
-        from = new Vector3(wx, wy, pos.Z - near);
-        to = new Vector3(wx, wy, pos.Z - near - farOrtho);
-        return true;
+        return RustHost.P18DbSceneCamPickOrtho(
+            px, py, rx, ry, rw, rh, grow, HasGuiModel(in up), up.Scale, up.PickX, up.PickY,
+            pos, near, farOrtho, out from, out to);
     }
 
     /// <summary><c>Camera::MouseDir(int, int)</c> @0x5a3bc0, term for term: the normalised WORLD-space ray
@@ -512,18 +476,7 @@ public static unsafe class DbCamera
         float cw = SceneDb.CamViewW[i], ch = SceneDb.CamViewH[i];
         if (cw == 0f && ch == 0f) { rx = vpX; ry = vpY; rw = vpW; rh = vpH; }
         else { rx = SceneDb.CamViewX[i]; ry = SceneDb.CamViewY[i]; rw = cw; rh = ch; }
-        if (rh <= 0f) return default;
-        float t = MathF.Tan(ViewAngleOf(cam) * HalfFovToRad);
-        float half = rh * 0.5f;
-        var d = new Vector3((px - rx - rw * 0.5f) * t / half, (py - ry - half) * t / half, -1f);
-        // RotOf, not the camera's own column: the engine rotates by `this + 0xbc`, which is Gob+0xb4 on the
-        // camera's CAurObject half, and the game turns the world camera through that gob rather than through
-        // Camera::SetOrientation -- so the column stays identity all session. An unrotated ray cast straight
-        // down world -Z from the eye, which is why click-to-move walked nowhere near the cursor and a hover
-        // never found a creature to highlight.
-        d = Vector3.Transform(d, RotOf(cam));
-        float len = d.Length();
-        return len > 0f ? d / len : d;
+        return RustHost.P18DbSceneCamMouseDir(px, py, rx, ry, rw, rh, ViewAngleOf(cam), RotOf(cam));
     }
 
     /// <summary>The camera's forward axis in world space -- the rotation applied to (0, 0, -1). The one term

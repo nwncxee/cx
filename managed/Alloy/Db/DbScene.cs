@@ -271,7 +271,12 @@ public static unsafe class DbScene
     {
         if (name.Length == 0) return name;
         string n = Clip(name);
-        for (int k = 1; NameTaken(n); k++) n = Clip(name + k);
+        for (int k = 1; NameTaken(n); k++)
+        {
+            string suffix = k.ToString();
+            int pfx = RustHost.P18DbSceneUniqueNamePrefixLen(name.Length, suffix.Length, MaxName);
+            n = string.Concat(name.AsSpan(0, pfx), suffix);
+        }
         return n;
     }
 

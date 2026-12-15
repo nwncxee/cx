@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -126,32 +127,11 @@ internal static unsafe partial class Particles
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static void AccumulateTintLight(Vector3 origin, Vector4 pr, Vector3 col, ref Vector3 t)
-    {
-        float dx = pr.X - origin.X, dy = pr.Y - origin.Y, dz = pr.Z - origin.Z;
-        float d2 = dx * dx + dy * dy + dz * dz;
-        float r = pr.W, a;
-        if (d2 == 0f)
-        {
-            a = r != 0f ? 1f - TintZeroDistance / r : TintPointAtten;
-        }
-        else
-        {
-            float reach = r != 0f ? r : TintPointRange;
-            if (reach > 0f && d2 > reach * reach) return;
-            a = 1f - MathF.Sqrt(d2) / reach;
-            if (a < 0f) return;
-        }
-        t += a * col;
-    }
+        => RustHost.P18EnvPartTintAccumulateLight(origin, pr, col, ref t);
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private static int ClampTintCell(float v, float min, float invCell)
-    {
-        float f = (v - min) * invCell;
-        if (f <= 0f) return 0;
-        if (f >= TintGridDim - 1) return TintGridDim - 1;
-        return (int)f;
-    }
+        => RustHost.P18EnvPartTintClampCell(v, min, invCell);
 
     private static void AddTintGlobal(TintGridState st, int idx)
     {
@@ -309,11 +289,5 @@ internal static unsafe partial class Particles
     /// <summary>An area term back in the space a light record stores it in. The rig linearises the pair for the
     /// shaders (<see cref="AlloyLights.SrgbGamma"/>); the tint is the one reader that wants the authored value,
     /// because what it multiplies is an authored vertex colour.</summary>
-    private static Vector3 AsStored(Vector3 linear)
-    {
-        const float inv = 1f / AlloyLights.SrgbGamma;
-        return new Vector3(MathF.Pow(MathF.Max(linear.X, 0f), inv),
-                           MathF.Pow(MathF.Max(linear.Y, 0f), inv),
-                           MathF.Pow(MathF.Max(linear.Z, 0f), inv));
-    }
+    private static Vector3 AsStored(Vector3 linear) => RustHost.P18EnvPartTintAsStored(linear);
 }

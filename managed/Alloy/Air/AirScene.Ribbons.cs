@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -74,7 +75,7 @@ internal static partial class AirScene
             rb.Reset();
             return;
         }
-        int targetMax = Air.Quality.V == Air.Levels[0] ? 10 : Air.Quality.V == Air.Levels[2] ? MaxRibbons : 20;
+        int targetMax = (int)RustHost.P18SceneAirQualityBudget(QualityLevel).RibbonTargetMax;
         float strength = Math.Clamp((s.Speed - 0.15f) / 1.5f, 0.25f, 1.0f);
         if (s.Front.Live) strength = Math.Max(strength, 1.0f);
         int want = Math.Max(1, (int)MathF.Round(targetMax * strength));
@@ -202,13 +203,9 @@ internal static partial class AirScene
             rb.HeadPos[r] = head;
 
             int b = r * RibbonSegs;
-            float moved = step.Length();
-            rb.DistAccum[r] += moved;
-            while (rb.DistAccum[r] >= RibbonSegSpacing)
-            {
-                rb.DistAccum[r] -= RibbonSegSpacing;
+            int shifts = RustHost.P18SceneAirRibbonAdvance(ref rb.DistAccum[r], step.Length());
+            for (int sh = 0; sh < shifts; sh++)
                 for (int k = RibbonSegs - 1; k > 0; k--) rb.Points[b + k] = rb.Points[b + k - 1];
-            }
             rb.Points[b] = head;
             any = true;
         }

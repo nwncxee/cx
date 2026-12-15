@@ -148,14 +148,10 @@ internal static unsafe partial class LightmapBake
     private static int Baseline => Lightmap.Tiers.V - 1;
     internal const int MaxTiers = 4;
     /// <summary>Tier t covers <c>lightmap.near</c> x 2^t metres from the player; the baseline covers everything.</summary>
-    private static float Radius(int tier) => Lightmap.Near.V * (1 << tier);
+    private static float Radius(int tier) => Lightmap.Near.V * RustHost.P18PassLightLmTierRadiusScale(tier);
     /// <summary>The finest tier whose radius holds a rect at distance <paramref name="d"/>.</summary>
     private static int DesiredTier(float d)
-    {
-        int t = 0;
-        while (t < Baseline && d > Radius(t)) t++;
-        return t;
-    }
+        => RustHost.P18PassLightLmDesiredTier(d, Lightmap.Near.V, Baseline);
 
     /// <summary>The camera window: the player's position this frame, and whether there is one. With none, every
     /// slot may enrol, as with no window at all.</summary>
@@ -178,11 +174,13 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>Pure: does a rect's sphere reach into the window of <paramref name="radius"/> round <paramref name="centre"/>?</summary>
-    internal static bool InWindow(Vector3 c, float r, Vector3 centre, float radius) => (c - centre).Length() - r <= radius;
+    internal static bool InWindow(Vector3 c, float r, Vector3 centre, float radius)
+        => RustHost.P18PassLightLmInWindow(c, r, centre, radius);
 
     /// <summary>Pure: the texels per metre a rect bakes at -- the knob, capped at <see cref="OutdoorGround"/>
     /// for an exterior tile.</summary>
-    internal static int RectDensity(int knob, bool interior, bool tile) => !interior && tile ? Math.Min(knob, OutdoorGround) : knob;
+    internal static int RectDensity(int knob, bool interior, bool tile)
+        => RustHost.P18PassLightLmRectDensity(knob, interior, tile);
 
     /// <summary>How far past its reach a rect is, 1 = at the edge: a fine rect against the next tier's radius,
     /// a baseline one against the window and its margin (0 with no window: never past it).</summary>
@@ -329,7 +327,7 @@ internal static unsafe partial class LightmapBake
     }
 
     /// <summary>A different size is a different file: the halvings mixed into the key, none at zero.</summary>
-    private static ulong Halve(ulong key0, int halved) => halved > 0 ? Mix(key0, halved) : key0;
+    private static ulong Halve(ulong key0, int halved) => RustHost.P18PassLightLmHalveKey(key0, halved);
     /// <summary>Texel area a rect takes on a page: its cell.</summary>
     private static long Area(in Rect r) => (long)Cell(r.W) * Cell(r.H);
 
@@ -359,7 +357,7 @@ internal static unsafe partial class LightmapBake
     /// <summary>Whether <paramref name="elapsedTicks"/> at <paramref name="frequency"/> has reached
     /// <see cref="PackBudgetMs"/> while not in the loading hold.</summary>
     internal static bool PackOverBudget(long elapsedTicks, long frequency, bool hold)
-        => !hold && elapsedTicks * 1000.0 >= PackBudgetMs * frequency;
+        => RustHost.P18PassLightLmPackOverBudget(elapsedTicks, frequency, hold);
 
     /// <summary>Shelf-pack the new rects, tallest first (so the cap drops the smallest last), once no
     /// newcomer has arrived for the settle window: an enrolment drains over many frames, and a shelf opened

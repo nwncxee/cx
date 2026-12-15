@@ -153,11 +153,12 @@ internal static unsafe partial class Weather
             _mapArrive = fresh && Arrive.V && rain;
             if (fresh && Arrive.V) { _wet = rain ? 1f : 0f; _snow = snow ? 1f : 0f; _puddle = rain && PuddleThreshold.V < 1f ? 1f : 0f; }
         }
-        _wet = Math.Clamp(_wet + (rain ? Density / AccumSec.V : -1f / DrySec.V) * dt, 0f, 1f);
-        _snow = Math.Clamp(_snow + (snow ? Density / AccumSec.V : -(rain ? 3f : 1f) / MeltSec.V) * dt, 0f, 1f);
-        float th = PuddleThreshold.V;
-        float fill = th < 1f && _wet > th ? (_wet - th) / (1f - th) / AccumSec.V : -0.5f / DrySec.V;
-        _puddle = Math.Clamp(_puddle + fill * dt, 0f, 1f);
+        RustP18SurfaceIntegrators next = RustHost.P18EnvSurfaceTickStep(
+            new RustP18SurfaceIntegrators { Wet = _wet, Snow = _snow, Puddle = _puddle },
+            dt, rain, snow, Density, AccumSec.V, DrySec.V, MeltSec.V, PuddleThreshold.V);
+        _wet = next.Wet;
+        _snow = next.Snow;
+        _puddle = next.Puddle;
     }
 
     /// <summary>Per lit program bind: the amounts, the look, and the cover view (zero matrix = no map, which the
@@ -196,7 +197,7 @@ internal static unsafe partial class Weather
     {
         if (locEdge < 0) return;
         float radius = MathF.Max(CoverRange.V, 1f);
-        LooseBlock.Set(locEdge, cover ? 0.5f / radius : 0f, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V, Math.Clamp(EdgeTaps.V, 1, EdgeTapsMax));
+        LooseBlock.Set(locEdge, cover ? 0.5f / radius : 0f, MathF.Max(CoverSoft.V * EdgeKernelShare, EdgeKernelMinM), EdgeBreak.V, RustHost.P18EnvWeatherEdgeTapsClamp(EdgeTaps.V));
     }
 
     /// <summary>The grass programs' shelter read: the cover view, its layer and the kernel, so a blade

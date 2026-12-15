@@ -140,7 +140,7 @@ internal static unsafe class PlaceableHold
         if (me.IsNull) return true;
         if (Dist2D(obj.Position, me.Position) >= KeepBeyond) { _nearSince[i] = 0; return true; }
         if (_nearSince[i] == 0) { _nearSince[i] = now; return true; }
-        if (now - _nearSince[i] < RetireTicks) return true;
+        if (!RustHost.P18ScenePlaceableRetireElapsed(now, _nearSince[i], RetireTicks)) return true;
         Let(obj);
         return false;
     }
@@ -187,7 +187,7 @@ internal static unsafe class PlaceableHold
     /// <summary>Is this the delete vanilla gives a placeable that left the player's range? Retired with the
     /// in-area hold, its fade not yet landed (landing detaches the gob), and far enough not to be a script hide.</summary>
     private static bool Holdable(int retired, int expire, uint holdMs, byte visible, float dist)
-        => retired == 1 && expire != 0 && holdMs == OutOfRangeHoldMs && visible != FadedOut && dist >= KeepBeyond;
+        => RustHost.P18ScenePlaceableHoldable(retired, expire, holdMs, visible, dist);
 
     /// <summary>Back to vanilla. Still retired: fading out with an expiry and no hold, so <c>FadeObject</c> lands
     /// it, detaches its gob and deletes it on the step after -- the order a destroyed placeable takes. Re-added:

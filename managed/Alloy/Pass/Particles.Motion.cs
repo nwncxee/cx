@@ -1,4 +1,5 @@
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -15,8 +16,5 @@ internal static unsafe partial class Particles
     /// or the step is past <see cref="PrevJumpMax"/>. Either way the particle gets a zero step, which is the
     /// camera field's own answer rather than a reprojection across the area.</summary>
     private static Vector3 PrevCentre(bool fresh, in Vector3 held, in Vector3 centre)
-    {
-        if (fresh) return centre;
-        return (centre - held).LengthSquared() > PrevJumpMax * PrevJumpMax ? centre : held;
-    }
+        => RustHost.P18EnvPartPrevCentre(fresh, held, centre);
 }

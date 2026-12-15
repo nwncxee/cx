@@ -35,7 +35,7 @@ internal static unsafe class AreaGrid
     internal static void AddUnboxed(int slot) => G.AddUnboxed(slot);
 
     /// <inheritdoc cref="UniformGrid.Cell"/>
-    internal static int Cell(float x, float y) => UniformGrid.Cell(x, y);
+    internal static int Cell(float x, float y) => RustHost.P18SceneAreaGridCell(x, y);
 
     /// <inheritdoc cref="UniformGrid.Query"/>
     internal static int Query(ReadOnlySpan<CullPlane> planes, float slack, int[] into, int n)

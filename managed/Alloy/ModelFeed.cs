@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
+using System.Text;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Engine;
@@ -27,6 +28,16 @@ internal static unsafe class ModelFeed
     /// <summary>Split a cache key into the resref the containers know and the restype to ask for.</summary>
     private static ushort TypeOf(string resref, out string name)
     {
+        if (!string.IsNullOrEmpty(resref) && resref.Length <= 64)
+        {
+            Span<byte> buf = stackalloc byte[256];
+            int n = Encoding.UTF8.GetBytes(resref, buf);
+            if (RustHost.P18SaModelFeedSplitKey(buf[..n], out RustSaModelKeySplit sp))
+            {
+                name = sp.IsWok != 0 ? resref[..^WokSuffix.Length] : resref;
+                return sp.ResType;
+            }
+        }
         if (resref.EndsWith(WokSuffix, StringComparison.OrdinalIgnoreCase))
         { name = resref[..^WokSuffix.Length]; return WokResType; }
         name = resref;

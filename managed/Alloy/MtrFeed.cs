@@ -218,9 +218,11 @@ internal static unsafe class MtrFeed
         if (workerHints != null && workerHints.TryGetValue(name, out int wh)) return wh;
         lock (Gate)
         {
-            if (_hint.TryGetValue(name, out int h)) return h;
-            if (_want.Count >= MaxQueued) { _dropped++; return 0; }
-            if (_queued.Add(name)) _want.Enqueue(name);
+            bool known = _hint.TryGetValue(name, out int h);
+            byte dec = RustHost.P18SaMtrFeedEnqueueDecision(_want.Count, _queued.Contains(name), known);
+            if (dec == RustHost.SaMtrQueueAlreadyKnown) return h;
+            if (dec == RustHost.SaMtrQueueDroppedFull) { _dropped++; return 0; }
+            if (dec == RustHost.SaMtrQueueEnqueue) { _queued.Add(name); _want.Enqueue(name); }
         }
         Interlocked.Increment(ref _misses);
         return 0;

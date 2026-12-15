@@ -1,4 +1,5 @@
 using CX.Alloy.Physics;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -27,22 +28,22 @@ public static unsafe partial class DbAnim
         if (depth > BodyDepth || !SceneDb.Objects.Valid(obj)) return 0u;
         int o = obj.Index;
         uint h = 2166136261u ^ obj.Value;
-        h = (h * 16777619u) ^ (SceneDb.ObjVisible[o] ? 1u : 0u);
+        h = RustHost.P18DbAnimDanglyBodyHashMix(h, SceneDb.ObjVisible[o] ? 1u : 0u);
         if (obj.Value != self.Value && SceneDb.ObjVisible[o])
         {
             int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
-            h = (h * 16777619u) ^ (uint)first;
-            h = (h * 16777619u) ^ (uint)count;
+            h = RustHost.P18DbAnimDanglyBodyHashMix(h, (uint)first);
+            h = RustHost.P18DbAnimDanglyBodyHashMix(h, (uint)count);
             for (int p = first; p < first + count; p++)
             {
                 PartKind k = SceneDb.PartKindOf[p];
                 if (k != PartKind.Mesh && k != PartKind.Dangly) continue;
                 uint bit = (SceneDb.PartEnabled[p] && SceneDb.PartMeshDef[p] != null) ? 1u : 0u;
-                h = (h * 16777619u) ^ ((uint)p << 1 | bit);
+                h = RustHost.P18DbAnimDanglyBodyHashMix(h, ((uint)p << 1) | bit);
             }
         }
         foreach (DbId c in SceneDb.Pieces(obj))
-            h = (h * 16777619u) ^ BodyTopologyHash(c, self, depth + 1);
+            h = RustHost.P18DbAnimDanglyBodyHashMix(h, BodyTopologyHash(c, self, depth + 1));
         return h;
     }
 

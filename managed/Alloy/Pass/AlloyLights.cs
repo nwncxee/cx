@@ -74,14 +74,9 @@ internal static unsafe class AlloyLights
     /// Called by the light feed, which already reads 0x12 for the radius.</summary>
     internal static void LatchAtten(float minIntensity, float maxIntensity, float cutoffMult)
     {
-        if (!(minIntensity > 0f) || !(maxIntensity > 0f) || !(cutoffMult > 0f)) return;
-        float mi = MathF.Pow(maxIntensity, -SrgbGamma);
-        float ff = cutoffMult * cutoffMult * (MathF.Pow(minIntensity, -SrgbGamma) - mi);
-        // A negative falloff factor would make the denominator shrink with distance -- a light that gets
-        // BRIGHTER as it fades. It cannot happen with min <= max, so a settings state that produces it is
-        // one to leave the last good pair standing for, not to render.
-        if (!(mi > 0f) || ff < 0f || float.IsNaN(ff)) return;
-        _atten = new Vector2(mi, ff);
+        RustLightAttenPair p = RustHost.P18PassLightLightsLatchAtten(minIntensity, maxIntensity, cutoffMult);
+        if (p.Valid == 0) return;
+        _atten = new Vector2(p.Mi, p.Ff);
         AttenLatched = true;
     }
 
@@ -119,7 +114,7 @@ internal static unsafe class AlloyLights
         => EngineFn.RiGetGlobalShaderParamf == null ? 0f : EngineFn.RiGetGlobalShaderParamf(k);
     /// <summary>The stock energy factor for the subsurface term at wrap <paramref name="w"/>:
     /// fEnergyPreservation / (1 + w) = 2 / (2 + PI * w).</summary>
-    internal static float SssK(float w) => 2f / (2f + MathF.PI * w);
+    internal static float SssK(float w) => RustHost.P18PassLightLightsSssK(w);
     /// <summary>The client's shader quality; High Quality's 2 until the rig has resolved the engine's read.</summary>
     internal static int ShaderQuality => _gspI == null ? 2 : _gspI(QualityParam);
     private static bool SssOn => _sss > 0f && (_gspI == null || _gspI(QualityParam) > 1);
@@ -157,17 +152,9 @@ internal static unsafe class AlloyLights
         $" | diffuse {FrameInputs.AreaDiffuse.X:F3},{FrameInputs.AreaDiffuse.Y:F3},{FrameInputs.AreaDiffuse.Z:F3}" +
         $" ambient {FrameInputs.AreaAmbient.X:F3},{FrameInputs.AreaAmbient.Y:F3},{FrameInputs.AreaAmbient.Z:F3}";
 
-    internal static float DayDim
-    {
-        get
-        {
-            if (FrameInputs.Interior || !FrameInputs.HasAreaDiffuse) return 1f;
-            float lum = SunLum;
-            float lo = Lighting.DayLow.V, hi = MathF.Max(Lighting.DayHigh.V, lo + 1e-3f);
-            float t = Math.Clamp((lum - lo) / (hi - lo), 0f, 1f);
-            return 1f / (1f + (Lighting.Daylight.V - 1f) * t * t * (3f - 2f * t));
-        }
-    }
+    internal static float DayDim => RustHost.P18PassLightLightsDayDim(
+        FrameInputs.Interior, FrameInputs.HasAreaDiffuse, FrameInputs.AreaDiffuse,
+        Lighting.DayLow.V, Lighting.DayHigh.V, Lighting.Daylight.V);
     /// <summary>How much of an OVERBRIGHT light's surplus is kept as CENTRE INTENSITY, on top of the reach the
     /// engine already spent it on; applied by the feed as <c>1 + (maxChannel - 1) * this</c>. Overbright IS
     /// the carried-light discriminator: a module-placed light is authored at max channel &lt;= 1 and has no
@@ -178,11 +165,7 @@ internal static unsafe class AlloyLights
     /// divides it down to a max of 1 and spends the surplus on reach, and <see cref="OverbrightScale"/> keeps a
     /// share of that surplus as centre intensity, pre-compensated for the receiver's pow 2.2. 1 for any other.</summary>
     internal static float OverbrightK(float maxc)
-    {
-        if (!(maxc > 1f)) return 1f;
-        float boost = MathF.Max(1f + (maxc - 1f) * OverbrightScale, 0f);
-        return MathF.Pow(boost, 1f / SrgbGamma) / maxc;
-    }
+        => RustHost.P18PassLightLightsOverbrightK(maxc, OverbrightScale);
 
     /// <summary>The atten pair and the shader-quality gate, for the arm-time log.</summary>
     internal static string DescribeAtten() =>
@@ -218,17 +201,17 @@ internal static unsafe class AlloyLights
     /// <see cref="SelfCheck"/> -- the alpha a specular lobe widens to at <paramref name="dist"/> from a
     /// source sphere of <paramref name="radius"/>, the same sphere that wraps the diffuse terminator.</summary>
     internal static float SphereAlpha(float alpha, float radius, float dist)
-        => MathF.Min(alpha + (radius <= 0f ? 0f : radius * 0.5f / MathF.Max(dist, 1e-3f)), 1f);
+        => RustHost.P18PassLightLightsSphereAlpha(alpha, radius, dist);
 
     /// <summary>...and the energy that widening leaves: <c>(alpha / alpha')^2</c>, which is what the
     /// alpha^2 numerator staying behind in <c>CxSpecBase</c> while the denominator takes alpha' amounts to.</summary>
     internal static float SphereEnergy(float alpha, float alphaP)
-    { float k = alpha / MathF.Max(alphaP, 1e-4f); return k * k; }
+        => RustHost.P18PassLightLightsSphereEnergy(alpha, alphaP);
 
     /// <summary>The pair's PEAK (at N.H = 1) in the shader's own split: <c>alpha^2</c> out of
     /// <c>CxSpecBase</c> over <c>alpha'^4</c> out of the widened GGX denominator.</summary>
     internal static float SpherePeak(float alpha, float alphaP)
-    { float a2 = alphaP * alphaP; return alpha * alpha / MathF.Max(a2 * a2, 1e-20f); }
+        => RustHost.P18PassLightLightsSpherePeak(alpha, alphaP);
 
     /// <summary>Headless check of the lighting maths: the subsurface term is the stock one, the attenuation
     /// constants latch the way the engine computes them, and the curve has the shape the receiver assumes.
@@ -666,51 +649,12 @@ internal static unsafe class AlloyLights
                                     ReadOnlySpan<int> slot, ReadOnlySpan<bool> ambient, Vector3 focus,
                                     int[] order, float[] keys, out int cubeCount)
     {
-        int cubes = 0, tail = count;
-        for (int i = 0; i < count; i++)
-        {
-            if (!(posRange[i].W > 0f)) continue;
-            if (!ambient[i] && slot[i] >= 0)
-                order[cubes++] = i;
-            else
-                order[--tail] = i;
-        }
-        int otherCount = count - tail;
-        if (otherCount > 0 && tail != cubes)
-            Array.Copy(order, tail, order, cubes, otherCount);
-        int total = cubes + otherCount;
-        cubeCount = cubes;
-        if (total <= 1) return total;
-
-        static float PriorityKey(Vector4 pr, Vector3 c, bool isAmbient, Vector3 focus)
-        {
-            float luma = 0.299f * MathF.Abs(c.X) + 0.587f * MathF.Abs(c.Y) + 0.114f * MathF.Abs(c.Z);
-            float dx = pr.X - focus.X, dy = pr.Y - focus.Y, dz = pr.Z - focus.Z;
-            float d2 = dx * dx + dy * dy + dz * dz;
-            float score = luma / (0.25f + d2 / MathF.Max(pr.W * pr.W, 1e-4f));
-            if (!float.IsFinite(score)) score = 0f;
-            return isAmbient ? -1e10f - score : -score;
-        }
-
-        if (cubes > 1)
-        {
-            for (int k = 0; k < cubes; k++)
-            {
-                int idx = order[k];
-                keys[k] = PriorityKey(posRange[idx], color[idx], false, focus);
-            }
-            Array.Sort(keys, order, 0, cubes);
-        }
-        if (otherCount > 1)
-        {
-            for (int k = 0; k < otherCount; k++)
-            {
-                int idx = order[cubes + k];
-                keys[cubes + k] = PriorityKey(posRange[idx], color[idx], ambient[idx], focus);
-            }
-            Array.Sort(keys, order, cubes, otherCount);
-        }
-        return total;
+        if (count <= 0) { cubeCount = 0; return 0; }
+        ReadOnlySpan<byte> ambBytes = System.Runtime.InteropServices.MemoryMarshal.Cast<bool, byte>(ambient);
+        RustLightOrderOut res = RustHost.P18PassLightLightsOrder(
+            count, posRange, color, slot, ambBytes, focus, order.AsSpan(0, count), keys.AsSpan(0, count));
+        cubeCount = res.CubeCount;
+        return res.Kept;
     }
 
     /// <summary>Fill + upload the light SSBO for this frame (idempotent within a frame: reflection subframes
@@ -749,9 +693,9 @@ internal static unsafe class AlloyLights
             // the record's spare w is this light's shadow-cube slot (#95), -1 for a light with no cube.
             // Riding the existing pad is what keeps the cube receiver from needing a second buffer keyed
             // the same way -- and the walk already resolved the slot by light identity.
-            d.Slot = FrameInputs.AreaLightAmbient[i] ? FrameInputs.AmbientSlot : FrameInputs.AreaLightSlot[i];
-            // #674: the static bit rides the same lane, +CX_LIGHT_STATIC; the shader decodes it with CxLightIsStatic.
-            if (FrameInputs.AreaLightStatic[i] && !FrameInputs.AreaLightAmbient[i]) d.Slot += LightStatic + LightSetStride * (FrameInputs.AreaLightSetIndex[i] + 1);
+            d.Slot = RustHost.P18PassLightLightsPackSlotWord(
+                FrameInputs.AreaLightSlot[i], FrameInputs.AreaLightStatic[i],
+                FrameInputs.AreaLightAmbient[i], FrameInputs.AreaLightSetIndex[i]);
         }
         _gl.Uploaded = kept;
         _gl.UploadedCubes = cubes;
@@ -767,15 +711,9 @@ internal static unsafe class AlloyLights
     /// column-major, so <c>G[2][3] == -1</c> is CHECKED: an ortho or reversed-Z projection returns false.</summary>
     internal static bool TryPerspective(in Matrix4x4 proj, out float p00, out float p11, out float near, out float far)
     {
-        p00 = proj.M11; p11 = proj.M22;
-        near = 0f; far = 0f;
-        if (!(p00 > 0f) || !(p11 > 0f)) return false;
-        if (MathF.Abs(proj.M34 + 1f) > WRowEpsilon) return false;
-        float a = proj.M33, b = proj.M43;
-        float da = a - 1f, db = a + 1f;
-        if (MathF.Abs(da) < 1e-6f || MathF.Abs(db) < 1e-6f) return false;
-        near = b / da; far = b / db;
-        return near > 0f && far > near;
+        RustLightPerspectiveOut p = RustHost.P18PassLightLightsTryPerspective(proj.M11, proj.M22, proj.M33, proj.M34, proj.M43);
+        p00 = p.P00; p11 = p.P11; near = p.Near; far = p.Far;
+        return p.Valid != 0;
     }
 
     /// <summary>Tolerance on the projection's w row. A perspective GL projection puts exactly -1 there; the
@@ -797,7 +735,7 @@ internal static unsafe class AlloyLights
         if (far <= near) return false;
 
         // a viewport under one pixel per tile breaks the tile-to-NDC mapping the bounds rest on: no bounds then
-        bool boundsOk = vpW >= GridX && vpH >= GridY;
+        bool boundsOk = RustHost.P18PassLightLightsBoundsOk(vpW, vpH);
         _builtW = vpW; _builtH = vpH; _builtNear = near; _builtFar = far;
         // CX-188 budget: light.floor and master gain * DayDim, so the build's per-light reach cut matches the lit stage's
         // -- conservatively: cx_lightbuild's ReachCut takes max(c, c^3) over pow(c, 2.2), so its lum stays >= walk's
@@ -906,27 +844,7 @@ internal static unsafe class AlloyLights
     /// <paramref name="configuredBinCap"/>, keeps <c>0</c> up to normal room counts, and steps down monotonically
     /// with hysteresis (<paramref name="prevAdaptiveCap"/>) in dense crowds, clamped to <see cref="ClusterCap"/>.</summary>
     internal static int EffectiveBinCapFor(int configuredBinCap, int lightCount, int prevAdaptiveCap = 0)
-    {
-        int maxCap = Math.Min(SortCap, ClusterCap);
-        if (configuredBinCap > 0) return Math.Min(configuredBinCap, maxCap);
-        int capLo = Math.Min(AdaptiveBinCapLo, maxCap);
-        int capHi = Math.Min(AdaptiveBinCapHi, maxCap);
-        if (prevAdaptiveCap > 0)
-        {
-            if (prevAdaptiveCap <= capHi)
-            {
-                if (lightCount > AdaptiveBinCapExitHi) return capHi;
-                if (lightCount > AdaptiveBinCapExitLo) return capLo;
-                return 0;
-            }
-            if (lightCount >= AdaptiveBinCapEnterHi) return capHi;
-            if (lightCount > AdaptiveBinCapExitLo) return capLo;
-            return 0;
-        }
-        if (lightCount >= AdaptiveBinCapEnterHi) return capHi;
-        if (lightCount >= AdaptiveBinCapEnterLo) return capLo;
-        return 0;
-    }
+        => RustHost.P18PassLightLightsEffectiveBinCap(configuredBinCap, lightCount, prevAdaptiveCap, ClusterCap);
 
     /// <summary>Effective per-froxel light cap for this frame's uploaded rig, shared by the cluster build and
     /// the deferred tile gather.</summary>

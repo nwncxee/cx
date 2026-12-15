@@ -89,7 +89,7 @@ public static unsafe partial class DbAnim
         if (!SceneDb.Objects.Valid(obj)) return;
         int i = obj.Index;
         byte was = _lodLevels[i];
-        byte now = (byte)(level2 != null ? 3 : level1 != null ? 2 : 1);
+        byte now = RustHost.P18DbAnimLodLevels(level1 != null, level2 != null);
         _lodLevels[i] = now;
         if (was < 2 && now >= 2) { _lodWanted++; LodTrackAdd(i); }
         else if (was >= 2 && now < 2) { _lodWanted--; LodTrackRemove(i); }
@@ -163,8 +163,7 @@ public static unsafe partial class DbAnim
             int cur = SceneDb.ObjLodShown[i];
             int want = ChooseLod(d2, _lodNear[i], _lodFar[i], cur, enabled, scale, hyst,
                                      hasAlternate: true);
-            if (want > _lodLevels[i] - 1) want = _lodLevels[i] - 1;
-            if (!enabled) want = 0;   // switched off mid-session: back to the authored model, not frozen where it was
+            want = RustHost.P18DbAnimLodClamp(want, _lodLevels[i], enabled);
             if (want == cur) { _lodPeriod.Held++; continue; }
             SceneDb.ObjLodShown[i] = (byte)want;
             _lodPeriod.Swaps++; LodGen++;
@@ -191,21 +190,5 @@ public static unsafe partial class DbAnim
     /// holds. At most one level per call, matching the engine's own single-step branches.</para></summary>
     internal static int ChooseLod(float d2, float near, float far, int cur, bool enabled, float scaleFactor,
                                   float hyst, bool hasAlternate)
-    {
-        // The engine's own stand-downs, in its order: no LOD, no alternate root, no distance yet.
-        if (!enabled || !hasAlternate || d2 < 0f || !(scaleFactor > 0f)) return cur;
-        if (cur < 0 || cur > 2) return cur;
-        float t1 = near * scaleFactor, t2 = far * scaleFactor;
-        float t1sq = t1 * t1, t2sq = t2 * t2;
-        int plain = d2 > t2sq ? 2 : d2 > t1sq ? 1 : 0;
-        if (plain == cur) return cur;
-        float up = (1f + hyst) * (1f + hyst);
-        if (plain > cur)
-        {
-            float bound = cur == 0 ? t1sq : t2sq;
-            return d2 > bound * up ? cur + 1 : cur;
-        }
-        float down = cur == 1 ? t1sq : t2sq;
-        return d2 * up < down ? cur - 1 : cur;
-    }
+        => RustHost.P18DbAnimLodChoose(d2, near, far, cur, enabled, scaleFactor, hyst, hasAlternate);
 }

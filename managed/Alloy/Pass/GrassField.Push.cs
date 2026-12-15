@@ -306,13 +306,7 @@ internal static unsafe partial class GrassField
 
     /// <summary>Does the texel rect (inclusive, already clamped to the window) touch a grass cell?</summary>
     private static bool OnGrass(int x0, int y0, int x1, int y1)
-    {
-        bool[] c = _mask.Cell;
-        for (int y = y0 / MaskCell; y <= y1 / MaskCell; y++)
-            for (int x = x0 / MaskCell; x <= x1 / MaskCell; x++)
-                if (c[y * MaskRes + x]) return true;
-        return false;
-    }
+        => RustHost.P18EnvGrassOnGrass(MemoryMarshal.Cast<bool, byte>(_mask.Cell), x0, y0, x1, y1);
 
     private static bool SamePushers(int n)
     {
@@ -348,72 +342,29 @@ internal static unsafe partial class GrassField
     internal static bool SplatBounds(float gx, float gy, float rTex,
                                      out int x0, out int y0, out int x1, out int y1)
     {
-        x0 = y0 = 0; x1 = y1 = -1;
-        if (rTex <= 0f) return false;
-        int lo = (int)(rTex + 1f);
-        x0 = Math.Max((int)gx - lo, 0); x1 = Math.Min((int)gx + lo, PushRes - 1);
-        y0 = Math.Max((int)gy - lo, 0); y1 = Math.Min((int)gy + lo, PushRes - 1);
-        return x1 >= x0 && y1 >= y0;
+        RustP18PushBounds b = RustHost.P18EnvGrassSplatBounds(gx, gy, rTex);
+        x0 = b.X0; y0 = b.Y0; x1 = b.X1; y1 = b.Y1;
+        return b.Valid != 0;
     }
 
     /// <summary><see cref="SplatBounds"/>, for <see cref="CullRect"/>.</summary>
     internal static bool CullBounds(float gx, float gy, float hx, float hy,
                                     out int x0, out int y0, out int x1, out int y1)
     {
-        x0 = y0 = 0; x1 = y1 = -1;
-        if (hx <= 0f || hy <= 0f) return false;
-        x0 = Math.Max((int)(gx - hx), 0); x1 = Math.Min((int)(gx + hx) + 1, PushRes - 1);
-        y0 = Math.Max((int)(gy - hy), 0); y1 = Math.Min((int)(gy + hy) + 1, PushRes - 1);
-        return x1 >= x0 && y1 >= y0;
+        RustP18PushBounds b = RustHost.P18EnvGrassCullBounds(gx, gy, hx, hy);
+        x0 = b.X0; y0 = b.Y0; x1 = b.X1; y1 = b.Y1;
+        return b.Valid != 0;
     }
 
     /// <summary>One gob's radial push, summed into the field in texel space. Linear falloff outward from the
     /// centre; at the centre itself there is no direction to push in and 0 is the honest answer -- a blade
     /// under the middle of a creature is flattened by the Z term, not flung sideways.</summary>
     internal static void Splat(byte[] field, float gx, float gy, float rTex)
-    {
-        if (!SplatBounds(gx, gy, rTex, out int x0, out int y0, out int x1, out int y1)) return;
-        for (int y = y0; y <= y1; y++)
-        for (int x = x0; x <= x1; x++)
-        {
-            float dx = x + 0.5f - gx, dy = y + 0.5f - gy;
-            float d = MathF.Sqrt(dx * dx + dy * dy);
-            if (d >= rTex) continue;
-            // Smoothstep, not a linear cone: a linear falloff still has a first-derivative step at the rim,
-            // and over a field of blades that reads as a visible ring around every creature.
-            float t = 1f - d / rTex;
-            float m = t * t * (3f - 2f * t);
-            // The lateral push SUMS between overlapping gobs (two creatures either side squeeze the grass
-            // between them, which is right) ...
-            float inv = d > 1e-3f ? m / d : 0f;
-            int o = (y * PushRes + x) * PushChannels;
-            field[o] = Sat(field[o] + dx * inv * 127f);
-            field[o + 1] = Sat(field[o + 1] + dy * inv * 127f);
-            // ...while the flatten takes the MAX: grass under two overlapping things is flat, not twice flat.
-            byte f = Sat(m * 255f);
-            if (f > field[o + 2]) field[o + 2] = f;
-        }
-    }
+        => RustHost.P18EnvGrassSplatField(field, gx, gy, rTex);
 
     /// <summary>Stamp an object's footprint into the cull channel: a soft-edged rectangle, because a hard one
     /// ends the grass in a visible straight line no object actually has. The edge softness is what the vertex
     /// stage turns into thinning rather than a cut, using each blade's own stable jitter as its threshold.</summary>
     internal static void CullRect(byte[] field, float gx, float gy, float hx, float hy)
-    {
-        if (!CullBounds(gx, gy, hx, hy, out int x0, out int y0, out int x1, out int y1)) return;
-        for (int y = y0; y <= y1; y++)
-        for (int x = x0; x <= x1; x++)
-        {
-            // Normalised distance to the rectangle's edge along whichever axis is closer to it.
-            float ex = MathF.Abs(x + 0.5f - gx) / hx, ey = MathF.Abs(y + 0.5f - gy) / hy;
-            float e = MathF.Max(ex, ey);
-            if (e >= 1f) continue;
-            float t = 1f - e;
-            byte v = Sat(MathF.Min(t * 3f, 1f) * 255f);
-            int o = (y * PushRes + x) * PushChannels;
-            if (v > field[o + 3]) field[o + 3] = v;
-        }
-    }
-
-    private static byte Sat(float v) => (byte)MathF.Round(v < 0f ? 0f : v > 255f ? 255f : v);
+        => RustHost.P18EnvGrassCullRectField(field, gx, gy, hx, hy);
 }

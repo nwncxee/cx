@@ -30,107 +30,27 @@ internal static unsafe class GrassAtlas
     private const float HueLo = 35f, HueHi = 175f;
 
     /// <summary>Classify the four cells of a tightly packed RGBA8 atlas (<paramref name="w"/> x
-    /// <paramref name="h"/>, GL row order). Cold: one call per atlas upload; allocates a mask per cell.</summary>
+    /// <paramref name="h"/>, GL row order). Cold: one call per atlas upload.</summary>
     internal static void Classify(byte* rgba, int w, int h, Span<Cell> cells)
     {
-        int cw = w / 2, ch = h / 2;
+        int n = Math.Min(4, cells.Length);
+        for (int i = 0; i < n; i++) cells[i] = default;
+        if (rgba == null || w < 8 || h < 8 || cells.Length < 4) return;
+        long bytes = (long)w * h * 4;
+        if (bytes <= 0 || bytes > int.MaxValue) return;
+        Span<RustP18GrassAtlasCell> pod = stackalloc RustP18GrassAtlasCell[4];
+        if (!RustHost.P18EnvGrassAtlasClassify(rgba, (int)bytes, w, h, pod)) return;
         for (int i = 0; i < 4; i++)
-            cells[i] = cw < 4 || ch < 4 ? default : Measure(rgba, w, (i & 1) * cw, (i >> 1) * ch, cw, ch);
-    }
-
-    private static Cell Measure(byte* rgba, int stride, int x0, int y0, int w, int h)
-    {
-        TexelRec* texels = (TexelRec*)rgba;
-        ref TexelRec Px(int x, int y) => ref texels[(y0 + y) * stride + x0 + x];
-        int edge = Math.Max(1, h / 10), lo = 0, hi = 0;
-        for (int y = 0; y < edge; y++)
-            for (int x = 0; x < w; x++) { lo += Px(x, y).A > Cut ? 1 : 0; hi += Px(x, h - 1 - y).A > Cut ? 1 : 0; }
-        bool flip = hi > lo;
-        // m[y*w+x] in ROOT-FIRST order
-        var m = new bool[w * h];
-        int n = 0, rows = 0, runs = 0, runSum = 0, foreign = 0;
-        var top = new int[w];
-        Span<Vector3> band = stackalloc Vector3[3];
-        Span<float> bandW = stackalloc float[3];
-        for (int y = 0; y < h; y++)
         {
-            int sy = flip ? h - 1 - y : y, run = 0;
-            bool any = false;
-            for (int x = 0; x < w; x++)
+            cells[i] = new Cell
             {
-                ref TexelRec p = ref Px(x, sy);
-                bool on = p.A > Cut;
-                m[y * w + x] = on;
-                if (on)
-                {
-                    n++; any = true; run++;
-                    top[x] = y + 1;
-                    var c = new Vector3(p.R, p.G, p.B) / 255f;
-                    if (Foreign(c)) foreign++;
-                    int k = Math.Min(y * 3 / h, 2);
-                    float a = p.A / 255f;
-                    band[k] += c * a; bandW[k] += a;
-                }
-                if ((!on || x == w - 1) && run > 0) { runs++; runSum += run; run = 0; }
-            }
-            if (any) rows++;
+                Blade = pod[i].Blade != 0,
+                Root = pod[i].Root,
+                Mid = pod[i].Mid,
+                Tip = pod[i].Tip,
+                Height = pod[i].Height,
+            };
         }
-        if (n == 0) return default;
-        float extent = (float)rows / h, runW = (float)runSum / runs / w, foreignShare = (float)foreign / n;
-        float blob = Blob(m, w, h, Math.Max(1, w / 64));
-        long topSum = 0; int cols = 0;
-        for (int x = 0; x < w; x++) if (top[x] > 0) { topSum += top[x]; cols++; }
-        var cell = new Cell
-        {
-            Blade = foreignShare <= ForeignMax && blob <= BlobMax && runW <= RunMax && extent >= ExtentMin,
-            Root = bandW[0] > 0f ? band[0] / bandW[0] : Vector3.Zero,
-            Mid = bandW[1] > 0f ? band[1] / bandW[1] : Vector3.Zero,
-            Tip = bandW[2] > 0f ? band[2] / bandW[2] : Vector3.Zero,
-            Height = (float)topSum / cols / h,
-        };
-        // a band the art leaves empty borrows its neighbour, so a short blade's ramp does not end in black
-        if (bandW[1] <= 0f) cell.Mid = cell.Root;
-        if (bandW[2] <= 0f) cell.Tip = cell.Mid;
-        return cell;
-    }
-
-    /// <summary>A saturated non-grass hue, or near-white: a petal, not a blade.</summary>
-    private static bool Foreign(Vector3 c)
-    {
-        float max = MathF.Max(c.X, MathF.Max(c.Y, c.Z)), min = MathF.Min(c.X, MathF.Min(c.Y, c.Z));
-        float sat = max > 0f ? (max - min) / max : 0f;
-        if (max > 0.85f && sat < 0.2f) return true;
-        if (sat <= 0.35f) return false;
-        float d = max - min, hue;
-        if (max == c.X) hue = 60f * (((c.Y - c.Z) / d + 6f) % 6f);
-        else if (max == c.Y) hue = 60f * ((c.Z - c.X) / d + 2f);
-        else hue = 60f * ((c.X - c.Y) / d + 4f);
-        return hue < HueLo || hue > HueHi;
-    }
-
-    /// <summary>Share of the tip side's (above 30% of the height) opaque texels that survive a box erosion of
-    /// radius <paramref name="r"/>: a blob does, a blade a few texels wide does not. Separable, out of bounds
-    /// counts as empty.</summary>
-    private static float Blob(bool[] m, int w, int h, int r)
-    {
-        int y0 = (int)(h * 0.3f), th = h - y0, total = 0, kept = 0;
-        var row = new bool[w * th];
-        for (int y = 0; y < th; y++)
-            for (int x = 0; x < w; x++)
-            {
-                bool all = true;
-                for (int d = -r; d <= r && all; d++) all = x + d >= 0 && x + d < w && m[(y0 + y) * w + x + d];
-                row[y * w + x] = all;
-            }
-        for (int y = 0; y < th; y++)
-            for (int x = 0; x < w; x++)
-            {
-                if (m[(y0 + y) * w + x]) total++;
-                bool all = true;
-                for (int d = -r; d <= r && all; d++) all = y + d >= 0 && y + d < th && row[(y + d) * w + x];
-                if (all) kept++;
-            }
-        return total == 0 ? 0f : (float)kept / total;
     }
 
     // ---- self-check --------------------------------------------------------------------------------------

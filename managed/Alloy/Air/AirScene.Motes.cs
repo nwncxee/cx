@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -378,8 +379,7 @@ internal static partial class AirScene
         {
             if (m.Dark[i]) continue;
             int l = i / PerLamp;
-            float edge = (m.LampReach[l] - Vector3.Distance(m.Pos[i], m.LampAt[l])) / (MoteEdge * m.LampReach[l]);
-            float glow = Math.Clamp(MathF.Min((m.Clock - m.Born[i]) / MoteFadeIn, edge), 0f, 1f);
+            float glow = RustHost.P18SceneAirMoteGlow(m.Clock, m.Born[i], Vector3.Distance(m.Pos[i], m.LampAt[l]), m.LampReach[l]);
             into[++n] = new Vector4(m.Pos[i], glow);
         }
         into[0] = new Vector4(n, 0f, 0f, 0f);

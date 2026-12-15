@@ -17,16 +17,11 @@ internal static unsafe class FrameRead
     /// <summary>World-space direction the camera looks along: view space looks down -Z (OpenGL), and the
     /// camera quaternion is the view-&gt;world rotation (<c>SetViewTransform</c> feeds
     /// <c>MakeMatrix4x4</c> the CONJUGATE, <c>operator-</c> @0x6b5d50 negating only the scalar).</summary>
-    internal static Vector3 ViewForward(Quaternion rot) => Vector3.Transform(new Vector3(0f, 0f, -1f), rot);
+    internal static Vector3 ViewForward(Quaternion rot) => RustHost.P18SceneViewForward(rot);
 
     /// <summary>The projection's <c>p11</c> = <c>1 / tan(fovy / 2)</c>, from a view angle in DEGREES (which
     /// is what <c>Camera::GetViewAngle</c> holds -- <c>SetPerspectiveTransform</c> takes degrees).</summary>
-    internal static float P11(float fovyDegrees)
-    {
-        float half = fovyDegrees * (MathF.PI / 360f);
-        float t = MathF.Tan(half);
-        return t > 1e-6f ? 1f / t : 0f;
-    }
+    internal static float P11(float fovyDegrees) => RustHost.P18SceneP11(fovyDegrees);
 
     /// <summary>The engine's OWN area-light uniforms, straight out of the globals
     /// <c>SetAreaDiffuseLight</c>/<c>SetAreaAmbientLight</c> store into, unscaled. What the scene feed

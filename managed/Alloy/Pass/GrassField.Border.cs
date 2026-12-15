@@ -275,25 +275,7 @@ internal static unsafe partial class GrassField
 
     /// <summary>2D barycentric containment test in XY (with slight edge slack) returning interpolated Z.</summary>
     internal static bool PointInTri2D(float px, float py, Vector3 a, Vector3 b, Vector3 c, out float z)
-    {
-        z = 0f;
-        float v0x = c.X - a.X, v0y = c.Y - a.Y;
-        float v1x = b.X - a.X, v1y = b.Y - a.Y;
-        float v2x = px - a.X, v2y = py - a.Y;
-        float d00 = v0x * v0x + v0y * v0y;
-        float d01 = v0x * v1x + v0y * v1y;
-        float d11 = v1x * v1x + v1y * v1y;
-        float denom = d00 * d11 - d01 * d01;
-        if (MathF.Abs(denom) < 1e-8f) return false;
-        float inv = 1f / denom;
-        float d20 = v2x * v0x + v2y * v0y;
-        float d21 = v2x * v1x + v2y * v1y;
-        float u = (d11 * d20 - d01 * d21) * inv;
-        float v = (d00 * d21 - d01 * d20) * inv;
-        if (u < -0.02f || v < -0.02f || u + v > 1.02f) return false;
-        z = a.Z + u * (c.Z - a.Z) + v * (b.Z - a.Z);
-        return true;
-    }
+        => RustHost.P18EnvGrassBorderPointInTri2D(px, py, a, b, c, out z);
 
     /// <summary>Return the learned grass material for border visual mesh <paramref name="m"/> on object
     /// <paramref name="o"/>, or -1 when the cell already has a walkmesh or the texture is not a learned grass

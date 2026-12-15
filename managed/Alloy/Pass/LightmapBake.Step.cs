@@ -102,7 +102,7 @@ internal static unsafe partial class LightmapBake
         if (_pending == 0 || (!Hold && _frame - _queuedAt < SettleFrames)) return false;
         // the bake renders the STATIC caster set: a caster still waiting out the mover hold (every one on a fresh load)
         // or a freshly admitted caster generation awaiting re-collect is not in the static set yet; cap wait frames so animated props cannot deadlock
-        if ((CasterPass.HeldStill > 0 || CasterPass.CollectDue) && _held.Frames < CasterPass.DynHoldFrames + 6)
+        if (RustHost.P18PassLightLmHeldWaitContinues(CasterPass.HeldStill, CasterPass.CollectDue, _held.Frames, CasterPass.DynHoldFrames))
         {
             _held.Frames++;
             _held.Peak = Math.Max(_held.Peak, CasterPass.HeldStill);

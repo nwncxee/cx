@@ -75,26 +75,13 @@ internal static unsafe partial class Beams
     /// <c>GetShadowLights(1)</c> filter applied: the light reaches past
     /// <see cref="EngineLayout.DirectionalRange"/> and it points downward. An interior draws no shafts.</summary>
     private static bool DirectionDb(out Vector3 dir)
-    {
-        dir = default;
-        if (!FrameInputs.HasSun) return false;
-        Vector3 d = FrameInputs.SunDir;
-        if (d.LengthSquared() <= 0f) return false;
-        dir = Vector3.Normalize(d);
-        return true;
-    }
+        => RustHost.P18EnvBeamDirectionFromSun(FrameInputs.HasSun, FrameInputs.SunDir, out dir);
 
     /// <summary>The filter and the negation, apart from where the light came from: what the self-check pins.</summary>
     internal static bool DirectionOf(PartLight l, out Vector3 dir)
     {
-        dir = default;
-        if (l.IsNull) return false;
-        if (l.Range < EngineLayout.DirectionalRange) return false;
-        if (l.CastShadows == 0 || l.Kind != 0) return false;
-        Vector3 d = l.Pos;
-        if (d.LengthSquared() <= 0f) return false;
-        dir = -Vector3.Normalize(d);
-        return true;
+        if (l.IsNull) { dir = default; return false; }
+        return RustHost.P18EnvBeamDirectionOfLight(true, l.Range, l.CastShadows, l.Kind, l.Pos, out dir);
     }
 
     /// <summary>Every captured identity is void: the parts belong to a Scene whose unload freed them.</summary>

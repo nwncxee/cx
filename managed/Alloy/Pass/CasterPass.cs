@@ -83,7 +83,10 @@ public sealed unsafe partial class CasterPass : IExtenderService
     /// <summary>Charge one bake to the first <see cref="ViewStale"/> term that fired; the order matches the
     /// predicate's own short-circuit, so the charge is the reason a reader would name.</summary>
     private static void ChargeBake(int family, bool invalidate, bool keyChanged)
-        => _bakeWhy[family + (invalidate ? 0 : keyChanged ? 1 : 2)]++;
+    {
+        int idx = RustHost.P18PassLightCasterChargeBake(family, invalidate, keyChanged);
+        _bakeWhy[idx]++;
+    }
 
     /// <summary>Presented frames since arming; the freshness clock for <see cref="CascadesFresh"/>.</summary>
     private static int _frameSeq;
@@ -152,6 +155,9 @@ public sealed unsafe partial class CasterPass : IExtenderService
         { log.Info("CasterPass: could not chain VdoRepack -- refusing to arm on stale index ranges"); return; }
 
         CasterGather.Init(log);
+        if (!RustHost.P18PassLightCasterInit(hooks))
+            log.Info("CasterPass: Rust service init failed; continuing with local cadence counters");
+        RustHost.P18PassLightCasterConfigurePool(_cubeDynPages);
 
         _armed = true;
         log.Info($"CasterPass: armed -- Alloy multidraw-indirect caster submission into a {_cascades}x{_mapSize}" +
@@ -166,13 +172,13 @@ public sealed unsafe partial class CasterPass : IExtenderService
     /// now, a mover in it last frame -- pulled out so <see cref="SelfCheck"/> can pin each one. A cube face
     /// and a cascade differ only in which volume the mover test runs against.</summary>
     internal static bool ViewStale(bool invalidate, bool keyChanged, bool hadMover, bool hasMover)
-        => invalidate || keyChanged || hadMover || hasMover;
+        => RustHost.P18PassLightCasterViewStale(invalidate, keyChanged, hadMover, hasMover);
 
     /// <summary>Does a sun bake count toward its layer's degrade window? Only when the STATIC half would have
     /// re-baked too: a combined layer also re-bakes for every creature walking in it, and counting those kept
     /// a far cascade combined (all 23k casters, every frame) for as long as anyone moved in a populated area.</summary>
     internal static bool DegradeCounts(bool invalidate, bool keyChanged, bool staticEvent)
-        => invalidate || keyChanged || staticEvent;
+        => RustHost.P18PassLightCasterDegradeCounts(invalidate, keyChanged, staticEvent);
 
     /// <summary>Is any of the first <paramref name="n"/> live casters in <paramref name="idx"/> inside the fit?</summary>
     private static bool AnyInFit(int[] idx, int n, Vector3 c, Vector3 dir, float radius, float margin)
@@ -196,11 +202,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
     /// the light axis against reach, distance ALONG it against the fit's extent), so the sun's staleness
     /// predicate and the sun's cull can only ever disagree in the direction that costs a bake.</summary>
     internal static bool InFit(float dx, float dy, float dz, float r, Vector3 dir, float reach, float along)
-    {
-        float t = dx * dir.X + dy * dir.Y + dz * dir.Z;
-        float px = dx - t * dir.X, py = dy - t * dir.Y, pz = dz - t * dir.Z;
-        return px * px + py * py + pz * pz <= (reach + r) * (reach + r) && MathF.Abs(t) <= along + r;
-    }
+        => RustHost.P18PassLightCasterInFit(dx, dy, dz, r, dir, reach, along);
 
     /// <summary>One caster's index range: the mesh arena's draw arguments, which is where every seated
     /// slot's geometry lives.</summary>
@@ -215,6 +217,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
     {
         if (!_armed) return;
         _frameSeq++;   // before the early-outs: a frame that renders nothing must READ as stale, not as fresh
+        RustHost.P18PassLightCasterSetFrameSeq(_frameSeq);
         // The overlay's view readout describes THIS frame, so it has to be zeroed ahead of every early-out
         // below -- a frozen count left over from the last frame that rendered reads as a pass still baking.
         LastViews = 0;
@@ -353,7 +356,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         }
         // ...and only now may the frame's invalidation be consumed: every pass that ran reached every one of
         // its views, and any skipped pass drops its baked stamps so it bakes fresh when it next wakes.
-        if (ShouldConsumeInvalidate(flushed, _sunRan, _sunScanned, _cubeRan, _cubeScanned, coverRan, skyRan))
+        if (RustHost.P18PassLightCasterShouldConsumeInvalidate(flushed, _sunRan, _sunScanned, _cubeRan, _cubeScanned, coverRan, skyRan))
         {
             if (_invalidate)
             {
@@ -404,10 +407,10 @@ public sealed unsafe partial class CasterPass : IExtenderService
     /// ticks from the present unconditionally and wipes on module unload.</summary>
     private static void Lifecycle()
     {
-        if (!FramePump.Available) Release("render device lost");
+        if (!FramePump.Available) { Release("render device lost"); RustHost.P18PassLightCasterResetArea(); }
         _was.Available = FramePump.Available;
         bool inModule = GameGate.InModule;
-        if (_was.InModule && !inModule) Release("module unload");
+        if (_was.InModule && !inModule) { Release("module unload"); RustHost.P18PassLightCasterResetArea(); }
         _was.InModule = inModule;
 
         int period = _loggedOnce ? LogEvery : FirstLogAt;
@@ -541,6 +544,7 @@ public sealed unsafe partial class CasterPass : IExtenderService
         Array.Clear(_sunStaticL); _sunDynBakedViews = 0; _sunDynSkipped = 0; _cubeDynSkipped = 0;
         CasterGather.LayerDispatches = 0; CasterGather.LayerViews = 0;
         Array.Clear(_bakeWhy);
+        _ = RustHost.P18PassLightCasterTakePeriodTelemetry();
         _mvMatrix = 0; _mvMatrixR = 0; _mvMatrixRMax = 0; _mvMatrixRMaxSlot = -1; _mvDangly = 0; _mvBone = 0; _mvAppear = 0; _degenSum = 0; _nanMovers = 0; _noRecordSum = 0;
         _submitMasked = 0; _maskNoTex = 0; _maskNoProg = 0; _collects = 0;
         CasterGather.Views = 0; CasterGather.Batches = 0;

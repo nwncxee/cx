@@ -2,6 +2,7 @@ using System;
 using System.Numerics;
 using System.Collections.Generic;
 using CX.Alloy.Db;
+using CX.Framework;
 using CX.Services.Sound;
 
 namespace CX.Alloy;
@@ -154,16 +155,7 @@ internal static partial class AirScene
 
     /// <summary>Per-place ground-layer scaling: dust column density multiplier, wall-gathering weight, and rest height.</summary>
     private static void GroundParams(AirPlace place, out float dustScale, out float wallGather, out float restHeight)
-    {
-        switch (place)
-        {
-            case AirPlace.Desert: (dustScale, wallGather, restHeight) = (0.78f, 0.25f, 0.34f); break;
-            case AirPlace.Frost: (dustScale, wallGather, restHeight) = (0.85f, 0.35f, 0.36f); break;
-            case AirPlace.Ash: (dustScale, wallGather, restHeight) = (0.90f, 0.45f, 0.55f); break;
-            case AirPlace.Coastal: (dustScale, wallGather, restHeight) = (0.58f, 0.15f, 0.72f); break;
-            default: (dustScale, wallGather, restHeight) = (1f, WallGather, RestHeight); break;
-        }
-    }
+        => RustHost.P18SceneAirGroundParams((byte)place, out dustScale, out wallGather, out restHeight);
 
     /// <summary>Lay the dust each column holds at rest at Dust 1: gathered along the walls and thicker as the fog amount
     /// rises, none off the floor or where the columns hold haze, which each trunk lays.</summary>
@@ -528,7 +520,7 @@ internal static partial class AirScene
     /// <summary>Lay each column's dust and mist as a steady <paramref name="speed"/> leaves it, where scour and refill balance.</summary>
     private static void Settle(AirSceneState s, float speed)
     {
-        float keep = Refill * s.Hold / (Refill * s.Hold + Scour * speed / s.Hold);
+        float keep = RustHost.P18SceneAirSettleKeep(s.Hold, speed);
         if (s.Columns != AirLayer.None && s.Dx0 <= s.Dx1)
         {
             for (int y = s.Dy0; y <= s.Dy1; y++)
@@ -668,7 +660,7 @@ internal static partial class AirScene
 
     /// <summary>The density <paramref name="z"/> metres over its floor of a layer <paramref name="depth"/> metres deep
     /// standing <paramref name="h"/> tall: thickest on the floor, nothing at its top, integrating to its depth.</summary>
-    private static float Profile(float depth, float z, float h) => z < 0f || z >= h ? 0f : 2f * depth * (1f - z / h) / h;
+    private static float Profile(float depth, float z, float h) => RustHost.P18SceneAirProfile(depth, z, h);
 
     /// <summary>Does the area's dust, haze or mist lie, to be drawn? False with the air off or in a place with none.</summary>
     internal static bool Lies => _s.Laid && On(_s) && (ColumnEnabled(_s.Columns) || Misty(_s));
@@ -719,7 +711,7 @@ internal static partial class AirScene
     private const float EvolveSeconds = 240f;
 
     /// <summary><paramref name="v"/> wrapped into 0 up to <paramref name="span"/>.</summary>
-    private static float Turn(float v, float span) => v - span * MathF.Floor(v / span);
+    private static float Turn(float v, float span) => RustHost.P18SceneAirTurnWrap(v, span);
 
     /// <summary>Each part of <paramref name="v"/> wrapped into 0 up to <paramref name="span"/>.</summary>
     private static Vector2 Turn(Vector2 v, float span) => new(Turn(v.X, span), Turn(v.Y, span));
@@ -790,26 +782,10 @@ internal static partial class AirScene
     }
 
     /// <summary>Linear scatter tint and warm ash glow (<c>w</c>) for the active place's marched ground layer.</summary>
-    internal static Vector4 GroundTint => _s.Look.Place switch
-    {
-        AirPlace.Desert => new(1.16f, 0.96f, 0.72f, 0f),
-        AirPlace.Frost => new(0.88f, 0.96f, 1.12f, 0f),
-        AirPlace.Ash => new(1.06f, 0.78f, 0.62f, 0.08f),
-        AirPlace.Swamp => new(0.80f, 0.96f, 0.76f, 0f),
-        AirPlace.Coastal => new(0.88f, 0.96f, 1.06f, 0f),
-        _ => new(1f, 1f, 1f, 0f),
-    };
+    internal static Vector4 GroundTint => RustHost.P18SceneAirGroundTint((byte)_s.Look.Place);
 
     /// <summary>Linear tint multiplier for outdoor curling wind ribbons under the active place.</summary>
-    internal static Vector3 RibbonTint => _s.Look.Place switch
-    {
-        AirPlace.Desert => new(1.12f, 0.94f, 0.70f),
-        AirPlace.Frost => new(0.90f, 0.97f, 1.10f),
-        AirPlace.Ash => new(0.95f, 0.78f, 0.65f),
-        AirPlace.Swamp => new(0.82f, 0.96f, 0.78f),
-        AirPlace.Coastal => new(0.90f, 0.97f, 1.06f),
-        _ => Vector3.One,
-    };
+    internal static Vector3 RibbonTint => RustHost.P18SceneAirRibbonTint((byte)_s.Look.Place);
 
     /// <summary>The still air's slow stir at world (<paramref name="x"/>, <paramref name="y"/>) after <paramref name="t"/>
     /// seconds, from -1 to 1: two crossing waves, fixed in the world, that creep across it.</summary>

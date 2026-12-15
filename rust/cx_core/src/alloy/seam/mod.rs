@@ -10,6 +10,7 @@
 
 pub mod hit_xform;
 pub mod quarantine;
+pub mod slots;
 pub mod types;
 pub mod vtables;
 

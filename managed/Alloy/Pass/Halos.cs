@@ -93,7 +93,7 @@ internal static unsafe partial class Halos
     /// <summary><c>RenderLensFlares</c> @0x471860 draws a flare, and integrates its fade, only while the camera
     /// stands within its <c>flareradius</c>.</summary>
     private static bool Reaches(Vector3 pos, float flareRadius)
-        => !FrameInputs.HasCamera || (pos - FrameInputs.CameraPos).LengthSquared() <= flareRadius * flareRadius;
+        => RustHost.P18EnvHaloReaches(FrameInputs.HasCamera, pos, FrameInputs.CameraPos, flareRadius);
 
     private static bool HasFlareDef(LightDef? def)
         => def != null && def.FlareColors.Length > 0 && def.FlareTextures.Length > 0 && (def.Dynamic || def.AffectDynamic);
@@ -174,8 +174,9 @@ internal static unsafe partial class Halos
     /// the resolved texture array and indexes the other three with the same subscript, reading past the end of
     /// a short one. Alloy draws what the model named -- the shortest of the four.</summary>
     internal static int Elements(LightDef def)
-        => Math.Min(Math.Min(def.FlareTextures.Length, def.FlareSizes.Length),
-                    Math.Min(def.FlarePositions.Length, def.FlareColors.Length));
+        => RustHost.P18EnvHaloElementsCount(
+            def.FlareTextures.Length, def.FlareSizes.Length,
+            def.FlarePositions.Length, def.FlareColors.Length);
 
     private static void StageDb(in Db.DbLight l, Db.DbId scene, float radiusMult, Vector3 focus, float fogEnd,
                                 bool staticTile = false, int cachedTile = -1)
@@ -215,7 +216,7 @@ internal static unsafe partial class Halos
     private static void Reserve(int want)
     {
         if (want <= _st.Rec.Length) return;
-        int cap = Math.Max(want, _st.Rec.Length * 2);
+        int cap = RustHost.P18EnvHaloReserveCap(_st.Rec.Length, want);
         Array.Resize(ref _st.Rec, cap);
         Array.Resize(ref _st.At, cap);
     }
@@ -251,27 +252,19 @@ internal static unsafe partial class Halos
     internal static bool Flares(LightDef def, Vector3 pos, Vector3 colour, float radius, float multiplier,
                                 float radiusMult, Vector3 focus, float fogEnd)
     {
-        if (def.FlareColors.Length <= 0 || def.FlareTextures.Length <= 0) return false;
-        if (!def.Dynamic && !def.AffectDynamic) return false;
-        if (!(radius > 0f && radius < EngineLayout.DirectionalRange) || !(multiplier > 0f)) return false;
-        if (colour == Vector3.Zero) return false;
+        Vector3 origColour = colour;
         Db.DbLights.Adjust(radius, multiplier, radiusMult, ref colour, out float adjR);
-        float reach = adjR + MathF.Max(MinFocusReach, fogEnd);
-        return (pos - focus).LengthSquared() < reach * reach;
+        return RustHost.P18EnvHaloFlares(
+            def.FlareColors.Length > 0, def.FlareTextures.Length > 0,
+            def.Dynamic, def.AffectDynamic,
+            pos, origColour, radius, multiplier, adjR, focus, fogEnd);
     }
 
     /// <summary>A staged halo's colour: the RAW light colour plus the node's shift, as <c>RenderLensFlares</c>
     /// @0x471860 sums them -- display space and unclamped above, because vanilla clamps each channel only after
     /// the view weights the vertex stage applies. NaN stages as 0.</summary>
     internal static Vector3 Tint(Vector3 colour, Vector3 shift)
-    {
-        Vector3 v = colour + shift;
-        return new Vector3(Finite(v.X), Finite(v.Y), Finite(v.Z));
-    }
-
-    /// <summary>A channel floored at 0 (no weight lifts a negative one past vanilla's clamp) and capped finite: NaN
-    /// reads 0, and an Inf cannot reach the vertex stage's weights as Inf x 0.</summary>
-    private static float Finite(float c) => c > 0f ? MathF.Min(c, 1e6f) : 0f;
+        => RustHost.P18EnvHaloTint(colour, shift);
 
     /// <summary>World edge: this area's staged elements and fade slots go, and the flare textures they held go with them.</summary>
     internal static void Revoke()

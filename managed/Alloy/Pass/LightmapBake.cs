@@ -346,7 +346,7 @@ internal static unsafe partial class LightmapBake
     /// <see cref="AreaSnap"/> reads a resident page back whole, off the same one-at-a-time fence.</summary>
     private static void QueueReadback(int page, int x0, int y0, int w, int h, List<int> rects)
     {
-        if (w * h * TexelBytes <= 0 || rects.Count == 0) return;
+        if (RustHost.P18PassLightLmValidateReadbackBytes(w, h) <= 0 || rects.Count == 0) return;
         VkQueueReadback(page, x0, y0, w, h);
         if (!_vkb.ReadQueued) return;
         _ux0 = x0; _uy0 = y0; _uw = w; _uh = h; _uPage = page;
@@ -435,11 +435,11 @@ internal static unsafe partial class LightmapBake
     private const long ReadCopyPerFrame = 4L << 20, HoldReadCopyPerFrame = 48L << 20;
 
     /// <summary>Pure: how far a sliced copy stands after one slice -- never past the total.</summary>
-    private static long SliceEnd(long done, long total, long per) => Math.Min(done + per, total);
+    private static long SliceEnd(long done, long total, long per) => RustHost.P18PassLightLmSliceEnd(done, total, per);
 
     /// <summary>One frame's share of a copy: the budget, whatever the union's size. Under the hold the backdrop
     /// hides a far bigger one.</summary>
-    private static long CopyPer(bool hold) => hold ? HoldReadCopyPerFrame : ReadCopyPerFrame;
+    private static long CopyPer(bool hold) => RustHost.P18PassLightLmCopyPer(hold);
 
     /// <summary>One frame's slice of the open map's copy; the last one unmaps and files the blob.</summary>
     private static void CopySlice()
@@ -483,7 +483,7 @@ internal static unsafe partial class LightmapBake
 
     /// <summary>Whether <paramref name="key"/> replaces the area's sample. Pure: first one in, then strictly
     /// lower keys.</summary>
-    private static bool KeySampleBeats(bool have, ulong held, ulong key) => !have || key < held;
+    private static bool KeySampleBeats(bool have, ulong held, ulong key) => RustHost.P18PassLightLmKeySampleBeats(have, held, key);
 
     private static void LogKeySample(ulong content, in Matrix4x4 m, Vector3 c, float r, ulong key)
     {

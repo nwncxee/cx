@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -12,14 +13,10 @@ public static unsafe partial class DbAnim
     /// published as per-instance geometry. Built, used and dropped inside one <see cref="Stitch"/>.</summary>
     private sealed class Weave
     {
-        private const float Degree = MathF.PI / 180f;
         /// <summary>Cosine of the sharpest dihedral angle (60 deg) whose normals are averaged across a seam.
         /// Partners further apart than this sit on a deliberate crease (collar, armour lip, hair card) and
         /// keep their authored normals.</summary>
         private const float SmoothCreaseCos = 0.5f;
-        /// <summary>Dot-product floor below which a smoothed normal differs enough from the authored one to
-        /// rewrite the normal and re-orthogonalize the vertex's tangent (about 0.08 deg).</summary>
-        private const float NormalSameCos = 1f - 1e-6f;
 
         private readonly uint[] _partObj;
         private readonly Matrix4x4[] _rest, _restInv;
@@ -215,13 +212,7 @@ public static unsafe partial class DbAnim
         /// <summary>The cell of a point offset by one tolerance, packed into one key. 21 bits per axis covers
         /// a rest pose two thousand units across at this cell size.</summary>
         private static long Cell(Vector3 p, float dx, float dy, float dz)
-        {
-            const long mask = (1L << 21) - 1;   // not-an-offset: 21 bits per axis of the cell key
-            long x = (long)MathF.Floor((p.X + dx) / StitchCell) & mask;
-            long y = (long)MathF.Floor((p.Y + dy) / StitchCell) & mask;
-            long z = (long)MathF.Floor((p.Z + dz) / StitchCell) & mask;
-            return (x << 42) | (y << 21) | z;
-        }
+            => RustHost.P18DbAnimStitchCellKey(p, dx, dy, dz);
 
         private int Find(int v)
         {
@@ -301,13 +292,13 @@ public static unsafe partial class DbAnim
                     }
                 }
                 Vector3 nAvg = nSum != Vector3.Zero ? Norm(nSum) : Vector3.Zero;
-                bool nChanged = nv != Vector3.Zero && nAvg != Vector3.Zero
-                             && Vector3.Dot(nv, nAvg) < NormalSameCos;
+                RustP18WeaveNormalOut nr = RustHost.P18DbAnimWeaveNormalChanged(nv, nAvg);
+                bool nChanged = nr.Changed != 0;
                 if (hasCrease && !nChanged) Creases++;
-                if (nChanged)
+                if (nChanged && nr.OverOneDeg != 0)
                 {
-                    float ang = MathF.Acos(Math.Clamp(Vector3.Dot(nv, nAvg), -1f, 1f));
-                    if (ang > Degree) { Lines++; MaxAngle = MathF.Max(MaxAngle, ang / Degree); }
+                    Lines++;
+                    MaxAngle = MathF.Max(MaxAngle, nr.AngleDeg);
                 }
                 bool sameInf = SameInfluences(v, repPart, nm, wt, bd, inf);
                 if (!sameInf) Gaps++;
@@ -315,7 +306,7 @@ public static unsafe partial class DbAnim
                 if (!Write(v, repPart, nm, wt, bd, inf, sameInf, nChanged, nAvg)) continue;
                 for (int u = first; u >= 0; u = link[u])
                     if (_partObj[_vPart[u]] != objK)
-                        pairs.Add(_vPart[u] < k ? (_vPart[u] << 8) | k : (k << 8) | _vPart[u]);
+                        pairs.Add((int)RustHost.P18DbAnimStitchPairKey(_vPart[u], k));
                 Healed++;
             }
         }
@@ -421,13 +412,11 @@ public static unsafe partial class DbAnim
                         // Re-orthogonalize this vertex's own tangent against nLocal while keeping its UV
                         // orientation and handedness intact (averaging tangents across independent UV charts
                         // twists the TBN frame relative to each part's normal map and creates a shading seam).
-                        Vector4 tAuth = mesh.Tangents[i];
-                        Vector3 tRaw = AsV3(tAuth);
-                        Vector3 tOrtho = Norm(tRaw - nLocal * Vector3.Dot(nLocal, tRaw));
-                        if (tOrtho != Vector3.Zero)
+                        Vector4 tOrtho = RustHost.P18DbAnimWeaveReorthoTangent(nLocal, mesh.Tangents[i]);
+                        if (tOrtho.W != 0f)
                         {
                             _newTan[k] ??= (Vector4[])mesh.Tangents.Clone();
-                            _newTan[k]![i] = new Vector4(tOrtho, tAuth.W < 0f ? -1f : 1f);
+                            _newTan[k]![i] = tOrtho;
                         }
                     }
                 }
@@ -465,12 +454,7 @@ public static unsafe partial class DbAnim
 
         /// <summary>Are two binds the same matrix, inside the slack a rest-pose product carries?</summary>
         private static bool Near(in Matrix4x4 a, in Matrix4x4 b)
-        {
-            Matrix4x4 d = a - b;
-            return MathF.Abs(d.M11) + MathF.Abs(d.M12) + MathF.Abs(d.M13) + MathF.Abs(d.M21) + MathF.Abs(d.M22)
-                 + MathF.Abs(d.M23) + MathF.Abs(d.M31) + MathF.Abs(d.M32) + MathF.Abs(d.M33) + MathF.Abs(d.M41)
-                 + MathF.Abs(d.M42) + MathF.Abs(d.M43) < 1e-5f;
-        }
+            => RustHost.P18DbAnimWeaveMatrixNear(in a, in b);
 
         /// <summary>Publish one part's healed geometry: a copy of its mesh and skin, an arena range of its own
         /// (content-keyed, so two creatures assembled the same way share it) and a private draw recipe. A part
@@ -520,13 +504,9 @@ public static unsafe partial class DbAnim
         {
             int nv = s.BoneIndices.Length / 4;
             var o = new uint[nv];
-            for (int i = 0; i < nv; i++)
-                o[i] = (uint)((s.BoneIndices[i * 4] & 0xFF) | ((s.BoneIndices[i * 4 + 1] & 0xFF) << 8)
-                            | ((s.BoneIndices[i * 4 + 2] & 0xFF) << 16) | ((s.BoneIndices[i * 4 + 3] & 0xFF) << 24));
+            RustHost.P18DbAnimStitchPackBones(s.BoneIndices, o);
             return o;
         }
-
-        private static Vector3 AsV3(Vector4 v) => new(v.X, v.Y, v.Z);
 
         private static Vector3 Norm(Vector3 v)
         {

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using System.Text;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
 using CX.Framework;
@@ -154,30 +155,16 @@ internal static partial class TexSeam
     internal static bool Parse(string attrs, out bool? clamp, out bool? nearest, out bool? mipmap, out string? unknown)
     {
         clamp = nearest = mipmap = null; unknown = null;
-        bool ok = true;
-        foreach (string line in attrs.Split('\n', '\r'))
-        {
-            string t = line.Trim();
-            if (t.Length == 0) continue;
-            int sp = t.IndexOfAny(new[] { ' ', '\t' });
-            string key = sp < 0 ? t : t[..sp];
-            string val = sp < 0 ? "" : t[(sp + 1)..].Trim();
-            switch (key.ToLowerInvariant())
-            {
-                // The engine's clamp field is two shorts at CAurTextureBasic+0xc8 (one per axis); Alloy's
-                // registry has one wrap mode for both, so a per-axis clamp becomes "clamped".
-                case "clamp": clamp = Truthy(val); break;
-                case "filter": nearest = Truthy(val) == false; break;
-                case "mipmap": mipmap = Truthy(val); break;
-                default: ok = false; unknown ??= key; break;
-            }
-        }
-        return ok;
+        if (string.IsNullOrEmpty(attrs)) return true;
+        byte[] utf8 = Encoding.UTF8.GetBytes(attrs);
+        if (!RustHost.P18SaTexSeamParseTxiAttrs(utf8, out RustSaTxiSamplerParse r)) return false;
+        if (r.Clamp >= 0) clamp = r.Clamp != 0;
+        if (r.Nearest >= 0) nearest = r.Nearest != 0;
+        if (r.Mipmap >= 0) mipmap = r.Mipmap != 0;
+        if (r.Ok == 0 && r.UnknownLen > 0)
+            unknown = Encoding.UTF8.GetString(utf8, (int)r.UnknownStart, (int)r.UnknownLen);
+        return r.Ok != 0;
     }
-
-    /// <summary>The <c>.txi</c> truth values the engine's <c>ParseField</c> takes: a non-zero number.</summary>
-    private static bool Truthy(string v)
-        => !(v.Length == 0 || v == "0" || string.Equals(v, "false", StringComparison.OrdinalIgnoreCase));
 
     private static long _unhandled, _txiMissing, _txiApplied, _txiCalls;
     private static readonly HashSet<string> _unhandledOnce = new(StringComparer.OrdinalIgnoreCase);

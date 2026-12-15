@@ -577,34 +577,27 @@ internal static unsafe class CameraSlots
         if (found != null) *found = 0;
         if (cam.IsNull || from == null || to == null) return 0f;
         float best = DbCamera.PickFar(cam);
-        var a = new Vector3(from->X, from->Y, from->Z);
-        var b = new Vector3(to->X, to->Y, to->Z);
         Vector3 eye = DbCamera.PosOf(cam);
-        Plane near = DbCamera.ViewVolume(cam, 0);
-        for (int i = 2; i < SceneDb.ViewPlanes; i++)
+        float* from3 = stackalloc float[3];
+        from3[0] = from->X; from3[1] = from->Y; from3[2] = from->Z;
+        float* to3 = stackalloc float[3];
+        to3[0] = to->X; to3[1] = to->Y; to3[2] = to->Z;
+        float* eye3 = stackalloc float[3];
+        eye3[0] = eye.X; eye3[1] = eye.Y; eye3[2] = eye.Z;
+        Vector4* planes = stackalloc Vector4[SceneDb.ViewPlanes];
+        for (int i = 0; i < SceneDb.ViewPlanes; i++)
         {
             Plane p = DbCamera.ViewVolume(cam, i);
-            Vector3 d = b - a;
-            float denom = Vector3.Dot(p.Normal, d);
-            if (denom == 0f) continue;              // the engine's own test: equality with zero, no sign
-            float t = -(Vector3.Dot(p.Normal, a) + p.D) / denom;
-            Vector3 hit = a + d * t;
-            bool outside = false;
-            for (int j = 0; j < SceneDb.ViewPlanes && !outside; j++)
-            {
-                if (j == i) continue;
-                Plane q = DbCamera.ViewVolume(cam, j);
-                if (Vector3.Dot(q.Normal, hit) + q.D > 0f) outside = true;
-            }
-            if (outside) continue;
-            Vector3 rel = hit - eye;
-            float depth = Vector3.Dot(rel, near.Normal);
-            if (depth >= best || depth <= 0f) continue;
-            best = depth;
-            if (at != null) { at->X = rel.X; at->Y = rel.Y; at->Z = rel.Z; }
+            planes[i] = new Vector4(p.Normal, p.D);
+        }
+        if (!RustHost.P18SaCameraHitViewVolumeNearest(from3, to3, eye3, best, (float*)planes, out RustSaCameraPickHit hit))
+            return best;
+        if (hit.Found != 0)
+        {
+            if (at != null) { at->X = hit.RelX; at->Y = hit.RelY; at->Z = hit.RelZ; }
             if (found != null) *found = 1;
         }
-        return best;
+        return hit.Depth;
     }
 
     // ---- the seven by-value returns, per OS ----------------------------------------------------------

@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy.Db;
 
@@ -19,8 +20,9 @@ public static class HitBounds
         Refreshed++;
         if (SceneDb.HitObjStatic[o]) WalkCells.Offer(o);
         Vector3 lo = new(float.MaxValue), hi = new(float.MinValue);
-        int first = SceneDb.ObjPartFirst[o], count = SceneDb.ObjPartCount[o];
-        for (int p = first; p < first + count; p++)
+        RustPartRangeClamped rng = RustHost.P18DbSceneClampPartRange(
+            SceneDb.ObjPartFirst[o], SceneDb.ObjPartCount[o], SceneDb.MaxParts);
+        for (int p = rng.First; p < rng.First + rng.Count; p++)
         {
             if (!SceneDb.PartEnabled[p] || SceneDb.PartMerged[p]) continue;
             Vector3 a = SceneDb.HitPartBMin[p], b = SceneDb.HitPartBMax[p];
@@ -70,10 +72,8 @@ public static class HitBounds
         lo = default; hi = default;
         if (SceneDb.ObjKindOf[o] != ObjKind.Text) return false;
         TextDoc? d = TextObjects.Of(SceneDb.Objects.IdAt(o));
-        if (d == null || !(d.MaxWidth > 0f) || d.MaxHeight <= -5e-06f) return false;
-        lo = new Vector3(-d.HitMargin, -d.MaxHeight, 0f);
-        hi = new Vector3(d.MaxWidth + d.HitMargin, 0f, 0f);
-        return true;
+        if (d == null) return false;
+        return RustHost.P18DbSceneHitTextQuadBounds(d.MaxWidth, d.MaxHeight, d.HitMargin, out lo, out hi);
     }
 
     /// <summary>The triangles part <paramref name="p"/> is hit-tested against: the mesh it draws when that has

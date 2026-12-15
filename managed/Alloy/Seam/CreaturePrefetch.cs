@@ -182,14 +182,6 @@ internal static unsafe class CreaturePrefetch
         if (!tables.Appearance.TryGetValue(spec.AppearanceType, out var app) || app.Race.Length == 0)
             return;
 
-        bool wantBase = (spec.Flags & 0x40) != 0;
-        bool wantBody = !wantBase && ((spec.Flags & 0x01) != 0 || ((spec.Flags & 0x20) != 0 && (spec.Flags & 0x41) == 0));
-        byte attachMask = (byte)((spec.Flags & 0x20) != 0 ? (spec.Flags | 0x1e) : spec.Flags);
-        bool wantHead = (attachMask & 0x02) != 0;
-        bool wantTail = (attachMask & 0x04) != 0;
-        bool wantWing = (attachMask & 0x08) != 0;
-        bool wantCloak = (attachMask & 0x10) != 0;
-
         bool hideTail = false, hideWing = false;
         (int Model, bool HideTail, bool HideWing) cloakEntry = default;
         bool hasCloakEntry = spec.CloakModel != 0 && tables.CloakModel.TryGetValue(spec.CloakModel, out cloakEntry);
@@ -198,6 +190,14 @@ internal static unsafe class CreaturePrefetch
             hideTail = cloakEntry.HideTail;
             hideWing = cloakEntry.HideWing;
         }
+
+        RustHost.P18SaCreatureDecodeFlags(spec.Flags, hideTail, hideWing, spec.HelmId != InvalidObjectId, out RustSaCreaturePrefetchFlags pf);
+        bool wantBase = pf.WantBase != 0;
+        bool wantBody = pf.WantBody != 0;
+        bool wantHead = pf.WantHead != 0;
+        bool wantTail = pf.WantTail != 0;
+        bool wantWing = pf.WantWing != 0;
+        bool wantCloak = pf.WantCloak != 0;
 
         if (app.ModelType.Equals("P", StringComparison.OrdinalIgnoreCase))
         {
@@ -233,12 +233,10 @@ internal static unsafe class CreaturePrefetch
                 {
                     string? part = tables.CaPart[k];
                     if (string.IsNullOrEmpty(part)) continue;
-                    ushort v = spec.ArmorWorn != 0 ? armorParts[k] : bodyParts[k];
-                    if (spec.ArmorWorn != 0 && (v < 3 || v == 0xff))
-                        v = bodyParts[k];
-                    if (k == RobePart && v < 3) continue;
-                    if (v == 0) continue;
-                    EmitPheno($"_{part}{v:000}");
+                    if (!RustHost.P18SaCreatureSelectPartVar(k, spec.ArmorWorn != 0, armorParts[k], bodyParts[k], out RustSaCreaturePartChoice ch)
+                        || ch.Emit == 0)
+                        continue;
+                    EmitPheno($"_{part}{ch.ModelId:000}");
                 }
             }
 

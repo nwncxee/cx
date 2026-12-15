@@ -130,10 +130,10 @@ internal static unsafe partial class EmitterSim
     private static void Basis(ref Emitter e)
     {
         Quat o = e.M.Orient;
-        float w = o.W, x = o.X, y = o.Y, z = o.Z;
-        e.M.Bx = new Vector3(1f - 2f * (y * y + z * z), 2f * (x * y + z * w), 2f * (x * z - w * y));
-        e.M.By = new Vector3(2f * (x * y - z * w), 1f - 2f * (z * z + x * x), 2f * (y * z + w * x));
-        e.M.Bz = new Vector3(2f * (x * z + w * y), 2f * (y * z - w * x), 1f - 2f * (x * x + y * y));
+        RustP18EmitBasisOut b = RustHost.P18SceneEmitBasis(o.W, o.X, o.Y, o.Z);
+        e.M.Bx = b.Bx;
+        e.M.By = b.By;
+        e.M.Bz = b.Bz;
     }
 
     // ---- the four update modes -----------------------------------------------------------------------
@@ -168,7 +168,9 @@ internal static unsafe partial class EmitterSim
             // Room, not Cap: the block already holds this emitter's standing population, and clamping the
             // BURST against the whole block let a full emitter ask for more than it had room for and lose the
             // difference with nothing said. Want sizes the block for this burst, so a loss here is real.
-            int births = Room(ref slot, (int)(acc * rate));
+            float raw = acc * rate;
+            int wantBirths = float.IsFinite(raw) ? (int)MathF.Min(MaxSlots, MathF.Max(0f, raw)) : MaxSlots;
+            int births = Room(ref slot, wantBirths);
             for (int i = 0; i < births; i++) Spawn(ref slot, ref e, dt, 1f);
             e.M.SpawnAcc = 0f;
             return;
@@ -181,7 +183,9 @@ internal static unsafe partial class EmitterSim
         Vector3 dir = len > 0f ? lead / len : Vector3.Zero;
         // The one burst no sizing can cover: a chain is (int)(rate x distance travelled) long and a teleport
         // makes that unbounded. Clamped, and the particles it costs are counted like any other loss.
-        int count = Room(ref slot, (int)(rate * len));
+        float rawTrail = rate * len;
+        int wantTrail = float.IsFinite(rawTrail) ? (int)MathF.Min(MaxSlots, MathF.Max(0f, rawTrail)) : MaxSlots;
+        int count = Room(ref slot, wantTrail);
         float step = 1f / rate;
         for (int i = 0; i < count; i++)
         {
@@ -237,12 +241,7 @@ internal static unsafe partial class EmitterSim
     /// explosions (e.g. 0.2s–0.4s) do not age out unseen on first cast without stalling the main thread.</summary>
     internal static bool ShouldDeferExplosionBurst(bool chunk, bool asked, int birthRate, float modeClock,
                                                    bool texPending, float dt, ref float texWait)
-    {
-        if (chunk || !asked || birthRate <= 0 || modeClock >= 1f) return false;
-        if (!texPending) return false;
-        texWait += MathF.Max(dt, 0f);
-        return texWait < ExplosionTexWaitMax;
-    }
+        => RustHost.P18SceneEmitDeferExplosion(chunk, asked, birthRate, modeClock, texPending, dt, ref texWait);
 
     /// <inheritdoc cref="ExplosionAge"/>
     private static void ExplosionBirth(ref Slot slot, ref Emitter e, IntPtr scene, float dt)
@@ -541,11 +540,10 @@ internal static unsafe partial class EmitterSim
         if (e.Type != 6) return;
         float len = e.BlurLength;
         if (len <= 0f) return;
-        float t = MathF.Min(dt, len) / len, it = 1f - t;
         for (int i = 0; i < slot.Live; i++)
         {
             Particle p = At(ref slot, i);
-            p.PrevPos = p.PrevPos * it + p.Pos * t;
+            p.PrevPos = RustHost.P18SceneEmitBlurLerp(p.PrevPos, p.Pos, len, dt);
         }
     }
 
@@ -559,10 +557,7 @@ internal static unsafe partial class EmitterSim
     }
 
     private static void Roll(Particle p, float rate, float dt)
-    {
-        float r = p.Roll + rate * dt;
-        p.Roll = r > TwoPi ? r - TwoPi : r < -TwoPi ? r + TwoPi : r;
-    }
+        => p.Roll = RustHost.P18SceneEmitRollStep(p.Roll, rate, dt);
 
     // ---- the pointer slice ---------------------------------------------------------------------------
 

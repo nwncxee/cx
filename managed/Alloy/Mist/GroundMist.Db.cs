@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using CX.Alloy.Db;
 using CX.Alloy.Mdl;
+using CX.Framework;
 
 namespace CX.Alloy;
 
@@ -179,6 +180,7 @@ internal static partial class GroundMist
     internal static Vector4 ActiveBoundsXY => _packPlane.BoundsXY;
 
     /// <summary>Contiguous byte slice within a packed field upload.</summary>
+    [StructLayout(LayoutKind.Sequential)]
     internal readonly record struct AirSlice(int Offset, int Length);
 
     /// <summary>Maximum dirty row-band slices emitted per array (`Cells` or `Planes`) before coalescing.</summary>
@@ -319,54 +321,12 @@ internal static partial class GroundMist
     }
 
     private static void AddDirtySlice(int offset, int length, Span<AirSlice> slices, ref int count)
-    {
-        if (length <= 0 || slices.IsEmpty) return;
-        if (count > 0)
-        {
-            ref AirSlice last = ref slices[count - 1];
-            int end = last.Offset + last.Length;
-            if (offset - end <= AirBandGapBytes)
-            {
-                last = new AirSlice(last.Offset, (offset + length) - last.Offset);
-                return;
-            }
-        }
-        if (count < slices.Length)
-        {
-            slices[count++] = new AirSlice(offset, length);
-            return;
-        }
-        int bestIdx = count - 1;
-        int bestGap = offset - (slices[count - 1].Offset + slices[count - 1].Length);
-        for (int i = 0; i < count - 1; i++)
-        {
-            int gap = slices[i + 1].Offset - (slices[i].Offset + slices[i].Length);
-            if (gap < bestGap) { bestGap = gap; bestIdx = i; }
-        }
-        if (bestIdx == count - 1)
-        {
-            ref AirSlice tail = ref slices[count - 1];
-            tail = new AirSlice(tail.Offset, (offset + length) - tail.Offset);
-        }
-        else
-        {
-            slices[bestIdx] = new AirSlice(slices[bestIdx].Offset, (slices[bestIdx + 1].Offset + slices[bestIdx + 1].Length) - slices[bestIdx].Offset);
-            for (int i = bestIdx + 1; i < count - 1; i++) slices[i] = slices[i + 1];
-            slices[count - 1] = new AirSlice(offset, length);
-        }
-    }
+        => count = RustHost.P18SceneMistDbAddSlice(
+            offset, length, MemoryMarshal.Cast<AirSlice, RustP18MistDirtySlice>(slices), count);
 
     private static void CollapseIfWide(int baseOff, int fullLen, Span<AirSlice> slices, ref int count)
-    {
-        if (count <= 1) return;
-        long total = 0;
-        for (int i = 0; i < count; i++) total += slices[i].Length;
-        if (total > (long)fullLen * 60 / 100)
-        {
-            slices[0] = new AirSlice(baseOff, fullLen);
-            count = 1;
-        }
-    }
+        => count = RustHost.P18SceneMistDbCollapseWide(
+            baseOff, fullLen, MemoryMarshal.Cast<AirSlice, RustP18MistDirtySlice>(slices), count);
 
     private static void PackBody(GroundMistState s, bool dust, bool fullCells, bool fullPlanes,
                                  int px0, int px1, int py0, int py1,

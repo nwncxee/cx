@@ -1,5 +1,6 @@
 using System;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using CX.Engine;
 using CX.Framework;
 
@@ -14,9 +15,5 @@ internal static unsafe partial class GrassField
     /// <summary>Sphere against six inward-facing planes: outside if it is wholly behind any one of them, which
     /// is <c>BinOutside</c>'s loop with the engine's outward sign flipped.</summary>
     private static bool SphereVisible(Vector3 centre, float radius, ReadOnlySpan<CullPlane> planes)
-    {
-        for (int i = 0; i < 6; i++)
-            if (planes[i].SignedDistance(centre) < -radius) return false;
-        return true;
-    }
+        => RustHost.P18EnvGrassSphereVisible(centre, radius, MemoryMarshal.Cast<CullPlane, Vector4>(planes));
 }

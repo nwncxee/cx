@@ -92,10 +92,7 @@ internal static partial class DbInputs
     /// <summary>A fire's unevenness: slow breathing under faster crackle, three incommensurate sines whose sum
     /// stays in [-1,1], mapped to a multiplier in [1-depth, 1]. The phase desyncs neighbouring torches.</summary>
     internal static float Wave(float t, float phase, float depth)
-    {
-        float n = 0.5f * MathF.Sin(t * 7.3f + phase) + 0.3f * MathF.Sin(t * 13.7f + phase * 2.1f) + 0.2f * MathF.Sin(t * 23.1f + phase * 3.3f);
-        return 1f - depth * 0.5f * (1f - n);
-    }
+        => RustHost.P18DbSceneFlickerWave(t, phase, depth);
 
     /// <summary>The radius and multiplier pulses of part <paramref name="part"/> on (<paramref name="m"/>, <paramref name="node"/>),
     /// cached flat per part and validated on object identity, node and model with zero locking.</summary>
@@ -134,22 +131,7 @@ internal static partial class DbInputs
 
     /// <summary>Three or more keys, both a rise and a fall, and never zero: a flame, not a switch or a ramp.</summary>
     internal static bool IsPulse(ControllerTrack c, out float lo, out float hi)
-    {
-        lo = float.MaxValue; hi = 0f;
-        int n = c.Times.Length, stride = Math.Max(1, c.Columns) * (c.Bezier ? 3 : 1);
-        if (n < 3 || c.Values.Length < n * stride) return false;
-        bool up = false, down = false;
-        float prev = c.Values[0];
-        for (int k = 0; k < n; k++)
-        {
-            float v = c.Values[k * stride];
-            if (!(v > 0f)) return false;
-            lo = MathF.Min(lo, v); hi = MathF.Max(hi, v);
-            if (k > 0) { up |= v > prev; down |= v < prev; }
-            prev = v;
-        }
-        return up && down;
-    }
+        => RustHost.P18DbSceneFlickerIsPulse(c.Values, c.Times.Length, c.Columns, c.Bezier, out lo, out hi);
 
     /// <summary>The pulse test and the wave's bounds, headless.</summary>
     private static void FlickerChecks(Checker check)

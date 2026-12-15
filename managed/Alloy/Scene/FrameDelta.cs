@@ -29,7 +29,7 @@ internal static unsafe class FrameDelta
 
     /// <summary>The engine's own frame delta in seconds, floored -- every ported integrator steps on the same
     /// number the engine's own do.</summary>
-    internal static float Delta(float floor) => _deltaT == null ? 0f : MathF.Max(*_deltaT, floor);
+    internal static float Delta(float floor) => _deltaT == null ? 0f : RustHost.P18SceneFrameDelta(*_deltaT, floor);
 
     internal static string Describe() =>
         !Ready ? $"frame delta UNAVAILABLE ({Missing})" : $"frame delta {Delta(DtFloor) * 1000f:F2} ms";

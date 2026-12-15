@@ -124,7 +124,7 @@ internal static class LutPolicy
 
         lock (_s.Lock)
         {
-            if (!_s.Areas.ContainsKey(areaKey) && _s.Areas.Count >= MaxAreaEntries)
+            if (!RustHost.P18PassLightLutPolicyCanInsert(_s.Areas.ContainsKey(areaKey), _s.Areas.Count))
                 return Refuse(fullKey, value, $"area LUT limit ({MaxAreaEntries}) reached");
             _s.Areas[areaKey] = new LutAreaRule(resref, strength, fade);
             _s.Version++;

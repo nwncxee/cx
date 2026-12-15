@@ -538,7 +538,7 @@ internal static unsafe class SceneSlots
     private static byte SetGeomFadeProperties(nint self, int props)
     {
         Id(self);
-        if (props != 1 && props != 2 && props != 4) return 0;
+        if (!RustHost.P18SaSceneGeomFadeValid(props)) return 0;
         SceneDb.GeomFade = props;
         return 1;
     }
@@ -549,7 +549,7 @@ internal static unsafe class SceneSlots
     private static byte IsGeomFadeEnabled(nint self)
     {
         Id(self);
-        return (byte)(SceneDb.GeomFade == 1 ? 1 : 0);
+        return (byte)(RustHost.P18SaSceneGeomFadeEnabled(SceneDb.GeomFade) ? 1 : 0);
     }
 
     /// <summary>Slot 42, <c>Scene::SetGlobalWind</c>: nothing calls it. The area's wind reaches the client
@@ -680,20 +680,12 @@ internal static unsafe class SceneSlots
         DbId s = Id(self);
         if (s.IsNull) return;
         int i = s.Index;
-        if (SceneDb.SceneSkyCur[i] == mode) return;
-        if (alpha < 0f) SceneDb.SceneSkyT[i] = 0f;
-        else
-        {
-            SceneDb.SceneSkyT[i] = alpha;
-            if (alpha >= 1f)
-            {
-                SceneDb.SceneSkyCur[i] = mode;
-                SceneDb.SceneSkyT[i] = 0f;
-                SceneFeed.SkyChanged(s);
-                return;
-            }
-        }
-        SceneDb.SceneSkyDesired[i] = mode;
+        if (!RustHost.P18SaSceneSetSkyAlpha(SceneDb.SceneSkyCur[i], SceneDb.SceneSkyDesired[i], SceneDb.SceneSkyT[i], alpha, mode, out RustSaSkyAlphaStep step)
+            || step.Changed == 0)
+            return;
+        SceneDb.SceneSkyCur[i] = step.Cur;
+        SceneDb.SceneSkyDesired[i] = step.Desired;
+        SceneDb.SceneSkyT[i] = step.T;
         SceneFeed.SkyChanged(s);
     }
 
